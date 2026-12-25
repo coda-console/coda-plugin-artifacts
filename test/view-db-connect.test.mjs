@@ -278,3 +278,13 @@ test('启动：快照请求失败就以失败结束、不连事件流；快照�
     db.close();
   }
 });
+
+test('版本列表带上模块算的摘要：这一版动了哪几个元素', async (t) => {
+  const { agent, id } = await start(t);
+  await agent('elements/e4', '助手改的');
+  const view = connectHistory({ id, session: 's1' });
+  t.after(() => view.close());
+  view.setScope('all');
+  const [newest] = (await view.capability.list()).versions;
+  assert.deepEqual(newest.summary, { elements: { count: 1, ids: ['e4'] }, meta: false });
+});

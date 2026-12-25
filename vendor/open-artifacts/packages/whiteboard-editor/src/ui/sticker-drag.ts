@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：看旧版本时说清为什么不能改。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Dragging stickers out of the picker onto the board.
  *
@@ -14,8 +15,8 @@
 import { DEFAULT_STICKER_SIZE } from '@openartifactsai/whiteboard-core';
 import { useEffect, useMemo, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { screenToBoard, type Point } from '../lib/camera.ts';
-import { canEditBoard } from '../services/actions.ts';
-import { READ_ONLY_MESSAGE, refuse } from '../services/announce.ts';
+import { canEditBoard, readOnlyMessage } from '../services/actions.ts';
+import { refuse } from '../services/announce.ts';
 import { useCamera } from '../state/camera.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
 import { placeSticker, whenStickerRendered } from '../tools/sticker.ts';
@@ -97,7 +98,7 @@ function boardSurfaceAt(x: number, y: number): HTMLElement | undefined {
  */
 export function dropStickerOnBoard(choice: StickerChoice, client: Point, surface: HTMLElement, peel: StickerPeel | undefined): boolean {
   if (!canEditBoard()) {
-    refuse(READ_ONLY_MESSAGE);
+    refuse(readOnlyMessage());
     return false;
   }
   if (useTool.getState().tool === 'sticker') useTool.getState().pick({ tool: 'select' });
@@ -144,7 +145,7 @@ export function useStickerDrag(panel: RefObject<HTMLElement | null>): StickerDra
         box !== undefined && x > box.left - PANEL_MARGIN_PX && x < box.right + PANEL_MARGIN_PX && y > box.top - PANEL_MARGIN_PX && y < box.bottom + PANEL_MARGIN_PX;
       const surface = overPanel ? undefined : boardSurfaceAt(x, y);
       if (surface === undefined || !canEditBoard()) {
-        if (surface !== undefined) refuse(READ_ONLY_MESSAGE);
+        if (surface !== undefined) refuse(readOnlyMessage());
         flight.back();
         return;
       }

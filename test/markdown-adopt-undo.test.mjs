@@ -567,6 +567,109 @@ test('一次采纳只退掉了一处，它下面那次按字整次来回过：�
   assert.equal(await press(w, 'redo'), '宽度是 96。\n高度是 30。\n末。\n\n另一段。\n');
 });
 
+/** 一份套进了一次采纳的编辑器。 */
+const adopted = (before, after) => {
+  let now = 0;
+  const editor = headlessEditor(before, { now: () => (now += 1000), tools, onChange() {} });
+  editor.port.step(wordwise(before, changesBetween(before, after)), undefined, undefined, turnsOf(before, after));
+  return editor;
+};
+/** 别处在 `at` 写 `insert`。 */
+const written = (editor, at, insert) => editor.port.apply([{ from: at, to: at, insert }], { actor: 'agent' });
+const pressed = (editor, key) => {
+  assert.equal(editor.steps()[key], true, `${key} 该亮着：${JSON.stringify(editor.text())}`);
+  editor[key]();
+  return editor.text();
+};
+test('采纳改了一处、又加了一行，别处在加的那行前面写了字：撤销整次退，重做整次放回，来回几次都对', () => {
+  for (const [before, after, line] of [
+    ['甲句。\n乙句。\n', '甲句改。\n新行。\n乙句。\n', '新行'],
+    ['宽 40。\n\n乙句。\n', '宽 96。\n\n高 30。\n\n乙句。\n', '高 30'],
+    ['# 题\n\n甲句。\n\n乙句。\n', '# 题\n\n甲句改。\n\n新行。\n\n乙句。\n', '新行'],
+  ]) {
+    for (const [where, insert] of [[0, '助手写'], [0, '助手写。\n'], [-1, '助手写。'], [-2, '助']]) {
+      const editor = adopted(before, after);
+      written(editor, after.indexOf(line) + where, insert);
+      const full = editor.text();
+      const back = pressed(editor, 'undo');
+      assert.equal(back.replace(insert, ''), before, JSON.stringify(full));
+      for (let n = 0; n < 3; n += 1) {
+        assert.equal(pressed(editor, 'redo'), full);
+        assert.equal(pressed(editor, 'undo'), back);
+      }
+      // 撤掉以后别处又写：放回的还是那几处，后写的留着。
+      written(editor, 0, '开头。\n');
+      assert.equal(pressed(editor, 'redo'), `开头。\n${full}`);
+      assert.equal(pressed(editor, 'undo'), `开头。\n${back}`);
+    }
+  }
+});
+test('采纳改了一处、又加了一行，撤掉以后别处把改的那处写成了别的：重做只放回还认得出的，不拼字', () => {
+  const editor = adopted('宽 40。\n乙句。\n', '宽 96。\n高 30。\n乙句。\n');
+  written(editor, '宽 96。\n'.length, '助手写。\n');
+  assert.equal(pressed(editor, 'undo'), '宽 40。\n助手写。\n乙句。\n');
+  editor.port.apply([{ from: 2, to: 4, insert: '55' }], { actor: 'agent' });
+  assert.equal(pressed(editor, 'redo'), '宽 55。\n助手写。\n高 30。\n乙句。\n');
+  assert.equal(pressed(editor, 'undo'), '宽 55。\n助手写。\n乙句。\n');
+});
+test('随机：采纳改几处、又加几行，别处四处写字：撤销退掉了哪些，重做就原样放回哪些', () => {
+  const TOKEN = /助\d+写|另起\d+。/g;
+  /** 不看别处的字落在换行的哪一边（加的那行删掉以后分不清）：别的字按先后、别处写的各一份、换行几个。 */
+  const gist = (text) => [text.replace(TOKEN, '').replaceAll('\n', ''), (text.match(TOKEN) ?? []).sort(), text.split('\n').length];
+  const total = { whole: 0, part: 0, again: 0 };
+  const [from, to] = (process.env.MARKDOWN_LINE_SEEDS ?? '1-1500').split('-').map(Number);
+  for (let seed = from; seed <= to; seed += 1) {
+    let state = Math.imul(seed, 0x9e3779b1) >>> 0;
+    const int = (n) => {
+      state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) >>> 0;
+      return ((state ^ (state >>> 13)) >>> 0) % n;
+    };
+    const gap = int(2) ? '\n' : '\n\n';
+    let [before, after] = ['', ''];
+    for (const name of '甲乙丙丁戊己'.slice(0, 2 + int(5))) {
+      const n = before.length;
+      before += `${name}项是 ${40 + n}。${gap}`;
+      after += `${name}项是 ${(int(2) ? 40 : 500) + n}。${gap}${int(3) ? '' : `${name}后新添。${gap}`}`;
+    }
+    if (before === after) continue;
+    const editor = adopted(before, after);
+    const log = [before, after];
+    let count = 0;
+    /** 别处写一截或几行，不紧挨着数。 */
+    const write = () => {
+      const text = editor.text();
+      let at = int(text.length);
+      while (at < text.length && !/[。\n]$/.test(text.slice(0, at))) at += 1;
+      count += 1;
+      const insert = int(2) ? `助${count}写` : `另起${count}。${gap}`;
+      written(editor, at, insert);
+      log.push(`别处在 ${at} 写 ${insert}`);
+      return insert;
+    };
+    const press = (key) => {
+      const [was, lit] = [editor.text(), editor.steps()[key]];
+      editor[key]();
+      log.push(`${key} → ${editor.text()}`);
+      assert.equal(editor.text() !== was, lit, `种子 ${seed}：按钮和按了变不变对不上\n${JSON.stringify(log, null, 1)}`);
+      return lit;
+    };
+    for (let round = 0; round < 3; round += 1) {
+      for (let n = int(3); n > 0; n -= 1) write();
+      const full = editor.text();
+      if (!press('undo')) break;
+      if (gist(editor.text())[0] === before.replaceAll('\n', '')) total.whole += 1;
+      else total.part += 1;
+      const more = Array.from({ length: int(3) }, write);
+      press('redo');
+      const [words, tokens, lines] = gist(full);
+      const want = [words, [...tokens, ...more.map((one) => one.trimEnd())].sort(), lines + more.join('').split('\n').length - 1];
+      assert.deepEqual(gist(editor.text()), want, `种子 ${seed}：重做没有原样放回\n${JSON.stringify(log, null, 1)}`);
+      if (round > 0) total.again += 1;
+    }
+  }
+  assert.ok(to - from < 1000 || (total.whole > 1500 && total.part > 20 && total.again > 1000), JSON.stringify(total));
+});
+
 test('撤销时跳过的那一处，不带坏别的采纳在那儿的重做；重做顺带带回来的一步也不拼字', async () => {
   const w = start('宽度是 40。\n高度是 30。\n尾。\n');
   await w.adopt((text) => text.replace('40', '96').replace('30', '60'));

@@ -1,0 +1,195 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 界面外框的接口（只有类型）：四个地方、盖在内容上的一层、临时的一块、滑动隐藏。规矩见 docs/design.md。
+ * 编辑器只交「有什么」，放哪、盖住谁、怎么藏都由外框定。交进来的是数据，变了就把那一项整个重交，`null` 是没有了。
+ * 坐标一律是页面坐标（getBoundingClientRect 那一套）。最短用法见 examples.ts。
+ *
+ * 标记（给照着真产品走一遍的脚本）：`data-opens="<层或块>"` 点了开一层或一块；`data-goto` 点了去内容上的某处；`data-layer="<层>"` 一层的根。
+ * 外框自己画的由外框打。编辑器画的（内容上的图钉、滑杆标记，`Mount` 里的条目）自己打前两种。
+ */
+
+export interface Rect { x: number; y: number; w: number; h: number }
+export interface Watched<T> { get(): T; subscribe(watcher: (value: T) => void): () => void }
+/**
+ * 往外框给的格子里画东西，回答卸载。格子关掉就卸载。里面去往内容的条目带 data-goto 并调 `chrome.went()`；不许再开菜单。
+ * 同一格开着的时候只画一次：停右、停下、弹成小窗之间换，只改格子的位置和大小，不重画，节点也不搬家（里面可能正拖着滑杆、打着字、滚到一半）。
+ */
+export type Mount = (host: HTMLElement) => () => void;
+
+/** 图标：外框认得的名字；一次性的图标给 24×24 描边 SVG 的内部标记（代码里写死的，不许拼别人的文字）。 */
+export type Icon =
+  | 'note' | 'text' | 'shape' | 'rect' | 'round' | 'ellipse' | 'diamond' | 'arrow' | 'table' | 'frame' | 'pen' | 'image'
+  | 'undo' | 'redo' | 'fit' | 'zoom-in' | 'zoom-out' | 'heading' | 'bold' | 'italic' | 'list' | 'link' | 'copy' | 'trash' | 'more' | 'align' | 'tune'
+  | 'aa' | 'group' | 'lock' | 'unlock' | { svg: string };
+
+// ---- 条和层里的东西 ----
+
+/** 点了当场办。`goto`：点了是去内容上用或看，同时收掉盖着内容的那一层。没图标的显示字，`text` 让图标和字都显示。 */
+export interface Act {
+  kind: 'act';
+  id: string;
+  label: string;
+  icon?: Icon;
+  text?: boolean;
+  on?: boolean;
+  /** 变灰。给一句话的，是为什么现在不能用：写在悬停提示里，也念给读屏。 */
+  disabled?: boolean | string;
+  /** 快捷键（⌘Z），写在 Mac 的悬停提示里。 */
+  keys?: string;
+  /** 只给「去内容上」的（选一个形状去画、跳到分区）。当场生效的（换颜色、撤销）不给，层留着。 */
+  goto?: boolean;
+  /** 只是一段字，没事可做（看旧版本那一条中间的时间）：不画成按钮。 */
+  still?: boolean;
+  run(): void;
+}
+/** 几个里挑一个：预览｜编辑、字号、三支笔。 */
+export interface Choice { kind: 'choice'; id: string; label: string; value: string | null; options: { value: string; label: string; icon?: Icon }[]; pick(value: string): void }
+export interface Swatches { kind: 'swatches'; id: string; label: string; value: string | null; options: { value: string; label: string; css: string }[]; pick(value: string): void }
+export interface Switch { kind: 'switch'; id: string; label: string; on: boolean; disabled?: boolean | string; toggle(): void }
+export interface Field { kind: 'field'; id: string; label: string; value: string; placeholder?: string; commit(value: string): void }
+export interface Custom { kind: 'custom'; id: string; mount: Mount }
+
+/** 一层里能放的。没有「再开一层」的那种，两级到此为止。 */
+export type Item = Act | Choice | Swatches | Switch | Field | Custom;
+export type Rows = Item[][];
+
+/** 点开平铺一层。`press`：开层的同时办一件事（拿起当前的笔）；iPhone 的 ＋ 里点它只办这件事，`unroll` 的则把各行直接铺在 ＋ 里。 */
+export interface Opener {
+  kind: 'open';
+  id: string;
+  label: string;
+  icon: Icon | { swatch: string };
+  on?: boolean;
+  /** 打开时现问。开着的时候，里面办完一件事、或这一条重交了，再问一次照新的画（同一个 id 的 `Custom` 不重画）。 */
+  rows(): Rows;
+  /** 摆在面上：开层的同时办。iPhone 的 ＋ 里、被收进别的层时：只办这件，不开层。 */
+  press?(): void;
+  /** 层开着时再点一次：收层，同时办它（放下拿着的工具）。没有就只收层。 */
+  dismiss?(): void;
+  /** 有它的，点一下只办它、不开层（拿着形状、图片时再点就是放下）。 */
+  toggleOff?(): void;
+  /** ＋ 里、被收进别的层时不办 `press`，把各行直接铺开。没有 `press` 又不 `unroll` 的，在那两处就用不了。 */
+  unroll?: boolean;
+}
+
+/**
+ * 摆在面上的一颗。`wide`：只在宽（≥640）处摆。`fold`：不摆面上时收进哪颗的层里（放不下，或 `wide` 而页面不宽），`rank` 小的先收；
+ * 不给的放不下时横着滑。收进去的 Opener 照它在 ＋ 里的办法：`unroll` 铺开，否则办 `press`。
+ */
+export type BarItem = (Act | Opener | Choice) & {
+  wide?: boolean;
+  fold?: {
+    /** 同一条上某个 Opener 的 id。 */
+    into: string;
+    rank: number;
+  };
+};
+/** 组之间画一道分隔。 */
+export type Groups = BarItem[][];
+
+// ---- 各处要交的 ----
+
+/** 底边。`phone`：iPhone 没有这一条，右下放什么：`'add'` 是 ＋（点开是把各组铺成一层），或单独一颗（文档的「编辑」）。 */
+export interface Bottom { groups: Groups; phone: 'add' | Act }
+/** 只在 iPhone：正在做一件事时底下换成的一条（拿着笔；打字时贴着键盘的一排）。不随滑动藏。 */
+export interface PhoneMode { groups: Groups; done(): void }
+/** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。`restoring`：正在写，那一颗写「正在恢复…」、点不动。 */
+export interface Review {
+  label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;
+}
+/** 贴着选中的那一条。`rect` 每次画时现问；画面动了调 `moved()`。`panel`：这样东西有面板，最前多一颗。`say`：最后的「说一句」。 */
+export interface Selection {
+  rect(): Rect | null; tools: Groups; panel?(): void; say?(): void;
+  /** 选中那样自己的批注标记（页面坐标，看得见的那一块）：贴身条不盖住它们。挪了要叫 `moved()`。 */
+  marks?(): Rect[];
+}
+/**
+ * 贴着某样东西的线程、留话框：Mac 贴着出，iPhone 从底下升起。算一层；被收掉时调 `closed()`。
+ * `anchor()` 回答 null（批注脱开了，或说的是整份）：Mac 停在内容右上、右上那块的下面。东西在屏外时，编辑器先带人过去再调。
+ */
+export interface Near { anchor(): Rect | null; content: Mount; closed(): void }
+
+export type BlockId = 'tune' | 'comments';
+/** 临时的一块里的内容。`tabs` 两个起是一排名字，没有或一个就当标题。`avoid`：弹成小窗时别盖住的地方。 */
+export interface Block {
+  tabs?: { id: string; label: string; done?: boolean; fresh?: boolean }[]; current?: string; pick?(id: string): void; content: Mount; avoid?(): Rect | null;
+}
+/** 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。 */
+export interface Assistant { tune: { count: number; fresh: boolean } | null; comments: { count: number } }
+
+/** 名字那一层里的版本。数据出自宿主的 history，由编辑器连「看那一版」一起交。 */
+export interface Versions { rows: { id: string; time: string; who: string; what?: string }[]; current: string | null; view(id: string | null): void }
+/** 宿主给的：文件、有没有出事、最近改过的。`open`、`browse` 由宿主去换文件。 */
+export interface FileFacts {
+  name: string; path: string; problem?: { text: string; retry?(): void }; recent: { name: string; path: string }[]; open(path: string): void; browse(): void;
+}
+
+// ---- 外框本身 ----
+
+export interface ChromeOptions {
+  /**
+   * 整页。宽窄（≥640）只按它的宽度分，让位不改它，所以停右边不会让页面变「窄」。`Layout.wide`、`BarItem.wide` 说的都是它。
+   */
+  page: HTMLElement;
+  /**
+   * 内容元素（编辑器的挂载容器）：让位就是改它的右边和下边。编辑器画的一切都要在它里面，按它的大小排：
+   * 编辑器自己样式里的断点（页边距等）跟它的宽度走（容器查询），不跟视口。
+   */
+  content: HTMLElement;
+  /** 滑动隐藏怎么看出来：`canvas` 看它上面的手指；`scroll` 看它里面的滚动和点空白；`manual` 自己调 `motion`（跨框的网页）。 */
+  surface: 'canvas' | 'scroll' | 'manual';
+  file: Watched<FileFacts>;
+  /** 是不是 iPhone 的摆法（手指、没有底边、会滑动隐藏）。 */
+  touch: boolean;
+}
+
+export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string };
+/** 现在开着什么。同时最多一层、一块。 */
+export interface ChromeState { layer: Layer | null; block: BlockId | null; popped: boolean; reviewing: boolean; away: boolean }
+/**
+ * `covered`：浮着的东西压住内容元素的四边各多少（「看全部」、正文留白用它）。内容元素大小变了以后不替编辑器挪画面：
+ * 订这一项的要自己把正在弄的那样东西、光标挪进看得见的地方。
+ * 内容元素改完大小才叫；靠 ResizeObserver 记尺寸的（白板的相机）晚一帧才知道，挪画面放到下一帧。
+ */
+export interface Layout { wide: boolean; dock: 'none' | 'right' | 'bottom' | 'float'; covered: { top: number; right: number; bottom: number; left: number } }
+
+/**
+ * 外框画的按钮不抢焦点（正在打的字、键盘都留着），根上带 `data-wb-chrome`。
+ * Esc：有层或块开着时外框先收最上面的一样并吃掉这一下；没有才轮到编辑器。点旁边：收掉层，这一下照样落到内容上（选中、放光标），
+ * 但不再算一次「点空白」：手机上收层的那一点不切换藏和现。
+ */
+export interface Chrome {
+  bottom(bar: Bottom | null): void;
+  phoneMode(bar: PhoneMode | null): void;
+  review(bar: Review | null): void;
+  selection(bar: Selection | null): void;
+  /** 选中条、贴着出的框所指的东西在画面上动了。可以每帧调。 */
+  moved(): void;
+  /** 贴着出一张；别人放着的先收掉，并叫它的 `closed()`。回答只收自己这一张的函数，已经换成别人的就不动。 */
+  near(float: Near): () => void;
+  /** 右键、长按：在那一点平铺一层。里面办完一件事还开着的，再问一次 `rows()`。 */
+  menu(at: { x: number; y: number }, rows: () => Rows): void;
+  assistant(counts: Assistant): void;
+  block(id: BlockId, block: Block | null): void;
+  /** 常驻在右边的一列（图片的图层和属性）；有它时临时的一块停下面。 */
+  side(panel: { width: number; content: Mount } | null): void;
+  versions(list: Versions | null): void;
+  /** 右上那颗眼睛：`on` 是标记看得见。内容上没有可藏的标记又没藏着时交 null；看旧版本时外框自己不摆。 */
+  marks(toggle: { on: boolean; toggle(): void } | null): void;
+  /** 打开一块（角上的标记、批注里的面板卡片）；再开同一块不关。 */
+  open(block: BlockId, tab?: string): void;
+  /** 收最上面的一样（层，再是块）。回答收了没有。Esc、点旁边外框自己会办。 */
+  close(): boolean;
+  /** 自定义内容里刚带人去了内容上的某处：收掉当时开着的层；窄的时候连块也收。到了还要开线程的，先调这个再调 `near`。 */
+  went(): void;
+  /** iPhone：刚改了东西（左下出撤销，几秒后淡）。撤销、重做取底边里 id 为 `undo`、`redo` 的两颗。 */
+  changed(): void;
+  /** 底中一闪的一句（缩放以后的「45% · 看全部」）。 */
+  hint(text: string, run?: () => void): void;
+  motion: { finger(phase: 'down' | 'move' | 'up', x: number, y: number): void; scrolled(top: number, max: number): void; hold(held: boolean): void };
+  state: Watched<ChromeState>;
+  layout: Watched<Layout>;
+  destroy(): void;
+}
+
+export type MountChrome = (options: ChromeOptions) => Chrome;

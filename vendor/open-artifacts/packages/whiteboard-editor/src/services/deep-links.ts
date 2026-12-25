@@ -1,19 +1,23 @@
+// 已修改（Coda Artifacts）：打开时指着的元素不在了，照平时打开的样子摆，不把整块缩到看不清。正在看旧版本时先回到现在的。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Links that open the board at an element: a page opened at
  * `#element=<id>` shows that element once the board is shown (instead of
- * the remembered view or a fit of the whole board), and a later change of
+ * the remembered view or the one a board opens with), and a later change of
  * the fragment, or the Shell's `goto_element` command (its own address
  * changed), goes there as a link on the board does (Back returns).
  *
- * An element that is not on the board shows the whole board and says so.
+ * An element that is not on the board says so; a page opened at it shows what a board opens with.
  */
 
 import { elementAnchorId, type ElementId } from '@openartifactsai/whiteboard-core';
 import type { ChromeCommand } from '@openartifactsai/runtime';
 import { useBoard } from '../state/board.ts';
+import { backToNow } from '../state/looking-back.ts';
 import { announce, notify } from './announce.ts';
-import { fitBoard, goToElement, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
+import { goToElement, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
+import { showOpeningView } from './opening-view.ts';
 import { onShellCommand } from './shell.ts';
+import { boardScope } from './storage-scope.ts';
 
 /** The element the page was opened at (`#element=<id>`), if any. */
 export function openedAtElement(): ElementId | undefined {
@@ -38,10 +42,11 @@ export function startElementDeepLinks(): () => void {
     const { id, first } = pending;
     pending = undefined;
     if (goToElement(id, first ? { glide: false, back: false } : {})) return;
-    if (first) fitBoard();
+    if (first) showOpeningView(boardScope());
     sayMissing();
   };
   const go = (id: ElementId): void => {
+    backToNow(); // The element is one of the board as it is now.
     pending = { id, first: pending?.first ?? false };
     show();
   };

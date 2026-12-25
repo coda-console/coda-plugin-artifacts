@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：事件盾拦下的按下和 Esc 转告界面外框（ca-press、ca-escape）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Where the comments UI draws: a shadow root carrying its own stylesheet (comments-css.ts, compiled from
  * comments.css), so its class strings mean what they mean there and never meet the editor's own Tailwind.
@@ -37,6 +38,8 @@ function shieldOf(win: Window & typeof globalThis): Shield {
         closeMenus();
         return;
       }
+      // Coda Artifacts: the shield keeps this press from the page, so the chrome is told of it (it closes what is open beside it).
+      win.dispatchEvent(new win.CustomEvent('ca-press', { detail: event.composedPath() }));
       const target = event.composedPath()[0];
       if (!(target instanceof win.Element) || !target.closest('[data-cds=Menu], [data-popup-open]')) closeMenus();
     },
@@ -157,12 +160,20 @@ export function CommentsLayer({ className, style, inline = false, onEscape, chil
       onKeyUp={stop}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key !== 'Escape') return;
+        if (isComposingKey(event.nativeEvent) || event.key !== 'Escape') return;
         if (closeMenus()) {
           event.preventDefault();
           return;
         }
-        if (!event.defaultPrevented && !isComposingKey(event.nativeEvent) && onEscape?.()) event.preventDefault();
+        // Coda Artifacts: what the chrome has open over the content closes before anything in here.
+        const view = (event.target as Element).ownerDocument.defaultView;
+        if (view && !event.defaultPrevented && !view.dispatchEvent(new view.CustomEvent('ca-escape', { cancelable: true }))) {
+          event.preventDefault();
+          return;
+        }
+        if (!event.defaultPrevented && onEscape?.()) event.preventDefault();
+        // Coda Artifacts: nothing in here used it: the chrome's block takes it, which the shield keeps from the page.
+        if (view && !event.nativeEvent.defaultPrevented) view.dispatchEvent(new view.CustomEvent('ca-escape-left', { detail: event.nativeEvent }));
       }}
     >
       <CdsRootContext.Provider value={{ container: portal, dark }}>

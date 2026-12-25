@@ -1,0 +1,166 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 外框的样式。跟着外框一起插进页面、一起拿走（两个编辑器各自的样式表是按 media 开关的，不能放那里）。
+ * 颜色跟宿主的主题变量，没有时按系统深浅取。尺寸见 docs/design.md「尺寸」。
+ */
+export const CHROME_CSS = `
+.ca-chrome {
+  --cc-raised: var(--coda-card, #fff);
+  --cc-ground: var(--coda-background, #f6f6f7);
+  --cc-fg: var(--coda-foreground, #1d1d1f);
+  --cc-dim: var(--coda-secondary, #66666b);
+  --cc-line: var(--coda-separator, rgba(0, 0, 0, 0.1));
+  --cc-fill: var(--coda-hover, rgba(0, 0, 0, 0.055));
+  --cc-accent: var(--coda-accent, #007aff);
+  --cc-warn: var(--coda-red, #b84d00);
+  --cc-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 3px 10px rgba(0, 0, 0, 0.09);
+  --cc-h: 28px;
+  --cc-right: 0px;
+  --cc-side: 0px;
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--cc-fg);
+  font: var(--coda-font-size, 13px) / 1.3 -apple-system, BlinkMacSystemFont, 'PingFang SC', system-ui, sans-serif;
+  text-align: left;
+  -webkit-font-smoothing: antialiased;
+}
+@media (prefers-color-scheme: dark) {
+  .ca-chrome {
+    --cc-raised: var(--coda-card, #2c2c2e);
+    --cc-ground: var(--coda-background, #1e1e1e);
+    --cc-fg: var(--coda-foreground, #ececee);
+    --cc-dim: var(--coda-secondary, #a3a3a8);
+    --cc-line: var(--coda-separator, rgba(255, 255, 255, 0.12));
+    --cc-fill: var(--coda-hover, rgba(255, 255, 255, 0.09));
+    --cc-accent: var(--coda-accent, #0a84ff);
+    --cc-warn: var(--coda-red, #ff9f0a);
+    --cc-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 3px 10px rgba(0, 0, 0, 0.4);
+  }
+}
+.ca-chrome.cc-touch { --cc-h: 44px; font-size: 15px; }
+.ca-chrome *, .ca-chrome *::before, .ca-chrome *::after { box-sizing: border-box; }
+.ca-chrome [hidden] { display: none !important; }
+.cc-probe { position: absolute; width: 0; height: 0; visibility: hidden; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+
+.cc-float { position: absolute; display: flex; align-items: center; width: max-content; background: var(--cc-raised); box-shadow: var(--cc-shadow); border-radius: 12px; pointer-events: auto; }
+.cc-chip { height: 28px; border-radius: 7px; top: calc(8px + env(safe-area-inset-top, 0px)); --cc-h: 28px; transition: opacity 0.15s; }
+.cc-touch .cc-chip { height: 32px; --cc-h: 32px; }
+.cc-touch .cc-chip .cc-b { min-width: 44px; }
+.cc-touch .cc-chip .cc-b::after { content: ''; position: absolute; inset: -6px 0; }
+.cc-tl { left: calc(8px + env(safe-area-inset-left, 0px)); }
+.cc-tr { right: calc(8px + var(--cc-right) + env(safe-area-inset-right, 0px)); }
+.cc-bar { left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); height: 40px; max-width: calc(100% - var(--cc-right) - 16px); padding: 0 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.cc-touch .cc-bar { height: 44px; padding: 0 4px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
+/* 看旧版本而地方不够：间距收紧，「回到这一版」「看现在的」不用滑就看得到。 */
+.cc-bar.cc-tight { padding: 0 3px; }
+.cc-bar.cc-tight .cc-b.cc-t { padding: 0 5px; }
+.cc-bar.cc-tight .cc-sep { margin: 0 1px; }
+/* 手指点的按钮不缩小：两颗箭头往中间那行字上叠一点。 */
+.cc-touch .cc-bar.cc-tight [data-id="prev"] { margin-right: -8px; }
+.cc-touch .cc-bar.cc-tight [data-id="next"] { margin-left: -8px; }
+.cc-bar .cc-b.cc-t.cc-two { flex-direction: column; gap: 0; padding: 0 1px; white-space: pre; font-size: 11px; line-height: 14px; }
+.cc-bar .cc-b.cc-t.cc-two.cc-many { line-height: 10px; }
+.cc-bar::-webkit-scrollbar { display: none; }
+.cc-bar > * { flex: none; }
+/* 渐隐是贴在两头的两块，不占地方；后面没有了就看不见。 */
+.cc-bar::before, .cc-bar::after, .cc-pop::before, .cc-pop::after, .cc-tabs::before, .cc-tabs::after { content: ''; position: sticky; z-index: 1; flex: none; align-self: stretch; width: 28px; margin: 0; opacity: 0; pointer-events: none; transition: opacity 0.12s; }
+.cc-bar::before, .cc-pop::before { left: -6px; margin-right: -28px; background: linear-gradient(to right, var(--cc-raised) 25%, transparent); }
+.cc-bar::after, .cc-pop::after { right: -6px; margin-left: -28px; background: linear-gradient(to left, var(--cc-raised) 25%, transparent); }
+.cc-bar.cc-more-l::before, .cc-bar.cc-more-r::after, .cc-pop.cc-more-l::before, .cc-pop.cc-more-r::after, .cc-tabs.cc-more-l::before, .cc-tabs.cc-more-r::after { opacity: 1; }
+.cc-plus { right: calc(16px + var(--cc-right) + env(safe-area-inset-right, 0px)); bottom: max(16px, env(safe-area-inset-bottom, 0px)); border-radius: 22px; transition: opacity 0.15s; }
+.cc-plus .cc-b { border-radius: 22px; }
+.cc-plus .cc-b.cc-t { padding: 0 16px; font-weight: 600; }
+.cc-undo { top: auto; left: calc(16px + env(safe-area-inset-left, 0px)); }
+.cc-pop { height: 40px; padding: 0 6px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; }
+.cc-pop > * { flex: none; }
+.cc-touch .cc-pop { height: 44px; padding: 0 4px; }
+.cc-hint { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); padding: 0 4px; }
+.cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus { opacity: 0; pointer-events: none; }
+@media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
+
+.cc-b { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; height: var(--cc-h); min-width: var(--cc-h); padding: 0; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-weight: 450; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+/* 只是一段字：没有悬停底色和手形；点按落到它下面，两头的箭头往它上面叠的那一截归箭头。 */
+.cc-b.cc-still { cursor: default; pointer-events: none; }
+.cc-b.cc-t { padding: 0 8px; }
+/* 触屏上点完悬停不走，灰底看着像选中：悬停的样子只给真有指针的。 */
+@media (hover: hover) { .cc-b:hover:not(:disabled) { background: var(--cc-fill); } }
+.cc-b.cc-on { background: color-mix(in srgb, var(--cc-accent) 14%, transparent); color: var(--cc-accent); }
+.cc-b:disabled { opacity: 0.4; cursor: default; }
+.cc-b:focus-visible, .cc-field input:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
+.cc-b.cc-solid { background: var(--cc-accent); color: #fff; padding: 0 12px; font-weight: 600; }
+.cc-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.333; stroke-linecap: round; stroke-linejoin: round; }
+.cc-icon-24 { stroke-width: 1.8; }
+.cc-swatch { width: 18px; height: 18px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.5); }
+.cc-swatches .cc-on .cc-swatch { outline: 2px solid var(--cc-accent); outline-offset: 2px; }
+.cc-sep { width: 1px; height: 16px; margin: 0 4px; background: var(--cc-line); flex: none; }
+.cc-seg { display: flex; flex: none; background: var(--cc-fill); border-radius: 7px; }
+.cc-seg .cc-b { flex: 1; color: var(--cc-dim); }
+.cc-seg .cc-b.cc-on { background: var(--cc-raised); color: var(--cc-fg); box-shadow: var(--cc-shadow); }
+.cc-swatches { display: flex; flex-wrap: wrap; }
+.cc-count { font-style: normal; font-variant-numeric: tabular-nums; }
+.cc-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cc-accent); flex: none; }
+.cc-name { flex: 0 1 auto; min-width: 0; max-width: 44vw; padding: 0 7px; font-weight: 600; }
+.cc-name .cc-text { display: flex; min-width: 0; }
+/* 先省中间；中间省完了还挤，尾巴也省。 */
+.cc-name .cc-lead { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.cc-name .cc-tail { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.cc-name .cc-icon { margin: 0 -4px 0 -4px; color: var(--cc-dim); }
+.cc-problem { display: flex; align-items: center; min-width: 0; padding-left: 4px; color: var(--cc-warn); white-space: nowrap; }
+/* 没有按钮跟着的那一句（只能看），右边别贴着框。 */
+.cc-problem:has(> [hidden]) { padding-right: 6px; }
+/* 挤的时候那句话省略，「重试」总在框里。 */
+.cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 36px); }
+.cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
+.cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
+.cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }
+.ca-chrome .cc-chip.cc-whole { top: calc(14px + var(--cc-h) + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); height: auto; max-width: min(360px, calc(100% - var(--cc-right) - 16px)); padding: 8px 10px; color: var(--cc-warn); white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.cc-recent { justify-content: flex-start; gap: 8px; padding: 0 10px; }
+.cc-recent .cc-text { overflow: hidden; text-overflow: ellipsis; }
+.cc-recent small { color: var(--cc-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+
+.cc-layer { flex-direction: column; align-items: stretch; gap: 2px; padding: 4px; min-width: 176px; max-width: min(320px, calc(100% - 16px)); overflow: auto; overscroll-behavior: contain; z-index: 2; }
+.cc-layer > * { flex: none; }
+.cc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.cc-layer .cc-row.cc-one > .cc-b { flex: 1; justify-content: flex-start; padding: 0 10px; }
+.cc-row > .cc-seg, .cc-row > .cc-field, .cc-row > .cc-custom { flex: 1; }
+.cc-layer[data-layer="add"] .cc-b.cc-t { flex-direction: column; gap: 0; min-width: 56px; font-size: 12px; }
+.cc-switch { justify-content: space-between; gap: 12px; }
+.cc-track { position: relative; width: 26px; height: 16px; border-radius: 8px; background: var(--cc-line); flex: none; }
+.cc-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }
+.cc-switch[aria-checked="true"] .cc-track { background: var(--cc-accent); }
+.cc-switch[aria-checked="true"] .cc-track::after { left: 12px; }
+.cc-field { display: flex; align-items: center; gap: 8px; height: var(--cc-h); padding: 0 8px; }
+.cc-field input { flex: 1; min-width: 0; height: 24px; border: 1px solid var(--cc-line); border-radius: 7px; background: none; color: inherit; font: inherit; padding: 0 8px; }
+.cc-touch .cc-field input { height: 32px; font-size: 16px; }
+.cc-head { padding: 6px 10px 4px; min-width: 0; }
+.cc-head b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.cc-head small { display: block; font-size: 11px; color: var(--cc-dim); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.cc-touch .cc-head small { font-size: 12px; }
+.cc-section { margin: 0; padding: 6px 10px 2px; font-size: 11px; font-weight: 500; color: var(--cc-dim); border-top: 1px solid var(--cc-line); }
+.cc-versions { display: flex; flex-direction: column; max-height: calc(var(--cc-h) * 4.5); overflow: auto; overscroll-behavior: contain; }
+.cc-versions .cc-b { flex: none; justify-content: flex-start; gap: 8px; padding: 0 10px; }
+.cc-versions small { color: var(--cc-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.cc-touch .cc-recent small, .cc-touch .cc-versions small { font-size: 12px; }
+
+.cc-near { flex-direction: column; align-items: stretch; width: min(288px, calc(100% - 16px)); max-height: 60%; overflow: auto; z-index: 1; }
+.cc-touch .cc-near { left: 0; right: 0; bottom: 0; width: auto; border-radius: 12px 12px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+
+.cc-block { position: absolute; display: flex; flex-direction: column; min-height: 0; background: var(--cc-raised); pointer-events: auto; }
+.cc-dock-right { top: 0; bottom: 0; right: var(--cc-side); width: 280px; border-left: 1px solid var(--cc-line); padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+.cc-dock-bottom { left: 0; right: var(--cc-side); border-top: 1px solid var(--cc-line); box-shadow: 0 -3px 10px rgba(0, 0, 0, 0.05); }
+.cc-dock-float { width: 280px; max-height: 60%; border-radius: 12px; box-shadow: var(--cc-shadow); overflow: hidden; }
+.cc-dock-float .cc-block-head { cursor: move; touch-action: none; }
+.cc-block-head { display: flex; flex: none; align-items: center; gap: 4px; padding: 4px 4px 0 16px; font-weight: 600; white-space: nowrap; }
+.cc-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; margin-left: -8px; }
+.cc-tabs .cc-b { color: var(--cc-dim); }
+.cc-tabs .cc-b[aria-selected="true"] { color: var(--cc-fg); background: var(--cc-fill); }
+.cc-tabs::before { left: 0; margin-right: -28px; background: linear-gradient(to right, var(--cc-raised) 25%, transparent); }
+.cc-tabs::after { right: 0; margin-left: -28px; background: linear-gradient(to left, var(--cc-raised) 25%, transparent); }
+.cc-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cc-block-host { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.cc-block-body { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.cc-side { position: absolute; top: 0; right: 0; bottom: 0; overflow: auto; background: var(--cc-ground); border-left: 1px solid var(--cc-line); pointer-events: auto; }
+`;

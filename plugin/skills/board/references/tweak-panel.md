@@ -9,7 +9,7 @@
 
 `{ title, controls, compute?, presets? }`。控件 1 到 3 个为宜（最多 8）；预设 `{ label, inputs }` 最多 4 个。
 
-- 用人的话起名：「松紧」「主次」，不是「gap 系数」。
+- 用人的话起名：「松紧」「主次」，不是「gap 系数」。`title` 八个字以内（几块面板的名字排成一行）。同一件事接着在原来那条批注上给，新的换掉旧的；另一件事才另开。
 - `value` 是**现在的样子**：打开面板什么都不变。量不出现状的（目标版式、整体风格），用 `kit.toward` 做成 0 起步的滑块，或给 `choice` 一项「原样」。
 
 | `kind` | 字段（另有 `id`、`label`、`when?`） | 取值 |
@@ -32,6 +32,7 @@
 
 - 回答一组改动，同写工具（`set`、`update`、`delete`，不带 `ifMatch`），可以删元素、加新元素、改 `board/meta` 的 `order`；里面的 `title`（白板标题）改不了，采纳后撤销退不回来。
 - `artifact.docs`：路径 → 文档，只读；`artifact.boxes`：元素编号 → 量出来的 `{ x, y, w, h }`（便签、文字的高度随字数长）。
+- **顺序按位置算，不按固定编号**。人在预览里拖过东西才有 `artifact.arranged = { before, after }`（编号 → 框，拖前、放下后**画着**的位置）：按 `artifact.arranged?.after[id] ?? kit.box(id)` 排，整排的左上角用 `before`。
 - 要同步返回；没有网络、页面、存储。限额：源码 48 KB、整个方案 64 KB、200 条改动、每次 250 毫秒。
 - 源码里不能出现 `import` 这个词（注释里也不行）；没有 `console`、计时器，也没有「现在」：`new Date()`、`Date.now()` 会报错，给定日期（`new Date('2027-03-18')`）照常能算。
 - 人没动过的控件什么都别写。`text` 控件和打开时的 `value` 比，一样就跳过：`inputs.title === '原标题' ? [] : kit.texts({ t1: inputs.title })`。不然人后来改过的标题，调别的控件时会被旧字盖回去。
@@ -141,7 +142,7 @@ function (inputs, artifact, kit) {
 
 ```json
 {
-  "title": "风险便签的松紧和主次",
+  "title": "风险便签版面",
   "controls": [
     {"id": "feel", "kind": "pad", "label": "版面", "x": {"ends": ["紧凑", "疏朗"]}, "y": {"ends": ["规整", "随意"]}, "value": {"x": 0.5, "y": 0}},
     {"id": "rank", "kind": "slider", "label": "主次", "ends": ["一视同仁", "突出第一个"], "min": 0, "max": 1, "step": 0.05, "value": 0}

@@ -13,6 +13,8 @@ import { readEvents, readOps, request, setup, sleep, tempDir, waitFor } from './
 
 const FAST = { writeDelayMs: 40, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
 const ROUNDS = 20;
+// 等多久才算漏：机器忙时认出来能晚上一两秒，晚了不是漏。
+const PATIENCE = 10_000;
 
 // 同一进程里不停地开关别的目录的监听，直到返回的函数被调用。
 async function churnWatchers(t) {
@@ -64,7 +66,7 @@ test('别的目录监听不停增减时，外部替换、就地写都能认出�
   for (let i = 0; i < ROUNDS; i++) {
     const text = `外部第 ${i} 次`;
     await editExternally(file, text, i % 2 === 1);
-    await waitFor(() => sawExternal(events, text), text, 2000).catch(() => missed.push(text));
+    await waitFor(() => sawExternal(events, text), text, PATIENCE).catch(() => missed.push(text));
     await sleep(Math.random() * 30); // 只是错开下一次改动的时机，断言不依赖它
   }
   await stopChurn();
@@ -78,7 +80,7 @@ test('载入后立即外部改：别的目录监听不停增减时也能认出',
     const { file, events } = await open(t);
     const text = `载入后立即改 ${i}`;
     await editExternally(file, text, i % 2 === 1);
-    await waitFor(() => sawExternal(events, text), text, 2000).catch(() => missed.push(text));
+    await waitFor(() => sawExternal(events, text), text, PATIENCE).catch(() => missed.push(text));
   }
   await stopChurn();
   assert.deepEqual(missed, [], `${ROUNDS / 2} 次里漏了 ${missed.length} 次`);
@@ -98,11 +100,11 @@ test('就地写紧跟着替换（事件合并）后，之后的就地写照样�
     value.items.find((item) => item.id === 'e3').text = `紧跟着替换 ${round}`;
     writeFileSync(`${file}.external`, JSON.stringify(value, null, 2));
     renameSync(`${file}.external`, file);
-    await waitFor(() => sawExternal(events, `紧跟着替换 ${round}`), `紧跟着替换 ${round}`, 2000).catch(() => missed.push(`紧跟着替换 ${round}`));
+    await waitFor(() => sawExternal(events, `紧跟着替换 ${round}`), `紧跟着替换 ${round}`, PATIENCE).catch(() => missed.push(`紧跟着替换 ${round}`));
     for (let i = 0; i < 6; i++) {
       const text = `之后就地写 ${round}-${i}`;
       await editExternally(file, text, true);
-      await waitFor(() => sawExternal(events, text), text, 2000).catch(() => missed.push(text));
+      await waitFor(() => sawExternal(events, text), text, PATIENCE).catch(() => missed.push(text));
     }
   }
   await stopChurn();

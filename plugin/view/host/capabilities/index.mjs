@@ -6,6 +6,7 @@
 // - agent：外壳选定的会话（默认是这一页的会话）。可用（available），不唤醒（wakesIdle 为 false：coda.tell 是知会，会话下一轮才读到），不跟踪请求。
 //   有了它，编辑器的批注卡片才显示「发给助手」，工具栏才有「向助手提问」；Ask 的请求经模块的 /ask 用 coda.tell 发到那个会话。
 //   请求原文随投递记录存在模块里，外壳按投递编号重发（resendAsk）。
+// - recipients（OA 契约之外，我们加的）：发给哪个会话，和外壳栏的下拉框是同一份（recipients.mjs，经 createCapabilities 的参数给进来）。
 // - user：查看者是 owner。room 不给：编辑器里的多人协作已裁掉，不再要它。
 // - history：接模块的版本（history.mjs）：默认只列这一页的会话的版本，编辑器的版本面板里切到全部；恢复经模块写进缓冲层。
 // - proposals（OA 契约之外，我们加的）：助手留在批注上的可调方案（proposals.mjs）：列出、按取值算效果、采纳。
@@ -31,8 +32,8 @@ const noop = () => () => {};
  * 一项能力报给外壳的（写有了结果等），别的几项也听得到：可调面板要等文字写完才有依据。
  * 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。回答各项 { capability, … }，按能力名放。
  */
-export async function connectFile({ id, session, target, signal, report, connect, versionText }) {
-  const comments = connectComments({ id, session, target });
+export async function connectFile({ id, session, target, recipients, signal, report, connect, versionText }) {
+  const comments = connectComments({ id, session, target, recipients });
   const history = connectHistory({ id, session, show: versionText });
   const tell = (event) => {
     if (!signal.aborted) report(event);

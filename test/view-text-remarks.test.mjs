@@ -1,7 +1,7 @@
 // 文档的批注和版本，宿主这一侧：锚和编辑器的字符串之间的换算、只在没被别人挪过时才挪、文字能力多出来的几问（都留、存完没有、是不是最新）、
 // 两份文字并成一列给人看。接真实的缓冲层和批注，视图的 fetch 接到 files 服务的处理函数上。
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -13,9 +13,8 @@ import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { textComments, textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { connectText } from '../plugin/view/host/capabilities/text.mjs';
 import { WORDS } from '../vendor/open-artifacts/packages/markdown-editor/src/choices.ts';
-import { DRAFT, createKeeper } from '../vendor/open-artifacts/packages/markdown-editor/src/keeper.ts';
+import { createKeeper, draftSlot } from '../vendor/open-artifacts/packages/markdown-editor/src/keeper.ts';
 import { post } from '../vendor/open-artifacts/packages/markdown-editor/src/posting.ts';
-import { folded } from '../vendor/open-artifacts/packages/markdown-editor/src/folded.ts';
 import { setup, waitFor } from './support/mock-coda.mjs';
 import { SERVICE } from './support/view-db.mjs';
 import { fakeEditor } from './support/sync-world.mjs';
@@ -53,7 +52,7 @@ async function start(t, content = DOC, timing = {}) {
   });
   const others = (next) => buffer.write(id, [{ op: 'set', path: TEXT_PATH, data: { text: next } }], { actor: 'agent', session: 's1' });
   const now = async () => (await buffer.snapshot(id)).documents.find((doc) => doc.path === TEXT_PATH).data.text;
-  return { buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability), text: text.capability, others };
+  return { file: join(env.workspace, 'notes.md'), buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability), text: text.capability, others };
 }
 const range = (text, quote) => ({ from: text.indexOf(quote), to: text.indexOf(quote) + quote.length });
 
@@ -127,7 +126,7 @@ async function writing(t, timing) {
   keeper.moved([{ oldStart: 0, oldEnd: DOC.length, newStart: 0, newEnd: editor.text().length }], true, () => DOC);
   binding.edited();
   draft = tools.anchor(editor.text(), range(editor.text(), '（待定）'));
-  keeper.hold({ draft, parked: null });
+  keeper.hold([draft]);
   return {
     ...env, editor, binding, made,
     leave(to) {
@@ -189,7 +188,7 @@ test('正文一直交不上：批注不建、说明原因；连上了再点一�
 });
 
 test('等的时候人取消了、搁下了：不再建，后来连上了也不会冒出来', async (t) => {
-  for (const [to, message] of [['gone', WORDS.dropped], ['parked', WORDS.untaken]]) {
+  for (const [to, message] of [['gone', WORDS.dropped], ['put away', WORDS.untaken]]) {
     const env = await writing(t);
     env.net.how = () => 'request';
     const sending = env.send();
@@ -228,12 +227,18 @@ test('和现在比：改了的行标出改了哪几个字；整行都换了、�
   assert.deepEqual(compareLines('', ''), []);
 });
 
-test('对比里一长段没变的收起来，两头各留几行；只差几行的不收', () => {
-  const same = (n) => Array.from({ length: n }, (_, k) => ({ kind: 'same', text: String(k) }));
-  const changed = { kind: 'new', text: '新' };
-  const shape = (rows) => folded(rows, 3).map((part) => ('rows' in part ? part.rows.length : -part.folded.length));
-  assert.deepEqual(shape([...same(20), changed, ...same(20), changed, ...same(20)]), [-17, 3, 1, 3, -14, 3, 1, 3, -17]);
-  assert.deepEqual(shape([...same(6), changed, ...same(9), changed]), [6, 1, 9, 1]);
-  const rows = [...same(50), changed, ...same(50)];
-  assert.deepEqual(folded(rows, 3).flatMap((part) => part.rows ?? part.folded), rows, '一行不少');
+test('文件不在了：接着的编辑器听到 gone，放回来再听到一次；字照样交给模块', async (t) => {
+  const { file, text, now } = await start(t);
+  const editor = fakeEditor(text.current());
+  const seen = [];
+  const binding = text.attach(editor, ({ status, gone }) => seen.push([status, gone]));
+  await rm(file);
+  await waitFor(() => seen.at(-1)?.[1] === true, '听到文件不在了');
+  editor.replace(0, 0, '新');
+  binding.edited();
+  assert.equal(await binding.settled(), true, '模块收下了，只是写不进文件');
+  assert.equal(await now(), `新${DOC}`);
+  assert.deepEqual(seen.at(-1), ['saved', true]);
+  await writeFile(file, DOC);
+  await waitFor(() => seen.at(-1)[1] === false, '听到文件回来了');
 });

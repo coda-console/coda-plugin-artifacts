@@ -186,9 +186,9 @@ export function createRuntime({ state, buffer }) {
   };
 
   // 回执给调用方看的样子。取值里的大字段在版本记录里是引用，这里解开（读不了的见 history.mjs 的 inputsOf）。
-  const receiptFor = async (id, { operation, version, at, actor, session, changed, proposal, inputs, item }) => ({
+  const receiptFor = async (id, { operation, version, at, actor, session, changed, proposal, thread, inputs, item }) => ({
     operation, version, at, actor, session, changed,
-    ...(proposal ? { proposal } : {}),
+    ...(proposal ? { proposal, ...(thread ? { thread } : {}) } : {}),
     ...(inputs !== undefined ? await inputsOf(state, id, inputs) : {}),
     ...(item ? { item } : {}),
   });
@@ -209,13 +209,18 @@ export function createRuntime({ state, buffer }) {
     /** 读一份（先核对磁盘），这个会话的依据记到读到的这一版。回答缓冲层的快照。 */
     async snapshot(id, { session }) {
       const snapshot = await buffer.snapshot(id, { checkDisk: true });
-      await advance(id, session, snapshot.version);
+      await advance(id, session, snapshot.version, !snapshot.problem);
       return snapshot;
     },
     /** 这个会话现在的依据 { version, tag? }（交给 unchangedSince）；没有记录为 null。 */
     basisOf: async (id, session) => {
       const { basis, tag } = await entryOf(id, session);
       return isVersion(basis) ? { version: basis, ...(tag === undefined ? {} : { tag }) } : null;
+    },
+    /** 最近一次完整读到的版本；自己的写入只前移写入依据。 */
+    async wholeVersionOf(id, session) {
+      const { whole } = await entryOf(id, session);
+      return isVersion(whole) ? whole : null;
     },
     /**
      * 看全过：这个会话把这份东西完整读到过（没有读不出来的部分）。整份覆盖的写法只给看全过的会话用（docs/runtime.md 第 3 节「没看过的内容不能覆盖」）。
@@ -317,7 +322,7 @@ export function createRuntime({ state, buffer }) {
         operation: {
           id: operation,
           request,
-          ...(info ? { proposal: { id: proposal, title: String(info.title ?? '') }, proposalSession: info.session ?? null, inputs: inputs ?? {} } : {}),
+          ...(info ? { proposal: { id: proposal, title: String(info.title ?? '') }, proposalSession: info.session ?? null, ...(info.thread ? { thread: info.thread } : {}), inputs: inputs ?? {} } : {}),
         },
       });
       // 带方案的提交和批注的改动（删批注、换面板）排同一个队列：核对过面板到写进去之间插不进它们。

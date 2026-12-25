@@ -1,0 +1,42 @@
+/* 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。 */
+/* 白板自己画的几块（blocks.tsx）。底色、圆角、阴影是外框那一层的，这里只管里面；颜色直接用主题变量 --wbc-*：--color-chrome-* 只在别处也用到时才进产物。 */
+.wb-tools-stickers, .wb-tools-link, .wb-tools-list { display: flex; flex-direction: column; min-width: 0; color: var(--wbc-fg); font-size: 14px; }
+.wb-tools-stickers { gap: 4px; }
+.wb-tools-link { gap: 2px; }
+.wb-tools-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+
+.wb-tools-field { flex: none; min-width: 0; width: 100%; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--wbc-field); box-shadow: inset 0 0 0 1px var(--wbc-field-ring); color: inherit; font: inherit; outline: none; -webkit-appearance: none; appearance: none; }
+.wb-tools-row > .wb-tools-field { flex: 1; }
+.wb-tools-field::placeholder { color: var(--wbc-muted); opacity: 1; }
+.wb-tools-field:focus-visible { box-shadow: inset 0 0 0 2px var(--color-chrome-accent, #257de0); }
+.wb-tools-button { flex: none; height: 32px; padding: 0 10px; border-radius: 8px; color: var(--wbc-fg); font: inherit; }
+.wb-tools-button[data-main] { background: var(--wbc-pressed); color: var(--wbc-pressed-fg); }
+.wb-tools-note { margin: 0; padding: 4px 10px; color: var(--wbc-muted); font-size: 12px; }
+
+.wb-tools-line { position: relative; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 10px; border-radius: 8px; color: inherit; font: inherit; text-align: start; }
+.wb-tools-line > span:not([aria-hidden]) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wb-tools-line > small { color: var(--wbc-muted); font-size: 12px; }
+.wb-tools-line[data-hidden] { color: var(--wbc-muted); }
+.wb-tools-line[aria-pressed='true'] { background: var(--wbc-pressed); color: var(--wbc-pressed-fg); }
+.wb-tools-line > input[type='color'] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; }
+.wb-tools-wheel { flex: none; width: 18px; height: 18px; border-radius: 50%; background: conic-gradient(#e5484d, #f76b15, #e2a336, #30a46c, #0090ff, #8e4ec6, #e5484d); }
+.wb-tools-thumb { flex: none; width: 16px; height: 16px; }
+
+/* 几十颗贴纸不把那一层撑宽。 */
+.wb-tools-stickers:has(> .wb-tools-strip) { width: 0; min-width: 100%; }
+.wb-tools-strip { display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.wb-tools-strip::-webkit-scrollbar { display: none; }
+.wb-tools-cell { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 8px; }
+
+:is(.wb-tools-line, .wb-tools-button, .wb-tools-cell):focus-visible { outline: 2px solid var(--color-chrome-accent, #257de0); outline-offset: -2px; }
+.wb-tools-line:focus-within:has(input:focus-visible) { outline: 2px solid var(--color-chrome-accent, #257de0); outline-offset: -2px; }
+@media (hover: hover) {
+  :is(.wb-tools-line:not([aria-pressed='true']), .wb-tools-button:not([data-main]), .wb-tools-cell):hover { background: var(--wbc-hover); }
+}
+/* 手指：每一颗都 44；输入框 16px 起，不然 iPhone 一点进去就放大整页。是不是手指由外框说了算，不看浏览器报的指针。 */
+.cc-touch .wb-tools-field { height: 44px; font-size: 16px; }
+.cc-touch .wb-tools-button { min-width: 44px; height: 44px; }
+.cc-touch .wb-tools-line { min-height: 44px; }
+.cc-touch .wb-tools-cell { width: 44px; height: 44px; }
+.cc-touch .wb-tools-video button { min-width: 44px; min-height: 44px; }
+.cc-touch .wb-tools-video > span > div, .cc-touch .wb-tools-video > span > div > div { height: 44px; }

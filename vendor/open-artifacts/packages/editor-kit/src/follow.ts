@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉 held、heldChanged（看板者跟随别人时暂停跟随 agent，随多人协作裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉 held、heldChanged（看板者跟随别人时暂停跟随 agent，随多人协作裁掉）。加 added：宿主说不出助手在不在忙时，只记助手加了什么，不动画面。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Following the agent's work on a canvas.
  *
@@ -17,6 +17,9 @@
  * The agent can also ask to show a place (`showing`). While the viewer has
  * not taken over, the camera goes there (`goShown`) and the framing of fresh
  * work stands aside; after they have, it stays put until the agent's next run.
+ *
+ * A host that cannot tell when the agent works says only what the agent added
+ * (`added`): that is counted and nothing moves the camera until they ask.
  *
  * Pure: time, timers, the camera and the canvas come from a
  * {@link FollowHost}, so it runs under a fake clock in tests.
@@ -143,6 +146,8 @@ export interface Follower {
   working(busy: boolean): void;
   /** The canvas changed from elsewhere (the agent). */
   remoteChanged(): void;
+  /** The agent added these items. Counted when out of view, whether or not it is known to work; the camera stays. */
+  added(keys: Iterable<string>): void;
   /** The viewer touched the canvas: stop following. */
   touched(): void;
   /** The camera moved (by anyone): recount what is in view. */
@@ -217,7 +222,7 @@ export function createFollower(host: FollowHost): Follower {
     const heading = area ? directionOf(area, view()) : state.heading;
     const unseen = main.length || counted.length;
     const next: FollowState = {
-      following: allowed && ((viewing && !ended) || (!ended && !gaveUp && fresh.length > 0 && (working || pending !== undefined || holding.size > 0 || host.now() < lingerUntil))),
+      following: allowed && (viewing || working || stoppedAt !== undefined) && ((viewing && !ended) || (!ended && !gaveUp && fresh.length > 0 && (working || pending !== undefined || holding.size > 0 || host.now() < lingerUntil))),
       unseen,
       of: main.length > 0 || counted.length === 0 ? 'main' : 'minor',
       heading,
@@ -383,6 +388,11 @@ export function createFollower(host: FollowHost): Follower {
       lastRemoteAt = host.now();
       for (const key of boxes.keys()) if (!previous.has(key) && !fresh.includes(key)) fresh.push(key);
       request();
+    },
+    added(keys) {
+      boxes = host.boxes();
+      for (const key of keys) if (boxes.has(key) && !fresh.includes(key)) fresh.push(key);
+      refresh();
     },
     touched() {
       // Touching while the agent works (or while following) declines this

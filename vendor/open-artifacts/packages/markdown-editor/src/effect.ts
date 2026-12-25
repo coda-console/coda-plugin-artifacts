@@ -13,10 +13,10 @@ import type { EffectMarks, ProposalEffectView, TextTools } from '@openartifactsa
 import { DELETED, EFFECT } from './choices.ts';
 import { look } from './editor.ts';
 import { renderMarkdown } from './preview.ts';
-import { markPreview } from './preview-marks.ts';
+import { markPreview, type Say } from './preview-marks.ts';
 
-const setMarks = StateEffect.define<DecorationSet>();
-const markField = StateField.define<DecorationSet>({
+export const setMarks = StateEffect.define<DecorationSet>();
+export const markField = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
     let next = value.map(tr.changes);
@@ -75,9 +75,10 @@ class Gone extends WidgetType {
 
 const graphemes = new Intl.Segmenter();
 /** 按下到抬起挪了不到这么多像素算点一下。 */
-const TAP = 4;
+export const TAP = 4;
 
-function decorate(state: EditorState, { added, gaps, cuts, gone, struck }: EffectMarks): DecorationSet {
+/** 把记号画成编辑器里的装饰。`say`：占位上写什么。 */
+export function decorate(state: EditorState, { added, gaps, cuts, gone, struck }: EffectMarks, say: Say = EFFECT.gone): DecorationSet {
   const { doc } = state;
   const out = [];
   for (const [from, to] of added) out.push(Decoration.mark({ class: 'md-new' }).range(from, to));
@@ -90,7 +91,7 @@ function decorate(state: EditorState, { added, gaps, cuts, gone, struck }: Effec
   }
   for (const { at, title, lines } of gone) {
     const below = at < doc.length || doc.length === 0;
-    out.push(Decoration.widget({ widget: new Gone(EFFECT.gone(title, lines)), block: true, side: below ? -1 : 1 }).range(Math.min(at, doc.length)));
+    out.push(Decoration.widget({ widget: new Gone(say(title, lines)), block: true, side: below ? -1 : 1 }).range(Math.min(at, doc.length)));
   }
   for (const at of gaps) {
     const below = at < doc.length || doc.length === 0;
@@ -123,11 +124,16 @@ function topOf(view: EditorView): { line: number; offset: number } {
   return { line: view.state.doc.lineAt(block.from).number - 1, offset: Math.max(0, top - block.top) };
 }
 
+/**
+ * 问一声位置，编辑器就当场量好行高、滚到位。不问要等下一帧：机器慢时那一帧可能隔上一两百毫秒，这中间人滚过的会被拉回来。
+ */
+const settle = (view: EditorView): void => void view.coordsAtPos(0);
+
 function scrollTo(view: EditorView, { line, offset }: { line: number; offset: number }): void {
   const { doc } = view.state;
-  if (line <= 0 && offset === 0) return void (view.scrollDOM.scrollTop = 0);
-  const at = doc.line(Math.max(1, Math.min(doc.lines, line + 1))).from;
-  view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: -offset }) });
+  if (line <= 0 && offset === 0) view.scrollDOM.scrollTop = 0;
+  else view.dispatch({ effects: EditorView.scrollIntoView(doc.line(Math.max(1, Math.min(doc.lines, line + 1))).from, { y: 'start', yMargin: -offset }) });
+  settle(view);
 }
 
 /** 第 `line` 行（原文里的，从 0 数）在另一份里是不是整个没了。 */
@@ -168,7 +174,10 @@ function stillThere(view: EditorView, { line, y }: Anchor, old: Hunks, next: Hun
 }
 
 /** 把原文那一行放回那个高度；`next` 是原文到现在画着的改动。 */
-const holdAt = (view: EditorView, { line, y }: Anchor, next: Hunks): void => view.dispatch({ effects: EditorView.scrollIntoView(lineAt(view, across(line, next, false)), { y: 'start', yMargin: y }) });
+function holdAt(view: EditorView, { line, y }: Anchor, next: Hunks): void {
+  view.dispatch({ effects: EditorView.scrollIntoView(lineAt(view, across(line, next, false)), { y: 'start', yMargin: y }) });
+  settle(view);
+}
 
 export interface EffectView {
   show(effect: ProposalEffectView | null): void;
@@ -247,11 +256,14 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
   let cover: (() => DOMRect | null) | null = null;
   let looking = 0;
 
-  /** 眼前没盖住的那一段（屏幕坐标）。 */
+  /** 眼前没盖住的那一段（屏幕坐标）：浮着的左上右上、底边（界面外框写的 `--ca-covered-*`）和小窗盖着的都不算。 */
   const sight = (box: DOMRect): { top: number; bottom: number } => {
+    const style = getComputedStyle(page);
+    const covered = (side: 'top' | 'bottom'): number => parseFloat(style.getPropertyValue(`--ca-covered-${side}`)) || 0;
+    const [from, to] = [box.top + covered('top'), box.bottom - covered('bottom')];
     const over = cover?.();
-    const bottom = over && over.left < box.right && over.right > box.left && over.top > box.top + 60 ? Math.min(box.bottom, over.top) : box.bottom;
-    return { top: box.top, bottom };
+    const bottom = over && over.left < box.right && over.right > box.left && over.top > from + 60 ? Math.min(to, over.top) : to;
+    return { top: from, bottom };
   };
   const hint = (where: 'above' | 'below' | null, box: DOMRect, go: () => void): void => {
     chip.hidden = where === null;

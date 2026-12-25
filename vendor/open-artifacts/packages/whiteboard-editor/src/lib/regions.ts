@@ -5,10 +5,10 @@
  */
 
 /** A part of the page F6 moves focus to. */
-export type BoardRegion = 'toolbar' | 'canvas' | 'ask' | 'ask-status' | 'selection' | 'document' | 'zoom' | 'notifications';
+export type BoardRegion = 'toolbar' | 'canvas' | 'selection' | 'document' | 'zoom' | 'notifications';
 
 /** The order F6 walks the regions in (⇧F6 walks it backwards); absent ones are skipped. */
-export const BOARD_REGION_ORDER: readonly BoardRegion[] = ['toolbar', 'canvas', 'ask', 'ask-status', 'selection', 'document', 'zoom', 'notifications'];
+export const BOARD_REGION_ORDER: readonly BoardRegion[] = ['toolbar', 'canvas', 'selection', 'document', 'zoom', 'notifications'];
 
 /** Least time between two spoken F6 hints, ms. */
 export const REGION_HINT_GAP_MS = 120_000;

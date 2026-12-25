@@ -9,6 +9,7 @@
 //   GET  /files/<编号>/proposals   { rev, proposals }：助手给的可调面板；有增减、被采纳、报了问题时事件流里推 { type: 'proposals', rev }
 //   GET  /files/<编号>/proposals/<方案编号>/adoptions  { adoptions: [{ operation, version }] }：这块面板的全部采纳，取自版本记录
 //   POST /files/<编号>/proposals/<方案编号>/trouble  { reason, message?, inputs? } → { rev }：这块面板在人这边算不出来，记下来告诉助手
+//   POST /files/<编号>/proposals/<方案编号>/seen  → { rev }：人看过这块面板了
 //   POST /files/<编号>/comments/<动作>   人的批注操作（create、reply、edit、react、resolve、move、remove、send），见 COMMENT_ACTIONS
 //   GET  /files/<编号>/queue       { rev, queue, threads }：待交队列（按顺序）和每个线程在流程的哪一站（草稿、空闲、待交、已交出、处理中、已关闭，以及最近一轮的状态）
 //   POST /files/<编号>/queue/<动作>  人的队列操作（add 放进队列、remove 移出、handout 交出、withdraw 撤回），见 QUEUE_ACTIONS；队列变了另推事件 { type: 'queue', rev }
@@ -129,7 +130,7 @@ const COMMENT_ACTIONS = {
   resolve: (comments, id, { thread, resolved }) => comments.setResolved(id, thread, resolved === true),
   move: (comments, id, { thread, anchor, location, from, was }) => comments.move(id, thread, anchor, location, from, was),
   remove: (comments, id, { thread, message }) => comments.remove(id, thread, message),
-  send: (comments, id, { thread, session, to }) => comments.send(id, thread, { session, to }),
+  send: (comments, id, { thread, session, to, view, messageId }) => comments.send(id, thread, { session, to, view, messageId }),
 };
 
 // 人（视图）的队列操作：请求体 → 批注接口（comments.mjs）的调用。回答见 docs/module-api.md 第 10 节「待交队列」。
@@ -230,6 +231,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       }
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'trouble' && request.method === 'POST') return json(await proposals.trouble(id, decodeURIComponent(rest[0]), await readBody(request)));
+      if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'seen' && request.method === 'POST') return json(await proposals.see(id, decodeURIComponent(rest[0])));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'adoptions' && request.method === 'GET') return json({ adoptions: await runtime.adoptionsOf(id, decodeURIComponent(rest[0])) });
       if (files === 'files' && action === 'operations' && rest.length === 1 && request.method === 'GET') return json(await runtime.receipt(id, decodeURIComponent(rest[0])));
       if (files === 'files' && rest.length === 0 && request.method === 'GET' && action === 'changes') return json(await viewChanges(seenFor(buffer, state), state, id, url.searchParams.get('session')));
@@ -246,7 +248,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         if (request.method === 'GET' && action === 'items') return json(await comments.items(id));
         if (request.method === 'GET' && action === 'outcomes') return json(await comments.outcomes(id));
         if (request.method === 'GET' && action === 'queue') return json(await comments.queue(id));
-        if (request.method === 'GET' && action === 'deliveries') return json(await comments.deliveries(id));
+        if (request.method === 'GET' && action === 'deliveries') return json(await comments.deliveries(id, url.searchParams.has('messageId') ? Object.fromEntries(url.searchParams) : undefined));
         if (request.method === 'POST' && action === 'ask') {
           await comments.ask(id, await readBody(request));
           return json({});

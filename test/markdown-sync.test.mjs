@@ -1,7 +1,8 @@
 // 同步核心（plugin/lib/text/sync.mjs）：人打字、别人同时改、请求丢失和迟到。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fromEditor, fromReceipt, toEditor } from '../plugin/lib/text/sync.mjs';
+import { applyChanges, fromEditor, fromReceipt, spliceBetween, toEditor } from '../plugin/lib/text/sync.mjs';
+import { recoverText } from '../plugin/view/host/capabilities/unsent-text.mjs';
 import { random } from './support/random.mjs';
 import { serverEdit, world } from './support/sync-world.mjs';
 
@@ -637,4 +638,223 @@ test('冲突的头被人改得停在一行末尾，别处再改又落进字中�
   await settled(w);
   assert.equal(w.editor.text(), '乙。\n- 甲。\n');
   assert.deepEqual(w.sync.state().conflicts, []);
+});
+
+// ---- 没交上的改动：留底时记什么（sync.unsent），下次打开怎么补交（../plugin/view/host/capabilities/unsent-text.mjs） ----
+
+const PATH = 'text/body';
+const NEVER = '0'.repeat(64);
+/**
+ * 把假服务端接成补交要的三个口子；`versions` 记下每一版（版本记录）。
+ * `asked`：问完编号、取快照之前做一次的事；`read`：取完快照、写之前做一次的事；`steps`：补交依次做了什么。
+ */
+function shelf(w) {
+  const versions = [];
+  const note = () => {
+    const { text } = w.server.now();
+    if (versions.at(-1) !== text) versions.push(text);
+  };
+  note();
+  const commit = w.server.commit;
+  w.server.commit = (...args) => {
+    commit(...args);
+    note();
+  };
+  const document = (text) => ({ documents: { [PATH]: { text } }, hashes: { [PATH]: text } });
+  const stats = { writes: 0 };
+  const steps = [];
+  const step = (name) => {
+    if (steps.at(-1) !== name) steps.push(name);
+  };
+  const meanwhile = (when) => {
+    const act = made[when];
+    made[when] = null;
+    act?.();
+  };
+  const made = {
+    versions, stats, steps, asked: null, read: null,
+    version: () => versions.length,
+    ports: {
+      path: PATH, session: 's', retryMs: [1, 1, 1],
+      post: async ({ writes: [one], origin, writeId }) => {
+        const probing = one.op === 'delete';
+        step(probing ? '问' : '写');
+        if (!probing) {
+          stats.writes += 1;
+          meanwhile('read');
+        }
+        const receipt = w.server.write({ text: probing ? NEVER : one.data.text, ifMatch: one.ifMatch, writeId, origin });
+        return { ...receipt, ...document(receipt.text) };
+      },
+      read: async () => {
+        step('取');
+        meanwhile('asked');
+        return { documents: [{ path: PATH, data: { text: w.server.now().text }, sha256: w.server.now().text }] };
+      },
+      at: async (n) => document(versions[n - 1]),
+    },
+  };
+  return made;
+}
+/** 客户端留着的那一条。 */
+const kept = (w) => {
+  const now = w.sync.unsent();
+  return now && structuredClone({ id: 'e', session: 's', path: 'a.md', kind: 'text', at: 0, ...now });
+};
+const recover = (w, s, entry) => recoverText(entry, s.ports);
+/** 打开时那份是第几版：假服务端不给版本号，这里补上。 */
+const versioned = (raw, options = {}) => {
+  const w = world({ raw, ...options });
+  const s = shelf(w);
+  const unsent = w.sync.unsent;
+  w.sync.unsent = () => {
+    const now = unsent();
+    return now && { ...now, version: s.versions.lastIndexOf(now.hash) + 1 };
+  };
+  return { w, s };
+};
+
+test('只比头尾之外那一截：套上去就是改后的字，不从一个字中间切开', () => {
+  for (let seed = 1; seed <= 500; seed += 1) {
+    const { int, pick } = random(seed);
+    const piece = () => Array.from({ length: int(12) }, () => pick(['甲', '乙', '\n', '😀', '😁', 'a'])).join('');
+    const [head, tail] = [piece(), piece()];
+    const [before, after] = [head + piece() + tail, head + piece() + tail];
+    const changes = spliceBetween(before, after);
+    assert.equal(applyChanges(before, changes), after);
+    for (const { insert } of changes) assert.ok(insert.isWellFormed(), `种子 ${seed}`);
+  }
+  const long = 'x'.repeat(30_000);
+  assert.deepEqual(spliceBetween(`甲${long}乙`, `甲${long}丙乙`), [{ from: 30_001, to: 30_001, insert: '丙' }]);
+  assert.deepEqual(spliceBetween('一样', '一样'), []);
+});
+
+test('停手之前就没了：底里只有打的字；下次打开补上，换行照旧；同一条再补一次不重复写', async () => {
+  const { w, s } = versioned('甲\r\n\r\n乙\r\n');
+  assert.equal(w.sync.unsent(), null);
+  type(w, '甲', '一\n二');
+  const entry = kept(w);
+  assert.deepEqual(entry.steps.map(({ changes }) => changes), [[{ from: 1, to: 1, insert: '一\n二' }]]);
+  w.sync.dispose();
+  assert.deepEqual(await recover(w, s, entry), { restored: 1, lost: 0, stuck: null });
+  assert.equal(w.server.now().text, '甲一\r\n二\r\n\r\n乙\r\n');
+  serverEdit(w.server, 'agent', (text) => text.replace('一', ''));
+  w.server.restart();
+  assert.deepEqual(await recover(w, s, entry), { restored: 0, lost: 0, stuck: null });
+  assert.equal(w.server.now().text, '甲\r\n二\r\n\r\n乙\r\n');
+  assert.equal(s.stats.writes, 1);
+});
+
+test('发出去了、不知道写没写成，之后又打了字：写成了只补后面的，没写成两样都补；别人改别处照样合进去', async () => {
+  for (const landed of [true, false]) {
+    const { w, s } = versioned('第一段。\n\n第二段。\n');
+    type(w, '第一段', '甲');
+    w.sync.flush();
+    type(w, '第一段甲', '乙');
+    const entry = kept(w);
+    assert.equal(entry.steps.length, 2);
+    w.sync.dispose();
+    if (landed) await w.clock.run();
+    assert.equal(w.server.now().text.includes('甲'), landed);
+    serverEdit(w.server, 'agent', (text) => text.replace('第二段', '第二段（助手）'));
+    w.server.restart();
+    assert.deepEqual(await recover(w, s, entry), { restored: 1, lost: 0, stuck: null });
+    assert.equal(w.server.now().text, '第一段甲乙。\n\n第二段（助手）。\n');
+  }
+});
+
+test('补交到一半别人改了（问完编号、取快照之前，或取完快照、写之前）：改别处的合进去，改同一处的不盖掉、留给人看；写被挡下就从问编号重来', async () => {
+  const elsewhere = [(text) => text.replace('第二段', '第二段（助手）'), '第一段甲乙。\n\n第二段（助手）。\n', undefined];
+  const same = [(text) => text.replace('第一段甲。', '换了一句'), '换了一句\n\n第二段。\n', { count: 1, words: ['第一段甲乙。'] }];
+  for (const [when, [change, text, stuck], steps] of [['asked', elsewhere, '问取写'], ['asked', same, '问取'], ['read', elsewhere, '问取写问取写'], ['read', same, '问取写问取']]) {
+    const { w, s } = versioned('第一段。\n\n第二段。\n');
+    type(w, '第一段', '甲');
+    w.sync.flush();
+    type(w, '第一段甲', '乙');
+    const entry = kept(w);
+    w.sync.dispose();
+    await w.clock.run();
+    w.server.restart();
+    s[when] = () => serverEdit(w.server, 'agent', change);
+    const result = await recover(w, s, entry);
+    assert.deepEqual([w.server.now().text, result.stuck?.stuck, s.steps.join('')], [text, stuck, steps]);
+  }
+});
+
+test('底子和现在的内容对不上（同一句被别人改了、当时的底稿取不回来）：什么都不写，带着打的字留给人看', async () => {
+  const { w, s } = versioned('周五发布。\n');
+  type(w, '周', '一或周');
+  const entry = kept(w);
+  w.sync.dispose();
+  serverEdit(w.server, 'agent', () => '下周二发布。\n');
+  const { restored, stuck } = await recover(w, s, entry);
+  assert.deepEqual([restored, stuck.stuck], [0, { count: 1, words: ['周一或周五发布。'] }]);
+  assert.equal(w.server.now().text, '下周二发布。\n');
+  // 版本记录清空过，那个版本号现在是别的内容：不拿它当底稿。
+  serverEdit(w.server, 'agent', () => '换了一份文字。\n\n别的。\n');
+  s.versions[0] = '换了一份文字。\n';
+  assert.equal((await recover(w, s, entry)).stuck.stuck.count, 1);
+  assert.equal(s.stats.writes, 0);
+  // 太大没留下的：说得出来；后来自己交上了的不算。
+  const gone = { ...entry, steps: [], lost: [{ after: entry.last }] };
+  assert.deepEqual(await recover(w, s, gone), { restored: 0, lost: 1, stuck: null });
+  w.server.write({ text: '改过\n', ifMatch: w.server.now().text, writeId: `${entry.prefix}${entry.last + 1}` });
+  assert.deepEqual(await recover(w, s, gone), { restored: 0, lost: 0, stuck: null });
+});
+
+test('随机：打字、助手改（补交到一半时也改）、丢请求、丢回答、模块重启，随时没了再补：打过的字都在，不重复；助手的字一个不少；补过再补什么都不写', async () => {
+  let stuckTimes = 0;
+  let restoredTimes = 0;
+  const between = { asked: 0, read: 0 };
+  for (let seed = 1; seed <= 600; seed += 1) {
+    const rng = random(seed);
+    const { int, pick } = rng;
+    const { w, s } = versioned('一。\n\n二。\n\n三。\n\n四。\n', { rng, chance: { lostRequest: 0.2, lostResponse: 0.2 } });
+    const typed = [];
+    const helped = [];
+    for (let act = 0; act < 4 + int(10); act += 1) {
+      const what = int(8);
+      const word = `[${seed}-${act}]`;
+      const place = pick(['一', '二', '三', '四']);
+      if (what < 4 && w.editor.text().includes(place)) {
+        type(w, place, word);
+        typed.push(word);
+      } else if (what < 6) {
+        serverEdit(w.server, 'agent', (text) => text.replace(place, `${place}${word}`));
+        helped.push(word);
+      } else if (what === 6) w.sync.flush();
+      else w.restart();
+      await w.clock.run(w.clock.now() + int(1500));
+    }
+    const entry = kept(w);
+    w.sync.dispose();
+    if (int(2)) await w.clock.run(); // 在路上的请求也可能还是到了
+    if (int(2)) w.server.restart();
+    const times = (text, word) => text.split(word).length - 1;
+    const once = (n) => (w.stats.conflicts.size > 0 ? n >= 1 : n === 1); // 走之前就撞过的，两份都留在文里，会有两份
+    if (entry) {
+      for (const when of ['asked', 'read']) {
+        if (int(2)) continue;
+        const [place, word] = [pick(['一', '二', '三', '四']), `[${seed}-${when}]`];
+        s[when] = () => {
+          between[when] += 1;
+          serverEdit(w.server, 'agent', (text) => text.replace(place, `${place}${word}`));
+          helped.push(word);
+        };
+      }
+      const result = await recover(w, s, entry);
+      s.asked = s.read = null;
+      assert.ok(result, `种子 ${seed}`);
+      stuckTimes += result.stuck ? 1 : 0;
+      restoredTimes += result.restored;
+      const { text } = w.server.now();
+      const left = result.stuck?.stuck.words.join('') ?? '';
+      for (const word of typed) assert.ok(once(times(text, word)) || (times(text, word) === 0 && left.includes(word)), `种子 ${seed}：打的 ${word} 在文件里有 ${times(text, word)} 份`);
+      const { writes } = s.stats;
+      const again = await recover(w, s, entry);
+      assert.deepEqual([again.restored, s.stats.writes, w.server.now().text], [0, writes, text], `种子 ${seed}：又写了一遍`);
+    } else for (const word of typed) assert.ok(once(times(w.server.now().text, word)), `种子 ${seed}`);
+    for (const word of helped) assert.ok(once(times(w.server.now().text, word)), `种子 ${seed}：助手的 ${word}`);
+  }
+  assert.ok(restoredTimes > 100 && stuckTimes > 10 && between.asked > 50 && between.read > 50, `补上 ${restoredTimes} 次，对不上 ${stuckTimes} 次，取快照之前改了 ${between.asked} 次、写之前改了 ${between.read} 次`);
 });

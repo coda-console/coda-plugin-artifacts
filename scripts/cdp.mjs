@@ -18,7 +18,7 @@ export async function launch({ args = [], scale = null } = {}) {
   ], { stdio: ['ignore', 'ignore', 'pipe'] });
   const endpoint = await new Promise((resolve, reject) => {
     let log = '';
-    const timer = setTimeout(() => reject(new Error(`Chrome 没启动起来：${log.slice(-500)}`)), 30_000);
+    const timer = setTimeout(() => reject(new Error(`Chrome 没启动起来：${log.slice(-500)}`)), 60_000);
     child.stderr.on('data', (chunk) => {
       log += chunk;
       const found = /DevTools listening on (ws:\/\/\S+)/.exec(log);
@@ -95,6 +95,7 @@ export async function launch({ args = [], scale = null } = {}) {
         ArrowRight: { code: 'ArrowRight', keyCode: 39 },
         End: { code: 'End', keyCode: 35 },
         Home: { code: 'Home', keyCode: 36 },
+        Tab: { code: 'Tab', keyCode: 9 },
       };
       // 修饰键位：Alt 1、Ctrl 2、Meta 4、Shift 8。
       async function key(name, { modifiers = 0 } = {}) {

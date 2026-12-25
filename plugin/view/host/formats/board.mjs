@@ -1,10 +1,10 @@
 // 白板的格式说明（各成员见 index.mjs）。
 
-/** 标题从快照和后续变更取得，文件路径始终保留在详情里。 */
-export function boardName(path, title) {
-  const label = typeof title === 'string' ? title.trim() : '';
-  return label || path.split('/').pop().replace(/\.board\.json$/, '') || '白板';
-}
+import { BOARD_TYPED, boardLabel } from '../../../lib/formats/board-names.mjs';
+import { drawBoard } from './board-thumb.mjs';
+
+/** 标题从快照和后续变更取得，文件路径始终保留在详情里。和模块列文件时用同一份规则。 */
+export const boardName = boardLabel;
 
 function renderedIds() {
   const ids = new Set();
@@ -47,6 +47,7 @@ export const board = Object.freeze({
   capabilities: ['db', 'comments', 'history', 'proposals'],
   icon: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM7 15c1.5-6 3.5-6 4-3s2 3.5 3 1 2-3 3-1',
   words: { file: '白板', one: '这块白板' },
+  home: { typed: BOARD_TYPED, look: 'cards', create: true, sample: '看一块示例', adopts: ['.json'], thumb: drawBoard },
   nameOf: boardName,
   titleOf(event) {
     if (event.type === 'snapshot') return event.documents.find((doc) => doc.path === 'board/meta')?.data?.title ?? null;
@@ -55,9 +56,9 @@ export const board = Object.freeze({
   },
   conflictNotice: (event) => `外部改动覆盖了你对${event.id ? `元素 ${event.id} ` : '白板信息（标题、顺序）'}的修改`,
   proposal,
-  async connect({ id, session }) {
+  async connect({ id, session, comments }) {
     const [{ connectProposals }, format] = await Promise.all([import('../capabilities/proposals.mjs'), proposal()]);
-    return { proposals: connectProposals({ id, session, format }) };
+    return { proposals: connectProposals({ id, session, format, comments: comments.capability }) };
   },
   inspect: ({ path, documents }) => ({
     board: { name: path, ids: documents.filter((doc) => doc.path.startsWith('elements/')).map((doc) => doc.path.slice('elements/'.length)) },

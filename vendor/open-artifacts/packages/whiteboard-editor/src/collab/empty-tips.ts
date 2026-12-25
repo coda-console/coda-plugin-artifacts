@@ -9,7 +9,7 @@
  * hides it, except keys that only move focus or are modifiers
  * ({@link dismissesTip}).
  *
- * On a touch screen the keyboard tips give way to "Tap Ask …", and while
+ * On a touch screen the keyboard tip gives way to "tap 批注", and while
  * the agent works only the sharing hint rotates (the others are about a
  * mouse and keyboard).
  *
@@ -51,12 +51,11 @@ export function dismissesTip(key: string): boolean {
 }
 
 /** The animated scenes, one per tip that has one. */
-export type TipSceneKey = 'cmdk' | 'drag' | 'prototype' | 'sketch' | 'flowchart' | 'brainstorm' | 'explain' | 'timeline' | 'retro';
+export type TipSceneKey = 'cmdk' | 'prototype' | 'sketch' | 'flowchart' | 'brainstorm' | 'explain' | 'timeline' | 'retro';
 
 /** How long each scene plays, ms. */
 export const TIP_SCENE_MS: Readonly<Record<TipSceneKey, number>> = {
   cmdk: 3000,
-  drag: 3000,
   prototype: 2800,
   sketch: 2900,
   flowchart: 2800,
@@ -92,13 +91,8 @@ export function agentWho(name: string): string {
   return trimmed === '' || /^agent$/i.test(trimmed) ? '助手' : trimmed;
 }
 
-/** The name of the tool bar's Ask button. */
-export function askButtonName(name: string): string {
-  return `Ask ${name.trim() || '助手'}`;
-}
-
 /** The ⌘K (Ctrl+K) key caps. */
-export function askKeys(mac: boolean): readonly string[] {
+export function sayKeys(mac: boolean): readonly string[] {
   return mac ? ['⌘', 'K'] : ['Ctrl', 'K'];
 }
 
@@ -107,11 +101,8 @@ export function emptyBoardTips(options: EmptyTipOptions): EmptyTip[] {
   const who = agentWho(options.name);
   return [
     ...(options.touch
-      ? [{ words: `点按「提问」` }]
-      : [
-          { words: `按 {} 向${who}提问`, keys: askKeys(options.mac), scene: 'cmdk' as const },
-          { words: `在空白处拖动框选后向${who}提问`, scene: 'drag' as const },
-        ]),
+      ? [{ words: `点右上的「批注」，对${who}说一句` }]
+      : [{ words: `按 {} 对整块白板说一句`, keys: sayKeys(options.mac), scene: 'cmdk' as const }]),
     ...(options.embeds ? [{ words: `请${who}画一个可点击的原型`, scene: 'prototype' as const }] : []),
     { words: `请${who}画张草图`, scene: 'sketch' },
     { words: `请${who}梳理系统结构`, scene: 'flowchart' },
@@ -135,7 +126,7 @@ export function tipShownMs(tip: EmptyTip | undefined, reducedMotion: boolean): n
 
 /** The line screen readers hear about getting started. */
 export function startedLine(options: Pick<EmptyTipOptions, 'touch' | 'name' | 'mac'>): string {
-  return options.touch ? `点按「提问」开始。` : `按 ${options.mac ? '⌘K' : 'Ctrl+K'} 向${agentWho(options.name)}提问。`;
+  return options.touch ? `点右上的「批注」，对${agentWho(options.name)}说一句。` : `按 ${options.mac ? '⌘K' : 'Ctrl+K'} 对整块白板说一句。`;
 }
 
 /** The hints that rotate while the agent works. */

@@ -110,18 +110,6 @@
   background: rgb(0 0 0 / 0.55);
 }
 
-.wb-ask-area {
-  fill-opacity: 0.04;
-  stroke-width: 1.5;
-  stroke-dasharray: 4 4;
-}
-
-/* The area the open Ask panel is about. */
-.wb-ask-scope {
-  fill-opacity: 0.06;
-  stroke-dasharray: none;
-}
-
 /* A drawn area's origin dot and its corner grip (screen units, centered on the corner). */
 .wb-area-origin,
 .wb-area-grip {
@@ -325,69 +313,6 @@
 }
 
 /* ---- Chrome ---------------------------------------------------------------- */
-
-.wb-collab-foot {
-  position: absolute;
-  z-index: 31;
-  left: 0;
-  right: 0;
-  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-  margin-inline: auto;
-  width: min(560px, calc(100% - 24px));
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  pointer-events: none;
-}
-
-.wb-collab-foot > * {
-  pointer-events: auto;
-}
-
-.wb-ask-panel {
-  width: 100%;
-  animation: wb-collab-in 140ms ease-out;
-}
-
-/* Text files dragged over the Ask panel attach to the request. */
-.wb-ask-panel[data-drop-over] {
-  box-shadow:
-    0 0 0 2px var(--color-chrome-accent),
-    var(--shadow-chrome);
-}
-
-.wb-ask-status {
-  align-self: center;
-  width: min(420px, 100%);
-  padding: 4px;
-}
-
-.wb-ask-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 24px;
-  padding: 0 6px;
-  font-size: 12px;
-  transition: opacity 420ms ease-out;
-}
-
-.wb-ask-row-leaving {
-  opacity: 0;
-}
-
-.wb-ask-dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--wb-idea-added);
-}
-
-.wb-ask-row:is([data-status="failed"], [data-status="stopped"]) .wb-ask-dot {
-  background: var(--wb-idea-removed);
-}
 
 .wb-comments-panel {
   position: absolute;

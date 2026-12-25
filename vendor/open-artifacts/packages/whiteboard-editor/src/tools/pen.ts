@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：照选的粗细画；拿着橡皮时是擦。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Pen tool: freehand strokes. Samples are collected in board units and
  * previewed straight into the overlay's SVG path (no React render per
@@ -11,7 +11,6 @@
  */
 
 import {
-  DEFAULT_STROKE_WIDTH,
   MAX_STROKE_POINTS,
   appendPenPoint,
   createElementId,
@@ -31,6 +30,7 @@ import type { Gesture, PointerSample } from './gesture.ts';
 import { snapEndToFortyFiveDegrees } from './hit.ts';
 import { notePenStroke } from './pen-input.ts';
 import { ensureRoom } from './place.ts';
+import { eraserPress } from './eraser.ts';
 import { forgetTap } from './select.ts';
 
 /** Samples closer than this (screen pixels) to the last one are skipped as jitter on touch. */
@@ -95,9 +95,10 @@ export function strokeFromSamples(samples: readonly number[], color: StrokeEleme
 /** The Pen tool's press. */
 export function penPress(sample: PointerSample): Gesture | null {
   forgetTap();
+  if (useTool.getState().erasing) return eraserPress(sample);
   if (!ensureRoom()) return null;
   const color = useTool.getState().ink;
-  const width = DEFAULT_STROKE_WIDTH;
+  const width = useTool.getState().penWidth;
   const pressure = sample.event.pointerType === 'pen';
   const samples: number[] = [sample.board.x, sample.board.y];
   /** One width factor per sample, with a stylus. */

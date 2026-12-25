@@ -1,5 +1,6 @@
 // 看方案的效果之前先规整一遍（whiteboard-core/src/settle.ts）：和模块收下一次采纳的结论要一致（收不收、收下后写进去什么），
 // 看到的才就是会写进去的。拿一组歪的元素比两边，模块那边走真的缓冲层（采纳的提交：记为人，按助手写入的规则核对）。
+// 没交上的改动留底时照写进文件的样子记（settleWrite），也要和模块写进去的一样，补交时才比得上。
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
@@ -9,8 +10,10 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
 import { connectProposals } from '../plugin/view/host/capabilities/proposals.mjs';
+import { applied } from '../plugin/view/host/capabilities/unsent-board.mjs';
 import { board } from '../plugin/view/host/formats/board.mjs';
 import { setup } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
 
 const format = await board.proposal();
 
@@ -21,7 +24,7 @@ const hooks = registerHooks({
     return next(new URL(`../vendor/open-artifacts/packages/${match[1]}/src/${match[2] ?? 'index'}.ts`, import.meta.url).href, context);
   },
 });
-const { settleDocuments } = await import('../vendor/open-artifacts/packages/whiteboard-core/src/settle.ts');
+const { settleDocuments, settleWrite } = await import('../vendor/open-artifacts/packages/whiteboard-core/src/settle.ts');
 hooks.deregister();
 
 const { documents } = boardFormat.parse(JSON.stringify({
@@ -146,4 +149,68 @@ test('没有歪的：原样交回，不多不少', () => {
 test('放不进白板的说得出是哪个：在白板上的说它写着什么，新加的说是什么', () => {
   const { unreadable } = settleDocuments(documents, new Map([['elements/a', doc('a', { x: 'x' })], ['elements/x', { type: 'arrow', from: 'a' }], ['elements/y', { type: 'widget' }]]));
   assert.deepEqual(unreadable.map((one) => one.what), ['便签「甲」', '新加的箭头', '新加的内容']);
+});
+
+test('随机：没交上的一处改动照写进文件的样子记，改之前、改之后都和模块写进去的一样；每种元素、歪的字段都算', () => {
+  const box = { x: 10, y: 20, w: 200, h: 120 };
+  const kinds = {
+    note: { ...box, text: '甲', color: 'yellow', tilt: 0 },
+    shape: { ...box, kind: 'rect', text: '乙', color: 'green' },
+    text: { x: 0, y: 0, text: '丙', size: 'body', color: 'ink' },
+    container: { ...box, text: '分区', color: 'white' },
+    arrow: { from: 'a', to: 'b', head: 'end', dash: false, color: 'ink', label: '标签' },
+    table: { x: 0, y: 0, cols: { c1: { at: 1, w: 120 }, c2: { at: 2 } }, rows: { r1: { at: 1, c1: '一' }, r2: { at: 2, c2: '二' } }, fills: { r1: { c1: 'yellow' }, r2: { c2: 'pink' } }, head: true, color: 'white' },
+    stroke: { x: 0, y: 0, points: [0, 0, 5, 5, 9, 3], color: 'ink', width: 4 },
+    image: { ...box, src: 'data:image/png;base64,AAAA' },
+    sticker: { ...box, glyph: '👍' },
+    html: { ...box, html: '<p>一</p>', title: '卡片' },
+  };
+  const odd = ['', ' 留白 ', 'rainbow', '#abcdef', 'x'.repeat(5000), '[链接](https://example.com/a) '.repeat(300), 0, -7, 1 / 3, 1e12, '10', true, false, [], [1, 'a'], {}, { deep: { er: 1 } }, { r1: { c1: 'blue', c9: 'green' }, r9: { c1: 'pink' } }];
+  const more = ['label', 'fills', 'tilt', 'turn', 'locked', 'groups', 'by', 'wrap', 'placeholder', 'size', 'bends', 'jog', 'extra', 'kind', 'crop', 'at'];
+  const path = 'elements/z';
+  const seen = { 改: 0, 换: 0, 删: 0, 规整过: 0, 放不进: 0 };
+  /** 模块写进去以后的样子；它不收的照原样。箭头两端的盒子都当在：在不在要看整块白板，不归这里管。 */
+  const byModuleNow = (data) => {
+    if (data === undefined || boardFormat.validate(path, data) !== undefined) return data;
+    const ends = data.type === 'arrow' ? [data.from, data.to].filter((end) => typeof end === 'string').map((end) => [`elements/${end}`, documents.get('elements/a')]) : [];
+    return boardFormat.normalize(new Map([...documents, ...ends, [path, data]]), [path]).get(path) ?? data;
+  };
+  for (let seed = 1; seed <= 4000; seed += 1) {
+    const { int, pick } = random(seed);
+    const type = pick(Object.keys(kinds));
+    const crooked = (data) => {
+      const patch = {};
+      for (let left = 1 + int(3); left > 0; left -= 1) {
+        const field = int(3) > 0 ? pick(Object.keys(kinds[type])) : pick(more);
+        const inside = data?.[field];
+        const nested = int(2) === 0 && inside && typeof inside === 'object' && !Array.isArray(inside) && Object.keys(inside).length > 0;
+        patch[field] = nested ? { [pick(Object.keys(inside))]: int(2) === 0 ? null : pick(odd) } : int(5) === 0 ? null : pick(odd);
+      }
+      return patch;
+    };
+    const whole = (data) => applied({ op: 'update', patch: crooked(data) }, data);
+    const plain = { type, ...kinds[type] };
+    const base = int(8) === 0 ? undefined : int(2) === 0 ? whole(plain) : plain;
+    const write = base === undefined || int(6) === 0 ? { op: 'set', path, data: whole(plain) } : int(8) === 0 ? { op: 'delete', path } : { op: 'update', path, patch: crooked(base) };
+    const form = settleWrite(write, base);
+    const which = `种子 ${seed} ${type} ${JSON.stringify(write).slice(0, 300)}`;
+    const after = byModuleNow(applied(write, base));
+    assert.deepEqual(form.base, byModuleNow(base), `${which}：改之前`);
+    assert.deepEqual(applied(form.write, form.base), after, `${which}：改之后`);
+    assert.equal(form.write.op, write.op);
+    seen[{ update: '改', set: '换', delete: '删' }[write.op]] += 1;
+    if (after && boardFormat.validate(path, after) !== undefined) seen.放不进 += 1;
+    else if (JSON.stringify(after) !== JSON.stringify(applied(write, base))) seen.规整过 += 1;
+  }
+  assert.ok(Object.values(seen).every((count) => count > 100), JSON.stringify(seen));
+});
+
+test('没交上的标题照写进文件的样子记，先后原样', () => {
+  const meta = documents.get('board/meta');
+  for (const title of ['  新标题  ', '长'.repeat(500), '', '两\n行']) {
+    const write = { op: 'update', path: 'board/meta', patch: { title, order: ['t', 'zz', 'a'] } };
+    const form = settleWrite(write, meta);
+    const inFile = boardFormat.normalize(new Map([...documents, ['board/meta', { ...meta, title }]]), ['board/meta']).get('board/meta') ?? { ...meta, title };
+    assert.deepEqual([form.base, applied(form.write, form.base)], [meta, { ...meta, title: inFile.title, order: ['t', 'zz', 'a'] }], title);
+  }
 });

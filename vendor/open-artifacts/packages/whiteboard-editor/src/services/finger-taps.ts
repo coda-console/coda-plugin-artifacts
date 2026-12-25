@@ -13,10 +13,9 @@ import { useCamera } from '../state/camera.ts';
 import type { Camera } from '../lib/camera.ts';
 import { useInteraction } from '../selection/store.ts';
 import { fingerDown, fingerMoved, fingerUp, type FingerTaps } from '../tools/touch.ts';
-import { showGestureNotice } from '../ui/GestureNotice.tsx';
+import { hint } from './hint.ts';
 import { canEditBoard } from './actions.ts';
 import { redo, undo } from './commands.ts';
-import { useVersionHistory } from './version-history.ts';
 import { setCamera } from './viewport.ts';
 
 /** A tap this soon after leaving a crop is the end of the crop, not an undo, ms. */
@@ -30,7 +29,6 @@ function takesFingerTaps(cropEndedAt: number, now: number): boolean {
   return (
     canEditBoard() &&
     !useTool.getState().commentMode &&
-    useVersionHistory.getState().previewing === null &&
     selection.editing === null &&
     selection.cropping === null &&
     now - cropEndedAt > AFTER_CROP_MS &&
@@ -76,8 +74,8 @@ export function installFingerTaps(surface: HTMLElement): () => void {
     if (outcome === 'undo') undo();
     else redo();
     const after = useHistory.getState().redoDepth;
-    if (outcome === 'undo' && after > before) showGestureNotice('已撤销上次改动');
-    else if (outcome === 'redo' && after < before) showGestureNotice('已重做上次改动');
+    if (outcome === 'undo' && after > before) hint('已撤销上次改动');
+    else if (outcome === 'redo' && after < before) hint('已重做上次改动');
   };
   const onContextMenu = (event: MouseEvent): void => {
     if (performance.now() > swallowMenuUntil) return;

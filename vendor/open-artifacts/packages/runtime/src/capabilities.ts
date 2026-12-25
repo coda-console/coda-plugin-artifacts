@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -546,6 +546,15 @@ export interface DbCapability {
    * through {@link onChange}. Resolves with a {@link DbReceipt}, when the host keeps an order.
    */
   write(writes: DbWrite[]): Promise<DbReceipt | void>;
+  /**
+   * Coda Artifacts: told every change not confirmed yet, whenever that changes (oldest edit first; empty: none), so
+   * the host keeps them should the page go away. `base`: the document it was made on (`undefined`: none).
+   * `settle` gives a change and its document as the file would hold them: what the host keeps is compared with that later.
+   */
+  unsent?(
+    changes: readonly { write: DbWrite; base: Record<string, unknown> | undefined; sent: boolean }[],
+    settle?: (write: DbWrite, base: Record<string, unknown> | undefined) => { write: DbWrite; base: Record<string, unknown> | undefined },
+  ): void;
   /** Subscribes to changes made by anyone else. Returns an unsubscribe function. */
   onChange(listener: (event: DbChangeEvent) => void): () => void;
 }
@@ -586,6 +595,10 @@ export interface CommentMessage {
 
 /** What {@link CommentsCapability.sendToAgent} takes besides the thread. */
 export interface CommentSendOptions {
+  /** Coda Artifacts: override the recipient using the choice captured when the action started. */
+  to?: string;
+  /** Coda Artifacts: the exact redo message this delivery is checking. */
+  messageId?: string;
   /**
    * The newest message does not ask the agent (no `@agent`) but goes to it because it took part in the thread: it
    * decides whether to answer, and the thread keeps its status.
@@ -634,6 +647,8 @@ export interface CommentThread {
   /** Extra structured location (coordinates, element ids), for the agent. */
   location: JsonRecord;
   status: 'open' | 'resolved';
+  /** Coda Artifacts: the person asked for a panel of controls to adjust themselves, not for the change itself. */
+  wants?: 'panel';
   /** Who resolved it, while it is resolved (when the host knows). */
   resolvedBy?: CommentAuthor;
   agent?: CommentAgentState;
@@ -652,6 +667,8 @@ export interface CommentCreate {
   to?: string[];
   /** Assigns the new thread to this person. */
   assignee?: string;
+  /** Coda Artifacts: {@link CommentThread.wants}. */
+  wants?: 'panel';
 }
 
 /** Options of {@link CommentsCapability.move}. */
@@ -681,6 +698,8 @@ export interface CommentsCapability {
   remove(threadId: string, messageId?: string): Promise<void>;
   /** Hands the thread to the agent (status `pending` until it reads it; `unasked` keeps the status). */
   sendToAgent(threadId: string, options?: CommentSendOptions): Promise<CommentThread>;
+  /** Coda Artifacts: capture this file, the recipient and view before an action awaits another request. */
+  prepareSend?(): { to: string; send(threadId: string, options?: CommentSendOptions): Promise<CommentThread> };
   /** Subscribes to the full thread list whenever anyone changes it. */
   onChange(listener: (threads: CommentThread[]) => void): () => void;
   /**
@@ -700,6 +719,18 @@ export interface CommentsCapability {
    */
   onRestorePointsChange?(listener: () => void): () => void;
   /**
+   * Coda Artifacts: the page says how to tell what the person has in sight and picked; the host asks at the moment it
+   * hands something to the agent, sends the answer along and keeps none of it. Returns a function that takes it back.
+   */
+  describeView?(provide: () => JsonRecord | undefined): () => void;
+  /** Coda Artifacts: how each thread's last hand-over went. */
+  delivery?: {
+    /** By thread id; a thread never handed over is not in it. */
+    get(): Readonly<Record<string, CommentDelivery>>;
+    /** Calls `listener` when {@link get} would answer differently; returns a function that stops it. */
+    onChange(listener: () => void): () => void;
+  };
+  /**
    * Coda Artifacts: where the items of a hand-over stand ({@link CommentsHandout.send}'s `handed`): how many the agent
    * still owes an answer (`open`), how many it answered "could not do it" (`failed`). An item is one round of a
    * thread, and only that round counts: a late answer to an earlier round, or a later hand-over of the same thread,
@@ -707,6 +738,14 @@ export interface CommentsCapability {
    * While the record cannot be read this keeps trying; `null`: the page is gone. Never rejects.
    */
   itemOutcomes?(items: readonly string[]): Promise<{ open: number; failed: number } | null>;
+}
+
+/** Coda Artifacts: a thread's last hand-over to a session. */
+export interface CommentDelivery {
+  /** `false`: it did not reach the session, and can be tried again. */
+  ok: boolean;
+  /** One line that says where it went, or why it did not. */
+  text: string;
 }
 
 /** One thread as it was handed over: `item` names the round of it the host recorded. */
@@ -727,6 +766,32 @@ export interface CommentsHandout {
    * {@link CommentsHandout.ready} read a moment before); rejects with a message a person can read.
    */
   send(): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[] }>;
+}
+
+/* -------------------------------------------------------------------------- */
+/* recipients: which session the page sends to (Coda Artifacts)                */
+/* -------------------------------------------------------------------------- */
+
+/** The sessions comments and requests can go to, and the one they go to now. */
+export interface Recipients {
+  /** This page's session first or wherever the host lists it; `label` is what to show. */
+  options: readonly { id: string; label: string; current: boolean }[];
+  /** The chosen session's id; it stays chosen until changed or gone. */
+  chosen: string;
+  /** Whether `options` is a real list (`false`: only this session, and `reason` says why); `null` before the first answer. */
+  listed: boolean | null;
+  reason?: string;
+}
+
+/** The `recipients` capability: the same choice as the host's own picker. */
+export interface RecipientsCapability {
+  get(): Recipients;
+  /** Sends to `id` from now on; `false` when it is not among the options. */
+  choose(id: string): boolean;
+  /** Asks for the list again (before showing the choice). */
+  refresh(): Promise<void>;
+  /** Calls `listener` when {@link RecipientsCapability.get} would answer differently; returns a function that stops it. */
+  onChange(listener: () => void): () => void;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -813,6 +878,8 @@ export interface TextConflict {
 export interface TextState {
   status: 'saved' | 'unsaved' | 'saving' | 'offline' | 'error' | 'missing';
   conflicts: TextConflict[];
+  /** The file is not on disk: the host still takes the text but cannot write it until the file is back. */
+  gone: boolean;
 }
 
 /** An editor attached to the text. */
@@ -970,17 +1037,55 @@ export interface Proposal {
   id: string;
   thread: string;
   at: string;
+  /** The artifact's version when it was given. Absent on the ones kept from before this was recorded. */
+  givenVersion?: number;
   title: string;
   controls: readonly ProposalControl[];
   compute?: string;
   presets?: ReadonlyArray<{ label: string; inputs: ProposalInputs }>;
   adopted: readonly ProposalAdoption[];
+  /** `false` while nobody has looked at it (on any device). Absent on the ones kept from before this was recorded. */
+  seen?: boolean;
+}
+
+/** One panel on an artifact's shelf: a proposal whose thread is open, with what that thread is about. */
+export interface ShelfPanel {
+  id: string;
+  thread: string;
+  title: string;
+  at: string;
+  adopted: boolean;
+  seen: boolean;
+  /** The thread's own {@link CommentThread.anchor}, {@link CommentThread.label} and {@link CommentThread.location}. */
+  anchor: string;
+  label: string;
+  location: JsonRecord;
+}
+
+/**
+ * Every panel of an artifact in the order to show them: the ones not adopted yet first, then the adopted ones, the
+ * newest first in each. A resolved thread's panel is left out until the thread is reopened.
+ */
+export interface PanelShelf {
+  panels: readonly ShelfPanel[];
+  /** How many have not been adopted. */
+  pending: number;
+  /** How many nobody has looked at. */
+  unseen: number;
 }
 
 /** What a proposal computes from: every document by path, and the measured box of each element by its id. */
 export interface ProposalArtifact {
   docs: Readonly<Record<string, JsonRecord>>;
   boxes: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
+  /**
+   * Where things were drawn before and after the person dragged some of them in the preview, by element id. Absent when
+   * nothing was dragged. Pass it only while what was dragged still sits where it was dropped.
+   */
+  arranged?: {
+    before: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
+    after: Readonly<Record<string, { x: number; y: number; w: number; h: number }>>;
+  };
 }
 
 /** Documents by path as they would be (`null`: taken away); only the ones that differ. */
@@ -1021,6 +1126,19 @@ export interface ProposalReceipt {
 export interface ProposalsCapability {
   /** Every proposal of the artifact, oldest first (empty while the host keeps none, or has not read them yet). */
   list(): readonly Proposal[];
+  /**
+   * The panels to show and how many wait ({@link PanelShelf}); `null` until the host has read both the proposals and
+   * the comment threads. {@link ProposalsCapability.onChange} also tells when this changes.
+   */
+  shelf(): PanelShelf | null;
+  /** The person has looked at proposal `id`: every device stops marking it as new. Never rejects. */
+  see(id: string): Promise<void>;
+  /**
+   * Asks the agent to make the panel of proposal `id` again from how the artifact stands now: says so on its thread and
+   * sends the thread to the agent. Resolves `true` once it is delivered (calls meanwhile are the same request),
+   * `false` when it could not be.
+   */
+  askRedo(id: string): Promise<boolean>;
   /**
    * The version the page's documents are as of (`undefined`: not known): where it is an adoption's own `version`, the
    * artifact is as that adoption left it.
@@ -1166,6 +1284,8 @@ export interface HistoryNotice {
 
 /** What {@link HistoryCapability.list} answers. */
 export interface HistoryListing {
+  /** Coda Artifacts: head from the same snapshot as versions. */
+  current?: number;
   /** Newest first. */
   versions: HistoryVersion[];
   /** The viewer's notices, newest first. */
@@ -1211,7 +1331,7 @@ export interface HistoryChangeEvent {
  */
 export interface HistoryCapability {
   /** Every kept version (newest first) and the viewer's notices. */
-  list(): Promise<HistoryListing>;
+  list(options?: { scope?: 'all' | 'session' }): Promise<HistoryListing>;
   /** Every path as it was right after version `n`, with its hash and size. */
   files(n: number): Promise<FileListing>;
   /** A text file (or a document's JSON) as it was right after version `n`; rejects `not_found`. */
@@ -1224,7 +1344,7 @@ export interface HistoryCapability {
    * Brings version `n` back: every path (default) or only `paths`. Rejects
    * `not_writer` for readers, `not_found` for a version no longer kept.
    */
-  restore(n: number, paths?: string[]): Promise<HistoryRestoreResult>;
+  restore(n: number, paths?: string[], current?: number): Promise<HistoryRestoreResult>;
   /**
    * Coda Artifacts: the versions after `n` from everyone (the list's scope does not narrow it), newest first, so a
    * preview can say who made the changes a restore of `n` would undo.
@@ -1469,6 +1589,8 @@ export interface CapabilityMap {
   history: HistoryCapability;
   /** Coda Artifacts: the agent's adjustable proposals. */
   proposals: ProposalsCapability;
+  /** Coda Artifacts: which session the page sends to. */
+  recipients: RecipientsCapability;
   /** Coda Artifacts: the artifact's one text. */
   text: TextCapability;
   /** Coda Artifacts: web addresses open in the system's browser. */

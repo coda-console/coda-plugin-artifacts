@@ -1,0 +1,52 @@
+/*
+ * 已修改（Coda Artifacts）：新增文件。调整面板那一块里头的样式（collab/TuneBlock.tsx），并进 comments.css 一起编译。
+ * 控件本身的样式是 comments.css 里的 cds-tune 那一组。
+ */
+@layer components {
+  .cds-tune-block { --tune-hit: var(--cds-h-control); display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; font-size: var(--cds-font-size-body); line-height: var(--cds-leading-body); color: var(--cds-text); }
+  .cds-tune-block:focus { outline: none; }
+  .cds-tune-block-scroll { display: flex; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: var(--cds-pad-md); overflow-y: auto; overscroll-behavior: contain; padding: var(--cds-pad-sm) var(--cds-pad-lg) var(--cds-pad-md); }
+  /* A column that scrolls must not squeeze what is in it. */
+  .cds-tune-block-scroll > * { flex-shrink: 0; }
+  .cds-tune-block-foot { position: relative; display: flex; flex-shrink: 0; flex-direction: column; gap: 2px; padding: var(--cds-pad-xs) var(--cds-pad-lg) var(--cds-pad-sm); }
+  /* More controls further down: a line they go under. */
+  .cds-tune-block-foot[data-more] { box-shadow: 0 -1px 0 var(--cds-border-strong); }
+  .cds-tune-block-note { font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); overflow-wrap: anywhere; }
+  .cds-tune-block-note:empty { display: none; }
+  .cds-tune-block-row { display: flex; min-width: 0; align-items: center; gap: var(--cds-gap-sm); min-height: var(--tune-hit); }
+  .cds-tune-block .cds-tune-button { flex-shrink: 0; font-size: inherit; }
+  .cds-tune-from { flex: 1; min-width: 0; min-height: var(--tune-hit); overflow: hidden; margin: 0; padding: 0; border: 0; background: none; color: var(--cds-text-muted); font: inherit; font-size: var(--cds-font-size-caption); text-align: start; text-overflow: ellipsis; white-space: nowrap; cursor: var(--cds-cursor-interactive); border-radius: var(--cds-radius-chip); outline: none; }
+  .cds-tune-from:focus-visible, .cds-tune-link:focus-visible { box-shadow: var(--cds-focus-shadow); }
+  @media (hover: hover) { .cds-tune-from:hover { color: var(--cds-text); } }
+  .cds-tune-done { display: inline-flex; flex-shrink: 0; align-items: center; gap: 4px; color: var(--cds-text-secondary); }
+  .cds-tune-stale { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cds-pad-xs) var(--cds-gap-sm); }
+  .cds-tune-none { margin: 0; color: var(--cds-text-secondary); }
+  .cds-tune-ask { display: flex; flex-direction: column; align-items: flex-end; gap: var(--cds-pad-xs); }
+  .cds-tune-wish { width: 100%; min-width: 0; resize: none; padding: var(--cds-pad-sm) var(--cds-pad-md); border: 0; border-radius: var(--cds-radius); background: var(--cds-fill-field); box-shadow: var(--cds-shadow-field); color: inherit; font: inherit; outline: none; }
+  .cds-tune-wish:focus { box-shadow: var(--cds-focus-shadow); }
+  .cds-tune-told { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); }
+  .cds-tune-told:empty { display: none; }
+  .cds-tune-link { min-height: var(--tune-hit); margin: 0; padding: 0 var(--cds-pad-xs); border: 0; border-radius: var(--cds-radius-chip); background: none; color: var(--cds-text-accent, var(--cds-fill-accent)); font: inherit; cursor: var(--cds-cursor-interactive); outline: none; }
+
+  @media (pointer: coarse), (max-width: 480px) {
+    .cds-tune-block { --tune-hit: 44px; }
+    .cds-tune-block .cds-tune-button { position: relative; min-height: 32px; min-width: 44px; }
+    .cds-tune-block .cds-tune-button::before { content: ""; position: absolute; inset: -6px -3px; }
+    .cds-tune-block-scroll { gap: 10px; }
+    .cds-tune-block .cds-tune-presets { gap: var(--cds-pad-sm); }
+    /* A scrollbar laid over the block would take presses at its edge; a finger scrolls without one, and the fade says there is more. */
+    .cds-tune-block-scroll { scrollbar-width: none; }
+    /* The press reaches 6 px past a preset: the region clips what sticks out above its top. */
+    .cds-tune-block[data-compact] .cds-tune-presets { padding-top: 6px; }
+    /* A slider's press reaches past its line: the last one keeps that room, else the block counts as too short. */
+    .cds-tune-block-scroll > .cds-tune-control:last-child .cds-tune-slider { margin-bottom: 0; }
+  }
+
+  /* Not everything fits (a phone lying down, a block along the bottom): every line counts. TuneBlock measures itself. */
+  .cds-tune-block[data-compact] .cds-tune-block-scroll { gap: var(--cds-pad-xs); padding-top: 0; padding-bottom: 0; }
+  .cds-tune-block[data-compact] .cds-tune-block-foot { padding-top: 0; padding-bottom: 2px; }
+  .cds-tune-block[data-compact] .cds-tune-words { display: none; }
+  .cds-tune-block[data-compact] .cds-tune-ask { flex-direction: row; align-items: center; gap: var(--cds-gap-sm); }
+  .cds-tune-block[data-compact] .cds-tune-wish { height: var(--tune-hit); }
+  .cds-tune-block[data-compact] .cds-tune-ask > .cds-tune-button { align-self: center; }
+}

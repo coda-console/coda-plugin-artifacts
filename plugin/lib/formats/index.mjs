@@ -34,6 +34,7 @@
 //   碰没碰到 location 锚着的地方。回答 { touched, location（锚跟到 after 上的样子，下一版接着问） }；这个 location 本来就该按整个文档判断时回答 undefined。
 //   没有这个成员的适配器按文档判断。有它的格式，交出时把当时的锚记在那一轮上（comments.mjs）；
 // - anchorSummary(thread)（可选）→ 批注列表（artifact@1 的 threads）里这一条锚着什么，几个简短的键并进摘要（白板：{ ids }，文档：{ quote }）；
+// - viewForAgent(view, documents)（可选）→ 人发批注那一刻正看着哪里，写进那封信的一行（视图随请求带来，不存；documents 不知道时为 null）；形状不对回答 undefined。没有这个成员的格式不带；
 // - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：
 //   documents 是现在的全部文档（路径 → 文档，含只在内存里的）；
 // - kit（可选）：给方案（docs/runtime.md 第 4 节）的现成算法，一个自成一体的函数 ({ docs, boxes }) → 一组回答改动的方法；它的源码原样送进跑方案的 Worker，
@@ -46,6 +47,13 @@
 // - editHint → 知会（批注、提问）的最后一行，教 agent 用哪些工具改这类文件，一行字符串（白板：读写白板的工具名和 ifMatch 的用法）；
 //   提到工具名的适配器给函数 (toolName) => 字符串，工具名问适配层（host.toolName）要，不自己写死；不提工具名的给字符串。取用走 editHintOf。
 //   工具名要是清单生成的会话工具，test/skill.test.mjs 核对。
+// - home（可选）：「全部文件」这一页（home.mjs）要的，没有它的格式能打开但不列在这一页：
+//   - typed：人会打的扩展名（小写，含登记的那个），新建时去掉多打的，显示名字时也去掉（names.mjs）；和视图侧格式说明的 home.typed 一致；
+//   - headBytes、titleOf(text)：取标题只读文件开头这么多字节，text 是解成的文字（末尾可能断在半截）；没有标题回答 null，用文件名。
+//     和视图侧格式说明写在左上角的名字用同一份规则；
+//   - thumb(text)（可选）：整份文字 → 缩略图的几何，视图侧格式说明的 home.thumb 认得的一份数据：只有数和编号，个数封顶；画不出回答 null，空的回答 { blank: true }；
+//   - blank(title)（可选）：新文件的全文。没有就不能在这一页新建；
+//   - adopt（可选）：{ extensions, read(text) → { title, text(title) } }：别的扩展名的文件里就是这种内容时另存一份。不是的抛 bad_file，message 接在文件名后面读。
 // labels.file 也用在发给会话的知会、版本恢复和批注线程上限的报错里（「有人在<file>上…」「<file>已经和版本 N 一样」「一块<file>最多…」）。
 import { BufferError } from '../errors.mjs';
 import { boardFormat } from './board.mjs';
@@ -64,6 +72,9 @@ export function registerFormat(format) {
 
 /** 适配器给知会的 editHint 这一行：函数就用适配层的 `toolName`（host.toolName）取，字符串照原样。 */
 export const editHintOf = (format, toolName) => (typeof format.editHint === 'function' ? format.editHint(toolName) : format.editHint);
+
+/** 登记过的全部适配器。 */
+export const allFormats = () => [...FORMATS];
 
 /** 名字（适配器的 name）对应的格式：打开入口的请求用名字说要哪一种。没有这个名字抛 invalid。 */
 export function formatNamed(name) {

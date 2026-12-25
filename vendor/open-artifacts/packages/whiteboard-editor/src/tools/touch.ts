@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：注释：右键和长按的监听在 services/context-menu.ts。见 vendor/open-artifacts/CHANGES.md。
 /**
  * One finger on the board with the Select tool, on a touch screen.
  *
@@ -8,7 +9,7 @@
  * - holding still for {@link TOUCH_LONG_PRESS_MS} picks the item up: it is
  *   selected and drawn lifted ({@link TOUCH_LIFT_FEEDBACK}), and dragging
  *   then moves it; lifting the finger without moving opens the context
- *   menu instead (see `ui/ContextMenu.tsx`);
+ *   menu instead (see `services/context-menu.ts`);
  * - a tap selects (or, on empty board, clears the selection); a quick one
  *   ({@link isQuickTap}) on a text showing only its placeholder also starts
  *   typing into it, as a click does.

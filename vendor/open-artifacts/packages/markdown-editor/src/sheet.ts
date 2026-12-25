@@ -3,9 +3,10 @@
  * 正文的两种画法（编辑、预览）各回答同样几件事：一段字画在哪、滚到哪、现在读到哪、选中了哪段。批注和来回切换只认这些，不管底下是什么。
  * 位置都是源码里的下标，屏幕上的都是视口坐标（像素）。
  */
-import { StateEffect, StateField, type Extension } from '@codemirror/state';
+import { StateEffect, StateField, type ChangeDesc, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import type { TextRange } from '@openartifactsai/runtime';
+import { placesOf } from './find.ts';
 
 export interface Box {
   left: number;
@@ -25,21 +26,37 @@ export interface Sheet {
   reading(): number;
   /** 滚到那里。 */
   read(line: number): void;
+  /** 滚到第 `at` 个字那一处的顶在屏幕上 `y` 那么高（视口坐标）。 */
+  put(at: number, y: number): void;
+  /** 屏幕上这一点是源码的哪里：编辑里是那一行，预览里是画出来的那一块的开头。不在正文上回答 `null`。 */
+  under(x: number, y: number): TextRange | null;
   /** 引着的那段字轻轻标出来；`null` 收起。 */
   light(range: TextRange | null): void;
+  /** 找字：每一处都标出来，回答各从哪里起（这种看法自己的位置，从小到大）；空的收起。 */
+  seek(words: string): readonly number[];
+  /** 找到的第 `n` 处标深；给了 `sight`（屏幕上从哪到哪算看得见）而它不在里面，就滚进来。 */
+  go(n: number, sight: { top: number; bottom: number } | null): void;
+  /** 屏幕上 `y` 那么高往下，头一个字的位置（和 `seek` 同一种）。 */
+  sight(y: number): number;
   /** 人选中的那段字（源码里的）。没选、选的不在这里回答 `null`。 */
   selected(): TextRange | null;
   /**
    * 正文要换个排法（让出一列）了：记住 `range`（它露着的话，不然最上面那一行）现在在屏幕上多高。
    * 回答一个函数，排完调它，滚到还在那个高度；可以调不止一次。
    */
-  hold(range: TextRange | null): () => void;
+  hold(range: TextRange | null): Spot;
   /** 记下现在读到哪，返回回到那里的函数：按正文里的位置记，折行变了、没画过的行量出了真高度也回得去。 */
   spot(): () => void;
 }
 
-/** 正文顶上留的白（像素），和样式表里的一致。 */
-export const TOP = 14;
+/** 记下的一处：调它滚回去；`still` 问眼前是不是还停在那儿；正文改了用 `map` 跟上。 */
+export interface Spot {
+  (): void;
+  still(): boolean;
+  map(changes: ChangeDesc): void;
+}
+/** 差在这几个像素里算没动（行高重新量过会有零头）。 */
+const STILL = 8;
 
 export function railIn(scroller: HTMLElement): HTMLElement {
   const rail = document.createElement('div');
@@ -62,11 +79,28 @@ const lit = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
-export const quoted: Extension = lit;
+/** 找到的几处，和停着的是第几处。 */
+const setFound = StateEffect.define<{ places: readonly (readonly [number, number])[]; at: number }>();
+const FOUND = [Decoration.mark({ class: 'md-found' }), Decoration.mark({ class: 'md-found-now' })] as const;
+const foundField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = value.map(tr.changes);
+    for (const effect of tr.effects) if (effect.is(setFound)) next = Decoration.set(effect.value.places.map(([from, to], n) => FOUND[n === effect.value.at ? 1 : 0].range(from, to)));
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+export const quoted: Extension = [lit, foundField];
+/** 找到的那一处不在眼前时，滚到露着的这一截里多高（从上往下的几分之几）。 */
+export const FOUND_AT = 0.3;
 
 export function sourceSheet(view: EditorView): Sheet {
   const scroller = view.scrollDOM;
-  const edge = (): number => scroller.getBoundingClientRect().top + TOP;
+  /** 正文顶上留的白：左上、右上浮着的那两块占着它，看得见的从它下面算起。 */
+  const lead = (): number => view.documentPadding.top;
+  const edge = (): number => scroller.getBoundingClientRect().top + lead();
+  let places: readonly [number, number][] = [];
   return {
     scroller,
     rail: railIn(scroller),
@@ -96,9 +130,34 @@ export function sourceSheet(view: EditorView): Sheet {
       }
       const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.floor(at)));
       const position = line.from + Math.floor(line.length * (at % 1));
-      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: TOP }) });
+      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: lead() }) });
+    },
+    put(at, y) {
+      const position = Math.max(0, Math.min(at, view.state.doc.length));
+      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: y - scroller.getBoundingClientRect().top }) });
+      // 问一声位置，编辑器就当场量好、滚过去，不等下一帧。
+      view.coordsAtPos(position);
+    },
+    under(x, y) {
+      // 行尾空着的地方也算那一行，正文下面空着的不算。
+      if (y > view.documentTop + view.lineBlockAt(view.state.doc.length).bottom) return null;
+      const { from, to } = view.state.doc.lineAt(view.posAtCoords({ x, y }, false));
+      return { from, to };
     },
     light: (range) => view.dispatch({ effects: setLit.of(range) }),
+    seek(words) {
+      places = placesOf(view.state.doc.toString(), words);
+      view.dispatch({ effects: setFound.of({ places, at: -1 }) });
+      return places.map(([from]) => from);
+    },
+    go(n, sight) {
+      view.dispatch({ effects: setFound.of({ places, at: n }) });
+      const place = places[n];
+      if (!place || !sight) return;
+      const at = view.coordsAtPos(place[0]);
+      if (!at || at.top < sight.top || at.bottom > sight.bottom) this.put(place[0], sight.top + (sight.bottom - sight.top) * FOUND_AT);
+    },
+    sight: (y) => view.lineBlockAtHeight(y - view.documentTop).from,
     hold(range) {
       const { top, bottom } = scroller.getBoundingClientRect();
       const heightOf = (at: number): number | undefined => view.coordsAtPos(Math.min(at, view.state.doc.length), 1)?.top;
@@ -108,12 +167,19 @@ export function sourceSheet(view: EditorView): Sheet {
         at = view.lineBlockAtHeight(edge() - view.documentTop).from;
         was = heightOf(at);
       }
-      return () => {
+      const go = (): void => {
         // 按位置交给编辑器滚：它量过真实行高才动，改像素会被还没更新的总高卡住。
-        if (was !== undefined) view.dispatch({ effects: EditorView.scrollIntoView(at, { y: 'start', yMargin: was - top }) });
+        if (was !== undefined) view.dispatch({ effects: EditorView.scrollIntoView(Math.min(at, view.state.doc.length), { y: 'start', yMargin: was - top }) });
         // 只有行内边距变时编辑器不一定自己重量行高。
         view.requestMeasure();
       };
+      return Object.assign(go, {
+        still: () => {
+          const now = heightOf(at);
+          return was !== undefined && now !== undefined && Math.abs(now - was) <= STILL;
+        },
+        map: (changes: ChangeDesc) => void (at = changes.mapPos(Math.min(at, changes.length))),
+      });
     },
     spot() {
       const { doc } = view.state;

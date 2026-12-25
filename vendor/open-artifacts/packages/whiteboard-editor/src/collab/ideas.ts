@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时不能换选项。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Ideas: suggestions the agent leaves for one person.
  *
@@ -19,10 +19,10 @@ import { create } from 'zustand';
 import { agentResultMessage } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { createIdeaStore, watchSavedIdea, type Idea, type SyncTransport } from '@openartifactsai/whiteboard-core';
-import { sendToAgent, useAgent } from '../services/agent.ts';
+import { onHanded, sendToAgent, useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
 import { changeElements, useBoard } from '../state/board.ts';
-import { onAskSent } from './asks.ts';
+import { lookingBack } from '../state/looking-back.ts';
 import { applyIdeaVersion, conflictingIdeaOptions, restoreIdeaVersion, type IdeaRestore } from './idea-edits.ts';
 
 interface IdeaState {
@@ -81,7 +81,7 @@ function unapply(index: number): boolean {
 export function toggleIdeaOption(index: number): void {
   const { idea, applied } = useIdea.getState();
   const option = idea?.options[index];
-  if (!idea || !option?.version || !(maybeSession()?.canEdit ?? false)) return;
+  if (!idea || !option?.version || !(maybeSession()?.canEdit ?? false) || lookingBack()) return;
   if (applied.has(index)) {
     unapply(index);
     return;
@@ -117,7 +117,10 @@ export function toggleIdeaOption(index: number): void {
  * request, naming the stand-in so the result replaces it.
  */
 export async function makeIdeaOption(index: number): Promise<void> {
-  const option = useIdea.getState().idea?.options[index];
+  const idea = useIdea.getState().idea;
+  const session = maybeSession();
+  const recipient = useAgent.getState();
+  const option = idea?.options[index];
   const later = option?.later;
   if (!option || !later) return;
   if (!useIdea.getState().applied.has(index)) toggleIdeaOption(index);
@@ -128,8 +131,9 @@ export async function makeIdeaOption(index: number): Promise<void> {
     title: '提出建议',
     context: { action: 'make', label: option.label, note: later.note, ...(standIn ? { box: standIn.id } : {}), ...(at ? { at } : {}) },
   });
+  if (session !== maybeSession() || idea !== useIdea.getState().idea) return;
   if (result.status === 'failed') toast.add({ title: '无法连接助手', description: result.reason ?? '' });
-  else toast.add(agentResultMessage(result, '这块白板', useAgent.getState()));
+  else toast.add(agentResultMessage(result, '这块白板', recipient));
   if (result.status !== 'failed') clearIdea();
 }
 
@@ -178,7 +182,7 @@ export function startIdeas(): () => void {
   const offBoard = useBoard.subscribe((state, previous) => {
     if (state.status === 'ready' && previous.status !== 'ready') watch.look();
   });
-  const offAsk = onAskSent(() => watch.reread());
+  const offHanded = onHanded(() => watch.reread());
   const onVisibility = (): void => {
     if (document.visibilityState === 'visible') watch.shown();
   };
@@ -188,7 +192,7 @@ export function startIdeas(): () => void {
     offAgent();
     offMenu();
     offBoard();
-    offAsk();
+    offHanded();
     document.removeEventListener('visibilitychange', onVisibility);
     watch.dispose();
     if (store === ideas) store = null;

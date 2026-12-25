@@ -1,4 +1,6 @@
 // 视图的启动顺序：记下平台原本的表现并垫上（shims）→ 外壳 → 首页（entry.mjs）：这个会话上次打开过文件就直接打开它，否则（或打不开）选一个。
+// 回首页、换到另一个文件不重新载入页面：卸掉现在的、在同一页照这个顺序再挂一次（entry.mjs 的 bindContexts 给的 go），和 context 变了走同一条路。
+// 「上次打开」的记和清按先后在后台发（reload.mjs 的 inTurn），页面从不等它。
 // 定了打开哪个，才按路径取格式说明（formats/），下面用哪个编辑器、接哪些能力、怎么称呼都从它问：
 // 交给模块打开（files 服务的 /open），经请求取它的快照（事件流随后在后台连，启动不等它），记下「上次打开」（不等它）；Worker 脚本和编辑器入口这时就去取，和这些并行
 // → 外壳接上发给哪个会话、送达状态 → 装 window.openartifacts（capabilities/，给哪几项由格式说明定）→ 加载这种格式的编辑器。
@@ -9,11 +11,14 @@
 import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
 import { formatFor } from './formats/index.mjs';
+import { inTurn, pageOrder } from './reload.mjs';
 import { installRuntime } from './runtime.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
 import { startup } from './startup.mjs';
+import { showUnsent } from './unsent-bar.mjs';
+import { unsent, watchLeaving } from './unsent.mjs';
 
 const platform = window.__codaArtifacts;
 
@@ -89,8 +94,14 @@ const editorMounted = (signal) => new Promise((done) => {
 // 冻结的运行时只安装一次。use() 每次取当前命名空间，旧编辑器拿到的对象始终绑定旧文件。
 const runtime = {};
 const template = document.body.cloneNode(true);
+const recall = inTurn();
+const nextOrder = pageOrder();
+const rememberIntent = (route, body, order = nextOrder()) => {
+  return recall(() => call(`boards/${route}`, { ...body, order }));
+};
+watchLeaving(window.coda);
 
-bindContexts(window.coda, async ({ session, path, generation, signal, current }) => {
+bindContexts(window.coda, async ({ session, path, home, switched, fallback, go, generation, signal, current, setLeave }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
   const trace = { ...platform, format: null, marks: { start: performance.now() } };
   window.__codaArtifacts = trace;
@@ -115,17 +126,23 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
       if (generation === 1) installShims(platform);
     });
     if (!current()) return;
-    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation }));
+    // 换过去会卸掉正在处理这次点按的外框，所以等点按处理完再动。
+    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how) }));
     if (!current()) return;
-    const last = session && !path ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
+    setLeave(shell.switchTo);
+    const forgetOrder = nextOrder();
+    const forget = () => rememberIntent('forget', { session }, forgetOrder);
+    // 回首页：清「上次打开」放到后台，清不掉也照样到首页（记进诊断）。
+    if (home && session) forget().catch((error) => current() && shell.note({ step: 'forget', label: '清掉「上次打开」', error: error?.message ?? String(error) }));
+    const last = session && !path && !home ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
     if (!current()) return;
-    let remembered = Promise.resolve();
     let format, own, ready; // 现在打开的（或正在试的）这一种
     const { meta, ...parts } = await chooseFile({
-      session, path, signal, last,
+      session, path, signal, last, switched, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
-      forget: () => boot.step('forget', () => call('boards/forget', { session }, { signal })),
+      forget: () => boot.step('forget', forget),
       async open(path) {
+        const order = nextOrder();
         trace.format = format = formatFor(path);
         shell.setFormat(format);
         own = editorOf(format);
@@ -138,24 +155,26 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
         try {
           meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
           signal.throwIfAborted();
+          unsent.opened(meta.id, session); // 上次没交上的改动按会话和文件编号找
           connected = await boot.step('snapshot', () => connectFile({
-            id: meta.id, session, connect: format.connect, versionText: format.versionText, target: shell.target, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
+            id: meta.id, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
           }));
           signal.throwIfAborted();
+          unsent.arrived(meta.id); // 快照也取到了才算换过去：换文件时放一边的底这时定去留
         } catch (error) {
           // 退回首页：栏上不留这个文件的叫法。
           if (current()) shell.setFormat(trace.format = null);
           throw error;
         }
-        // 记不下只是下次要从首页选，所以不等它；「换一个文件」等它落定再清（外壳的 setFile）。
-        remembered = boot.track('remember', call('boards/remember', { session, id: meta.id }));
+        // 记不下只是下次要从首页选，所以不等它。
+        boot.track('remember', rememberIntent('remember', { session, id: meta.id }, order));
         return { meta, ...connected };
       },
     });
     if (!current()) return;
     const { db, comments } = parts;
     boot.chosen(); // 首页里还没回答的列出文件等不再等
-    shell.setFile(meta.path, remembered);
+    shell.setFile(meta.path, meta.id);
     shell.setSessions(() => call('boards/sessions', { session, id: meta.id }, { signal }));
     trace.sync = db.sync;
     Object.assign(trace, format.inspect({ path: meta.path, documents: db.initial.documents }));
@@ -163,14 +182,15 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
     if (!current()) return;
     await boot.step('runtime', () => {
       const granted = Object.fromEntries(format.capabilities.map((name) => [name, parts[name].capability]));
-      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target });
+      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients });
       shell.setDeliveries({
         load: () => call(`files/files/${meta.id}/deliveries`, undefined, { signal }),
         resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, to: shell.target(), delivery: row.delivery })),
         labelOf: (thread) => comments.label(thread),
         agents: () => comments.agents(),
       });
-      Object.assign(runtime, capabilities);
+      // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。上次没交上的补没补上，也在这里说。
+      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }) });
       if (!window.openartifacts) installRuntime(runtime);
     });
     trace.marks.editorLoading = performance.now();
@@ -179,10 +199,6 @@ bindContexts(window.coda, async ({ session, path, generation, signal, current })
     if (!current()) return;
     await boot.step('editor', () => {
       unmount = editor.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));
-      shell.setHistory(editor.history);
-      shell.setComments(editor.comments);
-      shell.setModes(editor.modes);
-      shell.setSteps(editor.steps);
       return editorMounted(signal);
     });
     if (current()) boot.done();

@@ -14,7 +14,7 @@ import {
   Info,
   MessageCircle,
   Pencil,
-  Trash2,
+  SlidersHorizontal, Trash2,
   Undo2,
   X,
   type LucideIcon,
@@ -104,6 +104,7 @@ const ICONS = {
   WarningCircle: { icon: CircleAlert },
   CommentFilled: { icon: MessageCircle, filled: true },
   CaretDown: { icon: ChevronDown },
+  Sliders: { icon: SlidersHorizontal },
 } satisfies Record<string, { icon: LucideIcon; filled?: boolean }>;
 export type IconName = keyof typeof ICONS;
 export type IconSize = 'xs' | 'sm' | 'md' | 'auto';
@@ -388,7 +389,7 @@ export { BaseMenu as Menu };
 
 const AVATAR_BASE = 'inline-flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-sans font-medium leading-none';
 const AVATAR_SIZE = {
-  sm: 'size-[var(--cds-avatar-sm)] text-[calc(0.5625rem*var(--cds-rem-scale,1))]',
+  sm: 'size-[var(--cds-avatar-sm)] text-[calc(0.6875rem*var(--cds-rem-scale,1))]',
   md: 'size-[var(--cds-avatar-md)] text-footnote',
 } as const;
 
@@ -518,10 +519,10 @@ export function PlainEditor({ ref, value, onChange, onSubmit, onKeyDown, rows = 
     el.style.height = `${el.scrollHeight + (el.offsetHeight - el.clientHeight)}px`;
   }, [value]);
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isComposingKey(event.nativeEvent)) return;
     onKeyDown?.(event);
     if (event.defaultPrevented || event.currentTarget.readOnly || !onSubmit || event.key !== 'Enter') return;
-    const native = event.nativeEvent;
-    if (event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey && !isComposingKey(native)) {
+    if (event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
       const el = event.currentTarget;
       const doc = el.ownerDocument;
@@ -531,7 +532,7 @@ export function PlainEditor({ ref, value, onChange, onSubmit, onKeyDown, rows = 
       }
       return;
     }
-    if (event.shiftKey || event.altKey || native.isComposing || native.keyCode === 229) return;
+    if (event.shiftKey || event.altKey) return;
     event.preventDefault();
     onSubmit(event.currentTarget.value, { modifierKey: event.metaKey || event.ctrlKey });
   };
@@ -559,4 +560,4 @@ export function PlainEditor({ ref, value, onChange, onSubmit, onKeyDown, rows = 
 
 /** The field box comment editors sit in. */
 export const FIELD_CLASS =
-  'rounded bg-fill-field shadow-field-ring data-[invalid]:shadow-field-invalid px-md py-sm transition duration-fast [&:hover:not(:focus-within):not([data-invalid]):not([data-disabled])]:shadow-field-hover focus-within:shadow-focus data-[invalid]:focus-within:shadow-focus-danger font-sans text-body text-primary forced-colors:outline forced-colors:outline-1 forced-colors:outline-[CanvasText] forced-colors:-outline-offset-1 forced-colors:data-[invalid]:outline-2 forced-colors:data-[invalid]:-outline-offset-2';
+  'rounded bg-fill-field shadow-field-ring data-[invalid]:shadow-field-invalid px-md py-sm transition duration-fast [@media(hover:hover)]:[&:hover:not(:focus-within):not([data-invalid]):not([data-disabled])]:shadow-field-hover focus-within:shadow-focus data-[invalid]:focus-within:shadow-focus-danger font-sans text-body text-primary forced-colors:outline forced-colors:outline-1 forced-colors:outline-[CanvasText] forced-colors:-outline-offset-1 forced-colors:data-[invalid]:outline-2 forced-colors:data-[invalid]:-outline-offset-2';

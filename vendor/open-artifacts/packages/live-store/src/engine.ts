@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。没确认的改动经传输层可选的 unsent 交给宿主留底。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The live sync engine: keeps a value in step with a document store (a
  * board: one document per element plus a few board records; a dashboard:
@@ -69,6 +69,7 @@ import {
   type SyncReceipt,
   type SyncTimers,
   type SyncTransport,
+  type SyncUnsent,
   type SyncWrite,
   type TimerHandle,
 } from './transport.ts';
@@ -532,6 +533,8 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
   let noticeCounter = 0;
   let flushWaiters: (() => void)[] = [];
   let writeWaiters: WriteWaiter[] = [];
+  /** What {@link tellUnsent} last told, by reference. */
+  let toldUnsent: readonly unknown[] = [];
   /** Documents a {@link LiveStore.writeNow} batch is writing: the engine holds their changes meanwhile. */
   const guarded = new Map<string, number>();
   let directWrites = 0;
@@ -1425,6 +1428,38 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
     }
   }
 
+  /* ---------------------------------------------------------- unsent changes */
+
+  /** A change as a write (the way {@link send} would send it). */
+  function writeOf(path: string, change: Change): SyncWrite {
+    if (change.kind === 'delete') return { op: 'delete', path };
+    if (change.replace) return { op: 'set', path, data: keepsNulls ? change.patch : removeNullMergePatchFields(change.patch) };
+    return { op: 'update', path, patch: change.patch };
+  }
+
+  /** Tells the store what it has not confirmed ({@link SyncTransport.unsent}), when that changed. */
+  function tellUnsent(): void {
+    if (transport.unsent === undefined || disposed) return;
+    const waiting = [...entries.values()].filter((entry) => entry.pending !== undefined || entry.inflight !== undefined);
+    if (waiting.length === 0 && toldUnsent.length === 0) return;
+    const held = waiting.sort((a, b) => a.lastAt - b.lastAt || a.seq - b.seq).flatMap((entry) => [entry, entry.server, entry.inflight, entry.pending]);
+    if (held.length === toldUnsent.length && held.every((one, index) => one === toldUnsent[index])) return;
+    toldUnsent = held;
+    const list: SyncUnsent[] = [];
+    for (const entry of waiting) {
+      if (entry.inflight !== undefined) {
+        let base = entry.server;
+        for (const acked of entry.acked) base = applyChange(base, acked.change, entry.removedSeen);
+        list.push({ write: writeOf(entry.path, entry.inflight), base, sent: true });
+      }
+      let change = entry.pending;
+      const base = viewOf(entry, false);
+      if (change?.kind === 'patch' && change.from !== undefined && base !== undefined) change = editBetween(entry.path, base, applyChange(base, change, entry.removedSeen), false);
+      if (change !== undefined) list.push({ write: writeOf(entry.path, change), base, sent: false });
+    }
+    transport.unsent(list);
+  }
+
   /* ----------------------------------------------------------------- flush */
 
   function flushIdle(): boolean {
@@ -1698,6 +1733,7 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
 
   function emit(change: LiveChange<T>): void {
     saveCopySoon();
+    tellUnsent();
     settleWriteWaiters();
     // What was waiting may have gone without being sent: undone, removed, or the same as someone else's by now.
     resolveFlushWaiters();

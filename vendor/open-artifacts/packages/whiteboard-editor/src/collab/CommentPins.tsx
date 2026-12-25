@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；「隐藏批注标记」时和预览旧版本时不画标记；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；预览旧版本时不画标记，「隐藏批注标记」时只让标记让开、开着的卡片留着；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素；批注标记躲开白板上的字（pin-room.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
@@ -16,15 +16,29 @@ import type { CommentThread } from '@openartifactsai/runtime';
 import { elementBounds } from '@openartifactsai/whiteboard-core';
 import { CommentPins as SharedPins, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import type { Box, Camera, PinPlace, Point } from '@openartifactsai/editor-kit';
+import { panBy } from '../lib/camera.ts';
+import { setCamera } from '../services/viewport.ts';
 import { useAgent } from '../services/agent.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { usePreferences } from '../state/preferences.ts';
-import { useShownBoard } from '../state/shown-board.ts';
-import { useVersionHistory } from '../services/version-history.ts';
-import { useMeasures } from '../state/measures.ts';
+import { seenBoard, useShownBoard } from '../state/shown-board.ts';
+import { useLookingBack } from '../state/looking-back.ts';
+import { shownMeasures, useMeasures } from '../state/measures.ts';
 import { useTuning } from './proposal-panel.ts';
+import { textOnBoard } from './pin-room.ts';
 import { anchorPlace, boardComments, isCommentDraft, pointCommentDraft, type BoardAnchor } from './comments.ts';
+
+/** A card brought up from the foot covers what it is about: the board moves up by that much. */
+function liftCards(by: number): void {
+  setCamera(panBy(useCamera.getState().camera, 0, -by));
+}
+
+/** What the pins keep off, as drawn now. */
+function pinObstacles(): (box: Box) => boolean {
+  const surface = document.querySelector('.wb-surface');
+  return surface ? textOnBoard(surface) : () => false;
+}
 
 /** What the agent has done with a thread, in words. */
 export function agentStateLabel(thread: CommentThread): string | undefined {
@@ -62,7 +76,8 @@ export function CommentPins() {
   // Hidden by the person's choice (a new comment or comment mode brings them back, see startComments), and out of the way of a version preview.
   const hidden = usePreferences((state) => state.hideCommentMarks);
   const tuning = useTuning();
-  const previewing = useVersionHistory((state) => state.previewing !== null);
+  const previewing = useLookingBack((state) => state.on);
+  const revealed = useBoard((state) => state.revealed);
   // The board's camera names the board point at the top-left (screen = (board - camera) × zoom); the kit's is an offset.
   const camera = useMemo((): Camera => ({ x: -board.x * board.zoom, y: -board.y * board.zoom, zoom: board.zoom }), [board]);
   const viewport = useMemo(() => ({ width, height }), [width, height]);
@@ -87,13 +102,21 @@ export function CommentPins() {
     },
     [drawn, measures, board.zoom],
   );
+  const drawnArea = useCallback(
+    (anchor: BoardAnchor): Box | null => {
+      if (isCommentDraft(anchor)) return 'w' in anchor.at ? anchor.at : null;
+      const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom);
+      return at?.rect && !at.ids ? at.rect : null;
+    },
+    [drawn, measures, board.zoom],
+  );
   // A dragged pin lands on the element under its tip, at that point.
-  const anchorAt = useCallback((world: Point): BoardAnchor => pointCommentDraft(world, elements, measures, board.zoom), [elements, measures, board.zoom]);
+  const anchorAt = useCallback((world: Point): BoardAnchor => pointCommentDraft(world, seenBoard().elements, shownMeasures(), board.zoom), [board.zoom]);
 
-  if (hidden || previewing) return null;
+  if (previewing) return null;
   return (
     <div data-wb-chrome="" className="contents">
-      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} anchorAt={anchorAt} agent={agent} aside={tuning} />
+      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} highlight={highlight} drawnArea={drawnArea} anchorAt={anchorAt} agent={agent} aside={tuning || hidden} lift={liftCards} obstacles={pinObstacles} settled={revealed} />
     </div>
   );
 }

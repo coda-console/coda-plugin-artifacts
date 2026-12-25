@@ -85,7 +85,7 @@ flowchart TB
 - **视图只经服务碰数据**。视图在沙箱里，读写文件、批注、版本都经 `coda-view://service/<服务>/…` 交给模块。模块按会话的工作目录核对路径，视图自报的会话只决定「能打开哪些文件」（[module-api.md](module-api.md) 第 1 节）。
 - **人和 agent 走同一个缓冲层**。人的改动经 db 能力和 files 服务进来，agent 的改动经协议操作进来。两边都写进同一份内存文档、同一份 `ops.jsonl`，事件流推给所有打开这个文件的页面。
 - **模块从不执行方案的 `compute`**。模块在宿主的进程里，能碰文件，只核对大小和语法；计算只在视图的一个专用 Worker 里跑（[runtime.md](runtime.md) 第 4.3 节）。
-- **视图和模块共用的纯 JS 不引 `node:`**。打开白板时视图载入错误码表 `plugin/lib/errors.mjs`；可调面板要的 `lib/proposal/`、`merge-patch.mjs`、`text.mjs`，两种格式都载入。白板另有 `formats/board-paths.mjs`（路径和软锁判断）；文档另有 `lib/text/` 里的同步、比较、合并、批注锚和面板用的几份（局部替换 `edits.mjs`、存版本差异的 `splices.mjs` 只有模块用）。各自的 `kits/` 只在打开那种格式时载入。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
+- **视图和模块共用的纯 JS 不引 `node:`**。打开白板时视图载入错误码表 `plugin/lib/errors.mjs`；可调面板要的 `lib/proposal/`、`merge-patch.mjs`、`text.mjs`，名字的规则 `names.mjs`、`formats/board-names.mjs`，两种格式都载入。白板另有 `formats/board-paths.mjs`（路径和软锁判断）；文档另有 `lib/text/` 里的同步、比较、合并、批注锚、标题和面板用的几份（局部替换 `edits.mjs`、存版本差异的 `splices.mjs` 只有模块用）。各自的 `kits/` 只在打开那种格式时载入。视图的 `view/host/errors.mjs` 用 `../../lib/errors.mjs` 载入同一个文件，模块直接 import。
   - 放在 `lib/`，因为它首先是模块的东西：错误码由模块抛出，服务（`service.mjs` 的 `failure`）按表里的 `http` 定 HTTP 状态。视图能按相对路径读插件目录里的任何文件，所以不用复制一份。
   - 约束：这些文件都不能 import `node:` 模块。视图读 `view/` 以外的哪几个文件，两个测试台各有一份清单，多读了就不过：白板的 `server-requests`、文档的 `isolated`。
   - 错误码转成编辑器的哪个码，由各个能力按自己的用途定（各自的 `CODES`），不在表里。
@@ -132,9 +132,7 @@ flowchart TB
 
 | 地方 | 现在只认白板的部分 |
 | --- | --- |
-| `lib/files.mjs` | 导出 `BOARD_EXTENSION`，只给 `boards.mjs` 用 |
-| `lib/boards.mjs` | `/create`、`/sample` 只建白板；列文件和「上次打开」不分格式 |
-| `view/host/entry.mjs` | 首页上的「新建白板」「新建示例白板」；列表、搜索、打开不分格式，图标和名字从格式说明问 |
+| `lib/boards.mjs` | `/sample` 只写白板；「全部文件」那几条（`lib/home.mjs`）、「最近改过的」、「上次打开」不分格式 |
 | `view/host/capabilities/proposals.mjs` | 算法、路径判断、提示文字写死白板；文档接面板时改由格式说明给 |
 
 ## 3. 协议与会话工具
@@ -301,7 +299,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 3. 从源码重建编辑器和 `board-core.mjs`（两个构建脚本自己装依赖，要能连 npm 源），`git status` 要干净；
 4. 测试台默认跑法（Mac，含事件流里一次写出超过 32 KB 时压住末尾、等下一次单独写出的模拟）：要本机的 Google Chrome（`/Applications` 下，或 `CHROME_PATH`），所以这一步写 `coda:runsOn="darwin"`：在不是 macOS 的电脑上，运行到这一步一开始就失败并说明缺什么；是 macOS 但找不到 Chrome，测试台报错失败。都不会误判为通过；
 5. 测试台 iPhone 尺寸跑法（`--ios`）：同样写 `coda:runsOn="darwin"`，排在默认跑法之后串行跑，因为两次共用一个浏览器数据目录。
-6. 文档测试台（`scripts/harness-markdown.mjs`），Mac、iPhone 尺寸各一遍，合计约两分钟；状态目录和浏览器数据目录是它自己的。
+6. 文档测试台（`scripts/harness-markdown.mjs`），Mac、iPhone 尺寸各一遍，软件渲染合计约 22 分钟；状态目录和浏览器数据目录是它自己的。
 
 任何一步退出码不为 0，整个检查失败。
 

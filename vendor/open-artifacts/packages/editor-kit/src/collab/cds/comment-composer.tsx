@@ -1,24 +1,23 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。「发给助手」勾选框换成两个办法：发送箭头发给助手，「先记下」只记下；下面一行灰字写发给谁。见 vendor/open-artifacts/CHANGES.md。
 /**
  * CommentComposer: the standalone composer (a raised panel) and the reply box
- * inside a card's ReplyField, with the "Send to Agent" checkbox and the @agent
- * mention it puts in front of the text. Same DOM, data attributes and class strings.
+ * inside a card's ReplyField. With `agent`, the arrow (and Enter) hands the
+ * words to the agent and "先记下" only keeps them; without it the arrow saves.
  *
- * Added here: `context`, the line above a new comment that says what it is about (the anchor's label).
+ * `context`: the line above a new comment that says what it is about (the anchor's label).
  *
- * With `mentions`, `@` opens a list of whom the comment can name (see ../mentions/mention-list.tsx). A comment that mentions the
- * agent goes to it: the checkbox shows ticked and cannot be cleared while the mention is in the text.
+ * With `mentions`, `@` opens a list of whom the comment can name (see ../mentions/mention-list.tsx).
  */
-import { useContext, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
-import { Badge, Button, cn, mergeRefs, panelClass, panelVars, PlainEditor, useCdsRoot } from './cds.tsx';
+import { useContext, useRef, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
+import { Button, cn, mergeRefs, panelClass, panelVars, PlainEditor, useCdsRoot } from './cds.tsx';
 import { COMMENT_TEXT_BYTES } from '../comments.ts';
 import { AGENT_KEY } from '../mentions.ts';
-import { ReplyFieldContext, SendBox, type SendBoxSpec } from './comment-card.tsx';
+import { ReplyFieldContext } from './comment-card.tsx';
 import { MentionMarks, useMentions, type MentionsSpec } from '../mentions/mention-list.tsx';
 
 /** The footer shown. */
 const FOOTER_SHOWN = 'grid-rows-[1fr] pt-md opacity-100';
-/** The checkbox row tucks into the panel's padding. */
+/** The footer's buttons tuck into the panel's padding. */
 const FOOTER_TUCK = '[--cc-tuck:calc((var(--cds-h-control)_-_var(--cds-checkbox--sm))/2)] -me-[var(--cc-tuck)] -mb-[var(--cc-tuck)]';
 const FOOTER_TUCK_REPLY = '-mb-[calc(var(--cc-tuck)_-_var(--cds-pad-md)_+_var(--cds-pad-sm))]';
 /** An empty reply box hides its footer until it has focus. */
@@ -38,13 +37,15 @@ const DRAFT_HEIGHT = 'scroll-thin max-h-[min(8lh,max(2lh,var(--comment-card-room
 export interface CommentComposerProps {
   value: string;
   onChange: (value: string) => void;
-  /** Enter or the send button; `send`: it goes to the agent (the checkbox, or a mention); `to`: whom it names. */
+  /** Enter or a button. `send`: it goes to the agent; `to`: whom it names. */
   onSubmit: (text: string, how: { send: boolean; to: string[] }) => void;
   /** Escape. */
   onCancel?: () => void;
   placeholder?: string;
-  /** Omitted when no agent can take comments: no checkbox, just save. */
-  sendBox?: SendBoxSpec;
+  /** Omitted when no agent can take comments: the arrow saves. `line`: what is said beside the buttons (发给 …). */
+  agent?: { name: string; line?: string };
+  /** A box that stays put (the list's): its footer shows once it has words or focus, as a reply box's does. */
+  quiet?: boolean;
   busy?: boolean;
   form?: 'reply';
   context?: string;
@@ -59,8 +60,9 @@ export function CommentComposer({
   onChange,
   onSubmit: submitWith,
   onCancel,
-  placeholder = '输入批注',
-  sendBox,
+  placeholder = '说一句',
+  agent,
+  quiet = false,
   busy = false,
   form,
   context,
@@ -74,47 +76,22 @@ export function CommentComposer({
   const standalone = !inReplyField;
   const editor = useRef<HTMLTextAreaElement | null>(null);
   const field = useMentions(mentions, value, onChange, editor);
-  const agentName = mentions?.agentName ?? 'agent';
-  const mentionsAgent = sendBox !== undefined && field.mentionsAgent;
-  const sends = mentionsAgent || Boolean(sendBox?.checked);
-  const mentionable = !reply && sendBox !== undefined;
-  // The tag stands for a mention the text does not have yet.
-  const tagged = mentionable && sends && !mentionsAgent;
-  const hasSendBox = sendBox !== undefined;
-  /** Sends `text`: to the agent when the box is ticked or the text mentions it (and then it names the agent), with whom it names. */
-  const onSubmit = (text: string, _box: { send: boolean }): void => {
+  const hasFooter = agent !== undefined;
+  /** Sends `text`: handed to the agent when `send` (and then it names the agent), with whom it names. */
+  const give = (text: string, send: boolean): void => {
     const named = field.targets(text);
-    submitWith(text, { send: sends, to: sends && !named.includes(AGENT_KEY) ? [AGENT_KEY, ...named] : named });
+    submitWith(text, { send, to: send && !named.includes(AGENT_KEY) ? [AGENT_KEY, ...named] : named });
   };
-  /** The send button says where the comment goes. */
-  const namedFor = sends && sendBox ? { 'aria-label': sendBox.label } : {};
   const empty = value.trim() === '';
-  const idle = inReplyField && !busy && empty;
-  const footerIdle = idle && hasSendBox;
+  const idle = (inReplyField || quiet) && !busy && empty;
+  const footerIdle = idle && hasFooter;
 
   const root = useRef<HTMLDivElement>(null);
   const grid = useRef<HTMLDivElement>(null);
-  const mention = useRef<HTMLSpanElement>(null);
 
-  // The text starts after the @agent tag: --cc-tag-w is its width.
-  useLayoutEffect(() => {
-    const tag = mention.current;
-    const box = grid.current;
-    if (!box) return;
-    if (!tag) {
-      box.style.removeProperty('--cc-tag-w');
-      return;
-    }
-    const measure = () => box.style.setProperty('--cc-tag-w', `${tag.getBoundingClientRect().width}px`);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(tag);
-    return () => observer.disconnect();
-  }, [tagged]);
-
-  const submit = () => {
+  const submit = (send: boolean) => {
     if (busy || empty) return;
-    onSubmit(value.trim(), { send: Boolean(sendBox?.checked) });
+    give(value.trim(), send);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -126,12 +103,6 @@ export function CommentComposer({
         event.stopPropagation();
       }
       onCancel();
-      return;
-    }
-    const el = event.currentTarget;
-    if (event.key === 'Backspace' && !event.repeat && tagged && el.selectionStart === 0 && el.selectionEnd === 0) {
-      event.preventDefault();
-      sendBox.onCheckedChange(false);
     }
   };
 
@@ -139,11 +110,6 @@ export function CommentComposer({
     const target = event.target as Element;
     const box = root.current;
     if (!box?.contains(target)) return;
-    const checkbox = target.closest('[role="checkbox"]');
-    if (checkbox && checkbox.getAttribute('aria-disabled') !== 'true') {
-      event.preventDefault();
-      return;
-    }
     const control = target.closest(`${TEXT_ENTRY}, button, input, [tabindex="0"]`);
     const wrapsSend = Boolean(control?.querySelector('[data-cds-part="send"]'));
     if (control && !wrapsSend && control !== box && box.contains(control)) return;
@@ -156,50 +122,40 @@ export function CommentComposer({
       variant="ghost"
       iconOnly
       icon="ArrowUp"
-      aria-label="发送"
+      aria-label={agent ? `发给${agent.name}` : '发送'}
       shortcut="enter"
       disabled={empty && !busy}
       busy={busy}
       onMouseDown={event => event.preventDefault()}
       onClick={() => {
-        submit();
+        submit(agent !== undefined);
         editor.current?.focus({ preventScroll: true });
       }}
       className="shrink-0"
       data-cds-part="send"
-      {...namedFor}
     />
   );
 
   const entry = (
-    <div ref={grid} className={cn('relative grid min-w-0', mentionable && 'text-body font-normal')}>
-      {tagged && (
-        <span ref={mention} aria-hidden data-cds-part="mention" className="flex h-[1lh] items-center justify-self-start [grid-area:1/1]">
-          <Badge>@{agentName}</Badge>
-        </span>
-      )}
+    <div ref={grid} className="relative grid min-w-0">
       <div className="min-w-0 [grid-area:1/1]">
         <PlainEditor
           ref={mergeRefs(editor, textareaRef)}
           value={value}
           onChange={onChange}
-          onSubmit={submit}
+          onSubmit={() => submit(agent !== undefined)}
           onKeyDown={(event) => field.onKeyDown(event) || onKeyDown(event)}
           onKeyUp={field.onKeyUp}
           onClick={field.onCaret}
           onFocus={field.onCaret}
           onBlur={field.onBlur}
           {...(mentions ? field.aria : {})}
-          placeholder={tagged ? undefined : placeholder}
+          placeholder={placeholder}
           aria-label={label}
           maxLength={COMMENT_TEXT_BYTES}
           readOnly={busy}
           aria-disabled={busy || undefined}
-          className={cn(
-            'min-h-[1lh] placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap',
-            inReplyField ? REPLY_HEIGHT : DRAFT_HEIGHT,
-            tagged && 'indent-[calc(var(--cc-tag-w,0px)+var(--cds-gap-xs))]',
-          )}
+          className={cn('min-h-[1lh] placeholder:overflow-hidden placeholder:text-ellipsis placeholder:whitespace-nowrap', inReplyField ? REPLY_HEIGHT : DRAFT_HEIGHT)}
         />
       </div>
       <MentionMarks value={value} names={field.names} field={editor} />
@@ -208,7 +164,7 @@ export function CommentComposer({
   );
 
   const restingSend =
-    inReplyField && !hasSendBox ? (
+    inReplyField && !hasFooter ? (
       <span
         data-cds-part="send-rest"
         data-idle={idle || undefined}
@@ -223,16 +179,11 @@ export function CommentComposer({
   const body = (
     <>
       {standalone && context && <div className="mb-md truncate text-muted">{context}</div>}
-      <div
-        className={cn(
-          hasSendBox ? 'flex min-h-control min-w-0 flex-col justify-center' : 'flex min-w-0 items-end gap-sm',
-          !hasSendBox && inReplyField && '-me-[calc(var(--cds-pad-md)-var(--cds-pad-sm))]',
-        )}
-      >
-        <div className={cn('min-w-0', ENTRY, !hasSendBox && 'flex-1 self-center')}>{entry}</div>
-        {hasSendBox ? null : restingSend}
+      <div className={cn('flex min-w-0 items-end gap-sm', inReplyField && !hasFooter && '-me-[calc(var(--cds-pad-md)-var(--cds-pad-sm))]')}>
+        <div className={cn('min-w-0 flex-1 self-center', ENTRY)}>{entry}</div>
+        {hasFooter ? null : restingSend}
       </div>
-      {hasSendBox && (
+      {hasFooter && (
         <div
           data-cds-part="footer"
           data-idle={footerIdle || undefined}
@@ -243,15 +194,18 @@ export function CommentComposer({
         >
           <div
             className={cn(
-              'flex min-h-0 min-w-0 items-center justify-between gap-sm',
+              'flex min-h-0 min-w-0 items-center gap-sm',
               FOOTER_TUCK,
               inReplyField && FOOTER_TUCK_REPLY,
               footerIdle && 'overflow-hidden group-focus-within/cc:overflow-visible',
             )}
           >
-            <div className="flex min-w-0">
-              <SendBox box={sendBox} disabled={busy} lockedBy={mentionsAgent ? agentName : undefined} />
-            </div>
+            <span data-cds-part="sending-to" className="min-w-0 flex-1 truncate text-caption text-muted">
+              {agent.line}
+            </span>
+            <Button variant="ghost" data-cds-part="keep" data-size="sm" disabled={empty || busy} onMouseDown={event => event.preventDefault()} onClick={() => submit(false)}>
+              先记下
+            </Button>
             {sendButton}
           </div>
         </div>

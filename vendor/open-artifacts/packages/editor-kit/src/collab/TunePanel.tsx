@@ -1,21 +1,17 @@
-// 已修改（Coda Artifacts）：新增文件。批注气泡里的方案面板：八种控件、预设、「采纳」「还原」和一行小字。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。方案面板的控件：八种。见 vendor/open-artifacts/CHANGES.md。
 /**
- * The panel of an adjustable proposal, drawn under the agent's message in a
- * thread's card. It only draws and reports: what the controls do, and what
- * adopting means, is the editor's ({@link TunePanelProps}).
+ * The controls of an adjustable proposal ({@link TuneControls}), drawn in the
+ * Adjust block (TuneBlock.tsx). They only draw and report: what they do, and
+ * what adopting means, is the editor's.
  *
- * It lives in the comments layer (cds/layer.tsx), styled by the `cds-tune`
- * rules of cds/comments.css. Labels, options and notes come from the agent:
- * untrusted, rendered as text.
+ * Styled by the `cds-tune` rules of cds/comments.css. Labels, options and notes
+ * come from the agent: untrusted, rendered as text.
  */
 
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { ProposalControl, ProposalInputs } from '@openartifactsai/runtime';
-import { Button, cn, Icon } from './cds/cds.tsx';
-import { headRoom } from './cds/comment-card.tsx';
-
-/** Opens the card's folded reply box (`null`: it is not folded): the panel then has the button for it beside its own. */
-export const PanelAnswer = createContext<(() => void) | null>(null);
+import { isComposingKey } from '@openartifactsai/ui/keys';
+import { Button } from './cds/cds.tsx';
 
 /** The panel's drags: whoever listens is told when one starts and ends. */
 const Holding = createContext<(on: boolean) => void>(() => {});
@@ -28,31 +24,6 @@ interface ControlProps<K extends ProposalControl['kind'], V> {
   onChange(value: V): void;
 }
 
-export interface TunePanelProps {
-  title: string;
-  controls: readonly ProposalControl[];
-  inputs: ProposalInputs;
-  presets?: ReadonlyArray<{ label: string; inputs: ProposalInputs }>;
-  /** One quiet line under the controls. */
-  note?: { text: string; tone?: 'plain' | 'problem' } | null;
-  /** The viewer may only look. */
-  readOnly?: boolean;
-  /** The adoption is on its way: nothing can be changed meanwhile. */
-  busy?: boolean;
-  /** Whether a control means anything with the others as they stand (its `when`); greyed out where it does not. */
-  isEnabled(id: string): boolean;
-  canAdopt: boolean;
-  canReset: boolean;
-  onInput(id: string, value: unknown): void;
-  onPreset(inputs: ProposalInputs): void;
-  /** A control is held by the pointer (`false`: let go). */
-  onHold?(on: boolean): void;
-  onAdopt(): void;
-  onReset(): void;
-  /** A key pressed in the panel, outside its text fields (the comments layer keeps keys from the editor). */
-  onKeyDown?(event: ReactKeyboardEvent): void;
-}
-
 const clamp = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 /** A number as the panel writes it: no float dust. */
 const plain = (value: number): string => String(Math.round(value * 1000) / 1000);
@@ -63,38 +34,67 @@ const percent = (value: number): string => `${Math.round(clamp(value, 0, 1) * 10
  * The element captures the pointer: the comments layer keeps its pointer events to itself, so nothing above it hears
  * the drag.
  */
-function useDragOver(disabled: boolean, onAt: (x: number, y: number) => void): HTMLAttributes<HTMLDivElement> {
+function useDragOver(disabled: boolean, onAt: (x: number, y: number) => void, scrolls = false): HTMLAttributes<HTMLDivElement> {
   const pointer = useRef<number | null>(null);
+  // A finger on something the panel scrolls past: where it landed, until it has gone far enough to tell which way.
+  const landed = useRef<{ x: number; y: number } | null>(null);
   const hold = useContext(Holding);
+  useLayoutEffect(() => () => {
+    if (pointer.current !== null && landed.current === null) hold(false);
+    pointer.current = null;
+    landed.current = null;
+  }, [disabled, hold]);
   const take = (event: ReactPointerEvent<HTMLDivElement>): void => {
     const box = event.currentTarget.getBoundingClientRect();
     onAt(clamp((event.clientX - box.left) / box.width, 0, 1), clamp((event.clientY - box.top) / box.height, 0, 1));
   };
+  const grab = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    landed.current = null;
+    hold(true);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // Synthetic events carry no capturable pointer, and a lifted one none either.
+    }
+    event.currentTarget.querySelector<HTMLElement>('[role="slider"]')?.focus({ preventScroll: true });
+    take(event);
+  };
   const end = (event: ReactPointerEvent): void => {
     if (pointer.current !== event.pointerId) return;
     pointer.current = null;
-    hold(false);
+    if (landed.current === null) hold(false);
+    landed.current = null;
   };
   return {
     onPointerDown(event) {
       if (disabled || event.button !== 0 || pointer.current !== null) return;
-      event.preventDefault();
       pointer.current = event.pointerId;
-      hold(true);
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Synthetic events carry no capturable pointer.
+      if (scrolls && event.pointerType === 'touch') {
+        landed.current = { x: event.clientX, y: event.clientY };
+        return;
       }
-      event.currentTarget.querySelector<HTMLElement>('[role="slider"]')?.focus({ preventScroll: true });
-      take(event);
+      event.preventDefault();
+      grab(event);
     },
     onPointerMove(event) {
-      if (pointer.current === event.pointerId) take(event);
+      if (pointer.current !== event.pointerId) return;
+      const from = landed.current;
+      if (from === null) return take(event);
+      const [along, across] = [Math.abs(event.clientX - from.x), Math.abs(event.clientY - from.y)];
+      if (Math.max(along, across) < 6) return;
+      if (across > along) end(event);
+      else grab(event);
     },
-    onPointerUp: end,
+    onPointerUp(event) {
+      // A tap takes the value where it landed.
+      if (pointer.current === event.pointerId && landed.current !== null) grab(event);
+      end(event);
+    },
     onPointerCancel: end,
-    onLostPointerCapture: end,
+    // A finger's own capture moving from the thumb to the track is not the end of the drag.
+    onLostPointerCapture: (event) => {
+      if (event.target === event.currentTarget) end(event);
+    },
     onContextMenu: (event) => event.preventDefault(),
   };
 }
@@ -105,10 +105,11 @@ function Slider({ control, value, disabled, onChange }: ControlProps<'slider', n
     const held = clamp(Math.round((min + Math.round((next - min) / step) * step) * 1e6) / 1e6, min, max);
     if (held !== value) onChange(held);
   };
-  const drag = useDragOver(disabled, (x) => to(min + x * (max - min)));
+  const drag = useDragOver(disabled, (x) => to(min + x * (max - min)), true);
   // Fine steps are for dragging: an arrow key moves at least a hundredth of the range.
   const keyStep = Math.max(1, Math.round((max - min) / 100 / step)) * step;
   const key = (event: ReactKeyboardEvent): void => {
+    if (isComposingKey(event.nativeEvent)) return;
     const by = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1, PageUp: 10, PageDown: -10 }[event.key];
     const next = by !== undefined ? value + by * keyStep * (event.shiftKey ? 10 : 1) : { Home: min, End: max }[event.key];
     if (next === undefined || disabled) return;
@@ -150,6 +151,7 @@ function Pad({ control, value, disabled, onChange }: ControlProps<'pad', { x: nu
   // Up is more: `y` runs from the bottom end to the top end.
   const drag = useDragOver(disabled, (left, top) => onChange({ x: round(left), y: round(1 - top) }));
   const key = (axis: 'x' | 'y') => (event: ReactKeyboardEvent): void => {
+    if (isComposingKey(event.nativeEvent)) return;
     const by = event.shiftKey || event.key.startsWith('Page') ? 0.1 : 0.02;
     const horizontal = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
     const vertical = { ArrowDown: -1, ArrowUp: 1, PageDown: -1, PageUp: 1 }[event.key];
@@ -249,6 +251,7 @@ function Stepper({ control, value, disabled, onChange }: ControlProps<'stepper',
           aria-valuemax={max}
           aria-valuenow={value}
           onKeyDown={(event) => {
+            if (isComposingKey(event.nativeEvent)) return;
             const by = { ArrowUp: step, ArrowRight: step, ArrowDown: -step, ArrowLeft: -step }[event.key];
             const next = by !== undefined ? value + by : event.key === 'Home' ? min : event.key === 'End' ? max : undefined;
             if (next === undefined || disabled) return;
@@ -355,166 +358,27 @@ function ControlView({ control, value, disabled, onChange, paint }: { control: P
 
 const ignore = (): void => {};
 
-/** The part of the card that scrolls. */
-const regionOf = (el: HTMLElement | null): HTMLElement | null => el?.closest<HTMLElement>('[role="group"][tabindex]') ?? null;
-/** What is this close to an edge is at it, px. */
-const EDGE = 8;
-/** Less than this out of sight is not worth scrolling the talk away for, px. */
-const LITTLE = 40;
-
-/**
- * The buttons stay along the bottom of the region and would lie over what is just above them. So their height is told
- * to the controls (they stop short of them when scrolled into sight: comments.css), and a control pressed or focused
- * while partly under them is brought up. Never while it is held, so nothing moves under a dragging finger; a press that ends in a click only after
- * the click (WebKit drops a tap when what is under it has moved).
- */
-function useClearOfFoot(root: { current: HTMLElement | null }): void {
-  useEffect(() => {
-    const el = root.current;
-    const region = regionOf(el);
-    const foot = el?.querySelector<HTMLElement>(':scope > .cds-tune-foot');
-    if (!el || !region || !foot) return;
-    let held: EventTarget | null = null;
-    let frame = 0;
-    /** Brings the control `target` is in clear of the buttons; of one taller than what shows, only the part touched. */
-    const reveal = (target: EventTarget | null): void => {
-      if (held || !(target instanceof Element) || !el.contains(target)) return;
-      const control = target.closest('.cds-tune-control');
-      if (!control) return;
-      const top = region.getBoundingClientRect().top + Math.max(EDGE, headRoom(region));
-      const line = foot.getBoundingClientRect().top;
-      const piece = control.getBoundingClientRect().height <= line - top ? control : (target.closest('label') ?? target);
-      const box = piece.getBoundingClientRect();
-      const by = Math.min(box.bottom - line, box.top - top);
-      if (by > 0) region.scrollTop += Math.ceil(by);
-    };
-    const later = (target: EventTarget | null): void => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => reveal(target));
-    };
-    const used = (event: Event): void => later(event.target);
-    const down = (event: Event): void => {
-      held = event.target;
-    };
-    const up = (): void => {
-      // A drag ends in no click.
-      const dragged = held instanceof Element && held.closest('.cds-tune-slider, .cds-tune-pad') ? held : null;
-      held = null;
-      if (dragged) later(dragged);
-    };
-    el.addEventListener('pointerdown', down, true);
-    el.addEventListener('focusin', used);
-    el.addEventListener('click', used);
-    // The comments layer keeps pointer events to itself (cds/shield.ts), so a release inside is heard here; the window
-    // hears the one made outside.
-    for (const type of ['pointerup', 'pointercancel'] as const) for (const one of [el, window]) one.addEventListener(type, up, true);
-    // The buttons grow when a line of words appears, the region shrinks when the keyboard comes up.
-    const size = new ResizeObserver(() => {
-      el.style.setProperty('--cds-tune-foot', `${foot.offsetHeight}px`);
-      reveal((el.getRootNode() as Document | ShadowRoot).activeElement);
-    });
-    size.observe(foot);
-    size.observe(region);
-    return () => {
-      cancelAnimationFrame(frame);
-      size.disconnect();
-      el.style.removeProperty('--cds-tune-foot');
-      el.removeEventListener('pointerdown', down, true);
-      el.removeEventListener('focusin', used);
-      el.removeEventListener('click', used);
-      for (const type of ['pointerup', 'pointercancel'] as const) for (const one of [el, window]) one.removeEventListener(type, up, true);
-    };
-  }, []);
-}
-
-/** A proposal's panel (see the module comment). `paint` turns a swatch's value into a CSS color. */
-export function TunePanel({ paint = (value) => value, rootRef, ...props }: TunePanelProps & { paint?(value: string): string; rootRef?(node: HTMLElement | null): void }): ReactNode {
-  const { title, controls, inputs, presets = [], note, readOnly = false, busy = false, canAdopt, canReset } = props;
-  const values: ProposalInputs = Object.fromEntries(controls.map((control) => [control.id, inputs[control.id] ?? control.value]));
-  const titleId = useId();
-  const root = useRef<HTMLElement>(null);
-  const answer = useContext(PanelAnswer);
-  useLayoutEffect(() => {
-    rootRef?.(root.current);
-  });
-  // Opened in a card too short for the whole talk: the panel is what one came for, so the talk before it goes first, a
-  // whole piece at a time. Where little is missing it all stays put: scrolling would only take away who says what.
-  useEffect(() => {
-    const el = root.current;
-    const region = regionOf(el);
-    if (!el || !region) return;
-    const view = region.getBoundingClientRect();
-    const top = view.top + Math.max(EDGE, headRoom(region));
-    const from = (node: Element | null | undefined): number => (node ? node.getBoundingClientRect().top - top : 0);
-    const missing = el.getBoundingClientRect().bottom - view.bottom;
-    if (missing <= LITTLE) return;
-    const [said, own] = [from(el.previousElementSibling), from(el)];
-    if (said >= missing) region.scrollTop += said;
-    else if (own >= missing || own > view.height / 3) region.scrollTop += own;
-  }, []);
-  useClearOfFoot(root);
-  // Whether controls are left under the buttons, for the line that says so.
-  const [more, setMore] = useState(false);
-  useEffect(() => {
-    const el = root.current;
-    const region = regionOf(el);
-    if (!el || !region) return;
-    const look = (): void => {
-      const [last, foot] = [el.querySelector('.cds-tune-control:nth-last-child(2)'), el.lastElementChild];
-      setMore(!!last && !!foot && last.getBoundingClientRect().bottom > foot.getBoundingClientRect().top + EDGE);
-    };
-    look();
-    region.addEventListener('scroll', look, { passive: true });
-    const observer = new ResizeObserver(look);
-    for (const node of [el, region]) observer.observe(node);
-    return () => {
-      region.removeEventListener('scroll', look);
-      observer.disconnect();
-    };
-  }, []);
-  const seeMore = (): void => {
-    const region = regionOf(root.current);
-    region?.scrollBy({ top: region.clientHeight / 2, behavior: 'smooth' });
-  };
-  // The button pressed goes out as it is done: the focus stays in the panel, so Escape and undo still reach the card and the editor.
-  const act = (run: () => void) => (): void => {
-    root.current?.focus({ preventScroll: true });
-    run();
-  };
+/** 一块面板的那几个控件（批注气泡里和调整面板里画的是同一组）。 */
+export function TuneControls({ controls, inputs, isEnabled, disabled = false, paint = (value) => value, onInput, onHold }: {
+  controls: readonly ProposalControl[];
+  inputs: ProposalInputs;
+  isEnabled(id: string): boolean;
+  /** 全部不能动（只许看，或正在写进去）。 */
+  disabled?: boolean;
+  paint?(value: string): string;
+  onInput(id: string, value: unknown): void;
+  onHold?(on: boolean): void;
+}): ReactNode {
   return (
-    <section ref={root} tabIndex={-1} onKeyDown={(event) => !event.defaultPrevented && !(event.target as HTMLElement).matches('input[type="text"]') && props.onKeyDown?.(event)} className="cds-tune" aria-labelledby={titleId} data-tune-panel="">
-      <div className="cds-tune-top">
-        <div className="cds-tune-title" id={titleId}>{title}</div>
-        {presets.length > 0 ? (
-          <div className="cds-tune-presets" role="group" aria-label="预设">
-            {presets.map((preset, index) => (
-              <Button key={`${index}:${preset.label}`} className="cds-tune-button" disabled={readOnly || busy} onClick={() => props.onPreset(preset.inputs)}>{preset.label}</Button>
-            ))}
+    <Holding.Provider value={onHold ?? ignore}>
+      {controls.map((control) => {
+        const off = !isEnabled(control.id);
+        return (
+          <div key={control.id} className="cds-tune-control" data-off={off || undefined}>
+            <ControlView control={control} value={inputs[control.id] ?? control.value} disabled={disabled || off} paint={paint} onChange={(value) => onInput(control.id, value)} />
           </div>
-        ) : null}
-      </div>
-      <Holding.Provider value={props.onHold ?? ignore}>
-        {controls.map((control) => {
-          const off = !props.isEnabled(control.id);
-          return (
-            <div key={control.id} className="cds-tune-control" data-off={off || undefined}>
-              <ControlView control={control} value={values[control.id]} disabled={readOnly || busy || off} paint={paint} onChange={(value) => props.onInput(control.id, value)} />
-            </div>
-          );
-        })}
-      </Holding.Provider>
-      <div className="cds-tune-foot" data-more={more || undefined}>
-        {answer ? <Button variant="ghost" className="cds-tune-button cds-tune-answer" onClick={answer}>回复</Button> : null}
-        {more && !note ? <button type="button" className="cds-tune-more" onClick={seeMore}>下面还有<Icon name="CaretDown" size="xs" /></button> : null}
-        {/* Always there, so a line appearing is read out; empty, it takes no room. */}
-        <div className={cn('cds-tune-note', note?.tone === 'problem' && 'cds-tune-problem')} role="status">{note?.text ?? ''}</div>
-        {readOnly ? null : (
-          <div className="cds-tune-actions">
-            <Button variant="ghost" className="cds-tune-button" disabled={busy || !canReset} onClick={act(props.onReset)}>还原</Button>
-            <Button variant="primary" className="cds-tune-button" disabled={!canAdopt} busy={busy} onClick={act(props.onAdopt)}>采纳</Button>
-          </div>
-        )}
-      </div>
-    </section>
+        );
+      })}
+    </Holding.Provider>
   );
 }

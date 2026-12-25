@@ -1,10 +1,12 @@
-// 已修改（Coda Artifacts）：去掉「看板者跟随别人时暂停跟随 agent」（多人协作已裁掉）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉「看板者跟随别人时暂停跟随 agent」（多人协作已裁掉）。宿主说不出助手在不在忙：助手加的东西在画面外就提示，人点了才过去，过去时不缩到看不清。底中那句话（界面外框的 `.cc-hint`）是它的提示，点它不算人接手。看旧版本时不跟着走，助手加的东西回来再提示。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Following the agent's work on the board: binds the shared follower
  * (`createFollower`) to the agent's status, edits arriving from elsewhere,
  * the camera and the person's input. `useFollowAgent` is what the banner
  * (`ui/FollowAgentBanner.tsx`) renders.
  *
+ * - What the agent adds out of view is counted even while the host does not
+ *   say it is working; then the view stays put until the banner is pressed.
  * - Any press, wheel, pinch or drop, and any key but a modifier, is the
  *   person taking over and stops following; presses and keys on the banner
  *   itself do not.
@@ -15,21 +17,19 @@
  *   lies out of view (at most every few seconds).
  */
 
-import { useSyncExternalStore } from 'react';
 import { createFollower, IDLE_FOLLOW, type Follower, type FollowState } from '@openartifactsai/editor-kit';
+import { onAgentAdded } from '../collab/activity.ts';
 import { useComments } from '../collab/comments.ts';
-import { followBoxes, fromFollowCamera, FOLLOW_AGENT_ANNOUNCEMENTS, followScreen, isArrowKey, toFollowCamera } from '../lib/follow-agent.ts';
-import { MIN_ZOOM } from '../lib/camera.ts';
+import { followBoxes, followKey, fromFollowCamera, FOLLOW_AGENT_ANNOUNCEMENTS, followScreen, isArrowKey, toFollowCamera } from '../lib/follow-agent.ts';
+import { READABLE_ZOOM } from '../lib/opening.ts';
 import { onRemoteChange, useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
+import { lookingBack, useLookingBack } from '../state/looking-back.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useAgent } from './agent.ts';
 import { announce } from './announce.ts';
 import { isTypingTarget } from './keyboard.ts';
 import { glideCamera, stopCameraGlide } from './viewport.ts';
-
-/** Marks the banner: presses and keys on it never stop following. */
-export const FOLLOW_AGENT_ATTRIBUTE = 'data-wb-follow-agent';
 
 /** Out-of-view counts are said at most this often, ms. */
 const SAY_UNSEEN_EVERY_MS = 3000;
@@ -43,7 +43,7 @@ let follower: Follower | null = null;
 /** Banner subscribers; they outlive the follower, which starts once the board is shown. */
 const listeners = new Set<() => void>();
 
-const onBanner = (target: EventTarget | null): boolean => target instanceof Element && target.closest(`[${FOLLOW_AGENT_ATTRIBUTE}]`) !== null;
+const onBanner = (target: EventTarget | null): boolean => target instanceof Element && target.closest('.ca-chrome .cc-hint') !== null;
 
 const hasOpenOverlay = (): boolean =>
   document.querySelector('[role="dialog"][data-open], [role="alertdialog"][data-open], [role="menu"][data-open], [role="listbox"][data-open]') !== null;
@@ -68,9 +68,14 @@ export function startFollowAgent(): () => void {
       return followScreen(width, height, insets());
     },
     camera: () => toFollowCamera(useCamera.getState().camera, insets()),
-    go: (camera) => glideCamera(fromFollowCamera(camera, insets())),
+    go: (camera) => {
+      if (!lookingBack()) glideCamera(fromFollowCamera(camera, insets()));
+    },
     halt: stopCameraGlide,
-    minZoom: MIN_ZOOM,
+    // Going to new work never leaves it too small to read, unless the viewer had it smaller.
+    get minZoom() {
+      return Math.min(READABLE_ZOOM, useCamera.getState().camera.zoom);
+    },
   });
   follower = instance;
 
@@ -112,8 +117,34 @@ export function startFollowAgent(): () => void {
     if (state.busy) beganThisRun = false;
     instance.working(state.busy);
   });
-  const offRemote = onRemoteChange(() => queueMicrotask(() => follower === instance && instance.remoteChanged()));
+  // While an old version is looked at none of this is on screen: it is told afterwards, when what is in view can be seen.
+  let missed = false;
+  const missedIds = new Set<string>();
+  const remote = (): void => {
+    if (follower === instance) instance.remoteChanged();
+  };
+  const added = (ids: Iterable<string>): void => {
+    const { byId } = useBoard.getState();
+    instance.added([...ids].flatMap((id) => (byId.has(id) ? [followKey(byId.get(id)!)] : [])));
+  };
+  const offRemote = onRemoteChange(() => {
+    if (lookingBack()) missed = true;
+    else queueMicrotask(remote);
+  });
+  const offAdded = onAgentAdded((ids) => {
+    if (lookingBack()) for (const id of ids) missedIds.add(id);
+    else added(ids);
+  });
+  const offBack = useLookingBack.subscribe((state, previous) => {
+    if (state.on || !previous.on) return;
+    if (missed) remote();
+    if (missedIds.size > 0) added(missedIds);
+    missed = false;
+    missedIds.clear();
+    instance.viewChanged();
+  });
   const offCamera = useCamera.subscribe((state, previous) => {
+    if (lookingBack()) return;
     if (state.camera !== previous.camera || state.width !== previous.width || state.height !== previous.height) instance.viewChanged();
   });
   const offComments = useComments.subscribe((state, previous) => {
@@ -145,6 +176,8 @@ export function startFollowAgent(): () => void {
     offState();
     offAgent();
     offRemote();
+    offAdded();
+    offBack();
     offCamera();
     offComments();
     if (sayLater !== undefined) clearTimeout(sayLater);
@@ -177,20 +210,12 @@ export function stopFollowingAgent(): boolean {
   return stopped;
 }
 
-/** Hides the count of new work; the view stays where it is. */
-export function dismissAgentWork(): void {
-  follower?.dismiss();
-}
-
-const subscribe = (listener: () => void) => {
+/** Calls `listener` when {@link followState} changes; returns a function that stops. */
+export const onFollowChange = (listener: () => void): (() => void) => {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
   };
 };
-const snapshot = (): FollowState => follower?.state() ?? IDLE_FOLLOW;
-
-/** What the banner shows. */
-export function useFollowAgent(): FollowState {
-  return useSyncExternalStore(subscribe, snapshot, snapshot);
-}
+/** Whether the view follows the agent, and how much of its new work is out of view. */
+export const followState = (): FollowState => follower?.state() ?? IDLE_FOLLOW;

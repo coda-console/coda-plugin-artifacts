@@ -1,22 +1,14 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 批注气泡里放可调面板的插槽（docs/plan-markdown.md 第 6 节「面板的接缝」）。
+ * 批注和可调面板之间的接缝（docs/plan-markdown.md 第 6 节「面板的接缝」）。
  *
- * 气泡、标记、锚归批注这一半；面板那一半实现 {@link CreatePanels}：给它一条批注，它自己取方案、画控件、看效果、采纳。
+ * 气泡、标记、锚归批注这一半；面板那一半实现 {@link CreatePanels}：它自己取方案、在界面外框的「调整」里画控件、看效果、采纳。
  * 没接上时用 {@link noPanels}，编辑器照样能跑。
  */
 import type { EditorView } from '@codemirror/view';
 import type { CommentsController } from '@openartifactsai/editor-kit';
-import type { CommentThread, TextBinding, TextTools } from '@openartifactsai/runtime';
-import type { ReactNode } from 'react';
-
-/** 一块地方，像素，从编辑器（{@link PanelDesk.page}）的左上角算。 */
-export interface Area {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-}
+import type { CommentsCapability, TextBinding, TextRange, TextTools } from '@openartifactsai/runtime';
+import type { Sheet, Spot } from './sheet.ts';
 
 /** 面板那一半拿得到的东西。 */
 export interface PanelDesk {
@@ -36,19 +28,28 @@ export interface PanelDesk {
    * 批注这一半只照做，不猜现在是不是在看效果。
    */
   setAside(on: boolean): void;
+  /** 批注这份能力：还没有面板时说的那句话经它记成一条要面板的批注。 */
+  readonly capability: CommentsCapability;
+  /** 现在这一种看法的画法（量一段字在哪、滚到哪）。 */
+  sheet(): Sheet;
+  /** 停稳时看的是哪儿；外框刚给「调整」让出地方的那一下里问，答的是让之前。 */
+  resting(): Spot;
+  /** 正看着旧版本就回到现在的。 */
+  leaveVersion(): void;
+  /** 在看旧版本（或正要换过去）：画面停在人点进去那一刻，面板收起时不回原处。 */
+  looking(): boolean;
+  /** 面板清单换了：选中条要重画。 */
+  listed(): void;
 }
 
-/** 插槽。前两个在气泡的 React 里当 hook 调，形状就是 editor-kit 的 `useThreadPanels`、`usePanelArea`。 */
+/** 插槽。 */
 export interface Panels {
-  /** 这条批注的气泡里放哪几块。`after`：跟在哪条消息下面（消息编号；`null` 或那条已经没了：放在最后）。 */
-  useThreadPanels(thread: CommentThread): readonly { key: string; after: string | null; node: ReactNode }[];
-  /**
-   * 开着的那条批注，它的面板要动的那块地方，气泡避开它。`undefined`：没有面板；`null`：有，说不上改哪；`'pending'`：马上就知道，气泡先不露面。
-   * 只要不是 `undefined`，窄屏上气泡就贴底、最多六成高，回复框先收成一个按钮。
-   */
-  usePanelArea(thread: string | null): Area | null | 'pending' | undefined;
-  /** 气泡带着面板落了位：盖在哪一块上。 */
-  onPlaced?(thread: string, card: Area): void;
+  /** 这条批注有还没采纳的面板时：图钉换成滑杆形的标记，按它直接开面板（`fresh`：还没人看过）。当 hook 调。 */
+  usePinPanel?(thread: string): { title: string; fresh: boolean; open(): void } | null;
+  /** 气泡里那张小卡片：开这一块面板。 */
+  openPanel?(id: string): void;
+  /** 这段字有面板可调就回答怎么打开它（选中条最前面那一颗）。 */
+  panelAt?(range: TextRange): (() => void) | null;
   /** 收起效果，取值留着：打开旧版本之前会调。没在看时什么都不做。 */
   collapse(): void;
   /** 编辑器要卸下了。 */
@@ -57,5 +58,4 @@ export interface Panels {
 
 export type CreatePanels = (desk: PanelDesk) => Panels;
 
-const NONE: readonly never[] = [];
-export const noPanels: Panels = { useThreadPanels: () => NONE, usePanelArea: () => undefined, collapse: () => {}, stop: () => {} };
+export const noPanels: Panels = { collapse: () => {}, stop: () => {} };

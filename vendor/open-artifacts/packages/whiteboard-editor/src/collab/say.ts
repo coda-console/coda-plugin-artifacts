@@ -1,0 +1,91 @@
+// 已修改（Coda Artifacts）：新增文件。“对这些东西说一句”的一个入口，给选中条、右键、批注列表顶上用。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * "Say something about these": one way in for one element, several, an area,
+ * an empty spot or the whole board. It opens the composer there, or, with
+ * the words already in hand, writes the comment (and hands it to the agent).
+ */
+
+import type { Box } from '@openartifactsai/whiteboard-core';
+import type { Point } from '../lib/camera.ts';
+import { isComposingKey } from '@openartifactsai/ui/keys';
+import { isTypingTarget } from '../services/keyboard.ts';
+import { useCamera } from '../state/camera.ts';
+import { lookingBack } from '../state/looking-back.ts';
+import { shownMeasures } from '../state/measures.ts';
+import { useSelection } from '../state/selection.ts';
+import { seenBoard } from '../state/shown-board.ts';
+import { areaCommentDraft, elementsCommentDraft, pointCommentDraft, type CommentDraft } from './comment-places.ts';
+import { boardComments, toggleCommentList, useComments } from './comments.ts';
+
+/** What the words are about. */
+export type SayTarget =
+  /** One element or several (ids the board does not have are left out). */
+  | { kind: 'elements'; ids: readonly string[] }
+  /** A stretch of the board (board units). */
+  | { kind: 'area'; rect: Box }
+  /** A spot on it. */
+  | { kind: 'point'; point: Point }
+  | { kind: 'board' };
+
+/** Words already typed elsewhere: written as a comment at once, `send` (the default) also handing it to the agent. */
+export interface SayMessage {
+  text: string;
+  send?: boolean;
+}
+
+/**
+ * What came of it. `open`: the composer is up (with the words begun there
+ * before, if any). `saved`: the comment is written (and handed over when
+ * asked; a failed hand-over says so itself and leaves the comment). The rest:
+ * nothing happened. `nothing`: none of the elements is there; `unavailable`:
+ * no comments here now; `failed`: it was not saved (the reason is on screen).
+ */
+export type SayOutcome = 'open' | 'saved' | 'nothing' | 'unavailable' | 'failed';
+
+function draftFor(target: Exclude<SayTarget, { kind: 'board' }>): CommentDraft | undefined {
+  const { elements } = seenBoard();
+  const measures = shownMeasures();
+  const { zoom } = useCamera.getState().camera;
+  switch (target.kind) {
+    case 'elements':
+      return elementsCommentDraft(target.ids, elements, measures, zoom);
+    case 'area':
+      return areaCommentDraft(target.rect, { x: target.rect.x + target.rect.w, y: target.rect.y }, elements, measures, zoom);
+    case 'point':
+      return pointCommentDraft(target.point, elements, measures, zoom);
+  }
+}
+
+export async function sayAbout(target: SayTarget, message?: SayMessage): Promise<SayOutcome> {
+  // An old version on screen is looked at, not commented on.
+  if (!boardComments.canComment() || lookingBack()) return 'unavailable';
+  const anchor = target.kind === 'board' ? boardComments.wholeArtifact() : draftFor(target);
+  if (!anchor) return 'nothing';
+  if (message) {
+    const saved = await boardComments.create(anchor, message.text, { send: message.send ?? true });
+    return saved ? 'saved' : 'failed';
+  }
+  // The whole board's box lives on top of the list of comments.
+  if (target.kind === 'board') {
+    toggleCommentList(true);
+    boardComments.composeWhole();
+  } else useComments.getState().setDraft(anchor);
+  return 'open';
+}
+
+/** ⌘K / Ctrl+K: says something about what is selected, or about the whole board. Returns a function that stops. */
+export function startSayKeys(): () => void {
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.defaultPrevented || isComposingKey(event) || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey)) return;
+    if (event.key.toLowerCase() !== 'k') return;
+    // Text being edited on the board keeps ⌘K for itself (links).
+    const { editing, ids: picked } = useSelection.getState();
+    if (editing !== null || isTypingTarget(event.target)) return;
+    if (!boardComments.canComment() || lookingBack()) return;
+    event.preventDefault();
+    const ids = [...picked];
+    void sayAbout(ids.length > 0 ? { kind: 'elements', ids } : { kind: 'board' });
+  };
+  window.addEventListener('keydown', onKey);
+  return () => window.removeEventListener('keydown', onKey);
+}

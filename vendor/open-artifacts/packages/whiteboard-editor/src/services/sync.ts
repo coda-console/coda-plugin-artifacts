@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。看方案的效果（按「写进去之后的样子」算出一块白板给画的那一层，不动文档）和采纳后的那一步撤销。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：宿主说页面要走了（openartifacts:leaving）就马上交攒着的改动。同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。看方案的效果（按「写进去之后的样子」算出一块白板给画的那一层，不动文档）和采纳后的那一步撤销。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Live sync and undo: binds the board store to the live board document
  * over the session's `db` capability, and records this person's edits as
@@ -43,6 +43,7 @@ import {
   parseBoardContent,
   planSectionGrowth,
   sectionStillNeedsGrowth,
+  settleWrite,
   shareUnchangedBoard,
   withoutLaterChanges,
   type Board,
@@ -65,7 +66,7 @@ import { shellSaved } from './save-state.ts';
 import { reportHostSync } from './host-sync.ts';
 import { setBoardSink, setBoardSnapshot, tellRemoteChange, useBoard, type ChangeOptions, type SyncStatus } from '../state/board.ts';
 import { useHistory } from '../state/history.ts';
-import { setPreviewComposer } from '../state/shown-board.ts';
+import { redrawVersion, setPreviewComposer, setVersionComposer } from '../state/shown-board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { isGestureKey } from '../tools/gesture.ts';
@@ -269,6 +270,8 @@ export function startSync(options: SyncOptions = {}): () => void {
     listing: async (collection) => (db.listing ? db.listing(collection) : { documents: await db.list(collection) }),
     // Paths come from the board codec, which only writes well-formed document paths.
     write: (writes) => db.write(writes as Parameters<typeof db.write>[0]),
+    // What waits or is being written, for a host that keeps it should the page go away.
+    unsent: (changes) => db.unsent?.(changes as Parameters<NonNullable<typeof db.unsent>>[0], settleWrite as Parameters<NonNullable<typeof db.unsent>>[1]),
     onChange: (listener) =>
       db.onChange((event) => {
         if (event.author === 'agent') noteAgentChange(event);
@@ -311,6 +314,20 @@ export function startSync(options: SyncOptions = {}): () => void {
     return shareUnchangedBoard(shown(), { title: composed.title, content });
   });
   stops.push(() => setPreviewComposer(null));
+
+  // An old version, drawn as the board itself would be if its documents were these.
+  setVersionComposer(({ title, content: old }) => {
+    const elements = followStickerHosts(old.elements, currentMeasures());
+    let content: BoardContent = elements === old.elements ? old : { ...old, elements: [...elements] };
+    if (fontsReady) {
+      const fit = createFontFitContent();
+      // Fitted after the board itself, so shapes that are as they were keep their size.
+      fit(doc.value().content);
+      content = fit(content);
+    }
+    return shareUnchangedBoard(shown(), { title, content });
+  });
+  stops.push(() => setVersionComposer(null));
 
   // ---- history ----------------------------------------------------------------------------------------------------
 
@@ -531,6 +548,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     fitContent = createFontFitContent();
     previewFit = createFontFitContent();
     publish();
+    redrawVersion();
   }));
 
   setBoardSink((next, previous, change) => {
@@ -568,9 +586,13 @@ export function startSync(options: SyncOptions = {}): () => void {
   const onHide = (): void => {
     if (document.visibilityState === 'hidden') void doc.flush();
   };
+  // The host says the page is about to go (its own plugin stopping, the page closing): send what waits now, so it is also kept by the host.
+  const onLeaving = (): void => void doc.flush();
+  window.addEventListener('openartifacts:leaving', onLeaving);
   window.addEventListener('beforeunload', onBeforeUnload);
   document.addEventListener('visibilitychange', onHide);
   stops.push(() => {
+    window.removeEventListener('openartifacts:leaving', onLeaving);
     window.removeEventListener('beforeunload', onBeforeUnload);
     document.removeEventListener('visibilitychange', onHide);
   });

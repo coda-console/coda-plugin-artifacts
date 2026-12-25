@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：贴纸目录和搜索（Cell、PACK_CELLS、findStickers、catalogCell）给 chrome/blocks.tsx 的横滑一行用。将白板编辑器文案改为中文。看旧版本时说清为什么不能改。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The sticker picker: search, the upload cell (a picture from this
  * device), the face sticker (a vote with your avatar), recent stickers and
@@ -26,8 +26,8 @@ import {
   stickerLabel,
 } from '@openartifactsai/whiteboard-core';
 import { cn, isComposingKey } from '@openartifactsai/ui';
-import { canEditBoard } from '../services/actions.ts';
-import { READ_ONLY_MESSAGE, refuse } from '../services/announce.ts';
+import { canEditBoard, readOnlyMessage } from '../services/actions.ts';
+import { refuse } from '../services/announce.ts';
 import { viewCenter } from '../services/navigation.ts';
 import { useRecentStickers } from '../state/recent-stickers.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
@@ -39,7 +39,7 @@ import { STICKER_ART_ATTRIBUTE, STICKER_DRAG_ATTRIBUTE, STICKER_GLYPH_ATTRIBUTE,
 /** Places the viewer's face sticker (a vote) and puts the Sticker tool down. */
 function placeFaceSticker(): void {
   if (!canEditBoard()) {
-    refuse(READ_ONLY_MESSAGE);
+    refuse(readOnlyMessage());
     return;
   }
   placeSticker({ art: FACE_STICKER_ART }, viewCenter());
@@ -52,7 +52,7 @@ type StickerPack = 'icons' | 'emoji';
 const PACK_LABELS: Record<StickerPack, string> = { icons: '图标', emoji: '表情' };
 
 /** One cell of the grid. */
-interface Cell {
+export interface Cell {
   key: string;
   choice: StickerChoice;
   title: string;
@@ -60,7 +60,7 @@ interface Cell {
   find: string[];
 }
 
-function catalogCell(art: string): Cell {
+export function catalogCell(art: string): Cell {
   const glyph = STICKER_EMOJI[art];
   const title = stickerLabel({ art, glyph: glyph ?? '' });
   return { key: art, choice: { art }, title, find: [art.replace(/^icon-/, '').replaceAll('-', ' '), title, ...(glyph ? [glyph] : [])] };
@@ -72,7 +72,7 @@ function iconCell(key: string): Cell | undefined {
   return { key: sticker.key, choice: { art: sticker.key }, title: sticker.label, find: [sticker.icon.replaceAll('-', ' '), sticker.label, sticker.glyph] };
 }
 
-const PACK_CELLS: Record<StickerPack, Cell[]> = {
+export const PACK_CELLS: Record<StickerPack, Cell[]> = {
   icons: ICON_STICKERS.map((sticker) => iconCell(sticker.key)!),
   emoji: Object.keys(STICKER_EMOJI).map(catalogCell),
 };
@@ -109,6 +109,15 @@ function matchRank(cell: Cell, query: string): number {
   return best;
 }
 
+/** The stickers of both packs a (trimmed, lower-case) query matches, best first. */
+export function findStickers(query: string): Cell[] {
+  return [...PACK_CELLS.icons, ...PACK_CELLS.emoji]
+    .map((cell, index) => [matchRank(cell, query), index, cell] as const)
+    .filter(([rank]) => rank >= 0)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+    .map(([, , cell]) => cell);
+}
+
 let lastPack: StickerPack = 'icons';
 
 /** Props of {@link StickerPicker}. */
@@ -138,12 +147,7 @@ export function StickerPicker({ onPick, onUpload, me }: StickerPickerProps) {
   const recent = useMemo(() => recentArts.map((art) => (art === FACE_STICKER_ART ? null : catalogCell(art))).filter((cell): cell is Cell => cell !== null), [recentArts]);
 
   const shown = useMemo(() => {
-    if (trimmed === '') return PACK_CELLS[pack];
-    return [...PACK_CELLS.icons, ...PACK_CELLS.emoji]
-      .map((cell, index) => [matchRank(cell, trimmed), index, cell] as const)
-      .filter(([rank]) => rank >= 0)
-      .sort((a, b) => a[0] - b[0] || a[1] - b[1])
-      .map(([, , cell]) => cell);
+    return trimmed === '' ? PACK_CELLS[pack] : findStickers(trimmed);
   }, [trimmed, pack]);
 
   // A typed emoji: offer it even when the catalog does not name it.

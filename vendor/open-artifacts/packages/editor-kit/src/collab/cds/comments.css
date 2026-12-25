@@ -1,4 +1,6 @@
 /*
+ * 已修改（Coda Artifacts）：引进 tune-block.css，藏单选圆点的规则对调整面板那一块也算。见 vendor/open-artifacts/CHANGES.md。
+ *
  * The comments UI's stylesheet: Open Artifacts' own tokens and component rules for the comment pins, thread cards,
  * composer, menus and list (cds/*.tsx, CommentViews.tsx, CommentList.tsx).
  *
@@ -17,6 +19,8 @@
  */
 
 @import "tailwindcss";
+/* The content of the Adjust block (TuneBlock.tsx). */
+@import "./tune-block.css";
 
 /* ---------- variants ---------- */
 
@@ -144,7 +148,7 @@
     mask-image: linear-gradient(
       to bottom,
       transparent,
-      #000 calc(var(--cds-fade-top) * var(--cds-fade-top-on, 1)),
+      #000 var(--cds-fade-top),
       #000 calc(100% - var(--cds-fade-bottom)),
       transparent
     );
@@ -156,9 +160,6 @@
       0 var(--cds-fade-size, 0.75rem),
       calc(100% - var(--cds-fade-size, 0.75rem)) 100%;
   }
-}
-@utility scroll-fade-hide-top {
-  --cds-fade-top-on: 0;
 }
 @utility scroll-fade-size-4 {
   --cds-fade-size: calc(var(--spacing) * 4);
@@ -374,29 +375,6 @@
     transition-duration: var(--cds-dur-fast);
   }
 
-  /* The agent's working dot breathes. */
-  .cds-root .cds-working-dot-halo {
-    opacity: 0;
-    animation: cds-working-halo 2.5s ease-in-out infinite;
-  }
-
-  /* Resolving: the box draws itself, fills, then the tick turns white. */
-  .cds-root .cds-resolve-square {
-    fill: var(--cds-fill-accent);
-    stroke: var(--cds-fill-accent);
-    stroke-width: 1.5px;
-    stroke-linecap: round;
-    stroke-linejoin: round;
-    stroke-dasharray: 56;
-    animation: cds-resolve-draw calc(2 * var(--cds-dur-snap)) ease-out both;
-  }
-  .cds-root .cds-resolve-check {
-    animation: cds-resolve-ink calc(2 * var(--cds-dur-snap)) step-end both;
-  }
-  .cds-root [data-cds-part="resolve"][data-resolving="true"] [data-cds-part="paint"] {
-    background-color: transparent;
-  }
-
   /* Text entry on touch screens: at least 16px, so the browser does not zoom in. */
   @media (pointer: coarse) {
     .cds-root .cds-text-entry-floored {
@@ -421,8 +399,11 @@
     text-underline-offset: 3px;
     text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
   }
-  :where(.cds-root) .cds-text-link-underline:is(:hover, :focus-visible) {
+  :where(.cds-root) .cds-text-link-underline:focus-visible {
     text-decoration-color: currentColor;
+  }
+  @media (hover: hover) {
+    :where(.cds-root) .cds-text-link-underline:hover { text-decoration-color: currentColor; }
   }
 
   /* An edge pile takes presses a little beyond its edges. */
@@ -432,70 +413,32 @@
     inset: -8px;
   }
 
+  /* Coda Artifacts：手指点图钉的范围比看到的大一圈（36 → 44）。鼠标上 36 已经够，外扩会盖住旁边的元素。 */
+  @media (pointer: coarse) {
+    [data-comment-pin]::before {
+      content: "";
+      position: absolute;
+      inset: -4px;
+    }
+  }
+
+  /* Coda Artifacts：手指点的地方往页面里够到 44（页边那一侧在页外）。 */
+  @media (pointer: coarse) {
+    [data-comment-edge-pile]::before {
+      inset: -20px;
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .btn-squish,
     .group\/btn:not([disabled]):is(:active, :has(:active)) .btn-squish {
       transition: none;
-    }
-    .cds-root .cds-working-dot-halo,
-    .cds-root .cds-resolve-square,
-    .cds-root .cds-resolve-check {
-      animation: none;
-    }
-  }
-}
-
-/* ---------- the head of a thread's card ---------- */
-
-/* Who began the thread, and 关闭, stay at the top of the card while the talk and its panel scroll under them. The first
-   comment draws no box of its own, so its head can stay for as long as the whole region scrolls. */
-@layer utilities {
-  [data-cds-part="conversation"] > [data-cds-part="comment"] { display: contents; }
-  [data-cds-part="conversation"] > [data-cds-part="comment"] > [data-cds-part="comment-head"] {
-    position: sticky;
-    /* Up over the region's own padding, or what scrolls shows above the head. */
-    top: -8px;
-    z-index: 2;
-    margin: -8px calc(-1 * var(--cds-pad-lg)) calc(-1 * var(--cds-gap-sm));
-    padding: 8px var(--cds-pad-lg) calc(var(--cds-gap-xs) / 2);
-    /* Within the card's own corners. */
-    border-radius: var(--cds-radius-card) var(--cds-radius-card) 0 0;
-    background: var(--cds-comment-card-bg, var(--cds-surface-2));
-  }
-  /* The gaps the first comment's own box gave its parts. */
-  [data-cds-part="conversation"] > [data-cds-part="comment"] > [data-cds-part="comment-head"]:has(+ [data-cds-part="edit-field"]) { padding-bottom: var(--cds-gap-xs); }
-  [data-cds-part="conversation"] > [data-cds-part="comment"] > [data-cds-part="delete-confirm"] { margin-top: calc(var(--cds-gap-xs) - var(--cds-gap-sm)); }
-  /* What the keyboard brings into sight stops under the head. */
-  [data-cds-part="conversation"] { scroll-padding-top: calc(var(--cds-h-control) + 16px); }
-  /* A line once something has gone under it: none by itself, so none either where nothing scrolls (the timeline is
-     inactive then and the animation does nothing). */
-  @supports (animation-timeline: scroll()) {
-    [data-cds-part="conversation"] > [data-cds-part="comment"] > [data-cds-part="comment-head"]::after {
-      content: "";
-      position: absolute;
-      inset: auto 0 0;
-      height: 1px;
-      background: var(--cds-border-strong);
-      opacity: 0;
-      animation: cds-head-line linear both;
-      animation-timeline: scroll(nearest y);
-      animation-range: 0 8px;
     }
   }
 }
 
 /* ---------- keyframes ---------- */
 
-@keyframes cds-fade-in {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes cds-head-line {
-  to {
-    opacity: 1;
-  }
-}
 @keyframes cds-fade-top {
   from {
     --cds-fade-top: 0px;
@@ -512,61 +455,9 @@
     --cds-fade-bottom: 0px;
   }
 }
-@keyframes cds-working-halo {
-  0%,
-  100% {
-    opacity: 0;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.35;
-    transform: scale(2);
-  }
-}
-@keyframes cds-resolve-draw {
-  0% {
-    stroke-dashoffset: 56;
-    fill-opacity: 0;
-  }
-  55% {
-    stroke-dashoffset: 0;
-    fill-opacity: 0;
-  }
-  100% {
-    stroke-dashoffset: 0;
-    fill-opacity: 1;
-  }
-}
-@keyframes cds-resolve-ink {
-  0% {
-    color: inherit;
-  }
-  80%,
-  100% {
-    color: var(--cds-on-accent);
-  }
-}
-
-/* ---------- a proposal's panel (TunePanel.tsx) ---------- */
+/* ---------- a proposal's controls (TunePanel.tsx), drawn in the Adjust block (tune-block.css) ---------- */
 
 @layer components {
-  .cds-tune {
-    --tune-hit: var(--cds-h-control);
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    gap: calc(0.75rem * var(--cds-rem-scale, 1));
-    padding: calc(0.625rem * var(--cds-rem-scale, 1)) var(--cds-pad-lg) 0;
-    border-radius: var(--cds-radius);
-    background: var(--cds-alpha-1);
-    font-size: var(--cds-font-size-footnote);
-    line-height: var(--cds-leading-footnote);
-    color: var(--cds-text-primary);
-  }
-  .cds-tune:focus { outline: none; }
-  /* The title and the presets share a row where they fit. */
-  .cds-tune-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cds-pad-sm) var(--cds-gap-sm); }
-  .cds-tune-title { font-weight: 600; overflow-wrap: anywhere; }
   /* Of no use the way another control stands: greyed out where it is. */
   .cds-tune-control { min-width: 0; }
   .cds-tune-control[data-off] { opacity: 0.4; }
@@ -581,7 +472,7 @@
   .cds-tune-ends { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); }
 
   /* The whole height of a slider takes the press; dragging it never scrolls the card or the page. */
-  .cds-tune-slider { position: relative; display: flex; height: var(--cds-h-control-nested); align-items: center; margin-inline: 7px; cursor: var(--cds-cursor-interactive); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .cds-tune-slider { position: relative; display: flex; height: max(24px, var(--cds-h-control-nested)); margin-block: -2px; align-items: center; margin-inline: 7px; cursor: var(--cds-cursor-interactive); touch-action: pan-y; user-select: none; -webkit-user-select: none; }
   .cds-tune-slider[data-disabled], .cds-tune-pad[data-disabled] { opacity: 0.45; }
   .cds-tune-slider-track { width: calc(100% + 14px); height: 4px; margin-inline: -7px; padding-inline: 7px; border-radius: 999px; background: linear-gradient(90deg, var(--cds-fill-accent) 7px, var(--cds-border-strong) 7px); }
   .cds-tune-slider-fill { display: block; height: 100%; background: var(--cds-fill-accent); }
@@ -616,14 +507,14 @@
   .cds-tune-pad-axis { position: absolute; top: -8px; left: -8px; width: 16px; height: 16px; border-radius: 999px; outline: none; }
   .cds-tune-pad-axis:first-child { background: var(--cds-fill-accent); box-shadow: 0 0 0 2px #fff, 0 1px 4px 2px rgb(0 0 0 / 0.2); }
 
-  .cds-tune input[type="radio"] { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+  .cds-tune-block input[type="radio"] { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
   .cds-tune-segments { display: flex; padding: 2px; border-radius: var(--cds-radius); background: var(--cds-fill-control); }
   .cds-tune-segment { position: relative; display: flex; flex: 1; min-width: 0; min-height: calc(var(--tune-hit) - 4px); align-items: center; justify-content: center; padding: 0 var(--cds-pad-sm); border-radius: calc(var(--cds-radius) - 2px); text-align: center; cursor: var(--cds-cursor-interactive); }
   .cds-tune-segment[data-on] { background: var(--cds-surface-3); box-shadow: 0 0 0 1px var(--cds-border), 0 1px 2px rgb(0 0 0 / 0.08); }
   .cds-tune-cards { display: flex; flex-direction: column; gap: var(--cds-pad-xs); }
   .cds-tune-cards[data-pairs] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .cds-tune-card { position: relative; display: flex; min-height: var(--tune-hit); flex-direction: column; justify-content: center; padding: var(--cds-pad-sm) var(--cds-pad-md); border-radius: var(--cds-radius); background: var(--cds-fill-field); box-shadow: var(--cds-shadow-field); cursor: var(--cds-cursor-interactive); }
-  .cds-tune-card:hover { box-shadow: var(--cds-shadow-field-hover); }
+  @media (hover: hover) { .cds-tune-card:hover { box-shadow: var(--cds-shadow-field-hover); } }
   .cds-tune-card[data-on] { background: var(--cds-tint-accent); box-shadow: inset 0 0 0 1px var(--cds-fill-accent); }
   .cds-tune-option { overflow-wrap: anywhere; }
   .cds-tune-option-note { font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); overflow-wrap: anywhere; }
@@ -637,7 +528,7 @@
 
   .cds-tune-stepper { display: inline-flex; align-items: center; border-radius: var(--cds-radius); box-shadow: var(--cds-shadow-field); background: var(--cds-fill-field); }
   .cds-tune-step { width: var(--tune-hit); height: var(--tune-hit); border: 0; border-radius: var(--cds-radius); background: none; color: inherit; font: inherit; font-size: var(--cds-font-size-body); cursor: var(--cds-cursor-interactive); touch-action: manipulation; }
-  .cds-tune-step:hover { background: var(--cds-fill-ghost-hover); }
+  @media (hover: hover) { .cds-tune-step:hover { background: var(--cds-fill-ghost-hover); } }
   .cds-tune-step:disabled { opacity: 0.35; background: none; cursor: default; }
   .cds-tune-count { min-width: 2em; border-radius: var(--cds-radius-chip); text-align: center; font-variant-numeric: tabular-nums; }
 
@@ -655,48 +546,14 @@
   .cds-tune-text:focus { box-shadow: var(--cds-focus-shadow); }
 
   .cds-tune-presets { display: flex; flex-wrap: wrap; gap: var(--cds-pad-xs); }
-  .cds-tune .cds-tune-button { font-size: inherit; }
 
-  /* The buttons stay in sight while a tall panel scrolls in its card. */
-  .cds-tune-foot {
-    display: flex;
-    min-height: 2.5rem;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--cds-gap-sm);
-    position: sticky;
-    /* Down over the scrolling region's own padding, or what scrolls shows under the buttons. */
-    bottom: calc(-1 * max(8px, var(--cds-pad-md)));
-    margin: 0 calc(-1 * var(--cds-pad-lg));
-    /* Below: the depth of the region's fade (`scroll-fade-size-4`), so it does not reach the buttons. */
-    padding: var(--cds-pad-xs) var(--cds-pad-lg) calc(var(--spacing) * 4);
-    border-radius: 0 0 var(--cds-radius) var(--cds-radius);
-    background: linear-gradient(var(--cds-alpha-1), var(--cds-alpha-1)), var(--cds-comment-card-bg, var(--cds-surface-2));
-  }
-  /* More controls under the buttons: a line they go under, and a word beside the buttons. */
-  .cds-tune-foot::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: var(--cds-border-strong); opacity: 0; transition: opacity var(--cds-dur-fast); }
-  .cds-tune-foot[data-more]::before { opacity: 1; }
-  /* The buttons stay over the bottom of the region: a control scrolled or tabbed to stops short of them (TunePanel.tsx
-     measures them). On the controls only, so the buttons themselves are never taken for hidden. */
-  .cds-tune-control, .cds-tune-control * { scroll-margin-bottom: var(--cds-tune-foot, 0px); }
-  .cds-tune-more { position: relative; display: inline-flex; flex-shrink: 0; align-items: center; gap: 2px; margin: 0; padding: 0; border: 0; background: none; color: var(--cds-text-secondary); font: inherit; font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); cursor: var(--cds-cursor-interactive); outline: none; }
-  .cds-tune-more::before { content: ""; position: absolute; inset: -14px -8px; border-radius: var(--cds-radius); }
-  .cds-tune-more:focus-visible::before { box-shadow: var(--cds-focus-shadow); }
-  .cds-tune-answer { flex-shrink: 0; margin-inline-start: calc(-1 * var(--cds-pad-sm)); }
-  /* Beside the buttons, so a line that comes and goes does not move the controls under a finger. */
-  .cds-tune-note { flex: 1; min-width: 0; font-size: var(--cds-font-size-caption); line-height: 1.35; color: var(--cds-text-muted); overflow-wrap: anywhere; }
   .cds-tune-problem { color: var(--cds-text-danger); }
   .cds-tune-actions { display: flex; flex-shrink: 0; justify-content: flex-end; gap: var(--cds-pad-xs); }
 
   /* Fingers: every control takes a press at least 44 px tall. */
   @media (pointer: coarse), (max-width: 480px) {
-    .cds-tune { --tune-hit: 44px; gap: 10px; }
-    /* The buttons keep their size; the press reaches past them. */
-    .cds-tune .cds-tune-button { position: relative; min-height: 32px; min-width: 44px; }
-    .cds-tune .cds-tune-button::before { content: ""; position: absolute; inset: -6px -3px; }
     .cds-tune-presets { gap: var(--cds-pad-sm); }
-    .cds-tune-top { row-gap: var(--cds-pad-md); min-height: 32px; }
-    .cds-tune-foot { min-height: 52px; }
+    .cds-tune-presets [data-cds="Button"] { min-height: 44px; }
     .cds-tune-slider { height: 44px; margin-block: -10px; }
     /* What a slider runs between is told beside its name: a line saved for the board. */
     .cds-tune-field:has(> .cds-tune-ends) { display: grid; grid-template: "name ends" "track track" / auto minmax(0, 1fr); column-gap: var(--cds-gap-sm); align-items: baseline; }
@@ -713,4 +570,53 @@
     .cds-tune-switch:checked::after { transform: translateX(18px); }
     .cds-tune-swatch > span { width: 26px; height: 26px; }
   }
+}
+
+/* Coda Artifacts：批注界面。线程卡片顶上一行（说的是什么、已处理、删除、关闭），话一句一行（谁、说了什么、下面一行小字）。 */
+.cds-talk-head { display: flex; align-items: center; gap: 2px; flex: none; min-height: 36px; padding: 2px 6px 0 var(--cds-pad-lg); }
+.cds-talk-where { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
+.cds-talk-messages { display: flex; flex-direction: column; gap: 10px; }
+.cds-talk-message { display: grid; grid-template-columns: minmax(26px, max-content) minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.cds-talk-who { max-width: 6em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
+.cds-talk-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cds-talk-meta { display: flex; flex-wrap: wrap; column-gap: 8px; font-size: 11px; line-height: 16px; color: var(--cds-text-muted); }
+.cds-talk-link { position: relative; z-index: 1; flex: none; border: 0; padding: 4px 0; margin-block: -4px; background: none; font: inherit; color: var(--cds-text-accent); cursor: pointer; }
+.cds-talk-link:disabled { opacity: 0.5; cursor: default; }
+.cds-talk-item { align-self: flex-start; font-size: 12px; }
+.cds-talk-panel { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 0; border-radius: var(--cds-radius); padding: 4px 10px; background: var(--cds-alpha-1); font: inherit; font-size: 13px; text-align: start; color: inherit; cursor: pointer; }
+
+/* 全部批注：一条一行；最下面一排单选选发给谁。 */
+.cds-talk-list { overflow-y: auto; }
+.cds-talk-row { display: flex; flex: none; align-items: center; gap: 8px; width: 100%; min-height: 32px; border: 0; border-radius: var(--cds-radius); padding: 4px 8px; background: none; font: inherit; text-align: start; color: inherit; cursor: pointer; }
+.cds-talk-row[aria-current] { background: var(--cds-alpha-1); }
+@media (hover: hover) { .cds-talk-row:hover { background: var(--cds-alpha-1); } }
+.cds-talk-row-where { flex: none; max-width: 7em; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--cds-text-muted); }
+.cds-talk-row-text { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cds-talk-row-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--cds-fill-accent); }
+.cds-talk-resolved { display: flex; flex: none; align-items: center; gap: 4px; min-height: 32px; border: 0; padding: 4px 8px; background: none; font: inherit; font-size: 12px; color: var(--cds-text-muted); cursor: pointer; }
+.cds-talk-resolved[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.cds-talk-to { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 2px; padding: 4px 16px 10px; font-size: 12px; color: var(--cds-text-muted); }
+.cds-talk-to label { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 24px; cursor: pointer; }
+.cds-talk-to label span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 16em; }
+.cds-talk-to input { margin: 0; accent-color: var(--cds-fill-accent); }
+.cds-talk-to-reason { flex-basis: 100%; }
+@media (pointer: coarse) {
+  .cds-talk-row, .cds-talk-resolved, .cds-talk-panel, .cds-talk-to label { min-height: 44px; }
+  /* 往下不借地方：下面紧挨着回复框，借了也点不到，这一行自己让高。 */
+  .cds-talk-link { padding-block: 14px; margin-block: -14px 0; }
+  /* 线程卡片和清单里的按钮：手指点的地方至少 44。 */
+  :is(.cds-talk-head, .cds-talk-list, [data-cds="CommentCard"], [data-cds="CommentComposer"]) [data-cds="Button"] { min-height: 44px; min-width: 44px; }
+}
+
+/* 交给界面外框摆的线程和留话框：外框自己有底和影子，卡片不再叠一层。 */
+.cds-near {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+.cds-near > [data-cds="CommentCard"],
+.cds-near [data-cds="CommentCard"],
+.cds-near > [data-cds="CommentComposer"] {
+  box-shadow: none;
+  border-width: 0;
 }

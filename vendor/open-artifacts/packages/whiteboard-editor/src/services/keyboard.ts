@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board keyboard shortcuts. {@link installKeyboard} listens on the window
  * and maps keys to the shared commands:
@@ -40,7 +40,6 @@
  * commit (`data-wb-committed`) lets it reach the board.
  */
 
-import { FOLD_OWNS_ESCAPE } from '@openartifactsai/editor-kit';
 import { shortcutLetter, isComposingKey } from '@openartifactsai/ui/keys';
 import { isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, type BoardElement, type ElementId } from '@openartifactsai/whiteboard-core';
 import { panBy, type Point } from '../lib/camera.ts';
@@ -50,7 +49,6 @@ import { toggleVideo } from '../elements/video-playback.ts';
 import { openLink } from './link-card.ts';
 import { describeElement } from '../elements/describe.ts';
 import { markShortcutOf } from '../elements/mark-across.ts';
-import { useContextMenu } from '../selection/menu-store.ts';
 import { useInteraction } from '../selection/store.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -77,6 +75,7 @@ import {
 } from './actions.ts';
 import { NOTHING_SELECTED_MESSAGE, announce, groupSelectedMessage, selectionCountMessage, toolNameMessage } from './announce.ts';
 import { redo, undo } from './commands.ts';
+import { openContextMenu } from './context-menu.ts';
 import { cancelCrop } from './crop.ts';
 import { deleteAfterHide, enterFirstLayer, holdWholeDrawing, leaveLayer, pickedDrawingLayer, runLayerAction, sayPickedLayer } from './drawing-layers.ts';
 import { toggleSelectionMark } from './text-marks.ts';
@@ -84,6 +83,7 @@ import { maybeSession } from './session.ts';
 import { groupKeyStep } from './group-keys.ts';
 import { contentBounds, fitBoard, fitSelection, revealElements, viewCenter } from './navigation.ts';
 import { setCamera, zoomStep, zoomTo } from './viewport.ts';
+import { backToNow, lookingBack, pickOld, useLookingBack } from '../state/looking-back.ts';
 
 /* ------------------------------------------------------------------------ */
 /* Pure key readers                                                         */
@@ -252,17 +252,17 @@ function fieldFactsOf(target: EventTarget | null): FieldFacts | undefined {
   };
 }
 
-/** Whether Escape on a DOM node belongs to it: an expanded control (its menu is open), a toast, or the selection bar's open "More tools" card. */
+/** Whether Escape on a DOM node belongs to it: an expanded control (its menu is open) or a toast. */
 export function keepsOwnEscape(target: EventTarget | null): boolean {
   if (typeof Element === 'undefined' || !(target instanceof Element)) return false;
-  return target.closest(`[aria-expanded="true"], [data-toast], ${FOLD_OWNS_ESCAPE}`) !== null;
+  return target.closest('[aria-expanded="true"], [data-toast]') !== null;
 }
 
 /** Whether a DOM node is in one of the page's bars (an F6 region other than the board). */
 function inPageBar(target: EventTarget | null): boolean {
   if (typeof Element === 'undefined' || !(target instanceof Element)) return false;
   const region = target.closest('[data-wb-region]');
-  return region !== null && region.getAttribute('data-wb-region') !== 'canvas';
+  return target.closest('.ca-chrome') !== null || (region !== null && region.getAttribute('data-wb-region') !== 'canvas');
 }
 
 /** True when a DOM node is inside a chrome popup (a menu, popover or dialog that handles its own keys). */
@@ -516,6 +516,12 @@ function escapeStep(): boolean {
   return false;
 }
 
+/** Presses the button the stickers are under: its own, or the one it was folded into. */
+function openStickers(): void {
+  const button = ['.cc-bar [data-opens="image"]', '.cc-bar [data-opens="shape"]', '[data-opens="add"]'].map((path) => document.querySelector<HTMLElement>(`.ca-chrome ${path}`)).find((node) => node !== null && node.offsetWidth > 0);
+  button?.click();
+}
+
 /** Opens the context menu from the keyboard: at the selection, else in the middle of the view. */
 export function openContextMenuFromKeyboard(): void {
   const camera = useCamera.getState();
@@ -529,7 +535,7 @@ export function openContextMenuFromKeyboard(): void {
   const screen = { x: (boardPoint.x - camera.camera.x) * camera.camera.zoom, y: (boardPoint.y - camera.camera.y) * camera.camera.zoom };
   const clamp = (value: number, size: number): number => Math.min(Math.max(value, 8), Math.max(8, size - 8));
   const at = { x: left + clamp(screen.x, camera.width), y: top + clamp(screen.y, camera.height) };
-  useContextMenu.getState().show({ at, kind: selected.length > 0 ? 'items' : 'board', board: boardPoint, keyboard: true });
+  openContextMenu({ at, kind: selected.length > 0 ? 'items' : 'board', board: boardPoint, cell: null, keyboard: true });
 }
 
 /** ⌘A and the menu's Select all: every unlocked item (every item on a read-only board). */
@@ -561,6 +567,10 @@ export function installKeyboard(): () => void {
     if (event.defaultPrevented || isComposingKey(event)) return;
     const target = event.target;
     const selection = useSelection.getState();
+    if (lookingBack()) {
+      oldVersionKeys(event, panner);
+      return;
+    }
     const history = undoKeyCommand(event);
     const field = fieldFactsOf(target);
     const undoHeld = field !== undefined && !fieldTakesUndo(field);
@@ -730,6 +740,11 @@ export function installKeyboard(): () => void {
         announce(toolNameMessage('选择'));
         return;
       }
+      // No sticker picked yet: the key opens the layer they are picked from.
+      if (shortcut.tool === 'sticker' && tool.sticker === undefined) {
+        openStickers();
+        return;
+      }
       if (shortcut.tool === 'sticker') tool.armSticker(tool.sticker);
       else tool.pick(shortcut.kind !== undefined ? { tool: shortcut.tool, kind: shortcut.kind } : { tool: shortcut.tool });
       announce(toolNameMessage(shortcut.label));
@@ -768,6 +783,31 @@ export function installKeyboard(): () => void {
     document.removeEventListener('visibilitychange', onVisibility);
     onBlur();
   };
+}
+
+/**
+ * Keys while an old version is looked at: moving the view, and Escape (lets
+ * go of what is picked, then back to the board as it is now). The others do
+ * nothing; undo says why.
+ */
+function oldVersionKeys(event: KeyboardEvent, panner: ReturnType<typeof createArrowPanner>): void {
+  const target = event.target;
+  if (isTypingTarget(target) || isChromePopupTarget(target)) return;
+  const history = undoKeyCommand(event);
+  const zoom = zoomKeyCommand(event, usePreferences.getState().letterKeys);
+  if (history) (history === 'undo' ? undo : redo)();
+  else if (zoom === 'actual') zoomTo(1);
+  else if (zoom === 'in' || zoom === 'out') zoomStep(zoom === 'in' ? 1 : -1);
+  else if (zoom) fitBoard();
+  else if (event.key === 'Escape') {
+    if (keepsOwnEscape(target)) return;
+    if (useLookingBack.getState().picked.length > 0) pickOld([]);
+    else backToNow();
+  } else if (isChromeTarget(target) || hasMod(event) || event.altKey) return;
+  else if (event.key === ' ') useTool.getState().setHandOverride(true);
+  else if (arrowKeyDirection(event.key)) panner.press(event.code, event.key, event.shiftKey);
+  else return;
+  event.preventDefault();
 }
 
 /**

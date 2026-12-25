@@ -15,7 +15,8 @@ import { FORMATS, formatFor } from '../plugin/view/host/formats/index.mjs';
 import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { leaveNotice } from '../plugin/view/host/reload.mjs';
 import { saveState } from '../plugin/view/host/save-state.mjs';
-import { PLUGIN, setup } from './support/mock-coda.mjs';
+import { slot } from './support/kept.mjs';
+import { PLUGIN, setup, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 test('每份说明都有对应的适配器：名字、扩展名、文字的路径一致，编辑器的入口页在；不认得的没有', async () => {
@@ -41,7 +42,7 @@ const until = async (what, probe, ms = 4000) => {
  * 真的缓冲层和服务，加一个只有字符串的编辑器；`net.fail` 给了就由它决定这次请求怎么坏：'request' 没送到，'answer' 做了没回答，
  * 'late' 做了、回答扣着，放进 `net.late`（一个函数，给它 Response 或错误就照它回答）。`live()`：接上真的事件流。
  */
-async function start(t, { content = DOC, timing = {}, writeDelayMs = 5 } = {}) {
+async function start(t, { content = DOC, timing = {}, writeDelayMs = 5, client = slot() } = {}) {
   const env = await setup();
   await writeFile(join(env.workspace, 'a.md'), content);
   const options = { host: env.mock.host, state: env.state, writeDelayMs, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
@@ -73,7 +74,9 @@ async function start(t, { content = DOC, timing = {}, writeDelayMs = 5 } = {}) {
     reports.push(event);
     status.take(event);
   };
-  const text = connectText({ id, session: 's1', path: TEXT_PATH, report, timing: { idleMs: 10, maxMs: 50, retryMs: 10, ...timing } });
+  const page = client.page();
+  page.unsent.opened(id, 's1');
+  const text = connectText({ id, session: 's1', path: TEXT_PATH, report, unsent: page.unsent, timing: { idleMs: 10, maxMs: 50, retryMs: 10, ...timing } });
   const take = (event) => {
     status.take(event);
     text.take(event);
@@ -93,7 +96,7 @@ async function start(t, { content = DOC, timing = {}, writeDelayMs = 5 } = {}) {
   const seen = [];
   const binding = text.capability.attach(editor, (state) => seen.push(state));
   return {
-    ...env, id, net, text, take, subscribe, editor, binding, seen, reports, status,
+    ...env, id, net, client, page, text, take, subscribe, editor, binding, seen, reports, status,
     live: async () => {
       const stop = await env.buffer.connect(id, {}, { send: take, end: () => {} });
       t.after(stop);
@@ -255,17 +258,17 @@ async function over(t) {
   await env.buffer.write(env.id, [{ op: 'set', path: TEXT_PATH, data: { text: `${X}\nB\n` } }], { actor: 'person', session: 's1' });
   writeFileSync(join(env.workspace, 'a.md'), `A\n${Y}\n`); // 还没写回，外部先改了
   await until('停在超限上', () => env.status.problem()?.code === 'unwritable' && env.editor.value === OVER);
-  const leave = () => leaveNotice({ kind: 'switch', info: env.status.unsaved(), status: env.status.text(), waiting: false, file: '文档' });
+  const leave = () => leaveNotice({ info: env.status.unsaved(), status: env.status.text(), waiting: false, file: '文档' });
   return { ...env, leave, set: (value) => ((env.editor.value = value), env.binding.edited()) };
 }
 const HELD = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
 
-test('合起来超过 2 MB：栏上、换文件前的确认都说清没写进文件、删短就好，离开不丢；删短后自己写回', async (t) => {
+test('合起来超过 2 MB：名字旁、重新打开前的确认都说清没写进文件、删短就好，离开不丢；删短后自己写回', async (t) => {
   const env = await over(t);
   assert.equal(env.status.text(), HELD);
   assert.deepEqual(env.leave(), {
-    text: `改动已由插件收下，还没写进文档文件。现在换一个文件不会丢它们（栏上：${HELD}）。`,
-    choices: [{ id: 'discard', label: '切换' }, { id: 'cancel', label: '取消' }],
+    text: `改动已由插件收下，还没写进文档文件。现在重新打开不会丢它们（${HELD}）。`,
+    choices: [{ id: 'discard', label: '重新打开' }, { id: 'cancel', label: '取消' }],
   });
   // 模块收下了，批注照样能建。
   assert.equal(await env.binding.settled(), true);
@@ -285,8 +288,8 @@ for (const late of [false, true]) {
       const note = `${HELD} · 刚写的还没存下，接着改会再试：文档超过 2 MB`;
       await until('说没存下', () => env.status.text() === note);
       assert.deepEqual(env.leave(), {
-        text: `刚写的还没存下。现在换一个文件，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（栏上：${note}）。`,
-        choices: [{ id: 'discard', label: '放弃改动，现在切换' }, { id: 'cancel', label: '取消' }],
+        text: `刚写的还没存下。现在重新打开，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（${note}）。`,
+        choices: [{ id: 'discard', label: '放弃改动，现在重新打开' }, { id: 'cancel', label: '取消' }],
       });
       assert.equal(await env.binding.settled(), false);
     }
@@ -373,4 +376,89 @@ test('放弃的期限到了：不再重试', async (t) => {
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.ok(then > 0);
   assert.equal(tries, then);
+});
+
+/** 同一台设备上又载入一页，打开同一份文档：`session` 的会话。回答补交的结果。 */
+async function reopen(env, session = 's1', id = env.id) {
+  const page = env.client.page();
+  page.unsent.opened(id, session);
+  const text = connectText({ id, session, path: TEXT_PATH, report: () => {}, unsent: page.unsent });
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  text.close();
+  return page.told;
+}
+
+test('刚打的字在客户端留一份底：一改就存，只有打的字；交上了就清；没交上页面就没了，下次打开补上，别的会话不拿', async (t) => {
+  const env = await start(t, { timing: { idleMs: 60_000, maxMs: 60_000, closeMs: 20 } });
+  t.after(() => env.binding.detach()); // 那一页早就没了：停掉它
+  env.edit('第一段', '第一段（我）');
+  const [entry] = env.client.entries();
+  assert.deepEqual([entry.session, entry.file, entry.steps.map(({ changes }) => changes.map(({ insert }) => insert))], ['s1', env.id, [['（我）']]]);
+  assert.ok(!JSON.stringify(env.client.kept).includes('第二段'), '没改的字不在');
+  await env.agent('第二段', '第二段（助手）');
+  await env.restart();
+  const others = await reopen(env, 's2');
+  assert.deepEqual(others, []);
+  assert.equal(await env.now(), DOC.replace('第二段', '第二段（助手）'));
+  assert.deepEqual(await reopen(env), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
+  assert.equal(await env.now(), DOC.replace('第一段', '第一段（我）').replace('第二段', '第二段（助手）'));
+  assert.equal(env.client.kept, null);
+});
+
+test('同一个会话换了工作目录：没交上的不补到那边同名的文档里；回到原来那份才补', async (t) => {
+  const env = await start(t, { timing: { idleMs: 60_000, maxMs: 60_000, closeMs: 20 } });
+  t.after(() => env.binding.detach()); // 那一页早就没了：停掉它
+  env.edit('第一段', '第一段（我）');
+  const there = await tempDir('coda-artifacts-ws-');
+  await writeFile(join(there, 'a.md'), DOC);
+  env.mock.threads.s1 = workspaceOf(there);
+  const { id } = await env.buffer.open({ session: 's1', path: 'a.md' });
+  assert.notEqual(id, env.id);
+  assert.deepEqual(await reopen(env, 's1', id), []);
+  assert.equal((await env.buffer.snapshot(id)).documents[0].data.text, DOC);
+  assert.deepEqual(await reopen(env), [{ id: env.id, restored: 1, lost: 0, stuck: null }]);
+  assert.equal(await env.now(), DOC.replace('第一段', '第一段（我）'));
+  assert.equal(env.client.kept, null);
+});
+
+test('页面要走时不等停手，先发出去；到了就不留底，没到（断网）底子还在；换文件交完了也不留', async (t) => {
+  const env = await start(t, { timing: { idleMs: 1500, maxMs: 1500, retryMs: 1500 } });
+  env.edit('第一段', '第一段（我）');
+  env.page.unsent.leave();
+  await until('写进去了', async () => (await env.now()).includes('（我）'));
+  await until('底子清掉', () => env.client.kept === null);
+  env.net.fail = () => 'request';
+  env.edit('第二段', '第二段（断网）');
+  env.page.unsent.leave();
+  await until('没送到', () => env.status.text().includes('重试') || env.status.text().includes('核对'));
+  assert.equal(env.client.entries()[0].steps[0].changes[0].insert, '（断网）');
+  env.net.fail = null;
+  env.binding.detach(); // 换文件：接过去接着交，重发
+  await until('写进去了', async () => (await env.now()).includes('（断网）'));
+  await until('底子清掉', () => env.client.kept === null);
+});
+
+test('选了放弃、还没跳走：停手到点了也不送；没走成就接着送', async (t) => {
+  const env = await start(t, { timing: { idleMs: 20, maxMs: 40, retryMs: 20 } });
+  env.edit('第一段', '第一段（还是要的）');
+  const undo = env.page.unsent.discard(env.id);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(await env.now(), DOC);
+  undo();
+  await until('接着送', async () => (await env.now()).includes('还是要的'));
+  await until('底子清掉', () => env.client.kept === null);
+});
+
+test('人选了放弃再换文件：攒着的字不再送出去，底也清了，下次打开不会补回来；没选放弃的照旧接着交', async (t) => {
+  const env = await start(t, { timing: { idleMs: 60_000, maxMs: 60_000, closeMs: 200 } });
+  env.edit('第一段', '第一段（不要了）');
+  assert.equal(env.client.entries().length, 1);
+  env.page.unsent.discard(env.id);
+  env.page.unsent.leave();
+  env.binding.detach();
+  assert.equal(env.client.kept, null);
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(await env.now(), DOC);
+  assert.deepEqual(await reopen(env), []);
+  assert.equal(await env.now(), DOC);
 });

@@ -20,7 +20,7 @@ import { toEditor } from '../../plugin/lib/text/sync.mjs';
 import { connectComments } from '../../plugin/view/host/capabilities/comments.mjs';
 import { textComments, textTools as tools } from '../../plugin/view/host/capabilities/text-comments.mjs';
 import { connectText } from '../../plugin/view/host/capabilities/text.mjs';
-import { DRAFT, createKeeper, headlessEditor, post as postRemark } from './headless-markdown.mjs';
+import { createKeeper, draftSlot, headlessEditor, post as postRemark } from './headless-markdown.mjs';
 import { setup } from './mock-coda.mjs';
 import { random } from './random.mjs';
 import { tick, virtualClock } from './sync-world.mjs';
@@ -217,6 +217,7 @@ export async function play({ text: first, ops, unsure = false }) {
   /* ---- 批注：引文在自己那一行里有没有被动过 ---- */
   let twinned = 0; // 认到一字不差的另一句上的
   const excused = { gone: new Set(), lost: new Set(), left: 0 }; // 靠放过才没算错的：字只有别处去掉过、别处整份换过后批注脱了锚；没人碰过的批注一共核对了几次
+  const DRAFT = 'draft'; // 这一页正在写的那条批注在 homes 里的名字
   const homes = new Map(); // 线程编号（草稿是 DRAFT）→ { line, quote, touched, swept（别处整份重写、恢复时，比出来连引文一起换过：认不出可以脱锚，但不能挂错） }
   const touch = (before, after) => {
     for (const home of homes.values()) {
@@ -405,7 +406,7 @@ export async function play({ text: first, ops, unsure = false }) {
     }
     if (!mine) touch(before, after);
     for (const [key, home] of homes) {
-      const at = keeper.at(key);
+      const at = keeper.at(key === DRAFT ? draftSlot(draft) : key);
       if (at && hunks.some((hunk) => hunk.oldStart < at.to && hunk.oldEnd > at.from)) home[mine ? 'touched' : 'swept'] = true;
       // 同一次里，引文那一行改过、别处又新写了和它原来一模一样的一句：说不清该算哪一句，不核对。
       const was = lineOf(before, home.line);
@@ -429,7 +430,7 @@ export async function play({ text: first, ops, unsure = false }) {
     move: (thread, to, from) => remarks.move(thread.id, to, thread.location, { from }),
     onSettled: () => {},
   });
-  const hold = () => keeper.hold({ draft, parked: null });
+  const hold = () => keeper.hold(draft ? [draft] : []);
   remarks.onChange((list) => {
     threads = list;
     hold();

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：加给整段文字贴链接、去链接（linksInText、linkWholeText）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * ⌘B and ⌘I on selected items (not while typing): bold or italic on all
  * of each item's text at once, written as one undo step.
@@ -221,7 +221,7 @@ function fitBlocks(blocks: readonly EditorBlock[], profile: TextProfile, cap: nu
 /* ------------------------------------------------------------------------ */
 
 /** The profile an item's text is stored with. */
-function profileOf(element: RichTextItem): TextProfile {
+export function profileOf(element: RichTextItem): TextProfile {
   return textProfileForElement(element) ?? DEFAULT_TEXT_PROFILE;
 }
 
@@ -280,4 +280,54 @@ export function toggleMarkAcross(elements: readonly RichTextItem[], mark: TextMa
     cut ||= next.cut;
   }
   return { texts, cut };
+}
+
+/* ------------------------------------------------------------------------ */
+/* 整段文字的链接                                                           */
+/* ------------------------------------------------------------------------ */
+
+/** 文字里的链接，照先后，重复的只留一个。 */
+export function linksInText(text: string, profile: TextProfile): string[] {
+  const links = blockTokens(editorBlocks(text, profile)).flat().flatMap((token) => (token.kind === 'link' ? [token.href] : []));
+  return [...new Set(links)];
+}
+
+/** 一行里连着的字（代码隔开，两头的空白留在外面）并成一个链接。 */
+function linkLine(tokens: readonly InlineToken[], href: string): InlineToken[] {
+  const next: InlineToken[] = [];
+  let words = '';
+  const flush = (): void => {
+    const [, before, label, after] = /^(\s*)([\s\S]*?)(\s*)$/.exec(words)!;
+    if (before) next.push({ kind: 'text', text: before });
+    if (label) next.push({ kind: 'link', text: label, href });
+    if (after) next.push({ kind: 'text', text: after });
+    words = '';
+  };
+  for (const token of tokens) {
+    if (token.kind === 'code') {
+      flush();
+      next.push(token);
+    } else words += token.text;
+  }
+  flush();
+  return next;
+}
+
+/**
+ * 整段文字都连到 `href`（原来有链接的改过去；还没有字就写上 `label`），`null` 是去掉所有链接、字留着。
+ * 链接里存不下粗斜，连上以后没有。代码不动。`undefined`：没有变化。`long`：连上会超过字数，什么也不改。
+ */
+export function linkWholeText(text: string, profile: TextProfile, href: string | null, label = href ?? ''): string | 'long' | undefined {
+  const blocks = editorBlocks(text, profile);
+  const empty = blockTokens(blocks).flat().every((token) => token.text.trim() === '');
+  const linked: EditorBlock[] =
+    href === null
+      ? mapBlockTokens(blocks, (tokens) => tokens.map((token): InlineToken => (token.kind === 'link' ? { kind: 'text', text: token.text } : token)))
+      : empty
+        ? [{ kind: 'p', tokens: [{ kind: 'link', text: label, href }] }]
+        : mapBlockTokens(blocks, (tokens) => linkLine(tokens, href));
+  if (href === null && linksInText(text, profile).length === 0) return undefined;
+  const next = storedText(linked, profile);
+  if ([...next].length > profile.cap) return 'long';
+  return next === text ? undefined : next;
 }

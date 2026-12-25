@@ -1,0 +1,729 @@
+// 界面外框走通的那条线，在真的页面上走一遍（白板由 harness.mjs 调，文档由 harness-markdown.mjs 调）。
+// 尺寸由测试台的 --size=宽x高 给；iPhone 的摆法看 --ios，不看宽度。
+
+/** 页面里：外框和内容现在各在哪。看不见的回答 null。 */
+const BOXES = `(() => {
+  const box = (s) => {
+    const n = document.querySelector(s);
+    if (!n || !n.getClientRects().length) return null;
+    const r = n.getBoundingClientRect();
+    return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
+  };
+  return {
+    page: { w: innerWidth, h: innerHeight }, root: box('#root'), shell: box('#ca-shell'),
+    tl: box('.ca-chrome .cc-tl'), tr: box('.ca-chrome .cc-tr'), bar: box('.ca-chrome .cc-bar'), plus: box('.ca-chrome .cc-plus'),
+    block: box('.ca-chrome .cc-block'), layer: box('.ca-chrome .cc-layer'), undo: box('.ca-chrome .cc-undo'),
+  };
+})()`;
+
+const overlap = (a, b) => a && b && Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0.5 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0.5;
+const inside = (a, page) => a.x >= -0.5 && a.y >= -0.5 && a.x + a.w <= page.w + 0.5 && a.y + a.h <= page.h + 0.5;
+const must = (ok, what, seen) => { if (!ok) throw new Error(`${what}：${JSON.stringify(seen)}`); };
+
+/** 两个格式共用的工具。`h`：{ ev, until, sleep, click(selector), press(x, y), escape(), touch(type, points), IOS }。 */
+export function chromeTools(h) {
+  const { ev, until, click, IOS } = h;
+  const boxes = () => ev(BOXES);
+  const has = (selector) => ev(`Boolean(document.querySelector(${JSON.stringify(selector)})?.getClientRects().length)`);
+  const wait = (what, selector, want = true) => until(what, async () => (await has(selector)) === want);
+  /** 现在盖着内容的层、让开内容的块。 */
+  const open = () => ev(`(() => {
+    const seen = (s) => [...document.querySelectorAll(s)].filter((n) => n.getClientRects().length);
+    return { layers: seen('.ca-chrome [data-layer]').map((n) => n.dataset.layer), blocks: seen('.ca-chrome [data-block]').map((n) => n.dataset.block),
+      deeper: seen('.ca-chrome [data-layer] [data-opens]').length };
+  })()`);
+  const closeAll = async () => {
+    for (let i = 0; i < 3; i += 1) {
+      const now = await open();
+      if (!now.layers.length && !now.blocks.length) return;
+      await h.escape();
+    }
+    throw new Error(`Esc 收不掉：${JSON.stringify(await open())}`);
+  };
+
+  /** 只有图标的那几颗，图标在正中；右下那一颗连画出来的笔画也量。 */
+  async function centred() {
+    const off = await ev(`[...document.querySelectorAll('.ca-chrome .cc-float button')].filter((n) => n.getClientRects().length && n.children.length === 1 && n.firstElementChild.matches('svg')).flatMap((n) => {
+      const mid = (r) => [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+      const drawn = [...n.querySelectorAll('svg *')].map((one) => one.getBoundingClientRect());
+      const ink = { left: Math.min(...drawn.map((r) => r.left)), right: Math.max(...drawn.map((r) => r.right)), top: Math.min(...drawn.map((r) => r.top)), bottom: Math.max(...drawn.map((r) => r.bottom)) };
+      const [x, y] = mid(n.getBoundingClientRect()), seen = [n.firstElementChild.getBoundingClientRect(), ...(n.closest('.cc-plus') ? [n.closest('.cc-plus').getBoundingClientRect(), ink] : [])].map(mid);
+      return seen.every(([a, b]) => Math.abs(a - x) <= 0.5 && Math.abs(b - y) <= 0.5) ? [] : [[n.getAttribute('aria-label'), [x, y], ...seen]];
+    })`);
+    must(off.length === 0, '图标不在按钮正中', off);
+  }
+
+  /** 四个地方：都在页面里、互不压住、够大；旧的顶栏不见了。 */
+  async function corners() {
+    const b = await boxes();
+    must(!b.shell, '顶上那一行还在', b.shell);
+    must(b.tl && b.tr, '左上、右上没画出来', b);
+    for (const name of ['tl', 'tr', 'bar', 'plus']) if (b[name]) must(inside(b[name], b.page), `${name} 出了页面`, b);
+    for (const [one, other] of [['tl', 'tr'], ['tl', 'bar'], ['tr', 'bar'], ['tl', 'plus'], ['tr', 'plus']]) must(!overlap(b[one], b[other]), `${one} 和 ${other} 压在一起`, b);
+    must(IOS ? b.plus && !b.bar : b.bar && !b.plus, IOS ? 'iPhone 应该只有右下一颗' : 'Mac 应该有底边那一条', b);
+    const small = await ev(`(() => {
+      const min = ${IOS ? 44 : 24};
+      return [...document.querySelectorAll('.ca-chrome button')].filter((n) => n.getClientRects().length && !n.disabled).flatMap((n) => {
+        const r = n.getBoundingClientRect();
+        // 看着小、点得到大：上下各往外探一点还是它。
+        const reach = (dy) => document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2 + dy);
+        const tall = r.height >= min || [reach(-min / 2 + 1), reach(min / 2 - 1)].every((hit) => hit && (hit === n || n.contains(hit)));
+        return r.width >= min && tall ? [] : [[n.getAttribute('aria-label') ?? n.textContent, Math.round(r.width), Math.round(r.height)]];
+      });
+    })()`);
+    must(small.length === 0, '能点的地方太小', small);
+    await centred();
+    return b;
+  }
+
+  /** 右上「批注」开的那一块：内容给它让位，里面点得动，Esc 先收层再收块，收了内容回原样。 */
+  async function comments(narrow) {
+    await closeAll();
+    const before = await boxes();
+    await click('.ca-chrome .cc-tr [data-id="comments"]');
+    await wait('全部批注那一块开了', '.ca-chrome [data-block="comments"]');
+    await until('列表画进了那一块', () => ev(`Boolean(document.querySelector('.ca-chrome .cc-block [data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-panel]'))`));
+    const opened = await until('内容让开了', async () => {
+      const b = await boxes();
+      const clear = narrow ? b.root.y + b.root.h <= b.block.y + 0.5 && b.root.w === before.root.w : b.root.x + b.root.w <= b.block.x + 0.5 && b.root.h === before.root.h;
+      return clear && b;
+    });
+    must(inside(opened.block, opened.page), '那一块出了页面', opened);
+    // 最上面那个输入框往外画细线和影子（贴身那层往上伸 4px）：它和裁得着它的每一层之间得留出这么多（半像素以内不算），才露得全。
+    const composer = await until('对整份说一句的框画出来了', () => ev(`(() => {
+      const card = document.querySelector('.ca-chrome .cc-block [data-comments-panel-layer]')?.shadowRoot?.querySelector('[data-comments-composer] [data-cds="CommentComposer"]');
+      if (!card?.getClientRects().length) return null;
+      const top = card.getBoundingClientRect().top, clips = [];
+      for (let node = card.parentNode; node; node = node.parentNode ?? node.host) {
+        if (!(node instanceof Element)) continue;
+        if (getComputedStyle(node).overflowY !== 'visible') clips.push([node.className.toString().split(' ')[0], top - node.getBoundingClientRect().top]);
+        if (node.matches('.cc-block')) break;
+      }
+      return { top, clips, row: card.parentNode.parentNode.querySelector('[data-comment-row], [data-comments-empty]')?.getBoundingClientRect().top };
+    })()`));
+    must(composer.clips.length > 0 && composer.clips.every(([, gap]) => gap >= 3.5), '对整份说一句那个框上边的细线被裁了', composer);
+    if (narrow) {
+      must(opened.block.h <= Math.round(opened.page.h * 0.6) + 1, '全部批注超过六成高', opened);
+      if (opened.bar) must(!overlap(opened.bar, opened.block) && opened.bar.y >= opened.block.y + opened.block.h - 0.5, '块应该停在底边那条上面', opened);
+      must(!opened.plus, '块停下面时右下那颗应该收起', opened);
+    } else {
+      must(opened.block.w === 280 && opened.block.x + opened.block.w === opened.page.w, '应该停右边 280', opened);
+      must(!overlap(opened.tr, opened.block), '右上那块压在面板上', opened);
+      if (opened.bar) must(!overlap(opened.bar, opened.block), '底边那条压在面板上', opened);
+    }
+    // 名字那一层和这一块同时开：一层一块。点块里面收层、不收块。
+    await click('.ca-chrome .cc-tl [data-opens="name"]');
+    await wait('名字那一层开了', '.ca-chrome [data-layer="name"]');
+    const both = await open();
+    must(both.layers.length === 1 && both.blocks.length === 1 && both.deeper === 0, '应该是一层一块，层里没有再开一层的', both);
+    const inBlock = await boxes();
+    await h.press(inBlock.block.x + inBlock.block.w / 2, inBlock.block.y + inBlock.block.h - 6);
+    await wait('点块里面收掉了层', '.ca-chrome [data-layer]', false);
+    must((await open()).blocks.length === 1, '点块里面把块也收了', await open());
+    await click('.ca-chrome .cc-tl [data-opens="name"]');
+    await wait('名字那一层又开了', '.ca-chrome [data-layer="name"]');
+    await h.escape();
+    await wait('Esc 先收层', '.ca-chrome [data-layer]', false);
+    must((await open()).blocks.length === 1, 'Esc 一下收了两样', await open());
+    await h.shot(`chrome-comments.png`);
+    await h.escape();
+    await wait('Esc 再收块', '.ca-chrome [data-block]', false);
+    await until('内容回到原样', async () => JSON.stringify((await boxes()).root) === JSON.stringify(before.root));
+    // 再开一次，用那一块自己的关闭。
+    await click('.ca-chrome .cc-tr [data-id="comments"]');
+    await wait('又开了', '.ca-chrome [data-block="comments"]');
+    await click('.ca-chrome [data-id="close-block"]');
+    await wait('关掉了', '.ca-chrome [data-block]', false);
+    return `停${narrow ? `下面，高 ${opened.block.h}` : '右边 280'}，内容 ${opened.root.w}×${opened.root.h}；一层一块，Esc 先层后块，收了内容回原样`;
+  }
+
+  /** 名字那一层：文件名、位置、全部文件，没有批注标记的开关（在右上的眼睛上）；点旁边收掉。 */
+  async function nameLayer(path) {
+    await closeAll();
+    await click('.ca-chrome .cc-tl [data-opens="name"]');
+    await wait('名字那一层开了', '.ca-chrome [data-layer="name"]');
+    const seen = await ev(`(() => {
+      const layer = document.querySelector('.ca-chrome [data-layer="name"]');
+      return { text: layer.innerText, path: layer.querySelector('.cc-head small').textContent, browse: Boolean(layer.querySelector('[data-id="browse"][data-goto]')),
+        marks: Boolean(layer.querySelector('[data-id="marks"]')) };
+    })()`);
+    must(seen.path === path && seen.browse && !seen.marks, '名字那一层里的东西不对', seen);
+    const b = await boxes();
+    must(inside(b.layer, b.page) && !overlap(b.layer, b.tl) && !overlap(b.layer, b.tr), '层出了页面或压住左上右上', b);
+    await h.shot(`chrome-name.png`);
+    // 点在层外面的画布空处：靠右（层在左上），不碰底下的旧底栏和右下那颗。
+    await h.press(b.page.w - 30, Math.round(b.page.h * 0.5));
+    await wait('点旁边收掉了', '.ca-chrome [data-layer]', false);
+    return `「${path}」、全部文件，里面没有批注标记的开关，点旁边收掉`;
+  }
+
+  return { boxes, has, wait, open, closeAll, centred, corners, comments, nameLayer };
+}
+
+/** 用真实的 DOM 验证输入法的按键和调整草稿的来回开合。 */
+async function wishDraft(h, reload) {
+  const tools = chromeTools(h);
+  await tools.closeAll();
+  await h.click('.ca-chrome .cc-tr [data-id="tune"]');
+  const field = "document.querySelector('[data-tune-layer]')?.shadowRoot?.querySelector('.cds-tune-wish')";
+  await h.until('调整草稿框', () => h.ev(`Boolean(${field})`));
+  await h.ev(`(() => {
+    const field = ${field};
+    field.focus();
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
+    set.call(field, '留着的调整草稿');
+    field.dispatchEvent(new InputEvent('input', {bubbles:true, composed:true}));
+    field.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', keyCode:229, bubbles:true, composed:true, cancelable:true}));
+    field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true, bubbles:true, composed:true, cancelable:true}));
+  })()`);
+  must(await h.ev(`(${field})?.value === '留着的调整草稿'`), '组字按键收了输入框或提交了草稿', null);
+  await h.click('.ca-chrome .cc-tr [data-id="comments"]');
+  await tools.wait('收到批注列表', '.ca-chrome [data-block="comments"]');
+  await h.click('.ca-chrome .cc-tr [data-id="tune"]');
+  await h.until('重新打开留着草稿', () => h.ev(`(${field})?.value === '留着的调整草稿'`));
+  await h.click('.ca-chrome [data-id="close-block"]');
+  await reload();
+  // 载入的幕布撤了才点得到。
+  await h.until('重载后的调整按钮点得到', () => h.ev(`(() => { const n = document.querySelector('.ca-chrome .cc-tr [data-id="tune"]'), r = n?.getBoundingClientRect(); return Boolean(r?.width) && n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`));
+  await h.click('.ca-chrome .cc-tr [data-id="tune"]');
+  await h.until('重载后仍有调整草稿', () => h.ev(`(${field})?.value === '留着的调整草稿'`), 3500);
+  await h.click('.ca-chrome [data-id="close-block"]');
+  return '组字键留给输入法，切去批注和重载后草稿都还在';
+}
+
+/**
+ * 打开一条批注的调整面板（三个测试台的检查都叫它）。有没采纳的面板时标记点一下直接开；采纳过的标记是批注的样子，
+ * 从右上「调整」进，几块时再按名字（`proposal`：这一块的编号）。`press(选择器)`、`has(选择器)` 要能穿进批注层的 shadow root。
+ */
+export async function openTunePanel({ press, has, until }, format, thread, proposal = null) {
+  const pin = `${format === 'board' ? `[data-comment-pin="${thread}"]` : `[data-mark="${thread}"]`}[data-opens="tune"]`;
+  let tries = 0;
+  // 清单刚到、标记还没换样子：等一会儿。
+  await until('能开面板', async () => (await has(pin)) || (tries += 1) > 20);
+  if (await has(pin)) await press(pin);
+  else {
+    if (!(await has('[data-tune-panel]'))) await press('.ca-chrome .cc-tr [data-id="tune"]');
+    const tab = `.ca-chrome [data-block="tune"] [data-id="${proposal}"]`;
+    if (proposal && (await has(tab))) await press(tab);
+  }
+  await until('面板开了', () => has('[data-tune-panel]'));
+}
+
+/** 手指从 (x, y) 拖过 (dx, dy)；`lift` 为假时按着不放。 */
+export async function drag(h, x, y, dx, dy, lift = true) {
+  await h.touch('touchStart', [{ x, y }]);
+  for (let n = 1; n <= 6; n += 1) await h.touch('touchMove', [{ x: x + (dx * n) / 6, y: y + (dy * n) / 6 }]);
+  if (lift) await h.touch('touchEnd', []);
+}
+
+/** 手指点一下（鼠标的点不产生触摸事件，「点空白」只认触摸）。 */
+export async function fingerTap(h, x, y) {
+  await h.touch('touchStart', [{ x, y }]);
+  await h.touch('touchEnd', []);
+}
+
+export const away = (h) => h.ev(`Boolean(document.querySelector('.ca-chrome.cc-away'))`);
+
+/**
+ * 文档。`harness-markdown.mjs` 给的那套工具：`mode(看法)` 经底边切，`open(正文)` 换一份新文件并回答文件名，
+ * `text()` 是编辑区里的字，`type`、`caret` 同白板测试台的意思，`onDisk(文件名)` 读盘。回答 [名字, 标题, 做什么] 的清单。
+ */
+export function docChromeChecks(h) {
+  const { ev, until, sleep, IOS, open, mode, caret, type, text, shot, remark } = h;
+  const tools = chromeTools(h);
+  const narrow = () => ev('innerWidth < 640');
+  const DOC = '# 发布计划\n\n第一段。\n\n第二段。\n';
+  const enabled = () => ev(`['undo', 'redo'].map((id) => document.querySelector('.ca-chrome .cc-bar [data-id="' + id + '"]')?.disabled ?? null).join()`);
+
+  return [
+    ['chrome-corners', '外框四个地方：顶上那一行没了，左上右上和底边不打架，点得到', async () => {
+      await open(DOC);
+      await mode('预览');
+      const b = await tools.corners();
+      await shot('chrome-corners');
+      await mode('编辑');
+      return `页面 ${b.page.w}×${b.page.h}，内容 ${b.root.w}×${b.root.h}，${IOS ? '右下「编辑」' : `底边 ${b.bar.w}×${b.bar.h}`}`;
+    }],
+    ['chrome-bar', `预览｜编辑和撤销、重做在${IOS ? '右下和贴着键盘那一排' : '底边'}`, async () => {
+      await tools.closeAll();
+      await open(DOC);
+      await mode('预览');
+      if (IOS) {
+        must(await tools.has('.ca-chrome .cc-plus [data-id="edit"]') && !(await tools.has('.ca-chrome .cc-bar')), '预览时应该只有右下「编辑」', null);
+      }
+      await mode('编辑');
+      await until('撤销、重做都灰着', async () => (await enabled()) === 'true,true');
+      await caret('第一段');
+      await type('先打的');
+      await until('能撤了', async () => (await enabled()) === 'false,true');
+      await h.click('.ca-chrome .cc-bar [data-id="undo"]');
+      await until('撤掉了', async () => !(await text()).includes('先打的'));
+      must(await ev(`document.activeElement?.classList.contains('cm-content')`), '按底边的键，正文丢了焦点', null);
+      await h.click('.ca-chrome .cc-bar [data-id="redo"]');
+      await until('做回来了', async () => (await text()).includes('第一段先打的'));
+      await shot('chrome-bar');
+      return '打字后撤销、重做生效，正文没丢焦点';
+    }],
+    ['chrome-name', '左上名字：点开是文件名、位置、全部文件', async () => {
+      await tools.closeAll();
+      const name = await open(DOC);
+      return tools.nameLayer(name);
+    }],
+    ['chrome-comments', '右上批注：列表停进临时的一块，内容让位', async () => {
+      await tools.closeAll();
+      await open(DOC);
+      const seen = await tools.comments(await narrow());
+      await shot('chrome-comments-after');
+      return seen;
+    }],
+    ['chrome-fix-wish', '调整草稿留在当前文件，组字时按键不收面板', async () => {
+      const name = await open(DOC);
+      return wishDraft(h, () => h.reload(name));
+    }],
+    // 手指下卡片停在底下，不贴着那段字。
+    ...(IOS ? [] : [['chrome-card-foot', '批注的那段字压在底边条下面时，点图钉照样看得见气泡', async () => {
+      await tools.closeAll();
+      await open(`# 长文\n\n${Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段。`).join('\n\n')}\n`, { shown: null });
+      // 编辑器只画看得见的那几行：先滚到那一段。
+      await until('第 40 段画出来了', () => ev(`(() => { const lines = () => [...document.querySelectorAll('.cm-line')];
+        const line = lines().find((one) => one.textContent === '第 40 段。');
+        if (!line) { document.querySelector('.cm-scroller').scrollTop += 300; return false; }
+        line.scrollIntoView({ block: 'center' }); return true; })()`));
+      await sleep(200);
+      await remark('第 40 段', '压在底边下面');
+      await mode('预览');
+      await tools.closeAll();
+      const spot = () => ev(`(() => { const box = document.querySelector('[data-md-marks]')?.shadowRoot?.querySelector('[data-mark]')?.getBoundingClientRect();
+        return box?.width ? { x: box.x + box.width / 2, y: box.y + box.height / 2, height: innerHeight } : null; })()`);
+      const before = await until('批注标记出来了', spot);
+      await ev(`document.querySelector('.md-preview').scrollTop += ${before.y - (before.height - 30)}`);
+      await sleep(400);
+      const mark = await until('批注标记挪到底边', spot);
+      must(mark.y > mark.height - 56, '标记没挪进底边那一条', mark);
+      await h.press(mark.x, mark.y);
+      const card = () => ev(`(() => { const node = document.querySelector('[data-comment-near-layer]')?.shadowRoot?.querySelector('[data-comment-card]');
+        if (!node) return null; const box = node.getBoundingClientRect(); return { shown: getComputedStyle(node).visibility, top: box.top, bottom: box.bottom, height: innerHeight }; })()`);
+      await until('气泡开了', async () => Boolean(await card()), 3000);
+      // 卡片先画出来、后摆位置。
+      await sleep(400);
+      const seen = await card();
+      must(seen.shown === 'visible', '气泡开了却看不见', seen);
+      must(seen.top >= 0 && seen.bottom <= seen.height - 56, '气泡没摆在底边条上面', seen);
+      await h.escape();
+      return `标记在 y=${Math.round(mark.y)}（页高 ${mark.height}），气泡到 ${Math.round(seen.bottom)}`;
+    }]]),
+    ['chrome-fix-find', '查找开着时，点批注标记换到该条批注', async () => {
+      await open(DOC);
+      await remark('第一段', '打开这条批注');
+      await mode('预览');
+      await tools.closeAll();
+      const command = `dispatchEvent(new KeyboardEvent('keydown', { key:'f', ctrlKey:true, bubbles:true, cancelable:true }))`;
+      await ev(command);
+      await tools.wait('查找框开了', '.md-find input');
+      const mark = await until('批注标记的位置', () => ev(`(() => {
+        const rail = document.querySelector('[data-md-marks]');
+        const box = rail?.shadowRoot?.querySelector('[data-mark]')?.getBoundingClientRect();
+        return box?.width ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
+      })()`));
+      await h.press(mark.x, mark.y);
+      await tools.wait('查找框已收起', '.md-find input', false);
+      await until('批注卡已打开', () => ev(`Boolean(document.querySelector('[data-comment-near-layer]')?.shadowRoot?.querySelector('[data-comment-card]'))`));
+      await h.escape();
+      return '查找框关闭，贴边位置换成指定的批注卡';
+    }],
+    ...(IOS ? [['chrome-swipe', '往下滚左上、右上、右下让开，往上滚回来；点空白处藏和现来回换', async () => {
+      await tools.closeAll();
+      await open(`# 长文\n\n${Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段。`).join('\n\n')}\n`, { shown: null });
+      await mode('预览');
+      const { w, h: height } = (await tools.boxes()).page;
+      const x = w / 2;
+      const y = Math.round(height / 2);
+      await drag(h, x, y, 0, -200);
+      await until('往下滚藏起来了', () => away(h), 3000);
+      await sleep(400);
+      must(await away(h), '停下来又回来了', null);
+      const programTop = await ev(`(() => { const view = document.querySelector('.md-preview'); const was = view.scrollTop; view.scrollTop = 0; return was; })()`);
+      await sleep(250);
+      must(await away(h), '程序滚到顶把外框叫出来了', null);
+      await ev(`document.querySelector('.md-preview').scrollTop = ${programTop}`);
+      await sleep(250);
+      await drag(h, x, y, 0, 120);
+      await until('往上滚回来了', async () => !(await away(h)), 3000);
+      // 手指甩出去的惯性还在滚时，按一下是刹车不算点：等正文停稳了再点。
+      const top = () => ev(`document.querySelector('.md-preview').scrollTop`);
+      await until('正文滚停了', async () => { const was = await top(); await sleep(400); return (await top()) === was; });
+      const before = await away(h);
+      await fingerTap(h, x, y);
+      await until('点一下换了一次', async () => (await away(h)) !== before, 2000);
+      await sleep(300);
+      await fingerTap(h, x, y);
+      await until('再点换回来', async () => (await away(h)) === before, 2000);
+      // 点一下、程序接着滚（跳到某一段这类）：原地点的那一下没有惯性，四角不该跟着藏。
+      if (!(await away(h))) {
+        await sleep(300);
+        await fingerTap(h, x, y);
+        await until('先藏起来', () => away(h), 2000);
+      }
+      await sleep(300);
+      // 滚的时刻排在页面里：从这一头发过去会晚过那 150 毫秒，没改对也不红。
+      await ev(`document.addEventListener('touchend', () => setTimeout(() => { document.querySelector('.md-preview').scrollTop += 200; window.__scrolledAfterTap = true; }, 30), { once: true, capture: true })`);
+      await fingerTap(h, x, y);
+      await until('程序滚过了', () => ev(`window.__scrolledAfterTap === true`), 2000);
+      await sleep(300);
+      must(!(await away(h)), '点一下以后程序一滚，四角又藏起来了', null);
+      await mode('编辑');
+      return '滚下藏、滚上现、点空白来回换';
+    }], ['chrome-tap-edit', '编辑时点正文只放光标：露着的四角还露着，藏着的还藏着', async () => {
+      await tools.closeAll();
+      await open(`# 长文\n\n${Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段。`).join('\n\n')}\n`, { shown: null });
+      const { w, h: height } = (await tools.boxes()).page;
+      const x = w / 2;
+      const y = Math.round(height / 2);
+      const caretLine = () => ev(`(() => { const node = getSelection().anchorNode; return (node?.nodeType === 3 ? node.parentElement : node)?.closest('.cm-line')?.textContent ?? ''; })()`);
+      /** 点中间往下的第一行字，等光标落到那一行。 */
+      const tapLine = async () => {
+        const spot = await ev(`(() => { const line = [...document.querySelectorAll('.cm-line')].find((one) => one.textContent && one.getBoundingClientRect().top >= innerHeight / 2);
+          const box = line.getBoundingClientRect(); return { x: Math.round(box.x + 30), y: Math.round(box.y + box.height / 2), text: line.textContent }; })()`);
+        await fingerTap(h, spot.x, spot.y);
+        await until('光标放到点的那一行', async () => (await caretLine()) === spot.text, 3000);
+        await sleep(300);
+      };
+      must(!(await away(h)), '一打开四角就藏着', null);
+      await tapLine();
+      must(!(await away(h)), '编辑时点正文把四角收起来了', null);
+      await drag(h, x, y, 0, -200);
+      await until('往下滚藏起来了', () => away(h), 3000);
+      const top = () => ev(`document.querySelector('.cm-scroller').scrollTop`);
+      await until('正文滚停了', async () => { const was = await top(); await sleep(400); return (await top()) === was; });
+      await tapLine();
+      must(await away(h), '编辑时点正文把四角叫出来了', null);
+      await drag(h, x, y, 0, 120);
+      await until('往上滚回来了', async () => !(await away(h)), 3000);
+      return '露着点一下还露着，藏着点一下还藏着，光标跟着走';
+    }], ['chrome-tap-own', '预览时点勾选框、链接、批注标记不算点空白，点正文才切', async () => {
+      await tools.closeAll();
+      await open(`# 清单\n\n引子在这里。\n\n- [ ] 买纸\n\n[跳到清单](#list)\n\n收尾一段。\n`, { shown: null });
+      await remark('引子在这里', '能不能短一点');
+      await mode('预览');
+      /** 画面上第一个 `selector`（影子树里的也找）的中心。 */
+      const spot = (selector) => until(`画面上有 ${selector}`, () => ev(`(() => {
+        const find = (root) => [...root.querySelectorAll(${JSON.stringify(selector)})].find((one) => one.getClientRects().length)
+          ?? [...root.querySelectorAll('*')].reduce((found, one) => found ?? (one.shadowRoot ? find(one.shadowRoot) : null), null);
+        const box = find(document)?.getBoundingClientRect();
+        return box ? { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) } : null;
+      })()`), 3000);
+      const tap = async (selector) => {
+        const at = await spot(selector);
+        const before = await away(h);
+        await fingerTap(h, at.x, at.y);
+        await sleep(600);
+        return (await away(h)) !== before;
+      };
+      for (const [what, selector] of [['勾选框', '.md-preview .md-check'], ['链接', '.md-preview a'], ['批注标记', '[data-mark]']]) {
+        must(!(await tap(selector)), `点${what}把四角切换了`, null);
+      }
+      await spot('[data-comment-card]');
+      // 气泡开着时点正文：这一下只收气泡，四角不动。
+      must(!(await tap('.md-preview h1')), '气泡开着时点正文把四角也切了', null);
+      await until('批注气泡收起', () => ev(`(() => { const has = (root) => Boolean(root.querySelector('[data-comment-card]')) || [...root.querySelectorAll('*')].some((one) => one.shadowRoot && has(one.shadowRoot)); return !has(document); })()`), 3000);
+      // 对照：收了以后同样一下点在正文上是要切的。
+      must(await tap('.md-preview h1'), '点正文没有切换', null);
+      must(await tap('.md-preview h1'), '再点正文没有切回来', null);
+      return '勾选框、链接、批注标记点了不切；气泡开着时点正文只收气泡；正文点一下换一次';
+    }]] : []),
+  ];
+}
+
+/** 白板。`harness.mjs` 给的那套工具。 */
+export async function boardChromeSteps(harness) {
+  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView } = harness;
+  const ev = (code) => evaluate(view(), code);
+  const h = {
+    ev, until, sleep, IOS, shot,
+    click: async (selector) => mouseClick(await center(selector)),
+    press: (x, y) => mouseClick({ x, y }),
+    escape: async () => {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, viewInput());
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 }, viewInput());
+    },
+    touch: (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints }, viewInput()),
+    /** 往有焦点的框里打字；`key` 是按一下键（退格）。 */
+    type: (text) => cdp.send('Input.insertText', { text }, viewInput()),
+    key: async (key, code, keyCode) => {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code, windowsVirtualKeyCode: keyCode }, viewInput());
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: keyCode }, viewInput());
+    },
+  };
+  const tools = chromeTools(h);
+  const narrow = await ev('innerWidth < 640');
+
+  await step('chrome-corners', '外框四个地方：顶上那一行没了，左上右上和底边不打架，点得到', async () => {
+    await until('外框画出来了', () => tools.has('.ca-chrome .cc-tr [data-id="comments"]'));
+    const b = await tools.corners();
+    await shot('chrome-corners.png');
+    return `页面 ${b.page.w}×${b.page.h}，内容 ${b.root.w}×${b.root.h}，${IOS ? '右下 ＋' : `底边 ${b.bar.w}×${b.bar.h}`}`;
+  });
+
+  await step('chrome-bar', `撤销、重做、看全部${IOS ? '在右下 ＋ 里' : '在底边'}`, async () => {
+    await tools.closeAll();
+    const reach = async (id) => {
+      if (IOS && !(await tools.has('.ca-chrome [data-layer="add"]'))) {
+        await h.click('.ca-chrome .cc-plus [data-opens="add"]');
+        await tools.wait('＋ 那一层开了', '.ca-chrome [data-layer="add"]');
+        await tools.centred(); // 这时右下那一颗是 ×
+      }
+      await h.click(`.ca-chrome ${IOS ? '[data-layer="add"]' : '.cc-bar'} [data-id="${id}"]`);
+    };
+    const ids = await shownIds();
+    const id = ids.includes('e4') ? 'e4' : ids[0];
+    const path = `elements/${id}`;
+    const before = JSON.stringify(await moduleDoc(path));
+    const at = await center(`#root [data-wb-id="${id}"]`);
+    await mouseDrag(at, 0, -24);
+    await until('拖动写进了模块', async () => JSON.stringify(await moduleDoc(path)) !== before);
+    if (IOS) {
+      await tools.wait('刚改过，出撤销那一条', '.ca-chrome .cc-undo:not([hidden])');
+      const strip = await ev(`(() => { const r = document.querySelector('.ca-chrome .cc-undo').getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: innerWidth, h: innerHeight }; })()`);
+      must(strip.top > strip.h / 2 && strip.bottom <= strip.h && strip.left < strip.w / 2, '撤销那一条应在左下', strip);
+    }
+    await sleep(300);
+    await reach('undo');
+    await until('撤销写进了模块', async () => JSON.stringify(await moduleDoc(path)) === before);
+    await reach('redo');
+    await until('重做写进了模块', async () => JSON.stringify(await moduleDoc(path)) !== before);
+    await reach('undo');
+    await until('再撤销', async () => JSON.stringify(await moduleDoc(path)) === before);
+    const zoom = () => ev(`document.querySelector('#root [data-wb-id="${id}"]').getBoundingClientRect().width`);
+    const fitted = await zoom();
+    await ev(`dispatchEvent(new Event('resize'))`);
+    await reach('fit');
+    await tools.closeAll();
+    return `拖动后撤销、重做、撤销都写进了模块；看全部后元素宽 ${Math.round(await zoom())}（之前 ${Math.round(fitted)}）`;
+  });
+
+  if (!IOS) {
+    await step('chrome-fade', '底边那一条放不下、能横着滑时，还能滑的那一头渐隐', async () => {
+      await tools.closeAll();
+      const read = () => ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); return { left: bar.classList.contains('cc-more-l'), right: bar.classList.contains('cc-more-r'),
+        fade: [getComputedStyle(bar, '::before').opacity, getComputedStyle(bar, '::after').opacity].join(), over: bar.scrollWidth - bar.clientWidth }; })()`);
+      const set = (width, at) => ev(`(() => { const bar = document.querySelector('.ca-chrome .cc-bar'); bar.style.maxWidth = ${JSON.stringify(width)}; bar.scrollLeft = ${at}; bar.dispatchEvent(new Event('scroll')); })()`);
+      const settle = async (what, want) => until(what, async () => {
+        const now = await read();
+        return now.fade === want && now;
+      }, 3000);
+      try {
+        must((await read()).fade === '0,0', '放得下时不该有渐隐', await read());
+        await set('60px', 0);
+        const start = await settle('在开头：只有右边渐隐', '0,1');
+        must(start.over > 0 && !start.left && start.right, '开头的样子不对', start);
+        await set('60px', 10000);
+        await settle('滑到头：只有左边渐隐', '1,0');
+      } finally {
+        await set('', 0);
+      }
+      await settle('放得下了就没有', '0,0');
+      return '放得下时没有；放不下时开头只有右边、滑到头只有左边';
+    });
+  }
+  await step('chrome-layer', '层开着时办完一件事照新的画；变灰的写明原因', async () => {
+    await tools.closeAll();
+    const low = await ev(`(() => { window.__codaArtifacts.chrome.hint('试一句'); const r = document.querySelector('.ca-chrome .cc-hint').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, h: innerHeight }; })()`);
+    must(low.bottom > low.h / 2 && low.bottom <= low.h, '提示应在下方', low);
+    await ev(`(() => {
+      let count = 0, ink = 'a';
+      window.__codaArtifacts.chrome.menu({ x: 40, y: 120 }, () => [[
+        { kind: 'swatches', id: 'probe-ink', label: '颜色', value: ink, options: [{ value: 'a', label: '甲', css: '#e5484d' }, { value: 'b', label: '乙', css: '#3e63dd' }], pick: (next) => { ink = next; } },
+        { kind: 'act', id: 'probe-count', label: '加一 ' + count, run: () => { count += 1; } },
+        { kind: 'act', id: 'probe-off', label: '整理', disabled: '先选中两样', run: () => {} },
+      ]]);
+    })()`);
+    await tools.wait('那一层开了', '.ca-chrome [data-layer="menu"]');
+    const off = await ev(`(() => { const n = document.querySelector('.ca-chrome [data-layer] [data-id="probe-off"]'); return [n.disabled, n.title, n.getAttribute('aria-description'), n.getAttribute('aria-label')]; })()`);
+    must(off.join() === 'true,先选中两样,先选中两样,整理', '变灰的那一颗没写原因', off);
+    await h.click('.ca-chrome [data-layer] [data-value="b"]');
+    await until('选中的颜色跟着换了', () => ev(`document.querySelector('.ca-chrome [data-layer] [data-value="b"]')?.getAttribute('aria-pressed') === 'true'`), 3000);
+    await h.click('.ca-chrome [data-layer] [data-id="probe-count"]');
+    await until('字照新的画了', () => ev(`document.querySelector('.ca-chrome [data-layer] [data-id="probe-count"]')?.textContent === '加一 1'`), 3000);
+    await h.escape();
+    await tools.wait('收掉了', '.ca-chrome [data-layer]', false);
+    return '色点换了选中、按钮换了字；灰的那颗悬停和读屏都说得出原因';
+  });
+
+  await step('chrome-name', '左上名字：点开是文件名、位置、全部文件', () => tools.nameLayer('sample.board.json'));
+  await step('chrome-comments', '右上批注：列表停进临时的一块，内容让位', () => tools.comments(narrow));
+
+  await step('chrome-fix-wish', '调整草稿留在当前文件，组字时按键不收面板', () => wishDraft(h, reloadView));
+
+  if (!IOS) await step('chrome-fix-area', '圈一片写批注：拖角上那一颗改大小，写着的字还在；重新载入以后也还在', async () => {
+    await tools.closeAll();
+    const near = "document.querySelector('.ca-chrome [data-comment-near-layer]')?.shadowRoot";
+    const words = () => ev(`${near}?.querySelector('textarea')?.value ?? null`);
+    const area = () => ev(`(() => { const grip = document.querySelector('.wb-area-grip')?.getBoundingClientRect(), dot = document.querySelector('.wb-area-origin')?.getBoundingClientRect(); return grip && dot && { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2, w: Math.round(grip.x - dot.x), h: Math.round(grip.y - dot.y) }; })()`);
+    const page = (await tools.boxes()).page;
+    const from = await until('空着的一块地方', () => ev(`(() => { for (let y = 90; y < ${page.h} - 260; y += 20) for (let x = 40; x < ${page.w} - 520; x += 20) {
+      const free = [[0, 0], [90, 60], [90, 0], [0, 60], [45, 30]].every(([dx, dy]) => { const node = document.elementFromPoint(x + dx, y + dy); return node?.closest('#root') && !node.closest('[data-wb-id], .ca-chrome'); });
+      if (free) return { x, y }; } return null; })()`));
+    // 单键快捷键平时关着：照人的走法，右键空白处打开。
+    const right = (type, buttons) => cdp.send('Input.dispatchMouseEvent', { type, ...from, button: 'right', buttons, clickCount: 1 }, viewInput());
+    await right('mousePressed', 2);
+    await right('mouseReleased', 0);
+    const letters = '.ca-chrome [data-layer] [data-id="letterKeys"]';
+    await tools.wait('右键空白处那一层', letters);
+    await h.click(letters);
+    await until('单键快捷键开了', () => ev(`document.querySelector('${letters}')?.getAttribute('aria-checked') === 'true'`));
+    await h.escape();
+    await tools.wait('那一层收了', letters, false);
+    await h.key('c', 'KeyC', 67);
+    await mouseDrag(from, 90, 60);
+    const before = await until('圈出来了', area);
+    await until('写字的框', async () => (await words()) !== null);
+    await h.type('圈着这一片写的');
+    await until('写上了', async () => (await words()) === '圈着这一片写的');
+    // 写字的框开了以后画布可能挪过：照现在的位置去抓角。
+    const corner = await area();
+    const hit = await ev(`document.elementFromPoint(${corner.x}, ${corner.y})?.className`);
+    must(hit === 'wb-area-grip', '那一颗被盖住了', [before, corner, hit]);
+    await mouseDrag(corner, 70, 40);
+    const after = await until('圈大了', async () => { const now = await area(); return now && now.w > before.w + 40 && now; });
+    must((await words()) === '圈着这一片写的', '拉大以后字没了', await words());
+    await reloadView();
+    await tools.wait('载入的幕布撤了', '.wb-veil', false);
+    const PARKED = "document.querySelector('[data-comments-layer], [data-comment-layer]')?.shadowRoot?.querySelector('[data-comment-parked]')";
+    const pin = await until('没发的那条的标记', () => ev(`(() => { const r = ${PARKED}?.getBoundingClientRect(); return r?.width ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`), 5000);
+    await mouseClick(pin);
+    await until('重新载入以后字还在', async () => (await words()) === '圈着这一片写的');
+    await ev(`(() => { const field = ${near}.querySelector('textarea'); field.focus(); field.select(); })()`);
+    await h.key('Backspace', 'Backspace', 8);
+    await until('清空了', async () => (await words()) === '');
+    await h.escape();
+    await tools.wait('收起来了', '.ca-chrome [data-layer]', false);
+    return `从 ${before.w}×${before.h} 拉到 ${after.w}×${after.h}，字没丢`;
+  });
+
+  if (!IOS) await step('chrome-fix-pen', '点画笔开层，Esc 收层，再点仍持笔，开着再点放下', async () => {
+    const pen = '.ca-chrome .cc-bar [data-opens="pen"]';
+    const drawn = '.ca-chrome [data-layer="pen"]';
+    await tools.closeAll();
+    await h.click(pen);
+    await tools.wait('画笔层出现', drawn);
+    await h.escape();
+    await tools.wait('只收层', drawn, false);
+    const active = () => ev(`document.querySelector('${pen}')?.classList.contains('cc-on')`);
+    must(await active(), 'Esc 连笔也放下了', null);
+    await h.click(pen);
+    await tools.wait('换色层出现', drawn);
+    await h.click(pen);
+    await tools.wait('画笔层收起', drawn, false);
+    await until('画笔放下了', async () => !(await active()));
+    return 'Esc 只收层；收着再点可换色；开着再点放下画笔';
+  });
+
+  await step('chrome-escape', '列表开着又选着东西：Esc 一下只做一件事', async () => {
+    await tools.closeAll();
+    await h.click('.ca-chrome .cc-tr [data-id="comments"]');
+    await tools.wait('列表开了', '.ca-chrome [data-block="comments"]');
+    await sleep(300);
+    const ids = await shownIds();
+    const id = ids.includes('e4') ? 'e4' : ids[0];
+    await mouseClick(await center(`#root [data-wb-id="${id}"]`));
+    const selected = () => tools.has('.ca-chrome .cc-pop button');
+    await until('选中了', selected);
+    await h.escape();
+    await until('先取消选中', async () => !(await selected()));
+    await sleep(200);
+    must(await tools.has('.ca-chrome [data-block="comments"]'), 'Esc 一下做了两件事', null);
+    await h.escape();
+    await tools.wait('再一下收列表', '.ca-chrome [data-block]', false);
+    return '第一下取消选中、列表还在，第二下收列表';
+  });
+
+  if (IOS) {
+    await step('chrome-swipe', '手指一划左上、右上、右下让开，抬手 0.6 秒后回来；原地点一下不动', async () => {
+      await tools.closeAll();
+      const b = await tools.boxes();
+      const x = b.page.w / 2;
+      const y = Math.round(b.page.h / 2);
+      await fingerTap(h, x, 60);
+      await sleep(200);
+      must(!(await away(h)), '原地点一下就藏了', null);
+      await drag(h, x, y, -60, 0, false);
+      await until('藏起来了', () => away(h), 2000);
+      await sleep(900);
+      must(await away(h), '手指还按着就回来了', null);
+      await h.touch('touchEnd', []);
+      const released = Date.now();
+      await until('回来了', async () => !(await away(h)), 3000);
+      const waited = Date.now() - released;
+      must(waited >= 450, `回来得太早（${waited} 毫秒）`, null);
+      return `按着时一直藏，抬手约 ${waited} 毫秒后回来`;
+    });
+
+    await step('chrome-ghost', '点铺满画面的元素：贴身条弹到指尖下面，抬手那一下不算点上面的「删除」', async () => {
+      await tools.closeAll();
+      const count = () => ev(`document.querySelectorAll('#root [data-wb-id]').length`);
+      const note = () => ev(`(() => { const node = document.querySelector('#root .wb-el.wb-shape') ?? [...document.querySelectorAll('#root .wb-el')].find((one) => !/wb-(container|frame|connector|arrow|text)/.test(one.className)); const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height, W: innerWidth, H: innerHeight }; })()`);
+      // 绕着它的中心放大到四边都出画面。
+      let zoomed = 0;
+      for (; zoomed < 40; zoomed += 1) {
+        const r = await note();
+        if (r.x < -20 && r.y < 20 && r.x + r.w > r.W + 20 && r.y + r.h > r.H - 20) break;
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Math.min(Math.max(r.x + r.w / 2, 1), r.W - 1), y: Math.min(Math.max(r.y + r.h / 2, 1), r.H - 1), deltaX: 0, deltaY: -60, modifiers: 2 }, viewInput());
+        await sleep(60);
+      }
+      // 放到最大它也可能偏在一边：平移到正中。
+      const off = await note();
+      await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: off.W / 2, y: off.H / 2, deltaX: off.x + off.w / 2 - off.W / 2, deltaY: off.y + off.h / 2 - off.H / 2 }, viewInput());
+      await sleep(400);
+      const full = await note();
+      must(full.x < 0 && full.y < 0 && full.x + full.w > full.W && full.y + full.h > full.H, '元素没铺满画面，这一步没摆成', full);
+      // 放大后底中那一句「看全部」占着下面那一点，等它自己收掉。
+      await until('底中那一句收了', () => ev(`!document.querySelector('.ca-chrome .cc-hint:not([hidden])')`), 10000);
+      const before = await count();
+      const r = await note();
+      await fingerTap(h, r.W / 2, Math.round(r.H / 3));
+      await until('贴身条出来了', () => tools.has('.ca-chrome .cc-pop [data-id="delete"]'));
+      await sleep(300);
+      const spot = await ev(`(() => { const r = document.querySelector('.ca-chrome .cc-pop [data-id="delete"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      await h.escape();
+      await until('不选了', async () => !(await tools.has('.ca-chrome .cc-pop button')));
+      await sleep(400);
+      await until('底中那一句又收了', () => ev(`!document.querySelector('.ca-chrome .cc-hint:not([hidden])')`), 10000);
+      must(await ev(`Boolean(document.elementFromPoint(${spot.x}, ${spot.y})?.closest('.wb-el'))`), '「删除」那个点不在那个元素上，这一步没摆成', spot);
+      await fingerTap(h, spot.x, spot.y);
+      await sleep(800);
+      must((await count()) === before, `点一下就少了东西（原来 ${before} 样）`, await count());
+      await until('又选中了', () => tools.has('.ca-chrome .cc-pop [data-id="delete"]'));
+      await h.escape();
+      for (let n = 0; n < zoomed; n += 1) await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: r.W / 2, y: r.H / 2, deltaX: 0, deltaY: 60, modifiers: 2 }, viewInput());
+      await sleep(300);
+      return `「删除」弹在指尖下面（${Math.round(spot.x)}, ${Math.round(spot.y)}），东西还是 ${before} 样`;
+    });
+  }
+
+  await step('chrome-toast-bar', '贴身条落在提示条要出来的地方时，提示条让到它上面', async () => {
+    await tools.closeAll();
+    const ids = await shownIds();
+    const id = ids.includes('e4') ? 'e4' : ids[0];
+    const seen = () => ev(`(() => { const node = document.querySelector('.ca-chrome .cc-pop'); const r = node.getBoundingClientRect(); return { y: r.y, h: r.height, H: innerHeight, foot: parseFloat(document.documentElement.style.getPropertyValue('--ca-toast-foot')) }; })()`);
+    await mouseClick(await center(`#root [data-wb-id="${id}"]`));
+    await until('选中了', () => tools.has('.ca-chrome .cc-pop button'));
+    await sleep(400);
+    const first = await seen();
+    // 画布往下挪，让那样东西的上沿停在提示条那一截里：贴身条在它上面，正好落进去。按东西挪，不按贴身条现在的高低推（它可能在下面）。
+    const thing = await ev(`document.querySelector('#root [data-wb-id="${id}"]').getBoundingClientRect().top`);
+    const move = Math.round(first.H - first.foot - 8 - thing);
+    const wheel = (by) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 60, y: Math.round(first.H / 3), deltaX: 0, deltaY: by }, viewInput());
+    await wheel(-move);
+    await sleep(600);
+    try {
+      const now = await seen();
+      must(now.y < now.H - first.foot && now.y + now.h > now.H - first.foot - 56, '贴身条没挪进提示条那一截，这一步没摆成', { first, now, move });
+      must(now.H - now.foot <= now.y + 0.5, '提示条压着贴身条', now);
+      return `贴身条顶在 ${Math.round(now.y)}，提示条底边抬到 ${Math.round(now.H - now.foot)}（原来 ${Math.round(first.H - first.foot)}）`;
+    } finally {
+      await wheel(move);
+      await sleep(300);
+      await h.escape();
+    }
+  });
+}

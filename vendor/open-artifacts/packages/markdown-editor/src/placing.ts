@@ -18,7 +18,7 @@
  * - 历史里的位置上，现在的字正是要换掉的那几个，就照位置换。一个数、一个英文词是一个整体：别处把它接长了，就算它变了；换过去会和旁边
  *   别处写的接成一个的，也不换。记下改了哪几处时用的是同一个切法。
  * - 有哪处不是（别处改过、删掉过一截，连带冻住了），该动的又正好是这次采纳原来的全部几处，看整份正文认不认得出这一次采纳
- *   （{@link TextTurns}）：认得出，差的那几处按字补，整次换掉。
+ *   （{@link TextTurns}）：认得出，差的那几处按字补，整次换掉。这样换的几段切得和原来的几处不一样时，从此照这几段记。
  * - 不是全部，或认不出，只换位置上还是的那几处，别的不动。
  * 弹出的那一下就只动该动的（{@link deciding}），历史记下的正是真动过的几处；没照位置动的地方，更早的几步在那儿的位置也不作数了，一样冻住。
  *
@@ -49,7 +49,7 @@ interface Swap {
   put: string;
 }
 interface Memo {
-  /** 这次采纳改的全部几处，按先后；`cut` 是写进去的字，`put` 是原来的。先占位置的，换成平常的一步、或撤销时按字认过才有。 */
+  /** 这次采纳改的全部几处，按先后；`cut` 是写进去的字，`put` 是原来的。先占位置的，换成平常的一步、或撤销时按字认过才有；按字换过的可能重新切过。 */
   wrote: Swap[] | null;
   /** 还在生效的：`wrote` 里采纳或重做写进去、还没被撤销退掉的几处。 */
   live: readonly Swap[];
@@ -341,9 +341,13 @@ const placed = (doc: Text, found: readonly Hunk[], { live, off, whole }: Memo, u
   return { kept: kept.flatMap((one) => one.hunks), swaps: kept.map((one) => one.swap) };
 };
 
-/** 撤销（重做）采纳这一步实际动哪几处。`swaps`：是 `wrote` 里的哪几处（撤销先占位置的那种，是刚认出来的全部）；`whole`：整次按字认出来的。 */
+/**
+ * 撤销（重做）采纳这一步实际动哪几处。`swaps`：是 `wrote` 里的哪几处；`recut`：不是，是按字换过之后重新切出来的全部几处。`whole`：整次按
+ * 字认出来的。
+ */
 interface Outcome extends Popped {
   swaps: Swap[];
+  recut: boolean;
   whole: boolean;
 }
 /** 该动的几处里，每一处要么整处换掉，要么原样不动：位置上都还是那几个字，就照位置；不然该动的是全部几处，按字认整次；再不然只换位置上还是的。 */
@@ -353,7 +357,7 @@ const swapped = (doc: Text, step: Step, memo: Memo, undoing: boolean): Outcome =
   const wanted = undoing ? memo.live : memo.off;
   const found = hunks(doc, step.changes);
   const { kept, swaps } = placed(doc, found, memo, undoing);
-  let outcome: Outcome = { ...acting(doc, step, found, kept), swaps, whole: false };
+  let outcome: Outcome = { ...acting(doc, step, found, kept), swaps, recut: false, whole: false };
   // 自己没记下改了哪几处的（先占位置的那种）只有撤销时认。
   if (turns && (wrote ? swaps.length < wanted.length && wanted.length === wrote.length : undoing)) {
     const was = doc.toString();
@@ -363,16 +367,21 @@ const swapped = (doc: Text, step: Step, memo: Memo, undoing: boolean): Outcome =
     if (want !== null) {
       // 位置上对的那几处照样照位置动：更早的步子在那儿还有位置。
       const words = acting(doc, step, found, kept, (now) => ChangeSet.of(turns.between(now.toString(), want), now.length));
-      outcome = { ...words, swaps: wrote ? [...wanted] : hunks(doc, words.changes), whole: strict !== null };
+      // 历史里这一步从此是换的这几段。和原来的几处对不上的（改了一处又加了一行，中间写进了别处的字，原来的一处就成了两段），账也照它记，
+      // 不然下一次一处也认不出。
+      const cut = hunks(doc, words.changes);
+      const same = wrote ? intact(cut, wanted, undoing, () => true) : [];
+      const recut = same.length < wanted.length || same.flatMap((one) => one.hunks).length < cut.length || !wrote;
+      outcome = { ...words, swaps: !recut ? [...wanted] : undoing ? cut : flipped(cut), recut, whole: strict !== null };
     }
   }
   memo.read = { doc, undoing, outcome };
   return outcome;
 };
 /** 照 `popped` 撤销（重做）过了：哪几处还在生效、哪几处是这次退掉的。 */
-const turnedTo = (memo: Memo, { swaps, whole }: Outcome, undoing: boolean): void => {
+const turnedTo = (memo: Memo, { swaps, recut, whole }: Outcome, undoing: boolean): void => {
   memo.read = null;
-  if (undoing && !memo.wrote && swaps.length > 0) {
+  if (recut && swaps.length > 0) {
     remember(memo, swaps, whole);
     memo.late = null;
   }

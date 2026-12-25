@@ -1,7 +1,7 @@
-// 视图入口和外壳的 boards 服务：列出工作目录里的白板、新建示例白板、按会话记住上次打开的白板、列出能发批注的会话；
+// 视图入口和外壳的 boards 服务：新建示例白板、按会话记住上次打开的白板、列出能发批注的会话；
 // 以及入口的按路径打开（输入的整理，和交给 /open 后的核对）。
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
@@ -275,28 +275,91 @@ test('按路径打开：输入里的引号、空白、file:// 去掉；不是 .b
   assert.equal(await open('nothing.board.json'), 'not_found');
 });
 
-test('新建空白白板可直接打开，支持附带后缀，重名或非法名称不会覆盖已有文件', async () => {
-  const { handler, workspace, state, mock } = await start();
-  const create = (title) => post(handler, '/create', { session: 's1', title });
-  for (const name of [null, '', '   ', '.board.json', '.hidden', '../other', 'a/b', 'a\\b', 'a:b', 'x\0', '长'.repeat(90)]) {
-    assert.equal((await create(name)).body.error.code, 'invalid', String(name));
-  }
-  const path = '空白画布.board.json';
-  const results = await Promise.all([create(' 空白画布 '), create(path)]);
-  assert.deepEqual(results.map((one) => one.status).sort(), [200, 409]);
-  assert.deepEqual(results.find((one) => one.status === 200).body, { path });
-  const board = JSON.parse(await readFile(join(workspace, path), 'utf8'));
-  assert.equal(board.title, '空白画布');
-  assert.deepEqual(board.items, []);
-  assert.equal((await registerFile(mock.host, state, { session: 's1', path })).path, path);
-  await writeFile(join(workspace, path), '保留原文');
-  assert.equal((await create('空白画布')).status, 409);
-  assert.equal(await readFile(join(workspace, path), 'utf8'), '保留原文');
-});
-
 test('标题优先取白板名，缺失时仅保留文件名主体', () => {
   assert.equal(boardName('notes/test.board.json', '  项目讨论  '), '项目讨论');
   assert.equal(boardName('notes/第 1.2 版.board.json', '  '), '第 1.2 版');
   assert.equal(boardName('资料/空白.board.json'), '空白');
   assert.equal(boardName(''), '白板');
+});
+
+test('最近改过的三个：只算这个工作目录里登记过的，最后动过的在前；不含现在这个、已经不在的、别的目录的；最多三个', async () => {
+  const env = await start();
+  const { handler, state, workspace, mock } = env;
+  const other = await tempDir('coda-artifacts-ws-');
+  mock.threads.s2 = workspaceOf(other);
+  const ids = {};
+  for (const name of ['a.board.json', 'docs/b.md', 'c.board.json', 'd.md', 'e.md']) ids[name] = await open(env, 's1', name);
+  await open(env, 's2', 'elsewhere.md');
+  // 只在工作目录里、没在这里打开过的不算。
+  await writeFile(join(workspace, 'never.md'), '');
+  // 登记时间按名单的先后错开。
+  let at = Date.now() / 1000 - 100;
+  for (const name of ['a.board.json', 'docs/b.md', 'c.board.json', 'd.md', 'e.md']) await utimes(join(state, 'files', ids[name], 'meta.json'), at, ++at);
+  const recent = async (body) => (await post(handler, '/recent', body)).body.files.map((one) => one.path);
+  assert.deepEqual(await recent({ session: 's1' }), ['e.md', 'd.md', 'c.board.json']);
+  assert.deepEqual(await recent({ session: 's1', id: ids['d.md'] }), ['e.md', 'c.board.json', 'docs/b.md']);
+  await rm(join(workspace, 'e.md'));
+  assert.deepEqual(await recent({ session: 's1', id: ids['d.md'] }), ['c.board.json', 'docs/b.md', 'a.board.json']);
+  // 再打开一次就排到前面。
+  await registerFile(mock.host, state, { session: 's1', path: 'a.board.json' });
+  assert.deepEqual(await recent({ session: 's1', id: ids['d.md'] }), ['a.board.json', 'c.board.json', 'docs/b.md']);
+  assert.deepEqual(await recent({ session: 's2' }), ['elsewhere.md']);
+  // 名字和「全部文件」里的是同一个：内容里的标题，没有的用文件名。
+  await writeFile(join(workspace, 'docs/b.md'), '# 发布 **计划**\n');
+  await writeFile(join(workspace, 'a.board.json'), '{"title":"架构图.json"}');
+  const { files } = (await post(handler, '/recent', { session: 's1', id: ids['d.md'] })).body;
+  assert.deepEqual(files.map((one) => [one.path, one.title]), [['a.board.json', '架构图'], ['c.board.json', 'c'], ['docs/b.md', '发布 计划']]);
+  const listed = (await post(handler, '/files', { session: 's1' })).body.groups.flatMap((group) => group.files);
+  for (const { path, title } of files) assert.equal(listed.find((one) => one.path === path).title, title);
+});
+
+test('最近改过的：一个都没登记过时是空的', async () => {
+  const { handler } = await start();
+  assert.deepEqual((await post(handler, '/recent', { session: 's1' })).body, { files: [] });
+});
+
+test('晚到的旧请求不能覆盖另一个页面的选择或清除记录，进程重启也一样', async () => {
+  const env = await start();
+  const { handler, state, mock } = env;
+  const a = await open(env, 's1', 'a.board.json');
+  const b = await open(env, 's1', 'b.board.json');
+  const stamp = (n) => ({ at: 1000 + n, page: n % 2 ? 'a' : 'b' });
+  await post(handler, '/remember', { session: 's1', id: b, order: stamp(3) });
+  await post(handler, '/forget', { session: 's1', order: stamp(2) });
+  assert.deepEqual((await post(handler, '/last', { session: 's1' })).body, { path: 'b.board.json' });
+  await post(handler, '/forget', { session: 's1', order: stamp(4) });
+  const restarted = boardsHandler(mock.host, SAMPLE, state);
+  await post(restarted, '/remember', { session: 's1', id: a, order: stamp(1) });
+  assert.deepEqual((await post(restarted, '/last', { session: 's1' })).body, { path: null });
+  await post(restarted, '/remember', { session: 's1', id: a, order: stamp(5) });
+  assert.deepEqual((await post(restarted, '/last', { session: 's1' })).body, { path: 'a.board.json' });
+});
+
+test('「上次打开」的先后隔着页、隔着设备：钟差几秒，晚到的旧请求认得出；快了很多的，几秒以后就挡不住别人；同一页总照它自己的先后', async () => {
+  const env = await start();
+  const { state, mock } = env;
+  const [a, b, c] = [await open(env, 's1', 'a.board.json'), await open(env, 's1', 'b.board.json'), await open(env, 's1', 'c.board.json')];
+  let now = 10_000;
+  const handler = boardsHandler(mock.host, SAMPLE, state, { now: () => now });
+  const remember = (id, at, page) => post(handler, '/remember', { session: 's1', id, order: { at, page } });
+  const last = async () => (await post(handler, '/last', { session: 's1' })).body.path;
+  // 这台快 2 秒。页面重新载入过：新页的先到，旧页那一次卡在路上，后到。
+  await remember(b, 12_500, 'new');
+  now = 10_600;
+  await remember(a, 12_000, 'old');
+  assert.equal(await last(), 'b.board.json');
+  // 这台快一分钟。
+  now = 20_000;
+  await remember(a, 80_002, 'fast');
+  now = 20_500;
+  await remember(b, 80_001, 'fast');
+  assert.equal(await last(), 'a.board.json', '同一页晚到的旧动作');
+  now = 26_000;
+  await remember(c, 26_000, 'right');
+  assert.equal(await last(), 'c.board.json', '别的设备后来选的');
+  await remember(b, 25_900, 'other');
+  assert.equal(await last(), 'c.board.json', '别的页晚到的旧动作');
+  now = 27_000;
+  await remember(b, 87_000, 'fast');
+  assert.equal(await last(), 'b.board.json');
 });

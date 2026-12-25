@@ -33,7 +33,7 @@ import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
-import { CHECKPOINT_EVERY, DISK, OPERATION, WRITTEN, WRITING, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
+import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 
 export { mergePatch };
@@ -228,6 +228,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.writeIds = new Map(); // 版本记录里认得的写入编号 → { v, paths }，按先后，和 operations 一样随版本记录建、随写入更新
       this.version = null; // 记进 ops.jsonl 的最新版本号；版本记录还没读出来（读不了）时为 null
       this.logId = null; // 这本版本记录的编号（第一版那一批的编号）：清空后版本号从头数，靠它认出不是同一本
+      this.logSince = null; // 这本记录第一版记下的时刻：比它早记的版本号说的是另一本
       this.itemLog = new Map(); // 条目编号 → { firstVersion, startedAt, lastVersion }：版本记录里归属到每个条目的版本（版本记录读出来时建，之后随写入更新）
       this.operations = new Map(); // 操作编号 → 记下的回执（history.mjs 的 receiptOf），按先后；和 itemLog 一样随版本记录建、随写入更新
       this.checkpoint = 0; // 最近一份快照的版本号
@@ -375,6 +376,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     adopt(history) {
       this.version = history.head;
       this.logId = history.versions[0]?.entries[0].b ?? null;
+      this.logSince = history.versions[0]?.at ?? null;
       this.checkpoint = history.snapshots.at(-1) ?? 0;
       this.track(history);
     }
@@ -400,11 +402,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 版本记录里认得的编号（重启过，或回执已经不在内存里）：不再执行，回现在的样子。原来写出的是版本 `v`；
     // 不能回当时的回执：它的纪元已经没有了，用旧内容配现在的序号会盖掉之后别人的改动。回的内容是第几版另说（current，和快照的 version 同一个）。
-    replayWrite({ v, paths }, writes) {
+    replayWrite({ v, paths, named }, writes) {
       const all = [...new Set([...writes.map((write) => write.path), ...paths])];
       const documents = Object.fromEntries(all.map((path) => [path, this.documents.get(path) ?? null]));
       const hashes = Object.fromEntries(all.map((path) => [path, documentHash(documents[path])]));
-      return { epoch: this.epoch, seq: this.seq, documents, hashes, version: v, current: this.version, recorded: true };
+      return { epoch: this.epoch, seq: this.seq, documents, hashes, named, version: v, current: this.version, recorded: true };
     }
 
     // before：归属到这个条目的第一个版本之前的版本（版本号接连编下去，所以是前一号；没有更早的版本为 null）。和 history.mjs 的 itemFacts 同一个值。
@@ -514,6 +516,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const compared = new Map([...current].map(([path, data]) => [path, compact(data)]));
       this.version = history.head;
       this.logId = history.versions[0]?.entries[0].b ?? null;
+      this.logSince = history.versions[0]?.at ?? null;
       this.checkpoint = history.snapshots.at(-1) ?? 0;
       this.track(history);
       const at = new Date().toISOString();
@@ -911,7 +914,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     advance(entries) {
       for (const entry of entries) {
         if (entry.v > this.version) this.version = entry.v;
-        if (entry.v === 1) this.logId ??= entry.b; // 空记录上记的第一版
+        if (entry.v !== 1) continue; // 空记录上记的第一版
+        this.logId ??= entry.b;
+        this.logSince ??= entry.at;
       }
     }
 
@@ -1044,7 +1049,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
 
     /**
-     * `operation`：{ id, request（内容指纹）, notice?, proposal?, proposalSession?, inputs? }，记进这一批，凭 id 能查回；`check({ version, history })`：依据的判断，不成立时抛错；
+     * `operation`：{ id, request（内容指纹）, notice?, proposal?, thread?, proposalSession?, inputs? }，记进这一批，凭 id 能查回；`check({ version, history })`：依据的判断，不成立时抛错；
      * `guard`：按 agent 写入的规则核对软锁和规整（采纳方案的提交：记为人，内容是助手写的）。
      */
     async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false, item = null, inferred = false, operation = null, check = null, guard = false, writeId = null }) {
@@ -1176,7 +1181,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         this.scheduleWrite();
       }
       if (versioned) await this.checkpointIfDue();
-      const receipt = { epoch: this.epoch, seq: this.seq, documents, hashes, version: this.version, ...(submitted ? { record: submitted } : {}) };
+      const receipt = { epoch: this.epoch, seq: this.seq, documents, hashes, named: [...intended.keys()], version: this.version, ...(submitted ? { record: submitted } : {}) };
       if (versioned) {
         rebuildable.set(receipt, [...next].filter(([path, data]) => data !== null && this.format.isPersisted(path)
           && entries.some((entry) => entry.path === path && !isDeepStrictEqual(entry.before, entry.after))).map(([path]) => path));
@@ -1654,6 +1659,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     submissions: live(async (id) => {
       const one = await loaded.get(id)?.catch(() => null);
       return one && one.version !== null ? [...one.operations.values()] : null;
+    }),
+    /** 现在这本版本记录从什么时候记起（一版还没记上为 EMPTY_LOG_SINCE）；同样不载入、不进队列，没载入或记录还没读出来为 null。 */
+    logSince: live(async (id) => {
+      const one = await loaded.get(id)?.catch(() => null);
+      return one && one.version !== null ? (one.logSince ?? EMPTY_LOG_SINCE) : null;
     }),
     /** 会话 `session` 给的方案被采纳的回执，按先后。 */
     adoptions: live(async (id, session) => {

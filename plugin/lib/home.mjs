@@ -1,0 +1,314 @@
+// 「全部文件」这一页的模块侧（boards 服务的 /files、/thumbs、/new、/adopt，形状见 docs/module-api.md 第 9 节）：
+// 按格式分段列文件、搜索、缩略图、新建、把普通 .json 里的内容另存一份。
+// 不认识任何一种格式：标题、缩略图、新文件的内容都问适配器的 home（formats/index.mjs）。
+// 文件是别人能写的：标题只当一行字、限长（names.mjs）；读之前先看大小；坏的、太大的照列，只是没有标题或缩略图。
+import { constants } from 'node:fs';
+import { link, lstat, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { BufferError } from './errors.mjs';
+import { asideOf, reasonsOf, setAside } from './file-groups.mjs';
+import { fileDir, fileIdOf, inside, tempPathOf } from './files.mjs';
+import { listFiles } from './find-files.mjs';
+import { allFormats, formatFor, formatNamed } from './formats/index.mjs';
+import { folded, planName, stemOf } from './names.mjs';
+
+const SHOWN = 50; // 每种格式先给这么多个，收起来的另算这么多个；搜到的也最多这么多
+const MAX_TITLES = 5000; // 搜索时最多读这么多份的标题，再多的只按路径搜
+const READS = 32; // 同时读这么多个文件
+const MAX_THUMBS = 24; // 一次最多要这么多张
+const THUMB_BYTES = 4 * 1024 * 1024; // 再大的白板不算缩略图
+const THUMBS_MS = 1500; // 一次请求算到这时候为止，剩下的留空
+const ADOPT_BYTES = 8 * 1024 * 1024;
+const REMEMBERED = 10_000;
+// 卷不支持硬链接时 link 的回答（exFAT、有的网络共享）。
+const NO_LINKS = new Set(['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM']);
+
+const homes = () => allFormats().filter((format) => format.home);
+/** 新建时认扩展名要的那几样（planName）。 */
+const kinds = () => homes().map(({ name, extensions, home }) => ({ name, extensions, typed: home.typed }));
+
+/** 一次处理 `limit` 个，回答照原来的先后。 */
+async function each(items, limit, run) {
+  const answers = new Array(items.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const at = next++;
+      answers[at] = await run(items[at]);
+    }
+  }));
+  return answers;
+}
+
+/** 按 `键 + 文件时间 + 大小` 记住算过的结果；文件变了重算。满了就清掉最早的。 */
+function remembering() {
+  const kept = new Map();
+  return async (key, stamp, make) => {
+    const had = kept.get(key);
+    if (had?.stamp === stamp) return had.value;
+    const value = await make();
+    kept.delete(key);
+    kept.set(key, { stamp, value });
+    if (kept.size > REMEMBERED) kept.delete(kept.keys().next().value);
+    return value;
+  };
+}
+
+/**
+ * 放一个新文件，不覆盖已有的（EEXIST）。先把整份写进同目录的临时文件再链接过去：写到一半失败、意外退出，`path` 上都不会有半份。
+ * 临时文件清不掉不影响结果，打开这个文件时会清（buffer.mjs）。没有硬链接的卷上不放：别的放法要么会盖掉同时建出来的，要么会留下半份。
+ */
+async function placeNew(path, text) {
+  const temp = tempPathOf(path);
+  try {
+    await writeFile(temp, text, { flag: 'wx' });
+  } catch (error) {
+    if (error.code === 'EEXIST') throw new BufferError('unavailable', '没有建成：临时文件重名了，再试一次'); // 那份不是这里建的，不动它
+    await rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
+  try {
+    await link(temp, path).catch((error) => {
+      throw NO_LINKS.has(error.code) ? new BufferError('unavailable', '没有建成：这个文件夹所在的磁盘不支持硬链接，请建在别处') : error;
+    });
+  } finally {
+    await rm(temp, { force: true }).catch(() => {});
+  }
+}
+
+/** `path` 写不写得回去：写回时的临时文件名还要长一截，这块磁盘放不放得下。各种磁盘数法不一样（有的按字，有的按字节），所以问它，不自己数。 */
+const fitsDisk = (path) => lstat(tempPathOf(path)).then(() => true, (error) => error.code !== 'ENAMETOOLONG');
+
+/** 读开头 `limit` 字节；`whole` 时比它大的不读，回答 null。不跟随链接。 */
+async function readHead(path, limit, whole = false) {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || (whole && info.size > limit)) return null;
+    const bytes = Buffer.alloc(Math.min(limit, info.size));
+    let length = 0;
+    while (length < bytes.length) {
+      const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    return bytes.subarray(0, length);
+  } finally {
+    await file.close();
+  }
+}
+
+// 末尾断在一个字中间没关系；中间不是 UTF-8 的抛错。
+const decode = (bytes) => new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes, { stream: true });
+
+/** `state`：插件状态目录；`list`、`now` 测试用。 */
+export function createHome({ state, list = listFiles, now = () => performance.now() }) {
+  const titles = remembering();
+  const thumbs = remembering();
+  const edited = remembering();
+
+  /** 在这里打开后改过没有：版本记录里有人或助手写的一行（打开时记的那几行是 external）。只问收起来的，别的不用知道。 */
+  async function changedHere(checkout, paths) {
+    const known = new Set(await readdir(join(state, 'files')).catch(() => []));
+    const asked = paths.map((path) => ({ path, id: fileIdOf(checkout, path) })).filter(({ id }) => known.has(id));
+    const found = await each(asked, READS, async ({ path, id }) => {
+      const log = join(fileDir(state, id), 'ops.jsonl');
+      const { size } = await stat(log).catch(() => ({ size: 0 }));
+      return size > 0 && (await edited(id, size, async () => (await readFile(log, 'utf8').catch(() => '')).split('\n').some((line) => {
+        if (!/"actor":"(?:person|agent)"/.test(line)) return false; // 大多数行不用解开
+        try {
+          return ['person', 'agent'].includes(JSON.parse(line).actor);
+        } catch {
+          return false; // 没写完的半行
+        }
+      }))) ? path : null;
+    });
+    return new Set(found.filter(Boolean));
+  }
+
+  const titleOf = (checkout, { path, format, mtime, size }) => titles(`${checkout}\0${path}`, `${mtime} ${size}`, async () => {
+    try {
+      return format.home.titleOf(decode(await readHead(join(checkout, path), format.home.headBytes)));
+    } catch {
+      return null;
+    }
+  });
+  const nameOf = ({ format, path }) => stemOf(format.home, basename(path)) || basename(path);
+  /** 交给视图的一行。 */
+  const rowOf = ({ path, format, at, aside }, title) => ({ path, format: format.name, title: title ?? nameOf({ format, path }), modifiedAt: new Date(at).toISOString(), ...(aside && { aside }) });
+  const rowsOf = async (checkout, files) => {
+    const found = await each(files, READS, (file) => titleOf(checkout, file));
+    return files.map((file, at) => rowOf(file, found[at]));
+  };
+
+  /** 归好类的全部文件，新的在前。 */
+  async function all(checkout) {
+    const { files, truncated, skipped } = await list(checkout);
+    const mine = files.map((file) => ({ ...file, format: formatFor(file.path) })).filter(({ format }) => format?.home);
+    const changed = await changedHere(checkout, mine.map(({ path }) => path).filter(asideOf));
+    return { files: setAside(mine, (path) => changed.has(path)).sort((a, b) => b.at - a.at || (a.path < b.path ? -1 : 1)), more: { ...(truncated && { truncated }), ...(skipped && { skipped }) } };
+  }
+
+  /** 打的字 → { words（都要有）, whole（整个当作一个路径）}。粘贴来的绝对路径在工作目录里时，按里面的相对路径搜。 */
+  async function wantedOf(checkout, query) {
+    const text = query.trim().replace(/^(?:\.\/)+/, '');
+    if (!isAbsolute(text)) return { words: folded(text).split(/\s+/).filter(Boolean), whole: folded(text) };
+    const real = await realpath(text).catch(() => text);
+    const whole = folded(inside(checkout, real) ? relative(checkout, real) : text);
+    return { words: [whole], whole };
+  }
+
+  async function search(checkout, { query, format }) {
+    const { files, more } = await all(checkout);
+    const { words, whole } = await wantedOf(checkout, query);
+    const has = (text) => words.every((word) => folded(text).includes(word));
+    const wanted = files.filter((file) => !format || file.format.name === format);
+    const found = await each(wanted.slice(0, MAX_TITLES), READS, (file) => titleOf(checkout, file));
+    const hits = wanted.map((file, at) => ({ file, title: found[at] ?? null }))
+      .filter(({ file, title }) => has(`${title ?? ''} ${file.path}`))
+      // 打的正好是它的路径，排第一；收起来的在后；标题或文件名里就全有的在前；其余照时间。
+      .map((hit) => ({ ...hit, rank: folded(hit.file.path) === whole ? -1 : (hit.file.aside ? 2 : 0) + (has(hit.title ?? '') || has(basename(hit.file.path)) ? 0 : 1) }))
+      .sort((a, b) => a.rank - b.rank);
+    return { files: hits.slice(0, SHOWN).map(({ file, title }) => rowOf(file, title)), total: hits.length, ...more };
+  }
+
+  async function groups(checkout) {
+    const { files, more } = await all(checkout);
+    const of = (format, hidden) => files.filter((file) => file.format === format && Boolean(file.aside) === hidden);
+    const answer = await Promise.all(homes().map(async (format) => {
+      const [shown, hidden] = [of(format, false), of(format, true)];
+      const [rows, asides] = await Promise.all([shown, hidden].map((some) => rowsOf(checkout, some.slice(0, SHOWN))));
+      return { format: format.name, total: shown.length, files: rows, aside: { total: hidden.length, why: reasonsOf(hidden), files: asides } };
+    }));
+    return { groups: answer.filter(({ total, aside }) => total + aside.total > 0), ...more };
+  }
+
+  async function thumb(checkout, path) {
+    const format = typeof path === 'string' && !isAbsolute(path) ? formatFor(path) : undefined;
+    if (!format?.home?.thumb) return null;
+    const file = join(checkout, path);
+    if (!inside(checkout, file) || (await realpath(file)).normalize('NFC') !== file.normalize('NFC')) return null; // 列出来的都不经链接
+    const { mtimeMs, size } = await stat(file);
+    return thumbs(file, `${mtimeMs} ${size}`, async () => {
+      const bytes = await readHead(file, THUMB_BYTES, true);
+      return bytes && format.home.thumb(decode(bytes));
+    });
+  }
+
+  /**
+   * 一个名字在 `parent`（真实路径）里落在哪：{ path, exists, reason? }，路径相对工作目录。
+   * 同名按去掉扩展名以后比，不分大小写：已经有 `x.json.board.json` 时，新建 x 是打开它。
+   */
+  async function landing(checkout, parent, format, stem) {
+    const place = (name) => join(relative(checkout, parent), name);
+    const wanted = stem + format.extensions[0];
+    const same = (await readdir(parent, { withFileTypes: true }))
+      .filter(({ name }) => folded(name) === folded(wanted) || (formatFor(name) === format && folded(stemOf(format.home, name)) === folded(stem)))
+      .sort((a, b) => (b.name === wanted) - (a.name === wanted) || (a.name < b.name ? -1 : 1));
+    const file = same.find((entry) => !entry.isDirectory());
+    if (file) return { path: place(file.name), exists: true };
+    if (same.length > 0) return { path: place(wanted), exists: false, reason: `已经有叫 ${same[0].name} 的文件夹` };
+    return { path: place(wanted), exists: false };
+  }
+
+  async function plan(checkout, { name, format }) {
+    if (typeof name !== 'string' || !formatNamed(format).home?.blank) throw new BufferError('invalid', '要给出名字和能新建的格式');
+    const planned = planName(name, format, kinds());
+    const answer = { format: planned.format, forced: planned.forced };
+    if (!planned.path) return { ...answer, path: null, exists: false, ...(planned.reason && { reason: planned.reason }) };
+    const own = formatNamed(planned.format);
+    if (!own.home.blank) return { ...answer, path: null, exists: false, reason: `不能新建${own.labels.file}` };
+    const missing = { ...answer, path: null, exists: false, reason: `没有 ${planned.dir} 这个文件夹` };
+    let parent;
+    try {
+      parent = await realpath(join(checkout, planned.dir));
+      if (!(await stat(parent)).isDirectory()) return missing;
+    } catch {
+      return missing;
+    }
+    if (!inside(checkout, parent)) return { ...answer, path: null, exists: false, reason: '只能建在这个工作目录里' };
+    return { ...answer, stem: planned.stem, ...(await landing(checkout, parent, own, planned.stem)) };
+  }
+
+  /** 建一个新文件；这一刻刚被别处建出来的不覆盖，回答 exists 让视图改成打开它。 */
+  async function put(checkout, path, text) {
+    try {
+      await placeNew(join(checkout, path), text);
+      return { path, exists: false };
+    } catch (error) {
+      if (error.code === 'EEXIST') return { path, exists: true };
+      if (error instanceof BufferError) throw error;
+      throw new BufferError('unavailable', `没有建成（${error.code ?? error.message}）`);
+    }
+  }
+
+  return {
+    /** 几个已知的文件（{ path, mtime, size }）各叫什么：{ path, title }，和 files 里的同一个标题。 */
+    async named(checkout, files) {
+      return Promise.all(files.map(async (file) => {
+        const known = { ...file, format: formatFor(file.path) };
+        return { path: file.path, title: known.format.home ? await titleOf(checkout, known) ?? nameOf(known) : basename(file.path) };
+      }));
+    },
+
+    async files(checkout, { query = '', format }) {
+      if (typeof query !== 'string') throw new BufferError('invalid', 'query 应为字符串');
+      if (format !== undefined) formatNamed(format);
+      return query.trim() ? search(checkout, { query, format }) : groups(checkout);
+    },
+
+    async thumbs(checkout, { paths }) {
+      if (!Array.isArray(paths) || paths.length > MAX_THUMBS) throw new BufferError('invalid', `paths 应为最多 ${MAX_THUMBS} 个路径`);
+      const until = now() + THUMBS_MS;
+      // 一个一个来：解析是同步的，中间让别的请求插进来。
+      const found = await each(paths, 1, (path) => (now() > until ? null : thumb(checkout, path).catch(() => null)));
+      return { thumbs: found };
+    },
+
+    /** `dry`：只回答会存成什么。 */
+    async create(checkout, { name, format, dry }) {
+      const { stem, ...planned } = await plan(checkout, { name, format });
+      if (dry) return planned;
+      if (planned.reason || !planned.path) throw new BufferError('invalid', planned.reason ?? '先起个名字');
+      if (planned.exists) return { format: planned.format, path: planned.path, exists: true };
+      return { format: planned.format, ...(await put(checkout, planned.path, formatNamed(planned.format).home.blank(stem))) };
+    },
+
+    /**
+     * 路径指着一个不列出来的文件（普通 .json），里面是不是哪一种格式的内容。`dry` 时回答
+     * { state: 'missing' }、{ state: 'refused', reason } 或 { state: 'ready', format, title, path（会存成哪个文件）, exists }；否则在旁边另存一份，回答 { path, exists }。原文件不动。
+     */
+    async adopt(checkout, { path, dry }) {
+      if (typeof path !== 'string' || !path.trim()) throw new BufferError('invalid', '要给出文件路径');
+      const refuse = (reason) => {
+        if (dry) return { state: 'refused', reason };
+        throw new BufferError('bad_file', reason);
+      };
+      const missing = () => {
+        if (dry) return { state: 'missing' };
+        throw new BufferError('not_found', `文件不存在：${path}`);
+      };
+      const given = path.trim();
+      const real = await realpath(isAbsolute(given) ? given : join(checkout, given)).catch(() => null);
+      if (!real) return missing();
+      const name = basename(real);
+      if (!inside(checkout, real)) return refuse(`${name} 不在这个工作目录里`);
+      const format = formatFor(name) ? undefined : homes().find(({ home }) => home.adopt?.extensions.some((end) => name.toLowerCase().endsWith(end)));
+      if (!format || !(await stat(real)).isFile()) return missing();
+      const bytes = await readHead(real, ADOPT_BYTES, true).catch(() => undefined);
+      if (!bytes) return refuse(`${name} ${bytes === null ? '太大了，打不开' : '读不出来'}`);
+      let content;
+      try {
+        content = format.home.adopt.read(decode(bytes));
+      } catch (error) {
+        return refuse(`${name} ${error instanceof BufferError ? error.message : '读不出来'}`);
+      }
+      const stem = stemOf(format.home, name) || name;
+      const { reason, ...place } = await landing(checkout, dirname(real), format, stem);
+      if (reason) return refuse(reason);
+      if (!place.exists && !(await fitsDisk(join(checkout, place.path)))) return refuse('文件名太长了，改短一点再另存');
+      if (dry) return { state: 'ready', format: format.name, title: content.title ?? stem, ...place };
+      return place.exists ? place : put(checkout, place.path, content.text(content.title ?? stem));
+    },
+  };
+}

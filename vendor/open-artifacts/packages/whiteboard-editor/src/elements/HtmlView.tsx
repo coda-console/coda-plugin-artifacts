@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时嵌入的网页存不了状态。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The view of an HTML embed: a small tab with the page's title above a
  * card that runs the HTML in a sandboxed frame (see `embed.ts`).
@@ -25,7 +25,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'rea
 import { RotateCw } from 'lucide-react';
 import { MAX_HTML_CHARS, htmlDocumentTitle, type HtmlElement } from '@openartifactsai/whiteboard-core';
 import { announce } from '../services/announce.ts';
-import { maybeSession } from '../services/session.ts';
+import { canEditBoard } from '../services/actions.ts';
 import { updateElements } from '../state/board.ts';
 import { useSelection } from '../state/selection.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
@@ -84,6 +84,9 @@ function writeEmbedStates(writes: readonly EmbedStateWrite[]): void {
 
 /** The board's one saver of embed states. */
 const embedStates = createStateSaver(writeEmbedStates);
+
+/** Writes the states embeds have saved and that still wait. */
+export const flushEmbedStates = (): void => embedStates.flush();
 
 /** An HTML embed (see the module comment). */
 export const HtmlView = memo(function HtmlView({ element }: { element: HtmlElement }) {
@@ -274,7 +277,7 @@ function EmbedFrame({ element, title }: { element: HtmlElement; title: string })
         }
         return;
       }
-      if (!isEmbedSaveMessage(event.data) || !(maybeSession()?.canEdit ?? false)) return;
+      if (!isEmbedSaveMessage(event.data) || !canEditBoard()) return;
       stateRef.current = event.data.state;
       embedStates.save(id, event.data.state);
     };

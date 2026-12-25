@@ -333,3 +333,22 @@ test('记号：句中删的字记在删处；整节删掉记一处，写着几�
   assert.deepEqual(at('', ''), { cuts: [], gone: [], gaps: [] });
   assert.deepEqual(at('\n\n', '\n'), { cuts: [], gone: [], gaps: [] });
 });
+
+test('「内容变过没有」只算不画：停着的取值在现在的正文上有改动才算有；采纳过的从采纳前算', async (t) => {
+  const { open, person, onDisk } = await setup(t);
+  const page = await open();
+  // 默认取值什么都不改。
+  assert.equal(await page.panel.restChanges(), false);
+  await adopt(page, 0.6);
+  // 停在立着的采纳上：正文已经是那个样子。
+  assert.equal(await page.panel.restChanges(), false);
+  // 别人把采纳改的那一处改了回去：照停着的取值又有改动了。
+  await person(DOC.replace('第四段。', '第四段改过。'));
+  await onDisk(DOC.replace('第四段。', '第四段改过。'));
+  await waitFor(() => page.value() === DOC.replace('第四段。', '第四段改过。'), '别处的改动套进来');
+  assert.equal(await page.panel.restChanges(), true);
+  assert.equal(page.effect(), null);
+  // 手上有没落定的取值时不说。
+  page.panel.set({ brief: 0.9 });
+  assert.equal(await page.panel.restChanges(), null);
+});

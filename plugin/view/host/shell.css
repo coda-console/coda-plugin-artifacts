@@ -1,8 +1,9 @@
-/* 外壳栏和诊断面板。编辑器自己的样式让 html、body、#root 铺满，这里给外壳栏让出高度。 */
+/* 外壳自己的提示条、首页和诊断面板。编辑器自己的样式让 html、body、#root 铺满。 */
 :root {
   --ca-top-inset: env(safe-area-inset-top, 0px);
-  --ca-shell-height: 40px;
-  --ca-header-height: calc(var(--ca-shell-height) + var(--ca-top-inset));
+  /* 顶上没有栏了；编辑器里的左上、右上两块浮在内容上，提示条排在它们下面。 */
+  --ca-header-height: 0px;
+  --ca-below-chrome: calc(var(--ca-top-inset) + 44px);
   --ca-bg: var(--coda-background, #f5f5f7);
   --ca-card: var(--coda-card, #fff);
   --ca-fg: var(--coda-foreground, #1d1d1f);
@@ -23,99 +24,22 @@ html body #root[hidden] {
   display: none;
 }
 
+/* 要一直挂着的两条开着时各自的下沿（收着是 0），内容让到更低的那个下面：
+   --ca-gone-bottom「连不上…了」；--ca-unsent-bottom「有没存上的改动，对不上」。 */
 html body #root {
-  height: calc(100% - var(--ca-header-height));
+  --ca-stay-bottom: max(var(--ca-gone-bottom, 0px), var(--ca-unsent-bottom, 0px));
+  height: calc(100% - var(--ca-header-height) - var(--ca-stay-bottom));
+  margin-top: var(--ca-stay-bottom);
 }
 
 #ca-shell {
-  position: relative;
-  z-index: 1000;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: var(--ca-header-height);
-  padding: var(--ca-top-inset) max(12px, env(safe-area-inset-right, 0px)) 0 max(12px, env(safe-area-inset-left, 0px));
-  border-bottom: 1px solid var(--ca-line);
-  background: var(--ca-bg);
-  color: var(--ca-fg);
-  font: var(--ca-font) / 1.3 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
-}
-
-#ca-shell .ca-title {
-  display: flex;
-  min-width: 48px;
-  flex: 1 1 0;
-  align-items: baseline;
-  gap: 8px;
-  white-space: nowrap;
-}
-
-#ca-shell .ca-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 600;
-}
-
-/* 文件名是个按钮：点开文件菜单。平时和纯文字一样，只多一个很小的下拉箭头；点按区用伪元素撑到 44px 高，不改变栏的高度。 */
-#ca-shell .ca-title-btn {
-  position: relative;
-  display: flex;
-  min-width: 0;
-  max-width: 100%;
-  flex: 0 1 auto;
-  align-items: baseline;
-  gap: 4px;
-  padding: 0 2px;
-  margin: 0 -2px;
-}
-
-#ca-shell .ca-title-btn::before {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: -4px;
-  right: -4px;
-  height: 44px;
-  transform: translateY(-50%);
-}
-
-#ca-shell .ca-title-btn:disabled {
-  cursor: default;
-}
-
-#ca-shell .ca-caret {
-  flex: none;
-  align-self: center;
-  width: 0;
-  height: 0;
-  border-inline: 3.5px solid transparent;
-  border-top: 4px solid var(--ca-secondary);
-}
-
-#ca-shell .ca-title-btn:disabled .ca-caret {
   display: none;
 }
 
-#ca-shell .ca-path,
-#ca-shell .ca-status {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--ca-secondary);
-}
-
-#ca-shell .ca-status {
-  flex: 0 1 auto;
-}
-
-#ca-shell button,
 #ca-diagnostics button,
-#ca-deliveries button,
 #ca-gone button,
 #ca-leave button,
+#ca-unsent button,
 #ca-reload button {
   border: 0;
   border-radius: 6px;
@@ -125,224 +49,46 @@ html body #root {
   cursor: pointer;
 }
 
-#ca-shell .ca-more {
-  min-width: 32px;
-  height: 28px;
-  font-size: 18px;
+/* 触屏上点完悬停不走，灰底看着像选中：只给真有指针的。 */
+@media (hover: hover) {
+  #ca-diagnostics button:hover,
+  #ca-gone button:hover,
+  #ca-leave button:hover,
+  #ca-unsent button:hover,
+  #ca-reload button:hover {
+    background: var(--ca-hover);
+  }
 }
 
-#ca-shell button:hover,
-#ca-diagnostics button:hover,
-#ca-deliveries button:hover,
-#ca-gone button:hover,
-#ca-leave button:hover,
-#ca-reload button:hover {
-  background: var(--ca-hover);
-}
-
-#ca-shell .ca-menu,
-#ca-shell .ca-file-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 8px;
-  display: flex;
-  flex-direction: column;
-  min-width: 140px;
-  padding: 4px;
-  border: 1px solid var(--ca-line);
-  border-radius: 8px;
-  background: var(--ca-card);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
-}
-
-#ca-shell .ca-file-menu {
-  right: auto;
-  left: max(8px, env(safe-area-inset-left, 0px));
-}
-
-#ca-shell .ca-menu[hidden],
-#ca-shell .ca-file-menu[hidden],
-#ca-shell .ca-target[hidden],
+/* 写了 `hidden` 就是不显示、Tab 也走不到：下面各处写的 `display` 盖不过它。 */
 #ca-diagnostics[hidden],
-#ca-deliveries[hidden],
+#ca-diagnostics [hidden],
 #ca-notice[hidden],
+#ca-notice [hidden],
 #ca-gone[hidden],
+#ca-gone [hidden],
 #ca-leave[hidden],
+#ca-leave [hidden],
+#ca-unsent[hidden],
+#ca-unsent [hidden],
 #ca-reload[hidden],
 #ca-reload [hidden],
 #ca-entry[hidden],
 #ca-entry [hidden] {
-  display: none;
+  display: none !important;
 }
 
-/* 送达状态（栏上的小标签）和发给哪个会话。 */
-#ca-shell .ca-delivery {
-  flex: none;
-  max-width: 40%;
-  padding: 2px 8px;
-  border-radius: 999px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 12px;
-}
-
-#ca-shell .ca-delivery[data-state='ok'] {
-  background: color-mix(in srgb, var(--ca-green) 14%, transparent);
-  color: var(--ca-green);
-}
-
-#ca-shell .ca-delivery[data-state='fail'] {
-  background: color-mix(in srgb, var(--ca-red) 14%, transparent);
-  color: var(--ca-red);
-}
-
-#ca-shell .ca-target {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  color: var(--ca-secondary);
-  white-space: nowrap;
-}
-
-#ca-shell .ca-target select {
-  max-width: 160px;
-  padding: 2px 4px;
-  border: 1px solid var(--ca-line);
-  border-radius: 6px;
-  background: var(--ca-card);
-  color: var(--ca-fg);
-  font: inherit;
-}
-
-#ca-shell .ca-delivery-brief { display: none; }
-
-/* 编辑、预览的切换（编辑器有几种看法时才有）。点按区用伪元素撑到 44px 高。 */
-#ca-shell .ca-modes[hidden] { display: none; }
-#ca-shell .ca-modes {
-  display: flex;
-  flex: none;
-  padding: 2px;
-  border-radius: 8px;
-  background: var(--ca-hover);
-}
-#ca-shell .ca-modes button {
-  position: relative;
-  min-width: 44px;
-  height: 24px;
-  padding: 0 10px;
-  color: var(--ca-secondary);
-}
-#ca-shell .ca-modes button::before {
-  content: '';
-  position: absolute;
-  inset: -10px 0;
-}
-#ca-shell .ca-modes button[aria-pressed='true'] {
-  background: var(--ca-card);
-  color: var(--ca-fg);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
-}
-
-/* 撤销、重做只在手机上画：宽屏有快捷键。 */
-#ca-shell .ca-steps { display: none; }
-
-/* 手机上让标题与保存状态共用左列，原生菜单有独立的弹性宽度。 */
-@media (max-width: 600px) {
-  :root { --ca-shell-height: 54px; }
-  #ca-shell {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 42%) 32px;
-    grid-template-rows: 1fr 1fr;
-    column-gap: 6px;
-    row-gap: 0;
-    padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right));
-  }
-  #ca-shell .ca-title { grid-column: 1; grid-row: 1; min-width: 0; align-self: end; }
-  /* 在首页时没有保存状态。 */
-  #ca-shell .ca-title:has(+ .ca-status:empty) { grid-row: 1 / 3; align-self: center; }
-  #ca-shell .ca-path, #ca-shell .ca-target span { display: none; }
-  #ca-shell .ca-status { grid-column: 1; grid-row: 2; font-size: 12px; }
-  #ca-shell .ca-more { grid-column: 3; grid-row: 1 / 3; height: 40px; }
-  #ca-shell .ca-target { grid-column: 2; grid-row: 1 / 3; min-width: 0; }
-  #ca-shell .ca-target select {
-    width: 100%;
-    min-width: 0;
-    max-width: none;
-    min-height: 34px;
-    text-overflow: ellipsis;
-  }
-  #ca-shell .ca-delivery-full { display: none; }
-  #ca-shell .ca-delivery-brief { display: inline; }
-  #ca-shell .ca-delivery {
-    grid-column: 2;
-    grid-row: 2;
-    min-width: 0;
-    max-width: 100%;
-    padding: 3px 6px;
-  }
-  /* 有切换按钮时多一列，只留没选中的那个：点一下就过去。 */
-  #ca-shell[data-modes] { grid-template-columns: minmax(0, 1fr) minmax(0, 34%) 52px 32px; }
-  #ca-shell[data-modes] .ca-more { grid-column: 4; }
-  #ca-shell .ca-modes { grid-column: 3; grid-row: 1 / 3; padding: 0; background: none; }
-  #ca-shell .ca-modes button { width: 100%; height: 44px; padding: 0; color: var(--ca-fg); }
-  #ca-shell .ca-modes button[aria-pressed='true'] { display: none; }
-  /* 有撤销、重做时再多一列，「发给」让出一些；标题列不比它窄。 */
-  #ca-shell[data-steps] { grid-template-columns: minmax(0, 1fr) 88px minmax(0, 25%) 44px 32px; column-gap: 4px; }
-  #ca-shell[data-steps] .ca-steps { grid-column: 2; grid-row: 1 / 3; display: flex; }
-  #ca-shell[data-steps] .ca-target, #ca-shell[data-steps] .ca-delivery { grid-column: 3; }
-  #ca-shell[data-steps] .ca-modes { grid-column: 4; }
-  #ca-shell[data-steps] .ca-more { grid-column: 5; }
-  #ca-shell .ca-steps button { width: 44px; height: 44px; padding: 0; }
-  #ca-shell .ca-steps button:disabled { opacity: 0.32; background: none; cursor: default; }
-  #ca-shell .ca-steps svg { display: block; width: 20px; height: 20px; margin: auto; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
-  #ca-shell .ca-delivery:not([hidden]) ~ .ca-target { grid-row: 1; }
-  #ca-shell .ca-delivery:not([hidden]) ~ .ca-target select { min-height: 25px; }
-}
-
-#ca-shell .ca-menu button,
-#ca-shell .ca-file-menu button {
-  padding: 8px 10px;
-  text-align: left;
-}
-
-/* 版本历史开着时，菜单项前面有个对勾（和编辑器里勾选项的习惯一致）。 */
-#ca-shell .ca-file-menu [aria-checked='true']::before {
-  content: '✓';
-  margin-right: 6px;
-}
-
-/* 还有几条没处理的批注。 */
-#ca-shell .ca-file-menu .ca-count:not(:empty) {
-  margin-left: 8px;
-  color: var(--ca-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-#ca-shell .ca-file-menu [hidden] {
-  display: none;
-}
-
-@media (max-width: 600px) {
-  #ca-shell .ca-menu button,
-  #ca-shell .ca-file-menu button {
-    min-height: 44px;
-  }
-}
-
-#ca-diagnostics,
-#ca-deliveries {
+#ca-diagnostics {
   position: fixed;
   z-index: 999;
-  top: calc(var(--ca-header-height) + 8px);
+  top: var(--ca-below-chrome);
   right: 8px;
   left: auto;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   width: min(440px, calc(100% - 16px));
-  max-height: calc(100% - var(--ca-header-height) - 24px);
+  max-height: calc(100% - var(--ca-below-chrome) - 16px);
   border: 1px solid var(--ca-line);
   border-radius: 10px;
   background: var(--ca-card);
@@ -351,8 +97,7 @@ html body #root {
   font: var(--ca-font) / 1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
-#ca-diagnostics > header,
-#ca-deliveries > header {
+#ca-diagnostics > header {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -360,8 +105,7 @@ html body #root {
   border-bottom: 1px solid var(--ca-line);
 }
 
-#ca-diagnostics > header strong,
-#ca-deliveries > header strong {
+#ca-diagnostics > header strong {
   flex: 1;
 }
 
@@ -383,10 +127,6 @@ html body #root {
 
 #ca-diagnostics .ca-transport {
   border-bottom: 1px solid var(--ca-line);
-}
-
-#ca-diagnostics .ca-transport[hidden] {
-  display: none;
 }
 
 #ca-diagnostics .ca-transport-head {
@@ -459,7 +199,7 @@ html body #root {
 #ca-notice {
   position: fixed;
   z-index: 998;
-  top: var(--ca-header-height);
+  top: var(--ca-below-chrome);
   right: 0;
   left: 0;
   display: flex;
@@ -485,218 +225,37 @@ html body #root {
   cursor: pointer;
 }
 
-/* 首页：新建白板、搜索（也收路径）、最近改过的文件。整页自己滚。 */
+/* 首页：里面是「全部文件」（files-page.css，铺满、自己滚）；没画它的时候写一句话。 */
 #ca-entry {
+  position: relative;
   box-sizing: border-box;
   height: calc(100dvh - var(--ca-header-height));
-  overflow-y: auto;
-  padding: 16px max(16px, calc((100% - 640px) / 2));
-  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  padding: calc(16px + var(--ca-top-inset)) 16px 16px;
   background: var(--ca-card);
   color: var(--ca-fg);
   font: var(--ca-font) / 1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
-#ca-entry p {
-  margin: 12px 0;
-  overflow-wrap: anywhere;
-}
-
-#ca-entry .ca-entry-error:empty {
-  display: none;
-}
-
-#ca-entry .ca-entry-reason,
-#ca-entry .ca-entry-error {
-  color: var(--ca-red);
-  white-space: pre-wrap;
-}
-
 #ca-entry .ca-entry-hint {
+  margin: 12px 0;
   color: var(--ca-secondary);
-}
-
-#ca-entry .ca-entry-create {
-  display: flex;
-  gap: 6px;
-  margin-bottom: 12px;
-}
-
-#ca-entry input,
-#ca-entry .ca-entry-new,
-#ca-entry .ca-entry-retry,
-#ca-entry .ca-entry-sample {
-  box-sizing: border-box;
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--ca-line);
-  border-radius: 8px;
-  background: var(--ca-card);
-  color: inherit;
-  font: inherit;
-}
-
-#ca-entry input {
-  width: 100%;
-  min-width: 0;
-}
-
-#ca-entry .ca-entry-new,
-#ca-entry .ca-entry-retry,
-#ca-entry .ca-entry-sample {
-  flex: none;
-  cursor: pointer;
-}
-
-#ca-entry .ca-entry-new {
-  color: white;
-  background: #245bc7;
-  border-color: transparent;
-}
-
-#ca-entry .ca-entry-list {
-  margin: 8px -8px 0;
-  padding: 0;
-  list-style: none;
-}
-
-#ca-entry .ca-entry-list button {
-  display: flex;
-  width: 100%;
-  min-height: 36px;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-#ca-entry .ca-entry-list button:hover {
-  background: var(--ca-hover);
-}
-
-#ca-entry .ca-entry-list svg {
-  flex: none;
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: var(--ca-secondary);
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-#ca-entry .ca-entry-name,
-#ca-entry .ca-entry-dir {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 名字先占地方，放不下时先截目录。 */
-#ca-entry .ca-entry-name {
-  flex: 0 1 auto;
-}
-
-#ca-entry .ca-entry-dir {
-  flex: 1 1000 0;
-  min-width: 0;
-  color: var(--ca-secondary);
-  text-align: right;
-}
-
-/* 手机：一行够手指点（44px），目录放到名字下面；输入框 16px，免得 iOS 点进去时放大页面。 */
-@media (max-width: 600px) {
-  #ca-entry input {
-    min-height: 44px;
-    font-size: 16px;
-  }
-  #ca-entry .ca-entry-new,
-  #ca-entry .ca-entry-retry,
-  #ca-entry .ca-entry-sample {
-    min-height: 44px;
-  }
-  #ca-entry .ca-entry-list button {
-    display: grid;
-    min-height: 52px;
-    grid-template-columns: 22px 1fr;
-    align-content: center;
-    gap: 0 10px;
-    font-size: 15px;
-  }
-  #ca-entry .ca-entry-list svg {
-    width: 22px;
-    height: 22px;
-    grid-row: 1 / span 2;
-  }
-  #ca-entry .ca-entry-name:has(+ .ca-entry-dir:empty) {
-    grid-row: 1 / span 2;
-  }
-  #ca-entry .ca-entry-dir {
-    grid-column: 2;
-    font-size: 12px;
-    text-align: left;
-  }
-  #ca-entry .ca-entry-dir:empty {
-    display: none;
-  }
-}
-
-#ca-deliveries .ca-deliveries-note {
-  margin: 0;
-  padding: 8px 10px 0;
-  color: var(--ca-secondary);
-}
-
-#ca-deliveries .ca-deliveries-list {
-  overflow: auto;
-  margin: 0;
-  padding: 4px 10px 8px;
-  list-style: none;
-}
-
-#ca-deliveries .ca-deliveries-list li {
-  padding: 6px 0;
-  border-bottom: 1px solid var(--ca-line);
   overflow-wrap: anywhere;
-}
-
-#ca-deliveries .ca-deliveries-list li:last-child {
-  border-bottom: 0;
-}
-
-#ca-deliveries .ca-deliveries-text {
-  color: var(--ca-secondary);
-}
-
-#ca-deliveries li[data-state='fail'] .ca-deliveries-text {
-  color: var(--ca-red);
-}
-
-#ca-deliveries [data-action='resend'] {
-  margin-top: 4px;
-  padding: 4px 10px;
-  border: 1px solid var(--ca-line);
 }
 
 /* 栏下的几条提示盖在画布顶上，同时出现时自上而下排开，谁都不盖谁（#ca-bars）：
    连不上这块白板（#ca-gone：文件不在了、模块不认这个文件）写明原因，给两个出路；
-   换一个文件、重新打开前的确认（#ca-leave）；跳回入口被挡、「换一个文件」清不掉（#ca-reload）。 */
+   换文件、重新打开时的话和确认（#ca-leave）；上次有改动没存上、又对不上了（#ca-unsent，unsent-bar.mjs 加在 #ca-gone 后面）；启动慢了、停住了，跳回入口被挡（#ca-reload）。 */
 #ca-bars {
   position: fixed;
   z-index: 999;
-  top: var(--ca-header-height);
+  top: var(--ca-below-chrome);
   right: 0;
   left: 0;
 }
 
 #ca-gone,
 #ca-leave,
+#ca-unsent,
 #ca-reload {
   display: flex;
   flex-wrap: wrap;
@@ -709,8 +268,9 @@ html body #root {
   font: var(--ca-font) / 1.3 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
 }
 
-/* 换一个文件、重新打开前的确认：不是出错，文字用平常的颜色。 */
-#ca-leave {
+/* 换文件、重新打开时的话，上次没存上的：不是出错，文字用平常的颜色。 */
+#ca-leave,
+#ca-unsent {
   color: var(--ca-fg);
 }
 
@@ -722,6 +282,7 @@ html body #root {
 
 #ca-gone .ca-gone-text,
 #ca-leave .ca-leave-text,
+#ca-unsent .ca-unsent-text,
 #ca-reload .ca-reload-text {
   flex: 1 1 200px;
   overflow-wrap: anywhere;
@@ -729,8 +290,40 @@ html body #root {
 
 #ca-gone button,
 #ca-leave button,
+#ca-unsent button,
 #ca-reload button {
   padding: 4px 10px;
   border: 1px solid var(--ca-line);
   color: var(--ca-fg);
+}
+
+/* 名字旁边那一格平时是出错的颜色；「刚写的补上了」是好消息，用平常的（unsent-bar.mjs 说话时标上）。 */
+html[data-ca-restored] .ca-chrome .cc-problem {
+  color: var(--ca-secondary);
+}
+
+/* 点了「看一看」：没存上的那几处原话，就在这一条里展开，能选能拷。 */
+#ca-unsent .ca-unsent-words {
+  flex: 1 1 100%;
+  max-height: 30vh;
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--ca-hover);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#ca-entry .ca-entry-diagnose {
+  display: block;
+  margin: 24px auto 0;
+  padding: 8px 12px;
+  border: 0;
+  background: none;
+  color: var(--ca-secondary);
+  font: inherit;
+  cursor: pointer;
 }
