@@ -22,7 +22,7 @@ const RECENT = 3;
 
 /**
  * 这个工作目录里在这里打开过、改过的文件，最后动过的在前，最多 `limit` 个。依据是登记（files/<编号>/meta.json）和它的写入时间：
- * 每次打开、每次写回都重写它。不含 `except`（现在开着的那个）、已经不在的、格式认不得的。回答 [{ path, mtime, size }]。
+ * 每次打开、每次写回都重写它。不含 `except`（现在开着的那个）、已经不在的、格式认不得的、界面里还打不开的（没有 home）。回答 [{ path, mtime, size }]。
  */
 export async function recentFiles(state, checkout, { except, limit = RECENT } = {}) {
   const ids = await readdir(join(state, 'files')).catch(() => []);
@@ -38,7 +38,7 @@ export async function recentFiles(state, checkout, { except, limit = RECENT } = 
   const files = [];
   for (const { meta } of seen.filter(Boolean).sort((a, b) => b.at - a.at)) {
     try {
-      formatOf(meta.path);
+      if (!formatOf(meta.path).home) continue; // 界面里还打不开的
       await confine(meta);
       const found = await stat(join(checkout, meta.path));
       if (found.isFile()) files.push({ path: meta.path, mtime: found.mtimeMs, size: found.size });

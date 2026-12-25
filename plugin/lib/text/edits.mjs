@@ -14,17 +14,21 @@ const normalized = (text) => text.replace(/\r\n/g, '\n');
 
 // 把文字里的 \r\n 当 \n 看：回答看到的样子和「看到的第几个字 → 原文第几个字」。
 function unify(text) {
-  let view = '';
-  const at = [];
-  for (let i = 0; i < text.length; i += 1) {
-    at.push(i);
-    if (text[i] === '\r' && text[i + 1] === '\n') {
-      view += '\n';
-      i += 1;
-    } else view += text[i];
-  }
-  at.push(text.length);
-  return { view, at };
+  const joints = []; // 每个 \r\n 在 view 里的位置
+  for (let i = text.indexOf('\r\n'); i >= 0; i = text.indexOf('\r\n', i + 2)) joints.push(i - joints.length);
+  if (joints.length === 0) return { view: text, at: (position) => position };
+  // 前面有几个 \r\n，就往后挪几个字。
+  const at = (position) => {
+    let low = 0;
+    let high = joints.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (joints[mid] < position) low = mid + 1;
+      else high = mid;
+    }
+    return position + low;
+  };
+  return { view: normalized(text), at };
 }
 
 const eolOf = (line) => (line.endsWith('\r\n') ? '\r\n' : line.endsWith('\n') ? '\n' : null);
@@ -93,11 +97,12 @@ export function findOnce(text, snippet) {
   const { view, at } = unify(text);
   const needle = normalized(snippet);
   const { hit, failure } = seek(view, needle);
-  return failure ?? { start: at[hit], end: at[hit + needle.length] };
+  return failure ?? { start: at(hit), end: at(hit + needle.length) };
 }
 
 /**
- * `changes`：[{ old, new }]。`usual`：文字里一个换行也没有时，多出来的行用的换行符。成功回答 { ok: true, text, hunks }；
+ * `changes`：[{ old, new }]。`usual`：文字里一个换行也没有时，多出来的行用的换行符。成功回答 { ok: true, text, hunks, spans }：
+ * hunks 是逐字比出来的改动段，spans 是每一条替换在旧、新文字里的整段（真的只动了这些地方，不是比出来的）；
  * 失败回答 { ok: false, failures: [{ index（从 1 起）, reason: empty | same | not_found | ambiguous | overlap, count?, lines?, nearest?, with? }] }。
  */
 export function applyEdits(text, changes, usual = '\n') {
@@ -112,7 +117,7 @@ export function applyEdits(text, changes, usual = '\n') {
     if (needle === replacement) return void failures.push({ index, reason: 'same' });
     const { hit, failure } = seek(view, needle);
     if (failure) return void failures.push({ index, ...failure });
-    found.push({ index, start: at[hit], end: at[hit + needle.length], replacement });
+    found.push({ index, start: at(hit), end: at(hit + needle.length), replacement });
   });
   found.sort((a, b) => a.start - b.start);
   for (let i = 1; i < found.length; i += 1) {
@@ -122,6 +127,7 @@ export function applyEdits(text, changes, usual = '\n') {
   let out = '';
   let copied = 0;
   const hunks = [];
+  const spans = [];
   // 没改到的一截照抄。开头的 \n 为了不和前面的 \r 凑成一行写成了 \r 的，也是改到了，接在前一段后面记上。
   const copy = (piece) => {
     const written = abut(out, piece);
@@ -143,11 +149,12 @@ export function applyEdits(text, changes, usual = '\n') {
     for (const hunk of textHunks(segment, next)) {
       hunks.push({ oldStart: start + hunk.oldStart, oldEnd: start + hunk.oldEnd, newStart: out.length + hunk.newStart, newEnd: out.length + hunk.newEnd });
     }
+    spans.push({ oldStart: start, oldEnd: end, newStart: out.length, newEnd: out.length + next.length });
     out += next;
     copied = end;
   }
   copy(text.slice(copied));
-  return { ok: true, text: out, hunks };
+  return { ok: true, text: out, hunks, spans };
 }
 
 /**

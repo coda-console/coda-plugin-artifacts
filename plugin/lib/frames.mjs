@@ -1,22 +1,22 @@
-// 网页卡片的起跑记录（内容对不对、地址在 pages.mjs）：卡片的脚本死循环时整个视图跟着不动，页面自己救不了，重开同一块板又会卡死。
+// 隔离框里的网页（白板的网页卡片、整页打开的网页）的起跑记录；内容对不对、地址在 pages.mjs。网页的脚本死循环时整个视图跟着不动，页面自己救不了，重开同一份又会卡死。
 // 所以真的要跑之前先在这里记一笔，写进盘了才跑；稳定几秒后划掉。下次打开看到没划掉的，先不跑，等人点「仍要运行」。
 //
-// 存在状态目录的 cards.json（不在客户端替视图存的那一格里：那一格在 App 的内存里，强行退掉就没了，而且每次存都整份盖过去）：
+// 存在状态目录的 frames.json（不在客户端替视图存的那一格里：那一格在 App 的内存里，强行退掉就没了，而且每次存都整份盖过去）：
 // { v: 1, runs: { <页面编号>: { at, starting, watching } }, stuck: { <指纹>: <时间> } }
-// - 指纹是网页内容的哈希，页面算好交来：内容改过就算新的一张，同一份内容放到别的白板上也认得。不记内容、标题、文件。
+// - 指纹页面算好交来，这里只当一个名字：内容改过就算新的一张。卡片的只看内容，放到别的白板上也认得；整页的连文件编号一起算（pages.mjs）。不记内容、标题、文件。
 // - 每一页有自己的编号，只改自己那一行：几块板、几台设备同时开着互不相盖。
 // - 一页一张一张地起跑：starting 是正在起跑的那张，watching 是起来了、还在观察的几张。页面卡死时怪正在起跑的，没有才怪在观察的几张。
 // - 页面关掉时来不及自己划：它的最后一句话到不了这里（客户端当场拆掉页面）。所以观察期间它隔一会儿报一声到（pulse，只记在内存里），
 //   另挂着一条连接（hold）；连接断开时刚报过到的，是好好关掉的，划掉；早就没声了的，是卡死以后被关掉的，当场转成 stuck。
 // - 连接没断、也没挂上的，一行超过 GRACE_MS 没动静就是那一页卡死了（或整个没了，没来得及划掉），转成 stuck。没到时间的别页的不下结论，让问的人等一会儿再问。
 // - 观察期间连接自己断了（模块重启、网络断了），页面随后又没来得及说一声就关掉，也会当成卡死：多拦一次，人点一下就过。
-// 文件坏了就当没有记录：宁可多跑一次，不挡着卡片。写不进盘照实报错，页面拿到错误就先不跑。
+// 文件坏了就当没有记录：宁可多跑一次，不挡着网页。写不进盘照实报错，页面拿到错误就先不跑。
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { writeAtomic } from './files.mjs';
 
-export const CARDS_FILE = 'cards.json';
+export const FRAMES_FILE = 'frames.json';
 /** 比页面的观察时间（frame/start.ts 的 WATCH_MS，5 秒）长一倍：没卡死的一页总会先来划掉。 */
 export const GRACE_MS = 10_000;
 /** 连接断开时，这么久以内报过到就算没卡死。页面每 0.7 秒报一次（frame/start.ts 的 PULSE_MS）。 */
@@ -30,8 +30,8 @@ const runOk = (one) => isObject(one) && Number.isFinite(one.at) && (one.starting
 const kept = (value, ok) => new Map(Object.entries(isObject(value) ? value : {}).filter(([key, one]) => isKey(key) && ok(one)));
 
 /** `now`：测试用的钟。 */
-export function createCards({ state, now = () => Date.now() }) {
-  const fileOf = () => join(state, CARDS_FILE);
+export function createFrames({ state, now = () => Date.now() }) {
+  const fileOf = () => join(state, FRAMES_FILE);
   let queue = Promise.resolve();
   const pulses = new Map(); // 页面编号 → 最近一次报到
   const heard = (run, { at }) => Math.max(at, pulses.get(run) ?? 0);
@@ -86,7 +86,7 @@ export function createCards({ state, now = () => Date.now() }) {
 
   return {
     /**
-     * 页面 `run` 要跑指纹为 `key` 的卡片，`watching` 是它还在观察的几张。`force`：人点了「仍要运行」。
+     * 页面 `run` 要跑指纹为 `key` 的网页，`watching` 是它还在观察的几张。`force`：人点了「仍要运行」。
      * 回答 { go: true }（已经写进盘，可以跑）、{ go: false }（上次没跑完，先别跑），或 { go: false, wait }（别的页正在起跑它，过这么多毫秒再问）。
      */
     async start({ run, key, watching = [], force = false }) {

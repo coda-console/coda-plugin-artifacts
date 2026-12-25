@@ -1,0 +1,444 @@
+// 整页打开的网页（OA 契约之外，我们加的）：一份 .html 在隔离框里跑，不管长相。外壳给一块地方，拿到一个对象（attach 的回答）。
+//
+// 画面上该是哪一份，只有三种说法，先说的压过后说的：在看的旧版本（look）、在试的（trial）、文件现在的（事件流里来，不用外壳管）。
+// 采纳、撤销、助手改了文件，都是「文件现在的」变了。换过去只有一条路（turn）：
+// - 先算能不能就地换（lib/html/patch.mjs）：能，框里当场换，滚到哪、点开了什么都在；网页自己改过那几处、对不上时框里一处都不换。
+// - 换不了就整页重来：先在后面起新的一个，好了再换到前面，回到原来滚到的几处；新的起不来，旧的留着（上次卡住过、这里跑不了的除外）。
+// - 在试的那一份不在文件里，模块不给跑，所以试不了整页重来：换不了就还是文件现在的样子，说「试不了」（state 的 trial 是 cannot）。
+//
+// 起跑和白板的网页卡片用同一套（lib/oa/page-frame.mjs，记录在模块的 frames.mjs）；指纹连文件编号一起算，内容一变就重新能跑。
+// 跑不起来、停掉以后画静态样子（lib/oa/page-still.mjs，用到才载入）。
+import { patchOf } from '../../../lib/html/patch.mjs';
+import { createStarter, giftFor, newRun, pageClock, runFrame, wholeKey } from '../../../lib/oa/page-frame.mjs';
+import { fromEvent, fromSnapshot } from '../../../lib/text/sync.mjs';
+import { ArtifactError } from '../errors.mjs';
+import { call } from '../service.mjs';
+import { LEAVING } from '../unsent.mjs';
+import { connectFrames, openLink } from './frames.mjs';
+
+/** 框里答不答得出「换上了没有」最多等这么久，毫秒。 */
+export const PATCH_MS = 2000;
+/** 新的一个还没到前面时，它说的话先攒着，最多这么多句。 */
+const WAITING = 500;
+/** 这几种一来，原来那一个不再留着：留着的话画面是旧的，而新的再等也不会来。 */
+const FINAL = new Set(['held', 'update', 'no']);
+
+/** 真的页面：框、静态样子放在 `place` 里，占满它。 */
+export function pageBody(place) {
+  const box = document.createElement('div');
+  box.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden';
+  place.append(box);
+  const FILL = 'position:absolute;inset:0;display:block;width:100%;height:100%;border:0';
+  return {
+    /** 起一个框，先藏着；`show()` 才看得见、点得到。 */
+    frame({ url, title, n, spots, on, hand }) {
+      const node = document.createElement('iframe');
+      node.style.cssText = `${FILL};visibility:hidden`;
+      node.title = title;
+      node.name = giftFor({ n, spots });
+      node.setAttribute('sandbox', 'allow-scripts');
+      node.referrerPolicy = 'no-referrer';
+      node.inert = true;
+      node.src = url;
+      box.append(node);
+      const run = runFrame(node, { n, on, hand: () => hand });
+      return {
+        spots: run.spots,
+        show() {
+          node.style.visibility = '';
+          node.inert = false;
+          if (box.contains(document.activeElement)) node.focus(); // 正用着原来那一个的键盘
+        },
+        close() {
+          run.close();
+          node.remove();
+        },
+      };
+    },
+    /** 画静态样子；画好了答出有几个外部文件没加载。 */
+    still({ text, open }) {
+      const node = document.createElement('div');
+      node.style.cssText = FILL;
+      box.prepend(node);
+      let watcher = null;
+      let unwire = () => {};
+      let closed = false;
+      const drawn = import('../../../lib/oa/page-still.mjs').then(({ drawStill, readPage, wireStill }) => {
+        if (closed) return 0;
+        const page = readPage(text);
+        unwire = wireStill(node, open);
+        watcher = new ResizeObserver(() => drawStill(node, page, { width: node.clientWidth, height: node.clientHeight }));
+        watcher.observe(node);
+        return page.outside;
+      });
+      return {
+        drawn,
+        close() {
+          closed = true;
+          watcher?.disconnect();
+          unwire();
+          node.remove();
+        },
+      };
+    },
+    remove: () => box.remove(),
+  };
+}
+
+/**
+ * `id`：文件编号；`path`：整份文字所在的文档路径；`signal`：这份文件卸下就停。其余是测试换的：`frames` 起跑的能力，`body` 页面，`patch` 算就地换哪几处，`read` 读旧版本，`clock`。
+ * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。`capability` 只有一个 attach。
+ */
+export function connectPage({
+  id, signal, path = 'text/body', frames = connectFrames({ id, signal }), body = pageBody, patch = patchOf, clock = pageClock, open = openLink,
+  read = async (version) => (await call(`files/files/${id}/history/${version}`, undefined, { signal })).documents[path]?.text,
+}) {
+  let now = null; // 文件现在的
+  let bound = null;
+
+  /**
+   * 放进 `place`，占满它；同时只能放一处。
+   * - `changed(state)`：现在什么样变了（见 state）；
+   * - `shown({ text, version?, trial })`：画面换成了另一份（当场换的、整页重来的都算），编号跟着这一份的文字走；
+   * - `heard(message, shown)`：框里的手说的，原样（editor-kit/src/frame/inside-talk.ts 的 InsideSays；「换上了没有」这里自己用掉，不转）。
+   *   问一句答一句的 `ring`：框撤下、换掉时还没答的，由这里补一句 `at: null`，不会一直等着；
+   * - `failed(error)`：链接打不开。
+   */
+  function attach(place, { title = '网页', changed = () => {}, shown = () => {}, heard = () => {}, failed = () => {} } = {}) {
+    if (bound) throw new Error('这份网页已经放在一处了');
+    const page = body(place);
+    const sets = new Map(); // 名字 → 一直算数的那句怎么说
+    let front = null; // 看得见的那一个
+    let back = null; // 在起的那一个
+    let old = null; // 在看的旧版本 { version, text }
+    let trial = null; // 在试的
+    let cannot = null; // 对着眼前这一份底稿试不了的那一份；底稿一换就重新试
+    let off = null; // 停着：{ reason, text }
+    let still = null; // { text, outside, close }
+    let spots = null; // 原来那一个撤下时滚到哪
+    let count = 0;
+    let looks = 0;
+    let last = '';
+    let ended = false;
+
+    const file = () => old ?? { text: now };
+    const about = (one) => ({ text: one.text, ...(one.version === undefined ? {} : { version: one.version }), trial: one.trial });
+
+    /**
+     * how：'starting' 在起；'running' 在跑（在换另一份时也是，看 behind）；'held' 上次卡住了，先没跑；'update' Coda 太旧；'no' 这里跑不了（访客、好友）；'offline' 后台没回应，自己会再试；
+     *   'unsaved' 和文件里的对不上，自己会再问；'empty' 没有动静；'stopped' 停了，`reason` 是 asked（外壳叫停的）、navigated、flooded、silent。
+     * running：看得见一个在跑的（how 不是 'running' 时，是新的换不上来、留着的那一份）；behind：画面还不是该有的那一份；silent：框不回话；
+     * missing：几个文件没载入；trial：'none' 没在试、'on' 在试、'cannot' 这一份试不了。
+     */
+    const state = () => {
+      const how = off ? 'stopped' : back?.how ?? (front ? 'running' : 'starting');
+      return {
+        how, ...(off ? { reason: off.reason } : {}), running: front !== null, behind: now !== null && front?.text !== goal(), silent: front?.silent === true,
+        missing: front ? front.missing : still?.outside ?? 0, trial: trial === null || old ? 'none' : trial === cannot ? 'cannot' : 'on',
+      };
+    };
+    const say = () => {
+      const next = JSON.stringify(state());
+      if (ended || next === last) return;
+      last = next;
+      changed(state());
+    };
+    const goal = () => (old === null && trial !== null && trial !== cannot ? trial : file().text);
+
+    /* ---- 和框里的手说话 ---- */
+
+    const make = (what, one) => (typeof what === 'function' ? what(about(one)) : what);
+    /** 一直算数的几句对 `one` 再说一遍；`all` 为假时只说变了的。 */
+    function repeat(one, all) {
+      for (const [name, what] of sets) {
+        const message = make(what, one);
+        const said = JSON.stringify(message);
+        if (!all && one.sent.get(name) === said) continue;
+        one.sent.set(name, said);
+        one.say?.(message);
+      }
+    }
+    function take(one, message) {
+      if (message?.kind === 'patched') return answered(one, message);
+      if (one === front) {
+        if (message?.kind === 'ring') one.rings.shift(); // 框里按问的先后答
+        heard(message, about(one));
+      }
+      else if (one === back && one.waiting.length < WAITING) one.waiting.push(message);
+    }
+
+    /* ---- 起一个，换到前面 ---- */
+
+    function drop(one) {
+      clock.clearTimeout(one.asked?.timer);
+      one.asked = null;
+      if (front === one) front = null;
+      if (back === one) back = null;
+      starter.drop(one.id);
+      one.frame?.close();
+      one.frame = null;
+      for (const up of one.rings.splice(0)) heard({ kind: 'ring', at: null, up, more: false }, about(one));
+    }
+    async function begin() {
+      const { text, version } = file();
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, rings: [] };
+      back = mine;
+      if (front) spots = await front.frame.spots();
+      if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));
+    }
+    const starter = createStarter({
+      host: async () => frames, clock, run: newRun(),
+      tell(which, said) {
+        const mine = back;
+        if (ended || mine?.id !== which) return;
+        mine.frame?.close(); // 上一个地址没动静的
+        Object.assign(mine, { frame: null, say: null, sent: new Map(), waiting: [], missing: 0, how: said && said.how !== 'go' ? said.how : null });
+        if (said?.how === 'go') raise(mine, said);
+        else if (mine.how && FINAL.has(mine.how) && front) drop(front);
+        turn(); // 载入的那一阵文件又变了、它却没起来：别再拿原来那一份去问
+      },
+    });
+    function raise(mine, { url, n }) {
+      mine.frame = page.frame({
+        url, title, n, ...(spots ? { spots } : {}),
+        hand: {
+          open(say) {
+            mine.say = say;
+            repeat(mine, true);
+            return () => { mine.say = null; };
+          },
+          hear: (message) => take(mine, message),
+        },
+        on: {
+          up() {
+            starter.loaded(mine.id);
+            if (back !== mine) return;
+            const was = front;
+            Object.assign(mine, { how: null });
+            [front, back, spots, cannot] = [mine, null, null, null];
+            mine.frame.show();
+            if (was) drop(was);
+            draw();
+            shown(about(mine));
+            for (const message of mine.waiting.splice(0)) if (front === mine) heard(message, about(mine));
+            turn();
+          },
+          quiet() {
+            if (back !== mine) return;
+            mine.how = 'empty';
+            draw();
+          },
+          empty() {
+            if (back !== mine) return;
+            if (mine.text === file().text && mine.version === file().version) return starter.empty(mine.id);
+            drop(mine); // 要来地址以后文件又变了
+            turn();
+          },
+          missing(n) {
+            mine.missing = n;
+            say();
+          },
+          silent(yes) {
+            mine.silent = yes;
+            say();
+          },
+          stop(reason) {
+            if (mine === front && back) { // 新的一个已经在起了，不连累它
+              drop(mine);
+              return draw();
+            }
+            off = { reason, text: file().text };
+            turn();
+          },
+          open: visit,
+        },
+      });
+    }
+    const visit = (url) => void Promise.resolve(open(url)).catch(failed);
+
+    /** 没有看得见的框、又知道为什么时画静态样子；别的时候收掉。 */
+    function draw() {
+      const { text } = now === null ? { text: null } : file();
+      const wanted = !front && (off || back?.how) ? text : null;
+      if (still && still.text !== wanted) {
+        still.close();
+        still = null;
+      }
+      if (wanted !== null && !still) {
+        const mine = { text, outside: 0, ...page.still({ text, open: visit }) };
+        still = mine;
+        mine.drawn.then((outside) => {
+          mine.outside = outside;
+          say();
+        }, () => {});
+      }
+      say();
+    }
+
+    /* ---- 当场换 ---- */
+
+    function answered(one, { id: which, ok }) {
+      if (one !== front || one.asked?.id !== which) return;
+      const { text, version, trial: tried, timer } = one.asked;
+      clock.clearTimeout(timer);
+      one.asked = null;
+      if (ok) {
+        Object.assign(one, { text, version, trial: tried });
+        repeat(one, false);
+        shown(about(one));
+      } else {
+        // 没换上，框里是没试过的样子；没答的说不准，下一次照没换过的再来。
+        one.text = ok === false ? one.base : null;
+        refuse(text);
+      }
+      turn();
+    }
+    /** `text` 当场换不上：是在试的就记下试不了，是文件里的就整页重来。 */
+    function refuse(text) {
+      if (text !== file().text) cannot = text;
+      else if (!back) void begin();
+    }
+    function send(changes, text) {
+      const one = front;
+      const asked = { id: ++count, text, version: file().version, trial: text !== file().text };
+      const wait = () => {
+        const due = clock.now() + PATCH_MS;
+        asked.timer = clock.setTimeout(() => {
+          if (clock.now() - due > PATCH_MS / 4) return wait(); // 整个页面刚才停着，它的话还在路上
+          answered(one, { id: asked.id, ok: null });
+        }, PATCH_MS);
+      };
+      one.asked = asked;
+      wait();
+      if (one.say) one.say({ kind: 'patch', id: asked.id, changes });
+      else answered(one, { id: asked.id, ok: false });
+    }
+
+    /** 让画面往该有的那一份走一步；每次有什么变了都叫它，已经在路上的等它自己回来。 */
+    function turn() {
+      if (ended || now === null) return;
+      if (trial === now) trial = null; // 采纳了
+      const { text, version } = file();
+      if (off && (off.reason === 'asked' || off.text === text)) {
+        for (const one of [front, back]) if (one) drop(one);
+        return draw();
+      }
+      off = null;
+      if (back) {
+        if ((back.text !== text || back.version !== version) && !back.frame) { // 还没要到地址，不用等它。文字一样、版本不同也换：要地址时按哪一份核对不一样
+          drop(back);
+          void begin();
+        }
+      } else if (!front) void begin();
+      else if (!front.asked) {
+        const want = goal();
+        if (front.text !== want) {
+          const changes = patch(front.base, want);
+          if (changes) send(changes, want);
+          else {
+            refuse(want);
+            if (!back) return turn(); // 试不了：回到文件现在的样子
+          }
+        } else {
+          front.version = version;
+          front.trial = want !== text;
+          if (want === text && front.base !== want) {
+            front.base = want;
+            cannot = null;
+            front.say?.({ kind: 'settle' });
+            return turn();
+          }
+        }
+      }
+      draw();
+    }
+
+    const leave = () => starter.leave();
+    globalThis.window?.addEventListener(LEAVING, leave);
+    const mine = {
+      state,
+      /** 画面上现在是哪一份 { text, version?, trial }；没有在跑的是 null。 */
+      shown: () => (front ? about(front) : null),
+      /** 重来一次：停着的接着跑，上次卡住了的「仍要运行」，在跑的整页重新载入。 */
+      again() {
+        off = null;
+        cannot = null;
+        if (back?.how === 'held') return starter.force(back.id);
+        if (back) drop(back);
+        if (now !== null) void begin();
+        draw();
+      },
+      /** 停下，直到 again；文件变了也不自己跑。 */
+      stop() {
+        off = { reason: 'asked', text: null };
+        turn();
+      },
+      /** 试着看看 `text`（整份文字）；null 是不试了。采纳写进文件以后不用另说。 */
+      trial(text) {
+        trial = text;
+        cannot = null;
+        turn();
+      },
+      /** 看第 `version` 版；null 回到现在。回答换过去了没有（后来又要看别的是 false）；没有那一版会抛错。 */
+      async look(version) {
+        const mine = ++looks;
+        const text = version === null ? null : await read(version);
+        if (ended || mine !== looks) return false;
+        if (version !== null && typeof text !== 'string') throw new ArtifactError('not_found', '那一版没有这份网页');
+        old = version === null ? null : { version, text };
+        turn();
+        return true;
+      },
+      hand: {
+        /** 一直算数的一句（InsideHears 里的 marks、select、follow、skin、listen、point 这些）：现在就说，整页重来以后再说一遍。
+         *  `what` 是那句话，或 (shown) => 那句话：编号跟着文字走的给函数，画面换了一份就重算，变了才说。null 是以后不用再说。 */
+        set(name, what) {
+          if (what === null) return void sets.delete(name);
+          sets.set(name, what);
+          for (const one of [front, back]) {
+            if (!one?.say) continue;
+            const message = make(what, one);
+            one.sent.set(name, JSON.stringify(message));
+            one.say(message);
+          }
+        },
+        /** 只说一次，对看得见的那一个；没有是 false。 */
+        say(message) {
+          if (message.kind === 'patch' || message.kind === 'settle') throw new Error('换内容用 trial、look，不直接对框里说');
+          if (!front?.say) return false;
+          if (message.kind === 'ring') front.rings.push(message.up); // 先记下：框当场就答
+          front.say(message);
+          return true;
+        },
+      },
+      detach() {
+        if (ended) return;
+        ended = true;
+        for (const one of [front, back]) {
+          clock.clearTimeout(one?.asked?.timer);
+          one?.frame?.close();
+        }
+        still?.close();
+        starter.end();
+        page.remove();
+        globalThis.window?.removeEventListener(LEAVING, leave);
+        bound = null;
+      },
+    };
+    bound = { turn, detach: mine.detach };
+    turn();
+    say();
+    return mine;
+  }
+
+  return {
+    capability: { attach },
+    take(event) {
+      const next = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
+      if (!next || next.text === null || next.text === now) return; // 文件没了：画面留着
+      now = next.text;
+      bound?.turn();
+    },
+    close: () => bound?.detach(),
+  };
+}
