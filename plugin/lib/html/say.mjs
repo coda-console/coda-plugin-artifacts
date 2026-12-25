@@ -11,8 +11,10 @@ const KINDS = {
   ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((level) => [`h${level}`, '标题'])),
 };
 export const quoted = (words, most = 60) => (words ? `「${oneLine(words, most)}」` : '');
-/** 一样东西怎么叫：`按钮「立即报名」`；没有叫法的标签只说字，字也没有就是 `<div>`。标签名是网页说的：不像标签名的（带着换行、引号）不照抄，说「一块」。 */
-export const kindOf = (tag, words) => `${Object.hasOwn(KINDS, tag) ? KINDS[tag] : ''}${quoted(words, 30)}` || (/^[a-z0-9-]+$/.test(tag) ? `<${tag}>` : '一块');
+/** 标签名是网页说的：不像标签名的（带着换行、引号）不照抄。 */
+const tagged = (tag) => (/^[a-z0-9-]+$/.test(tag) ? `<${tag}>` : '一块');
+/** 一样东西怎么叫：`按钮「立即报名」`；没有叫法的标签只说字，字也没有就是 `<div>`。 */
+export const kindOf = (tag, words) => `${Object.hasOwn(KINDS, tag) ? KINDS[tag] : ''}${quoted(words, 30)}` || tagged(tag);
 
 const levelOf = (one) => (/^h[1-6]$/.test(one.tag) ? Number(one.tag[1]) : 0);
 const LAID = new Set(['template', 'svg']); // 里面的标题不在页面上
@@ -61,5 +63,5 @@ export function labelOf(text, location) {
   if (!blank) return kindOf(one.tag, one.words);
   const section = one === was ? null : sectionOf(one);
   if (section) return `「${oneLine(section.words, 30)}」这一节的空白处`;
-  return `第 ${one === was ? was.line : lineOf(pageOf(text), one.start)} 行 <${one.tag}> 的空白处`;
+  return `第 ${one === was ? was.line : lineOf(pageOf(text), one.start)} 行 ${tagged(one.tag)} 的空白处`;
 }

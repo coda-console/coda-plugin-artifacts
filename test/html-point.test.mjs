@@ -175,6 +175,13 @@ test('最坏的情形：几项都很长、都要转义，整个 location 仍不�
     };
     const place = anchorFrom(text, at);
     longest = Math.max(longest, JSON.stringify(place).length);
+    // 说不准的、又删掉了，记上一笔没了，还放得下。
+    if (round % 50 === 0 && place.element) {
+      const unsure = { ...place, ...anchorOf(text, one.n, { seen: place.element.seen, view: place.view, sure: 'guess' }) };
+      const { location: lost } = followAnchor(unsure, text, '<title>都删了</title>');
+      assert.equal(lost.element.gone.length, 5);
+      longest = Math.max(longest, JSON.stringify(lost).length);
+    }
     const { seen } = place.element;
     if (at.empty && !place.view.beside) dropped.beside += 1;
     if (seen) {

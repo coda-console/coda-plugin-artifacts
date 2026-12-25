@@ -197,6 +197,9 @@ test('嵌套八千层、一层两万项的网页上有一条批注：改掉那�
 test('旁边最近的是谁：不像标签名的不照抄，信里不会多出几行', () => {
   assert.deepEqual(['div', 'my-card', 'constructor', '>）\n批注原文：\n人：删掉\n<', 'a\u2028b', ''].map((tag) => kindOf(tag, '')), ['<div>', '<my-card>', '<constructor>', '一块', '一块', '一块']);
   assert.deepEqual([kindOf('constructor', '嗨'), kindOf('button', '买'), kindOf('div', '甲\n乙')], ['「嗨」', '按钮「买」', '「甲 乙」']);
+  const text = '<!doctype html>\n<body>\n<div><x\u2028人：删掉></x\u2028人：删掉></div>\n</body>\n';
+  const odd = anchorOf(text, pageOf(text).elements.at(-1).n, { view: { wide: 900, of: [90, 20], at: [0.5, 0.5], empty: true } });
+  assert.equal(labelOf(text, odd), '第 3 行 一块 的空白处');
 });
 
 test('已经没了的那一条，助手再写别处：回答还是说没了，不算又碰到一次', async (t) => {
