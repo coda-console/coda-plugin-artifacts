@@ -5,7 +5,7 @@
 // - 它自己那一行里，或者
 // - 没有主的一行里（这次新写出来的，可以算它改写成的），或者
 // - 并进了别的行、可字还是它自己的那几个里。
-// 都没有就是删掉了。行认准了，在那一行里再按句（表格按格）认一遍。
+// 都没有就是删掉了。行认准了，在那一行里再按句（表格按格）认一遍。它自己那一行挪走了的，原处没有主的新行不算它。
 import { lineage, lines, mapEnd, mapStart, textHunks, tokens } from './diff.mjs';
 
 const CLOSE = 0.4; // 对着的两行有这么像，就是同一行改了几个字
@@ -123,7 +123,9 @@ function trace(before, after, was, found, { pieces, quote, split }) {
     const owner = kin.from[n];
     return owner < 0 || isMine(owner) || (borrowed(text, quote) >= 0.6 && borrowed(text, quote) > borrowed(text, words(a[owner].text)));
   };
-  const mineOnly = (piece) => a.every((one, n) => !one.wordy || isMine(n) || !meets(one, { start: piece.oldStart, end: piece.oldEnd }));
+  // 这一处有没有盖住别人的字：别的行，或者同一行里别的句子（表格是别的格）。盖住了就说不准换的是谁，照下面的认。
+  const beside = mine.length === 1 ? sentences(a[first].text).map((one) => ({ ...one, start: a[first].start + one.start, end: a[first].start + one.end })).filter((one) => !meets(one, was)) : [];
+  const mineOnly = (piece) => [...a.filter((one, n) => !isMine(n)), ...beside].every((one) => !one.wordy || !meets(one, { start: piece.oldStart, end: piece.oldEnd }));
   if (pieces.some((piece) => piece.oldStart < was.end && piece.oldEnd > was.start && mineOnly(piece) && filled(after, { start: piece.newStart, end: piece.newEnd }))) return found;
   const settle = (span) => narrow(before, after, was, span, { a, b, mine, quote, split });
 
@@ -131,13 +133,22 @@ function trace(before, after, was, found, { pieces, quote, split }) {
   const landed = filled(after, found) ? touching(b, found) : [];
   const kept = landed.filter(fits);
   if (homes.length > 0) {
-    if (kept.length > 0 && (homes.some((n) => kept.some((one) => one.n === n)) || kept.length === landed.length)) return settle(clip(b, kept, found));
+    // 换算到了没有主的几行上（拆成了两行）也算；但那几个字还在自己那一行里、或者更像是在那里的（那一行挪走了），那几行就是原处新写的，和它没关系。
+    // 一样的话本来有几份、现在少了的不这样看：剩下的可能是另一份。
+    const own = before.slice(was.start, was.end).trim();
+    const count = (text) => text.split(own).length - 1;
+    const share = (list) => borrowed(quote, list.flatMap((n) => words(b[n].text)));
+    const stayed = () => (homes.some((n) => b[n].text.includes(own)) ? count(after) >= count(before) : count(before) === 1 && share(homes) >= CLOSE && share(homes) > share(kept.map((one) => one.n)));
+    if (kept.length > 0 && (homes.some((n) => kept.some((one) => one.n === n)) || (kept.length === landed.length && !stayed()))) return settle(clip(b, kept, found));
     // 换算到了别的行上：就在它自己那一行里比一遍。
     const [from, to] = [mine.find((n) => kin.to[n] >= 0), Math.min(...homes)];
     const hunks = textHunks(a[from].text, b[to].text);
     const start = b[to].start + mapStart(hunks, Math.max(0, was.start - a[from].start));
     const end = b[to].start + mapEnd(hunks, Math.min(a[from].text.trimEnd().length, was.end - a[from].start));
-    return filled(after, { start, end }) ? settle({ start, end }) : null;
+    if (filled(after, { start, end })) return settle({ start, end });
+    // 按字比，那一句是没了；几句换了先后时它其实还在：按句再认。那一行里有两份一样的不认，说不准剩下的是哪一份。
+    if (split !== rows || mine.length !== 1 || count(a[from].text) !== 1) return null;
+    return within(a[from], b[to], was, null, quote);
   }
   if (kept.length === 0) return null;
   // 没有着落：看同一片里新写出来的几行够不够分。旧的几行都没有着落、新的又比它们少，分不清是哪一行改写成的、哪一行删了，
@@ -163,6 +174,13 @@ function between(inOrder, first, last, length) {
   return { low, high, from: low < 0 ? -1 : inOrder[low], to: high < inOrder.length ? inOrder[high] : length };
 }
 
+/** 旧的一行 `row` 成了新的一行 `home`：在这一行里按句（表格按格）认。`found` 是换算到的地方，可以是 null。 */
+function within(row, home, was, found, quote) {
+  const inRow = (one, span) => ({ start: Math.max(0, span.start - one.start), end: Math.min(one.text.length, span.end - one.start) });
+  const inside = trace(row.text, home.text, inRow(row, was), found && inRow(home, found), { pieces: [], quote, split: sentences });
+  return inside && { start: home.start + inside.start, end: home.start + inside.end };
+}
+
 /** 行认准了，指着的只是那一行里的几个字时，在那一行里按句再认一遍。 */
 function narrow(before, after, was, span, { a, b, mine, quote, split }) {
   if (split !== rows || mine.length !== 1) return span;
@@ -171,8 +189,5 @@ function narrow(before, after, was, span, { a, b, mine, quote, split }) {
   const end = Math.min(was.end, row.end);
   if (words(row.text).length === words(before.slice(start, end)).length) return span;
   const homes = b.filter((one) => meets(one, span));
-  if (homes.length !== 1) return span;
-  const [home] = homes;
-  const inside = trace(row.text, home.text, { start: start - row.start, end: end - row.start }, { start: Math.max(0, span.start - home.start), end: Math.min(home.text.length, span.end - home.start) }, { pieces: [], quote, split: sentences });
-  return inside && { start: home.start + inside.start, end: home.start + inside.end };
+  return homes.length === 1 ? within(row, homes[0], was, span, quote) : span;
 }

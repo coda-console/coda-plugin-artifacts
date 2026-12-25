@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：别人改到批注说的那段上、或紧挨着它时，直接用 `trace` 回答的位置
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/tracker.ts` | 别人改的几处碰到或紧挨着引文时，用 `trace` 的回答，不再只照改动段换算：前一句删了、后一句开头正好是同样的字，不会指着后一句里那几个字、还存下来。引文一字没动、只是换了地方的，停下来不按旧锚重找，认不出了就存一次新锚。人自己打字的走法没变。 |
+
 ## 2026-12-26：批注说的那段删掉了就是没了，不挂到隔壁
 
 路径相对 `packages/`。

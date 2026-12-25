@@ -123,6 +123,20 @@ test('一版一版跟着走：自己删掉以后，别人改了长得像的隔�
   assert.equal(markdownFormat.anchorTouched(gone.location, text(near), text(quote, near)).touched, true);
 });
 
+test('挪走时又改了几个字、原处换成新的一句：跟着挪走的走；一样的话有两份、都还在的也不跟到新写的上，换掉一份的跟到换成的那句', () => {
+  const [a, b, c, d] = SAY;
+  const [fresh] = NEW;
+  const said = (one) => one?.replace(/。$/, '');
+  for (const form of ['段落', '列表项', '一段里的句子']) {
+    const say = (before, after, from) => said(goes(doc(form, before), doc(form, after), c, { from }));
+    assert.equal(say([a, b, d, c], [few(c), a, b, d, fresh]), said(few(c)), `${form}，往前挪`);
+    assert.equal(say([a, c, b, d], [a, fresh, b, d, few(c)]), said(few(c)), `${form}，往后挪`);
+    const twice = doc(form, [a, b, c, c, d]);
+    assert.equal(say([a, b, c, c, d], [c, a, b, c, fresh, d], twice.lastIndexOf(c)), said(c), `${form}，两份都还在`);
+    assert.equal(say([a, b, c, c, d], [a, b, fresh, c, d]), said(fresh), `${form}，换掉一份`);
+  }
+});
+
 test('随机：删掉一处、别处随便补半句或改几个字，从不挂到别的话上；没删的都还在自己那一处', () => {
   const { next, int: pick } = random(20);
   for (let round = 0; round < 600; round += 1) {
