@@ -8,6 +8,15 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：批注说的那段删掉了就是没了，不挂到隔壁
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 文字工具加 `trace`：一段字在改动之后是哪一段，另认清它那一行还在不在；删掉了回答 `null`。 |
+| `markdown-editor/src/tracker.ts` | 引文连着旁边的字一起换掉、或整段没了时，照 `trace` 看是不是删了：删了就脱开，不跟到旁边那一行这次添的字上；那时按锚会找到的隔壁一处记着，不当成它，也不把那一处存下。 |
+
 ## 2026-12-26：框里的网页没人点，开不了网址；要地址一直没回音时不卡住后面的
 
 路径相对 `packages/`。

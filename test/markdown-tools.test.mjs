@@ -9,7 +9,7 @@ import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
 import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
-import { locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { locateLine as locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { failRename } from './support/faults.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
 
@@ -235,6 +235,78 @@ test('锚：整份重写删掉了批注那一行，别的行里有同样的话�
   assert.equal((await env.write({ content: '1 先看日志。\n3 先看日志（75）。\n', hash })).written, true);
   assert.deepEqual((await env.comments.thread(env.id, other.id)).location.text, anchor, '锚照旧');
   assert.equal(await anchorText(env, other), null, '显示脱开');
+});
+
+const [KEPT, GONE, LAST] = ['每周五下午把这周的数字填进表里。', '遇到报错先重启一次，再把日志发给值班的人。', '客户的名字不要写进公开的文档。'];
+const HALF = '每周五下午把这周的数字填进表里，记得留个记录。';
+
+test('锚：自己这条说的那段删了、挨着的一段又补了半句——三种写法都说没了，账不动，恢复后回到原来那段', async (t) => {
+  const text = (...list) => `# 说明\n\n${list.join('\n\n')}\n`;
+  const ways = [(hash) => ({ hash, content: text(HALF, LAST) }), () => ({ edits: [{ old: `${KEPT}\n\n${GONE}`, new: HALF }] }), () => ({ edits: [{ old: KEPT, new: HALF }, { old: `${GONE}\n\n`, new: '' }] })];
+  for (const way of ways) {
+    const env = await start(t, text(KEPT, GONE, LAST));
+    const own = await comment(env, GONE);
+    const other = await comment(env, '先重启一次');
+    await env.comments.send(env.id, own.id, { session: 's1' });
+    const { hash } = await env.read();
+    const done = await env.write({ item: own.id, ...way(hash) });
+    assert.equal(await textNow(env), text(HALF, LAST));
+    assert.deepEqual(done.anchor, { status: 'detached', quote: GONE });
+    assert.deepEqual(done.touchedAnchors, [{ thread: other.id, quote: '先重启一次', status: 'detached' }]);
+    assert.deepEqual((await env.comments.thread(env.id, own.id)).location, own.location, '账不动');
+    await person(env, text(KEPT, GONE, LAST));
+    assert.equal(await anchorText(env, own), GONE);
+  }
+});
+
+test('锚：那一段删了、隔壁有一句长得像的——当场说没了，账不动；下一封信也说没了，另写明像的那句是猜的；同一条接着改别处还是说没了', async (t) => {
+  const near = '五个人以内，共用一份账单，随时能退。';
+  const quote = '十个人以内，共用一份账单，随时能退。';
+  const env = await start(t, `# 价钱\n\n${quote}\n\n${near}\n\n别的话。\n`);
+  const own = await comment(env, quote);
+  const other = await comment(env, '十个人以内，共用一份账单');
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  await env.read();
+  const done = await env.write({ item: own.id, edits: [{ old: `${quote}\n\n`, new: '' }] });
+  assert.deepEqual(done.anchor, { status: 'detached', quote });
+  assert.deepEqual(done.touchedAnchors, [{ thread: other.id, quote: '十个人以内，共用一份账单', status: 'detached' }]);
+  const more = await env.write({ item: own.id, edits: [{ old: '别的话。', new: '换一句别的话。' }] });
+  assert.deepEqual(more.anchor, { status: 'detached', quote });
+  assert.deepEqual((await env.comments.thread(env.id, own.id)).location, own.location, '账不动');
+  await env.comments.reply(env.id, own.id, '再看一眼');
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  assert.match(env.mock.told.at(-1).text, new RegExp(`锚点：原文已经改过或删掉，定不到位置；原引文「${quote}」；凭相近的字猜，可能是第 3 行「${near}」，不一定是它`));
+});
+
+test('锚：表格两行同一格的字一样，删了批注那一行——说没了，不挂到另一行上', async (t) => {
+  const row = (name) => `| ${name} | 每人每月 30 元 | 按年付款，随时能退，开正式发票 |\n`;
+  const env = await start(t, `| 名字 | 价钱 | 说明 |\n| --- | --- | --- |\n${row('团队版')}${row('企业版')}`);
+  const [own, other] = [await comment(env, '每人每月 30 元'), await comment(env, '每人每月 30 元')];
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  await env.read();
+  const done = await env.write({ item: own.id, edits: [{ old: row('团队版'), new: '' }] });
+  assert.equal(done.anchor.status, 'detached');
+  assert.equal(done.touchedAnchors[0].status, 'detached');
+  for (const one of [own, other]) assert.deepEqual((await env.comments.thread(env.id, one.id)).location, one.location);
+});
+
+test('锚：批注写下以后才照着抄出来的一行——原来那行删了，接着改别处账也不动，信里写明是猜的', async (t) => {
+  const row = (name) => `| ${name} | 每人每月 30 元 | 按年付款，随时能退，开正式发票，合同和发票都从网页上自己下载，不用找客服 |\n`;
+  const env = await start(t, `| 名字 | 价钱 | 说明 |\n| --- | --- | --- |\n${row('团队版')}\n别的话。\n`);
+  const own = await comment(env, '每人每月 30 元');
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  await env.read();
+  // 那一行够长，后面抄出一行来，批注记的前后文没有变：账上不知道有两处。
+  for (const [old, now] of [[row('团队版'), row('团队版') + row('企业版')], [row('团队版'), ''], ['别的话。', '换一句别的话。']]) {
+    const { location } = await env.comments.thread(env.id, own.id);
+    const done = await env.write({ item: own.id, edits: [{ old, new: now }] });
+    if (now.includes('团队版')) continue;
+    assert.equal(done.anchor.status, 'detached');
+    assert.deepEqual((await env.comments.thread(env.id, own.id)).location, location, '账不动');
+  }
+  await env.comments.reply(env.id, own.id, '再看一眼');
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  assert.match(env.mock.told.at(-1).text, /定不到位置；原引文「每人每月 30 元」；凭相近的字猜，可能是第 3 行「每人每月 30 元」，不一定是它/);
 });
 
 test('写入途中同一会话的另一次写插进来：照新内容重来，两边的字都在；一直在变就放弃；人插进来的回 stale', async (t) => {
