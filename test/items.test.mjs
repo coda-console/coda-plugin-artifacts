@@ -1,11 +1,14 @@
 // 条目（线程的一轮交办，plugin/lib/items.mjs）：编号、状态机的纯函数，交出时开一轮（批注存储），视图看到的线程形状不变。
 // 写入归属、回报结果、关闭兜底的测试接在后面（同一个文件）。docs/module-api.md 第 10 节「条目」。
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { chmodSync } from 'node:fs';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { STATES, attribute, bookLetter, currentRound, endRound, itemId, listItems, materialize, newRound, parseItem, planRound, recordsOf } from '../plugin/lib/items.mjs';
 import { baselineEnv } from './support/baseline.mjs';
+import { waitFor } from './support/mock-coda.mjs';
 
 const at = '2026-12-16T08:00:00.000Z';
 const letter = (n, to = 's1') => ({ letter: `l-${n}`, from: 's1', to, at });
@@ -138,6 +141,88 @@ test('并发的同一次交出（连点）共用一次 tell，只开一轮', asy
   await Promise.all([env.comments.send(env.id, thread.id, { session: 's1' }), env.comments.send(env.id, thread.id, { session: 's1' })]);
   assert.equal(env.mock.told.length, 1);
   assert.deepEqual((await env.comments.items(env.id)).items.map((one) => [one.item, one.state]), [[`${thread.id}#1`, 'delivered']]);
+});
+
+/**
+ * 两次一起交出，后一次读版本记录时卡住，等前一次整个做完（发信、落账）才往下走。回答两次的结果。
+ * 按是哪一次调用来认，不按第几次读：机器忙时第二次读可能是前一次落账的那次。
+ */
+async function lateTwin(env, once, between = async () => {}) {
+  const who = new AsyncLocalStorage();
+  const read = env.buffer.itemVersions.bind(env.buffer);
+  let early;
+  let held = false;
+  env.buffer.itemVersions = async (id) => {
+    if (who.getStore() === 'late' && !held) {
+      held = true;
+      await early.catch(() => {});
+      await between();
+    }
+    return read(id);
+  };
+  early = who.run('early', once);
+  const results = await Promise.allSettled([early, who.run('late', once)]);
+  env.buffer.itemVersions = read;
+  assert.ok(held, '后一次没走到卡住的地方，这个用例什么都没摆出来');
+  return results;
+}
+
+test('连点两下，后到的那次读得慢、前一次都落完账了它才往下走：也只发一封；之后再点照旧重发', async (t) => {
+  const env = await baselineEnv(t);
+  const thread = await env.comments.create(env.id, onElement(['e3'], '改成红色'));
+  const results = await lateTwin(env, () => env.comments.send(env.id, thread.id, { session: 's1' }));
+  assert.deepEqual(results.map((one) => one.value?.agent), [{ status: 'delivered' }, { status: 'delivered' }]);
+  assert.equal(env.mock.told.length, 1);
+  assert.deepEqual((await env.comments.items(env.id)).items.map((one) => [one.item, one.letters.length]), [[`${thread.id}#1`, 1]]);
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.equal(env.mock.told.length, 2, '前一次做完以后才点的，是再发一次');
+});
+
+test('连点两下，中间批注指着的那样东西被改了字：交的还是同一次，只发一封', async (t) => {
+  const env = await baselineEnv(t);
+  const thread = await env.comments.create(env.id, onElement(['e3'], '改成红色'));
+  await lateTwin(env, () => env.comments.send(env.id, thread.id, { session: 's1' }),
+    () => env.buffer.write(env.id, [{ op: 'update', path: 'elements/e3', patch: { text: '两下之间改的字' } }], { actor: 'person', session: 's1' }));
+  assert.equal(env.mock.told.length, 1);
+});
+
+test('前一封还在路上、人又说了一句再点：是另一次交出，新的那句要发到', async (t) => {
+  let arrive;
+  const env = await baselineEnv(t, { tell: () => new Promise((resolve) => { (arrive ??= []).push(() => resolve({ told: true })); }) });
+  const thread = await env.comments.create(env.id, onElement(['e3'], '改成红色'));
+  const first = env.comments.send(env.id, thread.id, { session: 's1' });
+  await waitFor(() => arrive?.length === 1);
+  await env.comments.reply(env.id, thread.id, '再宽一点');
+  const second = env.comments.send(env.id, thread.id, { session: 's1' });
+  await waitFor(() => arrive.length === 2);
+  for (const one of arrive) one();
+  await Promise.all([first, second]);
+  assert.match(env.mock.told.at(-1).text, /再宽一点/);
+});
+
+test('送到了但账没写成、人改了那句再发：改后的话要发出去', async (t) => {
+  let lock;
+  const env = await baselineEnv(t, { tell: () => (lock?.(), { told: true }) });
+  const thread = await env.comments.create(env.id, onElement(['e3'], '改成红色'));
+  const dir = join(env.state, 'files', env.id);
+  lock = () => chmodSync(dir, 0o500); // 信发出去的那一刻起账写不进
+  await assert.rejects(env.comments.send(env.id, thread.id, { session: 's1' }), { code: 'internal' });
+  chmodSync(dir, 0o700);
+  lock = null;
+  await env.comments.edit(env.id, thread.id, thread.messages[0].id, '改成蓝色');
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.match(env.mock.told.at(-1).text, /改成蓝色/);
+});
+
+test('连点两下而没送到：后到的那次得到同一个失败，不自己再发；之后再点照常发', async (t) => {
+  let answers = 0;
+  const env = await baselineEnv(t, { tell: () => ({ told: (answers += 1) > 1 }) });
+  const thread = await env.comments.create(env.id, onElement(['e3'], '改成红色'));
+  const results = await lateTwin(env, () => env.comments.send(env.id, thread.id, { session: 's1' }));
+  assert.deepEqual(results.map((one) => one.reason?.code), ['unavailable', 'unavailable']);
+  assert.equal(env.mock.told.length, 1);
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.equal(env.mock.told.length, 2);
 });
 
 test('没送到：不开轮次，线程也不变', async (t) => {
