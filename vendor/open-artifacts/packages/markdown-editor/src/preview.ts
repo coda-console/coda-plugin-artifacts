@@ -445,7 +445,8 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, open
       const range = document.createRange();
       range.selectNodeContents(element);
       const last = [...range.getClientRects()].findLast((rect) => rect.width > 0);
-      const { right } = element.getBoundingClientRect();
+      // 正文右边留的白也能用；表格、代码块里右边是别的格子。
+      const right = element.closest('.md-table, pre') ? element.getBoundingClientRect().right : scroller.getBoundingClientRect().right - 8;
       return last && last.right < right ? { left: last.right, top: last.top, right, bottom: last.bottom } : null;
     },
     lines(top, bottom) {

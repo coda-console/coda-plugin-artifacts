@@ -171,8 +171,7 @@ export function sourceSheet(view: EditorView): Sheet {
     tail({ to }) {
       if (to > view.state.doc.length) return null;
       const end = view.coordsAtPos(view.state.doc.lineAt(to).to, -1);
-      const { right } = view.contentDOM.getBoundingClientRect();
-      const edge = right - (parseFloat(getComputedStyle(view.contentDOM).paddingRight) || 0);
+      const edge = view.scrollDOM.getBoundingClientRect().right - 8; // 正文右边留的白也能用
       return end && end.right < edge ? { left: end.right, top: end.top, right: edge, bottom: end.bottom } : null;
     },
     lines(top, bottom) {
