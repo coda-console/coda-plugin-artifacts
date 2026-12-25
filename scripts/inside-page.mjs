@@ -143,12 +143,13 @@ function checks(SKIN) {
     $('more').open = false; await frames(2); same('收起来'); $('more').open = true; await frames(2); same('又打开');
     $('title').style.opacity = 0; await frames(2); same('全透明'); $('title').style.opacity = ''; await frames(2);
     $('slide').style.transform = 'translateX(200px)';
-    await null; // 手先排上，每一帧里它在前、我们在后；要在同一帧里核，出了这一帧 Chrome 会自己把滑动往前推
+    await wait(0); // 出了这一帧再排：手已经排上下一帧，以后每帧都它先量、我们后核。要在同一帧里核，出了帧 Chrome 会自己把滑动往前推
     for (let i = 0; i < 20; i += 1) { await frames(1); same(`滑着的第 ${i} 帧`); }
     await rest(500); same('滑完了');
     document.documentElement.style.zoom = 1.2; await rest(600); same('整页放大'); document.documentElement.style.zoom = ''; await rest(600); same('缩回来'); // WebKit 里滑过去的那个会跟着再滑一次，0.4 秒
     $('fixed').style.bottom = '200px'; await frames(2); same('固定的换了地方');
-    document.adoptedStyleSheets = [Object.assign(new CSSStyleSheet(), {})]; document.adoptedStyleSheets[0].replaceSync('#title{margin-top:90px}'); await rest(450); same('没有动静的改动'); document.adoptedStyleSheets = [];
+    await rest(500); // 等手歇下：下面这处改动没有动静，要靠它歇着时自己回头看
+    document.adoptedStyleSheets = [Object.assign(new CSSStyleSheet(), {})]; document.adoptedStyleSheets[0].replaceSync('#title{transform:translateY(30px)}'); await rest(450); same('没有动静的改动'); document.adoptedStyleSheets = [];
     const [parent, next, el] = [$('lead').parentNode, $('lead').nextSibling, $('lead')];
     el.remove(); await frames(8); same('拿掉了'); parent.insertBefore(el, next); await rest(200); same('放回来');
     const main = $('main').innerHTML; $('main').innerHTML = ''; await rest(200); same('清空了'); $('main').innerHTML = main; await rest(200); same('重画了');
