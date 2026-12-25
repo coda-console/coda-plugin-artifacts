@@ -10,7 +10,7 @@ import { asideOf, reasonsOf, setAside } from './file-groups.mjs';
 import { fileDir, fileIdOf, inside, tempPathOf } from './files.mjs';
 import { listFiles } from './find-files.mjs';
 import { allFormats, formatFor, formatNamed } from './formats/index.mjs';
-import { folded, planName, stemOf } from './names.mjs';
+import { folded, planName, stemOf, tooLong } from './names.mjs';
 
 const SHOWN = 50; // 每种格式先给这么多个，收起来的另算这么多个；搜到的也最多这么多
 const MAX_TITLES = 5000; // 搜索时最多读这么多份的标题，再多的只按路径搜
@@ -61,7 +61,7 @@ function remembering() {
 async function placeNew(path, text) {
   const temp = tempPathOf(path);
   try {
-    await writeFile(temp, text);
+    await writeFile(temp, text, { flag: 'wx' });
     await link(temp, path).catch((error) => {
       throw NO_LINKS.has(error.code) ? new BufferError('unavailable', '没有建成：这个文件夹所在的磁盘不支持硬链接，请建在别处') : error;
     });
@@ -297,6 +297,7 @@ export function createHome({ state, list = listFiles, now = () => performance.no
       const stem = stemOf(format.home, name) || name;
       const { reason, ...place } = await landing(checkout, dirname(real), format, stem);
       if (reason) return refuse(reason);
+      if (!place.exists && tooLong(basename(place.path))) return refuse('文件名太长了，改短一点再另存');
       if (dry) return { state: 'ready', format: format.name, title: content.title ?? stem, ...place };
       return place.exists ? place : put(checkout, place.path, content.text(content.title ?? stem));
     },

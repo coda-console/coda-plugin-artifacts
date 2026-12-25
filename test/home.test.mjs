@@ -469,6 +469,14 @@ test('/adopt：不是白板的、读不完整的、太大的、在外面的说�
     const real = await ask('/adopt', { path });
     assert.deepEqual([real.status, real.body.error.message, await read(path.replace('.json', '.board.json'))], [422, body.reason, null]);
   }
+  // 写回时的临时文件名比正式的长 17 个字符：正好装得下的能另存，再长一个就先说，不等真存了才失败。
+  const [fits, over] = [227, 228].map((length) => 'a'.repeat(length));
+  for (const stem of [fits, over]) await add(`${stem}.json`, board('长'));
+  assert.equal((await ask('/adopt', { path: `${fits}.json`, dry: true })).body.state, 'ready');
+  assert.deepEqual((await ask('/adopt', { path: `${fits}.json` })).body, { path: `${fits}.board.json`, exists: false });
+  assert.deepEqual((await ask('/adopt', { path: `${over}.json`, dry: true })).body, { state: 'refused', reason: '文件名太长了，改短一点再另存' });
+  const late = await ask('/adopt', { path: `${over}.json` });
+  assert.deepEqual([late.status, late.body.error.message, await read(`${over}.board.json`)], [422, '文件名太长了，改短一点再另存', null]);
   for (const path of ['链.json', join(state, '外.json'), relative(workspace, join(state, '外.json'))]) assert.equal((await ask('/adopt', { path, dry: true })).body.reason, '外.json 不在这个工作目录里', path);
   await add('a.md');
   await add('b.board.json', board('b'));
