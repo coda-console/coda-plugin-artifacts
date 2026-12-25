@@ -307,7 +307,7 @@ export async function toolsChecks(h) {
       await sleep(200);
       const seen = await ev(`(() => {
         const bar = document.querySelector('.ca-chrome .cc-bar[data-mode="review"]'), box = bar.getBoundingClientRect();
-        const out = [...bar.querySelectorAll('[data-id]')].filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id);
+        const out = [...bar.querySelectorAll('[data-id]')].filter((n) => n.getClientRects().length).filter((n) => { const r = n.getBoundingClientRect(); return r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.left < 0 || r.right > innerWidth; }).map((n) => n.dataset.id);
         const small = [...bar.querySelectorAll('button')].filter((n) => n.getClientRects().length && (n.offsetWidth < 44 || n.offsetHeight < 44)).map((n) => n.dataset.id);
         return { out, small, over: bar.scrollWidth - bar.clientWidth, said: bar.innerText.replace(/\\s+/g, ' ') };
       })()`);

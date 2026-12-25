@@ -11,7 +11,7 @@
  */
 import type { BlockId, ChromeState, Layer } from './index.ts';
 
-export interface RuleState extends Omit<ChromeState, 'away'> {
+export interface RuleState extends Omit<ChromeState, 'away' | 'tucked'> {
   /** 交过内容的块。 */
   has: readonly BlockId[];
 }

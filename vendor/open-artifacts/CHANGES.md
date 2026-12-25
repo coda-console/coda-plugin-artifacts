@@ -857,6 +857,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/index.ts`、`chrome/mount.ts`、`collab/version-chrome.ts` | 看旧版本那一条多带 `restoring`：从点下去到写完（先存没存的、重读版本列表、写），那一颗写「正在恢复…」、点不动。原来这一段界面什么都不变，再点也不理。 |
+| `editor-kit/src/chrome/{index,place,mount,styles}.ts`、`README.md` | 底边上方能一直留一句话（`notice`，可带一颗按钮，iPhone 上跟着滑动藏）；编辑器能说调整停右边后内容至少留多宽（`tuneKeeps`，留不出停下面）；名字旁的话能标成一直在的（`standing`，跟左上一起滑动隐藏）。没有用到这三样的地方，界面不变。 |
 
 ## 2026-12-25：机器慢时收起「调整」，正文照样回到打开前
 
@@ -943,3 +944,23 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/styles.ts` | 名字紧贴返回箭头的那条规则只在箭头露着时生效（箭头收着时还在节点里，原来照样命中）。 |
+
+## 2026-12-25：iPhone 上划了藏、点空处出来
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{swipe,mount,styles,index,examples}.ts`、`README.md` | 三种格式一条规矩：划过 8px 藏，停下来不自己回来，点空处只管出来；正用着工具的那一颗不藏，放下工具、点「完成」、换了文件时一起出来。前面记着的「抬手回来」「往回滚出来」「到顶到底出」「内容变短出来」「点空白切换」都去掉了。`Chrome.motion` 换成 `swiped`、`tapped`、`hold`。左上名字旁没有「返回」时，名字左右留白一样宽。 |
+| `whiteboard-editor/src/services/blank-tap.ts`（新增）、`tools/{select,old-version}.ts`、`chrome/tools.ts` | 画布上点到没有元素的地方时告诉外框。 |
+
+## 2026-12-26：外框能整套收起
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/tuck.ts`（新增） | 收起的规矩：人收的、开始用内容自己让开的、指一处时让开的各算各的；哪几块让开、细条出不出；收着时来了什么新的、那一句怎么说。 |
+| `editor-kit/src/chrome/{mount,styles,index,state,facts,examples}.ts`、`README.md` | Mac：底边末尾一颗「收起」，按了左上、右上、底边一起让开，只留底边正中一条细条，点它或按 ⌘\ 回来；收着时来了新东西，细条变成一句；要人办的话只有那一块出来。收着时看旧版本，左上、右上自己放出来，退出以后照旧收着。「看看」只回了一句就打开那一条。iPhone：右下那一颗后面接着「收起」，和划一下是同一个藏着。记在哪由宿主给（`ChromeOptions.tucked`，一个是或否）；`Chrome.motion` 多 `aside`，多 `toggleTucked()`，`ChromeState` 多 `tucked`，`Assistant.comments` 多 `replies`、`latest`。「只能看」算一直在的话，跟着收；要人办的话挤在一起时名字先缩。 |
+| `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/chrome/{mount.ts,talk.tsx}`、`markdown-editor/src/chrome/{mount.ts,talk.tsx,editor.ts}`、`markdown-editor/src/{document.tsx,main.ts}` | 数出助手回了几句（`agentReplies`）、找出最后回话的那一条（`latestReplied`）交给外框；两个编辑器把记收没收的那一份接上。 |
+| `whiteboard-editor/src/tools/{hit,select,old-version}.ts`、`services/blank-tap.ts`、`chrome/tools.ts` | iPhone 上四角藏着时，点分区里面的空白和点空处一样：只叫回四角，不选中；标题、边框和里面的东西照旧选中。 |

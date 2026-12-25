@@ -18,8 +18,8 @@ export function connectTalk(chrome: Chrome, { comments }: DocEditor): () => void
   };
   let offered = false;
   const draw = (): void => {
-    const { available, open, count, hidden, marked } = comments.state();
-    chrome.assistant({ tune: null, comments: { count } });
+    const { available, open, count, replies, hidden, marked } = comments.state();
+    chrome.assistant({ tune: null, comments: { count, replies, latest: comments.latest } });
     if (available !== offered) {
       offered = available;
       chrome.block('comments', available ? block : null);

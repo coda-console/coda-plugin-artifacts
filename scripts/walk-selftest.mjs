@@ -54,9 +54,7 @@ export const PLANTS = [
   { rule: '点了没反应', as: '（编辑模式里）', pose: 'editing', put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('种子') }], click: '种子' },
   // 文档那一支的滑动检查。
   { rule: '手指按着没藏', as: '（文档）', touch: true, swipe: true, pose: 'long', run: (config) => `(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify('X{opacity:1!important;visibility:visible!important}')}.replace('X', () => ${JSON.stringify(config.fades)}); document.head.append(s); })()` },
-  { rule: '往回滑了没回来', touch: true, swipe: true, dy: 80, pose: 'middle', run: (config) => `(() => { const s = document.createElement('style'); s.textContent = ${JSON.stringify('X{opacity:0!important}')}.replace('X', () => ${JSON.stringify(config.fades)}); document.head.append(s); })()` },
-  { rule: '抬手没回来', as: '（文档到顶）', touch: true, pose: 'away' },
-  { rule: '抬手没回来', as: '（文档滚到中间不算）', touch: true, not: true, pose: 'middle', run: (config) => config.hide ?? `${config.root}.classList.add('away')` },
+  { rule: '藏着自己回来了', touch: true, swipe: true, run: (config) => `(() => { const fades = ${JSON.stringify(config.fades)}; window.addEventListener('touchend', () => setTimeout(() => { const s = document.createElement('style'); s.textContent = 'X{opacity:1!important;visibility:visible!important}'.replace('X', () => fades); document.head.append(s); }, 200), true); })()` },
   // 浮着的条（贴身条、撤销条那种）：里面的按钮太小、整条压住名字，都要红。
   { rule: '点按太小', as: '（浮着的条里）', about: /浮里/, put: [{ attrs: { 'data-ui': '', 'data-place': 'near' }, style: 'left:40px;top:200px;width:120px;height:60px', html: button('浮里', '', 'width:14px;height:14px;padding:0') }] },
   { rule: '互相压住', as: '（浮着的条压住名字）', about: /float/, put: [{ attrs: { 'data-ui': '', 'data-place': 'undo' }, style: 'left:0;top:0;width:200px;height:60px', html: '撤销条' }] },
@@ -79,11 +77,11 @@ export const PLANTS = [
   { rule: '只是看却改了内容', about: /关闭/, as: '（编辑模式里）', pose: 'editing', put: [{ attrs: { 'data-ui': '' }, style: 'left:40px;top:200px', html: button('关闭') }], click: '关闭', run: (config) => `(() => { ${config.root}.querySelector(${JSON.stringify(config.host)}).lastElementChild.addEventListener('click', ${config.mutate}); })()` },
   // 手里拿着工具，Esc 既没放下工具也没收块。
   { rule: 'Esc 没收掉最上面的', as: '（拿着工具）', pose: 'tool', put: [{ attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;bottom:0;width:100%;height:20%', html: '不理 Esc', apart: true }], esc: true, run: () => `window.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopImmediatePropagation(); }, true)` },
-  { rule: '点正文没叫出来', touch: true, blank: true, pose: 'away', run: () => `window.addEventListener('click', (e) => e.stopImmediatePropagation(), true)` },
+  { rule: '点空处没叫出来', touch: true, blank: true, pose: 'away', run: () => `window.addEventListener('click', (e) => e.stopImmediatePropagation(), true)` },
+  { rule: '点一下藏起来了', touch: true, blank: true, run: (config) => `(() => { window.addEventListener('touchend', () => setTimeout(() => ${config.root}.classList.add('cc-away'), 50), true); })()` },
   { rule: '块超高', put: [{ attrs: { 'data-ui': '', 'data-block': 'tune' }, style: 'left:0;bottom:0;width:100%;height:60%', html: '很高' }] },
   // 影子根里面的东西也要摸得到。
   { rule: '点按太小', as: '（影子根里）', about: /影子/, put: [layer('<div class="holder"></div>')], run: (config) => `(() => { const root = ${config.root}.querySelector('.holder').attachShadow({ mode: 'open' }); root.innerHTML = '<button aria-label="影子" style="width:14px;height:14px;padding:0">影</button>'; })()` },
-  { rule: '抬手没回来', touch: true, run: (config) => `(() => { const hide = () => { const n = ${config.root}.querySelector(${JSON.stringify(config.fades)}); if (n && n.style.opacity !== '0') n.style.opacity = '0'; }; hide(); new MutationObserver(hide).observe(${config.root}, { subtree: true, attributes: true, childList: true }); })()` },
 ];
 
 /**

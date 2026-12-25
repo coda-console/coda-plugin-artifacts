@@ -8,22 +8,6 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
-## 2026-12-25：焦点——人看着哪、选着什么报给助手，助手指着的几处画出来
-
-路径相对 `packages/`。
-
-| 文件 | 改动 |
-| --- | --- |
-| `runtime/src/capabilities.ts` | 新增 `FocusCapability` 和 `Sight`、`PointedSpot`；能力表多一项 `focus`。 |
-| `editor-kit/src/focus/`（新增）、`editor-kit/package.json` | 助手指着的几处怎么画，不认识格式：`pointed.ts` 画圈、贴着的一小句、边上能点的几条，点别处收掉；`place.ts` 算摆在哪（避开浮着的东西、正打字的那一行；边上那一条沿边放不下时往里让一行）；`styles.ts` 样式。编辑器只交一份 `PointSurface`。包多一个出口 `./focus`。 |
-| `whiteboard-editor/src/collab/focus.ts`（新增）、`collab/index.ts`、`services/session.ts`、`styles.css` | 白板接上两半：眼前的范围和元素、选中的元素或格子或几个字；指着的元素画圈，两头都连着东西的箭头按画出来的那条线算。看旧版本、套着面板的效果时不画。 |
-| `whiteboard-editor/src/services/keyboard.ts` | Esc 没有别的可退时收掉助手指着的。 |
-| `markdown-editor/src/pointing.ts`（新增）、`document.tsx`、`main.ts`、`styles.css` | 文档接上两半：露着第几行、选着哪段字；指着的字加底色，跟着正文走，组字时先不动标记。 |
-| `markdown-editor/src/{sheet,preview,old-view}.ts` | 两种看法各加：标几段字、一段末尾的空处、露着第几行到第几行；旧版本也说露着哪几行。 |
-| `markdown-editor/src/{tune.tsx,tuning.ts}` | 套着哪块面板的效果时带上它的标题。 |
-| `whiteboard-editor/src/collab/{flash-who,flash}.ts`（新增）、`collab/{index,focus}.ts`、`styles.css`、`runtime/src/capabilities.ts` | 助手刚改过的元素外圈闪一道细的，3.2 秒淡掉，和文档「刚改过的行」一样长。只认助手的、正在发生的改动：没连上时错过、现在补来的由宿主标上 `missed`，不闪。正指着的、手里拖着和打着字的让开；看旧版本、套着面板的效果时不闪。一起改的画成一条路径，只画眼前的。 |
-| `markdown-editor/src/{marks,changes,editor}.ts`、`document.tsx`、`runtime/src/capabilities.ts` | 文档「刚改过的行」也只亮正在发生的：没连上时错过、现在补来的由宿主标上 `missed`，不亮；看着旧版本时改到的不亮，正亮着就去看旧版本的当场灭，回来都不再亮。 |
-
 ## 2026-12-25：网页放进客户端的隔离框里跑，这一套抽成一个包
 
 路径相对 `packages/`。
@@ -857,6 +841,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/index.ts`、`chrome/mount.ts`、`collab/version-chrome.ts` | 看旧版本那一条多带 `restoring`：从点下去到写完（先存没存的、重读版本列表、写），那一颗写「正在恢复…」、点不动。原来这一段界面什么都不变，再点也不理。 |
+| `editor-kit/src/chrome/{index,place,mount,styles}.ts`、`README.md` | 底边上方能一直留一句话（`notice`，可带一颗按钮，iPhone 上跟着滑动藏）；编辑器能说调整停右边后内容至少留多宽（`tuneKeeps`，留不出停下面）；名字旁的话能标成一直在的（`standing`，跟左上一起滑动隐藏）。没有用到这三样的地方，界面不变。 |
 
 ## 2026-12-25：机器慢时收起「调整」，正文照样回到打开前
 
@@ -943,3 +928,22 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/styles.ts` | 名字紧贴返回箭头的那条规则只在箭头露着时生效（箭头收着时还在节点里，原来照样命中）。 |
+
+## 2026-12-25：iPhone 上划了藏、点空处出来
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{swipe,mount,styles,index,examples}.ts`、`README.md` | 三种格式一条规矩：划过 8px 藏，停下来不自己回来，点空处只管出来；正用着工具的那一颗不藏，放下工具、点「完成」、换了文件时一起出来。前面记着的「抬手回来」「往回滚出来」「到顶到底出」「内容变短出来」「点空白切换」都去掉了。`Chrome.motion` 换成 `swiped`、`tapped`、`hold`。左上名字旁没有「返回」时，名字左右留白一样宽。 |
+| `whiteboard-editor/src/services/blank-tap.ts`（新增）、`tools/{select,old-version}.ts`、`chrome/tools.ts` | 画布上点到没有元素的地方时告诉外框。 |
+
+## 2026-12-26：外框能整套收起
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/tuck.ts`（新增） | 收起的规矩：人收的、开始用内容自己让开的、指一处时让开的各算各的；哪几块让开、细条出不出；收着时来了什么新的、那一句怎么说。 |
+| `editor-kit/src/chrome/{mount,styles,index,state,facts,examples}.ts`、`README.md` | Mac：底边末尾一颗「收起」，按了左上、右上、底边一起让开，只留底边正中一条细条，点它或按 ⌘\ 回来；收着时来了新东西，细条变成一句；要人办的话只有那一块出来。iPhone：右下那一颗后面接着「收起」，和划一下是同一个藏着。记在哪由宿主给（`ChromeOptions.tucked`，一个是或否）；`Chrome.motion` 多 `aside`，多 `toggleTucked()`，`ChromeState` 多 `tucked`，`Assistant.comments` 多 `replies`。「只能看」算一直在的话，跟着收；要人办的话挤在一起时名字先缩。 |
+| `editor-kit/src/collab/comments.ts`、`whiteboard-editor/src/chrome/{mount.ts,talk.tsx}`、`markdown-editor/src/chrome/{mount.ts,talk.tsx,editor.ts}`、`markdown-editor/src/{document.tsx,main.ts}` | 数出助手回了几句（`agentReplies`）交给外框；两个编辑器把记收没收的那一份接上。 |

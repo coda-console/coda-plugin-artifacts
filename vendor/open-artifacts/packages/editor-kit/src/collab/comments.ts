@@ -990,3 +990,20 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
   return controller;
 }
+
+/** 助手一共回了几句：外框收着时照它说「助手回了一句」（`chrome.assistant` 的 `comments.replies`）。 */
+export const agentReplies = (threads: readonly Pick<CommentThread, 'messages'>[]): number =>
+  threads.reduce((total, thread) => total + thread.messages.filter((message) => message.author.kind === 'agent').length, 0);
+
+/** 助手最后回的那一句在哪一条里；一句也没回过就没有。 */
+export function latestReplied<T extends Pick<CommentThread, 'messages'>>(threads: readonly T[]): T | undefined {
+  let found: T | undefined;
+  let last = -Infinity;
+  for (const thread of threads) {
+    for (const message of thread.messages) {
+      const at = Date.parse(message.at);
+      if (message.author.kind === 'agent' && at >= last) [found, last] = [thread, at];
+    }
+  }
+  return found;
+}
