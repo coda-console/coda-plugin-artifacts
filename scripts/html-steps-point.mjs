@@ -174,6 +174,48 @@ export function steps(h) {
       },
     },
     {
+      id: 'few', title: '点开几个字的批注：描的是那几个字，不是整段；跟着滚、跟着改；字换掉了跟到换上的，删掉了描整段，都说「可能是这一处」',
+      async run() {
+        const name = await h.open();
+        const change = async (from, to) => {
+          const next = (await run(file)).replace(from, to);
+          await h.write(name, next);
+          await h.showing(next);
+        };
+        const WANT = '一条小溪。周六上午到，周日下午回';
+        const file = `${DESK}.page.file().text`;
+        // 选字各处不一样（无头的 Chrome 长按不出来），这里直接留在那几个字上；选出来的那条由 words 一步看。
+        const n = Number(await inside("document.querySelector('header p').getAttribute('data-coda-n')"));
+        await run(`(async (d) => { const { at } = await d.page.ring({ n: ${n} }, 0); await d.comments.create(d.page.tools.words(${file}, at, { text: ${JSON.stringify(WANT)}, before: '松林和', after: '。' }), '这句短一点'); })(${DESK})`);
+        const [one] = await saved(1);
+        assert.equal(one.where, `「${WANT}」`);
+        /** 这几个字在网页里占多大；整段占多大。 */
+        const area = (words) => inside(`(() => { const p = document.querySelector('header p'); const all = []; for (const walk = document.createTreeWalker(p, 4); walk.nextNode();) for (let i = 0; i < walk.currentNode.length; i += 1) all.push([walk.currentNode, i]); const from = p.textContent.indexOf(${JSON.stringify(words)}); if (from < 0) return null; const range = document.createRange(); range.setStart(...all[from]); const [node, i] = all[from + ${words.length} - 1]; range.setEnd(node, i + 1); const { x, y, width, height } = range.getBoundingClientRect(); return { x, y, width, height, all: p.getBoundingClientRect().height, rows: new Set([...range.getClientRects()].map((one) => Math.round(one.bottom / 8))).size }; })()`);
+        const drawn = () => run(`${DESK}.page.selected()`);
+        const base = await run("(({ x, y }) => ({ x, y }))(document.querySelector('.hp-page').getBoundingClientRect())");
+        const onWords = (words) => until(`描在「${words}」上`, async () => {
+          const [got, want] = [await drawn(), await area(words)];
+          return got && want && Math.abs(got.x - base.x - want.x) < 2 && Math.abs(got.y - base.y - want.y) < 2 && Math.abs(got.width - want.width) < 2 && Math.abs(got.height - want.height) < 2;
+        });
+        await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
+        await onWords(WANT);
+        if (IOS) assert.ok((await area(WANT)).rows > 1, '手机上这几个字跨行');
+        await until('气泡开着', async () => (await card()).length === 1);
+        await h.shot('描着几个字');
+        await inside('scrollBy(0, 30)');
+        await onWords(WANT);
+        await change('周日<b>下午</b>回', '周日<b>傍晚</b>回');
+        await onWords(WANT.replace('下午', '傍晚'));
+        await change('一条小溪。周六上午到，周日<b>傍晚</b>回', '还有别的');
+        await onWords('还有别的');
+        const unsure = async () => /likely|guess/.test((await threads())[0].sure);
+        await until('整个换掉的，说可能是换上的那几个字', unsure);
+        await change('松林和还有别的', '松林');
+        await until('描整段', async () => { const [got, tall] = [await drawn(), await inside("document.querySelector('header p').getBoundingClientRect().height")]; return got && Math.abs(got.height - tall) < 2; });
+        assert.ok(await unsure(), '还是说可能是');
+      },
+    },
+    {
       id: 'drawn', title: '脚本画出来的：照样指得中、留得下，气泡里另起一行说助手怎么找',
       async run() {
         await h.open();

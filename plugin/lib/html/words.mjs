@@ -24,7 +24,7 @@ const plain = (char) => {
 const bareOf = (text) => [...text.replace(/\s+/g, '')].map(plain).join('');
 
 /** 一段源码里看得见的字：`chars` 每个不是空白的字，`at[i]` 是它在源码里的 [从, 到)。 */
-function charsIn(page, from, to) {
+function charsIn(page, from, to, fold = plain) {
   const { text } = page;
   const skips = []; // 标签、藏着的几种
   let hidden = 0;
@@ -42,7 +42,7 @@ function charsIn(page, from, to) {
   const at = [];
   let chars = '';
   const add = (value, start, end) => {
-    for (const char of value) if (!/\s/.test(char)) for (const unit of plain(char)) {
+    for (const char of value) if (!/\s/.test(char)) for (const unit of fold(char)) {
       chars += unit;
       for (let i = 0; i < unit.length; i += 1) at.push([start, end]);
     }
@@ -87,6 +87,14 @@ export function wordsIn(text, { n, tag, trail }, { text: words, before, after })
   const [found, ...more] = fits.length > 0 ? fits : places;
   if (found === undefined || more.length > 0) return null;
   return { start: at[found][0], end: at[found + want.length - 1][1] };
+}
+
+/** 上面的反过来：一个元素里的一段源码 → 框里描它要的 [不算空白的第几个字起, 是哪几个字]（inside-talk.ts 的 Target.few）；一个字也没有是 null。 */
+export function fewIn(page, one, { start, end }) {
+  const { chars, at } = charsIn(page, one.tagEnd, one.endTag?.start ?? one.end, (char) => char);
+  const from = at.findIndex(([a]) => a >= start);
+  const to = at.findLastIndex(([, b]) => b <= end) + 1;
+  return from >= 0 && to > from ? [from, chars.slice(from, to)] : null;
 }
 
 /** 一段源码念出来是什么字：标签、注释去掉，实体换成字。从标签中间切开的，那半个也去掉。 */

@@ -6,7 +6,7 @@
  * 手说回来的（点了哪个标记、几处现在在哪）按名字分回去。编号跟着文字走，所以放的是「照这一份文字算」的函数，画面换了一份会重算。
  */
 import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from '@openartifactsai/editor-kit/frame/inside';
-import type { PageCapability, PageShown, PageState, PageTools, PageView } from '@openartifactsai/runtime';
+import type { PageCapability, PageShown, PageState, PageTools, PageView, PageWhy } from '@openartifactsai/runtime';
 
 export type { Mark, Placed, Rect, Target };
 
@@ -72,6 +72,11 @@ export interface Page {
   ring(at: Target, up: number): Promise<{ at: Described; up: number; more: boolean; shown: PageShown } | null>;
   /** 滚到看得见，`top`、`bottom` 是上下被盖住多少。滚不过去是 `false`。 */
   reveal(at: Target, covered?: { top?: number; bottom?: number }): Promise<boolean>;
+  /**
+   * 这个锚说的那一处，现在的样子由哪条样式决定，和那是文件的第几版。照当时那一份文字答，问着的时候网页换了就重问。
+   * 整页、找不到、只猜得出在哪的锚，网页没在跑、停着、等太久，都是 `null`；不报错。`props` 不给就是字色、底色、底图、字号。
+   */
+  why(anchor: string, props?: readonly string[]): Promise<PageWhy | null>;
   /** 框里的位置换成页面坐标。 */
   onPage<R extends Rect>(rect: R): R;
   on<K extends keyof PageEvents>(kind: K, listener: (event: PageEvents[K]) => void): () => void;
@@ -248,6 +253,10 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       }
       setTimeout(() => done(false), REVEAL_MS);
     }),
+    why: (anchor, props) => live.why((text) => {
+      const { sure, at } = capability.tools.target(text, anchor);
+      return sure === 'exact' || sure === 'likely' ? at : null;
+    }, props),
     onPage,
     on(kind, listener) {
       const all = listeners.get(kind) ?? new Set();

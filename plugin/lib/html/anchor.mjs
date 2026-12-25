@@ -26,6 +26,7 @@
 import { isAnchor, locate, locateKept, makeAnchor, follow as followText, touches } from '../text/anchor.mjs';
 import { textHunks } from '../text/diff.mjs';
 import { cut } from '../text.mjs';
+import { fewIn } from './words.mjs';
 import { edgesOf, hashOf, idOf, innermost, lineOf, pageOf } from './page.mjs';
 
 /** 把握，从好到差。 */
@@ -205,7 +206,8 @@ export function targetOf(text, location) {
   }
   const { sure, element, part } = findAnchor(text, location);
   const { seen } = location.element;
-  return { sure: part === null ? worst(sure, 'likely') : sure, at: !element || seen?.trail?.length === 0 ? null : { n: element.n, ...seen, ...spot } };
+  const few = part && !seen?.trail && fewIn(pageOf(text), element, part);
+  return { sure: part === null ? worst(sure, 'likely') : sure, at: !element || seen?.trail?.length === 0 ? null : { n: element.n, ...seen, ...spot, ...(few ? { few } : {}) } };
 }
 
 export const isElementAnchor = (location) => typeof location?.element?.tag === 'string' && typeof location.element.hash === 'string' && Array.isArray(location.element.around) && isAnchor(location.text);
@@ -390,6 +392,12 @@ function carried(old, now, spans, one) {
   return { next };
 }
 
+let compared = null; // 最近比过的一对：一次改动要给每条批注跟一遍，大网页整份比一次就要几十到上百毫秒
+function hunksOf(before, after) {
+  if (compared?.before !== before || compared.after !== after) compared = { before, after, hunks: textHunks(before, after) };
+  return compared.hunks;
+}
+
 /**
  * 从 `before` 改成 `after`，锚跟到哪：{ sure, element, location（跟过去的锚；没了、猜的照旧不动）, touched（这一次改动碰没碰到它） }。
  * `spans`：真的知道只换了哪几段时给（text/edits.mjs 的 applyEdits）；没有就按两份文字认。改之前就认不出的回答 gone。
@@ -411,7 +419,7 @@ export function followAnchor(location, before, after, spans = null) {
   let touched = now.element.hash !== was.element.hash || now.sure !== 'exact' || Boolean(same?.torn);
   let place = null;
   if (part && was.part) {
-    const hunks = textHunks(before, after);
+    const hunks = hunksOf(before, after);
     const moved = followText(location.text, before, after, hunks);
     place = moved && moved.start >= now.element.start && moved.end <= now.element.end ? moved : null;
     // 说的是里面一段：同一个元素里别处的字改了不算碰到它。
@@ -421,6 +429,50 @@ export function followAnchor(location, before, after, spans = null) {
   const next = anchorOf(after, now.element.n, { seen, view, sure, ...(place ? { from: place.start, to: place.end } : {}) });
   if (part && !place) Object.assign(next, { text: location.text, element: { ...next.element, part: true } });
   return { ...now, sure, ...(part ? { part: place && { start: place.start, end: place.end } } : {}), location: { ...location, ...next }, touched };
+}
+
+/**
+ * 照样子认不出了，可两份文字比下来，它的开始、结束标签都落在没变的地方，自己的字或外面的字也还有一样像：多半就在原处，只是改得多。
+ * 回答 { element, part? }，只能当猜的用（相同的几个删掉一个，比出来的会滑到隔壁）；说不出来回答 null。
+ */
+function stayed(location, before, after) {
+  const was = findAnchor(before, location).element;
+  const one = was && carried(pageOf(before), pageOf(after), hunksOf(before, after), was)?.next;
+  if (!one) return null;
+  const { own, around } = likeness(one, describe(pageOf(before), was));
+  if (!((was.words !== '' && own >= 0.4) || around >= 0.6)) return null;
+  return { element: one, ...(location.element.part ? { part: partIn(after, location.text, one) } : {}) };
+}
+
+/**
+ * 从 `before` 改成 `after`，存下的锚该换成什么样；不用换回答 null。
+ * 旧锚自己还认得出同一个的不换：账不用每次都写，改回去时也还是原来的凭据。跟到的最多和原来一样准，猜的记下来还是猜的。
+ */
+export function keepAnchor(location, before, after) {
+  if (before === after) return null;
+  const moved = followAnchor(location, before, after);
+  const again = findAnchor(after, location);
+  const guessed = ({ element, part }) => {
+    const { element: { seen, part: few }, view } = location;
+    const next = anchorOf(after, element.n, { seen, view, sure: 'guess', ...(few && part ? { from: part.start, to: part.end } : {}) });
+    return { ...location, ...next, ...(few && !part ? { text: location.text, element: { ...next.element, part: true } } : {}) };
+  };
+  if (!moved.element) {
+    const near = again.element ? null : stayed(location, before, after);
+    return near && guessed(near);
+  }
+  if (moved.sure === 'guess') return again.element ? null : guessed(moved);
+  if (again.sure === 'exact' && moved.sure !== 'exact') return null; // 又和留话时一字不差了：改回去、放回来的
+  if (again.element === moved.element) {
+    const same = again.part?.start === moved.part?.start && again.part?.end === moved.part?.end;
+    return same && again.sure === moved.sure ? null : moved.location;
+  }
+  if (moved.sure === 'likely') {
+    // 认到的这一个改之前就在，那时它不是指着的那一个：指着的删掉了，不挂到旁边长得像的上。
+    const old = pageOf(before).byHash.get(moved.element.hash);
+    if (old && !old.includes(findAnchor(before, location).element)) return null;
+  }
+  return moved.location;
 }
 
 /** 两个锚在这份文字里说的是不是同一处；有一个说不准是哪里的不算。空处的两点差不到半指宽的算同一处。 */

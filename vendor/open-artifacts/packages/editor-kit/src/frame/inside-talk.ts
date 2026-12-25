@@ -23,6 +23,8 @@ export interface Target {
   spot?: [x: number, y: number];
   /** 指的不是它，是它里面空着的那一点（`spot`）。 */
   empty?: true;
+  /** 说的是它里面的几个字：不算空白的第几个字起、是哪几个字（去掉空白）。描在这几个字上；要先送 `few` 那一段，没送到、找不到了描它整个。 */
+  few?: [at: number, words: string];
 }
 
 export interface Rect {
@@ -74,6 +76,59 @@ export type Change =
   | { n: number; tag: string; gap: number; from: string; to: string }
   | { n: number; tag: string; name: string; from: string | null; to: string | null };
 
+/** 样式表里的一条规则：`<style>` 的编号，和从外到里各层第几条（不数 `@import`）。 */
+export type RuleAt = [sheet: number, path: number[]];
+
+/** 样子的一个来处。框里只报在哪张表的哪条规则、写的是什么，行号和原文由外面照源码认。 */
+export interface Source {
+  /** `sheet` 网页里的 `<style>`；`file` 另一份样式文件；`tag` 写在标签的 `style="…"` 上；`attr` 别的属性（`fill="…"`）；`script` 脚本写的表。 */
+  in: 'sheet' | 'file' | 'tag' | 'attr' | 'script';
+  /** `tag`、`attr`：写在第几个开始标签上，-1 是脚本画的。 */
+  n?: number;
+  rule?: RuleAt;
+  href?: string;
+  /** 配上的那条规则的选择器，照浏览器整理过的原文；`&` 没展开。 */
+  selector?: string;
+  /** 写的是哪个属性（简写就是简写的名字），写的值。 */
+  prop: string;
+  value: string;
+  /** 浏览器拆开以后的名字和值，拿去和源码那一侧的对。 */
+  long: [prop: string, value: string];
+  /** 整个 `style="…"`，拿去和源码的对。 */
+  whole?: string;
+  important?: true;
+  /** 靠这些状态、条件才成立的。 */
+  when?: string[];
+  /** 改它动几处：一块算一处、现在看得见几处、前几处叫什么。数不过来是没有这一项。 */
+  reach?: { blocks: number; seen: number; names: string[] };
+}
+/** 用到的一个变量。`by` 是 `null`：没有定义。 */
+export interface UsedVar { name: string; value: string; by: Source | null; vars: UsedVar[]; later: Later[] }
+/** 换个状态、换个条件会赢的。 */
+export interface Later { when: string[]; by: Source }
+export interface Found {
+  prop: string;
+  /** 现在算出来的。 */
+  now: string;
+  /** `null`：没有谁写过，浏览器自己的。 */
+  by: Source | null;
+  /** 写在往外第几层上，0 是它自己。 */
+  up: number;
+  vars: UsedVar[];
+  later: Later[];
+  /** 现在赢的靠鼠标指着这类状态才成立：不在那个状态里时是谁。 */
+  rest?: Source | null;
+  /** 写了、但变量代进去不成立的那条：`by` 是退回去以后的。 */
+  failed?: Source;
+  /** 写的是 `inherit`，外面没有谁定过。 */
+  loose?: true;
+  /** 有一条的条件浏览器不告诉成不成立（`@container`），是把值放上去比出来的。 */
+  tested?: true;
+  /** 有的样式表读不到，或同时有动画在改它：`now` 不一定是这条定的。 */
+  unsure?: true;
+  moving?: true;
+}
+
 /** 外面 → 框里。 */
 export type InsideHears =
   /** 开始、停止指一处。指中了、按了 Escape 都不会自己停。 */
@@ -95,7 +150,11 @@ export type InsideHears =
   /** 描边和标记的样式文字。认的名字见 inside.ts。 */
   | { kind: 'skin'; css: string }
   /** 要不要报滚动、报选中的字、报人按了网页一下。 */
-  | { kind: 'listen'; scroll: boolean; words: boolean; press?: boolean };
+  | { kind: 'listen'; scroll: boolean; words: boolean; press?: boolean }
+  /** 送进来一段问到才用的，一次运行送一回，回一句 `added`。 */
+  | { kind: 'add'; name: 'why' | 'few'; code: string }
+  /** 这几个属性现在的样子由谁决定。`raw`：浏览器读不出原文的几条（简写里有变量、又被盖掉一半），照源码补：拆开后的哪个属性，源码里写的是哪个、什么值。先要送过 `why`。 */
+  | { kind: 'why'; id: number; at: Target; props: string[]; raw: [at: RuleAt, long: string, prop: string, value: string][] };
 
 /** 框里 → 外面。 */
 export type InsideSays =
@@ -120,7 +179,11 @@ export type InsideSays =
   /** 换上了没有。没换上时网页是没试过的样子，外面整页重来。 */
   | { kind: 'patched'; id: number; ok: boolean }
   /** 滚过去了没有：现在看不见的（没打开的页签里）滚不过去。 */
-  | { kind: 'revealed'; ok: boolean };
+  | { kind: 'revealed'; ok: boolean }
+  /** 送进来了没有：网页自带的策略不许跑内联脚本就没有。 */
+  | { kind: 'added'; name: string; ok: boolean }
+  /** `found` 是 `null`：找不到那样东西。`unread`：读不到的样式表。 */
+  | { kind: 'why'; id: number; found: Found[] | null; unread: string[] };
 
 type Loose = Record<string, unknown>;
 const about = (data: unknown): Loose => (typeof data === 'object' && data !== null ? (data as Loose) : {});
@@ -141,6 +204,30 @@ function isDescribed(data: unknown): data is Described {
     && (trail === undefined || (Array.isArray(trail) && trail.every(isStep)))
     && (copy === undefined || isPair(copy))
     && (near === undefined || (Array.isArray(near) && isNumber(near[0]) && isText(near[1])));
+}
+
+/** 里面的字最多多长：网页能照样子编一句，长短由这里管。 */
+const LONG = 4000;
+const isShort = (value: unknown): boolean => isText(value) && value.length <= LONG;
+const listOf = (value: unknown, good: (one: unknown) => boolean, most = 200): boolean => Array.isArray(value) && value.length <= most && value.every(good);
+const maybe = (value: unknown, good: (one: unknown) => boolean): boolean => value === undefined || good(value);
+const isRule = (data: unknown): boolean => Array.isArray(data) && data.length === 2 && isNumber(data[0]) && listOf(data[1], isNumber, 50);
+function isSource(data: unknown): boolean {
+  const it = about(data);
+  const reach = about(it.reach);
+  return ['sheet', 'file', 'tag', 'attr', 'script'].includes(it.in as string) && [it.prop, it.value].every(isShort) && Array.isArray(it.long) && it.long.length === 2 && it.long.every(isShort)
+    && maybe(it.n, isNumber) && maybe(it.rule, isRule) && [it.href, it.selector, it.whole].every((one) => maybe(one, isText)) && maybe(it.when, (when) => listOf(when, isShort))
+    && maybe(it.reach, () => isNumber(reach.blocks) && isNumber(reach.seen) && listOf(reach.names, isShort, 10));
+}
+const isLater = (data: unknown): boolean => listOf(about(data).when, isShort) && isSource(about(data).by);
+function isVar(data: unknown, deep = 0): boolean {
+  const it = about(data);
+  return deep < 20 && isShort(it.name) && isShort(it.value) && (it.by === null || isSource(it.by)) && listOf(it.later, isLater) && listOf(it.vars, (one) => isVar(one, deep + 1));
+}
+function isFound(data: unknown): boolean {
+  const it = about(data);
+  return isShort(it.prop) && isShort(it.now) && isNumber(it.up) && (it.by === null || isSource(it.by)) && listOf(it.vars, (one) => isVar(one)) && listOf(it.later, isLater)
+    && (it.rest === undefined || it.rest === null || isSource(it.rest)) && maybe(it.failed, isSource);
 }
 
 /** 框里说的一句；不认得、缺了东西的是 `undefined`。 */
@@ -169,6 +256,10 @@ export function readInside(data: unknown): InsideSays | undefined {
         return isNumber(it.id) && typeof it.ok === 'boolean';
       case 'revealed':
         return typeof it.ok === 'boolean';
+      case 'added':
+        return isText(it.name) && typeof it.ok === 'boolean';
+      case 'why':
+        return isNumber(it.id) && (it.found === null || listOf(it.found, isFound)) && listOf(it.unread, isShort);
       default:
         return false;
     }

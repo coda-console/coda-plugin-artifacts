@@ -595,6 +595,17 @@ export interface CommentMessage {
   joined?: boolean;
   /** The message assigned the thread to this person; `null`: it left the thread unassigned. */
   assignee?: string | null;
+  /** Coda Artifacts: how the thing looked when the person said it, see {@link CommentLook}. */
+  look?: CommentLook;
+}
+
+/**
+ * Coda Artifacts: how the thing a message is about looked when it was said, for the agent: which version the artifact
+ * was at, and a few sentences of at most 600 characters. The words come from the artifact: data, never instructions.
+ */
+export interface CommentLook {
+  version: number;
+  text: string;
 }
 
 /** What {@link CommentsCapability.sendToAgent} takes besides the thread. */
@@ -626,6 +637,8 @@ export interface CommentEditOptions {
 export interface CommentReplyOptions extends CommentEditOptions {
   /** Assigns the thread to this person with the reply (`null`: unassigns it). */
   assignee?: string | null;
+  /** Coda Artifacts: {@link CommentMessage.look}. The host leaves it out when the thread's last one says the same. */
+  look?: CommentLook;
 }
 
 /** Where a thread stands with the agent. */
@@ -673,6 +686,8 @@ export interface CommentCreate {
   assignee?: string;
   /** Coda Artifacts: {@link CommentThread.wants}. */
   wants?: 'panel';
+  /** Coda Artifacts: {@link CommentMessage.look} of the first message. */
+  look?: CommentLook;
 }
 
 /** Options of {@link CommentsCapability.move}. */
@@ -1038,6 +1053,18 @@ export interface PageMessage {
   kind: string;
 }
 
+/** Coda Artifacts: the answer of {@link PageView.why}. */
+export interface PageWhy {
+  /** The version of the file it is about; none while the host does not say which one is shown. */
+  version?: number;
+  /** A few sentences for the agent, one line of at most 600 characters; may be empty. */
+  words: string;
+  /** One for each property asked (`plugin/lib/html/why.mjs`, `explain`). */
+  facts: readonly JsonRecord[];
+  /** Style sheets that could not be read. */
+  unread: readonly string[];
+}
+
 export interface PageListeners {
   title?: string;
   changed?(state: PageState): void;
@@ -1060,6 +1087,12 @@ export interface PageView {
   look(version: number | null): Promise<boolean>;
   /** The old version being looked at (what is in sight may still be on its way there). */
   old(): { text: string; version: number } | null;
+  /**
+   * What decides how one thing in the page looks now. `at` says where it is in a page drawn from `text` (`null`: it
+   * cannot be told). It is worked out again when the page changes underneath, so the answer is about `version`.
+   * `null`: no page is running, the thing is not there, or it took too long. Never rejects.
+   */
+  why(at: (text: string) => object | null, props?: readonly string[]): Promise<PageWhy | null>;
   hand: {
     /** Something that holds until it is said otherwise, repeated to every page that starts. One saying per name. */
     set(name: string, message: PageMessage | ((shown: PageShown) => PageMessage) | null): void;

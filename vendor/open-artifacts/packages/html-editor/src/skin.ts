@@ -9,11 +9,15 @@ const BOT = 'M7 1h2v2h3a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 
 
 export const SKIN = `
 .ring{outline:2px solid ${ACCENT};outline-offset:3px;border-radius:4px;box-shadow:0 0 0 6px rgba(255,255,255,.35)}
+.ring.few{outline:none;box-shadow:none}
+.ring.few>i{outline:1.5px solid ${ACCENT};outline-offset:.5px;border-radius:3px}
 .ring.hover{outline:1.5px solid ${ACCENT};opacity:.6;box-shadow:none}
 .ring.empty{outline:1.5px dashed ${ACCENT};outline-offset:-4px;box-shadow:none}
 .ring .spot::after{content:"";position:absolute;left:-6px;top:-6px;width:12px;height:12px;border-radius:50%;background:${ACCENT};box-shadow:0 0 0 2px #fff}
 .ring.taken .spot::after{background:#fff;box-shadow:inset 0 0 0 2px ${ACCENT}}
 .ring[data-tone=flash]{animation:flash 1.3s ease-out forwards}
+.ring.few[data-tone=flash]{animation:none}
+.ring.few[data-tone=flash]>i{animation:flash 1.3s ease-out forwards}
 @keyframes flash{0%,60%{background:rgba(37,99,235,.18)}100%{background:rgba(37,99,235,0);outline-color:transparent}}
 .mark>.dot{display:grid;place-items:center;width:24px;height:24px;box-sizing:border-box;border-radius:0 50% 50% 50%;background:#fff;color:#24241f;font:500 12px/1 -apple-system,"PingFang SC",sans-serif;box-shadow:0 0 0 1px rgba(0,0,0,.08),0 2px 6px rgba(0,0,0,.22)}
 .mark[data-tone~=agent]>.dot::before{content:"";width:16px;height:16px;background:#c15f3c;clip-path:path(evenodd,"${BOT}")}
@@ -23,5 +27,5 @@ export const SKIN = `
 .mark[data-tone~=unsure]>.dot::before,.mark.taken>.dot::before{visibility:hidden}
 .mark[data-tone~=open]>.dot{outline:2px solid ${ACCENT};outline-offset:1px}
 @media(pointer:coarse){.mark>.dot{width:26px;height:26px}}
-@media(prefers-reduced-motion:reduce){.ring[data-tone=flash]{animation-timing-function:steps(1)}}
+@media(prefers-reduced-motion:reduce){.ring[data-tone=flash],.ring.few[data-tone=flash]>i{animation-timing-function:steps(1)}}
 `;

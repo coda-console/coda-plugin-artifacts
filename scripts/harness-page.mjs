@@ -236,7 +236,8 @@ try {
   });
 
   await step('空处的一点：存成锚，整页重来、上面多了几行以后还指着那一点', async () => {
-    const tall = await inside("(({ x, y }) => ({ x, y }))(document.querySelector('.tall').getBoundingClientRect())");
+    // 刚重来的框可能还没排版，量出来全是 0，点就落在别处
+    const tall = await until('排好了', () => inside("(({ x, y, width }) => document.readyState === 'complete' && width > 0 && { x, y })(document.querySelector('.tall').getBoundingClientRect())"));
     const { at: blank } = await point(tall.x + 100, tall.y + 60);
     assert.deepEqual([blank.empty, blank.spot.length], [true, 2]);
     const saved = JSON.parse(JSON.stringify(anchorFrom(wide, blank)));

@@ -3,7 +3,7 @@
 //
 // 批注的 location：{ text, element, view? }，见 html/anchor.mjs；只有 text 的（选中的地方不在任何元素里）和文档一样，按一段文字算；指着整页、源码里又没有写 <body> 的是 { whole, view? }。
 import { flat, headings, lineOf, pageOf } from '../html/page.mjs';
-import { anchorAround, findAnchor, followAnchor, isElementAnchor } from '../html/anchor.mjs';
+import { anchorAround, findAnchor, followAnchor, isElementAnchor, keepAnchor } from '../html/anchor.mjs';
 import { heavy } from '../html/folds.mjs';
 import { BufferError } from '../errors.mjs';
 import { isPageTag, kindOf, quoted, sectionOf } from '../html/say.mjs';
@@ -110,6 +110,12 @@ export const htmlFormat = Object.freeze({
     if (location.element.seen?.trail) return undefined;
     const { touched, location: next } = followAnchor(location, textOf(before) ?? '', textOf(after) ?? '');
     return { touched, location: next };
+  },
+  /** 文件变了（助手直接改文件、人在别处改、经工具改都算），存下的锚该换成什么样；不用换回答 null。只靠两份文字认，不知道换了哪几段。 */
+  followAnchor(location, changes) {
+    const change = changes.find((one) => one.path === TEXT_PATH);
+    const [before, after] = [textOf(change?.before), textOf(change?.after)];
+    return isElementAnchor(location) && before !== null && after !== null ? keepAnchor(location, before, after) : null;
   },
   /** 助手写成之后，锚着的元素到哪去了（见 formats/index.mjs）。 */
   moveAnchor(location, before, after, spans) {

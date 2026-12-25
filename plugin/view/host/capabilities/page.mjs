@@ -15,9 +15,12 @@ import { ArtifactError } from '../errors.mjs';
 import { call } from '../service.mjs';
 import { LEAVING } from '../unsent.mjs';
 import { connectFrames, openLink } from './frames.mjs';
+import { createAsker } from './why.mjs';
 
 /** 框里答不答得出「换上了没有」最多等这么久，毫秒。 */
 export const PATCH_MS = 2000;
+/** 问「样子由谁决定」一共最多等这么久，毫秒：等画面停在一份上、答话、答晚了重问都算。 */
+export const WHY_MS = 10_000;
 /** 新的一个还没到前面时，它说的话先攒着，最多这么多句。 */
 const WAITING = 500;
 /** 这几种一来，原来那一个不再留着：留着的话画面是旧的，而新的再等也不会来。 */
@@ -86,13 +89,13 @@ export function pageBody(place) {
 }
 
 /**
- * `id`：文件编号；`path`：整份文字所在的文档路径；`signal`：这份文件卸下就停。其余是测试换的：`frames` 起跑的能力，`body` 页面，`patch` 算就地换哪几处，`read` 读旧版本，`clock`。
+ * `id`：文件编号；`path`：整份文字所在的文档路径；`signal`：这份文件卸下就停。其余是测试换的：`frames` 起跑的能力，`body` 页面，`patch` 算就地换哪几处，`read` 读旧版本，`clock`，`asker` 问样子的那一块。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。`capability`：
  * - attach：见下；
  * - file()：文件现在的 { text, version? }，没有在跑的框时也有（文件没了是最后那一份）；onFile(听的)：它变了，回答怎么不听。
  */
 export function connectPage({
-  id, signal, path = 'text/body', frames = connectFrames({ id, signal }), body = pageBody, patch = patchOf, clock = pageClock, open = openLink,
+  id, signal, path = 'text/body', frames = connectFrames({ id, signal }), body = pageBody, patch = patchOf, clock = pageClock, open = openLink, asker = createAsker,
   read = async (version) => (await call(`files/files/${id}/history/${version}`, undefined, { signal })).documents[path]?.text,
 }) {
   let now = null; // 文件现在的
@@ -125,6 +128,8 @@ export function connectPage({
     let looks = 0;
     let last = '';
     let ended = false;
+    const stirs = []; // 等画面换到该有的那一份的
+    const stir = () => { for (const go of stirs.splice(0)) go(); };
 
     const file = () => old ?? { text: now };
     const about = (one) => ({ text: one.text, ...(one.version === undefined ? {} : { version: one.version }), trial: one.trial });
@@ -159,12 +164,23 @@ export function connectPage({
         const message = make(what, one);
         const said = JSON.stringify(message);
         if (!all && one.sent.get(name) === said) continue;
-        one.sent.set(name, said);
-        one.say?.(message);
+        tell(one, name, message, said);
       }
+    }
+    function tell(one, name, message, said = JSON.stringify(message)) {
+      one.sent.set(name, said);
+      one.say?.(message);
+      if (!one.few && said?.includes('"few":[')) sendFew(one);
+    }
+    /** 要描到里面几个字：送进去描它们的那一段，一个框一回。先到的那一句照整样描着，送到了手自己重量。 */
+    function sendFew(one) {
+      one.few = true;
+      import('../../../lib/oa/page-few.mjs').then(({ FEW_SCRIPT }) => one.say?.({ kind: 'add', name: 'few', code: FEW_SCRIPT }), (error) => console.warn('描几个字的那一段没载入，描整样', error));
     }
     function take(one, message) {
       if (message?.kind === 'patched') return answered(one, message);
+      if (message?.kind === 'added' && message.name === 'few') return;
+      if (message?.kind === 'added' || message?.kind === 'why') return one.why?.hear(message);
       if (one === front) {
         const asked = one.asks.findIndex(({ kind }) => kind === message?.kind); // 框里按问的先后答
         if (asked >= 0) one.asks.splice(asked, 1);
@@ -183,11 +199,13 @@ export function connectPage({
       starter.drop(one.id);
       one.frame?.close();
       one.frame = null;
+      one.why?.close();
+      one.why = null;
       for (const none of one.asks.splice(0)) heard(none, about(one));
     }
     async function begin() {
       const { text, version } = file();
-      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [] };
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [], turns: 0, why: null, few: false };
       back = mine;
       if (front) spots = await front.frame.spots();
       if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));
@@ -280,6 +298,7 @@ export function connectPage({
         }, () => {});
       }
       say();
+      stir(); // 换了什么最后都到这里
     }
 
     /* ---- 当场换 ---- */
@@ -316,6 +335,7 @@ export function connectPage({
         }, PATCH_MS);
       };
       one.asked = asked;
+      one.turns += 1;
       wait();
       if (one.say) one.say({ kind: 'patch', id: asked.id, changes });
       else answered(one, { id: asked.id, ok: false });
@@ -398,6 +418,50 @@ export function connectPage({
       },
       /** 在看的旧版本 { version, text }；在看现在的是 null。画面可能还没换过去。 */
       old: () => old && { ...old },
+      /**
+       * 一样东西现在的样子由谁决定：{ version?, words, facts, unread }（runtime 的 PageWhy）。`at(文字)` 回答它在那份文字画出来的网页里的哪一处，说不出来是 null。
+       * 只对画面停在文件的那一份上时问，答话也只认那一份：问着的时候整页重来、当场换过、试过别的，旧答案一律不要，等停下来重问。
+       * 没有在跑的、找不到、送不进去、等了 WHY_MS 是 null；不报错。
+       */
+      async why(at, props) {
+        let late = false;
+        let timer;
+        const limit = new Promise((done) => {
+          timer = clock.setTimeout(() => {
+            late = true;
+            stir();
+            done(null);
+          }, WHY_MS);
+        });
+        const still = (one) => one !== null && one === front && back === null && one.asked === null && one.say !== null && !one.trial && one.text === file().text && one.version === file().version;
+        const numbered = () => (old ?? current).version; // 画面停在该有的那一份上时，它是第几版
+        const answer = async () => {
+          while (!ended && !late) {
+            const one = front;
+            if (!still(one)) {
+              if (off) return null; // 停着，不会自己跑起来
+              await new Promise((done) => { stirs.push(done); });
+              continue;
+            }
+            const { text, turns } = one;
+            const version = numbered();
+            const place = at(text);
+            if (place === null) return null;
+            one.why ??= asker({ say: (message) => one.say?.(message) });
+            const got = await one.why.ask(text, place, props);
+            if (still(one) && one.text === text && numbered() === version && one.turns === turns) return got && { ...(version === undefined ? {} : { version }), ...got };
+          }
+          return null;
+        };
+        try {
+          return await Promise.race([answer(), limit]);
+        } catch (error) {
+          console.warn(`说不出这一处的样子由谁决定：${error.message}`);
+          return null;
+        } finally {
+          clock.clearTimeout(timer);
+        }
+      },
       hand: {
         /** 一直算数的一句（InsideHears 里的 marks、select、follow、skin、listen、point 这些）：现在就说，整页重来以后再说一遍。
          *  `what` 是那句话，或 (shown) => 那句话：编号跟着文字走的给函数，画面换了一份就重算，变了才说。null 是以后不用再说。 */
@@ -405,10 +469,7 @@ export function connectPage({
           if (what === null) return void sets.delete(name);
           sets.set(name, what);
           for (const one of [front, back]) {
-            if (!one?.say) continue;
-            const message = make(what, one);
-            one.sent.set(name, JSON.stringify(message));
-            one.say(message);
+            if (one?.say) tell(one, name, make(what, one));
           }
         },
         /** 只说一次，对看得见的那一个；没有是 false。 */
@@ -425,9 +486,11 @@ export function connectPage({
       detach() {
         if (ended) return;
         ended = true;
+        stir();
         for (const one of [front, back]) {
           clock.clearTimeout(one?.asked?.timer);
           one?.frame?.close();
+          one?.why?.close();
         }
         still?.close();
         starter.end();

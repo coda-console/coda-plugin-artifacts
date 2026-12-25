@@ -3,7 +3,7 @@
 //   前三种都说得出在哪，原样给；只有最后一种是空串。
 // - 换锚时别的键（将来别处记上去的）留着，说位置的那几个整套换掉。
 // 建锚、认锚的算法在 lib/html/，编辑器的源码在 vendor/、引不到，也从这里一并交出去（pageTools）。
-import { anchorFrom, followAnchor, samePlace, targetOf } from '../../../lib/html/anchor.mjs';
+import { anchorFrom, followAnchor, keepAnchor, samePlace, targetOf } from '../../../lib/html/anchor.mjs';
 import { compare, partAt } from '../../../lib/html/compare.mjs';
 import { idOf, pageOf } from '../../../lib/html/page.mjs';
 import { putBack } from '../../../lib/html/put-back.mjs';
@@ -68,9 +68,11 @@ export const pageTools = Object.freeze({
     const location = readPlace(anchor);
     return location ? labelOf(text, location) : '整页';
   },
-  /** 网页从 `before` 改成 `after`，锚跟到哪；跟丢了的照旧。 */
+  /** 网页从 `before` 改成 `after`，锚跟到哪；跟丢了的照旧。只说得出「可能是这一处」的也跟上，和存下的批注一样（keepAnchor）。 */
   follow(anchor, before, after) {
     const location = readPlace(anchor);
-    return location?.element ? JSON.stringify(followAnchor(location, before, after).location) : anchor;
+    if (!location?.element) return anchor;
+    const { sure, location: next } = followAnchor(location, before, after);
+    return JSON.stringify(/exact|likely/.test(sure) ? next : keepAnchor(location, before, after) ?? location);
   },
 });
