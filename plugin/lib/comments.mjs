@@ -238,7 +238,19 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   const runtime = runtimeFor(buffer, state);
   const files = new Map(); // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）
   const queues = new Map(); // 文件编号 → 排在最后的改动
-  const sending = new Map(); // 同一份知会共用 tell，线程状态写盘成功后才允许再次投递
+  // 交给会话的每一次：同一次交出的键 → { letter, sent, settled }。同一次只认一次（连点、两台设备一起点）：
+  // 在前一次做完之前就开始的调用，哪怕它读盘慢、走到这里时前一次早落完账了，也只等前一次的结果，不发第二封。
+  // `settled` 是前一次做完（落账成功或没送到）的先后；比它晚开始的才算再发一次。落账没写成的不算做完，免得把送到了的信再发一遍。
+  const sending = new Map();
+  let steps = 0; // 交出开始、做完的先后（一个只增的数，不是时间）
+  const KEPT_SENDINGS = 100; // 做完的那些最多留几条：晚到的那次只差几次读盘，用不了这么多
+  function settle(out) {
+    out.settled = (steps += 1);
+    for (const [key, one] of sending) {
+      if (sending.size <= KEPT_SENDINGS) break;
+      if (one.settled !== undefined) sending.delete(key);
+    }
+  }
   const commentsPath = (id) => join(fileDir(state, id), 'comments.json');
 
   // 读出来的账先校验结构：合法 JSON 但结构不对（缺 threads、rounds 不是对象……）和解析失败走同一套规则，都当作读不了。
@@ -441,6 +453,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    * 回答：legacy 是线程；queue 是 { letter, items（记上的条目编号，按信里的顺序）, skipped（没记上的：线程在投递期间被删、信里写的那一轮被撤回）, rev, queue }。
    */
   async function handOut(id, { session, to = session, legacy = false, threads: asked, view, messageId }) {
+    const born = (steps += 1); // 要在头一个 await 之前取：认的是点的那一刻，不是读完盘的那一刻
     const meta = await readMeta(state, id);
     let ids;
     let before;
@@ -487,16 +500,19 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     } catch (error) {
       throw tooLong(error, ids.length, render);
     }
-    // 同一份知会（并发的重复点击）共用一次 tell，也共用一个信编号：键里不含信编号，也不含正在看哪里（两次点击之间画面可能动了一下）。
-    const key = sha256(JSON.stringify([id, ids, session, to, plan.map((one) => one.round), probe, messageId]));
-    const first = !sending.has(key);
+    // 同一次交出按编号认：哪个文件、哪几条里的哪几句话（连话的内容：改过就不是同一次）、条目编号、谁发给谁。
+    // 不看拼出来的整封信和正在看哪里：两次点击之间别人可能动了批注指着的东西、画面可能动了一下，交的还是同一次。
+    const key = sha256(JSON.stringify([id, ids, session, to, plan.map((one) => one.round), before.map((one) => one.messages.map((said) => [said.id, said.text])), messageId]));
+    let out = sending.get(key);
+    const first = !out || out.settled < born;
     if (first) {
       const letter = newId('l');
-      const sent = tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, text: render(ids.length, sight)(letter) });
-      sending.set(key, { letter, sent });
-      sent.catch(() => sending.delete(key));
+      out = { letter, sent: tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, text: render(ids.length, sight)(letter) }) };
+      sending.set(key, out);
+      const made = out;
+      made.sent.catch(() => settle(made));
     }
-    const { letter, sent } = sending.get(key);
+    const { letter, sent } = out;
     const entry = await sent;
     try {
       // 第二段（投递返回之后）：按这一刻的账落账，基准版本也取这一刻的文件版本，和结束上一轮在同一步里（items.mjs 的 bookLetter）。
@@ -532,7 +548,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         if (legacy) return find(threads, ids[0]);
         return { letter, items, skipped, rev, queue: queueView(liveQueueOf(threads, book.queue), book.writers) };
       });
-      sending.delete(key);
+      settle(out);
       return saved;
     } catch (error) {
       if (error instanceof BufferError) throw error;
