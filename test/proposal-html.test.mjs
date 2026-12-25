@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { nodeSpawn } from '../plugin/lib/node-spawn.mjs';
+import { pageOf } from '../plugin/lib/html/page.mjs';
 import { htmlKit } from '../plugin/lib/proposal/kits/html.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
 import { checkProposal, checkWrites, defaultInputs } from '../plugin/lib/proposal/schema.mjs';
@@ -46,6 +47,24 @@ test('只改 <style> 和带引号的 style 属性；长得像的地方一个字�
 test('style 属性里认得的实体照样改，原样留着', () => {
   const page = '<p style="font-family: &quot;A B&quot;; padding: 1px; background: url(a?x=1&y=2)">';
   assert.equal(done(page, wider), page.replace('1px', '2px'));
+});
+
+test('写进 style 属性的字和原属性一样转义：属性不提前收尾', () => {
+  const cases = [
+    ['<p style="padding: var(--p, 4px /* &quot;备&quot; */)">x</p>', (kit) => kit.scale('padding', 2, { vars: 'use' }), '<p style="padding: calc(var(--p, 4px /* &quot;备&quot; */) * 2)">x</p>'],
+    ['<p style="width:var(--p,&quot;&quot;)">x</p>', (kit) => kit.scale('width', 2, { vars: 'use' }), '<p style="width:calc(var(--p,&quot;&quot;) * 2)">x</p>'],
+    ['<p style="width:var(--p,&#34;&amp;amp;&#34;)">x</p>', (kit) => kit.scale('width', 2, { vars: 'use' }), '<p style="width:calc(var(--p,&quot;&amp;amp;&quot;) * 2)">x</p>'],
+    ["<p style='width:var(--p,&#39;a&#39;)'>x</p>", (kit) => kit.scale('width', 2, { vars: 'use' }), "<p style='width:calc(var(--p,&#39;a&#39;) * 2)'>x</p>"],
+    ["<p style='color: rgb(200 20 20 /* it&#39;s */)'>x</p>", (kit) => kit.recolor('#0044ff'), "<p style='color: rgb(20 68 200/* it&#39;s */)'>x</p>"],
+  ];
+  for (const [page, action, out] of cases) {
+    const full = `<style>:root{--p:8px}</style>${page}`;
+    const got = done(full, action);
+    assert.equal(got, `<style>:root{--p:8px}</style>${out}`);
+    // 浏览器眼里还是只有一个 style 属性，后面的字一个不少。
+    const last = pageOf(got).elements.at(-1);
+    assert.deepEqual(last.attrs.map(([name]) => name), ['style'], got);
+  }
 });
 
 test('不带引号的地址、字符串里的花括号和分号不打乱结构', () => {

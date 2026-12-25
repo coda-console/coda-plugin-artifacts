@@ -371,3 +371,16 @@ test('随机：拨控件、手改、采纳、撤销、重做、还原、重开�
   for (const seed of Array.from({ length: 24 }, (_, i) => i + 1)) await t.test(`种子 ${seed}`, (t) => walk(t, seed, seen));
   for (const kind of ['拨过以后手改别处', '部分采纳', 'undo', 'redo', '撤回']) assert.ok(seen.has(kind), `没走到：${kind}`);
 });
+
+test('点了采纳马上又拨：控件锁着，写进文件的是点的那一档', async (t) => {
+  const { open, onDisk } = await setup(t);
+  const page = await open();
+  await waitFor(() => inputs(page).a === 10, '控件照内容');
+  page.panel.set({ b: 25 });
+  await waitFor(() => page.panel.state().ready, '可以采纳');
+  const going = page.panel.adopt();
+  page.panel.set({ b: 27 });
+  assert.deepEqual([page.panel.state().busy, inputs(page).b], [true, 25]);
+  await going;
+  await onDisk(withLine(withLine(DOC, '乙', 25), '合', '10＋25'));
+});

@@ -235,12 +235,15 @@ export function adoptionBook<A extends AdoptionOf>(format: ProposalFormat<A>, st
   const adoptions = new Map<string, readonly A[]>();
   /** Those found not to have gone in while they still could, by operation: until the artifact goes past the version they stand on ({@link overtake}). */
   const lost = new Map<string, Sent<A>>();
+  /** The version of the latest adoption this page made itself, by proposal. */
+  const own = new Map<string, number>();
   let open: ProposalPanel<A> | null = null;
   let begun: { now: ProposalArtifact; adoption: A; artifact: ProposalArtifact } | null = null;
   const of = (id: string): readonly A[] => adoptions.get(id) ?? [];
   return {
     of,
     lost,
+    own,
     /** The panel on screen: it opened (`true`) or closed. */
     opened(panel: ProposalPanel<A>, on: boolean): void {
       if (on) open = panel;
@@ -273,6 +276,7 @@ export function adoptionBook<A extends AdoptionOf>(format: ProposalFormat<A>, st
     clear(): void {
       adoptions.clear();
       lost.clear();
+      own.clear();
       begun = null;
     },
   };
@@ -304,6 +308,7 @@ export interface Sent<A extends AdoptionOf> {
 /** It went in: its step goes where its place was kept, and adjusting it again starts from before it. */
 async function land<A extends AdoptionOf>(sent: Sent<A>, { operation, version, changed }: ProposalReceipt): Promise<void> {
   const { deps, host, proposal, inputs, now, step, from } = sent;
+  deps.book.own.set(proposal.id, Math.max(version, deps.book.own.get(proposal.id) ?? version));
   // The step is what this adoption changed, over the documents it stood on, whatever the artifact came to look like by
   // the time its event got here. The host may have tidied something along with it: then that version has the last
   // word. Should it not be readable, the step is what was asked for.
@@ -377,11 +382,12 @@ async function follow<A extends AdoptionOf>(sent: Sent<A>, operation: string): P
     if (deps.host() === host && !settled) book.lost.set(operation, sent);
   }
   if (!(await free(sent))) return;
-  const { dirty, last, unsure } = store.panelOf(proposal);
+  const { dirty, unsure } = store.panelOf(proposal);
   // (Gone from the list and back meanwhile, it starts over.)
   store.patch(proposal, { unsure: Math.max(0, unsure - 1) });
   if (receipt) settlePanel(sent, receipt.version);
-  else if (!last || last.version <= basis.version) store.patch(proposal, { news: dirty ? format.words.lost : format.words.lostAtRest });
+  // Said unless this page has since got one of its own in: another window's adoption says nothing about this one.
+  else if (!((book.own.get(proposal.id) ?? 0) > basis.version)) store.patch(proposal, { news: dirty ? format.words.lost : format.words.lostAtRest });
 }
 
 /**
@@ -696,7 +702,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.shown = null;
     this.again = false;
     this.deps.format.clear();
-    this.patch({ hidden: true, ...NO_EFFECT, news, problem: null });
+    this.patch({ hidden: true, ...NO_EFFECT, news: this.missed() ?? news, problem: null });
   }
 
   close(): void {
@@ -710,6 +716,13 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.deps.host()?.release(this.proposal.id);
     // An adoption on its way keeps the effect drawn until it is in.
     if (!this.adopting) this.deps.format.clear();
+  }
+
+  /** What is said of an adoption that did not go in: it stays until the person has seen it (moves a control, adopts again, closes). */
+  private missed(): string | null {
+    const { news } = this.state;
+    const { words } = this.deps.format;
+    return news === words.lost || news === words.lostAtRest ? news : null;
   }
 
   /** Takes the effect off the artifact: it is in now. */
@@ -768,7 +781,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       // Worked out over what was adopted, the effect would pile up: rather none, until what was before is read.
       this.shown = null;
       format.clear();
-      this.patch({ ...NO_EFFECT, news: null, problem: format.words.unread });
+      this.patch({ ...NO_EFFECT, news: this.missed(), problem: format.words.unread });
       this.late ??= this.learn().then(() => {
         this.late = null;
         if (!this.closed && this.state.dirty) void this.compute();
@@ -829,7 +842,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       if (this.closed || !this.state.dirty || code === 'superseded' || code === 'closed') return;
       this.shown = null;
       format.clear();
-      this.patch({ ...NO_EFFECT, news: null, problem: `算不出来：${error instanceof Error ? error.message : String(error)}` });
+      this.patch({ ...NO_EFFECT, news: this.missed(), problem: `算不出来：${error instanceof Error ? error.message : String(error)}` });
     }
   }
 
@@ -905,7 +918,12 @@ export class ProposalPanel<A extends AdoptionOf> {
     }
   }
 
-  /** Writes the effect shown. */
+  /** Waits for the effect to reach the screen, where drawing takes a while; `false`: it is not to be written after all. */
+  protected drawn(): Promise<boolean> {
+    return Promise.resolve(true);
+  }
+
+  /** Writes the effect shown. The controls are locked from the click on: what is moved after it is a new change. */
   async adopt(): Promise<void> {
     const { format, book } = this.deps;
     const host = this.deps.host();
@@ -917,6 +935,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     let sent: Sent<A> | null = null;
     try {
       const wanted = this.shown;
+      if (!(await this.drawn())) return;
       const ground = await this.ground(host);
       if (this.deps.host() !== host) return;
       const seen = this.shown;

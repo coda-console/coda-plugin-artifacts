@@ -36,6 +36,13 @@ function inStyle(page, after) {
   return from === to ? [] : [{ n: one.n, tag: 'style', gap: 0, from, to }];
 }
 
+/** 浏览器建树最多套 512 层，再深的画面上和这里解析出来的不是一个形状。 */
+const DEEPEST = 512;
+function tooDeep(page) {
+  const depth = new Array(page.tree.length);
+  return page.tree.some((one) => (depth[one.k] = one.parent ? depth[one.parent.k] + 1 : 1) > DEEPEST);
+}
+
 /** 加得了编号的那些。 */
 function stamped(page) {
   const out = stampPage(page);
@@ -66,6 +73,7 @@ export function patchOf(before, after) {
   const old = pageOf(before, grow);
   const quick = inStyle(old, after);
   if (quick) return quick;
+  if (tooDeep(old)) return null;
   const next = pageOf(after, grow);
   if (old.elements.length !== next.elements.length) return null;
   const changes = [];

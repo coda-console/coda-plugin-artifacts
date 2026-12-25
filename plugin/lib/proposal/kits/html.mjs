@@ -30,6 +30,7 @@ export function htmlKit(artifact, inherited) {
   // ---- CSS：扫一段 ----
 
   const SPACE = ' \t\n\r\f';
+  const DEPTH = 32; // 层名、变量套变量、函数套函数：超过这么深的不再往里走。真的样式到不了，特意写的会把栈压爆
   const stringEnd = (css, i) => {
     const quote = css[i];
     for (let j = i + 1; j < css.length; j += 1) {
@@ -127,9 +128,79 @@ export function htmlKit(artifact, inherited) {
     }
   };
 
-  // 比选择器、@ 条件时用的样子：注释去掉、空白并一个、组合符两边不留空、引号统一。
-  const tidy = (text) => text.replace(/("(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*')|\/\*[\s\S]*?(?:\*\/|$)|\s+/g, (all, string) => string ?? ' ').replace(/ +/g, ' ').trim();
-  const norm = (text) => tidy(text).replace(/'((?:\\[\s\S]|[^'"\\])*)'/g, '"$1"').replace(/ ?([>+~,()]) ?/g, '$1');
+  // 选择器、值里带引号的串可能有几 MB：按下标走到头，不用正则整段吃（会把栈压爆）。
+  /** 从 i 处的引号起，过了收尾引号的位置；没合上是末尾。 */
+  const quoted = (text, i) => {
+    for (let j = i + 1; j < text.length; j += 1) {
+      if (text[j] === '\\') j += 1;
+      else if (text[j] === text[i]) return j + 1;
+    }
+    return text.length;
+  };
+  /** 比选择器、@ 条件时用的样子：注释去掉、空白并一个、组合符两边不留空、引号统一。 */
+  const tidy = (text) => {
+    const STOPS = /["']|\/\*|\s+/g;
+    let out = '';
+    let at = 0;
+    for (let found; (found = STOPS.exec(text));) {
+      const i = found.index;
+      out += text.slice(at, i);
+      if (found[0] === '"' || found[0] === "'") {
+        at = quoted(text, i);
+        out += text.slice(i, at);
+      } else {
+        const close = found[0] === '/*' ? text.indexOf('*/', i + 2) : -1;
+        at = found[0] !== '/*' ? i + found[0].length : close < 0 ? text.length : close + 2;
+        out += ' ';
+      }
+      STOPS.lastIndex = at;
+    }
+    return (out + text.slice(at)).replace(/ +/g, ' ').trim();
+  };
+  /** 单引号的串换成双引号的；里面带着双引号、没合上的原样。 */
+  const requote = (text) => {
+    let out = '';
+    let at = 0; // 抄到哪了
+    for (let i = text.indexOf("'"), j; i >= 0; i = text.indexOf("'", j + 1)) {
+      for (j = i + 1; j < text.length && text[j] !== "'" && text[j] !== '"'; j += 1) if (text[j] === '\\') j += 1;
+      if (text[j] === "'") {
+        out += `${text.slice(at, i)}"${text.slice(i + 1, j)}"`;
+        at = j + 1;
+      }
+    }
+    return out + text.slice(at);
+  };
+  const norm = (text) => requote(tidy(text)).replace(/ ?([>+~,()]) ?/g, '$1');
+  /** 去掉带引号的串。 */
+  const unquoted = (text) => {
+    const QUOTE = /["']/g;
+    let out = '';
+    let at = 0;
+    for (let found; (found = QUOTE.exec(text));) {
+      out += text.slice(at, found.index);
+      at = QUOTE.lastIndex = quoted(text, found.index);
+    }
+    return out + text.slice(at);
+  };
+  /** 字符串、注释、转义、成对的圆括号之外还有 `;`、`}` 没有。 */
+  const stray = (text) => {
+    let closes = true; // 后面还有没有 )
+    for (let i = 0; i < text.length; i += 1) {
+      const c = text[i];
+      if (c === ';' || c === '}') return true;
+      if (c === '\\') i += 1;
+      else if (c === '"' || c === "'") i = quoted(text, i) - 1;
+      else if (c === '/' && text[i + 1] === '*') {
+        const close = text.indexOf('*/', i + 2);
+        i = close < 0 ? text.length : close + 1;
+      } else if (c === '(' && closes) {
+        const close = text.indexOf(')', i + 1);
+        if (close < 0) closes = false;
+        else i = close;
+      }
+    }
+    return false;
+  };
   const normAt = (text) => norm(text).replace(/ ?: ?/g, ':').replace(/^@[\w-]+/, (word) => word.toLowerCase()).replace(/^(@[\w-]+)\(/, '$1 (');
   const list = (selector) => {
     const out = [];
@@ -145,14 +216,39 @@ export function htmlKit(artifact, inherited) {
   // ---- CSS：拆成规则和声明 ----
 
   const NAME = /^(?:--[^\s:;{}()"'\\/]+|-?[A-Za-z_][\w-]*)/;
-  const CUSTOM = /^--[^\s:;{}()"'\\/]+\s*(?:\/\*[\s\S]*?\*\/\s*)*:/;
+  // 是不是自定义属性的声明：名字后面隔着空白、注释才是冒号。注释用 skip 跳，不用正则：几段连着时正则有指数种切法。
+  const CUSTOM = /^--[^\s:;{}()"'\\/]+/;
+  const isCustom = (part) => {
+    const head = CUSTOM.exec(part);
+    if (!head) return false;
+    const was = loose; // 这里只看一眼
+    const colon = part[skip(part, head[0].length)];
+    loose = was;
+    return colon === ':';
+  };
+  // 末尾的 !important（`!` 后面可以夹空白和注释）从哪开始，没有是 -1。从左到右走一遍，字符串、注释里的 ! 不算。
+  const bangAt = (value) => {
+    if (!/important$/i.test(value)) return -1;
+    for (let i = 0; i < value.length;) {
+      const c = value[i];
+      if (c === '"' || c === "'") i = stringEnd(value, i).end;
+      else if (c === '\\') i += 2;
+      else if (c === '/' && value[i + 1] === '*') i = skip(value, i);
+      else if (c === '!' && value.length - skip(value, i + 1) === 'important'.length) return i;
+      else i += 1;
+    }
+    return -1;
+  };
   const GROUPS = ['media', 'supports', 'container', 'scope', 'starting-style', 'document', '-moz-document'];
 
   // css 是一个 <style> 的内容或一个 style 属性（解过实体的）。at(i)：css 里第 i 个字在整页里的位置。
-  const parseCss = (table, css, at, { attr = null, conditions = [] } = {}) => {
+  const parseCss = (table, css, at, { attr = null, quote = null, conditions = [] } = {}) => {
     const sheet = { open: true };
+    // 同样的选择器和条件是同一个键。选择器记成号：很长的外层选择器里套几万条规则时，不能每条都把它抄一遍。
+    const numbered = (one) => table.names.get(one) ?? table.names.set(one, table.names.size).get(one);
+    const keyOf = (path, context) => `${path.map(numbered)};${context.map(numbered)}`;
     const record = (path, raw, context, layer, open) => {
-      const rule = { path, raw, at: context, layer, open: open < 0 ? -1 : at(open), decls: [], attr, key: attr === null ? JSON.stringify([path, context]) : null };
+      const rule = { path, raw, at: context, layer, open: open < 0 ? -1 : at(open), decls: [], attr, quote, key: attr === null ? keyOf(path, context) : null };
       table.rules.push(rule);
       return rule;
     };
@@ -164,11 +260,11 @@ export function htmlKit(artifact, inherited) {
       let start = skip(css, colon + 1);
       let end = Math.max(start, seg.sig);
       let important = false;
-      const bang = /!(?:\s|\/\*[\s\S]*?\*\/)*important$/i.exec(css.slice(start, end));
+      const bang = bangAt(css.slice(start, end));
       const last = end;
-      if (bang) {
+      if (bang >= 0) {
         important = true;
-        end = segment(css.slice(0, start + bang.index), start, '', true).sig;
+        end = segment(css.slice(0, start + bang), start, '', true).sig;
       }
       start = Math.min(start, end);
       const prop = head[0];
@@ -188,7 +284,7 @@ export function htmlKit(artifact, inherited) {
       rule.decls.push(decl);
     };
     const layerOf = (parent, name) => {
-      const full = [...parent, name ?? `#${table.anonymous++}`];
+      const full = [...parent, name ?? `#${table.anonymous++}`].slice(0, DEPTH);
       for (let i = parent.length + 1; i <= full.length; i += 1) {
         const key = full.slice(0, i).join('.');
         if (!table.layers.has(key)) table.layers.set(key, table.layers.size);
@@ -239,7 +335,7 @@ export function htmlKit(artifact, inherited) {
           }
           if (keyword === 'layer') {
             const name = text.slice(6).trim();
-            inner.layer = name ? name.split('.').reduce((parent, one) => layerOf(parent, one.trim()), layer) : layerOf(layer);
+            inner.layer = name ? name.split('.', DEPTH).reduce((parent, one) => layerOf(parent, one.trim()), layer) : layerOf(layer);
           } else inner.context = [...context, normAt(text)];
           // 写在一条样式规则里面的 @media 等：直接写的声明还是那条规则的选择器的。
           if (path.length > 0 && !keyword.endsWith('keyframes')) inner.rule = record(path, raw, inner.context, inner.layer, seg.end + 1);
@@ -248,7 +344,7 @@ export function htmlKit(artifact, inherited) {
           continue;
         }
         let seg = segment(css, i, inRule ? '{;}' : nested ? '{}' : '{', false);
-        const custom = inRule && CUSTOM.test(css.slice(i, seg.end));
+        const custom = inRule && isCustom(css.slice(i, seg.end));
         if (seg.term === '{' && !custom) {
           const selector = css.slice(i, seg.end);
           const deeper = { path: [...path, norm(selector)], raw: [...raw, tidy(selector)], context, layer };
@@ -257,7 +353,7 @@ export function htmlKit(artifact, inherited) {
             continue;
           }
           // 顶层混进 ; 或 } 的选择器，浏览器整条丢掉：照样走过去，记下来的规则扔掉。
-          const broken = !seg.clean || (!inRule && /[;}]/.test(selector.replace(/"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\/\*[\s\S]*?\*\/|\\[\s\S]|\([^)]*\)/g, '')));
+          const broken = !seg.clean || (!inRule && stray(selector));
           const before = table.rules.length;
           i = block(seg.end + 1, { ...deeper, rule: record(deeper.path, deeper.raw, context, layer, seg.end + 1), nested: true, depth: depth + 1 });
           if (broken) table.rules.length = before;
@@ -352,7 +448,7 @@ export function htmlKit(artifact, inherited) {
   };
 
   const parse = (html) => {
-    const table = { rules: [], order: 0, layers: new Map(), anonymous: 0, texts: [], sheets: [] };
+    const table = { rules: [], order: 0, layers: new Map(), anonymous: 0, texts: [], sheets: [], names: new Map() };
     const foreign = []; // 'svg'、'math'，里面的 'html'
     const inForeign = () => foreign.length > 0 && foreign.at(-1) !== 'html';
     let template = 0;
@@ -451,7 +547,7 @@ export function htmlKit(artifact, inherited) {
       const style = attributes.get('style');
       if (template === 0 && style?.quoted) {
         const source = decoded(html.slice(style.start, style.end), style.start);
-        if (source) parseCss(table, source.css, source.at, { attr: brief(html.slice(open, at)) });
+        if (source) parseCss(table, source.css, source.at, { attr: brief(html.slice(open, at)), quote: html[style.start - 1] });
       }
       const wasForeign = inForeign();
       if (wasForeign && selfClosing) continue;
@@ -475,7 +571,8 @@ export function htmlKit(artifact, inherited) {
         if ((type === '' || type === 'text/css') && !(wasForeign && /[<&]/.test(css))) {
           const conditions = media && media !== 'all' && media !== 'screen' ? [`@media ${media}`] : [];
           const sheet = parseCss(table, css, (n) => at + n, { conditions });
-          const last = at + css.replace(/[\t\n\f\r ]+$/, '').length;
+          let last = at + css.length;
+          while (last > at && SPACE.includes(html[last - 1])) last -= 1; // `[…]+$` 对中间的一长串空白是平方的
           table.sheets.push({ at: last, open: sheet.open && end < html.length, plain: conditions.length === 0 && !wasForeign, foreign: wasForeign });
         }
       }
@@ -504,8 +601,9 @@ export function htmlKit(artifact, inherited) {
     const path = pathOf(selector);
     const wider = styleRules().filter((rule) => rule.path.length === path.length && list(rule.path.at(-1)).includes(path.at(-1)));
     if (wider.length > 0) return `「${said(selector)}」只出现在「${said(shown(wider[0]))}」里，要改就把选择器写全`;
-    const near = [...new Set(styleRules().map((rule) => said(shown(rule))))];
-    return `没有「${said(selector)}」这条规则（现有：${near.slice(0, 20).join('、') || '一条也没有'}${near.length > 20 ? '…' : ''}）`;
+    const near = new Set(); // 每一段截短了再拼：几万条规则套在一个很长的选择器里，整个拼出来放不下
+    for (const rule of styleRules()) if (near.add(said([shown(rule)].flat().map(brief))).size > 20) break;
+    return `没有「${said(selector)}」这条规则（现有：${[...near].slice(0, 20).join('、') || '一条也没有'}${near.size > 20 ? '…' : ''}）`;
   };
 
   // ---- 层叠：几处写了同一个属性，哪处赢 ----
@@ -560,17 +658,19 @@ export function htmlKit(artifact, inherited) {
     }
     return out;
   };
-  // 从 tokens[i]（函数名或左括号）起配对的右括号下标。
+  // 从 tokens[i]（函数名或左括号）起配对的右括号下标。一串记号只配一遍：一层套一层时每个都往后找是平方的。
+  const paired = new WeakMap();
   const closing = (tokens, i) => {
-    let depth = 0;
-    for (let n = i; n < tokens.length; n += 1) {
-      if (tokens[n].type === 'function' || tokens[n].char === '(') depth += 1;
-      else if (tokens[n].char === ')') {
-        depth -= 1;
-        if (depth === 0) return n;
-      }
+    let found = paired.get(tokens);
+    if (!found) {
+      paired.set(tokens, (found = []));
+      const open = [];
+      tokens.forEach((token, n) => {
+        if (token.type === 'function' || token.char === '(') open.push(n);
+        else if (token.char === ')' && open.length > 0) found[open.pop()] = n;
+      });
     }
-    return tokens.length - 1;
+    return found[i] ?? tokens.length - 1;
   };
   const meaningful = (tokens) => tokens.filter((one) => one.type !== 'space' && one.type !== 'comment');
 
@@ -672,8 +772,10 @@ export function htmlKit(artifact, inherited) {
     });
   };
 
-  // 换掉一条声明值里的一段（[s, e) 是值里的下标）。
-  const span = (decl, s, e, text) => ({ kind: 'span', start: decl.pos(s), end: decl.pos(e), text, key: decl.rule.key, prop: decl.name });
+  // 写进 style 属性的字照原属性的引号和 & 转回去：值是解过实体的，原样写回时注释、回退值里带的引号会把标签切断。
+  const attributed = (text, quote) => text.replaceAll('&', '&amp;').replaceAll(quote, quote === '"' ? '&quot;' : '&#39;');
+  // 换掉一条声明值里的一段（[s, e) 是值里的下标），`text` 是 CSS。
+  const span = (decl, s, e, text) => ({ kind: 'span', start: decl.pos(s), end: decl.pos(e), text: decl.rule.quote ? attributed(text, decl.rule.quote) : text, key: decl.rule.key, prop: decl.name });
 
   // ---- 长度 ----
 
@@ -700,7 +802,7 @@ export function htmlKit(artifact, inherited) {
     if (table().defined) return table().defined;
     const map = new Map();
     for (const rule of table().rules) {
-      for (const decl of rule.decls) if (decl.name.startsWith('--')) map.set(decl.name, [...(map.get(decl.name) ?? []), decl]);
+      for (const decl of rule.decls) if (decl.name.startsWith('--')) (map.get(decl.name) ?? map.set(decl.name, []).get(decl.name)).push(decl);
     }
     return (table().defined = map);
   };
@@ -722,13 +824,18 @@ export function htmlKit(artifact, inherited) {
     }
     return measured || inner.some((one) => one === 'length' || one === 'mixed') ? 'mixed' : 'other';
   };
+  // 每个变量只算一次：层层引两次的不记着是指数的。
   const shapeOf = (name, seen = new Set()) => {
-    if (seen.has(name)) return 'other';
+    const shapes = (table().shapes ??= new Map());
+    if (shapes.has(name)) return shapes.get(name);
+    if (seen.has(name) || seen.size >= DEPTH) return 'other';
     seen.add(name);
     const kinds = new Set((definitions().get(name) ?? []).map((decl) => kindOf(decl.value, seen)));
     seen.delete(name);
     if (kinds.size > 1) kinds.delete('zero');
-    return kinds.size <= 1 ? ([...kinds][0] ?? 'other') : 'mixed';
+    const shape = kinds.size <= 1 ? ([...kinds][0] ?? 'other') : 'mixed';
+    shapes.set(name, shape);
+    return shape;
   };
 
   // 缩放长度、调行距共用：走一遍选中的声明（和它们用到的变量），回答改动。
@@ -739,6 +846,22 @@ export function htmlKit(artifact, inherited) {
     const edits = [];
     if (factor === 1) return edits;
     const done = new Set();
+    const queued = []; // 还要缩的变量定义处：一个接一个走，不递归
+    const walked = new Set(); // 哪个变量（连着圆角的那种算法）已经排过
+    const known = new Map(); // 变量 → { inside（范围里的定义）, big, loose }：用它的地方再多也只看一遍定义
+    const about = (name) => {
+      let got = known.get(name);
+      if (!got) {
+        const found = definitions().get(name) ?? [];
+        known.set(name, (got = {
+          found,
+          inside: scope ? found.filter(scope) : found,
+          big: found.every((one) => meaningful(lex(one.value)).some((t) => t.type === 'number' && Math.abs(Number(t.number)) >= 99)),
+          tight: found.some((one) => Number(one.value) <= 1),
+        }));
+      }
+      return got;
+    };
     const worked = new Map(); // 同样的数在这一次里只换算一次
     const change = (token, full) => {
       const key = full ? `!${token.text}` : token.text;
@@ -763,28 +886,29 @@ export function htmlKit(artifact, inherited) {
         const token = tokens[i];
         if (token.type === 'function' && token.word === 'var') {
           const end = closing(tokens, i);
-          const name = tokens.slice(i + 1, end).find((one) => one.type !== 'space' && one.type !== 'comment')?.text ?? '';
-          const found = definitions().get(name) ?? [];
+          let first = i + 1; // 不切一段出来找：回退一层套一层时每层都抄一遍是平方的
+          while (first < end && (tokens[first].type === 'space' || tokens[first].type === 'comment')) first += 1;
+          const name = first < end ? tokens[first].text : '';
+          const { found, inside, big: large, tight } = about(name);
           if (found.length === 0) continue;
-          const inside = scope ? found.filter(scope) : found;
           const use = vars === 'use' || (vars === undefined && inside.length === 0);
           if (use) {
             const shape = shapeOf(name);
             if (shape === 'mixed') throw new Error(`${name} 不是单个的量（几个值，或几处写法不一类），改不了用它的那一处：给 { vars: 'define' } 改变量本身`);
-            const big = full && found.every((one) => meaningful(lex(one.value)).some((t) => t.type === 'number' && Math.abs(Number(t.number)) >= 99));
-            const source = decl.value.slice(token.s, tokens[end].e);
+            const big = full && large;
+            const source = () => decl.value.slice(token.s, tokens[end].e);
             const times = figure(factor, '');
-            if (mode === 'scale' && shape === 'length' && !big) edits.push(span(decl, token.s, tokens[end].e, `calc(${source} * ${times})`));
-            if (mode === 'leading' && shape === 'length') edits.push(span(decl, token.s, tokens[end].e, `calc(${source} * ${times})`));
+            if (mode === 'scale' && shape === 'length' && !big) edits.push(span(decl, token.s, tokens[end].e, `calc(${source()} * ${times})`));
+            if (mode === 'leading' && shape === 'length') edits.push(span(decl, token.s, tokens[end].e, `calc(${source()} * ${times})`));
             // 无单位的行距只动超出 1 的部分；有一处不大于 1 的就不套（套了会把它压得更紧）。
-            if (mode === 'leading' && shape === 'number' && found.every((one) => !(Number(one.value) <= 1))) edits.push(span(decl, token.s, tokens[end].e, `calc(1 + (${source} - 1) * ${times})`));
-          } else {
+            if (mode === 'leading' && shape === 'number' && !tight) edits.push(span(decl, token.s, tokens[end].e, `calc(1 + (${source()} - 1) * ${times})`));
+          } else if (!walked.has(`${name}/${full}`)) {
+            walked.add(`${name}/${full}`);
             for (const one of vars === 'define' ? found : inside) {
               const key = `${one.order}/${full}`;
               if (done.has(key)) continue;
               done.add(key);
-              const inner = lex(one.value);
-              walk(one, inner, 0, inner.length, full);
+              queued.push({ decl: one, full });
             }
           }
           i = end;
@@ -806,6 +930,11 @@ export function htmlKit(artifact, inherited) {
         if (!picked) continue;
         const full = /radius/.test(picked.prop);
         walk(decl, picked.tokens, picked.from, picked.to, full);
+        for (let k = 0; k < queued.length; k += 1) {
+          const tokens = lex(queued[k].decl.value);
+          walk(queued[k].decl, tokens, 0, tokens.length, queued[k].full);
+        }
+        queued.length = 0;
       }
     }
     return edits;
@@ -1025,7 +1154,7 @@ export function htmlKit(artifact, inherited) {
     if (known) return known;
     const found = [];
     painted.set(key, found);
-    const walk = (from, to, painted) => {
+    const walk = (from, to, painted, depth = 0) => {
       for (let i = from; i < to; i += 1) {
         const token = tokens[i];
         if (token.type === 'hash') {
@@ -1035,7 +1164,7 @@ export function htmlKit(artifact, inherited) {
           found.push({ s: token.s, e: token.e, color: fromHex(NAMED[token.word]), token });
         } else if (token.type === 'function') {
           const end = closing(tokens, i);
-          if (/^(?:rgb|hsl)a?$/.test(token.word)) {
+          if (/^(?:rgb|hsl)a?$/.test(token.word) && end - i <= 200) { // 一个颜色写不了这么长；套着几万层的不能每层都抄一遍
             const args = tokens.slice(i + 1, end);
             const color = fromCall(token.word, args);
             if (color) {
@@ -1044,8 +1173,8 @@ export function htmlKit(artifact, inherited) {
               continue;
             }
           }
-          if (/gradient$|^color-mix$|^light-dark$|^drop-shadow$/.test(token.word)) {
-            walk(i + 1, end, true);
+          if (/gradient$|^color-mix$|^light-dark$|^drop-shadow$/.test(token.word) && depth < DEPTH) {
+            walk(i + 1, end, true, depth + 1);
             i = end;
           }
         }
@@ -1090,12 +1219,17 @@ export function htmlKit(artifact, inherited) {
     let picked = null;
     if (scope && vars === 'define') {
       picked = new Set();
-      const follow = (decl) => {
-        if (picked.has(decl)) return;
+      const named = new Set(); // 看过的变量
+      const todo = table().rules.flatMap((rule) => rule.decls.filter(scope));
+      for (let decl = todo.pop(); decl; decl = todo.pop()) {
+        if (picked.has(decl)) continue;
         picked.add(decl);
-        for (const found of decl.value.matchAll(/var\(\s*(--[^\s,)]+)/g)) for (const one of definitions().get(found[1]) ?? []) follow(one);
-      };
-      for (const rule of table().rules) rule.decls.filter(scope).forEach(follow);
+        for (const [, name] of decl.value.matchAll(/var\(\s*(--[^\s,)]+)/g)) {
+          if (named.has(name)) continue;
+          named.add(name);
+          for (const one of definitions().get(name) ?? []) todo.push(one);
+        }
+      }
     }
     const edits = [];
     const worked = new Map(); // 属性和原来的写法 → 换成什么（不换是 null）
@@ -1131,14 +1265,14 @@ export function htmlKit(artifact, inherited) {
   const resolved = (value, path, seen = new Set()) => {
     const direct = colorOf(value);
     if (direct) return direct;
-    const found = /^var\(\s*(--[^\s,)]+)\s*(?:,\s*([\s\S]*))?\)$/.exec(value.trim());
-    if (!found || seen.has(found[1])) return null;
+    const found = /^var\(\s*(--[^\s,)]+)\s*(?:,([\s\S]*))?\)$/.exec(value.trim());
+    if (!found || seen.has(found[1]) || seen.size >= DEPTH) return null;
     seen.add(found[1]);
     const all = (definitions().get(found[1]) ?? []).filter((one) => one.rule.at.length === 0);
     const own = all.filter((one) => one.rule.attr === null && samePath(one.rule.path, path));
     const usual = all.filter((one) => one.rule.attr === null && one.rule.path.length === 1 && /^(?::root|html)$/.test(one.rule.path[0]));
     const best = winner(own.length > 0 ? own : usual);
-    if (!best) return all.length === 0 && found[2] !== undefined ? resolved(found[2], path, seen) : null;
+    if (!best) return all.length === 0 && found[2] !== undefined ? resolved(found[2].trim(), path, seen) : null;
     // 别的选择器又定义了不一样的值：用在哪个元素上说不准。
     if (own.length === 0 && all.some((one) => !usual.includes(one) && one.value !== best.value)) return null;
     return resolved(best.value, path, seen);
@@ -1233,7 +1367,7 @@ export function htmlKit(artifact, inherited) {
   // ---- 量现状（给 start 用）----
 
   // var() 换成它的定义：不带 @ 的 :root、html 里那一份优先；认不出、绕了圈的回答 null。
-  const unvar = (value, seen = new Set()) => {
+  const unvar = (value, seen = new Set(), known = new Map()) => {
     const tokens = lex(value);
     let out = '';
     for (let i = 0; i < tokens.length; i += 1) {
@@ -1246,13 +1380,19 @@ export function htmlKit(artifact, inherited) {
       const inside = tokens.slice(i + 1, end);
       const name = meaningful(inside)[0]?.text;
       const comma = inside.findIndex((one) => one.char === ',');
-      const found = definitions().get(name) ?? [];
-      const top = winner(found.filter((decl) => decl.rule.attr === null && decl.rule.at.length === 0 && decl.rule.path.length === 1 && list(decl.rule.path[0]).some((one) => one === ':root' || one === 'html'))) ?? winner(found);
-      const next = top ? top.value : comma < 0 ? null : inside.slice(comma + 1).map((one) => one.text).join('').trim();
-      if (next === null || seen.has(name)) return null;
-      const deeper = unvar(next, new Set([...seen, name]));
+      if (seen.has(name) || seen.size >= DEPTH) return null;
+      let deeper = known.get(name);
+      if (deeper === undefined) {
+        const found = definitions().get(name) ?? [];
+        const top = winner(found.filter((decl) => decl.rule.attr === null && decl.rule.at.length === 0 && decl.rule.path.length === 1 && list(decl.rule.path[0]).some((one) => one === ':root' || one === 'html'))) ?? winner(found);
+        const next = top ? top.value : comma < 0 ? null : inside.slice(comma + 1).map((one) => one.text).join('').trim();
+        if (next === null) return null;
+        deeper = unvar(next, new Set([...seen, name]), known);
+        if (top) known.set(name, deeper); // 回退值是这一处自己写的，不记
+      }
       if (deeper === null) return null;
       out += deeper;
+      if (out.length > 4096) return null; // 层层引两次能长到放不下；一个数、一个颜色写不了这么长
       i = end;
     }
     return out;
@@ -1301,7 +1441,7 @@ export function htmlKit(artifact, inherited) {
       else if (token.char === ')' || token.char === ']') depth -= 1;
       if (depth < 0 || token.char === '{' || token.char === '}') break;
     }
-    const bare = out.replace(/"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g, '');
+    const bare = unquoted(out);
     if (seg.term || !seg.clean || depth !== 0 || /[<&\n\r\f]/.test(out) || /\/\*|[!{}]/.test(bare) || /(?:^|[^\\])(?:\\\\)*\\$/.test(out)) {
       throw new Error(`${what}里不能有 ; { } ! < & 注释、换行或没合上的括号引号：${JSON.stringify(brief(out))}`);
     }
