@@ -11,7 +11,9 @@
  * 样式由外面给，认这几个名字：`.ring`（描的一圈，盒子正好是那样东西，边用 `outline` 画在外面）、`.ring.selected`、`.ring.hover`、
  * `.mark`（点得到的那一块，摆在正中的 `.mark > .dot` 是看得见的标记）；`data-tone` 是外面给的名字。指着空处的：描的是装着那一点的
  * 那一块，写 `.ring.empty`，里面的 `.spot` 没有大小，摆在那一点上。那一点现在压着别的东西了，`.mark`、`.ring` 上多一个 `.taken`。
+ * 说的是里面几个字的，圈上多 `.few`，里面一行一个 `<i>`（`inside-few.ts`，用到才送进来）。
  */
+import type { few } from './inside-few.ts';
 import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from './inside-talk.ts';
 import {
   Sheet, Watcher, boxOf, cancelLater, childCount, contains, create, dataOf, drop, elementsAt, find as findIn, firstChild, frame, gapAt, halt, hold, insertBefore, isConnected, isElement,
@@ -108,6 +110,8 @@ interface Place {
   drawn: string;
   screen: boolean;
   last: { x: number; y: number; scrolled: number } | null;
+  /** 说的是里面几个字：量它们、画它们的那一段。 */
+  few?: ReturnType<typeof few> | null;
 }
 
 const place = (at: Target | null, mark = false): Place => ({ at, el: null, clip: null, rect: null, spot: undefined, node: null, dot: null, mark, covered: false, taken: false, drawn: '', screen: false, last: null });
@@ -493,6 +497,7 @@ export function inside(line: InsideLine): void {
         if (el !== one.el) [one.el, one.last] = [el, null];
       } else if (one.el && !isConnected(one.el)) one.el = null;
       one.clip = one.el && clipOf(one.el, one === hovered ? hoverEmpty : one.at?.empty);
+      one.few = one.el && one.at?.few && (added.get('few') as unknown as typeof few | undefined)?.(one.el, one.at.few);
     }
   }
 
@@ -523,7 +528,7 @@ export function inside(line: InsideLine): void {
     let moved = false;
     for (const one of list) {
       const size = one.el && one.clip && isConnected(one.el) ? sizeOf(one.el, one.clip, boxes) : null;
-      const rect = size?.rect ?? null;
+      const rect = size && (one.few ? one.few(size.rect, one.mark ? null : one.node) : size.rect);
       const was = [one.rect, one.spot];
       one.rect = rect;
       if (one.at?.spot) {
@@ -1104,7 +1109,9 @@ export function inside(line: InsideLine): void {
       case 'settle':
         return patcher.settle();
       case 'add':
-        return line.say({ kind: 'added', name: message.name, ok: admit(message.name, message.code) });
+        line.say({ kind: 'added', name: message.name, ok: admit(message.name, message.code) });
+        unsettled = true;
+        return stir();
       case 'why':
         return why(message);
       case 'skin':

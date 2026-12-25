@@ -765,7 +765,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 画面要用的函数：
 
 - `anchorFrom(text, at)`：框里的手说的一处（`pointed`、`ring`、`words` 的 `at`）→ `location`。编号和标签名对不上回答 `null`，让人重新指。
-- `targetOf(text, location)`：`location` → `{ sure, at }`，`at` 交给 `marks`、`select`、`follow`，说不出来是 `null`。
+- `targetOf(text, location)`：`location` → `{ sure, at }`，`at` 交给 `marks`、`select`、`follow`，说不出来是 `null`。指的是里面几个字、源码里认得出的，`at` 多带 `few`：`[不算空白的第几个字起, 哪几个字]`。
+- `keepAnchor(location, before, after)`：存下的锚要不要换、换成什么（上面「跟一步」的规则），不用换是 `null`。
 - `labelOf(text, location)`（`lib/html/say.mjs`）：给人看的短的叫法，`「报名」这一节的空白处`、`按钮「立即购买」`。给助手看的那一句由 `describeAnchor` 说。
 - `pageOf(text).elements`（第 n 个开始标签在哪）、`anchorOf(text, n, { from, to, seen, view })`、`findAnchor(text, location)`、`followAnchor(location, before, after, spans)`。
 
@@ -829,7 +830,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 换不了的：标签的先后、嵌套、注释、doctype 变了；脚本、模板、`<noscript>`、`<textarea>`、下拉框里的字变了；`<script>`、`<link>`、`<meta>`、音视频、`<canvas>` 的属性，`on…`、`type` 这类改了浏览器不会重来一遍的属性变了；页面有脚本时 `data-…` 变了；动到没有编号、或编号不止一份的标签。
 - 只有一个样式块不一样时不解析第二份，拖着调用得起。
 
-**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
+**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。处处都带的这一份不超过 32 KB，用到才要的另放，用 `{ kind: 'add' }` 送进去：`inside-few.ts`（产物 `lib/oa/page-few.mjs`）描到里面几个字，页面说到带 `few` 的一处时自己送，一个框一回；没送到、网页不许跑、字找不到了，描它所在的整样。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
 
 ### 服务
 

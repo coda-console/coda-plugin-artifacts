@@ -43,8 +43,9 @@ for (const dir of await readdir(join(work, 'packages'))) {
 
 const { build } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
 
-// 送进网页里跑的两段，各打成一段自带全部内容、压缩过的脚本文字，算出来是同名的那个函数：
+// 送进网页里跑的三段，各打成一段自带全部内容、压缩过的脚本文字，算出来是同名的那个函数：
 // - frame/inside.ts，收 boot.ts 的 HandLine：模块经 withBoot 的 hand 加进给出去的网页，每份都带着，不超过 32 KB（test/page-serve.test.mjs 核对）；
+// - frame/inside-few.ts：描到里面几个字时页面才送进去；
 // - frame/inside-why.ts：问到「样子由谁决定」时页面才送进去，不超过 20 KB（test/html-why.test.mjs 核对）。inside-dom.ts 里它用不着的不带（那里标着 #__PURE__）。
 async function scriptOf(file, name) {
   const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: join(work, FRAME, file), formats: ['iife'], name: '__hand', fileName: () => 'hand.js' } } })].flat();
@@ -102,6 +103,7 @@ const finish = async (file, notes) => {
 };
 const bundle = await finish('board-core.mjs', banner);
 const origin = banner.split('\n').slice(0, 2).join('\n');
+await writeFile(join(out, 'page-few.mjs'), `${origin}\nexport const FEW_SCRIPT = ${await scriptOf('inside-few.ts', 'few')};\n`);
 await writeFile(join(out, 'page-why.mjs'), `${origin}\nexport const WHY_SCRIPT = ${await scriptOf('inside-why.ts', 'why')};\n`);
 for (const [file, more] of [['page-frame.mjs', ''], ['page-still.mjs', '\n// 内含 DOMPurify（MPL-2.0 或 Apache-2.0，Copyright Cure53 和其他贡献者），没有改过，许可原文见同目录的 dompurify__LICENSE。']]) await writeFile(join(out, file), await finish(file, origin + more));
 await cp(join(work, 'node_modules', 'dompurify', 'LICENSE'), join(out, 'dompurify__LICENSE'));

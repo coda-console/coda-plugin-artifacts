@@ -10,7 +10,7 @@ export interface Held {
   /** 是哪一样：文件变了锚会换，还是这一样。 */
   id: string;
   anchor: string;
-  /** 几个字刚选中的时候在哪：框里只跟得住它们所在的那一样，字的位置照这时差多少来算。 */
+  /** 几个字刚选中的时候在哪：还选着的时候跟着它们所在的那一样，字的位置照这时差多少来算。 */
   box?: Rect;
 }
 export interface Spot extends Watched<{ about: string | null; at: Rect | null | undefined }> {
@@ -44,6 +44,7 @@ export function createSpot(page: Pick<Page, 'places' | 'select' | 'tools' | 'sta
     places: ({ text }) => {
       const at = find(text);
       if (held && !at) put(null);
+      if (at && few) delete at.few; // 照所在的那一样量，见 Held.box
       return at ? [{ id: String(turn), at }] : [];
     },
     moved(places) {
@@ -57,7 +58,7 @@ export function createSpot(page: Pick<Page, 'places' | 'select' | 'tools' | 'sta
       put({ x: now.x + from.x, y: now.y + from.y, width: few.width, height: few.height });
     },
   });
-  /** 几个字：网页里选着的样子还在就不另描；选着的没了（换了框、取消了），描它们所在的那一样。 */
+  /** 几个字：网页里选着的样子还在就不另描；选着的没了（换了框、取消了），描这几个字。 */
   const draw = (): void => page.select(held && !few ? ({ text }) => find(text) : null);
   /** 没有框在跑（老客户端画的静态样子、停下了）就没人答，不等。 */
   function alone(): void {

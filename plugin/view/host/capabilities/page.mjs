@@ -163,12 +163,22 @@ export function connectPage({
         const message = make(what, one);
         const said = JSON.stringify(message);
         if (!all && one.sent.get(name) === said) continue;
-        one.sent.set(name, said);
-        one.say?.(message);
+        tell(one, name, message, said);
       }
+    }
+    function tell(one, name, message, said = JSON.stringify(message)) {
+      one.sent.set(name, said);
+      one.say?.(message);
+      if (!one.few && said?.includes('"few":[')) sendFew(one);
+    }
+    /** 要描到里面几个字：送进去描它们的那一段，一个框一回。先到的那一句照整样描着，送到了手自己重量。 */
+    function sendFew(one) {
+      one.few = true;
+      import('../../../lib/oa/page-few.mjs').then(({ FEW_SCRIPT }) => one.say?.({ kind: 'add', name: 'few', code: FEW_SCRIPT }), (error) => console.warn('描几个字的那一段没载入，描整样', error));
     }
     function take(one, message) {
       if (message?.kind === 'patched') return answered(one, message);
+      if (message?.kind === 'added' && message.name === 'few') return;
       if (message?.kind === 'added' || message?.kind === 'why') return one.why?.hear(message);
       if (one === front) {
         if (message?.kind === 'ring') one.rings.shift(); // 框里按问的先后答
@@ -193,7 +203,7 @@ export function connectPage({
     }
     async function begin() {
       const { text, version } = file();
-      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, rings: [], turns: 0, why: null };
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, rings: [], turns: 0, why: null, few: false };
       back = mine;
       if (front) spots = await front.frame.spots();
       if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));
@@ -454,10 +464,7 @@ export function connectPage({
           if (what === null) return void sets.delete(name);
           sets.set(name, what);
           for (const one of [front, back]) {
-            if (!one?.say) continue;
-            const message = make(what, one);
-            one.sent.set(name, JSON.stringify(message));
-            one.say(message);
+            if (one?.say) tell(one, name, make(what, one));
           }
         },
         /** 只说一次，对看得见的那一个；没有是 false。 */

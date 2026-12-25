@@ -58,13 +58,13 @@ window.render = () => { document.getElementById('list').innerHTML = items.map(({
 if (document.getElementById('list')) render();`;
 
 /** `fineOne`：测空处、几层、盖层的那一页。`bare`：源文字里没写 <body> 的，'half' 是写了 <html>。 */
-export const pageOf = (hand, { hostile = false, fineOne = false, bare = false } = {}) => {
+export const pageOf = (hand, { hostile = false, fineOne = false, bare = false, few = '' } = {}) => {
   if (bare) {
     const text = `<title>没写</title><p id="only" style="width:200px;background:#eee">只有一段</p><script>document.body.append(Object.assign(document.createElement('div'), { id: 'made', textContent: '脚本加的', style: 'width:200px;margin-top:900px' }))</script>`;
     return `<!doctype html>${scripts(hand)}${stampPage(bare === 'half' ? `<html>${text}</html>` : text)}`.replace(/(<!doctype html>)(<script>[^]*?<\/script>)(<html[^>]*>)/, '$1$3$2');
   }
   const text = stampPage(`<!doctype html>\n<html lang="zh"><head><title>测试页</title><style>${fineOne ? FINE_STYLE : STYLE}</style></head><body>${fineOne ? FINE_BODY : BODY}<script>${OWN}</script></body></html>`);
-  return text.replace(/<head[^>]*>/, (head) => `${head}${scripts(hand)}${hostile ? `<script>${HOSTILE}</script>` : ''}`);
+  return text.replace(/<head[^>]*>/, (head) => `${head}${scripts(hand)}${few && fineOne ? `<script>window.__few = ${JSON.stringify(few).replace(/<(?=\/script|!--)/gi, '\\x3c')}</script>` : ''}${hostile ? `<script>${HOSTILE}</script>` : ''}`);
 };
 /** 放在网页最前面的：手，和页里跑的检查。`nonce` 给不让网页自己的脚本跑的时候用。 */
 export const scripts = (hand, nonce = '') => `<script${nonce && ` nonce="${nonce}"`}>${`${BEFORE}(${hand})(__test.line);${AFTER}(${checks})(${JSON.stringify(SKIN)});(${fine})(window.__kit);`.replace(/<(?=\/script|!--)/gi, '\\x3c')}</script>`;

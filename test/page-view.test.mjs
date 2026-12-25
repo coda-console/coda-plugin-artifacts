@@ -441,6 +441,23 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
   }
 });
 
+test('说到里面几个字：送描它们的那一段，一个框一回；没说到的不送；送没送到都不转给外壳', async () => {
+  const w = world('a/1');
+  await w.pass(100);
+  const adds = (one) => one.heard.filter(({ kind }) => kind === 'add').map(({ name }) => name);
+  w.view.hand.set('select', () => ({ kind: 'select', at: { n: 1 } }));
+  await w.pass(0);
+  assert.deepEqual(adds(w.front()), []);
+  w.view.hand.set('select', (text) => ({ kind: 'select', at: { n: 1, few: [0, text] } }));
+  w.view.hand.set('marks', () => ({ kind: 'marks', marks: [{ id: 'm', at: { n: 1, few: [1, '/'] }, look: 'mark' }] }));
+  await w.pass(0);
+  await new Promise((done) => setTimeout(done, 30)); // 那一段要用时才载入
+  assert.deepEqual(adds(w.front()), ['few']);
+  assert.ok(w.front().heard.findIndex(({ at }) => at?.few) < w.front().heard.findIndex(({ kind }) => kind === 'add'), '先照整样描着，不等它');
+  w.front().says({ kind: 'added', name: 'few', ok: true });
+  assert.equal(w.heard.some(([kind]) => kind === 'added'), false);
+});
+
 // ---- 问样子由谁决定：答话只认它问的那一份 ----
 
 /** 框里等着答的那几句，和答它的办法：答的是 `now`。 */

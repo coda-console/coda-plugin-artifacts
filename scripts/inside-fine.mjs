@@ -12,7 +12,7 @@ export const FINE_STYLE = `body{margin:0;font:16px/24px sans-serif;background:#f
 .full{position:fixed;inset:0;z-index:20}.glow{background:radial-gradient(rgba(255,0,0,.2),rgba(0,0,0,0))}.dim{background:rgba(0,0,0,.5)}.blur{backdrop-filter:blur(2px)}
 #pop{position:fixed;left:200px;top:220px;width:400px;height:160px;background:#fff;z-index:21}
 body.glowing::before{content:'';position:fixed;inset:0;z-index:20;background:linear-gradient(rgba(255,0,0,.1),transparent)}body.dimmed::before{content:'';position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.5)}
-#scroller{height:200px;overflow:auto;border:1px solid #999;margin:0 24px}#tall{height:900px;padding:16px}`;
+#wrap{width:230px;padding:24px}#wrap b{font-size:20px}#scroller{height:200px;overflow:auto;border:1px solid #999;margin:0 24px}#tall{height:900px;padding:16px}`;
 
 const veiled = (id, rest = '<div class="cover"></div>') => `<div class="veiled" id="${id}"><h3>盖着的 ${id}</h3><button id="${id}b">按钮 ${id}</button>${rest}</div>`;
 export const FINE_BODY = `<nav id="bar"><b id="logo">标志</b><span id="links"><a id="login" href="https://example.invalid/">登录</a></span></nav>
@@ -21,6 +21,8 @@ export const FINE_BODY = `<nav id="bar"><b id="logo">标志</b><span id="links">
 <div id="sheet"><p id="words">可以选的一段字，从这里拖到那里，中间有<a id="inlink" href="https://example.invalid/">一个链接</a>，后面还有。</p><input id="field" value="正在填"></div>
 <section id="flow"></section>
 <div id="scroller"><div id="tall"><p>里面的第一段</p></div></div>
+<div id="wrap"><p id="phrase">一句要折好几行的话，<b>有一截是粗的</b>，还有<a href="https://example.invalid/">一个 链接</a>，
+  后面接着写 a few words 一直写到第四行为止，好让挑中的几个字<i>跨过</i>行。</p></div>
 <div id="langs"><a href="https://example.invalid/">中文</a> <a href="https://example.invalid/">EN</a></div>
 ${veiled('v1')}${veiled('v2', '')}${veiled('v3', '<div><div class="cover"></div></div><div class="cover"></div>')}${veiled('v4')}${veiled('v5')}${veiled('v6')}${veiled('v7')}<div class="veiled" id="v8"><div class="cover" id="v8c"></div></div>${veiled('v9')}
 <p id="end">最后</p>`;
@@ -261,6 +263,84 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     const out = heardOf('ring')[0];
     if (!out?.at || out.more || out.up !== 1 || out.at.size[1] !== document.documentElement.scrollHeight) fail('外面一圈是整页', out);
     return '';
+  };
+
+  all['几个字'] = async (fail) => {
+    tell({ kind: 'skin', css: `${SKIN}.ring.few{outline:none}.ring.few>i{outline:2px solid #2563eb}` });
+    const p = $('phrase');
+    /** 不是空白的字挨个：在哪个节点的第几个。 */
+    const chars = (el) => {
+      const got = [];
+      for (const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); walk.nextNode();) [...walk.currentNode.data].forEach((char, i) => { if (char.trim()) got.push([char, walk.currentNode, i]); });
+      return got;
+    };
+    /** 笨办法：一个字一个字量，中线落在同一行里的并起来。 */
+    const rows = (el, from, count, clip = box(el)) => { // 裁到它自己的盒子里：大一号的字会高出去一点
+      const got = [];
+      for (const [, node, i] of chars(el).slice(from, from + count)) {
+        const range = document.createRange(); range.setStart(node, i); range.setEnd(node, i + 1);
+        const one = range.getClientRects()[0];
+        let [l, t, r, b] = [one.left, one.top, one.right, one.bottom];
+        [l, t, r, b] = [Math.max(l, clip.x), Math.max(t, clip.y), Math.min(r, clip.x + clip.width), Math.min(b, clip.y + clip.height)];
+        if (r <= l || b <= t) continue;
+        const row = got.at(-1);
+        if (row && (t + b) / 2 > row[1] && (t + b) / 2 < row[3]) got[got.length - 1] = [Math.min(l, row[0]), Math.min(t, row[1]), Math.max(r, row[2]), Math.max(b, row[3])];
+        else got.push([l, t, r, b]);
+      }
+      return got;
+    };
+    const ring = () => window.__root.querySelector('.ring:not([data-id])');
+    const lines = () => [...ring().querySelectorAll('i')].map((one) => { const { left, top, right, bottom } = one.getBoundingClientRect(); return [left, top, right, bottom]; });
+    const same = (what, want) => {
+      const got = ring().hidden ? [] : lines();
+      if (got.length !== want.length || got.some((row, i) => row.some((value, j) => !near(value, want[i][j], 1)))) fail(what, got, want);
+    };
+    const whole = (what, el = p) => { if (ring().hidden || lines().length > 0 || ring().classList.contains('few') || !near(box(ring()).height, box(el).height)) fail(`${what}：该描整样`, box(ring()), lines()); };
+    const words = (el, from, count) => chars(el).slice(from, from + count).map(([char]) => char).join('');
+    const pick = async (el, from, count) => { tell({ kind: 'select', at: { n: nOf(el), few: [from, words(el, from, count)] } }); await frames(3); };
+    const all = chars(p).length;
+    await show(p);
+    await pick(p, 12, 14); whole('那一段还没送到');
+    tell({ kind: 'add', name: 'few', code: window.__few });
+    if (heardOf('added').at(-1)?.ok !== true) fail('没收下', says.at(-1));
+    await wait(150); await frames(3); same('送到了，不用再说一遍', rows(p, 12, 14));
+    if (rows(p, 12, 14).length < 2) fail('这一处该跨行');
+    const { x, y, width, height } = heardOf('where').at(-1).select;
+    const want = rows(p, 12, 14);
+    if (![[x, Math.min(...want.map((one) => one[0]))], [y, want[0][1]], [x + width, Math.max(...want.map((one) => one[2]))], [y + height, want.at(-1)[3]]].every(([a, b]) => near(a, b))) fail('报给外面的是这几个字一共占的', { x, y, width, height }, want);
+    let many = 0;
+    for (let i = 0; i < 60; i += 1) {
+      const from = (i * 7) % (all - 1), count = 1 + ((i * 11) % (all - from));
+      $('wrap').style.width = `${150 + ((i * 37) % 300)}px`;
+      await pick(p, from, count); same(`第 ${from} 个起 ${count} 个，宽 ${$('wrap').style.width}`, rows(p, from, count));
+      many = Math.max(many, lines().length);
+    }
+    if (many < 4) fail('没试到跨很多行的', many);
+    $('wrap').style.width = ''; await pick(p, 12, 14);
+    scrollBy(0, 60); await frames(3); same('网页滚了', rows(p, 12, 14));
+    p.style.fontSize = '19px'; await frames(3); same('字变大了', rows(p, 12, 14));
+    // 脚本在前面加了字：只有一处的照样找得到；字没了描整样，回来了又描上
+    p.prepend('先说：'); await wait(150); await frames(3); same('前面多了三个字', rows(p, 15, 14));
+    const kept = p.innerHTML;
+    p.textContent = '都换掉了'; await wait(150); await frames(3); whole('字没了');
+    p.innerHTML = kept; await wait(150); await frames(3); same('又回来了', rows(p, 15, 14));
+    await pick($('phrase'), 0, 1); tell({ kind: 'select', at: { n: nOf(p) } }); await frames(3); whole('改成说整段');
+    // 会裁的一块里：滚出去的不画
+    const inner = $('tall').querySelector('p'); inner.style.cssText = 'width:100px;margin-top:150px'; inner.textContent = '里面的第一段写长一点，也好折成几行来看看';
+    await show($('scroller')); await pick(inner, 2, 14);
+    for (const top of [0, 60, 175, 190, 0]) { $('scroller').scrollTop = top; await wait(60); await frames(3); same(`里面滚到 ${top}`, rows(inner, 2, 14, box($('scroller')))); }
+    // 标记在这几个字的右上角
+    tell({ kind: 'select', at: null });
+    await show(p); tell({ kind: 'marks', marks: [{ id: 'w', at: { n: nOf(p), few: [15, words(p, 15, 3)] }, look: 'mark', text: '1' }] }); await frames(4);
+    const mark = window.__root.querySelector('.mark'), at = rows(p, 15, 3), right = Math.max(...at.map((one) => one[2]));
+    if (mark.hidden || mark.querySelector('i') || box(mark).x > right + 24 || box(mark).x + box(mark).width < right || Math.abs(mid(mark)[1] - at[0][1]) > 24) fail('标记贴着这几个字', box(mark), at);
+    tell({ kind: 'marks', marks: [] });
+    // 网页改写了量字的办法：描整样，手照样干活
+    const range = Range.prototype.getClientRects; Range.prototype.getClientRects = () => { throw new Error('网页改过的'); };
+    await pick(p, 15, 14); whole('量不了');
+    Range.prototype.getClientRects = range;
+    await pick(p, 15, 13); same('量得了', rows(p, 15, 13));
+    return `最多 ${many} 行`;
   };
 
   all['连着指'] = async (fail) => {
