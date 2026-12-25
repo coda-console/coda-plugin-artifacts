@@ -485,6 +485,42 @@ export function samePlace(text, a, b) {
   return !a.view?.empty || a.view.at.every((value, i) => Math.abs(value * a.view.of[i] - b.view.at[i] * b.view.of[i]) <= SAME_SPOT);
 }
 
+/** 整页的那两样：锚着它们的不算套着别的，不然选什么都套在里面。 */
+const WHOLE_PAGE = new Set(['html', 'body']);
+const holds = (outer, inner) => {
+  for (let up = inner; up; up = up.parent) if (up === outer) return true;
+  return false;
+};
+/** 一个锚指的东西在源码的哪个元素上；脚本画出来的只知道带记号的祖先。整页的、认不准的回答 null。 */
+function standOf(text, location) {
+  if (location.whole === true) return null;
+  const { sure, element } = findAnchor(text, location);
+  if (!element || (sure !== 'exact' && sure !== 'likely')) return null;
+  const { seen } = location.element;
+  return { element, drawn: Boolean(seen?.trail), copy: seen?.copy };
+}
+
+/**
+ * 两处的关系（都是存下来的 location）：`a` 和 `b` 是同一个元素（'same'）、套着 `b`（'around'）、在 `b` 里面（'inside'），
+ * 还是互不相干、在源码里排在它前面或后面（'before'、'after'）。指着几个字的按它们所在的那个元素算。
+ * html、body 不算套着别的。脚本画出来的在源码里只知道带记号的祖先，只答得出它在谁里面。别的、认不准的都回答 null。
+ */
+export function relationOf(text, a, b) {
+  const [one, two] = [a, b].map((location) => standOf(text, location));
+  if (!one || !two) return null;
+  if (one.drawn || two.drawn) {
+    if (one.drawn && two.drawn) return null;
+    const [drawn, written] = one.drawn ? [one, two] : [two, one];
+    if (!holds(written.element, drawn.element)) return null;
+    if (one.drawn) return 'inside';
+    return WHOLE_PAGE.has(one.element.tag) ? null : 'around';
+  }
+  if (one.element === two.element) return !one.copy || !two.copy || String(one.copy) === String(two.copy) ? 'same' : null;
+  if (holds(one.element, two.element)) return WHOLE_PAGE.has(one.element.tag) ? null : 'around';
+  if (holds(two.element, one.element)) return 'inside';
+  return one.element.start < two.element.start ? 'before' : 'after';
+}
+
 /** 包住一段源码的最里面那个元素上的锚；一个元素都包不住回答 null。 */
 export function anchorAround(text, start, end) {
   const one = innermost(pageOf(text), start, end);

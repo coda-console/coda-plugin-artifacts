@@ -39,6 +39,45 @@ export function steps(h) {
     });
     await h.press(track.x + 1 + (track.width - 2) * part, track.y);
   }
+  /** 一页，面板在报名那一段上，滚到它。回答文件名。 */
+  async function joinPanel() {
+    const name = await h.open();
+    await h.artifact('propose', { file: name, at: '名额二十个', ...PANEL });
+    await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
+    await inside("void document.getElementById('join').scrollIntoView({ block: 'center', behavior: 'instant' })");
+    return name;
+  }
+  /** 小滑杆画在那一段写着字的地方的右上角（链接是最后几个字）。网页占满整页，框里的位置就是页面的。 */
+  const corner = async () => {
+    const [right, top] = await inside("[document.getElementById('map').getBoundingClientRect().right, document.querySelector('#join p').getBoundingClientRect().top]");
+    return [Math.min(right + 17, h.width - (h.IOS ? 22 : 12)), top + 1];
+  };
+  /** 按一下角上，过一会儿面板没开。 */
+  async function noMark(why) {
+    await h.sleep(300);
+    await h.press(...(await corner()));
+    await h.sleep(300);
+    assert.equal(await panelOpen(), false, why);
+  }
+  const eyeShut = () => run(`${DESK}.eye.get().hidden`);
+  async function setEye(shut) {
+    if ((await eyeShut()) !== shut) await h.click('.ca-chrome [data-id="marks"]');
+    await until(shut ? '眼睛闭上了' : '眼睛睁开了', async () => (await eyeShut()) === shut);
+  }
+  /** 贴身条出来了以后，上面有没有那一颗滑杆。 */
+  const slider = async (want, why) => {
+    await until('贴身条出来了', async () => (await h.each('.ca-chrome button', '(node) => node.innerText')).includes('说一句'));
+    await h.sleep(600); // 「没有」要等一等才算数
+    assert.equal((await h.each('.ca-chrome [data-id="panel"]')).length, want ? 1 : 0, why);
+  };
+  /** 按条上那一颗，看开的是哪一块，再收起来。 */
+  async function opens(title) {
+    await h.click('.ca-chrome [data-id="panel"]');
+    await until('开了一块', panelOpen);
+    await until(`开的是「${title}」`, async () => (await h.each('.ca-chrome [data-block="tune"] .cc-tabs [role="tab"][aria-selected="true"]')).join().includes(title));
+    await h.click(BUTTON);
+    await until('收起来了', async () => !(await panelOpen()));
+  }
   return [
     {
       id: 'tune-drag', title: '开面板拖着看：卡片当场变圆，文件不动，网页不重来、点过的还在',
@@ -76,20 +115,11 @@ export function steps(h) {
       },
     },
     {
-      id: 'tune-mark', title: '指的时候能调的那一样角上有小滑杆，点它开那一块；平时没有',
+      id: 'tune-mark', title: '眼睛闭着：指的时候能调的那一样角上有小滑杆，点它开那一块；平时没有',
       async run() {
-        const name = await h.open();
-        await h.artifact('propose', { file: name, at: '名额二十个', ...PANEL });
-        await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
-        await inside("void document.getElementById('join').scrollIntoView({ block: 'center', behavior: 'instant' })");
-        /** 标记画在那一段写着字的地方的右上角（链接是最后几个字）。网页占满整页，框里的位置就是页面的。 */
-        const corner = async () => {
-          const [right, top] = await inside("[document.getElementById('map').getBoundingClientRect().right, document.querySelector('#join p').getBoundingClientRect().top]");
-          return [Math.min(right + 17, h.width - (h.IOS ? 22 : 12)), top + 1];
-        };
-        await h.press(...(await corner()));
-        await h.sleep(300);
-        assert.equal(await panelOpen(), false, '没在指的时候那儿没有标记');
+        await joinPanel();
+        await setEye(true);
+        await noMark('眼睛闭着、没在指，那儿没有标记');
         await h.click('.ca-chrome [data-id="point"]');
         await until('在指了', () => run(`${DESK}.pointing.get().on`));
         const spot = await corner();
@@ -97,6 +127,61 @@ export function steps(h) {
         await h.shot('角上的标记');
         await h.press(...spot);
         await until('点标记开了那一块', panelOpen);
+      },
+    },
+    {
+      id: 'tune-eye', title: '角上的小滑杆跟着眼睛：睁着看得见、点得开；闭上就没有',
+      async run() {
+        await joinPanel();
+        await setEye(true);
+        await noMark('眼睛闭着，角上没有滑杆');
+        try {
+          await setEye(false);
+          await h.sleep(300);
+          await h.shot('睁着眼的角上');
+          await h.press(...(await corner()));
+          await until('点标记开了那一块', panelOpen);
+          await h.click(BUTTON);
+          await until('收起来了', async () => !(await panelOpen()));
+        } finally {
+          await setEye(true);
+        }
+        await noMark('眼睛又闭上，滑杆跟着没了');
+      },
+    },
+    {
+      id: 'tune-nest', title: '选中的和面板管的套着就给滑杆：外面一圈、里面一块都算，整页的不算；挪出去了就没有',
+      async run() {
+        const name = await h.open();
+        const card = '<div class="card"><h3>两天一夜</h3><p>营地、晚餐和篝火</p></div>';
+        for (const [title, at] of [['整页', '<body>'], ['报名', '名额二十个'], ['卡片', card], ['步道', '午餐和一段步道']]) await h.artifact('propose', { file: name, at, ...PANEL, title });
+        await until('四块都到了', () => run(`document.querySelector('${BUTTON} .cc-count')?.textContent === '4'`));
+        const bigger = () => h.click('.ca-chrome [data-id="bigger"]');
+        await pointAt();
+        await choose('#join h2', 0, WORDS);
+        await slider(false, '旁边的标题：整页的面板不算套着它');
+        await bigger();
+        await slider(true, '大一圈到整节，里面有一块');
+        await opens('报名');
+        await choose('#map', 0);
+        await slider(true, '链接在那一段里');
+        await opens('报名');
+        await choose('.card p', 0, WORDS);
+        await slider(true, '卡片里的一段字');
+        await opens('卡片');
+        await choose('.card h3', 1, WORDS);
+        await slider(false, '另一张卡片的标题，和谁都不套着');
+        await bigger();
+        await slider(true, '大一圈到卡片，里面有一块');
+        await h.shot('套着的也有滑杆');
+        await opens('步道');
+        // 助手把那段字挪出了卡片：还选着卡片，滑杆没了
+        const text = await h.disk(name);
+        const next = text.replace('<p>午餐和一段步道</p></div>', '</div>').replace('<section id="plan">', '<p>午餐和一段步道</p>\n<section id="plan">');
+        assert.notEqual(next, text);
+        await h.write(name, next);
+        await h.showing(next);
+        await slider(false, '挪出去了，滑杆跟着没了');
       },
     },
     {

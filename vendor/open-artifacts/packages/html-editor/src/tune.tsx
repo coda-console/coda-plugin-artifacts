@@ -8,7 +8,7 @@ import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { connectTuneDock, type TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { CommentThread, PageShown } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
-import { PAGE_WORDS, pagePanels, panelSource, panelsOn, tuneMarks, type Kept } from './panel.ts';
+import { PAGE_WORDS, pagePanels, panelSource, panelsOn, slidersShown, tuneMarks, type Kept } from './panel.ts';
 import type { Placed, Target } from './page.ts';
 
 /** 每份文件记着各块面板停在哪：换了文件再回来接着调。 */
@@ -21,7 +21,7 @@ background:radial-gradient(circle at 8px 7px,#2563eb 2px,transparent 2.5px),radi
 export function connectTune(chrome: Chrome, desk: Desk): () => void {
   const host = desk.caps.proposals;
   if (!host?.text) return () => {};
-  const { page, comments, old, pointing } = desk;
+  const { page, comments, old, pointing, eye } = desk;
   let kept = KEPT.get(desk.scope);
   if (!kept) KEPT.set(desk.scope, (kept = new Map()));
   const panels = pagePanels({ host: host as typeof host & { text: NonNullable<typeof host.text> }, page, old, kept });
@@ -37,9 +37,9 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     }),
   ];
 
-  /** 指着的时候总看得见。看旧版本时不摆。 */
+  /** 画不画见 `slidersShown`。 */
   const marks = page.marks('tune', {
-    draw: (shown: PageShown) => (old.get().n === null && pointing.get().on
+    draw: (shown: PageShown) => (slidersShown({ old: old.get().n, hidden: eye.get().hidden, pointing: pointing.get().on })
       ? tuneMarks(listed(), page.tools, shown.text).map(({ id, at }) => ({ id, at, look: 'mark' as const, tone: 'tune' }))
       : []),
     press: (id: string) => dock.open(id),
@@ -138,7 +138,7 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     });
   };
   const redraw = (): void => marks.again();
-  stops.push(chrome.state.subscribe(place), chrome.layout.subscribe(place), dock.watch(place), pointing.subscribe(redraw), old.subscribe(redraw));
+  stops.push(chrome.state.subscribe(place), chrome.layout.subscribe(place), dock.watch(place), pointing.subscribe(redraw), old.subscribe(redraw), eye.subscribe(redraw));
 
   return () => {
     for (const stop of stops) stop();

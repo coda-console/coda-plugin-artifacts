@@ -1109,6 +1109,12 @@ export interface PageTools {
   words(text: string, at: object, picked: { text: string; before: string; after: string }): string | null;
   /** Two anchors stand on the same place in `text`. */
   same(text: string, a: string, b: string): boolean;
+  /**
+   * How the thing at `a` stands to the thing at `b`, by where they are written in `text`: the same element, around it, inside
+   * it, or apart — before or after it in the file. Words count as the element they are in; `html` and `body` are around
+   * nothing; of something a script drew only what it is inside can be told. `null` when it cannot be told.
+   */
+  relation(text: string, a: string, b: string): 'same' | 'around' | 'inside' | 'before' | 'after' | null;
   /** Where the anchor stands in a page drawn from `text`; `at` is what the hand takes, `null` when it cannot be told. */
   target(text: string, anchor: string): { sure: 'exact' | 'likely' | 'guess' | 'gone'; at: object | null };
   /** What it is called, in a few words. */

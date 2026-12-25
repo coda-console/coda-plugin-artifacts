@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pageTools } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { pageOf } from '../plugin/lib/html/page.mjs';
+import { anchorOf } from '../plugin/lib/html/anchor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
-import { CANNOT, IDLE, panelSource, panelsOn, tuneMarks, webPage } from './support/tune-web.mjs';
+import { CANNOT, IDLE, panelSource, panelsOn, slidersShown, tuneMarks, webPage } from './support/tune-web.mjs';
 
 const PAGE = `<!doctype html>\n<meta charset="utf-8">\n<style>\n  :root { --accent: #3b6cf6; }\n  .card { padding: 20px; color: var(--accent); }\n</style>\n<h1>标题</h1>\n<div class="card">内容</div>\n`;
 const SIZE = {
@@ -332,6 +333,75 @@ test('面板指的是几个字：角上的标记画在那一样上，不跟着�
   assert.ok(pageTools.target(content, panel.anchor).at.few, '前提：这个锚说的是里面几个字');
   const [mark] = tuneMarks(page.listed(), pageTools, content);
   assert.deepEqual([mark.id, mark.at.few], [panel.id, undefined]);
+});
+
+const NESTED = `<!doctype html>
+<meta charset="utf-8">
+<style>.card { padding: 20px; }</style>
+<body>
+<section id="all">
+  <div class="card" id="a"><h3>两天一夜</h3><p id="p">营地、晚餐和<em>篝火</em></p></div>
+  <div class="card" id="b"><h3>只待一天</h3><p>午餐和一段步道</p></div>
+</section>
+<div id="stage"></div>
+</body>
+`;
+/** NESTED 里第几个某种元素上的锚；`trail` 给的话指的是脚本画在它里面的一样。 */
+const spotAt = (tag, nth = 0, more = {}) => pageTools.anchor(NESTED, { n: pageOf(NESTED).byTag.get(tag)[nth].n, tag, wide: 700, size: [100, 20], ...more });
+const [BODY, SECTION, CARD_A, CARD_B, STAGE, H3, P, EM] = [spotAt('body'), spotAt('section'), spotAt('div', 0), spotAt('div', 1), spotAt('div', 2), spotAt('h3'), spotAt('p'), spotAt('em')];
+/** P 里面那几个字上的锚：面板多半是这么提的。 */
+const WORDS = (() => {
+  const { n } = pageOf(NESTED).byTag.get('p')[0];
+  const from = NESTED.indexOf('营地、晚餐');
+  return JSON.stringify(anchorOf(NESTED, n, { from, to: from + 5 }));
+})();
+const SCRIPTED = spotAt('div', 0, { trail: [['span', 1, 1]], words: '画出来的' });
+const related = (a, b) => pageTools.relation(NESTED, a, b);
+
+test('两处在源码里的关系：同一个、套着、在里面、在前在后；几个字的按所在元素算', () => {
+  assert.deepEqual([related(CARD_A, P), related(P, CARD_A), related(H3, P), related(P, H3), related(P, P)], ['around', 'inside', 'before', 'after', 'same']);
+  assert.deepEqual([related(WORDS, P), related(P, WORDS), related(CARD_A, WORDS), related(WORDS, CARD_A), related(EM, WORDS)], ['same', 'same', 'around', 'inside', 'inside']);
+});
+
+test('两处的关系说不出来的：整页、认不准的、猜的；html 和 body 不算套着；脚本画出来的只答得出在谁里面', () => {
+  assert.deepEqual([related(BODY, P), related(P, BODY)], [null, 'inside']);
+  assert.deepEqual([related('', P), related(P, JSON.stringify({ whole: true }))], [null, null]);
+  const elsewhere = pageTools.anchor('<body><ul><li>别的网页上的一条很长的话</li></ul></body>\n', { n: 2, tag: 'li', wide: 700, size: [10, 10] });
+  const guessed = JSON.stringify({ ...JSON.parse(P), element: { ...JSON.parse(P).element, sure: 'guess' } });
+  assert.deepEqual([related(elsewhere, CARD_A), related(guessed, CARD_A), related(CARD_A, guessed)], [null, null, null]);
+  assert.deepEqual([related(SCRIPTED, CARD_A), related(CARD_A, SCRIPTED), related(SCRIPTED, SECTION), related(SCRIPTED, BODY)], ['inside', 'around', 'inside', 'inside']);
+  assert.deepEqual([related(SCRIPTED, CARD_B), related(SCRIPTED, SCRIPTED), related(BODY, SCRIPTED), related(P, SCRIPTED)], [null, null, null, null]);
+});
+
+test('选中归哪块面板管：同一样；没有是套着它的最近一圈；再没有是里面在文件里最靠前的那一样', () => {
+  const shelf = (...list) => list.map(([id, anchor, adopted = false]) => ({ id, anchor, adopted }));
+  const on = (panels, anchor) => panelsOn(panels, pageTools, NESTED, anchor).map((panel) => panel.id);
+  const all = shelf(['段', P], ['卡甲', CARD_A], ['节', SECTION], ['页', BODY], ['台', STAGE]);
+  // 同一样盖过套着的
+  assert.deepEqual([on(all, P), on(all, CARD_A)], [['段'], ['卡甲']]);
+  // 最近一圈：清单里先后反着给，也还是近的那个
+  assert.deepEqual([on(all, EM), on(all, H3), on(all, CARD_B)], [['段'], ['卡甲'], ['节']]);
+  assert.deepEqual(on(shelf(['节', SECTION], ['卡甲', CARD_A]), EM), ['卡甲']);
+  // 套着的和里面的都有：认套着的
+  assert.deepEqual(on(shelf(['段', P], ['节', SECTION]), CARD_A), ['节']);
+  // 整页的不算套着；选中整页本身时它是同一样
+  assert.deepEqual([on(shelf(['页', BODY]), P), on(shelf(['页', BODY]), BODY), on(shelf(['段', P], ['页', BODY]), CARD_B)], [[], ['页'], []]);
+  // 里面的：按文件里的先后，不按清单；嵌套的外面那个在先
+  assert.deepEqual(on(shelf(['乙', CARD_B], ['段', P]), SECTION), ['段']);
+  assert.deepEqual(on(shelf(['段', P], ['乙', CARD_B], ['卡甲', CARD_A]), SECTION), ['卡甲']);
+  assert.deepEqual(on(shelf(['台', STAGE], ['段', P], ['节', SECTION]), BODY), ['节']);
+  // 同一样上两块：都回，按清单先后；问归哪块时没采纳的在前
+  const twice = shelf(['乙', CARD_B], ['旧', WORDS, true], ['新', P]);
+  assert.deepEqual(on(twice, CARD_A), ['旧', '新']);
+  assert.equal(panelSource(() => twice, pageTools, () => NESTED, () => {}).of(CARD_A), '新');
+  // 一样面板都没有、整页的选中
+  assert.deepEqual([on([], P), on(all, '')], [[], []]);
+});
+
+test('角上的小滑杆什么时候画：眼睛开着或正在指；看旧版本时不画', () => {
+  const shown = (old, hidden, pointing) => slidersShown({ old, hidden, pointing });
+  assert.deepEqual([shown(null, false, false), shown(null, true, false), shown(null, true, true), shown(null, false, true)], [true, false, true, true]);
+  assert.deepEqual([shown(3, false, false), shown(3, true, true)], [false, false]);
 });
 
 // 笨办法：画面上该是「现在的文件加上拨过的那几样」；那一份换不了现成画面就是文件现在的样子；看着旧版本就是那一版。

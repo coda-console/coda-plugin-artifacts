@@ -308,14 +308,32 @@ function spotOf(tools: Pick<PageTools, 'target'>, text: string, anchor: string):
 const sameSpot = (a: ReturnType<typeof spotOf>, b: ReturnType<typeof spotOf>): boolean =>
   a !== null && b !== null && a.n === b.n && sameJson(a.trail, b.trail) && (!a.copy || !b.copy || sameJson(a.copy, b.copy));
 
-/** 归哪几块面板管：面板指的和 `anchor` 是同一样东西的，按清单的先后。 */
-export function panelsOn(panels: readonly ShelfPanel[], tools: Pick<PageTools, 'target'>, text: string, anchor: string): ShelfPanel[] {
-  const spot = spotOf(tools, text, anchor);
-  return spot ? panels.filter((panel) => sameSpot(spotOf(tools, text, panel.anchor), spot)) : [];
+/**
+ * 归哪几块面板管：面板指的和 `anchor` 是同一样东西的；没有，是套着它的最近一圈；再没有，是它里面的、在文件里最靠前的那一样。
+ * 同一样上的几块按清单的先后。
+ */
+export function panelsOn(panels: readonly ShelfPanel[], tools: Pick<PageTools, 'target' | 'relation'>, text: string, anchor: string): ShelfPanel[] {
+  const on = (where: string): ShelfPanel[] => {
+    const spot = spotOf(tools, text, where);
+    return spot ? panels.filter((panel) => sameSpot(spotOf(tools, text, panel.anchor), spot)) : [];
+  };
+  const same = on(anchor);
+  if (same.length > 0) return same;
+  const stands = (how: 'around' | 'inside') => panels.filter((panel) => tools.relation(text, panel.anchor, anchor) === how);
+  const between = (a: ShelfPanel, b: ShelfPanel) => tools.relation(text, a.anchor, b.anchor);
+  const around = stands('around');
+  if (around.length > 0) return around.filter((panel) => !around.some((other) => between(other, panel) === 'inside'));
+  const inside = stands('inside');
+  if (inside.length === 0) return [];
+  const first = inside.reduce((best, panel) => (/^(?:before|around)$/.test(between(panel, best) ?? '') ? panel : best));
+  return on(first.anchor);
 }
 
+/** 角上的小滑杆现在画不画：和批注的标记一样跟着右上的眼睛，指的时候总看得见；看旧版本时不画。 */
+export const slidersShown = ({ old, hidden, pointing }: { old: number | null; hidden: boolean; pointing: boolean }): boolean => old === null && (!hidden || pointing);
+
 /** 交给 `desk.panels` 的那一份：一处归哪块面板管（没采纳的排在前面），和怎么打开。 */
-export function panelSource(panels: () => readonly ShelfPanel[], tools: Pick<PageTools, 'target'>, text: () => string, open: (id: string) => void): PanelSource {
+export function panelSource(panels: () => readonly ShelfPanel[], tools: Pick<PageTools, 'target' | 'relation'>, text: () => string, open: (id: string) => void): PanelSource {
   return {
     of(anchor) {
       const on = panelsOn(panels(), tools, text(), anchor);
