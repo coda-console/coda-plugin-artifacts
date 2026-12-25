@@ -14,6 +14,7 @@ import { heavy } from '../plugin/lib/html/folds.mjs';
 import { SPLIT_CHARS, pieces } from '../plugin/lib/pieces.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { folded, foldsOf, unfold } from '../plugin/lib/folds.mjs';
+import { applyEdits } from '../plugin/lib/text/edits.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -294,6 +295,17 @@ test('折起来再展开：随便什么网页都一字不差；折的几段按�
     const { texts } = await unfold([folded(text, folds)], text, heavy, () => []);
     assert.equal(texts[0] === text, true, `第 ${n} 份`);
   }
+});
+
+test('删掉、挪动几百万字的一段：改动段套回去正好是新的，两头没改的不算进去', () => {
+  const rng = random(91);
+  const lib = `${library(rng, 60_000)}\t😀`;
+  const text = `<title>题</title>\n<script>${lib}</script><p>尾</p>\n<p>后面</p>\n`;
+  const { ok, text: next, hunks } = applyEdits(text, [{ old: `<script>${lib}</script>`, new: '<script></script>' }, { old: '<title>题</title>', new: `<title>题</title><style>${lib}</style>` }]);
+  assert.equal(ok, true);
+  assert.equal(next, `<title>题</title><style>${lib}</style>\n<script></script><p>尾</p>\n<p>后面</p>\n`);
+  assert.equal(hunks.toReversed().reduce((was, { oldStart, oldEnd, newStart, newEnd }) => was.slice(0, oldStart) + next.slice(newStart, newEnd) + was.slice(oldEnd), text) === next, true);
+  assert.deepEqual(hunks.map(({ oldStart, oldEnd }) => [oldStart, oldEnd]), [[16, 16], [25, 25 + lib.length]]);
 });
 
 test('太大的：码还是 bad_file，另带现在多大、最多多大；打开着的长过了头，文件状态里也有', async (t) => {

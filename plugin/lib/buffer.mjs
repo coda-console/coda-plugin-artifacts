@@ -1448,7 +1448,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       try {
         parsed = this.format.parse(text);
       } catch (error) {
-        return this.setProblem(problemOf(error, error.code ?? 'bad_file'));
+        return this.setProblem({ code: error.code ?? 'bad_file', message: error.message, ...(error.tooLarge ? { tooLarge: error.tooLarge } : {}) });
       }
       const theirs = parsed.documents;
       const changes = {};
