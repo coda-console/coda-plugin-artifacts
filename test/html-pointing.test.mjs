@@ -122,6 +122,20 @@ test('走圈：大一圈、小一圈回到原来那一处（空处还是那一�
   assert.deepEqual(w.now(), { on: true, id: 'body', up: 4, more: false, sure: 'exact' });
 });
 
+test('走圈：有一步出了错，后面的照样走得动', async () => {
+  const w = world();
+  w.pointing.point(true);
+  w.point('d');
+  const wrong = w.pointing.step(1);
+  w.pointing.step(1); // 排在后面的那一步跟着作废，不留到下一回
+  w.asked.shift().done({ up: 1, more: true, at: null, shown: w.shown });
+  await assert.rejects(wrong, TypeError);
+  assert.equal(w.now().id, 'd');
+  w.pointing.step(1);
+  await w.settle();
+  assert.deepEqual(w.now(), { on: true, id: 'c', up: 1, more: true, sure: 'exact' });
+});
+
 test('几个字：外面第一圈是它们所在的那一样；取消选字就放下；源码里没有的字，指那一样', async () => {
   const w = world();
   w.pointing.point(true);

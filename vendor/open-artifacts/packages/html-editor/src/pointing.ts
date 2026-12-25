@@ -59,23 +59,27 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
   async function walk(): Promise<void> {
     if (asking) return;
     asking = true;
-    for (let by = steps.shift(); by !== undefined; by = steps.shift()) {
-      const from = origin;
-      const { picked } = state.get();
-      const shown = page.shown();
-      if (!from || !picked || !shown || (by > 0 ? !picked.more : picked.up === 0)) continue;
-      const at = tools.target(shown.text, from.base).at as Target | null;
-      const inner = from.picked.words === undefined ? 0 : 1; // 几个字外面的第一圈是它们所在的那一样
-      const answer = at && (await page.ring(at, Math.max(0, picked.up + by - inner)));
-      if (!answer || origin !== from) continue;
-      const up = by < 0 && picked.up === 1 ? 0 : answer.up + inner;
-      if (up === 0) state.set({ picked: { ...from.picked, id: ++count, more: by < 0 ? from.picked.more : false } });
-      else {
-        const anchor = settle(tools.anchor(answer.shown.text, answer.at), answer.shown.text);
-        if (anchor) state.set({ picked: { id: ++count, anchor, up, more: answer.more } });
+    try {
+      for (let by = steps.shift(); by !== undefined; by = steps.shift()) {
+        const from = origin;
+        const { picked } = state.get();
+        const shown = page.shown();
+        if (!from || !picked || !shown || (by > 0 ? !picked.more : picked.up === 0)) continue;
+        const at = tools.target(shown.text, from.base).at as Target | null;
+        const inner = from.picked.words === undefined ? 0 : 1; // 几个字外面的第一圈是它们所在的那一样
+        const answer = at && (await page.ring(at, Math.max(0, picked.up + by - inner)));
+        if (!answer || origin !== from) continue;
+        const up = by < 0 && picked.up === 1 ? 0 : answer.up + inner;
+        if (up === 0) state.set({ picked: { ...from.picked, id: ++count, more: by < 0 ? from.picked.more : false } });
+        else {
+          const anchor = settle(tools.anchor(answer.shown.text, answer.at), answer.shown.text);
+          if (anchor) state.set({ picked: { id: ++count, anchor, up, more: answer.more } });
+        }
       }
+    } finally { // 一步出了错，后面的照样走得动
+      asking = false;
+      steps = [];
     }
-    asking = false;
   }
 
   const stops = [
@@ -128,7 +132,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
     step(by) {
       if (!state.get().picked) return;
       steps.push(by);
-      void walk();
+      return walk();
     },
     escape() {
       const { on, picked } = state.get();
