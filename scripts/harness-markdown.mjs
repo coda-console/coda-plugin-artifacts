@@ -435,7 +435,7 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   assert.ok(requested('/view/editor-markdown/') > 0);
   const shared = [...new Set(net.paths.filter((path) => path.startsWith('/view/lib/')).map((path) => path.slice('/view/lib/'.length)))].sort();
   assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'json.mjs', 'merge-patch.mjs', 'names.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
-    'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/sync.mjs', 'text/title.mjs'], '视图多载入了模块的文件');
+    'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/fate.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/sync.mjs', 'text/title.mjs'], '视图多载入了模块的文件');
   if (!IOS) await until('按钮', () => ev(`document.querySelectorAll('.ca-chrome .cc-bar [data-id="mode"] button').length === 2`));
   await go('looks.md');
   await until('打开', async () => (await text()).includes('三季度发布计划'));
@@ -446,7 +446,7 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   await saved();
   assert.equal(requested('/view/editor-markdown/') + requested('capabilities/text'), 0, '打开白板时取了文档的东西');
   // 指着几个字的算法两边共用（capabilities/words.mjs 引的那几份）。
-  assert.deepEqual(net.paths.filter((path) => path.startsWith('/view/lib/text/') && !/\/(anchor|compare|diff|fuzzy)\.mjs$/.test(path)), [], '打开白板时取了文档的东西');
+  assert.deepEqual(net.paths.filter((path) => path.startsWith('/view/lib/text/') && !/\/(anchor|compare|diff|fate|fuzzy)\.mjs$/.test(path)), [], '打开白板时取了文档的东西');
   const look = () => ev(`JSON.stringify([getComputedStyle(document.body).backgroundColor, getComputedStyle(document.body).fontFamily, getComputedStyle(document.body).overflow, getComputedStyle(document.getElementById('root')).overflow])`);
   const board = await look();
   const chromes = () => ev(`document.querySelectorAll('.ca-chrome').length`);
@@ -3539,26 +3539,32 @@ check('panel-return', '「调整」收起时回到打开前的地方：预览里
       }
       return rested(quote);
     };
+    // 带过去、放回来产品都是数着帧办的，机器忙时一帧要几百毫秒：带过去等它真的挪进露着的那一截，收起以后等够帧数（不该回去的也要等够才算数）。
     const opened = async () => {
       await corners();
       await openPanel(thread);
       await rested(tuneBox);
-      await sleep(300);
+      let now;
+      await until('', async () => {
+        now = await quote();
+        const seen = await ev(`document.querySelector('${at.scroller}').getBoundingClientRect().bottom`);
+        return now && Math.abs(now.top - before.top) > 40 && now.top >= 0 && now.bottom <= seen;
+      }).catch(() => { throw new Error(`${look}：打开时没带过去，这一条查不到：${before.top} → ${now?.top}`); });
       return rested(quote);
     };
     const closed = async () => {
       await fold();
+      await ev('new Promise((done) => { let left = 8; const next = () => ((left -= 1) < 0 ? done(true) : requestAnimationFrame(next)); next(); })');
       await sleep(400);
       return rested(quote);
     };
     // 窄窗口（块停底下）才一定把字带过去。
     let before = await lower();
-    let brought = await opened();
-    assert.ok(brought && Math.abs(brought.top - before.top) > 40, `${look}：打开时没带过去，这一条查不到：${before.top} → ${brought?.top}`);
+    await opened();
     near(before.top, (await closed()).top, `${look}：收起后没回到打开前的地方`);
     // 动过滚轮（手指），哪怕正文一点没挪：也不回去。
     before = await lower();
-    brought = await opened();
+    let brought = await opened();
     await ev(`document.querySelector('${at.scroller}').dispatchEvent(new ${IOS ? 'TouchEvent' : 'WheelEvent'}(${IOS ? "'touchmove'" : "'wheel'"}, { bubbles: true }))`);
     near(brought.top, (await closed()).top, `${look}：滚轮动过，收起还是跳回去了`);
     // 看着效果、没滚。
@@ -3585,7 +3591,6 @@ check('panel-return', '「调整」收起时回到打开前的地方：预览里
     // 开着「调整」进旧版本：面板收起，画面停在点进去那一刻眼前的地方，不先跳回打开前。
     before = await lower();
     brought = await opened();
-    assert.ok(brought && Math.abs(brought.top - before.top) > 40, `${look}：打开时没带过去，这一条查不到：${before.top} → ${brought?.top}`);
     await viewVersion(-1);
     await sleep(600);
     // 编辑里旧版本那一页自己排得高十来像素（不开面板进去也是），只认没跳回打开前。
@@ -4549,6 +4554,8 @@ checks.unshift(...docChromeChecks({
   touch: (type, touchPoints) => frame.call('Input.dispatchTouchEvent', { type, touchPoints }),
   hover: (x, y) => frame.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }),
   offline: (on) => { net.offline = on; if (on) for (const stream of net.streams) stream.destroy(); },
+  reply: (file, thread, words) => artifact('reply', { file, thread, text: words }),
+  slowComments: (on) => { if (on) hold('/comments'); else net.held?.release(); },
   shot,
 }).map(([id, title, run]) => ({ id, title, run })));
 

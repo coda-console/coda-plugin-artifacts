@@ -150,7 +150,7 @@ export const mountChrome: MountChrome = (options) => {
   let heard = 0;
   let saying = false;
   let news: News = { replies: 0, tune: 0 };
-  /** 批注那一块第一回交来的时刻：在那之后再过一会儿，数才算到手了。 */
+  /** 批注、调整的清单都到手的时刻：在那之后再过一会儿，数才作准。 */
   let readyAt: number | null = null;
   const blocks = new Map<BlockId, Block>();
   let shown: { id: BlockId; content: Block['content']; body: HTMLElement; unmount: () => void } | null = null;
@@ -514,12 +514,11 @@ export const mountChrome: MountChrome = (options) => {
 
   // ---- 收起 ----
   const urgent = (): boolean => { const p = file.get().problem; return p !== undefined && !p.standing; };
-  /** 底边里有正用着的工具（拿着笔）：收着时这一条也不走。 */
-  /** 底边里有正用着的工具。iPhone 上单独一颗的只看它自己。 */
+  /** 底边里有正拿着的工具（`tool` 的亮着）：收着时这一条也不走。iPhone 上单独一颗的只看它自己。 */
   const busy = (): boolean => {
     if (!bottom) return false;
-    if (touch && bottom.phone !== 'add') return bottom.phone.on === true;
-    return bottom.groups.flat().some((item) => item.kind !== 'choice' && item.on === true);
+    const items = touch && bottom.phone !== 'add' ? [bottom.phone] : bottom.groups.flat();
+    return items.some((item) => item.kind !== 'choice' && item.tool === true && item.on === true);
   };
   const tuckNow = (): TuckView => tuckView(tucking, { urgent: urgent(), plain: barMode() === 'bar', busy: busy() });
   /** Mac 底边那一条现在让开了：停下面的一块落到最底下。 */
@@ -543,7 +542,9 @@ export const mountChrome: MountChrome = (options) => {
     drawTucked();
     const view = tuckNow();
     const off = topTucked(tucking);
-    if (counts && readyAt === null && blocks.has('comments')) readyAt = now();
+    // 两样里有一样没到手（刚打开、换了文件）：从头等，不拿没到手的 0、上一份的数来比。
+    if (counts?.comments.ready === false || counts?.tune?.ready === false) readyAt = null;
+    else if (counts && readyAt === null && blocks.has('comments')) readyAt = now();
     if (counts) {
       const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };
       seenCounts = baseline(seenCounts, current, off, readyAt !== null && now() - readyAt >= SETTLE_MS);

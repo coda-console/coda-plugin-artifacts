@@ -178,7 +178,8 @@ test('写入编号：重复的编号交回原来的回执，不再执行（回�
 });
 
 test('写入编号是重放时唯一的保护：新建的元素没有 ifMatch，重放不盖掉 agent 之后的改动；回执只留最近 200 份，挤掉的靠版本记录认', async (t) => {
-  const { buffer, id } = await start(t);
+  // 先不写回：写回一次，现在的序号就加一，正好落在两次之间就对不上。
+  const { buffer, id } = await start(t, { writeDelayMs: 60_000 });
   const create = [{ op: 'set', path: 'elements/n1', data: { type: 'text', x: 0, y: 0, text: '人新建的' } }];
   const first = await buffer.write(id, create, { actor: 'person', writeId: 'new-1' });
   await buffer.write(id, [{ op: 'update', path: 'elements/n1', patch: { text: 'agent 改的' } }], { actor: 'agent' });

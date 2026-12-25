@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：网页接上第 4 批的几个口子；圈不出来就说没亮
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `Sight` 多一个可选的 `blank`（这会儿圈不出来的缘故）；`focus.watch` 的回答多一个 `pressed()`：人按在宿主听不见的框里。 |
+| `html-editor/src/focus.ts` | 网页没在跑时说一声；框里的按下转告宿主，刚点空处取消的选中照报。 |
+| `html-editor/src/chrome/bottom.ts`、`chrome/talk.tsx` | 「指一处」标成拿在手上的工具；批注清单到手没有（`ready`）、「看看」开哪一条（`latest`）都交给外框。 |
+
 ## 2026-12-26：网页改了、新的锚还没到时，标记不先画到长得像的隔壁
 
 | 文件 | 改动 |
@@ -24,6 +32,15 @@
 | `html-editor/src/page.ts`、`chrome/point.ts`、`styles.css` | `lift()` 把装网页的那一层整个往上挪，网页自己不知道；`box()` 说它在哪，正在挪的那一会儿照挪完的算。 |
 | `html-editor/src/remarks.ts`、`RemarksView.tsx` | 网页滚到头还被盖着的，差多少挪多少；放下、换了一处、那一处没了、看旧版本、转屏都挪回去。 |
 | `editor-kit/src/frame/inside.ts` | 滚过去以后先报各处现在在哪，再说滚好了。 |
+
+## 2026-12-26：批注说的那段删掉了就是没了，不挂到隔壁
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 文字工具加 `trace`：一段字在改动之后是哪一段，另认清它那一行还在不在；删掉了回答 `null`。 |
+| `markdown-editor/src/tracker.ts` | 引文连着旁边的字一起换掉、或整段没了时，照 `trace` 看是不是删了：删了就脱开，不跟到旁边那一行这次添的字上；那时按锚会找到的隔壁一处记着，不当成它，也不把那一处存下。 |
 
 ## 2026-12-26：框里的网页没人点，开不了网址；要地址一直没回音时不卡住后面的
 
@@ -1102,3 +1119,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/collab/cds/comments.css`（重编 `comments-css.ts`） | 「编辑」为了好点往上借的地方压住了正文最后一行，那里的链接点成了编辑。正文里的链接抬到它上面一层，「编辑」的点按区大小照旧。 |
+
+## 2026-12-26：收起、焦点的几处修正
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount,examples}.ts`、`README.md`、`whiteboard-editor/src/chrome/bottom.ts` | 「正拿着工具」由格式标（`Act`、`Opener` 的 `tool`），不再从亮着推：文档收着时光标走到标题、粗体、列表、链接里，底边不再冒出来。白板的便签、文字、形状、画笔、图片、表格、分区都标了，和原来一样。 |
+| `editor-kit/src/collab/comments.ts`、`chrome/{index,mount,tuck}.ts`、`whiteboard-editor/src/chrome/talk.tsx`、`markdown-editor/src/{document.tsx,main.ts}`、`markdown-editor/src/chrome/{editor.ts,talk.tsx}`、`editor-kit/src/tune/pick.ts` | 批注、调整的清单到手没有各自另外说（`listed`、`comments.ready`、`tune.ready`），两样都到手才开始数：收着重新打开、清单来得慢或头一次没取到时，早就答过的不再说成「助手回了一句」，早就有的不再说成「助手给了 2 块新的调整」；收着时换到另一份文件也一样，不和上一份的数比。 |
+| `editor-kit/src/focus/pointed.ts` | 指着的几处一处都认不出、画面上什么也没有时，Esc 和点别处不再被它吃掉一次。 |
+| `markdown-editor/src/pointing.ts` | 宿主改成一动就看一眼人选着什么，没选字时不再为它拼出整份正文。 |

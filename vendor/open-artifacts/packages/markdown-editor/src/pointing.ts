@@ -72,13 +72,13 @@ export function createPointing(options: PointingOptions): Pointing {
   };
   const rect = (box: Box | null) => box && { x: box.left, y: box.top, w: box.right - box.left, h: box.bottom - box.top };
 
-  const picked = (within: string, range: TextRange | null): JsonRecord | null => (range ? { text: JSON.parse(tools.anchor(within, range)) as JsonRecord } : null);
+  const picked = (within: () => string, range: TextRange | null): JsonRecord | null => (range ? { text: JSON.parse(tools.anchor(within(), range)) as JsonRecord } : null);
   const watching = focus.watch((): Sight | null => {
     const was = old();
-    if (was) return { seeing: was.lines && { ...was.lines }, selected: picked(was.text, was.picked), old: was.version };
+    if (was) return { seeing: was.lines && { ...was.lines }, selected: picked(() => was.text, was.picked), old: was.version };
     const { top, bottom } = clear();
     const title = trying();
-    return { seeing: { ...sheet().lines(top, bottom) }, selected: picked(text(), sheet().selected()), ...(title === null ? {} : { trying: title }) };
+    return { seeing: { ...sheet().lines(top, bottom) }, selected: picked(text, sheet().selected()), ...(title === null ? {} : { trying: title }) };
   });
 
   const pointed = createPointed(focus, {

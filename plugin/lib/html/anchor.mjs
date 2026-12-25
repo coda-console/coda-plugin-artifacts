@@ -602,7 +602,7 @@ function hunksOf(before, after) {
 
 /**
  * 从 `before` 改成 `after`，锚跟到哪：{ sure, element, location（跟过去的锚；没了的、猜的各记上一笔）, touched（这一次改动碰没碰到它） }。
- * `spans`：真的知道只换了哪几段时给（text/edits.mjs 的 applyEdits）；没有就按两份文字认，两头都要认到对方（{@link partnerOf}）。
+ * `spans`：真的知道只换了哪几段时给（text/edits.mjs 的 applyEdits 回答的 pieces）；没有就按两份文字认，两头都要认到对方（{@link partnerOf}）。
  */
 export function followAnchor(location, before, after, spans = null) {
   if (location.element.gone) {

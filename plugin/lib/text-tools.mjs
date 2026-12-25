@@ -20,7 +20,7 @@ import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
 import { TEXT_KIND } from './protocols.mjs';
 import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } from './runtime.mjs';
-import { follow, isAnchor, locate, realign, touches } from './text/anchor.mjs';
+import { follow, isAnchor, locateLine as locate, realign, touches } from './text/anchor.mjs';
 import { bare, dominantEol, lines, offsets } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
 import { FOLDED, folded, foldsOf, unfold } from './folds.mjs';
@@ -203,7 +203,7 @@ export function createTextTools({ host, buffer, comments }) {
 
   // 写成之后处理锚：自己这条批注的跟到新文字上；别的批注没被碰到的顺着改动挪位置（引文不变），被碰到的不动它，在结果里说。
   // 正文这时已经写进去了：一条批注处理出错（新位置存不上也算）不能让这次写入变成失败，别的照常处理，出错的在结果里列出（anchorFailures）并记日志。
-  async function moveAnchors({ id, path }, threads, before, { text: after, hunks, spans: replaced }, own) {
+  async function moveAnchors({ id, path }, threads, before, { text: after, hunks, pieces }, own) {
     const format = formatOf(path);
     const touched = [];
     const failures = [];
@@ -230,20 +230,28 @@ export function createTextTools({ host, buffer, comments }) {
       const isOwn = thread.id === own;
       // 已经关掉的批注不说也不挪：打开时照样按引文重新定位。
       if (!isAnchor(anchor) || (!isOwn && thread.status !== 'open')) return;
-      const other = format.moveAnchor?.(thread.location, before, after, replaced);
+      const other = format.moveAnchor?.(thread.location, before, after, pieces);
       if (other !== undefined) return other === null ? undefined : moveOther(thread, isOwn, other);
       const found = locate(before, anchor);
       if (!found) return;
       const hit = touches(hunks, found);
       const quote = oneLine(before.slice(found.start, found.end), 80);
+      const moved = follow(anchor, before, after, hunks, pieces);
+      // 只凭账上的锚在新文字里找会认到隔壁长得像的一句上：这次的改动知道，删掉了就说没了；还在的，找到的得是那一处。
+      const stays = () => {
+        const now = moved && locate(after, anchor);
+        return now && now.start < moved.end && now.end > moved.start ? now : null;
+      };
       if (!isOwn && hit) {
-        const now = locate(after, anchor);
+        const now = stays();
         touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: lineAt(after, now.start) } : { status: 'detached' }) });
         return;
       }
-      // 别人的锚本来就只是凭前后文、模糊匹配找到的：不把这个猜测存下来。
-      if (!isOwn && found.how === 'fuzzy') return;
-      const moved = follow(anchor, before, after, hunks);
+      // 本来就只是凭相近的字猜的（原来那段可能早删了）、这次又没改到那里：不把猜测存下来。自己这条照实说没了，和信里说的一样。
+      if (found.how === 'fuzzy' && !hit) {
+        if (isOwn) mine = { status: 'detached', quote: oneLine(anchor.quote, 80) };
+        return;
+      }
       if (isOwn) mine = moved ? { status: hit ? 'followed' : 'kept', line: lineAt(after, moved.start), quote: oneLine(after.slice(moved.start, moved.end), 80) } : { status: 'detached', quote };
       // 整份重写时重复的句子可能对错了行：拿不准就不替别人挪，锚照旧。
       if (!isOwn && moved && realign(before, after, found, moved)?.start !== moved.start) return;
@@ -255,7 +263,7 @@ export function createTextTools({ host, buffer, comments }) {
       } catch (error) {
         if (isOwn) {
           // 没记上，账上还是原来的引文：按它现在找不找得到如实说，不能说跟过去了。
-          const now = locate(after, anchor);
+          const now = stays();
           mine = now ? { status: 'kept', line: lineAt(after, now.start), quote: oneLine(after.slice(now.start, now.end), 80) } : { status: 'detached', quote };
         }
         throw error;

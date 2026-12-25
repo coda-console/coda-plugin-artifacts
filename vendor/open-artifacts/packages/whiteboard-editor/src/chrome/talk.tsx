@@ -26,9 +26,9 @@ export function connectTalk(chrome: Chrome): () => void {
     return true;
   };
   const draw = (): void => {
-    const { available, listOpen, threads, showResolved, drafts, draft } = useComments.getState();
+    const { available, listed, listOpen, threads, showResolved, drafts, draft } = useComments.getState();
     const count = threads.filter((thread) => thread.status === 'open' && thread.messages.length > 0).length;
-    chrome.assistant({ tune: null, comments: { count, replies: agentReplies(threads), latest } });
+    chrome.assistant({ tune: null, comments: { count, ready: listed, replies: agentReplies(threads), latest } });
     if (available !== offered) {
       offered = available;
       chrome.block('comments', available ? block : null);
@@ -50,7 +50,7 @@ export function connectTalk(chrome: Chrome): () => void {
   let last = chrome.state.get().block;
   const stops = [
     useComments.subscribe((state, before) => {
-      if (state.available !== before.available || state.listOpen !== before.listOpen || state.threads !== before.threads
+      if (state.available !== before.available || state.listed !== before.listed || state.listOpen !== before.listOpen || state.threads !== before.threads
         || state.showResolved !== before.showResolved || state.drafts !== before.drafts || state.draft !== before.draft) draw();
     }),
     usePreferences.subscribe((state, before) => { if (state.hideCommentMarks !== before.hideCommentMarks) draw(); }),

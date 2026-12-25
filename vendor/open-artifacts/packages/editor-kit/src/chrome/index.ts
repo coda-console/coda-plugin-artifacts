@@ -32,6 +32,8 @@ export interface Act {
   icon?: Icon;
   text?: boolean;
   on?: boolean;
+  /** 拿在手上的工具（形状、画笔、图片、指一处）：亮着就是正拿着，摆着它的那一条收起、滑动时都不走。光标所在的字是标题、粗体才亮的不是，不标。 */
+  tool?: boolean;
   /** 变灰。给一句话的，是为什么现在不能用：写在悬停提示里，也念给读屏。 */
   disabled?: boolean | string;
   /** 快捷键（⌘Z），写在 Mac 的悬停提示里。 */
@@ -60,6 +62,8 @@ export interface Opener {
   label: string;
   icon: Icon | { swatch: string };
   on?: boolean;
+  /** 同 {@link Act.tool}。 */
+  tool?: boolean;
   /** 打开时现问。开着的时候，里面办完一件事、或这一条重交了，再问一次照新的画（同一个 id 的 `Custom` 不重画）。 */
   rows(): Rows;
   /** 摆在面上：开层的同时办。iPhone 的 ＋ 里、被收进别的层时：只办这件，不开层。 */
@@ -114,15 +118,18 @@ export type BlockId = 'tune' | 'comments';
 export interface Block {
   tabs?: { id: string; label: string; done?: boolean; fresh?: boolean }[]; current?: string; pick?(id: string): void; content: Mount; avoid?(): Rect | null;
 }
-/** 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。 */
+/**
+ * 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。
+ * 两样的 `ready`：清单到手没有；`false` 时那一样的数还不是真的，到手那一次交来的也不算收着时新来的，不给就当到手了。
+ */
 export interface Assistant {
-  tune: { count: number; fresh: boolean } | null;
+  tune: { count: number; fresh: boolean; ready?: boolean } | null;
   /**
    * `count`：开着几条。`replies`：助手一共回了几句，收着时照它说「助手回了一句」；不给就照条数。
    * `latest`：打开助手最后回的那一条（和点它的标记一样），只回了一句时点「看看」用它。开出来了回 `true`；
    * 整份的批注没有气泡可开、找不到那一条回 `false`。不给或回 `false` 就开全部批注。
    */
-  comments: { count: number; replies?: number; latest?(): boolean };
+  comments: { count: number; ready?: boolean; replies?: number; latest?(): boolean };
 }
 
 /** 名字那一层里的版本。数据出自宿主的 history，由编辑器连「看那一版」一起交。 */

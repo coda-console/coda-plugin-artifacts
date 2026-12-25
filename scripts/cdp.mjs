@@ -230,11 +230,10 @@ export async function launch({ args = [], scale = null } = {}) {
         compose: (text) => call('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length }),
         /** 上屏（也用来结束组字）。 */
         insert: (text) => call('Input.insertText', { text }),
-        /** 点一下：手机上是手指。 */
+        /** 点一下：手机上是手指。按下、抬起连着发，不等按下的回执：机器忙时这一来一回能过半秒，产品就当成按住不放了。 */
         async click(x, y) {
           if (mobile) {
-            await call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-            return call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+            return (await Promise.all([['touchStart', [{ x, y }]], ['touchEnd', []]].map(([type, touchPoints]) => call('Input.dispatchTouchEvent', { type, touchPoints })))).at(-1);
           }
           for (const type of ['mousePressed', 'mouseReleased']) await call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
         },

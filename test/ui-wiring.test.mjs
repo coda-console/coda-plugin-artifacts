@@ -423,7 +423,7 @@ test('iPhone 画布：点到的是不是空处由编辑器说；划了、点了�
 test('iPhone：正用着工具那一颗不藏，放下了一起出来；打字那一排收掉、换了文件也出来', () => {
   const facts = { name: '露营', path: 'a.md', recent: [] };
   const p = phonePage('canvas', facts);
-  const point = (on) => ({ phone: { kind: 'act', id: 'point', label: '指一处', on, run() {} }, groups: [] });
+  const point = (on) => ({ phone: { kind: 'act', id: 'point', label: '指一处', on, tool: true, run() {} }, groups: [] });
   p.chrome.bottom(point(true));
   p.drag();
   assert.deepEqual([p.away(), p.block('cc-plus').classes['cc-stay']], [true, true]);
@@ -502,7 +502,7 @@ function tuckPage({ touch = false, facts = { name: '露营', path: 'a.board.json
   const real = setTimeout;
   win.setTimeout = (run, ms) => (ms === 5000 ? later.push(run) : real(run, ms));
   const tools = (on = false) => {
-    const point = { kind: 'act', id: 'point', label: '指一处', text: true, on, run() {} };
+    const point = { kind: 'act', id: 'point', label: '指一处', text: true, on, tool: true, run() {} };
     return { phone: point, groups: [[point]] };
   };
   chrome.bottom(tools());
@@ -604,6 +604,94 @@ test('收着时：要人办的话只让左上自己出来、说完收回去；�
   p.bar(true);
   assert.deepEqual([p.tucked(), p.byId('show').hidden], [[true, true, false], true]);
   assert.equal(p.kept.length, 0, '冒出来、收回去都不改记着的');
+  p.chrome.destroy();
+});
+
+test('收着时光标走到标题、粗体里：那几颗亮着不是拿着工具，底下那一条不出来；iPhone 右下那一颗亮着也一样', () => {
+  const run = () => {};
+  const marks = (on) => ({ phone: { kind: 'act', id: 'edit', label: '编辑', text: true, on, run }, groups: [[
+    { kind: 'open', id: 'heading', label: '标题', on, unroll: true, rows: () => [] }, { kind: 'act', id: 'bold', label: '粗体', on, run },
+  ]] });
+  const p = tuckPage({ stored: true });
+  for (const on of [false, true, false]) {
+    p.chrome.bottom(marks(on));
+    assert.deepEqual([p.tucked(), p.byId('show').hidden], [ALL, false]);
+  }
+  p.chrome.destroy();
+  const phone = tuckPage({ touch: true });
+  const stays = () => phone.block('cc-plus').classes['cc-stay'];
+  phone.chrome.bottom(marks(true));
+  assert.equal(stays(), false);
+  phone.bar(true);
+  assert.equal(stays(), true, '正指着：不跟着滑动藏');
+  phone.chrome.destroy();
+});
+
+test('收着重开、批注来得慢：到手以前不管多久都不算数，到手那一次也不算新事，之后回的才算', async () => {
+  const p = tuckPage({ stored: true });
+  const slow = () => new Promise((resolve) => setTimeout(resolve, 1600));
+  const say = (replies, ready) => p.chrome.assistant({ comments: { count: replies, replies, ready }, tune: null });
+  say(0, false);
+  p.chrome.block('comments', { content: () => () => {} });
+  await slow();
+  say(0, false);
+  await slow();
+  say(3, true);
+  assert.equal(p.byId('news').hidden, true, '早就答过的三句');
+  say(3, true);
+  await slow();
+  say(3, true);
+  assert.equal(p.byId('news').hidden, true);
+  say(4, true);
+  assert.equal(p.byId('news').hidden, false, '真回了一句');
+  p.chrome.destroy();
+});
+
+test('收着时换到另一份文件：那一份早就答过的不和上一份比，不算新事', async () => {
+  const p = tuckPage({ stored: true });
+  const slow = () => new Promise((resolve) => setTimeout(resolve, 1600));
+  const say = (replies, ready) => p.chrome.assistant({ comments: { count: replies, replies, ready }, tune: null });
+  say(1, true);
+  p.chrome.block('comments', { content: () => () => {} });
+  await slow();
+  say(1, true);
+  say(0, false); // 换了一份，清单还没到
+  say(5, true);
+  assert.equal(p.byId('news').hidden, true);
+  await slow();
+  say(5, true);
+  say(6, true);
+  assert.equal(p.byId('news').hidden, false, '之后回的照样说');
+  p.chrome.destroy();
+});
+
+test('收着重开、调整的清单来得比批注慢：早就有的两块不算新事，之后给的才算；换到另一份文件也一样', async () => {
+  const p = tuckPage({ stored: true });
+  const slow = () => new Promise((resolve) => setTimeout(resolve, 1600));
+  const say = (tune, comments = {}) => p.chrome.assistant({ comments: { count: 1, replies: 1, ready: true, ...comments }, tune });
+  const words = () => !p.byId('news').hidden && p.byId('news').all.find((node) => node.className === 'cc-news-text').textContent;
+  p.chrome.block('comments', { content: () => () => {} });
+  say({ count: 0, fresh: false, ready: false });
+  await slow();
+  say({ count: 0, fresh: false, ready: false });
+  say({ count: 2, fresh: true, ready: true });
+  assert.equal(words(), false, '早就有的两块');
+  await slow();
+  say({ count: 2, fresh: true, ready: true });
+  assert.equal(words(), false);
+  say({ count: 3, fresh: true, ready: true });
+  assert.equal(words(), '助手给了一块新的调整');
+  // 换了一份：批注先到，调整后到。
+  say({ count: 0, fresh: false, ready: false }, { count: 0, replies: 0, ready: false });
+  say({ count: 0, fresh: false, ready: false }, { count: 4, replies: 4 });
+  await slow();
+  say({ count: 0, fresh: false, ready: false }, { count: 4, replies: 4 });
+  say({ count: 5, fresh: true, ready: true }, { count: 4, replies: 4 });
+  assert.equal(words(), false, '另一份早就有的');
+  await slow();
+  say({ count: 5, fresh: true, ready: true }, { count: 4, replies: 4 });
+  say({ count: 5, fresh: true, ready: true }, { count: 5, replies: 5 });
+  assert.equal(words(), '助手回了一句');
   p.chrome.destroy();
 });
 

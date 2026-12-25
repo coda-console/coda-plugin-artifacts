@@ -173,7 +173,7 @@ export function chromeTools(h) {
  * `picture(第几个)` 截一张收着的；`reload()` 重新打开当前文件；`older()` 改一处，好让版本列表里有旧版本，回一个改回去的；`views` 是要各走一遍的几种场面：[叫什么, 摆好它]。
  * 每步做完放回来：记着的是按格式存的，会带到后面的步骤。
  */
-function tuckChecks(h, tools, { anchor, reload, views, picture, older }) {
+function tuckChecks(h, tools, { anchor, reload, views, picture, older, answered }) {
   const { ev, until, sleep, IOS } = h;
   const node = (selector) => `document.querySelector('.ca-chrome ${selector}')`;
   if (IOS) {
@@ -196,8 +196,7 @@ function tuckChecks(h, tools, { anchor, reload, views, picture, older }) {
           await sleep(400);
           await picture(0);
           const at = await blank();
-          await h.touch('touchStart', [{ x: at.x, y: at.y }]);
-          await h.touch('touchEnd', []);
+          await fingerTap(h, at.x, at.y);
           await until(`${name}：点空处出来了`, async () => !(await away()), 3000);
           await sleep(300);
         }
@@ -346,6 +345,43 @@ function tuckChecks(h, tools, { anchor, reload, views, picture, older }) {
       }
       return `「${words}」时左上自己出来，连上后收回去`;
     }],
+    ['chrome-tuck-late', '收着重新打开、批注来得慢：早就答过的不说成「助手回了一句」，之后真回了一句才说', async () => {
+      await tools.closeAll();
+      const news = () => tools.has('.ca-chrome .cc-news');
+      const { reply, slow, undo } = await answered();
+      let opened;
+      try {
+        await sleep(1800); // 刚答的那一句不算新来的
+        await tuck();
+        await sleep(800); // 收着没有是发出去就不等的
+        slow(true);
+        opened = reload();
+        opened.catch(() => {});
+        await until('先画出来了，还收着', () => tucked().catch(() => false), 15_000);
+        await sleep(2500); // 比「数稳下来」要等的 1.5 秒长
+        must(!(await news()), '批注还没到手就说有新的', null);
+        slow(false);
+        await opened;
+        const count = () => ev(`Number(${node('[data-id="comments"]')}?.textContent.replace(/\\D/g, '') || 0)`);
+        await until('批注到手了', async () => (await count()) > 0);
+        const began = Date.now();
+        while (Date.now() - began < 2000) {
+          must(!(await news()), '把早就答过的说成新来的', await ev(`${node('.cc-news')}.textContent`));
+          await sleep(100);
+        }
+        await reply();
+        await until('这回是真的新来的', news, 6000);
+      } finally {
+        slow(false);
+        await opened?.catch(() => {});
+        // 那一句亮着时没有细条可点。
+        await ev(`(() => { const { chrome } = window.__codaArtifacts; if (chrome.state.get().tucked) chrome.toggleTucked(); })()`);
+        await until('回来了', out, 6000);
+        await sleep(800); // 记下「没收着」也是发出去就不等的
+        await undo?.();
+      }
+      return '清单晚到两秒半，不说；之后回了一句，说了';
+    }],
   ];
 }
 
@@ -405,10 +441,9 @@ export async function drag(h, x, y, dx, dy, lift = true) {
   if (lift) await h.touch('touchEnd', []);
 }
 
-/** 手指点一下（鼠标的点不产生触摸事件，「点空白」只认触摸）。 */
+/** 手指点一下（鼠标的点不产生触摸事件，「点空白」只认触摸）。按下、抬起连着发：等按下的回执再抬，机器忙时就成了按住不放。 */
 export async function fingerTap(h, x, y) {
-  await h.touch('touchStart', [{ x, y }]);
-  await h.touch('touchEnd', []);
+  await Promise.all([h.touch('touchStart', [{ x, y }]), h.touch('touchEnd', [])]);
 }
 
 export const away = (h) => h.ev(`Boolean(document.querySelector('.ca-chrome.cc-away'))`);
@@ -635,6 +670,30 @@ export function docChromeChecks(h) {
         await fingerTap(h, wide / 2, Math.round(tall / 2));
       }
     }]] : []),
+    ...(IOS ? [] : [['chrome-tuck-caret', '收着写东西：光标走到标题、粗体、列表、链接里，底边都不出来', async () => {
+      await tools.closeAll();
+      await open('普通一段。\n\n# 标题行\n\n这里有**粗体字**在。\n\n- 列表项\n\n[链接字](https://a.example/)\n', { shown: null });
+      await mode('编辑');
+      const look = () => ev(`(() => { const q = (one) => document.querySelector('.ca-chrome ' + one); return { bar: getComputedStyle(q('.cc-bar')).visibility !== 'hidden', strip: q('[data-id="show"]').getClientRects().length > 0,
+        lit: ['heading', 'bold', 'list', 'link'].filter((id) => q('.cc-bar :is([data-id="' + id + '"], [data-opens="' + id + '"])')?.classList.contains('cc-on')).join() }; })()`);
+      const lit = [];
+      try {
+        await caret('普通一段');
+        await h.click('.ca-chrome [data-id="tuck"]');
+        await until('收起了', async () => { const now = await look(); return !now.bar && now.strip; });
+        for (const [word, id] of [['标题行', 'heading'], ['粗体字', 'bold'], ['列表项', 'list'], ['链接字', 'link'], ['普通一段', '']]) {
+          await caret(word);
+          await until(`光标到了「${word}」`, async () => (await look()).lit === id, 3000);
+          await sleep(500); // 滑出来、滑回去的那一下走完
+          const now = await look();
+          must(!now.bar && now.strip, `光标在「${word}」里，底边出来了`, now);
+          if (id) lit.push(id);
+        }
+      } finally {
+        await ev(`(() => { const { chrome } = window.__codaArtifacts; if (chrome.state.get().tucked) chrome.toggleTucked(); })()`);
+      }
+      return `${lit.join('、')} 依次亮过，底边一直收着`;
+    }]]),
     ...(() => {
       const LONG = `# 长文\n\n${Array.from({ length: 80 }, (_, n) => `第 ${n + 1} 段。`).join('\n\n')}\n`;
       let name;
@@ -648,7 +707,13 @@ export function docChromeChecks(h) {
         await ev(`document.querySelector('.md-preview').scrollTop = ${scroll}`);
         await sleep(300);
       };
-      return tuckChecks(h, tools, { anchor, reload: () => h.reload(name), views: [['开头', at(0)], ['读到中间', at(900)]], picture: (n) => shot(`chrome-tucked-${n}`), older: async () => {
+      const answered = async () => {
+        name = await open('# 一\n\n第一段。\n\n第二段。\n', { shown: null });
+        const thread = await remark('第一段', '问一句');
+        await h.reply(name, thread, '早就答过了');
+        return { reply: () => h.reply(name, thread, '又回了一句'), slow: h.slowComments };
+      };
+      return tuckChecks(h, tools, { answered, anchor, reload: () => h.reload(name), views: [['开头', at(0)], ['读到中间', at(900)]], picture: (n) => shot(`chrome-tucked-${n}`), older: async () => {
         await agent(name, '第 70 段。', '第 70 段，改过。');
         return () => agent(name, '第 70 段，改过。', '第 70 段。');
       } });
@@ -993,7 +1058,32 @@ export async function boardChromeSteps(harness) {
     await move((x ?? 0) + 1);
     return () => move(x ?? 0);
   };
-  for (const one of tuckChecks(h, tools, { anchor, reload: reloadView, views: [['画布', async () => {}]], picture: (n) => shot(`chrome-tucked-${n}.png`), older })) await step(...one);
+  for (const one of tuckChecks(h, tools, { anchor, reload: reloadView, views: [['画布', async () => {}]], picture: (n) => shot(`chrome-tucked-${n}.png`), older, answered: harness.answered })) await step(...one);
+
+  if (!IOS) await step('chrome-tuck-tool', '拿着工具时收起：底边那一条留着，放下就收；没拿着时只剩细条', async () => {
+    await tools.closeAll();
+    const gone = (selector) => ev(`getComputedStyle(document.querySelector('.ca-chrome ${selector}')).visibility === 'hidden'`);
+    const fold = () => ev('window.__codaArtifacts.chrome.toggleTucked()');
+    const held = [];
+    try {
+      for (const id of ['pen', 'note', 'text']) {
+        await h.click(`.ca-chrome .cc-bar :is([data-opens="${id}"], [data-id="${id}"])`);
+        await until(`拿起了 ${id}`, () => ev(`document.querySelector('.ca-chrome .cc-bar :is([data-opens="${id}"], [data-id="${id}"])').getAttribute('aria-pressed') === 'true' || document.querySelector('.ca-chrome .cc-bar :is([data-opens="${id}"], [data-id="${id}"])').classList.contains('cc-on')`));
+        await fold();
+        await until('左上、右上收起了', async () => (await gone('.cc-tl')) && (await gone('.cc-tr')));
+        await sleep(400);
+        must(!(await gone('.cc-bar')) && !(await tools.has('.ca-chrome [data-id="show"]')), `拿着 ${id} 时底边收走了`, null);
+        for (let i = 0; i < 3 && !(await gone('.cc-bar')); i += 1) { await h.escape(); await sleep(400); }
+        must((await gone('.cc-bar')) && (await tools.has('.ca-chrome [data-id="show"]')), `放下 ${id} 以后底边没收起`, null);
+        await fold();
+        await until('整套回来了', async () => !(await gone('.cc-bar')) && !(await gone('.cc-tl')));
+        held.push(id);
+      }
+    } finally {
+      if (await ev('window.__codaArtifacts.chrome.state.get().tucked')) await fold();
+    }
+    return `拿着 ${held.join('、')} 时都留着，Esc 放下就收`;
+  });
 
   if (IOS) await step('chrome-tuck-section', '四角藏着时点分区里面的空白：只叫回四角不选中，再点才选中', async () => {
     await tools.closeAll();
@@ -1019,8 +1109,7 @@ export async function boardChromeSteps(harness) {
     const board = { x: element.x + (p.x - rect.x) / zoom, y: element.y + (p.y - rect.y) / zoom };
     const size = { w: Math.round(200 / zoom), h: Math.round(200 / zoom) };
     const tap = async (at = p) => {
-      await h.touch('touchStart', [{ x: at.x, y: at.y }]);
-      await h.touch('touchEnd', []);
+      await fingerTap(h, at.x, at.y);
       await sleep(600);
     };
     await write([{ op: 'set', path: 'elements/tucksection', data: { type: 'container', x: Math.round(board.x - size.w / 2), y: Math.round(board.y - size.h / 2), ...size, color: 'blue', text: '分区' } }]);

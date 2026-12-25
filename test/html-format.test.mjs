@@ -120,13 +120,13 @@ test('一字不差的几张卡片删掉第一张：知道删的是哪一段，�
 test('两个格子、两张卡片对调了里面的字：分不清是改了字还是换了位置，不说准', () => {
   for (const [a, b] of [['12', '34'], ['这一段字够长，全文只有一份。', '另一段字也够长，也只有一份。']]) {
     const row = (x, y) => `<table><tr><td>${x}</td><td>${y}</td></tr></table>`;
-    const { text, spans } = applyEdits(row(a, b), [{ old: a, new: b }, { old: b, new: a }]);
+    const { text, pieces } = applyEdits(row(a, b), [{ old: a, new: b }, { old: b, new: a }]);
     assert.equal(text, row(b, a));
-    for (const times of [1, 2]) assert.notEqual(followAnchor(anchorAt(row(a, b), '<td', times), row(a, b), text, spans).sure, 'exact');
+    for (const times of [1, 2]) assert.notEqual(followAnchor(anchorAt(row(a, b), '<td', times), row(a, b), text, pieces).sure, 'exact');
   }
   const rows = (x, y) => `<table><tr><td>${x}</td><td>无</td></tr><tr><td>${y}</td><td>无</td></tr></table>`; // 对调的是外面那一行，里面这格的字一样
-  const { text, spans } = applyEdits(rows('甲', '乙'), [{ old: '甲', new: '乙' }, { old: '乙', new: '甲' }]);
-  assert.notEqual(followAnchor(anchorAt(rows('甲', '乙'), '<td', 2), rows('甲', '乙'), text, spans).sure, 'exact');
+  const { text, pieces } = applyEdits(rows('甲', '乙'), [{ old: '甲', new: '乙' }, { old: '乙', new: '甲' }]);
+  assert.notEqual(followAnchor(anchorAt(rows('甲', '乙'), '<td', 2), rows('甲', '乙'), text, pieces).sure, 'exact');
 });
 
 test('抄一份、再改原来那份：没改的那份和它一字不差，也只说是推的', () => {
@@ -136,7 +136,7 @@ test('抄一份、再改原来那份：没改的那份和它一字不差，也�
   assert.equal(findAnchor(pageWith(THREE[0], THREE[1], THREE[2]), anchorAt(page, '<article')).sure, 'exact', '新加一张不像的不碍事');
 });
 
-test('applyEdits 回答的 spans：照它把旧文字里那几段换掉，正好是新文字；CRLF、好几条、挨着的都对', () => {
+test('applyEdits 回答的 pieces：照它把旧文字里那几段换掉，正好是新文字；CRLF、好几条、挨着的都对', () => {
   const rng = random(7);
   for (let round = 0; round < 300; round += 1) {
     const lines = Array.from({ length: 12 }, (_, n) => `<p>第 ${n} 行 ${rng.int(1000)}</p>`);
@@ -146,9 +146,9 @@ test('applyEdits 回答的 spans：照它把旧文字里那几段换掉，正好
     const edits = picked.map((old) => ({ old, new: ['', '<b>短</b>', `${old}\n<i>多一行</i>`][rng.int(3)] })).sort(() => rng.next() - 0.5);
     const done = applyEdits(text, edits);
     assert.equal(done.ok, true);
-    assert.equal(done.spans.length, edits.length);
+    assert.equal(done.pieces.length, edits.length);
     let [out, at] = ['', 0];
-    for (const span of done.spans) {
+    for (const span of done.pieces) {
       assert.ok(span.oldStart >= at, '从前到后，不重叠');
       out += text.slice(at, span.oldStart);
       assert.equal(out.length, span.newStart);

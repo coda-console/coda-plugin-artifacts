@@ -88,7 +88,7 @@ export interface Counts { replies: number; tune: number; fresh: boolean }
 
 export interface News { replies: number; tune: number }
 
-/** 批注到手以后再等这么久才开始记数：打开文件时数是从 0 一步步长到现在的，那不算新事。 */
+/** 批注的清单真的到手以后（没取到的不算）再等这么久才开始记数：打开文件时数是从 0 一步步长到现在的，那不算新事。 */
 export const SETTLE_MS = 1500;
 /** 收着时那一句亮这么久。 */
 export const SAY_MS = 5000;

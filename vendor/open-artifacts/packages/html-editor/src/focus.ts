@@ -51,6 +51,7 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
       selected: picked ? (JSON.parse(picked) as JsonRecord) : null,
       ...(n === null ? {} : { old: n }),
       ...(title === null ? {} : { trying: title }),
+      ...(running ? {} : { blank: '网页没在跑' }),
     };
   });
 
@@ -116,6 +117,7 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
   let away = false; // 手指按下时四角藏着
   const stops = [
     page.on('heard', ({ message, shown }) => {
+      if (/^(?:down|pressed|pointed)$/.test(message.kind)) watching.pressed(); // 按在框里，宿主听不见
       if (message.kind === 'ready') [seen, words] = [null, null];
       else if (message.kind === 'seen') seen = { text: shown.text, at: message.at };
       else if (message.kind === 'words') words = message.at && tools.words(shown.text, message.at, message);

@@ -7,7 +7,7 @@
 // - 外部程序改了文件而内存里也有没写回的改动：按行、按词三方合并；同一处两边都改了以文件为准并记冲突（内存那份整个记在冲突记录里，
 //   它写进来时也已经是一个版本）。
 import { BufferError } from '../errors.mjs';
-import { follow, isAnchor, locate, saidBefore, touches } from '../text/anchor.mjs';
+import { follow, isAnchor, locateLine as locate, saidBefore, touches } from '../text/anchor.mjs';
 import { bare, diff, lines, textHunks } from '../text/diff.mjs';
 import { BOM, findOnce, lineAt } from '../text/edits.mjs';
 import { merge3 } from '../text/merge.mjs';
@@ -89,11 +89,15 @@ function brief(anchor) {
 function where(text, anchor) {
   const found = locate(text, anchor);
   const quote = oneLine(anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`, 60);
-  if (!found) return `原文已经改过或删掉，定不到位置；${anchor.said === undefined ? `原引文「${quote}」` : `原来说的是「${oneLine(anchor.said, 60)}」`}`;
+  const lost = `原文已经改过或删掉，定不到位置；${anchor.said === undefined ? `原引文「${quote}」` : `原来说的是「${oneLine(anchor.said, 60)}」`}`;
+  if (!found) return lost;
   const first = lineAt(text, found.start);
   const last = lineAt(text, found.end - 1);
   const said = saidBefore(anchor, text.slice(found.start, found.end));
-  return `第 ${first === last ? first : `${first}–${last}`} 行「${oneLine(text.slice(found.start, found.end), 60)}」${said === null ? '' : `（原来说的是「${oneLine(said, 60)}」）`}`;
+  const place = `第 ${first === last ? first : `${first}–${last}`} 行「${oneLine(text.slice(found.start, found.end), 60)}」`;
+  // 只凭相近的字猜的：原来那段可能已经删了，这一句是长得像的隔壁。先照实说没了，再说是猜的，和助手当场收到的回答一致。
+  if (found.how === 'fuzzy') return `${lost}；凭相近的字猜，可能是${place}，不一定是它`;
+  return `${place}${said === null ? '' : `（原来说的是「${oneLine(said, 60)}」）`}`;
 }
 
 /**
@@ -252,11 +256,17 @@ export const textMembers = ({
     if (!isAnchor(anchor)) return undefined;
     const old = textOf(before) ?? '';
     const now = textOf(after) ?? '';
-    const found = locate(old, anchor);
-    if (!found) return { touched: locate(now, anchor) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
+    // `deleted`：走到前面某一版时删掉了。往后只认原样回来的，不把隔壁长得像的一句当成它。只在一版一版走的时候用，不进账。
+    const { deleted = false, ...place } = location;
+    const find = (text) => {
+      const found = locate(text, anchor);
+      return deleted && found?.how === 'fuzzy' ? null : found;
+    };
+    const found = find(old);
+    if (!found) return { touched: find(now) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
     const hunks = textHunks(old, now);
     const moved = follow(anchor, old, now, hunks);
-    return { touched: touches(hunks, found), location: moved ? { ...location, text: moved.anchor } : location };
+    return { touched: touches(hunks, found), location: moved ? { ...place, text: moved.anchor } : { ...place, deleted: true } };
   },
   anchorSummary: (thread) => (isAnchor(thread.location?.text) ? { quote: brief(thread.location.text) } : {}),
   /** 人的焦点：`seeing` 是画面上露着的行 { from, to }，`selected` 是选中的那段 { text: 锚 }。 */

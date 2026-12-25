@@ -4,14 +4,14 @@
  *
  * - 刚拿到一条：按它的锚在正文里定位（算法是宿主给的，和模块用的是同一份）。
  * - 正文变了：知道改了哪几处，就顺着换算，不重新猜。人改掉引文里的字，批注跟到新的字上。
- * - 引文整段没了就脱锚。撤销、剪切后贴回来会再认上；别处本来就有的同样一句话算不算，和模块一样由定位的算法说了算。
+ * - 引文整段没了就脱锚：旁边那一行这次添的字、隔壁长得像的一句都不算它。撤销、剪切后贴回来会再认上；别处本来就有的同样一句话算不算，和模块一样由定位的算法说了算。
  * - 助手（或别的窗口）改到引文上时先跟着，停一下再按锚核对一遍：模块可能已经把锚挪好了；认不出就脱锚，和重新打开时看到的一样。
  * - 人改过、旧锚已经认不准的，停下来时给出新锚去存。别人改了引文的不存：谁改的谁挪；引文没动、只是周围改得旧锚认不出了，也存一次
  *   （外部程序改的没有人挪），不然重新打开、助手那边都会说它没了。
  */
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
-export type Tools = Pick<TextTools, 'follow' | 'locate' | 'anchor' | 'quote' | 'realign'>;
+export type Tools = Pick<TextTools, 'follow' | 'trace' | 'locate' | 'anchor' | 'quote' | 'realign'>;
 
 interface Spot {
   anchor: string;
@@ -26,6 +26,8 @@ interface Spot {
   away: boolean;
   /** 正文没变时已经为它坚持过一次。 */
   insisted: boolean;
+  /** 引文是眼看着删掉的，那时按锚找会找到的一处：是隔壁长得像的一句，不是它。 */
+  other: TextRange | null;
   slot: boolean;
 }
 
@@ -79,7 +81,8 @@ export function createTracker(tools: Tools): Tracker {
   let dirty = false;
 
   const place = (spot: Spot, text: string): void => {
-    const found = tools.locate(text, spot.anchor);
+    const at = tools.locate(text, spot.anchor);
+    const found = at && spot.other && at.from < spot.other.to && at.to > spot.other.from ? null : at;
     spot.range = found ? { from: found.from, to: found.to } : null;
     spot.guessed = found !== null && !found.sure;
   };
@@ -93,7 +96,7 @@ export function createTracker(tools: Tools): Tracker {
         const spot = spots.get(id);
         if (!spot) {
           const same = was ? spots.get(was) : undefined;
-          const next: Spot = same?.range ? { ...same, anchor, slot } : { anchor, range: null, guessed: false, doubt: false, edited: false, away: false, insisted: false, slot };
+          const next: Spot = same?.range ? { ...same, anchor, slot } : { anchor, range: null, guessed: false, doubt: false, edited: false, away: false, insisted: false, other: null, slot };
           if (!next.range) place(next, text);
           spots.set(id, next);
           continue;
@@ -102,6 +105,7 @@ export function createTracker(tools: Tools): Tracker {
         if (spot.anchor === anchor) continue;
         const { range, guessed } = spot;
         spot.anchor = anchor;
+        spot.other = null;
         // 跟着走到的地方正是新锚说的那段话：它比按锚找更准（同样的话可能不止一处）。
         if (range && text.startsWith(tools.quote(anchor), range.from)) {
           Object.assign(spot, { guessed: false, doubt: false, edited: false });
@@ -132,12 +136,21 @@ export function createTracker(tools: Tools): Tracker {
       dirty ||= byPerson;
       for (const spot of spots.values()) {
         spot.insisted = false;
+        spot.other &&= tools.follow(spot.other, hunks);
         if (!spot.range) continue;
-        const hit = hunks.some((hunk) => hits(hunk, spot.range!));
-        const next = tools.follow(spot.range, hunks);
+        const was = spot.range;
+        const hit = hunks.some((hunk) => hits(hunk, was));
+        const next = tools.follow(was, hunks);
         const quote = hit ? tools.quote(spot.anchor) : '';
         if (hit && byPerson) spot.edited = true;
         else if (hit) spot.doubt = true;
+        // 连着旁边的字一起换掉的、整段没了的：看它自己那一行还在不在。只在引文里面打字的不用看。
+        const wide = hit && (!next || hunks.some((hunk) => hits(hunk, was) && (hunk.oldStart < was.from || hunk.oldEnd > was.to)));
+        if (wide && before && !tools.trace(before(), text(), was, hunks, byPerson)) {
+          const found = tools.locate(text(), spot.anchor);
+          Object.assign(spot, { range: null, guessed: false, other: found && { from: found.from, to: found.to } });
+          continue;
+        }
         // 只剩下空白，也是整段没了；引的本来就是空白的不算。
         const blank = hit && next && text().slice(next.from, next.to).trim() === '' && quote.trim() !== '';
         if (next && !blank) {

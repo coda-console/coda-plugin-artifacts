@@ -25,7 +25,7 @@ export function bottomBar(chrome: Chrome): BottomBar {
       draw();
     },
     point(toggle) {
-      point = toggle && { kind: 'act', id: 'point', label: '指一处', icon: POINT, text: true, on: toggle.on, goto: true, run: toggle.toggle };
+      point = toggle && { kind: 'act', id: 'point', label: '指一处', icon: POINT, text: true, on: toggle.on, tool: true, goto: true, run: toggle.toggle };
       draw();
     },
   };

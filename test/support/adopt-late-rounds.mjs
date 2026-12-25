@@ -80,7 +80,7 @@ export async function round(t, seed) {
   const agreed = async (what) => {
     release();
     await seen(true);
-    await waitFor(() => view.places() === 0, '查清').catch(() => {});
+    await waitFor(() => view.places() === 0, '查清', 5000).catch(() => {});
     waiting = 0;
     // 自己的改动存下去，白板才越过依据、才去补查：停下来之后再等一次。
     for (const _ of [1, 2]) {

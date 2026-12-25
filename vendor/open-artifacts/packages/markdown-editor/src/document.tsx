@@ -50,7 +50,7 @@ export interface Capabilities {
 
 export interface OpenDocument {
   /** 外框里全部批注、右上那颗眼睛要的（`marked`：正文边上画着标记）。变了会叫 `onChange`。 */
-  remarks(): { available: boolean; open: boolean; count: number; replies: number; hidden: boolean; marked: boolean };
+  remarks(): { available: boolean; ready: boolean; open: boolean; count: number; replies: number; hidden: boolean; marked: boolean };
   toggleRemarks(open?: boolean): void;
   /** 打开助手最后回的那一条批注；整份的没有气泡，回 `false`。 */
   showLatestReply(): boolean;
@@ -428,7 +428,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     const { comments: { store }, layout } = remarks;
     stops.push(showMarksForComments(store, () => layout.getState().hidden, () => remarks?.hide(false)));
     stops.push(store.subscribe((state, before) => {
-      if (state.threads !== before.threads || state.listOpen !== before.listOpen || state.available !== before.available || state.draft !== before.draft) onChange();
+      if (state.threads !== before.threads || state.listOpen !== before.listOpen || state.available !== before.available || state.listed !== before.listed || state.draft !== before.draft) onChange();
       if (state.active !== before.active || state.draft !== before.draft || state.available !== before.available) select();
       // 看着旧版本时在列表里点了一条：说的是现在的字，回到现在的。
       if (state.active !== null && state.active !== before.active && away()) versions.viewer.now();
@@ -571,9 +571,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   return {
     remarks() {
-      if (!remarks) return { available: false, open: false, count: 0, replies: 0, hidden: false, marked: false };
-      const { available, listOpen, threads } = remarks.comments.store.getState();
-      return { available, open: listOpen, count: threads.filter((one) => one.status === 'open').length, replies: agentReplies(threads), hidden: remarks.layout.getState().hidden, marked: hasMarks(remarks) };
+      if (!remarks) return { available: false, ready: false, open: false, count: 0, replies: 0, hidden: false, marked: false };
+      const { available, listed, listOpen, threads } = remarks.comments.store.getState();
+      return { available, ready: listed, open: listOpen, count: threads.filter((one) => one.status === 'open').length, replies: agentReplies(threads), hidden: remarks.layout.getState().hidden, marked: hasMarks(remarks) };
     },
     showLatestReply() {
       const talk = remarks?.comments;

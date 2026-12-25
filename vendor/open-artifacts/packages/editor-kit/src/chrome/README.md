@@ -18,7 +18,7 @@
 `interim.css` 是过渡用的（旧底栏抬高、正文让开左上右上），对应的东西搬完就删。
 
 **右上两颗的数**两路各交一半：`mount.ts` 给批注、调整各一个外框替身（`halves.ts`），`assistant()` 只认自己那一半。
-批注照常写 `chrome.assistant({ tune: null, comments: { count } })`，调整写 `chrome.assistant({ tune: { count, fresh }, comments: { count: 0 } })`。
+批注照常写 `chrome.assistant({ tune: null, comments: { count } })`，调整写 `chrome.assistant({ tune: { count, fresh, ready }, comments: { count: 0 } })`。
 
 ## 每一样来自哪一层
 
@@ -93,8 +93,9 @@ chrome.block('tune', { tabs, current, pick, content: (host) => { /* 画进 host 
 - `⌘\`：焦点在页面里时外框自己听（编辑器用掉了这一下的不管）；焦点在别的框里时，那一头调 `chrome.toggleTucked()`。
 - 人自己收的记着（`ChromeOptions.tucked`，一个是或否；`get` 要当场答得出，第一帧就照它摆）。开始用内容让开的（`motion.swiped()`，只有看不到手指的网页编辑器叫）不记；正在指、开着名字那一层、鼠标停在外框的东西上时不让。
 - 要人办的话（没存上、没送到）只把左上叫出来。看旧版本那一条、拿着笔时底下那一条不走，这时末尾那一颗反过来写「展开」。
+- 什么算「拿着」由格式标：`Act`、`Opener` 的 `tool: true`（形状、画笔、图片、指一处），标了的亮着才留。光标在标题、粗体里那几颗也亮，那不是拿着，不标。iPhone 右下那一颗跟不跟着滑动藏也看它。
 - 正在指：调 `motion.aside(true)`，左上、右上让开，底边留着；放下调 `aside(false)`。这时点 `⌄` 整套收起：编辑器看 `state.tucked` 变真就把指放下。
-- 收着时助手回了话、给了新的调整：细条变成一句（「助手回了一句　看看」），5 秒后缩回，旁边留一个点。回话按 `assistant()` 里的 `comments.replies` 认。
+- 收着时助手回了话、给了新的调整：细条变成一句（「助手回了一句　看看」），5 秒后缩回，旁边留一个点。回话按 `assistant()` 里的 `comments.replies` 认；批注、调整两样的清单各说各的，还没到手（包括没取到）时交 `ready: false`；两样都到手了才开始数，到手那一次补来的不算新事。
 - 收着的那一块不设 `hidden`，只淡出：`covered` 不变，内容一个像素不动。
 - 规矩在 `tuck.ts`，画法在 `mount.ts`。
 
