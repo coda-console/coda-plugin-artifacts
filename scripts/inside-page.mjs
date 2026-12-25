@@ -132,6 +132,8 @@ function checks(SKIN) {
         if (off(said, want) > 1) fail(`${what}：${id} 报的位置差 ${off(said, want)}`, said, want);
       }
     };
+    /** 等够时间，再等到真的画过两帧、滑动都停了：机器忙时半秒也未必有一帧，只按钟点等会核到还没轮到手量的时候。 */
+    const rest = async (ms) => { await wait(ms); await frames(2); while (document.getAnimations().length > 0) await frames(1); await frames(2); };
     await frames(3); same('一开始');
     for (const y of [120, 700, 60, 0]) { scrollTo(0, y); await frames(2); same(`网页滚到 ${y}`); }
     scrollTo(0, 260); await frames(2);
@@ -141,14 +143,15 @@ function checks(SKIN) {
     $('more').open = false; await frames(2); same('收起来'); $('more').open = true; await frames(2); same('又打开');
     $('title').style.opacity = 0; await frames(2); same('全透明'); $('title').style.opacity = ''; await frames(2);
     $('slide').style.transform = 'translateX(200px)';
-    for (let i = 0; i < 20; i += 1) { await frames(1); await wait(0); same(`滑着的第 ${i} 帧`); }
-    await wait(500); same('滑完了');
-    document.documentElement.style.zoom = 1.2; await wait(600); same('整页放大'); document.documentElement.style.zoom = ''; await wait(600); same('缩回来'); // WebKit 里滑过去的那个会跟着再滑一次，0.4 秒
+    await null; // 手先排上，每一帧里它在前、我们在后；要在同一帧里核，出了这一帧 Chrome 会自己把滑动往前推
+    for (let i = 0; i < 20; i += 1) { await frames(1); same(`滑着的第 ${i} 帧`); }
+    await rest(500); same('滑完了');
+    document.documentElement.style.zoom = 1.2; await rest(600); same('整页放大'); document.documentElement.style.zoom = ''; await rest(600); same('缩回来'); // WebKit 里滑过去的那个会跟着再滑一次，0.4 秒
     $('fixed').style.bottom = '200px'; await frames(2); same('固定的换了地方');
-    document.adoptedStyleSheets = [Object.assign(new CSSStyleSheet(), {})]; document.adoptedStyleSheets[0].replaceSync('#title{margin-top:90px}'); await wait(450); same('没有动静的改动'); document.adoptedStyleSheets = [];
+    document.adoptedStyleSheets = [Object.assign(new CSSStyleSheet(), {})]; document.adoptedStyleSheets[0].replaceSync('#title{margin-top:90px}'); await rest(450); same('没有动静的改动'); document.adoptedStyleSheets = [];
     const [parent, next, el] = [$('lead').parentNode, $('lead').nextSibling, $('lead')];
-    el.remove(); await frames(8); same('拿掉了'); parent.insertBefore(el, next); await wait(200); same('放回来');
-    const main = $('main').innerHTML; $('main').innerHTML = ''; await wait(200); same('清空了'); $('main').innerHTML = main; await wait(200); same('重画了');
+    el.remove(); await frames(8); same('拿掉了'); parent.insertBefore(el, next); await rest(200); same('放回来');
+    const main = $('main').innerHTML; $('main').innerHTML = ''; await rest(200); same('清空了'); $('main').innerHTML = main; await rest(200); same('重画了');
     return `最多差 ${worst.toFixed(2)}`;
   };
 
