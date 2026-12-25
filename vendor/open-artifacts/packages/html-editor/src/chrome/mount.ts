@@ -14,6 +14,9 @@ import { bottomBar } from './bottom.ts';
 import { connectPoint } from './point.ts';
 import { connectTalk } from './talk.tsx';
 
+/** 调整停在右边时网页至少留这么宽：再窄，桌面的网页就换成手机那一版了，看不出在调什么。 */
+const TUNE_KEEPS = 640;
+
 export interface PageChrome {
   /** 文件叫什么，给框当标题。 */
   title(): string;
@@ -25,7 +28,7 @@ export interface PageChrome {
 
 export function mountPageChrome(content: HTMLElement): PageChrome {
   const file = fileFacts();
-  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'manual', file, touch: touchLayout() });
+  const chrome = mountChrome({ page: content.ownerDocument.body, content, surface: 'manual', file, touch: touchLayout(), tuneKeeps: TUNE_KEEPS });
   const trace = (content.ownerDocument.defaultView as { __codaArtifacts?: { chrome?: unknown; desk?: unknown } } | null)?.__codaArtifacts;
   if (trace) trace.chrome = chrome; // 测试台用
   let stops: (() => void)[] = [];
