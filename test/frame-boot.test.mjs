@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
-import { framesOf } from '../plugin/view/host/capabilities/index.mjs';
+import { framesOf } from '../plugin/view/host/capabilities/frames.mjs';
 import { bootScript, pageKey, withBoot } from '../plugin/lib/oa/board-core.mjs';
 import { editorSource } from './support/editor.mjs';
 

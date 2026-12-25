@@ -1,7 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。放进框里的网页什么时候能跑：一张一张地起跑，跑之前先记一笔，记到了才拿得到地址。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 一张坏网页不能让整个视图打不开。框和视图在同一条线上，网页死循环时整个视图一起停，心跳也停，页面救不了自己；重开同一份又会卡死。
- * 所以真的跑之前，先经宿主的 `cards` 能力在模块里记一笔（{@link FrameHost.start}）：
+ * 所以真的跑之前，先经宿主的 `frames` 能力在模块里记一笔（{@link FrameHost.start}）：
  *
  * - 记到了才给地址，载入后稳定 WATCH_MS 再划掉。看到上次没划掉的，先不跑，等人点「仍要运行」。
  * - 模块同时核对内容：页面手里的这一份和文件里的一样才给跑（跑的是文件里的那一份）。还没存上、刚好又改了，过一会儿再问，不算卡住。
@@ -15,7 +15,7 @@ import { create } from 'zustand';
 
 /** 框建出来以后等它说话等多久，毫秒；过了就说一声还没跑起来，晚来了照样算。 */
 export const SPEAK_MS = 1500;
-/** 载入以后观察多久没事就划掉，毫秒。模块按它的两倍认「没动静」（plugin/lib/cards.mjs 的 GRACE_MS）。 */
+/** 载入以后观察多久没事就划掉，毫秒。模块按它的两倍认「没动静」（plugin/lib/frames.mjs 的 GRACE_MS）。 */
 export const WATCH_MS = 5000;
 /** 起跑了一直没载入完，等这么久就重新要一个地址再走一次；还是没有就不再占着位置，框留着，晚来了照样算。毫秒。 */
 export const LOAD_MS = 4000;
@@ -34,10 +34,10 @@ const EMPTY_MS = [300, 2000];
 
 const nth = (list: readonly number[], n: number): number => list[Math.min(n, list.length - 1)]!;
 
-/** 宿主的 `cards` 能力（plugin/view/host/capabilities/index.mjs，后面是模块的 plugin/lib/cards.mjs）。`At` 是外面给的「哪一处」，原样交过去。 */
+/** 宿主的 `frames` 能力（plugin/view/host/capabilities/frames.mjs，后面是模块的 plugin/lib/frames.mjs）。`At` 是外面给的「哪一处」，原样交过去。 */
 export interface FrameHost<At extends object = object> {
   /** 这里放不放得了隔离框：能；要更新客户端才能；这里就是不能。 */
-  readonly frames: 'yes' | 'update' | 'no';
+  readonly here: 'yes' | 'update' | 'no';
   /** 要跑。`url`：框的地址，只管这一次。`changed`：和文件里的不一样，先别跑；`wait`：别的页正在起跑同一份，过这么多毫秒再问；都没有就是上次没跑完。 */
   start(request: { run: string; key: string; watching: string[]; force?: boolean } & At): Promise<{ go: true; url: string } | { go: false; wait?: number; changed?: boolean }>;
   watch(request: { run: string; watching: string[] }): Promise<unknown>;
@@ -259,7 +259,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
       wants.set(id, want);
       hostOf().catch(() => null).then((host) => {
         if (ended || wants.get(id) !== want) return;
-        if (host?.frames !== 'yes') return tell(id, { key, how: host?.frames ?? 'no' });
+        if (host?.here !== 'yes') return tell(id, { key, how: host?.here ?? 'no' });
         line.push(id);
         next();
       });
@@ -314,7 +314,7 @@ function fileStarter(): Starter {
     async host() {
       if (host !== undefined) return host;
       const runtime = (globalThis as { openartifacts?: { use(name: string): Promise<unknown> } }).openartifacts;
-      host = ((await runtime?.use('cards').catch(() => null)) as FrameHost | null | undefined) ?? null;
+      host = ((await runtime?.use('frames').catch(() => null)) as FrameHost | null | undefined) ?? null;
       return host;
     },
     tell(id, said) {

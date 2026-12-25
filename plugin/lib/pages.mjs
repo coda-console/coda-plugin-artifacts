@@ -16,8 +16,8 @@ import { pageKey, withBoot } from './oa/board-core.mjs';
 const VERSION = /^\d{1,15}$/;
 const gone = () => new BufferError('not_found', '没有这份网页');
 
-/** `cards`：起跑记录（cards.mjs）。 */
-export function createPages({ buffer, state, cards }) {
+/** `frames`：起跑记录（frames.mjs）。 */
+export function createPages({ buffer, state, frames }) {
   /** 文件 `file` 里 `card` 这一处现在的（或 `version` 那一版的）网页 { text, style }，没有为 null。编号、版本不对抛 not_found。 */
   async function read(file, card, version) {
     const { page } = formatOf((await readMeta(state, file)).path);
@@ -37,13 +37,13 @@ export function createPages({ buffer, state, cards }) {
     /**
      * 页面 `run` 要跑 `file` 里 `card` 这一处、指纹是 `key` 的网页（看旧版本时带 `version`）。
      * 和文件里的不一样（还没存上，刚好又改了，或这一处没了）答 { go: false, changed: true }，不记，也不算卡住；
-     * 一样的才去记一笔（cards.mjs 的 start），记到了答 { go: true, path }，path 是网页的地址（服务里的路径）。
+     * 一样的才去记一笔（frames.mjs 的 start），记到了答 { go: true, path }，path 是网页的地址（服务里的路径）。
      */
     async start({ file, card, version, ...ask }) {
       if (version !== undefined && !(Number.isSafeInteger(version) && version > 0)) throw new BufferError('invalid', 'version 应为版本号');
       const page = await read(file, card, version);
       if (page === null || pageKey(page.text) !== ask.key) return { go: false, changed: true };
-      const answer = await cards.start(ask);
+      const answer = await frames.start(ask);
       return answer.go ? { ...answer, path: `files/${file}/cards/${encodeURIComponent(card)}/${version ?? ask.key}/index.html` } : answer;
     },
     /** 框来取：`rest` 是地址里 cards 之后的几段（没解码）。不是这一份的一律 not_found。 */

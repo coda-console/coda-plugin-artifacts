@@ -37,7 +37,7 @@ files/<文件编号>/
   deliveries.jsonl 投递记录，一行一次（第 10 节）
   runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, whole?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，`whole` 是最近一次把整份看全时的版本号，第 11 节）。最多 200 个会话；写不进只留警告；不存在、内容坏了、读不出来都当没有记录（第 11 节）
   seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
-cards.json         白板里网页卡片的起跑记录 { v: 1, runs, stuck }（第 9 节「网页卡片起跑」）。没有或坏了都当没有记录，可以删掉
+frames.json        白板里网页卡片的起跑记录 { v: 1, runs, stuck }（第 9 节「网页卡片起跑」）。没有或坏了都当没有记录，可以删掉
 last/<散列>.json   每个会话上次打开的文件（只记一个，不分格式）{ session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（首页「连接和诊断」手动存的；启动有一步过了上限或出错时自动存的，换文件慢了或失败了也记，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
 ```
@@ -507,16 +507,16 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 白板里的网页卡片（`type: "html"`）跑在客户端的隔离框里：页面把服务的一个地址交给 `window.coda.embed`，换来框的地址；框里是哪些策略、够得到什么、能去哪，都由客户端定。没有这个接口的老客户端，和访客打开的视图，卡片显示静态样子，写明为什么没跑。
 
-框和白板在同一条线上，卡片死循环时整个视图一起停，重开同一块板又会卡死。所以每张卡片跑之前先在模块里核对内容、记一笔，**写进盘了才给地址**，载入后稳定 5 秒再划掉；下次看到没划掉的先不跑，等人点「仍要运行」。模块一侧是 `plugin/lib/pages.mjs`（内容、地址）和 `plugin/lib/cards.mjs`（记录）；页面一侧是编辑器共用的 `editor-kit/src/frame/`，经视图的 `cards` 能力（OA 契约之外，我们加的）。
+框和白板在同一条线上，卡片死循环时整个视图一起停，重开同一块板又会卡死。所以每张卡片跑之前先在模块里核对内容、记一笔，**写进盘了才给地址**，载入后稳定 5 秒再划掉；下次看到没划掉的先不跑，等人点「仍要运行」。模块一侧是 `plugin/lib/pages.mjs`（内容、地址）和 `plugin/lib/frames.mjs`（记录）；页面一侧是编辑器共用的 `editor-kit/src/frame/`，经视图的 `frames` 能力（OA 契约之外，我们加的）。
 
 地址是 `coda-view://service/files/…`：
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /cards/start` | `{ file, card, version?, run, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页，手里那份的指纹是 `key`（看旧版本时带 `version`）；`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问 |
-| `POST /cards/watch` | `{ run, watching }`：现在在观察哪几张，空的就是划掉 | `{}` |
-| `POST /cards/pulse` | `{ run }`：观察期间每 0.7 秒报一声到，只记在内存里 | `{}` |
-| `GET /cards/hold/<run>` | 起跑到稳定之间一直挂着 | 一直不结束的流。断开时 2 秒内报过到的算好好关掉，划掉；没有的算卡死 |
+| `POST /frames/start` | `{ file, card, version?, run, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页，手里那份的指纹是 `key`（看旧版本时带 `version`）；`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问 |
+| `POST /frames/watch` | `{ run, watching }`：现在在观察哪几张，空的就是划掉 | `{}` |
+| `POST /frames/pulse` | `{ run }`：观察期间每 0.7 秒报一声到，只记在内存里 | `{}` |
+| `GET /frames/hold/<run>` | 起跑到稳定之间一直挂着 | 一直不结束的流。断开时 2 秒内报过到的算好好关掉，划掉；没有的算卡死 |
 | `GET /files/<编号>/cards/<元素>/<指纹>/index.html` | 框来取现在的这一份。只有地址，没有请求头和请求体 | `text/html; charset=utf-8`，`no-store`。现在那一份的指纹不是它：404，不带内容 |
 | `GET /files/<编号>/cards/<元素>/<版本>/index.html` | 框来取那一版里的（纯数字是版本，指纹固定 22 个字） | 同上 |
 
@@ -525,7 +525,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 网页存下的状态、这一次的编号，页面写在框的 `name` 上，引导脚本一开始读走、清掉。
 - 哪个文档里有网页、加哪句样式，由格式适配器的 `page` 说（`lib/formats/index.mjs`），`pages.mjs` 不认识白板。
 - `run` 是每一页随机的编号，`key` 是网页内容的指纹，都是 8～32 个小写字母或数字，不合的报 `invalid`。内容改过算新的一张，抄到别的白板上也认得。写不进盘报 `unavailable`，卡片先不跑、自己再试，白板照常打开。
-- 存在状态目录的 `cards.json`：`{ v: 1, runs: { <run>: { at, starting, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
+- 存在状态目录的 `frames.json`：`{ v: 1, runs: { <run>: { at, starting, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
 - 一页一张一张地起跑，卡死时怪 `starting` 那张；没有才怪 `watching` 的几张。没有连接可看的，一行 10 秒没动静就当卡死。
 - 给了地址却起不来，不算卡住：框载入完了没有话（404），再起跑两次；4 秒没有动静（页面换了机器，客户端不认原来的地址，框一声不响），重新要一次地址，再没有就让框留着等，晚来了照样算。每次起跑都是新的框、新的地址。
 - 框又响一次 `load` 不等于网页走了：WebKit 里滚到 `#…`、跳走被客户端拦下都会响。先经口子问一声，5 秒里没人答才当它走了、停掉。

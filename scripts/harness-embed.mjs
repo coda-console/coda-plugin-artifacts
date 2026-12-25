@@ -2,7 +2,7 @@
 //
 // 卡片真的跑在客户端的隔离框里（window.coda.embed），这里用照客户端规矩的假的一份（harness-embeds.mjs）：从另一个来源答、策略和类型由它给。
 // net.frames 换三种客户端：有这个接口、老客户端、访客打开的视图；net.beforeEmbed 拖住或顶替框来取的那一份。
-// 卡死的那一种这里造不出来（Chrome 把框放在另一个进程里），用记录里写着「上次没跑完」来代替；记账本身的随机测试在 test/cards.test.mjs。
+// 卡死的那一种这里造不出来（Chrome 把框放在另一个进程里），用记录里写着「上次没跑完」来代替；记账本身的随机测试在 test/frames.test.mjs。
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { boardPages } from './harness-look.mjs';
@@ -50,7 +50,7 @@ export async function embedChecks(h) {
   const { until, sleep, net, IOS } = h;
   const { shot, go } = boardPages(h);
   const { ev, escape } = toolHands(h);
-  const book = join(h.STATE, 'cards.json');
+  const book = join(h.STATE, 'frames.json');
   const saved = async () => JSON.parse(await readFile(book, 'utf8').catch(() => '{"runs":{},"stuck":{}}'));
   const layout = (cards) => Object.entries(cards).map(([id, html], n) => ({ id, type: 'html', x: IOS ? 0 : (n % 2) * 360, y: IOS ? n * 280 : Math.floor(n / 2) * 290, w: 340, h: 220, html }));
   /** 整页重新载入，再从示例白板换到一块放着 `cards` 的板。`frames`：哪一种客户端；`record`：先写好的起跑记录。 */

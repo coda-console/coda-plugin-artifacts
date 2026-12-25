@@ -14,29 +14,19 @@
 // - downloads 不给：编辑器的整板导出只经 OA 外壳发起，已裁掉，编辑器不再要它。
 // - artifact：编辑器不要，不给。
 // - links（OA 契约之外，我们加的）：open(url) 经桥的 window.coda.open 把网页地址交给系统的浏览器。文档的预览用。
-// - cards（OA 契约之外，我们加的）：网页放进客户端的隔离框里跑。start 先在模块里核对内容、记一笔（模块的 pages.mjs、cards.mjs），
-//   可以跑就换成框的地址；连不上、写不进就抛错，编辑器先不跑。frames 说这里放不放得了隔离框。
-//   客户端的接口（window.coda.embed）有没有、叫什么，只写在这里。
+// - frames（OA 契约之外，我们加的）：网页放进客户端的隔离框里跑（frames.mjs）。白板的网页卡片用它；整页打开的网页另有 page.mjs，底下是同一份。
 // - localFiles（OA 契约之外，我们加的）：readImage(path) 经模块的 paste 服务按路径读工作目录里的图片，回答 File。
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
 import { ArtifactError } from '../errors.mjs';
-import { call, SERVICE } from '../service.mjs';
+import { call } from '../service.mjs';
 import { connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
+import { connectFrames, openLink } from './frames.mjs';
 import { connectHistory } from './history.mjs';
 
 const OWNER = Object.freeze({ id: 'owner', name: '我', role: 'owner', kind: 'user' });
 const AGENT_STATUS = Object.freeze({ available: true, busy: false, name: '助手', wakesIdle: false });
 const noop = () => () => {};
-
-/**
- * 这里放不放得了隔离框。客户端有这个接口就是 yes。没有时分两种：老客户端的 window.coda 上连这个名字都没有，更新了就有（update）；
- * 访客打开的视图、好友分享的界面里名字在、值是 undefined，更新也没有（no）。
- */
-export function framesOf(coda) {
-  if (typeof coda?.embed === 'function') return 'yes';
-  return coda && !('embed' in coda) ? 'update' : 'no';
-}
 
 /**
  * 接上一个文件：批注、版本、缓冲层（一条事件流），加上格式自己的那几项。`connect(ctx)`、`versionText` 是格式说明的同名成员，没有就只接公共的。
@@ -101,27 +91,9 @@ export function createCapabilities({ id, session, signal, target = () => session
     ...granted,
     // 正文里的链接交给系统的浏览器：视图的框自己跳走就回不来了。只收网页地址。
     links: {
-      async open(url) {
-        if (!/^https?:\/\//i.test(url)) throw new ArtifactError('invalid', '只能打开网页地址');
-        await window.coda.open(url);
-      },
+      open: openLink,
     },
-    cards: {
-      frames: framesOf(globalThis.window?.coda),
-      /** `request`：{ card, version?, run, key, watching, force? }。可以跑时回答 { go: true, url }，`url` 是框的地址，每次都是新的。 */
-      async start(request) {
-        const { path, ...answer } = await call('files/cards/start', { ...request, file: id }, { signal });
-        return answer.go ? { go: true, url: (await window.coda.embed(`${SERVICE}files/${path}`)).url } : answer;
-      },
-      watch: (request) => call('files/cards/watch', request), // 不跟着页面中止：被收起来那一下正要靠它划掉
-      pulse: (request) => call('files/cards/pulse', request, { signal }),
-      /** 挂上连接，回答一个松开它的函数。挂不上也不要紧，只是好好关掉时认不出来。 */
-      hold(run) {
-        const held = new AbortController();
-        void fetch(`${SERVICE}files/cards/hold/${run}`, { signal: held.signal }).then((answer) => answer.text()).catch(() => {});
-        return () => held.abort();
-      },
-    },
+    frames: connectFrames({ id, signal }),
     localFiles: {
       async readImage(path) {
         const { name, type, data } = await call('paste/image', { session, path }, { signal }).catch((error) => Promise.reject(new ArtifactError(error.code === 'outside_workspace' ? 'not_found' : 'unavailable', error.message)));

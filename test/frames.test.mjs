@@ -1,11 +1,11 @@
-// 网页卡片的起跑记录（plugin/lib/cards.mjs）：跑之前记一笔，稳定了划掉；没划掉的那张下次先不跑。
+// 网页卡片的起跑记录（plugin/lib/frames.mjs）：跑之前记一笔，稳定了划掉；没划掉的那张下次先不跑。
 // 前面是一条条的规矩，中间经服务走一遍（挂着的连接断开时怎么认），最后把编辑器那一侧（editor-kit 的 frame/start.ts）接上来随机地开板、关板、卡死、强退。
 import assert from 'node:assert/strict';
 import { readFile, mkdir, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
-import { ALIVE_MS, CARDS_FILE, GRACE_MS, createCards } from '../plugin/lib/cards.mjs';
+import { ALIVE_MS, FRAMES_FILE, GRACE_MS, createFrames } from '../plugin/lib/frames.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { editorSource } from './support/editor.mjs';
@@ -23,8 +23,8 @@ const HELD = { go: false };
 async function book() {
   const state = await tempDir('coda-artifacts-cards-');
   const clock = { now: 1_000_000 };
-  const make = () => createCards({ state, now: () => clock.now });
-  const file = join(state, CARDS_FILE);
+  const make = () => createFrames({ state, now: () => clock.now });
+  const file = join(state, FRAMES_FILE);
   return { state, clock, file, cards: make(), again: make, saved: () => readJson(file) };
 }
 
@@ -144,7 +144,7 @@ async function service(t) {
     assert.equal(status, 200);
     return { file: id, card: name, key: pageKey(html) };
   };
-  return { ...env, handler, ask, id, card, saved: () => readJson(join(env.state, CARDS_FILE)) };
+  return { ...env, handler, ask, id, card, saved: () => readJson(join(env.state, FRAMES_FILE)) };
 }
 /** 可以跑：带着地址。 */
 const went = ([status, { go, path }]) => assert.deepEqual([status, go, typeof path], [200, true, 'string']);
@@ -154,34 +154,34 @@ test('服务：挂着的连接一断，刚报过到的划掉，早没声的记�
   const [one, two] = [await card('one', '<p>一</p>'), await card('two', '<p>二</p>')];
   const hold = async (run) => {
     const line = new AbortController();
-    const response = await request(handler, 'GET', `/cards/hold/${run}`, undefined, { signal: line.signal });
+    const response = await request(handler, 'GET', `/frames/hold/${run}`, undefined, { signal: line.signal });
     assert.equal((await response.body.getReader().read()).done, false, '一连上就有第一行');
     return line;
   };
-  went(await ask('POST', '/cards/start', { ...one, run: A }));
-  went(await ask('POST', '/cards/start', { ...two, run: B }));
+  went(await ask('POST', '/frames/start', { ...one, run: A }));
+  went(await ask('POST', '/frames/start', { ...two, run: B }));
   const [good, stuck] = [await hold(A), await hold(B)];
   await sleep(ALIVE_MS + 50);
-  assert.deepEqual(await ask('POST', '/cards/pulse', { run: A }), [200, {}]);
+  assert.deepEqual(await ask('POST', '/frames/pulse', { run: A }), [200, {}]);
   good.abort();
   stuck.abort();
   await waitFor(async () => Object.keys((await saved()).runs).length === 0, '两页的都了结');
   assert.deepEqual(Object.keys((await saved()).stuck), [two.key]);
-  assert.deepEqual(await ask('POST', '/cards/start', { ...two, run: A }), [200, HELD]);
+  assert.deepEqual(await ask('POST', '/frames/start', { ...two, run: A }), [200, HELD]);
 });
 
 test('服务：起跑记录写不进时卡片答错误，白板照样打得开、存得下', async (t) => {
   const { state, ask, card } = await service(t);
   const one = await card('one', '<p>一</p>');
-  await mkdir(join(state, CARDS_FILE));
-  const [status, { error }] = await ask('POST', '/cards/start', { ...one, run: A });
+  await mkdir(join(state, FRAMES_FILE));
+  const [status, { error }] = await ask('POST', '/frames/start', { ...one, run: A });
   assert.deepEqual([status >= 500, error.code], [true, 'unavailable']);
   const [opened, { id }] = await ask('POST', '/open', { session: 's1', path: 'board.board.json' });
   assert.equal(opened, 200);
   assert.equal((await ask('GET', `/files/${id}/snapshot`))[0], 200);
   assert.equal((await ask('POST', `/files/${id}/write`, { writes: [{ op: 'delete', path: 'elements/e8' }] }))[0], 200);
-  assert.equal((await ask('POST', '/cards/start', { ...one, run: '../x' }))[0], 400);
-  assert.equal((await stat(join(state, CARDS_FILE))).isDirectory(), true);
+  assert.equal((await ask('POST', '/frames/start', { ...one, run: '../x' }))[0], 400);
+  assert.equal((await stat(join(state, FRAMES_FILE))).isDirectory(), true);
 });
 
 /* ---- 两侧接在一起，随机地用 ---- */
@@ -196,7 +196,7 @@ async function life(seed) {
   const { int, next, pick } = random(seed);
   const state = await tempDir('coda-artifacts-life-');
   let now = 1_000_000;
-  let store = createCards({ state, now: () => now });
+  let store = createFrames({ state, now: () => now });
   let going = 0; // 还没回答的请求
   const settle = async () => {
     for (let quiet = 0; quiet < 3;) {
@@ -225,7 +225,7 @@ async function life(seed) {
       return timer;
     };
     const host = {
-      frames: 'yes',
+      here: 'yes',
       start: async (body) => { const answer = await ask('start', body); return answer.go ? { go: true, url: body.key } : answer; }, watch: (body) => ask('watch', body), pulse: (body) => ask('pulse', body),
       hold: () => { page.held = true; return () => { if (page.held && live()) { page.held = false; void ask('gone', page.run); } }; },
     };
@@ -275,7 +275,7 @@ async function life(seed) {
       const page = pick(up);
       if (page.hungAt === null || now - page.hungAt >= ALIVE_MS + PULSE_MS) close(page);
     } else if (what < 0.7) { // 模块重启：挂着的连接都断了，没有人听见
-      store = createCards({ state, now: () => now });
+      store = createFrames({ state, now: () => now });
       for (const page of up) if (page.held) [page.held, page.cut] = [false, true];
     } else if (what < 0.8) {
       const page = pick(up);
