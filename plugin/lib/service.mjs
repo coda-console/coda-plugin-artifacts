@@ -272,7 +272,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         return await pages.answer(id, rest);
       }
       if (files === 'files' && action === 'comments' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(COMMENT_ACTIONS, rest[0])) {
-        return json({ thread: await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request)) });
+        return json({ thread: await comments.forView(id, await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request))) });
       }
       if (files === 'files' && action === 'queue' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(QUEUE_ACTIONS, rest[0])) {
         return json(await QUEUE_ACTIONS[rest[0]](comments, id, await readBody(request)));
@@ -295,7 +295,10 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
           await readMeta(state, id); // 核对编号：别给没有的文件记一份
           return json(request.method === 'GET' ? focus.current(id) : focus.report(id, await readBody(request)));
         }
-        if (request.method === 'GET' && action === 'comments') return json(await comments.list(id));
+        if (request.method === 'GET' && action === 'comments') {
+          const { rev, threads } = await comments.list(id);
+          return json({ rev, threads: await Promise.all(threads.map((one) => comments.forView(id, one))) });
+        }
         if (request.method === 'GET' && action === 'proposals') return json(await proposals.list(id));
         if (request.method === 'POST' && action === 'commit') return json(await runtime.commit(id, await readBody(request), { comments, proposals }));
         if (request.method === 'GET' && action === 'items') return json(await comments.items(id));

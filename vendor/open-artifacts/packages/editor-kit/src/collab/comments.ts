@@ -12,7 +12,7 @@
 
 import {
   useCapability,
-  type CommentAuthor,
+  type CommentMessage,
   type CommentDelivery,
   type CommentHandedItem,
   type CommentSendOptions,
@@ -357,7 +357,7 @@ export interface CommentsController<A> {
   /** Changes the text of one of the viewer's own messages (`send`: and hands the thread to the agent); resolves whether it was saved. */
   edit(id: string, messageId: string, text: string, options?: MessageOptions): Promise<boolean>;
   /** The viewer wrote this and may still change it. */
-  canEdit(author: CommentAuthor): boolean;
+  canEdit(message: CommentMessage): boolean;
   /** Asks the host who the viewer is, to leave them out of `@` (once; the `@` list asks for it when it first opens). */
   learnViewer(): void;
   /** Whom `@` can name besides the agent, in the order the list shows them (the viewer included: the list leaves them out). */
@@ -834,7 +834,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         return false;
       }
     },
-    canEdit: (author) => canComment() && author.kind === 'person' && author.name === controller.viewerName(),
+    // 只有这个人自己写的、还没到助手手里的能改。是不是自己按身份认，不按显示的名字：这份东西只有一个人在写，带了 id 的才和看的人比。
+    canEdit: ({ author, sent }) => canComment() && !sent && author.kind === 'person' && (author.id === undefined || author.id === store.getState().self?.id),
     learnViewer() {
       if (learning) return;
       learning = true;

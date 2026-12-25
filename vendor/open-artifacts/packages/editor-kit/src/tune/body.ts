@@ -78,6 +78,7 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
     return adoptedWords(proposal.controls.filter((control) => enabled(control.id, { ...defaultsOf(proposal), ...inputs })), inputs);
   };
   const locked = state.skipped > 0 ? `有 ${state.skipped} 个锁着的没动` : '';
+  const vague = state.vague ? '有几处说不准该不该跟着变，先没动' : '';
   // Undone: as if it never were.
   const last = state.revoked ? null : state.last;
   const settled = last !== null && !state.dirty && !state.busy && atRest;
@@ -85,7 +86,7 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
   const note = ((): PanelBody['note'] => {
     if (state.problem) return { text: state.problem, tone: 'problem' };
     if (state.unsure > 0) return { text: unsure };
-    const said = [state.news, locked].filter(Boolean).join('；');
+    const said = [state.news, locked, vague].filter(Boolean).join('；');
     if (said) return { text: said };
     if (adopted !== null || !last || state.dirty) return null;
     return { text: ['上次采纳', words()].filter(Boolean).join(' · ') };

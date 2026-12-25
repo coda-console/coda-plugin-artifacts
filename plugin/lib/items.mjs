@@ -158,6 +158,18 @@ export function mayDo(_action, _who, _target) {
 }
 
 /**
+ * 人写的一句到过助手手里没有：写下以后送达过一封信（撤回的那一轮，信还在会话里，也算），或助手在它后面说过话。到过的不能再改。
+ * `records`：这个线程账上存的各轮，没有给空数组；没有账的旧线程按整条算，已交出就都算到过。`at`：这一句在 `thread.messages` 里的下标。
+ */
+export function reachedAgent(thread, records, at) {
+  const said = thread.messages[at];
+  if (said.author.kind !== 'person') return false;
+  if (thread.messages.slice(at + 1).some((one) => one.author.kind === 'agent')) return true;
+  if (records.length === 0) return thread.agent?.status === 'delivered';
+  return records.some((round) => round.letters.some((letter) => letter.at >= said.at));
+}
+
+/**
  * 线程现在在流程的哪一站（视图画队列和每条的状态用）。`records`：这个线程的轮次（recordsOf，带版本记录里的事实）；`queued`：在不在待交队列里。
  * state：closed（线程已关闭）、delivered / processing（有没结束的一轮）、queued（待交）、draft（草稿：开着、没有没结束的一轮、不在队列里、最后一句是人说的）、
  * idle（同样开着、没有没结束的一轮、不在队列里，但没有要发的：最后一句是助手的，或一句话都没有）；

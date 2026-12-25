@@ -229,6 +229,39 @@ test('没人选的取值算不出来不碍事：不收空字的面板，改了�
   assert.equal((await env.call('thread', { file: 'a.md', thread })).panel.trouble ?? null, null);
 });
 
+test('没人选的取值算不出来，有处手改过的因此说不准归不归它：别处照常画，那处不动，说一句；再拨到看得出来就跟着变，不说了', async (t) => {
+  const { env, thread, open, onDisk } = await tunePage(t, {
+    content: DOC,
+    compute: lined(`if (inputs.size === 100) throw new Error('放不下'); return { 甲: inputs.size, 乙: inputs.size < 50 ? '短' : '长' };`),
+    start: still({ size: 10, other: false }),
+    anchor: '备注',
+    controls: [{ id: 'size', kind: 'slider', label: '大小', min: 0, max: 100, value: 10 }, toggle('other')],
+    real: true,
+  });
+  const page = await open();
+  await waitFor(() => page.panel.state().measured, '控件照内容');
+  // 乙手写成了 20。10 和 20 都算成「短」，能看出乙归不归它的只有最远的 100，偏偏算不出来。
+  page.panel.set({ size: 20 });
+  await shows(page, withLine(DOC, '甲', 20), '甲照常画，乙不动');
+  await waitFor(() => page.panel.state().ready, '可以采纳');
+  assert.deepEqual([page.panel.state().vague, page.panel.state().problem], [true, null]);
+  page.panel.set({ size: 60 });
+  const wanted = withLine(withLine(DOC, '甲', 60), '乙', '长');
+  await shows(page, wanted, '乙跟着变');
+  await waitFor(() => page.panel.state().ready, '可以采纳');
+  assert.equal(page.panel.state().vague, false);
+  page.panel.set({ size: 20 });
+  await waitFor(() => page.panel.state().vague, '又说不准');
+  page.panel.reset();
+  assert.equal(page.panel.state().vague, false, '还原了就没有要说的');
+  page.panel.set({ size: 60 });
+  await shows(page, wanted, '乙跟着变');
+  await waitFor(() => page.panel.state().ready, '可以采纳');
+  await page.panel.adopt();
+  await onDisk(wanted);
+  assert.equal((await env.call('thread', { file: 'a.md', thread })).panel.trouble ?? null, null, '没人选过，不报给模块');
+});
+
 /** 随机走一遍。回答走到过的几种情形。 */
 async function walk(t, seed, seen) {
   const rand = random(seed);

@@ -278,6 +278,13 @@ function reached(now, own, probes) {
   return own;
 }
 
+// 改动写在 `docs` 上以后各份文档的样子，没有的为 null。
+function written(docs, changes) {
+  const map = new Map(entriesOf(changes));
+  return (path) => (map.has(path) ? map.get(path) : docs.get(path)) ?? null;
+}
+const pathsOf = (...changes) => new Set(changes.flatMap(entriesOf).map(([path]) => path));
+
 /**
  * 拨过几个控件以后算出来的改动 `own`（路径 → 写后的文档，删掉的为 null，都是相对 `now` 的），只留跟着拨过的控件变的那部分：
  * `probes` 是把拨过的控件换个值各算一遍的改动（同样相对 `now`），和 `own` 一样的地方不是拨过的控件定的，保持 `now` 原样。
@@ -285,19 +292,22 @@ function reached(now, own, probes) {
  */
 export function onlyReached(now, own, probes) {
   const docs = new Map(entriesOf(now));
-  const after = (changes) => {
-    const map = new Map(entriesOf(changes));
-    return (path) => (map.has(path) ? map.get(path) : docs.get(path)) ?? null;
-  };
-  const mine = after(own);
-  const others = probes.map(after);
+  const mine = written(docs, own);
+  const others = probes.map((probe) => written(docs, probe));
   const result = {};
-  for (const path of new Set([...entriesOf(own), ...probes.flatMap(entriesOf)].map(([path]) => path))) {
+  for (const path of pathsOf(own, ...probes)) {
     const before = docs.get(path) ?? null;
     const value = reached(before, mine(path), others.map((of) => of(path)));
     if (!equal(value, before)) result[path] = value;
   }
   return result;
+}
+
+/** 改动 `own` 只留下 `kept` 那部分（都相对 `now`）：有没有落下的。 */
+export function leavesOut(now, own, kept) {
+  const docs = new Map(entriesOf(now));
+  const [all, some] = [written(docs, own), written(docs, kept)];
+  return [...pathsOf(own, kept)].some((path) => !equal(all(path), some(path)));
 }
 
 /* -------------------------------------------------------------------------- */
