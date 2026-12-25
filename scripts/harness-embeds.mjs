@@ -5,7 +5,7 @@
 // - 类型、策略由它给，来源的回答头只留长度和 charset；来源不是 200 就不给内容，状态照抄（不是 4xx、5xx 的当 502）。
 // - 没给过的地址（视图关了以后的旧地址也算）：真的连去都不让去，框停在原处，不响 load。这里收下请求不答，也就不响。
 // - 框自己跳走，真的默认拦下，网页留在原处：只有框里滚到 `#…`、视图给它换一个地址放行。拦要在浏览器里拦，规矩是这里的 `mayGo`：
-//   Chrome 的在 cdp.mjs（`guard`），WebKit 的在 inside-webkit.swift。Chrome 只拦得住走网络的，about:blank、data: 照样跳走（编辑器当「跳去了别的地方」停掉它）。
+//   Chrome 的在 cdp.mjs（`guard`），WebKit 的在 inside-webkit.swift。Chrome 只拦得住走网络的（去网上的先被视图的 frame-src 挡住，变成浏览器的错误页），about:blank、data: 照样跳走（编辑器当「跳去了别的地方」停掉它）。
 // 没有复刻的：框和视图在同一条线上（这里 Chrome 给它另一个进程）。
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';

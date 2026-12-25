@@ -67,7 +67,7 @@ const BASE = `:host{all:initial!important;position:absolute!important;top:0!impo
 @media(pointer:coarse){.mark{width:44px;height:44px}}@media print{:host{display:none!important}}`;
 /** 指的时候：十字光标；哪里的字都选得了；手指长按链接、图片不弹菜单。 */
 const POINTING = '*{cursor:crosshair!important;-webkit-user-select:text!important;user-select:text!important;-webkit-touch-callout:none!important}';
-/** 指的时候，嵌着的网页不收点按：落进去的那一下只有里层知道。滑动落到它外面那一层，照样滚。 */
+/** 指的时候，嵌着的网页不收点按：落进去的那一下只有里层知道。从它上面滑照常滚（里层滚得动的，手指滚的是里层）。 */
 const NESTED = 'iframe,object,embed';
 
 const GESTURES = ['pointerdown', 'pointerup', 'pointermove', 'pointercancel', 'mousedown', 'mouseup', 'mousemove', 'click', 'auxclick', 'dblclick', 'contextmenu', 'dragstart', 'touchstart', 'touchmove', 'touchend', 'touchcancel'];
