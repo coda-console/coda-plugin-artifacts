@@ -398,7 +398,7 @@ export async function proposalChecks(h) {
     await until('回到原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
     equal('滑块回到 48', await value(), '48 px');
     equal('还原没有写入', await written(), counts);
-    if (await canAdopt()) throw new Error('还原之后「采纳」还亮着');
+    await until('还原之后「采纳」灰了', async () => !(await canAdopt())); // 按钮跟着面板画，比白板晚一帧
     await close();
     await undo();
     await until('撤销退的是人自己的那一步', async () => JSON.stringify(await drawn()) === JSON.stringify(was));
@@ -428,7 +428,7 @@ export async function proposalChecks(h) {
     const { body } = net.commits.at(-1);
     equal('交的是最少的改动，没有多带的字段', body.writes.every((one) => one.op === 'update' && Object.keys(one.patch).every((field) => ['x', 'w'].includes(field))), true);
     equal('依据是点之前的版本，带快照给的版本记录编号', body.basis, { kind: 'artifact', version: counts.version, log: (await buffer.snapshot(id)).log });
-    if (await canAdopt()) throw new Error('采纳之后没再动控件，「采纳」还亮着');
+    await until('采纳之后没再动控件，「采纳」灰着', async () => !(await canAdopt()));
     const picture = await shot('3-adopted');
     // 焦点留在点过的地方，直接按撤销。
     await undo();
@@ -878,7 +878,7 @@ export async function proposalChecks(h) {
     const c4 = await h.moduleDoc('elements/c4');
     await h.personWrite([{ op: 'delete', path: 'elements/c4' }]);
     const said = await until('写明算不出来', async () => (await note()).startsWith('算不出来') && note());
-    if (await canAdopt()) throw new Error('算不出来还能采纳');
+    await until('算不出来，「采纳」灰了', async () => !(await canAdopt()));
     equal('第二张卡片回到真的位置', (await drawn(['c2'])).c2.includes('288px'), true);
     equal('报给模块一次', net.troubles.filter((one) => one.message.includes('c4')).length, 1);
     const { trouble } = await until('模块记下了', async () => (await h.proposals.list(id)).proposals.find((one) => one.thread === threads.spacing && one.trouble));
@@ -1106,7 +1106,7 @@ export async function proposalChecks(h) {
     await evaluate(view(), `${h.DEEP}('.cds-tune-card input')[1].focus()`);
     await key('ArrowUp', 'ArrowUp', 38);
     await until('箭头键选回「一行」，就是原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
-    if (await canAdopt()) throw new Error('和现在一样还能采纳');
+    await until('和现在一样，「采纳」灰了', async () => !(await canAdopt()));
     return `截图 ${picture}`;
   });
 
