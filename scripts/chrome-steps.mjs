@@ -375,7 +375,10 @@ function tuckChecks(h, tools, { anchor, reload, views, picture, older, answered 
       } finally {
         slow(false);
         await opened?.catch(() => {});
-        await restore();
+        // 那一句亮着时没有细条可点。
+        await ev(`(() => { const { chrome } = window.__codaArtifacts; if (chrome.state.get().tucked) chrome.toggleTucked(); })()`);
+        await until('回来了', out, 6000);
+        await sleep(800); // 记下「没收着」也是发出去就不等的
         await undo?.();
       }
       return '清单晚到两秒半，不说；之后回了一句，说了';

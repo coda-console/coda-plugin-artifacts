@@ -174,6 +174,21 @@ test('失焦时刚在这一页里点过，选中的变少了就是人改的：�
   assert.equal(await picked(), 'e4');
 });
 
+test('按下时页面有焦点、一转眼就去了聊天框：选区没了不算，还是刚才选的', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  let selected = { ids: ['e4'] };
+  const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected }));
+  await waitFor(async () => (await open(env))[0]?.selected);
+  one.fire('pointerdown');
+  one.fire('pointerup');
+  one.document.focused = false;
+  selected = null;
+  sight.moved();
+  await sleep(600);
+  assert.deepEqual((await open(env))[0].selected?.ids, ['e4']);
+});
+
 test('东西很多时报之前先截短：选中的先保，看得见的后丢，一共几个另外说；换了选中的当场问得到', async (t) => {
   const env = await baselineEnv(t);
   const one = await page(t, env);

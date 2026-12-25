@@ -176,9 +176,12 @@ export async function focusBoardChecks(h) {
     await until('问得到选中的字', async () => (await ask()).selected?.quote === '缓冲层').catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify((await ask()).selected)}`); });
     // 人去别处打字：页面没了焦点，浏览器把选区清了。
     await ev(`(() => { window.__hasFocus = document.hasFocus; document.hasFocus = () => false; getSelection().removeAllRanges(); })()`);
-    await sleep(900);
-    must((await ask()).selected?.quote === '缓冲层', '失焦以后忘了刚才选的', await ask());
-    await ev('document.hasFocus = window.__hasFocus');
+    try {
+      await sleep(900);
+      must((await ask()).selected?.quote === '缓冲层', '失焦以后忘了刚才选的', await ask());
+    } finally {
+      await ev('document.hasFocus = window.__hasFocus');
+    }
     return JSON.stringify((await ask()).selected);
   });
 
@@ -695,9 +698,12 @@ export function focusTextChecks(t) {
       await until('预览里选的也问得到', async () => (await ask(name)).selected?.quote === '先读这一段');
       const there = await ask(name);
       await ev(`(() => { window.__hasFocus = document.hasFocus; document.hasFocus = () => false; getSelection().removeAllRanges(); })()`);
-      await sleep(900);
-      must((await ask(name)).selected?.quote === '先读这一段', '失焦以后忘了刚才选的', await ask(name));
-      await ev('document.hasFocus = window.__hasFocus');
+      try {
+        await sleep(900);
+        must((await ask(name)).selected?.quote === '先读这一段', '失焦以后忘了刚才选的', await ask(name));
+      } finally {
+        await ev('document.hasFocus = window.__hasFocus');
+      }
       await ev(`document.querySelector('.md-preview').scrollTop = 900`);
       await until('滚下去跟着变', async () => (await ask(name)).seeing.from > there.seeing.from + 10);
       return JSON.stringify(await ask(name));

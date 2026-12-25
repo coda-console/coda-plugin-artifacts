@@ -2,7 +2,7 @@
 // 和格式无关，每个编辑器都用这一份；编辑器只交一个「现在看着哪」的函数（watch），动了叫一声，多久报一次、什么算没变都在这里定：
 // - 停手 REST_MS 报；一直在动时最多 LIMIT_MS 一次；和上次报的一样就不报，没有心跳。
 // - 页面没有焦点时选中的变少了不算（没选了，或只剩整张、说不出是哪几个字）：人去聊天框里打「把这个改大」，选区可能被系统清掉，选的还是刚才那一样。
-//   人刚在这一页里点过（PRESS_MS 以内）的例外：手机上点画布，页面不一定拿到焦点，点空处取消选中就是没选了。
+//   没有焦点时人刚在这一页里点过（PRESS_MS 以内）的例外：手机上点画布，页面不一定拿到焦点，点空处取消选中就是没选了。按的时候有焦点的不算：没了焦点是人刚去了别处。
 // - 一次报不了太长：编号（ids）太多时只报前一截，另带 total 说一共几个；选中的先保，看得见的先丢。
 // - 页面藏起来、又露出来，当场报；重连以后重报一次（模块可能换过进程）。「多久没动」（idle）按这一页自己的钟量，这几种都不算动过。
 // - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
@@ -16,7 +16,7 @@ import { call } from '../service.mjs';
 
 export const REST_MS = 300;
 export const LIMIT_MS = 2000;
-export const PRESS_MS = 500; // 按下、抬起以后这么久之内选区变了，算这一下点出来的
+export const PRESS_MS = 500; // 没有焦点时按下、抬起，这么久之内选区变了，算这一下点出来的
 const MAX_REPORT = 16_384; // 「看着哪、选着什么」的 JSON 上限，和模块的（lib/focus.mjs）一样
 const RETRY_MS = [500, 1000, 2000, 5000];
 
@@ -61,7 +61,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   let sending = false;
   let count = 0;
   let shown = true; // 客户端说这个视图露着没有（页面自己的 visibilityState 不一定知道）
-  let pressed = -Infinity; // 上一次在这一页里按下或抬起
+  let pressed = -Infinity; // 上一次在这一页里按下或抬起，那一刻页面没有焦点；有焦点的不记
   const visible = () => shown && page?.visibilityState !== 'hidden';
 
   /** `now` 说的全在 `was` 里：没有比它多出什么。 */
@@ -116,7 +116,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   };
   const seen = () => void (look && flush());
   page?.addEventListener?.('visibilitychange', seen, { signal });
-  for (const type of ['pointerdown', 'pointerup']) page?.addEventListener?.(type, () => (pressed = performance.now()), { signal, capture: true });
+  for (const type of ['pointerdown', 'pointerup']) page?.addEventListener?.(type, () => (pressed = page.hasFocus?.() === false ? performance.now() : -Infinity), { signal, capture: true });
   page?.defaultView?.addEventListener('focus', moved, { signal });
   const offShown = coda?.on?.('visibility', (value) => {
     shown = value !== false && value?.visible !== false;
