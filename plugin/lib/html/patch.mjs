@@ -5,8 +5,7 @@
 // - n 是 pageOf(before).elements 的编号，和 stampPage 加在画面上的同一套；两份结构一样，编号也一样，换过以后接着算还对得上。
 // - gap：这个元素里的字按带编号的下一层和注释隔成几段，第几段，从 0 起。
 // 框里照着换的是 vendor/open-artifacts/packages/editor-kit/src/frame/inside-patch.ts，对不上 from 就一处都不换。
-import { parse } from '../parse5/parse5.mjs';
-import { pageOf } from './page.mjs';
+import { pageOf, treeOf } from './page.mjs';
 import { STAMP, stampPage } from './stamp.mjs';
 
 /** 里面的字变了，换了不算数的：脚本不会重跑，输入框里人可能写了字。 */
@@ -20,8 +19,8 @@ const FORMATS = new Set(['b', 'big', 'code', 'em', 'font', 'i', 'nobr', 's', 'sm
 const APART = new Set(['svg', 'math', 'template', 'noscript', 'select']);
 
 /** 只在一个样式块里不一样的：不用解析第二份。拖滑杆时一秒好多次，都走这里。不是这样的回答 undefined。 */
-function inStyle(before, after) {
-  const page = pageOf(before);
+function inStyle(page, after) {
+  const before = page.text;
   let start = 0;
   const most = Math.min(before.length, after.length);
   while (start < most && before.charCodeAt(start) === after.charCodeAt(start)) start += 1;
@@ -62,9 +61,12 @@ const nameOf = ({ prefix, name }) => (prefix ? `${prefix}:${name}` : name);
 /** 两份网页之间要换的几处；换不了是 null，一样是空的。 */
 export function patchOf(before, after) {
   if (before === after) return [];
-  const quick = inStyle(before, after);
+  const trees = new Map(); // 这一次解析过的，下面接着用
+  const grow = (text) => trees.get(text) ?? trees.set(text, treeOf(text)).get(text);
+  const old = pageOf(before, grow);
+  const quick = inStyle(old, after);
   if (quick) return quick;
-  const [old, next] = [pageOf(before), pageOf(after)];
+  const next = pageOf(after, grow);
   if (old.elements.length !== next.elements.length) return null;
   const changes = [];
   const seen = new Set(); // 一个开始标签变出几个元素的，画面上编号也有几份
@@ -77,7 +79,7 @@ export function patchOf(before, after) {
     return at ? page.starts.get((at.startTag ?? at).startOffset) : undefined;
   };
 
-  const stack = [[parse(before, { sourceCodeLocationInfo: true }), parse(after, { sourceCodeLocationInfo: true }), null, false]];
+  const stack = [[grow(before), grow(after), null, false]];
   while (stack.length > 0) {
     const [a, b, one, still] = stack.pop(); // still：在模板里，画面上的是抄出来的
     if (a.content || b.content) {

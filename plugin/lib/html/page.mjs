@@ -26,7 +26,10 @@ export function hashOf(text) {
 }
 export const flat = (text) => text.replace(/\s+/g, ' ').trim();
 
-function read(text) {
+/** 解析器给的那棵树。比 page 大得多，谁也不记着。 */
+export const treeOf = (text) => parse(text, { sourceCodeLocationInfo: true });
+
+function read(text, grow) {
   const elements = [];
   const starts = new Map(); // 开始标签的位置 → 元素
   const open = (node, parent) => {
@@ -52,7 +55,7 @@ function read(text) {
     const one = node.tagName ? open(node, parent) : null;
     return { node, one, owner: one ?? parent, kids: (node.content ?? node).childNodes ?? [], at: 0, parts: [], words: '', raw: RAW.has(node.tagName) };
   };
-  const stack = [frame(parse(text, { sourceCodeLocationInfo: true }), null)];
+  const stack = [frame(grow(text), null)];
   while (stack.length > 0) {
     const top = stack.at(-1);
     if (top.at < top.kids.length) {
@@ -109,9 +112,9 @@ export function edgesOf(one) {
 export const idOf = (one) => one.attrs.find(([name]) => name === 'id')?.[1] || null;
 
 const kept = new Map(); // 文字 → 解析结果，最近用过的在后面
-/** 这份文字的解析结果：{ text, elements: [{ n, k（在 tree 里的下标）, tag, start, tagEnd, end, endTag, parent, kids, attrs, words, hash }], tree（同一批元素，按树上的先后）, starts, byHash, byTag, ids, edges }。 */
-export function pageOf(text) {
-  const page = kept.get(text) ?? read(text);
+/** 这份文字的解析结果：{ text, elements: [{ n, k（在 tree 里的下标）, tag, start, tagEnd, end, endTag, parent, kids, attrs, words, hash }], tree（同一批元素，按树上的先后）, starts, byHash, byTag, ids, edges }。没记着才解析；树自己也要用的给 `grow`，免得再解析一遍。 */
+export function pageOf(text, grow = treeOf) {
+  const page = kept.get(text) ?? read(text, grow);
   kept.delete(text);
   kept.set(text, page);
   if (kept.size > KEPT) kept.delete(kept.keys().next().value);
