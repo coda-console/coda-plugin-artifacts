@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { connectComments } from '../../plugin/view/host/capabilities/comments.mjs';
 import { connectDb } from '../../plugin/view/host/capabilities/db.mjs';
+import { connectHistory } from '../../plugin/view/host/capabilities/history.mjs';
 import { connectPage } from '../../plugin/view/host/capabilities/page.mjs';
 import { pageComments } from '../../plugin/view/host/capabilities/page-comments.mjs';
 import { connectProposals } from '../../plugin/view/host/capabilities/proposals.mjs';
@@ -23,11 +25,13 @@ export const FILE = 'a.html';
 
 /**
  * 一份网页、几块面板。open() 打开一页（再开就是重新载入，`kept` 跟着走）。
- * net：holdBefore(片段) 扣住请求先别交给模块，回答放行的函数；outage(commits) 提交的回答丢了：'written' 写成了、'never' 没送到，
- * 查回执也断着，over() 接上。frame：held(text) 回答真就是「上次卡住了」；patchMs 当场换多久答。
+ * net：holdBefore(片段) 扣住请求先别交给模块，回答放行的函数；outage(commits) 提交的回答丢了：'written' 写成了、'never' 没送到、'late' 堵在路上（over() 之后 deliver() 才到，回答写成的有几个），
+ * 查回执也断着，over() 接上。frame：held(text) 回答真就是「上次卡住了」；patchMs 当场换多久答。`options`：缓冲层的时长（startEnv 的 options）。
+ * open 还可以给：session 是哪个会话的窗口；beside 是另开一个窗口，原来的不关（各自 close()）；talk 用真的批注能力（页面上多出 comments、history），
+ * also(会话, signal) 回答另外几样要收事件的能力 [{ take }]。
  */
-export async function webPage(t, { content, panels, frame = {} }) {
-  const env = await baselineEnv(t, { open: false });
+export async function webPage(t, { content, panels, frame = {}, options }) {
+  const env = await baselineEnv(t, { open: false, options });
   const at = join(env.workspace, FILE);
   await writeFile(at, content);
   const { id } = await env.buffer.open({ session: 's1', path: FILE });
@@ -46,6 +50,7 @@ export async function webPage(t, { content, panels, frame = {} }) {
     await [...early].find(([part]) => path.includes(part))?.[1];
     if (out && path.endsWith('/commit')) {
       if (out.commits === 'written') await ask(controller.signal);
+      if (out.commits === 'late') out.late.push(() => ask(new AbortController().signal));
       throw new TypeError('断开');
     }
     if (out && /\/operations\/[^/]+$/.test(path)) throw new TypeError('断开');
@@ -58,29 +63,35 @@ export async function webPage(t, { content, panels, frame = {} }) {
       return () => (early.delete(part), gate.resolve());
     },
     outage(commits) {
-      out = { commits };
+      const late = [];
+      out = { commits, late };
       limits.commit = 40;
       return {
         over() {
           out = null;
           limits.commit = 30_000;
         },
+        deliver: async () => (await Promise.all(late.splice(0).map((send) => send()))).filter((one) => one.ok).length,
       };
     },
   };
   let close = async () => {};
+  const beside = []; // 同时开着的别的窗口
   t.after(async () => {
     early.clear();
-    await close();
+    await Promise.all([close, ...beside].map((shut) => shut()));
     globalThis.fetch = realFetch;
   });
 
-  const open = async ({ kept = new Map() } = {}) => {
-    await close();
+  const open = async ({ kept = new Map(), session = 's1', beside: another = false, talk = false, also = () => [] } = {}) => {
+    if (!another) await close();
     const stop = new AbortController();
     // 面板清单（shelf）要批注清单：锚和页面里一样换算过。
-    const comments = pageComments({ list: async () => (await env.comments.list(id)).threads, onChange: () => () => {} });
-    const proposals = connectProposals({ id, session: 's1', format, comments, spawn: nodeSpawn, limits });
+    const talking = talk ? connectComments({ id, session }) : null;
+    const comments = pageComments(talking?.capability ?? { list: async () => (await env.comments.list(id)).threads, onChange: () => () => {} });
+    const history = talk ? connectHistory({ id, session }) : null;
+    const more = also(session, stop.signal);
+    const proposals = connectProposals({ id, session, format, comments, spawn: nodeSpawn, limits });
 
     /* ---- 假的框 ---- */
     const texts = new Set([content]); // 文件有过的样子：模块按指纹认要哪一份
@@ -176,10 +187,11 @@ export async function webPage(t, { content, panels, frame = {} }) {
       if (changed) texts.add(changed.text);
       page.take(event);
       proposals.take(event);
+      for (const one of [talking, history, ...more]) one?.take(event);
     };
     /** `deaf`：事件先扣着（断线），hear() 一起放进来。 */
     const link = { deaf: false, events: [] };
-    await connectDb({ id, session: 's1', signal: stop.signal, report: (event) => (link.deaf ? link.events.push(event) : report(event)) });
+    await connectDb({ id, session, signal: stop.signal, report: (event) => (link.deaf ? link.events.push(event) : report(event)) });
     await waitFor(() => page.capability.file() !== null && proposals.capability.list().length === made.length, '取到网页和方案');
     const surface = {
       file: () => page.capability.file(),
@@ -193,17 +205,26 @@ export async function webPage(t, { content, panels, frame = {} }) {
     };
     const host = { ...proposals.capability, text: textProposals(format.words) };
     const shelf = pagePanels({ host, page: surface, old, kept });
-    close = async () => {
-      close = async () => {};
+    let shut = false;
+    const leave = async () => {
+      if (shut) return;
+      shut = true;
       shelf.close();
       view.detach();
       stop.abort();
       proposals.close();
+      talking?.close();
+      history?.close();
     };
+    if (another) beside.push(leave);
+    else close = leave;
     await waitFor(() => view.shown() !== null || view.state().how === 'held', '网页画出来');
 
     return {
       kept,
+      close: leave,
+      ...(talk ? { comments, history: history.capability } : {}),
+      onFile: (listener) => page.capability.onFile(listener),
       view,
       old,
       shelf,
