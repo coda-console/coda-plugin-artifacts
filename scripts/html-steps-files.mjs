@@ -20,6 +20,9 @@ export function steps(h) {
   const enabled = (id) => until(`「${id}」能点`, () => run(`(() => { const node = document.querySelector(${JSON.stringify(review(id))}); return Boolean(node?.getClientRects().length) && !node.disabled; })()`));
 
   const second = () => inside("document.querySelectorAll('.card p')[1].textContent");
+  /** 能退几层；退一层：Mac 点名字前的 ‹，iPhone 是客户端自己的返回。 */
+  const above = async () => (IOS ? (h.net.backs.at(-1) ?? []).length : (await each('.ca-chrome [data-action="back"]')).length);
+  const goBack = () => (IOS ? run('void __rig.back()') : click('.ca-chrome [data-action="back"]'));
   /** 从名字那一层看最早的那一版。 */
   async function look() {
     await click('.ca-chrome [data-opens="name"]');
@@ -278,9 +281,9 @@ export function steps(h) {
         await h.running();
         await until('滚到那一处', () => inside("(() => { const r = document.getElementById('far').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"));
         assert.equal((await run('document.body.innerText')).includes('没找到那一处'), false);
-        await until('有 ‹', async () => (await each('.ca-chrome [data-action="back"]')).length === 1);
+        await until('退得回去', async () => (await above()) === 1);
         await h.shot('从旁边的网页退回');
-        await click('.ca-chrome [data-action="back"]');
+        await goBack();
         await until('退回来了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(here)}`));
         await h.running();
         assert.equal(await headline(), '这一份');
@@ -301,7 +304,7 @@ export function steps(h) {
         await until('换过去了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)}`));
         await h.running();
         assert.equal(await headline(), '改过的一份');
-        assert.deepEqual(await each('.ca-chrome [data-action="back"]'), [], '不是点链接来的，没有 ‹');
+        assert.equal(await above(), 0, '不是点链接来的，没得退');
       },
     },
     {
@@ -324,7 +327,7 @@ export function steps(h) {
           await until('B 的框在路上', async () => held === 1 && (await run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)} && Boolean(${DESK})`)));
           assert.equal((await h.state()).how, 'starting');
           assert.deepEqual(await run(`${store}.drafts.map((one) => one.text)`), [], '那句话不跟到 B 上');
-          await click('.ca-chrome [data-action="back"]');
+          await goBack();
           await until('退回来了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(here)} && Boolean(${DESK})`));
           await h.running();
         } finally {

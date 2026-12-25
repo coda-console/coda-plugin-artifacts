@@ -85,8 +85,8 @@ async function agent(name, old, next) {
 /* ---- HTTP ---- */
 
 // offline：视图连不上模块；frames：哪一种客户端（yes 有隔离框，update 老客户端，no 访客）；held：扣住路径里有 part 的请求，release() 放行，before 时先别交给模块；
-// lose：路径合这个正则的下一次请求，模块照做、回答丢掉；before(路径)：框来取内容时换一份（回答 Response 或 null）；paths：来过哪些请求；opened：交给系统浏览器的地址。
-const net = { offline: false, frames: 'yes', held: null, lose: null, before: async () => null, paths: [], opened: [] };
+// lose：路径合这个正则的下一次请求，模块照做、回答丢掉；before(路径)：框来取内容时换一份（回答 Response 或 null）；paths：来过哪些请求；opened：交给系统浏览器的地址；backs：告诉客户端上面还有几层（iPhone 的返回由客户端画）。
+const net = { offline: false, frames: 'yes', held: null, lose: null, before: async () => null, paths: [], opened: [], backs: [] };
 const call = (method, path, body, signal = new AbortController().signal) => services.get('files')(new Request(`http://service/${path}`, { method, ...(body ? { body } : {}) }), { caller: { local: true }, signal });
 const base = WEBKIT ? '127.0.0.1' : HOST;
 const embeds = await startEmbeds({ host: base, read: (path) => call('GET', path.replace(/^files\//, '')), before: (path) => net.before(path) });
@@ -109,6 +109,7 @@ const HOSTING = `<script>(() => {
     window.postMessage({ codaView: 'reply', id: data.id, ...reply }, '*');
   }, true);
   new EventSource(base + '/events?view=' + view).addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
+  rig.back = () => window.postMessage({ codaView: 'event', name: 'back', value: { steps: 1 } }, '*');
   rig.go = (value) => window.postMessage({ codaView: 'event', name: 'context', value }, '*');
   rig.inside = (code) => new Promise((done, fail) => {
     const n = ++asked, frame = [...document.querySelectorAll('.hp-page iframe')].find((one) => !one.inert);
@@ -138,6 +139,7 @@ async function serve(req, res) {
     let value = null;
     if (method === 'post') await view.hear?.(params.message);
     if (method === 'open') net.opened.push(params.url);
+    if (method === 'back') net.backs.push(params.path);
     if (method === 'state') view.kept = params.value;
     if (method === 'embed') value = embeds.embed(params.url);
     return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ value }));
