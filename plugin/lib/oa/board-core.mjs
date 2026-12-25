@@ -3753,6 +3753,25 @@ function decodePoints$1(values, start = 0, count = values.length - start >> 1) {
   for (let index = 0; index < count; index++) points[index] = [values[start + index * 2], values[start + index * 2 + 1]];
   return points;
 }
+function decodeCommands(values) {
+  const commands = [];
+  let at = 0;
+  while (at < values.length) {
+    const code = values[at];
+    if (code === 0) commands.push(["M", values[at + 1], values[at + 2]]);
+    else if (code === 1) commands.push(["L", values[at + 1], values[at + 2]]);
+    else if (code === 2) {
+      commands.push(["C", values[at + 1], values[at + 2], values[at + 3], values[at + 4], values[at + 5], values[at + 6]]);
+      at += 4;
+    } else {
+      commands.push(["Z"]);
+      at += 1;
+      continue;
+    }
+    at += 3;
+  }
+  return commands;
+}
 const TEXT_RUN_SEPARATOR = "﷕";
 const ARROW_JOINER = "‌";
 const ARROW_TEXT_TRANSFORM = {
@@ -4409,8 +4428,14 @@ const TIMER_WIDTH = 240;
 const TIMER_HEIGHT = 132;
 const NOTE_AUTHOR_STYLE = { px: 9, line: 1.2, up: 14 };
 const noteAuthorBottomPadding = Math.ceil(NOTE_AUTHOR_STYLE.up + NOTE_AUTHOR_STYLE.px * NOTE_AUTHOR_STYLE.line + 5);
+function boxCenter(box) {
+  return { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+}
 function pointInBox(box, x, y) {
   return x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h;
+}
+function encodeBox$1(box) {
+  return Float64Array.of(box.x, box.y, box.w, box.h);
 }
 function estimateTextBlockSize(text, size2, wrapWidth) {
   const px = textStyleForSize(size2).px;
@@ -4492,10 +4517,77 @@ function elementLayoutBox(element, measures) {
     }
   }
 }
+function rotateBoxAround(box, center, degrees) {
+  if (degrees === 0) return box;
+  const [x, y] = wbGeom().rotate_box_around_of(encodeBox$1(box), center.x, center.y, degrees);
+  return { ...box, x, y };
+}
 function containerTitleScaleForZoom(zoom, maxScale = Infinity) {
   return wbGeom().container_title_scale_for_zoom(zoom, maxScale);
 }
 (CONTAINER_TITLE_GAP - CONTAINER_TITLE_GAP_SCALED) * containerTitleScaleForZoom(1);
+function databasePath(width, height) {
+  return decodeCommands(wbGeom().shape_path_part(0, width, height));
+}
+function documentPath(width, height) {
+  return decodeCommands(wbGeom().shape_path_part(2, width, height));
+}
+function cloudPath(width, height) {
+  return decodeCommands(wbGeom().shape_path_part(3, width, height));
+}
+function queuePath(width, height) {
+  return decodeCommands(wbGeom().shape_path_part(1, width, height));
+}
+const CURVED_SHAPE_PATHS = {
+  database: databasePath,
+  queue: queuePath,
+  document: documentPath,
+  cloud: cloudPath,
+  person: (width, height) => decodeCommands(wbGeom().shape_path_part(4, width, height))
+};
+function isCurvedShapeKind(kind) {
+  return typeof kind === "string" && Object.hasOwn(CURVED_SHAPE_PATHS, kind);
+}
+function encodeBox(box) {
+  return Float64Array.of(box.x, box.y, box.w, box.h);
+}
+function shapeOutlineDepth(shape, x, y) {
+  return wbGeom().shape_outline_depth(kindCode(shape.kind), encodeBox(shape), x, y);
+}
+const HOST_TYPES = /* @__PURE__ */ new Set(["note", "text", "shape", "image", "html", "link", "table"]);
+function canHostSticker(element) {
+  return HOST_TYPES.has(element.type);
+}
+function findStickerHost(sticker, elements, measures, preferredId = sticker.type === "sticker" ? sticker.on?.[0] : void 0) {
+  if (sticker.type !== "sticker") return void 0;
+  let smallest;
+  let largestOverlap;
+  let nested;
+  for (const candidate of elements) {
+    if (candidate.id === sticker.id) break;
+    if (!canHostSticker(candidate)) continue;
+    const box = elementLayoutBox(candidate, measures);
+    if (box === void 0) continue;
+    const stickerBox = rotateBoxAround(sticker, boxCenter(box), -elementTurn(candidate));
+    const overlapW = Math.min(box.x + box.w, stickerBox.x + stickerBox.w) - Math.max(box.x, stickerBox.x);
+    const overlapH = Math.min(box.y + box.h, stickerBox.y + stickerBox.h) - Math.max(box.y, stickerBox.y);
+    if (candidate.id === preferredId && overlapW >= sticker.w / 4 && overlapH >= sticker.h / 4) return candidate;
+    const centerX = stickerBox.x + stickerBox.w / 2;
+    const centerY = stickerBox.y + stickerBox.h / 2;
+    if (pointInBox(box, centerX, centerY)) {
+      const isSeeThrough = () => candidate.type === "text" || candidate.type === "image" && isSvgBase64DataUrl(candidate.src) || candidate.type === "shape" && (candidate.hollow === true || !isCurvedShapeKind(candidate.kind) && shapeOutlineDepth(candidate, centerX, centerY) < 0);
+      if (smallest === void 0 || box.w * box.h <= smallest.area || !isSeeThrough()) {
+        smallest = { el: candidate, area: box.w * box.h, box };
+        nested = void 0;
+      }
+    } else if (overlapW >= sticker.w / 4 && overlapH >= sticker.h / 4) {
+      if (largestOverlap === void 0 || overlapW * overlapH >= largestOverlap.area) largestOverlap = { el: candidate, area: overlapW * overlapH, box };
+      if (smallest !== void 0 && pointInBox(smallest.box, box.x, box.y) && pointInBox(smallest.box, box.x + box.w, box.y + box.h) && (nested === void 0 || overlapW * overlapH >= nested.area))
+        nested = { el: candidate, area: overlapW * overlapH, box };
+    }
+  }
+  return (nested ?? smallest ?? largestOverlap)?.el;
+}
 function containmentAnchor(element, box) {
   return { x: box.x + box.w / 2, y: box.y + (element.type === "note" ? element.h : box.h) / 2 };
 }
@@ -4725,6 +4817,70 @@ const ANCHOR_KIND_LABELS = {
   link: "链接卡片",
   table: "表格"
 };
+function withoutStickerHost(sticker) {
+  const { on: _on, ...rest } = sticker;
+  return rest;
+}
+function clampToBoardExtent(value) {
+  return Math.min(COORDINATE_LIMIT, Math.max(-COORDINATE_LIMIT, value));
+}
+function followStickerHosts(elements, measures) {
+  if (!elements.some((element) => element.type === "sticker" && element.on !== void 0)) return elements;
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  const followed = elements.map((element) => {
+    if (element.type !== "sticker" || element.on === void 0) return element;
+    const [hostId, hostX, hostY, stickerX, stickerY, offsetX, offsetY] = element.on;
+    const host = byId.get(hostId);
+    if (host === void 0 || !canHostSticker(host)) return element;
+    const stickerUnmoved = element.x === stickerX && element.y === stickerY;
+    const hostUnmoved = host.x === hostX && host.y === hostY;
+    if (stickerUnmoved && hostUnmoved) return element;
+    const keptOffset = offsetX !== void 0 && offsetY !== void 0 && Math.abs(host.x - hostX - offsetX) < 0.5 && Math.abs(host.y - hostY - offsetY) < 0.5;
+    const [x, y] = stickerUnmoved && !keptOffset ? [clampToBoardExtent(element.x + host.x - hostX), clampToBoardExtent(element.y + host.y - hostY)] : [element.x, element.y];
+    const nextHost = stickerUnmoved ? host : findStickerHost(element, elements, measures, "");
+    if (nextHost === void 0) return withoutStickerHost(element);
+    const offset = hostUnmoved && nextHost === host ? [clampToBoardExtent(element.x - stickerX), clampToBoardExtent(element.y - stickerY)] : [];
+    const next = { ...element, x, y, on: [nextHost.id, nextHost.x, nextHost.y, x, y, ...offset] };
+    persistedElementByDerived.set(next, { ...element });
+    return next;
+  });
+  return followed.some((element, index) => element !== elements[index]) ? followed : elements;
+}
+function followedStickers(documents, before, touched, options = {}) {
+  const changes = /* @__PURE__ */ new Map();
+  const written = new Set(touched);
+  const due = /* @__PURE__ */ new Set();
+  const added = /* @__PURE__ */ new Set();
+  for (const [path, data] of documents) {
+    const id = elementIdOfPath(path);
+    if (id === void 0 || data.type !== "sticker") continue;
+    const was = before.get(path);
+    if (!Array.isArray(data.on)) {
+      if (options.place && written.has(path) && was?.type !== "sticker") added.add(id);
+      continue;
+    }
+    const host = data.on[0];
+    const placed = written.has(path) && !(was !== void 0 && was.x === data.x && was.y === data.y && canonicalValuesEqual(was.on ?? null, data.on));
+    if (!placed && options.leaveLocked && was?.locked === true) continue;
+    if (placed || typeof host === "string" && written.has(elementPath(host))) due.add(id);
+  }
+  if (due.size === 0 && added.size === 0) return changes;
+  const { elements } = parseBoardContent({ elements: composeBoard(documents).content.elements });
+  const followed = due.size === 0 ? elements : followStickerHosts(elements);
+  followed.forEach((element, index) => {
+    if (element === elements[index] || element.type !== "sticker" || !due.has(element.id)) return;
+    const path = elementPath(element.id);
+    const { on: _on, ...doc } = documents.get(path);
+    changes.set(path, { ...doc, x: element.x, y: element.y, ...element.on === void 0 ? {} : { on: element.on } });
+  });
+  for (const element of elements) {
+    if (element.type !== "sticker" || !added.has(element.id)) continue;
+    const host = findStickerHost(element, elements);
+    const path = elementPath(element.id);
+    if (host !== void 0) changes.set(path, { ...documents.get(path), on: [host.id, host.x, host.y, element.x, element.y] });
+  }
+  return changes;
+}
 const CANVAS = `on('DOMContentLoaded',function(){
 var sheet=document.createElement('style');sheet.textContent=':where(html){background:Canvas}';
 function painted(node){var own=getComputedStyle(node);return own.backgroundColor!=='rgba(0, 0, 0, 0)'||own.backgroundImage!=='none';}
@@ -4960,6 +5116,7 @@ export {
   decomposeBoard,
   encodeCommentAnchor,
   encodeItemsAnchor,
+  followedStickers,
   isBoxElement,
   normalizeCommentLabelText,
   normalizeElement,
