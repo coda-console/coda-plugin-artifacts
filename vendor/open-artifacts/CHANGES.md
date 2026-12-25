@@ -8,6 +8,18 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-25：白板上几处点了没用的东西
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts`、`services/session.ts`、`elements/links.ts`、`ui/LinkCard.tsx` | 网页链接经宿主的 `links` 能力交给系统浏览器，打不开时弹「打不开这个链接」和原因；原来走 `window.open`，真客户端里点了没反应。元素的「复制链接」只拷 `#element=<编号>`；原来拷出的是视图的内部地址。 |
+| `whiteboard-editor/src/lib/media.ts`、`services/files.ts`、`chrome/act.ts` | 没有上传能力，选文件框、拖入、粘贴不再收视频，拖、贴进来时说「白板放不了视频」。 |
+| `whiteboard-editor/src/elements/{MediaViews.tsx,elements.css}`、`chrome/{selection,facts,read,tools,blocks,draws,icons}.ts(x)`、`chrome/tools.css`、`services/{keyboard,announce}.ts`、`tools/select.ts`、`state/reset.ts` | 文件里已有的视频元素只画封面和「视频放不了」，元素照旧留着；去掉播放键、进度和声音、按键播放。 |
+| `whiteboard-editor/src/ui/VideoControls.tsx`、`elements/video-playback.ts`（删） | 只服务于视频播放。 |
+| `whiteboard-editor/src/ui/{StickerGlyph,StickerPicker}.tsx`、`styles.css`、`lib/noto-emoji.ts`（删） | 表情贴纸直接画系统表情；原来每个先去外网取图，被拦下再退回。 |
+
 ## 2026-12-25：网页卡片跑不起来时显示静态样子，卡死过的先不跑
 
 路径相对 `packages/`。

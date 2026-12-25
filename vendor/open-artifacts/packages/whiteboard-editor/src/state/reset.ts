@@ -9,7 +9,6 @@ import { useIdea } from '../collab/ideas.ts';
 import { useUploads } from '../collab/uploads.ts';
 import { useEmbedStops } from '../elements/embed-control.ts';
 import { resetStarts } from '../elements/embed-start.ts';
-import { useVideoPlayback, useVideoClock } from '../elements/video-playback.ts';
 import { useElementView } from '../elements/view-state.ts';
 import { useNextOffer } from '../selection/next-offer.ts';
 import { drawInkPreview, useInteraction } from '../selection/store.ts';
@@ -48,8 +47,6 @@ export function resetBoardState(): void {
   reset(useUploads);
   reset(useEmbedStops);
   resetStarts();
-  reset(useVideoPlayback);
-  reset(useVideoClock);
   reset(useElementView);
   reset(useNextOffer);
   reset(useInteraction);

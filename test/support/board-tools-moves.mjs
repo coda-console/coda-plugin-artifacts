@@ -70,7 +70,7 @@ export function paths(where, touch) {
   }
   return found;
 }
-const BLOCKS = { link: '贴链接', stickers: '贴纸', mix: '加一种颜色', scrub: '进度和声音', layers: '图层列表' };
+const BLOCKS = { link: '贴链接', stickers: '贴纸', mix: '加一种颜色', layers: '图层列表' };
 
 const has = (what, want) => Object.entries(want).every(([key, value]) => JSON.stringify(what[key]) === JSON.stringify(value));
 /** 点得最少的那条路；够不着是 undefined。 */
@@ -115,8 +115,7 @@ export const MOVES = {
     ...every(['layer'], '上移一层', { do: 'layer', action: 'forward' }),
     ...every(['layer'], '下移一层', { do: 'layer', action: 'backward' }),
     ...every(['layer'], '隐藏这一层', { do: 'layer', action: 'hide' }),
-    ...every(['video'], '播放、暂停', { do: 'play' }),
-    ...every(['video'], '进度、声音', { do: 'block', block: ['scrub', 'a'] }),
+    { was: '视频上的「播放、暂停」「进度、声音」', gone: '白板放不了视频（没有上传能力）：旧的视频元素只画封面和「视频放不了」，不给假的播放键' },
     ...every(['many'], '对齐元素（六种）', { do: 'edge', edge: 'hcenter' }),
     ...every(['note', 'image'], '锁定', { do: 'lock' }),
     ...every(['locked'], '解锁', { do: 'lock' }),

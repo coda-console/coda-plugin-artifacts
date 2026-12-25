@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处是平移，按住 ⇧ 拖才框选；⌘ 框出一片以后是「说一句」；长按已经选中的几样里的一样，几样都还选着。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处是平移，按住 ⇧ 拖才框选；⌘ 框出一片以后是「说一句」；长按已经选中的几样里的一样，几样都还选着。去掉点视频播放后忽略下一击。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
@@ -55,7 +55,6 @@ import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { useInteraction } from '../selection/store.ts';
 import { setLiftedElements } from '../elements/view-state.ts';
-import { videoClickedRecently } from '../elements/video-playback.ts';
 import { gestureKey, pastThreshold, type Gesture, type PointerSample } from './gesture.ts';
 import { panGesture } from './hand.ts';
 import { containerAtPoint, hitContext, hitElementAt, pressTargetAt, previewOnTop, type HitContext } from './hit.ts';
@@ -171,8 +170,6 @@ export function openElement(element: BoardElement, node: Element | null, at?: { 
     }
     case 'image':
       if (at !== undefined && enterLayerAt(element, at.point, at.pointerType)) return true;
-      // A double click on a video that just started or paused it does not crop it.
-      if (element.video !== undefined && videoClickedRecently()) return false;
       useSelection.getState().select([element.id]);
       useSelection.getState().setCropping(element.id);
       return true;

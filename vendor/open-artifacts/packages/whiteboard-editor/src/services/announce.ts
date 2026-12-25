@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。添加元素的读屏文案不再有视频。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Spoken feedback and refusals.
  *
@@ -203,8 +203,8 @@ export function cannotTurnMessage(types: readonly ElementType[]): string {
 }
 
 /** Said after adding one element. */
-export function addedMessage(type: ElementType | 'video'): string {
-  return '已添加' + (type === 'video' ? '视频' : ELEMENT_TYPE_LABELS[type]);
+export function addedMessage(type: ElementType): string {
+  return '已添加' + ELEMENT_TYPE_LABELS[type];
 }
 
 /**

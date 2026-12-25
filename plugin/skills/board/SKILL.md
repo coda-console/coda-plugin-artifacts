@@ -102,6 +102,36 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 { "type": "container", "x": -40, "y": -80, "w": 600, "h": 400, "color": "white", "text": "分区标题" }
 ```
 
+表格（table，没有 `w`、`h`：宽是各列 `w` 之和，高随内容。`cols`、`rows` 的键是自己起的编号，先后按 `at`；格子写在行里，键是列编号；`head: true` 时第一行是表头，`color` 是表头底色）：
+
+```json
+{ "type": "table", "x": 0, "y": 320, "cols": { "c1": { "at": 0, "w": 160 }, "c2": { "at": 1, "w": 160 } }, "rows": { "r1": { "at": 0, "c1": "名称", "c2": "数量" }, "r2": { "at": 1, "c1": "苹果", "c2": "3" } }, "head": true, "color": "yellow" }
+```
+
+画笔笔迹（stroke，`points` 是依次的 x、y，相对元素的 `x`、`y`；`color` 是墨色，`width` 是笔粗 1 到 40）：
+
+```json
+{ "type": "stroke", "x": 0, "y": 440, "points": [0, 0, 40, 20, 80, 10], "color": "ink", "width": 4 }
+```
+
+贴纸（sticker，`glyph` 是一个表情）：
+
+```json
+{ "type": "sticker", "x": 200, "y": 440, "w": 48, "h": 48, "glyph": "🎉" }
+```
+
+网页链接卡（link，宽高固定不用写；`href` 是 http(s) 地址。指到本板元素写 `"#element=<id>"`，这时不带 `kind`）：
+
+```json
+{ "type": "link", "x": 0, "y": 520, "href": "https://example.com/", "title": "链接标题", "kind": "web" }
+```
+
+倒计时（timer，下面是停着、还没开始的 5 分钟，人在白板上点开始。要写成正在走的，`endsAt` 填结束时刻的毫秒时间戳）：
+
+```json
+{ "type": "timer", "x": 360, "y": 520, "durationMs": 300000, "endsAt": null, "remainingMs": 300000 }
+```
+
 可选字段和取值（这里和模板里没有的字段，写进文件时会丢掉或改回默认）：
 
 | 字段 | 哪些元素 | 取值 |
@@ -127,11 +157,12 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 { "mime": "image/png", "bytes": 48213, "sha256": "9f2c…" }
 ```
 
-`bytes` 和 `sha256` 是图片文件本身的（解开 data URL 之后的字节），两版的 `sha256` 一样就是同一张图。不是 data URL 的 `src`（如 http(s) 地址）照原样给。
+`bytes` 和 `sha256` 是图片文件本身的（解开 data URL 之后的字节），两版的 `sha256` 一样就是同一张图。不是 data URL 的 `src` 照原样给：只会是早先文件里留下的 `/_blob/…`，画面上是裂图。
 
 - **看原图**：用 `coda-artifacts_board_image`（`file`、`id`）。它把图片存成会话临时目录 `tool-results/` 里的一个文件，交回路径和字节数，再用你的读文件工具打开这个路径。文件名没有扩展名；读文件工具认不出时，先按摘要的 `mime` 复制成带扩展名（`.png`、`.jpg`、`.webp`、`.svg`）的文件再读。`src` 不是 data URL 的元素回 `invalid`。
 - **不要整个 `set` 图片元素**：你手里只有摘要，没有原图。`set` 时 `src` 必须是图片的 data URL，写摘要（或把摘要转成文字）整批以 `invalid` 拒绝。
 - **改位置、大小、裁剪用 `update`**，只给要改的字段（`x`、`y`、`w`、`h`、`crop`），不带 `src`。`update` 的补丁里 `src` 是摘要也以 `invalid` 拒绝。
+- 图片只能内嵌：http(s) 地址写不进（这种元素读不了，文件里有它整块白板都打不开）；新写或换成 `/_blob/…` 地址也以 `invalid` 拒绝（这里没有上传库）。带 `video` 的图片元素是早先存的视频，放不了，只画那张静图；不要新写。
 - 换图才在 `src` 写新图片的 data URL。支持 Base64 编码的 PNG、JPEG、WebP 和 SVG，带文字的原型 SVG 可直接显示。SVG 也可用文本 data URL，需带 `xmlns` 和 `viewBox`，把 `#` 写成 `%23`。
 - 单元素 JSON 上限为 262 KB（262,144 字节），包括图片 data URL 和其他字段。请为 Base64 编码后的体积留足空间。
 
