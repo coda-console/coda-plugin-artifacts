@@ -299,6 +299,23 @@ export async function proposalChecks(h) {
     await close();
     await until('关掉面板，视角回到打开前', async () => (await sight()) === looking);
     const shifted = aside !== looking;
+    // 从标记打开，焦点跟到面板上；画得慢、那一帧来之前人已经点进里面的滑杆，就留在滑杆上：抢走的话接着按的键没处去。
+    const focused = () => evaluate(view(), `(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.getAttribute('role') === 'slider' ? '滑杆' : at?.matches('[data-tune-panel]') ? '面板' : at?.outerHTML.slice(0, 80); })()`);
+    for (const [quick, wanted] of [[false, '面板'], [true, '滑杆']]) {
+      await close();
+      const pin = await h.deepCenter(`[data-comment-pin="${threads.spacing}"]`);
+      await evaluate(view(), 'window.__frame = requestAnimationFrame, window.__held = [], window.requestAnimationFrame = (run) => window.__frame((now) => (window.__held ? window.__held.push(run) : run(now))), true');
+      try {
+        await h.mouseClick(pin);
+        await until('面板画出来了', () => h.deepHas('[data-tune-panel] [role="slider"]'));
+        await sleep(100);
+        if (quick) await evaluate(view(), `${h.DEEP}('[data-tune-panel] [role="slider"]')[0].focus()`);
+      } finally {
+        await evaluate(view(), '(() => { const held = window.__held; window.__held = null; window.requestAnimationFrame = window.__frame; for (const run of held) run(performance.now()); return held.length; })()');
+      }
+      await sleep(100);
+      equal(quick ? '人已经点进滑杆，焦点不挪' : '焦点跟到面板上', await focused(), wanted);
+    }
     await open('spacing');
     if (await evaluate(view(), `Boolean(document.querySelector('#root [data-wb-inspector], #root aside'))`)) throw new Error('多出了侧栏');
     return `面板 ${Math.round(card.width)}×${Math.round(card.height)}，四张卡片都露着${shifted ? '（视角让了一下，关掉就回来）' : ''}；截图 ${picture}`;

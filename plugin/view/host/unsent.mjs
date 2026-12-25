@@ -6,7 +6,7 @@
 //   原样带着的条目可能早就交上了：补交的一方先按写入编号问模块，写进去过的悄悄清掉。
 // - 只留改动，不留整份内容；内容不进诊断。
 // - 上限 SPACE：装不下时先保最近的，装不下的只记下「有几处没保住」（lost），下次打开说得出来。
-// - 平时一改就存，最多隔 GAP 毫秒一次；很长的文档存一次要几毫秒，不在按键那一下里存，隔得更开（SLOW、SHARE）；
+// - 平时一改就存，最多隔 GAP 毫秒一次；很长的文档、一次动几百个元素的白板存一次要几毫秒到十几毫秒，不在按键那一下里存，隔得更开（SLOW、SHARE）；
 //   页面要走时（离开、关掉、宿主停下）先让编辑器把攒着的发出去，再马上存一次。
 // 一条 = { id, session, file, kind, prefix, last, at, steps, lost?, stuck?, … }：
 //   prefix、last：这一页的写入编号怎么拼、已经用到几号；steps：没确认的改动，从旧到新，每步带 key（改的是哪个文档）和 after（它的写入编号一定比这个大）；
@@ -285,6 +285,7 @@ export function watchLeaving(coda, page = window, own = unsent) {
 
 const NEVER = '0'.repeat(64); // 对不上任何文档的哈希：带着它的请求只有编号认得时才成功，什么都不会写
 const AHEAD = 3; // 存下这一步之后，它最多可能是往后第几批发出去的
+const AGAIN = 60; // 同一批原样重发过很多次的（到 to 号为止都是它），除了头几个只问最后这么多个
 const RETRY_MS = [500, 1000, 2000, 4000, 8000];
 
 /** 这一条的补交用的写入编号：固定的，同一条不管补几次、哪一页来补，都只写进去一次。 */
@@ -305,7 +306,10 @@ export async function askLanded(entry, { write, probe }) {
     }
   };
   const numbers = new Set();
-  for (const step of [...entry.steps, ...entry.steps.flatMap((one) => one.maybe ?? []), ...(entry.lost ?? [])]) for (let n = 1; n <= AHEAD; n += 1) numbers.add(step.after + n);
+  for (const { after, to = after } of [...entry.steps, ...entry.steps.flatMap((one) => one.maybe ?? []), ...(entry.lost ?? [])]) {
+    for (let n = after + 1; n <= after + AHEAD; n += 1) numbers.add(n);
+    for (let n = Math.max(after + AHEAD, to - AGAIN) + 1; n <= to; n += 1) numbers.add(n);
+  }
   const later = Array.from({ length: AHEAD + 1 }, (_, n) => entry.last + n);
   const [sent, recovered] = await Promise.all([
     Promise.all([...numbers].map(async (n) => [n, await ask(`${entry.prefix}${n}`)])),
@@ -320,7 +324,7 @@ export async function askLanded(entry, { write, probe }) {
       receipts.push(more);
     }
   }
-  const wrote = (receipt, key) => key === probe || key in receipt.documents;
+  const wrote = (receipt, key) => key === probe || receipt.named.includes(key); // 规整顺带改的不算（加一个元素，先后也跟着变）
   return {
     tried,
     landed: (step) => sent.find(([n, receipt]) => receipt && n > step.after && wrote(receipt, step.key))?.[1] ?? receipts.find((receipt) => wrote(receipt, step.key)) ?? null,

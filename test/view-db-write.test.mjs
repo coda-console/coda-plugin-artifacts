@@ -24,6 +24,7 @@ const hooks = registerHooks({
   },
 });
 const { settleWrite } = await import('../vendor/open-artifacts/packages/whiteboard-core/src/settle.ts');
+const { createLiveBoardDocument } = await import('../vendor/open-artifacts/packages/whiteboard-core/src/sync/live-board.ts');
 hooks.deregister();
 
 test('人的写：update 不带 ifMatch，按字段合并、后写的赢；set、delete 带 ifMatch，模块里先变了就以 conflict 失败，记下现在的哈希后重试成功', async (t) => {
@@ -387,7 +388,7 @@ async function desk(t) {
   return {
     net, client, id,
     /** 一页：`session` 的会话。die() 是页面被换掉，之后它什么都做不了。 */
-    async open(session = 's1', { limitMs = 2000, attemptMs = 300, id: file = id, ...timing } = {}) {
+    async open(session = 's1', { limitMs = 2000, attemptMs = 300, id: file = id, board = false, ...timing } = {}) {
       const { unsent, told, coda } = client.page();
       unsent.opened(file, session);
       const reported = [];
@@ -397,7 +398,7 @@ async function desk(t) {
       });
       // 留底时照写进文件的样子记，和编辑器接 db 时一样（whiteboard-editor/src/services/sync.ts）。
       const transport = { ...db.capability, unsent: (changes) => db.capability.unsent(changes, settleWrite) };
-      const live = createLiveStore({ transport, codec, initial: {} });
+      const live = board ? createLiveBoardDocument({ transport }) : createLiveStore({ transport, codec, initial: {} }); // board：照真白板接，先后（board/meta）也管
       await waitFor(() => live.getSnapshot().loadState === 'live', '编辑器载入');
       let dead = false;
       const page = {
@@ -437,8 +438,9 @@ async function desk(t) {
     },
     ops: () => readOps(env.state, id),
     now: (name, file = id) => docOf(env.buffer, file, `elements/${name}`),
+    meta: () => docOf(env.buffer, id, 'board/meta'),
     version: async () => (await env.buffer.snapshot(id)).version,
-    agent: (name, patch) => env.buffer.write(id, [{ op: 'update', path: `elements/${name}`, patch }], { actor: 'agent' }),
+    agent: (name, data, op = 'update') => env.buffer.write(id, [{ op, path: `elements/${name}`, [op === 'set' ? 'data' : 'patch']: data }], { actor: 'agent' }),
     drop: (name) => env.buffer.write(id, [{ op: 'delete', path: `elements/${name}` }], { actor: 'agent' }),
   };
 }
@@ -674,6 +676,29 @@ test('断网前那一批其实写进去了，人接着改、重发的还在路�
   }
 });
 
+test('断网很久、同一批原样重发了好几次，其中第四次写进去了、又没等到回答，人接着改同一处，页面就没了：认得出来，只补后面的', { timeout: 20_000 }, async (t) => {
+  const d = await desk(t);
+  const page = await d.open('s1', { limitMs: 30 });
+  const failed = () => page.reported.filter((event) => event.type === 'write-failed' && event.unknown).length;
+  Object.assign(d.net, { blind: true, mute: new Promise((resolve) => { d.net.unmute = resolve; }) }); // 没对完账，事件也没到
+  page.type('e3', { text: '人一' });
+  for (let n = 1; n <= 5; n += 1) {
+    Object.assign(d.net, { down: n !== 4, deaf: true });
+    if (n === 1) page.live.flush();
+    else page.live.retry();
+    await waitFor(() => failed() >= n, `第 ${n} 次没等到回答`);
+  }
+  assert.equal((await d.now('e3')).text, '人一');
+  page.type('e3', { text: '人二' });
+  page.leave();
+  page.die();
+  d.net.unmute();
+  Object.assign(d.net, { down: false, deaf: false, blind: false, mute: null });
+  const next = await d.open();
+  await recovered(next);
+  assert.deepEqual([(await d.now('e3')).text, next.told[0].stuck], ['人二', null]);
+});
+
 test('自己新建、没等到回答就又删掉的，页面没了、模块也重启过：别处被人写过也照样删掉；那个元素自己被人改过就不删，说对不上', { timeout: 20_000 }, async (t) => {
   // 删掉那一步记的「改之前」是页面上打的样子，模块写出的是规整过的（多出默认字段），两者的摘要对不上。
   const cases = [['e3', null, null], ['n1', '助手改的', { count: 1, words: [] }]];
@@ -898,6 +923,39 @@ test('没交上的和现在的内容对不上：不写，留着给人看；同�
   assert.equal((await d.now('e4')).text, '助手又改的');
   again.unsent.settle(again.told[0].stuck);
   assert.equal(d.client.kept, null);
+});
+
+// 新元素写进去时，模块把它顺带排进先后（回执里也有 board/meta），那不是这一批点名写的。
+test('补上新元素的那一批顺带动了先后：没补上的「调先后」不当成写过，再打开、补到一半断过、模块重启都还留着给人看', { timeout: 20_000 }, async (t) => {
+  for (const how of ['再打开一次', '补的那一写没等到回答，同一页重来', '补的那一写没等到回答就关了', '补的那一写没等到回答就关了，模块也重启了']) {
+    const d = await desk(t);
+    const before = (await d.meta()).order;
+    const page = await d.open('s1', { board: true });
+    const { elements } = page.live.content();
+    const lowest = elements.find((one) => one.id === 'e8');
+    page.live.setContent({ ...page.live.content(), elements: [lowest, ...elements.filter((one) => one !== lowest), { id: 'n1', ...NOTE }] });
+    await waitFor(() => d.client.entries()[0]?.steps.length === 2, '留了底');
+    page.die();
+    await d.agent('a1', NOTE, 'set'); // 助手也加了一个：先后和人调的时候不一样了
+    if (how !== '再打开一次') {
+      let first = true;
+      d.net.hang = (step) => step === '写' && first && !(first = false) && 'landed';
+      const next = await d.open('s1', { attemptMs: 100, readMs: 100, recoverRetryMs: how.endsWith('重来') ? [1] : [] });
+      await waitFor(() => (how.endsWith('重来') ? next.told.length : d.net.reasons.length) === 1, how);
+      if (how.endsWith('重来')) assert.equal(next.told[0].stuck?.stuck.count, 1, how);
+      next.die();
+      d.net.hang = null;
+      if (how.endsWith('重启了')) await d.restart();
+    }
+    for (const nth of [1, 2]) {
+      const next = await d.open();
+      await recovered(next);
+      assert.deepEqual(next.told[0].stuck?.steps.map(({ key }) => key), ['board/meta'], `${how}：第 ${nth} 次再打开`);
+      next.die();
+    }
+    assert.equal((await d.now('n1')).text, NOTE.text, `${how}：便签补上了`);
+    assert.deepEqual((await d.meta()).order, [...before, 'a1', 'n1'], `${how}：先后没动`);
+  }
 });
 
 test('两个会话各开一页：各补各的；别页带着的旧底子早就交上了，回来时悄悄清掉', { timeout: 20_000 }, async (t) => {
