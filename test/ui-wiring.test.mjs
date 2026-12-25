@@ -647,6 +647,24 @@ test('收着重开、批注来得慢：到手以前不管多久都不算数，�
   p.chrome.destroy();
 });
 
+test('收着时换到另一份文件：那一份早就答过的不和上一份比，不算新事', async () => {
+  const p = tuckPage({ stored: true });
+  const slow = () => new Promise((resolve) => setTimeout(resolve, 1600));
+  const say = (replies, ready) => p.chrome.assistant({ comments: { count: replies, replies, ready }, tune: null });
+  say(1, true);
+  p.chrome.block('comments', { content: () => () => {} });
+  await slow();
+  say(1, true);
+  say(0, false); // 换了一份，清单还没到
+  say(5, true);
+  assert.equal(p.byId('news').hidden, true);
+  await slow();
+  say(5, true);
+  say(6, true);
+  assert.equal(p.byId('news').hidden, false, '之后回的照样说');
+  p.chrome.destroy();
+});
+
 test('收着时来了新东西：细条变成一句，点它整套回来；过一会儿缩回细条带个点', async () => {
   const p = tuckPage({ stored: true });
   p.chrome.block('comments', { content: () => () => {} });

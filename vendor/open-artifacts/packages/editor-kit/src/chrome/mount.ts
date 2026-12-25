@@ -542,7 +542,9 @@ export const mountChrome: MountChrome = (options) => {
     drawTucked();
     const view = tuckNow();
     const off = topTucked(tucking);
-    if (counts && readyAt === null && blocks.has('comments') && counts.comments.ready !== false) readyAt = now();
+    // 换了文件、清单又没到手：从头等，不拿上一份的数来比。
+    if (counts?.comments.ready === false) readyAt = null;
+    else if (counts && readyAt === null && blocks.has('comments')) readyAt = now();
     if (counts) {
       const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };
       seenCounts = baseline(seenCounts, current, off, readyAt !== null && now() - readyAt >= SETTLE_MS);
