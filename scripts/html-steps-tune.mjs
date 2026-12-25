@@ -12,7 +12,7 @@ const BUTTON = '.ca-chrome .cc-tr [data-id="tune"]';
 
 export function steps(h) {
   const { run, inside, until, DESK } = h;
-  const { pointAt, choose, WORDS, pressMark } = talking(h);
+  const { store, pointAt, choose, WORDS } = talking(h);
   const dock = () => run('window.__codaArtifacts.chrome.layout.get().dock');
   /** 贴身条上的几颗，按先后。 */
   const bar = () => h.each('.ca-chrome [data-id="panel"], .ca-chrome [data-id="say"]', '(node) => node.dataset.id');
@@ -92,12 +92,10 @@ export function steps(h) {
         assert.equal(await panelOpen(), false, '没在指的时候那儿没有标记');
         await h.click('.ca-chrome [data-id="point"]');
         await until('在指了', () => run(`${DESK}.pointing.get().on`));
-        const [x, y] = await corner();
+        const spot = await corner();
         await h.sleep(300);
         await h.shot('角上的标记');
-        // 提面板时带的那句话让这一段也有批注标记（右上跟着有眼睛那颗）的话，同一个角上滑杆叠在它下面
-        const below = (await h.each('.ca-chrome [data-id="marks"]')).length ? 30 : 0;
-        await h.press(x, y + below);
+        await h.press(...spot);
         await until('点标记开了那一块', panelOpen);
       },
     },
@@ -117,8 +115,7 @@ export function steps(h) {
         await h.click(BUTTON);
         await until('收起来了', async () => !(await panelOpen()));
         if ((await run(`${DESK}.pointing.get().on`))) await h.click('.ca-chrome [data-id="point"]');
-        await h.click('.ca-chrome [data-id="marks"]');
-        await pressMark('#join p');
+        await run(`${store}.setActive(${store}.threads[0].id)`);
         await until('批注里有小卡片', async () => (await h.each('[data-comment-panel]')).length === 1);
         await h.click('[data-comment-panel]');
         await until('点小卡片开了那一块', panelOpen);

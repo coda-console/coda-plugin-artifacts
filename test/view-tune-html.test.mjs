@@ -324,6 +324,16 @@ test('选中的东西归哪块面板管、角上的小标记：按是不是同�
   assert.deepEqual([of([done, waiting]), of([done])], [waiting.id, done.id]);
 });
 
+test('面板指的是几个字：角上的标记画在那一样上，不跟着那几个字走', async (t) => {
+  const content = '<style>.card { padding: 20px; }</style>\n<div class="card">名额二十个，满了就不再收。</div>\n';
+  const env = await webPage(t, { content, panels: [{ ...SIZE, at: '名额二十个' }] });
+  const page = await env.open();
+  const [panel] = page.listed();
+  assert.ok(pageTools.target(content, panel.anchor).at.few, '前提：这个锚说的是里面几个字');
+  const [mark] = tuneMarks(page.listed(), pageTools, content);
+  assert.deepEqual([mark.id, mark.at.few], [panel.id, undefined]);
+});
+
 // 笨办法：画面上该是「现在的文件加上拨过的那几样」；那一份换不了现成画面就是文件现在的样子；看着旧版本就是那一版。
 // 事情的先后随机排，一串两三件连着发（算到一半文件变了、当场换还没答就整页重来、采纳在路上），串尾停稳了对一次。
 const DRAWN = `${PAGE}<canvas style="width: 100px"></canvas>\n`;

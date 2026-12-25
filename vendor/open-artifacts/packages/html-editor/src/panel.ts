@@ -334,8 +334,8 @@ export function tuneMarks(panels: readonly ShelfPanel[], tools: Pick<PageTools, 
     const spot = spotOf(tools, text, panel.anchor);
     if (!spot || taken.some((one) => sameSpot(one, spot))) continue;
     taken.push(spot);
-    // 不带点：画在那样东西的右上角。
-    const { spot: _, empty: __, ...at } = spot as { n: number; spot?: unknown; empty?: unknown };
+    // 能调的是那一样东西：不带点、不带那几个字，画在它的右上角。
+    const { spot: _, empty: __, few: ___, ...at } = spot as { n: number; spot?: unknown; empty?: unknown; few?: unknown };
     out.push({ id: panel.id, at });
   }
   return out;
