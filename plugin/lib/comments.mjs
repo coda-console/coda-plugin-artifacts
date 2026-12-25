@@ -242,9 +242,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   const files = new Map(); // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）
   const queues = new Map(); // 文件编号 → 排在最后的改动
   const following = new Map(); // 文件编号 → 排着的最后一次「批注跟着改动挪」；读线程的先等它（不会失败）
-  // 交给会话的每一次：同一次交出的键 → { letter, sent, settled }。同一次只认一次（连点、两台设备一起点）：
+  // 交给会话的每一次：同一次交出的键 → { letter, plan, sent, settled, failed }。同一次只认一次（连点、两台设备一起点）：
   // 在前一次做完之前就开始的调用，哪怕它读盘慢、走到这里时前一次早落完账了，也只等前一次的结果，不发第二封。
-  // `settled` 是前一次做完（落账成功或没送到）的先后；比它晚开始的才算再发一次。落账没写成的不算做完，免得把送到了的信再发一遍。
+  // `settled` 是前一次做完（落账成功或没送到）的先后，比它晚开始的才算再发一次。`failed` 是送到了、账没写成的先后：
+  // 这种不算做完，之后再点只补账，不把送到了的信再发一遍；要是那时轮次已经不是信里那一轮了，才另发。
   const sending = new Map();
   let steps = 0; // 交出开始、做完的先后（一个只增的数，不是时间）
   const KEPT_SENDINGS = 100; // 做完的那些最多留几条：晚到的那次只差几次读盘，用不了这么多
@@ -492,13 +493,15 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     }
   }
   async function dispatch(id, { session, to = session, legacy = false, threads: asked, view, messageId }, held, born) {
-    const meta = await readMeta(state, id);
+    let meta;
     let ids;
     let before;
     let departing; // 出发时选中的队列项（线程 → 项的编号）：返回后只移出这些，投递期间新放进去的（哪怕是同一个线程）原样留着
     let composed; // 信照哪一刻的批注拼的：账上记这个时刻，之后写的话不算在这封信里
-    // 排在改动的队列里取：正在改的一句要么改完了进这封信，要么看得到它已经在投递。
+    // 排在改动的队列里取：正在改的一句要么改完了进这封信，要么看得到它已经在投递。排队之前不读盘：队列按点的先后排，
+    // 后点的那次读得再慢，也读在前一次落账之前（不然「全部发给助手」连点，后一次读到的是清空了的队列）。
     await enqueue(id, async () => {
+      meta = await readMeta(state, id);
       if (legacy) {
         ids = asked;
         before = [structuredClone(find((await load(id)).threads, asked[0]))]; // 账里的那份：拼信要看它带没带面板
@@ -544,31 +547,33 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     } catch (error) {
       throw tooLong(error, ids.length, render);
     }
-    // 同一次交出按编号认：哪个文件、哪几条里的哪几句话（连话的内容：改过就不是同一次）、条目编号、谁发给谁。
-    // 不看拼出来的整封信和正在看哪里：两次点击之间别人可能动了批注指着的东西、画面可能动了一下，交的还是同一次。
-    const key = sha256(JSON.stringify([id, ids, session, to, plan.map((one) => one.round), before.map((one) => one.messages.map((said) => [said.id, said.text])), messageId]));
+    // 同一次交出认的是：哪个文件、哪几条里人说的哪几句话（连内容：改过就不是同一次）、谁发给谁。不看拼出来的整封信、
+    // 正在看哪里、这时算出来的轮次：两次点击之间别人可能动了批注指着的东西，助手可能照前一封开工了，交的还是同一次。
+    const said = before.map((one) => one.messages.filter((message) => message.author.kind === 'person').map((message) => [message.id, message.text]));
+    const key = sha256(JSON.stringify([id, ids, session, to, said, messageId]));
+    const numbers = plan.map((one) => one.round).join();
     let out = sending.get(key);
-    const first = !out || out.settled < born;
+    const first = !out || out.settled < born || (out.failed < born && out.numbers !== numbers);
     if (first) {
       const letter = newId('l');
-      out = { letter, sent: tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, text: render(ids.length, sight)(letter) }) };
+      out = { letter, plan, numbers, sent: tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, text: render(ids.length, sight)(letter) }) };
       sending.set(key, out);
       const made = out;
       made.sent.catch(() => settle(made));
     }
-    const { letter, sent } = out;
+    const { letter, sent, plan: booked } = out; // 记账照信里印的那一轮，不照这一次自己算的
     const entry = await sent;
     try {
       // 第二段（投递返回之后）：按这一刻的账落账，基准版本也取这一刻的文件版本，和结束上一轮在同一步里（items.mjs 的 bookLetter）。
       const saved = await change(id, async (threads, ledgerRounds, book, { rev }) => {
         // legacy 是一条：线程已经不在就和以前一样抛 not_found。queue 是几条：已经不在的跳过，别的照记（信已经送到，记得上的都要记）。
         if (legacy) find(threads, ids[0]);
-        const present = plan.filter((one) => threads.some((candidate) => candidate.id === one.thread));
+        const present = booked.filter((one) => threads.some((candidate) => candidate.id === one.thread));
         const base = await buffer.snapshot(id).then((now) => now.version, () => null);
         const versions = await factsOf(id);
         const at = composed;
         const items = [];
-        const skipped = plan.filter((one) => !present.includes(one)).map((one) => ({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'gone' }));
+        const skipped = booked.filter((one) => !present.includes(one)).map((one) => ({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'gone' }));
         for (const one of present) {
           const target = find(threads, one.thread);
           const was = before[ids.indexOf(one.thread)];
@@ -577,16 +582,16 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           const format = formatOf(meta.path);
           // 适配器说这一条没什么可跟的（白板上指着整样元素的）就不记。
           const location = format.anchorTouched && format.tracksAnchor?.(target.location) !== false ? structuredClone(target.location) : undefined;
-          const booked = bookLetter(list, one, { letter, from: session, to, at, base, location, floor: highestRound(versions, one.thread) });
+          const written = bookLetter(list, one, { letter, from: session, to, at, base, location, floor: highestRound(versions, one.thread) });
           if (list.length === 0) delete ledgerRounds[one.thread];
-          if (booked === WITHDRAWN) {
+          if (written === WITHDRAWN) {
             skipped.push({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'withdrawn' });
             continue;
           }
           // 已回复的线程也能再次发起投递，但不能覆盖本次 tell 期间的新回复。
           const lastReply = (candidate) => candidate.messages.findLast((m) => m.author.kind === 'agent')?.id;
           if (target.agent?.status === was.agent?.status && lastReply(target) === lastReply(was)) target.agent = { status: 'delivered' };
-          if (!booked) console.warn(`条目账对不上，这封信（${letter}，${itemId(one.thread, one.round)}）没有记上`);
+          if (!written) console.warn(`条目账对不上，这封信（${letter}，${itemId(one.thread, one.round)}）没有记上`);
           // 只移出出发时选中的队列项；投递期间人又给这个线程写了新的批注（信里没有）：留在队列里，下次交出时带上（这一轮还没开始，会重发同一轮）。
           if (humanWords(target) === humanWords(was)) dequeueEntries(book, departing.get(one.thread));
           items.push(itemId(one.thread, one.round));
@@ -597,6 +602,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       settle(out);
       return saved;
     } catch (error) {
+      out.failed = (steps += 1);
       if (error instanceof BufferError) throw error;
       throw new BufferError('internal', `批注已送达，但送达状态没能保存：${error.message}`);
     } finally {
