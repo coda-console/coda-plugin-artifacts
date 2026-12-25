@@ -50,6 +50,8 @@ const WHERE: Record<Side, string> = { up: '上面', down: '下面', left: '左�
 const TAP = 6;
 const LONG_MS = 500;
 const SETTLE_MS = 250;
+/** 点一下以后，外框这么久之内会把四角放出来。 */
+const FREED_MS = 60;
 /** 放在段末空处时离字多远。 */
 const TAIL_GAP = 8;
 
@@ -64,11 +66,31 @@ const rectOf = (node: Element): Rect => {
   return { x: left, y: top, w: width, h: height };
 };
 
-/** 露着、没被外框和键盘压住的那一块。 */
-function clearOf(frame: HTMLElement): Rect {
+/** 手机上四角正藏着。 */
+const cornersAway = (): boolean => document.querySelector('.ca-chrome.cc-away') !== null;
+/** 外框的这一样让开了（Mac 整套收着，手机划过以后藏着）：只是淡出，还占着原来的大小，底下已经露出来了。 */
+const isAway = (node: Element): boolean => node.matches('.cc-tucked, .cc-away > *') && getComputedStyle(node).pointerEvents === 'none';
+/** 外框在这一边的几样是不是都让开了。没有摆着的不算让开。 */
+const freed = (parts: string): boolean => {
+  const there = [...document.querySelectorAll(parts)].filter((node) => node.getClientRects().length > 0);
+  return there.length > 0 && there.every(isAway);
+};
+
+/**
+ * 露着、没被外框和键盘压住的那一块。外框让开时不改 `--ca-covered-*`（内容才不会跟着挪），这里自己扣掉：
+ * 让开的那一边只剩屏幕圆角、刘海那一截（`edge` 的内边距）。
+ */
+function clearOf(frame: HTMLElement, edge: HTMLElement): Rect {
   const box = rectOf(frame);
   const style = getComputedStyle(frame);
-  const covered = (edge: string): number => parseFloat(style.getPropertyValue(`--ca-covered-${edge}`)) || 0;
+  const inset = getComputedStyle(edge);
+  const free = { top: freed('.ca-chrome > .cc-tl, .ca-chrome > .cc-tr'), bottom: freed('.ca-chrome > .cc-bar, .ca-chrome > .cc-plus') };
+  const covered = (side: 'top' | 'right' | 'bottom' | 'left'): number => {
+    const by = parseFloat(style.getPropertyValue(`--ca-covered-${side}`)) || 0;
+    if (side === 'top' && free.top) return Math.min(by, parseFloat(inset.paddingTop) || 0);
+    if (side === 'bottom' && free.bottom) return Math.min(by, parseFloat(inset.paddingBottom) || 0);
+    return by;
+  };
   const seen = window.visualViewport ? window.visualViewport.offsetTop + window.visualViewport.height : window.innerHeight;
   const [x, y] = [box.x + covered('left'), box.y + covered('top')];
   return { x, y, w: box.x + box.w - covered('right') - x, h: Math.min(box.y + box.h, seen) - covered('bottom') - y };
@@ -76,9 +98,9 @@ function clearOf(frame: HTMLElement): Rect {
 
 /** 批注气泡画在这几层的影子树里。 */
 const CARDS = '[data-comment-layer], [data-comments-layer], [data-md-cards]';
-/** 浮着的每一样：外框的四角、贴身条、卡片、底边、提示，和批注的气泡、标记。 */
+/** 浮着的每一样：外框的四角、贴身条、卡片、底边、提示，和批注的气泡、标记。让开了的不算；细条连鼠标移上去长出来的「展开」那一颗一起算。 */
 const floats = (): Rect[] =>
-  [...document.querySelectorAll('.ca-chrome > :not(style)'), ...[...document.querySelectorAll(CARDS)].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[data-comment-card], [data-comment-pin]') ?? [])])]
+  [...[...document.querySelectorAll('.ca-chrome > :not(style), .ca-chrome > .cc-strip > .cc-strip-pill')].filter((node) => !isAway(node)), ...[...document.querySelectorAll(CARDS)].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[data-comment-card], [data-comment-pin]') ?? [])])]
     .map(rectOf).filter(({ w, h }) => w > 1 && h > 1);
 
 export function createPointed(focus: FocusCapability, surface: PointSurface): Pointed {
@@ -149,7 +171,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     if (edge.parentElement !== host.edge) host.edge.append(edge);
     near.className = loose ? 'ca-pointed ca-loose' : 'ca-pointed';
     const all = boxes();
-    const clear = clearOf(surface.frame());
+    const clear = clearOf(surface.frame(), edge);
     const origin = rectOf(near);
     const seen = all.map((box) => box !== null && isSeen(box, clear));
     const first = seen.indexOf(true);
@@ -259,12 +281,12 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     return true;
   };
 
-  // 点别处收掉。拖、滚、长按不算；点在指着的那几样上也不算。
-  let press: { x: number; y: number; at: number; id: number } | null = null;
+  // 点别处收掉。拖、滚、长按不算；点在指着的那几样上也不算；手机上藏着四角时，把它们放出来的那一下也不算。
+  let press: { x: number; y: number; at: number; id: number; away: boolean } | null = null;
   const down = (event: PointerEvent): void => {
     const target = event.target;
     press = drawn && event.isPrimary && target instanceof Element && surface.frame().contains(target) && !target.closest(`.ca-chrome, [data-ca-pointed] button, ${CARDS}`)
-      ? { x: event.clientX, y: event.clientY, at: event.timeStamp, id: event.pointerId } : null;
+      ? { x: event.clientX, y: event.clientY, at: event.timeStamp, id: event.pointerId, away: cornersAway() } : null;
   };
   const up = (event: PointerEvent): void => {
     const from = press;
@@ -272,7 +294,13 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     if (!from || !drawn || event.pointerId !== from.id || event.type !== 'pointerup' || event.timeStamp - from.at > LONG_MS) return;
     if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > TAP) return;
     const on = boxes().some((box) => box && event.clientX >= box.x - RING_GAP && event.clientX <= box.x + box.w + RING_GAP && event.clientY >= box.y - RING_GAP && event.clientY <= box.y + box.h + RING_GAP);
-    if (!on) dismiss();
+    if (on) return;
+    if (!from.away) return void dismiss();
+    // 点到的是不是空处外框要等手指抬起才认得：过一会儿四角还藏着，就是点了别的东西。
+    const { id } = point!;
+    setTimeout(() => {
+      if (point?.id === id && cornersAway()) dismiss();
+    }, FREED_MS);
   };
   document.addEventListener('pointerdown', down, true);
   for (const type of ['pointerup', 'pointercancel'] as const) document.addEventListener(type, up, true);

@@ -23,6 +23,7 @@
 | `markdown-editor/src/{tune.tsx,tuning.ts}` | 套着哪块面板的效果时带上它的标题。 |
 | `whiteboard-editor/src/collab/{flash-who,flash}.ts`（新增）、`collab/{index,focus}.ts`、`styles.css`、`runtime/src/capabilities.ts` | 助手刚改过的元素外圈闪一道细的，3.2 秒淡掉，和文档「刚改过的行」一样长。只认助手的、正在发生的改动：没连上时错过、现在补来的由宿主标上 `missed`，不闪。正指着的、手里拖着和打着字的让开；看旧版本、套着面板的效果时不闪。一起改的画成一条路径，只画眼前的。 |
 | `markdown-editor/src/{marks,changes,editor}.ts`、`document.tsx`、`runtime/src/capabilities.ts` | 文档「刚改过的行」也只亮正在发生的：没连上时错过、现在补来的由宿主标上 `missed`，不亮；看着旧版本时改到的不亮，正亮着就去看旧版本的当场灭，回来都不再亮。 |
+| `editor-kit/src/focus/{pointed,styles}.ts` | 和收起、滑动隐藏合到一起：外框让开的那几块底下算露着的，指示照着摆；细条和它长出来的「展开」、那一句「助手回了一句」照样让开。手机上藏着四角时，点空处只把四角放出来，指着的不收；点到别的东西照旧收。 |
 
 ## 2026-12-25：网页放进客户端的隔离框里跑，这一套抽成一个包
 

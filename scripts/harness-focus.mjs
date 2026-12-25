@@ -3,10 +3,10 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toolHands } from './board-hands.mjs';
-import { openTunePanel } from './chrome-steps.mjs';
+import { away, drag, fingerTap, openTunePanel } from './chrome-steps.mjs';
 import { boardPages } from './harness-look.mjs';
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -50,6 +50,25 @@ function clearOf(seen, what) {
     const under = seen.floats.find((float) => cross(float, one));
     must(!under, `${what}：压着外框或卡片`, { one, under });
   }
+}
+
+/** 还指着：话贴着，或者边上有一条。 */
+const pointing = (seen) => seen.say !== null || seen.edges.length > 0;
+/** 有一条批注的气泡开着。 */
+const carded = (seen) => seen.floats.some((one) => one.is === 'card' || one.is.split(' ').includes('cc-near'));
+
+/** Mac 收起、放回，和收着时底边正中那一条（连「展开」那一颗长出来的样子）、那一句各在哪。`press(选择器)` 点一下。 */
+function corners({ ev, until, press }) {
+  const tucked = () => ev(`document.querySelector('.ca-chrome .cc-bar').matches('.cc-tucked')`);
+  const node = (selector) => ev(`(() => { const n = document.querySelector('.ca-chrome ${selector}'); if (!n?.getClientRects().length) return null; const r = n.getBoundingClientRect(); return { text: n.textContent, left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()`);
+  return {
+    tuck: async () => { await press('.ca-chrome [data-id="tuck"]'); await until('收着了', tucked); },
+    // 收着的按格式记着，会带到后面的步骤：不管停在哪一步都放回来。
+    restore: () => ev(`(() => { const { chrome } = window.__codaArtifacts; if (chrome.state.get().tucked) chrome.toggleTucked(); })()`),
+    tucked,
+    news: () => node('.cc-news'),
+    strip: async () => [await node('.cc-strip'), await node('.cc-strip-pill'), await node('.cc-news')].filter(Boolean),
+  };
 }
 
 // ---- 白板 ----
@@ -515,6 +534,113 @@ export async function focusBoardChecks(h) {
     must(await ev(`new Promise((done) => setTimeout(() => done(window.__marks > 0), 200))`), '每一帧数的那个没数到');
     return '只闪了正在改的两次';
   });
+
+  const alive = (what, count = 1) => ev(DRAWN).then((now) => must(now.rings.length === count, what, now));
+  const flashes = async (what) => {
+    await h.buffer.write(fileId, [{ op: 'update', path: 'elements/n2', patch: { text: what } }], { actor: 'agent', session: h.SESSION });
+    await until(`${what}照样闪`, () => ev(`document.querySelectorAll('.wb-flash > svg').length > 0`));
+  };
+  const touching = { ev, touch: (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints }, input()) };
+  if (!IOS) await step('focus-corners', '整套收着时来指：照常画，让开的四角底下当露着的算；边上那一条、那句话不压细条和「助手回了一句」；放回来又让开；收着时改了照样闪', async () => {
+    const around4 = corners({ ev, until, press: async (selector) => h.mouseClick(await h.center(selector)) });
+    try {
+      await put('n1', 180, 60); // 上面只剩左上那一块的高
+      await point(['n1'], '看这张');
+      await rings(1);
+      const say = async () => { const now = await drawn(); return now.say && { above: now.say.bottom < (await at('n1')).top, ...now.say }; };
+      must((await say()).above === false, '左上、右上露着时，那句话该让到下面', await say());
+      const before = await camera();
+      await around4.tuck();
+      await until('那句话用上了让开的地方', async () => (await say()).above, 4000);
+      await alive('收起来把它收掉了');
+      must((await camera()) === before, '收起来画面动了');
+      await flashes('收着时改的');
+      await shot('focus-corners-tucked');
+
+      // 只在让开的那一截里露着：算看得见。
+      const { top, bottom } = await at('n1');
+      await put('n1', 180, 30 - (bottom - top));
+      await until('让开的地方露着的算看得见', async () => (await ev(DRAWN)).edges.length === 0, 4000);
+      await around4.restore(); // 对照：四角回来了，同一处就算看不见
+      await until('压在四角底下算看不见', async () => (await ev(DRAWN)).edges[0]?.side === 'up', 4000);
+      await around4.tuck();
+
+      // 底下正中：细条、「展开」那一颗、「助手回了一句」都让开。
+      const { width } = await ev('({ width: innerWidth })');
+      await put('n1', Math.round(width / 2) - 150, 160); // low 的中间正对着细条
+      const thread = await h.comments.create(fileId, { anchor: '#wb-b1', label: '表格', location: { ids: ['b1'] }, text: '这一张呢', session: h.SESSION });
+      await sleep(1800); // 刚打开时的数不算新来的
+      await point(['low'], '最后一步在这');
+      const clear = async (what) => { const now = await drawn(); must(now.edges.length === 1 && now.edges[0].text === '↓ 最后一步在这', `${what}：边上那一条不对`, now); clearOf(now, what); const under = (await around4.strip()).find((one) => cross(one, now.edges[0])); must(!under, `${what}：边上那一条压着细条`, { under, edge: now.edges[0] }); return now; };
+      const low = await clear('收着');
+      must(low.edges[0].bottom > low.page.bottom - 80, '底边让开了，边上那一条没有落下来', low.edges[0]);
+      await h.tool('reply', { file: BOARD, thread: thread.id, text: '就是它' });
+      await until('细条变成那一句', async () => (await around4.news())?.text.includes('助手回了一句'), 6000);
+      await clear('助手回了一句');
+      await shot('focus-corners-news');
+      await h.mouseClick(await h.center('.ca-chrome .cc-news'));
+      await until('整套回来，开着那一条', async () => !(await around4.tucked()) && carded(await ev(DRAWN)));
+      const back = await drawn();
+      must(pointing(back), '点那一句把指着的收掉了', back);
+      clearOf(back, '放回来，开着那一条');
+    } finally {
+      await around4.restore();
+    }
+    return '收着、来了一句、放回来，都在也都不压着';
+  });
+  else await step('focus-corners', '藏着的四角：点边上那一条带人过去不算人划的；划了藏着时点空处只放出四角，指着的还在，再点才收；点到别的东西照旧收；藏着时改了照样闪', async () => {
+    /** 画布上一处没有东西的地方，离画着的也远。 */
+    const blank = () => until('画布上一处空处', () => ev(`(() => { for (const fy of [0.45, 0.3, 0.6, 0.2, 0.7, 0.14, 0.8]) for (const fx of [0.5, 0.1, 0.9, 0.25, 0.75, 0.03, 0.97]) {
+      const x = Math.round(innerWidth * fx), y = Math.round(innerHeight * fy), node = document.elementFromPoint(x, y);
+      if (node?.closest('#root') && !node.closest('[data-wb-id], [data-wb-chrome], .ca-chrome, [data-ca-pointed]') && [...document.querySelectorAll('.ca-point-ring')].every((n) => { const r = n.getBoundingClientRect(); return x < r.left - 12 || x > r.right + 12 || y < r.top - 12 || y > r.bottom + 12; })) return { x, y }; } return null; })()`));
+    const tapBlank = async () => { const { x, y } = await blank(); await fingerTap(touching, x, y); };
+    const swipe = async () => { const { x, y } = await blank(); await drag(touching, x, y, -30, 0); await until('划了就藏', () => away(touching), 3000); await settled(); };
+    const outside = async () => { const now = await until('边上有一条', async () => { const seen = await drawn(); return seen.edges.length === 1 && seen; }); return middle(now.edges[0]); };
+
+    await point(['low'], '最后一步在这');
+    let { x, y } = await outside();
+    await fingerTap(touching, x, y);
+    await settled();
+    must(!(await away(touching)), '带人过去把四角藏起来了');
+    await alive('带过去以后没了');
+
+    await put('n1', 60, 160);
+    await point(['n1'], '看这张');
+    await rings(1);
+    await swipe();
+    await alive('划了一下把它收掉了');
+    await flashes('藏着时改的');
+    await tapBlank();
+    await until('点空处放出四角', async () => !(await away(touching)), 3000);
+    await sleep(400);
+    await alive('放出四角的那一下把指着的收掉了');
+    await tapBlank();
+    await until('露着时再点空处才收', nothing);
+
+    // 藏着时点边上那一条：带过去，四角还藏着。
+    await put('n1', 60, 160);
+    await point(['low'], '最后一步在这');
+    await swipe();
+    ({ x, y } = await outside());
+    await fingerTap(touching, x, y);
+    await settled();
+    must(await away(touching), '点边上那一条把四角放出来了');
+    await alive('藏着时带过去以后没了');
+
+    // 点到别的东西：四角不出来，指着的照旧收。
+    await put('n1', 60, 160);
+    await point(['n1'], '看这张');
+    await rings(1);
+    if (!(await away(touching))) await swipe();
+    const other = middle(await at('n2'));
+    await fingerTap(touching, other.x, other.y);
+    await until('点别的东西照旧收', nothing, 3000);
+    must(await away(touching), '点别的东西把四角放出来了');
+    await ui.escape();
+    await tapBlank();
+    await until('四角回来', async () => !(await away(touching)), 3000);
+    return '带过去、放出来都不算；露着时点空处才收';
+  });
 }
 
 // ---- 文档 ----
@@ -742,6 +868,91 @@ export function focusTextChecks(t) {
       must(await nothing(), '收掉的又亮了');
       return '两样都对得上';
     }],
+    ...(IOS ? [['focus-corners', '藏着的四角：点边上那一条带人过去不算人划的；划了藏着时点空处只放出四角，指着的还在，再点才收；藏着时改了照样亮', async () => {
+      const name = await open(DOC, { editing: false, shown: null });
+      const touching = { ev, touch: (type, touchPoints) => frame().call('Input.dispatchTouchEvent', { type, touchPoints }) };
+      const rested = () => until('正文停稳', async () => { const was = await scrolled(); await sleep(400); return (await scrolled()) === was; });
+      const tap = async (box) => fingerTap(touching, (box.left + box.right) / 2, (box.top + box.bottom) / 2);
+      /** 眼前没在指着的一段字：预览里点它不做别的事，就是空处。 */
+      const plain = () => ev(`(() => { const marks = [...CSS.highlights.get('md-pointed') ?? []].flatMap((one) => [...one.getClientRects()]); const says = [...document.querySelectorAll('.ca-point-say')].map((n) => n.getBoundingClientRect());
+        for (const n of document.querySelectorAll('.md-preview p')) { const r = n.getBoundingClientRect(); if (r.top > 120 && r.bottom < innerHeight - 120 && [...marks, ...says].every((m) => m.bottom + 12 < r.top || m.top - 12 > r.bottom)) return { left: r.left, top: r.top, right: r.left + 80, bottom: r.bottom }; } return null; })()`);
+      await point(name, '每次发布前核对清单，少一项都不发。（11）', '改了这一条');
+      const outside = async () => (await until('边上有一条', async () => { const now = await drawn(); return now.edges.length === 1 && now; })).edges[0];
+      await tap(await outside());
+      await rested();
+      must(!(await away(touching)), '带人过去把四角藏起来了');
+      await until('话贴回去', async () => (await ev(DRAWN)).say?.text === '改了这一条');
+
+      await drag(touching, 195, 420, 0, 60);
+      await until('划了就藏', () => away(touching), 3000);
+      await rested();
+      must((await lit()).length === 1, '划了一下把它收掉了');
+      await tap(await plain());
+      await until('点空处放出四角', async () => !(await away(touching)), 3000);
+      await sleep(400);
+      must((await lit()).length === 1, '放出四角的那一下把指着的收掉了');
+      await tap(await plain());
+      await until('露着时再点才收', nothing);
+
+      await ev(`document.querySelector('.md-preview').scrollTop = 0`);
+      await point(name, '每次发布前核对清单，少一项都不发。（11）', '再看一次');
+      await drag(touching, 195, 420, 0, -40);
+      await until('又藏了', () => away(touching), 3000);
+      await rested();
+      await tap(await outside());
+      await rested();
+      must(await away(touching), '点边上那一条把四角放出来了');
+      must((await lit()).length === 1, '藏着时带过去以后没了');
+      await tap(await plain());
+      await until('四角回来', async () => !(await away(touching)), 3000);
+      await point(name, []);
+      await mode('编辑');
+      await ev(`document.querySelector('.cm-scroller').scrollTop = 0`);
+      await drag(touching, 195, 420, 0, -30);
+      await until('编辑里划了也藏', () => away(touching), 3000);
+      await agent(name, '先读这一段。', '藏着时改的。');
+      await until('藏着时改了照样亮', () => ev(`document.querySelectorAll('.md-source > .cm-editor .md-fresh').length > 0`));
+      return '带过去、放出来都不算；露着时点空处才收';
+    }]] : [['focus-corners', '整套收着时来指：照常画，让开的四角底下当露着的算；边上那一条不压细条和「助手回了一句」；收着时改了照样亮', async () => {
+      const name = await open(DOC, { shown: null });
+      const four = corners({ ev, until, press: t.click });
+      const thread = await remark('视图只画画面，不存东西。（1）', '这一条呢');
+      try {
+        await frame().key('Escape');
+        await sleep(1800); // 刚打开时的数不算新来的
+        // 滚到那段字只露在最顶上那一截里。
+        await ev(`document.querySelector('.cm-scroller').scrollTop = 0`);
+        await point(name, NEAR[0], '看这一句');
+        await litIs([NEAR[0]]);
+        await ev(`(() => { const box = document.querySelector('.cm-scroller'); box.scrollTop += document.querySelector('.md-source .md-pointed').getBoundingClientRect().top - 10; })()`);
+        await until('压在四角底下算看不见', async () => { const now = await drawn(); return now.say === null && now.edges[0]?.side === 'up'; });
+        const top = await scrolled();
+        await four.tuck();
+        await until('让开了就算看得见', async () => { const now = await drawn(); return now.say?.text === '看这一句' && now.edges.length === 0; }, 4000);
+        must((await scrolled()) === top, '收起来正文滚了');
+        await agent(name, '先读这一段。', '收着时改的。');
+        await ev(`document.querySelector('.cm-scroller').scrollTop = 0`);
+        await until('收着时改了照样亮', () => ev(`document.querySelectorAll('.md-source > .cm-editor .md-fresh').length > 0`));
+
+        await point(name, '每次发布前核对清单，少一项都不发。（11）', '改了这一条');
+        const clear = async (what) => { const now = await drawn(); must(now.edges.length === 1 && now.edges[0].text === '↓ 改了这一条', `${what}：边上那一条不对`, now); clearOf(now, what); const under = (await four.strip()).find((one) => cross(one, now.edges[0])); must(!under, `${what}：边上那一条压着细条`, { under, edge: now.edges[0] }); return now; };
+        const low = await clear('收着');
+        must(low.edges[0].bottom > low.page.bottom - 80, '底边让开了，边上那一条没有落下来', low.edges[0]);
+        await artifact('reply', { file: name, thread, text: '就是它' });
+        await until('细条变成那一句', async () => (await four.news())?.text.includes('助手回了一句'), 6000);
+        await clear('助手回了一句');
+        await shot('focus-corners-news');
+        await t.click('.ca-chrome .cc-news');
+        await until('整套回来，开着那一条', async () => !(await four.tucked()) && carded(await ev(DRAWN)));
+        const back = await drawn();
+        must(pointing(back), '点那一句把指着的收掉了', back);
+        clearOf(back, '放回来，开着那一条');
+      } finally {
+        await four.restore();
+        for (let i = 0; i < 2; i += 1) await frame().key('Escape');
+      }
+      return '收着、来了一句、放回来，都在也都不压着';
+    }]]),
     ['focus-fresh', '「刚改过的行」只亮正在发生的：断线期间改的、刚打开时夹在中间的、换到别的文件时改的、看旧版本时改的都不亮；正亮着时离开再回来也不亮', async () => {
       const name = await open(DOC, { shown: null });
       // 每一帧记下亮着的行，一闪而过的也漏不掉。

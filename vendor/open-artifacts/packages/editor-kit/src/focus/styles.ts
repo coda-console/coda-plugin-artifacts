@@ -2,7 +2,7 @@
 /** 助手指着的几处的样式，跟着那一层一起插进页面、一起拿走。紫色是助手的（文档里助手刚改过的行也是它），和选中的蓝分得开。 */
 export const POINTED_CSS = `
 .ca-pointed { --ca-point: #9333ea; position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-.ca-point-edges { z-index: 2; }
+.ca-point-edges { z-index: 2; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
 .ca-pointed.ca-loose { inset: auto; top: 0; left: 0; width: 0; height: 0; overflow: visible; }
 @media (prefers-color-scheme: dark) { .ca-pointed { --ca-point: #c084fc; } }
 .ca-pointed [hidden] { display: none !important; }
