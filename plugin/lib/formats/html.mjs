@@ -103,9 +103,8 @@ export const htmlFormat = Object.freeze({
     if (!isElementAnchor(location)) return plain.anchorTouched(location, before, after);
     if (location.element.seen?.trail) return undefined;
     const [was, now] = [textOf(before) ?? '', textOf(after) ?? ''];
-    const { sure, touched, location: next } = followAnchor(location, was, now);
-    return { touched, location: sure === 'guess' ? keepAnchor(location, was, now) ?? next : next }; // 猜的也接着跟，和账上一样
-
+    const { touched, location: next } = followAnchor(location, was, now);
+    return { touched, location: next };
   },
   /** 文件变了（助手直接改文件、人在别处改、经工具改都算），存下的锚该换成什么样；不用换回答 null。只靠两份文字认，不知道换了哪几段。 */
   followAnchor(location, changes) {

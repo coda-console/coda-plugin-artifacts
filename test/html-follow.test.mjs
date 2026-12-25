@@ -224,7 +224,7 @@ const insideOf = (source) => source.replace(/^<[^>]*>/, '').replace(/<\/[a-z0-9]
 
 /** 一页改八次，中间有时退回上一步；每个元素一条批注。回答各种说法的次数。 */
 function walk(follow) {
-  const count = { there: 0, lost: 0, wrong: 0, deleted: 0, clung: 0, beside: 0 };
+  const count = { there: 0, lost: 0, wrong: 0, deleted: 0, clung: 0, beside: 0, guessed: 0, raised: 0 };
   for (let round = 0; round < ROUNDS; round += 1) {
     const rng = random(700_000_000 + SEED * 100_000 + round);
     const model = modelOf(rng);
@@ -246,14 +246,19 @@ function walk(follow) {
       const placesOf = judge(before, after, copies);
       held = held.filter((one) => {
         // 上一步还对着的，这一步才算它的：前面已经跟错、说不准的，后面错多少步都是那一次。
-        const held = findAnchor(before.text, one.location).element?.start;
-        const right = held !== undefined && held === before.at.get(one.mark);
+        const { sure: then, element: at } = findAnchor(before.text, one.location);
+        const right = at !== null && at.start === before.at.get(one.mark);
         const places = new Set(before.at.has(one.mark) ? placesOf(one.mark) : after.at.has(one.mark) ? [after.at.get(one.mark)] : []);
         if (places.size > 1) return false; // 两处都说得通
         one.location = follow(one.location, before.text, after.text);
         assert.ok(JSON.stringify(one.location).length <= 4096);
         const { sure, element } = findAnchor(after.text, one.location);
         const [place] = places;
+        // 猜的没有新凭据不会变成推的：原话又对上了才算，那是回到原来那一档。
+        if (then === 'guess') {
+          count.guessed += 1;
+          if (sure === 'likely') count.raised += 1;
+        }
         if (place === undefined) {
           count.deleted += 1;
           if (sure !== 'gone') count.clung += 1;
@@ -286,6 +291,8 @@ test('随便改、随便退，每个元素上都有一条：还在的几乎不�
   const rate = ({ lost, there }) => lost / there;
   const line = (name, all) => `${name}：还在的 ${all.there} 次，说没了 ${(100 * rate(all)).toFixed(2)}%；删掉的 ${all.deleted} 次，还说有的 ${all.clung}；准的错 ${all.wrong}`;
   assert.equal(moved.beside, 0, `删掉的认到了别的上 ${moved.beside} 次`);
+  assert.ok(moved.guessed > 10 * ROUNDS);
+  assert.equal(moved.raised, 0, `猜的变成了推的 ${moved.raised} 次`);
   t.diagnostic(line('不跟', kept));
   t.diagnostic(line('跟', moved));
   assert.ok(rate(moved) < 0.03 && rate(moved) < 0.5 * rate(kept), line('跟', moved));
