@@ -47,9 +47,10 @@ const { build } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 
 // - frame/inside.ts，收 boot.ts 的 HandLine：模块经 withBoot 的 hand 加进给出去的网页，每份都带着，不超过 32 KB（test/page-serve.test.mjs 核对）；
 // - frame/inside-few.ts：描到里面几个字时页面才送进去；
 // - frame/inside-why.ts：问到「样子由谁决定」时页面才送进去，不超过 20 KB（test/html-why.test.mjs 核对）。inside-dom.ts 里它用不着的不带（那里标着 #__PURE__）。
+// 全局的名字压缩时缩不短，用得最多的两个从外层函数传进去，各写成两个字符。
 async function scriptOf(file, name) {
-  const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: join(work, FRAME, file), formats: ['iife'], name: '__hand', fileName: () => 'hand.js' } } })].flat();
-  return JSON.stringify(`(function(){${output[0].code.trim()}\nreturn typeof __hand==='function'?__hand:__hand.${name};})()`);
+  const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', define: { window: '$w', document: '$d' }, build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: join(work, FRAME, file), formats: ['iife'], name: '__hand', fileName: () => 'hand.js' } } })].flat();
+  return JSON.stringify(`(function($w,$d){${output[0].code.trim()}\nreturn typeof __hand==='function'?__hand:__hand.${name};})(window,document)`);
 }
 await writeFile(join(work, 'hand-script.ts'), `export const HAND_SCRIPT = ${await scriptOf('inside.ts', 'inside')};\n`);
 

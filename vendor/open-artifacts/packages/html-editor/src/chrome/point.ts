@@ -15,6 +15,9 @@ const NEAR = 120;
 
 export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, panels }: Desk, remarks: Remarks): () => void {
   const view = page.place.ownerDocument.defaultView!;
+  // 外框的新收起合进来以前没有这两样，合了以后去掉问号。
+  const motion = chrome.motion as { aside?(on: boolean): void };
+  const tucked = (): boolean => (chrome.state.get() as { tucked?: boolean }).tucked === true;
   let shown = '';
   let pins: ReturnType<typeof page.pins> | null = null;
   function draw(): void {
@@ -73,14 +76,26 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, p
   view.addEventListener('ca-escape', onEscape);
 
   let last = pointing.get().picked?.id;
+  let aside = false;
+  /** 在指的时候左上、右上让开；放下回到之前的样子。 */
+  const yields = (on: boolean): void => {
+    if (on !== aside) motion.aside?.(aside = on);
+  };
+  let away = tucked();
   const { store } = remarks.comments;
   const stops = [
-    pointing.subscribe(({ picked }) => {
+    pointing.subscribe(({ on, picked }) => {
+      yields(on);
       draw();
       if (picked && picked.id !== last && !touchLayout()) grab();
       last = picked?.id;
     }),
     store.subscribe(({ active }, before) => { if (active !== null && active !== before.active && !touchLayout()) grab(); }), // 点的是网页里的标记
+    // 指着的时候整套收起，就是回去用网页：把指的也放下。
+    chrome.state.subscribe(() => {
+      if (tucked() && !away && pointing.get().on) pointing.point(false);
+      away = tucked();
+    }),
     panels.subscribe(draw),
     remarks.spot.subscribe(() => chrome.moved()),
     page.on('heard', ({ message }) => { if (message.kind === 'point-end') escape(); }),
@@ -91,8 +106,10 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, p
     if (activeElement instanceof view.HTMLIFrameElement) activeElement.blur();
     view.focus();
   }
+  yields(pointing.get().on);
   draw();
   return () => {
+    yields(false);
     view.removeEventListener('keydown', onKey);
     view.removeEventListener('ca-escape', onEscape);
     for (const stop of stops) stop();

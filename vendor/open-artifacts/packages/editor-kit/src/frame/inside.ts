@@ -40,6 +40,8 @@ const TAP = 8;
 /** 鼠标在字上拖过多远开始选字；按住多久以后抬起不算点了一下。 */
 const SLIP = 4;
 const LONG = 500;
+/** 滚轮、键盘往下一共滚过这么多，算开始用网页了。 */
+const YIELD = 48;
 /** 离字多远以内，点的还是这一段字。 */
 const BESIDE = 16;
 /** 找旁边最近的，最多看这么多个。 */
@@ -59,10 +61,10 @@ const FULL = `${ART},button,input,select,textarea`;
 const USED = '[onclick],[tabindex],[role]:not([role=presentation],[role=none])';
 const DIALOG = '[aria-modal=true],[role=dialog],[role=alertdialog],dialog[open]';
 
-const BASE = `:host{all:initial!important;position:absolute!important;top:0!important;left:0!important;width:0!important;height:0!important;display:block!important;z-index:2147483647!important;pointer-events:none!important}
-.page,.screen{position:absolute;top:0;left:0;width:0;height:0}.screen{position:fixed}
-.rule{position:absolute;top:0;left:0;width:10px;height:10px;visibility:hidden}
-.ring,.mark,.spot{position:absolute;top:0;left:0;box-sizing:border-box}
+// 里面的都是绝对定位，两层和最外面不写宽高就是 0。
+const BASE = `:host{all:initial!important;position:absolute!important;top:0!important;left:0!important;z-index:2147483647!important;pointer-events:none!important}
+.page,.screen,.rule,.ring,.mark,.spot{position:absolute;top:0;left:0;box-sizing:border-box}.screen{position:fixed}
+.rule{width:10px;height:10px;visibility:hidden}
 .mark{width:24px;height:24px;display:grid;place-items:center;pointer-events:auto;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .shield{position:fixed;inset:0;pointer-events:auto}
 [hidden]{display:none!important}
@@ -893,7 +895,11 @@ export function inside(line: InsideLine): void {
   /** 用网页的时候，人按了一下：鼠标按下就算；手指抬起、没划开才算，等网页也听过了再说：它拦下来的，说不准是不是在用。 */
   function used(event: Event): void {
     const { type } = event;
-    if (type === 'pointerdown' && (event as PointerEvent).pointerType !== 'touch' && (event as PointerEvent).isPrimary) line.say({ kind: 'pressed' });
+    if (type === 'pointerdown' && (event as PointerEvent).pointerType !== 'touch' && (event as PointerEvent).isPrimary) {
+      line.say({ kind: 'pressed' });
+      const at = event.composedPath()[0] as HTMLElement;
+      if (matches(at, 'input,textarea,select') || at.isContentEditable) line.say({ kind: 'swiped' });
+    }
     if (type !== 'touchend' || !finger || finger.swept || (event as TouchEvent).touches.length > 0) return;
     const { at, first } = finger;
     const on = now() - at > 500 || picked() ? undefined : finger.on; // 选着的字，浏览器接着就会放掉
@@ -937,12 +943,13 @@ export function inside(line: InsideLine): void {
 
   function key(event: Event): void {
     if (!event.isTrusted) return;
-    const { key: name, repeat } = event as KeyboardEvent;
+    const { key: name, repeat, metaKey } = event as KeyboardEvent;
     if (pointing && name === 'Escape') {
       hold(event);
       halt(event);
       if (!repeat) line.say({ kind: 'point-end' });
     }
+    if (metaKey && !repeat && name === '\\') later(() => event.defaultPrevented || line.say({ kind: 'tuck' }), 0); // 等网页听完，它自己用掉的不报
   }
 
   /** 这几个一直挂着：网页的监听排在后面。 */
@@ -972,19 +979,34 @@ export function inside(line: InsideLine): void {
   /** 人滑的还在滚，到这时为止：这时按一下是刹车。 */
   let personUntil = -Infinity;
   let touched = -Infinity;
+  /** 滚轮、键盘滚的：主要滚的是哪一层、上次在哪、往下一共滚了多少。 */
+  let rolled = false;
+  let [roller, top, down]: [EventTarget | null, number, number] = [null, 0, 0];
   let words = '';
   let wordsTimer = 0;
 
   function person(event: Event): void {
     if (!event.isTrusted) return;
     touched = now();
-    if (event.type === 'touchmove') personUntil = touched + 150;
+    if (/^(?:touchmove|wheel|keydown)$/.test(event.type)) {
+      personUntil = touched + 150;
+      rolled = event.type !== 'touchmove';
+    }
   }
 
   const scrolling = (): Element => document.scrollingElement ?? root(document)!;
   function scrolled({ target }: Event): void {
     // 只看主要滚的那一块：整个网页，或占了大半个画面的一层。自己一直在滚的跑马灯不算。
-    if (now() < personUntil && (target === document || (target instanceof Element && target.clientWidth * target.clientHeight >= (window.innerWidth * window.innerHeight) / 2))) personUntil = now() + 150;
+    const el = target === document ? scrolling() : target as Element;
+    if (target !== document && el.clientWidth * el.clientHeight < (window.innerWidth * window.innerHeight) / 2) return;
+    const was = roller === target ? top : (roller = target, el.scrollTop);
+    top = el.scrollTop;
+    if (now() >= personUntil) return;
+    personUntil = now() + 150;
+    if (rolled && (down = Math.max(0, down + top - was)) > YIELD) {
+      down = 0;
+      line.say({ kind: 'swiped' });
+    }
   }
 
   function selecting(): void {
@@ -1026,6 +1048,7 @@ export function inside(line: InsideLine): void {
   const PERSON = ['wheel', 'touchmove', 'touchstart', 'pointerdown', 'pointerup', 'pointercancel', 'keydown'];
   function attend(): void {
     const talk = hearing.words || pointing;
+    [roller, top] = [document, scrollY];
     for (const type of PERSON) (hearing.press || talk ? listen : unlisten)(window, type, person, { capture: true, passive: true });
     (hearing.press ? listen : unlisten)(window, 'scroll', scrolled, { capture: true, passive: true });
     (talk ? listen : unlisten)(document, 'selectionchange', selecting);

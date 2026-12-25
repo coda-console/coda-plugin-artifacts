@@ -117,9 +117,9 @@ let covered = Selector(("_setWindowOcclusionDetectionEnabled:"))
       (view as Any as? NSTextInputClient)?.insertText(it["text"] as! String, replacementRange: NSRange(location: NSNotFound, length: 0))
       after(30, done)
     case "key":
-      let (name, code): (String, UInt16) = ["ArrowUp": ("\u{f700}", 126), "ArrowDown": ("\u{f701}", 125)][it["key"] as? String ?? ""] ?? ("\u{1b}", 53) // 别的都当 Escape
+      let (name, code): (String, UInt16) = ["ArrowUp": ("\u{f700}", 126), "ArrowDown": ("\u{f701}", 125), "PageDown": ("\u{f72d}", 121), "\\": ("\\", 42)][it["key"] as? String ?? ""] ?? ("\u{1b}", 53) // 别的都当 Escape
       for type in [NSEvent.EventType.keyDown, .keyUp] {
-        let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: code == 53 ? [] : [.function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: it["meta"] as? Bool == true ? .command : code == 53 || code == 42 ? [] : [.function, .numericPad], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                      context: nil, characters: name, charactersIgnoringModifiers: name, isARepeat: false, keyCode: code)!
         if type == .keyDown { view.keyDown(with: event) } else { view.keyUp(with: event) }
       }

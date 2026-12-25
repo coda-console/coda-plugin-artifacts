@@ -350,6 +350,83 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     return `${kinds.length} 种${busy}`;
   };
 
+  all['开始用网页'] = async (fail) => {
+    const long = document.createElement('div');
+    long.style.height = '3000px';
+    document.body.append(long);
+    const box2 = document.createElement('section');
+    box2.innerHTML = '<input id="i1" value="字"><textarea id="i2">字</textarea><select id="i3"><option>一</option></select><div id="i4" contenteditable>能写的<b>一段</b></div><button id="i5">按钮</button><p id="i6">一段字</p><div id="i7" contenteditable="false">不能写</div>';
+    scrollTo(0, 200); await wait(300); // 说要听以前滚过的不算，头一下就算
+    tell({ kind: 'listen', words: false, press: true });
+    const said = () => says.map(({ kind }) => kind).filter((one) => /^(?:pressed|swiped|tuck|down)$/.test(one)).join();
+    const [x, y] = [400, 300];
+    /** 停下来才算：滚轮的滚动是一帧一帧来的，过一阵才没有。 */
+    const calm = async () => { for (let [at, since] = [scrollY, performance.now()]; performance.now() - since < 260; await wait(20)) if (scrollY !== at) [at, since] = [scrollY, performance.now()]; };
+    const roll = async (...all) => { for (const by of all) { const from = scrollY; await act({ type: 'wheel', x, y, by }); await until(() => scrollY !== from, 300); await calm(); } };
+    /** 从头数：往回滚一段，攒着的就减没了。 */
+    const fresh = async () => { scrollTo(0, 1500); await calm(); await roll(-120); says.length = 0; };
+    await roll(60); if (said() !== 'swiped') fail('头一下', said(), scrollY);
+    await fresh();
+    await roll(30); if (said() !== '') fail('才滚 30', said(), scrollY);
+    await roll(30); if (said() !== 'swiped') fail('一共过了 48', said(), scrollY);
+    await fresh(); await roll(-300); if (said() !== '') fail('往回滚', said());
+    await fresh(); await roll(40, -40, 40); if (said() !== '') fail('来回滚不攒', said());
+    // 不是人滚的：网页自己跳、慢慢滚，外面叫它滚过去
+    await fresh(); scrollBy(0, 400); await calm(); if (said() !== '') fail('网页自己跳', said());
+    scrollBy({ top: 300, behavior: 'smooth' }); await calm(); if (said() !== '') fail('网页自己慢慢滚', said());
+    scrollTo(0, 2600); await calm(); tell({ kind: 'reveal', at: { n: nOf($('signup')) } }); await until(() => heardOf('revealed')[0]); await calm();
+    tell({ kind: 'reveal', at: { n: nOf($('end')) } }); await calm(); if (said() !== '') fail('外面叫它滚过去', said());
+    await roll(20); if (said() !== '') fail('自己跳过的不算进来', said());
+    // 只看主要滚的那一层
+    long.innerHTML = '<div id="small" style="height:150px;overflow:auto"><div style="height:2000px"></div></div><div id="big" style="height:560px;overflow:auto"><div style="height:2000px"></div></div>';
+    for (const [name, want] of [['small', ''], ['big', 'swiped']]) {
+      const el = $(name); el.scrollIntoView({ block: 'center' }); await calm(); says.length = 0;
+      const { x: ex, y: ey, height } = box(el);
+      for (let i = 0; i < 3; i += 1) { await act({ type: 'wheel', x: ex + 100, y: ey + height / 2, by: 60 }); await wait(250); }
+      if (el.scrollTop < 100) fail('没滚起来', name, el.scrollTop);
+      if ((said() === '') !== (want === '')) fail('哪一层', name, said());
+    }
+    long.innerHTML = '';
+    // 键盘翻页
+    document.activeElement.blur(); await fresh(); await act({ type: 'click', x: 700, y: 300 }); says.length = 0;
+    const from = scrollY; await act({ type: 'key', key: 'PageDown' }); await calm();
+    const paged = scrollY - from; // WebKit 的台子发不出翻页时是 0
+    if (paged > 48 && !/^swiped(?:,swiped)*$/.test(said())) fail('键盘翻页', said(), paged);
+    // 随便来回滚：和停下来以后一段一段加的笨办法一样
+    let seed = 7; const next = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let round = 0; round < 5; round += 1) {
+      await fresh();
+      let sum = 0;
+      for (let i = 0; i < 7 && sum <= 48; i += 1) {
+        const [at, by] = [scrollY, Math.round(next() * 34 + 6) * (next() < 0.35 ? -1 : 1)];
+        await roll(by); sum = Math.max(0, sum + scrollY - at);
+        if ((said() !== '') !== (sum > 48)) fail('随便滚', round, i, sum, said());
+      }
+    }
+    // 点进能打字的地方；别的只算按了一下
+    $('hero').before(box2); scrollTo(0, 0); await calm();
+    for (const [id, want] of [['i1', true], ['i2', true], ['i4', true], ['i5', false], ['i6', false], ['i7', false], ['i3', true]]) {
+      says.length = 0; const [px, py] = [box($(id)).x + 8, box($(id)).y + box($(id)).height / 2];
+      await act({ type: 'click', x: px, y: py }); await until(() => heardOf('pressed')[0], 500); await wait(30);
+      if (said() !== `pressed${want ? ',swiped' : ''}`) fail('点', id, said());
+      if (id === 'i3') { await act({ type: 'key', key: 'Escape' }); await wait(60); }
+    }
+    // ⌘\：网页用掉了的不说；在指的时候也说
+    const slash = async (meta = true) => { says.length = 0; await act({ type: 'key', key: '\\', meta }); await wait(60); return said(); };
+    document.activeElement.blur(); await act({ type: 'click', x: box($('i6')).x + 8, y: box($('i6')).y + 8 });
+    if (await slash() !== 'tuck') fail('⌘\\', said());
+    if (await slash(false) !== '') fail('没按 ⌘', said());
+    const eat = (event) => event.preventDefault();
+    addEventListener('keydown', eat); if (await slash() !== '') fail('网页自己用掉了', said()); removeEventListener('keydown', eat);
+    dispatchEvent(new KeyboardEvent('keydown', { key: '\\', metaKey: true })); await wait(60); if (said() !== '') fail('网页自己发的', said());
+    tell({ kind: 'point', on: true }); if (await slash() !== 'tuck') fail('在指的时候', said());
+    tell({ kind: 'point', on: false });
+    // 没说要听就不数
+    tell({ kind: 'listen', words: false }); await fresh(); await roll(80); if (said() !== '') fail('没说要听', said());
+    long.remove(); box2.remove();
+    return `键盘翻了 ${Math.round(paged)}`;
+  };
+
   all['几个字'] = async (fail) => {
     tell({ kind: 'skin', css: `${SKIN}.ring.few{outline:none}.ring.few>i{outline:2px solid #2563eb}` });
     const p = $('phrase');

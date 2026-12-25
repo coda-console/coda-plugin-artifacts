@@ -9,9 +9,9 @@ import { handScript } from './inside-script.mjs';
 const flags = new Set(process.argv.slice(2).filter((one) => one.startsWith('--')));
 const only = process.argv.slice(2).filter((one) => !one.startsWith('--'));
 const touch = flags.has('--touch');
-const STEPS = ['贴着走', '不挂到别的上', '不挂到别的上 2', '不挂到别的上 3', '指一处', '标记点得到', '不碰网页', '选中的字', '滚过去', '当场换', '快不快', '网页整个重写', '改写了浏览器的方法', '手指', '空处', '一圈一圈', '跟着那一点', '跟着那一点 2', '跟着那一点 3', '看穿盖层', '连着指', '几个字', '划和空处', '没写body', '没写body 2'];
-const FINE = new Set(['空处', '一圈一圈', '跟着那一点', '看穿盖层', '连着指', '几个字', '划和空处']); // 在另一页上（inside-fine.mjs）
-const MOUSE = new Set(['选中的字', '指一处', '连着指']); // 有悬停、拖选、焦点的只用鼠标跑
+const STEPS = ['贴着走', '不挂到别的上', '不挂到别的上 2', '不挂到别的上 3', '指一处', '标记点得到', '不碰网页', '选中的字', '滚过去', '当场换', '快不快', '网页整个重写', '改写了浏览器的方法', '手指', '空处', '一圈一圈', '跟着那一点', '跟着那一点 2', '跟着那一点 3', '看穿盖层', '连着指', '几个字', '划和空处', '没写body', '没写body 2', '开始用网页'];
+const FINE = new Set(['空处', '一圈一圈', '跟着那一点', '看穿盖层', '连着指', '几个字', '划和空处', '开始用网页']); // 在另一页上（inside-fine.mjs）
+const MOUSE = new Set(['选中的字', '指一处', '连着指', '开始用网页']); // 有悬停、拖选、焦点的只用鼠标跑
 const FINGER = new Set(['手指', '划和空处']); // 只用手指跑
 
 const hand = await handScript();
@@ -50,7 +50,7 @@ async function run(browser, step) {
 const browser = await (flags.has('--webkit') ? webkit() : chrome({ touch }));
 try {
   // Chrome 里几页一起跑；看快慢、看惯性的最后单独跑。WebKit 只有一个窗口，挨个来。
-  const ALONE = ['划和空处', '快不快'];
+  const ALONE = ['划和空处', '开始用网页', '快不快'];
   const queue = steps.filter((one) => !ALONE.includes(one));
   await Promise.all(Array.from({ length: flags.has('--webkit') ? 1 : 4 }, async () => {
     while (queue.length > 0) await run(browser, queue.shift());

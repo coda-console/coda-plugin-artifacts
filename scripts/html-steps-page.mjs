@@ -101,6 +101,64 @@ export function steps(h) {
       },
     },
     {
+      id: 'use', title: '开始用网页就告诉外框：往下滚过 48、点进输入框；改了文件、整页重来、滚过去看一处都不算；在指的时候说在指，不说开始用；⌘\\ 转出去；静态的样子也一样',
+      async run() {
+        const CHROME = 'window.__codaArtifacts.chrome';
+        // 记下外框听到的几句，照样交给它
+        const spy = () => run(`(() => { const chrome = ${CHROME}; window.__told = []; for (const name of ['swiped', 'aside']) { const own = chrome.motion[name]; chrome.motion[name] = (...all) => { window.__told.push([name, ...all].join(' ')); own?.(...all); }; } const own = chrome.toggleTucked; chrome.toggleTucked = () => { window.__told.push('tuck'); own?.(); }; })()`);
+        const told = async () => (await run('window.__told.splice(0)')).join();
+        const wheel = async (by) => { await h.act({ type: 'wheel', x: 200, y: 420, by }); await h.sleep(350); };
+        const more = '<p><input id="who" placeholder="名字"></p><div style="height:1200px">长长的一段</div>';
+        const name = await h.open(h.samplePage({ more }));
+        await spy();
+        await h.sleep(300);
+        assert.equal(await told(), '', '打开时不说');
+        if (IOS) { // 手指的归「away」那一步；在指照样说，外框自己不理
+          await h.click('[data-id="point"]');
+          await until('说在指', async () => (await told()) === 'aside true');
+          await h.click('[data-id="point"]');
+          return void await until('说放下了', async () => (await told()) === 'aside false');
+        }
+        await wheel(30);
+        assert.equal(await told(), '', '才滚 30');
+        await wheel(40);
+        assert.match(await told(), /^swiped(?:,swiped)*$/, '一共过了 48');
+        const at = () => inside('scrollY');
+        const was = await at();
+        await h.write(name, h.samplePage({ more: `${more}<section><h2>又一节</h2></section>` }));
+        await until('整页重来了，滚到哪还在哪', async () => (await inside("document.body.textContent.includes('又一节')").catch(() => false)) && Math.abs((await at()) - was) < 2);
+        await h.sleep(500);
+        assert.equal(await told(), '', '整页重来不算');
+        await inside('scrollTo(0, 0)');
+        await h.touch('#who');
+        await until('点进输入框', async () => (await told()) === 'swiped');
+        await h.touch('#join', 0, { fx: 0.8, fy: 0.8 });
+        await h.sleep(300);
+        assert.equal(await told(), '', '点别处不算');
+        await h.act({ type: 'key', key: '\\', meta: true });
+        await until('⌘\\ 转出来', async () => (await told()) === 'tuck');
+        await h.click('[data-id="point"]');
+        await until('在指', async () => (await told()) === 'aside true');
+        await wheel(200);
+        assert.equal(await told(), '', '在指的时候滚，是在找要指的');
+        await h.touch('h1');
+        await until('指中了', () => run(`Boolean(${DESK}.pointing.get().picked)`));
+        assert.equal(await told(), '', '指中了还在指');
+        await h.click('[data-id="point"]');
+        await until('放下', async () => (await told()) === 'aside false');
+        h.net.frames = 'update';
+        await h.visit(name, { wait: false });
+        await until('静态的样子', () => run("[...document.querySelector('.hp-page').querySelectorAll('*')].some((node) => node.shadowRoot?.textContent.includes('周末去露营'))"));
+        await spy();
+        await wheel(30);
+        assert.equal(await told(), '', '静态的，才滚 30');
+        await wheel(60);
+        assert.match(await told(), /^swiped(?:,swiped)*$/, '静态的样子上滚也算');
+        h.net.frames = 'yes';
+        await h.visit('first.html');
+      },
+    },
+    {
       id: 'away', title: 'iPhone：划了四角就藏，停下来不回来；点空处才出来，点按钮、链接不出来；画布上停一秒才出来；在指的时候点按不拿来叫它们',
       async run() {
         if (!IOS) return '只有 iPhone 这样';

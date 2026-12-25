@@ -98,6 +98,8 @@ export async function launch({ args = [], scale = null } = {}) {
         End: { code: 'End', keyCode: 35 },
         Home: { code: 'Home', keyCode: 36 },
         Tab: { code: 'Tab', keyCode: 9 },
+        PageDown: { code: 'PageDown', keyCode: 34 },
+        '\\': { code: 'Backslash', keyCode: 220 },
       };
       // 修饰键位：Alt 1、Ctrl 2、Meta 4、Shift 8。
       async function key(name, { modifiers = 0 } = {}) {

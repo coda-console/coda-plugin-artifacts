@@ -25,7 +25,8 @@
 - `pins(moved)` 是各路画着的标记现在占着哪几块（只有选中了东西时在量），贴着的条照它让开。标记摆在哪几个数在 editor-kit 的 `frame/pins`：一整样的在右上角外面，几个字的在字的右上。
 - `select`、`selected()` 只有一处，归 `pointing.ts` 和 `remarks.ts`。`ring(at, up)`、`reveal(at, { top, bottom })` 问一句答一句。
 - 位置都是页面坐标，那块地方变了大小、挪了，会按新的再告诉一次。
-- 手指在网页里的动静外框看不见，由这里转告（`src/fingers.ts`，在跑的由框里的手报，静态样子由 `src/still-fingers.ts` 报）：划过 8px 四角藏，点了空处一起出来；画布上、网页自己拦下来的分不清，等一秒没再碰才算。在指的时候点按不拿来叫它们。
+- 人怎么用网页，外框看不见，由这里转告（`src/fingers.ts`，在跑的由框里的手报，静态样子由 `src/still-fingers.ts` 报）。iPhone：划过 8px 四角藏，点了空处一起出来；画布上、网页自己拦下来的分不清，等一秒没再碰才算；在指的时候点按不拿来叫它们。Mac：往下滚过 48px、点进输入框叫 `motion.swiped()`，在指的时候滚是在找要指的，不叫；焦点在网页里时按的 ⌘\，网页没用掉就叫 `toggleTucked()`（静态样子没有焦点，直接到外框）。
+- 在指的时候叫 `motion.aside(true)`，放下叫 `aside(false)`，两种设备都叫；外框整套收起时（`state.tucked`）把指的放下（`src/chrome/point.ts`）。
 - `why(anchor, props?)`：这个锚说的那一处，样子由哪条样式决定、那是第几版；答不出是 `null`，不报错。`words` 是能直接给人看、记进批注的几句话。只猜得出在哪的锚不答。
 - `on('state' | 'shown' | 'file' | 'heard' | 'selected' | 'failed', …)`；`heard` 是框里的手说的，形状见 `editor-kit/src/frame/inside-talk.ts`。
 

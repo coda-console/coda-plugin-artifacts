@@ -835,7 +835,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 换不了的：标签的先后、嵌套、注释、doctype 变了；脚本、模板、`<noscript>`、`<textarea>`、下拉框里的字变了；`<script>`、`<link>`、`<meta>`、音视频、`<canvas>` 的属性，`on…`、`type` 这类改了浏览器不会重来一遍的属性变了；页面有脚本时 `data-…` 变了；动到没有编号、或编号不止一份的标签。
 - 只有一个样式块不一样时不解析第二份，拖着调用得起。
 
-**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。处处都带的这一份不超过 32 KB，用到才要的另放，用 `{ kind: 'add' }` 送进去：`inside-few.ts`（产物 `lib/oa/page-few.mjs`）描到里面几个字，页面说到带 `few` 的一处时自己送，一个框一回；没送到、网页不许跑、字找不到了，描它所在的整样。`listen` 带 `press` 时报人按了网页一下（`pressed`）和手指按下、划过 8px（`down`、`swiped`）；手指的 `pressed` 带 `on`：`empty` 点在空处，`unsure` 分不清（画布上、网页拦下来的），不带的是点在有自己用处的东西上，或惯性没停、按久了、选着字。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
+**框里的那只手**（`vendor/open-artifacts/packages/editor-kit/src/frame/inside.ts`）：跟着引导脚本进框，认编号、描边、画标记、报位置、照 `patchOf` 的结果换。两边说的话写在同目录的 `inside-talk.ts`，选哪一样的规则在 `inside-pick.ts`。指中了、按了 Escape 都不会自己停，停不停由外面定。处处都带的这一份不超过 32 KB，用到才要的另放，用 `{ kind: 'add' }` 送进去：`inside-few.ts`（产物 `lib/oa/page-few.mjs`）描到里面几个字，页面说到带 `few` 的一处时自己送，一个框一回；没送到、网页不许跑、字找不到了，描它所在的整样。`listen` 带 `press` 时报人按了网页一下（`pressed`）和手指按下、划过 8px（`down`、`swiped`）；手指的 `pressed` 带 `on`：`empty` 点在空处，`unsure` 分不清（画布上、网页拦下来的），不带的是点在有自己用处的东西上，或惯性没停、按久了、选着字。`swiped` 就是「开始用网页了」：滚轮、键盘往下一共滚过 48px，鼠标点进输入框、能打字的地方，也说这一句；网页自己滚的、外面叫它滚过去的不算。按了 ⌘\ 而网页自己没用掉的说 `tuck`。浏览器里的检查：`node scripts/harness-inside.mjs`，加 `--webkit` 用系统的 WebKit，加 `--touch` 用手指。
 
 ### 服务
 

@@ -170,9 +170,15 @@ export type InsideSays =
    * 网页把这一下拦下来了）。不带的都不是空处：按钮、链接、输入框这些，惯性还没停时的一下，按住超过半秒，选中了字。
    */
   | { kind: 'pressed'; on?: 'empty' | 'unsure' }
-  /** 手指按下了、划过 8px 了（一次手势一回，网页滚不动也说；浏览器接管了滚动也说）。在指的时候也说。 */
+  /** 手指按下了。在指的时候也说。 */
   | { kind: 'down' }
+  /**
+   * 开始用网页了。手指：划过了 8px（一次手势一回，网页滚不动也说；浏览器接管了滚动也说）。滚轮、键盘：往下一共滚过了 48px（往回滚的减掉，
+   * 说过就从头数；网页自己滚的、外面叫它滚过去的不算）。鼠标：点进了输入框、能打字的地方。在指的时候也说。
+   */
   | { kind: 'swiped' }
+  /** 按了 ⌘\，网页自己没用掉（`preventDefault`）。在指的时候也说。 */
+  | { kind: 'tuck' }
   | { kind: 'mark'; id: string; rect: Rect }
   /** 选中的、要跟的几处现在的位置，整份说；看不见是 `null`。滚出画面不算看不见，位置在视口外面。 */
   | { kind: 'where'; select: Placed | null; places: { id: string; rect: Placed | null }[] }
@@ -241,6 +247,7 @@ export function readInside(data: unknown): InsideSays | undefined {
       case 'point-end':
       case 'down':
       case 'swiped':
+      case 'tuck':
         return true;
       case 'pressed':
         return it.on === undefined || it.on === 'empty' || it.on === 'unsure';
