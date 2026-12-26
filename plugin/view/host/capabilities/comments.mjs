@@ -5,7 +5,7 @@
 // - describeView（OA 契约之外，我们加的）：编辑器登记一个「现在正看着哪里」的函数；每次交给 agent（单条、全部、重发）时现取一次随请求带去，
 //   模块写进那一封信，不存。没登记、取不出就不带。
 // - 别处（agent 工具、另一页）改了：模块在事件流里推 { type: 'comments', rev }（db.mjs 交给 take），rev 比手里的新就重新列出，
-//   把全部线程交给 onChange。db 交来快照时（启动、续不上后经请求重取）也重新列出（断线时可能漏了）。列出的结果按 rev 只往前走，快照之后重新算起。
+//   把全部线程交给 onChange。db 交来快照时（启动、续不上后经请求重取）也重新列出（断线时可能漏了）。列出的结果按 rev 只往前走，模块重启过（快照的 epoch 变了）就重新算起。
 // - 记住还没读到的版本（事件里的 rev），快照后、第一次列出前则是「不知道最新版本」：手里的已知过期。
 //   过期时 list 也先重新列出；列出失败就过一会儿再试（0.25～5 秒逐次加长），直到取到这个版本或更新的为止。
 // - handout（OA 契约之外，我们加的可选成员）：「全部发给助手」。每个线程在流程的哪一站取自 GET /queue（草稿、待交、已交出、处理中、已关闭），
@@ -74,6 +74,7 @@ export function connectComments({ id, session, target = () => session, recipient
   let loading = null;
   let again = false;
   let wanted = -1; // 事件里见过的最新版本
+  let epoch; // 上一份快照的
   let unsure = true; // 不知道最新版本（还没列出过，或 db 又取了一份快照），列出成功才清
   let failures = 0;
   let retry = null;
@@ -356,7 +357,9 @@ export function connectComments({ id, session, target = () => session, recipient
     if (event.type === 'comments') wanted = Math.max(wanted, event.rev);
     else if (event.type === 'snapshot') {
       unsure = true;
-      rev = wanted = -1; // 可能是换过进程的模块，推过却没写进盘的没了，rev 会比手里的小：以它现在回答的为准
+      // 模块重启过，推过却没写进盘的没了，rev 会比手里的小：以它现在回答的为准。没重启过的只往前走，路上那份旧的不盖掉刚写下的。
+      if (event.epoch !== epoch) rev = wanted = -1;
+      epoch = event.epoch;
     } else if (event.type !== 'queue') return;
     refreshStations().catch(() => {});
     if (stale()) refresh().catch(() => {});
