@@ -436,6 +436,17 @@ test('锚：一次删掉说的那几个字、又把两行并成一行——助�
   }
 });
 
+test('人选中的一段：Windows 换行的文件里前面有很多行，行号照样说得出，和位置那句话是同一处', () => {
+  const page = `${'abcdefghij\n'.repeat(15)}\n这是唯一的短句\n接着第二行\n末行\n`;
+  for (const quote of ['这是唯一的短句', '这是唯一的短句\n接着第二行']) {
+    const at = page.indexOf(quote);
+    const selected = { text: makeAnchor(page, at, at + quote.length) };
+    const says = (text) => markdownFormat.focusForAgent({ selected }, new Map([[TEXT_PATH, { text }]])).selected;
+    assert.deepEqual([says(page).from, says(page).to], [17, 16 + quote.split('\n').length]);
+    assert.deepEqual(says(page.replaceAll('\n', '\r\n')), says(page));
+  }
+});
+
 test('锚：从前照 \\r\\n 记下的长引文，正文没变就还是确定的；助手改写了里面一句，照样跟过去；真的变了才说是猜的', async (t) => {
   const crlf = (text) => text.replaceAll('\n', '\r\n');
   const lines = Array.from({ length: 45 }, (_, i) => `第${i}行 包含中文与表情🌱。12345678901234567890`);

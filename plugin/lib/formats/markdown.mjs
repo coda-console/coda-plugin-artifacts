@@ -88,10 +88,14 @@ function brief(anchor) {
   return `${cut(flat, QUOTE_CHARS - QUOTE_TAIL)}…${/^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail}`;
 }
 
-/** 批注锚的位置描述。 */
-function where(source, record) {
+/** 账上（或画面报来）的锚在原文的哪里。行号、摘句都照这里的 `text`（换行统一成 \n）算。 */
+function seek(source, record) {
   const [text, anchor] = [unix(source), modern(source, record)];
-  const found = locate(text, anchor);
+  return { text, anchor, found: locate(text, anchor) };
+}
+
+/** 批注锚的位置描述。 */
+function where({ text, anchor, found }) {
   const quote = oneLine(anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`, 60);
   const lost = `原文已经改过或删掉，定不到位置；${anchor.said === undefined ? `原引文「${quote}」` : `原来说的是「${oneLine(anchor.said, 60)}」`}`;
   if (!found) return lost;
@@ -287,18 +291,19 @@ export const markdownFormat = Object.freeze({
       answer.seeing = { from, to, ...(heading ? { heading } : {}) };
     }
     if (isAnchor(selected?.text)) {
-      const found = typeof text === 'string' ? locate(text, selected.text) : null;
+      const place = typeof text === 'string' ? seek(text, selected.text) : null;
+      const line = (at) => lineAt(place.text, at);
       answer.selected = {
         quote: brief(selected.text),
-        ...(found ? { from: lineAt(text, found.start), to: lineAt(text, Math.max(found.start, found.end - 1)) } : {}),
-        ...(typeof text === 'string' ? { where: where(text, selected.text) } : {}),
+        ...(place?.found ? { from: line(place.found.start), to: line(Math.max(place.found.start, place.found.end - 1)) } : {}),
+        ...(place ? { where: where(place) } : {}),
       };
     }
     return answer;
   },
   describeAnchor(thread, documents) {
     const text = body(documents) ?? '';
-    return isAnchor(thread.location?.text) ? where(text, thread.location.text) : `整份文档（共 ${lines(text).length} 行）`;
+    return isAnchor(thread.location?.text) ? where(seek(text, thread.location.text)) : `整份文档（共 ${lines(text).length} 行）`;
   },
   kit: markdownKit,
   panelGuide: '写法见技能 markdown 的 references/tweak-panel.md',
