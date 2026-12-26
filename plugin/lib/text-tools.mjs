@@ -12,7 +12,6 @@
 // - 这批改动碰到别的批注锚着的文字不拒绝，在结果里列出（touchedAnchors）；处理自己这一条批注时，它的锚跟到新文字上。
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from './errors.mjs';
-import { registeredFile } from './files.mjs';
 import { documentAt, readHistory } from './history.mjs';
 import { allFormats, formatOf } from './formats/index.mjs';
 import { TEXT_PATH } from './formats/text-file.mjs';
@@ -285,7 +284,7 @@ export function createTextTools({ host, buffer, comments }) {
       // 给了 item：和白板一样，登记、载入之前先核对（文件还没登记过就不可能有条目）。
       if (input.item !== undefined) {
         parseItem(input.item);
-        const known = await registeredFile(host, state, { session, path: input.file }).catch((error) => {
+        const known = await buffer.recorded({ session, path: input.file }).catch((error) => {
           if (error.code !== 'not_found') throw error;
           throw new BufferError('not_found', `没有这个条目：${input.item}（${input.file} 还没有任何条目）`);
         });

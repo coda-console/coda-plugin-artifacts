@@ -100,6 +100,9 @@ export const WRITING = 'writing';
 /** 外部改动并进来时记的一行的 type：{ type, changes: { 路径: 文件里的样子（删了为 null） } }，恢复时靠它算出磁盘上应该是什么。 */
 export const DISK = 'disk';
 
+/** 整本记录是从别处抄来的，抄完记的一行的 type：{ type, at, book, v, print, from: { file, book, rev, print } }（docs/module-api.md 第 17 节）。 */
+export const CARRIED = 'carried';
+
 const ACTORS = new Set(['person', 'agent', 'external']);
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof BlobRef);
 const isDocument = (value) => value === null || isRecord(value);
@@ -111,6 +114,9 @@ const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const isEntry = (entry) => isCount(entry.v) && entry.v > 0 && isName(entry.b) && isCount(entry.i) && isCount(entry.n)
   && isName(entry.path) && ACTORS.has(entry.actor) && typeof entry.at === 'string' && isSession(entry.session)
   && isDocument(entry.before) && isDocument(entry.after) && (entry.proposal === undefined || isRecord(entry.proposal));
+const isPrint = (value) => value === null || isName(value);
+const isCarried = (entry) => typeof entry.at === 'string' && isName(entry.book) && isCount(entry.v) && isPrint(entry.print)
+  && isRecord(entry.from) && isName(entry.from.file) && isName(entry.from.book) && isCount(entry.from.rev) && isPrint(entry.from.print);
 const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && ACTORS.has(entry.actor) && isSession(entry.session)
   && (entry.proposal === undefined || isRecord(entry.proposal));
 
@@ -120,12 +126,13 @@ const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && A
 async function readBatches(state, id) {
   const path = join(fileDir(state, id), 'ops.jsonl');
   const info = await stat(path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [] };
+  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [], carried: [] };
   const cached = logs.get(path);
   if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.result;
   const batches = new Map(); // 批编号 → { n, lines: Map<i, entry> }
   let written = null;
   const notes = [];
+  const carried = [];
   let disk = [];
   const unsettled = new Map(); // 批编号 → 批：还没有写回标记结清的、带写入编号的批
   const idle = []; // 内容没变的批记的写入编号：{ writeId, v, named, superseded? }
@@ -166,6 +173,7 @@ async function readBatches(state, id) {
       intent = null;
     }
     if (entry.type === OPERATION && isNote(entry)) notes.push(entry);
+    if (entry.type === CARRIED && isCarried(entry)) carried.push(entry);
     if (entry.type === undefined && isWriteId(entry.writeId) && isCount(entry.unversioned) && Array.isArray(entry.named) && entry.named.length > 0 && entry.named.every((path) => typeof path === 'string')) {
       // 和成版本的批一样看有没有进文件：它的内容在版本 unversioned 里，那一版还没写回的，记下等着。
       const one = { writeId: entry.writeId, v: entry.unversioned, named: entry.named };
@@ -187,12 +195,15 @@ async function readBatches(state, id) {
     versions.delete(first.v);
     versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), ...(isWriteId(first.writeId) && !superseded ? { writeId: first.writeId } : {}), entries });
   }
-  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded) };
+  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded), carried };
   logs.delete(path);
   logs.set(path, { size: info.size, mtimeMs: info.mtimeMs, result });
   if (logs.size > KEEP_LOGS) logs.delete(logs.keys().next().value);
   return result;
 }
+
+/** 这个文件的记录整本换掉了：读过的不算数。 */
+export const forgetHistory = (state, id) => logs.delete(join(fileDir(state, id), 'ops.jsonl'));
 
 // 快照目录读不了就当没有快照（只是缓存）。
 const listSnapshots = async (state, id) => (await readdir(snapshotsDir(state, id)).catch(() => []))
@@ -203,15 +214,15 @@ const listSnapshots = async (state, id) => (await readdir(snapshotsDir(state, id
  * 一个文件的全部版本：{ versions（写完整的批，按 v 排序：{ v, at, actor, session, restoredFrom?, entries }）, snapshots（可用的快照版本号）,
  * head（最新的 v，没有为 0）, written（最后一个写回标记 { hash, v }，没有为 null）, notes（没产生版本的提交记的行）,
  * disk（最后一个写回标记之后记的外部改动：按先后的 { 路径: 文件里的样子 }）, intent（说不准写成了没有的写回，见 readBatches）,
- * idle（内容没变的批记的写入编号 { writeId, v, named }，不认的已去掉）, format（这个文件的格式适配器） }。
+ * idle（内容没变的批记的写入编号 { writeId, v, named }，不认的已去掉）, carried（来历，一次一行，按先后）, format（这个文件的格式适配器） }。
  * `format` 是调用方已经持有的格式适配器（缓冲层）；不给时按文件登记的路径找，读不到 meta.json 抛 not_found。ops.jsonl 读不了抛出。
  */
 export async function readHistory(state, id, format) {
-  const [{ versions, written, notes, disk, intent, idle }, snapshots, adapter] = await Promise.all([
+  const [{ versions, written, notes, disk, intent, idle, carried }, snapshots, adapter] = await Promise.all([
     readBatches(state, id), listSnapshots(state, id), format ?? readMeta(state, id).then(({ path }) => formatOf(path)),
   ]);
   const known = new Set(versions.map((version) => version.v));
-  return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, format: adapter };
+  return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, format: adapter };
 }
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);

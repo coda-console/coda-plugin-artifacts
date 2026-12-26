@@ -25,7 +25,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mergePatch } from './buffer.mjs';
 import { BufferError } from './errors.mjs';
-import { readMeta, registeredFile, workspaceOf } from './files.mjs';
+import { readMeta, workspaceOf } from './files.mjs';
 import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
 import { boardFormat } from './formats/board.mjs';
 import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, isUploadSource, orderedIds, uploadSource } from './formats/board-elements.mjs';
@@ -124,7 +124,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   // board@1 只收白板：按给的路径和解开链接后的真实路径认格式，别的格式报 not_board，不登记、不载入，状态不动。
   const boardFileOf = async (input, session) => buffer.open({ session, path: input.file, only: boardFormat });
   // 只读的版本操作：凭登记信息找文件，不要求文件还在（规则同不给文件时的 versions）。
-  const recordedFile = (input, session) => registeredFile(host, state, { session, path: input.file });
+  const recordedFile = (input, session) => buffer.recorded({ session, path: input.file });
   const state = host.stateDir;
   const runtime = runtimeFor(buffer, state);
   // 改动告知和锚点提示（notice.mjs）：读取位置存在状态目录里，和视图的路由共用同一份存储（seen.mjs 的 seenFor）。

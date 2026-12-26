@@ -19,6 +19,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileDir, writeAtomic } from './files.mjs';
+import { isReplaced, turnOf, writeIn } from './turns.mjs';
 
 export const SEEN_FILE = 'seen.json';
 export const MAX_SEEN = 200;
@@ -103,24 +104,27 @@ export function createSeen({ state, buffer }) {
 
   async function load(id) {
     if (cache.has(id)) return cache.get(id);
+    const turn = turnOf(fileDir(state, id));
     const read = await readSeen(state, id);
-    if (read.ok) return { agents: read.agents, views: read.views, dirty: false, damaged: false };
-    return { ...emptyEntry(), damaged: read.damaged };
+    if (read.ok) return { turn, agents: read.agents, views: read.views, dirty: false, damaged: false };
+    return { ...emptyEntry(), turn, damaged: read.damaged };
   }
   // 内存里的位置不用留了（和磁盘一样、也没有等确认的告知）就丢掉。
   const settle = (id, entry) => {
+    if (entry.turn !== turnOf(fileDir(state, id))) return; // 说的是换掉的那本记录
     if (entry.dirty || holding(entry)) cache.set(id, entry);
     else if (cache.get(id) === entry) cache.delete(id);
   };
 
   async function save(id, entry, { strict }) {
     try {
-      await writeAtomic(pathOf(id), JSON.stringify(checkSeen(buildSeen(entry)), null, 2) + '\n'); // 写出前自检：写不出不合法的文件
+      const text = JSON.stringify(checkSeen(buildSeen(entry)), null, 2) + '\n';
+      await writeIn(fileDir(state, id), entry.turn, () => writeAtomic(pathOf(id), text)); // 写出前自检：写不出不合法的文件
       entry.dirty = holding(entry); // 有等确认的告知时，磁盘落后内存是对的
       entry.damaged = false;
     } catch (error) {
       if (strict) throw error;
-      if (error.code !== 'ENOENT') console.warn(`读取位置没写进 ${pathOf(id)}：${error.message}`);
+      if (error.code !== 'ENOENT' && !isReplaced(error)) console.warn(`读取位置没写进 ${pathOf(id)}：${error.message}`);
     }
   }
 
@@ -165,6 +169,8 @@ export function createSeen({ state, buffer }) {
       if (entry) settle(id, entry);
     });
   });
+
+  buffer.onReplace?.((id) => cache.delete(id)); // 记录整本换掉了（carry.mjs）：位置说的是旧那本的版本
 
   return {
     step,

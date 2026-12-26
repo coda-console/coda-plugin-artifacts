@@ -28,13 +28,14 @@ import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError, reusedOperation } from './errors.mjs';
-import { confine, fileDir, isTempOf, readMeta, registerFile, sha256, tempPathOf, writeMeta } from './files.mjs';
+import { confine, fileDir, isTempOf, locateFile, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
 import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
+import { carryFrom, findPredecessor } from './carry.mjs';
 import { fits } from './text/spans.mjs';
 
 export { mergePatch };
@@ -124,11 +125,13 @@ function checkWrites(writes, format) {
  * keepEvents、keepEventBytes 每个文件留多少条、多少字节的事件供重连补发（哪个先到算哪个；单条超过字节上限的不留，重连收到 reset）；
  * keepReceiptBytes 每个文件的写回执里文档最多占多少字节，超了把旧回执里版本记录读得回来的文档丢掉，重交时再读。
  * quietMs、quietLimitMs、clock：等文件静下来用的两个时长和计时器（测试给手动的）。
+ * carrying：接上一份的记录时，每一步做之前叫一声（见 carry.mjs 的 step；测试在那里断开、夹别的事）。
  */
-export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
+export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, carrying, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
   const rebuildable = new WeakMap(); // 写回执 → 它的文档里版本记录读得回来的路径（这一批在版本里改了的）
   const loaded = new Map(); // 文件编号 → Promise<Board>
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号, { closing })
+  const replaceListeners = new Set(); // 文件的记录整本换掉的那一刻调用（carry.mjs）：listener(文件编号)，里面不能有等待
   const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, version, changes: [{ path, before, after }], item })
   let closing = null; // close() 的那一次结果；有了它，所有入口一律 unavailable
   const unavailable = () => new BufferError('unavailable', '插件正在关闭');
@@ -138,15 +141,18 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     return fn(...args);
   };
 
+  function reload(id, take) {
+    const loading = load(id, take);
+    loaded.set(id, loading);
+    loading.catch(() => loaded.get(id) === loading && loaded.delete(id));
+    return loading;
+  }
+
   // 载入中的、已载入的都复用；拿到时它刚好被释放了就重新载入。
   async function board(id) {
     for (;;) {
       if (closing) throw unavailable();
-      if (!loaded.has(id)) {
-        const loading = load(id);
-        loaded.set(id, loading);
-        loading.catch(() => loaded.get(id) === loading && loaded.delete(id));
-      }
+      if (!loaded.has(id)) reload(id);
       const loading = loaded.get(id);
       const one = await loading;
       if (loaded.get(id) === loading) {
@@ -155,6 +161,13 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       }
     }
   }
+
+  const textOf = async (meta) => {
+    await confine(meta);
+    const { text } = await readWithKey(join(meta.checkout, meta.path), formatOf(meta.path).decode);
+    if (text === null) throw new BufferError('not_found', `文件不存在：${meta.path}`);
+    return text;
+  };
 
   const unwritten = (id, format) => readHistory(state, id, format).then(({ head, written }) => head > (written?.v ?? 0), () => true);
 
@@ -178,7 +191,30 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
-  async function load(id) {
+  const CHANGED = '那边或这里刚有变化，接不上了';
+
+  /**
+   * 载入之前看看有没有上一份的记录可以接着用（docs/module-api.md 第 17 节）。`take`：人点了的那一次，findPredecessor 的回答；不给就自己找，只接不用问人的。
+   * 回答接上了没有。出错不挡着打开：照现在的记录载入。
+   */
+  async function carryOn(meta, text, take) {
+    try {
+      const found = take ?? await findPredecessor(state, meta, text);
+      if (!found || !(take || found.auto)) return false;
+      return await carryFrom(state, meta, found, {
+        ...(carrying ? { step: carrying } : {}),
+        flipped() {
+          for (const listener of replaceListeners) listener(meta.id);
+        },
+      });
+    } catch (error) {
+      console.warn(`上一份的批注和版本没接过来（${meta.path}）：${error.stack ?? error.message}`);
+      return false;
+    }
+  }
+
+  // `take`：见 carryOn；接上了没有记在它的 done 上。
+  async function load(id, take) {
     const meta = await readMeta(state, id);
     await confine(meta);
     const absolute = join(meta.checkout, meta.path);
@@ -198,6 +234,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     if (format.partialReads && text !== null && sha256(text) !== meta.hash && await unwritten(id, format)) ({ text, key } = await readQuiet(absolute, format.decode));
     if (text === null) throw new BufferError('not_found', `文件不存在：${meta.path}`);
     const parsed = format.parse(text);
+    const done = await carryOn(meta, text, take);
+    if (take) take.done = done;
     const one = new Board({ meta, format, absolute, dir, name, parsed, hash: sha256(text) });
     one.seenKey = key;
     await one.recover(text);
@@ -1352,6 +1390,18 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       }
     }
 
+    // 没写回的现在就写一次，等它办完。
+    async flush() {
+      this.flushing += 1;
+      try {
+        // 推迟的那一次办的就是这件事，不另做一遍。到了上限时不用等，它可能已经排进队、不在 resumption 上了：直接再写回一次。
+        const write = () => this.writeBack();
+        await this.patiently(write, (expired) => (expired ? LATER : this.resumption ?? this.enqueue(write)));
+      } finally {
+        this.flushing -= 1;
+      }
+    }
+
     scheduleWrite() {
       clearTimeout(this.writeTimer);
       this.writeTimer = setTimeout(() => {
@@ -1678,16 +1728,30 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
+  /**
+   * 校验、登记并载入一个文件（`only`：只收这个格式，见 registerFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
+   * 视图启动是 /open 再 /snapshot，这样第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）。/snapshot 本身每次请求都要，不在每次读时核对。
+   */
+  const open = live(async ({ session, path, only }) => {
+    const meta = await registerFile(host, state, { session, path, only });
+    const one = await board(meta.id);
+    await one.settled(() => one.verifyDisk());
+    return { ...one.meta, hash: one.diskHash };
+  });
+
   return {
+    open,
     /**
-     * 校验、登记并载入一个文件（`only`：只收这个格式，见 registerFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
-     * 视图启动是 /open 再 /snapshot，这样第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）。/snapshot 本身每次请求都要，不在每次读时核对。
+     * 只看记录的（批注、版本）用：登记过的文件，文件不在了也行；没登记过抛 not_found。不为看一眼就登记、载入它，
+     * 除非别的检出里有能自动接过来的：那就打开它，接上再答。
      */
-    open: live(async ({ session, path, only }) => {
-      const meta = await registerFile(host, state, { session, path, only });
-      const one = await board(meta.id);
-      await one.settled(() => one.verifyDisk());
-      return { ...one.meta, hash: one.diskHash };
+    recorded: live(async ({ session, path }) => {
+      const waiting = async () => {
+        const meta = await locateFile(host, state, { session, path });
+        return !loaded.has(meta.id) && Boolean((await findPredecessor(state, meta, await textOf(meta)))?.auto);
+      };
+      if (await waiting().catch(() => false)) await open({ session, path });
+      return registeredFile(host, state, { session, path });
     }),
     /** `checkDisk`：先用 stat 核对一次文件（agent 读时用：监听的通知万一丢了，这里补上；没变不读文件）。 */
     snapshot: live(async (id, { checkDisk = false } = {}) => {
@@ -1759,15 +1823,38 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      */
     flush: live(async (id) => {
       const one = await loaded.get(id);
-      if (!one) return;
-      one.flushing += 1;
-      try {
-        // 推迟的那一次办的就是这件事，不另做一遍。到了上限时不用等，它可能已经排进队、不在 resumption 上了：直接再写回一次。
-        const write = () => one.writeBack();
-        await one.patiently(write, (expired) => (expired ? LATER : one.resumption ?? one.enqueue(write)));
-      } finally {
-        one.flushing -= 1;
-      }
+      await one?.flush();
+    }),
+    /**
+     * 别的检出里有没有能接过来的批注和版本：{ from（哪一份的编号）, threads, versions }（各有几条），没有为 null。能自动接的在载入时已经接了，这里是等人点的
+     * （docs/module-api.md 第 17 节）。
+     */
+    predecessor: live(async (id) => {
+      const { meta } = await board(id);
+      const found = await findPredecessor(state, meta, await textOf(meta));
+      return found && { from: found.from, threads: found.threads, versions: found.versions };
+    }),
+    /**
+     * 人点了「接过来」：重新判一遍，还是人看到的那一份（`from`）就把它的记录整本换上，文件不动。做完开着的页面自己重新连上、重取。
+     * 接不上抛 conflict（话是给人看的），什么都没动。
+     */
+    carry: live(async (id, from) => {
+      if (typeof from !== 'string') throw new BufferError('invalid', '没说接哪一份');
+      const one = await board(id);
+      await one.flush();
+      const done = await one.enqueue(async () => {
+        await one.retryLog();
+        if (one.dirty.size > 0 || one.unlogged.length > 0 || one.problem !== null) throw new BufferError('conflict', '这里还有没存上的改动，存上以后再点');
+        const take = await findPredecessor(state, one.meta, await textOf(one.meta));
+        if (take?.from !== from) throw new BufferError('conflict', CHANGED);
+        // 先说一声续不上，再断：页面马上重取，不当成和插件断了线、把「断开了」亮一下。
+        for (const { client } of one.clients) client.send({ type: 'reset', epoch: one.epoch, seq: one.seq });
+        one.close();
+        // 关掉和重新载入之间没有等待：这时来的都等着新的这一份。
+        await reload(id, take);
+        return take.done;
+      });
+      if (!done) throw new BufferError('conflict', CHANGED);
     }),
     /** 文档变了时调用 `listener({ id, format, version, changes })`（见 committed）。回答取消的函数。 */
     onCommit(listener) {
@@ -1781,6 +1868,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     onRelease(listener) {
       releaseListeners.add(listener);
       return () => releaseListeners.delete(listener);
+    },
+    /** 文件的记录整本换掉的那一刻（carry.mjs）调用 `listener(文件编号)`：别的模块当场丢掉照旧记录记着的，不能等待。回答取消的函数。 */
+    onReplace(listener) {
+      replaceListeners.add(listener);
+      return () => replaceListeners.delete(listener);
     },
     /** 已载入的文件编号（测试和诊断用）。 */
     loaded: () => [...loaded.keys()],
