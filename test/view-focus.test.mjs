@@ -95,7 +95,7 @@ test('停手才报，一直在动时最多两秒一次，没变不报；多久�
   const during = one.reports().length;
   assert.ok(during >= 1 && during <= 1 + stalls, `一直在动：两秒那一次；报了 ${during} 次，停住 ${stalls} 次`);
   // 停手那一次：请求发出去了还要等模块收下。
-  await waitFor(async () => (await open(env))[0].seeing.x === x);
+  await waitFor(async () => (await open(env))[0]?.seeing?.x === x);
   const rested = one.reports().length;
   assert.ok(rested <= during + 1);
   assert.deepEqual((await open(env))[0].selected.ids, ['e3']);
@@ -258,7 +258,7 @@ test('有焦点时点空处取消了选中，没停够 0.3 秒就去了聊天框
     sight.moved();
     await sleep(40);
   }
-  await waitFor(async () => (await open(env))[0].seeing.x === x);
+  await waitFor(async () => (await open(env))[0]?.seeing?.x === x);
   assert.equal(await picked(), undefined, '一直滚着');
   assert.ok(one.reports().length > before);
   for (const body of one.reports().slice(before)) assert.equal(body.selected, null);
@@ -634,3 +634,37 @@ test('模块说过没有这几条路由：换了纪元、重新给了快照，�
   one.focus.take({ type: 'snapshot', epoch: 'e-2', version: 1 });
   await waitFor(async () => (await one.picked()) === 'e4');
 });
+
+for (const how of ['成了', '没有']) {
+  test(`重连以后，前一代还在路上的不算数：旧模块说${how}，这一代照样再报、再取`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const sent = [];
+    const oldModule = [];
+    const answer = (body, status) => () => new Response(JSON.stringify(body), { status });
+    let now = 'old';
+    t.mock.method(globalThis, 'fetch', (_url, { body } = {}) => {
+      const what = body ? JSON.parse(body) : null;
+      sent.push([now, what ? 'report' : 'point']);
+      if (now === 'old') return new Promise((resolve) => oldModule.push(() => resolve((how === '没有' ? answer({ error: { code: 'not_found', message: '没有' } }, 404) : answer(what ? { rev: 0 } : { rev: 9, point: { id: 'p-old', session: 's1', over: false, say: null, spots: [] } }, 200))())));
+      return Promise.resolve(answer(what ? { rev: 0 } : { rev: 1, point: { id: 'p-new', session: 's1', over: false, say: null, spots: [] } }, 200)());
+    });
+    const settle = () => new Promise((done) => setImmediate(done));
+    const focus = connectFocus({ id: 'doc', view: 'v1', session: 's1', page: { visibilityState: 'visible', hasFocus: () => true }, coda: undefined });
+    focus.take({ type: 'snapshot', epoch: 'e-old', version: 1 });
+    focus.capability.watch(() => ({ at: 1, seeing: null, selected: { ids: ['e3'] } }));
+    t.mock.timers.tick(300);
+    assert.deepEqual(sent, [['old', 'point'], ['old', 'report']]);
+    now = 'new';
+    focus.take({ type: 'snapshot', epoch: 'e-new', version: 1 });
+    focus.take({ type: 'connection', connected: true });
+    for (const reply of oldModule) reply();
+    await settle();
+    t.mock.timers.tick(300);
+    await settle();
+    t.mock.timers.tick(5000);
+    await settle();
+    assert.deepEqual(sent.filter(([from, what]) => from === 'new' && what === 'report').length, 1, `${how}：新模块收到一次报告`);
+    assert.equal(focus.capability.point()?.id, 'p-new', how);
+    focus.close();
+  });
+}

@@ -13,6 +13,7 @@
 //
 // 指着的：事件只说变了（{ type: 'focus' }），内容去取。取的也一次一个，最后取到的就是最新的。
 // 取不到、没有回答的，同样自己再取。人收掉的当场不画；没告诉成模块的自己再说，说成了、或取到的已经不是它了为止。
+// 每来一份快照、每次连上算新的一代：模块可能换过进程，前一代还在路上的报和取都作废，成了、说没有都不算数，这一代自己再报、再取。
 // 模块是旧版、没有这几条路由时（not_found；没有这个文件编号也是这个码），两样都安静地停着，每次连上再试。
 import { sessionName } from '../delivery-state.mjs';
 import { call } from '../service.mjs';
@@ -50,7 +51,8 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   const base = `files/files/${id}/focus`;
   const controller = new AbortController();
   const { signal } = controller;
-  const ask = (path, body) => call(path, body, { signal, limit });
+  const ask = (path, body, from = signal) => call(path, body, { signal: from, limit });
+  let era = new AbortController(); // 这一代；换代、关掉时中止
   let epoch = null; // 模块的纪元
   let absent = false; // 模块说没有这几条路由；连上时重新试
   let version = null;
@@ -63,7 +65,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   let last = null; // 上次看到的 { seeing, selected, old, trying }，和它是什么时候变成这样的
   let changedAt = 0;
   let sent = null; // 模块已经收到的那一份（JSON）
-  let sending = false;
+  let sending = null; // 报着的那一次是哪一代的
   let misses = 0; // 连着几次没报成
   let count = 0;
   let shown = true; // 客户端说这个视图露着没有（页面自己的 visibilityState 不一定知道）
@@ -116,25 +118,28 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     since = null;
     if (signal.aborted) return;
     sample();
-    if (!last || sending || absent) return;
+    if (!last || sending === era || absent) return;
     // 文件的版本变了本身不值得报一次：人没动，看着的还是那里。
     const { version: _, ...matter } = report();
     const key = JSON.stringify(matter);
     if (key === sent) return;
-    sending = true;
+    const mine = era;
+    sending = mine;
     count += 1;
     try {
-      await ask(base, { view, n: count, session, idle: Math.round(performance.now() - changedAt), ...report(), ...fitted({ seeing: last.seeing, selected: last.selected }) });
+      await ask(base, { view, n: count, session, idle: Math.round(performance.now() - changedAt), ...report(), ...fitted({ seeing: last.seeing, selected: last.selected }) }, mine.signal);
+      if (mine !== era) return;
       sent = key;
       misses = 0;
     } catch (error) {
+      if (mine !== era) return; // 换代时已经排了这一代的
       sent = null; // 也可能收下了、只是回答没到：人又变回上次报成的那样时照样要报
       // 路上又动过的，已经排着下一次了。
       if (!missing(error) && !signal.aborted && look) timer ??= setTimeout(flush, waitOf(misses));
       misses += 1;
       return;
     } finally {
-      sending = false;
+      if (sending === mine) sending = null;
     }
     if (!signal.aborted) moved(); // 路上又变了就再报；没变的话那一次什么也不做
   }
@@ -164,7 +169,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   // ---- 指着的 ----
   const listeners = new Set();
   let point = null;
-  let loading = null;
+  let loading = null; // 取着的那一次是哪一代的
   let again = false;
   let failures = 0;
   let retry = null;
@@ -180,11 +185,12 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     if (mine.going) return;
     clearTimeout(mine.timer);
     mine.going = true;
+    const from = era;
     try {
       await ask(`${base}/clear`, { point: one });
       settleClear(one);
     } catch (error) {
-      if (missing(error) || signal.aborted) settleClear(one);
+      if (signal.aborted || (from === era && missing(error))) settleClear(one);
       else if (untold.get(one) === mine) mine.timer = setTimeout(tellClear, waitOf(mine.misses++), one);
     } finally {
       mine.going = false;
@@ -197,31 +203,41 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   };
   const refresh = () => {
     if (signal.aborted || absent) return;
-    if (loading) {
+    if (loading === era) {
       again = true;
       return;
     }
     clearTimeout(retry);
-    loading = (async () => {
+    const mine = era;
+    loading = mine;
+    void (async () => {
       try {
         do {
           again = false;
-          const answer = await ask(base);
-          if (signal.aborted) return;
+          const answer = await ask(base, undefined, mine.signal);
+          if (mine !== era || signal.aborted) return;
           for (const one of [...untold.keys()]) if (one !== answer.point?.id) settleClear(one); // 已经不在了，不用再说
           if (answer.point && cleared.has(answer.point.id)) void tellClear(answer.point.id);
           show(answer.point && !cleared.has(answer.point.id) ? answer.point : null);
         } while (again);
         failures = 0;
       } catch (error) {
-        if (signal.aborted) return;
+        if (mine !== era || signal.aborted) return;
         if (missing(error)) return show(null);
         retry = setTimeout(refresh, waitOf(failures));
         failures += 1;
       } finally {
-        loading = null;
+        if (loading === mine) loading = null;
       }
     })();
+  };
+  const renew = () => {
+    era.abort();
+    era = new AbortController();
+    absent = false;
+    sent = null;
+    refresh();
+    if (look) moved();
   };
   const nameOf = (from) => recipients?.get().options.find((one) => one.id === from)?.label ?? sessionName(from);
 
@@ -259,19 +275,11 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     take(event) {
       if (event.type === 'snapshot') {
         epoch = event.epoch;
-        absent = false;
         version = event.version ?? null;
-        refresh();
-        sent = null;
-        if (look) moved();
+        renew();
       } else if (event.type === 'change') version = event.version ?? version;
       else if (event.type === 'focus') refresh();
-      else if (event.type === 'connection' && event.connected) {
-        absent = false;
-        refresh();
-        sent = null;
-        if (look) moved();
-      }
+      else if (event.type === 'connection' && event.connected) renew();
     },
     close() {
       if (signal.aborted) return;
@@ -279,6 +287,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
       clearTimeout(retry);
       for (const one of [...untold.keys()]) settleClear(one);
       controller.abort();
+      era.abort();
       offShown?.dispose?.();
       if (typeof offShown === 'function') offShown();
       listeners.clear();
