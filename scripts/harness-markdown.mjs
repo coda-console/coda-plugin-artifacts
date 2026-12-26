@@ -4556,6 +4556,9 @@ checks.unshift(...docChromeChecks({
   offline: (on) => { net.offline = on; if (on) for (const stream of net.streams) stream.destroy(); },
   reply: (file, thread, words) => artifact('reply', { file, thread, text: words }),
   slowComments: (on) => { if (on) hold('/comments'); else net.held?.release(); },
+  propose: (file, thread) => artifact('propose', { file, thread, say: '给你一块面板', ...PANEL }),
+  /** 把窗口改到这么宽；不给就改回原来的。 */
+  resize: (width = DEVICE.width) => page.call('Emulation.setDeviceMetricsOverride', { width, height: DEVICE.height, deviceScaleFactor: 0, mobile: false }),
   shot,
 }).map(([id, title, run]) => ({ id, title, run })));
 

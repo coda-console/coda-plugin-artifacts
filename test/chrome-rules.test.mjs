@@ -157,6 +157,22 @@ test('点空处只管出来：藏着的出来，放着的不藏', () => {
   assert.equal(fed([tapped, tapped], away).hidden, false);
 });
 
+test('同一根手指只算一样：动过 8px 的只算划，没动过、够得上点空处的抬手才算点', () => {
+  const up = (y, tap = true) => ({ ...at('up', 0, y), tap });
+  const away = fed([{ type: 'swiped', t: 0 }]);
+  for (const from of [initialSwipe, away]) {
+    const why = from.hidden ? '原来藏着' : '原来露着';
+    // 最后一段只在抬手时报到。
+    assert.equal(fed([at('down', 0, 100), at('move', 0, 96), up(82)], from).hidden, true, why);
+    // 划出去又划回原处。
+    assert.equal(fed([at('down', 0, 100), at('move', 0, 130), up(100)], from).hidden, true, why);
+    // 短短一点：抖了不到 8px 的照样算点。
+    assert.equal(fed([at('down', 0, 100), at('move', 0, 96), up(93)], from).hidden, false, why);
+    // 不够格的那一下（长按、选了字、点在能点的东西上）什么都不改。
+    assert.equal(fed([at('down', 0, 100), up(100, false)], from).hidden, from.hidden, why);
+  }
+});
+
 test('拖滑杆：按着就藏，松开 600ms 后回到拖之前的样子', () => {
   const hold = (held, t) => ({ type: 'hold', held, t });
   const tick = (t) => ({ type: 'tick', t });
@@ -188,9 +204,13 @@ test('随机手指、点按、滑杆：和照着整段经过重算的笨办法�
       past.forEach((e, i) => {
         const from = down.get(e.id);
         const far = from !== undefined && e.x !== undefined && (e.x - from[0]) ** 2 + (e.y - from[1]) ** 2 > 64;
-        if (e.type === 'down') down.set(e.id, [e.x, e.y]);
-        if (e.type === 'move' && far) swipedAt = i;
-        if (e.type === 'up') { if (far) swipedAt = i; down.delete(e.id); }
+        if (e.type === 'down') down.set(e.id, [e.x, e.y, false]);
+        if (e.type === 'move' && far) [swipedAt, from[2]] = [i, true];
+        if (e.type === 'up' && from) {
+          if (far) swipedAt = i;
+          else if (e.tap && !from[2]) [tappedAt, until] = [i, null];
+          down.delete(e.id);
+        }
         if (e.type === 'swiped') swipedAt = i;
         if (e.type === 'tapped') [tappedAt, until] = [i, null];
         if (e.type === 'hold' && e.held !== held) [held, until] = [e.held, e.held ? null : e.t + 600];
@@ -202,7 +222,7 @@ test('随机手指、点按、滑杆：和照着整段经过重算的笨办法�
       t += rnd(400);
       const id = String(rnd(3));
       const e = [
-        { type: 'down', id, x: rnd(14), y: rnd(14), t }, { type: 'move', id, x: rnd(14), y: rnd(14), t }, { type: 'up', id, x: rnd(14), y: rnd(14), t },
+        { type: 'down', id, x: rnd(14), y: rnd(14), t }, { type: 'move', id, x: rnd(14), y: rnd(14), t }, { type: 'up', id, x: rnd(14), y: rnd(14), t, tap: rnd(2) === 0 },
         { type: 'swiped', t }, { type: 'tapped', t }, { type: 'tapped', t }, { type: 'hold', held: rnd(2) === 0, t }, { type: 'tick', t }, { type: 'tick', t },
       ][rnd(9)];
       past.push(e);
