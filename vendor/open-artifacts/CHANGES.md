@@ -8,6 +8,26 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：贴纸跟着宿主走，由模块在写入时算
+
+以前页面看到别人挪了宿主，隔一会儿替贴纸补写位置，会盖掉别人在它之后写进去的东西（采纳的改动、助手的修改）。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/sticker-follow.ts` | 新增：一批写完后，写到了宿主的贴纸、和写到且离开了记下位置的贴纸，照 `followStickerHosts` 该在哪、记着谁；助手新建、没写 `on` 的贴纸照放贴纸时的找法记上贴着谁。模块的规整和视图的规整用同一份。 |
+| `whiteboard-core/src/settle.ts` | 采纳方案之前的规整带上这一步（新建的贴纸记上贴着谁）；锁着的贴纸跟着走不写进改动里，由模块带过去。 |
+| `whiteboard-core/src/sync/live-board.ts`、`whiteboard-editor/src/services/sync.ts` | 页面补写贴纸位置可以关掉（`storeFollowedStickers: false`），编辑器关掉；显示位置照旧自己推。 |
+| `live-store/src/engine.ts` | 编解码器可选的 `together(base, target, patch)`：一处改动里只有合在一起才有意义的字段一起写。 |
+| `whiteboard-core/src/sticker-hosts.ts`、`sync/live-board.ts`、`settle.ts` | 贴纸换了宿主（含取下来）时 `x`、`y` 一起写，没变的那个也带上：模块可能刚替它跟着原来的宿主挪过，只写一个会拼出谁也没放过的地方。留底补交的那一份同样。宿主没换时仍只写变了的，别人单独挪的另一向留得住。 |
+
+已知限制：
+
+- 撤回一个删掉过“没贴着东西的贴纸”的方案时，重建出来的贴纸可能被记上宿主。
+- 模块量不到字体，文字、长便签、表格的尺寸是估的：落在边缘上的贴纸，认的宿主可能和画面上不一致。
+- 人在同一个宿主上把贴纸只横着（或只竖着）挪，写请求还在路上时别人把宿主横竖都挪了：贴纸在人挪的那一向不跟着走，再拖一下就好。
+
 ## 2026-12-26：「调整」那一块里头的内容画得晚，说的那段字也不再被它盖住
 
 路径相对 `packages/`。

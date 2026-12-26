@@ -13,6 +13,8 @@ import { BOARD_META_PATH, composeBoard, decomposeBoard, elementIdOfPath, element
 import { applyJsonMergePatch, canonicalValuesEqual, createJsonMergePatch } from './json.ts';
 import { normalizeElement, parseBoardContent } from './normalize.ts';
 import { isBoxElement, MAX_SYNC_RECORD_BYTES, type BoardElement } from './schema.ts';
+import { followedStickers } from './sticker-follow.ts';
+import { stickerPlacedWhole } from './sticker-hosts.ts';
 import type { SyncWrite } from './sync/transport.ts';
 
 /** Changes as they would be stored, and those no board can hold (`what`: the element in words a person knows it by). */
@@ -94,6 +96,12 @@ export function settleDocuments(documents: DocumentMap, changes: ReadonlyMap<str
     result.set(path, null);
   }
 
+  // Stickers go along with what is written, as the module's tidying has it. A locked one is not written with it: the
+  // module moves it itself, and would take a write of it for a change to a locked element.
+  const after = new Map(documents);
+  for (const [path, data] of result) data === null ? after.delete(path) : after.set(path, data);
+  for (const [path, data] of followedStickers(after, documents, result.keys(), { place: true, leaveLocked: true })) result.set(path, storedAlone(path, data));
+
   // A proposal cannot rename the board: undo steps hold elements and their order, so it could not be taken back.
   if (result.has(BOARD_META_PATH) && titleOf(result.get(BOARD_META_PATH)) !== titleOf(documents.get(BOARD_META_PATH))) {
     unreadable.push({ path: BOARD_META_PATH, what: '新的白板标题', reason: '面板改不了白板标题：采纳后撤销退不回来' });
@@ -134,5 +142,6 @@ export function settleWrite(write: SyncWrite, base: DocumentValue | undefined): 
   if (write.op === 'delete') return { write, base: before };
   if (write.op === 'set') return { write: { ...write, data: storedAlone(path, write.data) }, base: before };
   const after = storedAlone(path, applyJsonMergePatch(base, write.patch));
-  return { write: { ...write, patch: createJsonMergePatch(before, after) ?? {} }, base: before };
+  const patch = createJsonMergePatch(before, after) ?? {};
+  return { write: { ...write, patch: before ? stickerPlacedWhole(before, after, patch) : patch }, base: before };
 }

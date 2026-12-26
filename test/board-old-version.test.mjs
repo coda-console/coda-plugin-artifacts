@@ -1,6 +1,7 @@
 // 看旧版本时的白板（whiteboard-editor/src/services/old-version.ts）：画布换成那一版、什么也不能改、恢复一样或整版。模块、同步、撤销都是真的，见 support/old-version-page.mjs。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { editFile } from './support/baseline.mjs';
 import { board, commands, core, load, looking, old, oldVersionPage, shown } from './support/old-version-page.mjs';
 
 const { currentMeasures, reportMeasure, shownMeasures } = await load('whiteboard-editor/src/state/measures');
@@ -62,8 +63,11 @@ test('在几版之间翻：照着点的那一版画，点中的留着，那一�
 });
 
 test('只差画出来的大小、贴纸跟着谁：不算不一样', async (t) => {
-  // 贴纸记着的位置比 a 现在的靠左 40：画的时候跟着 a 挪，文件里还是原来的。
-  const w = await oldVersionPage(t, { ...START, s: { type: 'sticker', glyph: '👍', x: 180, y: 100, w: 48, h: 48, on: ['a', -40, 0, 180, 100] } });
+  // 贴纸记着的位置比 a 现在的靠左 40（文件从外面改的，模块不为它改文件）：画的时候跟着 a 挪，文件里还是原来的。
+  const w = await oldVersionPage(t, { ...START, s: { type: 'sticker', glyph: '👍', x: 180, y: 100, w: 48, h: 48, on: ['a', 0, 0, 180, 100] } });
+  await w.env.buffer.flush(w.env.id);
+  await editFile(w.env, (value) => (value.items.find((item) => item.id === 's').on = ['a', -40, 0, 180, 100]));
+  await w.quiet();
   const from = await w.head();
   await w.agent({ op: 'update', id: 'd', patch: { color: 'pink' } });
   await w.quiet();
@@ -72,12 +76,8 @@ test('只差画出来的大小、贴纸跟着谁：不算不一样', async (t) =
   assert.ok(w.screen().c.h > START.c.h, '旧版本上也撑高');
   assert.deepEqual([w.screen().s.x, (await w.file()).s.x], [220, 180], '旧版本上也跟着');
   assert.deepEqual(differing(w), ['d changed']);
-  // 贴着的那一张被挪开，贴纸只是跟着画：文件里没变，不算。
+  // 贴着的那一张被挪开，模块在同一批里把贴纸也写过去：跟着走不算。
   await w.agent({ op: 'update', id: 'a', patch: { x: 50 } });
-  await w.quiet();
-  assert.deepEqual(differing(w), ['a changed', 'd changed']);
-  // 过一两秒页面把跟着走的位置写进文件，还是不算。
-  assert.ok(w.storeStickers() > 0);
   await w.quiet();
   assert.equal((await w.file()).s.x, 270);
   assert.deepEqual(differing(w), ['a changed', 'd changed']);
@@ -99,9 +99,6 @@ test('跟着走的贴纸写进了文件也不算，挪几回都一样；贴纸�
     await w.agent({ op: 'update', id: 'a', patch: { x, y } });
     await w.quiet();
     await w.versions.show(from);
-    assert.deepEqual(differing(w), ['a changed']);
-    assert.ok(w.storeStickers() > 0);
-    await w.quiet();
     assert.notEqual((await w.file()).s.x, sticker.x);
     assert.deepEqual(differing(w), ['a changed']);
   }
@@ -123,8 +120,6 @@ test('跟着走过的贴纸，贴着的那一张后来没了：停在别处，�
   const w = await oldVersionPage(t, { a: START.a, s: { type: 'sticker', glyph: '👍', x: 180, y: 100, w: 48, h: 48, on: ['a', 0, 0, 180, 100] } });
   const from = await w.head();
   await w.agent({ op: 'update', id: 'a', patch: { x: 50 } });
-  await w.quiet();
-  assert.ok(w.storeStickers() > 0);
   await w.quiet();
   await w.versions.show(from);
   assert.deepEqual(differing(w), ['a changed']);

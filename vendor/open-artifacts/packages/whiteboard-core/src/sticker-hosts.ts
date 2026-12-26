@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：新增 stickerPlacedWhole，贴纸换了宿主时两个坐标一起写。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Sticker hosts on the stored board: a sticker records the host it sits on
  * and where both were (`on`: `[hostId, hostX, hostY, stickerX, stickerY,
@@ -16,6 +17,19 @@ import { elementLayoutBox, type ElementMeasures } from './geometry.ts';
 import { COORDINATE_LIMIT, elementTurn, type BoardElement, type ElementId, type StickerElement, type StickerOn } from './schema.ts';
 
 let stickerRebindSuspended = false;
+
+/**
+ * Where a sticker was put is one thing: `x`, `y` and `on`. One moved onto
+ * another host, or off one, is written with both coordinates, also the one
+ * that did not change: the module moves a sticker with its old host, and
+ * that half beside the page's would make a place neither chose. `patch`:
+ * what differs between the documents `base` and `target`.
+ */
+export function stickerPlacedWhole(base: Record<string, unknown>, target: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  const host = (data: Record<string, unknown>): unknown => (Array.isArray(data.on) ? data.on[0] : undefined);
+  if (target.type !== 'sticker' || !('x' in patch || 'y' in patch) || host(base) === host(target)) return patch;
+  return { ...patch, x: target.x, y: target.y };
+}
 
 /** The sticker without a recorded host. */
 export function withoutStickerHost(sticker: StickerElement): StickerElement {

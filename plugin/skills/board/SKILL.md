@@ -41,6 +41,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 - `{ "op": "update", "path": "elements/e3", "patch": { "text": "新文字" }, "ifMatch": "<读到的 hash>" }`：RFC 7396 合并，`null` 删字段。
 - `{ "op": "set", "path": "elements/n1", "data": { …见下面的模板… } }`：整个替换；新建不带 `ifMatch`。
 - `{ "op": "delete", "path": "elements/e9", "ifMatch": "<读到的 hash>" }`。
+- 挪了被贴着的元素，记着它的贴纸（`on`）在同一批里跟着走，它的 `hash` 也变：之后要改这张贴纸，先重新 `read`。锁着的贴纸也照样跟。
 - `board/meta` 是 `{ v: 1, title, order: [id…] }`，`order` 是绘制顺序（从后到前）。新建元素不用写它：没列进 `order` 的新元素自动补到末尾（同一批的几个按 id 的字典序），画在最上面。要调先后或改标题时，先 `read` 带 `ids: ["board/meta"]` 取完整内容和 `hash`，再写 `board/meta`，带这个 `hash` 作 `ifMatch`。新建、删除元素会让 `board/meta` 的 `hash` 跟着变：之后要调先后，先重新 `read`；或者在新建的同一批里一起写改好的 `order`。
 
 规则是**人的改动优先**，你不能覆盖没看过的改动：
@@ -121,6 +122,8 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 ```json
 { "type": "sticker", "x": 200, "y": 440, "w": 48, "h": 48, "glyph": "🎉" }
 ```
+
+新建的贴纸放在哪个元素上面就贴着它，挪那个元素它跟着走。和那个元素同一批新建时，贴纸要画在它上面（`order` 里排在它后面）。
 
 链接卡（link，宽高固定不用写；`href` 写网页用 http(s) 地址并带 `kind`。下面几种不带 `kind`：本板元素 `"#element=<id>"`，工作目录里的文件（相对这块板所在的文件夹，可带 `#标题`、`#L12`、`#element=<id>`），`coda://…`，`mailto:…`。文字里的 `[字](地址)`、图片的链接同样）：
 
