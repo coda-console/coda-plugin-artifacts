@@ -3522,7 +3522,11 @@ async function lateBlock(at, look, lower, quote, closed) {
   await until('', async () => {
     now = await quote();
     return now && now.top >= 0 && now.bottom <= (await ev(low)) && Math.abs(now.top - before.top) > 40;
-  }).catch(async () => { throw new Error(`${look}：块里的内容晚画，那段字被盖住没再带：${before.top} → ${now?.top}，露到 ${await ev(low)}`); });
+  }).catch(async () => {
+    await shot(`panel-return-晚画-${look}`);
+    throw new Error(`${look}：块里的内容晚画，那段字被盖住没再带：${before.top} → ${now?.top}，露到 ${await ev(low)}`);
+  });
+  await shot(`panel-return-晚画-${look}`);
   near(before.top, (await closed()).top, `${look}：内容晚画、补带过一回，收起没回到打开前的地方`);
 }
 

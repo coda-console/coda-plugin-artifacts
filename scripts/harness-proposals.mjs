@@ -1489,6 +1489,7 @@ export async function proposalChecks(h) {
       await release();
       release = null;
       await until('画出来以后让开、都露着', async () => (await cameraNow()) !== home && (await outOfSight(ABOUT)).length === 0).catch(async (error) => {
+        await shot('late-covered');
         throw new Error(`${error.message}：${home} → ${await cameraNow()}，没露着的 ${await outOfSight(ABOUT)}，那一块上沿 ${await top()}`);
       });
       await still();

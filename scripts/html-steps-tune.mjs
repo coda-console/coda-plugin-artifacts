@@ -134,7 +134,10 @@ export function steps(h) {
         await until('', async () => {
           now = await quote();
           return now.top >= 0 && now.bottom <= (await low()) && now.top < before.top - 10;
-        }).catch(async () => { throw new Error(`内容晚画，那一段被盖住没带过去：${before.top} → ${now?.top}，露到 ${await low()}`); });
+        }).catch(async () => {
+          await h.shot('晚画的没带过去');
+          throw new Error(`内容晚画，那一段被盖住没带过去：${before.top} → ${now?.top}，露到 ${await low()}`);
+        });
         await h.shot('晚画的带过去了');
         await shut();
         const stayed = await lateBlock(full, async () => {
