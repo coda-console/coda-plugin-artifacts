@@ -90,7 +90,7 @@ test('文件从外面改了宿主：页面照样画跟过去的样子，不为�
   assert.equal(at('s').x, 640, '画面上跟过去了');
   assert.equal(await write.passed(), false, '页面不该发写请求');
   write.release();
-  await view.quiet();
+  await view.doc.flush(); // 不用 quiet()：这里画着的和存着的本来就不一样
   await env.env.buffer.flush(env.id);
   assert.deepEqual([(await place())[0], await readFile(env.env.file, 'utf8')], [540, file]);
 });
