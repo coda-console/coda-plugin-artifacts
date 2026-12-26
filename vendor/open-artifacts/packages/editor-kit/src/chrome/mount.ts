@@ -61,7 +61,7 @@ const move = (node: HTMLElement, x: number, y: number): void => {
 const COMPARE_ICON = { svg: '<rect x="3.75" y="4.5" width="16.5" height="15" rx="2.25"/><path d="M12 2.25v19.5M7.2 12h1.5M15.3 12h1.5"/>' };
 
 export const mountChrome: MountChrome = (options) => {
-  const { page, content, surface, file, touch } = options;
+  const { page, content, surface, file, touch, popOut } = options;
   const doc = page.ownerDocument;
   const win = doc.defaultView!;
   const now = (): number => win.performance.now();
@@ -485,13 +485,14 @@ export const mountChrome: MountChrome = (options) => {
 
     if (mode === 'plus') {
       const b = bottom!.phone;
-      const item: Act = b === 'add'
-        ? act('add', state.layer === 'add' ? '关闭' : '加东西', () => {
+      const opens = b === 'add' || b === 'more';
+      const item: Act = opens
+        ? act('add', state.layer === 'add' ? '关闭' : b === 'add' ? '加东西' : '更多', () => {
           apply(state.layer === 'add' ? { type: 'drop-layer' } : { type: 'layer', layer: 'add' });
-        }, { icon: state.layer === 'add' ? { svg: '<path d="M6 6l12 12M18 6L6 18"/>' } : { svg: '<path d="M12 4.5v15M4.5 12h15"/>' } })
+        }, { icon: state.layer === 'add' ? { svg: '<path d="M6 6l12 12M18 6L6 18"/>' } : b === 'add' ? { svg: '<path d="M12 4.5v15M4.5 12h15"/>' } : 'more' })
         : b;
       drawRows(items, plus, plusDrawn, [[item]]);
-      if (b === 'add') {
+      if (opens) {
         const node = plus.querySelector('button')!;
         node.setAttribute('data-opens', 'add');
         node.setAttribute('aria-expanded', String(state.layer === 'add'));
@@ -521,7 +522,7 @@ export const mountChrome: MountChrome = (options) => {
   /** 底边里有正拿着的工具（`tool` 的亮着）：收着时这一条也不走。iPhone 上单独一颗的只看它自己。 */
   const busy = (): boolean => {
     if (!bottom) return false;
-    const items = touch && bottom.phone !== 'add' ? [bottom.phone] : bottom.groups.flat();
+    const items = touch && typeof bottom.phone === 'object' ? [bottom.phone] : bottom.groups.flat();
     return items.some((item) => item.kind !== 'choice' && item.tool === true && item.on === true);
   };
   const tuckNow = (): TuckView => tuckView(tucking, { urgent: urgent(), plain: barMode() === 'bar', busy: busy() });
@@ -692,12 +693,25 @@ export const mountChrome: MountChrome = (options) => {
     aimedAt = list.scrollLeft;
   }
 
+  let leaving = false;
+  /** 「调整」弹到页面外面去；还没有回音的时候再点不算。 */
+  async function leave(out: () => Promise<boolean>): Promise<void> {
+    if (leaving) return;
+    leaving = true;
+    const went = await out().catch(() => false);
+    leaving = false;
+    if (destroyed || state.block !== 'tune') return;
+    if (went) apply({ type: 'toggle', block: 'tune' });
+    else if (layout.wide) apply({ type: 'pop', popped: true, wide: true });
+    else chrome.hint('没弹出去，再试一次');
+  }
+
   function drawHead(id: BlockId, data: Block): void {
     const tabs = data.tabs ?? [];
-    const canPop = id === 'tune' && layout.wide;
+    const canPop = id === 'tune' && (layout.wide || popOut !== undefined);
     // 停回去会停到哪：页面窄到内容留不出 `tuneKeeps` 时是下面。
     const home = canPop && state.popped && dockFor(false) === 'bottom' ? '停回下面' : '停回右边';
-    const signature = JSON.stringify([id, tabs.map((t) => [t.id, t.label, t.done, t.fresh]), data.current, canPop, state.popped, home]);
+    const signature = JSON.stringify([id, tabs.map((t) => [t.id, t.label, t.done, t.fresh]), data.current, canPop, state.popped, layout.wide, home]);
     if (blockHead.dataset.face === signature) return;
     blockHead.dataset.face = signature;
     const scrolled = blockHead.querySelector('.cc-tabs')?.scrollLeft ?? 0;
@@ -722,12 +736,12 @@ export const mountChrome: MountChrome = (options) => {
     } else blockHead.append(el(doc, 'span', 'cc-title', tabs[0]?.label ?? BLOCK_TITLE[id]));
     if (canPop) {
       const node = button(doc, 'cc-b');
-      const label = state.popped ? home : '弹成小窗';
+      const label = state.popped ? home : touch && popOut ? '浮在画面上' : '弹成小窗';
       face(node, state.popped ? 'dock' : 'float', null);
       attr(node, 'aria-label', label);
       attr(node, 'title', label);
       attr(node, 'data-id', 'pop');
-      node.addEventListener('click', () => apply({ type: 'pop', popped: !state.popped, wide: layout.wide }));
+      node.addEventListener('click', () => (popOut && !state.popped ? void leave(popOut) : apply({ type: 'pop', popped: !state.popped, wide: layout.wide })));
       blockHead.append(node);
     }
     const shut = button(doc, 'cc-b');
@@ -774,7 +788,7 @@ export const mountChrome: MountChrome = (options) => {
     block.style.right = '';
     const barBelow = !bar.hidden && !barGone();
     block.style.bottom = dock === 'bottom' ? `calc(${barBelow ? BAR_STRIP : 0}px + env(safe-area-inset-bottom, 0px))` : '';
-    block.style.maxHeight = dock === 'bottom' ? `${blockCap(id, root.clientHeight)}px` : '';
+    block.style.maxHeight = dock === 'bottom' ? `${blockCap(id, root.clientHeight, options.share)}px` : '';
     drawHead(id, data);
     aimTab(data.current);
     if (!shown) {

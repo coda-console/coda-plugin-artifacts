@@ -34,6 +34,8 @@
 // - see：人看过一块面板了，记到模块里。没记上不打扰人，蓝点还在，下次打开再记。
 // - askRedo：在面板那条批注里替人发一句请助手重做，再发给助手（现成的回复和「发给助手」）。回答送没送到；进行中的再点是同一次，
 //   按消息编号和收件人认送达；话记下了但没送给这次收件人的，再点只补送。
+// - drawn、cleared：编辑器把一块面板的效果画上了（每次变了）、收起了，各叫一次。接了 `outward` 的格式据此往外发（参数文件推给运行中的画面，live.mjs）；
+//   只有编辑器知道效果此刻在不在画面上（算出来又作废的、人放到一边的都不算），所以由它说。没接 `outward` 就什么也不做。
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
 import { createRunner } from '../../../lib/proposal/sandbox.mjs';
 import { isEnabled, otherValues, troubleWords } from '../../../lib/proposal/schema.mjs';
@@ -105,9 +107,10 @@ const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', w
  *   kit（Worker 里的现成算法）、apply（applyWrites 的 { isPath, isLocked?, settled? }：试算只认写得进文件的，看到的就是会写进去的）、
  *   isGone(message)（算法报的是不是「要动的东西没了」）、words（给人看的话：gone、unfit(认不出的)、unreadable(认不出的)、
  *   notReady、lagging、stale、offline、locked、refused）。
+ * `outward`：{ drawn({ proposal, docs, changes, version }), cleared() }，效果往外发的去处；同样的效果、没画着时的收起不重复叫。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
  */
-export function connectProposals({ id, session, link = createLink(), format, comments = null, target = () => session, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
+export function connectProposals({ id, session, link = createLink(), format, comments = null, outward = null, target = () => session, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
   const base = `files/files/${id}`;
   const { words } = format;
   const controller = new AbortController();
@@ -132,6 +135,7 @@ export function connectProposals({ id, session, link = createLink(), format, com
   let written = -1; // 这一页自己写成的（回执带来的内容）最新一版
   let newest = -1; // 听说过的最新一版，不管从哪听说的
   let commits = 0;
+  let out = null; // 正往外发着的效果
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -424,6 +428,19 @@ export function connectProposals({ id, session, link = createLink(), format, com
     isEnabled(proposalId, control, inputs) {
       const proposal = proposals.find((one) => one.id === proposalId);
       return !proposal || isEnabled(proposal, control, inputs);
+    },
+    // `effect`：{ docs（算它用的整份文档）, changes, version（那份文档是第几版，不知道为 null） }。
+    drawn(proposal, { docs, changes, version }) {
+      if (!outward || signal.aborted) return;
+      const same = out && out.proposal === proposal && out.docs === docs && out.version === version && JSON.stringify(out.changes) === JSON.stringify(changes);
+      if (same) return;
+      out = { proposal, docs, changes, version };
+      outward.drawn(out);
+    },
+    cleared() {
+      if (!out) return;
+      out = null;
+      outward.cleared();
     },
     release(proposalId) {
       runners.get(proposalId)?.runner.close();

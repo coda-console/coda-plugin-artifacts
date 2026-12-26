@@ -97,6 +97,7 @@ test('手打的字算不算文件', () => {
     ['readme.md', 'readme.md'],
     ['a.board.json', 'a.board.json'],
     ['docs/plan.md#二', 'docs/plan.md#二'],
+    ['feel.tune#gravity', 'feel.tune#gravity'],
     ['我的 计划.md', '我的%20计划.md'],
     ['a (1).md', 'a%20%281%29.md'],
     ['example.com/a', undefined],
