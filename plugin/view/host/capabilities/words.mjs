@@ -1,6 +1,6 @@
 // 指着一段字的算法，编辑器用的那一层（runtime/src/capabilities.ts 的 TextTools）：比两份文字、锚的建立、平移、定位。
 // 编辑器的源码在 vendor/，引不到 lib/，从这里交给它。文档经 text-comments.mjs 拿，白板只引这一份（不带文档批注那一层）。
-import { carry, isAnchor, makeAnchor, nearest, saidBefore, saying } from '../../../lib/text/anchor.mjs';
+import { carry, fits, isAnchor, makeAnchor, nearest, saidBefore, saying } from '../../../lib/text/anchor.mjs';
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
 import { changeOf, placeOf, slide } from '../../../lib/text/drift.mjs';
@@ -43,10 +43,15 @@ export const textTools = Object.freeze({
     const at = value && placeOf(text, value);
     return at ? { from: at.start, to: at.end, sure: !at.soft && at.how !== 'fuzzy' } : null;
   },
-  /** 引文和两边紧挨着的字都一字不差的那一处；不止一处取离 `from`（不给就是锚记的位置）最近的，没有回答 null。 */
+  /** 锚记的那个位置正好就是那几个字（两边紧挨着的也一字不差）；不是回答 null。一样的话不止一份时，模块说的是哪一份就是哪一份。 */
+  here(text, anchor) {
+    const value = read(anchor);
+    return value && !value.lost && fits(text, value) ? { from: value.start, to: value.start + (value.length ?? value.quote.length) } : null;
+  },
+  /** 引文和两边紧挨着的字都一字不差的那一处；不止一处取离 `from`（不给就是锚记的位置）最近的，没有、模块说没了的回答 null。 */
   near(text, anchor, from) {
     const value = read(anchor);
-    const at = value && nearest(text, value, from);
+    const at = value && !value.lost && nearest(text, value, from);
     return at && { from: at.start, to: at.end };
   },
   /** 模块怎么说这几个字：在（sure）、说不准（maybe）、没了（gone）。 */

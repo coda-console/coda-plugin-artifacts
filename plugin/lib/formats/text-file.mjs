@@ -287,6 +287,7 @@ export const textMembers = ({
     const text = anchorIn(unix(source), modern(source, location.text));
     return text && { ...location, text };
   },
+  anchorText: (location, data) => (isAnchor(location?.text) ? unix(textOf(data) ?? '') : null),
   /** 文件变了，指着一段话的批注位置该记成什么样；不用动回答 null。 */
   followAnchor(location, changes) {
     const change = changes.find((one) => one.path === TEXT_PATH);

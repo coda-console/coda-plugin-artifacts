@@ -8,11 +8,11 @@
 // 上一层认准了谁是谁才往里比，所以不会对到别的行、别的句子里去。比出来的、又没有例外那几样作证的位置，标上「推的」（soft），界面说「可能是这儿」。
 //
 // 锚上另有一个键 at 记这里要用的：{ soft?（位置是推的）, keys?（没了：凭它们认回来）, was?（以前几版的指纹和那时的位置） }；没了的还写 lost，旧版本也认得。
-import { MAX_JSON, carry, digest, fits, isAnchor, locate, makeAnchor, roomFor } from './anchor.mjs';
+import { MAX_JSON, carry, digest, edged, fits, isAnchor, locate, makeAnchor, roomFor } from './anchor.mjs';
 import { lineage, lines, mapEnd, mapStart, offsets, textHunks, tokenDiff, tokens } from './diff.mjs';
-import { hunksOf } from './spans.mjs';
+import { hunksOf, fits as whole } from './spans.mjs';
 
-const LATER = 6; // 没了以后回来的，至少这么长才认：太短的到处都是
+const LATER = 6; // 没了以后回来的，至少这么长才认：太短的到处都是。旧版本记的没了（没有 at）照它从前的规矩，多短都认
 const KEY = 400; // 记着的一样最多这么长
 const WIDE = 4000; // 一行很长时（整页写成一行的网页），只看它前后这么多字
 const VERSIONS = 4; // 以前的位置最多记这么多版
@@ -114,11 +114,11 @@ function told(before, after, spans, levels, typed) {
 
 /**
  * 一段文字的一次改动，给 {@link drift} 用；很多条批注共用一份，比一遍就够。
- * `s`：写的人说的换了哪几处，没有就比；`actor` 是 person 的是一下一下打出来的，照样用。
+ * `s`：写的人说的换了哪几处，没有、或套上去得不到 `after`（记录里坏了的）就比；`actor` 是 person 的是一下一下打出来的，照样用。
  */
 export function changeOf(before, after, { s = null, actor = null, levels = PROSE } = {}) {
   const work = () => {
-    if (!s) return { segs: segments(before, after, levels), loose: [[0, before.length]] };
+    if (!s || !whole(before, after, s)) return { segs: segments(before, after, levels), loose: [[0, before.length]] };
     return told(before, after, s, levels, actor === 'person');
   };
   return {
@@ -206,7 +206,7 @@ const keysIn = ({ at, prefix, quote, tail, suffix, length = quote.length, twins,
 ];
 function back(before, after, anchor) {
   for (const key of keysIn(anchor)) {
-    const there = key.text.length >= LATER && !before.includes(key.text) ? found(after, key) : null;
+    const there = key.text.length >= (anchor.at ? LATER : 1) && !before.includes(key.text) ? found(after, key) : null;
     if (there) return there;
   }
   // 从前记的、改之前就认不出来：按它当初的认法再找一次。
@@ -250,7 +250,7 @@ export function drift(record, change, room = MAX_JSON) {
   const soft = next.soft === true;
   const same = at !== null && !next.keys && words(after, next) === words(before, at);
   const kin = same && soft === (at.soft === true);
-  if (kin && fits(after, anchor, next.start)) return { anchor: next.start === anchor.start ? record : { ...anchor, start: next.start }, touched: false };
+  if (kin && fits(after, anchor, next.start) && (edged(after, anchor, next) || !edged(before, anchor, at))) return { anchor: next.start === anchor.start ? record : { ...anchor, start: next.start }, touched: false };
   const was = (at && !kin ? [...earlier, [prints.before(), at.start, at.end, at.soft ? 1 : 0]] : earlier).slice(-VERSIONS);
   const notes = { ...(soft ? { soft } : {}), ...(next.keys ? { keys: keep(next.keys, room / 2) } : {}), ...(was.length > 0 ? { was } : {}) };
   // 没了的留着没之前的样子。

@@ -1037,6 +1037,8 @@ export interface TextTools {
    * `from` (without it, to where it was); `null` when there is none.
    */
   near(text: string, anchor: string, from?: number): TextRange | null;
+  /** The place the anchor itself gives, when its words stand right there to the letter: of several alike, the one the module means. */
+  here(text: string, anchor: string): TextRange | null;
   /** What the module last made of the anchor's words: there, there but only worked out, or gone. */
   standing(anchor: string): 'sure' | 'maybe' | 'gone';
   /** The words an anchor was made on (a long one: its beginning). */
@@ -1219,8 +1221,8 @@ export interface PageTools {
   label(text: string, anchor: string): string;
   /** The anchor after the text changed. */
   follow(anchor: string, before: string, after: string): string;
-  /** What the host makes of a stored anchor when the text changes (the same string: it keeps the one it has). */
-  kept(anchor: string, before: string, after: string): string;
+  /** What the host makes of a stored anchor when the text changes (the same string: it keeps the one it has). `stored`: the one the host gave; it is taken as it is when its words stand right where it says. */
+  kept(anchor: string, before: string, after: string, stored?: string): string;
 }
 
 /** Coda Artifacts: the artifact is a web page, run in the client's own frame. */

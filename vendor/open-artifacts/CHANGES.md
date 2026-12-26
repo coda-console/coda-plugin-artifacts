@@ -8,6 +8,20 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：一模一样的话不止一份时，批注听模块说的是哪一份
+
+两个页面开着同一份，在有批注的那段前面贴一份一样的，另一个页面只有前后两份字，会停在贴出来的那份上。模块现在会说，页面先看锚说的那个位置。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `TextTools` 多一个 `here`；`PageTools.kept` 可以带上模块交来的那个锚。 |
+| `markdown-editor/src/tracker.ts` | 锚换了、别处的改动套进来时先问 `here`；草稿、助手指着的（`fixed`）不问，它们的锚没人跟着换。人把整行挪走，跟到新的地方。 |
+| `markdown-editor/src/remarks.ts`、`pointing.ts` | 说明哪几条是 `fixed`。 |
+| `whiteboard-editor/src/collab/said.ts` | 字变了先问 `here`。 |
+| `html-editor/src/remarks.ts` | 交给 `kept` 模块给的那个锚。 |
+
 ## 2026-12-26：网页整页重来后，带人过去的不再被拉回原处
 
 整页重来时引导脚本会在几秒里把画面滚回原来的地方。以前只有人动手才停，外面已经带人滚到别处的，又被拉回去。

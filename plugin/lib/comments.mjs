@@ -29,6 +29,7 @@ import { buildLedger, checkLedger } from './ledger.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
+import { isAnchor, repeated } from './text/anchor.mjs';
 import { cut, oneLine } from './text.mjs';
 
 export const PERSON = Object.freeze({ kind: 'person', name: '我' });
@@ -437,19 +438,27 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   // 下一次改动来了再写，进程没了就在下次载入时从盘上记的那一版往后，照版本记录补（catchUp）；没记的账从现在起跟。
   // 一版里有字变了、没了、回来了的，rev 就加一，写没写成都加。补的时候一版一版走，加得一样多，重开以后的 rev 不会比页面见过的小。
   // 只是平移的（前面多了几行）记在内存里就行，rev 不加、不告诉页面：页面自己也在平移，引文和前后文都没变。
+  // 例外是一模一样的话不止一份：页面只有前后两份字，分不清新来的是哪一份，要告诉它。补以前的版本时没人等着听，不查。
   // 一直没有要挪的就一直没有写账，补起来越攒越多：隔一阵、释放之前各记一次走到了第几版（keepUp）。
 
   /** 这个格式的这条批注指着的东西会不会挪。 */
   const moves = (format, thread) => format.tracksAnchor?.(thread.location) !== false;
   /** 两个位置只差从第几个字起。 */
   const slid = (one, other) => isDeepStrictEqual({ ...one, text: { ...one.text, start: 0 } }, { ...other, text: { ...other.text, start: 0 } });
+  /** 指着的这句话改完不止一份，位置又挪了、或刚变成不止一份：页面分不清是哪一份。 */
+  const unclear = (format, location, changes, moved) => changes.some(({ path, before, after }) => {
+    if (!isAnchor(location?.text) || location.text.lost || !format.anchorPaths({ location }).includes(path)) return false;
+    const twice = (data) => { const text = format.anchorText(location, data); return text !== null && repeated(text, location.text); };
+    return twice(after) && (moved || !twice(before));
+  });
+  let busy = performance.now(); // 上次让别的请求先走是什么时候
   const formatIn = async (id) => formatFor((await readMeta(state, id)).path);
 
   /**
    * 走过一次改动之后的线程（`changes`：[{ path, before, after, s?, actor? }]）；没有要挪的回答原来那个数组。
-   * `told`：有字变了、没了、回来了的，要告诉页面；只是前面多了几行、整段平移的不算。已经关掉的也跟：打开时照锚找。
+   * `told`：有字变了、没了、回来了的，要告诉页面；只是前面多了几行、整段平移的不算，除非这句话不止一份（`live`：改动刚发生，才查）。已经关掉的也跟：打开时照锚找。
    */
-  async function stepped(id, format, threads, changes) {
+  async function stepped(id, format, threads, changes, live = false) {
     const paths = new Set(threads.filter((one) => moves(format, one)).flatMap((one) => format.anchorPaths?.(one) ?? []));
     // 一次改动里同一个文档可能写了几回：从头一回的改前到最后一回的改后，写的人说的换了哪几处就对不上了。
     const net = new Map();
@@ -467,11 +476,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     if (known.length === 0) return { threads, told: false };
     const next = [];
     let told = false;
-    let from = performance.now();
     for (const thread of threads) {
-      if (performance.now() - from > BUSY_MS) { // 大网页一条要几毫秒，几十条加起来一两百：隔一会儿让别的请求先走
+      if (performance.now() - busy > BUSY_MS) { // 大网页一条要几毫秒，几十条、几百版加起来一两秒：隔一会儿让别的请求先走
         await breathe();
-        from = performance.now();
+        busy = performance.now();
       }
       let location = null;
       try {
@@ -481,13 +489,14 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       }
       next.push(location ? { ...thread, location } : thread);
       told ||= location !== null && !slid(thread.location, location);
+      told ||= live && unclear(format, location ?? thread.location, known, location !== null);
     }
     return { threads: next.some((thread, at) => thread !== threads[at]) ? next : threads, told };
   }
 
-  /** `book` 里的位置走过一版（`version` 为 null：没产生版本、记录读不了，不知道是第几版，账上的版本不动）。 */
-  async function walk(id, format, book, { version, changes }) {
-    const { threads, told } = await stepped(id, format, book.threads, changes);
+  /** `book` 里的位置走过一版（`version` 为 null：没产生版本、记录读不了，不知道是第几版，账上的版本不动）。`live` 见 {@link stepped}。 */
+  async function walk(id, format, book, { version, changes, live }) {
+    const { threads, told } = await stepped(id, format, book.threads, changes, live);
     if (version !== null) book.followed = version;
     book.threads = threads;
     if (told) Object.assign(book, { rev: book.rev + 1, unsaved: true });
@@ -501,10 +510,14 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     if (!format.anchorIn) return;
     const store = blobStore(state, id);
     const texts = new Map();
-    /** 账照的那一版里 `path` 的内容：往后头一次改它之前的样子，没再改过就是现在的；读不出来是 undefined，指着它的都不动。 */
+    /**
+     * 账照的那一版里 `path` 的内容：往后头一次改它之前的样子，没再改过就是那以前最后一次改完的样子，记录里没有它才看现在的（刚从外面改了、版本还没记上时，
+     * 现在的已经是下一版的了）。读不出来是 undefined，指着它的都不动。
+     */
     const then = async (path) => {
-      const later = versions.find(({ v, entries }) => v > book.followed && entries.some((one) => one.path === path));
-      return later ? store.resolve(later.entries.find((one) => one.path === path).before) : (await snapshotOf(id)).documents.get(path);
+      const own = versions.flatMap(({ v, entries }) => entries.filter((one) => one.path === path).map((one) => ({ v, ...one })));
+      const [later, last] = [own.find((one) => one.v > book.followed), own.findLast((one) => one.v <= book.followed)];
+      return later || last ? store.resolve(later ? later.before : last.after) : (await snapshotOf(id)).documents.get(path);
     };
     const next = [];
     for (const thread of book.threads) {
@@ -574,7 +587,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const current = await load(id);
     const { rev } = current;
     if (version !== null && !(current.followed >= version - 1)) await catchUp(id, current, version - 1); // 载入时没补上：不跳过中间的
-    if (version === null || !(current.followed >= version)) await walk(id, format, current, { version, changes }); // 照记录补过的不再走
+    if (version === null || !(current.followed >= version)) await walk(id, format, current, { version, changes, live: true }); // 照记录补过的不再走
     if (current.rev !== rev) buffer.publish(id, { type: 'comments', rev: current.rev });
     await keepUp(id, format, current);
   }

@@ -56,7 +56,7 @@ export function saidRange(element: BoardElement | undefined, part: string, ancho
   if (!element || text === null) return null;
   const key = `${element.id}|${part}|${anchor}`;
   const last = placed.get(key);
-  let at = last?.text === text ? last.at : words.near(text, anchor, last?.at?.from);
+  let at = last?.text === text ? last.at : (words.here(text, anchor) ?? words.near(text, anchor, last?.at?.from));
   if (!at && last?.text !== text) at = last?.at ? words.slide(last.text, text, last.at) : last ? null : words.locate(text, anchor);
   if (last?.text !== text) {
     if (placed.size >= MOST_PLACED) placed.clear();

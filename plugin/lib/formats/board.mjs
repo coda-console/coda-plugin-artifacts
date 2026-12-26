@@ -260,6 +260,10 @@ export const boardFormat = Object.freeze({
     return !pointed?.anchor || text === pointed.anchor ? location : text && { ...location, text };
   },
 
+  anchorText(location, data) {
+    const pointed = partOf(location);
+    return pointed?.anchor && data ? partText(normalizedElement(pointed.id, data), pointed.part) : null;
+  },
   /** 这一批改动之后，指着几个字的批注位置该记成什么样（`changes`：[{ path, before, after, s?, actor? }]）；不用动回答 null。 */
   followAnchor(location, changes) {
     const pointed = partOf(location);

@@ -58,7 +58,7 @@ export function createPointing(options: PointingOptions): Pointing {
   let shownOn: Sheet | null = null;
   let retry: ReturnType<typeof setTimeout> | undefined;
 
-  const entries = (): { id: string; anchor: string; slot: true }[] => spots.map((spot, n) => ({ id: String(n), anchor: JSON.stringify(spot.location['text']), slot: true }));
+  const entries = (): { id: string; anchor: string; fixed: true }[] => spots.map((spot, n) => ({ id: String(n), anchor: JSON.stringify(spot.location['text']), fixed: true }));
   const rangeAt = (n: number): TextRange | null => tracker.at(String(n));
   const missing = (): boolean => spots.some((_, n) => rangeAt(n) === null);
   const paint = (): void => {

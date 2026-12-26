@@ -69,7 +69,7 @@ export function createTrail() {
     /** 又打了几处。`before()` 取这一笔之前的字，只在头一笔时取。 */
     typed(more, before) {
       if (spans.length === 0) from = before();
-      spans = spans.length > MOST ? spans : compose(spans, more);
+      spans = spans.length > MOST ? spans : more.length > MOST ? more : compose(spans, more); // 超过上限的交出去时不算数
     },
     /** 要把 `after` 交出去了（底稿是 `before`）：换了哪几处，说不准回答 undefined。`id`：这次写入的编号，重发时回答和头一次一样。 */
     take(id, before, after) {

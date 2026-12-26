@@ -194,7 +194,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
 
   const hold = (): void => tracker.hold([
     ...store.getState().threads.filter((one) => one.anchor !== ''),
-    ...begun(store.getState()).map((anchor) => ({ id: draftSlot(anchor), anchor })),
+    ...begun(store.getState()).map((anchor) => ({ id: draftSlot(anchor), anchor, fixed: true as const })),
   ], text());
 
   /* ---- 量 ---- */

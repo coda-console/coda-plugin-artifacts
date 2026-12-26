@@ -41,6 +41,7 @@
 //   别的回答 { touched, quote（改之前那处的说法）, now（现在的 { line, quote, sure? }，没了为 null）, location（自己这一条该存的新锚，不该存为 null）, renew（旧的锚自己已经认不准了：不是自己这一条也换成新的） }；
 // - followAnchor(location, changes)（可选，有它的要有 anchorPaths）→ 文件每变一次（谁改的、从哪改的都算；没开着时改的在打开时算），存下的锚该换成什么样，不用换回答 null（comments.mjs 在写入之后叫）。
 //   changes：[{ path, before, after, s?, actor? }]，只有 anchorPaths 说的那些文档，一个只出现一次，前后是文档数据，没有（或读不出来）为 null。没有这个成员的格式，存下的锚不动；
+// - anchorText(location, data)（有 followAnchor 的要有）→ 指着的几个字（location.text）在这份文档的哪一段文字里；不是指着字的、没有这一段了回答 null；
 // - tracksAnchor(location)（可选）→ 这一条批注指着的东西会不会挪；没有这个成员当都会；
 // - anchorIn(location, data)（可选）→ 位置换成照这份文档记的：本来就是的原样回来，认不出回答 null（新写的一条照的不是现在的字时用）；
 // - placeOf(location, text)（整份文字的格式）→ 指着的几个字在这份文字的第几行、是什么 { line, quote, sure? }，没了、只能猜的回答 null；

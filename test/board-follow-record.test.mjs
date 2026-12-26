@@ -375,3 +375,40 @@ test('没有指着字的批注，账上不记版本；没记版本的账（旧�
   await next.comments.remove(next.id, one.id);
   assert.equal('followed' in await ledgerOf(next), false);
 });
+
+test('版本记录里「换了哪几处」坏了：照两份字现比，批注不跳过这一版', async (t) => {
+  let env = await board(t);
+  await about(env, '再议');
+  const old = JSON.stringify(await ledgerOf(env));
+  await retext(env, NOTE.replace('再议', '不议'));
+  await env.comments.list(env.id);
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await writeFile(ledgerPath(env), old); // 账还停在这一版以前
+  const log = join(env.state, 'files', env.id, 'ops.jsonl');
+  for (const s of [{ incomplete: true }, [[0, 1]], [[0, 0, 3]]]) {
+    const lines = (await readFile(log, 'utf8')).split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    assert.ok(lines.some((one) => one.path === 'elements/wn' && one.after?.text?.includes('不议')));
+    await writeFile(log, lines.map((one) => `${JSON.stringify(one.path === 'elements/wn' && one.after?.text?.includes('不议') ? { ...one, s } : one)}\n`).join(''));
+    env = await open(t, env);
+    assert.deepEqual(await points(env), { words: '不议', said: '再议', lost: false }, JSON.stringify(s));
+    await env.buffer.close();
+    await writeFile(ledgerPath(env), old);
+  }
+});
+
+test('旧版本记的「没了」只有一两个字：字原样回来、只有一份，照它从前的规矩认回', async (t) => {
+  let env = await board(t, '是');
+  await about(env, '是');
+  const ledger = await ledgerOf(env);
+  await retext(env, '否');
+  const { followed } = await env.comments.list(env.id).then(() => ledgerOf(env));
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  ledger.threads.find((one) => one.location.text).location.text.lost = true; // 旧版本只记这一样
+  await writeFile(ledgerPath(env), JSON.stringify({ ...ledger, followed }));
+  env = await open(t, env);
+  assert.equal((await points(env)).lost, true);
+  await retext(env, '是');
+  assert.deepEqual(await points(env), { words: '是', said: null, lost: false });
+});

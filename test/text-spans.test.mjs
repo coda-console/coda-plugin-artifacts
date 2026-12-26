@@ -78,3 +78,15 @@ test('从上次交出去算起；中间掺进过别处的改动就说不准，�
   assert.deepEqual(trail.take('3', '戊甲丙丁乙别处的', '甲丙丁乙别处的'), [[0, 1, 0]]);
   assert.equal(trail.take('4', '甲丙丁乙别处的', '甲'), undefined);
 });
+
+test('一批就超过上限的（整份换词）：不去合成，这一次说不准，下一次照旧', () => {
+  const trail = createTrail();
+  const text = '甲乙'.repeat(20_000);
+  trail.typed([[0, 0, 1]], () => text);
+  const from = performance.now();
+  trail.typed(Array.from({ length: 20_000 }, (_, n) => [n * 2 + 1, n * 2 + 2, 1]), () => assert.fail('不是头一笔，不用取'));
+  assert.ok(performance.now() - from < 200);
+  assert.equal(trail.take('1', text, `丙${text.replaceAll('甲', '丁')}`), undefined);
+  trail.typed([[0, 1, 0]], () => '丙甲');
+  assert.deepEqual(trail.take('2', '丙甲', '甲'), [[0, 1, 0]]);
+});

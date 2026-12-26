@@ -113,6 +113,8 @@ export const htmlFormat = Object.freeze({
   anchorPaths: (thread) => (isElementAnchor(thread.location) ? [TEXT_PATH] : plain.anchorPaths(thread)),
   tracksAnchor: (location) => isElementAnchor(location) || plain.tracksAnchor(location),
   anchorIn: (location, data) => (isElementAnchor(location) ? anchorIn(textOf(data) ?? '', location) : plain.anchorIn(location, data)),
+  /** 指着整个元素的不按字认，两边算法一样，说的是同一个。 */
+  anchorText: (location, data) => (!isElementAnchor(location) ? plain.anchorText(location, data) : location.element.part ? textOf(data) ?? '' : null),
   /** 碰没碰到锚着的元素，以及锚跟到新文字上的样子。脚本画出来的不知道出自哪一段源码：回答 undefined，整份里任何改动都算。 */
   anchorTouched(location, before, after, by) {
     if (!isElementAnchor(location)) return plain.anchorTouched(location, before, after, by);

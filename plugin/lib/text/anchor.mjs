@@ -209,10 +209,24 @@ export function fits(text, anchor, start = anchor.start) {
     && text.slice(0, start).endsWith(anchor.prefix) && text.startsWith(anchor.suffix, end);
 }
 
+/** 这样的地方（{@link fits}）不止一处：光看字分不清是哪一处。 */
+export function repeated(text, anchor) {
+  const head = `${anchor.prefix}${anchor.quote}`;
+  let more = false;
+  for (let at = text.indexOf(head); at >= 0; at = text.indexOf(head, at + 1)) {
+    if (!fits(text, anchor, at + anchor.prefix.length)) continue;
+    if (more) return true;
+    more = true;
+  }
+  return false;
+}
+
+/** 前文、后文记的是空的，就得还顶着开头、末尾。 */
+export const edged = (text, anchor, { start, end }) => (anchor.prefix !== '' || start === 0) && (anchor.suffix !== '' || end === text.length);
+
 /** 引文原样在、紧挨着的字和记的前后文也一字不差的那一处（前后文是空的就得顶着开头、末尾）；不止一处取离 `from` 最近的，没有回答 null。 */
 export function nearest(text, anchor, from = anchor.start) {
-  const edge = ({ start, end }) => (anchor.prefix !== '' || start === 0) && (anchor.suffix !== '' || end === text.length);
-  const spans = exactSpans(text, anchor, from).filter((span) => fits(text, anchor, span.start) && edge(span));
+  const spans = exactSpans(text, anchor, from).filter((span) => fits(text, anchor, span.start) && edged(text, anchor, span));
   return spans.length === 0 ? null : spans.reduce((best, span) => (Math.abs(span.start - from) < Math.abs(best.start - from) ? span : best));
 }
 
