@@ -151,7 +151,7 @@ export function connectPage({
     const state = () => {
       const how = off ? 'stopped' : back?.how ?? (front ? 'running' : 'starting');
       return {
-        how, ...(off ? { reason: off.reason } : {}), running: front !== null, behind: now !== null && front?.text !== goal(), silent: front?.silent === true,
+        how, ...(off ? { reason: off.reason } : {}), running: front !== null, behind: now !== null && (front?.text !== goal() || front.unsure), silent: front?.silent === true,
         missing: front ? front.missing : still?.outside ?? 0, trial: trial === null || old ? 'none' : trial === cannot ? 'cannot' : 'on',
       };
     };
@@ -222,10 +222,15 @@ export function connectPage({
     }
     async function begin() {
       const { text, version } = file();
-      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [], turns: 0, why: null, few: false, odd: 0 };
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [], turns: 0, told: 0, unsure: false, why: null, few: false, odd: 0 };
       back = mine;
-      if (front) spots = await front.frame.spots();
+      await whereabouts();
       if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));
+    }
+    /** 记下看得见的那一个滚到哪。空的是它正忙、没答上来：留着上一次问到的，别把人送回顶上。 */
+    async function whereabouts() {
+      const at = front ? await front.frame.spots() : [];
+      if (at.length > 0) spots = at;
     }
     const starter = createStarter({
       host: async () => frames, clock, run: newRun(),
@@ -234,11 +239,18 @@ export function connectPage({
         if (ended || mine?.id !== which) return;
         mine.frame?.close(); // 上一个地址没动静的
         Object.assign(mine, { frame: null, say: null, sent: new Map(), waiting: [], missing: 0, how: said && said.how !== 'go' ? said.how : null });
-        if (said?.how === 'go') raise(mine, said);
+        mine.told += 1;
+        if (said?.how === 'go') void arrive(mine, said);
         else if (mine.how && FINAL.has(mine.how) && front) drop(front);
         turn(); // 载入的那一阵文件又变了、它却没起来：别再拿原来那一份去问
       },
     });
+    /** 要地址可能等了很久，人还在旧的上面滚：起之前再问一遍滚到哪。问的时候又有了新说法（不要了、当它没动静），这个地址作废。 */
+    async function arrive(mine, said) {
+      const { told } = mine;
+      if (front) await whereabouts();
+      if (!ended && back === mine && mine.told === told) raise(mine, said);
+    }
     function raise(mine, { url, n }) {
       mine.frame = page.frame({
         url, title, n, ...(spots ? { spots } : {}),
@@ -288,6 +300,10 @@ export function connectPage({
               drop(mine);
               return draw();
             }
+            if (mine === back && mine.text !== file().text) { // 停的是旧的一份，现在的还没跑过
+              drop(mine);
+              return turn();
+            }
             off = { reason, text: file().text };
             turn();
           },
@@ -326,12 +342,12 @@ export function connectPage({
       clock.clearTimeout(timer);
       one.asked = null;
       if (ok) {
-        Object.assign(one, { text, version, trial: tried });
+        Object.assign(one, { text, version, trial: tried, unsure: false });
         repeat(one, false);
         shown(about(one));
       } else {
-        // 没换上，框里是没试过的样子；没答的说不准，下一次照没换过的再来。
-        one.text = ok === false ? one.base : null;
+        // 没换上，框里是没试过的样子；没答的说不准，也先这么说，下一次照没换过的再来。
+        Object.assign(one, { text: one.base, trial: false, unsure: ok === null });
         refuse(text);
       }
       turn();
@@ -376,7 +392,7 @@ export function connectPage({
       } else if (!front) void begin();
       else if (!front.asked) {
         const want = goal();
-        if (front.text !== want) {
+        if (front.unsure || front.text !== want) {
           const changes = patch(front.base, want);
           if (changes) send(changes, want);
           else {
@@ -450,7 +466,7 @@ export function connectPage({
             done(null);
           }, WHY_MS);
         });
-        const still = (one) => one !== null && one === front && back === null && one.asked === null && one.say !== null && !one.trial && one.text === file().text && one.version === file().version;
+        const still = (one) => one !== null && one === front && back === null && one.asked === null && one.say !== null && !one.trial && !one.unsure && one.text === file().text && one.version === file().version;
         const numbered = () => (old ?? current).version; // 画面停在该有的那一份上时，它是第几版
         const answer = async () => {
           while (!ended && !late) {

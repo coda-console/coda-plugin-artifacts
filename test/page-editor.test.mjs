@@ -113,6 +113,23 @@ test('几路各放各的标记和位置：合成一句说，一轮里只说一�
   assert.deepEqual(w.hands.marks({ text: '甲' }).marks.map(({ at }) => at.n), [5]);
 });
 
+test('整页重来：新的里要跟的一处都没有，上一个框留下的位置收掉；还有要跟的，等它说了再换，不先空一下', async () => {
+  const w = world();
+  const got = [];
+  let there = true;
+  w.page.places('指着的', { places: () => (there ? [{ id: '1', at: { n: 3 } }] : []), moved: (places) => got.push([...places.keys()]) });
+  await tick();
+  const [{ id }] = w.hands.follow({ text: '甲' }).places;
+  const rect = { x: 0, y: 0, width: 9, height: 9 };
+  w.says({ kind: 'where', select: rect, places: [{ id, rect }] });
+  assert.deepEqual([got, w.page.selected()?.width], [[['1']], 9]);
+  w.says({ kind: 'ready' });
+  assert.deepEqual(got, [['1']], '那一处还在，手会说它在哪');
+  there = false;
+  w.says({ kind: 'ready' }); // 手没有要跟的就不说 where
+  assert.deepEqual([got, w.page.selected()], [[['1'], []], null]);
+});
+
 test('整块往上挪：位置照挪完的算，正挪着、正往回挪的时候也是；滚过去时盖住多少照挪了以后的说', (t) => {
   const w = world();
   const was = [globalThis.DOMMatrixReadOnly, globalThis.getComputedStyle];

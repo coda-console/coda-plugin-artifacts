@@ -8,6 +8,14 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：整页重来后要跟的东西都没了，收掉旧位置
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `html-editor/src/page.ts` | 新起来的框说准备好了、又一处都不用跟时，把上一个框留下的几处位置收掉。还有要跟的照旧等它说。 |
+
 ## 2026-12-26：整屏都是固定的一层时也说有人在看；停下以后选着的字不算
 
 路径相对 `packages/`。

@@ -175,6 +175,16 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     tell('selected', selected && onPage(selected));
     for (const [owner, mine] of found) places.get(owner)?.moved(new Map([...mine].map(([id, rect]) => [id, rect && onPage(rect)])));
   }
+  function arrived(select: Placed | null, list: readonly { id: string; rect: Placed | null }[]): void {
+    found.clear();
+    for (const owner of places.keys()) found.set(owner, new Map());
+    for (const one of list) {
+      const [owner, id] = split(one.id);
+      found.get(owner)?.set(id, one.rect);
+    }
+    selected = select;
+    placed();
+  }
   const split = (id: string): [string, string] => [id.slice(0, id.indexOf(SPLIT)), id.slice(id.indexOf(SPLIT) + 1)];
   function hear(message: InsideSays, shown: PageShown): void {
     if (message.kind === 'mark') {
@@ -184,16 +194,9 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       marks.get(owner)?.press?.(id, new DOMRect(x, y, width, height));
       return;
     }
-    if (message.kind === 'where') {
-      found.clear();
-      for (const owner of places.keys()) found.set(owner, new Map());
-      for (const one of message.places) {
-        const [owner, id] = split(one.id);
-        found.get(owner)?.set(id, one.rect);
-      }
-      selected = message.select;
-      return placed();
-    }
+    if (message.kind === 'where') return arrived(message.select, message.places);
+    // 新起来的框一处都不用跟，就不会说 `where`：上一个框留下的位置在这里收掉。有要跟的等它说，不先空一下。
+    if (message.kind === 'ready' && !selecting?.(shown) && [...places.values()].every((one) => one.places(shown).length === 0)) arrived(null, []);
     if (message.kind === 'ring') return rings.shift()?.(message.at && { at: message.at, up: message.up, more: message.more, shown });
     if (message.kind === 'revealed') return reveals.get(message.id)?.(message.ok);
     tell('heard', { message, shown });

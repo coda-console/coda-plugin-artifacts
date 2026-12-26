@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { wholeKey } from '../plugin/lib/oa/page-frame.mjs';
 import { PATCH_MS, WHY_MS, connectPage } from '../plugin/view/host/capabilities/page.mjs';
+import { pageTools } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { createAsker } from '../plugin/view/host/capabilities/why.mjs';
 
 const ID = 'file';
@@ -12,7 +13,7 @@ const thing = (own) => ({ words: '', tag: 'p', drawn: false, rect: { x: 0, y: 0,
 // 假的一份网页写成「结构/样式」：结构一样就能当场换。
 const patch = (before, after) => (before.split('/')[0] === after.split('/')[0] ? (before === after ? [] : [after]) : null);
 
-/** 一份文件、一个模块、一页。`rules` 随时改：`start(body)` 模块怎么答（不给就照内容核对），`load(text)` 框起不起得来，`patched(text)` 框怎么答当场换（true、false、null 是不答）。 */
+/** 一份文件、一个模块、一页。`rules` 随时改：`start(body)` 模块怎么答（不给就照内容核对），`load(text)` 框起不起得来，`patched(text)` 框怎么答当场换（true、false、'none' 是不答），`busy()` 问滚到哪时框正忙：过这么多毫秒答空的（true 是 200）。 */
 function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
   let now = 0;
   const timers = new Set();
@@ -79,7 +80,12 @@ function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
         hand.hear({ kind: 'ready' });
         on.up();
       }, 20);
-      return { spots: async () => one.scroll ?? [], show: () => { one.seen = true; }, close: () => { close?.(); all.splice(all.indexOf(one), 1); } };
+      let closed = () => {};
+      const where = async () => {
+        const ms = rules.busy?.();
+        return ms ? new Promise((done) => { closed = () => done([]); clock.setTimeout(closed, ms === true ? 200 : ms); }) : one.scroll ?? [];
+      };
+      return { spots: where, show: () => { one.seen = true; }, close: () => { close?.(); closed(); all.splice(all.indexOf(one), 1); } };
     },
     still({ text }) {
       stills.push(text);
@@ -311,6 +317,119 @@ test('后台没回应：原来那一个留着，自己再试；从头就没回�
   assert.deepEqual([w.view.state().how, w.view.state().running, w.front().text, w.stills], ['offline', true, 'a/1', []]);
 });
 
+// 等地址的时候旧的还在前面，人照样往下读：换上来要停在他最后看着的地方。
+for (const [name, wait, start] of [
+  ['别的设备正在起同一份，等它跑稳', 7000, { go: false, wait: 5000 }],
+  ['后台一时没回应，过一会儿再问', 3000, new Error('连不上')],
+]) test(`整页重来要等（${name}）：等的时候人接着滚，换上来停在最后看着的地方`, async () => {
+  const w = world('a/1');
+  await w.pass(100);
+  const first = w.front();
+  first.scroll = [[[], 0, 100]];
+  let asks = 0;
+  w.rules.start = () => ((asks += 1) === 1 ? start : null);
+  w.write('b/1');
+  await w.pass(200);
+  assert.equal(w.front(), first, '还看着旧的');
+  first.scroll = [[[], 0, 4000]];
+  await w.pass(wait);
+  assert.deepEqual([w.front().text, w.front().spots], ['b/1', [[[], 0, 4000]]]);
+});
+
+test('问滚到哪时旧的正忙、没答上来：回到上一次问到的地方，不回顶上', async () => {
+  const w = world('a/1');
+  await w.pass(100);
+  w.front().scroll = [[[], 0, 100]];
+  let asks = 0;
+  w.rules.start = () => ((asks += 1) === 1 ? { go: false, wait: 5000 } : null);
+  w.write('b/1');
+  await w.pass(200);
+  w.rules.busy = () => true; // 起之前再问的那一遍
+  await w.pass(7000);
+  assert.deepEqual([w.front().text, w.front().spots], ['b/1', [[[], 0, 100]]]);
+  // 等着的时候文件又改了，又从头问一遍，这一遍也没答上来
+  w.front().scroll = [[[], 0, 300]];
+  w.rules.busy = () => false;
+  w.rules.start = () => ({ go: false, wait: 5000 });
+  w.write('c/1');
+  await w.pass(100);
+  Object.assign(w.rules, { busy: () => true, start: undefined });
+  w.write('a/1');
+  await w.pass(7000);
+  assert.deepEqual([w.front().text, w.front().spots], ['a/1', [[[], 0, 300]]]);
+});
+
+test('有了地址、在问旧的滚到哪的那一会儿：文件又改了就起新的，停了就不起，旧的自己停了接着起', async () => {
+  for (const [what, act, want] of [
+    ['文件又改了', (w) => w.write('c/1'), ['running', 'c/1', 1]],
+    ['停了', (w) => w.view.stop(), ['stopped', undefined, 0]],
+    ['旧的自己跳走', (w) => w.front().on.stop('navigated'), ['running', 'b/1', 1]],
+  ]) {
+    let asks = 0;
+    const w = world('a/1');
+    await w.pass(100);
+    w.rules.busy = () => (asks += 1) > 1; // 起之前那一遍才忙
+    w.write('b/1');
+    await w.pass(50);
+    assert.deepEqual([asks, w.all.length], [2, 1], `${what}：正问着，新的还没起`);
+    act(w);
+    await w.pass(1000);
+    assert.deepEqual([w.view.state().how, w.front()?.text, w.all.length], want, what);
+    assert.equal(w.all.filter(({ base }) => base === 'b/1').length, want[1] === 'b/1' ? 1 : 0, what);
+  }
+});
+
+test('整个页面停了一阵，问滚到哪的回答比「没有动静」还晚：那个地址作废，等再要来的', async () => {
+  let asks = 0;
+  const w = world('a/1');
+  await w.pass(100);
+  w.rules.busy = () => ((asks += 1) === 2 ? 4100 : false); // 起跑那边等 4 秒没动静就另要
+  w.write('b/1');
+  await w.pass(4050);
+  assert.equal(w.view.state().how, 'empty');
+  await w.pass(150);
+  assert.deepEqual(w.all.map(({ base }) => base), ['a/1'], '不拿作废的地址起');
+  await w.pass(30_000);
+  assert.deepEqual([w.view.state().how, w.front().text, w.all.length], ['running', 'b/1', 1]);
+});
+
+test('载入的那一个自己跳走，文件这时已经又改了：停的不是现在的，现在的照跑', async () => {
+  const w = world('a/1');
+  await w.pass(100);
+  w.write('b/1');
+  await w.pass(5);
+  const loading = w.all.find((one) => !one.seen);
+  assert.equal(loading.base, 'b/1');
+  w.write('c/1');
+  loading.on.stop('navigated');
+  await w.pass(200);
+  assert.deepEqual([w.view.state().how, w.front()?.text], ['running', 'c/1']);
+});
+
+test('当场换没人答，说不准换上了没有：到重来的那一份起来以前，画面上是哪一份说的仍是文字，也说还不是该有的', async () => {
+  const seen = [];
+  const w = world('a/1', { patched: () => 'none' });
+  await w.pass(100);
+  w.write('a/2');
+  w.rules.start = () => ({ go: false, wait: 5000 });
+  await w.pass(PATCH_MS + 100);
+  w.view.hand.set('marks', ({ text }) => { seen.push(text); return { kind: 'marks', marks: [] }; });
+  w.front().says({ kind: 'down' });
+  assert.deepEqual([w.view.shown().text, seen, w.heard.at(-1), w.view.state().behind], ['a/1', ['a/1'], ['down', 'a/1'], true]);
+  // 编辑器照它画标记、建锚、数行号：一段文字才算得动
+  const page = '<!doctype html><html><body><p>第一段</p></body></html>';
+  const place = thing({ n: 2, words: '第一段' });
+  const anchor = pageTools.anchor(page, place);
+  assert.ok(anchor);
+  const { text } = w.view.shown();
+  for (const [name, run] of [['画标记', () => pageTools.target(text, anchor)], ['指一处', () => pageTools.anchor(text, place)], ['行号', () => pageTools.lines(text, [2])]]) assert.doesNotThrow(run, name);
+  w.write('a/1'); // 改了回来：框里到底是哪一份还是说不准，不能当成已经对了
+  assert.equal(w.view.state().behind, true);
+  delete w.rules.start;
+  await w.pass(20_000);
+  assert.deepEqual([w.front().text, w.view.state().behind], ['a/1', false]);
+});
+
 test('和框里的手说话：一直算数的重来以后再说一遍，跟着文字变的才重说；换内容的话不让直接说', async () => {
   const w = world('a/1');
   await w.pass(100);
@@ -469,6 +588,7 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
       start: () => trouble([new Error('连不上'), { go: false, wait: 40 }, { go: false, changed: true }]),
       load: () => trouble(['none', 'empty']),
       patched: () => trouble([false, 'none']),
+      busy: () => trouble([true]),
     });
     const text = () => `${pick('abc')}/${Math.floor(random() * 4)}`;
     let [trial, old, asked, self] = [null, null, false, null];
@@ -476,7 +596,7 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
     const log = [];
     let [asks, goes] = [0, 0];
     for (let step = 0; step < 25; step += 1) {
-      const what = pick(['write', 'write', 'trial', 'trial', 'untry', 'adopt', 'look', 'now', 'stop', 'again', 'leave', 'ring', 'ring', 'reveal']);
+      const what = pick(['write', 'write', 'trial', 'trial', 'untry', 'adopt', 'look', 'now', 'stop', 'again', 'leave', 'crash', 'ring', 'ring', 'reveal']);
       log.push(what);
       const before = goal();
       if (what === 'write') w.write(text());
@@ -488,13 +608,18 @@ test('随机先后：最后画面上正好是该有的那一份，只剩一个�
       else if (what === 'stop') { w.view.stop(); asked = true; self = null; }
       else if (what === 'again') { w.view.again(); asked = false; self = null; }
       else if (what === 'leave' && w.front() && w.view.state().how === 'running') { w.front().on.stop('navigated'); if (w.view.state().how === 'stopped') self = goal(); else assert.ok(w.view.state().how !== 'running', `${seed}`); } // 新的一个已经在起了就接着起
-      else if (what === 'ring' && w.view.hand.say({ kind: 'ring', at: { n: 0 }, up: asks })) asks += 1;
+      else if (what === 'crash') { // 正在载入的那一个自己跳走：是旧的一份就换现在的接着起
+        const loading = w.all.find((one) => !one.seen);
+        loading?.on.stop('navigated');
+        if (loading && w.view.state().how === 'stopped') { assert.equal(loading.base, goal(), `${seed}`); self = goal(); }
+      } else if (what === 'ring' && w.view.hand.say({ kind: 'ring', at: { n: 0 }, up: asks })) asks += 1;
       else if (what === 'reveal' && w.view.hand.say({ kind: 'reveal', id: goes, at: { n: 0 } })) goes += 1;
       if (trial === w.file()) trial = null;
       if (self !== null && goal() !== before && goal() !== self) self = null;
       if (random() < 0.7) await w.pass(pick([0, 3, 10, 30, 200, 3000]));
       const front = w.front(), said = w.view.shown();
-      if (front && said && said.text !== null) assert.ok([front.text, front.base].includes(said.text) || w.view.state().behind, `${seed}：说的和框里的对不上`);
+      assert.ok(said === null || typeof said.text === 'string', `${seed}：说不出是哪一份`);
+      if (front && said) assert.ok([front.text, front.base].includes(said.text) || w.view.state().behind, `${seed}：说的和框里的对不上`);
     }
     wild = false;
     await w.pass(120_000);
