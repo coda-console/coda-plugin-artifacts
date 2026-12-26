@@ -17,19 +17,19 @@ export const sessionName = (id, sessions = []) => sessions.find((one) => one.id 
 
 /**
  * 一次投递（deliveries.jsonl 的一行）→ { ok, retry, text }：
- * - 送到（told）：「已送进「会话」：会话闲着时不会自己处理，到那个会话里发一句话，它就会读到 · 时间」；
+ * - 送到（told）：「已送到「会话」：到那个会话里说一句话，助手才会读到 · 时间」；
  * - 没送到（not_told：会话已归档；failed：带原因）：「没送到「会话」：原因 · 时间」，retry 为真。
  */
 export function deliveryState(entry, { sessions = [], now = new Date() } = {}) {
   const to = sessionName(entry.to, sessions);
   const time = timeOf(entry.at, now);
-  if (entry.result === 'told') return { ok: true, retry: false, text: `已送进「${to}」：${IDLE} · ${time}` };
+  if (entry.result === 'told') return { ok: true, retry: false, text: `已送到「${to}」：${IDLE} · ${time}` };
   const reason = entry.result === 'not_told' ? '会话已归档' : entry.message || '原因不明';
   return { ok: false, retry: true, text: `没送到「${to}」：${reason} · ${time}` };
 }
 
 /** 送到之后怎么让会话读到。 */
-export const IDLE = '会话闲着时不会自己处理，到那个会话里发一句话，它就会读到';
+export const IDLE = '到那个会话里说一句话，助手才会读到';
 
 /** 没送到、又重发不了的 Ask（模块没存请求原文：老的记录，或请求太大没发）写在后面的一句。 */
 export const NO_RESEND = '不能重发：这次没存请求原文，在白板上重新向助手提问';
@@ -69,7 +69,7 @@ export function deliveryRows({ threads = {}, ask = null }, { labelOf = () => nul
   return [...rows, ...hints];
 }
 
-// 线程自己的 agent 状态的说法：不说「已送进会话」（那是一次投递的结果），replied 也可能是助手主动回复了一个没投递过的线程。
+// 线程自己的 agent 状态的说法：不说「已送到会话」（那是一次投递的结果），replied 也可能是助手主动回复了一个没投递过的线程。
 const AGENT_HINTS = {
   delivered: '这条批注已送达，近期记录中已无投递详情。',
   replied: '助手已回复这条批注。近期没有对应的投递记录。',
@@ -79,6 +79,6 @@ const AGENT_HINTS = {
 export function deliverySummary(rows) {
   const latest = rows.find((row) => !row.hint);
   if (!latest) return null;
-  if (latest.ok) return { state: 'ok', text: '已送进会话 · 闲着时发一句话它才读到' };
+  if (latest.ok) return { state: 'ok', text: '已送到会话 · 到那里说一句话助手才读到' };
   return { state: 'fail', text: latest.retry ? '没送到 · 点开重发' : '没送到 · 不能重发：没存请求原文' };
 }

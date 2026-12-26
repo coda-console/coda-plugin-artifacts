@@ -129,7 +129,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号, { closing })
   const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, version, changes: [{ path, before, after }], item })
   let closing = null; // close() 的那一次结果；有了它，所有入口一律 unavailable
-  const unavailable = () => new BufferError('unavailable', '缓冲层已关闭');
+  const unavailable = () => new BufferError('unavailable', '插件正在关闭');
   // 入口：关闭后直接拒绝，不进登记、载入等任何逻辑。
   const live = (fn) => async (...args) => {
     if (closing) throw unavailable();
@@ -441,7 +441,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       await this.requireHistory();
       await this.retryLog();
       if (this.problem?.code === 'log_failed') this.setProblem(this.logProblem());
-      if (this.unlogged.length > 0) throw new BufferError('log_failed', `有 ${this.unlogged.length} 条外部改动或冲突还没记进 ops.jsonl，${what}`);
+      if (this.unlogged.length > 0) throw new BufferError('log_failed', `有 ${this.unlogged.length} 条别处的改动或冲突还没记进版本记录，${what}`);
     }
 
     // 内存和文件一致时记下「磁盘正好是现在这一版」。记不记得上是另一回事：没记上的跟着下一次追加补上（record）。
@@ -568,7 +568,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
 
     enqueue(task) {
-      const next = this.queue.then(() => (this.closed ? Promise.reject(new BufferError('unavailable', '文件已释放')) : task()));
+      const next = this.queue.then(() => (this.closed ? Promise.reject(new BufferError('unavailable', '插件刚关掉这份文件')) : task()));
       this.queue = next.catch(() => {});
       return next;
     }
@@ -952,8 +952,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 没别的问题时的状态：还有没记上的就是 log_failed。
     logProblem() {
-      if (this.version === null) return { code: 'log_failed', message: '版本记录（ops.jsonl）读不了，改动记不下来' };
-      return this.unlogged.length > 0 ? { code: 'log_failed', message: `有 ${this.unlogged.length} 条外部改动或冲突还没记进 ops.jsonl` } : null;
+      if (this.version === null) return { code: 'log_failed', message: '版本记录读不了，改动记不下来' };
+      return this.unlogged.length > 0 ? { code: 'log_failed', message: `有 ${this.unlogged.length} 条别处的改动或冲突还没记进版本记录` } : null;
     }
 
     setProblem(problem) {
@@ -1028,7 +1028,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
             data = await documentAt(state, this.id, value.version, path, history);
           } catch (error) {
             const code = error.code === 'bad_file' ? 'bad_file' : 'unavailable';
-            throw new BufferError(code, `这批已经写进去了（版本 ${value.version}），但回执里的内容现在读不出来：${error.message}`);
+            throw new BufferError(code, `这批已经写进去了（版本 ${value.version}），但现在读不回来：${error.message}`);
           }
           if (documentHash(data) !== value.hashes[path]) throw new BufferError('bad_file', `这批已经写进去了（版本 ${value.version}），但版本记录读出来的 ${path} 和当时的对不上`);
         }
@@ -1118,7 +1118,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         if (conflicts.length > 0 || missing.length > 0) continue;
         const after = write.op === 'set' ? structuredClone(write.data) : write.op === 'update' ? mergePatch(before, structuredClone(write.patch)) : null;
         const { documentBytes } = this.format.limits;
-        const unfit = after === null ? undefined : (Buffer.byteLength(JSON.stringify(after)) > documentBytes ? `${write.path}：文档超过 ${documentBytes} 字节` : this.format.validate(write.path, after, before));
+        const unfit = after === null ? undefined : (Buffer.byteLength(JSON.stringify(after)) > documentBytes ? `${write.path}：这一处超过 ${documentBytes} 字节` : this.format.validate(write.path, after, before));
         const reason = unfit ?? (guard ? this.format.refusesProposal?.(write.path, this.documents.get(write.path) ?? null, after) : undefined);
         if (reason !== undefined) {
           invalid ??= reason;
@@ -1127,8 +1127,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         next.set(write.path, after);
         entries.push({ actor, session, op: write.op, path: write.path, id: this.format.entityId(write.path), before, after });
       }
-      if (conflicts.length > 0) throw new BufferError('conflict', `有 ${conflicts.length} 个文档已经变了，整批没有写入`, { paths: conflicts });
-      if (missing.length > 0) throw new BufferError('missing_document', `要改的文档已经不在了：${missing.map(({ path }) => path).join('、')}，整批没有写入`, { paths: missing });
+      if (conflicts.length > 0) throw new BufferError('conflict', `有 ${conflicts.length} 处已经变了，整批没有写入`, { paths: conflicts });
+      if (missing.length > 0) throw new BufferError('missing_document', `要改的那几处已经不在了：${missing.map(({ path }) => path).join('、')}，整批没有写入`, { paths: missing });
       // 软锁：直接写到锁着的元素、又不是纯粹的加锁解锁，先于内容校验和规整的 invalid 报 locked。
       if (strict) this.checkDirectLocks(next, refused, writes);
       if (invalid !== null) throw new BufferError('invalid', invalid);
@@ -1178,7 +1178,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         await this.record(recorded, { advance: false });
         this.unlogged = [];
       } catch (error) {
-        throw new BufferError('log_failed', `操作记录写不进去，整批没有写入：${error.message}`);
+        throw new BufferError('log_failed', `版本记录写不进去，整批没有写入：${error.message}`);
       }
       this.advance(recorded);
       if (submitted) this.operations.set(submitted.operation, submitted);
@@ -1355,7 +1355,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       // 超过 OA 的元素上限时，生成文件会截掉多出来的元素：不写，留着改动等删掉一些（外部合并可能让两边合起来超限）。
       const elements = this.format.countEntities(this.documents);
       const limit = this.format.limits.entities;
-      if (elements > limit) return this.setProblem({ code: 'too_many_elements', message: `有 ${elements} 个${this.format.labels.entity}，超过上限 ${limit}，暂停写回` });
+      if (elements > limit) return this.setProblem({ code: 'too_many_elements', message: `有 ${elements} 个${this.format.labels.entity}，超过上限 ${limit}，先不写进文件` });
       // 要写出去的内容自己先读得回来才写：外部改动合进来两边合起来可能超过上限，盖掉原文件之后才发现就打不开了。
       // 不写，改动留在内存里，删短之后照常写回。照样核对一眼磁盘：这期间外部的改动要认得出。
       let text;
@@ -1370,7 +1370,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       } catch (error) {
         // 这句原样给人看（外壳栏、换文件前的确认）。
         const reason = this.unwritableReason();
-        this.setProblem({ code: 'unwritable', message: reason ? `${reason}，暂时没写进文件；删短就会自己写回去` : `写出去的内容读不回来，暂时没写进文件（${error.message}）` });
+        this.setProblem({ code: 'unwritable', message: reason ? `${reason}，暂时没写进文件；删短就会自己写进去` : `写出去的内容读不回来，暂时没写进文件（${error.message}）` });
         return this.verifyDisk();
       }
       // 写回途中进来的改动落进新的 dirty，不会被这次写回清掉；改名成功（或放弃）之前 writing 为真，快照不报已保存。
@@ -1435,7 +1435,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     // `overridden`：调用者已经判定按文件取的冲突（恢复时底取了最新版本，三方合并看不出它们两边都改过）。
     // `unwritten`：恢复时底取了打算写的那一版而拿不准它写没写成，{ paths: 两个候选不一样的路径, base: 没写成的那一版, mine: 内存的 }。
     async reconcile(text, { load = false, overridden = [], unwritten = null } = {}) {
-      if (text === null) return this.setProblem({ code: 'missing', message: '文件不在了，暂停写回' });
+      if (text === null) return this.setProblem({ code: 'missing', message: '文件不在了，先不写进文件' });
       const hash = sha256(text);
       if (hash === this.diskHash) {
         // 自己写的，或文件回到了上次已知的样子。

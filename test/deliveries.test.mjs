@@ -124,14 +124,14 @@ test('线程的投递记录滑出最近 RECENT_DELIVERIES 行：/deliveries 里�
   const hint = rows.at(-1);
   assert.deepEqual([hint.thread, hint.hint, hint.ok, hint.retry, hint.delivery], [old.id, true, true, false, null]);
   assert.match(hint.text, /已送达/);
-  assert.doesNotMatch(hint.text, /已送进|NaN|undefined| · /);
+  assert.doesNotMatch(hint.text, /已送到|NaN|undefined| · /);
   assert.equal(rows.filter((row) => row.thread === old.id).length, 1);
   assert.deepEqual(deliverySummary(rows), deliverySummary(deliveryRows(latest)), '汇总只看真实记录');
   // 没有 agents（不知道线程状态）：和以前完全一样。
   assert.equal(deliveryRows(latest).length, RECENT_DELIVERIES);
 });
 
-test('agent 用 reply 直接回复一个从没投递过的线程：送达状态里不写「已送进会话」，也没有汇总和重发', async (t) => {
+test('agent 用 reply 直接回复一个从没投递过的线程：送达状态里不写「已送到会话」，也没有汇总和重发', async (t) => {
   const { comments, id } = await start(t);
   const thread = await comments.create(id, { anchor: '', label: 'Whole board', text: '没发过' });
   await comments.agentReply(id, thread.id, 'agent 自己来回复的');
@@ -140,7 +140,7 @@ test('agent 用 reply 直接回复一个从没投递过的线程：送达状态�
   assert.equal(rows.length, 1);
   assert.deepEqual([rows[0].thread, rows[0].hint, rows[0].ok, rows[0].retry], [thread.id, true, true, false]);
   assert.match(rows[0].text, /助手已回复/);
-  assert.doesNotMatch(rows[0].text, /已送进/);
+  assert.doesNotMatch(rows[0].text, /已送到/);
   assert.equal(deliverySummary(rows), null);
 });
 

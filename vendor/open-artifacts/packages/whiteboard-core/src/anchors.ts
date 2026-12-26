@@ -24,7 +24,7 @@ export const ANCHOR_KIND_LABELS: Readonly<Record<ElementType, string>> = {
   image: '图片',
   stroke: '草图',
   timer: '计时器',
-  html: '嵌入网页',
+  html: '网页卡片',
   link: '链接卡片',
   table: '表格',
 };

@@ -77,7 +77,7 @@ test('外部改动合进来超过上限：原文件不动、内存里的字留�
   const env = await start(t);
   const stuck = await env.overflow();
   assert.equal(stuck.saved, false);
-  assert.match(stuck.problem.message, /^文档超过 2 MB，暂时没写进文件；删短就会自己写回去$/);
+  assert.match(stuck.problem.message, /^文档超过 2 MB，暂时没写进文件；删短就会自己写进去$/);
   assert.equal(await env.disk(), theirs);
   assert.equal(await env.text(), merged);
   // 再要它写也还是不写，问题不来回清。
@@ -91,7 +91,7 @@ test('外部改动合进来超过上限：原文件不动、内存里的字留�
   await env.buffer.flush(env.id);
   assert.equal(await env.disk(), theirs);
   assert.equal((await env.snapshot()).saved, false);
-  // 删到上限以内：不用再做什么，自己写回去。
+  // 删到上限以内：不用再做什么，自己写进去。
   const fits = `X\n${'Y'.repeat(LONG)}\n`;
   await env.person(fits);
   const done = await env.until((now) => now.saved && now.problem === null);

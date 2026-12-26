@@ -343,11 +343,11 @@ async function steps() {
       const before = await paths();
       const [first, , last] = before.split(',');
       const at = await pressAcross(last);
-      await tab.evaluate(`page.say('后台还没回应')`);
+      await tab.evaluate(`page.say('插件还没回应')`);
       assert.deepEqual([await paths(), await tab.all('.ca-files-note')], [before, []], '手指还按着，这一页就动了');
       await finger(false, at);
       assert.equal(await tab.opened(1), first);
-      await until('松手以后换上新的', async () => (await paths()) === last && (await tab.all('.ca-files-note')).join() === '后台还没回应');
+      await until('松手以后换上新的', async () => (await paths()) === last && (await tab.all('.ca-files-note')).join() === '插件还没回应');
       const held = await pressAcross('readme');
       assert.equal(await paths(), last);
       await until('按着不放也会换上', async () => (await paths()) === before);

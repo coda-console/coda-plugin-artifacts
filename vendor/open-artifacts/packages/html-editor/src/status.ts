@@ -19,7 +19,7 @@ export function notesOf({ how, reason, running, missing }: PageState, { touch, a
     : how === 'empty' ? { text: '还没跑起来', act: act('again', '重新运行') }
     : how === 'stopped' && reason && reason !== 'asked' ? { text: STOPPED[reason], act: act('again', '重新运行') }
     : null;
-  return { stopped, missing: missing > 0 ? (touch ? '素材没载全' : `${missing} 样网上的素材没载入`) : null };
+  return { stopped, missing: missing > 0 ? (touch ? '素材没载入' : `${missing} 样网上的素材没载入`) : null };
 }
 
 export function connectStatus(notices: Notices, beside: (text: string | null) => void, { page }: Pick<Desk, 'page'>, touch: boolean): () => void {

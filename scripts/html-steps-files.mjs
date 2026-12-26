@@ -290,7 +290,7 @@ export function steps(h) {
         const text = h.samplePage({ more: '<img src="https://example.com/one.png" alt=""><img src="https://example.org/two.png" alt="">' });
         const name = await h.open(text);
         const words = await until('名字旁说了', beside);
-        assert.equal(words.includes(IOS ? '素材没载全' : '2 样网上的素材没载入'), true, words);
+        assert.equal(words.includes(IOS ? '素材没载入' : '2 样网上的素材没载入'), true, words);
         assert.equal(await notice(), null);
         const fine = h.samplePage();
         await h.write(name, fine);

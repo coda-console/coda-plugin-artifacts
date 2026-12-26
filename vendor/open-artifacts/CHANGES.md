@@ -1301,3 +1301,15 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/{mount,tuck,index}.ts`、`README.md` | 收着时来没来新东西：清单第一次到手的数就是起点，不再等 1.5 秒（那一段里回的话会被吞掉）；清单一时又没了照上回的算；换文件重来。带蓝点的细条点下去和点「看看」一样。 |
 | `editor-kit/src/chrome/mount.ts` | 收起不挪内容，面板停在底下的窄窗也一样：只有面板和细条落下去。 |
 | `editor-kit/src/chrome/{swipe,mount}.ts` | 同一根手指只算一样：动过 8px 的（包括抬手时才超过的）只算划，不再接着当点了空处。 |
+
+## 2026-12-26：界面用词统一
+
+同一样东西只用一个叫法：插件、助手、批注、版本、别处、写进文件、没存上、再试一次。只改显示的字，不改行为。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/mount.ts`、`collab/{CommentViews,TuneBlock}.tsx`、`collab/{comments,restore-points,talk,version-viewer}.ts`、`frame/PageFrame.tsx` | 批注、版本、重试、关掉和网页卡片那几句的说法。 |
+| `html-editor/src/{panel,status}.ts`、`live-store/src/engine.ts` | 保存状态和面板里的说法。 |
+| `whiteboard-core/src/anchors.ts`、`whiteboard-editor/src/{App.tsx,collab,elements,lib,services}` | 网页卡片、素材、冲突提示的说法。 |

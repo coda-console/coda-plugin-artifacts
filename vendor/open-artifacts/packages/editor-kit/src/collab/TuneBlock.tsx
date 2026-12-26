@@ -16,7 +16,7 @@ import { CommentsLayer } from './cds/layer.tsx';
 import { TuneControls } from './TunePanel.tsx';
 
 /** 发出去以后什么时候到助手手里。 */
-const TOLD = '已送到，你在聊天里发下一句时助手会看到';
+const TOLD = '已送到，你在聊天里说一句话，助手就会读到';
 
 export interface TuneBlockActions {
   onInput(id: string, value: unknown): void;

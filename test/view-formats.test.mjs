@@ -177,7 +177,7 @@ test('没收到回答：栏上写明正在核对，用同一个编号重发，�
   };
   env.edit('第一段', '第一段（我）');
   await until('重发', () => ids.length === 2);
-  assert.match(env.status.text(), /正在和模块核对/);
+  assert.match(env.status.text(), /正在核对/);
   await until('有了答复', () => env.reports.some((one) => one.type === 'checked'));
   assert.equal(new Set(ids).size, 1);
   assert.equal((await env.buffer.snapshot(env.id)).version, 2);
@@ -214,7 +214,7 @@ test('回答先丢了，事件后到：核对随事件收起，不靠重发', as
   env.edit('第一段', '第一段（我）');
   await until('发出去了', () => env.net.late);
   env.net.late(lost());
-  await until('说不清', () => /正在和模块核对/.test(env.status.text()));
+  await until('说不清', () => /正在核对/.test(env.status.text()));
   assert.equal(env.status.unsaved().settling, true);
   const event = { type: 'change', actor: 'person', session: 's1', origin: env.origin(), ...(await env.written()) };
   env.take(event);
@@ -227,7 +227,7 @@ test('回答先丢了，事件后到：核对随事件收起，不靠重发', as
   await until('又发了一次', () => env.net.late);
   assert.equal(env.status.text(), '保存中', '上一笔多结了一次');
   env.net.late(lost());
-  await until('这一笔又说不清', () => /正在和模块核对/.test(env.status.text()));
+  await until('这一笔又说不清', () => /正在核对/.test(env.status.text()));
   // 事件一直没来：重发问到了也收起。
   env.net.fail = null;
   await until('重发问到了', () => !/核对/.test(env.status.text()));
@@ -241,7 +241,7 @@ test('回答丢了又断了线：连上后用同一个编号问到了就收起�
     env.net.fail = ({ writeId }) => (ids.push(writeId) === 1 ? 'answer' : null);
     env.take({ type: 'connection', connected: false });
     env.edit('第一段', '第一段（我）');
-    await until('说不清', () => /正在和模块核对/.test(env.status.text()));
+    await until('说不清', () => /正在核对/.test(env.status.text()));
     if (how === '快照') {
       await env.subscribe();
       env.take({ type: 'connection', connected: true });
@@ -275,7 +275,7 @@ async function over(t) {
   const leave = () => leaveNotice({ info: env.status.unsaved(), status: env.status.text(), waiting: false, file: '文档' });
   return { ...env, leave, set: (value) => ((env.editor.value = value), env.binding.edited()) };
 }
-const HELD = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
+const HELD = '文档超过 2 MB，暂时没写进文件；删短就会自己写进去';
 
 test('合起来超过 2 MB：名字旁、重新打开前的确认都说清没写进文件、删短就好，离开不丢；删短后自己写回', async (t) => {
   const env = await over(t);
@@ -299,10 +299,10 @@ for (const late of [false, true]) {
     env.set(`${OVER}多打的\n`);
     if (late) await until('回答扣着', () => env.net.late);
     else {
-      const note = `${HELD} · 刚写的还没存下，接着改会再试：文档超过 2 MB`;
+      const note = `${HELD} · 刚写的还没存上，接着改会再试：文档超过 2 MB`;
       await until('说没存下', () => env.status.text() === note);
       assert.deepEqual(env.leave(), {
-        text: `刚写的还没存下。现在重新打开，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（${note}）。`,
+        text: `刚写的还没存上。现在重新打开，这些没存上的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（${note}）。`,
         choices: [{ id: 'discard', label: '放弃改动，现在重新打开' }, { id: 'cancel', label: '取消' }],
       });
       assert.equal(await env.binding.settled(), false);
@@ -322,7 +322,7 @@ test('打字打到超过 2 MB，当场不收：不说「已保存」，不说不
     env.net.fail = () => (lose && sent++ === 0 ? 'request' : null);
     env.editor.value = OVER;
     env.binding.edited();
-    await until('说没存下', () => env.status.text() === '刚写的还没存下，接着改会再试：文档超过 2 MB');
+    await until('说没存下', () => env.status.text() === '刚写的还没存上，接着改会再试：文档超过 2 MB');
     assert.deepEqual(env.status.unsaved(), { settling: false, lost: 1, held: false, again: true });
     assert.equal(await env.binding.settled(), false);
     env.editor.value = `${X}\n短\n`;

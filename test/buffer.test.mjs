@@ -954,7 +954,7 @@ test('close：之后所有入口一律 unavailable，不进登记、载入等任
   assert.equal(buffer.loaded().length, 0);
 });
 
-test('关闭时写回失败：close 以失败结束并列出文件，不另存恢复文件；写回条件恢复后再载入，按 ops.jsonl 补写，版本只有这一批', async (t) => {
+test('关闭时没写进文件：close 以失败结束并列出文件，不另存恢复文件；写回条件恢复后再载入，按 ops.jsonl 补写，版本只有这一批', async (t) => {
   const env = await setup();
   const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST, writeDelayMs: 60_000 });
   t.after(() => buffer.close().catch(() => {}));
@@ -994,7 +994,7 @@ test('关闭时写回失败：close 以失败结束并列出文件，不另存�
 });
 
 // 空闲计时用 mock 的 setTimeout（可控的时钟）；flush 不算调用，排在释放之后，等它做完。
-test('空闲释放：写回失败就不释放，改动留在内存；写回条件恢复后，下次到点先写回再释放', async (t) => {
+test('空闲释放：没写进文件就不释放，改动留在内存；写回条件恢复后，下次到点先写回再释放', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { buffer, id, file } = await start(t, { writeDelayMs: 60_000, idleMs: 1000 });
   await buffer.write(id, [{ op: 'update', path: 'elements/e3', patch: { text: '释放前要写回的' } }], { actor: 'person' });
@@ -1002,7 +1002,7 @@ test('空闲释放：写回失败就不释放，改动留在内存；写回条�
   await mkdir(file);
   t.mock.timers.tick(1000);
   await buffer.flush(id);
-  assert.deepEqual(buffer.loaded(), [id], '写回失败，不释放');
+  assert.deepEqual(buffer.loaded(), [id], '没写进文件，不释放');
   await rm(file, { recursive: true });
   await rename(`${file}.moved`, file);
   t.mock.timers.tick(1000);

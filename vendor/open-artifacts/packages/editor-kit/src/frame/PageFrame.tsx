@@ -46,18 +46,18 @@ export interface PageFrameProps {
 
 /** 没在跑的时候说的话。 */
 const WHY: Record<NotRunning, string> = {
-  held: '上次打开时卡住过，这次先没跑',
-  offline: '后台没回应，先没跑',
+  held: '上次运行时卡住了，这次先没跑',
+  offline: '插件没回应，先没跑',
   unsaved: '还没存上，先没跑',
   empty: '还没跑起来',
   update: '更新 Coda 后，就能在这里运行',
   no: '这里还跑不了脚本',
 };
 const STOPPED: Record<StopReason, string> = {
-  navigated: '内容跳转到了其他页面。',
-  flooded: '发出的数据过多。',
-  silent: '内容已停止响应。',
-  keyboard: '内容持续占用键盘。',
+  navigated: '它跳去了别的地方。',
+  flooded: '它发来的东西太多。',
+  silent: '它一直没有回应。',
+  keyboard: '它一直抢键盘。',
 };
 let ids = 0;
 
@@ -88,7 +88,7 @@ export function PageFrame(props: PageFrameProps) {
   const up = mine?.up === true;
   const how: NotRunning | undefined = said && said.how !== 'go' ? said.how : !up && (mine || run?.late) ? 'empty' : undefined;
   const why = how && (page.scripted || how === 'held') ? WHY[how] : undefined;
-  const outside = up ? (missing === run!.n ? '有外部文件没加载' : undefined) : how && page.outside > 0 ? `有 ${page.outside} 个外部文件没加载` : undefined;
+  const outside = up ? (missing === run!.n ? '有素材没载入' : undefined) : how && page.outside > 0 ? `有 ${page.outside} 样素材没载入` : undefined;
   const words = [why, outside].filter(Boolean).join('，') || undefined;
   return (
     <>
@@ -149,8 +149,8 @@ function Stopped({ reason, button, onAgain }: { reason: StopReason; button: Page
   return (
     <div className="pf-stopped" role="note">
       <div>
-        <strong>嵌入内容已停止运行。</strong> {STOPPED[reason]}
-        {again ? null : ' 重新打开即可再次运行。'}
+        <strong>网页卡片先停下了。</strong> {STOPPED[reason]}
+        {again ? null : ' 重新打开这块白板，它会再运行。'}
       </div>
       {again ? (
         <button type="button" {...button} className="pf-again" onClick={onAgain}>

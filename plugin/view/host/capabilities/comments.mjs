@@ -38,7 +38,7 @@ export function deliveryNote(entry, station, { session, label }) {
   if (station === 'processing') return { ok: true, text: '处理中…' };
   if (!entry) return null;
   const elsewhere = entry.to === session ? '' : `「${label(entry.to)}」`;
-  if (entry.result === 'told') return { ok: true, text: `已送到${elsewhere}，你在${elsewhere ? '那边' : '聊天里'}发下一句时助手会看到` };
+  if (entry.result === 'told') return { ok: true, text: `已送到${elsewhere}，你在${elsewhere ? '那边' : '聊天里'}说一句话，助手就会读到` };
   const reason = entry.result === 'not_told' ? '会话已归档' : entry.message || '原因不明';
   return { ok: false, text: `没送到${elsewhere}：${reason}` };
 }
@@ -49,7 +49,7 @@ export function handoutFailure(error) {
     case 'too_large':
       return '一次放不下这么多批注。先点开其中几条，用各自的「发给助手」分批交。';
     case 'conflict':
-      return '有的批注刚刚被关闭了，请再点一次。';
+      return '有的批注刚标成已处理了，请再点一次。';
     case 'unavailable': {
       const why = /^没送到会话：(.+)$/.exec(error.message ?? '')?.[1];
       return `没送到会话${why ? `（${why}）` : ''}，可以再点一次。`;

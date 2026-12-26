@@ -59,7 +59,7 @@ export const LINK_CARD_SELECTOR = '[data-wb-link-card]';
 export const LINK_COPIED_MESSAGE = '已复制链接';
 
 /** Told when copying the address fails. */
-export const LINK_COPY_FAILED_MESSAGE = "复制链接失败，请重试。";
+export const LINK_COPY_FAILED_MESSAGE = "链接没复制上，请再试一次。";
 
 /* ------------------------------------------------------------------------ */
 /* Finding links                                                            */

@@ -339,7 +339,7 @@ test('一直留着的那一句：只说最要紧的，过去了露出下一句�
   notices.put('compare', null);
   say({});
   assert.deepEqual(said, ['改了样式 1 处', '上次运行时卡住了，这次先没跑', '改了样式 1 处', null]);
-  assert.equal(say({ missing: 3 }, true).missing, '素材没载全');
+  assert.equal(say({ missing: 3 }, true).missing, '素材没载入');
   assert.equal(say({ how: 'update', running: false }).stopped.text, '更新 Coda 后，就能在这里运行');
   for (const how of ['offline', 'unsaved', 'starting']) assert.equal(say({ how, running: false }).stopped, null, how);
   assert.equal(say({ how: 'held', running: true }).stopped, null, '原来那一份还在跑，就不说没跑');

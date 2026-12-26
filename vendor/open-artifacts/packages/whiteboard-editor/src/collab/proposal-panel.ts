@@ -76,7 +76,7 @@ export const NOTES = {
   recomputed: '白板变了，效果已按现在的样子重算',
   stale: '白板刚变了，效果已经重画，再看一眼',
   unread: '采纳之前的样子还没读到，正在重试',
-  unsaved: '白板还有没保存的改动',
+  unsaved: '白板还有没存上的改动',
   lagging: '白板的同步没跟上，请稍后再点一次',
   unsure: '还不确定写进去没有，连上就查',
   landed: '刚才那次已经写进去了',

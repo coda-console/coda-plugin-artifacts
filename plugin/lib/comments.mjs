@@ -99,7 +99,7 @@ const wantsPanel = (thread) => thread.wants === 'panel' && thread.panelId === un
 
 function find(threads, threadId) {
   const thread = threads.find((one) => one.id === threadId);
-  if (!thread) throw new BufferError('not_found', `没有这个批注线程：${threadId}`);
+  if (!thread) throw new BufferError('not_found', `这条批注已经不在了（${threadId}）`);
   return thread;
 }
 function findMessage(thread, messageId) {
@@ -132,7 +132,7 @@ function postedBefore(threads, { operation }) {
   return undefined;
 }
 function addMessage(thread, added) {
-  if (thread.messages.length >= MAX_MESSAGES) throw invalid(`一个线程最多 ${MAX_MESSAGES} 条批注`);
+  if (thread.messages.length >= MAX_MESSAGES) throw invalid(`一条批注最多接 ${MAX_MESSAGES} 句`);
   thread.messages.push(added);
 }
 
@@ -862,7 +862,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     async create(id, input) {
       const posted = postedBy(input.operation, { kind: 'create', text: text(input.text), wants: input.wants });
       return post(id, posted, async (threads, rounds, book) => {
-        if (threads.length >= MAX_THREADS) throw invalid(`一块${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 个批注线程`);
+        if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const detail = field(input.detail, 'detail', true);
         const created = {
           id: newId('t'),
@@ -930,8 +930,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     move: (id, threadId, anchor, place, from, was) =>
       change(id, (threads) => {
         const one = find(threads, threadId);
-        if (from !== undefined && (one.anchor !== from || one.status !== 'open')) throw new BufferError('conflict', '线程已经不在拖动前的位置了');
-        if (was !== undefined && !isDeepStrictEqual(one.location, was)) throw new BufferError('conflict', '线程的位置已经在别处改过了');
+        if (from !== undefined && (one.anchor !== from || one.status !== 'open')) throw new BufferError('conflict', '这条批注刚有变化，没有挪动');
+        if (was !== undefined && !isDeepStrictEqual(one.location, was)) throw new BufferError('conflict', '这条批注的位置在别处改过了，没有挪动');
         one.anchor = field(anchor, 'anchor');
         if (place !== undefined) one.location = location(place);
         return one;
@@ -1186,7 +1186,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      */
     agentCreate(id, { anchor, label, location: place, text: body }, { attach } = {}) {
       return changeWithPanel(id, attach, async (threads, rounds, book, hang) => {
-        if (threads.length >= MAX_THREADS) throw invalid(`一块${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 个批注线程`);
+        if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const created = {
           id: newId('t'),
           anchor: field(anchor, 'anchor'),

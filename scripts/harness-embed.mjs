@@ -124,12 +124,12 @@ export async function embedChecks(h) {
     }
   });
 
-  await step('embed-still', '老客户端：显示净化后的静态样子，脚本、外面的东西都不剩，写明有几个外部文件没加载', async () => {
+  await step('embed-still', '老客户端：显示净化后的静态样子，脚本、外面的东西都不剩，写明有几样素材没载入', async () => {
     const asked = h.requests.length;
     await open({ nasty: NASTY, empty: EMPTY, plain: PLAIN }, { frames: 'update' });
     const now = await become('三张都说完了', (seen) => seen.nasty?.says?.includes('更新') && seen.empty?.says);
     must(now.nasty.still.includes('标题还在') && !now.nasty.still.includes('脚本改过'), '替身里的字不对', now.nasty);
-    same(now.nasty.says, '更新 Coda 后，就能在这里运行，有 9 个外部文件没加载', '下面那行');
+    same(now.nasty.says, '更新 Coda 后，就能在这里运行，有 9 样素材没载入', '下面那行');
     same([now.empty.still, now.empty.says, now.empty.only], ['', '更新 Coda 后，就能在这里运行', true], '没有脚本就空的那张');
     same([now.plain.still, now.plain.says], ['这就是全部。', null], '没有脚本的那张不出这句话');
     must(Object.values(now).every((one) => !one.live), '没有隔离框却说是活的', now);
@@ -375,7 +375,7 @@ export async function embedChecks(h) {
   await step('embed-held', '上次卡住过的先不跑，旁边的照常；点「仍要运行」就跑，记录清掉', async () => {
     await open({ a: A, b: B }, { record: { stuck: { [pageKey(A)]: Date.now() - 60_000 } } });
     const now = await become('甲被拦下、乙活了', (seen) => seen.a?.again && seen.b?.live);
-    same([now.a.still, now.a.says, now.a.frame], ['甲的静态样子', '上次打开时卡住过，这次先没跑', false], '被拦下的那张');
+    same([now.a.still, now.a.says, now.a.frame], ['甲的静态样子', '上次运行时卡住了，这次先没跑', false], '被拦下的那张');
     must((await state('a')).state === undefined, '拦下的那张脚本还是跑了');
     await shot('网页卡片-上次卡住');
     await h.mouseClick(await h.center('[data-wb-id="a"] .pf-again'));
@@ -412,7 +412,7 @@ export async function embedChecks(h) {
     await h.reload();
     await go(BOARD);
     const now = await become('写明没跑', (seen) => seen.a?.says);
-    same([now.a.still, now.a.says, now.a.live], ['甲的静态样子', '后台没回应，先没跑', false], '记不上的时候');
+    same([now.a.still, now.a.says, now.a.live], ['甲的静态样子', '插件没回应，先没跑', false], '记不上的时候');
     same((await h.shownIds()).sort(), ['a', 'note'], '白板上的东西');
     await rm(book, { recursive: true, force: true });
     await live('a');
@@ -428,7 +428,7 @@ export async function embedChecks(h) {
     // WebKit 里滚到 #、跳走被拦下都会让外面再响一次；Chrome 不响，这里替它响。
     await ev(`document.querySelector('[data-wb-id="stay"] iframe').dispatchEvent(new Event('load')); 0`);
     const gone = await until('走掉的停了', () => ev(`document.querySelector('[data-wb-id="away"] .pf-stopped')?.innerText`), 15_000);
-    must(gone.includes('跳转到了其他页面'), '停掉的说法', gone);
+    must(gone.includes('跳去了别的地方'), '停掉的说法', gone);
     await sleep(3000);
     const now = await cards();
     same(['stay', 'open', 'write'].map((id) => now[id].live), [true, true, true], '还在的几张');

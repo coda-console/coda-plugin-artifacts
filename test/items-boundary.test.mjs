@@ -119,7 +119,7 @@ test('5. thread 入参只有整串严格形如 <线程编号>#<十进制数字> 
   const bad = [' ', '  ', ` ${thread.id}`, `${thread.id} `, ` ${thread.id} `, `${thread.id}#1 `, ` ${thread.id}#1`, `${thread.id} #1`, `${thread.id}#`, `#1`, `${thread.id}#1#2`, `${thread.id}#٣`];
   for (const value of bad) {
     for (const [operation, input] of [['thread', {}], ['reply', { text: '普通回复' }], ['reply', { text: '带结果', result: 'done' }], ['resolve', {}]]) {
-      await assert.rejects(env.call(operation, { file: FILE, thread: value, ...input }), { code: 'not_found', message: `没有这个批注线程：${value}` }, `${operation} ${JSON.stringify(value)}`);
+      await assert.rejects(env.call(operation, { file: FILE, thread: value, ...input }), { code: 'not_found', message: `这条批注已经不在了（${value}）` }, `${operation} ${JSON.stringify(value)}`);
     }
   }
   assert.deepEqual(await env.comments.thread(env.id, thread.id), before, '没读到线程、没写回复、没关闭线程');

@@ -833,7 +833,7 @@ check('external', '别的程序改了文件：没在打字时直接进来，正�
   await saved();
 });
 
-check('missing', '文件没了：字还在、写明暂停写回；放回来就接着存', async () => {
+check('missing', '文件没了：字还在、写明先不写进文件；放回来就接着存', async () => {
   const name = await open(DOC);
   await rm(at(name));
   await until('写明文件不在了', async () => (await status()).includes('文件不在了'));
@@ -852,13 +852,13 @@ check('missing', '文件没了：字还在、写明暂停写回；放回来就�
   return said;
 });
 
-check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好，再打的字写明没存下，换文件停在原地；助手删短之后都自己存上', async () => {
+check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好，再打的字写明没存上，换文件停在原地；助手删短之后都自己存上', async () => {
   const name = await open('A\nB\n');
   const many = (word) => `${word.repeat(50)}\n`.repeat(22_000).trimEnd(); // 各自没超，合起来超了
   const { id } = await plugin.buffer.open({ session: SESSION, path: name });
   await plugin.buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: `${many('x')}\nB\n` } }], { actor: 'person', session: SESSION });
   await writeFile(at(name), `A\n${many('y')}\n`); // 还没写回，外部先改了
-  const held = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
+  const held = '文档超过 2 MB，暂时没写进文件；删短就会自己写进去';
   await until('写明没写进文件', async () => (await status()) === held, 20_000);
   await until('两边都在', async () => (await text()).startsWith('xxxx'));
   const note = () => ev(`document.getElementById('ca-notice').hidden ? '' : document.querySelector('.ca-notice-text').textContent`);
@@ -876,11 +876,11 @@ check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好
   await until('点一下收起', () => ev(`document.querySelector('.ca-chrome .cc-whole').hidden`));
   await caret('xxxx');
   await frame.type('刚打的');
-  await until('写明没存下', async () => (await status()) === `${held} · 刚写的还没存下，接着改会再试：文档超过 2 MB`, 20_000);
+  await until('写明没存上', async () => (await status()) === `${held} · 刚写的还没存上，接着改会再试：文档超过 2 MB`, 20_000);
   await switchFile();
-  await until('停在原地说清楚', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.startsWith('没能先存下')`));
+  await until('停在原地说清楚', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.startsWith('没能先存上')`));
   const asked = await ev(`document.querySelector('.ca-leave-text').textContent`);
-  assert.match(asked, /^没能先存下：刚写的还没存下。现在去全部文件，没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（.*文档超过 2 MB）。$/);
+  assert.match(asked, /^没能先存上：刚写的还没存上。现在去全部文件，没存上的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（.*文档超过 2 MB）。$/);
   assert.deepEqual(await ev(`[...document.querySelectorAll('#ca-leave button')].map((one) => one.textContent)`), ['留在这里', '放弃改动，照样换']);
   assert.deepEqual(await english(), []);
   await shot('over-limit-leave');
@@ -1214,7 +1214,7 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   hold('', { before: true });
   await switchFile();
   await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && !document.querySelector('.ca-chrome')`), 1000);
-  await until('写明在等', () => ev(`document.querySelector('.ca-files-note[role="status"]')?.textContent.startsWith('后台还没回应，已经等了')`), 6000);
+  await until('写明在等', () => ev(`document.querySelector('.ca-files-note[role="status"]')?.textContent.startsWith('插件还没回应，已经等了')`), 6000);
   assert.equal(await ev(`document.querySelector('.ca-files-note button').textContent`), '再试一次');
   await shot('switch-6-slow-home');
   net.held.release();
@@ -1234,7 +1234,7 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await switchFile();
   const bar = () => ev(`document.getElementById('ca-leave').hidden ? '' : document.querySelector('.ca-leave-text').textContent`);
   await until('当场写明在存', async () => (await bar()).startsWith('正在存下刚写的'), 1000);
-  await until('写明等了多久', async () => (await bar()).includes('后台还没回应，已经等了'), 6000);
+  await until('写明等了多久', async () => (await bar()).includes('插件还没回应，已经等了'), 6000);
   await until('记了一份诊断', () => net.posted.slice(posted).some((one) => JSON.stringify(one).includes('switch-save')), 14_000);
   await click('#ca-leave button', '放弃改动，照样换');
   await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && !document.querySelector('.ca-chrome')`), 1000);
@@ -1442,7 +1442,7 @@ check('open-stuck', '打开文件一直没回答：栏下给「换一个文件�
   try {
     await visit('home/停住.md');
     await until('栏下写明在等', () => ev(`document.querySelector('#ca-reload')?.hidden === false && document.querySelector('.ca-reload-text').textContent.includes('「打开文件」已等')`), 20_000);
-    assert.equal(await ev(`[...document.querySelectorAll('#ca-reload button')].filter((one) => !one.hidden).map((one) => one.textContent).join()`), '重新载入,换一个文件,收起');
+    assert.equal(await ev(`[...document.querySelectorAll('#ca-reload button')].filter((one) => !one.hidden).map((one) => one.textContent).join()`), '重新载入,换一个文件,关闭');
     await click('#ca-reload [data-action="switch"]');
     await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && document.getElementById('ca-reload').hidden`), 1000);
   } finally {

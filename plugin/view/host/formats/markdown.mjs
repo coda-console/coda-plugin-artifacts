@@ -23,8 +23,8 @@ const PANEL_WORDS = Object.freeze({
   locked: '要动的内容锁着，这次什么都没写',
   refused: '文档没收下这次改动，什么都没写',
   recomputed: '文档变了，效果已按现在的样子重算',
-  typed: '正文改过了，效果收起了；动一下控件再看',
-  unsaved: '还有没保存的改动',
+  typed: '正文改过了，效果先撤掉了；动一下控件再看',
+  unsaved: '还有没存上的改动',
   unread: '采纳之前的样子还没读到，正在重试',
   unsure: '还不确定写进去没有，连上就查',
   landed: '刚才那次已经写进去了',
@@ -60,7 +60,7 @@ export const markdown = Object.freeze({
     if (event.type === 'change' && Object.hasOwn(event.changes, TEXT_PATH)) return titleOfText(event.changes[TEXT_PATH]?.text);
     return undefined;
   },
-  conflictNotice: () => '文件在别处被改了，和你刚写的撞在同一处，留的是文件里的那份。你写的那份在版本历史里',
+  conflictNotice: () => '文件在别处被改了，和你刚写的撞在同一处，留的是文件里的那份。你写的那份在「版本」里',
   versionText: (data) => data.text.replace(/\r\n?/g, '\n'), // 和编辑器里一样只有 \n，比起来才不会整份都不同
   proposal,
   async connect({ id, session, comments, reportAs }) {

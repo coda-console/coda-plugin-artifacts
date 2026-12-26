@@ -6,7 +6,7 @@ import { saveState } from '../plugin/view/host/save-state.mjs';
 import { random } from './support/random.mjs';
 
 const PATH = 'text/body';
-const unknown = () => Object.assign(new Error('连不上插件模块'), { code: 'unavailable', unknown: true });
+const unknown = () => Object.assign(new Error('连不上插件'), { code: 'unavailable', unknown: true });
 
 /** 假的模块。`net(第几次请求)`：'ok'、'lost'（没到）、'deaf'（做了，回答丢了）。`before(写的内容)` 在模块收到写之前先跑。 */
 function world(first, { net = () => 'ok', before = () => {}, giveUpMs = 10_000 } = {}) {

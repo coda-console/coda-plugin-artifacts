@@ -74,7 +74,7 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
           const seconds = Math.floor((Date.now() - since) / 1000);
           if (seconds * 1000 < SLOW_MS || !page) return;
           slow = true;
-          page.say(`后台还没回应，已经等了 ${seconds} 秒。`, retry);
+          page.say(`插件还没回应，已经等了 ${seconds} 秒。`, retry);
         }, 1000);
         const stop = () => clearInterval(ticker);
         signal?.addEventListener('abort', stop, { once: true });
@@ -95,7 +95,7 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
       const run = () => patiently((stop) => ask('files', body, { signal: stop }));
       const answer = await (listed ? run() : step('list', run));
       // 插件刚更新、有活在跑时宿主会晚些才重启：新页面配着旧模块，回答还是旧的样子。
-      if (!body.query && !Array.isArray(answer.groups)) throw said('插件刚更新，后台还是旧的一版，等一会儿再试');
+      if (!body.query && !Array.isArray(answer.groups)) throw said('插件刚更新，跑着的还是旧版，等一会儿再试');
       listed = true;
       return answer;
     }

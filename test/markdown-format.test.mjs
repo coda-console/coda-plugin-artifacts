@@ -86,7 +86,7 @@ test('开头叠了两个 BOM：外部改了后面的行、合并写回之后，�
   assert.ok((await readFile(env.file)).equals(external), '写进来的文字开头带的 BOM 不叠上去');
 });
 
-test('不是 UTF-8 的拒绝打开并写明原因，原文件不动；打开后被别的程序改成非 UTF-8 就暂停写回，改回来再继续', async (t) => {
+test('不是 UTF-8 的拒绝打开并写明原因，原文件不动；打开后被别的程序改成非 UTF-8 就先不写进文件，改回来再继续', async (t) => {
   for (const [bytes, why] of [[Buffer.from([0x23, 0x20, 0xd6, 0xd0, 0xce, 0xc4]), /不是 UTF-8 编码，没有打开/], [Buffer.from('\uFEFF# x', 'utf16le'), /看起来是 UTF-16/]]) {
     const env = await textEnv(bytes);
     const buffer = createBuffer({ host: env.mock.host, state: env.state, ...OPTIONS });

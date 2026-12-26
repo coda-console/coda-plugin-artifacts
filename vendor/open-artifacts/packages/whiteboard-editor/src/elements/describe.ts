@@ -97,7 +97,7 @@ export function describeElementKind(element: BoardElement): string {
     case 'stroke':
       return '草图';
     case 'html':
-      return '嵌入网页';
+      return '网页卡片';
     case 'timer':
       return '共享计时器';
     case 'link':
@@ -201,7 +201,7 @@ export function editTextActionLabel(element: Pick<BoardElement, 'type'>): string
     case 'arrow':
       return '编辑箭头标签';
     case 'html':
-      return '编辑嵌入的 HTML';
+      return '编辑网页卡片的代码';
     default:
       return '编辑文字';
   }

@@ -105,7 +105,7 @@ export function createRuntime({ state, buffer }) {
     const result = submit(id, body, options);
     const { promise: done, resolve, reject } = Promise.withResolvers();
     done.catch(() => {}); // 可能没有人在等
-    const one = { done, leave: () => reject(new BufferError('unavailable', '文件已释放，这次提交还没有结果')) };
+    const one = { done, leave: () => reject(new BufferError('unavailable', '插件刚关掉这份文件，还不知道这次改动写进去没有')) };
     const { operation } = body;
     if (!doing.has(id)) doing.set(id, new Map());
     const ofFile = doing.get(id);

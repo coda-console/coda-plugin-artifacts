@@ -46,7 +46,7 @@ export const html = Object.freeze({
     if (event.type === 'change' && Object.hasOwn(event.changes, TEXT_PATH)) return titleOfPage(event.changes[TEXT_PATH]?.text);
     return undefined;
   },
-  conflictNotice: () => '文件在别处被改了，和你刚采纳的撞在同一处，留的是文件里的那份。你采纳的那份在版本历史里',
+  conflictNotice: () => '文件在别处被改了，和你刚采纳的撞在同一处，留的是文件里的那份。你采纳的那份在「版本」里',
   versionText: (data) => data.text,
   proposal,
   async connect({ id, session, signal, comments, reportAs }) {

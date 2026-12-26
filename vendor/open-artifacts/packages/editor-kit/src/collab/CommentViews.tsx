@@ -1131,7 +1131,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
                 <span>{line.text}</span>
                 {line.action ? (
                   <button type="button" className="cds-talk-link" data-comment-send="" disabled={writing.includes('send')} onClick={() => void comments.sendToAgent(thread.id)}>
-                    {line.action === 'retry' ? '重试' : `发给${agent.name}`}
+                    {line.action === 'retry' ? '再试一次' : `发给${agent.name}`}
                   </button>
                 ) : null}
               </div>

@@ -429,7 +429,7 @@ export function queuedNote(agent: { name: string; wakesIdle?: boolean }): string
 /** The toast after a thread goes to the agent; one that is not woken while it idles needs a message from the person. */
 export function sentNotice(name: string, wakesIdle: boolean | undefined): { title: string; description?: string } {
   return wakesIdle === false
-    ? { title: `已发给${name}`, description: `${name} 会在下一轮读到。若会话空闲，请到该会话发条消息。` }
+    ? { title: `已发给${name}`, description: `到那个会话里说一句话，${name}才会读到。` }
     : { title: `已发给${name}` };
 }
 
@@ -953,7 +953,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       } catch (error) {
         keep(stored, { statusChange: null });
         notify({
-          title: resolved ? '无法将批注标为已解决，请重试。' : '无法重新打开批注，请重试。',
+          title: resolved ? '没能标成「已处理」，请再试一次。' : '没能重新打开这条批注，请再试一次。',
           description: error instanceof Error ? error.message : String(error),
         });
         const now = store.getState();
