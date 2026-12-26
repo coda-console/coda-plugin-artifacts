@@ -92,6 +92,10 @@ test('一模一样的行多了、少了：说不清哪行是它，标「推的�
   assert.equal(walk(on(DOC, '三万'), DOC, twice).at.soft, true);
   assert.equal(walk(on(twice, '三万'), twice, DOC).at.soft, true);
   assert.equal(walk(on(twice, '三万'), twice, `${twice}尾巴\n`).at?.soft, undefined);
+  // 一份在两处改了几个字、别处又添了一份：还是一样多，说得清。
+  const line = '周五上线以后要再观察三天才算完。\n';
+  const other = line.replace('五', '六').replace('三', '五');
+  assert.equal(walk(on(`开头。\n${line}`, '周五上线'), `开头。\n${line}中间一行。\n${line}末尾。\n`, `开头。\n${line}中间一行。\n${other}末尾。\n${line}`).at?.soft, undefined);
 });
 
 test('删掉一句、挨着的一句开头是同样的字：删的是它，不是隔壁那几个字', () => {

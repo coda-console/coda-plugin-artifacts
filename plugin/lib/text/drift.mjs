@@ -21,13 +21,14 @@ const sentences = (text) => text.match(/^\s*\|/.test(text) ? /[^|]*\||[^|]+$/g :
 /** 一层一层怎么分：先分行，行里再怎么分。`many(行)`（可选）：一行里装着好几样，两行整个不像时不算一行改写成了另一行，接着往里比。 */
 export const PROSE = [lines, sentences];
 
-const headOf = (a, b, most) => { let n = 0; while (n < most && a[n] === b[n]) n += 1; return n; };
-const tailOf = (a, b, most) => { let n = 0; while (n < most && a.at(-1 - n) === b.at(-1 - n)) n += 1; return n; };
-/** 两头一样的去掉，剩下的是换掉的。 */
+/** 两头一样的去掉，剩下的是换掉的：[开头几个字, 末尾几个字]。 */
 function trimmed(was, now) {
   const most = Math.min(was.length, now.length);
-  const head = headOf(was, now, most);
-  return [head, tailOf(was, now, most - head)];
+  let head = 0;
+  while (head < most && was.charCodeAt(head) === now.charCodeAt(head)) head += 1;
+  let tail = 0;
+  while (tail < most - head && was.charCodeAt(was.length - 1 - tail) === now.charCodeAt(now.length - 1 - tail)) tail += 1;
+  return [head, tail];
 }
 
 const once = (make) => { let made; return () => (made ??= make()); };
@@ -135,7 +136,19 @@ export function slide(before, after, { start, end }, segs = segments(before, aft
 }
 
 const only = (text, key) => { const at = text.indexOf(key); return at >= 0 && text.indexOf(key, at + 1) < 0 ? at : -1; };
-const copies = (text, key) => { let n = 0; for (let at = text.indexOf(key); at >= 0; at = text.indexOf(key, at + key.length)) n += 1; return n; };
+const count = (text, key) => { let n = 0; for (let at = text.indexOf(key); at >= 0; at = text.indexOf(key, at + 1)) n += 1; return n; };
+/** `key` 改前改后一样多吗。只有碰着改动的才会多会少：每处改动两头各多看差一个字就够一份的，挨得近的几处并着看。 */
+function even(before, after, segs, key) {
+  const part = (text, from, to) => count(text.slice(Math.max(0, from - key.length + 1), to + key.length - 1), key);
+  let more = 0;
+  for (let n = 0; n < segs.length;) {
+    const first = segs[n];
+    let last = first;
+    for (n += 1; n < segs.length && segs[n].oldStart - last.oldEnd < key.length; n += 1) last = segs[n];
+    more += part(after, first.newStart, last.newEnd) - part(before, first.oldStart, last.oldEnd);
+  }
+  return more === 0;
+}
 /** 二：它自己、它那一句、它那一行：[{ text, at（它在里面第几个字）, size }]，最后一个是那一行。 */
 function keysOf(text, { start, end }, levels) {
   const [low, high] = [Math.max(0, start - WIDE), Math.min(text.length, end + WIDE)];
@@ -176,7 +189,7 @@ function move(at, { before, after, levels, split }) {
   const row = keys.at(-1);
   const soft = next && (at.soft || loose.some(([from, to]) => from <= at.end && to >= at.start));
   // 整行都没变，就在那里；一模一样的行多了、少了的，说不清哪行是它。
-  if (next && after.startsWith(row.text, next.start - row.at)) return { ...next, soft: soft && copies(before, row.text) !== copies(after, row.text) ? soft : at.soft };
+  if (next && after.startsWith(row.text, next.start - row.at)) return { ...next, soft: soft && !even(before, after, segs, row.text) ? soft : at.soft };
   const single = keys.filter((key) => only(before, key.text) >= 0);
   for (const key of single) {
     const there = found(after, key);
