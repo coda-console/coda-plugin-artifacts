@@ -222,9 +222,8 @@ export interface Chrome {
   /** 底中一闪的一句（缩放以后的「45% · 看全部」）。 */
   hint(text: string, run?: () => void): void;
   /**
-   * 人在怎么用内容。`swiped`：开始用了：iPhone 上是手指划过了 8px；Mac 上只有看不到手指的网页编辑器叫（往下滚过 48、点进输入框），
-   * 整套自己让开，不记。`tapped`：iPhone 上点了一下空处，藏着的一起出来；Mac 上什么也不做。`hold`：iPhone 上正拖着别处的滑杆。
-   * `aside`：Mac 上正在指的时候左上、右上让开，底边留着；放下回到之前的样子。`hold`、`aside` 在另一种设备上什么也不做。
+   * 人在怎么用内容。iPhone 上：`swiped` 手指划过了 8px，四角藏起来；`tapped` 点了一下空处，藏着的一起出来；`hold` 正拖着别处的滑杆。
+   * Mac 上：`aside` 正在指的时候左上、右上让开，底边留着；放下回到之前的样子。叫在另一种设备上什么也不做。
    */
   motion: { swiped(): void; tapped(): void; hold(held: boolean): void; aside(on: boolean): void };
   /** Mac 上收和放（和 ⌘\ 一样）：焦点在别的框里（网页）时，那一头按的键由编辑器转到这里。iPhone 上什么也不做。 */

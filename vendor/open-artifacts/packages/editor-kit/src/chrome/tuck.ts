@@ -5,10 +5,8 @@
  */
 
 export interface TuckState {
-  /** 人自己收的：记着，下次打开照旧。 */
+  /** 人收着没有：只有人收，滚动、打字都不自动收。记着，下次打开照旧。 */
   chosen: boolean;
-  /** 开始用内容了自己让开的（网页滚下去、点进输入框）：不记。 */
-  yielded: boolean;
   /** 在指的时候：左上、右上让开，底边留着。 */
   aside: boolean;
   /**
@@ -18,18 +16,14 @@ export interface TuckState {
   old: 'plain' | 'out' | 'in' | null;
 }
 
-export const tuckState = (chosen: boolean): TuckState => ({ chosen, yielded: false, aside: false, old: null });
-
-export const isTucked = (s: TuckState): boolean => s.chosen || s.yielded;
+export const tuckState = (chosen: boolean): TuckState => ({ chosen, aside: false, old: null });
 
 /** 左上、右上是不是因为收着而不在：看旧版本时放出来了就不算。 */
-export const topTucked = (s: TuckState): boolean => isTucked(s) && s.old !== 'out';
+export const topTucked = (s: TuckState): boolean => s.chosen && s.old !== 'out';
 
 export type TuckEvent =
   /** 人按了收起、展开、⌘\。 */
   | { type: 'collapse' | 'restore' | 'toggle' }
-  /** 开始用内容了。`held`：正开着名字那一层、鼠标停在外框的东西上，这时不收。 */
-  | { type: 'yield'; held: boolean }
   | { type: 'aside'; on: boolean }
   /** 进了、出了看旧版本。 */
   | { type: 'old'; on: boolean };
@@ -41,19 +35,16 @@ export function tuckStep(s: TuckState, e: TuckEvent): TuckState {
     // 收起就是回去用内容：正在指的一起放下（放下是编辑器的事，它看着收没收）。
     case 'collapse':
       if (peeking) return s.old === 'out' ? { ...s, old: 'in' } : s;
-      return { ...s, chosen: true, yielded: false, aside: false };
+      return { ...s, chosen: true, aside: false };
     case 'restore':
-      return isTucked(s) ? { ...s, chosen: false, yielded: false, old: s.old && 'plain' } : s;
+      return s.chosen ? { ...s, chosen: false, old: s.old && 'plain' } : s;
     case 'toggle':
       if (peeking) return { ...s, old: s.old === 'out' ? 'in' : 'out' };
-      return tuckStep(s, { type: isTucked(s) ? 'restore' : 'collapse' });
-    // 看旧版本时不自己让开。
-    case 'yield':
-      return isTucked(s) || s.aside || s.old !== null || e.held ? s : { ...s, yielded: true };
+      return tuckStep(s, { type: s.chosen ? 'restore' : 'collapse' });
     case 'aside':
       return s.aside === e.on ? s : { ...s, aside: e.on };
     case 'old':
-      return (s.old !== null) === e.on ? s : { ...s, old: e.on ? (isTucked(s) ? 'out' : 'plain') : null };
+      return (s.old !== null) === e.on ? s : { ...s, old: e.on ? (s.chosen ? 'out' : 'plain') : null };
   }
 }
 
@@ -77,7 +68,7 @@ export interface TuckView {
 
 export function tuckView(s: TuckState, f: TuckFacts): TuckView {
   const top = topTucked(s) || s.aside;
-  const bar = isTucked(s) && f.plain && !f.busy;
+  const bar = s.chosen && f.plain && !f.busy;
   return { file: top && !f.urgent, assistant: top, bar, strip: bar };
 }
 

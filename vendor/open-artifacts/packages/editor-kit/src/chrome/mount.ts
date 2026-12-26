@@ -12,7 +12,7 @@ import {
   type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
-import { baseline, isTucked, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
+import { baseline, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, swipe, type SwipeEvent } from './swipe.ts';
@@ -143,7 +143,6 @@ export const mountChrome: MountChrome = (options) => {
   let pressedAway = false;
   let toldHow = false;
   /** 鼠标停在外框的东西上：网页这时不自己让开。 */
-  let pointerOn = false;
   /** 收起来以后和它比：多出来的才是新的。 */
   let seenCounts: Counts | null = null;
   /** 上一回数到几件新的：多了才说一句。 */
@@ -176,7 +175,7 @@ export const mountChrome: MountChrome = (options) => {
   const timers: Partial<Record<'swipe' | 'undo' | 'hint' | 'frame' | 'escape' | 'press' | 'news' | 'fold', number>> = {};
 
   const chromeState = watched<ChromeState>(() => ({
-    layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden, tucked: touch ? pressedAway && finger.hidden : isTucked(tucking),
+    layer: state.layer, block: state.block, popped: state.popped, reviewing: state.reviewing, away: touch && finger.hidden, tucked: touch ? pressedAway && finger.hidden : tucking.chosen,
   }));
   const layoutState = watched<Layout>(() => layout);
 
@@ -540,7 +539,7 @@ export const mountChrome: MountChrome = (options) => {
   /** 末尾那一颗的字，Mac 的细条和收着时那一句。要在几块都画好以后。 */
   function drawTuck(): void {
     // 底下那一条收着时还在（拿着笔）：末尾那一颗反过来，给鼠标一条回来的路。
-    const word = !touch && isTucked(tucking) ? '展开' : '收起';
+    const word = !touch && tucking.chosen ? '展开' : '收起';
     if (tuckButton.textContent !== word) tuckButton.textContent = word;
     if (touch) return;
     tuckButton.setAttribute('title', `${word} ${TUCK_KEYS}`);
@@ -1265,7 +1264,7 @@ export const mountChrome: MountChrome = (options) => {
   if (touch) listen(tuckButton, 'click', () => hide());
   else {
     // 键盘按的没有点击次数。
-    listen(tuckButton, 'click', (event: MouseEvent) => fold({ type: isTucked(tucking) ? 'restore' : 'collapse' }, event.detail === 0));
+    listen(tuckButton, 'click', (event: MouseEvent) => fold({ type: tucking.chosen ? 'restore' : 'collapse' }, event.detail === 0));
     // 带着蓝点（还有没看的新东西）的细条和那一句是一回事；没有点的只展开。
     listen(strip, 'click', (event: MouseEvent) => {
       if (news.replies || news.tune) seeNews(event.detail === 0);
@@ -1277,8 +1276,6 @@ export const mountChrome: MountChrome = (options) => {
       if (event.repeat || isComposingKey(event) || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey) || event.key !== '\\') return;
       timers.fold = win.setTimeout(() => { if (!event.defaultPrevented) fold({ type: 'toggle' }); });
     }, true);
-    listen(doc, 'pointerover', (event: PointerEvent) => { if (event.pointerType !== 'touch') pointerOn = event.composedPath().includes(root); });
-    if (doc.documentElement) listen(doc.documentElement, 'pointerleave', () => { pointerOn = false; });
   }
 
   for (const node of [bar, pop]) listen(node, 'scroll', () => fades(node), { passive: true });
@@ -1475,10 +1472,7 @@ export const mountChrome: MountChrome = (options) => {
     },
     toggleTucked() { fold({ type: 'toggle' }); },
     motion: {
-      swiped() {
-        fold({ type: 'yield', held: state.layer === 'name' || pointerOn });
-        feed({ type: 'swiped', t: now() });
-      },
+      swiped() { feed({ type: 'swiped', t: now() }); },
       aside(on) { fold({ type: 'aside', on }); },
       tapped() { feed({ type: 'tapped', t: now() }); },
       hold(held) { feed({ type: 'hold', held, t: now() }); },

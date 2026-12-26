@@ -33,18 +33,18 @@ async function setUp(t, { limit = 60 } = {}) {
     const { buffer } = world.env;
     t.after(() => buffer.close().catch(() => {}));
   };
-  // `cut`：下一次送的下场。before 没到模块，after 做了、回答丢了，hang 做了、一直不回答，gateway 做了、桥接层回 502。
+  // `cut`：下一次送的下场。before 没到模块，after 做了、回答丢了，hang 做了、一直不回答，gateway 做了、桥接层回 502，{ late } 做了、等 late 完了才断。
   const real = globalThis.fetch;
   t.after(() => { globalThis.fetch = real; });
   globalThis.fetch = async (url, init = {}) => {
     const path = String(url).replace('coda-view://service/files/', '');
     const cut = /\/(send|ask)$/.test(path) ? world.cut : null;
-    if (/\/(send|ask)$/.test(path)) world.used = JSON.parse(init.body).operation;
     if (cut) world.cut = null;
     if (cut === 'before') throw new TypeError('Failed to fetch');
     const response = await request(world.env.handler, init.method ?? 'GET', `/${path}`, init.body && JSON.parse(init.body));
     if (/\/deliveries$/.test(path)) world.listed += 1;
-    if (cut === 'after') throw new TypeError('Failed to fetch');
+    await cut?.late;
+    if (cut === 'after' || cut?.late) throw new TypeError('Failed to fetch');
     if (cut === 'gateway') return new Response('坏了', { status: 502 });
     if (cut === 'hang') {
       init.signal?.throwIfAborted(); // 模块答得慢，时限已经先到了
@@ -101,7 +101,7 @@ for (const cut of ['after', 'hang', 'gateway']) {
   });
 }
 
-test('没到模块就断了：再点照送；清单里看到送到了，再点是有意再发', async (t) => {
+test('没到模块就断了：再点照送', async (t) => {
   const world = await setUp(t);
   const page = world.page();
   const thread = await world.thread();
@@ -109,12 +109,26 @@ test('没到模块就断了：再点照送；清单里看到送到了，再点�
   await assert.rejects(page.send(thread), { message: UNSURE });
   await page.send(thread);
   assert.equal(world.mail.letters.length, 1);
-  for (const go of [() => page.send(thread).catch(() => {}), () => page.ask('排整齐')]) {
-    const before = world.mail.letters.length;
-    world.cut = 'after';
-    await go();
+});
+
+test('送达清单先说送到了，那次的回答才断：说不确定，再点还是那一封；听到准话以后再点才是有意再发', async (t) => {
+  const world = await setUp(t, { limit: 5000 });
+  const page = world.page();
+  const thread = await world.thread();
+  const ways = [() => page.send(thread).then(() => '送到了', (error) => error.message), () => page.ask('排整齐').then(({ reason }) => reason ?? '送到了')];
+  for (const go of ways) {
+    const [before, { length }] = [world.mail.letters.length, await world.rows().catch(() => [])];
+    const late = Promise.withResolvers();
+    world.cut = { late: late.promise };
+    const first = go();
+    await waitFor(async () => (await world.rows().catch(() => [])).length > length);
     await page.heard();
-    await go();
+    late.resolve();
+    assert.match(await first, UNSURE);
+    await page.heard();
+    assert.equal(await go(), '送到了');
+    assert.equal(world.mail.letters.length, before + 1);
+    assert.equal(await go(), '送到了');
     assert.equal(world.mail.letters.length, before + 2);
   }
 });
@@ -263,7 +277,7 @@ test('随机：断网、挂住、没送到、写不进记录、重启、撤回�
     const pages = [world.page(), world.page()];
     const threads = [await world.thread('甲句'), await world.thread('乙句')];
     const story = [];
-    const since = new Map(); // 第几页、送什么 → 上一次听到准话以后它送到了几封，用的编号
+    const since = new Map(); // 第几页、送什么 → 上一次听到准话以后它送到了几封
     let undo = null;
     for (let step = 0; step < 25; step += 1) {
       const what = next();
@@ -277,21 +291,20 @@ test('随机：断网、挂住、没送到、写不进记录、重启、撤回�
         const twice = next() < 0.2; // 连点两下
         const go = () => (thing < 2 ? pages[at].send(threads[thing]).then(() => true, (error) => (UNSURE.test(error.message) ? null : false))
           : pages[at].ask(`问 ${thing}`).then(({ status, reason }) => (status === 'delivered' ? true : UNSURE.test(reason) ? null : false)));
+        const look = !undo && next() < 0.3 ? pages[at].heard() : null; // 路上清单先到了
         const ends = await Promise.all(twice ? [go(), go()] : [go()]);
+        await look;
         const sent = (since.get(key)?.sent ?? 0) + world.mail.letters.length - before;
         assert.ok(sent <= 1, `种子 ${seed}：${story.join('；')}\n送了 ${sent} 封`);
         if (ends.includes(true)) assert.equal(sent, 1, `种子 ${seed}：${story.join('；')}\n说送到了，却没有`);
         // 有一下听到了准话，这一次就了结了。
         if (ends.some((end) => end !== null)) since.delete(key);
-        else since.set(key, { sent, operation: world.used });
+        else since.set(key, { sent });
       } else if (what < 0.8) {
         const at = int(2);
         story.push(`第 ${at} 页看清单`);
         if (undo) continue;
         await pages[at].heard();
-        const { threads: listed, ask } = await world.env.comments.deliveries(id);
-        const told = [...Object.values(listed), ask].filter((row) => row?.result === 'told').map((row) => row.operation.id);
-        for (const [key, { operation }] of since) if (key.startsWith(`${at} `) && told.includes(operation)) since.delete(key);
       } else if (what < 0.88) {
         const thread = pick(threads);
         const { items } = await world.env.comments.items(id);

@@ -56,7 +56,7 @@ export function steps(h) {
         await until('滚过了', async () => (await top()) > 100);
         const later = await until('说新的那一节', async () => { const { seeing } = await ask(name); return seeing?.from > h1 && seeing; });
         assert.notEqual(later.heading, first.seeing.heading);
-        await (IOS ? h.touch('#join', 0, { fx: 0.8, fy: 0.8 }) : h.click('.ca-chrome [data-id="show"]')); // 往下滚，整套让开了
+        if (IOS) await h.touch('#join', 0, { fx: 0.8, fy: 0.8 }); // 划过，四角藏着：点空处叫回来
         await pointAt();
         await choose('#join p', 0, WORDS);
         const row = lineOf(text, '名额二十个');

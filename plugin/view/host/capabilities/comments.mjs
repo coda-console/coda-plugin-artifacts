@@ -141,7 +141,6 @@ export function connectComments({ id, session, link = createLink(), target = () 
   };
   const deliveries = pull(`files/files/${id}/deliveries`, (answer) => {
     entries = answer.threads ?? {};
-    numbers.heard(answer);
     noteDeliveries();
     lettersAre(answer);
   }, { missed: () => lettersAre(null) });
