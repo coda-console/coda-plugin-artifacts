@@ -8,14 +8,14 @@ import { join } from 'node:path';
 import { createBuffer } from '../../plugin/lib/buffer.mjs';
 import { createComments } from '../../plugin/lib/comments.mjs';
 import { fileIdOf } from '../../plugin/lib/files.mjs';
-import { makeAnchor } from '../../plugin/lib/text/anchor.mjs';
+import { fits, locate, makeAnchor } from '../../plugin/lib/text/anchor.mjs';
 import { SAMPLE, mockCoda, readLines, tempDir, workspaceOf } from './mock-coda.mjs';
 import { random } from './random.mjs';
 
 const START = '# 说明\n\n先备份，再发布。\n\n遇到问题找值班的人。\n';
 const PAGE = '<!doctype html>\n<html><body>\n<h1>说明</h1>\n<p>先备份，再发布。</p>\n</body></html>\n';
 const NAMES = ['notes.md', 'notes.md', 'page.html', 'plan.board.json'];
-const WEIGHTS = { write: 9, disk: 4, say: 7, answer: 4, close: 3, wipe: 2, queue: 3, send: 4, report: 3, undo: 2, merge: 9, archive: 6, back: 5, open: 12, click: 9, busy: 5, restart: 6, tear: 4 };
+const WEIGHTS = { write: 9, disk: 4, say: 7, answer: 4, close: 3, wipe: 2, queue: 3, send: 4, report: 3, undo: 2, merge: 9, archive: 6, back: 5, open: 12, click: 9, busy: 5, restart: 6, tear: 4, aged: 7 };
 const KINDS = Object.entries(WEIGHTS).flatMap(([kind, n]) => Array(n).fill(kind));
 
 const sha = (value) => createHash('sha256').update(value).digest('hex');
@@ -58,7 +58,7 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
     all.push({ n, session: `s${n}`, dir, file: join(dir, name), id: fileIdOf(dir, name), here: true, acts: [], talk: [], opened: false });
   }
   const threads = Object.fromEntries(all.map((one) => [one.session, workspaceOf(one.dir)]));
-  const counts = { judged: 0, carried: 0, clicked: 0, torn: 0, busy: 0, kept: 0, 两边都改过: 0, 接过三趟以上: 0, 批注删光: 0, 只有批注: 0, 只有版本: 0, 目录回来过: 0, missed: {} };
+  const counts = { judged: 0, carried: 0, clicked: 0, torn: 0, busy: 0, kept: 0, 两边都改过: 0, 接过三趟以上: 0, 批注删光: 0, 只有批注: 0, 只有版本: 0, 目录回来过: 0, 旧账: 0, 接来旧账: 0, missed: {} };
   const trail = [];
   let sends = 0;
   let tag = 0;
@@ -101,6 +101,20 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
   const open = (one) => buffer.open({ session: one.session, path: name });
   const contentOf = (one) => readFile(one.file, 'utf8').catch(missing);
 
+  /** 指着「先备份」的批注现在的位置：谁也没动过那几个字，全文又只有一处。账上记着「没了」的，只许是场地塞的旧账：之后还没出过新版本，或紧挨着的字已经和记的不一样（旧版本的规矩：一字不差才认）。 */
+  async function placed(one) {
+    const { threads, followed } = await comments.list(one.id);
+    const about = threads.filter((it) => it.location.text);
+    if (about.length === 0) return;
+    const { documents, version } = await buffer.snapshot(one.id);
+    assert.equal(followed, version, `c${one.n} 的批注照的不是现在这一版`);
+    const { text } = documents[0].data;
+    for (const { location } of about) {
+      if (location.text.lost) assert.ok(one.aged?.lost && (version <= one.aged.lost || !fits(text, location.text, text.indexOf('先备份'))), `c${one.n} 的批注没认回来（第 ${version} 版，${JSON.stringify([one.aged, location.text])}）`);
+      else assert.equal(locate(text, location.text)?.start, text.indexOf('先备份'), `c${one.n} 的批注指到了别处（${JSON.stringify(location.text)}）`);
+    }
+  }
+
   /** 打开（或点「接过来」）`one` 一次，前后都看：接没接、该不该接、别的有没有被动到。`during`：同时在上一份里做的事。 */
   async function look(one, act, during = null) {
     for (const id of buffer.loaded()) await Promise.all([buffer.flush(id), comments.exclusive(id, () => {})]).catch(() => {}); // 别处手上的先落盘
@@ -123,6 +137,7 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
     const switched = last !== undefined && (one.book ?? null) !== last.book;
     if (!switched) {
       assert.equal(replaced.length, 0, '没接却挪走了一本');
+      if (result.status === 'fulfilled' && !during) await placed(one);
       if (all.some((other) => other !== one && own(other) && !may(one, other) && !may(other, one))) counts.两边都改过 += 1;
       return { switched, error: result.reason };
     }
@@ -151,6 +166,9 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
     }
     one.book = last.book;
     one.from = from;
+    one.aged = from.aged;
+    if (from.aged) counts.接来旧账 += 1;
+    if (!during) await placed(one);
     assert.deepEqual(await batchesOf(one), one.acts, '接来的版本不全');
     const list = await comments.list(one.id);
     if (!during) assert.equal(faceOf(list.threads), one.talk.at(-1)?.face ?? '[]', '接来的批注不是上一份的样子');
@@ -260,6 +278,27 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
     await buffer.close();
     boot();
   };
+  /** 把盘上的账改成从前会留下的样子：旧版本记的「没了」、没记照到第几版、比版本记录还新。 */
+  async function age(one) {
+    const ledger = await ledgerOf(one);
+    const about = ledger?.threads.filter((it) => it.location.text) ?? [];
+    if (about.length === 0) return;
+    const head = Math.max(0, ...(await linesOf(one)).map((line) => line.v ?? 0));
+    const how = r.pick(['没了', '没了', '没记', '更新']);
+    if (how === '没了') {
+      for (const { location } of about) {
+        location.text.lost = true;
+        delete location.text.at;
+      }
+      one.aged = { lost: head };
+    } else one.aged ??= {};
+    if (how === '更新') {
+      ledger.followed = head + 1;
+      for (const { location } of about) if (!location.text.lost) location.text.start += 7;
+    } else if (how === '没记' || r.next() < 0.5) delete ledger.followed;
+    await writeFile(join(recordOf(one), 'comments.json'), JSON.stringify(ledger));
+    counts.旧账 += 1;
+  }
   const loaded = (one) => buffer.loaded().includes(one.id);
   const openOne = async (one, during) => {
     if (loaded(one) && !during) return;
@@ -282,6 +321,9 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
       else if (kind === 'open') {
         if (loaded(one)) await restart();
         await openOne(one);
+      } else if (kind === 'aged') {
+        await restart();
+        await age(one);
       } else if (kind === 'merge') { // 别处的字合并到这里
         const from = r.pick(live());
         await restart();
