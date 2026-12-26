@@ -102,6 +102,7 @@ function page(options = {}) {
     phone: false,
     formats: [format],
     thumbs: async () => [],
+    plan: async () => null, // 停手才问；机器慢时测试还没完就问到了
     open: (path) => opened.push(path),
     ...options,
   });
