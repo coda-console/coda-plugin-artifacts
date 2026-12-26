@@ -315,6 +315,20 @@ test('没记版本的账和写回标记在同一毫秒：先写账、先写回�
     assert.equal((await anchors(next))[0].quote, '二：不同意');
   }
 
+  // 一条是改之前说的、一条是改完才说的（旧版本不挪前一条），各认各的。
+  const mixed = await board(t);
+  await about(mixed, '二：同意');
+  await mixed.buffer.flush(mixed.id);
+  const [older] = (await ledgerOf(mixed)).threads;
+  for (const text of ['三：签字', '三：盖章', '二：不同意\n三：盖章\n三：签字']) await retext(mixed, text);
+  await mixed.buffer.flush(mixed.id);
+  await about(mixed, '签字');
+  await mixed.buffer.close();
+  const ledger = await ledgerOf(mixed);
+  const newer = ledger.threads[1].location.text;
+  await tied(mixed, { ...ledger, threads: [older, ledger.threads[1]] });
+  assert.deepEqual((await anchors(await again(t, mixed)))[1], newer);
+
   for (const early of [0, 1]) {
     const env = await board(t);
     await about(env, '二：同意');

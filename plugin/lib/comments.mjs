@@ -438,15 +438,18 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const history = await readHistory(state, id, format);
     const { versions, head } = history;
     const last = until ?? head;
+    const replay = async (from, to) => {
+      for (const { v, item, entries } of versions) if (v > from && v <= to) await walk(id, format, book, { version: v, changes: entries, item });
+    };
     if (book.followed === undefined) {
       const { from, to } = await basedOn(id, history);
-      // 说不准照的是 from 还是 to：中间这几版合成一次走，没有一条要动（step），就是已经照着 to 了。
-      const between = versions.filter(({ v }) => v > from && v <= to).flatMap(({ entries }) => entries);
-      book.followed = (await stepped(id, format, book.threads, between, null)) === book.threads ? to : from;
+      // 说不准照的是 from 还是 to，一条一条认：中间这几版合成一次走也不用动的（step），已经照着 to 了；别的从 from 一版一版走。
+      const { threads } = book;
+      const net = await stepped(id, format, threads, versions.filter(({ v }) => v > from && v <= to).flatMap(({ entries }) => entries), null);
+      await replay(from, to);
+      Object.assign(book, { followed: to, threads: book.threads.map((one, at) => (net[at] === threads[at] ? net[at] : one)) });
     }
-    for (const { v, item, entries } of versions) {
-      if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries, item });
-    }
+    await replay(book.followed, last);
     // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（step）。
     book.followed = last;
   }
