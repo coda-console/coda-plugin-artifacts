@@ -4,6 +4,7 @@
 // 1. 在 .cache/editor-build/ 组装工作副本：vendor 里的包和 tsconfig.json，加 build/ 的 package.json、package-lock.json（文档的是 build/markdown/，网页的是 build/html/，参数页的是 build/tune/，各锁各的）。
 //    vendor/open-artifacts/ 就是我们维护的源码（起点是上游 0.26.3，改动见 vendor/open-artifacts/CHANGES.md），直接构建，不打补丁。
 // 2. 安装构建依赖（npm ci --ignore-scripts，版本见 build/package-lock.json），把 @openartifactsai/* 链接到工作副本的 packages/。
+//    再核对编译好的批注样式是不是照现在的源码出的，过期就构建失败。
 // 3. 照 OA 的 scripts/build.mjs 跑这个编辑器的 Vite 构建，产物放进 plugin/view/editor/，附上 OA 的 LICENSE、NOTICE，写 SOURCE.md。
 //    改动清单整个插件只放一份，在 plugin/lib/oa/CHANGES.md（build-board-core.mjs 放的）：插件目录有 10 MiB 的上限，各编辑器各带一份放不下。
 //    第三方许可：构建时用一个只读的插件（LICENSES_CONFIG，包在编辑器的 vite.config.ts 外面）记下真正进了产物的 node_modules 包
@@ -181,6 +182,9 @@ async function buildEditor({ source: EDITOR, out, cache, build, view, about, loc
     const { name } = JSON.parse(await readFile(join(work, 'packages', dir, 'package.json'), 'utf8'));
     await symlink(join('..', '..', 'packages', dir), join(work, 'node_modules', name));
   }
+
+  // 批注和调整面板的样式是编译好、一起提交的一份（comments-css.ts）。改了样式、合了分支却没重出，界面上就悄悄少几条，所以过期就构建失败。
+  await run(process.execPath, [join(work, 'packages/editor-kit/scripts/build-comments-css.mjs'), '--check']);
 
   await writeFile(join(work, LICENSES_CONFIG), licensesConfig(EDITOR, work));
   await run(process.execPath, [join(work, 'node_modules/vite/bin/vite.js'), 'build', '--config', LICENSES_CONFIG, '--logLevel', 'warn']);

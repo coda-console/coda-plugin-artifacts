@@ -1131,6 +1131,10 @@ step('float-drag', '在浮窗里拖：画面跟着变，文件不动；字小的
   const small = await inFloat(() => ev(`[...document.querySelectorAll('.tf-card button')].filter((one) => one.getClientRects().length).flatMap((one) => { const box = one.getBoundingClientRect(); return Math.min(box.width, box.height) >= ${IOS ? 34 : 24} ? [] : [[one.getAttribute('aria-label') ?? one.textContent, box.width, box.height]]; })`));
   assert.deepEqual(small, []);
   const words = await inFloat(() => ev(`${DEEP}('.cds-tune-read').map((one) => one.innerText.replace(/\\s+/g, ' '))`));
+  if (IOS) {
+    const gap = await inFloat(() => ev(`(() => { const small = ${DEEP}('.cds-tune-read-value small')[0], value = document.createRange(); value.selectNode(small.previousSibling); return small.getBoundingClientRect().left - value.getBoundingClientRect().right; })()`));
+    assert.ok(gap >= 6, `值和「在参数页里改」贴在一起了：隔 ${gap}`);
+  }
   assert.deepEqual([words, await inFloat(async () => (await each('[data-tune-panel] input[type="text"]')).length)], IOS ? [['曲子 夜里在参数页里改'], 0] : [[], 1], '手机的浮窗没有键盘，要打字的只写着值');
 });
 
@@ -1178,6 +1182,7 @@ step('float-pick', '在浮窗里选：缩成一条让开画面，刚才被它盖
   await until('展开了', async () => (await cardAt()).h > 100);
   const found = () => inFloat(() => ev(`({ parts: [...document.querySelectorAll('.tf-part')].map((one) => [one.textContent, one.getAttribute('aria-pressed')]), others: [...document.querySelectorAll('.tf-others div')].map((one) => one.innerText.replace(/\\s+/g, ' ')), lit: ${DEEP}('[data-lit]').map((one) => one.querySelector('.cds-tune-label').textContent) })`));
   assert.deepEqual(await found(), { parts: [['主角', 'true'], ['箱子', 'false']], others: ['jumpSpeed 620', 'coyote 0.1'], lit: ['重力'] });
+  assert.equal(await inFloat(() => ev(`getComputedStyle(${DEEP}('.cds-tune-control[data-lit]')[0], '::before').borderTopStyle`)), 'solid', '亮着的控件外面要真的画出框');
   await sleep(600);
   assert.deepEqual((await screen.evaluate('window.heard')).filter((one) => /down|up|click|touch/.test(one)), [], '游戏收到了那一下');
   await shotFloat('浮窗点到了');
