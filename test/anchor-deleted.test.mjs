@@ -1,6 +1,7 @@
 // 批注说的那段删掉了，还是改写了（plugin/lib/text/fate.mjs，anchor.mjs 的 follow、locate）：删掉就是没了，不挂到隔壁；改写、挪走、合并、拆开照旧跟过去。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spotAfter } from '../plugin/lib/focus.mjs';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { follow, locateLine as locate, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { applyEdits } from '../plugin/lib/text/edits.mjs';
@@ -304,4 +305,36 @@ test('随机：删掉一处、别处随便补半句或改几个字，从不挂�
       else assert.ok(got !== null && (rows[n].includes(got) || got.includes(rows[n].slice(0, -1))), say);
     });
   }
+});
+
+test('助手指着的一处：那句被删了当场收掉，隔壁有一句很像的也不留；只在别处加字、早就没了只改了隔壁的，不算碰到', () => {
+  const [one, near] = ['会议纪要当天发出来。', '会议纪要隔天发出来。'];
+  const page = `# 约定\n\n- ${one}\n- ${near}\n- 服务器每周重启一次。\n`;
+  const documents = (text) => new Map([[TEXT_PATH, { text }]]);
+  const { anchor, location } = markdownFormat.anchorFor([one], documents(page));
+  const spot = { anchor, location };
+  const change = (before, after) => [{ path: TEXT_PATH, before: { text: before }, after: { text: after } }];
+  const added = `${page}\n又一段。\n`;
+  const kept = spotAfter(markdownFormat, spot, change(page, added));
+  assert.ok(kept, '只在末尾加了一段，还亮着');
+  for (const gone of [added.replace(`- ${one}\n`, ''), added.replace(`- ${one}\n- ${near}\n`, `- ${near}\n`), added.replace(one, '')]) {
+    assert.equal(spotAfter(markdownFormat, { ...spot, location: kept }, change(added, gone)), null, gone);
+    assert.equal(spotAfter(markdownFormat, spot, [...change(page, added), ...change(added, gone)]), null, '一批里走了两版也一样');
+  }
+  // 历史里一版一版地走：删的那一版算碰到；早就没了、这一版只改了隔壁相像的一句，不算。
+  const gone = page.replace(`- ${one}\n`, '');
+  const deleted = markdownFormat.anchorTouched(location, { text: page }, { text: gone });
+  assert.equal(deleted.touched, true);
+  assert.equal(markdownFormat.anchorTouched(deleted.location, { text: gone }, { text: gone.replace('隔天', '隔两天') }).touched, false);
+  // 后来在同一行抄了一句更长的，再把原来那句删掉：差异里删的是中间几个字，剩下的头几个字又和原话一样。
+  const [v1, v2, v3] = ['可以发布了。', '可以发布了。可以发布了吗。', '可以发布了吗。'].map((line) => `# 发布\n\n${line}\n`);
+  const point = markdownFormat.anchorFor(['可以发布了'], documents(v1));
+  const there = spotAfter(markdownFormat, point, change(v1, v2));
+  assert.equal(there.text.start, v1.indexOf('可以'));
+  assert.equal(spotAfter(markdownFormat, { ...point, location: there }, change(v2, v3)), null);
+  // 说的那句早没了、只是凭相近的字猜到这一句上：猜的这句后来删了，不是它被删。
+  const [was, now] = ['会议纪要当天发出啦。会议纪要当天发出啦吗。', '会议纪要当天发出啦吗。'].map((line) => ({ text: `# 题\n\n${line}\n尾巴\n` }));
+  const guess = markdownFormat.anchorFor(['会议纪要当天发出来'], documents('# 题\n\n会议纪要当天发出来。\n尾巴\n'));
+  assert.equal(locate(was.text, guess.location.text).how, 'fuzzy');
+  assert.equal(markdownFormat.anchorTouched(guess.location, was, now).touched, false);
 });

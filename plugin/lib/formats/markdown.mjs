@@ -271,7 +271,9 @@ export const markdownFormat = Object.freeze({
     if (!found) return { touched: find(now, modern(is, location.text)) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
     const hunks = textHunks(old, now);
     const moved = follow(anchor, old, now, hunks);
-    return { touched: touches(hunks, found), location: moved ? { ...place, text: moved.anchor } : { ...place, deleted: true } };
+    // 上一版还在、这一版认定删掉的也算碰到；本来就只是猜的（猜到的是隔壁）不算。
+    const gone = !moved && found.how !== 'fuzzy';
+    return { touched: gone || touches(hunks, found), location: moved ? { ...place, text: moved.anchor } : { ...place, deleted: true } };
   },
   anchorSummary: (thread) => (isAnchor(thread.location?.text) ? { quote: brief(thread.location.text) } : {}),
   /** 人的焦点：`seeing` 是画面上露着的行 { from, to }，`selected` 是选中的那段 { text: 锚 }。 */
