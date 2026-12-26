@@ -46,13 +46,13 @@ export const answer = async (response) => ({
 /**
  * 起一套环境。`threads`：会话 → workspace 的回答（默认 s1 一个）；`tell`：假 coda 的 tell。
  * 回答 { mock, buffer, comments, handler, boards, id, call(操作, 入参, 会话), svc(方法, 路径, 体) → 回答, boardsSvc(路径, 体) → 回答 }。
- * `lib`：loadLib 的结果；`open` 为假时不打开文件（id 为 null）。
+ * `options`：盖过 OPTIONS 里的几项。`lib`：loadLib 的结果；`open` 为假时不打开文件（id 为 null）。
  */
-export async function startEnv({ lib, workspace, state, threads, tell, open = true }) {
+export async function startEnv({ lib, workspace, state, threads, tell, open = true, options = {} }) {
   const mock = mockCoda({ state, threads: threads ?? { s1: workspaceOf(workspace) }, ...(tell ? { tell } : {}) });
   const target = lib.hosted ? mock.host : mock.coda;
   const named = lib.hosted ? { host: target } : { coda: target };
-  const buffer = lib.createBuffer({ ...named, state, ...OPTIONS });
+  const buffer = lib.createBuffer({ ...named, state, ...OPTIONS, ...options });
   const comments = lib.createComments({ ...named, state, buffer });
   await lib.registerTools(target, { buffer, comments });
   const handler = lib.filesHandler(buffer, comments, state);

@@ -67,7 +67,7 @@ const answering = async (body, run) => {
 };
 
 test('自己抛的照写原话；浏览器、引擎、模块没料到的只写名字和位置', () => {
-  for (const ours of [new ArtifactError('not_found', '文件不存在'), new ServiceError('unavailable', '连不上插件模块'), new BufferError('invalid', '不是白板'), said('等了 3 秒没有回答'), '已选定文件，不再等']) {
+  for (const ours of [new ArtifactError('not_found', '文件不存在'), new ServiceError('unavailable', '连不上插件'), new BufferError('invalid', '不是白板'), said('等了 3 秒没有回答'), '已选定文件，不再等']) {
     assert.equal(forReport(ours), ours.message ?? ours);
   }
   const system = Object.assign(new Error(`ENOENT ${BODY}`), { code: 'ENOENT' }); // 别人的错误也可能带码
@@ -93,7 +93,7 @@ test('模块没料到的错打了记号，经接口、换成能力方法的错�
 test('解析报错带着的原文在解析处就去掉：读白板文件、读模块的回答', async () => {
   assert.throws(() => parseBoardText(`{"a": ${BODY}}`), (error) => /不是合法的 JSON：解析出错/.test(error.message) && !error.message.includes(BODY));
   const unread = await answering(`{"a": ${BODY}`, () => call('files/open', {}).then(() => null, (error) => error));
-  assert.equal(unread.message, '读不出插件模块的回答');
+  assert.equal(unread.message, '读不出插件的回答');
 });
 
 /** 一次启动：各个出处都埋一句正文，回答自动存的每一份，和手动诊断读的那份启动记录。 */

@@ -26,7 +26,7 @@
 // 批注和 agent（每种跑法都做）：在视图里给元素加批注，模块存下了；回复按回车（发给助手），模块调用 tell（替身记下发出的文字，逐项核对）；
 // 用插件工具回复、标记已处理、改元素（经登记的处理函数，当会话去调），一秒内出现在视图里。
 // 版本（每种跑法都做）：人在视图里改、agent 用工具改之后，工具列出的版本带对了会话和身份；用工具恢复到早一个版本，视图一秒内变成那个样子；
-// 左上名字那一层里（用鼠标点开）列着各个版本，你、助手、外部改动都在。
+// 左上名字那一层里（用鼠标点开）列着各个版本，你、助手、别处改的都在。
 // 入口和外壳（每种跑法都做）：重新载入视图直接回到上次的白板；发给会话后栏上显示送达和「闲着时发一句话它才读到」，「发给」只列工作目录相同的会话，
 // 没送到的显示原因、能重发；标题下拉里「换一个文件」跳回入口；按路径打开（挡下不在工作目录的、不是白板的）；文件被删后栏下写明原因，
 // 模块重启后不认这个文件（not_found）时视图不再重连、编辑器里的元素还在；跳回入口被挡（入口地址回答 204，页面留在原处）时栏下写明退路、给「再试一次」；
@@ -35,7 +35,7 @@
 // 选「等保存完再切换」放开写请求后才切换、文件里有这处改动，选「放弃改动」立刻切换、这处改动没进文件；外壳在写请求到测试台之前就已经知道有改动；
 // 启动慢了（扣住 files/open，过了上限才放开）：栏下先写明「「打开文件」已等 N 秒还没回答」、给「重新载入」「换一个文件」，马上自动存一份启动记录，
 // 探针跑完补进同一份（白板相关项记为未到这一步）；放开后白板照常打开、提示收起，同一份报告补上完成时间；之前的各次正常启动都不自动存诊断。
-// 编辑器改造（每种跑法都做，见 editorChecks）：编辑器里没有和外壳重复的保存状态；模块拒收一次写，外壳栏提示「模块没收下」，撤销后提示消失；
+// 编辑器改造（每种跑法都做，见 editorChecks）：编辑器里没有和外壳重复的保存状态；模块拒收一次写，外壳栏提示「插件没收下」，撤销后提示消失；
 // 看旧版本时恢复点中的一样，版本列表多出一条带 restoredFrom 的恢复；粘贴工作目录里图片的路径插入成图片；（--webkit-limits）没有 navigator.clipboard 时复制能用；
 // 记录粘贴一张大图后 OA 把它压成多大。
 // 传输测试（每种跑法都做）：正常启动、手动诊断、自动诊断都不发传输测试的请求；点诊断面板的「传输测试」，五种情况都记下回答头、各块和到齐时间，面板列出、存进 diagnostics/。
@@ -226,13 +226,13 @@ const tool = (operation, input) => operations.get(`${operations.has(`${BOARD_KIN
 // Mac 跑法压末尾（HOLD_OVER）：heldTails 数压过几次，releasedTails 记每次放出（{ at, by, pingsInTask }：by 为 'ping'、'event' 是被单独的写出（ping 或事件）放出，
 // 'heartbeat' 是 flushIgnored 时被心跳放出，'end' 是流结束；pingsInTask 是当作同一个宏任务接住的 ping 数）；
 // flushIgnored 为真时压住的只由心跳放出（冲刷块没起作用，之后的事件也没放出它），swallowed 数这样接住过几块；
-// transportRequests 数传输测试的请求；refuseEdit 时改一句批注的请求回 503（不交给模块），是 Promise 就等它兑现了才回；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
+// transportRequests 数传输测试的请求；refuseEdit 时改一句批注的请求回 503（不交给模块），是 Promise 就等它兑现了才回；loseComment 时下一次写批注、写回复照常存下、回答换成 503；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
 // holdEntry 时入口地址回答 204（浏览器不换文档，页面留在原处，模拟 Coda 客户端取消了跳回入口），heldEntries 记下挡了几次；
 // refuseForget 时 boards/forget 回答 unavailable（不交给模块，「上次打开」不变）；
 // holdWrite 时写请求先压住（writes 记每个写请求到测试台的时间），releaseWrites() 放开，releaseWrites(true) 改回答 503 丢掉；
 // holdOpen 时 files/open 先不回答（模拟模块请求慢），release() 之后才照常交给模块。
 const net = {
-  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
+  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, loseComment: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
   // 再载入的视图里有没有 window.coda.embed：yes 有；update 是老客户端；no 是访客打开的视图、好友的界面（harness-host.mjs 的 entryHtml）。
@@ -345,6 +345,11 @@ async function serveService(req, res, url) {
   const request = new Request(`http://service/${rest.join('/')}${search}`, { method: req.method, headers: req.headers, body });
   let response = await handler(request, { caller: { local: true }, signal: aborted.signal });
   if (sent) Object.assign(sent, { answered: Date.now(), status: response.status });
+  // 存下了，回答丢了。不掐连接：Chrome 会自己重发。
+  if (id === 'files' && /^files\/[^/]+\/comments\/(create|reply)$/.test(rest.join('/')) && net.loseComment) {
+    net.loseComment = false;
+    return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台丢掉了这一次回答' } }));
+  }
   if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/'))) {
     const copy = response.clone();
     net.restoreLog.push({ status: copy.status, body: await copy.json().catch(() => null) });
@@ -540,7 +545,7 @@ const editorSync = (h) => h.evaluate(h.view(), 'window.__openArtifactsSync ?? nu
 /**
  * 编辑器改造的端到端检查：
  * - editor-save-status：编辑器里没有和外壳重复的保存状态（在编辑器确实处于搁置、出错的状态下看，不是空闲时看）；
- * - parked-undo：模块拒收一次写，外壳栏提示「模块没收下」；撤销后编辑器的搁置列表变空，提示消失；
+ * - parked-undo：模块拒收一次写，外壳栏提示「插件没收下」；撤销后编辑器的搁置列表变空，提示消失；
  * - history-restore-picked：名字那一层里点一个旧版本，在画布上点中一个元素，点贴着它的「恢复这一样」，版本列表多一条带 restoredFrom 的恢复；
  * - copy-bridge：编辑器的「复制链接」经桥的 window.coda.copy 复制（不走复制命令）；
  * - copy-fallback（只在 --webkit-limits）：桥的 copy 失败、又没有 navigator.clipboard 时，「复制链接」经复制命令写进剪贴板，⌘C 照常；
@@ -552,13 +557,13 @@ async function editorChecks(h) {
   await h.key('Escape', 'Escape', 27);
 
   let duplicate = null;
-  await h.step('parked-undo', '模块拒收的改动：外壳栏提示「模块没收下」，撤销后提示消失', async () => {
+  await h.step('parked-undo', '模块拒收的改动：外壳栏提示「插件没收下」，撤销后提示消失', async () => {
     const id = await visibleElement(h, ['e3', 'e1', 'e5', 'e4', 'e8']);
     if (!id) throw new Error('找不到中心露在外面的元素');
     const before = await h.moduleDoc(`elements/${id}`);
     h.net.refuseWrite = true;
     await h.mouseDrag(await h.center(`#root [data-wb-id="${id}"]`), 0, 30, 4);
-    const shown = await h.until('外壳栏提示「模块没收下」', async () => (await h.statusText()).includes('模块没收下') && h.statusText(), 8000)
+    const shown = await h.until('外壳栏提示「插件没收下」', async () => (await h.statusText()).includes('插件没收下') && h.statusText(), 8000)
       .catch(async (error) => { throw new Error(`${error.message}；栏上「${await h.statusText()}」；编辑器报的 ${JSON.stringify(await editorSync(h))}`); });
     const parked = await editorSync(h);
     if (parked?.parked?.[0]?.path !== `elements/${id}`) throw new Error(`编辑器报的搁置不对：${JSON.stringify(parked)}`);
@@ -813,6 +818,10 @@ async function editorChecks(h) {
     await pasteInView(h, { text: outside });
     const words = await h.until('工作目录之外的路径当文字贴进来', async () => (await h.moduleElements()).find((doc) => JSON.stringify(doc.data).includes('coda-harness-outside.png')), 8000);
     await rm(outside, { force: true });
+    // 贴出来的这块字收走：路径长时它很宽，会盖住后面几步要点的元素。
+    await h.key('Escape', 'Escape', 27);
+    await h.personWrite([{ op: 'delete', path: words.path }]);
+    await h.until('贴出来的字收走了', async () => !(await h.shownIds()).includes(words.path.slice('elements/'.length)));
     return `粘贴 ${file}：模块里新增 ${added.path}（image，src ${src.slice(0, 30)}…，${src.length} 字符）；粘贴工作目录之外的 ${outside}：没读，当文字贴成 ${words.path}（元素 ${count} → ${count + 1} 个）`;
   });
 
@@ -1393,7 +1402,7 @@ try {
   };
   const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
   const entryText = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '（隐藏）' : '') + innerText)(document.getElementById('ca-entry'))");
-  // 换一个文件前还有没保存的改动（0.1.2 第 4 块）。放在启动检查之后、别的检查改白板之前：后面的检查会在白板上留一张图盖住别的元素，点不到形状。改一处，写请求压在测试台里（栏上一直是「保存中」），点标题下拉里的「换一个文件」，
+  // 换一个文件前还有没存上的改动（0.1.2 第 4 块）。放在启动检查之后、别的检查改白板之前：后面的检查会在白板上留一张图盖住别的元素，点不到形状。改一处，写请求压在测试台里（栏上一直是「保存中」），点标题下拉里的「换一个文件」，
   // 页内出现确认（视图的框没有 allow-modals，不能用 confirm()）。用真实的鼠标点，iPhone 尺寸下也要点得到。
   // 之前先确认编辑器改动发生时外壳已经知道：openartifacts:sync 带 pending 的第一个事件，比写请求到测试台早，那时栏上已经是「保存中」。
   // 点了「换一个文件」之后页面已经换掉（旧实现不问就跳）时，旧的页面里取不到东西：当作没有先确认。
@@ -1530,12 +1539,12 @@ try {
   });
   await within('external-edit', '直接改文件，一秒内编辑器里出现', '直接改 sample.board.json（写临时文件再改名）里 e5 的文字', (text) => editFile('e5', { text }), 'e5', '外部改的');
   await within('agent-write', '模拟 agent 经模块接口提交改动，一秒内编辑器里出现', '经 buffer.write（actor: agent）改 e8 的文字', (text) => agentWrite('elements/e8', { text }), 'e8', 'agent 改的');
-  // 模块里还没写回的修改被外部改动盖过：提示条写明是哪个元素，编辑器显示文件里的版本，栏上回到「已保存」。
-  await step('conflict-notice', '外部改动覆盖了没写回的修改时显示提示', async () => {
+  // 模块里还没写回的修改被别处的改动盖过：提示条写明是哪个元素，编辑器显示文件里的版本，栏上回到「已保存」。
+  await step('conflict-notice', '别处的改动覆盖了没写进文件的修改时显示提示', async () => {
     await buffer.write(fileId, [{ op: 'update', path: 'elements/e5', patch: { text: '内存里的' } }], { actor: 'person', session: SESSION });
     await editFile('e5', { text: '文件里的' });
     const notice = await until('提示条显示冲突', () => evaluate(viewContext, "(() => { const n = document.getElementById('ca-notice'); return !n.hidden && n.querySelector('.ca-notice-text').textContent; })()"));
-    if (notice !== '外部改动覆盖了你对元素 e5 的修改') throw new Error(`提示条是「${notice}」`);
+    if (notice !== '别处的改动覆盖了你对元素 e5 的修改') throw new Error(`提示条是「${notice}」`);
     await until('编辑器里 e5 是文件里的版本', async () => (await shownText('e5'))?.includes('文件里的'));
     const status = await waitSaved();
     return `提示条「${notice}」；编辑器里 e5「${await shownText('e5')}」；栏上「${status}」`;
@@ -1720,8 +1729,8 @@ try {
     await mouseClick(await deepCenter(`[data-comment-to] input[value=${JSON.stringify(id)}]`));
     await until(`「发给」选中 ${id}`, async () => (await recipients()).chosen === id);
   };
-  // 送达状态：刚才发出的批注，它最后一句下面写着送进了会话；别处没送到时换成原因和「重试」，选另一个会话重试送到。
-  await step('delivery-status', '送达状态写在那条批注里：送到后写明下一句话它才看到，没送到写原因、能重试；「发给」只列工作目录相同的会话', async () => {
+  // 送达状态：刚才发出的批注，它最后一句下面写着已送到会话；别处没送到时换成原因和「再试一次」，选另一个会话再试送到。
+  await step('delivery-status', '送达状态写在那条批注里：送到后写明到那个会话里说一句话它才读到，没送到写原因、能重试；「发给」只列工作目录相同的会话', async () => {
     if (!threadId) throw new Error('前面没加上批注');
     const card = () => evaluate(viewContext, `(() => { const line = ${DEEP}('[data-comment-card] [data-comment-status]')[0]; const button = line?.querySelector('button');
       return { line: line?.querySelector('span')?.innerText ?? '', button: button?.innerText ?? '', disabled: button?.disabled ?? false }; })()`);
@@ -1729,16 +1738,16 @@ try {
     const first = await recipients();
     if (first.chosen !== SESSION || textOf(first.options) !== textOf([SESSION, OTHER])) throw new Error(`「发给」应只列 ${SESSION}、${OTHER}，默认 ${SESSION}：${JSON.stringify(first)}`);
     if (!(await deepHas('[data-comment-card]'))) await mouseClick(await deepCenter(`[data-comment-row="${threadId}"]`));
-    const shown = await until('这一页发的批注：最后一句下面写明送进了会话、闲着时到那个会话里发一句话', async () => {
+    const shown = await until('这一页发的批注：最后一句下面写明已送到、到那个会话里说一句话', async () => {
       const seen = await card();
-      return seen.line.includes('已送到，你在聊天里发下一句时助手会看到') && !seen.button && seen;
+      return seen.line.includes('已送到，你在聊天里说一句话，助手就会读到') && !seen.button && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
-    // 别处发了一次，没送到（会话已归档）：模块推 deliveries 事件，这一页什么也不做，卡片上就变成原因和「重试」。
+    // 别处发了一次，没送到（会话已归档）：模块推 deliveries 事件，这一页什么也不做，卡片上就变成原因和「再试一次」。
     tellAnswer = { told: false };
     await comments.send(fileId, threadId, { session: SESSION }).then(() => { throw new Error('tell 回答没送到，send 却成功了'); }, (error) => { if (error.code !== 'unavailable') throw error; });
     const failed = await until('页面不操作，那一行随 deliveries 事件变成没送到', async () => {
       const seen = await card();
-      return seen.line.includes('没送到：会话已归档') && seen.button === '重试' && seen;
+      return seen.line.includes('没送到：会话已归档') && seen.button === '再试一次' && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
     // 重试发给现在选的会话；tell 挂着时按钮不可点，再点也不会发第二次。
     let release;
@@ -1747,7 +1756,7 @@ try {
     await openList();
     await chooseRecipient(OTHER);
     if (!(await deepHas('[data-comment-card]'))) await mouseClick(await deepCenter(`[data-comment-row="${threadId}"]`));
-    await until('卡片上有「重试」', async () => (await card()).button === '重试');
+    await until('卡片上有「再试一次」', async () => (await card()).button === '再试一次');
     await mouseClick(await deepCenter('[data-comment-card] [data-comment-status] button'));
     await until('重试的 tell 发出', () => told.length === sentBefore + 1);
     const pending = await card();
@@ -1758,9 +1767,9 @@ try {
     await sleep(300);
     if (told.length !== sentBefore + 1) throw new Error(`同一条请求发了 ${told.length - sentBefore} 次`);
     release();
-    const resent = await until('重试后那一行变成送进「同目录的会话」', async () => {
+    const resent = await until('重试后那一行变成已送到「同目录的会话」', async () => {
       const seen = await card();
-      return seen.line.includes('已送到「同目录的会话」，你在那边发下一句时') && !seen.button && seen;
+      return seen.line.includes('已送到「同目录的会话」，你在那边说一句话') && !seen.button && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
     if (told.at(-1).session !== OTHER) throw new Error(`重试应发到选定的 ${OTHER}，实际发到 ${told.at(-1).session}`);
     await comments.agentReply(fileId, threadId, 'agent 在重试之后回复了');
@@ -1773,8 +1782,8 @@ try {
     await mouseClick(await deepCenter(`[data-comment-pin="${threadId}"]`));
     return `「${shown.line}」；「发给」列出 ${first.options.join('、')}（不含 ${ELSEWHERE}）\n没送到：「${failed.line}」，有重试\n重试后：「${resent.line}」（发到 ${told.at(-1).session}，tell 调了 ${told.length - sentBefore} 次）；截图 ${join(WORK, 'delivery.png')}`;
   });
-  // 没送到的在左上名字旁写一句、能重试；逐条的情况在批注里。
-  await step('name-undelivered', '批注没送到：左上名字旁写「没送到 1 条」和重试；重试还没回来时再点不重复发，送到后那句话收掉', async () => {
+  // 没送到的在左上名字旁写一句、能再试一次；逐条的情况在批注里。
+  await step('name-undelivered', '批注没送到：左上名字旁写「没送到 1 条」和「再试一次」；重试还没回来时再点不重复发，送到后那句话收掉', async () => {
     if (!threadId) throw new Error('前面没加上批注');
     const note = () => evaluate(viewContext, `(() => { const box = document.querySelector('.ca-chrome .cc-problem'); return box && !box.hidden ? box.querySelector('.cc-what').textContent : ''; })()`);
     const RETRY = '.ca-chrome .cc-problem .cc-b:not(.cc-what)';
@@ -2053,10 +2062,10 @@ try {
     hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
-  await step('history-panel', '左上名字那一层里列着各个版本：你、助手、外部改动都在，恢复的写着回到哪一版', async () => {
-    const rows = await until('列出你、助手和外部改动', async () => {
+  await step('history-panel', '左上名字那一层里列着各个版本：你、助手、别处改的都在，恢复的写着回到哪一版', async () => {
+    const rows = await until('列出你、助手和别处改的', async () => {
       const all = await hands.versions();
-      return ['你', '助手', '外部改动', '回到'].every((word) => all.some(({ text }) => text.includes(word))) && all;
+      return ['你', '助手', '别处', '回到'].every((word) => all.some(({ text }) => text.includes(word))) && all;
     }).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify(await hands.versions())}`); });
     if (rows.some(({ n }, i) => i > 0 && n >= rows[i - 1].n)) throw new Error(`不是新的在前：${rows.map(({ n }) => n).join('、')}`);
     await hands.open('name', '.cc-tl');
@@ -2421,7 +2430,7 @@ try {
       await waitRendered();
       await seeAll();
       await until('批注的图钉出现', () => deepHas(`[data-comment-pin="${opened.id}"]`));
-      const expected = '已保存 · 和模块断开了，正在重连';
+      const expected = '已保存 · 和插件断开了，正在重连';
       const status = await until(`栏上是「${expected}」`, async () => (await statusText()) === expected && expected).catch(async (error) => {
         const writes = requests.slice(fromRequest).filter((path) => path.endsWith('/write'));
         throw new Error(`${error.message}：栏上是「${await statusText()}」；重新载入前模块 saved=${savedBefore}，这次启动的页面发了 ${writes.length} 个写请求`);
@@ -2642,7 +2651,7 @@ try {
       await until('编辑器里有送不出去的改动', async () => (await evaluate(viewContext, 'window.__openArtifactsSync?.pending ?? 0')) > 0);
       await openSwitch();
       const asked = await until('页内出现确认', async () => (await leaveText()) && leaveText());
-      if (!asked.includes('没能先存下') || !asked.includes('去全部文件')) throw new Error(`确认写得不对：${asked}`);
+      if (!asked.includes('没能先存上') || !asked.includes('去全部文件')) throw new Error(`确认写得不对：${asked}`);
       const goneText = await evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-gone'))");
       if (!goneText.includes('已停止同步')) throw new Error(`断连提示不见了：${goneText}`);
       const rects = await evaluate(viewContext, "['ca-gone', 'ca-leave'].map((id) => document.getElementById(id).getBoundingClientRect().toJSON())");
@@ -2666,7 +2675,7 @@ try {
 
   // 文件不在时点「重新打开」、跳回入口被挡（入口地址回答 204，像 Coda 客户端取消了导航）：栏下写明退路、能再试；收起后
   // 「连不上这块白板」的两个按钮可见、各自在自己的位置上是最上层（点得到）。「上次打开」没变，下一项照常。
-  await step('reload-dismiss', '文件不在时「重新打开」跳不动：栏下写明再试一次、还不行退出重开；收起后「重新打开」「换一个文件」可见、可点', async () => {
+  await step('reload-dismiss', '文件不在时「重新打开」跳不动：栏下写明再试一次、还不行退出重开；关掉后「重新打开」「换一个文件」可见、可点', async () => {
     const reloadBar = () => evaluate(viewContext, "(({ hidden, innerText }) => (hidden ? '' : innerText))(document.getElementById('ca-reload'))");
     net.holdEntry = true;
     try {
@@ -2678,7 +2687,7 @@ try {
       if (!(await stayed())) throw new Error('页面换掉了，没有留在原处');
       if (!text.includes('再试一次；还不行就退出 Coda 重开。')) throw new Error(`说明不对：${text}`);
       const buttons = await evaluate(viewContext, "[...document.querySelectorAll('#ca-reload button')].filter((b) => !b.hidden).map((b) => b.textContent).join('、')");
-      if (buttons !== '再试一次、收起') throw new Error(`栏下的按钮不对：${buttons}`);
+      if (buttons !== '再试一次、关闭') throw new Error(`栏下的按钮不对：${buttons}`);
       const again = net.heldEntries;
       await mouseClick(await center('#ca-reload [data-action="reload"]'));
       await until('「再试一次」又请求了入口', () => net.heldEntries > again);

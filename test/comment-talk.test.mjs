@@ -476,7 +476,7 @@ test('各处显示什么：线程底下那一行、全部批注的两段、发�
   const thread = (id, over = {}) => ({ id, label: `「${id}」`, status: 'open', messages: [{ at: id, author: ME, text: '一  句\n话' }], ...over });
   const facts = { unsent: false, sendable: true, queued: '等着', drafted: '写了草稿' };
   const line = (over, more) => threadLine(thread('t', over), { ...facts, ...more });
-  assert.deepEqual(line({}, { unsent: true }), { text: '先记着，还没发给助手', action: 'send' });
+  assert.deepEqual(line({}, { unsent: true }), { text: '先记下了，还没发给助手', action: 'send' });
   assert.equal(line({}, { unsent: true, sendable: false }), null);
   assert.deepEqual(line({ agent: { status: 'pending' } }, {}), { text: '等着' });
   assert.deepEqual(line({ agent: { status: 'delivered' } }, {}), { text: '处理中…' });
@@ -507,8 +507,8 @@ test('送达那一行：处理中、送到本会话或别的会话、没送到�
   const names = { session: 's1', label: (id) => `会话 ${id}` };
   assert.deepEqual(deliveryNote(null, 'processing', names), { ok: true, text: '处理中…' });
   assert.equal(deliveryNote(null, undefined, names), null);
-  assert.deepEqual(deliveryNote({ to: 's1', result: 'told' }, undefined, names), { ok: true, text: '已送到，你在聊天里发下一句时助手会看到' });
-  assert.deepEqual(deliveryNote({ to: 's2', result: 'told' }, undefined, names), { ok: true, text: '已送到「会话 s2」，你在那边发下一句时助手会看到' });
+  assert.deepEqual(deliveryNote({ to: 's1', result: 'told' }, undefined, names), { ok: true, text: '已送到，你在聊天里说一句话，助手就会读到' });
+  assert.deepEqual(deliveryNote({ to: 's2', result: 'told' }, undefined, names), { ok: true, text: '已送到「会话 s2」，你在那边说一句话，助手就会读到' });
   assert.deepEqual(deliveryNote({ to: 's2', result: 'not_told' }, undefined, names), { ok: false, text: '没送到「会话 s2」：会话已归档' });
   assert.deepEqual(deliveryNote({ to: 's1', result: 'failed', message: '查不到工作目录' }, undefined, names), { ok: false, text: '没送到：查不到工作目录' });
 });

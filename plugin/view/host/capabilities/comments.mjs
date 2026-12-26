@@ -38,7 +38,7 @@ export function deliveryNote(entry, station, { session, label }) {
   if (station === 'processing') return { ok: true, text: '处理中…' };
   if (!entry) return null;
   const elsewhere = entry.to === session ? '' : `「${label(entry.to)}」`;
-  if (entry.result === 'told') return { ok: true, text: `已送到${elsewhere}，你在${elsewhere ? '那边' : '聊天里'}发下一句时助手会看到` };
+  if (entry.result === 'told') return { ok: true, text: `已送到${elsewhere}，你在${elsewhere ? '那边' : '聊天里'}说一句话，助手就会读到` };
   const reason = entry.result === 'not_told' ? '会话已归档' : entry.message || '原因不明';
   return { ok: false, text: `没送到${elsewhere}：${reason}` };
 }
@@ -49,7 +49,7 @@ export function handoutFailure(error) {
     case 'too_large':
       return '一次放不下这么多批注。先点开其中几条，用各自的「发给助手」分批交。';
     case 'conflict':
-      return '有的批注刚刚被关闭了，请再点一次。';
+      return '有的批注刚标成已处理了，请再点一次。';
     case 'unavailable': {
       const why = /^没送到会话：(.+)$/.exec(error.message ?? '')?.[1];
       return `没送到会话${why ? `（${why}）` : ''}，可以再点一次。`;
@@ -244,15 +244,16 @@ export function connectComments({ id, session, target = () => session, recipient
     signal.addEventListener('abort', stop);
   });
 
-  const sendTo = (to, view) => (thread, options) => act('send', { thread, to, view, messageId: options?.messageId }, {});
+  const sendTo = (to, view) => (thread, options) => act('send', { thread, to, view, messageId: options?.messageId, operation: options?.operation }, {});
   const capability = {
     async list() {
       if (stale()) await refresh().catch(failed);
       return structuredClone(threads);
     },
+    // 写批注、回复带的 operation 是编辑器给这份草稿的编号：回答丢了再点一次，模块认得出是同一句，不多写一条。
     // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
     create: (input) => act('create', input, {}),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to }, {}),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, operation: options.operation }, {}),
     edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }, {}),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }),
     setResolved: (thread, resolved) => act('resolve', { thread, resolved }, {}),

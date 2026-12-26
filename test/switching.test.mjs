@@ -119,7 +119,7 @@ test('后台慢：3 秒起写明等了几秒、给「再试一次」，10 秒记
   one.time.tick(SLOW_MS - 1000);
   assert.equal(one.text(), '正在打开 b…');
   one.time.tick(1000);
-  assert.equal(one.text(), '正在打开 b…后台还没回应，已经等了 3 秒。');
+  assert.equal(one.text(), '正在打开 b…插件还没回应，已经等了 3 秒。');
   assert.deepEqual(one.ids(), ['again', 'stay']);
   one.time.tick(STUCK_REPORT_MS - SLOW_MS);
   assert.match(one.text(), /已经等了 10 秒/);
@@ -197,7 +197,7 @@ test('问打不打得开的时候接着写、一直存不下：回来以后停�
   one.control.refresh();
   one.checks[0].ok();
   await turn();
-  assert.match(one.text(), /^没能先存下/);
+  assert.match(one.text(), /^没能先存上/);
   assert.deepEqual(one.ids(), ['stay', 'discard']);
   one.time.tick(STUCK_REPORT_MS * 2);
   assert.deepEqual(one.went, []);
@@ -210,7 +210,7 @@ test('存得慢：写明等了几秒、记诊断；保存状态不停在变也�
     one.time.tick(400);
     one.control.refresh();
   }
-  assert.match(one.text(), /后台还没回应，已经等了 1[12] 秒/);
+  assert.match(one.text(), /插件还没回应，已经等了 1[12] 秒/);
   assert.equal(one.notes.length, 1);
   assert.equal(one.notes[0].step, 'switch-save');
 });
@@ -219,7 +219,7 @@ test('存不下：停在原地写明原因，不自动丢；之后存好了也�
   const one = setup({ settling: false, lost: 1 });
   one.model.status = '已保存 · 有 1 处改动存不了，不再重试：太长';
   one.control.to({ home: true });
-  assert.equal(one.text(), '没能先存下：有 1 处改动存不了、不会再重试。现在去全部文件，没保存的改动会丢掉（已保存 · 有 1 处改动存不了，不再重试：太长）。');
+  assert.equal(one.text(), '没能先存上：有 1 处改动存不了、不会再重试。现在去全部文件，没存上的改动会丢掉（已保存 · 有 1 处改动存不了，不再重试：太长）。');
   assert.deepEqual(one.ids(), ['stay', 'discard']);
   one.time.tick(STUCK_REPORT_MS * 2);
   assert.deepEqual(one.went, []);
@@ -233,13 +233,13 @@ test('存不下：停在原地写明原因，不自动丢；之后存好了也�
 
 test('只是没写进文件（模块已收下）：说明不会丢，按钮不叫「放弃」', async () => {
   const one = setup({ settling: false, lost: 0, held: true });
-  one.model.status = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
+  one.model.status = '文档超过 2 MB，暂时没写进文件；删短就会自己写进去';
   one.control.to({ path: 'b.md' });
   await turn();
   assert.equal(one.text(), '正在打开 b…');
   one.checks[0].ok();
   await turn();
-  assert.equal(one.text(), '改动已由插件收下，还没写进文档文件。现在换过去不会丢它们（文档超过 2 MB，暂时没写进文件；删短就会自己写回去）。');
+  assert.equal(one.text(), '改动已由插件收下，还没写进文档文件。现在换过去不会丢它们（文档超过 2 MB，暂时没写进文件；删短就会自己写进去）。');
   assert.deepEqual(one.open().choices.map((choice) => choice.label), ['留在这里', '照样换']);
   one.choose('discard');
   assert.deepEqual(one.went, [{ path: 'b.md' }]);

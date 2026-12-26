@@ -87,7 +87,7 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
     };
     const look = button('look', '看一看', () => {
       said.hidden = !said.hidden;
-      look.textContent = said.hidden ? '看一看' : '收起';
+      look.textContent = said.hidden ? '看一看' : '合上';
     });
     bar.append(text, look, button('drop', '不要了', () => {
       unsent.settle(entry);

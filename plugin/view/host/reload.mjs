@@ -15,7 +15,7 @@
 // switcher：点了就有反应。换到另一个文件时先让模块打开一次、取一次快照，打不开就留在原来的文件；回首页、换会话不问。
 // 然后看有没有没保存的改动：有就先存（不用人选，写明在存，可以「留在这里」或「放弃改动，照样换」）；存不下就停在原地说清楚。
 // 先问后存，是因为放弃只管点的那一刻的那些字：问后台要好几秒，编辑器不锁，点完还要等的话，接着写的字会跟着丢。
-// 等了 SLOW_MS 写「后台还没回应，已经等了 N 秒」，给「再试一次」；过了 STUCK_REPORT_MS 或失败了，经 note 存一份诊断，写明停在哪一步。
+// 等了 SLOW_MS 写「插件还没回应，已经等了 N 秒」，给「再试一次」；过了 STUCK_REPORT_MS 或失败了，经 note 存一份诊断，写明停在哪一步。
 
 import { asError } from './report-words.mjs';
 
@@ -32,7 +32,7 @@ export const entryOf = (href) => href.split('#')[0];
 export const STUCK_TEXT = '没能重新载入视图。再试一次；还不行就退出 Coda 重开。';
 
 /** 会丢的：还在保存的、存不了的。不会丢的（held）另说。 */
-const losingOf = (info) => [info.settling && '还有改动没保存完', info.lost > 0 && (info.again ? '刚写的还没存下' : `有 ${info.lost} 处改动存不了、不会再重试`)].filter(Boolean);
+const losingOf = (info) => [info.settling && '还有改动没保存完', info.lost > 0 && (info.again ? '刚写的还没存上' : `有 ${info.lost} 处改动存不了、不会再重试`)].filter(Boolean);
 
 /**
  * 重新打开前的确认。`info` 是还没保存的改动（save-state.mjs 的 unsaved()，没有就是 null；带 again 的是文字刚写的没被收下，再改还会交，不说不会再重试），
@@ -47,15 +47,15 @@ export function leaveNotice({ info, status, waiting, voided = false, file = '白
     loses = true;
     text = `正在等改动保存完，保存好就重新打开（${status}）。`;
   } else if (!info) {
-    text = voided ? '等保存的时候有改动没存下，不自动重新打开了。其余的已经保存好，可以重新打开。' : '改动都保存好了，可以重新打开。';
+    text = voided ? '等保存的时候有改动没存上，不自动重新打开了。其余的已经保存好，可以重新打开。' : '改动都保存好了，可以重新打开。';
   } else {
     const losing = losingOf(info);
     const held = `改动已由插件收下，还没写进${file}文件`;
     const rest = losing.length
-      ? `${losing.join('，')}。现在重新打开，${info.held ? '这些' : ''}没保存的改动会丢掉${info.held ? `；另有${held}，不会丢` : ''}（${status}）。`
+      ? `${losing.join('，')}。现在重新打开，${info.held ? '这些' : ''}没存上的改动会丢掉${info.held ? `；另有${held}，不会丢` : ''}（${status}）。`
       : `${held}。现在重新打开不会丢它们（${status}）。`;
     // 等的时候丢过改动、现在保存状态里已经看不出（被后来的写清掉了）：补一句，别让人以为都存下了。
-    text = (voided && !info.lost && !info.held ? '等保存的时候有改动没存下。' : '') + rest;
+    text = (voided && !info.lost && !info.held ? '等保存的时候有改动没存上。' : '') + rest;
     if (info.settling && !info.lost && !info.held) choices.push({ id: 'wait', label: '等保存完再重新打开' });
     loses = losing.length > 0;
   }
@@ -194,7 +194,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
   const opening = () => {
     const seconds = waited();
     say(
-      `正在打开 ${nameOf(job.target.path)}…${seconds ? `后台还没回应，已经等了 ${seconds} 秒。` : ''}`,
+      `正在打开 ${nameOf(job.target.path)}…${seconds ? `插件还没回应，已经等了 ${seconds} 秒。` : ''}`,
       [...(seconds ? [{ id: 'again', label: '再试一次', run: () => { job.since = now(); probe(); } }] : []), stay],
     );
     tick('switch-open', `换文件：打开 ${job.target.path}`);
@@ -233,7 +233,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
       if (!job.blocked && info.settling && !info.lost && !info.held) {
         enter('saving');
         const seconds = waited();
-        say(`正在存下刚写的，存好就${verbOf()}。${seconds ? `后台还没回应，已经等了 ${seconds} 秒。` : ''}`, [stay, force('放弃改动，照样换', true)]);
+        say(`正在存下刚写的，存好就${verbOf()}。${seconds ? `插件还没回应，已经等了 ${seconds} 秒。` : ''}`, [stay, force('放弃改动，照样换', true)]);
         tick('switch-save', '换文件：等改动存下');
         return;
       }
@@ -241,7 +241,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
       enter('blocked');
       const losing = losingOf(info);
       const why = status() ? `（${status()}）` : '';
-      if (losing.length) say(`没能先存下：${losing.join('，')}。现在${verbOf()}，没保存的改动会丢掉${info.held ? `；另有${held}，不会丢` : ''}${why}。`, [stay, force('放弃改动，照样换', true)]);
+      if (losing.length) say(`没能先存上：${losing.join('，')}。现在${verbOf()}，没存上的改动会丢掉${info.held ? `；另有${held}，不会丢` : ''}${why}。`, [stay, force('放弃改动，照样换', true)]);
       else say(`${held}。现在${verbOf()}不会丢它们${why}。`, [stay, force('照样换')]);
       return;
     }

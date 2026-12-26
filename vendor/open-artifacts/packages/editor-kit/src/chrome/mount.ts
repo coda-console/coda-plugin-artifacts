@@ -258,7 +258,7 @@ export const mountChrome: MountChrome = (options) => {
     drawName();
   });
   const retry = button(doc, 'cc-b cc-t');
-  retry.textContent = '重试';
+  retry.textContent = '再试一次';
   problem.append(problemText, retry);
   // 点链接换过来的才有，在名字前面。
   const back = button(doc, 'cc-b cc-back');
@@ -487,7 +487,7 @@ export const mountChrome: MountChrome = (options) => {
     if (mode === 'plus') {
       const b = bottom!.phone;
       const item: Act = b === 'add'
-        ? act('add', state.layer === 'add' ? '收起' : '加东西', () => {
+        ? act('add', state.layer === 'add' ? '关闭' : '加东西', () => {
           apply(state.layer === 'add' ? { type: 'drop-layer' } : { type: 'layer', layer: 'add' });
         }, { icon: state.layer === 'add' ? { svg: '<path d="M6 6l12 12M18 6L6 18"/>' } : { svg: '<path d="M12 4.5v15M4.5 12h15"/>' } })
         : b;
@@ -733,7 +733,7 @@ export const mountChrome: MountChrome = (options) => {
     }
     const shut = button(doc, 'cc-b');
     face(shut, 'close', null);
-    attr(shut, 'aria-label', '收起');
+    attr(shut, 'aria-label', '关闭');
     attr(shut, 'data-id', 'close-block');
     shut.addEventListener('click', () => {
       // 只收这一块，开着的层不算它的事。

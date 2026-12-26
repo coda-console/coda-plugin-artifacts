@@ -32,7 +32,7 @@ export interface PointingOptions {
   away(): boolean;
   /** 看着旧版本（哪一版、露着第几行、选着哪段）；没在看是 `null`。 */
   old(): { version: number; text: string; lines: { from: number; to: number } | null; picked: TextRange | null } | null;
-  /** 正套着哪个面板的效果。 */
+  /** 效果正盖在正文上的那块面板；没盖着（只是开着面板、松开了）是 `null`。 */
   trying(): string | null;
   /** 要带人过去了：之前替人记着的「回到哪」作废。 */
   leaving(): void;
@@ -78,9 +78,11 @@ export function createPointing(options: PointingOptions): Pointing {
   const watching = focus.watch((): Sight | null => {
     const was = old();
     if (was) return { at: was.version, seeing: was.lines && { ...was.lines }, selected: picked(() => was.text, was.picked), old: true };
-    const { top, bottom } = clear();
+    // 效果盖着：眼前的不是正文，量出来的是底下那一份的，不说。
     const title = trying();
-    return { at: version(), seeing: { ...sheet().lines(top, bottom) }, selected: picked(text, sheet().selected()), ...(title === null ? {} : { trying: title }) };
+    if (title !== null) return { at: null, seeing: null, selected: null, trying: title };
+    const { top, bottom } = clear();
+    return { at: version(), seeing: { ...sheet().lines(top, bottom) }, selected: picked(text, sheet().selected()) };
   });
 
   const pointed = createPointed(focus, {

@@ -332,6 +332,9 @@ function trimmed(before, after, { oldStart, oldEnd, newStart, newEnd }) {
   return { oldStart, oldEnd, newStart, newEnd };
 }
 
+/** 一段有一边超过这么多字就不再按词比，只去掉两头相同的：几百万字分一次词要一秒多。文档最多 2 MB，走不到；网页里挪动、删掉整个内嵌的库时才会。 */
+const HUGE = 2 * 1024 * 1024;
+
 /**
  * 两份文字之间改了哪些：[{ oldStart, oldEnd, newStart, newEnd }]（字符串下标，按先后、不重叠）。先按行，改了的行再按词。
  */
@@ -343,6 +346,11 @@ export function textHunks(before, after) {
   const atB = offsets(b);
   const out = [];
   for (const hunk of lineDiff(a, b)) {
+    const all = { oldStart: atA[hunk.as], oldEnd: atA[hunk.ae], newStart: atB[hunk.bs], newEnd: atB[hunk.be] };
+    if (Math.max(all.oldEnd - all.oldStart, all.newEnd - all.newStart) > HUGE) {
+      out.push(trimmed(before, after, all));
+      continue;
+    }
     const oa = tokens(a.slice(hunk.as, hunk.ae).join(''));
     const ob = tokens(b.slice(hunk.bs, hunk.be).join(''));
     const ta = offsets(oa);

@@ -10,6 +10,7 @@
 import type { CommentThread, PanelShelf, Proposal, ProposalInputs } from '@openartifactsai/runtime';
 import type { Block, Chrome, Mount, Rect } from '../chrome/index.ts';
 import type { DraftStore } from '../collab/comments.ts';
+import { newCommentOperation } from '../collab/operation.ts';
 import { movedSince, type PanelState } from '../proposals.ts';
 import { panelBody, wishOf, type Redo, type TuneBody } from './body.ts';
 import { firstPanel, keptPanel, pickedOf, tabsOf, tuneCount, type Picked } from './pick.ts';
@@ -55,10 +56,12 @@ export interface DockSource {
   recipient?(): string | undefined;
   /** 批注处理掉的面板：停着的取值不要了。 */
   forget(ids: readonly string[]): void;
-  /** 还没有面板时说的一句话（记成一条要面板的批注并发给助手）；没记成回 `false`。 */
-  wish(text: string): Promise<boolean>;
+  /** 还没有面板时说的一句话（记成一条要面板的批注并发给助手）；没记成回 `false`。`operation`：这句话的编号，没记成再交还是它。 */
+  wish(text: string, operation: string): Promise<boolean>;
   /** 还没发的那句话存在哪。 */
   wishDraft?: DraftStore;
+  /** 交过一次、还没成的那句话的编号存在哪。 */
+  wishNumber?: DraftStore;
   resend(thread: string): void;
   /** 去那条批注。 */
   goThread(thread: string): void;
@@ -89,6 +92,16 @@ export interface TuneDock {
   destroy(): void;
 }
 
+/** 存下的编号和它那句话，读不出来当没有。 */
+function readNumber(kept: string | null): { text: string; operation: string } | null {
+  try {
+    const { text, operation } = JSON.parse(kept ?? '{}') as { text?: unknown; operation?: unknown };
+    return typeof text === 'string' && typeof operation === 'string' ? { text, operation } : null;
+  } catch {
+    return null;
+  }
+}
+
 export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | 'went' | 'motion' | 'state'>, source: DockSource, content: Mount): TuneDock {
   const watchers = new Set<() => void>();
   let current: Picked | null = null;
@@ -106,6 +119,13 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
   let rest: { id: string; content: unknown; value: boolean | null } | null = null;
   let sending = false;
   let wishText = source.wishDraft?.read() ?? '';
+  /** 交过一次、还没成的那句话和它的编号：字一样才接着用（别的页可能改过字）。 */
+  let numbered = readNumber(source.wishNumber?.read() ?? null);
+  const number = (next: typeof numbered): void => {
+    if (next === numbered) return;
+    numbered = next;
+    source.wishNumber?.write(next && JSON.stringify(next));
+  };
   let wishFailed = false;
   let held = false;
   let updating = false;
@@ -292,6 +312,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
     },
     writeWish(text) {
       wishText = text;
+      if (numbered && numbered.text !== text.trim()) number(null);
       source.wishDraft?.write(text || null);
       notify();
     },
@@ -301,8 +322,11 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
       sending = true;
       wishFailed = false;
       notify();
+      const mine = numbered?.text === message ? numbered : { text: message, operation: newCommentOperation() };
+      number(mine);
       try {
-        const sent = await source.wish(message).catch(() => false);
+        const sent = await source.wish(message, mine.operation).catch(() => false);
+        if (sent && numbered === mine && (!gone || source.wishNumber?.read() === JSON.stringify(mine))) number(null);
         if (sent && wishText.startsWith(text)) {
           const previous = wishText;
           wishText = previous.slice(text.length);

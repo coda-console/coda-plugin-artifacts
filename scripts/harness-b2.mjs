@@ -794,7 +794,7 @@ export async function b2Checks(h) {
       await dismissToasts();
       await h.clickDeep('[data-comment-item]', '回到这条之前');
       await until('说明暂时读不到', async () => (await toastText()).includes('暂时读不到这条批注之前的版本'));
-      if ((await toastText()).includes('不在历史记录里')) throw new Error(`读不了却说版本没了：${await toastText()}`);
+      if ((await toastText()).includes('版本里已经找不到')) throw new Error(`读不了却说版本没了：${await toastText()}`);
       if (await ui.reviewing()) throw new Error('读不了却打开了旧版本');
       await dismissToasts();
     } finally {

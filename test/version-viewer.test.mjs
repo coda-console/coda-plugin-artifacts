@@ -18,7 +18,7 @@ test('列这份文件的全部；上一版、下一版一版一版走，走到�
   const w = world({ scope: 'session' });
   for (const by of ['agent', 'owner', 'other', 'external']) w.commit(by, { a: by });
   await w.open();
-  assert.deepEqual(w.state().versions.map(({ n, who }) => [n, who]), [[5, '外部改动'], [4, '你（别的会话）'], [3, '你'], [2, '助手'], [1, '初始版本']]);
+  assert.deepEqual(w.state().versions.map(({ n, who }) => [n, who]), [[5, '别处'], [4, '你（别的会话）'], [3, '你'], [2, '助手'], [1, '初始版本']]);
   assert.deepEqual([w.state().viewing, w.state().hasOlder, w.state().hasNewer, w.screen()], [null, true, false, 'now']);
   await w.did(() => w.viewer.older());
   assert.deepEqual([w.state().viewing.n, w.state().hasNewer, w.screen(), w.state().content.a], [4, true, 4, 'other']);
@@ -117,7 +117,7 @@ test('读不出来：一句人话，画面上不留别的版本，能接着翻',
   await w.did(() => w.viewer.older());
   w.lose(1);
   await w.did(() => w.viewer.older());
-  assert.deepEqual([w.state().viewing.n, w.state().error, w.state().content, w.screen(), w.state().canRestore], [1, '这一版已经不在历史里了', null, 'none', false]);
+  assert.deepEqual([w.state().viewing.n, w.state().error, w.state().content, w.screen(), w.state().canRestore], [1, '这一版已经没有了', null, 'none', false]);
   await w.did(() => w.viewer.newer());
   assert.deepEqual([w.state().error, w.screen(), w.state().canRestore], [null, 2, true]);
 });
@@ -256,7 +256,7 @@ test('接到外框：列表和底边那一条照着控制器来，每颗都点�
   assert.match(chrome.bar.label, /，读不出来$/);
   assert.equal(chrome.bar.compare.disabled, true);
   await w.did(() => chrome.bar.restore());
-  assert.deepEqual(w.said().at(-1), { title: '没能回到这一版', description: '这一版已经不在历史里了' }, '那一颗不会灰，点了要说为什么');
+  assert.deepEqual(w.said().at(-1), { title: '没能回到这一版', description: '这一版已经没有了' }, '那一颗不会灰，点了要说为什么');
   void chrome.bar.next();
   await chrome.bar.restore();
   assert.match(w.said().at(-1).description, /还在读/);
@@ -357,7 +357,7 @@ test('话：几点、谁', () => {
   const today = new Date(2026, 11, 24, 12);
   const at = (...when) => new Date(...when).toISOString();
   assert.equal(versionTitle({ n: 2, at: at(2026, 11, 24, 9, 5), who: '你' }, today), '9:05 你改的');
-  assert.equal(versionTitle({ n: 2, at: at(2026, 11, 23, 22, 31), who: '外部改动' }, today), '12月23日 22:31 外部改动');
+  assert.equal(versionTitle({ n: 2, at: at(2026, 11, 23, 22, 31), who: '别处' }, today), '12月23日 22:31 别处改的');
   assert.equal(versionTitle({ n: 2, at: at(2025, 0, 2, 3, 4), who: '助手（别的会话）' }, today), '2025年1月2日 3:04 助手（别的会话）改的');
   assert.equal(versionTitle({ n: 7, at: '', who: '' }), '第 7 版');
 });
@@ -429,7 +429,7 @@ test('接真的模块：列全部、看一版、回到那一版、只恢复一�
   viewer.start(history.capability);
   await viewer.refresh();
   const { versions } = viewer.store.getState();
-  assert.deepEqual(versions.map(({ n, who }) => [n, who]), [[9, '外部改动'], [8, '你'], [6, '助手'], [5, '助手'], [4, '你（别的会话）'], [3, '你'], [1, '外部改动']]);
+  assert.deepEqual(versions.map(({ n, who }) => [n, who]), [[9, '别处'], [8, '你'], [6, '助手'], [5, '助手'], [4, '你（别的会话）'], [3, '你'], [1, '别处']]);
   await viewer.show(4);
   assert.deepEqual([shown, viewer.store.getState().content['db/elements/e3'].text], [4, '人改的文件']);
   assert.equal(await text('e5'), 'agent 改的编辑器');

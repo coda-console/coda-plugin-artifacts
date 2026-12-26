@@ -62,6 +62,8 @@ export interface Tracker {
   /** 现在就要按它建锚：别人刚改到引文上、还没核对的先核对，和停下来时一样。认不出、只是凭相近的字猜的回答 `null`。 */
   certain(id: string, text: string): TextRange | null;
   has(id: string): boolean;
+  /** 现在指着的地方是凭相近的字猜的：要标明，也不存。 */
+  guessed(id: string): boolean;
 }
 
 const same = (a: TextRange, b: TextRange): boolean => a.from === b.from && a.to === b.to;
@@ -241,5 +243,9 @@ export function createTracker(tools: Tools): Tracker {
       return spot.guessed ? null : spot.range;
     },
     has: (id) => spots.has(id),
+    guessed(id) {
+      const spot = spots.get(id);
+      return Boolean(spot && !spot.away && spot.range && spot.guessed);
+    },
   };
 }

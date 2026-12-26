@@ -97,7 +97,7 @@ test('两侧的格式说明对得上：打的扩展名一致，都带登记的�
 });
 
 test('新建时打的每一种名字存成什么', () => {
-  const plan = (text, wanted = 'board') => planName(text, wanted, FORMATS.map(({ name, extensions, home }) => ({ name, extensions, typed: home.typed })));
+  const plan = (text, wanted = 'board') => planName(text, wanted, FORMATS.filter(({ home }) => home).map(({ name, extensions, home }) => ({ name, extensions, typed: home.typed })));
   const lands = {
     登录流程: ['board', '登录流程.board.json'], '登录流程.json': ['board', '登录流程.board.json'], '登录流程.board': ['board', '登录流程.board.json'],
     '登录流程.board.json': ['board', '登录流程.board.json'], 'a.json.board.json': ['board', 'a.board.json'], 'A.JSON': ['board', 'A.board.json'],

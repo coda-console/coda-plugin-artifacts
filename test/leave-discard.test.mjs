@@ -151,7 +151,7 @@ test('宿主换会话：先存再换；存不下留在原地问，人点了放�
 
   info = { settling: false, lost: 1 };
   receive({ session: 'A', args: { path: 'a.md' } });
-  assert.match(asked.text, /^没能先存下/);
+  assert.match(asked.text, /^没能先存上/);
   assert.deepEqual(paths(), ['A:a.md', 'B:b.md']);
   asked.choices.find((one) => one.label === '放弃改动，照样换').run();
   assert.deepEqual(paths(), ['A:a.md', 'B:b.md', 'A:a.md']);

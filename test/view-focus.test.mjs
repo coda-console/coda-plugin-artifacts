@@ -130,6 +130,27 @@ test('页面没有焦点时的「没选」不算：问到的还是刚才选的�
   await waitFor(async () => (await open(env))[0].selected === undefined);
 });
 
+test('按在宿主听不见的框里：编辑器转告一声，刚点掉的选中照报；圈不出来的缘故跟着报，变了不算人动过', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  let [selected, blank] = [{ ids: ['e4'] }, undefined];
+  const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected, blank }));
+  await waitFor(async () => (await open(env))[0]?.selected);
+  await sleep(300);
+  blank = '网页没在跑';
+  sight.moved();
+  await waitFor(() => one.reports().at(-1).blank === blank);
+  assert.ok(one.reports().at(-1).idle >= 300, `${one.reports().at(-1).idle}`);
+  blank = undefined;
+  sight.moved();
+  await waitFor(() => !('blank' in one.reports().at(-1)));
+  one.document.focused = false;
+  sight.pressed();
+  selected = null;
+  sight.moved();
+  await waitFor(async () => (await open(env))[0].selected === undefined);
+});
+
 test('失焦时选中的变少了也不算：选着元素里的几个字，只剩整张时还是那几个字；换成别的照样换', async (t) => {
   const env = await baselineEnv(t);
   const one = await page(t, env);
@@ -295,9 +316,10 @@ test('系统先把选区清了、紧接着才说失焦（手机上点聊天框�
   await pick();
   await lose({ ids: ['e4'] }, null);
   assert.equal((await picked())?.quote, text.slice(0, 2), '先退出打字、再清掉');
-  for (const how of ['pointerdown', 'keydown']) {
+  const acts = { 按了: () => one.fire('pointerdown'), 敲了: () => one.fire('keydown'), 按在宿主听不见的框里: () => sight.pressed() };
+  for (const [how, act] of Object.entries(acts)) {
     await pick();
-    one.fire(how);
+    act();
     await lose(null);
     assert.equal(await picked(), undefined, how);
   }
@@ -308,6 +330,22 @@ test('系统先把选区清了、紧接着才说失焦（手机上点聊天框�
   await waitFor(async () => (await picked()) === undefined);
   await lose(null);
   assert.equal(await picked(), undefined, '早就没了的，后来失焦不找回来');
+});
+
+test('页面没有焦点时效果盖上了：编辑器说没有选着的就是没有，不拿盖上之前选的来答；收起以后照编辑器说的', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  let now = { at: 1, seeing: SEEING, selected: { ids: ['e4'] } };
+  const sight = one.focus.capability.watch(() => now);
+  await waitFor(async () => (await open(env))[0]?.selected);
+  one.document.focused = false;
+  now = { at: null, seeing: null, selected: null, trying: '长短' };
+  sight.moved();
+  await waitFor(async () => (await open(env))[0].trying === '长短');
+  assert.equal((await open(env))[0].selected, undefined);
+  now = { at: 1, seeing: SEEING, selected: { ids: ['e4'] } };
+  sight.moved();
+  await waitFor(async () => (await open(env))[0].selected?.ids.join() === 'e4');
 });
 
 test('动了当场记下：同一下里叫几次只看一次，那时编辑器答不上来的等停手再看', async (t) => {

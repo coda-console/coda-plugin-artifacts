@@ -23,6 +23,8 @@ export interface Borrow {
   reflow(change: () => void): void;
   /** 正文改了：记着的几处跟着走。 */
   map(changes: ChangeDesc): void;
+  /** 记下眼前这一处，回答一个函数：从这时起人没动过（没滚、没打字、没换看法、没开气泡）回答 true。 */
+  untouched(): () => boolean;
   /** 该回的地方；没带过、人动过了是 null（就停在眼前）。 */
   home(): Spot | null;
 }
@@ -54,6 +56,10 @@ export function createBorrow({ sheet, later }: BorrowHost): Borrow {
   const held = new Map<Holder, Spot | null>();
   let loan: Loan | null = null;
   let turn = 0;
+  /** 听见人动过几回（滚轮、手指、打字、换看法、开气泡）。 */
+  let acts = 0;
+  /** 没替人挪过时，{@link Borrow.untouched} 记下的那一处。 */
+  let mark: Spot | null = null;
   const standing = (): boolean => {
     if (!loan || loan.sheet !== sheet()) return false;
     if (loan.landed) return loan.landed.still();
@@ -72,16 +78,18 @@ export function createBorrow({ sheet, later }: BorrowHost): Borrow {
       else forget();
     });
   };
+  /** 停在顶上就记「顶上」：上面插了字也还回顶上。 */
+  const spotOf = (page: Loan['sheet']): Spot => (page.scroller.scrollTop <= 1 ? topSpot(page.scroller) : page.hold(null));
   return {
     open(who) {
+      if (who === 'bubble') acts += 1;
       if (!held.has(who)) held.set(who, null);
     },
     move(who, run, seen) {
       if (loan && !standing()) forget();
       const page = sheet();
       const from = page.scroller.scrollTop;
-      // 停在顶上就记「顶上」：上面插了字也还回顶上。
-      const here = !loan && seen?.still() ? seen : from <= 1 ? topSpot(page.scroller) : page.hold(null);
+      const here = !loan && seen?.still() ? seen : spotOf(page);
       if (!held.has(who)) held.set(who, null);
       run();
       if (page.scroller.scrollTop === from) return;
@@ -112,7 +120,10 @@ export function createBorrow({ sheet, later }: BorrowHost): Borrow {
         settle(loan);
       }
     },
-    drop: forget,
+    drop() {
+      acts += 1;
+      forget();
+    },
     reflow(change) {
       const ours = standing() ? loan : null;
       change();
@@ -120,7 +131,13 @@ export function createBorrow({ sheet, later }: BorrowHost): Borrow {
       else if (ours && ours.at !== null) ours.at = ours.sheet.scroller.scrollTop;
     },
     map(changes) {
-      for (const spot of new Set([loan?.home, loan?.landed, ...held.values()])) spot?.map(changes);
+      for (const spot of new Set([loan?.home, loan?.landed, mark, ...held.values()])) spot?.map(changes);
+    },
+    untouched() {
+      const [since, page, lent] = [acts, sheet(), loan];
+      const here = lent ? null : spotOf(page);
+      mark = here;
+      return () => since === acts && sheet() === page && loan === lent && (here ? here.still() : standing());
     },
     home: () => (standing() ? loan!.home : null),
   };

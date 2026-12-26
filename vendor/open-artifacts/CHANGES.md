@@ -5,8 +5,148 @@
 - Open Artifacts 以 Apache-2.0 许可发布（见 `LICENSE`、`NOTICE`，Copyright 2026 Jim Liu 宝玉）。
 - 改过的文件第一行都有一句 `// 已修改（Coda Artifacts）：…`，说明改了什么并指向本清单。
 - 新增的文件第一行写 `// 已修改（Coda Artifacts）：新增文件。…`。
-- 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
+- 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
+
+## 2026-12-26：正试着面板的效果时，焦点不再说画面是第几版
+
+以前白板、文档在效果画着时照报版本号和位置，助手会把眼前的当成那一版的内容。以效果有没有画在画面上为准，不以面板开没开为准。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/focus.ts` | 效果画着时 `at` 是 `null`；眼前有哪些元素照旧报。 |
+| `markdown-editor/src/pointing.ts`、`document.tsx` | 效果盖着时 `at`、`seeing`、`selected` 都是 `null`，只报正在试哪块面板：量得到的行号是底下那一份的。 |
+| `html-editor/src/focus.ts` | `at` 原来就对；`trying` 改成看画面上跑着的是不是效果，拨了、还没换上时不先报。 |
+| `runtime/src/capabilities.ts` | `Sight` 的 `at`、`trying` 写明这一条。 |
+
+## 2026-12-26：贴纸跟着宿主走，由模块在写入时算
+
+以前页面看到别人挪了宿主，隔一会儿替贴纸补写位置，会盖掉别人在它之后写进去的东西（采纳的改动、助手的修改）。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/sticker-follow.ts` | 新增：一批写完后，写到了宿主的贴纸、和写到且离开了记下位置的贴纸，照 `followStickerHosts` 该在哪、记着谁；助手新建、没写 `on` 的贴纸照放贴纸时的找法记上贴着谁。模块的规整和视图的规整用同一份。 |
+| `whiteboard-core/src/settle.ts` | 采纳方案之前的规整带上这一步（新建的贴纸记上贴着谁）；锁着的贴纸跟着走不写进改动里，由模块带过去。 |
+| `whiteboard-core/src/sync/live-board.ts`、`whiteboard-editor/src/services/sync.ts` | 页面补写贴纸位置可以关掉（`storeFollowedStickers: false`），编辑器关掉；显示位置照旧自己推。 |
+| `live-store/src/engine.ts` | 编解码器可选的 `together(base, target, patch)`：一处改动里只有合在一起才有意义的字段一起写。 |
+| `whiteboard-core/src/sticker-hosts.ts`、`sync/live-board.ts`、`settle.ts` | 贴纸换了宿主（含取下来）时 `x`、`y` 一起写，没变的那个也带上：模块可能刚替它跟着原来的宿主挪过，只写一个会拼出谁也没放过的地方。留底补交的那一份同样。宿主没换时仍只写变了的，别人单独挪的另一向留得住。 |
+
+已知限制：
+
+- 撤回一个删掉过“没贴着东西的贴纸”的方案时，重建出来的贴纸可能被记上宿主。
+- 模块量不到字体，文字、长便签、表格的尺寸是估的：落在边缘上的贴纸，认的宿主可能和画面上不一致。
+- 人在同一个宿主上把贴纸只横着（或只竖着）挪，写请求还在路上时别人把宿主横竖都挪了：贴纸在人挪的那一向不跟着走，再拖一下就好。
+
+## 2026-12-26：「调整」那一块里头的内容画得晚，说的那段字也不再被它盖住
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/visit.ts` | 原来等正文的尺寸几帧没变就办，这时块里可能还只有标题：看着露着就不挪，内容画出来盖住了再没人带。现在等画着它的那一下说一声：办早了的，内容画出来再办一回；人这中间动过（滚、打字、换看法、开气泡）、收起了、换了一块都不补。 |
+| `markdown-editor/src/borrow.ts` | 多答一句 `untouched`：从记下那时起人动过没有。补带的那一回不改人停在哪。 |
+| `editor-kit/src/collab/TuneBlock.tsx`、`TuneDock.tsx` | 哪块面板的内容挂上页面了，告诉装它的编辑器（`drawn`，不接也行）。批注层分几拍才挂好，由里头自己说。 |
+| `markdown-editor/src/tune.tsx` | 接线。 |
+
+## 2026-12-26：白板上「调整」那一块的内容画得晚，说的那几张也不再被它盖住
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/proposal-panel.ts` | 打开面板时把说的那几张摆进看得见的地方，原来只等算出是哪几张（最多 400 毫秒）再过两帧：那时块里可能还只有标题，看着露着就不挪。现在等两样都到：算出是哪几张、块里画着这块面板，外框让位停稳了再摆。400 毫秒只当「一直算不出」的退路，照退路摆过、后来才算出来的，还有被盖着的补一次，都露着就不动。从打开起人动过（平移、缩放、在板上按下、改选中、去了一条批注）都不摆不补。收起以后视角怎么回不变。 |
+| `whiteboard-editor/src/chrome/tune.tsx` | 接线：画着哪块面板（`drawn`）、人去了一条批注。 |
+
+## 2026-12-26：「调整」把说的那样东西带到眼前，三种格式用同一份规矩
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/tune/arrive.ts`（新增）、`package.json` | 什么时候带：块里画着这一块了，外框让好了地方（那一片连着四帧没变，最多等三十帧），而且从打开它起人没动过。人动过就不再带，头一回、换了停的地方都一样；换一块、收起再开从头算。 |
+| `html-editor/src/arrive.ts`（新增）、`tune.tsx` | 原来打开后只等一帧就滚过去，那时块里可能还只有标题：看着露着就不滚，内容画出来盖住了再没人带。现在照上面那份。人动过：手指按下、划、滚轮和键盘往下滚、按了或指了网页里的东西、选了另一样、去看旧版本、去了一条批注。 |
+| `markdown-editor/src/visit.ts`、`tune.tsx` | 等的那一段换成上面那份。不再先照只有标题的样子带一回，等画出来只带一回。人先动过的头一回也不带；在正文上按一下、用方向键和翻页键走也算动过。收起回哪不变。 |
+| `whiteboard-editor/src/collab/proposal-panel.ts` | 等地方让好换成上面那份。换了停的地方时，人按过、改过选中、去过批注的也不再挪，原来只看视角挪没挪过。 |
+
+## 2026-12-26：网页「画面到了没有」只问一处
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `html-editor/src/page.ts` | 新增 `arrivedAt`：画面是文件现在的那一份，或者正试着看的那一份，就算到了，并回那一份；还停在旧版本的不算。要带人去哪一处的都先问它，照它的文字找。 |
+| `html-editor/src/remarks.ts` | 带人去批注说的那一处，原来要等画面和文件一字不差：「调整」里拨着控件时两者本来就不同，点「来自批注」等满 8 秒也不滚。现在问 `arrivedAt`。 |
+| `html-editor/src/arrive.ts`、`tune.tsx` | 正看着旧版本时点开「调整」、又要整页重来的，原来按文件现在的编号叫旧画面去滚。现在等画面换上来再带，编号照画面上的那一份算。等的时候人动过、换了一块、收起了，都不带。 |
+| `editor-kit/src/tune/arrive.ts` | 多一样可以不给的 `there`（画面到了没有）和 `changed`（画面换过了）：没到就先留着，换过了再从头等稳。文档和白板的画面当场就换，不给。 |
+
+## 2026-12-26：点了「采纳」、还没交出去时别处先改了同一处，不盖
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 记住点下去时看到的那一份，存完自己的、画面跟上、按现在的内容重算之后，交给宿主比一次。要写的那几处被别处改过，或算出来的不一样了，就不写，请人再看一眼；别处改的是别的地方，照旧写进去。原来只比算出来的改动：控件写的是定死的数时，别处刚改的会被盖掉；文档和网页按整份文字比，改在哪都拦。`ProposalFormat` 多一样可以不给的 `theirs`（别处的改动来过几次），不给就都算别处改的。 |
+| `runtime/src/capabilities.ts` | `ProposalsCapability` 多 `asSeen`：怎么比由宿主定，三种格式同一份。 |
+| `markdown-editor/src/panel.ts`、`whiteboard-editor/src/collab/proposal-panel.ts`、`whiteboard-editor/src/services/sync.ts`、`html-editor/src/panel.ts` | 数别处的改动来过几次。人自己打的字、挪的元素，网页上这一页自己采纳进去的那一份，都不算。 |
+
+## 2026-12-26：手机转屏以后，最底下的几个字照样从留话框底下露出来
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/NearCard.tsx`、`html-editor/src/RemarksView.tsx` | 转屏那一刻量到的还是网页转以前报的位置，会以为没盖住。网页报来新的位置再量一次，只量这一次（后面是人在滚）；整页自己挪的不算。白板、文档不给 `inside`，不变。路径相对 `packages/`。 |
+
+## 2026-12-26：在网页自己的滚动框里滚出去的，也说往哪边滚
+
+原来被里层滚动框裁没了就和「没打开的」说成一样，助手指着的那一处画面上什么都没有。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside-talk.ts`、`inside-pick.ts`、`inside.ts` | 框里报位置时，在里层滚动框里滚出去的多一项 `out`：往哪边滚就出来，框是它整个的。滚不过去的（`overflow: hidden` 裁掉的、收成零高的）、折着的、拿掉了的仍是 `null`。 |
+| `editor-kit/src/focus/pointed.ts` | 带 `out` 的不算露着：不贴那句话，写在边上那一条里；点在它的框上不算点着它。 |
+| `html-editor/src/focus.ts` | 助手指着的几处把 `out` 带出去。手指点开页签、折着的，指着的那一处才露出来的，不再被同一下当成「点别处」收掉。 |
+| `html-editor/src/page.ts`、`spot.ts`、`tune.tsx` | 贴着东西的条、气泡、调整的小窗、批注标记只要看得见的位置：带 `out` 的照旧当看不见。 |
+
+## 2026-12-26：「调整」这一次拨动了的一定写进文件
+
+规则里原来没有的声明、采纳补上以后同一行又被人加过东西，只拨一部分控件时拨了没反应。实在写不进去的不记成已采纳，面板上说是哪一样。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 把「拨过的都放回」那一遍和各控件的试算交给宿主；没写进去的控件记回原处，面板状态多 `missed`。 |
+| `editor-kit/src/tune/body.ts` | 面板上多一句「有 N 样写不进去：…」。 |
+| `runtime/src/capabilities.ts` | `proposals.only` 多一个可选的 `pulled`，回答多 `missed`。 |
+
+## 2026-12-26：整页重来后要跟的东西都没了，收掉旧位置
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `html-editor/src/page.ts` | 新起来的框说准备好了、又一处都不用跟时，把上一个框留下的几处位置收掉。还有要跟的照旧等它说。 |
+
+## 2026-12-26：整屏都是固定的一层时也说有人在看；停下以后选着的字不算
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside.ts`、`inside-pick.ts` | 人停下来以后头一次总说眼前露着哪几样，空的也说：整屏都装在 `position: fixed` 一层里的网页，模块原来当没人开着。重新开始听时从头说起。 |
+| `html-editor/src/focus.ts` | 网页没在跑时丢掉选着的几个字。 |
+
+## 2026-12-26：文档批注在哪是猜的，也标明
+
+原来的那几个字没了、重新打开后凭相近的字认到另一处时，文档和网页说同样的话、画同样的标记。只是显示，不存。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/maybe.ts`（新增）、`index.ts` | 「内容改过，可能是这一处」和空心标记的取值，从网页编辑器抽出来共用。 |
+| `html-editor/src/remarks.ts`、`skin.ts` | 改用共用的那一份，字和画面不变。 |
+| `markdown-editor/src/tracker.ts`、`keeper.ts` | 答得出现在指着的地方是不是猜的（`guessed`）；怎么认、存不存没变。 |
+| `markdown-editor/src/remarks.ts`、`titles.ts`、`RemarksView.tsx` | 猜的：页边标记画成空心的，气泡标题下面、写着的那个框下面、列表那一行写这一句。 |
 
 ## 2026-12-26：看着的位置和它照的那一版一起报
 
@@ -18,6 +158,8 @@
 | `whiteboard-editor/src/services/sync.ts` | 新增 `boardVersion`：没有等着交的改动、都合进来了，才说是第几版。 |
 | `whiteboard-editor/src/collab/focus.ts` | 说看着哪时带上 `at`；等着交的、载入的状态变了也叫一声。 |
 | `markdown-editor/src/pointing.ts`、`document.tsx` | 说看着哪时带上 `at`：正文和模块对上了才说。`document.tsx` 里点回复提示那一步，没有批注时先返回，不用非空断言。 |
+| `html-editor/src/focus.ts` | 说看着哪时带上 `at`：画面上那份文字是在看的旧版本、或正是文件现在的才说得出是第几版，试着面板的、还没换到新的是 `null`。点在框里的，按下时亮着的是哪一处也记下。 |
+| `editor-kit/src/focus/pointed.ts` | `tap` 多收一个编号：按下时指着的是哪一处，抬手前换了一处就不收。 |
 
 ## 2026-12-26：别人改到批注说的那段上、或紧挨着它时，直接用 `trace` 回答的位置
 
@@ -27,6 +169,42 @@
 | --- | --- |
 | `runtime/src/capabilities.ts` | 文字工具加 `fits`：从某处起是不是正是锚记的那段，两边紧挨着的字也一字不差。 |
 | `markdown-editor/src/tracker.ts` | 别人改的几处碰到或紧挨着引文时，用 `trace` 的回答，不再只照改动段换算：前一句删了、后一句开头正好是同样的字，不会指着后一句里那几个字、还存下来。回答再过一遍 `realign`（恢复时一样的几句可能对错行）；`trace` 说没了、但换算到的地方和存着的锚一字不差（两边紧挨着的字也是）的，还是它。引文一字没动、只是换了地方，整份里又只有这一句的，停下来不按旧锚重找，认不出了就存一次新锚。改写过的又恢复成当初说的那句，指回那一句，不看原处这次换成了什么。人自己打字的走法没变。 |
+
+## 2026-12-26：写批注、写回复带编号，回答丢了再点一次不会多出一条
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/operation.ts`（新增） | 一句话的编号怎么取。 |
+| `editor-kit/src/collab/comments.ts` | 草稿、回复头一次交时定一个编号，和字一起存在本机；字改了就换，写成了就丢。编号随 `create`、`reply` 交出去，「写下并交给助手」的那次发送也带上。回复的编号另放一个键（`replyOperations`），旧页面照样读得到回复的字。宿主说编号对不上内容（`conflict`）时说清楚、放掉编号，再点一次另记一条。 |
+| `editor-kit/src/tune/dock.ts`、`markdown-editor/src/tune.tsx`、`html-editor/src/tune.tsx`、`whiteboard-editor/src/chrome/tune.tsx` | 「想怎么调」那句话不经上面那一份，同样带编号。 |
+| `runtime/src/capabilities.ts` | `CommentCreate`、`CommentReplyOptions`、`CommentSendOptions` 加可选的 `operation`。 |
+
+## 2026-12-26：网页接上第 4 批的几个口子；圈不出来就说没亮
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `Sight` 多一个可选的 `blank`（这会儿圈不出来的缘故）；`focus.watch` 的回答多一个 `pressed()`：人按在宿主听不见的框里。 |
+| `html-editor/src/focus.ts` | 网页没在跑时说一声；框里的按下转告宿主，刚点空处取消的选中照报。 |
+| `html-editor/src/chrome/bottom.ts`、`chrome/talk.tsx` | 「指一处」标成拿在手上的工具；批注清单到手没有（`ready`）、「看看」开哪一条（`latest`）都交给外框。 |
+
+## 2026-12-26：网页改了、新的锚还没到时，标记不先画到长得像的隔壁
+
+| 文件 | 改动 |
+| --- | --- |
+| `html-editor/src/remarks.ts` | 原来只有认不出的才先照模块要换成的锚画；现在说不准的都先照它画，删掉的那一张不会闪到隔壁。 |
+
+## 2026-12-26：网页滚到头了，最底下的几个字也不被留话框盖着
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/NearCard.tsx` | `reveal` 可以回答滚好没有；多一个可选的 `lift`：滚完再量一次还差多少，卡片变矮了、键盘收了是富余多少。没给 `lift` 的（文档）照旧。 |
+| `html-editor/src/page.ts`、`chrome/point.ts`、`styles.css` | `lift()` 把装网页的那一层整个往上挪，网页自己不知道；`box()` 说它在哪，正在挪的那一会儿照挪完的算。 |
+| `html-editor/src/remarks.ts`、`RemarksView.tsx` | 网页滚到头还被盖着的，差多少挪多少；放下、换了一处、那一处没了、看旧版本、转屏都挪回去。 |
+| `editor-kit/src/frame/inside.ts` | 滚过去以后先报各处现在在哪，再说滚好了。 |
 
 ## 2026-12-26：批注说的那段删掉了就是没了，不挂到隔壁
 
@@ -43,9 +221,96 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/frame/boot.ts` | 网页换掉原型上的东西，也拿不到私有口子和引导脚本挂的监听：整段严格模式；口子上来的话用启动时记下的取值函数读，读出来的去掉原型；挂回监听、告诉网页状态时按下标走，不叫数组自带的方法。口子的回调里只回心跳、记进出，会碰到网页代码的都等回调完了再做：回调后面的微任务里 `window.event` 还是口子的事件。 |
-| `editor-kit/src/frame/guards.ts`、`PageFrame.tsx` | 框里说人点了链接，外面自己再核对：浏览器也说人刚动过手，离上一次打开够一秒，才开；整个视图共用一份。 |
+| `editor-kit/src/frame/boot.ts` | 网页换掉原型上的东西，也拿不到私有口子和引导脚本挂的监听：整段严格模式；口子上来的话用启动时记下的取值函数读，读出来的一层层去掉原型；挂回监听、告诉网页状态时按下标走，不叫数组自带的方法。口子的回调里只回心跳、记进出，会碰到网页代码、会改页面的都等回调完了再做：回调后面的微任务里 `window.event` 还是口子的事件。 |
+| `editor-kit/src/frame/guards.ts`、`run.ts` | 框里说人点了链接，外面自己再核对：浏览器也说人刚动过手，离上一次打开够一秒，才开；整个视图共用一份。 |
 | `editor-kit/src/frame/start.ts` | 对模块说的每句话（问能不能跑的那一句连同向客户端要地址）最多等 10 秒：到时间照「后台没回应」办，后面的接着起跑；晚来的「可以跑」不用，模块记的那一笔划掉。每句带着自己是第几句（`turn`），模块不拿晚到的早话盖掉后说的。「稳定了」正赶上后面一张在问、它又没跑成时，另说一声，不落下。 |
+
+## 2026-12-26：网页写得特别、或存心捣乱时，手和外框照样好用
+
+末尾多一行注释就让挡板赖着不走；带人过去会把整屏应用的外壳顶歪；形状不对的一句能让走圈一直错位；网页的脚本能在人写留话时把键盘拿走。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/boot.ts`、`inside.ts` | 网页是不是把自己整个重写了，由引导脚本查出监听真没了再告诉手（`HandLine.lost`），不再看 `document` 的孩子有没有变；不指了就收挡板，正按着的等那一下完。 |
+| `editor-kit/src/frame/inside.ts`、`inside-dom.ts` | 带人过去不用 `scrollIntoView`，从里往外一层层滚，只滚人自己也滚得动的；最后真在画面里才答到了。 |
+| `editor-kit/src/frame/inside-talk.ts`、`host.ts` | `readInside` 给条数、长短都加上限，导出给宿主页：框里说来的每一句先过它。`reveal`、`revealed` 带编号；加一句 `writing`。 |
+| `editor-kit/src/frame/writing.ts`（新增）、`inside.ts`、`inside-dom.ts`、`host.ts` | 人在外框的输入框里写着时，网页叫 `focus()`、`select()` 不起作用；绕过去的由外面放回，抢个没完的停掉；留话框收掉了放不回去的，不算网页抢。 |
+| `html-editor/src/page.ts`、`main.ts`，`runtime/src/capabilities.ts` | 滚过去的答话认编号，晚到的不算给后面那一回；停掉的原因多一个 `keyboard`，停的时候说一句。 |
+| `html-editor/src/pointing.ts` | 走圈有一步出了错，后面的照样走得动。 |
+
+## 2026-12-26：Mac 上开始用网页就告诉外框，在指的时候左上、右上让开
+
+外框改成整套一起收（见它自己那一节）。网页在框里，往下滚、点进输入框、按 ⌘\ 外框都看不见，由框里的手说、编辑器转告。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | 滚轮、键盘往下一共滚过 48px（只看主要滚的那一层，往回滚的减掉），鼠标点进输入框、能打字的地方，也说 `swiped`；⌘\ 网页没用掉的说 `tuck`。自己那几条样式里重复的去掉，画出来一样。 |
+| `html-editor/src/fingers.ts`、`still-fingers.ts`、`chrome/mount.ts` | 换成 `motion.swiped()`、`toggleTucked()`；Mac 上在指的时候滚不叫；iPhone 上照旧只认手指划的，接着键盘、触控板滚的不算。静态样子也一样报；影子树里的滚动原来传不出来，惯性没停时按一下会当成点了空处，一起修了。 |
+| `html-editor/src/chrome/point.ts` | 在指时叫 `motion.aside()`；外框整套收起时把指的放下。 |
+
+## 2026-12-26：网页上几个字的标记不盖后面的字；存下的锚换新以前也不说没了
+
+几个字的标记原来齐着它们的右上角、尖角朝左上，正好盖住后面一个字。改成和白板一样：在右上、尖角在左下。贴着选中的条原来只让开同一处的标记，现在附近的都让开（里面几个字的、调整的滑杆）。
+直接改文件时，存下的批注由模块换锚，过一会儿页面才拿到；旧锚自己认不出的，中间会闪一下「原来那一处没了」。页面先照同一套算法自己跟上。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside-pins.ts`（新增）、`inside.ts`、`package.json` | 标记摆在哪的几个数，手和外面用同一份；几个字的另用一组，标记多一个 `few`。导出 `./frame/pins`。 |
+| `html-editor/src/pins.ts`（新增）、`page.ts`、`chrome/point.ts`、`skin.ts`、`remarks.ts` | `page.pins()`、`pinRects()`：各路画着的标记现在占着哪几块，选中了才量，贴着的条照它让开（`remarks.marks()` 没人用了，去掉）。旧锚认不出时先照 `tools.kept()` 画，模块交来新的就换掉。 |
+| `runtime/src/capabilities.ts` | `PageTools` 加 `kept`：文字变了以后，模块会把存下的锚换成什么。 |
+
+## 2026-12-25：iPhone 上划了藏、点空处出来，网页里也一样
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | 框里的手报手指按下、划过 8px；按了一下多说点到的是空处、分不清，还是别的。滚到哪、最多到哪（`scrolled`）没有人要了，去掉。 |
+| `editor-kit/src/frame/inside-uses.ts`（新增）、`package.json` | 点得动的是哪几样，框里的手和静态样子用同一份；导出 `./frame/uses`。 |
+| `html-editor/src/fingers.ts`、`still-fingers.ts`（新增）、`chrome/mount.ts`、`page.ts` | 把手指的动静换成外框的「划了」「点了空处」；分不清的等一秒。没在跑、画着静态样子的时候自己看手指。Mac 上四角的收起也接上，按网页自己的一份记着。 |
+
+## 2026-12-25：网页里几个字的批注，描到那几个字
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside-few.ts`（新增） | 用到才送进框的一段：在那样东西里找到这几个字，一行一个框，跟着折行、滚动、改动走；找不到时描它整个。 |
+| `editor-kit/src/frame/inside-talk.ts`、`inside.ts` | `Target` 加 `few`（第几个字起、哪几个字），`add` 多一种 `few`；量位置、滚过去时照那一段说的那一块，标记也贴着它。 |
+| `html-editor/src/skin.ts`、`spot.ts` | `.ring.few` 自己不描边，里面一行一个 `<i>` 描；还选着字的时候照旧跟着它们所在的那一样。 |
+
+## 2026-12-25：网页上一样东西的样子由谁决定，说一句时带上
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside-why.ts`（新增） | 问到才送进框的一段：走一遍正在用的样式表，算哪条声明赢、跟着外面哪一层、用到的变量、换个状态是谁、改它动几处。读不到的样式表照网页正用的地址另取一份，不带凭据。 |
+| `editor-kit/src/frame/inside-talk.ts`、`inside.ts` | 加 `add`、`why` 两句问话和 `added`、`why` 两句答话；手在自己的影子根里跑送进来的那段。 |
+| `editor-kit/src/frame/inside-dom.ts` | 导出取原型上方法的两个帮手，各个常量标上没有副作用，用不到的不进送进框的那一段。 |
+| `editor-kit/src/collab/comments.ts` | 适配器可以给 `look`：留话框、卡片打开时先问，`create`、`reply` 时带上。没给的（白板、文档）照旧。 |
+| `html-editor/src/looks.ts`（新增）、`page.ts` | `page.why(锚)`；说一句时附上那时网页上的样子，最多等 300 毫秒，没有就不带。 |
+| `runtime/src/capabilities.ts` | `CommentMessage`、`CommentCreate`、`CommentReplyOptions` 加 `look`（`CommentLook`）；`PageView` 加 `why`（`PageWhy`）。 |
+
+## 2026-12-25：网页编辑器
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `html-editor/`（新增） | 整页打开一份 `.html` 的界面：网页占满、在客户端的隔离框里跑，外框、批注、版本叠在上面。各路怎么接见它的 `README.md`。 |
+| `html-editor/src/tune.tsx`、`panel.ts` | 网页的「调整」：试着看、采纳、角上的小滑杆、贴着选中那条和批注小卡片打开面板（经 `desk.panels`；选中的和面板管的地方套着也算，`PageTools.relation`）；小滑杆和批注标记一样跟着眼睛（`desk.eye`）；管整个网页的面板角上气泡和小滑杆都不画（`PageTools.wholePage`）；调整停右边要给网页留够 640。 |
+| `runtime/src/capabilities.ts` | 加 `page` 能力的类型（`PageCapability`、`PageView`、`PageState`、`PageShown`、`PageTools`）；`PageTools` 有 `words`（选中的几个字）、`same`（两个锚说的是不是同一处）；看旧版本用的比对、放回一样、往文件里写一次（`rewrite`）；点了不是网址的链接（`linked`）。 |
+| `html-editor/src/versions.ts` | 看旧版本：和现在比时点按归我们，不一样的几样描出来、一处处走，点中一样能恢复；描不出的写一句；读不出来的盖上一句。Esc 一下放一样（点中的、在比着、回到现在），接在 `chrome/point.ts` 那一串的最后；贴着选中的那一条只有一个位置，`point.ts` 只清自己放上去的。 换不了的分开说：没有这一样了、分不清哪一处是它、会动到旁边的；点中时底边也说，不只写在悬停提示里。 |
+| `html-editor/src/focus.ts` | 焦点：眼前露着的行、选着的一处或几个字报给模块；助手指着的几处圈在网页上（框里画圈，那句话在框外）。Esc 排在最后收它。 |
+| `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | `listen` 多一样 `seen`：人停下来以后说眼前露着哪几样；`pressed` 带上按在哪里（`at`）。 |
+| `editor-kit/src/focus/pointed.ts` | 加 `tap`：内容在另一个框里的，点了哪里由编辑器转告；`cornersAway` 也交出去。 |
+| `html-editor/src/notices.ts`、`status.ts` | 出事的几句分两处：底边上方一直留着的只有一个位置，几路按要紧的先后说一句（上次卡住了、Coda 太旧、停了，和现在比描不出来的）；素材没载入放在名字旁，宿主有要人办的先说宿主的。 |
+| `html-editor/src/look.ts` | 看手机版：网页收成 390 宽居中，按文件记着。 |
+| `html-editor/src/links.ts` | 网页里的链接指着旁边别的文件：照 `follow-link.ts` 在本页换过去。 |
+| `editor-kit/src/frame/{boot,talk,run,still}.ts` | 点了不是网址、不是 `#…` 的链接也告诉页面一声（`link`）；白板的网页卡片不接，和以前一样不动。 |
+| `editor-kit/src/collab/text-version.ts` | 从 `markdown-editor/src/chrome/describe.ts` 搬来：文档、网页的一版「改了什么」同一句话。 |
+| `editor-kit/package.json` | 导出 `./frame/inside`：框里的手说话的形状（`src/frame/inside-talk.ts`，只有类型）。 |
 
 ## 2026-12-25：焦点——人看着哪、选着什么报给助手，助手指着的几处画出来
 
@@ -82,7 +347,7 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `protocol/src/link-target.ts`（新）、`protocol/src/index.ts`、`protocol/package.json` | 认链接的一处纯函数：写成什么样、去哪一类（网页、`coda://`、邮箱、本页的一处、工作目录里的文件）、相对路径按哪个文件夹拼、标题和行号怎么找、人手打的字认不认成文件。白板内核、两个编辑器、批注共用。 |
+| `protocol/src/link-target.ts`（新）、`protocol/src/index.ts`、`protocol/package.json` | 认链接的一处纯函数：写成什么样、去哪一类（网页、`coda://`、邮箱、本页的一处、工作目录里的文件）、相对路径按哪个文件夹拼、标题和行号怎么找、人手打的字认不认成文件。白板内核、两个编辑器、批注共用。 手打的 `.html`、`.htm` 也算工作目录里的文件。 |
 | `runtime/src/capabilities.ts` | `links` 能力改成收认好的链接：回答要说的一句、本页要滚到的一处；换过来时带的那一处只给一次。 |
 | `editor-kit/src/follow-link.ts`（新）、`index.ts`、`package.json`、`chrome/{index,mount,styles}.ts` | 点了链接以后的几句话一处写；点链接换过来、不用宿主返回的地方，名字前面有一个「回到 X」。 |
 | `whiteboard-core/src/{links,anchors}.ts`、`text/{inline-markdown,links}.ts` | 链接卡、图片链接、文字里的链接收 `coda://`、`mailto:`、相对路径，按写的原样存。 |
@@ -118,7 +383,7 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/frame/start.ts`（新增） | 框起不起得来只看它说没说话，晚到了也变活；一张载入完才起跑下一张，跑之前先经 `cards` 能力记一笔，稳定后划掉，上次没划掉的先不跑。换白板时从头来。 |
+| `editor-kit/src/frame/start.ts`（新增） | 框起不起得来只看它说没说话，晚到了也变活；一张载入完才起跑下一张，跑之前先经 `frames` 能力记一笔，稳定后划掉，上次没划掉的先不跑。换白板时从头来。 |
 | `editor-kit/src/frame/still.ts`（新增） | 静态样子：同一份网页净化后画在影子树里，不跑脚本、不去取外面的东西，样式不漏到外面；数出有几个外部文件没加载；链接交给系统的浏览器。用 DOMPurify 3.5.2（MPL-2.0 或 Apache-2.0，和 `markdown-editor/` 同一版），锁在 `build/package.json`，许可原文随产物放在 `licenses/`。 |
 | `whiteboard-editor/src/elements/HtmlView.tsx`、`elements.css` | 框活了才换上，之前和跑不起来时是静态样子；下面一行小字说为什么没在跑、有几个外部文件没加载；卡住过的带「仍要运行」。底色跟着深浅走。 |
 | `editor-kit/src/frame/boot.ts` | 不再按字面拒绝整张网页（原来的 `embedRefusal`）；内容高过卡片时能滚，不再裁掉；没写底色的网页垫上它自己那套深浅的底。 |
@@ -363,7 +628,7 @@
 | 文件 | 改动 |
 | --- | --- |
 | `runtime/src/capabilities.ts` | `Proposal` 多一个 `givenVersion`：给它那一刻内容是第几版（以前存下的没有）。 |
-| `editor-kit/src/proposals.ts` | `movedSince`：给了以后内容变过没有（没记版本的算变过）。默认取值就会改内容的面板，打开时直接画出效果（不写）：给了以后内容又变过、采纳过的不画；没动控件就关掉的不当成人拨过。先在旁边试算，改得出东西才算数：改不出时面板、画面、批注标记和视角都和以前一样；试算的工夫人拨过、还原了，这次结果丢掉。气泡里的面板也走这一段。 |
+| `editor-kit/src/proposals.ts` | `movedSince`：给了以后内容变过没有（没记版本的算变过）。默认取值就会改内容的面板，打开时直接画出效果（不写）：给了以后内容又变过、采纳过的不画；没动控件就关掉的不当成人拨过。先在旁边试算，改得出东西才算数：改不出时面板、画面、批注标记和视角都和以前一样；试算的工夫人拨过、还原了，这次结果丢掉。气泡里的面板也走这一段。「刚才那次没写进去」这句只在人看过以后收（拨控件、再采纳、关掉）：读不到、重算、换效果都不顶掉它，和读不到、算不出来的那句一起显示；别的窗口采纳了同一块也照样说。点「采纳」就锁住控件，要等画面跟上的（网页）也在锁里等（`drawn`），写进去的是点的那一档。 |
 | `whiteboard-editor/src/collab/proposal-panel.ts` | 估「要让开哪儿」的那几次试算排在打开时的试算后面（沙盒一次只算一个）。打开时的试算画出来后视角跟过去；气泡这时才量好的，先停住自己还在走的滑动，关掉仍回到打开前。 |
 | `editor-kit/src/tune/body.ts` | 「内容变过」要停着的取值算得出改动、并且内容比给面板时新。 |
 | `editor-kit/src/tune/fit.ts`（新增）、`collab/TuneBlock.tsx`、`collab/cds/tune-block.css` | 紧凑排法不再看页面高度：先按完整的排，放不下才收紧（`data-compact`）。触屏或很窄时最后一根滑杆的点按区留在内容区里，不算进「放不下」。 |
@@ -411,7 +676,7 @@
 | `chrome/format.ts`（新增） | 标题、粗体、列表、链接：现在是什么样、能不能点和为什么、点了改哪几个字。只看正文和语法树。改完以后别的字也跟着变的，不算成（`holds`）。 |
 | `chrome/press.ts`（新增） | 点一下变成一笔事务：先算，在改完的正文上再看一眼成没成，成了才写；单独是撤销的一步。没成说一句。 |
 | `chrome/bar.ts`（新增） | 底边、iPhone 编辑时贴着键盘的一排、贴着选中的那一条。 |
-| `chrome/describe.ts`（新增） | 版本列表里文档的一版「改了什么」说成一句话，照模块给的摘要。 |
+| `chrome/describe.ts`（新增，后来搬到 `editor-kit/src/collab/text-version.ts`） | 版本列表里文档的一版「改了什么」说成一句话，照模块给的摘要。 |
 | `main.ts` | 打开默认是预览，不再是编辑。 |
 | `styles.css` | 宽窄几档从按窗口的 `@media` 改成按文档自己多宽（容器查询）：旁边停着东西、把它挤窄了，就照窄的排。 |
 
@@ -977,6 +1242,21 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `ui/src/toast-fit.ts`、`ui/src/layout.tsx` | 提示条限高要看尺寸变化，改成下一帧才开始看（`watchSizes`）。原来组件库在自己的尺寸回调里量完提示条当场重画，限高的钩子跟着在回调里重跑、开始看新元素，浏览器这一帧派不到，报尺寸观察循环。客户端里视图的来源不透明，这一条只剩「Script error.」，错误收集器滤不掉，诊断里记成「未捕获的错误」。 |
 | `markdown-editor/src/card-height.ts`（新增）、`RemarksView.tsx` | 手机上批注气泡长高时同样会报一次：量到高度的回调里正文马上改让出的地方，层级更浅的正文这一帧派不到。改成下一帧再告诉正文（头一次仍当场告诉）。 |
 
+## 2026-12-25：框和起跑分出不用 React 的一半，整页打开的网页也用
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/run.ts`（新增） | 一次运行的那个框，从 `PageFrame.tsx` 分出来：挂监听、接口子、不回话和跳走；加了问滚到哪几处（`spots`）、和框里那只手说话（`hand`）。 |
+| `editor-kit/src/frame/starts.ts`（新增）、`start.ts` | 组件看的那份状态（zustand）分到 `starts.ts`，`start.ts` 只剩起跑，不引别的库。 |
+| `editor-kit/src/frame/host.ts`（新增） | 给宿主页打包的入口（`scripts/build-board-core.mjs` 打成 `plugin/lib/oa/page-frame.mjs`，`still.ts` 打成 `page-still.mjs`）。 |
+| `editor-kit/src/frame/boot.ts`、`talk.ts` | 隔离框里的 `localStorage`、`sessionStorage` 换成内存里的替身；报没载入的文件带上几个；报滚到哪几处，重来以后滚回去，人一动手就停。 |
+| `editor-kit/src/frame/key.ts` | 加 `wholeKey`：整个文件就是一份网页的指纹，连文件编号一起算。 |
+| `editor-kit/src/frame/start.ts` | 宿主的能力改叫 `frames`（原来叫 `cards`），卡片和整页共用。 |
+| `editor-kit/src/frame/inside.ts`、`inside-dom.ts`、`inside-find.ts`、`inside-patch.ts`、`inside-pick.ts`、`inside-talk.ts`（新增） | 框里的那只手，只给整页打开的网页用：认编号、指一处（含空处的一点、大一圈小一圈）、描边、画标记、报位置、就地换。打成一段脚本，跟着引导脚本进框。在指的时候，嵌着的网页（`iframe` 这几样）不收点按，点中的答它自己；从它上面滑照常滚，手指滑、里层滚得动时滚的是里层。没在指的时候按了 Esc、网页自己没用掉的，也报一声（`escape`）。 |
+| `editor-kit/src/collab/comments.ts`、`CommentViews.tsx` | 适配器加可选的 `useNotes`：卡片头下面各占一行的提示。 |
+
 ## 2026-12-25：没有返回箭头时，左上名字的左边不再只剩 2px
 
 路径相对 `packages/`。
@@ -1034,3 +1314,31 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/{mount,tuck,index}.ts`、`README.md` | 收着时来没来新东西：清单第一次到手的数就是起点，不再等 1.5 秒（那一段里回的话会被吞掉）；清单一时又没了照上回的算；换文件重来。带蓝点的细条点下去和点「看看」一样。 |
 | `editor-kit/src/chrome/mount.ts` | 收起不挪内容，面板停在底下的窄窗也一样：只有面板和细条落下去。 |
 | `editor-kit/src/chrome/{swipe,mount}.ts` | 同一根手指只算一样：动过 8px 的（包括抬手时才超过的）只算划，不再接着当点了空处。 |
+
+## 2026-12-26：界面用词统一
+
+同一样东西只用一个叫法：插件、助手、批注、版本、别处、写进文件、没存上、再试一次。只改显示的字，不改行为。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/mount.ts`、`collab/{CommentViews,TuneBlock}.tsx`、`collab/{comments,restore-points,talk,version-viewer}.ts`、`frame/PageFrame.tsx` | 批注、版本、重试、关掉和网页卡片那几句的说法。 |
+| `html-editor/src/{panel,status}.ts`、`live-store/src/engine.ts` | 保存状态和面板里的说法。 |
+| `whiteboard-core/src/anchors.ts`、`whiteboard-editor/src/{App.tsx,collab,elements,lib,services}` | 网页卡片、素材、冲突提示的说法。 |
+
+## 2026-12-26：别处挪了便签、贴纸跟着走，不拦「采纳」
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts`、`runtime/src/capabilities.ts` | 交出去之前再比一次时，把格式的规整一起给宿主：规整顺带改的不算别处改了那一处。原来模块替贴纸挪的那一下，会被当成别处刚改了贴纸，要人再点一次。 |
+
+## 2026-12-26：左上那一句挤的时候，「再试一次」不伸到右上去
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/styles.ts` | 那颗按钮从两个字换成四个字，给它留的最小宽度没跟着加：窄窗口、手机上名字又长时会伸出左上那一块，碰到右上。加够；350 宽以下的手机上折成两行。 |

@@ -186,7 +186,7 @@ test('history 能力：默认只列这一页会话的版本（OA 的形状），
   assert.equal(view.scope(), 'session');
   view.setScope('all');
   const all = await view.capability.list();
-  assert.deepEqual(all.versions.map((v) => [v.n, v.author.kind, v.author.name]), [[4, 'agent', '助手'], [3, 'person', '我（别的会话）'], [2, 'person', '我'], [1, 'agent', '外部改动']]);
+  assert.deepEqual(all.versions.map((v) => [v.n, v.author.kind, v.author.name]), [[4, 'agent', '助手'], [3, 'person', '你（别的会话）'], [2, 'person', '我'], [1, 'agent', '别处']]);
   // 读一版：files 列出 db/ 路径，read 是文档的 JSON；同一版只取一次。
   const files = await view.capability.files(2);
   assert.ok(files['db/board/meta'] && files['db/elements/e8'].sha256.length === 64);
@@ -219,9 +219,9 @@ test('history 能力上的 scope、setScope（编辑器版本面板的「本会�
   assert.equal(view.capability.scope(), 'all');
   assert.equal(view.scope(), 'all');
   assert.ok(notified > before, '切换后通知');
-  assert.ok((await view.capability.list()).versions.some((v) => v.author.name === '我（别的会话）'));
+  assert.ok((await view.capability.list()).versions.some((v) => v.author.name === '你（别的会话）'));
   view.capability.setScope('session');
-  assert.ok(!(await view.capability.list()).versions.some((v) => v.author.name === '我（别的会话）'));
+  assert.ok(!(await view.capability.list()).versions.some((v) => v.author.name === '你（别的会话）'));
   assert.throws(() => view.capability.setScope('mine'), { code: 'invalid' });
   // 这一页删掉 e3、改了 e5，再「恢复选中元素」e3：只写 e3，e5 保持，版本记为这一页的会话、restoredFrom 是那一版。
   const { versions } = await view.capability.list();
@@ -290,13 +290,13 @@ test('网页卡片起跑：说清是哪个文件，记到了把服务的地址�
   t.after(() => { globalThis.window = before; });
   const asked = [];
   globalThis.window = { coda: { embed: async (address) => (asked.push(address), { url: `框 ${asked.length}` }) } };
-  const { cards } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
-  assert.equal(cards.frames, 'yes');
+  const { frames } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
+  assert.equal(frames.here, 'yes');
   const run = { card: 'a:1', run: 'pageaaaa', turn: 1, key: pageKey(html), watching: [] };
-  assert.deepEqual(await cards.start(run), { go: true, url: '框 1' });
+  assert.deepEqual(await frames.start(run), { go: true, url: '框 1' });
   assert.deepEqual(asked, [`coda-view://service/files/files/${id}/cards/a%3A1/${pageKey(html)}/index.html`]);
-  assert.deepEqual(await cards.start({ ...run, turn: 2, key: pageKey('别的') }), { go: false, changed: true });
+  assert.deepEqual(await frames.start({ ...run, turn: 2, key: pageKey('别的') }), { go: false, changed: true });
   assert.equal(asked.length, 1);
-  assert.deepEqual(await cards.start({ ...run, turn: 3 }, () => true), { go: true, url: '' }, '等过了头：照说可以跑，不再去要地址');
+  assert.deepEqual(await frames.start({ ...run, turn: 3 }, () => true), { go: true, url: '' }, '等过了头：照说可以跑，不再去要地址');
   assert.equal(asked.length, 1);
 });

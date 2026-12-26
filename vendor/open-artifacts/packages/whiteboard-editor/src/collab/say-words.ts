@@ -136,7 +136,7 @@ export function postingWords(create: CommentsCapability['create'], drafted: () =
     const writing = drafted() === input.location;
     flushTableCell();
     const taken = await wordsSaved();
-    if (writing && drafted() !== input.location) throw new Error('这一句收起来了，没有发出去。');
+    if (writing && drafted() !== input.location) throw new Error('这一句已经撤掉，没有发出去。');
     if (!taken) throw new Error('字还没存上，这一句先没发出去。稍后再点一次。');
     const words = maybeSession()?.words;
     return create({ ...input, location: words ? followed(location, seen, words) : location });

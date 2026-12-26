@@ -119,7 +119,7 @@ export const LAYER_MESSAGES = {
     long: '绘图空间不足。',
     unread: '无法修改此图层。',
     offline: '离线时无法修改图层。',
-    unsaved: '上次更改尚未保存，请稍后重试。',
+    unsaved: '上一处改动还没存上，稍后再试一次。',
   } satisfies Record<LayerRefusal, string>,
 } as const;
 

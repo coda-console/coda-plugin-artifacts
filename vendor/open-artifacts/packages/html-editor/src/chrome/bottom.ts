@@ -1,0 +1,32 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 底边：几路各交自己的一组，按下面的先后合成一条。`指一处` 是其中普通的一颗，手机上就是右下那一颗。
+ */
+import type { Act, Chrome, Groups } from '@openartifactsai/editor-kit/chrome';
+
+export interface BottomBar {
+  /** `name` 这一路交的，`null` 是没有。 */
+  put(name: 'look', groups: Groups | null): void;
+  point(toggle: { on: boolean; toggle(): void } | null): void;
+}
+
+const POINT = { svg: '<path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>' };
+
+export function bottomBar(chrome: Chrome): BottomBar {
+  let look: Groups | null = null;
+  let point: Act | null = null;
+  const draw = (): void => {
+    const groups: Groups = [...(look ?? []), ...(point ? [[point]] : [])];
+    chrome.bottom(groups.length === 0 ? null : { groups, phone: point ?? 'add' });
+  };
+  return {
+    put(_, groups) {
+      look = groups;
+      draw();
+    },
+    point(toggle) {
+      point = toggle && { kind: 'act', id: 'point', label: '指一处', icon: POINT, text: true, on: toggle.on, tool: true, goto: true, run: toggle.toggle };
+      draw();
+    },
+  };
+}

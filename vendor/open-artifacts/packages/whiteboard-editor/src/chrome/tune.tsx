@@ -147,18 +147,19 @@ export function connectTune(chrome: Chrome): () => void {
     recipient: () => useComments.getState().recipients?.chosen,
     forget: panels.forgetPanels,
     wishDraft: localDrafts(`tune:${boardScope()}`),
-    async wish(text) {
+    wishNumber: localDrafts(`tune-number:${boardScope()}`),
+    async wish(text, operation) {
       const comments = maybeSession()?.comments;
       if (!comments) return false;
       const send = boardComments.prepareSend();
       let thread: CommentThread;
       try {
-        thread = await comments.create({ anchor: WHOLE_ARTIFACT, label: boardComments.labelOf(boardComments.wholeArtifact()!), location: {}, text, wants: 'panel' });
+        thread = await comments.create({ anchor: WHOLE_ARTIFACT, label: boardComments.labelOf(boardComments.wholeArtifact()!), location: {}, text, wants: 'panel', operation });
       } catch {
         return false;
       }
       // 没送到的批注上看得出来，那一行给「再发一次」。
-      await send?.(thread.id);
+      await send?.(thread.id, operation);
       return true;
     },
     resend: (thread) => void boardComments.sendToAgent(thread),
@@ -167,6 +168,7 @@ export function connectTune(chrome: Chrome): () => void {
       if (thread) boardComments.show(thread);
     },
     avoid,
+    drawn: panels.setDrawn,
     unsure: panels.NOTES.unsure,
     paint,
     onKeyDown(event) {
@@ -199,6 +201,8 @@ export function connectTune(chrome: Chrome): () => void {
     }),
     useComments.subscribe((state, before) => {
       if (state.threads !== before.threads) panelsChanged();
+      // 去了一条批注：视角归那边，不再为面板挪。
+      if (state.active !== before.active && state.active !== null && !state.activeByItself) panels.open?.act();
     }),
   ];
   // 停右边、停下面、小窗之间换了，正开着的那一块重新摆进看得见的地方。
@@ -206,7 +210,7 @@ export function connectTune(chrome: Chrome): () => void {
   const stop = chrome.layout.subscribe((layout) => {
     if (layout.dock === docked) return;
     docked = layout.dock;
-    if (layout.dock !== 'none') panels.open?.fit(true);
+    if (layout.dock !== 'none') panels.open?.fit();
   });
   return () => {
     stop();

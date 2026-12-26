@@ -17,3 +17,10 @@ export const sheet = () => svg('svg', { viewBox: '0 0 22 28', 'aria-hidden': 'tr
   svg('path', { d: 'M14.5 1v6h6', style: { fill: 'none', stroke: EDGE, 'stroke-width': '1' } }),
   svg('path', { d: 'M5 11.5h7', style: { stroke: 'light-dark(#55555a, #c9c9ce)', 'stroke-width': '1.8' } }),
   svg('path', { d: 'M5 16h11M5 19.5h11M5 23h7', style: { stroke: 'light-dark(#b9b9be, #77777c)', 'stroke-width': '1.2' } }));
+
+/** 一扇浏览器窗口：网页用。 */
+export const browserPane = () => svg('svg', { viewBox: '0 0 22 28', 'aria-hidden': 'true' },
+  svg('path', { d: 'M1.5 4h19v20h-19z', style: { fill: 'light-dark(#fff, #2b2b2d)', stroke: EDGE, 'stroke-width': '1' } }),
+  svg('path', { d: 'M1.5 9h19', style: { stroke: EDGE, 'stroke-width': '1' } }),
+  svg('path', { d: 'M4.2 6.5h.01M6.7 6.5h.01', style: { stroke: 'light-dark(#55555a, #c9c9ce)', 'stroke-width': '1.6', 'stroke-linecap': 'round' } }),
+  svg('path', { d: 'M5 13h12M5 16.5h12M5 20h7', style: { stroke: 'light-dark(#b9b9be, #77777c)', 'stroke-width': '1.2' } }));

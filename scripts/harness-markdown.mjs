@@ -300,6 +300,7 @@ const settled = (look) => ev(`(async () => {
   }
 })()`);
 
+
 /** 和 `settled` 一个标准，用在要问页面好几次才量得出来的 `probe` 上：连着四帧一样才算停稳，没有可量的就接着等。 */
 async function rested(probe) {
   let [last, same] = [null, 0];
@@ -836,7 +837,7 @@ check('external', '别的程序改了文件：没在打字时直接进来，正�
   await saved();
 });
 
-check('missing', '文件没了：字还在、写明暂停写回；放回来就接着存', async () => {
+check('missing', '文件没了：字还在、写明先不写进文件；放回来就接着存', async () => {
   const name = await open(DOC);
   await rm(at(name));
   await until('写明文件不在了', async () => (await status()).includes('文件不在了'));
@@ -855,13 +856,13 @@ check('missing', '文件没了：字还在、写明暂停写回；放回来就�
   return said;
 });
 
-check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好，再打的字写明没存下，换文件停在原地；助手删短之后都自己存上', async () => {
+check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好，再打的字写明没存上，换文件停在原地；助手删短之后都自己存上', async () => {
   const name = await open('A\nB\n');
   const many = (word) => `${word.repeat(50)}\n`.repeat(22_000).trimEnd(); // 各自没超，合起来超了
   const { id } = await plugin.buffer.open({ session: SESSION, path: name });
   await plugin.buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: `${many('x')}\nB\n` } }], { actor: 'person', session: SESSION });
   await writeFile(at(name), `A\n${many('y')}\n`); // 还没写回，外部先改了
-  const held = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
+  const held = '文档超过 2 MB，暂时没写进文件；删短就会自己写进去';
   await until('写明没写进文件', async () => (await status()) === held, 20_000);
   await until('两边都在', async () => (await text()).startsWith('xxxx'));
   const note = () => ev(`document.getElementById('ca-notice').hidden ? '' : document.querySelector('.ca-notice-text').textContent`);
@@ -879,11 +880,11 @@ check('over-limit', '合起来超过 2 MB：写明没写进文件、删短就好
   await until('点一下收起', () => ev(`document.querySelector('.ca-chrome .cc-whole').hidden`));
   await caret('xxxx');
   await frame.type('刚打的');
-  await until('写明没存下', async () => (await status()) === `${held} · 刚写的还没存下，接着改会再试：文档超过 2 MB`, 20_000);
+  await until('写明没存上', async () => (await status()) === `${held} · 刚写的还没存上，接着改会再试：文档超过 2 MB`, 20_000);
   await switchFile();
-  await until('停在原地说清楚', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.startsWith('没能先存下')`));
+  await until('停在原地说清楚', () => ev(`!document.getElementById('ca-leave').hidden && document.querySelector('.ca-leave-text').textContent.startsWith('没能先存上')`));
   const asked = await ev(`document.querySelector('.ca-leave-text').textContent`);
-  assert.match(asked, /^没能先存下：刚写的还没存下。现在去全部文件，没保存的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（.*文档超过 2 MB）。$/);
+  assert.match(asked, /^没能先存上：刚写的还没存上。现在去全部文件，没存上的改动会丢掉；另有改动已由插件收下，还没写进文档文件，不会丢（.*文档超过 2 MB）。$/);
   assert.deepEqual(await ev(`[...document.querySelectorAll('#ca-leave button')].map((one) => one.textContent)`), ['留在这里', '放弃改动，照样换']);
   assert.deepEqual(await english(), []);
   await shot('over-limit-leave');
@@ -1217,7 +1218,7 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   hold('', { before: true });
   await switchFile();
   await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && !document.querySelector('.ca-chrome')`), 1000);
-  await until('写明在等', () => ev(`document.querySelector('.ca-files-note[role="status"]')?.textContent.startsWith('后台还没回应，已经等了')`), 6000);
+  await until('写明在等', () => ev(`document.querySelector('.ca-files-note[role="status"]')?.textContent.startsWith('插件还没回应，已经等了')`), 6000);
   assert.equal(await ev(`document.querySelector('.ca-files-note button').textContent`), '再试一次');
   await shot('switch-6-slow-home');
   net.held.release();
@@ -1237,7 +1238,7 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await switchFile();
   const bar = () => ev(`document.getElementById('ca-leave').hidden ? '' : document.querySelector('.ca-leave-text').textContent`);
   await until('当场写明在存', async () => (await bar()).startsWith('正在存下刚写的'), 1000);
-  await until('写明等了多久', async () => (await bar()).includes('后台还没回应，已经等了'), 6000);
+  await until('写明等了多久', async () => (await bar()).includes('插件还没回应，已经等了'), 6000);
   await until('记了一份诊断', () => net.posted.slice(posted).some((one) => JSON.stringify(one).includes('switch-save')), 14_000);
   await click('#ca-leave button', '放弃改动，照样换');
   await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && !document.querySelector('.ca-chrome')`), 1000);
@@ -1445,7 +1446,7 @@ check('open-stuck', '打开文件一直没回答：栏下给「换一个文件�
   try {
     await visit('home/停住.md');
     await until('栏下写明在等', () => ev(`document.querySelector('#ca-reload')?.hidden === false && document.querySelector('.ca-reload-text').textContent.includes('「打开文件」已等')`), 20_000);
-    assert.equal(await ev(`[...document.querySelectorAll('#ca-reload button')].filter((one) => !one.hidden).map((one) => one.textContent).join()`), '重新载入,换一个文件,收起');
+    assert.equal(await ev(`[...document.querySelectorAll('#ca-reload button')].filter((one) => !one.hidden).map((one) => one.textContent).join()`), '重新载入,换一个文件,关闭');
     await click('#ca-reload [data-action="switch"]');
     await until('首页当场出来', () => ev(`!document.getElementById('ca-entry').hidden && document.getElementById('ca-reload').hidden`), 1000);
   } finally {
@@ -2260,6 +2261,50 @@ check('remark-whole', '对整份文档说的：从标题菜单进，列表里开
   await until('那条打开', async () => (await each('[data-comments-panel]')).length === (wide ? 1 : 0) && (await cards()).some((one) => one.includes('整份太长了')));
   if (wide) await closeList();
   await until('列表关了', async () => (await each('[data-comments-panel]')).length === 0);
+});
+
+check('remark-maybe', '批注那一行删了，重新打开后标到长得像的隔壁：标记画成空心的，气泡和列表里写明可能是；不存；原话写回来就去掉', async () => {
+  const [mine, near] = ['每周五交一次周报', '每周一交一次周报'];
+  const MAYBE = '内容改过，可能是这一处';
+  const name = await open(`# 安排\n\n- ${mine}\n- ${near}\n- 月底对账\n`);
+  const id = await remark(mine, '周报只留一次');
+  const kept = await quoteOf(name, id);
+  assert.equal(kept, mine);
+  /** 标记看得见的样子：圈、底、里面的头像。 */
+  const drawn = () => ev(`(() => { const node = ${ALL}('[data-mark="${id}"]')[0]; if (!node) return null; const parts = [node, ...node.children].map((one) => getComputedStyle(one));
+    return { ring: parts.some((one) => /rgb\\(124, 124, 131\\) 0px 0px 0px 2px inset/.test(one.boxShadow)), ground: parts[0].backgroundColor, face: parts.at(-1).visibility }; })()`);
+  const solid = await drawn();
+  assert.deepEqual([solid.ring, solid.face], [false, 'visible'], '说得准的是实心的');
+  await agent(name, `- ${mine}\n`, '');
+  await until('当场是没了', async () => (await markIds()).length === 0);
+  await visit(name);
+  await until('标在隔壁', async () => (await markIds()).includes(id));
+  assert.deepEqual(await drawn(), { ring: true, ground: 'rgba(255, 255, 255, 0.55)', face: 'hidden' });
+  const notes = () => each('[data-comment-card] [data-comment-note]');
+  const title = () => each('[data-comment-card] .cds-talk-where');
+  await pressMark(id);
+  await until('气泡里写着', async () => (await notes()).join() === MAYBE);
+  assert.deepEqual([await title(), await each('[data-comment-said]')], [[`「${near}」`], [`原来说的是「${mine}」`]]);
+  // 每一句都写得下，不出框、不叠在一起。
+  const lines = await each('[data-comment-card] :is(.cds-talk-head, [data-comment-said], [data-comment-note])', '(node) => { const { top, bottom } = node.getBoundingClientRect(); return { top, bottom, whole: node.scrollWidth <= node.clientWidth }; }');
+  assert.ok(lines.length === 3 && lines.every((one, n) => one.whole && (n === 0 || one.top >= lines[n - 1].bottom - 1)), JSON.stringify(lines));
+  await sleep(300);
+  await shot('maybe');
+  await fold();
+  await menu('全部批注');
+  const row = () => each('[data-comments-panel] .cds-talk-row-where');
+  await until('列表那一行也写着', async () => (await row()).join() === `「${near}」 · ${MAYBE}`);
+  await sleep(300);
+  await shot('maybe-row');
+  // 别处改了、又核对过一遍，账上还是原来那句。
+  await agent(name, '月底对账', '月底把账对一遍');
+  await sleep(1200);
+  assert.deepEqual([await quoteOf(name, id), await row()], [mine, [`「${near}」 · ${MAYBE}`]]);
+  await agent(name, `- ${near}\n`, `- ${mine}\n- ${near}\n`);
+  await until('原话回来，那一句没了', async () => (await row()).join() === `「${mine}」`);
+  await until('标记又是实心的', async () => JSON.stringify(await drawn()) === JSON.stringify(solid));
+  assert.equal(await quoteOf(name, id), mine);
+  return `原话「${mine}」一直在账上`;
 });
 
 check('remark-preview', '预览里也有标记、能点开；选中的字能对回源码就对准，对不上退到那一段', async () => {
@@ -3484,6 +3529,55 @@ check('touch-targets', '点的地方够大、字够大：正文旁的标记、�
   }
 });
 
+/**
+ * 块先只有标题，里头晚画出来：标题时露着的字被后来的内容盖住，要再带一次，收起还回到打开前。
+ * 不从点按里打开（点按里 React 当场画完），把 React 排活用的那一条消息扣住，数够帧再放行。
+ */
+async function lateBlock(at, look, lower, quote, closed) {
+  const low = `document.querySelector('${at.scroller}').getBoundingClientRect().bottom`;
+  await lower();
+  await corners();
+  await ev(`document.activeElement?.blur(), window.__codaArtifacts.chrome.open('tune')`);
+  await until('面板画出来了', () => ev(`Boolean(${TUNE}?.matches('[data-state="panel"]'))`));
+  await rested(tuneBox);
+  await frames(8);
+  // 整块画出来以后正文露到哪。字放在它下面一点：只有标题时露着，画出来以后盖住。
+  const edge = await ev(low);
+  await closed();
+  await lower();
+  await ev(`document.querySelector('${at.scroller}').scrollTop += ${(await quote()).top - edge - 6}`);
+  const before = await rested(quote);
+  await corners();
+  await ev(`(() => {
+    const post = MessagePort.prototype.postMessage, held = [];
+    MessagePort.prototype.postMessage = function (...args) { args[0] === null ? held.push(() => post.apply(this, args)) : post.apply(this, args); };
+    window.__late = () => { MessagePort.prototype.postMessage = post; for (const run of held.splice(0)) run(); };
+    document.activeElement?.blur();
+    window.__codaArtifacts.chrome.open('tune');
+  })()`);
+  let now;
+  try {
+    await until('那一块开了', () => ev(`Boolean(document.querySelector('.ca-chrome [data-block="tune"]')?.getClientRects().length)`));
+    // 够产品等稳了办完头一回：那时说的那段字露着。
+    await frames(40);
+    const bare = { drawn: await ev(`Boolean(${TUNE}?.matches('[data-state="panel"]'))`), low: await ev(low), top: (await quote()).top };
+    assert.ok(!bare.drawn && before.bottom <= bare.low && before.bottom > edge, `${look}：场面没摆出来：整块画出来露到 ${edge}，字在 ${before.top}～${before.bottom}，${JSON.stringify(bare)}`);
+    near(before.top, bare.top, `${look}：只有标题时那段字露着，却挪了`);
+  } finally {
+    await ev('window.__late()');
+  }
+  await until('晚画的内容画出来了', () => ev(`Boolean(${TUNE}?.matches('[data-state="panel"]'))`));
+  await until('', async () => {
+    now = await quote();
+    return now && now.top >= 0 && now.bottom <= (await ev(low)) && Math.abs(now.top - before.top) > 40;
+  }).catch(async () => {
+    await shot(`panel-return-晚画-${look}`);
+    throw new Error(`${look}：块里的内容晚画，那段字被盖住没再带：${before.top} → ${now?.top}，露到 ${await ev(low)}`);
+  });
+  await shot(`panel-return-晚画-${look}`);
+  near(before.top, (await closed()).top, `${look}：内容晚画、补带过一回，收起没回到打开前的地方`);
+}
+
 check('panel-return', '「调整」收起时回到打开前的地方：预览里也是；看着效果时人滚过就停在滚到的地方，没滚过照样回去', async () => {
   const many = (from, count) => Array.from({ length: count }, (_, at) => `第 ${from + at} 段：按现有办法办理，遇到例外先问前台。`).join('\n\n');
   const DOC = `# 长段\n\n${many(1, 20)}\n\n引子在这里。\n\n${many(30, 30)}\n\n收尾。\n`;
@@ -3558,7 +3652,7 @@ check('panel-return', '「调整」收起时回到打开前的地方：预览里
     };
     const closed = async () => {
       await fold();
-      await ev('new Promise((done) => { let left = 8; const next = () => ((left -= 1) < 0 ? done(true) : requestAnimationFrame(next)); next(); })');
+      await frames(8);
       await sleep(400);
       return rested(quote);
     };
@@ -3566,6 +3660,7 @@ check('panel-return', '「调整」收起时回到打开前的地方：预览里
     let before = await lower();
     await opened();
     near(before.top, (await closed()).top, `${look}：收起后没回到打开前的地方`);
+    await lateBlock(at, look, lower, quote, closed);
     // 动过滚轮（手指），哪怕正文一点没挪：也不回去。
     before = await lower();
     let brought = await opened();
@@ -4506,6 +4601,48 @@ check('draft-reload', '写到一半的批注：重新载入还在，换到别的
   await sleep(300);
   assert.deepEqual([await parked(), (await markIds()).length], [false, 1], '发出去的又冒出来了');
   return `${name} 的草稿在 ${other} 上看不到；发出去以后只有那一条批注`;
+});
+
+check('comment-once', '写下了、回答丢了：重新载入再点一次还是那一条，不多出来；回复也一样', async () => {
+  const name = await open(DOC);
+  const words = () => each('[data-comment-card] textarea', '(node) => node.value');
+  const lost = async (act) => {
+    net.broken = /^files\/[^/]+\/comments\/(create|reply)$/;
+    try {
+      await act();
+      await until('说没存上', async () => (await each('[aria-label="通知"]')).join(' ').includes('测试台造的出错'));
+    } finally {
+      net.broken = null;
+    }
+  };
+  // 宿主手里的那一格带着编号了，才硬关页面。
+  const numbered = (text) => until('连编号一起存下', () => (kept?.words ?? []).some((one) => one.text.includes(text) && /peration/.test(one.text)));
+  await pick('第一段');
+  await say();
+  await write('写到一半');
+  await lost(() => click('[data-cds-part=keep]'));
+  assert.equal((await threads(name)).length, 1, '这一条本该已经存下');
+  assert.equal((await words())[0], '写到一半');
+  await shot('comment-once');
+  await numbered('写到一半');
+  await visit(name);
+  await until('没发成的那条的标记', async () => (await markIds()).includes('parked'));
+  await click('[data-mark="parked"]');
+  await until('字还在', async () => (await words())[0] === '写到一半');
+  await click('[data-cds-part=keep]');
+  await until('草稿收走', async () => !(await markIds()).some((one) => one === 'parked' || one === 'draft'));
+  const [thread, ...more] = await threads(name);
+  assert.deepEqual([more.length, (await markIds()).length], [0, 1], '多出一条');
+
+  await until('气泡是这一条', async () => (await cards()).some((one) => one.includes('写到一半')));
+  await click('[data-comment-card] textarea');
+  await write('再补一句');
+  await lost(() => click('[data-cds-part=keep]'));
+  assert.equal((await words())[0], '再补一句');
+  await click('[data-cds-part=keep]');
+  await until('框空了', async () => (await words())[0] === '');
+  assert.deepEqual((await threadOf(name, thread.id)).messages.map((one) => one.text), ['写到一半', '再补一句']);
+  await fold();
 });
 
 check('opening', '除了标题什么都没写的文档，打开就是编辑；人切过的照人的来', async () => {

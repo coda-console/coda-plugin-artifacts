@@ -1,4 +1,4 @@
-// 锚在一段文字上的批注，和编辑器之间的换算。整份是一段文字的格式用（文档；以后的 HTML 也用），由格式说明的 connect 接上。
+// 锚写在线程 location 里的批注，和编辑器之间的换算。整份是一段文字的格式用（文档、网页），由格式说明的 connect 接上。
 // - 模块里锚存在线程的 location.text（{ quote, prefix, suffix, start }，lib/text/anchor.mjs），anchor 是空串；整份的批注是 location.whole === true。
 //   编辑器的批注组件只认 anchor 一个字符串、空串就是整份。这里换算：交给编辑器时 anchor 是锚的 JSON（整份、认不出的是空串），收回来时拆回去。
 //   编辑器因此不知道 location 里有什么，模块的账也不变。
@@ -14,11 +14,11 @@ export const textTools = Object.freeze({ ...wordTools, locate: (text, anchor, hi
 
 const stored = (anchor, location = {}) => {
   const text = read(anchor);
-  return { anchor: '', location: text ? { ...location, text } : { ...location, whole: true } };
+  return text ? { ...location, text } : { ...location, whole: true };
 };
 
 /**
- * 包一层 comments 能力（comments.mjs 的 capability）。
+ * 包一层 comments 能力（comments.mjs 的 capability）：锚是一段文字。
  * `raw()`：文件的原文（还没取到是 null）。编辑器里只有 \n，从前照 \r\n 记的长锚在这里对着原文换好再交出去；账上还是原来那个，挪的时候照它说。
  */
 export function textComments(comments, raw = () => null) {
@@ -35,9 +35,21 @@ export function textComments(comments, raw = () => null) {
     booked.set(id, { handed: next, anchor });
     return next;
   };
-  const shown = (thread) => ({ ...thread, anchor: isAnchor(thread.location?.text) ? handed(thread.id, thread.location.text) : '' });
-  /** 编辑器说的 `from` 在账上是什么样子。 */
-  const was = (id, from, location) => (booked.get(id)?.handed === from ? { ...location, text: booked.get(id).anchor } : stored(from, location).location);
+  return placedComments(comments, {
+    shown: (location, id) => (isAnchor(location?.text) ? handed(id, location.text) : ''),
+    stored,
+    was: (id, from, location) => (booked.get(id)?.handed === from ? { ...location, text: booked.get(id).anchor } : stored(from, location)),
+  });
+}
+
+/**
+ * 同上，锚怎么换算由 `how` 定：`shown(location, 线程编号)` 是编辑器手里的字符串，`stored(锚, 原来的 location)` 换回去；
+ * `was(线程编号, 编辑器说的锚, 原来的 location)` 可选：它在账上是什么样子，没给就照 stored 换。
+ */
+export function placedComments(comments, how) {
+  const shown = (thread) => ({ ...thread, anchor: how.shown(thread.location, thread.id) });
+  const stored = (anchor, location) => ({ anchor: '', location: how.stored(anchor, location) });
+  const was = how.was ?? ((_id, from, location) => how.stored(from, location));
   const one = (answer) => answer.then(shown);
   return {
     ...comments,

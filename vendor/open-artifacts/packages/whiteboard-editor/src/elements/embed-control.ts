@@ -30,11 +30,11 @@ const ANNOUNCED_TITLE_CHARS = 30;
 /** Said when an embed is stopped for taking the keyboard (`title`: its page title, if any). */
 export function embedKeyboardStopMessage(title: string | undefined): string {
   const name = title === undefined || title.trim() === '' ? undefined : title.length > ANNOUNCED_TITLE_CHARS ? title.slice(0, ANNOUNCED_TITLE_CHARS) + '…' : title;
-  return (name === undefined ? '嵌入内容' : name) + '持续占用键盘，已停止运行。选中后按回车键即可重新运行。';
+  return (name === undefined ? '网页卡片' : name) + '一直抢键盘，先停下了。选中后按回车重新运行。';
 }
 
 /** Said when a stopped embed runs again. */
-export const EMBED_RUNS_AGAIN_MESSAGE = '已重新运行嵌入内容。';
+export const EMBED_RUNS_AGAIN_MESSAGE = '网页卡片已重新运行。';
 
 /** A stopped embed: why, and the HTML it was stopped running. */
 export interface EmbedStop {

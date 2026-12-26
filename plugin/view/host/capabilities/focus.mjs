@@ -64,6 +64,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   let timer = null;
   let since = null; // 这一阵从什么时候开始动的
   let last = null; // 上次看到的 { seeing, selected, old, trying }，和它是什么时候变成这样的
+  let blank = null; // 这会儿圈不出来的缘故，没有为 null；网页停下、又跑起来不算人动过
   let changedAt = 0;
   let at = null; // 上面看到的是照哪一版说的；说不准是 null
   let sent = null; // 模块已经收到的那一份（JSON）
@@ -83,11 +84,13 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     if (!now) return;
     const { seeing = null, selected = null, old = false, trying = null } = now;
     at = Number.isInteger(now.at) ? now.at : null;
+    blank = now.blank ?? null;
     const when = performance.now();
     const away = page?.hasFocus?.() === false && when - pressed > PRESS_MS;
     if (dropped && when - dropped.at > REST_MS) dropped = null;
     const before = dropped?.selected ?? last?.selected;
-    const kept = within(selected, before);
+    // 效果盖上、收起时选着的跟着变，是编辑器说的，不是系统清的。
+    const kept = trying === (last?.trying ?? null) && within(selected, before);
     if (away || !kept) dropped = null;
     else if (!dropped && when - acted > PRESS_MS && JSON.stringify(selected) !== JSON.stringify(before)) dropped = { selected: before, at: when };
     const next = { seeing, selected: away && kept ? before : selected, old, trying };
@@ -112,7 +115,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   };
   const report = () => {
     const { seeing, selected, old, trying } = last;
-    return { visible: visible(), seeing, selected, ...(old ? { old: true } : {}), ...(trying === null ? {} : { trying }), ...(at === null ? {} : { version: at }) };
+    return { visible: visible(), seeing, selected, ...(old ? { old: true } : {}), ...(trying === null ? {} : { trying }), ...(blank === null ? {} : { blank }), ...(at === null ? {} : { version: at }) };
   };
   async function flush() {
     clearTimeout(timer);
@@ -153,13 +156,13 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   };
   const seen = () => void (look && flush());
   page?.addEventListener?.('visibilitychange', seen, { signal });
-  for (const type of ['pointerdown', 'pointerup', 'keydown']) {
-    page?.addEventListener?.(type, () => {
-      acted = performance.now();
-      dropped = null;
-      if (type !== 'keydown') pressed = page.hasFocus?.() === false ? acted : -Infinity;
-    }, { signal, capture: true });
-  }
+  /** 人在这一页里按下、抬起、敲键。按在隔离框里的宿主听不见，编辑器转告（watch 回答的 pressed）。 */
+  const act = (type) => {
+    acted = performance.now();
+    dropped = null;
+    if (type !== 'keydown') pressed = page?.hasFocus?.() === false ? acted : -Infinity;
+  };
+  for (const type of ['pointerdown', 'pointerup', 'keydown']) page?.addEventListener?.(type, () => act(type), { signal, capture: true });
   for (const type of ['focus', 'blur']) page?.defaultView?.addEventListener(type, moved, { signal });
   const offShown = coda?.on?.('visibility', (value) => {
     shown = value !== false && value?.visible !== false;
@@ -248,6 +251,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
         moved();
         return {
           moved,
+          pressed: () => act('pointerdown'),
           stop() {
             if (look !== provide) return;
             look = null;

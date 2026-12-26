@@ -181,7 +181,7 @@ test('批注线程上限：报错里文件的叫法是适配器的（一块文�
   const env = await start(t);
   const threads = Array.from({ length: 500 }, (_, n) => ({ id: `t-${n}`, anchor: '', label: 'x', location: {}, status: 'open', messages: [] }));
   await writeFile(join(env.state, 'files', env.id, 'comments.json'), JSON.stringify({ rev: 1, threads }));
-  await assert.rejects(env.comments.create(env.id, { anchor: '', label: 'x', location: {}, text: 'y' }), { code: 'invalid', message: '一块文本最多 500 个批注线程' });
+  await assert.rejects(env.comments.create(env.id, { anchor: '', label: 'x', location: {}, text: 'y' }), { code: 'invalid', message: '每个文本最多 500 条批注' });
 });
 
 test('适配器新增的成员：版本、比较、锚点、editHint 的形状固定', () => {

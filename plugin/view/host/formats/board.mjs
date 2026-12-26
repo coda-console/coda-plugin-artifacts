@@ -54,7 +54,7 @@ export const board = Object.freeze({
     if (event.type === 'change' && Object.hasOwn(event.changes, 'board/meta')) return event.changes['board/meta']?.title ?? null;
     return undefined;
   },
-  conflictNotice: (event) => `外部改动覆盖了你对${event.id ? `元素 ${event.id} ` : '白板信息（标题、顺序）'}的修改`,
+  conflictNotice: (event) => `别处的改动覆盖了你对${event.id ? `元素 ${event.id} ` : '白板信息（标题、顺序）'}的修改`,
   proposal,
   async connect({ id, session, comments }) {
     const [{ connectProposals }, { textTools }, format] = await Promise.all([import('../capabilities/proposals.mjs'), import('../capabilities/words.mjs'), proposal()]);

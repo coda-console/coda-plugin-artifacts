@@ -109,7 +109,7 @@ test('交出失败的话：不同的错误各有一句人看得懂的话，不�
     handoutFailure({ code: 'too_large', message: '这封信放不下 9 条：……' }),
     handoutFailure({ code: 'conflict', message: '批注线程 t-1 已经关闭，不能放进待交队列' }),
     handoutFailure({ code: 'unavailable', message: '没送到会话：会话已归档' }),
-    handoutFailure({ code: 'unavailable', message: '连不上插件模块：fetch failed' }),
+    handoutFailure({ code: 'unavailable', message: '连不上插件：fetch failed' }),
     handoutFailure({ code: 'invalid', message: '线程 x 不在待交队列里' }),
     handoutFailure(undefined),
   ];

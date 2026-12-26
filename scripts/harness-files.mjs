@@ -343,11 +343,11 @@ async function steps() {
       const before = await paths();
       const [first, , last] = before.split(',');
       const at = await pressAcross(last);
-      await tab.evaluate(`page.say('后台还没回应')`);
+      await tab.evaluate(`page.say('插件还没回应')`);
       assert.deepEqual([await paths(), await tab.all('.ca-files-note')], [before, []], '手指还按着，这一页就动了');
       await finger(false, at);
       assert.equal(await tab.opened(1), first);
-      await until('松手以后换上新的', async () => (await paths()) === last && (await tab.all('.ca-files-note')).join() === '后台还没回应');
+      await until('松手以后换上新的', async () => (await paths()) === last && (await tab.all('.ca-files-note')).join() === '插件还没回应');
       const held = await pressAcross('readme');
       assert.equal(await paths(), last);
       await until('按着不放也会换上', async () => (await paths()) === before);
@@ -439,7 +439,7 @@ async function steps() {
   await step('一个文件都没有：两个新建、看一块示例', async () => {
     await fill({});
     tab = await start({ width: 320, height: 680 });
-    assert.deepEqual(await tab.all('.ca-files-zero p, .ca-files-zero button'), ['这里还没有白板和文档', '新建白板', '新建文档', '看一块示例', '连接和诊断']);
+    assert.deepEqual(await tab.all('.ca-files-zero p, .ca-files-zero button'), ['这里还没有白板、文档和网页', '新建白板', '新建文档', '看一块示例', '连接和诊断']);
     await tab.tap('[data-create="markdown"]');
     assert.deepEqual(await tab.all('.ca-files-layer .ca-files-on'), ['文档']);
     await tab.evaluate(`document.querySelector('${NAME}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);

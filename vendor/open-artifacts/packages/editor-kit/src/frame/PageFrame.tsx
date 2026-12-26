@@ -1,44 +1,22 @@
 // 已修改（Coda Artifacts）：新增文件。一份网页放在页面上的样子：能跑就在隔离框里跑，跑起来之前和跑不起来时是替身。从白板的 HtmlView.tsx 搬来。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 给它网页的文字、「哪一处」和几样外面定的事，它负责从替身到活的：起跑（`start.ts`）、框和它的口子（`talk.ts`、`boot.ts`）、替身（`still.ts`）、
+ * 给它网页的文字、「哪一处」和几样外面定的事，它负责从替身到活的：起跑（`start.ts`、`starts.ts`）、框和它的口子（`run.ts`、`boot.ts`）、替身（`still.ts`）、
  * 下面那行小字、停掉以后的样子。
  *
- * - 框是客户端的隔离框：地址由宿主的 `cards` 能力给，内容是文件里的那一份。每跑一次换一个新的框，启动时要给它的写在 `name` 上。
+ * - 框是客户端的隔离框：地址由宿主的 `frames` 能力给，内容是文件里的那一份。每跑一次换一个新的框，启动时要给它的写在 `name` 上。
  * - 和框一直说着话：不回话的先藏起来，一直不回就停掉；说得太多、自己跳走的也停掉。看不见页面时不数（浏览器会让框歇着）。
- * - 框里说人点了链接，外面自己也核对一遍人是不是真动过手（`guards.ts` 的 `createOpenGate`）。
+ * - 框里说人点了链接，外面自己也核对一遍人是不是真动过手（`run.ts`）。
  * - 选中、缩放、点按给不给它、键盘还给谁、状态存到哪，都是外面的事。样式在 `frame.css`，类名以 `pf-` 开头。
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes } from 'react';
 import { RotateCw } from 'lucide-react';
-import type { BootGift } from './boot.ts';
-import { canRunAgain, createFloodGuard, createHeartbeat, createLeaving, createOpenGate, HEARTBEAT_MS, type StopReason } from './guards.ts';
+import { canRunAgain, type StopReason } from './guards.ts';
 import { pageKey } from './key.ts';
-import { wireKeyboard, type KeyboardHost } from './keyboard.ts';
-import { SPEAK_MS, starter, useStarts, type NotRunning } from './start.ts';
+import type { KeyboardHost } from './keyboard.ts';
+import { giftFor, runFrame, type FrameRun, type HandHost, type PageState } from './run.ts';
+import type { NotRunning } from './start.ts';
+import { starter, useStarts } from './starts.ts';
 import { drawStill, readPage, wireStill, type StaticPage } from './still.ts';
-import { isPortOffer, isSaveMessage, readPortMessage, type FrameMessage, type StateMessage } from './talk.ts';
-
-/** 网页自己存的状态（`boardEmbed`），存到哪由外面定。 */
-export interface PageState {
-  /** 现在存着的，JSON 文字。 */
-  value: string | undefined;
-  /** 最长几个字。 */
-  max: number;
-  /** 网页要存；回答收没收。 */
-  save(state: string): boolean;
-  /** 这一份是不是它自己存出来的（不用再告诉它）。 */
-  isOwn(state: string | undefined): boolean;
-  /** 还攒着没写的马上写。 */
-  flush(): void;
-}
-
-/** 和框里另带的那一段说话的一头（给出去的那一份带了 `hand` 才有人听，见 `boot.ts`）。 */
-export interface HandHost {
-  /** 框跑起来了：`say` 对它说。回答框没了时要做的。 */
-  open(say: (message: unknown) => void): () => void;
-  /** 它说来的。 */
-  hear(message: unknown): void;
-}
 
 export interface PageFrameProps {
   /** 网页的全文。 */
@@ -68,25 +46,20 @@ export interface PageFrameProps {
 
 /** 没在跑的时候说的话。 */
 const WHY: Record<NotRunning, string> = {
-  held: '上次打开时卡住过，这次先没跑',
-  offline: '后台没回应，先没跑',
+  held: '上次运行时卡住了，这次先没跑',
+  offline: '插件没回应，先没跑',
   unsaved: '还没存上，先没跑',
   empty: '还没跑起来',
   update: '更新 Coda 后，就能在这里运行',
   no: '这里还跑不了脚本',
 };
 const STOPPED: Record<StopReason, string> = {
-  navigated: '内容跳转到了其他页面。',
-  flooded: '发出的数据过多。',
-  silent: '内容已停止响应。',
-  keyboard: '内容持续占用键盘。',
+  navigated: '它跳去了别的地方。',
+  flooded: '它发来的东西太多。',
+  silent: '它一直没有回应。',
+  keyboard: '它一直抢键盘。',
 };
-/** 框载入完了，口子最多再等这么久，毫秒。 */
-const PORT_MS = 500;
-
 let ids = 0;
-/** 整个视图共用一个：几张卡片一起要开，也按一个算。 */
-const opening = createOpenGate();
 
 export function PageFrame(props: PageFrameProps) {
   const { text, title, size, style, scheme, stopped } = props;
@@ -115,7 +88,7 @@ export function PageFrame(props: PageFrameProps) {
   const up = mine?.up === true;
   const how: NotRunning | undefined = said && said.how !== 'go' ? said.how : !up && (mine || run?.late) ? 'empty' : undefined;
   const why = how && (page.scripted || how === 'held') ? WHY[how] : undefined;
-  const outside = up ? (missing === run!.n ? '有外部文件没加载' : undefined) : how && page.outside > 0 ? `有 ${page.outside} 个外部文件没加载` : undefined;
+  const outside = up ? (missing === run!.n ? '有素材没载入' : undefined) : how && page.outside > 0 ? `有 ${page.outside} 样素材没载入` : undefined;
   const words = [why, outside].filter(Boolean).join('，') || undefined;
   return (
     <>
@@ -176,8 +149,8 @@ function Stopped({ reason, button, onAgain }: { reason: StopReason; button: Page
   return (
     <div className="pf-stopped" role="note">
       <div>
-        <strong>嵌入内容已停止运行。</strong> {STOPPED[reason]}
-        {again ? null : ' 重新打开即可再次运行。'}
+        <strong>网页卡片先停下了。</strong> {STOPPED[reason]}
+        {again ? null : ' 重新打开这份文件，它会再运行。'}
       </div>
       {again ? (
         <button type="button" {...button} className="pf-again" onClick={onAgain}>
@@ -208,130 +181,36 @@ function Frame({ n, url, title, shown, props, state, onSeen, onMissing, onLoaded
 }) {
   const node = useRef<HTMLIFrameElement>(null);
   const [silent, setSilent] = useState(false);
-  /** 框里的网页手里的状态。 */
-  const given = useRef(state?.value);
-  const [name] = useState(() => {
-    const { state, keyboard } = props.current;
-    const gift: BootGift = { n, state: state?.value ?? null, max: state?.max ?? 0, keys: keyboard !== undefined };
-    return JSON.stringify(gift);
-  });
-  const port = useRef<MessagePort | null>(null);
+  const [name] = useState(() => giftFor({ n, state: props.current.state, keyboard: props.current.keyboard !== undefined }));
+  const run = useRef<FrameRun | null>(null);
   const on = useRef({ onSeen, onMissing, onLoaded, onEmpty });
   on.current = { onSeen, onMissing, onLoaded, onEmpty };
 
-  /** 外面的状态和网页手里的不一样，就告诉它。 */
-  const tellState = (): void => {
-    const now = props.current.state;
-    if (!now || port.current === null || now.value === given.current || now.isOwn(now.value)) return;
-    given.current = now.value;
-    const message: StateMessage = { boardEmbed: 'state', state: now.value ?? null };
-    node.current?.contentWindow?.postMessage(message, '*');
-  };
-
   // A layout effect, so the listeners are in place before the frame's bootstrap can post its port.
   useLayoutEffect(() => {
-    const frame = node.current!;
-    const flood = createFloodGuard();
-    const heartbeat = createHeartbeat();
-    let loads = 0;
-    let ended = false;
-    let speaks = false;
-    let closeHand: (() => void) | undefined;
-    // 口子没来：替身留着；晚来了照样算。口子来了、载入完了才换上，免得闪一下白。
-    let waiting = setTimeout(() => on.current.onSeen(false), SPEAK_MS);
-    const up = (): void => {
-      clearTimeout(waiting);
-      if (ended) return;
-      on.current.onLoaded();
-      on.current.onSeen(true);
-    };
-    const tell = (message: FrameMessage): void => {
-      if (!ended) port.current?.postMessage(message);
-    };
-    const stop = (reason: StopReason): void => {
-      if (ended) return;
-      keyboard?.release();
-      ended = true;
-      props.current.onStop(reason);
-    };
-    const keyboard = props.current.keyboard && wireKeyboard(frame, props.current.keyboard, { enter: (yes) => tell({ enter: yes }), stop: () => stop('keyboard') });
-
-    const leaving = createLeaving({ ask: (ping) => tell({ ping }), left: () => stop('navigated') });
-
-    const onPortMessage = (event: MessageEvent): void => {
-      if (ended) return;
-      if (flood.hit()) return stop('flooded');
-      const message = readPortMessage(event.data);
-      if (message === undefined) return;
-      if (message.kind === 'press') keyboard?.pressed(message.age);
-      else if (message.kind === 'key') keyboard?.escaped();
-      else if (message.kind === 'open') void (opening.pass() && props.current.onOpen(message.url));
-      else if (message.kind === 'missing') on.current.onMissing();
-      else if (message.kind === 'inside') props.current.hand?.hear(message.message);
-      else if (message.n < 0) leaving.echo(message.n);
-      else if (heartbeat.echo(message.n)) setSilent(false);
-    };
-    const onMessage = (event: MessageEvent): void => {
-      if (ended || event.source !== frame.contentWindow) return;
-      if (flood.hit()) return stop('flooded');
-      if (isPortOffer(event.data, n)) {
-        // Only the first offer is the bootstrap's (it runs before the page's code).
-        const offered = event.ports[0];
-        if (speaks || offered === undefined) return;
-        speaks = true;
-        port.current = offered;
-        offered.onmessage = onPortMessage;
-        tellState();
-        closeHand = props.current.hand?.open((message) => tell({ inside: message }));
-        clearTimeout(waiting);
-        if (loads > 0) up();
-        else waiting = setTimeout(up, SPEAK_MS);
-        return;
-      }
-      if (isSaveMessage(event.data) && props.current.state?.save(event.data.state)) given.current = event.data.state;
-    };
-    const onLoad = (): void => {
-      loads += 1;
-      if (speaks) return loads > 1 ? leaving.loaded() : up();
-      clearTimeout(waiting);
-      waiting = setTimeout(() => on.current.onEmpty(), PORT_MS);
-    };
-    const beats = setInterval(() => {
-      if (ended || port.current === null) return;
-      if (document.visibilityState === 'hidden') return heartbeat.rest();
-      const { verdict, ping } = heartbeat.beat();
-      if (verdict === 'stop') return stop('silent');
-      if (verdict === 'silent') {
-        setSilent(true);
-        keyboard?.release();
-      }
-      tell({ ping });
-    }, HEARTBEAT_MS);
-    const flush = (): void => props.current.state?.flush();
-
-    frame.addEventListener('load', onLoad);
-    window.addEventListener('message', onMessage);
-    window.addEventListener('pagehide', flush);
-    return () => {
-      ended = true;
-      clearTimeout(waiting);
-      clearInterval(beats);
-      leaving.close();
-      keyboard?.close();
-      closeHand?.();
-      if (port.current !== null) {
-        port.current.onmessage = null;
-        port.current.close();
-        port.current = null;
-      }
-      frame.removeEventListener('load', onLoad);
-      window.removeEventListener('message', onMessage);
-      window.removeEventListener('pagehide', flush);
-      flush();
-    };
+    const mine = runFrame(node.current!, {
+      n,
+      state: () => props.current.state,
+      keyboard: props.current.keyboard,
+      hand: () => props.current.hand,
+      on: {
+        up() {
+          on.current.onLoaded();
+          on.current.onSeen(true);
+        },
+        quiet: () => on.current.onSeen(false),
+        empty: () => on.current.onEmpty(),
+        missing: () => on.current.onMissing(),
+        silent: setSilent,
+        stop: (reason) => props.current.onStop(reason),
+        open: (url) => props.current.onOpen(url),
+      },
+    });
+    run.current = mine;
+    return () => mine.close();
   }, [n, props]);
 
-  useEffect(tellState, [state?.value]);
+  useEffect(() => run.current?.tellState(), [state?.value]);
 
   return (
     <iframe

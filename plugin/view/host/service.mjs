@@ -24,7 +24,7 @@ export class ServiceError extends Error {
 export async function failureOf(response) {
   const error = (await response.json().catch(() => null))?.error;
   const unknown = typeof error?.code === 'string' ? error.code === 'unavailable' : response.status >= 500;
-  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件模块回答 HTTP ${response.status}`, error?.paths), { unknown, status: response.status }, error?.unexpected ? { unexpected: true } : {});
+  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件出错了（HTTP ${response.status}）`, error?.paths), { unknown, status: response.status }, error?.unexpected ? { unexpected: true } : {});
 }
 
 // 浏览器自己的话（Failed to fetch、Load failed 之类）不写给人看，留在 cause 里。
@@ -66,12 +66,12 @@ async function ask(path, body, signal) {
   try {
     response = await fetch(SERVICE + path, { ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }), signal });
   } catch (error) {
-    throw unknown('连不上插件模块', error);
+    throw unknown('连不上插件', error);
   }
   if (!response.ok) throw await failureOf(response);
   try {
     return await response.json();
   } catch (error) {
-    throw unknown('读不出插件模块的回答', error);
+    throw unknown('读不出插件的回答', error);
   }
 }

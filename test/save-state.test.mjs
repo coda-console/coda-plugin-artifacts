@@ -1,6 +1,6 @@
 // 外壳栏的保存状态（plugin/view/host/save-state.mjs）：「改动没被收下」跟着编辑器报的搁置列表（editor-sync）走，撤销后列表变空，提示随之消失；
 // 原因优先用模块拒收那批时说的。编辑器还有没送出、没搁置的改动（pending 多于 parked）时不写「已保存」；暂时性的拒绝写在第一段「还没保存，正在重试」，
-// 下一次写成功或编辑器没有要送的了就清；写入结果不明时是「正在和模块核对」，对账完成才清；改的文档已被别处删掉时照实说不再重试。
+// 下一次写成功或编辑器没有要送的了就清；写入结果不明时是「正在核对」，对账完成才清；改的文档已被别处删掉时照实说不再重试。
 // 编辑器那一侧的搁置列表见 test/editor.test.mjs。unsaved()：换白板、重新打开前问不问（reload.mjs 的确认）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -27,7 +27,7 @@ test('拒收回执到达之后撤销：编辑器列出搁置时提示（用模�
   assert.equal(step({ type: 'snapshot', seq: 0, saved: true, problem: null }), '已保存');
   // 模块拒收一批（两个路径）；编辑器只把真正搁置的 a 列出来。
   step({ type: 'write-start' }, failed('too_many_elements', '白板最多 800 个元素', true, 'elements/a', 'elements/b'));
-  assert.equal(step(editor(parkedDoc('elements/a'))), '已保存 · 有 1 处改动模块没收下，不再重试：白板最多 800 个元素');
+  assert.equal(step(editor(parkedDoc('elements/a'))), '已保存 · 有 1 处改动插件没收下，不再重试：白板最多 800 个元素');
   // 撤销：编辑器的列表变空。没有新的写，提示也消失。
   assert.equal(step(editor()), '已保存');
 });
@@ -49,7 +49,7 @@ test('编辑器自己挡下的（refused）用编辑器的说法；暂时性的�
   const step = stepper();
   step({ type: 'snapshot', seq: 0, saved: true, problem: null });
   assert.equal(step(editor(parkedDoc('elements/a', 'Text over 20000 characters', true))), '已保存 · 有 1 处改动存不了，不再重试：Text over 20000 characters');
-  assert.equal(step({ type: 'write-start' }, failed('unavailable', '连不上', false, 'elements/c')), '还没保存，正在重试：改动没送到模块（连不上插件模块：连不上） · 有 1 处改动存不了，不再重试：Text over 20000 characters');
+  assert.equal(step({ type: 'write-start' }, failed('unavailable', '连不上', false, 'elements/c')), '还没存上，正在重试（连不上插件：连不上） · 有 1 处改动存不了，不再重试：Text over 20000 characters');
   assert.equal(step({ type: 'write-start' }, receipt(1, 'elements/c'), { type: 'saved', seq: 2 }), '已保存 · 有 1 处改动存不了，不再重试：Text over 20000 characters');
   assert.equal(step(editor()), '已保存');
 });
@@ -57,17 +57,17 @@ test('编辑器自己挡下的（refused）用编辑器的说法；暂时性的�
 test('几处以编辑器为准；同一路径后来写成功，模块的原因不再拿来用', () => {
   const step = stepper();
   step({ type: 'snapshot', seq: 0, saved: true, problem: null }, { type: 'write-start' }, failed('too_many_elements', '白板最多 800 个元素', true, 'elements/a'));
-  assert.match(step(editor(parkedDoc('elements/a'), parkedDoc('elements/b'))), /有 2 处改动模块没收下/);
+  assert.match(step(editor(parkedDoc('elements/a'), parkedDoc('elements/b'))), /有 2 处改动插件没收下/);
   step({ type: 'write-start' }, receipt(3, 'elements/b'), { type: 'saved', seq: 4 });
   // a 写成功了，编辑器又因别的原因把它搁置：用编辑器的说法。
   step({ type: 'write-start' }, receipt(5, 'elements/a'), { type: 'saved', seq: 6 });
-  assert.equal(step(editor(parkedDoc('elements/a', '另一个原因'))), '已保存 · 有 1 处改动模块没收下，不再重试：另一个原因');
+  assert.equal(step(editor(parkedDoc('elements/a', '另一个原因'))), '已保存 · 有 1 处改动插件没收下，不再重试：另一个原因');
 });
 
 test('页面重开（新的保存状态）不带上次的提示', () => {
   const before = stepper();
   before({ type: 'write-start' }, failed('invalid', '不是 OA 能读的元素', true, 'elements/a'));
-  assert.match(before(editor(parkedDoc('elements/a'))), /模块没收下/);
+  assert.match(before(editor(parkedDoc('elements/a'))), /插件没收下/);
   const reopened = stepper();
   assert.equal(reopened({ type: 'snapshot', seq: 0, saved: true, problem: null }), '已保存');
 });
@@ -78,11 +78,11 @@ test('冲突后等重试：第一段写明还没保存、正在重试，不出�
   step({ type: 'snapshot', seq: 0, saved: true, problem: null });
   // 人删一个元素，agent 刚改过它：编辑器发出（在途也算 pending），模块以 conflict 拒绝，编辑器留着它、退避后重发。
   assert.equal(step(waiting(1), { type: 'write-start' }), '保存中');
-  assert.equal(step(failed('conflict', 'elements/e3 已被别处改过', false, 'elements/e3')), '还没保存，正在重试：改动没送到模块（和别处的改动撞上了：elements/e3 已被别处改过）');
+  assert.equal(step(failed('conflict', 'elements/e3 已被别处改过', false, 'elements/e3')), '还没存上，正在重试（和别处的改动撞上了：elements/e3 已被别处改过）');
   // 退避期间人又改了别处：还是那一行，不是「已保存」。
-  assert.equal(step(waiting(2)), '还没保存，正在重试：改动没送到模块（和别处的改动撞上了：elements/e3 已被别处改过）');
+  assert.equal(step(waiting(2)), '还没存上，正在重试（和别处的改动撞上了：elements/e3 已被别处改过）');
   // 重发出去、还没回执：仍写着在重试（上一次的拒绝还没被成功的写盖过）。
-  assert.equal(step({ type: 'write-start' }), '还没保存，正在重试：改动没送到模块（和别处的改动撞上了：elements/e3 已被别处改过）');
+  assert.equal(step({ type: 'write-start' }), '还没存上，正在重试（和别处的改动撞上了：elements/e3 已被别处改过）');
   // 重试成功：回执到了、模块还没写回文件，是「保存中」；编辑器写完、模块写回，回到「已保存」。
   assert.equal(step(receipt(3, 'elements/e3')), '保存中');
   assert.equal(step(waiting(0)), '保存中');
@@ -92,8 +92,8 @@ test('冲突后等重试：第一段写明还没保存、正在重试，不出�
 test('log_failed 等暂时性的拒绝同样写在第一段；模块报的写回问题在时排在它后面', () => {
   const step = stepper();
   step({ type: 'snapshot', seq: 0, saved: true, problem: null }, waiting(1), { type: 'write-start' });
-  assert.equal(step(failed('log_failed', '磁盘满了', false, 'elements/a')), '还没保存，正在重试：改动没送到模块（操作记录写不进去：磁盘满了）');
-  assert.equal(step({ type: 'status', problem: { code: 'write_failed', message: '没有权限' } }), '写回失败：没有权限 · 还没保存，正在重试：改动没送到模块（操作记录写不进去：磁盘满了）');
+  assert.equal(step(failed('log_failed', '磁盘满了', false, 'elements/a')), '还没存上，正在重试（版本记录写不进去：磁盘满了）');
+  assert.equal(step({ type: 'status', problem: { code: 'write_failed', message: '没有权限' } }), '没写进文件：没有权限 · 还没存上，正在重试（版本记录写不进去：磁盘满了）');
 });
 
 test('编辑器攒批、还没发出：模块里什么都没变，栏上也是「保存中」；只剩搁置的改动时照旧「已保存」加搁置提示', () => {
@@ -109,39 +109,39 @@ test('编辑器攒批、还没发出：模块里什么都没变，栏上也是�
 test('被拒后撤销了那处改动：编辑器没有要送的了，「正在重试」随之消失', () => {
   const step = stepper();
   step({ type: 'snapshot', seq: 0, saved: true, problem: null }, waiting(1), { type: 'write-start' }, failed('unavailable', '连不上', false, 'elements/a'));
-  assert.equal(step(waiting(1)), '还没保存，正在重试：改动没送到模块（连不上插件模块：连不上）');
+  assert.equal(step(waiting(1)), '还没存上，正在重试（连不上插件：连不上）');
   assert.equal(step(waiting(0)), '已保存');
 });
 
 // 0.1.2 第 3 块 #2：一批写结果不明（可能已经进了模块），对账成功之前栏上不能写「已保存」。
-test('写入结果不明：第一段是「正在和模块核对」，成功的写、编辑器没有要送的了都不清掉它；对账完成（checked）才回到上面的判断', () => {
+test('写入结果不明：第一段是「正在核对」，成功的写、编辑器没有要送的了都不清掉它；对账完成（checked）才回到上面的判断', () => {
   const step = stepper();
   step({ type: 'snapshot', seq: 0, saved: true, problem: null }, waiting(1), { type: 'write-start' });
   const unknown = { ...failed('unavailable', '45 秒内没送到', false, 'elements/e3'), unknown: true };
-  const checking = '正在和模块核对：不知道改动送到没有（连不上插件模块：45 秒内没送到）';
+  const checking = '正在核对：还不知道改动送到没有（连不上插件：45 秒内没送到）';
   assert.equal(step(unknown), checking);
   assert.equal(step(waiting(0)), checking);
   assert.equal(step({ type: 'write-start' }, receipt(2, 'elements/e4'), { type: 'saved', seq: 2 }), checking);
   // 又被暂时拒绝一批：核对仍在第一段。
   assert.equal(step({ type: 'write-start' }, failed('conflict', 'elements/e5 已被别处改过', false, 'elements/e5')), checking);
-  assert.equal(step({ type: 'checked' }), '还没保存，正在重试：改动没送到模块（和别处的改动撞上了：elements/e5 已被别处改过）');
+  assert.equal(step({ type: 'checked' }), '还没存上，正在重试（和别处的改动撞上了：elements/e5 已被别处改过）');
   assert.equal(step(waiting(0)), '已保存');
   // 模块报的写回问题在时，核对排在它后面。
   step({ type: 'write-start' }, unknown, { type: 'status', problem: { code: 'write_failed', message: '没有权限' } });
-  assert.equal(step(), `写回失败：没有权限 · ${checking}`);
+  assert.equal(step(), `没写进文件：没有权限 · ${checking}`);
 });
 
 // 0.1.2 第 3 块 #3：update 改的文档已被别处删掉（missing_document），编辑器丢掉这处改动、不再重试。
 test('改的文档已被别处删掉：单条的批不写「正在重试」，照实说不再重试，别的写成功也不清；多条的批编辑器会拆开重发，照旧是「正在重试」', () => {
   const step = stepper();
   step({ type: 'snapshot', seq: 0, saved: true, problem: null }, waiting(1), { type: 'write-start' });
-  const dropped = { ...failed('missing_document', '要改的文档已经不在了：elements/e8，整批没有写入', false, 'elements/e8'), dropped: true };
-  const note = '有改动没存下，不再重试：改的元素已被别处删掉：要改的文档已经不在了：elements/e8，整批没有写入';
+  const dropped = { ...failed('missing_document', '要改的那几处已经不在了：elements/e8，整批没有写入', false, 'elements/e8'), dropped: true };
+  const note = '有改动没存上，不再重试：改的元素已被别处删掉：要改的那几处已经不在了：elements/e8，整批没有写入';
   assert.equal(step(dropped), `保存中 · ${note}`);
   assert.equal(step(waiting(0)), `已保存 · ${note}`);
   assert.equal(step({ type: 'write-start' }, receipt(1, 'elements/e3'), { type: 'saved', seq: 1 }), `已保存 · ${note}`);
-  assert.equal(step(waiting(2), { type: 'write-start' }, failed('missing_document', '要改的文档已经不在了：elements/e8', false, 'elements/e8', 'elements/e3')),
-    `还没保存，正在重试：改动没送到模块（改的元素已被别处删掉：要改的文档已经不在了：elements/e8） · ${note}`);
+  assert.equal(step(waiting(2), { type: 'write-start' }, failed('missing_document', '要改的那几处已经不在了：elements/e8', false, 'elements/e8', 'elements/e3')),
+    `还没存上，正在重试（改的元素已被别处删掉：要改的那几处已经不在了：elements/e8） · ${note}`);
 });
 
 // 第三轮评审 #4：对账的快照不推进事件流的位置，之后会补发比它旧的事件；旧的 saved 不把已确认的写回序号拉回去。
@@ -160,7 +160,7 @@ test('对账的快照（已写回）先到，随后补发序号更小的 change�
 });
 
 // 0.1.2 第 4 块：换一个白板、重新打开前问不问（reload.mjs 的确认）。unsaved() 为 null 就直接跳；settling 是还在送、等得到的，lost 是存不了、切换会丢掉的。
-test('unsaved：已保存是 null；保存中（编辑器攒着没发的、这一页的写没回执的、模块收下了还没写回的）、正在重试、正在和模块核对都是 settling', () => {
+test('unsaved：已保存是 null；保存中（编辑器攒着没发的、这一页的写没回执的、模块收下了还没写回的）、正在重试、正在核对都是 settling', () => {
   const state = saveState();
   const step = (...events) => {
     for (const event of events) state.take(event);
@@ -194,7 +194,7 @@ test('unsaved：被搁置的改动是 lost（等不到）；改的文档已被�
   assert.equal(step(editor()), null);
   // 编辑器把待发清零了，但改动没存下：不是「已存下」。
   step(waiting(1), { type: 'write-start' });
-  assert.deepEqual(step({ ...failed('missing_document', '要改的文档已经不在了', false, 'elements/e8'), dropped: true }, waiting(0)), { settling: false, lost: 1, held: false });
+  assert.deepEqual(step({ ...failed('missing_document', '要改的那几处已经不在了', false, 'elements/e8'), dropped: true }, waiting(0)), { settling: false, lost: 1, held: false });
   assert.deepEqual(step({ type: 'write-start' }, receipt(1, 'elements/e3'), { type: 'saved', seq: 1 }), { settling: false, lost: 1, held: false });
 });
 
@@ -222,7 +222,7 @@ const receiptAt = (epoch, seq, ...paths) => ({ type: 'write-end', receipt: { epo
 test('同一纪元里比已知回执旧的快照：不拉回「已保存」；事件流补上、写回确认后才是「已保存」', () => {
   const step = stepper();
   step(settled(E1, 3), { type: 'write-start' }, { type: 'write-failed', error: { code: 'unavailable', message: '超时' }, paths: ['elements/a'], unknown: true });
-  assert.match(step(editor()), /^正在和模块核对/);
+  assert.match(step(editor()), /^正在核对/);
   // 另一批写成功，序号 5 的回执先到；对账取到的序号 3 的快照这时才到。
   step({ type: 'write-start' }, receiptAt(E1, 5, 'elements/b'));
   assert.equal(step(settled(E1, 3), { type: 'checked' }), '保存中');
@@ -250,7 +250,7 @@ test('旧 status 在快照之后到：不盖掉快照的状态；快照比 statu
   assert.equal(state.problem(), null);
   assert.equal(state.unsaved(), null);
   state.take({ type: 'status', epoch: E1, seq: 8, problem: bad });
-  assert.equal(state.text(), '写回失败：没有权限');
+  assert.equal(state.text(), '没写进文件：没有权限');
   assert.deepEqual(state.problem(), bad);
   // 快照取得早、到得晚（序号 7 比 status 的 8 旧）：问题仍在。
   state.take(settled(E1, 7));
@@ -311,10 +311,10 @@ test('旧纪元的成功和失败回执不结束现在的写、不改拒收原�
   assert.equal(step(lost), '已保存', '失败没带纪元，按发出时的纪元判断');
   step(start, lost, start, failed('invalid', '当前原因', true, 'elements/b'), editor(parkedDoc('elements/b')));
   const before = step(start);
-  assert.match(before, /^保存中 · 有改动没存下.*当前原因/);
+  assert.match(before, /^保存中 · 有改动没存上.*当前原因/);
   assert.equal(step(receiptAt(E1, 10, 'elements/b')), before);
   assert.equal(step({ ...failed('conflict', '旧失败'), epoch: E1 }), before);
-  assert.match(step(receiptAt(E2, 1, 'elements/c')), /^已保存 · 有改动没存下.*当前原因/);
+  assert.match(step(receiptAt(E2, 1, 'elements/c')), /^已保存 · 有改动没存上.*当前原因/);
 });
 
 test('文字的写对不上依据（merging）：合并后会马上重交，仍是「保存中」，不写成撞上了、正在重试', () => {
@@ -327,21 +327,30 @@ test('文字的写对不上依据（merging）：合并后会马上重交，仍�
 test('原因已经是同样的话开头时不说两遍；浏览器自己的英文不写给人看，留在 cause 里', async (t) => {
   const step = stepper();
   step({ type: 'snapshot', seq: 0, saved: true, problem: null }, { type: 'write-start' });
-  assert.equal(step(failed('unavailable', '连不上插件模块', false, 'elements/a')), '还没保存，正在重试：改动没送到模块（连不上插件模块）');
+  assert.equal(step(failed('unavailable', '连不上插件', false, 'elements/a')), '还没存上，正在重试（连不上插件）');
 
   const real = globalThis.fetch;
   t.after(() => { globalThis.fetch = real; });
   globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };
-  await assert.rejects(call('files/open'), (error) => error.message === '连不上插件模块' && error.unknown === true && error.cause.message === 'Failed to fetch');
+  await assert.rejects(call('files/open'), (error) => error.message === '连不上插件' && error.unknown === true && error.cause.message === 'Failed to fetch');
   globalThis.fetch = async () => { throw new Error('45 秒内没送到'); };
-  await assert.rejects(call('files/open'), { message: '连不上插件模块：45 秒内没送到' });
+  await assert.rejects(call('files/open'), { message: '连不上插件：45 秒内没送到' });
   globalThis.fetch = async () => ({ ok: true, json: async () => JSON.parse('<html>') });
-  await assert.rejects(call('files/open'), { message: '读不出插件模块的回答' });
+  await assert.rejects(call('files/open'), { message: '读不出插件的回答' });
 });
 
 test('合并后超过上限、写回停着：栏上说原因，不说已保存，人接着删的字算「模块收下了还没进文件」', () => {
   const step = stepper();
-  const message = '文档超过 2 MB，暂时没写进文件；删短就会自己写回去';
+  const message = '文档超过 2 MB，暂时没写进文件；删短就会自己写进去';
   assert.equal(step({ type: 'snapshot', seq: 0, saved: false, problem: { code: 'unwritable', message } }), message);
   assert.equal(step({ type: 'write-start' }, receipt(1, 'text/body')), message);
+});
+
+test('网页改得太大：说多大、最多多大，不说成文件读不了；改小了就没了', () => {
+  const state = saveState();
+  state.take({ type: 'snapshot', epoch: 'e', seq: 1, saved: true, problem: null });
+  state.take({ type: 'status', epoch: 'e', seq: 2, problem: { code: 'bad_file', message: '这个网页有 9.1 MB，最大 8 MB', tooLarge: { bytes: 9, max: 8 } } });
+  assert.equal(state.text(), '这个网页有 9.1 MB，最大 8 MB，画面还是原来那份');
+  state.take({ type: 'status', epoch: 'e', seq: 3, problem: null });
+  assert.equal(state.text(), '已保存');
 });

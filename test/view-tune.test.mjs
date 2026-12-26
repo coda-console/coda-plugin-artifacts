@@ -74,7 +74,7 @@ test('面板挂着的批注删了：停在最后的样子等界面收走，之�
   await onDisk(DOC);
 });
 
-test('两块面板前后脚采纳：前一次没落定，后一块不交；之后按新的正文再看一眼，撤销按发起先后倒着退', async (t) => {
+test('两块面板前后脚采纳：前一次没落定，后一块不交；改的是别处，落定了接着写进去，撤销按发起先后倒着退', async (t) => {
   const { net, open, stored, onDisk } = await setup(t);
   const page = await open();
   await draw(page, 0.6);
@@ -91,13 +91,9 @@ test('两块面板前后脚采纳：前一次没落定，后一块不交；之�
   assert.equal(commits(), 1, '前一次还在路上，后一次就交了');
   release();
   await Promise.all([first, second]);
-  await onDisk(short(DOC));
-  assert.equal(other.state().news, format.words.stale);
-
-  await waitFor(() => other.state().ready, '按现在的正文重算');
-  await other.adopt();
   const both = short(DOC).replace('第四段。', '四。');
   await onDisk(both);
+  assert.deepEqual([other.state().news, commits()], [null, 2]);
   assert.equal(page.steps(), 2);
   page.undo();
   await onDisk(short(DOC));

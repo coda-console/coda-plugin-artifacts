@@ -48,7 +48,7 @@ export interface LineFacts {
 export function threadLine(thread: CommentThread, { unsent, delivery, sendable, queued, drafted }: LineFacts): ThreadLine | null {
   if (thread.status !== 'open' || thread.messages.at(-1)?.author.kind !== 'person') return null;
   if (delivery && !delivery.ok) return { text: delivery.text, ...(sendable ? { action: 'retry' as const } : {}) };
-  if (unsent) return sendable ? { text: '先记着，还没发给助手', action: 'send' } : null;
+  if (unsent) return sendable ? { text: '先记下了，还没发给助手', action: 'send' } : null;
   const status = thread.agent?.status;
   if (status !== 'pending' && status !== 'delivered') return null;
   if (thread.agent?.drafted) return { text: drafted };

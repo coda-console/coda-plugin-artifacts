@@ -14,7 +14,7 @@ import { sleep, waitFor, workspaceOf } from './mock-coda.mjs';
 
 const page = (globalThis.__adoptPage = { session: null, keys: null });
 const EDITOR = 'whiteboard-editor/src/';
-const load = editorSource({
+const STUBS = {
   'ui/src/index': 'export const toast = { add() {} };',
   [`${EDITOR}services/session`]: 'export const session = () => globalThis.__adoptPage.session, maybeSession = session;',
   // 视角默认不动；测“让开再放回去”的用例给一个自己的替身（`globalThis.__adoptPage.viewport`）。
@@ -28,7 +28,8 @@ const load = editorSource({
   [`${EDITOR}services/storage-scope`]: 'export const boardScope = () => String(Math.random());',
   [`${EDITOR}tools/gesture`]: 'export const isGestureKey = () => false;',
   [`${EDITOR}lib/fonts`]: 'export const onBoardFontsLoaded = () => () => {};',
-});
+};
+const load = editorSource(STUBS);
 /** 按编号查一次采纳的请求。 */
 export const LOOKUP = /\/operations\/[^/]+$/;
 globalThis.window ??= new EventTarget();
@@ -40,8 +41,17 @@ const { changeElements, useBoard } = await load(`${EDITOR}state/board`);
 const { useHistory } = await load(`${EDITOR}state/history`);
 const { boardVersion, liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
 export const core = await load('whiteboard-core/src/index');
+export const { surfaceRef } = await load(`${EDITOR}canvas/surface`);
 export const { useCamera } = await load(`${EDITOR}state/camera`);
 export const { useSelection } = await load(`${EDITOR}state/selection`);
+/** 报「正看着哪」的那一个；它带进来的批注层、画圈要页面，这里用不到。 */
+export const { sightNow } = await editorSource({
+  ...STUBS,
+  'editor-kit/src/focus/index': 'export const createPointed = () => null;',
+  [`${EDITOR}collab/comments`]: 'export const useComments = {};',
+  [`${EDITOR}collab/say-words`]: 'export const typedPick = () => null;',
+  [`${EDITOR}services/navigation`]: 'export const contentBounds = () => null, glideToReveal = () => {};',
+})(`${EDITOR}collab/focus`);
 export { boardVersion, changeElements, useBoard };
 
 // 同步只问字体载入没有；别处按“没有 document”走（文字宽度用估的）。

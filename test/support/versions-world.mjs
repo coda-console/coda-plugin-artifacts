@@ -7,9 +7,9 @@ export const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const WHO = {
   owner: { kind: 'person', id: 'owner', name: '我' },
-  other: { kind: 'person', id: 'person:s2', name: '我（别的会话）' },
+  other: { kind: 'person', id: 'person:s2', name: '你（别的会话）' },
   agent: { kind: 'agent', id: 'agent:s1', name: '助手' },
-  external: { kind: 'agent', id: 'external', name: '外部改动' },
+  external: { kind: 'agent', id: 'external', name: '别处' },
   system: { kind: 'system', id: 'system', name: '初始版本' },
 };
 const START = Date.UTC(2026, 11, 24);

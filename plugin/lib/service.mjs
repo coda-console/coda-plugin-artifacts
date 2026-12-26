@@ -25,19 +25,20 @@
 //   POST /files/<编号>/history/diff       { version, path } → { path, op, before, after }：列表上包含这一版的那一条之前、这一版之后
 //   POST /files/<编号>/history/restore    { session, version, current, paths? } → { version, changed }：恢复，记为 person
 //   GET  /files/<编号>/changes?session=<会话>  { since, current, others, earlierGone? }：这个视图上次看到的版本之后，别人改了哪些（按谁分组）；只读，不动位置
-//   POST /cards/start  { file, card, version?, run, turn, key, watching?, force? } → { go, path?, wait?, changed?, late? }：网页卡片要跑之前核对内容、记一笔，写进盘了才答 go 和地址（pages.mjs、cards.mjs）
-//   POST /cards/watch  { run, turn, watching } → {}：这一页还在观察哪几张，空的就是都稳定了、划掉
-//   POST /cards/pulse  { run } → {}：观察期间报一声到
-//   GET  /cards/hold/<run>  一直挂着、什么都不写的流：断开时据最近一次报到，认这一页是好好关掉的还是卡死了
+//   POST /frames/start  { file, card?, version?, run, turn, key, watching?, force? } → { go, path?, wait?, changed?, late? }：网页（卡片，不给 card 是整页）要跑之前核对内容、记一笔，写进盘了才答 go 和地址（pages.mjs、frames.mjs）
+//   POST /frames/watch  { run, turn, watching } → {}：这一页还在观察哪几张，空的就是都稳定了、划掉
+//   POST /frames/pulse  { run } → {}：观察期间报一声到
+//   GET  /frames/hold/<run>  一直挂着、什么都不写的流：断开时据最近一次报到，认这一页是好好关掉的还是卡死了
 //   GET  /files/<编号>/cards/<元素>/<指纹或版本>/index.html  那张卡片的网页，给客户端的隔离框取；这个文件夹里别的一律 404（pages.mjs）
+//   GET  /files/<编号>/page/<指纹或版本>/index.html  整个文件就是一份网页的，同上；同一个文件夹下别的路径是它旁边的样式、脚本、图片、字体，不给的 404
 //   POST /files/<编号>/seen        { session, version? } → { since, current }：把这个视图「看到哪了」前移到 version（不给就是现在的最新版本），只往前
 import { documentHash } from './buffer.mjs';
-import { createCards } from './cards.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
 import { focusFor } from './focus.mjs';
 import { boardFormat } from './formats/board.mjs';
 import { formatNamed } from './formats/index.mjs';
+import { createFrames } from './frames.mjs';
 import { changesSince, notesOf, withSummary } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt, withInputs } from './history.mjs';
 import { createPages } from './pages.mjs';
@@ -51,9 +52,9 @@ export const json = (value, status = 200) => new Response(JSON.stringify(value),
 export function failure(error) {
   // unexpected：不是我们拼的句子，页面不把它写进诊断报告（屏幕上照旧显示）。
   if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: String(error?.message ?? error), unexpected: true } }, 500);
-  const { code, message, paths, current } = error;
+  const { code, message, paths, current, tooLarge } = error;
   // HTTP 状态取错误码表（errors.mjs 的 ERRORS）；表里没有、或不经服务回答的码（http 为 null）答 500。
-  return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}) } }, ERRORS[code]?.http ?? 500);
+  return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}), ...(tooLarge ? { tooLarge } : {}) } }, ERRORS[code]?.http ?? 500);
 }
 
 export async function readBody(request) {
@@ -141,14 +142,14 @@ function events(buffer, id, url, signal, leave) {
   return new Response(stream, { headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' } });
 }
 
-/** 网页卡片起跑期间挂着的那条连接（cards.mjs）。先写一行，好让回答马上到页面。 */
-function hold(cards, run, signal) {
+/** 隔离框里的网页起跑期间挂着的那条连接（frames.mjs）。先写一行，好让回答马上到页面。 */
+function hold(frames, run, signal) {
   let told = false;
   const gone = () => {
     if (told) return;
     told = true;
     signal.removeEventListener('abort', gone);
-    cards.gone(run).catch(() => {});
+    frames.gone(run).catch(() => {});
   };
   const stream = new ReadableStream({
     start(controller) {
@@ -164,13 +165,13 @@ function hold(cards, run, signal) {
 // 人（视图）的批注操作：请求体 → 批注接口（comments.mjs）的调用。回答 { thread }（remove 为 { thread: null }）。
 const COMMENT_ACTIONS = {
   create: (comments, id, body) => comments.create(id, body),
-  reply: (comments, id, { thread, text, to }) => comments.reply(id, thread, text, { to }),
+  reply: (comments, id, { thread, text, to, look, operation }) => comments.reply(id, thread, text, { to, look, operation }),
   edit: (comments, id, { thread, message, text, to }) => comments.edit(id, thread, message, text, { to }),
   react: (comments, id, { thread, message, emoji, on }) => comments.react(id, thread, message, emoji, on === true),
   resolve: (comments, id, { thread, resolved }) => comments.setResolved(id, thread, resolved === true),
   move: (comments, id, { thread, anchor, location, from, was }) => comments.move(id, thread, anchor, location, from, was),
   remove: (comments, id, { thread, message }) => comments.remove(id, thread, message),
-  send: (comments, id, { thread, session, to, view, messageId }) => comments.send(id, thread, { session, to, view, messageId }),
+  send: (comments, id, { thread, session, to, view, messageId, operation }) => comments.send(id, thread, { session, to, view, messageId, operation }),
 };
 
 // 人（视图）的队列操作：请求体 → 批注接口（comments.mjs）的调用。回答见 docs/module-api.md 第 10 节「待交队列」。
@@ -254,8 +255,8 @@ async function viewSeen(seen, state, id, { session, version }) {
 /** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。 */
 export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), focus = focusFor(buffer) } = {}) {
   const runtime = runtimeFor(buffer, state);
-  const cards = createCards({ state });
-  const pages = createPages({ buffer, state, cards });
+  const frames = createFrames({ state });
+  const pages = createPages({ buffer, state, frames });
   const tucked = createTucked(state);
   return async (request, { signal }) => {
     const url = new URL(request.url);
@@ -276,12 +277,12 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         else await tucked.set(name, body.tucked, body);
         return json({});
       }
-      if (files === 'cards' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : cards)[id](await readBody(request)));
-      if (files === 'cards' && request.method === 'GET' && id === 'hold' && rest.length === 0) return hold(cards, action, signal);
-      // 这一支到此为止：框里的网页够得着它自己那个文件夹，不许往下落到别的路由。
-      if (files === 'files' && action === 'cards') {
+      if (files === 'frames' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : frames)[id](await readBody(request)));
+      if (files === 'frames' && request.method === 'GET' && id === 'hold' && rest.length === 0) return hold(frames, action, signal);
+      // 这两支到此为止：框里的网页够得着它自己那个文件夹，不许往下落到别的路由。
+      if (files === 'files' && (action === 'cards' || action === 'page')) {
         if (request.method !== 'GET') throw new BufferError('not_found', '没有这个地址');
-        return await pages.answer(id, rest);
+        return await (action === 'cards' ? pages.card(id, rest) : pages.whole(id, rest, signal));
       }
       if (files === 'files' && action === 'comments' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(COMMENT_ACTIONS, rest[0])) {
         return json({ thread: await comments.forView(id, await COMMENT_ACTIONS[rest[0]](comments, id, await readBody(request))) });

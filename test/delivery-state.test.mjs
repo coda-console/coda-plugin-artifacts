@@ -9,7 +9,7 @@ const sessions = [{ id: 's1', title: '架构梳理', current: true }, { id: 's2'
 
 test('送到：写明送进了哪个会话、会话闲着时要到那里发一句话它才读到、时间；不能重发', () => {
   assert.deepEqual(deliveryState({ to: 's1', result: 'told', at: at(11, 9, 5) }, { sessions, now }), {
-    ok: true, retry: false, text: '已送进「架构梳理」：会话闲着时不会自己处理，到那个会话里发一句话，它就会读到 · 09:05',
+    ok: true, retry: false, text: '已送到「架构梳理」：到那个会话里说一句话，助手才会读到 · 09:05',
   });
 });
 

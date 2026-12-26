@@ -60,7 +60,7 @@ test('视图代码里没有 location.reload(', async () => {
   for (const name of files) assert.ok(!(await readFile(join(view, name), 'utf8')).includes('location.reload('), name);
 });
 
-// 0.1.2 第 4 块：换一个文件、重新打开前，编辑器里还有没保存的改动就先页内确认（不用 confirm()：视图的框没有 allow-modals）。
+// 0.1.2 第 4 块：换一个文件、重新打开前，编辑器里还有没存上的改动就先页内确认（不用 confirm()：视图的框没有 allow-modals）。
 // 保存状态用可控的 `unsaved`、`status`，不靠固定等待：改它之后调 refresh()，就像外壳在保存状态变了时做的。
 const settling = { settling: true, lost: 0 };
 const confirming = (initial = null) => {
@@ -80,15 +80,15 @@ const confirming = (initial = null) => {
 
 test('确认的文字：写明会丢、现在的状态；存不了的也说；没有「等保存完」可选时不给这一项', () => {
   const both = leaveNotice({ info: { settling: true, lost: 2 }, status: '保存中 · 有 2 处改动存不了，不再重试：太长', waiting: false });
-  assert.equal(both.text, '还有改动没保存完，有 2 处改动存不了、不会再重试。现在重新打开，没保存的改动会丢掉（保存中 · 有 2 处改动存不了，不再重试：太长）。');
+  assert.equal(both.text, '还有改动没保存完，有 2 处改动存不了、不会再重试。现在重新打开，没存上的改动会丢掉（保存中 · 有 2 处改动存不了，不再重试：太长）。');
   assert.deepEqual(both.choices.map((choice) => choice.label), ['放弃改动，现在重新打开', '取消'], '有存不了的：等不到，不提供「等」');
   const plain = leaveNotice({ info: settling, status: '保存中', waiting: false });
   assert.deepEqual(plain.choices.map((choice) => choice.label), ['等保存完再重新打开', '放弃改动，现在重新打开', '取消']);
   const lostOnly = leaveNotice({ info: { settling: false, lost: 1 }, status: '已保存 · 有 1 处改动存不了，不再重试：x', waiting: false });
-  assert.match(lostOnly.text, /^有 1 处改动存不了、不会再重试。现在重新打开，没保存的改动会丢掉/);
+  assert.match(lostOnly.text, /^有 1 处改动存不了、不会再重试。现在重新打开，没存上的改动会丢掉/);
   assert.deepEqual(lostOnly.choices.map((choice) => choice.id), ['discard', 'cancel']);
-  const waiting = leaveNotice({ info: settling, status: '还没保存，正在重试：改动没送到模块（连不上）', waiting: true });
-  assert.equal(waiting.text, '正在等改动保存完，保存好就重新打开（还没保存，正在重试：改动没送到模块（连不上））。');
+  const waiting = leaveNotice({ info: settling, status: '还没存上，正在重试（连不上）', waiting: true });
+  assert.equal(waiting.text, '正在等改动保存完，保存好就重新打开（还没存上，正在重试（连不上））。');
   assert.deepEqual(waiting.choices.map((choice) => choice.label), ['放弃改动，现在重新打开', '取消']);
 });
 
@@ -105,7 +105,7 @@ test('有没保存的改动：不跳，出现确认；取消后什么都不发�
   const { location, model, control, open, choose, asked } = confirming(settling);
   control.confirmReopen();
   assert.deepEqual(location.calls, []);
-  assert.match(open().text, /^还有改动没保存完。现在重新打开，没保存的改动会丢掉/);
+  assert.match(open().text, /^还有改动没保存完。现在重新打开，没存上的改动会丢掉/);
   choose('cancel');
   assert.equal(asked.at(-1), null);
   model.unsaved = null; // 保存好了
@@ -152,7 +152,7 @@ test('等的过程中变成存不了：不无声地等，退回确认（不再�
   control.confirmReopen();
   choose('wait');
   // 一直在重试：仍在等，但确认开着、写着现在的状态。
-  model.status = '还没保存，正在重试：改动没送到模块（连不上插件模块）';
+  model.status = '还没存上，正在重试（连不上插件）';
   control.refresh();
   assert.match(open().text, /^正在等改动保存完/);
   assert.match(open().text, /正在重试/);
@@ -161,7 +161,7 @@ test('等的过程中变成存不了：不无声地等，退回确认（不再�
   model.unsaved = { settling: false, lost: 1 };
   model.status = '已保存 · 有 1 处改动存不了，不再重试：太长';
   control.refresh();
-  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在重新打开，没保存的改动会丢掉/);
+  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在重新打开，没存上的改动会丢掉/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   assert.deepEqual(location.calls, []);
   // 之后又有改动在送，存不了的还在：不提供「等」（等不到），仍不跳。
@@ -233,10 +233,10 @@ test('等保存时改的元素被别处删掉（编辑器报 dropped、把待发
   control.confirmReopen();
   choose('wait');
   assert.match(open().text, /^正在等改动保存完/);
-  // 这一批被模块认作文档已被删掉：编辑器丢掉这处改动，待发清零，保存状态里是「有改动没存下，不再重试」。
-  const dropped = { type: 'write-failed', error: { code: 'missing_document', message: '要改的文档已经不在了：elements/e8' }, paths: ['elements/e8'], dropped: true };
+  // 这一批被模块认作文档已被删掉：编辑器丢掉这处改动，待发清零，保存状态里是「有改动没存上，不再重试」。
+  const dropped = { type: 'write-failed', error: { code: 'missing_document', message: '要改的那几处已经不在了：elements/e8' }, paths: ['elements/e8'], dropped: true };
   send(dropped, { type: 'editor-sync', pending: 0, parked: [] });
-  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在重新打开，没保存的改动会丢掉（已保存 · 有改动没存下，不再重试/);
+  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在重新打开，没存上的改动会丢掉（已保存 · 有改动没存上，不再重试/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   assert.deepEqual(location.calls, []);
   t.mock.timers.tick(STUCK_MS);
@@ -245,7 +245,7 @@ test('等保存时改的元素被别处删掉（编辑器报 dropped、把待发
   assert.equal(open(), null);
 });
 
-test('等保存时模块收下了改动却报写回失败（编辑器已无待发）：不当成保存好，不跳，说明改动只留在插件里；问题解除、写回后才算存下', async (t) => {
+test('等保存时模块收下了改动却报没写进文件（编辑器已无待发）：不当成保存好，不跳，说明改动只留在插件里；问题解除、写回后才算存下', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { location, control, send, open, choose, ids } = withSaveState();
   send({ type: 'editor-sync', pending: 1, parked: [] }, { type: 'write-start' });
@@ -256,32 +256,32 @@ test('等保存时模块收下了改动却报写回失败（编辑器已无待�
   assert.match(open().text, /^正在等改动保存完/, '收下了还没写回：照常等');
   send({ type: 'status', problem: { code: 'write_failed', message: '没有权限' } });
   assert.deepEqual(location.calls, []);
-  assert.match(open().text, /^改动已由插件收下，还没写进白板文件。现在重新打开不会丢它们（写回失败：没有权限）/);
+  assert.match(open().text, /^改动已由插件收下，还没写进白板文件。现在重新打开不会丢它们（没写进文件：没有权限）/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   // 问题解除、写回成功：这才是存下了，之前选过「等」不算数（已退回确认），要用户再选。
   send({ type: 'status', problem: null }, { type: 'saved', seq: 1 });
   assert.deepEqual(location.calls, []);
-  assert.match(open().text, /^等保存的时候有改动没存下，不自动重新打开了。其余的已经保存好，可以重新打开。/);
+  assert.match(open().text, /^等保存的时候有改动没存上，不自动重新打开了。其余的已经保存好，可以重新打开。/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   assert.equal(open().choices[0].label, '重新打开', '没有会丢的了，不叫「放弃改动」');
 });
 
-test('等的时候 A 被丢弃、B 还在待发：作废这次等待回到确认；B 随后写回成功仍保留 dropped、不跳，确认里写明有改动没存下', async (t) => {
+test('等的时候 A 被丢弃、B 还在待发：作废这次等待回到确认；B 随后写回成功仍保留 dropped、不跳，确认里写明有改动没存上', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { location, control, send, open, choose, ids } = withSaveState();
   send({ type: 'editor-sync', pending: 2, parked: [] }, { type: 'write-start' });
   control.confirmReopen();
   choose('wait');
   // A 被模块认作文档已被删掉、编辑器丢掉它；B 还在待发（pending 1）。
-  const dropped = { type: 'write-failed', error: { code: 'missing_document', message: '要改的文档已经不在了：elements/a' }, paths: ['elements/a'], dropped: true };
+  const dropped = { type: 'write-failed', error: { code: 'missing_document', message: '要改的那几处已经不在了：elements/a' }, paths: ['elements/a'], dropped: true };
   send(dropped, { type: 'editor-sync', pending: 1, parked: [] });
-  assert.match(open().text, /^还有改动没保存完，有 1 处改动存不了、不会再重试。现在重新打开，没保存的改动会丢掉/);
+  assert.match(open().text, /^还有改动没保存完，有 1 处改动存不了、不会再重试。现在重新打开，没存上的改动会丢掉/);
   assert.deepEqual(ids(), ['discard', 'cancel'], '作废了，不再提供「等」');
   assert.deepEqual(location.calls, []);
   // B 写回成功，A 的丢失提示仍在。
   send({ type: 'write-start' }, receipt(2, 'elements/b'), { type: 'saved', seq: 2 }, { type: 'editor-sync', pending: 0, parked: [] });
   assert.deepEqual(location.calls, []);
-  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在重新打开，没保存的改动会丢掉/);
+  assert.match(open().text, /^有 1 处改动存不了、不会再重试。现在重新打开，没存上的改动会丢掉/);
   assert.deepEqual(ids(), ['discard', 'cancel']);
   t.mock.timers.tick(STUCK_MS);
   assert.deepEqual(location.calls, []);
@@ -293,15 +293,15 @@ test('等的时候 A 被丢弃、B 还在待发：作废这次等待回到确认
 });
 
 test('确认的说法和后果一致：只有 held（模块已收下、没写进文件）不说会丢、不叫「放弃改动」；会丢的和 held 并存时各说各的', () => {
-  const heldOnly = leaveNotice({ info: { settling: false, lost: 0, held: true }, status: '写回失败：没有权限', waiting: false });
-  assert.equal(heldOnly.text, '改动已由插件收下，还没写进白板文件。现在重新打开不会丢它们（写回失败：没有权限）。');
+  const heldOnly = leaveNotice({ info: { settling: false, lost: 0, held: true }, status: '没写进文件：没有权限', waiting: false });
+  assert.equal(heldOnly.text, '改动已由插件收下，还没写进白板文件。现在重新打开不会丢它们（没写进文件：没有权限）。');
   assert.doesNotMatch(heldOnly.text, /会丢掉/);
   assert.deepEqual(heldOnly.choices.map((choice) => choice.label), ['重新打开', '取消']);
   const mixed = leaveNotice({ info: { settling: true, lost: 1, held: true }, status: '保存中', waiting: false });
-  assert.equal(mixed.text, '还有改动没保存完，有 1 处改动存不了、不会再重试。现在重新打开，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进白板文件，不会丢（保存中）。');
+  assert.equal(mixed.text, '还有改动没保存完，有 1 处改动存不了、不会再重试。现在重新打开，这些没存上的改动会丢掉；另有改动已由插件收下，还没写进白板文件，不会丢（保存中）。');
   assert.deepEqual(mixed.choices.map((choice) => choice.label), ['放弃改动，现在重新打开', '取消']);
   const settlingHeld = leaveNotice({ info: { settling: true, lost: 0, held: true }, status: '保存中', waiting: false });
-  assert.match(settlingHeld.text, /^还有改动没保存完。现在重新打开，这些没保存的改动会丢掉；另有改动已由插件收下，还没写进白板文件，不会丢/);
+  assert.match(settlingHeld.text, /^还有改动没保存完。现在重新打开，这些没存上的改动会丢掉；另有改动已由插件收下，还没写进白板文件，不会丢/);
   assert.deepEqual(settlingHeld.choices.map((choice) => choice.id), ['discard', 'cancel']);
 });
 
