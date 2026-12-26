@@ -225,6 +225,12 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       if (!(event.target as Element).closest?.('[data-md-cards]')) visit.drop();
     };
     for (const type of ['wheel', 'touchmove'] as const) page.addEventListener(type, flicked, { capture: true, passive: true });
+    // 在正文上按了一下、用键盘走（方向键、翻页）：位置没变也算人动过，不再替他带。
+    const pressed = (event: Event): void => {
+      if ((event.target as Element).closest?.('[data-md-cards]')) return;
+      if (event.type === 'pointerdown' || /^(?:Arrow|Page|Home|End)/.test((event as KeyboardEvent).key)) visit.pressed();
+    };
+    for (const type of ['pointerdown', 'keydown'] as const) page.addEventListener(type, pressed, { capture: true, passive: true });
 
     return {
       openPanel: (id) => openPanel(id),
@@ -250,6 +256,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       stop() {
         modes.disconnect();
         for (const type of ['wheel', 'touchmove'] as const) page.removeEventListener(type, flicked, { capture: true });
+        for (const type of ['pointerdown', 'keydown'] as const) page.removeEventListener(type, pressed, { capture: true });
         view.contentDOM.removeEventListener('compositionend', composed);
         clearTimeout(composedSoon);
         withdraw();

@@ -7,6 +7,7 @@ import { localDrafts, WHOLE_ARTIFACT } from '@openartifactsai/editor-kit';
 import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { connectTuneDock, type TuneDockSource } from '@openartifactsai/editor-kit/react';
 import type { CommentThread, PageShown } from '@openartifactsai/runtime';
+import { panelArrival } from './arrive.ts';
 import type { Desk } from './desk.ts';
 import { PAGE_WORDS, pagePanels, panelSource, panelsOn, slidersShown, tuneMarks, type Kept } from './panel.ts';
 import type { Placed, Target } from './page.ts';
@@ -111,15 +112,25 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     resend: (thread) => void comments.sendToAgent(thread),
     goThread(id) {
       const thread = comments.store.getState().threads.find((one) => one.id === id);
-      if (thread) comments.show(thread);
+      if (!thread) return;
+      arrival.left();
+      comments.show(thread);
     },
     avoid(id): Rect | null {
       const at = where.get(id);
       return at ? { x: at.x, y: at.y, w: at.width, h: at.height } : null;
     },
     unsure: PAGE_WORDS.unsure,
+    drawn: (id) => arrival.drawn(id),
   };
 
+  const arrival = panelArrival({
+    layout: chrome.layout,
+    page, pointing, old, comments,
+    current: () => dock.current(),
+    targetOf: (id) => targetOf(page.file(), id) as Target | null,
+    frame: (run) => void requestAnimationFrame(run),
+  });
   const dock = connectTuneDock(chrome, source);
   /** 贴着选中的那一条问哪一处归哪块面板管；批注里的小卡片也靠它打开。清单或文件变了换一个对象再交，那边照新的画。 */
   const offer = (): void => desk.panels.offer({
@@ -127,25 +138,12 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     title: () => listed().find((one) => one.id === dock.current())?.title ?? null,
   });
   offer();
-  /** 换到哪一块、摆法变了：它说的那样东西不在眼前就滚过去（露着的框里不动）。 */
-  let shown = '';
-  const place = (): void => {
-    const id = dock.current();
-    const next = id ? `${id} ${chrome.layout.get().dock}` : '';
-    if (next === shown) return;
-    shown = next;
-    if (!id) return;
-    // 外框让出地方、网页量过新的大小以后再滚。
-    requestAnimationFrame(() => {
-      const at = dock.current() === id ? targetOf(page.file(), id) : null;
-      if (at) void page.reveal(at as Target, { bottom: chrome.layout.get().covered.bottom });
-    });
-  };
   const redraw = (): void => marks.again();
-  stops.push(chrome.state.subscribe(place), chrome.layout.subscribe(place), dock.watch(place), pointing.subscribe(redraw), old.subscribe(redraw), eye.subscribe(redraw));
+  stops.push(chrome.state.subscribe(arrival.look), chrome.layout.subscribe(arrival.look), dock.watch(arrival.look), pointing.subscribe(redraw), old.subscribe(redraw), eye.subscribe(redraw));
 
   return () => {
     for (const stop of stops) stop();
+    arrival.stop();
     dock.destroy();
     panels.close();
     marks.stop();

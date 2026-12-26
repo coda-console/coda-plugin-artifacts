@@ -2,11 +2,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBorrow } from '../vendor/open-artifacts/packages/markdown-editor/src/borrow.ts';
-import { createVisit } from '../vendor/open-artifacts/packages/markdown-editor/src/visit.ts';
+import { editorSource } from './support/editor.mjs';
 import { blockMark } from '../vendor/open-artifacts/packages/markdown-editor/src/block-mark.ts';
 import { topSpot } from '../vendor/open-artifacts/packages/markdown-editor/src/steady.ts';
 import { arrive, createWhereabouts, depart } from '../vendor/open-artifacts/packages/markdown-editor/src/whereabouts.ts';
 
+const { createVisit } = await editorSource()('markdown-editor/src/visit');
 const HIGH = 20;
 
 /** 正文里夹着空行、表情、很长的行：记的是眼前头一个有字的行，高度要按另一行问。 */
@@ -64,6 +65,7 @@ function world({ at = 400, body = BODY } = {}) {
   /** 「调整」面板把第 `line` 行附近带到眼前。 */
   const panel = (line, wait = true) => {
     visit.show(true);
+    visit.drawn('甲');
     visit.bring('甲', () => void (scroller.scrollTop = line * HIGH));
     if (wait) settle();
   };

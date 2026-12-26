@@ -39,6 +39,7 @@
 import { create } from 'zustand';
 import type { PanelShelf, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
 import { adoptedElsewhere, adoptionBook, defaultsOf, delay, goneFrom, overtake, panelStore, ProposalPanel, restOf, sameJson, watchRevoked, type PanelState, type ProposalFormat, type Start, type Step } from '@openartifactsai/editor-kit/proposals';
+import { whenSteady, type Room } from '@openartifactsai/editor-kit/tune/arrive';
 import { canonicalValuesEqual, elementBounds, settleDocuments, unionBounds, type BoardElement, type Box, type DocumentMap, type DocumentValue, type ElementMeasure } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { anchorPlace, threadAnchor } from './comment-places.ts';
@@ -60,13 +61,6 @@ export { defaultsOf, sameJson, type PanelState };
 
 /** What a panel is about is taken for what its thread is on when what its settings change is still not known after this long. */
 const AREA_MS = 400;
-/**
- * The surface has taken the size the block leaves it once it stays the same for this many frames; waited for at most
- * {@link PATIENCE}. The chrome measures the block a frame after it is drawn and gives way in the next, and the surface
- * tells its size after that: it shows at the third look, with one to spare.
- */
-const STEADY = 4;
-const PATIENCE = 30;
 /** What a panel is about is shown at least this wide (screen px). */
 const SEEN = 80;
 /** The view follows a key pressed or a letter typed after a pause this long: more are likely to come. */
@@ -451,18 +445,18 @@ export class OpenPanel extends ProposalPanel<Adoption> {
 
   /**
    * Brings what the panel is about into sight, at least {@link SEEN} wide, once both that is known and the panel is
-   * drawn. Looked at again, what shows already stays where it is. `docked`: the room it has changed; not once the
-   * person has moved the view since it was last moved over.
+   * drawn. Looked at again, what shows already stays where it is. `docked`: the room it has changed. Not once the
+   * person has acted, the first time or any later one (the rule every format has, `tune/arrive.ts`).
    */
   private place(docked = false): void {
     if (!this.known || painted !== this.proposal.id) return;
-    whenSteady(() => {
+    whenSteady(steady, () => {
       if (this.closed) return;
       const again = this.placed && !docked;
       this.placed = true;
-      if (this.held || (docked ? moved && !ownMove() : this.acted)) return;
+      if (this.held || this.acted) return;
       // Moved by hand while a glide of ours was on its way: told apart only once that has ended.
-      if (again && moved && !ownMove()) return;
+      if ((again || docked) && moved && !ownMove()) return;
       const area = this.about();
       const now = useCamera.getState().camera;
       const surface = surfaceNow();
@@ -596,19 +590,8 @@ const surfaceNow = (): Surface => {
   const { width, height, insets } = useCamera.getState();
   return { width, height, insets, card: cover() };
 };
-
-/** Runs once the surface stays as it is: a block just drawn leaves it its room a few frames on. */
-function whenSteady(run: () => void): void {
-  const wait = (last: string, same: number, left: number): void => {
-    requestAnimationFrame(() => {
-      const now = JSON.stringify(surfaceNow());
-      const still = now === last ? same + 1 : 0;
-      if (still < STEADY && left > 1) wait(now, still, left - 1);
-      else run();
-    });
-  };
-  wait(JSON.stringify(surfaceNow()), 0, PATIENCE);
-}
+/** A block just drawn leaves the surface its room a few frames on. */
+const steady: Room = { room: () => JSON.stringify(surfaceNow()), frame: (run) => void requestAnimationFrame(run) };
 
 /** The view is being moved here, not by the person (at once, where less motion is asked for). */
 let gliding = false;

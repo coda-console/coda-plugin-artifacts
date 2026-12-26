@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBorrow } from '../vendor/open-artifacts/packages/markdown-editor/src/borrow.ts';
-import { createVisit } from '../vendor/open-artifacts/packages/markdown-editor/src/visit.ts';
+import { editorSource } from './support/editor.mjs';
+
+const { createVisit } = await editorSource()('markdown-editor/src/visit');
 
 /** 一个假的正文：滚到哪是一个数，帧自己推。 */
 function world() {
@@ -37,7 +39,11 @@ function world() {
       frame();
     }
   };
-  const bring = (by = 50, id = '甲') => visit.bring(id, () => void (state.scroll += by));
+  /** 块里画着的就是它。 */
+  const bring = (by = 50, id = '甲') => {
+    visit.drawn(id);
+    visit.bring(id, () => void (state.scroll += by));
+  };
   return { state, borrow, visit, frame, settle, bring };
 }
 
@@ -74,17 +80,20 @@ test('开着时人滚过、打过字、从面板去了别处、别处要定位�
   }
 });
 
-test('人滚过以后又带了一次：收起回到人滚到的那处', () => {
-  const { state, visit, settle, bring } = world();
-  visit.show(true);
-  bring();
-  settle();
-  state.scroll += 7;
-  bring();
-  settle();
-  visit.show(false);
-  settle();
-  assert.equal(state.scroll, 157);
+test('人滚过以后换到另一块：照样带，收起回到人滚到的那处；还是这一块（换了停的地方）就不带', () => {
+  for (const id of ['乙', '甲']) {
+    const { state, visit, settle, bring } = world();
+    visit.show(true);
+    bring();
+    settle();
+    state.scroll += 7;
+    bring(50, id);
+    settle();
+    assert.equal(state.scroll, id === '乙' ? 207 : 157);
+    visit.show(false);
+    settle();
+    assert.equal(state.scroll, 157);
+  }
 });
 
 test('打开后、带过去之前人就滚了：回到滚到的那处，不是打开时那处', () => {
@@ -139,7 +148,7 @@ test('带第二回以后马上收起：前一回停的地方不作数，照样�
     bring();
     settle();
     state.scroll += person;
-    bring(30);
+    bring(30, '乙');
     while (state.scroll === 150 + person) frame();
     visit.show(false);
     settle();
@@ -192,9 +201,10 @@ const random = (seed) => {
   };
 };
 
-test('随机开合、滚动、打字、带过去：开着的全收完，回到人自己最后停的那处', () => {
+test('随机开合、滚动、打字、带过去：人动过就不带，换一块从头算；开着的全收完，回到人自己最后停的那处', () => {
   let returned = 0;
   let stayed = 0;
+  let refused = 0;
   for (let seed = 1; seed <= 3000; seed += 1) {
     const next = random(seed);
     const it = world();
@@ -204,10 +214,19 @@ test('随机开合、滚动、打字、带过去：开着的全收完，回到�
     let lent = false;
     let panel = false;
     let bubble = false;
-    const bring = () => {
+    /** 开着哪一块；从打开它起人动过没有。 */
+    let id = null;
+    let acted = false;
+    const bring = (to, step) => {
+      if (to !== id) [id, acted] = [to, false];
       const from = state.scroll;
-      it.bring(10 + next(90));
-      return () => (lent = panel ? lent || state.scroll !== from : false);
+      const by = 10 + next(90);
+      it.bring(by, to);
+      return () => {
+        assert.equal(state.scroll - from, acted ? 0 : by, `种子 ${seed} 第 ${step} 步：${acted ? '人动过还带' : '该带没带'}`);
+        if (acted) refused += 1;
+        else lent = true;
+      };
     };
     const closed = (at, step) => {
       const back = !panel && !bubble && lent;
@@ -221,14 +240,15 @@ test('随机开合、滚动、打字、带过去：开着的全收完，回到�
       // 人的手比画面慢：每一下之前，上一下排着的都办完了。
       const op = next(8);
       const at = state.scroll;
+      if (op === 2 || op === 3 || op === 6 || (op === 5 && !bubble)) acted = true;
       if (op === 0 && !panel) {
         panel = true;
         visit.show(true);
-        const done = bring();
+        const done = bring('甲', step);
         it.settle();
         done();
       } else if (op === 1 && panel) {
-        panel = false;
+        [panel, id] = [false, null];
         visit.show(false);
         it.settle();
         closed(at, step);
@@ -238,8 +258,8 @@ test('随机开合、滚动、打字、带过去：开着的全收完，回到�
       } else if (op === 3) {
         visit.drop();
         lent = false;
-      } else if (op === 4) {
-        const done = bring();
+      } else if (op === 4 && panel) {
+        const done = bring('甲乙'[next(2)], step);
         for (let n = next(4); n > 0; n -= 1) {
           state.size = `s${next(1000)}`;
           it.frame();
@@ -265,7 +285,7 @@ test('随机开合、滚动、打字、带过去：开着的全收完，回到�
       if (!lent) person = state.scroll;
     }
   }
-  assert.ok(returned > 100 && stayed > 100, `两种结局都要走到：回去 ${returned}，停住 ${stayed}`);
+  assert.ok(returned > 100 && stayed > 100 && refused > 100, `几种结局都要走到：回去 ${returned}，停住 ${stayed}，不带 ${refused}`);
 });
 
 /* ---- 块里的内容晚画 ---- */
@@ -314,219 +334,157 @@ function late({ scroll = 100, full = 480 } = {}) {
   };
 }
 
-test('内容晚画多少帧都带到：画出来以前露着的不动，画出来盖住了再带，收起回到打开前', () => {
+test('内容晚画多少帧都带到：画出来以前不看，画出来、让好地方以后只办一回，收起回到打开前', () => {
   for (let wait = 0; wait <= 40; wait += 1) {
     const it = late();
     it.open();
     it.frame(wait);
-    assert.equal(it.state.scroll, 100, `晚 ${wait} 帧：只有标题时露着，不该动`);
+    assert.deepEqual([it.state.scroll, it.looks.length], [100, 0], `晚 ${wait} 帧：还没画出来就办了`);
     it.draw();
     it.frame(12);
     assert.ok(it.seen(), `晚 ${wait} 帧：字还盖着`);
-    assert.equal(it.looks.length, wait < 3 ? 1 : 2, `晚 ${wait} 帧：头一回还没办就画出来的，从头等，只办一回`);
+    assert.equal(it.looks.length, 1, `晚 ${wait} 帧`);
     it.shut();
     it.frame(8);
     assert.equal(it.state.scroll, 100, `晚 ${wait} 帧：收起没回到打开前`);
   }
 });
 
-test('只有标题时带过一回，内容画出来又盖住：再带一回，收起还是回到打开前', () => {
-  const it = late({ scroll: 0, full: 150 });
-  it.open();
-  it.frame(8);
-  assert.equal(it.state.scroll, 420);
-  it.draw();
-  it.frame(12);
-  assert.equal(it.state.scroll, 555);
-  it.shut();
-  it.frame(8);
-  assert.equal(it.state.scroll, 0);
-});
-
 test('内容画出来以后字还露着：不动', () => {
   const it = late({ scroll: 300 });
   it.open();
-  it.frame(8);
   it.draw();
   it.frame(12);
   assert.equal(it.state.scroll, 300);
-  assert.equal(it.looks.length, 2, '第二回要看过才算数');
+  assert.equal(it.looks.length, 1, '看过才算数');
 });
 
-const PERSON = {
-  滚: ({ state }) => (state.scroll -= 9),
+const HEARD = {
+  滚轮: ({ state, visit }) => ((state.scroll -= 9), visit.drop()),
   滚轮动过一点没挪: ({ visit }) => visit.drop(),
   打字: ({ visit }) => visit.drop(),
-  换了看法: ({ state, borrow }) => ((state.kind = 1), borrow.drop()),
-  '换了看法，没人说': ({ state }) => (state.kind = 1),
-  点开气泡: ({ borrow }) => borrow.open('bubble'),
+  在正文上按了一下: ({ visit }) => visit.pressed(),
   收起: ({ visit }) => visit.show(false),
   收起又开了没说字的一块: ({ visit }) => (visit.show(false), visit.show(true)),
 };
-for (const scroll of [100, 0]) {
-  test(`头一回办完以后人动过，内容再画出来也不管了（头一回${scroll ? '没挪' : '挪过'}）`, () => {
-    for (const [name, act] of Object.entries(PERSON)) {
-      for (const when of ['画出来之前', '画出来以后、再办之前']) {
-        const it = late({ scroll, full: scroll ? 480 : 150 });
+const UNHEARD = {
+  拖滚动条: ({ state }) => (state.scroll -= 9),
+  换了看法: ({ state, borrow }) => ((state.kind = 1), borrow.drop()),
+  '换了看法，没人说': ({ state }) => (state.kind = 1),
+  点开气泡: ({ borrow }) => borrow.open('bubble'),
+  '去了助手指的一处，正好就在眼前': ({ borrow }) => borrow.drop(),
+};
+test('还没带人就动过：头一回也不带', () => {
+  for (const [name, act] of Object.entries(HEARD)) {
+    for (const when of ['画出来之前', '画出来以后、再办之前']) {
+      const it = late();
+      it.open();
+      it.frame(8);
+      if (when === '画出来之前') act(it), it.draw();
+      else it.draw(), act(it);
+      it.frame(12);
+      assert.deepEqual(it.looks, [], `${name}，${when}：带了`);
+    }
+  }
+});
+for (const scroll of [100, 300]) {
+  test(`带过一回以后人动过，再换停的地方也不带了（头一回${scroll === 300 ? '没挪' : '挪过'}）`, () => {
+    for (const [name, act] of Object.entries({ ...HEARD, ...UNHEARD })) {
+      if (name.startsWith('收起')) continue;
+      for (const when of ['换之前', '换了以后、再办之前']) {
+        const it = late({ scroll });
         it.open();
-        it.frame(8);
-        const before = it.looks.length;
-        if (when === '画出来之前') act(it), it.draw();
-        else it.draw(), act(it);
+        it.draw();
         it.frame(12);
-        assert.equal(it.looks.length, before, `${name}，${when}：又去带了`);
+        assert.equal(it.state.scroll !== scroll, scroll !== 300);
+        if (when === '换之前') act(it);
+        it.room(200);
+        it.reveal();
+        if (when !== '换之前') act(it);
+        it.frame(12);
+        assert.equal(it.looks.length, 1, `${name}，${when}：又去带了`);
       }
     }
   });
 }
 
-test('先开着的气泡不算人动过；开着时换点另一颗标记算', () => {
-  for (const again of [false, true]) {
-    const it = late();
-    it.borrow.open('bubble');
-    it.open();
-    it.frame(8);
-    if (again) it.borrow.open('bubble');
-    it.draw();
-    it.frame(12);
-    assert.equal(it.seen(), !again);
-  }
-});
-
-test('还没办头一回人就动过：头一回照办，内容再画出来不补', () => {
+test('带过一回，人没动，换了停的地方：再带，收起回到打开前', () => {
   const it = late();
   it.open();
-  it.visit.drop();
+  it.draw();
+  it.frame(12);
+  it.room(200);
+  it.reveal();
+  it.frame(12);
+  assert.equal(it.looks.length, 2);
+  assert.ok(it.seen());
+  it.shut();
+  it.frame(8);
+  assert.equal(it.state.scroll, 100);
+});
+
+test('先开着的气泡不算人动过', () => {
+  const it = late();
+  it.borrow.open('bubble');
+  it.open();
   it.frame(8);
   it.draw();
   it.frame(12);
-  assert.deepEqual(it.looks, ['甲']);
+  assert.ok(it.seen());
 });
 
-test('换了一块：先前那块画出来不算数，等的是后来这块；只办后来的', () => {
+test('换了一块：先前那块画出来不算数，等的是后来这块；人在先前那块上动过的也不算', () => {
   const it = late();
   it.open('甲');
   it.frame(8);
+  it.visit.pressed();
   it.reveal('乙', 650);
   it.draw('甲');
   it.frame(12);
-  assert.deepEqual(it.looks, ['甲', '乙']);
+  assert.deepEqual(it.looks, []);
   it.visit.drawn(null);
   it.room(TITLE);
   it.draw('乙');
   it.frame(12);
-  assert.deepEqual(it.looks, ['甲', '乙', '乙']);
+  assert.deepEqual(it.looks, ['乙']);
   assert.ok(it.seen(650));
   it.shut();
   it.frame(8);
   assert.equal(it.state.scroll, 100);
 });
 
-test('只补一回：窗口拉宽拉窄、同一块重画都不再带', () => {
+test('只办一回：窗口拉宽拉窄、同一块重画都不再带', () => {
   const it = late();
   it.open();
-  it.frame(8);
   // 还没画出来时人拉窗口：不算画出来了。
   it.room(300);
   it.frame(12);
-  assert.equal(it.looks.length, 1);
+  assert.equal(it.looks.length, 0);
   it.room(TITLE);
   it.draw();
   it.frame(12);
-  assert.equal(it.looks.length, 2);
+  assert.equal(it.looks.length, 1);
   const at = it.state.scroll;
   it.room(60);
   it.frame(12);
   it.visit.drawn(null);
   it.visit.drawn('甲');
   it.frame(12);
-  assert.equal(it.looks.length, 2);
+  assert.equal(it.looks.length, 1);
   assert.equal(it.state.scroll, at);
 });
 
-test('已经画着的那块换个地方停：只办一回，再说画着也不补', () => {
-  const it = late();
-  it.open();
-  it.draw();
-  it.frame(12);
-  const before = it.looks.length;
-  it.reveal();
-  it.frame(12);
-  it.visit.drawn('甲');
-  it.frame(12);
-  assert.equal(it.looks.length, before + 1);
-});
-
-test('等着画出来时别人在上面插了字：不是人动的，照样补', () => {
-  const it = late();
-  it.open();
-  it.frame(8);
-  it.state.scroll += 5;
-  it.borrow.map({ by: 5 });
-  it.draw();
-  it.frame(12);
-  assert.ok(it.seen());
-});
-
-test('随机：内容晚画、换块、人滚和打字、拉窗口、开合', () => {
-  const count = { 补过: 0, 人动过: 0, 回去: 0 };
-  for (let seed = 1; seed <= 4000; seed += 1) {
-    const next = random(seed);
-    const it = late({ scroll: next(5) * 100 });
-    const { state, visit } = it;
-    /** 人自己最后停在哪；这一块开着没有；画出来没有；从叫「带过来」起人动过没有。 */
-    let [person, open, drawn, moved, id, quote] = [state.scroll, false, false, false, '甲', QUOTE];
-    for (let step = 0; step < 30; step += 1) {
-      const why = () => `种子 ${seed} 第 ${step} 步`;
-      const op = next(7);
-      if (op === 0 && !open) {
-        [open, drawn, moved, id, quote] = [true, false, false, '甲', QUOTE];
-        person = state.scroll;
-        it.open();
-        it.frame(next(2) ? 8 : 0);
-      } else if ((op === 1 || op === 2) && open && !drawn) {
-        const [at, looks] = [state.scroll, it.looks.length];
-        const settled = looks > 0 && !moved;
-        it.draw(id);
-        it.frame(12);
-        drawn = true;
-        if (!moved) assert.ok(it.seen(quote), `${why()}：没人动过，字还盖着`);
-        else assert.equal(state.scroll, at, `${why()}：人动过还去带`);
-        moved ? (count.人动过 += 1) : settled && state.scroll !== at && (count.补过 += 1);
-      } else if (op === 3 && open) {
-        it.frame(12);
-        // 滚轮、滚动条、打字。
-        const kind = next(3);
-        if (kind !== 2) state.scroll += 11 + next(60);
-        if (kind !== 1) visit.drop();
-        moved = true;
-        person = state.scroll;
-      } else if (op === 4 && open) {
-        it.frame(12);
-        const other = id === '甲' ? ['乙', 700] : ['甲', QUOTE];
-        // 换过去之前人动过的话，停的那处就是人的；没动过还是打开前那处。
-        [id, quote] = other;
-        [drawn, moved] = [false, false];
-        it.reveal(id, quote);
-        visit.drawn(null);
-        it.frame(next(2) ? 8 : 0);
-      } else if (op === 5 && open && drawn) {
-        const at = state.scroll;
-        const was = state.size;
-        it.room(60 + next(600));
-        it.frame(12);
-        assert.equal(state.scroll, at, `${why()}：拉窗口也带`);
-        it.room(Number(was));
-        it.frame(6);
-      } else if (op === 6 && open) {
-        it.frame(12);
-        open = false;
-        it.shut();
-        it.frame(8);
-        assert.equal(state.scroll, person, `${why()}：收起没回到人停的地方`);
-        count.回去 += 1;
-      }
-    }
+test('别人在上面插了字：不是人动的，换了停的地方照样带', () => {
+  for (const scroll of [100, 300]) {
+    const it = late({ scroll });
+    it.open();
+    it.draw();
+    it.frame(12);
+    it.state.scroll += 5;
+    it.borrow.map({ by: 5 });
+    it.room(200);
+    it.reveal();
+    it.frame(12);
+    assert.equal(it.looks.length, 2);
   }
-  assert.ok(Object.values(count).every((n) => n > 300), JSON.stringify(count));
 });

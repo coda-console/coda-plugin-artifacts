@@ -82,7 +82,71 @@ export function steps(h) {
     await h.click(h.IOS ? BUTTON : SHUT); // Mac 上在指的时候右上让开了
     await until('收起来了', async () => !(await panelOpen()));
   }
+  const drawn = async () => (await h.each('.cds-tune-slider-track')).length > 0;
+  /** 网页那块地方底边在哪；面板说的那一段（在网页里，框占满页面的上面，位置就是页面的）。 */
+  const low = () => run("document.querySelector('.hp-page').getBoundingClientRect().bottom - window.__codaArtifacts.chrome.layout.get().covered.bottom");
+  const quote = () => inside("(() => { const { top, bottom } = document.querySelector('#join p').getBoundingClientRect(); return { top, bottom }; })()");
+  const frames = (n) => run(`new Promise((done) => { let left = ${n}; const next = () => ((left -= 1) > 0 ? requestAnimationFrame(next) : done(true)); requestAnimationFrame(next); })`);
+  /**
+   * 块先只有标题，里头晚画出来：标题时露着的那一段被后来的内容盖住。不从点按里打开（点按里 React 当场画完），把 React 排活用的那一条
+   * 消息扣住，数够帧再放行。`meanwhile`：扣着的时候人做什么。回答放行前那一段在哪。
+   */
+  async function lateBlock(full, meanwhile) {
+    await inside(`void scrollBy({ top: document.querySelector('#join p').getBoundingClientRect().bottom - ${full + 20}, behavior: 'instant' })`);
+    await h.sleep(300);
+    const before = await quote();
+    await run(`(() => {
+      const post = MessagePort.prototype.postMessage, held = [];
+      MessagePort.prototype.postMessage = function (...args) { args[0] === null ? held.push(() => post.apply(this, args)) : post.apply(this, args); };
+      window.__late = () => { MessagePort.prototype.postMessage = post; for (const go of held.splice(0)) go(); };
+      window.__codaArtifacts.chrome.open('tune');
+    })()`);
+    try {
+      await until('那一块开了', panelOpen);
+      await frames(40);
+      const bare = { drawn: await drawn(), low: await low(), ...(await quote()) };
+      assert.ok(!bare.drawn && before.bottom > full && before.bottom <= bare.low, `场面没摆出来：整块画出来露到 ${full}，那一段在 ${before.top}～${before.bottom}，${JSON.stringify(bare)}`);
+      assert.ok(Math.abs(bare.top - before.top) < 1, `只有标题时那一段露着，却挪了：${before.top} → ${bare.top}`);
+      await meanwhile?.();
+    } finally {
+      await run('window.__late()');
+    }
+    await until('晚画的内容画出来了', drawn);
+    return before;
+  }
   return [
+    {
+      id: 'tune-late', title: '里头的内容画得晚：先只有标题时露着的那一段，画出来盖住了再带过去；这中间人在网页里按过就不带',
+      async run() {
+        await joinPanel();
+        await openPanel();
+        await until('画出来了', drawn);
+        await frames(20);
+        const full = await low();
+        const shut = async () => {
+          await h.click(h.IOS ? BUTTON : SHUT);
+          await until('收起来了', async () => !(await panelOpen()));
+          await frames(10);
+        };
+        await shut();
+        const before = await lateBlock(full);
+        let now;
+        await until('', async () => {
+          now = await quote();
+          return now.top >= 0 && now.bottom <= (await low()) && now.top < before.top - 10;
+        }).catch(async () => { throw new Error(`内容晚画，那一段被盖住没带过去：${before.top} → ${now?.top}，露到 ${await low()}`); });
+        await h.shot('晚画的带过去了');
+        await shut();
+        const stayed = await lateBlock(full, async () => {
+          await h.press(6, 200);
+          await h.sleep(200);
+        });
+        await frames(40);
+        const last = await quote();
+        assert.ok(Math.abs(last.top - stayed.top) < 1, `人按过了还带：${stayed.top} → ${last.top}`);
+        return `${Math.round(before.top)} → ${Math.round(now.top)}，露到 ${Math.round(full)}`;
+      },
+    },
     {
       id: 'tune-drag', title: '开面板拖着看：卡片当场变圆，文件不动，网页不重来、点过的还在',
       async run() {

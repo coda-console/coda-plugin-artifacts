@@ -284,6 +284,22 @@ test('停的位置换了：还没画出来时不抢先摆；摆过以后重新�
   assert.deepEqual(it.camera(), { x: 40, y: 40, zoom: 1 });
 });
 
+test('摆过以后人动过（没挪视角的也算），再换停的位置：不摆', async (t) => {
+  for (const [name, act] of Object.entries(ACTS)) await t.test(name, async (t) => {
+    const it = await opening(t);
+    await it.known();
+    await it.drawn();
+    await it.brought(['e3', 'e4']);
+    it.view.arrive();
+    act(it);
+    const at = it.camera();
+    panel.setCover(() => ({ left: 0, top: 0, right: 500, bottom: 600 }));
+    it.open.fit();
+    await sleep(80);
+    assert.deepEqual(it.camera(), at);
+  });
+});
+
 test('默认取值就画着效果：画出来以后让开；后来算出还有一张也归它管、被盖着，也让出来，关掉回到打开前', async (t) => {
   const it = await opening(t, { value: 3 });
   await waitFor(() => it.open.shown, '画出默认取值的效果', 3000);
