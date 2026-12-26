@@ -126,6 +126,16 @@ function family(a, b, theirs = null) {
 /** 两段重合的那一截；不重合的是空的（end ≤ start）。 */
 const common = (one, { start, end }) => ({ start: Math.max(one.start, start), end: Math.min(one.end, end) });
 const meets = (one, span) => common(one, span).end > common(one, span).start;
+/** 挨着排的几项里，第一个过了 `at` 的是第几项。 */
+function reaching(list, at) {
+  let [low, high] = [0, list.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (list[middle].end > at) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
 const filled = (text, span) => span !== null && span.end > span.start && text.slice(span.start, span.end).trim() !== '';
 
 /**
@@ -176,11 +186,15 @@ function compared(before, after, split, theirs) {
 
 function trace(before, after, was, found, { pieces, quote, split, theirs = null }) {
   const { a, b, kin } = compared(before, after, split, theirs);
-  const touching = (list, span) => list.flatMap((one, n) => {
-    const { start, end } = common(one, span);
-    const text = end > start && one.wordy ? words((list === a ? before : after).slice(start, end)) : [];
-    return text.length > 0 ? [{ n, text }] : [];
-  });
+  const touching = (list, span) => {
+    const found = [];
+    for (let n = reaching(list, span.start); n < list.length && list[n].start < span.end; n += 1) {
+      const { start, end } = common(list[n], span);
+      const text = end > start && list[n].wordy ? words((list === a ? before : after).slice(start, end)) : [];
+      if (text.length > 0) found.push({ n, text });
+    }
+    return found;
+  };
   const mine = touching(a, was).map((one) => one.n);
   if (mine.length === 0 || !kin) return found;
   const [first, last] = [mine[0], mine.at(-1)];

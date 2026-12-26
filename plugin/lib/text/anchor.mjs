@@ -379,12 +379,13 @@ export function realign(before, after, was, now) {
 export const touches = (hunks, { start, end }) => hunks.some((hunk) => (hunk.oldStart === hunk.oldEnd ? hunk.oldStart > start && hunk.oldStart < end : hunk.oldStart < end && hunk.oldEnd > start));
 
 // 只照改动段换算：`found` 在新文字的哪里。整段没了、可原样挪到了别处的认过去；定不了回答 null。`how`：同 exact。
-function carried(anchor, before, after, hunks, found, how = {}) {
+// `here`：`found` 这一段在旧文字上的锚，手上已经有的给进来，省得整篇再数一遍。
+function carried(anchor, before, after, hunks, found, how = {}, here = null) {
   const [start, end] = [mapStart(hunks, found.start), mapEnd(hunks, found.end)];
   // 只剩下空白也是没了：不把批注挂在一个空行上。
   if (end <= start || (after.slice(start, end).trim() === '' && before.slice(found.start, found.end).trim() !== '')) return exact(after, anchor, null, how);
   // 引文原样还在（可能对错了行）；或者原处换成了别的字，而那一行整个挪走了：看看前后文认得出的那处。
-  return exact(after, makeAnchor(before, found.start, found.end), { start, end }, how) ?? { start, end };
+  return exact(after, here ?? makeAnchor(before, found.start, found.end), { start, end }, how) ?? { start, end };
 }
 const placed = (anchor, after, at) => {
   const span = wholeSpan(after, at.start, at.end);
@@ -394,7 +395,7 @@ const placed = (anchor, after, at) => {
 /** 旧文字里的一段在改动之后是哪一段；删掉了回答 null（和 {@link follow} 是同一个判断，编辑器里跟着走时用）。 */
 export function trace(before, after, was, hunks = textHunks(before, after), pieces = undefined) {
   const anchor = makeAnchor(before, was.start, was.end);
-  return fate(before, after, was, carried(anchor, before, after, hunks, was, { lines: true }), pieces, hunks);
+  return fate(before, after, was, carried(anchor, before, after, hunks, was, { lines: true }, anchor), pieces, hunks);
 }
 
 /**
