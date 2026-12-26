@@ -8,7 +8,7 @@ import { EditorState, Prec, type Extension, type StateCommand } from '@codemirro
 import { EditorView, keymap } from '@codemirror/view';
 import { tags } from '@lezer/highlight';
 import { GFM, parser } from '@lezer/markdown';
-import type { TextEditorPort } from '@openartifactsai/runtime';
+import type { TextEditorPort, TextSpan } from '@openartifactsai/runtime';
 import { Adopted, Remote, arriving, isPlacing, keeping, typed, waits } from './changes.ts';
 import { history, historyKeymap, redo, undo, undoSelection } from './history.ts';
 import { continueList } from './lists.ts';
@@ -59,8 +59,8 @@ export interface MarkdownEditorOptions {
   parent: HTMLElement;
   doc: string;
   extensions?: Extension;
-  /** 人改了字（含撤销、重做、留哪一份）。 */
-  onEdit(): void;
+  /** 人改了字（含撤销、重做、留哪一份）：换了哪几处，和改之前的字。同一批里掺着别处来的，说不清就不给。 */
+  onEdit(spans?: TextSpan[], before?: () => string): void;
   /** 组字结束，字已经进了正文。 */
   onComposed(): void;
 }
@@ -86,7 +86,13 @@ export function createEditor({ parent, doc, extensions = [], onEdit, onComposed 
           place.noticed(update.transactions);
           // 等听改动的都听过这一笔再补（补的是另一笔改动）。
           if (place.due() || update.transactions.some((tr) => tr.isUserEvent('undo') || tr.isUserEvent('redo'))) queueMicrotask(() => place.turned(view, update.transactions));
-          if (update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote) && !tr.annotation(Adopted))) onEdit();
+          const changed = update.transactions.filter((tr) => tr.docChanged);
+          const own = changed.filter((tr) => !tr.annotation(Remote) && !tr.annotation(Adopted));
+          if (own.length === 0) return;
+          if (own.length < changed.length) return void onEdit();
+          const spans: TextSpan[] = [];
+          update.changes.iterChanges((from, to, start, end) => void spans.push([from, to, end - start]));
+          onEdit(spans, () => update.startState.doc.toString());
         }),
         extensions,
       ],

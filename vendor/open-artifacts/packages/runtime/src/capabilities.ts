@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。写批注、回复、发给助手可带 operation（这一句的编号）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -560,6 +560,11 @@ export interface DbCapability {
   /** Subscribes to changes made by anyone else. Returns an unsubscribe function. */
   onChange(listener: (event: DbChangeEvent) => void): () => void;
   /**
+   * Coda Artifacts: the person typed in part `part` of the document at `path`: its words went from `before` to `after`,
+   * the caret at `caret`. The host keeps where they typed with the version, so nobody has to guess it from two texts.
+   */
+  typed?(at: { path: DbPath; part: string; before: string; after: string; caret: number }): void;
+  /**
    * Coda Artifacts: the version of the artifact that the documents told so far (reads, changes, receipts) amount to;
    * `null` when that cannot be told now. Changes of the page's own that are not confirmed are not counted.
    */
@@ -920,10 +925,16 @@ export interface TextState {
   gone: boolean;
 }
 
+/** One replaced stretch: from, to (in the text before), and how long what replaced it is. */
+export type TextSpan = readonly [from: number, to: number, size: number];
+
 /** An editor attached to the text. */
 export interface TextBinding {
-  /** The person changed the text. */
-  edited(): void;
+  /**
+   * The person changed the text. `spans`: which stretches of the text `before()` gives were replaced, `[from, to, length
+   * of what stands there now]` (the host keeps them with the version, so nobody has to guess them from two texts).
+   */
+  edited(spans?: readonly TextSpan[], before?: () => string): void;
   /** The input method finished composing. */
   composed(): void;
   /** Saves now instead of after a pause (the page is being hidden). */

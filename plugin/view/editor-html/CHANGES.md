@@ -8,6 +8,19 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：写入带上确切换了哪几处字
+
+版本记录多记这一笔（`docs/protocol.md`），批注照它平移，不用比两份文字去猜。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `TextBinding.edited` 可以带上换了哪几处（`TextSpan`）和改之前的字；`DbCapability` 多一个可选的 `typed`。 |
+| `markdown-editor/src/editor.ts`、`document.tsx` | 人改字时把 CodeMirror 的改动交出去；同一批里掺着别处来的就不给。 |
+| `whiteboard-editor/src/elements/tell-typed.ts` | 新增：便利贴、格子里打字时，告诉宿主那一处的字从什么变成什么、光标在哪。 |
+| `whiteboard-editor/src/elements/TextEditor.tsx` | 打进去的字经它写。 |
+
 ## 2026-12-26：正试着面板的效果时，焦点不再说画面是第几版
 
 以前白板、文档在效果画着时照报版本号和位置，助手会把眼前的当成那一版的内容。以效果有没有画在画面上为准，不以面板开没开为准。

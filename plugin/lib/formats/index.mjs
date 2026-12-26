@@ -16,6 +16,7 @@
 //   回答的对象并进列表条目（白板：{ elements: { count, ids }, meta }）。第二个参数是下面 annotate 记下的东西（按先后，只含 changes 里那些文档的）；改动告知用同一个；
 // - annotate(path, before, after)（可选）→ 记版本时随这一行存进 ops.jsonl 的附注（要小；没有返回 undefined）：
 //   摘要要看内容的格式用它，因为记录里的大段内容之后只剩哈希（Markdown：改了哪些行的指纹和所在标题）；
+// - wordsChanged(path, before, after)（可选）→ [改前的字, 改后的字]：写入带的「换了哪几处」（text/spans.mjs）是哪两份字之间的；说不出（不止一处的字变了）回答 null。
 // - diffText(before, after)（可选）→ 两个字符串之间改了哪些：[[start, end, insert], ...]（下标是 before 的，从前到后、互不重叠，见 text/splices.mjs）。
 //   给了它的格式，版本记录把改过的大字符串存成和上一版的差异、隔一段存一份全文（blobs.mjs）；不给的照旧存全文；
 // - splitText（可选）：版本记录把大段内容切成块存，同样的块只有一份（blobs.mjs）。文件里常带几百 KB 到几 MB 整段内嵌内容的格式才要（网页的图片、字体、脚本库）；

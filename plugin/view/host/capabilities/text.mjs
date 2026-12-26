@@ -12,6 +12,7 @@
 // - 没交上的改动留一份底（../unsent.mjs）：一改就存，写进去了就清；接上时把上次留下的补交（unsent-text.mjs），事件流照别人的改动交回来。
 // - 编辑器卸下（detach：换文件、换会话）：接过最后那份字，把没交完的交完再停，最多 CLOSE_MS。这时已经没有外壳可报。
 import { createSync, fromEvent, fromSnapshot, serviceTransport, toEditor } from '../../../lib/text/sync.mjs';
+import { createTrail } from '../../../lib/text/spans.mjs';
 import { ArtifactError, said } from '../errors.mjs';
 import { saveState } from '../save-state.mjs';
 import { call } from '../service.mjs';
@@ -122,6 +123,11 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
         if (!mine.quiet) report(event);
       };
       const { post, landed } = poster(tell);
+      const trail = createTrail(); // 人从上次交出去到现在换了哪几处，随写入带给模块
+      const tracked = ({ writes: [write], ...body }) => {
+        const s = trail.take(body.writeId, toEditor(mine.sync.base().text), toEditor(write.data.text));
+        return post({ ...body, writes: [s ? { ...write, s } : write] });
+      };
       let finished = () => {};
       const draft = unsent.keep(id, 'text', () => mine.sync?.unsent() ?? null);
       const conflictsOf = (list) => list.filter((one) => !kept.has(one.id)).map((one) => {
@@ -132,7 +138,7 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
         editor: port,
         transport: serviceTransport({
           // 人选了放弃，正要重新打开：不再往外送。没走成的话同步核心会自己再试。
-          post: (body) => (draft.dropped() ? Promise.reject(new ArtifactError('unavailable', '改动已放弃')) : post(body)),
+          post: (body) => (draft.dropped() ? Promise.reject(new ArtifactError('unavailable', '改动已放弃')) : tracked(body)),
           // 重读到的快照可能比事件流先到：和 db.mjs 一样报一声，方案据此知道手里最新可能是第几版。
           async get() {
             const value = await call(`${base}/snapshot`, undefined, { limit: readMs });
@@ -160,7 +166,8 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
       const stopLeaving = unsent.onLeave(() => draft.dropped() || sync.flush());
       let raw = null; // { base, view, raw }：编辑器里的字按文件的换行写法，字没变就不重拼
       return {
-        edited() {
+        edited(spans, before) {
+          if (spans) trail.typed(spans, before);
           sync.edited();
           draft.changed();
         },

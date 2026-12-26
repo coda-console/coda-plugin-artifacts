@@ -35,6 +35,7 @@ import { mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
 import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
+import { fits } from './text/spans.mjs';
 
 export { mergePatch };
 
@@ -1105,6 +1106,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const conflicts = [];
       const missing = [];
       const entries = [];
+      const spans = new Map(); // 写的一方说的确切换了哪几处（spans.mjs）
       let invalid = null; // 第一条不合法的写入（太大、OA 不收）：先不抛，让下面的锁检查排在它前面
       const refused = new Set(); // 不合法的写入的路径
       for (const write of writes) {
@@ -1125,7 +1127,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           refused.add(write.path);
         }
         next.set(write.path, after);
-        entries.push({ actor, session, op: write.op, path: write.path, id: this.format.entityId(write.path), before, after });
+        const entry = { actor, session, op: write.op, path: write.path, id: this.format.entityId(write.path), before, after };
+        entries.push(entry);
+        if (write.s !== undefined) spans.set(entry, write.s);
       }
       if (conflicts.length > 0) throw new BufferError('conflict', `有 ${conflicts.length} 处已经变了，整批没有写入`, { paths: conflicts });
       if (missing.length > 0) throw new BufferError('missing_document', `要改的那几处已经不在了：${missing.map(({ path }) => path).join('、')}，整批没有写入`, { paths: missing });
@@ -1136,6 +1140,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       // 助手新建的贴纸（含采纳面板的）记上贴着谁；恢复是照旧版本摆回去，人放的页面自己记。
       const place = (actor === 'agent' || guard) && restoredFrom === null;
       this.settle(next, entries, { actor, session, merge: actor === 'person' && restoredFrom === null, strict, place });
+      // 对着真正记下的前后再认一遍，对不上（规整、合并动过）就不记：没有它，用的时候现比两份文字。
+      for (const [entry, s] of spans) {
+        const pair = this.format.wordsChanged?.(entry.path, entry.before, entry.after);
+        if (pair && fits(...pair, s)) entry.s = s;
+      }
       // 软锁：助手的写入、恢复、采纳方案的提交不能改、换、删当前锁着的元素（只加锁、解锁的除外）；人的写入不受限。放在规整之后，连带被改的也算。
       if (strict) this.checkLocks(next, writes);
       // 归属的批每一行带 item（推断的另带 inferred）和同一个 at：版本记录据此知道这个版本属于哪个条目、什么时候。
@@ -1192,7 +1201,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const adjusted = {}; // 写的一方不知道的：规整一并改的、这一批没写到的文档
       const changed = [];
       for (const [path, data] of next) {
-        changed.push({ path, before: this.documents.get(path) ?? null, after: data });
+        const own = entries.filter((entry) => entry.path === path);
+        changed.push({ path, before: this.documents.get(path) ?? null, after: data, ...(own.length === 1 && own[0].s ? { s: own[0].s } : {}) });
         if (data === null) this.documents.delete(path);
         else this.documents.set(path, data);
         this.dirty.add(path);

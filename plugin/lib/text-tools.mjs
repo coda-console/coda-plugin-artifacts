@@ -23,6 +23,7 @@ import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } f
 import { follow, isAnchor, locateLine as locate, modern, realign, touches } from './text/anchor.mjs';
 import { bare, dominantEol, lines, offsets, unix, unixAt } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
+import { spansOf } from './text/spans.mjs';
 import { FOLDED, folded, foldsOf, unfold } from './folds.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -134,6 +135,9 @@ function asSeen(before, { text: after, hunks, pieces }) {
   const seen = (list) => list?.map((one) => ({ ...one, oldStart: old(one.oldStart), oldEnd: old(one.oldEnd), newStart: fresh(one.newStart), newEnd: fresh(one.newEnd) }));
   return { before: was, after: now, hunks: seen(hunks), pieces: seen(pieces) };
 }
+
+/** 换的是哪几处，随写入记进版本记录（text/spans.mjs）；整份重写说不出，不带。 */
+const spansIn = (before, next) => (next.pieces ? { s: spansOf(asSeen(before, next).pieces) } : {});
 
 const eolOf = (text) => {
   const crlf = text.split('\r\n').length - 1;
@@ -390,7 +394,7 @@ export function createTextTools({ host, buffer, comments }) {
         const threads = await comments.list(meta.id).then((all) => all.threads, () => []);
         let result;
         try {
-          result = await comments.agentWrite(meta.id, [{ op: 'set', path: TEXT_PATH, data: { text: next.text }, ifMatch: hash }], options);
+          result = await comments.agentWrite(meta.id, [{ op: 'set', path: TEXT_PATH, data: { text: next.text }, ifMatch: hash, ...spansIn(text, next) }], options);
         } catch (error) {
           if (error.code === 'stale') return staled(error); // 整份依据的 stale 不重试
           if (error.code !== 'conflict') throw error;

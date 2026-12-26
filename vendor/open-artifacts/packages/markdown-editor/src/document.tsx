@@ -187,7 +187,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const { view, port } = createEditor({
     parent: source,
     doc: text.current(),
-    onEdit: () => binding?.edited(),
+    onEdit: (spans, before) => binding?.edited(spans, before),
     onComposed: () => {
       binding?.composed();
       mark();

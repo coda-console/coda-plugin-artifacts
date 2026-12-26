@@ -174,7 +174,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `last/<散列>.json` | 每个会话上次打开的文件，只记一个，不分格式：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
 | `diagnostics/` | 视图诊断结果 | |
 
-- **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。`actor` 是 `person`、`agent` 或 `external`。
+- **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。改了文字的行可以另带 `s`（写的人确切换了哪几处）。`actor` 是 `person`、`agent` 或 `external`。
 - **提交边界**：一批编辑（人和 agent 的写）按顺序每条写一行，先记后生效：写不进 `ops.jsonl` 就整批不写。改了进文件的文档的批，每行带版本号 `v`、批号 `b`、批内序号 `i`、批的行数 `n`。同一个 `b` 的 `n` 行都在，这一批才算一个版本；写了一半的批不算，它的版本号会被之后的批重用。
 - **其他行**：
   - 外部改动重新载入，记成 `actor: external` 的一批；

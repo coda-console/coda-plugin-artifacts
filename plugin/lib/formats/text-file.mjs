@@ -162,6 +162,8 @@ export const textMembers = ({
     return { value: { text: merged.text }, conflict: merged.conflicts.length > 0 };
   },
   mergeIncoming: (path, current, incoming) => incoming,
+  /** 写的人说的「换了哪几处」（text/spans.mjs）是哪两份字之间的：换行一律当 \n。 */
+  wordsChanged: (path, before, after) => (textOf(before) === null || textOf(after) === null ? null : [unix(before.text), unix(after.text)]),
   /** 版本记录把改过的全文存成和上一版的差异（可选成员，blobs.mjs）。 */
   diffText: splices,
 

@@ -5,7 +5,7 @@ import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partText, toStoredElement } from '../oa/board-core.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partText, textParts, toStoredElement } from '../oa/board-core.mjs';
 import { locate, saidBefore, step, touches } from '../text/anchor.mjs';
 import { textHunks } from '../text/diff.mjs';
 import { oneLine } from '../text.mjs';
@@ -220,6 +220,15 @@ export const boardFormat = Object.freeze({
     if (!anchor) return { ids, part };
     const said = anchor.tail === undefined ? saidBefore(anchor, anchor.quote) : null;
     return { ids, part, quote: oneLine(anchor.quote, 80), ...(said === null ? {} : { said: oneLine(said, 80) }), ...(anchor.lost ? { lost: true } : {}) };
+  },
+
+  /** 写的人说的「换了哪几处」（text/spans.mjs）是哪两份字之间的：这一样东西里只有一处的字变了（一张便利贴、一格）时，是那一处画出来的字；不止一处回答 null。 */
+  wordsChanged(path, before, after) {
+    const id = elementId(path);
+    if (id === null || !before || !after) return null;
+    const [old, now] = [normalizedElement(id, before), normalizedElement(id, after)];
+    const pairs = textParts(now).map((part) => [partText(old, part), partText(now, part)]).filter(([was, is]) => was !== null && was !== is);
+    return pairs.length === 1 ? pairs[0] : null;
   },
 
   /** 这一条批注指着的东西会不会挪：指着几个字、一格的才会。 */

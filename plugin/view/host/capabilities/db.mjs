@@ -44,6 +44,7 @@
 //   连上时把上次留下的补交（unsent-board.mjs），另用一个 origin，事件流照别人的改动交给编辑器；不经保存状态。
 //   补交的请求自己发，不搭编辑器的读和写；每次也有时限（问编号、写 WRITE_ATTEMPT_MS，取快照 READ_MS）：不回答就中止、退避重来，几次不行留到下次打开。
 import { parseJson } from '../../../lib/json.mjs';
+import { createTrail, spanAt } from '../../../lib/text/spans.mjs';
 import { ArtifactError, rewrap, said } from '../errors.mjs';
 import { asError } from '../report-words.mjs';
 import { SERVICE, ServiceError, call, failureOf } from '../service.mjs';
@@ -125,6 +126,7 @@ export async function connectDb({ id, session, report, signal, view = null, stal
     if (!forms.has(step)) forms.set(step, settled(step));
     return forms.get(step);
   };
+  const typing = new Map(); // 路径 → { part, before, after, trail }：上次交出去以后人在里面打的字
   const sentAs = new Map(); // 路径 → 最近一批写到它的号
   const given = new WeakMap(); // 交来的那个数组 → { number, body, inDoubt }：原样再交时还是这个编号、这份内容；inDoubt：有过一次请求没得到回答
   let stalls = 0; // 有几批结果不明（编辑器会原样再交）：那之前交来、还排着的批不能越过它
@@ -495,7 +497,9 @@ export async function connectDb({ id, session, report, signal, view = null, stal
       const known = hashes.get(write.path);
       const firstOfPath = !seen.has(write.path);
       seen.add(write.path);
-      return firstOfPath && write.op !== 'update' && known !== undefined && !('ifMatch' in write) ? { ...write, ifMatch: known.hash } : write;
+      const s = batch.spans.get(write.path);
+      const own = s ? { ...write, s } : write;
+      return firstOfPath && write.op !== 'update' && known !== undefined && !('ifMatch' in write) ? { ...own, ifMatch: known.hash } : own;
     });
     for (const { path } of writes) seen.add(path);
     const { body } = batch;
@@ -570,12 +574,27 @@ export async function connectDb({ id, session, report, signal, view = null, stal
     version: () => (sync.position && (ahead === null || (ahead.epoch === sync.position.epoch && ahead.seq <= sync.position.seq)) ? held : null),
     // `again`：同一个数组交过、没有确定的答复（可能已经写进去了）。沿用那一次的编号和内容，模块认得出，不会再写一遍。
     // 编辑器的同步引擎总给 `again`（真或假），收到 held 会排回去再交；别的调用（删掉看过的想法文档）不给，不扣。
+    /** 人在一样东西的一处打了字（那一处画出来的字从 `before` 变成 `after`，光标在 `caret`）：换了哪几处随下一次写入带给模块。 */
+    typed({ path, part, before, after, caret }) {
+      let one = typing.get(path);
+      if (one?.part !== part) typing.set(path, (one = { part, before, trail: createTrail() })); // 又打了另一处的：这一版不止一处变了，模块反正不记
+      one.trail.typed([spanAt(before, after, caret)], () => before);
+      one.after = after;
+    },
     write(writes, again) {
       if (closed) return Promise.reject(notWritten(new ArtifactError('unavailable', '已停止同步：事件流关了')));
       // 人选了放弃：卸下时攒着的最后几处不再送出去。没走成的话编辑器会自己再试。
       if (draft.dropped()) return Promise.reject(notWritten(new ArtifactError('unavailable', '改动已放弃')));
       const deadline = performance.now() + limitMs; // 编辑器从这时起等这一批，排队的时间也算
-      const batch = (again && given.get(writes)) || { number: (batches += 1), body: undefined };
+      let batch = again && given.get(writes);
+      if (!batch) {
+        batch = { number: (batches += 1), body: undefined, spans: new Map() };
+        for (const { path } of writes) {
+          const one = typing.get(path);
+          if (one) batch.spans.set(path, one.trail.take(batch.number, one.before, one.after));
+          typing.delete(path);
+        }
+      }
       given.set(writes, batch);
       for (const { path } of writes) sentAs.set(path, batch.number);
       const stalled = again === undefined ? undefined : stalls;
