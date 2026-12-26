@@ -20,6 +20,7 @@
 // - localFiles（OA 契约之外，我们加的）：readImage(path) 经模块的 paste 服务按路径读工作目录里的图片，回答 File。
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
 import { rewrap } from '../errors.mjs';
+import { createLink } from '../link.mjs';
 import { createNumbers } from '../numbers.mjs';
 import { call, orUnsure } from '../service.mjs';
 import { ACT_LIMIT_MS, UNSURE_SENT, connectComments } from './comments.mjs';
@@ -40,11 +41,12 @@ const noop = () => () => {};
  * 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。回答各项 { capability, … }，按能力名放。
  */
 export async function connectFile({ id, session, target, recipients, signal, report, connect, versionText }) {
+  const link = createLink(); // 各项的 take 都会把事件喂给它
   const comments = connectComments({ id, session, target, recipients });
   const history = connectHistory({ id, session, show: versionText });
   // 这个画面的编号：事件流带着它，模块才知道画面还在不在。视图不是安全上下文，没有 crypto.randomUUID。
   const view = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  const focus = connectFocus({ id, view, session, recipients });
+  const focus = connectFocus({ id, view, session, link, recipients });
   signal.addEventListener('abort', focus.close, { once: true });
   const tell = (event) => {
     if (!signal.aborted) report(event);
