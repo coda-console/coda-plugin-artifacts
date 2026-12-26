@@ -15,13 +15,22 @@ import { random } from './support/random.mjs';
 const lib = await loadLib();
 const TEXT = '# 方案\n\n先发给一成的人，看一天。\n\n## 回滚\n\n由当天值班的人决定，不用再开会。\n\n| 步骤 | 谁 |\n| --- | --- |\n| 停新 | 值班 |\n';
 
-/** 一个工作目录、三个会话，加一个工作目录不同的 far。`page(编号, 画面)`：开一个画面（连上事件流，能报、能断、能关）。 */
-async function start(t) {
+/** 一个工作目录、三个会话，加一个工作目录不同的 far。`page(编号, 画面)`：开一个画面（连上事件流，能报、能断、能关）。
+ * `unread`：文档以前打开过，模块重启后它的版本记录读不了（`env.undo()` 起读得了）。 */
+async function start(t, { unread = false } = {}) {
   const { workspace, state } = await setup();
   const away = await setup();
   const threads = { s1: workspaceOf(workspace), s2: workspaceOf(workspace), s3: workspaceOf(workspace), far: workspaceOf(away.workspace) };
   await writeFile(join(workspace, 'plan.md'), TEXT);
-  const env = await startEnv({ lib, workspace, state, threads });
+  let env = await startEnv({ lib, workspace, state, threads });
+  let undo;
+  if (unread) {
+    const { id } = await env.buffer.open({ session: 's1', path: 'plan.md' });
+    await env.buffer.close();
+    undo = failRead(join(state, 'files', id, 'ops.jsonl'));
+    t.after(undo);
+    env = await startEnv({ lib, workspace, state, threads });
+  }
   t.after(() => env.buffer.close().catch(() => {}));
   const doc = (await env.buffer.open({ session: 's1', path: 'plan.md' })).id;
   const page = async (id, view, session = 's1') => {
@@ -47,7 +56,7 @@ async function start(t) {
     return mine;
   };
   const lit = async (id = env.id) => (await env.svc('GET', `/files/${id}/focus`)).body.point;
-  return { ...env, workspace, doc, page, lit, person: (id, writes) => env.buffer.write(id, writes, { actor: 'person', session: 's1' }) };
+  return { ...env, undo, workspace, doc, page, lit, person: (id, writes) => env.buffer.write(id, writes, { actor: 'person', session: 's1' }) };
 }
 const SEEING = { x: 0, y: 120, w: 820, h: 500, zoom: 0.8, ids: ['e3', 'e4'] };
 const edit = (text) => [{ op: 'update', path: 'text/body', patch: { text } }];
@@ -193,6 +202,20 @@ test('问：断开那一刻的那一版读不出，只留行号和原话，不�
   t.after(undo);
   const [{ seeing, selected }] = (await env.call('focus', {})).open;
   assert.deepEqual([seeing, selected], [{ from: 5, to: 7 }, { quote: '由当天值班的人决定' }]);
+});
+
+test('问：断开那一刻是第几版都不知道（版本记录那时读不了），只留行号，版本说不知道', async (t) => {
+  const env = await start(t, { unread: true });
+  const now = async () => (await env.buffer.snapshot(env.doc)).documents.find((one) => one.path === 'text/body').data.text;
+  const doc = await env.page(env.doc, 'v1');
+  await doc.say({ version: 1, seeing: { from: 5, to: 7 } });
+  await doc.drop();
+  await writeFile(join(env.workspace, 'plan.md'), `# 前言\n\n${TEXT}`);
+  await waitFor(async () => (await now()).startsWith('# 前言'));
+  env.undo();
+  assert.deepEqual(focusFor(env.buffer).views(env.doc)[0].cut, { version: null });
+  const [{ version, seeing }] = (await env.call('focus', {})).open;
+  assert.deepEqual([version, seeing], [null, { from: 5, to: 7 }]);
 });
 
 test('问：哪份文件的登记信息一时读不出，说读不出，不说成没有画面开着', async (t) => {

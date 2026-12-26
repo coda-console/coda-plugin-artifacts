@@ -1665,7 +1665,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 工具
 
-- `focus`（只读）：`{ file? }` → `{ open: [{ file, version, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。标题、`where` 照人眼前那一版说：连着的是现在的；看着旧版本的是那一版；断开以后文件又变了的是断开那一刻的那一版。`version` 说的就是照哪一版。那一版读不出时不带标题、`where`，只留行号、编号、原话。
+- `focus`（只读）：`{ file? }` → `{ open: [{ file, version, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。标题、`where` 照人眼前那一版说：连着的是现在的；看着旧版本的是那一版；断开以后文件又变了的是断开那一刻的那一版。`version` 说的就是照哪一版，断开那一刻是第几版都不知道的为 null。那一版读不出时不带标题、`where`，只留行号、编号、原话。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
 - `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错。断开不到 10 秒的画面算开着（多半在重连）。
 

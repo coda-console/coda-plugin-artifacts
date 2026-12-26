@@ -342,7 +342,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           const shown = old ? reported : cut?.version;
           const documents = old || cut ? await versionAt(id, shown) : now && new Map(now.documents.map((doc) => [doc.path, doc.data]));
           found.push({ at, view: {
-            file: meta.path, version: shown ?? reported ?? now?.version ?? null, ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
+            file: meta.path, version: cut && !old ? shown : reported ?? now?.version ?? null, ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
             ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}),
             ...format.focusForAgent?.({ seeing, selected }, documents),
             ...(lost ? { selected: { unknown: '选着东西，但太多，没报上来' } } : {}),
