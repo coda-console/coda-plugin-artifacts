@@ -31,7 +31,7 @@ export { draftSlot, createTracker, intact, post };
 export const histories = { own, original, changes, EditorState, Transaction };
 
 /**
- * `now()`：这一刻的毫秒数（撤销按它把连着打的字并成一步）。`onChange({ mine, adopted, hunks, before, after })`：正文改了，和 document.tsx 听到的一样。
+ * `now()`：这一刻的毫秒数（撤销按它把连着打的字并成一步）。`onChange({ mine, adopted, spans, hunks, before, after })`：正文改了，和 document.tsx 听到的一样。
  * 回答 { port（交给 text 能力）, text(), type(from, to, insert), enter(at), undo(), redo(), steps(), composing }。
  */
 export function headlessEditor(doc, { now, tools, onChange }) {
@@ -48,7 +48,9 @@ export function headlessEditor(doc, { now, tools, onChange }) {
     place.noticed(list);
     if (list.some((tr) => tr.docChanged) && !state.doc.eq(before.doc)) {
       const whole = list.slice(1).reduce((all, tr) => all.compose(tr.changes), list[0].changes);
-      onChange({ mine: list.some((tr) => tr.docChanged && !tr.annotation(Remote)), edited: list.some((tr) => tr.docChanged && !tr.annotation(Remote) && !tr.annotation(Adopted)), adopted: list.some((tr) => tr.annotation(Adopted)), hunks: hunksOf(whole, before.doc, state.doc, tools), before: before.doc.toString(), after: state.doc.toString() });
+      const spans = []; // 和 editor.ts 交给宿主的一样
+      whole.iterChanges((from, to, start, end) => spans.push([from, to, end - start]));
+      onChange({ spans, mine: list.some((tr) => tr.docChanged && !tr.annotation(Remote)), edited: list.some((tr) => tr.docChanged && !tr.annotation(Remote) && !tr.annotation(Adopted)), adopted: list.some((tr) => tr.annotation(Adopted)), hunks: hunksOf(whole, before.doc, state.doc, tools), before: before.doc.toString(), after: state.doc.toString() });
     }
     stepped();
     place.turned(target(), list);

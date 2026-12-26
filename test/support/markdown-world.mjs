@@ -375,7 +375,7 @@ export async function play({ text: first, ops, unsure = false }) {
   });
   let typing = false; // 上次核对之后人改过字
   const spliced = new Set(); // 人删掉换行、和别的行并在一起过的行：后半截的字撤销后回别的行，说不清引文算哪一行的
-  function changed({ mine, adopted: applied, hunks, before, after }) {
+  function changed({ mine, adopted: applied, spans, hunks, before, after }) {
     owned.note({ mine, applied, undoing, hunks, before, after });
     if (applied) {
       // 采纳套进来时撞上提交途中打的字，会两份都留（打字时删掉的也可能这样回来）：撤销采纳退掉它带回来的那份，不算退别人的字。
@@ -400,7 +400,7 @@ export async function play({ text: first, ops, unsure = false }) {
       }
       // 和页面一样：套进来的采纳文件里已经是这样了，不算人打的字要交；
       if (applied) queueMicrotask(() => binding.caughtUp());
-      else binding.edited();
+      else binding.edited(spans, () => before);
     } else {
       // 别处来的改动套进来：没了的记号都得是谁明着去掉的。
       const left = countIn(after);
