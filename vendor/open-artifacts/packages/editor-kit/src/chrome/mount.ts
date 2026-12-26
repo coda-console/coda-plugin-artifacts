@@ -915,6 +915,19 @@ export const mountChrome: MountChrome = (options) => {
       }
       parts.push(list);
     }
+    if (facts.carry) {
+      const row = el(doc, 'div', 'cc-row cc-carry');
+      row.append(el(doc, 'span', 'cc-say', facts.carry.text));
+      if (facts.carry.go) {
+        const node = button(doc, 'cc-b cc-t');
+        node.textContent = '接过来';
+        node.setAttribute('data-id', 'carry');
+        node.disabled = facts.carry.busy === true;
+        node.addEventListener('click', () => file.get().carry?.go?.());
+        row.append(node);
+      }
+      parts.push(row);
+    }
     if (facts.recent.length) {
       parts.push(el(doc, 'h5', 'cc-section', '最近改过的'));
       for (const one of facts.recent) {

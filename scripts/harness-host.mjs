@@ -50,7 +50,7 @@ if(data.codaView==='event'){if(data.name==='message'){window.dispatchEvent(new M
 document.addEventListener('DOMContentLoaded',()=>call('ready').catch(()=>{}),{once:true});
 const realFetch=window.fetch.bind(window),service='coda-view://service/';
 window.fetch=(input,init)=>realFetch(typeof input==='string'&&input.startsWith(service)?${JSON.stringify(origin + '/service/')}+input.slice(service.length):input,init);
-window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:'board',args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},
+window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:'board',args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},context:Object.freeze({session:${JSON.stringify(session)},args:${JSON.stringify(args)},project:null,composer:true,opening:1}),
 postMessage:message=>call('post',{message:message??null,machine:null}),toolbar:items=>call('toolbar',{items}),header:value=>call('header',{value:value??null}),close:()=>call('close'),${embed}open:url=>call('open',{url:String(url)}),back:path=>call('back',{path:path??[]}),copy:text=>window.__harnessBridgeCopyFails?Promise.reject(new Error('测试台让桥的 copy 失败')):call('copy',{text:String(text)}),
 getState:()=>state,setState:value=>{state=value;return call('state',{value:value??null});},on:(name,f)=>{listeners.set(name,[...(listeners.get(name)??[]),f]);}});})();`;
 

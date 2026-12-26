@@ -140,6 +140,8 @@ export interface FileFacts {
   name: string; path: string;
   /** 名字旁的一句。`standing`：一直在的（网上的素材没载入、只能看）；不给的是要人办的（没存上、没送到），不跟着滑动藏。 */
   problem?: { text: string; retry?(): void; standing?: boolean }; recent: { name: string; path: string }[]; open(path: string): void; browse(): void;
+  /** 别的会话里留下的批注和版本，等人点一下接过来：版本下面的一行。没有 `go` 就只有字（刚才没接上的原因）；`busy`：正在接，点不动。 */
+  carry?: { text: string; go?(): void; busy?: boolean };
   /** 点链接换过来的：名字前面放 ‹，回到原来那个。由客户端画返回的（iPhone）不给。 */
   back?: { name: string; go(): void };
 }

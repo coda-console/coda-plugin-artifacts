@@ -8,6 +8,7 @@ import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { formatOf } from './formats/index.mjs';
+import { writeIn } from './turns.mjs';
 
 // 认不认这个文件由格式登记处（formats/index.mjs 的 formatOf）定。
 const FILE_ID = /^[0-9a-f]{24}$/;
@@ -67,11 +68,22 @@ function accept(path, only) {
 }
 
 /**
- * 校验并登记一个文件。`path` 是绝对路径或相对会话工作目录的路径。
- * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
- * 回答 { id, project, checkout, path（相对检出目录）, hash }（hash 是登记过的上次内容哈希，没有为 null）。
+ * 校验并登记一个文件，规矩见 {@link locateFile}。回答 { id, project, checkout, path（相对检出目录）, hash }（hash 是登记过的上次内容哈希，没有为 null）。
  */
-export async function registerFile(host, state, { session, path, only }) {
+export async function registerFile(host, state, where) {
+  const meta = await locateFile(host, state, where);
+  await writeIn(fileDir(state, meta.id), null, async () => {
+    await mkdir(join(fileDir(state, meta.id), 'snapshots'), { recursive: true });
+    await writeMeta(state, meta);
+  });
+  return meta;
+}
+
+/**
+ * 校验一个文件、算出它的登记信息，不登记。`path` 是绝对路径或相对会话工作目录的路径。
+ * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
+ */
+export async function locateFile(host, state, { session, path, only }) {
   if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
   if (typeof path !== 'string' || !path) throw new BufferError('invalid', '要给出文件路径');
   accept(path, only);
@@ -88,10 +100,7 @@ export async function registerFile(host, state, { session, path, only }) {
   if (!(await stat(real)).isFile()) throw new BufferError('not_found', `不是文件：${path}`);
   const id = fileIdOf(checkout, rel);
   const previous = await readMeta(state, id).catch(absentOr(() => null)); // 读不出的不当没登记过：下面会整份写掉
-  const meta = { id, project, checkout, path: rel, hash: previous?.hash ?? null };
-  await mkdir(join(fileDir(state, id), 'snapshots'), { recursive: true });
-  await writeMeta(state, meta);
-  return meta;
+  return { id, project, checkout, path: rel, hash: previous?.hash ?? null };
 }
 
 /**

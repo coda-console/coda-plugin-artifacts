@@ -184,7 +184,9 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
  * 一页里一次只挂一个。桥只在创建时给初值，之后以 context 事件为准；页面自己换（回首页、换到另一个文件）经 start 拿到的 `go(target)`：
  * target 是 { home: true } 或 { path }。每次挂载独占一个 signal，换之前先中止上一个。
  * setLeave 之后收到 context 也先交给离开检查；只有最后一个目标能经 go 生效。
- * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件。
+ * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件；人又点了一次的除外：`opening` 是宿主给的编号，每点开一次换一个，
+ * 别的原因重发时不变（正等着人答要不要离开的那一次也是，接着等）。画面上正是这一份（开着、正在开）就不动，不然当成新的一次。没有这个编号的旧宿主分不出是不是人点的，只在上次没打开成时再试。
+ * start 拿到的 `at(real)`：开成了哪一份（模块认的路径），没开成给 null。
  */
 export function bindContexts(coda, start) {
   let active;
@@ -192,6 +194,8 @@ export function bindContexts(coda, start) {
   let leave;
   let pending;
   let generation = 0;
+  let showing; // 画面上的那一份；在首页、没打开成是 null
+  let failed = false; // 宿主要开的那一份没打开成
   const mount = (target = null) => {
     const { session, path } = active;
     const mine = ++generation;
@@ -199,6 +203,8 @@ export function bindContexts(coda, start) {
     controller = new AbortController();
     leave = null;
     pending = null;
+    showing = target?.home ? null : (target?.path ?? path);
+    failed = false;
     const go = (next) => {
       if (generation !== mine) return;
       if (next.context) {
@@ -209,28 +215,41 @@ export function bindContexts(coda, start) {
         mount(next);
       }
     };
+    const at = (real) => {
+      if (generation !== mine) return;
+      const asked = showing === path;
+      if (asked) active.real = real ?? undefined; // 宿主给的写法和模块认的不一定一样
+      failed = real === null && (asked || failed); // 人自己在首页开成了别的，就不再替宿主重试
+      showing = real;
+    };
     start({ session, path: target ? target.path : path, home: Boolean(target?.home), switched: Boolean(target?.path),
-      fallback: target?.fallback, via: target?.via, go, generation: mine, signal: controller.signal, current: () => generation === mine,
+      fallback: target?.fallback, via: target?.via, go, at, generation: mine, signal: controller.signal, current: () => generation === mine,
       setLeave: (run) => { if (generation === mine) leave = run; } });
   };
-  const bind = ({ session, args }) => {
+  const bind = ({ session, args, opening }) => {
     const file = args?.file;
     const path = pathOfInput(args?.path ?? (typeof file === 'string' ? file : file?.path));
+    const waiting = pending?.context;
+    if (waiting && opening !== undefined && waiting.opening === opening && waiting.session === session && waiting.path === path) return;
     if (active && active.session === session && active.path === path) {
       if (pending) {
         pending = null;
         leave?.(null);
       }
-      return;
+      const clicked = opening !== undefined && opening !== active.opening;
+      active.opening = opening;
+      const here = showing !== null && (showing === path || showing === active.real);
+      if (!path || here || !(clicked || (opening === undefined && failed))) return;
     }
+    const next = { session, path, opening };
     if (leave) {
-      pending = { context: { session, path } };
+      pending = { context: next };
       leave(pending);
       return;
     }
-    active = { session, path };
+    active = next;
     mount();
   };
-  bind(coda ?? {});
+  bind(coda?.context ?? coda ?? {}); // 编号只在 context 里；没有它的旧宿主从顶上取
   coda?.on?.('context', bind);
 }

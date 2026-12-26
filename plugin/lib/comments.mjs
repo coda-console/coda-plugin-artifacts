@@ -31,6 +31,7 @@ import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
 import { isAnchor, repeated } from './text/anchor.mjs';
 import { cut, oneLine } from './text.mjs';
+import { isReplaced, swapped, turnOf, writeIn } from './turns.mjs';
 
 export const PERSON = Object.freeze({ kind: 'person', name: '我' });
 export const AGENT = Object.freeze({ kind: 'agent', name: 'Agent' });
@@ -109,11 +110,11 @@ function findMessage(thread, messageId) {
   if (!found) throw new BufferError('not_found', `没有这条批注：${messageId}`);
   return found;
 }
-// 只在账里、交给界面和工具的线程不带的：线程上的 panelId（它现在带哪块可调面板，进程死在面板记录和批注账两次写之间时靠它认，proposals.mjs），
+// 只在账里、交给界面和工具的线程不带的：线程上的 panelId（它现在带哪块可调面板，进程死在面板记录和批注账两次写之间时靠它认，proposals.mjs）、movedAt（人什么时候把它拖到了别处，见 move），
 // 每一句上的 operation（写下它的那次请求，见 postedBy）。
 const shownThread = (value) => {
   if (!value?.messages) return value;
-  const { panelId: _panelId, ...thread } = value;
+  const { panelId: _panelId, movedAt: _movedAt, ...thread } = value;
   return { ...thread, messages: thread.messages.map(({ operation: _operation, ...said }) => said) };
 };
 /**
@@ -284,7 +285,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
   const runtime = runtimeFor(buffer, state);
   // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed?, kept?, unsaved? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）。
-  // `kept`：盘上那份照的是第几版。`unsaved`：批注跟着改动走过了，盘上的账还没跟上（没写成，或是载入时补的）。
+  // `turn`：读的是第几回的记录（turns.mjs）。`kept`：盘上那份照的是第几版。`unsaved`：批注跟着改动走过了，盘上的账还没跟上（没写成，或是载入时补的）。
   const files = new Map();
   const queues = new Map(); // 文件编号 → 排在最后的改动
   const following = new Map(); // 文件编号 → 排着的最后一次「批注跟着改动挪」；读线程的先等它（不会失败）
@@ -324,8 +325,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   // 指着几个字的批注落下了几版的（上次没写成、写成之前进程就没了），在这里补齐。补不了（版本记录读不了）不挡着读批注：停在原处，下次改动来了再补。
   function load(id) {
     if (!files.has(id)) {
+      const turn = turnOf(fileDir(state, id));
       const loading = readLedger(id).then(async (book) => {
-        book.kept = book.followed;
+        Object.assign(book, { turn, kept: book.followed });
         await catchUp(id, book, passed.get(id)).catch((error) => console.warn(`批注没补上落下的改动（${id}）：${error.message}`));
         return book;
       });
@@ -341,10 +343,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     queues.set(id, run.catch(() => {}));
     return run;
   }
-  /** 写账只有这一个出口（在队列里叫）：先过 checkLedger，写出的账一定读得回来。 */
-  async function writeBook(id, book) {
+  /** 写账只有这一个出口（在队列里叫）：先过 checkLedger，写出的账一定读得回来。`turn`：照着改的那一份是第几回的记录。 */
+  async function writeBook(id, book, turn) {
     const next = checkLedger(buildLedger(book));
-    await writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n');
+    await writeIn(fileDir(state, id), turn, () => writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n'));
     return next;
   }
   /** 内存里的这一份写成了。 */
@@ -355,9 +357,19 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    * 旧线程上记下的到过的话（线程编号 → 消息编号，这里统一补记）；`rev` 是这次改完之后的版本号。
    * 事件：默认推 `{ type: 'comments', rev }`（线程变了）；队列的内容变了另推 `{ type: 'queue', rev }`；`comments: false` 是只动队列的改动，不推 comments 事件。
    * `idempotent: true`：这次改动要是什么都没改，不写盘、不涨 rev、不推事件（回答的 rev 取现在的）。
-   * 写不出合法账的改动不落盘（writeBook 抛错，账不动）。
+   * 写不出合法账的改动不落盘（writeBook 抛错，账不动）。改到一半这份文件的记录整本换掉了（carry.mjs），照新的那本从头改一次；`once`：不重来，抛出。
    */
-  async function mutate(id, fn, { comments = true, idempotent = false } = {}) {
+  async function mutate(id, fn, { once = false, ...options } = {}) {
+    try {
+      return await mutateOnce(id, fn, options);
+    } catch (error) {
+      if (once || !isReplaced(error)) throw error;
+      await swapped(fileDir(state, id));
+      return mutateOnce(id, fn, options);
+    }
+  }
+  async function mutateOnce(id, fn, { comments = true, idempotent = false }) {
+    await buffer.version?.(id).catch(() => {}); // 先载入文件：别处有上一份记录的在那时接过来，等这里写下了再接就晚了。载入不了照样写
     const current = await load(id);
     const threads = structuredClone(current.threads);
     const rounds = structuredClone(current.rounds ?? {});
@@ -375,7 +387,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     // idempotent：什么都没改（重复撤回、放进已经在队列里的、移出不在队列里的）就什么都不做：不写盘、不涨 rev、不推事件；回答里的 rev 是现在的。
     if (idempotent && whole() === before) return structuredClone({ ...result, rev: current.rev });
     const followed = await followedAt(id, current, threads);
-    const next = await writeBook(id, { rev: current.rev + 1, threads, rounds, queue: book.queue, writers: book.writers, reached: book.reached, followed });
+    const next = await writeBook(id, { rev: current.rev + 1, threads, rounds, queue: book.queue, writers: book.writers, reached: book.reached, followed }, current.turn);
     current.rev = next.rev;
     current.threads = threads;
     current.rounds = rounds;
@@ -402,7 +414,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     };
     let result;
     try {
-      result = await mutate(id, (threads, rounds, book) => fn(threads, rounds, book, hang));
+      result = await mutate(id, (threads, rounds, book) => fn(threads, rounds, book, hang), { once: true });
     } catch (error) {
       await panel?.drop?.().catch((failed) => console.warn(`批注没写成，新面板也没撤掉：${failed.message}`));
       throw error;
@@ -602,9 +614,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       if (current.kept !== undefined && current.followed - current.kept < (last ? 1 : KEEP_UP)) return;
     }
     try {
-      await writeBook(id, current);
+      await writeBook(id, current, current.turn);
       written(current);
     } catch (error) {
+      if (isReplaced(error)) return;
       console.warn(current.unsaved ? `批注挪过的位置没写进账，下一次改动再写（${id}）：${error.message}` : `批注照到第几版没记下（${id}）：${error.message}`);
     }
   }
@@ -613,8 +626,19 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const { id, format, version } = commit;
     if (!format.followAnchor) return;
     if (version !== null && !passed.has(id)) passed.set(id, version - 1);
-    const step = () => follow(commit).finally(() => version !== null && passed.set(id, version));
+    const turn = turnOf(fileDir(state, id));
+    const stale = () => turnOf(fileDir(state, id)) !== turn; // 排队的时候记录整本换掉了：说的是旧那本的版本
+    const step = async () => {
+      if (stale()) return;
+      await follow(commit).finally(() => version !== null && !stale() && passed.set(id, version));
+    };
     following.set(id, enqueue(id, step).catch((error) => console.warn(`批注没跟上这次改动（${id}）：${error.message}`)));
+  });
+
+  // 记录整本换掉了（carry.mjs）：读进来的、走到第几版，说的都是旧那本。
+  buffer.onReplace?.((id) => {
+    files.delete(id);
+    passed.delete(id);
   });
 
   // 缓冲层释放这个文件（空闲、写回之后）时一起丢掉线程的缓存，再用时重新读。排在这个文件已有的改动之后：
@@ -653,7 +677,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const mark = entry.operation && entry.result === 'told' ? { file: id, ...entry.operation } : null;
     if (mark) mailed.add(mark);
     try {
-      const rev = await appendLines(deliveriesPath(id), [{ at: new Date().toISOString(), file: id, ...entry }]);
+      const rev = await writeIn(fileDir(state, id), null, () => appendLines(deliveriesPath(id), [{ at: new Date().toISOString(), file: id, ...entry }]));
       mailed.delete(mark);
       buffer.publish(id, { type: 'deliveries', rev });
     } catch (error) {
@@ -1018,6 +1042,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         return one;
       }),
     // `from`、`was`：挪之前的锚、位置；给了而现在已经不是它，就不挪。锚在一段文字上的（锚是空串）靠 `was` 认。
+    // 都没给的是人自己拖的，记下时刻：自动跟着内容挪的不算有人动过，这种算（carry.mjs 的 printOf）。
     move: (id, threadId, anchor, place, from, was) =>
       change(id, (threads) => {
         const one = find(threads, threadId);
@@ -1025,6 +1050,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         if (was !== undefined && !isDeepStrictEqual(one.location, was)) throw new BufferError('conflict', '这条批注的位置在别处改过了，没有挪动');
         one.anchor = field(anchor, 'anchor');
         if (place !== undefined) one.location = location(place);
+        if (from === undefined && was === undefined) one.movedAt = new Date().toISOString();
         return one;
       }),
     remove: (id, threadId, messageId) => enqueue(id, async () => {

@@ -56,6 +56,12 @@ export function forgetBlobs() {
   links.clear();
 }
 
+/** 这个文件的记录整本换掉了：记着的「盘上有哪几份、怎么存的」不算数，内容照样认（按哈希定的）。 */
+export function forgetLinks(state, id) {
+  const dir = join(blobsDir(state, id), '/');
+  for (const path of links.keys()) if (path.startsWith(dir)) links.delete(path);
+}
+
 /** 按 [[start, end, insert], ...]（下标是 base 的，从前到后、互不重叠）改 base；写法不对抛错。 */
 export function applySplices(base, splices) {
   let out = '';

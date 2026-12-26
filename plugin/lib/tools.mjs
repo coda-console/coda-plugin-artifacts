@@ -124,7 +124,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   // board@1 只收白板：按给的路径和解开链接后的真实路径认格式，别的格式报 not_board，不登记、不载入，状态不动。
   const boardFileOf = async (input, session) => buffer.open({ session, path: input.file, only: boardFormat });
   // 只读的版本操作：凭登记信息找文件，不要求文件还在（规则同不给文件时的 versions）。
-  const recordedFile = (input, session) => registeredFile(host, state, { session, path: input.file });
+  const recordedFile = (input, session) => buffer.recorded({ session, path: input.file });
   const state = host.stateDir;
   const runtime = runtimeFor(buffer, state);
   // 改动告知和锚点提示（notice.mjs）：读取位置存在状态目录里，和视图的路由共用同一份存储（seen.mjs 的 seenFor）。
@@ -182,10 +182,10 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       };
     },
     async write(input, session) {
-      // 给了 item：文件还没登记过就不可能有条目，登记、载入之前就拒绝（不留下登记、操作记录和快照）；登记过的先核对账，再载入。
+      // 给了 item：文件还没登记过就不可能有条目，登记、载入之前就拒绝（不留下登记、操作记录和快照，也不接别处的记录）；登记过的先核对账，再载入。
       if (input.item !== undefined) {
         parseItem(input.item);
-        const known = await recordedFile(input, session).catch((error) => {
+        const known = await registeredFile(host, state, { session, path: input.file }).catch((error) => {
           if (error.code !== 'not_found') throw error;
           throw new BufferError('not_found', `没有这个条目：${input.item}（${input.file} 还没有任何条目）`);
         });

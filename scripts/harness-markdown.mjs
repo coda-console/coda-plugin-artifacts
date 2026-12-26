@@ -52,6 +52,7 @@ await rm(WORK, { recursive: true, force: true });
 await mkdir(join(WORK, 'state'), { recursive: true });
 await mkdir(SHOTS, { recursive: true });
 const WORKSPACE = await realpath(await mkdtemp(join(tmpdir(), 'coda-artifacts-markdown-')));
+const elsewhere = new Map(); // 会话 → 别的工作目录。有了才算在一个项目里：只有「接过来」一步要，别的步骤不受影响
 const register = (map, key, value) => {
   map.set(key, value);
   return { dispose: () => map.delete(key) };
@@ -60,7 +61,7 @@ const coda = {
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(WORK, 'state') },
   views: { register: (id, provider) => register(providers, id, provider) },
   serve: async (id, handler) => register(services, id, handler),
-  query: async () => ({ state: 'ready', path: WORKSPACE, project: null }),
+  query: async ({ id }) => ({ state: 'ready', path: elsewhere.get(id) ?? WORKSPACE, project: elsewhere.size > 0 ? { id: 'harness', name: '测试台' } : null }),
   list: async () => [SESSION, SIBLING].map((id) => ({ id, spec: { project: 'harness', parent: null }, status: { title: id === SESSION ? '改文档的会话' : '另一个会话', archived: false } })),
   handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
   stream: async () => ({ dispose: () => {} }),
@@ -231,8 +232,8 @@ async function visit(path, { dark = false } = {}) {
   frame = await until('视图的框', () => page.frame(), 60_000);
   await until('视图载入', () => ev('document.readyState === "complete"'), 60_000);
 }
-/** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。 */
-const go = (path, session = SESSION) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path } })} }, '*')`);
+/** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。`opening`：人每点开一次换一个的编号，旧客户端不给。 */
+const go = (path, session = SESSION, opening = undefined) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path }, opening })} }, '*')`);
 
 const status = () => ev(`document.querySelector('.ca-status').textContent`);
 const text = () => ev(`[...document.querySelectorAll('.cm-content .cm-line')].map((line) => line.textContent).join('\\n')`);
@@ -962,6 +963,121 @@ check('refused', '打不开的文件：写明原因，留在首页，可以换�
   await shownIs('来了\n');
   assert.equal(await name(), '没有这份');
   return said;
+});
+
+check('click-again', '同一份再点一次：回了首页的、上次没打开成的都打开，正开着的不重来；不是人点的重发不把人从首页拉走', async () => {
+  const [name, missing] = [at('again.md'), at('还没有.md')]; // 客户端给的是绝对路径
+  await writeFile(name, DOC);
+  await visit(name);
+  await shownIs(DOC);
+  await ev('void (window.__was = window.__codaArtifacts)');
+  const home = () => ev(`!document.getElementById('ca-entry').hidden`);
+  await go(name, SESSION, 2);
+  await sleep(200);
+  assert.ok(await ev('window.__was === window.__codaArtifacts'), '正开着，又重来了一遍');
+  await saved();
+  await switchFile();
+  await homeAgain();
+  await go(name, SESSION, 2);
+  await sleep(200);
+  assert.ok(await home(), '不是人点的，把人从首页拉走了');
+  await go(name, SESSION, 3);
+  await shownIs(DOC);
+  await rm(missing, { force: true });
+  await go(missing, SESSION, 4);
+  await until('写明原因', () => ev(`!document.getElementById('ca-entry').hidden && Boolean(document.querySelector('.ca-files-fault')?.textContent)`));
+  await writeFile(missing, '来了\n');
+  await go(missing, SESSION, 5);
+  await shownIs('来了\n');
+});
+
+check('carry', '别的会话里还有批注和版本：名字那一层版本下面有一行，点了当场出来，不弹东西；刚有变化接不上，原地说原因', async () => {
+  const there = await realpath(await mkdtemp(join(tmpdir(), 'coda-artifacts-markdown-other-')));
+  const [ROW, LAYER] = ['.ca-chrome [data-layer="name"] .cc-carry', '.ca-chrome [data-layer="name"]'];
+  const row = () => ev(`(() => { const node = document.querySelector('${ROW}'); return node && { text: node.querySelector('.cc-say').textContent, button: node.querySelector('button')?.textContent ?? null }; })()`);
+  elsewhere.set('harness-elsewhere', there);
+  try {
+    /** 另一个会话的目录里有这份文件的一条批注、两个版本；这里的字又是另一个样子。 */
+    const leave = async (name, here) => {
+      const who = { caller: { local: true, parent: { kind: 'coda/thread@1', id: 'harness-elsewhere' } } };
+      const other = (operation, input) => operations.get(`${TEXT_KIND} ${operation}`)(input, who);
+      await writeFile(join(there, name), DOC);
+      await other('read', { file: name });
+      assert.ok((await other('write', { file: name, edits: [{ old: '第一段', new: '第一段改了' }] })).written);
+      assert.ok((await other('write', { file: name, edits: [{ old: '第二段', new: '第二段改了' }] })).written);
+      const { id } = await plugin.buffer.open({ session: 'harness-elsewhere', path: name });
+      const all = DOC.replace('第一段', '第一段改了').replace('第二段', '第二段改了');
+      const from = all.indexOf('第一段');
+      await plugin.comments.create(id, { anchor: '', label: '第一段', location: { text: makeAnchor(all, from, from + 3) }, text: '那边说的一句', session: 'harness-elsewhere' });
+      await plugin.buffer.flush(id); // 这一步做完目录就删了，别留着没写回的
+      await writeFile(at(name), here);
+      await visit(name);
+      await shownIs(here);
+      await saved();
+    };
+    const mine = DOC.replace('发布计划', '这里的计划');
+    await leave('接过来.md', mine);
+    const before = await openCount();
+    assert.equal(before, '');
+    await until('正文画出来了', () => ev(`Boolean(document.querySelector('.md-preview')?.innerText.includes('第二段'))`));
+    await shot('carry-before');
+    await corners();
+    await openNames();
+    assert.deepEqual(await until('有那一行', row), { text: '另一个会话里还有 1 条批注、3 个版本', button: '接过来' });
+    // 在版本那一段正下方，最近改过的上面；手机上按得着。
+    const [versions, line, recent] = await ev(`['.cc-versions', '.cc-carry', '.cc-recent'].map((one) => { const box = document.querySelector('${LAYER} ' + one)?.getBoundingClientRect(); return box ? [box.top, box.bottom] : null; })`);
+    assert.ok(!versions || versions[1] <= line[0] + 1, `不在版本下面：${JSON.stringify([versions, line])}`);
+    assert.ok(!recent || line[1] <= recent[0] + 1, `不在最近改过的上面：${JSON.stringify([line, recent])}`);
+    if (IOS) assert.deepEqual(await tooSmall(`${ROW} button`), []);
+    await shot('carry');
+    // 从点下去起，栏上、名字旁边说过什么，弹过什么，都记着。
+    await ev(`(() => { const seen = window.__said = [];
+      const look = () => { for (const node of document.querySelectorAll('.ca-status, .cc-problem:not([hidden]), .ca-notice, .cc-notice, #ca-leave, [role="alert"], [role="dialog"]')) if (node.textContent.trim() && (node.matches('.ca-status') || node.getClientRects().length > 0) && seen.at(-1) !== node.textContent) seen.push(node.textContent); };
+      look(); new MutationObserver(look).observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true }); })()`);
+    await click(`${ROW} button`, '接过来');
+    await until('那一行没了', async () => (await row()) === null);
+    await until('批注出来了', async () => (await openCount()) === '1');
+    await until('版本出来了', async () => (await each(`${LAYER} .cc-versions button`)).length >= 3);
+    await shot('carried');
+    await frame.key('Escape');
+    assert.equal(await text(), mine, '接过来动了正文');
+    assert.equal(await onDisk('接过来.md'), mine);
+    await sleep(600); // 重新连上还在路上的，再等一等
+    const said = await ev('window.__said');
+    const bad = /断开|重试|重连|核对|连不上|没存上|失败/;
+    assert.ok(said.every((one) => !bad.test(one)), `冒出了别的话：${JSON.stringify(said)}`);
+    // 换了一份记录，这一页还是活的：接着打字存得下，助手的改动到得了。
+    await mode('编辑');
+    await caret('第二段');
+    await enter('接着写');
+    await diskIs('接过来.md', mine.replace('第二段', '第二段接着写'));
+    await agent('接过来.md', '第一段', '头一段');
+    await shownIs(mine.replace('第二段', '第二段接着写').replace('第一段', '头一段'));
+    assert.deepEqual((await threads('接过来.md')).length, 1);
+    // 上面「没冒出别的话」不是没看着：真的断线时记得到。
+    net.offline = true;
+    for (const stream of net.streams) stream.destroy();
+    await until('记得到断线', async () => (await ev('window.__said')).some((one) => bad.test(one)));
+    net.offline = false;
+    await saved(20_000);
+
+    // 那一行摆着的时候这里有人说了一句：两边都有自己的了，接不上。
+    await leave('接不上.md', mine);
+    await corners();
+    await openNames();
+    await until('有那一行', row);
+    const { id } = await plugin.buffer.open({ session: SESSION, path: '接不上.md' });
+    await plugin.comments.create(id, { anchor: '', label: '这里的计划', location: { text: makeAnchor(mine, 2, 7) }, text: '这里也说了一句', session: SESSION });
+    await click(`${ROW} button`, '接过来');
+    assert.deepEqual(await until('原地说原因', async () => { const now = await row(); return now?.button === null && now; }), { text: '那边或这里刚有变化，接不上了', button: null });
+    await shot('carry-failed');
+    await frame.key('Escape');
+    assert.equal((await threads('接不上.md')).length, 1, '这里说的那句没了');
+    return said;
+  } finally {
+    elsewhere.clear();
+    await rm(there, { recursive: true, force: true });
+  }
 });
 
 // ---- 首页：白板和文档都从这里进 ----
