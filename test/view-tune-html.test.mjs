@@ -172,7 +172,7 @@ test('点采纳的当口同一条声明被改了：这次不写，画面是改�
   await ready(panel);
   const release = env.net.holdBefore('/commit');
   panel.adopt();
-  await waitFor(() => panel.state().busy, '在写');
+  await waitFor(() => env.net.calls.some((path) => path.endsWith('/commit')), '交出去了'); // 只等「在写」不够：那时还没交，助手的改动会先到
   await env.agent('padding: 20px', 'padding: 24px');
   release();
   await waitFor(() => !panel.state().busy && panel.state().news !== null, '说一句');
