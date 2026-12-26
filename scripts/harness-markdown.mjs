@@ -3,6 +3,7 @@
 //   node scripts/harness-markdown.mjs --ios      iPhone 的尺寸
 //   node scripts/harness-markdown.mjs --size=320x700   换一个尺寸
 //   node scripts/harness-markdown.mjs --only=preview,big   只跑名字以这些开头的
+//   node scripts/harness-markdown.mjs --quick [--ios]   只跑要紧的几步（清单在 harness-quick.mjs，项目检查跑的就是它）
 // 每项检查用自己的一份文件，经「换文件」（桥的 context 事件）打开，所以每项都顺带走了一次切换。截图在 .cache/harness-markdown/<mac|phone>/shots/。
 // 助手的改动走它自己的工具（coda-artifacts/text@1 的 write）；外部改动直接写文件；断网、丢回答、慢由下面的 net 造。
 // 测不到的：WebKit、真机的输入法。组字用 CDP 的接口模拟。
@@ -20,6 +21,7 @@ import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { unwritten } from '../vendor/open-artifacts/packages/markdown-editor/src/opening.ts';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { focusTextChecks } from './harness-focus.mjs';
+import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -28,14 +30,16 @@ const IOS = process.argv.includes('--ios');
 const NAME = IOS ? 'phone' : 'mac';
 const WORK = join(ROOT, '.cache', 'harness-markdown', NAME); // 两种尺寸各用各的，截图不互相盖掉
 const SHOTS = join(WORK, 'shots');
-const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7).split(',') ?? null;
+// --quick：只跑清单里的步骤（见 harness-quick.mjs）。
+const QUICK = process.argv.includes('--quick') ? QUICK_STEPS.markdown[IOS ? 'ios' : 'mac'] : null;
+const ONLY = QUICK ?? process.argv.find((arg) => arg.startsWith('--only='))?.slice(7).split(',') ?? null;
 const SIZE = process.argv.find((arg) => arg.startsWith('--size='))?.slice(7).split('x').map(Number) ?? null;
 const DEVICE = { ...(IOS ? { width: 390, height: 844, mobile: true } : { width: 980, height: 720 }), ...(SIZE ? { width: SIZE[0], height: SIZE[1] } : {}) };
 const SESSION = 'harness-session';
 const SIBLING = 'harness-sibling'; // 同一个目录的另一个会话
 const HOST = 'coda-harness.test'; // 不是安全上下文，和真机一样
 const HOLD_OVER = IOS ? null : 32 * 1024;
-const TOTAL_MS = 1_800_000; // 软件渲染一遍要十分钟上下，机器忙时更久；流程那一步两遍一共给 60 分钟
+const TOTAL_MS = 1_800_000; // 软件渲染整组一遍要十分钟上下，机器忙时更久
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -4854,7 +4858,7 @@ check('links', '链接：各类点了交给谁，文件在本页换过去、带�
 
 // 焦点（harness-focus.mjs，和白板的在同一份里）。
 checks.push(...focusTextChecks({
-  ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, ALL, click, each, onDisk, buffer: plugin.buffer, SESSION, SIBLING, go, hold, text,
+  ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, ALL, click, each, onDisk, get buffer() { return plugin.buffer; }, SESSION, SIBLING, go, hold, text,
   artifactAs: (session) => (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session } } }),
   /** 模块现在记着的指着的，没有是 null。 */
   pointed: async (id) => (await (await services.get('files')(new Request(`http://service/files/${id}/focus`), { caller: { local: true }, signal: new AbortController().signal })).json()).point,
@@ -4877,9 +4881,11 @@ async function finish(code) {
 }
 
 let failed = 0;
+const passedIds = new Set();
 try {
   console.log(`${(await browser.version()).product}，${IOS ? 'iPhone' : 'Mac'} ${DEVICE.width}×${DEVICE.height}`);
-  const wanted = checks.filter(({ id }) => !ONLY || ONLY.some((one) => id.startsWith(one)));
+  // --quick 认整个编号，--only 认开头。
+  const wanted = checks.filter(({ id }) => !ONLY || (QUICK ? QUICK.includes(id) : ONLY.some((one) => id.startsWith(one))));
   if (wanted[0]?.id !== 'isolated') { // isolated 自己开页面
     await writeFile(at('first.md'), DOC);
     await visit('first.md');
@@ -4899,6 +4905,7 @@ try {
     try {
       const seen = await browser.during(run());
       passed += 1;
+      passedIds.add(id);
       console.log(`✓ ${id}  ${title}（${((Date.now() - began) / 1000).toFixed(1)} 秒）${seen ? `\n    ${seen}` : ''}`);
     } catch (error) {
       failed += 1;
@@ -4926,4 +4933,7 @@ try {
   failed += 1;
   console.error('测试台没跑完：', error);
 }
-await finish(failed ? 1 : 0);
+// --quick：清单里的每一步都要通过。跳过的、没跑到的不算过；测试台里没有这个编号（改了名、删了）也落在这里。
+const missed = (QUICK ?? []).filter((id) => !passedIds.has(id));
+if (missed.length) console.log(`--quick 清单里没通过或没跑到：${missed.join('、')}`);
+await finish(failed || missed.length ? 1 : 0);

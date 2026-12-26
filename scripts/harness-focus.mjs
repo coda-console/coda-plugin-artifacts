@@ -664,6 +664,8 @@ export async function focusBoardChecks(h) {
     await until('四角回来', async () => !(await away(touching)), 3000);
     return '带过去、放出来都不算；露着时点空处才收';
   });
+  // 后面的步骤接着用示例白板。
+  await go('sample.board.json');
 }
 
 // ---- 文档 ----
