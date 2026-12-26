@@ -11,7 +11,7 @@ const isWhole = (value) => isText(value, WHOLE);
 const listOf = (value, good, most = 200) => Array.isArray(value) && value.length <= most && value.every((one) => good(one));
 const isRect = (data) => ["x", "y", "width", "height"].every((key) => isNumber(about$1(data)[key]));
 const isSpot$1 = (data) => isNumber(about$1(data).x) && isNumber(about$1(data).y) && typeof about$1(data).taken === "boolean";
-const isPlaced = (data) => isRect(data) && (about$1(data).spot === void 0 || about$1(data).spot === null || isSpot$1(about$1(data).spot));
+const isPlaced = (data) => isRect(data) && (about$1(data).spot === void 0 || about$1(data).spot === null || isSpot$1(about$1(data).spot)) && maybe(about$1(data).out, (out) => ["up", "down", "left", "right"].includes(out));
 const isPlace = (data) => isText(about$1(data).id) && (about$1(data).rect === null || isPlaced(about$1(data).rect));
 const isPair = (data) => Array.isArray(data) && data.length === 2 && data.every(isNumber);
 const isStep = (data) => Array.isArray(data) && data.length === 3 && isText(data[0]) && isNumber(data[1]) && isNumber(data[2]);

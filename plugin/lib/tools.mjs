@@ -371,7 +371,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 哪个画面都画不出来的，不能说亮了。
       const why = views.map(({ old, trying, blank }) => (old ? '人在看旧版本' : trying ? `正套着「${trying}」的效果` : blank));
       if (why.every(Boolean)) return { file: meta.path, shown: false, views: told, message: `没亮：${[...new Set(why)].join('；')}，现在圈不出来，等画得出来了才会亮。在回复里用话说清是哪一处。` };
-      return { file: meta.path, shown: true, views: told };
+      return { file: meta.path, shown: true, views: told, ...(format.pointNote ? { message: format.pointNote } : {}) };
     },
     async versions(input, session) {
       if (input.file !== undefined) {

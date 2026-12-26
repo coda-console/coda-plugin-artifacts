@@ -87,7 +87,7 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     layer: () => ({ near: layer, edge: layer }),
     box(_spot, n) {
       const at = places.get(String(n));
-      return at ? { x: at.x, y: at.y, w: at.width, h: at.height } : null;
+      return at ? { x: at.x, y: at.y, w: at.width, h: at.height, out: at.out } : null;
     },
     paint(next) {
       spots = next ?? [];

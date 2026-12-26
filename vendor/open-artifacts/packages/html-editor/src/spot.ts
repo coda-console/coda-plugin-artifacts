@@ -50,7 +50,7 @@ export function createSpot(page: Pick<Page, 'places' | 'select' | 'tools' | 'sta
     moved(places) {
       const now: Placed | null | undefined = places.get(String(turn));
       if (now === undefined || !held) return;
-      if (now === null || now.spot === null) return put(null);
+      if (now === null || now.out || now.spot === null) return put(null);
       if (now.spot) return put({ x: now.spot.x - DOT / 2, y: now.spot.y - DOT / 2, width: DOT, height: DOT });
       if (!few) return put({ x: now.x, y: now.y, width: now.width, height: now.height });
       const from = apart.get(few) ?? { x: few.x - now.x, y: few.y - now.y };

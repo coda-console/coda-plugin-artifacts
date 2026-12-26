@@ -58,7 +58,7 @@ function page(t, at, { paint } = {}) {
     for (const [name, one] of Object.entries(was)) globalThis[name] = one;
   });
   return {
-    pointed, cleared,
+    pointed, cleared, surface,
     move: () => {
       pointed.moved();
       for (const run of frames.splice(0)) run();
@@ -92,5 +92,22 @@ for (const paint of [undefined, () => {}]) {
 test('露着一处就算亮着，在屏外的（边上那一条）也算；点别处收掉', (t) => {
   const one = page(t, [null, { ...BOX, y: 5000 }]);
   one.tap(400, 400);
+  assert.deepEqual(one.cleared, ['p1']);
+});
+
+test('在内容自己的滚动框里滚出去的：框压在画面里也不当露着，写在边上，点在那个框上不算点着它', (t) => {
+  const at = [{ ...BOX, out: 'up' }];
+  const one = page(t, at, { paint: () => {} });
+  const all = (node) => [node, ...node.children.flatMap(all)];
+  const find = (name) => all(one.surface).filter((node) => node.className?.split(' ').includes(name));
+  const say = () => find('ca-point-say').find((node) => !node.className.includes('edge'));
+  assert.deepEqual(find('ca-point-edge').map((node) => node.textContent), ['↑ 是这个吗']);
+  assert.equal(say().hidden, true, '那句话不贴在压着的别的东西上');
+  at[0] = { ...BOX };
+  one.move();
+  assert.deepEqual([find('ca-point-edge').length, say().hidden], [0, false], '滚回来就圈上');
+  at[0] = { ...BOX, out: 'down' };
+  one.move();
+  one.tap(120, 120);
   assert.deepEqual(one.cleared, ['p1']);
 });

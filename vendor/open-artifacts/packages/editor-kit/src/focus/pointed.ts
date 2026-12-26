@@ -12,6 +12,8 @@ import type { Rect } from '../chrome/index.ts';
 import { edgeAt, isSeen, RING_GAP, sayAt, sideOf, type SayPlace, type Side } from './place.ts';
 import { POINTED_CSS } from './styles.ts';
 
+type Spotted = Rect & { out?: Side };
+
 export interface PointSurface {
   /** 露着内容的那一块：滚的是它，或白板的画布。四边被外框压住多少从它的 `--ca-covered-*` 读。 */
   frame(): HTMLElement;
@@ -20,8 +22,8 @@ export interface PointSurface {
    * `near` 另给一个的，那一个自己跟着内容滚（从内容左上角起、高是 0 的一条）。
    */
   layer(): { near: HTMLElement; edge: HTMLElement };
-  /** 第 `n` 处现在画在哪（页面坐标，滚出去的也说）；认不出、没画出来回答 `null`。 */
-  box(spot: PointedSpot, n: number): Rect | null;
+  /** 第 `n` 处现在画在哪（页面坐标，滚出去的也说）；认不出、没画出来回答 `null`。在内容自己的滚动框里滚出去的，`out` 说往哪边滚。 */
+  box(spot: PointedSpot, n: number): Spotted | null;
   /** 自己标（文档给字加底色），这里就不画圈；`null` 收起。指着的换了、收了才叫。 */
   paint?(spots: readonly PointedSpot[] | null): void;
   /** 那一段末尾空着的地方，从哪里起、有多宽多高；没有回答 `null`。 */
@@ -131,7 +133,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     const next = `translate(${Math.round(x - origin.x)}px, ${Math.round(y - origin.y)}px)`;
     if (node.style.transform !== next) node.style.transform = next;
   };
-  const boxes = (): (Rect | null)[] => point!.spots.map((spot, n) => surface.box(spot, n));
+  const boxes = (): (Spotted | null)[] => point!.spots.map((spot, n) => surface.box(spot, n));
   /** 画面上真有它：圈、那句话，或边上那一条。 */
   const lit = (): boolean => drawn && point !== null && boxes().some((box) => box !== null);
   const follow = (all: readonly (Rect | null)[], origin: Rect): void => {
@@ -177,7 +179,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     const all = boxes();
     const clear = clearOf(surface.frame(), edge);
     const origin = rectOf(near);
-    const seen = all.map((box) => box !== null && isSeen(box, clear));
+    const seen = all.map((box) => box !== null && !box.out && isSeen(box, clear));
     const first = seen.indexOf(true);
     const typing = surface.typing?.() ?? null;
     const avoid = [...floats(), ...(typing ? [typing] : [])];
@@ -200,10 +202,10 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     follow(all, origin);
 
     // 看不见的那几处各在哪边。
-    const away = new Map<Side, { n: number; box: Rect }[]>();
+    const away = new Map<Side, { n: number; box: Spotted }[]>();
     all.forEach((one, n) => {
       if (!one || seen[n]) return;
-      const side = sideOf(one, clear, surface.vertical);
+      const side = one.out ?? sideOf(one, clear, surface.vertical);
       away.set(side, [...(away.get(side) ?? []), { n, box: one }]);
     });
     const home = first < 0 ? [...away].find(([, list]) => list.some(({ n }) => n === all.findIndex((one) => one !== null)))?.[0] : undefined;
@@ -301,7 +303,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   };
   const tap = (x: number, y: number, away = false): void => {
     if (!drawn) return;
-    const on = boxes().some((box) => box && x >= box.x - RING_GAP && x <= box.x + box.w + RING_GAP && y >= box.y - RING_GAP && y <= box.y + box.h + RING_GAP);
+    const on = boxes().some((box) => box && !box.out && x >= box.x - RING_GAP && x <= box.x + box.w + RING_GAP && y >= box.y - RING_GAP && y <= box.y + box.h + RING_GAP);
     if (on) return;
     if (!away) return void dismiss();
     // 点到的是不是空处外框要等手指抬起才认得：过一会儿四角还藏着，就是点了别的东西。

@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：在网页自己的滚动框里滚出去的，也说往哪边滚
+
+原来被里层滚动框裁没了就和「没打开的」说成一样，助手指着的那一处画面上什么都没有。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside-talk.ts`、`inside-pick.ts`、`inside.ts` | 框里报位置时，在里层滚动框里滚出去的多一项 `out`：往哪边滚就出来，框是它整个的。滚不过去的（`overflow: hidden` 裁掉的、收成零高的）、折着的、拿掉了的仍是 `null`。 |
+| `editor-kit/src/focus/pointed.ts` | 带 `out` 的不算露着：不贴那句话，写在边上那一条里；点在它的框上不算点着它。 |
+| `html-editor/src/focus.ts` | 助手指着的几处把 `out` 带出去。 |
+| `html-editor/src/page.ts`、`spot.ts`、`tune.tsx` | 贴着东西的条、气泡、调整的小窗、批注标记只要看得见的位置：带 `out` 的照旧当看不见。 |
+
 ## 2026-12-26：整屏都是固定的一层时也说有人在看；停下以后选着的字不算
 
 路径相对 `packages/`。

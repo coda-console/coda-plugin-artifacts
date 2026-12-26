@@ -115,7 +115,7 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     },
     avoid(id): Rect | null {
       const at = where.get(id);
-      return at ? { x: at.x, y: at.y, w: at.width, h: at.height } : null;
+      return at && !at.out ? { x: at.x, y: at.y, w: at.width, h: at.height } : null;
     },
     unsure: PAGE_WORDS.unsure,
   };

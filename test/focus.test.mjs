@@ -516,7 +516,9 @@ test('网页：看着哪说成源码的行和哪一节，选着的和批注列�
   }
   assert.ok(await env.lit(id), '还记着，画得出来了就亮');
   await view.say({});
-  assert.equal((await env.call('point', { file: 'a.html', at: ['先报名', '自己带水'] })).shown, true);
+  const lit = await env.call('point', { file: 'a.html', at: ['先报名', '自己带水'] });
+  assert.equal(lit.shown, true);
+  assert.match(lit.message, /^没打开的页签、折着的、被脚本拿掉的圈不出来/, '网页亮了也提醒一句');
   await env.person(id, edit(page.replace('<h1>', '<p>先看这里</p>\n<h1>')));
   assert.equal((await env.lit(id)).spots.length, 2, '没碰到的跟着挪');
   await env.person(id, edit(page.replace('先报名', '先交钱')));
