@@ -34,10 +34,12 @@ export async function treeOf(root, except = []) {
 
 /** 批注给人看的样子：编号、开关、每一句。 */
 const faceOf = (threads) => JSON.stringify(threads.map((one) => [one.id, one.status, one.messages.map((said) => said.text)]));
+// 键的先后不算：关掉又打开、再关掉的一条，几样东西写进去的先后会变。
+const sorted = (value) => (Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])])) : value);
 /** 账上除了位置、版本号以外的全部：说了又整条删掉，会回到原来的样子。 */
 const stateOf = (ledger) => {
   const { rev: _rev, followed: _followed, threads, ...rest } = ledger;
-  return JSON.stringify([threads.map(({ location: _location, ...one }) => one), Object.entries(rest).sort()]);
+  return JSON.stringify(sorted([threads.map(({ location: _location, ...one }) => one), rest]));
 };
 const isPrefix = (a, b) => a.length <= b.length && a.every((one, n) => one === b[n]);
 
