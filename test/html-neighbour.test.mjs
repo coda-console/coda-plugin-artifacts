@@ -109,6 +109,50 @@ for (const way of ['经工具写', '外面直接改', '没开着时改']) {
   }
 }
 
+/** 一排价目，每张 [名字, 价钱, 能不能退, 给谁]；`号` 是第几张叫什么。 */
+const tiers = (cards, 号 = (n) => n + 1) => `<!doctype html>\n<title>价格</title>\n<body>\n<h1>选一个</h1>\n<div>\n${cards.map(([name, price, back, who], n) => `<section class="plan" id="plan-${号(n)}">\n<h3>${name}</h3>\n<p>${price}，${back}。</p>\n<p>${who}。</p>\n<button>立即购买</button>\n</section>\n`).join('')}</div>\n<footer>有问题找客服。</footer>\n</body>\n`;
+const [SOLO, TEAM, FIRM] = [['个人版', '每月 50 元', '随时能退', '适合刚开始用的人'], ['团队版', '每月 80 元', '七天能退', '适合三五个人一起用'], ['企业版', '每月 120 元', '月底能退', '适合人多的公司']];
+const TOOK = {
+  说明改成一样的: ['团队版', '每月 80 元', '七天能退', '适合刚开始用的人'],
+  '价钱、说明都改成一样的': ['团队版', '每月 50 元', '七天能退', '适合刚开始用的人'],
+};
+for (const way of ['经工具写', '外面直接改', '没开着时改']) {
+  for (const [what, took] of Object.entries(TOOK)) {
+    test(`${way}：删掉一张，同时隔壁那张接了它的号、${what}，不说准的，也不说多半是`, async (t) => {
+      const env = await start(t, tiers([SOLO, TEAM]));
+      const thread = await env.on('section', 1);
+      await env.ways[way](tiers([took]));
+      const [sure, source] = await env.points(thread);
+      assert.ok(sure === 'gone' || sure === 'guess', `说是「${sure}」：${source}`);
+      await env.send(thread);
+      assert.match(env.told(), /已经找不到了|不一定是它|说不准/);
+      await env.ways[way](tiers([SOLO, TEAM]));
+      assert.deepEqual([(await env.points(thread))[0], (await env.points(thread))[1].includes('个人版')], ['exact', true], '改回去就又是它');
+    });
+  }
+}
+
+test('编号用字母的、后面还有别的一起顺延的，删一张同时改隔壁一样不说准的；没删、几张一起改的还是准的', () => {
+  const follow = (before, after, n) => {
+    const location = anchorOf(before, pageOf(before).byTag.get('section')[n].n);
+    const { sure, element } = findAnchor(after, keepAnchor(location, before, after) ?? location);
+    return [sure, element && after.slice(element.start, element.end)];
+  };
+  for (const 号 of [(n) => n + 1, (n) => 'abc'[n], (n) => ['one', 'two', 'three'][n]]) {
+    for (const took of Object.values(TOOK)) {
+      for (const [before, after] of [[[SOLO, TEAM, FIRM], [took, FIRM]], [[FIRM, SOLO, TEAM], [FIRM, took]], [[SOLO, TEAM], [took, FIRM]]]) {
+        const [sure, source] = follow(tiers(before, 号), tiers(after, 号), before.indexOf(SOLO));
+        assert.ok(sure === 'gone' || sure === 'guess', `${号(0)}，${after.map(([name]) => name)}：说是「${sure}」：${source}`);
+      }
+    }
+    const raised = [SOLO, TEAM, FIRM].map(([name, price, ...rest]) => [name, price.replace(/\d+/, (one) => Number(one) + 9), ...rest]);
+    for (const [n, [name]] of raised.entries()) {
+      const [sure, source] = follow(tiers([SOLO, TEAM, FIRM], 号), tiers(raised, 号), n);
+      assert.deepEqual([sure, source.includes(name)], ['exact', true], `${号(n)}：几张都涨价`);
+    }
+  }
+});
+
 test('照批注把那一张删掉：写的回答、信里、账上都说没了；恢复旧版本就回来，接着还跟得上', async (t) => {
   const kind = KINDS.卡片;
   const env = await start(t, pageWith(kind, kind.keys.slice(0, 3)));

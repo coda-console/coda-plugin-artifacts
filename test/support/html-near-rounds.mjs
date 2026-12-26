@@ -61,6 +61,7 @@ export async function round(t, seed) {
       const { hash } = await env.mock.invoke(TEXT_KIND, 'read', { file: FILE }, 's1');
       await env.mock.invoke(TEXT_KIND, 'write', { file: FILE, content: render(next), hash }, 's1');
     } else {
+      await env.buffer.flush(id); // 别的程序看不到还没落盘的字：照磁盘上那份改
       await writeFile(`${at}.new`, render(next));
       await rename(`${at}.new`, at);
       await env.buffer.snapshot(id, { checkDisk: true });
