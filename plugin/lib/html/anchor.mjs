@@ -475,12 +475,18 @@ function changedBy(page, other, one, most) {
   const at = all.filter((each) => each.start < one.start).length;
   return { list: apart(all.slice(Math.max(0, at - most), at + most + 1)), whole: all.length <= most };
 }
+/** `one` 直接装着的、前后都只有一份的那几样，现在都好好的，却一样都不在 `next` 里：多半是壳拆了、换了标签，`next` 是另一块。 */
+function emptied(old, now, one, next) {
+  const kept = one.kids.filter((kid) => only(old, kid) && now.byCore.get(kid.core)?.length === 1).map((kid) => now.byCore.get(kid.core)[0]);
+  return kept.length > 0 && !kept.some((kid) => kid.start >= next.start && kid.end <= next.end);
+}
 /**
  * `one` 的字变了，认到 `next`：改之前同名的别的里，有没有哪一个也变了、又没有更像的去处。有，`next` 就可能是那一个改出来的
  * （删掉一张，隔壁那张接了它的号，又改了几个字）。回答还能说多准：都有去处是准的，没去处的不太像是推的，差不多像是猜的。
  */
 function contested(old, now, one, next) {
   if (next.core === one.core) return 'likely';
+  if (emptied(old, now, one, next)) return 'guess';
   const [rivals, homes] = [changedBy(old, now, one, BESIDE[0]), changedBy(now, old, next, BESIDE[1])];
   const mine = likeness(next, draftOf(old, one)).score;
   let sure = rivals.whole && homes.whole ? 'exact' : 'likely';
