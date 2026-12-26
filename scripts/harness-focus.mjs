@@ -635,7 +635,7 @@ export async function focusBoardChecks(h) {
     await flashes('藏着时改的');
     await tapBlank();
     await until('点空处放出四角', async () => !(await away(touching)), 3000);
-    await sleep(400);
+    await sleep(700); // 白板 500 毫秒内的两下算双击，会开一个空文本框
     await alive('放出四角的那一下把指着的收掉了');
     await tapBlank();
     await until('露着时再点空处才收', nothing);
@@ -655,6 +655,7 @@ export async function focusBoardChecks(h) {
     await point(['n1'], '看这张');
     await rings(1);
     if (!(await away(touching))) await swipe();
+    await until('没有开着的打字框', () => ev(`(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return !node?.isContentEditable && !['TEXTAREA', 'INPUT'].includes(node?.tagName); })()`), 3000);
     const other = middle(await at('n2'));
     await fingerTap(touching, other.x, other.y);
     await until('点别的东西照旧收', nothing, 3000);
