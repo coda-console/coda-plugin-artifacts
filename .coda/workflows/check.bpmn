@@ -12,7 +12,7 @@
      网页测试台系统 WebKit 那一遍（--webkit）要有桌面，不在流程里，手动跑。
      测试台要本机的 Google Chrome（/Applications 下，或环境变量 CHROME_PATH），所以测试台那几步写 coda:runsOn="darwin"。
      两个白板测试台共用一个浏览器数据目录（.cache/harness/chrome-profile），所以必须串行，不能并行。
-     测试台的时限按软件渲染、机器忙时也够来给，至少是 2026-12-26 量的三倍（同时还跑着别的测试台，负载 4～13，低优先级）：白板两种尺寸各约 1 分钟，文档 Mac 约 1 分 20 秒、iPhone 尺寸约 2 分钟，「全部文件」不到 10 秒。 -->
+     测试台的时限按软件渲染、机器忙时也够来给，至少是 2026-12-26 量的三倍（同时还跑着别的测试台，负载 4～13，低优先级）：白板两种尺寸各约 1 分钟，文档 Mac 约 1 分 20 秒、iPhone 尺寸约 2 分钟，网页两种尺寸各约 2 分钟，「全部文件」不到 10 秒。 -->
 <definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:coda="https://coda.pub/schema/bpmn/1.0"
   id="check-definitions" targetNamespace="https://coda.pub/workflows/coda-artifacts">
   <process id="check" name="Coda Artifacts 项目检查" isExecutable="true">
@@ -56,7 +56,7 @@ node scripts/harness-markdown.mjs --quick
 node scripts/harness-markdown.mjs --quick --ios</script>
     </scriptTask>
     <sequenceFlow id="to-harness-html" sourceRef="harness-markdown" targetRef="harness-html" />
-    <scriptTask id="harness-html" name="网页测试台，要紧的几步（Mac、iPhone 尺寸）" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="30">
+    <scriptTask id="harness-html" name="网页测试台，要紧的几步（Mac、iPhone 尺寸）" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="12">
       <script>set -e
 node scripts/harness-html.mjs --quick
 node scripts/harness-html.mjs --quick --ios</script>
