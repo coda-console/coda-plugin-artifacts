@@ -278,6 +278,7 @@ test('让位：停右让 280，停下让块高、有底边再让那一条；弹�
   assert.equal(coveredOf({ dock: 'bottom', bar: true, plus: false, touch: false }).bottom, 0);
   assert.ok(coveredOf({ dock: 'none', bar: true, plus: false, touch: false }).bottom >= 52);
   assert.deepEqual([blockCap('tune', 1000), blockCap('comments', 1000)], [400, 600]);
+  assert.deepEqual([blockCap('tune', 1000, { tune: 0.6 }), blockCap('comments', 1000, { tune: 0.6 })], [600, 600], '哪一页要多一点就自己说，只管说到的那一块');
 });
 
 const item = (id, group, extra = {}) => ({ id, width: 32, group, ...extra });

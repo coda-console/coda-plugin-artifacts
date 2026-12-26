@@ -10,7 +10,7 @@
 | | 白板 `whiteboard-editor/src/chrome/` | 文档 `markdown-editor/src/chrome/` |
 | --- | --- | --- |
 | 底边、选中条、右键 | `tools.ts` | `tools.ts` |
-| 右上的数、全部批注、线程、留话 | `talk.tsx` | `talk.tsx` |
+| 右上的数、全部批注、线程、留话 | `talk.tsx` | `editor-kit` 的 `connectTalk`（参数页也用它） |
 | 调整 | `tune.tsx` | `tune.tsx` |
 | 旧版本 | `versions.ts` | `versions.ts` |
 
@@ -40,7 +40,7 @@
 
 ```ts
 chrome.bottom({
-  phone: 'add', // iPhone 没有底边：右下一颗 ＋，或单独一颗（文档的「编辑」）
+  phone: 'add', // iPhone 没有底边：右下一颗 ＋（'more' 是 ⋯，里面不是加东西时用），或单独一颗（文档的「编辑」）
   groups: [[{ kind: 'act', id: 'undo', label: '撤销', icon: 'undo', disabled: !canUndo, run: undo }]],
 });
 ```
@@ -74,6 +74,7 @@ chrome.block('tune', { tabs, current, pick, content: (host) => { /* 画进 host 
 
 - 交了内容的块才打得开；`chrome.block(id, null)` 撤掉，开着的会关。
 - 同一块开着时 `content` 只调一次；停右、停下、弹成小窗只改位置大小。
+- 给了 `popOut`，「调整」头上那颗改成弹到页面外面去，窄处也有；回答 `false` 时宽的退回页内小窗，窄的底中说一句。
 - `host` 是一列 flex（`min-height: 0`）。自己的根节点要能缩、自己滚；不写的话整个格子滚。
 - 停下面时高度跟着内容走，调整最多四成、全部批注最多六成。
 - 内容窄了摆不开的格式给 `tuneKeeps`：调整停右边以后内容留不出这么宽，就停下面。全部批注不受它管，弹出去的小窗也不受。

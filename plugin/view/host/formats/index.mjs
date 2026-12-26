@@ -1,17 +1,18 @@
 // 视图侧的格式说明：外壳按打开的路径取一份，格式各自的事都从它问，外壳和能力层不写死任何一种格式（docs/plan-markdown.md 第 6 节）。
 //
-// 一份说明（见 board.mjs、markdown.mjs）只是一张表，不静态引入重的代码；算法、同步核心这些在 connect 里动态载入，打开一种格式不载入另一种的。
+// 一份说明（见 board.mjs、markdown.mjs、tune.mjs）只是一张表，不静态引入重的代码；算法、同步核心这些在 connect 里动态载入，打开一种格式不载入另一种的。
 // - name、extensions：和模块的适配器（lib/formats/）一致；name 是 /open 的 format；
 // - editor：{ page（入口页）, workers（Worker 清单，没有为 null）, global（编辑器挂在 window 上的名字） }，路径相对 view/；
 //   那个对象是 { mount(容器, 作用域) → 卸下, history?, comments?, modes?, steps? }，见 shell.mjs 的 setHistory、setComments、setModes、setSteps；
-// - capabilities：编辑器拿得到的能力（只给用得对的：文档不给 db）；
-// - connect(ctx)：接上只有这种格式要的能力，回答 { 能力名: { capability, take(event), close() } }，ctx 为 { id, session, signal, link, comments, reportAs }；
+// - capabilities：编辑器拿得到的能力（只给用得对的：文档、参数文件不给 db）；
+// - connect(ctx)：接上只有这种格式要的能力，回答 { 能力名: { capability, take(event), close() } }，ctx 为 { id, path, session, target, signal, link, view, comments, write, unsent, reportAs }（见 capabilities/index.mjs 的 connectFile）；
 // - proposal?()：有可调面板的格式给：面板里这种格式自己的现成算法、路径判断、归一和说法（见 capabilities/proposals.mjs 的 `format`）；
 // - icon：首页列表里的图标，24×24 的一条线（svg path 的 d）；
 // - words：{ file（叫法）, one（「这块白板」） }；
 // - nameOf(path, title)：栏上的名字；titleOf(event)：快照、change 事件里的标题，和标题无关的事件回答 undefined；
 // - home（可选）：「全部文件」这一页（files-page.mjs）要的，没有它就不列在那一页，也不列进「最近改过的」：
 //   - typed：人会打的扩展名（小写，含登记的那个），和适配器的 home.typed 一致；
+//   - label（可选）：这一种在那一页上叫什么（切换、段名），不给就是 words.file；
 //   - look：一段里怎么摆，'cards'（缩略图）或 'rows'（文字行）；
 //   - thumb(data, { small }) → SVG（可选）：画模块算好的缩略图（适配器的 home.thumb）；art() → SVG（可选）：没有缩略图的格式固定的小图。都没有就用 icon；
 //   - create：能在这一页新建（适配器有 home.blank）；sample（可选）：空的时候「看一块示例」那个按钮的字；
@@ -21,8 +22,9 @@
 import { board } from './board.mjs';
 import { html } from './html.mjs';
 import { markdown } from './markdown.mjs';
+import { tune } from './tune.mjs';
 
-export const FORMATS = [board, markdown, html];
+export const FORMATS = [board, markdown, html, tune];
 
 /** 路径对应的格式说明；扩展名不认得的回答 undefined。 */
 export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.endsWith(extension)));

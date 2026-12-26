@@ -246,7 +246,7 @@ test('按路径打开：输入里的引号、空白、file:// 去掉；不是 .b
   assert.equal(pathOfInput('"/home/me/My Board.board.json"'), '/home/me/My Board.board.json');
   assert.equal(pathOfInput("'b.board.json'"), 'b.board.json');
   assert.equal(pathOfInput('file:///home/me/My%20Board.board.json'), '/home/me/My Board.board.json');
-  assert.equal(problemOfPath('notes.json'), '只能打开 .board.json、.md、.html、.htm 文件');
+  assert.equal(problemOfPath('notes.json'), '只能打开 .board.json、.md、.html、.htm、.tune 文件');
   assert.equal(problemOfPath('a.board.json'), null);
   assert.equal(problemOfPath('docs/a.md'), null);
   assert.equal(problemOfPath('docs/a.html'), null);

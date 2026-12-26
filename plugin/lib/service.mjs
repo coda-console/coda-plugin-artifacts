@@ -34,6 +34,8 @@
 //   GET  /files/<编号>/cards/<元素>/<指纹或版本>/index.html  那张卡片的网页，给客户端的隔离框取；这个文件夹里别的一律 404（pages.mjs）
 //   GET  /files/<编号>/page/<指纹或版本>/index.html  整个文件就是一份网页的，同上；同一个文件夹下别的路径是它旁边的样式、脚本、图片、字体，不给的 404
 //   POST /files/<编号>/seen        { session, version? } → { since, current }：把这个视图「看到哪了」前移到 version（不给就是现在的最新版本），只往前
+//   GET  /files/<编号>/live、POST /files/<编号>/live/<动作>   参数文件（.tune）接运行中的画面，见 docs/module-api.md 第 18 节和 LIVE_ACTIONS；
+//   这种文件的事件流另带 { type: 'live', live: 状态 }（认的是 events 带的画面编号 view）
 import { documentHash } from './buffer.mjs';
 import { BufferError, ERRORS } from './errors.mjs';
 import { readMeta } from './files.mjs';
@@ -90,8 +92,8 @@ export function flushScheduler(ping) {
   };
 }
 
-/** `leave`：这条流断了时叫一声（焦点据此知道画面还在不在）。 */
-function events(buffer, id, url, signal, leave) {
+/** `leave`：这条流断了时叫一声（焦点据此知道画面还在不在）。`tuning`：参数文件的才给（tuning.mjs）。 */
+function events(buffer, id, url, signal, leave, tuning) {
   const since = url.searchParams.has('since') ? Number(url.searchParams.get('since')) : undefined;
   const epoch = url.searchParams.get('epoch') ?? undefined;
   const encoder = new TextEncoder();
@@ -99,9 +101,11 @@ function events(buffer, id, url, signal, leave) {
   let abort;
   let flush = null; // 冲刷块的调度（flushScheduler）
   let stopped = false;
+  let unwatch = () => {};
   const stop = () => {
     stopped = true;
     flush?.stop();
+    unwatch();
     disconnect();
     leave();
     signal.removeEventListener('abort', abort);
@@ -131,6 +135,8 @@ function events(buffer, id, url, signal, leave) {
       };
       if (signal.aborted) return abort();
       signal.addEventListener('abort', abort, { once: true });
+      // 画面的状态不占序号、不补发：每次连上先发一次现在的。回答之前就登记：页面一听说连上，就能接着看效果。
+      if (tuning) unwatch = tuning.watch(id, { view: url.searchParams.get('view'), send: (live) => client.send({ type: 'live', live }), picked: (parts) => client.send({ type: 'picked', parts }), home: (message) => client.send({ type: 'home', ...message }) });
       try {
         disconnect = await buffer.connect(id, { since, epoch }, client);
       } catch (error) {
@@ -143,6 +149,19 @@ function events(buffer, id, url, signal, leave) {
   });
   return new Response(stream, { headers: { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store' } });
 }
+
+// 参数文件接画面的动作（tuning.mjs）：请求体 → 调用。allow、deny、pick、unpick 回答 { live: 状态 }。
+const LIVE_ACTIONS = {
+  allow: async (tuning, id, { port }) => ({ live: await tuning.allow(id, port) }),
+  deny: async (tuning, id, { port }) => ({ live: await tuning.deny(id, port) }),
+  reload: (tuning, id) => tuning.reload(id),
+  values: (tuning, id, body) => tuning.values(id, body),
+  release: (tuning, id, body) => tuning.release(id, body),
+  pick: async (tuning, id, body) => ({ live: await tuning.pick(id, body) }),
+  unpick: async (tuning, id, body) => ({ live: await tuning.unpick(id, body) }),
+  claim: (tuning, id, body) => tuning.claim(id, body),
+  home: (tuning, id, body) => tuning.home(id, body),
+};
 
 /** 隔离框里的网页起跑期间挂着的那条连接（frames.mjs）。先写一行，好让回答马上到页面。 */
 function hold(frames, run, signal) {
@@ -254,8 +273,8 @@ async function viewSeen(seen, state, id, { session, version }) {
   }, { strict: true });
 }
 
-/** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。 */
-export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), focus = focusFor(buffer) } = {}) {
+/** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。`tuning`：参数文件接画面（tuning.mjs），不给就没有那几条路由。 */
+export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), focus = focusFor(buffer), tuning } = {}) {
   const runtime = runtimeFor(buffer, state);
   const frames = createFrames({ state });
   const pages = createPages({ buffer, state, frames });
@@ -292,6 +311,10 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       if (files === 'files' && action === 'queue' && rest.length === 1 && request.method === 'POST' && Object.hasOwn(QUEUE_ACTIONS, rest[0])) {
         return json(await QUEUE_ACTIONS[rest[0]](comments, id, await readBody(request)));
       }
+      if (tuning && files === 'files' && action === 'live') {
+        if (request.method === 'GET' && rest.length === 0) return json({ live: await tuning.state(id) });
+        if (request.method === 'POST' && rest.length === 1 && Object.hasOwn(LIVE_ACTIONS, rest[0])) return json(await LIVE_ACTIONS[rest[0]](tuning, id, await readBody(request)));
+      }
       if (files === 'files' && action === 'focus' && rest.length === 1 && rest[0] === 'clear' && request.method === 'POST') return json(focus.clear(id, (await readBody(request)).point));
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'trouble' && request.method === 'POST') return json(await proposals.trouble(id, decodeURIComponent(rest[0]), await readBody(request)));
@@ -301,7 +324,10 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       if (files === 'files' && rest.length === 0 && request.method === 'GET' && action === 'changes') return json(await viewChanges(seenFor(buffer, state), state, id, url.searchParams.get('session')));
       if (files === 'files' && rest.length === 0 && request.method === 'POST' && action === 'seen') return json(await viewSeen(seenFor(buffer, state), state, id, await readBody(request)));
       if (files === 'files' && rest.length === 0) {
-        if (request.method === 'GET' && action === 'snapshot') return json(await buffer.snapshot(id));
+        if (request.method === 'GET' && action === 'snapshot') {
+          const snapshot = await buffer.snapshot(id);
+          return json(tuning ? await tuning.arranged(id, snapshot) : snapshot);
+        }
         if (request.method === 'POST' && action === 'write') {
           const { writes, session = null, origin = null, writeId = null } = await readBody(request);
           return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
@@ -334,8 +360,9 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         }
         if (request.method === 'GET' && action === 'events') {
           await buffer.snapshot(id); // 先载入：文件读不了时回答错误，而不是开一条空的流
+          const live = tuning && (await tuning.handles(id)) ? tuning : null;
           const view = url.searchParams.get('view');
-          return events(buffer, id, url, signal, view === null ? () => {} : focus.connect(id, view));
+          return events(buffer, id, url, signal, view === null ? () => {} : focus.connect(id, view), live);
         }
       }
       throw new BufferError('not_found', '没有这个地址');

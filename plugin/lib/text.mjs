@@ -10,3 +10,5 @@ export const oneLine = (value, max) => {
   const flat = String(value ?? '').replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${cut(flat, max - 1)}…` : flat;
 };
+/** 别处报来的名字、错误文字（画面自己起的）：控制字符、改书写方向的字符当空白，再折成一行。 */
+export const plain = (value, max) => oneLine(String(value).replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, ' '), max);

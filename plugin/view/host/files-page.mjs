@@ -40,6 +40,9 @@ export function marksOf(text, query) {
   return parts;
 }
 
+/** 这一种在这一页上叫什么。 */
+const kindOf = ({ home, words }) => home.label ?? words.file;
+
 const newest = (files) => files.sort((a, b) => (a.modifiedAt < b.modifiedAt ? 1 : a.modifiedAt > b.modifiedAt ? -1 : 0));
 
 /**
@@ -210,7 +213,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     return el('span', { class: big ? 'ca-files-pic ca-files-pic-big ca-files-art' : `ca-files-small ${format.home.art ? 'ca-files-art' : 'ca-files-icon'}` }, art);
   }
 
-  const spoken = (file, format) => `${format.words.file}，${file.title}，${whenOf(file.modifiedAt, now())}`;
+  const spoken = (file, format) => `${kindOf(format)}，${file.title}，${whenOf(file.modifiedAt, now())}`;
   const time = (file) => el('time', { datetime: file.modifiedAt, text: whenOf(file.modifiedAt, now()) });
   function opener(names, file, format, ...children) {
     const button = el('button', { class: names, title: file.path, 'aria-label': spoken(file, format), data: { path: file.path, format: format.name } }, ...children);
@@ -272,7 +275,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     tabs.classList.toggle('ca-files-many', kinds.length > 4);
     tabs.replaceChildren(...[null, ...kinds].map((format) => {
       const mine = (format?.name ?? null) === (shown?.name ?? null);
-      const button = el('button', { class: `ca-files-b${mine ? ' ca-files-on' : ''}`, 'aria-pressed': String(mine), data: { kind: format?.name ?? '' }, text: format?.words.file ?? '全部' });
+      const button = el('button', { class: `ca-files-b${mine ? ' ca-files-on' : ''}`, 'aria-pressed': String(mine), data: { kind: format?.name ?? '' }, text: format ? kindOf(format) : '全部' });
       button.addEventListener('click', () => choose(format?.name ?? null));
       return button;
     }));
@@ -304,11 +307,11 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const parts = [];
     if (recent.length > 0) parts.push(el('section', {}, el('h2', { text: '最近' }), ...recent.map((file) => row(file))));
     for (const { format, total, files, cut } of sections) {
-      const section = el('section', { class: `ca-files-${format.home.look}`, 'aria-label': format.words.file, data: { section: format.name } });
+      const section = el('section', { class: `ca-files-${format.home.look}`, 'aria-label': kindOf(format), data: { section: format.name } });
       if (!shown) {
-        const all = cut && el('button', { text: '看全部', 'aria-label': `看全部${format.words.file}`, data: { all: format.name } });
+        const all = cut && el('button', { text: '看全部', 'aria-label': `看全部${kindOf(format)}`, data: { all: format.name } });
         if (all) all.addEventListener('click', () => choose(format.name));
-        section.append(el('h2', {}, document.createTextNode(format.words.file), el('em', { text: String(total) }), all));
+        section.append(el('h2', {}, document.createTextNode(kindOf(format)), el('em', { text: String(total) }), all));
       }
       section.append(...listOf(format, files));
       if (shown && cut) section.append(hint(`先列最近的 ${files.length} 个，共 ${total} 个；别的搜一下就有。`));

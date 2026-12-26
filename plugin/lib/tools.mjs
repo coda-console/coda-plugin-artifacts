@@ -55,6 +55,8 @@ const panelGuideOf = (file) => {
 };
 /** 一块面板新开批注时最多指着几处。 */
 const MAX_AT = 50;
+/** propose 回答里链接旁边的话（技能 tune）。 */
+const LINK_NOTE = '把 PORT 换成开发服务器的端口，写进给人的回复；页面不在根路径时另加 &to=/路径。人第一次打开要在参数页点「允许」，你不能替人点';
 /** 连着这么多次因为别人在改没写成，就要助手停下来告诉人。 */
 const IMAGE_HINT = '图片的 src 要是图片的 data URL，不能写 read 给的摘要。改位置、大小、裁剪用 update，只给要改的字段，不带 src；换图才在 src 写新图片的 data URL';
 /** 上游上传库的地址（/_blob/…）：这里没有上传库，画出来是裂图。 */
@@ -115,7 +117,7 @@ function threadSummary(thread, format) {
 }
 
 /** 登记操作和记录。回答 disposables。 */
-export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir), focus = focusFor(buffer) }) {
+export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir), focus = focusFor(buffer), tuning }) {
   const sessionOf = (call) => {
     if (!call.session) throw host.toolError('no_session', 'Coda Artifacts 的工具只能由会话调用：文件按调用会话的工作目录核对');
     return call.session;
@@ -319,13 +321,15 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         result = { proposal: attached.id, thread: created.id, item: null };
       }
       const { item, ...answer } = result;
-      return { ...answer, ...(await notices.afterCall(meta.id, { session, item })) };
+      // 能接画面的文件：回答里带现成的链接，助手填上开发服务器端口就能给人（不为这个另写工具说明）。
+      const live = format.live && tuning ? { ...await tuning.link(meta.id), ...await tuning.report(meta.id) } : null;
+      return { ...answer, ...(live ? { live: { ...live, note: LINK_NOTE } } : {}), ...(await notices.afterCall(meta.id, { session, item })) };
     },
     // 只问：开着的画面各看着哪、选着什么。只答工作目录和调用会话相同的文件，按模块登记时核对过的 checkout 比；画面自报的会话只用来说 here。
     async focus(input, session) {
       const { checkout } = await workspaceOf(host, session);
-      const only = input.file === undefined ? null : await recordedFile(input, session).catch((error) => {
-        if (error.code === 'not_found') return { id: null }; // 从没打开过
+      const only = input.file === undefined ? null : await registeredFile(host, state, { session, path: input.file }).catch((error) => {
+        if (error.code === 'not_found') return { id: null }; // 从没打开过。只是问一声：不登记，也不接别处的记录
         throw error;
       });
       const found = [];
@@ -380,7 +384,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         const meta = await recordedFile(input, session);
         const history = await readHistory(state, meta.id);
         const groups = groupVersions(history).filter((group) => !input.mine || group.session === session);
-        return { file: meta.path, current: history.head, versions: await linesOf(meta.id, groups, session) };
+        // 接着画面的文件：存到第几版，和画面用上了第几版并排看（tuning.mjs 的 report）。
+        const live = await tuning?.report(meta.id);
+        return { file: meta.path, current: history.head, versions: await linesOf(meta.id, groups, session), ...(live ? { live } : {}) };
       }
       // 不给文件：调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录）。
       const { checkout } = await workspaceOf(host, session);

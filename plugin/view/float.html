@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN" class="ca-floating">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>调整</title>
+    <script>
+      // 和 index.html 一样最先收集错误，测试台读。
+      window.__codaArtifacts = { errors: [], csp: [], workers: [], shims: [], native: {}, marks: { start: performance.now() } };
+      addEventListener('error', (event) => {
+        if (event.error || !/^ResizeObserver loop/.test(event.message)) __codaArtifacts.errors.push({ kind: 'error', message: String(event.error?.stack || event.message || event.target?.src) });
+      }, true);
+      addEventListener('unhandledrejection', (event) => __codaArtifacts.errors.push({ kind: 'rejection', message: String(event.reason?.stack || event.reason) }));
+      addEventListener('securitypolicyviolation', (event) => __codaArtifacts.csp.push({ directive: event.effectiveDirective, blocked: event.blockedURI }));
+    </script>
+    <script type="module" src="./host/float.mjs"></script>
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

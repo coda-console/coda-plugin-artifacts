@@ -10,9 +10,9 @@
 flowchart TB
   subgraph view["视图（插件页面，Coda 的沙箱框架里）"]
     shell["外壳 view/host/<br/>入口、栏、诊断、重新载入"]
-    formatsView["格式说明 view/host/formats/<br/>白板、文档各一份"]
-    caps["能力 view/host/capabilities/<br/>db、text、comments、history、agent"]
-    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）<br/>构建产物"]
+    formatsView["格式说明 view/host/formats/<br/>白板、文档、网页、参数页各一份"]
+    caps["能力 view/host/capabilities/<br/>db、text、params、live、<br/>comments、history、agent"]
+    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）、<br/>view/editor-html/（网页）、<br/>view/editor-tune/（参数页）<br/>构建产物"]
   end
   bridge["桥 window.coda<br/>copy、close、paste"]
   svc["服务 coda-view://service/…<br/>files、boards、paste"]
@@ -66,10 +66,11 @@ flowchart TB
 
 | 哪一层 | 代码 | 能依赖 | 不能依赖 |
 | --- | --- | --- | --- |
-| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档），都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
+| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档）、`plugin/view/editor-html/`（网页）、`plugin/view/editor-tune/`（参数页），都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
 | 界面层 | 格式说明 `plugin/view/host/formats/` | 自己那种格式要的能力（动态载入） | 别的格式的说明、编辑器内部 |
 | 界面层 | 能力 `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
 | 界面层 | 同步的件 `plugin/view/host/link.mjs`、`keep-up.mjs` | 什么都不用：认纪元、拦下过期的事件，和「一头变了另一头追到最新」的循环 | 格式、拉的报的是什么、界面（module-api.md 第 9 节「跟上模块」） |
+| 界面层 | 参数页的浮窗 `plugin/view/float.html`、`plugin/view/host/float*.mjs`：另登记的一个视图，自己打开文件、自己接能力（[module-api.md](module-api.md) 第 18 节） | 参数文件的格式说明、能力、服务、桥 | 参数页那一页（只经模块传话）；编辑器内部 |
 | 界面层 | 外壳 `plugin/view/host/` 其余文件 | 格式说明、能力、服务、桥 | 编辑器内部；是哪种格式（只问格式说明） |
 | 助手层 | `lib/tools.mjs`（经协议操作和流）、`lib/text-tools.mjs`（文档、网页的读写）、`skills/` | 协作层、领域层 | 服务（不走 HTTP，直接调函数） |
 | 协作层 | `buffer`、`comments`（和 `items`、`ledger`）、`history`（和 `blobs`）、`runtime`、`proposals`、`changes`、`notice`、`seen` | 状态目录、工作目录里登记过的文件、领域层的适配器、宿主适配层 | 某一类文件里面有什么（只认文档路径） |
@@ -95,7 +96,7 @@ flowchart TB
 
 缓冲层不认识白板的字段，所有和格式有关的事都经 `plugin/lib/formats/` 的适配器做。
 
-- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（`boardFormat`、`markdownFormat`、`htmlFormat`；Markdown 的界面做到哪了见 [plan-markdown.md](plan-markdown.md)，网页还没有画面，见 [plan.md](plan.md) 第 2 节）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
+- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（`boardFormat`、`markdownFormat`、`htmlFormat`、`tuneFormat`；Markdown 的界面做到哪了见 [plan-markdown.md](plan-markdown.md)，网页见 [plan.md](plan.md) 第 2 节；`.tune` 参数文件和运行中的画面见 [module-api.md](module-api.md) 第 18 节）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
 - **接口**（`formats/index.mjs` 文件头）：
 
 | 成员 | 作用 |
@@ -154,7 +155,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以几个协议各用各的。
 - **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
-- 几个协议共用整个插件的**会话工具预算**。16 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的两个技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
+- 几个协议共用整个插件的**会话工具预算**。16 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
 - **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和知会里提到的都存在、每个工具都有技能讲到。
 
 ## 4. 状态目录与持久化
@@ -175,6 +176,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `replaced/<编号>-<时间>/` | 接过上一份的记录时换下来的那一本，原样留着，不自动删（[module-api.md](module-api.md) 第 17 节） | 整个目录改名挪过来 |
 | `carrying/<编号>-<随机>/` | 备齐要换上的一本，用完就删 | 备齐后改名成 `files/<编号>` |
 | `last/<散列>.json` | 每个会话上次打开的文件，只记一个，不分格式：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
+| `live.json` | 参数文件接画面：点过头的（文件编号、端口）、在等点头的、正接着哪一个（[module-api.md](module-api.md) 第 18 节） | 原子写 |
 | `diagnostics/` | 视图诊断结果 | |
 
 - **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。改了文字的行可以另带 `s`（写的人确切换了哪几处）。`actor` 是 `person`、`agent` 或 `external`。
@@ -277,16 +279,16 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - `LICENSE`、`NOTICE` 和原有版权声明不动；
   - 改过的文件第一行写 `// 已修改（Coda Artifacts）：…`；
   - 全部改动记在 `vendor/open-artifacts/CHANGES.md`；
-  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和改动清单，编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
+  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE`；改动清单整个插件只放一份（`plugin/lib/oa/CHANGES.md`，目录有 10 MiB 的上限），编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
 - **网页的框**（`editor-kit/src/frame/`）：把一份网页从静态样子到跑起来的全部，起跑、引导脚本、口子、防护、键盘。不认识白板，别的编辑器用同一份；白板自己的事（选中、缩放、状态存到哪）在 `HtmlView.tsx`。
   - 引导脚本只有一份源码：模块经 `plugin/lib/oa` 用它加进给出去的网页，页面只听它说话。
   - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。
 - **第三方许可**：
-  - `plugin/view/editor/licenses/`：构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），复制各自的许可原文，`licenses/README.md` 列出包、版本、许可。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
+  - `plugin/view/editor/licenses/`：构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），复制各自的许可原文，`licenses/README.md` 列出包、版本、许可。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制成编辑器产物的 `licenses/wasm-wb-geom__THIRD-PARTY-NOTICES.md` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
   - HTML 解析器 [parse5](https://github.com/inikulin/parse5)（MIT）和它用的 `entities`（BSD-2-Clause）打成一个文件 `plugin/lib/parse5/parse5.mjs`，没有改过代码。包、版本、许可列在同目录的 `README.md`，原文在 `licenses/`。
-- **构建**：`node scripts/build-editor.mjs` 出两个编辑器（可加 `board` 或 `markdown` 只出一个），`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
-  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，文档编辑器的另锁在 `build/markdown/`，HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/editor-build-markdown/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
+- **构建**：`node scripts/build-editor.mjs` 出四个编辑器（可加 `board`、`markdown`、`html`、`tune` 只出一个），`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
+  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，文档编辑器的另锁在 `build/markdown/`，网页的在 `build/html/`，参数页的在 `build/tune/`，HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/editor-build-markdown/`、`.cache/editor-build-html/`、`.cache/editor-build-tune/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
   - 产物先在工作副本里做完整（许可注释、许可文件、`workers.json` 等），全部成功后才替换 `plugin/view/editor/`、`plugin/lib/oa/`、`plugin/lib/parse5/`；中途失败旧产物不动。
   - 产物可复现，项目检查会比对（第 9 节）。
 - **裁掉的**：都是 Coda 里没有入口、或只为 OA 自己的外壳和服务存在的功能。从源头删掉，不用隐藏或开关，细节见 `vendor/open-artifacts/CHANGES.md`。插件目录从约 5.9 MiB（6082 KiB）降到约 3.9 MiB（4025 KiB，`coda plugin check` 的计法）。

@@ -1,14 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 项目检查（加入挂点 check）：开发流程每一块审查前、PR 评审前对一个提交跑一遍，没通过就让调用它的运行失败。
-     依次是单测、插件检查、从源码重建编辑器和 board-core 后与提交逐字节一致、白板测试台（Mac、iPhone 尺寸）、文档测试台（Mac、iPhone 尺寸）、网页测试台（Mac、iPhone 尺寸）、「全部文件」这一页的测试台。每步各自检出这个提交。
+     依次是单测、插件检查、从源码重建编辑器和 board-core 后与提交逐字节一致、白板测试台（Mac、iPhone 尺寸）、文档测试台（Mac、iPhone 尺寸）、网页测试台（Mac、iPhone 尺寸）、参数页测试台（Mac、iPhone 尺寸）、「全部文件」这一页的测试台。每步各自检出这个提交。
      单测每条用例最多三分钟（自己写了时限的照自己的），到了就报出是哪一条；它留着没关的东西会让进程不退，所以跑完就强制退出。
-     白板、文档、网页的六个测试台在这里只跑要紧的几步（加 --quick，清单在 scripts/harness-quick.mjs），不是整组。整组六遍由提交的人在交之前跑一次、发 npm 前跑一次：
+     白板、文档、网页、参数页的八个测试台在这里只跑要紧的几步（加 --quick，清单在 scripts/harness-quick.mjs），不是整组。整组由提交的人在交之前跑一次、发 npm 前跑一次：
        node scripts/harness.mjs
        node scripts/harness.mjs --ios
        node scripts/harness-markdown.mjs
        node scripts/harness-markdown.mjs --ios
        node scripts/harness-html.mjs
        node scripts/harness-html.mjs --ios
+       node scripts/harness-tune.mjs
+       node scripts/harness-tune.mjs --ios
+       node scripts/harness-tune.mjs --size=320x700
      网页测试台系统 WebKit 那一遍（--webkit）要有桌面，不在流程里，手动跑。
      测试台要本机的 Google Chrome（/Applications 下，或环境变量 CHROME_PATH），所以测试台那几步写 coda:runsOn="darwin"。
      两个白板测试台共用一个浏览器数据目录（.cache/harness/chrome-profile），所以必须串行，不能并行。
@@ -61,7 +64,13 @@ node scripts/harness-markdown.mjs --quick --ios</script>
 node scripts/harness-html.mjs --quick
 node scripts/harness-html.mjs --quick --ios</script>
     </scriptTask>
-    <sequenceFlow id="to-harness-files" sourceRef="harness-html" targetRef="harness-files" />
+    <sequenceFlow id="to-harness-tune" sourceRef="harness-html" targetRef="harness-tune" />
+    <scriptTask id="harness-tune" name="参数页测试台，要紧的几步（Mac、iPhone 尺寸）" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="10">
+      <script>set -e
+node scripts/harness-tune.mjs --quick
+node scripts/harness-tune.mjs --quick --ios</script>
+    </scriptTask>
+    <sequenceFlow id="to-harness-files" sourceRef="harness-tune" targetRef="harness-files" />
     <scriptTask id="harness-files" name="「全部文件」这一页的测试台" scriptFormat="bash" coda:runsOn="darwin" coda:timeout="5">
       <script>node scripts/harness-files.mjs</script>
     </scriptTask>

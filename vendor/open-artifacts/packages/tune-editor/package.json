@@ -1,0 +1,17 @@
+{
+  "name": "@openartifactsai/tune-editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Coda Artifacts: the parameter file (.tune) page. A list of values, what a panel is trying on them, and the state of the running picture they drive.",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@openartifactsai/editor-kit": "0.26.3",
+    "@openartifactsai/runtime": "0.26.3",
+    "@openartifactsai/ui": "0.26.3"
+  },
+  "license": "Apache-2.0"
+}

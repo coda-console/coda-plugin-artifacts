@@ -19,7 +19,7 @@ export const BAR_HEIGHT_TOUCH = 44;
 export const BAR_GAP = 12;
 /** 底边那条连上下的空一共占多少。 */
 export const BAR_STRIP = BAR_HEIGHT + BAR_GAP + EDGE + 4;
-/** 临时的一块停下面时最多占页面高的几成。 */
+/** 临时的一块停下面时最多占页面高的几成（编辑器可以另给，见 `ChromeOptions.share`）。 */
 export const BLOCK_SHARE: Record<BlockId, number> = { tune: 0.4, comments: 0.6 };
 
 export type Dock = 'none' | 'right' | 'bottom' | 'float';
@@ -39,7 +39,7 @@ export function dockOf(o: {
 }
 
 /** 停下面的一块最高多少。 */
-export const blockCap = (block: BlockId, pageHeight: number): number => Math.round(pageHeight * BLOCK_SHARE[block]);
+export const blockCap = (block: BlockId, pageHeight: number, share: Partial<Record<BlockId, number>> = {}): number => Math.round(pageHeight * (share[block] ?? BLOCK_SHARE[block]));
 
 /**
  * 内容元素要让出多少。`blockHeight` 是停下面那一块现在的高；`bar` 是底下有没有那一条（块停在它上面，内容再往上让）；

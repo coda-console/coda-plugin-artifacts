@@ -101,9 +101,9 @@ const IOS_SCALE = 3;
 const KEEP = process.argv.includes('--keep');
 // --quick：只跑清单里的步骤（见 harness-quick.mjs）。
 const QUICK = process.argv.includes('--quick') ? QUICK_STEPS.board[IOS ? 'ios' : 'mac'] : null;
-// 只跑一部分（开发时用）：HARNESS_ONLY=proposal（逗号隔开可以给几个）只新建示例白板、跑编号以它们开头的检查，其余不跑，跑完一项就写一行；退出码只看跑了的。
-const ONLY = QUICK ?? process.env.HARNESS_ONLY?.split(',') ?? null;
-/** 编号 `id` 的这一步跑不跑：--quick 认整个编号，HARNESS_ONLY 认开头。 */
+// 只跑一部分（开发时用）：--only=proposal 或 HARNESS_ONLY=proposal（逗号隔开可以给几个）只新建示例白板、跑编号以它们开头的检查，其余不跑，跑完一项就写一行；退出码只看跑了的。
+const ONLY = QUICK ?? (process.argv.find((arg) => arg.startsWith('--only='))?.slice(7) ?? process.env.HARNESS_ONLY)?.split(',') ?? null;
+/** 编号 `id` 的这一步跑不跑：--quick 认整个编号，另两种认开头。 */
 const wanted = (id) => !ONLY || (QUICK ? QUICK.includes(id) : ONLY.some((one) => id.startsWith(one)));
 class OnlyDone extends Error {}
 const LIMITS = process.argv.includes('--webkit-limits');

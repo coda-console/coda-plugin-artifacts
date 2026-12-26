@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -1489,6 +1489,143 @@ export interface ProposalsCapability {
   outcomeOf(operation: string): Promise<ProposalReceipt | null>;
   /** For a text artifact: what the host knows about texts that the panel needs. Absent for the board. */
   text?: TextProposals;
+  /**
+   * The editor shows the effect of proposal `id` now (again whenever that changes): `changes` over `docs`, which are
+   * version `version` (`null`: not known). A host that runs the artifact somewhere else shows it there too.
+   */
+  drawn?(id: string, effect: { docs: ProposalArtifact['docs']; changes: ProposalChanges; version: number | null }): void;
+  /** The effect was put away: adopted, put back, or its panel closed. */
+  cleared?(): void;
+}
+
+/* -------------------------------------------------------------------------- */
+/* params, live: a parameter file and the picture it drives (Coda Artifacts)   */
+/* -------------------------------------------------------------------------- */
+
+export type ParamValue = number | string | boolean;
+
+/** A place kept in the undo history for something written past {@link ParamsCapability.set} (an adopted proposal). */
+export interface ParamsPlace {
+  /** What was written: from `before` to `after`. */
+  fill(before: ProposalArtifact['docs'], after: ProposalArtifact['docs']): void;
+  drop(): void;
+}
+
+/** One step of the undo history on its way between pages. Times are this device's. */
+export interface ParamsStep {
+  id: string;
+  /** When it was made; when it was last undone or redone. */
+  at: number;
+  moved: number;
+  undone: boolean;
+  by?: string;
+  /** `null`: there was no such parameter. */
+  pairs: [name: string, before: ParamValue | null, after: ParamValue | null][];
+}
+
+/** The values of a parameter file, and the person's own changes to them. */
+export interface ParamsCapability {
+  /** Whether the file has been read. */
+  ready(): boolean;
+  /** Every value by path (`keys/<name>` → `{ value }`), this page's own changes included; the same object while nothing changed. */
+  docs(): ProposalArtifact['docs'];
+  /** The same in the order of the file. */
+  entries(): [name: string, value: ParamValue][];
+  /** The version the values are as of, own changes that are still on their way aside. */
+  version(): number | null;
+  /** None of this page's changes is on its way. */
+  caughtUp(): boolean;
+  /** Goes up each time something changed that this page did not write itself. */
+  theirs(): number;
+  /** Resolves `true` once that is so, `false` when it takes too long or the page stops. */
+  settled(): Promise<boolean>;
+  /** Writes the person's change as one step; `false` when nothing differs. Throws, with words for the person, on a value the file cannot hold. */
+  set(values: Record<string, ParamValue>): boolean;
+  /** `waiting`: the latest step is an adoption of which it is not known yet whether it went in. */
+  canUndo(): boolean | 'waiting';
+  canRedo(): boolean | 'waiting';
+  undo(): boolean | 'waiting';
+  redo(): boolean | 'waiting';
+  /** Keeps the place of a step to come; `by` names whose it is. */
+  place(by?: string): ParamsPlace;
+  /** Whose place the step has that {@link undo} takes back next, a redone one too; `null`: the person's own, one still open, or none. */
+  undoes(): string | null;
+  /** The steps to take along to another page on the same file, the latest first, as far as they fit; an adoption not known yet is waited for a moment. */
+  steps(): Promise<ParamsStep[]>;
+  /** Takes in another page's steps: in the order they were made, each as whichever page moved it last left it. */
+  merge(steps: readonly ParamsStep[]): void;
+  /** Why the file cannot hold `data` at `path`; `undefined` when it can. */
+  fits(path: string, data: unknown): string | undefined;
+  /** Where the controls of a panel named like a parameter stand by `docs`, as near as each can show the value; the others are left out. */
+  stops(proposal: Proposal, docs: ProposalArtifact['docs']): ProposalInputs;
+  /** `mine`: this page's person just changed something. `said`: words for the person (a change was refused). */
+  onChange(listener: (event: { mine?: boolean; said?: string }) => void): () => void;
+  /** What the panel says about a parameter file (the text's {@link TextProposals.words}, where they apply). */
+  words: Record<string, string>;
+}
+
+/** The running picture a parameter file drives (docs/module-api.md, section 16). */
+export interface LiveState {
+  listening: boolean;
+  problem: { code: string; message: string } | null;
+  current: number | null;
+  elsewhere: boolean;
+  pending: number[];
+  allowed: number[];
+  pages: number;
+  /** Somebody is trying values out on the picture; `tryingBy` says which view ({@link LiveCapability.view}). */
+  trying: boolean;
+  tryingBy: string | null;
+  /** The view whose person is about to point at something in the picture. */
+  pickingBy: string | null;
+  /** The pages connected now, in the order they came. */
+  screens: LiveScreen[];
+  /** Parameters no page knows; empty while no page can say. */
+  unread: string[];
+}
+
+/** What one page showing the picture says about itself. */
+export interface LiveScreen {
+  /** Values were sent and it has not used them for a while. */
+  late: boolean;
+  /** What went wrong using them. */
+  failed: string | null;
+  parts: LivePart[];
+}
+
+/** A thing in the picture its page has named, with the parameters it says decide it. */
+export interface LivePart {
+  name: string;
+  keys: string[];
+}
+
+/** What goes along when a panel moves between the page and its floating window: which one, the values the person moved and is trying (`null`: at rest; a control not in it sits where the document has it), and what can be undone. */
+export interface CarriedPanel {
+  proposal: string | null;
+  inputs: ProposalInputs | null;
+  steps?: ParamsStep[];
+}
+
+export interface LiveCapability {
+  /** `null` until the host has said. */
+  state(): LiveState | null;
+  onChange(listener: () => void): () => void;
+  /** Only ever on the person's own tap. */
+  allow(port: number): Promise<void>;
+  deny(port: number): Promise<void>;
+  /** Loads the picture again; resolves how many pages were told. */
+  reload(): Promise<number>;
+  /** This view, as {@link LiveState.tryingBy} and `pickingBy` name it. */
+  view: string;
+  /** Asks the person to tap a thing in the picture; the state's `pickingBy` is this view until they do. */
+  pick(): Promise<void>;
+  unpick(): Promise<void>;
+  /** What was tapped, topmost first; empty when nothing there was named. */
+  onPicked(listener: (parts: LivePart[]) => void): () => void;
+  /** Opens the panel as a window of its own over everything; rejects when the client cannot. Left out where there is none. */
+  float?(carried: CarriedPanel): Promise<void>;
+  /** The window this page opened: put away (`keep`), to be shown here again (`panel`), or its comment asked for (`thread`). */
+  onHome?(listener: (message: CarriedPanel & { act: 'keep' | 'panel' | 'thread' }) => void): () => void;
 }
 
 /** What a page needs besides {@link ProposalsCapability} to run a proposal's panel on a text. Texts carry their own line breaks. */
@@ -1891,6 +2028,10 @@ export interface CapabilityMap {
   recipients: RecipientsCapability;
   /** Coda Artifacts: the artifact's one text. */
   text: TextCapability;
+  /** Coda Artifacts: the values of a parameter file. */
+  params: ParamsCapability;
+  /** Coda Artifacts: the running picture they drive. */
+  live: LiveCapability;
   /** Coda Artifacts: the artifact is a web page. */
   page: PageCapability;
   /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */
