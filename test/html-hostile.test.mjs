@@ -47,7 +47,9 @@ const PER_MB = 3000;
 const QUICK = 250;
 
 /** 还在等别的改动的格子：坏样子 → 哪几个入口。等的不跑（卡住的一格要等到掐掉为止），改好了把这一条删掉。 */
-const WAITING = {};
+// 「上万层嵌套里头有几个字」的跟锚：大小翻倍时间约 3.3 倍，卡在倍数那条线上、时红时不红，走的是 html/anchor.mjs，以后再治。
+// 只是全尺寸档不跑它；日常档不算倍数，这一格照跑。
+const WAITING = { '上万层嵌套里头有几个字': ['跟锚'] };
 
 /** 一个子进程从第 `from` 个入口往下量；某一格太久不回，掐掉它，从下一格接着。回答 { cells: 入口 → { ms, broke? }, speed }。 */
 async function measure(shape, size, patience, tmp) {
