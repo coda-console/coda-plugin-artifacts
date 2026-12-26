@@ -1,5 +1,6 @@
 // 「全部文件」这一页单独的测试台：真的模块（boards 服务）、真的页面（view/host/files-page.mjs）、和插件视图一样的内容安全策略。
 //   node scripts/harness-files.mjs                    全部步骤（自己造一个工作目录，跑完删掉）
+//   node scripts/harness-files.mjs --only=找回       只跑名字以它开头的
 //   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读；再带 --lost 只截「找回」
 // 首页怎么进来、打开以后怎样，在 harness.mjs、harness-markdown.mjs 里。
 import assert from 'node:assert/strict';
@@ -23,6 +24,7 @@ const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
 const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
 const SHOTS = option('--shots');
 const DIR = option('--dir');
+const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7) ?? '';
 
 const board = (title, items = [], format = 'open-artifacts-whiteboard') => JSON.stringify({ format, version: 1, title, items }, null, 1);
 const note = (id, x, y, color = 'yellow') => ({ type: 'note', id, x, y, w: 180, h: 180, text: '一', color });
@@ -56,10 +58,10 @@ async function fill(files) {
 
 const worlds = []; // 开过的，跑完一起关（那一步没过也关得掉）
 /**
- * 一个真的仓库，`files` 都在归档了的会话里：各写一句、留一条批注，工作树收走；`days`：过了几天，`kept`：不倒计时的几个，`same`：这里已经有的同名文件，`commit`：这里已经提交的。
+ * 一个真的仓库，`files` 都在归档了的会话里：各写一句、留一条批注，工作树收走；`days`：过了几天，`kept`：不倒计时的几个，`seen`：只打开看过、没留批注的几个，`same`：这里已经有的同名文件，`commit`：这里已经提交的。
  * 回答 { handler, said(path)（那份的批注）, clock（现在是几时）, close }，工作目录换成它。
  */
-async function archived(files, { days = 0, kept = [], same = {}, commit = {} } = {}) {
+async function archived(files, { days = 0, kept = [], seen = [], same = {}, commit = {} } = {}) {
   await fill(commit);
   const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: workspace });
   await git('init', '-q', '-b', 'main');
@@ -81,7 +83,7 @@ async function archived(files, { days = 0, kept = [], same = {}, commit = {} } =
     await mkdir(dirname(join(tree, path)), { recursive: true });
     await writeFile(join(tree, path), text);
     const { id } = await buffer.open({ session, path, only: undefined });
-    await comments.create(id, { anchor: '', label: '一处', location: { note: 1 }, text: '先别删', session });
+    if (!seen.includes(path)) await comments.create(id, { anchor: '', label: '一处', location: { note: 1 }, text: '先别删', session });
     if (kept.includes(path)) { // 旧的登记没有那几样，从不倒计时
       const file = join(state, 'files', id, 'meta.json');
       const { seat: _seat, ...meta } = JSON.parse(await readFile(file, 'utf8'));
@@ -228,6 +230,7 @@ const has = (path) => readFile(join(workspace, path), 'utf8').catch(() => null);
 const failures = [];
 let passed = 0;
 async function step(name, run) {
+  if (!name.startsWith(ONLY)) return;
   const began = Date.now();
   try {
     await chrome.during(run());
@@ -506,59 +509,66 @@ async function steps() {
   const LOST = '.ca-files-losts .ca-files-more';
   const rows = (tab) => tab.evaluate(`[...document.querySelectorAll('.ca-files-lost')].map((one) => [one.querySelector('.ca-files-name').textContent, ...[...one.querySelectorAll('.ca-files-sub > :not(time)')].map((part) => part.textContent), one.querySelector('button')?.textContent ?? ''].join('|'))`);
   const usual = handler;
-  await step('找回：收着只有一行；点开放回来，能打开、批注还在；有同名的换个名字放，那一份不动；过期的说清楚', async () => {
-    const world = await archived({ '旧/计划.md': '# 发布计划\n\n先备份。\n', 'docs/会议.md': '# 会议记录\n', '草图.board.json': board('草图', [note('a', 0, 0)]) },
-      { days: 28, same: { 'docs/会议.md': '# 新写的\n' }, commit: { 'README.md': '# 总览\n' }, kept: ['docs/会议.md'] });
-    handler = world.handler;
-    tab = await start({ width: 760, height: 680 });
-    await until('有这一段', async () => (await tab.all(LOST)).length === 1);
-    assert.deepEqual([(await tab.all(LOST))[0].replace(/\s+/g, ' '), await rows(tab)], ['找回 3 没提交就归档的', []]);
-    await tab.tap(LOST);
-    assert.deepEqual((await rows(tab)).sort(), ['草图|草图.board.json|还剩 2 天|放回来', '会议记录|那里已经有同名文件|一直留着|换个名字放', '发布计划|旧/计划.md|还剩 2 天|放回来'].sort());
-    assert.equal((await tab.all('.ca-files-losts .ca-files-hint')).join(), '放回来的是在 Artifacts 里最后看到的样子，批注和版本都在。');
-    const act = (title) => tab.tap(`.ca-files-lost button[aria-label$="：${title}"]`);
-    const row = async (title) => (await rows(tab)).find((one) => one.startsWith(`${title}|`));
-    const next = `document.querySelector('.ca-files-lost button[aria-label$="：草图"]').getBoundingClientRect().top`;
-    await tab.evaluate(`document.querySelector('.ca-files-lost button[aria-label$="：发布计划"]').scrollIntoView({ block: 'center' })`); // 和 tap 里一样，先滚好再量
-    const top = await tab.evaluate(next);
-    await act('发布计划');
-    await until('放回来了', async () => (await row('发布计划')) === '发布计划|旧/计划.md|放回来了|打开');
-    await until('上面也列出来', () => tab.evaluate(`Boolean(document.querySelector('.ca-files-row[data-path="旧/计划.md"]'))`));
-    assert.ok(Math.abs(await tab.evaluate(next) - top) < 1, '上面多了一行，别的几行不该挪地方');
-    assert.equal(await has('旧/计划.md'), '# 发布计划\n\n先备份。\n');
-    await act('发布计划');
-    assert.equal(await tab.opened(1), '旧/计划.md');
-    await act('会议记录');
-    await until('换了名字', async () => (await row('会议记录')) === '会议记录|docs/会议 2.md|放回来了|打开');
-    assert.deepEqual([await has('docs/会议.md'), await has('docs/会议 2.md')], ['# 新写的\n', '# 会议记录\n']);
-    assert.equal((await tab.all(LOST))[0].replace(/\s+/g, ' '), '找回 1 没提交就归档的');
-    world.clock.now += 3 * 86_400_000;
-    await act('草图');
-    await until('说过期', async () => (await row('草图')) === '草图|已经过期，找不回了|');
-    assert.deepEqual([await tab.overflow(), tab.problems], [0, []]);
-    await tab.close();
-    assert.deepEqual([await world.said('旧/计划.md'), await world.said('docs/会议 2.md')], [['先别删'], ['先别删']]);
-  });
-  await step('找回在手机上：按钮够大；一个文件都没有时放在底下，点开能滚到底、不和上面叠着；模块没有这一条就不出这一段', async () => {
-    const world = await archived(Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`很深的/一层/一份名字特别特别长长长长长长长长长长长长长长长长长 ${n}.md`, `# 第 ${n} 份\n`])));
-    handler = world.handler;
-    tab = await start({ width: 390, height: 780, mobile: true, hash: 'phone' });
-    await until('有这一段', async () => (await tab.all(LOST)).length === 1);
-    await tab.tap(LOST);
-    assert.equal((await rows(tab)).length, 12);
-    const boxes = await tab.evaluate(`['.ca-files-zero > .ca-files-plain', '.ca-files-losts', '.ca-files-quiet'].map((one) => { const box = document.querySelector(one).getBoundingClientRect(); return [box.top, box.bottom]; })`);
-    assert.ok(boxes[0][1] <= boxes[1][0] && boxes[1][1] <= boxes[2][1] && boxes[1][1] <= boxes[2][0] + 1, JSON.stringify(boxes));
-    assert.ok(await tab.evaluate(`(() => { const box = document.querySelector('.ca-files-scroll'); box.scrollTop = 1e6; return box.scrollTop > 0 && document.querySelector('.ca-files-quiet').getBoundingClientRect().bottom <= innerHeight; })()`));
-    assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('.ca-files-lost button')].map((one) => one.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(one, '::after').top)).filter((height) => height < 44)`), []);
-    assert.deepEqual([await tab.overflow(), tab.problems], [0, []]);
-    await tab.close();
-    net.fail.add('/lost');
-    tab = await start({ width: 320, height: 680 });
-    await until('问过了', () => tab.evaluate(`did.answered.includes('lost')`));
-    assert.deepEqual([await tab.all(LOST), await tab.all('.ca-files-note')], [[], []]);
-    net.fail.clear();
-    await tab.close();
-  });
+  for (const [size, view] of [['Mac', { width: 760, height: 680 }], ['iPhone', { width: 390, height: 780, mobile: true, hash: 'phone' }]]) {
+    await step(`找回，${size}：收着只有一行；只打开看过的也列；点开放回来，能打开、批注还在；有同名的换个名字放，那一份不动；过期的说清楚`, async () => {
+      const world = await archived({ '旧/计划.md': '# 发布计划\n\n先备份。\n', 'docs/会议.md': '# 会议记录\n', '草图.board.json': board('草图', [note('a', 0, 0)]), '看过.md': '# 竞品对比\n\n助手写好的。\n' },
+        { days: 28, seen: ['草图.board.json', '看过.md'], same: { 'docs/会议.md': '# 新写的\n' }, commit: { 'README.md': '# 总览\n' }, kept: ['docs/会议.md'] });
+      handler = world.handler;
+      tab = await start(view);
+      await until('有这一段', async () => (await tab.all(LOST)).length === 1);
+      assert.deepEqual([(await tab.all(LOST))[0].replace(/\s+/g, ' '), await rows(tab)], ['找回 4 没提交就归档的', []]);
+      await tab.tap(LOST);
+      assert.deepEqual((await rows(tab)).sort(), ['草图|草图.board.json|还剩 2 天|放回来', '会议记录|那里已经有同名文件|一直留着|换个名字放', '发布计划|旧/计划.md|还剩 2 天|放回来', '竞品对比|看过.md|还剩 2 天|放回来'].sort());
+      assert.equal((await tab.all('.ca-files-losts .ca-files-hint')).join(), '放回来的是在 Artifacts 里最后看到的样子，批注和版本都在。');
+      const act = (title) => tab.tap(`.ca-files-lost button[aria-label$="：${title}"]`);
+      const row = async (title) => (await rows(tab)).find((one) => one.startsWith(`${title}|`));
+      const next = `document.querySelector('.ca-files-lost button[aria-label$="：草图"]').getBoundingClientRect().top`;
+      await tab.evaluate(`document.querySelector('.ca-files-lost button[aria-label$="：发布计划"]').scrollIntoView({ block: 'center' })`); // 和 tap 里一样，先滚好再量
+      const top = await tab.evaluate(next);
+      await act('发布计划');
+      await until('放回来了', async () => (await row('发布计划')) === '发布计划|旧/计划.md|放回来了|打开');
+      await until('上面也列出来', () => tab.evaluate(`Boolean(document.querySelector('.ca-files-row[data-path="旧/计划.md"]'))`));
+      assert.ok(Math.abs(await tab.evaluate(next) - top) < 1, '上面多了一行，别的几行不该挪地方');
+      assert.equal(await has('旧/计划.md'), '# 发布计划\n\n先备份。\n');
+      await act('发布计划');
+      assert.equal(await tab.opened(1), '旧/计划.md');
+      await act('会议记录');
+      await until('换了名字', async () => (await row('会议记录')) === '会议记录|docs/会议 2.md|放回来了|打开');
+      assert.deepEqual([await has('docs/会议.md'), await has('docs/会议 2.md')], ['# 新写的\n', '# 会议记录\n']);
+      // 列着的时候接着放下一份：上面那段列得全
+      await act('竞品对比');
+      await until('只看过的也放回来了', async () => (await row('竞品对比')) === '竞品对比|看过.md|放回来了|打开');
+      await until('上面三份都有了，问的都有了回答', () => tab.evaluate(`['旧/计划.md', 'docs/会议 2.md', '看过.md'].every((path) => document.querySelector('.ca-files-row[data-path="' + path + '"]')) && did.asked.length === did.answered.length`));
+      assert.equal(await has('看过.md'), '# 竞品对比\n\n助手写好的。\n');
+      assert.equal((await tab.all(LOST))[0].replace(/\s+/g, ' '), '找回 1 没提交就归档的');
+      world.clock.now += 3 * 86_400_000;
+      await act('草图');
+      await until('说过期', async () => (await row('草图')) === '草图|已经过期，找不回了|');
+      assert.deepEqual([await tab.overflow(), tab.problems], [0, []]);
+      await tab.close();
+      assert.deepEqual([await world.said('旧/计划.md'), await world.said('docs/会议 2.md')], [['先别删'], ['先别删']]);
+    });
+    await step(`找回，${size}：一个文件都没有时放在底下，点开能滚到底、不和上面叠着；模块没有这一条就不出这一段；手机上按钮够大`, async () => {
+      const world = await archived(Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`很深的/一层/一份名字特别特别长长长长长长长长长长长长长长长长长 ${n}.md`, `# 第 ${n} 份\n`])));
+      handler = world.handler;
+      tab = await start(view);
+      await until('有这一段', async () => (await tab.all(LOST)).length === 1);
+      await tab.tap(LOST);
+      assert.equal((await rows(tab)).length, 12);
+      const boxes = await tab.evaluate(`['.ca-files-zero > .ca-files-plain', '.ca-files-losts', '.ca-files-quiet'].map((one) => { const box = document.querySelector(one).getBoundingClientRect(); return [box.top, box.bottom]; })`);
+      assert.ok(boxes[0][1] <= boxes[1][0] && boxes[1][1] <= boxes[2][1] && boxes[1][1] <= boxes[2][0] + 1, JSON.stringify(boxes));
+      assert.ok(await tab.evaluate(`(() => { const box = document.querySelector('.ca-files-scroll'); box.scrollTop = 1e6; return box.scrollTop > 0 && document.querySelector('.ca-files-quiet').getBoundingClientRect().bottom <= innerHeight; })()`));
+      if (view.mobile) assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('.ca-files-lost button')].map((one) => one.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(one, '::after').top)).filter((height) => height < 44)`), []);
+      assert.deepEqual([await tab.overflow(), tab.problems], [0, []]);
+      await tab.close();
+      net.fail.add('/lost');
+      tab = await start(view);
+      await until('问过了', () => tab.evaluate(`did.answered.includes('lost')`));
+      assert.deepEqual([await tab.all(LOST), await tab.all('.ca-files-note')], [[], []]);
+      net.fail.clear();
+      await tab.close();
+    });
+  }
   handler = usual;
   await step('一个文件都没有：两个新建、看一块示例', async () => {
     await fill({});

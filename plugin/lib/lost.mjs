@@ -97,11 +97,17 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     return history.head === 0 ? null : format.serialize(await stateAt(state, meta.id, history.head, history));
   }
 
-  /** 标题，和列文件时的一个算法；读不出用文件名。 */
-  async function titleOf({ meta, facts }) {
-    const { home } = formatOf(meta.path);
-    facts.title ??= await textOf(meta).then((text) => home.titleOf(text.slice(0, home.headBytes)), () => null) ?? (stemOf(home, basename(meta.path)) || basename(meta.path));
-    return facts.title;
+  /** 最后的样子里列的时候要用的：{ title（和列文件时一个算法，读不出用文件名）, empty（没有内容可找回） }，记在 facts 上。 */
+  async function lookOf({ meta, facts }) {
+    if (facts.title === undefined) {
+      const { home } = formatOf(meta.path);
+      const stem = stemOf(home, basename(meta.path));
+      const text = await textOf(meta).catch(() => null);
+      // 一个字都没有、新建出来没动过、一个元素都没有的白板。留过批注、改过的不算：那些还在记录里。
+      facts.empty = !facts.worth && text !== null && (text.trim() === '' || text === home.blank?.(stem) || home.thumb?.(text)?.blank === true);
+      facts.title = (text !== null && home.titleOf(text.slice(0, home.headBytes))) || stem || basename(meta.path);
+    }
+    return facts;
   }
 
   const metasOf = async (project) => {
@@ -110,7 +116,7 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     return (await each(ids, (id) => readMeta(state, id).catch(() => null))).filter((meta) => meta?.project?.id === project.id);
   };
 
-  /** 在 `checkout` 看来没了的：{ meta, facts }。原来的目录没了、有人或助手留下的东西、Git 里从来没有过。`sure`：Git 问出来了。 */
+  /** 在 `checkout` 看来没了的：{ meta, facts }。原来的目录没了、有最后的样子（只打开看过的也有）、Git 里从来没有过。`committed`：查到提交过的路径，Git 问不出来为 null。 */
   async function goneFrom(checkout, metas) {
     const others = metas.filter((meta) => meta.checkout !== checkout);
     const dirs = [...new Set(others.map((meta) => meta.checkout))];
@@ -119,12 +125,12 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     const committed = mine.length > 0 ? await committedOf(checkout, mine.map((meta) => meta.path), git) : null;
     const lost = await each(mine.filter((meta) => !committed?.has(meta.path)), async (meta) => {
       const one = { meta, facts: await factsOf(meta) };
-      return one.facts?.worth && !(await opensHere(checkout, one)) && one;
+      return one.facts && !(await opensHere(checkout, one)) && one;
     });
-    return { lost: lost.filter(Boolean), gone, sure: committed !== null };
+    return { lost: lost.filter(Boolean), gone, committed };
   }
 
-  /** 这里已经有一模一样的一份，打开它就自动接上（carry.mjs）：不算没了。 */
+  /** 这里已经有一模一样的一份，打开它就自动接上（carry.mjs）；只打开看过的没有东西要接，字一样就行：不算没了。 */
   async function opensHere(checkout, { meta, facts }) {
     const format = formatOf(meta.path);
     const bytes = await readFile(join(checkout, meta.path)).catch(() => null);
@@ -136,6 +142,7 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     } catch {
       return false;
     }
+    if (!facts.worth) return true;
     const here = await readMeta(state, fileIdOf(checkout, meta.path)).then(factsOf, () => null);
     return !here || passes(here.book, facts.book);
   }
@@ -161,8 +168,8 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
   const remove = (checkout, project, id) => inLine(dirOf(id), async () => {
     const meta = await readMeta(state, id);
     if (meta.project?.id !== project.id || daysLeft(meta, now()) !== 0) return;
-    const { lost, sure } = await goneFrom(checkout, [meta]);
-    if (!sure || lost.length === 0) return;
+    const { lost, committed } = await goneFrom(checkout, [meta]);
+    if (committed === null || lost.length === 0) return;
     await step('aside');
     await mkdir(join(state, REMOVING_DIR), { recursive: true });
     const aside = join(state, REMOVING_DIR, `${id}-${randomBytes(6).toString('hex')}`);
@@ -183,14 +190,14 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
   });
 
   /** 起算、去掉日子、清掉到期的，都在答复之后做。一份出错不影响别的。 */
-  async function tidy(checkout, project, metas, lost, sure) {
+  async function tidy(checkout, project, metas, lost, committed) {
     for (const name of await readdir(join(state, REMOVING_DIR)).catch(() => [])) await rm(join(state, REMOVING_DIR, name), { recursive: true, force: true }).catch(() => {});
-    const counted = new Set(sure ? lost.map(({ meta }) => meta.id) : []);
+    const counted = new Set(committed ? lost.map(({ meta }) => meta.id) : []);
     for (const meta of metas) {
       try {
         if (!counted.has(meta.id) && meta.goneSince === undefined) continue;
         const left = daysLeft(meta, now());
-        if (!(await takenAway(state, meta))) {
+        if (committed?.has(meta.path) || !(await takenAway(state, meta))) { // 又提交过的也从头算：那个分支以后删了，不能照老日子当场清掉
           if (meta.goneSince !== undefined) await remark(meta.id, ({ goneSince: _goneSince, ...rest }) => rest);
         } else if (!counted.has(meta.id)) continue;
         else if (left === null) await remark(meta.id, (one) => ({ ...one, goneSince: new Date(now()).toISOString() }));
@@ -237,16 +244,18 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     async list(session) {
       const { checkout, project } = await workspaceOf(host, session);
       const metas = await metasOf(project);
-      const { lost, gone, sure } = await goneFrom(checkout, metas);
+      const { lost, gone, committed } = await goneFrom(checkout, metas);
       const rows = (await each(lost, async (one) => {
         const { meta, facts } = one;
-        const left = sure && await takenAway(state, meta) ? daysLeft(meta, now()) ?? KEEP_DAYS : null;
+        const left = committed && await takenAway(state, meta) ? daysLeft(meta, now()) ?? KEEP_DAYS : null;
         if (left === 0 || await heldBy(one, metas, gone)) return null;
+        const { title, empty } = await lookOf(one);
+        if (empty) return null;
         const format = formatOf(meta.path);
         const taken = await lstat(join(checkout, meta.path)).then(() => true, () => false);
-        return { id: meta.id, path: meta.path, format: format.name, title: await titleOf(one), at: facts.at, left, ...(taken && { taken }) };
+        return { id: meta.id, path: meta.path, format: format.name, title, at: facts.at, left, ...(taken && { taken }) };
       })).filter(Boolean).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1));
-      tidying = tidying.then(() => tidy(checkout, project, metas, lost, sure)).catch((error) => console.warn(`找回没收拾好：${error.stack ?? error.message}`));
+      tidying = tidying.then(() => tidy(checkout, project, metas, lost, committed)).catch((error) => console.warn(`找回没收拾好：${error.stack ?? error.message}`));
       return { files: rows.slice(0, SHOWN), total: rows.length };
     },
 
@@ -286,7 +295,7 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
         await step('register');
         const made = await registerFile(host, state, { session, path, only: format });
         await step('carry');
-        if (!(await buffer.receive(made.id, { from: id, marks, gone: true }))) throw new BufferError('unavailable', '批注和版本没接上');
+        if (!(await buffer.receive(made.id, { from: id, marks, gone: true, placed: true }))) throw new BufferError('unavailable', '批注和版本没接上');
         return { path: made.path };
       } catch (error) {
         // 没接上的不留：不然再点一次就多出一份。这当口被人改过的不动。

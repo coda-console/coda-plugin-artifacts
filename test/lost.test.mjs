@@ -78,6 +78,13 @@ async function world(t, { steps } = {}) {
     await env.buffer.flush(id);
     return { id, last: await readFile(file, 'utf8') };
   };
+  /** 会话 `session` 里有 `path` 这一份，只在 Artifacts 里打开看过。回答编号。 */
+  env.look = async (session, path, text = TEXTS[path]) => {
+    const file = join(threads[session].path, path);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, text);
+    return (await env.buffer.open({ session, path, only: undefined })).id;
+  };
   /** 会话归档，工作树收走。 */
   env.leave = async (...names) => {
     await env.boot();
@@ -136,11 +143,11 @@ for (const path of Object.keys(TEXTS)) {
   });
 }
 
-test('哪些列：提交过的（合并没合并都算）、只打开看过的、别的项目的、目录还在的，都不列', async (t) => {
+test('哪些列：没提交的，只打开看过的也列；提交过的（合并没合并都算）、别的项目的、目录还在的，都不列', async (t) => {
   const env = await world(t);
   for (const name of ['done', 'half', 'seen', 'other', 'live', 'gone']) await env.tree(name);
   for (const name of ['done', 'half', 'live', 'gone']) await env.work(name, `docs/${name}.md`);
-  await writeFile(join(env.root, 'seen', '看过.md'), '# 看过\n');
+  await writeFile(join(env.root, 'seen', '看过.md'), '# 看过\n\n助手写好的。\n');
   await env.buffer.open({ session: 'seen', path: '看过.md', only: undefined });
   env.threads.other = { ...env.threads.other, project: { id: 'project-2' } };
   await env.work('other', 'docs/other.md');
@@ -152,9 +159,55 @@ test('哪些列：提交过的（合并没合并都算）、只打开看过的�
   await git(env.main, 'rm', '-q', 'docs/done.md');
   await git(env.main, 'commit', '-qm', '后来删了');
   await env.leave('done', 'half', 'seen', 'other', 'gone');
-  assert.deepEqual((await env.list()).map((one) => one.path), ['docs/gone.md']);
+  assert.deepEqual((await env.list()).map((one) => one.path).sort(), ['docs/gone.md', '看过.md']);
   await git(env.main, 'branch', '-qD', 'half');
-  assert.deepEqual((await env.list()).map((one) => one.path).sort(), ['docs/gone.md', 'docs/half.md'], '分支删了，那次提交就找不回来了');
+  assert.deepEqual((await env.list()).map((one) => one.path).sort(), ['docs/gone.md', 'docs/half.md', '看过.md'], '分支删了，那次提交就找不回来了');
+});
+
+for (const [path, second] of [['docs/计划.md', 'docs/计划 2.md'], ['图/流程.board.json', '图/流程 2.board.json'], ['site/首页.html', 'site/首页 2.html']]) {
+  test(`${path}：只打开看过就归档的，也列；放回来字一样，之后改了也不再列；换个名字也能放`, async (t) => {
+    for (const rename of [false, true]) {
+      const env = await world(t);
+      await env.tree('a');
+      const id = await env.look('a', path);
+      await env.leave('a');
+      if (rename) {
+        await mkdir(dirname(join(env.main, path)), { recursive: true });
+        await writeFile(join(env.main, path), path.endsWith('.json') ? TEXTS[path].replace('示例白板', '助手又建的') : '# 助手又建的\n');
+        await env.buffer.open({ session: 'now', path, only: undefined }); // 打开过也不会接上：没有批注和改动可接
+      }
+      assert.deepEqual((await env.list()).map((one) => [one.id, one.left, one.taken]), [[id, BY_INODE ? 30 : null, rename || undefined]]);
+      const put = rename ? second : path;
+      assert.deepEqual(await env.ask('/back', { id, rename }), { path: put });
+      assert.equal(await readFile(join(env.main, put), 'utf8'), TEXTS[path]);
+      assert.deepEqual(await env.list(), []);
+      const made = await env.buffer.open({ session: 'now', path: put, only: undefined });
+      const doc = (await env.buffer.snapshot(made.id)).documents.find((one) => typeof one.data.text === 'string');
+      await env.buffer.write(made.id, [{ op: 'set', path: doc.path, data: { ...doc.data, text: `${doc.data.text} ` } }], { actor: 'person', session: 'now' });
+      await env.buffer.flush(made.id);
+      assert.deepEqual(await env.list(), [], '认得出放回来过');
+    }
+  });
+}
+
+test('没有内容的不列：一个元素都没有的白板、一个字都没有的、新建出来没动过的；日子照算，到期照清。留过批注的空文件照列', counts, async (t) => {
+  const env = await world(t);
+  await env.tree('a');
+  const { markdownFormat } = await import('../plugin/lib/formats/markdown.mjs');
+  const { boardFormat } = await import('../plugin/lib/formats/board.mjs');
+  const empty = { '空.md': '', '空行.md': '\n  \n', 'a_b.md': markdownFormat.home.blank('a_b'), '空.html': '\n', '空.board.json': boardFormat.home.blank('起了名字') };
+  const ids = [];
+  for (const [path, text] of Object.entries(empty)) ids.push(await env.look('a', path, text));
+  await env.look('a', '写了标题.md', '# 第三季度的打算\n');
+  await env.look('a', '批过.md', '');
+  const said = await env.buffer.open({ session: 'a', path: '批过.md', only: undefined });
+  await env.comments.create(said.id, { anchor: '', label: '整份', location: { note: 1 }, text: '这里写什么', session: 'a' });
+  await env.leave('a');
+  assert.deepEqual((await env.list()).map((one) => one.path).sort(), ['写了标题.md', '批过.md']);
+  for (const id of ids) assert.equal((await env.meta(id)).goneSince, new Date(T0).toISOString());
+  env.clock.now = T0 + 30 * DAY;
+  await env.list();
+  for (const id of ids) assert.equal(await env.kept(id), false);
 });
 
 test('项目是仓库里的子目录、工作树从根开：路径按根数，提交过的照样认得出', async (t) => {
@@ -369,6 +422,30 @@ test('目录回来又没了：从新发现的那天起算', counts, async (t) =>
   await env.list();
   env.clock.now = T0 + 40 * DAY;
   assert.equal((await env.list())[0].left, 15);
+});
+
+test('起算以后提交过，那个分支后来没合并就删了：日子从头算，不当场清掉', counts, async (t) => {
+  const env = await away(t);
+  await env.list();
+  await env.tree('b');
+  await mkdir(join(env.root, 'b/docs'));
+  await writeFile(join(env.root, 'b/docs/计划.md'), env.last);
+  await git(join(env.root, 'b'), 'add', '-A');
+  await git(join(env.root, 'b'), 'commit', '-qm', '提交了');
+  env.clock.now = T0 + 10 * DAY;
+  assert.deepEqual(await env.list(), []);
+  assert.equal((await env.meta(env.id)).goneSince, undefined);
+  await git(env.main, 'worktree', 'remove', '--force', join(env.root, 'b'));
+  await git(env.main, 'branch', '-qD', 'b');
+  env.clock.now = T0 + 45 * DAY;
+  assert.equal((await env.list())[0].left, 30);
+  assert.equal(await env.kept(env.id), true);
+  // 这里有一模一样的一份，只是从这个会话看不用找回：日子不去掉
+  await mkdir(join(env.main, 'docs'));
+  await writeFile(join(env.main, 'docs/计划.md'), env.last);
+  env.clock.now = T0 + 50 * DAY;
+  assert.deepEqual(await env.list(), []);
+  assert.equal((await env.meta(env.id)).goneSince, new Date(T0 + 45 * DAY).toISOString());
 });
 
 test('登记里没有这几样的旧记录、不是工作树的目录：列出来、能放回，从不倒计时、不清', async (t) => {

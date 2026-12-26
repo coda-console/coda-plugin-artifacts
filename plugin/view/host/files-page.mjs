@@ -304,21 +304,22 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     run();
     if (before === null || losts.hidden) return;
     const moved = top() - before;
-    const room = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    if (moved > room) body.style.paddingBottom = `${(parseFloat(body.style.paddingBottom) || 0) + moved - room}px`; // 页面短，滚不了那么多
+    // 还能往下滚多少，按内容真正的底算：页面短的时候 scrollHeight 把底下的空白也算进去了。
+    const room = body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(scroller).paddingBottom) - scroller.getBoundingClientRect().bottom;
+    if (moved > room) body.style.paddingBottom = `${(parseFloat(body.style.paddingBottom) || 0) + moved - room}px`;
     scroller.scrollTop += moved;
   }
   /** 列表画好以后再问，问不到就照上一次的。 */
-  let findingLost = null;
+  let findingLost = Promise.resolve(); // 一次一次问：后问的看得到刚放回来的
   function fetchLost() {
-    if (!lost) return null;
-    findingLost ??= lost().then(async (answer) => {
+    if (!lost) return findingLost;
+    findingLost = findingLost.then(lost).then(async (answer) => {
       await settled();
       if (ended.aborted || !Array.isArray(answer?.files)) return;
       state.lost = answer;
       for (const [id, { was }] of did) if (!was.path && !was.expired && !was.problem) did.delete(id); // 有没有同名的，照刚问来的
       drawLost();
-    }, () => {}).finally(() => { findingLost = null; });
+    }).catch(() => {});
     return findingLost;
   }
   const putting = new Set(); // 正在放的几份；各放各的，不用一个等一个
@@ -335,6 +336,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const free = [null, document.body].includes(document.activeElement); // 点过的按钮停用时焦点就掉了，还给它
     drawLost();
     if (free) losts.querySelector(`[data-lost="${CSS.escape(file.id)}"]`)?.focus({ preventScroll: true });
+    stale = true;
     if (!input.value.trim()) void look(); // 上面的列表里多了一个；别的几行有没有同名的也重新看。没等到回答、其实放成了的，这一问也就清楚了
   }
 
@@ -485,6 +487,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   // 同时只有一次在问；问的时候字又变了，回来后按最新的再问一次，中间的不问。
   let looking = null;
   let drawn = null; // 现在画的是哪一次问的
+  let stale = false; // 正问着的时候又放回来一份：那次的回答里没有它，再问一次
   let broken = false; // 调用方写着列不出来的原因，下次列出来就收掉
   const wants = () => JSON.stringify([input.value.trim(), input.value.trim() ? state.shown : null]);
   function look() {
@@ -492,6 +495,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       let asked;
       do {
         asked = wants();
+        stale = false;
         const [query] = JSON.parse(asked);
         try {
           const answer = await load(query ? { query: pathOf(query), ...(state.shown && { format: state.shown }) } : { query: '' });
@@ -518,7 +522,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
           if (query) body.replaceChildren(...direct(query, []));
           return;
         }
-      } while (wants() !== asked);
+      } while (stale || wants() !== asked);
     })().finally(() => { looking = null; });
     return looking;
   }
