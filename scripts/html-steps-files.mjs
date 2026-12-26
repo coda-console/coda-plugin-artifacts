@@ -353,6 +353,7 @@ export function steps(h) {
         const here = await h.open(h.samplePage({ title: '这一份', more: `<p><a id="go" href="./${there}#far">去另一份</a> <a id="lost" href="./no-such.html">没有的</a></p>` }), { name: 'beside-here.html' });
         const opened = h.net.opened.length;
         await h.touch('#go');
+        const clicked = Date.now();
         await until('换过去了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)}`));
         await h.running();
         await until('滚到那一处', () => inside("(() => { const r = document.getElementById('far').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"));
@@ -363,6 +364,7 @@ export function steps(h) {
         await until('退回来了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(here)}`));
         await h.running();
         assert.equal(await headline(), '这一份');
+        await h.sleep(Math.max(0, 1100 - (Date.now() - clicked))); // 两次打开链接至少隔一秒（frame/guards.ts），这里走得比人快
         await h.touch('#lost');
         await until('说打不开', async () => (await run('document.body.innerText')).includes('打不开这个链接'));
         assert.equal(await run('window.__codaArtifacts.page.name'), here);
