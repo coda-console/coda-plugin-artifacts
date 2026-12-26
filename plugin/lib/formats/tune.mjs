@@ -41,7 +41,7 @@ const validKey = (path) => path.startsWith(PREFIX) && keyProblem(nameOf(path)) =
 const entriesOf = (documents) => [...documents].filter(([path]) => path.startsWith(PREFIX)).map(([path, data]) => [nameOf(path), data.value]);
 
 // 三种排法（照原来的、两格缩进、不换行）都从「[键名, 值要写的文字]」来。
-const compact = (written) => `{${written.map(([name, text]) => `${JSON.stringify(name)}:${text}`).join(',')}}\n`;
+const compact = (written) => `{${written.map(([name, text]) => `${JSON.stringify(name)}:${text}`).join(',')}}`;
 const standard = (written) => (written.length === 0 ? '{}\n' : `{\n${written.map(([name, text]) => `  ${JSON.stringify(name)}: ${text}`).join(',\n')}\n}\n`);
 
 /** 按数写出来的文字。 */
@@ -154,17 +154,15 @@ function parse(text) {
 
 /**
  * 写出文件内容。照原来的排版写超了上限（原来缩进很深）就换成两格缩进，再不行不换行，没改的值写法都不动。
- * 连不换行也放不下（没改的值原来写得很长，normalize 是按最短的量的）就照样交出去：缓冲层先读一遍，读不回来就不写，等人删短。
+ * 不换行的末尾照样带一个换行，就差这一个字节时不带。这样也放不下（没改的值原来写得很长，normalize 是按最短的量的）就照样交出去：缓冲层先读一遍，读不回来就不写，等人删短。
  */
 function serialize(documents, context) {
   const entries = entriesOf(documents);
   const layout = context?.layout;
   const written = layout ? keptText(layout, entries) : plainText(entries);
-  const fits = (text) => Buffer.byteLength(text) <= TUNE_BYTES;
-  const same = layout && context.bom + render(layout, written);
-  if (layout && fits(same)) return same;
-  const open = standard(written);
-  return fits(open) ? open : compact(written);
+  const packed = compact(written);
+  const ways = [...(layout ? [context.bom + render(layout, written)] : []), standard(written), `${packed}\n`, packed];
+  return ways.find((text) => Buffer.byteLength(text) <= TUNE_BYTES) ?? packed;
 }
 
 export const tuneFormat = Object.freeze({
@@ -260,7 +258,7 @@ export const tuneFormat = Object.freeze({
     while (keys.length > 1 && JSON.stringify({ keys }).length > 4000) keys.pop();
     return { anchor: '', label, location: { keys } };
   },
-  panelGuide: '面板写法见技能 tune。',
+  panelGuide: '写法见技能 tune 的 references/tweak-panel.md',
   proposalHint: (toolName) => `人说不准要调成什么样、想自己试时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：at 填参数名（写法见技能 tune）。`,
   editHint: '要改参数：直接改这个文件里的值（一层 JSON，值只能是数、字、真假），保存即可。',
 });

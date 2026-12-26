@@ -25,6 +25,8 @@ description: Coda Artifacts 的可调参数（.tune）用法：做小游戏、�
 
 人在会话侧栏的「Artifacts」里打开它，看到的是**参数页**：一行画面状态、一张照文件先后排的清单，点值能就地改（直接写进文件，能撤销）。相关的参数挨着写，人好找。
 
+**写字的参数，清单上看不出能填什么**：人看到的只是现在那个词，填了页面不认的也照样写进文件。只能填几种的（`"music": "夜里"`），面板里给一个同名的 `choice` 列全，在回复里也说一声；页面读到不认识的字，用默认的，别报错。
+
 ## 页面接线
 
 两行：引脚本，把读来的参数交给它。
@@ -49,7 +51,7 @@ description: Coda Artifacts 的可调参数（.tune）用法：做小游戏、�
 ```js
 // 画布里的：box 用画布自己的像素（canvas.width 那套）
 window.tune?.part?.('主角', { params: ['gravity', 'jumpSpeed'], on: canvas,
-  box: () => player.alive ? { x: player.x, y: player.y, w: player.w, h: player.h } : null });
+  box: () => player.alive ? { x: player.x - 16, y: player.y - 16, w: player.w + 32, h: player.h + 32 } : null });
 window.tune?.part?.('敌人', { params: ['enemySpeed'], on: canvas, box: () => enemies.map((e) => ({ x: e.x, y: e.y, w: e.w, h: e.h })) });
 // 普通网页：直接给元素；会重画的给函数
 window.tune?.part?.('标题', { params: ['titleSize'], box: () => document.querySelector('h1') });
@@ -57,10 +59,21 @@ window.tune?.part?.('标题', { params: ['titleSize'], box: () => document.query
 
 - 名字用人的话。`params` 写文件里的键名。一样东西登记一次就行；同名再登记是换成新的。
 - `box` 是一个元素，或一个函数，回答框、元素、它们的数组，看不见时 `null`。只在人点的那一刻调，写现在的位置。
+- **选的时候画面照常跑**，会动的东西不好点中：框给得比看见的大一圈（四周各多十几个像素，跑得快的再多些）。挨得近的别大到互相盖住。
 - 画布有镜头、缩放，或按屏幕像素比放大过的，框要照画的时候同样换算：`x: (player.x - camera.x) * scale * ratio`。
 - 同一张画布里后登记的在上；不是这个顺序时在框里加 `z`，大的在上。
 
-`coda-artifacts_artifact_versions({ file: "feel.tune" })` 在有画面接着时多一个 `live`，可以自己查接对了没有：`screens` 里每张画面用上了第几版、出没出错、登记了什么（`unknown` 是文件里没有的键名），`unread` 是页面没认出的参数（多半是名字或类型对不上），`unclaimed` 是没有哪样东西提到的参数。
+### 自己查接对了没有
+
+有画面接着时，`coda-artifacts_artifact_versions({ file: "feel.tune" })` 的回答多一个 `live`：
+
+- `screens`：每张画面用上了第几版（`version`），出没出错（`error`），登记了什么（`parts`；里面的 `unknown` 是文件里没有的键名）。
+- `unread`：页面没认出的参数，名字或类型对不上。
+- `unclaimed`：没有哪样东西提到的参数。
+
+**没有问题的那一项整个不出现**，看不到 `unread`、`unknown`、`unclaimed`、`error` 就是没查出问题，不用再找。有两种例外：页面一次都没调过 `window.tune`，也不会有 `unread`；一样东西都没登记（`parts` 是空的），也不会有 `unclaimed`。连 `live` 都没有，是还没有画面接着。
+
+`unread` 只看 `params` 里有没有这个键。**页面到底用没用到它，这里查不出来**：开局抄走了、改了没人读，都不会报。每个参数都自己改一下（接着画面时改文件里的值就行），看画面真的变了，再改回去。
 
 批注里写着「从画面里的「主角」点过来」的，说的就是那样东西。
 
@@ -70,39 +83,17 @@ window.tune?.part?.('标题', { params: ['titleSize'], box: () => document.query
 
 `coda-artifacts_artifact_propose({ file: "feel.tune", at: ["gravity", "jumpSpeed"], say, title, controls, compute, start?, presets? })`
 
+**动手前先读 `references/tweak-panel.md`**（本技能目录里）：每种控件的字段、`presets` 的写法、一个能直接交的例子。
+
 - `at` 是这块面板关系到的参数名（新开一条批注）；回已有批注改用 `thread`。
+- `say` 可以不写（用 `title` 代替）；写就一句，二十来个字。
+- `compute`、`start` 交的是**一段函数源码的文字**（JSON 字符串）。
 - 人能把面板弹成浮在画面上的小窗，手机上就这么边看边调：那里没有键盘，要打字的控件只能看，别靠它。
 - **控件的 `id` 直接用参数名**：它就停在文件里现在的数上，人改过也跟着走；人在画面里点到一样东西，同名的那几个会亮起来。管的不是那个参数的值（比如倍数），就另起一个编号。
 - 不同名、但从现在的数算得出来的（跳多高），用 `start(artifact, kit)` 回答 `{ 控件编号: 现在该停在哪 }`；抽象的（爽快）不用写，0 就是现状。
-- 控件 1 到 3 个为宜，用人的话起名；`value` 是现在的样子；想推荐别的数，放进 `presets`，别写在 `value` 里。控件写法同别的面板（`slider`、`toggle`、`choice`、`stepper`…）。
+- 控件 1 到 3 个为宜，用人的话起名；`value` 是现在的样子；想推荐别的数，放进 `presets`，别写在 `value` 里。
 - `compute(inputs, artifact, kit)` 回答改动：`kit.get(名)` 读现在的值，`kit.set({ 名: 值 })` 改，`kit.toward({ 名: 目标 }, t)` 从现在往目标走 t 成（t 为 0 不动）。
 - 有一个同名的控件，或带了 `start`，`compute` 就照取值直接写：人没拨过的控件由参数页保证不改任何地方。两样都没有的，停在 `value` 时什么都别写，不然会把人后来改的数写回去。
-
-「重力、跳多高、爽快程度」的例子（参数同上，现在跳高约 107）：
-
-```json
-{
-  "title": "跳跃手感",
-  "controls": [
-    { "id": "gravity", "kind": "slider", "label": "重力", "min": 800, "max": 3200, "step": 50, "value": 1800 },
-    { "id": "height", "kind": "slider", "label": "跳多高", "min": 60, "max": 180, "step": 1, "value": 107 },
-    { "id": "crisp", "kind": "slider", "label": "爽快", "min": 0, "max": 1, "step": 0.05, "ends": ["稳", "爽"], "value": 0 }
-  ]
-}
-```
-
-```js
-(inputs, artifact, kit) => [
-  // 改重力时保住跳的高度：起跳速度跟着算。
-  ...kit.set({ gravity: inputs.gravity, jumpSpeed: Math.round(Math.sqrt(2 * inputs.gravity * inputs.height)) }),
-  ...kit.toward({ coyote: 0.14, shake: 6, hitstop: 0.07 }, inputs.crisp),
-]
-```
-
-```js
-// start：跳多高不是文件里的参数，从现在的两个数算出来
-(artifact, kit) => ({ height: Math.round(kit.get('jumpSpeed') ** 2 / (2 * kit.get('gravity'))) })
-```
 
 ## 给画面链接
 

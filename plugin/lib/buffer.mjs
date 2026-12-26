@@ -37,6 +37,7 @@ import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, b
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, findPredecessor } from './carry.mjs';
 import { fits } from './text/spans.mjs';
+import { inLine } from './turns.mjs';
 
 export { mergePatch };
 
@@ -132,6 +133,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   const loaded = new Map(); // 文件编号 → Promise<Board>
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号, { closing })
   const replaceListeners = new Set(); // 文件的记录整本换掉的那一刻调用（carry.mjs）：listener(文件编号)，里面不能有等待
+  const replaced = (id) => {
+    for (const listener of replaceListeners) listener(id);
+  };
   const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, version, changes: [{ path, before, after }], item })
   let closing = null; // close() 的那一次结果；有了它，所有入口一律 unavailable
   const unavailable = () => new BufferError('unavailable', '插件正在关闭');
@@ -194,19 +198,14 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   const CHANGED = '那边或这里刚有变化，接不上了';
 
   /**
-   * 载入之前看看有没有上一份的记录可以接着用（docs/module-api.md 第 17 节）。`take`：人点了的那一次，findPredecessor 的回答；不给就自己找，只接不用问人的。
+   * 载入之前看看有没有上一份的记录可以接着用（docs/module-api.md 第 17 节）。`take`：说定了接哪一份，findPredecessor 的回答；不给就自己找，只接不用问人的。
    * 回答接上了没有。出错不挡着打开：照现在的记录载入。
    */
   async function carryOn(meta, text, take) {
     try {
       const found = take ?? await findPredecessor(state, meta, text);
       if (!found || !(take || found.auto)) return false;
-      return await carryFrom(state, meta, found, {
-        ...(carrying ? { step: carrying } : {}),
-        flipped() {
-          for (const listener of replaceListeners) listener(meta.id);
-        },
-      });
+      return await inLine(fileDir(state, found.from), () => carryFrom(state, meta, found, { ...(carrying ? { step: carrying } : {}), flipped: () => replaced(meta.id) }));
     } catch (error) {
       console.warn(`上一份的批注和版本没接过来（${meta.path}）：${error.stack ?? error.message}`);
       return false;
@@ -1736,7 +1735,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     const meta = await registerFile(host, state, { session, path, only });
     const one = await board(meta.id);
     await one.settled(() => one.verifyDisk());
-    return { ...one.meta, hash: one.diskHash };
+    const { seat: _seat, ...known } = one.meta; // 只给模块自己认目录用
+    return { ...known, hash: one.diskHash };
   });
 
   return {
@@ -1856,6 +1856,20 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       });
       if (!done) throw new BufferError('conflict', CHANGED);
     }),
+    /**
+     * 刚放好、登记好的一份（lost.mjs 的放回来）：载入时接上 `take` 说的那一本，不按路径去找。回答接上了没有，刚好有人先打开、
+     * 自动接过了的也算；没接上的关掉，不留在内存里。
+     */
+    receive: live(async (id, take) => {
+      (await loaded.get(id)?.catch(() => null))?.close();
+      reload(id, take);
+      const one = await board(id);
+      if (take.done || (await readHistory(state, id, one.format)).carried.some((line) => line.from.file === take.from)) return true;
+      one.close();
+      return false;
+    }),
+    /** 这份文件的记录清掉了（lost.mjs）：别的模块照它记着的当场丢掉。 */
+    dropped: replaced,
     /** 文档变了时调用 `listener({ id, format, version, changes })`（见 committed）。回答取消的函数。 */
     onCommit(listener) {
       commitListeners.add(listener);
@@ -1874,7 +1888,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       replaceListeners.add(listener);
       return () => replaceListeners.delete(listener);
     },
-    /** 已载入的文件编号（测试和诊断用）。 */
+    /** 已载入的文件编号（清理时避开它们；测试和诊断也用）。 */
     loaded: () => [...loaded.keys()],
     /**
      * 逐个文件写回、补记，然后停掉监听、计时器和心跳，结束订阅；一个文件出错不影响别的文件的清理。

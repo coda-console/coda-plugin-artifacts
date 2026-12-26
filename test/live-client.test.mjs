@@ -33,7 +33,7 @@ function page(target, { stackAt = () => [], reply = () => 204 } = {}) {
     tell(name, data) { this.listeners[name]({ data: JSON.stringify(data) }); }
   }
   const window = {
-    addEventListener: (type, handler) => (handlers[type] ??= []).push(handler),
+    addEventListener: (type, handler, options) => (handlers[type] ??= []).push({ handler, passive: options?.passive === true }),
     fetch: async (url, { method, headers, body }) => {
       const status = await reply();
       reports.push({ url, method, type: headers['content-type'], status, body: JSON.parse(body) });
@@ -53,15 +53,19 @@ function page(target, { stackAt = () => [], reply = () => 204 } = {}) {
     clearTimeout: (one) => { timers = timers.filter((other) => other !== one); },
   });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
-  /** 画面收到一个事件；回答它有没有被拦下（画面自己的监听收不到了）。 */
+  const prevented = []; // 默认动作被取消了的事件
+  /** 画面收到一个事件；回答它有没有被拦下（画面自己的监听收不到了）。和浏览器一样：passive 的监听里取消不了默认动作，控制台报一句。 */
   const fire = (type, more = {}) => {
     let stopped = false;
-    const event = { type, cancelable: true, clientX: 0, clientY: 0, preventDefault() {}, stopImmediatePropagation() { stopped = true; }, ...more };
-    for (const handler of handlers[type] ?? []) handler(event);
+    const event = { type, cancelable: true, clientX: 0, clientY: 0, stopImmediatePropagation() { stopped = true; }, ...more };
+    for (const { handler, passive } of handlers[type] ?? []) {
+      event.preventDefault = () => { passive ? console.errors.push(`passive 的 ${type} 里调了 preventDefault`) : prevented.push(type); };
+      handler(event);
+    }
     return stopped;
   };
   return {
-    window, sources, reports, layers, console, fire, settle, reloads: () => reloads,
+    window, sources, reports, layers, console, prevented, fire, settle, reloads: () => reloads,
     get timers() { return timers; },
     async run(ms) {
       const until = clock + ms;
@@ -118,7 +122,7 @@ test('文件里没有了、类型变了的，页面回到它自己原来的数�
   assert.deepEqual(params, { gravity: 1800, speed: 40, name: '甲', on: true, left: 9 });
 });
 
-test('换接、不再接（gone）：正试着的先回到文件里的数，没在试的停在最后的数上；之后都不再跟', async () => {
+test('流一断，正试着的当场回到文件里的数，没在试的停在最后的数上；断线的照手上那份接着给，换接、不再接（gone）的不再跟', async () => {
   const { window, sources, run } = page('abc:5173');
   const params = { gravity: 1800, speed: 5, on: false };
   const seen = [];
@@ -148,15 +152,30 @@ test('换接、不再接（gone）：正试着的先回到文件里的数，没�
   source.give({ gravity: 2000, on: true }, 2);
   source.listeners.gone();
   assert.equal(params.gravity, 2000);
+
+  // 断线：一样退回，后来登记的拿退回的那份；再连上来照旧拿最新的。
+  source = await next();
+  source.give({ gravity: 2600, on: true }, 3, { gravity: 700, on: true });
+  source.onerror();
+  assert.equal(params.gravity, 700);
+  const joined = { gravity: 1 };
+  window.tune(joined);
+  assert.equal(joined.gravity, 700);
+  source = await next();
+  source.give({ gravity: 2600, on: true }, 3, { gravity: 700, on: true });
+  assert.deepEqual([params.gravity, joined.gravity], [2600, 2600]);
+  source.give({ gravity: 900, on: true }, 4);
+  source.onerror();
+  assert.equal(params.gravity, 900, '没在试的不动');
 });
 
-test('试着的时候断了线，这当口换接、不再接：再连上来退回文件里的数', async (t) => {
+test('试着的时候断了线：当场退回文件里的数；这当口换接、不再接的停在那儿，还接着的再连上来又拿到试着的', async (t) => {
   const [FILE, OTHER] = ['aaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbb'];
   const live = createLivePort({ stateDir: await tempDir('coda-artifacts-live-'), port: 0, known: async () => true });
   t.after(() => live.close());
   await live.ensure();
   const port = Number(new URL(live.link(FILE)).port);
-  for (const leave of [() => live.allow(OTHER, 5173), () => live.deny(FILE, 5173)]) {
+  for (const [leave, next, after] of [[() => live.allow(OTHER, 5173), 'gone', 1800], [() => live.deny(FILE, 5173), 'gone', 1800], [() => {}, 'message', 2600]]) {
     await live.allow(FILE, 5173);
     live.set(FILE, { gravity: 2600 }, { gravity: 1800 });
     const { window, sources, run } = page(await targetOf(port));
@@ -177,12 +196,44 @@ test('试着的时候断了线，这当口换接、不再接：再连上来退�
     sources.at(-1).onerror();
     await waitFor(() => live.state(FILE).pages === 0, '转发口知道它走了');
     await leave();
-    assert.equal(params.gravity, 2600, '还没连上，不知道');
+    assert.equal(params.gravity, 1800);
     await run(2000);
     assert.equal(sources.length, 2);
-    await hear('gone');
-    assert.equal(params.gravity, 1800);
+    await hear(next);
+    assert.equal(params.gravity, after);
   }
+});
+
+test('写字段时报错的那一个不连累别的：换走时别的只退回一次，再连上来收到 gone 不再套；错记进上报', async () => {
+  const { window, sources, run, console, reports } = page('abc:5173');
+  const seen = [];
+  window.tune({ gravity: 1 }, (now) => seen.push(now.gravity));
+  let held = 1;
+  window.tune({ get gravity() { return held; }, set gravity(value) { if (value === 1800) throw new Error('不收'); held = value; } }, () => seen.push('第二个'));
+  sources[0].tell('screen', { key: 'k1' });
+  sources[0].give({ gravity: 2600 }, 1, { gravity: 1800 });
+  assert.deepEqual(seen, [2600, '第二个']);
+
+  // 监听里漏出来的错，浏览器只记一句，流照样断。
+  const gone = (source) => {
+    try {
+      source.listeners.gone();
+    } catch (error) {
+      console.error(error);
+    }
+    if (!source.closed) source.onerror();
+  };
+  gone(sources[0]);
+  await run(3000);
+  gone(sources[1]);
+  assert.deepEqual(seen, [2600, '第二个', 1800]);
+  assert.equal(console.errors.length, 1);
+
+  await run(3000);
+  sources[2].tell('screen', { key: 'k2' });
+  sources[2].give({ gravity: 1800 }, 2);
+  await run(200);
+  assert.deepEqual([reports.at(-1).body.applied, reports.at(-1).body.failed], [2, '不收']);
 });
 
 test('页面把自己的字段删了、换了类型、写了取整的 set：还的时候不添乱；同一个对象接两次也还得对', () => {
@@ -381,6 +432,18 @@ test('要选了：这一下整个拦住，答从上到下的名字，在点中�
   one.tap(290, 300);
   await one.run(0);
   assert.deepEqual(last(one.reports).body.hit, { n: 5, names: [] }, '没登记的地方');
+});
+
+test('手指点选：每一下都拦住，触屏那几种不去取消默认动作（它们是 passive 的，调了控制台会报警告）', async () => {
+  const one = page('abc:5173');
+  const [source] = one.sources;
+  source.tell('screen', { key: 'k' });
+  await one.run(300);
+  source.tell('pick', { n: 1 });
+  const types = ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'mousedown', 'mouseup', 'click'];
+  assert.deepEqual(types.map((type) => one.fire(type)), types.map(() => true));
+  assert.deepEqual(one.console.errors, []);
+  assert.deepEqual(one.prevented, types.filter((type) => !type.startsWith('touch')));
 });
 
 test('取消：Esc、别处取消、断线、35 秒都放开；没有 click 的那一下过一会儿也放开', async () => {

@@ -28,7 +28,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - [界面原型](docs/prototype/)
 - [给 Coda 的 issue 草稿](docs/coda-issues/)
 - [模块接口：缓冲层、批注、agent 工具、版本](docs/module-api.md)
-- 给 agent 的技能说明：[白板](plugin/skills/board/SKILL.md)、[文档](plugin/skills/markdown/SKILL.md)
+- 给 agent 的技能说明：[白板](plugin/skills/board/SKILL.md)、[文档](plugin/skills/markdown/SKILL.md)、[网页](plugin/skills/html/SKILL.md)、[参数文件](plugin/skills/tune/SKILL.md)
 - [视图沙箱实测记录](docs/spike/platform-findings.md)、[真机检查步骤](docs/spike/device-check.md)
 
 ## 构建

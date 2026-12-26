@@ -72,6 +72,22 @@ export function layoutOf(groups, { shown = null, wide = false, formats = FORMATS
   };
 }
 
+const SOON_DAYS = 3; // 剩这么几天就标出来
+
+/**
+ * 「找回」里的一行怎么写。`file` 是 /lost 回答的一行，`did` 是这一页上点过以后怎样：{ path }（放在哪了）、{ taken }、{ expired }、{ problem }，没点过不给。
+ * 回答 { path?, when?（写日期）, left?, soon?, says?, bad?, over?, act?: { text, open?（打开哪个）, rename? } }。
+ */
+export function lostRow({ path, left, taken }, did = {}) {
+  if (did.path) return { path: did.path, says: '放回来了', act: { text: '打开', open: did.path } };
+  if (did.expired) return { says: '已经过期，找不回了', over: true };
+  const days = { left: left === null ? '一直留着' : `还剩 ${left} 天`, ...(left !== null && left <= SOON_DAYS && { soon: true }) };
+  const again = Boolean(did.taken ?? taken);
+  if (did.problem) return { says: `没放成：${did.problem}`, bad: true, act: { text: '再试一次', rename: again } };
+  if (again) return { says: '那里已经有同名文件', bad: true, ...days, act: { text: '换个名字放', rename: true } };
+  return { path, when: true, ...days, act: { text: '放回来', rename: false } };
+}
+
 const PATHS = {
   search: 'M7 2.7a4.3 4.3 0 1 0 0 8.6 4.3 4.3 0 0 0 0-8.6zM10.3 10.3l3.2 3.2',
   plus: 'M8 2.8v10.4M2.8 8h10.4',
@@ -109,12 +125,13 @@ const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : 
 /**
  * 在 `container` 里画这一页。调用方给：
  * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
+ * - lost()、putBack({ id, rename })：问 /lost、/back，没有就不给；
  * - open(path)：打开一个文件，打不开自己告诉人（可以用回答里的 complain）；diagnose()：打开诊断；
  * - failed(error, retry)：列不出来时调，怎么说由调用方定（可以用回答里的 say）；pathOf(text)：粘贴来的字 → 路径（引号、file://）；
  * - `signal`：中止就不再画；`phone`、`now` 不给就自己看。
  * 回答 { refresh(), say(text, action?), complain(text), close() }：say 在搜索框下面写现在怎样，action 是 { label, run }；complain 写刚才那一下为什么没成，再打字、再点就收起。text 为空收起。
  */
-export function filesPage({ container, load, thumbs, plan, create, adopt, sample, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
+export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
   const known = formats.filter((format) => format.home);
   const creatable = known.filter((format) => format.home.create);
   const typed = known.map(({ name, extensions, home }) => ({ name, extensions, typed: home.typed }));
@@ -124,7 +141,8 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const composingKey = (event) => event.isComposing || event.keyCode === 229;
   const on = (target, type, run, options = {}) => target.addEventListener(type, run, { signal: ended, ...options });
 
-  const state = { shown: null, more: false, groups: null, notes: {}, busy: false };
+  const state = { shown: null, more: false, groups: null, notes: {}, busy: false, lost: { files: [], total: 0 }, unfolded: false };
+  const did = new Map(); // 找回里点过的：记录编号 → { file, was（点过以后怎样，见 lostRow） }
   const pictures = new Map(); // 路径和时间 → 缩略图的回答；null 是没有
   let layer = null;
 
@@ -252,6 +270,79 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     await asking;
   }
 
+  // —— 找回：没提交就归档的，最下面一段，默认收着 ——
+  const losts = el('div', { class: 'ca-files-losts', hidden: true });
+  function lostLine(file) {
+    const format = formatOf(file.format);
+    const { path, when, left, soon, says, bad, over, act } = lostRow(file, did.get(file.id)?.was);
+    const button = act && el('button', { class: 'ca-files-b ca-files-soft', text: act.text, 'aria-label': `${act.text}：${file.title}`, data: { lost: file.id }, disabled: putting.has(file.id) });
+    button?.addEventListener('click', () => (act.open ? openFile(act.open) : bringBack(file, act.rename)));
+    const art = el('span', { class: `ca-files-small ${format.home.art ? 'ca-files-art' : 'ca-files-icon'}` }, format.home.art?.() ?? drawing(format.icon, 24));
+    return el('div', { class: `ca-files-lost${over ? ' ca-files-over' : ''}`, title: path ?? file.path }, art, el('span', { class: 'ca-files-two' }, el('span', { class: 'ca-files-name', text: file.title }), el('span', { class: 'ca-files-sub' },
+      path && el('span', { class: 'ca-files-where', text: path }), says && el('span', { class: `${path ? 'ca-files-left' : 'ca-files-says'}${bad ? ' ca-files-bad' : ''}`, text: says }),
+      when && el('time', { datetime: file.at, text: whenOf(file.at, now()) }), left && el('span', { class: `ca-files-left${soon ? ' ca-files-bad' : ''}`, text: left }))), button);
+  }
+  function drawLost() {
+    // 点过的留在原处，写着结果；模块那边已经不列它了。
+    const files = [...new Map([...state.lost.files, ...[...did.values()].filter(({ was }) => was.path || was.expired).map(({ file }) => file)].map((file) => [file.id, file])).values()]
+      .filter((file) => formatOf(file.format) && (!state.shown || file.format === state.shown)).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1));
+    losts.hidden = files.length === 0;
+    root.classList.toggle('ca-files-refind', !losts.hidden); // 一个文件都没有的那种摆法要给它让地方
+    if (losts.hidden) return losts.replaceChildren();
+    const over = files.filter(({ id }) => did.get(id)?.was.path || did.get(id)?.was.expired).length;
+    const total = files.length - over + (state.shown ? 0 : state.lost.total - state.lost.files.length);
+    const toggle = el('button', { class: 'ca-files-more', 'aria-expanded': String(state.unfolded) }, el('b', { text: '找回' }), el('span', { text: String(total) }), el('small', { text: '没提交就归档的' }), icon('down'));
+    toggle.addEventListener('click', () => {
+      state.unfolded = !state.unfolded;
+      body.style.paddingBottom = '';
+      drawLost();
+      losts.querySelector('.ca-files-more').focus({ preventScroll: true });
+    });
+    losts.replaceChildren(toggle, ...(state.unfolded ? [...files.map(lostLine), state.lost.total > state.lost.files.length && hint(`先列最近的 ${state.lost.files.length} 份。`), hint('放回来的是在 Artifacts 里最后看到的样子，批注和版本都在。')].filter(Boolean) : []));
+  }
+  /** 重画以后点开的「找回」还在眼前原来的地方：放回来一份，上面就多出一行，手指底下的不能换成别的一份。 */
+  function steady(run) {
+    const top = () => losts.getBoundingClientRect().top;
+    const before = losts.isConnected && state.unfolded ? top() : null;
+    run();
+    if (before === null || losts.hidden) return;
+    const moved = top() - before;
+    // 还能往下滚多少，按内容真正的底算：页面短的时候 scrollHeight 把底下的空白也算进去了。
+    const room = body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(scroller).paddingBottom) - scroller.getBoundingClientRect().bottom;
+    if (moved > room) body.style.paddingBottom = `${(parseFloat(body.style.paddingBottom) || 0) + moved - room}px`;
+    scroller.scrollTop += moved;
+  }
+  /** 列表画好以后再问，问不到就照上一次的。 */
+  let findingLost = Promise.resolve(); // 一次一次问：后问的看得到刚放回来的
+  function fetchLost() {
+    if (!lost) return findingLost;
+    findingLost = findingLost.then(lost).then(async (answer) => {
+      await settled();
+      if (ended.aborted || !Array.isArray(answer?.files)) return;
+      state.lost = answer;
+      for (const [id, { was }] of did) if (!was.path && !was.expired && !was.problem) did.delete(id); // 有没有同名的，照刚问来的
+      drawLost();
+    }).catch(() => {});
+    return findingLost;
+  }
+  const putting = new Set(); // 正在放的几份；各放各的，不用一个等一个
+  async function bringBack(file, rename) {
+    if (putting.has(file.id) || ended.aborted) return;
+    putting.add(file.id);
+    complain('');
+    drawLost();
+    const was = await putBack({ id: file.id, rename }).catch((error) => ({ problem: error?.message ?? String(error), taken: rename }));
+    putting.delete(file.id);
+    await settled();
+    if (ended.aborted) return;
+    did.set(file.id, { file, was });
+    const free = [null, document.body].includes(document.activeElement); // 点过的按钮停用时焦点就掉了，还给它
+    drawLost();
+    if (free) losts.querySelector(`[data-lost="${CSS.escape(file.id)}"]`)?.focus({ preventScroll: true });
+    stale = true;
+    if (!input.value.trim()) void look(); // 上面的列表里多了一个；别的几行有没有同名的也重新看。没等到回答、其实放成了的，这一问也就清楚了
+  }
+
   // —— 两种样子：分段列、搜到的 ——
   const diagnoseButton = () => {
     const button = el('button', { class: 'ca-files-quiet', text: '连接和诊断' });
@@ -266,6 +357,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   function choose(name) {
     if (name !== state.shown) inputRevision += 1;
     Object.assign(state, { shown: name, more: false });
+    body.style.paddingBottom = '';
     if (input.value.trim()) look();
     else draw();
     scroller.scrollTop = 0;
@@ -282,6 +374,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   }
 
   function drawEmpty() {
+    state.shown = null;
     const start = el('div', { class: 'ca-files-acts' }, ...creatable.map((format) => {
       const button = el('button', { class: 'ca-files-b ca-files-soft', text: `新建${format.words.file}`, data: { create: format.name } });
       button.addEventListener('click', () => openLayer(format.name));
@@ -292,7 +385,8 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       button.addEventListener('click', () => attempt(async () => open((await sample()).path)));
       return button;
     });
-    body.replaceChildren(el('div', { class: 'ca-files-zero' }, el('p', { text: `这里还没有${known.map((format) => format.words.file).join('、').replace(/、([^、]*)$/, '和$1')}` }), start, ...samples, diagnoseButton()));
+    body.replaceChildren(el('div', { class: 'ca-files-zero' }, el('p', { text: `这里还没有${known.map((format) => format.words.file).join('、').replace(/、([^、]*)$/, '和$1')}` }), start, ...samples, losts, diagnoseButton()));
+    drawLost();
   }
 
   function draw() {
@@ -330,8 +424,9 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
         if (aside.total > aside.files.length) parts.push(hint(`先列 ${aside.files.length} 个，别的搜一下就有。`));
       }
     }
-    body.replaceChildren(...parts, ...incomplete(state.notes), diagnoseButton());
+    body.replaceChildren(...parts, losts, ...incomplete(state.notes), diagnoseButton());
     fetchPictures();
+    drawLost();
   }
 
   /** 一行可以按的话：打开（带 path 的，画箭头）、新建和另存（画加号）。 */
@@ -395,6 +490,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   // 同时只有一次在问；问的时候字又变了，回来后按最新的再问一次，中间的不问。
   let looking = null;
   let drawn = null; // 现在画的是哪一次问的
+  let stale = false; // 正问着的时候又放回来一份：那次的回答里没有它，再问一次
   let broken = false; // 调用方写着列不出来的原因，下次列出来就收掉
   const wants = () => JSON.stringify([input.value.trim(), input.value.trim() ? state.shown : null]);
   function look() {
@@ -402,6 +498,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       let asked;
       do {
         asked = wants();
+        stale = false;
         const [query] = JSON.parse(asked);
         try {
           const answer = await load(query ? { query: pathOf(query), ...(state.shown && { format: state.shown }) } : { query: '' });
@@ -414,7 +511,8 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
             const { groups, ...notes } = answer;
             for (const [key, got] of pictures) if (got === null) pictures.delete(key); // 上次没要到的再要一次
             Object.assign(state, { groups, notes });
-            draw();
+            steady(draw);
+            void fetchLost();
           }
           if (asked === wants()) drawn = asked;
         } catch (error) {
@@ -427,7 +525,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
           if (query) body.replaceChildren(...direct(query, []));
           return;
         }
-      } while (wants() !== asked);
+      } while (stale || wants() !== asked);
     })().finally(() => { looking = null; });
     return looking;
   }

@@ -6,7 +6,8 @@
 // 不经转发口打开时这个地址不存在，window.tune 没有，页面照常跑。
 
 // pageClient 的源码原样送给页面，里面不能引用函数外的任何东西。
-// `target`：发脚本时接着的是哪一个（null 是没有）。换接别的之后，旧页面收到 gone，不会拿到另一份文件的值；正试着的先退回文件里的数。
+// `target`：发脚本时接着的是哪一个（null 是没有）。换接别的之后，旧页面收到 gone，不会拿到另一份文件的值。
+// 试着的只在接着的时候算数：流一断，不管为什么，退回手上那份文件里的数（again）。
 function pageClient(target) {
   var post = typeof window.fetch === 'function' ? window.fetch.bind(window) : null; // 页面自己可能改掉 fetch
   var listeners = [];
@@ -95,18 +96,17 @@ function pageClient(target) {
   }
   function give(listener) {
     var params = listener.params;
-    restore(listener);
-    for (var name in latest) {
-      if (!takes(params, name)) continue;
-      var held = listener.held[name] || (listener.held[name] = { own: params[name] });
-      params[name] = latest[name];
-      held.put = params[name]; // 读回来：页面的 set 可能取整
-    }
-    if (!listener.apply) return;
     try {
-      listener.apply(params);
+      restore(listener);
+      for (var name in latest) {
+        if (!takes(params, name)) continue;
+        var held = listener.held[name] || (listener.held[name] = { own: params[name] });
+        params[name] = latest[name];
+        held.put = params[name]; // 读回来：页面的 set 可能取整
+      }
+      if (listener.apply) listener.apply(params);
     } catch (error) {
-      // 一个套用不上，不连累后面登记的。
+      // 一个套用不上（字段写不进去、apply 出错），不连累后面登记的。
       failed = failed || String((error && error.message) || error);
       console.error(error);
     }
@@ -124,6 +124,10 @@ function pageClient(target) {
     source = null;
     lost();
     setTimeout(connect, wait);
+    if (!calm) return;
+    latest = calm;
+    calm = null;
+    listeners.forEach(give);
   }
   function connect() {
     if (source || target === null) return;
@@ -145,14 +149,7 @@ function pageClient(target) {
     source.addEventListener('unpick', function () { unpick(); });
     source.addEventListener('reload', function () { location.reload(); });
     // 参数页换接了别的、不再接：隔一会儿再问，换回来时接着用。
-    source.addEventListener('gone', function () {
-      if (calm) {
-        latest = calm;
-        listeners.forEach(give);
-      }
-      latest = calm = null;
-      again(3000);
-    });
+    source.addEventListener('gone', function () { again(3000); latest = null; });
     // 转发口重启时应用内预览回 502，EventSource 不会自己再连。
     source.onerror = function () { again(2000); };
   }
@@ -324,7 +321,8 @@ function pageClient(target) {
   }
   function swallow(event) {
     event.stopImmediatePropagation();
-    if (event.cancelable) event.preventDefault();
+    // 触屏那几种挂的是 passive：取消不了默认动作，调了只会在控制台报警告。补出来的点按在 mousedown、click 上取消。
+    if (event.cancelable && event.type.indexOf('touch') !== 0) event.preventDefault();
   }
   // 载入时就挂好，平时原样放过：等到要选时再挂，画面先挂在 window 上的会先收到那一下。
   ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'pointercancel', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchend', 'touchmove', 'touchcancel',

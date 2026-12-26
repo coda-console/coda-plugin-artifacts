@@ -79,6 +79,12 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     };
   }
 
+  /** 人点的「允许」「不再接」：当场照办了，没记下来的（重启后读回旧的）说一声。 */
+  function decided(id, kept, done, later) {
+    if (!kept) throw new BufferError('write_failed', `${done}，但没能记下来（磁盘写不进去），重启以后${later}`);
+    return stateOf(id);
+  }
+
   /** 把现在的状态发给看着这个编号的视图（和上次发的一样就不发）。 */
   function tell(id) {
     const list = watchers.get(id);
@@ -308,14 +314,14 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
 
     async allow(id, upstream) {
       await requireLive(id);
-      if (!(await live.allow(id, portFrom(upstream)))) throw new BufferError('invalid', '不能把画面接到转发口自己');
-      return stateOf(id);
+      const kept = await live.allow(id, portFrom(upstream));
+      if (kept === null) throw new BufferError('invalid', '不能把画面接到转发口自己');
+      return decided(id, kept, '已经接上', '要再点一次');
     },
 
     async deny(id, upstream) {
       await requireLive(id);
-      if (!(await live.deny(id, portFrom(upstream)))) throw new BufferError('write_failed', '画面已经断开，但没能记下来（磁盘写不进去），重启以后可能又接上');
-      return stateOf(id);
+      return decided(id, await live.deny(id, portFrom(upstream)), '画面已经断开', '可能又接上');
     },
 
     /** 让接着的页面重新载入。回答 { pages }（发给了几张）。 */

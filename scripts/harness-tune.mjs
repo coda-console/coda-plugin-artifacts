@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as plugin from '../plugin/main.mjs';
+import { GRACE_MS } from '../plugin/lib/focus.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
 import { chromeTools, openTunePanel } from './chrome-steps.mjs';
@@ -227,8 +228,12 @@ async function until(what, probe, ms = 10_000) {
     await sleep(30);
   }
 }
+let closedAt = 0; // 上一个画面是什么时候关的
 async function visit({ dark = false } = {}) {
-  if (page) await page.close();
+  if (page) {
+    await page.close();
+    closedAt = Date.now();
+  }
   page = await browser.page({ width: WIDTH, height: HEIGHT, mobile: IOS, dark });
   pages.push(page);
   await page.goto(`${ORIGIN}/`);
@@ -711,6 +716,8 @@ step('focus', '助手问得到眼前几个、选着哪个；它指的两行圈�
   const asked = async () => (await agent('focus', {})).open.find((one) => one.file === FILE);
   const rings = () => ev(`[...document.querySelectorAll('.ca-point-ring')].filter((one) => one.getClientRects().length > 0).map((one) => { const box = one.getBoundingClientRect(); return [box.top, box.bottom]; })`);
   const point = () => agent('point', { file: FILE, at: ['gravity', 'jumpSpeed'], say: '先调这两个' });
+  // 刚关掉的画面这么久之内还算开着（当它在重连），指的时候会连它一起答。快查走到这里正好差不多这么久，等它过去。
+  await sleep(Math.max(0, closedAt + GRACE_MS + 500 - Date.now()));
   await click('[data-key="shake"] .tn-name');
   const now = await until('问得到选中的', async () => { const one = await asked(); return one?.selected?.keys?.join() === 'shake' && one; });
   assert.equal(now.selected.where, '参数 shake（现在是 2）');
@@ -736,6 +743,8 @@ step('focus', '助手问得到眼前几个、选着哪个；它指的两行圈�
   assert.equal((await rings()).length, 0);
   await chrome.closeAll();
   await until('效果收了就亮', async () => (await rings()).length === 2);
+  // 手机上松开滑杆过 600ms 四角才回来；正回来的当口点一下，算把它们叫出来的，不收圈。
+  await until('四角回来了', () => ev(`!document.querySelector('.ca-chrome.cc-away')`));
   await click('[data-key="trail"] .tn-name');
   await until('点别处收掉', async () => (await rings()).length === 0);
   await escape();

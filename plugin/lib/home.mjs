@@ -58,7 +58,7 @@ function remembering() {
  * 放一个新文件，不覆盖已有的（EEXIST）。先把整份写进同目录的临时文件再链接过去：写到一半失败、意外退出，`path` 上都不会有半份。
  * 临时文件清不掉不影响结果，打开这个文件时会清（buffer.mjs）。没有硬链接的卷上不放：别的放法要么会盖掉同时建出来的，要么会留下半份。
  */
-async function placeNew(path, text) {
+export async function placeNew(path, text) {
   const temp = tempPathOf(path);
   try {
     await writeFile(temp, text, { flag: 'wx' });
@@ -79,7 +79,7 @@ async function placeNew(path, text) {
 /** `path` 写不写得回去：写回时的临时文件名还要长一截，这块磁盘放不放得下。各种磁盘数法不一样（有的按字，有的按字节），所以问它，不自己数。 */
 const fitsDisk = (path) => lstat(tempPathOf(path)).then(() => true, (error) => error.code !== 'ENAMETOOLONG');
 
-/** 读开头 `limit` 字节；`whole` 时比它大的不读，回答 null。不跟随链接。 */
+/** 读开头 `limit` 字节；`whole` 时比它大的不读，回答 null。不是普通文件的也是 null，不等它（命名管道）。不跟随链接。 */
 async function readHead(path, limit, whole = false) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {

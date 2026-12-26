@@ -69,7 +69,7 @@ const stateFrom = (id, history, ledger, format) => ({
 const readLedger = (dir) => readFile(join(dir, LEDGER), 'utf8').then((text) => checkLedger(parseJson(text)), absent);
 
 /** 读一本；读不出、读不懂抛错。 */
-async function readBook(state, id, format) {
+export async function readBook(state, id, format) {
   const ledger = await readLedger(fileDir(state, id)); // 先读账再读版本：账上说的版本，记录里都有
   return stateFrom(id, await readHistory(state, id, format), ledger, format);
 }
@@ -101,10 +101,12 @@ export function passes(one, other) {
   return false;
 }
 
-const hasOwn = (one) => one.last !== null || one.ledger !== null;
-const worth = (one) => one.last !== null || one.ledger?.threads.length > 0;
+export const hasOwn = (one) => one.last !== null || one.ledger !== null;
+/** 里面有人或助手留下的东西。 */
+export const worth = (one) => one.last !== null || one.ledger?.threads.length > 0;
 
-async function each(list, task) {
+/** 一批一批做，回答照原来的先后。 */
+export async function each(list, task) {
   const out = [];
   for (let at = 0; at < list.length; at += AT_ONCE) out.push(...await Promise.all(list.slice(at, at + AT_ONCE).map(task)));
   return out;
@@ -160,7 +162,7 @@ async function atStart(state, book, documents) {
 }
 
 // 批注账、版本记录、方案现在各是什么样（没有的是 null）：写过一次就不一样。登记信息打开一次就重写，不能看它。
-const marksOf = (state, id) => Promise.all([LEDGER, LOG, PROPOSALS].map((name) => stat(join(fileDir(state, id), name)).then(({ ino, size, mtimeMs }) => ({ ino, size, mtimeMs }), absent)));
+export const marksOf = (state, id) => Promise.all([LEDGER, LOG, PROPOSALS].map((name) => stat(join(fileDir(state, id), name)).then(({ ino, size, mtimeMs }) => ({ ino, size, mtimeMs }), absent)));
 /** 最后一次写批注账或版本记录是什么时候。 */
 const wroteAt = ([ledger, log]) => Math.max(ledger?.mtimeMs ?? 0, log?.mtimeMs ?? 0);
 
@@ -243,9 +245,11 @@ async function sweep(state) {
 
 /**
  * 把 `from` 那一本抄来换上。`step(名字)`：每一步做之前叫一声（测试在这里断）；`flipped()`：换上的那一刻叫，里面不能有等待。
+ * 调用方在上一份的队里叫（turns.mjs 的 inLine）：抄的时候它不会被清掉。
+ * `placed`：这一份是照那一本刚放回来的（lost.mjs），那一本只打开看过、没有新东西也抄，来历才记得下。
  * 判完以后上一份又写过（`marks`）、或这一份现在的样子接不得了，什么都不动，回答 false；出错抛出，也什么都不动。换上了回答 true。
  */
-export async function carryFrom(state, meta, { from, marks, gone }, { step = () => {}, flipped = () => {} } = {}) {
+export async function carryFrom(state, meta, { from, marks, gone, placed = false }, { step = () => {}, flipped = () => {} } = {}) {
   await sweep(state);
   const { id } = meta;
   const format = formatOf(meta.path);
@@ -284,7 +288,7 @@ export async function carryFrom(state, meta, { from, marks, gone }, { step = () 
 
     return await swapIn(target, async (flip) => {
       const mine = await readBook(state, id, format);
-      if (!settled(mine) || !passes(mine, taken) || passes(taken, mine)) return false;
+      if (!settled(mine) || !passes(mine, taken) || (passes(taken, mine) && !(placed && !hasOwn(mine)))) return false;
       // 送达记录是流水，没有新旧两份：上一份没了的并进这一份自己的，照时间排（最后一行就是最近一次）。
       const logs = await Promise.all([target, ...(gone ? [source] : [])].map((dir) => readFile(join(dir, DELIVERIES), 'utf8').catch(absent)));
       const rows = new Set(logs.flatMap((one) => (one ?? '').split('\n').slice(0, -1)).filter((one) => one !== '' && one !== '#'));

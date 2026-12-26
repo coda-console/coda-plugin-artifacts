@@ -135,6 +135,28 @@
 .ca-files-more small { flex: 1; margin-left: 4px; overflow: hidden; font-size: var(--small); text-overflow: ellipsis; }
 .ca-files-more svg { width: 16px; height: 16px; flex: none; transition: transform 0.15s; }
 .ca-files-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+/* 找回：一行里是标题、路径、日期、还剩几天，按钮在右边 */
+.ca-files-losts { --tw: 24px; }
+.ca-files-phone .ca-files-losts { --tw: 30px; }
+.ca-files-lost { display: grid; grid-template-columns: var(--tw) minmax(0, 1fr) auto; column-gap: 10px; align-items: center; min-height: 44px; padding: 4px 8px; }
+.ca-files-phone .ca-files-lost { column-gap: 12px; min-height: 56px; }
+.ca-files-lost .ca-files-name { display: block; overflow: hidden; font-weight: 450; line-height: 18px; text-overflow: ellipsis; white-space: nowrap; }
+.ca-files-phone .ca-files-lost .ca-files-name { font-size: 15px; line-height: 21px; }
+/* 路径只在末尾省略：名字上面一行已经有了，目录更要紧。 */
+.ca-files-where { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ca-files-says { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.ca-files-left { flex: none; font-variant-numeric: tabular-nums; }
+.ca-files-lost .ca-files-bad { color: var(--f-bad); }
+.ca-files-over :is(.ca-files-small, .ca-files-name) { opacity: 0.5; }
+.ca-files-phone .ca-files-lost .ca-files-soft { height: 32px; }
+.ca-files-phone .ca-files-lost .ca-files-soft::after { content: ""; position: absolute; inset: -6px 0; }
+.ca-files-wide .ca-files-lost { grid-template-columns: var(--tw) minmax(0, 1fr) 88px; min-height: 36px; padding: 2px 8px; }
+.ca-files-wide .ca-files-lost .ca-files-two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: center; }
+.ca-files-wide .ca-files-lost time { min-width: 42px; text-align: right; }
+.ca-files-wide .ca-files-lost .ca-files-left { min-width: 56px; text-align: right; }
+.ca-files-wide .ca-files-lost .ca-files-soft { height: 26px; padding: 0 4px; }
+
 .ca-files .ca-files-quiet { display: block; height: 28px; margin-top: 4px; padding: 0 8px; border-radius: var(--r); color: var(--f-faint); font-size: var(--small); }
 .ca-files-phone .ca-files-quiet { height: 44px; }
 .ca-files-hint { padding: 8px; color: var(--f-dim); font-size: var(--small); overflow-wrap: anywhere; }
@@ -153,6 +175,13 @@
 .ca-files-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .ca-files-phone .ca-files-zero .ca-files-soft { padding: 0 16px; border-radius: 10px; }
 .ca-files .ca-files-zero .ca-files-quiet { position: absolute; bottom: max(12px, env(safe-area-inset-bottom, 0px)); }
+/* 有可找回的：上面那块居中，找回和诊断在底下，点开长了整页滚。 */
+.ca-files-empty.ca-files-refind :is(.ca-files-scroll, .ca-files-body, .ca-files-zero) { display: flex; flex-direction: column; }
+.ca-files-empty.ca-files-refind .ca-files-body { flex: 1 0 auto; }
+.ca-files-refind .ca-files-zero { position: static; flex: 1 0 auto; padding: 24px 0 0; }
+.ca-files-refind .ca-files-zero > :first-child { margin-top: auto; }
+.ca-files-refind .ca-files-zero .ca-files-losts { width: 100%; margin-top: auto; text-align: start; }
+.ca-files-refind .ca-files-zero .ca-files-quiet { position: static; margin-top: -8px; }
 
 /* 新建那一层 */
 .ca-files-layer { position: absolute; z-index: 8; top: calc(40px + env(safe-area-inset-top, 0px)); right: 8px; display: flex; flex-direction: column; gap: 8px; width: min(288px, calc(100% - 16px)); padding: 8px; border-radius: 12px; background: var(--f-raised); box-shadow: var(--f-shadow); backdrop-filter: blur(16px); }
