@@ -23,7 +23,7 @@ async function setUp(t, { limit = 60 } = {}) {
     mail.letters.push(letter);
     return { told: true };
   };
-  const world = { env: await baselineEnv(t, { tell }), mail, cut: null, listed: 0 };
+  const world = { env: await baselineEnv(t, { tell }), mail, cut: null };
   const { id } = world.env;
   world.log = join(world.env.state, 'files', id, 'deliveries.jsonl');
   world.restart = async () => {
@@ -42,7 +42,6 @@ async function setUp(t, { limit = 60 } = {}) {
     if (cut) world.cut = null;
     if (cut === 'before') throw new TypeError('Failed to fetch');
     const response = await request(world.env.handler, init.method ?? 'GET', `/${path}`, init.body && JSON.parse(init.body));
-    if (/\/deliveries$/.test(path)) world.listed += 1;
     await cut?.late;
     if (cut === 'after' || cut?.late) throw new TypeError('Failed to fetch');
     if (cut === 'gateway') return new Response('坏了', { status: 502 });
@@ -55,17 +54,20 @@ async function setUp(t, { limit = 60 } = {}) {
   world.page = () => {
     const view = connectComments({ id, session: 's1', limit });
     t.after(() => view.close());
+    const lists = []; // 这一页收下的送达清单，没取到的是 null
+    view.watchDeliveries((answer) => lists.push(answer));
     const { agent } = createCapabilities({ id, session: 's1', limit, numbers: view.numbers, comments: view.capability });
     return {
       view,
       send: (thread) => view.capability.sendToAgent(thread),
       ask: (text, context) => agent.send({ text, context }),
       resend: (delivery) => resendAsk({ id, session: 's1', to: 's1', delivery, limit, numbers: view.numbers }),
-      async heard() {
-        const before = world.listed;
+      /** 重看一遍送达清单，等这一页收下；给了 `row`（投递记录的一行）就等到清单里有它。 */
+      async heard(row) {
+        const before = lists.length;
+        const has = (list) => list && [...Object.values(list.threads), list.ask].some((one) => one?.id === row.id && one.operation.id === row.operation.id && one.result === 'told');
         view.take({ type: 'deliveries' });
-        await waitFor(() => world.listed > before);
-        await new Promise(setImmediate);
+        await waitFor(() => (row ? lists.slice(before).some(has) : lists.length > before), '这一页收下送达清单');
       },
     };
   };
@@ -122,10 +124,11 @@ test('送达清单先说送到了，那次的回答才断：说不确定，再�
     world.cut = { late: late.promise };
     const first = go();
     await waitFor(async () => (await world.rows().catch(() => [])).length > length);
-    await page.heard();
+    const row = (await world.rows()).at(-1);
+    await page.heard(row);
     late.resolve();
     assert.match(await first, UNSURE);
-    await page.heard();
+    await page.heard(row);
     assert.equal(await go(), '送到了');
     assert.equal(world.mail.letters.length, before + 1);
     assert.equal(await go(), '送到了');
