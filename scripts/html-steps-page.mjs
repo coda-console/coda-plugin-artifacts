@@ -107,8 +107,9 @@ export function steps(h) {
         await until('说助手回了一句', async () => (await news())?.includes('助手回了一句') === true);
         await h.click('.ca-chrome [data-id="news"]');
         await sees('点它整套回来', ALL);
-        await until('打开了全部批注', async () => (await h.each('[data-comment-row]')).length === 1);
-        await run(`void ${DESK}.comments.store.getState().setListOpen(false)`);
+        await until('打开的就是回了话的那一条', async () => (await talk.openId()) === one.id && /看过了/.test((await talk.card()).join()));
+        await h.key('Escape');
+        await until('放下那一条', async () => (await talk.openId()) === null);
         await h.sleep(300);
         await h.click('.ca-chrome [data-id="tuck"]');
         await sees('再收起', AWAY);

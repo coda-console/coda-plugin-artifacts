@@ -84,8 +84,9 @@ export function steps(h) {
         await h.touch('footer', 0, { fx: 0.3 });
         await until('点别处收掉', none);
         if (IOS) return;
-        await point(name, '名额二十个');
+        await point(name, '名额二十个', '再看这里');
         await until('又圈上', async () => (await drawn()).rings === 1);
+        await say('再看这里'); // 圈在框里先画，外面晚一条消息才知道在哪：那句话贴出来了，Esc 才轮得到它
         await h.key('Escape');
         await until('Esc 收掉', none);
         await until('模块也记下了', async () => (await h.artifact('point', { file: name, at: [] })).cleared === false);
