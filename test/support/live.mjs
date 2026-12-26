@@ -79,11 +79,19 @@ export async function upstream(handle) {
   };
 }
 
-/** 现在没人听的一个端口。 */
+let ports = 0;
+/**
+ * 现在没人听的一个端口，过一会儿才用。不向系统要（听 0 号口）：那一段（Linux 从 32768 起，macOS 从 49152 起）它随手分给别人，
+ * 放掉以后、真用上以前，并行的别的测试往外连一下就可能占走。在那一段以外挑，一个进程一段，互不相碰。
+ */
 export async function freePort() {
-  const server = http.createServer();
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const { port } = server.address();
-  await new Promise((resolve) => server.close(resolve));
-  return port;
+  for (let tries = 0; tries < 100; tries += 1) {
+    const port = 20_000 + (process.pid % 100) * 100 + (ports++ % 100);
+    const server = http.createServer();
+    const free = await new Promise((resolve) => server.once('error', () => resolve(false)).listen(port, '127.0.0.1', () => resolve(true)));
+    if (!free) continue;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
+  throw new Error('没有空着的端口');
 }
