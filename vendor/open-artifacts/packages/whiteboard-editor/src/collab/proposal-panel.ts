@@ -239,6 +239,7 @@ function boardFormat(owner: object): ProposalFormat<Adoption> {
     clear: () => clearPreview(owner),
     settleEdits: async () => (await syncForProposals()?.settle()) ?? false,
     caughtUp: () => syncForProposals()?.caughtUp() ?? false,
+    theirs: () => syncForProposals()?.theirs() ?? 0,
     begin: (proposal, now, _changes, there) => begin(proposal, now, there),
     words: NOTES,
   };

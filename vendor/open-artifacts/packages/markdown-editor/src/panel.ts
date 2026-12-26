@@ -167,6 +167,8 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
   );
 
   let taken: { raw: string; artifact: ProposalArtifact } | null = null;
+  /** How many times what others wrote came in. */
+  let theirs = 0;
   /** The text as it is; the same object while it stays the same. */
   const now = (): ProposalArtifact => {
     const raw = binding.raw();
@@ -229,6 +231,7 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
     settleEdits: async () => (await binding.settled()) && !stopped,
     // The version an adoption stands on is that of the very text it was worked out over.
     caughtUp: () => binding.caughtUp() && binding.version() === host.version(),
+    theirs: () => theirs,
     begin(_proposal, _now, _changes, there) {
       const hold = binding.hold();
       if (!hold) return null;
@@ -353,6 +356,7 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
       resting = setTimeout(() => open?.changed(), typedMs);
     },
     remote() {
+      theirs += 1;
       open?.changed();
       revoke();
     },

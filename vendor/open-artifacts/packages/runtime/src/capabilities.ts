@@ -1351,6 +1351,12 @@ export interface ProposalReceipt {
   changed: readonly string[];
 }
 
+/** Changes, and the documents they were worked out over. */
+export interface ProposalWrite {
+  docs: ProposalArtifact['docs'];
+  changes: ProposalChanges;
+}
+
 /**
  * Coda Artifacts: the agent's adjustable proposals. The page draws the controls and the effect; the host keeps the
  * proposals, runs what they compute (away from the page) and writes what the person adopts.
@@ -1404,6 +1410,13 @@ export interface ProposalsCapability {
    * settings): key by key, and in a text passage by passage. `left`: whether any of `changes` is left out.
    */
   only(docs: ProposalArtifact['docs'], changes: ProposalChanges, others: readonly ProposalChanges[]): Promise<{ changes: ProposalChanges; left: boolean }>;
+  /**
+   * Whether what an adoption is about to write (`next`) still is what the person saw when they asked for it (`seen`),
+   * each as changes over the documents they were worked out over: the same places come out the same and, where others
+   * changed the artifact meanwhile (`others`), were the same before. Key by key; in a text line by line, on a page
+   * declaration by declaration. What changed anywhere else does not count.
+   */
+  asSeen(seen: ProposalWrite, next: ProposalWrite, others: boolean): Promise<boolean>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again

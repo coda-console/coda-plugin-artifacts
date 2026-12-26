@@ -252,6 +252,42 @@ export function steps(h) {
       },
     },
     {
+      id: 'tune-race', title: '点了「采纳」、还没交出去，助手先改了同一条声明：不盖它，说一句，画面照新的重算，再点一次才写',
+      async run() {
+        const name = await offered();
+        await openPanel();
+        await until('画出来了', drawn);
+        const commits = () => h.net.paths.filter((path) => path.endsWith('/commit')).length;
+        const words = () => h.each('.cds-tune-button', '(node) => node.disabled ? null : node.innerText');
+        const already = commits();
+        // 网页里没有人自己没存完的字，交之前等的是画面跟上：扣住叫画面换的那几句（只等 2 秒，助手得在这之内写完）。
+        await run(`(() => {
+          const post = MessagePort.prototype.postMessage, held = [];
+          MessagePort.prototype.postMessage = function (...args) { args[0]?.inside?.kind === 'patch' ? held.push(() => post.apply(this, args)) : post.apply(this, args); };
+          window.__patches = { count: () => held.length, go: () => { MessagePort.prototype.postMessage = post; for (const go of held.splice(0)) go(); } };
+        })()`);
+        try {
+          await slideTo(0.9);
+          await until('画面还没跟上，「采纳」点得了', async () => (await run('window.__patches.count()')) > 0 && (await words()).includes('采纳'));
+          await h.click('.cds-tune-button', '采纳');
+          await h.agent(name, 'border-radius: 16px', 'border-radius: 20px');
+          const theirs = await h.disk(name);
+          await until('这一页听到了', () => run(`${DESK}.page.file().text === ${JSON.stringify(theirs)}`));
+          assert.deepEqual([await round(), commits() - already], [16, 0], '场面没摆出来：还没放行就换了画面，或者交出去了');
+        } finally {
+          await run('window.__patches.go()');
+        }
+        await until('说网页刚变了', async () => (await h.each('.cds-tune-block-note')).join().includes('网页刚变了，效果已经重画，再看一眼'));
+        const px = await until('照新的重画了，又点得了', async () => { const px = await round(); return px > 30 && (await words()).includes('采纳') && px; });
+        const kept = await h.disk(name);
+        assert.deepEqual([kept.includes('border-radius: 20px'), commits() - already], [true, 0], '盖掉了助手的');
+        await h.shot('助手先改了同一处');
+        await h.click('.cds-tune-button', '采纳');
+        await until('再点一次写进去了', async () => (await h.disk(name)) === kept.replace('border-radius: 20px', `border-radius: ${px}px`));
+        assert.equal(commits() - already, 1);
+      },
+    },
+    {
       id: 'tune-mark', title: '眼睛闭着：指的时候能调的那一样角上有小滑杆，点它开那一块；平时没有',
       async run() {
         await joinPanel();

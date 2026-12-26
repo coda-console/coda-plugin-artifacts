@@ -26,8 +26,8 @@ const PANEL_WORDS = Object.freeze({
 
 /** 面板要的、网页自己的东西（capabilities/proposals.mjs 的 `format`）。 */
 async function proposal() {
-  const { htmlKit } = await import('../../../lib/proposal/kits/html.mjs');
-  return { kit: htmlKit, apply: { isPath: (path) => path === TEXT_PATH }, isGone: () => false, words: PANEL_WORDS };
+  const [{ htmlKit }, { unitsOf }] = await Promise.all([import('../../../lib/proposal/kits/html.mjs'), import('../../../lib/html/units.mjs')]);
+  return { kit: htmlKit, apply: { isPath: (path) => path === TEXT_PATH }, units: unitsOf, isGone: () => false, words: PANEL_WORDS };
 }
 
 export const html = Object.freeze({

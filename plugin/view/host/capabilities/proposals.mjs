@@ -8,6 +8,7 @@
 //   列表上这块面板已经记着同样的问题就不报。
 // - measure：面板带 start 时，同一个 Worker 照给的内容答各控件停在哪。start 坏了报给模块、这块面板关掉前不再问，各控件照 value。
 // - others、only：拨过几个控件以后，只让跟着这几个控件变的地方生效（lib/proposal/reach.mjs）。
+// - asSeen：点「采纳」时看到的，和真要提交时要写的，还是不是一回事（同一个文件）；文字里怎么算一处由格式的 `units` 说，不给就按行。
 // - reverted：这块面板的采纳改过的地方是不是全回到了采纳前（撤销掉了）。是的话清单里按没采纳算，重做、又采纳了再算回来；版本记录不动。
 // - 现成算法、哪些路径写得进、锁和归一、提示里怎么称呼，都是格式自己的，由格式说明给（formats/ 的 proposal），这里不认识任何一种格式。
 // - 依据：版本号只从快照和事件流来。这一页自己的写有了回执、事件还没到时，basis 等它到；回执认纪元，换过进程之后旧进程迟到的回执不算。
@@ -435,6 +436,10 @@ export function connectProposals({ id, session, format, comments = null, target 
       const { onlyReached, leavesOut } = await reach();
       const changes = onlyReached(now, own, probes);
       return { changes, left: leavesOut(now, own, changes) };
+    },
+    async asSeen(seen, next, others) {
+      const { asSeen } = await reach();
+      return asSeen(seen, next, { others, units: format.units });
     },
     async reverted(proposalId, docs, tidy = (stored) => stored) {
       const latest = proposals.find((one) => one.id === proposalId)?.adopted.at(-1)?.operation;

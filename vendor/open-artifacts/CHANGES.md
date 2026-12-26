@@ -1183,3 +1183,13 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `html-editor/src/remarks.ts` | 带人去批注说的那一处，原来要等画面和文件一字不差：「调整」里拨着控件时两者本来就不同，点「来自批注」等满 8 秒也不滚。现在问 `arrivedAt`。 |
 | `html-editor/src/arrive.ts`、`tune.tsx` | 正看着旧版本时点开「调整」、又要整页重来的，原来按文件现在的编号叫旧画面去滚。现在等画面换上来再带，编号照画面上的那一份算。等的时候人动过、换了一块、收起了，都不带。 |
 | `editor-kit/src/tune/arrive.ts` | 多一样可以不给的 `there`（画面到了没有）和 `changed`（画面换过了）：没到就先留着，换过了再从头等稳。文档和白板的画面当场就换，不给。 |
+
+## 2026-12-26：点了「采纳」、还没交出去时别处先改了同一处，不盖
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 记住点下去时看到的那一份，存完自己的、画面跟上、按现在的内容重算之后，交给宿主比一次。要写的那几处被别处改过，或算出来的不一样了，就不写，请人再看一眼；别处改的是别的地方，照旧写进去。原来只比算出来的改动：控件写的是定死的数时，别处刚改的会被盖掉；文档和网页按整份文字比，改在哪都拦。`ProposalFormat` 多一样可以不给的 `theirs`（别处的改动来过几次），不给就都算别处改的。 |
+| `runtime/src/capabilities.ts` | `ProposalsCapability` 多 `asSeen`：怎么比由宿主定，三种格式同一份。 |
+| `markdown-editor/src/panel.ts`、`whiteboard-editor/src/collab/proposal-panel.ts`、`whiteboard-editor/src/services/sync.ts`、`html-editor/src/panel.ts` | 数别处的改动来过几次。人自己打的字、挪的元素，网页上这一页自己采纳进去的那一份，都不算。 |

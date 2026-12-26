@@ -1,6 +1,6 @@
-// 面板的改动里哪些算谁的（docs/runtime.md 第 4.2、4.5 节）。两个纯函数，视图和模块共用，不认识任何一种格式：
+// 面板的改动里哪些算谁的（docs/runtime.md 第 4.2、4.5 节）。几个纯函数，视图和模块共用，不认识任何一种格式：
 // 文档是路径 → 对象，对象按键一层层看；文字一行一行看；元素先后表两两看；别的值整个看。
-import { alike, bare, diff, dominantEol, lines } from '../text/diff.mjs';
+import { alike, bare, diff, dominantEol, lines, textHunks } from '../text/diff.mjs';
 import { stands, takeBack } from '../text/origin.mjs';
 import { entriesOf, equal, isPlainObject } from './values.mjs';
 
@@ -422,5 +422,65 @@ export function reverted(adoptions, now) {
     const [path, ...keys] = place.keys;
     const doc = docs.get(path);
     return back(place, keys.length === 0 ? doc : valueAt(doc, keys));
+  });
+}
+
+/* -------------------------------------------------------------------------- */
+/* 要写的那几处，和人点「采纳」时看到的还一样不一样                                    */
+/* -------------------------------------------------------------------------- */
+
+/** 文字里的一处默认是改到的那几整行；只插进整行的，一行也没碰。 */
+const wholeLines = (text) => ({ from, to }) => {
+  const start = text.lastIndexOf('\n', from - 1) + 1;
+  if (from === to && from === start) return [from, to];
+  const end = to > from && text[to - 1] === '\n' ? to : text.indexOf('\n', to) + 1 || text.length;
+  return [start, end];
+};
+
+const flat = (text) => text.replaceAll('\r\n', '\n'); // 只换了换行写法的不算改
+
+/** 一份文字里改到的几处，照先后：`was` 是那一处（整行、整条声明）原来的样子，`to` 是写上以后的样子，`is` 是换上去的几段。不记在第几行：上面多一行，它还是它。 */
+function textPlaces(before, after, units) {
+  const unitOf = units(before);
+  const places = [];
+  for (const { oldStart, oldEnd, newStart, newEnd } of textHunks(before, after)) {
+    const text = after.slice(newStart, newEnd);
+    const [start, end] = unitOf({ from: oldStart, to: oldEnd, text });
+    let last = places.at(-1);
+    if (last && start < last.end) [last.end, last.is] = [Math.max(last.end, end), [...last.is, text]];
+    else places.push((last = { start, end, is: [text], newStart: newStart - (oldStart - start) }));
+    last.newEnd = newEnd + (last.end - oldEnd); // 两处之间的字没变，前后一样长
+  }
+  return places.map(({ start, end, is, newStart, newEnd }) => ({ was: flat(before.slice(start, end)), to: flat(after.slice(newStart, newEnd)), is: is.map(flat) }));
+}
+
+/** 改动 `changes` 写在 `docs` 上会改到的几处：对象按键一层层看，文字按 `units` 切，先后表只看多了谁、少了谁、哪两个对调了。 */
+function placesWritten({ docs, changes }, units) {
+  const [from, to] = [new Map(entriesOf(docs)), new Map(entriesOf(changes))];
+  const places = [];
+  for (const [path, after] of to) {
+    for (const found of changedPlaces(from.get(path), after ?? undefined, [path])) {
+      const { keys, before: was, after: is } = found;
+      if (textual(was, is)) places.push({ keys, parts: textPlaces(was, is, units) });
+      else if (reordered(was, is)) {
+        const [had, has] = [new Set(was), new Set(is)];
+        places.push({ keys, parts: [{ was: null, is: [is.filter((id) => !had.has(id)).sort(), was.filter((id) => !has.has(id)).sort(), [...flips([{ before: was, after: is }]).values()]] }] });
+      } else places.push({ keys, parts: [{ was: was ?? null, is: is ?? null }] });
+    }
+  }
+  return new Map(places.map(({ keys, parts }) => [JSON.stringify(keys), parts]));
+}
+
+/**
+ * 人点「采纳」时看到的那次改动 `seen`，到真要提交时重算成了 `next`（都是 { docs, changes }）：要写的还是不是那几处，原来的样子、换成的
+ * 是不是都没变。别的地方变了不管。`others` 为假（这中间只有人自己的改动）时不看原来的样子，只看写上以后的、或换上去的那几段一样不一样：
+ * 自己在同一行上多打了几个字的不算，照内容算、算出来成了另一样的算。
+ * `units`：一份文字 → 问「[from, to) 换成 text，碰的是哪一段」，不给就按行。
+ */
+export function asSeen(seen, next, { others = true, units = wholeLines } = {}) {
+  const [one, two] = [placesWritten(seen, units), placesWritten(next, units)];
+  return one.size === two.size && [...one].every(([key, parts]) => {
+    const now = two.get(key);
+    return now?.length === parts.length && parts.every(({ was, to, is }, n) => (others ? equal(was, now[n].was) && equal(is, now[n].is) : equal(is, now[n].is) || (to !== undefined && to === now[n].to)));
   });
 }
