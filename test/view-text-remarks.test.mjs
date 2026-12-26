@@ -21,7 +21,7 @@ import { fakeEditor } from './support/sync-world.mjs';
 
 const DOC = '# 安排\n\n我们周五发布。\n\n别的不动。\n';
 
-/** `net.how(第几次写)`：这次写怎么坏，'request' 没送到、'answer' 收下了没回答、'late' 收下了回答扣着（`net.late()` 放行）；`net.deaf`：事件先不送到。 */
+/** `net.how(第几次写)`：这次写怎么坏，'request' 没送到、'answer' 收下了没回答、'late' 收下了回答扣着（`net.late()` 放行）；`net.deaf`：事件先不送到；`net.stuck(地址)` 为真的一直没有回答，中止才结束。 */
 async function start(t, content = DOC, timing = {}) {
   const env = await setup();
   await writeFile(join(env.workspace, 'notes.md'), content);
@@ -32,6 +32,7 @@ async function start(t, content = DOC, timing = {}) {
   const net = { sent: 0 };
   globalThis.fetch = async (input, init = {}) => {
     init.signal?.throwIfAborted();
+    if (net.stuck?.(String(input))) return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason)));
     const how = String(input).endsWith('/write') ? net.how?.(++net.sent) : null;
     if (how === 'request') throw new TypeError('没送到');
     const response = await handler(new Request(`http://service/${String(input).slice(`${SERVICE}files/`.length)}`, init), { caller: { local: true } });
@@ -185,6 +186,34 @@ test('正文一直交不上：批注不建、说明原因；连上了再点一�
   env.net.how = null;
   await env.send();
   assert.deepEqual([env.made, await env.stored()], [[true], ['（待定）']]);
+});
+
+test('一次写、一次重读一直没有回答：到点自己再来，不停在那里', async (t) => {
+  const { text, net, now, others } = await start(t, DOC, { writeMs: 100, readMs: 100 });
+  const editor = fakeEditor(text.current());
+  const binding = text.attach(editor);
+  t.after(() => binding.detach());
+  const once = (end) => {
+    let seen = 0;
+    net.stuck = (input) => input.endsWith(end) && (seen += 1) === 1;
+    return () => seen;
+  };
+  const writes = once('/write');
+  editor.replace(0, 0, '甲');
+  binding.edited();
+  binding.flush();
+  await waitFor(async () => (await now()).startsWith('甲'), '写又交了一次');
+  assert.ok(writes() >= 2);
+  assert.equal(await binding.settled(), true);
+  // 别人改了、事件没到：写被拒，重读到的才合得上。
+  net.deaf = true;
+  await others(`${await now()}乙\n`);
+  const reads = once('/snapshot');
+  editor.replace(0, 0, '丙');
+  binding.edited();
+  binding.flush();
+  await waitFor(async () => /^丙甲[^]*乙\n$/.test(await now()), '重读又来了一次');
+  assert.ok(reads() >= 2);
 });
 
 test('等的时候人取消了、搁下了：不再建，后来连上了也不会冒出来', async (t) => {

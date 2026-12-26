@@ -8,11 +8,12 @@
 // - 一次报不了太长：编号（ids）太多时只报前一截，另带 total 说一共几个；选中的先保，看得见的先丢。
 // - 页面藏起来、又露出来，当场报；重连以后重报一次（模块可能换过进程）。「多久没动」（idle）按这一页自己的钟量，这几种都不算动过。
 // - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
-// 报的一次只有一个在路上，路上时又变了，等它回来只报最新的。报不上不打扰人，连上时再报。
+// 报的一次只有一个在路上，路上时又变了，等它回来只报最新的。没报成（失败、ATTEMPT_MS 没有回答）按 RETRY_MS 自己再报，报的总是最新的；
+// 晚到的旧的一次模块按第几次（n）认出来，不算。不打扰人。
 //
 // 指着的：事件只说变了（{ type: 'focus' }），内容去取。取的也一次一个，最后取到的就是最新的。
-// 人收掉的当场不画；没告诉成模块的，下次取到它还在就再说一次。
-// 模块是旧版、没有这几条路由时（not_found），两样都安静地停着，换了模块（纪元变了）再试。
+// 取不到、没有回答的，同样自己再取。人收掉的当场不画；没告诉成模块的自己再说，说成了、或取到的已经不是它了为止。
+// 模块是旧版、没有这几条路由时（not_found；没有这个文件编号也是这个码），两样都安静地停着，每次连上再试。
 import { sessionName } from '../delivery-state.mjs';
 import { call } from '../service.mjs';
 
@@ -21,6 +22,8 @@ export const LIMIT_MS = 2000;
 export const PRESS_MS = 500; // 没有焦点时按下、抬起，这么久之内选区变了，算这一下点出来的
 const MAX_REPORT = 16_384; // 「看着哪、选着什么」的 JSON 上限，和模块的（lib/focus.mjs）一样
 const RETRY_MS = [500, 1000, 2000, 5000];
+const waitOf = (misses) => RETRY_MS[Math.min(misses, RETRY_MS.length - 1)];
+export const ATTEMPT_MS = 10_000; // 每个请求最多等这么久
 
 /** 太长的截短：两样里的 `ids` 只留放得下的前一截，另带 `total`。选中的放完还有地方才放看得见的。不长的原样还。 */
 export function fitted(report) {
@@ -40,18 +43,18 @@ export function fitted(report) {
 }
 
 /**
- * `view`：这个画面的编号，和事件流带的是同一个；`recipients`：会话叫什么从它的清单里找；`page`、`coda`：测试注入。
+ * `view`：这个画面的编号，和事件流带的是同一个；`recipients`：会话叫什么从它的清单里找；`page`、`coda`、`limit`：测试注入。
  * 回答 { capability, take(event), close() }。
  */
-export function connectFocus({ id, view, session, recipients, page = globalThis.document, coda = globalThis.window?.coda }) {
+export function connectFocus({ id, view, session, recipients, page = globalThis.document, coda = globalThis.window?.coda, limit = ATTEMPT_MS }) {
   const base = `files/files/${id}/focus`;
   const controller = new AbortController();
   const { signal } = controller;
-  let epoch = null; // 模块的纪元；absent 是在哪一个纪元里发现没有这几条路由的
-  let absent = null;
+  const ask = (path, body) => call(path, body, { signal, limit });
+  let epoch = null; // 模块的纪元
+  let absent = false; // 模块说没有这几条路由；连上时重新试
   let version = null;
-  const missing = (error) => error.code === 'not_found' && ((absent = epoch ?? ''), true);
-  const gone = () => absent !== null && absent === (epoch ?? '');
+  const missing = (error) => error.code === 'not_found' && (absent = true);
 
   // ---- 报 ----
   let look = null;
@@ -61,6 +64,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   let changedAt = 0;
   let sent = null; // 模块已经收到的那一份（JSON）
   let sending = false;
+  let misses = 0; // 连着几次没报成
   let count = 0;
   let shown = true; // 客户端说这个视图露着没有（页面自己的 visibilityState 不一定知道）
   let pressed = -Infinity; // 上一次在这一页里按下或抬起，那一刻页面没有焦点；有焦点的不记
@@ -112,7 +116,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     since = null;
     if (signal.aborted) return;
     sample();
-    if (!last || sending || gone()) return;
+    if (!last || sending || absent) return;
     // 文件的版本变了本身不值得报一次：人没动，看着的还是那里。
     const { version: _, ...matter } = report();
     const key = JSON.stringify(matter);
@@ -120,11 +124,15 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     sending = true;
     count += 1;
     try {
-      await call(base, { view, n: count, session, idle: Math.round(performance.now() - changedAt), ...report(), ...fitted({ seeing: last.seeing, selected: last.selected }) }, { signal });
+      await ask(base, { view, n: count, session, idle: Math.round(performance.now() - changedAt), ...report(), ...fitted({ seeing: last.seeing, selected: last.selected }) });
       sent = key;
+      misses = 0;
     } catch (error) {
-      missing(error);
-      return; // 连上时再报
+      sent = null; // 也可能收下了、只是回答没到：人又变回上次报成的那样时照样要报
+      // 路上又动过的，已经排着下一次了。
+      if (!missing(error) && !signal.aborted && look) timer ??= setTimeout(flush, waitOf(misses));
+      misses += 1;
+      return;
     } finally {
       sending = false;
     }
@@ -161,14 +169,34 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   let failures = 0;
   let retry = null;
   const cleared = new Set(); // 人收掉过的
-  const tellClear = (one) => call(`${base}/clear`, { point: one }, { signal }).catch(missing);
+  const untold = new Map(); // 收掉了、还没告诉成模块的：编号 → { going, misses, timer }
+  const settleClear = (one) => {
+    clearTimeout(untold.get(one)?.timer);
+    untold.delete(one);
+  };
+  async function tellClear(one) {
+    if (!untold.has(one)) untold.set(one, { going: false, misses: 0, timer: null });
+    const mine = untold.get(one);
+    if (mine.going) return;
+    clearTimeout(mine.timer);
+    mine.going = true;
+    try {
+      await ask(`${base}/clear`, { point: one });
+      settleClear(one);
+    } catch (error) {
+      if (missing(error) || signal.aborted) settleClear(one);
+      else if (untold.get(one) === mine) mine.timer = setTimeout(tellClear, waitOf(mine.misses++), one);
+    } finally {
+      mine.going = false;
+    }
+  }
   const show = (next) => {
     if (JSON.stringify(next) === JSON.stringify(point)) return;
     point = next;
     for (const listener of [...listeners]) listener();
   };
   const refresh = () => {
-    if (signal.aborted || gone()) return;
+    if (signal.aborted || absent) return;
     if (loading) {
       again = true;
       return;
@@ -178,8 +206,9 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
       try {
         do {
           again = false;
-          const answer = await call(base, undefined, { signal });
+          const answer = await ask(base);
           if (signal.aborted) return;
+          for (const one of [...untold.keys()]) if (one !== answer.point?.id) settleClear(one); // 已经不在了，不用再说
           if (answer.point && cleared.has(answer.point.id)) void tellClear(answer.point.id);
           show(answer.point && !cleared.has(answer.point.id) ? answer.point : null);
         } while (again);
@@ -187,7 +216,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
       } catch (error) {
         if (signal.aborted) return;
         if (missing(error)) return show(null);
-        retry = setTimeout(refresh, RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
+        retry = setTimeout(refresh, waitOf(failures));
         failures += 1;
       } finally {
         loading = null;
@@ -204,7 +233,10 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
         return {
           moved,
           stop() {
-            if (look === provide) look = null;
+            if (look !== provide) return;
+            look = null;
+            clearTimeout(timer);
+            timer = null;
           },
         };
       },
@@ -227,6 +259,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     take(event) {
       if (event.type === 'snapshot') {
         epoch = event.epoch;
+        absent = false;
         version = event.version ?? null;
         refresh();
         sent = null;
@@ -234,6 +267,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
       } else if (event.type === 'change') version = event.version ?? version;
       else if (event.type === 'focus') refresh();
       else if (event.type === 'connection' && event.connected) {
+        absent = false;
         refresh();
         sent = null;
         if (look) moved();
@@ -243,12 +277,13 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
       if (signal.aborted) return;
       clearTimeout(timer);
       clearTimeout(retry);
+      for (const one of [...untold.keys()]) settleClear(one);
       controller.abort();
       offShown?.dispose?.();
       if (typeof offShown === 'function') offShown();
       listeners.clear();
       // 还没接上就作废的，模块没见过这个画面，不用说。
-      if (epoch !== null && !gone()) void call(base, { view, n: (count += 1), gone: true }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
+      if (epoch !== null && !absent) void call(base, { view, n: (count += 1), gone: true }, { limit }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
     },
   };
 }

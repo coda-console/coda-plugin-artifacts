@@ -328,17 +328,21 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         throw error;
       });
       const found = [];
-      for (const { id, views } of focus.list()) {
+      const versionAt = (id, version) => readHistory(state, id).then((history) => versionOf(id, version, history)).catch(() => null);
+      for (const { id } of focus.list()) {
         if (only && only.id !== id) continue;
-        const meta = await readMeta(state, id).catch(() => null);
+        // 一时读不出的照样抛：跳过它等于说没有画面开着。
+        const meta = await readMeta(state, id).catch((error) => (error.code === 'not_found' ? null : Promise.reject(error)));
         if (meta?.checkout !== checkout) continue;
         const format = formatOf(meta.path);
         const now = await buffer.snapshot(id).catch(() => null); // 文件坏了、不在了：照样答看着哪，只是说不出那里是什么
-        for (const { session: from, away, old, trying, version, at, seeing, selected, lost } of views) {
-          // 看着旧版本时，那一版是什么样就按什么样说。
-          const documents = old ? await readHistory(state, id).then((history) => versionOf(id, version, history)).catch(() => null) : now && new Map(now.documents.map((doc) => [doc.path, doc.data]));
+        // 取完内容再看各画面断在哪一版：取的时候又变了、又断了的也对得上。
+        for (const { session: from, away, old, trying, cut, version: reported, at, seeing, selected, lost } of focus.views(id)) {
+          // 按人眼前那一版说：看着旧版本的、断开以后文件又变了的照那一版（读不出就只剩行号、编号），别的就是现在的。
+          const shown = old ? reported : cut?.version;
+          const documents = old || cut ? await versionAt(id, shown) : now && new Map(now.documents.map((doc) => [doc.path, doc.data]));
           found.push({ at, view: {
-            file: meta.path, version: version ?? now?.version ?? null, ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
+            file: meta.path, version: shown ?? reported ?? now?.version ?? null, ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
             ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}),
             ...format.focusForAgent?.({ seeing, selected }, documents),
             ...(lost ? { selected: { unknown: '选着东西，但太多，没报上来' } } : {}),
@@ -379,7 +383,10 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const { checkout } = await workspaceOf(host, session);
       const files = [];
       for (const id of await readdir(join(state, 'files')).catch(() => [])) {
-        const meta = await readMeta(state, id).catch(() => null);
+        const meta = await readMeta(state, id).catch((error) => {
+          if (error.code !== 'not_found') console.warn(`登记信息读不出，列出全部文件的版本时跳过 ${id}：${error.message}`);
+          return null;
+        });
         if (meta?.checkout !== checkout) continue;
         // 一个文件的记录读不了，不让整个列表失败：跳过它，别的文件照常列出。
         const history = await readHistory(state, id).catch((error) => {

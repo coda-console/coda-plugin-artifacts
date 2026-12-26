@@ -322,9 +322,9 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
           return json({});
         }
         if (request.method === 'GET' && action === 'events') {
-          await buffer.snapshot(id); // 先载入：文件读不了时回答错误，而不是开一条空的流
+          const { version } = await buffer.snapshot(id); // 先载入：文件读不了时回答错误，而不是开一条空的流
           const view = url.searchParams.get('view');
-          return events(buffer, id, url, signal, view === null ? () => {} : focus.connect(id, view));
+          return events(buffer, id, url, signal, view === null ? () => {} : focus.connect(id, view, version));
         }
       }
       throw new BufferError('not_found', '没有这个地址');

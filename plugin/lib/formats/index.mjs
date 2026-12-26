@@ -40,7 +40,8 @@
 // - anchorSummary(thread)（可选）→ 批注列表（artifact@1 的 threads）里这一条锚着什么，几个简短的键并进摘要（白板：{ ids }，文档：{ quote }）；
 // - viewForAgent(view, documents)（可选）→ 人发批注那一刻正看着哪里，写进那封信的一行（视图随请求带来，不存；documents 不知道时为 null）；形状不对回答 undefined。没有这个成员的格式不带；
 // - focusForAgent({ seeing, selected }, documents)（可选）→ 人的焦点给助手看的样子（artifact@1 的 focus）：{ seeing?, selected? }。
-//   seeing、selected 是这种格式的编辑器报上来的（selected 和批注线程的 location 一个样子），形状不对的不带；documents 是人眼前那一版的全部文档，不知道为 null。
+//   seeing、selected 是这种格式的编辑器报上来的（selected 和批注线程的 location 一个样子），形状不对的不带；documents 是人眼前那一版的全部文档：连着的是现在的，
+//   看着旧版本的是那一版，断开以后文件又变了的是断开那一刻的那一版；不知道、读不出为 null，这时不说标题和「在哪」。
 //   selected 里的键同 anchorSummary，另带 where（describeAnchor 那一句）；
 // - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：
 //   documents 是现在的全部文档（路径 → 文档，含只在内存里的）；

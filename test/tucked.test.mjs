@@ -7,6 +7,7 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { createTucked, TUCKED_FILE } from '../plugin/lib/tucked.mjs';
 import { tuckedStore } from '../plugin/view/host/tucked.mjs';
+import { failRead } from './support/faults.mjs';
 import { readJson, request, setup, sleep, tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -49,6 +50,22 @@ test('只认 true；文件坏了、旧版存的那一种当没收着，下一次
   await writeFile(join(state, TUCKED_FILE), '{');
   await store.set('markdown', true);
   assert.deepEqual(await readJson(join(state, TUCKED_FILE)), { v: 1, markdown: true });
+});
+
+test('一时读不出（打开的文件太多、没权限）：问的当没收着，记的不写、说读不出，读得出以后都还在', async () => {
+  const state = await tempDir('coda-artifacts-tucked-');
+  const store = createTucked(state);
+  await store.set('markdown', true);
+  for (const code of ['EMFILE', 'EACCES']) {
+    const undo = failRead(join(state, TUCKED_FILE), code);
+    assert.deepEqual([await store.get('markdown'), await store.hinted()], [false, false]);
+    await assert.rejects(store.set('board', true), { code: 'unavailable' });
+    await assert.rejects(store.said(), { code: 'unavailable' });
+    undo();
+    assert.deepEqual(await readJson(join(state, TUCKED_FILE)), { v: 1, markdown: true }, code);
+  }
+  await store.set('board', true);
+  assert.deepEqual(await readJson(join(state, TUCKED_FILE)), { v: 1, markdown: true, board: true });
 });
 
 test('打开时顺便交回；记走 /tucked；认不得的格式不收', async (t) => {
@@ -135,4 +152,24 @@ test('视图这一头：「点空白处就回来」一页里最多说一次，�
   assert.equal(of('markdown', false, true).hint(), false, '不分格式');
   await sleep(10);
   assert.deepEqual(saved, [{ format: 'board', hinted: true }]);
+});
+
+test('视图这一头：记的一次一直没有回答，到点放行后面的；那一次没记上，这一页照用', async (t) => {
+  const sent = [];
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  globalThis.fetch = async (url, { body, signal }) => {
+    sent.push([url, JSON.parse(body).tucked]);
+    if (sent.length === 1) return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)));
+    return new Response('{}');
+  };
+  const of = tuckedStore({ limit: 50 });
+  const board = of('board', false);
+  board.set(true);
+  await sleep(20);
+  board.set(false);
+  assert.equal(sent.length, 1);
+  await sleep(200);
+  assert.deepEqual(sent, [['coda-view://service/files/tucked', true], ['coda-view://service/files/tucked', false]]);
+  assert.equal(of('board', true).get(), true, '后一个记上了：听模块的');
 });

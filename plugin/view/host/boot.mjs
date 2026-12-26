@@ -108,7 +108,7 @@ watchLeaving(window.coda);
 
 // 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
 const trail = createTrail();
-const tuckedOf = tuckedStore({ save: (body) => call('files/tucked', body) });
+const tuckedOf = tuckedStore();
 const nativeBack = window.coda?.platform === 'ios' && typeof window.coda.back === 'function' && typeof window.coda.on === 'function';
 let shown = null; // 现在这一页的外壳
 let declared = '[]';

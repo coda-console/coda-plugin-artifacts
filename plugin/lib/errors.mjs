@@ -27,7 +27,7 @@ export const ERRORS = Object.freeze({
   too_large: { http: 413, problem: false, meaning: '要读的文件超过上限（粘贴图片的服务）；Ask 请求超过上限；一封多条的信放不下（错误里写明最多能放几条）' },
   bad_file: { http: 422, problem: true, meaning: '文件读不了（不是合法的白板单文件），原文件不动' },
   log_failed: { http: 500, problem: true, meaning: '操作记录写不进 ops.jsonl，整批没写；作为 problem 时是有改动还没记进去' },
-  unavailable: { http: 503, problem: false, meaning: '查不到会话的工作目录；缓冲层已关闭；批注没送到会话；视图连不上模块' },
+  unavailable: { http: 503, problem: false, meaning: '查不到会话的工作目录；缓冲层已关闭；文件的登记信息一时读不出；批注没送到会话；视图连不上模块' },
   internal: { http: 500, problem: false, meaning: '其他' },
   no_session: { http: null, problem: false, meaning: '只有 agent 工具用：调用方不是会话' },
   missing: { http: null, problem: true, meaning: '文件不在了，暂停写回' },

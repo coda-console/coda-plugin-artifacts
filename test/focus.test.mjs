@@ -8,6 +8,7 @@ import { createFocus, focusFor, MAX_SAY } from '../plugin/lib/focus.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { failure } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
+import { failRead } from './support/faults.mjs';
 import { readEvents, request, setup, waitFor, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -147,6 +148,62 @@ test('问：断开的标 away，两条流交叠时不算断开；人关掉的当
   await doc.drop();
   await doc.say({ seeing: { from: 1, to: 3 } });
   assert.deepEqual(await env.call('focus', {}), { open: [] }, '流断了以后晚到的也不算');
+});
+
+test('问：断开的画面照断开那一刻的那一版说在哪一节、选中的在哪；连着的照现在的', async (t) => {
+  const env = await start(t);
+  const at = TEXT.indexOf('由当天');
+  const seen = { version: 1, seeing: { from: 5, to: 7 }, selected: { text: makeAnchor(TEXT, at, at + 9) } };
+  const ask = async () => (await env.call('focus', {})).open[0];
+  const doc = await env.page(env.doc, 'v1');
+  await doc.say(seen);
+  await doc.drop();
+  await waitFor(async () => (await ask()).away);
+  assert.deepEqual([(await ask()).version, (await ask()).seeing.heading], [1, '回滚']);
+  const more = TEXT.replace('## 回滚', '## 准备\n\n备份。\n\n通知。\n\n## 回滚');
+  await env.person(env.doc, edit(more));
+  const cut = await ask();
+  assert.deepEqual([cut.version, cut.seeing.heading, cut.selected.from], [1, '回滚', 7]);
+  assert.match(cut.selected.where, /第 7 行/);
+  // 连回来、还没重报：行号还是那时的，仍照那一版说；报了就照现在的。
+  await doc.connect();
+  assert.equal((await ask()).seeing.heading, '回滚');
+  await doc.say({ ...seen, version: 2, seeing: { from: 5, to: 7 } });
+  assert.deepEqual([(await ask()).seeing.heading, (await ask()).selected.from], ['准备', 13]);
+
+  // 报完以后，趁还连着改了标题：屏幕上已经是新的，报来的版本号没跟上。
+  await env.person(env.doc, edit(TEXT.replace('## 回滚', '## 撤回来')));
+  const live = await ask();
+  assert.deepEqual([live.away ?? false, live.seeing.heading], [false, '撤回来']);
+  await doc.drop();
+  await waitFor(async () => (await ask()).away);
+  await env.person(env.doc, edit(more));
+  const later = await ask();
+  assert.deepEqual([later.version, later.seeing.heading, later.selected.from], [3, '撤回来', 7]);
+});
+
+test('问：断开那一刻的那一版读不出，只留行号和原话，不拿现在的来说', async (t) => {
+  const env = await start(t);
+  const at = TEXT.indexOf('由当天');
+  const doc = await env.page(env.doc, 'v1');
+  await doc.say({ version: 1, seeing: { from: 5, to: 7 }, selected: { text: makeAnchor(TEXT, at, at + 9) } });
+  await doc.drop();
+  await env.person(env.doc, edit(`# 前言\n\n${TEXT}`));
+  const undo = failRead(join(env.state, 'files', env.doc, 'ops.jsonl'));
+  t.after(undo);
+  const [{ seeing, selected }] = (await env.call('focus', {})).open;
+  assert.deepEqual([seeing, selected], [{ from: 5, to: 7 }, { quote: '由当天值班的人决定' }]);
+});
+
+test('问：哪份文件的登记信息一时读不出，说读不出，不说成没有画面开着', async (t) => {
+  const env = await start(t);
+  const doc = await env.page(env.doc, 'v1');
+  await doc.say({ seeing: { from: 1, to: 3 } });
+  const undo = failRead(join(env.state, 'files', env.doc, 'meta.json'));
+  t.after(undo);
+  for (const input of [{}, { file: 'plan.md' }]) assert.equal((await failure(() => env.call('focus', input))).code, 'unavailable', JSON.stringify(input));
+  undo();
+  assert.equal((await env.call('focus', {})).open.length, 1);
 });
 
 test('旧版插件的画面不带 view：事件流照旧，指不到它；画面的编号不像样就拒绝', async (t) => {
@@ -344,6 +401,20 @@ test('断线快满时来指：断开的时限从新指的那一刻重新算，�
   assert.equal(focus.current('f').point, null);
 });
 
+test('亮了快满时限时原样再指一次：从这时起再亮满一整段', () => {
+  const { focus, step } = clocked();
+  focus.connect('f', 'a');
+  focus.report('f', { view: 'a', n: 1, visible: true });
+  focus.point('f', { session: 's1', say: null, spots: [spot('x')] });
+  step(29_000);
+  const { id } = focus.current('f').point;
+  assert.equal(focus.point('f', { session: 's1', say: null, spots: [spot('x')] }).length, 1);
+  step(29_999);
+  assert.equal(focus.current('f').point?.id, id);
+  step(1);
+  assert.equal(focus.current('f').point, null);
+});
+
 /** 笨办法：什么都照字面记着，每过一秒把规矩从头数一遍。 */
 function naive() {
   const views = new Map();
@@ -374,6 +445,7 @@ function naive() {
       if (open.length > 0) {
         const same = `${session} ${ids}`;
         if (point?.same !== same) point = { session, ids: [...ids], lit: 0, same };
+        point.lit = 0;
         empty = 0;
       }
       return open.length;
