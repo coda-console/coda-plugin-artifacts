@@ -6,7 +6,8 @@
 //   别的会话的人、agent 名字里注明；外部改动（直接改文件）照 OA 的说法算 agent（「磁盘上的改动」），名字是「别处」。
 // - 改了什么：模块按格式给每一条算了摘要（白板 elements、meta；文档 changed、lines、headings、moreHeadings），原样放在 summary 里（OA 契约之外），
 //   编辑器拿它说成一句话。
-// - 列表用「跟上」（../keep-up.mjs，没人等着就不拉），本会话和全部各一条：每次列出都现问，同时只有一趟。恢复用的依据跟着后问的那一趟走，先问的后到不往回拉。
+// - 列表用「跟上」（../keep-up.mjs，没人等着就不拉），本会话和全部各一条：每次列出都现问，同时只有一趟。
+// - 恢复用的依据是这个纪元里听到过的最大的版本号：版本号只往上加，列表和恢复的回执谁先到都一样。
 // - 换了纪元（../link.mjs），依据和缓存着的旧版本都不算数了：版本记录可能换过。
 // - 路径照 OA 的版本历史写成 db/<集合>/<文档>（db/elements/<id>、db/board/meta）。
 // - 读某一版（files、read）：一次取整版（GET /files/<编号>/history/<版本>），按版本缓存最近几版，预览逐个文档 read 时不再请求。
@@ -61,17 +62,18 @@ export function connectHistory({ id, session, link = createLink(), limit = LIMIT
   let scope = 'session';
   let timer = null;
   let current; // 恢复用的依据
-  let asked = 0; // 问过几趟列表
-  let heeded = 0; // 依据来自第几趟
+  const heard = (version) => {
+    current = Math.max(current ?? 0, version);
+  };
 
   const lineOf = (which) => {
     let listed;
     const line = keepUp({
       link, lazy: true, limit,
-      run: async (signal) => [asked += 1, await call(base, { session, scope: which }, { signal })],
-      landed([turn, answer]) {
+      run: (signal) => call(base, { session, scope: which }, { signal }),
+      landed(answer) {
         listed = answer;
-        if (turn > heeded) [heeded, current] = [turn, answer.current];
+        heard(answer.current);
       },
     });
     const ask = async () => {
@@ -150,11 +152,12 @@ export function connectHistory({ id, session, link = createLink(), limit = LIMIT
         notify();
         throw new ArtifactError('conflict', '请先刷新版本列表再恢复');
       }
+      const { era } = link;
       const answer = await request(`${base}/restore`, { session, current: basis, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }, { limit }).catch((error) => {
         if (error.code === 'conflict' || unheard(error)) notify();
         return failed(orUnsure(error, '没有回答，不确定恢复了没有。看更新后的版本列表。'));
       });
-      if (answer.version != null) [heeded, current] = [asked, answer.version]; // 恢复写成以前问的那几趟，说的是恢复以前
+      if (answer.version != null && !era.aborted) heard(answer.version);
       const skipped = Array.isArray(answer.skippedLocked) && answer.skippedLocked.length > 0 ? { skippedLocked: [...answer.skippedLocked] } : {};
       return { version: answer.version, changed: answer.changed.map((path) => PREFIX + path), ...skipped };
     },

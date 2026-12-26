@@ -174,7 +174,7 @@ function versions(t, options) {
 const listing = (current) => ({ current, versions: [{ version: current, actor: 'person', session: 's1', changes: [] }] });
 const step = () => new Promise(setImmediate);
 
-test('版本列表：两份各自同时只问一趟；恢复的依据跟着后问的，先问的后到、恢复以前问的都不往回拉；换了纪元不算数', async (t) => {
+test('版本列表：两份各自同时只问一趟；恢复的依据只往上走，先问的后到、恢复以前问的都不往回拉；换了纪元不算数', async (t) => {
   const { capability, take, close, asked } = versions(t);
   const based = async (answer) => {
     const done = capability.restore(3);
@@ -219,6 +219,33 @@ test('版本列表：两份各自同时只问一趟；恢复的依据跟着后�
   close();
   assert.equal(asked.at(-1).signal.aborted, true);
   await assert.rejects(closing, { code: 'unavailable' });
+});
+
+test('恢复的回执比路上那份列表先到：列表说的更新就照列表的；换了纪元才到的回执不算', async (t) => {
+  const { capability, take, asked } = versions(t);
+  const restore = async () => {
+    const done = capability.restore(3);
+    await step();
+    return { done, sent: asked.at(-1).body.current, answer: asked.at(-1).answer };
+  };
+  take({ type: 'snapshot', epoch: 'a' });
+  const listed = capability.list();
+  asked.at(-1).answer(listing(10));
+  await listed;
+  const first = await restore();
+  const crossing = capability.list();
+  const list = asked.at(-1);
+  first.answer({ version: 11, changed: [] });
+  await first.done;
+  list.answer(listing(12)); // 恢复以后别处又改了一版
+  await crossing;
+  const second = await restore();
+  assert.deepEqual([first.sent, second.sent], [10, 12]);
+
+  take({ type: 'snapshot', epoch: 'b' });
+  second.answer({ version: 13, changed: [] });
+  await second.done;
+  await assert.rejects(capability.restore(3), { code: 'conflict', message: '请先刷新版本列表再恢复' });
 });
 
 test('版本列表、取一版、比较：没有回答都到时限放开，再要一次照样去取；没人等着不自己再问', async (t) => {
