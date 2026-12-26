@@ -1,5 +1,6 @@
 // 送给助手的编号：上一次没听到准话，人原样再点，沿用那次的编号，模块认得出是同一次，不送第二封（docs/module-api.md 第 10 节「发给 agent」）。
-// 听到了准话（送到、没送到都算），或送达清单里说那个编号送到了，就忘掉：之后再点是有意再发，换新的。只记在这一页，不自动再交。
+// 听到了准话（送到、没送到都算）就忘掉：之后再点是有意再发，换新的。送达清单里说送到了不算准话：它常比回答先到，
+// 回答要是断在路上，界面还在请人再点。只记在这一页，不自动再交。
 import { unheard } from './service.mjs';
 
 /** 新的操作编号。视图不是安全上下文，没有 crypto.randomUUID。 */
@@ -21,11 +22,6 @@ export function createNumbers() {
         if (!unheard(error)) forget(what, operation);
         throw error;
       }
-    },
-    /** 模块的送达清单 { threads, ask } 来了：送到了的都忘掉。 */
-    heard({ threads = {}, ask = null }) {
-      const told = new Set([...Object.values(threads), ask].filter((one) => one?.result === 'told').map((one) => one.operation?.id));
-      for (const [what, operation] of open) if (told.has(operation)) open.delete(what);
     },
   };
 }
