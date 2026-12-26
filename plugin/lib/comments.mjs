@@ -393,9 +393,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
 
   /**
    * 走过一次改动之后的线程（`changes`：[{ path, before, after }]）；没有要挪的回答原来那个数组。`item`：这次改动归属的条目，没有为 null。
-   * 正在处理某一条的人自己改的，那一条照改动跟（own）。已经关掉的也跟：打开时照锚找。
+   * 正在处理某一条的人自己改的，那一条照改动跟（own）。已经关掉的也跟：打开时照锚找。`strict`：有读不出来的字就抛错，不将就。
    */
-  async function stepped(id, format, threads, changes, item) {
+  async function stepped(id, format, threads, changes, item, { strict = false } = {}) {
     const paths = new Set(threads.filter((one) => moves(format, one)).flatMap((one) => format.anchorPaths?.(one) ?? []));
     // 一次改动里同一个文档可能写了几回：从头一回的改前到最后一回的改后。
     const net = new Map();
@@ -405,8 +405,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const known = [];
     for (const { path, before, after } of net.values()) {
       try {
-        known.push({ path, before: await store.resolve(before).catch(() => null), after: await store.resolve(after) });
+        const was = await store.resolve(before).catch((error) => (strict ? Promise.reject(error) : null));
+        known.push({ path, before: was, after: await store.resolve(after) });
       } catch (error) {
+        if (strict) throw error;
         console.warn(`批注跳过一处读不出来的改动（${id} ${path}）：${error.message}`);
       }
     }
@@ -443,13 +445,14 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     };
     if (book.followed === undefined) {
       const { from, to } = await basedOn(id, history);
-      // 说不准照的是 from 还是 to，一条一条认：中间这几版合成一次走也不用动的（step），已经照着 to 了；别的从 from 一版一版走。
-      const { threads } = book;
-      const net = await stepped(id, format, threads, versions.filter(({ v }) => v > from && v <= to).flatMap(({ entries }) => entries), null);
-      const rest = { ...book, threads: threads.filter((one, at) => net[at] !== one) };
+      // 说不准照的是 from 还是 to，一条一条认：中间这几版合成一次走也不用动的（step），已经照着 to 了；别的、字读不出来认不准的，从 from 一版一版走。
+      const between = versions.filter(({ v }) => v > from && v <= to).flatMap(({ entries }) => entries);
+      const still = [];
+      for (const one of book.threads) still.push(await stepped(id, format, [one], between, null, { strict: true }).then(([next]) => next === one, () => false));
+      const rest = { ...book, threads: book.threads.filter((_, at) => !still[at]) };
       await replay(rest, from, to);
       const walked = rest.threads.values();
-      Object.assign(book, rest, { followed: to, threads: threads.map((one, at) => (net[at] === one ? one : walked.next().value)) });
+      Object.assign(book, rest, { followed: to, threads: book.threads.map((one, at) => (still[at] ? one : walked.next().value)) });
     }
     await replay(book, book.followed, last);
     // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（step）。

@@ -331,6 +331,20 @@ test('没记版本的账和写回标记在同一毫秒：先写账、先写回�
   await tied(mixed, { ...ledger, threads: [older, ledger.threads[1]] });
   assert.deepEqual((await anchors(await again(t, mixed)))[1], newer);
 
+  // 后一版的字读不出来（很长，记录里只是引用）：认不准，前面读得出的照走。
+  const torn = await board(t);
+  await about(torn, '二：同意');
+  await torn.buffer.flush(torn.id);
+  const old = await ledgerOf(torn);
+  await retext(torn, '一：同意\n二：不同意\n三：再议');
+  await retext(torn, `一：同意\n二：不同意\n三：再议\n${LONG}`);
+  await torn.buffer.close();
+  await tied(torn, old);
+  forgetBlobs();
+  const blobs = join(torn.state, 'files', torn.id, 'blobs');
+  for (const name of await readdir(blobs)) await unlink(join(blobs, name));
+  await quietly(t, async () => assert.equal((await anchors(await open(t, torn)))[0].quote, '二：不同意'));
+
   for (const early of [0, 1]) {
     const env = await board(t);
     await about(env, '二：同意');
