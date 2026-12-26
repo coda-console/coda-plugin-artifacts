@@ -434,18 +434,24 @@ test('往回报只收冲着这个口来的、带着接着的编号的 applicatio
   assert.equal((await send(port, key, '{')).status, 400);
   assert.equal((await send(port, key, '[]')).status, 400);
   assert.equal((await send(port, key, `"${'x'.repeat(64 * 1024)}"`)).status, 413);
-  assert.equal((await send(port, 'f'.repeat(32), `"${'x'.repeat(64 * 1024)}"`)).status, 404, '编号不对的，正文读都不读');
-  // 不先说多长、分块来的也一样：一到上限就答，答得到。
-  await new Promise((resolve, reject) => {
-    const request = http.request({ host: '127.0.0.1', port, path: `/__tune/report?key=${key}`, method: 'POST', headers: { 'content-type': 'application/json' }, agent: false }, (response) => {
-      assert.equal(response.statusCode, 413);
+  /** 正文由 `write` 分块送，不先说多长。 */
+  const pour = (to, write) => new Promise((resolve, reject) => {
+    const request = http.request({ host: '127.0.0.1', port, path: `/__tune/report?key=${to}`, method: 'POST', headers: { 'content-type': 'application/json' }, agent: false }, (response) => {
       response.resume();
-      resolve();
+      resolve(response.statusCode);
     });
     request.on('error', reject);
-    for (let i = 0; i < 40; i += 1) request.write('x'.repeat(20_000)); // 一口气送出去：答的时候大半还在路上
     t.after(() => request.destroy());
+    write(request);
   });
+  assert.equal(await pour('f'.repeat(32), (request) => request.write('x')), 404, '编号不对的当场答，不等正文送完');
+  // 一口气送很多：收完才答，对面读得到回答。没收完就答的话，关连接时它还在送，看到的是断线（每次都这样送，十几次里总有一次）。
+  for (let round = 0; round < 60; round += 1) {
+    assert.equal(await pour(key, (request) => {
+      for (let i = 0; i < 40; i += 1) request.write('x'.repeat(20_000));
+      request.end();
+    }), 413);
+  }
   assert.equal((await ask(port, `/__tune/report?key=${key}`)).status, 404);
   assert.equal((await ask(port, '/__tune/events', { method: 'POST' })).status, 405);
   assert.equal((await ask(port, '/__tune/report', { method: 'OPTIONS', headers: { origin: 'http://evil.example' } })).status, 403);

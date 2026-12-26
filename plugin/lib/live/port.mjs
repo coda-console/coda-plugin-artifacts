@@ -178,18 +178,16 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     changed(file);
   }
 
-  /** 正文，一超过上限就回答 null。后面来的接着收下、扔掉：不收的话连接会断，对面读不到回答。 */
+  /** 正文。超过上限的收完、扔掉，回答 null：没收完就答，答完一关连接，还在送的对面看到的是断线。一直送不完的，node 五分钟后掐断。 */
   function bodyOf(req) {
     return new Promise((resolve, reject) => {
-      let chunks = [];
+      const chunks = [];
       let size = 0;
       req.on('data', (chunk) => {
         size += chunk.length;
-        if (size <= REPORT_BYTES) return chunks.push(chunk);
-        chunks = [];
-        return resolve(null);
+        if (size <= REPORT_BYTES) chunks.push(chunk);
       });
-      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      req.on('end', () => resolve(size > REPORT_BYTES ? null : Buffer.concat(chunks).toString('utf8')));
       req.on('error', reject);
     });
   }
@@ -200,7 +198,7 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) return refuse(415);
     if (!parts.has(key)) return refuse(404);
     const text = await bodyOf(req);
-    if (text === null) return res.writeHead(413).end(); // 不掐连接，等它送完
+    if (text === null) return refuse(413);
     let body;
     try {
       body = JSON.parse(text);
