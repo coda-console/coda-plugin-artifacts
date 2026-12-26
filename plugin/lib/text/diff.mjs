@@ -306,6 +306,14 @@ function byLine(a, b, hunk, before, after) {
   return hunk;
 }
 
+/** 把 Windows 换行当 \n 看：页面上的文字就是这样的，锚照它记、照它认。 */
+export const unix = (text) => (text.includes('\r\n') ? text.replaceAll('\r\n', '\n') : text);
+/** `text` 里的位置在 unix(text) 里是第几个字（回答一个函数）。 */
+export function unixAt(text) {
+  const cut = [...text.matchAll(/\r\n/g)].map((one) => one.index);
+  return (at) => at - cut.filter((one) => one < at).length;
+}
+
 /** 每一项从第几个字开始，最后多一个总长。 */
 export const offsets = (parts) => {
   const at = [0];

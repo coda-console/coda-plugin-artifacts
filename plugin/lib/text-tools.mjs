@@ -18,8 +18,8 @@ import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
 import { TEXT_KIND } from './protocols.mjs';
 import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } from './runtime.mjs';
-import { follow, isAnchor, locateLine as locate, realign, touches } from './text/anchor.mjs';
-import { bare, dominantEol, lines } from './text/diff.mjs';
+import { follow, isAnchor, locateLine as locate, plain, realign, touches } from './text/anchor.mjs';
+import { bare, dominantEol, lines, unix, unixAt } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -112,6 +112,15 @@ function unread(ranges, total) {
 
 const spans = (gaps) => `${gaps.slice(0, 5).map(([from, to]) => (from === to ? `${from}` : `${from}–${to}`)).join('、')}${gaps.length > 5 ? ' 等' : ''}`;
 
+// 挪锚时一律把 Windows 换行当 \n 看，和页面上一样；改动段、换的那几处的位置跟着换算。
+function asSeen(before, { text: after, hunks, pieces }) {
+  const [was, now] = [unix(before), unix(after)];
+  if (was === before && now === after) return { before, after, hunks, pieces };
+  const [old, fresh] = [unixAt(before), unixAt(after)];
+  const seen = (list) => list?.map((one) => ({ ...one, oldStart: old(one.oldStart), oldEnd: old(one.oldEnd), newStart: fresh(one.newStart), newEnd: fresh(one.newEnd) }));
+  return { before: was, after: now, hunks: seen(hunks), pieces: seen(pieces) };
+}
+
 const eolOf = (text) => {
   const crlf = text.split('\r\n').length - 1;
   const all = text.split('\n').length - 1;
@@ -185,15 +194,17 @@ export function createTextTools({ host, buffer, comments }) {
 
   // 写成之后处理锚：自己这条批注的跟到新文字上；别的批注没被碰到的顺着改动挪位置（引文不变），被碰到的不动它，在结果里说。
   // 正文这时已经写进去了：一条批注处理出错（新位置存不上也算）不能让这次写入变成失败，别的照常处理，出错的在结果里列出（anchorFailures）并记日志。
-  async function moveAnchors(id, threads, before, { text: after, hunks, pieces }, own) {
+  async function moveAnchors(id, threads, source, next, own) {
+    const { before, after, hunks, pieces } = asSeen(source, next);
     const touched = [];
     const failures = [];
     let mine = null;
     const move = async (thread) => {
-      const anchor = thread.location?.text;
+      const stored = thread.location?.text;
       const isOwn = thread.id === own;
       // 已经关掉的批注不说也不挪：打开时照样按引文重新定位。
-      if (!isAnchor(anchor) || (!isOwn && thread.status !== 'open')) return;
+      if (!isAnchor(stored) || (!isOwn && thread.status !== 'open')) return;
+      const anchor = plain(stored);
       const found = locate(before, anchor);
       if (!found) return;
       const hit = touches(hunks, found);
@@ -221,7 +232,7 @@ export function createTextTools({ host, buffer, comments }) {
       const same = moved && ['quote', 'tail', 'prefix', 'suffix'].every((key) => moved.anchor[key] === anchor[key]);
       if (!moved || (same && (!isOwn || moved.anchor.start === anchor.start))) return;
       try {
-        await saveAnchor(id, thread.id, anchor, moved.anchor);
+        await saveAnchor(id, thread.id, stored, moved.anchor);
       } catch (error) {
         if (isOwn) {
           // 没记上，账上还是原来的引文：按它现在找不找得到如实说，不能说跟过去了。

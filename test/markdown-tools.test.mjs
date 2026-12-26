@@ -7,7 +7,7 @@ import test from 'node:test';
 import manifest from '../plugin/package.json' with { type: 'json' };
 import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
-import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
+import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
 import { locateLine as locate, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { failRename } from './support/faults.mjs';
@@ -412,6 +412,44 @@ test('锚：说的那句改写过，再恢复那一版——回到原句；连�
   const { hash } = await env.read();
   const done = await env.write({ item: own.id, hash, content: before });
   assert.deepEqual([done.anchor.quote, await anchorText(env, own)], [quote, quote]);
+});
+
+test('锚：Windows 换行的文件——页面看到的是 \\n，记下的整段短句模块照样认得；改写、挪位置、版本核对都一样，换行符一个字节不动', async (t) => {
+  const page = '# 说明\n\n会议纪要当天发出来。\n\n第一行\n第二行\n\n收尾一段。\n';
+  const crlf = (text) => text.replaceAll('\n', '\r\n');
+  const env = await start(t, crlf(page));
+  const on = async (quote) => {
+    const at = page.indexOf(quote);
+    return (await env.comments.create(env.id, { anchor: '', label: quote, location: { text: saying(makeAnchor(page, at, at + quote.length), quote) }, text: '看看这里' })).id;
+  };
+  const [mine, both, last] = [await on('会议纪要当天发出来'), await on('第一行\n第二行'), await on('收尾一段')];
+  const where = async (thread) => markdownFormat.describeAnchor(await env.comments.thread(env.id, thread), new Map([[TEXT_PATH, { text: await textNow(env) }]]));
+  assert.match(await where(mine), /^第 3 行「会议纪要当天发出来」$/);
+  assert.equal(await where(both), '第 5–6 行「第一行 第二行」');
+  await env.comments.send(env.id, mine, { session: 's1' });
+  await env.read();
+  const old = await textNow(env);
+  const done = await env.write({ item: mine, edits: [{ old: '会议纪要当天发出来。', new: '纪要由值班的人\n发到群里。' }] });
+  assert.deepEqual([done.anchor.status, done.anchor.line, done.anchor.quote], ['followed', 3, '纪要由值班的人 发到群里']);
+  const now = await textNow(env);
+  const after = page.replace('会议纪要当天发出来。', '纪要由值班的人\n发到群里。');
+  assert.equal(now, crlf(after));
+  // 记下的锚页面也认得准：里面不带 \\r。
+  for (const [thread, quote] of [[mine, '纪要由值班的人\n发到群里'], [both, '第一行\n第二行'], [last, '收尾一段']]) {
+    const { text } = (await env.comments.thread(env.id, thread)).location;
+    assert.ok(!JSON.stringify(text).includes('\\r'), JSON.stringify(text));
+    assert.deepEqual([locate(after, text)?.start, locate(after, text)?.how], [after.indexOf(quote), 'exact']);
+  }
+  const touched = markdownFormat.anchorTouched((await env.comments.thread(env.id, last)).location, { text: old }, { text: now });
+  assert.equal(touched.touched, false);
+  // 从前模块记下的带 \\r：页面、模块都照样认。
+  const before = makeAnchor(now, now.indexOf('收尾'), now.indexOf('收尾') + 4);
+  assert.ok(before.prefix.includes('\r'));
+  assert.equal(locate(after, before)?.how, 'exact');
+  assert.match(markdownFormat.describeAnchor({ location: { text: before } }, new Map([[TEXT_PATH, { text: now }]])), /^第 9 行「收尾一段」$/);
+  // 在这样的文件里新开的批注（给面板的原文）记的也不带。
+  const { location } = markdownFormat.anchorFor(['第一行\n第二行'], new Map([[TEXT_PATH, { text: now }]]));
+  assert.equal(location.text.quote, '第一行\n第二行');
 });
 
 test('写入途中同一会话的另一次写插进来：照新内容重来，两边的字都在；一直在变就放弃；人插进来的回 stale', async (t) => {
