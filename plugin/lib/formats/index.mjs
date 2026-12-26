@@ -49,6 +49,7 @@
 //   seeing、selected 是这种格式的编辑器报上来的（selected 和批注线程的 location 一个样子），形状不对的不带；documents 是画面报来的那一版的全部文档
 //   （位置就是在它上面量的，不一定是现在的）；不知道是哪一版、读不出为 null，这时不说标题和「在哪」。
 //   selected 里的键同 anchorSummary，另带 where（describeAnchor 那一句）；
+// - pointNote（可选）→ point 说亮了时每次都带的一句：这种格式有哪些地方会圈不出来、画面又不报回来；
 // - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：
 //   documents 是现在的全部文档（路径 → 文档，含只在内存里的）；
 // - kit（可选）：给方案（docs/runtime.md 第 4 节）的现成算法，一个自成一体的函数 ({ docs, boxes }) → 一组回答改动的方法；它的源码原样送进跑方案的 Worker，

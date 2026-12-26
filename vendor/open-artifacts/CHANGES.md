@@ -8,6 +8,23 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：手机转屏以后，最底下的几个字照样从留话框底下露出来
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/NearCard.tsx`、`html-editor/src/RemarksView.tsx` | 转屏那一刻量到的还是网页转以前报的位置，会以为没盖住。网页报来新的位置再量一次，只量这一次（后面是人在滚）；整页自己挪的不算。白板、文档不给 `inside`，不变。路径相对 `packages/`。 |
+
+## 2026-12-26：在网页自己的滚动框里滚出去的，也说往哪边滚
+
+原来被里层滚动框裁没了就和「没打开的」说成一样，助手指着的那一处画面上什么都没有。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside-talk.ts`、`inside-pick.ts`、`inside.ts` | 框里报位置时，在里层滚动框里滚出去的多一项 `out`：往哪边滚就出来，框是它整个的。滚不过去的（`overflow: hidden` 裁掉的、收成零高的）、折着的、拿掉了的仍是 `null`。 |
+| `editor-kit/src/focus/pointed.ts` | 带 `out` 的不算露着：不贴那句话，写在边上那一条里；点在它的框上不算点着它。 |
+| `html-editor/src/focus.ts` | 助手指着的几处把 `out` 带出去。手指点开页签、折着的，指着的那一处才露出来的，不再被同一下当成「点别处」收掉。 |
+| `html-editor/src/page.ts`、`spot.ts`、`tune.tsx` | 贴着东西的条、气泡、调整的小窗、批注标记只要看得见的位置：带 `out` 的照旧当看不见。 |
+
 ## 2026-12-26：「调整」这一次拨动了的一定写进文件
 
 规则里原来没有的声明、采纳补上以后同一行又被人加过东西，只拨一部分控件时拨了没反应。实在写不进去的不记成已采纳，面板上说是哪一样。路径相对 `packages/`。

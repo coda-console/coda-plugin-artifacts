@@ -40,11 +40,13 @@ function Card({ remarks, page }: { remarks: Remarks; page: Page }): ReactNode {
   // 说得出在哪再出来，不先停在右上又跳过去。
   if (!chrome || !about || (!gone && at === undefined)) return null;
   const near = at && !gone ? shown(at, page) : null;
+  const { left, top } = page.box();
   return (
     <NearCard
       key={about}
       chrome={chrome}
       at={near}
+      inside={at ? `${Math.round(at.x - left)} ${Math.round(at.y - top)}` : ''}
       about={about}
       onClose={remarks.dismiss}
       reveal={(by) => (near ? remarks.clear(near.top + near.height - by) : undefined)}

@@ -1887,7 +1887,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 - `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
-- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。
+- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
 
 ### 编辑器怎么接
 
@@ -1920,7 +1920,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | --- | --- |
 | `frame()` | 露着内容的那一块；四边被外框压住多少从它的 `--ca-covered-*` 读 |
 | `layer()` | `{ near, edge }`：圈和那句话放哪、边上那几条放哪。`edge` 是盖着内容的一整块。同一个的，内容动了由 `moved()` 跟着挪；`near` 自己跟着内容滚的另给一个 |
-| `box(spot, n)` | 第 `n` 处现在画在页面哪里，滚出去的也说；认不出回答 `null`，那一处就不画 |
+| `box(spot, n)` | 第 `n` 处现在画在页面哪里，滚出去的也说；认不出回答 `null`，那一处就不画。在内容自己的滚动框里滚出去的另带 `out`（`up`、`down`、`left`、`right`，往哪边滚就出来）：不圈，写在边上 |
 | `go(spot, n)` | 点了边上那条，带人去那一处 |
 | `hidden()` | 现在别画：看着旧版本、正套着效果、还没露出来 |
 | `paint(spots)` 可选 | 自己标（文档给字加底色），这里就不画圈；`null` 收起 |

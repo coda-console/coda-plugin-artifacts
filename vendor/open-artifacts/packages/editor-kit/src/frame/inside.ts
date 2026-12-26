@@ -23,7 +23,7 @@ import {
 } from './inside-dom.ts';
 import { createFinder, flat, stampOf, wordsOf } from './inside-find.ts';
 import { createPatcher } from './inside-patch.ts';
-import { beneath, choose, fresh, isPiece, rings, type Layer, type Thing } from './inside-pick.ts';
+import { beneath, choose, fresh, isPiece, meet, outOf, rings, type Hold, type Layer, type Thing } from './inside-pick.ts';
 
 /** 引导脚本给的口子（`boot.ts` 的 HandLine）。 */
 export interface InsideLine {
@@ -106,6 +106,8 @@ interface Place {
   clip: Clip | null;
   /** 现在的位置；看不见是 null。 */
   rect: Rect | null;
+  /** 看不见，可是在里层的滚动框里滚一滚就出来。 */
+  out: Placed | null;
   /** 里面那一点现在在哪；没要是 undefined，看不见是 null。 */
   spot: Rect | null | undefined;
   node: HTMLElement | null;
@@ -122,10 +124,10 @@ interface Place {
   few?: ReturnType<typeof few> | null;
 }
 
-const place = (at: Target | null, mark = false): Place => ({ at, el: null, clip: null, rect: null, spot: undefined, node: null, dot: null, mark, covered: false, taken: false, drawn: '', screen: false, last: null });
+const place = (at: Target | null, mark = false): Place => ({ at, el: null, clip: null, rect: null, out: null, spot: undefined, node: null, dot: null, mark, covered: false, taken: false, drawn: '', screen: false, last: null });
 const round = (value: number): number => Math.round(value * 100) / 100;
 const plain = ({ x, y, width, height }: Rect): Rect => ({ x: round(x), y: round(y), width: round(width), height: round(height) });
-const placed = ({ rect, spot, taken }: Place): Placed | null => rect && { ...plain(rect), ...(spot === undefined ? {} : { spot: spot && { x: round(spot.x), y: round(spot.y), taken } }) };
+const placed = ({ rect, out, spot, taken }: Place): Placed | null => !rect ? out : { ...plain(rect), ...(spot === undefined ? {} : { spot: spot && { x: round(spot.x), y: round(spot.y), taken } }) };
 /** 在一段长度里的几成，到千分之一。 */
 const part = (value: number, from: number, size: number): number => (size > 0 ? Math.round(Math.min(1, Math.max(0, (value - from) / size)) * 1000) / 1000 : 0);
 const EVERY: Rect = { x: -1e9, y: -1e9, width: 2e9, height: 2e9 };
@@ -137,6 +139,7 @@ const away = (x: number, y: number, box: Rect): number => Math.hypot(Math.max(bo
 const solid = (color: string): number => (color === 'transparent' ? 0 : Number(/(?:\/ |^rgba\(.*, )([\d.]+)\)$/.exec(color)?.[1] ?? 1));
 /** 这样写的，人自己滚不动。 */
 const FIXED = /hidden|clip/;
+const ROLLS = /auto|scroll/;
 /** 实到这个程度，下面的就看不见了。 */
 const DENSE = 0.9;
 
@@ -401,7 +404,7 @@ export function inside(line: InsideLine): void {
       ({ position } = its);
       fixed ||= position === 'fixed';
     }
-    const scrolls = /auto|scroll/.test(css.overflowX + css.overflowY) && (el !== document.body || (top !== null && styles(top).overflowX !== 'visible'));
+    const scrolls = ROLLS.test(css.overflowX + css.overflowY) && (el !== document.body || (top !== null && styles(top).overflowX !== 'visible'));
     let tight = !empty && /^(?:block|list-item|flow-root)$/.test(css.display) && !boxed(css) && !shadowOf(el) && !matches(el, FULL);
     for (let kid = tight ? firstChild(el) : null; kid && tight; kid = nextSibling(kid)) if (isElement(kid)) tight = !matches(kid, FULL) && styles(kid).display === 'inline';
     return { by, fixed, tight, scrolls };
@@ -420,21 +423,28 @@ export function inside(line: InsideLine): void {
       const all = clip.scrolls ? wholeOf(el, box) : { x: -window.scrollX, y: -window.scrollY, width, height };
       return { rect: all, all };
     }
-    let [left, top, right, bottom] = [box.left, box.top, box.right, box.bottom];
+    let rect = { x: box.x, y: box.y, width: box.width, height: box.height };
     if (clip.tight && box.width > 0) {
-      const words = wordsBox(el);
-      if (words.width > 0) [left, right] = [Math.max(left, words.left - 2), Math.min(right, words.right + 2)];
+      const { x, width } = wordsBox(el);
+      if (width > 0) rect = meet(rect, { ...rect, x: x - 2, width: width + 4 });
     }
-    const all = clip.scrolls ? wholeOf(el, box) : { x: left, y: top, width: right - left, height: bottom - top };
+    const all = clip.scrolls ? wholeOf(el, box) : rect;
     for (const by of clip.by) {
       let edge = boxes.get(by);
       if (!edge) boxes.set(by, (edge = boxOf(by)));
-      left = Math.max(left, edge.left);
-      top = Math.max(top, edge.top);
-      right = Math.min(right, edge.right);
-      bottom = Math.min(bottom, edge.bottom);
+      rect = meet(rect, edge);
     }
-    return right > left && bottom > top && visible(el) ? { rect: { x: left, y: top, width: right - left, height: bottom - top }, all } : null;
+    return rect.width > 0 && rect.height > 0 && visible(el) ? { rect, all } : null;
+  }
+
+  /** 裁没了的一处，滚得出来的话：它整个在哪，往哪边滚。 */
+  function outside(el: Element, clip: Clip, few: Place['few']): Placed | null {
+    const box = few?.(EVERY, null) ?? boxOf(el);
+    const out = box.width > 0 && box.height > 0 && visible(el) && outOf(box, [...clip.by.map((by): Hold => {
+      const { overflowX, overflowY } = styles(by);
+      return [boxOf(by), ROLLS.test(overflowX) && by.scrollWidth > by.clientWidth, ROLLS.test(overflowY) && by.scrollHeight > by.clientHeight];
+    }), [view(), !clip.fixed, !clip.fixed]]);
+    return out ? { ...plain(box), out } : null;
   }
 
   /* ---- 跟着走 ---- */
@@ -549,10 +559,13 @@ export function inside(line: InsideLine): void {
     const [scrollX, scrollY] = [window.scrollX, window.scrollY];
     let moved = false;
     for (const one of list) {
-      const size = one.el && one.clip && isConnected(one.el) ? sizeOf(one.el, one.clip, boxes) : null;
+      const { el, clip } = one;
+      const there = el && clip && isConnected(el);
+      const size = there ? sizeOf(el, clip, boxes) : null;
       const rect = size && (one.few ? one.few(size.rect, one.mark ? null : one.node) : size.rect);
       const was = [one.rect, one.spot];
       one.rect = rect;
+      one.out = !there || rect || one.mark ? null : outside(el, clip, one.few);
       if (one.at?.spot) {
         const spot = size && inAll(size.all, one.at.spot);
         one.spot = spot && away(spot.x, spot.y, size.rect) < 1 ? spot : null;

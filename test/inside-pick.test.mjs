@@ -1,7 +1,7 @@
 // 点在一个地方选哪一样（frame/inside-pick.ts），和两边说的话怎么认（frame/inside-talk.ts）。真的浏览器里的检查见 scripts/harness-inside.mjs。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { beneath, choose, isPiece, rings } from '../vendor/open-artifacts/packages/editor-kit/src/frame/inside-pick.ts';
+import { beneath, choose, isPiece, outOf, rings } from '../vendor/open-artifacts/packages/editor-kit/src/frame/inside-pick.ts';
 import { random } from './support/random.mjs';
 import { readInside } from '../vendor/open-artifacts/packages/editor-kit/src/frame/inside-talk.ts';
 
@@ -135,9 +135,9 @@ test('框里说的话：缺了东西、不认得的不收', () => {
   for (const good of [{ kind: 'ready' }, { kind: 'pointed', at }, { kind: 'where', select: null, places: [{ id: 'a', rect }, { id: 'b', rect: null }] }, { kind: 'patched', id: 1, ok: false },
     { kind: 'down' }, { kind: 'swiped' }, { kind: 'pressed', at: [3, 4.5], on: 'empty' }, { kind: 'pressed', on: 'unsure' }, { kind: 'seen', at: [0, 12] }, { kind: 'seen', at: [] }, { kind: 'words', at: null, text: '', before: '', after: '' },
     { kind: 'pointed', at: { ...at, spot: [0.5, 1], empty: true, beside: { tag: 'a', words: '' } } }, { kind: 'ring', at, up: 1, more: true }, { kind: 'ring', at: null, up: 0, more: false }, { kind: 'pressed' },
-    { kind: 'tuck' }, { kind: 'escape' }, { kind: 'where', select: { ...rect, spot: { x: 1, y: 2, taken: false } }, places: [{ id: 'a', rect: { ...rect, spot: null } }] }]) assert.equal(readInside(good), good);
+    { kind: 'tuck' }, { kind: 'escape' }, { kind: 'where', select: null, places: [{ id: 'a', rect: { ...rect, out: 'down' } }] }, { kind: 'where', select: { ...rect, spot: { x: 1, y: 2, taken: false } }, places: [{ id: 'a', rect: { ...rect, spot: null } }] }]) assert.equal(readInside(good), good);
   for (const bad of [null, 'ready', {}, { kind: 'press' }, { kind: 'pointed', at: { ...at, n: '3' } }, { kind: 'pointed', at: { ...at, trail: [['li']] } }, { kind: 'where', select: null, places: [{ id: 'a' }] },
-    { kind: 'pressed', on: 'link' }, { kind: 'pressed', at: [1] }, { kind: 'seen' }, { kind: 'seen', at: ['1'] }, { kind: 'seen', at: Array(201).fill(1) }, { kind: 'mark', id: 'a', rect: null },
+    { kind: 'where', select: null, places: [{ id: 'a', rect: { ...rect, out: '下' } }] }, { kind: 'pressed', on: 'link' }, { kind: 'pressed', at: [1] }, { kind: 'seen' }, { kind: 'seen', at: ['1'] }, { kind: 'seen', at: Array(201).fill(1) }, { kind: 'mark', id: 'a', rect: null },
     { kind: 'pointed', at: { ...at, size: [1] } }, { kind: 'pointed', at: { ...at, wide: undefined } }, { kind: 'pointed', at: { ...at, empty: true } }, { kind: 'pointed', at: { ...at, spot: [0.5] } }, { kind: 'pointed', at: { ...at, beside: 'a' } },
     { kind: 'ring', at, up: 1 }, { kind: 'where', select: { ...rect, spot: { x: 1, y: 2 } }, places: [] }]) assert.equal(readInside(bad), undefined);
 });
@@ -159,4 +159,38 @@ test('框里说的话：长得离谱、多得离谱的也不收；手说得出�
     { kind: 'pointed', at: { ...at, trail: steps(50_000) } }, { kind: 'pointed', at: { ...at, tag: text(1e5) } }, { kind: 'pointed', at: { ...at, near: [1, text(1e5)] } },
     { kind: 'revealed', ok: true }, { kind: 'added', name: text(1e5), ok: true }, why({ whole: text(3e6) }),
   ]) assert.equal(readInside(bad), undefined, JSON.stringify(bad).slice(0, 80));
+});
+
+test('在里层的滚动框里滚出去的：往哪边滚就出来', () => {
+  const box = (x, y, width, height) => ({ x, y, width, height });
+  const hold = (at, { x = false, y = true } = {}) => [at, x, y];
+  const view = [box(0, 0, 800, 600), true, true];
+  const list = box(100, 100, 300, 200);
+  assert.equal(outOf(box(110, 400, 50, 20), [hold(list), view]), 'down', '框还在画面里，也是滚出去了');
+  assert.equal(outOf(box(110, 40, 50, 20), [hold(list), view]), 'up');
+  assert.equal(outOf(box(500, 120, 50, 20), [hold(list, { x: true, y: false }), view]), 'right');
+  assert.equal(outOf(box(20, 120, 50, 20), [hold(list, { x: true }), view]), 'left');
+  assert.equal(outOf(box(500, 400, 50, 20), [hold(list, { x: true }), view]), 'down', '两边都要滚，先说上下');
+  assert.equal(outOf(box(110, 300, 50, 20), [hold(list), view]), 'down', '正好贴着边，一点没露');
+  assert.equal(outOf(box(110, 299, 50, 20), [hold(list), view]), undefined, '露着一点就不是滚出去了');
+});
+
+test('滚不过去的不算滚出去：裁掉的、收成零高的、固定在画面外面的', () => {
+  const box = (x, y, width, height) => ({ x, y, width, height });
+  const view = [box(0, 0, 800, 600), true, true];
+  const list = box(100, 100, 300, 200);
+  assert.equal(outOf(box(500, 120, 50, 20), [[list, false, true], view]), undefined, '轮播没翻到的一张');
+  assert.equal(outOf(box(500, 400, 50, 20), [[list, false, true], view]), undefined, '往下滚得动，横着还是出不来');
+  assert.equal(outOf(box(110, 120, 50, 20), [[box(100, 100, 300, 0), true, true], view]), undefined);
+  assert.equal(outOf(box(-250, 700, 50, 20), [[box(-300, 0, 300, 600), false, true], [view[0], false, false]]), undefined, '抽屉收在外面');
+});
+
+test('套着几层的：说最外面要先滚的那一层', () => {
+  const box = (x, y, width, height) => ({ x, y, width, height });
+  const view = [box(0, 0, 800, 600), true, true];
+  const inner = [box(100, 900, 300, 200), false, true];
+  assert.equal(outOf(box(110, 700, 50, 20), [inner, view]), 'down', '在里层是往上，里层自己还在画面下面');
+  const shell = [box(0, 60, 800, 480), false, false]; // 外壳不滚，里面那一层滚
+  assert.equal(outOf(box(110, 3000, 50, 20), [[box(0, 60, 800, 480), false, true], shell, view]), 'down', '外壳裁掉的不算数：滚出来就在外壳里');
+  assert.equal(outOf(box(110, 700, 50, 20), [inner, shell, view]), undefined, '里层整个被外壳裁掉了');
 });

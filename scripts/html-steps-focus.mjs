@@ -1,6 +1,7 @@
 // 网页的焦点：助手问人看着哪、选着什么（focus），在人的画面上指几处（point）。由 harness-html.mjs 跑。
 // 圈画在网页里的封闭影子里，外面看不见：看交给框里的那一份，和截图。那句话、边上那几条在外面，直接看。
 import assert from 'node:assert/strict';
+import { TALK } from './html-sample.mjs';
 import { talking } from './html-talking.mjs';
 
 const SAY = '[data-ca-pointed] > .ca-point-say:not(.ca-point-edge)';
@@ -19,6 +20,26 @@ export function steps(h) {
   });
   const none = async () => { const now = await drawn(); return now.rings === 0 && now.say === '' && now.edges.length === 0; };
   const top = () => inside('scrollY');
+  const edge = (words) => until(`边上写着「${words}」`, async () => (await drawn()).edges.join() === words);
+  const hiding = (body, css = '') => `<!doctype html>\n<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>藏着的</title><script>${TALK}</script>\n<style>\nbody { margin: 0; font: 16px/1.6 -apple-system, sans-serif }\nmain { padding: 90px 24px }\n${css}\n</style></head>\n<body><main>\n${body}\n</main></body></html>\n`;
+  /** 圈上了，露出来的那一下也没把它收掉（手指的那一下比圈晚到）。 */
+  async function stays(what) {
+    await until(what, async () => (await drawn()).say === '看这里');
+    await sleep(600);
+    const { rings, say } = await drawn();
+    assert.deepEqual([rings, say], [1, '看这里'], '没被点开的那一下收掉');
+  }
+  /** 指着一处看不见的：算亮了，画面上什么也没有，回答里有那句提醒。 */
+  async function unseen(name, at, shot) {
+    const answer = await point(name, at, '看这里');
+    assert.equal(answer.shown, true);
+    assert.match(answer.message, /^没打开的页签、折着的、被脚本拿掉的圈不出来/);
+    await until('交给框里了', async () => (await drawn()).rings === 1);
+    await sleep(600);
+    const { say, edges } = await drawn();
+    assert.deepEqual([say, edges], ['', []]);
+    if (shot) await h.shot(shot);
+  }
   const say = async (words) => until(`亮着「${words}」`, async () => (await drawn()).say === words);
   return [
     {
@@ -118,6 +139,59 @@ export function steps(h) {
         await until('收起效果又亮', async () => (await drawn()).rings === 1);
         assert.equal((await point(name, [])).cleared, true);
         await until('助手自己收掉', none);
+      },
+    },
+    {
+      id: 'focus-tab', title: '指着没打开的页签里的：画面上什么都没有，回答里提醒一句；人打开以后自己亮出来',
+      async run() {
+        const name = await h.open(hiding("<div><button id=\"two\" onclick=\"document.getElementById('b').hidden = false; document.getElementById('a').hidden = true\">企业版</button></div>\n<section id=\"a\"><p>个人版每月十元。</p></section>\n<section id=\"b\" hidden><p>企业版每月三百元。</p></section>"));
+        await until('连上了', async () => (await ask(name)).here);
+        await unseen(name, '企业版每月三百元', '指着没打开的页签');
+        await h.touch('#two');
+        await stays('打开以后圈上了');
+      },
+    },
+    {
+      id: 'focus-fold', title: '指着折着的：画面上什么都没有，回答里提醒一句；人展开以后自己亮出来',
+      async run() {
+        const name = await h.open(hiding('<details><summary id="more">常见问题</summary><p>随时可以退款。</p></details>'));
+        await until('连上了', async () => (await ask(name)).here);
+        await unseen(name, '随时可以退款', '指着折着的');
+        await h.touch('#more');
+        await stays('展开以后圈上了');
+      },
+    },
+    {
+      id: 'focus-inner', title: '指着在网页自己的滚动框里滚出去的：边上说往哪边，点了带过去；框里滚过头换一边说',
+      async run() {
+        const rows = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => `<li>第 ${from + i} 件</li>`).join('\n');
+        // 整屏装在固定的一层里。
+        let name = await h.open(hiding(`<div id="app"><h1>待办</h1>\n<ul>\n${rows(1, 60)}\n</ul></div>`, '#app { position: fixed; inset: 0; overflow: auto; padding: 90px 24px } li { margin: 14px 0 }'));
+        await until('连上了', async () => (await ask(name)).here);
+        await point(name, '第 49 件', '看这里');
+        await edge('↓ 看这里');
+        assert.equal((await drawn()).say, '', '那句话只在边上');
+        await h.shot('指着滚动框里滚出去的');
+        await h.click(EDGE);
+        await say('看这里');
+        assert.ok((await inside("document.getElementById('app').scrollTop")) > 100);
+        assert.deepEqual((await drawn()).edges, []);
+        // 一个小框：滚出去的那一处，位置还落在画面里，正压着下面那段字。
+        name = await h.open(hiding(`<ul id="box">\n${rows(1, 24)}\n</ul>\n<p>框下面的一段字。</p>`, '#box { height: 120px; margin: 0; overflow: auto } li { height: 24px }'));
+        await until('连上了', async () => (await ask(name)).here);
+        await point(name, '第 8 件', '看这里');
+        await edge('↓ 看这里');
+        const [item, box] = await inside("['#box li:nth-child(8)', '#box'].map((one) => { const { top, bottom } = document.querySelector(one).getBoundingClientRect(); return [top, bottom]; })");
+        assert.ok(item[0] >= box[1] && item[1] < (await inside('innerHeight')), `该在小框外面、画面里面：${item}，${box}`);
+        await h.shot('指着小滚动框里滚出去的');
+        await inside("void (document.getElementById('box').scrollTop = 220)");
+        await edge('↑ 看这里');
+        await h.click(EDGE);
+        await say('看这里');
+        // 裁掉了、人滚不动的：什么都不画。
+        name = await h.open(hiding(`<ul id="box">\n${rows(1, 12)}\n</ul>`, '#box { height: 120px; margin: 0; overflow: hidden } li { height: 24px }'));
+        await until('连上了', async () => (await ask(name)).here);
+        await unseen(name, '第 8 件');
       },
     },
   ];

@@ -38,6 +38,8 @@ export interface Rect {
 export interface Placed extends Rect {
   /** 给的地方带着 `spot` 时才有；滚到里面看不见的地方、被裁掉了是 `null`。`taken`：那里现在压着别的东西了。 */
   spot?: { x: number; y: number; taken: boolean } | null;
+  /** 在网页自己的滚动框里滚出去了，现在看不见：往哪边滚就出来。这时框是它整个的，可能正压在别的东西上，也没有 `spot`；只要看得见的位置，有这一项的就不算。 */
+  out?: 'up' | 'down' | 'left' | 'right';
 }
 
 /** 指中的：一样东西，或空处的一点（`empty`，这时别的几项说的是装着这一点的那一块；`<body>` 就是整页）。 */
@@ -186,7 +188,10 @@ export type InsideSays =
   /** 按了 ⌘\，网页自己没用掉（`preventDefault`）。在指的时候也说。 */
   | { kind: 'tuck' }
   | { kind: 'mark'; id: string; rect: Rect }
-  /** 选中的、要跟的几处现在的位置，整份说；看不见是 `null`。滚出画面不算看不见，位置在视口外面。 */
+  /**
+   * 选中的、要跟的几处现在在哪，整份说。滚一滚就看得见的都有位置：整页滚出去的，框在视口外面；在里层的滚动框里滚出去的，带着 `out`。
+   * 没有东西可看的（没打开的页签、折着的、脚本拿掉了、被裁掉又滚不动的）是 `null`。
+   */
   | { kind: 'where'; select: Placed | null; places: { id: string; rect: Placed | null }[] }
   /** 人选中了几个字（在指的时候不用要也会说）：在哪一样东西里、前后各几十个字；取消了是 `at: null`。 */
   | { kind: 'words'; at: Described | null; text: string; before: string; after: string }
@@ -216,7 +221,8 @@ const isWhole = (value: unknown): boolean => isText(value, WHOLE);
 const listOf = (value: unknown, good: (one: unknown) => boolean, most = 200): boolean => Array.isArray(value) && value.length <= most && value.every((one) => good(one));
 const isRect = (data: unknown): data is Rect => ['x', 'y', 'width', 'height'].every((key) => isNumber(about(data)[key]));
 const isSpot = (data: unknown): boolean => isNumber(about(data).x) && isNumber(about(data).y) && typeof about(data).taken === 'boolean';
-const isPlaced = (data: unknown): data is Placed => isRect(data) && (about(data).spot === undefined || about(data).spot === null || isSpot(about(data).spot));
+const isPlaced = (data: unknown): data is Placed => isRect(data) && (about(data).spot === undefined || about(data).spot === null || isSpot(about(data).spot))
+  && maybe(about(data).out, (out) => ['up', 'down', 'left', 'right'].includes(out as string));
 const isPlace = (data: unknown): data is { id: string; rect: Placed | null } => isText(about(data).id) && (about(data).rect === null || isPlaced(about(data).rect));
 const isPair = (data: unknown): boolean => Array.isArray(data) && data.length === 2 && data.every(isNumber);
 const isStep = (data: unknown): data is Step => Array.isArray(data) && data.length === 3 && isText(data[0]) && isNumber(data[1]) && isNumber(data[2]);

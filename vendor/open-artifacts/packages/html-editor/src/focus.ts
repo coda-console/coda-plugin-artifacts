@@ -88,7 +88,7 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     layer: () => ({ near: layer, edge: layer }),
     box(_spot, n) {
       const at = places.get(String(n));
-      return at ? { x: at.x, y: at.y, w: at.width, h: at.height } : null;
+      return at ? { x: at.x, y: at.y, w: at.width, h: at.height, out: at.out } : null;
     },
     paint(next) {
       spots = next ?? [];
@@ -116,14 +116,18 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     pointed.moved();
   };
   let away = false; // 手指按下时四角藏着
-  let onto: string | null | undefined; // 手指按下时亮着的是哪一处
+  /**
+   * 手指按下时指着的是哪一处；一处都没有位置的算没有（null）：这一下点开了页签、折着的，才露出来的，不能又被这一下收掉。
+   * 鼠标是按下就报，排在露出来前面。
+   */
+  let onto: string | null | undefined;
   const stops = [
     page.on('heard', ({ message, shown }) => {
       if (/^(?:down|pressed|pointed)$/.test(message.kind)) watching.pressed(); // 按在框里，宿主听不见
       if (message.kind === 'ready') [seen, words] = [null, null];
       else if (message.kind === 'seen') seen = { text: shown.text, at: message.at };
       else if (message.kind === 'words') words = message.at && tools.words(shown.text, message.at, message);
-      else if (message.kind === 'down') [away, onto] = [cornersAway(), focus.point()?.id ?? null];
+      else if (message.kind === 'down') [away, onto] = [cornersAway(), [...places.values()].some(Boolean) ? focus.point()?.id ?? null : null];
       else if (message.kind === 'pressed') {
         // 画布上说不准是不是在用的一下，过一秒外框才放四角出来：藏着的时候不算。
         if (message.at && !(away && message.on === 'unsure')) {

@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pageOf } from '../plugin/lib/html/page.mjs';
 import { pageComments, pageTools, readPlace } from '../plugin/view/host/capabilities/page-comments.mjs';
-import { openPage } from '../vendor/open-artifacts/packages/html-editor/src/page.ts';
+import { inView, openPage } from '../vendor/open-artifacts/packages/html-editor/src/page.ts';
+import { createSpot } from '../vendor/open-artifacts/packages/html-editor/src/spot.ts';
 import { editorSource } from './support/editor.mjs';
 
 const { connectLinks } = await editorSource()('html-editor/src/links');
@@ -261,4 +262,28 @@ test('换过来时带着 `#…`：跑起来的第一下滚过去，以后重来�
   w.showing();
   w.showing();
   assert.deepEqual(revealed, [0]);
+});
+
+test('在网页自己的滚动框里滚出去的：框落在画面里也算看不见，贴着的条、气泡、批注的标记都不拿它的位置', async () => {
+  const w = world();
+  const rect = { x: 1, y: 2, width: 3, height: 4 };
+  assert.ok(inView(w.page, w.page.onPage(rect)));
+  assert.equal(inView(w.page, w.page.onPage({ ...rect, out: 'down' })), null);
+
+  w.page.marks('批注', { draw: () => [{ id: '1', at: { n: 3 }, look: 'mark' }] });
+  const pins = w.page.pins(() => {});
+  const spot = createSpot(w.page);
+  spot.hold({ id: 'a', anchor: pageTools.anchor(PAGE, at('<p>第一段')) });
+  await tick();
+  const told = (out) => w.says({ kind: 'where', select: null, places: w.hands.follow({ text: PAGE }).places.map(({ id }) => ({ id, rect: { ...rect, ...out } })) });
+  told({ out: 'down' });
+  assert.deepEqual([pins.placed(), spot.get().at], [[], undefined], '还没见过它在哪，先等等');
+  told({});
+  assert.deepEqual([pins.placed().length, spot.get().at], [1, { x: 11, y: 22, width: 3, height: 4 }]);
+  told({ out: 'up' });
+  assert.equal(pins.placed().length, 0);
+  await new Promise((done) => setTimeout(done, 450));
+  assert.equal(spot.get().at, null);
+  spot.stop();
+  pins.stop();
 });

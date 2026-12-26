@@ -99,8 +99,8 @@ export function wholeOf(at: object | null): Target | null {
 }
 
 /** 看得见的那一截，页面坐标；全滚出去了是 `null`，贴着它的条就收着。 */
-export function inView(page: Pick<Page, 'box'>, at: Rect | null | undefined): { x: number; y: number; w: number; h: number } | null {
-  if (!at) return null;
+export function inView(page: Pick<Page, 'box'>, at: Rect | Placed | null | undefined): { x: number; y: number; w: number; h: number } | null {
+  if (!at || ('out' in at && at.out)) return null;
   const around = page.box();
   const [x, y] = [Math.max(at.x, around.left), Math.max(at.y, around.top)];
   const [w, h] = [Math.min(at.x + at.width, around.right) - x, Math.min(at.y + at.height, around.bottom) - y];
@@ -275,7 +275,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       const placing = put(places, 'follow', PINS, {
         places: (shown) => [...marks.values()].flatMap((one) => one.draw(shown)).filter((mark) => mark.look === 'mark').map((mark, n) => ({ id: `${n}${mark.at.few ? ' few' : ''}`, at: mark.at })),
         moved(places) {
-          at = [...places].flatMap(([id, rect]) => (rect ? [{ few: id.endsWith(' few'), rect }] : []));
+          at = [...places].flatMap(([id, rect]) => (rect && !rect.out ? [{ few: id.endsWith(' few'), rect }] : []));
           moved();
         },
       });

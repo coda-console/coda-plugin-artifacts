@@ -15,6 +15,8 @@ export interface NearCardProps {
   chrome: Chrome;
   /** `null`：说的是整份，或没有东西可贴了。 */
   at: NearSpot | null;
+  /** 内容在另一个框里、位置要等它报来的才给：那一处在内容里的位置，内容整个挪了不算变。转屏以后等它变了再量一次。 */
+  inside?: string;
   /** 说的是哪一样：换了才重新看有没有被盖住。 */
   about: string;
   onClose(): void;
@@ -27,6 +29,8 @@ export interface NearCardProps {
 
 /** 屏幕上边至少留出这么高（顶上那排名字牌）。 */
 const TOP_CLEAR = 60;
+/** 转屏以后量过一次，再等它换位置最多等多久，毫秒：内容在另一个框里的，新的位置晚一点才报来，头一次量的是转以前的。只再量一次，后面是人在滚。 */
+const TURNED_MS = 1000;
 
 /** 卡片最多多高：页面的六成，键盘上来时不超过看得见的那一截。 */
 function useRoom(): number {
@@ -44,9 +48,12 @@ function useRoom(): number {
   return room;
 }
 
-export function NearCard({ chrome, at, about, onClose, reveal, lift, children }: NearCardProps): ReactNode {
+export function NearCard({ chrome, at, inside, about, onClose, reveal, lift, children }: NearCardProps): ReactNode {
   const [host, setHost] = useState<HTMLElement | null>(null);
   const marker = useRef<HTMLDivElement>(null);
+  /** 转屏以后量过了，等新的位置，到这时为止；再量一次的办法。 */
+  const waits = useRef(-Infinity);
+  const again = useRef<(() => void) | null>(null);
   const latest = useRef({ onClose, reveal, lift });
   latest.current = { onClose, reveal, lift };
   const room = useRoom();
@@ -75,6 +82,7 @@ export function NearCard({ chrome, at, about, onClose, reveal, lift, children }:
     if (!host || !host.closest('.cc-touch')) return;
     let frame = 0;
     let gone = false;
+    let wide = window.innerWidth;
     const measure = (): { by: number; top: number } | null => {
       const spot = marker.current?.getBoundingClientRect();
       const card = host.parentElement?.getBoundingClientRect();
@@ -85,6 +93,8 @@ export function NearCard({ chrome, at, about, onClose, reveal, lift, children }:
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(async () => {
         const by = measure()?.by ?? 0;
+        if (wide !== window.innerWidth) waits.current = performance.now() + TURNED_MS;
+        wide = window.innerWidth;
         const there = by > 1 ? latest.current.reveal?.(by) : true;
         if (!latest.current.lift || (await there) === false || gone) return;
         const left = measure();
@@ -94,14 +104,22 @@ export function NearCard({ chrome, at, about, onClose, reveal, lift, children }:
     const observer = new ResizeObserver(check);
     observer.observe(host);
     window.visualViewport?.addEventListener('resize', check);
+    again.current = check;
     check();
     return () => {
       gone = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.visualViewport?.removeEventListener('resize', check);
+      again.current = null;
     };
   }, [host, about]);
+
+  useEffect(() => {
+    if (performance.now() >= waits.current) return;
+    waits.current = -Infinity;
+    again.current?.();
+  }, [inside]);
 
   return (
     <>

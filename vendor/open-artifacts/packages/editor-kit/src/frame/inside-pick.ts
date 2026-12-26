@@ -1,5 +1,5 @@
 // 已修改（Coda Artifacts）：新增文件。点在一个地方，指的是哪一样东西，还是空着的一点。见 vendor/open-artifacts/CHANGES.md。
-import type { Rect } from './inside-talk.ts';
+import type { Placed, Rect } from './inside-talk.ts';
 
 /** 点到的那一层，或它外面的一层，长什么样。 */
 export interface Thing {
@@ -162,4 +162,30 @@ export function rings(boxes: (Rect | null)[]): number[] {
 export function fresh(): (next: string) => boolean {
   let said: string | null = null;
   return (next) => next !== said && ((said = next), true);
+}
+
+/** 两块都占着的那一块；不挨着的宽或高不到零。 */
+export function meet(a: Rect, b: Rect): Rect {
+  const [x, y] = [Math.max(a.x, b.x), Math.max(a.y, b.y)];
+  return { x, y, width: Math.min(a.x + a.width, b.x + b.width) - x, height: Math.min(a.y + a.height, b.y + b.height) - y };
+}
+
+/** 会裁掉它的一层，和人在这一层里横着、竖着滚不滚得动。 */
+export type Hold = [box: Rect, across: boolean, along: boolean];
+
+/**
+ * 被外面几层（从里往外）裁没了的一处，往哪边滚就出来。几层都要滚的，说最外面那一层的：里层自己也还没露出来。
+ * 有一层滚不过去（`overflow: hidden` 裁掉的、收成零高的）就出不来，是 `undefined`；没被裁没的也是。
+ */
+export function outOf(at: Rect, holds: readonly Hold[]): Placed['out'] {
+  let out: Placed['out'];
+  for (const [box, across, along] of holds) {
+    const seen = meet(at, box);
+    const [wide, high] = [seen.width <= 0, seen.height <= 0];
+    if (!(box.width > 0 && box.height > 0) || (wide && !across) || (high && !along)) return undefined;
+    if (high) out = at.y < box.y ? 'up' : 'down';
+    else if (wide) out = at.x < box.x ? 'left' : 'right';
+    at = wide || high ? box : seen; // 没露着的，滚出来以后在这一层里
+  }
+  return out;
 }
