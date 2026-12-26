@@ -186,7 +186,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 | type | 字段 | 说明 |
 | --- | --- | --- |
-| `reset` | `epoch, seq` | 续不上：视图重新取 `/snapshot`，按它的位置再连。连上时至多一条，在第一个 `ping` 之后 |
+| `reset` | `epoch, seq` | 续不上：视图重新取 `/snapshot`，按它的位置再连。连上时至多一条，在第一个 `ping` 之后；记录整本换掉时也发一条，随后流结束（第 17 节） |
 | `change` | `epoch, seq, actor, session, origin, changes, hashes, version` | 一批改动。`version` 是记上这一批之后的版本号，可以直接当提交的依据（第 14 节）；外部改动的这条在记进 `ops.jsonl` 之前就推（和内存一起变，快照的内容才对得上序号），`version` 是这次合并编好的号；记不进时快照的号还是原来的，拿事件里的号当依据会回 409 `stale`。`actor` 为 `person`、`agent` 或 `external`（外部改了文件后重新载入）。`changes` 是「路径 → 新文档或 null」，与 OA 的 `DbChangeEvent.changes` 相同 |
 | `conflict` | `epoch, seq, path, id, mine, theirs` | 外部改动覆盖了内存里没写回的修改。`id` 是元素 id（`board/meta` 等不是元素的为 null），`mine` 是被覆盖的内存版本，`theirs` 是文件里的版本（已生效）。外壳据此提示「外部改动覆盖了你对某元素的修改」 |
 | `status` | `epoch, seq, problem` | 文件状态变了：`problem` 为 `{ code, message, tooLarge? }` 或 `null`（恢复；`tooLarge` 见第 4 节 `bad_file`）。`code` 有：`bad_file`（外部改成了读不了的内容）；`missing`（文件或所在目录不在了）；`outside_workspace`（路径核对不过，见第 1 节）；`too_many_elements`（合并后超过元素上限，暂停写回）；`unwritable`（合并后超过能读回的大小上限，暂停写回）；`write_failed`（写回出错）；`log_failed`（有外部改动或冲突还没记进 `ops.jsonl`，内存已跟上文件；全部补记上才清除）。除 `log_failed` 外都不写盘，内存里的改动留着，问题解除后再写回 |
@@ -405,7 +405,7 @@ await buffer.flush(id);                                // 现在就走一次写�
 const off = buffer.onRelease((id) => {});              // 文件释放（空闲、关闭）时调用；回答取消的函数
 await buffer.recorded({ session, path });              // 只看记录、不载入：→ 登记信息 | null；没载入过、又有能自动接的上一份时先打开接上（第 17 节）
 await buffer.predecessor(id);                          // → { threads, versions } | null：等人点的上一份（第 17 节）
-await buffer.carry(id);                                // 接过来，现有的事件流都断开；接不上抛 conflict
+await buffer.carry(id);                                // 接过来，现有的事件流都先收到 reset 再断开；接不上抛 conflict
 const off = buffer.onReplace((id) => {});              // 记录整本换掉的那一刻调用，里面不能有等待；读进内存的旧内容在这里丢
 const off = buffer.onCommit(({ id, format, version, changes, item }) => {}); // 内存里的文档变了，在同一段同步代码里调用；回答取消的函数。version：第几版（没产生版本、版本记录读不了为 null）；
 // changes：[{ path, before, after }]，载入时补的那一版 before 里的大字段只是引用（blobs.mjs），要用的自己解开；item：归属的条目，没有为 null
@@ -2087,7 +2087,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `POST /files/<编号>/carry` | `{}`：接上了。接不上报 `conflict`，`message` 是给人看的原因：这当口有变化，或者这里还有没存上的改动 |
 
 - 在左上名字点开的那一层里、版本下面占一行：`另一个会话里还有 3 条批注、12 个版本`，后面一颗 `接过来`（`plugin/view/host/carry.mjs`，经 `file` 能力的 `carry` 交给外框）。打开文件时、点开名字时各问一次，问不到就照上一次的。
-- 点了不弹东西：模块断开这个文件的事件流，页面自己连上，看到纪元（`epoch`）换了就全部重取，批注和版本当场出来。没接上就在这一行原地写原因。
+- 点了不弹东西：模块往这个文件的事件流里发 `reset` 再断开（只断开的话，页面会亮一下「和插件断开了」），页面马上重取快照、再连上，看到纪元（`epoch`）换了就全部重取，批注和版本当场出来。没接上就在这一行原地写原因。
 
 ### 抄什么
 

@@ -51,6 +51,7 @@ export const QUICK_STEPS = {
       'offline', // 断线接着打字，连上后补齐
       'switch', // 最后几个字没存就换文件，内容不丢
       'click-again', // 从会话里再点一次同一份，打得开
+      'carry', // 别的会话里留下的批注和版本，点一下接过来
       'versions', // 版本里回到这一版
       'panel', // 调整面板看效果、采纳、写进文件
       'focus-put-away', // 助手问得到选着的；指的亮得出来，收得掉
@@ -64,6 +65,7 @@ export const QUICK_STEPS = {
       'remark-agent', // 交给助手，改了、回了，能回到这条之前
       'chrome-swipe', // 划一下四角让开、不自己回来，点空处出来
       'offline', // 断线接着打字，连上后补齐
+      'carry', // 别的会话里留下的批注和版本，点一下接过来
       'versions', // 版本里回到这一版
       'panel', // 调整面板看效果、采纳、写进文件
       'focus-put-away', // 助手问得到选着的；指的亮得出来，收得掉

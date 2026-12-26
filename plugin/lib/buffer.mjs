@@ -1846,6 +1846,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         if (one.dirty.size > 0 || one.unlogged.length > 0 || one.problem !== null) throw new BufferError('conflict', '这里还有没存上的改动，存上以后再点');
         const take = await findPredecessor(state, one.meta, await textOf(one.meta));
         if (!take) throw new BufferError('conflict', CHANGED);
+        // 先说一声续不上，再断：页面马上重取，不当成和插件断了线、把「断开了」亮一下。
+        for (const { client } of one.clients) client.send({ type: 'reset', epoch: one.epoch, seq: one.seq });
         one.close();
         // 关掉和重新载入之间没有等待：这时来的都等着新的这一份。
         await reload(id, take);

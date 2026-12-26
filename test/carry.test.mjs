@@ -455,11 +455,11 @@ test('点的时候开着的页面：流断开，重新连上就是新的一份�
   await env.write('s1', '定稿');
   await env.boot();
   await env.open('s2');
-  let ended = false;
-  await env.buffer.connect(env.ids.s2, {}, { send() {}, end() { ended = true; } });
+  const heard = [];
+  await env.buffer.connect(env.ids.s2, {}, { send: ({ type }) => heard.push(type), end: () => heard.push('结束') });
   const answers = await Promise.all([click(env), click(env)]);
   assert.deepEqual(answers.map((one) => one.status), [200, 409]);
-  assert.equal(ended, true);
+  assert.deepEqual(heard.slice(-2), ['reset', '结束'], '先叫页面重取再断，页面才不说「和插件断开了」');
   assert.deepEqual(await env.listed('s2'), ['一条']);
 });
 
