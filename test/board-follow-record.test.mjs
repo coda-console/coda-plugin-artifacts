@@ -1,10 +1,11 @@
 // 指着几个字的批注和版本记录对得上：账写不成、记录读不了、进程停在中间、关着的时候文件被改，位置都照版本记录补齐，一版不漏。
 // 账上的 followed 说这些位置照的是文件第几版（docs/module-api.md 第 10 节）。
 import assert from 'node:assert/strict';
-import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
+import { readFile, readdir, stat, unlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { forgetBlobs } from '../plugin/lib/blobs.mjs';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
@@ -52,11 +53,14 @@ async function around(env, at, left, right) {
   const { start, end } = locate(text, (await anchors(env))[at]);
   return text.slice(Math.max(0, start - left), end + right);
 }
-const again = async (t, env) => {
-  await env.buffer.close();
+const open = async (t, env) => {
   const next = Object.assign(await reopen(env), { file: env.file });
   t.after(() => next.buffer.close().catch(() => {}));
   return next;
+};
+const again = async (t, env) => {
+  await env.buffer.close();
+  return open(t, env);
 };
 const quietly = async (t, run) => {
   const warned = [];
@@ -69,20 +73,191 @@ const quietly = async (t, run) => {
   return warned;
 };
 
-test('账写不成：列出来的照样是跟过的；之后哪一次写账都把它带上', async (t) => {
+/** 从现在起页面收到的「批注变了」：每次的 rev。 */
+async function heard(t, env) {
+  const revs = [];
+  t.after(await env.buffer.connect(env.id, {}, { send: (event) => event.type === 'comments' && revs.push(event.rev), end() {} }));
+  return revs;
+}
+const move = (env, x) => person(env, [{ op: 'update', path: 'elements/wn', patch: { x } }]);
+/** 旧版本写过一次的账：它不认得 followed，写盘时丢了。`at`：那次写盘的时刻，不给就是现在。 */
+async function legacy(env, { followed: _followed, ...ledger }, at) {
+  await writeFile(ledgerPath(env), JSON.stringify(ledger));
+  if (at) await utimes(ledgerPath(env), at, at);
+}
+
+test('账写不成：页面照样知道、拿到的是跟过的；能写了以后，下一次改动（哪怕没碰到它）就补进盘上', async (t) => {
   const env = await board(t);
   await about(env, '二：同意');
-  assert.equal((await ledgerOf(env)).followed, await versionOf(env));
+  const { rev, followed } = await ledgerOf(env);
+  assert.equal(followed, await versionOf(env));
+  const revs = await heard(t, env);
   const fixed = failRename(ledgerPath(env));
   const warned = await quietly(t, async () => {
     await retext(env, '一：同意\n三：再议');
     assert.deepEqual(await points(env), { words: null, said: '二：同意', lost: true });
+    await move(env, 1300); // 还写不成：位置没变，不再说一遍
+    assert.deepEqual([(await env.comments.list(env.id)).rev, revs], [rev + 1, [rev + 1]]);
   });
   fixed();
-  assert.match(warned.join('\n'), /批注没跟上这次改动/);
-  assert.equal((await stored(env))[0].lost, undefined, '盘上还是老的');
+  assert.equal(warned.filter((line) => /没写进账，下一次改动再写/.test(line)).length, 2);
+  assert.deepEqual([(await stored(env))[0].lost, (await ledgerOf(env)).rev], [undefined, rev], '盘上还是老的');
+  await move(env, 1400);
+  const { rev: listed } = await env.comments.list(env.id);
+  const now = await ledgerOf(env);
+  assert.deepEqual([anchorsIn(now.threads)[0].lost, now.rev, now.followed, listed, revs], [true, rev + 1, await versionOf(env), rev + 1, [rev + 1]]);
+  // 写自己的一句也会把落下的带上。
+  const again = failRename(ledgerPath(env));
+  await quietly(t, async () => {
+    await retext(env, NOTE);
+    await anchors(env);
+  });
+  again();
   await env.comments.create(env.id, onElement(['e3'], '别处说一句'));
-  assert.deepEqual([(await stored(env))[0].lost, (await ledgerOf(env)).followed], [true, await versionOf(env)]);
+  assert.deepEqual([(await stored(env))[0].lost, (await ledgerOf(env)).rev, revs], [undefined, rev + 3, [rev + 1, rev + 2, rev + 3]]);
+});
+
+test('账写不成就重开：补出来的 rev 和页面见过的对得上，一个 rev 只说一份', async (t) => {
+  const env = await board(t);
+  await about(env, '二：同意');
+  const { rev } = await ledgerOf(env);
+  const fixed = failRename(ledgerPath(env));
+  let seen;
+  await quietly(t, async () => {
+    await retext(env, '一：同意\n二：不同意\n三：再议');
+    await move(env, 1300);
+    await retext(env, '一：同意\n三：再议');
+    seen = await env.comments.list(env.id);
+  });
+  assert.equal(seen.rev, rev + 2);
+  const next = await again(t, env);
+  fixed();
+  assert.deepEqual(await next.comments.list(next.id), seen);
+  assert.equal((await ledgerOf(next)).rev, rev, '只是打开看看，不写盘');
+  await move(next, 1400);
+  assert.deepEqual(await next.comments.list(next.id), seen);
+  assert.deepEqual([(await stored(next))[0].lost, (await ledgerOf(next)).rev], [true, rev + 2]);
+});
+
+// 进程停在「改动进了版本记录、还没写回文件」：文件停在老的那一版。`prepare` 在关了以后、重开之前动文件或账。
+async function halfway(t, env, edit, prepare) {
+  await env.buffer.flush(env.id);
+  await anchors(env);
+  const ledger = await ledgerOf(env);
+  const stuck = failRename(env.file);
+  await edit();
+  await anchors(env);
+  await assert.rejects(env.buffer.close(), /没写回/);
+  stuck();
+  await prepare(ledger);
+  return open(t, env);
+}
+
+test('没写回文件的几版，重开时接回来：记了版本的账不多挪一遍；没记版本的账从写它时文件的那一版往后补', async (t) => {
+  const texts = ['一：同意\n二：不同意\n三：再议', '二：不同意\n一：同意\n三：再议'];
+  for (const [what, prepare] of [
+    ['记了版本的账', () => {}],
+    ['没记版本的账', legacy],
+    ['没记版本的账，文件里又改了别处', async (env, ledger) => {
+      await legacy(env, ledger);
+      const value = JSON.parse(await readFile(env.file, 'utf8'));
+      value.items.find((item) => item.id === 'e3').text = '外面改的';
+      await writeFile(env.file, JSON.stringify(value, null, 2));
+    }],
+  ]) {
+    const env = await board(t);
+    await about(env, '二：同意');
+    const { rev, followed } = await ledgerOf(env);
+    const next = await halfway(t, env, async () => {
+      for (const text of texts) await retext(env, text);
+    }, (ledger) => prepare(env, ledger));
+    const listed = await next.comments.list(next.id);
+    assert.equal(listed.rev, rev + 2, `${what}：两版各挪一次`);
+    assert.deepEqual(await points(next), { words: '二：不同意', said: '二：同意', lost: false }, what);
+    assert.equal(await around(next, 0, 9, 1), '二：不同意\n', what);
+    await move(next, 1300);
+    assert.deepEqual(await next.comments.list(next.id), listed, what);
+    const now = await ledgerOf(next);
+    assert.deepEqual([now.rev, anchorsIn(now.threads)], [rev + 2, anchorsIn(listed.threads)], what);
+    assert.ok(now.followed >= followed + 2, `${what}：写进账时记下是第几版`);
+  }
+});
+
+test('没记版本的账：头一件事是回一句、只看看就关、跟过却写不成、写它以后旧版本里又改过、载入时记录正好读不了，都补得齐，rev 不回头', async (t) => {
+  const texts = ['一：同意\n二：不同意\n三：再议', '二：不同意\n一：同意\n三：再议'];
+  const right = { words: '二：不同意', said: '二：同意', lost: false };
+  const start = async () => {
+    const env = await board(t);
+    await env.buffer.flush(env.id);
+    return Object.assign(env, { made: await about(env, '二：同意') });
+  };
+  const change = async (env) => {
+    for (const text of texts) await retext(env, text);
+  };
+
+  // 有没写回的两版，模块重启后头一件事是助手回一句（文件还没打开过）。
+  const replied = await start();
+  const files = await halfway(t, replied, () => change(replied), async (ledger) => {
+    await legacy(replied, ledger);
+    const buffer = createBuffer({ host: replied.mock.host, state: replied.state, writeDelayMs: 5 });
+    const comments = createComments({ host: replied.mock.host, state: replied.state, buffer });
+    await comments.reply(replied.id, replied.made.id, '改好了', { kind: 'agent' });
+    await buffer.close();
+  });
+  assert.deepEqual([await points(files), (await files.comments.list(files.id)).threads[0].messages.length], [right, 2]);
+
+  // 打开看看就关：没有新改动，账不写盘。再开、再看还是一样。
+  const looked = await start();
+  let next = await halfway(t, looked, () => change(looked), (ledger) => legacy(looked, ledger));
+  const listed = await next.comments.list(next.id);
+  next = await again(t, next);
+  assert.equal((await ledgerOf(next)).followed, undefined);
+  assert.deepEqual([await next.comments.list(next.id), await points(next)], [listed, right]);
+
+  // 重开以后的改动跟过了、推过了，账一次都没写成，进程又没了。
+  const stuck = await start();
+  await stuck.buffer.close();
+  await legacy(stuck, await ledgerOf(stuck));
+  next = await again(t, stuck);
+  const fixed = failRename(ledgerPath(stuck));
+  let seen;
+  await quietly(t, async () => {
+    await change(next);
+    seen = await next.comments.list(next.id);
+  });
+  next = await again(t, next);
+  fixed();
+  assert.deepEqual([await next.comments.list(next.id), await points(next)], [seen, right]);
+
+  // 旧版本写完账以后又改了两版（旧版本不跟）。
+  const older = await start();
+  const ledger = await ledgerOf(older);
+  const { mtime } = await stat(ledgerPath(older));
+  await change(older);
+  await anchors(older);
+  await older.buffer.close();
+  await legacy(older, ledger, mtime);
+  next = await again(t, older);
+  assert.deepEqual([(await next.comments.list(next.id)).rev, await points(next)], [ledger.rev + 2, right]);
+
+  // 也是这样的账，载入时版本记录正好读不了；读得了以后头一件事是助手回一句。
+  const blind = await start();
+  const before = await ledgerOf(blind);
+  const { mtime: when } = await stat(ledgerPath(blind));
+  await change(blind);
+  await anchors(blind);
+  await blind.buffer.close();
+  await legacy(blind, before, when);
+  const unread = failRead(join(blind.state, 'files', blind.id, 'ops.jsonl'));
+  const warned = await quietly(t, async () => {
+    next = await open(t, blind);
+    await next.comments.list(next.id);
+  });
+  unread();
+  assert.match(warned.join('\n'), /批注没补上落下的改动/);
+  await next.comments.reply(next.id, blind.made.id, '改好了', { kind: 'agent' });
+  assert.deepEqual([(await next.comments.list(next.id)).rev, await points(next)], [before.rev + 3, right], '两版各挪一次，再加这一句');
+  assert.equal((await ledgerOf(next)).followed, before.followed + 2);
 });
 
 test('账写不成、又出了几版、进程没了：重开照版本记录一版一版补上', async (t) => {

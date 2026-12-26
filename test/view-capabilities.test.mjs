@@ -111,7 +111,7 @@ test('批注刷新失败后补上：记住还没读到的版本，失败了过�
   assert.deepEqual((await view.capability.list()).map((thread) => thread.id), [created.id, second.id]);
 });
 
-test('重连时路上还有一次早先的列出：它的回答不算最新，补问的那次没成也接着再问，不留着旧的', async (t) => {
+test('重连时路上还有一次早先的列出：它的回答不算最新，补问的那次没成也接着再问，不留着旧的；模块重启过、版本号退回去了也以它为准', async (t) => {
   const asked = [];
   const real = globalThis.fetch;
   globalThis.fetch = (input) => {
@@ -123,18 +123,37 @@ test('重连时路上还有一次早先的列出：它的回答不算最新，�
     view.close();
     globalThis.fetch = real;
   });
-  let shown = null;
-  view.capability.onChange((threads) => { shown = threads[0].id; });
+  const shown = []; // 交给编辑器的每一份
+  view.capability.onChange((threads) => shown.push(threads[0].id));
+  const latest = (id, what) => waitFor(() => shown.at(-1) === id, what);
   view.take({ type: 'comments', rev: 1 });
   // 问出去以后断过：这中间到了第 2 版，没有事件说起。
-  view.take({ type: 'snapshot' });
+  view.take({ type: 'snapshot', epoch: '甲' });
   asked[0].answer(1);
   await waitFor(() => asked.length === 2, '补问一次');
-  assert.equal(shown, '第 1 版');
+  assert.deepEqual(shown, ['第 1 版']);
   asked[1].lose();
   await waitFor(() => asked.length === 3, '没成，接着再问');
   asked[2].answer(2);
-  await waitFor(() => shown === '第 2 版', '列出最新的');
+  await latest('第 2 版', '列出最新的');
+  // 又断过，模块没重启：答的还是第 2 版，不再交一遍（刚写下、还没列出来的一条不会被它盖掉）。
+  view.take({ type: 'snapshot', epoch: '甲' });
+  await waitFor(() => asked.length === 4, '重连后再问');
+  asked[3].answer(2);
+  view.take({ type: 'comments', rev: 3 });
+  await waitFor(() => asked.length === 5, '有新的');
+  asked[4].answer(3);
+  await latest('第 3 版', '接着往前');
+  // 模块重启过，推过却没写进盘的没了：号比手里的小，也以它现在回答的为准，之后接着往前。
+  view.take({ type: 'snapshot', epoch: '乙' });
+  await waitFor(() => asked.length === 6, '重启后再问');
+  asked[5].answer(1);
+  await latest('第 1 版', '照模块现在的');
+  view.take({ type: 'comments', rev: 2 });
+  await waitFor(() => asked.length === 7, '又变了');
+  asked[6].answer(2);
+  await latest('第 2 版', '接着往前');
+  assert.deepEqual(shown, ['第 1 版', '第 2 版', '第 3 版', '第 1 版', '第 2 版']);
 });
 
 test('history 能力：默认只列这一页会话的版本（OA 的形状），切到全部；读一版、diff、恢复都经模块，改动后通知重新列出', async (t) => {

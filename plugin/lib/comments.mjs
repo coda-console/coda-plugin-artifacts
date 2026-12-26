@@ -1,6 +1,6 @@
 // 批注：每个文件的线程存在状态目录的 files/<编号>/comments.json（{ rev, threads, rounds?, queue?, writers?, reached?, followed? }，先写临时文件再改名；结构和校验在 ledger.mjs），
 // 线程形状照 OA 的 CommentThread（runtime/src/capabilities.ts）：anchor、label、detail、location、status、resolvedBy、agent、messages。
-// 同一文件的改动排成一队；写盘后经缓冲层的事件流推一条 { type: 'comments', rev }，打开这个文件的视图据此重新列出（docs/module-api.md 第 10 节）。
+// 同一文件的改动排成一队；写盘后（跟着文件的改动挪位置的不等写盘）经缓冲层的事件流推一条 { type: 'comments', rev }，打开这个文件的视图据此重新列出（docs/module-api.md 第 10 节）。
 // 发给 agent：用 host.tell 把一段纯文本（deliveryText，不超过 4000 字）交给会话，每次投递记一行 files/<编号>/deliveries.jsonl
 // （jsonl.mjs 追加；读只读最近 RECENT_DELIVERIES 行），记下后经事件流推一条 { type: 'deliveries', rev }，所有打开这个文件的页面重新取送达状态；
 // 成功后线程的 agent 状态是 delivered，agent 用插件工具回复后是 replied（tools.mjs）。发到的会话（to）可以不是视图所在的会话（session），
@@ -13,7 +13,7 @@
 // 「发给助手」和队列的交出是同一段实现（handOut）；撤回、助手的写入、交出的落账是同一个文件队列里的任务，所以撤回和助手的第一笔写入只会有一个先到。说明见 docs/module-api.md 第 10 节「待交队列」。
 import { parseJson } from './json.mjs';
 import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { blobStore } from './blobs.mjs';
@@ -240,7 +240,9 @@ function dequeue(book, threadId) {
 export function createComments({ host, state, buffer, permit = mayDo }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
   const runtime = runtimeFor(buffer, state);
-  const files = new Map(); // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）
+  // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed?, unsaved? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）。
+  // `unsaved`：批注跟着改动走过了，盘上的账还没跟上（没写成，或是载入时补的）。
+  const files = new Map();
   const queues = new Map(); // 文件编号 → 排在最后的改动
   const following = new Map(); // 文件编号 → 排着的最后一次「批注跟着改动挪」；读线程的先等它（不会失败）
   const passed = new Map(); // 文件编号 → 队列里「跟着改动挪」走到了第几版；这个进程里还没出过新版本的没有
@@ -291,16 +293,24 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     queues.set(id, run.catch(() => {}));
     return run;
   }
+  /** 写账只有这一个出口（在队列里叫）：先过 checkLedger，写出的账一定读得回来。 */
+  async function writeBook(id, book) {
+    const next = checkLedger(buildLedger(book));
+    await writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n');
+    return next;
+  }
   /**
    * 在队列里改一个文件的线程、条目和待交队列：`fn(threads, rounds, book, { rev })` 在副本上改，回答结果；写盘成功才生效，涨 rev 并推事件。
    * `rounds` 是账（线程编号 → 轮次的数组）；`book`：{ queue, writers, reached }，待交队列（数组，按顺序）、线程的写者（线程编号 → 会话）、
    * 旧线程上记下的到过的话（线程编号 → 消息编号，这里统一补记）；`rev` 是这次改完之后的版本号。
    * 事件：默认推 `{ type: 'comments', rev }`（线程变了）；队列的内容变了另推 `{ type: 'queue', rev }`；`comments: false` 是只动队列的改动，不推 comments 事件。
    * `idempotent: true`：这次改动要是什么都没改，不写盘、不涨 rev、不推事件（回答的 rev 取现在的）。
-   * 写盘之前先过 checkLedger：写出的账一定读得回来，写不出合法账的改动不落盘（抛错，账不动）。
+   * 写不出合法账的改动不落盘（writeBook 抛错，账不动）。
    */
   async function mutate(id, fn, { comments = true, idempotent = false } = {}) {
     const current = await load(id);
+    // 没记 followed 的账，载入时版本记录正好读不了：写过一次就认不出它照的是第几版了，写之前再补一回。
+    if (current.followed === undefined) await catchUp(id, current, passed.get(id)).catch(() => {});
     const threads = structuredClone(current.threads);
     const rounds = structuredClone(current.rounds ?? {});
     const book = { queue: structuredClone(current.queue ?? []), writers: structuredClone(current.writers ?? {}), reached: structuredClone(current.reached ?? {}) };
@@ -317,8 +327,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     // idempotent：什么都没改（重复撤回、放进已经在队列里的、移出不在队列里的）就什么都不做：不写盘、不涨 rev、不推事件；回答里的 rev 是现在的。
     if (idempotent && whole() === before) return structuredClone({ ...result, rev: current.rev });
     const followed = await followedAt(id, current, threads);
-    const next = checkLedger(buildLedger({ rev: current.rev + 1, threads, rounds, queue: book.queue, writers: book.writers, reached: book.reached, followed }));
-    await writeAtomic(commentsPath(id), JSON.stringify(next, null, 2) + '\n');
+    const next = await writeBook(id, { rev: current.rev + 1, threads, rounds, queue: book.queue, writers: book.writers, reached: book.reached, followed });
     current.rev = next.rev;
     current.threads = threads;
     current.rounds = rounds;
@@ -326,6 +335,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     current.writers = book.writers;
     current.reached = book.reached;
     current.followed = followed;
+    current.unsaved = false;
     if (comments) buffer.publish(id, { type: 'comments', rev: next.rev });
     if (JSON.stringify(book.queue) !== queueBefore) buffer.publish(id, { type: 'queue', rev: next.rev });
     return structuredClone(idempotent ? { ...result, rev: next.rev } : shownThread(result));
@@ -371,8 +381,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   };
 
   // ---- 文件的内容变了：指着里面几个字的批注跟着挪 ----
-  // 位置记在账里，账另记它们照的是文件第几版（followed）：位置和版本总是一对。改动来了先挪内存里的，再写盘；写不成不退，
-  // 之后哪一次写账都会带上，进程没了就在下次载入时从盘上记的那一版往后，照版本记录补（catchUp）。
+  // 位置记在账里，账另记它们照的是文件第几版（followed）：位置和版本总是一对。改动来了先挪内存里的、告诉页面，再写盘；写不成不退，
+  // 下一次改动来了再写，进程没了就在下次载入时从盘上记的那一版往后，照版本记录补（catchUp）。没记的账自己认（basedOn）。
+  // 一版里有挪了的，rev 就加一，写没写成都加：一个 rev 只说一份位置。补的时候一版一版走，加得一样多，重开以后的 rev 不会比页面见过的小。
 
   /** 这个格式的这条批注指着的东西会不会挪。 */
   const moves = (format, thread) => format.tracksAnchor?.(thread.location) !== false;
@@ -411,20 +422,35 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     return next.some((thread, at) => thread !== threads[at]) ? next : threads;
   }
 
+  /** `book` 里的位置走过一版（`version` 为 null：没产生版本、记录读不了，不知道是第几版，账上的版本不动）。 */
+  async function walk(id, format, book, { version, changes, item }) {
+    const threads = await stepped(id, format, book.threads, changes, item);
+    if (version !== null) book.followed = version;
+    if (threads !== book.threads) Object.assign(book, { threads, rev: book.rev + 1, unsaved: true });
+  }
+
   /** 照版本记录把 `book` 里的位置一版一版补到 `until`（不给就是记录里最新的一版）。记录读不了抛错，`book` 停在补到的那一版。 */
   async function catchUp(id, book, until) {
-    if (book.followed === undefined) return;
     const format = await formatIn(id);
-    if (!format?.followAnchor) return;
-    const { versions, head } = await readHistory(state, id, format);
+    if (!format?.followAnchor || !book.threads.some((one) => moves(format, one))) return;
+    const history = await readHistory(state, id, format);
+    const { versions, head } = history;
+    book.followed ??= await basedOn(id, history);
     const last = until ?? head;
     for (const { v, item, entries } of versions) {
-      if (v <= book.followed || v > last) continue;
-      book.threads = await stepped(id, format, book.threads, entries, item);
-      book.followed = v;
+      if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries, item });
     }
     // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（step）。
     book.followed = last;
+  }
+
+  /**
+   * 没记 followed 的账（不认得这个键的旧版本写过一次就会丢掉它）照的是第几版：写它那一刻，磁盘上的文件是第几版，从写回标记的时刻认。
+   * 只看账和版本记录，什么时候认、认几回都一样。认早一版不要紧，走过的那一版再走一遍不会多挪；它之前没有标记的当作照的是最新一版。
+   */
+  async function basedOn(id, { marks, head }) {
+    const { mtimeMs } = await stat(commentsPath(id));
+    return marks.findLast(({ at }) => Date.parse(at) < Math.floor(mtimeMs))?.v ?? head;
   }
 
   /**
@@ -439,20 +465,21 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     return passed.get(id) ?? now ?? undefined;
   }
 
-  // `version` 为 null（没产生版本、记录读不了）的只挪位置：不知道是第几版，账上的版本不动。
   async function follow({ id, format, version, changes, item }) {
     // 账不在内存里就先从盘上看一眼：没有会挪的批注，跟没有这回事一样，不留着。
     if (!files.has(id) && !(await readLedger(id)).threads.some((one) => moves(format, one))) return;
     const current = await load(id);
-    if (version !== null) {
-      if (current.followed >= version) return; // 载入时已经照记录补过
-      if (current.followed < version - 1) await catchUp(id, current, version - 1); // 载入时没补上：不跳过中间的
+    const { rev } = current;
+    if (version !== null && !(current.followed >= version - 1)) await catchUp(id, current, version - 1); // 载入时没补上：不跳过中间的
+    if (version === null || !(current.followed >= version)) await walk(id, format, current, { version, changes, item }); // 照记录补过的不再走
+    if (current.rev !== rev) buffer.publish(id, { type: 'comments', rev: current.rev });
+    if (!current.unsaved) return;
+    try {
+      await writeBook(id, current);
+      current.unsaved = false;
+    } catch (error) {
+      console.warn(`批注挪过的位置没写进账，下一次改动再写（${id}）：${error.message}`);
     }
-    const threads = await stepped(id, format, current.threads, changes, item);
-    if (version !== null) current.followed = version;
-    if (threads === current.threads) return;
-    current.threads = threads;
-    await mutate(id, () => ({}));
   }
   // 按改动的先后排进这个文件的队列。
   buffer.onCommit?.((commit) => {
