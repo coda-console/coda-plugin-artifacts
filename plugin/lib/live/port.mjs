@@ -3,7 +3,7 @@
 //
 // - 端口用到时才开，只听 127.0.0.1。开不成只影响这一项：state().problem 写明原因，下一次用到再试。
 // - 一次接一个画面：（编号，上游端口）。人点过头的记在 live.json 里，重启后还认得。
-// - 试着的取值带着文件里的那份（calm）一起推。换接、不再接、停下只说 gone，画面自己退回那份：断着线的，再连上来也一样。
+// - 试着的取值带着文件里的那份（calm）一起推。画面的流一断就自己退回那份：换接、不再接、停下说 gone，断线的不用说。
 // - 页面卡住不读，攒着没发出去的超过 BACKLOG 就断开那一条：它自己会重连，连上拿最新的。
 // - 这里没有「允许」的路由：允许、不再接只能经调用方（视图的服务）来。
 // - 页面往回只有一条 POST /__tune/report：用上了哪次推送、登记了什么、点到了谁（parts.mjs）。都是页面自己说的，只当线索，碰不到「允许」和文件。
@@ -76,7 +76,7 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     if (error.code !== 'ENOENT') console.warn(`转发口的记录读不了，当作还没有点过头：${error.message}`);
   });
 
-  /** 回答记上了没有。只有「不再接」要告诉人没记上：重启后读回旧的，不用点头又接上了。别的没记上，最坏是再点一次头，或接回上一个点过头的。 */
+  /** 回答记上了没有。人点的「允许」「不再接」要拿它告诉人；点开链接换接、登记在等点头的不是新决定，没记上最坏是接回上一个点过头的，或再点一次头。 */
   const save = () => {
     const text = `${JSON.stringify({ v: 1, approved, pending, current })}\n`;
     saving = saving.then(() => writeAtomic(record, text)).then(() => true, (error) => {
@@ -277,16 +277,15 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
       await ready;
       if (current) await ensure();
     },
-    /** 人点了「允许」：记住这一对，并换成接它。 */
+    /** 人点了「允许」：记住这一对，并换成接它。回答记上了没有；不能接（转发口自己）回答 null。 */
     async allow(file, upstream) {
       await ensure();
-      if (!isPort(upstream) || isOwn(upstream)) return false;
+      if (!isPort(upstream) || isOwn(upstream)) return null;
       pending = drop(pending, file, upstream);
       if (!isApproved(file, upstream)) approved = [...approved, { file, port: upstream }].slice(-MAX_APPROVED);
-      if (same(current, file, upstream)) await save();
-      else await use(file, upstream);
+      const kept = await (same(current, file, upstream) ? save() : use(file, upstream));
       changed(file);
-      return true;
+      return kept;
     },
     /** 不再接：忘掉点过的头和还没点的；正接着就断开。回答记上了没有。 */
     async deny(file, upstream) {
