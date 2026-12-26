@@ -8,6 +8,7 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { compareLines } from '../plugin/lib/text/compare.mjs';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { textComments, textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
@@ -53,7 +54,7 @@ async function start(t, content = DOC, timing = {}) {
   });
   const others = (next) => buffer.write(id, [{ op: 'set', path: TEXT_PATH, data: { text: next } }], { actor: 'agent', session: 's1' });
   const now = async () => (await buffer.snapshot(id)).documents.find((doc) => doc.path === TEXT_PATH).data.text;
-  return { file: join(env.workspace, 'notes.md'), buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability), text: text.capability, others };
+  return { file: join(env.workspace, 'notes.md'), buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability, text.raw), text: text.capability, others };
 }
 const range = (text, quote) => ({ from: text.indexOf(quote), to: text.indexOf(quote) + quote.length });
 
@@ -78,6 +79,28 @@ test('挪锚：还是原来那个才挪；别人先挪过了不盖掉', async (t
   assert.equal((await view.move(thread, second, location, { from: first })).anchor, second);
   await assert.rejects(view.move(thread, third, location, { from: first }), { code: 'conflict' });
   assert.equal((await comments.thread(id, thread)).location.text.quote, '周五发布');
+});
+
+test('从前在 Windows 换行的文件里记下的长引文：交给编辑器的对得上编辑器里的字；挪的时候账上还是原来那个，不算被别人挪过', async (t) => {
+  const lines = Array.from({ length: 45 }, (_, i) => `第 ${i} 行，这里写着一些说明，凑够一整行的长度。0123456789`);
+  const raw = `开头\r\n${lines.join('\r\n')}\r\n结尾\r\n`;
+  const { view, comments, id, text, others } = await start(t, raw);
+  const [from, to] = [raw.indexOf('第 0 行'), raw.lastIndexOf('\r\n结尾')];
+  const legacy = saying(makeAnchor(raw, from, to), raw.slice(from, to));
+  assert.ok(legacy.tail, '够长，只记了两头');
+  const { id: thread } = await comments.create(id, { anchor: '', label: 'x', location: { text: legacy }, text: 'y' });
+  const now = text.current();
+  const [one] = await view.list();
+  assert.deepEqual(tools.locate(now, one.anchor), { from: now.indexOf('第 0 行'), to: now.indexOf('\n结尾'), sure: true });
+  assert.equal(tools.said(one.anchor, lines.join('\n')), null);
+  assert.deepEqual((await comments.thread(id, thread)).location.text, legacy, '只是看，账不动');
+  // 正文在别处改过以后，交出去的还是同一个。
+  await others(`${raw}又一行\r\n`);
+  assert.equal((await view.list())[0].anchor, one.anchor);
+  const next = tools.anchor(now, range(now, lines[0]), one.anchor);
+  assert.equal((await view.move(thread, next, one.location, { from: one.anchor })).anchor, next);
+  // 账上已经换成新的了：再拿原来那个来挪，照旧是冲突。
+  await assert.rejects(view.move(thread, next, one.location, { from: one.anchor }), { code: 'conflict' });
 });
 
 test('文字能力：settled 等到存下，caughtUp 知道编辑器里是不是最新，都留只收标记不动文件', async (t) => {

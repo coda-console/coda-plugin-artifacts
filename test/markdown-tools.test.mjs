@@ -436,6 +436,52 @@ test('锚：一次删掉说的那几个字、又把两行并成一行——助�
   }
 });
 
+test('锚：从前照 \\r\\n 记下的长引文，正文没变就还是确定的；助手改写了里面一句，照样跟过去；真的变了才说是猜的', async (t) => {
+  const crlf = (text) => text.replaceAll('\n', '\r\n');
+  const lines = Array.from({ length: 45 }, (_, i) => `第${i}行 包含中文与表情🌱。12345678901234567890`);
+  const page = `开头\n${lines.join('\n')}\n结尾\n`;
+  const raw = crlf(page);
+  const [from, to] = [raw.indexOf('第0行'), raw.lastIndexOf('\r\n结尾')];
+  const legacy = saying(makeAnchor(raw, from, to), raw.slice(from, to));
+  assert.ok(legacy.tail && legacy.length === crlf(lines.join('\n')).length);
+  const documents = (text) => new Map([[TEXT_PATH, { text }]]);
+  const says = (text, anchor = legacy) => markdownFormat.describeAnchor({ location: { text: anchor } }, documents(text));
+  assert.match(says(raw), /^第 2–46 行「[^」]*」$/);
+  // 前后文正好切在 \r\n 中间、里头看不出 \r 的也一样。
+  const bare = { ...legacy, quote: legacy.quote.slice(0, 20), tail: legacy.tail.slice(-20), prefix: '', suffix: '' };
+  assert.match(says(raw, bare), /^第 2–46 行/);
+  // 没长到只记两头、原话只记开头和指纹的：两种换行混着的文件里也不说「原来说的是」。
+  const mixed = raw.replace(`${lines[1]}\r\n`, `${lines[1]}\n`);
+  const some = [mixed.indexOf('第0行'), mixed.indexOf('\r\n第5行')];
+  const short = saying(makeAnchor(mixed, ...some), mixed.slice(...some));
+  assert.ok(short.saidMore && short.tail === undefined);
+  assert.match(says(mixed, short), /^第 2–6 行「[^」]*」$/);
+  // 中间少了一行，两头对得上、长度对不上：不去猜。
+  assert.match(says(raw.replace(crlf(`${lines[20]}\n`), '')), /不一定是它$/);
+  // 看历史：只动了别处的不算碰到，动了里面的算，锚跟着走。
+  const elsewhere = markdownFormat.anchorTouched({ text: legacy }, { text: raw }, { text: `先看这里。\r\n${raw}` });
+  assert.equal(elsewhere.touched, false);
+  assert.match(says(`先看这里。\r\n${raw}`, elsewhere.location.text), /^第 3–47 行「[^」]*」$/);
+  const env = await start(t, raw);
+  const own = await env.comments.create(env.id, { anchor: '', label: 'x', location: { text: legacy }, text: '改一下' });
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  await env.read();
+  const done = await env.write({ item: own.id, edits: [{ old: lines[10], new: '第10行换掉了' }] });
+  assert.deepEqual([done.anchor.status, done.anchor.line], ['followed', 2]);
+  const kept = (await env.comments.thread(env.id, own.id)).location.text;
+  const after = page.replace(lines[10], '第10行换掉了');
+  const found = locate(after, kept);
+  assert.notEqual(found.how, 'fuzzy');
+  assert.equal(after.slice(found.start, found.end), lines.join('\n').replace(lines[10], '第10行换掉了'));
+  assert.match(says(crlf(after), kept), /原来说的是/);
+  // 早就改写过、原话还是照 \r\n 记的：说得出原来说的是什么，跟着走时重记的锚里不带 \r。
+  const at = raw.indexOf(lines[3]);
+  const rewritten = { ...makeAnchor(raw, at, at + lines[3].length), said: legacy.said, saidMore: legacy.saidMore };
+  const { location } = markdownFormat.anchorTouched({ text: rewritten }, { text: raw }, { text: `先看这里。\r\n${raw}` });
+  assert.match(says(`先看这里。\r\n${raw}`, location.text), /^第 6 行.*原来说的是「第0行/);
+  for (const one of [kept, location.text]) assert.ok(!Object.values(one).some((value) => typeof value === 'string' && value.includes('\r')));
+});
+
 test('锚：Windows 换行的文件——页面看到的是 \\n，记下的整段短句模块照样认得；改写、挪位置、版本核对都一样，换行符一个字节不动', async (t) => {
   const page = '# 说明\n\n会议纪要当天发出来。\n\n第一行\n第二行\n\n收尾一段。\n';
   const crlf = (text) => text.replaceAll('\n', '\r\n');

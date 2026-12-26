@@ -8,7 +8,7 @@
 import { BufferError } from '../errors.mjs';
 import { markdownKit } from '../proposal/kits/markdown.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
-import { follow, isAnchor, locateLine as locate, makeAnchor, plain, saidBefore, saying, touches } from '../text/anchor.mjs';
+import { follow, isAnchor, locateLine as locate, makeAnchor, modern, saidBefore, saying, touches } from '../text/anchor.mjs';
 import { bare, diff, lines, textHunks, unix } from '../text/diff.mjs';
 import { BOM, findOnce, lineAt } from '../text/edits.mjs';
 import { merge3 } from '../text/merge.mjs';
@@ -89,8 +89,8 @@ function brief(anchor) {
 }
 
 /** 批注锚的位置描述。 */
-function where(source, anchor) {
-  const text = unix(source);
+function where(source, record) {
+  const [text, anchor] = [unix(source), modern(source, record)];
   const found = locate(text, anchor);
   const quote = oneLine(anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`, 60);
   const lost = `原文已经改过或删掉，定不到位置；${anchor.said === undefined ? `原引文「${quote}」` : `原来说的是「${oneLine(anchor.said, 60)}」`}`;
@@ -258,17 +258,17 @@ export const markdownFormat = Object.freeze({
   /** 这一版改动碰没碰到锚着的那段话，以及锚跟到新文字上的样子。整份的批注回答 undefined：按文档判断。 */
   anchorTouched(location, before, after) {
     if (!isAnchor(location?.text)) return undefined;
-    const anchor = plain(location.text);
-    const old = unix(textOf(before) ?? '');
-    const now = unix(textOf(after) ?? '');
+    const [was, is] = [textOf(before) ?? '', textOf(after) ?? ''];
+    const [old, now] = [unix(was), unix(is)];
     // `deleted`：走到前面某一版时删掉了。往后只认原样回来的，不把隔壁长得像的一句当成它。只在一版一版走的时候用，不进账。
     const { deleted = false, ...place } = location;
-    const find = (text) => {
+    const find = (text, anchor) => {
       const found = locate(text, anchor);
       return deleted && found?.how === 'fuzzy' ? null : found;
     };
-    const found = find(old);
-    if (!found) return { touched: find(now) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
+    const anchor = modern(was, location.text);
+    const found = find(old, anchor);
+    if (!found) return { touched: find(now, modern(is, location.text)) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
     const hunks = textHunks(old, now);
     const moved = follow(anchor, old, now, hunks);
     return { touched: touches(hunks, found), location: moved ? { ...place, text: moved.anchor } : { ...place, deleted: true } };

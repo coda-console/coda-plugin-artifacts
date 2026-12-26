@@ -423,7 +423,7 @@ export async function play({ text: first, ops, unsure = false }) {
     keeper.moved(hunks, mine, () => before);
   }
   const raw = connectComments({ id, session: 's1', target: () => 's1' });
-  const remarks = textComments(raw.capability);
+  const remarks = textComments(raw.capability, () => link.raw());
   keeper = createKeeper({
     tools, clock,
     text: editor.text,
