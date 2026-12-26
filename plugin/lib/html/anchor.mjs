@@ -20,7 +20,8 @@
 // 认回来带把握，协议的四档：准的、推的、猜的、没了。「准的」只在有凭据、而且凭据在新的这份里只对得上一处时才说：
 //   1. 知道是哪几处替换（edits 的 spans），开始标签和结束标签都没被动到；
 //   2. 它自己、或包着它的一块原样还在（指纹一样），那一块够独特，前后两份里都只有一处，别处也没多出一块像它的；
-//   3. 只有它叫这个 id，字也还像，同名的里面没有别的比它更像（编号顺延以后，那个 id 是隔壁的）；
+//   3. 只有它叫这个 id，字没变；字变了但还像、同名的里面没有别的比它更像的，单看一份只算推的（编号顺延以后，那个 id 是隔壁的），
+//      有前后两份、改之前别的同名的又各有各的去处时，才是准的（contested）；
 //   4. 它的源码连同前后各 32 个字原样还在，都只有一处，别处也没多出一个像它的；
 //   5. 整页只能有一个的（html、head、body）。
 // 只比对两份文字、看开始标签「没被改动段碰到」不算凭据：相同的几张卡片删掉一张，比出来的改动段会滑到隔壁，标签对上的是另一张。
@@ -350,6 +351,22 @@ function byLooks(page, was) {
 
 // ---- 认回来 ----
 
+/**
+ * 还叫那个 id、字也还像的那一个。编号顺延的，那个 id 现在是隔壁的：同名的里面没有比它更像的才算。
+ * 一模一样的有几个的，个数和它排第几也都要没变：变了就分不清是删了一个还是编号挪了。
+ */
+function byId(page, was) {
+  const own = named(page, was);
+  if (!own || alike(cut(own.words, 80), was.words) < 0.5) return null;
+  const [count, k] = was.same ?? [1, 1];
+  const twins = twinsOf(page, own);
+  if (twins.length !== count || twins[k - 1] !== own) return null;
+  const same = own.core === was.hash;
+  if (same && only(page, own)) return own;
+  const { score } = likeness(own, was);
+  return page.byTag.get(was.tag).every((one) => one === own || likeness(one, was).score < score || (same && likeness(one, was).score === score)) ? own : null;
+}
+
 /** 凭记下来的东西，有没有一处能说准。 */
 function pinned(page, { text: anchor, element: was }) {
   if (LONE.has(was.tag)) return page.byTag.get(was.tag)?.[0] ?? null;
@@ -365,15 +382,9 @@ function pinned(page, { text: anchor, element: was }) {
       if (one?.core === was.hash && !(was.same && was.id && idOf(one) !== was.id && named(page, was)?.core === was.hash)) return one;
     }
   }
-  // 编号顺延的，那个 id 现在是隔壁的：同名的里面没有比它更像的才算。一模一样的有几个的，个数和它排第几也都要没变：变了就分不清是删了一个还是编号挪了。
-  const own = ok(named(page, was));
-  const [count, k] = was.same ?? [1, 1];
-  const twins = own ? twinsOf(page, own) : [];
-  if (own && alike(cut(own.words, 80), was.words) >= 0.5 && twins.length === count && twins[k - 1] === own) {
-    if (own.core === was.hash && only(page, own)) return own;
-    const { score } = likeness(own, was);
-    if (page.byTag.get(was.tag).every((one) => one === own || likeness(one, was).score < score || (own.core === was.hash && likeness(one, was).score === score))) return own;
-  }
+  // 字也变了的，只看这一份分不清是它改了字，还是它没了、隔壁那个接了它的号：要有前后两份才说得准（见 partnerOf）。
+  const own = byId(page, was);
+  if (own?.core === was.hash) return own;
   if (was.only && !was.part && anchor.tail === undefined) {
     const whole = anchor.prefix + anchor.quote + anchor.suffix;
     const at = page.text.indexOf(whole);
@@ -421,6 +432,8 @@ export function findAnchor(text, location) {
 function recognise(page, location) {
   const sure = pinned(page, location);
   if (sure) return { sure: 'exact', one: sure };
+  const own = byId(page, location.element);
+  if (own) return { sure: 'likely', one: own };
   const found = byLooks(page, location.element);
   if (found) return found;
   const one = byText(page, location);
@@ -450,6 +463,42 @@ function byIds(old, now, one) {
   if (pairs.some((next, n) => next.core !== one.core && recognise(old, anchorOf(now.text, next.n))?.one !== same[n])) return null;
   return { sure: 'likely', one: pairs[same.indexOf(one)] };
 }
+const RIVAL = 1; // 像不像差不到这么多，算差不多像
+const NEAR = 0.3; // 号还在原处的，比这边差不到这么多，也算有去处
+const BESIDE = [16, 64]; // 变了的很多时，只看挨着的：前后各这么多个别的、这么多个去处
+const drafts = new WeakMap(); // 一个元素照它那一份记下来是什么样
+const draftOf = (page, each) => memo(drafts, each, (one) => describe(page, one));
+/** 同名的里字变了的（另一份里没有一样的），`one` 自己、它外面的、里面的不算；最多看前后各 `most` 个。 */
+function changedBy(page, other, one, most) {
+  const all = page.byTag.get(one.tag).filter((each) => !other.byCore.has(each.core));
+  const apart = (list) => list.filter((each) => each.end <= one.start || each.start >= one.end);
+  const at = all.filter((each) => each.start < one.start).length;
+  return { list: apart(all.slice(Math.max(0, at - most), at + most + 1)), whole: all.length <= most };
+}
+/** `one` 直接装着的、前后都只有一份的那几样，现在都好好的，却一样都不在 `next` 里：多半是壳拆了、换了标签，`next` 是另一块。 */
+function emptied(old, now, one, next) {
+  const kept = one.kids.filter((kid) => only(old, kid) && now.byCore.get(kid.core)?.length === 1).map((kid) => now.byCore.get(kid.core)[0]);
+  return kept.length > 0 && !kept.some((kid) => kid.start >= next.start && kid.end <= next.end);
+}
+/**
+ * `one` 的字变了，认到 `next`：改之前同名的别的里，有没有哪一个也变了、又没有更像的去处。有，`next` 就可能是那一个改出来的
+ * （删掉一张，隔壁那张接了它的号，又改了几个字）。回答还能说多准：都有去处是准的，没去处的不太像是推的，差不多像是猜的。
+ */
+function contested(old, now, one, next) {
+  if (next.core === one.core) return 'likely';
+  if (emptied(old, now, one, next)) return 'guess';
+  const [rivals, homes] = [changedBy(old, now, one, BESIDE[0]), changedBy(now, old, next, BESIDE[1])];
+  const mine = likeness(next, draftOf(old, one)).score;
+  let sure = rivals.whole && homes.whole ? 'exact' : 'likely';
+  for (const rival of rivals.list) {
+    const was = draftOf(old, rival);
+    const here = likeness(next, was).score;
+    const settled = (home) => likeness(home, was).score > here + (was.id && idOf(home) === was.id ? -NEAR : CLOSE);
+    if ((sure === 'exact' || mine - here < RIVAL) && !homes.list.some(settled)) sure = worst(sure, mine - here < RIVAL ? 'guess' : 'likely');
+    if (sure === 'guess') break;
+  }
+  return sure;
+}
 const TRIES = 6; // 最像的几个都回不来，就是没了
 /**
  * `old` 里的 `one`（照它现在的样子记的锚是 `fresh`）在 `now` 里是哪个：**两头都要认到对方**。从旧的认到新的某一个，再从新的那个反过来认，得回到它；
@@ -467,10 +516,15 @@ function partnerOf(old, now, one, fresh) {
   const own = first.sure === 'exact' ? null : byIds(old, now, one);
   if (own) return own;
   const answered = back(first.one);
-  if (answered) return first.sure === 'exact' || answered !== 'guess' ? first : { ...first, sure: 'guess' };
+  if (answered) {
+    if (first.sure === 'exact') return first;
+    const sure = answered === 'guess' ? 'guess' : contested(old, now, one, first.one);
+    // 字变了的，还叫那个 id、别的又各有各的去处，才说准。
+    return { ...first, sure: sure === 'exact' && byId(now, fresh.element) === first.one ? 'exact' : worst(first.sure, sure) };
+  }
   for (const { one: next } of ranked(now, fresh.element).filter((found) => found.one !== first.one).slice(0, TRIES)) {
     const again = back(next);
-    if (again) return { sure: first.sure === 'guess' || again === 'guess' ? 'guess' : 'likely', one: next };
+    if (again) return { sure: first.sure === 'guess' || again === 'guess' ? 'guess' : worst('likely', contested(old, now, one, next)), one: next };
   }
   return null;
 }
