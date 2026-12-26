@@ -101,7 +101,7 @@ async function hold(env, session, file) {
       return answer;
     },
     offered: async () => (await env.ask('GET', `/files/${id}/carry`)).found,
-    carry: () => env.ask('POST', `/files/${id}/carry`, {}),
+    carry: async () => env.ask('POST', `/files/${id}/carry`, { from: (await env.ask('GET', `/files/${id}/carry`)).found.from }),
   };
 }
 

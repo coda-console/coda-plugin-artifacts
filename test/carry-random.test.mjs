@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { carryRound } from './support/carry-world.mjs';
 
-const ROUNDS = Number(process.env.CARRY_ROUNDS ?? 30);
+const ROUNDS = Number(process.env.CARRY_ROUNDS ?? 40);
 const FIRST = Number(process.env.CARRY_SEED ?? 1);
 
 test(`随机 ${ROUNDS} 轮：错接一次也没有，漏接只有说得出来的那一种`, async (t) => {
@@ -20,6 +20,6 @@ test(`随机 ${ROUNDS} 轮：错接一次也没有，漏接只有说得出来的
   }));
   t.diagnostic(JSON.stringify(sum));
   assert.deepEqual(Object.keys(sum.missed).filter((why) => !['没走完的没带', '绕回更早的样子'].includes(why)), []);
-  if (ROUNDS < 30) return;
+  if (ROUNDS < 40) return;
   for (const [key, n] of Object.entries(sum)) if (key !== 'missed') assert.ok(n > 0, `「${key}」一次也没走到`);
 });

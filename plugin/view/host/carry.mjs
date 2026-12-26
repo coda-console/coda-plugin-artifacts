@@ -16,7 +16,7 @@ export function carryText({ threads, versions }) {
  */
 export function createCarry({ id, signal, changed }) {
   const path = `files/files/${id}/carry`;
-  let found = null; // { threads, versions }
+  let found = null; // { from, threads, versions }
   let failed = null; // 上一次没接上的原因
   let busy = false;
   let asked = 0;
@@ -35,16 +35,19 @@ export function createCarry({ id, signal, changed }) {
     }
   }
   async function go() {
-    if (busy) return;
+    if (busy || !found) return;
     asked += 1; // 路上的那次问的是接之前的
+    const { from } = found; // 接的就是这一行说的那一份
     set({ busy: true, failed: null });
     try {
-      await call(path, {}, { signal, limit: LIMIT_MS });
+      await call(path, { from }, { signal, limit: LIMIT_MS });
       set({ busy: false, found: null });
     } catch (error) {
       // 说是没接上，或者没听到准话：都再问一次还有没有，照现在的说。
       const { found: left } = await call(path, undefined, { signal }).catch(() => ({ found }));
-      set({ busy: false, found: left, failed: error.code === 'conflict' ? error.message : left ? '没接上，再点一次' : null });
+      // 换成另一份了：这一行直接说现在的，再点才接。
+      if (left && left.from !== from) set({ busy: false, found: left, failed: null });
+      else set({ busy: false, found: left, failed: error.code === 'conflict' ? error.message : left ? '没接上，再点一次' : null });
     }
   }
   return {

@@ -3,7 +3,8 @@
 //
 // - 只抄，不搬、不合并。上一份一个字节不动；这里的文件也不动。
 // - 能不能换只问一句：这一份的状态，那一本经过没有（passes）。认来历，不认路径，不比时刻。
-// - 判两遍：找的时候判一遍，抄好以后拿抄来的那份再判一遍（上一份可能正在写）；换之前这一份重读，也照新的判。
+// - 判完到抄完，上一份的账、方案、版本记录有一样变过，这次就不接（marksOf）。
+// - 换之前这一份重读，再判一遍。
 // - 读不出、读不懂的，一律当不能换。
 import { randomBytes } from 'node:crypto';
 import { renameSync } from 'node:fs';
@@ -158,8 +159,10 @@ async function atStart(state, book, documents) {
   return false;
 }
 
-// 最后一次写批注账或版本记录是什么时候。登记信息打开一次就重写，不能看它。
-const wroteAt = async (state, id) => Math.max(...await Promise.all([LEDGER, LOG].map((name) => stat(join(fileDir(state, id), name)).then((info) => info.mtimeMs, () => 0))));
+// 批注账、版本记录、方案现在各是什么样（没有的是 null）：写过一次就不一样。登记信息打开一次就重写，不能看它。
+const marksOf = (state, id) => Promise.all([LEDGER, LOG, PROPOSALS].map((name) => stat(join(fileDir(state, id), name)).then(({ ino, size, mtimeMs }) => ({ ino, size, mtimeMs }), absent)));
+/** 最后一次写批注账或版本记录是什么时候。 */
+const wroteAt = ([ledger, log]) => Math.max(ledger?.mtimeMs ?? 0, log?.mtimeMs ?? 0);
 
 /** 接来以后没动过、抄自的那一本还在这几本里：用那一本。 */
 const isCopy = (one, others) => {
@@ -170,7 +173,7 @@ const isCopy = (one, others) => {
 
 /**
  * 给 `meta` 这一份找能接的上一份。`text`：这里的文件现在的内容。
- * 没有回答 null；有就是 { from（文件编号）, gone（检出目录没了）, auto（不用问人）, threads, versions（各有几条，给人看） }。
+ * 没有回答 null；有就是 { from（文件编号）, marks（判的时候那几份文件的样子）, gone（检出目录没了）, auto（不用问人）, threads, versions（各有几条，给人看） }。
  */
 export async function findPredecessor(state, meta, text) {
   const near = await siblings(state, meta);
@@ -179,7 +182,8 @@ export async function findPredecessor(state, meta, text) {
   const mine = await readBook(state, meta.id, format);
   const read = await Promise.all(near.map(async (one) => {
     try {
-      return { ...await readBook(state, one.id, format), meta: one };
+      const marks = await marksOf(state, one.id); // 在读之前
+      return { ...await readBook(state, one.id, format), meta: one, marks };
     } catch {
       return null; // 读不出的接不了
     }
@@ -188,14 +192,14 @@ export async function findPredecessor(state, meta, text) {
   const able = read.filter((one) => one && one.book !== null && hasOwn(one) && (worth(one) || hasOwn(mine)) && passes(mine, one) && !passes(one, mine));
   if (able.length === 0) return null;
   const here = { text, documents: small(format.parse(text).documents) };
-  const ranked = await Promise.all(able.map(async (one) => ({ one, copy: isCopy(one, able), ...await standing(state, one.meta, one, here), at: await wroteAt(state, one.id) })));
+  const ranked = await Promise.all(able.map(async (one) => ({ one, copy: isCopy(one, able), ...await standing(state, one.meta, one, here), at: wroteAt(one.marks) })));
   ranked.sort((a, b) => a.copy - b.copy || b.same - a.same || b.at - a.at);
   // 状态被另一本经过了的让给它。从排在后面的去起：互相都经过的（一模一样的两本）留下排在前面的。
   for (let n = ranked.length - 1; n >= 0; n -= 1) if (ranked.some((other, k) => k !== n && passes(ranked[n].one, other.one))) ranked.splice(n, 1);
   const { one, gone, same } = ranked[0];
   // 文件还停在起头的样子、那边后来改过：多半没有合并过来，让人自己点。这一份自己有没写回的，先照常恢复。
   const auto = same || (gone && !(await atStart(state, one, here.documents)));
-  return { from: one.id, gone, auto: auto && settled(mine), threads: one.ledger?.threads.length ?? 0, versions: groupVersions(one.history).length };
+  return { from: one.id, marks: one.marks, gone, auto: auto && settled(mine), threads: one.ledger?.threads.length ?? 0, versions: groupVersions(one.history).length };
 }
 
 /** 版本记录里的都写回了文件：换了记录就不再补写，没写回的会停在版本列表里。 */
@@ -217,6 +221,15 @@ function withoutOpen({ rev, threads, rounds = {}, writers, reached = {}, followe
   return buildLedger({ rev, threads: next, rounds: Object.fromEntries(ended), writers, reached: kept, followed });
 }
 
+/** 几行流水照各自的 `at` 排；读不出的排最前。 */
+const byTime = (rows) => rows.map((row) => {
+  try {
+    return { row, at: Date.parse(JSON.parse(row).at) || 0 };
+  } catch {
+    return { row, at: 0 };
+  }
+}).sort((a, b) => a.at - b.at).map(({ row }) => row);
+
 const pretty = (value) => JSON.stringify(value, null, 2) + '\n';
 
 /** 上次备到一半进程就没了的。 */
@@ -230,9 +243,9 @@ async function sweep(state) {
 
 /**
  * 把 `from` 那一本抄来换上。`step(名字)`：每一步做之前叫一声（测试在这里断）；`flipped()`：换上的那一刻叫，里面不能有等待。
- * 抄来的、或这一份现在的样子接不得了，什么都不动，回答 false；出错抛出，也什么都不动。换上了回答 true。
+ * 判完以后上一份又写过（`marks`）、或这一份现在的样子接不得了，什么都不动，回答 false；出错抛出，也什么都不动。换上了回答 true。
  */
-export async function carryFrom(state, meta, { from, gone }, { step = () => {}, flipped = () => {} } = {}) {
+export async function carryFrom(state, meta, { from, marks, gone }, { step = () => {}, flipped = () => {} } = {}) {
   await sweep(state);
   const { id } = meta;
   const format = formatOf(meta.path);
@@ -247,7 +260,6 @@ export async function carryFrom(state, meta, { from, gone }, { step = () => {}, 
   try {
     await did('folder', () => mkdir(join(ready, 'blobs'), { recursive: true }));
     await did('folder', () => mkdir(join(ready, 'snapshots')));
-    // 先账、后版本：账上说的每一版，抄来的版本记录里都有。先版本、后大字段：大字段总是先落盘的。
     const ledger = await did('ledger', () => readLedger(source));
     const kept = ledger && (gone ? buildLedger(ledger) : withoutOpen(ledger));
     if (kept) await did('ledger', () => writeFile(join(ready, LEDGER), pretty(checkLedger(kept))));
@@ -259,8 +271,10 @@ export async function carryFrom(state, meta, { from, gone }, { step = () => {}, 
       await did('blob', () => link(...pair).catch(() => copyFile(...pair)));
     }
     await did('meta', () => writeFile(join(ready, 'meta.json'), pretty(meta)));
+    // 抄的几份是不是同一刻的、自动接的条件还成不成立，都只看这一句：判完到现在没写过。
+    if (!isDeepStrictEqual(await marksOf(state, from), marks)) return false;
 
-    // 从这里起只看抄来的：上一份还在往前走，也可能刚被整本换掉。
+    // 从这里起只看抄来的：上一份随时又会往前走。
     const taken = stateFrom(from, await readHistory(root, id, format), ledger, format);
     if (taken.book === null) return false;
     const v = taken.history.head;
@@ -271,10 +285,10 @@ export async function carryFrom(state, meta, { from, gone }, { step = () => {}, 
     return await swapIn(target, async (flip) => {
       const mine = await readBook(state, id, format);
       if (!settled(mine) || !passes(mine, taken) || passes(taken, mine)) return false;
-      // 送达记录是流水，没有新旧两份：这一份自己的留着，上一份没了的接在后面。
+      // 送达记录是流水，没有新旧两份：上一份没了的并进这一份自己的，照时间排（最后一行就是最近一次）。
       const logs = await Promise.all([target, ...(gone ? [source] : [])].map((dir) => readFile(join(dir, DELIVERIES), 'utf8').catch(absent)));
       const rows = new Set(logs.flatMap((one) => (one ?? '').split('\n').slice(0, -1)).filter((one) => one !== '' && one !== '#'));
-      if (rows.size > 0) await did('deliveries', () => writeFile(join(ready, DELIVERIES), `${[...rows].join('\n')}\n`));
+      if (rows.size > 0) await did('deliveries', () => writeFile(join(ready, DELIVERIES), `${byTime([...rows]).join('\n')}\n`));
       const empty = !hasOwn(mine) && (await readdir(target)).every((name) => NOTHING.has(name));
       const aside = empty ? join(root, 'nothing') : join(state, REPLACED_DIR, `${id}-${at.replaceAll(/[-:.]/g, '')}`);
       if (!empty) await did('aside', () => mkdir(join(state, REPLACED_DIR), { recursive: true }));
