@@ -42,7 +42,7 @@ const noop = () => () => {};
  */
 export async function connectFile({ id, session, target, recipients, signal, report, connect, versionText }) {
   const link = createLink(); // 各项的 take 都会把事件喂给它
-  const comments = connectComments({ id, session, target, recipients });
+  const comments = connectComments({ id, session, link, target, recipients });
   const history = connectHistory({ id, session, show: versionText });
   // 这个画面的编号：事件流带着它，模块才知道画面还在不在。视图不是安全上下文，没有 crypto.randomUUID。
   const view = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -57,7 +57,7 @@ export async function connectFile({ id, session, target, recipients, signal, rep
     focus.take(event);
     tell(event);
   };
-  own = connect ? await connect({ id, session, signal, comments, reportAs: (name) => (event) => share(name, event) }) : {};
+  own = connect ? await connect({ id, session, signal, link, comments, reportAs: (name) => (event) => share(name, event) }) : {};
   const closeOwn = () => {
     for (const part of Object.values(own)) part.close?.();
   };

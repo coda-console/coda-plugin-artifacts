@@ -185,10 +185,10 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `change` | `epoch, seq, actor, session, origin, changes, hashes, version` | 一批改动。`version` 是记上这一批之后的版本号，可以直接当提交的依据（第 14 节）；外部改动的这条在记进 `ops.jsonl` 之前就推（和内存一起变，快照的内容才对得上序号），`version` 是这次合并编好的号；记不进时快照的号还是原来的，拿事件里的号当依据会回 409 `stale`。`actor` 为 `person`、`agent` 或 `external`（外部改了文件后重新载入）。`changes` 是「路径 → 新文档或 null」，与 OA 的 `DbChangeEvent.changes` 相同 |
 | `conflict` | `epoch, seq, path, id, mine, theirs` | 外部改动覆盖了内存里没写回的修改。`id` 是元素 id（`board/meta` 等不是元素的为 null），`mine` 是被覆盖的内存版本，`theirs` 是文件里的版本（已生效）。外壳据此提示「外部改动覆盖了你对某元素的修改」 |
 | `status` | `epoch, seq, problem` | 文件状态变了：`problem` 为 `{ code, message, tooLarge? }` 或 `null`（恢复；`tooLarge` 见第 4 节 `bad_file`）。`code` 有：`bad_file`（外部改成了读不了的内容）；`missing`（文件或所在目录不在了）；`outside_workspace`（路径核对不过，见第 1 节）；`too_many_elements`（合并后超过元素上限，暂停写回）；`unwritable`（合并后超过能读回的大小上限，暂停写回）；`write_failed`（写回出错）；`log_failed`（有外部改动或冲突还没记进 `ops.jsonl`，内存已跟上文件；全部补记上才清除）。除 `log_failed` 外都不写盘，内存里的改动留着，问题解除后再写回 |
-| `comments` | `epoch, seq, rev` | 这个文件的批注改了，`rev` 是改后的版本号（第 10 节）。视图比自己手里的新就重新列出；取了快照也重新列出，`epoch` 变了的 `rev` 重新算起 |
+| `comments` | `epoch, seq, rev` | 这个文件的批注改了，`rev` 是改后的版本号（第 10 节）。视图收到就重新列出；取了快照也重新列出 |
 | `queue` | `epoch, seq, rev` | 这个文件的待交队列变了（放进、移出、交出、撤回、线程被关闭或删除移出了队列），`rev` 是改后的版本号（第 10 节）。视图收到后重新取 `GET /queue`。只动队列的操作不推 `comments`；同时改了线程的（交出、撤回、关闭、删除）两个都推 |
 | `proposals` | `epoch, seq, rev` | 这个文件的可调面板有增减、被采纳或报了问题（第 15 节）。视图收到后重新取 `GET /proposals` |
-| `deliveries` | `epoch, seq, rev` | 这个文件的投递记录多了一行（第 10 节），`rev` 是记完后 `deliveries.jsonl` 的长度。外壳收到后重新取送达状态 |
+| `deliveries` | `epoch, seq, rev` | 这个文件的投递记录多了一行（第 10 节），`rev` 是记完后 `deliveries.jsonl` 的长度。视图收到后重新取送达状态 |
 | `saved` | `epoch, seq, hash` | 内存与文件一致了：写回成功，或外部改动合并后没有留下没写回的改动（外部改动盖过了所有没写回的修改也算）。`hash` 是文件内容的 sha256。外壳据此显示「已保存」：这一条之前的改动都已在文件里 |
 | `ping` | `at`（只有连上时的第一条带） | 连上时的第一条；心跳，每 10 秒一条（服务的流 120 秒没有字节就会被平台断开）。每轮非 ping 的事件之后也紧跟一条，作冲刷块（另排 `setTimeout(0)`）。Mac 上流里一次大的写出，末尾一段要等这条流后面另有一次写出才交给页面：冲刷块让大的实时改动不必等心跳，但真机上它时灵时不灵，没起作用时由心跳放出，所以最多晚到约 10 秒（[issue 草稿 7](coda-issues/7-mac-stream-large-write-tail-held.md)） |
 
@@ -673,7 +673,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - `rests` 说歇着的错（旧模块没有这条路由）不再试，等 `link` 说话。
   - `close()` 以后不再走，不留定时器。
 
-用它的：焦点的报、取、收掉（第 16 节）。模块要配的两条：变了推一条事件，内容不随事件走；收「报最新」的路由按画面和第几次丢掉晚到的。共用的测试是 `test/keep-up.test.mjs`。
+用它的：批注的三份清单（第 10 节）、调整面板的清单（第 15 节）、焦点的报、取、收掉（第 16 节）。模块要配的两条：变了推一条事件，内容不随事件走；收「报最新」的路由按画面和第几次丢掉晚到的。共用的测试是 `test/keep-up.test.mjs`，接上真模块的是 `test/sync-wire.test.mjs`。
 
 ### 没交上的改动
 
@@ -1249,16 +1249,12 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 ### 视图这一侧
 
 - `comments` 能力的方法照 OA 契约一一对到上面的路由，回答改后的线程。错误码 `invalid`、`not_found`、`conflict` 照原样，其余当 `unavailable`。
-- 列出：第一次 `list()` 时取 `GET /comments`。之后有两种情况会重新列出，把全部线程交给 `onChange`：
-  - 事件流里来了 `comments` 事件，且 `rev` 比手里的新；
-  - db 取到快照（启动、事件流续不上后经请求重取；断线时可能漏了）。
-
-  列出的结果按 `rev` 只往前走。正在列时又有改动，列完再列一次。
-- 刷新失败要能补上：视图记住事件里见过的最新 `rev`。取到快照后、第一次列出前，不知道最新版本，也算过期。取到快照时已经在路上的那次列出不算数（它可能是早先问的），要等补问的那次。
-  - 手里的比它旧（已知过期）时，取失败就过 0.25～5 秒（逐次加长）再取，直到取到这个版本或更新的为止。
-  - 过期时 `list()` 也先重新列出，不交旧的。
-  - `close()` 停掉排着的重试（单元测试用）。
-- `sendToAgent` 发给外壳里选定的会话（`to`），模块记下投递结果后推送 `deliveries` 事件，外壳据此重新取送达状态。
+- 三份清单各是一条「跟上」（第 9 节）：批注（`GET /comments`）、每条在哪一站（`GET /queue`）、送达结果（`GET /deliveries`）。事件流里来了 `comments`（前两份）、`queue`、`deliveries` 就重取，又取了快照、重新连上也重取；没成自己再来，挂住一次不会从此不更新。
+  - `list()` 等到跟上才回答：已知过期时不交旧的。
+  - 和上一次一样的不再交给 `onChange`。
+  - 外壳的送达状态用的是同一份，不另取：`watchDeliveries(listener)`，这一阵取不到是 null，外壳写「送达状态取不到」，取到了自己收掉。
+- 每个操作最多等 10 秒，不自动再交（晚到的旧一次会盖掉人后点的）。没听到准话的说「不确定」，同时把前两份清单重取一遍，做没做成看清单；模块说了不行的照原话。「全部发给助手」先取最新的再挑：取不到就不交；放进待交那一步没回答是没送，交出那一步没回答是不确定。
+- `sendToAgent` 发给外壳里选定的会话（`to`），模块记下投递结果后推送 `deliveries` 事件，各页据此重取。
 - `describeView(provide)`（OA 契约之外）：编辑器登记一个「现在正看着哪里」的函数，回答注销函数。单条发送和一次交出（含投递面板里的重发）都现取一次，作为 `view` 带上；取的时候抛错就这次不带，照常发。
 - `recipients` 能力（OA 契约之外，`plugin/view/host/recipients.mjs`）：发给哪个会话。外壳和编辑器用的是同一份。
   - `get()` → `{ options: [{ id, label, current }], chosen, listed, reason? }`（`listed` 在第一次回答前是 null）；`choose(id)`（清单里没有回答 false）；`refresh()`；`onChange(listener)` 回答注销函数。
@@ -1814,7 +1810,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `GET /files/<编号>/proposals` → `{ rev, proposals }`，形状同上。
 - `POST /files/<编号>/proposals/<方案编号>/seen` → `{ rev }`：同 `see`。
 - `GET /files/<编号>/proposals/<方案编号>/adoptions` → `{ adoptions: [{ operation, version }] }`：这块面板的全部采纳，按先后。取自版本记录（`runtime.adoptionsOf`），所以不受 20 次的限制；没产生版本的（取值没变）不算，没有这块、没采纳过是空的。文件没登记过 `not_found`，版本记录读不了 `log_failed`。不载入文件。
-- 有增减、被采纳、被看过、报了问题，或给面板的助手写出新版本时，事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新认），视图可以照 `comments` 事件的办法按它认新旧。
+- 有增减、被采纳、被看过、报了问题，或给面板的助手写出新版本时，事件流里推 `{ type: "proposals", rev }`。`rev` 只增不减（记录写不进盘的那一次例外：进程重启后可能变小，页面重连拿到快照时本来就重新取）。视图听到就重取，不比 `rev`（第 9 节「跟上模块」）。
 - 带 `proposal` 的提交（`POST /files/<编号>/commit`）：面板被换掉或删掉后是 `404 not_found`。
 - `POST /files/<编号>/proposals/<方案编号>/trouble`：视图在人这边算这块面板失败时报上来。`{ reason, message?, inputs? }` → `{ rev }`。
   - `reason` 只收 `error`、`invalid`、`timeout`（和 `lib/proposal/sandbox.mjs` 的失败原因同名；`superseded`、`closed` 不是问题，不报）。`message` 可不给，折成一行、截到 500 字。`inputs` 可不给，按这块面板的控件收拢后存。写法不对 `400 invalid`；面板没有（没给过、换掉了、批注删了）`404 not_found`；版本记录读不了 `log_failed`，没记上。

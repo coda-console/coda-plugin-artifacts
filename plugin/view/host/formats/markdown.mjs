@@ -63,14 +63,14 @@ export const markdown = Object.freeze({
   conflictNotice: () => '文件在别处被改了，和你刚写的撞在同一处，留的是文件里的那份。你写的那份在「版本」里',
   versionText: (data) => data.text.replace(/\r\n?/g, '\n'), // 和编辑器里一样只有 \n，比起来才不会整份都不同
   proposal,
-  async connect({ id, session, comments, reportAs }) {
+  async connect({ id, session, link, comments, reportAs }) {
     const [{ connectText }, { textComments, textTools }, { connectProposals }, { textProposals }, format] = await Promise.all([
       import('../capabilities/text.mjs'), import('../capabilities/text-comments.mjs'),
       import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(), loadTitle(),
     ]);
     const text = connectText({ id, session, report: reportAs('text'), path: TEXT_PATH, tools: textTools });
     const onText = textComments(comments.capability, text.raw); // 编辑器和面板清单看到同一个样子的锚
-    const proposals = connectProposals({ id, session, format, comments: onText });
+    const proposals = connectProposals({ id, session, link, format, comments: onText });
     return {
       text,
       comments: { ...comments, capability: onText, take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
