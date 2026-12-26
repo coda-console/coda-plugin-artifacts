@@ -49,13 +49,14 @@ export const KEEP_WRITE_IDS = 5000;
 const KEEP_EVENT_BYTES = 5 * 1024 * 1024; // 放得下最大的 Markdown 文件的一条冲突（两份全文）
 const KEEP_RECEIPT_BYTES = 2 * 1024 * 1024;
 export const ORPHAN_TEMP_MS = 60_000; // 载入时清理的孤儿临时文件至少多久没动过
-// 外部程序就地写（先清空再写）时读得到半截（只管 format.partialReads 的格式，见下面「就地写到一半」）：有要保的改动时，文件静下来
+// 外部程序就地写（先清空再写）时读得到半截（只管 format.partialReads 的格式，见下面「就地写到一半」）：有要保的改动，或者一下子读成空的，文件静下来
 // 满 QUIET_MS 才认；实测一次就地写里两次变化最多隔几十毫秒。一直在写也最多等 QUIET_LIMIT_MS，到了上限只要求隔 QUIET_PROBE_MS 没变；
 // 重读 PROBES 次还是次次在变，就收最后读到的那份——不能一直等下去。
 export const QUIET_MS = 250;
 export const QUIET_LIMIT_MS = 5000;
 export const QUIET_PROBE_MS = 20;
 const PROBES = 50;
+const EMPTY = sha256('');
 const LATER = Symbol('later'); // 文件还没静下来，这一步推迟了
 const ACTORS = new Set(['person', 'agent']);
 
@@ -655,6 +656,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     // （format.partialReads，Markdown）：别的格式下面一步都不走。改名换上的整份和就地写分不出来（删掉重建也换 inode），一样对待。
     // - 读的前后文件信息不一样：还在写，这次不认，稍后再读。
     // - 有没落盘的改动、文件又刚被别人动过：静下来满 quietMs 才合并、写回。没有要保的改动照旧马上合。
+    // - 原来有内容、一下子读成空的：多半是先清空再写的那一眼，也等。认了它，版本记录里平白多一版空的，批注从空的那版往后就跟不上了。
     // - 最多等 quietLimitMs，到了照平时办（合并、撞上记冲突、写回）。
     // - 等静默的时候不占队列（到了上限后那几次隔一小下的重读在队里做，一轮至多一秒左右），也不读时钟：静默和上限各是一个计时器，「静下来」是计时到点时 stat 还和看到时一样。
     //   自己写回的那份指纹记在 seenKey 里，不算别人动过。
@@ -765,13 +767,14 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       return true;
     }
 
-    // 读到的这一份认不认（拿去合并、比对）：读的时候没在变；有要保的改动时，还得是静过的或早就认过的那一份——
+    // 读到的这一份认不认（拿去合并、比对）：读的时候没在变；有要保的改动、一下子读成空的，还得是静过的或早就认过的那一份——
     // 上面那一眼和读之间文件也可能又被动过。
     trusted(read) {
       if (!this.format.partialReads || read.forced) return true;
       if (!read.stable) return false; // 读的中途变了的不收；只有到了上限、重读够了次数才例外（forced）
       if (this.due()) return true;
-      return (this.dirty.size === 0 && !this.writing) || read.key === MISSING || read.key === this.seenKey || read.key === this.calmKey;
+      const emptied = read.text === '' && this.diskHash !== EMPTY;
+      return (this.dirty.size === 0 && !this.writing && !emptied) || read.key === MISSING || read.key === this.seenKey || read.key === this.calmKey;
     }
 
     // 读到或看到一个还在变的样子：从 `key` 起重新等。
