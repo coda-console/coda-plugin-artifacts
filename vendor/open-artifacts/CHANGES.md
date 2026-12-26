@@ -20,6 +20,11 @@
 | `whiteboard-core/src/settle.ts` | 采纳方案之前的规整带上这一步（新建的贴纸记上贴着谁）；锁着的贴纸跟着走不写进改动里，由模块带过去。 |
 | `whiteboard-core/src/sync/live-board.ts`、`whiteboard-editor/src/services/sync.ts` | 页面补写贴纸位置可以关掉（`storeFollowedStickers: false`），编辑器关掉；显示位置照旧自己推。 |
 
+已知限制：
+
+- 撤回一个删掉过“没贴着东西的贴纸”的方案时，重建出来的贴纸可能被记上宿主。
+- 模块量不到字体，文字、长便签、表格的尺寸是估的：落在边缘上的贴纸，认的宿主可能和画面上不一致。
+
 ## 2026-12-26：写批注、写回复带编号，回答丢了再点一次不会多出一条
 
 路径相对 `packages/`。
