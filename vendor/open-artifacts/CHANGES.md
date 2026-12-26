@@ -1402,7 +1402,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `markdown-editor/src/tracker.ts` | 重写：打字、别处的改动套进来时平移；锚换了就用锚的；没了、说不准都听锚的。`anchorOf` 给要交的草稿照现在的字建锚，字刚被别处换过的不建，用原来的。 |
+| `markdown-editor/src/tracker.ts` | 重写：打字、别处的改动套进来时平移（人打字没碰到的只换算坐标，不取整份正文：大文档上每键都拼一遍，每键多花约四分之一）；锚换了就用锚的；没了、说不准都听锚的。`anchorOf` 给要交的草稿照现在的字建锚，字刚被别处换过的不建，用原来的。 |
 | `markdown-editor/src/keeper.ts` | 删掉。 |
 | `markdown-editor/src/{remarks,posting,titles}.ts`、`{document,RemarksView}.tsx` | 跟着改接口：不存锚，`saved`、`move` 去掉。 |
 | `runtime/src/capabilities.ts` | `TextTools`：加 `slide`、`pieces`、`near`、`standing`，去掉 `trace`、`realign`、`step`、`fits` 和 `locate` 的 `hint`。只有类型。 |

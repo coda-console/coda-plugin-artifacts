@@ -42,6 +42,18 @@ test('前面加了字：还是原来那几个字', () => {
   assert.equal(one.says(), '备份大约要十分钟');
 });
 
+test('人打字没碰到批注：只换算坐标，不去拼整篇正文（大文档上每键拼一遍，打字就慢了）', () => {
+  const one = start('备份大约要十分钟');
+  const [before, at] = [one.text, one.tracker.at('a')];
+  const never = () => assert.fail('取了整篇正文');
+  // 前面插两个字、后面删三个字，一笔里的。
+  const cut = before.indexOf('值班的');
+  const hunks = [{ oldStart: 0, oldEnd: 0, newStart: 0, newEnd: 2 }, { oldStart: cut, oldEnd: cut + 3, newStart: cut + 2, newEnd: cut + 2 }];
+  one.tracker.moved(hunks, true, never, never);
+  assert.deepEqual(one.tracker.at('a'), { from: at.from + 2, to: at.to + 2 });
+  assert.equal(tools.quote(one.tracker.anchorOf('a', `甲乙${before.slice(0, cut)}${before.slice(cut + 3)}`)), '备份大约要十分钟');
+});
+
 test('人改里面的字、选中整个重打：跟到新的字上，这时交出去的锚照新的字建', () => {
   const one = start('备份大约要十分钟');
   one.change('十分钟', '二十分钟左右');

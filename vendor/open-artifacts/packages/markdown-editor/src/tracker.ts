@@ -9,7 +9,7 @@
  */
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
-export type Tools = Pick<TextTools, 'slide' | 'pieces' | 'here' | 'near' | 'locate' | 'anchor' | 'standing'>;
+export type Tools = Pick<TextTools, 'follow' | 'slide' | 'pieces' | 'here' | 'near' | 'locate' | 'anchor' | 'standing'>;
 
 /** 没发出去的草稿在标记和这里的名字（按它起笔时的锚）；线程用自己的编号。 */
 export const draftSlot = (anchor: string): string => `draft:${anchor}`;
@@ -76,10 +76,15 @@ export function createTracker(tools: Tools): Tracker {
     moved(hunks, byPerson, now, then) {
       if (hunks.length === 0) return;
       const [text, before] = [once(now), once(then)];
-      const pieces = once(() => tools.pieces(before(), text(), byPerson ? hunks : undefined));
+      const pieces = once(() => (byPerson ? hunks : tools.pieces(before(), text())));
       for (const spot of spots.values()) {
         if (spot.state === 'gone') continue;
         const was = spot.range;
+        // 人打的字没碰到它：编辑器报的几处是准的，换算坐标就够。别取正文：拼整篇很贵，这里每键都走。
+        if (byPerson && was && !hunks.some((hunk) => hunk.oldStart <= was.to && hunk.oldEnd >= was.from)) {
+          spot.range = tools.follow(was, hunks);
+          continue;
+        }
         if (was) spot.range = tools.slide(before(), text(), was, pieces());
         if (spot.range && byPerson) continue;
         const { range } = spot;

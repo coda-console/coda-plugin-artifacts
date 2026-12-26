@@ -1029,8 +1029,8 @@ export interface TextTools {
    * they are worked out from the two texts ({@link pieces}).
    */
   slide(before: string, after: string, range: TextRange, hunks?: readonly TextHunk[]): TextRange | null;
-  /** What changed, as the module tells it for {@link slide}: from the two texts, line by line and sentence by sentence, or from what a person `typed`. */
-  pieces(before: string, after: string, typed?: readonly TextHunk[]): readonly TextHunk[];
+  /** What changed, as the module tells it for {@link slide} when nobody says: from the two texts, line by line and sentence by sentence. */
+  pieces(before: string, after: string): readonly TextHunk[];
   /** `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said. */
   anchor(text: string, range: TextRange, prior?: string): string;
   /** What was first said, when a card should say so: the words now are `words` (`null`: they cannot be found). */
