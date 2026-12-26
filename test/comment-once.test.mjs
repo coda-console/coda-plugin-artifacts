@@ -450,8 +450,7 @@ test('文档那一层把编号带过去', async () => {
     prepareSend: () => ({ to: 's1', send: async (_thread, options) => (asked.push(options.operation), answer) }),
   });
   // 编辑器里还隔着「等正文存上再建」的一层。
-  const keeper = { anchorOf: () => '{}', became() {} };
-  await post({ anchor: '{}', text: '句', operation: 'c-1' }, { settled: async () => true, draft: () => 'open', subscribe: () => () => {}, keeper, create: text.create });
+  await post({ anchor: '{}', text: '句', operation: 'c-1' }, { settled: async () => true, draft: () => 'open', subscribe: () => () => {}, anchorOf: () => '{}', create: text.create });
   await text.reply('t', '句', { operation: 'c-2' });
   await text.prepareSend().send('t', { operation: 'c-3' });
   assert.deepEqual(asked, ['c-1', 'c-2', 'c-3']);

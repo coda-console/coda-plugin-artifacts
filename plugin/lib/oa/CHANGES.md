@@ -8,6 +8,46 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：一模一样的话不止一份时，批注听模块说的是哪一份
+
+两个页面开着同一份，在有批注的那段前面贴一份一样的，另一个页面只有前后两份字，会停在贴出来的那份上。模块现在会说是哪一份。
+
+锚里的位置是模块某一版上的坐标，批注清单说是哪一版（`placedAt`）。页面上的字正是那一版，就照锚；有没存的、没合进来的，或只是平移、模块没说，就自己跟，到了那一版再照一次。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `TextTools` 多一个 `here`；`CommentsCapability` 多一个可选的 `placedAt`；`PageTools.kept` 可以带上模块交来的那个锚。 |
+| `markdown-editor/src/tracker.ts` | `hold` 多一个参数：手里的字是不是锚照的那一版，是就先问 `here`。别处的改动套进来时只平移、就近找。自己跟丢了、模块没说没了的，再认一次。草稿、助手指着的（`fixed`）没人跟着换锚，不问 `here`。人把整行挪走，跟到新的地方。 |
+| `markdown-editor/src/remarks.ts`、`document.tsx`、`pointing.ts` | 说明正文是第几版、哪几条是 `fixed`；存下了、合进来了再照一次。 |
+| `whiteboard-editor/src/collab/said.ts`、`comments.ts` | 同一个锚对上过以后照改动平移；清单换了、白板正是它照的那一版时重新照锚。 |
+| `html-editor/src/remarks.ts` | 交给 `kept` 模块给的那个锚。 |
+
+## 2026-12-26：网页整页重来后，带人过去的不再被拉回原处
+
+整页重来时引导脚本会在几秒里把画面滚回原来的地方。以前只有人动手才停，外面已经带人滚到别处的，又被拉回去。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/boot.ts` | 给手的口子上多一个 `stay()`：不再往回滚。 |
+| `editor-kit/src/frame/inside.ts` | `reveal` 找到了那一处，滚之前先说一声。 |
+
+## 2026-12-26：写入带上确切换了哪几处字
+
+版本记录多记这一笔（`docs/protocol.md`），批注照它平移，不用比两份文字去猜。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `TextBinding.edited` 可以带上换了哪几处（`TextSpan`）和改之前的字；`DbCapability` 多一个可选的 `typed`。 |
+| `markdown-editor/src/editor.ts`、`document.tsx` | 人改字时把 CodeMirror 的改动交出去；同一批里掺着别处来的就不给。 |
+| `whiteboard-editor/src/elements/tell-typed.ts` | 新增：便利贴、格子里打字时，告诉宿主那一处的字从什么变成什么、光标在哪。 |
+| `whiteboard-editor/src/elements/TextEditor.tsx` | 打进去的字经它写。 |
+
 ## 2026-12-26：Mac 上看网页，按钮不再自己收起
 
 以前在 Mac 上往下滚网页、点进网页里的输入框，按钮会整套收起，要人点一下才回来；白板、文档没有这一条。现在三种格式一样，只有人自己收。iPhone 不变。
@@ -1353,3 +1393,19 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/styles.ts` | 那颗按钮从两个字换成四个字，给它留的最小宽度没跟着加：窄窗口、手机上名字又长时会伸出左上那一块，碰到右上。加够；350 宽以下的手机上折成两行。 |
+
+## 2026-12-26：批注指着哪里由模块照版本记录推，页面只管没存下的那一小会儿
+
+位置记在版本记录旁边，来一版推一步（`plugin/lib/text/drift.mjs`）。页面不再停手核对、不再存锚。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/tracker.ts` | 重写：打字、别处的改动套进来时平移（人打字没碰到的只换算坐标，不取整份正文：大文档上每键都拼一遍，每键多花约四分之一）；锚换了就用锚的；没了、说不准都听锚的。`anchorOf` 给要交的草稿照现在的字建锚，字刚被别处换过的不建，用原来的。 |
+| `markdown-editor/src/keeper.ts` | 删掉。 |
+| `markdown-editor/src/{remarks,posting,titles}.ts`、`{document,RemarksView}.tsx` | 跟着改接口：不存锚，`saved`、`move` 去掉。 |
+| `runtime/src/capabilities.ts` | `TextTools`：加 `slide`、`pieces`、`near`、`standing`，去掉 `trace`、`realign`、`step`、`fits` 和 `locate` 的 `hint`。只有类型。 |
+| `whiteboard-editor/src/collab/{said,say-words}.ts` | 几个字在哪：记住上一次的字和位置，跟着平移；补发时照现在的字换锚，没了的照原来的锚交，由模块说。 |
+| `whiteboard-editor/src/collab/{said,comments}.ts` | 照改动推的位置，卡片上写「内容改过，可能是这一处」，和文档、网页一样。 |
+| `html-editor/src/remarks.ts` | 文件变了，存下的每一条都问一遍要换成什么样，不先挑「说得准」的跳过：指着几个字的，前面多了几行也要跟着平移。不用换的由宿主挑。 |

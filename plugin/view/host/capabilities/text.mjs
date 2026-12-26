@@ -12,6 +12,7 @@
 // - 没交上的改动留一份底（../unsent.mjs）：一改就存，写进去了就清；接上时把上次留下的补交（unsent-text.mjs），事件流照别人的改动交回来。
 // - 编辑器卸下（detach：换文件、换会话）：接过最后那份字，把没交完的交完再停，最多 CLOSE_MS。这时已经没有外壳可报。
 import { createSync, fromEvent, fromSnapshot, serviceTransport, toEditor } from '../../../lib/text/sync.mjs';
+import { createTrail } from '../../../lib/text/spans.mjs';
 import { ArtifactError, said } from '../errors.mjs';
 import { createLink } from '../link.mjs';
 import { saveState } from '../save-state.mjs';
@@ -43,7 +44,7 @@ function heldText(text) {
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`path`：整份文字所在的文档路径（格式说明给）；`link`：认纪元的那一处；`report(event)`：报给外壳；`tools`：文字上的算法；`timing`：时限和同步核心的钟（测试给短的）。
- * 回答 { capability, take(event), raw(), close() }：take 收 db.mjs 的 report。close 不停正在收尾的那一次。
+ * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。close 不停正在收尾的那一次。
  */
 export function connectText({ id, session, path, link = createLink(), report, tools = null, unsent = pageUnsent, timing: { writeMs = WRITE_MS, readMs = READ_MS, closeMs = CLOSE_MS, settleMs = SETTLE_MS, ...clocks } = {} }) {
   const base = `files/files/${id}`;
@@ -124,6 +125,11 @@ export function connectText({ id, session, path, link = createLink(), report, to
         if (!mine.quiet) report(event);
       };
       const { post, landed } = poster(tell);
+      const trail = createTrail(); // 人从上次交出去到现在换了哪几处，随写入带给模块
+      const tracked = ({ writes: [write], ...body }) => {
+        const s = trail.take(body.writeId, toEditor(mine.sync.base().text), toEditor(write.data.text));
+        return post({ ...body, writes: [s ? { ...write, s } : write] });
+      };
       let finished = () => {};
       const draft = unsent.keep(id, 'text', () => mine.sync?.unsent() ?? null);
       const conflictsOf = (list) => list.filter((one) => !kept.has(one.id)).map((one) => {
@@ -134,7 +140,7 @@ export function connectText({ id, session, path, link = createLink(), report, to
         editor: port,
         transport: serviceTransport({
           // 人选了放弃，正要重新打开：不再往外送。没走成的话同步核心会自己再试。
-          post: (body) => (draft.dropped() ? Promise.reject(new ArtifactError('unavailable', '改动已放弃')) : post(body)),
+          post: (body) => (draft.dropped() ? Promise.reject(new ArtifactError('unavailable', '改动已放弃')) : tracked(body)),
           // 重读到的快照可能比事件流先到：和 db.mjs 一样报一声，方案据此知道手里最新可能是第几版。
           async get() {
             const value = await call(`${base}/snapshot`, undefined, { limit: readMs });
@@ -162,7 +168,8 @@ export function connectText({ id, session, path, link = createLink(), report, to
       const stopLeaving = unsent.onLeave(() => draft.dropped() || sync.flush());
       let raw = null; // { base, view, raw }：编辑器里的字按文件的换行写法，字没变就不重拼
       return {
-        edited() {
+        edited(spans, before) {
+          if (spans) trail.typed(spans, before);
           sync.edited();
           draft.changed();
         },
@@ -256,13 +263,12 @@ export function connectText({ id, session, path, link = createLink(), report, to
     if (!remote) return;
     latest = remote;
     bound?.sync.remote(remote);
+    bound?.announce(); // 写的回答比事件先到时，听到事件才算和模块一样（caughtUp）
   };
 
   return {
     capability,
     take: (event) => link.take(event).forEach(hear),
-    /** 文件里现在的原文，换行没换算过；还没取到是 null。 */
-    raw: () => latest?.text ?? null,
     close: () => halt.abort(),
   };
 }

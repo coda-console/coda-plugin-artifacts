@@ -16,6 +16,7 @@
 //   回答的对象并进列表条目（白板：{ elements: { count, ids }, meta }）。第二个参数是下面 annotate 记下的东西（按先后，只含 changes 里那些文档的）；改动告知用同一个；
 // - annotate(path, before, after)（可选）→ 记版本时随这一行存进 ops.jsonl 的附注（要小；没有返回 undefined）：
 //   摘要要看内容的格式用它，因为记录里的大段内容之后只剩哈希（Markdown：改了哪些行的指纹和所在标题）；
+// - wordsChanged(path, before, after)（可选）→ [改前的字, 改后的字]：写入带的「换了哪几处」（text/spans.mjs）是哪两份字之间的；说不出（不止一处的字变了）回答 null。
 // - diffText(before, after)（可选）→ 两个字符串之间改了哪些：[[start, end, insert], ...]（下标是 before 的，从前到后、互不重叠，见 text/splices.mjs）。
 //   给了它的格式，版本记录把改过的大字符串存成和上一版的差异、隔一段存一份全文（blobs.mjs）；不给的照旧存全文；
 // - splitText（可选）：版本记录把大段内容切成块存，同样的块只有一份（blobs.mjs）。文件里常带几百 KB 到几 MB 整段内嵌内容的格式才要（网页的图片、字体、脚本库）；
@@ -32,15 +33,18 @@
 //   形状由格式定（白板：{ added, removed, changed, meta }，在交给 agent 的样子上比；差异计算是白板适配器内部的函数）；
 // - anchorPaths(thread)（可选）→ 批注锚着的文档路径的数组（改动告知的锚点提示用，见 notice.mjs）：锚点没有指到具体的文档（整份、一处位置）为 []；没有这个成员的适配器没有锚点提示。
 //   对整份说的批注可以回答整份所在的那个文档（任何改动都算）；
-// - anchorTouched(location, before, after)（可选）→ 锚比整个文档细时（文档里的一段话）：一个版本把 anchorPaths 里的某个文档从 before 改成 after，
-//   碰没碰到 location 锚着的地方。回答 { touched, location（锚跟到 after 上的样子，下一版接着问） }；这个 location 本来就该按整个文档判断时回答 undefined。
+// - anchorTouched(location, before, after, { s, actor })（可选）→ 锚比整个文档细时（文档里的一段话）：一个版本把 anchorPaths 里的某个文档从 before 改成 after，
+//   碰没碰到 location 锚着的地方；s 是写的人说的换了哪几处（text/spans.mjs），actor 是谁写的，都可能没有。回答 { touched, location（锚跟到 after 上的样子，下一版接着问） }；这个 location 本来就该按整个文档判断时回答 undefined。
 //   没有这个成员的适配器按文档判断。有它的格式，交出时把当时的锚记在那一轮上（comments.mjs）；
 // - moveAnchor(location, before, after, spans)（可选）→ 助手用 text@1 写成之后，锚着的地方到哪去了（text-tools.mjs）；锚不只是一段文字的格式才要。
 //   before、after 是改之前、之后的整份文字，spans 是知道只换了哪几段时的范围。不归它管的 location 回答 undefined（按文字锚走），改之前就认不出的回答 null（记着没了的照答，now 为 null），
 //   别的回答 { touched, quote（改之前那处的说法）, now（现在的 { line, quote, sure? }，没了为 null）, location（自己这一条该存的新锚，不该存为 null）, renew（旧的锚自己已经认不准了：不是自己这一条也换成新的） }；
-// - followAnchor(location, changes, { own })（可选，有它的要有 anchorPaths）→ 文件每变一次（谁改的、从哪改的都算；没开着时改的在打开时算），存下的锚该换成什么样，不用换回答 null（comments.mjs 在写入之后叫）。
-//   changes：[{ path, before, after }]，只有 anchorPaths 说的那些文档，一个只出现一次，前后是文档数据，没有（或读不出来）为 null；own：改的人正在处理的就是这一条。没有这个成员的格式，存下的锚只有助手经 text@1 写时才动；
+// - followAnchor(location, changes)（可选，有它的要有 anchorPaths）→ 文件每变一次（谁改的、从哪改的都算；没开着时改的在打开时算），存下的锚该换成什么样，不用换回答 null（comments.mjs 在写入之后叫）。
+//   changes：[{ path, before, after, s?, actor? }]，只有 anchorPaths 说的那些文档，一个只出现一次，前后是文档数据，没有（或读不出来）为 null。没有这个成员的格式，存下的锚不动；
+// - anchorText(location, data)（有 followAnchor 的要有）→ 指着的几个字（location.text）在这份文档的哪一段文字里；不是指着字的、没有这一段了回答 null；
 // - tracksAnchor(location)（可选）→ 这一条批注指着的东西会不会挪；没有这个成员当都会；
+// - anchorIn(location, data)（可选）→ 位置换成照这份文档记的：本来就是的原样回来，认不出回答 null（新写的一条照的不是现在的字时用）；
+// - placeOf(location, text)（整份文字的格式）→ 指着的几个字在这份文字的第几行、是什么 { line, quote, sure? }，没了、只能猜的回答 null；
 // - folds(text)（可选）→ 助手读整份文字时折起来的几段 [{ start, end }]（按先后、不重叠）：内嵌的图片、字体、脚本库（lib/folds.mjs，写回时换回原文）；
 // - wholeText（可选）：整份文字就是一个文档 text/body，助手用 text@1 读写（text-file.mjs 的 textMembers 带着它）；
 // - anchorSummary(thread)（可选）→ 批注列表（artifact@1 的 threads）里这一条锚着什么，几个简短的键并进摘要（白板：{ ids }，文档：{ quote }）；

@@ -20,7 +20,7 @@ import { toEditor } from '../../plugin/lib/text/sync.mjs';
 import { connectComments } from '../../plugin/view/host/capabilities/comments.mjs';
 import { textComments, textTools as tools } from '../../plugin/view/host/capabilities/text-comments.mjs';
 import { connectText } from '../../plugin/view/host/capabilities/text.mjs';
-import { createKeeper, draftSlot, headlessEditor, post as postRemark } from './headless-markdown.mjs';
+import { createTracker, draftSlot, headlessEditor, post as postRemark } from './headless-markdown.mjs';
 import { setup } from './mock-coda.mjs';
 import { random } from './random.mjs';
 import { tick, virtualClock } from './sync-world.mjs';
@@ -216,6 +216,7 @@ export async function play({ text: first, ops, unsure = false }) {
 
   /* ---- 批注：引文在自己那一行里有没有被动过 ---- */
   let twinned = 0; // 认到一字不差的另一句上的
+  let guessed = 0; // 没碰过、却指到了别处，标着「可能是」的
   const excused = { gone: new Set(), lost: new Set(), left: 0 }; // 靠放过才没算错的：字只有别处去掉过、别处整份换过后批注脱了锚；没人碰过的批注一共核对了几次
   const DRAFT = 'draft'; // 这一页正在写的那条批注在 homes 里的名字
   const homes = new Map(); // 线程编号（草稿是 DRAFT）→ { line, quote, touched, swept（别处整份重写、恢复时，比出来连引文一起换过：认不出可以脱锚，但不能挂错） }
@@ -360,7 +361,7 @@ export async function play({ text: first, ops, unsure = false }) {
   let restoring = false;
   let step = '';
   let binding = null;
-  let keeper = null;
+  const tracker = createTracker(tools);
   const editor = headlessEditor(toEditor(first), {
     now: clock.now,
     tools,
@@ -374,7 +375,7 @@ export async function play({ text: first, ops, unsure = false }) {
   });
   let typing = false; // 上次核对之后人改过字
   const spliced = new Set(); // 人删掉换行、和别的行并在一起过的行：后半截的字撤销后回别的行，说不清引文算哪一行的
-  function changed({ mine, adopted: applied, hunks, before, after }) {
+  function changed({ mine, adopted: applied, spans, hunks, before, after }) {
     owned.note({ mine, applied, undoing, hunks, before, after });
     if (applied) {
       // 采纳套进来时撞上提交途中打的字，会两份都留（打字时删掉的也可能这样回来）：撤销采纳退掉它带回来的那份，不算退别人的字。
@@ -397,9 +398,9 @@ export async function play({ text: first, ops, unsure = false }) {
         const hurt = [...before.matchAll(MARK)].filter(({ 0: mark, index }) => mark[1] !== 'p' && !returned.has(mark) && hunks.some((hunk) => hunk.oldEnd > hunk.oldStart && hunk.oldStart < index + mark.length && hunk.oldEnd > index && !still(mark)));
         if (hurt.length > 0) fail('撤销把别人的字也退掉了', { marks: hurt.map((one) => one[0]), before, after });
       }
-      // 和页面一样：套进来的采纳文件里已经是这样了，不算人打的字要交；锚跟着挪完核对一次。
-      if (applied) queueMicrotask(() => binding.caughtUp() && keeper.saved());
-      else binding.edited();
+      // 和页面一样：套进来的采纳文件里已经是这样了，不算人打的字要交；
+      if (applied) queueMicrotask(() => binding.caughtUp());
+      else binding.edited(spans, () => before);
     } else {
       // 别处来的改动套进来：没了的记号都得是谁明着去掉的。
       const left = countIn(after);
@@ -407,7 +408,7 @@ export async function play({ text: first, ops, unsure = false }) {
     }
     if (!mine) touch(before, after);
     for (const [key, home] of homes) {
-      const at = keeper.at(key === DRAFT ? draftSlot(draft) : key);
+      const at = tracker.at(key === DRAFT ? draftSlot(draft) : key);
       if (at && hunks.some((hunk) => hunk.oldStart < at.to && hunk.oldEnd > at.from)) home[mine ? 'touched' : 'swept'] = true;
       // 同一次里，引文那一行改过、别处又新写了和它原来一模一样的一句：说不清该算哪一句，不核对。
       const was = lineOf(before, home.line);
@@ -420,18 +421,11 @@ export async function play({ text: first, ops, unsure = false }) {
       const plain = (one) => one.replace(MARK, '').replace(/^.*§\d+ /, '');
       if (!mine && was && hunks.length >= 2 && near(after) !== near(before) && linesOf(after).some((one) => !one.includes(home.line) && plain(one).includes(plain(was)))) home.shuffled = true;
     }
-    keeper.moved(hunks, mine, () => before);
+    tracker.moved(hunks, mine, () => after, () => before);
   }
   const raw = connectComments({ id, session: 's1', target: () => 's1' });
-  const remarks = textComments(raw.capability, () => link.raw());
-  keeper = createKeeper({
-    tools, clock,
-    text: editor.text,
-    threads: () => threads,
-    move: (thread, to, from) => remarks.move(thread.id, to, thread.location, { from }),
-    onSettled: () => {},
-  });
-  const hold = () => keeper.hold(draft ? [draft] : []);
+  const remarks = textComments(raw.capability);
+  const hold = () => tracker.hold([...threads.filter((one) => one.anchor !== ''), ...(draft ? [{ id: draftSlot(draft), anchor: draft, fixed: true }] : [])], editor.text());
   remarks.onChange((list) => {
     threads = list;
     hold();
@@ -466,7 +460,6 @@ export async function play({ text: first, ops, unsure = false }) {
   binding = link.capability.attach(editor.port, (now) => {
     ({ status, conflicts } = now);
     for (const one of conflicts) for (const mark of [...marksIn(one.mine), ...marksIn(one.theirs)]) twice.add(mark);
-    if (status === 'saved') keeper.saved();
   });
   await listen();
 
@@ -803,7 +796,7 @@ export async function play({ text: first, ops, unsure = false }) {
       if (!draft || sending) return;
       sending = true;
       note('发出批注');
-      postRemark({ anchor: draft, label: '批注', text: '看看这里' }, { settled: () => binding.settled(), draft: () => 'open', subscribe: () => () => {}, keeper, create: remarks.create })
+      postRemark({ anchor: draft, label: '批注', text: '看看这里' }, { settled: () => binding.settled(), draft: () => 'open', subscribe: () => () => {}, anchorOf: (slot) => tracker.anchorOf(slot, editor.text()), create: remarks.create })
         .then((thread) => {
           homes.set(thread.id, homes.get(DRAFT));
           if (!threads.some((one) => one.id === thread.id)) threads = [...threads, thread];
@@ -937,7 +930,7 @@ export async function play({ text: first, ops, unsure = false }) {
     const { threads: stored } = await comments.list(id);
     for (const thread of stored) {
       const anchor = thread.location.text;
-      const live = keeper.at(thread.id);
+      const live = tracker.at(thread.id);
       const found = tools.locate(text, JSON.stringify(anchor));
       const quote = live && text.slice(live.from, live.to);
       const home = homes.get(thread.id);
@@ -949,9 +942,13 @@ export async function play({ text: first, ops, unsure = false }) {
         const sentence = SENTENCES.find((one) => one.includes(home.quote));
         const twin = quote === home.quote && !row.includes(home.line) && (home.shuffled || (home.swept && sentence && row.replace(MARK, '').includes(sentence)));
         if (twin) twinned += 1;
+        else if (live && anchor.at?.soft && (quote !== home.quote || !row.includes(home.line))) guessed += 1;
         else if (quote !== home.quote || !row.includes(home.line)) fail('没碰过的引文，批注不在原处了', { when, home, quote, row, anchor, text });
       }
-      if (JSON.stringify(live) !== JSON.stringify(found && { from: found.from, to: found.to })) fail('批注指着哪里，编辑器和模块说得不一样', { when, live, quote, found, stored: found && text.slice(found.from, found.to), anchor, touched: home?.touched, text });
+      // 模块是推的、两处的字和前后文又都一样：两边各说一处不算。
+      const either = live && found && anchor.at?.soft && tools.near(text, JSON.stringify(anchor), live.from)?.from === live.from;
+      if (either && live.from !== found.from) guessed += 1;
+      else if (JSON.stringify(live) !== JSON.stringify(found && { from: found.from, to: found.to })) fail('批注指着哪里，编辑器和模块说得不一样', { when, live, quote, found, stored: found && text.slice(found.from, found.to), anchor, touched: home?.touched, text });
     }
   };
 
@@ -1000,14 +997,13 @@ export async function play({ text: first, ops, unsure = false }) {
     await quiet();
     await agree('全撤掉');
     await anchors('全撤掉');
-    return { adopted, landed, filled, voided, marks: born.size, conflicts: twice.size, threads: threads.length, twinned, untouched: excused.left, lost: excused.lost.size, removed: excused.gone.size, guarded: checked, presses, text: editor.text() };
+    return { adopted, landed, filled, voided, marks: born.size, conflicts: twice.size, threads: threads.length, twinned, guessed, untouched: excused.left, lost: excused.lost.size, removed: excused.gone.size, guarded: checked, presses, text: editor.text() };
   } catch (error) {
     const first = broken ?? error;
     first.trace = trace;
     throw first;
   } finally {
     globalThis.fetch = realFetch;
-    keeper?.stop();
     raw.close();
     unlisten();
     unwatch();

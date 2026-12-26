@@ -116,7 +116,7 @@ flowchart TB
 | `isLocked`、`withoutLock`、`unlockHint`（可选） | 软锁：没有 `isLocked` 的格式没有锁 |
 | `anchorPaths`（可选） | 批注锚着哪些文档（改动告知里的锚点提示用） |
 | `anchorTouched`（可选） | 锚比整个文档细时：一版改动碰没碰到锚着的地方，并把锚跟到新内容上。没有的按文档判断 |
-| `followAnchor`（可选） | 文件每变一次，存下的锚该换成什么样，不用换为 `null`（白板的几个字、网页的元素）。谁改的、从哪改的都算，没开着时改的在打开时算；在写入之后做，不挡保存 |
+| `followAnchor`（可选） | 文件每变一次，存下的锚该换成什么样，不用换为 `null`（文档、白板的几个字，网页的元素）。谁改的、从哪改的都算，没开着时改的在打开时算；在写入之后做，不挡保存 |
 | `moveAnchor`（可选） | 助手写成之后锚到哪去了；锚不只是一段文字的格式才要（网页的元素） |
 | `anchorSummary`（可选） | 批注列表里这一条锚着什么（白板：`ids`，Markdown、网页：`quote`） |
 | `wholeText`（可选） | 整份文字就是一个文档 `text/body`，助手用 `text@1` 读写 |
@@ -133,7 +133,7 @@ flowchart TB
     - 端点不在、或不是盒子的箭头一起删。盒子只认 OA 的 `isBoxElement`。
     - `board/meta` 也走一遍文件往返，换成读回的样子。交给 OA 之前先规整 `order`：去掉不在的、去重，没列进去的按编号补在后面。这样不在的编号不会把后面的元素挤出顺序。
 - **整份文字的格式**（Markdown、网页）共用 `formats/text-file.mjs`：读字节、BOM、大小上限（Markdown 2 MB，网页 8 MB）、合并、存差异、按行的附注和比较、锚在一段文字上的批注。`formats/markdown.mjs`、`formats/html.mjs` 各自只写标题怎么认、锚比一段文字更细的部分和说法。
-- **网页适配器** `formats/html.mjs`：批注锚在元素上，认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来，`say.mjs` 说它叫什么，`stamp.mjs` 给给出去的那一份加编号，`beside.mjs` 读网页旁边的文件，`patch.mjs` 算两份网页之间能就地换的几处，`folds.mjs` 说哪几段不用给助手看，`why.mjs` 把框里答的「样子由谁决定」对回源码第几行、写成话，`look.mjs` 是那几句话的上限），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。`page` 说整个文件就是网页，模块据此给隔离框内容（`pages.mjs`）。没有 `home`、`kit`：视图侧的打开方式还没登记。
+- **网页适配器** `formats/html.mjs`：批注锚在元素上，或里面的几个字上（跟法同文档，`text/drift.mjs`），认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来，`say.mjs` 说它叫什么，`stamp.mjs` 给给出去的那一份加编号，`beside.mjs` 读网页旁边的文件，`patch.mjs` 算两份网页之间能就地换的几处，`folds.mjs` 说哪几段不用给助手看，`why.mjs` 把框里答的「样子由谁决定」对回源码第几行、写成话，`look.mjs` 是那几句话的上限），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。`page` 说整个文件就是网页，模块据此给隔离框内容（`pages.mjs`）。没有 `home`、`kit`：视图侧的打开方式还没登记。
 - **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`board@1` 只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
 - **加一种格式**：写一个实现上表的适配器，加进 `FORMATS`；要给助手自己的读写工具，再加一个协议。缓冲层、`ops.jsonl`、批注、版本的存储不用改。视图侧加一份格式说明（`view/host/formats/`，成员见它的 `index.mjs` 文件头）和一个编辑器，外壳不用改。下面这些地方现在还只认白板：
 
@@ -175,7 +175,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `last/<散列>.json` | 每个会话上次打开的文件，只记一个，不分格式：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
 | `diagnostics/` | 视图诊断结果 | |
 
-- **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。`actor` 是 `person`、`agent` 或 `external`。
+- **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。改了文字的行可以另带 `s`（写的人确切换了哪几处）。`actor` 是 `person`、`agent` 或 `external`。
 - **提交边界**：一批编辑（人和 agent 的写）按顺序每条写一行，先记后生效：写不进 `ops.jsonl` 就整批不写。改了进文件的文档的批，每行带版本号 `v`、批号 `b`、批内序号 `i`、批的行数 `n`。同一个 `b` 的 `n` 行都在，这一批才算一个版本；写了一半的批不算，它的版本号会被之后的批重用。
 - **其他行**：
   - 外部改动重新载入，记成 `actor: external` 的一批；

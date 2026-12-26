@@ -4,7 +4,7 @@
 import { MAYBE } from '@openartifactsai/editor-kit';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { WORDS } from './choices.ts';
-import type { Keeper } from './keeper.ts';
+import type { Tracker } from './tracker.ts';
 
 export const oneLine = (text: string, size: number): string => {
   const flat = text.replace(/\s+/g, ' ').trim();
@@ -19,7 +19,7 @@ export function remarkTitle(thread: CommentThread, now: string | null): string {
 }
 
 /** What a list row adds after the title: its words are gone, or where it points is only a guess. */
-export function remarkNote(places: Pick<Keeper, 'at' | 'guessed'>, thread: Pick<CommentThread, 'id' | 'anchor'>): string | null {
+export function remarkNote(places: Pick<Tracker, 'at' | 'guessed'>, thread: Pick<CommentThread, 'id' | 'anchor'>): string | null {
   if (thread.anchor === '') return null;
   return places.at(thread.id) === null ? WORDS.detached : places.guessed(thread.id) ? MAYBE : null;
 }

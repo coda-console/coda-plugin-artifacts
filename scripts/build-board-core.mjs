@@ -88,7 +88,7 @@ export { followedStickers } from './${CORE}/sticker-follow.ts';
 export { FLUSH_STYLE, bootScript, withBoot } from './${FRAME}/boot.ts';
 export { pageKey, wholeKey } from './${FRAME}/key.ts';
 export { HAND_SCRIPT } from './hand-script.ts';
-export { cellName, partCell, partText } from './${CORE}/text/part-text.ts';
+export { cellName, partCell, partText, textParts } from './${CORE}/text/part-text.ts';
 `);
 
 const banner = `// 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 ${SOURCE_COMMIT}），

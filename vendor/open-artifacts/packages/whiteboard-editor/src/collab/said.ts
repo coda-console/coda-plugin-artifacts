@@ -6,8 +6,8 @@
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import { saidNote, type SaidNote } from '@openartifactsai/editor-kit';
-import type { CommentThread, JsonRecord, TextTools } from '@openartifactsai/runtime';
+import { MAYBE, saidNote, type SaidNote } from '@openartifactsai/editor-kit';
+import type { CommentThread, JsonRecord, TextRange, TextTools } from '@openartifactsai/runtime';
 import { partCell, partText, type BoardElement } from '@openartifactsai/whiteboard-core';
 import { wholeGraphemes, type SaidRange } from '../elements/said-pieces.ts';
 import { maybeSession } from '../services/session.ts';
@@ -43,11 +43,35 @@ export function saidPlace(location: JsonRecord | undefined): { id: string; part:
   return { id: ids[0], part, anchor: typeof text === 'object' && text !== null ? JSON.stringify(text) : null };
 }
 
-/** Where an anchored stretch is in the part as it stands, on whole graphemes; `null` when its words are gone. */
+/**
+ * Where each anchor's words were last found, by element, part and anchor, and the text that was in. The anchor says where
+ * they are in the module's text: it is taken at its word once; as the text here changes, the stretch slides along.
+ */
+const placed = new Map<string, { text: string; at: TextRange | null }>();
+const MOST_PLACED = 2000;
+/** The text here is the one the anchors were told for: each is taken at its word once more. */
+export const placeAgain = (): void => placed.clear();
+
+/**
+ * Where an anchored stretch is in the part as it stands, on whole graphemes; `null` when its words are gone. The module
+ * works that out from what each version changed; until it has said so for what was just typed, the stretch slides along.
+ */
 export function saidRange(element: BoardElement | undefined, part: string, anchor: string, words: TextTools): { from: number; to: number; text: string } | null {
   const text = partText(element, part);
-  const found = text === null ? null : words.locate(text, anchor);
-  return found && text !== null ? { ...wholeGraphemes(text, found.from, found.to), text } : null;
+  if (!element || text === null) return null;
+  const key = `${element.id}|${part}|${anchor}`;
+  const last = placed.get(key);
+  let at = last?.at ?? null;
+  if (!last) at = words.here(text, anchor) ?? words.near(text, anchor) ?? words.locate(text, anchor);
+  else if (last.text !== text) {
+    const slid = at && words.slide(last.text, text, at);
+    at = words.near(text, anchor, (slid ?? at)?.from) ?? slid;
+  }
+  if (last?.text !== text) {
+    if (placed.size >= MOST_PLACED) placed.clear();
+    placed.set(key, { text, at });
+  }
+  return at && { ...wholeGraphemes(text, at.from, at.to), text };
 }
 
 /**
@@ -82,6 +106,15 @@ export function useBoardSaidNote(thread: CommentThread): SaidNote | null {
   if (place.anchor === null) return null;
   const range = saidRange(element, place.part, place.anchor, words);
   return saidNote(words, place.anchor, range && range.text.slice(range.from, range.to), { title: thread.label, quoted: quotedWords });
+}
+
+/** Where the words went was worked out from what changed, not certain: the card says so, as in a document. */
+export function useBoardNotes(thread: CommentThread): readonly string[] {
+  const elements = useShownBoard((state) => state.board.content.elements);
+  const words = maybeSession()?.words;
+  const place = saidPlace(thread.location);
+  if (!place?.anchor || !words || words.standing(place.anchor) !== 'maybe') return [];
+  return saidRange(elements.find((one) => one.id === place.id), place.part, place.anchor, words) ? [MAYBE] : [];
 }
 
 /** Keeps the previous map of an element that did not change, so its view is not drawn again. */
@@ -167,14 +200,25 @@ function tuningNow(): boolean {
   return open !== null && (panels[open]?.dirty ?? false);
 }
 
-/** Follows everything the tint depends on; returns a function that stops and clears it. */
-export function startSaid(comments: { getState(): SaidComments; subscribe(listener: () => void): () => void }): () => void {
+/**
+ * Follows everything the tint depends on; returns a function that stops and clears it. `board`: whether the board here
+ * is the version the places in the comments are in, and who tells when that may have changed.
+ */
+export function startSaid(comments: { getState(): SaidComments; subscribe(listener: () => void): () => void }, board: { same(): boolean; subscribe(listener: () => void): () => void }): () => void {
   let stopped = false;
   let words: TextTools | null = null;
   let waiting = false;
+  let told: SaidComments['threads'] | null = null; // the threads whose places were last taken from the module
   const paint = (): void => {
     waiting = false;
     if (stopped || !words) return;
+    const { threads } = comments.getState();
+    // An old version or a proposal's effect is shown: not the text the anchors are about.
+    if (useLookingBack.getState().on || tuningNow()) told = null;
+    else if (threads !== told && board.same()) {
+      told = threads;
+      placeAgain();
+    }
     const hidden = usePreferences.getState().hideCommentMarks || useLookingBack.getState().on || tuningNow();
     paintSaid(!hidden && comments.getState(), words);
   };
@@ -184,7 +228,7 @@ export function startSaid(comments: { getState(): SaidComments; subscribe(listen
     waiting = true;
     queueMicrotask(paint);
   };
-  const stops = [comments.subscribe(soon), useShownBoard.subscribe(soon), usePreferences.subscribe(soon), useLookingBack.subscribe(soon), useProposals.subscribe(soon)];
+  const stops = [comments.subscribe(soon), useShownBoard.subscribe(soon), usePreferences.subscribe(soon), useLookingBack.subscribe(soon), useProposals.subscribe(soon), board.subscribe(soon)];
   words = maybeSession()?.words ?? null;
   soon();
   return () => {

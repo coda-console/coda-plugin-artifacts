@@ -20,18 +20,18 @@ const hooks = registerHooks({
   resolve: (name, context, next) => (Object.hasOwn(PLACES, name) ? { url: PLACES[name], format: 'module', shortCircuit: true } : next(name, context)),
 });
 const load = (file) => import(new URL(file, SOURCE).href);
-const [own, original, { EditorState, Transaction }, changes, { nextItem }, { draftSlot, createKeeper }, { intact, placing }, { post }] = await Promise.all([
-  load('history.ts'), import('@codemirror/commands'), import('@codemirror/state'), load('changes.ts'), load('lists.ts'), load('keeper.ts'), load('placing.ts'), load('posting.ts'),
+const [own, original, { EditorState, Transaction }, changes, { nextItem }, { draftSlot, createTracker }, { intact, placing }, { post }] = await Promise.all([
+  load('history.ts'), import('@codemirror/commands'), import('@codemirror/state'), load('changes.ts'), load('lists.ts'), load('tracker.ts'), load('placing.ts'), load('posting.ts'),
 ]);
 hooks.deregister();
 
 const { Adopted, Remote, arriving, hunksOf, keeping, steps, stepsWatcher, typed } = changes;
-export { draftSlot, createKeeper, intact, post };
+export { draftSlot, createTracker, intact, post };
 /** 撤销历史两份：编辑器自己带的、`@codemirror/commands` 原来的。直接对着状态核对时用。 */
 export const histories = { own, original, changes, EditorState, Transaction };
 
 /**
- * `now()`：这一刻的毫秒数（撤销按它把连着打的字并成一步）。`onChange({ mine, adopted, hunks, before, after })`：正文改了，和 document.tsx 听到的一样。
+ * `now()`：这一刻的毫秒数（撤销按它把连着打的字并成一步）。`onChange({ mine, adopted, spans, hunks, before, after })`：正文改了，和 document.tsx 听到的一样。
  * 回答 { port（交给 text 能力）, text(), type(from, to, insert), enter(at), undo(), redo(), steps(), composing }。
  */
 export function headlessEditor(doc, { now, tools, onChange }) {
@@ -48,7 +48,9 @@ export function headlessEditor(doc, { now, tools, onChange }) {
     place.noticed(list);
     if (list.some((tr) => tr.docChanged) && !state.doc.eq(before.doc)) {
       const whole = list.slice(1).reduce((all, tr) => all.compose(tr.changes), list[0].changes);
-      onChange({ mine: list.some((tr) => tr.docChanged && !tr.annotation(Remote)), edited: list.some((tr) => tr.docChanged && !tr.annotation(Remote) && !tr.annotation(Adopted)), adopted: list.some((tr) => tr.annotation(Adopted)), hunks: hunksOf(whole, before.doc, state.doc, tools), before: before.doc.toString(), after: state.doc.toString() });
+      const spans = []; // 和 editor.ts 交给宿主的一样
+      whole.iterChanges((from, to, start, end) => spans.push([from, to, end - start]));
+      onChange({ spans, mine: list.some((tr) => tr.docChanged && !tr.annotation(Remote)), edited: list.some((tr) => tr.docChanged && !tr.annotation(Remote) && !tr.annotation(Adopted)), adopted: list.some((tr) => tr.annotation(Adopted)), hunks: hunksOf(whole, before.doc, state.doc, tools), before: before.doc.toString(), after: state.doc.toString() });
     }
     stepped();
     place.turned(target(), list);

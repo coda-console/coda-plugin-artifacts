@@ -5,9 +5,9 @@ import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partText, toStoredElement } from '../oa/board-core.mjs';
-import { locate, saidBefore, step, touches } from '../text/anchor.mjs';
-import { textHunks } from '../text/diff.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partText, textParts, toStoredElement } from '../oa/board-core.mjs';
+import { fits, saidBefore } from '../text/anchor.mjs';
+import { anchorIn, changeOf, drift } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
 import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds, partOf } from './board-elements.mjs';
 import { BOARD_TYPED } from './board-names.mjs';
@@ -127,6 +127,11 @@ function diffBoards(before, after) {
   return result;
 }
 
+/** 指着的那一处改之前、之后画出来的字；没有这一处了是 null。 */
+const wordsIn = ({ id, part }, { before, after }) => [before, after].map((data) => (data ? partText(normalizedElement(id, data), part) : null));
+/** 锚跟着这一处的字走一步。删掉的行、元素又回来了（改之前没有）：原样还在原处的不动。 */
+const step = (anchor, old, now, by) => (old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, changeOf(old ?? '', now, by)));
+
 export const boardFormat = Object.freeze({
   name: 'board',
   extensions: ['.board.json'],
@@ -222,6 +227,15 @@ export const boardFormat = Object.freeze({
     return { ids, part, quote: oneLine(anchor.quote, 80), ...(said === null ? {} : { said: oneLine(said, 80) }), ...(anchor.lost ? { lost: true } : {}) };
   },
 
+  /** 写的人说的「换了哪几处」（text/spans.mjs）是哪两份字之间的：这一样东西里只有一处的字变了（一张便利贴、一格）时，是那一处画出来的字；不止一处回答 null。 */
+  wordsChanged(path, before, after) {
+    const id = elementId(path);
+    if (id === null || !before || !after) return null;
+    const [old, now] = [normalizedElement(id, before), normalizedElement(id, after)];
+    const pairs = textParts(now).map((part) => [partText(old, part), partText(now, part)]).filter(([was, is]) => was !== null && was !== is);
+    return pairs.length === 1 ? pairs[0] : null;
+  },
+
   /** 这一条批注指着的东西会不会挪：指着几个字、一格的才会。 */
   tracksAnchor: (location) => partOf(location) !== null,
 
@@ -229,28 +243,37 @@ export const boardFormat = Object.freeze({
    * 这一版改动（`before`、`after` 是那个元素文档改前改后，没有为 null）碰没碰到批注指着的那几个字或那一格，以及跟到这一版之后的位置。
    * 指着整样元素的回答 undefined：按文档判断。
    */
-  anchorTouched(location, before, after) {
+  anchorTouched(location, before, after, by) {
     const pointed = partOf(location);
     if (!pointed) return undefined;
-    const { id, part, anchor } = pointed;
-    const words = (data) => (data ? partText(normalizedElement(id, data), part) : null);
-    const [old, now] = [words(before), words(after)];
-    if (!anchor) return { touched: old !== now, location };
-    const found = old === null ? null : locate(old, anchor);
-    const touched = found ? now === null || touches(textHunks(old, now), found) : now !== null && locate(now, anchor) !== null;
-    const next = step(anchor, old, now);
-    return { touched, location: next ? { ...location, text: next } : location };
+    const [old, now] = wordsIn(pointed, { before, after });
+    if (!pointed.anchor) return { touched: old !== now, location };
+    if (now === null) return { touched: old !== null, location };
+    const { anchor, touched } = step(pointed.anchor, old, now, by);
+    return { touched, location: { ...location, text: anchor } };
   },
 
-  /** 这一批改动之后，指着几个字的批注位置该记成什么样（`changes`：[{ path, before, after }]）；不用动回答 null。 */
-  followAnchor(location, changes, { own = false } = {}) {
+  /** 位置换成照元素这时候的字记的：本来就是的、指着整样东西的原样回来，认不出回答 null。 */
+  anchorIn(location, data) {
+    const pointed = partOf(location);
+    const text = pointed?.anchor && anchorIn(wordsIn(pointed, { after: data })[1] ?? '', pointed.anchor);
+    return !pointed?.anchor || text === pointed.anchor ? location : text && { ...location, text };
+  },
+
+  anchorText(location, data) {
+    const pointed = partOf(location);
+    return pointed?.anchor && data ? partText(normalizedElement(pointed.id, data), pointed.part) : null;
+  },
+  /** 这一批改动之后，指着几个字的批注位置该记成什么样（`changes`：[{ path, before, after, s?, actor? }]）；不用动回答 null。 */
+  followAnchor(location, changes) {
     const pointed = partOf(location);
     if (!pointed?.anchor) return null;
     const change = changes.find((one) => one.path === `${ELEMENTS}${pointed.id}`);
     if (!change) return null;
-    const words = (data) => (data ? partText(normalizedElement(pointed.id, data), pointed.part) : null);
-    const text = step(pointed.anchor, words(change.before), words(change.after), { own });
-    return text && { ...location, text };
+    const [old, now] = wordsIn(pointed, change);
+    if (now === null) return null; // 整段没了（行、列、元素删了）不记：撤销回来照原样认
+    const { anchor } = step(pointed.anchor, old, now, change);
+    return anchor === pointed.anchor ? null : { ...location, text: anchor };
   },
 
   /** 读某一版给 agent 的内容（artifact@1 的 version）：documents 是那一版的（路径 → 文档）。full：整块（board/meta 和元素原文）；否则标题和元素摘要。 */

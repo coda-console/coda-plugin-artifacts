@@ -14,12 +14,13 @@ const [from, to] = range(process.env.MARKDOWN_SEEDS ?? '1-60');
 const steps = Number(process.env.MARKDOWN_STEPS ?? 60);
 
 test(`随机 ${from}–${to}，每轮 ${steps} 步`, async (t) => {
-  const total = { marks: 0, threads: 0, conflicts: 0, twinned: 0, untouched: 0, lost: 0, removed: 0, presses: 0 };
+  const total = { marks: 0, threads: 0, conflicts: 0, twinned: 0, guessed: 0, untouched: 0, lost: 0, removed: 0, presses: 0 };
   for (let seed = from; seed <= to; seed += 1) {
     const ran = await check(seed, steps);
     for (const key of Object.keys(total)) total[key] += ran[key];
   }
-  t.diagnostic(`打进去 ${total.marks} 处字，${total.threads} 条批注，${total.conflicts} 处字进过冲突；没人碰过的引文核对了 ${total.untouched} 次，别处整份换过之后脱锚 ${total.lost} 条、认到一字不差的另一句上 ${total.twinned} 次；只有别处去掉过的字 ${total.removed} 处；按钮和按键对过 ${total.presses} 下`);
+  t.diagnostic(`打进去 ${total.marks} 处字，${total.threads} 条批注，${total.conflicts} 处字进过冲突；没人碰过的引文核对了 ${total.untouched} 次，别处整份换过之后脱锚 ${total.lost} 条、认到一字不差的另一句上 ${total.twinned} 次、标着「可能是」指到了别处 ${total.guessed} 次；只有别处去掉过的字 ${total.removed} 处；按钮和按键对过 ${total.presses} 下`);
+  assert.ok(total.guessed <= 2 + total.untouched / 50, `猜错的多了：${total.guessed} / ${total.untouched}`);
   assert.ok(total.marks > 0 && (to - from < 20 || (total.threads > 0 && total.conflicts > 0)), '各种情形都走到了');
 });
 

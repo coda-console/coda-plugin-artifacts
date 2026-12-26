@@ -3,7 +3,8 @@
 //   前三种都说得出在哪，原样给；只有最后一种是空串。
 // - 换锚时别的键（将来别处记上去的）留着，说位置的那几个整套换掉。
 // 建锚、认锚的算法在 lib/html/，编辑器的源码在 vendor/、引不到，也从这里一并交出去（pageTools）。
-import { anchorFrom, followAnchor, keepAnchor, relationOf, samePlace, targetOf, wholePage } from '../../../lib/html/anchor.mjs';
+import { anchorFrom, findAnchor, followAnchor, keepAnchor, relationOf, samePlace, targetOf, wholePage } from '../../../lib/html/anchor.mjs';
+import { nearest } from '../../../lib/text/anchor.mjs';
 import { compare, partAt } from '../../../lib/html/compare.mjs';
 import { idOf, linesOf, pageOf } from '../../../lib/html/page.mjs';
 import { putBack } from '../../../lib/html/put-back.mjs';
@@ -87,10 +88,15 @@ export const pageTools = Object.freeze({
     const { sure, location: next } = followAnchor(location, before, after);
     return JSON.stringify(/exact|likely/.test(sure) ? next : keepAnchor(location, before, after) ?? location);
   },
-  /** 存下的批注在网页改了以后，模块那边会把锚换成什么样（lib/formats/html.mjs 的 followAnchor，同一套）；不换的照旧。新的锚到之前先照它画。 */
-  kept(anchor, before, after) {
+  /** 存下的批注在网页改了以后，模块那边会把锚换成什么样（lib/formats/html.mjs 的 followAnchor，同一套）；不换的照旧。新的锚到之前先照它画。指着整个元素、说得准的不会换，不用算。
+   * `stored`：模块交来的那个。它记的几个字连同前后文还一字不差地在，就是它：不止一份时用离它说的位置最近的，哪一份模块会说。 */
+  kept(anchor, before, after, stored = anchor) {
+    const told = readPlace(stored);
+    const at = told?.element?.part && !told.text.lost ? nearest(after, told.text) : null;
+    if (at) return at.start === told.text.start ? stored : JSON.stringify({ ...told, text: { ...told.text, start: at.start } });
     const location = readPlace(anchor);
-    const next = location?.element ? keepAnchor(location, before, after) : null;
+    const still = !location?.element || (!location.element.part && findAnchor(after, location).sure === 'exact');
+    const next = still ? null : keepAnchor(location, before, after);
     return next ? JSON.stringify(next) : anchor;
   },
 });

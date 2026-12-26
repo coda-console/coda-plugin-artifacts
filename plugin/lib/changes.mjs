@@ -38,13 +38,14 @@ function groupOf(version, splitPersons) {
   return { key: 'external', actor, session: null };
 }
 
-// 一个版本里每个进文件的文档的改动：Map(路径 → { before, after })，一个版本里同一个文档只算一次（第一次出现时的 before，最后的 after）；前后一样的不算。
+// 一个版本里每个进文件的文档的改动：Map(路径 → { before, after, s?, actor? })，一个版本里同一个文档只算一次（第一次出现时的 before，最后的 after）；前后一样的不算。
 function versionChanges(version, format) {
   const paths = new Map();
   for (const entry of version.entries) {
     if (!format.isPersisted(entry.path)) continue;
     const seen = paths.get(entry.path);
-    paths.set(entry.path, { before: seen ? seen.before : entry.before, after: entry.after });
+    // 写了几回的，写的人说的换了哪几处（s）对不上合起来的前后，不带。
+    paths.set(entry.path, seen ? { before: seen.before, after: entry.after } : { before: entry.before, after: entry.after, ...(entry.s ? { s: entry.s, actor: entry.actor } : {}) });
   }
   return new Map([...paths].filter(([, { before, after }]) => !isDeepStrictEqual(before, after)));
 }
@@ -153,7 +154,7 @@ export function* documentChanges(history, { since, upTo = history.head, paths })
   const wanted = new Set(paths);
   for (const version of history.versions) {
     if (version.v <= since || version.v > upTo) continue;
-    for (const [path, { before, after }] of versionChanges(version, history.format)) if (wanted.has(path)) yield { version, path, before, after };
+    for (const [path, change] of versionChanges(version, history.format)) if (wanted.has(path)) yield { version, path, ...change };
   }
 }
 

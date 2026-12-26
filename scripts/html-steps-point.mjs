@@ -210,7 +210,7 @@ export function steps(h) {
         await change('周日<b>下午</b>回', '周日<b>傍晚</b>回');
         await onWords(WANT.replace('下午', '傍晚'));
         await change('一条小溪。周六上午到，周日<b>傍晚</b>回', '还有别的');
-        await onWords('还有别的');
+        await onWords('还有别的。'); // 换掉的那半句自己带着句号，比出来的把后面的句号也算上
         const unsure = async () => /likely|guess/.test((await threads())[0].sure);
         await until('整个换掉的，说可能是换上的那几个字', unsure);
         await change('松林和还有别的', '松林');

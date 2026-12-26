@@ -209,8 +209,10 @@ async function round(t, seed, count) {
   async function check() {
     const { rev, threads: list } = await env.comments.list(env.id);
     assert.ok(rev >= Math.max(0, ...revs.keys()), `rev 往回走了：${rev}\n种子 ${seed}\n${log.join('\n')}`);
-    assert.equal(JSON.stringify(list), revs.get(rev) ?? JSON.stringify(list), `同一个 rev 列出来两样\n种子 ${seed}\n${log.join('\n')}`);
-    revs.set(rev, JSON.stringify(list));
+    // 只是平移的（从第几个字起）不涨 rev。
+    const shape = JSON.stringify(list, (key, value) => (key === 'start' ? undefined : value));
+    assert.equal(shape, revs.get(rev) ?? shape, `同一个 rev 列出来两样\n种子 ${seed}\n${log.join('\n')}`);
+    revs.set(rev, shape);
     const now = new Map((await env.buffer.snapshot(env.id)).documents.filter((one) => ['elements/wn', 'elements/wt'].includes(one.path)).map((one) => [one.path, one.data]));
     const changes = [...now].map(([path, after]) => ({ path, before: held.get(path) ?? null, after }));
     if (held.size > 0) for (const mark of marks) mark.location = boardFormat.followAnchor(mark.location, changes) ?? mark.location;
@@ -264,12 +266,13 @@ async function round(t, seed, count) {
       }
       // 卡片上没有那一行：指着的必须是跟过来的字。
       if (chars.slice(found.start, found.end).some((one) => mark.chars.includes(one.id))) continue;
-      if (!unmoved && original >= 0 && lineAt(text, original) !== lineAt(text, found.start)) {
+      const guess = anchor.at?.soft === true;
+      if (!guess && !unmoved && original >= 0 && lineAt(text, original) !== lineAt(text, found.start)) {
         assert.fail(`悄悄指到了别处：说的是「${mark.words}」，原来那几个字在 @${original}，现在指着 @${found.start}\n${JSON.stringify(text)}\n${where()}`);
       }
       // 指着另一份一样的字：当场两行一字不差（复制出来的行），或原来那几个字已经没了、别处又写了一样的。只看改前改后的字分不出来，
       // 卡片上引着的仍是当初的话；记个数，之后按它现在指的这份认。
-      const kind = original < 0 ? 'retyped' : lineAt(text, original) === lineAt(text, found.start) ? 'twin' : 'unmoved';
+      const kind = guess ? 'guess' : original < 0 ? 'retyped' : lineAt(text, original) === lineAt(text, found.start) ? 'twin' : 'unmoved';
       count.what[kind] = (count.what[kind] ?? 0) + 1;
       mark.chars = chars.slice(found.start, found.end).map((one) => one.id);
     }

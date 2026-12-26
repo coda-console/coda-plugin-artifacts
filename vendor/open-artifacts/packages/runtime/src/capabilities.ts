@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。写批注、回复、发给助手可带 operation（这一句的编号）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -560,6 +560,11 @@ export interface DbCapability {
   /** Subscribes to changes made by anyone else. Returns an unsubscribe function. */
   onChange(listener: (event: DbChangeEvent) => void): () => void;
   /**
+   * Coda Artifacts: the person typed in part `part` of the document at `path`: its words went from `before` to `after`,
+   * the caret at `caret`. The host keeps where they typed with the version, so nobody has to guess it from two texts.
+   */
+  typed?(at: { path: DbPath; part: string; before: string; after: string; caret: number }): void;
+  /**
    * Coda Artifacts: the version of the artifact that the documents told so far (reads, changes, receipts) amount to;
    * `null` when that cannot be told now. Changes of the page's own that are not confirmed are not counted.
    */
@@ -741,6 +746,11 @@ export interface CommentsCapability {
   /** Subscribes to the full thread list whenever anyone changes it. */
   onChange(listener: (threads: CommentThread[]) => void): () => void;
   /**
+   * Coda Artifacts: which version of the file the places in the threads last told are in; `null`: not known. They are
+   * coordinates in that text: whoever holds another one (an edit unsaved, a version not heard of) follows the words itself.
+   */
+  placedAt?(): number | null;
+  /**
    * Coda Artifacts: handing several threads to the agent as one message. The host knows where each thread stands
    * (not handed over yet, handed over, being worked on, closed). Without it the editor sends threads one by one.
    */
@@ -920,10 +930,16 @@ export interface TextState {
   gone: boolean;
 }
 
+/** One replaced stretch: from, to (in the text before), and how long what replaced it is. */
+export type TextSpan = readonly [from: number, to: number, size: number];
+
 /** An editor attached to the text. */
 export interface TextBinding {
-  /** The person changed the text. */
-  edited(): void;
+  /**
+   * The person changed the text. `spans`: which stretches of the text `before()` gives were replaced, `[from, to, length
+   * of what stands there now]` (the host keeps them with the version, so nobody has to guess them from two texts).
+   */
+  edited(spans?: readonly TextSpan[], before?: () => string): void;
   /** The input method finished composing. */
   composed(): void;
   /** Saves now instead of after a pause (the page is being hidden). */
@@ -1009,32 +1025,30 @@ export interface TextTools {
   /** Where a stretch went; `null` when nothing of it is left. */
   follow(range: TextRange, hunks: readonly TextHunk[]): TextRange | null;
   /**
-   * Where a stretch of `before` is in `after`, its line looked at as a whole: `null` when it was deleted, even if
-   * the line next to it was written on in the same change or has the same words. `byHand`: the hunks are what a
-   * person replaced, not worked out from the two texts.
+   * Where the stretch a comment is on went; `null` when nothing but marks and blanks is left of it. Without `hunks`
+   * they are worked out from the two texts ({@link pieces}).
    */
-  trace(before: string, after: string, range: TextRange, hunks: readonly TextHunk[], byHand: boolean): TextRange | null;
+  slide(before: string, after: string, range: TextRange, hunks?: readonly TextHunk[]): TextRange | null;
+  /** What changed, as the module tells it for {@link slide} when nobody says: from the two texts, line by line and sentence by sentence. */
+  pieces(before: string, after: string): readonly TextHunk[];
   /** `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said. */
   anchor(text: string, range: TextRange, prior?: string): string;
   /** What was first said, when a card should say so: the words now are `words` (`null`: they cannot be found). */
   said(anchor: string, words: string | null): string | null;
+  /** Where an anchor is in a text (`sure: false`: worked out or guessed); `null` when it is gone or cannot be told. */
+  locate(text: string, anchor: string): (TextRange & { sure: boolean }) | null;
   /**
-   * The text the anchor is on went from `before` to `after`: the anchor to keep from now on (moved, or marked as
-   * changed beyond recognition), or `null` to keep the one given.
+   * Where the anchor's words stand with what it recorded on either side of them, all to the letter: the place nearest to
+   * `from` (without it, to where it was); `null` when there is none.
    */
-  step(anchor: string, before: string, after: string): string | null;
+  near(text: string, anchor: string, from?: number): TextRange | null;
   /**
-   * Where an anchor is in a text (`sure: false`: guessed from similar words); `null` when it cannot be told.
-   * `hint`: where {@link follow} took it; weighed against other places with the same words.
+   * The place the anchor itself gives, when its words stand right there to the letter: of several alike, the one the
+   * module means. Only for the version the anchor's place is in ({@link CommentsCapability.placedAt}).
    */
-  locate(text: string, anchor: string, hint?: TextRange | null): (TextRange & { sure: boolean }) | null;
-  /**
-   * Whether {@link follow} took a stretch to the wrong line, which a rewrite of the whole text can make it do where the
-   * same words stand on several lines: the right place, or `null` when it cannot be told.
-   */
-  realign(before: string, after: string, was: TextRange, now: TextRange): TextRange | null;
-  /** Whether what starts at `from` is just what the anchor recorded: its words, and what stood on either side of them. */
-  fits(text: string, anchor: string, from: number): boolean;
+  here(text: string, anchor: string): TextRange | null;
+  /** What the module last made of the anchor's words: there, there but only worked out, or gone. */
+  standing(anchor: string): 'sure' | 'maybe' | 'gone';
   /** The words an anchor was made on (a long one: its beginning). */
   quote(anchor: string): string;
 }
@@ -1215,8 +1229,8 @@ export interface PageTools {
   label(text: string, anchor: string): string;
   /** The anchor after the text changed. */
   follow(anchor: string, before: string, after: string): string;
-  /** What the host makes of a stored anchor when the text changes (the same string: it keeps the one it has). */
-  kept(anchor: string, before: string, after: string): string;
+  /** What the host makes of a stored anchor when the text changes (the same string: it keeps the one it has). `stored`: the one the host gave; it is taken as it is when its words stand right where it says. */
+  kept(anchor: string, before: string, after: string, stored?: string): string;
 }
 
 /** Coda Artifacts: the artifact is a web page, run in the client's own frame. */
@@ -1238,7 +1252,7 @@ export interface TextCapability {
   readonly tools: TextTools;
   /** The text now, with `\n` line breaks. Build the editor from it and attach in the same task. */
   current(): string;
-  /** Attaches the one editor of the text. */
+  /** Attaches the one editor of the text. `onChange`: the state, or what {@link TextBinding.caughtUp} answers, changed. */
   attach(editor: TextEditorPort, onChange?: (state: TextState) => void): TextBinding;
 }
 

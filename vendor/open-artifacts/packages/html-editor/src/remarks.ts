@@ -189,8 +189,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     for (const anchor of mine) moved.set(anchor, tools.follow(nowOf(anchor), before, text));
     if (mine.length > 0) keep();
     for (const { anchor } of store.getState().threads) {
-      if (anchor === '' || mine.includes(anchor) || look(text, nowOf(anchor)).sure === 'exact') continue; // 说得准的不会换；别的先照模块要换成的画，不先画到隔壁
-      const next = tools.kept(nowOf(anchor), before, text);
+      if (anchor === '' || mine.includes(anchor)) continue; // 先照模块要换成的画，不先画到隔壁
+      const next = tools.kept(nowOf(anchor), before, text, anchor);
       if (next !== nowOf(anchor)) moved.set(anchor, next);
     }
     state.set({ written: state.get().written + 1 });

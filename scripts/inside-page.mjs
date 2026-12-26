@@ -18,7 +18,7 @@ const BEFORE = `(() => {
   addEventListener('pointerup', () => { up = clock(); }, true);
   /** 和引导脚本一样：交给手的话一层层去掉原型。 */
   const plain = (one) => { if (typeof one === 'object' && one) { if (!Array.isArray(one)) Object.setPrototypeOf(one, null); for (const key of Object.keys(one)) plain(one[key]); } return one; };
-  const line = { hear: null, say: (message) => { if (message.kind === 'pointed') took.push(clock() - up); const said = JSON.parse(JSON.stringify(message)); says.push(said); every.push(said); }, listen: (hear) => { line.hear = (message) => hear(plain(JSON.parse(JSON.stringify(message)))); }, lost: (back) => { line.back = back; } };
+  const line = { hear: null, say: (message) => { if (message.kind === 'pointed') took.push(clock() - up); const said = JSON.parse(JSON.stringify(message)); says.push(said); every.push(said); }, listen: (hear) => { line.hear = (message) => hear(plain(JSON.parse(JSON.stringify(message)))); }, lost: (back) => { line.back = back; }, stay: () => {} };
   window.__test = { says, every, native, costs, took, line, frame, clock, attach, rect: Element.prototype.getBoundingClientRect, points: Document.prototype.elementFromPoint, listen: EventTarget.prototype.addEventListener, later: window.setTimeout.bind(window) };
 })();`;
 const AFTER = `(() => { window.requestAnimationFrame = __test.frame; Element.prototype.attachShadow = __test.attach; })();`;

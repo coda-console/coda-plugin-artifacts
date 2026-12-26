@@ -201,12 +201,13 @@ test('随机的先后：指、选字、走圈、放下、文件变、画面晚�
       for (let id = model.from; id; id = TREE[id]) out.push(id);
       return [...out, 'body'];
     };
-    /** 这一块从 `text` 改到文件现在的，还说得准是哪个：改得太多、锚的算法已经说不准的，也算没了（单独拿它问）。 */
-    const held = (one, text) => {
+    /** 这一块（`few`：里面选中的那几个字）从 `text` 改到文件现在的，还说得准是哪个：改得太多、锚的算法已经说不准的，也算没了（单独拿它问）。 */
+    const held = (one, text, few = false) => {
       if (one === 'body' || text === w.file) return true;
       if (!outside(gone, one)) return false;
       const it = pageOf(text).elements.find((each) => each.attrs.some(([, value]) => value === one));
-      const anchor = pageTools.follow(pageTools.anchor(text, { n: it.n, tag: it.tag, words: it.words, size: [300, 40], wide: 700 }), text, w.file);
+      const at = { n: it.n, tag: it.tag, words: it.words, size: [300, 40], wide: 700 };
+      const anchor = pageTools.follow(few ? pageTools.words(text, at, { text: SAID[one].slice(2, 6), before: '', after: '' }) : pageTools.anchor(text, at), text, w.file);
       return !/guess|gone/.test(pageTools.target(w.file, anchor).sure);
     };
     /** 走得动的下一步问出去；走不动的（到头了）跳过。 */
@@ -274,8 +275,8 @@ test('随机的先后：指、选字、走圈、放下、文件变、画面晚�
         w.write(write(gone, int(3)), draw);
         if (model.from) {
           const now = chain()[model.up];
-          if (!held(now, before)) reset();
-          else if (!held(model.from, before)) reset({ from: now });
+          if (!held(now, before, model.few && model.up === 0)) reset();
+          else if (!held(model.from, before) || (model.few && !held(model.from, before, true))) reset({ from: now });
         }
         if (draw) {
           drawn = gone;

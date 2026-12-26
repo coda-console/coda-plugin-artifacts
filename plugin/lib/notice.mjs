@@ -133,8 +133,8 @@ export function createNotices({ state, buffer, comments, toolName }) {
     const store = blobStore(state, id);
     const places = new Map(paths.map((path) => [path, location]));
     const hit = new Set();
-    for (const { version, path, before, after } of documentChanges(history, { since: base, paths })) {
-      const answer = format.anchorTouched(places.get(path), await store.resolve(before), await store.resolve(after));
+    for (const { version, path, before, after, ...by } of documentChanges(history, { since: base, paths })) {
+      const answer = format.anchorTouched(places.get(path), await store.resolve(before), await store.resolve(after), by);
       if (answer === undefined) return undefined;
       places.set(path, answer.location);
       if (answer.touched) hit.add(`${version.v}\0${path}`);

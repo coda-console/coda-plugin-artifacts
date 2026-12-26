@@ -5,7 +5,7 @@
  */
 import type { CommentsCapability, CommentThread } from '@openartifactsai/runtime';
 import { WORDS } from './choices.ts';
-import { draftSlot, type Keeper } from './keeper.ts';
+import { draftSlot, type Tracker } from './tracker.ts';
 
 type Create = CommentsCapability['create'];
 
@@ -16,11 +16,12 @@ export interface PostingHost {
   draft(): 'open' | 'put away' | 'gone';
   /** 上面那句可能变了。 */
   subscribe(listener: () => void): () => void;
-  keeper: Pick<Keeper, 'anchorOf' | 'became'>;
+  /** 按现在的字给这份草稿建锚（{@link Tracker.anchorOf}）。 */
+  anchorOf(slot: string): ReturnType<Tracker['anchorOf']>;
   create: Create;
 }
 
-export async function post(input: Parameters<Create>[0], { settled, draft, subscribe, keeper, create }: PostingHost): Promise<CommentThread> {
+export async function post(input: Parameters<Create>[0], { settled, draft, subscribe, anchorOf, create }: PostingHost): Promise<CommentThread> {
   // 等的时候人收掉了或清空了：不再建，不然它过一会儿自己冒出来。
   let stop = (): void => {};
   const left = new Promise<false>((done) => {
@@ -31,9 +32,6 @@ export async function post(input: Parameters<Create>[0], { settled, draft, subsc
   const taken = await Promise.race([settled(), left]).finally(() => stop());
   if (!taken) throw new Error(draft() === 'gone' ? WORDS.dropped : WORDS.untaken);
   // 等的时候引着的字可能挪过：锚按交的这一刻建。
-  const anchor = input.anchor === '' ? null : keeper.anchorOf(draftSlot(input.anchor));
-  if (anchor === null) return create(input);
-  const thread = await create({ ...input, anchor });
-  keeper.became(thread.id, anchor);
-  return thread;
+  const anchor = input.anchor === '' ? null : anchorOf(draftSlot(input.anchor));
+  return create(anchor === null ? input : { ...input, anchor });
 }

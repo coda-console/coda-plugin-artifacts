@@ -364,12 +364,12 @@ test('离开过的纪元晚到的事件，哪一项都不听', async (t) => {
   give(wrote('a', '旧'));
   for (const type of ['comments', 'queue', 'deliveries', 'focus']) give({ type, epoch: 'a', seq: 9 });
   await sleep(300);
-  assert.deepEqual([asked, told, parts.text.raw(), parts.page.capability.file().text], [[], 0, '二', '二']);
+  assert.deepEqual([asked, told, parts.text.capability.current(), parts.page.capability.file().text], [[], 0, '二', '二']);
   await parts.writer.rewrite((now) => `${now}！`);
   assert.deepEqual(written, ['二']);
   give(wrote('b', '新'));
   give({ type: 'comments', epoch: 'b', seq: 9 });
-  assert.deepEqual([asked.length > 0, parts.text.raw(), parts.page.capability.file().text], [true, '新', '新'], '现在的照听');
+  assert.deepEqual([asked.length > 0, parts.text.capability.current(), parts.page.capability.file().text], [true, '新', '新'], '现在的照听');
 });
 
 test('文字、网页的写报结果时带着出发时的纪元', async (t) => {

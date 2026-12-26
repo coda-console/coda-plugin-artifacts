@@ -20,9 +20,10 @@ import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
 import { TEXT_KIND } from './protocols.mjs';
 import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } from './runtime.mjs';
-import { follow, isAnchor, locateLine as locate, modern, realign, touches } from './text/anchor.mjs';
+import { isAnchor } from './text/anchor.mjs';
 import { bare, dominantEol, lines, offsets, unix, unixAt } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
+import { spansOf } from './text/spans.mjs';
 import { FOLDED, folded, foldsOf, unfold } from './folds.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -126,13 +127,11 @@ function unread(ranges, total) {
 
 const spans = (gaps) => `${gaps.slice(0, 5).map(([from, to]) => (from === to ? `${from}` : `${from}–${to}`)).join('、')}${gaps.length > 5 ? ' 等' : ''}`;
 
-// 挪锚时一律把 Windows 换行当 \n 看，和页面上一样；改动段、换的那几处的位置跟着换算。
-function asSeen(before, { text: after, hunks, pieces }) {
-  const [was, now] = [unix(before), unix(after)];
-  if (was === before && now === after) return { before, after, hunks, pieces };
-  const [old, fresh] = [unixAt(before), unixAt(after)];
-  const seen = (list) => list?.map((one) => ({ ...one, oldStart: old(one.oldStart), oldEnd: old(one.oldEnd), newStart: fresh(one.newStart), newEnd: fresh(one.newEnd) }));
-  return { before: was, after: now, hunks: seen(hunks), pieces: seen(pieces) };
+/** 换的是哪几处，随写入记进版本记录（text/spans.mjs，换行一律当 \n）；整份重写说不出，不带。 */
+function spansIn(before, { text: after, pieces }) {
+  if (!pieces) return {};
+  const [old, now] = [unixAt(before), unixAt(after)];
+  return { s: spansOf(pieces.map((one) => ({ oldStart: old(one.oldStart), oldEnd: old(one.oldEnd), newStart: now(one.newStart), newEnd: now(one.newEnd) }))) };
 }
 
 const eolOf = (text) => {
@@ -204,28 +203,25 @@ export function createTextTools({ host, buffer, comments }) {
     return undefined;
   }
 
-  // 锚只在还停在读到它时的样子才改（期间人挪过就不动）。存不上就抛错。
-  async function saveAnchor(id, threadId, before, next) {
-    const thread = await comments.thread(id, threadId);
-    if (isDeepStrictEqual(thread.location?.text, before)) await comments.move(id, threadId, thread.anchor, { ...thread.location, text: next });
-  }
-
-  // 写成之后处理锚：自己这条批注的跟到新文字上；别的批注没被碰到的顺着改动挪位置（引文不变），被碰到的不动它，在结果里说。
-  // 正文这时已经写进去了：一条批注处理出错（新位置存不上也算）不能让这次写入变成失败，别的照常处理，出错的在结果里列出（anchorFailures）并记日志。
-  async function moveAnchors({ id, path }, threads, source, next, own) {
+  // 写成之后说清各条批注：自己这条到哪去了，别的哪几条被碰到。锚由批注那边跟着这次写入挪（comments.mjs），这里照同一步算一遍，回给助手。
+  // 正文这时已经写进去了：一条批注处理出错不能让这次写入变成失败，别的照常处理，出错的在结果里列出（anchorFailures）并记日志。
+  async function anchorsAfter({ id, path }, threads, before, next, own) {
     const format = formatOf(path);
-    const { before, after, hunks, pieces } = asSeen(source, next);
+    const change = { path: TEXT_PATH, before: { text: before }, after: { text: next.text }, actor: 'agent', ...spansIn(before, next) };
     const touched = [];
     const failures = [];
     let mine = null;
+    const say = (thread, { hit, quote, now }) => {
+      if (thread.id === own) mine = now ? { status: hit ? 'followed' : 'kept', ...now } : { status: 'detached', quote };
+      else if (hit) touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: now.line, ...(now.sure ? { sure: now.sure } : {}) } : { status: 'detached' }) });
+    };
     // 锚不只是一段文字的（网页的元素）：到哪去了由格式答，存不存照它说的。
-    const moveOther = async (thread, isOwn, moved) => {
-      const { touched: hit, quote, now, location, renew } = moved;
-      if (!isOwn && hit) touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: now.line, ...(now.sure ? { sure: now.sure } : {}) } : { status: 'detached' }) });
-      if (isOwn) mine = now ? { status: hit ? 'followed' : 'kept', ...now } : { status: 'detached', quote };
+    const moveOther = async (thread, { touched: hit, quote, now, location, renew }) => {
+      const isOwn = thread.id === own;
+      say(thread, { hit, quote, now });
       if (!location) return;
-      // 账那边已经先跟过一步（comments.mjs，凭两份文字认的）；这里知道换了哪几段，认得更准的盖过它。
-      const followed = format.followAnchor?.(thread.location, [{ path: TEXT_PATH, before: { text: source }, after: { text: next.text } }], { own: isOwn }) ?? null;
+      // 账那边已经先跟过一步（凭两份文字认的）；这里知道换了哪几段，认得更准的盖过它。
+      const followed = format.followAnchor?.(thread.location, [change]) ?? null;
       if (!(isOwn || renew || (followed && !now.sure)) || isDeepStrictEqual(location, followed ?? thread.location)) return;
       try {
         await comments.move(id, thread.id, thread.anchor, location, undefined, followed ?? thread.location);
@@ -236,50 +232,16 @@ export function createTextTools({ host, buffer, comments }) {
       }
     };
     const move = async (thread) => {
-      const stored = thread.location?.text;
-      const isOwn = thread.id === own;
-      // 已经关掉的批注不说也不挪：打开时照样按引文重新定位。
-      if (!isAnchor(stored) || (!isOwn && thread.status !== 'open')) return;
+      // 已经关掉的批注不说：打开时照锚看。
+      if (!isAnchor(thread.location?.text) || (thread.id !== own && thread.status !== 'open')) return;
       // 这种格式自己答的，照文件的原文算（换的那几处的位置也是原文里的）。
-      const other = format.moveAnchor?.(thread.location, source, next.text, next.pieces);
-      if (other !== undefined) return other === null ? undefined : moveOther(thread, isOwn, other);
-      const anchor = modern(source, stored);
-      const found = locate(before, anchor);
-      if (!found) return;
-      const hit = touches(hunks, found);
-      const quote = oneLine(before.slice(found.start, found.end), 80);
-      const moved = follow(anchor, before, after, hunks, pieces);
-      // 只凭账上的锚在新文字里找会认到隔壁长得像的一句上：这次的改动知道，删掉了就说没了；还在的，找到的得是那一处。
-      const stays = () => {
-        const now = moved && locate(after, anchor);
-        return now && now.start < moved.end && now.end > moved.start ? now : null;
-      };
-      if (!isOwn && hit) {
-        const now = stays();
-        touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: lineAt(after, now.start) } : { status: 'detached' }) });
-        return;
-      }
-      // 本来就只是凭相近的字猜的（原来那段可能早删了，猜到的是隔壁）：不把猜测存下来，这次正好改到那里也一样。自己这条照实说没了，和信里说的一样。
-      if (found.how === 'fuzzy') {
-        if (isOwn) mine = { status: 'detached', quote: oneLine(anchor.quote, 80) };
-        return;
-      }
-      if (isOwn) mine = moved ? { status: hit ? 'followed' : 'kept', line: lineAt(after, moved.start), quote: oneLine(after.slice(moved.start, moved.end), 80) } : { status: 'detached', quote };
-      // 整份重写时重复的句子可能对错了行：拿不准就不替别人挪，锚照旧。
-      if (!isOwn && moved && realign(before, after, found, moved)?.start !== moved.start) return;
-      // 别人的锚只是位置提示变了（前面插了几行）就不写：引文和前后文还认得出，省得每条批注都改一次账。
-      const same = moved && ['quote', 'tail', 'prefix', 'suffix'].every((key) => moved.anchor[key] === anchor[key]);
-      if (!moved || (same && (!isOwn || moved.anchor.start === anchor.start))) return;
-      try {
-        await saveAnchor(id, thread.id, stored, moved.anchor);
-      } catch (error) {
-        if (isOwn) {
-          // 没记上，账上还是原来的引文：按它现在找不找得到如实说，不能说跟过去了。
-          const now = stays();
-          mine = now ? { status: 'kept', line: lineAt(after, now.start), quote: oneLine(after.slice(now.start, now.end), 80) } : { status: 'detached', quote };
-        }
-        throw error;
-      }
+      const other = format.moveAnchor?.(thread.location, before, next.text, next.pieces);
+      if (other !== undefined) return other === null ? undefined : moveOther(thread, other);
+      const said = format.placeOf(thread.location, before);
+      const { touched: hit, location } = format.anchorTouched(thread.location, change.before, change.after, change);
+      // 改之前就没了、只能凭相近的字猜的：自己这条照实说没了，和信里说的一样。
+      const now = said ? format.placeOf(location, next.text) : null;
+      if (said || thread.id === own) say(thread, { hit, quote: said?.quote ?? oneLine(thread.location.text.quote, 80), now });
     };
     for (const thread of threads) {
       try {
@@ -390,16 +352,16 @@ export function createTextTools({ host, buffer, comments }) {
         const threads = await comments.list(meta.id).then((all) => all.threads, () => []);
         let result;
         try {
-          result = await comments.agentWrite(meta.id, [{ op: 'set', path: TEXT_PATH, data: { text: next.text }, ifMatch: hash }], options);
+          result = await comments.agentWrite(meta.id, [{ op: 'set', path: TEXT_PATH, data: { text: next.text }, ifMatch: hash, ...spansIn(text, next) }], options);
         } catch (error) {
           if (error.code === 'stale') return staled(error); // 整份依据的 stale 不重试
           if (error.code !== 'conflict') throw error;
           if (attempt < ATTEMPTS) continue;
           return refuse((await current(meta.id)).hash, `文件一直在变，试了 ${ATTEMPTS} 次都没写成。过一会儿重新读了再改。`);
         }
-        // 同一编号的另一次调用先写成了：回来的是它的结果，锚已经由它处理。
+        // 同一编号的另一次调用先写成了：回来的是它的结果，批注到哪去了它已经说过。
         if (result.receipt.replayed) return written(result);
-        const anchors = await moveAnchors(meta, threads, text, next, result.item ? parseItem(result.item).thread : null);
+        const anchors = await anchorsAfter(meta, threads, text, next, result.item ? parseItem(result.item).thread : null);
         return written(result, anchors);
       }
     },

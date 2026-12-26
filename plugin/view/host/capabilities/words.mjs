@@ -1,8 +1,9 @@
-// 指着一段字的算法，编辑器用的那一层（runtime/src/capabilities.ts 的 TextTools）：比两份文字、锚的建立、跟着走、定位。
+// 指着一段字的算法，编辑器用的那一层（runtime/src/capabilities.ts 的 TextTools）：比两份文字、锚的建立、平移、定位。
 // 编辑器的源码在 vendor/，引不到 lib/，从这里交给它。文档经 text-comments.mjs 拿，白板只引这一份（不带文档批注那一层）。
-import { carry, fits, isAnchor, locate, makeAnchor, realign, saidBefore, saying, step, trace } from '../../../lib/text/anchor.mjs';
+import { carry, fits, isAnchor, makeAnchor, nearest, saidBefore, saying } from '../../../lib/text/anchor.mjs';
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
+import { changeOf, placeOf, slide } from '../../../lib/text/drift.mjs';
 
 /** 交给编辑器的锚字符串拆回对象；认不出的是 null。 */
 export const read = (anchor) => {
@@ -14,13 +15,6 @@ export const read = (anchor) => {
   }
 };
 
-/** 锚在这份文字的哪里；`by` 是 anchor.mjs 的 locate 或 locateLine。 */
-export function found(text, anchor, hint, by) {
-  const value = read(anchor);
-  const at = value && by(text, value, hint && { start: hint.from, end: hint.to });
-  return at ? { from: at.start, to: at.end, sure: at.how !== 'fuzzy' } : null;
-}
-
 /** 编辑器用的算法（runtime/src/capabilities.ts 的 TextTools）。锚在这里都是上面说的那个字符串。 */
 export const textTools = Object.freeze({
   hunks: textHunks,
@@ -30,34 +24,39 @@ export const textTools = Object.freeze({
     const [start, end] = [mapStart(hunks, from), mapEnd(hunks, to)];
     return end > start ? { from: start, to: end } : null;
   },
+  /** 批注指着的一段照改动平移，和模块同一个函数；没了（只剩标点空白也算）回答 null。`hunks` 不给就比两份文字。 */
+  slide(before, after, { from, to }, hunks) {
+    const at = slide(before, after, { start: from, end: to }, hunks);
+    return at && { from: at.start, to: at.end };
+  },
+  /** 换了哪几处，和模块同一个算法；{@link slide} 用。人打字时编辑器自己知道，不用问。 */
+  pieces: (before, after) => changeOf(before, after).split().segs,
   /** 给一段字建锚。`prior`：同一条换锚时原来的那个，当初说的原话带过去（从前没记的不补）；不给就是新说的，记下这几个字。 */
   anchor(text, { from, to }, prior) {
     const made = makeAnchor(text, from, to);
     return JSON.stringify(prior === undefined ? saying(made, text.slice(from, to)) : carry(read(prior), made));
   },
-  /** 锚在这份文字的哪里：{ from, to, sure }；`sure` 为 false 是凭相近的字猜的。定不了回答 null。`hint` 是照改动换算过来的位置。 */
-  locate(text, anchor, hint = null) {
-    return found(text, anchor, hint, locate);
+  /** 锚在这份文字的哪里：{ from, to, sure }；`sure` 为 false 是推的、猜的。没了、定不了回答 null。 */
+  locate(text, anchor) {
+    const value = read(anchor);
+    const at = value && placeOf(text, value);
+    return at ? { from: at.start, to: at.end, sure: !at.soft && at.how !== 'fuzzy' } : null;
   },
-  /** 旧文字里的一段在改动之后是哪一段；删掉了回答 null，不跟到旁边那一行添的字、隔壁一样的话上。`byHand`：`hunks` 就是人动手换的那几处。 */
-  trace(before, after, { from, to }, hunks, byHand) {
-    const at = trace(before, after, { start: from, end: to }, hunks, byHand ? hunks : undefined);
+  /** 锚记的那个位置正好就是那几个字（两边紧挨着的也一字不差）；不是回答 null。一样的话不止一份时，模块说的是哪一份就是哪一份。 */
+  here(text, anchor) {
+    const value = read(anchor);
+    return value && !value.lost && fits(text, value) ? { from: value.start, to: value.start + (value.length ?? value.quote.length) } : null;
+  },
+  /** 引文和两边紧挨着的字都一字不差的那一处；不止一处取离 `from`（不给就是锚记的位置）最近的，没有、模块说没了的回答 null。 */
+  near(text, anchor, from) {
+    const value = read(anchor);
+    const at = value && !value.lost ? nearest(text, value, from) : null;
     return at && { from: at.start, to: at.end };
   },
-  /** 比两份文字换算出来的位置有没有对错行：回答对的位置，说不准回答 null。 */
-  realign(before, after, was, now) {
-    const found = realign(before, after, { start: was.from, end: was.to }, { start: now.from, end: now.to });
-    return found && { from: found.start, to: found.end };
-  },
-  /** 指着的那段文字从 `before` 改成了 `after`：这个锚往后该记成什么样（挪了、记下改掉了）；照原样就回答 null。和模块落版时同一步。 */
-  step(anchor, before, after) {
-    const next = step(read(anchor), before, after);
-    return next && JSON.stringify(next);
-  },
-  /** 从 `from` 起正是锚记的那段，两边紧挨着的字也一字不差。 */
-  fits(text, anchor, from) {
+  /** 模块怎么说这几个字：在（sure）、说不准（maybe）、没了（gone）。 */
+  standing(anchor) {
     const value = read(anchor);
-    return value !== null && fits(text, value, from);
+    return value?.lost ? 'gone' : value?.at?.soft ? 'maybe' : 'sure';
   },
   /** 锚记着的原话；太长的只有开头一截。 */
   quote: (anchor) => read(anchor)?.quote ?? '',

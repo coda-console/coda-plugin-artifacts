@@ -260,6 +260,20 @@ test('没加载到的文件：一个算一次，报到现在一共几个；只�
 });
 
 
+test('整页重来滚回原处：内容晚到也滚到位；这中间手要滚到别处去（带人过去），就不再往回拉', async () => {
+  const settled = async (stays) => {
+    const seen = run(bootScript({ hand: 'function(line){line.listen(function(){line.stay();});}' }), JSON.stringify({ n: 1, spots: [[[], 0, 600]] }));
+    if (stays) seen.hear({ inside: { kind: 'reveal' } });
+    const page = { scrollLeft: 0, scrollTop: 40, scrollTo({ top }) { this.scrollTop = top; } };
+    await new Promise((done) => setTimeout(done, 80));
+    seen.document.scrollingElement = page; // 内容这时才到齐
+    await new Promise((done) => setTimeout(done, 200));
+    seen.happen('keydown', { isTrusted: true });
+    return page.scrollTop;
+  };
+  assert.deepEqual(await Promise.all([settled(false), settled(true)]), [600, 40]);
+});
+
 test('网页换掉的东西：口子的事件、挂着的函数都到不了它手里，心跳照旧', () => {
   const seen = run(bootScript(), '{"n":1,"keys":true}');
   seen.document.readyState = 'complete';
