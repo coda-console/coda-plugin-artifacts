@@ -54,7 +54,7 @@ async function start(t, content = DOC, timing = {}) {
   });
   const others = (next) => buffer.write(id, [{ op: 'set', path: TEXT_PATH, data: { text: next } }], { actor: 'agent', session: 's1' });
   const now = async () => (await buffer.snapshot(id)).documents.find((doc) => doc.path === TEXT_PATH).data.text;
-  return { file: join(env.workspace, 'notes.md'), buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability, text.raw), text: text.capability, others };
+  return { file: join(env.workspace, 'notes.md'), buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability), text: text.capability, others };
 }
 const range = (text, quote) => ({ from: text.indexOf(quote), to: text.indexOf(quote) + quote.length });
 
@@ -81,7 +81,7 @@ test('挪锚：还是原来那个才挪；别人先挪过了不盖掉', async (t
   assert.equal((await comments.thread(id, thread)).location.text.quote, '周五发布');
 });
 
-test('从前在 Windows 换行的文件里记下的长引文：交给编辑器的对得上编辑器里的字', async (t) => {
+test('从前在 Windows 换行的文件里记下的长引文：账上换成照编辑器里的字记的', async (t) => {
   const lines = Array.from({ length: 45 }, (_, i) => `第 ${i} 行，这里写着一些说明，凑够一整行的长度。0123456789`);
   const raw = `开头\r\n${lines.join('\r\n')}\r\n结尾\r\n`;
   const { view, comments, id, text, others } = await start(t, raw);
@@ -93,7 +93,7 @@ test('从前在 Windows 换行的文件里记下的长引文：交给编辑器�
   const [one] = await view.list();
   assert.deepEqual(tools.locate(now, one.anchor), { from: now.indexOf('第 0 行'), to: now.indexOf('\n结尾'), sure: true });
   assert.equal(tools.said(one.anchor, lines.join('\n')), null);
-  assert.deepEqual((await comments.thread(id, thread)).location.text, legacy, '只是看，账不动');
+  assert.ok(fits(now, (await comments.thread(id, thread)).location.text));
   // 正文在别处改过以后也一样。
   await others(`${raw}又一行\r\n`);
   assert.deepEqual(tools.locate(text.current(), (await view.list())[0].anchor), { from: now.indexOf('第 0 行'), to: now.indexOf('\n结尾'), sure: true });

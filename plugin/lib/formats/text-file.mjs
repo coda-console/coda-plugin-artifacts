@@ -282,8 +282,10 @@ export const textMembers = ({
   },
   /** 位置换成照这份文字记的：本来就是的原样回来，认不出回答 null。 */
   anchorIn(location, data) {
-    const text = anchorIn(unix(textOf(data) ?? ''), location.text);
-    return text === location.text ? location : text && { ...location, text };
+    const source = textOf(data) ?? '';
+    if (fits(unix(source), location.text)) return location;
+    const text = anchorIn(unix(source), modern(source, location.text));
+    return text && { ...location, text };
   },
   /** 文件变了，指着一段话的批注位置该记成什么样；不用动回答 null。 */
   followAnchor(location, changes) {

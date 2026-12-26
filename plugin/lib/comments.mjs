@@ -489,6 +489,29 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     if (told) Object.assign(book, { rev: book.rev + 1, unsaved: true });
   }
 
+  /**
+   * 盘上读来的位置先对一遍：旧版本写的、旧版本又用过一阵的，和账照的那一版不一定正好对得上。对不上的在那一版的内容里认一次，照它重新记；认不准的原样留着。
+   * 只看对不对得上，不看是谁写的，所以换回旧版本再升上来也一样。只改内存里的，下一次写账带上。
+   */
+  async function renew(id, format, book, versions) {
+    if (!format.anchorIn) return;
+    const store = blobStore(state, id);
+    const texts = new Map();
+    /** 账照的那一版里 `path` 的内容：往后头一次改它之前的样子，没再改过就是现在的；读不出来是 undefined，指着它的都不动。 */
+    const then = async (path) => {
+      const later = versions.find(({ v, entries }) => v > book.followed && entries.some((one) => one.path === path));
+      return later ? store.resolve(later.entries.find((one) => one.path === path).before) : (await snapshotOf(id)).documents.get(path);
+    };
+    const next = [];
+    for (const thread of book.threads) {
+      const [path] = moves(format, thread) ? format.anchorPaths?.(thread) ?? [] : [];
+      if (path !== undefined && !texts.has(path)) texts.set(path, await then(path).catch(() => undefined));
+      const location = texts.get(path) === undefined ? null : format.anchorIn(thread.location, texts.get(path));
+      next.push(location && location !== thread.location ? { ...thread, location } : thread);
+    }
+    Object.assign(book, { threads: next, renewed: true });
+  }
+
   /** 照版本记录把 `book` 里的位置一版一版补到 `until`（不给就是记录里最新的一版）。记录读不了抛错，`book` 停在补到的那一版。 */
   async function catchUp(id, book, until) {
     const format = await formatIn(id);
@@ -496,6 +519,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const { versions, head } = await readHistory(state, id, format);
     const last = until ?? head;
     book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
+    if (!book.renewed) await renew(id, format, book, versions);
     for (const { v, entries } of versions) {
       if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries });
     }

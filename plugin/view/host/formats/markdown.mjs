@@ -69,7 +69,7 @@ export const markdown = Object.freeze({
       import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(), loadTitle(),
     ]);
     const text = connectText({ id, session, report: reportAs('text'), path: TEXT_PATH, tools: textTools });
-    const onText = textComments(comments.capability, text.raw); // 编辑器和面板清单看到同一个样子的锚
+    const onText = textComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
     const proposals = connectProposals({ id, session, format, comments: onText });
     return {
       text,

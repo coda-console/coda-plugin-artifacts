@@ -43,7 +43,7 @@ function heldText(text) {
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`path`：整份文字所在的文档路径（格式说明给）；`report(event)`：报给外壳；`tools`：文字上的算法；`timing`：时限和同步核心的钟（测试给短的）。
- * 回答 { capability, take(event), raw(), close() }：take 收 db.mjs 的 report。close 不停正在收尾的那一次。
+ * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。close 不停正在收尾的那一次。
  */
 export function connectText({ id, session, path, report, tools = null, unsent = pageUnsent, timing: { writeMs = WRITE_MS, readMs = READ_MS, closeMs = CLOSE_MS, settleMs = SETTLE_MS, ...clocks } = {} }) {
   const base = `files/files/${id}`;
@@ -264,8 +264,6 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
       latest = remote;
       bound?.sync.remote(remote);
     },
-    /** 文件里现在的原文，换行没换算过；还没取到是 null。 */
-    raw: () => latest?.text ?? null,
     close: () => halt.abort(),
   };
 }

@@ -391,3 +391,49 @@ test('写成之后挪某条批注时出错：仍回答写成了，结果里说�
   const stored = (await env.comments.thread(env.id, good)).location.text;
   assert.equal(stored.start, next.indexOf(QUOTE));
 });
+
+// 位置换成新写法（comments.mjs 的 renew）：盘上的账是旧版本写的、旧版本又用过一阵的。
+const SAME = ['甲', '乙', '丙'].map((name) => `- ${name}：发布前先备份。`).join('\n');
+const nth = (text, name) => text.indexOf('发布前先备份', text.indexOf(name));
+/** 重启一次，中间把盘上的账改成 `change` 说的样子。 */
+const reledger = async (env, change) => {
+  const path = join(env.state, 'files', env.id, 'comments.json');
+  await env.buffer.close();
+  const book = JSON.parse(await readFile(path, 'utf8'));
+  change(book);
+  await writeFile(path, JSON.stringify(book));
+  await env.restart();
+  await env.buffer.open({ session: 's1', path: NAME });
+  return (await env.comments.list(env.id)).threads.map((one) => one.location.text);
+};
+
+test('旧版本写的位置落在后面几版：在账照的那一版里认一次，再照记录一版一版走到现在', async (t) => {
+  const env = await start(t, `开头。\n${SAME}\n`);
+  await env.comment('- 乙：发布前先备份');
+  const old = makeAnchor(await env.text(), nth(await env.text(), '乙'), nth(await env.text(), '乙') + 6);
+  await env.person((text) => `前面加的。\n${text}`);
+  const { version } = await env.buffer.snapshot(env.id);
+  await env.person((text) => text.replace('- 乙：发布前先备份。', '- 乙：发布前先演练。'));
+  // 旧版本的位置不涨：照的是第 `version` 版，start 还是留话时的。
+  const [now] = await reledger(env, (book) => { book.followed = version; book.threads[0].location.text = old; });
+  const text = await env.text();
+  assert.deepEqual([now.quote, now.start], ['发布前先演练', text.indexOf('发布前先演练')]);
+});
+
+test('换回旧版本用过一阵再升上来：没跟的那几版不算，旧账上的 `at` 对不上就照引文重新认；认不准的原样留着', async (t) => {
+  const env = await start(t, `开头。\n${SAME}\n`);
+  const ids = [await env.comment('- 丙：发布前先备份'), await env.comment('开头')];
+  const before = await env.text();
+  await env.person(`又一段。\n${before.replace('开头。\n', '')}`);
+  const stale = { ...makeAnchor(before, before.indexOf('- 丙'), before.indexOf('- 丙') + 10), at: { soft: true, was: [['3:abc', 0, 3, 0]] } };
+  const lost = makeAnchor(before, 0, 2);
+  const [now, gone] = await reledger(env, (book) => {
+    delete book.followed;
+    book.threads = ids.map((id, n) => ({ ...book.threads.find((one) => one.id === id), location: { text: [stale, lost][n] } }));
+  });
+  const text = await env.text();
+  assert.deepEqual([now.start, now.at], [text.indexOf('- 丙'), undefined]);
+  assert.deepEqual([gone.quote, gone.start], ['开头', 0]);
+  await env.person((all) => all.replace('- 丙：发布前先备份', '- 丙：先备份'));
+  assert.equal((await env.comments.list(env.id)).threads.find((one) => one.location.text.quote.includes('丙')).location.text.quote, '- 丙：先备份');
+});

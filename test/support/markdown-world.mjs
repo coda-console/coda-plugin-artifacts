@@ -424,7 +424,7 @@ export async function play({ text: first, ops, unsure = false }) {
     tracker.moved(hunks, mine, () => after, () => before);
   }
   const raw = connectComments({ id, session: 's1', target: () => 's1' });
-  const remarks = textComments(raw.capability, () => link.raw());
+  const remarks = textComments(raw.capability);
   const hold = () => tracker.hold([...threads.filter((one) => one.anchor !== ''), ...(draft ? [{ id: draftSlot(draft), anchor: draft }] : [])], editor.text());
   remarks.onChange((list) => {
     threads = list;
