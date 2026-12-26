@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
+import { fileIdOf } from '../plugin/lib/files.mjs';
 import { runGit } from '../plugin/lib/find-files.mjs';
 import { seatOf, takenAway } from '../plugin/lib/gone.mjs';
 import { createLost } from '../plugin/lib/lost.mjs';
@@ -303,6 +304,52 @@ test('放回来以后又没提交就归档：列最后那一份，前一份不�
   assert.deepEqual(await env.said('docs/计划 2.md'), ['a 说的']);
 });
 
+test('放过的再点一次：答放在哪，不再放一份；两下连着点也只放一份；放回来又删掉的能再放', async (t) => {
+  for (const rename of [false, true]) {
+    const env = await away(t);
+    if (rename) {
+      await mkdir(join(env.main, 'docs'));
+      await writeFile(join(env.main, 'docs/计划.md'), '# 助手又建的\n');
+    }
+    const put = rename ? 'docs/计划 2.md' : 'docs/计划.md';
+    const ask = (again = rename) => env.ask('/back', { id: env.id, rename: again });
+    assert.deepEqual(await Promise.all([ask(), ask()]), [{ path: put }, { path: put }]);
+    await writeFile(join(env.main, put), `${env.last}又写了一句\n`);
+    for (const again of [false, true]) assert.deepEqual(await ask(again), { path: put });
+    assert.equal(await readFile(join(env.main, put), 'utf8'), `${env.last}又写了一句\n`);
+    assert.deepEqual((await readdir(join(env.main, 'docs'))).sort(), rename ? ['计划 2.md', '计划.md'] : ['计划.md']);
+    // 别的检出里放的不算这里的
+    await env.tree('b');
+    assert.deepEqual(await env.ask('/back', { id: env.id }, 'b'), { path: 'docs/计划.md' });
+    await rm(join(env.main, put));
+    const { path } = await ask();
+    assert.equal(await readFile(join(env.main, path), 'utf8'), env.last);
+  }
+});
+
+test('两边接来接去过，那边没了、东西都接回来了：不列，这里的文件后来改过也一样；点了答这里的那一份', async (t) => {
+  const env = await world(t);
+  await env.tree('b');
+  // 两边的编号谁大谁小，两种各来一份
+  const small = (path) => fileIdOf(join(env.root, 'b'), path) < fileIdOf(env.main, path);
+  const paths = [true, false].map((want) => Array.from({ length: 200 }, (_, n) => `${n}.md`).find((path) => small(path) === want));
+  const ids = [];
+  for (const path of paths) {
+    await env.work('now', path);
+    await writeFile(join(env.root, 'b', path), await readFile(join(env.main, path)));
+    const { id } = await env.buffer.open({ session: 'b', path, only: undefined }); // 接过去，又说了一句
+    await env.comments.create(id, { anchor: '', label: '一处', location: { note: 2 }, text: 'b 说的', session: 'b' });
+    ids.push(id);
+  }
+  await env.leave('b');
+  for (const [n, path] of paths.entries()) {
+    assert.deepEqual((await env.said(path)).sort(), ['b 说的', 'now 说的']); // 又接回来
+    await writeFile(join(env.main, path), '# 后来改的\n');
+    assert.deepEqual(await env.ask('/back', { id: ids[n], rename: true }), { path });
+  }
+  assert.deepEqual(await env.list(), []);
+});
+
 test('放不成的说清原因，什么都不留；再点一次照样能放', async (t) => {
   const env = await away(t);
   // 原来的文件夹现在是个链接，通到外面
@@ -356,7 +403,7 @@ test('原来的目录又回来了：不列，点了也不放', async (t) => {
 
 // —— 起算和清理 ——
 
-test('头一次发现收走了那天起算，满 30 天清掉；页面上过了期的那一行点了说已经过期', counts, async (t) => {
+test('头一次发现收走了那天起算，满 30 天清掉；清掉以后页面上那一行点了说已经过期', counts, async (t) => {
   const env = await away(t);
   await env.list();
   assert.equal((await env.meta(env.id)).goneSince, new Date(T0).toISOString());
@@ -367,8 +414,6 @@ test('头一次发现收走了那天起算，满 30 天清掉；页面上过了�
   assert.equal((await env.list())[0].left, 1);
   assert.equal(await env.kept(env.id), true);
   env.clock.now = T0 + 30 * DAY;
-  assert.deepEqual(await env.ask('/back', { id: env.id }), { expired: true }, '还没清，也不放了');
-  assert.equal(await env.kept(env.id), true);
   assert.deepEqual(await env.list(), []);
   assert.equal(await env.kept(env.id), false);
   assert.deepEqual(await readdir(join(env.state, 'removing')), []);
@@ -456,7 +501,7 @@ test('登记里没有这几样的旧记录、不是工作树的目录：列出�
   await mkdir(plain);
   env.threads.plain = workspaceOf(plain);
   const own = await env.work('plain', 'docs/自己的.md');
-  assert.equal((await env.meta(own.id)).seat, undefined);
+  assert.equal((await env.meta(own.id)).seat ?? null, null);
   const { seat: _seat, ...meta } = await env.meta(old.id);
   await env.leave('a');
   await writeFile(join(env.state, 'files', old.id, 'meta.json'), JSON.stringify(meta));
@@ -468,6 +513,40 @@ test('登记里没有这几样的旧记录、不是工作树的目录：列出�
   for (const id of [old.id, own.id]) assert.equal((await env.meta(id)).goneSince, undefined);
   assert.deepEqual(await env.ask('/back', { id: old.id }), { path: 'docs/旧的.md' });
   assert.deepEqual(await env.said('docs/旧的.md'), ['a 说的']);
+});
+
+test('一个路径先后是两个目录：挪走、原处又建一个再打开过的，说不准是哪一个，从此不倒计时、不清', counts, async (t) => {
+  const env = await world(t);
+  await env.tree('a');
+  const { id } = await env.work('a');
+  const first = (await env.meta(id)).seat;
+  await env.buffer.open({ session: 'a', path: 'docs/计划.md', only: undefined });
+  assert.deepEqual((await env.meta(id)).seat, first, '同一个目录，再打开还是它');
+  await env.boot();
+  await rename(join(env.root, 'a'), join(env.root, 'moved'));
+  await git(env.main, 'worktree', 'prune');
+  await git(env.main, 'worktree', 'add', '-q', '--detach', join(env.root, 'a'));
+  for (let n = 0; n < 2; n += 1) { // 以后一直是
+    await env.look('a', 'docs/计划.md', '# 又一份\n');
+    assert.equal((await env.meta(id)).seat, null);
+  }
+  await env.leave('a');
+  for (const days of [0, 31, 90]) {
+    env.clock.now = T0 + days * DAY;
+    assert.deepEqual((await env.list()).map((one) => [one.id, one.left]), [[id, null]], String(days));
+  }
+  assert.deepEqual(await env.ask('/back', { id }), { path: 'docs/计划.md' });
+  assert.deepEqual(await env.said('docs/计划.md'), ['a 说的']);
+});
+
+test('旧登记没有记号的，再打开时补上', counts, async (t) => {
+  const env = await world(t);
+  await env.tree('a');
+  const { id } = await env.work('a');
+  const { seat, ...meta } = await env.meta(id);
+  await writeFile(join(env.state, 'files', id, 'meta.json'), JSON.stringify(meta));
+  await env.buffer.open({ session: 'a', path: 'docs/计划.md', only: undefined });
+  assert.deepEqual((await env.meta(id)).seat, seat);
 });
 
 test('认目录：拷一份换掉状态目录（整机搬过家）、子模块、登记信息写坏的，都不当收走了', async (t) => {
@@ -493,6 +572,8 @@ test('Git 问不出来：照列、能放回，这一次不倒计时、不起算�
   env.clock.now = T0 + 31 * DAY;
   assert.deepEqual((await env.list()).map((one) => one.left), [null]);
   assert.equal(await env.kept(env.id), true);
+  assert.deepEqual(await env.ask('/back', { id: env.id }), { path: 'docs/计划.md' }, '写着一直留着，点了就放得成');
+  assert.deepEqual(await env.said('docs/计划.md'), ['a 说的']);
 });
 
 test('到期那一刻又提交了、还开着：不清', counts, async (t) => {
@@ -527,33 +608,51 @@ test('到期那一刻又提交了、还开着：不清', counts, async (t) => {
   assert.equal(await open.kept(id), false, '关了以后下一次列时清');
 });
 
-test('放回来和清同时来：不管谁先，要么放成、东西都在，要么说过期、什么都没留', counts, async (t) => {
-  for (const first of ['back', 'clear']) {
-    const env = await away(t);
-    await env.list();
-    env.clock.now = T0 + 30 * DAY - 1;
-    let release;
-    const gate = new Promise((resolve) => { release = resolve; });
-    const holding = inLine(join(env.state, 'files', env.id), () => gate); // 两件都排上了才放行
-    let back;
-    const ask = () => { back = env.ask('/back', { id: env.id }); };
-    if (first === 'back') ask();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    env.clock.now = T0 + 30 * DAY;
-    const listing = env.ask('/lost').then(() => env.lost.settled());
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    if (first === 'clear') ask();
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    if (first === 'back') env.clock.now = T0 + 30 * DAY - 1; // 轮到它时还没到点
-    release();
-    await holding;
-    const [answer] = await Promise.all([back, listing]);
-    if (answer.expired) assert.deepEqual([await env.kept(env.id), await readdir(env.main)], [false, ['.git', 'README.md']], first);
-    else {
-      assert.deepEqual(answer, { path: 'docs/计划.md' });
-      assert.deepEqual(await env.said('docs/计划.md'), ['a 说的']);
+test('放回来和清同时来：记录还在就放得成、东西都在，换个名字也一样；已经挪走了才说过期，什么都没留', { ...counts, timeout: 60_000 }, async (t) => {
+  // 什么时候点：两件都排上了（谁先谁后）、清的那一件正要挪、已经挪走了
+  for (const when of ['先点', '先清', 'aside', 'away', 'delete']) {
+    for (const rename of [false, true]) {
+      const env = await away(t);
+      const what = `${when}，${rename ? '换个名字' : '原来的名字'}`;
+      if (rename) {
+        await mkdir(join(env.main, 'docs'));
+        await writeFile(join(env.main, 'docs/计划.md'), '# 助手又建的\n');
+      }
+      await env.list();
+      env.clock.now = T0 + 30 * DAY;
+      let back;
+      const ask = () => { back = env.ask('/back', { id: env.id, rename }); };
+      if (when.startsWith('先')) {
+        const gate = Promise.withResolvers();
+        const queued = [Promise.withResolvers(), Promise.withResolvers()];
+        let count = 0;
+        env.steps = (name) => { if (name === 'queued') queued[count++].resolve(); };
+        const holding = inLine(join(env.state, 'files', env.id), () => gate.promise);
+        const clear = () => env.ask('/lost');
+        await (when === '先点' ? ask : clear)();
+        await queued[0].promise;
+        await (when === '先点' ? clear : ask)();
+        await queued[1].promise;
+        gate.resolve();
+        await holding;
+      } else {
+        const asked = Promise.withResolvers();
+        env.steps = async (name) => {
+          if (name === when) ask();
+          if (name === 'queued' && back) asked.resolve();
+          if (name === when) await asked.promise;
+        };
+        await env.ask('/lost');
+        await asked.promise;
+      }
+      const answer = await back;
+      await env.lost.settled();
+      const put = rename ? 'docs/计划 2.md' : 'docs/计划.md';
+      assert.deepEqual(answer, when === 'delete' ? { expired: true } : { path: put }, what);
+      assert.equal(await env.kept(env.id), when !== 'delete', what);
+      if (when === 'delete') assert.equal(await stat(join(env.main, put)).catch((error) => error.code), 'ENOENT', what);
+      else assert.deepEqual([await readFile(join(env.main, put), 'utf8'), await env.said(put)], [env.last, ['a 说的']], what);
     }
-    assert.equal(Boolean(answer.expired), first === 'clear', first);
   }
 });
 
@@ -575,6 +674,6 @@ test('清到一半进程没了：每一步都断一次。要么记录整个还�
     if (await env.kept(env.id)) assert.deepEqual(await treeOf(join(env.state, 'files', env.id)), whole, names.at(-1));
     else assert.equal((await readdir(join(env.state, 'removing'))).length, 1);
   }
-  assert.deepEqual(names, ['aside', 'away', 'delete']);
+  assert.deepEqual(names, ['queued', 'aside', 'away', 'delete']);
   assert.deepEqual([await env.kept(env.id), await readdir(join(env.state, 'removing'))], [false, []]);
 });

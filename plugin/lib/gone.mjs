@@ -27,6 +27,12 @@ export async function seatOf(state, checkout) {
   }
 }
 
+/**
+ * 再打开一次，记号该记成什么。`before`：上次记下的，没有这一项是 undefined；`now`：这次的。
+ * 不是同一个目录了（原来那个挪走了、原处又建了一个），就说不准记录是哪一个的：记成 null，以后一直是 null。
+ */
+export const seatAfter = (before, now) => (before === undefined || (before && now && before.inode === now.inode && before.home === now.home) ? now : null);
+
 /** `meta`（登记信息）的工作目录真的收走了没有。 */
 export async function takenAway(state, { checkout, seat }) {
   if (![seat?.entry, seat?.inode, seat?.home].every(isText)) return false;

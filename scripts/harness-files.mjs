@@ -59,7 +59,7 @@ async function fill(files) {
 const worlds = []; // 开过的，跑完一起关（那一步没过也关得掉）
 /**
  * 一个真的仓库，`files` 都在归档了的会话里：各写一句、留一条批注，工作树收走；`days`：过了几天，`kept`：不倒计时的几个，`seen`：只打开看过、没留批注的几个，`same`：这里已经有的同名文件，`commit`：这里已经提交的。
- * 回答 { handler, said(path)（那份的批注）, clock（现在是几时）, close }，工作目录换成它。
+ * 回答 { handler, said(path)（那份的批注）, clock（现在是几时）, tidy（到期的清掉）, close }，工作目录换成它。
  */
 async function archived(files, { days = 0, kept = [], seen = [], same = {}, commit = {} } = {}) {
   await fill(commit);
@@ -104,6 +104,11 @@ async function archived(files, { days = 0, kept = [], seen = [], same = {}, comm
   const world = {
     handler: boardsHandler(host, join(PLUGIN, 'fixtures/sample.board.json'), state, { lost: found }),
     clock,
+    /** 到期的收拾干净（页面不知道）。 */
+    async tidy() {
+      await found.list('s');
+      await found.settled();
+    },
     async said(path) {
       const { id } = await fresh.open({ session: 's', path });
       return (await createComments({ host, state, buffer: fresh }).list(id)).threads.map((one) => one.messages[0].text);
@@ -541,7 +546,8 @@ async function steps() {
       await until('上面三份都有了，问的都有了回答', () => tab.evaluate(`['旧/计划.md', 'docs/会议 2.md', '看过.md'].every((path) => document.querySelector('.ca-files-row[data-path="' + path + '"]')) && did.asked.length === did.answered.length`));
       assert.equal(await has('看过.md'), '# 竞品对比\n\n助手写好的。\n');
       assert.equal((await tab.all(LOST))[0].replace(/\s+/g, ' '), '找回 1 没提交就归档的');
-      world.clock.now += 3 * 86_400_000;
+      world.clock.now += 3 * 86_400_000; // 要在列表都问完以后：晚到的一份里没有这一行了，正要点的就没了
+      await world.tidy();
       await act('草图');
       await until('说过期', async () => (await row('草图')) === '草图|已经过期，找不回了|');
       assert.deepEqual([await tab.overflow(), tab.problems], [0, []]);

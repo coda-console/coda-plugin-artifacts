@@ -64,6 +64,12 @@ const daysLeft = ({ goneSince }, now) => {
 export function createLost({ host, state, buffer, now = Date.now, git = runGit, step = () => {} }) {
   const known = new Map(); // 记录编号 → { stamp, facts }：记录没写过就不重读
   const dirOf = (id) => fileDir(state, id);
+  const putting = []; // 有人点了、还没放完的几份：不清
+  const line = (id, task) => {
+    const run = inLine(dirOf(id), task);
+    step('queued');
+    return run;
+  };
 
   /** 一份记录里要用的几样；读不出、没有可放回的内容为 null。 */
   async function factsOf(meta) {
@@ -147,25 +153,25 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     return !here || passes(here.book, facts.book);
   }
 
-  /** 它的东西已经全在另一份里了（放回来过、或接走了）：不再列。那一份得还在，或者也没了、自己会列出来。 */
+  /** 它的东西已经全在另一份里了（放回来过、或接走了）：回答那一份的登记，没有为 null。那一份得还在，或者也没了、自己会列出来。 */
   async function heldBy(one, metas, gone) {
     const from = (facts, id) => facts.book.history.carried.some((line) => line.from.file === id);
     for (const meta of metas) {
       if (meta.id === one.meta.id) continue;
       const facts = await factsOf(meta);
       if (!facts || !from(facts, one.meta.id) || !passes(one.facts.book, facts.book)) continue;
-      // 接来接去、两边一样的，留一份。
-      if (from(one.facts, meta.id) && passes(facts.book, one.facts.book) && one.meta.id < meta.id) continue;
-      if (gone.has(meta.checkout) || await lstat(join(meta.checkout, meta.path)).then(() => true, () => false)) return true;
+      if (!gone.has(meta.checkout)) {
+        if (await lstat(join(meta.checkout, meta.path)).then(() => true, () => false)) return meta;
+      } else if (!(from(one.facts, meta.id) && passes(facts.book, one.facts.book) && one.meta.id < meta.id)) return meta; // 都没了，接来接去、两边一样的，留一份
     }
-    return false;
+    return null;
   }
 
   /** 登记信息里改一项，别的照现在的。 */
   const remark = (id, change) => writeIn(dirOf(id), null, async () => writeMeta(state, change(await readMeta(state, id))));
 
   /** 满了日子的一份清掉。轮到它时从头核对，差一样、有一样说不准都不清。 */
-  const remove = (checkout, project, id) => inLine(dirOf(id), async () => {
+  const remove = (checkout, project, id) => line(id, async () => {
     const meta = await readMeta(state, id);
     if (meta.project?.id !== project.id || daysLeft(meta, now()) !== 0) return;
     const { lost, committed } = await goneFrom(checkout, [meta]);
@@ -175,7 +181,8 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     const aside = join(state, REMOVING_DIR, `${id}-${randomBytes(6).toString('hex')}`);
     await step('away');
     const away = await swapIn(dirOf(id), async (flip) => {
-      if (buffer.loaded().includes(id) || !(await takenAway(state, meta))) return false;
+      if (!(await takenAway(state, meta))) return false;
+      if (buffer.loaded().includes(id) || putting.includes(id)) return false; // 看完立刻挪，中间没有等待
       await rename(dirOf(id), aside);
       flip();
       forgetHistory(state, id);
@@ -239,6 +246,49 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     return real;
   }
 
+  /** 放回来的一下（putBack），同一份一下一下来。 */
+  async function putOne({ session, id, again, checkout, project }) {
+    // 排着队的只到放好文件：接的时候 buffer 自己排，这里还占着就会互相等。
+    const put = await line(id, async () => {
+      const meta = await readMeta(state, id).catch((error) => (error.code === 'not_found' ? null : Promise.reject(error)));
+      if (meta === null) return { answer: { expired: true } };
+      if (!project?.id || meta.project?.id !== project.id) throw new BufferError('not_found', '这个项目里没有这一份');
+      if (!(await isGone(meta.checkout))) throw new BufferError('conflict', '原来的会话又接着用了，文件在它那边');
+      const facts = await factsOf(meta);
+      const held = facts && await heldBy({ meta, facts }, (await metasOf(project)).filter((one) => one.checkout === checkout), new Set());
+      if (held) return { answer: { path: held.path } }; // 上次放成了、回答没送到
+      const format = formatOf(meta.path);
+      const marks = await marksOf(state, id); // 在读之前
+      const text = await textOf(meta);
+      if (text === null) throw new BufferError('not_found', '记录里没有它的内容');
+      const parent = await folderFor(checkout, meta.path);
+      const name = basename(meta.path);
+      for (;;) {
+        if (!again && (await readdir(parent)).some((one) => folded(one) === folded(name))) return { answer: { taken: true } };
+        const path = await freeName(checkout, parent, format, name, again);
+        await step('file');
+        const error = await placeNew(path, text).then(() => null, (reason) => reason);
+        if (error === null) return { path, format, marks, placed: await stat(path) };
+        if (error.code === 'EEXIST') continue; // 这一刻刚被别处建出来的：不覆盖，重新看
+        throw error instanceof BufferError ? error : new BufferError('unavailable', error.code === 'ENAMETOOLONG' ? '文件名太长了' : `写不进去（${error.code ?? error.message}）`);
+      }
+    });
+    if (put.answer) return put.answer;
+    const { path, format, marks, placed } = put;
+    try {
+      await step('register');
+      const made = await registerFile(host, state, { session, path, only: format });
+      await step('carry');
+      if (!(await buffer.receive(made.id, { from: id, marks, gone: true, placed: true }))) throw new BufferError('unavailable', '批注和版本没接上');
+      return { path: made.path };
+    } catch (error) {
+      // 没接上的不留：不然再点一次就多出一份。这当口被人改过的不动。
+      const { ino, mtimeMs } = await stat(path).catch(() => ({}));
+      if (ino === placed.ino && mtimeMs === placed.mtimeMs) await rm(path, { force: true });
+      throw error;
+    }
+  }
+
   return {
     /** 「全部文件」最下面那一段：{ files: [{ id, path, format, title, at, left（还剩几天，不倒计时的为 null）, taken?（那里已经有同名的） }], total }，新的在前。 */
     async list(session) {
@@ -261,48 +311,14 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
 
     /**
      * 把 `id` 那一份最后的样子放回原来的相对路径，批注和版本接上。`rename`：换个名字放。
-     * 回答 { path }（放在哪，相对工作目录）；{ taken: true }：那里已经有同名文件，什么都没动；{ expired: true }：已经过期。没放成抛错，也什么都不留。
+     * 回答 { path }（放在哪，相对工作目录）；放过了、文件还在的，回答上次放在哪；{ taken: true }：那里已经有同名文件，什么都没动；{ expired: true }：记录已经清掉了。没放成抛错，也什么都不留。
      */
     async putBack({ session, id, rename: again = false }) {
       if (typeof id !== 'string' || !id) throw new BufferError('invalid', '没说放回哪一份');
       const { checkout, project } = await workspaceOf(host, session);
-      // 排着队的只到放好文件：接的时候 buffer 自己排，这里还占着就会互相等。
-      const put = await inLine(dirOf(id), async () => {
-        const meta = await readMeta(state, id).catch((error) => (error.code === 'not_found' ? null : Promise.reject(error)));
-        if (meta === null) return { answer: { expired: true } };
-        if (!project?.id || meta.project?.id !== project.id) throw new BufferError('not_found', '这个项目里没有这一份');
-        if (!(await isGone(meta.checkout))) throw new BufferError('conflict', '原来的会话又接着用了，文件在它那边');
-        if (daysLeft(meta, now()) === 0 && await takenAway(state, meta)) return { answer: { expired: true } };
-        const format = formatOf(meta.path);
-        const marks = await marksOf(state, id); // 在读之前
-        const text = await textOf(meta);
-        if (text === null) throw new BufferError('not_found', '记录里没有它的内容');
-        const parent = await folderFor(checkout, meta.path);
-        const name = basename(meta.path);
-        for (;;) {
-          if (!again && (await readdir(parent)).some((one) => folded(one) === folded(name))) return { answer: { taken: true } };
-          const path = await freeName(checkout, parent, format, name, again);
-          await step('file');
-          const error = await placeNew(path, text).then(() => null, (reason) => reason);
-          if (error === null) return { path, format, marks, placed: await stat(path) };
-          if (error.code === 'EEXIST') continue; // 这一刻刚被别处建出来的：不覆盖，重新看
-          throw error instanceof BufferError ? error : new BufferError('unavailable', error.code === 'ENAMETOOLONG' ? '文件名太长了' : `写不进去（${error.code ?? error.message}）`);
-        }
-      });
-      if (put.answer) return put.answer;
-      const { path, format, marks, placed } = put;
-      try {
-        await step('register');
-        const made = await registerFile(host, state, { session, path, only: format });
-        await step('carry');
-        if (!(await buffer.receive(made.id, { from: id, marks, gone: true, placed: true }))) throw new BufferError('unavailable', '批注和版本没接上');
-        return { path: made.path };
-      } catch (error) {
-        // 没接上的不留：不然再点一次就多出一份。这当口被人改过的不动。
-        const { ino, mtimeMs } = await stat(path).catch(() => ({}));
-        if (ino === placed.ino && mtimeMs === placed.mtimeMs) await rm(path, { force: true });
-        throw error;
-      }
+      putting.push(id);
+      // 同一份点了两下：前一下全放完（接上了）再看后一下，它才认得出已经放过。另排一队，接的时候要用记录那一队。
+      return inLine(join(dirOf(id), 'back'), () => putOne({ session, id, again, checkout, project })).finally(() => putting.splice(putting.indexOf(id), 1));
     },
 
     /** 答复之后的那些做完了（测试用）。 */
