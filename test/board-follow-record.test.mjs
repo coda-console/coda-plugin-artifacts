@@ -52,11 +52,14 @@ async function around(env, at, left, right) {
   const { start, end } = locate(text, (await anchors(env))[at]);
   return text.slice(Math.max(0, start - left), end + right);
 }
-const again = async (t, env) => {
-  await env.buffer.close();
+const open = async (t, env) => {
   const next = Object.assign(await reopen(env), { file: env.file });
   t.after(() => next.buffer.close().catch(() => {}));
   return next;
+};
+const again = async (t, env) => {
+  await env.buffer.close();
+  return open(t, env);
 };
 const quietly = async (t, run) => {
   const warned = [];
@@ -69,20 +72,127 @@ const quietly = async (t, run) => {
   return warned;
 };
 
-test('账写不成：列出来的照样是跟过的；之后哪一次写账都把它带上', async (t) => {
+/** 从现在起页面收到的「批注变了」：每次的 rev。 */
+async function heard(t, env) {
+  const revs = [];
+  t.after(await env.buffer.connect(env.id, {}, { send: (event) => event.type === 'comments' && revs.push(event.rev), end() {} }));
+  return revs;
+}
+const move = (env, x) => person(env, [{ op: 'update', path: 'elements/wn', patch: { x } }]);
+
+test('账写不成：页面照样知道、拿到的是跟过的；能写了以后，下一次改动（哪怕没碰到它）就补进盘上', async (t) => {
   const env = await board(t);
   await about(env, '二：同意');
-  assert.equal((await ledgerOf(env)).followed, await versionOf(env));
+  const { rev, followed } = await ledgerOf(env);
+  assert.equal(followed, await versionOf(env));
+  const revs = await heard(t, env);
   const fixed = failRename(ledgerPath(env));
   const warned = await quietly(t, async () => {
     await retext(env, '一：同意\n三：再议');
     assert.deepEqual(await points(env), { words: null, said: '二：同意', lost: true });
+    await move(env, 1300); // 还写不成：位置没变，不再说一遍
+    assert.deepEqual([(await env.comments.list(env.id)).rev, revs], [rev + 1, [rev + 1]]);
   });
   fixed();
-  assert.match(warned.join('\n'), /批注没跟上这次改动/);
-  assert.equal((await stored(env))[0].lost, undefined, '盘上还是老的');
+  assert.equal(warned.filter((line) => /没写进账，下一次改动再写/.test(line)).length, 2);
+  assert.deepEqual([(await stored(env))[0].lost, (await ledgerOf(env)).rev], [undefined, rev], '盘上还是老的');
+  await move(env, 1400);
+  const { rev: listed } = await env.comments.list(env.id);
+  const now = await ledgerOf(env);
+  assert.deepEqual([anchorsIn(now.threads)[0].lost, now.rev, now.followed, listed, revs], [true, rev + 1, await versionOf(env), rev + 1, [rev + 1]]);
+  // 写自己的一句也会把落下的带上。
+  const again = failRename(ledgerPath(env));
+  await quietly(t, async () => {
+    await retext(env, NOTE);
+    await anchors(env);
+  });
+  again();
   await env.comments.create(env.id, onElement(['e3'], '别处说一句'));
-  assert.deepEqual([(await stored(env))[0].lost, (await ledgerOf(env)).followed], [true, await versionOf(env)]);
+  assert.deepEqual([(await stored(env))[0].lost, (await ledgerOf(env)).rev, revs], [undefined, rev + 3, [rev + 1, rev + 2, rev + 3]]);
+});
+
+test('账写不成就重开：补出来的 rev 和页面见过的对得上，一个 rev 只说一份', async (t) => {
+  const env = await board(t);
+  await about(env, '二：同意');
+  const { rev } = await ledgerOf(env);
+  const fixed = failRename(ledgerPath(env));
+  let seen;
+  await quietly(t, async () => {
+    await retext(env, '一：同意\n二：不同意\n三：再议');
+    await move(env, 1300);
+    await retext(env, '一：同意\n三：再议');
+    seen = await env.comments.list(env.id);
+  });
+  assert.equal(seen.rev, rev + 2);
+  const next = await again(t, env);
+  fixed();
+  assert.deepEqual(await next.comments.list(next.id), seen);
+  assert.equal((await ledgerOf(next)).rev, rev, '只是打开看看，不写盘');
+  await move(next, 1400);
+  assert.deepEqual(await next.comments.list(next.id), seen);
+  assert.deepEqual([(await stored(next))[0].lost, (await ledgerOf(next)).rev], [true, rev + 2]);
+});
+
+// 进程停在「改动进了版本记录、还没写回文件」：文件停在老的那一版。`prepare` 在关了以后、重开之前动文件或账。
+async function halfway(t, env, edit, prepare) {
+  await env.buffer.flush(env.id);
+  await anchors(env);
+  const ledger = await ledgerOf(env);
+  const stuck = failRename(env.file);
+  await edit();
+  await anchors(env);
+  await assert.rejects(env.buffer.close(), /没写回/);
+  stuck();
+  await prepare(ledger);
+  return open(t, env);
+}
+
+test('没写回文件的几版，重开时接回来：记了版本的账不多挪一遍；没记版本的账从文件那一版往后补', async (t) => {
+  const texts = ['一：同意\n二：不同意\n三：再议', '二：不同意\n一：同意\n三：再议'];
+  // 旧版本留下的账：停在文件那一版，也没记是第几版。
+  const old = (env, { followed: _followed, ...ledger }) => writeFile(ledgerPath(env), JSON.stringify(ledger));
+  for (const [what, prepare] of [
+    ['记了版本的账', () => {}],
+    ['没记版本的账', old],
+    ['没记版本的账，文件里又改了别处', async (env, ledger) => {
+      await old(env, ledger);
+      const value = JSON.parse(await readFile(env.file, 'utf8'));
+      value.items.find((item) => item.id === 'e3').text = '外面改的';
+      await writeFile(env.file, JSON.stringify(value, null, 2));
+    }],
+  ]) {
+    const env = await board(t);
+    await about(env, '二：同意');
+    const { rev } = await ledgerOf(env);
+    const from = await versionOf(env);
+    const next = await halfway(t, env, async () => {
+      for (const text of texts) await retext(env, text);
+    }, (ledger) => prepare(env, ledger));
+    assert.deepEqual(await points(next), { words: '二：不同意', said: '二：同意', lost: false }, what);
+    assert.equal(await around(next, 0, 9, 1), '二：不同意\n', what);
+    const now = await ledgerOf(next);
+    assert.deepEqual([now.rev, now.followed, anchorsIn(now.threads)], [rev + 2, from + 2, await anchors(next)], `${what}：两版各挪一次`);
+  }
+});
+
+test('没记版本的账头一回跟上，没挪也把版本记下：接着写不成、进程又没了，照样补得回来', async (t) => {
+  const env = await board(t);
+  await about(env, '二：同意');
+  await env.buffer.close();
+  const { followed: _followed, ...ledger } = await ledgerOf(env);
+  await writeFile(ledgerPath(env), JSON.stringify(ledger));
+  const next = await again(t, env);
+  await move(next, 1300);
+  await anchors(next);
+  assert.deepEqual([(await ledgerOf(next)).rev, (await ledgerOf(next)).followed], [ledger.rev, await versionOf(next)]);
+  const fixed = failRename(ledgerPath(next));
+  await quietly(t, async () => {
+    await retext(next, '一：同意\n三：再议');
+    await anchors(next);
+  });
+  const last = await again(t, next);
+  fixed();
+  assert.equal((await points(last)).lost, true);
 });
 
 test('账写不成、又出了几版、进程没了：重开照版本记录一版一版补上', async (t) => {

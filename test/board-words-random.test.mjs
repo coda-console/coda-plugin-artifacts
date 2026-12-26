@@ -2,10 +2,12 @@
 // 指着的字要么是跟过来的，要么卡片上看得出原来说的是什么。笨办法：给每个字一个身份，自己记着哪条批注当初指着哪几个身份。
 // 账时不时有一阵子写不成；关着的时候文件也会被改；一部分便签长到版本记录里只放引用。不管怎样，列出来的位置要和
 // 「拿每一版改前改后的字直接推算」的一字不差；每一步另开一份冷的（只从盘上的账和版本记录来），也要一字不差。
+// 改了几版都没写回文件、进程就没了的也有，一半是旧版本留下的账（停在文件那一版，没记是第几版）。一个 rev 只说一份内容，重开以后也不回头。
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { partText } from '../plugin/lib/oa/board-core.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
@@ -179,9 +181,9 @@ async function round(t, seed, count) {
     return 'undo';
   }
 
-  // 交给缓冲层：人写、助手写，或外部改文件。
-  async function deliver() {
-    const roll = rng.next();
+  // 交给缓冲层：人写、助手写，或外部改文件（`outside` 为假时不用这一种：文件正写不回去）。
+  async function deliver(outside = true) {
+    const roll = rng.next() * (outside ? 1 : 0.82);
     const data = { wn: noteData(), wt: table() };
     if (roll < 0.62) {
       await person(Object.entries(data).map(([id, value]) => ({ op: 'set', path: `elements/${id}`, data: value })));
@@ -203,15 +205,20 @@ async function round(t, seed, count) {
 
   const places = (threads) => threads.map((one) => [one.id, one.location]);
   let held = new Map(); // 上一次核对时的两个元素。两次核对之间正好是一版（或没有）
+  const revs = new Map(); // rev → 那时列出来的
   async function check() {
-    const list = (await env.comments.list(env.id)).threads;
+    const { rev, threads: list } = await env.comments.list(env.id);
+    assert.ok(rev >= Math.max(0, ...revs.keys()), `rev 往回走了：${rev}\n种子 ${seed}\n${log.join('\n')}`);
+    assert.equal(JSON.stringify(list), revs.get(rev) ?? JSON.stringify(list), `同一个 rev 列出来两样\n种子 ${seed}\n${log.join('\n')}`);
+    revs.set(rev, JSON.stringify(list));
     const now = new Map((await env.buffer.snapshot(env.id)).documents.filter((one) => ['elements/wn', 'elements/wt'].includes(one.path)).map((one) => [one.path, one.data]));
     const changes = [...now].map(([path, after]) => ({ path, before: held.get(path) ?? null, after }));
     if (held.size > 0) for (const mark of marks) mark.location = boardFormat.followAnchor(mark.location, changes) ?? mark.location;
     held = now;
     assert.deepEqual(places(list), marks.map((mark) => [mark.thread, mark.location]), `和直接推算的不一样\n种子 ${seed}\n${log.join('\n')}`);
     const cold = createComments({ host: env.mock.host, state, buffer: { version: env.buffer.version, onRelease() {}, publish() {} } });
-    assert.deepEqual(places((await cold.list(env.id)).threads), places(list), `另开一份列出来的不一样\n种子 ${seed}\n${log.join('\n')}`);
+    const again = await cold.list(env.id);
+    assert.deepEqual([again.rev, places(again.threads)], [rev, places(list)], `另开一份列出来的不一样\n种子 ${seed}\n${log.join('\n')}`);
     const { documents } = await env.buffer.snapshot(env.id);
     const element = (id) => normalizedElement(id, documents.find((one) => one.path === `elements/${id}`).data);
     const where = () => `种子 ${seed}\n${log.join('\n')}`;
@@ -268,6 +275,49 @@ async function round(t, seed, count) {
     }
   }
 
+  const itemsOf = async () => JSON.parse(await readFile(file, 'utf8')).items.filter((item) => item.id === 'wn' || item.id === 'wt');
+  /** 文件里的这两样和 `data` 说的一样不一样（一样一个）。 */
+  const matches = (items, data) => items.map((item) => isDeepStrictEqual({ ...item, ...data[item.id] }, item));
+  // 已经关了：说不定文件里又改了一处，再开起来。改完正好是文件原来的样子、而没写回的不是，这种看不出有人改过，不试。
+  async function open(how) {
+    const before = snapshot();
+    const items = await itemsOf();
+    const ours = matches(items, { wn: noteData(), wt: table() });
+    let what = rng.next() < 0.5 ? change() : null;
+    const data = { wn: noteData(), wt: table() };
+    if (what !== null && matches(items, data).some((same, at) => same && !ours[at])) (back(before), what = null);
+    if (what !== null) {
+      const value = JSON.parse(await readFile(file, 'utf8'));
+      for (const item of value.items) if (data[item.id]) Object.assign(item, data[item.id]);
+      await writeFile(file, JSON.stringify(value, null, 2));
+    }
+    env = await start();
+    note_(how);
+    if (what !== null) note_(`${what} while-closed`);
+  }
+  // 改了几版都没写回文件，进程就没了。旧版本留下的账：停在文件那一版，也没记是第几版。
+  async function crash() {
+    await env.buffer.flush(env.id);
+    const book = join(state, 'files', env.id, 'comments.json');
+    const { followed: _followed, ...old } = JSON.parse(await readFile(book, 'utf8'));
+    const level = JSON.stringify(places(old.threads)) === JSON.stringify(places((await env.comments.list(env.id)).threads));
+    const stuck = failRename(file);
+    for (let n = 1 + rng.int(3); n > 0; n -= 1) {
+      const what = change();
+      if (what === null) continue;
+      note_(`${what} by ${await deliver(false)} unwritten`);
+      await check();
+    }
+    await env.buffer.close().catch(() => {});
+    stuck();
+    const legacy = level && !down && matches(await itemsOf(), { wn: noteData(), wt: table() }).includes(false) && rng.next() < 0.5;
+    if (legacy) {
+      await writeFile(book, JSON.stringify(old));
+      for (const rev of revs.keys()) if (rev > old.rev) revs.delete(rev); // 旧版本的账没写成，这几份页面就没见过
+    }
+    await open(legacy ? 'legacy' : 'crash');
+  }
+
   for (let i = 0; i < count.steps; i += 1) {
     const roll = rng.next();
     if (marks.length < 3 || (roll < 0.14 && marks.length < 10)) await say();
@@ -276,18 +326,9 @@ async function round(t, seed, count) {
       await env.comments.list(env.id);
       await env.buffer.close();
       if (rng.next() < 0.5) mend();
-      // 关着的时候文件里又改了一处。
-      const what = rng.next() < 0.5 ? change() : null;
-      if (what !== null) {
-        const value = JSON.parse(await readFile(file, 'utf8'));
-        const data = { wn: noteData(), wt: table() };
-        for (const item of value.items) if (data[item.id]) Object.assign(item, data[item.id]);
-        await writeFile(file, JSON.stringify(value, null, 2));
-      }
-      env = await start();
-      note_('restart');
-      if (what !== null) note_(`${what} while-closed`);
-    } else if (roll < 0.22) {
+      await open('restart');
+    } else if (roll < 0.2) await crash();
+    else if (roll < 0.25) {
       if (down) mend();
       else down = failRename(join(state, 'files', env.id, 'comments.json'));
       note_(down ? 'down' : 'up');
@@ -305,9 +346,9 @@ async function round(t, seed, count) {
 test('随机改、撤销、增删行列、重启：批注一条不少，指着的字要么跟过来、要么看得出原来说的是什么', { timeout: 600_000 }, async (t) => {
   const count = { steps: Number(process.env.WORDS_STEPS ?? 80), what: {} };
   const { warn } = console;
-  t.mock.method(console, 'warn', (line) => (/^批注没跟上这次改动.*模拟 rename 失败/.test(line) ? (count.what.unsaved = (count.what.unsaved ?? 0) + 1) : warn(line)));
+  t.mock.method(console, 'warn', (line) => (/^批注挪过的位置没写进账.*模拟 rename 失败/.test(line) ? (count.what.unsaved = (count.what.unsaved ?? 0) + 1) : warn(line)));
   const seeds = Number(process.env.WORDS_SEEDS ?? 16);
   for (let seed = 1; seed <= seeds; seed += 1) await round(t, Number(process.env.WORDS_FROM ?? 0) + seed, count);
   console.log(JSON.stringify(count.what));
-  for (const kind of ['say', 'restart', 'droprow', 'undo', 'lost', 'shown', 'down', 'unsaved']) assert.ok(count.what[kind] > 0, `没走到 ${kind}`);
+  for (const kind of ['say', 'restart', 'crash', 'legacy', 'droprow', 'undo', 'lost', 'shown', 'down', 'unsaved']) assert.ok(count.what[kind] > 0, `没走到 ${kind}`);
 });

@@ -127,7 +127,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   const rebuildable = new WeakMap(); // 写回执 → 它的文档里版本记录读得回来的路径（这一批在版本里改了的）
   const loaded = new Map(); // 文件编号 → Promise<Board>
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号)
-  const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, version, changes: [{ path, before, after }], item })
+  const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, version, since?, changes: [{ path, before, after }], item })
   let closing = null; // close() 的那一次结果；有了它，所有入口一律 unavailable
   const unavailable = () => new BufferError('unavailable', '缓冲层已关闭');
   // 入口：关闭后直接拒绝，不进登记、载入等任何逻辑。
@@ -335,6 +335,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       }
       this.adopt(history);
       const pending = changedPaths(base, latest);
+      // 没写回的几版接回了内存：它们早就在版本记录里，不是新改动，带上文件是第几版（since）。
+      this.committed(pending.map((path) => ({ path, before: base.get(path) ?? null, after: latest.get(path) ?? null })), this.version, null, this.synced.v);
       if (exact) {
         for (const path of pending) {
           if (latest.has(path)) this.documents.set(path, latest.get(path));
@@ -870,11 +872,12 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 内存里的文档变了：告诉要跟着走的（批注的锚）。在改内存的同一段同步代码里叫，按改动的先后；对方不能让这里等，也不能让这次写入失败。
     // `version`：这次改动是第几版；没产生版本、版本记录读不了时为 null。载入时补的那一版，`before` 是从记录里来的，大字段只是引用（blobs.mjs），用到的自己解开。
-    committed(changes, version, item = null) {
+    // `since`：只有恢复时接回内存的那几版有（recover），是文件停在第几版；从它之后到 `version` 都在这一次里。
+    committed(changes, version, item = null, since = undefined) {
       if (changes.length === 0) return;
       for (const listener of commitListeners) {
         try {
-          listener({ id: this.id, format: this.format, version, changes, item });
+          listener({ id: this.id, format: this.format, version, since, changes, item });
         } catch (error) {
           console.warn(`改动之后的处理出错（${this.id}）：${error.stack ?? error.message}`);
         }
@@ -1743,7 +1746,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         one.flushing -= 1;
       }
     }),
-    /** 文档变了时调用 `listener({ id, format, version, changes, item })`（`version`、`changes` 见 committed；`item`：归属的条目编号，没有为 null）。回答取消的函数。 */
+    /** 文档变了时调用 `listener({ id, format, version, since, changes, item })`（`version`、`since`、`changes` 见 committed；`item`：归属的条目编号，没有为 null）。回答取消的函数。 */
     onCommit(listener) {
       commitListeners.add(listener);
       return () => commitListeners.delete(listener);
