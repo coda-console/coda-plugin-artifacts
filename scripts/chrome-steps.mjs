@@ -718,6 +718,106 @@ export function docChromeChecks(h) {
         return () => agent(name, '第 70 段，改过。', '第 70 段。');
       } });
     })(),
+    ...(IOS ? [['chrome-swipe-flick', '快划的最后一段只在抬手时报到：露着的划得掉，藏着的划不出来', async () => {
+      await tools.closeAll();
+      await open(DOC);
+      await mode('预览');
+      // 调试协议的抬手只能停在最后一次移动的地方，摆不出这个先后：在页面里自己派触摸事件。
+      const flick = () => ev(`(() => {
+        const target = [...document.querySelectorAll('.md-preview:not([hidden]) p')].find((one) => one.getClientRects().length);
+        const x = target.getBoundingClientRect().x + 20;
+        const send = (type, y) => {
+          const touch = new Touch({ identifier: 91, target, clientX: x, clientY: y });
+          const held = type === 'touchend' ? [] : [touch];
+          target.dispatchEvent(new TouchEvent(type, { bubbles: true, composed: true, cancelable: true, touches: held, targetTouches: held, changedTouches: [touch] }));
+        };
+        send('touchstart', 400);
+        send('touchmove', 396);
+        send('touchend', 382);
+      })()`);
+      must(!(await away(h)), '开头就藏着', null);
+      await flick();
+      await until('露着的划掉了', () => away(h), 2000);
+      await sleep(400);
+      await flick();
+      await sleep(600);
+      must(await away(h), '藏着的又被划出来了', null);
+      const at = await ev(`(() => { const r = document.querySelector('.md-preview:not([hidden]) h1').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`);
+      await fingerTap(h, at.x, at.y);
+      await until('短短一点照样叫出来', async () => !(await away(h)), 2000);
+      return '最后一段 14px 只在抬手时报到：划得掉、划不出来；点一下照样出来';
+    }]] : [['chrome-tuck-strip', '收着时助手回一句，那一句缩回细条以后点它：开的是那一条批注', async () => {
+      await tools.closeAll();
+      const name = await open(DOC);
+      await remark('第一段', '问第一处');
+      const second = await remark('第二段', '问第二处');
+      await mode('预览');
+      /** 气泡里的字（影子树里的也找）。 */
+      const card = () => ev(`(() => { const find = (root) => root.querySelector('[data-comment-card]') ?? [...root.querySelectorAll('*')].reduce((found, one) => found ?? (one.shadowRoot ? find(one.shadowRoot) : null), null); return find(document)?.textContent ?? ''; })()`);
+      const sentence = () => tools.has('.ca-chrome .cc-news');
+      try {
+        await tools.closeAll();
+        await h.click('.ca-chrome [data-id="tuck"]');
+        await until('收起了', () => tools.has('.ca-chrome [data-id="show"]'));
+        await h.reply(name, second, '第二处答好了');
+        await until('那一句出来了', sentence, 8000);
+        await until('缩回细条', async () => !(await sentence()) && (await tools.has('.ca-chrome .cc-strip > .cc-strip-dot')), 9000);
+        await h.click('.ca-chrome [data-id="show"]');
+        await until('开的是第二条', async () => (await card()).includes('第二处答好了'), 6000);
+        must(!(await card()).includes('问第一处'), '开错了一条', await card());
+        must(!(await tools.has('.ca-chrome [data-block="comments"]')), '开了整列', null);
+      } finally {
+        if (await tools.has('.ca-chrome [data-id="show"]')) await ev('window.__codaArtifacts.chrome.toggleTucked()');
+        await tools.closeAll();
+        await sleep(800); // 记下「没收着」是发出去就不等的
+      }
+      return '缩回以后点带蓝点的细条：整套回来，开着第二处那一条';
+    }], ['chrome-tuck-narrow', 'Mac 窗口缩到 560：全部批注、调整停在底部时收起、再展开，内容高度不变，细条点得到', async () => {
+      await tools.closeAll();
+      const name = await open(DOC);
+      const thread = await remark('第一段', '能不能短一点');
+      await h.propose(name, thread);
+      await mode('预览');
+      const height = async () => (await tools.boxes()).root.h;
+      // 调整那一块画得晚：隔一会儿两回读着一样才算停稳。
+      const steady = () => until('内容高度停稳', async () => {
+        const was = await height();
+        await sleep(300);
+        return (await height()) === was && was;
+      });
+      const strip = () => ev(`(() => { const n = document.querySelector('.ca-chrome [data-id="show"]'), r = n?.getBoundingClientRect();
+        return Boolean(r?.width) && n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height - 6)); })()`);
+      const seen = [];
+      try {
+        await h.resize(560);
+        await sleep(500);
+        for (const block of ['comments', 'tune']) {
+          await tools.closeAll();
+          await h.click(`.ca-chrome .cc-tr [data-id="${block}"]`);
+          await until(`${block} 停在底下`, () => ev(`Boolean(document.querySelector('.ca-chrome [data-block="${block}"].cc-dock-bottom'))`));
+          const open560 = await steady();
+          // 窄窗里末尾那一颗可能要横着滑过去才看得见。
+          await ev(`document.querySelector('.ca-chrome [data-id="tuck"]').scrollIntoView({ inline: 'end', block: 'nearest' })`);
+          await h.click('.ca-chrome [data-id="tuck"]');
+          await until('细条点得到', strip, 4000);
+          const shut = await steady();
+          must(shut === open560, `${block}：收起以后内容高度变了`, [open560, shut]);
+          must(await tools.has(`.ca-chrome [data-block="${block}"]`), `${block}：收起把面板关了`, null);
+          await shot(`chrome-tuck-narrow-${block}`);
+          await h.click('.ca-chrome [data-id="show"]');
+          await until('回来了', async () => !(await tools.has('.ca-chrome [data-id="show"]')), 6000);
+          const back = await steady();
+          must(back === open560, `${block}：展开以后内容高度变了`, [open560, back]);
+          seen.push(`${block} ${open560}`);
+        }
+      } finally {
+        if (await tools.has('.ca-chrome [data-id="show"]')) await ev('window.__codaArtifacts.chrome.toggleTucked()');
+        await tools.closeAll();
+        await h.resize();
+        await sleep(800); // 记下「没收着」是发出去就不等的
+      }
+      return `内容高度收起、展开前后一样（${seen.join('、')}）`;
+    }]]),
   ];
 }
 
