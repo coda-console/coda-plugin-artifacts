@@ -20,6 +20,7 @@ export const QUICK_STEPS = {
       'words-say', // 选几个字说一句，发给助手
       'words-typing', // 前面打字，引着的字跟着走
       'proposal-adopt', // 调整面板拨一下、采纳、写进去，撤销重做
+      'focus-put-away', // 助手问得到选着的；指的圈得出来，收得掉
     ],
     ios: [
       'entry-empty', // 打开并画出内容
@@ -35,6 +36,7 @@ export const QUICK_STEPS = {
       'chrome-swipe', // 手指一划四角让开，点空处出来
       'words-say', // 选几个字说一句，发给助手
       'proposal-adopt', // 调整面板拨一下、采纳、写进去，撤销重做
+      'focus-put-away', // 助手问得到选着的；指的圈得出来，收得掉
     ],
   },
   markdown: {
@@ -50,6 +52,7 @@ export const QUICK_STEPS = {
       'switch', // 最后几个字没存就换文件，内容不丢
       'versions', // 版本里回到这一版
       'panel', // 调整面板看效果、采纳、写进文件
+      'focus-put-away', // 助手问得到选着的；指的亮得出来，收得掉
     ],
     ios: [
       'home', // 首页列出文件，点了就开
@@ -62,6 +65,7 @@ export const QUICK_STEPS = {
       'offline', // 断线接着打字，连上后补齐
       'versions', // 版本里回到这一版
       'panel', // 调整面板看效果、采纳、写进文件
+      'focus-put-away', // 助手问得到选着的；指的亮得出来，收得掉
     ],
   },
   // 网页的步骤各开各的文件，不靠前一步。有的步骤在另一种尺寸上只是空走一遍就算过，清单照尺寸分开列。
@@ -70,6 +74,7 @@ export const QUICK_STEPS = {
       'open', // 打开网页，真的跑起来
       'point', // 切到「指一处」，指中一样
       'talk', // 对它说一句，交给助手
+      'focus-point', // 助手问得到选着的；指的圈得出来，收得掉
       'tuck', // 收着时收到助手的回复，点开看得见（整套收起、回来）
       'follow', // 助手改了内容，页面换成新的
       'anchors', // 文件连着改，批注还跟着
@@ -84,6 +89,7 @@ export const QUICK_STEPS = {
       'open', // 打开网页，真的跑起来
       'point', // 切到「指一处」，指中一样
       'talk', // 对它说一句，交给助手
+      'focus-point', // 助手问得到选着的；指的圈得出来，收得掉
       'follow', // 助手改了内容，页面换成新的
       'anchors', // 文件连着改，批注还跟着
       'tune-adopt', // 「调整」拨一下、采纳、写进文件

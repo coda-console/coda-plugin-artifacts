@@ -321,7 +321,8 @@ export async function focusBoardChecks(h) {
     await rings(1);
     await h.mouseClick(await h.deepCenter('.cds-tune-slider-track'));
     await until('套着效果时不画', nothing);
-    await until('答着正看哪个面板', async () => (await ask()).trying === '便签宽窄');
+    const tried = await until('答着正看哪个面板', async () => { const now = await ask(); return now.trying === '便签宽窄' && now; });
+    must(tried.version === undefined && tried.note === '正在试「便签宽窄」的效果，画面不是任何一版' && tried.seeing.ids.includes('n1'), '试着效果时答得不对', tried);
     const dark = await h.tool('point', { file: BOARD, at: ['n2'], say: '收起再看' });
     must(dark.shown === false && dark.views[0].trying === '便签宽窄' && dark.message.includes('正套着「便签宽窄」的效果'), '没照实说没亮', dark);
     await sleep(400);
@@ -329,11 +330,13 @@ export async function focusBoardChecks(h) {
     await ui.escape();
     for (let i = 0; i < 3 && await ui.has('.ca-chrome [data-block="tune"]'); i += 1) await ui.escape();
     await until('收起效果就亮', async () => (await ev(DRAWN)).say?.text === '收起再看');
-    return '收起效果才亮';
+    await until('又说得出是第几版', async () => { const now = await ask(); return now.trying === undefined && now.note === undefined && now.version > 0; }); // 页面歇一下才报；没报到就指，回答的是没亮
+    return JSON.stringify(tried);
   });
 
   await step('focus-put-away', '收掉：滚动、缩放、拖画面不算；Esc 先取消选中、再收它；点空白当场收，模块也记下', async () => {
     await pick('n1');
+    await until('问得到选中的', async () => (await ask())?.selected?.ids?.join() === 'n1');
     await point(['n1', 'n2'], '看这里');
     await rings(2);
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 200, y: 400, deltaX: 20, deltaY: 30 }, input());
@@ -635,7 +638,7 @@ export async function focusBoardChecks(h) {
     await flashes('藏着时改的');
     await tapBlank();
     await until('点空处放出四角', async () => !(await away(touching)), 3000);
-    await sleep(400);
+    await sleep(700); // 白板 500 毫秒内的两下算双击，会开一个空文本框
     await alive('放出四角的那一下把指着的收掉了');
     await tapBlank();
     await until('露着时再点空处才收', nothing);
@@ -655,6 +658,7 @@ export async function focusBoardChecks(h) {
     await point(['n1'], '看这张');
     await rings(1);
     if (!(await away(touching))) await swipe();
+    await until('没有开着的打字框', () => ev(`(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return !node?.isContentEditable && !['TEXTAREA', 'INPUT'].includes(node?.tagName); })()`), 3000);
     const other = middle(await at('n2'));
     await fingerTap(touching, other.x, other.y);
     await until('点别的东西照旧收', nothing, 3000);
@@ -826,14 +830,16 @@ export function focusTextChecks(t) {
       await t.click('.cds-tune-slider-track');
       await until('套着效果', () => ev(`Boolean([...document.querySelectorAll('.md-effect')].find((one) => !one.hidden && one.getClientRects().length))`));
       await until('不画了', async () => { const now = await ev(DRAWN); return !now.say && now.edges.length === 0; });
-      await until('答着正看哪个面板', async () => (await ask(name)).trying === '长短');
+      const tried = await until('答着正看哪个面板', async () => { const now = await ask(name); return now.trying === '长短' && now; });
+      must(tried.note === '正在试「长短」的效果，画面不是任何一版' && ['version', 'seeing', 'selected'].every((key) => tried[key] === undefined), '试着效果时答得不对', tried);
       const dark = await artifact('point', { file: name, at: [NEAR[1]], say: '收起再看' });
       must(dark.shown === false && dark.message.includes('正套着「长短」的效果'), '没照实说没亮', dark);
       await sleep(400);
       must((await ev(DRAWN)).say === null, '套着效果时画出来了');
       for (let i = 0; i < 3 && (await ev(DRAWN)).say === null; i += 1) { await frame().key('Escape'); await sleep(300); }
       await until('收起效果就亮', async () => { const now = await ev(DRAWN); return now.say?.text === '收起再看' || now.edges.some((one) => one.text.includes('收起再看')); });
-      return '收起效果才亮';
+      await until('又说得出看着哪', async () => { const now = await ask(name); return now.trying === undefined && now.version > 0 && now.seeing; });
+      return JSON.stringify(tried);
     }],
     ['focus-put-away', '收掉：滚动、打字不算；Esc 收、点别处收，点在亮着的字上不收；模块也记下', async () => {
       const name = await open(DOC, { editing: false, shown: null });
@@ -855,6 +861,8 @@ export function focusTextChecks(t) {
       await until('点别处就收', nothing);
       const { id } = await t.buffer.open({ session: t.SESSION, path: name });
       await until('模块也收了', async () => (await artifact('focus', {})).open.length > 0 && !(await t.pointed(id)));
+      await pick('先读这一段', '.md-preview .md-body');
+      await until('问得到选中的', async () => (await ask(name)).selected?.quote === '先读这一段');
       return 'Esc 一下、点别处一下';
     }],
     ['focus-changed', '指着的哪一处被改了就收哪一处；两个会话都在指：只亮后来的，前面写会话名', async () => {

@@ -8,6 +8,19 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：正试着面板的效果时，焦点不再说画面是第几版
+
+以前白板、文档在效果画着时照报版本号和位置，助手会把眼前的当成那一版的内容。以效果有没有画在画面上为准，不以面板开没开为准。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/collab/focus.ts` | 效果画着时 `at` 是 `null`；眼前有哪些元素照旧报。 |
+| `markdown-editor/src/pointing.ts`、`document.tsx` | 效果盖着时 `at`、`seeing`、`selected` 都是 `null`，只报正在试哪块面板：量得到的行号是底下那一份的。 |
+| `html-editor/src/focus.ts` | `at` 原来就对；`trying` 改成看画面上跑着的是不是效果，拨了、还没换上时不先报。 |
+| `runtime/src/capabilities.ts` | `Sight` 的 `at`、`trying` 写明这一条。 |
+
 ## 2026-12-26：贴纸跟着宿主走，由模块在写入时算
 
 以前页面看到别人挪了宿主，隔一会儿替贴纸补写位置，会盖掉别人在它之后写进去的东西（采纳的改动、助手的修改）。
@@ -1313,3 +1326,19 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/mount.ts`、`collab/{CommentViews,TuneBlock}.tsx`、`collab/{comments,restore-points,talk,version-viewer}.ts`、`frame/PageFrame.tsx` | 批注、版本、重试、关掉和网页卡片那几句的说法。 |
 | `html-editor/src/{panel,status}.ts`、`live-store/src/engine.ts` | 保存状态和面板里的说法。 |
 | `whiteboard-core/src/anchors.ts`、`whiteboard-editor/src/{App.tsx,collab,elements,lib,services}` | 网页卡片、素材、冲突提示的说法。 |
+
+## 2026-12-26：别处挪了便签、贴纸跟着走，不拦「采纳」
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts`、`runtime/src/capabilities.ts` | 交出去之前再比一次时，把格式的规整一起给宿主：规整顺带改的不算别处改了那一处。原来模块替贴纸挪的那一下，会被当成别处刚改了贴纸，要人再点一次。 |
+
+## 2026-12-26：左上那一句挤的时候，「再试一次」不伸到右上去
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/styles.ts` | 那颗按钮从两个字换成四个字，给它留的最小宽度没跟着加：窄窗口、手机上名字又长时会伸出左上那一块，碰到右上。加够；350 宽以下的手机上折成两行。 |

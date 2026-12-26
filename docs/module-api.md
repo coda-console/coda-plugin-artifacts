@@ -37,7 +37,7 @@ files/<文件编号>/
   deliveries.jsonl 投递记录，一行一次（第 10 节）
   runtime.json     整份依据和采纳告知 { v: 1, sessions: { <会话>: { basis?, tag?, whole?, heard?, at } } }（第 14 节；`tag` 是依据那一版那一批的编号，`whole` 是最近一次把整份看全时的版本号，第 11 节）。最多 200 个会话；写不进只留警告；不存在、内容坏了、读不出来都当没有记录（第 11 节）
   seen.json        读取位置：每个读者（助手会话、视图）上次被告知到哪个版本 { v, agents, views }（第 13 节）。0.1.4 及以前没有，读到当没有位置
-frames.json        网页的起跑记录（白板的网页卡片、整页打开的网页共用）{ v: 1, runs, stuck }（第 9 节「网页起跑」）。没有或坏了都当没有记录，可以删掉
+cards.json         网页的起跑记录（白板的网页卡片、整页打开的网页共用；名字是只有卡片时起的，不改，从前记下的才还认得）{ v: 1, runs, stuck }（第 9 节「网页起跑」）。没有或坏了都当没有记录，可以删掉
 tucked.json        人有没有把外框整套收起 { v: 1, <格式>: true, hinted? }（只有 Mac 记着；`hinted`：iPhone 上「点空白处就回来」说过了）。没有或坏了当没收着；一时读不出的不写回，那次记的报 `unavailable`
 last/<散列>.json   每个会话上次打开的文件（只记一个，不分格式）{ session, path, checkout, at }（path、checkout 是记下的那个文件登记的路径和检出目录；没有 checkout 的 0.1.2 以前的旧记录读时当没有），文件名是会话编号的 sha256 前 24 位（第 9 节）
 diagnostics/       视图诊断结果（首页「连接和诊断」手动存的；启动有一步过了上限或出错时自动存的，换文件慢了或失败了也记，meta.auto 写明是哪一步，同一次启动只有一个文件、随后补全；诊断面板里点「传输测试」存的，文件名带 -transport）。meta.stream 是事件流每条连接的时序。先写临时文件再改名
@@ -547,7 +547,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 隔离框里读 `localStorage`、`sessionStorage` 会抛错，很多网页因此整段脚本停下。引导脚本给一份内存里的替身：读写、`length`、`key()`、`Object.keys`、点属性都像真的，满 5 MB 抛 `QuotaExceededError`；关掉、重来就没了，不存进任何地方。`indexedDB`、`cookie` 不补。
 - 哪个文档里有网页、加哪句样式，由格式适配器的 `page` 说（`lib/formats/index.mjs`），`pages.mjs` 不认识白板。
 - `run` 是每一页随机的编号，`key` 是网页内容的指纹，都是 8～32 个小写字母或数字，不合的报 `invalid`。内容改过算新的一张，抄到别的白板上也认得。写不进盘报 `unavailable`，卡片先不跑、自己再试，白板照常打开。
-- 存在状态目录的 `frames.json`：`{ v: 1, runs: { <run>: { at, turn, starting, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
+- 存在状态目录的 `cards.json`：`{ v: 1, runs: { <run>: { at, turn, starting, watching } }, stuck: { <key>: 时间 } }`。只有编号、指纹和时间，不记内容、标题、文件。不放在客户端替视图存的那一格：那一格在 App 的内存里，强退就没了。每页只改自己那一行，几块板、几台设备同时开着互不相盖；`stuck` 最多留 200 条。
 - 一页一张一张地起跑，卡死时怪 `starting` 那张；没有才怪 `watching` 的几张。没有连接可看的，一行 10 秒没动静就当卡死。
 - 给了地址却起不来，不算卡住：框载入完了没有话（404），再起跑两次；4 秒没有动静（页面换了机器，客户端不认原来的地址，框一声不响），重新要一次地址，再没有就让框留着等，晚来了照样算。每次起跑都是新的框、新的地址。
 - 问能不能跑、连同向客户端要地址，一共最多等 10 秒。到时间这一次作废：说「后台没回应」，隔一会儿再试，后面的卡片接着起跑。过了头才来的 `{ go: true }` 不用它的地址，再报一次 `watch` 把那一笔划掉。
@@ -1911,7 +1911,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 工具
 
-- `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。
+- `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。正试着一块面板的效果时也没有 `version`，另带一句 `note`：「正在试「…」的效果，画面不是任何一版」；文档这时没有 `seeing`、`selected`。白板的编号没全列出来时，`seeing`、`selected` 里的 `more` 是还有几个没列。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
 - `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
 
@@ -1929,16 +1929,16 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | --- | --- |
 | `seeing` | 眼前露着的是哪一块，样子自定（白板 `{ x, y, w, h, zoom, ids }`，文档 `{ from, to }` 行号）；同一处每次说得一样，不然会当成人动了 |
 | `selected` | 选着的，样子同批注的 `location`；没选是 `null` |
-| `at` | 画面上这份内容是第几版：以编辑器真的画上去的为准，不拿事件流里最新的号。手上有没交上的、没合进来的，说不准是哪一版，是 `null`。看旧版本时是那一版。宿主报的 `version` 就是它 |
+| `at` | 画面上这份内容是第几版：以编辑器真的画上去的为准，不拿事件流里最新的号。手上有没交上的、没合进来的，说不准是哪一版，是 `null`；面板的效果画在上面时，画面不是任何一版，也是 `null`。看旧版本时是那一版。宿主报的 `version` 就是它 |
 | `old` | 正看着旧版本是 `true`，不是就不带 |
-| `trying` | 正套着哪块面板的效果：面板的标题 |
+| `trying` | 正套着哪块面板的效果：面板的标题。以效果有没有画在画面上为准，不以面板开没开为准：没拨、松开了、按着看原样都不带，照平常报 |
 | `blank` 可选 | 这会儿圈不出来的缘故，几个字，给助手看；变了不算人动过 |
 
 `seeing`、`selected` 里一串编号叫 `ids`，全给就行：太多时宿主只报前一截，另带 `total` 说一共几个，选中的先保、看得见的先丢；适配器的 `focusForAgent` 按 `total` 说还有几个。
 
 滚、缩放、选中、内容、看法、`at` 变了都叫 `moved()`，每帧叫也行：叫了当场看一次 `look()` 记下（一下里叫几次只看一次），报照上面的节奏，所以 `look()` 要便宜。人按在宿主听不见的地方（隔离框里），先叫 `pressed()` 再叫 `moved()`。选中变了当场叫，别攒着：人取消了选中、转头去了聊天框，晚了就和系统清掉的分不出了。看的、选的分开说：只选中没滚，`seeing` 不变。只有 `at` 变了也补报一次，不算人动过；文件的改动、读、回执到了，宿主自己也会再看一次。
 
-`at` 怎么来：白板没有等着交的改动时取 `db` 能力的 `version()`（事件流走到的位置是第几版；读或回执先到、事件流还没赶上时是 `null`）；文档在 `text` 的 `caughtUp()` 时取接上后回答的 `version()`；网页拿画面上那份文字去对，是在看的旧版本、或正是文件现在的才说得出，试着面板的、还没换到新的是 `null`。
+`at` 怎么来：白板没有等着交的改动时取 `db` 能力的 `version()`（事件流走到的位置是第几版；读或回执先到、事件流还没赶上时是 `null`）；文档在 `text` 的 `caughtUp()` 时取接上后回答的 `version()`；网页拿画面上那份文字去对，是在看的旧版本、或正是文件现在的才说得出，试着面板的、还没换到新的是 `null`。效果画在上面时，`at` 一律是 `null`，`seeing`、`selected` 量得到真的在眼前的就照报（白板的元素、网页露着的行），量不到的给 `null`：文档的效果是盖在正文上的另一份，正文的行号、选着的都在它底下，只报 `trying`，不为它另写一套取样。
 
 **二、指着的画在哪**：`createPointed(focus, surface)`（`@openartifactsai/editor-kit/focus`），回答 `{ moved, dismiss, stop }`。圈、那一小句、边上那几条、避开浮着的东西、点别处收掉都在它里面。`surface` 是：
 

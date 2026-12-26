@@ -210,6 +210,15 @@ test('问：画面说不准自己是第几版，只留行号、编号和原话�
   assert.deepEqual([version, selected.ids], [undefined, ['e4']]);
 });
 
+test('问：正试着面板的效果，回答里写明画面不是任何一版；说得出是第几版的不写', async (t) => {
+  const env = await start(t);
+  const doc = await env.page(env.doc, 'v1');
+  await doc.say({ idle: 2000, trying: '长短', seeing: null, selected: null });
+  assert.deepEqual((await env.call('focus', {})).open, [{ file: 'plan.md', ago: 2, here: true, trying: '长短', note: '正在试「长短」的效果，画面不是任何一版' }]);
+  await doc.say({ idle: 0, seeing: { from: 1, to: 3 }, selected: null, version: 1 });
+  assert.equal('note' in (await env.call('focus', {})).open[0], false);
+});
+
 test('问：哪份文件的登记信息一时读不出，说读不出，不说成没有画面开着', async (t) => {
   const env = await start(t);
   const doc = await env.page(env.doc, 'v1');

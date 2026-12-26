@@ -174,6 +174,7 @@ start(artifact, kit) → { 控件编号: 取值 }
 - 有一处被别处改过，或算出来要写成的不一样了：不写，说的话和 `stale` 时一样，由人再点一次。
 - 别处改的是别的地方：照旧写进去，两边都在。
 - 这一页自己刚写的不算别处改的（照内容算的控件因此算出了另一样，仍要再点一次），撤销、试着看时画面的变化也不算。
+- 别处改了甲、模块规整时顺带改的乙，不算别处改了乙（挪了便签，贴在上面的贴纸跟着走）：要写成的没变就照旧写进去。
 
 「一处」怎么算：白板是元素的一个字段，层级只看这次挪的那几个；文档是一行；网页是一条声明、标签之间的一段字或一个标签。三种格式用同一个判断（`reach.mjs` 的 `asSeen`）。发出去以后由模块核对，那时按整个版本比，改了哪里都算对不上。
 
@@ -262,7 +263,7 @@ start(artifact, kit) → { 控件编号: 取值 }
 | 文件 | 给什么 |
 | --- | --- |
 | `schema.mjs` | `checkProposal(input)` 核对并补全；`defaultInputs(proposal)`；`coerceInputs(proposal, inputs)`；`isEnabled(proposal, id, inputs)`（这组取值下这个控件有没有用） |
-| `reach.mjs` | `onlyReached(now, own, probes, { pieces })`：只留下跟着拨过的控件变的那些处（`pieces`：格式给的一行里的切法，可以没有），`pulledIn(now, kept, own, still, by, { pieces })`：在归好的那一份上补齐这一次拨动了的，回答补过的改动和还没写进去的归哪几个控件；`leavesOut(now, own, kept)`：有没有落下的；`reverted(adoptions, now)`：这些采纳是不是都撤掉了；`asSeen(seen, next, { others, units })`：重算以后要写的还是不是人点「采纳」时看到的那几处 |
+| `reach.mjs` | `onlyReached(now, own, probes, { pieces })`：只留下跟着拨过的控件变的那些处（`pieces`：格式给的一行里的切法，可以没有），`pulledIn(now, kept, own, still, by, { pieces })`：在归好的那一份上补齐这一次拨动了的，回答补过的改动和还没写进去的归哪几个控件；`leavesOut(now, own, kept)`：有没有落下的；`reverted(adoptions, now)`：这些采纳是不是都撤掉了；`asSeen(seen, next, { others, units, settle })`：重算以后要写的还是不是人点「采纳」时看到的那几处 |
 | `apply.mjs` | `applyWrites(docs, writes, { isPath, isLocked, settled })` → `{ changed: Map(路径 → 文档或 null), skippedLocked, problems }`，合并规则和缓冲层一致；同一个意思的几种写法由适配器的 `settled` 归一后再比，不给按原样比；`diffWrites(from, to)` → 从一份文档变到另一份要写的改动 |
 | `sandbox.mjs` | Worker 的源码，和 `createRunner({ spawn, … })`：装入方案和快照、按取值计算、问起点（`measure`）、超时停掉、只留最新一次 |
 | `tryout.mjs` | 试跑时走哪些取值、预设写得对不对、缺的 `when`、毛病怎么归并 |

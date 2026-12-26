@@ -247,7 +247,7 @@ export function steps(h) {
         const name = await h.open(text);
         const { id } = await h.buffer.open({ session: 'harness-session', path: name });
         await h.go('first.html');
-        const path = join(h.work, 'state', 'frames.json');
+        const path = join(h.work, 'state', 'cards.json');
         await until('这一份的起跑记录划掉了', async () => Object.keys(JSON.parse(await readFile(path, 'utf8')).runs).length === 0, 20_000);
         const book = JSON.parse(await readFile(path, 'utf8'));
         await writeFile(path, JSON.stringify({ ...book, stuck: { ...book.stuck, [wholeKey(id, text)]: Date.now() } }));

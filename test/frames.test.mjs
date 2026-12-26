@@ -59,6 +59,13 @@ test('上次没划掉的先不跑，重启以后也认得；只怪正在起跑�
   assert.deepEqual(await next.start({ run: A, key: Y }), GO, '跑稳过一次就不再拦');
 });
 
+test('升级：只有卡片时记下的（cards.json），卡死过的、没划掉的都还认得', async () => {
+  const { state, clock, cards } = await book();
+  const old = { v: 1, runs: { [A]: { at: clock.now - GRACE_MS, turn: 3, starting: X, watching: [] } }, stuck: { [Y]: clock.now - 86_400_000 } };
+  await writeFile(join(state, 'cards.json'), JSON.stringify(old));
+  assert.deepEqual([await cards.start({ run: B, key: X }), await cards.start({ run: B, key: Y }), await cards.start({ run: B, key: Z })], [HELD, HELD, GO]);
+});
+
 test('起来以后才卡的：分不清是谁，在观察的几张都先不跑（已知限制）', async () => {
   const { clock, cards } = await book();
   await cards.start({ run: A, key: X });

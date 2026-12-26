@@ -81,7 +81,8 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
     const away = page?.hasFocus?.() === false && when - pressed > PRESS_MS;
     if (dropped && when - dropped.at > REST_MS) dropped = null;
     const before = dropped?.selected ?? last?.selected;
-    const kept = within(selected, before);
+    // 效果盖上、收起时选着的跟着变，是编辑器说的，不是系统清的。
+    const kept = trying === (last?.trying ?? null) && within(selected, before);
     if (away || !kept) dropped = null;
     else if (!dropped && when - acted > PRESS_MS && JSON.stringify(selected) !== JSON.stringify(before)) dropped = { selected: before, at: when };
     const next = { seeing, selected: away && kept ? before : selected, old, trying };

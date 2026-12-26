@@ -818,6 +818,10 @@ async function editorChecks(h) {
     await pasteInView(h, { text: outside });
     const words = await h.until('工作目录之外的路径当文字贴进来', async () => (await h.moduleElements()).find((doc) => JSON.stringify(doc.data).includes('coda-harness-outside.png')), 8000);
     await rm(outside, { force: true });
+    // 贴出来的这块字收走：路径长时它很宽，会盖住后面几步要点的元素。
+    await h.key('Escape', 'Escape', 27);
+    await h.personWrite([{ op: 'delete', path: words.path }]);
+    await h.until('贴出来的字收走了', async () => !(await h.shownIds()).includes(words.path.slice('elements/'.length)));
     return `粘贴 ${file}：模块里新增 ${added.path}（image，src ${src.slice(0, 30)}…，${src.length} 字符）；粘贴工作目录之外的 ${outside}：没读，当文字贴成 ${words.path}（元素 ${count} → ${count + 1} 个）`;
   });
 

@@ -110,7 +110,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   let remarks: Remarks | null = null;
   let panels: Panels = noPanels;
   let pointing: Pointing = noPointing;
-  /** 正套着哪个面板的效果。 */
+  /** 效果正盖在正文上的那块面板。 */
   let trying: string | null = null;
   const textWatchers = new Set<() => void>();
   const onText = (watcher: () => void): (() => void) => {

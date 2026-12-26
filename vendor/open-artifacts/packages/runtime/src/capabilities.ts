@@ -1064,7 +1064,8 @@ export interface PointedSpot {
 export interface Sight {
   /**
    * The version of the content on screen, the one the places below are places in: what the editor really shows, not the
-   * newest it heard of. `null` when it cannot be told, or while something of this person's is not saved yet.
+   * newest it heard of. `null` when it cannot be told, while something of this person's is not saved yet, or while a
+   * panel's effect is on screen.
    */
   at: number | null;
   /** The part of the artifact in view. */
@@ -1073,7 +1074,7 @@ export interface Sight {
   selected: JsonRecord | null;
   /** An old version is looked at (`at` says which). */
   old?: true;
-  /** The title of the panel whose effect is on the page. */
+  /** The title of the panel whose effect is on screen now (not one that is merely open); `at` is `null` then. */
   trying?: string;
   /** Nothing can be pointed at here now, and why, in a few words for the agent. */
   blank?: string;
@@ -1431,9 +1432,10 @@ export interface ProposalsCapability {
    * Whether what an adoption is about to write (`next`) still is what the person saw when they asked for it (`seen`),
    * each as changes over the documents they were worked out over: the same places come out the same and, where others
    * changed the artifact meanwhile (`others`), were the same before. Key by key; in a text line by line, on a page
-   * declaration by declaration. What changed anywhere else does not count.
+   * declaration by declaration. What changed anywhere else does not count. With `settle`, what it makes of the others'
+   * changes by itself (a sticker going along with its note) is no change of theirs to that place.
    */
-  asSeen(seen: ProposalWrite, next: ProposalWrite, others: boolean): Promise<boolean>;
+  asSeen(seen: ProposalWrite, next: ProposalWrite, others: boolean, settle?: ProposalSettle): Promise<boolean>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again

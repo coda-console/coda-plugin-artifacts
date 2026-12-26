@@ -151,6 +151,28 @@ test('少了一块：用到它的那几版读不了、说清是哪一块，别�
   await rm(dir, { recursive: true, force: true });
 });
 
+test('这一趟里刚存过也一样：块没了，再存同样的内容照样补上，整份的、差异里的都是', async () => {
+  const rng = random(33);
+  const dir = await tempDir('big-page-');
+  const store = blobStore(dir, 'f');
+  const blobs = join(dir, 'files', 'f', 'blobs');
+  const before = `<p>${noise(rng, 500_000)}</p>`;
+  const after = before.replace('<p>', `<p>${noise(rng, 150_000)}`);
+  const partsOf = {
+    '.parts': (manifest) => manifest.parts,
+    '.delta': (delta) => delta.splices.find((one) => one[2]?.parts)[2].parts,
+  };
+  for (const [kind, text, like] of [['.parts', before, undefined], ['.delta', after, { text: before }]]) {
+    const line = await store.encode({ text }, how(like));
+    const [gone] = partsOf[kind](JSON.parse(await readFile(join(blobs, `${line.text.$blob}${kind}`), 'utf8')));
+    await rm(join(blobs, gone));
+    await store.encode({ text }, how(like));
+    forgetBlobs();
+    assert.equal((await store.resolve(decode(line))).text, text, kind);
+  }
+  await rm(dir, { recursive: true, force: true });
+});
+
 async function start(t, content) {
   const env = await setup();
   const file = join(env.workspace, NAME);

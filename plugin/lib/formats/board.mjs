@@ -334,8 +334,9 @@ export const boardFormat = Object.freeze({
     const answer = {};
     const known = (ids) => [...new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)) : [])];
     const listed = (ids, total) => {
-      const all = Number.isInteger(total) ? Math.max(total, ids.length) : ids.length;
-      return { ids: ids.slice(0, FOCUS_IDS), ...(all > FOCUS_IDS ? { more: all - FOCUS_IDS } : {}) };
+      const told = ids.slice(0, FOCUS_IDS); // 画面报来的可能已经不到这么多
+      const more = Math.max(Number.isInteger(total) ? total : 0, ids.length) - told.length;
+      return { ids: told, ...(more > 0 ? { more } : {}) };
     };
     const { x, y, w, h, zoom } = seeing ?? {};
     if ([x, y, w, h, zoom].every(Number.isFinite) && w > 0 && h > 0 && zoom > 0) {

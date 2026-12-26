@@ -626,11 +626,32 @@ function placesWritten({ docs, changes }, units) {
  * 是不是都没变。别的地方变了不管。`others` 为假（这中间只有人自己的改动）时不看原来的样子，只看写上以后的、或换上去的那几段一样不一样：
  * 自己在同一行上多打了几个字的不算，照内容算、算出来成了另一样的算。
  * `units`：一份文字 → 问「[from, to) 换成 text，碰的是哪一段」，不给就按行。
+ * `settle`：格式的规整（和模块写入时的一致，见 runtime 的 ProposalSettle），可以没有。别处改了甲、规整顺带挪的乙，不是别处改了乙：
+ * 乙和人自己改的一样比，不看原来的样子。
  */
-export function asSeen(seen, next, { others = true, units = wholeLines } = {}) {
+export function asSeen(seen, next, { others = true, units = wholeLines, settle } = {}) {
   const [one, two] = [placesWritten(seen, units), placesWritten(next, units)];
+  const brought = new Map(); // 路径 → 是不是规整带过去的；对不上了才去问
+  const byRule = (path) => {
+    if (!brought.has(path)) brought.set(path, Boolean(settle) && broughtAlong(seen.docs, next.docs, path, settle));
+    return brought.get(path);
+  };
   return one.size === two.size && [...one].every(([key, parts]) => {
     const now = two.get(key);
-    return now?.length === parts.length && parts.every(({ was, to, is }, n) => (others ? equal(was, now[n].was) && equal(is, now[n].is) : equal(is, now[n].is) || (to !== undefined && to === now[n].to)));
+    if (now?.length !== parts.length) return false;
+    if (others && parts.every(({ was, is }, n) => equal(was, now[n].was) && equal(is, now[n].is))) return true;
+    if (!parts.every(({ to, is }, n) => equal(is, now[n].is) || (to !== undefined && to === now[n].to))) return false;
+    return !others || byRule(JSON.parse(key)[0]);
   });
+}
+
+/** 从 `from` 到 `to` 的改动里，`path` 那一份是不是规整顺带改成这样的：把别的改动照写一遍，规整出来的它就是现在这样。 */
+function broughtAlong(from, to, path, settle) {
+  const [was, now] = [new Map(entriesOf(from)), new Map(entriesOf(to))];
+  if (!was.has(path) || !now.has(path)) return false;
+  const rest = new Map([...new Set([...was.keys(), ...now.keys()])]
+    .filter((one) => one !== path && !equal(was.get(one) ?? null, now.get(one) ?? null))
+    .map((one) => [one, now.get(one) ?? null]));
+  const { changes } = settle(was, rest);
+  return changes.has(path) && equal(changes.get(path), now.get(path));
 }
