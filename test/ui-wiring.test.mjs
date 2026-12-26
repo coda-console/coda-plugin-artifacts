@@ -877,6 +877,22 @@ test('窄窗里面板停在底下：收起、展开内容的高度都不变，�
   }
 });
 
+test('iPhone 文档：快划的最后一段只在抬手时报到，只算划——露着的划得掉，藏着的划不出来；短短一点才算点', (t) => {
+  const p = phonePage('scroll');
+  t.after(() => p.chrome.destroy());
+  const flick = () => {
+    p.finger('touchstart', 100);
+    p.finger('touchmove', 96);
+    p.finger('touchend', 82);
+  };
+  flick();
+  assert.equal(p.away(), true, '原来露着');
+  flick();
+  assert.equal(p.away(), true, '原来藏着');
+  p.tap(p.body);
+  assert.equal(p.away(), false);
+});
+
 test('收着时看旧版本：左上、右上自己出来，⌘\\ 照旧能收，记着的不动；退出以后还是收着', async () => {
   const p = tuckPage({ stored: true });
   const noop = () => {};

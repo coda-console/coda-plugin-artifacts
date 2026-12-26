@@ -15,7 +15,7 @@ import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
 import { baseline, isTucked, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
-import { initialSwipe, MOVE, swipe, type SwipeEvent } from './swipe.ts';
+import { initialSwipe, swipe, type SwipeEvent } from './swipe.ts';
 
 /** 手指点得到一样小东西至少要的见方。 */
 const HOT = 44;
@@ -1212,7 +1212,7 @@ export const mountChrome: MountChrome = (options) => {
     off.push(() => target.removeEventListener(type, listener as EventListener, opts));
   };
 
-  let tap: { id: number; x: number; y: number; t: number; ok: boolean } | null = null;
+  let tap: { id: number; t: number; ok: boolean } | null = null;
   let scrolledAt = -Infinity;
   /** 正文那一个滚动框，里面横着滚的代码块之类不算。 */
   const mainScroller = (target: EventTarget | null): target is HTMLElement => target instanceof win.HTMLElement && target.clientHeight >= content.clientHeight * 0.6;
@@ -1228,19 +1228,17 @@ export const mountChrome: MountChrome = (options) => {
       // 能编辑的字上点一下是放光标；按钮、链接和标了 data-ca-own 的东西有自己的用处。这些都不是空处。
       const interactive = target instanceof win.Element && ((target instanceof win.HTMLElement && target.isContentEditable) || (target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content));
       // 惯性滚着的时候按一下是刹车，不算点。
-      tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !interactive && now() - scrolledAt > 150 } : null;
+      tap = event.touches.length === 1 ? { id: t.identifier, t: now(), ok: !interactive && now() - scrolledAt > 150 } : null;
     }, passive);
     listen(content, 'touchmove', (event: TouchEvent) => {
-      each(event, (t) => {
-        feed({ type: 'move', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() });
-        if (tap?.id === t.identifier && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > MOVE) tap.ok = false;
-      });
+      each(event, (t) => feed({ type: 'move', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() }));
     }, passive);
     const lift = (cancelled: boolean) => (event: TouchEvent): void => {
-      each(event, (t) => {
-        feed({ type: 'up', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() });
-        if (!cancelled && tap?.id === t.identifier && tap.ok && now() - tap.t < 500 && (win.getSelection()?.isCollapsed ?? true)) feed({ type: 'tapped', t: now() });
-      });
+      // 是划还是点由滑动隐藏那一处定：这里只说除了位移以外够不够得上点。
+      each(event, (t) => feed({
+        type: 'up', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now(),
+        tap: !cancelled && tap?.id === t.identifier && tap.ok && now() - tap.t < 500 && (win.getSelection()?.isCollapsed ?? true),
+      }));
       tap = null;
     };
     listen(content, 'touchend', lift(false), passive);
