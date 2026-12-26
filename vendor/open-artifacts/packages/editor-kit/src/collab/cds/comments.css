@@ -459,8 +459,9 @@
 
 @layer components {
   /* Of no use the way another control stands: greyed out where it is. */
-  .cds-tune-control { position: relative; min-width: 0; }
-  /* What was tapped in the picture is decided by these. */
+  .cds-tune-control { min-width: 0; }
+  /* What was tapped in the picture is decided by these. Only these are positioned: a slider reaches past its box to be 44px tall under a finger, and a positioned control after it would cover that. */
+  .cds-tune-control[data-lit] { position: relative; }
   .cds-tune-control[data-lit]::before { content: ""; position: absolute; inset: -3px -8px; border: 1.5px solid var(--cds-text-accent, var(--cds-fill-accent)); border-radius: 8px; pointer-events: none; }
   .cds-tune-control[data-lit] .cds-tune-label { color: var(--cds-text); }
   .cds-tune-read-value { min-width: 0; text-align: end; overflow-wrap: anywhere; }
