@@ -54,7 +54,7 @@ async function desk(t, { name = 'notes.md', project } = {}) {
   env.versions = async (session) => (await env.linesOf(session)).filter((line) => line.type === undefined && line.v && line.actor !== 'external').length;
   env.leave = async () => { // 上一份的会话归档，工作树收走
     await env.boot();
-    await rename(old, `${old}-gone`);
+    await rename(old, join(await tempDir(), 'gone'));
   };
   env.replaced = () => readdir(join(state, 'replaced')).catch(() => []);
   return env;
