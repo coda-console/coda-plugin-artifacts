@@ -583,15 +583,15 @@ test('网页：看着哪说成源码的行和哪一节，选着的和批注列�
   const { id } = await env.buffer.open({ session: 's1', path: 'a.html' });
   const view = await env.page(id, 'v-page');
   const [{ location }] = [htmlFormat.anchorFor(['周六'], new Map([['text/body', { text: page }]]))];
-  await view.say({ seeing: { from: 5, to: 6 }, selected: location });
+  await view.say({ version: 1, seeing: { from: 5, to: 6 }, selected: location });
   const [one] = (await env.call('focus', {})).open;
   assert.deepEqual(one.seeing, { from: 5, to: 6, heading: '日程' });
   assert.deepEqual([one.selected.quote, one.selected.from, one.selected.to], ['周六', 6, 6]);
   assert.match(one.selected.where, /^第 6 行/);
-  await view.say({ selected: { whole: true, view: { at: [0.5, 0.5], of: [700, 900], wide: 700, empty: true } } });
+  await view.say({ version: 1, selected: { whole: true, view: { at: [0.5, 0.5], of: [700, 900], wide: 700, empty: true } } });
   assert.equal((await env.call('focus', {})).open[0].selected.quote, '整页的空白处');
   for (const selected of [{ element: { tag: 'p' } }, { whole: true }, { whole: true, view: 3 }, { text: 1 }]) {
-    await view.say({ selected });
+    await view.say({ version: 1, selected });
     assert.equal((await env.call('focus', {})).open[0].selected, undefined, JSON.stringify(selected));
   }
   for (const [now, why] of [[{ old: true }, '人在看旧版本'], [{ trying: '圆角' }, '正套着「圆角」的效果'], [{ blank: '网页没在跑' }, '网页没在跑']]) {

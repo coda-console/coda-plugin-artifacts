@@ -7,22 +7,22 @@ import { fresh } from '../vendor/open-artifacts/packages/editor-kit/src/frame/in
 import { openPage } from '../vendor/open-artifacts/packages/html-editor/src/page.ts';
 import { editorSource } from './support/editor.mjs';
 
-const { createFocus } = await editorSource({ 'editor-kit/src/focus/index': 'export const cornersAway = () => false; export const createPointed = (focus, surface) => ({ moved() {}, tap() { focus.taps += 1; }, surface: focus.surface = surface, dismiss: () => false, stop() {} });' })('html-editor/src/focus');
+const { createFocus } = await editorSource({ 'editor-kit/src/focus/index': 'export const cornersAway = () => false; export const createPointed = (focus, surface) => ({ moved() {}, tap(x, y, away, id = focus.point()?.id) { focus.taps += id === focus.point()?.id ? 1 : 0; }, surface: focus.surface = surface, dismiss: () => false, stop() {} });' })('html-editor/src/focus');
 const TEXT = '<!doctype html><html><body><div style="position:fixed;inset:0"><p>第一段</p></div></body></html>';
 const still = (value) => ({ get: () => value, subscribe: () => () => {} });
 
-function world() {
-  let bound, sight, focus, state = { how: 'running', running: true, behind: false, trial: null };
-  const shown = () => ({ text: TEXT, trial: false });
+function world({ n = null } = {}) {
+  let bound, sight, focus, point = { id: 'p1' }, version = 3, state = { how: 'running', running: true, behind: false, trial: null };
+  const shown = () => ({ text: TEXT, trial: false, ...(version === undefined ? {} : { version }) });
   const hands = {};
   const view = { state: () => state, shown, again() {}, stop() {}, trial() {}, look: async () => true, detach() {}, hand: { set: (name, what) => (hands[name] = what), say: () => true } };
   const place = { dataset: {}, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 9, bottom: 9 }) };
-  const page = openPage({ tools: pageTools, file: () => ({ text: TEXT, version: 1 }), onFile: () => () => {}, attach: (_, on) => ((bound = on), view) }, place, '题');
+  const page = openPage({ tools: pageTools, file: () => ({ text: TEXT, version: 5 }), onFile: () => () => {}, attach: (_, on) => ((bound = on), view) }, place, '题');
   createFocus({
-    focus: focus = { taps: 0, watch: (look) => ((sight = look), { moved() {}, pressed() {}, stop() {} }), point: () => null, onChange: () => () => {}, clear() {} },
-    page, pointing: still({ on: false, picked: null }), old: still({ n: null }), panels: still({ source: null }), layer: {}, covered: () => ({ top: 0, bottom: 0 }),
+    focus: focus = { taps: 0, watch: (look) => ((sight = look), { moved() {}, pressed() {}, stop() {} }), point: () => point, onChange: () => () => {}, clear() {} },
+    page, pointing: still({ on: false, picked: null }), old: still({ n }), panels: still({ source: null }), layer: {}, covered: () => ({ top: 0, bottom: 0 }),
   });
-  return { hands, shown, taps: () => focus.taps, paint: (spots) => focus.surface.paint(spots), sight: () => sight(), says: (message) => bound.heard(message, shown()), state: (next) => bound.changed(state = { ...state, ...next }) };
+  return { point: (next) => (point = next), version: (next) => (version = next), hands, shown, taps: () => focus.taps, paint: (spots) => focus.surface.paint(spots), sight: () => sight(), says: (message) => bound.heard(message, shown()), state: (next) => bound.changed(state = { ...state, ...next }) };
 }
 
 test('头一次总说，空的也说；没变不再说', () => {
@@ -70,4 +70,24 @@ test('手指点开折着的：指着的那一处这时才露出来，这一下�
   assert.equal(w.taps(), 1);
   tap();
   assert.equal(w.taps(), 2, '鼠标没有先报按下，照常算');
+  w.says({ kind: 'down' });
+  w.point({ id: 'p2' });
+  tap();
+  assert.equal(w.taps(), 2, '按下以后换了一处指的，不收新的');
+});
+
+test('看着的位置连同它照的那一版一起说：框里在跑的是哪一份就是哪一版，说不准是 null；停下以后照文件现在的', () => {
+  const w = world();
+  w.says({ kind: 'seen', at: [] });
+  assert.deepEqual([w.sight().at, 'old' in w.sight()], [3, false], '画面还停在第 3 版，文件已经到第 5 版');
+  w.version(undefined);
+  assert.equal(w.sight().at, null);
+  w.state({ how: 'stopped', running: false });
+  assert.equal(w.sight().at, 5);
+  const old = world({ n: 2 });
+  old.version(2);
+  old.says({ kind: 'seen', at: [] });
+  assert.deepEqual([old.sight().at, old.sight().old], [2, true]);
+  old.state({ how: 'held', running: false });
+  assert.deepEqual([old.sight().at, old.sight().old], [2, true], '没在跑，看的还是那一版');
 });

@@ -90,7 +90,7 @@ async function twice(t, content, steps) {
   const plain = await run(false);
   let mended;
   const warned = await quietly(t, async () => (mended = await run(true)));
-  assert.match(warned.join('\n'), /批注没跟上这次改动/, '那一遍账真的没写成');
+  assert.match(warned.join('\n'), /批注挪过的位置没写进账/, '那一遍账真的没写成');
   assert.deepEqual(mended, plain);
   return plain;
 }
@@ -174,10 +174,12 @@ test('空闲释放之前把走到第几版记下来；整个关掉的时候不�
   assert.equal(await readFile(next.book, 'utf8'), before);
 });
 
-test('挪过却没写成的，下一版没有要挪的也补写：涨 rev、推事件', async (t) => {
+test('挪过却没写成的：挪的那时就涨 rev、推事件；下一版没有要挪的也补写，不再涨、不再推', async (t) => {
   const env = await site(t);
   const one = await env.on('h3', 2);
   const { rev } = await env.saved();
+  const events = [];
+  const stop = await env.buffer.connect(env.id, {}, { send: (event) => event.type === 'comments' && events.push(event.rev), end() {} });
   const broken = async (text) => {
     const fixed = failRename(env.book);
     const warned = await quietly(t, async () => {
@@ -185,19 +187,19 @@ test('挪过却没写成的，下一版没有要挪的也补写：涨 rev、推�
       await env.anchors();
     });
     fixed();
-    assert.match(warned.join('\n'), /批注没跟上这次改动/);
+    assert.match(warned.join('\n'), /批注挪过的位置没写进账/);
   };
   const without = (foot) => page([LINES[0], LINES[2]], { foot });
   await broken(without('删掉一张'));
   await broken(without('又改了别处'));
   const held = await env.anchors();
   assert.notDeepEqual((await env.saved()).threads[0].location, held[0]);
-  const events = [];
-  const stop = await env.buffer.connect(env.id, {}, { send: (event) => events.push(event.type), end() {} });
+  assert.deepEqual(events, [rev + 1], '没写成，页面照样知道挪了');
+  assert.equal((await env.comments.list(env.id)).rev, rev + 1);
   await env.write(without('再改别处'));
   assert.deepEqual(await env.anchors(), held);
   const now = await env.saved();
-  assert.deepEqual([now.threads[0].location, now.rev, now.followed, events.includes('comments')], [held[0], rev + 1, await env.version(), true]);
+  assert.deepEqual([now.threads[0].location, now.rev, now.followed, events], [held[0], rev + 1, await env.version(), [rev + 1]]);
   stop();
   assert.equal((await env.points(one))[0], 'gone');
 });
