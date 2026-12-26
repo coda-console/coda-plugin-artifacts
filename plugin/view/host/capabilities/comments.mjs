@@ -100,8 +100,10 @@ export function connectComments({ id, session, target = () => session, recipient
       try {
         do {
           again = false;
+          const from = epoch;
           const answer = await call(base, undefined, { signal });
           signal.throwIfAborted();
+          if (from !== epoch) continue; // 问出去以后模块重启过，这份是重启前的：不算（那份快照已经叫它再问一次）
           // 问出去以后又来过快照、新版本的：这份可能是早先的，补问的那次答了才算知道。
           if (!again) unsure = false;
           apply(answer);
