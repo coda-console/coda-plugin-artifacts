@@ -1653,7 +1653,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | 路由 | 请求体 | 回答 |
 | --- | --- | --- |
 | `GET /files/<编号>/events?…&view=<画面>` | — | 事件流照旧。`view` 是画面自己起的编号（字母、数字、`_`、`-`，最长 64），在回答之前就登记。同一个画面可以同时有几条流，全断了才算断开。不带它的（旧版插件留下的页面）照常收事件，只是焦点不认识它 |
-| `POST /files/<编号>/focus` | `{ view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? }` | `{ rev }`。`n` 是这个画面第几次报，比记着的小的不算；`idle` 是看的、选的有多少毫秒没变；`visible` 是页面在不在眼前；`old`：正看着旧版本（`version` 是哪一版）；`trying`：正套着哪块面板的效果。`seeing`、`selected` 的样子由格式定，合计不超过 16384 字：宿主先截短（见「编辑器怎么接」）；还是超了的不拒绝，丢掉 `seeing`，选中的也收不下就记成不知道选着什么，不留着上一次的 |
+| `POST /files/<编号>/focus` | `{ view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? }` | `{ rev }`。`n` 是这个画面第几次报，比记着的小的不算；`idle` 是看的、选的有多少毫秒没变；`visible` 是页面在不在眼前；`version`：看着的、选着的照的是第几版，说不准不带；`old`：正看着旧版本；`trying`：正套着哪块面板的效果。`seeing`、`selected` 的样子由格式定，合计不超过 16384 字：宿主先截短（见「编辑器怎么接」）；还是超了的不拒绝，丢掉 `seeing`，选中的也收不下就记成不知道选着什么，不留着上一次的 |
 | 同上 | `{ view, n, gone: true }` | 人关掉、换文件：当场不算了 |
 | `GET /files/<编号>/focus` | — | `{ rev, point }`。`point`：`{ id, session, over, say, spots: [{ anchor, label, location }] }`，没有为 null；`over` 表示顶掉过别的会话指的；一处的三个键照批注线程 |
 | `POST /files/<编号>/focus/clear` | `{ point }` | `{ rev }`。人收掉；编号对不上就不动 |
@@ -1662,12 +1662,12 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 什么时候没
 
-- **人的焦点**：画面断开留 5 分钟，标 `away`；说了 `gone` 的当场没。断开的屏幕停在断开那一刻：模块在最后一条流断开时记下文件是第几版，之后文件又变了，就按那一版说（报来的 `version` 只在人动过时才跟上，不能当成断开时的那一版）；连回来又报一次才算不停着。`ago` 从 `idle` 换算，重连后重报、切到后台都不算动过。
+- **人的焦点**：画面断开留 5 分钟，标 `away`；说了 `gone` 的当场没。位置和它照的那一版是一对，模块只拿报来的 `version` 那一版解释，连着、断开都一样；画面换上了新的一版会自己补报。`ago` 从 `idle` 换算，补报、重连后重报、切到后台都不算动过。
 - **助手指的**，满足一条就收：人在任一个画面收掉；助手用 `at: []` 收掉自己指的；后指的顶掉（不回来）；哪一处的内容被改了收掉哪一处，谁改的都算，一处不剩就整个没（`spotAfter`：适配器的 `anchorPaths` 说在哪个文档，`anchorTouched` 说碰没碰到，没碰到的跟着挪）；最后一个画面断开满 10 秒（断着时又来指，从那一刻重新算）；在人眼前亮满 30 分钟（页面不在眼前、在看旧版本、正套着效果时没画出来，不算；原样再指一次从头算）。
 
 ### 工具
 
-- `focus`（只读）：`{ file? }` → `{ open: [{ file, version, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。标题、`where` 照人眼前那一版说：连着的是现在的；看着旧版本的是那一版；断开以后文件又变了的是断开那一刻的那一版。`version` 说的就是照哪一版，断开那一刻是第几版都不知道的为 null。那一版读不出时不带标题、`where`，只留行号、编号、原话。
+- `focus`（只读）：`{ file? }` → `{ open: [{ file, version, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
 - `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错。断开不到 10 秒的画面算开着（多半在重连）。
 
@@ -1685,12 +1685,15 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | --- | --- |
 | `seeing` | 眼前露着的是哪一块，样子自定（白板 `{ x, y, w, h, zoom, ids }`，文档 `{ from, to }` 行号）；同一处每次说得一样，不然会当成人动了 |
 | `selected` | 选着的，样子同批注的 `location`；没选是 `null` |
-| `old` | 正看着旧版本：哪一版，说不出是 `true` |
+| `at` | 画面上这份内容是第几版：以编辑器真的画上去的为准，不拿事件流里最新的号。手上有没交上的、没合进来的，说不准是哪一版，是 `null`。看旧版本时是那一版。宿主报的 `version` 就是它 |
+| `old` | 正看着旧版本是 `true`，不是就不带 |
 | `trying` | 正套着哪块面板的效果：面板的标题 |
 
 `seeing`、`selected` 里一串编号叫 `ids`，全给就行：太多时宿主只报前一截，另带 `total` 说一共几个，选中的先保、看得见的先丢；适配器的 `focusForAgent` 按 `total` 说还有几个。
 
-滚、缩放、选中、内容、看法变了都叫 `moved()`，每帧叫也行：叫了当场看一次 `look()` 记下（一下里叫几次只看一次），报照上面的节奏，所以 `look()` 要便宜。选中变了当场叫，别攒着：人取消了选中、转头去了聊天框，晚了就和系统清掉的分不出了。看的、选的分开说：只选中没滚，`seeing` 不变。
+滚、缩放、选中、内容、看法、`at` 变了都叫 `moved()`，每帧叫也行：叫了当场看一次 `look()` 记下（一下里叫几次只看一次），报照上面的节奏，所以 `look()` 要便宜。选中变了当场叫，别攒着：人取消了选中、转头去了聊天框，晚了就和系统清掉的分不出了。看的、选的分开说：只选中没滚，`seeing` 不变。只有 `at` 变了也补报一次，不算人动过；文件的改动、读、回执到了，宿主自己也会再看一次。
+
+`at` 怎么来：白板没有等着交的改动时取 `db` 能力的 `version()`（事件流走到的位置是第几版；读或回执先到、事件流还没赶上时是 `null`）；文档在 `text` 的 `caughtUp()` 时取接上后回答的 `version()`。
 
 **二、指着的画在哪**：`createPointed(focus, surface)`（`@openartifactsai/editor-kit/focus`），回答 `{ moved, dismiss, stop }`。圈、那一小句、边上那几条、避开浮着的东西、点别处收掉都在它里面。`surface` 是：
 

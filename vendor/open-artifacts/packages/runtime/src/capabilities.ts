@@ -559,6 +559,11 @@ export interface DbCapability {
   ): void;
   /** Subscribes to changes made by anyone else. Returns an unsubscribe function. */
   onChange(listener: (event: DbChangeEvent) => void): () => void;
+  /**
+   * Coda Artifacts: the version of the artifact that the documents told so far (reads, changes, receipts) amount to;
+   * `null` when that cannot be told now. Changes of the page's own that are not confirmed are not counted.
+   */
+  version?(): number | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1030,12 +1035,17 @@ export interface PointedSpot {
 
 /** What the person has in front of them, in the editor's own terms (the module's format adapter reads it). */
 export interface Sight {
+  /**
+   * The version of the content on screen, the one the places below are places in: what the editor really shows, not the
+   * newest it heard of. `null` when it cannot be told, or while something of this person's is not saved yet.
+   */
+  at: number | null;
   /** The part of the artifact in view. */
   seeing: JsonRecord | null;
   /** What is selected, shaped as a comment's `location`. */
   selected: JsonRecord | null;
-  /** An old version is looked at: which one, or `true` when it is not known. */
-  old?: number | true;
+  /** An old version is looked at (`at` says which). */
+  old?: true;
   /** The title of the panel whose effect is on the page. */
   trying?: string;
 }

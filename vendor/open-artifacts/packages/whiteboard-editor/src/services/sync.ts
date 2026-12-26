@@ -72,7 +72,7 @@ import { useSelection } from '../state/selection.ts';
 import { isGestureKey } from '../tools/gesture.ts';
 import { askedRecently, useAgent } from './agent.ts';
 import { installUndoHandler, redo, undo } from './commands.ts';
-import { session } from './session.ts';
+import { maybeSession, session } from './session.ts';
 import { onShellCommand, setShellReport, useShellDraws } from './shell.ts';
 import { boardScope } from './storage-scope.ts';
 import { setLayerHistory } from './drawing-layers.ts';
@@ -129,6 +129,12 @@ let proposalSync: ProposalSync | null = null;
 /** The running sync as proposals use it, or `null` while there is none. */
 export function syncForProposals(): ProposalSync | null {
   return proposalSync;
+}
+
+/** The version of the board as this page holds it; `null` while an edit is unsaved, documents are read again, or it cannot be told. */
+export function boardVersion(): number | null {
+  if (!live?.caughtUp() || live.getSnapshot().pending > 0) return null;
+  return maybeSession()?.db.version?.() ?? null;
 }
 
 /** The live board document, or `null` before sync started. */

@@ -15,22 +15,13 @@ import { random } from './support/random.mjs';
 const lib = await loadLib();
 const TEXT = '# 方案\n\n先发给一成的人，看一天。\n\n## 回滚\n\n由当天值班的人决定，不用再开会。\n\n| 步骤 | 谁 |\n| --- | --- |\n| 停新 | 值班 |\n';
 
-/** 一个工作目录、三个会话，加一个工作目录不同的 far。`page(编号, 画面)`：开一个画面（连上事件流，能报、能断、能关）。
- * `unread`：文档以前打开过，模块重启后它的版本记录读不了（`env.undo()` 起读得了）。 */
-async function start(t, { unread = false } = {}) {
+/** 一个工作目录、三个会话，加一个工作目录不同的 far。`page(编号, 画面)`：开一个画面（连上事件流，能报、能断、能关）。 */
+async function start(t) {
   const { workspace, state } = await setup();
   const away = await setup();
   const threads = { s1: workspaceOf(workspace), s2: workspaceOf(workspace), s3: workspaceOf(workspace), far: workspaceOf(away.workspace) };
   await writeFile(join(workspace, 'plan.md'), TEXT);
-  let env = await startEnv({ lib, workspace, state, threads });
-  let undo;
-  if (unread) {
-    const { id } = await env.buffer.open({ session: 's1', path: 'plan.md' });
-    await env.buffer.close();
-    undo = failRead(join(state, 'files', id, 'ops.jsonl'));
-    t.after(undo);
-    env = await startEnv({ lib, workspace, state, threads });
-  }
+  const env = await startEnv({ lib, workspace, state, threads });
   t.after(() => env.buffer.close().catch(() => {}));
   const doc = (await env.buffer.open({ session: 's1', path: 'plan.md' })).id;
   const page = async (id, view, session = 's1') => {
@@ -56,7 +47,7 @@ async function start(t, { unread = false } = {}) {
     return mine;
   };
   const lit = async (id = env.id) => (await env.svc('GET', `/files/${id}/focus`)).body.point;
-  return { ...env, undo, workspace, doc, page, lit, person: (id, writes) => env.buffer.write(id, writes, { actor: 'person', session: 's1' }) };
+  return { ...env, workspace, doc, page, lit, person: (id, writes) => env.buffer.write(id, writes, { actor: 'person', session: 's1' }) };
 }
 const SEEING = { x: 0, y: 120, w: 820, h: 500, zoom: 0.8, ids: ['e3', 'e4'] };
 const edit = (text) => [{ op: 'update', path: 'text/body', patch: { text } }];
@@ -66,10 +57,10 @@ test('问：看着哪、选着什么、多久前、是不是从这个会话开�
   assert.deepEqual(await env.call('focus', {}), { open: [] });
   const board = await env.page(env.id, 'v-board');
   assert.deepEqual(await env.call('focus', {}), { open: [] }, '还没报过，不知道看着哪');
-  await board.say({ seeing: SEEING, selected: { ids: ['e4'] }, idle: 12_000 });
+  await board.say({ version: 1, seeing: SEEING, selected: { ids: ['e4'] }, idle: 12_000 });
   const doc = await env.page(env.doc, 'v-doc', 's2');
   const at = TEXT.indexOf('由当天值班的人');
-  await doc.say({ seeing: { from: 5, to: 9 }, selected: { text: makeAnchor(TEXT, at, at + 11) }, idle: 3000 });
+  await doc.say({ version: 1, seeing: { from: 5, to: 9 }, selected: { text: makeAnchor(TEXT, at, at + 11) }, idle: 3000 });
   const { open } = await env.call('focus', {});
   assert.deepEqual(open, [
     { file: 'plan.md', version: 1, ago: 3, seeing: { from: 5, to: 9, heading: '回滚' }, selected: { quote: '由当天值班的人决定，不', from: 7, to: 7, where: open[0].selected.where } },
@@ -98,14 +89,14 @@ test('问：选中的字、格子和批注列表一样的键，长的截短；�
   assert.ok(selected.quote.length <= 80 && selected.quote.startsWith(words), selected.quote);
   for (const more of [{ seeing: 'x', selected: { ids: [1, '../x'] } }, { seeing: { x: 1 }, selected: 7 }]) {
     await board.say(more);
-    assert.deepEqual(Object.keys((await env.call('focus', {})).open[0]).sort(), ['ago', 'file', 'here', 'version']);
+    assert.deepEqual(Object.keys((await env.call('focus', {})).open[0]).sort(), ['ago', 'file', 'here']);
   }
   const many = Array.from({ length: 90 }, (_, i) => `n${i}`);
   await board.say({ seeing: { ...SEEING, ids: many }, selected: { ids: many } });
   const [{ seeing, selected: picked }] = (await env.call('focus', {})).open;
   assert.deepEqual([seeing.ids.length, seeing.more, picked.ids.length, picked.more], [40, 50, 40, 50]);
   // 画面只报了前一截，另说一共几个。
-  await board.say({ seeing: { ...SEEING, ids: many, total: 2000 }, selected: { ids: many, total: 700 } });
+  await board.say({ seeing: { ...SEEING, ids: many, total: 2000 }, selected: { ids: many, total: 700 }, version: 1 });
   const [cut] = (await env.call('focus', {})).open;
   assert.deepEqual([cut.seeing.more, cut.selected.more], [1960, 660]);
   assert.match(cut.selected.where, /等 700 个$/);
@@ -159,39 +150,37 @@ test('问：断开的标 away，两条流交叠时不算断开；人关掉的当
   assert.deepEqual(await env.call('focus', {}), { open: [] }, '流断了以后晚到的也不算');
 });
 
-test('问：断开的画面照断开那一刻的那一版说在哪一节、选中的在哪；连着的照现在的', async (t) => {
+test('问：看着的位置只照画面说的那一版解释，连着、断开都一样；画面报了新的一版才换', async (t) => {
   const env = await start(t);
   const at = TEXT.indexOf('由当天');
   const seen = { version: 1, seeing: { from: 5, to: 7 }, selected: { text: makeAnchor(TEXT, at, at + 9) } };
-  const ask = async () => (await env.call('focus', {})).open[0];
+  const told = async () => {
+    const { away = false, version, seeing, selected } = (await env.call('focus', {})).open[0];
+    return [away, version, seeing.heading, selected.from];
+  };
   const doc = await env.page(env.doc, 'v1');
   await doc.say(seen);
-  await doc.drop();
-  await waitFor(async () => (await ask()).away);
-  assert.deepEqual([(await ask()).version, (await ask()).seeing.heading], [1, '回滚']);
+  // 助手改了，画面还没换上：版本、标题、行号都还是第 1 版的。
   const more = TEXT.replace('## 回滚', '## 准备\n\n备份。\n\n通知。\n\n## 回滚');
   await env.person(env.doc, edit(more));
-  const cut = await ask();
-  assert.deepEqual([cut.version, cut.seeing.heading, cut.selected.from], [1, '回滚', 7]);
-  assert.match(cut.selected.where, /第 7 行/);
-  // 连回来、还没重报：行号还是那时的，仍照那一版说；报了就照现在的。
-  await doc.connect();
-  assert.equal((await ask()).seeing.heading, '回滚');
-  await doc.say({ ...seen, version: 2, seeing: { from: 5, to: 7 } });
-  assert.deepEqual([(await ask()).seeing.heading, (await ask()).selected.from], ['准备', 13]);
-
-  // 报完以后，趁还连着改了标题：屏幕上已经是新的，报来的版本号没跟上。
-  await env.person(env.doc, edit(TEXT.replace('## 回滚', '## 撤回来')));
-  const live = await ask();
-  assert.deepEqual([live.away ?? false, live.seeing.heading], [false, '撤回来']);
+  assert.deepEqual(await told(), [false, 1, '回滚', 7]);
+  assert.match((await env.call('focus', {})).open[0].selected.where, /第 7 行/);
+  // 画面还没换上就断了，断开以后文件又变了，连回来还没重报：都一样。
   await doc.drop();
-  await waitFor(async () => (await ask()).away);
-  await env.person(env.doc, edit(more));
-  const later = await ask();
-  assert.deepEqual([later.version, later.seeing.heading, later.selected.from], [3, '撤回来', 7]);
+  await waitFor(async () => (await told())[0]);
+  assert.deepEqual(await told(), [true, 1, '回滚', 7]);
+  await env.person(env.doc, edit(TEXT.replace('## 回滚', '## 撤回来')));
+  assert.deepEqual(await told(), [true, 1, '回滚', 7]);
+  await doc.connect();
+  assert.deepEqual(await told(), [false, 1, '回滚', 7]);
+  // 画面报了它手上的那一版：同样的行号，说的是另一节。
+  await doc.say({ ...seen, version: 2 });
+  assert.deepEqual(await told(), [false, 2, '准备', 13]);
+  await doc.say({ ...seen, version: 3 });
+  assert.deepEqual(await told(), [false, 3, '撤回来', 7]);
 });
 
-test('问：断开那一刻的那一版读不出，只留行号和原话，不拿现在的来说', async (t) => {
+test('问：画面说的那一版读不出，只留行号和原话，不拿现在的来说', async (t) => {
   const env = await start(t);
   const at = TEXT.indexOf('由当天');
   const doc = await env.page(env.doc, 'v1');
@@ -200,22 +189,24 @@ test('问：断开那一刻的那一版读不出，只留行号和原话，不�
   await env.person(env.doc, edit(`# 前言\n\n${TEXT}`));
   const undo = failRead(join(env.state, 'files', env.doc, 'ops.jsonl'));
   t.after(undo);
-  const [{ seeing, selected }] = (await env.call('focus', {})).open;
-  assert.deepEqual([seeing, selected], [{ from: 5, to: 7 }, { quote: '由当天值班的人决定' }]);
+  const [{ version, seeing, selected }] = (await env.call('focus', {})).open;
+  assert.deepEqual([version, seeing, selected], [1, { from: 5, to: 7 }, { quote: '由当天值班的人决定' }]);
 });
 
-test('问：断开那一刻是第几版都不知道（版本记录那时读不了），只留行号，版本说不知道', async (t) => {
-  const env = await start(t, { unread: true });
-  const now = async () => (await env.buffer.snapshot(env.doc)).documents.find((one) => one.path === 'text/body').data.text;
+test('问：画面说不准自己是第几版，只留行号、编号和原话，不写版本，不拿现在的来配', async (t) => {
+  const env = await start(t);
+  const at = TEXT.indexOf('由当天');
   const doc = await env.page(env.doc, 'v1');
-  await doc.say({ version: 1, seeing: { from: 5, to: 7 } });
+  await doc.say({ idle: 2000, seeing: { from: 5, to: 7 }, selected: { text: makeAnchor(TEXT, at, at + 9) } });
+  const bare = [{ file: 'plan.md', ago: 2, here: true, seeing: { from: 5, to: 7 }, selected: { quote: '由当天值班的人决定' } }];
+  assert.deepEqual((await env.call('focus', {})).open, bare);
   await doc.drop();
-  await writeFile(join(env.workspace, 'plan.md'), `# 前言\n\n${TEXT}`);
-  await waitFor(async () => (await now()).startsWith('# 前言'));
-  env.undo();
-  assert.deepEqual(focusFor(env.buffer).views(env.doc)[0].cut, { version: null });
-  const [{ version, seeing }] = (await env.call('focus', {})).open;
-  assert.deepEqual([version, seeing], [null, { from: 5, to: 7 }]);
+  const [{ away, ago: _, ...rest }] = (await env.call('focus', {})).open;
+  assert.deepEqual([away, rest], [true, (({ ago: __, ...one }) => one)(bare[0])]);
+  const board = await env.page(env.id, 'v2');
+  await board.say({ seeing: SEEING, selected: { ids: ['e4'] } });
+  const [{ version, selected }] = (await env.call('focus', { file: FILE })).open;
+  assert.deepEqual([version, selected.ids], [undefined, ['e4']]);
 });
 
 test('问：哪份文件的登记信息一时读不出，说读不出，不说成没有画面开着', async (t) => {

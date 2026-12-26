@@ -1,6 +1,7 @@
 // focus 能力（OA 契约之外，我们加的）：人正看着哪、选着什么报给模块，助手在画面上指着的几处取来给编辑器画。路由见 docs/module-api.md 第 16 节。
 // 和格式无关，每个编辑器都用这一份；编辑器只交一个「现在看着哪」的函数（watch），动了叫一声，多久报一次、什么算没变都在这里定：
 // - 停手 REST_MS 报；一直在动时最多 LIMIT_MS 一次；和上次报的一样就不报，没有心跳。
+// - 看着的位置和它照的那一版（编辑器说的 at）是一对，一起看、一起报。人没动、只是版本换了，也攒一攒补报一次，不算人动过。
 // - 看和报分开：动了当场就看一眼记下（一下里叫几次只看一次），报照上面的节奏。等到要报时才看，人取消了选中、转头去了聊天框，就和系统清掉的分不出了。
 // - 页面没有焦点时选中的变少了不算（没选了，或只剩整张、说不出是哪几个字）：人去聊天框里打「把这个改大」，选区可能被系统清掉，选的还是刚才那一样。
 //   没有焦点时人刚在这一页里点过（PRESS_MS 以内）的例外：手机上点画布，页面不一定拿到焦点，点空处取消选中就是没选了。按的时候有焦点的不算：没了焦点是人刚去了别处。
@@ -22,6 +23,7 @@ export const REST_MS = 300;
 export const LIMIT_MS = 2000;
 export const PRESS_MS = 500; // 没有焦点时按下、抬起，这么久之内选区变了，算这一下点出来的
 const MAX_REPORT = 16_384; // 「看着哪、选着什么」的 JSON 上限，和模块的（lib/focus.mjs）一样
+const SETTLES = new Set(['change', 'read', 'write-end', 'checked', 'editor-sync']); // 这几样之后，画面上的可能是另一版了
 const RETRY_MS = [500, 1000, 2000, 5000];
 const waitOf = (misses) => RETRY_MS[Math.min(misses, RETRY_MS.length - 1)];
 export const ATTEMPT_MS = 10_000; // 每个请求最多等这么久
@@ -55,7 +57,6 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   let era = new AbortController(); // 这一代；换代、关掉时中止
   let epoch = null; // 模块的纪元
   let absent = false; // 模块说没有这几条路由；连上时重新试
-  let version = null;
   const missing = (error) => error.code === 'not_found' && (absent = true);
 
   // ---- 报 ----
@@ -64,6 +65,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   let since = null; // 这一阵从什么时候开始动的
   let last = null; // 上次看到的 { seeing, selected, old, trying }，和它是什么时候变成这样的
   let changedAt = 0;
+  let at = null; // 上面看到的是照哪一版说的；说不准是 null
   let sent = null; // 模块已经收到的那一份（JSON）
   let sending = null; // 报着的那一次是哪一代的
   let misses = 0; // 连着几次没报成
@@ -79,14 +81,15 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   const sample = () => {
     const now = look?.() ?? null;
     if (!now) return;
-    const { seeing = null, selected = null, old = null, trying = null } = now;
-    const at = performance.now();
-    const away = page?.hasFocus?.() === false && at - pressed > PRESS_MS;
-    if (dropped && at - dropped.at > REST_MS) dropped = null;
+    const { seeing = null, selected = null, old = false, trying = null } = now;
+    at = Number.isInteger(now.at) ? now.at : null;
+    const when = performance.now();
+    const away = page?.hasFocus?.() === false && when - pressed > PRESS_MS;
+    if (dropped && when - dropped.at > REST_MS) dropped = null;
     const before = dropped?.selected ?? last?.selected;
     const kept = within(selected, before);
     if (away || !kept) dropped = null;
-    else if (!dropped && at - acted > PRESS_MS && JSON.stringify(selected) !== JSON.stringify(before)) dropped = { selected: before, at };
+    else if (!dropped && when - acted > PRESS_MS && JSON.stringify(selected) !== JSON.stringify(before)) dropped = { selected: before, at: when };
     const next = { seeing, selected: away && kept ? before : selected, old, trying };
     if (JSON.stringify(next) === JSON.stringify(last)) return;
     last = next;
@@ -109,8 +112,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
   };
   const report = () => {
     const { seeing, selected, old, trying } = last;
-    const at = typeof old === 'number' ? old : version;
-    return { visible: visible(), seeing, selected, ...(old === null ? {} : { old: true }), ...(trying === null ? {} : { trying }), ...(at === null ? {} : { version: at }) };
+    return { visible: visible(), seeing, selected, ...(old ? { old: true } : {}), ...(trying === null ? {} : { trying }), ...(at === null ? {} : { version: at }) };
   };
   async function flush() {
     clearTimeout(timer);
@@ -119,9 +121,7 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     if (signal.aborted) return;
     sample();
     if (!last || sending === era || absent) return;
-    // 文件的版本变了本身不值得报一次：人没动，看着的还是那里。
-    const { version: _, ...matter } = report();
-    const key = JSON.stringify(matter);
+    const key = JSON.stringify(report());
     if (key === sent) return;
     const mine = era;
     sending = mine;
@@ -275,11 +275,10 @@ export function connectFocus({ id, view, session, recipients, page = globalThis.
     take(event) {
       if (event.type === 'snapshot') {
         epoch = event.epoch;
-        version = event.version ?? null;
         renew();
-      } else if (event.type === 'change') version = event.version ?? version;
-      else if (event.type === 'focus') refresh();
+      } else if (event.type === 'focus') refresh();
       else if (event.type === 'connection' && event.connected) renew();
+      else if (SETTLES.has(event.type) && look) moved();
     },
     close() {
       if (signal.aborted) return;

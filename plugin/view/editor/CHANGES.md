@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：看着的位置和它照的那一版一起报
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `Sight` 加 `at`：画面上这份内容是第几版，说不准是 `null`；`old` 只剩 `true`。`DbCapability` 加可选的 `version()`。 |
+| `whiteboard-editor/src/services/sync.ts` | 新增 `boardVersion`：没有等着交的改动、都合进来了，才说是第几版。 |
+| `whiteboard-editor/src/collab/focus.ts` | 说看着哪时带上 `at`；等着交的、载入的状态变了也叫一声。 |
+| `markdown-editor/src/pointing.ts`、`document.tsx` | 说看着哪时带上 `at`：正文和模块对上了才说。`document.tsx` 里点回复提示那一步，没有批注时先返回，不用非空断言。 |
+
 ## 2026-12-26：别人改到批注说的那段上、或紧挨着它时，直接用 `trace` 回答的位置
 
 路径相对 `packages/`。

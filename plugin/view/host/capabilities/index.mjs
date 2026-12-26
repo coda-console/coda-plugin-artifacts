@@ -61,6 +61,7 @@ export async function connectFile({ id, session, target, recipients, signal, rep
   let own = {};
   const share = (from, event) => {
     for (const [name, part] of Object.entries(own)) if (name !== from) part.take?.(event);
+    focus.take(event);
     tell(event);
   };
   own = connect ? await connect({ id, session, signal, comments, reportAs: (name) => (event) => share(name, event) }) : {};

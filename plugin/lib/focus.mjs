@@ -3,8 +3,7 @@
 // 人的焦点，每个画面一份，只留最近一次报的：
 // - 画面的身份跟着它的事件流来（/events 的 view 参数）。同一个画面可能同时有几条流（重连时新旧交叠），全断了才算断开。
 //   不带 view 的是旧版插件留下的画面：照常收事件，这里不认识它。
-// - 断开的画面，屏幕停在断开那一刻：记下文件当时是第几版（cut），之后文件又变了，就按那一版说它看着的是什么。
-//   画面报来的 version 只在人动过时才跟上，比屏幕旧，不能拿来当断开时的那一版。重新连上、又报来一次才不算停着。
+// - 看着的位置和它照的那一版（version）是一对，画面一起报来；连着、断开都只照那一版说，不拿文件现在的样子配。没说是哪一版的，只交原样的位置。
 // - 断开的留 AWAY_MS，标 away；人关掉、换文件时画面说一声（gone），当场没。
 // - 「多久前动的」由画面报上来的「多久没动」换算成模块的时刻：重连后重报一次、切到后台又回来，都不算动过。
 // - 报得太长（画面自己会先截短，这里兜底）：丢掉看着的，照收选中的；选中的也收不下就记成「不知道选着什么」。不能拒掉了事：上一次报的还在，助手会拿到更早选的另一个。
@@ -59,11 +58,11 @@ export function sayOf(value) {
 
 /** `now`、`timers`、`limits`：测试注入。 */
 export function createFocus({ buffer, now = Date.now, timers = globalThis, limits = { away: AWAY_MS, grace: GRACE_MS, lit: LIT_MS } }) {
-  const files = new Map(); // 文件编号 → { views: Map(画面 → …), version, turn, point, emptyAt, litSince, timer }
+  const files = new Map(); // 文件编号 → { views: Map(画面 → …), point, emptyAt, litSince, timer }
   let rev = 0; // 全部文件共用一个，只往前走：一份文件忘掉又想起来时也不倒退
 
   const fileOf = (id) => {
-    if (!files.has(id)) files.set(id, { views: new Map(), version: null, turn: 0, point: null, emptyAt: null, litSince: null, timer: null });
+    if (!files.has(id)) files.set(id, { views: new Map(), point: null, emptyAt: null, litSince: null, timer: null });
     return files.get(id);
   };
   const connected = (view) => view.streams > 0;
@@ -108,7 +107,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
   }
 
   const viewOf = (file, key) => {
-    if (!file.views.has(key)) file.views.set(key, { streams: 0, goneAt: now(), gone: false, n: -1, session: null, visible: false, old: false, trying: null, version: null, at: null, report: null, cut: null });
+    if (!file.views.has(key)) file.views.set(key, { streams: 0, goneAt: now(), gone: false, n: -1, session: null, visible: false, old: false, trying: null, version: null, at: null, report: null });
     return file.views.get(key);
   };
   // 人关掉的那个画面：已经不算数了，编号再留一小会儿，好认出晚到的旧的一次。
@@ -117,14 +116,9 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     if (typeof view !== 'string' || !VIEW_ID.test(view)) throw new BufferError('invalid', 'view 应为画面的编号（字母、数字、下划线、连字符，最长 64）');
   };
 
-  const stopListening = buffer.onCommit?.(({ id, format, version, changes }) => {
+  const stopListening = buffer.onCommit?.(({ id, format, changes }) => {
     const file = files.get(id);
-    if (!file) return;
-    if (changes.some(({ path, before, after }) => format.isPersisted?.(path) && !isDeepStrictEqual(before ?? null, after ?? null))) {
-      file.turn += 1;
-      file.version = version ?? null; // 版本记录读不了时没有版本号，就不知道是第几版
-    }
-    if (!file.point) return;
+    if (!file?.point) return;
     const spots = file.point.spots.flatMap((spot) => {
       const location = spotAfter(format, spot, changes);
       return location === null ? [] : [location === spot.location ? spot : { ...spot, location }];
@@ -135,14 +129,6 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     tell(id);
     settle(id);
   });
-
-  function viewsOf(id) {
-    const file = files.get(id);
-    return [...file?.views.values() ?? []].filter((view) => view.report !== null).map((view) => ({
-      session: view.session, away: !connected(view) || !view.visible, old: view.old, trying: view.trying,
-      cut: view.cut !== null && view.cut.turn !== file.turn ? { version: view.cut.version } : null, version: view.version, at: view.at, ...view.report,
-    }));
-  }
 
   /** 人收掉。编号对不上（已经换了一份、已经没了）就不动。 */
   const clear = (id, point) => {
@@ -157,11 +143,10 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
 
   return {
     clear,
-    /** 画面的事件流连上了（在回答那条流之前就登记）；`version`：文件现在第几版。回答断开时调的函数，多调几次也只算一次。 */
-    connect(id, key, version = null) {
+    /** 画面的事件流连上了（在回答那条流之前就登记）。回答断开时调的函数，多调几次也只算一次。 */
+    connect(id, key) {
       checkView(key);
       const file = fileOf(id);
-      if (version !== null && version > (file.version ?? -1)) file.version = version;
       const view = viewOf(file, key);
       view.streams += 1;
       view.gone = false;
@@ -172,13 +157,12 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
         left = true;
         view.streams -= 1;
         view.goneAt = view.gone ? forgotten() : now();
-        if (!connected(view)) view.cut ??= { version: file.version, turn: file.turn };
         settle(id);
       };
     },
     /**
      * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? }，或 { view, n, gone: true }（人关掉、换文件）。
-     * `n` 是这个画面的第几次报，晚到的旧的一次不算；`idle`：看的、选的有多少毫秒没变了。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
+     * `n` 是这个画面的第几次报，晚到的旧的一次不算；`version`：位置照的是第几版，说不准不带；`idle`：看的、选的有多少毫秒没变了。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
      */
     report(id, body) {
       checkView(body.view);
@@ -197,8 +181,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
           view.goneAt = forgotten();
         } else {
           // 流没连着也报得来，说明画面还在（正在重连、从后台整个恢复）：断开的时间从这时重新算。
-          if (connected(view)) view.cut = null;
-          else view.goneAt = now();
+          if (!connected(view)) view.goneAt = now();
           file.emptyAt = null;
           view.session = typeof body.session === 'string' ? body.session : null;
           view.visible = body.visible === true;
@@ -217,13 +200,18 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       const point = files.get(id)?.point;
       return { rev, point: point ? { id: point.id, session: point.session, over: point.over, say: point.say, spots: structuredClone(point.spots) } : null };
     },
-    /** 有画面报过的文件：[{ id, views }]，不在这里排序、不核对谁能看。 */
-    list: () => [...files.keys()].map((id) => ({ id, views: viewsOf(id) })).filter(({ views }) => views.length > 0),
     /**
-     * 一份文件的画面里报过的：[{ session, away, old, trying, cut, version, at, seeing, selected, lost? }]。
-     * `cut`：断开以后文件又变了，{ version }：屏幕停在哪一版，不知道为 null；没停着是 null。`lost`：选着东西，但收不下，不知道是什么。
+     * 有画面报过的文件：[{ id, views: [{ session, away, old, trying, version, at, seeing, selected, lost? }] }]，不在这里排序、不核对谁能看。
+     * `version`：seeing、selected 照的是第几版，不知道为 null；`at`：什么时候动的；`lost`：选着东西，但收不下，不知道是什么。
      */
-    views: viewsOf,
+    list() {
+      return [...files].map(([id, { views }]) => ({
+        id,
+        views: [...views.values()].filter((view) => view.report !== null).map((view) => ({
+          session: view.session, away: !connected(view) || !view.visible, old: view.old, trying: view.trying, version: view.version, at: view.at, ...view.report,
+        })),
+      })).filter(({ views }) => views.length > 0);
+    },
     /**
      * 助手指。`spots`：[{ anchor, label, location }]（适配器的 anchorFor）。回答画面 [{ session, away, old, trying }]；没有画面开着就不记，回答空的。
      * 断开不到 GRACE_MS 的算开着：多半在重连，连上就来取。

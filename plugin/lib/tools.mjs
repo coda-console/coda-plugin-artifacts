@@ -329,20 +329,17 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       });
       const found = [];
       const versionAt = (id, version) => readHistory(state, id).then((history) => versionOf(id, version, history)).catch(() => null);
-      for (const { id } of focus.list()) {
+      for (const { id, views } of focus.list()) {
         if (only && only.id !== id) continue;
         // 一时读不出的照样抛：跳过它等于说没有画面开着。
         const meta = await readMeta(state, id).catch((error) => (error.code === 'not_found' ? null : Promise.reject(error)));
         if (meta?.checkout !== checkout) continue;
         const format = formatOf(meta.path);
-        const now = await buffer.snapshot(id).catch(() => null); // 文件坏了、不在了：照样答看着哪，只是说不出那里是什么
-        // 取完内容再看各画面断在哪一版：取的时候又变了、又断了的也对得上。
-        for (const { session: from, away, old, trying, cut, version: reported, at, seeing, selected, lost } of focus.views(id)) {
-          // 按人眼前那一版说：看着旧版本的、断开以后文件又变了的照那一版（读不出就只剩行号、编号），别的就是现在的。
-          const shown = old ? reported : cut?.version;
-          const documents = old || cut ? await versionAt(id, shown) : now && new Map(now.documents.map((doc) => [doc.path, doc.data]));
+        for (const { session: from, away, old, trying, version, at, seeing, selected, lost } of views) {
+          // 位置和它照的那一版是一对：只拿那一版的内容说。不知道是哪一版、那一版读不出，就只交行号、编号、原话。
+          const documents = version === null ? null : await versionAt(id, version);
           found.push({ at, view: {
-            file: meta.path, version: cut && !old ? shown : reported ?? now?.version ?? null, ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
+            file: meta.path, ...(version === null ? {} : { version }), ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
             ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}),
             ...format.focusForAgent?.({ seeing, selected }, documents),
             ...(lost ? { selected: { unknown: '选着东西，但太多，没报上来' } } : {}),

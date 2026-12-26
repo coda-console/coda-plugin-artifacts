@@ -13,6 +13,7 @@ import { surfaceRef } from '../canvas/surface.ts';
 import { boardToScreen } from '../lib/camera.ts';
 import { contentBounds, glideToReveal } from '../services/navigation.ts';
 import { maybeSession } from '../services/session.ts';
+import { boardVersion } from '../services/sync.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { lookingBack, useLookingBack } from '../state/looking-back.ts';
@@ -61,6 +62,7 @@ export function sightNow(): Sight | null {
   const { open, proposals } = useProposals.getState();
   const title = trying() ? proposals.find((one) => one.id === open)?.title : undefined;
   return {
+    at: lookingBack() ? shownVersion() ?? null : boardVersion(),
     seeing: {
       x: Math.round(area.x),
       y: Math.round(area.y),
@@ -70,7 +72,7 @@ export function sightNow(): Sight | null {
       ids: inView.map(({ id }) => id),
     },
     selected: selectedNow(),
-    ...(lookingBack() ? { old: shownVersion() ?? true } : {}),
+    ...(lookingBack() ? { old: true as const } : {}),
     ...(title === undefined ? {} : { trying: title }),
   };
 }
@@ -137,6 +139,7 @@ export function startFocus(): () => void {
     useShownBoard.subscribe(both),
     useBoard.subscribe((state, before) => {
       if (state.revealed !== before.revealed || state.board !== before.board) both();
+      else if (state.pending !== before.pending || state.status !== before.status) watching.moved(); // which version it is
     }),
     useMeasures.subscribe(() => drawing.moved()),
     useSelection.subscribe(both),

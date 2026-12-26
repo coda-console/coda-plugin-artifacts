@@ -102,7 +102,7 @@ test('停手才报，一直在动时最多两秒一次，没变不报；多久�
   for (let i = 0; i < 5; i += 1) sight.moved();
   await sleep(500);
   assert.equal(one.reports().length, rested);
-  // 别人改了文件、版本往前走：人没动，不报。
+  // 别人改了文件，画面上还是原来那一版：不报。
   await env.buffer.write(env.id, [{ op: 'update', path: 'elements/e8', patch: { text: '别处' } }], { actor: 'person', session: 's1' });
   sight.moved();
   await sleep(500);
@@ -341,7 +341,7 @@ test('东西很多时报之前先截短：选中的先保，看得见的后丢�
   const env = await baselineEnv(t);
   const one = await page(t, env);
   const ids = Array.from({ length: 2000 }, (_, i) => `el_${String(i).padStart(9, '0')}`);
-  let now = { seeing: { ...SEEING, ids }, selected: { ids: ['e3'] } };
+  let now = { at: 1, seeing: { ...SEEING, ids }, selected: { ids: ['e3'] } };
   const sight = one.focus.capability.watch(() => now);
   const answer = async () => (await open(env))[0];
   await waitFor(async () => (await answer())?.selected?.ids.join() === 'e3');
@@ -376,6 +376,41 @@ test('东西很多时报之前先截短：选中的先保，看得见的后丢�
   }
   const words = { seeing: { from: 1, to: 3 }, selected: { text: { quote: '几个字' } } };
   assert.equal(fitted(words), words, '不长的原样');
+});
+
+test('看着的位置和它照的那一版是一对：人没动、只是换了一版，攒一攒补报一次，不算人动过；说不准就不带版本', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  let at = 1;
+  one.focus.capability.watch(() => ({ at, seeing: SEEING, selected: { ids: ['e8'] } }));
+  const answer = async () => (await open(env))[0];
+  await waitFor(async () => (await answer())?.version === 1);
+  const before = one.reports().length;
+  const change = (text) => env.buffer.write(env.id, [{ op: 'update', path: 'elements/e8', patch: { text } }], { actor: 'agent', session: 's1' });
+  const [{ where }] = [(await answer()).selected];
+  await sleep(1200); // 「多久前」按秒说
+  // 事件先到，画面还没换上：不报，照旧是第 1 版的样子。
+  const [first] = [await change('改过的一句')];
+  await waitFor(() => one.db.sync.position?.seq === first.seq);
+  await sleep(500);
+  assert.equal(one.reports().length, before);
+  assert.deepEqual([(await answer()).version, (await answer()).selected.where], [1, where]);
+  // 画面换上了几版，后面的事件叫它看一眼：几版只补报一次。
+  at = 2;
+  await change('改过的两句');
+  at = 3;
+  await change('改过的三句');
+  at = 4;
+  await waitFor(async () => (await answer()).version === 4);
+  await sleep(500);
+  assert.equal(one.reports().length, before + 1);
+  assert.match((await answer()).selected.where, /改过的三句/);
+  assert.ok(one.reports().at(-1).idle >= 1000 && (await answer()).ago >= 1, '人没动过');
+  // 手上有没交上的：说不准，不带版本，也不拿现在的来配。
+  at = null;
+  one.focus.take({ type: 'editor-sync', pending: 1, parked: [] });
+  await waitFor(async () => !('version' in (await answer())));
+  assert.deepEqual([(await answer()).selected, 'version' in one.reports().at(-1)], [{ ids: ['e8'] }, false]);
 });
 
 test('断线再连上：重报一次，不算动过；断着的时候标 away；关掉当场没', async (t) => {

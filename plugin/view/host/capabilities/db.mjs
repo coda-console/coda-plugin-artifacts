@@ -107,6 +107,14 @@ export async function connectDb({ id, session, report, signal, view = null, stal
     const timer = setTimeout(finish, ms);
     halt.signal.addEventListener('abort', finish);
   });
+  // 已经交给编辑器的是第几版（version()）：事件流走到哪，编辑器就听到了哪，它自己写的靠回执；读和回执可能比事件流先到，
+  // 到了比它新的位置（ahead）就说不准，等事件流赶上。
+  let held = null; // 事件流走到的位置上是第几版；不知道是 null
+  let ahead = null; // 读、回执给过编辑器的最新位置 { epoch, seq }
+  const gave = ({ epoch, seq }) => {
+    if (ahead?.epoch !== epoch || seq > ahead.seq) ahead = { epoch, seq };
+  };
+  const versionOf = (value) => (Number.isInteger(value.version) ? value.version : null);
   let hashEpoch = null;
   const hashes = new Map(); // 路径 → { hash, seq }：模块里这个文档的哈希（null：不存在）
   let batches = 0; // 这一页交来过的批数，写入编号是 `${origin}-${第几批}`
@@ -202,6 +210,7 @@ export async function connectDb({ id, session, report, signal, view = null, stal
   };
   const listing = async (collection) => {
     const { epoch, seq, documents } = await read();
+    gave({ epoch, seq });
     return { epoch, seq, documents: documents.filter((doc) => collectionOf(doc.path) === collection).map(({ path, data }) => ({ path, data })) };
   };
 
@@ -230,11 +239,16 @@ export async function connectDb({ id, session, report, signal, view = null, stal
         const behind = sync.position?.epoch === value.epoch && value.seq < sync.position.seq;
         if (!behind) {
           if (check && sync.position) covered = { epoch: value.epoch, seq: value.seq };
-          else sync.position = { epoch: value.epoch, seq: value.seq };
+          else {
+            sync.position = { epoch: value.epoch, seq: value.seq };
+            held = versionOf(value);
+            if (ahead?.epoch !== value.epoch) ahead = null; // 换了纪元，以前给的都不算数了：编辑器会整份重读
+          }
         }
         sync.snapshots += 1;
         if (initialSnapshot === null) initialSnapshot = event;
         else {
+          gave(value);
           const changes = Object.fromEntries([...doubted].map((path) => [path, value.documents.find((doc) => doc.path === path)?.data ?? null]));
           for (const listener of listeners) listener({ changes, resync: true, epoch: value.epoch, seq: value.seq });
         }
@@ -270,6 +284,7 @@ export async function connectDb({ id, session, report, signal, view = null, stal
     sync.events += 1;
     const missed = event.type === 'change' && event.seq <= stood ? { missed: true } : {};
     if (event.type === 'change') {
+      held = versionOf(event);
       remember(event.epoch, event.seq, Object.entries(event.hashes));
       const included = covered?.epoch === event.epoch && event.seq <= covered.seq; // 对账的快照已经含了：不再套一遍
       if (!included && (event.origin !== origin || Object.keys(event.changes).some((path) => doubted.has(path)))) {
@@ -511,6 +526,7 @@ export async function connectDb({ id, session, report, signal, view = null, stal
     remember(receipt.epoch, receipt.seq, Object.entries(receipt.hashes));
     steps = steps.filter((step) => step.sent !== number); // 编辑器已经卸下时没有人再来说，这里自己清
     draft.changed();
+    gave(receipt);
     report({ type: 'write-end', receipt });
     return { epoch: receipt.epoch, seq: receipt.seq, documents: receipt.documents };
   }
@@ -550,6 +566,8 @@ export async function connectDb({ id, session, report, signal, view = null, stal
     },
     list: async (collection) => (await listing(collection)).documents,
     listing,
+    /** 交给编辑器的这些文档合起来是第几版；说不准是 null。编辑器手上还有没交上的，自己另算。 */
+    version: () => (sync.position && (ahead === null || (ahead.epoch === sync.position.epoch && ahead.seq <= sync.position.seq)) ? held : null),
     // `again`：同一个数组交过、没有确定的答复（可能已经写进去了）。沿用那一次的编号和内容，模块认得出，不会再写一遍。
     // 编辑器的同步引擎总给 `again`（真或假），收到 held 会排回去再交；别的调用（删掉看过的想法文档）不给，不扣。
     write(writes, again) {
