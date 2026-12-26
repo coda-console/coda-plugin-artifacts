@@ -132,12 +132,36 @@ const filled = (text, span) => span !== null && span.end > span.start && text.sl
  * 旧文字里的一段 `was` 在改动之后是哪一段：回答 { start, end }，删掉了回答 null。
  * `found`：照改动段换算到的地方（可以是 null），这里核对它轮不轮得到这一段。
  * `pieces`：改的人明确指出的几处（{ oldStart, oldEnd, newStart, newEnd }）。有一处只换了它这一行的字，就是改写，不用再认。
+ * `hunks`：整份的改动段。
  */
-export function fate(before, after, was, found, pieces = []) {
+export function fate(before, after, was, found, pieces = [], hunks = textHunks(before, after)) {
   const quote = words(before.slice(was.start, was.end));
   // 指着的只有标点、空格：没有字可认。
   if (quote.length === 0) return found;
-  return trace(before, after, was, found, { pieces, quote, split: rows });
+  const at = trace(before, after, was, found, { pieces, quote, split: rows });
+  return at && leftBehind(before, after, was, at, hunks) ? null : at;
+}
+
+/**
+ * 指着的那段整个落在只删不添的改动里，同一次又把两行接成了一行：认到的 `at` 是那一行里本来就有的字时，不是它改写成的，它没了。
+ * 原处换上了新字的不算；原话一字不差、份数也没少的是挪了地方，也不算（少了的，剩下那份是人家的）。
+ */
+function leftBehind(before, after, was, at, hunks) {
+  if (!hunks.some((hunk) => hunk.newStart === hunk.newEnd && hunk.oldStart <= was.start && hunk.oldEnd >= was.end)) return false;
+  const lineOf = (text, { start, end }) => {
+    const last = text.indexOf('\n', Math.max(start, end - 1));
+    return { start: start > 0 ? text.lastIndexOf('\n', start - 1) + 1 : 0, end: last < 0 ? text.length : last };
+  };
+  // 换行没了（可以换成逗号之类的）、前后又都还有字，才是接成了一行。
+  const landed = lineOf(after, at);
+  if (!hunks.some((hunk) => hunk.newStart > landed.start && hunk.newEnd < landed.end && before.slice(hunk.oldStart, hunk.oldEnd).includes('\n'))) return false;
+  const own = before.slice(was.start, was.end).trim();
+  if (after.slice(at.start, at.end).trim() === own && after.split(own).length >= before.split(own).length) return false;
+  const row = lineOf(before, was);
+  const inside = (from, to) => after.slice(Math.max(from, at.start), Math.max(from, at.start, Math.min(to, at.end)));
+  if (hunks.some((hunk) => hunk.oldStart <= row.end && hunk.oldEnd >= row.start && words(inside(hunk.newStart, hunk.newEnd)).length > 0)) return false;
+  // 改动段之间没动过的那些里，有没有落在 `at` 里的字。
+  return [...hunks, { newStart: after.length }].some((hunk, n) => inside(hunks[n - 1]?.newEnd ?? 0, hunk.newStart).trim() !== '');
 }
 
 // 一次改动要问好几条批注：整份按行比过的记着最近一次。

@@ -266,6 +266,28 @@ test('只差一个字的两处换了位置、中间隔着别的：原话都一�
   for (const form of ['段落', '列表项', '一段里的句子']) assert.equal(goes(doc(form, [ask, b, c, say]), doc(form, [say, b, c, '服务器每周重启一次哦。']), ask)?.replace(/。$/, ''), '服务器每周重启一次', form);
 });
 
+test('一次删掉那几个字、又把两行并成一行：没了，不挂到并进来的旧字上；原处换上了新字、那句挪走了的照旧跟过去', () => {
+  // 指着「甲」：上一行留下的字不是它改写成的。
+  const [up, own] = ['- 重复行🌱\n', '列表甲：这里有一句。下一句也在。\n'];
+  const before = up + own;
+  assert.equal(goes(before, '- 重复行这里有一句。下一句也在。\n', '甲'), null);
+  assert.equal(goes(before, '- 重复行这里有一句。下一句也在。\n', '甲', { edits: [{ old: '🌱\n列表甲：', new: '' }] }), null);
+  // 指着后一句，下一行并上来；上一行自己也改了几个字。
+  assert.equal(goes(`${own}\n| 乙 | 相同 |\n`, '列表甲：这里有一句。| 乙 | 相同 |\n', '下一句'), null);
+  assert.equal(goes(before, '- 新的重复行这里有一句。下一句也在。\n', '甲'), null);
+  // 删的那句和接成一行的地方分开：同一行里原有的、长得像的一句也不是它。
+  const [ask, say] = ['新来的同事先读一遍说明吗。', '新来的同事先读一遍说明。'];
+  for (const [was, now] of [[`${say}${ask}${SAY[0]}\n\n${SAY[1]}\n`, `${say}${SAY[0]}${SAY[1]}\n`], [`${SAY[0]}${ask}${SAY[2]}\n\n${say}\n`, `${SAY[0]}${SAY[2]}${say}\n`], [`${ask}${SAY[2]}\n${say}\n`, `${SAY[2].replace('。', '，')}${say}\n`]]) assert.equal(goes(was, now, ask), null);
+  // 两行一模一样，删掉一份、并成一行：剩下的是另一份。
+  const row = '| 乙 | 相同 |\n';
+  assert.equal(goes(row + row, '| 乙  乙 | 相同 |\n', '相同'), null);
+  // 原处换上了新字：是改写。
+  const says = goes(before, '- 重复行，表格丙：这里有一句。下一句也在。\n', '甲');
+  assert.ok(says?.includes('丙'), says);
+  // 原话搬到了别处：跟过去。
+  assert.equal(goes(`${up}先确认预算再开工：这里有一句。\n收尾。\n`, '- 重复行这里有一句。\n收尾。\n先确认预算再开工\n', '先确认预算再开工'), '先确认预算再开工');
+});
+
 test('随机：删掉一处、别处随便补半句或改几个字，从不挂到别的话上；没删的都还在自己那一处', () => {
   const { next, int: pick } = random(20);
   for (let round = 0; round < 600; round += 1) {

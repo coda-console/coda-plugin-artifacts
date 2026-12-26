@@ -10,6 +10,8 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
 import { locateLine as locate, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
+import { textTools } from '../plugin/view/host/capabilities/text-comments.mjs';
+import { createTracker } from '../vendor/open-artifacts/packages/markdown-editor/src/tracker.ts';
 import { failRename } from './support/faults.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
 
@@ -412,6 +414,26 @@ test('锚：说的那句改写过，再恢复那一版——回到原句；连�
   const { hash } = await env.read();
   const done = await env.write({ item: own.id, hash, content: before });
   assert.deepEqual([done.anchor.quote, await anchorText(env, own)], [quote, quote]);
+});
+
+test('锚：一次删掉说的那几个字、又把两行并成一行——助手的回答、账、页面三处都说没了，恢复后认回来', async (t) => {
+  const before = '- 重复行🌱\n列表甲：这里有一句。下一句也在。\n';
+  const after = before.replace('🌱\n列表甲：', '');
+  for (const step of [after, { old: '🌱\n列表甲：', new: '' }]) {
+    const { status, kept, env, own } = await handled(t, before, '甲', step);
+    assert.deepEqual([status, kept], ['detached', true]);
+    await person(env, before);
+    assert.equal(await anchorText(env, own), '甲');
+  }
+  const at = before.indexOf('甲');
+  for (const byPerson of [false, true]) {
+    const page = createTracker(textTools);
+    page.hold([{ id: 'a', anchor: textTools.anchor(before, { from: at, to: at + 1 }) }], before);
+    page.moved(byPerson ? [{ oldStart: 5, oldEnd: 12, newStart: 5, newEnd: 5 }] : textTools.hunks(before, after), byPerson, () => after, () => before);
+    assert.equal(page.at('a'), null);
+    assert.deepEqual(page.settle(after), []);
+    assert.equal(page.at('a'), null);
+  }
 });
 
 test('锚：Windows 换行的文件——页面看到的是 \\n，记下的整段短句模块照样认得；改写、挪位置、版本核对都一样，换行符一个字节不动', async (t) => {

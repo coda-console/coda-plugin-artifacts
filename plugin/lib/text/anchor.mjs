@@ -370,7 +370,7 @@ const placed = (anchor, after, at) => {
 /** 旧文字里的一段在改动之后是哪一段；删掉了回答 null（和 {@link follow} 是同一个判断，编辑器里跟着走时用）。 */
 export function trace(before, after, was, hunks = textHunks(before, after), pieces = undefined) {
   const anchor = makeAnchor(before, was.start, was.end);
-  return fate(before, after, was, carried(anchor, before, after, hunks, was, { lines: true }), pieces);
+  return fate(before, after, was, carried(anchor, before, after, hunks, was, { lines: true }), pieces, hunks);
 }
 
 /**
@@ -384,7 +384,7 @@ export function follow(anchor, before, after, hunks = textHunks(before, after), 
   // 改写过的又写回了当初说的那句：就是它，不看原处这次换成了什么。
   const back = found && anchor.home && anchor.quote !== anchor.said && locateLine(after, anchor);
   if (back && back.how !== 'fuzzy' && after.slice(back.start, back.end) === anchor.said) return placed(anchor, after, back);
-  const at = found && fate(before, after, found, carried(anchor, before, after, hunks, found, { lines: true }), pieces);
+  const at = found && fate(before, after, found, carried(anchor, before, after, hunks, found, { lines: true }), pieces, hunks);
   return at && placed(anchor, after, at);
 }
 
