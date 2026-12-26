@@ -287,7 +287,8 @@ export function realign(before, after, was, now) {
   const kin = sameRows(before, old);
   const kept = sameRows(after, old).filter((start) => start !== now.start);
   const index = kin.indexOf(was.start);
-  if (index >= 0 && kept.length === kin.length) return { start: kept[index], end: kept[index] + quote.length };
+  // 引文末尾带着换行的，那一行到了全文最后就没有这个换行了。
+  if (index >= 0 && kept.length === kin.length) return { start: kept[index], end: Math.min(after.length, kept[index] + quote.length) };
   const mine = similarity(nearby(here, quote.length), nearby(old, quote.length));
   return rivalled(before, after, quote, now, old, mine) ? null : now;
 }
