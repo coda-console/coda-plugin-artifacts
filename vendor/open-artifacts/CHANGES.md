@@ -28,6 +28,15 @@
 | `markdown-editor/src/tracker.ts`、`keeper.ts` | 答得出现在指着的地方是不是猜的（`guessed`）；怎么认、存不存没变。 |
 | `markdown-editor/src/remarks.ts`、`titles.ts`、`RemarksView.tsx` | 猜的：页边标记画成空心的，气泡标题下面、写着的那个框下面、列表那一行写这一句。 |
 
+## 2026-12-26：别人改到批注说的那段上、或紧挨着它时，直接用 `trace` 回答的位置
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 文字工具加 `fits`：从某处起是不是正是锚记的那段，两边紧挨着的字也一字不差。 |
+| `markdown-editor/src/tracker.ts` | 别人改的几处碰到或紧挨着引文时，用 `trace` 的回答，不再只照改动段换算：前一句删了、后一句开头正好是同样的字，不会指着后一句里那几个字、还存下来。回答再过一遍 `realign`（恢复时一样的几句可能对错行）；`trace` 说没了、但换算到的地方和存着的锚一字不差（两边紧挨着的字也是）的，还是它。引文一字没动、只是换了地方，整份里又只有这一句的，停下来不按旧锚重找，认不出了就存一次新锚。改写过的又恢复成当初说的那句，指回那一句，不看原处这次换成了什么。人自己打字的走法没变。 |
+
 ## 2026-12-26：写批注、写回复带编号，回答丢了再点一次不会多出一条
 
 路径相对 `packages/`。
@@ -1158,6 +1167,6 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/{index,mount,examples}.ts`、`README.md`、`whiteboard-editor/src/chrome/bottom.ts` | 「正拿着工具」由格式标（`Act`、`Opener` 的 `tool`），不再从亮着推：文档收着时光标走到标题、粗体、列表、链接里，底边不再冒出来。白板的便签、文字、形状、画笔、图片、表格、分区都标了，和原来一样。 |
-| `editor-kit/src/collab/comments.ts`、`chrome/{index,mount,tuck}.ts`、`whiteboard-editor/src/chrome/talk.tsx`、`markdown-editor/src/{document.tsx,main.ts}`、`markdown-editor/src/chrome/{editor.ts,talk.tsx}`、`editor-kit/src/tune/pick.ts` | 批注、调整的清单到手没有各自另外说（`listed`、`comments.ready`、`tune.ready`），两样都到手才开始数：收着重新打开、清单来得慢或头一次没取到时，早就答过的不再说成「助手回了一句」，早就有的不再说成「助手给了 2 块新的调整」；收着时换到另一份文件也一样，不和上一份的数比。 |
+| `editor-kit/src/collab/comments.ts`、`chrome/{index,mount,tuck}.ts`、`whiteboard-editor/src/chrome/talk.tsx`、`markdown-editor/src/{document.tsx,main.ts}`、`markdown-editor/src/chrome/{editor.ts,talk.tsx}`、`editor-kit/src/tune/pick.ts` | 批注、调整的清单到手没有各自另外说（`listed`、`comments.ready`、`tune.ready`），各自到手了才各自开始数：收着重新打开、清单来得慢或头一次没取到时，早就答过的不再说成「助手回了一句」，早就有的不再说成「助手给了 2 块新的调整」；收着时换到另一份文件也一样，不和上一份的数比。 |
 | `editor-kit/src/focus/pointed.ts` | 指着的几处一处都认不出、画面上什么也没有时，Esc 和点别处不再被它吃掉一次。 |
 | `markdown-editor/src/pointing.ts` | 宿主改成一动就看一眼人选着什么，没选字时不再为它拼出整份正文。 |

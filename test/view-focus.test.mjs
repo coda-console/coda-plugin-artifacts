@@ -272,6 +272,53 @@ test('有焦点时点空处取消了选中，没停够 0.3 秒就去了聊天框
   for (const body of one.reports().slice(before)) assert.equal(body.selected, null);
 });
 
+test('系统先把选区清了、紧接着才说失焦（手机上点聊天框）：没人按过、敲过，还是刚才选的；人按了、敲了才没的照旧算没选', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  const { text } = (await env.buffer.snapshot(env.id)).documents.find((doc) => doc.path === 'elements/e4').data;
+  let selected = null;
+  const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected }));
+  const picked = async () => (await open(env))[0]?.selected;
+  const pick = async () => {
+    one.document.focused = true;
+    one.fire('focus');
+    selected = { ids: ['e4'], part: 'text', text: makeAnchor(text, 0, 2) };
+    sight.moved();
+    await waitFor(async () => (await picked())?.quote === text.slice(0, 2));
+    await sleep(PRESS_MS + 50);
+  };
+  const lose = async (...steps) => {
+    for (const step of steps) {
+      selected = step;
+      sight.moved();
+      await null; // 各是各的一下
+    }
+    one.document.focused = false;
+    one.fire('blur');
+    await sleep(600);
+  };
+  await pick();
+  await lose(null);
+  assert.equal((await picked())?.quote, text.slice(0, 2));
+  await pick();
+  await lose({ ids: ['e4'] }, null);
+  assert.equal((await picked())?.quote, text.slice(0, 2), '先退出打字、再清掉');
+  const acts = { 按了: () => one.fire('pointerdown'), 敲了: () => one.fire('keydown'), 按在宿主听不见的框里: () => sight.pressed() };
+  for (const [how, act] of Object.entries(acts)) {
+    await pick();
+    act();
+    await lose(null);
+    assert.equal(await picked(), undefined, how);
+  }
+  // 没人按、没失焦：别人删了那一样，就是没选。
+  await pick();
+  selected = null;
+  sight.moved();
+  await waitFor(async () => (await picked()) === undefined);
+  await lose(null);
+  assert.equal(await picked(), undefined, '早就没了的，后来失焦不找回来');
+});
+
 test('动了当场记下：同一下里叫几次只看一次，那时编辑器答不上来的等停手再看', async (t) => {
   const env = await baselineEnv(t);
   const one = await page(t, env);

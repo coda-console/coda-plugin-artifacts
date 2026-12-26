@@ -64,17 +64,18 @@ test('哪几块让开、细条出不出', () => {
   assert.deepEqual(view(tuckStep(looking, { type: 'toggle' }), { plain: false }), [true, true, false, false]);
 });
 
-test('收着时来了什么新的：和收起那一刻比；数还没到手时不算', () => {
+test('收着时来了什么新的：和收起那一刻比；回复、调整各看各的，数还没到手时不算', () => {
   const { int: next } = random(17);
   let base = null;
   let frozen = null;
   for (let i = 0; i < 3000; i += 1) {
     const now = { replies: next(4), tune: next(3), fresh: next(5) === 0 };
     const away = next(3) !== 0;
-    const settled = next(5) !== 0;
+    const settled = { replies: next(5) !== 0, tune: next(5) !== 0 };
     base = baseline(base, now, away, settled);
-    // 笨办法：记住上一次「不该停住」时的数。
-    if (!(away && settled && frozen !== null)) frozen = now;
+    // 笨办法：回复、调整各记住上一次「不该停住」时的数。
+    if (!(away && settled.replies && frozen !== null)) frozen = { ...now, tune: frozen?.tune ?? now.tune, fresh: frozen?.fresh ?? now.fresh };
+    if (!(away && settled.tune && i > 0)) frozen = { ...frozen, tune: now.tune, fresh: now.fresh };
     assert.deepEqual(base, frozen, `第 ${i} 个`);
     const news = newsOf(base, now);
     assert.equal(news.replies, now.replies > frozen.replies ? now.replies - frozen.replies : 0, `第 ${i} 个：回话`);

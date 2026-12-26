@@ -3,11 +3,14 @@
 //   编辑器的批注组件只认 anchor 一个字符串、空串就是整份。这里换算：交给编辑器时 anchor 是锚的 JSON（整份、认不出的是空串），收回来时拆回去。
 //   编辑器因此不知道 location 里有什么，模块的账也不变。
 // - 文字上的算法（比两份文字、锚的建立、定位）在 words.mjs，这里一并交出去。
-import { isAnchor, locateLine } from '../../../lib/text/anchor.mjs';
+import { carryLine, isAnchor, locateLine, makeAnchor, saying } from '../../../lib/text/anchor.mjs';
 import { found, read, textTools as wordTools } from './words.mjs';
 
 /** 文档用的那一份：定位照一行一行的文字来（locateLine），和模块写信、回答助手时一样。 */
-export const textTools = Object.freeze({ ...wordTools, locate: (text, anchor, hint = null) => found(text, anchor, hint, locateLine) });
+export const textTools = Object.freeze({ ...wordTools, locate: (text, anchor, hint = null) => found(text, anchor, hint, locateLine), anchor(text, { from, to }, prior) {
+  const made = makeAnchor(text, from, to);
+  return JSON.stringify(prior === undefined ? saying(made, text.slice(from, to)) : carryLine(read(prior), made, text));
+} });
 
 /** 锚是一段文字：`shown` 线程的 location → 编辑器手里的字符串，`stored` 换回去。 */
 const TEXT = {

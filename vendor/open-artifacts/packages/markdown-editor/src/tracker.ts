@@ -11,7 +11,7 @@
  */
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
-export type Tools = Pick<TextTools, 'follow' | 'trace' | 'locate' | 'anchor' | 'quote' | 'realign'>;
+export type Tools = Pick<TextTools, 'follow' | 'trace' | 'locate' | 'anchor' | 'quote' | 'said' | 'realign' | 'fits'>;
 
 interface Spot {
   anchor: string;
@@ -69,6 +69,8 @@ export interface Tracker {
 const same = (a: TextRange, b: TextRange): boolean => a.from === b.from && a.to === b.to;
 const hits = (hunk: TextHunk, { from, to }: TextRange): boolean =>
   hunk.oldStart === hunk.oldEnd ? hunk.oldStart > from && hunk.oldStart < to : hunk.oldStart < to && hunk.oldEnd > from;
+/** 碰到了，或者紧挨着。 */
+const meets = (hunk: TextHunk, { from, to }: TextRange): boolean => hunk.oldStart <= to && hunk.oldEnd >= from;
 /** 这一段是不是这次才写进去的（剪切再贴、整段挪动）。 */
 const fresh = (hunks: readonly TextHunk[], { from, to }: TextRange): boolean => hunks.some((hunk) => hunk.newStart < to && hunk.newEnd > from);
 
@@ -87,6 +89,21 @@ export function createTracker(tools: Tools): Tracker {
     const found = at && spot.other && at.from < spot.other.to && at.to > spot.other.from ? null : at;
     spot.range = found ? { from: found.from, to: found.to } : null;
     spot.guessed = found !== null && !found.sure;
+  };
+
+  /** 改写过的又恢复成当初说的那句：现在的字没了，原话回到了原处。不是这样回答 null。 */
+  const restored = (spot: Spot, text: string): TextRange | null => {
+    const said = tools.said(spot.anchor, null);
+    if (said === null || tools.quote(spot.anchor) === said) return null;
+    const found = tools.locate(text, spot.anchor);
+    return found?.sure && text.slice(found.from, found.to) === said ? { from: found.from, to: found.to } : null;
+  };
+  /** 按行看像是删了（恢复时一样的两行去掉了一行），可换算到的地方和存着的锚一字不差，两边紧挨着的字也是：正是存的时候的样子，它就还在。 */
+  const agreed = (spot: Spot, next: TextRange | null, text: string): TextRange | null => (next && tools.fits(text, spot.anchor, next.from) ? next : null);
+  /** 眼看着删掉的：往后按锚找到的那一处不算它。 */
+  const erased = (spot: Spot, text: string): void => {
+    const found = tools.locate(text, spot.anchor);
+    Object.assign(spot, { range: null, guessed: false, other: found && { from: found.from, to: found.to } });
   };
 
   return {
@@ -142,6 +159,21 @@ export function createTracker(tools: Tools): Tracker {
         if (!spot.range) continue;
         const was = spot.range;
         const hit = hunks.some((hunk) => hits(hunk, was));
+        // 别人改的，碰到或挨着这一段：和模块问的是同一个判断，直接用它的回答。只照改动段换算会指到隔壁一样的几个字上
+        // （前一句删了，后一句开头正好是同样的字：比出来的改动段只挨着它，看着像没碰到）。
+        if (!byPerson && before && hunks.some((hunk) => meets(hunk, was))) {
+          const back = restored(spot, text());
+          const traced = back ?? tools.trace(before(), text(), was, hunks, false) ?? agreed(spot, tools.follow(was, hunks), text());
+          // 整份重写、恢复时重复的句子可能对错行，再对一下。说不准就先脱开，停下来再按存着的锚找：宁可不指，也不指到另一句一样的话上。
+          const at = back ?? (traced && tools.realign(before(), text(), was, traced));
+          // 一字没动、只是换了地方的不用再核对：旧锚的前后文全变了，照它找反而会丢。一样的话不止一句的照旧核对，说不准是哪句就算没了。
+          const words = before().slice(was.from, was.to);
+          const only = text().indexOf(words) === text().lastIndexOf(words);
+          if (hit && !(only && at && text().slice(at.from, at.to) === words)) spot.doubt = true;
+          if (traced) spot.range = at;
+          else erased(spot, text());
+          continue;
+        }
         const next = tools.follow(was, hunks);
         const quote = hit ? tools.quote(spot.anchor) : '';
         if (hit && byPerson) spot.edited = true;
@@ -149,8 +181,7 @@ export function createTracker(tools: Tools): Tracker {
         // 连着旁边的字一起换掉的、整段没了的：看它自己那一行还在不在。只在引文里面打字的不用看。
         const wide = hit && (!next || hunks.some((hunk) => hits(hunk, was) && (hunk.oldStart < was.from || hunk.oldEnd > was.to)));
         if (wide && before && !tools.trace(before(), text(), was, hunks, byPerson)) {
-          const found = tools.locate(text(), spot.anchor);
-          Object.assign(spot, { range: null, guessed: false, other: found && { from: found.from, to: found.to } });
+          erased(spot, text());
           continue;
         }
         // 只剩下空白，也是整段没了；引的本来就是空白的不算。
