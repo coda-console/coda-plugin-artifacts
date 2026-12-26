@@ -330,7 +330,7 @@ export async function focusBoardChecks(h) {
     await ui.escape();
     for (let i = 0; i < 3 && await ui.has('.ca-chrome [data-block="tune"]'); i += 1) await ui.escape();
     await until('收起效果就亮', async () => (await ev(DRAWN)).say?.text === '收起再看');
-    await until('又说得出是第几版', async () => { const now = await ask(); return now.trying === undefined && now.note === undefined && now.version > 0; });
+    await until('又说得出是第几版', async () => { const now = await ask(); return now.trying === undefined && now.note === undefined && now.version > 0; }); // 页面歇一下才报；没报到就指，回答的是没亮
     return JSON.stringify(tried);
   });
 
