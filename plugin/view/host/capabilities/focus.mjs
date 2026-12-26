@@ -230,9 +230,10 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       },
     },
     take(event) {
-      link.take(event);
-      if (event.type === 'focus') pull.nudge();
-      else if (SETTLES.has(event.type) && look) moved();
+      for (const { type } of link.take(event)) {
+        if (type === 'focus') pull.nudge();
+        else if (SETTLES.has(type) && look) moved();
+      }
     },
     close() {
       if (signal.aborted) return;

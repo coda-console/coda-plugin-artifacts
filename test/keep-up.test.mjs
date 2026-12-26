@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { keepUp } from '../plugin/view/host/keep-up.mjs';
-import { createLink } from '../plugin/view/host/link.mjs';
+import { createLink, inOrder } from '../plugin/view/host/link.mjs';
 import { random } from './support/random.mjs';
 
 const settle = () => new Promise((done) => setImmediate(done));
@@ -53,6 +53,42 @@ test('认纪元：头一份快照和换了纪元说 turn，同一纪元又取了
   assert.equal(say(snapshot('b')), 'again');
   off();
   assert.equal(say(snapshot('c')), '');
+});
+
+const end = (epoch, more) => ({ type: 'write-end', receipt: { epoch, seq: 1 }, ...more });
+
+test('link 只交现在这个纪元的：离开过的不交，没见过的快照来以前也不交；换了的那份快照带 turned；谁来问、问几遍都一样', () => {
+  const link = createLink();
+  const kinds = (event) => link.take(event).map(({ type, turned }) => (turned ? `${type}!` : type)).join();
+  const change = (epoch) => ({ type: 'change', epoch, seq: 9 });
+  assert.equal(kinds(change('a')), '');
+  const first = snapshot('a');
+  assert.deepEqual([kinds(first), kinds(first), first.turned], ['snapshot!', 'snapshot!', undefined]);
+  assert.deepEqual([snapshot('a'), change('a'), change('b'), { type: 'read', epoch: 'b' }, { type: 'write-start' }, connection(true)].map(kinds), ['snapshot', 'change', '', '', 'write-start', 'connection']);
+  assert.equal(kinds(snapshot('b')), 'snapshot!');
+  assert.deepEqual([snapshot('a'), change('a'), change('b')].map(kinds), ['', '', 'change']);
+});
+
+test('写的结果：新纪元的回执压到快照后面；过期的带 old；没写成的按出发时的认；换了纪元才有回答的，照答的那个纪元算', () => {
+  const link = createLink();
+  const said = (event) => link.take(event).map((one) => [one.type, one.receipt?.epoch ?? one.epoch, one.old ?? false]);
+  const failure = (left) => ({ type: 'write-failed', left, error: { code: 'conflict' } });
+  link.take(snapshot('a'));
+  const { era: left } = link;
+  assert.deepEqual([said(end('a', { left })), said(failure(left)), link.ahead()], [[['write-end', 'a', false]], [['write-failed', undefined, false]], false]);
+  const early = end('c', { left });
+  assert.deepEqual([said(early), said(end('b', { left })), link.ahead()], [[], [], true]);
+  assert.deepEqual(said(snapshot('c')), [['snapshot', 'c', false], ['write-end', 'c', false], ['write-end', 'b', true]], '中间那个纪元的也交，不然那一次写永远没有结果');
+  assert.deepEqual([said(early), link.ahead(), left.aborted, link.era.aborted], [[], false, true, false], '压过的不交第二遍');
+  assert.deepEqual([said(end('a', { left })), said(end('a')), link.ahead()], [[['write-end', 'a', true]], [['write-end', 'a', true]], false]);
+  assert.deepEqual(said(end('b', { left })), [['write-end', 'b', true]]);
+  assert.deepEqual(said(end('c', { left })), [['write-end', 'c', false]]);
+  assert.deepEqual([said(failure(left)), said(failure(link.era))], [[['write-failed', undefined, true]], [['write-failed', undefined, false]]]);
+});
+
+test('按序号认先后：旧的不收，一样新的收；换了纪元从头认', () => {
+  const fresh = inOrder();
+  assert.deepEqual([{ seq: 5 }, { seq: 4 }, { seq: 5 }, { seq: 1, turned: true }, { seq: 0 }, { seq: 2 }].map(fresh), [true, false, true, true, false, true]);
 });
 
 test('同时只有一趟；路上变了几次，回来只再走一趟；都答了才算跟上', async (t) => {

@@ -55,8 +55,8 @@ export const html = Object.freeze({
       import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(), loadTitle(),
     ]);
     const onPage = pageComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
-    const page = connectPage({ id, signal, path: TEXT_PATH });
-    const writer = connectPageWrite({ id, session, signal, path: TEXT_PATH, report: reportAs('page') });
+    const page = connectPage({ id, signal, link, path: TEXT_PATH });
+    const writer = connectPageWrite({ id, session, signal, link, path: TEXT_PATH, report: reportAs('page') });
     const proposals = connectProposals({ id, session, link, format, comments: onPage });
     return {
       page: {
@@ -67,7 +67,7 @@ export const html = Object.freeze({
         },
         capability: { ...page.capability, tools: pageTools, rewrite: writer.rewrite },
       },
-      text: connectText({ id, session, report: reportAs('text'), path: TEXT_PATH, tools: textTools }),
+      text: connectText({ id, session, link, report: reportAs('text'), path: TEXT_PATH, tools: textTools }),
       comments: { ...comments, capability: onPage, take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
       proposals: { ...proposals, capability: { ...proposals.capability, text: textProposals(format.words) } },
     };

@@ -63,36 +63,27 @@ export function connectHistory({ id, session, link = createLink(), limit = LIMIT
   let current; // 恢复用的依据
   let asked = 0; // 问过几趟列表
   let heeded = 0; // 依据来自第几趟
-  let turns = 0; // 换过几次纪元
 
   const lineOf = (which) => {
-    let answer;
+    let listed;
     const line = keepUp({
       link, lazy: true, limit,
-      run: async (signal) => {
-        const turn = (asked += 1);
-        return { turn, listed: await call(base, { session, scope: which }, { signal }) };
-      },
-      landed({ turn, listed }) {
-        answer = listed;
-        if (turn < heeded) return;
-        heeded = turn;
-        current = listed.current;
+      run: async (signal) => [asked += 1, await call(base, { session, scope: which }, { signal })],
+      landed([turn, answer]) {
+        listed = answer;
+        if (turn > heeded) [heeded, current] = [turn, answer.current];
       },
     });
-    return {
-      close: line.close,
-      async ask() {
-        line.nudge();
-        await line.settled().catch(failed);
-        return answer;
-      },
+    const ask = async () => {
+      line.nudge();
+      await line.settled().catch(failed);
+      return listed;
     };
+    return { ask, close: line.close };
   };
   const lines = { session: lineOf('session'), all: lineOf('all') };
   const off = link.on((what) => {
     if (what !== 'turn') return;
-    turns += 1;
     current = undefined;
     versions.clear();
   });
@@ -104,9 +95,9 @@ export function connectHistory({ id, session, link = createLink(), limit = LIMIT
   };
   const version = (n) => {
     if (!versions.has(n)) {
-      const turn = turns;
+      const { era } = link;
       // 路上换了纪元：回答是上一个纪元的，重取。
-      const loading = request(`${base}/${n}`, undefined, { limit: readLimit }).then((answer) => (turn === turns ? answer : version(n)));
+      const loading = request(`${base}/${n}`, undefined, { limit: readLimit }).then((answer) => (era.aborted ? version(n) : answer));
       versions.set(n, loading);
       loading.catch(() => versions.get(n) === loading && versions.delete(n));
       if (versions.size > KEEP_VERSIONS) versions.delete(versions.keys().next().value);
@@ -163,10 +154,7 @@ export function connectHistory({ id, session, link = createLink(), limit = LIMIT
         if (error.code === 'conflict' || unheard(error)) notify();
         return failed(orUnsure(error, '没有回答，不确定恢复了没有。看更新后的版本列表。'));
       });
-      if (answer.version != null) {
-        current = answer.version;
-        heeded = asked + 1; // 恢复写成以前问的那几趟，说的是恢复以前
-      }
+      if (answer.version != null) [heeded, current] = [asked, answer.version]; // 恢复写成以前问的那几趟，说的是恢复以前
       const skipped = Array.isArray(answer.skippedLocked) && answer.skippedLocked.length > 0 ? { skippedLocked: [...answer.skippedLocked] } : {};
       return { version: answer.version, changed: answer.changed.map((path) => PREFIX + path), ...skipped };
     },
@@ -191,8 +179,7 @@ export function connectHistory({ id, session, link = createLink(), limit = LIMIT
   return {
     capability,
     take(event) {
-      link.take(event);
-      if (event.type !== 'change' && event.type !== 'snapshot') return;
+      if (!link.take(event).some(({ type }) => type === 'change' || type === 'snapshot')) return;
       clearTimeout(timer);
       timer = setTimeout(notify, NOTIFY_MS);
     },

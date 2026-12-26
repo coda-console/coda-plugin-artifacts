@@ -13,6 +13,7 @@ import { patchOf } from '../../../lib/html/patch.mjs';
 import { createStarter, giftFor, guardWriting, newRun, pageClock, readInside, runFrame, wholeKey } from '../../../lib/oa/page-frame.mjs';
 import { fromEvent, fromSnapshot } from '../../../lib/text/sync.mjs';
 import { ArtifactError } from '../errors.mjs';
+import { createLink } from '../link.mjs';
 import { call } from '../service.mjs';
 import { LEAVING } from '../unsent.mjs';
 import { connectFrames, openLink } from './frames.mjs';
@@ -96,13 +97,13 @@ export function pageBody(place) {
 }
 
 /**
- * `id`：文件编号；`path`：整份文字所在的文档路径；`signal`：这份文件卸下就停。其余是测试换的：`frames` 起跑的能力，`body` 页面，`patch` 算就地换哪几处，`read` 读旧版本，`clock`，`asker` 问样子的那一块。
+ * `id`：文件编号；`path`：整份文字所在的文档路径；`signal`：这份文件卸下就停；`link`：认纪元的那一处。其余是测试换的：`frames` 起跑的能力，`body` 页面，`patch` 算就地换哪几处，`read` 读旧版本，`clock`，`asker` 问样子的那一块。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。`capability`：
  * - attach：见下；
  * - file()：文件现在的 { text, version? }，没有在跑的框时也有（文件没了是最后那一份）；onFile(听的)：它变了，回答怎么不听。
  */
 export function connectPage({
-  id, signal, path = 'text/body', frames = connectFrames({ id, signal }), body = pageBody, patch = patchOf, clock = pageClock, open = openLink, asker = createAsker,
+  id, signal, link = createLink(), path = 'text/body', frames = connectFrames({ id, signal }), body = pageBody, patch = patchOf, clock = pageClock, open = openLink, asker = createAsker,
   read = async (version) => (await call(`files/files/${id}/history/${version}`, undefined, { signal })).documents[path]?.text,
 }) {
   let now = null; // 文件现在的
@@ -546,6 +547,17 @@ export function connectPage({
     return mine;
   }
 
+  function hear(event) {
+    const next = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
+    if (!next || next.text === null) return; // 文件没了：画面留着
+    const same = next.text === now;
+    now = next.text;
+    current = { text: now, ...(next.version === undefined ? {} : { version: next.version }) };
+    if (same) return;
+    bound?.turn();
+    for (const listener of [...listeners]) listener(current);
+  }
+
   return {
     capability: {
       attach,
@@ -555,16 +567,7 @@ export function connectPage({
         return () => listeners.delete(listener);
       },
     },
-    take(event) {
-      const next = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
-      if (!next || next.text === null) return; // 文件没了：画面留着
-      const same = next.text === now;
-      now = next.text;
-      current = { text: now, ...(next.version === undefined ? {} : { version: next.version }) };
-      if (same) return;
-      bound?.turn();
-      for (const listener of [...listeners]) listener(current);
-    },
+    take: (event) => link.take(event).forEach(hear),
     close: () => bound?.detach(),
   };
 }

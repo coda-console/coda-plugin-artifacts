@@ -4,6 +4,8 @@
 // 见 vendor/open-artifacts/packages/whiteboard-editor/src/services/host-sync.ts），外壳转成 editor-sync 事件交到这里。撤销了那处改动，编辑器的列表里就没有它，提示随之消失。
 // 同一事件里的 pending 是编辑器还没写完的文档数（攒着没发的、在途的、搁置的都算）。比搁置的多，就还有改动没进模块，栏上不能写「已保存」。
 
+import { inOrder } from './link.mjs';
+
 // 模块的问题码（status 事件、写入失败）→ 提示，见 docs/module-api.md 第 3、4 节。
 const PROMPTS = {
   write_failed: '没写进文件',
@@ -21,14 +23,6 @@ const PROMPTS = {
 };
 // 这些问题在时，改动只在模块内存里，没进文件。
 const UNSAVED = new Set(['write_failed', 'bad_file', 'missing', 'outside_workspace', 'too_many_elements', 'unwritable']);
-// 带序号的事件，各自的纪元在哪。
-const EPOCH_OF = {
-  snapshot: (event) => event.epoch,
-  change: (event) => event.epoch,
-  saved: (event) => event.epoch,
-  status: (event) => event.epoch,
-  'write-end': (event) => event.receipt.epoch,
-};
 // 原因里已经说了同样的话就不说两遍；unwritable 的原因是一句完整的话。
 const promptOf = (code, message) => (message && (code === 'unwritable' || message.startsWith(PROMPTS[code])) ? message : `${PROMPTS[code] ?? code}${message ? `：${message}` : ''}`);
 
@@ -50,9 +44,9 @@ const promptOf = (code, message) => (message && (code === 'unwritable' || messag
  * - 已保存：都写回了；没写进文件等：模块报的问题（status）还在。
  * - 改动没被收下：编辑器报的搁置列表不空就提示，几处、原因以编辑器为准；原因优先用模块拒收那批时说的（write-failed 带 parked），
  *   编辑器自己挡下的（refused，如超长）用编辑器的说法。
- * 序号：快照、事件、写回执都带 epoch、seq，这里是判断「谁新谁旧」的唯一一处。同一纪元里快照可能比已知的旧（对账、事件流续不上后的重取，回答晚到，
- * 这期间另一批写的回执、事件已经到了），所以已写回、已收下的序号只往前走；问题（problem）记下是哪个序号上报的，快照、status 都只在不比它旧时才改，
- * 晚到的旧快照、旧 status 不盖掉新的。纪元变了（模块重启）时按新纪元的这一条重新算，已经离开的纪元的迟到事件不认。冲突通知（conflict）不在这里，照常交给外壳。
+ * 序号：快照、事件、写回执都带 seq，这里判断「谁新谁旧」。收到的都是现在这个纪元的（link.mjs 筛过）。快照可能比已知的旧（对账、事件流续不上后的重取，回答晚到，
+ * 这期间另一批写的回执、事件已经到了），所以已写回、已收下的序号只往前走；问题（problem）只收不比它旧的快照、status，
+ * 晚到的旧快照、旧 status 不盖掉新的。换了纪元（模块重启）的那份快照带 turned，序号从它重新算；上一个纪元发出去的写有了结果带 old，只算那一次写完了。冲突通知（conflict）不在这里，照常交给外壳。
  * 回答 { take(event), text(), unsaved(), problem() }。problem() 是现在认定的模块问题，外壳据它写「文件不在了」，不再自己读事件。unsaved() 给「换一个文件」「重新打开」用（reload.mjs 的确认）：改动有没有真的存下。没有没存下的才是 null，
  * 「不再有待发的改动」不等于存下了，所以等保存的也只认这一个来源。否则 { settling, lost, held }：
  * - settling：改动还在往模块送，等得到：栏上是「保存中」「还没存上，正在重试」「正在核对」之一（含编辑器攒着没发的、这一页的写还没回执的、模块收下了还没写回文件的）；
@@ -63,12 +57,10 @@ const promptOf = (code, message) => (message && (code === 'unwritable' || messag
  */
 export function saveState() {
   let writing = 0;
-  let writeEpoch; // db 串行发写，失败时可能没有纪元，用这批发出时的纪元
   let changed = -1; // 最新一条人或 agent 改动的序号
   let saved = -1; // 最后一次写回时的序号
   let problem = null; // 模块报的问题
-  let problemAt = -1; // 上面这个问题是模块在哪个序号上报的：晚到的旧快照、旧 status 比它旧，不盖掉它
-  let epoch; // 上面这些序号所属的纪元。序号只在同一纪元里比；纪元变了（模块重启）就从新纪元的这一条起重新算
+  const inTime = inOrder(); // 晚到的旧快照、旧 status 不盖掉上面这个问题
   let refused = null; // 这一页最近一次暂时性被拒的原因，下一次写成功就清掉
   let checking = null; // 结果不明、正在对账的那批的原因，对账完成才清掉
   let dropped = null; // 改的文档已被删掉、编辑器丢掉了的那批的原因，别的写成功也找不回这处改动
@@ -78,68 +70,47 @@ export function saveState() {
   let gone = false; // 事件流不再重连
   const reasons = new Map(); // 路径 → 模块拒收时说的原因，只用来写提示；有没有、几处看 parked
   let connected = true;
-  // 纪元只在这一处切换。没见过的纪元就是新的（模块重启）：序号从它的这一条起重新算，原来的纪元记进 left；
-  // 记进 left 的纪元以后再来的事件（旧连接里缓冲的、晚到的旧快照）不认，不重置状态、不改序号和问题。
-  const left = new Set();
-  const admit = (next) => {
-    if (next === epoch) return true;
-    if (left.has(next)) return false;
-    left.add(epoch);
-    epoch = next;
-    writing = 0;
-    changed = -1;
-    saved = -1;
-    problemAt = -1;
-    return true;
-  };
   const learn = (event) => {
-    if (event.seq < problemAt) return; // 比已经知道的旧
-    problem = event.problem;
-    problemAt = event.seq;
+    if (inTime(event)) problem = event.problem;
   };
   const take = (event) => {
-    // 带序号的事件（快照、模块的 change、saved、status，写回执）只在属于当前纪元时才算序号、问题。
-    const live = !(event.type in EPOCH_OF) || admit(EPOCH_OF[event.type](event));
     switch (event.type) {
       case 'snapshot':
-        // 同一纪元里快照可能比已知的旧（对账、重取的回答晚到，这期间写回执、事件已经到了），序号一律只往前走，旧快照不把已知的拉回去。
-        if (!live) break;
+        if (event.turned) changed = saved = -1;
+        // 快照可能比已知的旧（对账、重取的回答晚到，这期间写回执、事件已经到了），序号一律只往前走，旧快照不把已知的拉回去。
         changed = Math.max(changed, event.seq);
         if (event.saved) saved = Math.max(saved, event.seq);
         learn(event);
         break;
       case 'change':
-        if (live && event.actor !== 'external') changed = Math.max(changed, event.seq);
+        if (event.actor !== 'external') changed = Math.max(changed, event.seq);
         break;
       case 'saved':
         // 只往前走：对账的快照不推进事件流的位置，之后补发的比它旧的 saved 不把快照确认的写回序号拉回去。
-        if (live) saved = Math.max(saved, event.seq);
+        saved = Math.max(saved, event.seq);
         break;
       case 'status':
-        if (live) learn(event);
+        learn(event);
         break;
       case 'write-start':
-        writeEpoch = epoch;
         writing += 1;
         break;
       case 'write-end':
-        if (!live) break;
         if (writing) writing -= 1;
+        if (event.old) break;
         refused = null;
         for (const path of Object.keys(event.receipt.documents)) reasons.delete(path);
         changed = Math.max(changed, event.receipt.seq);
         break;
       case 'write-failed':
-        if ((event.epoch ?? event.error.epoch ?? writeEpoch) !== epoch) break;
         if (writing) writing -= 1;
-        if (event.merging) break; // 和别处的改动对不上：合并后马上重交，还没存下由编辑器的 pending 说明
+        if (event.old || event.merging) break; // 和别处的改动对不上：合并后马上重交，还没存下由编辑器的 pending 说明
         if (event.parked) for (const path of event.paths) reasons.set(path, event.error);
         else if (event.unknown) checking = event.error;
         else if (event.dropped) dropped = event.error;
         else refused = event.error;
         break;
       case 'checked':
-        if (event.epoch !== undefined && event.epoch !== epoch) break;
         checking = null;
         break;
       case 'editor-sync':
