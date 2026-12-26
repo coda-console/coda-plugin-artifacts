@@ -848,6 +848,35 @@ test('那一句缩回以后点带蓝点的细条，和点「看看」一样；�
   p.chrome.destroy();
 });
 
+test('窄窗里面板停在底下：收起、展开内容的高度都不变，挪的只有面板和细条', (t) => {
+  for (const stored of [false, true]) {
+    const p = tuckPage({ stored });
+    t.after(() => p.chrome.destroy());
+    p.page.clientWidth = 560;
+    const content = p.page.all.find((node) => node.tag === 'article');
+    const root = p.block('ca-chrome');
+    const vars = {};
+    root.style.setProperty = (name, value) => (vars[name] = value);
+    p.chrome.block('comments', { content: () => () => {} });
+    p.chrome.open('comments');
+    const panel = p.block('cc-block');
+    /** 内容的高、面板离底边、细条垫在多高上面、开着的是哪一块。 */
+    const look = () => [content.style.height, panel.style.bottom, vars['--cc-under'], p.chrome.state.get().block];
+    const flip = () => p.chrome.toggleTucked();
+    if (stored) flip();
+    const open = look();
+    assert.equal(p.chrome.layout.get().dock, 'bottom');
+    assert.match(open[0], /calc/);
+    assert.equal(open[1], 'calc(64px + env(safe-area-inset-bottom, 0px))');
+    flip();
+    const shut = look();
+    assert.deepEqual([shut[0], shut[3]], [open[0], 'comments'], stored ? '收着打开的面板' : '收起');
+    assert.deepEqual([shut[1], shut[2]], ['calc(0px + env(safe-area-inset-bottom, 0px))', `${Number.parseInt(open[2], 10) - 64}px`], '面板落到最底下，细条跟着');
+    flip();
+    assert.deepEqual(look(), open);
+  }
+});
+
 test('收着时看旧版本：左上、右上自己出来，⌘\\ 照旧能收，记着的不动；退出以后还是收着', async () => {
   const p = tuckPage({ stored: true });
   const noop = () => {};

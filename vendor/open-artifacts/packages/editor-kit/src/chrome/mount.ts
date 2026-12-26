@@ -793,9 +793,8 @@ export const mountChrome: MountChrome = (options) => {
   /** 内容元素上的宽高里自己写过的那个值：没写过的不去动，别人定的宽高留着。 */
   const wrote = { width: '', height: '' };
   function yieldContent(dock: Dock): void {
-    // 底边那条收着时只有停下面的一块跟着落下去；浮着的东西压住多少照旧，内容一个像素都不挪。
-    const barBelow = !bar.hidden && !barGone();
-    const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: barBelow, side: side?.width ?? 0 });
+    // 内容一个像素都不挪：给底边那条留的高不看它收没收；收着时只有停下面的一块和细条那些跟着落下去。
+    const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: !bar.hidden, side: side?.width ?? 0 });
     const inset = safe();
     const width = taken.right ? `calc(100% - ${taken.right}px)` : '';
     const height = taken.bottom ? `calc(100% - var(--ca-header-height, 0px) - ${taken.bottom + (dock === 'bottom' ? inset.bottom : 0)}px)` : '';
@@ -804,8 +803,8 @@ export const mountChrome: MountChrome = (options) => {
     }
     root.style.setProperty('--cc-right', `${taken.right}px`);
     root.style.setProperty('--cc-side', `${side?.width ?? 0}px`);
-    // 底下停着块时，底中那一句让到块上面。
-    root.style.setProperty('--cc-under', `${dock === 'bottom' ? taken.bottom : 0}px`);
+    // 底下停着块时，底中那一句让到块上面：照块现在停的高算。
+    root.style.setProperty('--cc-under', `${dock === 'bottom' ? block.offsetHeight + (bar.hidden || barGone() ? 0 : BAR_STRIP) : 0}px`);
     const base = coveredOf({ dock, bar: !bar.hidden, plus: !plus.hidden, touch });
     const covered = {
       top: base.top + inset.top,
