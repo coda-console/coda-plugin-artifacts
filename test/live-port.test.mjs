@@ -155,15 +155,24 @@ test('等点头的那一页只看、不换：两边先后点了头，先点的�
   assert.equal(live.state(FILE).current, game.port);
 });
 
-test('「不再接」没记下来：当场照样断开，回答没记上；写得进去了再点就记上', async (t) => {
+test('「允许」「不再接」没记下来：当场照办，回答没记上；写得进去了再点就记上', async (t) => {
   const { live, stateDir, game } = await start(t);
   t.mock.method(console, 'warn', () => {});
-  await live.allow(FILE, game.port);
   t.after(() => chmod(stateDir, 0o700));
+  await chmod(stateDir, 0o500);
+  // 头一回点、已经接着再点一次，都没记上。
+  for (const time of [1, 2]) {
+    assert.equal(await live.allow(FILE, game.port), false);
+    assert.deepEqual([live.state(FILE).current, console.warn.mock.callCount()], [game.port, time]);
+  }
+  await chmod(stateDir, 0o700);
+  assert.equal(await live.allow(FILE, game.port), true);
+  assert.deepEqual(JSON.parse(await readFile(join(stateDir, 'live.json'), 'utf8')).approved, [{ file: FILE, port: game.port }]);
+
   await chmod(stateDir, 0o500);
   assert.equal(await live.deny(FILE, game.port), false);
   assert.equal(live.state(FILE).current, null);
-  assert.equal(console.warn.mock.callCount(), 1);
+  assert.equal(console.warn.mock.callCount(), 3);
   await chmod(stateDir, 0o700);
   assert.equal(await live.deny(FILE, game.port), true);
   assert.deepEqual(JSON.parse(await readFile(join(stateDir, 'live.json'), 'utf8')), { v: 1, approved: [], pending: [], current: null });
@@ -328,7 +337,7 @@ test('只到登记的上游；这个口上没有点头的路由；转发口自�
   assert.equal((await ask(port, '/base/__OPEN-IN-EDITOR')).status, 403);
   assert.equal(game.requests.length, 0);
 
-  assert.equal(await live.allow(FILE, port), false);
+  assert.equal(await live.allow(FILE, port), null);
   assert.equal((await ask(port, openPath(FILE, port))).status, 400);
   for (const bad of ['PORT', '0', '65536', '-1', '80a', '']) assert.equal((await ask(port, openPath(FILE, bad))).status, 400, bad);
   assert.equal((await ask(port, openPath('cccccccccccccccccccccccc', game.port))).status, 404);

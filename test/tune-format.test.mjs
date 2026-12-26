@@ -105,8 +105,30 @@ test('按数写放得下、照原来的写法怎么都放不下：没碰过的�
   documents.set('keys/label', { value: EDGE });
   tuneFormat.normalize(documents, ['keys/label']);
   const text = tuneFormat.serialize(documents, context);
-  assert.match(text, /^\{"id":9007199254740993\.000000,"label":"x+"\}\n$/);
+  assert.match(text, /^\{"id":9007199254740993\.000000,"label":"x+"\}$/);
   assert.throws(() => tuneFormat.parse(text), { code: 'bad_file' });
+});
+
+test('正好卡在 64 KB：不换行的写法，末尾的换行放得下就带，多出这一个字节就不带，再多一个字节才算放不下', () => {
+  const bare = (label) => `{${ID.replace(': ', ':')},"label":"${label}"}`;
+  const full = TUNE_BYTES - Buffer.byteLength(bare(''));
+  for (const [length, bytes, text] of [[full - 1, TUNE_BYTES, (label) => `${bare(label)}\n`], [full, TUNE_BYTES, bare], [full + 1, TUNE_BYTES + 1, bare]]) {
+    const { documents, context } = round(SOURCE);
+    const label = 'x'.repeat(length);
+    documents.set('keys/label', { value: label });
+    tuneFormat.normalize(documents, ['keys/label']);
+    const written = tuneFormat.serialize(documents, context);
+    assert.equal(Buffer.byteLength(written), bytes);
+    assert.ok(written === text(label), `${length}`);
+  }
+  // 收不收也照最短的量：正好 64 KB 的收下、写得回去，再多一个字节不收。
+  const room = TUNE_BYTES - Buffer.byteLength('{"a":""}');
+  const { documents, context } = round('{"a":"x"}');
+  documents.set('keys/a', { value: 'y'.repeat(room) });
+  tuneFormat.normalize(documents, ['keys/a']);
+  assert.equal(Buffer.byteLength(tuneFormat.serialize(documents, context)), TUNE_BYTES);
+  documents.set('keys/a', { value: 'y'.repeat(room + 1) });
+  assert.throws(() => tuneFormat.normalize(documents, ['keys/a']), { code: 'too_large' });
 });
 
 const SEED = Number(process.env.TUNE_SEED ?? 20261223);

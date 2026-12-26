@@ -32,7 +32,7 @@ export const ERRORS = Object.freeze({
   no_session: { http: null, problem: false, meaning: '只有 agent 工具用：调用方不是会话' },
   missing: { http: null, problem: true, meaning: '文件不在了，暂停写回' },
   read_failed: { http: null, problem: true, meaning: '读文件出错（不是文件不在）' },
-  write_failed: { http: 500, problem: true, meaning: '写回文件出错；参数页点「不再接」，断开了但没记下来' },
+  write_failed: { http: 500, problem: true, meaning: '写回文件出错；参数页点「允许」「不再接」，当场照办了但没记下来' },
   unwritable: { http: null, problem: true, meaning: '要写回的内容超过了这个格式能读回的上限（外部改动和没写回的改动合起来超了）：暂停写回，原文件不动，删短后自己写回' },
 });
 
