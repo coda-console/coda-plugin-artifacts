@@ -81,6 +81,13 @@ const rows = (text) => spread(lines(text));
 /** 一行里的句子；表格的一行是一格一格的。 */
 const sentences = (text) => spread(text.match(isRow(text) ? /[^|]*\||[^|]+$/g : /(?:[^。！？；!?;.]|[!?;.](?!\s))*(?:[。！？；]+|[!?;.](?=\s))[”’」』）)]*|(?:[^。！？；!?;.]|[!?;.](?!\s))+$/g) ?? []);
 
+/** 每一项（不看头尾空白）有几份。 */
+function timesOf(list) {
+  const times = new Map();
+  for (const { text } of list) times.set(text.trim(), (times.get(text.trim()) ?? 0) + 1);
+  return times;
+}
+
 /**
  * 旧的每一项成了新的哪一项：`to`（-1 是没有着落）、`from`（新的每一项原来是谁，-1 是没有主的）；`inOrder` 是先后没变的那些，不含挪走的。
  * 改动太大比不过来回答 null。`theirs`：新的里已经知道是别人的那几项，不和谁对。
@@ -88,7 +95,12 @@ const sentences = (text) => spread(text.match(isRow(text) ? /[^|]*\||[^|]+$/g : 
 function family(a, b, theirs = null) {
   const [olds, news] = [a, b].map((list) => list.map((one) => one.text));
   const like = likeness(olds, news);
+  // 两边都只有一份、一字不差的还是它自己：两项都是这样，再像也不是谁改成了谁。
+  // 只有一项是的不拦：可能是这一项改成了那一项原来的样子。表格的行照行名认，不走这里。
+  const [was, now] = [a, b.filter((one) => !theirs?.(one.text))].map(timesOf);
+  const still = (text) => !isRow(text) && was.get(text.trim()) === 1 && now.get(text.trim()) === 1;
   const close = (one, other) => {
+    if (one.trim() !== other.trim() && still(one) && still(other)) return 0;
     const value = like(one, other);
     return value >= CLOSE ? value : 0;
   };

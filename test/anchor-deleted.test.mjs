@@ -253,6 +253,19 @@ test('表格：第一格是序号、是／否的说不准是哪一行，不凭�
   assert.deepEqual([price(30), price(50), a, price(80)].map((one) => goes(was, now, one)), ['打电话问', price(50), a, price(80)]);
 });
 
+test('只差一个字的两处换了位置、中间隔着别的：原话都一字不差还在，各跟着自己那一句', () => {
+  const [near, far, b, c] = ['预算在三万以内。', '预算在五万以内。', SAY[0], SAY[1]];
+  for (const form of Object.keys(FORMS)) {
+    for (const [was, now] of [[[near, b, c, far], [far, b, c, near]], [[near, b, far, c], [far, c, near, b]]]) {
+      const [before, after] = [doc(form, was), doc(form, now)];
+      for (const one of [near, far]) assert.equal(goes(before, after, one), one, form);
+    }
+  }
+  // 一句正好改成了另一句原来的样子，那一句自己又改了：各还是自己。
+  const [ask, say] = ['服务器每周重启一次吗。', '服务器每周重启一次。'];
+  for (const form of ['段落', '列表项', '一段里的句子']) assert.equal(goes(doc(form, [ask, b, c, say]), doc(form, [say, b, c, '服务器每周重启一次哦。']), ask)?.replace(/。$/, ''), '服务器每周重启一次', form);
+});
+
 test('随机：删掉一处、别处随便补半句或改几个字，从不挂到别的话上；没删的都还在自己那一处', () => {
   const { next, int: pick } = random(20);
   for (let round = 0; round < 600; round += 1) {
