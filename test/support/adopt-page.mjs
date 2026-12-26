@@ -262,9 +262,13 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
         await waitFor(async () => {
           await doc.flush();
           const now = await snapshot();
-          const same = sync.caughtUp() && link.capability.version() === now.version && core.canonicalValuesEqual(Object.fromEntries(sync.documents()), Object.fromEntries(now.documents.map(({ path, data }) => [path, data])));
+          const stored = Object.fromEntries(now.documents.map(({ path, data }) => [path, data]));
+          const same = sync.caughtUp() && link.capability.version() === now.version && core.canonicalValuesEqual(Object.fromEntries(sync.documents()), stored);
+          // 垫着的便签被别人挪了：贴纸画着的先跟过去，过一两秒才存（live-board.ts）。没存完不算停下来，这一笔晚到会盖掉后面写的。
+          const place = (one) => [one?.x, one?.y, one?.on].map((value) => value ?? null);
+          const followed = doc.content().elements.every((one) => one.type !== 'sticker' || core.canonicalValuesEqual(place(one), place(stored[`elements/${one.id}`])));
           const { running, timer, learning, adopting, state } = panel.open ?? {};
-          return same && !running && !timer && !learning && !adopting && (state?.problem ?? null) === null;
+          return same && followed && !running && !timer && !learning && !adopting && (state?.problem ?? null) === null;
         }, '停下来', 8000);
       },
       /**
