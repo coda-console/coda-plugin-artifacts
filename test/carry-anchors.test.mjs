@@ -83,14 +83,14 @@ function pageOn(env, initial) {
 }
 
 for (const [how, change] of [['字和那本最后一版一样，不出新版', (text) => text], ['这里又改过，接来以后补一版', (text) => `刚合并过来。\n${text}`]]) {
-  for (const [whose, off] of [['落下两版', 0], ['落下两版，照的那一版也没对准（从前的版本写的）', 3]]) {
+  for (const [whose, late, off] of [['落下两版', true, 0], ['落下两版，照的那一版也没对准（从前的版本写的）', true, 3], ['没落下，只是没对准', false, 3]]) {
     test(`接来的账${whose}：照抄来的记录对准、补齐，页面头一次取清单就照模块的位置；${how}`, async (t) => {
       const env = await desk(t);
       await env.leave();
-      const early = JSON.parse(env.early); // 后两版没来得及记进账
-      assert.ok(early.followed < (await env.lines('s1')), '账真的落在后面');
-      early.threads[0].location.text.start += off;
-      await writeFile(env.ledger('s1'), JSON.stringify(early));
+      const ledger = JSON.parse(late ? env.early : await readFile(env.ledger('s1'), 'utf8')); // 落下的：后两版没来得及记进账
+      assert.equal(ledger.followed < (await env.lines('s1')), late);
+      ledger.threads[0].location.text.start += off;
+      await writeFile(env.ledger('s1'), JSON.stringify(ledger));
       const text = change(env.final);
       await writeFile(env.files.s2, text);
       await env.open('s2');
