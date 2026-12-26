@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pieces } from '../plugin/lib/html/pieces.mjs';
 import { htmlKit } from '../plugin/lib/proposal/kits/html.mjs';
-import { onlyReached } from '../plugin/lib/proposal/reach.mjs';
+import { onlyReached, pulledIn } from '../plugin/lib/proposal/reach.mjs';
 import { html } from '../plugin/view/host/formats/html.mjs';
 import { random } from './support/random.mjs';
 
@@ -13,8 +13,16 @@ const docs = (text) => ({ [PATH]: { text } });
 const kitOf = (text) => htmlKit({ docs: docs(text) });
 const textOf = (changes) => changes[PATH]?.text;
 const { pieces: given } = await html.proposal();
-/** 「采纳」写下去以后的整份：`own` 是拨到的取值算出来的，`probes` 是拨过的控件换了值算出来的几份。 */
-const adopted = (now, own, probes) => textOf(onlyReached(docs(now), docs(own), probes.map(docs), { pieces })) ?? now;
+/**
+ * 「采纳」写下去以后的整份，和视图一样两步：按段归（onlyReached），再核对拨动了的都在里面（pulledIn）。`own` 是拨到的取值
+ * 算出来的，`probes` 是拨过的控件换了值算出来的几份，头一份是放回原处的。`missed` 收到没写进去时要说的控件名。
+ */
+function adopted(now, own, probes, missed = []) {
+  const kept = onlyReached(docs(now), docs(own), probes.map(docs), { pieces });
+  const after = pulledIn(docs(now), kept, docs(own), docs(probes[0]), [['拨的', probes.map(docs)]], { pieces });
+  missed.push(...after.missed);
+  return textOf(after.changes) ?? now;
+}
 
 test('网页的格式说明给了切法；切出来的段拼回去一个字不差', () => {
   assert.equal(given, pieces);
@@ -74,8 +82,8 @@ test('人在同一行里改过别的：改字的控件只换字，同一个标�
 test('人在那一行里删掉、加上过声明：不写出缺胳膊少腿的样式，没拨的照现在的', () => {
   const rule = (gap, pad) => `<style>.a{margin:${gap}px;padding:${pad}px}</style>`;
   const [own, still] = [rule(16, 24), rule(16, 16)];
-  // 删掉了拨过的那一条：认不准接在哪，整行照现在的。
-  assert.equal(adopted('<style>.a{margin:40px}</style>', own, [still]), '<style>.a{margin:40px}</style>');
+  // 删掉了拨过的那一条：这一次正拨着它，补回来。
+  assert.equal(adopted('<style>.a{margin:40px}</style>', own, [still]), '<style>.a{margin:40px; padding: 24px}</style>');
   // 加了一条别的：拨过的照写，加的那条和改过的外边距留着。
   assert.equal(adopted('<style>.a{margin:40px;color:red;padding:16px}</style>', own, [still]), '<style>.a{margin:40px;color:red;padding:24px}</style>');
   // 加在后面。
@@ -167,7 +175,9 @@ test('一行里挨着几个一样样子的元素：删掉、复制过一个也�
 test('几 MB 挤成一行的网页：大段换掉也不报错，认得的写上，别的不动', () => {
   const rule = (i, pad) => `.c${i}{margin:8px;color:red;padding:${pad}px}`;
   const page = (pad, swapped) => `<style>${Array.from({ length: 60_000 }, (_, i) => (swapped && i > 10_000 && i < 50_000 ? `.z${i}{top:${i}px}` : rule(i, pad))).join('')}</style>`;
-  assert.equal(adopted(page(8, true), page(16, false), [page(8, false), page(24, false)]), page(16, true));
+  // 这里算的底故意和现在的对不上，只看一段段归那一步扛不扛得住。
+  const merged = onlyReached(docs(page(8, true)), docs(page(16, false)), [page(8, false), page(24, false)].map(docs), { pieces });
+  assert.equal(textOf(merged), page(16, true));
 });
 
 // 采纳过一次（内边距乘二、有时给第一条规则添一条声明），人接着手改；这时算的底是「把那次采纳退掉」的现在这一份，
@@ -215,5 +225,91 @@ test('随机：采纳过、人又手改过，再采纳一次', () => {
     const note = `种子 ${seed}（${layout}，${added ? '添了声明' : '没添'}）：${JSON.stringify(now)}`;
     if (added) assert.equal(loose(got), loose(want), note);
     else assert.equal(got, want, note);
+  }
+});
+
+// ---- 这一次拨动了的一定写进去（pulledIn） ----
+
+const rule = (css) => `<style>\n${css}\n</style>\n<p class="card">甲</p>\n`;
+const radius = (text, value) => kitOf(text).set('.card', 'border-radius', `${value}px`)[0]?.patch.text ?? text;
+/** 只拨了圆角：算出来的是 `value`，放回原处的是 0。 */
+const pull = (now, value = 12, missed = []) => adopted(now, radius(now, value), [radius(now, 0), radius(now, 30)], missed);
+
+test('拨动了的那条声明现在这一份里没有：补上，写法和现成算法一样', () => {
+  const cases = [
+    '.card { color: #333; font-size: 16px }',
+    '.card {\n  color: #333;\n  font-size: 16px;\n}',
+    '.card{color:#333}.other{margin:4px}',
+    '.card { color: #333 }\n.card { font-size: 16px }',
+    '.card { color: #333 }\n@media (max-width:600px) { .card { color: #000 } }',
+    '.other { margin: 4px }\n.card { content: "}"; color: red /* ; border-radius: 9px */ }\n.x { top: 1px }',
+  ];
+  for (const css of cases) assert.equal(pull(rule(css)), radius(rule(css), 12), css);
+});
+
+test('写着的换值，不另添一条；人在后面加的、别处的都不动', () => {
+  assert.equal(pull(rule('.card { border-radius: 4px; margin: 8px }')), rule('.card { border-radius: 12px; margin: 8px }'));
+  assert.equal(pull(rule('.card { margin: 8px; border-radius: 4px }\n.other { border-radius: 4px }')), rule('.card { margin: 8px; border-radius: 12px }\n.other { border-radius: 4px }'));
+});
+
+test('没再动过的控件那一条，人删掉了就不补回来', () => {
+  const now = rule('.card { color: #333 }');
+  // 算出来的和放回原处的都带着它（这一次没拨它）：一样的，不算。
+  assert.equal(adopted(now, radius(now, 12), [radius(now, 12), radius(now, 30)]), now);
+});
+
+test('行内 style 里补声明：认得准是哪一个就补上，认不准的说出来、不写', () => {
+  const page = (style) => `<p class="card" style="${style}">甲</p>\n`;
+  const [own, still] = [page('color: red; border-radius: 12px'), page('color: red; border-radius: 0px')];
+  const missed = [];
+  assert.equal(adopted(page('color: red'), own, [still], missed), page('color: red; border-radius: 12px'));
+  assert.deepEqual(missed, []);
+  // 空的 style="" 里没有可接的地方。
+  assert.equal(adopted(page(''), page('border-radius: 12px'), [page('border-radius: 0px')], missed), page(''));
+  assert.deepEqual(missed, ['拨的']);
+});
+
+test('改的字写不进去时说出来', () => {
+  const missed = [];
+  const page = (words, extra = '') => `<p>${words}</p>${extra}\n`;
+  // 人把那段字删了：没处放。
+  assert.equal(adopted('<i></i>\n', page('新的字'), [page('旧的字')], missed), '<i></i>\n');
+  assert.deepEqual(missed, ['拨的']);
+});
+
+test('要补的规则现在没有了：照现成算法添在最后一个 <style> 末尾', () => {
+  const [now, gone] = [rule('.card { color: #333 }\n.other { top: 1px }'), rule('.other { top: 1px }')];
+  const own = (value) => radius(now, value);
+  const got = adopted(gone, own(12), [own(0)]);
+  assert.equal(kitOf(got).value('.card', 'border-radius'), '12px');
+  assert.ok(got.includes('.other { top: 1px }'));
+});
+
+// 几个控件各管几处，规则里原来多半没有那一条；一部分规则人增删改过。只拨几个，结果和「现成算法在现在这份上只做拨的那几个」
+// 读出来一样，别的声明一个不变。
+test('随机：拨动了的声明都在，没拨的一处不变', () => {
+  const VALUES = { margin: (i) => `${4 + i}px`, padding: (i) => `${8 + i}px`, color: (i) => `#${100 + i}`, 'border-radius': (i) => `${i}px`, 'line-height': (i) => `1.${i}` };
+  const PROPS = Object.keys(VALUES);
+  for (let seed = 1; seed <= 300; seed += 1) {
+    const { int, pick, next } = random(seed);
+    const [open, gap, close, colon, join, eol] = pick([[' { ', '; ', ' }', ': ', '\n', '\n'], ['{', ';', '}', ':', '', '\n'], [' {\n  ', ';\n  ', ';\n}', ': ', '\n', '\r\n'], [' { ', '; ', '; }', ': ', '\n', '\n']]);
+    const rules = Array.from({ length: 1 + int(4) }, (_, i) => ({ name: `.c${i}`, props: PROPS.filter(() => next() < 0.4) })).map((one) => ({ ...one, props: one.props.length ? one.props : ['margin'] }));
+    const css = rules.map(({ name, props }) => `${name}${open}${props.map((prop) => `${prop}${colon}${VALUES[prop](50)}`).join(gap)}${close}`).join(join);
+    const now = `<style>${css}</style>\n<p>字</p>\n`.replaceAll('\n', eol);
+    const controls = [...PROPS].sort(() => next() - 0.5).slice(0, 3).map((prop) => ({ prop, on: rules.filter(() => next() < 0.6).map((one) => one.name) }));
+    for (const one of controls) if (one.on.length === 0) one.on = ['.c0'];
+    const moved = controls.slice(0, 1 + int(2));
+    const run = (values) => {
+      const kit = kitOf(now);
+      return kit.merge(...controls.flatMap((one, at) => (values[at] === null ? [] : one.on.map((name) => kit.set(name, one.prop, VALUES[one.prop](values[at]))))))[0]?.patch.text ?? now;
+    };
+    const value = (turned, other) => controls.map((one) => (moved.includes(one) ? turned : other));
+    // 没拨的控件停的地方和页面上写着的不一样（量得不准、人改过）。
+    const own = run(value(7, 3));
+    const want = run(controls.map((one) => (moved.includes(one) ? 7 : null)));
+    const missed = [];
+    const got = adopted(now, own, [run(value(1, 3)), run(value(2, 3))], missed);
+    const read = (text) => rules.map(({ name }) => PROPS.map((prop) => kitOf(text).value(name, prop)));
+    assert.deepEqual([read(got), missed], [read(want), []], `种子 ${seed}：${JSON.stringify(now)} → ${JSON.stringify(got)}`);
   }
 });

@@ -1613,5 +1613,6 @@ export function htmlKit(artifact, inherited) {
   // 装入那一次时限宽（2 秒），拖动时每次只有 250 毫秒：能先做的在这里做掉。
   if (!inherited) for (const rule of table().rules) for (const decl of rule.decls) decl.colors = colorsIn(decl);
 
-  return { text, vars, rules, sources, value, number, set, scale, leading, recolor, contrast, readable, legible, replace, wording, merge, after, ladder, clamp, settle };
+  // 认出来的样式和正文（lib/html/pulled.mjs 用；不是给 compute 的方法）。
+  return { [Symbol.for('coda.html.parsed')]: table, text, vars, rules, sources, value, number, set, scale, leading, recolor, contrast, readable, legible, replace, wording, merge, after, ladder, clamp, settle };
 }

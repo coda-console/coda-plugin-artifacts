@@ -47,6 +47,8 @@ export interface PanelState {
   skipped: number;
   /** Something was left as it is that may be the moved controls' to change: a setting that would tell could not be worked out. */
   vague: boolean;
+  /** The controls moved this time of which something could not be written: they are not recorded as adopted. */
+  missed?: readonly string[];
   news: string | null;
   problem: string | null;
   /** Adoptions sent of which it is not known yet whether they went in. */
@@ -74,7 +76,7 @@ export interface PanelState {
 }
 
 /** No effect is drawn, and there is nothing to say about one. */
-const NO_EFFECT = { ready: false, skipped: 0, vague: false } as const;
+const NO_EFFECT = { ready: false, skipped: 0, vague: false, missed: undefined } as const;
 
 export const defaultsOf = (proposal: Proposal): ProposalInputs => Object.fromEntries(proposal.controls.map((control) => [control.id, control.value]));
 /**
@@ -819,6 +821,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       }
       let changes = format.overNow(effect.changes, start, now);
       let vague = false;
+      let missed: string[] = [];
       if (following) {
         const reached = await this.reached(host, changes, inputs, start, now);
         if (overtaken()) return;
@@ -826,15 +829,18 @@ export class ProposalPanel<A extends AdoptionOf> {
           this.again = true;
           return;
         }
-        ({ changes, vague } = reached);
+        ({ changes, vague, missed } = reached);
       }
       // Tried on opening and nothing would change: as if it had not been.
       if (trial && Object.keys(changes).length === 0) return;
       if (trial) this.offered = this.state.inputs;
       this.seen(changes);
-      this.shown = { changes, inputs, over: now };
+      // What is recorded as adopted: a control of which something could not be written stays where it rested.
+      const rest = restOf(this.proposal, this.state.adopted, this.state.measured);
+      const recorded = missed.length > 0 ? { ...inputs, ...Object.fromEntries(missed.map((control) => [control, rest[control]!])) } : inputs;
+      this.shown = { changes, inputs: recorded, over: now };
       format.show(changes, now);
-      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, vague, problem: null });
+      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, vague, missed: missed.length > 0 ? missed : undefined, problem: null });
       if (trial) this.putForward();
     } catch (error) {
       // Given up for a newer one, or with the panel: there is nothing to say about it.
@@ -853,31 +859,35 @@ export class ProposalPanel<A extends AdoptionOf> {
    * the artifact has it. So a control nobody moved never takes back what was changed by hand, however roughly it was
    * measured. `vague`: some of what is left may be theirs all the same, there was no telling.
    */
-  private async reached(host: ProposalsCapability, changes: ProposalChanges, inputs: ProposalInputs, start: Start<A>, now: ProposalArtifact): Promise<{ changes: ProposalChanges; vague: boolean }> {
+  private async reached(host: ProposalsCapability, changes: ProposalChanges, inputs: ProposalInputs, start: Start<A>, now: ProposalArtifact): Promise<{ changes: ProposalChanges; vague: boolean; missed: string[] }> {
     const { format } = this.deps;
     const { id, controls } = this.proposal;
     const touched = new Set(this.state.touched);
     const moved = controls.map((control) => control.id).filter((control) => touched.has(control));
     // All of it moved: all of it is theirs.
-    if (moved.length === controls.length) return { changes, vague: false };
+    if (moved.length === controls.length) return { changes, vague: false, missed: [] };
     const rest = restOf(this.proposal, this.state.adopted, this.state.measured);
     const settle = format.settle ? { settle: format.settle } : {};
     const probes: ProposalChanges[] = [];
-    const probe = async (at: ProposalInputs, quiet: boolean): Promise<void> => {
+    const probe = async (at: ProposalInputs, quiet: boolean): Promise<ProposalChanges> => {
       const effect = await host.compute(id, at, start.artifact, { ...settle, quiet });
-      probes.push(format.overNow(effect.changes, start, now));
+      const over = format.overNow(effect.changes, start, now);
+      probes.push(over);
+      return over;
     };
     // Two that do the same show nothing one at a time: put back alone, the other one still does it. And without this one
     // there is no telling what moving them did: better no effect than a part of one.
     const still = { ...inputs, ...Object.fromEntries(moved.map((control) => [control, rest[control]])) };
-    if (!sameJson(still, inputs)) await probe(still, false);
+    // Where `still` differs is what this time's moves ask to have written; `by` says which of it is whose.
+    const rested = sameJson(still, inputs) ? null : await probe(still, false);
+    const by: Array<[string, ProposalChanges[]]> = moved.map((control) => [control, []]);
     let untold = false;
-    for (const control of moved) {
+    for (const [control, own] of by) {
       for (const value of host.others(id, control, inputs, rest)) {
         const at = { ...inputs, [control]: value };
         if (sameJson(at, still)) continue;
         try {
-          await probe(at, true);
+          own.push(await probe(at, true));
         } catch (error) {
           const { code } = (error ?? {}) as { code?: string };
           if (code === 'superseded' || code === 'closed') throw error;
@@ -887,11 +897,11 @@ export class ProposalPanel<A extends AdoptionOf> {
         }
       }
     }
-    const { changes: kept, left } = await host.only(now.docs, changes, probes);
+    const { changes: kept, left, missed = [] } = await host.only(now.docs, changes, probes, rested ? { still: rested, by: by.filter(([control]) => !sameJson(inputs[control], rest[control])) } : undefined);
     const vague = untold && left;
-    if (!format.settle) return { changes: kept, vague };
+    if (!format.settle) return { changes: kept, vague, missed };
     const { changes: settled } = format.settle(new Map(Object.entries(now.docs)), new Map(Object.entries(kept)));
-    return { changes: Object.fromEntries(settled) as ProposalChanges, vague };
+    return { changes: Object.fromEntries(settled) as ProposalChanges, vague, missed };
   }
 
   /**
