@@ -12,7 +12,7 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/collab/NearCard.tsx` | 转屏那一刻量到的还是网页转以前报的位置，会以为没盖住。转过以后一秒之内位置又变了就再量一次；只管给了 `lift` 的（网页），白板、文档不变。路径相对 `packages/`。 |
+| `editor-kit/src/collab/NearCard.tsx`、`html-editor/src/RemarksView.tsx` | 转屏那一刻量到的还是网页转以前报的位置，会以为没盖住。网页报来新的位置再量一次，只量这一次（后面是人在滚）；整页自己挪的不算。白板、文档不给 `inside`，不变。路径相对 `packages/`。 |
 
 ## 2026-12-26：在网页自己的滚动框里滚出去的，也说往哪边滚
 
