@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import * as plugin from '../plugin/main.mjs';
+import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { ARTIFACT_KIND, BOARD_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { treeOf } from './support/carry-world.mjs';
 import { SAMPLE, mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
@@ -218,4 +219,81 @@ test('几个目录都开着：往前走的那一份能接，点了只换记录�
   assert.deepEqual(await again.talk(), ['open｜主目录里说的', 'open｜主目录里又说的']);
   assert.equal(await again.offered(), null);
   assert.deepEqual(await (await hold(env, 's1', file)).talk(), both, '工作树里的也还是自己的');
+});
+
+test('点之前面板、批注、走到第几版都读进过内存：点了以后全照接来的那一本，接着写也不混进旧的', async (t) => {
+  const env = await world(t);
+  const file = 'docs/发布计划.md';
+  const { start, words } = FORMATS[file];
+  await mkdir(join(env.main, 'docs'));
+  await writeFile(join(env.main, file), start);
+  await git(env.main, 'add', '-A');
+  await git(env.main, 'commit', '-qm', '计划');
+  const [first, second] = [await env.tree('one'), await env.tree('two')];
+  env.enter('s1', first);
+  env.enter('s2', second);
+  await env.boot();
+  const panels = async (one) => (await env.ask('GET', `/files/${one.id}/proposals`)).proposals.map((panel) => panel.title);
+  const old = await hold(env, 's1', file);
+  const talk = await old.say('松一点行不行'); // 不指着字的，账上不记跟到第几版
+  await old.edit(words[0], words[1]);
+  await env.tool(ARTIFACT_KIND, 'propose', { file, thread: talk.id, title: '松紧', compute: '() => []', controls: [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 80, value: 24 }] }, 's1');
+  assert.deepEqual(await panels(old), ['松紧']);
+
+  const final = await readFile(join(first, file), 'utf8');
+
+  // 另一个工作树里，文件在外面改过好多回：版本号走得比那一本远，批注和面板都读过（都是空的）。最后改成和那边一样，接上以后不会再出一版
+  const next = await hold(env, 's2', file);
+  for (let n = 1; n <= 8; n += 1) {
+    await writeFile(join(second, file), n < 8 ? `${start}外面改 ${n}\n` : final);
+    await plugin.buffer.snapshot(next.id, { checkDisk: true });
+  }
+  assert.ok(await plugin.buffer.version(next.id) >= 8);
+  assert.deepEqual([await next.talk(), await panels(next)], [[], []]);
+
+  await next.carry();
+  assert.equal(await plugin.buffer.version(next.id), await plugin.buffer.version(old.id), '版本号照接来的那一本');
+  assert.deepEqual([await next.talk(), await panels(next)], [['open｜松一点行不行｜松紧'], ['松紧']]);
+
+  // 走到第几版还记着旧那本的话，新写的一条会以为后面几版都跟过了，停在原处
+  const here = await readFile(join(second, file), 'utf8');
+  const at = here.indexOf('先备份');
+  const { thread } = await env.ask('POST', `/files/${next.id}/comments/create`, { anchor: '', label: '先备份', location: { text: makeAnchor(here, at, at + 3) }, text: '这里', session: 's2' });
+  await next.edit('# 发布计划', '# 今年的发布计划');
+  const placed = async () => (await next.threads()).find((one) => one.id === thread.id).location.text;
+  assert.deepEqual([(await placed()).quote, (await placed()).start], ['先备份', at + 3]);
+  // 面板接着能改，写进的是接来的那一本；换一个进程还在
+  await env.tool(ARTIFACT_KIND, 'propose', { file, thread: talk.id, title: '再松一点', compute: '() => []', controls: [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 80, value: 40 }] }, 's2');
+  const now = await panels(next);
+  assert.ok(now.includes('再松一点'));
+  await env.boot();
+  assert.deepEqual(await panels(next), now);
+  assert.deepEqual(await panels(old), ['松紧'], '那边的不变');
+});
+
+test('重启以后页面先读批注和面板、再载入文件：载入时接上了，先读到的空的不算数', async (t) => {
+  const env = await world(t);
+  const file = 'docs/发布计划.md';
+  const { start, words } = FORMATS[file];
+  await mkdir(join(env.main, 'docs'));
+  await writeFile(join(env.main, file), start);
+  await git(env.main, 'add', '-A');
+  await git(env.main, 'commit', '-qm', '计划');
+  const first = await env.tree('one');
+  env.enter('s0', env.main);
+  env.enter('s1', first);
+  await env.boot();
+  const main = await hold(env, 's0', file); // 登记过，什么也没做
+  const old = await hold(env, 's1', file);
+  const talk = await old.say('松一点行不行');
+  await old.edit(words[0], words[1]);
+  await env.tool(ARTIFACT_KIND, 'propose', { file, thread: talk.id, title: '松紧', compute: '() => []', controls: [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 80, value: 24 }] }, 's1');
+  const said = await old.talk();
+  await git(first, 'commit', '-qam', '改');
+  await env.boot();
+  await git(env.main, 'merge', '-q', '--ff-only', 'one');
+  const panels = async () => (await env.ask('GET', `/files/${main.id}/proposals`)).proposals.map((panel) => panel.title);
+  assert.deepEqual([await main.talk(), await panels(), plugin.buffer.loaded()], [[], [], []]);
+  await env.ask('GET', `/files/${main.id}/snapshot`);
+  assert.deepEqual([await main.talk(), await panels()], [said, ['松紧']]);
 });
