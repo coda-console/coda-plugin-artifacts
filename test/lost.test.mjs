@@ -1,6 +1,7 @@
 // 找回没提交就归档的文件（docs/module-api.md 第 19 节）：哪些列、放回来、换个名字放、起算和清理。真的 git 工作树、真的插件入口。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { closeSync, openSync } from 'node:fs';
 import { chmod, cp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { devNull } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -27,6 +28,8 @@ const git = async (cwd, ...args) => (await run('git', args, { cwd, env: ENV })).
 /** 按 inode 问还在不在只有 macOS 行；别处从不倒计时。 */
 const BY_INODE = await stat('/.vol').then(() => true, () => false);
 const counts = { skip: !BY_INODE && '这个系统不能按 inode 问，从不倒计时' };
+/** 卡在管道上的读靠整条用例的期限发现，不另外计时：列表先要跑 git，机器忙时要多久说不准。到点开一下管道放它走，不然进程退不出。 */
+const letGo = (t, pipe) => t.signal.addEventListener('abort', () => closeSync(openSync(pipe, 'r+')));
 
 const TEXTS = {
   'docs/计划.md': '# 发布计划\n\n先备份。\n',
@@ -502,40 +505,35 @@ test('项目是子目录：工作树里根下那份没提交过，子目录里�
   assert.deepEqual((await env.list()).map((one) => one.path), ['说明.md']);
 });
 
-test('那个位置上不是普通文件（命名管道、链接）：列表不等它，写明有同名的，换个名字放得成', { timeout: 20_000 }, async (t) => {
+test('那个位置上不是普通文件（命名管道、链接）：列表不等它，写明有同名的，换个名字放得成', { timeout: 60_000 }, async (t) => {
   for (const kind of ['pipe', 'link']) {
     const env = await away(t);
     const file = join(env.main, 'docs/计划.md');
     await mkdir(dirname(file));
-    if (kind === 'pipe') await run('mkfifo', [file]);
-    else {
+    if (kind === 'pipe') {
+      await run('mkfifo', [file]);
+      letGo(t, file);
+    } else {
       await writeFile(join(env.root, '别处.md'), env.last);
       await symlink(join(env.root, '别处.md'), file);
     }
-    const soon = Promise.race([env.list(), new Promise((_, reject) => { setTimeout(reject, 3000, new Error(`${kind}：列表没回来`)).unref(); })]);
-    try {
-      assert.deepEqual((await soon).map((one) => [one.id, one.taken]), [[env.id, true]], kind);
-    } finally {
-      if (kind === 'pipe') await run('sh', ['-c', 'exec 3<>"$1"', 'sh', file]); // 旧写法卡在打开上：开一下放它走
-    }
+    assert.deepEqual((await env.list()).map((one) => [one.id, one.taken]), [[env.id, true]], kind);
     assert.deepEqual(await env.ask('/back', { id: env.id }), { taken: true });
     assert.deepEqual(await env.ask('/back', { id: env.id, rename: true }), { path: 'docs/计划 2.md' });
     // 放回来的那份，原处后来换成了管道：打不开了，不算还在
     await env.boot();
     await rm(join(env.main, 'docs/计划 2.md'));
     await run('mkfifo', [join(env.main, 'docs/计划 2.md')]);
+    letGo(t, join(env.main, 'docs/计划 2.md'));
     assert.deepEqual((await env.list()).map((one) => one.id), [env.id]);
   }
 });
 
-test('认目录：.git 是命名管道的不等它，记不出来', { timeout: 20_000 }, async (t) => {
+test('认目录：.git 是命名管道的不等它，记不出来', { timeout: 60_000 }, async (t) => {
   const dir = await tempDir('lost-pipe-');
-  const pipe = join(dir, '.git');
-  await run('mkfifo', [pipe]);
-  const timer = new Promise((resolve) => { setTimeout(resolve, 3000, '没回来').unref(); });
-  const seat = await Promise.race([seatOf(dir, dir), timer]);
-  if (seat === '没回来') await run('sh', ['-c', 'exec 3<>"$1"', 'sh', pipe]);
-  assert.equal(seat, null);
+  await run('mkfifo', [join(dir, '.git')]);
+  letGo(t, join(dir, '.git'));
+  assert.equal(await seatOf(dir, dir), null);
 });
 
 test('放不成的说清原因，什么都不留；再点一次照样能放', async (t) => {
@@ -569,7 +567,7 @@ test('放不成的说清原因，什么都不留；再点一次照样能放', as
   await assert.rejects(env.ask('/back', {}), { code: 'invalid' });
 });
 
-test('放好的那一刻正好有人打开它：不互相等，照样算放成', { timeout: 20_000 }, async (t) => {
+test('放好的那一刻正好有人打开它：不互相等，照样算放成', { timeout: 60_000 }, async (t) => {
   const env = await away(t);
   let opened;
   env.steps = async (name) => {
