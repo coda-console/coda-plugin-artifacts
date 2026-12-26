@@ -14,7 +14,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { compact, forgetLinks } from './blobs.mjs';
 import { fileDir, readMeta, sha256 } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
-import { CARRIED, WRITTEN, compactStateAt, forgetHistory, groupVersions, readHistory } from './history.mjs';
+import { CARRIED, WRITTEN, bookOf, compactStateAt, forgetHistory, groupVersions, readHistory } from './history.mjs';
 import { reachedAgent } from './items.mjs';
 import { append } from './jsonl.mjs';
 import { parseJson } from './json.mjs';
@@ -60,7 +60,7 @@ const stateFrom = (id, history, ledger, format) => ({
   history,
   format,
   ledger,
-  book: history.carried.at(-1)?.book ?? history.versions[0]?.entries[0].b ?? null,
+  book: bookOf(history),
   rev: ledger?.rev ?? 0,
   print: ledger ? printOf(ledger, format) : null,
   last: history.versions.findLast(isOwn)?.entries[0].b ?? null,

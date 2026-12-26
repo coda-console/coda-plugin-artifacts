@@ -25,7 +25,7 @@ import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mergePatch } from './buffer.mjs';
 import { BufferError } from './errors.mjs';
-import { readMeta, workspaceOf } from './files.mjs';
+import { readMeta, registeredFile, workspaceOf } from './files.mjs';
 import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
 import { boardFormat } from './formats/board.mjs';
 import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, isUploadSource, orderedIds, uploadSource } from './formats/board-elements.mjs';
@@ -182,10 +182,10 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       };
     },
     async write(input, session) {
-      // 给了 item：文件还没登记过就不可能有条目，登记、载入之前就拒绝（不留下登记、操作记录和快照）；登记过的先核对账，再载入。
+      // 给了 item：文件还没登记过就不可能有条目，登记、载入之前就拒绝（不留下登记、操作记录和快照，也不接别处的记录）；登记过的先核对账，再载入。
       if (input.item !== undefined) {
         parseItem(input.item);
-        const known = await recordedFile(input, session).catch((error) => {
+        const known = await registeredFile(host, state, { session, path: input.file }).catch((error) => {
           if (error.code !== 'not_found') throw error;
           throw new BufferError('not_found', `没有这个条目：${input.item}（${input.file} 还没有任何条目）`);
         });

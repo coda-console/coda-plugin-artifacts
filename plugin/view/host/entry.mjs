@@ -185,7 +185,7 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
  * target 是 { home: true } 或 { path }。每次挂载独占一个 signal，换之前先中止上一个。
  * setLeave 之后收到 context 也先交给离开检查；只有最后一个目标能经 go 生效。
  * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件；人又点了一次的除外：`opening` 是宿主给的编号，每点开一次换一个，
- * 别的原因重发时不变。画面上正是这一份（开着、正在开）就不动，不然当成新的一次。没有这个编号的旧宿主分不出是不是人点的，只在上次没打开成时再试。
+ * 别的原因重发时不变（正等着人答要不要离开的那一次也是，接着等）。画面上正是这一份（开着、正在开）就不动，不然当成新的一次。没有这个编号的旧宿主分不出是不是人点的，只在上次没打开成时再试。
  * start 拿到的 `at(real)`：开成了哪一份（模块认的路径），没开成给 null。
  */
 export function bindContexts(coda, start) {
@@ -229,6 +229,8 @@ export function bindContexts(coda, start) {
   const bind = ({ session, args, opening }) => {
     const file = args?.file;
     const path = pathOfInput(args?.path ?? (typeof file === 'string' ? file : file?.path));
+    const waiting = pending?.context;
+    if (waiting && opening !== undefined && waiting.opening === opening && waiting.session === session && waiting.path === path) return;
     if (active && active.session === session && active.path === path) {
       if (pending) {
         pending = null;

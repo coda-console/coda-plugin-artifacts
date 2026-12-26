@@ -19,7 +19,10 @@ function placeOf(dir) {
 /** 换过几回。读进内存之前记下，和读到的放在一起。 */
 export const turnOf = (dir) => dirs.get(dir)?.turn ?? 0;
 
-/** 正在换就等它换完（换成没换成都算完）。 */
+/**
+ * 正在换就等它换完（换成没换成都算完）。下面 writeIn、swapIn 直接写这一句，不叫它：没人在换时它们一次都不能让出，
+ * 不然同一拍里来的另一个会挤进「等完」和「登记、上锁」之间。
+ */
 export const swapped = async (dir) => {
   while (dirs.get(dir)?.swap) await dirs.get(dir).swap;
 };
@@ -29,7 +32,7 @@ export const swapped = async (dir) => {
  * `turn` 为 null 的是不照着旧内容写的（往后追加、登记）：正在换就等换完，写进新的那本。
  */
 export async function writeIn(dir, turn, write) {
-  if (turn === null) await swapped(dir);
+  while (turn === null && dirs.get(dir)?.swap) await dirs.get(dir).swap;
   const place = placeOf(dir);
   if (turn !== null && (place.swap || place.turn !== turn)) throw replaced();
   const run = (async () => write())(); // 上面核对完到登记之间没有等待
@@ -48,7 +51,7 @@ export async function writeIn(dir, turn, write) {
  * 以前读到的从这时起作废。没叫就是没换成，读到的照样算数。同一个目录一次只换一个。
  */
 export async function swapIn(dir, swap) {
-  await swapped(dir);
+  while (dirs.get(dir)?.swap) await dirs.get(dir).swap;
   const place = placeOf(dir);
   const { promise, resolve } = Promise.withResolvers();
   place.swap = promise;
