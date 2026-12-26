@@ -19,7 +19,8 @@ async function board(t) {
   const handler = filesHandler(buffer, createComments({ host: env.mock.host, state: env.state, buffer }), env.state);
   const { id: file } = await buffer.open({ session: 's1', path: 'board.board.json' });
   const put = async (card, html, more = {}) => (await buffer.write(file, [{ op: 'set', path: `elements/${card}`, data: { type: 'html', x: 0, y: 0, w: 300, h: 200, html, ...more } }], { actor: 'person', session: 's1' })).version;
-  const start = async (body) => (await request(handler, 'POST', '/cards/start', { file, run: RUN, ...body })).json();
+  let turn = 0;
+  const start = async (body) => (await request(handler, 'POST', '/cards/start', { file, run: RUN, turn: ++turn, ...body })).json();
   const get = async (path, method = 'GET') => {
     const response = await request(handler, method, path, method === 'POST' ? {} : undefined);
     return { status: response.status, head: Object.fromEntries(response.headers), text: await response.text() };

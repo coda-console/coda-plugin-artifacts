@@ -125,7 +125,7 @@ test('接能力的那一处几套都在：网页卡片向服务要地址，链�
   const { cards, links, localFiles } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
   await links.open({ kind: 'web', url: 'https://example.com/' });
   assert.deepEqual(opened, ['https://example.com/']);
-  const answer = await cards.start({ card: 'wh', run: 'pageaaaa', key: pageKey(PAGE), watching: [] });
+  const answer = await cards.start({ card: 'wh', run: 'pageaaaa', turn: 1, key: pageKey(PAGE), watching: [] });
   assert.match(answer.url, /\/cards\/wh\//);
   await assert.rejects(localFiles.readImage('/nowhere.png'), (error) => error instanceof ArtifactError);
 });
