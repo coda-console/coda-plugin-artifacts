@@ -17,6 +17,17 @@
 | `editor-kit/src/frame/inside.ts`、`inside-pick.ts` | 人停下来以后头一次总说眼前露着哪几样，空的也说：整屏都装在 `position: fixed` 一层里的网页，模块原来当没人开着。 |
 | `html-editor/src/focus.ts` | 网页没在跑时丢掉选着的几个字。 |
 
+## 2026-12-26：文档批注在哪是猜的，也标明
+
+原来的那几个字没了、重新打开后凭相近的字认到另一处时，文档和网页说同样的话、画同样的标记。只是显示，不存。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/maybe.ts`（新增）、`index.ts` | 「内容改过，可能是这一处」和空心标记的取值，从网页编辑器抽出来共用。 |
+| `html-editor/src/remarks.ts`、`skin.ts` | 改用共用的那一份，字和画面不变。 |
+| `markdown-editor/src/tracker.ts`、`keeper.ts` | 答得出现在指着的地方是不是猜的（`guessed`）；怎么认、存不存没变。 |
+| `markdown-editor/src/remarks.ts`、`titles.ts`、`RemarksView.tsx` | 猜的：页边标记画成空心的，气泡标题下面、写着的那个框下面、列表那一行写这一句。 |
+
 ## 2026-12-26：写批注、写回复带编号，回答丢了再点一次不会多出一条
 
 路径相对 `packages/`。

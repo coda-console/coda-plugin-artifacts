@@ -7,7 +7,7 @@ import { textTools } from '../plugin/view/host/capabilities/words.mjs';
 
 const SAID_NOTE = new URL('../vendor/open-artifacts/packages/editor-kit/src/collab/said-note.ts', import.meta.url).href;
 const load = editorSource({
-  'editor-kit/src/index': `export { saidNote } from '${SAID_NOTE}';`,
+  'editor-kit/src/index': `export { saidNote } from '${SAID_NOTE}'; export { MAYBE } from '${SAID_NOTE.replace('said-note', 'maybe')}';`,
   'whiteboard-editor/src/services/session': 'export const maybeSession = () => null;',
   'whiteboard-editor/src/state/looking-back': 'export const useLookingBack = {};',
   'whiteboard-editor/src/state/preferences': 'export const usePreferences = {};',

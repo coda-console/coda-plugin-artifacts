@@ -2258,6 +2258,50 @@ check('remark-whole', '对整份文档说的：从标题菜单进，列表里开
   await until('列表关了', async () => (await each('[data-comments-panel]')).length === 0);
 });
 
+check('remark-maybe', '批注那一行删了，重新打开后标到长得像的隔壁：标记画成空心的，气泡和列表里写明可能是；不存；原话写回来就去掉', async () => {
+  const [mine, near] = ['每周五交一次周报', '每周一交一次周报'];
+  const MAYBE = '内容改过，可能是这一处';
+  const name = await open(`# 安排\n\n- ${mine}\n- ${near}\n- 月底对账\n`);
+  const id = await remark(mine, '周报只留一次');
+  const kept = await quoteOf(name, id);
+  assert.equal(kept, mine);
+  /** 标记看得见的样子：圈、底、里面的头像。 */
+  const drawn = () => ev(`(() => { const node = ${ALL}('[data-mark="${id}"]')[0]; if (!node) return null; const parts = [node, ...node.children].map((one) => getComputedStyle(one));
+    return { ring: parts.some((one) => /rgb\\(124, 124, 131\\) 0px 0px 0px 2px inset/.test(one.boxShadow)), ground: parts[0].backgroundColor, face: parts.at(-1).visibility }; })()`);
+  const solid = await drawn();
+  assert.deepEqual([solid.ring, solid.face], [false, 'visible'], '说得准的是实心的');
+  await agent(name, `- ${mine}\n`, '');
+  await until('当场是没了', async () => (await markIds()).length === 0);
+  await visit(name);
+  await until('标在隔壁', async () => (await markIds()).includes(id));
+  assert.deepEqual(await drawn(), { ring: true, ground: 'rgba(255, 255, 255, 0.55)', face: 'hidden' });
+  const notes = () => each('[data-comment-card] [data-comment-note]');
+  const title = () => each('[data-comment-card] .cds-talk-where');
+  await pressMark(id);
+  await until('气泡里写着', async () => (await notes()).join() === MAYBE);
+  assert.deepEqual([await title(), await each('[data-comment-said]')], [[`「${near}」`], [`原来说的是「${mine}」`]]);
+  // 每一句都写得下，不出框、不叠在一起。
+  const lines = await each('[data-comment-card] :is(.cds-talk-head, [data-comment-said], [data-comment-note])', '(node) => { const { top, bottom } = node.getBoundingClientRect(); return { top, bottom, whole: node.scrollWidth <= node.clientWidth }; }');
+  assert.ok(lines.length === 3 && lines.every((one, n) => one.whole && (n === 0 || one.top >= lines[n - 1].bottom - 1)), JSON.stringify(lines));
+  await sleep(300);
+  await shot('maybe');
+  await fold();
+  await menu('全部批注');
+  const row = () => each('[data-comments-panel] .cds-talk-row-where');
+  await until('列表那一行也写着', async () => (await row()).join() === `「${near}」 · ${MAYBE}`);
+  await sleep(300);
+  await shot('maybe-row');
+  // 别处改了、又核对过一遍，账上还是原来那句。
+  await agent(name, '月底对账', '月底把账对一遍');
+  await sleep(1200);
+  assert.deepEqual([await quoteOf(name, id), await row()], [mine, [`「${near}」 · ${MAYBE}`]]);
+  await agent(name, `- ${near}\n`, `- ${mine}\n- ${near}\n`);
+  await until('原话回来，那一句没了', async () => (await row()).join() === `「${mine}」`);
+  await until('标记又是实心的', async () => JSON.stringify(await drawn()) === JSON.stringify(solid));
+  assert.equal(await quoteOf(name, id), mine);
+  return `原话「${mine}」一直在账上`;
+});
+
 check('remark-preview', '预览里也有标记、能点开；选中的字能对回源码就对准，对不上退到那一段', async () => {
   const name = await open(SAMPLE);
   const id = await remark('**导出**和*搜索*', '先做导出');

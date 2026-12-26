@@ -6,7 +6,7 @@
  * 线程的锚由模块跟着文件换；没发出去的草稿没人替它换，这里跟。草稿一直按起笔时的锚认（换了锚，留话框就
  * 当成另一处，光标会丢），现在指到哪另记，交的时候、存到这台设备上的时候才用。
  */
-import { createComments, createRestorePoints, followHref, localDrafts, watchAgentStatus, type CommentsController, type Draft, type DraftStore } from '@openartifactsai/editor-kit';
+import { createComments, createRestorePoints, followHref, localDrafts, MAYBE, watchAgentStatus, type CommentsController, type Draft, type DraftStore } from '@openartifactsai/editor-kit';
 import { watched, type Desk, type Old, type Panels, type Pointing, type Watched } from './desk.ts';
 import { createLooks } from './looks.ts';
 import { wholeOf, type Mark, type Page, type Rect, type Target } from './page.ts';
@@ -17,7 +17,7 @@ import { useWatched } from './watch.ts';
 
 export const NOTES = {
   drawn: '这是脚本画出来的，助手会照这几个字去找',
-  unsure: '内容改过，可能是这一处',
+  unsure: MAYBE,
   gone: '原来那一处没了',
 };
 export const WHOLE = { whole: '整个网页', say: '对整个网页说一句' };

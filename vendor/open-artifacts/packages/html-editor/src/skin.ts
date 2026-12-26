@@ -3,6 +3,8 @@
  * 画在网页上的几样长什么样：描边、空处的点、批注标记。画在框里（editor-kit 的 frame/inside.ts），认的名字见那边；页面自己的样式管不到那里，
  * 颜色写死：网页的底色我们不知道，深浅都要看得见，所以边外面垫一圈浅色。
  */
+import { MAYBE_MARK } from '@openartifactsai/editor-kit';
+
 const ACCENT = '#2563eb';
 /** 机器人头，16×16。 */
 const BOT = 'M7 1h2v2h3a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3zM4.7 7a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0zM9.1 7a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0z';
@@ -24,7 +26,7 @@ export const SKIN = `
 .mark[data-tone~=agent]>.dot::before{content:"";width:16px;height:16px;background:#c15f3c;clip-path:path(evenodd,"${BOT}")}
 .mark[data-tone~=draft]>.dot{background:${ACCENT}}
 .mark[data-tone~=resolved]>.dot{opacity:.6}
-.mark[data-tone~=unsure]>.dot,.mark.taken>.dot{background:rgba(255,255,255,.55);color:transparent;box-shadow:inset 0 0 0 2px #7c7c83}
+.mark[data-tone~=unsure]>.dot,.mark.taken>.dot{background:${MAYBE_MARK.background};color:transparent;box-shadow:${MAYBE_MARK.boxShadow}}
 .mark[data-tone~=unsure]>.dot::before,.mark.taken>.dot::before{visibility:hidden}
 .mark[data-tone~=open]>.dot{outline:2px solid ${ACCENT};outline-offset:1px}
 @media(pointer:coarse){.mark>.dot{width:26px;height:26px}}
