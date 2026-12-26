@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { entryOf, leaveNotice, reloader, STUCK_MS, STUCK_TEXT } from '../plugin/view/host/reload.mjs';
+import { createLink } from '../plugin/view/host/link.mjs';
 import { saveState } from '../plugin/view/host/save-state.mjs';
 
 const ENTRY = 'coda-view://view/view/index.html';
@@ -210,12 +211,13 @@ test('确认开着时「重新载入」（启动停住）：不被确认挡住�
 
 // 评审后的两条：等保存的「保存好了」只认保存状态的 unsaved()（这里直接用真的 saveState，不另记一套），「不再有待发的改动」不等于存下了。
 const withSaveState = () => {
+  const link = createLink();
   const state = saveState();
   const location = fakeLocation();
   const asked = [];
   const control = reloader({ location, entry: ENTRY, show: () => {}, ask: (one) => asked.push(one), unsaved: () => state.unsaved(), status: () => state.text() });
   const send = (...events) => {
-    for (const event of events) state.take(event);
+    for (const event of events) for (const one of link.take(event)) state.take(one);
     control.refresh();
   };
   const open = () => asked.at(-1);
@@ -327,7 +329,7 @@ test('等保存时晚到的旧快照、旧 status：不跳、不作废等待；�
 });
 
 // 评审：模块重启后，新纪元的回执先到，旧连接里缓冲的旧纪元事件（status、saved、change、快照、回执）后到：等保存的页面不跳，新纪元写回确认后才跳，只跳一次。
-test('等保存时新纪元的回执先到、旧纪元的事件后到：不回到旧纪元，不提前跳；新纪元写回确认后才跳，只跳一次', async (t) => {
+test('等保存时新纪元的回执先到、旧纪元的事件后到：不提前跳；换过去、写回确认后才跳，只跳一次', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { state, location, control, send, open, choose } = withSaveState();
   send({ type: 'snapshot', epoch: 'e1', seq: 3, saved: true, problem: null }, { type: 'write-start' });
@@ -340,12 +342,13 @@ test('等保存时新纪元的回执先到、旧纪元的事件后到：不回�
     { type: 'saved', epoch: 'e1', seq: 10 },
     { type: 'change', epoch: 'e1', actor: 'person', seq: 11 },
     { type: 'snapshot', epoch: 'e1', seq: 12, saved: true, problem: null },
-    { type: 'write-end', receipt: { epoch: 'e1', seq: 13, documents: {} } },
   ]) {
     send(late);
     assert.equal(state.text(), '保存中', `${late.type} 之后：${state.text()}`);
     assert.deepEqual(location.calls, []);
   }
+  send({ type: 'snapshot', epoch: 'e2', seq: 0, saved: true, problem: null });
+  assert.deepEqual(location.calls, []);
   send({ type: 'saved', epoch: 'e2', seq: 2 });
   assert.deepEqual(location.calls, [['replace', ENTRY]]);
   send({ type: 'saved', epoch: 'e1', seq: 14 });

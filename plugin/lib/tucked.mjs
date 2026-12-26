@@ -2,8 +2,9 @@
 // { v: 1, <格式>: true, hinted: true }（`hinted`：iPhone 上「点空白处就回来」说过了，不分格式）
 // 没有这个文件、内容坏了就当没收着，下一次写出时整份换掉。一时读不出（打开的文件太多、没权限）的不能这样写：
 // 会把别的格式、说没说过一起丢掉。那一次不记，抛 unavailable；只是问的，当没收着。
-// 页面等不到回答就接着说下一次，前一次可能还在路上、晚到：每次带着页面的编号和第几次（page、turn），同一页同一种格式，听到过后面的，早的不写。
-// 两个窗口之间照旧后到的算。说到第几次只记在内存里（最近 MOST 页，同 cards.mjs），模块重启就忘了：那时才到的早的一次会照写。
+// 每次带着页面的编号和第几次（page、turn）：页面等不到回答会接着说下一次、或把这一次再说一遍。同一页同一种格式，听到过后面的，早的不写；
+// 同一次写成过，也不再写，不然会盖掉其间别的窗口记的。两个窗口之间照旧后到的算。
+// 说到第几次、写成了没有只记在内存里（最近 MOST 页，同 cards.mjs），模块重启就忘了：那时才到的会照写。
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
@@ -20,16 +21,7 @@ export function createTucked(state) {
   const path = () => join(state, TUCKED_FILE);
   // 读改写排成一队：两种格式同时写各自那一格，不互相盖掉。
   let queue = Promise.resolve();
-  const heard = new Map(); // 页面编号 → { 格式: 听到过的最后是第几次 }
-  /** 页面 `page` 的第 `turn` 次是不是晚到了；不是就记下。 */
-  const late = (page, format, turn) => {
-    const turns = heard.get(page) ?? {};
-    if (turn < (turns[format] ?? 0)) return true;
-    heard.delete(page);
-    heard.set(page, { ...turns, [format]: turn });
-    if (heard.size > MOST) heard.delete(heard.keys().next().value);
-    return false;
-  };
+  const heard = new Map(); // 页面编号 → { 格式: { turn（听到过的最后是第几次）, written（那一次写成了没有） } }
   const inTurn = (task) => {
     const run = queue.then(task);
     queue = run.catch(() => {});
@@ -57,10 +49,19 @@ export function createTucked(state) {
       if (numbered && (typeof page !== 'string' || !PAGE.test(page))) throw new BufferError('invalid', 'page 应为 8～32 个小写字母或数字');
       if (numbered && !(Number.isSafeInteger(turn) && turn > 0)) throw new BufferError('invalid', 'turn 应为从 1 往上加的序号');
       return inTurn(async () => {
-        if (numbered && late(page, format, turn)) return;
+        const mine = { turn, written: false };
+        if (numbered) {
+          const last = heard.get(page)?.[format];
+          if (last && (turn < last.turn || (turn === last.turn && last.written))) return;
+          const turns = { ...heard.get(page), [format]: mine };
+          heard.delete(page);
+          heard.set(page, turns);
+          if (heard.size > MOST) heard.delete(heard.keys().next().value);
+        }
         const stored = await read();
         stored[format] = tucked === true;
         await write(stored);
+        mine.written = true;
       });
     },
     hinted: () => inTurn(async () => (await glance()).hinted === true),

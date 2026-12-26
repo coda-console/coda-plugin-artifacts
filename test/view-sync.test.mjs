@@ -1,9 +1,14 @@
-// 批注的三份清单和各样操作接在「跟上」上（plugin/view/host/capabilities/comments.mjs，module-api.md 第 9、10 节）：
+// 批注的三份清单、版本列表和各样操作接在「跟上」上（plugin/view/host/capabilities/{comments,history}.mjs，module-api.md 第 9、10、12 节）：
 // 挂住一次不会不再更新；操作到时限就放开，没听到准话说不确定，做没做成看清单。件自己的规矩见 keep-up.test.mjs。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
+import { connectFocus } from '../plugin/view/host/capabilities/focus.mjs';
 import { connectHistory } from '../plugin/view/host/capabilities/history.mjs';
+import { connectFile } from '../plugin/view/host/capabilities/index.mjs';
+import { connectPage } from '../plugin/view/host/capabilities/page.mjs';
+import { connectPageWrite } from '../plugin/view/host/capabilities/page-write.mjs';
+import { connectText } from '../plugin/view/host/capabilities/text.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
 import { sleep, waitFor } from './support/mock-coda.mjs';
 
@@ -153,6 +158,246 @@ test('恢复版本：没有回答就到时限放开，说不确定，叫面板�
   capability.onChange(() => (told += 1));
   await assert.rejects(capability.restore(2, undefined, 3), { code: 'unavailable', message: /不确定恢复了没有/ });
   assert.equal(told, 1);
+});
+
+/** 接上版本，每次请求由测试答：asked[i] = { path, body, answer(回答), signal }。 */
+function versions(t, options) {
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', (url, { body, signal } = {}) => new Promise((resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason));
+    asked.push({ path: url.replace(/^.*\/history/, ''), body: body && JSON.parse(body), signal, answer: (value) => resolve(Response.json(value)) });
+  }));
+  const view = connectHistory({ id: 'f', session: 's1', ...options });
+  t.after(view.close);
+  return { ...view, asked };
+}
+const listing = (current) => ({ current, versions: [{ version: current, actor: 'person', session: 's1', changes: [] }] });
+const step = () => new Promise(setImmediate);
+
+test('版本列表：两份各自同时只问一趟；恢复的依据只往上走，先问的后到、恢复以前问的都不往回拉；换了纪元不算数', async (t) => {
+  const { capability, take, close, asked } = versions(t);
+  const based = async (answer) => {
+    const done = capability.restore(3);
+    await step();
+    const { body } = asked.at(-1);
+    asked.at(-1).answer(answer);
+    await done;
+    return body.current;
+  };
+  take({ type: 'snapshot', epoch: 'a' });
+  assert.equal(asked.length, 0, '没人要就不问');
+  const [own, all] = [capability.list(), capability.list({ scope: 'all' })];
+  asked[1].answer(listing(7));
+  await all;
+  asked[0].answer(listing(6));
+  assert.equal((await own).current, 6);
+  assert.equal(await based({ version: null, changed: [] }), 7);
+
+  const before = capability.list();
+  const again = capability.list();
+  const first = asked.at(-1);
+  assert.equal(asked.length, 4);
+  assert.equal(await based({ version: 8, changed: [] }), 7);
+  first.answer(listing(7));
+  await step();
+  assert.equal(await based({ version: null, changed: [] }), 8);
+  asked.find((one) => one !== first && one.path === '' && one.body.scope === 'session' && asked.indexOf(one) > 3).answer(listing(9));
+  assert.deepEqual([(await before).current, (await again).versions[0].current], [9, true], '路上又有人问：都等到后一趟');
+  assert.equal(await based({ version: null, changed: [] }), 9);
+
+  const crossing = capability.list();
+  const old = asked.at(-1);
+  take({ type: 'snapshot', epoch: 'b' });
+  assert.deepEqual([old.signal.aborted, old === asked.at(-1)], [true, false]);
+  await assert.rejects(capability.restore(3), { code: 'conflict', message: '请先刷新版本列表再恢复' });
+  asked.at(-1).answer(listing(2));
+  assert.equal((await crossing).current, 2);
+  take({ type: 'snapshot', epoch: 'b' });
+  assert.equal(await based({ version: null, changed: [] }), 2);
+
+  const closing = capability.list();
+  close();
+  assert.equal(asked.at(-1).signal.aborted, true);
+  await assert.rejects(closing, { code: 'unavailable' });
+});
+
+test('恢复的回执比路上那份列表先到：列表说的更新就照列表的；换了纪元才到的回执不算', async (t) => {
+  const { capability, take, asked } = versions(t);
+  const restore = async () => {
+    const done = capability.restore(3);
+    await step();
+    return { done, sent: asked.at(-1).body.current, answer: asked.at(-1).answer };
+  };
+  take({ type: 'snapshot', epoch: 'a' });
+  const listed = capability.list();
+  asked.at(-1).answer(listing(10));
+  await listed;
+  const first = await restore();
+  const crossing = capability.list();
+  const list = asked.at(-1);
+  first.answer({ version: 11, changed: [] });
+  await first.done;
+  list.answer(listing(12)); // 恢复以后别处又改了一版
+  await crossing;
+  const second = await restore();
+  assert.deepEqual([first.sent, second.sent], [10, 12]);
+
+  take({ type: 'snapshot', epoch: 'b' });
+  second.answer({ version: 13, changed: [] });
+  await second.done;
+  await assert.rejects(capability.restore(3), { code: 'conflict', message: '请先刷新版本列表再恢复' });
+});
+
+test('版本列表、取一版、比较：没有回答都到时限放开，再要一次照样去取；没人等着不自己再问', async (t) => {
+  const { capability, asked } = versions(t, { limit: LIMIT, readLimit: LIMIT });
+  const each = [() => capability.list(), () => capability.versionsAfter(0), () => capability.read(3, 'db/d'), () => capability.diff(3, 'db/d')];
+  await Promise.all(each.map((ask) => assert.rejects(ask(), { name: 'ArtifactError', code: 'unavailable' })));
+  assert.equal(asked.length, 4);
+  await sleep(300); // 头一次再试是 250 毫秒
+  assert.equal(asked.length, 4);
+  const later = capability.read(3, 'db/d');
+  asked.at(-1).answer({ documents: { d: 1 }, hashes: {} });
+  assert.equal(await later, '1');
+});
+
+test('取过的旧版本留着用；换了纪元就清掉，路上那一份也不算，重取', async (t) => {
+  const { capability, take, asked } = versions(t);
+  const answer = (text) => asked.at(-1).answer({ documents: { d: text }, hashes: {} });
+  const read = () => capability.read(3, 'db/d').then(JSON.parse);
+  take({ type: 'snapshot', epoch: 'a' });
+  const first = read();
+  answer('一');
+  await first;
+  take({ type: 'snapshot', epoch: 'a' }); // 又取了一份快照，没换纪元
+  assert.deepEqual([await read(), asked.length], ['一', 1]);
+  take({ type: 'snapshot', epoch: 'b' });
+  const crossing = read();
+  take({ type: 'snapshot', epoch: 'c' });
+  answer('二');
+  await step();
+  assert.equal(asked.length, 3);
+  answer('三');
+  assert.deepEqual([await crossing, await read(), asked.length], ['三', '三', 3]);
+});
+
+test('整份文件接起来：外壳和格式自己的几项听到的都是筛过的——早到的回执等快照、只交一次，过期的只说有结果了', async (t) => {
+  let epoch = 'a';
+  const streams = [];
+  const answers = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.endsWith('/snapshot')) return Response.json({ epoch, seq: 0, version: 1, documents: [], saved: true, problem: null });
+    if (url.includes('/events')) return new Response(new ReadableStream({ start: (stream) => streams.push(stream) }));
+    if (url.endsWith('/write') && answers.length > 0) return answers.shift();
+    if (url.endsWith('/write')) return Response.json({ epoch, seq: 1, version: 2, documents: {}, hashes: {} });
+    return Response.json({ rev: 0, threads: [], queue: [], items: [], proposals: [], point: null });
+  });
+  const halt = new AbortController();
+  t.after(() => halt.abort());
+  const heard = { shell: [], own: [] };
+  const note = (list) => (event) => ['snapshot', 'write-end', 'write-failed', 'change'].includes(event.type) && list.push([event.type, (event.receipt ?? event).epoch, event.turned ?? event.old ?? false]);
+  let text;
+  const file = await connectFile({
+    id: 'f', session: 's1', signal: halt.signal, report: note(heard.shell),
+    connect({ link, reportAs }) {
+      text = { link, report: reportAs('text') };
+      return { other: { take: (event) => link.take(event).forEach(note(heard.own)) } };
+    },
+  });
+  const both = (expected) => {
+    assert.deepEqual(heard, { shell: expected, own: expected });
+    heard.shell.length = heard.own.length = 0;
+  };
+  both([['snapshot', 'a', true]]);
+  await waitFor(() => streams.length === 1);
+  // 上一个纪元发出去的一批，换过去以后才被拒。
+  const refused = Promise.withResolvers();
+  answers.push(refused.promise);
+  const failing = assert.rejects(file.db.capability.write([{ op: 'delete', path: 'y' }]));
+  await waitFor(() => answers.length === 0);
+  const send = (event) => streams.at(-1).enqueue(new TextEncoder().encode(`${JSON.stringify(event)}\n`));
+  epoch = 'b'; // 模块重启了，页面还不知道
+  text.report({ type: 'write-end', left: text.link.era, receipt: { epoch: 'b', seq: 1 } });
+  send({ type: 'change', epoch: 'a', seq: 1, changes: {}, hashes: {} });
+  await waitFor(() => heard.shell.length > 0);
+  both([['change', 'a', false]]);
+  send({ type: 'reset', epoch: 'b', seq: 0 });
+  await waitFor(() => heard.shell.length > 1);
+  both([['snapshot', 'b', true], ['write-end', 'b', false]]);
+  refused.resolve(Response.json({ error: { code: 'conflict', message: '对不上' } }, { status: 409 }));
+  await failing;
+  both([['write-failed', undefined, true]]);
+  text.report({ type: 'write-end', receipt: { epoch: 'a', seq: 9 } });
+  both([['write-end', 'a', true]]);
+});
+
+const PATH = 'text/body';
+const wrote = (epoch, text) => ({ type: 'change', epoch, seq: 1, actor: 'agent', changes: { [PATH]: { text } }, hashes: { [PATH]: text } });
+const whole = (epoch, text) => ({ type: 'snapshot', epoch, seq: 0, version: 1, saved: true, problem: null, documents: [{ path: PATH, sha256: text, data: { text } }] });
+
+test('离开过的纪元晚到的事件，哪一项都不听', async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    asked.push(url.split('/').at(-1).split('?')[0]);
+    return Response.json({ rev: 0, threads: [], queue: [], point: null, documents: [] });
+  });
+  const signal = new AbortController();
+  t.after(() => signal.abort());
+  const link = createLink();
+  const common = { id: 'f', session: 's1', link, path: PATH, report() {}, signal: signal.signal };
+  const written = [];
+  const parts = {
+    comments: connectComments(common),
+    history: connectHistory(common),
+    focus: connectFocus({ ...common, view: 'v-1', page: undefined, coda: undefined }),
+    text: connectText(common),
+    page: connectPage({ ...common, frames: {} }),
+    writer: connectPageWrite({ ...common, request: async (_route, body) => (written.push(body.writes[0].ifMatch), { epoch: 'b', seq: 2, documents: {} }) }),
+  };
+  t.after(() => Object.values(parts).forEach((part) => part.close?.()));
+  const give = (event) => Object.values(parts).forEach((part) => part.take(event));
+  give(whole('a', '一'));
+  give(whole('b', '二'));
+  await sleep(300); // 版本面板停手 250 毫秒后通知
+  asked.length = 0;
+  let told = 0;
+  parts.history.capability.onChange(() => (told += 1));
+  give(wrote('a', '旧'));
+  for (const type of ['comments', 'queue', 'deliveries', 'focus']) give({ type, epoch: 'a', seq: 9 });
+  await sleep(300);
+  assert.deepEqual([asked, told, parts.text.raw(), parts.page.capability.file().text], [[], 0, '二', '二']);
+  await parts.writer.rewrite((now) => `${now}！`);
+  assert.deepEqual(written, ['二']);
+  give(wrote('b', '新'));
+  give({ type: 'comments', epoch: 'b', seq: 9 });
+  assert.deepEqual([asked.length > 0, parts.text.raw(), parts.page.capability.file().text], [true, '新', '新'], '现在的照听');
+});
+
+test('文字、网页的写报结果时带着出发时的纪元', async (t) => {
+  const answers = [];
+  const answer = () => new Promise((resolve, reject) => answers.push({ resolve, reject }));
+  t.mock.method(globalThis, 'fetch', () => answer());
+  const link = createLink();
+  const reports = [];
+  const common = { id: 'f', session: 's1', link, path: PATH, report: (event) => event.type.startsWith('write-') && reports.push([event.type, event.left?.aborted]) };
+  const text = connectText(common);
+  const writer = connectPageWrite({ ...common, request: answer });
+  for (const part of [text, writer]) part.take(whole('a', '一'));
+  const editor = { value: '一', text: () => editor.value, composing: () => false, apply() {}, step() {}, replace() {} };
+  const binding = text.capability.attach(editor);
+  editor.value = '一二';
+  binding.edited();
+  binding.flush();
+  const rewriting = writer.rewrite((now) => `${now}三`);
+  await waitFor(() => answers.length === 2);
+  link.take(whole('b', '一'));
+  const refusal = { error: { code: 'invalid', message: '不行' } };
+  answers[0].resolve(Response.json(refusal, { status: 400 }));
+  answers[1].reject(Object.assign(new Error('不行'), refusal.error));
+  await assert.rejects(rewriting);
+  await waitFor(() => reports.length === 4);
+  assert.deepEqual(reports, [['write-start', undefined], ['write-start', undefined], ['write-failed', true], ['write-failed', true]]);
+  binding.detach();
+  text.close();
 });
 
 test('关掉以后什么都不再取，也不再说', async (t) => {

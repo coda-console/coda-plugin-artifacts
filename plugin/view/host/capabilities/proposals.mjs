@@ -127,11 +127,10 @@ export function connectProposals({ id, session, link = createLink(), format, com
   const spans = new Map(); // 操作编号 → 那次采纳改到的几份文档 { before, after }
   let head; // 这一页手里的文档是第几版；模块不给版本号时一直是 undefined
   let log; // 快照里的版本记录编号：随依据交上去，版本记录换过、版本号又对上时模块认得出来
-  let position = null; // 手里的文档在事件流里的位置 { epoch, seq }
+  let at = -1; // 手里的文档在事件流里的位置（seq）
   let paths = new Set(); // 成为这一版的 change 里已经到了的路径；快照给的是全部，记为 null
-  let written = null; // 这一页自己写成的（回执带来的内容）最新一版 { epoch, version }
-  let newest = null; // 听说过的最新一版 { epoch, version }，不管从哪听说的
-  const past = new Set(); // 模块换过的进程（事件流的纪元）：它们迟到的回执说的不是现在的版本
+  let written = -1; // 这一页自己写成的（回执带来的内容）最新一版
+  let newest = -1; // 听说过的最新一版，不管从哪听说的
   let commits = 0;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -175,25 +174,20 @@ export function connectProposals({ id, session, link = createLink(), format, com
     waiting.add(check);
   }));
   const reached = (version) => until(() => head >= version, EVENT_LIMIT_MS);
-  // 这一页自己写成的都到了；等的时候模块换了进程，旧进程的就不用等了。
-  const settledIn = () => until(() => !written || ((written.epoch === undefined || written.epoch === position?.epoch) && head >= written.version), EVENT_LIMIT_MS);
+  // 这一页自己写成的都到了；等的时候模块换了进程，旧进程的就不用等了，新进程的等快照。
+  const settledIn = () => until(() => !link.ahead() && (written < 0 || head >= written), EVENT_LIMIT_MS);
 
   // 依据被拒，而手里已经是最新的：版本号按模块现在说的算。有新的事件在路上时不动，等它来。
   async function reread(ms) {
     try {
       const { epoch, seq, version } = await call(`${base}/snapshot`, undefined, { signal, limit: ms });
-      if (epoch === position?.epoch && seq === position.seq && Number.isInteger(version)) head = version;
+      const current = link.take({ type: 'read', epoch }).length > 0;
+      if (current && seq === at && Number.isInteger(version)) head = version;
     } catch {
       // 读不到、到时限没回答就维持原样：下一次提交再被拒时再问。
     }
   }
 
-  /** 听说有这一版；回答是不是头一次听说。 */
-  function hear(epoch, version) {
-    if (!Number.isInteger(version) || past.has(epoch) || (newest?.epoch === epoch && version <= newest.version)) return false;
-    newest = { epoch, version };
-    return true;
-  }
   // 撤掉了的采纳当没采纳过：清单里这一块不带「采纳过」，数也算回来。
   const standing = (one) => (revoked.has(one.id) && revoked.get(one.id) === one.adopted.at(-1)?.operation ? { ...one, adopted: [] } : one);
   const shelf = () => (listed && threads !== null ? panelShelf(proposals.map(standing), threads) : null);
@@ -212,26 +206,20 @@ export function connectProposals({ id, session, link = createLink(), format, com
     if (threads === null && !signal.aborted) heed(list);
   }, () => {});
 
-  function take(event) {
-    link.take(event);
+  function hear(event) {
+    if (event.old) return; // 旧进程的回执：说的不是现在的版本
     if (event.type === 'snapshot') log = event.log;
-    if (event.type === 'snapshot' && position && event.epoch !== position.epoch) {
-      // 模块换过进程：版本号从它的版本记录重新来，之前没记成的不算数。
-      head = undefined;
-      past.add(position.epoch);
-      past.delete(event.epoch);
-      if (written?.epoch !== event.epoch) written = null;
-    }
+    // 模块换过进程：版本号从它的版本记录重新来，之前没记成的不算数。
+    if (event.turned) [head, at, written, newest] = [undefined, -1, -1, -1];
     // 按版本记录认出的重发（recorded），内容是现在的，比那一批写成的 version 可能还新：依据要等的、文件到了的，都是 current 那一版。
-    const { epoch, version: made, current: version = made } = event.receipt ?? event;
-    const news = hear(epoch, version);
-    if (Number.isInteger(event.seq) && (event.epoch !== position?.epoch || event.seq > position.seq)) position = { epoch: event.epoch, seq: event.seq };
+    const { version: made, current: version = made } = event.receipt ?? event;
+    const known = version ?? -1;
+    const news = known > newest;
+    newest = Math.max(newest, known);
+    if (event.seq > at) at = event.seq;
     if (event.type === 'snapshot') wakeAll();
     else if (event.type === 'proposals') return list.nudge();
-    if (event.type === 'write-end') {
-      // 新进程的回执可以早于它的快照：记着，等快照。
-      if (Number.isInteger(version) && !past.has(epoch) && (written?.epoch !== epoch || version > written.version)) written = { epoch, version };
-    }
+    if (event.type === 'write-end') written = Math.max(written, known);
     let moved = false;
     if ((event.type === 'snapshot' || event.type === 'change') && Number.isInteger(event.version) && !(head > event.version)) {
       if (event.type === 'snapshot') paths = null;
@@ -239,9 +227,12 @@ export function connectProposals({ id, session, link = createLink(), format, com
       if (event.type === 'change') for (const path of Object.keys(event.changes)) paths?.add(path);
       moved = event.version !== head;
       head = event.version;
-      for (const check of [...waiting]) check();
     }
     if (moved || news) tell();
+  }
+  function take(event) {
+    link.take(event).forEach(hear);
+    for (const check of [...waiting]) check();
   }
 
   const find = (proposal) => {
@@ -354,7 +345,7 @@ export function connectProposals({ id, session, link = createLink(), format, com
       return going;
     },
     version: () => head,
-    isPast: (version) => newest !== null && newest.version > version,
+    isPast: (version) => newest > version,
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

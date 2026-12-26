@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { keepUp } from '../plugin/view/host/keep-up.mjs';
-import { createLink } from '../plugin/view/host/link.mjs';
+import { createLink, inOrder } from '../plugin/view/host/link.mjs';
 import { random } from './support/random.mjs';
 
 const settle = () => new Promise((done) => setImmediate(done));
@@ -53,6 +53,42 @@ test('认纪元：头一份快照和换了纪元说 turn，同一纪元又取了
   assert.equal(say(snapshot('b')), 'again');
   off();
   assert.equal(say(snapshot('c')), '');
+});
+
+const end = (epoch, more) => ({ type: 'write-end', receipt: { epoch, seq: 1 }, ...more });
+
+test('link 只交现在这个纪元的：离开过的不交，没见过的快照来以前也不交；换了的那份快照带 turned；谁来问、问几遍都一样', () => {
+  const link = createLink();
+  const kinds = (event) => link.take(event).map(({ type, turned }) => (turned ? `${type}!` : type)).join();
+  const change = (epoch) => ({ type: 'change', epoch, seq: 9 });
+  assert.equal(kinds(change('a')), '');
+  const first = snapshot('a');
+  assert.deepEqual([kinds(first), kinds(first), first.turned], ['snapshot!', 'snapshot!', undefined]);
+  assert.deepEqual([snapshot('a'), change('a'), change('b'), { type: 'read', epoch: 'b' }, { type: 'write-start' }, connection(true)].map(kinds), ['snapshot', 'change', '', '', 'write-start', 'connection']);
+  assert.equal(kinds(snapshot('b')), 'snapshot!');
+  assert.deepEqual([snapshot('a'), change('a'), change('b')].map(kinds), ['', '', 'change']);
+});
+
+test('写的结果：新纪元的回执压到快照后面；过期的带 old；没写成的按出发时的认；换了纪元才有回答的，照答的那个纪元算', () => {
+  const link = createLink();
+  const said = (event) => link.take(event).map((one) => [one.type, one.receipt?.epoch ?? one.epoch, one.old ?? false]);
+  const failure = (left) => ({ type: 'write-failed', left, error: { code: 'conflict' } });
+  link.take(snapshot('a'));
+  const { era: left } = link;
+  assert.deepEqual([said(end('a', { left })), said(failure(left)), link.ahead()], [[['write-end', 'a', false]], [['write-failed', undefined, false]], false]);
+  const early = end('c', { left });
+  assert.deepEqual([said(early), said(end('b', { left })), link.ahead()], [[], [], true]);
+  assert.deepEqual(said(snapshot('c')), [['snapshot', 'c', false], ['write-end', 'c', false], ['write-end', 'b', true]], '中间那个纪元的也交，不然那一次写永远没有结果');
+  assert.deepEqual([said(early), link.ahead(), left.aborted, link.era.aborted], [[], false, true, false], '压过的不交第二遍');
+  assert.deepEqual([said(end('a', { left })), said(end('a')), link.ahead()], [[['write-end', 'a', true]], [['write-end', 'a', true]], false]);
+  assert.deepEqual(said(end('b', { left })), [['write-end', 'b', true]]);
+  assert.deepEqual(said(end('c', { left })), [['write-end', 'c', false]]);
+  assert.deepEqual([said(failure(left)), said(failure(link.era))], [[['write-failed', undefined, true]], [['write-failed', undefined, false]]]);
+});
+
+test('按序号认先后：旧的不收，一样新的收；换了纪元从头认', () => {
+  const fresh = inOrder();
+  assert.deepEqual([{ seq: 5 }, { seq: 4 }, { seq: 5 }, { seq: 1, turned: true }, { seq: 0 }, { seq: 2 }].map(fresh), [true, false, true, true, false, true]);
 });
 
 test('同时只有一趟；路上变了几次，回来只再走一趟；都答了才算跟上', async (t) => {
@@ -182,6 +218,38 @@ test('说歇着的那种错不再试，变了也不试；有人等着的试一�
   assert.equal(trips.length, 4);
 });
 
+test('lazy：没人等着就不走，换了纪元、没成的也一样，一个定时器都不留；有人等着时和别的一样', async (t) => {
+  const { nudge, settled, link, trips, landed, tick, left } = line(t, { lazy: true });
+  nudge();
+  link.take(snapshot('a'));
+  assert.deepEqual([trips.length, left()], [0, 0]);
+  const waiting = settled();
+  nudge();
+  trips[0].answer('一');
+  await settle();
+  assert.equal(trips.length, 2, '路上又变了');
+  link.take(snapshot('b'));
+  assert.deepEqual([trips.length, trips[1].signal.aborted], [3, true]);
+  trips[2].answer('二');
+  await waiting;
+  await settled();
+  assert.deepEqual([landed, trips.length], [['一', '二'], 3]);
+  nudge();
+  const failing = assert.rejects(settled(), /断了/);
+  trips[3].fail(new Error('断了'));
+  await failing;
+  await tick(5000);
+  assert.deepEqual([trips.length, left()], [4, 0]);
+  let done = false;
+  settled({ through: true }).then(() => (done = true));
+  trips[4].fail(new Error('断了'));
+  await settle();
+  await tick(20);
+  trips[5].answer('三');
+  await settle();
+  assert.deepEqual([done, left()], [true, 0]);
+});
+
 test('through 等到成了为止；收下时出错算没成，收下时又变了再走一趟；run 当场抛错也算没成', async (t) => {
   let bad = 1;
   const landed = [];
@@ -243,7 +311,7 @@ test('关掉：等着的都抛，晚到的不收，之后不再走，一个定�
 });
 
 /**
- * 一份清单（拉）、一样最新的（报），走在会丢请求、丢回答、挂住、晚到、同一个请求到两遍、模块拒绝、写盘失败、断开重连、
+ * 一份清单（拉）、一样最新的（报）、一份有人要才拉的（lazy），走在会丢请求、丢回答、挂住、晚到、同一个请求到两遍、模块拒绝、写盘失败、断开重连、
  * 模块重启（没写成的号退回去）、页面重载的路上。停下来以后两头要一样。
  */
 async function round(seed) {
@@ -272,14 +340,16 @@ async function round(seed) {
   const open = () => {
     const view = `v${(views += 1)}`;
     const link = createLink();
-    const page = { link, shown: null, mine: 0, closed: false };
-    let flying = 0;
+    const page = { link, shown: null, mine: 0, closed: false, asking: 0 };
     let n = 0;
-    const each = (run) => (signal) => {
-      if (page.closed) wrong.push('关了还在走');
-      if ((flying += 1) > 2) wrong.push('同时不止一趟'); // 两条各一趟
-      signal.addEventListener('abort', () => (flying -= 1), { once: true });
-      return run();
+    const each = (run) => {
+      let flying = 0;
+      return (signal) => {
+        if (page.closed) wrong.push('关了还在走');
+        if ((flying += 1) > 1) wrong.push('同时不止一趟');
+        signal.addEventListener('abort', () => (flying -= 1), { once: true });
+        return run();
+      };
     };
     const common = { link, limit: 20, waits: [2, 4] };
     const pull = keepUp({ ...common, run: each(() => wire(() => ({ epoch: mod.epoch, list: mod.list }))), landed(answer) {
@@ -294,10 +364,29 @@ async function round(seed) {
         return {};
       });
     }) });
-    return Object.assign(page, { view, pull, push, close() {
+    let got;
+    const lazy = keepUp({ ...common, lazy: true, run: each(() => {
+      if (page.asking === 0) wrong.push('没人等着还在走');
+      return wire(() => ({ epoch: mod.epoch, list: mod.list }));
+    }), landed(answer) {
+      if (answer.epoch < now) wrong.push(`知道了 ${now}，还收下 ${answer.epoch} 的`);
+      got = answer.list;
+    } });
+    const ask = async (through) => {
+      page.asking += 1;
+      const before = mod;
+      const held = mod.list.length;
+      lazy.nudge();
+      await lazy.settled({ through }).then(() => {
+        if (mod === before && got.length < held) wrong.push('答的比问的时候还旧');
+      }, () => {});
+      page.asking -= 1;
+    };
+    return Object.assign(page, { view, pull, push, ask, got: () => got, close() {
       page.closed = true;
       pull.close();
       push.close();
+      lazy.close();
     } });
   };
   let page = open();
@@ -311,6 +400,7 @@ async function round(seed) {
   };
   snap();
   for (let step = 0; step < 16; step += 1) {
+    if (next() < 0.4) void page.ask(next() < 0.3);
     const what = next();
     if (what < 0.35) {
       mod.list = [...mod.list, step];
@@ -338,7 +428,8 @@ async function round(seed) {
   const same = () => JSON.stringify(page.shown) === JSON.stringify(mod.list) && mod.heard[page.view]?.value === page.mine;
   for (let tries = 0; tries < 200 && !same(); tries += 1) await wait(5);
   if (!same()) wrong.push(`页面 ${page.shown}｜${page.mine}，模块 ${mod.list}｜${mod.heard[page.view]?.value}`);
-  await Promise.all([page.pull, page.push].map((one) => one.settled({ through: true })));
+  await Promise.all([...[page.pull, page.push].map((one) => one.settled({ through: true })), page.ask(true)]);
+  if (JSON.stringify(page.got()) !== JSON.stringify(mod.list)) wrong.push(`问到的是 ${page.got()}`);
   page.close();
   return wrong;
 }

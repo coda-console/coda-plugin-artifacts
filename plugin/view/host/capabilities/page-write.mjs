@@ -3,6 +3,7 @@
 // - 写的过程照 text.mjs 的说法报给外壳（write-start、write-end、write-failed、checked），栏上那一行字是同一套。
 import { fromEvent, fromSnapshot } from '../../../lib/text/sync.mjs';
 import { ArtifactError } from '../errors.mjs';
+import { createLink } from '../link.mjs';
 import { call } from '../service.mjs';
 
 const TRY_MS = 10_000; // 一次请求最多等这么久
@@ -10,8 +11,8 @@ const AGAIN_MS = 1000; // 没回答的隔这么久再发
 const GIVE_UP_MS = 30_000;
 const UNSURE = '没连上，不确定写进去没有。连上以后看一眼现在的。';
 
-/** `id`、`session`、`path`、`signal`、`report` 同 text.mjs；`request`、`timing` 测试换。回答 { take(event), rewrite }。 */
-export function connectPageWrite({ id, session, path, signal, report = () => {}, request = call, timing: { tryMs = TRY_MS, againMs = AGAIN_MS, giveUpMs = GIVE_UP_MS } = {} }) {
+/** `id`、`session`、`path`、`signal`、`link`、`report` 同 text.mjs；`request`、`timing` 测试换。回答 { take(event), rewrite }。 */
+export function connectPageWrite({ id, session, path, signal, link = createLink(), report = () => {}, request = call, timing: { tryMs = TRY_MS, againMs = AGAIN_MS, giveUpMs = GIVE_UP_MS } = {} }) {
   const base = `files/files/${id}`;
   const origin = `page-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`; // 视图不是安全上下文，没有 crypto.randomUUID
   let latest = null; // { text, hash }
@@ -30,15 +31,16 @@ export function connectPageWrite({ id, session, path, signal, report = () => {},
       unsure = false;
     };
     for (;;) {
+      const left = link.era;
       report({ type: 'write-start' });
       try {
         const receipt = await ask('write', body);
         known();
-        report({ type: 'write-end', receipt });
+        report({ type: 'write-end', left, receipt });
         return true;
       } catch (error) {
         const conflict = error.code === 'conflict';
-        report({ type: 'write-failed', error, paths: [path], unknown: Boolean(error.unknown), merging: !error.unknown, parked: false });
+        report({ type: 'write-failed', left, error, paths: [path], unknown: Boolean(error.unknown), merging: !error.unknown, parked: false });
         if (error.unknown) unsure = true;
         else {
           known();
@@ -56,8 +58,10 @@ export function connectPageWrite({ id, session, path, signal, report = () => {},
 
   return {
     take(event) {
-      const next = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
-      if (next) latest = next.text === null ? null : { text: next.text, hash: next.hash };
+      for (const one of link.take(event)) {
+        const next = one.type === 'snapshot' ? fromSnapshot(one, path) : fromEvent(one, path);
+        if (next) latest = next.text === null ? null : { text: next.text, hash: next.hash };
+      }
     },
     /** `edit(现在的整份文字)` 回答改好的整份，不写是 null；别处抢先改了会拿新的再问。写成了是 true，没写是 false；写不进去抛出。 */
     async rewrite(edit) {

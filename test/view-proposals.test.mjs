@@ -92,6 +92,15 @@ test('依据被拒而没有新的改动在路上：版本号按模块现在说�
   assert.deepEqual(await capability.basis(), { kind: 'artifact', version: 3 });
 });
 
+test('依据被拒，重问时模块已经换了进程：版本号说的是另一份记录，不拿来用，等快照', async (t) => {
+  const { capability } = await setup(t, { answers: {
+    commit: () => [409, { error: { code: 'stale', message: '变过', current: 9 } }],
+    snapshot: () => [200, { epoch: 'f', seq: 5, version: 9, documents: [] }],
+  } });
+  await assert.rejects(commitOf(capability, 3), { code: 'stale' });
+  assert.deepEqual(await capability.basis(), { kind: 'artifact', version: 3 });
+});
+
 test('依据被拒而新的改动还没到：等它来，不跟着模块的版本号走', async (t) => {
   const { capability } = await setup(t, { answers: {
     commit: () => [409, { error: { code: 'stale', message: '变过', current: 4 } }],
@@ -351,6 +360,24 @@ test('回执认纪元：换过进程之后，旧进程迟到的回执不算；�
   const freed = capability.basis();
   take({ type: 'snapshot', epoch: 'h', seq: 0, version: 3, documents: [] });
   assert.equal((await freed).version, 3);
+
+  // 新进程的快照比它的回执旧：快照到了还要等那一版。
+  take({ type: 'write-end', receipt: { epoch: 'i', seq: 2, version: 5 } });
+  let last = null;
+  const later = capability.basis().then((basis) => (last = basis));
+  take({ type: 'snapshot', epoch: 'i', seq: 1, version: 4, documents: [] });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(last, null);
+  take({ type: 'change', epoch: 'i', seq: 2, version: 5, changes: {} });
+  await later;
+  assert.equal(last.version, 5);
+});
+
+test('回执没带版本号（旧模块）：依据不等它', async (t) => {
+  const { capability, take } = await setup(t);
+  take({ type: 'write-end', receipt: { epoch: 'e', seq: 6 } });
+  const quick = await Promise.race([capability.basis(), new Promise((resolve) => setTimeout(resolve, 500, null))]);
+  assert.equal(quick?.version, 3);
 });
 
 test('依据被拒后问现在是第几版：一直不回答也在总时限里结束', { timeout: 3000 }, async (t) => {

@@ -64,9 +64,10 @@ test('Ask 的重发按那一行的投递编号走模块：重开视图后发的�
 });
 
 test('批注能力接模块：创建存进模块；agent 回复经事件流交给 onChange；发给 agent 走 tell 到这一页的会话；错误码照契约', async (t) => {
-  const { comments, id, takers, mock } = await start(t);
+  const { db, comments, id, takers, mock } = await start(t);
   const view = connectComments({ id, session: 's1' });
   t.after(view.close);
+  view.take(db.initial);
   takers.add(view.take);
   const heard = [];
   view.capability.onChange((threads) => heard.push(threads));
@@ -89,6 +90,7 @@ test('history 能力：默认只列这一页会话的版本（OA 的形状），
   const { db, id, buffer, takers } = await start(t);
   const view = connectHistory({ id, session: 's1' });
   t.after(() => view.close());
+  view.take(db.initial);
   takers.add(view.take);
   let notified = 0;
   view.capability.onChange(() => (notified += 1));
@@ -128,6 +130,7 @@ test('history 能力上的 scope、setScope（编辑器版本面板的「本会�
   const { db, id, buffer, takers } = await start(t);
   const view = connectHistory({ id, session: 's1' });
   t.after(() => view.close());
+  view.take(db.initial);
   takers.add(view.take);
   let notified = 0;
   view.capability.onChange(() => (notified += 1));

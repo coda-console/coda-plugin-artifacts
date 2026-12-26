@@ -41,15 +41,15 @@ const noop = () => () => {};
  * 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。回答各项 { capability, … }，按能力名放。
  */
 export async function connectFile({ id, session, target, recipients, signal, report, connect, versionText }) {
-  const link = createLink(); // 各项的 take 都会把事件喂给它
+  const link = createLink(); // 事件原样交给各项，各自问它要哪几条
   const comments = connectComments({ id, session, link, target, recipients });
-  const history = connectHistory({ id, session, show: versionText });
+  const history = connectHistory({ id, session, link, show: versionText });
   // 这个画面的编号：事件流带着它，模块才知道画面还在不在。视图不是安全上下文，没有 crypto.randomUUID。
   const view = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const focus = connectFocus({ id, view, session, link, recipients });
   signal.addEventListener('abort', focus.close, { once: true });
   const tell = (event) => {
-    if (!signal.aborted) report(event);
+    if (!signal.aborted) link.take(event).forEach(report);
   };
   let own = {};
   const share = (from, event) => {
@@ -64,14 +64,14 @@ export async function connectFile({ id, session, target, recipients, signal, rep
   signal.addEventListener('abort', closeOwn, { once: true }); // 连到一半作废时也要停：它们有自己的重试
   if (signal.aborted) closeOwn();
   const db = await connectDb({
-    id, session, signal, view,
+    id, session, signal, link, view,
     report(event) {
       if (signal.aborted) return;
       comments.take(event);
       history.take(event);
       focus.take(event);
       for (const part of Object.values(own)) part.take?.(event);
-      report(event);
+      tell(event);
     },
   }).catch((error) => {
     closeOwn();
