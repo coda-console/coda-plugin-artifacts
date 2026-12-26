@@ -97,3 +97,9 @@ test('记的锚在改前的字里就认不出、改后也没有：记成改掉�
   assert.equal(next.lost, true);
   assert.equal(next.said, '下周三');
 });
+
+test('引文是整段开头的那个换行：按行比对时不把它当成上一行的，不会算出负的位置', () => {
+  const [before, after] = ['\n甲甲', '甲甲\n\n\n\n甲'];
+  const next = step(makeAnchor(before, 0, 2), before, after);
+  assert.ok(next.lost || locate(after, next).start >= 0);
+});

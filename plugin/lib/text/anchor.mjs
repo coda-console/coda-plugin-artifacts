@@ -230,7 +230,7 @@ const MOST = 50; // 最多比这么多种不一样的行（长引文每比一种
 const ROW = 128; // 比两行像不像时，引文前后最多各看这么多字。比前后文长：只截几十个字，中间删掉几个字窗口就错开半句
 /** 引文所在的那一行（引文跨几行的，从第一行开头到最后一行末尾）。 */
 const rowAt = (text, { start, end }) => {
-  const from = text.lastIndexOf('\n', start - 1) + 1;
+  const from = start > 0 ? text.lastIndexOf('\n', start - 1) + 1 : 0; // 起点给负数会被当成 0：引文自己开头的换行不是上一行的
   const to = text.indexOf('\n', Math.max(start, end - 1));
   return { row: text.slice(from, to < 0 ? text.length : to), at: start - from };
 };
