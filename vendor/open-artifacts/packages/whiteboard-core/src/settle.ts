@@ -14,6 +14,7 @@ import { applyJsonMergePatch, canonicalValuesEqual, createJsonMergePatch } from 
 import { normalizeElement, parseBoardContent } from './normalize.ts';
 import { isBoxElement, MAX_SYNC_RECORD_BYTES, type BoardElement } from './schema.ts';
 import { followedStickers } from './sticker-follow.ts';
+import { stickerPlacedWhole } from './sticker-hosts.ts';
 import type { SyncWrite } from './sync/transport.ts';
 
 /** Changes as they would be stored, and those no board can hold (`what`: the element in words a person knows it by). */
@@ -141,5 +142,6 @@ export function settleWrite(write: SyncWrite, base: DocumentValue | undefined): 
   if (write.op === 'delete') return { write, base: before };
   if (write.op === 'set') return { write: { ...write, data: storedAlone(path, write.data) }, base: before };
   const after = storedAlone(path, applyJsonMergePatch(base, write.patch));
-  return { write: { ...write, patch: createJsonMergePatch(before, after) ?? {} }, base: before };
+  const patch = createJsonMergePatch(before, after) ?? {};
+  return { write: { ...write, patch: before ? stickerPlacedWhole(before, after, patch) : patch }, base: before };
 }

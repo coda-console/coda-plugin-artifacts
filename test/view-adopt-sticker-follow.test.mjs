@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
-import { adoptPage, core } from './support/adopt-page.mjs';
+import { adoptPage, changeElements, core } from './support/adopt-page.mjs';
 import { editFile } from './support/baseline.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 
@@ -94,6 +94,28 @@ test('文件从外面改了宿主：页面照样画跟过去的样子，不为�
   await env.env.buffer.flush(env.id);
   assert.deepEqual([(await place())[0], await readFile(env.env.file, 'utf8')], [540, file]);
 });
+
+// 人放下的落点是一件事：贴纸换了宿主，页面两个坐标一起写；只写变了的那个，会和模块刚替贴纸挪过的另一个拼在一起。
+for (const [name, x, on] of [
+  ['横着拖到另一张便签上', 40, ['p', 0, 1000, 40, 1040]],
+  ['横着拖到空白处', 380, undefined],
+]) {
+  test(`写请求还在路上、原来的宿主被竖着挪了：人把贴纸${name}，存的是人放下的地方`, { timeout: 40_000 }, async (t) => {
+    const { env, view, at, place } = await scene(t);
+    const write = env.hold('/write', { before: true });
+    changeElements((all) => all.map((one) => {
+      if (one.id !== 's') return one;
+      const { on: _was, ...rest } = one;
+      return { ...rest, x, ...(on ? { on } : {}) };
+    }));
+    await write.reached;
+    await env.others({ op: 'update', path: 'elements/q', patch: { y: 1100 } });
+    await waitFor(() => at('q').y === 1100, '页面看到宿主挪了');
+    write();
+    await view.quiet();
+    assert.deepEqual(await place(), on ? [x, 1040, ...on] : [x, 1040]);
+  });
+}
 
 test('两个页面同时开着，别人挪宿主：都不补写，画的和存的一样', { timeout: 40_000 }, async (t) => {
   const { env, view, at, place, moveHost, holdWrites } = await scene(t);
