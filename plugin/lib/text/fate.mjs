@@ -26,19 +26,50 @@ function borrowed(piece, source) {
   }
   return piece.length === 0 ? 0 : shared / piece.length;
 }
+const isRow = (text) => /^\s*\|/.test(text); // 表格的一行
 /** 表格里一行叫什么：第一格的字。不是表格的行、第一格还没写完的是 ''。 */
 export const rowName = (row) => /^\s*\|\s*([^|]*[^|\s])\s*\|/.exec(row)?.[1] ?? '';
 
-function likeness() {
+/** 表格里各行叫什么：每个名字下面是哪几样后面几格（几张表可以有同名的行）、每样后面几格在哪几个名字下面、同一张表里重了的名字。 */
+function namesOf(list) {
+  const [under, whose, twice] = [new Map(), new Map(), new Set()];
+  const put = (map, key, value) => map.set(key, (map.get(key) ?? new Set()).add(value));
+  let table = new Set();
+  for (const row of list) {
+    const name = rowName(row);
+    if (!isRow(row)) table = new Set();
+    if (name === '') continue;
+    const cells = row.slice(row.indexOf(name) + name.length).trim();
+    if (table.has(name)) twice.add(name);
+    table.add(name);
+    put(under, name, cells);
+    put(whose, cells, name);
+  }
+  return { under, whose, twice };
+}
+/**
+ * 说得准的行名：两边都有、一张表里只有一行叫它，后面几格也没有原样换到别的名字下面（编号重排、行改了名）。
+ * 这样的名字认定同一行；别的（是／否、序号）只当两行更像一点。
+ */
+function firmNames(olds, news) {
+  const [was, now] = [namesOf(olds), namesOf(news)];
+  const kept = (name, here, there) => [...here.under.get(name)].every((cells) => [...(there.whose.get(cells) ?? [])].every((other) => here.whose.get(cells).has(other)));
+  return new Set([...was.under.keys()].filter((name) => now.under.has(name) && !was.twice.has(name) && !now.twice.has(name) && kept(name, was, now) && kept(name, now, was)));
+}
+
+function likeness(olds, news) {
   const known = new Map();
   const of = (text) => known.get(text) ?? known.set(text, words(text)).get(text);
+  const firm = firmNames(olds, news);
   return (one, other) => {
+    const [name, its] = [rowName(one), rowName(other)];
+    if (name !== its && (firm.has(name) || firm.has(its))) return 0;
     const [a, b] = [of(one), of(other)];
     if (a.length === 0 || b.length === 0) return 0;
     const like = (2 * borrowed(a, b) * a.length) / (a.length + b.length);
-    const name = rowName(one);
-    // 表格里行名一样就是同一行；几行同名的，还看后面几格哪一行更像。
-    return name !== '' && name === rowName(other) ? (1 + like) / 2 : like;
+    if (name === '' || name !== its) return like;
+    // 几行同名的，还看后面几格哪一行更像。
+    return firm.has(name) ? 1 + like : (1 + like) / 2;
   };
 }
 
@@ -47,7 +78,6 @@ const spread = (parts) => {
   return parts.map((text) => ({ text, start: at, end: (at += text.length), wordy: words(text).length > 0 }));
 };
 const rows = (text) => spread(lines(text));
-const isRow = (text) => /^\s*\|/.test(text); // 表格的一行
 /** 一行里的句子；表格的一行是一格一格的。 */
 const sentences = (text) => spread(text.match(isRow(text) ? /[^|]*\||[^|]+$/g : /(?:[^。！？；!?;.]|[!?;.](?!\s))*(?:[。！？；]+|[!?;.](?=\s))[”’」』）)]*|(?:[^。！？；!?;.]|[!?;.](?!\s))+$/g) ?? []);
 
@@ -56,8 +86,8 @@ const sentences = (text) => spread(text.match(isRow(text) ? /[^|]*\||[^|]+$/g : 
  * 改动太大比不过来回答 null。`theirs`：新的里已经知道是别人的那几项，不和谁对。
  */
 function family(a, b, theirs = null) {
-  const like = likeness();
   const [olds, news] = [a, b].map((list) => list.map((one) => one.text));
+  const like = likeness(olds, news);
   const close = (one, other) => {
     const value = like(one, other);
     return value >= CLOSE ? value : 0;

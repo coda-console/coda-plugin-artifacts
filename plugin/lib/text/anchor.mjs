@@ -269,6 +269,8 @@ export function locateLine(text, anchor, hint = null) {
 }
 function named(text, anchor, found) {
   if (!found || found.how === 'fuzzy') return found;
+  // 前文没够到这一行的开头，就不知道这一行叫什么。start 和前文是同一刻记的，正文后来怎么变都比得准。
+  if (!anchor.prefix.includes('\n') && anchor.prefix.length < anchor.start) return found;
   const { row, at } = rowAt(text, found);
   const name = rowName(anchor.prefix.slice(anchor.prefix.lastIndexOf('\n') + 1));
   return name !== '' && name !== rowName(row.slice(0, at)) ? { ...found, how: 'fuzzy' } : found;
