@@ -39,6 +39,11 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
   let seen: { text: string; at: number[] } | null = null;
   /** 没在指的时候选着的几个字：锚。 */
   let words: string | null = null;
+  /** 画面上这份文字是文件第几版：是在看的旧版本，或正是文件现在的，才说得出；试着面板的、还没换到新的都说不准。 */
+  const versionOf = (text: string): number | null => {
+    const [was, now] = [page.old(), page.file()];
+    return (text === was?.text ? was.version : text === now.text ? now.version : null) ?? null;
+  };
   const watching = focus.watch((): Sight | null => {
     const { how, running, trial } = page.state();
     const shown = page.shown();
@@ -47,7 +52,7 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     const title = trial === 'on' ? panels.get().source?.title?.() ?? null : null;
     const picked = n === null ? pointing.get().picked?.anchor ?? words : null;
     return {
-      at: (running ? shown!.version : n ?? page.file().version) ?? null,
+      at: versionOf(running ? shown!.text : (page.old() ?? page.file()).text),
       seeing: running && seen ? tools.lines(seen.text, seen.at) : null,
       selected: picked ? (JSON.parse(picked) as JsonRecord) : null,
       ...(n === null ? {} : { old: true as const }),

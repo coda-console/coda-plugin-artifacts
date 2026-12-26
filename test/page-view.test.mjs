@@ -241,6 +241,7 @@ test('看旧版本再回来：旧版本带着版本号去要，看的时候文�
   const [late, back] = [w.view.look(1), w.view.look(null)];
   await w.pass(100);
   assert.deepEqual([await late, await back, w.view.shown()], [false, true, { text: 'b/2', trial: false }]);
+  assert.deepEqual(w.page.capability.file(), { text: 'b/2', version: 2 }, '看现在的时候画面不带第几版，要的人拿文字和这个对');
   await assert.rejects(w.view.look(99), { code: 'not_found' });
 });
 

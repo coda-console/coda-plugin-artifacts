@@ -145,7 +145,7 @@
 | `whiteboard-editor/src/services/sync.ts` | 新增 `boardVersion`：没有等着交的改动、都合进来了，才说是第几版。 |
 | `whiteboard-editor/src/collab/focus.ts` | 说看着哪时带上 `at`；等着交的、载入的状态变了也叫一声。 |
 | `markdown-editor/src/pointing.ts`、`document.tsx` | 说看着哪时带上 `at`：正文和模块对上了才说。`document.tsx` 里点回复提示那一步，没有批注时先返回，不用非空断言。 |
-| `html-editor/src/focus.ts` | 说看着哪时带上 `at`：框里在跑的那一份是第几版，没在跑时是文件现在的。点在框里的，按下时亮着的是哪一处也记下。 |
+| `html-editor/src/focus.ts` | 说看着哪时带上 `at`：画面上那份文字是在看的旧版本、或正是文件现在的才说得出是第几版，试着面板的、还没换到新的是 `null`。点在框里的，按下时亮着的是哪一处也记下。 |
 | `editor-kit/src/focus/pointed.ts` | `tap` 多收一个编号：按下时指着的是哪一处，抬手前换了一处就不收。 |
 
 ## 2026-12-26：别人改到批注说的那段上、或紧挨着它时，直接用 `trace` 回答的位置
