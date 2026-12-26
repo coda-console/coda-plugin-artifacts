@@ -328,8 +328,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     // 只问：开着的画面各看着哪、选着什么。只答工作目录和调用会话相同的文件，按模块登记时核对过的 checkout 比；画面自报的会话只用来说 here。
     async focus(input, session) {
       const { checkout } = await workspaceOf(host, session);
-      const only = input.file === undefined ? null : await recordedFile(input, session).catch((error) => {
-        if (error.code === 'not_found') return { id: null }; // 从没打开过
+      const only = input.file === undefined ? null : await registeredFile(host, state, { session, path: input.file }).catch((error) => {
+        if (error.code === 'not_found') return { id: null }; // 从没打开过。只是问一声：不登记，也不接别处的记录
         throw error;
       });
       const found = [];
