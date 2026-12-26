@@ -87,7 +87,6 @@ export function steps(h) {
   }
   /** 指着一处、打开留话框，光标在里面。 */
   async function draft() {
-    if ((await h.each('.ca-chrome [data-id="show"]')).length > 0) await click('.ca-chrome [data-id="show"]'); // 用过网页，外框收着
     await t.pointAt();
     await t.choose('#note', 0, t.WORDS);
     await click('button', '说一句');

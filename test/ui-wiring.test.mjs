@@ -574,24 +574,19 @@ test('⌘\\：收、放都行；别处用掉了、连发、组字时不管', asy
   p.chrome.destroy();
 });
 
-test('网页开始用内容了自己让开：不记；开着左上那一层时不收', () => {
+test('Mac 上只有人收、人放：划了、点了空处都不动', () => {
   const p = tuckPage();
-  p.page.all.find((node) => node.attributes['data-opens'] === 'name').click();
   p.chrome.motion.swiped();
-  assert.deepEqual(p.tucked(), NONE);
-  p.chrome.close();
-  p.chrome.motion.swiped();
+  assert.deepEqual([p.tucked(), p.byId('show').hidden, p.kept], [NONE, true, []]);
+  p.byId('tuck').click();
   p.chrome.motion.tapped();
-  assert.deepEqual([p.tucked(), p.byId('show').hidden, p.kept], [ALL, false, []], '点内容不把它叫回来');
-  p.byId('show').click();
-  assert.deepEqual([p.tucked(), p.kept], [NONE, []]);
+  assert.deepEqual([p.tucked(), p.byId('show').hidden, p.kept], [ALL, false, [true]], '点内容不把它叫回来');
   p.chrome.destroy();
 });
 
 test('在指：左上、右上让开，底边留着，放下回到原样；这时按收起等于收起', () => {
   const p = tuckPage();
   p.chrome.motion.aside(true);
-  p.chrome.motion.swiped();
   assert.deepEqual([p.tucked(), p.byId('show').hidden, p.chrome.state.get().tucked], [[true, true, false], true, false]);
   p.chrome.motion.aside(false);
   assert.deepEqual(p.tucked(), NONE);
