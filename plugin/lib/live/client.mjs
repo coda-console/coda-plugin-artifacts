@@ -6,11 +6,12 @@
 // 不经转发口打开时这个地址不存在，window.tune 没有，页面照常跑。
 
 // pageClient 的源码原样送给页面，里面不能引用函数外的任何东西。
-// `target`：发脚本时接着的是哪一个（null 是没有）。换接别的之后，旧页面收到 gone，不会拿到另一份文件的值。
+// `target`：发脚本时接着的是哪一个（null 是没有）。换接别的之后，旧页面收到 gone，不会拿到另一份文件的值；正试着的先退回文件里的数。
 function pageClient(target) {
   var post = typeof window.fetch === 'function' ? window.fetch.bind(window) : null; // 页面自己可能改掉 fetch
   var listeners = [];
   var latest = null;
+  var calm = null; // 正试着：文件里的那份。没在试是 null
   var source = null;
 
   // ---- 往回报 ----
@@ -130,6 +131,7 @@ function pageClient(target) {
     source.onmessage = function (event) {
       var data = JSON.parse(event.data);
       latest = data.values;
+      calm = data.calm || null;
       failed = null;
       listeners.forEach(give);
       applied = data.seq;
@@ -142,8 +144,15 @@ function pageClient(target) {
     source.addEventListener('pick', function (event) { pick(JSON.parse(event.data).n); });
     source.addEventListener('unpick', function () { unpick(); });
     source.addEventListener('reload', function () { location.reload(); });
-    // 参数页换接了别的：隔一会儿再问，换回来时接着用。
-    source.addEventListener('gone', function () { latest = null; again(3000); });
+    // 参数页换接了别的、不再接：隔一会儿再问，换回来时接着用。
+    source.addEventListener('gone', function () {
+      if (calm) {
+        latest = calm;
+        listeners.forEach(give);
+      }
+      latest = calm = null;
+      again(3000);
+    });
     // 转发口重启时应用内预览回 502，EventSource 不会自己再连。
     source.onerror = function () { again(2000); };
   }

@@ -10,6 +10,7 @@ export function page(sentence, refresh) {
 }
 
 export const waitingPage = (port, url) => page(`要接本机端口 ${port} 上的画面，请在参数页点「允许」，点了之后这一页自己接着打开。`, { seconds: 2, url });
+export const elsewherePage = (url) => page('参数页现在接的不是这个画面。要接这一个，重新打开助手给的链接。', { seconds: 2, url });
 export const deniedPage = () => page('这个端口没有被允许。要接就重新打开链接。');
 export const nothingPage = () => page('现在没有接画面。打开助手给的链接。');
 export const downPage = (port) => page(`本机端口 ${port} 上没有程序在听，起来之后这一页自己打开。`, { seconds: 2 });

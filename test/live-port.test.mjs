@@ -1,7 +1,9 @@
 // 转发口（lib/live/）：点头、取值推送、断开、重启后还认得，以及挡住别的网页的那几条。
 import assert from 'node:assert/strict';
+import { chmod, readFile } from 'node:fs/promises';
 import http from 'node:http';
 import net from 'node:net';
+import { join } from 'node:path';
 import test from 'node:test';
 import { rewriteLocation } from '../plugin/lib/live/forward.mjs';
 import { createParts } from '../plugin/lib/live/parts.mjs';
@@ -91,7 +93,7 @@ test('按（文件, 端口）记：换端口要再点一次；另一份文件点
   assert.equal(live.state(FILE).current, game.port);
 });
 
-test('换接、不再接、停模块之前，正试着的那张画面先回到文件里的数；同一份文件换端口，新画面照样拿试着的', async (t) => {
+test('正试着的取值带着文件里的那份；换接、不再接、停模块都只说 gone；同一份文件换端口，新画面照样拿试着的', async (t) => {
   const { live, game, port } = await start(t);
   const second = await upstream();
   t.after(() => second.close());
@@ -101,30 +103,70 @@ test('换接、不再接、停模块之前，正试着的那张画面先回到�
     await page.until((values) => values?.gravity === 2600, '拿到试着的');
     return page;
   };
-  const last = (page) => page.events.slice(-2).map(({ event, data }) => [event, data.values]);
+  const last = (page) => page.events.slice(-2).map(({ event, data }) => [event, data.values, data.calm]);
+  const left = [['message', tried, file], ['gone', undefined, undefined]];
   await live.allow(FILE, game.port);
   live.set(FILE, tried, file);
 
   const first = await join(game.port);
   await live.allow(FILE, second.port);
   await waitFor(() => first.ended, '旧画面断开');
-  assert.deepEqual(last(first), [['message', file], ['gone', undefined]]);
+  assert.deepEqual(last(first), left);
   const next = await join(second.port);
   await live.allow(OTHER, second.port);
   await waitFor(() => next.ended, '换成别的文件');
-  assert.deepEqual(last(next), [['message', file], ['gone', undefined]]);
+  assert.deepEqual(last(next), left);
 
   await live.allow(FILE, game.port);
   const third = await join(game.port);
   await live.deny(FILE, game.port);
   await waitFor(() => third.ended, '不再接');
-  assert.deepEqual(last(third), [['message', file], ['gone', undefined]]);
+  assert.deepEqual(last(third), left);
 
   await live.allow(FILE, game.port);
   const fourth = await join(game.port);
   await live.close();
   await waitFor(() => fourth.ended, '停了');
-  assert.deepEqual(last(fourth).at(-1), ['message', file]);
+  assert.deepEqual(last(fourth), left);
+});
+
+test('等点头的那一页只看、不换：两边先后点了头，先点的那一页不把画面换回去；换回来了它就跳过去', async (t) => {
+  const { live, game, port } = await start(t);
+  const second = await upstream();
+  t.after(() => second.close());
+  const waiting = () => ask(port, openPath(FILE, game.port, '&wait=1&to=%2Fplay.html'));
+  await ask(port, openPath(FILE, game.port, '&to=/play.html'));
+  await ask(port, openPath(OTHER, second.port));
+  await live.allow(FILE, game.port);
+  await live.allow(OTHER, second.port);
+
+  const stays = await waiting();
+  assert.equal(stays.status, 200);
+  assert.match(stays.body, /接的不是这个画面/);
+  assert.match(stays.body, /http-equiv="refresh" content="2;url=[^"]*wait=1&amp;to=%2Fplay\.html"/, '照旧过一会儿再看');
+  assert.deepEqual([live.state(OTHER).current, live.state(FILE).current], [second.port, null]);
+
+  await live.allow(FILE, game.port); // 参数页里换回来
+  const goes = await waiting();
+  assert.deepEqual([goes.status, goes.headers.location], [302, '/play.html']);
+  // 人自己打开的链接照旧会换。
+  await live.allow(OTHER, second.port);
+  assert.equal((await ask(port, openPath(FILE, game.port))).status, 302);
+  assert.equal(live.state(FILE).current, game.port);
+});
+
+test('「不再接」没记下来：当场照样断开，回答没记上；写得进去了再点就记上', async (t) => {
+  const { live, stateDir, game } = await start(t);
+  t.mock.method(console, 'warn', () => {});
+  await live.allow(FILE, game.port);
+  t.after(() => chmod(stateDir, 0o700));
+  await chmod(stateDir, 0o500);
+  assert.equal(await live.deny(FILE, game.port), false);
+  assert.equal(live.state(FILE).current, null);
+  assert.equal(console.warn.mock.callCount(), 1);
+  await chmod(stateDir, 0o700);
+  assert.equal(await live.deny(FILE, game.port), true);
+  assert.deepEqual(JSON.parse(await readFile(join(stateDir, 'live.json'), 'utf8')), { v: 1, approved: [], pending: [], current: null });
 });
 
 test('页面卡住不读：积压超过一个数就断开那一条，不越攒越多，别的画面照常', async (t) => {

@@ -3,7 +3,7 @@
 //
 // - 端口用到时才开，只听 127.0.0.1。开不成只影响这一项：state().problem 写明原因，下一次用到再试。
 // - 一次接一个画面：（编号，上游端口）。人点过头的记在 live.json 里，重启后还认得。
-// - 推取值时可以另给「安稳的那份」（文件里的）：换接、不再接、停下之前，先让正试着的画面回到它。
+// - 试着的取值带着文件里的那份（calm）一起推。换接、不再接、停下只说 gone，画面自己退回那份：断着线的，再连上来也一样。
 // - 页面卡住不读，攒着没发出去的超过 BACKLOG 就断开那一条：它自己会重连，连上拿最新的。
 // - 这里没有「允许」的路由：允许、不再接只能经调用方（视图的服务）来。
 // - 页面往回只有一条 POST /__tune/report：用上了哪次推送、登记了什么、点到了谁（parts.mjs）。都是页面自己说的，只当线索，碰不到「允许」和文件。
@@ -14,17 +14,18 @@ import { writeAtomic } from '../files.mjs';
 import { clientScript } from './client.mjs';
 import { BLOCKED, forward, ownsOf, refusal } from './forward.mjs';
 import { REPORT_BYTES, createParts } from './parts.mjs';
-import { badPortPage, deniedPage, downPage, nothingPage, unknownPage, waitingPage } from './pages.mjs';
+import { badPortPage, deniedPage, downPage, elsewherePage, nothingPage, unknownPage, waitingPage } from './pages.mjs';
 
 export const LIVE_PORT = 47831;
 const HOST = '127.0.0.1';
 const BACKLOG = 1024 * 1024; // 一条连接最多攒这么多字节
-const DRAIN_MS = 500; // 停下时最多等这么久让最后一份取值送出去（宿主一共只给两秒）
+const DRAIN_MS = 500; // 停下时最多等这么久让最后一句送出去（宿主一共只给两秒）
 const MAX_SCREENS = 20; // 同时接着的画面
 const CONNECTIONS = 400; // 同时开着的连接：一张画面最多六条，留足余量
 const MAX_PENDING = 20;
 const MAX_APPROVED = 200;
 const ID = /^[\w-]{1,64}$/;
+const GONE = 'event: gone\ndata: {}\n\n';
 
 const isPort = (port) => Number.isInteger(port) && port >= 1 && port <= 65535;
 const isPair = (one) => typeof one?.file === 'string' && ID.test(one.file) && isPort(one.port);
@@ -75,22 +76,20 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     if (error.code !== 'ENOENT') console.warn(`转发口的记录读不了，当作还没有点过头：${error.message}`);
   });
 
+  /** 回答记上了没有。只有「不再接」要告诉人没记上：重启后读回旧的，不用点头又接上了。别的没记上，最坏是再点一次头，或接回上一个点过头的。 */
   const save = () => {
     const text = `${JSON.stringify({ v: 1, approved, pending, current })}\n`;
-    saving = saving.then(() => writeAtomic(record, text)).catch((error) => console.warn(`转发口的记录写不了：${error.message}`));
+    saving = saving.then(() => writeAtomic(record, text)).then(() => true, (error) => {
+      console.warn(`转发口的记录写不了：${error.message}`);
+      return false;
+    });
     return saving;
   };
 
   const boundPort = () => server?.address()?.port ?? port;
   const isOwn = (one) => one === port || one === boundPort();
 
-  const eventOf = (seq, now) => `data: ${JSON.stringify({ seq, values: now })}\n\n`;
-  const event = (file) => eventOf(values.get(file).seq, values.get(file).values);
-  /** 告别时先说的：正试着的，回到文件里的那份。 */
-  const calmed = ({ target }) => {
-    const held = values.get(target.slice(0, target.lastIndexOf(':')));
-    return held?.calm ? eventOf(held.seq, held.calm) : '';
-  };
+  const event = (file) => `data: ${JSON.stringify(values.get(file))}\n\n`;
 
   /** 往一条事件流里写。它不读、攒得太多了就断开。 */
   function say(res, text) {
@@ -108,13 +107,13 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     return true;
   }
 
-  /** 换接（或不接）之后：原来那一个的页面先回到文件里的数，再收 gone。 */
+  /** 换接（或不接）：原来那一个的页面收到 gone。 */
   function retarget(next) {
     current = next;
     for (const [res, one] of streams) {
       if (one.target === targetOf(current)) continue;
       part(res);
-      res.end(`${calmed(one)}event: gone\ndata: {}\n\n`);
+      res.end(GONE);
     }
     changed(undefined); // 别的编号的 elsewhere 也变了
   }
@@ -143,18 +142,20 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     const upstream = /^\d{1,5}$/.test(text) ? Number(text) : 0;
     if (!isPort(upstream) || isOwn(upstream)) return html(res, 400, badPortPage());
     const to = pathOf(params.get('to') ?? '/');
+    const again = `/__tune/open?file=${file}&port=${upstream}&wait=1${to === '/' ? '' : `&to=${encodeURIComponent(to)}`}`;
+    // 人点开链接才换接、才记下「在等点头」。这一页自己再来（wait=1）只看：不把画面从后来点头的那边换回来，「不再接」之后也不又冒出来。
+    const looking = params.has('wait');
     if (isApproved(file, upstream)) {
+      if (looking && !same(current, file, upstream)) return html(res, 200, elsewherePage(again));
       await use(file, upstream);
       return res.writeHead(302, { location: to, 'cache-control': 'no-store' }).end();
     }
-    // 只有人点开链接那一次记下「在等点头」；这一页自己再来（wait=1）不记，免得「不再接」之后又冒出来。
-    if (!params.has('wait') && !isPending(file, upstream)) {
+    if (!looking && !isPending(file, upstream)) {
       pending = [...pending, { file, port: upstream }].slice(-MAX_PENDING);
       await save();
       changed(file);
     }
     if (!isPending(file, upstream)) return html(res, 200, deniedPage());
-    const again = `/__tune/open?file=${file}&port=${upstream}&wait=1${to === '/' ? '' : `&to=${encodeURIComponent(to)}`}`;
     return html(res, 200, waitingPage(upstream, again));
   }
 
@@ -162,7 +163,7 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     // 页面收到 503 会隔一会儿自己再来。
     if (target !== null && target === targetOf(current) && streams.size >= MAX_SCREENS) return res.writeHead(503, { 'cache-control': 'no-store' }).end();
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' });
-    if (target === null || target !== targetOf(current)) return res.end('event: gone\ndata: {}\n\n');
+    if (target === null || target !== targetOf(current)) return res.end(GONE);
     const { file } = current;
     res.write(': hello\n\n'); // 应用内预览要有第一块才把响应交给页面
     const key = parts.join(file, (name, data) => say(res, `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`));
@@ -287,16 +288,17 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
       changed(file);
       return true;
     },
-    /** 不再接：忘掉点过的头和还没点的；正接着就断开。 */
+    /** 不再接：忘掉点过的头和还没点的；正接着就断开。回答记上了没有。 */
     async deny(file, upstream) {
       await ready;
       approved = drop(approved, file, upstream);
       pending = drop(pending, file, upstream);
       if (same(current, file, upstream)) retarget(null);
-      await save();
+      const kept = await save();
       changed(file);
+      return kept;
     },
-    /** 这个编号现在该给页面的取值；`calm`：它是试着的，这是安稳的那份。回答这是第几次推送。 */
+    /** 这个编号现在该给页面的取值；`calm`：它是试着的，这是文件里的那份。回答这是第几次推送。 */
     set(file, next, calm) {
       seq += 1;
       values.set(file, { seq, values: next, calm });
@@ -339,15 +341,15 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     unpick: (file, by) => parts.unpick(file, by),
     /** 给人点开的链接，端口号那一处由助手填。 */
     link: (file) => `http://${HOST}:${boundPort()}/__tune/open?file=${file}&port=PORT`,
-    /** 断干净：正试着的画面先回到文件里的数，结束事件流，关监听，掐掉还开着的连接（转发中的上游请求跟着断）。 */
+    /** 断干净：和画面说 gone，结束事件流，关监听，掐掉还开着的连接（转发中的上游请求跟着断）。 */
     async close() {
       closed = true;
       clearInterval(beat);
       await opening;
       let late;
-      const said = [...streams].map(([res, one]) => new Promise((resolve) => {
+      const said = [...streams.keys()].map((res) => new Promise((resolve) => {
         res.on('close', resolve);
-        res.end(calmed(one), resolve);
+        res.end(GONE, resolve);
       }));
       streams.clear();
       await Promise.race([Promise.all(said), new Promise((resolve) => { late = setTimeout(resolve, DRAIN_MS); })]);

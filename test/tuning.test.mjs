@@ -1,7 +1,7 @@
 // 整条走一遍（模块的 activate，转发口用空闲的端口）：助手交面板拿到链接 → 人点允许 → 页面拿到值 → 试着调 →
 // 采纳成版本 → 撤销、恢复 → 页面跟着回去；视图断开、外部改动、停模块和重启。
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { applyWrites, diffWrites } from '../plugin/lib/proposal/apply.mjs';
@@ -295,7 +295,7 @@ test('同一个视图按先后号认：迟到的取值不把收回了的又放�
   for (const turn of [-1, 1.5, '1', null]) assert.equal((await env.service('POST', `/files/${id}/live/release`, { view: 'a', turn })).body.error?.code, 'invalid', String(turn));
 });
 
-test('正试着的时候不再接、停模块：画面走之前先回到文件里的数', async (t) => {
+test('正试着的时候不再接、停模块：画面手上有文件里的那份，收了 gone 就退回去', async (t) => {
   const env = await start(t);
   const id = await env.open();
   const view = await env.watch(id, 'a');
@@ -310,12 +310,27 @@ test('正试着的时候不再接、停模块：画面走之前先回到文件�
   const denied = await tried();
   await env.ok('POST', `/files/${id}/live/deny`, { port: env.game.port });
   await waitFor(() => denied.ended, '断开');
-  assert.deepEqual(denied.values(), JSON.parse(PARAMS));
+  const left = (page) => page.events.slice(-2).map(({ event, data }) => [event, data.calm]);
+  assert.deepEqual(left(denied), [['message', JSON.parse(PARAMS)], ['gone', undefined]]);
   assert.equal(view.live().trying, true, '面板还开着，还在试');
   const stopped = await tried();
   await main.deactivate();
   await waitFor(() => stopped.ended, '停了');
-  assert.deepEqual(stopped.values(), JSON.parse(PARAMS));
+  assert.deepEqual(left(stopped), [['message', JSON.parse(PARAMS)], ['gone', undefined]]);
+});
+
+test('「不再接」没记下来：当场断开，回答一句给人看的话', async (t) => {
+  const env = await start(t);
+  const id = await env.open();
+  await env.ok('POST', `/files/${id}/live/allow`, { port: env.game.port });
+  t.mock.method(console, 'warn', () => {});
+  const record = join(env.state, 'live.json');
+  await unlink(record);
+  await mkdir(record); // 写不进去了
+  const { status, body } = await env.service('POST', `/files/${id}/live/deny`, { port: env.game.port });
+  assert.equal(status, 500);
+  assert.deepEqual(body.error, { code: 'write_failed', message: '画面已经断开，但没能记下来（磁盘写不进去），重启以后可能又接上' });
+  assert.equal((await env.ok('GET', `/files/${id}/live`)).live.current, null);
 });
 
 test('端口被占：参数文件别的照常，回答里写明原因', async (t) => {
