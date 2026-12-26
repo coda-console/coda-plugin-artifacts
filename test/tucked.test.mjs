@@ -8,7 +8,7 @@ import { filesHandler } from '../plugin/lib/service.mjs';
 import { createTucked, TUCKED_FILE } from '../plugin/lib/tucked.mjs';
 import { tuckedStore } from '../plugin/view/host/tucked.mjs';
 import { failRead } from './support/faults.mjs';
-import { readJson, request, setup, sleep, tempDir } from './support/mock-coda.mjs';
+import { readJson, request, setup, sleep, tempDir, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
 test('按格式记一个是或否，说没说过另记；几个同时记不互相盖掉；换一个服务读得回来', async () => {
@@ -119,7 +119,7 @@ test('模块这一头：同一页早的一次晚到就不写，照样算成；�
   }
 });
 
-test('视图这一头：当场记在页里，一个接一个交给模块；没记上的换文件回来还照用', async () => {
+test('视图这一头：当场记在页里，路上又收放了几次只补记最后一次；没记上的换文件回来还照用，隔一会自己补记', async () => {
   const saved = [];
   let fail = false;
   let release = () => {};
@@ -141,42 +141,29 @@ test('视图这一头：当场记在页里，一个接一个交给模块；没�
   assert.equal(of('board', true).get(), false, '还没记上：不用模块的旧值');
   release();
   await sleep(10);
-  assert.deepEqual(saved.map((one) => one.tucked), [false, true, false]);
+  assert.deepEqual(saved.map(({ tucked, turn }) => [tucked, turn]), [[false, 1], [false, 3]]);
   assert.equal(of('board', true).get(), true, '记上了：听模块的');
   fail = true;
   of('board', false).set(true);
   await sleep(10);
   assert.equal(of('board', false).get(), true, '记失败：这一页照用');
   assert.equal(of('markdown', undefined).get(), false, '格式之间不串');
-  fail = false;
   of('markdown', false).set(true);
   await sleep(10);
-  assert.equal(saved.length, 4, '前面失败过也接着记');
-});
-
-test('视图这一头：前一个没记完不发后一个；前一个记上时后一个还没记上，不能当成都记上了', async () => {
-  const started = [];
-  const of = tuckedStore({ save: (body) => new Promise((resolve) => started.push({ body, resolve })) });
-  const board = of('board', false);
-  board.set(true);
-  board.set(false);
-  await sleep(5);
-  assert.equal(started.length, 1, '后一个排着');
-  started[0].resolve();
-  await sleep(5);
-  assert.equal(started.length, 2);
-  assert.equal(of('board', true).get(), false, '后一个还在路上：模块交来的是旧的，不用它');
-  started[1].resolve();
-  await sleep(5);
-  assert.equal(of('board', true).get(), true);
+  assert.equal(saved.length, 2);
+  fail = false; // 网好了，人没再碰
+  await waitFor(() => saved.length === 4);
+  assert.deepEqual(saved.slice(2).map(({ format, tucked, turn }) => [format, tucked, turn]), [['board', true, 4], ['markdown', true, 5]]);
+  assert.equal(of('board', false).get(), false, '补记上了：听模块的');
 });
 
 test('视图这一头：收、放、收，头一次记上了不算最后那次记上了；每次带着同一个编号和往上加的序号', async () => {
   const started = [];
   const of = tuckedStore({ save: (body) => new Promise((resolve) => started.push({ body, resolve })) });
   const board = of('board', false);
-  for (const value of [true, false, true]) board.set(value);
+  board.set(true);
   for (let i = 0; i < 3; i += 1) {
+    if (i < 2) for (const value of [false, true]) board.set(value);
     assert.equal(of('board', false).get(), true, `记上了 ${i} 次：最后那次还没有回执，不用模块交来的旧值`);
     await sleep(5);
     started[i].resolve();
@@ -185,7 +172,7 @@ test('视图这一头：收、放、收，头一次记上了不算最后那次�
   assert.equal(of('board', false).get(), false, '都记上了：听模块的');
   const [{ page }] = started.map((one) => one.body);
   assert.match(page, /^[0-9a-z]{8,32}$/);
-  assert.deepEqual(started.map((one) => one.body), [true, false, true].map((tucked, i) => ({ format: 'board', tucked, page, turn: i + 1 })));
+  assert.deepEqual(started.map((one) => one.body), [1, 3, 5].map((turn) => ({ format: 'board', tucked: true, page, turn })));
 });
 
 test('视图这一头：打开的回答在路上时人又收放过，或问的时候还有没记上的，都不照它摆', async () => {
@@ -250,22 +237,25 @@ test('视图这一头：「点空白处就回来」一页里最多说一次，�
   assert.deepEqual(saved, [{ format: 'board', hinted: true }]);
 });
 
-test('视图这一头：记的一次一直没有回答，到点放行后面的；那一次没记上，这一页照用', async (t) => {
+test('视图这一头：记的一次一直没有回答，到时限不等了，隔一会原样再记；晚到的回答不算记上。「说过了」没记上也再记，记上了不再说', async () => {
   const sent = [];
-  const real = globalThis.fetch;
-  t.after(() => (globalThis.fetch = real));
-  globalThis.fetch = async (url, { body, signal }) => {
-    sent.push([url, JSON.parse(body).tucked]);
-    if (sent.length === 1) return new Promise((_, reject) => signal?.addEventListener('abort', () => reject(signal.reason)));
-    return new Response('{}');
-  };
-  const of = tuckedStore({ limit: 50 });
+  const of = tuckedStore({ limit: 30, save: (body) => new Promise((resolve) => sent.push({ body, resolve })) });
   const board = of('board', false);
   board.set(true);
-  await sleep(20);
+  await waitFor(() => sent.length === 2);
+  assert.deepEqual(sent[1].body, sent[0].body);
+  sent[0].resolve();
+  await sleep(5);
+  assert.equal(of.asking('board'), -1);
+  sent[1].resolve();
+  await sleep(5);
+  assert.equal(of.asking('board'), 1);
+  of('board', false, true).hint();
+  await waitFor(() => sent.length === 4);
+  sent[3].resolve();
+  await sleep(5);
   board.set(false);
-  assert.equal(sent.length, 1);
-  await sleep(200);
-  assert.deepEqual(sent, [['coda-view://service/files/tucked', true], ['coda-view://service/files/tucked', false]]);
-  assert.equal(of('board', true).get(), true, '后一个记上了：听模块的');
+  sent[4].resolve();
+  await sleep(5);
+  assert.deepEqual(sent.slice(2).map(({ body }) => body.hinted ?? body.tucked), [true, true, false]);
 });

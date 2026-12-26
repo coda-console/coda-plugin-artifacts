@@ -182,6 +182,38 @@ test('说歇着的那种错不再试，变了也不试；有人等着的试一�
   assert.equal(trips.length, 4);
 });
 
+test('lazy：没人等着就不走，换了纪元、没成的也一样，一个定时器都不留；有人等着时和别的一样', async (t) => {
+  const { nudge, settled, link, trips, landed, tick, left } = line(t, { lazy: true });
+  nudge();
+  link.take(snapshot('a'));
+  assert.deepEqual([trips.length, left()], [0, 0]);
+  const waiting = settled();
+  nudge();
+  trips[0].answer('一');
+  await settle();
+  assert.equal(trips.length, 2, '路上又变了');
+  link.take(snapshot('b'));
+  assert.deepEqual([trips.length, trips[1].signal.aborted], [3, true]);
+  trips[2].answer('二');
+  await waiting;
+  await settled();
+  assert.deepEqual([landed, trips.length], [['一', '二'], 3]);
+  nudge();
+  const failing = assert.rejects(settled(), /断了/);
+  trips[3].fail(new Error('断了'));
+  await failing;
+  await tick(5000);
+  assert.deepEqual([trips.length, left()], [4, 0]);
+  let done = false;
+  settled({ through: true }).then(() => (done = true));
+  trips[4].fail(new Error('断了'));
+  await settle();
+  await tick(20);
+  trips[5].answer('三');
+  await settle();
+  assert.deepEqual([done, left()], [true, 0]);
+});
+
 test('through 等到成了为止；收下时出错算没成，收下时又变了再走一趟；run 当场抛错也算没成', async (t) => {
   let bad = 1;
   const landed = [];
@@ -243,7 +275,7 @@ test('关掉：等着的都抛，晚到的不收，之后不再走，一个定�
 });
 
 /**
- * 一份清单（拉）、一样最新的（报），走在会丢请求、丢回答、挂住、晚到、同一个请求到两遍、模块拒绝、写盘失败、断开重连、
+ * 一份清单（拉）、一样最新的（报）、一份有人要才拉的（lazy），走在会丢请求、丢回答、挂住、晚到、同一个请求到两遍、模块拒绝、写盘失败、断开重连、
  * 模块重启（没写成的号退回去）、页面重载的路上。停下来以后两头要一样。
  */
 async function round(seed) {
@@ -272,14 +304,16 @@ async function round(seed) {
   const open = () => {
     const view = `v${(views += 1)}`;
     const link = createLink();
-    const page = { link, shown: null, mine: 0, closed: false };
-    let flying = 0;
+    const page = { link, shown: null, mine: 0, closed: false, asking: 0 };
     let n = 0;
-    const each = (run) => (signal) => {
-      if (page.closed) wrong.push('关了还在走');
-      if ((flying += 1) > 2) wrong.push('同时不止一趟'); // 两条各一趟
-      signal.addEventListener('abort', () => (flying -= 1), { once: true });
-      return run();
+    const each = (run) => {
+      let flying = 0;
+      return (signal) => {
+        if (page.closed) wrong.push('关了还在走');
+        if ((flying += 1) > 1) wrong.push('同时不止一趟');
+        signal.addEventListener('abort', () => (flying -= 1), { once: true });
+        return run();
+      };
     };
     const common = { link, limit: 20, waits: [2, 4] };
     const pull = keepUp({ ...common, run: each(() => wire(() => ({ epoch: mod.epoch, list: mod.list }))), landed(answer) {
@@ -294,10 +328,29 @@ async function round(seed) {
         return {};
       });
     }) });
-    return Object.assign(page, { view, pull, push, close() {
+    let got;
+    const lazy = keepUp({ ...common, lazy: true, run: each(() => {
+      if (page.asking === 0) wrong.push('没人等着还在走');
+      return wire(() => ({ epoch: mod.epoch, list: mod.list }));
+    }), landed(answer) {
+      if (answer.epoch < now) wrong.push(`知道了 ${now}，还收下 ${answer.epoch} 的`);
+      got = answer.list;
+    } });
+    const ask = async (through) => {
+      page.asking += 1;
+      const before = mod;
+      const held = mod.list.length;
+      lazy.nudge();
+      await lazy.settled({ through }).then(() => {
+        if (mod === before && got.length < held) wrong.push('答的比问的时候还旧');
+      }, () => {});
+      page.asking -= 1;
+    };
+    return Object.assign(page, { view, pull, push, ask, got: () => got, close() {
       page.closed = true;
       pull.close();
       push.close();
+      lazy.close();
     } });
   };
   let page = open();
@@ -311,6 +364,7 @@ async function round(seed) {
   };
   snap();
   for (let step = 0; step < 16; step += 1) {
+    if (next() < 0.4) void page.ask(next() < 0.3);
     const what = next();
     if (what < 0.35) {
       mod.list = [...mod.list, step];
@@ -338,7 +392,8 @@ async function round(seed) {
   const same = () => JSON.stringify(page.shown) === JSON.stringify(mod.list) && mod.heard[page.view]?.value === page.mine;
   for (let tries = 0; tries < 200 && !same(); tries += 1) await wait(5);
   if (!same()) wrong.push(`页面 ${page.shown}｜${page.mine}，模块 ${mod.list}｜${mod.heard[page.view]?.value}`);
-  await Promise.all([page.pull, page.push].map((one) => one.settled({ through: true })));
+  await Promise.all([...[page.pull, page.push].map((one) => one.settled({ through: true })), page.ask(true)]);
+  if (JSON.stringify(page.got()) !== JSON.stringify(mod.list)) wrong.push(`问到的是 ${page.got()}`);
   page.close();
   return wrong;
 }

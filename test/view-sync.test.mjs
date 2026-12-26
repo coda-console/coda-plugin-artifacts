@@ -1,4 +1,4 @@
-// 批注的三份清单和各样操作接在「跟上」上（plugin/view/host/capabilities/comments.mjs，module-api.md 第 9、10 节）：
+// 批注的三份清单、版本列表和各样操作接在「跟上」上（plugin/view/host/capabilities/{comments,history}.mjs，module-api.md 第 9、10、12 节）：
 // 挂住一次不会不再更新；操作到时限就放开，没听到准话说不确定，做没做成看清单。件自己的规矩见 keep-up.test.mjs。
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -153,6 +153,99 @@ test('恢复版本：没有回答就到时限放开，说不确定，叫面板�
   capability.onChange(() => (told += 1));
   await assert.rejects(capability.restore(2, undefined, 3), { code: 'unavailable', message: /不确定恢复了没有/ });
   assert.equal(told, 1);
+});
+
+/** 接上版本，每次请求由测试答：asked[i] = { path, body, answer(回答), signal }。 */
+function versions(t, options) {
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', (url, { body, signal } = {}) => new Promise((resolve, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason));
+    asked.push({ path: url.replace(/^.*\/history/, ''), body: body && JSON.parse(body), signal, answer: (value) => resolve(Response.json(value)) });
+  }));
+  const view = connectHistory({ id: 'f', session: 's1', ...options });
+  t.after(view.close);
+  return { ...view, asked };
+}
+const listing = (current) => ({ current, versions: [{ version: current, actor: 'person', session: 's1', changes: [] }] });
+const step = () => new Promise(setImmediate);
+
+test('版本列表：两份各自同时只问一趟；恢复的依据跟着后问的，先问的后到、恢复以前问的都不往回拉；换了纪元不算数', async (t) => {
+  const { capability, take, close, asked } = versions(t);
+  const based = async (answer) => {
+    const done = capability.restore(3);
+    await step();
+    const { body } = asked.at(-1);
+    asked.at(-1).answer(answer);
+    await done;
+    return body.current;
+  };
+  take({ type: 'snapshot', epoch: 'a' });
+  assert.equal(asked.length, 0, '没人要就不问');
+  const [own, all] = [capability.list(), capability.list({ scope: 'all' })];
+  asked[1].answer(listing(7));
+  await all;
+  asked[0].answer(listing(6));
+  assert.equal((await own).current, 6);
+  assert.equal(await based({ version: null, changed: [] }), 7);
+
+  const before = capability.list();
+  const again = capability.list();
+  const first = asked.at(-1);
+  assert.equal(asked.length, 4);
+  assert.equal(await based({ version: 8, changed: [] }), 7);
+  first.answer(listing(7));
+  await step();
+  assert.equal(await based({ version: null, changed: [] }), 8);
+  asked.find((one) => one !== first && one.path === '' && one.body.scope === 'session' && asked.indexOf(one) > 3).answer(listing(9));
+  assert.deepEqual([(await before).current, (await again).versions[0].current], [9, true], '路上又有人问：都等到后一趟');
+  assert.equal(await based({ version: null, changed: [] }), 9);
+
+  const crossing = capability.list();
+  const old = asked.at(-1);
+  take({ type: 'snapshot', epoch: 'b' });
+  assert.deepEqual([old.signal.aborted, old === asked.at(-1)], [true, false]);
+  await assert.rejects(capability.restore(3), { code: 'conflict', message: '请先刷新版本列表再恢复' });
+  asked.at(-1).answer(listing(2));
+  assert.equal((await crossing).current, 2);
+  take({ type: 'snapshot', epoch: 'b' });
+  assert.equal(await based({ version: null, changed: [] }), 2);
+
+  const closing = capability.list();
+  close();
+  assert.equal(asked.at(-1).signal.aborted, true);
+  await assert.rejects(closing, { code: 'unavailable' });
+});
+
+test('版本列表、取一版、比较：没有回答都到时限放开，再要一次照样去取；没人等着不自己再问', async (t) => {
+  const { capability, asked } = versions(t, { limit: LIMIT, readLimit: LIMIT });
+  const each = [() => capability.list(), () => capability.versionsAfter(0), () => capability.read(3, 'db/d'), () => capability.diff(3, 'db/d')];
+  await Promise.all(each.map((ask) => assert.rejects(ask(), { name: 'ArtifactError', code: 'unavailable' })));
+  assert.equal(asked.length, 4);
+  await sleep(300); // 头一次再试是 250 毫秒
+  assert.equal(asked.length, 4);
+  const later = capability.read(3, 'db/d');
+  asked.at(-1).answer({ documents: { d: 1 }, hashes: {} });
+  assert.equal(await later, '1');
+});
+
+test('取过的旧版本留着用；换了纪元就清掉，路上那一份也不算，重取', async (t) => {
+  const { capability, take, asked } = versions(t);
+  const answer = (text) => asked.at(-1).answer({ documents: { d: text }, hashes: {} });
+  const read = () => capability.read(3, 'db/d').then(JSON.parse);
+  take({ type: 'snapshot', epoch: 'a' });
+  const first = read();
+  answer('一');
+  await first;
+  take({ type: 'snapshot', epoch: 'a' }); // 又取了一份快照，没换纪元
+  assert.deepEqual([await read(), asked.length], ['一', 1]);
+  take({ type: 'snapshot', epoch: 'b' });
+  const crossing = read();
+  take({ type: 'snapshot', epoch: 'c' });
+  answer('二');
+  await step();
+  assert.equal(asked.length, 3);
+  answer('三');
+  assert.deepEqual([await crossing, await read(), asked.length], ['三', '三', 3]);
 });
 
 test('关掉以后什么都不再取，也不再说', async (t) => {
