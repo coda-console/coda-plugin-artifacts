@@ -8,6 +8,16 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：「调整」这一次拨动了的一定写进文件
+
+规则里原来没有的声明、采纳补上以后同一行又被人加过东西，只拨一部分控件时拨了没反应。实在写不进去的不记成已采纳，面板上说是哪一样。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 把「拨过的都放回」那一遍和各控件的试算交给宿主；没写进去的控件记回原处，面板状态多 `missed`。 |
+| `editor-kit/src/tune/body.ts` | 面板上多一句「有 N 样写不进去：…」。 |
+| `runtime/src/capabilities.ts` | `proposals.only` 多一个可选的 `pulled`，回答多 `missed`。 |
+
 ## 2026-12-26：整屏都是固定的一层时也说有人在看；停下以后选着的字不算
 
 路径相对 `packages/`。
