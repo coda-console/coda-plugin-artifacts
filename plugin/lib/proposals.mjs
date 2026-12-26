@@ -24,6 +24,7 @@ import { BufferError } from './errors.mjs';
 import { fileDir, readMeta, writeAtomic } from './files.mjs';
 import { EMPTY_LOG_SINCE, inputsOf, readHistory, receiptsOf } from './history.mjs';
 import { coerceInputs, troubleWords } from './proposal/schema.mjs';
+import { turnOf, writeIn } from './turns.mjs';
 
 export const PROPOSALS_FILE = 'proposals.json';
 export const MAX_PROPOSALS = 40;
@@ -72,11 +73,12 @@ export function createProposals({ state, buffer }) {
   };
 
   const read = async (id) => {
+    const turn = turnOf(fileDir(state, id));
     let text;
     try {
       text = await readFile(pathOf(id), 'utf8');
     } catch (error) {
-      if (error.code === 'ENOENT') return { rev: 0, proposals: [] };
+      if (error.code === 'ENOENT') return { turn, rev: 0, proposals: [] };
       throw new BufferError('unavailable', `方案记录（${PROPOSALS_FILE}）读不了：${error.message}`);
     }
     let stored = null;
@@ -88,12 +90,12 @@ export function createProposals({ state, buffer }) {
     if (stored?.v !== 1 || !Number.isSafeInteger(stored.rev) || !Array.isArray(stored.proposals)) {
       console.warn(`方案记录 ${pathOf(id)} 坏了，当作没有方案，下次改动时重写`);
       // 版本号不能变小：视图按它认新旧。用现在的秒数，比改坏之前数出来的大。
-      return { rev: Math.floor(Date.now() / 1000), proposals: [] };
+      return { turn, rev: Math.floor(Date.now() / 1000), proposals: [] };
     }
     // 两个文件不是一起写的：批注删了而这里没来得及删、批注还没建成或那句话还没写进去而面板先记下了（进程中途退出）的，载入时去掉。
     const threads = await threadsOf(id);
     const stands = (one) => threads === null || holding.has(one.id) || (threads.has(one.thread) && (!one.pending || threads.get(one.thread) === one.id));
-    return { rev: stored.rev, proposals: stored.proposals.filter((one) => isStored(one) && stands(one)) };
+    return { turn, rev: stored.rev, proposals: stored.proposals.filter((one) => isStored(one) && stands(one)) };
   };
 
   // { by: 面板编号 → 它的采纳（版本记录里的回执，按先后）, since: 这本版本记录从什么时候记起（说不上为 null） }。
@@ -141,11 +143,16 @@ export function createProposals({ state, buffer }) {
     return files.get(id);
   };
   buffer.onRelease?.((id) => enqueue(id, () => files.delete(id)));
+  // 记录整本换掉了（carry.mjs）：读进来的、告知过还没确认的都是旧那本的。
+  buffer.onReplace?.((id) => {
+    files.delete(id);
+    for (const key of telling.keys()) if (key.startsWith(`${id}\0`)) telling.delete(key);
+  });
 
   // 写盘成功了才换掉内存里的。`quiet`：读方案的人看不出变化的改动（只记告知过没有），版本号不动、不推事件。
   const save = async (id, data, proposals, { quiet = false } = {}) => {
     const rev = quiet ? data.rev : data.rev + 1;
-    await writeAtomic(pathOf(id), JSON.stringify({ v: 1, rev, proposals }, null, 2) + '\n');
+    await writeIn(fileDir(state, id), data.turn, () => writeAtomic(pathOf(id), JSON.stringify({ v: 1, rev, proposals }, null, 2) + '\n'));
     data.rev = rev;
     data.proposals = proposals;
     if (!quiet) buffer.publish(id, { type: 'proposals', rev });
