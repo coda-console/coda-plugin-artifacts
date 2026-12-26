@@ -41,7 +41,7 @@ const DELTA = '.delta';
 const PARTS = '.parts';
 const AT_ONCE = 16; // 同时读、写几块
 const KEEP_LINKS = 4096;
-const links = new Map(); // blob 的路径 → { kind（FULL、DELTA、PARTS）, depth, weight }：本进程写过或核对过的，接着它写差异、再次引用它时不用重读整条链
+const links = new Map(); // blob 的路径 → { kind（FULL、DELTA、PARTS）, depth, weight, split（有大段切成块另外存）}：本进程写过或核对过的，接着它写差异、再次引用它时不用重读整条链
 
 function remember(path, link) {
   links.delete(path);
@@ -179,6 +179,9 @@ export function blobStore(state, id) {
     return raw === null ? null : joined(JSON.parse(raw)?.parts);
   }
 
+  // 差异里有没有大段是切成块另外存的。
+  const inParts = (splices) => splices.some((one) => isObject(one[2]));
+
   // 差异里的大段换回原文。
   const readSplices = (splices) => each(splices, async (one) => (isObject(one?.[2]) ? [one[0], one[1], await joined(one[2].parts)] : one));
 
@@ -241,7 +244,8 @@ export function blobStore(state, id) {
   async function linkOf(hash) {
     const path = pathOf(hash);
     const known = links.get(path);
-    if (known && (await sizeOf(path + known.kind)) !== null) return known;
+    // 有大段切成块的不凭记着的：块是另外的文件，清单在，块不一定还在。每次读一遍核对，和 put 每次核对全文一样。
+    if (known && !known.split && (await sizeOf(path + known.kind)) !== null) return known;
     const full = await readFile(path).catch(absent);
     let link = null;
     if (full !== null) {
@@ -249,10 +253,10 @@ export function blobStore(state, id) {
     } else {
       try {
         await materialize(hash, false);
-        if ((await sizeOf(path + PARTS)) !== null) link = { kind: PARTS, depth: 0, weight: 0 };
+        if ((await sizeOf(path + PARTS)) !== null) link = { kind: PARTS, depth: 0, weight: 0, split: true };
         else {
-          const { depth, weight } = await readDelta(hash);
-          if (Number.isInteger(depth) && Number.isInteger(weight)) link = { kind: DELTA, depth, weight };
+          const { depth, weight, splices } = await readDelta(hash);
+          if (Number.isInteger(depth) && Number.isInteger(weight)) link = { kind: DELTA, depth, weight, split: inParts(splices) };
         }
       } catch {
         // 坏了：当作没有
@@ -293,7 +297,7 @@ export function blobStore(state, id) {
     // 链长、链上合计照插进来的字数算，不管切没切块：读一版要读的就是这么多。
     const stored = split ? await each(splices, async ([start, end, insert]) => [start, end, insert.length < SPLIT_CHARS || !insert.isWellFormed() ? insert : { parts: await putAll(pieces(insert)) }]) : splices;
     await writeAtomic(pathOf(hash) + DELTA, JSON.stringify({ base: from, depth, weight, splices: stored }));
-    remember(pathOf(hash), { kind: DELTA, depth, weight });
+    remember(pathOf(hash), { kind: DELTA, depth, weight, split: inParts(stored) });
     return true;
   }
 
@@ -319,7 +323,7 @@ export function blobStore(state, id) {
     if (!repair && from && await putDelta(text, hash, bytes, from, split)) return;
     const parts = split && text.length >= SPLIT_CHARS ? await putPieces(text) : null;
     await (parts ? writeAtomic(path + PARTS, JSON.stringify({ parts })) : writeAtomic(path, text));
-    remember(path, { kind: parts ? PARTS : FULL, depth: 0, weight: 0 });
+    remember(path, { kind: parts ? PARTS : FULL, depth: 0, weight: 0, split: parts !== null });
   }
 
   async function text(ref) {

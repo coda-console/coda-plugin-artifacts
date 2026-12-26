@@ -1,7 +1,7 @@
 // 隔离框里的网页（白板的网页卡片、整页打开的网页）的起跑记录；内容对不对、地址在 pages.mjs。网页的脚本死循环时整个视图跟着不动，页面自己救不了，重开同一份又会卡死。
 // 所以真的要跑之前先在这里记一笔，写进盘了才跑；稳定几秒后划掉。下次打开看到没划掉的，先不跑，等人点「仍要运行」。
 //
-// 存在状态目录的 frames.json（不在客户端替视图存的那一格里：那一格在 App 的内存里，强行退掉就没了，而且每次存都整份盖过去）：
+// 存在状态目录的 cards.json（只有卡片时起的名字，留着：升级以后，从前记下卡死的那张照样先不跑。不在客户端替视图存的那一格里：那一格在 App 的内存里，强行退掉就没了，而且每次存都整份盖过去）：
 // { v: 1, runs: { <页面编号>: { at, turn, starting, watching } }, stuck: { <指纹>: <时间> } }
 // - 指纹页面算好交来，这里只当一个名字：内容改过就算新的一张。卡片的只看内容，放到别的白板上也认得；整页的连文件编号一起算（pages.mjs）。不记内容、标题、文件。
 // - 每一页有自己的编号，只改自己那一行：几块板、几台设备同时开着互不相盖。
@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { writeAtomic } from './files.mjs';
 
-export const FRAMES_FILE = 'frames.json';
+export const FRAMES_FILE = 'cards.json';
 /** 比页面的观察时间（frame/start.ts 的 WATCH_MS，5 秒）长一倍：没卡死的一页总会先来划掉。 */
 export const GRACE_MS = 10_000;
 /** 连接断开时，这么久以内报过到就算没卡死。页面每 0.7 秒报一次（frame/start.ts 的 PULSE_MS）。 */
