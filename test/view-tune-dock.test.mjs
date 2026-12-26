@@ -118,11 +118,11 @@ const two = () => ({ proposals: [proposal('p1', 't1', 1, { seen: true }), propos
 
 test('没开那一块时不开面板；右上只改数和点，新面板来了也不自己弹', () => {
   const { chrome, source } = setup(two());
-  assert.deepEqual([chrome.counts, openIds(source), chrome.opens], [{ count: 2, fresh: false }, [], []]);
+  assert.deepEqual([chrome.counts, openIds(source), chrome.opens], [{ count: 2, fresh: false, ready: true }, [], []]);
   source.world.proposals = [...source.world.proposals, proposal('p3', 't3', 3)];
   source.world.threads = [...source.world.threads, thread('t3')];
   source.changed();
-  assert.deepEqual([chrome.counts, openIds(source), chrome.opens, chrome.state.get().block], [{ count: 3, fresh: true }, [], [], null]);
+  assert.deepEqual([chrome.counts, openIds(source), chrome.opens, chrome.state.get().block], [{ count: 3, fresh: true, ready: true }, [], [], null]);
 });
 
 test('块开着就开着停在那一块的面板，收起、换别的块就收起效果；看过只告诉宿主一次', () => {
@@ -169,7 +169,7 @@ test('这个宿主没有面板：不摆「调整」；清单还没读到：按�
   const none = setup({ proposals: undefined });
   assert.equal(none.chrome.counts, null);
   const loading = setup({ proposals: null });
-  assert.deepEqual([loading.chrome.counts, loading.dock.body()], [{ count: 0, fresh: false }, { kind: 'loading' }]);
+  assert.deepEqual([loading.chrome.counts, loading.dock.body()], [{ count: 0, fresh: false, ready: false }, { kind: 'loading' }]);
 });
 
 test('内容变过没有：没动过内容时不算；内容每变一次算一次；拨过控件照样算，按着滑杆时等松手', async () => {
@@ -316,7 +316,7 @@ test('随机：开、换、收、选中、来新的、换新的、采纳、批�
       const open = chrome.state.get().block === 'tune';
       const panels = source.shelf().panels;
       assert.deepEqual(openIds(source), open && current ? [current.id] : [], where);
-      assert.deepEqual(chrome.counts, { count: panels.filter((panel) => !panel.adopted).length, fresh: source.shelf().unseen > 0 }, where);
+      assert.deepEqual(chrome.counts, { count: panels.filter((panel) => !panel.adopted).length, fresh: source.shelf().unseen > 0, ready: true }, where);
       assert.equal(chrome.offered.current ?? null, current?.id ?? null, where);
       assert.deepEqual(chrome.offered.tabs.map((tab) => tab.id), panels.map((panel) => panel.id), where);
       // 只有人点（这里是换名字那一步）才叫得动外框打开。
@@ -330,7 +330,7 @@ test('随机：开、换、收、选中、来新的、换新的、采纳、批�
 test('开哪一块、数和名字：纯函数', () => {
   const panels = [{ id: 'a', thread: 't1', title: '甲', adopted: false, seen: true }, { id: 'b', thread: 't2', title: '乙', adopted: true, seen: false }];
   assert.deepEqual(tabsOf(panels), [{ id: 'a', label: '甲', done: false, fresh: false }, { id: 'b', label: '乙', done: true, fresh: true }]);
-  assert.deepEqual([tuneCount(null), tuneCount({ pending: 2, unseen: 0 })], [{ count: 0, fresh: false }, { count: 2, fresh: false }]);
+  assert.deepEqual([tuneCount(null), tuneCount({ pending: 2, unseen: 0 })], [{ count: 0, fresh: false, ready: false }, { count: 2, fresh: false, ready: true }], '清单没到手的 0 和真的 0 分得开');
   assert.equal(firstPanel([], { selected: new Set(), last: null }), null);
   assert.equal(firstPanel(panels, { selected: new Set(), last: null }).id, 'b');
   assert.equal(firstPanel(panels, { selected: new Set(['t1']), last: null }).id, 'a');

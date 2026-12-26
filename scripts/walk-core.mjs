@@ -48,7 +48,6 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
   const opened = new Map(); // 标记 → 点它开出来过的层、块
   let size = session.size;
   let seenProblems = 0;
-  let tapped = false; // 文档里点正文把界面收起来过：那是人要的，不是没回来
   let step = 0;
 
   const ev = (code) => frame.evaluate(code);
@@ -83,15 +82,6 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
       const before = places.get(id);
       if (!before) places.set(id, edges);
       else if (edges.some((v, i) => Math.abs(v - before[i]) > (name === 'tools' && i === 0 ? 2 : 1))) await red('位置动了', `${name}：${before.map(Math.round)} → ${edges.map(Math.round)}`);
-    }
-    if (state.hidden.hidden === 0) tapped = false;
-    // 文档往下滚了就一直藏着（到顶、到底才出）；白板抬手就该回来。
-    const doc = config.touch && state.hidden.hidden > 0 ? await ev('window.__walk.scrolled()') : null;
-    const midway = doc !== null && doc.y > 4 && doc.y < doc.max - 4;
-    if (config.touch && settled && state.hidden.hidden > 0 && !midway && !tapped) {
-      await sleep(900);
-      const now = await ev('window.__walk.fading()');
-      if (now.hidden > 0) await red('抬手没回来', `手没按着，还藏着 ${now.hidden} 样：${now.what}`);
     }
     for (const problem of top.problems.slice(seenProblems).filter((one) => !session.ignore?.test(one))) await red('页面报错', problem.split('\n')[0].slice(0, 120));
     seenProblems = top.problems.length;
@@ -179,7 +169,8 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
       // 正在改字时滑动不要求让开（打字要用的那些得留着）。
       const typing = (await session.writing()) || /TEXTAREA|INPUT/.test(action.focus);
       const from = await ev('window.__walk.scrolled()');
-      return drag(at.x, at.y, at.x, at.y + action.dy, async () => {
+      let held = false;
+      await drag(at.x, at.y, at.x, at.y + action.dy, async () => {
         await sleep(250);
         const now = await ev('window.__walk.fading()');
         const to = await ev('window.__walk.scrolled()');
@@ -193,13 +184,14 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
         if (!from) count(report, '滑动查·白板');
         else if (down >= 16) count(report, '滑动查·文档往下');
         else if (down <= -32) count(report, '滑动查·文档往回');
-        if (from && to) {
-          // 文档看正文往哪边滚了多少：往下才藏，往回就出；到顶、到底也出。
-          const d = to.y - from.y, end = to.y <= 0 || to.y >= to.max - 1;
-          if (d >= 16 && !end && now.hidden === 0) await red('手指按着没藏', `正文往下滚了 ${Math.round(d)}，${now.all} 样都还在`);
-          if (d <= -32 && now.hidden > 0) await red('往回滑了没回来', `正文往回滚了 ${Math.round(-d)}，还藏着 ${now.hidden} 样`);
-        } else if (now.hidden === 0) await red('手指按着没藏', `滑了 ${action.dy}，${now.all} 样都还在`);
+        // 手指划过 8px 就藏，往哪个方向、滚不滚得动都一样。
+        if (now.hidden === 0) await red('手指按着没藏', `滑了 ${action.dy}，${now.all} 样都还在`);
+        else held = true;
       });
+      if (!held) return undefined;
+      await sleep(900);
+      if ((await ev('window.__walk.fading()')).hidden === 0) await red('藏着自己回来了', `滑了 ${action.dy}，抬手以后没点就都出来了`);
+      return undefined;
     }
     if (kind === 'type') {
       await frame.insert(action.text);
@@ -261,14 +253,13 @@ export async function walker({ session, report, seed, out, log = () => {} }) {
       const spent = (inplace && !(await session.inplace())) || (tool && !before.layers.length && !(await session.tool())) || (selected > 0 && (await session.selected?.()) === 0);
       if (topmost && !spent && stays([...after.layers, ...after.blocks], [topmost]).length) await red('Esc 没收掉最上面的', topmost.key);
     }
-    // 文档预览时点一下正文或空白：藏着的要叫出来，再点收起。开着层时这一下先收层。
-    if (config.touch && ['blank', 'item', 'menu'].includes(kind) && (await ev('window.__walk.scrolled()')) !== null) {
-      if (kind !== 'menu' && !before.layers.length && !after.layers.length && !/TEXTAREA|INPUT/.test(action.focus) && !(await session.writing())
-        && before.hidden.hidden > 0 && after.hidden.hidden > 0) await red('点正文没叫出来', `点了${kind === 'item' ? '正文' : '空白处'}，还藏着 ${after.hidden.hidden} 样`);
-      // 按住超过半秒不算点：长按不许把藏着的叫出来，也不许把露着的收起。
-      if (kind === 'menu' && !before.layers.length && !after.layers.length && (before.hidden.hidden === 0) !== (after.hidden.hidden === 0)) await red('长按算成了点', before.hidden.hidden === 0 ? '长按之后藏起来了' : '长按之后叫出来了');
-      // 点收起的是人，不算没回来。
-      if (before.hidden.hidden === 0 && after.hidden.hidden > 0) tapped = true;
+    // 点一下空处只管把藏着的叫出来，不管藏。在打字、就地改字、拿着工具时点一下另有用处。
+    if (config.touch && ['blank', 'item', 'menu'].includes(kind) && !/TEXTAREA|INPUT/.test(action.focus) && !(await session.writing()) && !tool) {
+      if (kind === 'blank' && before.hidden.hidden > 0 && after.hidden.hidden > 0) await red('点空处没叫出来', `点了空白处，还藏着 ${after.hidden.hidden} 样`);
+      if (kind === 'blank' && !before.layers.length && !before.blocks.length && !after.layers.length && !after.blocks.length
+        && before.hidden.hidden === 0 && after.hidden.hidden > 0) await red('点一下藏起来了', `点了空白处，藏了 ${after.hidden.hidden} 样`);
+      // 按住超过半秒不算点：长按不许把藏着的叫出来。
+      if (kind === 'menu' && !before.layers.length && !after.layers.length && before.hidden.hidden > 0 && after.hidden.hidden === 0) await red('长按算成了点', '长按之后叫出来了');
     }
     if (kind === 'blank' && before.layers.length) {
       for (const one of stays(after.layers, before.layers)) await red('点旁边没收层', one.key);

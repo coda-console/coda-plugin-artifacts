@@ -1,6 +1,6 @@
 // 指着一段字的算法，编辑器用的那一层（runtime/src/capabilities.ts 的 TextTools）：比两份文字、锚的建立、跟着走、定位。
 // 编辑器的源码在 vendor/，引不到 lib/，从这里交给它。文档经 text-comments.mjs 拿，白板只引这一份（不带文档批注那一层）。
-import { carry, isAnchor, locate, makeAnchor, realign, saidBefore, saying, step } from '../../../lib/text/anchor.mjs';
+import { carry, fits, isAnchor, locate, makeAnchor, realign, saidBefore, saying, step, trace } from '../../../lib/text/anchor.mjs';
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
 
@@ -13,6 +13,13 @@ export const read = (anchor) => {
     return null;
   }
 };
+
+/** 锚在这份文字的哪里；`by` 是 anchor.mjs 的 locate 或 locateLine。 */
+export function found(text, anchor, hint, by) {
+  const value = read(anchor);
+  const at = value && by(text, value, hint && { start: hint.from, end: hint.to });
+  return at ? { from: at.start, to: at.end, sure: at.how !== 'fuzzy' } : null;
+}
 
 /** 编辑器用的算法（runtime/src/capabilities.ts 的 TextTools）。锚在这里都是上面说的那个字符串。 */
 export const textTools = Object.freeze({
@@ -30,9 +37,12 @@ export const textTools = Object.freeze({
   },
   /** 锚在这份文字的哪里：{ from, to, sure }；`sure` 为 false 是凭相近的字猜的。定不了回答 null。`hint` 是照改动换算过来的位置。 */
   locate(text, anchor, hint = null) {
-    const value = read(anchor);
-    const found = value && locate(text, value, hint && { start: hint.from, end: hint.to });
-    return found ? { from: found.start, to: found.end, sure: found.how !== 'fuzzy' } : null;
+    return found(text, anchor, hint, locate);
+  },
+  /** 旧文字里的一段在改动之后是哪一段；删掉了回答 null，不跟到旁边那一行添的字、隔壁一样的话上。`byHand`：`hunks` 就是人动手换的那几处。 */
+  trace(before, after, { from, to }, hunks, byHand) {
+    const at = trace(before, after, { start: from, end: to }, hunks, byHand ? hunks : undefined);
+    return at && { from: at.start, to: at.end };
   },
   /** 比两份文字换算出来的位置有没有对错行：回答对的位置，说不准回答 null。 */
   realign(before, after, was, now) {
@@ -43,6 +53,11 @@ export const textTools = Object.freeze({
   step(anchor, before, after) {
     const next = step(read(anchor), before, after);
     return next && JSON.stringify(next);
+  },
+  /** 从 `from` 起正是锚记的那段，两边紧挨着的字也一字不差。 */
+  fits(text, anchor, from) {
+    const value = read(anchor);
+    return value !== null && fits(text, value, from);
   },
   /** 锚记着的原话；太长的只有开头一截。 */
   quote: (anchor) => read(anchor)?.quote ?? '',

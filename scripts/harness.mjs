@@ -41,7 +41,8 @@
 // 传输测试（每种跑法都做）：正常启动、手动诊断、自动诊断都不发传输测试的请求；点诊断面板的「传输测试」，五种情况都记下回答头、各块和到齐时间，面板列出、存进 diagnostics/。
 // 诊断报告（手动、自动）都带事件流每条连接的时序。
 //
-// 用法：node scripts/harness.mjs [--ios] [--insecure] [--webkit-limits] [--keep]
+// 用法：node scripts/harness.mjs [--quick] [--ios] [--insecure] [--webkit-limits] [--keep]
+//   --quick  只跑要紧的几步（清单在 harness-quick.mjs，项目检查跑的就是它）：清单里的每一步都通过、页面里没有未捕获异常才退出 0。
 //   --ios   页面的 coda.platform 报 ios，按 iPhone 尺寸（390×844、像素比 3，像素比由启动参数给）跑（诊断文件名带 iphone），事件流不压；
 //           视图加载后先自检视图量到的尺寸和像素比，对不上就立刻失败退出（退出码 1）。
 //   开头都会打印 Chrome 的版本。
@@ -71,6 +72,7 @@ import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
 import { connect } from './cdp.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
+import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 import { EMBED_CHECKS, embedChecks } from './harness-embed.mjs';
 import { startEmbeds } from './harness-embeds.mjs';
@@ -79,6 +81,7 @@ import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
+import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -96,8 +99,12 @@ const IOS_WIDTH = SIZE?.[0] ?? 390;
 const IOS_HEIGHT = SIZE?.[1] ?? 844;
 const IOS_SCALE = 3;
 const KEEP = process.argv.includes('--keep');
+// --quick：只跑清单里的步骤（见 harness-quick.mjs）。
+const QUICK = process.argv.includes('--quick') ? QUICK_STEPS.board[IOS ? 'ios' : 'mac'] : null;
 // 只跑一部分（开发时用）：HARNESS_ONLY=proposal（逗号隔开可以给几个）只新建示例白板、跑编号以它们开头的检查，其余不跑，跑完一项就写一行；退出码只看跑了的。
-const ONLY = process.env.HARNESS_ONLY?.split(',') ?? null;
+const ONLY = QUICK ?? process.env.HARNESS_ONLY?.split(',') ?? null;
+/** 编号 `id` 的这一步跑不跑：--quick 认整个编号，HARNESS_ONLY 认开头。 */
+const wanted = (id) => !ONLY || (QUICK ? QUICK.includes(id) : ONLY.some((one) => id.startsWith(one)));
 class OnlyDone extends Error {}
 const LIMITS = process.argv.includes('--webkit-limits');
 const HOST = process.argv.includes('--insecure') || LIMITS ? 'coda-harness.test' : '127.0.0.1';
@@ -105,7 +112,7 @@ const HOST = process.argv.includes('--insecure') || LIMITS ? 'coda-harness.test'
 const HOLD_OVER = IOS ? null : 32 * 1024;
 // 注入模块的心跳间隔（产品默认 10 秒）。
 const HEARTBEAT_MS = 2000;
-const TOTAL_TIMEOUT_MS = 1_800_000; // 软件渲染、机器忙时一遍量到过 14 分钟；流程给每一遍 35 分钟
+const TOTAL_TIMEOUT_MS = 1_800_000; // 软件渲染、机器忙时整组一遍量到过 14 分钟
 // 有些东西还没搬进界面外框，查它们的步骤先跳过。哪一路搬过来了，把那几步改到新位置、从这里删掉。
 const WAITING = {
 };
@@ -134,6 +141,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   ...FIXES_CHECKS,
   // 对几个字、对一格说一句（harness-words.mjs）
   ...WORDS_CHECKS,
+  // 焦点（harness-focus.mjs）
+  ...FOCUS_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -240,6 +249,8 @@ const net = {
   // 采纳（POST …/commit）：commits 按先后记 { body, status, answer }；loseCommit 为真时下一次照常写进去、但不回答（连接断掉）；
   // beforeCommit() 在交给模块之前做一次。troubles 记视图报的「算不出来」。
   commits: [], loseCommit: false, beforeCommit: null, troubles: [],
+  // slowComments 为真时，批注清单（GET /files/<编号>/comments）扣住，等它变回假。
+  slowComments: false,
   // holdQueue 为真时，GET /files/<编号>/queue（「全部发给助手」点击时的预检）扣住，等 releaseQueue 放行。
   holdQueue: false, heldQueue: [],
   releaseQueue() {
@@ -301,7 +312,8 @@ async function serveService(req, res, url) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台拒绝了清除' } }));
   }
   if (id === 'files' && rest.join('/') === 'open' && net.holdOpen) await new Promise((go) => net.held.push(go));
-  if (events && net.blocked) {
+  // 断开时焦点的几条路由也不通：报不上、收不掉（harness-focus.mjs）。
+  if ((events || /^files\/[^/]+\/focus/.test(rest.join('/'))) && net.blocked) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台断开了事件流' } }));
   }
   if (events) {
@@ -316,6 +328,7 @@ async function serveService(req, res, url) {
     return res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify(net.restoreStub));
   }
   if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/queue$/.test(rest.join('/')) && net.holdQueue) await new Promise((go) => net.heldQueue.push(go));
+  if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/comments$/.test(rest.join('/'))) while (net.slowComments) await sleep(50);
   if (id === 'files' && req.method === 'GET' && /^files\/[^/]+\/history\/\d+$/.test(rest.join('/')) && net.versionFail) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台读不了这一版' } }));
   }
@@ -904,6 +917,10 @@ try {
   const consoleErrors = [];
   const contexts = [];
   const sessions = new Map();
+  const pageErrors = () => results.push({
+    id: 'cdp-exceptions', label: '所有 target（含 Worker）的未捕获异常', status: exceptions.length ? 'fail' : 'pass',
+    detail: `${exceptions.join('\n') || '没有'}\nconsole.error ${consoleErrors.length} 条${consoleErrors.length ? '：' + consoleErrors.slice(0, 5).join(' | ') : ''}\n附加的 target：${[...sessions.values()].map((t) => t.type).join('、')}`,
+  });
   cdp.listeners.add(async (message) => {
     const { method, params, sessionId } = message;
     if (method === 'Target.attachedToTarget') {
@@ -1090,12 +1107,14 @@ try {
   };
   /** 跑一项检查：`run` 回答 detail（成立）；抛错就是不通过，detail 写明没跑完在哪。 */
   const step = async (id, label, run) => {
-    if (ONLY && id !== 'entry-empty' && !ONLY.some((one) => id.startsWith(one))) return;
+    if (id !== 'entry-empty' && !wanted(id)) return;
     if (SKIPPED.has(id)) {
       results.push({ id, label, ms: 0, status: 'skipped', detail: `等「${SKIPPED.get(id)}」搬过来再改` });
       return;
     }
     if (cdp.lost) throw cdp.lost;
+    // iPhone 上划过以后四角停下也不自己回来：每一步从露着开始，上一步划过的不带过来。
+    if (IOS) await evaluate(viewContext, 'window.__codaArtifacts?.chrome?.motion.tapped()').catch(() => {});
     const started = Date.now();
     doing = { id, started };
     const result = await cdp.during(run()).then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
@@ -1172,7 +1191,13 @@ try {
   };
   /** 在界面外框上点东西用的。 */
   const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, tool, IOS });
-  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, exposed, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView });
+  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, exposed, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView, offline: (on) => { net.blocked = on; if (on) net.drop(); }, write: (ops) => buffer.write(fileId, ops, { actor: 'agent', session: SESSION }), answered: async () => {
+    const [id] = await shownIds();
+    const { id: thread } = await comments.create(fileId, { anchor: `#wb-${id}`, label: '一张', location: { ids: [id] }, text: '问一句', session: SESSION });
+    const reply = (text) => tool('reply', { file: 'sample.board.json', thread, text });
+    await reply('早就答过了');
+    return { reply: () => reply('又回了一句'), slow: (on) => (net.slowComments = on), undo: () => comments.remove(fileId, thread) };
+  } });
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
   await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
   await reloadView();
@@ -2047,7 +2072,9 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('focus'))) await focusBoardChecks(harness());
   if (ONLY) {
+    if (QUICK) pageErrors();
     cdp.close();
     throw new OnlyDone();
   }
@@ -2901,7 +2928,7 @@ try {
   });
   const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
   // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引），指着几个字的算法（capabilities/words.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
-  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['anchor', 'compare', 'diff', 'fuzzy'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
+  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['anchor', 'compare', 'diff', 'fate', 'fuzzy'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
   // 这几份用到才载入（面板只拨几个控件时按行、按元素归属；点链接换到一篇文档时的文档那几份），没载入不算缺。
   const ON_DEMAND = ['proposal/reach', 'proposal/kits/markdown', ...['marks', 'merge', 'origin', 'sync', 'title'].map((name) => `text/${name}`)].map((name) => `/view/lib/${name}.mjs`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p) && !ON_DEMAND.includes(p));
@@ -2910,10 +2937,7 @@ try {
     id: 'server-requests', label: '测试台服务收到的请求', status: foreign.length || outside.length || !sharedLoaded ? 'fail' : 'pass',
     detail: `共 ${requests.length} 个；插件文件和服务之外的：${foreign.join(' ') || '没有'}；view/ 之外的插件文件（视图只读 lib/errors.mjs，不读 fixtures/）：${outside.join(' ') || '没有'}；错误码表 lib/errors.mjs ${sharedLoaded ? '载入了' : '没有载入'}\n桥调用：${Object.entries(bridgeCalls).map(([k, n]) => `${k}×${n}`).join(' ')}`,
   });
-  results.push({
-    id: 'cdp-exceptions', label: '所有 target（含 Worker）的未捕获异常', status: exceptions.length ? 'fail' : 'pass',
-    detail: `${exceptions.join('\n') || '没有'}\nconsole.error ${consoleErrors.length} 条${consoleErrors.length ? '：' + consoleErrors.slice(0, 5).join(' | ') : ''}\n附加的 target：${[...sessions.values()].map((t) => t.type).join('、')}`,
-  });
+  pageErrors();
   results.push({ id: 'screenshots', label: '截图', status: 'info', detail: `${boardShot}\n${panelShot}` });
 
   log(report ? `环境：${report.meta.userAgent}\nisSecureContext=${report.meta.isSecureContext} crypto.subtle=${report.meta.cryptoSubtle} origin=${report.meta.origin}\n垫片：${report.meta.shims.join('；')}` : '没有拿到诊断报告');
@@ -2935,10 +2959,13 @@ for (const item of results) {
 }
 const skipped = results.filter((r) => r.status === 'skipped' && SKIPPED.has(r.id));
 if (skipped.length) log(`\n先跳过的 ${skipped.length} 步：\n${Object.entries(WAITING).map(([lane, ids]) => `    等「${lane}」：${ids.filter((id) => skipped.some((r) => r.id === id)).join('、') || '（这种跑法里没有）'}`).join('\n')}`);
-const failedCritical = CRITICAL.filter((id) => !SKIPPED.has(id)).filter((id) => !ONLY || id === 'entry-empty' || ONLY.some((one) => id.startsWith(one))).filter((id) => results.find((r) => r.id === id)?.status !== 'pass');
+const failedCritical = CRITICAL.filter((id) => !SKIPPED.has(id)).filter((id) => id === 'entry-empty' || wanted(id)).filter((id) => results.find((r) => r.id === id)?.status !== 'pass');
 const failed = results.filter((r) => r.status === 'fail').map((r) => r.id);
 const notRun = failedCritical.filter((id) => !results.some((r) => r.id === id));
 if (notRun.length) log(`\n没跑到：${notRun.join('、')}`);
-if (link?.lost || failedCritical.length || results.find((r) => r.id === 'cdp-exceptions')?.status === 'fail') exitCode = 1;
+// --quick：清单里的每一步都要有结果、而且通过。跳过的、没跑到的不算过；测试台里没有这个编号（改了名、删了）也落在这里。
+const missed = (QUICK ?? []).filter((id) => { const own = results.filter((r) => r.id === id); return !own.length || own.some((r) => r.status !== 'pass'); });
+if (missed.length) log(`\n--quick 清单里没通过或没跑到：${missed.join('、')}`);
+if (link?.lost || failedCritical.length || missed.length || results.find((r) => r.id === 'cdp-exceptions')?.status === 'fail') exitCode = 1;
 log(`\n结果：${results.filter((r) => r.status === 'pass').length} 通过，${failed.length} 不通过${failed.length ? `（${failed.join('、')}）` : ''}，${results.filter((r) => r.status === 'unverified').length} 未验证，${results.filter((r) => r.status === 'info').length} 记录`);
 process.exit(exitCode);

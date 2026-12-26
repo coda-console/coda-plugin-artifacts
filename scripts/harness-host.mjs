@@ -112,7 +112,8 @@ export async function relay(body, res, { holdOver = null, flushIgnored = () => f
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      const ping = Buffer.from(value).toString('utf8') === PING;
+      const text = Buffer.from(value).toString('utf8');
+      const ping = text === PING || /^\{"type":"ping","at":\d+\}\n$/.test(text); // 连上时的第一个带着位置
       const heartbeat = ping && afterPing;
       afterPing = ping;
       if (held && sameTask) {

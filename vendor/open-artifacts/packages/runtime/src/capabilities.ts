@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -496,6 +496,8 @@ export interface DbChangeEvent {
    * heard and read less (its stream was down) reads its documents again.
    */
   resync?: boolean;
+  /** Made while this page was not listening (loading, or its stream was down) and told now. */
+  missed?: boolean;
 }
 
 /**
@@ -557,6 +559,11 @@ export interface DbCapability {
   ): void;
   /** Subscribes to changes made by anyone else. Returns an unsubscribe function. */
   onChange(listener: (event: DbChangeEvent) => void): () => void;
+  /**
+   * Coda Artifacts: the version of the artifact that the documents told so far (reads, changes, receipts) amount to;
+   * `null` when that cannot be told now. Changes of the page's own that are not confirmed are not counted.
+   */
+  version?(): number | null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -836,7 +843,7 @@ export interface TextEditorPort {
   /** An input method is composing: nothing from elsewhere may be applied now. */
   composing(): boolean;
   /** Applies changes from elsewhere. They must not enter the person's undo history. */
-  apply(changes: TextChange[], meta: { actor?: TextActor; /** The version they bring the text up to, when the host knows. */ version?: number }): void;
+  apply(changes: TextChange[], meta: { actor?: TextActor; /** Made while this page was not connected (or before it was) and only now caught up on. */ missed?: boolean; /** The version they bring the text up to, when the host knows. */ version?: number }): void;
   /** Applies a change the person asked for through the host (picking a side of a conflict); undoable. */
   replace(from: number, to: number, insert: string): void;
   /**
@@ -974,6 +981,12 @@ export interface TextTools {
   compare(before: string, after: string): ComparedLine[];
   /** Where a stretch went; `null` when nothing of it is left. */
   follow(range: TextRange, hunks: readonly TextHunk[]): TextRange | null;
+  /**
+   * Where a stretch of `before` is in `after`, its line looked at as a whole: `null` when it was deleted, even if
+   * the line next to it was written on in the same change or has the same words. `byHand`: the hunks are what a
+   * person replaced, not worked out from the two texts.
+   */
+  trace(before: string, after: string, range: TextRange, hunks: readonly TextHunk[], byHand: boolean): TextRange | null;
   /** `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said. */
   anchor(text: string, range: TextRange, prior?: string): string;
   /** What was first said, when a card should say so: the words now are `words` (`null`: they cannot be found). */
@@ -993,6 +1006,8 @@ export interface TextTools {
    * same words stand on several lines: the right place, or `null` when it cannot be told.
    */
   realign(before: string, after: string, was: TextRange, now: TextRange): TextRange | null;
+  /** Whether what starts at `from` is just what the anchor recorded: its words, and what stood on either side of them. */
+  fits(text: string, anchor: string, from: number): boolean;
   /** The words an anchor was made on (a long one: its beginning). */
   quote(anchor: string): string;
 }
@@ -1009,6 +1024,41 @@ export interface LinksCapability {
   open(target: ResolvedLink): Promise<{ notice?: string; here?: string }>;
   /** The `#…` this page was opened at (a link led here), once; `undefined` otherwise. */
   arrival(): string | undefined;
+}
+
+/** One of the places the agent points at, in the shape of a comment thread's own fields. */
+export interface PointedSpot {
+  anchor: string;
+  label: string;
+  location: JsonRecord;
+}
+
+/** What the person has in front of them, in the editor's own terms (the module's format adapter reads it). */
+export interface Sight {
+  /**
+   * The version of the content on screen, the one the places below are places in: what the editor really shows, not the
+   * newest it heard of. `null` when it cannot be told, or while something of this person's is not saved yet.
+   */
+  at: number | null;
+  /** The part of the artifact in view. */
+  seeing: JsonRecord | null;
+  /** What is selected, shaped as a comment's `location`. */
+  selected: JsonRecord | null;
+  /** An old version is looked at (`at` says which). */
+  old?: true;
+  /** The title of the panel whose effect is on the page. */
+  trying?: string;
+}
+
+/** Coda Artifacts: what the person looks at, told to the agent when it asks; and the places the agent points at. */
+export interface FocusCapability {
+  /** `look` tells what is in view now (`null`: nothing yet). Call `moved` whenever it may have changed, as often as every frame. */
+  watch(look: () => Sight | null): { moved(): void; stop(): void };
+  /** The places pointed at now. `say`: a short line, plain text. `from`: which session, when that needs saying. */
+  point(): { id: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  onChange(listener: () => void): () => void;
+  /** The person put the pointing `id` away; it goes in every page. */
+  clear(id: string): void;
 }
 
 /** Coda Artifacts: the artifact is one text. The host saves it, merges what others write and reports the save state. */
@@ -1640,6 +1690,8 @@ export interface CapabilityMap {
   words: TextTools;
   /** Coda Artifacts: links that leave what is on show. */
   links: LinksCapability;
+  /** Coda Artifacts: what the person looks at, and what the agent points at. */
+  focus: FocusCapability;
   doc: DocCapability;
   mcp: McpCapability;
   sheet: SheetCapability;

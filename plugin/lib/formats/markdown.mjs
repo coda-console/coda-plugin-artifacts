@@ -8,8 +8,8 @@
 import { BufferError } from '../errors.mjs';
 import { markdownKit } from '../proposal/kits/markdown.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
-import { follow, isAnchor, locate, makeAnchor, saidBefore, saying, touches } from '../text/anchor.mjs';
-import { bare, diff, lines, textHunks } from '../text/diff.mjs';
+import { follow, isAnchor, locateLine as locate, makeAnchor, modern, saidBefore, saying, touches } from '../text/anchor.mjs';
+import { bare, diff, lines, textHunks, unix } from '../text/diff.mjs';
 import { BOM, findOnce, lineAt } from '../text/edits.mjs';
 import { merge3 } from '../text/merge.mjs';
 import { splices } from '../text/splices.mjs';
@@ -88,15 +88,24 @@ function brief(anchor) {
   return `${cut(flat, QUOTE_CHARS - QUOTE_TAIL)}…${/^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail}`;
 }
 
+/** 账上（或画面报来）的锚在原文的哪里。行号、摘句都照这里的 `text`（换行统一成 \n）算。 */
+function seek(source, record) {
+  const [text, anchor] = [unix(source), modern(source, record)];
+  return { text, anchor, found: locate(text, anchor) };
+}
+
 /** 批注锚的位置描述。 */
-function where(text, anchor) {
-  const found = locate(text, anchor);
+function where({ text, anchor, found }) {
   const quote = oneLine(anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`, 60);
-  if (!found) return `原文已经改过或删掉，定不到位置；${anchor.said === undefined ? `原引文「${quote}」` : `原来说的是「${oneLine(anchor.said, 60)}」`}`;
+  const lost = `原文已经改过或删掉，定不到位置；${anchor.said === undefined ? `原引文「${quote}」` : `原来说的是「${oneLine(anchor.said, 60)}」`}`;
+  if (!found) return lost;
   const first = lineAt(text, found.start);
   const last = lineAt(text, found.end - 1);
   const said = saidBefore(anchor, text.slice(found.start, found.end));
-  return `第 ${first === last ? first : `${first}–${last}`} 行「${oneLine(text.slice(found.start, found.end), 60)}」${said === null ? '' : `（原来说的是「${oneLine(said, 60)}」）`}`;
+  const place = `第 ${first === last ? first : `${first}–${last}`} 行「${oneLine(text.slice(found.start, found.end), 60)}」`;
+  // 只凭相近的字猜的：原来那段可能已经删了，这一句是长得像的隔壁。先照实说没了，再说是猜的，和助手当场收到的回答一致。
+  if (found.how === 'fuzzy') return `${lost}；凭相近的字猜，可能是${place}，不一定是它`;
+  return `${place}${said === null ? '' : `（原来说的是「${oneLine(said, 60)}」）`}`;
 }
 
 export const markdownFormat = Object.freeze({
@@ -252,20 +261,49 @@ export const markdownFormat = Object.freeze({
   anchorPaths: (thread) => (thread.location?.whole === true || isAnchor(thread.location?.text) ? [TEXT_PATH] : []),
   /** 这一版改动碰没碰到锚着的那段话，以及锚跟到新文字上的样子。整份的批注回答 undefined：按文档判断。 */
   anchorTouched(location, before, after) {
-    const anchor = location?.text;
-    if (!isAnchor(anchor)) return undefined;
-    const old = textOf(before) ?? '';
-    const now = textOf(after) ?? '';
-    const found = locate(old, anchor);
-    if (!found) return { touched: locate(now, anchor) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
+    if (!isAnchor(location?.text)) return undefined;
+    const [was, is] = [textOf(before) ?? '', textOf(after) ?? ''];
+    const [old, now] = [unix(was), unix(is)];
+    // `deleted`：走到前面某一版时删掉了。往后只认原样回来的，不把隔壁长得像的一句当成它。只在一版一版走的时候用，不进账。
+    const { deleted = false, ...place } = location;
+    const find = (text, anchor) => {
+      const found = locate(text, anchor);
+      return deleted && found?.how === 'fuzzy' ? null : found;
+    };
+    const anchor = modern(was, location.text);
+    const found = find(old, anchor);
+    if (!found) return { touched: find(now, modern(is, location.text)) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
     const hunks = textHunks(old, now);
     const moved = follow(anchor, old, now, hunks);
-    return { touched: touches(hunks, found), location: moved ? { ...location, text: moved.anchor } : location };
+    // 上一版还在、这一版认定删掉的也算碰到；本来就只是猜的（猜到的是隔壁）不算。
+    const gone = !moved && found.how !== 'fuzzy';
+    return { touched: gone || touches(hunks, found), location: moved ? { ...place, text: moved.anchor } : { ...place, deleted: true } };
   },
   anchorSummary: (thread) => (isAnchor(thread.location?.text) ? { quote: brief(thread.location.text) } : {}),
+  /** 人的焦点：`seeing` 是画面上露着的行 { from, to }，`selected` 是选中的那段 { text: 锚 }。 */
+  focusForAgent({ seeing, selected }, documents) {
+    const text = documents && body(documents);
+    const answer = {};
+    const { from, to } = seeing ?? {};
+    if (Number.isInteger(from) && Number.isInteger(to) && from >= 1 && to >= from) {
+      const outline = typeof text === 'string' ? headings(text) : null;
+      const heading = outline ? nameOf(outline, Math.min(from, outline.at.length) - 1) : '';
+      answer.seeing = { from, to, ...(heading ? { heading } : {}) };
+    }
+    if (isAnchor(selected?.text)) {
+      const place = typeof text === 'string' ? seek(text, selected.text) : null;
+      const line = (at) => lineAt(place.text, at);
+      answer.selected = {
+        quote: brief(selected.text),
+        ...(place?.found ? { from: line(place.found.start), to: line(Math.max(place.found.start, place.found.end - 1)) } : {}),
+        ...(place ? { where: where(place) } : {}),
+      };
+    }
+    return answer;
+  },
   describeAnchor(thread, documents) {
     const text = body(documents) ?? '';
-    return isAnchor(thread.location?.text) ? where(text, thread.location.text) : `整份文档（共 ${lines(text).length} 行）`;
+    return isAnchor(thread.location?.text) ? where(seek(text, thread.location.text)) : `整份文档（共 ${lines(text).length} 行）`;
   },
   kit: markdownKit,
   panelGuide: '写法见技能 markdown 的 references/tweak-panel.md',
@@ -274,7 +312,7 @@ export const markdownFormat = Object.freeze({
    * 找不到、出现多次直接抛错（写明哪一处、在哪几行）。
    */
   anchorFor(snippets, documents) {
-    const text = body(documents) ?? '';
+    const text = unix(body(documents) ?? '');
     const places = snippets.map((snippet) => {
       const found = findOnce(text, snippet);
       const said = `「${oneLine(snippet, 60)}」`;

@@ -18,8 +18,8 @@ import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
 import { TEXT_KIND } from './protocols.mjs';
 import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } from './runtime.mjs';
-import { follow, isAnchor, locate, realign, touches } from './text/anchor.mjs';
-import { bare, dominantEol, lines } from './text/diff.mjs';
+import { follow, isAnchor, locateLine as locate, modern, realign, touches } from './text/anchor.mjs';
+import { bare, dominantEol, lines, unix, unixAt } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -53,7 +53,7 @@ export const TEXT_PROTOCOL = Object.freeze({
       safe: true,
     },
     write: {
-      description: '改 .md，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号；operation 同号重交不重写。',
+      description: '改 .md，全成或全不成；先把整份读过一遍。edits（old 在全文恰好出现一次、不重叠）或 content（换掉整份，带 hash）选一。回 stale 读全再写。item 填条目编号。',
       input: {
         type: 'object',
         properties: {
@@ -111,6 +111,15 @@ function unread(ranges, total) {
 }
 
 const spans = (gaps) => `${gaps.slice(0, 5).map(([from, to]) => (from === to ? `${from}` : `${from}–${to}`)).join('、')}${gaps.length > 5 ? ' 等' : ''}`;
+
+// 挪锚时一律把 Windows 换行当 \n 看，和页面上一样；改动段、换的那几处的位置跟着换算。
+function asSeen(before, { text: after, hunks, pieces }) {
+  const [was, now] = [unix(before), unix(after)];
+  if (was === before && now === after) return { before, after, hunks, pieces };
+  const [old, fresh] = [unixAt(before), unixAt(after)];
+  const seen = (list) => list?.map((one) => ({ ...one, oldStart: old(one.oldStart), oldEnd: old(one.oldEnd), newStart: fresh(one.newStart), newEnd: fresh(one.newEnd) }));
+  return { before: was, after: now, hunks: seen(hunks), pieces: seen(pieces) };
+}
 
 const eolOf = (text) => {
   const crlf = text.split('\r\n').length - 1;
@@ -185,27 +194,37 @@ export function createTextTools({ host, buffer, comments }) {
 
   // 写成之后处理锚：自己这条批注的跟到新文字上；别的批注没被碰到的顺着改动挪位置（引文不变），被碰到的不动它，在结果里说。
   // 正文这时已经写进去了：一条批注处理出错（新位置存不上也算）不能让这次写入变成失败，别的照常处理，出错的在结果里列出（anchorFailures）并记日志。
-  async function moveAnchors(id, threads, before, { text: after, hunks }, own) {
+  async function moveAnchors(id, threads, source, next, own) {
+    const { before, after, hunks, pieces } = asSeen(source, next);
     const touched = [];
     const failures = [];
     let mine = null;
     const move = async (thread) => {
-      const anchor = thread.location?.text;
+      const stored = thread.location?.text;
       const isOwn = thread.id === own;
       // 已经关掉的批注不说也不挪：打开时照样按引文重新定位。
-      if (!isAnchor(anchor) || (!isOwn && thread.status !== 'open')) return;
+      if (!isAnchor(stored) || (!isOwn && thread.status !== 'open')) return;
+      const anchor = modern(source, stored);
       const found = locate(before, anchor);
       if (!found) return;
       const hit = touches(hunks, found);
       const quote = oneLine(before.slice(found.start, found.end), 80);
+      const moved = follow(anchor, before, after, hunks, pieces);
+      // 只凭账上的锚在新文字里找会认到隔壁长得像的一句上：这次的改动知道，删掉了就说没了；还在的，找到的得是那一处。
+      const stays = () => {
+        const now = moved && locate(after, anchor);
+        return now && now.start < moved.end && now.end > moved.start ? now : null;
+      };
       if (!isOwn && hit) {
-        const now = locate(after, anchor);
+        const now = stays();
         touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: lineAt(after, now.start) } : { status: 'detached' }) });
         return;
       }
-      // 别人的锚本来就只是凭前后文、模糊匹配找到的：不把这个猜测存下来。
-      if (!isOwn && found.how === 'fuzzy') return;
-      const moved = follow(anchor, before, after, hunks);
+      // 本来就只是凭相近的字猜的（原来那段可能早删了，猜到的是隔壁）：不把猜测存下来，这次正好改到那里也一样。自己这条照实说没了，和信里说的一样。
+      if (found.how === 'fuzzy') {
+        if (isOwn) mine = { status: 'detached', quote: oneLine(anchor.quote, 80) };
+        return;
+      }
       if (isOwn) mine = moved ? { status: hit ? 'followed' : 'kept', line: lineAt(after, moved.start), quote: oneLine(after.slice(moved.start, moved.end), 80) } : { status: 'detached', quote };
       // 整份重写时重复的句子可能对错了行：拿不准就不替别人挪，锚照旧。
       if (!isOwn && moved && realign(before, after, found, moved)?.start !== moved.start) return;
@@ -213,11 +232,11 @@ export function createTextTools({ host, buffer, comments }) {
       const same = moved && ['quote', 'tail', 'prefix', 'suffix'].every((key) => moved.anchor[key] === anchor[key]);
       if (!moved || (same && (!isOwn || moved.anchor.start === anchor.start))) return;
       try {
-        await saveAnchor(id, thread.id, anchor, moved.anchor);
+        await saveAnchor(id, thread.id, stored, moved.anchor);
       } catch (error) {
         if (isOwn) {
           // 没记上，账上还是原来的引文：按它现在找不找得到如实说，不能说跟过去了。
-          const now = locate(after, anchor);
+          const now = stays();
           mine = now ? { status: 'kept', line: lineAt(after, now.start), quote: oneLine(after.slice(now.start, now.end), 80) } : { status: 'detached', quote };
         }
         throw error;

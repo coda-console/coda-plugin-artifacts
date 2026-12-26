@@ -126,7 +126,7 @@ test('重连时路上还有一次早先的列出：它的回答不算最新，�
   const shown = []; // 交给编辑器的每一份
   view.capability.onChange((threads) => shown.push(threads[0].id));
   const latest = (id, what) => waitFor(() => shown.at(-1) === id, what);
-  view.take({ type: 'comments', rev: 1 });
+  view.take({ type: 'snapshot', epoch: '甲' }); // 打开时那一份
   // 问出去以后断过：这中间到了第 2 版，没有事件说起。
   view.take({ type: 'snapshot', epoch: '甲' });
   asked[0].answer(1);
@@ -154,6 +154,15 @@ test('重连时路上还有一次早先的列出：它的回答不算最新，�
   asked[6].answer(2);
   await latest('第 2 版', '接着往前');
   assert.deepEqual(shown, ['第 1 版', '第 2 版', '第 3 版', '第 1 版', '第 2 版']);
+  // 重启前问出去的那次，重启以后才答：不算，也不抬高要比的号，新的（号更小）照样收。
+  view.take({ type: 'comments', rev: 9 });
+  await waitFor(() => asked.length === 8, '还没重启时问的');
+  view.take({ type: 'snapshot', epoch: '丙' });
+  asked[7].answer(9);
+  await waitFor(() => asked.length === 9, '重启后再问');
+  asked[8].answer(1);
+  await latest('第 1 版', '照重启以后答的');
+  assert.deepEqual(shown.slice(5), ['第 1 版']);
 });
 
 test('history 能力：默认只列这一页会话的版本（OA 的形状），切到全部；读一版、diff、恢复都经模块，改动后通知重新列出', async (t) => {

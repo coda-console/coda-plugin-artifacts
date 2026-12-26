@@ -15,6 +15,7 @@ import { LINK_CHORD_EVENT } from '../elements/rich-dom.ts';
 import { boardToScreen } from '../lib/camera.ts';
 import { FOOT_ROOM } from '../lib/opening.ts';
 import { useInteraction } from '../selection/store.ts';
+import { onBlankTap } from '../services/blank-tap.ts';
 import { onContextMenu } from '../services/context-menu.ts';
 import { revealBox } from '../services/navigation.ts';
 import { boardVersions } from '../services/version-history.ts';
@@ -266,6 +267,7 @@ export function connectTools(chrome: Chrome): () => void {
     onAreaFramed((area) => void sayAbout({ kind: 'area', rect: area })),
     listen(LINK_CHORD_EVENT, linkChord), listen('selectionchange', typed), listen('input', typed),
     moved.stop, picker.destroy,
+    onBlankTap(() => chrome.motion.tapped(), () => chrome.state.get().away),
   ];
   return () => {
     stopped = true;

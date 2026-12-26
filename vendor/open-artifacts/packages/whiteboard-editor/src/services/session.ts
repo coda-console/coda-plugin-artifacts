@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：不再要 room 能力（多人协作已裁掉），会话里去掉 room 和 peerId；不再要 downloads 能力（整板导出已裁掉）；卸载时释放会话，忽略迟到的连接；多要一项 proposals（助手给的可调方案）。将白板编辑器文案改为中文。多要一项 recipients。多要一项 links（网页链接交给系统浏览器）。多要一项 words（部件里画出来的字）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：不再要 room 能力（多人协作已裁掉），会话里去掉 room 和 peerId；不再要 downloads 能力（整板导出已裁掉）；卸载时释放会话，忽略迟到的连接；多要一项 proposals（助手给的可调方案）。将白板编辑器文案改为中文。多要一项 recipients。多要一项 links（网页链接交给系统浏览器）。多要一项 words（部件里画出来的字）。多要一项 focus（人看着哪、助手指着哪）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The page's connection to its host: installs `window.openartifacts` (unless
  * a host already did) and resolves every capability the board uses.
@@ -14,6 +14,7 @@ import type {
   AssetsCapability,
   CommentsCapability,
   DbCapability,
+  FocusCapability,
   HistoryCapability,
   LinksCapability,
   ProposalsCapability,
@@ -40,6 +41,8 @@ export interface Session extends RoleAbilities {
   links: LinksCapability | null;
   /** Coda Artifacts: how words are pointed at (the host's one algorithm, shared with documents). */
   words: TextTools | null;
+  /** Coda Artifacts: what this person looks at, and what the agent points at. */
+  focus: FocusCapability | null;
   viewer: Viewer;
   /** The Open Artifacts Shell framing this page, if any. */
   shell: ShellConnection | null;
@@ -62,10 +65,10 @@ export const maybeSession = () => slot.maybeSession();
  * already opened (`null` outside a Shell), so the page keeps one connection; omitted, the session opens its own.
  */
 export async function startSession(shell: ShellConnection | null, signal: AbortSignal): Promise<void> {
-  const connected = await connectHost(['db', 'comments', 'assets', 'agent', 'history', 'proposals', 'recipients', 'links', 'words'], shell);
+  const connected = await connectHost(['db', 'comments', 'assets', 'agent', 'history', 'proposals', 'recipients', 'links', 'words', 'focus'], shell);
   if (signal.aborted) return;
   const { caps, viewer, abilities } = connected;
-  const { db, comments, assets, agent, history, proposals, recipients, links, words } = caps;
+  const { db, comments, assets, agent, history, proposals, recipients, links, words, focus } = caps;
   if (!db) throw new Error('无法连接白板，请重新打开。');
-  slot.set({ db, comments, assets, agent, history, proposals, recipients, links, words, viewer, ...abilities, shell: connected.shell });
+  slot.set({ db, comments, assets, agent, history, proposals, recipients, links, words, focus, viewer, ...abilities, shell: connected.shell });
 }

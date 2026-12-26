@@ -11,6 +11,7 @@
 // - user：查看者是 owner。room 不给：编辑器里的多人协作已裁掉，不再要它。
 // - history：接模块的版本（history.mjs）：默认只列这一页的会话的版本，编辑器的版本面板里切到全部；恢复经模块写进缓冲层。
 // - proposals（OA 契约之外，我们加的）：助手留在批注上的可调方案（proposals.mjs）：列出、按取值算效果、采纳。
+// - focus（OA 契约之外，我们加的）：人正看着哪、选着什么报给模块；助手在画面上指着的几处取来画（focus.mjs）。
 // - assets：本阶段不支持上传，不给（use() 回答 null）。OA 编辑器见到 null 就不显示上传入口，粘贴、拖入的图片直接存进元素。
 // - downloads 不给：编辑器的整板导出只经 OA 外壳发起，已裁掉，编辑器不再要它。
 // - artifact：编辑器不要，不给。
@@ -24,6 +25,7 @@ import { rewrap } from '../errors.mjs';
 import { call, SERVICE } from '../service.mjs';
 import { connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
+import { connectFocus } from './focus.mjs';
 import { connectHistory } from './history.mjs';
 import { createLinks } from './links.mjs';
 
@@ -49,12 +51,17 @@ export function framesOf(coda) {
 export async function connectFile({ id, session, target, recipients, signal, report, connect, versionText }) {
   const comments = connectComments({ id, session, target, recipients });
   const history = connectHistory({ id, session, show: versionText });
+  // 这个画面的编号：事件流带着它，模块才知道画面还在不在。视图不是安全上下文，没有 crypto.randomUUID。
+  const view = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  const focus = connectFocus({ id, view, session, recipients });
+  signal.addEventListener('abort', focus.close, { once: true });
   const tell = (event) => {
     if (!signal.aborted) report(event);
   };
   let own = {};
   const share = (from, event) => {
     for (const [name, part] of Object.entries(own)) if (name !== from) part.take?.(event);
+    focus.take(event);
     tell(event);
   };
   own = connect ? await connect({ id, session, signal, comments, reportAs: (name) => (event) => share(name, event) }) : {};
@@ -64,11 +71,12 @@ export async function connectFile({ id, session, target, recipients, signal, rep
   signal.addEventListener('abort', closeOwn, { once: true }); // 连到一半作废时也要停：它们有自己的重试
   if (signal.aborted) closeOwn();
   const db = await connectDb({
-    id, session, signal,
+    id, session, signal, view,
     report(event) {
       if (signal.aborted) return;
       comments.take(event);
       history.take(event);
+      focus.take(event);
       for (const part of Object.values(own)) part.take?.(event);
       report(event);
     },
@@ -79,7 +87,7 @@ export async function connectFile({ id, session, target, recipients, signal, rep
   signal.throwIfAborted();
   signal.addEventListener('abort', comments.close, { once: true });
   signal.addEventListener('abort', history.close, { once: true });
-  return { comments, history, db, ...own };
+  return { comments, history, focus, db, ...own };
 }
 
 /** 重发一次 Ask：模块取投递编号 `delivery` 那一行存下的请求原文，发给 `to`。哪一页、什么时候点都发同一条。 */

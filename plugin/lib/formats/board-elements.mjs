@@ -94,7 +94,7 @@ export function anchorWhere(thread, elements) {
     const rest = ordered.slice(NAMED_ELEMENTS).map((id) => (elements.has(id) ? id : `${id}（已删除）`));
     return `元素 ${named}${rest.length ? ` 等 ${ordered.length} 个，其余编号 ${rest.join('、')}` : ''}`;
   }
-  const { x, y, w, h, ids: stored } = thread.location ?? {};
+  const { x, y, w, h, ids: stored, total } = thread.location ?? {}; // `total`：编号只带来前一截时，一共几个（焦点）
   const area = [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
   let ids = Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : [];
   if (area) {
@@ -106,7 +106,7 @@ export function anchorWhere(thread, elements) {
   const position = area ? `区域（x=${x}, y=${y}, w=${w}, h=${h}）` : '';
   if (area && !ids.length) return `${position}内没有元素`;
   return ids.length
-    ? `${position}元素 ${ids.slice(0, 10).map((id) => describeElement(oneLine(id, 40), elements.get(id))).join('、')}${ids.length > 10 ? ` 等 ${ids.length} 个` : ''}`
+    ? `${position}元素 ${ids.slice(0, 10).map((id) => describeElement(oneLine(id, 40), elements.get(id))).join('、')}${ids.length > 10 ? ` 等 ${Number.isInteger(total) && total > ids.length ? total : ids.length} 个` : ''}`
     : thread.anchor === '' ? '整块白板' : '白板上的一处位置（不在元素上）';
 }
 

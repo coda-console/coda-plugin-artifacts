@@ -70,7 +70,8 @@ function drawConflicts(state: EditorState, conflicts: readonly TextConflict[], k
 
 const setConflicts = StateEffect.define<readonly TextConflict[]>();
 const addFresh = StateEffect.define<{ id: number; lines: number[] }>();
-const dropFresh = StateEffect.define<number>();
+/** 灭掉一次亮的；null 是全灭。 */
+const dropFresh = StateEffect.define<number | null>();
 
 /** 助手改到的行。一次改动太多行（整份重写）时不画：满屏底色等于没有。 */
 const FRESH_LINES = 60;
@@ -81,7 +82,7 @@ const fresh = StateField.define<DecorationSet>({
     let next = value.map(tr.changes);
     for (const effect of tr.effects) {
       if (effect.is(addFresh)) next = next.update({ add: effect.value.lines.map((from) => Decoration.line({ class: 'md-fresh', fresh: effect.value.id }).range(from)), sort: true });
-      else if (effect.is(dropFresh)) next = next.update({ filter: (_from, _to, one) => one.spec.fresh !== effect.value });
+      else if (effect.is(dropFresh)) next = next.update({ filter: (_from, _to, one) => effect.value !== null && one.spec.fresh !== effect.value });
     }
     return next;
   },
@@ -89,10 +90,13 @@ const fresh = StateField.define<DecorationSet>({
 });
 
 let flashes = 0;
-const flashAgent = EditorView.updateListener.of((update) => {
+const flashAgent = (away: () => boolean) => EditorView.updateListener.of((update) => {
+  if (away()) return;
   const lines = new Set<number>();
   for (const tr of update.transactions) {
-    if (tr.annotation(Remote)?.actor !== 'agent') continue;
+    // 只亮正在发生的：没连上时错过、现在补来的不亮。
+    const from = tr.annotation(Remote);
+    if (from?.actor !== 'agent' || from.missed) continue;
     const [before, after] = [tr.startState.doc, tr.newDoc];
     tr.changes.iterChanges((fromA, toA, from, to) => {
       // 整行插进来、整行删掉时，两头挨着的那一行没人改，不亮。
@@ -114,8 +118,8 @@ const flashAgent = EditorView.updateListener.of((update) => {
   });
 });
 
-/** 标记的扩展；`keep`：点了留哪一份，或者都留。 */
-export function marks(keep: (conflict: string, side: Keep) => void): Extension {
+/** 标记的扩展；`keep`：点了留哪一份，或者都留。`away`：正盖着旧版本，这时改到的行不亮，免得回来才看见它亮。 */
+export function marks(keep: (conflict: string, side: Keep) => void, away: () => boolean): Extension {
   const conflicts = StateField.define<DecorationSet>({
     create: () => Decoration.none,
     update(value, tr) {
@@ -124,8 +128,11 @@ export function marks(keep: (conflict: string, side: Keep) => void): Extension {
     },
     provide: (field) => EditorView.decorations.from(field),
   });
-  return [conflicts, fresh, flashAgent];
+  return [conflicts, fresh, flashAgent(away)];
 }
+
+/** 亮着的行马上灭掉。 */
+export const dimFresh = (view: EditorView): void => view.dispatch({ effects: dropFresh.of(null) });
 
 /** 重画冲突。 */
 export const showConflicts = (view: EditorView, conflicts: readonly TextConflict[]): void => view.dispatch({ effects: setConflicts.of(conflicts) });

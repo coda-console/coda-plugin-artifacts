@@ -49,7 +49,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     /** 画上效果的同一刻让批注的标记让开，收起的同一刻放回来。 */
     const draw = (next: ProposalEffectView | null): void => {
       effect.show(next);
-      setAside(next !== null);
+      setAside(next !== null, current?.proposal().title);
     };
     const watchers = new Set<() => void>();
     const changed = (): void => {

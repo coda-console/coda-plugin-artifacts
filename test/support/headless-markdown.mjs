@@ -81,7 +81,7 @@ export function headlessEditor(doc, { now, tools, onChange }) {
       composing: () => composing,
       apply(list, meta) {
         if (composing) throw new Error('组字中套了别处的改动');
-        dispatch(arriving(state, list, meta.actor ?? null));
+        dispatch(arriving(state, list, meta.actor ?? null, meta.missed));
       },
       replace: (...change) => dispatch(keeping(...change)),
       holding: (on) => place.holding(target(), on),

@@ -48,7 +48,7 @@ export const markdown = Object.freeze({
   name: 'markdown',
   extensions: ['.md'],
   editor: { page: './editor-markdown/index.html', workers: null, global: 'codaMarkdown' },
-  capabilities: ['text', 'comments', 'history', 'proposals'],
+  capabilities: ['text', 'comments', 'history', 'proposals', 'focus'],
   icon: 'M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4',
   words: { file: '文档', one: '这份文档' },
   home: { typed: TYPED, look: 'rows', create: true, art: sheet },
@@ -68,10 +68,11 @@ export const markdown = Object.freeze({
       import('../capabilities/text.mjs'), import('../capabilities/text-comments.mjs'),
       import('../capabilities/proposals.mjs'), import('../capabilities/text-proposals.mjs'), proposal(), loadTitle(),
     ]);
-    const onText = textComments(comments.capability); // 编辑器和面板清单看到同一个样子的锚
+    const text = connectText({ id, session, report: reportAs('text'), path: TEXT_PATH, tools: textTools });
+    const onText = textComments(comments.capability, text.raw); // 编辑器和面板清单看到同一个样子的锚
     const proposals = connectProposals({ id, session, format, comments: onText });
     return {
-      text: connectText({ id, session, report: reportAs('text'), path: TEXT_PATH, tools: textTools }),
+      text,
       comments: { ...comments, capability: onText, take: undefined, close: undefined }, // 事件和关闭仍由原来那一份管
       proposals: { ...proposals, capability: { ...proposals.capability, text: textProposals(format.words) } },
     };

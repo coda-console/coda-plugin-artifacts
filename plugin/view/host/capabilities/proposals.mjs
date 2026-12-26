@@ -149,23 +149,8 @@ export function connectProposals({ id, session, format, comments = null, target 
   });
   const wakeAll = () => [...naps].forEach((wake) => wake());
 
-  /** 跑一次请求，`ms` 毫秒没有结果（或连接关了）就中止它。 */
-  async function within(ms, run) {
-    const own = new AbortController();
-    const stop = () => own.abort();
-    const timer = setTimeout(stop, ms);
-    signal.addEventListener('abort', stop);
-    if (signal.aborted) stop();
-    try {
-      return await run(own.signal);
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', stop);
-    }
-  }
-
   /** 读一样东西（带单次时限）。 */
-  const read = (path) => within(limits.attempt, (signal) => call(`${base}/${path}`, undefined, { signal }));
+  const read = (path) => call(`${base}/${path}`, undefined, { signal, limit: limits.attempt });
 
   async function refresh() {
     if (loading) {
@@ -213,7 +198,7 @@ export function connectProposals({ id, session, format, comments = null, target 
   // 依据被拒，而手里已经是最新的：版本号按模块现在说的算。有新的事件在路上时不动，等它来。
   async function reread(ms) {
     try {
-      const { epoch, seq, version } = await within(ms, (signal) => call(`${base}/snapshot`, undefined, { signal }));
+      const { epoch, seq, version } = await call(`${base}/snapshot`, undefined, { signal, limit: ms });
       if (epoch === position?.epoch && seq === position.seq && Number.isInteger(version)) head = version;
     } catch {
       // 读不到、到时限没回答就维持原样：下一次提交再被拒时再问。
@@ -296,7 +281,7 @@ export function connectProposals({ id, session, format, comments = null, target 
     const key = JSON.stringify([proposal, reason, words]);
     if (telling.has(key) || (before?.reason === reason && before.message === words)) return;
     telling.add(key);
-    within(limits.attempt, (signal) => call(`${base}/proposals/${encodeURIComponent(proposal)}/trouble`, { reason, message, inputs }, { signal }))
+    call(`${base}/proposals/${encodeURIComponent(proposal)}/trouble`, { reason, message, inputs }, { signal, limit: limits.attempt })
       .then((answer) => until(() => rev >= answer.rev, EVENT_LIMIT_MS))
       .catch(() => {})
       .finally(() => telling.delete(key));
@@ -374,7 +359,7 @@ export function connectProposals({ id, session, format, comments = null, target 
     shelf: () => structuredClone(shelf()),
     async see(proposalId) {
       if (proposals.find((one) => one.id === proposalId)?.seen !== false) return;
-      await within(limits.attempt, (signal) => call(`${base}/proposals/${encodeURIComponent(proposalId)}/seen`, {}, { signal })).catch(() => {});
+      await call(`${base}/proposals/${encodeURIComponent(proposalId)}/seen`, {}, { signal, limit: limits.attempt }).catch(() => {});
     },
     askRedo(proposalId) {
       const prepared = comments?.prepareSend?.();
@@ -495,7 +480,7 @@ export function connectProposals({ id, session, format, comments = null, target 
       let unclear = false; // 有一次尝试不知道写没写成
       for (let tries = 0; !receipt; tries += 1) {
         try {
-          receipt = await within(Math.min(limits.attempt, deadline - performance.now()), (signal) => call(`${base}/commit`, body, { signal }));
+          receipt = await call(`${base}/commit`, body, { signal, limit: Math.min(limits.attempt, deadline - performance.now()) });
         } catch (error) {
           if (error.code === 'stale') {
             await reread(Math.min(limits.attempt, deadline - performance.now()));

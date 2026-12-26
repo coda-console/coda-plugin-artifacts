@@ -142,12 +142,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | 协议 | 管什么 | 记录（`target` 省略时用它） | 会话里的工具 |
 | --- | --- | --- | --- |
 | `coda-artifacts/board@1` | 白板读写 `read`、`write`，读的流 `image`（取图片原图） | 「白板」（`key: 'boards'`） | `coda-artifacts_board_*`，3 个 |
-| `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`；给人调的方案 `propose`。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，9 个 |
+| `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`；给人调的方案 `propose`；焦点 `focus`（问人看着哪、选着什么）、`point`（在人的画面上指几处）。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，11 个 |
 | `coda-artifacts/text@1` | `.md` 读写 `read`、`write` | 「文档」（`key: 'texts'`） | `coda-artifacts_text_*`，2 个 |
 
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以几个协议各用各的。
 - **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
-- 几个协议共用整个插件的**会话工具预算**。14 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的两个技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
+- 几个协议共用整个插件的**会话工具预算**。16 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的两个技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
 - **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和知会里提到的都存在、每个工具都有技能讲到。
 
 ## 4. 状态目录与持久化
@@ -302,9 +302,15 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 1. 单元测试；
 2. 插件检查；
 3. 从源码重建编辑器和 `board-core.mjs`（两个构建脚本自己装依赖，要能连 npm 源），`git status` 要干净；
-4. 测试台默认跑法（Mac，含事件流里一次写出超过 32 KB 时压住末尾、等下一次单独写出的模拟）：要本机的 Google Chrome（`/Applications` 下，或 `CHROME_PATH`），所以这一步写 `coda:runsOn="darwin"`：在不是 macOS 的电脑上，运行到这一步一开始就失败并说明缺什么；是 macOS 但找不到 Chrome，测试台报错失败。都不会误判为通过；
-5. 测试台 iPhone 尺寸跑法（`--ios`）：同样写 `coda:runsOn="darwin"`，排在默认跑法之后串行跑，因为两次共用一个浏览器数据目录。
-6. 文档测试台（`scripts/harness-markdown.mjs`），Mac、iPhone 尺寸各一遍，软件渲染合计约 22 分钟；状态目录和浏览器数据目录是它自己的。
+4. 白板测试台，默认（Mac）和 `--ios`（iPhone 尺寸）各一遍，串行跑，因为两次共用一个浏览器数据目录；
+5. 文档测试台（`scripts/harness-markdown.mjs`），Mac、iPhone 尺寸各一遍，状态目录和浏览器数据目录是它自己的；
+6. 「全部文件」这一页的测试台（`scripts/harness-files.mjs`）。
+
+第 4、5 步加 `--quick`，只跑要紧的几步：打开、改、写进文件，助手改的出现在页面上，撤销重做，批注、交给助手、收到回复，断线再连，回到旧版本，调整面板采纳，iPhone 上再加滑动收起。清单在 `scripts/harness-quick.mjs`，一处写死；清单里的每一步都通过才退出 0，编号在测试台里找不到（改了名、删了）也算没过。软件渲染下四遍合计约 5～6 分钟。
+
+整组不在流程里：四遍（两个测试台各按默认和 `--ios`，不带 `--quick`）由提交的人在交之前跑一次、发 npm 前跑一次。软件渲染下合计约 50 分钟。
+
+测试台要本机的 Google Chrome（`/Applications` 下，或 `CHROME_PATH`），所以这几步写 `coda:runsOn="darwin"`：在不是 macOS 的电脑上，运行到这一步一开始就失败并说明缺什么；是 macOS 但找不到 Chrome，测试台报错失败。都不会误判为通过。Mac 跑法含事件流里一次写出超过 32 KB 时压住末尾、等下一次单独写出的模拟（查它的 `large-change-held` 只在整组里）。
 
 任何一步退出码不为 0，整个检查失败。
 

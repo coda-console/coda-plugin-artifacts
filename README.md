@@ -2,7 +2,7 @@
 
 Coda 插件：把文件用 Artifacts 的方式打开。人和 Agent 在同一个界面里精细编辑、批注，批注以线程形式送进会话，所有改动经插件的缓冲层写回真实文件。
 
-第一阶段用白板（`.board.json`）试水，编辑器借用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的源码，由本仓库维护和裁剪。
+能打开白板（`.board.json`）和 Markdown 文档（`.md`），编辑器借用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的源码，由本仓库维护和裁剪。
 
 这份说明写给开发者。插件能做什么、怎么装、怎么用、已知局限，见 [plugin/README.md](plugin/README.md)（npm 包页面显示的也是它）。
 
@@ -10,7 +10,7 @@ Coda 插件：把文件用 Artifacts 的方式打开。人和 Agent 在同一个
 
 | 路径 | 内容 |
 | --- | --- |
-| `plugin/` | 插件本身：清单 `package.json`、模块 `main.mjs`、`lib/`、视图 `view/`（宿主代码 `view/host/` 和编辑器产物 `view/editor/`、`view/editor-markdown/`）、技能 `skills/board/`、示例白板 `fixtures/sample.board.json`。发布到 npm 的就是这个目录 |
+| `plugin/` | 插件本身：清单 `package.json`、模块 `main.mjs`、`lib/`、视图 `view/`（宿主代码 `view/host/` 和编辑器产物 `view/editor/`、`view/editor-markdown/`）、技能 `skills/board/`、`skills/markdown/`、示例白板 `fixtures/sample.board.json`。发布到 npm 的就是这个目录 |
 | `vendor/open-artifacts/` | 我们维护的 Open Artifacts 源码（起点上游 0.26.3），编辑器和白板核心从这里构建，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md) |
 | `build/` | 构建编辑器和白板核心用的依赖清单（`package.json`、`package-lock.json`） |
 | `scripts/` | 构建脚本、测试台 |
@@ -22,11 +22,13 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 ## 文档
 
 - [架构：分层、格式适配器、协议、状态目录、平台约束](docs/architecture.md)
-- [设计说明](docs/design.md)
+- [界面怎么摆](docs/design.md)
+- [协作协议与可调面板](docs/runtime.md)
+- [人和助手协作的模型](docs/protocol.md)
 - [界面原型](docs/prototype/)
 - [给 Coda 的 issue 草稿](docs/coda-issues/)
 - [模块接口：缓冲层、批注、agent 工具、版本](docs/module-api.md)
-- [给 agent 的技能说明：白板工具](plugin/skills/board/SKILL.md)
+- 给 agent 的技能说明：[白板](plugin/skills/board/SKILL.md)、[文档](plugin/skills/markdown/SKILL.md)
 - [视图沙箱实测记录](docs/spike/platform-findings.md)、[真机检查步骤](docs/spike/device-check.md)
 
 ## 构建
@@ -46,8 +48,9 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 - 白板里的网页卡片（`scripts/harness-embed.mjs`，是上一个测试台的一部分，单独跑加 `HARNESS_ONLY=embed`）：跑在 `scripts/harness-embeds.mjs` 照客户端规矩假的隔离框里。查跑起来看到什么、够不到什么、存下的状态、按进去打字、链接、拖动和撤销不重来、改内容和看旧版本换新的；老客户端和访客那里的静态样子；取不到、来得晚、上次卡住、起跑记录坏了时怎么办；加了引导脚本浏览器读出来的还是原来那棵树。真的客户端拦下框自己跳走、换了机器后不认地址，这里没有复刻。
 - `node scripts/harness-files.mjs`：「全部文件」这一页单独的测试台（真的模块和页面，自己造的工作目录）；`--shots <目录>` 只截图，`--dir <工作目录>` 指一个现成的目录看，只读。
 - `node scripts/harness-markdown.mjs`：文档界面的测试台，外框和上一个共用（`scripts/harness-host.mjs`）：首页（按种类分段、搜索、新建、从一种格式换到另一种、上次打开）、打字时助手同时改、冲突、组字、断线、模块重启、换文件、预览净化、1 MB 文件的打字延迟。`--ios` 是 iPhone 尺寸，`--only=<名字>` 只跑几项。
+- 上面两个测试台（`harness.mjs`、`harness-markdown.mjs`）加 `--quick` 只跑要紧的几步，清单在 `scripts/harness-quick.mjs`：清单里的每一步都通过才退出 0，编号在测试台里找不到（改了名、删了）也算没过。改步骤编号时连清单一起改。整组（不带 `--quick`）在交之前、发 npm 前各跑一次，白板和文档各按默认和 `--ios` 两遍，共四遍。
 - `coda plugin check plugin` 按真实宿主检查插件和会话工具大小。
-- 项目检查（`.coda/workflows/check.bpmn`，开发流程每一块审查前跑）依次是：单元测试、插件检查、从源码重建比对、测试台默认跑法、测试台 iPhone 尺寸跑法（`--ios`，排在默认跑法之后，两次共用一个浏览器数据目录，不能并行）、文档测试台的两种尺寸、「全部文件」这一页的测试台。
+- 项目检查（`.coda/workflows/check.bpmn`，开发流程每一块审查前跑）依次是：单元测试、插件检查、从源码重建比对、四个 `--quick`（白板、文档各按 Mac 和 `--ios`；白板两遍共用一个浏览器数据目录，不能并行）、「全部文件」这一页的测试台。它不跑整组测试台，整组由提交的人自己跑。
 
 ## 开发与发布
 
@@ -57,7 +60,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 
 发布 npm 包 `@coda-console/coda-artifacts`：
 
-1. 本机跑通 `coda plugin check plugin`，改 `plugin/package.json` 的 `version`，合并到 `main`。插件检查放在本机跑，是因为 npm 上的 `@coda-console/plugin-check` 跟不上这个插件用到的 Coda 清单类型。
+1. 本机跑通 `coda plugin check plugin` 和整组测试台（见「测试和检查」，四遍，不带 `--quick`），改 `plugin/package.json` 的 `version`，合并到 `main`。插件检查放在本机跑，是因为 npm 上的 `@coda-console/plugin-check` 跟不上这个插件用到的 Coda 清单类型。
 2. 运行 `gh workflow run publish.yml --ref main`。工作流先看这个版本是不是已在 npm 上，已有就跳过；没有就跑单元测试，再从 `plugin/` 发布。包里放哪些文件由 `plugin/package.json` 的 `files` 决定，发布前可以先在本机 `npm pack --dry-run` 看清单。
 
 工作流用 npm 可信发布，不需要令牌。在 npm 上 `@coda-console/coda-artifacts` 的可信发布要这样填：Organization or user 填 `coda-console`，Repository 填 `coda-plugin-artifacts`，Workflow filename 填 `publish.yml`，并勾选 Allow npm publish。只有手动运行才会发布，合并到 `main` 不会自动发布。

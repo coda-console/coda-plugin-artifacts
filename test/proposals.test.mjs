@@ -9,7 +9,7 @@ import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { ELEMENT_ID, isLocked, isPath, isPersisted } from '../plugin/lib/formats/board-paths.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { ELEMENT_ID_PATTERN } from '../plugin/lib/oa/board-core.mjs';
-import { LIMITS } from '../plugin/lib/proposal/schema.mjs';
+import { CONTROL_KINDS, LIMITS } from '../plugin/lib/proposal/schema.mjs';
 import { MAX_ADOPTIONS, MAX_PROPOSALS, MAX_TROUBLE_MESSAGE, PROPOSALS_FILE, createProposals, proposalsFor } from '../plugin/lib/proposals.mjs';
 import { seenFor } from '../plugin/lib/seen.mjs';
 import { baselineEnv, failure } from './support/baseline.mjs';
@@ -142,6 +142,8 @@ test('写错的整个不收，报清楚，批注和面板都不动', async (t) =
   await refused({}, 'invalid', /thread 和 at/);
   await refused({ thread: thread.id, at: 'e3' }, 'invalid', /thread 和 at/);
   await refused({ thread: thread.id, controls: [] }, 'invalid', /controls.*tweak-panel\.md$/s);
+  // 工具说明里不再列控件种类：写错时要一次看全有哪几种，并指到写法在哪。
+  await refused({ thread: thread.id, controls: [{ id: 'gap', label: '间距', kind: 'range', value: 1 }] }, 'invalid', new RegExp(`kind.*${CONTROL_KINDS.join('、')}.*技能 board 的 references/tweak-panel\\.md$`, 's'));
   await refused({ thread: thread.id, compute: 'inputs => [' }, 'invalid', /compute/);
   await refused({ thread: 't-000000000000' }, 'not_found', /t-000000000000/);
   await refused({ thread: `${thread.id}#9` }, 'not_found', /#9/);

@@ -1,0 +1,144 @@
+// 助手指着的几处画不画得出来（editor-kit/src/focus/pointed.ts）：一处都认不出时画面上什么都没有，Esc、点别处轮不到它。样子由浏览器测试台看。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createPointed } from '../vendor/open-artifacts/packages/editor-kit/src/focus/pointed.ts';
+
+class Element {
+  children = [];
+  dataset = {};
+  style = { getPropertyValue: () => '' };
+  parentElement = null;
+  hidden = false;
+  textContent = '';
+  setAttribute() {}
+  addEventListener() {}
+  append(...nodes) {
+    for (const node of nodes) {
+      node.remove();
+      node.parentElement = this;
+      this.children.push(node);
+    }
+  }
+  replaceChildren(...nodes) {
+    for (const node of [...this.children]) node.remove();
+    this.append(...nodes);
+  }
+  remove() {
+    if (this.parentElement) this.parentElement.children = this.parentElement.children.filter((one) => one !== this);
+    this.parentElement = null;
+  }
+  contains() { return true; }
+  closest() { return null; }
+  getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600 }; }
+}
+
+/** 一块 800×600 的内容，助手指着 `spots` 几处；`at[n]` 是第 n 处的位置，没有就是认不出。 */
+function page(t, at, { paint } = {}) {
+  const listeners = {};
+  const frames = [];
+  const was = {};
+  const Watcher = class { observe() {} disconnect() {} };
+  const fakes = {
+    Element, MutationObserver: Watcher, ResizeObserver: Watcher,
+    window: { innerHeight: 600 },
+    document: { head: new Element(), createElement: () => new Element(), querySelector: (selector) => (away && selector === '.ca-chrome.cc-away' ? new Element() : null), querySelectorAll: () => [], addEventListener: (type, run) => (listeners[type] = run), removeEventListener() {} },
+    getComputedStyle: () => ({ getPropertyValue: () => '', paddingTop: '0', paddingBottom: '0' }),
+    requestAnimationFrame: (run) => frames.push(run),
+    cancelAnimationFrame: () => frames.splice(0),
+  };
+  for (const [name, fake] of Object.entries(fakes)) [was[name], globalThis[name]] = [globalThis[name], fake];
+  /** 手机上四角藏没藏着。 */
+  let away = false;
+  const send = (type, x, y, timeStamp) => listeners[type]({ target: surface, isPrimary: true, pointerId: 1, clientX: x, clientY: y, type, timeStamp });
+  const surface = new Element();
+  let point = { id: 'p1', say: '是这个吗', from: null, spots: at.map((_, n) => ({ anchor: `#${n}`, label: '', location: {} })) };
+  let told = () => {};
+  const cleared = [];
+  const focus = { point: () => point, onChange: (run) => ((told = run), () => {}), clear: (id) => (cleared.push(id), (point = null), told()) };
+  const pointed = createPointed(focus, { frame: () => surface, layer: () => ({ near: surface, edge: surface }), box: (_, n) => at[n], go() {}, hidden: () => false, ...(paint ? { paint } : {}) });
+  t.after(() => {
+    pointed.stop();
+    for (const [name, one] of Object.entries(was)) globalThis[name] = one;
+  });
+  return {
+    pointed, cleared,
+    move: () => {
+      pointed.moved();
+      for (const run of frames.splice(0)) run();
+    },
+    down: (x = 400, y = 400) => send('pointerdown', x, y, 0),
+    up: (x = 400, y = 400) => send('pointerup', x, y, 50),
+    tap: (x, y) => {
+      send('pointerdown', x, y, 0);
+      send('pointerup', x, y, 50);
+    },
+    /** 助手换了一处指。 */
+    replace: (id) => {
+      point = { ...point, id };
+      told();
+    },
+    away: (on) => (away = on),
+  };
+}
+const BOX = { x: 100, y: 100, w: 50, h: 50 };
+
+for (const paint of [undefined, () => {}]) {
+  test(`指着的一处也认不出：Esc 和点别处都不归它；认出来了才归${paint ? '（自己标字的也一样）' : ''}`, (t) => {
+    const at = [null, null];
+    const one = page(t, at, { paint });
+    assert.equal(one.pointed.dismiss(), false, '画面上什么都没有，Esc 该留给别的');
+    one.tap(400, 400);
+    assert.deepEqual(one.cleared, []);
+    at[1] = BOX;
+    one.move();
+    one.tap(120, 120);
+    assert.deepEqual(one.cleared, [], '点在指着的那一处上不收');
+    assert.equal(one.pointed.dismiss(), true);
+    assert.deepEqual(one.cleared, ['p1']);
+    assert.equal(one.pointed.dismiss(), false);
+  });
+}
+
+test('露着一处就算亮着，在屏外的（边上那一条）也算；点别处收掉', (t) => {
+  const one = page(t, [null, { ...BOX, y: 5000 }]);
+  one.tap(400, 400);
+  assert.deepEqual(one.cleared, ['p1']);
+});
+
+for (const hidden of [false, true]) {
+  test(`按下到抬手之间换了一处指：新的那处继续亮着，什么都不收（四角${hidden ? '藏着' : '露着'}）`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const one = page(t, [BOX]);
+    one.away(hidden);
+    one.down();
+    one.replace('p2');
+    one.up();
+    t.mock.timers.tick(1000);
+    assert.deepEqual(one.cleared, []);
+    // 没有换的时候，点空处照样收掉按下时亮着的那一处。
+    one.tap(400, 400);
+    t.mock.timers.tick(1000);
+    assert.deepEqual(one.cleared, ['p2']);
+  });
+}
+
+test('四角藏着时点别处，过一会儿才收：这中间换了一处指的，不收新的', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const one = page(t, [BOX]);
+  one.away(true);
+  one.tap(400, 400);
+  assert.deepEqual(one.cleared, [], '外框还没认出点的是不是空处');
+  one.replace('p2');
+  t.mock.timers.tick(1000);
+  assert.deepEqual(one.cleared, []);
+});
+
+test('按下时什么都没亮着（一处也认不出），抬手前认出来了：这一下不收', (t) => {
+  const at = [null];
+  const one = page(t, at);
+  one.down();
+  at[0] = BOX;
+  one.move();
+  one.up();
+  assert.deepEqual(one.cleared, []);
+});
