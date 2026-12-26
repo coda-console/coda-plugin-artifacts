@@ -20,6 +20,8 @@ export const LIVE_PORT = 47831;
 const HOST = '127.0.0.1';
 const BACKLOG = 1024 * 1024; // 一条连接最多攒这么多字节
 const DRAIN_MS = 500; // 停下时最多等这么久让最后一份取值送出去（宿主一共只给两秒）
+const MAX_SCREENS = 20; // 同时接着的画面
+const CONNECTIONS = 400; // 同时开着的连接：一张画面最多六条，留足余量
 const MAX_PENDING = 20;
 const MAX_APPROVED = 200;
 const ID = /^[\w-]{1,64}$/;
@@ -45,7 +47,7 @@ function pathOf(to) {
  * `stateDir`：记录放哪；`port`：听哪个端口（测试给 0 用随机端口）；`known(编号)`：这个编号接不接画面（异步）；
  * `changed(编号)`：这个编号的 state() 变了（编号为 undefined：都变了，端口开没开成）。
  */
-export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = () => {}, beatMs = 15_000, backlog = BACKLOG, lateMs, pickMs }) {
+export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = () => {}, beatMs = 15_000, backlog = BACKLOG, connections = CONNECTIONS, lateMs, pickMs }) {
   const record = join(stateDir, 'live.json');
   let approved = []; // [{ file, port }]，按先后
   let pending = []; // 打开过链接、还没点头的
@@ -157,6 +159,8 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
   }
 
   function events(res, target) {
+    // 页面收到 503 会隔一会儿自己再来。
+    if (target !== null && target === targetOf(current) && streams.size >= MAX_SCREENS) return res.writeHead(503, { 'cache-control': 'no-store' }).end();
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' });
     if (target === null || target !== targetOf(current)) return res.end('event: gone\ndata: {}\n\n');
     const { file } = current;
@@ -174,17 +178,20 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     changed(file);
   }
 
-  /** 正文，超过上限当场停下回答 null。 */
-  async function bodyOf(req) {
-    if (Number(req.headers['content-length']) > REPORT_BYTES) return null;
-    const chunks = [];
-    let size = 0;
-    for await (const chunk of req) {
-      size += chunk.length;
-      if (size > REPORT_BYTES) return null;
-      chunks.push(chunk);
-    }
-    return Buffer.concat(chunks).toString('utf8');
+  /** 正文，一超过上限就回答 null。后面来的接着收下、扔掉：不收的话连接会断，对面读不到回答。 */
+  function bodyOf(req) {
+    return new Promise((resolve, reject) => {
+      let chunks = [];
+      let size = 0;
+      req.on('data', (chunk) => {
+        size += chunk.length;
+        if (size <= REPORT_BYTES) return chunks.push(chunk);
+        chunks = [];
+        return resolve(null);
+      });
+      req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      req.on('error', reject);
+    });
   }
 
   // 页面往回报。要 application/json：别的网站不先问一声就发不出这种请求，而这里从不答应它们问的那一声。
@@ -193,7 +200,7 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
     if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] ?? '')) return refuse(415);
     if (!parts.has(key)) return refuse(404);
     const text = await bodyOf(req);
-    if (text === null) return refuse(413);
+    if (text === null) return res.writeHead(413).end(); // 不掐连接，等它送完
     let body;
     try {
       body = JSON.parse(text);
@@ -235,6 +242,7 @@ export function createLivePort({ stateDir, port = LIVE_PORT, known, changed = ()
       });
       // 这一版不转协议升级（WebSocket），CONNECT 没人接，node 自己掐断。
       made.on('upgrade', (req, socket) => socket.destroy());
+      made.maxConnections = connections;
       made.once('error', (error) => {
         problem = error.code === 'EADDRINUSE'
           ? { code: 'port_in_use', message: `端口 ${port} 被别的程序占着，画面接不上；别的功能照常。` }

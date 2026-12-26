@@ -3,7 +3,7 @@
 // 范围、控件写在面板里，不进文件。
 //
 // 写回保住原来的样子：context 记着读进来那份文字的排版（键的顺序、缩进、冒号和逗号两边的空白），
-// serialize 在它上面套现在的值——没改的值连写法都不动，删掉的键拿掉，新键接在最后。
+// serialize 在它上面套现在的值——没改的值连写法都不动，删掉的键拿掉，新键接在最后。放不下、换紧一点的排法时，值的写法照样不动。
 // context 只在载入和合并外部改动时换新（buffer.mjs），自己写回之后还是旧的，所以套用时不能假设它和现在的文件一致。
 import { BufferError } from '../errors.mjs';
 import { tuneKit } from '../proposal/kits/tune.mjs';
@@ -40,8 +40,17 @@ const validKey = (path) => path.startsWith(PREFIX) && keyProblem(nameOf(path)) =
 /** 文档里的键值，按 Map 的先后：[[键名, 值], ...]。 */
 const entriesOf = (documents) => [...documents].filter(([path]) => path.startsWith(PREFIX)).map(([path, data]) => [nameOf(path), data.value]);
 
-const compact = (entries) => `{${entries.map(([name, value]) => `${JSON.stringify(name)}:${JSON.stringify(value)}`).join(',')}}\n`;
-const standard = (entries) => (entries.length === 0 ? '{}\n' : `{\n${entries.map(([name, value]) => `  ${JSON.stringify(name)}: ${JSON.stringify(value)}`).join(',\n')}\n}\n`);
+// 三种排法（照原来的、两格缩进、不换行）都从「[键名, 值要写的文字]」来。
+const compact = (written) => `{${written.map(([name, text]) => `${JSON.stringify(name)}:${text}`).join(',')}}\n`;
+const standard = (written) => (written.length === 0 ? '{}\n' : `{\n${written.map(([name, text]) => `  ${JSON.stringify(name)}: ${text}`).join(',\n')}\n}\n`);
+
+/** 按数写出来的文字。 */
+const plainText = (entries) => entries.map(([name, value]) => [name, JSON.stringify(value)]);
+/** 值没变的连写法一起留着（1800.0、1e3、\u4e2d、超过精度的整数不被改掉），变了的、新的按数写。 */
+function keptText({ members }, entries) {
+  const was = new Map(members.map(({ key, valueText }) => [key, valueText]));
+  return entries.map(([name, value]) => [name, was.has(name) && JSON.parse(was.get(name)) === value ? was.get(name) : JSON.stringify(value)]);
+}
 
 // ---- 记下排版、照着写 ----
 
@@ -83,12 +92,12 @@ function layoutOf(text) {
   }
 }
 
-/** 按记下的排版写现在的键值：原有的键按原来的顺序，新键按给的先后接在后面。 */
-function render({ head, members, inner, tail }, entries) {
-  const values = new Map(entries);
+/** 按记下的排版写：原有的键按原来的顺序，新键按给的先后接在后面。 */
+function render({ head, members, inner, tail }, written) {
+  const texts = new Map(written);
   const known = new Set(members.map((member) => member.key));
-  const kept = members.filter((member) => values.has(member.key));
-  const added = entries.filter(([name]) => !known.has(name));
+  const kept = members.filter((member) => texts.has(member.key));
+  const added = written.filter(([name]) => !known.has(name));
   if (kept.length + added.length === 0) return `${head}{${members.length === 0 ? inner : ''}}${tail}`;
 
   const first = members[0];
@@ -96,13 +105,8 @@ function render({ head, members, inner, tail }, entries) {
   // 新键照最后一个键的样子写；原来是空对象就按两格缩进。
   const like = last ?? { lead: '\n  ', colon: ': ', trail: '\n' };
   const out = [
-    ...kept.map((member) => {
-      const value = values.get(member.key);
-      // 值没变就连写法一起留着（1800.0、1e3、\u4e2d 这样的写法不被改掉）。
-      const valueText = JSON.parse(member.valueText) === value ? member.valueText : JSON.stringify(value);
-      return { ...member, valueText };
-    }),
-    ...added.map(([name, value]) => ({ lead: like.lead, keyText: JSON.stringify(name), key: name, colon: like.colon, valueText: JSON.stringify(value), trail: null })),
+    ...kept.map((member) => ({ ...member, valueText: texts.get(member.key) })),
+    ...added.map(([name, valueText]) => ({ lead: like.lead, keyText: JSON.stringify(name), key: name, colon: like.colon, valueText, trail: null })),
   ];
   const closing = last?.trail ?? like.trail; // } 前面的空白
   const between = members.length > 1 ? first.trail : ''; // 逗号前面的空白
@@ -144,15 +148,23 @@ function parse(text) {
   return { documents, context: { bom, layout } };
 }
 
-/** 写出文件内容。照原来的排版写超了上限（原来缩进很深）就换成两格缩进，再不行不换行。 */
+/**
+ * 写出文件内容。照原来的排版写超了上限（原来缩进很深）就换成两格缩进，再不行不换行，值的写法都不动。
+ * 原来的写法太长（1.000…），连不换行也放不下，最后才全按数写：normalize 收下的，这样一定放得下。
+ */
 function serialize(documents, context) {
   const entries = entriesOf(documents);
-  const fits = (text) => Buffer.byteLength(text) <= TUNE_BYTES;
-  if (context?.layout) {
-    const kept = context.bom + render(context.layout, entries);
-    if (fits(kept)) return kept;
+  const layout = context?.layout;
+  const kept = layout && keptText(layout, entries);
+  const plain = plainText(entries);
+  const ways = [
+    ...(layout ? [() => context.bom + render(layout, kept), () => standard(kept), () => compact(kept)] : []),
+    () => standard(plain), () => compact(plain),
+  ];
+  for (const way of ways) {
+    const text = way();
+    if (Buffer.byteLength(text) <= TUNE_BYTES) return text;
   }
-  for (const text of [standard(entries), compact(entries)]) if (fits(text)) return text;
   throw new BufferError('too_large', `参数文件最大 ${TUNE_BYTES / 1024} KB`);
 }
 
@@ -190,7 +202,7 @@ export const tuneFormat = Object.freeze({
     if (touched.length === 0) return changes;
     for (const path of touched) if (Object.is(documents.get(path)?.value, -0)) changes.set(path, { value: 0 });
     // 写进来之后连最省地方的写法都放不下，整批不收。
-    if (Buffer.byteLength(compact(entriesOf(documents))) > TUNE_BYTES) throw new BufferError('too_large', `写完参数文件会超过 ${TUNE_BYTES / 1024} KB，整批没有写入`);
+    if (Buffer.byteLength(compact(plainText(entriesOf(documents)))) > TUNE_BYTES) throw new BufferError('too_large', `写完参数文件会超过 ${TUNE_BYTES / 1024} KB，整批没有写入`);
     return changes;
   },
 

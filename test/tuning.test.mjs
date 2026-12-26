@@ -380,9 +380,9 @@ test('记录整本换掉时缓冲层先断开、紧接着又载入：接着的�
   await page.until((values) => values.gravity === 1555, '断开以后又跟上了');
 });
 
-test('试着的时候改别的参数：画面收到的每一次都还是试着的那个数，不先回去一下；改到正在试的那几个，才回到文件里的', async (t) => {
+test('试着的时候改别的参数：画面收到的每一次都还是试着的那个数，不先回去一下；改到正在试的一个，只停那一个，全改到了才算不试', async (t) => {
   const { env, id, act } = await live(t);
-  await env.watch(id, 'a');
+  const stream = await env.watch(id, 'a');
   const page = await screen(env);
   t.after(() => page.close());
   const { version } = await env.snapshot(id);
@@ -398,7 +398,27 @@ test('试着的时候改别的参数：画面收到的每一次都还是试着�
   assert.ok(seen.length >= 2 && seen.every(([gravity, jump]) => gravity === 2600 && jump === 700), JSON.stringify(seen));
 
   await env.ok('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'update', path: 'keys/gravity', patch: { value: 1500 } }] });
-  await page.until((values) => values.gravity === 1500 && values.jumpSpeed === 620, '试的那份作废');
+  await page.until((values) => values.gravity === 1500, '被改的那个照文件里的');
+  assert.equal(page.values().jumpSpeed, 700, '别的还在试');
+  assert.equal(stream.live().trying, true);
+  await env.ok('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'delete', path: 'keys/jumpSpeed' }] });
+  await page.until((values) => values.jumpSpeed === undefined, '删掉的也不再试');
+  await waitFor(() => !stream.live().trying, '一个都不剩，就不算在试');
+});
+
+test('采纳：试着的几个一起写进文件，就不算在试了；之后文件里再改，画面照文件里的', async (t) => {
+  const { env, id, act } = await live(t);
+  const stream = await env.watch(id, 'a');
+  const page = await screen(env);
+  t.after(() => page.close());
+  const { version } = await env.snapshot(id);
+  assert.equal((await act('values', { view: 'a', values: { ...JSON.parse(PARAMS), gravity: 2600, jumpSpeed: 700 }, version })).status, 200);
+  await page.until((values) => values.gravity === 2600, '试上');
+  await waitFor(() => stream.live().trying, '算在试');
+  await env.ok('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'update', path: 'keys/gravity', patch: { value: 2600 } }, { op: 'update', path: 'keys/jumpSpeed', patch: { value: 700 } }] });
+  await waitFor(() => !stream.live().trying, '不算在试了');
+  await env.ok('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'update', path: 'keys/gravity', patch: { value: 1500 } }] });
+  await page.until((values) => values.gravity === 1500 && values.jumpSpeed === 700, '照文件里的');
 });
 
 test('状态写明是哪个视图在试、在选；试的不是自己时别的视图也看得到', async (t) => {

@@ -368,6 +368,27 @@ test('点到了但没送到：重连后带着新编号补送，不用人再点�
   assert.ok(one.reports.slice(1).every((report) => report.body.hit === undefined));
 });
 
+test('上报在路上时断线重连，旧编号的 404 晚到：新编号的头一次照样报；编号没换的 404 不再送', async () => {
+  const answers = [];
+  const one = page('abc:5173', { reply: () => new Promise((resolve) => answers.push(resolve)) });
+  one.sources[0].tell('screen', { key: 'k1' });
+  one.sources[0].give({ gravity: 1 }, 1);
+  await one.run(200);
+  assert.equal(answers.length, 1);
+  one.sources[0].onerror();
+  await one.run(2000);
+  one.sources[1].tell('screen', { key: 'k2' });
+  one.sources[1].give({ gravity: 2 }, 2);
+  await one.run(500);
+  assert.equal(answers.length, 1, '一次只有一个在路上');
+  answers[0](404);
+  await one.run(500);
+  assert.equal(answers.length, 2, '新编号的报上去了');
+  answers[1](404);
+  await one.run(5000);
+  assert.deepEqual([one.reports.map((report) => [report.url.split('=')[1], report.body.applied]), answers.length], [[['k1', 1], ['k2', 2]], 2]);
+});
+
 test('正文放不下时少报几样，不超过上限', async () => {
   const one = page('abc:5173');
   one.sources[0].tell('screen', { key: 'k' });

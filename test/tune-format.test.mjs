@@ -77,6 +77,31 @@ test('照原来的缩进写超了上限就换紧一点的写法；连紧的都�
   assert.throws(() => tuneFormat.serialize(documents, context), { code: 'too_large' });
 });
 
+test('原来的排版放不下、换紧一点的写法时，没动过的值照样是原来的文字；原来的文字怎么都放不下才按数写', () => {
+  const source = '{"id":9007199254740993,"gravity":1e3,"half":0.50,"zero":-0,"name":"\\u4e2d","label":"x"}';
+  // 顶到上限：再长一个字节，原来的排版就放不下。空白都在最前面，紧一点的两种都放得下。
+  const { documents, context } = round(' '.repeat(TUNE_BYTES - Buffer.byteLength(source)) + source);
+  documents.set('keys/label', { value: 'xx' });
+  documents.set('keys/new', { value: 3 });
+  tuneFormat.normalize(documents, ['keys/label', 'keys/new']);
+  assert.equal(tuneFormat.serialize(documents, context), '{\n  "id": 9007199254740993,\n  "gravity": 1e3,\n  "half": 0.50,\n  "zero": -0,\n  "name": "\\u4e2d",\n  "label": "xx",\n  "new": 3\n}\n');
+
+  // 两格缩进也放不下：不换行，文字还是原来的。
+  const wide = JSON.stringify({ long: 'y'.repeat(TUNE_BYTES - 40) }).replace('}', ',"id":9007199254740993}');
+  const tight = round(`${' '.repeat(TUNE_BYTES - Buffer.byteLength(wide))}${wide}`);
+  tight.documents.set('keys/id2', { value: 1 });
+  tight.documents.delete('keys/id2');
+  tight.documents.set('keys/n', { value: 1 });
+  assert.match(tuneFormat.serialize(tight.documents, tight.context), /^\{"long":"y+","id":9007199254740993,"n":1\}\n$/);
+
+  // 收下的（按数写放得下）总写得回去：原来的文字太占地方时按数写。
+  const zeros = `{"a":1.${'0'.repeat(TUNE_BYTES - 20)}}`;
+  const long = round(zeros);
+  long.documents.set('keys/b', { value: 'z'.repeat(200) });
+  tuneFormat.normalize(long.documents, ['keys/b']);
+  assert.deepEqual(valuesOf(round(tuneFormat.serialize(long.documents, long.context)).documents), { a: 1, b: 'z'.repeat(200) });
+});
+
 const SEED = Number(process.env.TUNE_SEED ?? 20261223);
 
 test(`随机：各种排版、连着改几次，读回来和内存一致，没动过的键原样留着（种子 ${SEED}）`, () => {

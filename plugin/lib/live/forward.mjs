@@ -56,10 +56,10 @@ export function upstreamHeaders(headers, port) {
   return sent;
 }
 
-/** 指向上游自己的绝对跳转改成相对地址（否则浏览器跳去上游端口，应用内预览直接丢掉）。指向别处的原样。路径以 // 开头的前面垫一个 `/.`：光一个 //x 浏览器会当成主机 x。 */
+/** 指向上游自己的绝对跳转（不带协议的 `//主机/…` 也是）改成相对地址（否则浏览器跳去上游端口，应用内预览直接丢掉）。指向别处的原样。路径以 // 开头的前面垫一个 `/.`：光一个 //x 浏览器会当成主机 x。 */
 export function rewriteLocation(location, port) {
   try {
-    const url = new URL(location);
+    const url = /^[\\/]{2}/.test(location) ? new URL(location, 'http://localhost') : new URL(location);
     if (url.protocol === 'http:' && LOOPBACK.includes(url.hostname) && Number(url.port || 80) === port) return (url.pathname.startsWith('//') ? '/.' : '') + url.pathname + url.search + url.hash;
   } catch {
     // 相对地址，原样

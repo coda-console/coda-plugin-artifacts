@@ -70,7 +70,8 @@ function pageClient(target) {
       if (gave && hit === gave && (status === 204 || status === 400 || status === 413 || status === 415)) hit = null;
       var again = status === 0 || status === 429 || status >= 500;
       if (again) dirty = true;
-      if (key && status !== 404 && !timer && (dirty || hit)) timer = setTimeout(send, again ? 1000 : hit ? 0 : 200);
+      // 404：这个编号不认了，再送也没用。说的是换掉了的旧编号，就不关新的这一个的事。
+      if (key && !(status === 404 && mine === key) && !timer && (dirty || hit)) timer = setTimeout(send, again ? 1000 : hit ? 0 : 200);
     });
   }
 

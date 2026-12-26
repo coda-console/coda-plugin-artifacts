@@ -343,6 +343,11 @@ test('上游的绝对跳转改成相对地址以后，浏览器解出来还在�
     const seen = new URL(rewriteLocation(theirs, 5173), `${mine}/deep/page.html`);
     const meant = new URL(theirs);
     assert.deepEqual([seen.origin, seen.pathname + seen.search + seen.hash], [mine, meant.pathname + meant.search + meant.hash], path);
+    const short = new URL(rewriteLocation(theirs.slice('http:'.length), 5173), `${mine}/deep/page.html`);
+    assert.equal(short.href, seen.href, `不带协议的：${path}`);
+  }
+  for (const [from, to] of [['//localhost:5173/play', '/play'], ['//127.0.0.1:5173', '/'], ['/\\localhost:5173/play', '/play'], ['//localhost:5174/play', '//localhost:5174/play'], ['//evil.example/x', '//evil.example/x'], ['play?x=1', 'play?x=1'], ['/play', '/play']]) {
+    assert.equal(rewriteLocation(from, 5173), to, from);
   }
 });
 
@@ -430,15 +435,16 @@ test('往回报只收冲着这个口来的、带着接着的编号的 applicatio
   assert.equal((await send(port, key, '[]')).status, 400);
   assert.equal((await send(port, key, `"${'x'.repeat(64 * 1024)}"`)).status, 413);
   assert.equal((await send(port, 'f'.repeat(32), `"${'x'.repeat(64 * 1024)}"`)).status, 404, '编号不对的，正文读都不读');
-  // 不先说多长的也一样，读到上限就停。
-  await new Promise((resolve) => {
+  // 不先说多长、分块来的也一样：一到上限就答，答得到。
+  await new Promise((resolve, reject) => {
     const request = http.request({ host: '127.0.0.1', port, path: `/__tune/report?key=${key}`, method: 'POST', headers: { 'content-type': 'application/json' }, agent: false }, (response) => {
       assert.equal(response.statusCode, 413);
       response.resume();
       resolve();
     });
-    request.on('error', resolve);
-    for (let i = 0; i < 5; i += 1) request.write('x'.repeat(20_000));
+    request.on('error', reject);
+    for (let i = 0; i < 40; i += 1) request.write('x'.repeat(20_000)); // 一口气送出去：答的时候大半还在路上
+    t.after(() => request.destroy());
   });
   assert.equal((await ask(port, `/__tune/report?key=${key}`)).status, 404);
   assert.equal((await ask(port, '/__tune/events', { method: 'POST' })).status, 405);
@@ -562,6 +568,32 @@ test('在画面里选：每张都等，先点到的算数，别的不用再等�
   assert.equal(live.unpick(FILE, 'v1'), true);
   assert.equal(got.length, 2);
   pages[1].close();
+});
+
+test('同时最多接 20 张画面：再来的回 503，走掉一张就又接得上；连接的总数也有顶', async (t) => {
+  const { live, game, port } = await start(t);
+  await live.allow(FILE, game.port);
+  live.set(FILE, { gravity: 1 });
+  const target = await targetOf(port);
+  const pages = Array.from({ length: 20 }, () => listen(port, target));
+  t.after(() => pages.forEach((page) => page.close()));
+  await waitFor(() => pages.every((page) => page.values()), '20 张都接上');
+  const more = await ask(port, `/__tune/events?for=${encodeURIComponent(target)}`);
+  assert.equal(more.status, 503);
+  assert.equal(live.state(FILE).pages, 20);
+  assert.equal((await ask(port, '/play')).status, 200, '别的请求照常');
+  pages.pop().close();
+  await waitFor(() => live.state(FILE).pages === 19, '走了一张');
+  pages.push(listen(port, target));
+  await waitFor(() => pages.at(-1).values(), '又接得上');
+
+  const few = await start(t, { connections: 2 });
+  const held = [0, 1].map(() => net.connect(few.port, '127.0.0.1'));
+  t.after(() => held.forEach((socket) => socket.destroy()));
+  await Promise.all(held.map((socket) => new Promise((resolve) => socket.once('connect', resolve))));
+  await assert.rejects(ask(few.port, '/__tune/tune.js'), '满了，当场断开');
+  held.pop().destroy();
+  await waitFor(() => ask(few.port, '/__tune/tune.js').then((answer) => answer.status === 200, () => false), '空出来就又收');
 });
 
 test('没人点，过了时限自己取消', async (t) => {

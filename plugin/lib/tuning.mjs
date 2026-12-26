@@ -112,12 +112,15 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     return done;
   };
 
-  /** 读一次文件里现在的值；正在试的那几个键在文件里变了，就丢掉试着的。回答快照。 */
+  /** 读一次文件里现在的值；正在试的哪个键在文件里变了，哪个就不再试，别的留着，一个都不剩才算不试了。回答快照。 */
   async function read(id, one) {
     const snapshot = await buffer.snapshot(id, { checkDisk: false });
     const file = valuesOf(snapshot.documents);
     const was = one.file;
-    if (one.preview && Object.keys(one.preview.changed).some((name) => has(was, name) !== has(file, name) || was[name] !== file[name])) one.preview = null;
+    if (one.preview) {
+      const left = Object.entries(one.preview.changed).filter(([name]) => has(was, name) === has(file, name) && was[name] === file[name]);
+      one.preview = left.length > 0 ? { ...one.preview, changed: Object.fromEntries(left) } : null;
+    }
     one.file = file;
     one.version = snapshot.version;
     return snapshot;
