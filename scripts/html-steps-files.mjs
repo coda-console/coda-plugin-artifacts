@@ -314,7 +314,8 @@ export function steps(h) {
         assert.equal(await inside('window.mine'), 1, '没重来');
         await pointAt();
         await choose('.card h3', 1, WORDS);
-        await h.sleep(200);
+        // 那一条要过几帧才出来，机器慢时固定等一小会儿量到的是空的。
+        await until('贴着的那一条出来了', () => run("document.querySelector('.ca-chrome .cc-pop')?.getBoundingClientRect().width > 0"));
         const [spot, bar] = await run(`[${DESK}.page.place.getBoundingClientRect(), document.querySelector('.ca-chrome .cc-pop').getBoundingClientRect()].map(({ left, right, top, bottom }) => ({ left, right, top, bottom }))`);
         const words = await inside("(({ left, right, top, bottom }) => ({ left, right, top, bottom }))(document.querySelectorAll('.card h3')[1].getBoundingClientRect())");
         assert.ok(bar.right > spot.left + words.left && bar.left < spot.left + words.right, '条贴着收窄以后的那一处');
