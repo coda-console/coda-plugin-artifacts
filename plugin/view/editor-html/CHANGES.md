@@ -14,7 +14,7 @@
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/frame/inside.ts`、`inside-pick.ts` | 人停下来以后头一次总说眼前露着哪几样，空的也说：整屏都装在 `position: fixed` 一层里的网页，模块原来当没人开着。 |
+| `editor-kit/src/frame/inside.ts`、`inside-pick.ts` | 人停下来以后头一次总说眼前露着哪几样，空的也说：整屏都装在 `position: fixed` 一层里的网页，模块原来当没人开着。重新开始听时从头说起。 |
 | `html-editor/src/focus.ts` | 网页没在跑时丢掉选着的几个字。 |
 
 ## 2026-12-26：文档批注在哪是猜的，也标明

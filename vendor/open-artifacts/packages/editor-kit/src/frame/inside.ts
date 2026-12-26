@@ -23,7 +23,7 @@ import {
 } from './inside-dom.ts';
 import { createFinder, flat, stampOf, wordsOf } from './inside-find.ts';
 import { createPatcher } from './inside-patch.ts';
-import { beneath, choose, isPiece, rings, type Layer, type Thing } from './inside-pick.ts';
+import { beneath, choose, fresh, isPiece, rings, type Layer, type Thing } from './inside-pick.ts';
 
 /** 引导脚本给的口子（`boot.ts` 的 HandLine）。 */
 export interface InsideLine {
@@ -1049,7 +1049,7 @@ export function inside(line: InsideLine): void {
   }
 
   let glancing = 0;
-  const news = fresh();
+  let news = fresh();
   /** 停下来以后看一遍眼前露着哪几样。还在载入就过一会儿再看。 */
   function glance(): void {
     cancelLater(glancing);
@@ -1224,7 +1224,7 @@ export function inside(line: InsideLine): void {
         return stir();
       case 'listen':
         [hearing.words, hearing.press, hearing.seen] = [message.words, message.press === true, message.seen === true];
-        seen = '';
+        news = fresh();
         glance();
         return attend();
       default:

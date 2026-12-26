@@ -41,15 +41,36 @@ for (const dir of await readdir(join(work, 'packages'))) {
   await symlink(join('..', '..', 'packages', dir), join(work, 'node_modules', name));
 }
 
-const { build } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
+const { build, parseAst } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
 
 // 送进网页里跑的三段，各打成一段自带全部内容、压缩过的脚本文字，算出来是同名的那个函数：
 // - frame/inside.ts，收 boot.ts 的 HandLine：模块经 withBoot 的 hand 加进给出去的网页，每份都带着，不超过 34 KB（test/page-serve.test.mjs 核对）；
 // - frame/inside-few.ts：描到里面几个字时页面才送进去；
 // - frame/inside-why.ts：问到「样子由谁决定」时页面才送进去，不超过 20 KB（test/html-why.test.mjs 核对）。inside-dom.ts 里它用不着的不带（那里标着 #__PURE__）。
 // 全局的名字压缩时缩不短，用得最多的两个从外层函数传进去，各写成两个字符。
+// 构建不查类型，少引入一个函数也照样打得出来，到网页里一跑才停：这里找叫着却没定义的名字。压缩时只有自己的名字会缩短，所以不分在哪一层定义的也不会认错。
+// 语言自带的不用写；用到新的浏览器名字时加进这张表（$w、$d 见下）。
+const BROWSER = new Set('$w $d ShadowRoot Node CharacterData Element DocumentFragment Document Range MutationObserver CSSStyleSheet HTMLElement SVGElement HTMLInputElement HTMLTextAreaElement scrollY location matchMedia CSS KeyframeEffect'.split(' '));
+function strangers(code) {
+  const own = new Set();
+  const used = new Set();
+  const visit = (node, into) => {
+    if (Array.isArray(node)) return node.forEach((one) => visit(one, into));
+    if (typeof node?.type !== 'string') return;
+    if (node.type === 'Identifier') return void into.add(node.name);
+    if (node.type === 'MetaProperty' || node.type === 'BreakStatement' || node.type === 'ContinueStatement') return;
+    for (const [key, value] of Object.entries(node)) {
+      if ((key === 'property' || key === 'key') && !node.computed || key === 'label') continue;
+      visit(value, key === 'params' || key === 'param' || (key === 'id' && node.type !== 'Identifier') ? own : into);
+    }
+  };
+  visit(parseAst(code), used);
+  return [...used].filter((name) => !own.has(name) && !(name in globalThis) && !BROWSER.has(name));
+}
 async function scriptOf(file, name) {
   const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', define: { window: '$w', document: '$d' }, build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: join(work, FRAME, file), formats: ['iife'], name: '__hand', fileName: () => 'hand.js' } } })].flat();
+  const missing = strangers(output[0].code);
+  if (missing.length > 0) throw new Error(`${file} 里叫着没定义的名字：${missing.join('、')}`);
   return JSON.stringify(`(function($w,$d){${output[0].code.trim()}\nreturn typeof __hand==='function'?__hand:__hand.${name};})(window,document)`);
 }
 await writeFile(join(work, 'hand-script.ts'), `export const HAND_SCRIPT = ${await scriptOf('inside.ts', 'inside')};\n`);
