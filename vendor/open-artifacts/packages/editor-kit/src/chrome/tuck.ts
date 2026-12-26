@@ -88,19 +88,20 @@ export interface Counts { replies: number; tune: number; fresh: boolean }
 
 export interface News { replies: number; tune: number }
 
-/** 清单真的到手以后（没取到的不算）再等这么久才开始记数，批注、调整各等各的：打开文件时数是从 0 一步步长到现在的，那不算新事。 */
-export const SETTLE_MS = 1500;
 /** 收着时那一句亮这么久。 */
 export const SAY_MS = 5000;
 
-/** 回复、调整各自作准了没有。 */
-export interface Settled { replies: boolean; tune: boolean }
+/** 回复、调整的清单各自先前到手过没有。 */
+export interface Arrived { replies: boolean; tune: boolean }
 
-/** 记着的数：放着的时候一直跟着现在的走；收着以后停住。还没作准的那一样也跟着走，不耽误另一样。 */
-export function baseline(had: Counts | null, now: Counts, away: boolean, settled: Settled): Counts {
+/**
+ * 记着的数：放着的时候一直跟着现在的走；收着以后停住。一样清单第一次到手的数就是它的起点（打开时早就有的不算新事），
+ * 所以先前没到手过的那一样跟着现在的走，不耽误另一样。
+ */
+export function baseline(had: Counts | null, now: Counts, away: boolean, arrived: Arrived): Counts {
   if (!had || !away) return now;
-  const { replies } = settled.replies ? had : now;
-  const { tune, fresh } = settled.tune ? had : now;
+  const { replies } = arrived.replies ? had : now;
+  const { tune, fresh } = arrived.tune ? had : now;
   return { replies, tune, fresh };
 }
 

@@ -120,7 +120,8 @@ export interface Block {
 }
 /**
  * 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。
- * 两样的 `ready`：清单到手没有；`false` 时那一样的数还不是真的，到手那一次交来的也不算收着时新来的，不给就当到手了。两样各等各的。
+ * 两样的 `ready`：清单到手没有；`false` 时那一样的数还不是真的，不给就当到手了。两样各等各的：第一次到手的数是起点（那一次不算收着时新来的），
+ * 之后有增加才算；到手过又交 `false`（断线重连）照上回的数算。换了文件重新定起点。
  */
 export interface Assistant {
   tune: { count: number; fresh: boolean; ready?: boolean } | null;

@@ -12,7 +12,7 @@ import {
   type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
-import { baseline, isTucked, topTucked, newsOf, newsWords, SAY_MS, SETTLE_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
+import { baseline, isTucked, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, MOVE, swipe, type SwipeEvent } from './swipe.ts';
@@ -150,8 +150,13 @@ export const mountChrome: MountChrome = (options) => {
   let heard = 0;
   let saying = false;
   let news: News = { replies: 0, tune: 0 };
-  /** 批注、调整的清单各自到手的时刻：在那之后再过一会儿，那一样的数才作准。 */
-  const readyAt: { replies: number | null; tune: number | null } = { replies: null, tune: null };
+  /** 批注、调整的清单在这份文件上各自到手过没有：第一次到手的数是起点，之后有增加才算新事。 */
+  let arrived = { replies: false, tune: false };
+  /** 上一回记下的数。到手过的那一样一时又没了（断线重连），照它算。 */
+  let known: Counts = { replies: 0, tune: 0, fresh: false };
+  let countsPath = file.get().path;
+  /** 换文件那一刻手上的数还是上一份的，不拿来当这一份的起点。 */
+  let staleCounts: Assistant | null = null;
   const blocks = new Map<BlockId, Block>();
   let shown: { id: BlockId; content: Block['content']; body: HTMLElement; unmount: () => void } | null = null;
   let floating: { x: number; y: number } | null = null;
@@ -542,18 +547,26 @@ export const mountChrome: MountChrome = (options) => {
     drawTucked();
     const view = tuckNow();
     const off = topTucked(tucking);
-    if (counts) {
-      const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };
-      // 没到手的（刚打开、换了文件、一直取不到）从头等，不拿它的 0、上一份的数来比；一样没到手不耽误另一样。
-      const settled = (half: 'replies' | 'tune', ready: boolean): boolean => {
-        const at = ready ? readyAt[half] ?? now() : null;
-        readyAt[half] = at;
-        return at !== null && now() - at >= SETTLE_MS;
+    const { path } = file.get();
+    if (path !== countsPath) {
+      countsPath = path;
+      staleCounts = counts;
+      arrived = { replies: false, tune: false };
+      seenCounts = null;
+      news = { replies: 0, tune: 0 };
+    }
+    if (counts && counts !== staleCounts) {
+      const ready = { replies: counts.comments.ready !== false && blocks.has('comments'), tune: counts.tune !== null && counts.tune.ready !== false };
+      // 没到手时交来的数不是真的：到手过就照上回的算，没到手过的随它去（起点在到手那一次定）。
+      const gone = { replies: arrived.replies && !ready.replies, tune: arrived.tune && !ready.tune };
+      const current: Counts = {
+        replies: gone.replies ? known.replies : counts.comments.replies ?? counts.comments.count,
+        tune: gone.tune ? known.tune : counts.tune?.count ?? 0,
+        fresh: gone.tune ? known.fresh : counts.tune?.fresh === true,
       };
-      seenCounts = baseline(seenCounts, current, off, {
-        replies: settled('replies', counts.comments.ready !== false && blocks.has('comments')),
-        tune: settled('tune', counts.tune !== null && counts.tune.ready !== false),
-      });
+      seenCounts = baseline(seenCounts, current, off, arrived);
+      arrived = { replies: arrived.replies || ready.replies, tune: arrived.tune || ready.tune };
+      known = current;
       news = off ? newsOf(seenCounts, current) : { replies: 0, tune: 0 };
     }
     const total = news.replies + news.tune;

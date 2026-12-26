@@ -358,7 +358,7 @@ function tuckChecks(h, tools, { anchor, reload, views, picture, older, answered 
         opened = reload();
         opened.catch(() => {});
         await until('先画出来了，还收着', () => tucked().catch(() => false), 15_000);
-        await sleep(2500); // 比「数稳下来」要等的 1.5 秒长
+        await sleep(2500); // 清单取得慢，这中间什么都不说
         must(!(await news()), '批注还没到手就说有新的', null);
         slow(false);
         await opened;
