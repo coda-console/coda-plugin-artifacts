@@ -111,6 +111,8 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
         create: (body) => step('create', () => ask('new', body)),
         adopt: (body) => (body.dry ? ask('adopt', body) : step('create', () => ask('adopt', body))),
         sample: () => step('sample', () => ask('sample', {})),
+        lost: () => ask('lost', {}),
+        putBack: (body) => ask('back', body),
         open: openFile,
         failed: (failure, retry) => page?.say(`列不出文件：${wordsOf(failure)}`, { label: '再试一次', run: retry }),
       });

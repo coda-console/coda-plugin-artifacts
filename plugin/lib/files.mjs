@@ -8,6 +8,7 @@ import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { formatOf } from './formats/index.mjs';
+import { seatOf } from './gone.mjs';
 import { writeIn } from './turns.mjs';
 
 // 认不认这个文件由格式登记处（formats/index.mjs 的 formatOf）定。
@@ -71,7 +72,10 @@ function accept(path, only) {
  * 校验并登记一个文件，规矩见 {@link locateFile}。回答 { id, project, checkout, path（相对检出目录）, hash }（hash 是登记过的上次内容哈希，没有为 null）。
  */
 export async function registerFile(host, state, where) {
-  const meta = await locateFile(host, state, where);
+  const located = await locateFile(host, state, where);
+  // 以后认得出这个工作目录是不是真的收走了（gone.mjs）。每次打开整份重写，起算的日子（goneSince）跟着没了。
+  const seat = await seatOf(state, located.checkout);
+  const meta = seat ? { ...located, seat } : located;
   await writeIn(fileDir(state, meta.id), null, async () => {
     await mkdir(join(fileDir(state, meta.id), 'snapshots'), { recursive: true });
     await writeMeta(state, meta);

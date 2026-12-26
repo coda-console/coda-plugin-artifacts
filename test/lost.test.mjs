@@ -1,0 +1,492 @@
+// 找回没提交就归档的文件（docs/module-api.md 第 18 节）：哪些列、放回来、换个名字放、起算和清理。真的 git 工作树、真的插件入口。
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { chmod, cp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { devNull } from 'node:os';
+import { dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { boardsHandler } from '../plugin/lib/boards.mjs';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
+import { createComments } from '../plugin/lib/comments.mjs';
+import { runGit } from '../plugin/lib/find-files.mjs';
+import { seatOf, takenAway } from '../plugin/lib/gone.mjs';
+import { createLost } from '../plugin/lib/lost.mjs';
+import { proposalsFor } from '../plugin/lib/proposals.mjs';
+import { inLine } from '../plugin/lib/turns.mjs';
+import { treeOf } from './support/carry-world.mjs';
+import { SAMPLE, mockCoda, readLines, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
+
+const DAY = 86_400_000;
+const T0 = Date.UTC(2026, 0, 10);
+const run = promisify(execFile);
+const ENV = { ...process.env, GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_SYSTEM: devNull, ...Object.fromEntries(['AUTHOR', 'COMMITTER'].flatMap((role) => [[`GIT_${role}_NAME`, 'test'], [`GIT_${role}_EMAIL`, 'test@example.com']])) };
+const git = async (cwd, ...args) => (await run('git', args, { cwd, env: ENV })).stdout.trim();
+/** 按 inode 问还在不在只有 macOS 行；别处从不倒计时。 */
+const BY_INODE = await stat('/.vol').then(() => true, () => false);
+const counts = { skip: !BY_INODE && '这个系统不能按 inode 问，从不倒计时' };
+
+const TEXTS = {
+  'docs/计划.md': '# 发布计划\n\n先备份。\n',
+  'site/首页.html': '<!doctype html>\n<html><head><title>首页</title></head><body>\n<p>先备份</p>\n</body></html>\n',
+  '图/流程.board.json': await readFile(SAMPLE, 'utf8'),
+};
+
+/** 一个仓库，主目录里是会话 now；`tree(名字)` 开一个工作树，会话同名。`clock.now` 是现在。 */
+async function world(t, { steps } = {}) {
+  const [root, state] = [await tempDir('lost-git-'), await tempDir('lost-state-')];
+  const main = join(root, 'main');
+  await mkdir(main);
+  await git(main, 'init', '-q', '-b', 'main');
+  await writeFile(join(main, 'README.md'), '# 仓库\n');
+  await git(main, 'add', '-A');
+  await git(main, 'commit', '-qm', '开头');
+  const threads = { now: workspaceOf(main) };
+  const env = { root, state, main, threads, clock: { now: T0 }, steps, git: runGit };
+  env.boot = async () => {
+    await env.buffer?.close();
+    env.mock = mockCoda({ state, threads });
+    const { host } = env.mock;
+    env.buffer = createBuffer({ host, state, writeDelayMs: 5, watchDelayMs: 5, idleMs: 60_000 });
+    env.comments = createComments({ host, state, buffer: env.buffer });
+    env.proposals = proposalsFor(env.buffer, state);
+    env.lost = createLost({ host, state, buffer: env.buffer, now: () => env.clock.now, git: (...args) => env.git(...args), step: (name) => env.steps?.(name) });
+    env.boards = boardsHandler(host, SAMPLE, state, { lost: env.lost });
+  };
+  await env.boot();
+  t.after(async () => {
+    await env.lost.settled();
+    await env.buffer.close().catch(() => {});
+  });
+  env.tree = async (name) => {
+    await git(main, 'worktree', 'add', '-q', '-b', name, join(root, name), 'main');
+    threads[name] = workspaceOf(join(root, name));
+    return join(root, name);
+  };
+  /** 会话 `session` 在 `path` 写一份，留一条批注、改一句。 */
+  env.work = async (session, path = 'docs/计划.md', text = TEXTS[path] ?? '# 一份\n') => {
+    const file = join(threads[session].path, path);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, text);
+    const { id } = await env.buffer.open({ session, path, only: undefined });
+    await env.comments.create(id, { anchor: '', label: '一处', location: { note: 1 }, text: `${session} 说的`, session });
+    const { documents } = await env.buffer.snapshot(id);
+    const doc = documents.find((one) => one.path === 'elements/e3') ?? documents.find((one) => one.path === 'text/body');
+    const next = path.endsWith('.html') ? doc.data.text.replace('先备份', `${session} 改的`) : `${doc.data.text}${session} 改的\n`;
+    await env.buffer.write(id, [{ op: 'set', path: doc.path, data: { ...doc.data, text: next } }], { actor: 'agent', session });
+    await env.buffer.flush(id);
+    return { id, last: await readFile(file, 'utf8') };
+  };
+  /** 会话归档，工作树收走。 */
+  env.leave = async (...names) => {
+    await env.boot();
+    for (const name of names) await git(main, 'worktree', 'remove', '--force', join(root, name));
+  };
+  env.ask = async (route, body = {}, session = 'now') => {
+    const response = await request(env.boards, 'POST', route, { session, ...body });
+    const answer = await response.json();
+    if (!response.ok) throw Object.assign(new Error(answer.error.message), answer.error);
+    return answer;
+  };
+  env.list = async (session) => {
+    const { files } = await env.ask('/lost', {}, session);
+    await env.lost.settled();
+    return files;
+  };
+  env.meta = async (id) => JSON.parse(await readFile(join(state, 'files', id, 'meta.json'), 'utf8'));
+  env.kept = (id) => stat(join(state, 'files', id)).then(() => true, () => false);
+  env.said = async (path, session = 'now') => {
+    const { id } = await env.buffer.open({ session, path });
+    return (await env.comments.list(id)).threads.map((one) => one.messages[0].text);
+  };
+  return env;
+}
+/** 归档了一份、列过一次。 */
+async function away(t, options) {
+  const env = await world(t, options);
+  await env.tree('a');
+  const one = await env.work('a');
+  await env.leave('a');
+  return Object.assign(env, one);
+}
+
+for (const path of Object.keys(TEXTS)) {
+  test(`${path}：没提交就归档，列得出来；放回来和没了的那份一个字节不差，批注、版本都在，接着能批能改`, async (t) => {
+    const env = await world(t);
+    await env.tree('a');
+    const { id, last } = await env.work('a', path);
+    await env.leave('a');
+    const rows = await env.list();
+    assert.deepEqual(rows.map(({ id: one, path: at, left, taken }) => ({ one, at, left, taken })), [{ one: id, at: path, left: BY_INODE ? 30 : null, taken: undefined }]);
+    assert.equal(rows[0].title, { md: '发布计划', html: '首页', json: 'Coda Artifacts 示例白板' }[path.split('.').at(-1)]);
+    const before = await treeOf(join(env.state, 'files', id));
+
+    assert.deepEqual(await env.ask('/back', { id }), { path });
+    assert.equal(await readFile(join(env.main, path), 'utf8'), last);
+    assert.deepEqual(await treeOf(join(env.state, 'files', id)), before, '原来那本不动');
+    assert.deepEqual(await env.said(path), ['a 说的']);
+    const made = await env.buffer.open({ session: 'now', path });
+    const own = (await readLines(join(env.state, 'files', made.id, 'ops.jsonl'))).filter((line) => line.actor === 'agent');
+    assert.equal(own.length, 1);
+    await env.comments.create(made.id, { anchor: '', label: '一处', location: { note: 2 }, text: '接着批', session: 'now' });
+    const { version } = await env.buffer.restore(made.id, { version: 1, actor: 'person', session: 'now' });
+    assert.ok(version > 0);
+    assert.deepEqual(await env.list(), [], '放回来了就不再列');
+  });
+}
+
+test('哪些列：提交过的（合并没合并都算）、只打开看过的、别的项目的、目录还在的，都不列', async (t) => {
+  const env = await world(t);
+  for (const name of ['done', 'half', 'seen', 'other', 'live', 'gone']) await env.tree(name);
+  for (const name of ['done', 'half', 'live', 'gone']) await env.work(name, `docs/${name}.md`);
+  await writeFile(join(env.root, 'seen', '看过.md'), '# 看过\n');
+  await env.buffer.open({ session: 'seen', path: '看过.md', only: undefined });
+  env.threads.other = { ...env.threads.other, project: { id: 'project-2' } };
+  await env.work('other', 'docs/other.md');
+  for (const name of ['done', 'half']) {
+    await git(join(env.root, name), 'add', '-A');
+    await git(join(env.root, name), 'commit', '-qm', name);
+  }
+  await git(env.main, 'merge', '-q', '--no-ff', '-m', '合并', 'done');
+  await git(env.main, 'rm', '-q', 'docs/done.md');
+  await git(env.main, 'commit', '-qm', '后来删了');
+  await env.leave('done', 'half', 'seen', 'other', 'gone');
+  assert.deepEqual((await env.list()).map((one) => one.path), ['docs/gone.md']);
+  await git(env.main, 'branch', '-qD', 'half');
+  assert.deepEqual((await env.list()).map((one) => one.path).sort(), ['docs/gone.md', 'docs/half.md'], '分支删了，那次提交就找不回来了');
+});
+
+test('项目是仓库里的子目录、工作树从根开：路径按根数，提交过的照样认得出', async (t) => {
+  const env = await world(t);
+  await mkdir(join(env.main, 'app/docs'), { recursive: true });
+  await writeFile(join(env.main, 'app/docs/在库里.md'), '# 在库里\n');
+  await git(env.main, 'add', '-A');
+  await git(env.main, 'commit', '-qm', '子目录');
+  env.threads.now = workspaceOf(join(env.main, 'app'));
+  await env.tree('a');
+  await env.work('a', 'app/docs/在库里.md');
+  await env.work('a', 'app/docs/新的.md');
+  await env.leave('a');
+  assert.deepEqual((await env.list()).map((one) => one.path), ['app/docs/新的.md']);
+});
+
+test('这里已经有一模一样的一份：打开就自动接上，不列；内容不一样的才列，写明有同名的；在这里打开过、自动接上了的不列', async (t) => {
+  const env = await away(t);
+  await mkdir(join(env.main, 'docs'));
+  await writeFile(join(env.main, 'docs/计划.md'), env.last);
+  assert.deepEqual(await env.list(), []);
+  await writeFile(join(env.main, 'docs/计划.md'), '# 又写了一份\n');
+  assert.deepEqual((await env.list()).map((one) => one.taken), [true]);
+  assert.deepEqual(await env.said('docs/计划.md'), ['a 说的'], '第 17 节：上一份没了，自动接');
+  assert.deepEqual(await env.list(), [], '最后的样子在它的版本列表里');
+});
+
+for (const [path, second, third] of [['docs/计划.md', 'docs/计划 2.md', 'docs/计划 3.md'], ['图/流程.board.json', '图/流程 2.board.json', '图/流程 3.board.json'], ['说明.htm', '说明 2.htm', '说明 3.htm']]) {
+  test(`${path}：那里已经有同名文件，不覆盖；换个名字放成头一个没被占的，批注、版本、方案都在，原来那份一个字不动`, async (t) => {
+    const env = await world(t);
+    await env.tree('a');
+    const { id, last } = await env.work('a', path);
+    const thread = (await env.comments.list(id)).threads[0].id;
+    const here = path.endsWith('.json') ? (await readFile(SAMPLE, 'utf8')).replace('示例白板', '助手又建的') : '# 助手又建的\n';
+    await mkdir(dirname(join(env.main, path)), { recursive: true });
+    await writeFile(join(env.main, path), here);
+    const mine = await env.buffer.open({ session: 'now', path, only: undefined });
+    await env.comments.create(mine.id, { anchor: '', label: '一处', location: { note: 1 }, text: '这里说的', session: 'now' }); // 两边各有各的，不会自动接
+    await env.leave('a');
+    await writeFile(join(env.state, 'files', id, 'proposals.json'), `${JSON.stringify({ rev: 1, proposals: [], marker: thread })}\n`);
+
+    assert.deepEqual(await env.ask('/back', { id }), { taken: true });
+    assert.deepEqual((await env.list()).map((one) => [one.id, one.taken]), [[id, true]]);
+    await mkdir(join(env.main, second)); // 文件夹也算占着
+    assert.deepEqual(await env.ask('/back', { id, rename: true }), { path: third });
+    assert.equal(await readFile(join(env.main, third), 'utf8'), last);
+    assert.equal(await readFile(join(env.main, path), 'utf8'), here);
+    assert.deepEqual([await env.said(third), await env.said(path)], [['a 说的'], ['这里说的']]);
+    const made = await env.buffer.open({ session: 'now', path: third, only: undefined });
+    assert.equal((await readLines(join(env.state, 'files', made.id, 'ops.jsonl'))).filter((line) => line.actor === 'agent').length, 1);
+    assert.equal(JSON.parse(await readFile(join(env.state, 'files', made.id, 'proposals.json'), 'utf8')).marker, thread, '方案也抄来了');
+    assert.deepEqual(await env.list(), [], '名字换了也认得出放回来过');
+  });
+}
+
+test('两份同名的都没了：各列一行，放回一份以后另一份写明有同名的，换个名字放', async (t) => {
+  const env = await world(t);
+  for (const name of ['a', 'b']) await env.tree(name);
+  const [a, b] = [await env.work('a'), await env.work('b')];
+  await env.leave('a', 'b');
+  assert.equal((await env.list()).length, 2);
+  assert.deepEqual(await env.ask('/back', { id: a.id }), { path: 'docs/计划.md' });
+  assert.deepEqual((await env.list()).map((one) => [one.id, one.taken]), [[b.id, true]]);
+  assert.deepEqual(await env.ask('/back', { id: b.id, rename: true }), { path: 'docs/计划 2.md' });
+  assert.deepEqual([await env.said('docs/计划.md'), await env.said('docs/计划 2.md')], [['a 说的'], ['b 说的']]);
+});
+
+test('放回来以后又没提交就归档：列最后那一份，前一份不重复列；放回来又删掉的，还能再放', async (t) => {
+  const env = await away(t);
+  await env.tree('b');
+  assert.deepEqual(await env.ask('/back', { id: env.id }, 'b'), { path: 'docs/计划.md' });
+  assert.deepEqual(await env.list(), [], '在别的会话里放回来的也算');
+  await env.leave('b');
+  const [row, ...rest] = await env.list();
+  assert.deepEqual([row.id === env.id, rest], [false, []]);
+  assert.deepEqual(await env.ask('/back', { id: row.id }), { path: 'docs/计划.md' });
+  await env.boot();
+  await rm(join(env.main, 'docs/计划.md'));
+  const again = await env.list();
+  assert.equal(again.length, 1);
+  assert.deepEqual(await env.ask('/back', { id: again[0].id }), { path: 'docs/计划 2.md' }, '原来的名字在这里留过批注：不混在一起');
+  assert.deepEqual(await env.said('docs/计划 2.md'), ['a 说的']);
+});
+
+test('放不成的说清原因，什么都不留；再点一次照样能放', async (t) => {
+  const env = await away(t);
+  // 原来的文件夹现在是个链接，通到外面
+  await symlink(env.root, join(env.main, 'docs'));
+  await assert.rejects(env.ask('/back', { id: env.id }), { code: 'outside_workspace' });
+  await rm(join(env.main, 'docs'));
+  // 现在是个文件
+  await writeFile(join(env.main, 'docs'), '');
+  await assert.rejects(env.ask('/back', { id: env.id }), { code: 'unavailable', message: /文件夹建不了/ });
+  await rm(join(env.main, 'docs'));
+  // 写不进去
+  await mkdir(join(env.main, 'docs'));
+  await chmod(join(env.main, 'docs'), 0o500);
+  await assert.rejects(env.ask('/back', { id: env.id }), { code: 'unavailable', message: /写不进去/ });
+  await chmod(join(env.main, 'docs'), 0o700);
+  // 登记、接的时候出错
+  for (const at of ['register', 'carry']) {
+    env.steps = (name) => { if (name === at) throw new Error('断在这里'); };
+    await assert.rejects(env.ask('/back', { id: env.id }), /断在这里/);
+    assert.deepEqual(await readdir(join(env.main, 'docs')), [], at);
+  }
+  // 抄的当口那本又写过：没接上
+  env.steps = async (name) => { if (name === 'carry') await writeFile(join(env.state, 'files', env.id, 'proposals.json'), '{}\n'); };
+  await assert.rejects(env.ask('/back', { id: env.id }), { code: 'unavailable', message: /没接上/ });
+  assert.deepEqual(await readdir(join(env.main, 'docs')), []);
+  env.steps = null;
+  assert.deepEqual(await env.ask('/back', { id: env.id }), { path: 'docs/计划.md' });
+  assert.deepEqual(await env.said('docs/计划.md'), ['a 说的']);
+  await assert.rejects(env.ask('/back', {}), { code: 'invalid' });
+});
+
+test('放好的那一刻正好有人打开它：不互相等，照样算放成', { timeout: 20_000 }, async (t) => {
+  const env = await away(t);
+  let opened;
+  env.steps = async (name) => {
+    if (name !== 'register') return;
+    opened = env.buffer.open({ session: 'now', path: 'docs/计划.md', only: undefined });
+    await opened;
+  };
+  assert.deepEqual(await env.ask('/back', { id: env.id }), { path: 'docs/计划.md' });
+  env.steps = null;
+  assert.deepEqual(await env.said('docs/计划.md'), ['a 说的']);
+});
+
+test('原来的目录又回来了：不列，点了也不放', async (t) => {
+  const env = await away(t);
+  await mkdir(join(env.root, 'a'));
+  assert.deepEqual(await env.list(), []);
+  await assert.rejects(env.ask('/back', { id: env.id }), { code: 'conflict' });
+});
+
+// —— 起算和清理 ——
+
+test('头一次发现收走了那天起算，满 30 天清掉；页面上过了期的那一行点了说已经过期', counts, async (t) => {
+  const env = await away(t);
+  await env.list();
+  assert.equal((await env.meta(env.id)).goneSince, new Date(T0).toISOString());
+  env.clock.now = T0 + 28 * DAY;
+  assert.equal((await env.list())[0].left, 2);
+  assert.equal((await env.meta(env.id)).goneSince, new Date(T0).toISOString(), '日子不往后挪');
+  env.clock.now = T0 + 30 * DAY - 1;
+  assert.equal((await env.list())[0].left, 1);
+  assert.equal(await env.kept(env.id), true);
+  env.clock.now = T0 + 30 * DAY;
+  assert.deepEqual(await env.ask('/back', { id: env.id }), { expired: true }, '还没清，也不放了');
+  assert.equal(await env.kept(env.id), true);
+  assert.deepEqual(await env.list(), []);
+  assert.equal(await env.kept(env.id), false);
+  assert.deepEqual(await readdir(join(env.state, 'removing')), []);
+  assert.deepEqual(await env.ask('/back', { id: env.id }), { expired: true });
+  assert.deepEqual(await readdir(env.main), ['.git', 'README.md'], '工作目录里什么都没动');
+});
+
+test('三样各缺一样都不起算，起算了的去掉日子，满了也不清：路径、仓库里的登记、inode', counts, async (t) => {
+  const cases = {
+    路径还在: async (env) => { await mkdir(join(env.root, 'a')); },
+    登记还在: async (env, { entry }) => { await mkdir(entry, { recursive: true }); },
+    目录只是挪走了: async (env) => { await rename(join(env.root, 'moved'), join(env.root, 'again')); },
+  };
+  for (const [what, back] of Object.entries(cases)) {
+    for (const begun of [false, true]) {
+      const env = await world(t);
+      await env.tree('a');
+      const { id } = await env.work('a');
+      const { seat } = await env.meta(id);
+      await env.boot();
+      if (what === '目录只是挪走了') { // 人自己挪的，仓库随后清了登记
+        await rename(join(env.root, 'a'), join(env.root, 'moved'));
+        await git(env.main, 'worktree', 'prune');
+      } else await env.leave('a');
+      if (begun) { // 早就记着起算的日子
+        const meta = await env.meta(id);
+        await writeFile(join(env.state, 'files', id, 'meta.json'), JSON.stringify({ ...meta, goneSince: new Date(T0 - 40 * DAY).toISOString() }));
+      }
+      await back(env, seat);
+      const rows = await env.list();
+      assert.deepEqual(rows.map((one) => one.left), what === '路径还在' ? [] : [null], `${what}，${begun}`);
+      const meta = await env.meta(id);
+      assert.equal(meta.goneSince, undefined, `${what}，${begun}`);
+      env.clock.now = T0 + 90 * DAY;
+      await env.list();
+      assert.equal(await env.kept(id), true, `${what}，${begun}`);
+      env.clock.now = T0;
+    }
+  }
+});
+
+test('目录回来又没了：从新发现的那天起算', counts, async (t) => {
+  const env = await away(t);
+  await env.list();
+  await mkdir(join(env.root, 'a'));
+  env.clock.now = T0 + 20 * DAY;
+  await env.list();
+  assert.equal((await env.meta(env.id)).goneSince, undefined);
+  await rm(join(env.root, 'a'), { recursive: true });
+  env.clock.now = T0 + 25 * DAY;
+  await env.list();
+  env.clock.now = T0 + 40 * DAY;
+  assert.equal((await env.list())[0].left, 15);
+});
+
+test('登记里没有这几样的旧记录、不是工作树的目录：列出来、能放回，从不倒计时、不清', async (t) => {
+  const env = await world(t);
+  await env.tree('a');
+  const old = await env.work('a', 'docs/旧的.md');
+  const plain = join(env.root, 'plain'); // 人自己的一个目录
+  await mkdir(plain);
+  env.threads.plain = workspaceOf(plain);
+  const own = await env.work('plain', 'docs/自己的.md');
+  assert.equal((await env.meta(own.id)).seat, undefined);
+  const { seat: _seat, ...meta } = await env.meta(old.id);
+  await env.leave('a');
+  await writeFile(join(env.state, 'files', old.id, 'meta.json'), JSON.stringify(meta));
+  await rm(plain, { recursive: true });
+  for (const days of [0, 31, 400]) {
+    env.clock.now = T0 + days * DAY;
+    assert.deepEqual((await env.list()).map((one) => one.left), [null, null], String(days));
+  }
+  for (const id of [old.id, own.id]) assert.equal((await env.meta(id)).goneSince, undefined);
+  assert.deepEqual(await env.ask('/back', { id: old.id }), { path: 'docs/旧的.md' });
+  assert.deepEqual(await env.said('docs/旧的.md'), ['a 说的']);
+});
+
+test('认目录：拷一份换掉状态目录（整机搬过家）、子模块、登记信息写坏的，都不当收走了', async (t) => {
+  const env = await away(t);
+  const meta = await env.meta(env.id);
+  assert.equal(await takenAway(env.state, meta), BY_INODE);
+  const copied = join(env.root, 'state');
+  await cp(env.state, copied, { recursive: true });
+  assert.equal(await takenAway(copied, meta), false);
+  for (const seat of [undefined, null, {}, { ...meta.seat, inode: 1 }, { ...meta.seat, home: '1' }, { ...meta.seat, entry: '' }]) assert.equal(await takenAway(env.state, { ...meta, seat }), false, JSON.stringify(seat));
+  const sub = join(env.root, 'sub');
+  await mkdir(join(env.main, '.git/modules/sub'), { recursive: true });
+  await mkdir(sub);
+  await writeFile(join(sub, '.git'), `gitdir: ${join(env.main, '.git/modules/sub')}\n`);
+  assert.equal(await seatOf(env.state, sub), null);
+  assert.equal(await seatOf(env.state, env.main), null);
+});
+
+test('Git 问不出来：照列、能放回，这一次不倒计时、不起算、不清', async (t) => {
+  const env = await away(t);
+  await env.list();
+  env.git = async () => { throw new Error('没有 git'); };
+  env.clock.now = T0 + 31 * DAY;
+  assert.deepEqual((await env.list()).map((one) => one.left), [null]);
+  assert.equal(await env.kept(env.id), true);
+});
+
+test('到期那一刻又提交了、还开着：不清', counts, async (t) => {
+  const env = await away(t);
+  await env.list();
+  env.clock.now = T0 + 31 * DAY;
+  // 列的时候还没提交，轮到清时已经提交了
+  let calls = 0;
+  env.git = async (cwd, args, options) => {
+    if (args[0] === 'log' && ++calls === 2) {
+      await mkdir(join(env.main, 'docs'), { recursive: true });
+      await writeFile(join(env.main, 'docs/计划.md'), '# 提交了\n');
+      await git(env.main, 'add', '-A');
+      await git(env.main, 'commit', '-qm', '提交了');
+    }
+    return runGit(cwd, args, options);
+  };
+  await env.list();
+  assert.equal(calls, 2);
+  assert.equal(await env.kept(env.id), true);
+
+  const open = await world(t);
+  await open.tree('a');
+  const { id } = await open.work('a');
+  await git(open.main, 'worktree', 'remove', '--force', join(open.root, 'a')); // 页面还开着
+  await open.list();
+  open.clock.now = T0 + 31 * DAY;
+  await open.list();
+  assert.equal(await open.kept(id), true);
+  await open.boot();
+  await open.list();
+  assert.equal(await open.kept(id), false, '关了以后下一次列时清');
+});
+
+test('放回来和清同时来：不管谁先，要么放成、东西都在，要么说过期、什么都没留', counts, async (t) => {
+  for (const first of ['back', 'clear']) {
+    const env = await away(t);
+    await env.list();
+    env.clock.now = T0 + 30 * DAY - 1;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const holding = inLine(join(env.state, 'files', env.id), () => gate); // 两件都排上了才放行
+    let back;
+    const ask = () => { back = env.ask('/back', { id: env.id }); };
+    if (first === 'back') ask();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    env.clock.now = T0 + 30 * DAY;
+    const listing = env.ask('/lost').then(() => env.lost.settled());
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    if (first === 'clear') ask();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    if (first === 'back') env.clock.now = T0 + 30 * DAY - 1; // 轮到它时还没到点
+    release();
+    await holding;
+    const [answer] = await Promise.all([back, listing]);
+    if (answer.expired) assert.deepEqual([await env.kept(env.id), await readdir(env.main)], [false, ['.git', 'README.md']], first);
+    else {
+      assert.deepEqual(answer, { path: 'docs/计划.md' });
+      assert.deepEqual(await env.said('docs/计划.md'), ['a 说的']);
+    }
+    assert.equal(Boolean(answer.expired), first === 'clear', first);
+  }
+});
+
+test('清到一半进程没了：每一步都断一次。要么记录整个还在，要么整个没了，下次接着清干净', counts, async (t) => {
+  const script = fileURLToPath(new URL('support/crash-lost.mjs', import.meta.url));
+  const env = await away(t);
+  await env.list();
+  await env.buffer.close();
+  const saved = join(env.root, 'saved');
+  await cp(join(env.state, 'files', env.id), saved, { recursive: true });
+  const whole = await treeOf(saved);
+  const names = [];
+  for (let stop = 0; ; stop += 1) {
+    if (!(await env.kept(env.id))) await cp(saved, join(env.state, 'files', env.id), { recursive: true });
+    const { code, stdout } = await run(process.execPath, [script, env.state, env.main, String(T0 + 31 * DAY), String(stop)]).then((done) => ({ code: 0, ...done }), (error) => error);
+    if (code === 0) break;
+    assert.equal(code, 7, stdout);
+    names.push(stdout.trim());
+    if (await env.kept(env.id)) assert.deepEqual(await treeOf(join(env.state, 'files', env.id)), whole, names.at(-1));
+    else assert.equal((await readdir(join(env.state, 'removing'))).length, 1);
+  }
+  assert.deepEqual(names, ['aside', 'away', 'delete']);
+  assert.deepEqual([await env.kept(env.id), await readdir(join(env.state, 'removing'))], [false, []]);
+});

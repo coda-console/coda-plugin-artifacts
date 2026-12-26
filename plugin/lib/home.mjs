@@ -58,7 +58,7 @@ function remembering() {
  * 放一个新文件，不覆盖已有的（EEXIST）。先把整份写进同目录的临时文件再链接过去：写到一半失败、意外退出，`path` 上都不会有半份。
  * 临时文件清不掉不影响结果，打开这个文件时会清（buffer.mjs）。没有硬链接的卷上不放：别的放法要么会盖掉同时建出来的，要么会留下半份。
  */
-async function placeNew(path, text) {
+export async function placeNew(path, text) {
   const temp = tempPathOf(path);
   try {
     await writeFile(temp, text, { flag: 'wx' });

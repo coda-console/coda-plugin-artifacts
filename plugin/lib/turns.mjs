@@ -46,6 +46,16 @@ export async function writeIn(dir, turn, write) {
   }
 }
 
+const lines = new Map(); // 目录 → 最后排上的那一件
+/** 接走、放回来、清掉（lost.mjs）：同一个目录的一件做完再做下一件。`task` 里不能再给同一个目录排。 */
+export function inLine(dir, task) {
+  const run = (lines.get(dir) ?? Promise.resolve()).then(task);
+  const tail = run.then(() => {}, () => {});
+  lines.set(dir, tail);
+  tail.then(() => lines.get(dir) === tail && lines.delete(dir));
+  return run;
+}
+
 /**
  * 换掉这个目录：先拦住新的写，等正在写的落完，再做 `swap(flip)`。换上的那一刻（和改名在同一步里，中间没有等待）叫 flip()：
  * 以前读到的从这时起作废。没叫就是没换成，读到的照样算数。同一个目录一次只换一个。

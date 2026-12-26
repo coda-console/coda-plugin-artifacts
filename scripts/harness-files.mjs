@@ -1,15 +1,21 @@
 // 「全部文件」这一页单独的测试台：真的模块（boards 服务）、真的页面（view/host/files-page.mjs）、和插件视图一样的内容安全策略。
 //   node scripts/harness-files.mjs                    全部步骤（自己造一个工作目录，跑完删掉）
-//   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读
+//   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读；再带 --lost 只截「找回」
 // 首页怎么进来、打开以后怎样，在 harness.mjs、harness-markdown.mjs 里。
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
+import { createComments } from '../plugin/lib/comments.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { createLost } from '../plugin/lib/lost.mjs';
+import { mockCoda, workspaceOf } from '../test/support/mock-coda.mjs';
 import { launch } from './cdp.mjs';
 import { TYPES, VIEW_POLICY, spent } from './harness-host.mjs';
 
@@ -48,8 +54,69 @@ async function fill(files) {
   }
 }
 
+const worlds = []; // 开过的，跑完一起关（那一步没过也关得掉）
+/**
+ * 一个真的仓库，`files` 都在归档了的会话里：各写一句、留一条批注，工作树收走；`days`：过了几天，`kept`：不倒计时的几个，`same`：这里已经有的同名文件，`commit`：这里已经提交的。
+ * 回答 { handler, said(path)（那份的批注）, clock（现在是几时）, close }，工作目录换成它。
+ */
+async function archived(files, { days = 0, kept = [], same = {}, commit = {} } = {}) {
+  await fill(commit);
+  const git = (...args) => promisify(execFile)('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd: workspace });
+  await git('init', '-q', '-b', 'main');
+  await git('add', '-A');
+  await git('commit', '-qm', '开头', '--allow-empty');
+  const state = await mkdtemp(join(root, 'lost-'));
+  const threads = { s: workspaceOf(workspace) };
+  const { host } = mockCoda({ state, threads });
+  const buffer = createBuffer({ host, state, writeDelayMs: 5, watchDelayMs: 1000, idleMs: 60_000 });
+  const comments = createComments({ host, state, buffer });
+  const clock = { now: Date.now() };
+  const trees = [];
+  for (const [path, text] of Object.entries(files)) {
+    const session = `t${trees.length}`;
+    const tree = join(root, `${state.split('/').pop()}-${session}`);
+    trees.push(tree);
+    await git('worktree', 'add', '-q', '-b', session, tree);
+    threads[session] = workspaceOf(tree);
+    await mkdir(dirname(join(tree, path)), { recursive: true });
+    await writeFile(join(tree, path), text);
+    const { id } = await buffer.open({ session, path, only: undefined });
+    await comments.create(id, { anchor: '', label: '一处', location: { note: 1 }, text: '先别删', session });
+    if (kept.includes(path)) { // 旧的登记没有那几样，从不倒计时
+      const file = join(state, 'files', id, 'meta.json');
+      const { seat: _seat, ...meta } = JSON.parse(await readFile(file, 'utf8'));
+      await writeFile(file, JSON.stringify(meta));
+    }
+  }
+  await buffer.close();
+  for (const tree of trees) await git('worktree', 'remove', '--force', tree);
+  const fresh = createBuffer({ host, state, writeDelayMs: 5, watchDelayMs: 1000, idleMs: 60_000 });
+  const found = createLost({ host, state, buffer: fresh, now: () => clock.now });
+  await found.list('s'); // 从这里起算
+  await found.settled();
+  clock.now += days * 86_400_000;
+  for (const [path, text] of Object.entries(same)) {
+    await mkdir(dirname(join(workspace, path)), { recursive: true });
+    await writeFile(join(workspace, path), text);
+  }
+  const world = {
+    handler: boardsHandler(host, join(PLUGIN, 'fixtures/sample.board.json'), state, { lost: found }),
+    clock,
+    async said(path) {
+      const { id } = await fresh.open({ session: 's', path });
+      return (await createComments({ host, state, buffer: fresh }).list(id)).threads.map((one) => one.messages[0].text);
+    },
+    async close() {
+      await found.settled();
+      await fresh.close();
+    },
+  };
+  worlds.push(world);
+  return world;
+}
+
 const net = { fail: new Set(), wait: null };
-const handler = boardsHandler({ workspace: async () => ({ path: workspace, project: null }) }, join(PLUGIN, 'fixtures/sample.board.json'), state);
+let handler = boardsHandler({ workspace: async () => ({ path: workspace, project: null }) }, join(PLUGIN, 'fixtures/sample.board.json'), state);
 const PAGE = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="POLICY"><title>全部文件</title><link rel="icon" href="data:,"><link rel="stylesheet" href="./host/files-page.css"><style>html,body{margin:0;height:100%}</style></head><body><div id="here" style="position:fixed;inset:0"></div><script type="module">
 import { filesPage } from './host/files-page.mjs';
@@ -69,7 +136,7 @@ const plain = { ...FORMATS[1], name: 'plain', extensions: ['.note'], words: { fi
 window.page = filesPage({
   container: document.getElementById('here'), phone: location.hash.includes('phone'), formats: three ? [...FORMATS, plain] : FORMATS,
   load: (body) => ask('files', body), thumbs: (paths) => ask('thumbs', { paths }), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
-  adopt: (body) => ask('adopt', body), sample: () => ask('sample', {}), pathOf: pathOfInput,
+  adopt: (body) => ask('adopt', body), sample: () => ask('sample', {}), lost: () => ask('lost', {}), putBack: (body) => ask('back', body), pathOf: pathOfInput,
   open: async (path) => (path === did.bad ? page.complain('打不开：坏了') : did.opened.push(path)), diagnose: () => did.opened.push('诊断'),
   failed: (error, retry) => { did.failed.push(error.message); page.say('列不出文件：' + error.message, { label: '再试一次', run: retry }); },
 });
@@ -436,6 +503,63 @@ async function steps() {
       }
     }
   });
+  const LOST = '.ca-files-losts .ca-files-more';
+  const rows = (tab) => tab.evaluate(`[...document.querySelectorAll('.ca-files-lost')].map((one) => [one.querySelector('.ca-files-name').textContent, ...[...one.querySelectorAll('.ca-files-sub > :not(time)')].map((part) => part.textContent), one.querySelector('button')?.textContent ?? ''].join('|'))`);
+  const usual = handler;
+  await step('找回：收着只有一行；点开放回来，能打开、批注还在；有同名的换个名字放，那一份不动；过期的说清楚', async () => {
+    const world = await archived({ '旧/计划.md': '# 发布计划\n\n先备份。\n', 'docs/会议.md': '# 会议记录\n', '草图.board.json': board('草图', [note('a', 0, 0)]) },
+      { days: 28, same: { 'docs/会议.md': '# 新写的\n' }, commit: { 'README.md': '# 总览\n' }, kept: ['docs/会议.md'] });
+    handler = world.handler;
+    tab = await start({ width: 760, height: 680 });
+    await until('有这一段', async () => (await tab.all(LOST)).length === 1);
+    assert.deepEqual([(await tab.all(LOST))[0].replace(/\s+/g, ' '), await rows(tab)], ['找回 3 没提交就归档的', []]);
+    await tab.tap(LOST);
+    assert.deepEqual((await rows(tab)).sort(), ['草图|草图.board.json|还剩 2 天|放回来', '会议记录|那里已经有同名文件|一直留着|换个名字放', '发布计划|旧/计划.md|还剩 2 天|放回来'].sort());
+    assert.equal((await tab.all('.ca-files-losts .ca-files-hint')).join(), '放回来的是在 Artifacts 里最后看到的样子，批注和版本都在。');
+    const act = (title) => tab.tap(`.ca-files-lost button[aria-label$="：${title}"]`);
+    const row = async (title) => (await rows(tab)).find((one) => one.startsWith(`${title}|`));
+    const next = `document.querySelector('.ca-files-lost button[aria-label$="：草图"]').getBoundingClientRect().top`;
+    await tab.evaluate(`document.querySelector('.ca-files-lost button[aria-label$="：发布计划"]').scrollIntoView({ block: 'center' })`); // 和 tap 里一样，先滚好再量
+    const top = await tab.evaluate(next);
+    await act('发布计划');
+    await until('放回来了', async () => (await row('发布计划')) === '发布计划|旧/计划.md|放回来了|打开');
+    await until('上面也列出来', () => tab.evaluate(`Boolean(document.querySelector('.ca-files-row[data-path="旧/计划.md"]'))`));
+    assert.ok(Math.abs(await tab.evaluate(next) - top) < 1, '上面多了一行，别的几行不该挪地方');
+    assert.equal(await has('旧/计划.md'), '# 发布计划\n\n先备份。\n');
+    await act('发布计划');
+    assert.equal(await tab.opened(1), '旧/计划.md');
+    await act('会议记录');
+    await until('换了名字', async () => (await row('会议记录')) === '会议记录|docs/会议 2.md|放回来了|打开');
+    assert.deepEqual([await has('docs/会议.md'), await has('docs/会议 2.md')], ['# 新写的\n', '# 会议记录\n']);
+    assert.equal((await tab.all(LOST))[0].replace(/\s+/g, ' '), '找回 1 没提交就归档的');
+    world.clock.now += 3 * 86_400_000;
+    await act('草图');
+    await until('说过期', async () => (await row('草图')) === '草图|已经过期，找不回了|');
+    assert.deepEqual([await tab.overflow(), tab.problems], [0, []]);
+    await tab.close();
+    assert.deepEqual([await world.said('旧/计划.md'), await world.said('docs/会议 2.md')], [['先别删'], ['先别删']]);
+  });
+  await step('找回在手机上：按钮够大；一个文件都没有时放在底下，点开能滚到底、不和上面叠着；模块没有这一条就不出这一段', async () => {
+    const world = await archived(Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`很深的/一层/一份名字特别特别长长长长长长长长长长长长长长长长长 ${n}.md`, `# 第 ${n} 份\n`])));
+    handler = world.handler;
+    tab = await start({ width: 390, height: 780, mobile: true, hash: 'phone' });
+    await until('有这一段', async () => (await tab.all(LOST)).length === 1);
+    await tab.tap(LOST);
+    assert.equal((await rows(tab)).length, 12);
+    const boxes = await tab.evaluate(`['.ca-files-zero > .ca-files-plain', '.ca-files-losts', '.ca-files-quiet'].map((one) => { const box = document.querySelector(one).getBoundingClientRect(); return [box.top, box.bottom]; })`);
+    assert.ok(boxes[0][1] <= boxes[1][0] && boxes[1][1] <= boxes[2][1] && boxes[1][1] <= boxes[2][0] + 1, JSON.stringify(boxes));
+    assert.ok(await tab.evaluate(`(() => { const box = document.querySelector('.ca-files-scroll'); box.scrollTop = 1e6; return box.scrollTop > 0 && document.querySelector('.ca-files-quiet').getBoundingClientRect().bottom <= innerHeight; })()`));
+    assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('.ca-files-lost button')].map((one) => one.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(one, '::after').top)).filter((height) => height < 44)`), []);
+    assert.deepEqual([await tab.overflow(), tab.problems], [0, []]);
+    await tab.close();
+    net.fail.add('/lost');
+    tab = await start({ width: 320, height: 680 });
+    await until('问过了', () => tab.evaluate(`did.answered.includes('lost')`));
+    assert.deepEqual([await tab.all(LOST), await tab.all('.ca-files-note')], [[], []]);
+    net.fail.clear();
+    await tab.close();
+  });
+  handler = usual;
   await step('一个文件都没有：两个新建、看一块示例', async () => {
     await fill({});
     tab = await start({ width: 320, height: 680 });
@@ -450,12 +574,46 @@ async function steps() {
   });
 }
 
+/** 找回那几张：收着、点开、放过以后、空页面，浅色深色，Mac 和 iPhone。 */
+async function lostShots(views, save) {
+  const usual = handler;
+  const files = { '发布/上线计划.md': '# 上线计划\n\n先备份。\n', '图/登录流程.board.json': board('登录流程', [note('a', 0, 0)]), 'docs/会议记录.md': '# 十二月会议记录\n', '调研/竞品对比.md': '# 竞品对比\n' };
+  for (const [size, view] of Object.entries(views)) {
+    for (const empty of [false, true]) {
+      const world = await archived(files, { days: 27, kept: ['调研/竞品对比.md'], ...(!empty && { same: { 'docs/会议记录.md': '# 新的\n' }, commit: { 'README.md': '# 总览\n', 'docs/说明.md': '# 使用说明\n', '图/架构.board.json': board('架构', [note('a', 0, 0), note('b', 300, 0, 'blue')]) } }) });
+      handler = world.handler;
+      for (const dark of [false, true]) {
+        const tab = await start({ ...view, dark });
+        const toggle = '.ca-files-losts .ca-files-more';
+        const shot = async (name) => {
+          await tab.pictures();
+          await tab.evaluate(`document.activeElement.blur(); document.querySelector('.ca-files-scroll').scrollTop = 1e6`);
+          await save(tab, `找回-${size}${empty ? '-空的' : ''}-${name}${dark ? '-深色' : ''}`);
+        };
+        await until('有这一段', async () => (await tab.all(toggle)).length === 1);
+        await shot('收着');
+        await tab.tap(toggle);
+        await shot('点开');
+        if (dark && !empty) {
+          await tab.tap('.ca-files-lost button[aria-label="放回来：上线计划"]');
+          await tab.tap('.ca-files-lost button[aria-label="换个名字放：十二月会议记录"]');
+          await until('都放好了', async () => (await tab.all('.ca-files-lost button')).filter((one) => one === '打开').length === 2);
+          await shot('放过以后');
+        }
+        await tab.close();
+      }
+    }
+  }
+  handler = usual;
+}
+
 async function shots() {
   await mkdir(SHOTS, { recursive: true });
   if (!DIR) await fill(FILES);
   const full = workspace;
   const views = { 320: { width: 320, height: 680 }, 760: { width: 760, height: 680 }, iPhone: { width: 390, height: 720, mobile: true, hash: 'phone' } };
   const save = async (tab, name) => writeFile(join(SHOTS, `${name}.png`), await tab.screenshot());
+  if (process.argv.includes('--lost')) return lostShots({ Mac: { width: 760, height: 620 }, iPhone: views.iPhone }, save);
   for (const [size, view] of Object.entries(views)) {
     for (const dark of [false, true]) {
       const tab = await start({ ...view, dark });
@@ -515,6 +673,7 @@ try {
 } finally {
   await chrome.close();
   server.close();
+  for (const world of worlds) await world.close();
   await rm(root, { recursive: true, force: true });
 }
 if (failures.length > 0) {

@@ -1,5 +1,6 @@
 // 视图入口和外壳用的服务（host.serve 的 boards 服务，视图里是 coda-view://service/boards/…），见 docs/module-api.md 第 9 节：
 //   POST /files、/thumbs、/new、/adopt                     「全部文件」这一页的四条：分段列、搜索、缩略图、新建、另存（home.mjs）
+//   POST /lost      { session } → { files, total }；POST /back { session, id, rename? } → { path } 或 { taken } 或 { expired }  没提交就归档的，放回来（lost.mjs）
 //   POST /recent    { session, id? } → { files: [{ path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个和已经不在的；标题和 /files 里的一样
 //   POST /link      { session, path } → { path, absolute, format }  页面上点了指向文件的链接：在不在、在不在工作目录里、有没有打得开它的格式（files.mjs 的 linkedFile）
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
@@ -87,8 +88,8 @@ export async function sessionsOf(host, { session, meta }) {
 // 「上次打开」的先后：视图的钟比模块快出这么多毫秒以内，照它写的算。
 const AHEAD = 5000;
 
-/** `sample`：示例白板文件（插件的 fixtures/sample.board.json）；`state`：插件状态目录（上次打开的文件存在 last/ 下）。 */
-export function boardsHandler(host, sample, state, { now = Date.now } = {}) {
+/** `sample`：示例白板文件（插件的 fixtures/sample.board.json）；`state`：插件状态目录（上次打开的文件存在 last/ 下）；`lost`：找回（lost.mjs），不给就没有可找回的。 */
+export function boardsHandler(host, sample, state, { now = Date.now, lost = null } = {}) {
   // 会话编号来自请求体，散列后作文件名。
   const lastPath = (session) => join(state, 'last', `${sha256(session).slice(0, 24)}.json`);
   // 同一个会话的 last、remember、forget 排队；顺序标记处理桥把旧请求送晚了的情形。
@@ -129,6 +130,11 @@ export function boardsHandler(host, sample, state, { now = Date.now } = {}) {
     '/thumbs': (body, checkout) => home.thumbs(checkout, body),
     '/new': (body, checkout) => home.create(checkout, body),
     '/adopt': (body, checkout) => home.adopt(checkout, body),
+    '/lost': ({ session }) => lost?.list(session) ?? { files: [], total: 0 },
+    '/back'({ session, id, rename }) {
+      if (!lost) throw new BufferError('not_found', '没有这个地址');
+      return lost.putBack({ session, id, rename: rename === true });
+    },
     async '/recent'({ id }, checkout) {
       return { files: await home.named(checkout, await recentFiles(state, checkout, { except: id })) };
     },
