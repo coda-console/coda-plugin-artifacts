@@ -52,11 +52,14 @@ async function around(env, at, left, right) {
   const { start, end } = locate(text, (await anchors(env))[at]);
   return text.slice(Math.max(0, start - left), end + right);
 }
-const again = async (t, env) => {
-  await env.buffer.close();
+const open = async (t, env) => {
   const next = Object.assign(await reopen(env), { file: env.file });
   t.after(() => next.buffer.close().catch(() => {}));
   return next;
+};
+const again = async (t, env) => {
+  await env.buffer.close();
+  return open(t, env);
 };
 const quietly = async (t, run) => {
   const warned = [];
@@ -69,20 +72,88 @@ const quietly = async (t, run) => {
   return warned;
 };
 
-test('账写不成：列出来的照样是跟过的；之后哪一次写账都把它带上', async (t) => {
+/** 从现在起页面收到的「批注变了」：每次的 rev。 */
+async function heard(t, env) {
+  const revs = [];
+  t.after(await env.buffer.connect(env.id, {}, { send: (event) => event.type === 'comments' && revs.push(event.rev), end() {} }));
+  return revs;
+}
+const move = (env, x) => person(env, [{ op: 'update', path: 'elements/wn', patch: { x } }]);
+
+test('账写不成：页面照样知道、拿到的是跟过的；能写了以后，下一次改动（哪怕没碰到它）就补进盘上', async (t) => {
   const env = await board(t);
   await about(env, '二：同意');
-  assert.equal((await ledgerOf(env)).followed, await versionOf(env));
+  const { rev, followed } = await ledgerOf(env);
+  assert.equal(followed, await versionOf(env));
+  const revs = await heard(t, env);
   const fixed = failRename(ledgerPath(env));
   const warned = await quietly(t, async () => {
     await retext(env, '一：同意\n三：再议');
     assert.deepEqual(await points(env), { words: null, said: '二：同意', lost: true });
+    await move(env, 1300); // 还写不成：位置没变，不再说一遍
+    assert.deepEqual([(await env.comments.list(env.id)).rev, revs], [rev + 1, [rev + 1]]);
   });
   fixed();
-  assert.match(warned.join('\n'), /批注没跟上这次改动/);
-  assert.equal((await stored(env))[0].lost, undefined, '盘上还是老的');
+  assert.equal(warned.filter((line) => /没写进账，下一次改动再写/.test(line)).length, 2);
+  assert.deepEqual([(await stored(env))[0].lost, (await ledgerOf(env)).rev], [undefined, rev], '盘上还是老的');
+  await move(env, 1400);
+  const { rev: listed } = await env.comments.list(env.id);
+  const now = await ledgerOf(env);
+  assert.deepEqual([anchorsIn(now.threads)[0].lost, now.rev, now.followed, listed, revs], [true, rev + 1, await versionOf(env), rev + 1, [rev + 1]]);
+  // 写自己的一句也会把落下的带上。
+  const again = failRename(ledgerPath(env));
+  await quietly(t, async () => {
+    await retext(env, NOTE);
+    await anchors(env);
+  });
+  again();
   await env.comments.create(env.id, onElement(['e3'], '别处说一句'));
-  assert.deepEqual([(await stored(env))[0].lost, (await ledgerOf(env)).followed], [true, await versionOf(env)]);
+  assert.deepEqual([(await stored(env))[0].lost, (await ledgerOf(env)).rev, revs], [undefined, rev + 3, [rev + 1, rev + 2, rev + 3]]);
+});
+
+test('账写不成就重开：补出来的 rev 和页面见过的对得上，一个 rev 只说一份', async (t) => {
+  const env = await board(t);
+  await about(env, '二：同意');
+  const { rev } = await ledgerOf(env);
+  const fixed = failRename(ledgerPath(env));
+  let seen;
+  await quietly(t, async () => {
+    await retext(env, '一：同意\n二：不同意\n三：再议');
+    await move(env, 1300);
+    await retext(env, '一：同意\n三：再议');
+    seen = await env.comments.list(env.id);
+  });
+  assert.equal(seen.rev, rev + 2);
+  const next = await again(t, env);
+  fixed();
+  assert.deepEqual(await next.comments.list(next.id), seen);
+  assert.equal((await ledgerOf(next)).rev, rev, '只是打开看看，不写盘');
+  await move(next, 1400);
+  assert.deepEqual(await next.comments.list(next.id), seen);
+  assert.deepEqual([(await stored(next))[0].lost, (await ledgerOf(next)).rev], [true, rev + 2]);
+});
+
+test('没写回文件的几版，重开时接回来：位置不多挪一遍', async (t) => {
+  const env = await board(t);
+  await about(env, '二：同意');
+  await env.buffer.flush(env.id);
+  const { rev, followed } = await ledgerOf(env);
+  // 进程停在「改动进了版本记录、还没写回文件」：文件停在老的那一版。
+  const stuck = failRename(env.file);
+  for (const text of ['一：同意\n二：不同意\n三：再议', '二：不同意\n一：同意\n三：再议']) await retext(env, text);
+  await anchors(env);
+  await assert.rejects(env.buffer.close(), /没写回/);
+  stuck();
+  const next = await open(t, env);
+  const listed = await next.comments.list(next.id);
+  assert.equal(listed.rev, rev + 2, '两版各挪一次');
+  assert.deepEqual(await points(next), { words: '二：不同意', said: '二：同意', lost: false });
+  assert.equal(await around(next, 0, 9, 1), '二：不同意\n');
+  await move(next, 1300);
+  assert.deepEqual(await next.comments.list(next.id), listed);
+  const now = await ledgerOf(next);
+  assert.deepEqual([now.rev, anchorsIn(now.threads)], [rev + 2, anchorsIn(listed.threads)]);
+  assert.ok(now.followed >= followed + 2, '写进账时记下是第几版');
 });
 
 test('账写不成、又出了几版、进程没了：重开照版本记录一版一版补上', async (t) => {
@@ -283,7 +354,7 @@ test('有一条的位置写坏了（页面交来的是原样的 JSON）：只有
   assert.deepEqual([(await stored(env))[0], (await ledgerOf(env)).followed], [text, await versionOf(env)]);
 });
 
-test('没有指着字的批注，账上不记版本；没记版本的账（别处写的）照样跟，走过一版就记上', async (t) => {
+test('没有指着字的批注，账上不记版本；没记版本的账（旧版本写过一次就丢了）落下的几版只照引文认，从现在起照样跟', async (t) => {
   const env = await board(t);
   await env.comments.create(env.id, onElement(['wn'], '整张说一句'));
   await retext(env, '改一改');
@@ -291,13 +362,15 @@ test('没有指着字的批注，账上不记版本；没记版本的账（别�
   assert.equal('followed' in await ledgerOf(env), false);
   await retext(env, NOTE);
   const one = await about(env, '二：同意');
-  await env.buffer.close();
   const { followed, ...ledger } = await ledgerOf(env);
   assert.ok(followed > 0);
+  await retext(env, `先说一句\n${NOTE}`);
+  await env.buffer.close();
   await writeFile(ledgerPath(env), JSON.stringify(ledger));
   const next = await again(t, env);
-  await retext(next, '一：同意\n三：再议');
-  assert.equal((await points(next)).lost, true);
+  assert.deepEqual([(await next.comments.list(next.id)).rev, await points(next)], [ledger.rev, { words: '二：同意', said: null, lost: false }]);
+  await retext(next, '先说一句\n一：同意\n二：不同意\n三：再议');
+  assert.deepEqual(await points(next), { words: '二：不同意', said: '二：同意', lost: false });
   assert.equal((await ledgerOf(next)).followed, await versionOf(next));
   await next.comments.remove(next.id, one.id);
   assert.equal('followed' in await ledgerOf(next), false);

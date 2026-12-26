@@ -406,6 +406,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       tools: text.tools,
       page,
       text: now,
+      version: () => (binding?.caughtUp() ? binding.version() ?? null : null),
       sheet: () => sheets[mode],
       clear: () => clear(sheets[mode].scroller),
       typing() {
@@ -577,9 +578,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     },
     showLatestReply() {
       const talk = remarks?.comments;
-      const thread = talk && latestReplied(talk.store.getState().threads);
-      if (!thread || talk!.isWhole(thread)) return false;
-      talk!.show(thread);
+      if (!talk) return false;
+      const thread = latestReplied(talk.store.getState().threads);
+      if (!thread || talk.isWhole(thread)) return false;
+      talk.show(thread);
       return true;
     },
     toggleRemarks(open) {

@@ -8,6 +8,7 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { compareLines } from '../plugin/lib/text/compare.mjs';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { textComments, textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
@@ -21,7 +22,7 @@ import { fakeEditor } from './support/sync-world.mjs';
 
 const DOC = '# 安排\n\n我们周五发布。\n\n别的不动。\n';
 
-/** `net.how(第几次写)`：这次写怎么坏，'request' 没送到、'answer' 收下了没回答、'late' 收下了回答扣着（`net.late()` 放行）；`net.deaf`：事件先不送到。 */
+/** `net.how(第几次写)`：这次写怎么坏，'request' 没送到、'answer' 收下了没回答、'late' 收下了回答扣着（`net.late()` 放行）；`net.deaf`：事件先不送到；`net.stuck(地址)` 为真的一直没有回答，中止才结束。 */
 async function start(t, content = DOC, timing = {}) {
   const env = await setup();
   await writeFile(join(env.workspace, 'notes.md'), content);
@@ -32,6 +33,7 @@ async function start(t, content = DOC, timing = {}) {
   const net = { sent: 0 };
   globalThis.fetch = async (input, init = {}) => {
     init.signal?.throwIfAborted();
+    if (net.stuck?.(String(input))) return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason)));
     const how = String(input).endsWith('/write') ? net.how?.(++net.sent) : null;
     if (how === 'request') throw new TypeError('没送到');
     const response = await handler(new Request(`http://service/${String(input).slice(`${SERVICE}files/`.length)}`, init), { caller: { local: true } });
@@ -52,7 +54,7 @@ async function start(t, content = DOC, timing = {}) {
   });
   const others = (next) => buffer.write(id, [{ op: 'set', path: TEXT_PATH, data: { text: next } }], { actor: 'agent', session: 's1' });
   const now = async () => (await buffer.snapshot(id)).documents.find((doc) => doc.path === TEXT_PATH).data.text;
-  return { file: join(env.workspace, 'notes.md'), buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability), text: text.capability, others };
+  return { file: join(env.workspace, 'notes.md'), buffer, comments, id, net, now, take: text.take, close: raw.close, view: textComments(raw.capability, text.raw), text: text.capability, others };
 }
 const range = (text, quote) => ({ from: text.indexOf(quote), to: text.indexOf(quote) + quote.length });
 
@@ -77,6 +79,28 @@ test('挪锚：还是原来那个才挪；别人先挪过了不盖掉', async (t
   assert.equal((await view.move(thread, second, location, { from: first })).anchor, second);
   await assert.rejects(view.move(thread, third, location, { from: first }), { code: 'conflict' });
   assert.equal((await comments.thread(id, thread)).location.text.quote, '周五发布');
+});
+
+test('从前在 Windows 换行的文件里记下的长引文：交给编辑器的对得上编辑器里的字；挪的时候账上还是原来那个，不算被别人挪过', async (t) => {
+  const lines = Array.from({ length: 45 }, (_, i) => `第 ${i} 行，这里写着一些说明，凑够一整行的长度。0123456789`);
+  const raw = `开头\r\n${lines.join('\r\n')}\r\n结尾\r\n`;
+  const { view, comments, id, text, others } = await start(t, raw);
+  const [from, to] = [raw.indexOf('第 0 行'), raw.lastIndexOf('\r\n结尾')];
+  const legacy = saying(makeAnchor(raw, from, to), raw.slice(from, to));
+  assert.ok(legacy.tail, '够长，只记了两头');
+  const { id: thread } = await comments.create(id, { anchor: '', label: 'x', location: { text: legacy }, text: 'y' });
+  const now = text.current();
+  const [one] = await view.list();
+  assert.deepEqual(tools.locate(now, one.anchor), { from: now.indexOf('第 0 行'), to: now.indexOf('\n结尾'), sure: true });
+  assert.equal(tools.said(one.anchor, lines.join('\n')), null);
+  assert.deepEqual((await comments.thread(id, thread)).location.text, legacy, '只是看，账不动');
+  // 正文在别处改过以后，交出去的还是同一个。
+  await others(`${raw}又一行\r\n`);
+  assert.equal((await view.list())[0].anchor, one.anchor);
+  const next = tools.anchor(now, range(now, lines[0]), one.anchor);
+  assert.equal((await view.move(thread, next, one.location, { from: one.anchor })).anchor, next);
+  // 账上已经换成新的了：再拿原来那个来挪，照旧是冲突。
+  await assert.rejects(view.move(thread, next, one.location, { from: one.anchor }), { code: 'conflict' });
 });
 
 test('文字能力：settled 等到存下，caughtUp 知道编辑器里是不是最新，都留只收标记不动文件', async (t) => {
@@ -185,6 +209,34 @@ test('正文一直交不上：批注不建、说明原因；连上了再点一�
   env.net.how = null;
   await env.send();
   assert.deepEqual([env.made, await env.stored()], [[true], ['（待定）']]);
+});
+
+test('一次写、一次重读一直没有回答：到点自己再来，不停在那里', async (t) => {
+  const { text, net, now, others } = await start(t, DOC, { writeMs: 100, readMs: 100 });
+  const editor = fakeEditor(text.current());
+  const binding = text.attach(editor);
+  t.after(() => binding.detach());
+  const once = (end) => {
+    let seen = 0;
+    net.stuck = (input) => input.endsWith(end) && (seen += 1) === 1;
+    return () => seen;
+  };
+  const writes = once('/write');
+  editor.replace(0, 0, '甲');
+  binding.edited();
+  binding.flush();
+  await waitFor(async () => (await now()).startsWith('甲'), '写又交了一次');
+  assert.ok(writes() >= 2);
+  assert.equal(await binding.settled(), true);
+  // 别人改了、事件没到：写被拒，重读到的才合得上。
+  net.deaf = true;
+  await others(`${await now()}乙\n`);
+  const reads = once('/snapshot');
+  editor.replace(0, 0, '丙');
+  binding.edited();
+  binding.flush();
+  await waitFor(async () => /^丙甲[^]*乙\n$/.test(await now()), '重读又来了一次');
+  assert.ok(reads() >= 2);
 });
 
 test('等的时候人取消了、搁下了：不再建，后来连上了也不会冒出来', async (t) => {

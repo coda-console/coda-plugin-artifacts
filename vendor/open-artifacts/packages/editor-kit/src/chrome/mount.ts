@@ -12,10 +12,10 @@ import {
   type Dock, type Lie,
 } from './place.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
-import { baseline, isTucked, topTucked, newsOf, newsWords, SAY_MS, SETTLE_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
+import { baseline, isTucked, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
-import { initialSwipe, MOVE, swipe, type SwipeEvent } from './swipe.ts';
+import { initialSwipe, swipe, type SwipeEvent } from './swipe.ts';
 
 /** 手指点得到一样小东西至少要的见方。 */
 const HOT = 44;
@@ -150,8 +150,13 @@ export const mountChrome: MountChrome = (options) => {
   let heard = 0;
   let saying = false;
   let news: News = { replies: 0, tune: 0 };
-  /** 批注、调整的清单各自到手的时刻：在那之后再过一会儿，那一样的数才作准。 */
-  const readyAt: { replies: number | null; tune: number | null } = { replies: null, tune: null };
+  /** 批注、调整的清单在这份文件上各自到手过没有：第一次到手的数是起点，之后有增加才算新事。 */
+  let arrived = { replies: false, tune: false };
+  /** 上一回记下的数。到手过的那一样一时又没了（断线重连），照它算。 */
+  let known: Counts = { replies: 0, tune: 0, fresh: false };
+  let countsPath = file.get().path;
+  /** 换文件那一刻手上的数还是上一份的，不拿来当这一份的起点。 */
+  let staleCounts: Assistant | null = null;
   const blocks = new Map<BlockId, Block>();
   let shown: { id: BlockId; content: Block['content']; body: HTMLElement; unmount: () => void } | null = null;
   let floating: { x: number; y: number } | null = null;
@@ -542,18 +547,26 @@ export const mountChrome: MountChrome = (options) => {
     drawTucked();
     const view = tuckNow();
     const off = topTucked(tucking);
-    if (counts) {
-      const current: Counts = { replies: counts.comments.replies ?? counts.comments.count, tune: counts.tune?.count ?? 0, fresh: counts.tune?.fresh === true };
-      // 没到手的（刚打开、换了文件、一直取不到）从头等，不拿它的 0、上一份的数来比；一样没到手不耽误另一样。
-      const settled = (half: 'replies' | 'tune', ready: boolean): boolean => {
-        const at = ready ? readyAt[half] ?? now() : null;
-        readyAt[half] = at;
-        return at !== null && now() - at >= SETTLE_MS;
+    const { path } = file.get();
+    if (path !== countsPath) {
+      countsPath = path;
+      staleCounts = counts;
+      arrived = { replies: false, tune: false };
+      seenCounts = null;
+      news = { replies: 0, tune: 0 };
+    }
+    if (counts && counts !== staleCounts) {
+      const ready = { replies: counts.comments.ready !== false && blocks.has('comments'), tune: counts.tune !== null && counts.tune.ready !== false };
+      // 没到手时交来的数不是真的：到手过就照上回的算，没到手过的随它去（起点在到手那一次定）。
+      const gone = { replies: arrived.replies && !ready.replies, tune: arrived.tune && !ready.tune };
+      const current: Counts = {
+        replies: gone.replies ? known.replies : counts.comments.replies ?? counts.comments.count,
+        tune: gone.tune ? known.tune : counts.tune?.count ?? 0,
+        fresh: gone.tune ? known.fresh : counts.tune?.fresh === true,
       };
-      seenCounts = baseline(seenCounts, current, off, {
-        replies: settled('replies', counts.comments.ready !== false && blocks.has('comments')),
-        tune: settled('tune', counts.tune !== null && counts.tune.ready !== false),
-      });
+      seenCounts = baseline(seenCounts, current, off, arrived);
+      arrived = { replies: arrived.replies || ready.replies, tune: arrived.tune || ready.tune };
+      known = current;
       news = off ? newsOf(seenCounts, current) : { replies: 0, tune: 0 };
     }
     const total = news.replies + news.tune;
@@ -610,7 +623,7 @@ export const mountChrome: MountChrome = (options) => {
     toldHow = true;
   }
 
-  /** 收着时那一句点下去：整套回来，到它说的那一样跟前；说的是总数时开整列。 */
+  /** 收着时那一句、带蓝点的细条点下去：整套回来，到新来的那一样跟前；说的是总数时开整列。 */
   function seeNews(keys: boolean): void {
     const id: BlockId = news.replies ? 'comments' : 'tune';
     // 只回了一句：打开那一条，和点它的标记一样。
@@ -780,9 +793,8 @@ export const mountChrome: MountChrome = (options) => {
   /** 内容元素上的宽高里自己写过的那个值：没写过的不去动，别人定的宽高留着。 */
   const wrote = { width: '', height: '' };
   function yieldContent(dock: Dock): void {
-    // 底边那条收着时只有停下面的一块跟着落下去；浮着的东西压住多少照旧，内容一个像素都不挪。
-    const barBelow = !bar.hidden && !barGone();
-    const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: barBelow, side: side?.width ?? 0 });
+    // 内容一个像素都不挪：给底边那条留的高不看它收没收；收着时只有停下面的一块和细条那些跟着落下去。
+    const taken = yieldOf({ dock, blockHeight: dock === 'bottom' ? block.offsetHeight : 0, bar: !bar.hidden, side: side?.width ?? 0 });
     const inset = safe();
     const width = taken.right ? `calc(100% - ${taken.right}px)` : '';
     const height = taken.bottom ? `calc(100% - var(--ca-header-height, 0px) - ${taken.bottom + (dock === 'bottom' ? inset.bottom : 0)}px)` : '';
@@ -791,8 +803,8 @@ export const mountChrome: MountChrome = (options) => {
     }
     root.style.setProperty('--cc-right', `${taken.right}px`);
     root.style.setProperty('--cc-side', `${side?.width ?? 0}px`);
-    // 底下停着块时，底中那一句让到块上面。
-    root.style.setProperty('--cc-under', `${dock === 'bottom' ? taken.bottom : 0}px`);
+    // 底下停着块时，底中那一句让到块上面：照块现在停的高算。
+    root.style.setProperty('--cc-under', `${dock === 'bottom' ? block.offsetHeight + (bar.hidden || barGone() ? 0 : BAR_STRIP) : 0}px`);
     const base = coveredOf({ dock, bar: !bar.hidden, plus: !plus.hidden, touch });
     const covered = {
       top: base.top + inset.top,
@@ -1200,7 +1212,7 @@ export const mountChrome: MountChrome = (options) => {
     off.push(() => target.removeEventListener(type, listener as EventListener, opts));
   };
 
-  let tap: { id: number; x: number; y: number; t: number; ok: boolean } | null = null;
+  let tap: { id: number; t: number; ok: boolean } | null = null;
   let scrolledAt = -Infinity;
   /** 正文那一个滚动框，里面横着滚的代码块之类不算。 */
   const mainScroller = (target: EventTarget | null): target is HTMLElement => target instanceof win.HTMLElement && target.clientHeight >= content.clientHeight * 0.6;
@@ -1216,19 +1228,17 @@ export const mountChrome: MountChrome = (options) => {
       // 能编辑的字上点一下是放光标；按钮、链接和标了 data-ca-own 的东西有自己的用处。这些都不是空处。
       const interactive = target instanceof win.Element && ((target instanceof win.HTMLElement && target.isContentEditable) || (target.closest(INTERACTIVE) !== null && target.closest(INTERACTIVE) !== content));
       // 惯性滚着的时候按一下是刹车，不算点。
-      tap = event.touches.length === 1 ? { id: t.identifier, x: t.clientX, y: t.clientY, t: now(), ok: !interactive && now() - scrolledAt > 150 } : null;
+      tap = event.touches.length === 1 ? { id: t.identifier, t: now(), ok: !interactive && now() - scrolledAt > 150 } : null;
     }, passive);
     listen(content, 'touchmove', (event: TouchEvent) => {
-      each(event, (t) => {
-        feed({ type: 'move', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() });
-        if (tap?.id === t.identifier && Math.hypot(t.clientX - tap.x, t.clientY - tap.y) > MOVE) tap.ok = false;
-      });
+      each(event, (t) => feed({ type: 'move', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() }));
     }, passive);
     const lift = (cancelled: boolean) => (event: TouchEvent): void => {
-      each(event, (t) => {
-        feed({ type: 'up', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now() });
-        if (!cancelled && tap?.id === t.identifier && tap.ok && now() - tap.t < 500 && (win.getSelection()?.isCollapsed ?? true)) feed({ type: 'tapped', t: now() });
-      });
+      // 是划还是点由滑动隐藏那一处定：这里只说除了位移以外够不够得上点。
+      each(event, (t) => feed({
+        type: 'up', id: String(t.identifier), x: t.clientX, y: t.clientY, t: now(),
+        tap: !cancelled && tap?.id === t.identifier && tap.ok && now() - tap.t < 500 && (win.getSelection()?.isCollapsed ?? true),
+      }));
       tap = null;
     };
     listen(content, 'touchend', lift(false), passive);
@@ -1256,7 +1266,11 @@ export const mountChrome: MountChrome = (options) => {
   else {
     // 键盘按的没有点击次数。
     listen(tuckButton, 'click', (event: MouseEvent) => fold({ type: isTucked(tucking) ? 'restore' : 'collapse' }, event.detail === 0));
-    listen(strip, 'click', (event: MouseEvent) => fold({ type: 'restore' }, event.detail === 0));
+    // 带着蓝点（还有没看的新东西）的细条和那一句是一回事；没有点的只展开。
+    listen(strip, 'click', (event: MouseEvent) => {
+      if (news.replies || news.tune) seeNews(event.detail === 0);
+      else fold({ type: 'restore' }, event.detail === 0);
+    });
     listen(newsButton, 'click', (event: MouseEvent) => seeNews(event.detail === 0));
     // 在捕获时听：批注卡片的事件盾拦着按键往上传。等这一下传完，没人用掉才收、放。
     listen(win, 'keydown', (event: KeyboardEvent) => {

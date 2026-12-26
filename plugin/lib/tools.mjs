@@ -329,17 +329,18 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         throw error;
       });
       const found = [];
+      const versionAt = (id, version) => readHistory(state, id).then((history) => versionOf(id, version, history)).catch(() => null);
       for (const { id, views } of focus.list()) {
         if (only && only.id !== id) continue;
-        const meta = await readMeta(state, id).catch(() => null);
+        // 一时读不出的照样抛：跳过它等于说没有画面开着。
+        const meta = await readMeta(state, id).catch((error) => (error.code === 'not_found' ? null : Promise.reject(error)));
         if (meta?.checkout !== checkout) continue;
         const format = formatOf(meta.path);
-        const now = await buffer.snapshot(id).catch(() => null); // 文件坏了、不在了：照样答看着哪，只是说不出那里是什么
         for (const { session: from, away, old, trying, version, at, seeing, selected, lost } of views) {
-          // 看着旧版本时，那一版是什么样就按什么样说。
-          const documents = old ? await readHistory(state, id).then((history) => versionOf(id, version, history)).catch(() => null) : now && new Map(now.documents.map((doc) => [doc.path, doc.data]));
+          // 位置和它照的那一版是一对：只拿那一版的内容说。不知道是哪一版、那一版读不出，就只交行号、编号、原话。
+          const documents = version === null ? null : await versionAt(id, version);
           found.push({ at, view: {
-            file: meta.path, version: version ?? now?.version ?? null, ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
+            file: meta.path, ...(version === null ? {} : { version }), ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
             ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}),
             ...format.focusForAgent?.({ seeing, selected }, documents),
             ...(lost ? { selected: { unknown: '选着东西，但太多，没报上来' } } : {}),
@@ -384,7 +385,10 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const { checkout } = await workspaceOf(host, session);
       const files = [];
       for (const id of await readdir(join(state, 'files')).catch(() => [])) {
-        const meta = await readMeta(state, id).catch(() => null);
+        const meta = await readMeta(state, id).catch((error) => {
+          if (error.code !== 'not_found') console.warn(`登记信息读不出，列出全部文件的版本时跳过 ${id}：${error.message}`);
+          return null;
+        });
         if (meta?.checkout !== checkout) continue;
         // 一个文件的记录读不了，不让整个列表失败：跳过它，别的文件照常列出。
         const history = await readHistory(state, id).catch((error) => {

@@ -39,8 +39,8 @@ export interface PointSurface {
 export interface Pointed {
   /** 画面动了（滚、缩放、内容变了、开始打字）。可以每帧调。 */
   moved(): void;
-  /** 点了一下内容，页面坐标：不在指着的那几样上就收掉。内容在另一个框里、这里听不见的，由编辑器转告；`away`：按下时手机的四角正藏着（`cornersAway`）。 */
-  tap(x: number, y: number, away?: boolean): void;
+  /** 点了一下内容，页面坐标：不在指着的那几样上就收掉。内容在另一个框里、这里听不见的，由编辑器转告；`away`：按下时手机的四角正藏着（`cornersAway`）；`id`：按下时指着的是哪一处（没有是 null），换了就不收。 */
+  tap(x: number, y: number, away?: boolean, id?: string | null): void;
   /** Esc 轮到它了：收掉，回答有没有。一处都认不出、画面上什么也没有的不收，回答没有。 */
   dismiss(): boolean;
   stop(): void;
@@ -286,26 +286,26 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   };
 
   // 点别处收掉。拖、滚、长按不算；点在指着的那几样上也不算；手机上藏着四角时，把它们放出来的那一下也不算。
-  let press: { x: number; y: number; at: number; id: number; away: boolean } | null = null;
+  /** `point`：按下时亮着、能收的那一处。抬手前、等着收的时候换了一处，什么都不收。 */
+  let press: { x: number; y: number; at: number; id: number; away: boolean; point: string } | null = null;
   const down = (event: PointerEvent): void => {
     const target = event.target;
-    press = drawn && event.isPrimary && target instanceof Element && surface.frame().contains(target) && !target.closest(`.ca-chrome, [data-ca-pointed] button, ${CARDS}`)
-      ? { x: event.clientX, y: event.clientY, at: event.timeStamp, id: event.pointerId, away: cornersAway() } : null;
+    press = lit() && event.isPrimary && target instanceof Element && surface.frame().contains(target) && !target.closest(`.ca-chrome, [data-ca-pointed] button, ${CARDS}`)
+      ? { x: event.clientX, y: event.clientY, at: event.timeStamp, id: event.pointerId, away: cornersAway(), point: point!.id } : null;
   };
   const up = (event: PointerEvent): void => {
     const from = press;
     press = null;
     if (!from || !drawn || event.pointerId !== from.id || event.type !== 'pointerup' || event.timeStamp - from.at > LONG_MS) return;
     if (Math.hypot(event.clientX - from.x, event.clientY - from.y) > TAP) return;
-    tap(event.clientX, event.clientY, from.away);
+    tap(event.clientX, event.clientY, from.away, from.point);
   };
-  const tap = (x: number, y: number, away = false): void => {
+  const tap = (x: number, y: number, away = false, id: string | null | undefined = point?.id): void => {
     if (!drawn) return;
     const on = boxes().some((box) => box && x >= box.x - RING_GAP && x <= box.x + box.w + RING_GAP && y >= box.y - RING_GAP && y <= box.y + box.h + RING_GAP);
-    if (on) return;
+    if (on || point?.id !== id) return;
     if (!away) return void dismiss();
     // 点到的是不是空处外框要等手指抬起才认得：过一会儿四角还藏着，就是点了别的东西。
-    const { id } = point!;
     setTimeout(() => {
       if (point?.id === id && cornersAway()) dismiss();
     }, FREED_MS);

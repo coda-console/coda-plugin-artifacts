@@ -274,7 +274,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         const body = await readBody(request);
         const { name } = formatNamed(body.format);
         if (body.hinted === true) await tucked.said();
-        else await tucked.set(name, body.tucked);
+        else await tucked.set(name, body.tucked, body);
         return json({});
       }
       if (files === 'frames' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : frames)[id](await readBody(request)));

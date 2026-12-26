@@ -253,7 +253,7 @@ export function lineDiff(a, b) {
 }
 
 /**
- * 旧的每一项（行、句）成了新的哪一项：回答数组，没有着落的是 -1；先后不变，挪走的不算。`like`：两项有几分像（0–1），不像回答 0。
+ * 旧的每一项（行、句）成了新的哪一项：回答数组，没有着落的是 -1；先后不变，挪走的不算。`like`：两项有几分像（越大越像，一模一样的算 2），不像回答 0。
  * 改动的一片太大、比不过来时回答 null。
  */
 export function lineage(a, b, like) {
@@ -304,6 +304,14 @@ function byLine(a, b, hunk, before, after) {
   for (let by = -1; by >= low && list[from + by] === list[to + by]; by -= 1) if (atLine(from + by)) return moved(by);
   for (let by = 1; by <= high && list[from + by - 1] === list[to + by - 1]; by += 1) if (atLine(from + by)) return moved(by);
   return hunk;
+}
+
+/** 把 Windows 换行当 \n 看：页面上的文字就是这样的，锚照它记、照它认。 */
+export const unix = (text) => (text.includes('\r\n') ? text.replaceAll('\r\n', '\n') : text);
+/** `text` 里的位置在 unix(text) 里是第几个字（回答一个函数）。 */
+export function unixAt(text) {
+  const cut = [...text.matchAll(/\r\n/g)].map((one) => one.index);
+  return (at) => at - cut.filter((one) => one < at).length;
 }
 
 /** 每一项从第几个字开始，最后多一个总长。 */

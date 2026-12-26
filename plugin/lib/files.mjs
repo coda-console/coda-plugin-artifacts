@@ -87,7 +87,7 @@ export async function registerFile(host, state, { session, path, only }) {
   accept(real, only);
   if (!(await stat(real)).isFile()) throw new BufferError('not_found', `不是文件：${path}`);
   const id = fileIdOf(checkout, rel);
-  const previous = await readMeta(state, id).catch(() => null);
+  const previous = await readMeta(state, id).catch(absentOr(() => null)); // 读不出的不当没登记过：下面会整份写掉
   const meta = { id, project, checkout, path: rel, hash: previous?.hash ?? null };
   await mkdir(join(fileDir(state, id), 'snapshots'), { recursive: true });
   await writeMeta(state, meta);
@@ -137,20 +137,27 @@ export async function registeredFile(host, state, { session, path }) {
   const real = await realpath(absolute).catch(() => absolute);
   const rel = relative(checkout, real);
   if (rel === '' || !inside(checkout, real)) throw new BufferError('outside_workspace', '文件不在会话的工作目录之内');
-  const meta = await readMeta(state, fileIdOf(checkout, rel)).catch(() => Promise.reject(new BufferError('not_found', `没有 ${path} 的版本记录`)));
+  const meta = await readMeta(state, fileIdOf(checkout, rel)).catch(absentOr(() => Promise.reject(new BufferError('not_found', `没有 ${path} 的版本记录`))));
   if (meta.checkout !== checkout) throw new BufferError('not_found', `没有 ${path} 的版本记录`);
   return meta;
 }
 
-/** 登记过的文件；编号不合法或没登记过抛 not_found。 */
+/** 登记过的文件；编号不合法、没登记过、登记信息坏了抛 not_found。一时读不出（打开的文件太多、没权限）抛 unavailable：不能说成没有。 */
 export async function readMeta(state, id) {
   if (typeof id !== 'string' || !FILE_ID.test(id)) throw new BufferError('not_found', '没有这个文件编号');
   try {
     return JSON.parse(await readFile(join(fileDir(state, id), 'meta.json'), 'utf8'));
-  } catch {
-    throw new BufferError('not_found', '没有这个文件编号');
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) throw new BufferError('not_found', '没有这个文件编号');
+    throw new BufferError('unavailable', `这个文件的登记信息一时读不出，过一会儿再试：${error.message}`);
   }
 }
+
+/** 不是「没有」的照样抛。 */
+const absentOr = (fallback) => (error) => {
+  if (error.code !== 'not_found') throw error;
+  return fallback();
+};
 
 export const writeMeta = (state, meta) => writeAtomic(join(fileDir(state, meta.id), 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
 

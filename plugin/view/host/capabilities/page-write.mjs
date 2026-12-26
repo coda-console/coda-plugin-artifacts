@@ -17,19 +17,7 @@ export function connectPageWrite({ id, session, path, signal, report = () => {},
   let latest = null; // { text, hash }
   let count = 0;
 
-  const ask = async (route, body) => {
-    const abort = new AbortController();
-    const stop = () => abort.abort(new Error('这份网页已经关上了'));
-    const timer = setTimeout(() => abort.abort(new Error(`${tryMs / 1000} 秒没有回答`)), tryMs);
-    signal?.addEventListener('abort', stop, { once: true });
-    if (signal?.aborted) stop();
-    try {
-      return await request(`${base}/${route}`, body, { signal: abort.signal });
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', stop);
-    }
-  };
+  const ask = (route, body) => request(`${base}/${route}`, body, { signal, limit: tryMs });
   const nap = () => new Promise((done) => setTimeout(done, againMs));
 
   /** 写成了是 true，对不上依据是 false；别的抛出。 */

@@ -3,6 +3,7 @@
 // 人的焦点，每个画面一份，只留最近一次报的：
 // - 画面的身份跟着它的事件流来（/events 的 view 参数）。同一个画面可能同时有几条流（重连时新旧交叠），全断了才算断开。
 //   不带 view 的是旧版插件留下的画面：照常收事件，这里不认识它。
+// - 看着的位置和它照的那一版（version）是一对，画面一起报来；连着、断开都只照那一版说，不拿文件现在的样子配。没说是哪一版的，只交原样的位置。
 // - 断开的留 AWAY_MS，标 away；人关掉、换文件时画面说一声（gone），当场没。
 // - 「多久前动的」由画面报上来的「多久没动」换算成模块的时刻：重连后重报一次、切到后台又回来，都不算动过。
 // - 报得太长（画面自己会先截短，这里兜底）：丢掉看着的，照收选中的；选中的也收不下就记成「不知道选着什么」。不能拒掉了事：上一次报的还在，助手会拿到更早选的另一个。
@@ -161,7 +162,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     },
     /**
      * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected? }，或 { view, n, gone: true }（人关掉、换文件）。
-     * `n` 是这个画面的第几次报，晚到的旧的一次不算；`idle`：看的、选的有多少毫秒没变了。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
+     * `n` 是这个画面的第几次报，晚到的旧的一次不算；`version`：位置照的是第几版，说不准不带；`idle`：看的、选的有多少毫秒没变了。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
      */
     report(id, body) {
       checkView(body.view);
@@ -200,7 +201,10 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       const point = files.get(id)?.point;
       return { rev, point: point ? { id: point.id, session: point.session, over: point.over, say: point.say, spots: structuredClone(point.spots) } : null };
     },
-    /** 有画面报过的文件：[{ id, views: [{ session, away, old, trying, version, at, seeing, selected, lost? }] }]，不在这里排序、不核对谁能看。`lost`：选着东西，但收不下，不知道是什么。 */
+    /**
+     * 有画面报过的文件：[{ id, views: [{ session, away, old, trying, version, at, seeing, selected, lost? }] }]，不在这里排序、不核对谁能看。
+     * `version`：seeing、selected 照的是第几版，不知道为 null；`at`：什么时候动的；`lost`：选着东西，但收不下，不知道是什么。
+     */
     list() {
       return [...files].map(([id, { views }]) => ({
         id,
@@ -225,6 +229,10 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
         file.point = { id: `p-${randomBytes(6).toString('hex')}`, session, say, spots, over: before !== null && (before.session !== session || before.over), lit: 0 };
         file.litSince = null;
         tell(id);
+      } else {
+        // 说了亮着，就从这时起亮满一整段。
+        before.lit = 0;
+        file.litSince = null;
       }
       settle(id);
       return open.map((view) => ({ session: view.session, away: !connected(view) || !view.visible, old: view.old, trying: view.trying, blank: view.blank }));

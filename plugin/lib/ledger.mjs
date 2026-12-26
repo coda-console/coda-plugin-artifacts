@@ -10,7 +10,7 @@
 //   交出时按 id 认「出发时选中的那一项」：投递期间同一个线程被移出再放回，是另一项（另一个 id），不会被旧的交出带走；
 // - writers：线程编号 → 非空字符串（谁写下这个线程的：创建它的请求带的会话）；
 // - reached：线程编号 → 消息编号的数组。只给没有轮次账的旧线程记：添进新话之前到过助手手里的那几句（items.mjs 的 reachedBefore）；
-// - followed：非负整数。指着几个字的批注，锚照的是文件第几版；没有这样的批注不写。比版本记录旧的，载入时照记录补（comments.mjs 的 catchUp）。
+// - followed：非负整数。指着几个字的批注，锚照的是文件第几版；没有这样的批注不写。比版本记录旧的，载入时照记录补（comments.mjs 的 catchUp）；有这样的批注却没有它的，从载入时的这一版起跟。
 // 写的一方是 comments.mjs 的 mutate（每次落盘前都过 checkLedger，写不出不合法的账）、items.mjs 的 newRound、endRound。
 // 没有 rounds、queue、writers、reached、followed 的文件（已发布的版本写的）是合法的，读到时当作没有。写的时候，这几个键为空就不写出来。
 

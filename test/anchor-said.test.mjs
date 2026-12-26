@@ -101,3 +101,16 @@ test('记的锚在改前的字里就认不出、改后也没有：记成改掉�
   assert.equal(next.lost, true);
   assert.equal(next.said, '下周三');
 });
+
+test('引文是整段开头的那个换行：按行比对时不把它当成上一行的，不会算出负的位置', () => {
+  const [before, after] = ['\n甲甲', '甲甲\n\n\n\n甲'];
+  const next = step(makeAnchor(before, 0, 2), before, after);
+  assert.ok(next.lost || locate(after, next).start >= 0);
+});
+
+test('引文末尾带着换行（改写带来的），那一行挪到了全文最后：没有那个换行了，照样跟过去', () => {
+  const [before, after] = ['二：同意\n三：再议', '一：同意\n一：同意\n二：同意'];
+  const next = step(makeAnchor(before, 1, 5), before, after);
+  assert.equal(words(after, next), '：同意');
+  assert.equal(locate(after, next).start, after.length - 3);
+});

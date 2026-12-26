@@ -1,6 +1,7 @@
 // 批注说的那段删掉了，还是改写了（plugin/lib/text/fate.mjs，anchor.mjs 的 follow、locate）：删掉就是没了，不挂到隔壁；改写、挪走、合并、拆开照旧跟过去。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { spotAfter } from '../plugin/lib/focus.mjs';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { follow, locateLine as locate, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { applyEdits } from '../plugin/lib/text/edits.mjs';
@@ -204,6 +205,90 @@ test('改写过、又删了的：别处有一样的原话也不认过去，哪�
   assert.ok(JSON.stringify({ text: after(wide, saying(on(wide, said), said), long) }).length < 4096);
 });
 
+test('表格里离行首很远的一格：没动过就认得准，改写了照旧跟过去；够得到行首的才比行名', () => {
+  const quote = '已完成一半';
+  const page = (row) => `# 进度\n\n| 功能 | 说明 | 谁 | 状态 |\n| --- | --- | --- | --- |\n${row}\n| 设置页 | 不动 | 小李 | 没开始 |\n`;
+  // 前文 32 个字正好从第二格前面的 | 开始；第二份的切口正落在表情中间（前文少半个，只有 31 个）；第三份第一格空着；最后一份够得到行首。
+  const far = ['| 登录页 | 改成新的样子，手机上也要能用 | 小王在做，下周给初稿 |', '| 登录页😀| 改成新的样子，手机上要能用 | 小王在做，下周给初稿 |', '|  | 改成新的样子，手机上也要能用 | 小王在做，下周给初稿 |', '| 登录页 | 改样子 | 小王 |'];
+  assert.deepEqual(far.map((row) => on(page(`${row} ${quote} |`), quote).prefix.length), [32, 31, 32, 32]);
+  for (const row of far) {
+    const [before, after] = [page(`${row} ${quote} |`), page(`${row} 全部做完 |`)];
+    assert.equal(locate(before, on(before, quote))?.how, 'exact', row);
+    const { anchor } = follow(saying(on(before, quote), quote), before, after);
+    assert.equal(anchor.quote, '全部做完');
+    assert.equal(locate(after, anchor)?.how, 'exact', row);
+  }
+  const near = page(`${far[3]} ${quote} |`);
+  assert.equal(locate(near.replace('登录页', '注册页'), on(near, quote))?.how, 'fuzzy', '行名换了还是算猜的');
+});
+
+test('表格：一格整格改写，同一次里相像的一行挪走、又删了一行：跟着自己那一行，不挂到长得像的那一行', () => {
+  const page = (rows) => `# 说明\n\n| 名字 | 说明 | 频率 |\n| --- | --- | --- |\n${rows.map(([name, say]) => `| ${name} | ${say} | 每周 |\n`).join('')}\n收尾。\n`;
+  const [price, close, fresh] = ['每人每月 30 元', '每人每月 50 元', '打电话问'];
+  const [a, b, d] = [['甲组', close], ['乙组', '按年付款，随时能退'], ['丁组', '图片放到共享的文件夹里']];
+  const cut = (text) => text.slice(text.indexOf('| --- | --- | --- |\n') + 20, text.indexOf('\n收尾'));
+  for (const [was, now] of [[[a, b, ['丙组', price], d], [b, ['丙组', fresh], a]], [[a, b, ['丙组', price]], [b, ['丙组', fresh], a]], [[['丙组', price], b, a], [a, ['丙组', fresh], b]]]) {
+    const [before, after] = [page(was), page(now)];
+    assert.equal(goes(before, after, price), fresh, '整份重写');
+    // 后面另有一张表，行名一样、说的是别的：不碍事。
+    const more = `\n${page([['甲组', '小王'], ['乙组', '小李'], ['丙组', '小张'], ['丁组', '小赵']])}`;
+    assert.equal(goes(before + more, after + more, price), fresh, '两张表');
+    assert.equal(goes(before, after, price, { edits: [{ old: cut(before), new: cut(after) }] }), fresh, '一处换掉几行');
+  }
+});
+
+test('表格：第一格是序号、是／否的说不准是哪一行，不凭它压过后面几格；相像的好几行一起挪也还跟着自己那一行', () => {
+  const page = (rows) => `| 名字 | 说明 | 频率 |\n| --- | --- | --- |\n${rows.map(([name, say]) => `| ${name} | ${say} | 每周 |\n`).join('')}`;
+  const [a, b, c, d] = SAY.map((one) => one.slice(0, -1));
+  const [fresh] = NEW;
+  // 删掉第一条，后面的重新编号，顺手改写一条、挪一条。
+  const numbered = (list) => page(list.map((one, n) => [n + 1, one]));
+  for (const [after, quote, wanted] of [[[b, c, d], b, b], [[b, c, d], a, null], [[c, fresh, d], c, c], [[d, b, fresh], b, b]]) {
+    assert.equal(goes(numbered([a, b, c, d]), numbered(after), quote), wanted, `${quote} → ${after}`);
+  }
+  // 是／否：指着的那行换成别的说法、挪到前面，剩下的「是」不是它。
+  assert.equal(goes(page([['是', a], ['否', b], ['是', c]]), page([['否', b], ['是', c]]), a), null);
+  // 名字各不相同、好几对只差几个字的行一起动。
+  const price = (n) => `每人每月 ${n} 元`;
+  const [was, now] = [page([['甲组', price(30)], ['乙组', price(50)], ['丙组', a], ['丁组', price(80)]]), page([['丁组', price(80)], ['乙组', price(50)], ['丙组', a], ['甲组', '打电话问']])];
+  assert.deepEqual([price(30), price(50), a, price(80)].map((one) => goes(was, now, one)), ['打电话问', price(50), a, price(80)]);
+});
+
+test('只差一个字的两处换了位置、中间隔着别的：原话都一字不差还在，各跟着自己那一句', () => {
+  const [near, far, b, c] = ['预算在三万以内。', '预算在五万以内。', SAY[0], SAY[1]];
+  for (const form of Object.keys(FORMS)) {
+    for (const [was, now] of [[[near, b, c, far], [far, b, c, near]], [[near, b, far, c], [far, c, near, b]]]) {
+      const [before, after] = [doc(form, was), doc(form, now)];
+      for (const one of [near, far]) assert.equal(goes(before, after, one), one, form);
+    }
+  }
+  // 一句正好改成了另一句原来的样子，那一句自己又改了：各还是自己。
+  const [ask, say] = ['服务器每周重启一次吗。', '服务器每周重启一次。'];
+  for (const form of ['段落', '列表项', '一段里的句子']) assert.equal(goes(doc(form, [ask, b, c, say]), doc(form, [say, b, c, '服务器每周重启一次哦。']), ask)?.replace(/。$/, ''), '服务器每周重启一次', form);
+});
+
+test('一次删掉那几个字、又把两行并成一行：没了，不挂到并进来的旧字上；原处换上了新字、那句挪走了的照旧跟过去', () => {
+  // 指着「甲」：上一行留下的字不是它改写成的。
+  const [up, own] = ['- 重复行🌱\n', '列表甲：这里有一句。下一句也在。\n'];
+  const before = up + own;
+  assert.equal(goes(before, '- 重复行这里有一句。下一句也在。\n', '甲'), null);
+  assert.equal(goes(before, '- 重复行这里有一句。下一句也在。\n', '甲', { edits: [{ old: '🌱\n列表甲：', new: '' }] }), null);
+  // 指着后一句，下一行并上来；上一行自己也改了几个字。
+  assert.equal(goes(`${own}\n| 乙 | 相同 |\n`, '列表甲：这里有一句。| 乙 | 相同 |\n', '下一句'), null);
+  assert.equal(goes(before, '- 新的重复行这里有一句。下一句也在。\n', '甲'), null);
+  // 删的那句和接成一行的地方分开：同一行里原有的、长得像的一句也不是它。
+  const [ask, say] = ['新来的同事先读一遍说明吗。', '新来的同事先读一遍说明。'];
+  for (const [was, now] of [[`${say}${ask}${SAY[0]}\n\n${SAY[1]}\n`, `${say}${SAY[0]}${SAY[1]}\n`], [`${SAY[0]}${ask}${SAY[2]}\n\n${say}\n`, `${SAY[0]}${SAY[2]}${say}\n`], [`${ask}${SAY[2]}\n${say}\n`, `${SAY[2].replace('。', '，')}${say}\n`]]) assert.equal(goes(was, now, ask), null);
+  // 两行一模一样，删掉一份、并成一行：剩下的是另一份。
+  const row = '| 乙 | 相同 |\n';
+  assert.equal(goes(row + row, '| 乙  乙 | 相同 |\n', '相同'), null);
+  // 原处换上了新字：是改写。
+  const says = goes(before, '- 重复行，表格丙：这里有一句。下一句也在。\n', '甲');
+  assert.ok(says?.includes('丙'), says);
+  // 原话搬到了别处：跟过去。
+  assert.equal(goes(`${up}先确认预算再开工：这里有一句。\n收尾。\n`, '- 重复行这里有一句。\n收尾。\n先确认预算再开工\n', '先确认预算再开工'), '先确认预算再开工');
+});
+
 test('随机：删掉一处、别处随便补半句或改几个字，从不挂到别的话上；没删的都还在自己那一处', () => {
   const { next, int: pick } = random(20);
   for (let round = 0; round < 600; round += 1) {
@@ -220,4 +305,36 @@ test('随机：删掉一处、别处随便补半句或改几个字，从不挂�
       else assert.ok(got !== null && (rows[n].includes(got) || got.includes(rows[n].slice(0, -1))), say);
     });
   }
+});
+
+test('助手指着的一处：那句被删了当场收掉，隔壁有一句很像的也不留；只在别处加字、早就没了只改了隔壁的，不算碰到', () => {
+  const [one, near] = ['会议纪要当天发出来。', '会议纪要隔天发出来。'];
+  const page = `# 约定\n\n- ${one}\n- ${near}\n- 服务器每周重启一次。\n`;
+  const documents = (text) => new Map([[TEXT_PATH, { text }]]);
+  const { anchor, location } = markdownFormat.anchorFor([one], documents(page));
+  const spot = { anchor, location };
+  const change = (before, after) => [{ path: TEXT_PATH, before: { text: before }, after: { text: after } }];
+  const added = `${page}\n又一段。\n`;
+  const kept = spotAfter(markdownFormat, spot, change(page, added));
+  assert.ok(kept, '只在末尾加了一段，还亮着');
+  for (const gone of [added.replace(`- ${one}\n`, ''), added.replace(`- ${one}\n- ${near}\n`, `- ${near}\n`), added.replace(one, '')]) {
+    assert.equal(spotAfter(markdownFormat, { ...spot, location: kept }, change(added, gone)), null, gone);
+    assert.equal(spotAfter(markdownFormat, spot, [...change(page, added), ...change(added, gone)]), null, '一批里走了两版也一样');
+  }
+  // 历史里一版一版地走：删的那一版算碰到；早就没了、这一版只改了隔壁相像的一句，不算。
+  const gone = page.replace(`- ${one}\n`, '');
+  const deleted = markdownFormat.anchorTouched(location, { text: page }, { text: gone });
+  assert.equal(deleted.touched, true);
+  assert.equal(markdownFormat.anchorTouched(deleted.location, { text: gone }, { text: gone.replace('隔天', '隔两天') }).touched, false);
+  // 后来在同一行抄了一句更长的，再把原来那句删掉：差异里删的是中间几个字，剩下的头几个字又和原话一样。
+  const [v1, v2, v3] = ['可以发布了。', '可以发布了。可以发布了吗。', '可以发布了吗。'].map((line) => `# 发布\n\n${line}\n`);
+  const point = markdownFormat.anchorFor(['可以发布了'], documents(v1));
+  const there = spotAfter(markdownFormat, point, change(v1, v2));
+  assert.equal(there.text.start, v1.indexOf('可以'));
+  assert.equal(spotAfter(markdownFormat, { ...point, location: there }, change(v2, v3)), null);
+  // 说的那句早没了、只是凭相近的字猜到这一句上：猜的这句后来删了，不是它被删。
+  const [was, now] = ['会议纪要当天发出啦。会议纪要当天发出啦吗。', '会议纪要当天发出啦吗。'].map((line) => ({ text: `# 题\n\n${line}\n尾巴\n` }));
+  const guess = markdownFormat.anchorFor(['会议纪要当天发出来'], documents('# 题\n\n会议纪要当天发出来。\n尾巴\n'));
+  assert.equal(locate(was.text, guess.location.text).how, 'fuzzy');
+  assert.equal(markdownFormat.anchorTouched(guess.location, was, now).touched, false);
 });

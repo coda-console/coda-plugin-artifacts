@@ -5,9 +5,10 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { boardText, parseBoardText } from '../plugin/lib/board-format.mjs';
 import { ORPHAN_TEMP_MS, createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
-import { sha256 } from '../plugin/lib/files.mjs';
+import { readMeta, sha256 } from '../plugin/lib/files.mjs';
 import { readHistory } from '../plugin/lib/history.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { failRead } from './support/faults.mjs';
 import { readEvents, readJson, readOps, request, setup, sleep, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 const FAST = { writeDelayMs: 40, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
@@ -53,6 +54,23 @@ test('打开：登记信息、状态目录布局，编号由检出目录 + 相�
   assert.deepEqual(await readdir(join(state, 'files', opened.id)), ['meta.json', 'ops.jsonl', 'snapshots']);
   // 用绝对路径打开同一份文件：同一个编号。
   assert.equal((await buffer.open({ session: 's1', path: file })).id, opened.id);
+});
+
+test('登记信息：不在、坏了才算没有这个文件；一时读不出说读不出，打开时也不当没登记过、不重写', async (t) => {
+  const { state, id, buffer } = await start(t);
+  const path = join(state, 'files', id, 'meta.json');
+  const before = await readFile(path, 'utf8');
+  for (const code of ['EMFILE', 'EACCES']) {
+    const undo = failRead(path, code);
+    await assert.rejects(readMeta(state, id), { code: 'unavailable' });
+    await assert.rejects(buffer.open({ session: 's1', path: 'board.board.json' }), { code: 'unavailable' });
+    undo();
+    assert.equal(await readFile(path, 'utf8'), before, code);
+  }
+  await writeFile(path, before.slice(0, 20));
+  await assert.rejects(readMeta(state, id), { code: 'not_found' });
+  await rm(path);
+  await assert.rejects(readMeta(state, id), { code: 'not_found' });
 });
 
 test('打开被拒绝：不在会话工作目录内（含经链接出去的）、扩展名不对、会话没有工作目录', async (t) => {

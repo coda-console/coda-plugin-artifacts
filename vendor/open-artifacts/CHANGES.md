@@ -36,6 +36,19 @@
 | `markdown-editor/src/tracker.ts`、`keeper.ts` | 答得出现在指着的地方是不是猜的（`guessed`）；怎么认、存不存没变。 |
 | `markdown-editor/src/remarks.ts`、`titles.ts`、`RemarksView.tsx` | 猜的：页边标记画成空心的，气泡标题下面、写着的那个框下面、列表那一行写这一句。 |
 
+## 2026-12-26：看着的位置和它照的那一版一起报
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `Sight` 加 `at`：画面上这份内容是第几版，说不准是 `null`；`old` 只剩 `true`。`DbCapability` 加可选的 `version()`。 |
+| `whiteboard-editor/src/services/sync.ts` | 新增 `boardVersion`：没有等着交的改动、都合进来了，才说是第几版。 |
+| `whiteboard-editor/src/collab/focus.ts` | 说看着哪时带上 `at`；等着交的、载入的状态变了也叫一声。 |
+| `markdown-editor/src/pointing.ts`、`document.tsx` | 说看着哪时带上 `at`：正文和模块对上了才说。`document.tsx` 里点回复提示那一步，没有批注时先返回，不用非空断言。 |
+| `html-editor/src/focus.ts` | 说看着哪时带上 `at`：框里在跑的那一份是第几版，没在跑时是文件现在的。点在框里的，按下时亮着的是哪一处也记下。 |
+| `editor-kit/src/focus/pointed.ts` | `tap` 多收一个编号：按下时指着的是哪一处，抬手前换了一处就不收。 |
+
 ## 2026-12-26：别人改到批注说的那段上、或紧挨着它时，直接用 `trace` 回答的位置
 
 路径相对 `packages/`。
@@ -1178,3 +1191,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/collab/comments.ts`、`chrome/{index,mount,tuck}.ts`、`whiteboard-editor/src/chrome/talk.tsx`、`markdown-editor/src/{document.tsx,main.ts}`、`markdown-editor/src/chrome/{editor.ts,talk.tsx}`、`editor-kit/src/tune/pick.ts` | 批注、调整的清单到手没有各自另外说（`listed`、`comments.ready`、`tune.ready`），各自到手了才各自开始数：收着重新打开、清单来得慢或头一次没取到时，早就答过的不再说成「助手回了一句」，早就有的不再说成「助手给了 2 块新的调整」；收着时换到另一份文件也一样，不和上一份的数比。 |
 | `editor-kit/src/focus/pointed.ts` | 指着的几处一处都认不出、画面上什么也没有时，Esc 和点别处不再被它吃掉一次。 |
 | `markdown-editor/src/pointing.ts` | 宿主改成一动就看一眼人选着什么，没选字时不再为它拼出整份正文。 |
+
+## 2026-12-26：收起、点别处的五处修正
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/focus/pointed.ts` | 点别处只收按下时亮着的那一处：按下到收掉之间助手换了一处指，什么都不收。 |
+| `editor-kit/src/chrome/{mount,tuck,index}.ts`、`README.md` | 收着时来没来新东西：清单第一次到手的数就是起点，不再等 1.5 秒（那一段里回的话会被吞掉）；清单一时又没了照上回的算；换文件重来。带蓝点的细条点下去和点「看看」一样。 |
+| `editor-kit/src/chrome/mount.ts` | 收起不挪内容，面板停在底下的窄窗也一样：只有面板和细条落下去。 |
+| `editor-kit/src/chrome/{swipe,mount}.ts` | 同一根手指只算一样：动过 8px 的（包括抬手时才超过的）只算划，不再接着当点了空处。 |

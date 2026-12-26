@@ -2,6 +2,7 @@
 import { markdownKit } from '../proposal/kits/markdown.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
 import { makeAnchor, saying } from '../text/anchor.mjs';
+import { unix } from '../text/diff.mjs';
 import { HEAD_BYTES, headingFor, headings, titleOfText } from '../text/title.mjs';
 import { TEXT_PATH, body, placesLabel, placesOf, textMembers } from './text-file.mjs';
 
@@ -23,7 +24,7 @@ export const markdownFormat = Object.freeze({
   panelGuide: '写法见技能 markdown 的 references/tweak-panel.md',
   /** 给面板、要在一处原文上新开批注时的锚点。文本没有元素编号，`snippets` 是原文片段，每个都要恰好出现一次；批注锚在第一个上。 */
   anchorFor(snippets, documents) {
-    const text = body(documents) ?? '';
+    const text = unix(body(documents) ?? '');
     const places = placesOf(text, snippets);
     return { anchor: '', label: placesLabel(text, places), location: { text: saying(makeAnchor(text, places[0].start, places[0].end), text.slice(places[0].start, places[0].end)) } };
   },

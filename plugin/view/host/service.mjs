@@ -32,8 +32,36 @@ export async function failureOf(response) {
 const because = (error) => (error?.name !== 'SyntaxError' && /[\u4e00-\u9fff]/.test(error?.message ?? '') ? `：${error.message}` : '');
 const unknown = (said, error) => Object.assign(new ServiceError('unavailable', `${said}${because(error)}`), { unknown: true, cause: error });
 
-/** `path`：服务名开头的路径，如 `files/open`。给了 `body` 就 POST。`signal`：中止这次请求（中止后以 unavailable 失败）。 */
-export async function call(path, body, { signal } = {}) {
+/**
+ * `path`：服务名开头的路径，如 `files/open`。给了 `body` 就 POST。`signal`：中止这次请求（中止后以 unavailable 失败）。
+ * `limit`：连回答的正文一起，最多等这么久（毫秒）。到点就中止，按结果不明失败，错误另带 timedOut；外面 `signal` 中止的不带。
+ */
+export function call(path, body, { signal, limit } = {}) {
+  // 不带时限的原样还，不多包一层：成了、没成都不晚到。
+  return limit === undefined ? ask(path, body, signal) : within(limit, path, body, signal);
+}
+
+async function within(limit, path, body, signal) {
+  const own = new AbortController();
+  let timedOut = false;
+  const stop = () => own.abort(signal.reason);
+  const timer = setTimeout(() => {
+    timedOut = true;
+    own.abort(new Error(`${limit / 1000} 秒没有回答`));
+  }, limit);
+  signal?.addEventListener('abort', stop);
+  if (signal?.aborted) stop();
+  try {
+    return await ask(path, body, own.signal);
+  } catch (error) {
+    throw timedOut && error.unknown && !signal?.aborted ? Object.assign(error, { timedOut }) : error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  }
+}
+
+async function ask(path, body, signal) {
   let response;
   try {
     response = await fetch(SERVICE + path, { ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }), signal });

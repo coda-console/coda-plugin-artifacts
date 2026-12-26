@@ -42,7 +42,7 @@ function heldText(text) {
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`path`：整份文字所在的文档路径（格式说明给）；`report(event)`：报给外壳；`tools`：文字上的算法；`timing`：时限和同步核心的钟（测试给短的）。
- * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。close 不停正在收尾的那一次。
+ * 回答 { capability, take(event), raw(), close() }：take 收 db.mjs 的 report。close 不停正在收尾的那一次。
  */
 export function connectText({ id, session, path, report, tools = null, unsent = pageUnsent, timing: { writeMs = WRITE_MS, readMs = READ_MS, closeMs = CLOSE_MS, settleMs = SETTLE_MS, ...clocks } = {} }) {
   const base = `files/files/${id}`;
@@ -55,16 +55,6 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
   const gone = () => file.problem()?.code === 'missing';
   let bindings = 0;
   const halt = new AbortController();
-
-  const within = async (ms, run) => {
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(new Error(`${ms / 1000} 秒没有回答`)), ms);
-    try {
-      return await run(abort.signal);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
 
   // 一次写和它的保存状态。`tell` 是报给外壳的（卸下之后换成不报）。
   // 同一笔（按 writeId，重发也算）由请求的回答或事件流里自己那条 change 结一次，先到的算：事件先到（landed）的，请求随后怎么结束都不再报。
@@ -79,7 +69,7 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
       const write = last;
       tell({ type: 'write-start' });
       try {
-        const receipt = await within(writeMs, (signal) => call(`${base}/write`, body, { signal }));
+        const receipt = await call(`${base}/write`, body, { limit: writeMs });
         if (write.landed) return receipt;
         known(write);
         tell({ type: 'write-end', receipt });
@@ -145,7 +135,7 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
           post: (body) => (draft.dropped() ? Promise.reject(new ArtifactError('unavailable', '改动已放弃')) : post(body)),
           // 重读到的快照可能比事件流先到：和 db.mjs 一样报一声，方案据此知道手里最新可能是第几版。
           async get() {
-            const value = await within(readMs, (signal) => call(`${base}/snapshot`, undefined, { signal }));
+            const value = await call(`${base}/snapshot`, undefined, { limit: readMs });
             tell({ type: 'read', epoch: value.epoch, version: value.version });
             return value;
           },
@@ -241,9 +231,9 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
     for (const entry of unsent.leftovers(id, 'text')) {
       const result = await recoverText(entry, {
         path, session, signal: halt.signal,
-        post: (body) => within(writeMs, (signal) => call(`${base}/write`, body, { signal })),
-        read: () => within(readMs, (signal) => call(`${base}/snapshot`, undefined, { signal })),
-        at: (n) => within(readMs, (signal) => call(`${base}/history/${n}`, undefined, { signal })),
+        post: (body) => call(`${base}/write`, body, { limit: writeMs }),
+        read: () => call(`${base}/snapshot`, undefined, { limit: readMs }),
+        at: (n) => call(`${base}/history/${n}`, undefined, { limit: readMs }),
       });
       if (!result || halt.signal.aborted) return;
       unsent.settle(entry, result.stuck);
@@ -267,6 +257,8 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
       latest = remote;
       bound?.sync.remote(remote);
     },
+    /** 文件里现在的原文，换行没换算过；还没取到是 null。 */
+    raw: () => latest?.text ?? null,
     close: () => halt.abort(),
   };
 }

@@ -47,9 +47,10 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     const title = trial === 'on' ? panels.get().source?.title?.() ?? null : null;
     const picked = n === null ? pointing.get().picked?.anchor ?? words : null;
     return {
+      at: (running ? shown!.version : n ?? page.file().version) ?? null,
       seeing: running && seen ? tools.lines(seen.text, seen.at) : null,
       selected: picked ? (JSON.parse(picked) as JsonRecord) : null,
-      ...(n === null ? {} : { old: n }),
+      ...(n === null ? {} : { old: true as const }),
       ...(title === null ? {} : { trying: title }),
       ...(running ? {} : { blank: '网页没在跑' }),
     };
@@ -115,20 +116,21 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     pointed.moved();
   };
   let away = false; // 手指按下时四角藏着
+  let onto: string | null | undefined; // 手指按下时亮着的是哪一处
   const stops = [
     page.on('heard', ({ message, shown }) => {
       if (/^(?:down|pressed|pointed)$/.test(message.kind)) watching.pressed(); // 按在框里，宿主听不见
       if (message.kind === 'ready') [seen, words] = [null, null];
       else if (message.kind === 'seen') seen = { text: shown.text, at: message.at };
       else if (message.kind === 'words') words = message.at && tools.words(shown.text, message.at, message);
-      else if (message.kind === 'down') away = cornersAway();
+      else if (message.kind === 'down') [away, onto] = [cornersAway(), focus.point()?.id ?? null];
       else if (message.kind === 'pressed') {
         // 画布上说不准是不是在用的一下，过一秒外框才放四角出来：藏着的时候不算。
         if (message.at && !(away && message.on === 'unsure')) {
           const { x, y } = page.onPage({ x: message.at[0], y: message.at[1], width: 0, height: 0 });
-          pointed.tap(x, y, away);
+          pointed.tap(x, y, away, onto);
         }
-        away = false;
+        [away, onto] = [false, undefined];
       } else if (message.kind === 'pointed') {
         const at = tools.anchor(shown.text, message.at);
         if (at && !anchors.now.some((one) => /^(?:same|inside)$/.test(tools.relation(shown.text, at, one) ?? ''))) pointed.dismiss();

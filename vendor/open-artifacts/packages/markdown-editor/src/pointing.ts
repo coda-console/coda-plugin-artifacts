@@ -18,6 +18,8 @@ export interface PointingOptions {
   tools: Tools;
   page: HTMLElement;
   text(): string;
+  /** 正文是哪一版；手上有没交上的、还没合进来的，或说不准，是 `null`。 */
+  version(): number | null;
   /** 现在这一种看法。 */
   sheet(): Sheet;
   /** 没被盖住的一截。 */
@@ -50,7 +52,7 @@ export interface Pointing {
 export const noPointing: Pointing = { moved: () => {}, edited: () => {}, redraw: () => {}, dismiss: () => false, stop: () => {} };
 
 export function createPointing(options: PointingOptions): Pointing {
-  const { focus, tools, page, text, sheet, clear, typing, composing, away, old, trying, leaving } = options;
+  const { focus, tools, page, text, version, sheet, clear, typing, composing, away, old, trying, leaving } = options;
   const tracker = createTracker(tools);
   let spots: readonly PointedSpot[] = [];
   let shownOn: Sheet | null = null;
@@ -75,10 +77,10 @@ export function createPointing(options: PointingOptions): Pointing {
   const picked = (within: () => string, range: TextRange | null): JsonRecord | null => (range ? { text: JSON.parse(tools.anchor(within(), range)) as JsonRecord } : null);
   const watching = focus.watch((): Sight | null => {
     const was = old();
-    if (was) return { seeing: was.lines && { ...was.lines }, selected: picked(() => was.text, was.picked), old: was.version };
+    if (was) return { at: was.version, seeing: was.lines && { ...was.lines }, selected: picked(() => was.text, was.picked), old: true };
     const { top, bottom } = clear();
     const title = trying();
-    return { seeing: { ...sheet().lines(top, bottom) }, selected: picked(text, sheet().selected()), ...(title === null ? {} : { trying: title }) };
+    return { at: version(), seeing: { ...sheet().lines(top, bottom) }, selected: picked(text, sheet().selected()), ...(title === null ? {} : { trying: title }) };
   });
 
   const pointed = createPointed(focus, {
