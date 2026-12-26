@@ -4,6 +4,7 @@
 // - name、extensions（登记的扩展名）、labels（报错用的叫法：file、entity、persistedPaths）；
 // - live（可选）：能把值推到运行中的画面上（tuning.mjs）；
 // - limits：{ entities（实体个数上限，超了不写回）, documentBytes（一个文档的 JSON 字节上限） }；
+// - unwritable（可选）：每个文档都收得下、合起来却读不回来的，说给人看的原因（半句，buffer.mjs 的 unwritableReason 接着说）；
 // - isPath(path)：合法的文档路径；isPersisted(path)：进文件的文档（别的只在内存里，不算版本）；
 // - entityId(path)：计入限额的实体编号，别的路径为 null；countEntities(documents)；
 // - parse(text) → { documents: Map, context }（读不了抛 bad_file），serialize(documents, context) → text；

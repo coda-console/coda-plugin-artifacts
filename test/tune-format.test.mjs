@@ -74,10 +74,9 @@ test('照原来的缩进写超了上限就换紧一点的写法；连紧的都�
   assert.deepEqual(valuesOf(round(written).documents), valuesOf(documents));
   documents.set('keys/huge', { value: 'y'.repeat(60_000) });
   assert.throws(() => tuneFormat.normalize(documents, ['keys/huge']), { code: 'too_large' });
-  assert.throws(() => tuneFormat.serialize(documents, context), { code: 'too_large' });
 });
 
-test('原来的排版放不下、换紧一点的写法时，没动过的值照样是原来的文字；原来的文字怎么都放不下才按数写', () => {
+test('原来的排版放不下、换紧一点的写法时，没动过的值照样是原来的文字', () => {
   const source = '{"id":9007199254740993,"gravity":1e3,"half":0.50,"zero":-0,"name":"\\u4e2d","label":"x"}';
   // 顶到上限：再长一个字节，原来的排版就放不下。空白都在最前面，紧一点的两种都放得下。
   const { documents, context } = round(' '.repeat(TUNE_BYTES - Buffer.byteLength(source)) + source);
@@ -94,12 +93,20 @@ test('原来的排版放不下、换紧一点的写法时，没动过的值照�
   tight.documents.set('keys/n', { value: 1 });
   assert.match(tuneFormat.serialize(tight.documents, tight.context), /^\{"long":"y+","id":9007199254740993,"n":1\}\n$/);
 
-  // 收下的（按数写放得下）总写得回去：原来的文字太占地方时按数写。
-  const zeros = `{"a":1.${'0'.repeat(TUNE_BYTES - 20)}}`;
-  const long = round(zeros);
-  long.documents.set('keys/b', { value: 'z'.repeat(200) });
-  tuneFormat.normalize(long.documents, ['keys/b']);
-  assert.deepEqual(valuesOf(round(tuneFormat.serialize(long.documents, long.context)).documents), { a: 1, b: 'z'.repeat(200) });
+});
+
+// 按数写正好 64 KB、照原来的写法多 7 个字节：id 超过精度，按数写会变成 …992。
+const ID = '"id": 9007199254740993.000000';
+const SOURCE = `{\n  ${ID},\n  "label": "x"\n}\n`;
+const EDGE = 'x'.repeat(TUNE_BYTES - Buffer.byteLength(`{"id":${Number('9007199254740993')},"label":""}\n`));
+
+test('按数写放得下、照原来的写法怎么都放不下：没碰过的数不改，照样交出去（缓冲层读不回来就不写）', () => {
+  const { documents, context } = round(SOURCE);
+  documents.set('keys/label', { value: EDGE });
+  tuneFormat.normalize(documents, ['keys/label']);
+  const text = tuneFormat.serialize(documents, context);
+  assert.match(text, /^\{"id":9007199254740993\.000000,"label":"x+"\}\n$/);
+  assert.throws(() => tuneFormat.parse(text), { code: 'bad_file' });
 });
 
 const SEED = Number(process.env.TUNE_SEED ?? 20261223);
@@ -177,12 +184,15 @@ async function opened(t, text = TEXT) {
   const { workspace, state, mock } = await setup();
   const path = join(workspace, 'feel.tune');
   await writeFile(path, text);
-  const buffer = createBuffer({ host: mock.host, state, writeDelayMs: 60_000, watchDelayMs: 20 });
-  t.after(() => buffer.close());
-  const { id } = await buffer.open({ session: 's1', path: 'feel.tune' });
-  const write = (name, value) => buffer.write(id, [{ op: 'set', path: `keys/${name}`, data: { value } }], { actor: 'person', session: 's1' });
   const read = () => readFile(path, 'utf8');
-  return { buffer, id, path, write, read, workspace, state };
+  const reopen = async () => {
+    const buffer = createBuffer({ host: mock.host, state, writeDelayMs: 60_000, watchDelayMs: 20 });
+    t.after(() => buffer.close().catch(() => {})); // 没写回的那一份关第二次照样报
+    const { id } = await buffer.open({ session: 's1', path: 'feel.tune' });
+    const write = (name, value) => buffer.write(id, [{ op: 'set', path: `keys/${name}`, data: { value } }], { actor: 'person', session: 's1' });
+    return { buffer, id, write };
+  };
+  return { ...(await reopen()), path, read, reopen, workspace, state };
 }
 
 test('挂进缓冲层：连着两次写回都保住原样，两边改不同的键自动合，同一个键按文件里的', async (t) => {
@@ -207,6 +217,38 @@ test('挂进缓冲层：连着两次写回都保住原样，两边改不同的�
   await waitFor(async () => (await buffer.snapshot(id, { checkDisk: true })).documents.find((one) => one.path === 'keys/shake').data.value === 8, '按文件里的');
   await buffer.flush(id);
   assert.match(await read(), /"shake": 8/);
+});
+
+test('挂进缓冲层：改走又改回来、删了又恢复，文件一字不差回到原样，超过精度的整数也是', async (t) => {
+  const source = '{ "seed": 9007199254740993,\n  "speed" : 1800.0,\n  "name":"\\u4e2d", "loud":true }\n';
+  const { buffer, id, write, read } = await opened(t, source);
+  const { version } = await buffer.snapshot(id);
+  await write('seed', 1);
+  await write('name', '改了');
+  await buffer.write(id, [{ op: 'delete', path: 'keys/speed' }], { actor: 'person', session: 's1' });
+  await buffer.flush(id);
+  assert.equal(await read(), '{ "seed": 1,\n  "name":"改了", "loud":true }\n');
+  await buffer.restore(id, { version, actor: 'person', session: 's1' });
+  await buffer.flush(id);
+  assert.equal(await read(), source);
+});
+
+test('挂进缓冲层：照原来的写法放不下时先不写，原文件一个字节不动；重开还是这样，改短就写回，没碰过的数一字不差', async (t) => {
+  const { buffer, id, write, read, reopen } = await opened(t, SOURCE);
+  await write('label', EDGE);
+  await buffer.flush(id);
+  assert.equal(await read(), SOURCE);
+  const { problem, saved } = await buffer.snapshot(id);
+  assert.deepEqual([problem, saved], [{ code: 'unwritable', message: '参数文件超过 64 KB，暂时没写进文件；删短就会自己写进去' }, false]);
+
+  await assert.rejects(buffer.close(), (error) => error.unsaved.length === 1);
+  const again = await reopen();
+  await waitFor(async () => (await again.buffer.snapshot(id)).problem?.code === 'unwritable', '重开还是没写进去');
+  assert.equal(await read(), SOURCE);
+  await again.write('label', '短');
+  await again.buffer.flush(id);
+  assert.equal(await read(), SOURCE.replace('"x"', '"短"'));
+  assert.equal((await again.buffer.snapshot(id)).problem, null);
 });
 
 test('挂进缓冲层：不合规的值、超过个数和大小的写入整批不收', async (t) => {

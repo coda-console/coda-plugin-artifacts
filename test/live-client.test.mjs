@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import { clientScript } from '../plugin/lib/live/client.mjs';
+import { createLivePort } from '../plugin/lib/live/port.mjs';
+import { listen, targetOf } from './support/live.mjs';
+import { tempDir, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
 /**
@@ -26,7 +29,7 @@ function page(target, { stackAt = () => [], reply = () => 204 } = {}) {
     }
     addEventListener(name, listener) { this.listeners[name] = listener; }
     close() { this.closed = true; }
-    give(values, seq = 1) { this.onmessage({ data: JSON.stringify({ seq, values }) }); }
+    give(values, seq = 1, calm) { this.onmessage({ data: JSON.stringify({ seq, values, calm }) }); }
     tell(name, data) { this.listeners[name]({ data: JSON.stringify(data) }); }
   }
   const window = {
@@ -117,10 +120,73 @@ test('文件里没有了、类型变了的，页面回到它自己原来的数�
   params.left = 9;
   source.give({ on: true });
   assert.deepEqual(params, { gravity: 1800, speed: 40, name: '甲', on: true, left: 9 });
-  // 断线、换接时手里没有文件：什么都不还。
-  source.give({ gravity: 700, on: true });
+});
+
+test('换接、不再接（gone）：正试着的先回到文件里的数，没在试的停在最后的数上；之后都不再跟', async () => {
+  const { window, sources, run } = page('abc:5173');
+  const params = { gravity: 1800, speed: 5, on: false };
+  const seen = [];
+  window.tune(params, (now) => seen.push({ ...now }));
+  const next = async () => {
+    await run(3000);
+    return sources.at(-1);
+  };
+  sources[0].give({ gravity: 700, on: true });
+  sources[0].listeners.gone();
+  assert.deepEqual(params, { gravity: 700, speed: 5, on: true });
+
+  // 试着的里多一个文件里没有的键：回到页面自己的数。
+  let source = await next();
+  source.give({ gravity: 2600, speed: 9, on: true }, 1, { gravity: 700, on: true });
+  assert.deepEqual(params, { gravity: 2600, speed: 9, on: true });
   source.listeners.gone();
-  assert.equal(params.gravity, 700);
+  assert.deepEqual(params, { gravity: 700, speed: 5, on: true });
+  assert.deepEqual(seen.at(-1), params, '退回也叫 apply');
+  const late = { gravity: 1 };
+  window.tune(late);
+  assert.equal(late.gravity, 1, '不跟了，后来登记的不给值');
+
+  // 试完了的（后来那次不带 calm）不退。
+  source = await next();
+  source.give({ gravity: 2600, on: true }, 1, { gravity: 700, on: true });
+  source.give({ gravity: 2000, on: true }, 2);
+  source.listeners.gone();
+  assert.equal(params.gravity, 2000);
+});
+
+test('试着的时候断了线，这当口换接、不再接：再连上来退回文件里的数', async (t) => {
+  const [FILE, OTHER] = ['aaaaaaaaaaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbbbbbbbbbb'];
+  const live = createLivePort({ stateDir: await tempDir('coda-artifacts-live-'), port: 0, known: async () => true });
+  t.after(() => live.close());
+  await live.ensure();
+  const port = Number(new URL(live.link(FILE)).port);
+  for (const leave of [() => live.allow(OTHER, 5173), () => live.deny(FILE, 5173)]) {
+    await live.allow(FILE, 5173);
+    live.set(FILE, { gravity: 2600 }, { gravity: 1800 });
+    const { window, sources, run } = page(await targetOf(port));
+    const params = { gravity: 1 };
+    window.tune(params);
+    /** 把转发口真发来的，照先后交给页面现在的那条连接。 */
+    const hear = async (name) => {
+      const source = sources.at(-1);
+      const stream = listen(port, decodeURIComponent(source.url.split('for=')[1]));
+      await waitFor(() => stream.events.some((one) => one.event === name), name);
+      for (const { event, data } of stream.events) event === 'message' ? source.onmessage({ data: JSON.stringify(data) }) : source.tell(event, data);
+      return stream;
+    };
+    const stream = await hear('message');
+    assert.equal(params.gravity, 2600);
+
+    stream.close();
+    sources.at(-1).onerror();
+    await waitFor(() => live.state(FILE).pages === 0, '转发口知道它走了');
+    await leave();
+    assert.equal(params.gravity, 2600, '还没连上，不知道');
+    await run(2000);
+    assert.equal(sources.length, 2);
+    await hear('gone');
+    assert.equal(params.gravity, 1800);
+  }
 });
 
 test('页面把自己的字段删了、换了类型、写了取整的 set：还的时候不添乱；同一个对象接两次也还得对', () => {

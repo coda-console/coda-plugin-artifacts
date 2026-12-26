@@ -314,7 +314,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
 
     async deny(id, upstream) {
       await requireLive(id);
-      await live.deny(id, portFrom(upstream));
+      if (!(await live.deny(id, portFrom(upstream)))) throw new BufferError('write_failed', '画面已经断开，但没能记下来（磁盘写不进去），重启以后可能又接上');
       return stateOf(id);
     },
 
@@ -470,7 +470,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     /** 停模块：放开订阅，关端口。 */
     async close() {
       closed = true;
-      await live.close(); // 正试着的画面在这里回到文件里的数，先于放开
+      await live.close(); // 先于放开：画面收到 gone，正试着的自己退回文件里的数
       for (const [id, one] of [...tracked]) unfollow(id, one);
       watchers.clear();
     },

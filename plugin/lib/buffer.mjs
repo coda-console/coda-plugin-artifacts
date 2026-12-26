@@ -1491,7 +1491,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         const reason = this.format.isPersisted(path) ? this.format.validate(path, data) : undefined;
         if (reason !== undefined) return reason;
       }
-      return undefined;
+      return this.format.unwritable;
     }
 
     /** 文件现在的内容（null：不在了）和内存合并。`load`：载入时的合并，外部的那一批行上带 load: true（载入版本）。 */

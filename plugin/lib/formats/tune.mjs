@@ -46,7 +46,11 @@ const standard = (written) => (written.length === 0 ? '{}\n' : `{\n${written.map
 
 /** 按数写出来的文字。 */
 const plainText = (entries) => entries.map(([name, value]) => [name, JSON.stringify(value)]);
-/** 值没变的连写法一起留着（1800.0、1e3、\u4e2d、超过精度的整数不被改掉），变了的、新的按数写。 */
+/**
+ * 值没变的连写法一起留着（1800.0、1e3、\u4e2d、超过精度的整数不被改掉），变了的、新的按数写。
+ * 「没变」是和 context 那份比：改走又改回来、删了又加回来的，也写回原来的写法和位置，这样撤销、恢复之后文件一字不差。
+ * 所以自己写回之后不换 context。超过精度的整数分不出相邻的两个，在这里算同一个数。
+ */
 function keptText({ members }, entries) {
   const was = new Map(members.map(({ key, valueText }) => [key, valueText]));
   return entries.map(([name, value]) => [name, was.has(name) && JSON.parse(was.get(name)) === value ? was.get(name) : JSON.stringify(value)]);
@@ -149,23 +153,18 @@ function parse(text) {
 }
 
 /**
- * 写出文件内容。照原来的排版写超了上限（原来缩进很深）就换成两格缩进，再不行不换行，值的写法都不动。
- * 原来的写法太长（1.000…），连不换行也放不下，最后才全按数写：normalize 收下的，这样一定放得下。
+ * 写出文件内容。照原来的排版写超了上限（原来缩进很深）就换成两格缩进，再不行不换行，没改的值写法都不动。
+ * 连不换行也放不下（没改的值原来写得很长，normalize 是按最短的量的）就照样交出去：缓冲层先读一遍，读不回来就不写，等人删短。
  */
 function serialize(documents, context) {
   const entries = entriesOf(documents);
   const layout = context?.layout;
-  const kept = layout && keptText(layout, entries);
-  const plain = plainText(entries);
-  const ways = [
-    ...(layout ? [() => context.bom + render(layout, kept), () => standard(kept), () => compact(kept)] : []),
-    () => standard(plain), () => compact(plain),
-  ];
-  for (const way of ways) {
-    const text = way();
-    if (Buffer.byteLength(text) <= TUNE_BYTES) return text;
-  }
-  throw new BufferError('too_large', `参数文件最大 ${TUNE_BYTES / 1024} KB`);
+  const written = layout ? keptText(layout, entries) : plainText(entries);
+  const fits = (text) => Buffer.byteLength(text) <= TUNE_BYTES;
+  const same = layout && context.bom + render(layout, written);
+  if (layout && fits(same)) return same;
+  const open = standard(written);
+  return fits(open) ? open : compact(written);
 }
 
 export const tuneFormat = Object.freeze({
@@ -177,6 +176,7 @@ export const tuneFormat = Object.freeze({
   home: { typed: ['.tune'], headBytes: 0, titleOf: () => null },
   labels: { file: '参数文件', entity: '参数', persistedPaths: 'keys/<键名>', at: '参数名', atMany: '参数名' },
   limits: { entities: TUNE_KEYS, documentBytes: TUNE_BYTES },
+  unwritable: `参数文件超过 ${TUNE_BYTES / 1024} KB`,
 
   isPath: validKey,
   isPersisted: (path) => path.startsWith(PREFIX),
