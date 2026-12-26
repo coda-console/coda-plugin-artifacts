@@ -430,6 +430,29 @@ export function onlyReached(now, own, probes, { pieces } = {}) {
   return result;
 }
 
+/**
+ * `kept`（`onlyReached` 归出来的）补上这一次拨动了的控件要写的：`still` 是把拨过的控件放回原处算的改动，`by`：
+ * [[控件编号, [只换它一个算的改动]]]。格式给了 `pieces.pulled` 的文字才补（见它），别的原样。
+ * 回答 { changes, missed: [没写进去的东西归哪几个控件] }。
+ */
+export function pulledIn(now, kept, own, still, by, { pieces } = {}) {
+  const missed = new Set();
+  const changes = { ...kept };
+  if (!pieces?.pulled) return { changes, missed: [] };
+  const docs = new Map(entriesOf(now));
+  const [all, some, rest] = [written(docs, own), written(docs, kept), written(docs, still)];
+  for (const path of pathsOf(own, still)) {
+    const [result, mine, back] = [some(path), all(path), rest(path)];
+    if (![result, mine, back].every((doc) => typeof doc?.text === 'string')) continue;
+    const others = by.map(([control, probes]) => [control, probes.map((probe) => written(docs, probe)(path)?.text).filter((text) => typeof text === 'string')]);
+    const found = pieces.pulled(result.text, mine.text, back.text, others);
+    for (const control of found.missed) missed.add(control);
+    if (found.text !== result.text) changes[path] = { ...result, text: found.text };
+    if (changes[path] && equal(changes[path], docs.get(path) ?? null)) delete changes[path];
+  }
+  return { changes, missed: [...missed] };
+}
+
 /** 改动 `own` 只留下 `kept` 那部分（都相对 `now`）：有没有落下的。 */
 export function leavesOut(now, own, kept) {
   const docs = new Map(entriesOf(now));

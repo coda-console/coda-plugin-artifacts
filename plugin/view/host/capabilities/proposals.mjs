@@ -431,10 +431,11 @@ export function connectProposals({ id, session, format, comments = null, target 
       const proposal = proposals.find((one) => one.id === proposalId);
       return proposal ? otherValues(proposal, control, inputs, rest) : [];
     },
-    async only(now, own, probes) {
-      const { onlyReached, leavesOut } = await reach();
-      const changes = onlyReached(now, own, probes, { pieces: format.pieces });
-      return { changes, left: leavesOut(now, own, changes) };
+    async only(now, own, probes, pulled) {
+      const { onlyReached, leavesOut, pulledIn } = await reach();
+      const kept = onlyReached(now, own, probes, { pieces: format.pieces });
+      const { changes, missed } = pulled ? pulledIn(now, kept, own, pulled.still, pulled.by, { pieces: format.pieces }) : { changes: kept, missed: [] };
+      return { changes, left: leavesOut(now, own, changes), missed };
     },
     async reverted(proposalId, docs, tidy = (stored) => stored) {
       const latest = proposals.find((one) => one.id === proposalId)?.adopted.at(-1)?.operation;

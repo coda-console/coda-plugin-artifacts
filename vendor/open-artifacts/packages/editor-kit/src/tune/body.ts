@@ -79,6 +79,8 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
   };
   const locked = state.skipped > 0 ? `有 ${state.skipped} 个锁着的没动` : '';
   const vague = state.vague ? '有几处说不准该不该跟着变，先没动' : '';
+  const short = proposal.controls.filter((control) => state.missed?.includes(control.id)).map((control) => control.label);
+  const missed = short.length > 0 ? `有 ${short.length} 样写不进去：${short.join('、')}` : '';
   // Undone: as if it never were.
   const last = state.revoked ? null : state.last;
   const settled = last !== null && !state.dirty && !state.busy && atRest;
@@ -87,7 +89,7 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
     // 「刚才那次怎样了」和读不到、算不出来同时有时，两句都说，它在前。
     if (state.problem) return { text: [state.news, state.problem].filter(Boolean).join('；'), tone: 'problem' };
     if (state.unsure > 0) return { text: unsure };
-    const said = [state.news, locked, vague].filter(Boolean).join('；');
+    const said = [state.news, locked, vague, missed].filter(Boolean).join('；');
     if (said) return { text: said };
     if (adopted !== null || !last || state.dirty) return null;
     return { text: ['上次采纳', words()].filter(Boolean).join(' · ') };

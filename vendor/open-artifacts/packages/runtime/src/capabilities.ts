@@ -1405,7 +1405,12 @@ export interface ProposalsCapability {
    * Of `changes` over `docs`, only what comes out otherwise in one of `others` (the same controls worked out at other
    * settings): key by key, and in a text passage by passage. `left`: whether any of `changes` is left out.
    */
-  only(docs: ProposalArtifact['docs'], changes: ProposalChanges, others: readonly ProposalChanges[]): Promise<{ changes: ProposalChanges; left: boolean }>;
+  only(
+    docs: ProposalArtifact['docs'],
+    changes: ProposalChanges,
+    others: readonly ProposalChanges[],
+    pulled?: { still: ProposalChanges; by: ReadonlyArray<readonly [string, readonly ProposalChanges[]]> },
+  ): Promise<{ changes: ProposalChanges; left: boolean; missed?: string[] }>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again
