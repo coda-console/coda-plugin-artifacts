@@ -30,7 +30,7 @@ function page(target, { stackAt = () => [], reply = () => 204 } = {}) {
     tell(name, data) { this.listeners[name]({ data: JSON.stringify(data) }); }
   }
   const window = {
-    addEventListener: (type, handler) => (handlers[type] ??= []).push(handler),
+    addEventListener: (type, handler, options) => (handlers[type] ??= []).push({ handler, passive: options?.passive === true }),
     fetch: async (url, { method, headers, body }) => {
       const status = await reply();
       reports.push({ url, method, type: headers['content-type'], status, body: JSON.parse(body) });
@@ -50,15 +50,19 @@ function page(target, { stackAt = () => [], reply = () => 204 } = {}) {
     clearTimeout: (one) => { timers = timers.filter((other) => other !== one); },
   });
   const settle = () => new Promise((resolve) => setImmediate(resolve));
-  /** 画面收到一个事件；回答它有没有被拦下（画面自己的监听收不到了）。 */
+  const prevented = []; // 默认动作被取消了的事件
+  /** 画面收到一个事件；回答它有没有被拦下（画面自己的监听收不到了）。和浏览器一样：passive 的监听里取消不了默认动作，控制台报一句。 */
   const fire = (type, more = {}) => {
     let stopped = false;
-    const event = { type, cancelable: true, clientX: 0, clientY: 0, preventDefault() {}, stopImmediatePropagation() { stopped = true; }, ...more };
-    for (const handler of handlers[type] ?? []) handler(event);
+    const event = { type, cancelable: true, clientX: 0, clientY: 0, stopImmediatePropagation() { stopped = true; }, ...more };
+    for (const { handler, passive } of handlers[type] ?? []) {
+      event.preventDefault = () => { passive ? console.errors.push(`passive 的 ${type} 里调了 preventDefault`) : prevented.push(type); };
+      handler(event);
+    }
     return stopped;
   };
   return {
-    window, sources, reports, layers, console, fire, settle, reloads: () => reloads,
+    window, sources, reports, layers, console, prevented, fire, settle, reloads: () => reloads,
     get timers() { return timers; },
     async run(ms) {
       const until = clock + ms;
@@ -315,6 +319,18 @@ test('要选了：这一下整个拦住，答从上到下的名字，在点中�
   one.tap(290, 300);
   await one.run(0);
   assert.deepEqual(last(one.reports).body.hit, { n: 5, names: [] }, '没登记的地方');
+});
+
+test('手指点选：每一下都拦住，触屏那几种不去取消默认动作（它们是 passive 的，调了控制台会报警告）', async () => {
+  const one = page('abc:5173');
+  const [source] = one.sources;
+  source.tell('screen', { key: 'k' });
+  await one.run(300);
+  source.tell('pick', { n: 1 });
+  const types = ['pointerdown', 'touchstart', 'pointerup', 'touchend', 'mousedown', 'mouseup', 'click'];
+  assert.deepEqual(types.map((type) => one.fire(type)), types.map(() => true));
+  assert.deepEqual(one.console.errors, []);
+  assert.deepEqual(one.prevented, types.filter((type) => !type.startsWith('touch')));
 });
 
 test('取消：Esc、别处取消、断线、35 秒都放开；没有 click 的那一下过一会儿也放开', async () => {

@@ -260,7 +260,7 @@ export const tuneFormat = Object.freeze({
     while (keys.length > 1 && JSON.stringify({ keys }).length > 4000) keys.pop();
     return { anchor: '', label, location: { keys } };
   },
-  panelGuide: '面板写法见技能 tune。',
+  panelGuide: '写法见技能 tune 的 references/tweak-panel.md',
   proposalHint: (toolName) => `人说不准要调成什么样、想自己试时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：at 填参数名（写法见技能 tune）。`,
   editHint: '要改参数：直接改这个文件里的值（一层 JSON，值只能是数、字、真假），保存即可。',
 });
