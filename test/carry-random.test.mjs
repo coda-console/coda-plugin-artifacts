@@ -19,7 +19,7 @@ test(`随机 ${ROUNDS} 轮：错接一次也没有，漏接只有说得出来的
     }
   }));
   t.diagnostic(JSON.stringify(sum));
-  assert.deepEqual(Object.keys(sum.missed).filter((why) => why !== '没走完的没带'), []);
+  assert.deepEqual(Object.keys(sum.missed).filter((why) => !['没走完的没带', '绕回更早的样子'].includes(why)), []);
   if (ROUNDS < 30) return;
   for (const [key, n] of Object.entries(sum)) if (key !== 'missed') assert.ok(n > 0, `「${key}」一次也没走到`);
 });

@@ -79,12 +79,17 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
   const own = (one) => one.acts.length > 0 || one.talk.length > 0;
   /** 有给人看的：批注删光了、又没有版本的，抄给一份空的没有意思。 */
   const shows = (one) => one.acts.length > 0 || (one.talk.length > 0 && one.talk.at(-1).face !== '[]');
+  /** 两本批注流水开头有几件是一样的。 */
+  const sharedBy = (one, other) => {
+    let k = 0;
+    while (k < one.talk.length && one.talk[k].key === other.talk[k]?.key) k += 1;
+    return k;
+  };
   /** 流水上：`one` 能换成 `other`。 */
   const may = (one, other) => {
     if (!isPrefix(one.acts, other.acts)) return false;
     // 那一本经历到的最后一件共同的事之后，这里又动过的：动完回到了那件事之后的样子才行。
-    let k = 0;
-    while (k < one.talk.length && one.talk[k].key === other.talk[k]?.key) k += 1;
+    const k = sharedBy(one, other);
     return k === one.talk.length || (k > 0 && one.talk[k - 1].state === one.talk.at(-1).state);
   };
 
@@ -167,8 +172,11 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
     }
     const offered = await buffer.predecessor(one.id);
     if (offered) return;
-    // 只有一种说得过去：上一份还在时没走完的那几样没带过来，之后更早的那一本自己往前走了。内容其实一样，但认不出来，宁可不接。
-    const why = one.talk.at(-1)?.lacking ? '没走完的没带' : `说不清 种子 ${seed} c${one.n}`;
+    // 说得过去的只有两种，都是内容其实一样、但认不出来，宁可不接：
+    // 上一份还在时没走完的那几样没带过来，之后更早的那一本自己往前走了；
+    // 又接过一本以后动了批注，正好绕回更早那一本时的样子（多半是都删光了）。只按最近的那一本定，不越过它往上找。
+    const round = one.from !== undefined && able.every((other) => sharedBy(one, other) < one.talk.length);
+    const why = one.talk.at(-1)?.lacking ? '没走完的没带' : round ? '绕回更早的样子' : `说不清 种子 ${seed} c${one.n}`;
     counts.missed[why] = (counts.missed[why] ?? 0) + 1;
   }
 
