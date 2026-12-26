@@ -30,6 +30,7 @@ export interface InsideLine {
   say(message: InsideSays): void;
   listen(hear: (message: unknown) => void): void;
   lost(back: () => void): void;
+  stay(): void;
 }
 
 /** 静下来多久看一眼，毫秒。 */
@@ -1132,6 +1133,7 @@ export function inside(line: InsideLine): void {
     if (!following) finder.stale();
     const el = finder.find(at);
     if (!el || !visible(el)) return false;
+    line.stay();
     const space = window.innerHeight - bottom - top;
     const clip = clipOf(el, at.empty);
     const part = fewOf(el, at);

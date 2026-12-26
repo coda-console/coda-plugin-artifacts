@@ -55,6 +55,8 @@ export interface HandLine {
   listen(hear: (message: unknown) => void): void;
   /** 网页把自己整个重写了（`document.open`），window 上的监听真的没了：引导脚本挂回自己的以后当场叫它，这时新写进来的脚本还没跑。只留最后给的那一个。 */
   lost(back: () => void): void;
+  /** 要滚到别处去了：启动时给的那几处（`spots`）不再往回滚。 */
+  stay(): void;
 }
 
 /** 怎么给：`gift` 是不经 `name` 给的启动时的东西；`hand` 是另带的那一段。 */
@@ -100,11 +102,11 @@ defineProperty:function(to,name,what){if(typeof name!=='string')return Reflect.d
 kept.set(box,own);Object.defineProperty(window,which,{get:function(){return box;},enumerable:true,configurable:true});});
 })();`;
 
-/** 滚到哪了。`spots()` 只问滚过的几层；`back(几处)` 滚回去：脚本画的内容可能晚到，几秒里一直试到位，人一动手就不再管。 */
-const SPOTS = `var rolled=[];on('scroll',function(event){var node=event.target;if(!(node instanceof Element)||node===document.scrollingElement)return;for(var i=0;i<rolled.length;i++)if(rolled[i]===node)return;rolled[rolled.length]=node;},true);
+/** 滚到哪了。`spots()` 只问滚过的几层；`back(几处)` 滚回去：脚本画的内容可能晚到，几秒里一直试到位，人一动手、或框里的手要滚到别处去（`stay()`）就不再管。 */
+const SPOTS = `var rolled=[],stay=function(){};on('scroll',function(event){var node=event.target;if(!(node instanceof Element)||node===document.scrollingElement)return;for(var i=0;i<rolled.length;i++)if(rolled[i]===node)return;rolled[rolled.length]=node;},true);
 function trail(node){var up=[],path=[];for(;node&&node!==document.documentElement;node=node.parentElement){if(node.id&&document.getElementById(node.id)===node){up[up.length]=node.id;break;}if(!node.parentElement)return null;for(var n=0,kids=node.parentElement.children;n<kids.length&&kids[n]!==node;)n++;up[up.length]=n;}if(!node)return null;for(var i=up.length-1;i>=0;i--)path[path.length]=up[i];return path;}
 function spots(){var found=[[[],Math.round(scrollX),Math.round(scrollY)]];for(var i=0;i<rolled.length;i++){var node=rolled[i],path=node.isConnected&&(node.scrollLeft||node.scrollTop)?trail(node):null;if(path&&path.length&&path.length<200&&found.length<20)found[found.length]=[path,Math.round(node.scrollLeft),Math.round(node.scrollTop)];}return found;}
-function back(list){var end=now()+3000,mine=true,calm=0;function stop(event){if(!event||event.isTrusted)mine=false;}on('wheel',stop,true);on('touchstart',stop,true);on('pointerdown',stop,true);on('keydown',stop,true);
+function back(list){var end=now()+3000,mine=true,calm=0;function stop(event){if(!event||event.isTrusted)mine=false;}stay=stop;on('wheel',stop,true);on('touchstart',stop,true);on('pointerdown',stop,true);on('keydown',stop,true);
 function find(path){var node=document.documentElement;for(var i=0;i<path.length;i++)node=typeof path[i]==='string'?document.getElementById(path[i]):node&&node.children[path[i]];return path.length?node:document.scrollingElement;}
 function go(){if(!mine)return;var left=false;for(var i=0;i<list.length;i++){var node=find(list[i][0]),x=list[i][1],y=list[i][2];if(!node){left=true;continue;}if(Math.abs(node.scrollLeft-x)<2&&Math.abs(node.scrollTop-y)<2)continue;node.scrollTo({left:x,top:y,behavior:'instant'});if(Math.abs(node.scrollLeft-x)>1||Math.abs(node.scrollTop-y)>1)left=true;}
 calm=left||document.readyState!=='complete'?0:calm+1;if(calm>2)stop();}
@@ -170,7 +172,7 @@ if(isList(given.spots))back(given.spots);
 on('message',function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.boardEmbed!=='state')return;state=typeof data.state==='string'?data.state:null;var value=parse(state),all=listeners;for(var i=0;i<all.length;i++)hearing(all[i],value);});
 var written=Document.prototype,reopen=written.open;
 ['open','write','writeln'].forEach(function(name){var own=written[name];written[name]=function(){var mine=this===document;if(mine&&name!=='open'&&document.readyState==='complete'){apply(reopen,document,[]);rehang();}var out=apply(own,this,arguments);if(mine)rehang();return out;};});
-${hand ? `(${hand})({say:function(message){tell({inside:message});},listen:function(to){hear=to;},lost:function(to){lost=to;}});` : ''}
+${hand ? `(${hand})({say:function(message){tell({inside:message});},listen:function(to){hear=to;},lost:function(to){lost=to;},stay:function(){stay();}});` : ''}
 })();`;
 }
 

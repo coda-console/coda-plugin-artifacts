@@ -1,5 +1,6 @@
 // 网页的「调整」：开面板、拖着看、采纳、角上的小标记。由 harness-html.mjs 跑。
 import assert from 'node:assert/strict';
+import { samplePage } from './html-sample.mjs';
 import { talking } from './html-talking.mjs';
 
 const PANEL = {
@@ -214,6 +215,34 @@ export function steps(h) {
         const now = await until('要调的在眼前', showsQuote, 5000);
         await h.shot('从旧版本过来带到了');
         return `停在 ${Math.round(now.top)}～${Math.round(now.bottom)}，露到 ${Math.round(now.low)}`;
+      },
+    },
+    {
+      id: 'tune-past-late', title: '正看着旧版本时点「调整」，网页的内容又到得晚：带到要调的那一段以后，内容到齐也不被拉回原来滚到的地方',
+      async run() {
+        const LATE = "<script>setTimeout(() => { const more = document.createElement('div'); more.id = 'more'; more.style.height = '3000px'; document.body.append(more); }, 1500)</script>";
+        const name = await h.open(samplePage({ more: LATE }));
+        const first = await h.disk(name);
+        await h.agent(name, '<section id="plan">', '<p>路线</p>\n<section id="plan">'); // 编号错开，网页要整页重来
+        await h.showing(await h.disk(name));
+        await h.artifact('propose', { file: name, at: '名额二十个', ...PANEL });
+        await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
+        const more = () => inside("Boolean(document.querySelector('#more'))");
+        await run(`${DESK}.caps.history.list({ scope: 'all' }).then((all) => ${DESK}.old.show(Math.min(...all.versions.map((one) => one.n))))`);
+        await h.showing(first);
+        await until('旧版本的内容到齐', more);
+        await frames(30);
+        await inside("void scrollTo({ top: 2600, behavior: 'instant' })");
+        await until('旧版本滚到了底下', () => inside('scrollY > 1500'));
+        await openPanel();
+        await h.showing(await h.disk(name));
+        await until('要调的在眼前', showsQuote, 5000);
+        assert.equal(await more(), false, '场面没摆出来：带到以前内容就到齐了');
+        await until('内容到齐', more);
+        await frames(60);
+        const now = await showsQuote();
+        assert.ok(now, `被拉走了：现在滚在 ${await inside('scrollY')}`);
+        return `停在 ${Math.round(now.top)}～${Math.round(now.bottom)}`;
       },
     },
     {

@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：网页整页重来后，带人过去的不再被拉回原处
+
+整页重来时引导脚本会在几秒里把画面滚回原来的地方。以前只有人动手才停，外面已经带人滚到别处的，又被拉回去。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/boot.ts` | 给手的口子上多一个 `stay()`：不再往回滚。 |
+| `editor-kit/src/frame/inside.ts` | `reveal` 找到了那一处，滚之前先说一声。 |
+
 ## 2026-12-26：写入带上确切换了哪几处字
 
 版本记录多记这一笔（`docs/protocol.md`），批注照它平移，不用比两份文字去猜。
