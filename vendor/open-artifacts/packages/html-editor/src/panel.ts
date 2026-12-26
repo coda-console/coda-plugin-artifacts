@@ -124,10 +124,16 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
   );
 
   let taken: { raw: string; artifact: ProposalArtifact } | null = null;
+  /** 别处的改动来过几次；这一页自己采纳进去的那一份（`own`）不算。 */
+  let theirs = 0;
+  let own: string | null = null;
   /** 文件现在的样子；文字没变就还是同一个对象。 */
   const now = (): ProposalArtifact => {
     const raw = page.file().text;
-    if (taken?.raw !== raw) taken = { raw, artifact: { docs: docsOf(raw), boxes: {} } };
+    if (taken?.raw !== raw) {
+      if (taken && raw !== own) theirs += 1;
+      taken = { raw, artifact: { docs: docsOf(raw), boxes: {} } };
+    }
     return taken.artifact;
   };
 
@@ -170,12 +176,16 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
     settleEdits: async () => !stopped,
     // 依据的版本要是算效果用的那份文字自己的版本。
     caughtUp: () => page.file().version === host.version(),
-    begin: () => ({
-      adoption: adoptionOf,
-      // 画面上试着的就是写进去的这一份：等它到了页面上再撤掉「在试」，中间不闪回改之前。
-      land: ({ version, after }) => arrived(version, textOf(after)),
-      drop: () => {},
-    }),
+    theirs: () => (now(), theirs),
+    begin(_proposal, _now, changes) {
+      own = textOf(changes as Docs);
+      return {
+        adoption: adoptionOf,
+        // 画面上试着的就是写进去的这一份：等它到了页面上再撤掉「在试」，中间不闪回改之前。
+        land: ({ version, after }) => arrived(version, textOf(after)),
+        drop: () => {},
+      };
+    },
     words: PAGE_WORDS,
   };
   const book = adoptionBook(format, store);

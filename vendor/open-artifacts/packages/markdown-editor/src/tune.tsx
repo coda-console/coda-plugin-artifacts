@@ -165,6 +165,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         return from && to ? { x: around.left, y: from.top, w: around.width, h: to.bottom - from.top } : null;
       },
       unsure: host.text.words.unsure,
+      drawn: visit.drawn,
       /** 焦点在面板上时撤销键也退正文的。 */
       onKeyDown(event) {
         if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
@@ -177,7 +178,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     let openPanel: (id: string) => void = () => {};
     /** 面板说的那段字露不出来就滚过去；露着的不动。 */
     const reveal = (id: string): void => {
-      visit.bring(() => {
+      visit.bring(id, () => {
         const panel = proposalOf(id);
         const range = panel && rangeOf(panel.thread);
         if (!range) return;
@@ -224,6 +225,12 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       if (!(event.target as Element).closest?.('[data-md-cards]')) visit.drop();
     };
     for (const type of ['wheel', 'touchmove'] as const) page.addEventListener(type, flicked, { capture: true, passive: true });
+    // 在正文上按了一下、用键盘走（方向键、翻页）：位置没变也算人动过，不再替他带。
+    const pressed = (event: Event): void => {
+      if ((event.target as Element).closest?.('[data-md-cards]')) return;
+      if (event.type === 'pointerdown' || /^(?:Arrow|Page|Home|End)/.test((event as KeyboardEvent).key)) visit.pressed();
+    };
+    for (const type of ['pointerdown', 'keydown'] as const) page.addEventListener(type, pressed, { capture: true, passive: true });
 
     return {
       openPanel: (id) => openPanel(id),
@@ -249,6 +256,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       stop() {
         modes.disconnect();
         for (const type of ['wheel', 'touchmove'] as const) page.removeEventListener(type, flicked, { capture: true });
+        for (const type of ['pointerdown', 'keydown'] as const) page.removeEventListener(type, pressed, { capture: true });
         view.contentDOM.removeEventListener('compositionend', composed);
         clearTimeout(composedSoon);
         withdraw();

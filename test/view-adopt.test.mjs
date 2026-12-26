@@ -95,7 +95,11 @@ async function setup(t, compute = GAP) {
       onChange: (listener) => ((tell = listener), db.capability.onChange((event) => deaf || listener(event))),
     } });
     const publish = () => setBoardSnapshot(doc.value());
-    doc.subscribe(publish);
+    let theirs = 0;
+    doc.subscribe((change) => {
+      if (change.remote && change.valueChanged) theirs += 1;
+      publish();
+    });
     await waitFor(() => doc.getSnapshot().loadState === 'live', '编辑器载入');
     loaded = true;
     publish();
@@ -109,6 +113,7 @@ async function setup(t, compute = GAP) {
       documents: () => decomposeBoard(doc.value()),
       settle: async () => (await doc.flush(), doc.getSnapshot().pending === 0),
       caughtUp: () => doc.caughtUp() && doc.getSnapshot().pending === 0,
+      theirs: () => theirs,
       reserve: () => (step) => step && steps.push(step),
       recheck() {},
     };

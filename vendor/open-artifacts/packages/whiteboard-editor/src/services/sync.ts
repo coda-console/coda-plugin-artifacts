@@ -113,6 +113,8 @@ export interface ProposalSync {
   settle(): Promise<boolean>;
   /** Whether {@link documents} are the store's as far as this page was told: not while it reads them again after a reconnect, nor with an edit unsaved. */
   caughtUp(): boolean;
+  /** How many changes of others came into {@link documents} so far. */
+  theirs(): number;
   /**
    * Keeps the place in this person's undo history for a change about to be written to the store; the function returned
    * records it there once the board holds it (never, should it not go in). Writes nothing. Edits made meanwhile, and what
@@ -454,6 +456,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     });
   };
   stops.push(history.subscribe(publishHistory));
+  let theirs = 0;
   proposalSync = {
     documents: () => decomposeBoard(doc.value()),
     async settle() {
@@ -462,6 +465,7 @@ export function startSync(options: SyncOptions = {}): () => void {
       return doc.getSnapshot().pending === 0;
     },
     caughtUp: () => doc.caughtUp() && doc.getSnapshot().pending === 0,
+    theirs: () => theirs,
     reserve(there) {
       // What is typed from here on comes after it.
       open = null;
@@ -538,6 +542,7 @@ export function startSync(options: SyncOptions = {}): () => void {
   stops.push(
     doc.subscribe((change) => {
       const previous = useBoard.getState().board;
+      if (change.remote && change.valueChanged) theirs += 1;
       publish();
       if (change.remote && change.valueChanged) {
         const { board, byId } = useBoard.getState();

@@ -14,6 +14,7 @@
     "./chrome/facts": "./src/chrome/facts.ts",
     "./chrome/halves": "./src/chrome/halves.ts",
     "./tune": "./src/tune/index.ts",
+    "./tune/arrive": "./src/tune/arrive.ts",
     "./frame": "./src/frame/index.ts",
     "./focus": "./src/focus/index.ts",
     "./frame/inside": "./src/frame/inside-talk.ts",

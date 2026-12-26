@@ -1715,6 +1715,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `operation`、`basis`、`writes` 必给；`proposal`、`inputs` 可不给（`inputs` 只能和 `proposal` 一起给）。`writes` 写法同第 3 节，只能写进文件的文档。
 - 记为 `person` 和 `session`。依据要和现在的版本**完全相等**（先把磁盘上的外部改动并进来再比）：不等回 409 `stale`，带 `current`，什么都不写；同一编号可以拿新依据重算后再交。
 - `basis.log` 是快照里的 `log`（第 3 节），可不给。给了且和现在这本版本记录的编号不一样（记录换过、版本号又对上了）同样回 `stale`，这时 `current` 可能等于 `basis.version`；不给就只比版本号。
+- 发出之前视图自己先比一次：从人点「采纳」到这个请求发出，别处改了这次要写的那几处就不发，和 `stale` 时说同一句话；改的是别的地方，按新的重算、拿新的依据发（`docs/runtime.md` 第 4.5 节）。发出之后只认版本，改了哪里都是 `stale`。
 - 带 `proposal` 时方案信息从注入的存储取：`proposals.get(文件编号, 方案编号) → { id, title, thread, session, item } | null`（可以是异步的）；没有这个方案、或没注入存储回 `not_found`。写之前在缓冲层核对依据的那一刻再取一次：排队期间批注删了、面板换了，同样回 `not_found`、什么都不写。带 `proposal` 的提交和批注操作排在一个队列里，取到之后到写进去之间插不进删批注、换面板。写入按 agent 写入的软锁和规整规则核对：碰到锁着的元素整批 `locked`（方案是助手写的；视图会先剔掉，这里防并发）。同样整批 `invalid` 的还有改白板标题（`board/meta` 的 `title`，格式适配器的 `refusesProposal`）：编辑器的撤销步骤只装元素和先后，改了退不回来；面板可以改 `order`。`item` 有值时这一版归到那一条；那一条已撤回、批注账读不了都不拦人的提交。
 - 写成后调 `proposals.adopted(文件编号, 方案编号)`，让方案的存储通知开着的页面；采纳本身只在版本记录里（第 15 节）。它出错只留警告，不让提交失败。事后认出来的重交不再调。
 - 同一编号、同样内容（`writes`、`proposal`、`inputs`、`session`；不含依据）再交：回原来的回执，不重复写。内容不同回 409 `operation_reused`。文件已经被移走、载入不了时，只凭版本记录认重交，照样回原来的回执。

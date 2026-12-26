@@ -22,7 +22,7 @@
 
 `page` 上常用的：
 
-- `file()` 是文件现在的整份文字和版本，`shown()` 是画面上那一份（可能是旧版本、试着的一份、还没换上的）。**编号只对 `shown()` 的文字算数**，锚和编号之间用 `page.tools` 换。
+- `file()` 是文件现在的整份文字和版本，`shown()` 是画面上那一份（可能是旧版本、试着的一份、还没换上的）。**编号只对 `shown()` 的文字算数**，锚和编号之间用 `page.tools` 换。要带人去哪一处的，先问 `page.ts` 的 `arrivedAt(page)`：画面到了没有（试着看的也算到了）、照哪一份找，只在那里说。
 - `trial(text | null)` 试着看一份；`look(version | null)` 看旧版本；`again()`、`stop()`；`state()` 跑没跑、为什么没跑（各值见 `runtime/src/capabilities.ts` 的 `PageState`）。
 - 往网页上放东西，按自己的名字放，互不影响：`marks(名字, { draw(shown), press })`、`places(名字, { places(shown), moved })`（跟着滚的位置，页面坐标）、`skin(名字, css)`。`draw`、`places` 是照那一份文字现算的函数，画面换了一份会重算；自己这边变了叫回来的 `again()`。
 - `pins(moved)` 是各路画着的标记说的那几样现在在哪（只有选中了东西时在量），`src/pins.ts` 算出标记占着哪几块，贴着的条照它让开。标记摆在哪几个数在 editor-kit 的 `frame/pins`：一整样的在右上角外面，几个字的在字的右上。

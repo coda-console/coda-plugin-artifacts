@@ -82,7 +82,140 @@ export function steps(h) {
     await h.click(h.IOS ? BUTTON : SHUT); // Mac 上在指的时候右上让开了
     await until('收起来了', async () => !(await panelOpen()));
   }
+  const drawn = async () => (await h.each('.cds-tune-slider-track')).length > 0;
+  /** 网页那块地方底边在哪；面板说的那一段（在网页里，框占满页面的上面，位置就是页面的）。 */
+  const low = () => run("document.querySelector('.hp-page').getBoundingClientRect().bottom - window.__codaArtifacts.chrome.layout.get().covered.bottom");
+  const quote = () => inside("(() => { const { top, bottom } = document.querySelector('#join p').getBoundingClientRect(); return { top, bottom }; })()");
+  const frames = (n) => run(`new Promise((done) => { let left = ${n}; const next = () => ((left -= 1) > 0 ? requestAnimationFrame(next) : done(true)); requestAnimationFrame(next); })`);
+  /**
+   * 块先只有标题，里头晚画出来：标题时露着的那一段被后来的内容盖住。不从点按里打开（点按里 React 当场画完），把 React 排活用的那一条
+   * 消息扣住，数够帧再放行。`meanwhile`：扣着的时候人做什么。回答放行前那一段在哪。
+   */
+  async function lateBlock(full, meanwhile) {
+    await inside(`void scrollBy({ top: document.querySelector('#join p').getBoundingClientRect().bottom - ${full + 20}, behavior: 'instant' })`);
+    await h.sleep(300);
+    const before = await quote();
+    await run(`(() => {
+      const post = MessagePort.prototype.postMessage, held = [];
+      MessagePort.prototype.postMessage = function (...args) { args[0] === null ? held.push(() => post.apply(this, args)) : post.apply(this, args); };
+      window.__late = () => { MessagePort.prototype.postMessage = post; for (const go of held.splice(0)) go(); };
+      window.__codaArtifacts.chrome.open('tune');
+    })()`);
+    try {
+      await until('那一块开了', panelOpen);
+      await frames(40);
+      const bare = { drawn: await drawn(), low: await low(), ...(await quote()) };
+      assert.ok(!bare.drawn && before.bottom > full && before.bottom <= bare.low, `场面没摆出来：整块画出来露到 ${full}，那一段在 ${before.top}～${before.bottom}，${JSON.stringify(bare)}`);
+      assert.ok(Math.abs(bare.top - before.top) < 1, `只有标题时那一段露着，却挪了：${before.top} → ${bare.top}`);
+      await meanwhile?.();
+    } finally {
+      await run('window.__late()');
+    }
+    await until('晚画的内容画出来了', drawn);
+    return before;
+  }
+  /** 面板说的那一段整个露着。回答露到哪；没露着是 null。 */
+  const showsQuote = async () => {
+    const [now, bottom] = [await quote(), await low()];
+    return now.top >= 0 && now.bottom <= bottom ? { ...now, low: bottom } : null;
+  };
   return [
+    {
+      id: 'tune-late', title: '里头的内容画得晚：先只有标题时露着的那一段，画出来盖住了再带过去；这中间人在网页里按过就不带',
+      async run() {
+        await joinPanel();
+        await openPanel();
+        await until('画出来了', drawn);
+        await frames(20);
+        const full = await low();
+        const shut = async () => {
+          await h.click(h.IOS ? BUTTON : SHUT);
+          await until('收起来了', async () => !(await panelOpen()));
+          await frames(10);
+        };
+        await shut();
+        const before = await lateBlock(full);
+        let now;
+        await until('', async () => {
+          now = await quote();
+          return now.top >= 0 && now.bottom <= (await low()) && now.top < before.top - 10;
+        }).catch(async () => {
+          await h.shot('晚画的没带过去');
+          throw new Error(`内容晚画，那一段被盖住没带过去：${before.top} → ${now?.top}，露到 ${await low()}`);
+        });
+        await h.shot('晚画的带过去了');
+        await shut();
+        const stayed = await lateBlock(full, async () => {
+          await h.press(6, 200);
+          await h.sleep(200);
+        });
+        await frames(40);
+        const last = await quote();
+        assert.ok(Math.abs(last.top - stayed.top) < 1, `人按过了还带：${stayed.top} → ${last.top}`);
+        return `${Math.round(before.top)} → ${Math.round(now.top)}，露到 ${Math.round(full)}`;
+      },
+    },
+    {
+      id: 'tune-source', title: '拨着控件点「来自批注：…」：那一段滚到眼前、闪一下，不用先采纳',
+      async run() {
+        const name = await joinPanel();
+        const text = await h.disk(name);
+        await openPanel();
+        await slideTo(0.9);
+        await until('卡片变了', async () => (await round()) > 30);
+        await inside("void scrollTo({ top: 0, behavior: 'instant' })");
+        await until('那一段滚走了', async () => !(await showsQuote()));
+        await h.click('.cds-tune-from');
+        // 旧的毛病是等满 8 秒也不滚：这里的时限要比它短。
+        await until('那一处闪一下', () => run("(__rig.sent.marks?.marks ?? []).some((mark) => mark.tone === 'flash')"), 5000);
+        await h.shot('拨着点来自批注');
+        // 面板还开着的（地方够宽），画面就该还是试着的那一份：这才是要试的场面。窄的点下去就收了面板，换 --size=1200x800 试。
+        const [stays, tried] = [await panelOpen(), await run(`${DESK}.page.shown().trial`)];
+        if (stays) assert.ok(tried, '面板开着，画面却不是试着的那一份');
+        const now = await until('那一段到了眼前', showsQuote, 5000);
+        assert.equal(await h.disk(name), text, '文件没动');
+        return `停在 ${Math.round(now.top)}～${Math.round(now.bottom)}，露到 ${Math.round(now.low)}；面板${stays ? '还开着，画面是试着的' : '点下去就收了'}`;
+      },
+    },
+    {
+      id: 'tune-past', title: '正看着旧版本时点「调整」：等现在的那一份换上来再带，要调的在眼前',
+      async run() {
+        const name = await h.open();
+        const first = await h.disk(name);
+        // 多出高高的一段：编号错开，网页要整页重来，要调的那一段也远远地在下面。
+        await h.agent(name, '<section id="plan">', '<div style="height: 1800px"><p>路线</p><p>装备</p><p>天气</p></div>\n<section id="plan">');
+        await h.showing(await h.disk(name));
+        await h.artifact('propose', { file: name, at: '名额二十个', ...PANEL });
+        await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
+        const versions = () => run(`${DESK}.caps.history.list({ scope: 'all' }).then((all) => all.versions.map((one) => one.n).sort((a, b) => a - b))`);
+        const [oldest] = await until('有两版', async () => { const all = await versions(); return all.length > 1 && all; }, 15_000);
+        await run(`${DESK}.old.show(${oldest})`);
+        await h.showing(first);
+        await frames(30); // 看旧版本自己也会走到第一处不同，等它走完
+        await inside("void scrollTo({ top: 0, behavior: 'instant' })");
+        // 整页重来要的内容先扣着，数够帧再放行：那时外框早让好了地方，画面还是旧版本。
+        let release;
+        const gate = new Promise((done) => { release = done; });
+        h.net.before = async () => (await gate, null);
+        try {
+          await run('void delete __rig.sent.reveal');
+          await openPanel();
+          await until('画出来了', drawn);
+          await frames(60);
+          const [old, asked] = await run(`[${DESK}.page.shown()?.text === ${JSON.stringify(first)}, __rig.sent.reveal ?? null]`);
+          assert.ok(old, '场面没摆出来：画面已经不是旧版本');
+          await h.shot('旧版本上点开调整');
+          assert.equal(asked, null, '对着旧版本就叫它滚了');
+        } finally {
+          h.net.before = async () => null;
+          release();
+        }
+        await h.showing(await h.disk(name));
+        const now = await until('要调的在眼前', showsQuote, 5000);
+        await h.shot('从旧版本过来带到了');
+        return `停在 ${Math.round(now.top)}～${Math.round(now.bottom)}，露到 ${Math.round(now.low)}`;
+      },
+    },
     {
       id: 'tune-drag', title: '开面板拖着看：卡片当场变圆，文件不动，网页不重来、点过的还在',
       async run() {
@@ -116,6 +249,42 @@ export function steps(h) {
         await h.showing(await h.disk(name));
         assert.deepEqual(await inside('[window.mine, parseFloat(getComputedStyle(document.querySelector(".card")).borderTopLeftRadius)]'), [1, px]);
         await h.shot('采纳以后');
+      },
+    },
+    {
+      id: 'tune-race', title: '点了「采纳」、还没交出去，助手先改了同一条声明：不盖它，说一句，画面照新的重算，再点一次才写',
+      async run() {
+        const name = await offered();
+        await openPanel();
+        await until('画出来了', drawn);
+        const commits = () => h.net.paths.filter((path) => path.endsWith('/commit')).length;
+        const words = () => h.each('.cds-tune-button', '(node) => node.disabled ? null : node.innerText');
+        const already = commits();
+        // 网页里没有人自己没存完的字，交之前等的是画面跟上：扣住叫画面换的那几句（只等 2 秒，助手得在这之内写完）。
+        await run(`(() => {
+          const post = MessagePort.prototype.postMessage, held = [];
+          MessagePort.prototype.postMessage = function (...args) { args[0]?.inside?.kind === 'patch' ? held.push(() => post.apply(this, args)) : post.apply(this, args); };
+          window.__patches = { count: () => held.length, go: () => { MessagePort.prototype.postMessage = post; for (const go of held.splice(0)) go(); } };
+        })()`);
+        try {
+          await slideTo(0.9);
+          await until('画面还没跟上，「采纳」点得了', async () => (await run('window.__patches.count()')) > 0 && (await words()).includes('采纳'));
+          await h.click('.cds-tune-button', '采纳');
+          await h.agent(name, 'border-radius: 16px', 'border-radius: 20px');
+          const theirs = await h.disk(name);
+          await until('这一页听到了', () => run(`${DESK}.page.file().text === ${JSON.stringify(theirs)}`));
+          assert.deepEqual([await round(), commits() - already], [16, 0], '场面没摆出来：还没放行就换了画面，或者交出去了');
+        } finally {
+          await run('window.__patches.go()');
+        }
+        await until('说网页刚变了', async () => (await h.each('.cds-tune-block-note')).join().includes('网页刚变了，效果已经重画，再看一眼'));
+        const px = await until('照新的重画了，又点得了', async () => { const px = await round(); return px > 30 && (await words()).includes('采纳') && px; });
+        const kept = await h.disk(name);
+        assert.deepEqual([kept.includes('border-radius: 20px'), commits() - already], [true, 0], '盖掉了助手的');
+        await h.shot('助手先改了同一处');
+        await h.click('.cds-tune-button', '采纳');
+        await until('再点一次写进去了', async () => (await h.disk(name)) === kept.replace('border-radius: 20px', `border-radius: ${px}px`));
+        assert.equal(commits() - already, 1);
       },
     },
     {

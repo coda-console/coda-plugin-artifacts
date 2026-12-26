@@ -10,6 +10,16 @@ import type { PageCapability, PageShown, PageState, PageTools, PageView, PageWhy
 
 export type { Mark, Placed, Rect, Target };
 
+/**
+ * 画面到了没有：是文件现在的那一份，或者正试着看的那一份（它本来就和文件不同）。还停在旧版本、还在换的，回 `null`。
+ * 要带人去哪一处的都先问它，并且照它的文字找：编号只对画面上的那一份算数。
+ */
+export function arrivedAt(page: Pick<Page, 'shown' | 'file'>): PageShown | null {
+  const shown = page.shown();
+  // 试着看的没换上、又说不准框里是什么样的那一会儿，文字是空缺的（见宿主的 page.mjs）。
+  return shown && typeof shown.text === 'string' && (shown.trial || shown.text === page.file().text) ? shown : null;
+}
+
 /** 画在网页上的几处。`press`：人点了标记；`at` 是它在页面上的位置。 */
 export interface MarksSource {
   draw(shown: PageShown): Mark[];
