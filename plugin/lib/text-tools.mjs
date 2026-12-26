@@ -209,8 +209,8 @@ export function createTextTools({ host, buffer, comments }) {
         touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: lineAt(after, now.start) } : { status: 'detached' }) });
         return;
       }
-      // 本来就只是凭相近的字猜的（原来那段可能早删了）、这次又没改到那里：不把猜测存下来。自己这条照实说没了，和信里说的一样。
-      if (found.how === 'fuzzy' && !hit) {
+      // 本来就只是凭相近的字猜的（原来那段可能早删了，猜到的是隔壁）：不把猜测存下来，这次正好改到那里也一样。自己这条照实说没了，和信里说的一样。
+      if (found.how === 'fuzzy') {
         if (isOwn) mine = { status: 'detached', quote: oneLine(anchor.quote, 80) };
         return;
       }

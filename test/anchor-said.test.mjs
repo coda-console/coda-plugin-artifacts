@@ -36,6 +36,10 @@ test('很长的原话只记开头，后面改了照样认得出；引文加原�
   assert.equal(saidBefore(a, `${long.slice(0, -1)}丙`), a.said);
 });
 
+test('白板的锚不另记当初的前后文', () => {
+  assert.equal(step(make('我们打算下周三发版', '下周三'), '我们打算下周三发版', '我们打算尽快发版').home, undefined);
+});
+
 test('认不出的记成改掉了；以后别处写进同样的字不认过去', () => {
   const a = make('待定', '待定');
   const lost = step(a, '待定', '');

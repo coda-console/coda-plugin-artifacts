@@ -9,7 +9,7 @@ import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
 import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
-import { locateLine as locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { locateLine as locate, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { failRename } from './support/faults.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
 
@@ -307,6 +307,111 @@ test('锚：批注写下以后才照着抄出来的一行——原来那行删�
   await env.comments.reply(env.id, own.id, '再看一眼');
   await env.comments.send(env.id, own.id, { session: 's1' });
   assert.match(env.mock.told.at(-1).text, /定不到位置；原引文「每人每月 30 元」；凭相近的字猜，可能是第 3 行「每人每月 30 元」，不一定是它/);
+});
+
+// 自己这条：说的那段删了（或换了地方），照 `edits` 或整份重写写进去之后，回答和账上各是什么。
+async function handled(t, before, quote, ...steps) {
+  const env = await start(t, before);
+  const own = await comment(env, quote);
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  let done;
+  for (const step of steps) {
+    const { hash } = await env.read();
+    done = await env.write({ item: own.id, ...(typeof step === 'string' ? { hash, content: step } : { edits: [step] }) });
+  }
+  const now = await env.comments.thread(env.id, own.id);
+  return { env, own, status: done.anchor.status, quote: done.anchor.quote, kept: JSON.stringify(now.location) === JSON.stringify(own.location), says: await anchorText(env, own) };
+}
+
+test('锚：一处替换盖住同一段里挨着的两句（同一行里的两格），删一句、另一句补半句——删的那句说没了，账不动，恢复后回到原处', async (t) => {
+  const [name, minutes, server] = ['客户的名字不要写进公开的文档。', '会议纪要当天发出来。', '服务器每周重启一次。'];
+  const longer = '客户的名字不要写进公开的文档，电话也不要写。';
+  const cells = (one, other) => `| 甲 | ${one} | ${other} |`;
+  const table = (row) => `| 名 | 说明 | 备注 |\n| - | - | - |\n${row}\n`;
+  for (const [before, edit] of [
+    [`${name}${minutes}${server}\n`, { old: `${name}${minutes}`, new: longer }],
+    [`${name}${minutes}${server}\n`, { old: `${name}${minutes}${server}`, new: `${longer}${server}` }],
+    [table(cells(name, minutes)), { old: `${name} | ${minutes}`, new: `${longer} | ` }],
+  ]) {
+    const got = await handled(t, before, '会议纪要当天发出来', edit);
+    assert.deepEqual([got.status, got.quote, got.kept, got.says], ['detached', '会议纪要当天发出来', true, null], edit.new);
+    await person(got.env, before);
+    assert.equal(await anchorText(got.env, got.own), '会议纪要当天发出来');
+  }
+  // 只换了它这一句：指明的就是它，照旧跟过去，哪怕一个字也不像。
+  const own = await handled(t, `${name}${minutes}${server}\n`, '会议纪要当天发出来', { old: minutes, new: '散会就写好放进文件夹。' });
+  assert.deepEqual([own.status, own.quote], ['followed', '散会就写好放进文件夹']);
+  // 两句一起换、各改了几个字：跟到自己那一句。
+  const both = await handled(t, `${name}${minutes}${server}\n`, '会议纪要当天发出来', { old: `${name}${minutes}`, new: '客户的名字和电话不要写进公开的文档。会议纪要当天就发出来。' });
+  assert.deepEqual([both.status, both.quote], ['followed', '会议纪要当天就发出来']);
+});
+
+test('锚：处理同一条时先删掉那一行，再改隔壁长得像的一行——还是说没了，账不换成隔壁那一行', async (t) => {
+  for (const row of [(day) => `- 每${day}交一次周报\n`, (day) => `| 每${day}交一次周报 | 甲 |\n`]) {
+    const before = `${row('周五')}${row('周一')}`;
+    const got = await handled(t, before, '每周五交一次周报', { old: row('周五'), new: '' }, { old: row('周一'), new: row('周一上午') });
+    assert.deepEqual([got.status, got.quote, got.kept], ['detached', '每周五交一次周报', true]);
+    await person(got.env, before);
+    assert.equal(await anchorText(got.env, got.own), '每周五交一次周报');
+  }
+});
+
+test('锚：整份重写时那一句原样挪了地方，原处换成一句新的——跟着那句走，不跟到新写的上', async (t) => {
+  const quote = '有人请假要提前两天说';
+  for (const [before, after] of [
+    [`预算三万以内。检查完再发。${quote}。\n`, `${quote}。预算三万以内。检查完再发。合同放档案室。\n`],
+    [`# 说明\n\n预算三万以内。\n\n检查完再发。\n\n${quote}。\n`, `# 说明\n\n${quote}。\n\n预算三万以内。\n\n检查完再发。\n\n合同放档案室。\n`],
+  ]) {
+    const got = await handled(t, before, quote, after);
+    assert.notEqual(got.status, 'detached');
+    assert.deepEqual([got.quote, got.says], [quote, quote]);
+  }
+});
+
+test('锚：一段里两句对调——两句都还在，各跟到自己那一句；同一句在那段里有两份、删掉一份的，分不清就说没了', async (t) => {
+  const [one, other] = ['会议纪要当天发出来', '服务器每周重启一次'];
+  const before = `${one}。${other}。\n`;
+  for (const quote of [one, other]) {
+    const got = await handled(t, before, quote, `${other}。${one}。\n`);
+    assert.deepEqual([got.quote, got.says], [quote, quote]);
+    assert.notEqual(got.status, 'detached');
+  }
+  const twice = await handled(t, `${one}。${other}。${one}。\n`, one, `${other}。${one}。\n`);
+  assert.deepEqual([twice.status, twice.kept], ['detached', true]);
+  const near = '会议纪都当天发出来';
+  const mixed = await handled(t, `${one}。${other}。${near}。${other}。\n`, other, `${one}。${near}。${other}。${other}。\n`);
+  assert.deepEqual([mixed.status, mixed.kept], ['detached', true]);
+});
+
+test('锚：说的那句改写过，再恢复那一版——回到原句；连着改写几回、旁边也换过一样；中间没恢复时照旧指着改写成的', async (t) => {
+  const quote = '有人请假要提前两天说';
+  const before = `# 说明\n\n预算三万以内。\n\n${quote}。\n\n检查完再发。\n`;
+  for (const steps of [
+    [[quote, '休假走线上申请']],
+    [[quote, '休假走线上申请'], ['预算三万以内', '花多少先问一声'], ['检查完再发', '发之前找人看'], ['休假走线上申请', '出差的票由行政统一订']],
+  ]) {
+    const env = await start(t, before);
+    const at = before.indexOf(quote);
+    const own = await env.comments.create(env.id, { anchor: '', label: quote, location: { text: saying(makeAnchor(before, at, at + quote.length), quote) }, text: '改一下' });
+    await env.comments.send(env.id, own.id, { session: 's1' });
+    await env.read();
+    for (const [old, now] of steps) await env.write({ item: own.id, edits: [{ old, new: now }] });
+    assert.equal(await anchorText(env, own), steps.at(-1)[1]);
+    await env.buffer.restore(env.id, { version: 1, actor: 'person', session: 's1' });
+    assert.equal(await textNow(env), before);
+    assert.equal(await anchorText(env, own), quote);
+  }
+  // 助手自己整份写回去、原处同时换成别的句子：账上也换回原句，不换成原处那一句。
+  const env = await start(t, before);
+  const at = before.indexOf(quote);
+  const own = await env.comments.create(env.id, { anchor: '', label: quote, location: { text: saying(makeAnchor(before, at, at + quote.length), quote) }, text: '改一下' });
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  await env.read();
+  await env.write({ item: own.id, edits: [{ old: quote, new: '出差的票由行政统一订' }] });
+  await env.write({ item: own.id, edits: [{ old: '预算三万以内。\n\n', new: '' }, { old: '检查完再发', new: '周末不发版' }] });
+  const { hash } = await env.read();
+  const done = await env.write({ item: own.id, hash, content: before });
+  assert.deepEqual([done.anchor.quote, await anchorText(env, own)], [quote, quote]);
 });
 
 test('写入途中同一会话的另一次写插进来：照新内容重来，两边的字都在；一直在变就放弃；人插进来的回 stale', async (t) => {

@@ -5,7 +5,7 @@
 // - 它自己那一行里，或者
 // - 没有主的一行里（这次新写出来的，可以算它改写成的），或者
 // - 并进了别的行、可字还是它自己的那几个里。
-// 都没有就是删掉了。行认准了，在那一行里再按句（表格按格）认一遍。
+// 都没有就是删掉了。行认准了，在那一行里再按句（表格按格）认一遍。它自己那一行挪走了的，原处没有主的新行不算它。
 import { lineage, lines, mapEnd, mapStart, textHunks, tokens } from './diff.mjs';
 
 const CLOSE = 0.4; // 对着的两行有这么像，就是同一行改了几个字
@@ -47,21 +47,22 @@ const spread = (parts) => {
   return parts.map((text) => ({ text, start: at, end: (at += text.length), wordy: words(text).length > 0 }));
 };
 const rows = (text) => spread(lines(text));
+const isRow = (text) => /^\s*\|/.test(text); // 表格的一行
 /** 一行里的句子；表格的一行是一格一格的。 */
-const sentences = (text) => spread(text.match(/^\s*\|/.test(text) ? /[^|]*\||[^|]+$/g : /(?:[^。！？；!?;.]|[!?;.](?!\s))*(?:[。！？；]+|[!?;.](?=\s))[”’」』）)]*|(?:[^。！？；!?;.]|[!?;.](?!\s))+$/g) ?? []);
+const sentences = (text) => spread(text.match(isRow(text) ? /[^|]*\||[^|]+$/g : /(?:[^。！？；!?;.]|[!?;.](?!\s))*(?:[。！？；]+|[!?;.](?=\s))[”’」』）)]*|(?:[^。！？；!?;.]|[!?;.](?!\s))+$/g) ?? []);
 
 /**
  * 旧的每一项成了新的哪一项：`to`（-1 是没有着落）、`from`（新的每一项原来是谁，-1 是没有主的）；`inOrder` 是先后没变的那些，不含挪走的。
- * 改动太大比不过来回答 null。
+ * 改动太大比不过来回答 null。`theirs`：新的里已经知道是别人的那几项，不和谁对。
  */
-function family(a, b) {
+function family(a, b, theirs = null) {
   const like = likeness();
   const [olds, news] = [a, b].map((list) => list.map((one) => one.text));
   const close = (one, other) => {
     const value = like(one, other);
     return value >= CLOSE ? value : 0;
   };
-  const inOrder = lineage(olds, news, close);
+  const inOrder = lineage(olds, news, close)?.map((j) => (j >= 0 && theirs?.(news[j]) ? -1 : j)) ?? null;
   if (inOrder === null) return null;
   const to = [...inOrder];
   const from = new Array(b.length).fill(-1);
@@ -69,7 +70,7 @@ function family(a, b) {
   const pair = (i, j) => {
     if (to[i] < 0 && from[j] < 0) [to[i], from[j]] = [j, i];
   };
-  const left = () => [a.flatMap((one, i) => (one.wordy && to[i] < 0 ? [i] : [])), b.flatMap((one, j) => (one.wordy && from[j] < 0 ? [j] : []))];
+  const left = () => [a.flatMap((one, i) => (one.wordy && to[i] < 0 ? [i] : [])), b.flatMap((one, j) => (one.wordy && from[j] < 0 && !theirs?.(one.text) ? [j] : []))];
   let [lost, fresh] = left();
   // 挪走的：一字不差的先认，再认改过几个字的。
   for (const i of lost) for (const j of fresh) if (olds[i].trim() === news[j].trim()) pair(i, j);
@@ -99,16 +100,16 @@ export function fate(before, after, was, found, pieces = []) {
 
 // 一次改动要问好几条批注：整份按行比过的记着最近一次。
 let latest = null;
-function compared(before, after, split) {
+function compared(before, after, split, theirs) {
   if (split === rows && latest?.before === before && latest.after === after) return latest;
   const [a, b] = [split(before), split(after)];
-  const one = { before, after, a, b, kin: family(a, b) };
+  const one = { before, after, a, b, kin: family(a, b, theirs) };
   if (split === rows) latest = one;
   return one;
 }
 
-function trace(before, after, was, found, { pieces, quote, split }) {
-  const { a, b, kin } = compared(before, after, split);
+function trace(before, after, was, found, { pieces, quote, split, theirs = null }) {
+  const { a, b, kin } = compared(before, after, split, theirs);
   const touching = (list, span) => list.flatMap((one, n) => {
     const { start, end } = common(one, span);
     const text = end > start && one.wordy ? words((list === a ? before : after).slice(start, end)) : [];
@@ -118,26 +119,43 @@ function trace(before, after, was, found, { pieces, quote, split }) {
   if (mine.length === 0 || !kin) return found;
   const [first, last] = [mine[0], mine.at(-1)];
   const isMine = (n) => n >= first && n <= last;
+  const own = before.slice(was.start, was.end).trim();
+  const count = (text) => text.split(own).length - 1;
+  const standing = found !== null && after.slice(found.start, found.end).trim() === own && count(before) === 1 && count(after) === 1;
   // 新的第 n 项里的这几个字能不能算它的。
   const fits = ({ n, text }) => {
+    if (theirs?.(b[n].text)) return false;
+    // 并进了别的行、那一行里又有一句很像的：原话一字不差就在换算到的地方，前后都只有这一份，就是它。
+    if (standing) return true;
     const owner = kin.from[n];
     return owner < 0 || isMine(owner) || (borrowed(text, quote) >= 0.6 && borrowed(text, quote) > borrowed(text, words(a[owner].text)));
   };
-  const mineOnly = (piece) => a.every((one, n) => !one.wordy || isMine(n) || !meets(one, { start: piece.oldStart, end: piece.oldEnd }));
+  // 这一处有没有盖住别人的字：别的行，或者同一行里别的句子（表格是别的格）。盖住了就说不准换的是谁，照下面的认。
+  const beside = mine.length === 1 ? sentences(a[first].text).map((one) => ({ ...one, start: a[first].start + one.start, end: a[first].start + one.end })).filter((one) => !meets(one, was)) : [];
+  const mineOnly = (piece) => [...a.filter((one, n) => !isMine(n)), ...beside].every((one) => !one.wordy || !meets(one, { start: piece.oldStart, end: piece.oldEnd }));
   if (pieces.some((piece) => piece.oldStart < was.end && piece.oldEnd > was.start && mineOnly(piece) && filled(after, { start: piece.newStart, end: piece.newEnd }))) return found;
-  const settle = (span) => narrow(before, after, was, span, { a, b, mine, quote, split });
+  const settle = (span) => narrow(before, after, was, span, { a, b, kin, mine, quote, split });
 
   const homes = mine.map((n) => kin.to[n]).filter((n) => n >= 0);
   const landed = filled(after, found) ? touching(b, found) : [];
   const kept = landed.filter(fits);
   if (homes.length > 0) {
-    if (kept.length > 0 && (homes.some((n) => kept.some((one) => one.n === n)) || kept.length === landed.length)) return settle(clip(b, kept, found));
+    // 换算到了没有主的几行上（拆成了两行）也算。除非那几个字还在自己那一行里、或者更像是在那里（那一行挪走了），换算到的地方又没有原话：
+    // 那几行就是原处新写的，和它没关系。一样的话本来有几份、现在少了的不这样看：剩下的可能是另一份。
+    const stands = (list) => list.some((n) => b[n].text.includes(own));
+    const share = (list) => borrowed(quote, list.flatMap((n) => words(b[n].text)));
+    const there = kept.map((one) => one.n);
+    const stayed = () => !stands(there) && (stands(homes) ? count(after) >= count(before) : share(homes) >= CLOSE && share(there) < CLOSE);
+    if (kept.length > 0 && (homes.some((n) => there.includes(n)) || (kept.length === landed.length && !stayed()))) return settle(clip(b, kept, found));
     // 换算到了别的行上：就在它自己那一行里比一遍。
     const [from, to] = [mine.find((n) => kin.to[n] >= 0), Math.min(...homes)];
     const hunks = textHunks(a[from].text, b[to].text);
     const start = b[to].start + mapStart(hunks, Math.max(0, was.start - a[from].start));
     const end = b[to].start + mapEnd(hunks, Math.min(a[from].text.trimEnd().length, was.end - a[from].start));
-    return filled(after, { start, end }) ? settle({ start, end }) : null;
+    if (filled(after, { start, end })) return settle({ start, end });
+    // 按字比，那一句是没了；几句换了先后时它其实还在：按句再认。那一行里有两份一样的不认，说不准剩下的是哪一份。
+    if (split !== rows || mine.length !== 1 || count(a[from].text) !== 1) return null;
+    return within({ a, b, kin }, from, to, was, null, quote);
   }
   if (kept.length === 0) return null;
   // 没有着落：看同一片里新写出来的几行够不够分。旧的几行都没有着落、新的又比它们少，分不清是哪一行改写成的、哪一行删了，
@@ -163,16 +181,31 @@ function between(inOrder, first, last, length) {
   return { low, high, from: low < 0 ? -1 : inOrder[low], to: high < inOrder.length ? inOrder[high] : length };
 }
 
+/**
+ * 旧的第 `from` 行成了新的第 `to` 行：在这一行里按句（表格按格）认。`found` 是换算到的地方，可以是 null。
+ * 别的旧行并进来的句子不是没有主的：它们在旧文字里原样有，只是不在这一行。这一行里也有一样的一句时看份数：新的里不多出来，就都是人家的。
+ */
+function within({ a, b, kin }, from, to, was, found, quote) {
+  const [row, home] = [a[from], b[to]];
+  const spoken = (text) => sentences(text).filter((one) => one.wordy).map((one) => one.text.trim());
+  const count = (list, text) => list.filter((one) => one === text).length;
+  const joined = isRow(home.text) ? [] : a.filter((one, n) => n !== from && one.wordy && (kin.to[n] < 0 || kin.to[n] === to));
+  const said = joined.length > 0 ? spoken(home.text) : [];
+  const [mine, their] = [spoken(row.text), joined.filter((one) => said.some((text) => one.text.includes(text))).flatMap((one) => spoken(one.text))];
+  const others = new Set(said.filter((text) => their.includes(text) && (!mine.includes(text) || count(said, text) <= count(their, text))));
+  const inRow = (one, span) => ({ start: Math.max(0, span.start - one.start), end: Math.min(one.text.length, span.end - one.start) });
+  const theirs = others.size > 0 ? (text) => others.has(text.trim()) : null;
+  const inside = trace(row.text, home.text, inRow(row, was), found && inRow(home, found), { pieces: [], quote, split: sentences, theirs });
+  return inside && { start: home.start + inside.start, end: home.start + inside.end };
+}
+
 /** 行认准了，指着的只是那一行里的几个字时，在那一行里按句再认一遍。 */
-function narrow(before, after, was, span, { a, b, mine, quote, split }) {
+function narrow(before, after, was, span, { a, b, kin, mine, quote, split }) {
   if (split !== rows || mine.length !== 1) return span;
   const row = a[mine[0]];
   const start = Math.max(was.start, row.start);
   const end = Math.min(was.end, row.end);
   if (words(row.text).length === words(before.slice(start, end)).length) return span;
-  const homes = b.filter((one) => meets(one, span));
-  if (homes.length !== 1) return span;
-  const [home] = homes;
-  const inside = trace(row.text, home.text, { start: start - row.start, end: end - row.start }, { start: Math.max(0, span.start - home.start), end: Math.min(home.text.length, span.end - home.start) }, { pieces: [], quote, split: sentences });
-  return inside && { start: home.start + inside.start, end: home.start + inside.end };
+  const homes = b.flatMap((one, n) => (meets(one, span) ? [n] : []));
+  return homes.length === 1 ? within({ a, b, kin }, mine[0], homes[0], was, span, quote) : span;
 }

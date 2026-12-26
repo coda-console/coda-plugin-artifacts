@@ -140,6 +140,67 @@ test('表格两行同一格的字一样，删了批注那一行以后重新打�
   assert.deepEqual(tracker.settle(text), []);
 });
 
+test('别人删掉那一句，挨着的一句开头是同样的字：不指着隔壁那几个字，也不存；人自己打字照旧', () => {
+  const doc = '# 发布\n\n可以发布了。可以发布了吗。\n';
+  for (const after of ['# 发布\n\n可以发布了吗。\n', '# 发布\n\n可以发布了吗。再等等。\n']) {
+    const one = start('可以发布了', doc);
+    one.become(after, false);
+    assert.equal(one.says(), null);
+    assert.deepEqual(one.tracker.settle(one.text), []);
+    assert.equal(one.says(), null);
+    one.become(doc, false);
+    assert.deepEqual(one.tracker.settle(one.text), []);
+    assert.equal(one.tracker.at('a').from, doc.indexOf('可以发布了'), '恢复后回到原处');
+  }
+  // 批注写下以后才添的隔壁那句（账上不知道有两处）、前面一长段没变：一样说没了。
+  const long = '# 发布\n\n先把改动过一遍，再跑一遍检查，确认日志里没有报错，然后告诉值班的同事。';
+  const early = start('可以发布了', `${long}可以发布了。\n`);
+  early.become(`${long}可以发布了。可以发布了吗。\n`, false, [{ oldStart: early.text.length - 1, oldEnd: early.text.length - 1, newStart: early.text.length - 1, newEnd: early.text.length + 6 }]);
+  early.tracker.settle(early.text);
+  early.become(`${long}可以发布了吗。\n`, false);
+  assert.equal(early.says(), null);
+  assert.deepEqual(early.tracker.settle(early.text), []);
+  assert.equal(early.says(), null);
+  // 紧挨着引文添字、改字：不是删掉，照旧指着原来那几个字。
+  for (const byPerson of [true, false]) {
+    const one = start('可以发布了', doc);
+    one.become(doc.replace('可以发布了。', '现在可以发布了！'), byPerson);
+    assert.equal(one.says(), '可以发布了');
+    one.tracker.settle(one.text);
+    assert.equal(one.says(), '可以发布了');
+  }
+});
+
+test('别人把那一句原样挪了地方：指着挪过去的那句，停下来也不丢，旧锚认不出了就存一次', () => {
+  const [one, other] = ['会议纪要当天发出来。', '服务器每周重启一次。'];
+  for (const [doc, after] of [[`${one}${other}\n`, `${other}${one}\n`], [`- 图片放好\n- ${one}\n- ${other}\n- 先看首页\n`, `- 图片放好\n- ${other}\n- ${one}\n`]]) {
+    for (const quote of ['会议纪要当天发出来', '服务器每周重启一次']) {
+      const page = start(quote, doc);
+      page.become(after, false);
+      assert.equal(page.says(), quote);
+      for (const { to } of page.tracker.settle(page.text)) assert.equal(tools.locate(after, to)?.from, after.indexOf(quote));
+      assert.equal(page.says(), quote);
+      assert.deepEqual(page.tracker.certain('a', page.text), range(after, quote));
+    }
+  }
+});
+
+test('开着页时说的那句被改写过，再恢复那一版（别处也一起变了）：指回原句，不用重新打开', () => {
+  const [quote, head] = ['会议纪要当天发出来', '# 说明\n\n'];
+  const doc = `${head}先看首页。\n\n${quote}。\n\n有人请假要提前两天说。\n\n检查完再发。\n`;
+  const page = start(quote, doc);
+  page.change(quote, '出差的票由行政统一订');
+  const [{ to }] = page.tracker.settle(page.text);
+  page.tracker.hold([{ id: 'a', anchor: to }], page.text);
+  page.become(`${head}先看首页。\n\n库存低于五十件时要提醒采购。\n\n出差的票由行政统一订。\n\n检查完再发。\n`, false);
+  page.tracker.settle(page.text);
+  assert.equal(page.says(), '出差的票由行政统一订');
+  page.become(doc, false);
+  assert.equal(page.says(), quote);
+  page.tracker.settle(page.text);
+  assert.equal(page.says(), quote);
+});
+
 test('助手改到引文上：先跟着，核对时认得出就留、认不出就脱锚，都不由这边存', () => {
   const near = start('备份大约要十分钟');
   near.become(near.text.replace('十分钟', '二十分钟'), false);
