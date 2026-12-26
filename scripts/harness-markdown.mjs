@@ -231,8 +231,8 @@ async function visit(path, { dark = false } = {}) {
   frame = await until('视图的框', () => page.frame(), 60_000);
   await until('视图载入', () => ev('document.readyState === "complete"'), 60_000);
 }
-/** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。 */
-const go = (path, session = SESSION) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path } })} }, '*')`);
+/** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。`opening`：人每点开一次换一个的编号，旧客户端不给。 */
+const go = (path, session = SESSION, opening = undefined) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path }, opening })} }, '*')`);
 
 const status = () => ev(`document.querySelector('.ca-status').textContent`);
 const text = () => ev(`[...document.querySelectorAll('.cm-content .cm-line')].map((line) => line.textContent).join('\\n')`);
@@ -962,6 +962,32 @@ check('refused', '打不开的文件：写明原因，留在首页，可以换�
   await shownIs('来了\n');
   assert.equal(await name(), '没有这份');
   return said;
+});
+
+check('click-again', '同一份再点一次：回了首页的、上次没打开成的都打开，正开着的不重来；不是人点的重发不把人从首页拉走', async () => {
+  const [name, missing] = [at('again.md'), at('还没有.md')]; // 客户端给的是绝对路径
+  await writeFile(name, DOC);
+  await visit(name);
+  await shownIs(DOC);
+  await ev('void (window.__was = window.__codaArtifacts)');
+  const home = () => ev(`!document.getElementById('ca-entry').hidden`);
+  await go(name, SESSION, 2);
+  await sleep(200);
+  assert.ok(await ev('window.__was === window.__codaArtifacts'), '正开着，又重来了一遍');
+  await saved();
+  await switchFile();
+  await homeAgain();
+  await go(name, SESSION, 2);
+  await sleep(200);
+  assert.ok(await home(), '不是人点的，把人从首页拉走了');
+  await go(name, SESSION, 3);
+  await shownIs(DOC);
+  await rm(missing, { force: true });
+  await go(missing, SESSION, 4);
+  await until('写明原因', () => ev(`!document.getElementById('ca-entry').hidden && Boolean(document.querySelector('.ca-files-fault')?.textContent)`));
+  await writeFile(missing, '来了\n');
+  await go(missing, SESSION, 5);
+  await shownIs('来了\n');
 });
 
 // ---- 首页：白板和文档都从这里进 ----

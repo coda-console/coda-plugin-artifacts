@@ -50,6 +50,7 @@ export const QUICK_STEPS = {
       'remark-follow', // 批注跟着字走
       'offline', // 断线接着打字，连上后补齐
       'switch', // 最后几个字没存就换文件，内容不丢
+      'click-again', // 从会话里再点一次同一份，打得开
       'versions', // 版本里回到这一版
       'panel', // 调整面板看效果、采纳、写进文件
       'focus-put-away', // 助手问得到选着的；指的亮得出来，收得掉

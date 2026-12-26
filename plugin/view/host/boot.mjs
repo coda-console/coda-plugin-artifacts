@@ -125,7 +125,7 @@ if (nativeBack) window.coda.on('back', (event) => {
   if (!shown?.back(event?.steps)) declareBack(true);
 });
 
-bindContexts(window.coda, async ({ session, path, home, switched, fallback, via, go, generation, signal, current, setLeave }) => {
+bindContexts(window.coda, async ({ session, path, home, switched, fallback, via, go, at, generation, signal, current, setLeave }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
   const trace = { ...platform, format: null, marks: { start: performance.now() } };
   window.__codaArtifacts = trace;
@@ -195,6 +195,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
         } catch (error) {
           // 退回首页：栏上不留这个文件的叫法。
           if (current()) shell.setFormat(trace.format = null);
+          at(null);
           throw error;
         }
         // 记不下只是下次要从首页选，所以不等它。
@@ -208,6 +209,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
     const arrival = trail.arrived(meta.path, via, switched ? path : undefined);
     declareBack();
     shell.setFile(meta.path, meta.id);
+    at(meta.path);
     shell.setSessions(() => call('boards/sessions', { session, id: meta.id }, { signal }));
     trace.sync = db.sync;
     Object.assign(trace, format.inspect({ path: meta.path, documents: db.initial.documents }));
