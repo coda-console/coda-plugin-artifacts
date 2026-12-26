@@ -110,11 +110,11 @@ function findMessage(thread, messageId) {
   if (!found) throw new BufferError('not_found', `没有这条批注：${messageId}`);
   return found;
 }
-// 只在账里、交给界面和工具的线程不带的：线程上的 panelId（它现在带哪块可调面板，进程死在面板记录和批注账两次写之间时靠它认，proposals.mjs），
+// 只在账里、交给界面和工具的线程不带的：线程上的 panelId（它现在带哪块可调面板，进程死在面板记录和批注账两次写之间时靠它认，proposals.mjs）、movedAt（人什么时候把它拖到了别处，见 move），
 // 每一句上的 operation（写下它的那次请求，见 postedBy）。
 const shownThread = (value) => {
   if (!value?.messages) return value;
-  const { panelId: _panelId, ...thread } = value;
+  const { panelId: _panelId, movedAt: _movedAt, ...thread } = value;
   return { ...thread, messages: thread.messages.map(({ operation: _operation, ...said }) => said) };
 };
 /**
@@ -1042,6 +1042,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         return one;
       }),
     // `from`、`was`：挪之前的锚、位置；给了而现在已经不是它，就不挪。锚在一段文字上的（锚是空串）靠 `was` 认。
+    // 都没给的是人自己拖的，记下时刻：自动跟着内容挪的不算有人动过，这种算（carry.mjs 的 printOf）。
     move: (id, threadId, anchor, place, from, was) =>
       change(id, (threads) => {
         const one = find(threads, threadId);
@@ -1049,6 +1050,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         if (was !== undefined && !isDeepStrictEqual(one.location, was)) throw new BufferError('conflict', '这条批注的位置在别处改过了，没有挪动');
         one.anchor = field(anchor, 'anchor');
         if (place !== undefined) one.location = location(place);
+        if (from === undefined && was === undefined) one.movedAt = new Date().toISOString();
         return one;
       }),
     remove: (id, threadId, messageId) => enqueue(id, async () => {

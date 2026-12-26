@@ -7,14 +7,16 @@ const answer = (value, status = 200) => new Response(JSON.stringify(value), { st
 /** `reply(方法)` 回答模块说什么。 */
 function desk(t, reply) {
   const asked = [];
+  const sent = [];
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
     const method = init.method ?? 'GET';
     asked.push(method);
+    if (method === 'POST') sent.push(JSON.parse(init.body));
     return reply(method, asked.length);
   });
   const rows = [];
   const carry = createCarry({ id: 'f1', signal: new AbortController().signal, changed: () => rows.push(carry.row()) });
-  return { carry, rows, asked };
+  return { carry, rows, asked, sent };
 }
 
 test('有几条说几条，没有的不说', () => {
@@ -50,6 +52,25 @@ test('没接上：原地说原因；还有得接就还能点，没有了只剩�
   assert.deepEqual(carry.row(), { text: '那边或这里刚有变化，接不上了' });
   await carry.ask();
   assert.equal(carry.row(), undefined);
+});
+
+test('点的是这一行说的那一份；这当口换成了另一份：不说原因，直接说现在的，再点接的是它', async (t) => {
+  let found = { from: 'a', threads: 1, versions: 2 };
+  const { carry, sent } = desk(t, (method) => {
+    if (method === 'GET') return answer({ found });
+    if (sent.length > 1) return answer({});
+    found = { from: 'b', threads: 5, versions: 0 };
+    return answer({ error: { code: 'conflict', message: '那边或这里刚有变化，接不上了' } }, 409);
+  });
+  await carry.ask();
+  const { go } = carry.row();
+  await go();
+  assert.equal(carry.row().text, '另一个会话里还有 5 条批注');
+  await carry.row().go();
+  assert.deepEqual(sent, [{ from: 'a' }, { from: 'b' }]);
+  assert.equal(carry.row(), undefined);
+  await go(); // 旧的那颗再点没用
+  assert.equal(sent.length, 2);
 });
 
 test('没听到准话：照现在还有没有说', async (t) => {

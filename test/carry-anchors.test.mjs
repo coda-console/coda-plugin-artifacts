@@ -110,7 +110,7 @@ test('开着的页面点了「接过来」：重取的字和清单是接来那�
   t.after(() => page.sync.dispose());
   assert.deepEqual((await env.get('comments')).threads, []);
   const before = page.sync.base();
-  assert.equal((await request(env.handler, 'POST', `/files/${env.ids.s2}/carry`)).status, 200);
+  assert.equal((await request(env.handler, 'POST', `/files/${env.ids.s2}/carry`, { from: env.ids.s1 })).status, 200);
   const { epoch, seq } = await env.get('snapshot');
   page.sync.remote({ epoch, seq }); // 重新连上时听到的
   await waitFor(() => page.sync.base().epoch === epoch);

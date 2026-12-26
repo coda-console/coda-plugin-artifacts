@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
+import { createProposals } from '../plugin/lib/proposals.mjs';
 import { fileIdOf } from '../plugin/lib/files.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { seenFor } from '../plugin/lib/seen.mjs';
@@ -37,6 +38,10 @@ async function desk(t, { name = 'notes.md', project } = {}) {
   };
   await env.boot();
   t.after(() => env.buffer.close().catch(() => {}));
+  env.join = (session, dir) => { // 又一个检出
+    threads[session] = workspaceOf(dir);
+    env.ids[session] = fileIdOf(dir, name);
+  };
   env.open = (session) => env.buffer.open({ session, path: name });
   env.fileOf = (session) => join(session === 's1' ? old : here, name);
   env.linesOf = (session) => readLines(join(state, 'files', env.ids[session], 'ops.jsonl'));
@@ -59,8 +64,9 @@ async function desk(t, { name = 'notes.md', project } = {}) {
   env.replaced = () => readdir(join(state, 'replaced')).catch(() => []);
   return env;
 }
-const click = (env) => request(env.handler, 'POST', `/files/${env.ids.s2}/carry`);
-const offered = async (env) => (await (await request(env.handler, 'GET', `/files/${env.ids.s2}/carry`)).json()).found;
+const offered = async (env, session = 's2') => (await (await request(env.handler, 'GET', `/files/${env.ids[session]}/carry`)).json()).found;
+/** 照那一行说的点一下（`from` 不给就先问一次）。 */
+const click = async (env, session = 's2', from) => request(env.handler, 'POST', `/files/${env.ids[session]}/carry`, { from: from ?? (await offered(env, session))?.from ?? '没有' });
 
 for (const name of NAMES) {
   test(`${name}：目录没了，打开同一个文件就接上；两边一个字节不变，接着能批、能改、能恢复旧版`, async (t) => {
@@ -132,7 +138,7 @@ test('自动接还是等人点：没了的自动接，除非这里还是它起�
     await writeFile(env.fileOf('s2'), { final, start: START, other: `${final}合并时又添的\n` }[here]);
     await env.open('s2');
     assert.deepEqual(await env.listed('s2'), auto ? ['一条'] : [], what);
-    assert.deepEqual(await offered(env), auto ? null : { threads: 1, versions: wrote ? 2 : 1 }, what);
+    assert.deepEqual(await offered(env), auto ? null : { from: env.ids.s1, threads: 1, versions: wrote ? 2 : 1 }, what);
     if (auto) continue;
     const before = await readFile(env.fileOf('s2'), 'utf8');
     assert.equal((await click(env)).status, 200, what);
@@ -151,7 +157,7 @@ test('那边只在外面改过、没经过这里写的，字没合并过来：�
   await env.leave();
   await env.open('s2');
   assert.deepEqual(await env.listed('s2'), []);
-  assert.deepEqual(await offered(env), { threads: 1, versions: 1 });
+  assert.deepEqual(await offered(env), { from: env.ids.s1, threads: 1, versions: 1 });
 });
 
 test('不接：别的项目、没有项目、两边都动过、上一份读不懂、目录没权限看', async (t) => {
@@ -197,7 +203,7 @@ test('不接：别的项目、没有项目、两边都动过、上一份读不�
   await writeFile(locked.fileOf('s2'), '不一样\n');
   await locked.open('s2');
   assert.deepEqual(await locked.listed('s2'), [], '看不了不等于没了');
-  assert.deepEqual(await offered(locked), { threads: 1, versions: 2 });
+  assert.deepEqual(await offered(locked), { from: locked.ids.s1, threads: 1, versions: 2 });
   await chmod(parent, 0o700);
 });
 
@@ -398,7 +404,7 @@ test('换的当口正在写批注：照新的重来一次，不盖掉接来的�
     await env.open('s2');
     // 正常走路由是排着队的；这里绕过去，让它们真的撞上。
     const says = [];
-    const carried = env.buffer.carry(env.ids.s2).then(() => true, (error) => (assert.equal(error.code, 'conflict'), false));
+    const carried = env.buffer.carry(env.ids.s2, env.ids.s1).then(() => true, (error) => (assert.equal(error.code, 'conflict'), false));
     for (let n = 0; n < 6; n += 1) {
       await new Promise((resolve) => setTimeout(resolve, round / 2));
       says.push(env.say('s2', `第 ${n} 句`).then(() => n));
@@ -423,7 +429,7 @@ test('自己有没写回的字：先照常恢复，这次不自动接', async (t
   await env.boot();
   await env.open('s1');
   assert.equal(await env.versions('s1'), 0, '字不一样，等人点');
-  assert.equal((await request(env.handler, 'POST', `/files/${env.ids.s1}/carry`)).status, 200);
+  assert.equal((await click(env, 's1')).status, 200);
   await env.say('s1', '一条');
   await env.boot();
   // 标记去掉：就像写回之前进程没了
@@ -434,7 +440,7 @@ test('自己有没写回的字：先照常恢复，这次不自动接', async (t
   await appendFile(log, `${JSON.stringify({ type: 'written', at: load.at, hash: 'x', v: load.v })}\n${kept.slice(1).join('\n')}\n`);
   await env.open('s2');
   assert.deepEqual(await env.listed('s2'), []);
-  assert.deepEqual(await offered(env), { threads: 1, versions: 3 }, '恢复好了，让人点');
+  assert.deepEqual(await offered(env), { from: env.ids.s1, threads: 1, versions: 3 }, '恢复好了，让人点');
 });
 
 test('两个页面同时打开：只接一次', async (t) => {
@@ -457,7 +463,8 @@ test('点的时候开着的页面：流断开，重新连上就是新的一份�
   await env.open('s2');
   const heard = [];
   await env.buffer.connect(env.ids.s2, {}, { send: ({ type }) => heard.push(type), end: () => heard.push('结束') });
-  const answers = await Promise.all([click(env), click(env)]);
+  const { from } = await offered(env);
+  const answers = await Promise.all([click(env, 's2', from), click(env, 's2', from)]);
   assert.deepEqual(answers.map((one) => one.status), [200, 409]);
   assert.deepEqual(heard.slice(-2), ['reset', '结束'], '先叫页面重取再断，页面才不说「和插件断开了」');
   assert.deepEqual(await env.listed('s2'), ['一条']);
@@ -529,4 +536,108 @@ test('抄来的版本记录里有只写了一半的批：不当版本，标记�
   await env.write('s2', '二');
   await waitFor(async () => (await env.buffer.snapshot(env.ids.s2)).saved, '存上');
   assert.equal(await env.buffer.version(env.ids.s2), last.v + 1);
+});
+
+test('判完到抄完，上一份的账、方案、版本记录有一样变过：这次不接，什么都不动；自动接的下次照新的样子再判', async (t) => {
+  const said = '又一句';
+  const cases = {
+    批注: (env, id) => env.comments.reply(env.ids.s1, id, said),
+    正文: (env) => env.write('s1', '又改了'),
+    面板: (env, id) => env.comments.agentReport(env.ids.s1, id, null, said, 'done', { session: 's1', attach: ({ item, latest }) => env.panels.add(env.ids.s1, { thread: id, item, latest, session: 's1', panel: { title: '第二块', controls: [] }, hold: true }) }),
+  };
+  for (const [what, change] of Object.entries(cases)) {
+    for (const at of ['folder', 'ledger', 'proposals', 'log', 'meta']) {
+      const env = await desk(t);
+      let cut = null;
+      await env.boot({ carrying: async (step) => {
+        if (step !== cut?.at) return;
+        const { run } = cut;
+        cut = null;
+        await run();
+      } });
+      env.panels = createProposals({ state: env.state, buffer: env.buffer });
+      await env.open('s1');
+      const { thread } = await env.comments.agentCreate(env.ids.s1, { anchor: '', label: '一处', location: { note: 1 }, text: '一条' }, { attach: ({ thread: on }) => env.panels.add(env.ids.s1, { thread: on, session: 's1', panel: { title: '第一块', controls: [] }, hold: true }) });
+      cut = { at, run: () => change(env, thread.id) };
+      await env.open('s2'); // 还在、文件一样：本来自动接
+      assert.equal(cut, null, '真的插进去了');
+      assert.deepEqual(await env.listed('s2'), [], `${what}在「${at}」变了：不接`);
+      assert.deepEqual(await env.replaced(), []);
+      assert.deepEqual(await readdir(join(env.state, 'carrying')), []);
+      assert.equal((await offered(env)).from, env.ids.s1, '那一行还在');
+
+      cut = { at, run: () => change(env, thread.id) };
+      const answer = await click(env);
+      assert.deepEqual([answer.status, (await answer.json()).error.code], [409, 'conflict'], '人点的也不接');
+      assert.equal((await click(env)).status, 200, '没再变，就接上了');
+      assert.deepEqual(await env.listed('s2'), await env.listed('s1'));
+      const { panelId } = (await env.ledgerOf('s2')).threads[0];
+      assert.ok(await env.panels.get(env.ids.s2, panelId), '账上指着的面板抄来了');
+    }
+  }
+});
+
+test('点的是哪一份就接哪一份：这当口换成了另一份，不接，那一行说的是现在这一份；没说哪一份的不收', async (t) => {
+  const env = await desk(t);
+  const third = await tempDir();
+  await writeFile(join(third, env.name), env.start);
+  env.join('s3', third);
+  await env.open('s2');
+  await env.open('s3');
+  await env.write('s3', '第三份');
+  await env.open('s1');
+  await env.say('s1', '看到的是这一份');
+  await env.write('s1', '定稿');
+  const seen = await offered(env);
+  assert.equal(seen.from, env.ids.s1);
+  await env.say('s3', '后来又写了一句'); // 最后写过的变成它
+  const answer = await click(env, 's2', seen.from);
+  assert.deepEqual([answer.status, (await answer.json()).error.code], [409, 'conflict']);
+  assert.deepEqual(await env.listed('s2'), []);
+  assert.equal((await offered(env)).from, env.ids.s3);
+  assert.equal((await request(env.handler, 'POST', `/files/${env.ids.s2}/carry`, {})).status, 400);
+  assert.equal((await click(env)).status, 200);
+  assert.deepEqual(await env.listed('s2'), ['后来又写了一句']);
+});
+
+test('人把批注从一格拖到同一张表的另一格：算动过，不会被换回去；只是跟着内容挪的不算', async (t) => {
+  const TABLE = { type: 'table', x: 1200, y: 300, head: true, cols: { c1: { at: 1, w: 120 }, c2: { at: 2, w: 180 } }, rows: { r1: { at: 1, c1: '月份', c2: '收入' }, r2: { at: 2, c1: '三月', c2: '120 万' } } };
+  const cell = (part) => ({ ids: ['tb'], part });
+  for (const dragged of [true, false]) {
+    const env = await desk(t, { name: 'plan.board.json' });
+    await env.open('s1');
+    await env.buffer.write(env.ids.s1, [{ op: 'set', path: 'elements/tb', data: TABLE, ifMatch: null }], { actor: 'person', session: 's1' });
+    await env.buffer.flush(env.ids.s1);
+    const { id } = await env.comments.create(env.ids.s1, { anchor: '#wb-tb', label: '一格', location: cell('rows/r2/c1'), text: '看这一格', session: 's1' });
+    await writeFile(env.fileOf('s2'), await readFile(env.fileOf('s1'), 'utf8'));
+    await env.open('s2');
+    assert.deepEqual(await env.listed('s2'), ['看这一格'], '接来了');
+    const moved = { thread: id, anchor: '#wb-tb', location: cell('rows/r2/c2'), ...(dragged ? {} : { was: cell('rows/r2/c1') }) };
+    const answer = await (await request(env.handler, 'POST', `/files/${env.ids.s2}/comments/move`, moved)).json();
+    assert.equal(answer.thread.movedAt, undefined, '不交给页面');
+    await env.comments.reply(env.ids.s1, id, '那边又说一句');
+    await env.boot();
+    await env.open('s2');
+    const [thread] = (await env.comments.list(env.ids.s2)).threads;
+    assert.deepEqual([thread.location.part, thread.messages.length], dragged ? ['rows/r2/c2', 1] : ['rows/r2/c1', 2]);
+    assert.equal(await offered(env), null, '两边各有新东西，也不让人点');
+  }
+});
+
+test('两边的送达记录并在一起按时间排：最近一次是这里后来问的，不是上一份更早问的', async (t) => {
+  const env = await desk(t);
+  await env.open('s1');
+  await env.comments.ask(env.ids.s1, { session: 's1', request: { text: '先问的' } });
+  await env.write('s1', '定稿');
+  await env.open('s2');
+  await new Promise((resolve) => setTimeout(resolve, 3));
+  await env.comments.ask(env.ids.s2, { session: 's2', request: { text: '后问的' } });
+  await appendFile(join(env.state, 'files', env.ids.s1, 'deliveries.jsonl'), '{"at":17}\n读不出\n');
+  await env.leave();
+  await env.open('s2');
+  assert.equal((await click(env)).status, 200);
+  assert.equal((await env.comments.deliveries(env.ids.s2)).ask.to, 's2');
+  const rows = (await readFile(join(env.state, 'files', env.ids.s2, 'deliveries.jsonl'), 'utf8')).split('\n');
+  assert.deepEqual(rows.slice(0, 2).sort(), ['{"at":17}', '读不出'].sort(), '读不出时刻的在最前');
+  assert.deepEqual(rows.slice(2, -1).map((row) => JSON.parse(row).request.text), ['先问的', '后问的']);
 });

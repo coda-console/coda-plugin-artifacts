@@ -194,7 +194,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   const CHANGED = '那边或这里刚有变化，接不上了';
 
   /**
-   * 载入之前看看有没有上一份的记录可以接着用（docs/module-api.md 第 17 节）。`take`：人点了的那一次，{ from, gone }；不给就自己找，只接不用问人的。
+   * 载入之前看看有没有上一份的记录可以接着用（docs/module-api.md 第 17 节）。`take`：人点了的那一次，findPredecessor 的回答；不给就自己找，只接不用问人的。
    * 回答接上了没有。出错不挡着打开：照现在的记录载入。
    */
   async function carryOn(meta, text, take) {
@@ -1826,26 +1826,27 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       await one?.flush();
     }),
     /**
-     * 别的检出里有没有能接过来的批注和版本：{ threads, versions }（各有几条），没有为 null。能自动接的在载入时已经接了，这里是等人点的
+     * 别的检出里有没有能接过来的批注和版本：{ from（哪一份的编号）, threads, versions }（各有几条），没有为 null。能自动接的在载入时已经接了，这里是等人点的
      * （docs/module-api.md 第 17 节）。
      */
     predecessor: live(async (id) => {
       const { meta } = await board(id);
       const found = await findPredecessor(state, meta, await textOf(meta));
-      return found && { threads: found.threads, versions: found.versions };
+      return found && { from: found.from, threads: found.threads, versions: found.versions };
     }),
     /**
-     * 人点了「接过来」：重新判一遍，把上一份的记录整本换上，文件不动。做完开着的页面自己重新连上、重取。
+     * 人点了「接过来」：重新判一遍，还是人看到的那一份（`from`）就把它的记录整本换上，文件不动。做完开着的页面自己重新连上、重取。
      * 接不上抛 conflict（话是给人看的），什么都没动。
      */
-    carry: live(async (id) => {
+    carry: live(async (id, from) => {
+      if (typeof from !== 'string') throw new BufferError('invalid', '没说接哪一份');
       const one = await board(id);
       await one.flush();
       const done = await one.enqueue(async () => {
         await one.retryLog();
         if (one.dirty.size > 0 || one.unlogged.length > 0 || one.problem !== null) throw new BufferError('conflict', '这里还有没存上的改动，存上以后再点');
         const take = await findPredecessor(state, one.meta, await textOf(one.meta));
-        if (!take) throw new BufferError('conflict', CHANGED);
+        if (take?.from !== from) throw new BufferError('conflict', CHANGED);
         // 先说一声续不上，再断：页面马上重取，不当成和插件断了线、把「断开了」亮一下。
         for (const { client } of one.clients) client.send({ type: 'reset', epoch: one.epoch, seq: one.seq });
         one.close();
