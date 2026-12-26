@@ -263,6 +263,7 @@ export function connectText({ id, session, path, link = createLink(), report, to
     if (!remote) return;
     latest = remote;
     bound?.sync.remote(remote);
+    bound?.announce(); // 写的回答比事件先到时，听到事件才算和模块一样（caughtUp）
   };
 
   return {

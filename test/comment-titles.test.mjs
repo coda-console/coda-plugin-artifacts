@@ -16,7 +16,7 @@ const load = editorSource({
   'whiteboard-editor/src/collab/proposal-panel': 'export const useProposals = {};',
 });
 const { saidNote } = await load('editor-kit/src/collab/said-note');
-const { boardTitle } = await load('whiteboard-editor/src/collab/said');
+const { boardTitle, placeAgain, saidRange } = await load('whiteboard-editor/src/collab/said');
 const { partLabel, quotedWords } = await load('whiteboard-editor/src/collab/part-label');
 const { remarkQuoted, remarkTitle } = await load('markdown-editor/src/titles');
 const { listRows } = await load('editor-kit/src/collab/talk');
@@ -104,4 +104,21 @@ test('列表行的位置用算出来的标题', () => {
   const made = (id) => ({ id, status: 'open', label: `存下的 ${id}`, location: {}, messages: [{ id: 'm', at: '2026-01-01T00:00:00Z', text: '看看', author: { kind: 'person', name: '我' } }] });
   const rows = listRows([made('a'), made('w')], { unsent: [], whole: '整份', isWhole: (one) => one.id === 'w', note: () => null, title: (one) => `现在的 ${one.id}` });
   assert.deepEqual(Object.fromEntries(rows.open.map((row) => [row.thread.id, row.where])), { a: '现在的 a', w: '整份' });
+});
+
+test('白板上一样的话有两份：对上过以后照改动平移，不看锚里旧的位置；清单照的就是现在这份字时才照它', () => {
+  const [row, said] = ['本次变更涉及生产环境，值班同学需要提前确认版本、备份、告警和回滚流程。请核对审批结果，并将复核情况同步给发布负责人和值班同事，确认无误后按既定窗口执行。\n', '核对审批结果'];
+  const text = `${row}结尾`;
+  const anchor = JSON.stringify(thread(note(text), 'text', text, said).location.text);
+  const at = (now) => saidRange(note(now), 'text', anchor, textTools)?.from;
+  const home = text.indexOf(said);
+  assert.equal(at(text), home);
+  assert.equal(at(`问${text}`), home + 1);
+  assert.equal(at(`${row.replace('版本', '')}${text}`), home + row.length - 2);
+  assert.equal(at(row + text), home + row.length, '前面那行改成了一样的，正好落在旧的位置上');
+  placeAgain();
+  assert.equal(at(row + text), home);
+  placeAgain();
+  assert.equal(at(`问题。\n${text}`), home + 4);
+  assert.equal(at(`${row}另一行。\n问题。\n${text}`), home + row.length + 9, '一次贴进来的那份离原来的位置更近，也不过去');
 });

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -746,6 +746,11 @@ export interface CommentsCapability {
   /** Subscribes to the full thread list whenever anyone changes it. */
   onChange(listener: (threads: CommentThread[]) => void): () => void;
   /**
+   * Coda Artifacts: which version of the file the places in the threads last told are in; `null`: not known. They are
+   * coordinates in that text: whoever holds another one (an edit unsaved, a version not heard of) follows the words itself.
+   */
+  placedAt?(): number | null;
+  /**
    * Coda Artifacts: handing several threads to the agent as one message. The host knows where each thread stands
    * (not handed over yet, handed over, being worked on, closed). Without it the editor sends threads one by one.
    */
@@ -1037,7 +1042,10 @@ export interface TextTools {
    * `from` (without it, to where it was); `null` when there is none.
    */
   near(text: string, anchor: string, from?: number): TextRange | null;
-  /** The place the anchor itself gives, when its words stand right there to the letter: of several alike, the one the module means. */
+  /**
+   * The place the anchor itself gives, when its words stand right there to the letter: of several alike, the one the
+   * module means. Only for the version the anchor's place is in ({@link CommentsCapability.placedAt}).
+   */
   here(text: string, anchor: string): TextRange | null;
   /** What the module last made of the anchor's words: there, there but only worked out, or gone. */
   standing(anchor: string): 'sure' | 'maybe' | 'gone';
@@ -1244,7 +1252,7 @@ export interface TextCapability {
   readonly tools: TextTools;
   /** The text now, with `\n` line breaks. Build the editor from it and attach in the same task. */
   current(): string;
-  /** Attaches the one editor of the text. */
+  /** Attaches the one editor of the text. `onChange`: the state, or what {@link TextBinding.caughtUp} answers, changed. */
   attach(editor: TextEditorPort, onChange?: (state: TextState) => void): TextBinding;
 }
 

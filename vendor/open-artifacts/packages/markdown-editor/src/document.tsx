@@ -340,8 +340,11 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       tellDesk();
     }
     mark();
+    remarks?.saved();
   });
   const settled = async (): Promise<boolean> => (binding ? binding.settled() : false);
+  /** 正文是第几版；有没存的、没合进来的是 `null`。 */
+  const version = (): number | null => (binding?.caughtUp() ? binding.version() ?? null : null);
 
   const stopRestore = onText(cancelRestore);
 
@@ -366,6 +369,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       text: now,
       slice: (from, to) => view.state.sliceDoc(from, to),
       settled,
+      version,
       comments,
       agent,
       history: () => history,
@@ -403,7 +407,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       tools: text.tools,
       page,
       text: now,
-      version: () => (binding?.caughtUp() ? binding.version() ?? null : null),
+      version,
       sheet: () => sheets[mode],
       clear: () => clear(sheets[mode].scroller),
       typing() {

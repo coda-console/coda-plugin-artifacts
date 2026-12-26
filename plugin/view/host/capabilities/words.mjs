@@ -51,7 +51,7 @@ export const textTools = Object.freeze({
   /** 引文和两边紧挨着的字都一字不差的那一处；不止一处取离 `from`（不给就是锚记的位置）最近的，没有、模块说没了的回答 null。 */
   near(text, anchor, from) {
     const value = read(anchor);
-    const at = value && !value.lost && nearest(text, value, from);
+    const at = value && !value.lost ? nearest(text, value, from) : null;
     return at && { from: at.start, to: at.end };
   },
   /** 模块怎么说这几个字：在（sure）、说不准（maybe）、没了（gone）。 */

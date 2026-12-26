@@ -8,11 +8,11 @@
 // 上一层认准了谁是谁才往里比，所以不会对到别的行、别的句子里去。比出来的、又没有例外那几样作证的位置，标上「推的」（soft），界面说「可能是这儿」。
 //
 // 锚上另有一个键 at 记这里要用的：{ soft?（位置是推的）, keys?（没了：凭它们认回来）, was?（以前几版的指纹和那时的位置） }；没了的还写 lost，旧版本也认得。
-import { MAX_JSON, carry, digest, edged, fits, isAnchor, locate, makeAnchor, roomFor } from './anchor.mjs';
+import { MAX_JSON, carry, digest, edged, fits, isAnchor, locate, makeAnchor, nearest, roomFor } from './anchor.mjs';
 import { lineage, lines, mapEnd, mapStart, offsets, textHunks, tokenDiff, tokens } from './diff.mjs';
 import { hunksOf, fits as whole } from './spans.mjs';
 
-const LATER = 6; // 没了以后回来的，至少这么长才认：太短的到处都是。旧版本记的没了（没有 at）照它从前的规矩，多短都认
+const LATER = 6; // 没了以后回来的，至少这么长才认：太短的到处都是
 const KEY = 400; // 记着的一样最多这么长
 const WIDE = 4000; // 一行很长时（整页写成一行的网页），只看它前后这么多字
 const VERSIONS = 4; // 以前的位置最多记这么多版
@@ -199,14 +199,18 @@ function move(at, { before, after, levels, split }) {
   return { ...next, soft };
 }
 
-/** 没了的，凭什么认回来。旧版本只记了没了的，用锚上现有的字。 */
+/** 没了的，凭什么认回来；没记的用锚上现有的字。 */
 const keysIn = ({ at, prefix, quote, tail, suffix, length = quote.length, twins, said, saidMore }) => at?.keys ?? [
   { text: `${prefix}${quote}${tail === undefined ? suffix : ''}`, at: prefix.length, size: length },
   ...(said !== undefined && saidMore === undefined && !twins ? [{ text: said, at: 0, size: said.length }] : []),
 ];
+/** 旧版本记的没了，照它从前的规矩认：引文、不然当初的原话，原样回来，紧挨着的字也一字不差。改之前有没有、多短都不管。 */
+const older = (text, anchor) => nearest(text, anchor)
+  ?? (anchor.said !== undefined && anchor.saidMore === undefined ? nearest(text, { quote: anchor.said, prefix: anchor.prefix, suffix: anchor.suffix, start: anchor.start }) : null);
 function back(before, after, anchor) {
+  if (anchor.lost && !anchor.at) return older(after, anchor);
   for (const key of keysIn(anchor)) {
-    const there = key.text.length >= (anchor.at ? LATER : 1) && !before.includes(key.text) ? found(after, key) : null;
+    const there = key.text.length >= LATER && !before.includes(key.text) ? found(after, key) : null;
     if (there) return there;
   }
   // 从前记的、改之前就认不出来：按它当初的认法再找一次。

@@ -8,7 +8,7 @@
 //   GET  /files/<编号>/focus       { rev, point }：助手正指着的几处，没有为 null；变了时事件流里推 { type: 'focus', rev }
 //   POST /files/<编号>/focus       { view, n, session, visible, idle, version?, old?, trying?, seeing?, selected? } 或 { view, n, gone: true } → { rev }：这个画面正看着哪、选着什么
 //   POST /files/<编号>/focus/clear { point } → { rev }：人收掉助手指着的
-//   GET  /files/<编号>/comments    { rev, threads }：批注线程
+//   GET  /files/<编号>/comments    { rev, threads, followed? }：批注线程
 //   GET  /files/<编号>/proposals   { rev, proposals }：助手给的可调面板；有增减、被采纳、报了问题时事件流里推 { type: 'proposals', rev }
 //   GET  /files/<编号>/proposals/<方案编号>/adoptions  { adoptions: [{ operation, version }] }：这块面板的全部采纳，取自版本记录
 //   POST /files/<编号>/proposals/<方案编号>/trouble  { reason, message?, inputs? } → { rev }：这块面板在人这边算不出来，记下来告诉助手
@@ -309,8 +309,8 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
           return json(request.method === 'GET' ? focus.current(id) : focus.report(id, await readBody(request)));
         }
         if (request.method === 'GET' && action === 'comments') {
-          const { rev, threads } = await comments.list(id);
-          return json({ rev, threads: await Promise.all(threads.map((one) => comments.forView(id, one))) });
+          const { threads, ...rest } = await comments.list(id);
+          return json({ ...rest, threads: await Promise.all(threads.map((one) => comments.forView(id, one))) });
         }
         if (request.method === 'GET' && action === 'proposals') return json(await proposals.list(id));
         if (request.method === 'POST' && action === 'commit') return json(await runtime.commit(id, await readBody(request), { comments, proposals }));

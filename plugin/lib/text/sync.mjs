@@ -128,7 +128,7 @@ const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn
  * `transport`：{ write({ text, ifMatch, writeId }) → { text, hash, seq, epoch }, snapshot() → 同样的形状 }。
  * `initial`：打开时读到的 { text, hash, seq, epoch }。`origin`：这一页的记号，和交给服务端的一样（认出自己写的那条事件）。
  * 写入编号另带一段随机字：服务端重启后还认编号，同一个 `origin` 重开一次也不能撞上以前的。
- * `onChange(state)`：状态或冲突变了。
+ * `onChange(state)`：状态、冲突或 `caughtUp()` 变了。
  * `onLanded(writeId, remote)`：在途（或没得到回答、等着重发）的那次写，回答还没来，事件流里先认出它落地了；不会再为它发请求。
  *
  * 用法：人改了字调 edited()；组字结束调 composed()；收到事件或重取的快照调 remote()；页面要藏起来调 flush()。
@@ -170,7 +170,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
   };
   const state = () => ({ status: status(), error, conflicts: conflicts.map(shown) });
   const announce = () => {
-    const now = `${status()}|${error?.code ?? ''}|${conflicts.map((one) => `${one.id}:${one.from}:${one.split}:${one.to}`).join(',')}`;
+    const now = `${status()}|${caughtUp()}|${error?.code ?? ''}|${conflicts.map((one) => `${one.id}:${one.from}:${one.split}:${one.to}`).join(',')}`;
     if (now === announced) return;
     announced = now;
     onChange(state());
@@ -470,6 +470,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
       const list = [];
       held = list;
       editor.holding?.(true);
+      announce();
       return {
         /** 写进去的那一版到了没有（攒着的里面有没有）。 */
         has: (written) => held === list && list.some((remote) => remote.text === written),

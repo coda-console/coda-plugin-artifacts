@@ -226,6 +226,8 @@ export const edged = (text, anchor, { start, end }) => (anchor.prefix !== '' || 
 
 /** 引文原样在、紧挨着的字和记的前后文也一字不差的那一处（前后文是空的就得顶着开头、末尾）；不止一处取离 `from` 最近的，没有回答 null。 */
 export function nearest(text, anchor, from = anchor.start) {
+  const here = { start: from, end: from + (anchor.length ?? anchor.quote.length) };
+  if (fits(text, anchor, from) && edged(text, anchor, here)) return here; // 多半就在这儿，不用找遍整份
   const spans = exactSpans(text, anchor, from).filter((span) => fits(text, anchor, span.start) && edged(text, anchor, span));
   return spans.length === 0 ? null : spans.reduce((best, span) => (Math.abs(span.start - from) < Math.abs(best.start - from) ? span : best));
 }
