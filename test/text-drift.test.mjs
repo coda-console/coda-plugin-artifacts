@@ -144,3 +144,27 @@ test('随机：比出来的几处套回去正好是新文字；平移不会跑�
     assert.ok(there === null || (there.start >= 0 && there.end > there.start && there.end <= after.length));
   }
 });
+
+test('几千行每行都改了：一行对一行地推，不把整份圈成一段，行数也变了一样', () => {
+  const rows = (n, word) => Array.from({ length: n }, (_, i) => `- 第 ${i} 件事，${word}开始。\n`).join('');
+  const [before, after] = [rows(6000, '三点'), rows(6000, '三点半')];
+  const quote = '第 4321 件事';
+  assert.equal(says(after, walk(on(before, quote), before, after)), quote);
+  assert.equal(says(after, walk(on(before, '三点', before.indexOf(quote)), before, after)), '三点');
+  const more = rows(6003, '四点整');
+  assert.equal(says(more, walk(on(before, quote), before, more)), quote);
+  const { start, length = 0, quote: words } = walk(on(before, '三点开始', before.indexOf(quote)), before, more);
+  assert.ok(more.slice(start - 14, start + 6).includes(quote) && words.length + length < 10, words);
+});
+
+test('整份写成一行、一行特别长：只看它前后几千字，照样跟得住，也认得回来', () => {
+  const page = Array.from({ length: 3000 }, (_, i) => `第 ${i} 件事三点开始。`).join('');
+  const quote = '第 2000 件事';
+  const anchor = on(page, quote);
+  assert.equal(says(`新${page}`, walk(anchor, page, `新${page}`)), quote);
+  const cut = page.replace(`${quote}三点开始。`, '');
+  const lost = walk(anchor, page, cut);
+  assert.equal(lost.lost, true);
+  assert.ok(JSON.stringify(lost).length < 3600);
+  assert.equal(says(page, walk(lost, cut, page)), quote);
+});

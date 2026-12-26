@@ -753,7 +753,11 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 网页的批注锚
 
-`location` 是 `{ text, element, view? }`（`lib/html/anchor.mjs`，视图和模块同一份），JSON 合起来不超过 4096 字。`text` 是文字锚（同 Markdown），指着整个元素的源码，或选中的那几个字；`element` 记着元素：
+`location` 是 `{ text, element, view? }`（`lib/html/anchor.mjs`，视图和模块同一份），JSON 合起来不超过 4096 字。`text` 是文字锚（同 Markdown），指着整个元素的源码，或选中的那几个字；`element` 记着元素。
+
+**指着几个字的跟的是字**，和文档同一套（第 11 节「锚跟到哪」，只是一行里按标签和标签之间的字来比）：字在哪，元素就是现在装着它们的最里面那一个，把握只有准的和推的。`text.lost` 时字没了，元素才照下面这一套认，画面说「原来说的改过或删掉了」。Windows 换行的网页不用写的人说的那几段（它们照 `\n` 算，锚照原文算），比两份文字。
+
+指着整个元素的：
 
 | 键 | 内容 |
 | --- | --- |
@@ -816,9 +820,9 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 - `anchorFrom(text, at)`：框里的手说的一处（`pointed`、`ring`、`words` 的 `at`）→ `location`。编号和标签名对不上回答 `null`，让人重新指。
 - `targetOf(text, location)`：`location` → `{ sure, at }`，`at` 交给 `marks`、`select`、`follow`，说不出来是 `null`。指的是里面几个字、源码里认得出的，`at` 多带 `few`：`[不算空白的第几个字起, 哪几个字]`。
-- `keepAnchor(location, before, after)`：存下的锚要不要换、换成什么（上面「跟一步」的规则），不用换是 `null`。
+- `keepAnchor(location, before, after, by)`：存下的锚要不要换、换成什么（上面「跟一步」的规则），不用换是 `null`。
 - `labelOf(text, location)`（`lib/html/say.mjs`）：给人看的短的叫法，`「报名」这一节的空白处`、`按钮「立即购买」`。给助手看的那一句由 `describeAnchor` 说。
-- `pageOf(text).elements`（第 n 个开始标签在哪）、`anchorOf(text, n, { from, to, seen, view })`、`findAnchor(text, location)`、`followAnchor(location, before, after, spans)`。
+- `pageOf(text).elements`（第 n 个开始标签在哪）、`anchorOf(text, n, { from, to, seen, view })`、`findAnchor(text, location)`、`followAnchor(location, before, after, spans, by)`；`by` 是版本记录里写的人说的 `{ s, actor }`，`keepAnchor` 也收，只有指着几个字的用它。
 
 「哪一节」是那一块里级别最高的标题；最高的那一级有好几个（一排卡片）就不算，往外一层找，也看同一层排在前面的标题，到 `<body>` 为止。
 

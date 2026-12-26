@@ -1370,3 +1370,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `runtime/src/capabilities.ts` | `TextTools`：加 `slide`、`pieces`、`near`、`standing`，去掉 `trace`、`realign`、`step`、`fits` 和 `locate` 的 `hint`。只有类型。 |
 | `whiteboard-editor/src/collab/{said,say-words}.ts` | 几个字在哪：记住上一次的字和位置，跟着平移；补发时照现在的字换锚，没了的照原来的锚交，由模块说。 |
 | `whiteboard-editor/src/collab/{said,comments}.ts` | 照改动推的位置，卡片上写「内容改过，可能是这一处」，和文档、网页一样。 |
+| `html-editor/src/remarks.ts` | 文件变了，存下的每一条都问一遍要换成什么样，不先挑「说得准」的跳过：指着几个字的，前面多了几行也要跟着平移。不用换的由宿主挑。 |

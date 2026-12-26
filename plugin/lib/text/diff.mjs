@@ -183,14 +183,14 @@ const near = (one, other) => {
   return like >= 0.5 ? like : 0;
 };
 
-// 一段里哪行对哪行：一样的行最先，像的行其次（`like`：有几分像，不像回答 0），空行只在不碍事时对上。回答改动段（挨着的接成一段）；
+// 一段里哪行对哪行：一样的行最先，像的行其次，空行只在不碍事时对上。回答改动段（挨着的接成一段）；
 // 对上的每一对另告诉 `pair`。
-function align(a, b, like = near, pair = () => {}) {
+function align(a, b, pair = () => {}) {
   const blank = (line) => line.trim() === '';
   const weigh = (i, j) => {
     if (blank(a[i]) || blank(b[j])) return a[i] === b[j] ? 0.1 : 0;
     if (a[i] === b[j]) return 2;
-    return like(a[i], b[j]);
+    return near(a[i], b[j]);
   };
   const width = b.length + 1;
   const best = new Float64Array((a.length + 1) * width);
@@ -253,10 +253,10 @@ export function lineDiff(a, b) {
 }
 
 /**
- * 旧的每一项（行、句）成了新的哪一项：回答数组，没有着落的是 -1；先后不变，挪走的不算。`like`：两项有几分像（越大越像，一模一样的算 2），不像回答 0。
+ * 旧的每一项（行、句）成了新的哪一项：回答数组，没有着落的是 -1；先后不变，挪走的不算。
  * 改动的一片太大、比不过来时回答 null。
  */
-export function lineage(a, b, like) {
+export function lineage(a, b) {
   const to = new Array(a.length).fill(-1);
   const hunks = diff(a, b);
   let from = [0, 0];
@@ -268,7 +268,7 @@ export function lineage(a, b, like) {
     same(first.as);
     from = [last.ae, last.be];
     if ((last.ae - first.as) * (last.be - first.bs) > ALIGN) return null;
-    align(a.slice(first.as, last.ae), b.slice(first.bs, last.be), like, (i, j) => (to[first.as + i] = first.bs + j));
+    align(a.slice(first.as, last.ae), b.slice(first.bs, last.be), (i, j) => (to[first.as + i] = first.bs + j));
   }
   same(a.length);
   return to;

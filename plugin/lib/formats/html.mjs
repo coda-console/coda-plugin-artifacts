@@ -3,7 +3,7 @@
 //
 // 批注的 location：{ text, element, view? }，见 html/anchor.mjs；只有 text 的（选中的地方不在任何元素里）和文档一样，按一段文字算；指着整页、源码里又没有写 <body> 的是 { whole, view? }。
 import { flat, headings, lineOf, pageOf } from '../html/page.mjs';
-import { anchorAround, findAnchor, followAnchor, isElementAnchor, keepAnchor } from '../html/anchor.mjs';
+import { anchorAround, anchorIn, findAnchor, followAnchor, isElementAnchor, keepAnchor } from '../html/anchor.mjs';
 import { heavy } from '../html/folds.mjs';
 import { htmlKit } from '../proposal/kits/html.mjs';
 import { BufferError } from '../errors.mjs';
@@ -112,21 +112,21 @@ export const htmlFormat = Object.freeze({
   /** 锚着元素的（图片、空白处、脚本画出来的也是）都在整份文字里：文字一变就得跟一步。 */
   anchorPaths: (thread) => (isElementAnchor(thread.location) ? [TEXT_PATH] : plain.anchorPaths(thread)),
   tracksAnchor: (location) => isElementAnchor(location) || plain.tracksAnchor(location),
-  anchorIn: (location, data) => (isElementAnchor(location) ? location : plain.anchorIn(location, data)),
+  anchorIn: (location, data) => (isElementAnchor(location) ? anchorIn(textOf(data) ?? '', location) : plain.anchorIn(location, data)),
   /** 碰没碰到锚着的元素，以及锚跟到新文字上的样子。脚本画出来的不知道出自哪一段源码：回答 undefined，整份里任何改动都算。 */
   anchorTouched(location, before, after, by) {
     if (!isElementAnchor(location)) return plain.anchorTouched(location, before, after, by);
     if (location.element.seen?.trail) return undefined;
     const [was, now] = [textOf(before) ?? '', textOf(after) ?? ''];
-    const { touched, location: next } = followAnchor(location, was, now);
+    const { touched, location: next } = followAnchor(location, was, now, null, by);
     return { touched, location: next };
   },
-  /** 文件变了（助手直接改文件、人在别处改、经工具改都算），存下的锚该换成什么样；不用换回答 null。只靠两份文字认，不知道换了哪几段。 */
+  /** 文件变了（助手直接改文件、人在别处改、经工具改都算），存下的锚该换成什么样；不用换回答 null。指着元素的只靠两份文字认，指着几个字的照这一版改了哪几处。 */
   followAnchor(location, changes) {
     if (!isElementAnchor(location)) return plain.followAnchor(location, changes);
     const change = changes.find((one) => one.path === TEXT_PATH);
     const [before, after] = [textOf(change?.before), textOf(change?.after)];
-    return before !== null && after !== null ? keepAnchor(location, before, after) : null;
+    return before !== null && after !== null ? keepAnchor(location, before, after, change) : null;
   },
   /** 助手写成之后，锚着的元素到哪去了（见 formats/index.mjs）。 */
   moveAnchor(location, before, after, spans) {

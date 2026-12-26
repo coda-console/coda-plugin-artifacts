@@ -219,12 +219,70 @@ test('改来改去，中间旁边那张变得像它、最后和旁边那张同�
   assert.deepEqual(steps.map(([sure, words, , nth]) => [sure, words, nth]), [...Array(3).fill(['likely', '丙线营地', 2]), ['guess', '甲线营地', 2]]);
 });
 
-test('指着几个字：字没了、元素还在，换了锚也还记着原来说的是哪几个字', () => {
+test('指着几个字：里面那一句整个换掉，跟到换上的那句，说是推的；换掉的只剩标签，说没了，元素还在', () => {
   const page = pageWith(CARDS);
   const one = pageOf(page).byTag.get('h3')[1];
   const at = anchorOf(page, one.n, { from: one.tagEnd, to: one.tagEnd + 2 });
-  const next = htmlFormat.followAnchor(at, [{ path: 'text/body', before: { text: page }, after: { text: page.replace('只待一天', '看星星去') } }]);
-  assert.deepEqual([next.element.part, next.text.quote, next.element.words, next.element.sure], [true, '只待', '看星星去', 'guess']);
+  const to = (text) => [text, htmlFormat.followAnchor(at, [{ path: 'text/body', before: { text: page }, after: { text } }])];
+  const [swapped, there] = to(page.replace('只待一天', '看星星去'));
+  assert.deepEqual([there.element.part, there.text.quote, there.element.words, findAnchor(swapped, there).sure], [true, '看星星去', '看星星去', 'likely']);
+  const [empty, gone] = to(page.replace('只待一天', ''));
+  const { sure, element, part } = findAnchor(empty, gone);
+  assert.deepEqual([gone.element.part, gone.text.quote, gone.text.lost, element?.tag, part], [true, '只待', true, 'h3', null], `说是「${sure}」`);
+  assert.match(htmlFormat.describeAnchor({ location: gone }, new Map([['text/body', { text: empty }]])), /「只待」/);
+  const back = htmlFormat.followAnchor(gone, [{ path: 'text/body', before: { text: empty }, after: { text: page } }]);
+  assert.deepEqual([findAnchor(page, back).sure, back.text.quote, back.text.start], ['exact', '只待', one.tagEnd], '放回来又认得');
+});
+
+test('指着几个字：跟的是字，元素就是现在装着它们的那个——挪到别的元素里、外面包一层、整张换位置都跟着；只在前面加几行不告诉页面', async (t) => {
+  const env = await start(t, pageWith(CARDS));
+  const few = await env.on('p', 2, ({ tagEnd }) => ({ from: tagEnd, to: tagEnd + 2 }));
+  const holder = async () => (await env.comments.thread(env.id, few.id)).location.element.tag;
+  const rev = await env.rev();
+  await env.person(pageWith(CARDS).replace('<h1>', '<p>先看这里。</p>\n<h1>'));
+  assert.deepEqual([await env.points(few), await env.rev()], [['exact', '午餐'], rev]);
+  await env.person(pageWith(CARDS).replace('午餐和一段步道', '<b>午餐</b>和一段步道'));
+  assert.deepEqual([await env.points(few), await holder()], [['exact', '午餐'], 'b']);
+  await env.outside(pageWith([CARDS[1], CARDS[2], CARDS[0]]));
+  assert.deepEqual([await env.points(few), await holder()], [['exact', '午餐'], 'p']);
+  await env.outside(pageWith([['只待一天', ''], CARDS[2], CARDS[0]], '<h2>午餐和一段步道</h2>\n'));
+  assert.deepEqual([await env.points(few), await holder()], [['exact', '午餐'], 'h2']);
+});
+
+test('指着几个字：别处的字改了不算碰到它，装着它的标签换了样子算；Windows 换行的网页一样跟', () => {
+  const page = pageWith(CARDS);
+  const one = pageOf(page).byTag.get('p')[1];
+  const at = anchorOf(page, one.n, { from: one.tagEnd, to: one.tagEnd + 2 });
+  const touched = (text) => htmlFormat.anchorTouched(at, { text: page }, { text }, {}).touched;
+  assert.deepEqual([page.replace('一段步道', '一条小溪'), page.replace('<p>午餐', '<p class="lead">午餐'), page.replace('午餐', '晚餐')].map(touched), [false, true, true]);
+  const [crlf, next] = [page, page.replace('<h1>', '<p>新加的</p>\n<h1>').replace('午餐和', '丰盛的午餐和')].map((text) => text.replaceAll('\n', '\r\n'));
+  const own = pageOf(crlf).byTag.get('p')[1];
+  // 记录里的段照 \n 算，和原文差着每行一个字：不能拿来就用。
+  const moved = htmlFormat.followAnchor(anchorOf(crlf, own.n, { from: own.tagEnd, to: own.tagEnd + 2 }), [{ path: 'text/body', before: { text: crlf }, after: { text: next }, s: [[37, 37, 11], [150, 150, 3]], actor: 'person' }]);
+  const { sure, part } = findAnchor(next, moved);
+  assert.deepEqual([sure, next.slice(part.start, part.end)], ['exact', '午餐']);
+});
+
+test('新写的一条指着几个字，交到时网页刚又变了：从它照的那一版起跟过来，同样的字有好几处也不串', async (t) => {
+  const same = CARDS.map(([name]) => [name, '同一句说明']);
+  const env = await start(t, pageWith(same));
+  const old = await env.now();
+  const one = pageOf(old).byTag.get('p')[1];
+  const location = anchorOf(old, one.n, { from: one.tagEnd, to: one.tagEnd + 2 });
+  await env.person(pageWith([['新的一张', '同一句说明'], ...same]));
+  const { id } = await env.comments.create(env.id, { anchor: '', label: '字', location, text: '改一下' });
+  const { text, element } = (await env.comments.thread(env.id, id)).location;
+  assert.deepEqual([text.start, element.part], [pageOf(await env.now()).byTag.get('p')[2].tagEnd, true]);
+});
+
+test('页面上：前面多了几行，指着几个字的先跟着平移，同样的字有好几处也不串', () => {
+  const same = CARDS.map(([name]) => [name, '同一句说明']);
+  const [before, after] = [pageWith(same), pageWith([['新的一张', '同一句说明'], ...same])];
+  const one = pageOf(before).byTag.get('p')[1];
+  const anchor = JSON.stringify(anchorOf(before, one.n, { from: one.tagEnd, to: one.tagEnd + 2 }));
+  assert.equal(pageTools.target(after, pageTools.kept(anchor, before, after)).at.n, pageOf(after).byTag.get('p')[2].n);
+  const done = pageTools.kept(anchor, before, after);
+  assert.equal(pageTools.kept(done, before, after), done, '已经照改完的记了，不再挪一次');
 });
 
 // 随机里碰上过的几类，各写一个最小的。

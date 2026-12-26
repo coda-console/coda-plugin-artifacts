@@ -440,7 +440,7 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   assert.ok(requested('/view/editor-markdown/') > 0);
   const shared = [...new Set(net.paths.filter((path) => path.startsWith('/view/lib/')).map((path) => path.slice('/view/lib/'.length)))].sort();
   assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'json.mjs', 'merge-patch.mjs', 'names.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
-    'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/drift.mjs', 'text/fate.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/spans.mjs', 'text/sync.mjs', 'text/title.mjs'], '视图多载入了模块的文件');
+    'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/drift.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/spans.mjs', 'text/sync.mjs', 'text/title.mjs'], '视图多载入了模块的文件');
   if (!IOS) await until('按钮', () => ev(`document.querySelectorAll('.ca-chrome .cc-bar [data-id="mode"] button').length === 2`));
   await go('looks.md');
   await until('打开', async () => (await text()).includes('三季度发布计划'));
@@ -451,7 +451,7 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   await saved();
   assert.equal(requested('/view/editor-markdown/') + requested('capabilities/text'), 0, '打开白板时取了文档的东西');
   // 指着几个字的算法两边共用（capabilities/words.mjs 引的那几份）。
-  assert.deepEqual(net.paths.filter((path) => path.startsWith('/view/lib/text/') && !/\/(anchor|compare|diff|fate|fuzzy)\.mjs$/.test(path)), [], '打开白板时取了文档的东西');
+  assert.deepEqual(net.paths.filter((path) => path.startsWith('/view/lib/text/') && !/\/(anchor|compare|diff|drift|fuzzy|spans)\.mjs$/.test(path)), [], '打开白板时取了文档的东西');
   const look = () => ev(`JSON.stringify([getComputedStyle(document.body).backgroundColor, getComputedStyle(document.body).fontFamily, getComputedStyle(document.body).overflow, getComputedStyle(document.getElementById('root')).overflow])`);
   const board = await look();
   const chromes = () => ev(`document.querySelectorAll('.ca-chrome').length`);

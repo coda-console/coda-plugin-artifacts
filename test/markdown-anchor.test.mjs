@@ -131,7 +131,7 @@ test('随机：引文没被碰到时，跟着改动移动后引文一字不变',
 });
 
 test('这些纯函数不引 node: 模块（视图里也要能用）', async () => {
-  for (const name of ['diff', 'merge', 'edits', 'anchor', 'drift', 'fate', 'fuzzy', 'spans']) {
+  for (const name of ['diff', 'merge', 'edits', 'anchor', 'drift', 'fuzzy', 'spans']) {
     const source = await readFile(new URL(`../plugin/lib/text/${name}.mjs`, import.meta.url), 'utf8');
     for (const [, from] of source.matchAll(/from '([^']+)'/g)) assert.match(from, /^\.\/[a-z]+\.mjs$/, name);
   }
@@ -156,17 +156,6 @@ test('引文别处还有一样的：原处的没了就脱锚，不挂到另一�
   const long = makeAnchor(one + two, (one + two).lastIndexOf('先备份'), (one + two).lastIndexOf('先备份') + 3);
   assert.equal(locate(two, long)?.start, two.indexOf('先备份'));
   assert.equal(locate(one, long), null);
-});
-
-test('整份换过、重复的句子对错了行：照前后文认回来；说不清时信改动换算出来的', () => {
-  const doc = '- 一：请看说明书。\n- 二：请看说明书。\n- 三：请看说明书。\n';
-  const at = (text, n) => text.indexOf('说明书', text.indexOf(n));
-  const anchor = makeAnchor(doc, at(doc, '三'), at(doc, '三') + 3);
-  // 换算到了第一行上，第三行还原样在。
-  assert.equal(locate(doc, anchor, { start: at(doc, '一'), end: at(doc, '一') + 3 }).start, at(doc, '三'));
-  // 第三行前面插了字：别处只多像一点，仍信换算出来的。
-  const next = doc.replace('三：请看', '三：请«新»看');
-  assert.equal(locate(next, anchor, { start: at(next, '三'), end: at(next, '三') + 3 }).start, at(next, '三'));
 });
 
 test('原处换了别的字、引文那一行整个挪走：跟着那一行走', () => {
@@ -215,14 +204,13 @@ const nth = (text, needle, n) => {
   return at;
 };
 
-test('一样的话超过 500 处：位置提示和记下的位置上那一处也在候选里，不认到第 500 处上', () => {
+test('一样的话超过 500 处：记下的位置上那一处也在候选里，不认到第 500 处上；跟着改动走也不串行', () => {
   const doc = Array.from({ length: 700 }, () => '- 待办：看说明。').join('\n');
   const quote = '看说明';
   const start = nth(doc, quote, 650);
   const anchor = makeAnchor(doc, start, start + quote.length);
   assert.equal(locate(doc, anchor).start, start);
-  // 前面插了一行，记下的位置对不上了：按换算过来的位置认。
   const next = `插进来的一行。\n${doc}`;
   const moved = nth(next, quote, 650);
-  assert.equal(locate(next, anchor, { start: moved, end: moved + quote.length }).start, moved);
+  assert.equal(drift(anchor, changeOf(doc, next)).anchor.start, moved);
 });

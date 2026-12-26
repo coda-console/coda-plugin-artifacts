@@ -8,16 +8,17 @@
 // 上一层认准了谁是谁才往里比，所以不会对到别的行、别的句子里去。比出来的、又没有例外那几样作证的位置，标上「推的」（soft），界面说「可能是这儿」。
 //
 // 锚上另有一个键 at 记这里要用的：{ soft?（位置是推的）, keys?（没了：凭它们认回来）, was?（以前几版的指纹和那时的位置） }；没了的还写 lost，旧版本也认得。
-import { carry, digest, fits, isAnchor, locate, makeAnchor, plain, roomFor } from './anchor.mjs';
+import { MAX_JSON, carry, digest, fits, isAnchor, locate, makeAnchor, roomFor } from './anchor.mjs';
 import { lineage, lines, mapEnd, mapStart, offsets, textHunks, tokenDiff, tokens } from './diff.mjs';
 import { hunksOf } from './spans.mjs';
 
 const LATER = 6; // 没了以后回来的，至少这么长才认：太短的到处都是
 const KEY = 400; // 记着的一样最多这么长
+const WIDE = 4000; // 一行很长时（整页写成一行的网页），只看它前后这么多字
 const VERSIONS = 4; // 以前的位置最多记这么多版
 
 const sentences = (text) => text.match(/^\s*\|/.test(text) ? /[^|]*\||[^|]+$/g : /[^。！？；!?;\n]*(?:[。！？；!?;\n]+|$)/g).filter(Boolean);
-/** 一层一层怎么分：先分行，行里再怎么分。 */
+/** 一层一层怎么分：先分行，行里再怎么分。`many(行)`（可选）：一行里装着好几样，两行整个不像时不算一行改写成了另一行，接着往里比。 */
 export const PROSE = [lines, sentences];
 
 const headOf = (a, b, most) => { let n = 0; while (n < most && a[n] === b[n]) n += 1; return n; };
@@ -52,9 +53,15 @@ export function segments(before, after, levels = PROSE) {
     const [x, y] = [split(a), split(b)];
     const [p, q] = [offsets(x), offsets(y)];
     if (split === tokens) return tokenDiff(x, y).forEach((one) => swap(at + p[one.as], at + p[one.ae], to + q[one.bs], to + q[one.be]));
-    const pairs = lineage(x, y);
-    // 改动的一片太大，比不过来：按行、按词比出来的段。
-    if (!pairs) return textHunks(a, b).forEach((one) => put(at + one.oldStart, at + one.oldEnd, to + one.newStart, to + one.newEnd));
+    // 改动的一片太大，比不过来：几行还是几行的，一行对一行（整份换了个词、重新缩进）；不然只看哪几片一样，别的算删了、新写的。
+    const pairs = lineage(x, y) ?? (x.length === y.length ? x.map((_, n) => n) : null);
+    if (!pairs) {
+      for (const one of textHunks(a, b)) {
+        put(at + one.oldStart, at + one.oldEnd, to + one.newStart, to + one.newStart);
+        put(at + one.oldEnd, at + one.oldEnd, to + one.newStart, to + one.newEnd);
+      }
+      return;
+    }
     const wordy = (list, from, end) => list.slice(from, end).filter((one) => one.trim() !== '').length;
     let [i, j] = [0, 0];
     for (let n = 0; n <= x.length; n += 1) {
@@ -62,8 +69,11 @@ export function segments(before, after, levels = PROSE) {
       if (m < 0) continue;
       const [from, end, start, stop] = [at + p[i], at + p[n], to + q[j], to + q[m]];
       // 没有着落的几项：一项换一项是改写；多了少了的，分不清谁改成了谁，旧的是删了、新的是新写的。
-      if (wordy(x, i, n) === 1 && wordy(y, j, m) === 1) swap(from, end, start, stop);
-      else {
+      if (wordy(x, i, n) === 1 && wordy(y, j, m) === 1) {
+        const [was, now] = [before.slice(from, end), after.slice(start, stop)];
+        if (depth === 0 && (levels.many?.(was) || levels.many?.(now))) within(was, now, from, start, 1);
+        else swap(from, end, start, stop);
+      } else {
         put(from, end, start, start);
         put(end, end, start, stop);
       }
@@ -128,9 +138,11 @@ const only = (text, key) => { const at = text.indexOf(key); return at >= 0 && te
 const copies = (text, key) => { let n = 0; for (let at = text.indexOf(key); at >= 0; at = text.indexOf(key, at + key.length)) n += 1; return n; };
 /** 二：它自己、它那一句、它那一行：[{ text, at（它在里面第几个字）, size }]，最后一个是那一行。 */
 function keysOf(text, { start, end }, levels) {
-  const from = start === 0 ? 0 : text.lastIndexOf('\n', start - 1) + 1;
-  const stop = text.indexOf('\n', Math.max(start, end - 1));
-  const row = text.slice(from, stop < 0 ? text.length : stop);
+  const [low, high] = [Math.max(0, start - WIDE), Math.min(text.length, end + WIDE)];
+  const near = text.slice(low, high);
+  const from = low + (start === low ? 0 : near.lastIndexOf('\n', start - low - 1) + 1);
+  const stop = near.indexOf('\n', Math.max(start, end - 1) - low);
+  const row = near.slice(from - low, stop < 0 ? near.length : stop);
   const wide = [[start, end]];
   const inside = (part, at) => at <= start && at + part.length >= end && wide.push([at + /^\s*/.exec(part)[0].length, at + part.trimEnd().length]);
   let at = from;
@@ -143,10 +155,17 @@ function keysOf(text, { start, end }, levels) {
 }
 const found = (text, key) => { const at = only(text, key.text); return at < 0 ? null : { start: at + key.at, end: at + key.at + key.size }; };
 /** 记进账里的一样：太长的只留它前后的一截。 */
-function kept({ text, at, size }) {
-  if (text.length <= KEY) return { text, at, size };
-  const from = Math.max(0, Math.min(at - Math.floor(Math.max(0, KEY - size) / 2), text.length - KEY));
-  return { text: text.slice(from, from + KEY), at: at - from, size };
+function kept({ text, at, size }, most) {
+  if (text.length <= most) return { text, at, size };
+  const from = Math.max(0, Math.min(at - Math.floor(Math.max(0, most - size) / 2), text.length - most));
+  return { text: text.slice(from, from + most), at: at - from, size };
+}
+/** 几样合起来不超过 `room`。 */
+function keep(keys, room) {
+  for (let most = KEY; ; most = Math.floor(most / 2)) {
+    const all = keys.map((key) => kept(key, most));
+    if (most < 32 || JSON.stringify(all).length <= room) return all;
+  }
 }
 
 /** 走一版。回答 { start, end, soft? }，没了是 { keys }。 */
@@ -163,7 +182,7 @@ function move(at, { before, after, levels, split }) {
     const there = found(after, key);
     if (there) return there;
   }
-  if (!next) return { keys: single.map(kept) };
+  if (!next) return { keys: single };
   return { ...next, soft };
 }
 
@@ -178,7 +197,7 @@ function back(before, after, anchor) {
     if (there) return there;
   }
   // 从前记的、改之前就认不出来：按它当初的认法再找一次。
-  const there = anchor.lost ? null : locate(after, anchor, null, { lines: true });
+  const there = anchor.lost ? null : locate(after, anchor, { lines: true });
   return there && there.how !== 'fuzzy' ? there : null;
 }
 
@@ -188,12 +207,12 @@ function back(before, after, anchor) {
  */
 export function placeOf(text, anchor) {
   if (anchor.lost) return null;
-  if (!fits(text, anchor)) return locate(text, anchor, null, { lines: true });
+  if (!fits(text, anchor)) return locate(text, anchor, { lines: true });
   return { start: anchor.start, end: anchor.start + (anchor.length ?? anchor.quote.length), ...(anchor.at?.soft ? { soft: true } : {}) };
 }
 
 /** 照 `text` 建的锚：本来就正好对得上的原样回来；对不上、认得出的在 `text` 上重新建一个；认不出回答 null。 */
-export function anchorIn(text, anchor, room = undefined) {
+export function anchorIn(text, anchor, room = MAX_JSON) {
   if (fits(text, anchor)) return anchor;
   const at = placeOf(text, anchor);
   return at && at.how !== 'fuzzy' ? carry(anchor, makeAnchor(text, at.start, at.end, roomFor({}, room))) : null;
@@ -201,12 +220,13 @@ export function anchorIn(text, anchor, room = undefined) {
 
 /**
  * 这一版改动之后锚是什么样。回答 { anchor, touched（它的字变了、没了、回来了） }；只是平移的只有 start 不一样，不用动的原样回来。
- * `room`：锚的 JSON 最多多长。
+ * `room`：锚的 JSON 最多多长（最少也要 900 左右）。
  */
-export function drift(record, change, room = undefined) {
+export function drift(record, change, room = MAX_JSON) {
   const { before, after, prints } = change;
   if (!isAnchor(record) || before === after) return { anchor: record, touched: false };
-  const anchor = plain(record);
+  const anchor = record;
+  if (!anchor.lost && !fits(before, anchor) && fits(after, anchor)) return { anchor, touched: false }; // 已经照改完的这份记了
   const words = (text, at) => text.slice(at.start, at.end);
   const at = placeOf(before, anchor);
   if (at?.how === 'fuzzy') return { anchor: record, touched: false }; // 从前记的，只凭相近的字猜得到：不动它，下一版再认
@@ -219,7 +239,7 @@ export function drift(record, change, room = undefined) {
   const kin = same && soft === (at.soft === true);
   if (kin && fits(after, anchor, next.start)) return { anchor: next.start === anchor.start ? record : { ...anchor, start: next.start }, touched: false };
   const was = (at && !kin ? [...earlier, [prints.before(), at.start, at.end, at.soft ? 1 : 0]] : earlier).slice(-VERSIONS);
-  const notes = { ...(soft ? { soft } : {}), ...(next.keys ? { keys: next.keys } : {}), ...(was.length > 0 ? { was } : {}) };
+  const notes = { ...(soft ? { soft } : {}), ...(next.keys ? { keys: keep(next.keys, room / 2) } : {}), ...(was.length > 0 ? { was } : {}) };
   // 没了的留着没之前的样子。
   const made = carry(anchor, next.keys ? makeAnchor(before, at.start, at.end, roomFor(notes, room)) : makeAnchor(after, next.start, next.end, roomFor(notes, room)));
   return { anchor: { ...made, ...(next.keys ? { lost: true } : {}), ...(Object.keys(notes).length > 0 ? { at: notes } : {}) }, touched: !same };

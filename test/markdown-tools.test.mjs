@@ -9,7 +9,7 @@ import { createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
-import { locateLine as locate, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
+import { locate, makeAnchor, plain, saying } from '../plugin/lib/text/anchor.mjs';
 import { textTools } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { createTracker } from '../vendor/open-artifacts/packages/markdown-editor/src/tracker.ts';
 import { failRename } from './support/faults.mjs';
@@ -545,7 +545,7 @@ test('锚：Windows 换行的文件——页面看到的是 \\n，记下的整�
   // 从前模块记下的带 \\r：页面、模块都照样认。
   const before = makeAnchor(now, now.indexOf('收尾'), now.indexOf('收尾') + 4);
   assert.ok(before.prefix.includes('\r'));
-  assert.equal(locate(after, before)?.how, 'exact');
+  assert.equal(locate(after, plain(before))?.how, 'exact');
   assert.match(markdownFormat.describeAnchor({ location: { text: before } }, new Map([[TEXT_PATH, { text: now }]])), /^第 9 行「收尾一段」$/);
   // 在这样的文件里新开的批注（给面板的原文）记的也不带。
   const { location } = markdownFormat.anchorFor(['第一行\n第二行'], new Map([[TEXT_PATH, { text: now }]]));
