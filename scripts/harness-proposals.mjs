@@ -1075,6 +1075,7 @@ export async function proposalChecks(h) {
     };
     const picture = await shot('12-linked-lock');
     await h.agentWrite('elements/a3', { locked: false });
+    await sleep(600); // 等效果照解了锁的重算：没重算就点，算别处刚改了要删的那一个，会请人再看一眼
     await adopt();
     await until('解锁之后写进去了', async () => (await note()).startsWith('已采纳'));
     equal('卡片和连着的箭头都没了', await missing(), ['c3', 'a2', 'a3']);

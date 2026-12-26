@@ -135,7 +135,8 @@ function checks(SKIN) {
         const far = off(drawn(id), want);
         if (far > 1) fail(`${what}：${id} 差 ${far}`, drawn(id), want);
         else worst = Math.max(worst, far);
-        const said = heardOf('where').at(-1)?.places.find((one) => one.id === id)?.rect ?? null;
+        const told = heardOf('where').at(-1)?.places.find((one) => one.id === id)?.rect ?? null;
+        const said = told?.out ? null : told; // 在里面的滚动框里滚出去了：说的是往哪边滚，不是看得见的位置
         if (off(said, want) > 1) fail(`${what}：${id} 报的位置差 ${off(said, want)}`, said, want);
       }
     };

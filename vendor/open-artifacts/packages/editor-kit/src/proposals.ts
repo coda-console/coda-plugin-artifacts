@@ -938,7 +938,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       if (!seen) return null;
       if (judged.seen !== seen) {
         const others = seen.theirs === undefined || seen.theirs !== wanted.theirs;
-        const same = await host.asSeen({ docs: wanted.over.docs, changes: wanted.changes }, { docs: seen.over.docs, changes: seen.changes }, others);
+        const same = await host.asSeen({ docs: wanted.over.docs, changes: wanted.changes }, { docs: seen.over.docs, changes: seen.changes }, others, format.settle);
         judged = { seen, same };
       }
       const basis = await host.basis();

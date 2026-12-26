@@ -257,6 +257,7 @@ export function steps(h) {
         const name = await offered();
         await openPanel();
         await until('画出来了', drawn);
+        const theirs = (await h.disk(name)).replace('border-radius: 16px', 'border-radius: 20px'); // 助手写完先进模块，过一会儿才落到文件
         const commits = () => h.net.paths.filter((path) => path.endsWith('/commit')).length;
         const words = () => h.each('.cds-tune-button', '(node) => node.disabled ? null : node.innerText');
         const already = commits();
@@ -271,7 +272,6 @@ export function steps(h) {
           await until('画面还没跟上，「采纳」点得了', async () => (await run('window.__patches.count()')) > 0 && (await words()).includes('采纳'));
           await h.click('.cds-tune-button', '采纳');
           await h.agent(name, 'border-radius: 16px', 'border-radius: 20px');
-          const theirs = await h.disk(name);
           await until('这一页听到了', () => run(`${DESK}.page.file().text === ${JSON.stringify(theirs)}`));
           assert.deepEqual([await round(), commits() - already], [16, 0], '场面没摆出来：还没放行就换了画面，或者交出去了');
         } finally {
@@ -279,11 +279,11 @@ export function steps(h) {
         }
         await until('说网页刚变了', async () => (await h.each('.cds-tune-block-note')).join().includes('网页刚变了，效果已经重画，再看一眼'));
         const px = await until('照新的重画了，又点得了', async () => { const px = await round(); return px > 30 && (await words()).includes('采纳') && px; });
-        const kept = await h.disk(name);
-        assert.deepEqual([kept.includes('border-radius: 20px'), commits() - already], [true, 0], '盖掉了助手的');
+        await until('文件里是助手写的那一份', async () => (await h.disk(name)) === theirs);
+        assert.equal(commits() - already, 0, '盖掉了助手的');
         await h.shot('助手先改了同一处');
         await h.click('.cds-tune-button', '采纳');
-        await until('再点一次写进去了', async () => (await h.disk(name)) === kept.replace('border-radius: 20px', `border-radius: ${px}px`));
+        await until('再点一次写进去了', async () => (await h.disk(name)) === theirs.replace('border-radius: 20px', `border-radius: ${px}px`));
         assert.equal(commits() - already, 1);
       },
     },

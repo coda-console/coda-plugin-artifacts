@@ -150,7 +150,7 @@ function Stopped({ reason, button, onAgain }: { reason: StopReason; button: Page
     <div className="pf-stopped" role="note">
       <div>
         <strong>网页卡片先停下了。</strong> {STOPPED[reason]}
-        {again ? null : ' 重新打开这块白板，它会再运行。'}
+        {again ? null : ' 重新打开这份文件，它会再运行。'}
       </div>
       {again ? (
         <button type="button" {...button} className="pf-again" onClick={onAgain}>

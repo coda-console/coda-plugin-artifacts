@@ -1432,9 +1432,10 @@ export interface ProposalsCapability {
    * Whether what an adoption is about to write (`next`) still is what the person saw when they asked for it (`seen`),
    * each as changes over the documents they were worked out over: the same places come out the same and, where others
    * changed the artifact meanwhile (`others`), were the same before. Key by key; in a text line by line, on a page
-   * declaration by declaration. What changed anywhere else does not count.
+   * declaration by declaration. What changed anywhere else does not count. With `settle`, what it makes of the others'
+   * changes by itself (a sticker going along with its note) is no change of theirs to that place.
    */
-  asSeen(seen: ProposalWrite, next: ProposalWrite, others: boolean): Promise<boolean>;
+  asSeen(seen: ProposalWrite, next: ProposalWrite, others: boolean, settle?: ProposalSettle): Promise<boolean>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again
