@@ -282,20 +282,38 @@ test('没记版本的账，写账之前才补上的：只动队列也告诉页�
   assert.deepEqual([revs, await points(next)], [[ledger.rev + 1], { words: '二：不同意', said: '二：同意', lost: false }]);
 });
 
-test('没记版本的账和写回标记挨着：同一毫秒的算在标记后面，走过的不再走一遍；比头一个标记还早的，从那个标记的那一版往后补', async (t) => {
+test('没记版本的账和写回标记在同一毫秒：先写账、先写回都对得上；比头一个标记还早的，从那个标记的那一版往后补', async (t) => {
   const written = async (env) => linesOf(await readFile(join(env.state, 'files', env.id, 'ops.jsonl'), 'utf8')).filter((row) => row.type === 'written');
-  // 改掉、改回来都写进文件以后才说的这一句。
-  const env = await board(t);
-  await retext(env, '改一改');
-  await retext(env, NOTE);
-  await env.buffer.flush(env.id);
-  await about(env, '二：同意');
-  await env.buffer.close();
-  await legacy(env, await ledgerOf(env), new Date((await written(env)).at(-1).at));
-  const next = await again(t, env);
-  assert.deepEqual(await points(next), { words: '二：同意', said: null, lost: false });
-  await retext(next, '一：同意\n三：再议');
-  assert.deepEqual(await points(next), { words: null, said: '二：同意', lost: true });
+  const tied = async (env, ledger) => legacy(env, ledger, new Date(Date.parse((await written(env)).at(-1).at) + 0.5));
+  // 改掉、改回来都写进文件以后才说的这一句：头一次写进文件的，前面已经写过一版的。
+  for (const flushed of [false, true]) {
+    const env = await board(t);
+    if (flushed) await env.buffer.flush(env.id);
+    await retext(env, '改一改');
+    await retext(env, `先说一句\n${NOTE}`);
+    await env.buffer.flush(env.id);
+    await about(env, '二：同意');
+    await env.buffer.close();
+    await tied(env, await ledgerOf(env));
+    const next = await again(t, env);
+    assert.deepEqual(await points(next), { words: '二：同意', said: null, lost: false });
+    await retext(next, '先说一句\n一：同意\n三：再议');
+    assert.deepEqual(await points(next), { words: null, said: '二：同意', lost: true });
+  }
+
+  // 说了这一句才改的，跟着就写进了文件。改一版的、连改两版的。
+  for (const texts of [['一：同意\n二：不同意\n三：再议'], ['二：同意\n一：同意\n三：再议', '二：不同意\n一：同意\n三：再议']]) {
+    const env = await board(t);
+    await about(env, '二：同意');
+    await env.buffer.flush(env.id);
+    const ledger = await ledgerOf(env);
+    for (const text of texts) await retext(env, text);
+    await env.buffer.close();
+    await tied(env, ledger);
+    const next = await again(t, env);
+    assert.deepEqual(await points(next), { words: '二：不同意', said: '二：同意', lost: false }, `改了 ${texts.length} 版`);
+    assert.equal((await anchors(next))[0].quote, '二：不同意');
+  }
 
   for (const early of [0, 1]) {
     const env = await board(t);

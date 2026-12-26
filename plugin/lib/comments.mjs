@@ -437,8 +437,13 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     if (!format?.followAnchor || !book.threads.some((one) => moves(format, one))) return;
     const history = await readHistory(state, id, format);
     const { versions, head } = history;
-    book.followed ??= await basedOn(id, history);
     const last = until ?? head;
+    if (book.followed === undefined) {
+      const { from, to } = await basedOn(id, history);
+      // 说不准照的是 from 还是 to：中间这几版合成一次走，没有一条要动（step），就是已经照着 to 了。
+      const between = versions.filter(({ v }) => v > from && v <= to).flatMap(({ entries }) => entries);
+      book.followed = (await stepped(id, format, book.threads, between, null)) === book.threads ? to : from;
+    }
     for (const { v, item, entries } of versions) {
       if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries, item });
     }
@@ -448,12 +453,15 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
 
   /**
    * 没记 followed 的账（不认得这个键的旧版本写过一次就会丢掉它）照的是第几版：写它那一刻，磁盘上的文件是第几版，从写回标记的时刻认。
-   * 只看账和版本记录，什么时候认、认几回都一样。认早一版不要紧，走过的那一版再走一遍不会多挪。标记是改名成功以后才记的：
-   * 同一毫秒里文件已经是那一版了。比头一个标记还早的，从那个标记的那一版算起；一个标记都没有的，当作照的是最新一版。
+   * 只看账和版本记录，什么时候认、认几回都一样。标记只记到毫秒：有一个和账在同一毫秒的，先后分不出，照的是它那一版（to）或前一个标记的（from）；
+   * 别的时候 from、to 是同一版。比头一个标记还早的，从那个标记的那一版算起；一个标记都没有的，当作照的是最新一版。
    */
   async function basedOn(id, { marks, head }) {
-    const { mtimeMs } = await stat(commentsPath(id));
-    return (marks.findLast(({ at }) => Date.parse(at) <= mtimeMs) ?? marks[0])?.v ?? head;
+    const written = Math.floor((await stat(commentsPath(id))).mtimeMs);
+    const first = marks[0]?.v ?? head;
+    const from = marks.findLast(({ at }) => Date.parse(at) < written)?.v ?? first;
+    const to = marks.findLast(({ at }) => Date.parse(at) <= written)?.v ?? first;
+    return { from, to };
   }
 
   /**
