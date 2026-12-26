@@ -275,7 +275,7 @@ export async function carryFrom(state, meta, { from, marks, gone, placed = false
       await did('blob', () => link(...pair).catch(() => copyFile(...pair)));
     }
     await did('meta', () => writeFile(join(ready, 'meta.json'), pretty(meta)));
-    // 抄的几份是不是同一刻的、自动接的条件还成不成立，都只看这一句：判完到现在没写过。
+    // 抄的几份是不是同一刻的，只看这一句：判完到现在上一份没写过。文件的内容正好在这当口变了不管：和先接上、再改是一回事。
     if (!isDeepStrictEqual(await marksOf(state, from), marks)) return false;
 
     // 从这里起只看抄来的：上一份随时又会往前走。

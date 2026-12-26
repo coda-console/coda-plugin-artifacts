@@ -642,6 +642,7 @@ export async function focusBoardChecks(h) {
     await alive('放出四角的那一下把指着的收掉了');
     await tapBlank();
     await until('露着时再点空处才收', nothing);
+    await sleep(700); // 下面从同一处空白开始划，挨得近也算双击
 
     // 藏着时点边上那一条：带过去，四角还藏着。
     await put('n1', 60, 160);

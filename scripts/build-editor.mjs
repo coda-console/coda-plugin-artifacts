@@ -1,13 +1,15 @@
-// 从 vendor/open-artifacts/ 的源码构建三个编辑器：白板（输出替换 plugin/view/editor/）、文档（plugin/view/editor-markdown/）和网页（plugin/view/editor-html/）。
-// 用法：node scripts/build-editor.mjs [board|markdown|html]，不给就都构建（几份互不相干，同时跑）。下面的步骤每个编辑器各走一遍，差别都在 EDITORS 里；
+// 从 vendor/open-artifacts/ 的源码构建四个编辑器：白板（输出替换 plugin/view/editor/）、文档（plugin/view/editor-markdown/）、网页（plugin/view/editor-html/）和参数页（plugin/view/editor-tune/）。
+// 用法：node scripts/build-editor.mjs [board|markdown|html|tune]，不给就都构建（几份互不相干，同时跑）。下面的步骤每个编辑器各走一遍，差别都在 EDITORS 里；
 // 路径以白板为例。
-// 1. 在 .cache/editor-build/ 组装工作副本：vendor 里的包和 tsconfig.json，加 build/ 的 package.json、package-lock.json（文档的是 build/markdown/，网页的是 build/html/，各锁各的）。
+// 1. 在 .cache/editor-build/ 组装工作副本：vendor 里的包和 tsconfig.json，加 build/ 的 package.json、package-lock.json（文档的是 build/markdown/，网页的是 build/html/，参数页的是 build/tune/，各锁各的）。
 //    vendor/open-artifacts/ 就是我们维护的源码（起点是上游 0.26.3，改动见 vendor/open-artifacts/CHANGES.md），直接构建，不打补丁。
 // 2. 安装构建依赖（npm ci --ignore-scripts，版本见 build/package-lock.json），把 @openartifactsai/* 链接到工作副本的 packages/。
-// 3. 照 OA 的 scripts/build.mjs 跑这个编辑器的 Vite 构建，产物放进 plugin/view/editor/，附上 OA 的 LICENSE、NOTICE 和改动清单 CHANGES.md，写 SOURCE.md。
+//    再核对编译好的批注样式是不是照现在的源码出的，过期就构建失败。
+// 3. 照 OA 的 scripts/build.mjs 跑这个编辑器的 Vite 构建，产物放进 plugin/view/editor/，附上 OA 的 LICENSE、NOTICE，写 SOURCE.md。
+//    改动清单整个插件只放一份，在 plugin/lib/oa/CHANGES.md（build-board-core.mjs 放的）：插件目录有 10 MiB 的上限，各编辑器各带一份放不下。
 //    第三方许可：构建时用一个只读的插件（LICENSES_CONFIG，包在编辑器的 vite.config.ts 外面）记下真正进了产物的 node_modules 包
 //    （JS 模块有代码留下的，主线程和 Worker 都算；字体等资源按它的来源文件）和 Vite 注入的虚拟模块（算在 vite 名下，许可取
-//    工作副本 node_modules/vite 里的，用到 modulepreload polyfill 就补上它的上游 es-module-shims 的声明），再加上产物里带着它自己许可注释的
+//    工作副本 node_modules/vite 里的，只留进了产物的那几段，用到 modulepreload polyfill 就补上它的上游 es-module-shims 的声明，见 viteLicense），再加上产物里带着它自己许可注释的
 //    Tailwind 样式。每个包的许可文件复制到 plugin/view/editor/licenses/，用到 wasm-wb-geom 就带上它预编译 WASM 的第三方声明，
 //    并写 licenses/README.md 列出包、版本、许可。有模块认不出许可来源、或找不到许可文件，就构建失败。
 //    每个 .js、.css 开头加一段许可证注释（LICENSE_BANNER，/*! 开头，压缩器和以后的工具都不删）：出处、Apache-2.0、已修改。
@@ -29,14 +31,14 @@ const vendor = join(root, 'vendor', 'open-artifacts');
 const EDITORS = {
   board: {
     source: 'packages/whiteboard-editor', out: 'dist/server/editors/whiteboard', cache: 'editor-build', build: 'build', view: 'editor',
-    about: '本目录是 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）白板编辑器的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。源码在上游之上改过，改动见 `CHANGES.md`。',
+    about: '本目录是 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）白板编辑器的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。源码在上游之上改过，改动见 `plugin/lib/oa/CHANGES.md`。',
     locked: '（按上游 package-lock.json 锁版本）', like: '，与上游 `scripts/build.mjs` 构建编辑器的方式相同', again: '',
     extras: '第三方代码和字体的许可原文（含 Inter 字体的 OFL-1.1、Vite 注入的代码、预编译 WASM 里的 Rust 标准库和 wasm-bindgen）',
     carried: '第三方包的代码或资源（字体），包括 Vite 注入的代码和预编译 WASM 里的第三方代码。',
   },
   markdown: {
     source: 'packages/markdown-editor', out: 'dist/server/editors/markdown', cache: 'editor-build-markdown', build: 'build/markdown', view: 'editor-markdown',
-    about: '本目录是文档（Markdown）编辑器的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。编辑器是 Coda Artifacts 写的，和白板编辑器共用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的公共包，那些包在上游之上改过，改动见 `CHANGES.md`。',
+    about: '本目录是文档（Markdown）编辑器的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。编辑器是 Coda Artifacts 写的，和白板编辑器共用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的公共包，那些包在上游之上改过，改动见 `plugin/lib/oa/CHANGES.md`。',
     locked: '', like: '', again: ' markdown',
     extras: '第三方代码的许可原文',
     carried: '第三方包的代码，包括 Vite 注入的代码。',
@@ -44,8 +46,15 @@ const EDITORS = {
   },
   html: {
     source: 'packages/html-editor', out: 'dist/server/editors/html', cache: 'editor-build-html', build: 'build/html', view: 'editor-html',
-    about: '本目录是网页（.html）编辑器的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。编辑器是 Coda Artifacts 写的，和白板、文档编辑器共用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的公共包，那些包在上游之上改过，改动见 `CHANGES.md`。',
+    about: '本目录是网页（.html）编辑器的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。编辑器是 Coda Artifacts 写的，和白板、文档编辑器共用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的公共包，那些包在上游之上改过，改动见 `plugin/lib/oa/CHANGES.md`。',
     locked: '', like: '', again: ' html',
+    extras: '第三方代码的许可原文',
+    carried: '第三方包的代码，包括 Vite 注入的代码。',
+  },
+  tune: {
+    source: 'packages/tune-editor', out: 'dist/server/editors/tune', cache: 'editor-build-tune', build: 'build/tune', view: 'editor-tune',
+    about: '本目录是参数页（.tune）的构建产物，由 `scripts/build-editor.mjs` 从本仓库的源码构建，不要手改。编辑器是 Coda Artifacts 写的，和白板编辑器共用 [Open Artifacts](https://github.com/openartifactsai/open-artifacts)（Apache-2.0）的公共包，那些包在上游之上改过，改动见 `plugin/lib/oa/CHANGES.md`。',
+    locked: '', like: '', again: ' tune',
     extras: '第三方代码的许可原文',
     carried: '第三方包的代码，包括 Vite 注入的代码。',
   },
@@ -76,7 +85,7 @@ ${rows.join('\n')}
 
 // 产物每个 .js、.css 开头的许可证注释。
 const LICENSE_BANNER = `/*! Open Artifacts (https://github.com/openartifactsai/open-artifacts), Copyright 2026 Jim Liu 宝玉, Apache-2.0.
- * 已修改：Coda Artifacts 在上游 0.26.3（${SOURCE_COMMIT.slice(0, 7)}）之上改过，改动见 CHANGES.md；许可见 LICENSE、NOTICE。 */
+ * 已修改：Coda Artifacts 在上游 0.26.3（${SOURCE_COMMIT.slice(0, 7)}）之上改过，改动见 plugin/lib/oa/CHANGES.md；许可见 LICENSE、NOTICE。 */
 `;
 
 // 预编译 WASM 的第三方声明（静态文件，从 WASM 字节里认出的来源整理，见 CHANGES.md）。
@@ -103,6 +112,14 @@ Note: Vite's modulepreload polyfill (vite/modulepreload-polyfill.js) is adapted 
 >
 > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 `;
+
+// Vite 的许可文件里九成多是它这个工具自己的依赖，代码不进产物。只留 Vite 自己的，和 commonjsHelpers.js 的来源 @rollup/plugin-commonjs 那一段；哪段找不到就构建失败。
+function viteLicense(text) {
+  const core = text.split('\n# Licenses of bundled dependencies\n')[0];
+  const commonjs = text.split(/\n-{20,}\n/).map((part) => part.trim()).find((part) => /^## .*@rollup\/plugin-commonjs/.test(part));
+  if (core === text || !core.startsWith('# Vite core license') || !commonjs) throw new Error('Vite 的许可文件换了写法，认不出要留的几段');
+  return `${core.trim()}\n\n# Bundled dependencies in this build\n\n${commonjs}\n`;
+}
 
 // 包在编辑器的 vite.config.ts 外面的配置：多一个插件，记下产物里每段代码、每个资源的许可来源，写进 BUNDLED_PACKAGES：
 // packages：node_modules 包（名字 → 目录），Vite 注入的虚拟模块（\0vite/*.js，以及 Vite 内置的 @rollup/plugin-commonjs 的
@@ -166,6 +183,9 @@ async function buildEditor({ source: EDITOR, out, cache, build, view, about, loc
     await symlink(join('..', '..', 'packages', dir), join(work, 'node_modules', name));
   }
 
+  // 批注和调整面板的样式是编译好、一起提交的一份（comments-css.ts）。改了样式、合了分支却没重出，界面上就悄悄少几条，所以过期就构建失败。
+  await run(process.execPath, [join(work, 'packages/editor-kit/scripts/build-comments-css.mjs'), '--check']);
+
   await writeFile(join(work, LICENSES_CONFIG), licensesConfig(EDITOR, work));
   await run(process.execPath, [join(work, 'node_modules/vite/bin/vite.js'), 'build', '--config', LICENSES_CONFIG, '--logLevel', 'warn']);
 
@@ -193,10 +213,14 @@ async function buildEditor({ source: EDITOR, out, cache, build, view, about, loc
     const copy = `${name.replace(/^@/, '').replace('/', '__')}.txt`;
     let text = await readFile(join(dir, file), 'utf8');
     let note = '';
+    if (name === 'vite') {
+      text = viteLicense(text);
+      note = '（只留进了产物的几段）';
+    }
     // Vite 的 modulepreload polyfill 改编自 es-module-shims，Vite 的许可文件里没有它的声明，补在后面。
     if (name === 'vite' && polyfill && !text.includes('es-module-shims')) {
       text += ES_MODULE_SHIMS_NOTICE;
-      note = '（末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明）';
+      note = '（只留进了产物的几段，末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明）';
     }
     await writeFile(join(stage, 'licenses', copy), text);
     licenseRows.push(`| \`${name}\` | ${meta.version} | ${meta.license}${note} | [${copy}](${copy}) |`);
@@ -210,7 +234,7 @@ async function buildEditor({ source: EDITOR, out, cache, build, view, about, loc
 
 编辑器产物（\`plugin/view/${view}/assets/\`）里带着下面这些${carried}每个包的许可原文在同目录的文件里，由 \`scripts/build-editor.mjs\` 按构建时真正进了产物的包复制。
 
-Open Artifacts 本身的许可见上一级的 \`LICENSE\`、\`NOTICE\`，改动见 \`CHANGES.md\`。
+Open Artifacts 本身的许可见上一级的 \`LICENSE\`、\`NOTICE\`，改动见 \`plugin/lib/oa/CHANGES.md\`。
 
 | 包 | 版本 | 许可 | 原文 |
 | --- | --- | --- | --- |
@@ -228,7 +252,6 @@ ${licenseRows.join('\n')}
   if (workers.size > 0) await writeFile(join(stage, 'workers.json'), JSON.stringify([...workers].sort().map((file) => `assets/${file}`), null, 2) + '\n');
   await cp(join(vendor, 'LICENSE'), join(stage, 'LICENSE'));
   await cp(join(vendor, 'NOTICE'), join(stage, 'NOTICE'));
-  await cp(join(vendor, 'CHANGES.md'), join(stage, 'CHANGES.md'));
   await writeFile(join(stage, 'SOURCE.md'), `# 来源
 
 ${about}
@@ -236,12 +259,12 @@ ${about}
 | 项 | 值 |
 | --- | --- |
 | 源码 | \`vendor/open-artifacts/\`：起点是上游 Release 0.26.3（提交 \`${SOURCE_COMMIT}\`），之后由本仓库直接修改，见 \`vendor/open-artifacts/SOURCE.md\` |
-| 改动 | \`CHANGES.md\`（即 \`vendor/open-artifacts/CHANGES.md\`） |
+| 改动 | \`plugin/lib/oa/CHANGES.md\`（即 \`vendor/open-artifacts/CHANGES.md\`，整个插件只放这一份） |
 | 构建依赖 | \`${build}/package.json\`、\`${build}/package-lock.json\`${locked} |
 | 构建 | \`${EDITOR}/vite.config.ts\`${like} |
 
 ${workers.size > 0 ? `- \`workers.json\` 是构建脚本列出的 Worker 脚本，宿主代码据此改用 blob 地址起 Worker。
-` : ''}- \`LICENSE\`、\`NOTICE\` 取自 OA 根目录，\`CHANGES.md\` 是改动清单；\`licenses/\` 是产物里${extras}，清单见 \`licenses/README.md\`；\`assets/\` 下每个 .js、.css 开头有一段 \`/*!\` 许可证注释。
+` : ''}- \`LICENSE\`、\`NOTICE\` 取自 OA 根目录；\`licenses/\` 是产物里${extras}，清单见 \`licenses/README.md\`；\`assets/\` 下每个 .js、.css 开头有一段 \`/*!\` 许可证注释。
 - 重新生成：\`node scripts/build-editor.mjs${again}\`。
 `);
   // 全部做完才替换旧产物：上面任何一步失败，plugin/view/editor/ 保持原样。
@@ -261,7 +284,7 @@ ${workers.size > 0 ? `- \`workers.json\` 是构建脚本列出的 Worker 脚本�
   }
   if (backedUp) await rm(backup, { recursive: true });
   if (fixtures) await copyFixtures(work, join(root, fixtures));
-  console.log(`已构建到 ${target}（起点 OA ${SOURCE_COMMIT.slice(0, 8)}，改动见 CHANGES.md，Worker ${workers.size} 个）`);
+  console.log(`已构建到 ${target}（起点 OA ${SOURCE_COMMIT.slice(0, 8)}，改动见 vendor/open-artifacts/CHANGES.md，Worker ${workers.size} 个）`);
 }
 
 const wanted = process.argv[2];

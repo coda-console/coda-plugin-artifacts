@@ -24,10 +24,12 @@ export interface TuneBlockActions {
   onHold?(on: boolean): void;
   onAdopt(): void;
   onReset(): void;
+  /** 退掉刚才的采纳。给了，「还原」那颗的位置就是「撤销」（浮窗里没有底边那颗撤销）。 */
+  onUndo?(): void;
   /** 请助手照现在的重做。 */
   onRedo(): void;
-  /** 去那条批注。 */
-  onThread(thread: string): void;
+  /** 去那条批注。不给就不写「来自批注」（浮窗里没有批注可去）。 */
+  onThread?(thread: string): void;
   /** 还没有面板时发出去一句话；没发成回 `false`，字留着。 */
   onWish(text: string): Promise<boolean>;
   onWishText(text: string): void;
@@ -41,6 +43,10 @@ export interface TuneBlockProps extends TuneBlockActions {
   body: TuneBody;
   /** 色板的值变成 CSS 颜色。 */
   paint?(value: string): string;
+  /** 这几个控件描出来，头一个滚进看得见的地方。 */
+  lit?: ReadonlySet<string>;
+  /** 这里打不打得了字（iPhone 的浮窗不行）。 */
+  typing?: boolean;
   /** 这块面板的内容挂上页面了（高已经是它的）；拿掉、换成别的时说 `null`。这一层分几拍才挂好，外面看不出是哪一拍。 */
   onDrawn?(id: string | null): void;
 }
@@ -82,9 +88,13 @@ function Stale({ redo, readOnly, onRedo }: { redo: NonNullable<PanelBody['stale'
   );
 }
 
-function Panel({ body, paint, ...actions }: TuneBlockActions & { body: PanelBody; paint?(value: string): string }): ReactNode {
+function Panel({ body, paint, lit, typing, ...actions }: TuneBlockActions & { body: PanelBody } & Pick<TuneBlockProps, 'paint' | 'lit' | 'typing'>): ReactNode {
   const { ref, more } = useMore(body.id);
+  useEffect(() => {
+    if (lit?.size) ref.current?.querySelector('[data-lit]')?.scrollIntoView({ block: 'nearest' });
+  }, [lit]);
   const locked = body.readOnly || body.busy;
+  const done = <span className="cds-tune-done"><Icon name="Check" size="xs" />已采纳</span>;
   return (
     <>
       <div ref={ref} className="cds-tune-block-scroll">
@@ -96,7 +106,7 @@ function Panel({ body, paint, ...actions }: TuneBlockActions & { body: PanelBody
             ))}
           </div>
         ) : null}
-        <TuneControls controls={body.controls} inputs={body.inputs} isEnabled={body.enabled} disabled={locked} paint={paint} onInput={actions.onInput} onHold={actions.onHold} />
+        <TuneControls controls={body.controls} inputs={body.inputs} isEnabled={body.enabled} disabled={locked} paint={paint} lit={lit} typing={typing} onInput={actions.onInput} onHold={actions.onHold} />
       </div>
       <div className="cds-tune-block-foot" data-more={more || undefined}>
         {/* Always there, so a line appearing is read out; empty, it takes no room. */}
@@ -104,15 +114,16 @@ function Panel({ body, paint, ...actions }: TuneBlockActions & { body: PanelBody
           {body.note?.text ?? body.adopted ?? ''}
         </div>
         <div className="cds-tune-block-row">
-          <button type="button" className="cds-tune-from" data-goto="" title={body.from} onClick={() => actions.onThread(body.thread)}>
-            {body.from ? `来自批注：${body.from}` : '看那条批注'}
-          </button>
-          {body.adopted !== null ? (
-            <span className="cds-tune-done"><Icon name="Check" size="xs" />已采纳</span>
-          ) : body.readOnly ? null : (
+          {actions.onThread ? (
+            <button type="button" className="cds-tune-from" data-goto="" title={body.from} onClick={() => actions.onThread?.(body.thread)}>
+              {body.from ? `来自批注：${body.from}` : '看那条批注'}
+            </button>
+          ) : <span className="cds-tune-from" />}
+          {body.adopted !== null && !actions.onUndo ? done : body.readOnly ? null : (
             <span className="cds-tune-actions">
-              <Button variant="ghost" className="cds-tune-button" disabled={!body.canReset} onClick={actions.onReset}>还原</Button>
-              <Button variant="primary" className="cds-tune-button" disabled={!body.canAdopt} busy={body.busy} onClick={actions.onAdopt}>采纳</Button>
+              {actions.onUndo ? <Button variant="ghost" className="cds-tune-button" onClick={actions.onUndo}>撤销</Button>
+                : <Button variant="ghost" className="cds-tune-button" disabled={!body.canReset} onClick={actions.onReset}>还原</Button>}
+              {body.adopted !== null ? done : <Button variant="primary" className="cds-tune-button" disabled={!body.canAdopt} busy={body.busy} onClick={actions.onAdopt}>采纳</Button>}
             </span>
           )}
         </div>
@@ -159,7 +170,7 @@ function Empty({ wish, readOnly, text, failed, onWishText, onWish, onResend, onT
         {!failed && wish?.state === 'replied' && wish.thread ? (
           <>
             <span>助手回了话</span>
-            <button type="button" className="cds-tune-link" data-goto="" onClick={() => onThread(wish.thread!)}>去看看</button>
+            <button type="button" className="cds-tune-link" data-goto="" onClick={() => onThread?.(wish.thread!)}>去看看</button>
           </>
         ) : null}
       </div>
@@ -167,7 +178,7 @@ function Empty({ wish, readOnly, text, failed, onWishText, onWish, onResend, onT
   );
 }
 
-export function TuneBlockContent({ body, paint, onDrawn, ...actions }: TuneBlockProps): ReactNode {
+export function TuneBlockContent({ body, paint, lit, typing, onDrawn, ...actions }: TuneBlockProps): ReactNode {
   const ref = useRef<HTMLElement>(null);
   // 每次画完重看：里头有什么变了。
   useLayoutEffect(() => (ref.current ? watchFit(ref.current) : undefined));
@@ -194,7 +205,7 @@ export function TuneBlockContent({ body, paint, onDrawn, ...actions }: TuneBlock
       onKeyDown={(event) => !event.defaultPrevented && !isComposingKey(event.nativeEvent) && !(event.target as HTMLElement).matches('input[type="text"], textarea') && actions.onKeyDown?.(event)}
     >
       {body.kind === 'panel' ? (
-        <Panel key={body.id} body={body} paint={paint} {...actions} onPreset={stay(actions.onPreset)} onAdopt={stay(actions.onAdopt)} onReset={stay(actions.onReset)} onRedo={stay(actions.onRedo)} />
+        <Panel key={body.id} body={body} paint={paint} lit={lit} typing={typing} {...actions} onPreset={stay(actions.onPreset)} onAdopt={stay(actions.onAdopt)} onReset={stay(actions.onReset)} {...(actions.onUndo ? { onUndo: stay(actions.onUndo) } : {})} onRedo={stay(actions.onRedo)} />
       ) : body.kind === 'empty' ? (
         <Empty {...body} onWishText={actions.onWishText} onWish={actions.onWish} onResend={actions.onResend} onThread={actions.onThread} />
       ) : null}

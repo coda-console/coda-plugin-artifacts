@@ -1,4 +1,4 @@
-// 白板没交上的改动：留底时记什么、下次打开怎么补交（存在哪见 ../unsent.mjs）。
+// 白板（和参数文件）没交上的改动：留底时记什么、下次打开怎么补交（存在哪见 ../unsent.mjs）。
 // 引擎（live-store）把没确认的写一处处交来，这里给每处配上「改之前是什么样」的摘要（was）：改字段的记那几个字段，整个换、删除的记整份，新建的记 null。
 // 改动和改之前的样子都按写进文件的记（settled）：模块收下时会规整（标签去掉首尾空格、删掉的行连涂色一起去掉），
 // 按编辑器手里的原样记，前一笔写进去了、后一笔还没发出去页面就没了时，后一笔拿它和模块那边比就会误报对不上。
@@ -76,19 +76,33 @@ export function compare({ write, was }, data) {
   return done ? 'done' : 'write';
 }
 
+/** 写了之后这几处的摘要，形状同 marksOf。 */
+const marksAfter = (write) => (write.op === 'update'
+  ? spots(write.patch).map((keys) => [keys, digest(at(write.patch, keys) ?? undefined)])
+  : [[[], digest(applied(write))]]);
+/** 一个文档的这几步走完又回到了走之前（写了、没得到回答，人又撤回去的）：都没写进去的话，没有要补的。 */
+function comesBack(steps) {
+  const [first] = steps;
+  const places = (was) => JSON.stringify(was.map(([keys]) => keys));
+  return steps.length > 1 && steps.every(({ was }) => places(was) === places(first.was)) && JSON.stringify(marksAfter(steps.at(-1).write)) === JSON.stringify(first.was);
+}
+
 /**
  * 算出该怎么补：`snapshot` 是现在的文档，`landed(step)` 是写进去过的那一批的回执（没有为 null）。
+ * `dropUndone`：一步都没写进去、人又改回原样了的文档就不提了；不给就照样比，别处后来改过便算对不上。
  * 回答 { writes, paths, clashed（对不上的那几步） }。
  */
-export function plan(entry, snapshot, landed) {
+export function plan(entry, snapshot, landed, { dropUndone = false } = {}) {
   const held = new Map(snapshot.documents.map((doc) => [doc.path, doc]));
   const now = new Map(); // 路径 → 补上前面几步之后的样子
   const clashed = new Set();
   const writes = [];
   const paths = new Set();
+  const nothing = new Set();
+  if (dropUndone) for (const [key, steps] of Map.groupBy(entry.steps, (step) => step.key)) if (!steps.some(landed) && comesBack(steps)) nothing.add(key);
   for (const step of entry.steps) {
     const { key } = step;
-    if (landed(step) || clashed.has(key)) continue;
+    if (landed(step) || clashed.has(key) || nothing.has(key)) continue;
     const { write, was } = step;
     const data = now.has(key) ? now.get(key) : held.get(key)?.data;
     const verdict = compare({ write, was }, data);
@@ -117,15 +131,16 @@ function wordsOf(steps) {
 
 /**
  * 补交上次留下的一条。`post(body)` 是 POST /files/<编号>/write，`read()` 是取快照。
+ * `probe`、`words(steps)`：格式自己的「问编号时点的文档」（要是合法的路径）和给人看的字，不给就照白板的；`dropUndone` 见 plan。
  * 回答 { restored, lost, stuck }；连不上、一直抢不过别人的写就回答 null，留到下次。
  */
-export function recoverBoard(entry, { post, read, session, signal, retryMs }) {
+export function recoverBoard(entry, { post, read, session, signal, retryMs, probe = PROBE, words = wordsOf, dropUndone }) {
   const write = (writes, writeId) => post({ writes, session, origin: `unsent-${entry.id}`, writeId });
   const places = (steps) => new Set(steps.map((step) => step.key)).size;
   return untilAnswered(async () => {
-    const { landed, tried } = await askLanded(entry, { write, probe: PROBE });
+    const { landed, tried } = await askLanded(entry, { write, probe });
     const lost = places((entry.lost ?? []).filter((one) => !landed(one)));
-    const { writes, paths, clashed } = plan(entry, await read(), landed);
+    const { writes, paths, clashed } = plan(entry, await read(), landed, { dropUndone });
     let restored = paths.length;
     let refused = [];
     let why = null;
@@ -140,6 +155,6 @@ export function recoverBoard(entry, { post, read, session, signal, retryMs }) {
       }
     }
     const left = entry.steps.filter((step) => clashed.includes(step) || refused.includes(step));
-    return { restored, lost, stuck: left.length > 0 ? { ...entry, steps: left, lost: undefined, stuck: { count: places(left), words: wordsOf(left), ...(why ? { why } : {}) } } : null };
+    return { restored, lost, stuck: left.length > 0 ? { ...entry, steps: left, lost: undefined, stuck: { count: places(left), words: words(left), ...(why ? { why } : {}) } } : null };
   }, { signal, retryMs });
 }

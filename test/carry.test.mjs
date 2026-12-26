@@ -13,7 +13,7 @@ import { fileIdOf } from '../plugin/lib/files.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { seenFor } from '../plugin/lib/seen.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { BOARD_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { ARTIFACT_KIND, BOARD_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { registerTools } from '../plugin/lib/tools.mjs';
 import { swapIn, writeIn } from '../plugin/lib/turns.mjs';
 import { treeOf } from './support/carry-world.mjs';
@@ -676,6 +676,18 @@ for (const [name, kind] of [['plan.board.json', 'board'], ['notes.md', 'text']])
     assert.deepEqual(env.buffer.loaded(), []);
   });
 }
+
+test('只问画面开着没有：文件在这里没登记过，照没有画面开着答，不登记、不接', async (t) => {
+  const env = await desk(t);
+  await env.open('s1');
+  await env.say('s1', '那边有，能自动接');
+  await env.boot();
+  const state = await treeOf(env.state);
+  await registerTools(env.mock.host, { buffer: env.buffer, comments: env.comments });
+  assert.deepEqual(await env.mock.invoke(ARTIFACT_KIND, 'focus', { file: 'notes.md' }, 's2'), { open: [] });
+  assert.deepEqual(await treeOf(env.state), state, '状态目录里什么都没多');
+  assert.deepEqual(env.buffer.loaded(), []);
+});
 
 test('接过来前后版本号一样：拿接之前的依据交，算过期；重启以后本的编号不变', async (t) => {
   const env = await desk(t);

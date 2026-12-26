@@ -5,8 +5,25 @@
 - Open Artifacts 以 Apache-2.0 许可发布（见 `LICENSE`、`NOTICE`，Copyright 2026 Jim Liu 宝玉）。
 - 改过的文件第一行都有一句 `// 已修改（Coda Artifacts）：…`，说明改了什么并指向本清单。
 - 新增的文件第一行写 `// 已修改（Coda Artifacts）：新增文件。…`。
-- 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
+- 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE`；本清单整个插件只带一份，在 `plugin/lib/oa/`。编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
+
+## 2026-12-26：参数页（`.tune`）
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `tune-editor/`（新增） | 参数文件的编辑器：一行画面状态、一张参数清单，点值就地改，正试着的写成 `1800 → 3000`。清单不用 React；界面外框、调整面板、批注、看旧版本用 `editor-kit` 的（`TalkView.tsx`、`tune.ts`、`talk.ts` 是接上它们的）。`pointing.ts` 是在画面里选。`focus.ts` 是焦点：眼前几个参数、选着哪几个报给宿主，助手指的圈在那几行上。Mac 的收起、手机的划一下藏起来都是外框的。`float.tsx` 是弹出去的那块浮窗（`mountFloat`），和参数页用同一套面板、清单和画面状态，弹出、收起时两边带上能撤的步子，点了收起、停回去当场就不动了、只交一次；`steps.ts` 认撤销键，焦点在面板里也撤得了。面板用底子的 `follow`、`watchRevoked`：编号和参数同名的控件停在参数现在的值上，没拨过的不写回去，弹出去只带拨过的；采纳撤掉了，页里、浮窗、名字那一排都不再打勾。批注里的链接经 `links` 能力开，`#参数名` 选中那一行。没发出去的批注、「想怎么调」按会话和文件存草稿；发送认发起时选着的会话；右上的眼睛藏起行尾的标记。 |
+| `runtime/src/capabilities.ts` | 新增 `params`（现在的值、就地改、撤销重做，`steps`、`merge` 把撤销的步子带到同一份文件的另一页，`stops` 答同名的控件停在哪，`theirs` 数别处改过几次：采纳前别处先改了同一处的不盖）和 `live`（画面的状态，允许、不接、重新载入，在画面里选，弹成浮窗的 `float`、`onHome`）两项能力；`ProposalsCapability` 加可选的 `drawn`、`cleared`：编辑器把效果画上了、收起了各叫一次，宿主据此往外发。 |
+| `editor-kit/src/collab/talk-chrome.ts`（新增）、`react.ts` | 右上「批注」的数、助手回了几句、全部批注那一块接到外框上：原来是 `markdown-editor/src/chrome/talk.tsx`，参数页也要，挪过来共用，导出 `connectTalk`。下面几节里写在 `markdown-editor/src/chrome/talk.tsx` 名下的改动，现在都在这一份里。 |
+| `markdown-editor/src/chrome/mount.ts`、`chrome/talk.tsx`（删除） | 改用上面那份。 |
+| `editor-kit/src/chrome/index.ts`、`mount.ts`、`place.ts` | `ChromeOptions` 加可省的 `share`：某一块停下面时最多占几成高，不写照原来的。参数页的「调整」用六成。 |
+| `editor-kit/src/chrome/index.ts`、`mount.ts` | iPhone 右下那颗多一种 `'more'`（⋯「更多」，铺开的和 ＋ 一样）；`ChromeOptions` 加可省的 `popOut`：「调整」弹到页面外面去，没弹成时宽的退回页内小窗。 |
+| `editor-kit/src/collab/TuneBlock.tsx`、`TunePanel.tsx`、`cds/comments.css`（连同 `comments-css.ts`） | 可省的 `lit`（亮着的控件）、`typing`（不能打字时文字控件只写着值）；`onThread` 不给就不出「来自批注」；给了 `onUndo`，「还原」那颗的位置换成「撤销」。 |
+| `editor-kit/src/focus/index.ts` | 圈往外让多少（`RING_GAP`）也导出：参数清单一行挨一行，圈画在行框上，挨着的两行不叠。 |
+| `protocol/src/link-target.ts` | `.tune` 也算我们自己打得开的。 |
+| `editor-kit/src/versions.ts`（新增）、`editor-kit/package.json` | 看旧版本的控制器单独一个出口 `@openartifactsai/editor-kit/versions`，只要它的编辑器不把整包带进来。 |
 
 ## 2026-12-26：名字那一层多一行「另一个会话里还有…　接过来」
 

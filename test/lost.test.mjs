@@ -1,4 +1,4 @@
-// 找回没提交就归档的文件（docs/module-api.md 第 18 节）：哪些列、放回来、换个名字放、起算和清理。真的 git 工作树、真的插件入口。
+// 找回没提交就归档的文件（docs/module-api.md 第 19 节）：哪些列、放回来、换个名字放、起算和清理。真的 git 工作树、真的插件入口。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { chmod, cp, mkdir, readFile, readdir, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -190,6 +190,23 @@ for (const [path, second] of [['docs/计划.md', 'docs/计划 2.md'], ['图/流�
     }
   });
 }
+
+test('参数文件：没提交就归档，照样列、放得回来；取值、批注、版本都在，先后和数的写法照记录重写', async (t) => {
+  const env = await world(t);
+  await env.tree('a');
+  const id = await env.look('a', '参数/跳跃.tune', '{\n  "速度": 1e3,\n  "10": true,\n  "名字": "主角"\n}\n');
+  await env.comments.create(id, { anchor: '', label: '速度', location: { keys: ['速度'] }, text: 'a 说的', session: 'a' });
+  await env.buffer.write(id, [{ op: 'set', path: 'keys/重力', data: { value: 9.8 } }], { actor: 'agent', session: 'a' });
+  await env.buffer.flush(id);
+  await env.leave('a');
+  assert.deepEqual((await env.list()).map((one) => [one.id, one.format, one.title]), [[id, 'tune', '跳跃']]);
+  assert.deepEqual(await env.ask('/back', { id }), { path: '参数/跳跃.tune' });
+  assert.equal(await readFile(join(env.main, '参数/跳跃.tune'), 'utf8'), '{\n  "10": true,\n  "名字": "主角",\n  "速度": 1000,\n  "重力": 9.8\n}\n');
+  assert.deepEqual(await env.said('参数/跳跃.tune'), ['a 说的']);
+  const made = await env.buffer.open({ session: 'now', path: '参数/跳跃.tune', only: undefined });
+  assert.equal((await readLines(join(env.state, 'files', made.id, 'ops.jsonl'))).filter((line) => line.actor === 'agent').length, 1);
+  assert.deepEqual(await env.list(), []);
+});
 
 test('没有内容的不列：一个元素都没有的白板、一个字都没有的、新建出来没动过的；日子照算，到期照清。留过批注的空文件照列', counts, async (t) => {
   const env = await world(t);
@@ -608,9 +625,9 @@ test('到期那一刻又提交了、还开着：不清', counts, async (t) => {
   assert.equal(await open.kept(id), false, '关了以后下一次列时清');
 });
 
-test('放回来和清同时来：记录还在就放得成、东西都在，换个名字也一样；已经挪走了才说过期，什么都没留', { ...counts, timeout: 60_000 }, async (t) => {
-  // 什么时候点：两件都排上了（谁先谁后）、清的那一件正要挪、已经挪走了
-  for (const when of ['先点', '先清', 'aside', 'away', 'delete']) {
+// 什么时候点：两件都排上了（谁先谁后）、清的那一件正要挪、已经挪走了
+for (const when of ['先点', '先清', 'aside', 'away', 'delete']) {
+  test(`放回来和清同时来（${when}）：记录还在就放得成、东西都在，换个名字也一样；已经挪走了才说过期，什么都没留`, counts, async (t) => {
     for (const rename of [false, true]) {
       const env = await away(t);
       const what = `${when}，${rename ? '换个名字' : '原来的名字'}`;
@@ -653,8 +670,8 @@ test('放回来和清同时来：记录还在就放得成、东西都在，换�
       if (when === 'delete') assert.equal(await stat(join(env.main, put)).catch((error) => error.code), 'ENOENT', what);
       else assert.deepEqual([await readFile(join(env.main, put), 'utf8'), await env.said(put)], [env.last, ['a 说的']], what);
     }
-  }
-});
+  });
+}
 
 test('清到一半进程没了：每一步都断一次。要么记录整个还在，要么整个没了，下次接着清干净', counts, async (t) => {
   const script = fileURLToPath(new URL('support/crash-lost.mjs', import.meta.url));

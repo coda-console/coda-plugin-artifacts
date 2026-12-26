@@ -14,7 +14,7 @@ const panel = (compute) => ({
 });
 
 /** `answers`：{ 路由末尾: (请求体) => [状态, 回答] 或 null（断开） }。 */
-async function setup(t, { compute = '(inputs) => [{ op: "update", path: "elements/a", patch: { x: inputs.by } }]', answers = {}, limits } = {}) {
+async function setup(t, { compute = '(inputs) => [{ op: "update", path: "elements/a", patch: { x: inputs.by } }]', answers = {}, limits, outward } = {}) {
   const seen = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init = {}) => {
@@ -27,7 +27,7 @@ async function setup(t, { compute = '(inputs) => [{ op: "update", path: "element
     if (answer === 'hang') return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('中止', 'AbortError'))));
     return new Response(JSON.stringify(answer[1]), { status: answer[0] });
   };
-  const link = connectProposals({ id: 'f', session: 's', format, spawn: nodeSpawn, limits });
+  const link = connectProposals({ id: 'f', session: 's', format, spawn: nodeSpawn, limits, outward });
   t.after(() => {
     link.close();
     globalThis.fetch = original;
@@ -437,4 +437,28 @@ test('按版本记录认出的重发：回执带来的内容比这一批新，�
   take({ type: 'change', epoch: 'f', seq: 1, version: 5, changes: {} });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(basis, { kind: 'artifact', version: 5 });
+});
+
+test('效果往外发：变了的、收起了的各叫一次；一样的、没画着时的收起、关了以后的不叫；没接去处就什么都不做', async (t) => {
+  const said = [];
+  const link = await setup(t, { outward: { drawn: (effect) => said.push(effect), cleared: () => said.push('收起') } });
+  const { capability } = link;
+  const effect = (x, version = 3) => ({ docs, changes: { 'elements/a': { type: 'note', x, y: 0 } }, version });
+  capability.cleared();
+  assert.deepEqual(said, []);
+  capability.drawn('p-1', effect(1));
+  capability.drawn('p-1', effect(1));
+  capability.drawn('p-1', effect(2));
+  capability.drawn('p-1', effect(2, 4));
+  capability.cleared();
+  capability.cleared();
+  capability.drawn('p-1', effect(2, 4));
+  assert.deepEqual(said.map((one) => (one === '收起' ? one : [one.proposal, one.changes['elements/a'].x, one.version])), [['p-1', 1, 3], ['p-1', 2, 3], ['p-1', 2, 4], '收起', ['p-1', 2, 4]]);
+  link.close();
+  capability.drawn('p-1', effect(9));
+  assert.equal(said.filter((one) => one !== '收起').length, 4);
+
+  const plain = await setup(t);
+  plain.capability.drawn('p-1', effect(1));
+  plain.capability.cleared();
 });

@@ -5,8 +5,8 @@
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
+import { connectTalk } from '@openartifactsai/editor-kit/react';
 import type { DocEditor } from './editor.ts';
-import { connectTalk } from './talk.tsx';
 import { connectTools } from './tools.ts';
 import { connectTune } from './tune.tsx';
 import { connectVersions } from './versions.ts';
@@ -20,7 +20,7 @@ export function mountDocChrome(content: HTMLElement, editor: DocEditor): () => v
   const halves = assistantHalves(chrome);
   const stops = [
     connectTools(chrome, editor),
-    connectTalk(halves.talk, editor),
+    connectTalk(halves.talk, editor.comments),
     connectTune(halves.tune),
     connectVersions(chrome, editor),
   ];

@@ -460,6 +460,21 @@ async function steps() {
       await tab.close();
     }
   });
+  await step('参数文件：这一段叫「参数」，文字行、文件名当名字；新建里没有它，打它的名字说不能建', async () => {
+    await fill({ '路线图.board.json': FILES['画布.json.board.json'], 'game/feel.tune': '{"gravity":1800}\n' });
+    tab = await start({ width: 320, height: 680 });
+    assert.deepEqual(await tab.all('.ca-files-kinds button'), ['全部', '白板', '参数']);
+    assert.deepEqual((await tab.all('[data-section="tune"] h2, [data-section="tune"] .ca-files-name, [data-section="tune"] .ca-files-path')).map((one) => one.replace(/\n/g, '')), ['参数1', 'feel', 'game/feel.tune']);
+    await tab.tap('.ca-files-new');
+    assert.deepEqual(await tab.all('.ca-files-layer [data-kind]'), ['白板', '文档']);
+    await tab.fill(NAME, 'x.tune');
+    await until('说不能新建', async () => (await tab.all(SAYS))[0] === '不能新建参数文件');
+    await tab.evaluate(`document.querySelector('${NAME}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    await tab.tap('[data-path="game/feel.tune"]');
+    assert.equal(await tab.opened(1), 'game/feel.tune');
+    assert.deepEqual(tab.problems, []);
+    await tab.close();
+  });
   await step('首页按 Tab 走一圈：停到的每一颗都看得见、点了有反应', async () => {
     await fill(FILES);
     const at = `${origin}/view/home.html`;
@@ -516,14 +531,14 @@ async function steps() {
   const usual = handler;
   for (const [size, view] of [['Mac', { width: 760, height: 680 }], ['iPhone', { width: 390, height: 780, mobile: true, hash: 'phone' }]]) {
     await step(`找回，${size}：收着只有一行；只打开看过的也列；点开放回来，能打开、批注还在；有同名的换个名字放，那一份不动；过期的说清楚`, async () => {
-      const world = await archived({ '旧/计划.md': '# 发布计划\n\n先备份。\n', 'docs/会议.md': '# 会议记录\n', '草图.board.json': board('草图', [note('a', 0, 0)]), '看过.md': '# 竞品对比\n\n助手写好的。\n' },
-        { days: 28, seen: ['草图.board.json', '看过.md'], same: { 'docs/会议.md': '# 新写的\n' }, commit: { 'README.md': '# 总览\n' }, kept: ['docs/会议.md'] });
+      const world = await archived({ '旧/计划.md': '# 发布计划\n\n先备份。\n', 'docs/会议.md': '# 会议记录\n', '草图.board.json': board('草图', [note('a', 0, 0)]), '看过.md': '# 竞品对比\n\n助手写好的。\n', '手感.tune': '{\n  "速度": 3\n}\n' },
+        { days: 28, seen: ['草图.board.json', '看过.md', '手感.tune'], same: { 'docs/会议.md': '# 新写的\n' }, commit: { 'README.md': '# 总览\n' }, kept: ['docs/会议.md'] });
       handler = world.handler;
       tab = await start(view);
       await until('有这一段', async () => (await tab.all(LOST)).length === 1);
-      assert.deepEqual([(await tab.all(LOST))[0].replace(/\s+/g, ' '), await rows(tab)], ['找回 4 没提交就归档的', []]);
+      assert.deepEqual([(await tab.all(LOST))[0].replace(/\s+/g, ' '), await rows(tab)], ['找回 5 没提交就归档的', []]);
       await tab.tap(LOST);
-      assert.deepEqual((await rows(tab)).sort(), ['草图|草图.board.json|还剩 2 天|放回来', '会议记录|那里已经有同名文件|一直留着|换个名字放', '发布计划|旧/计划.md|还剩 2 天|放回来', '竞品对比|看过.md|还剩 2 天|放回来'].sort());
+      assert.deepEqual((await rows(tab)).sort(), ['草图|草图.board.json|还剩 2 天|放回来', '会议记录|那里已经有同名文件|一直留着|换个名字放', '发布计划|旧/计划.md|还剩 2 天|放回来', '竞品对比|看过.md|还剩 2 天|放回来', '手感|手感.tune|还剩 2 天|放回来'].sort());
       assert.equal((await tab.all('.ca-files-losts .ca-files-hint')).join(), '放回来的是在 Artifacts 里最后看到的样子，批注和版本都在。');
       const act = (title) => tab.tap(`.ca-files-lost button[aria-label$="：${title}"]`);
       const row = async (title) => (await rows(tab)).find((one) => one.startsWith(`${title}|`));
@@ -545,7 +560,7 @@ async function steps() {
       await until('只看过的也放回来了', async () => (await row('竞品对比')) === '竞品对比|看过.md|放回来了|打开');
       await until('上面三份都有了，问的都有了回答', () => tab.evaluate(`['旧/计划.md', 'docs/会议 2.md', '看过.md'].every((path) => document.querySelector('.ca-files-row[data-path="' + path + '"]')) && did.asked.length === did.answered.length`));
       assert.equal(await has('看过.md'), '# 竞品对比\n\n助手写好的。\n');
-      assert.equal((await tab.all(LOST))[0].replace(/\s+/g, ' '), '找回 1 没提交就归档的');
+      assert.equal((await tab.all(LOST))[0].replace(/\s+/g, ' '), '找回 2 没提交就归档的');
       world.clock.now += 3 * 86_400_000; // 要在列表都问完以后：晚到的一份里没有这一行了，正要点的就没了
       await world.tidy();
       await act('草图');
@@ -593,7 +608,7 @@ async function steps() {
 /** 找回那几张：收着、点开、放过以后、空页面，浅色深色，Mac 和 iPhone。 */
 async function lostShots(views, save) {
   const usual = handler;
-  const files = { '发布/上线计划.md': '# 上线计划\n\n先备份。\n', '图/登录流程.board.json': board('登录流程', [note('a', 0, 0)]), 'docs/会议记录.md': '# 十二月会议记录\n', '调研/竞品对比.md': '# 竞品对比\n' };
+  const files = { '发布/上线计划.md': '# 上线计划\n\n先备份。\n', '图/登录流程.board.json': board('登录流程', [note('a', 0, 0)]), 'docs/会议记录.md': '# 十二月会议记录\n', '调研/竞品对比.md': '# 竞品对比\n', '参数/手感.tune': '{\n  "速度": 3\n}\n' };
   for (const [size, view] of Object.entries(views)) {
     for (const empty of [false, true]) {
       const world = await archived(files, { days: 27, kept: ['调研/竞品对比.md'], ...(!empty && { same: { 'docs/会议记录.md': '# 新的\n' }, commit: { 'README.md': '# 总览\n', 'docs/说明.md': '# 使用说明\n', '图/架构.board.json': board('架构', [note('a', 0, 0), note('b', 300, 0, 'blue')]) } }) });

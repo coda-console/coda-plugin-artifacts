@@ -313,6 +313,16 @@ function Words({ control, value, disabled, onChange }: ControlProps<'text', stri
   );
 }
 
+/** 打不了字的地方（iPhone 的浮窗拿不到键盘）：只写着值。 */
+function ReadWords({ label, value }: { label: string; value: string }): ReactNode {
+  return (
+    <div className="cds-tune-field cds-tune-row cds-tune-read">
+      <span className="cds-tune-label">{label}</span>
+      <span className="cds-tune-read-value">{value || '空着'}<small>在参数页里改</small></span>
+    </div>
+  );
+}
+
 /** Another version each time; one step back while there is one, for a press too many. */
 function Seed({ control, value, disabled, onChange }: ControlProps<'seed', number>): ReactNode {
   const next = useRef<HTMLSpanElement>(null);
@@ -359,13 +369,17 @@ function ControlView({ control, value, disabled, onChange, paint }: { control: P
 const ignore = (): void => {};
 
 /** 一块面板的那几个控件（批注气泡里和调整面板里画的是同一组）。 */
-export function TuneControls({ controls, inputs, isEnabled, disabled = false, paint = (value) => value, onInput, onHold }: {
+export function TuneControls({ controls, inputs, isEnabled, disabled = false, paint = (value) => value, lit, typing = true, onInput, onHold }: {
   controls: readonly ProposalControl[];
   inputs: ProposalInputs;
   isEnabled(id: string): boolean;
   /** 全部不能动（只许看，或正在写进去）。 */
   disabled?: boolean;
   paint?(value: string): string;
+  /** 这几个描出来（在画面里点到的归它们管）。 */
+  lit?: ReadonlySet<string>;
+  /** 这里打不打得了字；打不了的，要打字的控件只写着值。 */
+  typing?: boolean;
   onInput(id: string, value: unknown): void;
   onHold?(on: boolean): void;
 }): ReactNode {
@@ -374,8 +388,8 @@ export function TuneControls({ controls, inputs, isEnabled, disabled = false, pa
       {controls.map((control) => {
         const off = !isEnabled(control.id);
         return (
-          <div key={control.id} className="cds-tune-control" data-off={off || undefined}>
-            <ControlView control={control} value={inputs[control.id] ?? control.value} disabled={disabled || off} paint={paint} onChange={(value) => onInput(control.id, value)} />
+          <div key={control.id} className="cds-tune-control" data-off={off || undefined} data-lit={lit?.has(control.id) || undefined}>
+            {control.kind === 'text' && !typing ? <ReadWords label={control.label} value={(inputs[control.id] ?? control.value) as string} /> : <ControlView control={control} value={inputs[control.id] ?? control.value} disabled={disabled || off} paint={paint} onChange={(value) => onInput(control.id, value)} />}
           </div>
         );
       })}

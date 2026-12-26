@@ -16,9 +16,10 @@
   "uses": { "coda/thread@1": ["read", "workspace"] },
   "contributes": {
     "views": [
-      { "id": "board", "title": "Artifacts", "entry": "view/index.html", "in": ["side"], "icon": "square.stack", "frame": "canvas" }
+      { "id": "board", "title": "Artifacts", "entry": "view/index.html", "in": ["side"], "icon": "square.stack", "frame": "canvas" },
+      { "id": "float", "title": "调整", "entry": "view/float.html", "icon": "slider.horizontal.3", "frame": "canvas" }
     ],
-    "skills": ["skills/board", "skills/markdown", "skills/html"],
+    "skills": ["skills/board", "skills/markdown", "skills/html", "skills/tune"],
     "protocolImplementations": ["coda-artifacts/board@1", "coda-artifacts/artifact@1", "coda-artifacts/text@1"],
     "protocols": [
       {
