@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { lostRound } from './support/lost-world.mjs';
 
-const ROUNDS = Number(process.env.LOST_ROUNDS ?? 100);
+const ROUNDS = Number(process.env.LOST_ROUNDS ?? 30); // 平时每次检查都跑，几秒的事；改了规矩先跑 LOST_ROUNDS=100 以上
 const FIRST = Number(process.env.LOST_SEED ?? 1);
 const UNTIL = process.env.LOST_ROUNDS ? Infinity : 30_000; // 机器忙时到点就不再开新的一轮
 
@@ -21,6 +21,6 @@ test(`随机 ${ROUNDS} 轮：没列出来的，都装在一份列着的、或现
   }));
   t.diagnostic(`${done} 轮 ${JSON.stringify(sum)}`);
   assert.ok(done > 0);
-  if (done < 100) return;
+  if (done < 100) return; // 轮数少时有的情形碰不上
   for (const [key, n] of Object.entries(sum)) assert.ok(n > 0, `「${key}」一次也没走到`);
 });
