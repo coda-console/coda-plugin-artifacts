@@ -254,14 +254,22 @@ export function locate(text, anchor, hint = null, how = {}) {
   return exact(text, anchor, hint, how) ?? between(text, anchor) ?? fuzzy(text, anchor) ?? ends(text, anchor);
 }
 
+/** 文档的锚照 \n 记。从前模块在 Windows 换行的文件里记下的带着 \r（前后文切在两个字中间的只剩半个），去掉再认。 */
+export function plain(anchor) {
+  if (!`${anchor.prefix}${anchor.quote}${anchor.tail ?? ''}${anchor.suffix}`.includes('\r')) return anchor;
+  const bare = (value) => value.replace(/\r(?=\n|$)/g, '');
+  return { ...anchor, quote: bare(anchor.quote), prefix: bare(anchor.prefix), suffix: bare(anchor.suffix), ...(anchor.tail === undefined ? {} : { tail: bare(anchor.tail) }), ...(anchor.said === undefined ? {} : { said: bare(anchor.said) }) };
+}
+
 /**
  * 一行一行的文字（文档）用这一份，回答同 locate，另有几处不同，都是怕认到删掉的那一行的隔壁，或者认不回原处：
  * - 建的时候别处就有同样的话、现在少了一处：剩下的还要它自己那一行认得出才认；
  * - 现在的引文认不准了、当初说的那句又回到了原处：认回原句（returned）；
  * - 在表格里，那一行已经不叫原来的名字（可能是照着抄出来的另一行，也可能只是改了名）：算凭相近的字猜的（fuzzy）。
  */
-export function locateLine(text, anchor, hint = null) {
-  if (!isAnchor(anchor)) return null;
+export function locateLine(text, record, hint = null) {
+  if (!isAnchor(record)) return null;
+  const anchor = plain(record);
   const found = named(text, anchor, locate(text, anchor, hint, { lines: true }));
   const sure = found !== null && found.how !== 'fuzzy';
   const back = returned(text, anchor);
@@ -269,6 +277,8 @@ export function locateLine(text, anchor, hint = null) {
 }
 function named(text, anchor, found) {
   if (!found || found.how === 'fuzzy') return found;
+  // 前文没够到这一行的开头，就不知道这一行叫什么。start 和前文是同一刻记的，正文后来怎么变都比得准。
+  if (!anchor.prefix.includes('\n') && anchor.prefix.length < anchor.start) return found;
   const { row, at } = rowAt(text, found);
   const name = rowName(anchor.prefix.slice(anchor.prefix.lastIndexOf('\n') + 1));
   return name !== '' && name !== rowName(row.slice(0, at)) ? { ...found, how: 'fuzzy' } : found;

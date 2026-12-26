@@ -204,6 +204,68 @@ test('改写过、又删了的：别处有一样的原话也不认过去，哪�
   assert.ok(JSON.stringify({ text: after(wide, saying(on(wide, said), said), long) }).length < 4096);
 });
 
+test('表格里离行首很远的一格：没动过就认得准，改写了照旧跟过去；够得到行首的才比行名', () => {
+  const quote = '已完成一半';
+  const page = (row) => `# 进度\n\n| 功能 | 说明 | 谁 | 状态 |\n| --- | --- | --- | --- |\n${row}\n| 设置页 | 不动 | 小李 | 没开始 |\n`;
+  // 前文 32 个字正好从第二格前面的 | 开始；第二份的切口正落在表情中间（前文少半个，只有 31 个）；第三份第一格空着；最后一份够得到行首。
+  const far = ['| 登录页 | 改成新的样子，手机上也要能用 | 小王在做，下周给初稿 |', '| 登录页😀| 改成新的样子，手机上要能用 | 小王在做，下周给初稿 |', '|  | 改成新的样子，手机上也要能用 | 小王在做，下周给初稿 |', '| 登录页 | 改样子 | 小王 |'];
+  assert.deepEqual(far.map((row) => on(page(`${row} ${quote} |`), quote).prefix.length), [32, 31, 32, 32]);
+  for (const row of far) {
+    const [before, after] = [page(`${row} ${quote} |`), page(`${row} 全部做完 |`)];
+    assert.equal(locate(before, on(before, quote))?.how, 'exact', row);
+    const { anchor } = follow(saying(on(before, quote), quote), before, after);
+    assert.equal(anchor.quote, '全部做完');
+    assert.equal(locate(after, anchor)?.how, 'exact', row);
+  }
+  const near = page(`${far[3]} ${quote} |`);
+  assert.equal(locate(near.replace('登录页', '注册页'), on(near, quote))?.how, 'fuzzy', '行名换了还是算猜的');
+});
+
+test('表格：一格整格改写，同一次里相像的一行挪走、又删了一行：跟着自己那一行，不挂到长得像的那一行', () => {
+  const page = (rows) => `# 说明\n\n| 名字 | 说明 | 频率 |\n| --- | --- | --- |\n${rows.map(([name, say]) => `| ${name} | ${say} | 每周 |\n`).join('')}\n收尾。\n`;
+  const [price, close, fresh] = ['每人每月 30 元', '每人每月 50 元', '打电话问'];
+  const [a, b, d] = [['甲组', close], ['乙组', '按年付款，随时能退'], ['丁组', '图片放到共享的文件夹里']];
+  const cut = (text) => text.slice(text.indexOf('| --- | --- | --- |\n') + 20, text.indexOf('\n收尾'));
+  for (const [was, now] of [[[a, b, ['丙组', price], d], [b, ['丙组', fresh], a]], [[a, b, ['丙组', price]], [b, ['丙组', fresh], a]], [[['丙组', price], b, a], [a, ['丙组', fresh], b]]]) {
+    const [before, after] = [page(was), page(now)];
+    assert.equal(goes(before, after, price), fresh, '整份重写');
+    // 后面另有一张表，行名一样、说的是别的：不碍事。
+    const more = `\n${page([['甲组', '小王'], ['乙组', '小李'], ['丙组', '小张'], ['丁组', '小赵']])}`;
+    assert.equal(goes(before + more, after + more, price), fresh, '两张表');
+    assert.equal(goes(before, after, price, { edits: [{ old: cut(before), new: cut(after) }] }), fresh, '一处换掉几行');
+  }
+});
+
+test('表格：第一格是序号、是／否的说不准是哪一行，不凭它压过后面几格；相像的好几行一起挪也还跟着自己那一行', () => {
+  const page = (rows) => `| 名字 | 说明 | 频率 |\n| --- | --- | --- |\n${rows.map(([name, say]) => `| ${name} | ${say} | 每周 |\n`).join('')}`;
+  const [a, b, c, d] = SAY.map((one) => one.slice(0, -1));
+  const [fresh] = NEW;
+  // 删掉第一条，后面的重新编号，顺手改写一条、挪一条。
+  const numbered = (list) => page(list.map((one, n) => [n + 1, one]));
+  for (const [after, quote, wanted] of [[[b, c, d], b, b], [[b, c, d], a, null], [[c, fresh, d], c, c], [[d, b, fresh], b, b]]) {
+    assert.equal(goes(numbered([a, b, c, d]), numbered(after), quote), wanted, `${quote} → ${after}`);
+  }
+  // 是／否：指着的那行换成别的说法、挪到前面，剩下的「是」不是它。
+  assert.equal(goes(page([['是', a], ['否', b], ['是', c]]), page([['否', b], ['是', c]]), a), null);
+  // 名字各不相同、好几对只差几个字的行一起动。
+  const price = (n) => `每人每月 ${n} 元`;
+  const [was, now] = [page([['甲组', price(30)], ['乙组', price(50)], ['丙组', a], ['丁组', price(80)]]), page([['丁组', price(80)], ['乙组', price(50)], ['丙组', a], ['甲组', '打电话问']])];
+  assert.deepEqual([price(30), price(50), a, price(80)].map((one) => goes(was, now, one)), ['打电话问', price(50), a, price(80)]);
+});
+
+test('只差一个字的两处换了位置、中间隔着别的：原话都一字不差还在，各跟着自己那一句', () => {
+  const [near, far, b, c] = ['预算在三万以内。', '预算在五万以内。', SAY[0], SAY[1]];
+  for (const form of Object.keys(FORMS)) {
+    for (const [was, now] of [[[near, b, c, far], [far, b, c, near]], [[near, b, far, c], [far, c, near, b]]]) {
+      const [before, after] = [doc(form, was), doc(form, now)];
+      for (const one of [near, far]) assert.equal(goes(before, after, one), one, form);
+    }
+  }
+  // 一句正好改成了另一句原来的样子，那一句自己又改了：各还是自己。
+  const [ask, say] = ['服务器每周重启一次吗。', '服务器每周重启一次。'];
+  for (const form of ['段落', '列表项', '一段里的句子']) assert.equal(goes(doc(form, [ask, b, c, say]), doc(form, [say, b, c, '服务器每周重启一次哦。']), ask)?.replace(/。$/, ''), '服务器每周重启一次', form);
+});
+
 test('随机：删掉一处、别处随便补半句或改几个字，从不挂到别的话上；没删的都还在自己那一处', () => {
   const { next, int: pick } = random(20);
   for (let round = 0; round < 600; round += 1) {
