@@ -423,6 +423,8 @@ try {
         break;
       }
       await h.shot(`failed-${id}`).catch(() => {});
+      // 停在收着的时候：收没收是记着的，会带累后面每一步，先放回来。
+      await h.run('(() => { const chrome = window.__codaArtifacts?.chrome; if (chrome?.state.get().tucked) chrome.toggleTucked(); })()').catch(() => {});
       await h.dropped().catch(() => {});
     }
     net.held?.release?.();
