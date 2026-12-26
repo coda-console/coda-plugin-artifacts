@@ -167,11 +167,14 @@ export function steps(h) {
         await until('那一段滚走了', async () => !(await showsQuote()));
         await h.click('.cds-tune-from');
         // 旧的毛病是等满 8 秒也不滚：这里的时限要比它短。
-        const flashed = await until('那一处闪一下', () => run(`(__rig.sent.marks?.marks ?? []).some((mark) => mark.tone === 'flash') && { trial: ${DESK}.page.shown().trial }`), 5000);
+        await until('那一处闪一下', () => run("(__rig.sent.marks?.marks ?? []).some((mark) => mark.tone === 'flash')"), 5000);
         await h.shot('拨着点来自批注');
+        // 面板还开着的（地方够宽），画面就该还是试着的那一份：这才是要试的场面。窄的点下去就收了面板，换 --size=1200x800 试。
+        const [stays, tried] = [await panelOpen(), await run(`${DESK}.page.shown().trial`)];
+        if (stays) assert.ok(tried, '面板开着，画面却不是试着的那一份');
         const now = await until('那一段到了眼前', showsQuote, 5000);
         assert.equal(await h.disk(name), text, '文件没动');
-        return `停在 ${Math.round(now.top)}～${Math.round(now.bottom)}，露到 ${Math.round(now.low)}；闪的时候${flashed.trial ? '还试着看' : '试着的已经收了'}`;
+        return `停在 ${Math.round(now.top)}～${Math.round(now.bottom)}，露到 ${Math.round(now.low)}；面板${stays ? '还开着，画面是试着的' : '点下去就收了'}`;
       },
     },
     {
