@@ -6,8 +6,8 @@
 
 import { useMemo } from 'react';
 import { create } from 'zustand';
-import { saidNote, type SaidNote } from '@openartifactsai/editor-kit';
-import type { CommentThread, JsonRecord, TextTools } from '@openartifactsai/runtime';
+import { MAYBE, saidNote, type SaidNote } from '@openartifactsai/editor-kit';
+import type { CommentThread, JsonRecord, TextRange, TextTools } from '@openartifactsai/runtime';
 import { partCell, partText, type BoardElement } from '@openartifactsai/whiteboard-core';
 import { wholeGraphemes, type SaidRange } from '../elements/said-pieces.ts';
 import { maybeSession } from '../services/session.ts';
@@ -43,11 +43,26 @@ export function saidPlace(location: JsonRecord | undefined): { id: string; part:
   return { id: ids[0], part, anchor: typeof text === 'object' && text !== null ? JSON.stringify(text) : null };
 }
 
-/** Where an anchored stretch is in the part as it stands, on whole graphemes; `null` when its words are gone. */
+/** Where each anchor's words were last found, by element, part and anchor, and the text that was in. */
+const placed = new Map<string, { text: string; at: TextRange | null }>();
+const MOST_PLACED = 2000;
+
+/**
+ * Where an anchored stretch is in the part as it stands, on whole graphemes; `null` when its words are gone. The module
+ * works that out from what each version changed; until it has said so for what was just typed, the stretch slides along.
+ */
 export function saidRange(element: BoardElement | undefined, part: string, anchor: string, words: TextTools): { from: number; to: number; text: string } | null {
   const text = partText(element, part);
-  const found = text === null ? null : words.locate(text, anchor);
-  return found && text !== null ? { ...wholeGraphemes(text, found.from, found.to), text } : null;
+  if (!element || text === null) return null;
+  const key = `${element.id}|${part}|${anchor}`;
+  const last = placed.get(key);
+  let at = last?.text === text ? last.at : words.near(text, anchor, last?.at?.from);
+  if (!at && last?.text !== text) at = last?.at ? words.slide(last.text, text, last.at) : last ? null : words.locate(text, anchor);
+  if (last?.text !== text) {
+    if (placed.size >= MOST_PLACED) placed.clear();
+    placed.set(key, { text, at });
+  }
+  return at && { ...wholeGraphemes(text, at.from, at.to), text };
 }
 
 /**
@@ -82,6 +97,15 @@ export function useBoardSaidNote(thread: CommentThread): SaidNote | null {
   if (place.anchor === null) return null;
   const range = saidRange(element, place.part, place.anchor, words);
   return saidNote(words, place.anchor, range && range.text.slice(range.from, range.to), { title: thread.label, quoted: quotedWords });
+}
+
+/** Where the words went was worked out from what changed, not certain: the card says so, as in a document. */
+export function useBoardNotes(thread: CommentThread): readonly string[] {
+  const elements = useShownBoard((state) => state.board.content.elements);
+  const words = maybeSession()?.words;
+  const place = saidPlace(thread.location);
+  if (!place?.anchor || !words || words.standing(place.anchor) !== 'maybe') return [];
+  return saidRange(elements.find((one) => one.id === place.id), place.part, place.anchor, words) ? [MAYBE] : [];
 }
 
 /** Keeps the previous map of an element that did not change, so its view is not drawn again. */

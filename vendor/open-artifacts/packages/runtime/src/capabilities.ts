@@ -1020,32 +1020,25 @@ export interface TextTools {
   /** Where a stretch went; `null` when nothing of it is left. */
   follow(range: TextRange, hunks: readonly TextHunk[]): TextRange | null;
   /**
-   * Where a stretch of `before` is in `after`, its line looked at as a whole: `null` when it was deleted, even if
-   * the line next to it was written on in the same change or has the same words. `byHand`: the hunks are what a
-   * person replaced, not worked out from the two texts.
+   * Where the stretch a comment is on went; `null` when nothing but marks and blanks is left of it. Without `hunks`
+   * they are worked out from the two texts ({@link pieces}).
    */
-  trace(before: string, after: string, range: TextRange, hunks: readonly TextHunk[], byHand: boolean): TextRange | null;
+  slide(before: string, after: string, range: TextRange, hunks?: readonly TextHunk[]): TextRange | null;
+  /** What changed, as the module tells it for {@link slide}: from the two texts, line by line and sentence by sentence, or from what a person `typed`. */
+  pieces(before: string, after: string, typed?: readonly TextHunk[]): readonly TextHunk[];
   /** `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said. */
   anchor(text: string, range: TextRange, prior?: string): string;
   /** What was first said, when a card should say so: the words now are `words` (`null`: they cannot be found). */
   said(anchor: string, words: string | null): string | null;
+  /** Where an anchor is in a text (`sure: false`: worked out or guessed); `null` when it is gone or cannot be told. */
+  locate(text: string, anchor: string): (TextRange & { sure: boolean }) | null;
   /**
-   * The text the anchor is on went from `before` to `after`: the anchor to keep from now on (moved, or marked as
-   * changed beyond recognition), or `null` to keep the one given.
+   * Where the anchor's words stand with what it recorded on either side of them, all to the letter: the place nearest to
+   * `from` (without it, to where it was); `null` when there is none.
    */
-  step(anchor: string, before: string, after: string): string | null;
-  /**
-   * Where an anchor is in a text (`sure: false`: guessed from similar words); `null` when it cannot be told.
-   * `hint`: where {@link follow} took it; weighed against other places with the same words.
-   */
-  locate(text: string, anchor: string, hint?: TextRange | null): (TextRange & { sure: boolean }) | null;
-  /**
-   * Whether {@link follow} took a stretch to the wrong line, which a rewrite of the whole text can make it do where the
-   * same words stand on several lines: the right place, or `null` when it cannot be told.
-   */
-  realign(before: string, after: string, was: TextRange, now: TextRange): TextRange | null;
-  /** Whether what starts at `from` is just what the anchor recorded: its words, and what stood on either side of them. */
-  fits(text: string, anchor: string, from: number): boolean;
+  near(text: string, anchor: string, from?: number): TextRange | null;
+  /** What the module last made of the anchor's words: there, there but only worked out, or gone. */
+  standing(anchor: string): 'sure' | 'maybe' | 'gone';
   /** The words an anchor was made on (a long one: its beginning). */
   quote(anchor: string): string;
 }

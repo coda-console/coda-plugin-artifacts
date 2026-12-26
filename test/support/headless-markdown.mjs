@@ -20,13 +20,13 @@ const hooks = registerHooks({
   resolve: (name, context, next) => (Object.hasOwn(PLACES, name) ? { url: PLACES[name], format: 'module', shortCircuit: true } : next(name, context)),
 });
 const load = (file) => import(new URL(file, SOURCE).href);
-const [own, original, { EditorState, Transaction }, changes, { nextItem }, { draftSlot, createKeeper }, { intact, placing }, { post }] = await Promise.all([
-  load('history.ts'), import('@codemirror/commands'), import('@codemirror/state'), load('changes.ts'), load('lists.ts'), load('keeper.ts'), load('placing.ts'), load('posting.ts'),
+const [own, original, { EditorState, Transaction }, changes, { nextItem }, { draftSlot, createTracker }, { intact, placing }, { post }] = await Promise.all([
+  load('history.ts'), import('@codemirror/commands'), import('@codemirror/state'), load('changes.ts'), load('lists.ts'), load('tracker.ts'), load('placing.ts'), load('posting.ts'),
 ]);
 hooks.deregister();
 
 const { Adopted, Remote, arriving, hunksOf, keeping, steps, stepsWatcher, typed } = changes;
-export { draftSlot, createKeeper, intact, post };
+export { draftSlot, createTracker, intact, post };
 /** 撤销历史两份：编辑器自己带的、`@codemirror/commands` 原来的。直接对着状态核对时用。 */
 export const histories = { own, original, changes, EditorState, Transaction };
 

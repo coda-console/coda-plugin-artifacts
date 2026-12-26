@@ -178,12 +178,11 @@ test('恢复这一样：放回去的那一张、它里面的、隔壁的批注�
   assert.notEqual(all[1][0], 'gone');
 });
 
-test('不归它管的回答 null：只有文字的、指着整页的、别的文档、删了和新建的', () => {
+test('不归它管的回答 null：指着整页的、别的文档、删了和新建的', () => {
   const page = pageWith(CARDS);
   const change = { path: 'text/body', before: { text: page }, after: { text: page.replace('只待一天', '看星星去') } };
   const at = anchorOf(page, pageOf(page).byTag.get('h3')[1].n);
   assert.ok(htmlFormat.followAnchor(at, [change]));
-  assert.equal(htmlFormat.followAnchor({ text: at.text }, [change]), null);
   assert.equal(htmlFormat.followAnchor({ whole: true }, [change]), null);
   assert.equal(htmlFormat.followAnchor(at, [{ ...change, path: 'text/other' }]), null);
   assert.equal(htmlFormat.followAnchor(at, [{ ...change, before: null }]), null);

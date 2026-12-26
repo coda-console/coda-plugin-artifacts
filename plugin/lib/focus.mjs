@@ -37,9 +37,9 @@ const isObject = (value) => typeof value === 'object' && value !== null && !Arra
 export function spotAfter(format, spot, changes) {
   let { location } = spot;
   const paths = format.anchorPaths?.(spot) ?? [];
-  for (const { path, before, after } of changes) {
+  for (const { path, before, after, ...by } of changes) {
     if (!paths.includes(path) || isDeepStrictEqual(before ?? null, after ?? null)) continue;
-    const answer = format.anchorTouched?.(location, before ?? null, after ?? null);
+    const answer = format.anchorTouched?.(location, before ?? null, after ?? null, by);
     if (answer === undefined || answer.touched) return null;
     location = answer.location;
   }

@@ -207,12 +207,12 @@ test('照记录补的和当场跟的一字不差：同一批里同一样写两�
   ]);
   const [second] = await twice(t, NOTE, says, [both]);
   assert.deepEqual([second.start, second.prefix.endsWith('二：')], [4, true], '第二处「同意」跟着「二：」走');
-  // 助手处理的就是这一条：照它改的走，不去认隔壁更像的那一行；别人改的才认。
+  // 原来那一行一字不差挪了地方：跟着它走，助手处理的就是这一条也一样。
   const sent = (env, [one]) => env.comments.send(env.id, one.id, { session: 's1', to: 's1' });
   const own = (env, [one]) => writeText(env, '二：同意了\n一：同意了', { elem: 'wn', item: `${one.id}#1` });
   const [mine] = await twice(t, '一：同意了\n三：再议\n四：再议', [['同意']], [own], sent);
   const [other] = await twice(t, '一：同意了\n三：再议\n四：再议', [['同意']], [(env) => writeText(env, '二：同意了\n一：同意了', { elem: 'wn' })], sent);
-  assert.deepEqual([mine.prefix, other.prefix], ['二：', '二：同意了\n一：']);
+  assert.deepEqual([mine.prefix, other.prefix], ['二：同意了\n一：', '二：同意了\n一：']);
   const outside = async (env) => {
     await env.buffer.flush(env.id);
     await editFile(env, (value) => (value.items.find((item) => item.id === 'wn').text = '一：同意\n三：再议两天'));

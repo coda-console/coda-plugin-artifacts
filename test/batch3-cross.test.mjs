@@ -188,14 +188,14 @@ const world = (text, taken) => (globalThis.__batch3 = {
   sync: { settle: async () => taken },
 });
 
-test('断线时对几个字说一句：不建、话留着；关掉再开、别人改过字以后补发，跟到新字上；删掉了记成改掉了', async (t) => {
+test('断线时对几个字说一句：不建、话留着；关掉再开、别人改过字以后补发，跟到新字上；删掉了照原来的锚交', async (t) => {
   const kept = new Map();
   const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) } });
   t.after(() => (had ? Object.defineProperty(globalThis, 'localStorage', had) : delete globalThis.localStorage));
   for (const [now, expected] of [
     ['我们尽快发版', { quote: '尽快', said: '下周三', lost: false }],
-    ['我们发版', { quote: '下周三', said: '下周三', lost: true }],
+    ['我们发版', { quote: '下周三', said: '下周三', lost: false }], // 照原来的锚交，没了由模块照版本记录说（view-text-remarks.test.mjs）
   ]) {
     const seen = '我们下周三发版';
     const draft = { anchor: '#wb-wn', label: '便签里的「下周三」', location: { ids: ['wn'], part: 'text', text: JSON.parse(textTools.anchor(seen, { from: 2, to: 5 })), seen } };

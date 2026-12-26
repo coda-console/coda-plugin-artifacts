@@ -870,12 +870,13 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
 
     // 内存里的文档变了：告诉要跟着走的（批注的锚）。在改内存的同一段同步代码里叫，按改动的先后；对方不能让这里等，也不能让这次写入失败。
+    // `changes`：[{ path, before, after, s?, actor? }]，后两样和版本记录里那一行的一样：谁写的、他说换了哪几处。
     // `version`：这次改动是第几版；没产生版本、版本记录读不了时为 null。载入时补的那一版，`before` 是从记录里来的，大字段只是引用（blobs.mjs），用到的自己解开。
-    committed(changes, version, item = null) {
+    committed(changes, version) {
       if (changes.length === 0) return;
       for (const listener of commitListeners) {
         try {
-          listener({ id: this.id, format: this.format, version, changes, item });
+          listener({ id: this.id, format: this.format, version, changes });
         } catch (error) {
           console.warn(`改动之后的处理出错（${this.id}）：${error.stack ?? error.message}`);
         }
@@ -1202,7 +1203,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const changed = [];
       for (const [path, data] of next) {
         const own = entries.filter((entry) => entry.path === path);
-        changed.push({ path, before: this.documents.get(path) ?? null, after: data, ...(own.length === 1 && own[0].s ? { s: own[0].s } : {}) });
+        changed.push({ path, before: this.documents.get(path) ?? null, after: data, ...(own.length === 1 && own[0].s ? { s: own[0].s, actor } : {}) });
         if (data === null) this.documents.delete(path);
         else this.documents.set(path, data);
         this.dirty.add(path);
@@ -1217,7 +1218,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         this.emit({ type: 'change', actor, session, origin, changes: own, hashes: Object.fromEntries(Object.keys(own).map((path) => [path, hashes[path]])), version: this.version });
         if (extra) this.emit({ type: 'change', actor, session, origin: null, changes: adjusted, hashes: Object.fromEntries(Object.keys(adjusted).map((path) => [path, hashes[path]])), version: this.version });
         this.scheduleWrite();
-        this.committed(changed, versioned ? this.version : null, attribution ? item : null);
+        this.committed(changed, versioned ? this.version : null);
       }
       if (versioned) await this.checkpointIfDue();
       const receipt = { epoch: this.epoch, seq: this.seq, documents, hashes, named: [...intended.keys()], version: this.version, ...(submitted ? { record: submitted } : {}) };
@@ -1765,7 +1766,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         one.flushing -= 1;
       }
     }),
-    /** 文档变了时调用 `listener({ id, format, version, changes, item })`（`version`、`changes` 见 committed；`item`：归属的条目编号，没有为 null）。回答取消的函数。 */
+    /** 文档变了时调用 `listener({ id, format, version, changes })`（见 committed）。回答取消的函数。 */
     onCommit(listener) {
       commitListeners.add(listener);
       return () => commitListeners.delete(listener);

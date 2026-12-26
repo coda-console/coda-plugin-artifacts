@@ -46,6 +46,7 @@ const MAX_FIELD = 4096; // anchor、label、detail 的字数，location 的 JSON
 export const MAX_ASK_BYTES = 65_536;
 /** 送达状态和重发只看 deliveries.jsonl 的最后这么多行：刷新不随文件变大而变慢。 */
 export const RECENT_DELIVERIES = 200;
+const LATELY = 20; // 新写的一条照的不是现在的字：往回找这么多版
 /** 一直没有要挪的批注时，隔多少版把「照的是第几版」写进账一次：进程没了，下次打开最多照记录补这么多版。 */
 const KEEP_UP = 20;
 const BUSY_MS = 20; // 挨条算锚，占着这么久就让一次
@@ -430,35 +431,38 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   // ---- 文件的内容变了：指着里面几个字的批注跟着挪 ----
   // 位置记在账里，账另记它们照的是文件第几版（followed）：位置和版本总是一对。改动来了先挪内存里的、告诉页面，再写盘；写不成不退，
   // 下一次改动来了再写，进程没了就在下次载入时从盘上记的那一版往后，照版本记录补（catchUp）；没记的账从现在起跟。
-  // 一版里有挪了的，rev 就加一，写没写成都加：一个 rev 只说一份位置。补的时候一版一版走，加得一样多，重开以后的 rev 不会比页面见过的小。
+  // 一版里有字变了、没了、回来了的，rev 就加一，写没写成都加。补的时候一版一版走，加得一样多，重开以后的 rev 不会比页面见过的小。
+  // 只是平移的（前面多了几行）记在内存里就行，rev 不加、不告诉页面：页面自己也在平移，引文和前后文都没变。
   // 一直没有要挪的就一直没有写账，补起来越攒越多：隔一阵、释放之前各记一次走到了第几版（keepUp）。
 
   /** 这个格式的这条批注指着的东西会不会挪。 */
   const moves = (format, thread) => format.tracksAnchor?.(thread.location) !== false;
+  /** 两个位置只差从第几个字起。 */
+  const slid = (one, other) => isDeepStrictEqual({ ...one, text: { ...one.text, start: 0 } }, { ...other, text: { ...other.text, start: 0 } });
   const formatIn = async (id) => formatFor((await readMeta(state, id)).path);
 
   /**
-   * 走过一次改动之后的线程（`changes`：[{ path, before, after }]）；没有要挪的回答原来那个数组。`item`：这次改动归属的条目，没有为 null。
-   * 正在处理某一条的人自己改的，那一条照改动跟（own）。已经关掉的也跟：打开时照锚找。
+   * 走过一次改动之后的线程（`changes`：[{ path, before, after, s?, actor? }]）；没有要挪的回答原来那个数组。
+   * `told`：有字变了、没了、回来了的，要告诉页面；只是前面多了几行、整段平移的不算。已经关掉的也跟：打开时照锚找。
    */
-  async function stepped(id, format, threads, changes, item) {
+  async function stepped(id, format, threads, changes) {
     const paths = new Set(threads.filter((one) => moves(format, one)).flatMap((one) => format.anchorPaths?.(one) ?? []));
-    // 一次改动里同一个文档可能写了几回：从头一回的改前到最后一回的改后。
+    // 一次改动里同一个文档可能写了几回：从头一回的改前到最后一回的改后，写的人说的换了哪几处就对不上了。
     const net = new Map();
-    for (const { path, before, after } of changes) if (paths.has(path)) net.set(path, { path, before: net.has(path) ? net.get(path).before : before, after });
+    for (const { path, before, after, s, actor } of changes) if (paths.has(path)) net.set(path, net.has(path) ? { path, before: net.get(path).before, after } : { path, before, after, s, actor });
     // 版本记录里的大字段只是引用（blobs.mjs），解开才是字。改前的解不开当作不知道，照改后的认；改后的解不开就不走这一处。
     const store = blobStore(state, id);
     const known = [];
-    for (const { path, before, after } of net.values()) {
+    for (const one of net.values()) {
       try {
-        known.push({ path, before: await store.resolve(before).catch(() => null), after: await store.resolve(after) });
+        known.push({ ...one, before: await store.resolve(one.before).catch(() => null), after: await store.resolve(one.after) });
       } catch (error) {
-        console.warn(`批注跳过一处读不出来的改动（${id} ${path}）：${error.message}`);
+        console.warn(`批注跳过一处读不出来的改动（${id} ${one.path}）：${error.message}`);
       }
     }
-    if (known.length === 0) return threads;
-    const own = item ? parseItem(item).thread : null;
+    if (known.length === 0) return { threads, told: false };
     const next = [];
+    let told = false;
     let from = performance.now();
     for (const thread of threads) {
       if (performance.now() - from > BUSY_MS) { // 大网页一条要几毫秒，几十条加起来一两百：隔一会儿让别的请求先走
@@ -467,20 +471,22 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       }
       let location = null;
       try {
-        if (moves(format, thread)) location = format.followAnchor(thread.location, known, { own: thread.id === own });
+        if (moves(format, thread)) location = format.followAnchor(thread.location, known);
       } catch (error) {
         console.warn(`批注 ${thread.id} 没跟上改动（${id}）：${error.stack ?? error.message}`); // 一条算不出来不耽误别的
       }
       next.push(location ? { ...thread, location } : thread);
+      told ||= location !== null && !slid(thread.location, location);
     }
-    return next.some((thread, at) => thread !== threads[at]) ? next : threads;
+    return { threads: next.some((thread, at) => thread !== threads[at]) ? next : threads, told };
   }
 
   /** `book` 里的位置走过一版（`version` 为 null：没产生版本、记录读不了，不知道是第几版，账上的版本不动）。 */
-  async function walk(id, format, book, { version, changes, item }) {
-    const threads = await stepped(id, format, book.threads, changes, item);
+  async function walk(id, format, book, { version, changes }) {
+    const { threads, told } = await stepped(id, format, book.threads, changes);
     if (version !== null) book.followed = version;
-    if (threads !== book.threads) Object.assign(book, { threads, rev: book.rev + 1, unsaved: true });
+    book.threads = threads;
+    if (told) Object.assign(book, { rev: book.rev + 1, unsaved: true });
   }
 
   /** 照版本记录把 `book` 里的位置一版一版补到 `until`（不给就是记录里最新的一版）。记录读不了抛错，`book` 停在补到的那一版。 */
@@ -490,10 +496,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const { versions, head } = await readHistory(state, id, format);
     const last = until ?? head;
     book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
-    for (const { v, item, entries } of versions) {
-      if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries, item });
+    for (const { v, entries } of versions) {
+      if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries });
     }
-    // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（step）。
+    // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（位置和改前的字对不上，会重新认一次）。
     book.followed = last;
   }
 
@@ -509,14 +515,38 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     return passed.get(id) ?? now ?? undefined;
   }
 
-  async function follow({ id, format, version, changes, item }) {
+  /**
+   * 新写的一条照的是页面手里的字，交到时文件可能刚又变了几版：从它照的那一版起，照记录走到账照着的那一版。
+   * 哪一版都不正好（里面有页面上还没存的字），用最近认得出它的那一版；近几版里都认不出的原样留着。
+   */
+  async function landed(id, location) {
+    const format = await formatIn(id);
+    const [path] = format?.anchorIn && moves(format, { location }) ? format.anchorPaths?.({ location }) ?? [] : [];
+    const here = path === undefined ? location : format.anchorIn(location, (await snapshotOf(id)).documents.get(path));
+    if (here === location) return location;
+    const until = await followedAt(id, await load(id), [{ location }]);
+    const store = blobStore(state, id);
+    const recent = (await readHistory(state, id, format)).versions.filter(({ v, entries }) => v <= until && entries.some((one) => one.path === path)).slice(-LATELY);
+    let base = here && { n: recent.length, location: here };
+    for (let n = recent.length - 1; n >= 0; n -= 1) {
+      const it = format.anchorIn(location, await store.resolve(recent[n].entries.find((one) => one.path === path).before));
+      if (it && (it === location || !base)) base = { n, location: it };
+      if (it === location) break;
+    }
+    if (!base) return location;
+    let threads = [{ location: base.location }];
+    for (const { entries } of recent.slice(base.n)) ({ threads } = await stepped(id, format, threads, entries));
+    return threads[0].location;
+  }
+
+  async function follow({ id, format, version, changes }) {
     // 账不在内存里就先从盘上看一眼：没有会挪的批注，跟没有这回事一样，不留着。
     if (!files.has(id) && !(await readLedger(id)).threads.some((one) => moves(format, one))) return;
     await breathe(); // 先让这次写入回答了再算
     const current = await load(id);
     const { rev } = current;
     if (version !== null && !(current.followed >= version - 1)) await catchUp(id, current, version - 1); // 载入时没补上：不跳过中间的
-    if (version === null || !(current.followed >= version)) await walk(id, format, current, { version, changes, item }); // 照记录补过的不再走
+    if (version === null || !(current.followed >= version)) await walk(id, format, current, { version, changes }); // 照记录补过的不再走
     if (current.rev !== rev) buffer.publish(id, { type: 'comments', rev: current.rev });
     await keepUp(id, format, current);
   }
@@ -864,12 +894,16 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       return post(id, posted, async (threads, rounds, book) => {
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const detail = field(input.detail, 'detail', true);
+        const place = await landed(id, location(input.location)).catch((error) => {
+          console.warn(`新批注的位置没有照刚才的改动挪（${id}）：${error.message}`);
+          return location(input.location);
+        });
         const created = {
           id: newId('t'),
           anchor: field(input.anchor, 'anchor'),
           label: field(input.label, 'label'),
           ...(detail !== undefined ? { detail } : {}),
-          location: location(input.location),
+          location: place,
           status: 'open',
           ...wanting(input.wants),
           messages: [message(PERSON, input.text, { ...recipients(input.to), ...looked(input.look), ...posted })],

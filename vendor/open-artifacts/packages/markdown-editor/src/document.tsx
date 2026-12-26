@@ -11,7 +11,7 @@ import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsa
 import { StrictMode, useEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { GUTTER, OLD } from './choices.ts';
-import { Adopted, Remote, hunksOf, steps, stepsWatcher } from './changes.ts';
+import { Remote, hunksOf, steps, stepsWatcher } from './changes.ts';
 import type { Facts, Wish } from './chrome/bar.ts';
 import type { Desk, DeskEvent } from './chrome/editor.ts';
 import { formatAt, type Format } from './chrome/format.ts';
@@ -27,7 +27,7 @@ import { openingMode, rememberMode } from './opening.ts';
 import { createPointing, noPointing, type Pointing } from './pointing.ts';
 import { createPreview, lineOfPlace } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
-import { draftSlot } from './keeper.ts';
+import { draftSlot } from './tracker.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
 import { createBorrow } from './borrow.ts';
 import { quoted, sourceSheet, type Sheet } from './sheet.ts';
@@ -213,8 +213,6 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
             const [hunks, before] = [hunksOf(update.changes, update.startState.doc, update.state.doc, text.tools), () => update.startState.doc.toString()];
             remarks?.moved(hunks, mine, before);
             pointing.edited(hunks, mine, before);
-            // 采纳套进来的改动文件里已经是这样了，不会再有「存完」：锚跟着挪到哪，这就核对一次存下。
-            if (update.transactions.some((tr) => tr.annotation(Adopted))) queueMicrotask(() => binding?.caughtUp() && remarks?.saved());
           }
           if ((mode === 'preview' || away()) && update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote))) onDesk('changed');
           if (mode === 'preview') {
@@ -342,7 +340,6 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       tellDesk();
     }
     mark();
-    if (status === 'saved') remarks?.saved();
   });
   const settled = async (): Promise<boolean> => (binding ? binding.settled() : false);
 

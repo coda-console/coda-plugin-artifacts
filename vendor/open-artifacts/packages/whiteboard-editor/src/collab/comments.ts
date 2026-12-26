@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片上的「回到这条之前」（useThreadItems）；有面板的批注，图钉和气泡里的小卡片直接打开面板（usePinPanel、openPanel）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。认几样一起说的锚点；发给助手时带上正看着哪里。看旧版本时不能点着批注，打开一条批注就回到现在的。接上指着几个字的底色和「原来说的是」那一行。批注模式点在一格上、图钉拖到一格上是对那一格说；对几个字的批注等模块收下正文再建。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片上的「回到这条之前」（useThreadItems）；有面板的批注，图钉和气泡里的小卡片直接打开面板（usePinPanel、openPanel）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。认几样一起说的锚点；发给助手时带上正看着哪里。看旧版本时不能点着批注，打开一条批注就回到现在的。接上指着几个字的底色和「原来说的是」那一行。批注模式点在一格上、图钉拖到一格上是对那一格说；照改动推的位置卡片上写明可能是（useNotes）；对几个字的批注等模块收下正文再建。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -42,7 +42,7 @@ import { cellPart } from '@openartifactsai/whiteboard-core';
 import { currentSight } from './current-view-context.ts';
 import { noteHanded } from '../services/agent.ts';
 import { openPanel, usePinPanel } from './proposal-panel.ts';
-import { startSaid, useBoardSaidNote, useBoardTitles } from './said.ts';
+import { startSaid, useBoardNotes, useBoardSaidNote, useBoardTitles } from './said.ts';
 import { resetRestorePoints, useRestoreItems } from './restore-points.ts';
 import { backToNow, lookingBack } from '../state/looking-back.ts';
 import { usePreferences } from '../state/preferences.ts';
@@ -126,6 +126,7 @@ const createBoardComments = () => createComments<BoardAnchor>({
   // A thread with a panel to adopt: its pin opens the panel, and so does the small card in the thread.
   usePinPanel: (threadId) => usePinPanel(threadId),
   useSaidNote: (thread) => useBoardSaidNote(thread),
+  useNotes: (thread) => useBoardNotes(thread),
   useTitles: () => useBoardTitles(),
   // A comment on a part of an element ends its title with what it is about: two lines rather than cut off.
   wrapsTitle: (thread) => typeof thread.location?.part === 'string',

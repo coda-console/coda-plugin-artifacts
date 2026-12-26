@@ -7,8 +7,9 @@
 // - 外部程序改了文件而内存里也有没写回的改动：按行、按词三方合并；同一处两边都改了以文件为准并记冲突（内存那份整个记在冲突记录里，
 //   它写进来时也已经是一个版本）。
 import { BufferError } from '../errors.mjs';
-import { follow, isAnchor, locateLine as locate, modern, saidBefore, touches } from '../text/anchor.mjs';
-import { bare, diff, lines, textHunks, unix } from '../text/diff.mjs';
+import { fits, isAnchor, modern, saidBefore } from '../text/anchor.mjs';
+import { bare, diff, lines, unix } from '../text/diff.mjs';
+import { anchorIn, changeOf, drift, placeOf } from '../text/drift.mjs';
 import { BOM, findOnce, lineAt } from '../text/edits.mjs';
 import { merge3 } from '../text/merge.mjs';
 import { splices } from '../text/splices.mjs';
@@ -88,7 +89,7 @@ function brief(anchor) {
 /** 账上（或画面报来）的锚在原文的哪里。行号、摘句都照这里的 `text`（换行统一成 \n）算。 */
 function seek(source, record) {
   const [text, anchor] = [unix(source), modern(source, record)];
-  return { text, anchor, found: locate(text, anchor) };
+  return { text, anchor, found: placeOf(text, anchor) };
 }
 
 /** 批注锚的位置描述。 */
@@ -102,7 +103,15 @@ function where({ text, anchor, found }) {
   const place = `第 ${first === last ? first : `${first}–${last}`} 行「${oneLine(text.slice(found.start, found.end), 60)}」`;
   // 只凭相近的字猜的：原来那段可能已经删了，这一句是长得像的隔壁。先照实说没了，再说是猜的，和助手当场收到的回答一致。
   if (found.how === 'fuzzy') return `${lost}；凭相近的字猜，可能是${place}，不一定是它`;
-  return `${place}${said === null ? '' : `（原来说的是「${oneLine(said, 60)}」）`}`;
+  return `${place}${said === null ? '' : `（原来说的是「${oneLine(said, 60)}」）`}${found.soft ? '；位置是照改动推的，不一定是它' : ''}`;
+}
+
+const worked = new WeakMap(); // 一次改动只比一遍，很多条批注共用
+/** 锚跟着一次改动走一步（drift.mjs）。文字照 \n 算；从前照 \r\n 记的，对着改之前的原文换过来。 */
+function step(record, change) {
+  let words = worked.get(change);
+  if (!words) worked.set(change, (words = changeOf(unix(textOf(change.before) ?? ''), unix(textOf(change.after) ?? ''), change)));
+  return drift(fits(words.before, record) ? record : modern(textOf(change.before) ?? '', record), words);
 }
 
 /**
@@ -257,25 +266,31 @@ export const textMembers = ({
 
   // 整份的批注和锚在一段文字上的都在这一个文档里；后一种碰没碰到由下面的 anchorTouched 再细分。
   anchorPaths: (thread) => (thread.location?.whole === true || isAnchor(thread.location?.text) ? [TEXT_PATH] : []),
+  /** 这一条批注指着的东西会不会挪：指着一段话的才会。 */
+  tracksAnchor: (location) => isAnchor(location?.text),
   /** 这一版改动碰没碰到锚着的那段话，以及锚跟到新文字上的样子。整份的批注回答 undefined：按文档判断。 */
-  anchorTouched(location, before, after) {
+  anchorTouched(location, before, after, by) {
     if (!isAnchor(location?.text)) return undefined;
-    const [was, is] = [textOf(before) ?? '', textOf(after) ?? ''];
-    const [old, now] = [unix(was), unix(is)];
-    // `deleted`：走到前面某一版时删掉了。往后只认原样回来的，不把隔壁长得像的一句当成它。只在一版一版走的时候用，不进账。
-    const { deleted = false, ...place } = location;
-    const find = (text, anchor) => {
-      const found = locate(text, anchor);
-      return deleted && found?.how === 'fuzzy' ? null : found;
-    };
-    const anchor = modern(was, location.text);
-    const found = find(old, anchor);
-    if (!found) return { touched: find(now, modern(is, location.text)) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
-    const hunks = textHunks(old, now);
-    const moved = follow(anchor, old, now, hunks);
-    // 上一版还在、这一版认定删掉的也算碰到；本来就只是猜的（猜到的是隔壁）不算。
-    const gone = !moved && found.how !== 'fuzzy';
-    return { touched: gone || touches(hunks, found), location: moved ? { ...place, text: moved.anchor } : { ...place, deleted: true } };
+    const { anchor, touched } = step(location.text, { before, after, ...by });
+    return { touched, location: { ...location, text: anchor } };
+  },
+  /** 指着一段话的批注在这份文字的第几行、那几个字是什么：{ line, quote, sure? }（sure 是 likely 的照改动推的，多半对）；没了、只能凭相近的字猜的回答 null。 */
+  placeOf(location, source) {
+    const { text, found } = seek(source, location.text);
+    if (!found || found.how === 'fuzzy') return null;
+    return { line: lineAt(text, found.start), quote: oneLine(text.slice(found.start, found.end), 80), ...(location.text.at?.soft ? { sure: 'likely' } : {}) };
+  },
+  /** 位置换成照这份文字记的：本来就是的原样回来，认不出回答 null。 */
+  anchorIn(location, data) {
+    const text = anchorIn(unix(textOf(data) ?? ''), location.text);
+    return text === location.text ? location : text && { ...location, text };
+  },
+  /** 文件变了，指着一段话的批注位置该记成什么样；不用动回答 null。 */
+  followAnchor(location, changes) {
+    const change = changes.find((one) => one.path === TEXT_PATH);
+    if (!change || !isAnchor(location?.text)) return null;
+    const { anchor } = step(location.text, change);
+    return anchor === location.text ? null : { ...location, text: anchor };
   },
   anchorSummary: (thread) => (isAnchor(thread.location?.text) ? { quote: brief(thread.location.text) } : {}),
   /** 人的焦点：`seeing` 是画面上露着的行 { from, to }，`selected` 是选中的那段 { text: 锚 }。 */

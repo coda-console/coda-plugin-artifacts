@@ -151,7 +151,14 @@ test('条目和告知：带 item 写入归属到条目、版本带条目编号�
   assert.deepEqual([item.state, item.versionPoint], ['processing', done.version]);
 });
 
-test('锚：自己这条跟到改写后的新文字上；别的批注被碰到不拒绝、在结果里说，原引文留着；没碰到的跟着挪位置', async (t) => {
+/** 账上记下了「没了」，当初指着的字、前后文、位置都留着。 */
+const gone = (now, was) => {
+  const { lost, at, ...rest } = now.location.text;
+  assert.equal(lost, true);
+  assert.deepEqual(rest, was.location.text);
+};
+
+test('锚：自己这条跟到改写后的新文字上；别的批注被碰到不拒绝、在结果里说，也跟过去；没碰到的跟着挪位置', async (t) => {
   const env = await start(t);
   const own = await comment(env, '整份覆盖会丢字。');
   const hit = await comment(env, '丢字');
@@ -161,16 +168,15 @@ test('锚：自己这条跟到改写后的新文字上；别的批注被碰到�
   const done = await env.write({ item: own.id, edits: [{ old: '# 方案\n', new: '# 方案\n\n开头新加一段比较长的说明文字。\n' }, { old: '整份覆盖会丢字。', new: '两个人一起改时，后写的盖掉先写的。' }] });
   assert.equal(done.written, true);
   assert.deepEqual(done.anchor, { status: 'followed', line: 6, quote: '两个人一起改时，后写的盖掉先写的。' });
-  assert.deepEqual(done.touchedAnchors, [{ thread: hit.id, quote: '丢字', status: 'detached' }]);
+  assert.deepEqual(done.touchedAnchors, [{ thread: hit.id, quote: '丢字', status: 'changed', line: 6 }]);
   assert.equal(await anchorText(env, own), '两个人一起改时，后写的盖掉先写的。');
-  assert.equal((await env.comments.thread(env.id, hit.id)).location.text.quote, '丢字', '原引文没动');
-  assert.equal(await anchorText(env, hit), null);
+  assert.equal(await anchorText(env, hit), '两个人一起改时，后写的盖掉先写的', '那一句换成了新的，指着里面几个字的跟到新的那句上');
   assert.equal(await anchorText(env, beside), '核对版本');
   const { location } = await env.comments.thread(env.id, beside.id);
   assert.equal(location.text.start, (await textNow(env)).indexOf('核对版本'), '位置提示跟上了');
 });
 
-test('锚没挪成（批注账写不进）：文字照样写成，结果按账上还留着的引文说，不说跟过去了', async (t) => {
+test('批注账写不进：文字照样写成，位置在内存里照样跟过去，下一次改动再写进账', async (t) => {
   const env = await start(t);
   t.mock.method(console, 'warn', () => {});
   const own = await comment(env, '整份覆盖会丢字。');
@@ -185,8 +191,13 @@ test('锚没挪成（批注账写不进）：文字照样写成，结果按账�
     restore();
   }
   assert.equal(done.written, true);
-  assert.deepEqual(done.anchor, { status: 'detached', quote: '整份覆盖会丢字。' });
-  assert.equal((await env.comments.thread(env.id, own.id)).location.text.quote, '整份覆盖会丢字。');
+  assert.deepEqual(done.anchor, { status: 'followed', line: 4, quote: '两个人一起改时，后写的盖掉先写的。' });
+  assert.equal((await env.comments.thread(env.id, own.id)).location.text.quote, '两个人一起改时，后写的盖掉先写的。');
+  const saved = async () => JSON.parse(await readFile(accounts, 'utf8')).threads[0].location.text.quote;
+  assert.equal(await saved(), '整份覆盖会丢字。');
+  await env.write({ edits: [{ old: '# 方案', new: '# 新方案' }] });
+  await env.comments.thread(env.id, own.id);
+  assert.equal(await saved(), '两个人一起改时，后写的盖掉先写的。');
 });
 
 test('没读过、只读了一段的会话局部替换也回 stale、basis 为 null；读全了能写；依据记录丢了再重读', async (t) => {
@@ -227,7 +238,7 @@ test('锚：整份重写同样处理', async (t) => {
   assert.equal(await anchorText(env, own), '写之前先核对读到的版本。');
 });
 
-test('锚：整份重写删掉了批注那一行，别的行里有同样的话：不把别人的锚挪到那一行上', async (t) => {
+test('锚：整份重写删掉了批注那一行，原处换成改过的上一行：指到那一行同样的话上，标明是推的', async (t) => {
   const env = await start(t, '1 先看日（12）志。\n2 先看日志。\n3 先看（27）日志。\n');
   const text = await textNow(env);
   const at = text.indexOf('2 先看日志') + 3;
@@ -235,14 +246,14 @@ test('锚：整份重写删掉了批注那一行，别的行里有同样的话�
   const other = await env.comments.create(env.id, { anchor: '', label: '看日', location: { text: anchor }, text: '改一下' });
   const { hash } = await env.read();
   assert.equal((await env.write({ content: '1 先看日志。\n3 先看日志（75）。\n', hash })).written, true);
-  assert.deepEqual((await env.comments.thread(env.id, other.id)).location.text, anchor, '锚照旧');
-  assert.equal(await anchorText(env, other), null, '显示脱开');
+  const { location } = await env.comments.thread(env.id, other.id);
+  assert.deepEqual([location.text.start, location.text.at.soft], [3, true]);
 });
 
 const [KEPT, GONE, LAST] = ['每周五下午把这周的数字填进表里。', '遇到报错先重启一次，再把日志发给值班的人。', '客户的名字不要写进公开的文档。'];
 const HALF = '每周五下午把这周的数字填进表里，记得留个记录。';
 
-test('锚：自己这条说的那段删了、挨着的一段又补了半句——三种写法都说没了，账不动，恢复后回到原来那段', async (t) => {
+test('锚：自己这条说的那段删了、挨着的一段又补了半句——三种写法都说没了，恢复后回到原来那段', async (t) => {
   const text = (...list) => `# 说明\n\n${list.join('\n\n')}\n`;
   const ways = [(hash) => ({ hash, content: text(HALF, LAST) }), () => ({ edits: [{ old: `${KEPT}\n\n${GONE}`, new: HALF }] }), () => ({ edits: [{ old: KEPT, new: HALF }, { old: `${GONE}\n\n`, new: '' }] })];
   for (const way of ways) {
@@ -255,13 +266,13 @@ test('锚：自己这条说的那段删了、挨着的一段又补了半句—�
     assert.equal(await textNow(env), text(HALF, LAST));
     assert.deepEqual(done.anchor, { status: 'detached', quote: GONE });
     assert.deepEqual(done.touchedAnchors, [{ thread: other.id, quote: '先重启一次', status: 'detached' }]);
-    assert.deepEqual((await env.comments.thread(env.id, own.id)).location, own.location, '账不动');
+    gone(await env.comments.thread(env.id, own.id), own);
     await person(env, text(KEPT, GONE, LAST));
     assert.equal(await anchorText(env, own), GONE);
   }
 });
 
-test('锚：那一段删了、隔壁有一句长得像的——当场说没了，账不动；下一封信也说没了，另写明像的那句是猜的；同一条接着改别处还是说没了', async (t) => {
+test('锚：那一段删了、隔壁有一句长得像的——当场说没了；下一封信也说没了，不拿像的那句来猜；同一条接着改别处还是说没了', async (t) => {
   const near = '五个人以内，共用一份账单，随时能退。';
   const quote = '十个人以内，共用一份账单，随时能退。';
   const env = await start(t, `# 价钱\n\n${quote}\n\n${near}\n\n别的话。\n`);
@@ -274,10 +285,10 @@ test('锚：那一段删了、隔壁有一句长得像的——当场说没了�
   assert.deepEqual(done.touchedAnchors, [{ thread: other.id, quote: '十个人以内，共用一份账单', status: 'detached' }]);
   const more = await env.write({ item: own.id, edits: [{ old: '别的话。', new: '换一句别的话。' }] });
   assert.deepEqual(more.anchor, { status: 'detached', quote });
-  assert.deepEqual((await env.comments.thread(env.id, own.id)).location, own.location, '账不动');
+  gone(await env.comments.thread(env.id, own.id), own);
   await env.comments.reply(env.id, own.id, '再看一眼');
   await env.comments.send(env.id, own.id, { session: 's1' });
-  assert.match(env.mock.told.at(-1).text, new RegExp(`锚点：原文已经改过或删掉，定不到位置；原引文「${quote}」；凭相近的字猜，可能是第 3 行「${near}」，不一定是它`));
+  assert.match(env.mock.told.at(-1).text, new RegExp(`锚点：原文已经改过或删掉，定不到位置；原引文「${quote}」；标签`));
 });
 
 test('锚：表格两行同一格的字一样，删了批注那一行——说没了，不挂到另一行上', async (t) => {
@@ -289,10 +300,10 @@ test('锚：表格两行同一格的字一样，删了批注那一行——说�
   const done = await env.write({ item: own.id, edits: [{ old: row('团队版'), new: '' }] });
   assert.equal(done.anchor.status, 'detached');
   assert.equal(done.touchedAnchors[0].status, 'detached');
-  for (const one of [own, other]) assert.deepEqual((await env.comments.thread(env.id, one.id)).location, one.location);
+  for (const one of [own, other]) gone(await env.comments.thread(env.id, one.id), one);
 });
 
-test('锚：批注写下以后才照着抄出来的一行——原来那行删了，接着改别处账也不动，信里写明是猜的', async (t) => {
+test('锚：批注写下以后才照着抄出来的一行——原来那行删了，接着改别处还是没了', async (t) => {
   const row = (name) => `| ${name} | 每人每月 30 元 | 按年付款，随时能退，开正式发票，合同和发票都从网页上自己下载，不用找客服 |\n`;
   const env = await start(t, `| 名字 | 价钱 | 说明 |\n| --- | --- | --- |\n${row('团队版')}\n别的话。\n`);
   const own = await comment(env, '每人每月 30 元');
@@ -300,15 +311,14 @@ test('锚：批注写下以后才照着抄出来的一行——原来那行删�
   await env.read();
   // 那一行够长，后面抄出一行来，批注记的前后文没有变：账上不知道有两处。
   for (const [old, now] of [[row('团队版'), row('团队版') + row('企业版')], [row('团队版'), ''], ['别的话。', '换一句别的话。']]) {
-    const { location } = await env.comments.thread(env.id, own.id);
     const done = await env.write({ item: own.id, edits: [{ old, new: now }] });
     if (now.includes('团队版')) continue;
     assert.equal(done.anchor.status, 'detached');
-    assert.deepEqual((await env.comments.thread(env.id, own.id)).location, location, '账不动');
+    assert.equal((await env.comments.thread(env.id, own.id)).location.text.lost, true);
   }
   await env.comments.reply(env.id, own.id, '再看一眼');
   await env.comments.send(env.id, own.id, { session: 's1' });
-  assert.match(env.mock.told.at(-1).text, /定不到位置；原引文「每人每月 30 元」；凭相近的字猜，可能是第 3 行「每人每月 30 元」，不一定是它/);
+  assert.match(env.mock.told.at(-1).text, /定不到位置；原引文「每人每月 30 元」；标签/);
 });
 
 // 自己这条：说的那段删了（或换了地方），照 `edits` 或整份重写写进去之后，回答和账上各是什么。
@@ -322,10 +332,10 @@ async function handled(t, before, quote, ...steps) {
     done = await env.write({ item: own.id, ...(typeof step === 'string' ? { hash, content: step } : { edits: [step] }) });
   }
   const now = await env.comments.thread(env.id, own.id);
-  return { env, own, status: done.anchor.status, quote: done.anchor.quote, kept: JSON.stringify(now.location) === JSON.stringify(own.location), says: await anchorText(env, own) };
+  return { env, own, status: done.anchor.status, quote: done.anchor.quote, lost: now.location.text.lost === true, says: await anchorText(env, own) };
 }
 
-test('锚：一处替换盖住同一段里挨着的两句（同一行里的两格），删一句、另一句补半句——删的那句说没了，账不动，恢复后回到原处', async (t) => {
+test('锚：一处替换盖住同一段里挨着的两句（同一行里的两格），删一句、另一句补半句——删的那句说没了，恢复后回到原处', async (t) => {
   const [name, minutes, server] = ['客户的名字不要写进公开的文档。', '会议纪要当天发出来。', '服务器每周重启一次。'];
   const longer = '客户的名字不要写进公开的文档，电话也不要写。';
   const cells = (one, other) => `| 甲 | ${one} | ${other} |`;
@@ -336,7 +346,7 @@ test('锚：一处替换盖住同一段里挨着的两句（同一行里的两�
     [table(cells(name, minutes)), { old: `${name} | ${minutes}`, new: `${longer} | ` }],
   ]) {
     const got = await handled(t, before, '会议纪要当天发出来', edit);
-    assert.deepEqual([got.status, got.quote, got.kept, got.says], ['detached', '会议纪要当天发出来', true, null], edit.new);
+    assert.deepEqual([got.status, got.quote, got.lost, got.says], ['detached', '会议纪要当天发出来', true, null], edit.new);
     await person(got.env, before);
     assert.equal(await anchorText(got.env, got.own), '会议纪要当天发出来');
   }
@@ -352,7 +362,7 @@ test('锚：处理同一条时先删掉那一行，再改隔壁长得像的一�
   for (const row of [(day) => `- 每${day}交一次周报\n`, (day) => `| 每${day}交一次周报 | 甲 |\n`]) {
     const before = `${row('周五')}${row('周一')}`;
     const got = await handled(t, before, '每周五交一次周报', { old: row('周五'), new: '' }, { old: row('周一'), new: row('周一上午') });
-    assert.deepEqual([got.status, got.quote, got.kept], ['detached', '每周五交一次周报', true]);
+    assert.deepEqual([got.status, got.quote, got.lost], ['detached', '每周五交一次周报', true]);
     await person(got.env, before);
     assert.equal(await anchorText(got.env, got.own), '每周五交一次周报');
   }
@@ -379,10 +389,10 @@ test('锚：一段里两句对调——两句都还在，各跟到自己那一�
     assert.notEqual(got.status, 'detached');
   }
   const twice = await handled(t, `${one}。${other}。${one}。\n`, one, `${other}。${one}。\n`);
-  assert.deepEqual([twice.status, twice.kept], ['detached', true]);
+  assert.deepEqual([twice.status, twice.lost], ['detached', true]);
   const near = '会议纪都当天发出来';
   const mixed = await handled(t, `${one}。${other}。${near}。${other}。\n`, other, `${one}。${near}。${other}。${other}。\n`);
-  assert.deepEqual([mixed.status, mixed.kept], ['detached', true]);
+  assert.deepEqual([mixed.status, mixed.lost], ['detached', true]);
 });
 
 test('锚：说的那句改写过，再恢复那一版——回到原句；连着改写几回、旁边也换过一样；中间没恢复时照旧指着改写成的', async (t) => {
@@ -420,8 +430,8 @@ test('锚：一次删掉说的那几个字、又把两行并成一行——助�
   const before = '- 重复行🌱\n列表甲：这里有一句。下一句也在。\n';
   const after = before.replace('🌱\n列表甲：', '');
   for (const step of [after, { old: '🌱\n列表甲：', new: '' }]) {
-    const { status, kept, env, own } = await handled(t, before, '甲', step);
-    assert.deepEqual([status, kept], ['detached', true]);
+    const { status, lost, env, own } = await handled(t, before, '甲', step);
+    assert.deepEqual([status, lost], ['detached', true]);
     await person(env, before);
     assert.equal(await anchorText(env, own), '甲');
   }
@@ -430,8 +440,6 @@ test('锚：一次删掉说的那几个字、又把两行并成一行——助�
     const page = createTracker(textTools);
     page.hold([{ id: 'a', anchor: textTools.anchor(before, { from: at, to: at + 1 }) }], before);
     page.moved(byPerson ? [{ oldStart: 5, oldEnd: 12, newStart: 5, newEnd: 5 }] : textTools.hunks(before, after), byPerson, () => after, () => before);
-    assert.equal(page.at('a'), null);
-    assert.deepEqual(page.settle(after), []);
     assert.equal(page.at('a'), null);
   }
 });

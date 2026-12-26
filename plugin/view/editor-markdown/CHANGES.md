@@ -1355,3 +1355,18 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/styles.ts` | 那颗按钮从两个字换成四个字，给它留的最小宽度没跟着加：窄窗口、手机上名字又长时会伸出左上那一块，碰到右上。加够；350 宽以下的手机上折成两行。 |
+
+## 2026-12-26：批注指着哪里由模块照版本记录推，页面只管没存下的那一小会儿
+
+位置记在版本记录旁边，来一版推一步（`plugin/lib/text/drift.mjs`）。页面不再停手核对、不再存锚。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/tracker.ts` | 重写：打字、别处的改动套进来时平移；锚换了就用锚的；没了、说不准都听锚的。`anchorOf` 给要交的草稿照现在的字建锚，字刚被别处换过的不建，用原来的。 |
+| `markdown-editor/src/keeper.ts` | 删掉。 |
+| `markdown-editor/src/{remarks,posting,titles}.ts`、`{document,RemarksView}.tsx` | 跟着改接口：不存锚，`saved`、`move` 去掉。 |
+| `runtime/src/capabilities.ts` | `TextTools`：加 `slide`、`pieces`、`near`、`standing`，去掉 `trace`、`realign`、`step`、`fits` 和 `locate` 的 `hint`。只有类型。 |
+| `whiteboard-editor/src/collab/{said,say-words}.ts` | 几个字在哪：记住上一次的字和位置，跟着平移；补发时照现在的字换锚，没了的照原来的锚交，由模块说。 |
+| `whiteboard-editor/src/collab/{said,comments}.ts` | 照改动推的位置，卡片上写「内容改过，可能是这一处」，和文档、网页一样。 |

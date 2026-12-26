@@ -3,7 +3,8 @@
 // 白板的格式适配器（board.mjs）和 board@1 的工具（tools.mjs）从这里取；通用的代码路径不直接用它，经适配器。
 import { createHash } from 'node:crypto';
 import { cellName, commentAnchorMembers, normalizeElement, normalizeImageSource, partCell, partText } from '../oa/board-core.mjs';
-import { isAnchor, locate, saidBefore } from '../text/anchor.mjs';
+import { isAnchor, saidBefore } from '../text/anchor.mjs';
+import { placeOf } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
 
 // ---- 文字 ----
@@ -74,11 +75,11 @@ function partWhere({ id, part, anchor }, element) {
   const here = cell ? `${thing} 的「${cellName(element, cell.row, cell.column)}」这一格（${part}）` : thing;
   const now = `${cell ? '这一格' : '它'}现在是“${oneLine(words, 80)}”`;
   if (!anchor) return cell ? `${here}，${now}` : null;
-  const found = locate(words, anchor);
+  const found = placeOf(words, anchor);
   if (!found) return `${here}里原来说的是「${said}」，这几个字已经改掉了，${now}`;
   const quote = words.slice(found.start, found.end);
   const before = saidBefore(anchor, quote);
-  return `${here}里的「${oneLine(quote, 60)}」${before === null ? '' : `（原来说的是「${oneLine(before, 60)}」）`}`;
+  return `${here}里的「${oneLine(quote, 60)}」${before === null ? '' : `（原来说的是「${oneLine(before, 60)}」）`}${found.soft ? '；位置是照改动推的，不一定是它' : ''}`;
 }
 
 /** 锚点指向哪里：线程指着的元素（location.ids，加简短描述），没有元素时是白板上的位置或整块白板。`elements`：元素 id → 元素。 */

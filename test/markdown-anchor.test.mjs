@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { follow, isAnchor, locate, makeAnchor, realign, touches } from '../plugin/lib/text/anchor.mjs';
-import { textHunks } from '../plugin/lib/text/diff.mjs';
+import { isAnchor, locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
+import { changeOf, drift, placeOf } from '../plugin/lib/text/drift.mjs';
 import { random } from './support/random.mjs';
 
 const DOC = [
@@ -23,6 +23,12 @@ const anchorOn = (text, quote, from = 0) => {
   const start = text.indexOf(quote, from);
   assert.ok(start >= 0, `文本里有「${quote}」`);
   return makeAnchor(text, start, start + quote.length);
+};
+/** 走一版：{ anchor, start, end }，没了是 null。 */
+const follow = (anchor, before, after) => {
+  const { anchor: next } = drift(anchor, changeOf(before, after));
+  const at = placeOf(after, next);
+  return at && { anchor: next, start: at.start, end: at.end };
 };
 const quoteAt = (text, found) => (found ? text.slice(found.start, found.end) : null);
 
@@ -84,23 +90,12 @@ test('跟着改动移动：改写整句时锚跟到新文字上；前后插字�
   assert.equal(follow(anchor, DOC, DOC.replace('两个人一起改时会互相盖掉', '')), null);
   const carried = `${DOC.replace('两个人一起改时会互相盖掉', '')}两个人一起改时会互相盖掉\n`;
   assert.equal(quoteAt(carried, follow(anchor, DOC, carried)), '两个人一起改时会互相盖掉');
-  assert.equal(follow(anchor, '别的文字', DOC), null, '改之前就定不了位');
   // 引文连着换行一起选的，字删光只剩那个换行，也是没了。
   const whole = anchorOn(DOC, '- 第一项：梳理接口\n');
   assert.equal(follow(whole, DOC, DOC.replace('- 第一项：梳理接口', '')), null, '不挂在空行上');
   // 引文本来就只是换行的（人那样选的），删掉了也是回答 null，不出错。
   const blank = makeAnchor('甲\n\n乙\n', 1, 3);
   assert.equal(follow(blank, '甲\n\n乙\n', '甲乙\n'), null);
-});
-
-test('碰没碰到：改在引文里、跨过它的算，紧挨着它前后插字不算', () => {
-  const span = { start: DOC.indexOf('梳理接口'), end: DOC.indexOf('梳理接口') + 4 };
-  const hit = (from, to) => touches(textHunks(DOC, DOC.replace(from, to)), span);
-  assert.equal(hit('梳理接口', '整理接口'), true);
-  assert.equal(hit('- 第一项：梳理接口\n- 第二项', '- 第二项'), true);
-  assert.equal(hit('梳理接口', '梳理接口和字段'), false);
-  assert.equal(hit('第一项', '第 1 项'), false);
-  assert.equal(hit('补齐测试', '补齐用例'), false);
 });
 
 test('很长的引文只存两头，仍然定得到；存下来的锚放得进批注的 location（4096 字）', () => {
@@ -136,7 +131,7 @@ test('随机：引文没被碰到时，跟着改动移动后引文一字不变',
 });
 
 test('这些纯函数不引 node: 模块（视图里也要能用）', async () => {
-  for (const name of ['diff', 'merge', 'edits', 'anchor', 'fate', 'fuzzy']) {
+  for (const name of ['diff', 'merge', 'edits', 'anchor', 'drift', 'fate', 'fuzzy', 'spans']) {
     const source = await readFile(new URL(`../plugin/lib/text/${name}.mjs`, import.meta.url), 'utf8');
     for (const [, from] of source.matchAll(/from '([^']+)'/g)) assert.match(from, /^\.\/[a-z]+\.mjs$/, name);
   }
@@ -219,43 +214,6 @@ const nth = (text, needle, n) => {
   for (let i = 0; i <= n; i += 1) at = text.indexOf(needle, at + 1);
   return at;
 };
-
-test('对错行的核对：引文超过 50 处、原来那一处排在后面，首末两处所在的行相同——不抛错，也不挂到第一处上', () => {
-  const same = '开头 看说明。';
-  const rows = [same, ...Array.from({ length: 49 }, (_, i) => `第 ${i + 2} 条 看说明。`), same];
-  const before = rows.join('\n');
-  const after = [...rows.slice(0, -1), `改过的${same}`].join('\n');
-  const quote = '看说明';
-  const was = { start: before.lastIndexOf(quote), end: before.lastIndexOf(quote) + quote.length };
-  const now = { start: after.lastIndexOf(quote), end: after.lastIndexOf(quote) + quote.length };
-  assert.deepEqual(realign(before, after, was, now), now);
-});
-
-test('对错行的核对：一字不差的行超过 50 处，按第几处认；新写出来的像样的行在很后面也看得到', () => {
-  const quote = '看说明';
-  const before = Array.from({ length: 80 }, () => '- 请看说明。').join('\n');
-  const at = (text, n) => ({ start: nth(text, quote, n), end: nth(text, quote, n) + quote.length });
-  // 前面插了一行不一样的话，换算到了它上面：认回原来第 71 行。
-  const after = before.split('\n').toSpliced(3, 0, '插进来的一行也请看说明。').join('\n');
-  assert.deepEqual(realign(before, after, at(before, 70), at(after, 3)), at(after, 71));
-  // 原来的行被改了，而第 50 处之后有一行新写出来、更像原来的：说不准。
-  const rows = [...Array.from({ length: 60 }, (_, i) => `第 ${i} 条 看说明。`), '- 甲组发布前请看说明，再动手。'];
-  const old = rows.join('\n');
-  const rewritten = [...rows.slice(0, -1), '- 看说明。', '- 甲组发布前请看说明，然后再动手。'].join('\n');
-  const was = at(old, 60);
-  assert.equal(realign(old, rewritten, was, at(rewritten, 60)), null);
-});
-
-test('对错行的核对：新写出来的不一样的行多到比不完，说不准', () => {
-  const quote = '看说明';
-  const before = '开头\n- 甲组发布前请看说明，再动手。\n结尾';
-  const after = ['开头', '- 甲组发布前请看说明，然后动手。', ...Array.from({ length: 60 }, (_, i) => `${i} 看说明 ${'x'.repeat(i + 1)}`), '结尾'].join('\n');
-  const at = (text) => ({ start: text.indexOf(quote), end: text.indexOf(quote) + quote.length });
-  assert.equal(realign(before, after, at(before), at(after)), null);
-  // 比得完、没有一行更像：就是换算到的那里。
-  const few = after.split('\n').slice(0, 30).join('\n');
-  assert.deepEqual(realign(before, few, at(before), at(few)), at(few));
-});
 
 test('一样的话超过 500 处：位置提示和记下的位置上那一处也在候选里，不认到第 500 处上', () => {
   const doc = Array.from({ length: 700 }, () => '- 待办：看说明。').join('\n');

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { editorSource } from './support/editor.mjs';
+import { changeOf, drift } from '../plugin/lib/text/drift.mjs';
 import { textTools } from '../plugin/view/host/capabilities/words.mjs';
 
 const SAID_NOTE = new URL('../vendor/open-artifacts/packages/editor-kit/src/collab/said-note.ts', import.meta.url).href;
@@ -25,7 +26,7 @@ const table = (rows) => ({ id: 'b1', type: 'table', x: 0, y: 0, w: 320, h: 150, 
 const ROWS = { r1: { at: 1, c1: '月份', c2: '收入' }, r2: { at: 2, c1: '三月', c2: '12 万' } };
 
 /** 模块跟着改动把锚挪到新字上。 */
-const moved = (one, before, after) => ({ ...one, location: { ...one.location, text: { ...JSON.parse(textTools.step(JSON.stringify(one.location.text), before, after)), said: one.location.text.said } } });
+const moved = (one, before, after) => ({ ...one, location: { ...one.location, text: drift(one.location.text, changeOf(before, after)).anchor } });
 /** 在 `element` 的 `part` 里对 `words` 说的一句（`words` 为 null：整格），存下的标题照编辑器起的。 */
 function thread(element, part, whole, words) {
   const location = { ids: [element.id], part };

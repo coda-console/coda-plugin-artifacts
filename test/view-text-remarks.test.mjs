@@ -8,13 +8,13 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
+import { fits, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { compareLines } from '../plugin/lib/text/compare.mjs';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { textComments, textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { connectText } from '../plugin/view/host/capabilities/text.mjs';
 import { WORDS } from '../vendor/open-artifacts/packages/markdown-editor/src/choices.ts';
-import { createKeeper, draftSlot } from '../vendor/open-artifacts/packages/markdown-editor/src/keeper.ts';
+import { createTracker, draftSlot } from '../vendor/open-artifacts/packages/markdown-editor/src/tracker.ts';
 import { post } from '../vendor/open-artifacts/packages/markdown-editor/src/posting.ts';
 import { setup, waitFor } from './support/mock-coda.mjs';
 import { SERVICE } from './support/view-db.mjs';
@@ -81,7 +81,7 @@ test('挪锚：还是原来那个才挪；别人先挪过了不盖掉', async (t
   assert.equal((await comments.thread(id, thread)).location.text.quote, '周五发布');
 });
 
-test('从前在 Windows 换行的文件里记下的长引文：交给编辑器的对得上编辑器里的字；挪的时候账上还是原来那个，不算被别人挪过', async (t) => {
+test('从前在 Windows 换行的文件里记下的长引文：交给编辑器的对得上编辑器里的字', async (t) => {
   const lines = Array.from({ length: 45 }, (_, i) => `第 ${i} 行，这里写着一些说明，凑够一整行的长度。0123456789`);
   const raw = `开头\r\n${lines.join('\r\n')}\r\n结尾\r\n`;
   const { view, comments, id, text, others } = await start(t, raw);
@@ -94,13 +94,25 @@ test('从前在 Windows 换行的文件里记下的长引文：交给编辑器�
   assert.deepEqual(tools.locate(now, one.anchor), { from: now.indexOf('第 0 行'), to: now.indexOf('\n结尾'), sure: true });
   assert.equal(tools.said(one.anchor, lines.join('\n')), null);
   assert.deepEqual((await comments.thread(id, thread)).location.text, legacy, '只是看，账不动');
-  // 正文在别处改过以后，交出去的还是同一个。
+  // 正文在别处改过以后也一样。
   await others(`${raw}又一行\r\n`);
-  assert.equal((await view.list())[0].anchor, one.anchor);
-  const next = tools.anchor(now, range(now, lines[0]), one.anchor);
-  assert.equal((await view.move(thread, next, one.location, { from: one.anchor })).anchor, next);
-  // 账上已经换成新的了：再拿原来那个来挪，照旧是冲突。
-  await assert.rejects(view.move(thread, next, one.location, { from: one.anchor }), { code: 'conflict' });
+  assert.deepEqual(tools.locate(text.current(), (await view.list())[0].anchor), { from: now.indexOf('第 0 行'), to: now.indexOf('\n结尾'), sure: true });
+});
+
+test('交上来的那一刻正文刚在别处变过：从它照的那一版照记录走过来；照的是页面上还没存的字，也认得出', async (t) => {
+  const { comments, id, others } = await start(t);
+  const place = async (text, quote) => (await comments.create(id, { anchor: '', label: 'x', location: { text: JSON.parse(tools.anchor(text, range(text, quote))) }, text: 'y' })).location.text;
+  const says = (text, anchor) => { const at = tools.locate(text, JSON.stringify(anchor)); return at && text.slice(at.from, at.to); };
+  const first = `附注。\n${DOC}`;
+  const next = first.replace('周五', '下周二');
+  await others(first);
+  await others(next);
+  const moved = await place(DOC, '周五');
+  assert.deepEqual([says(next, moved), moved.said, fits(next, moved)], ['下周二', '周五', true]);
+  const typed = await place(DOC.replace('周五发布', '周五发布（待定）'), '我们周五');
+  assert.deepEqual([says(next, typed), fits(next, typed)], ['我们下周二', true]);
+  await others(next.replace('下周二', ''));
+  assert.equal((await place(DOC, '周五')).lost, true, '刚删掉的，建成就是没了');
 });
 
 test('文字能力：settled 等到存下，caughtUp 知道编辑器里是不是最新，都留只收标记不动文件', async (t) => {
@@ -137,20 +149,17 @@ test('文字能力：settled 等到存下，caughtUp 知道编辑器里是不是
 async function writing(t, timing) {
   const env = await start(t, DOC, { idleMs: 60_000, retryMs: 20, ...timing });
   const editor = fakeEditor(env.text.current());
-  let keeper = null;
-  const binding = env.text.attach(editor, ({ status }) => { if (status === 'saved') keeper?.saved(); });
+  const binding = env.text.attach(editor, () => {});
   t.after(() => binding.detach());
   const listeners = new Set();
   let draft = null;
   let place = 'open';
-  keeper = createKeeper({ tools, text: () => editor.text(), threads: () => [], move: async () => {}, onSettled() {} });
-  t.after(() => keeper.stop());
+  const tracker = createTracker(tools);
   const made = [];
   editor.replace(...Object.values(range(editor.text(), '周五')), '周五（待定）');
-  keeper.moved([{ oldStart: 0, oldEnd: DOC.length, newStart: 0, newEnd: editor.text().length }], true, () => DOC);
   binding.edited();
   draft = tools.anchor(editor.text(), range(editor.text(), '（待定）'));
-  keeper.hold([draft]);
+  tracker.hold([{ id: draftSlot(draft), anchor: draft }], editor.text());
   return {
     ...env, editor, binding, made,
     leave(to) {
@@ -162,7 +171,7 @@ async function writing(t, timing) {
       settled: () => binding.settled(),
       draft: () => place,
       subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
-      keeper,
+      anchorOf: (slot) => tracker.anchorOf(slot, editor.text()),
       async create(input) {
         made.push((await env.now()).includes(tools.quote(input.anchor)));
         return env.view.create(input);

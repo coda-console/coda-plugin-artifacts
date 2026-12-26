@@ -105,8 +105,10 @@ function followed(location: JsonRecord, seen: unknown, words: TextTools): JsonRe
   const { text, part, ids } = location as { text?: JsonRecord; part?: string; ids?: string[] };
   if (!text || typeof seen !== 'string' || part === undefined) return location;
   const now = partText(elementNow(ids![0]!), part);
-  const next = now === null ? null : words.step(JSON.stringify(text), seen, now);
-  return next === null ? location : { ...location, text: JSON.parse(next) as JsonRecord };
+  const anchor = JSON.stringify(text);
+  const at = words.locate(seen, anchor);
+  const next = now === null || now === seen || !at ? null : words.slide(seen, now, at);
+  return next === null ? location : { ...location, text: JSON.parse(words.anchor(now!, next, anchor)) as JsonRecord };
 }
 
 /** A comment waits this long for the words it is on to be saved, the same as in a document; offline a write gives up much later. */
