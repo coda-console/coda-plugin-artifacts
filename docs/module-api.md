@@ -1889,7 +1889,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 工具
 
-- `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。
+- `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。正试着一块面板的效果时也没有 `version`，另带一句 `note`：「正在试「…」的效果，画面不是任何一版」；文档这时没有 `seeing`、`selected`。白板的编号没全列出来时，`seeing`、`selected` 里的 `more` 是还有几个没列。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
 - `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
 
@@ -1907,16 +1907,16 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | --- | --- |
 | `seeing` | 眼前露着的是哪一块，样子自定（白板 `{ x, y, w, h, zoom, ids }`，文档 `{ from, to }` 行号）；同一处每次说得一样，不然会当成人动了 |
 | `selected` | 选着的，样子同批注的 `location`；没选是 `null` |
-| `at` | 画面上这份内容是第几版：以编辑器真的画上去的为准，不拿事件流里最新的号。手上有没交上的、没合进来的，说不准是哪一版，是 `null`。看旧版本时是那一版。宿主报的 `version` 就是它 |
+| `at` | 画面上这份内容是第几版：以编辑器真的画上去的为准，不拿事件流里最新的号。手上有没交上的、没合进来的，说不准是哪一版，是 `null`；面板的效果画在上面时，画面不是任何一版，也是 `null`。看旧版本时是那一版。宿主报的 `version` 就是它 |
 | `old` | 正看着旧版本是 `true`，不是就不带 |
-| `trying` | 正套着哪块面板的效果：面板的标题 |
+| `trying` | 正套着哪块面板的效果：面板的标题。以效果有没有画在画面上为准，不以面板开没开为准：没拨、松开了、按着看原样都不带，照平常报 |
 | `blank` 可选 | 这会儿圈不出来的缘故，几个字，给助手看；变了不算人动过 |
 
 `seeing`、`selected` 里一串编号叫 `ids`，全给就行：太多时宿主只报前一截，另带 `total` 说一共几个，选中的先保、看得见的先丢；适配器的 `focusForAgent` 按 `total` 说还有几个。
 
 滚、缩放、选中、内容、看法、`at` 变了都叫 `moved()`，每帧叫也行：叫了当场看一次 `look()` 记下（一下里叫几次只看一次），报照上面的节奏，所以 `look()` 要便宜。人按在宿主听不见的地方（隔离框里），先叫 `pressed()` 再叫 `moved()`。选中变了当场叫，别攒着：人取消了选中、转头去了聊天框，晚了就和系统清掉的分不出了。看的、选的分开说：只选中没滚，`seeing` 不变。只有 `at` 变了也补报一次，不算人动过；文件的改动、读、回执到了，宿主自己也会再看一次。
 
-`at` 怎么来：白板没有等着交的改动时取 `db` 能力的 `version()`（事件流走到的位置是第几版；读或回执先到、事件流还没赶上时是 `null`）；文档在 `text` 的 `caughtUp()` 时取接上后回答的 `version()`；网页拿画面上那份文字去对，是在看的旧版本、或正是文件现在的才说得出，试着面板的、还没换到新的是 `null`。
+`at` 怎么来：白板没有等着交的改动时取 `db` 能力的 `version()`（事件流走到的位置是第几版；读或回执先到、事件流还没赶上时是 `null`）；文档在 `text` 的 `caughtUp()` 时取接上后回答的 `version()`；网页拿画面上那份文字去对，是在看的旧版本、或正是文件现在的才说得出，试着面板的、还没换到新的是 `null`。效果画在上面时，`at` 一律是 `null`，`seeing`、`selected` 量得到真的在眼前的就照报（白板的元素、网页露着的行），量不到的给 `null`：文档的效果是盖在正文上的另一份，正文的行号、选着的都在它底下，只报 `trying`，不为它另写一套取样。
 
 **二、指着的画在哪**：`createPointed(focus, surface)`（`@openartifactsai/editor-kit/focus`），回答 `{ moved, dismiss, stop }`。圈、那一小句、边上那几条、避开浮着的东西、点别处收掉都在它里面。`surface` 是：
 

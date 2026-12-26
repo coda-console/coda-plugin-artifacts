@@ -342,6 +342,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           found.push({ at, view: {
             file: meta.path, ...(version === null ? {} : { version }), ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
             ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}),
+            ...(trying && version === null ? { note: `正在试「${trying}」的效果，画面不是任何一版` } : {}),
             ...format.focusForAgent?.({ seeing, selected }, documents),
             ...(lost ? { selected: { unknown: '选着东西，但太多，没报上来' } } : {}),
           } });

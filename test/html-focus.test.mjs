@@ -11,18 +11,18 @@ const { createFocus } = await editorSource({ 'editor-kit/src/focus/index': 'expo
 const TEXT = '<!doctype html><html><body><div style="position:fixed;inset:0"><p>第一段</p></div></body></html>';
 const still = (value) => ({ get: () => value, subscribe: () => () => {} });
 
-function world({ was = null } = {}) {
-  let bound, sight, focus, point = { id: 'p1' }, text = was?.text ?? TEXT, state = { how: 'running', running: true, behind: false, trial: null };
-  const shown = () => ({ text, trial: false }); // 看现在的时候，真的宿主也不带第几版（page-view 里有一条核对）
+function world({ was = null, title = null } = {}) {
+  let bound, sight, focus, point = { id: 'p1' }, text = was?.text ?? TEXT, trial = false, state = { how: 'running', running: true, behind: false, trial: null };
+  const shown = () => ({ text, trial }); // 看现在的时候，真的宿主也不带第几版（page-view 里有一条核对）
   const hands = {};
   const view = { state: () => state, shown, again() {}, stop() {}, trial() {}, look: async () => true, old: () => was, detach() {}, hand: { set: (name, what) => (hands[name] = what), say: () => true } };
   const place = { dataset: {}, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 9, bottom: 9 }) };
   const page = openPage({ tools: pageTools, file: () => ({ text: TEXT, version: 5 }), onFile: () => () => {}, attach: (_, on) => ((bound = on), view) }, place, '题');
   createFocus({
     focus: focus = { taps: 0, watch: (look) => ((sight = look), { moved() {}, pressed() {}, stop() {} }), point: () => point, onChange: () => () => {}, clear() {} },
-    page, pointing: still({ on: false, picked: null }), old: still({ n: was?.version ?? null }), panels: still({ source: null }), layer: {}, covered: () => ({ top: 0, bottom: 0 }),
+    page, pointing: still({ on: false, picked: null }), old: still({ n: was?.version ?? null }), panels: still({ source: title && { title: () => title } }), layer: {}, covered: () => ({ top: 0, bottom: 0 }),
   });
-  return { point: (next) => (point = next), draws: (next) => (text = next), hands, shown, taps: () => focus.taps, paint: (spots) => focus.surface.paint(spots), sight: () => sight(), says: (message) => bound.heard(message, shown()), state: (next) => bound.changed(state = { ...state, ...next }) };
+  return { point: (next) => (point = next), draws: (next, tried = false) => ([text, trial] = [next, tried]), hands, shown, taps: () => focus.taps, paint: (spots) => focus.surface.paint(spots), sight: () => sight(), says: (message) => bound.heard(message, shown()), state: (next) => bound.changed(state = { ...state, ...next }) };
 }
 
 test('头一次总说，空的也说；没变不再说', () => {
@@ -90,4 +90,20 @@ test('看着的位置连同它照的那一版一起说：画面上是文件现�
   assert.deepEqual([old.sight().at, old.sight().old], [2, true]);
   old.state({ how: 'held', running: false });
   assert.deepEqual([old.sight().at, old.sight().old], [2, true], '没在跑，看的还是那一版');
+});
+
+test('试着面板的效果：画面换上了才报正在试，那时不是任何一版；拨了、画面还没换上，和收起以后照平常', () => {
+  const w = world({ title: '松紧' });
+  w.says({ kind: 'seen', at: [] });
+  const now = () => [w.sight().at, w.sight().trying];
+  assert.deepEqual(now(), [5, undefined], '面板开着，没拨');
+  w.state({ trial: 'on' });
+  assert.deepEqual(now(), [5, undefined], '拨了，画面还是文件现在的');
+  w.draws(TEXT.replace('一', '二'), true);
+  w.says({ kind: 'seen', at: [] });
+  assert.deepEqual(now(), [null, '松紧'], '换上了');
+  w.draws(TEXT);
+  w.says({ kind: 'seen', at: [] });
+  w.state({ trial: 'none' });
+  assert.deepEqual(now(), [5, undefined], '收起了');
 });

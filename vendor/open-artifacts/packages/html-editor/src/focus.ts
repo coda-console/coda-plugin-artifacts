@@ -45,14 +45,16 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     return (text === was?.text ? was.version : text === now.text ? now.version : null) ?? null;
   };
   const watching = focus.watch((): Sight | null => {
-    const { how, running, trial } = page.state();
+    const { how, running } = page.state();
     const shown = page.shown();
     const { n } = old.get();
     if (how === 'starting' || (running && (!shown || seen?.text !== shown.text))) return null; // 换了一份，还没说过露着什么
-    const title = trial === 'on' ? panels.get().source?.title?.() ?? null : null;
+    const at = versionOf(running ? shown!.text : (page.old() ?? page.file()).text);
+    // 以画面上的为准：拨了、画面还没换上时照平常说；换上以后不是任何一版。
+    const title = running && shown!.trial && at === null ? panels.get().source?.title?.() ?? null : null;
     const picked = n === null ? pointing.get().picked?.anchor ?? words : null;
     return {
-      at: versionOf(running ? shown!.text : (page.old() ?? page.file()).text),
+      at,
       seeing: running && seen ? tools.lines(seen.text, seen.at) : null,
       selected: picked ? (JSON.parse(picked) as JsonRecord) : null,
       ...(n === null ? {} : { old: true as const }),

@@ -332,6 +332,22 @@ test('系统先把选区清了、紧接着才说失焦（手机上点聊天框�
   assert.equal(await picked(), undefined, '早就没了的，后来失焦不找回来');
 });
 
+test('页面没有焦点时效果盖上了：编辑器说没有选着的就是没有，不拿盖上之前选的来答；收起以后照编辑器说的', async (t) => {
+  const env = await baselineEnv(t);
+  const one = await page(t, env);
+  let now = { at: 1, seeing: SEEING, selected: { ids: ['e4'] } };
+  const sight = one.focus.capability.watch(() => now);
+  await waitFor(async () => (await open(env))[0]?.selected);
+  one.document.focused = false;
+  now = { at: null, seeing: null, selected: null, trying: '长短' };
+  sight.moved();
+  await waitFor(async () => (await open(env))[0].trying === '长短');
+  assert.equal((await open(env))[0].selected, undefined);
+  now = { at: 1, seeing: SEEING, selected: { ids: ['e4'] } };
+  sight.moved();
+  await waitFor(async () => (await open(env))[0].selected?.ids.join() === 'e4');
+});
+
 test('动了当场记下：同一下里叫几次只看一次，那时编辑器答不上来的等停手再看', async (t) => {
   const env = await baselineEnv(t);
   const one = await page(t, env);

@@ -84,6 +84,11 @@ export function steps(h) {
       async run() {
         const name = await h.open();
         await until('连上了', async () => (await ask(name)).seeing);
+        await pointAt();
+        await choose('#cta');
+        await until('问得到选着的', async () => (await ask(name)).selected?.quote === '立即报名');
+        await h.click(POINT);
+        await until('放下了就没有', async () => (await ask(name)).selected === undefined);
         const answer = await point(name, ['立即报名', '名额二十个'], '这两处改过');
         assert.equal(answer.shown, true);
         await say('这两处改过');

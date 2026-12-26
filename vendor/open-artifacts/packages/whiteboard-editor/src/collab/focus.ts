@@ -62,7 +62,8 @@ export function sightNow(): Sight | null {
   const { open, proposals } = useProposals.getState();
   const title = trying() ? proposals.find((one) => one.id === open)?.title : undefined;
   return {
-    at: lookingBack() ? shownVersion() ?? null : boardVersion(),
+    // With a panel's effect drawn over it, what is on screen is no version of the board.
+    at: trying() ? null : lookingBack() ? shownVersion() ?? null : boardVersion(),
     seeing: {
       x: Math.round(area.x),
       y: Math.round(area.y),

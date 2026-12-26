@@ -1064,7 +1064,8 @@ export interface PointedSpot {
 export interface Sight {
   /**
    * The version of the content on screen, the one the places below are places in: what the editor really shows, not the
-   * newest it heard of. `null` when it cannot be told, or while something of this person's is not saved yet.
+   * newest it heard of. `null` when it cannot be told, while something of this person's is not saved yet, or while a
+   * panel's effect is on screen.
    */
   at: number | null;
   /** The part of the artifact in view. */
@@ -1073,7 +1074,7 @@ export interface Sight {
   selected: JsonRecord | null;
   /** An old version is looked at (`at` says which). */
   old?: true;
-  /** The title of the panel whose effect is on the page. */
+  /** The title of the panel whose effect is on screen now (not one that is merely open); `at` is `null` then. */
   trying?: string;
   /** Nothing can be pointed at here now, and why, in a few words for the agent. */
   blank?: string;
