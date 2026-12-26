@@ -157,3 +157,9 @@ export function rings(boxes: (Rect | null)[]): number[] {
   if (kept.length === 0) return [0];
   return last > 0 ? [...kept, last] : kept;
 }
+
+/** 和上次说的不一样才说；头一次总说，空的也说（整屏都是固定的一层时，外面要知道有人在看）。 */
+export function fresh(): (next: string) => boolean {
+  let said: string | null = null;
+  return (next) => next !== said && ((said = next), true);
+}

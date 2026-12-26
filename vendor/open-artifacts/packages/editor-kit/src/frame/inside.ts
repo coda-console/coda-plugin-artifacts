@@ -1049,7 +1049,7 @@ export function inside(line: InsideLine): void {
   }
 
   let glancing = 0;
-  let seen = '';
+  const news = fresh();
   /** 停下来以后看一遍眼前露着哪几样。还在载入就过一会儿再看。 */
   function glance(): void {
     cancelLater(glancing);
@@ -1063,9 +1063,7 @@ export function inside(line: InsideLine): void {
         while (el && stampOf(el) < 0) el = outer(el);
         if (el) at.add(stampOf(el));
       }
-      const next = `${[...at]}`;
-      if (next !== seen) line.say({ kind: 'seen', at: [...at] });
-      seen = next;
+      if (news(`${[...at]}`)) line.say({ kind: 'seen', at: [...at] });
       if (document.readyState !== 'complete') glance();
     }, GLANCE);
   }

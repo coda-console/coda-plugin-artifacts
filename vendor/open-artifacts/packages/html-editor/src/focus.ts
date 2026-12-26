@@ -147,7 +147,10 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     }),
     // 当场换了几处的，框没说新的：编号照旧那份数，照新的这份再问一遍。
     page.on('shown', () => page.attend()),
-    page.on('state', both),
+    page.on('state', () => {
+      if (!page.state().running) words = null; // 画面换成了静态的，选着的字没了
+      both();
+    }),
     pointing.subscribe(() => watching.moved()),
     old.subscribe(both),
     panels.subscribe(both),
