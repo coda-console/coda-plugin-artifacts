@@ -7,7 +7,7 @@
 // 「改动没被收下」跟着编辑器：编辑器发 openartifacts:sync（同步状态，含没写完的文档数、搁置的改动），转成 editor-sync 交给 saveState。
 // 换文件、回首页在页内做（reload.mjs 的 switcher）：换到另一个文件先让模块打开一次，打不开就留在原处；有没保存的改动先存，存不下在栏下（#ca-leave）说清楚。
 // 「重新打开」跳回入口地址（reload.mjs 的 reloader），有没保存的改动时先在同一处确认；启动停住时的「重新载入」不问。
-// 最近改过的几个文件问 boards 服务的 /recent：打开文件时、点开名字时、视图重新可见时各问一次。
+// 最近改过的几个文件问 boards 服务的 /recent：打开文件时、点开名字时、视图重新可见时各问一次。别的会话里有没有能接过来的（carry.mjs）头两个时候问。
 // 点过什么记进 trace.actions（诊断报告带上），换文件慢了、失败了也存一份诊断，下次「点了没反应」有据可查。
 // 启动有一步过了上限（startup.mjs）：同一栏写明「某一步已等 N 秒还没回答」，给「重新载入」；那一步照常等，回答到了就收起。首页列出文件慢由首页自己写明（entry.mjs），这一栏不重复。
 // 启动出错停下：同一栏写明停在哪一步、什么错，同样给「重新载入」，收起画布。两种情况都自动存一份诊断（evidence.mjs，报告里 meta.auto 写明）。
@@ -16,6 +16,7 @@
 // 由编辑器里的批注界面来画；视图重新可见时重新取一次。没刷新（请求失败、模块回答 listed: false、过了上限）时留着上一次的，提示条写明原因。
 // 送达状态：没送到的在左上名字旁写「没送到 N 条」，能重试；逐条的情况在批注里。
 // 文件不在了（status 的 missing）、或模块不认这个文件了、事件流不再重连（db.mjs 的 gone）：栏下写明原因，给「重新打开」和「换一个文件」。
+import { createCarry } from './carry.mjs';
 import { said } from './errors.mjs';
 import { deliveryRows } from './delivery-state.mjs';
 import { formatFor } from './formats/index.mjs';
@@ -105,6 +106,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
   let deliveries = null; // setDeliveries 给的 { watch, refresh, resend }
   let fileId = null; // setFile 给的
   let recent = []; // 最近改过的几个：{ path, name }
+  let carry = null; // 别的会话里留下的批注和版本（carry.mjs），setFile 之后才有
 
   const showStatus = () => {
     status.textContent = stopped ? `已停止同步：${stopped}` : save.text();
@@ -153,10 +155,11 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     const next = { name: filename ? format?.nameOf(filename, title) ?? filename : '', path: filename };
     // 有原生返回的（iPhone）由客户端画，别处在名字前面放 ‹。
     const from = filename && !nativeBack ? trail?.top() : undefined;
-    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null]);
+    const waiting = carry?.row();
+    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null, waiting ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), recent, open, browse };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), recent, open, browse };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
@@ -182,7 +185,10 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     if (!button) return;
     const what = button.getAttribute('data-opens') ?? button.getAttribute('data-id') ?? button.getAttribute('data-action') ?? button.getAttribute('data-goto');
     if (button.closest('.ca-chrome, #ca-bars')) act(`点 ${what}`);
-    if (button.getAttribute('data-opens') === 'name') loadRecent();
+    if (button.getAttribute('data-opens') === 'name') {
+      loadRecent();
+      carry?.ask();
+    }
   }, { capture: true, signal });
   // 栏下的「连不上…了」：原因和两个按钮。`text` 为 null 时收起（问题解除了，且没有停止同步）。
   const showGone = (text) => {
@@ -440,11 +446,13 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     setFile(path, id) {
       filename = path;
       fileId = id;
+      carry = createCarry({ id, signal, changed: publish });
       name.textContent = format.nameOf(filename, title);
       name.title = path;
       shell.querySelector('.ca-path').textContent = path;
       publish();
       loadRecent();
+      carry.ask();
     },
     /** file 能力：给编辑器里的外框画左上那一块。 */
     file: {

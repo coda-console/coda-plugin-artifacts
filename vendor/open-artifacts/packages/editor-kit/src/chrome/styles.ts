@@ -204,6 +204,9 @@ export const CHROME_CSS = `
 .cc-versions .cc-b { flex: none; justify-content: flex-start; gap: 8px; padding: 0 10px; }
 .cc-versions small { color: var(--cc-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .cc-touch .cc-recent small, .cc-touch .cc-versions small { font-size: 12px; }
+.cc-carry { flex-wrap: nowrap; gap: 4px; padding: 4px 0 4px 10px; border-top: 1px solid var(--cc-line); }
+.cc-carry .cc-say { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--cc-dim); }
+.cc-carry .cc-b { flex: none; padding: 0 10px; color: var(--cc-accent); }
 
 .cc-near { flex-direction: column; align-items: stretch; width: min(288px, calc(100% - 16px)); max-height: 60%; overflow: auto; z-index: 1; }
 .cc-touch .cc-near { left: 0; right: 0; bottom: 0; width: auto; border-radius: 12px 12px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
