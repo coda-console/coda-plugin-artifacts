@@ -268,14 +268,16 @@ export function plain(anchor) {
 /**
  * 账上的锚换成照 \n 记的，交给 locateLine、follow 用。`source` 是文件的原文。
  * 长引文只存两头和长度，从前的长度是照带 \r\n 的原文算的，光看两头不知道中间有几个换行：拿原文和原来的锚对一次，
- * 两头、长度都一字不差，才把那一段换算过来重建；对不上的只去掉 \r。长原话的指纹也是照原文算的，一样换过来。
+ * 两头、长度都一字不差，才把那一段换算过来重建；对不上的只去掉 \r。
+ * 长原话的指纹、一样的话不止一份时靠它分清是哪一份的位置，也是照原文算的，一样换过来。
  */
 export function modern(source, record) {
   const anchor = plain(record);
-  if ((anchor.tail === undefined && anchor.saidMore === undefined) || !source.includes('\r\n')) return anchor;
+  if ((anchor.tail === undefined && anchor.saidMore === undefined && !anchor.twins) || !source.includes('\r\n')) return anchor;
   const text = unix(source);
-  // 不带 \r 的多半本来就是照 \n 记的。
-  if (anchor === record && (locateLine(text, anchor)?.how ?? 'fuzzy') !== 'fuzzy') return anchor;
+  // 看不出 \r 的多半本来就是照 \n 记的；除非记的位置只在原文里对得上。
+  const older = anchor !== record || (fits(source, record) && !fits(text, record));
+  if (!older && (locateLine(text, anchor)?.how ?? 'fuzzy') !== 'fuzzy') return anchor;
   const found = exact(source, record, null, { lines: true });
   if (!found) return anchor;
   const at = unixAt(source);

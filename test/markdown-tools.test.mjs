@@ -447,6 +447,19 @@ test('人选中的一段：Windows 换行的文件里前面有很多行，行号
   }
 });
 
+test('锚：从前照 \\r\\n 记下的、一样的话有十几份——还是原来那一份，不认到隔壁；前后文里看不出 \\r 的也一样', () => {
+  const long = '这一行很长，前后各三十多个字里都没有换行，所以锚里看不出它是照哪种换行记下来的，';
+  for (const [block, quote] of [['| 名 | 说明 | 频率 |\r\n| - | - | - |\r\n| 1 | 看一遍 | 每周 |\r\n\r\n收尾。\r\n\r\n', '说明 | 频率 |'], [`${long}看说明，${long}\r\n\r\n\r\n\r\n\r\n\r\n`, '看说明']]) {
+    const raw = block.repeat(14);
+    for (let n = 0, at = -1; n < 14; n += 1) {
+      at = raw.indexOf(quote, at + 1);
+      const anchor = saying(makeAnchor(raw, at, at + quote.length), quote);
+      const says = markdownFormat.describeAnchor({ location: { text: anchor } }, new Map([[TEXT_PATH, { text: raw }]]));
+      assert.ok(says.startsWith(`第 ${n * 6 + 1} 行「`), `第 ${n + 1} 份：${says}`);
+    }
+  }
+});
+
 test('锚：从前照 \\r\\n 记下的长引文，正文没变就还是确定的；助手改写了里面一句，照样跟过去；真的变了才说是猜的', async (t) => {
   const crlf = (text) => text.replaceAll('\n', '\r\n');
   const lines = Array.from({ length: 45 }, (_, i) => `第${i}行 包含中文与表情🌱。12345678901234567890`);
