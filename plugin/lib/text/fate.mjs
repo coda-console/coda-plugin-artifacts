@@ -151,14 +151,15 @@ function trace(before, after, was, found, { pieces, quote, split, theirs = null 
   const isMine = (n) => n >= first && n <= last;
   const own = before.slice(was.start, was.end).trim();
   const count = (text) => text.split(own).length - 1;
-  const standing = found !== null && after.slice(found.start, found.end).trim() === own && count(before) === 1 && count(after) === 1;
+  // 原话一字不差就在换算到的地方，前后都只有这一份。要数两份全文，用到才算，只算一次。
+  let whole;
+  const standing = () => (whole ??= found !== null && after.slice(found.start, found.end).trim() === own && count(before) === 1 && count(after) === 1);
   // 新的第 n 项里的这几个字能不能算它的。
   const fits = ({ n, text }) => {
     if (theirs?.(b[n].text)) return false;
-    // 并进了别的行、那一行里又有一句很像的：原话一字不差就在换算到的地方，前后都只有这一份，就是它。
-    if (standing) return true;
     const owner = kin.from[n];
-    return owner < 0 || isMine(owner) || (borrowed(text, quote) >= 0.6 && borrowed(text, quote) > borrowed(text, words(a[owner].text)));
+    // 并进了别的行、那一行里又有一句很像的：原话还在（standing）就是它。
+    return owner < 0 || isMine(owner) || (borrowed(text, quote) >= 0.6 && borrowed(text, quote) > borrowed(text, words(a[owner].text))) || standing();
   };
   // 这一处有没有盖住别人的字：别的行，或者同一行里别的句子（表格是别的格）。盖住了就说不准换的是谁，照下面的认。
   const beside = mine.length === 1 ? sentences(a[first].text).map((one) => ({ ...one, start: a[first].start + one.start, end: a[first].start + one.end })).filter((one) => !meets(one, was)) : [];
