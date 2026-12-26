@@ -1,12 +1,19 @@
 // 随机改一块带批注的白板（人写、助手写、外部改文件、撤销、改格式、增删行列、关掉再开），每一步之后核对：批注一条不少；
 // 指着的字要么是跟过来的，要么卡片上看得出原来说的是什么。笨办法：给每个字一个身份，自己记着哪条批注当初指着哪几个身份。
+// 账时不时有一阵子写不成；关着的时候文件也会被改；一部分便签长到版本记录里只放引用。不管怎样，列出来的位置要和
+// 「拿每一版改前改后的字直接推算」的一字不差；每一步另开一份冷的（只从盘上的账和版本记录来），也要一字不差。
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
+import { createComments } from '../plugin/lib/comments.mjs';
 import { partText } from '../plugin/lib/oa/board-core.mjs';
+import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
 import { locate, makeAnchor, saidBefore, saying } from '../plugin/lib/text/anchor.mjs';
 import { editFile } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
+import { failRename } from './support/faults.mjs';
 import { setup, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -42,6 +49,8 @@ async function round(t, seed, count) {
 
   // 整块的笨办法模型：便签一段字，表格按行列。
   let note = passage(14 + rng.int(20));
+  const pad = seed % 4 === 0 ? `\n${'垫'.repeat(1400)}` : ''; // 垫在便签末尾、从不改的一长行：四千多字节
+  const seen = (model) => (model === note && pad ? model.chars.map((one) => one.c).join('') + pad : drawn(model));
   let cols = ['c1', 'c2'];
   let rows = ['r1', 'r2', 'r3'];
   const cells = new Map();
@@ -52,14 +61,16 @@ async function round(t, seed, count) {
   for (const row of rows) for (const col of cols) cell(row, col);
   const rowData = (row) => ({ at: Number(row.slice(1)), ...Object.fromEntries(cols.map((col) => [col, stored(cell(row, col))])) });
   const table = () => ({ type: 'table', x: 1200, y: 300, head: true, cols: Object.fromEntries(cols.map((col) => [col, { at: Number(col.slice(1)), w: 120 }])), rows: Object.fromEntries(rows.map((row) => [row, rowData(row)])) });
-  const noteData = () => ({ type: 'note', x: 1200, y: 0, w: 260, h: 220, color: 'yellow', text: stored(note) });
+  const noteData = () => ({ type: 'note', x: 1200, y: 0, w: 260, h: 220, color: 'yellow', text: stored(note) + pad });
 
   const { workspace, state, file } = await setup();
   const lib = await loadLib();
   const threads = { s1: workspaceOf(workspace) };
   const start = async () => ({ ...await startEnv({ lib, workspace, state, threads }), file });
   let env = await start();
-  t.after(() => env.buffer.close().catch(() => {}));
+  let down = null; // 账正写不成：回答修好的函数
+  const mend = () => (down?.(), down = null);
+  t.after(() => (mend(), env.buffer.close().catch(() => {})));
   const person = (writes) => env.buffer.write(env.id, writes, { actor: 'person', session: 's1' });
   await person([{ op: 'set', path: 'elements/wn', data: noteData(), ifMatch: null }, { op: 'set', path: 'elements/wt', data: table(), ifMatch: null }]);
 
@@ -74,10 +85,11 @@ async function round(t, seed, count) {
   const note_ = (what) => (log.push(what), counted[what.split(' ')[0]] = (counted[what.split(' ')[0]] ?? 0) + 1);
 
   async function say() {
+    mend(); // 写不成的时候说不了话
     const part = rng.next() < 0.6 ? 'text' : `rows/${rng.pick(rows)}/${rng.pick(cols)}`;
     const model = partOf(part);
-    const text = drawn(model);
-    const spots = [...text].flatMap((c, i) => (c === '\n' ? [] : [i]));
+    const text = seen(model);
+    const spots = model.chars.flatMap((one, i) => (one.c === '\n' ? [] : [i]));
     if (spots.length === 0) return;
     const start = rng.pick(spots);
     let end = start + 1;
@@ -85,7 +97,7 @@ async function round(t, seed, count) {
     const words = text.slice(start, end);
     const id = part === 'text' ? 'wn' : 'wt';
     const made = await env.comments.create(env.id, { anchor: `#wb-${id}`, label: words, location: { ids: [id], part, text: saying(makeAnchor(text, start, end), words) }, text: '看看' });
-    marks.push({ thread: made.id, id, part, words, chars: model.chars.slice(start, end).map((one) => one.id), held: { text, words, start } });
+    marks.push({ thread: made.id, location: made.location, id, part, words, chars: model.chars.slice(start, end).map((one) => one.id), held: { text, words, start } });
     note_(`say ${part} ${words}`);
   }
 
@@ -189,8 +201,17 @@ async function round(t, seed, count) {
     return 'external';
   }
 
+  const places = (threads) => threads.map((one) => [one.id, one.location]);
+  let held = new Map(); // 上一次核对时的两个元素。两次核对之间正好是一版（或没有）
   async function check() {
     const list = (await env.comments.list(env.id)).threads;
+    const now = new Map((await env.buffer.snapshot(env.id)).documents.filter((one) => ['elements/wn', 'elements/wt'].includes(one.path)).map((one) => [one.path, one.data]));
+    const changes = [...now].map(([path, after]) => ({ path, before: held.get(path) ?? null, after }));
+    if (held.size > 0) for (const mark of marks) mark.location = boardFormat.followAnchor(mark.location, changes) ?? mark.location;
+    held = now;
+    assert.deepEqual(places(list), marks.map((mark) => [mark.thread, mark.location]), `和直接推算的不一样\n种子 ${seed}\n${log.join('\n')}`);
+    const cold = createComments({ host: env.mock.host, state, buffer: { version: env.buffer.version, onRelease() {}, publish() {} } });
+    assert.deepEqual(places((await cold.list(env.id)).threads), places(list), `另开一份列出来的不一样\n种子 ${seed}\n${log.join('\n')}`);
     const { documents } = await env.buffer.snapshot(env.id);
     const element = (id) => normalizedElement(id, documents.find((one) => one.path === `elements/${id}`).data);
     const where = () => `种子 ${seed}\n${log.join('\n')}`;
@@ -201,7 +222,7 @@ async function round(t, seed, count) {
       assert.equal(anchor.said, mark.words, `原话变了\n${where()}`);
       const model = partOf(mark.part);
       const text = partText(element(mark.id), mark.part);
-      assert.equal(text, model && drawn(model), `画出来的字和笨办法不一样（${mark.part}）\n${where()}`);
+      assert.equal(text, model && seen(model), `画出来的字和笨办法不一样（${mark.part}）\n${where()}`);
       if (text === null) continue; // 卡片写「原来说的那一格已经删掉了」
       const chars = model.chars;
       // 当初那几个字（按身份）现在还整整齐齐在哪。
@@ -254,8 +275,23 @@ async function round(t, seed, count) {
       await env.buffer.flush(env.id);
       await env.comments.list(env.id);
       await env.buffer.close();
+      if (rng.next() < 0.5) mend();
+      // 关着的时候文件里又改了一处。
+      const what = rng.next() < 0.5 ? change() : null;
+      if (what !== null) {
+        const value = JSON.parse(await readFile(file, 'utf8'));
+        const data = { wn: noteData(), wt: table() };
+        for (const item of value.items) if (data[item.id]) Object.assign(item, data[item.id]);
+        await writeFile(file, JSON.stringify(value, null, 2));
+      }
       env = await start();
       note_('restart');
+      if (what !== null) note_(`${what} while-closed`);
+    } else if (roll < 0.22) {
+      if (down) mend();
+      else down = failRename(join(state, 'files', env.id, 'comments.json'));
+      note_(down ? 'down' : 'up');
+      continue;
     } else {
       const what = change();
       if (what === null) continue;
@@ -268,8 +304,10 @@ async function round(t, seed, count) {
 
 test('随机改、撤销、增删行列、重启：批注一条不少，指着的字要么跟过来、要么看得出原来说的是什么', { timeout: 600_000 }, async (t) => {
   const count = { steps: Number(process.env.WORDS_STEPS ?? 80), what: {} };
+  const { warn } = console;
+  t.mock.method(console, 'warn', (line) => (/^批注没跟上这次改动.*模拟 rename 失败/.test(line) ? (count.what.unsaved = (count.what.unsaved ?? 0) + 1) : warn(line)));
   const seeds = Number(process.env.WORDS_SEEDS ?? 16);
   for (let seed = 1; seed <= seeds; seed += 1) await round(t, Number(process.env.WORDS_FROM ?? 0) + seed, count);
   console.log(JSON.stringify(count.what));
-  for (const kind of ['say', 'restart', 'droprow', 'undo', 'lost', 'shown']) assert.ok(count.what[kind] > 0, `没走到 ${kind}`);
+  for (const kind of ['say', 'restart', 'droprow', 'undo', 'lost', 'shown', 'down', 'unsaved']) assert.ok(count.what[kind] > 0, `没走到 ${kind}`);
 });
