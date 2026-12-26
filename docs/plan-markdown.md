@@ -283,7 +283,7 @@ flowchart LR
 | `icon` | 首页列表里区分类型的小图标 |
 | `inspect`、`rendered` | 诊断里「画出来没有」怎么看 |
 | 第二步：`anchors` | 批注锚的建立和跟随（`lib/text/anchor.mjs`） |
-| `proposal()` | 有可调面板的格式给：现成算法、路径判断、归一、面板上的说法，交给 `capabilities/proposals.mjs`（能力层不认识任何一种格式）。白板的在 `formats/board.mjs`，文档的在 `formats/markdown.mjs` |
+| `proposal()` | 有可调面板的格式给：现成算法、路径判断、归一、一行里的切法（可以没有）、面板上的说法，交给 `capabilities/proposals.mjs`（能力层不认识任何一种格式）。白板的在 `formats/board.mjs`，文档的在 `formats/markdown.mjs` |
 
 加 HTML：一份说明加一个编辑器，`text` 能力照用（换一个文档路径）。加图片：另写一项能力，别的不动。
 

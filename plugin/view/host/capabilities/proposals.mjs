@@ -433,7 +433,7 @@ export function connectProposals({ id, session, format, comments = null, target 
     },
     async only(now, own, probes) {
       const { onlyReached, leavesOut } = await reach();
-      const changes = onlyReached(now, own, probes);
+      const changes = onlyReached(now, own, probes, { pieces: format.pieces });
       return { changes, left: leavesOut(now, own, changes) };
     },
     async reverted(proposalId, docs, tidy = (stored) => stored) {
