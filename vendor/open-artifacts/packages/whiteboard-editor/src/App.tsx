@@ -93,8 +93,8 @@ export function App() {
         {ready && (
           <>
             {paused && <div role="status" className="wb-recovery">
-              上次加载中断，已暂停显示图片和嵌入内容。
-              <button type="button" onClick={() => void showBoardMedia()}>显示图片和嵌入内容</button>
+              上次载入没完成，图片和网页卡片先不显示。
+              <button type="button" onClick={() => void showBoardMedia()}>显示图片和网页卡片</button>
             </div>}
             {live && <LinkCard />}
             <CollabChrome />

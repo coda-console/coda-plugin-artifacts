@@ -60,10 +60,10 @@ test('面板挂着的批注删了：停在最后的样子等界面收走，之�
   await adopt(page, 0.6);
   await draw(page, 0.9);
   const last = page.panel.state();
-  const listed = () => net.calls.filter((path) => path.endsWith('/proposals')).length;
-  const before = listed();
+  const lists = (paths) => paths.filter((path) => path.endsWith('/proposals')).length;
+  const asked = lists(net.calls); // 删之前问过几次
   assert.equal((await env.svc('POST', `/files/${id}/comments/remove`, { thread })).status, 200);
-  await waitFor(() => listed() > before, '列表重取了');
+  await waitFor(() => lists(net.answered) > asked, '删了以后重取的列表到了');
   await sleep(60);
   assert.equal(page.panel.state(), last);
   page.panel.set({ brief: 0.2 });
@@ -74,7 +74,7 @@ test('面板挂着的批注删了：停在最后的样子等界面收走，之�
   await onDisk(DOC);
 });
 
-test('两块面板前后脚采纳：前一次没落定，后一块不交；之后按新的正文再看一眼，撤销按发起先后倒着退', async (t) => {
+test('两块面板前后脚采纳：前一次没落定，后一块不交；改的是别处，落定了接着写进去，撤销按发起先后倒着退', async (t) => {
   const { net, open, stored, onDisk } = await setup(t);
   const page = await open();
   await draw(page, 0.6);
@@ -91,13 +91,9 @@ test('两块面板前后脚采纳：前一次没落定，后一块不交；之�
   assert.equal(commits(), 1, '前一次还在路上，后一次就交了');
   release();
   await Promise.all([first, second]);
-  await onDisk(short(DOC));
-  assert.equal(other.state().news, format.words.stale);
-
-  await waitFor(() => other.state().ready, '按现在的正文重算');
-  await other.adopt();
   const both = short(DOC).replace('第四段。', '四。');
   await onDisk(both);
+  assert.deepEqual([other.state().news, commits()], [null, 2]);
   assert.equal(page.steps(), 2);
   page.undo();
   await onDisk(short(DOC));
@@ -269,7 +265,7 @@ test('采纳后再调：拉回去原来的句子回得来；别处后来改的�
   page.undo();
   await onDisk(edited(short(DOC)));
   await waitFor(() => page.panel.state().inputs.brief === 0.6, '控件回到上一次采纳');
-  assert.equal(page.panel.stands(), false);
+  await waitFor(() => !page.panel.stands(), '立着的不是最后一次采纳了');
   page.type(edited(DOC).replace(LONG, '第二段换了说法。'));
   await waitFor(() => page.panel.state().inputs.brief === 0, '那几处自己改过了，控件回到方案给的位置');
 });

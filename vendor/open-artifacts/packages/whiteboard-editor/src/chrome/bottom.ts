@@ -50,7 +50,7 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
     return keys === undefined ? {} : { keys: keys.replace('shift+', '⇧') };
   };
   const add = (id: string, label: string, icon: Act['icon'], pick: ToolPick): Act => ({
-    kind: 'act', id, label, ...(icon !== undefined ? { icon } : {}), on: holds(pick), goto: true, ...key(pick),
+    kind: 'act', id, label, ...(icon !== undefined ? { icon } : {}), on: holds(pick), tool: true, goto: true, ...key(pick),
     run: () => send(facts.touch ? { do: 'put', pick } : { do: 'take', pick: holds(pick) ? SELECT : pick }),
   });
   const shape = (kind: ShapeKind): Act => add(`shape-${kind}`, SHAPE_KIND_LABELS[kind], shapeIcon(kind), { tool: 'shape', kind });
@@ -58,15 +58,15 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
   const holdsPen = tool.tool === 'pen';
   const release = () => send({ do: 'take', pick: SELECT });
   const shapes: Opener = {
-    kind: 'open', id: 'shape', label: '形状', icon: 'shape', on: holdsShape, unroll: true,
+    kind: 'open', id: 'shape', label: '形状', icon: 'shape', on: holdsShape, tool: true, unroll: true,
     ...(holdsShape ? { toggleOff: release } : {}),
     rows: () => [[...BASIC_SHAPE_KINDS.map(shape), ...MORE_SHAPE_KINDS.slice(0, 5).map(shape)], [...MORE_SHAPE_KINDS.slice(5).map(shape), add('arrow', '箭头', 'arrow', { tool: 'arrow' })]],
   };
   const pen: Opener = {
-    kind: 'open', id: 'pen', label: '画笔', icon: 'pen', on: holdsPen, ...(!holdsPen ? { press: () => send({ do: 'take', pick: { tool: 'pen' } }) } : {}), dismiss: release, rows: () => inkRows(facts, hands, true),
+    kind: 'open', id: 'pen', label: '画笔', icon: 'pen', on: holdsPen, tool: true, ...(!holdsPen ? { press: () => send({ do: 'take', pick: { tool: 'pen' } }) } : {}), dismiss: release, rows: () => inkRows(facts, hands, true),
   };
   const image: Opener = {
-    kind: 'open', id: 'image', label: '图片和贴纸', icon: 'image', on: tool.tool === 'sticker', unroll: true,
+    kind: 'open', id: 'image', label: '图片和贴纸', icon: 'image', on: tool.tool === 'sticker', tool: true, unroll: true,
     ...(tool.tool === 'sticker' ? { toggleOff: release } : {}),
     rows: () => [[{ kind: 'act', id: 'upload', label: '上传图片', icon: 'image', text: true, run: () => send({ do: 'upload' }) }], [{ kind: 'custom', id: 'stickers', mount: draw.stickers() }]],
   };

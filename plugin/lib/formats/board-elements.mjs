@@ -3,7 +3,8 @@
 // 白板的格式适配器（board.mjs）和 board@1 的工具（tools.mjs）从这里取；通用的代码路径不直接用它，经适配器。
 import { createHash } from 'node:crypto';
 import { cellName, commentAnchorMembers, normalizeElement, normalizeImageSource, partCell, partText } from '../oa/board-core.mjs';
-import { isAnchor, locate, saidBefore } from '../text/anchor.mjs';
+import { isAnchor, saidBefore } from '../text/anchor.mjs';
+import { placeOf } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
 
 // ---- 文字 ----
@@ -74,11 +75,11 @@ function partWhere({ id, part, anchor }, element) {
   const here = cell ? `${thing} 的「${cellName(element, cell.row, cell.column)}」这一格（${part}）` : thing;
   const now = `${cell ? '这一格' : '它'}现在是“${oneLine(words, 80)}”`;
   if (!anchor) return cell ? `${here}，${now}` : null;
-  const found = locate(words, anchor);
+  const found = placeOf(words, anchor);
   if (!found) return `${here}里原来说的是「${said}」，这几个字已经改掉了，${now}`;
   const quote = words.slice(found.start, found.end);
   const before = saidBefore(anchor, quote);
-  return `${here}里的「${oneLine(quote, 60)}」${before === null ? '' : `（原来说的是「${oneLine(before, 60)}」）`}`;
+  return `${here}里的「${oneLine(quote, 60)}」${before === null ? '' : `（原来说的是「${oneLine(before, 60)}」）`}${found.soft ? '；位置是照改动推的，不一定是它' : ''}`;
 }
 
 /** 锚点指向哪里：线程指着的元素（location.ids，加简短描述），没有元素时是白板上的位置或整块白板。`elements`：元素 id → 元素。 */
@@ -94,7 +95,7 @@ export function anchorWhere(thread, elements) {
     const rest = ordered.slice(NAMED_ELEMENTS).map((id) => (elements.has(id) ? id : `${id}（已删除）`));
     return `元素 ${named}${rest.length ? ` 等 ${ordered.length} 个，其余编号 ${rest.join('、')}` : ''}`;
   }
-  const { x, y, w, h, ids: stored } = thread.location ?? {};
+  const { x, y, w, h, ids: stored, total } = thread.location ?? {}; // `total`：编号只带来前一截时，一共几个（焦点）
   const area = [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0;
   let ids = Array.isArray(stored) ? stored.filter((id) => typeof id === 'string') : [];
   if (area) {
@@ -106,7 +107,7 @@ export function anchorWhere(thread, elements) {
   const position = area ? `区域（x=${x}, y=${y}, w=${w}, h=${h}）` : '';
   if (area && !ids.length) return `${position}内没有元素`;
   return ids.length
-    ? `${position}元素 ${ids.slice(0, 10).map((id) => describeElement(oneLine(id, 40), elements.get(id))).join('、')}${ids.length > 10 ? ` 等 ${ids.length} 个` : ''}`
+    ? `${position}元素 ${ids.slice(0, 10).map((id) => describeElement(oneLine(id, 40), elements.get(id))).join('、')}${ids.length > 10 ? ` 等 ${Number.isInteger(total) && total > ids.length ? total : ids.length} 个` : ''}`
     : thread.anchor === '' ? '整块白板' : '白板上的一处位置（不在元素上）';
 }
 

@@ -190,7 +190,7 @@ test('启动只等请求来的快照，不等事件流：事件流一直连不�
   assert.equal(threads[0].messages[0].text, '已有的批注');
   await waitFor(() => versions > 0, '版本面板收到通知');
   // 第一次连事件流就失败：外壳也知道断开了，保存状态照快照的结果。
-  await waitFor(() => state.text() === '保存中 · 和模块断开了，正在重连', '保存中，且看得出断开');
+  await waitFor(() => state.text() === '保存中 · 和插件断开了，正在重连', '保存中，且看得出断开');
   assert.deepEqual([db.sync.events, db.sync.connected], [0, false]);
   assert.ok(net.eventRequests >= 1, '事件流照常在连');
   // 事件流恢复后照常连上，写回的 saved 照常到。

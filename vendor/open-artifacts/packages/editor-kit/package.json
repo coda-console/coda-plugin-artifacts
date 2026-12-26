@@ -15,7 +15,12 @@
     "./chrome/halves": "./src/chrome/halves.ts",
     "./versions": "./src/versions.ts",
     "./tune": "./src/tune/index.ts",
+    "./tune/arrive": "./src/tune/arrive.ts",
     "./frame": "./src/frame/index.ts",
+    "./focus": "./src/focus/index.ts",
+    "./frame/inside": "./src/frame/inside-talk.ts",
+    "./frame/uses": "./src/frame/inside-uses.ts",
+    "./frame/pins": "./src/frame/inside-pins.ts",
     "./frame.css": "./src/frame/frame.css",
     "./styles.css": "./src/styles.css"
   },

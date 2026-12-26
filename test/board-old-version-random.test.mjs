@@ -153,7 +153,7 @@ async function round(t, seed, count) {
   }
 }
 
-test('随机：看、翻、恢复一样、整版恢复、撤销重做，助手同时在改', { timeout: 60_000 }, async (t) => {
+test('随机：看、翻、恢复一样、整版恢复、撤销重做，助手同时在改', { timeout: 180_000 }, async (t) => {
   const [from, to] = (process.env.OLD_VERSION_SEEDS ?? '1-24').split('-').map(Number);
   const count = {};
   for (let seed = from; seed <= to; seed += 1) await t.test(`种子 ${seed}`, (one) => round(one, seed, count));

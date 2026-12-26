@@ -14,6 +14,8 @@ export const CHROME_CSS = `
   --cc-accent: var(--coda-accent, #007aff);
   --cc-warn: var(--coda-red, #b84d00);
   --cc-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.14), 0 3px 10px rgba(0, 0, 0, 0.09);
+  --cc-handle: rgba(29, 29, 31, 0.38);
+  --cc-handle-ring: rgba(255, 255, 255, 0.72);
   --cc-h: 28px;
   --cc-right: 0px;
   --cc-side: 0px;
@@ -38,6 +40,8 @@ export const CHROME_CSS = `
     --cc-accent: var(--coda-accent, #0a84ff);
     --cc-warn: var(--coda-red, #ff9f0a);
     --cc-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.16), 0 3px 10px rgba(0, 0, 0, 0.4);
+    --cc-handle: rgba(255, 255, 255, 0.48);
+    --cc-handle-ring: rgba(0, 0, 0, 0.52);
   }
 }
 .ca-chrome.cc-touch { --cc-h: 44px; font-size: 15px; }
@@ -83,8 +87,52 @@ export const CHROME_CSS = `
 .cc-pop.cc-tight .cc-sep { margin: 0; }
 .cc-pop.cc-tight .cc-b.cc-t { padding: 0 3px; }
 .cc-hint { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); padding: 0 4px; }
-.cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus { opacity: 0; pointer-events: none; }
+/* 底边上方一直留着的那一句：和一闪的那句同一处，放不下时换行。 */
+.cc-notice, .cc-touch .cc-chip.cc-notice { top: auto; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(max(60px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); height: auto; min-height: 28px; max-width: calc(100% - var(--cc-right) - 16px); gap: 4px; padding: 0 4px; }
+.cc-touch .cc-chip.cc-notice { bottom: calc(max(68px, var(--cc-under, 0px) + 8px) + env(safe-area-inset-bottom, 0px)); min-height: 32px; }
+.cc-notice > .cc-text { min-width: 0; padding: 4px 6px; color: var(--cc-warn); white-space: normal; overflow-wrap: anywhere; }
+.cc-notice .cc-b { color: var(--cc-accent); }
+.cc-away .cc-tl:not(.cc-stay), .cc-away .cc-tr, .cc-away .cc-plus:not(.cc-stay), .cc-away .cc-notice { opacity: 0; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .ca-chrome .cc-chip, .ca-chrome .cc-plus { transition: none; } }
+
+/* 收起。Mac：左上、右上淡出往上让，底边那条缩进正中的细条，只挪画，不让 covered 跟着变。iPhone 上按了和划了一样藏（.cc-away）。 */
+.ca-chrome:not(.cc-touch) .cc-tl, .ca-chrome:not(.cc-touch) .cc-tr, .ca-chrome:not(.cc-touch) .cc-bar { transition: opacity 0.18s, transform 0.18s ease, visibility 0s; }
+.ca-chrome .cc-tucked { visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 0.18s, transform 0.18s ease, visibility 0s linear 0.18s; }
+.ca-chrome .cc-tl.cc-tucked, .ca-chrome .cc-tr.cc-tucked { transform: translateY(-6px); }
+.ca-chrome .cc-bar { transform-origin: 50% 100%; }
+.ca-chrome .cc-bar.cc-tucked { transform: translate(-50%, 9px) scale(0.3, 0.12); }
+.cc-end { display: flex; align-items: center; flex: none; }
+.cc-end-sep { flex: none; width: 1px; height: 16px; margin: 0 4px; background: var(--cc-line); }
+.cc-b.cc-t.cc-tuck { color: var(--cc-dim); }
+.cc-plus .cc-b.cc-t.cc-tuck { padding: 0 12px; }
+.cc-plus .cc-end-sep { height: 20px; margin: 0; }
+@media (hover: hover) { .cc-b.cc-t.cc-tuck:hover { color: var(--cc-fg); } }
+/* 细条：36×4，离最底 5，自己带一圈对比色；点得到 72×24。鼠标移上去、键盘走到，就地变成「展开」那一颗。 */
+.cc-strip, .cc-news { position: absolute; left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); margin: 0; border: 0; color: var(--cc-fg); font: inherit; white-space: nowrap; cursor: pointer; pointer-events: auto; }
+.cc-strip { bottom: calc(var(--cc-under, 0px) + env(safe-area-inset-bottom, 0px)); display: flex; align-items: flex-end; justify-content: center; width: 72px; height: 24px; padding: 0 0 5px; background: none; animation: cc-come 0.18s ease-out; }
+.cc-strip-line { width: 36px; height: 4px; border-radius: 2px; background: var(--cc-handle); box-shadow: 0 0 0 1px var(--cc-handle-ring), 0 1px 4px rgba(0, 0, 0, 0.18); transition: opacity 0.14s, transform 0.14s; }
+.cc-strip-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--cc-accent); }
+.cc-strip > .cc-strip-dot { position: absolute; left: calc(50% + 24px); bottom: 4px; box-shadow: 0 0 0 1.5px var(--cc-raised); }
+.cc-strip-pill { position: absolute; bottom: 8px; left: 50%; transform: translate(-50%, 4px) scale(0.94); display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 11px 0 9px; border-radius: 14px; background: var(--cc-raised); box-shadow: var(--cc-shadow); font-size: 12px; font-weight: 500; opacity: 0; pointer-events: none; transition: opacity 0.16s, transform 0.16s ease; }
+.cc-strip-pill kbd { margin-left: 2px; color: var(--cc-dim); font: inherit; font-size: 11px; }
+.cc-strip:focus-visible { outline: none; }
+.cc-strip:focus-visible > .cc-strip-line { opacity: 0; transform: scaleX(0.7); }
+.cc-strip:focus-visible > .cc-strip-pill { opacity: 1; transform: translateX(-50%); pointer-events: auto; outline: 2px solid var(--cc-accent); outline-offset: 2px; }
+@media (hover: hover) {
+  .cc-strip:hover > .cc-strip-line { opacity: 0; transform: scaleX(0.7); }
+  .cc-strip:hover > .cc-strip-pill { opacity: 1; transform: translateX(-50%); pointer-events: auto; }
+  .cc-strip:hover > .cc-strip-dot { opacity: 0; }
+}
+/* 收着时来了新东西：细条原地变成这一句。 */
+.cc-news { bottom: calc(var(--cc-under, 0px) + 10px + env(safe-area-inset-bottom, 0px)); display: flex; align-items: center; gap: 7px; height: 28px; max-width: calc(100% - var(--cc-right) - 16px); padding: 0 12px 0 10px; border-radius: 14px; background: var(--cc-raised); box-shadow: var(--cc-shadow); font-size: 12.5px; font-weight: 500; animation: cc-rise 0.18s ease; }
+.cc-news.cc-over { bottom: calc(var(--cc-under, 0px) + 60px + env(safe-area-inset-bottom, 0px)); }
+.cc-news > .cc-strip-dot { width: 7px; height: 7px; }
+.cc-news-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cc-news-go { flex: none; margin-left: 2px; color: var(--cc-accent); font-weight: 600; }
+.cc-news:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: 2px; }
+@keyframes cc-come { from { opacity: 0; } }
+@keyframes cc-rise { from { opacity: 0; transform: translate(-50%, 8px); } }
+@media (prefers-reduced-motion: reduce) { .ca-chrome .cc-tl, .ca-chrome .cc-tr, .ca-chrome .cc-bar, .ca-chrome .cc-plus, .ca-chrome .cc-tucked, .ca-chrome .cc-strip-line, .ca-chrome .cc-strip-pill, .ca-chrome .cc-notice { transition: none; } .ca-chrome .cc-strip, .ca-chrome .cc-news { animation: none; } }
 
 .cc-b { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 4px; flex: none; height: var(--cc-h); min-width: var(--cc-h); padding: 0; margin: 0; border: 0; border-radius: 7px; background: none; color: inherit; font: inherit; font-weight: 450; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 /* 只是一段字：没有悬停底色和手形；点按落到它下面，两头的箭头往它上面叠的那一截归箭头。 */
@@ -118,11 +166,16 @@ export const CHROME_CSS = `
 .cc-problem { display: flex; align-items: center; min-width: 0; padding-left: 4px; color: var(--cc-warn); white-space: nowrap; }
 /* 没有按钮跟着的那一句（只能看），右边别贴着框。 */
 .cc-problem:has(> [hidden]) { padding-right: 6px; }
-/* 挤的时候那句话省略，「重试」总在框里。 */
-.cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 36px); }
+/* 挤的时候那句话省略，「再试一次」（四个字）总在框里。 */
+.cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 64px); }
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
 .cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }
+/* 最窄的手机：四个字排不下，折成两行（一行放得下两个字）。 */
+@media (max-width: 350px) {
+  .cc-touch .cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 44px); }
+  .cc-touch .cc-problem .cc-b:not(.cc-what) { width: 44px; white-space: normal; font-size: 12px; line-height: 14px; }
+}
 .ca-chrome .cc-chip.cc-whole { top: calc(14px + var(--cc-h) + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); height: auto; max-width: min(360px, calc(100% - var(--cc-right) - 16px)); padding: 8px 10px; color: var(--cc-warn); white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .cc-recent { justify-content: flex-start; gap: 8px; padding: 0 10px; }
 .cc-recent .cc-text { overflow: hidden; text-overflow: ellipsis; }
@@ -151,6 +204,10 @@ export const CHROME_CSS = `
 .cc-versions .cc-b { flex: none; justify-content: flex-start; gap: 8px; padding: 0 10px; }
 .cc-versions small { color: var(--cc-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .cc-touch .cc-recent small, .cc-touch .cc-versions small { font-size: 12px; }
+.cc-carry { flex-wrap: nowrap; gap: 4px; padding: 4px 0 4px 10px; border-top: 1px solid var(--cc-line); }
+.cc-carry .cc-say { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--cc-dim); }
+.cc-carry .cc-say:last-child { padding-right: 10px; }
+.cc-carry .cc-b { flex: none; padding: 0 10px; color: var(--cc-accent); }
 
 .cc-near { flex-direction: column; align-items: stretch; width: min(288px, calc(100% - 16px)); max-height: 60%; overflow: auto; z-index: 1; }
 .cc-touch .cc-near { left: 0; right: 0; bottom: 0; width: auto; border-radius: 12px 12px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }

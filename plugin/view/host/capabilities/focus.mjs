@@ -1,0 +1,250 @@
+// focus 能力（OA 契约之外，我们加的）：人正看着哪、选着什么报给模块，助手在画面上指着的几处取来给编辑器画。路由见 docs/module-api.md 第 16 节。
+// 和格式无关，每个编辑器都用这一份；编辑器只交一个「现在看着哪」的函数（watch），动了叫一声，多久报一次、什么算没变都在这里定：
+// - 停手 REST_MS 报；一直在动时最多 LIMIT_MS 一次；和上次报的一样就不报，没有心跳。
+// - 看着的位置和它照的那一版（编辑器说的 at）是一对，一起看、一起报。人没动、只是版本换了，也攒一攒补报一次，不算人动过。
+// - 看和报分开：动了当场就看一眼记下（一下里叫几次只看一次），报照上面的节奏。等到要报时才看，人取消了选中、转头去了聊天框，就和系统清掉的分不出了。
+// - 页面没有焦点时选中的变少了不算（没选了，或只剩整张、说不出是哪几个字）：人去聊天框里打「把这个改大」，选区可能被系统清掉，选的还是刚才那一样。
+//   没有焦点时人刚在这一页里点过（PRESS_MS 以内）的例外：手机上点画布，页面不一定拿到焦点，点空处取消选中就是没选了。按的时候有焦点的不算：没了焦点是人刚去了别处。
+//   反过来，系统可能先清掉选区、紧接着才说失焦（iPhone 上点聊天框，网页交出输入时是这个次序）：少掉之前人没在这一页按过、敲过，REST_MS 以内又失了焦，也不算。
+// - 一次报不了太长：编号（ids）太多时只报前一截，另带 total 说一共几个；选中的先保，看得见的先丢。
+// - 页面藏起来、又露出来，当场报；重连以后重报一次（模块可能换过进程）。「多久没动」（idle）按这一页自己的钟量，这几种都不算动过。
+// - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
+// 报出去、取回来、把人收掉的告诉模块，各是一条「跟上」（keep-up.mjs）：没成自己再来，报的总是最新的，换了纪元路上的作废。
+// 晚到的旧的一次报告，模块按第几次（n）认出来，不算。
+//
+// 指着的：事件只说变了（{ type: 'focus' }），内容去取。人收掉的当场不画，告诉成了、或取到的已经不是它了为止。
+// 模块是旧版、没有这几条路由时（not_found；没有这个文件编号也是这个码），安静地停着，又取了快照、重新连上再试。
+import { sessionName } from '../delivery-state.mjs';
+import { keepUp, LIMIT_MS as ATTEMPT_MS } from '../keep-up.mjs';
+import { createLink } from '../link.mjs';
+import { call } from '../service.mjs';
+
+export const REST_MS = 300;
+export const LIMIT_MS = 2000;
+export const PRESS_MS = 500; // 没有焦点时按下、抬起，这么久之内选区变了，算这一下点出来的
+const MAX_REPORT = 16_384; // 「看着哪、选着什么」的 JSON 上限，和模块的（lib/focus.mjs）一样
+const SETTLES = new Set(['change', 'read', 'write-end', 'checked', 'editor-sync']); // 这几样之后，画面上的可能是另一版了
+const missing = (error) => error.code === 'not_found';
+
+/** 太长的截短：两样里的 `ids` 只留放得下的前一截，另带 `total`。选中的放完还有地方才放看得见的。不长的原样还。 */
+export function fitted(report) {
+  if (JSON.stringify(report).length <= MAX_REPORT) return report;
+  const bare = (one) => (Array.isArray(one?.ids) ? { ...one, ids: [], total: one.ids.length } : one);
+  const cut = { ...report, seeing: bare(report.seeing), selected: bare(report.selected) };
+  let room = MAX_REPORT - JSON.stringify(cut).length;
+  for (const key of ['selected', 'seeing']) {
+    const all = report[key]?.ids;
+    if (!Array.isArray(all)) continue;
+    let n = 0;
+    while (n < all.length && (room -= JSON.stringify(all[n]).length + 1) >= 0) n += 1;
+    if (n === all.length) cut[key] = report[key];
+    else cut[key].ids = all.slice(0, n);
+  }
+  return cut;
+}
+
+/**
+ * `view`：这个画面的编号，和事件流带的是同一个；`link`：认纪元的那一处；`recipients`：会话叫什么从它的清单里找；`page`、`coda`、`limit`：测试注入。
+ * 回答 { capability, take(event), close() }。
+ */
+export function connectFocus({ id, view, session, link = createLink(), recipients, page = globalThis.document, coda = globalThis.window?.coda, limit = ATTEMPT_MS }) {
+  const base = `files/files/${id}/focus`;
+  const controller = new AbortController();
+  const { signal } = controller;
+  let met = false; // 接上过没有
+
+  // ---- 报 ----
+  let look = null;
+  let timer = null;
+  let since = null; // 这一阵从什么时候开始动的
+  let last = null; // 上次看到的 { seeing, selected, old, trying }，和它是什么时候变成这样的
+  let blank = null; // 这会儿圈不出来的缘故，没有为 null；网页停下、又跑起来不算人动过
+  let changedAt = 0;
+  let at = null; // 上面看到的是照哪一版说的；说不准是 null
+  let sent = null; // 模块已经收到的那一份（JSON）；说不准是 null
+  let count = 0;
+  let shown = true; // 客户端说这个视图露着没有（页面自己的 visibilityState 不一定知道）
+  let pressed = -Infinity; // 上一次在这一页里按下或抬起，那一刻页面没有焦点；有焦点的不记
+  let acted = -Infinity; // 上一次在这一页里按下、抬起、敲键，不管有没有焦点
+  let dropped = null; // 有焦点时没人按、没人敲，选中的自己变少了：{ selected（少掉之前的）, at }
+  const visible = () => shown && page?.visibilityState !== 'hidden';
+
+  /** `now` 说的全在 `was` 里：没有比它多出什么。 */
+  const within = (now, was) => Boolean(was) && Object.entries(now ?? {}).every(([key, value]) => JSON.stringify(value) === JSON.stringify(was[key]));
+  const sample = () => {
+    const now = look?.() ?? null;
+    if (!now) return;
+    const { seeing = null, selected = null, old = false, trying = null } = now;
+    at = Number.isInteger(now.at) ? now.at : null;
+    blank = now.blank ?? null;
+    const when = performance.now();
+    const away = page?.hasFocus?.() === false && when - pressed > PRESS_MS;
+    if (dropped && when - dropped.at > REST_MS) dropped = null;
+    const before = dropped?.selected ?? last?.selected;
+    // 效果盖上、收起时选着的跟着变，是编辑器说的，不是系统清的。
+    const kept = trying === (last?.trying ?? null) && within(selected, before);
+    if (away || !kept) dropped = null;
+    else if (!dropped && when - acted > PRESS_MS && JSON.stringify(selected) !== JSON.stringify(before)) dropped = { selected: before, at: when };
+    const next = { seeing, selected: away && kept ? before : selected, old, trying };
+    if (JSON.stringify(next) === JSON.stringify(last)) return;
+    last = next;
+    changedAt = performance.now();
+  };
+  let glancing = false;
+  /** 当场记下。等手上这一下做完再看：叫 moved() 的那一刻，编辑器可能正改到一半。 */
+  const glance = () => {
+    if (glancing) return;
+    glancing = true;
+    queueMicrotask(() => {
+      glancing = false;
+      if (signal.aborted) return;
+      try {
+        sample();
+      } catch {
+        // 正文换了、画面还没重画，选着的那段一时对不上：报之前还会再看。
+      }
+    });
+  };
+  const report = () => {
+    const { seeing, selected, old, trying } = last;
+    return { visible: visible(), seeing, selected, ...(old ? { old: true } : {}), ...(trying === null ? {} : { trying }), ...(blank === null ? {} : { blank }), ...(at === null ? {} : { version: at }) };
+  };
+  // 重连、换了纪元重报一次：模块可能换过进程。要在 push 听见之前排上，由它等停手。
+  link.on(() => {
+    met = true;
+    sent = null;
+    moved();
+  });
+  const push = keepUp({
+    link, limit,
+    run(to) {
+      if (!look || timer !== null) return sent; // 还在动：停手了再报
+      sample();
+      const key = last && JSON.stringify(report());
+      if (key === null || key === sent) return sent;
+      sent = null; // 没听到准话，也可能收下了：人又变回上次报成的那样时照样要报
+      count += 1;
+      return call(base, { view, n: count, session, idle: Math.round(performance.now() - changedAt), ...report(), ...fitted({ seeing: last.seeing, selected: last.selected }) }, { signal: to }).then(() => key);
+    },
+    landed: (key) => {
+      sent = key;
+    },
+    rests: missing,
+  });
+  const flush = () => {
+    clearTimeout(timer);
+    timer = null;
+    since = null;
+    push.nudge();
+  };
+  const moved = () => {
+    if (!look || signal.aborted) return;
+    const now = performance.now();
+    glance();
+    since ??= now;
+    clearTimeout(timer);
+    timer = setTimeout(flush, Math.max(0, Math.min(REST_MS, since + LIMIT_MS - now)));
+  };
+  const seen = () => void (look && flush());
+  page?.addEventListener?.('visibilitychange', seen, { signal });
+  /** 人在这一页里按下、抬起、敲键。按在隔离框里的宿主听不见，编辑器转告（watch 回答的 pressed）。 */
+  const act = (type) => {
+    acted = performance.now();
+    dropped = null;
+    if (type !== 'keydown') pressed = page?.hasFocus?.() === false ? acted : -Infinity;
+  };
+  for (const type of ['pointerdown', 'pointerup', 'keydown']) page?.addEventListener?.(type, () => act(type), { signal, capture: true });
+  for (const type of ['focus', 'blur']) page?.defaultView?.addEventListener(type, moved, { signal });
+  const offShown = coda?.on?.('visibility', (value) => {
+    shown = value !== false && value?.visible !== false;
+    seen();
+  });
+
+  // ---- 指着的 ----
+  const listeners = new Set();
+  let point = null;
+  const cleared = new Set(); // 人收掉过的
+  let untold = null; // 收掉了、还没告诉成模块的；模块那边同时只有一处
+  const show = (next) => {
+    if (JSON.stringify(next) === JSON.stringify(point)) return;
+    point = next;
+    for (const listener of [...listeners]) listener();
+  };
+  const pull = keepUp({
+    link, limit,
+    run: (to) => call(base, undefined, { signal: to }),
+    landed({ point: now }) {
+      const off = now && cleared.has(now.id);
+      untold = off ? now.id : null; // 已经不在了的，不用再说
+      show(off ? null : now);
+      if (off) tell.nudge();
+    },
+    rests: missing,
+    missed: (error) => missing(error) && show(null),
+  });
+  const tell = keepUp({
+    link, limit,
+    async run(to) {
+      const one = untold;
+      if (one) await call(`${base}/clear`, { point: one }, { signal: to });
+      return one;
+    },
+    landed(one) {
+      if (untold === one) untold = null;
+    },
+    rests: missing,
+  });
+  const nameOf = (from) => recipients?.get().options.find((one) => one.id === from)?.label ?? sessionName(from);
+
+  return {
+    capability: {
+      watch(provide) {
+        look = provide;
+        moved();
+        return {
+          moved,
+          pressed: () => act('pointerdown'),
+          stop() {
+            if (look !== provide) return;
+            look = null;
+            clearTimeout(timer);
+            timer = null;
+          },
+        };
+      },
+      /** `from`：不是这个会话指的、或顶掉过别的会话指的，才说是谁。 */
+      point() {
+        if (!point) return null;
+        const mine = point.session === session;
+        return { id: point.id, say: point.say, from: mine && !point.over ? null : mine ? '本会话' : nameOf(point.session), spots: point.spots };
+      },
+      onChange(listener) {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      clear(one) {
+        cleared.add(one);
+        if (point?.id === one) show(null);
+        untold = one;
+        tell.nudge();
+      },
+    },
+    take(event) {
+      for (const { type } of link.take(event)) {
+        if (type === 'focus') pull.nudge();
+        else if (SETTLES.has(type) && look) moved();
+      }
+    },
+    close() {
+      if (signal.aborted) return;
+      clearTimeout(timer);
+      for (const line of [push, pull, tell]) line.close();
+      controller.abort();
+      offShown?.dispose?.();
+      if (typeof offShown === 'function') offShown();
+      listeners.clear();
+      // 还没接上就作废的，模块没见过这个画面，不用说。
+      if (met) void call(base, { view, n: (count += 1), gone: true }, { limit }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
+    },
+  };
+}

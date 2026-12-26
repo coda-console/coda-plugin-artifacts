@@ -26,9 +26,9 @@ export interface PanelDesk {
   readonly comments: CommentsController<string>;
   /**
    * 看效果时让批注的标记和引文上的底色让开，收起效果时放回来；气泡停在原处。**由面板那一半调**：画上效果的同一刻 `true`，收起的同一刻 `false`。
-   * 批注这一半只照做，不猜现在是不是在看效果。
+   * 批注这一半只照做，不猜现在是不是在看效果。`trying`：正看着哪个面板的效果（标题），助手问人看着什么时说。
    */
-  setAside(on: boolean): void;
+  setAside(on: boolean, trying?: string): void;
   /** 批注这份能力：还没有面板时说的那句话经它记成一条要面板的批注。 */
   readonly capability: CommentsCapability;
   /** 现在这一种看法的画法（量一段字在哪、滚到哪）。 */

@@ -11,12 +11,14 @@ const scene = (name, run) => test(name, { timeout: 20_000 }, async (t) => {
   t.after(() => d.close());
   await run(d, t);
 });
+/** 网通了再开的那一页：补交的每个请求多等一会儿。这里考先后，机器忙时 40 毫秒不够，会当成没回答。 */
+const later = (d, more) => d.open({ attemptMs: 3000, ...more });
 /** 页面走了（网是坏的），之后网通，新开一页补交完。 */
 async function reopen(d, page, between) {
   page.die();
   await d.calm();
   await between?.();
-  const next = await d.open();
+  const next = await later(d);
   if (d.client.kept) await d.recovered(next);
   return next;
 }
@@ -33,7 +35,8 @@ const UNTOUCHED = {
 for (const closing of [true, false]) {
   for (const [what, { key, act, agent, check }] of Object.entries(UNTOUCHED)) {
     scene(`${what}写成了没回答，助手随后改同一处、页面听到了，${closing ? '关掉再打开' : '页面不关、网通了'}：助手的不被盖`, async (d) => {
-      const page = await d.open();
+      // 考的是盖不盖得住助手的，不考时限：不关页面的那一种，网通了还要靠这一页自己交完。
+      const page = await later(d, { limitMs: 3000 });
       d.net.blind = true;
       d.net.write = () => 'deaf';
       act(page);
@@ -182,14 +185,14 @@ for (const [name, fault] of [['', false], ['，补交那一写没等到回答、
     await d.calm();
     await d.agent([AGENT_NOTE]);
     if (fault) d.net.recover = (step) => (step === 'write' ? 'deaf' : 'ok');
-    const first = await d.open(fault ? { recoverRetryMs: [] } : {});
+    const first = await later(d, fault ? { recoverRetryMs: [] } : {});
     if (fault) await waitFor(() => d.net.log.some((one) => one.recovering && one.how === 'deaf'), '那一写没等到回答');
     else await d.recovered(first);
     await sleep(50);
     first.die();
     d.net.recover = () => 'ok';
     if (fault) await d.restart();
-    const second = await d.open();
+    const second = await later(d);
     await d.recovered(second);
     assert.deepEqual([await order(d), (await element(d, 'n1'))?.text, told(second).flatMap((one) => one.stuck)], [`${before},a1,n1`, '人的便签', ['board/meta']]);
   });
@@ -210,7 +213,7 @@ scene('已知局限：同上，补交那一写没等到回答、页面自己重�
     first = false;
     return 'deaf';
   };
-  const next = await d.open();
+  const next = await later(d);
   await d.recovered(next);
   assert.deepEqual([(await element(d, 'n1'))?.text, told(next).flatMap((one) => one.stuck)], ['人的便签', ['board/meta']]);
 });
@@ -226,7 +229,7 @@ scene('已知局限：只画了一个分区（排在原有元素中间）、没�
   await d.calm();
   await d.agent([AGENT_NOTE]);
   for (let round = 1; round < 3; round += 1) {
-    const next = await d.open();
+    const next = await later(d);
     await d.recovered(next);
     assert.deepEqual([(await element(d, 's1'))?.text, told(next).flatMap((one) => one.stuck)], ['新分区', ['board/meta']], `第 ${round} 次`);
     next.die();

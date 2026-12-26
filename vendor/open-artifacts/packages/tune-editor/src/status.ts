@@ -1,5 +1,5 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 画面那一行写什么、给哪几颗按钮。只看模块给的状态（docs/module-api.md 第 16 节），几样同时有时按人现在最该知道的排。 */
+/** 画面那一行写什么、给哪几颗按钮。只看模块给的状态（docs/module-api.md 第 18 节），几样同时有时按人现在最该知道的排。 */
 import type { LiveState } from '@openartifactsai/runtime';
 import type { Found } from './pointing.ts';
 

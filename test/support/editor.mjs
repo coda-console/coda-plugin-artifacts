@@ -1,5 +1,5 @@
 // 在 Node 里载入编辑器的源码（vendor/open-artifacts）：包名指到源码；zustand 和要页面、要连宿主的几个模块换成替身。
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
@@ -29,6 +29,15 @@ const REACT = `data:text/javascript,${encodeURIComponent('const none = () => und
 /** 同上：Node 里没有要画的东西，当场跑完就是。 */
 const REACT_DOM = `data:text/javascript,${encodeURIComponent('export const flushSync = (run) => run(); export default {};')}`;
 
+/** 包给出去的一项是哪个文件（相对 packages/，不带扩展名），照它 package.json 的 exports。 */
+function fileOf(name, part) {
+  const { exports = {} } = JSON.parse(readFileSync(fileURLToPath(new URL(`${name}/package.json`, PACKAGES)), 'utf8'));
+  const to = exports[part ? `./${part}` : '.'];
+  if (typeof to === 'string') return `${name}/${to.slice(2).replace(/\.tsx?$/, '')}`;
+  const named = `${name}/src/${part ?? 'index'}`;
+  return existsSync(fileURLToPath(new URL(`${named}/index.ts`, PACKAGES))) ? `${named}/index` : named;
+}
+
 export function editorSource(stubs = {}) {
   const at = new Map(Object.entries(stubs).map(([file, source]) => [file, `data:text/javascript,${encodeURIComponent(source)}`]));
   const load = async (file) => {
@@ -38,9 +47,7 @@ export function editorSource(stubs = {}) {
         if (name === 'react-dom') return { url: REACT_DOM, format: 'module', shortCircuit: true };
         if (name === 'zustand') return { url: ZUSTAND, format: 'module', shortCircuit: true };
         const match = /^@openartifactsai\/([^/]+)(?:\/(.+))?$/.exec(name);
-        // 子目录给的是它的 index（各包 package.json 的 exports 都这么写）
-        const named = match && `${match[1]}/src/${match[2] ?? 'index'}`;
-        const inside = named && existsSync(fileURLToPath(new URL(`${named}/index.ts`, PACKAGES))) ? `${named}/index` : named;
+        const inside = match && fileOf(match[1], match[2]);
         if (match && at.has(inside)) return { url: at.get(inside), format: 'module', shortCircuit: true };
         if (match) return next(new URL(`${inside}.ts`, PACKAGES).href, context);
         if (name.startsWith('.') && context.parentURL?.startsWith(PACKAGES.href)) {

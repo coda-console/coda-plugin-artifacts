@@ -92,6 +92,15 @@ test('依据被拒而没有新的改动在路上：版本号按模块现在说�
   assert.deepEqual(await capability.basis(), { kind: 'artifact', version: 3 });
 });
 
+test('依据被拒，重问时模块已经换了进程：版本号说的是另一份记录，不拿来用，等快照', async (t) => {
+  const { capability } = await setup(t, { answers: {
+    commit: () => [409, { error: { code: 'stale', message: '变过', current: 9 } }],
+    snapshot: () => [200, { epoch: 'f', seq: 5, version: 9, documents: [] }],
+  } });
+  await assert.rejects(commitOf(capability, 3), { code: 'stale' });
+  assert.deepEqual(await capability.basis(), { kind: 'artifact', version: 3 });
+});
+
 test('依据被拒而新的改动还没到：等它来，不跟着模块的版本号走', async (t) => {
   const { capability } = await setup(t, { answers: {
     commit: () => [409, { error: { code: 'stale', message: '变过', current: 4 } }],
@@ -157,6 +166,22 @@ test('上报时断线、超时：再算出同样的错照样报；很长、带�
   const link = await setup(t, { answers: module.answers, limits: { attempt: 20, commit: 400 } });
   for (let time = 0; time < 6; time += 1) await wrong(link, module, 1);
   assert.equal(link.sent('proposals/p-1/trouble').length, 4); // 三次没报上，第四次报上了，之后不再报
+});
+
+test('报上了、列表一时取不到：列表带上它之前，同样的问题不再报', async (t) => {
+  const module = troubled('() => nothing.at.all');
+  let down = false;
+  const { capability, sent } = await setup(t, { answers: { ...module.answers, proposals: () => (down ? null : module.answers.proposals()) } });
+  const compute = () => assert.rejects(capability.compute('p-1', { by: 1 }, { docs, boxes: {} }));
+  down = true;
+  await compute();
+  await rest();
+  await compute();
+  down = false;
+  await rest(400);
+  assert.ok(capability.list()[0].trouble);
+  await compute();
+  assert.equal(sent('proposals/p-1/trouble').length, 1);
 });
 
 test('报过之后采纳成功过（哪个窗口都算）：再出同样的问题当新的报', async (t) => {
@@ -253,20 +278,49 @@ test('不确定的那次后来怎样了：只查不交；读不到、不回答�
   assert.equal(sent('commit').length, 0);
 });
 
-test('取面板列表的请求挂住了：到时限就放开，重连、来了新方案都看得到', { timeout: 5000 }, async (t) => {
-  let rev = 1;
-  let hang = true; // 下一个请求挂住
-  const { capability, take, sent } = await setup(t, { limits: { attempt: 60, commit: 400 }, answers: {
-    proposals: () => (hang ? ((hang = false), 'hang') : [200, { rev, proposals: [{ ...panel('() => []'), title: `第 ${rev} 版` }] }]),
-  } });
-  // setup 等到列表来了才回答：头一次挂住也等得到。
-  assert.equal(capability.list()[0].title, '第 1 版');
-  hang = true;
-  take({ type: 'snapshot', epoch: 'e', seq: 6, version: 3, documents: [] }); // 又挂住
-  rev = 2;
-  take({ type: 'proposals', seq: 7, epoch: 'e', rev: 2 });
-  while (capability.list()[0].title !== '第 2 版') await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(sent('proposals').length, 4);
+test('换了纪元以后才答的那一份是上一个纪元的：号更大也不收；和上次一样的不再说', async (t) => {
+  const waiting = [];
+  t.mock.method(globalThis, 'fetch', () => new Promise((resolve) => waiting.push((rev, ...ids) => resolve(Response.json({ rev, proposals: ids.map((id) => ({ ...panel('() => []'), id })) })))));
+  const { capability, take, close } = connectProposals({ id: 'f', session: 's1', format: { words: {}, kit: '' } });
+  t.after(close);
+  const ids = () => capability.list().map((one) => one.id);
+  take({ type: 'snapshot', epoch: 'a', seq: 0, version: 1 });
+  take({ type: 'snapshot', epoch: 'b', seq: 0, version: 1 });
+  assert.equal(waiting.length, 2);
+  waiting[0](8, 'old');
+  await rest();
+  assert.deepEqual(ids(), []);
+  waiting[1](7, 'new');
+  await rest();
+  assert.deepEqual(ids(), ['new']);
+  let told = 0;
+  capability.onChange(() => (told += 1));
+  take({ type: 'proposals', epoch: 'b', seq: 1, rev: 8 });
+  waiting[2](8, 'new');
+  await rest();
+  assert.equal(told, 0);
+  take({ type: 'proposals', epoch: 'b', seq: 2, rev: 9 });
+  waiting[3](9, 'new', 'more');
+  await rest();
+  assert.deepEqual([told, ids()], [1, ['new', 'more']]);
+});
+
+test('文件没了就歇着，又取了快照再试；关掉以后不再取', async (t) => {
+  let answer = [404, 'not_found'];
+  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ error: { code: answer[1], message: '不行' } }, { status: answer[0] })));
+  const asked = () => globalThis.fetch.mock.callCount();
+  const { take, close } = connectProposals({ id: 'f', session: 's1', format: { words: {}, kit: '' } });
+  t.after(close);
+  take({ type: 'snapshot', epoch: 'a', seq: 0, version: 1 });
+  await rest(400); // 头一次再试是 250 毫秒
+  assert.equal(asked(), 1);
+  answer = [503, 'unavailable'];
+  take({ type: 'snapshot', epoch: 'a', seq: 1, version: 1 });
+  await rest(400);
+  assert.equal(asked(), 3);
+  close();
+  await rest(700);
+  assert.equal(asked(), 3);
 });
 
 test('算法交回放不进白板的元素：先按编辑器的规整过一遍，认不出来的不画，说清楚是哪个，并上报', async (t) => {
@@ -306,6 +360,24 @@ test('回执认纪元：换过进程之后，旧进程迟到的回执不算；�
   const freed = capability.basis();
   take({ type: 'snapshot', epoch: 'h', seq: 0, version: 3, documents: [] });
   assert.equal((await freed).version, 3);
+
+  // 新进程的快照比它的回执旧：快照到了还要等那一版。
+  take({ type: 'write-end', receipt: { epoch: 'i', seq: 2, version: 5 } });
+  let last = null;
+  const later = capability.basis().then((basis) => (last = basis));
+  take({ type: 'snapshot', epoch: 'i', seq: 1, version: 4, documents: [] });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(last, null);
+  take({ type: 'change', epoch: 'i', seq: 2, version: 5, changes: {} });
+  await later;
+  assert.equal(last.version, 5);
+});
+
+test('回执没带版本号（旧模块）：依据不等它', async (t) => {
+  const { capability, take } = await setup(t);
+  take({ type: 'write-end', receipt: { epoch: 'e', seq: 6 } });
+  const quick = await Promise.race([capability.basis(), new Promise((resolve) => setTimeout(resolve, 500, null))]);
+  assert.equal(quick?.version, 3);
 });
 
 test('依据被拒后问现在是第几版：一直不回答也在总时限里结束', { timeout: 3000 }, async (t) => {

@@ -18,6 +18,8 @@ import { BufferError, reusedOperation } from './errors.mjs';
 import { fileDir, readMeta, sha256, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { inputsOf, readHistory, receiptsOf } from './history.mjs';
+import { stable } from './stable.mjs';
+import { isReplaced, turnOf, writeIn } from './turns.mjs';
 
 export const RUNTIME_FILE = 'runtime.json';
 const MAX_SESSIONS = 200;
@@ -48,11 +50,6 @@ export function checkOperation(value) {
   return value;
 }
 
-// 对象的键排序后再取哈希：同样的内容，键的先后不同也算一样。
-const stable = (value) => {
-  if (Array.isArray(value)) return value.map(stable);
-  return isObject(value) ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable(value[key])])) : value;
-};
 /** 一次提交的内容指纹：同一操作编号再来时比它。依据不算在内（重交的一方带的还是旧依据）。 */
 export const requestOf = (parts) => sha256(JSON.stringify(stable(parts)));
 
@@ -105,7 +102,7 @@ export function createRuntime({ state, buffer }) {
     const result = submit(id, body, options);
     const { promise: done, resolve, reject } = Promise.withResolvers();
     done.catch(() => {}); // 可能没有人在等
-    const one = { done, leave: () => reject(new BufferError('unavailable', '文件已释放，这次提交还没有结果')) };
+    const one = { done, leave: () => reject(new BufferError('unavailable', '插件刚关掉这份文件，还不知道这次改动写进去没有')) };
     const { operation } = body;
     if (!doing.has(id)) doing.set(id, new Map());
     const ofFile = doing.get(id);
@@ -137,19 +134,26 @@ export function createRuntime({ state, buffer }) {
   };
   // 盘上记着的：会话 → 记下的字段。没有这个文件、内容坏了、读不出来，都是空的（当没有记录是安全的，见文件头）。
   const read = async (id) => {
+    const turn = turnOf(fileDir(state, id));
+    const own = (sessions) => Object.assign(sessions, { turn }); // 照的是第几回的记录（turns.mjs）
     try {
       const stored = parseJson(await readFile(pathOf(id), 'utf8'));
-      if (stored?.v === 1 && isObject(stored.sessions)) return new Map(Object.entries(stored.sessions).filter(([, one]) => isObject(one)));
+      if (stored?.v === 1 && isObject(stored.sessions)) return own(new Map(Object.entries(stored.sessions).filter(([, one]) => isObject(one))));
     } catch (error) {
       if (error.code !== 'ENOENT') console.warn(`${pathOf(id)} 读不了，当没有记录：${error.message}`);
     }
-    return new Map();
+    return own(new Map());
   };
   const load = (id) => {
     if (!files.has(id)) files.set(id, read(id));
     return files.get(id);
   };
   buffer.onRelease?.((id) => enqueue(id, () => files.delete(id)));
+  // 记录整本换掉了（carry.mjs）：依据、连着没写成的次数、告知过的采纳，说的都是旧那本的版本。
+  buffer.onReplace?.((id) => {
+    files.delete(id);
+    for (const map of [streaks, telling]) for (const key of map.keys()) if (key.startsWith(`${id}\0`)) map.delete(key);
+  });
 
   const entryOf = (id, session) => enqueue(id, async () => (await load(id)).get(session) ?? {});
   /** 改一个会话记下的东西：`change(现在的)` 回答要换成的字段，什么都不换回答 null。 */
@@ -162,9 +166,9 @@ export function createRuntime({ state, buffer }) {
     sessions.set(session, { ...before, ...changed, at: new Date().toISOString() });
     while (sessions.size > MAX_SESSIONS) sessions.delete(sessions.keys().next().value); // 按最近一次改动排，丢最久没动的
     try {
-      await writeAtomic(pathOf(id), JSON.stringify({ v: 1, sessions: Object.fromEntries(sessions) }, null, 2) + '\n');
+      await writeIn(fileDir(state, id), sessions.turn, () => writeAtomic(pathOf(id), JSON.stringify({ v: 1, sessions: Object.fromEntries(sessions) }, null, 2) + '\n'));
     } catch (error) {
-      if (error.code !== 'ENOENT') console.warn(`依据没写进 ${pathOf(id)}：${error.message}`); // ENOENT：这个文件的状态目录没了
+      if (error.code !== 'ENOENT' && !isReplaced(error)) console.warn(`依据没写进 ${pathOf(id)}：${error.message}`); // ENOENT：这个文件的状态目录没了
     }
   });
   // 依据只往新的走；记下的比现在的版本还新（换过状态目录）就以这次的为准。

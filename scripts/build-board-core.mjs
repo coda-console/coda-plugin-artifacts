@@ -6,9 +6,12 @@
 // 3. 用 Vite 的库模式打成一个 ES 模块，不压缩、不带 sourcemap、文件名固定，开头写明来源与许可；附上 OA 的 LICENSE、NOTICE 和改动清单 CHANGES.md。
 //    入口直接引各个源文件，不引包的 index（那样会带进整个白板核心）。阅读顺序要用 wasm-wb-geom（几何，wasm 字节内嵌、同步加载），
 //    所以也附上 wasm-wb-geom 预编译 WASM 的第三方声明（vendor 里它旁边的 THIRD-PARTY-NOTICES.md）。
+// 4. 另打两份给宿主页（plugin/view/host/capabilities/page.mjs，整页打开的网页）：page-frame.mjs 是隔离框的起跑、口子、防护，page-still.mjs 是静态样子，
+//    用到才载入；后一份带着 DOMPurify，附上它的许可原文。和白板的卡片用同一份源码。page-why.mjs 是问到「样子由谁决定」才送进框里的一段脚本文字。
+// 5. 接着跑 build-parse5.mjs：模块用的另一份打包代码（HTML 解析器），一起重建、一起核对。
 // 可重复运行，产物逐字节相同。用法：node scripts/build-board-core.mjs
 import { execFileSync } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { join } from 'node:path';
 
@@ -38,17 +41,39 @@ for (const dir of await readdir(join(work, 'packages'))) {
   await symlink(join('..', '..', 'packages', dir), join(work, 'node_modules', name));
 }
 
-const { build } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
+const { build, parseAst } = await import(pathToFileURL(join(work, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
 
-// 引导脚本能另带的那一段（frame/inside.ts，导出一个同名的函数，收 boot.ts 的 HandLine）：连同它引的都打成一段自带全部内容的脚本文字，
-// 模块经 withBoot 的 hand 加进给出去的网页。还没有这个文件时不导出。
-const hand = join(work, FRAME, 'inside.ts');
-const handLine = [];
-if ((await stat(hand).catch(() => null))?.isFile()) {
-  const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: hand, formats: ['iife'], name: '__hand', fileName: () => 'hand.js' } } })].flat();
-  await writeFile(join(work, 'hand-script.ts'), `export const HAND_SCRIPT = ${JSON.stringify(`(function(){${output[0].code.trim()}\nreturn typeof __hand==='function'?__hand:__hand.inside;})()`)};\n`);
-  handLine.push("export { HAND_SCRIPT } from './hand-script.ts';\n");
+// 送进网页里跑的三段，各打成一段自带全部内容、压缩过的脚本文字，算出来是同名的那个函数：
+// - frame/inside.ts，收 boot.ts 的 HandLine：模块经 withBoot 的 hand 加进给出去的网页，每份都带着，不超过 34 KB（test/page-serve.test.mjs 核对）；
+// - frame/inside-few.ts：描到里面几个字时页面才送进去；
+// - frame/inside-why.ts：问到「样子由谁决定」时页面才送进去，不超过 20 KB（test/html-why.test.mjs 核对）。inside-dom.ts 里它用不着的不带（那里标着 #__PURE__）。
+// 全局的名字压缩时缩不短，用得最多的两个从外层函数传进去，各写成两个字符。
+// 构建不查类型，少引入一个函数也照样打得出来，到网页里一跑才停：这里找叫着却没定义的名字。压缩时只有自己的名字会缩短，所以不分在哪一层定义的也不会认错。
+// 语言自带的不用写；用到新的浏览器名字时加进这张表（$w、$d 见下）。
+const BROWSER = new Set('$w $d ShadowRoot Node CharacterData Element DocumentFragment Document Range MutationObserver CSSStyleSheet HTMLElement SVGElement HTMLInputElement HTMLTextAreaElement scrollY location matchMedia CSS KeyframeEffect'.split(' '));
+function strangers(code) {
+  const own = new Set();
+  const used = new Set();
+  const visit = (node, into) => {
+    if (Array.isArray(node)) return node.forEach((one) => visit(one, into));
+    if (typeof node?.type !== 'string') return;
+    if (node.type === 'Identifier') return void into.add(node.name);
+    if (node.type === 'MetaProperty' || node.type === 'BreakStatement' || node.type === 'ContinueStatement') return;
+    for (const [key, value] of Object.entries(node)) {
+      if ((key === 'property' || key === 'key') && !node.computed || key === 'label') continue;
+      visit(value, key === 'params' || key === 'param' || (key === 'id' && node.type !== 'Identifier') ? own : into);
+    }
+  };
+  visit(parseAst(code), used);
+  return [...used].filter((name) => !own.has(name) && !(name in globalThis) && !BROWSER.has(name));
 }
+async function scriptOf(file, name) {
+  const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', define: { window: '$w', document: '$d' }, build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: join(work, FRAME, file), formats: ['iife'], name: '__hand', fileName: () => 'hand.js' } } })].flat();
+  const missing = strangers(output[0].code);
+  if (missing.length > 0) throw new Error(`${file} 里叫着没定义的名字：${missing.join('、')}`);
+  return JSON.stringify(`(function($w,$d){${output[0].code.trim()}\nreturn typeof __hand==='function'?__hand:__hand.${name};})(window,document)`);
+}
+await writeFile(join(work, 'hand-script.ts'), `export const HAND_SCRIPT = ${await scriptOf('inside.ts', 'inside')};\n`);
 
 const entry = join(work, 'board-core.ts');
 await writeFile(entry, `export { BOARD_FILE_FORMAT, BOARD_FILE_VERSION, boardFileJsonReplacer, buildBoardFile, parseBoardFile } from './${CORE}/board-file.ts';
@@ -59,10 +84,11 @@ export { orderElementsForReading } from './${CORE}/reading-order.ts';
 export { MAX_ANCHOR_ITEMS, commentAnchorMembers, encodeCommentAnchor, encodeItemsAnchor, normalizeCommentLabelText } from './${CORE}/comment-anchors.ts';
 export { ANCHOR_KIND_LABELS } from './${CORE}/anchors.ts';
 export { normalizeImageSource } from './${CORE}/image-source.ts';
+export { followedStickers } from './${CORE}/sticker-follow.ts';
 export { FLUSH_STYLE, bootScript, withBoot } from './${FRAME}/boot.ts';
-export { pageKey } from './${FRAME}/key.ts';
-${handLine.join('')}
-export { cellName, partCell, partText } from './${CORE}/text/part-text.ts';
+export { pageKey, wholeKey } from './${FRAME}/key.ts';
+export { HAND_SCRIPT } from './hand-script.ts';
+export { cellName, partCell, partText, textParts } from './${CORE}/text/part-text.ts';
 `);
 
 const banner = `// 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 ${SOURCE_COMMIT}），
@@ -84,10 +110,26 @@ await build({
   },
 });
 
+for (const [file, from] of [['page-frame', 'host.ts'], ['page-still', 'still.ts']]) {
+  await build({
+    configFile: false, root: work, logLevel: 'warn',
+    build: { outDir: out, emptyOutDir: false, copyPublicDir: false, minify: false, sourcemap: false, target: 'es2022', lib: { entry: join(work, FRAME, from), formats: ['es'], fileName: () => `${file}.mjs` } },
+  });
+}
+
 // 开头的来源与许可注释自己加（Vite 库模式下 rollup 的 output.banner 没有写进产物）。
-const bundle = `${banner}\n${await readFile(join(out, 'board-core.mjs'), 'utf8')}`;
-const bare = [...bundle.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*['"]([^'"]+)['"]/gm)].map(([, spec]) => spec);
-if (bare.length > 0) throw new Error(`打包结果还引用了别的模块：${bare.join('、')}`);
+const finish = async (file, notes) => {
+  const bundle = `${notes}\n${await readFile(join(out, file), 'utf8')}`;
+  const bare = [...bundle.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*['"]([^'"]+)['"]/gm)].map(([, spec]) => spec);
+  if (bare.length > 0) throw new Error(`${file} 还引用了别的模块：${bare.join('、')}`);
+  return bundle;
+};
+const bundle = await finish('board-core.mjs', banner);
+const origin = banner.split('\n').slice(0, 2).join('\n');
+await writeFile(join(out, 'page-few.mjs'), `${origin}\nexport const FEW_SCRIPT = ${await scriptOf('inside-few.ts', 'few')};\n`);
+await writeFile(join(out, 'page-why.mjs'), `${origin}\nexport const WHY_SCRIPT = ${await scriptOf('inside-why.ts', 'why')};\n`);
+for (const [file, more] of [['page-frame.mjs', ''], ['page-still.mjs', '\n// 内含 DOMPurify（MPL-2.0 或 Apache-2.0，Copyright Cure53 和其他贡献者），没有改过，许可原文见同目录的 dompurify__LICENSE。']]) await writeFile(join(out, file), await finish(file, origin + more));
+await cp(join(work, 'node_modules', 'dompurify', 'LICENSE'), join(out, 'dompurify__LICENSE'));
 // 先在 Vite 的输出目录里放齐产物和许可文件，全部成功后再替换 plugin/lib/oa/：中途失败旧产物不动。
 await writeFile(join(out, 'board-core.mjs'), bundle);
 await cp(join(vendor, 'LICENSE'), join(out, 'LICENSE'));
@@ -110,3 +152,4 @@ try {
 }
 if (backedUp) await rm(backup, { recursive: true });
 console.log(`已打包到 ${join(target, 'board-core.mjs')}（${Math.round(bundle.length / 1024)} KiB，起点 OA ${SOURCE_COMMIT.slice(0, 8)}，改动见 CHANGES.md）`);
+await import('./build-parse5.mjs');

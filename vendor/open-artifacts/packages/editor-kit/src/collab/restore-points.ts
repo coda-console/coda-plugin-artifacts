@@ -73,7 +73,7 @@ export function createRestorePoints(host: RestorePointsHost): RestorePoints {
       // Only "not found" means the version is gone: with the host out of reach it may well still be there.
       host.notify(
         isArtifactError(error, 'not_found')
-          ? { title: '找不到这条批注之前的版本', description: '它已经不在历史记录里了。' }
+          ? { title: '找不到这条批注之前的版本', description: '版本里已经找不到它了。' }
           : { title: '暂时读不到这条批注之前的版本', description: '请稍后再试一次。' },
       );
       return;

@@ -1849,17 +1849,17 @@
   "artifact.thread.errors": {
     "thread": {
       "code": "not_found",
-      "message": "没有这个批注线程：<t#1>",
+      "message": "这条批注已经不在了（<t#1>）",
       "effects": "none"
     },
     "reply": {
       "code": "not_found",
-      "message": "没有这个批注线程：<t#1>",
+      "message": "这条批注已经不在了（<t#1>）",
       "effects": "none"
     },
     "resolve": {
       "code": "not_found",
-      "message": "没有这个批注线程：<t#1>",
+      "message": "这条批注已经不在了（<t#1>）",
       "effects": "none"
     },
     "emptyReply": {

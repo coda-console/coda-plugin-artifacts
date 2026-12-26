@@ -1,25 +1,36 @@
 // 隔离框里的网页起跑，页面这一侧（editor-kit 的 frame/start.ts）：一张载入完才起跑下一张；和文件里的对不上、记不上、别的页在跑、上次卡住过时怎么办。
-// 和模块的记录接在一起随机用的在 cards.test.mjs，核对内容、给地址的在 pages.test.mjs，真的页面上的在测试台（harness-embed.mjs）。
+// 和模块的记录接在一起随机用的在 frames.test.mjs，核对内容、给地址的在 pages.test.mjs，真的页面上的在测试台（harness-embed.mjs）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { editorSource } from './support/editor.mjs';
 
-const { LOAD_MS, WATCH_MS, createStarter } = await editorSource()('editor-kit/src/frame/start');
+const { ASK_MS = 10_000, LOAD_MS, WATCH_MS, createStarter } = await editorSource()('editor-kit/src/frame/start');
 const { createLeaving } = await editorSource()('editor-kit/src/frame/guards');
 
 /** 一页：`answer` 决定模块怎么答（答得了的带上地址）；`log` 按先后记下问了什么、答了什么。 */
-function page(answer = () => ({ go: true }), { frames = 'yes', hosted = true } = {}) {
+function page(answer = () => ({ go: true }), { here = 'yes', hosted = true, watched = () => {} } = {}) {
   let now = 0;
   const timers = new Set();
   const log = [];
+  let heard = 0;
+  /** 每句话的序号都往上走：晚到的靠它认。 */
+  const inOrder = ({ turn }) => {
+    if (!(Number.isInteger(turn) && turn > heard)) log.push(`序号乱了：${heard} 之后是 ${turn}`);
+    heard = turn;
+  };
   const host = {
-    frames,
-    start: async (body) => {
+    here,
+    start: async (body, over) => {
+      inOrder(body);
       log.push(`记 ${body.card}=${body.key}${body.force ? '!' : ''}[${body.watching}]`);
-      const said = await answer(body);
+      const said = await answer(body, over);
       return said.go ? { go: true, url: `框:${body.card}` } : said;
     },
-    watch: async ({ watching }) => void log.push(`观察 [${watching}]`),
+    watch: async (body) => {
+      inOrder(body);
+      log.push(`观察 [${body.watching}]`);
+      await watched();
+    },
     pulse: async () => {},
     hold: () => { log.push('挂上'); return () => log.push('松开'); },
   };
@@ -194,6 +205,137 @@ test('记不上就先不跑，自己再试；别的页正在起跑时等它', as
   assert.ok(other.take().includes('a go 1 框:a'));
 });
 
+/** 第一次问 `card` 时扣住不答；`reply(回答)` 才放开。 */
+function stuckOnce(card) {
+  let first = true;
+  const held = { reply: null, over: null };
+  held.answer = (body, over) => {
+    if (body.card !== card || !first) return { go: true };
+    first = false;
+    held.over = over;
+    return new Promise((done) => { held.reply = done; });
+  };
+  return held;
+}
+
+test('问了一直没回音：到时间说没回应、让出位置，后面的照常起跑；自己再试能成', async () => {
+  const { starter, want, pass, take } = page(stuckOnce('a').answer);
+  want('a');
+  want('b');
+  await pass(ASK_MS - 1);
+  assert.deepEqual(take(), ['挂上', '记 a=a[]'], '没到时间，不急着说');
+  await pass(1);
+  assert.deepEqual(take(), ['a offline', '观察 []', '记 b=b[]', 'b go 1 框:b'], '模块可能已经记下 a，划掉');
+  starter.loaded('b');
+  await pass(2000);
+  assert.deepEqual(take(), ['观察 [b]', '记 a=a[b]', 'a go 2 框:a'], '一秒以后再试');
+  starter.loaded('a');
+  await pass(WATCH_MS + 1000);
+  assert.deepEqual(take().slice(-2), ['观察 []', '松开']);
+});
+
+/** 连接什么时候松开不在这里看（报到的间隔里才看一次）。 */
+const said = (take) => take().filter((one) => !/^(?:挂上|松开)$/.test(one));
+
+test('稳定了正赶上后面一张在问：它没跑成，这一句就另说，不落下', async () => {
+  let reply;
+  const { starter, want, pass, take } = page(({ card }) => (card === 'b' ? new Promise((done) => { reply = done; }) : { go: true }));
+  want('a');
+  await pass(100);
+  starter.loaded('a');
+  await pass(WATCH_MS - 100);
+  want('b');
+  await pass(1000);
+  assert.deepEqual(said(take), ['记 a=a[]', 'a go 1 框:a', '观察 [a]', '记 b=b[a]']);
+  reply({ go: false });
+  await pass(100);
+  assert.deepEqual(said(take), ['b held', '观察 []']);
+});
+
+test('过了头才答可以跑：地址不要，模块记的那一笔划掉；正有别的在起跑，等它完了随它划', async () => {
+  const held = stuckOnce('a');
+  const { starter, want, pass, take } = page(held.answer);
+  want('a');
+  await pass(ASK_MS);
+  assert.equal(held.over(), true, '那一头也知道不用等了');
+  starter.drop('a');
+  await pass(100);
+  assert.deepEqual(said(take), ['记 a=a[]', 'a offline', '观察 []', 'a 等']);
+  held.reply({ go: true });
+  await pass(100);
+  assert.deepEqual(said(take), ['观察 []'], '没有别的在起跑：当场划');
+  const other = stuckOnce('a');
+  const two = page(other.answer);
+  two.want('a');
+  two.want('b');
+  await two.pass(ASK_MS);
+  two.starter.drop('a');
+  await two.pass(100);
+  two.take();
+  other.reply({ go: true });
+  await two.pass(100);
+  assert.deepEqual(two.take(), [], '这时报会把正在起跑的 b 也划掉');
+  two.starter.loaded('b');
+  await two.pass(100);
+  assert.deepEqual(two.take(), ['观察 [b]']);
+  const refused = stuckOnce('a');
+  const three = page(refused.answer);
+  three.want('a');
+  await three.pass(ASK_MS);
+  three.starter.drop('a');
+  await three.pass(100);
+  three.take();
+  refused.reply({ go: false });
+  await three.pass(1000);
+  assert.deepEqual(said(three.take), [], '答的是不能跑：没有记，不用划，也不说');
+});
+
+test('过了头才答的那一下：撤下来的、卸下的、页面正要走又没走成的，都划得掉', async () => {
+  for (const [what, act] of [['撤下来', (s) => s.drop('a')], ['卸下', (s) => s.end()]]) {
+    const held = stuckOnce('a');
+    const { starter, want, pass, take } = page(held.answer);
+    want('a');
+    await pass(100);
+    act(starter);
+    await pass(ASK_MS);
+    assert.deepEqual(said(take).filter((one) => one.startsWith('观察')), ['观察 []'], `${what}：到时间就不再等它`);
+    held.reply({ go: true });
+    await pass(100);
+    assert.deepEqual(said(take), ['观察 []'], what);
+  }
+  const held = stuckOnce('a');
+  const { starter, want, pass, take } = page(held.answer);
+  want('a');
+  await pass(ASK_MS);
+  starter.drop('a');
+  starter.leave();
+  await pass(100);
+  take();
+  held.reply({ go: true });
+  await pass(3000);
+  assert.deepEqual(said(take), ['观察 []'], '没走成');
+});
+
+test('划掉的那句话没回音：起跑不跟着一直等，轮到时已经作废的那一次不再去问', async () => {
+  let free;
+  const { starter, want, pass, take } = page(undefined, { watched: () => (free ? undefined : new Promise((done) => { free = done; })) });
+  want('a');
+  await pass(100);
+  starter.drop('a');
+  await pass(100);
+  take();
+  want('b');
+  await pass(ASK_MS + 5000);
+  const said = take();
+  assert.ok(said.includes('b go 2 框:b'), JSON.stringify(said));
+  starter.loaded('b');
+  await pass(100);
+  take();
+  free();
+  await pass(WATCH_MS + 1000);
+  assert.deepEqual(take().filter((one) => one.startsWith('记')), []);
+});
+
 test('页面要走的那一下把记着的划掉；没走成就接着起跑', async () => {
   const { starter, want, pass, take } = page();
   want('a');
@@ -228,7 +370,7 @@ test('这一份卸下：记着的划掉、松开连接，之后不再起跑也�
 });
 
 test('放不了隔离框的地方：不问模块、不记，分得出要更新客户端还是这里就不能', async () => {
-  for (const [options, how] of [[{ frames: 'update' }, 'update'], [{ frames: 'no' }, 'no'], [{ hosted: false }, 'no']]) {
+  for (const [options, how] of [[{ here: 'update' }, 'update'], [{ here: 'no' }, 'no'], [{ hosted: false }, 'no']]) {
     const { want, pass, take } = page(undefined, options);
     want('a');
     await pass(1000);

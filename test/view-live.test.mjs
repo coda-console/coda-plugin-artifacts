@@ -5,7 +5,7 @@ import { connectLive } from '../plugin/view/host/capabilities/live.mjs';
 import { sleep, waitFor } from './support/mock-coda.mjs';
 
 /** `answer(what, body)`：回答 true 是好了，'refuse' 是 503，'hang' 一直不回答（中止才失败）。sent 是收到的 [哪一个, 先后号, 取值]。 */
-function live(t, answer, { limitMs = 40, retryMs = [4000] } = {}) {
+function live(t, answer, { limit = 40, waits = [4000] } = {}) {
   const sent = [];
   const real = globalThis.fetch;
   globalThis.fetch = async (url, { body, signal }) => {
@@ -17,7 +17,7 @@ function live(t, answer, { limitMs = 40, retryMs = [4000] } = {}) {
     if (how === 'refuse') return new Response(JSON.stringify({ error: { code: 'unavailable', message: '不通' } }), { status: 503 });
     return new Response(JSON.stringify({ pages: 1, released: true }));
   };
-  const one = connectLive({ id: 'f', limitMs, retryMs });
+  const one = connectLive({ id: 'f', view: 'v', limit, waits });
   t.after(() => {
     one.close();
     globalThis.fetch = real;
@@ -26,7 +26,7 @@ function live(t, answer, { limitMs = 40, retryMs = [4000] } = {}) {
 }
 
 test('推取值的请求挂住了：收回当场就发，不等它；先后号一直往上', async (t) => {
-  const it = live(t, (what) => (what === 'values' ? 'hang' : true), { limitMs: 60_000 });
+  const it = live(t, (what) => (what === 'values' ? 'hang' : true), { limit: 60_000 });
   it.draw(1);
   it.draw(2);
   await sleep(5);
@@ -42,7 +42,7 @@ test('推取值的请求挂住了：收回当场就发，不等它；先后号�
 
 test('没送到、正等着再试的时候收回：也当场就发；收回自己没送到，隔一会儿再送', async (t) => {
   let refused = 0;
-  const it = live(t, (what) => (what === 'values' || (refused += 1) < 3 ? 'refuse' : true), { retryMs: [1200] });
+  const it = live(t, (what) => (what === 'values' || (refused += 1) < 3 ? 'refuse' : true), { waits: [1200] });
   it.draw(1);
   await sleep(5);
   const began = Date.now();
@@ -56,7 +56,7 @@ test('没送到、正等着再试的时候收回：也当场就发；收回自�
 
 test('一直不回答：到时限就放弃这一次，接着发最新的', async (t) => {
   let hung = 0;
-  const it = live(t, () => ((hung += 1) === 1 ? 'hang' : true), { retryMs: [1] });
+  const it = live(t, () => ((hung += 1) === 1 ? 'hang' : true), { waits: [1] });
   it.draw(1);
   it.draw(2);
   it.draw(3);

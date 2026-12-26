@@ -1,4 +1,4 @@
-// 参数文件和转发口之间的那一层（docs/module-api.md 第 16 节）：页面拿哪份取值、视图能做什么、状态怎么告诉视图。
+// 参数文件和转发口之间的那一层（docs/module-api.md 第 18 节）：页面拿哪份取值、视图能做什么、状态怎么告诉视图。
 // 只读缓冲层：快照、订阅事件。看效果的取值只在内存里，不写文件、不成版本。
 //
 // 页面拿到的 = 文件里的，加上视图正在试的那几个键（有的话）。下面几种情况丢掉试的，页面跟回文件：
@@ -92,6 +92,8 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     }
   }
 
+  buffer.onReplace?.((id) => tracked.get(id)?.pushes.clear()); // 记着的是旧那本的版本号
+
   function entry(id) {
     let one = tracked.get(id);
     if (!one) {
@@ -152,8 +154,11 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
       send: (event) => {
         if (event.type === 'change' || event.type === 'reset') again();
       },
+      // 记录整本换掉了（carry.mjs）：这份缓冲收走，紧接着又载入。等它换好再跟上。
       end: () => {
-        if (one.subscription === subscription) one.subscription = null;
+        if (one.subscription !== subscription) return;
+        one.subscription = null;
+        queueMicrotask(() => refreshed(id));
       },
     }).then((stop) => {
       if (subscription.dropped) stop();
@@ -212,7 +217,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     return value;
   };
   const viewFrom = (value) => {
-    if (typeof value !== 'string' || !VIEW.test(value)) throw new BufferError('invalid', 'view 应为视图自己取的编号（和事件流的 live 参数一致）');
+    if (typeof value !== 'string' || !VIEW.test(value)) throw new BufferError('invalid', 'view 应为画面的编号（和事件流带的一致）');
     return value;
   };
 
@@ -331,7 +336,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
         if (isLate(id, viewer, order)) return { pages: live.state(id).pages, late: true };
         const one = entry(id);
         const snapshot = await read(id, one);
-        if (!viewOpen(id, viewer)) throw new BufferError('unavailable', '这个视图的事件流没连着（events 要带 live=<view>），连上后再发');
+        if (!viewOpen(id, viewer)) throw new BufferError('unavailable', '这个视图的事件流没连着（events 要带同一个 view），连上后再发');
         if (version !== null && snapshot.version !== null && version !== snapshot.version) {
           push(id, one);
           throw new BufferError('stale', `文件现在是版本 ${snapshot.version}，按新的样子重新算了再发`, { current: snapshot.version });
@@ -363,7 +368,7 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
     async pick(id, { view }) {
       await requireLive(id);
       const viewer = viewFrom(view);
-      if (!viewOpen(id, viewer)) throw new BufferError('unavailable', '这个视图的事件流没连着（events 要带 live=<view>），连上后再选');
+      if (!viewOpen(id, viewer)) throw new BufferError('unavailable', '这个视图的事件流没连着（events 要带同一个 view），连上后再选');
       const asked = live.pick(id, viewer, (found) => {
         const file = tracked.get(id)?.file ?? {};
         const picked = found.map(({ name, keys }) => ({ name, keys: keys.filter((one) => has(file, one)) }));

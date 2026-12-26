@@ -8,20 +8,22 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { fits, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { compareLines } from '../plugin/lib/text/compare.mjs';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { textComments, textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { connectText } from '../plugin/view/host/capabilities/text.mjs';
 import { WORDS } from '../vendor/open-artifacts/packages/markdown-editor/src/choices.ts';
-import { createKeeper, draftSlot } from '../vendor/open-artifacts/packages/markdown-editor/src/keeper.ts';
+import { createTracker, draftSlot } from '../vendor/open-artifacts/packages/markdown-editor/src/tracker.ts';
 import { post } from '../vendor/open-artifacts/packages/markdown-editor/src/posting.ts';
 import { setup, waitFor } from './support/mock-coda.mjs';
 import { SERVICE } from './support/view-db.mjs';
+import { headlessEditor } from './support/headless-markdown.mjs';
 import { fakeEditor } from './support/sync-world.mjs';
 
 const DOC = '# 安排\n\n我们周五发布。\n\n别的不动。\n';
 
-/** `net.how(第几次写)`：这次写怎么坏，'request' 没送到、'answer' 收下了没回答、'late' 收下了回答扣着（`net.late()` 放行）；`net.deaf`：事件先不送到。 */
+/** `net.wait`：批注清单等到它落定才回答。`net.how(第几次写)`：这次写怎么坏，'request' 没送到、'answer' 收下了没回答、'late' 收下了回答扣着（`net.late()` 放行）；`net.deaf`：事件先不送到；`net.stuck(地址)` 为真的一直没有回答，中止才结束。 */
 async function start(t, content = DOC, timing = {}) {
   const env = await setup();
   await writeFile(join(env.workspace, 'notes.md'), content);
@@ -32,6 +34,8 @@ async function start(t, content = DOC, timing = {}) {
   const net = { sent: 0 };
   globalThis.fetch = async (input, init = {}) => {
     init.signal?.throwIfAborted();
+    if (net.stuck?.(String(input))) return new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal.reason)));
+    if (String(input).endsWith('/comments')) await net.wait;
     const how = String(input).endsWith('/write') ? net.how?.(++net.sent) : null;
     if (how === 'request') throw new TypeError('没送到');
     const response = await handler(new Request(`http://service/${String(input).slice(`${SERVICE}files/`.length)}`, init), { caller: { local: true } });
@@ -43,7 +47,8 @@ async function start(t, content = DOC, timing = {}) {
   const raw = connectComments({ id, session: 's1', target: () => 's1' });
   const text = connectText({ id, session: 's1', path: TEXT_PATH, report: () => {}, tools, timing });
   const disconnect = await buffer.connect(id, {}, { send: (event) => { raw.take(event); if (!net.deaf) text.take(event); }, end: () => {} });
-  text.take({ type: 'snapshot', ...(await buffer.snapshot(id)) });
+  const first = { type: 'snapshot', ...(await buffer.snapshot(id)) };
+  for (const one of [raw, text]) one.take(first);
   t.after(async () => {
     raw.close();
     disconnect();
@@ -79,6 +84,40 @@ test('挪锚：还是原来那个才挪；别人先挪过了不盖掉', async (t
   assert.equal((await comments.thread(id, thread)).location.text.quote, '周五发布');
 });
 
+test('从前在 Windows 换行的文件里记下的长引文：账上换成照编辑器里的字记的', async (t) => {
+  const lines = Array.from({ length: 45 }, (_, i) => `第 ${i} 行，这里写着一些说明，凑够一整行的长度。0123456789`);
+  const raw = `开头\r\n${lines.join('\r\n')}\r\n结尾\r\n`;
+  const { view, comments, id, text, others } = await start(t, raw);
+  const [from, to] = [raw.indexOf('第 0 行'), raw.lastIndexOf('\r\n结尾')];
+  const legacy = saying(makeAnchor(raw, from, to), raw.slice(from, to));
+  assert.ok(legacy.tail, '够长，只记了两头');
+  const { id: thread } = await comments.create(id, { anchor: '', label: 'x', location: { text: legacy }, text: 'y' });
+  const now = text.current();
+  const [one] = await view.list();
+  assert.deepEqual(tools.locate(now, one.anchor), { from: now.indexOf('第 0 行'), to: now.indexOf('\n结尾'), sure: true });
+  assert.equal(tools.said(one.anchor, lines.join('\n')), null);
+  assert.ok(fits(now, (await comments.thread(id, thread)).location.text));
+  // 正文在别处改过以后也一样。
+  await others(`${raw}又一行\r\n`);
+  assert.deepEqual(tools.locate(text.current(), (await view.list())[0].anchor), { from: now.indexOf('第 0 行'), to: now.indexOf('\n结尾'), sure: true });
+});
+
+test('交上来的那一刻正文刚在别处变过：从它照的那一版照记录走过来；照的是页面上还没存的字，也认得出', async (t) => {
+  const { comments, id, others } = await start(t);
+  const place = async (text, quote) => (await comments.create(id, { anchor: '', label: 'x', location: { text: JSON.parse(tools.anchor(text, range(text, quote))) }, text: 'y' })).location.text;
+  const says = (text, anchor) => { const at = tools.locate(text, JSON.stringify(anchor)); return at && text.slice(at.from, at.to); };
+  const first = `附注。\n${DOC}`;
+  const next = first.replace('周五', '下周二');
+  await others(first);
+  await others(next);
+  const moved = await place(DOC, '周五');
+  assert.deepEqual([says(next, moved), moved.said, fits(next, moved)], ['下周二', '周五', true]);
+  const typed = await place(DOC.replace('周五发布', '周五发布（待定）'), '我们周五');
+  assert.deepEqual([says(next, typed), fits(next, typed)], ['我们下周二', true]);
+  await others(next.replace('下周二', ''));
+  assert.equal((await place(DOC, '周五')).lost, true, '刚删掉的，建成就是没了');
+});
+
 test('文字能力：settled 等到存下，caughtUp 知道编辑器里是不是最新，都留只收标记不动文件', async (t) => {
   const { text, buffer, id, others } = await start(t);
   const now = async () => (await buffer.snapshot(id)).documents.find((doc) => doc.path === TEXT_PATH).data.text;
@@ -109,24 +148,41 @@ test('文字能力：settled 等到存下，caughtUp 知道编辑器里是不是
   binding.detach();
 });
 
+test('caughtUp 变了就说一声，状态没变也说：自己写的那一版事件晚到，采纳按住、放开', async (t) => {
+  const { text, net, take, buffer, id } = await start(t);
+  const editor = fakeEditor(text.current());
+  const heard = [];
+  const binding = text.attach(editor, ({ status }) => heard.push(`${status} ${binding.caughtUp()}`));
+  net.deaf = true;
+  editor.replace(...Object.values(range(editor.text(), '周五')), '周四');
+  binding.edited();
+  assert.equal(await binding.settled(), true);
+  assert.equal(heard.at(-1), 'saved false', '存下了，事件还没到');
+  take({ type: 'snapshot', ...(await buffer.snapshot(id)) });
+  assert.equal(heard.at(-1), 'saved true');
+  const held = binding.hold();
+  assert.equal(binding.caughtUp(), false);
+  heard.length = 0;
+  held.release();
+  assert.deepEqual(heard, ['saved true']);
+  binding.detach();
+});
+
 /** 刚打了「（待定）」、马上选中它写批注。`send()` 交出去；`made` 是真去建的那几次，各记下那一刻模块里有没有引着的字。 */
 async function writing(t, timing) {
   const env = await start(t, DOC, { idleMs: 60_000, retryMs: 20, ...timing });
   const editor = fakeEditor(env.text.current());
-  let keeper = null;
-  const binding = env.text.attach(editor, ({ status }) => { if (status === 'saved') keeper?.saved(); });
+  const binding = env.text.attach(editor, () => {});
   t.after(() => binding.detach());
   const listeners = new Set();
   let draft = null;
   let place = 'open';
-  keeper = createKeeper({ tools, text: () => editor.text(), threads: () => [], move: async () => {}, onSettled() {} });
-  t.after(() => keeper.stop());
+  const tracker = createTracker(tools);
   const made = [];
   editor.replace(...Object.values(range(editor.text(), '周五')), '周五（待定）');
-  keeper.moved([{ oldStart: 0, oldEnd: DOC.length, newStart: 0, newEnd: editor.text().length }], true, () => DOC);
   binding.edited();
   draft = tools.anchor(editor.text(), range(editor.text(), '（待定）'));
-  keeper.hold([draft]);
+  tracker.hold([{ id: draftSlot(draft), anchor: draft }], editor.text());
   return {
     ...env, editor, binding, made,
     leave(to) {
@@ -138,7 +194,7 @@ async function writing(t, timing) {
       settled: () => binding.settled(),
       draft: () => place,
       subscribe: (listener) => (listeners.add(listener), () => listeners.delete(listener)),
-      keeper,
+      anchorOf: (slot) => tracker.anchorOf(slot, editor.text()),
       async create(input) {
         made.push((await env.now()).includes(tools.quote(input.anchor)));
         return env.view.create(input);
@@ -185,6 +241,34 @@ test('正文一直交不上：批注不建、说明原因；连上了再点一�
   env.net.how = null;
   await env.send();
   assert.deepEqual([env.made, await env.stored()], [[true], ['（待定）']]);
+});
+
+test('一次写、一次重读一直没有回答：到点自己再来，不停在那里', async (t) => {
+  const { text, net, now, others } = await start(t, DOC, { writeMs: 100, readMs: 100 });
+  const editor = fakeEditor(text.current());
+  const binding = text.attach(editor);
+  t.after(() => binding.detach());
+  const once = (end) => {
+    let seen = 0;
+    net.stuck = (input) => input.endsWith(end) && (seen += 1) === 1;
+    return () => seen;
+  };
+  const writes = once('/write');
+  editor.replace(0, 0, '甲');
+  binding.edited();
+  binding.flush();
+  await waitFor(async () => (await now()).startsWith('甲'), '写又交了一次');
+  assert.ok(writes() >= 2);
+  assert.equal(await binding.settled(), true);
+  // 别人改了、事件没到：写被拒，重读到的才合得上。
+  net.deaf = true;
+  await others(`${await now()}乙\n`);
+  const reads = once('/snapshot');
+  editor.replace(0, 0, '丙');
+  binding.edited();
+  binding.flush();
+  await waitFor(async () => /^丙甲[^]*乙\n$/.test(await now()), '重读又来了一次');
+  assert.ok(reads() >= 2);
 });
 
 test('等的时候人取消了、搁下了：不再建，后来连上了也不会冒出来', async (t) => {
@@ -241,4 +325,104 @@ test('文件不在了：接着的编辑器听到 gone，放回来再听到一次
   assert.deepEqual(seen.at(-1), ['saved', true]);
   await writeFile(file, DOC);
   await waitFor(() => seen.at(-1)[1] === false, '听到文件回来了');
+});
+
+/* ---------- 一样的话不止一份，这里又有没存的字：位置只在它照的就是这份正文时才照模块的 ---------- */
+
+const ROW = '本次变更涉及生产环境，值班同学需要提前确认版本、备份、告警和回滚流程。请核对审批结果，并将复核情况同步给发布负责人和值班同事，确认无误后按既定窗口执行。\n\n';
+const QUOTE = '核对审批结果';
+/** 一篇文档、一句批注，页面接着真的编辑器、同步核心和批注清单（怎么接照 document.tsx、remarks.ts）。`seen`：指着的位置每变一次记一次。 */
+async function page(t, doc = `${ROW}结尾。\n`) {
+  const env = await start(t, doc, { idleMs: 60_000 });
+  const tracker = createTracker(tools);
+  let threads = [];
+  let binding = null;
+  const seen = [];
+  const at = () => tracker.at(threads[0]?.id)?.from ?? null;
+  const look = () => seen.at(-1) !== at() && seen.push(at());
+  const version = () => (binding?.caughtUp() ? binding.version() ?? null : null);
+  const hold = () => {
+    tracker.hold(threads, editor.text(), version() !== null && version() === env.view.placedAt?.());
+    look();
+  };
+  const editor = headlessEditor(env.text.current(), {
+    now: () => 0,
+    tools,
+    onChange({ hunks, mine, edited, spans, before, after }) {
+      tracker.moved(hunks, mine, () => after, () => before);
+      look();
+      if (edited) binding.edited(spans, () => before);
+    },
+  });
+  await env.view.create({ anchor: tools.anchor(doc, range(doc, QUOTE)), label: 'x', text: 'y' });
+  threads = await env.view.list();
+  binding = env.text.attach(editor.port, () => version() !== null && hold());
+  t.after(() => binding.detach());
+  let lists = 0;
+  env.view.onChange((next) => {
+    [threads, lists] = [next, lists + 1];
+    hold();
+  });
+  hold();
+  return { ...env, editor, at, hold, seen, binding, lists: () => lists, told: async () => (await env.comments.list(env.id)).threads[0].location.text.start };
+}
+
+for (const missed of [false, true]) {
+  test(`前面贴一份一样的、还没存，别处又改了${missed ? '两版，并成一份快照到' : '一版'}：指着原来那一份，撤销、重取清单都还在`, async (t) => {
+    const w = await page(t);
+    const [home, text] = [w.at(), w.editor.text()];
+    w.editor.type(0, 0, ROW, 'input.paste');
+    assert.equal(w.at(), home + ROW.length);
+    w.net.deaf = missed;
+    if (missed) await w.others(`${text}别处第一版。\n`);
+    await w.others(`${text}别处第二版。\n`);
+    if (missed) w.take({ type: 'snapshot', ...(await w.buffer.snapshot(w.id)) });
+    await waitFor(() => w.editor.text().includes('第二版'), '合进来了');
+    assert.equal(w.at(), home + ROW.length);
+    w.hold();
+    assert.equal(w.at(), home + ROW.length, '没存时重取清单');
+    w.editor.undo();
+    assert.equal(w.at(), home);
+    w.hold();
+    assert.equal(w.at(), home);
+    assert.equal(w.editor.text(), await w.now());
+  });
+}
+
+test('前面贴了一份、还没存时，模块说别处又多出一份：先自己跟，存完照模块的', async (t) => {
+  const w = await page(t);
+  const [home, text] = [w.at(), w.editor.text()];
+  w.editor.type(0, 0, ROW, 'input.paste');
+  await w.others(`${text}${ROW}`);
+  await waitFor(() => w.lists() > 0 && w.editor.text().endsWith(ROW), '字和清单都到了');
+  assert.equal(await w.told(), home, '模块那份字里还在原处');
+  assert.deepEqual([w.binding.caughtUp(), w.seen], [false, [home, home + ROW.length]]);
+  w.editor.type(0, 0, '附注。\n');
+  assert.equal(await w.binding.settled(), true);
+  await waitFor(() => w.view.placedAt() === w.binding.version(), '存下的这一版，模块说了');
+  assert.equal(w.at(), await w.told());
+});
+
+test('前面贴一份一样的、存完，清单还没到：那一份正好落在旧的位置上，不闪过去；别处这时又改了也一样', async (t) => {
+  const w = await page(t);
+  const home = w.at();
+  let release;
+  w.net.wait = new Promise((done) => { release = done; });
+  w.editor.type(0, 0, ROW, 'input.paste');
+  assert.equal(await w.binding.settled(), true);
+  await w.others(`${await w.now()}别处写的。\n`);
+  await waitFor(() => w.editor.text().includes('别处写的') && w.binding.caughtUp(), '合进来了');
+  assert.deepEqual([w.lists(), w.at()], [0, home + ROW.length]);
+  release();
+  await waitFor(() => w.lists() > 0, '清单重取了');
+  assert.deepEqual([w.seen, w.at(), await w.told()], [[home, home + ROW.length], home + ROW.length, home + ROW.length]);
+});
+
+test('正文里多出一份一样的，锚一个字没变：清单照样再交一次，说位置照的是哪一版', async (t) => {
+  const w = await page(t);
+  const [before] = await w.view.list();
+  const text = w.editor.text();
+  await w.buffer.write(w.id, [{ op: 'set', path: TEXT_PATH, data: { text: `${text}\n${text}` }, s: [[text.length, text.length, text.length + 1]] }], { actor: 'person', session: 's1' });
+  await waitFor(() => w.lists() > 0, '又交了一次');
+  assert.deepEqual([(await w.view.list())[0].anchor, w.view.placedAt()], [before.anchor, await w.buffer.version(w.id)]);
 });

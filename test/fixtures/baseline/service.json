@@ -13,7 +13,9 @@
       },
       "checkout": "<WORKSPACE>",
       "path": "board.board.json",
-      "hash": "f9501815c24fb26fc5095490201f3ad8fe0e9d6d07823e08f3308bb7e600e58b"
+      "hash": "f9501815c24fb26fc5095490201f3ad8fe0e9d6d07823e08f3308bb7e600e58b",
+      "tucked": false,
+      "tuckHint": true
     }
   },
   "open.errors": {
@@ -706,7 +708,7 @@
       "body": {
         "error": {
           "code": "conflict",
-          "message": "有 1 个文档已经变了，整批没有写入",
+          "message": "有 1 处已经变了，整批没有写入",
           "paths": [
             {
               "path": "elements/e4",
@@ -726,7 +728,7 @@
       "body": {
         "error": {
           "code": "missing_document",
-          "message": "要改的文档已经不在了：elements/ghost，整批没有写入",
+          "message": "要改的那几处已经不在了：elements/ghost，整批没有写入",
           "paths": [
             {
               "path": "elements/ghost"
@@ -1421,7 +1423,7 @@
       "body": {
         "error": {
           "code": "not_found",
-          "message": "没有这个批注线程：<t#1>"
+          "message": "这条批注已经不在了（<t#1>）"
         }
       }
     },
@@ -1460,7 +1462,7 @@
       "body": {
         "error": {
           "code": "conflict",
-          "message": "线程已经不在拖动前的位置了"
+          "message": "这条批注刚有变化，没有挪动"
         }
       }
     },
@@ -3671,7 +3673,8 @@
       "content-type": "application/x-ndjson; charset=utf-8"
     },
     "firstEvent": {
-      "type": "ping"
+      "type": "ping",
+      "at": 0
     },
     "events": [
       {
@@ -3917,7 +3920,8 @@
       "content-type": "application/x-ndjson; charset=utf-8"
     },
     "firstEvent": {
-      "type": "ping"
+      "type": "ping",
+      "at": 10
     },
     "events": [
       {
@@ -4039,7 +4043,8 @@
       "content-type": "application/x-ndjson; charset=utf-8"
     },
     "firstEvent": {
-      "type": "ping"
+      "type": "ping",
+      "at": 10
     },
     "events": [
       {

@@ -52,7 +52,7 @@ async function start(t) {
   /** 视图的事件流（带 live=view）。live() 是最后一次的状态。 */
   const watch = async (id, view) => {
     const controller = new AbortController();
-    const stream = readEvents(await request(mock.services.get('files'), 'GET', `/files/${id}/events?live=${view}`, undefined, { signal: controller.signal }), controller);
+    const stream = readEvents(await request(mock.services.get('files'), 'GET', `/files/${id}/events?view=${view}`, undefined, { signal: controller.signal }), controller);
     t.after(() => stream.close());
     stream.live = () => stream.events.filter((event) => event.type === 'live').at(-1)?.live;
     await waitFor(() => stream.live()?.listening, '收到状态');
@@ -235,7 +235,7 @@ test('值和路由的入参不合规的不收；别的格式没有这几条路�
   assert.equal((await env.service('POST', `/files/${board}/live/allow`, { port: env.game.port })).body.error.code, 'invalid');
   assert.match((await ask(env.livePort, `/__tune/open?file=${board}&port=${env.game.port}`)).body, /没有这份参数文件/);
   const controller = new AbortController();
-  const events = readEvents(await request(env.mock.services.get('files'), 'GET', `/files/${board}/events?live=a`, undefined, { signal: controller.signal }), controller);
+  const events = readEvents(await request(env.mock.services.get('files'), 'GET', `/files/${board}/events?view=a`, undefined, { signal: controller.signal }), controller);
   t.after(() => events.close());
   await env.ok('POST', `/files/${board}/write`, { writes: [{ op: 'update', path: 'board/meta', patch: { title: '改' } }] });
   await waitFor(() => events.events.some((event) => event.type === 'change'), '收到改动');

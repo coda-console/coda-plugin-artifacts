@@ -26,11 +26,16 @@ export type Dock = 'none' | 'right' | 'bottom' | 'float';
 
 export const isWide = (width: number): boolean => width >= WIDE;
 
-export function dockOf(o: { block: BlockId | null; popped: boolean; wide: boolean; side: boolean }): Dock {
+export function dockOf(o: {
+  block: BlockId | null; popped: boolean; wide: boolean; side: boolean;
+  /** 页面宽，和调整停右边以后内容至少要留多宽：两样都给了才管。 */
+  width?: number; keeps?: number;
+}): Dock {
   if (o.block === null) return 'none';
   if (!o.wide) return 'bottom';
   if (o.popped && o.block === 'tune') return 'float';
-  return o.side ? 'bottom' : 'right';
+  if (o.side) return 'bottom';
+  return o.block === 'tune' && o.width !== undefined && o.keeps !== undefined && o.width - RIGHT_WIDTH < o.keeps ? 'bottom' : 'right';
 }
 
 /** 停下面的一块最高多少。 */

@@ -2,6 +2,7 @@
 /**
  * 批注：右上的数和眼睛（藏、显批注标记）、全部批注，和贴着出的线程、留话框。
  */
+import { agentReplies, latestReplied } from '@openartifactsai/editor-kit';
 import type { Block, Chrome } from '@openartifactsai/editor-kit/chrome';
 import { hostCommentList, hostNear } from '@openartifactsai/editor-kit/react';
 import { boardComments, setCommentMarksHidden, useComments } from '../collab/comments.ts';
@@ -18,10 +19,16 @@ export function connectTalk(chrome: Chrome): () => void {
     },
   };
   let offered = false;
+  const latest = (): boolean => {
+    const thread = latestReplied(useComments.getState().threads);
+    if (!thread || boardComments.isWhole(thread)) return false;
+    boardComments.show(thread);
+    return true;
+  };
   const draw = (): void => {
-    const { available, listOpen, threads, showResolved, drafts, draft } = useComments.getState();
+    const { available, listed, listOpen, threads, showResolved, drafts, draft } = useComments.getState();
     const count = threads.filter((thread) => thread.status === 'open' && thread.messages.length > 0).length;
-    chrome.assistant({ tune: null, comments: { count } });
+    chrome.assistant({ tune: null, comments: { count, ready: listed, replies: agentReplies(threads), latest } });
     if (available !== offered) {
       offered = available;
       chrome.block('comments', available ? block : null);
@@ -43,7 +50,7 @@ export function connectTalk(chrome: Chrome): () => void {
   let last = chrome.state.get().block;
   const stops = [
     useComments.subscribe((state, before) => {
-      if (state.available !== before.available || state.listOpen !== before.listOpen || state.threads !== before.threads
+      if (state.available !== before.available || state.listed !== before.listed || state.listOpen !== before.listOpen || state.threads !== before.threads
         || state.showResolved !== before.showResolved || state.drafts !== before.drafts || state.draft !== before.draft) draw();
     }),
     usePreferences.subscribe((state, before) => { if (state.hideCommentMarks !== before.hideCommentMarks) draw(); }),

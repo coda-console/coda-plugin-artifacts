@@ -347,8 +347,8 @@ test('补上了在名字旁说一句、几秒就收；外壳自己有话时让�
   const seen = [];
   const stop = wrapped.subscribe((next) => seen.push(next.problem?.text));
   assert.equal(wrapped.get(), wrapped.get());
-  facts = { ...facts, problem: { text: '写回失败' } };
-  assert.equal(wrapped.get().problem.text, '写回失败');
+  facts = { ...facts, problem: { text: '没写进文件' } };
+  assert.equal(wrapped.get().problem.text, '没写进文件');
   facts = { name: '甲', path: 'a.md' };
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.deepEqual(seen, [undefined]);
@@ -429,7 +429,7 @@ test('那一句：要紧的放在最前面；补上了不用出错的颜色，�
 
   assert.equal(told(2, 0), '刚写的补上了');
   assert.ok(marks.has('data-ca-restored'));
-  facts = { problem: { text: '写回失败' } };
+  facts = { problem: { text: '没写进文件' } };
   changed();
   assert.equal(marks.size, 0, '外壳自己出错：照用出错的颜色');
   facts = {};

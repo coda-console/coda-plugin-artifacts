@@ -89,6 +89,7 @@ test('撤销的回执卡过一次请求的时限，重做晚到、不丢', { tim
   await one.turn(5);
   await one.adopt();
   await one.quiet();
+  assert.equal(gapOf(await page.docs()), 240, '先采纳成了');
   wire.start();
   one.undo();
   await lands(page, wire, 48, /^发/);
@@ -115,6 +116,7 @@ async function gaveUp(t) {
   await one.turn(5);
   await one.adopt();
   await one.quiet();
+  assert.equal(gapOf(await page.docs()), 240, '先采纳成了');
   wire.start();
   return {
     page, wire, one,

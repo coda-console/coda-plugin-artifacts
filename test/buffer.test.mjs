@@ -1,13 +1,14 @@
 // 缓冲层：打开校验、改动与记录、写回、外部改动、懒加载与释放、事件流的重连。时长都用短值。
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readdir, readFile, rename, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { boardText, parseBoardText } from '../plugin/lib/board-format.mjs';
 import { ORPHAN_TEMP_MS, createBuffer, documentHash } from '../plugin/lib/buffer.mjs';
-import { sha256 } from '../plugin/lib/files.mjs';
+import { readMeta, sha256 } from '../plugin/lib/files.mjs';
 import { readHistory } from '../plugin/lib/history.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { failRead } from './support/faults.mjs';
 import { readEvents, readJson, readOps, request, setup, sleep, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 const FAST = { writeDelayMs: 40, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
@@ -53,6 +54,23 @@ test('打开：登记信息、状态目录布局，编号由检出目录 + 相�
   assert.deepEqual(await readdir(join(state, 'files', opened.id)), ['meta.json', 'ops.jsonl', 'snapshots']);
   // 用绝对路径打开同一份文件：同一个编号。
   assert.equal((await buffer.open({ session: 's1', path: file })).id, opened.id);
+});
+
+test('登记信息：不在、坏了才算没有这个文件；一时读不出说读不出，打开时也不当没登记过、不重写', async (t) => {
+  const { state, id, buffer } = await start(t);
+  const path = join(state, 'files', id, 'meta.json');
+  const before = await readFile(path, 'utf8');
+  for (const code of ['EMFILE', 'EACCES']) {
+    const undo = failRead(path, code);
+    await assert.rejects(readMeta(state, id), { code: 'unavailable' });
+    await assert.rejects(buffer.open({ session: 's1', path: 'board.board.json' }), { code: 'unavailable' });
+    undo();
+    assert.equal(await readFile(path, 'utf8'), before, code);
+  }
+  await writeFile(path, before.slice(0, 20));
+  await assert.rejects(readMeta(state, id), { code: 'not_found' });
+  await rm(path);
+  await assert.rejects(readMeta(state, id), { code: 'not_found' });
 });
 
 test('打开被拒绝：不在会话工作目录内（含经链接出去的）、扩展名不对、会话没有工作目录', async (t) => {
@@ -178,7 +196,8 @@ test('写入编号：重复的编号交回原来的回执，不再执行（回�
 });
 
 test('写入编号是重放时唯一的保护：新建的元素没有 ifMatch，重放不盖掉 agent 之后的改动；回执只留最近 200 份，挤掉的靠版本记录认', async (t) => {
-  const { buffer, id } = await start(t);
+  // 先不写回：写回一次，现在的序号就加一，正好落在两次之间就对不上。
+  const { buffer, id } = await start(t, { writeDelayMs: 60_000 });
   const create = [{ op: 'set', path: 'elements/n1', data: { type: 'text', x: 0, y: 0, text: '人新建的' } }];
   const first = await buffer.write(id, create, { actor: 'person', writeId: 'new-1' });
   await buffer.write(id, [{ op: 'update', path: 'elements/n1', patch: { text: 'agent 改的' } }], { actor: 'agent' });
@@ -818,8 +837,7 @@ test('日志写不进时的外部改动和冲突：留在待记队列、报 log_
   const { buffer, id, file, state } = await start(t, { writeDelayMs: 60_000 });
   const ops = join(state, 'files', id, 'ops.jsonl');
   await buffer.write(id, [{ op: 'update', path: 'elements/e3', patch: { text: '内存里改的 e3' } }, { op: 'update', path: 'elements/e5', patch: { text: '内存里改的 e5' } }], { actor: 'person' });
-  await rename(ops, `${ops}.saved`);
-  await mkdir(ops); // 追加到目录上会失败
+  await chmod(ops, 0o444); // 追加不进。改回来只有一步：先删再换回原来那份的话，后台可能正好在中间补记，写进的新文件随即被盖掉。
   await replaceExternally(file, (items) => {
     setText('e3', '文件里改的 e3')(items);
     setText('e4', '外部改的 e4')(items);
@@ -832,8 +850,7 @@ test('日志写不进时的外部改动和冲突：留在待记队列、报 log_
   assert.equal((await fileItems(file)).e5.text, '内存里改的 e5');
   assert.equal((await buffer.snapshot(id)).problem.code, 'log_failed');
   // 日志能写了：下一批先补记外部改动和冲突，再记这一批，然后清除 log_failed。
-  await rm(ops, { recursive: true });
-  await rename(`${ops}.saved`, ops);
+  await chmod(ops, 0o644);
   await buffer.write(id, [{ op: 'update', path: 'elements/e6', patch: { color: 'red' } }], { actor: 'agent' });
   const lines = await readOps(state, id);
   assert.deepEqual(
@@ -937,7 +954,7 @@ test('close：之后所有入口一律 unavailable，不进登记、载入等任
   assert.equal(buffer.loaded().length, 0);
 });
 
-test('关闭时写回失败：close 以失败结束并列出文件，不另存恢复文件；写回条件恢复后再载入，按 ops.jsonl 补写，版本只有这一批', async (t) => {
+test('关闭时没写进文件：close 以失败结束并列出文件，不另存恢复文件；写回条件恢复后再载入，按 ops.jsonl 补写，版本只有这一批', async (t) => {
   const env = await setup();
   const buffer = createBuffer({ host: env.mock.host, state: env.state, ...FAST, writeDelayMs: 60_000 });
   t.after(() => buffer.close().catch(() => {}));
@@ -977,7 +994,7 @@ test('关闭时写回失败：close 以失败结束并列出文件，不另存�
 });
 
 // 空闲计时用 mock 的 setTimeout（可控的时钟）；flush 不算调用，排在释放之后，等它做完。
-test('空闲释放：写回失败就不释放，改动留在内存；写回条件恢复后，下次到点先写回再释放', async (t) => {
+test('空闲释放：没写进文件就不释放，改动留在内存；写回条件恢复后，下次到点先写回再释放', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { buffer, id, file } = await start(t, { writeDelayMs: 60_000, idleMs: 1000 });
   await buffer.write(id, [{ op: 'update', path: 'elements/e3', patch: { text: '释放前要写回的' } }], { actor: 'person' });
@@ -985,7 +1002,7 @@ test('空闲释放：写回失败就不释放，改动留在内存；写回条�
   await mkdir(file);
   t.mock.timers.tick(1000);
   await buffer.flush(id);
-  assert.deepEqual(buffer.loaded(), [id], '写回失败，不释放');
+  assert.deepEqual(buffer.loaded(), [id], '没写进文件，不释放');
   await rm(file, { recursive: true });
   await rename(`${file}.moved`, file);
   t.mock.timers.tick(1000);

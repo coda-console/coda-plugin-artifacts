@@ -18,7 +18,7 @@
 `interim.css` 是过渡用的（旧底栏抬高、正文让开左上右上），对应的东西搬完就删。
 
 **右上两颗的数**两路各交一半：`mount.ts` 给批注、调整各一个外框替身（`halves.ts`），`assistant()` 只认自己那一半。
-批注照常写 `chrome.assistant({ tune: null, comments: { count } })`，调整写 `chrome.assistant({ tune: { count, fresh }, comments: { count: 0 } })`。
+批注照常写 `chrome.assistant({ tune: null, comments: { count } })`，调整写 `chrome.assistant({ tune: { count, fresh, ready }, comments: { count: 0 } })`。
 
 ## 每一样来自哪一层
 
@@ -32,7 +32,7 @@
 | 面板的数、面板 | 协作层 |
 | 底边的工具、选中条、右键、看法 | 领域层 |
 | 批注标记看得见没有、怎么切（`marks`，右上那颗眼睛） | 领域层（标记画在内容上） |
-| 手指、滚动（`motion`，只在 `surface: 'manual'`） | 领域层 |
+| 划了、点了空处（`motion.swiped`、`tapped`，只在 `surface: 'manual'`；`canvas` 只叫 `tapped`）、正在指（`motion.aside`）、框里按的 ⌘\（`toggleTucked`） | 领域层 |
 
 ## 放一颗按钮
 
@@ -77,7 +77,28 @@ chrome.block('tune', { tabs, current, pick, content: (host) => { /* 画进 host 
 - 给了 `popOut`，「调整」头上那颗改成弹到页面外面去，窄处也有；回答 `false` 时宽的退回页内小窗，窄的底中说一句。
 - `host` 是一列 flex（`min-height: 0`）。自己的根节点要能缩、自己滚；不写的话整个格子滚。
 - 停下面时高度跟着内容走，调整最多四成、全部批注最多六成。
+- 内容窄了摆不开的格式给 `tuneKeeps`：调整停右边以后内容留不出这么宽，就停下面。全部批注不受它管，弹出去的小窗也不受。
 - 内容要留在原来那棵 React 树里的，用 `createPortal` 画进 `host`（批注列表就是这样，见 `collab/list-host.ts`）。
+
+## 底边上方那一句
+
+一直要让人看见、又不属于任何一块的话（这次没跑、客户端太旧）用 `chrome.notice({ text, act })`，撤掉交 `null`。它摆在底边那条上面居中，底下停着面板时在面板上面；`hint` 叠在它上面；贴身条落到它那儿时它让到条上面。iPhone 上跟着滑动藏。它不算进 `covered`。
+
+名字旁那一句（`FileFacts.problem`）分两种：要人办的（没存上、没送到）不跟着滑动藏；`standing: true` 的是一直在的，跟左上一起藏。
+
+## 收起
+
+只有 Mac。左上、右上、底边整套一起收、一起回来，三种格式一套，白板、文档什么也不用做。
+
+- 底边那条末尾一颗 `收起`（提示「收起 ⌘\」），按下去三块一起让开，只剩底边正中一条细条；鼠标移到细条上变成「展开 ⌘\」，点它整套回来。开着的调整、全部批注不动。
+- `⌘\`：焦点在页面里时外框自己听（编辑器用掉了这一下的不管）；焦点在别的框里时，那一头调 `chrome.toggleTucked()`。
+- 只有人收，滚动、打字都不自动收。收着没有记着（`ChromeOptions.tucked`，一个是或否；`get` 要当场答得出，第一帧就照它摆）。
+- 要人办的话（没存上、没送到）只把左上叫出来。看旧版本那一条、拿着笔时底下那一条不走，这时末尾那一颗反过来写「展开」。
+- 什么算「拿着」由格式标：`Act`、`Opener` 的 `tool: true`（形状、画笔、图片、指一处），标了的亮着才留。光标在标题、粗体里那几颗也亮，那不是拿着，不标。iPhone 右下那一颗跟不跟着滑动藏也看它。
+- 正在指：调 `motion.aside(true)`，左上、右上让开，底边留着；放下调 `aside(false)`。这时点 `⌄` 整套收起：编辑器看 `state.tucked` 变真就把指放下。
+- 收着时助手回了话、给了新的调整：细条变成一句（「助手回了一句　看看」），5 秒后缩回，旁边留一个点；点这一句、点带点的细条，整套回来并到新来的那一样跟前（没带点的细条、`⌘\` 只展开）。回话按 `assistant()` 里的 `comments.replies` 认；批注、调整两样的清单各说各的，还没到手（包括没取到）时交 `ready: false`。一样清单第一次到手的数就是起点（那一次不算新事），之后有增加才说，一样没到手不耽误另一样；到手过又交 `ready: false`（断线重连）照上回的数算，接上来多出的是新的；换了文件重新定起点。
+- 收着的那一块不设 `hidden`，只淡出：`covered` 不变，内容一个像素不动。
+- 规矩在 `tuck.ts`，画法在 `mount.ts`。
 
 ## 让位
 
@@ -100,9 +121,11 @@ chrome.block('tune', { tabs, current, pick, content: (host) => { /* 画进 host 
 
 ## 滑动
 
-挂的时候说 `surface`：`canvas` 看内容元素上的手指，`scroll` 看里面最大那个滚动框和点空白，`manual` 自己调 `chrome.motion`。只在 iPhone 生效。
+只在 iPhone 生效，三种格式一条规矩：划过 8px，左上、右上、右下那一颗和底边上方那一句一起淡出，停下来不自己回来；点一下空处一起出来（只管出来，不管藏）。正用着工具时那一颗不藏，放下工具、点了「完成」、换了文件时一起出来。
 
-手机上点一下空白会藏和现来回换。能编辑的字（放光标）、按钮、链接、带 `data-opens`、`data-ca-keep` 的不算；别的点下去自己有用处的东西（勾选框、能点开的图、划了线的批注文字）带上 `data-ca-own`。只认得到元素：用 CSS 高亮画的线拦不住。
+挂的时候说 `surface`。`canvas`（白板）和 `scroll`（文档）的手指由外框自己看；点到的是不是空处，`scroll` 也由外框认，`canvas` 只有编辑器知道，由它叫 `chrome.motion.tapped()`。`manual`（跨框的网页）外框看不到，划了叫 `chrome.motion.swiped()`，点了空处叫 `tapped()`。
+
+文档里能编辑的字（放光标）、按钮、链接、带 `data-opens`、`data-ca-keep` 的不算空处；别的点下去自己有用处的东西（勾选框、能点开的图、划了线的批注文字）带上 `data-ca-own`。只认得到元素：用 CSS 高亮画的线拦不住。
 拖块里的 `input[type=range]`、`[role=slider]` 时外框自己知道；别处的滑杆调 `chrome.motion.hold(true / false)`。
 画在批注层（shadow root）里的滑杆也算别处：事件盾不让触摸传出来，要自己调。
 

@@ -5,12 +5,12 @@
 // - editor：{ page（入口页）, workers（Worker 清单，没有为 null）, global（编辑器挂在 window 上的名字） }，路径相对 view/；
 //   那个对象是 { mount(容器, 作用域) → 卸下, history?, comments?, modes?, steps? }，见 shell.mjs 的 setHistory、setComments、setModes、setSteps；
 // - capabilities：编辑器拿得到的能力（只给用得对的：文档、参数文件不给 db）；
-// - connect(ctx)：接上只有这种格式要的能力，回答 { 能力名: { capability, take(event), close(), stream? } }，ctx 为 { id, session, signal, comments, write, reportAs }（见 capabilities/index.mjs 的 connectFile）；
+// - connect(ctx)：接上只有这种格式要的能力，回答 { 能力名: { capability, take(event), close() } }，ctx 为 { id, path, session, target, signal, link, view, comments, write, unsent, reportAs }（见 capabilities/index.mjs 的 connectFile）；
 // - proposal?()：有可调面板的格式给：面板里这种格式自己的现成算法、路径判断、归一和说法（见 capabilities/proposals.mjs 的 `format`）；
 // - icon：首页列表里的图标，24×24 的一条线（svg path 的 d）；
 // - words：{ file（叫法）, one（「这块白板」） }；
 // - nameOf(path, title)：栏上的名字；titleOf(event)：快照、change 事件里的标题，和标题无关的事件回答 undefined；
-// - home（可选）：「全部文件」这一页（files-page.mjs）要的，没有它就不列在那一页：
+// - home（可选）：「全部文件」这一页（files-page.mjs）要的，没有它就不列在那一页，也不列进「最近改过的」：
 //   - typed：人会打的扩展名（小写，含登记的那个），和适配器的 home.typed 一致；
 //   - label（可选）：这一种在那一页上叫什么（切换、段名），不给就是 words.file；
 //   - look：一段里怎么摆，'cards'（缩略图）或 'rows'（文字行）；
@@ -20,10 +20,11 @@
 // - conflictNotice(event)：外部改动盖过没写回的改动时的提示；
 // - inspect({ path, documents })：打开时记进 trace 的东西；rendered：诊断里「画出来没有」这一项 { id, label, empty, look(trace) → { ok, detail } }。
 import { board } from './board.mjs';
+import { html } from './html.mjs';
 import { markdown } from './markdown.mjs';
 import { tune } from './tune.mjs';
 
-export const FORMATS = [board, markdown, tune];
+export const FORMATS = [board, markdown, html, tune];
 
 /** 路径对应的格式说明；扩展名不认得的回答 undefined。 */
 export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.endsWith(extension)));

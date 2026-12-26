@@ -9,11 +9,12 @@ import { proposalsFor } from '../../plugin/lib/proposals.mjs';
 import { baselineEnv } from './baseline.mjs';
 import { editorSource } from './editor.mjs';
 import { FILE, loadLib, startEnv } from './env.mjs';
+import { gates } from './gates.mjs';
 import { sleep, waitFor, workspaceOf } from './mock-coda.mjs';
 
 const page = (globalThis.__adoptPage = { session: null, keys: null });
 const EDITOR = 'whiteboard-editor/src/';
-const load = editorSource({
+const STUBS = {
   'ui/src/index': 'export const toast = { add() {} };',
   [`${EDITOR}services/session`]: 'export const session = () => globalThis.__adoptPage.session, maybeSession = session;',
   // 视角默认不动；测“让开再放回去”的用例给一个自己的替身（`globalThis.__adoptPage.viewport`）。
@@ -27,7 +28,8 @@ const load = editorSource({
   [`${EDITOR}services/storage-scope`]: 'export const boardScope = () => String(Math.random());',
   [`${EDITOR}tools/gesture`]: 'export const isGestureKey = () => false;',
   [`${EDITOR}lib/fonts`]: 'export const onBoardFontsLoaded = () => () => {};',
-});
+};
+const load = editorSource(STUBS);
 /** 按编号查一次采纳的请求。 */
 export const LOOKUP = /\/operations\/[^/]+$/;
 globalThis.window ??= new EventTarget();
@@ -37,11 +39,20 @@ export const panel = await load(`${EDITOR}collab/proposal-panel`);
 const format = await board.proposal();
 const { changeElements, useBoard } = await load(`${EDITOR}state/board`);
 const { useHistory } = await load(`${EDITOR}state/history`);
-const { liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
+const { boardVersion, liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
 export const core = await load('whiteboard-core/src/index');
+export const { surfaceRef } = await load(`${EDITOR}canvas/surface`);
 export const { useCamera } = await load(`${EDITOR}state/camera`);
 export const { useSelection } = await load(`${EDITOR}state/selection`);
-export { changeElements, useBoard };
+/** 报「正看着哪」的那一个；它带进来的批注层、画圈要页面，这里用不到。 */
+export const { sightNow } = await editorSource({
+  ...STUBS,
+  'editor-kit/src/focus/index': 'export const createPointed = () => null;',
+  [`${EDITOR}collab/comments`]: 'export const useComments = {};',
+  [`${EDITOR}collab/say-words`]: 'export const typedPick = () => null;',
+  [`${EDITOR}services/navigation`]: 'export const contentBounds = () => null, glideToReveal = () => {};',
+})(`${EDITOR}collab/focus`);
+export { boardVersion, changeElements, useBoard };
 
 // 同步只问字体载入没有；别处按“没有 document”走（文字宽度用估的）。
 const withDocument = (run) => {
@@ -73,14 +84,21 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
   // 带 start 的用例看面板清单（shelf），清单要批注清单：只有放面板的那一条。
   const comments = start ? { list: async () => [{ id: thread, status: 'open', anchor: '', label: '', location: {} }], onChange: () => () => {} } : null;
   const other = second && (await env.call('propose', { file: FILE, at, title: '另一块', controls, compute: second })).proposal;
-  const held = new Map(); // 地址以什么结尾（或者配得上的式子）→ { promise, before }
-  const holdOf = (path) => [...held].find(([end]) => (typeof end === 'string' ? path.endsWith(end) : end.test(path)))?.[1];
-  const limits = { attempt: 10_000, commit: 30_000 }; // 视图提交的时限（proposals.mjs），outage 时缩短
+  const held = gates((path, end) => (typeof end === 'string' ? path.endsWith(end) : end.test(path)));
+  const COMMIT = 30_000;
+  const limits = { attempt: 10_000, commit: COMMIT }; // 视图提交的时限（proposals.mjs），outage 时缩短
   let stuck = null; // 模块取面板时等它：提交到了，还没进队列
+  let lingering = null; // 写成了、改动也推给了页面，回答出模块之前等它（只管接下来的一笔）
   const slowed = () => {
     const proposals = proposalsFor(env.buffer, env.state);
-    const { get } = proposals;
+    const { get, adopted } = proposals;
     proposals.get = async (...given) => (await stuck, get(...given));
+    proposals.adopted = async (...given) => {
+      const wait = lingering;
+      lingering = null;
+      await wait;
+      return adopted(...given);
+    };
   };
   slowed();
   // 回答没了：请求出错，或者桥接层拿自己的 502 换掉了它（没有模块的错误码）。
@@ -105,14 +123,14 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
     if (path.endsWith('/commit')) sent += 1;
     if (LOOKUP.test(path)) asked += 1;
     if (lostFor?.test(path)) throw new TypeError('断开');
-    holdOf(path)?.arrived();
-    if (holdOf(path)?.before) await holdOf(path).promise;
+    const gate = held.arrive(path, init.signal);
+    await gate.before();
     if (out && /\/operations\/[^/]+$/.test(path)) {
       if (out.lookups === true) return lose(out);
       if (out.lookups === 'first') ((out.lookups = false), await out.gate.promise);
     }
     const answer = await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
-    await holdOf(path)?.promise;
+    await gate.after();
     if (forgotten && /\/(proposals|operations\/[^/]+)$/.test(path) && answer.ok) {
       const lost = (one) => ({ ...one, inputs: null, inputsUnreadable: true });
       const body = await answer.json();
@@ -126,8 +144,7 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
   let lostFor = null;
   let close = async () => {};
   t.after(async () => {
-    for (const { resolve } of held.values()) resolve();
-    held.clear();
+    held.open();
     await close();
     globalThis.fetch = realFetch;
   });
@@ -255,14 +272,24 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
         await waitFor(async () => {
           await doc.flush();
           const now = await snapshot();
-          const same = sync.caughtUp() && link.capability.version() === now.version && core.canonicalValuesEqual(Object.fromEntries(sync.documents()), Object.fromEntries(now.documents.map(({ path, data }) => [path, data])));
+          const stored = Object.fromEntries(now.documents.map(({ path, data }) => [path, data]));
+          const same = sync.caughtUp() && link.capability.version() === now.version && core.canonicalValuesEqual(Object.fromEntries(sync.documents()), stored);
+          // 垫着的便签被别人挪了：贴纸画着的先跟过去，过一两秒才存（live-board.ts）。没存完不算停下来，这一笔晚到会盖掉后面写的。
+          const place = (one) => [one?.x, one?.y, one?.on].map((value) => value ?? null);
+          const followed = doc.content().elements.every((one) => one.type !== 'sticker' || core.canonicalValuesEqual(place(one), place(stored[`elements/${one.id}`])));
           const { running, timer, learning, adopting, state } = panel.open ?? {};
-          return same && !running && !timer && !learning && !adopting && (state?.problem ?? null) === null;
+          return same && followed && !running && !timer && !learning && !adopting && (state?.problem ?? null) === null;
         }, '停下来', 8000);
       },
-      async turn(times) {
+      /**
+       * 拨到 `times`，等算完。和界面一样先记下拨过它：拨到的正是现在停的地方，也算拨过。
+       * 机器忙时「采纳之前的样子」一时读不到，面板先不画、读到了自己再算（late）：那还不算完，这时点「采纳」没有东西可交。
+       * `patient` 给假：读不到就不等了（网络正扣着，等不来），画没画出来调用的人自己看。
+       */
+      async turn(times, { patient = true } = {}) {
+        panel.open.touch(['times']);
         panel.open.set({ times });
-        await waitFor(() => !panel.open.running, '算完');
+        await waitFor(() => !panel.open.running && !(patient && panel.open.late), '算完');
       },
       adopt: () => panel.open.adopt(),
       /** 和界面拨控件一样：记下拨过哪几个，再改取值。 */
@@ -284,15 +311,7 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
   return {
     env, id, proposal, thread, docs, others, open, sleep,
     /** 扣住地址以这个结尾（或者配得上这个式子）的请求的回答，回答放行的函数。`before`：扣在到模块之前，放行时才去问。放行函数的 `reached` 在头一个被扣的请求发出时兑现。 */
-    hold(end, { before = false } = {}) {
-      const reached = Promise.withResolvers();
-      const gate = { ...Promise.withResolvers(), before, arrived: reached.resolve };
-      held.set(end, gate);
-      return Object.assign(() => {
-        if (held.get(end) === gate) held.delete(end);
-        gate.resolve();
-      }, { reached: reached.promise });
-    },
+    hold: held.hold,
     /** 地址配得上这个式子的请求都连不上（`null`：恢复）。 */
     block: (end) => (lostFor = end),
     /** 删掉面板挂着的那条批注。 */
@@ -314,6 +333,8 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
     },
     /** 提交到了模块，取面板（进队列之前）要等 `promise`。 */
     stick: (promise) => (stuck = promise),
+    /** 接下来的一笔提交写成了、改动也推给了页面，回答还没出模块：等 `promise`。 */
+    linger: (promise) => (lingering = promise),
     /** 采纳的取值从此读不出来（存大段文字的文件丢了）。 */
     forget: () => (forgotten = true),
     /** 交过几次提交（重交的也算）。 */
@@ -324,10 +345,10 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
      */
     outage(commits, { lookups = true, bridge = false } = {}) {
       const mine = (out = { commits, lookups, bridge, late: null, gate: Promise.withResolvers() });
-      const { commit } = limits;
-      if (commits !== 'through') limits.commit = 40;
+      // 前一次断线还没完就换一种断法（'through'）时，现在的是缩短过的，不能记下它拿来还原。
+      limits.commit = commits === 'through' ? COMMIT : 40;
       return {
-        over: () => ((out = null), mine.gate.resolve(), (limits.commit = commit)),
+        over: () => ((out = null), mine.gate.resolve(), (limits.commit = COMMIT)),
         /** 压着的提交这时才到模块；回答它写成了没有。 */
         deliver: async () => (await mine.late()).ok,
       };

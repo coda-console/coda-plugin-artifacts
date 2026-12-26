@@ -32,6 +32,8 @@ export interface Act {
   icon?: Icon;
   text?: boolean;
   on?: boolean;
+  /** 拿在手上的工具（形状、画笔、图片、指一处）：亮着就是正拿着，摆着它的那一条收起、滑动时都不走。光标所在的字是标题、粗体才亮的不是，不标。 */
+  tool?: boolean;
   /** 变灰。给一句话的，是为什么现在不能用：写在悬停提示里，也念给读屏。 */
   disabled?: boolean | string;
   /** 快捷键（⌘Z），写在 Mac 的悬停提示里。 */
@@ -60,6 +62,8 @@ export interface Opener {
   label: string;
   icon: Icon | { swatch: string };
   on?: boolean;
+  /** 同 {@link Act.tool}。 */
+  tool?: boolean;
   /** 打开时现问。开着的时候，里面办完一件事、或这一条重交了，再问一次照新的画（同一个 id 的 `Custom` 不重画）。 */
   rows(): Rows;
   /** 摆在面上：开层的同时办。iPhone 的 ＋ 里、被收进别的层时：只办这件，不开层。 */
@@ -117,14 +121,30 @@ export type BlockId = 'tune' | 'comments';
 export interface Block {
   tabs?: { id: string; label: string; done?: boolean; fresh?: boolean }[]; current?: string; pick?(id: string): void; content: Mount; avoid?(): Rect | null;
 }
-/** 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。 */
-export interface Assistant { tune: { count: number; fresh: boolean } | null; comments: { count: number } }
+/**
+ * 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。
+ * 两样的 `ready`：清单到手没有；`false` 时那一样的数还不是真的，不给就当到手了。两样各等各的：第一次到手的数是起点（那一次不算收着时新来的），
+ * 之后有增加才算；到手过又交 `false`（断线重连）照上回的数算。换了文件重新定起点。
+ */
+export interface Assistant {
+  tune: { count: number; fresh: boolean; ready?: boolean } | null;
+  /**
+   * `count`：开着几条。`replies`：助手一共回了几句，收着时照它说「助手回了一句」；不给就照条数。
+   * `latest`：打开助手最后回的那一条（和点它的标记一样），只回了一句时点「看看」用它。开出来了回 `true`；
+   * 整份的批注没有气泡可开、找不到那一条回 `false`。不给或回 `false` 就开全部批注。
+   */
+  comments: { count: number; ready?: boolean; replies?: number; latest?(): boolean };
+}
 
 /** 名字那一层里的版本。数据出自宿主的 history，由编辑器连「看那一版」一起交。 */
 export interface Versions { rows: { id: string; time: string; who: string; what?: string }[]; current: string | null; view(id: string | null): void }
 /** 宿主给的：文件、有没有出事、最近改过的。`open`、`browse` 由宿主去换文件。 */
 export interface FileFacts {
-  name: string; path: string; problem?: { text: string; retry?(): void }; recent: { name: string; path: string }[]; open(path: string): void; browse(): void;
+  name: string; path: string;
+  /** 名字旁的一句。`standing`：一直在的（网上的素材没载入、只能看）；不给的是要人办的（没存上、没送到），不跟着滑动藏。 */
+  problem?: { text: string; retry?(): void; standing?: boolean }; recent: { name: string; path: string }[]; open(path: string): void; browse(): void;
+  /** 别的会话里留下的批注和版本，等人点一下接过来：版本下面的一行。没有 `go` 就只有字（刚才没接上的原因）；`busy`：正在接，点不动。 */
+  carry?: { text: string; go?(): void; busy?: boolean };
   /** 点链接换过来的：名字前面放 ‹，回到原来那个。由客户端画返回的（iPhone）不给。 */
   back?: { name: string; go(): void };
 }
@@ -141,7 +161,7 @@ export interface ChromeOptions {
    * 编辑器自己样式里的断点（页边距等）跟它的宽度走（容器查询），不跟视口。
    */
   content: HTMLElement;
-  /** 滑动隐藏怎么看出来：`canvas` 看它上面的手指；`scroll` 看它里面的滚动和点空白；`manual` 自己调 `motion`（跨框的网页）。 */
+  /** 滑动隐藏怎么看出来（手指划过了都由外框看）：`canvas` 点到空处由编辑器叫 `motion.tapped()`；`scroll` 点空处也由外框看；`manual` 外框看不到手指，全靠 `motion`（跨框的网页）。 */
   surface: 'canvas' | 'scroll' | 'manual';
   file: Watched<FileFacts>;
   /** 临时的一块停下面时最多占页面高的几成，和平常的不一样才给（参数页的「调整」六成：打开就是来拖的）。 */
@@ -153,11 +173,24 @@ export interface ChromeOptions {
    * 没有，宽的时候照旧弹成页内的小窗，窄的时候底中说一句。
    */
   popOut?(): Promise<boolean>;
+  /** 调整停右边以后，内容至少要留多宽；留不出就停下面。全部批注不受它管。 */
+  tuneKeeps?: number;
+  /**
+   * 人是不是把左上、右上、底边整套收起了（只有 Mac 能收，iPhone 上不读不写），记在哪由宿主管：`get` 要当场答得出（画第一帧就照它），
+   * 人收起、展开时叫 `set`；网页自己让开的不叫。不给就只记在内存里。
+   */
+  tucked?: {
+    get(): boolean; set(next: boolean): void;
+    /** iPhone 第一次按「收起」时问：这台设备还没说过「点空白处就回来」就回答真，并记下说过了。 */
+    hint?(): boolean;
+  };
 }
+
 
 export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string };
 /** 现在开着什么。同时最多一层、一块。 */
-export interface ChromeState { layer: Layer | null; block: BlockId | null; popped: boolean; reviewing: boolean; away: boolean }
+/** `away`：iPhone 上藏着。`tucked`：Mac 上整套收着；正在指的编辑器看到它变成收着就把指放下。 */
+export interface ChromeState { layer: Layer | null; block: BlockId | null; popped: boolean; reviewing: boolean; away: boolean; tucked: boolean }
 /**
  * `covered`：浮着的东西压住内容元素的四边各多少（「看全部」、正文留白用它）。内容元素大小变了以后不替编辑器挪画面：
  * 订这一项的要自己把正在弄的那样东西、光标挪进看得见的地方。
@@ -168,7 +201,7 @@ export interface Layout { wide: boolean; dock: 'none' | 'right' | 'bottom' | 'fl
 /**
  * 外框画的按钮不抢焦点（正在打的字、键盘都留着），根上带 `data-wb-chrome`。
  * Esc：有层或块开着时外框先收最上面的一样并吃掉这一下；没有才轮到编辑器。点旁边：收掉层，这一下照样落到内容上（选中、放光标），
- * 但不再算一次「点空白」：手机上收层的那一点不切换藏和现。
+ * 手机上收层的那一点点的是空处时，藏着的四角也跟着出来。
  */
 export interface Chrome {
   bottom(bar: Bottom | null): void;
@@ -182,6 +215,8 @@ export interface Chrome {
   /** 右键、长按：在那一点平铺一层。里面办完一件事还开着的，再问一次 `rows()`。 */
   menu(at: { x: number; y: number }, rows: () => Rows): void;
   assistant(counts: Assistant): void;
+  /** 底边上方一直留着的一句，可以带一颗按钮。iPhone 上跟着滑动藏。底中一闪的那句（`hint`）来了，摆在它上面。 */
+  notice(note: { text: string; act?: Act } | null): void;
   block(id: BlockId, block: Block | null): void;
   /** 常驻在右边的一列（图片的图层和属性）；有它时临时的一块停下面。 */
   side(panel: { width: number; content: Mount } | null): void;
@@ -198,7 +233,13 @@ export interface Chrome {
   changed(): void;
   /** 底中一闪的一句（缩放以后的「45% · 看全部」）。 */
   hint(text: string, run?: () => void): void;
-  motion: { finger(phase: 'down' | 'move' | 'up', x: number, y: number): void; scrolled(top: number, max: number): void; hold(held: boolean): void };
+  /**
+   * 人在怎么用内容。iPhone 上：`swiped` 手指划过了 8px，四角藏起来；`tapped` 点了一下空处，藏着的一起出来；`hold` 正拖着别处的滑杆。
+   * Mac 上：`aside` 正在指的时候左上、右上让开，底边留着；放下回到之前的样子。叫在另一种设备上什么也不做。
+   */
+  motion: { swiped(): void; tapped(): void; hold(held: boolean): void; aside(on: boolean): void };
+  /** Mac 上收和放（和 ⌘\ 一样）：焦点在别的框里（网页）时，那一头按的键由编辑器转到这里。iPhone 上什么也不做。 */
+  toggleTucked(): void;
   state: Watched<ChromeState>;
   layout: Watched<Layout>;
   destroy(): void;

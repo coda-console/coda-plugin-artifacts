@@ -1,0 +1,21 @@
+{
+  "name": "coda-artifacts-html-editor-build",
+  "private": true,
+  "description": "构建网页编辑器（scripts/build-editor.mjs）用的第三方依赖。和白板、文档的分开锁，改一边不动别的。不是插件清单，Coda 安装插件时不会装这些。",
+  "type": "module",
+  "dependencies": {
+    "@base-ui/react": "1.8.0",
+    "@fontsource-variable/inter": "5.3.0",
+    "clsx": "2.1.1",
+    "dompurify": "3.5.2",
+    "lucide-react": "1.65.0",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "zustand": "5.0.10"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.3",
+    "tailwindcss": "4.3.3",
+    "vite": "7.3.8"
+  }
+}

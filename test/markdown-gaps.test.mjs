@@ -392,27 +392,48 @@ test('写成之后挪某条批注时出错：仍回答写成了，结果里说�
   assert.equal(stored.start, next.indexOf(QUOTE));
 });
 
-for (const [name, refused] of [['自己的一条', ['乙']], ['别人的一条', ['甲']], ['自己的和别人的都坏', ['甲', '乙', '丙']]]) {
-  test(`写成之后批注的新位置存不上（${name}）：列进 anchorFailures，别的照常挪，正文算写成`, async (t) => {
-    const env = await start(t, '# 方案\n\n甲：第一轮\n整份覆盖会丢字。\n\n乙：第一轮\n写之前核对版本。\n\n丙：第一轮\n合并时按行对齐。\n');
-    const ids = { 甲: await env.comment('整份覆盖会丢字。'), 乙: await env.handOut(QUOTE), 丙: await env.comment('合并时按行对齐。') };
-    const anchorOf = async (one) => (await env.comments.thread(env.id, ids[one])).location.text;
-    const before = { 甲: await anchorOf('甲'), 乙: await anchorOf('乙'), 丙: await anchorOf('丙') };
-    const bad = refused.map((one) => ids[one]);
-    const { move } = env.comments;
-    t.mock.method(env.comments, 'move', (id, thread, ...rest) => (bad.includes(thread) ? Promise.reject(new Error('账写不进去')) : move(id, thread, ...rest)));
-    const warned = t.mock.method(console, 'warn', () => {});
-    await env.read();
-    // 每条引文的上一行改一下：前文变了，三条的锚都要存。自己那条的引文也改。
-    const done = await env.write({ item: `${ids.乙}#1`, edits: [...['甲', '乙', '丙'].map((one) => ({ old: `${one}：第一轮`, new: `${one}：第二轮` })), { old: QUOTE, new: '写之前先核对一遍版本。' }] });
-    assert.equal(done.written, true);
-    assert.match(await env.text(), /丙：第二轮/);
-    const byThread = (list) => [...list].sort((a, b) => a.thread.localeCompare(b.thread));
-    assert.deepEqual(byThread(done.anchorFailures ?? []), byThread(bad.map((thread) => ({ thread, message: '账写不进去' }))));
-    for (const thread of bad) assert.equal(warned.mock.calls.filter((call) => String(call.arguments[0]).includes(thread)).length, 1);
-    // 存不上的账上照旧，别的都存了新位置；自己那条没记上时照实说，不说跟过去了。
-    for (const one of ['甲', '乙', '丙']) (refused.includes(one) ? assert.deepEqual : assert.notDeepEqual)(await anchorOf(one), before[one]);
-    const kept = locate(await env.text(), before.乙);
-    assert.equal(done.anchor.status, refused.includes('乙') ? (kept ? 'kept' : 'detached') : 'followed');
+// 位置换成新写法（comments.mjs 的 renew）：盘上的账是旧版本写的、旧版本又用过一阵的。
+const SAME = ['甲', '乙', '丙'].map((name) => `- ${name}：发布前先备份。`).join('\n');
+const nth = (text, name) => text.indexOf('发布前先备份', text.indexOf(name));
+/** 重启一次，中间把盘上的账改成 `change` 说的样子。 */
+const reledger = async (env, change) => {
+  const path = join(env.state, 'files', env.id, 'comments.json');
+  await env.buffer.close();
+  const book = JSON.parse(await readFile(path, 'utf8'));
+  change(book);
+  await writeFile(path, JSON.stringify(book));
+  await env.restart();
+  await env.buffer.open({ session: 's1', path: NAME });
+  return (await env.comments.list(env.id)).threads.map((one) => one.location.text);
+};
+
+test('旧版本写的位置落在后面几版：在账照的那一版里认一次，再照记录一版一版走到现在', async (t) => {
+  const env = await start(t, `开头。\n${SAME}\n`);
+  await env.comment('- 乙：发布前先备份');
+  const old = makeAnchor(await env.text(), nth(await env.text(), '乙'), nth(await env.text(), '乙') + 6);
+  await env.person((text) => `前面加的。\n${text}`);
+  const { version } = await env.buffer.snapshot(env.id);
+  await env.person((text) => text.replace('- 乙：发布前先备份。', '- 乙：发布前先演练。'));
+  // 旧版本的位置不涨：照的是第 `version` 版，start 还是留话时的。
+  const [now] = await reledger(env, (book) => { book.followed = version; book.threads[0].location.text = old; });
+  const text = await env.text();
+  assert.deepEqual([now.quote, now.start], ['发布前先演练', text.indexOf('发布前先演练')]);
+});
+
+test('换回旧版本用过一阵再升上来：没跟的那几版不算，旧账上的 `at` 对不上就照引文重新认；认不准的原样留着', async (t) => {
+  const env = await start(t, `开头。\n${SAME}\n`);
+  const ids = [await env.comment('- 丙：发布前先备份'), await env.comment('开头')];
+  const before = await env.text();
+  await env.person(`又一段。\n${before.replace('开头。\n', '')}`);
+  const stale = { ...makeAnchor(before, before.indexOf('- 丙'), before.indexOf('- 丙') + 10), at: { soft: true, was: [['3:abc', 0, 3, 0]] } };
+  const lost = makeAnchor(before, 0, 2);
+  const [now, gone] = await reledger(env, (book) => {
+    delete book.followed;
+    book.threads = ids.map((id, n) => ({ ...book.threads.find((one) => one.id === id), location: { text: [stale, lost][n] } }));
   });
-}
+  const text = await env.text();
+  assert.deepEqual([now.start, now.at], [text.indexOf('- 丙'), undefined]);
+  assert.deepEqual([gone.quote, gone.start], ['开头', 0]);
+  await env.person((all) => all.replace('- 丙：发布前先备份', '- 丙：先备份'));
+  assert.equal((await env.comments.list(env.id)).threads.find((one) => one.location.text.quote.includes('丙')).location.text.quote, '- 丙：先备份');
+});

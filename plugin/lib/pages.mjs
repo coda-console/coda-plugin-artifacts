@@ -1,28 +1,59 @@
-// 放进客户端隔离框里跑的网页（白板里的网页卡片）：起跑之前核对内容，记一笔，给出地址；框来取的时候给出文件里的那一份。见 docs/module-api.md 第 9 节。
+// 放进客户端隔离框里跑的网页（白板里的网页卡片、整页打开的网页）：起跑之前核对内容，记一笔，给出地址；框来取的时候给出文件里的那一份。见 docs/module-api.md 第 9 节。
 //
 // 框的内容由客户端来取（只有地址，没有请求头和请求体），所以地址就是「哪个文件、哪一处、哪一份」：
-//   /files/<编号>/cards/<元素>/<指纹>/index.html    现在的这一份，内容的指纹是它才给
+//   /files/<编号>/cards/<元素>/<指纹>/index.html    卡片现在的这一份，内容的指纹是它才给
 //   /files/<编号>/cards/<元素>/<版本>/index.html    那一版里的（版本是纯数字，指纹固定 22 个字，两样不会混）
-// 网页所在的文件夹和它下面的一切，客户端都放给框里的网页问，所以这个文件夹里除了这一份网页什么都没有，也不挨着别的路由。
+//   /files/<编号>/page/<指纹或版本>/index.html      整个文件就是一份网页的，规矩一样
+//   /files/<编号>/page/<指纹或版本>/<相对路径>      它旁边的样式、脚本、图片、字体（html/beside.mjs），给的总是现在的
+// 网页所在的文件夹和它下面的一切，客户端都放给框里的网页问，所以这个文件夹里除了这一份网页（整页的还有旁边的文件）什么都没有，也不挨着别的路由。
 //
-// 给出去的那一份多一段引导脚本（vendor/open-artifacts 的 editor-kit/src/frame/boot.ts，页面用同一份源码），文件不动。
+// 给出去的那一份多一段引导脚本（vendor/open-artifacts 的 editor-kit/src/frame/boot.ts，页面用同一份源码），文件不动；
+// 整页的另给每个开始标签加上编号（html/stamp.mjs），引导脚本多带一段「框里的手」。
 // 哪个文档里有网页、排在它前面的样式，由格式适配器的 page 说；不认识白板。
+import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { readMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { checkVersion, documentAt, readHistory } from './history.mjs';
-import { pageKey, withBoot } from './oa/board-core.mjs';
+import { readBeside } from './html/beside.mjs';
+import { stampPage } from './html/stamp.mjs';
+import { HAND_SCRIPT, pageKey, wholeKey, withBoot } from './oa/board-core.mjs';
 
 const VERSION = /^\d{1,15}$/;
+const WHICH = /^(?:\d{1,15}|[0-9a-z]{22})$/;
 const gone = () => new BufferError('not_found', '没有这份网页');
+/** 加好编号的整页最多留这么多字节（一份网页最大 8 MB，加上编号还要长一些）。 */
+const STAMPED_BYTES = 32 * 1024 * 1024;
 
-/** `cards`：起跑记录（cards.mjs）。 */
-export function createPages({ buffer, state, cards }) {
-  /** 文件 `file` 里 `card` 这一处现在的（或 `version` 那一版的）网页 { text, style }，没有为 null。编号、版本不对抛 not_found。 */
+/** 最近用过的几份，按字节封顶：`(指纹, 怎么做)` 留着的直接给，没有的做一次留下。刚要的这一份超了顶也留着。 */
+export function recent(limit) {
+  const kept = new Map();
+  let bytes = 0;
+  return (key, make) => {
+    let body = kept.get(key);
+    if (body === undefined) {
+      body = Buffer.from(make());
+      bytes += body.length;
+    } else kept.delete(key);
+    kept.set(key, body);
+    for (const [old, value] of kept) {
+      if (bytes <= limit || old === key) break;
+      kept.delete(old);
+      bytes -= value.length;
+    }
+    return body;
+  };
+}
+
+/** `frames`：起跑记录（frames.mjs）。 */
+export function createPages({ buffer, state, frames }) {
+  // 加编号要把整份解析一遍：内容没变（指纹一样）的，框再来取、重新载入都用上回的。
+  const stamped = recent(STAMPED_BYTES);
+  /** 文件 `file` 里 `card` 这一处（不给是整页）现在的（或 `version` 那一版的）网页 { text, key, style }，没有为 null。编号、版本不对抛 not_found。 */
   async function read(file, card, version) {
     const { page } = formatOf((await readMeta(state, file)).path);
-    if (!page || typeof card !== 'string') return null;
-    const path = page.path(card);
+    const path = page && (card === undefined || typeof card === 'string') ? page.path(card) : null;
+    if (path === null) return null;
     let document;
     if (version === undefined) document = await buffer.document(file, path);
     else {
@@ -31,23 +62,32 @@ export function createPages({ buffer, state, cards }) {
       document = await documentAt(state, file, version, path, log);
     }
     const text = document ? page.text(document) : null;
-    return text === null ? null : { text, style: page.style };
+    return text === null ? null : { text, key: card === undefined ? wholeKey(file, text) : pageKey(text), style: page.style };
   }
+  /** 地址里说的那一份；不是它就 not_found。 */
+  async function asked(file, card, which) {
+    const version = VERSION.test(which) ? Number(which) : undefined;
+    const page = await read(file, card, version);
+    if (page === null || (version === undefined && page.key !== which)) throw gone();
+    return page;
+  }
+  const answerWith = (body) => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
   return {
     /**
-     * 页面 `run` 要跑 `file` 里 `card` 这一处、指纹是 `key` 的网页（看旧版本时带 `version`）。
+     * 页面 `run` 要跑 `file` 里 `card` 这一处（不给是整页）、指纹是 `key` 的网页（看旧版本时带 `version`）。
      * 和文件里的不一样（还没存上，刚好又改了，或这一处没了）答 { go: false, changed: true }，不记，也不算卡住；
-     * 一样的才去记一笔（cards.mjs 的 start），记到了答 { go: true, path }，path 是网页的地址（服务里的路径）。
+     * 一样的才去记一笔（frames.mjs 的 start），记到了答 { go: true, path }，path 是网页的地址（服务里的路径）。
      */
     async start({ file, card, version, ...ask }) {
       if (version !== undefined && !(Number.isSafeInteger(version) && version > 0)) throw new BufferError('invalid', 'version 应为版本号');
       const page = await read(file, card, version);
-      if (page === null || pageKey(page.text) !== ask.key) return { go: false, changed: true };
-      const answer = await cards.start(ask);
-      return answer.go ? { ...answer, path: `files/${file}/cards/${encodeURIComponent(card)}/${version ?? ask.key}/index.html` } : answer;
+      if (page === null || page.key !== ask.key) return { go: false, changed: true };
+      const answer = await frames.start(ask);
+      const place = card === undefined ? 'page' : `cards/${encodeURIComponent(card)}`;
+      return answer.go ? { ...answer, path: `files/${file}/${place}/${version ?? ask.key}/index.html` } : answer;
     },
-    /** 框来取：`rest` 是地址里 cards 之后的几段（没解码）。不是这一份的一律 not_found。 */
-    async answer(file, rest) {
+    /** 框来取卡片：`rest` 是地址里 cards 之后的几段（没解码）。不是这一份的一律 not_found。 */
+    async card(file, rest) {
       const [card, which, name] = rest;
       if (rest.length !== 3 || name !== 'index.html') throw gone();
       let id;
@@ -56,10 +96,26 @@ export function createPages({ buffer, state, cards }) {
       } catch {
         throw gone();
       }
-      const version = VERSION.test(which) ? Number(which) : undefined;
-      const page = await read(file, id, version);
-      if (page === null || (version === undefined && pageKey(page.text) !== which)) throw gone();
-      return new Response(withBoot(page.text, { style: page.style }), { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+      const { text, style } = await asked(file, id, which);
+      return answerWith(withBoot(text, { style }));
+    },
+    /**
+     * 框来取整页，或它旁边的文件：`rest` 是地址里 page 之后的几段（没解码），`signal`：客户端不要了就停。
+     * 旁边的文件不看指纹是不是现在这一份：网页改过、画面当场换上的，框还是原来那个地址，后来才要的图片照样得给。
+     */
+    async whole(file, rest, signal) {
+      const [which, ...path] = rest;
+      if (path.length === 1 && path[0] === 'index.html') {
+        const { text, key } = await asked(file, undefined, which);
+        return answerWith(stamped(key, () => withBoot(stampPage(text), { hand: HAND_SCRIPT })));
+      }
+      if (path.length === 0 || !WHICH.test(which)) throw gone();
+      const meta = await readMeta(state, file);
+      const { page } = formatOf(meta.path);
+      if (!page || page.path(undefined) === null) throw gone();
+      const found = await readBeside({ file: join(meta.checkout, meta.path), path: path.join('/'), signal });
+      if (!found) throw gone();
+      return new Response(found.body, { headers: { 'content-type': found.type, 'content-length': String(found.size), 'cache-control': 'no-store' } });
     },
   };
 }

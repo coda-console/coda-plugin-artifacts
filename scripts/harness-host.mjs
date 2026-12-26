@@ -52,7 +52,7 @@ if(data.codaView==='event'){if(data.name==='message'){window.dispatchEvent(new M
 document.addEventListener('DOMContentLoaded',()=>call('ready').catch(()=>{}),{once:true});
 const realFetch=window.fetch.bind(window),service='coda-view://service/';
 window.fetch=(input,init)=>realFetch(typeof input==='string'&&input.startsWith(service)?${JSON.stringify(origin + '/service/')}+input.slice(service.length):input,init);
-window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:${JSON.stringify(view)},float:${float},args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},
+window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:${JSON.stringify(view)},float:${float},args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},context:Object.freeze({session:${JSON.stringify(session)},args:${JSON.stringify(args)},project:null,composer:true,opening:1}),
 postMessage:message=>call('post',{message:message??null,machine:null}),toolbar:items=>call('toolbar',{items}),header:value=>call('header',{value:value??null}),close:()=>call('close'),${embed}open:target=>call('open',target&&typeof target==='object'?{target}:{url:String(target)}),back:path=>call('back',{path:path??[]}),layout:value=>call('layout',value),place:rect=>call('place',{rect:rect??null}),screens:()=>call('screens'),copy:text=>window.__harnessBridgeCopyFails?Promise.reject(new Error('测试台让桥的 copy 失败')):call('copy',{text:String(text)}),
 getState:()=>state,setState:value=>{state=value;return call('state',{value:value??null});},on:(name,f)=>{listeners.set(name,[...(listeners.get(name)??[]),f]);}});})();`;
 
@@ -178,7 +178,8 @@ export async function relay(body, res, { holdOver = null, flushIgnored = () => f
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      const ping = Buffer.from(value).toString('utf8') === PING;
+      const text = Buffer.from(value).toString('utf8');
+      const ping = text === PING || /^\{"type":"ping","at":\d+\}\n$/.test(text); // 连上时的第一个带着位置
       const heartbeat = ping && afterPing;
       afterPing = ping;
       if (held && sameTask) {

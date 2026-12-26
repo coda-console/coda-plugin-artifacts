@@ -42,13 +42,9 @@ export async function fixesChecks(h) {
   const finger = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }, input());
   const mouse = (type, x, y, more = {}) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, ...more }, input());
   const move = (x, y) => cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, input());
-  /** 点一下（手机：手指点）。`modifiers`：带着键点。 */
+  /** 点一下（手机：手指点）。`modifiers`：带着键点。按下、抬起连着发：等按下的回执再抬，机器忙时过了 450 毫秒就成了长按。 */
   const tap = async ({ x, y }, modifiers = 0) => {
-    if (IOS) {
-      await finger('touchStart', x, y);
-      await finger('touchEnd');
-      return;
-    }
+    if (IOS) return void (await Promise.all([finger('touchStart', x, y), finger('touchEnd')]));
     await move(x, y);
     await mouse('mousePressed', x, y, { modifiers });
     await mouse('mouseReleased', x, y, { modifiers });

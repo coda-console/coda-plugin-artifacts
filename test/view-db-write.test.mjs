@@ -604,6 +604,8 @@ for (const [when, limitMs, gaveUp] of [['视图已经放弃、编辑器等着原
       page.type('e3', { text: '结果不明的' });
       page.live.flush();
       await waitFor(() => (gaveUp ? page.reported.some((event) => event.type === 'write-failed') : wire.tried.length > 0), '前一批结果不明');
+      // 发出去了不等于进了模块：机器忙时模块还没执行，助手先改，晚到的那一笔就盖在上面。
+      if (how === 'landed') await waitFor(async () => (await d.now('e3')).text === '结果不明的', '前一批进了模块');
       if (byAgent) await d.agent('e3', { text: '助手后改' });
       page.type('e4', { text: '排在后面的' });
       page.unsent.discard(d.id, { aside: true });
@@ -627,7 +629,8 @@ for (const [when, limitMs, gaveUp] of [['视图已经放弃、编辑器等着原
 
 test('结果不明时选了放弃、重新打开被挡：原来的编号接着再交，排在后面的也交上，各写一次', { timeout: 20_000 }, async (t) => {
   const d = await desk(t);
-  const page = await d.open('s1', { attemptMs: 60, limitMs: 150 });
+  // 接通以后那几笔要写得进去：时限给足（断着的时候请求当场就失败，只有放弃前多等这一会儿）。
+  const page = await d.open('s1', { attemptMs: 1000, limitMs: 1000 });
   const wire = cutE3('never');
   page.type('e3', { text: '结果不明的' });
   page.live.flush();
@@ -888,18 +891,21 @@ test('送到时内容已经一样的那一批，回答丢了、模块重启、�
   const page = await d.open('s1', { attemptMs: 100, limitMs: 120 });
   const inner = globalThis.fetch;
   let first = null;
+  let lost = false;
   globalThis.fetch = async (url, init) => {
     const body = init?.body && String(url).endsWith('/write') ? JSON.parse(init.body) : null;
     if (first || !body?.origin?.startsWith('view-')) return inner(url, init);
     first = body;
     await d.agent('e3', { text: '两边写成一样' });
     const version = await d.version();
-    assert.equal((await (await inner(url, init)).json()).version, version, '这一批没产生版本');
+    // 不带中止信号：机器慢时走到这里页面已经等过了时限，这一批照样要进模块。
+    assert.equal((await (await inner(url, { ...init, signal: undefined })).json()).version, version, '这一批没产生版本');
+    lost = true;
     throw new TypeError('Failed to fetch'); // 回答丢了
   };
   page.type('e3', { text: '两边写成一样' });
   page.live.flush();
-  await waitFor(() => first !== null, '第一次发出');
+  await waitFor(() => lost, '第一次写完、回答丢了'); // 只等「发出」不够：模块可能先重启、助手先后写，这一批才头一回到
   await d.restart();
   await d.agent('e3', { text: '助手后写' });
   await waitFor(() => page.reported.some((event) => event.type === 'write-end'), '重发得到回答');
@@ -1194,10 +1200,12 @@ test('两个会话各开一页：各补各的；别页带着的旧底子早就�
   const two = await d.open('s2'); // 载入时看到甲还没交上的那一条
   await recovered(two, 0);
   await one.live.flush(); // 甲的交上了
+  d.net.hold = () => 'lost'; // 乙这一批送不到：机器忙时它会赶在页面没了之前自己交上，就没有要补的了
   two.type('e4', { text: '乙改的' });
   await waitFor(() => d.client.entries().length === 2, '乙存的时候原样带着甲的');
   one.die();
   two.die();
+  d.net.hold = null;
   await d.agent('e3', { text: '助手后来改的' });
   const [first, second] = [await d.open('s1'), await d.open('s2')];
   await recovered(first);
@@ -1566,6 +1574,8 @@ test('随机：人改、助手改（前一批还在路上时、补交到一半�
       else await new Promise((resolve) => setTimeout(resolve, 80)); // 没给信号就没了：平时存的那份顶上
       await new Promise((resolve) => setTimeout(resolve, int(20)));
       page.die();
+      // 旧页面发出去、还在路上的写先进模块：之后助手改的才是「后写的」。机器忙时它们会拖到助手后面。
+      await waitFor(() => d.net.writing === 0, `种子 ${seed} 第 ${round} 轮：旧页面送完`);
       d.net.unmute?.();
       d.net.mute = null;
       d.net.down = false;
@@ -1738,7 +1748,6 @@ for (const step of ['问', '取', '写', null]) {
 const [HANG_FIRST, HANG_LAST] = (process.env.UNSENT_HANG_SEEDS ?? '1-25').split('-').map(Number);
 test('随机：补交的任意一次请求都可能悬挂（没到模块、写进去了没回答、中止之后才写进去），补到一半可能又关了：每处改动最多写进去一次，不是在模块里就是还留在格子里，助手后写的不盖掉', { timeout: 30_000 + (HANG_LAST - HANG_FIRST) * 2000 }, async (t) => {
   const seen = { hangs: 0, landed: 0, late: 0, gaveUp: 0, closed: 0, restored: 0, stuck: 0 };
-  const quick = { attemptMs: 40, readMs: 40, recoverRetryMs: [1, 3] };
   const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const cleanups = [];
   const clean = async () => {
@@ -1786,7 +1795,11 @@ test('随机：补交的任意一次请求都可能悬挂（没到模块、写�
       return { landed, last, kept };
     };
 
+    const opening = performance.now();
     const page = await d.open();
+    // 到点放弃是考点，时限要短；但好好的请求不能也到点：平常 40 毫秒，模块回答得慢（机器忙）就按打开这一页花的时间放宽。
+    const limit = Math.max(40, Math.round(2 * (performance.now() - opening)));
+    const quick = { attemptMs: limit, readMs: limit, recoverRetryMs: [1, 3] };
     for (let more = 1 + int(4); more > 0; more -= 1) {
       const name = pick(['e3', 'e4', 'e5', 'n1']);
       const field = name === 'n1' ? 'text' : pick(['text', 'x']);
@@ -1844,7 +1857,7 @@ test('随机：补交的任意一次请求都可能悬挂（没到模块、写�
         await waitFor(() => {
           const now = d.net.writes.length + d.net.reasons.length;
           if (now !== count || d.net.hung > 0) [count, since] = [now, performance.now()];
-          return next.told.length > 0 || (round > 0 && performance.now() - since > 60);
+          return next.told.length > 0 || (round > 0 && performance.now() - since > limit + 20);
         }, `种子 ${seed}：补交有个结果\n${trace.join('\n')}`);
         if (next.told.length === 0) seen.gaveUp += 1;
         trace.push(next.told.length > 0 ? `补完：${JSON.stringify(next.told[0].restored)}，对不上 ${next.told[0].stuck?.steps.length ?? 0}` : '没补成');
@@ -1853,6 +1866,7 @@ test('随机：补交的任意一次请求都可能悬挂（没到模块、写�
       }
       d.net.asked = d.net.read = null;
       next.die();
+      await waitFor(() => d.net.writing === 0, `种子 ${seed}：这一页送完`);
       await check('关了');
       if (int(2) === 0) await Promise.all(d.net.late);
     }

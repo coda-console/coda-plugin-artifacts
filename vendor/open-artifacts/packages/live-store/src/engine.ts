@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。没确认的改动经传输层可选的 unsent 交给宿主留底。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。一批没收到回答（结果不明）时不拆回待发：按原样再交（传输层认得是同一批），直到有明确答复；它等着再交时不发新的批，之后的改动排在它后面。传输层说确定没写进去的（notWritten）不算结果不明，照常拆回待发。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：快照加 parked，列出搁置、不再重试的文档（撤销后随之消失），供宿主显示。没确认的改动经传输层可选的 unsent 交给宿主留底。加 caughtUp：手里的文档是不是已经含着听说过的全部改动（重连后重读期间不是）。写入的回答、重新载入的结果套上之前，先记下还没记的本地改动。一处改动里只有合在一起才有意义的几个字段一起写（编解码器可选的 together）。元数据里的先后（一整份的字段，编解码器的 order）不拿旧的一整份盖上去：别人换过就在现在的先后上重排，重读期间先不发，不写也一样的不写。一批没收到回答（结果不明）时不拆回待发：按原样再交（传输层认得是同一批），直到有明确答复；它等着再交时不发新的批，之后的改动排在它后面。传输层说确定没写进去的（notWritten）不算结果不明，照常拆回待发。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The live sync engine: keeps a value in step with a document store (a
  * board: one document per element plus a few board records; a dashboard:
@@ -148,6 +148,13 @@ export interface LiveCodec<T, C = unknown> {
   replaceOnly(path: string): boolean;
   /** Why a document may not be written (too large…), or `undefined`. */
   refuse(path: string, value: unknown, totalBytes: number): string | undefined;
+  /**
+   * The patch written for a change of one document from `base` to `target`:
+   * `patch` (what differs) with any fields that only mean something together,
+   * so that what others did to one of them meanwhile does not leave half of
+   * each.
+   */
+  together?(base: DocumentValue, target: DocumentValue, patch: DocumentValue): DocumentValue;
   /** Keeps unchanged parts of `previous` in `next` (identity); returns `previous` when equal. */
   share?(previous: T, next: T): T;
   /**
@@ -346,8 +353,8 @@ export const LIVE_MESSAGES = {
   busy: '存储服务繁忙。你的改动仍保留在当前页面，服务恢复后会自动同步。',
   saving: '正在同步…',
   syncedHint: '编辑时会自动同步。多人修改同一处时，以最后一次改动为准。',
-  itemGone: '你正在编辑的元素已被他人删除。',
-  cannotStore: (why: string): string => `无法保存此项改动（${why}）。`,
+  itemGone: '你正在改的元素在别处删掉了。',
+  cannotStore: (why: string): string => `这处改动没存上（${why}）。`,
   waiting: (count: number): string => `有 ${count} 项改动等待同步。`,
   syncedAt: (time: string): string => `所有改动已同步 · ${time}`,
   synced: '已同步。',
@@ -489,9 +496,15 @@ export function createLiveStore<T, C = unknown>(options: LiveStoreOptions<T, C>)
   };
   const changeBetween = (base: DocumentValue | undefined, target: DocumentValue | undefined, replace: boolean): Change | undefined =>
     documentChangeBetween(base, target, replace, keepsNulls);
-  /** {@link changeBetween} for the document at `path`: an edit of the order knows the list it was made on. */
+  /** {@link changeBetween} with the fields the codec writes together. */
+  const wholeChange = (base: DocumentValue | undefined, target: DocumentValue | undefined, replace: boolean): Change | undefined => {
+    const change = changeBetween(base, target, replace);
+    if (codec.together === undefined || change?.kind !== 'patch' || change.replace) return change;
+    return { ...change, patch: codec.together(base!, target!, change.patch) };
+  };
+  /** {@link wholeChange} for the document at `path`: an edit of the order knows the list it was made on. */
   const editBetween = (path: string, base: DocumentValue | undefined, target: DocumentValue | undefined, replace: boolean): Change | undefined => {
-    if (order === undefined || path !== codec.metaPath || base === undefined || target === undefined || replace) return changeBetween(base, target, replace);
+    if (order === undefined || path !== codec.metaPath || base === undefined || target === undefined || replace) return wholeChange(base, target, replace);
     const implied = order.implied(base[order.field], target[order.field]);
     const change = changeBetween(base, implied ? { ...target, [order.field]: base[order.field] } : target, replace);
     return change?.kind === 'patch' && !change.replace && order.field in change.patch ? { ...change, from: { order: base[order.field] } } : change;

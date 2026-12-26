@@ -8,6 +8,7 @@ import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/
 import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { formatOf } from './formats/index.mjs';
+import { writeIn } from './turns.mjs';
 
 // 认不认这个文件由格式登记处（formats/index.mjs 的 formatOf）定。
 const FILE_ID = /^[0-9a-f]{24}$/;
@@ -52,24 +53,37 @@ export async function workspaceOf(host, session) {
   }
 }
 
-// 路径的扩展名要登记过；给了 `only` 时还要是这个格式的。哪个格式都不认的扩展名，报错里只说这次收的那种。
+// 路径的扩展名要登记过；给了 `only`（一种格式，或几种的数组）时还要是其中的。哪个格式都不认的扩展名，报错里只说这次收的那几种。
 function accept(path, only) {
+  const wanted = only ? [only].flat() : null;
+  const extensions = wanted?.flatMap((one) => one.extensions).join('、');
   let format;
   try {
     format = formatOf(path);
   } catch (error) {
-    if (!only) throw error;
-    throw new BufferError(error.code, `只能打开 ${only.extensions.join('、')} 文件`);
+    if (!wanted) throw error;
+    throw new BufferError(error.code, `只能打开 ${extensions} 文件`);
   }
-  if (only && format !== only) throw new BufferError('not_board', `${path} 不是${only.labels.file}文件，只收 ${only.extensions.join('、')}`);
+  if (wanted && !wanted.includes(format)) throw new BufferError('not_board', `${path} 不是${wanted.map((one) => one.labels.file).join('、')}文件，只收 ${extensions}`);
 }
 
 /**
- * 校验并登记一个文件。`path` 是绝对路径或相对会话工作目录的路径。
- * `only`：只收这个格式的文件（格式适配器）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
- * 回答 { id, project, checkout, path（相对检出目录）, hash }（hash 是登记过的上次内容哈希，没有为 null）。
+ * 校验并登记一个文件，规矩见 {@link locateFile}。回答 { id, project, checkout, path（相对检出目录）, hash }（hash 是登记过的上次内容哈希，没有为 null）。
  */
-export async function registerFile(host, state, { session, path, only }) {
+export async function registerFile(host, state, where) {
+  const meta = await locateFile(host, state, where);
+  await writeIn(fileDir(state, meta.id), null, async () => {
+    await mkdir(join(fileDir(state, meta.id), 'snapshots'), { recursive: true });
+    await writeMeta(state, meta);
+  });
+  return meta;
+}
+
+/**
+ * 校验一个文件、算出它的登记信息，不登记。`path` 是绝对路径或相对会话工作目录的路径。
+ * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
+ */
+export async function locateFile(host, state, { session, path, only }) {
   if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
   if (typeof path !== 'string' || !path) throw new BufferError('invalid', '要给出文件路径');
   accept(path, only);
@@ -85,11 +99,8 @@ export async function registerFile(host, state, { session, path, only }) {
   accept(real, only);
   if (!(await stat(real)).isFile()) throw new BufferError('not_found', `不是文件：${path}`);
   const id = fileIdOf(checkout, rel);
-  const previous = await readMeta(state, id).catch(() => null);
-  const meta = { id, project, checkout, path: rel, hash: previous?.hash ?? null };
-  await mkdir(join(fileDir(state, id), 'snapshots'), { recursive: true });
-  await writeMeta(state, meta);
-  return meta;
+  const previous = await readMeta(state, id).catch(absentOr(() => null)); // 读不出的不当没登记过：下面会整份写掉
+  return { id, project, checkout, path: rel, hash: previous?.hash ?? null };
 }
 
 /**
@@ -135,20 +146,27 @@ export async function registeredFile(host, state, { session, path }) {
   const real = await realpath(absolute).catch(() => absolute);
   const rel = relative(checkout, real);
   if (rel === '' || !inside(checkout, real)) throw new BufferError('outside_workspace', '文件不在会话的工作目录之内');
-  const meta = await readMeta(state, fileIdOf(checkout, rel)).catch(() => Promise.reject(new BufferError('not_found', `没有 ${path} 的版本记录`)));
+  const meta = await readMeta(state, fileIdOf(checkout, rel)).catch(absentOr(() => Promise.reject(new BufferError('not_found', `没有 ${path} 的版本记录`))));
   if (meta.checkout !== checkout) throw new BufferError('not_found', `没有 ${path} 的版本记录`);
   return meta;
 }
 
-/** 登记过的文件；编号不合法或没登记过抛 not_found。 */
+/** 登记过的文件；编号不合法、没登记过、登记信息坏了抛 not_found。一时读不出（打开的文件太多、没权限）抛 unavailable：不能说成没有。 */
 export async function readMeta(state, id) {
   if (typeof id !== 'string' || !FILE_ID.test(id)) throw new BufferError('not_found', '没有这个文件编号');
   try {
     return JSON.parse(await readFile(join(fileDir(state, id), 'meta.json'), 'utf8'));
-  } catch {
-    throw new BufferError('not_found', '没有这个文件编号');
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) throw new BufferError('not_found', '没有这个文件编号');
+    throw new BufferError('unavailable', `这个文件的登记信息一时读不出，过一会儿再试：${error.message}`);
   }
 }
+
+/** 不是「没有」的照样抛。 */
+const absentOr = (fallback) => (error) => {
+  if (error.code !== 'not_found') throw error;
+  return fallback();
+};
 
 export const writeMeta = (state, meta) => writeAtomic(join(fileDir(state, meta.id), 'meta.json'), JSON.stringify(meta, null, 2) + '\n');
 

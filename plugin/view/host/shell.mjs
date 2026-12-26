@@ -3,25 +3,27 @@
 // 首页最下面的「连接和诊断」打开诊断面板（默认收起）：
 // 跑 probes.mjs 的检查（打开诊断时才载入它，平时不载入），把结果列在屏幕上，同时经桥发给模块，由模块写进插件状态目录的 diagnostics/。
 // 面板上的「传输测试」：点了才载入、跑 transport.mjs（自动诊断不跑），结果列在面板里，同样交给模块存进 diagnostics/（文件名带 -transport）。
-// 保存状态按 db.mjs 交来的事件算（saveState），是一行字：保存中 / 已保存 / 写回失败，有问题时接着写原因。
+// 保存状态按 db.mjs 交来的事件算（saveState），是一行字：保存中 / 已保存 / 没写进文件，有问题时接着写原因。
 // 「改动没被收下」跟着编辑器：编辑器发 openartifacts:sync（同步状态，含没写完的文档数、搁置的改动），转成 editor-sync 交给 saveState。
 // 换文件、回首页在页内做（reload.mjs 的 switcher）：换到另一个文件先让模块打开一次，打不开就留在原处；有没保存的改动先存，存不下在栏下（#ca-leave）说清楚。
 // 「重新打开」跳回入口地址（reload.mjs 的 reloader），有没保存的改动时先在同一处确认；启动停住时的「重新载入」不问。
-// 最近改过的几个文件问 boards 服务的 /recent：打开文件时、点开名字时、视图重新可见时各问一次。
+// 最近改过的几个文件问 boards 服务的 /recent：打开文件时、点开名字时、视图重新可见时各问一次。别的会话里有没有能接过来的（carry.mjs）头两个时候问。
 // 点过什么记进 trace.actions（诊断报告带上），换文件慢了、失败了也存一份诊断，下次「点了没反应」有据可查。
 // 启动有一步过了上限（startup.mjs）：同一栏写明「某一步已等 N 秒还没回答」，给「重新载入」；那一步照常等，回答到了就收起。首页列出文件慢由首页自己写明（entry.mjs），这一栏不重复。
 // 启动出错停下：同一栏写明停在哪一步、什么错，同样给「重新载入」，收起画布。两种情况都自动存一份诊断（evidence.mjs，报告里 meta.auto 写明）。
-// 这一栏总有「收起」：收起后，下面「连不上…了」的按钮照常能点。
+// 这一栏总有「关闭」：关掉后，下面「连不上…了」的按钮照常能点。
 // 发给哪个会话：只列检出目录和这个文件一样的会话（boards 服务的 /sessions），默认是这一页的会话。清单和选中的在 recipients.mjs，
 // 由编辑器里的批注界面来画；视图重新可见时重新取一次。没刷新（请求失败、模块回答 listed: false、过了上限）时留着上一次的，提示条写明原因。
 // 送达状态：没送到的在左上名字旁写「没送到 N 条」，能重试；逐条的情况在批注里。
 // 文件不在了（status 的 missing）、或模块不认这个文件了、事件流不再重连（db.mjs 的 gone）：栏下写明原因，给「重新打开」和「换一个文件」。
+import { createCarry } from './carry.mjs';
 import { said } from './errors.mjs';
 import { deliveryRows } from './delivery-state.mjs';
 import { formatFor } from './formats/index.mjs';
 import { entryOf, reloader, switcher } from './reload.mjs';
 import { call } from './service.mjs';
 import { createRecipients } from './recipients.mjs';
+import { inOrder } from './link.mjs';
 import { saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
 import { LIMITS_MS, slowText, stopText, waiting } from './startup.mjs';
@@ -68,8 +70,8 @@ function renderChecks(list, checks) {
  * - file：给编辑器的 file 能力（{ get, subscribe }），回答 chrome/index.ts 的 FileFacts；
  * - slow(step)、late(step)、stop(stopped)、done()：startup.mjs 的 onSlow、onLate、onStop、onDone：写明在等哪一步或停在哪、给按钮，自动留证据；
  * - note({ step, label, waitedMs?, error? })：启动之外的一件要留据的事（换文件慢了、失败了），存进同一份诊断；
- * - setDeliveries({ load, resend, labelOf, agents })：送达状态。load() 取模块的 { threads, ask }；resend(row) 重发那一行（delivery-state.mjs 的 deliveryRows）；
- *   labelOf(thread) 是线程的标签。送达状态在事件流来了 deliveries 事件或取到快照时重新取（report），不靠发的一方另外通知；
+ * - setDeliveries({ watch, refresh, resend })：送达状态。watch(listener) 每次给模块说的 { threads, ask }，取不到是 null（comments.mjs 的那一份，不另取）；
+ *   refresh() 马上再取；resend(row) 重发那一行（delivery-state.mjs 的 deliveryRows）；
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
@@ -88,15 +90,12 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
   const entry = entryOf(location.href); // 编辑器加载前记下：重新载入就跳回这里
   const name = shell.querySelector('.ca-name');
   let format = null; // setFormat 给的，停在首页时没有
-  let filename = '', title, titleEpoch, titleSeq = -1;
+  let filename = '', title, titleInOrder = inOrder();
   const HOME = 'Artifacts'; // 停在首页时的名字
   name.textContent = HOME;
   function updateTitle(event) {
     const next = format.titleOf(event);
-    if (next === undefined) return;
-    if (event.epoch === titleEpoch && event.seq < titleSeq) return;
-    titleEpoch = event.epoch;
-    titleSeq = event.seq;
+    if ((next === undefined && !event.turned) || !titleInOrder(event) || next === undefined) return;
     title = next;
     name.textContent = format.nameOf(filename, title);
     publish();
@@ -104,9 +103,10 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
   notice.querySelector('[data-action="dismiss"]').addEventListener('click', () => { notice.hidden = true; });
   const save = saveState();
   let stopped = null; // 事件流不再重连的原因（db.mjs 的 gone）
-  let deliveries = null; // setDeliveries 给的 { load, resend, labelOf, agents }
+  let deliveries = null; // setDeliveries 给的 { watch, refresh, resend }
   let fileId = null; // setFile 给的
   let recent = []; // 最近改过的几个：{ path, name }
+  let carry = null; // 别的会话里留下的批注和版本（carry.mjs），setFile 之后才有
 
   const showStatus = () => {
     status.textContent = stopped ? `已停止同步：${stopped}` : save.text();
@@ -155,10 +155,11 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     const next = { name: filename ? format?.nameOf(filename, title) ?? filename : '', path: filename };
     // 有原生返回的（iPhone）由客户端画，别处在名字前面放 ‹。
     const from = filename && !nativeBack ? trail?.top() : undefined;
-    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null]);
+    const waiting = carry?.row();
+    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null, waiting ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), recent, open, browse };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), recent, open, browse };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
@@ -171,7 +172,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
       if (mine !== asking || signal.aborted) return;
       recent = files.flatMap(({ path, title }) => {
         const kind = formatFor(path);
-        return kind ? [{ path, name: kind.nameOf(path, title) }] : [];
+        return kind?.home ? [{ path, name: kind.nameOf(path, title) }] : [];
       });
       publish();
     } catch {
@@ -184,7 +185,10 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     if (!button) return;
     const what = button.getAttribute('data-opens') ?? button.getAttribute('data-id') ?? button.getAttribute('data-action') ?? button.getAttribute('data-goto');
     if (button.closest('.ca-chrome, #ca-bars')) act(`点 ${what}`);
-    if (button.getAttribute('data-opens') === 'name') loadRecent();
+    if (button.getAttribute('data-opens') === 'name') {
+      loadRecent();
+      carry?.ask();
+    }
   }, { capture: true, signal });
   // 栏下的「连不上…了」：原因和两个按钮。`text` 为 null 时收起（问题解除了，且没有停止同步）。
   const showGone = (text) => {
@@ -272,32 +276,6 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
   }, { once: true });
   stuckBar.querySelector('[data-action="switch"]').addEventListener('click', browse);
 
-  let loading = null;
-  let again = false;
-  // 重新取送达状态；正在取时又要取，取完再取一次。
-  async function refreshDeliveries() {
-    if (!deliveries) return;
-    if (loading) {
-      again = true;
-      return loading;
-    }
-    loading = (async () => {
-      do {
-        again = false;
-        try {
-          const answer = await deliveries.load();
-          if (signal.aborted) return;
-          takeDeliveries(answer);
-        } catch (error) {
-          if (signal.aborted) return;
-          failed = { text: '送达状态取不到', retry: () => refreshDeliveries() };
-          publish();
-        }
-      } while (again);
-      loading = null;
-    })();
-    return loading;
-  }
   // 还没回来的不再发一遍：那一句话在回来之前一直在，「重试」点得到。
   const resending = new Set();
   function resend(row) {
@@ -307,9 +285,10 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     deliveries.resend(row).catch(() => {}).finally(() => resending.delete(key));
   }
   function takeDeliveries(answer) {
-    const rows = deliveryRows(answer, { labelOf: deliveries.labelOf, agents: deliveries.agents?.() ?? [], sessions: recipients.sessions() });
+    const rows = answer ? deliveryRows(answer, { sessions: recipients.sessions() }) : [];
     const unsent = rows.filter((row) => row.retry);
-    failed = unsent.length ? { text: `没送到 ${unsent.length} 条`, retry: () => { for (const row of unsent) resend(row); } } : null;
+    if (!answer) failed = { text: '送达状态取不到', retry: deliveries.refresh };
+    else failed = unsent.length ? { text: `没送到 ${unsent.length} 条`, retry: () => { for (const row of unsent) resend(row); } } : null;
     publish();
   }
   window.addEventListener('openartifacts:sync', (event) => {
@@ -460,18 +439,20 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     showNotice,
     setFormat(next) {
       format = next;
-      title = titleEpoch = undefined; // 上一次没打开成的留下的
-      titleSeq = -1;
+      title = undefined; // 上一次没打开成的留下的
+      titleInOrder = inOrder();
       name.textContent = format ? format.nameOf('') : HOME;
     },
     setFile(path, id) {
       filename = path;
       fileId = id;
+      carry = createCarry({ id, signal, changed: publish });
       name.textContent = format.nameOf(filename, title);
       name.title = path;
       shell.querySelector('.ca-path').textContent = path;
       publish();
       loadRecent();
+      carry.ask();
     },
     /** file 能力：给编辑器里的外框画左上那一块。 */
     file: {
@@ -507,7 +488,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     target: () => recipients.capability.get().chosen,
     setDeliveries(value) {
       deliveries = value;
-      refreshDeliveries();
+      value.watch((answer) => signal.aborted || takeDeliveries(answer));
     },
     report(event) {
       if (!format) return; // 没打开成的那个文件迟到的事件
@@ -522,8 +503,6 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
       showStatus();
       tellOverLimit();
       if (event.type === 'conflict') showNotice(format.conflictNotice(event));
-      // 投递记录变了（任何一页发的、送没送到都推）就重新取送达状态；取到快照时（启动、续不上后经请求重取）也取一次。
-      if (event.type === 'deliveries' || event.type === 'snapshot') refreshDeliveries();
     },
   };
 }

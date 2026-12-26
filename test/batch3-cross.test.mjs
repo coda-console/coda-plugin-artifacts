@@ -122,10 +122,13 @@ test('接能力的那一处几套都在：网页卡片向服务要地址，链�
   t.after(() => { globalThis.window = before; });
   const opened = [];
   globalThis.window = { coda: { embed: async (address) => ({ url: address }), open: async (address) => void opened.push(address) } };
-  const { cards, links, localFiles } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
+  // 网页自己的 page 能力，和「开着的是哪个文件」（链接用）各是各的。
+  const page = {};
+  const { frames, links, localFiles, page: own } = createCapabilities({ db: db.capability, comments: null, id, session: 's1', page, opened: { path: 'a/b.html' } });
+  assert.deepEqual([own === page, links.path], [true, 'a/b.html']);
   await links.open({ kind: 'web', url: 'https://example.com/' });
   assert.deepEqual(opened, ['https://example.com/']);
-  const answer = await cards.start({ card: 'wh', run: 'pageaaaa', key: pageKey(PAGE), watching: [] });
+  const answer = await frames.start({ card: 'wh', run: 'pageaaaa', turn: 1, key: pageKey(PAGE), watching: [] });
   assert.match(answer.url, /\/cards\/wh\//);
   await assert.rejects(localFiles.readImage('/nowhere.png'), (error) => error instanceof ArtifactError);
 });
@@ -185,14 +188,14 @@ const world = (text, taken) => (globalThis.__batch3 = {
   sync: { settle: async () => taken },
 });
 
-test('断线时对几个字说一句：不建、话留着；关掉再开、别人改过字以后补发，跟到新字上；删掉了记成改掉了', async (t) => {
+test('断线时对几个字说一句：不建、话留着；关掉再开、别人改过字以后补发，跟到新字上；删掉了照原来的锚交', async (t) => {
   const kept = new Map();
   const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) } });
   t.after(() => (had ? Object.defineProperty(globalThis, 'localStorage', had) : delete globalThis.localStorage));
   for (const [now, expected] of [
     ['我们尽快发版', { quote: '尽快', said: '下周三', lost: false }],
-    ['我们发版', { quote: '下周三', said: '下周三', lost: true }],
+    ['我们发版', { quote: '下周三', said: '下周三', lost: false }], // 照原来的锚交，没了由模块照版本记录说（view-text-remarks.test.mjs）
   ]) {
     const seen = '我们下周三发版';
     const draft = { anchor: '#wb-wn', label: '便签里的「下周三」', location: { ids: ['wn'], part: 'text', text: JSON.parse(textTools.anchor(seen, { from: 2, to: 5 })), seen } };
@@ -214,6 +217,7 @@ test('断线时对几个字说一句：不建、话留着；关掉再开、别�
     const { text } = made[0].location;
     assert.deepEqual({ quote: text.quote, said: text.said, lost: text.lost === true }, expected);
     assert.ok(!('seen' in made[0].location));
+    assert.equal(typeof made[0].operation, 'string', '等字存上的那一层把编号带过去');
     comments.stop();
     kept.clear();
   }

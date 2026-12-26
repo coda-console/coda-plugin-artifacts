@@ -61,7 +61,7 @@ test('写入结果不明而模块收下了，随后撤销：对账前栏上在�
   assert.equal(live.value()['elements/e3'].text, before.text);
   const checking = barOf(reported, live);
   assert.doesNotMatch(checking, /已保存/);
-  assert.match(checking, /^正在和模块核对/);
+  assert.match(checking, /^正在核对/);
   // agent 随后改了别处，编辑器听到了：对账的快照不比编辑器听到的新，光说「重读」它不会重读，要靠带上的 e3 的值。
   await agent('elements/e4', 'agent 改的');
   assert.ok(await reached(() => live.value()['elements/e4'].text === 'agent 改的'), '编辑器听到 agent 的改动');
@@ -92,7 +92,7 @@ test('对账请求一直不回答：每次到时限就中止、退避后另发�
     assert.equal(net.snapshotAt.length - from, n + 1);
     aborted = net.nextAbort();
   }
-  assert.match(barOf(reported), /^正在和模块核对/);
+  assert.match(barOf(reported), /^正在核对/);
   // 第三次在途时关闭：中止它，之后不再发。
   db.close();
   assert.notEqual(await within(aborted, 2000), NEVER, '关闭没有中止在途的请求');
@@ -123,7 +123,7 @@ test('核对完成时栏上按那份快照算：模块还没写回是「保存�
   // 这一回对账的快照带着写回问题。
   net.answerSnapshot = async () => new Response(JSON.stringify({ ...(await buffer.snapshot(id)), problem: { code: 'write_failed', message: '没有权限' } }), { headers: { 'content-type': 'application/json' } });
   await doubtful('elements/e4', '二');
-  assert.match(barOf(reported), /^写回失败：没有权限/);
+  assert.match(barOf(reported), /^没写进文件：没有权限/);
 });
 
 test('对账的快照比事件流已经处理到的旧：不把位置和栏上的保存状态往回拉，核对照样完成', { timeout: 10_000 }, async (t) => {
@@ -252,7 +252,7 @@ test('比已知回执旧的快照晚到：不回到「已保存」，等保存�
   net.failWrites = 0;
   const frozen = await freezing;
   assert.equal(frozen.saved, true, '对账取到的是已保存的快照');
-  assert.match(page.state.text(), /^正在和模块核对/);
+  assert.match(page.state.text(), /^正在核对/);
   page.wait();
   // 另一批写成功，回执（序号比那份快照新）先到；模块把它写回文件，写回的 saved 事件在断着的事件流里，页面还不知道。
   const receipt = await db.capability.write([{ op: 'update', path: 'elements/e4', patch: { text: '又改的' } }]);
@@ -394,7 +394,7 @@ test('写入一直只收到桥接层的 502（模块其实收下了）：在时�
   assert.equal(error?.code, 'unavailable');
   assert.ok(net.writes.length >= 2, '重发过');
   assert.equal(new Set(net.writes.map(({ writeId }) => writeId)).size, 1);
-  assert.match(barOf(reported.slice(0, reported.findIndex(({ type }) => type === 'write-failed') + 1)), /^正在和模块核对/);
+  assert.match(barOf(reported.slice(0, reported.findIndex(({ type }) => type === 'write-failed') + 1)), /^正在核对/);
   assert.ok(await reached(() => reported.some((event) => event.type === 'checked') && barOf(reported) === '已保存'), `对完账是「${barOf(reported)}」`);
   assert.equal(heard.filter((event) => event.resync).at(-1).changes['elements/e3'].text, '改的');
 });
@@ -455,11 +455,11 @@ test('结果不明期间又有写：成功的写不清掉「核对」；对账�
   const arrived = net.nextSnapshot();
   assert.equal((await db.capability.write([{ op: 'update', path: 'elements/e3', patch: { text: '一' } }]).then(() => null, (error) => error))?.code, 'unavailable');
   net.failWrites = 0;
-  assert.match(barOf(reported), /^正在和模块核对/);
+  assert.match(barOf(reported), /^正在核对/);
   await arrived;
   // 2. 成功的写（e4）：回执到了，栏上仍在核对。
   await db.capability.write([{ op: 'update', path: 'elements/e4', patch: { text: '二' } }]);
-  assert.match(barOf(reported), /^正在和模块核对/);
+  assert.match(barOf(reported), /^正在核对/);
   // 3. 又一批（e5）结果不明：第一次请求模块收下了、排在队里还没执行（测试放行才执行），之后连不上。
   net.delayWrite = () => { net.failWrites = Infinity; };
   assert.equal((await db.capability.write([{ op: 'update', path: 'elements/e5', patch: { text: '三' } }]).then(() => null, (error) => error))?.code, 'unavailable');
@@ -513,6 +513,6 @@ test('改的文档已被别处删掉：编辑器不再重试，栏上照实说�
   assert.equal(failed.error.code, 'missing_document');
   for (const text of [barOf(reported), barOf(reported, live)]) {
     assert.doesNotMatch(text, /正在重试|missing_document/);
-    assert.match(text, /有改动没存下，不再重试：改的元素已被别处删掉/);
+    assert.match(text, /有改动没存上，不再重试：改的元素已被别处删掉/);
   }
 });

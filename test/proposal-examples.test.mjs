@@ -1,10 +1,8 @@
 // 方案的例子（plugin/fixtures/proposals/）、给助手看的说明（skills/board/references/tweak-panel.md）和试跑脚本。
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, readdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { promisify } from 'node:util';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
 import { applyWrites } from '../plugin/lib/proposal/apply.mjs';
 import { boardKit } from '../plugin/lib/proposal/kits/board.mjs';
@@ -13,6 +11,7 @@ import { checkProposal, defaultInputs } from '../plugin/lib/proposal/schema.mjs'
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
 import { PLUGIN, tempDir } from './support/mock-coda.mjs';
 import { cornersOf, separation, shapeOf } from './support/geometry.mjs';
+import { script } from './support/script.mjs';
 
 const EXAMPLES = join(PLUGIN, 'fixtures', 'proposals');
 const BOARD = join(EXAMPLES, 'launch-plan.board.json');
@@ -117,11 +116,6 @@ test('说明里的两个完整写法和例子文件一致', async () => {
     assert.deepEqual({ ...shown, compute }, example, name);
   }
 });
-
-const script = (path, ...args) => promisify(execFile)(process.execPath, [path, ...args]).then(
-  (out) => ({ code: 0, ...out }),
-  (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }),
-);
 
 test('试跑脚本：经符号链接铺开的技能目录里也能跑；出错时退出码非 0', async () => {
   const dir = await tempDir();

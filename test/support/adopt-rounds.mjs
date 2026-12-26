@@ -464,6 +464,9 @@ export async function round(t, seed, always) {
         // 先的那笔有时一直没有回答，后的那笔都写成了才查清。
         const dropped = chance(40);
         const slow = dropped && chance(50) && dawdle();
+        // 一半的轮里，第一笔的回答等第二笔的闸挂上了才出模块（按种子定，不占随机数：先后变了，后面的就全变了）。
+        const second = Promise.withResolvers();
+        if (!dropped && seed % 2 === 0) env.linger(second.promise);
         const releases = [dropped ? (slow || outageOf('written'), () => outage.over()) : env.hold('/commit')];
         const adoptions = [view.adopt()];
         if (dropped) await adoptions[0];
@@ -477,15 +480,18 @@ export async function round(t, seed, always) {
         const added = view.effect() !== null && Object.keys(view.effect()).length > 0;
         if (added) {
           releases.push(env.hold('/commit'));
+          second.resolve();
           const was = JSON.stringify(await env.docs());
           adoptions.push(view.adopt());
           await waitFor(async () => JSON.stringify(await env.docs()) !== was, '第二笔写成').catch(() => problems.push('第二笔没写成'));
           await env.sleep(20);
         }
+        second.resolve();
         const reversed = added && chance(50);
         for (const index of reversed ? [1, 0] : added ? [0, 1] : [0]) {
           releases[index]();
           await adoptions[index];
+          if (added && !dropped && index === (reversed ? 1 : 0) && view.places() !== 1) problems.push(`放了一笔的回执，占着的位置应该还剩 1 个，是 ${view.places()} 个`);
         }
         mine += added ? 2 : 1;
         redo = 0;

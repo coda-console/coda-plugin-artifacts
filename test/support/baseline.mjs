@@ -5,11 +5,11 @@ import { setup, workspaceOf } from './mock-coda.mjs';
 
 const lib = await loadLib();
 
-/** 一份示例白板的工作目录和状态目录，会话 s1、s2、s3 都在这个工作目录里。`tell`：假 coda 的 tell；`sessions`：会话列表的回答。 */
-export async function baselineEnv(t, { tell, open = true } = {}) {
+/** 一份示例白板的工作目录和状态目录，会话 s1、s2、s3 都在这个工作目录里。`tell`：假 coda 的 tell；`sessions`：会话列表的回答；`options` 同 startEnv。 */
+export async function baselineEnv(t, { tell, open = true, options } = {}) {
   const { workspace, state, file } = await setup();
   const threads = { s1: workspaceOf(workspace), s2: workspaceOf(workspace), s3: workspaceOf(workspace) };
-  const env = await startEnv({ lib, workspace, state, threads, tell, open });
+  const env = await startEnv({ lib, workspace, state, threads, tell, open, options });
   t.after(() => env.buffer.close().catch(() => {}));
   return { ...env, file, exact: { [workspace]: '<WORKSPACE>', ...(env.id ? { [env.id]: '<FILE_ID>' } : {}) } };
 }

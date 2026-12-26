@@ -214,3 +214,11 @@ test('没交上的标题照写进文件的样子记，先后原样', () => {
     assert.deepEqual([form.base, applied(form.write, form.base)], [meta, { ...meta, title: inFile.title, order: ['t', 'zz', 'a'] }], title);
   }
 });
+
+test('贴纸换了宿主的那一处，留底时两个坐标都在', () => {
+  const base = { type: 'sticker', x: 540, y: 1040, w: 48, h: 48, glyph: '⭐', on: ['q', 500, 1000, 540, 1040] };
+  const kept = (patch) => Object.keys(settleWrite({ op: 'update', path: 'elements/s', patch }, base).write.patch).sort();
+  assert.deepEqual(kept({ x: 40, y: 1040, on: ['p', 0, 1000, 40, 1040] }), ['on', 'x', 'y'], '换了宿主');
+  assert.deepEqual(kept({ x: 40, y: 1040, on: null }), ['on', 'x', 'y'], '取下来');
+  assert.deepEqual(kept({ x: 600, y: 1040, on: ['q', 500, 1000, 600, 1040] }), ['on', 'x'], '宿主没换');
+});

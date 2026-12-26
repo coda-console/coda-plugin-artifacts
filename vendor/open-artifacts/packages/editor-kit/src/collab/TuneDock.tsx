@@ -13,9 +13,11 @@ export interface TuneDockSource extends DockSource {
   paint?(value: string): string;
   /** 焦点在控件上时按的键（撤销键要退内容的）。 */
   onKeyDown?(event: ReactKeyboardEvent): void;
+  /** 哪块面板的内容画在页面上了；`null`：还没有。 */
+  drawn?(id: string | null): void;
 }
 
-function View({ dock, source, chrome }: { dock: TuneDock; source: TuneDockSource; chrome: Chrome }): ReactNode {
+function View({ dock, source, chrome, onDrawn }: { dock: TuneDock; source: TuneDockSource; chrome: Chrome; onDrawn(id: string | null): void }): ReactNode {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
     const stop = dock.watch(redraw);
@@ -30,6 +32,7 @@ function View({ dock, source, chrome }: { dock: TuneDock; source: TuneDockSource
     <TuneBlock
       body={body}
       paint={source.paint}
+      onDrawn={onDrawn}
       onInput={(id, value) => { if (panel !== null && dock.current() === panel) dock.input(id, value); }}
       onPreset={dock.preset}
       onHold={hold}
@@ -65,8 +68,13 @@ export function connectTuneDock(chrome: Chrome, source: TuneDockSource): TuneDoc
   };
   const dock: TuneDock = tuneDock(chrome, source, (host) => {
     drawn = host;
+    source.drawn?.(null);
+    // 上一回的卸得晚：它说的不算。
+    const tell = (id: string | null): void => {
+      if (drawn === host) source.drawn?.(id);
+    };
     const root = createRoot(host);
-    root.render(<View dock={dock} source={source} chrome={chrome} />);
+    root.render(<View dock={dock} source={source} chrome={chrome} onDrawn={tell} />);
     // 收掉这一下可能正在别处的画图途中：让它画完再卸。
     return () => queueMicrotask(() => root.unmount());
   });

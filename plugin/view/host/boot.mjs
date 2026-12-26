@@ -10,6 +10,7 @@
 // 样式表插进来时，只有它的格式正用着才开，换走、退回首页都关掉，迟到的不会盖到别的上面。
 import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
 import { loadEditor as loadPage } from './editor-load.mjs';
+import { tuckedStore } from './tucked.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
 import { said } from './errors.mjs';
 import { formatFor } from './formats/index.mjs';
@@ -86,6 +87,7 @@ watchLeaving(window.coda);
 
 // 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
 const trail = createTrail();
+const tuckedOf = tuckedStore();
 const nativeBack = window.coda?.platform === 'ios' && typeof window.coda.back === 'function' && typeof window.coda.on === 'function';
 let shown = null; // 现在这一页的外壳
 let declared = '[]';
@@ -102,7 +104,7 @@ if (nativeBack) window.coda.on('back', (event) => {
   if (!shown?.back(event?.steps)) declareBack(true);
 });
 
-bindContexts(window.coda, async ({ session, path, home, switched, fallback, via, go, generation, signal, current, setLeave }) => {
+bindContexts(window.coda, async ({ session, path, home, switched, fallback, via, go, at, generation, signal, current, setLeave }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
   const trace = { ...platform, format: null, marks: { start: performance.now() } };
   window.__codaArtifacts = trace;
@@ -144,7 +146,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
     const last = session && !path && !home ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
     if (!current()) return;
     let format, own, ready; // 现在打开的（或正在试的）这一种
-    const { meta, ...parts } = await chooseFile({
+    const { meta, tuckedAsked, ...parts } = await chooseFile({
       session, path, signal, last, switched, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
       forget: () => boot.step('forget', forget),
@@ -159,6 +161,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
         }) : Promise.resolve();
         ready.catch(() => {});
         let meta, connected;
+        const tuckedAsked = tuckedOf.asking(format.name); // 等回答时人可能又收放过
         try {
           meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
           signal.throwIfAborted();
@@ -171,11 +174,12 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
         } catch (error) {
           // 退回首页：栏上不留这个文件的叫法。
           if (current()) shell.setFormat(trace.format = null);
+          at(null);
           throw error;
         }
         // 记不下只是下次要从首页选，所以不等它。
         boot.track('remember', rememberIntent('remember', { session, id: meta.id }, order));
-        return { meta, ...connected };
+        return { meta, tuckedAsked, ...connected };
       },
     });
     if (!current()) return;
@@ -184,6 +188,7 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
     const arrival = trail.arrived(meta.path, via, switched ? path : undefined);
     declareBack();
     shell.setFile(meta.path, meta.id);
+    at(meta.path);
     shell.setSessions(() => call('boards/sessions', { session, id: meta.id }, { signal }));
     trace.sync = db.sync;
     Object.assign(trace, format.inspect({ path: meta.path, documents: db.initial.documents }));
@@ -191,16 +196,15 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
     if (!current()) return;
     await boot.step('runtime', () => {
       const granted = Object.fromEntries(format.capabilities.map((name) => [name, parts[name].capability]));
-      const page = { path: meta.path, follow: shell.follow, arrival };
-      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients, page });
+      const opened = { path: meta.path, follow: shell.follow, arrival };
+      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients, opened, numbers: comments.numbers });
       shell.setDeliveries({
-        load: () => call(`files/files/${meta.id}/deliveries`, undefined, { signal }),
-        resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, to: shell.target(), delivery: row.delivery })),
-        labelOf: (thread) => comments.label(thread),
-        agents: () => comments.agents(),
+        watch: comments.watchDeliveries,
+        refresh: comments.refreshDeliveries,
+        resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, numbers: comments.numbers, to: shell.target(), delivery: row.delivery })),
       });
       // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。上次没交上的补没补上，也在这里说。
-      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }) });
+      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }), tucked: tuckedOf(format.name, meta.tucked, meta.tuckHint, tuckedAsked) });
       if (!window.openartifacts) installRuntime(runtime);
     });
     trace.marks.editorLoading = performance.now();

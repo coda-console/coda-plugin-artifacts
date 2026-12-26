@@ -61,7 +61,7 @@ function PausedMedia({ element }: { element: Extract<BoardElement, { type: 'imag
   const item = useItemProps(element);
   return <div {...item} className="wb-el wb-paused-media" style={{
     left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element),
-  }}>{element.type === 'html' ? '嵌入内容已暂停' : '图片已暂停'}</div>;
+  }}>{element.type === 'html' ? '网页卡片已暂停' : '图片已暂停'}</div>;
 }
 
 /** One element, drawn by the view of its type. */

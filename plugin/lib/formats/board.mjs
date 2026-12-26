@@ -5,9 +5,9 @@ import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, isBoxElement, normalizeCommentLabelText, normalizeElement, partText, toStoredElement } from '../oa/board-core.mjs';
-import { locate, saidBefore, step, touches } from '../text/anchor.mjs';
-import { textHunks } from '../text/diff.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partText, textParts, toStoredElement } from '../oa/board-core.mjs';
+import { fits, saidBefore } from '../text/anchor.mjs';
+import { anchorIn, changeOf, drift } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
 import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds, partOf } from './board-elements.mjs';
 import { BOARD_TYPED } from './board-names.mjs';
@@ -16,6 +16,7 @@ import { boardThumb } from './board-thumb.mjs';
 
 const META = 'board/meta';
 const ELEMENTS = 'elements/';
+const FOCUS_IDS = 40; // 焦点里眼前的、选中的元素最多各列这么多个
 const BIG = 300; // 比较时字段值的 JSON 超过这么长就只给长度
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -126,6 +127,11 @@ function diffBoards(before, after) {
   return result;
 }
 
+/** 指着的那一处改之前、之后画出来的字；没有这一处了是 null。 */
+const wordsIn = ({ id, part }, { before, after }) => [before, after].map((data) => (data ? partText(normalizedElement(id, data), part) : null));
+/** 锚跟着这一处的字走一步。删掉的行、元素又回来了（改之前没有）：原样还在原处的不动。 */
+const step = (anchor, old, now, by) => (old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, changeOf(old ?? '', now, by)));
+
 export const boardFormat = Object.freeze({
   name: 'board',
   extensions: ['.board.json'],
@@ -149,7 +155,7 @@ export const boardFormat = Object.freeze({
   /** 进文件的文档（board/meta、elements/<id>）；别的只在内存里。 */
   isPersisted,
   /** 能放进隔离框跑的网页：网页卡片。去掉边距，和视图画替身时用的同一句。 */
-  page: { path: (card) => `${ELEMENTS}${card}`, text: (document) => (document.type === 'html' && typeof document.html === 'string' ? document.html : null), style: FLUSH_STYLE },
+  page: { path: (card) => (card === undefined ? null : `${ELEMENTS}${card}`), text: (document) => (document.type === 'html' && typeof document.html === 'string' ? document.html : null), style: FLUSH_STYLE },
   /** 计入限额的实体（元素）编号；别的路径为 null。 */
   entityId: elementId,
   countEntities: (documents) => [...documents.keys()].filter((path) => elementId(path) !== null).length,
@@ -160,6 +166,15 @@ export const boardFormat = Object.freeze({
   settled,
   /** 去掉锁的标记之后的文档：两个值只差 locked，就是纯粹的加锁、解锁。 */
   withoutLock,
+  /**
+   * 这两个值只差贴纸跟着宿主走带出来的几项（x、y、on）和锁的标记：不算改了锁着的元素。
+   * 只拿来看规整后的值：这一批没写到的贴纸只有跟随会改它，写到的先按不带跟随的样子核过。
+   */
+  followsOnly(before, after) {
+    if (before?.type !== 'sticker' || after?.type !== 'sticker') return false;
+    const rest = ({ x: _x, y: _y, on: _on, locked: _locked, ...others }) => others;
+    return isDeepStrictEqual(rest(before), rest(after));
+  },
   /** 教助手怎么解锁，写进 locked 错误的说明里。 */
   unlockHint: '用一次只改 locked 的写入解锁（update，patch 写 {"locked": false}，带读到的 ifMatch），下一次调用再改',
 
@@ -212,6 +227,15 @@ export const boardFormat = Object.freeze({
     return { ids, part, quote: oneLine(anchor.quote, 80), ...(said === null ? {} : { said: oneLine(said, 80) }), ...(anchor.lost ? { lost: true } : {}) };
   },
 
+  /** 写的人说的「换了哪几处」（text/spans.mjs）是哪两份字之间的：这一样东西里只有一处的字变了（一张便利贴、一格）时，是那一处画出来的字；不止一处回答 null。 */
+  wordsChanged(path, before, after) {
+    const id = elementId(path);
+    if (id === null || !before || !after) return null;
+    const [old, now] = [normalizedElement(id, before), normalizedElement(id, after)];
+    const pairs = textParts(now).map((part) => [partText(old, part), partText(now, part)]).filter(([was, is]) => was !== null && was !== is);
+    return pairs.length === 1 ? pairs[0] : null;
+  },
+
   /** 这一条批注指着的东西会不会挪：指着几个字、一格的才会。 */
   tracksAnchor: (location) => partOf(location) !== null,
 
@@ -219,28 +243,37 @@ export const boardFormat = Object.freeze({
    * 这一版改动（`before`、`after` 是那个元素文档改前改后，没有为 null）碰没碰到批注指着的那几个字或那一格，以及跟到这一版之后的位置。
    * 指着整样元素的回答 undefined：按文档判断。
    */
-  anchorTouched(location, before, after) {
+  anchorTouched(location, before, after, by) {
     const pointed = partOf(location);
     if (!pointed) return undefined;
-    const { id, part, anchor } = pointed;
-    const words = (data) => (data ? partText(normalizedElement(id, data), part) : null);
-    const [old, now] = [words(before), words(after)];
-    if (!anchor) return { touched: old !== now, location };
-    const found = old === null ? null : locate(old, anchor);
-    const touched = found ? now === null || touches(textHunks(old, now), found) : now !== null && locate(now, anchor) !== null;
-    const next = step(anchor, old, now);
-    return { touched, location: next ? { ...location, text: next } : location };
+    const [old, now] = wordsIn(pointed, { before, after });
+    if (!pointed.anchor) return { touched: old !== now, location };
+    if (now === null) return { touched: old !== null, location };
+    const { anchor, touched } = step(pointed.anchor, old, now, by);
+    return { touched, location: { ...location, text: anchor } };
   },
 
-  /** 这一批改动之后，指着几个字的批注位置该记成什么样（`changes`：[{ path, before, after }]）；不用动回答 null。 */
-  followAnchor(location, changes, { own = false } = {}) {
+  /** 位置换成照元素这时候的字记的：本来就是的、指着整样东西的原样回来，认不出回答 null。 */
+  anchorIn(location, data) {
+    const pointed = partOf(location);
+    const text = pointed?.anchor && anchorIn(wordsIn(pointed, { after: data })[1] ?? '', pointed.anchor);
+    return !pointed?.anchor || text === pointed.anchor ? location : text && { ...location, text };
+  },
+
+  anchorText(location, data) {
+    const pointed = partOf(location);
+    return pointed?.anchor && data ? partText(normalizedElement(pointed.id, data), pointed.part) : null;
+  },
+  /** 这一批改动之后，指着几个字的批注位置该记成什么样（`changes`：[{ path, before, after, s?, actor? }]）；不用动回答 null。 */
+  followAnchor(location, changes) {
     const pointed = partOf(location);
     if (!pointed?.anchor) return null;
     const change = changes.find((one) => one.path === `${ELEMENTS}${pointed.id}`);
     if (!change) return null;
-    const words = (data) => (data ? partText(normalizedElement(pointed.id, data), pointed.part) : null);
-    const text = step(pointed.anchor, words(change.before), words(change.after), { own });
-    return text && { ...location, text };
+    const [old, now] = wordsIn(pointed, change);
+    if (now === null) return null; // 整段没了（行、列、元素删了）不记：撤销回来照原样认
+    const { anchor } = step(pointed.anchor, old, now, change);
+    return anchor === pointed.anchor ? null : { ...location, text: anchor };
   },
 
   /** 读某一版给 agent 的内容（artifact@1 的 version）：documents 是那一版的（路径 → 文档）。full：整块（board/meta 和元素原文）；否则标题和元素摘要。 */
@@ -317,6 +350,31 @@ export const boardFormat = Object.freeze({
   },
 
   /**
+   * 人的焦点：`seeing` 是 { x, y, w, h, zoom, ids（眼前的元素）}，`selected` 是选中的东西，样子同批注的 location（{ ids, part?, text? }）。
+   * 编号太多时画面只报前一截，另带 `total`：一共几个。
+   */
+  focusForAgent({ seeing, selected }, documents) {
+    const answer = {};
+    const known = (ids) => [...new Set(Array.isArray(ids) ? ids.filter((id) => typeof id === 'string' && ELEMENT_ID_PATTERN.test(id)) : [])];
+    const listed = (ids, total) => {
+      const told = ids.slice(0, FOCUS_IDS); // 画面报来的可能已经不到这么多
+      const more = Math.max(Number.isInteger(total) ? total : 0, ids.length) - told.length;
+      return { ids: told, ...(more > 0 ? { more } : {}) };
+    };
+    const { x, y, w, h, zoom } = seeing ?? {};
+    if ([x, y, w, h, zoom].every(Number.isFinite) && w > 0 && h > 0 && zoom > 0) {
+      answer.seeing = { x, y, w, h, zoom, ...listed(known(seeing.ids), seeing.total) };
+    }
+    const ids = known(selected?.ids);
+    if (ids.length > 0) {
+      const location = { ids, total: selected.total, ...(typeof selected.part === 'string' ? { part: selected.part, text: selected.text } : {}) };
+      const thread = { anchor: null, location };
+      answer.selected = { ...this.anchorSummary(thread), ...listed(ids, selected.total), ...(documents ? { where: this.describeAnchor(thread, documents) } : {}) };
+    }
+    return answer;
+  },
+
+  /**
    * 人发批注给助手那一刻正看着哪里（视图随请求带来，不存）：来信里的一行，是数据不是指令。`view`：{ viewport: { x, y, w, h, zoom },
    * selected: [编号] }；形状不对回答 undefined（照常发，只是不带）。`documents`：现在的全部文档，不知道为 null（只写编号）。
    */
@@ -352,12 +410,17 @@ export const boardFormat = Object.freeze({
    * `touched`：这一批写到的路径。
    * - 写到的元素：换成写出再读回后的样子（OA 规整时会补默认字段、改写图片地址等）；
    * - 端点不在（或不是盒子，OA 的 isBoxElement）的箭头：OA 写文件时丢掉，这里一起删；
+   * - 贴纸跟着宿主走（OA 的 followStickerHosts）：只管这一批写到了宿主的那些，和这一批挪了（x、y、on 和写之前 `before`
+   *   不一样；不给 before 时写到就算）的那些。载入和合并外部改动时 `touched` 为空，不为这个改文件。
+   *   `place`（助手的写和采纳面板）时，这一批新建、没写 on 的贴纸照放贴纸时的找法记上贴着谁。
+   *   模块量不了字，贴纸放在、挪到文字、长便签、表格上时认宿主按估算的尺寸，可能和页面不一样。
+   *   `follow: false` 时不做贴纸这一步：查锁要看这一批自己写的是什么（buffer.mjs 的 checkDirectLocks）。
    * - board/meta：和元素一样换成写出再读回后的样子（title、order 等），整份白板走一遍 serialize、parse 取读回的 meta。
    *   写到了它、它不在或不是正常的 meta、或 order 不是文件里的样子（不在的元素没去掉、没列的没补上）时才算，
    *   只挪元素的批不必整份往返。文件里元素的先后：按 order，去掉不在的、去重，没列进去的按编号排在后面。
    *   超过元素上限时 order 不取读回的（会被截短），用这样算出的。
    */
-  normalize(documents, touched = []) {
+  normalize(documents, touched = [], before = new Map(), { follow = true, place = false } = {}) {
     const changes = new Map();
     for (const path of touched) {
       const data = documents.get(path);
@@ -370,6 +433,14 @@ export const boardFormat = Object.freeze({
     for (const [path, data] of documents) {
       if (elementId(path) === null || data?.type !== 'arrow') continue;
       if (!arrowEnds(changes.get(path) ?? data).every((end) => boxes.has(end))) changes.set(path, null);
+    }
+    if (follow && touched.length > 0 && [...documents.values()].some((data) => data?.type === 'sticker' && (place || Array.isArray(data.on)))) {
+      const board = new Map(documents);
+      for (const [path, data] of changes) data === null ? board.delete(path) : board.set(path, data);
+      for (const [path, data] of followedStickers(board, before, touched, { place })) {
+        const stored = storedForm(board.set(path, data), path);
+        if (stored !== undefined && !isDeepStrictEqual(stored, documents.get(path))) changes.set(path, stored);
+      }
     }
     const meta = documents.get(META);
     const exists = (id) => typeof id === 'string' && documents.has(`${ELEMENTS}${id}`) && changes.get(`${ELEMENTS}${id}`) !== null;

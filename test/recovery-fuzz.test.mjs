@@ -7,7 +7,7 @@ import { runSeeds } from './support/recovery-fuzz.mjs';
 const describe = ({ seed, violations, trace }) => `种子 ${seed}\n${violations.slice(0, 3).join('\n')}\n${trace.map((line, i) => `  ${i + 1}. ${line}`).join('\n')}`;
 
 for (const [name, format, count] of [['白板', 'board', 50], ['Markdown', 'markdown', 40]]) {
-  test(`${name}：随机的写入、写回失败、记录追加失败或写一半、外部改文件或只动时间戳、退出重启、同号重交和同一写入编号重发：写进去的不悄悄丢也不写两遍，外部的改动不悄悄盖掉，面板上的采纳和回执一致`, async (t) => {
+  test(`${name}：随机的写入、没写进文件、记录追加失败或写一半、外部改文件或只动时间戳、退出重启、同号重交和同一写入编号重发：写进去的不悄悄丢也不写两遍，外部的改动不悄悄盖掉，面板上的采纳和回执一致`, async (t) => {
     t.mock.method(console, 'warn', () => {});
     const { failed, stats } = await runSeeds(1, count, { format });
     assert.deepEqual(failed.slice(0, 3).map(describe), []);

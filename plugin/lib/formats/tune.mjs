@@ -14,6 +14,7 @@ export const TUNE_BYTES = 64 * 1024;
 export const TUNE_KEYS = 200;
 const PREFIX = 'keys/';
 const BOM = '\uFEFF';
+const FOCUS_KEYS = 40; // 告诉助手人眼前有哪些参数时最多列几个
 const LISTED = 20; // 版本摘要里最多列几个键名
 
 const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -211,6 +212,19 @@ export const tuneFormat = Object.freeze({
 
   anchorPaths: (thread) => (thread.location?.keys ?? []).map((name) => PREFIX + name),
   anchorSummary: (thread) => (thread.location?.keys?.length ? { keys: thread.location.keys } : {}),
+  // 指着的是参数名，不跟着内容挪。
+  tracksAnchor: () => false,
+  focusForAgent({ seeing, selected }, documents) {
+    const names = (list) => (Array.isArray(list) ? list.filter((one) => typeof one === 'string' && validKey(PREFIX + one)) : []);
+    const ids = names(seeing?.ids);
+    const keys = names(selected?.keys);
+    const thread = { location: { ...selected, keys } };
+    const more = Math.max(Number.isInteger(seeing?.total) ? seeing.total : 0, ids.length) - Math.min(ids.length, FOCUS_KEYS);
+    return {
+      ...(ids.length > 0 ? { seeing: { keys: ids.slice(0, FOCUS_KEYS), ...(more > 0 ? { more } : {}) } } : {}),
+      ...(keys.length > 0 ? { selected: { ...this.anchorSummary(thread), ...(documents ? { where: this.describeAnchor(thread, documents) } : {}) } } : {}),
+    };
+  },
   describeAnchor(thread, documents) {
     const names = thread.location?.keys ?? [];
     // from：人是在画面里点了哪样东西过来的，名字是画面自己起的。

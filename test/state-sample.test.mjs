@@ -9,6 +9,7 @@
 // ops.jsonl、deliveries.jsonl 的行里有 file 字段（生成时的编号）：版本和投递记录的读写都不读它（交回投递记录时原样带出），所以不改，
 // 预期里的 deliveries 也是带着这个原值的。这几处只决定「这份文件是谁」，不影响版本、批注、投递的内容。
 import assert from 'node:assert/strict';
+import { chmodSync } from 'node:fs';
 import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import test from 'node:test';
@@ -17,6 +18,7 @@ import { sha256 } from '../plugin/lib/files.mjs';
 import { compactStateAt, readHistory } from '../plugin/lib/history.mjs';
 import { readSeen } from '../plugin/lib/seen.mjs';
 import { normalize } from './support/golden.mjs';
+import { random } from './support/random.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
 import { readAll, restoreAll } from './support/state-sample.mjs';
 import { tempDir, workspaceOf } from './support/mock-coda.mjs';
@@ -56,13 +58,17 @@ async function rehome() {
   return { workspace, state, id };
 }
 
-async function open(t) {
+async function open(t, { tell } = {}) {
   const { workspace, state, id } = await rehome();
   const threads = { s1: workspaceOf(workspace), s2: workspaceOf(workspace), s3: workspaceOf(workspace) };
-  const env = await startEnv({ lib, workspace, state, threads });
-  t.after(() => env.buffer.close().catch(() => {}));
-  assert.equal(env.id, id, '按临时工作目录登记出的文件编号就是换过的编号');
-  return env;
+  const start = async () => {
+    const env = await startEnv({ lib, workspace, state, threads, tell });
+    t.after(() => env.buffer.close().catch(() => {}));
+    assert.equal(env.id, id, '按临时工作目录登记出的文件编号就是换过的编号');
+    // reload：关掉、在同一份目录上重新起一套（内存里记的都没了）。
+    return { ...env, reload: () => env.buffer.close().then(start) };
+  };
+  return start();
 }
 
 // 状态目录里除 meta.json 外的每个文件（路径相对 files/<编号>/）→ sha256。seen.json（读取位置，0.1.4 之后才有）另算：
@@ -95,6 +101,10 @@ test('载入样本：只读的调用（版本列表、每一版、两版比较�
   let marked = 0;
   const actual = JSON.parse(JSON.stringify(read), (key, value) => (key === 'sent' && value === true ? void (marked += 1) : value));
   assert.ok(marked > 0, '旧版本发给过助手的话算作到过');
+  // 说法换过一次：样本是当时的回答，不动它，只把这一句换成现在的再比。
+  const { threadMissing } = expected.read.toolErrors;
+  assert.equal(threadMissing.message, '没有这个批注线程：t-000000000000');
+  threadMissing.message = '这条批注已经不在了（t-000000000000）';
   for (const key of Object.keys(expected.read)) await t.test(key, () => assert.deepStrictEqual(actual[key], expected.read[key]));
   assert.deepEqual(Object.keys(actual), Object.keys(expected.read), '调用清单没有多出或少掉');
   assert.deepEqual(await durable(env.state, env.id), before, '只读的调用没有改 ops.jsonl、快照、blob、批注、投递记录');
@@ -135,4 +145,95 @@ test('恢复旧版本：工具恢复（冲突、成功、已经一样）、视�
   const again = await startEnv({ lib, workspace: env.workspace, state: env.state, threads: { s1: workspaceOf(env.workspace) } });
   t.after(() => again.buffer.close().catch(() => {}));
   assert.equal((await again.call('versions', { file: FILE })).current, head, '再载入没有多记版本');
+});
+
+// 样本里的 t-2d9e7061519c：0.1.2 交给过助手（agent.status 是 delivered），账上没有轮次。
+const OLD_THREAD = 't-2d9e7061519c';
+const oldThread = async (env) => (await env.comments.list(env.id)).threads.find((one) => one.id === OLD_THREAD);
+const shownMessages = async (env) => (await env.comments.forView(env.id, await oldThread(env))).messages;
+const sentOf = async (env) => (await shownMessages(env)).map((one) => Boolean(one.sent));
+const ledgerText = (env) => readFile(join(env.state, 'files', env.id, 'comments.json'), 'utf8');
+
+test('旧线程（没有轮次账、状态是已交出）添一句：新句能改、旧句不能改，重开以后一样；发出去以后新句也不能改', async (t) => {
+  let env = await open(t);
+  const before = await ledgerText(env);
+  assert.deepEqual(await sentOf(env), [true, true]);
+  // 读一遍、什么都没改成的动作：账一个字节不变。
+  await env.comments.dequeue(env.id, { thread: OLD_THREAD, session: 's1' });
+  assert.equal(await ledgerText(env), before);
+  const replied = await env.comments.reply(env.id, OLD_THREAD, '图例放右下角');
+  const added = replied.messages.at(-1);
+  assert.deepEqual(await sentOf(env), [true, true, false]);
+  env = await env.reload();
+  assert.deepEqual(await sentOf(env), [true, true, false], '重开以后');
+  await assert.rejects(env.comments.edit(env.id, OLD_THREAD, replied.messages[0].id, '换掉旧的'), { code: 'conflict', message: /已经发给助手了/ });
+  await env.comments.edit(env.id, OLD_THREAD, added.id, '图例放左下角');
+  await env.comments.send(env.id, OLD_THREAD, { session: 's1' });
+  assert.deepEqual(await sentOf(env), [true, true, true]);
+  env = await env.reload();
+  await assert.rejects(env.comments.edit(env.id, OLD_THREAD, added.id, '再换'), { code: 'conflict', message: /已经发给助手了/ });
+});
+
+test('随机：旧线程上添、改、删、发（送到、没送到、送到了账没写成）、助手回话、重开，哪几句到过和看信的笨办法一致', async (t) => {
+  for (let seed = 1; seed <= 30; seed += 1) {
+    const rand = random(seed);
+    const mail = { how: 'ok', letters: [], lock: null };
+    let env = await open(t, {
+      tell: (session, letter) => {
+        if (mail.how === 'fail') return { told: false };
+        mail.letters.push(letter);
+        mail.lock?.();
+        return { told: true };
+      },
+    });
+    const reached = new Set((await oldThread(env)).messages.map((one) => one.id));
+    const marks = new Map(); // 消息编号 → 话里带的记号（改了字记号还在）
+    let said = 0;
+    let unbooked = false; // 有送到了、账还没写成的：这时重开会忘掉（两处都坏，不管）
+    let read = 0;
+    const log = [];
+    const why = () => `种子 ${seed}：\n${log.join('\n')}`;
+    // reached 是进过信的；「助手在它后面说过话」照现在的线程看。
+    const arrived = (messages, id) => reached.has(id) || messages.slice(messages.findIndex((one) => one.id === id) + 1).some((one) => one.author.kind === 'agent');
+    for (let step = 0; step < 24; step += 1) {
+      const messages = (await oldThread(env)).messages;
+      const people = messages.filter((one) => one.author.kind === 'person');
+      const op = rand.pick(['reply', 'reply', 'edit', 'edit', 'send', 'send', 'remove', 'agent', 'reload']);
+      if (op === 'reply') {
+        said += 1;
+        const out = await env.comments.reply(env.id, OLD_THREAD, `话${said}; 初稿`);
+        marks.set(out.messages.at(-1).id, said);
+      } else if (op === 'edit' && people.length) {
+        const target = rand.pick(people);
+        const outcome = await env.comments.edit(env.id, OLD_THREAD, target.id, `话${marks.get(target.id) ?? 0}; 第${step}稿`).then(() => 'ok', (error) => error.code);
+        assert.equal(outcome, arrived(messages, target.id) ? 'conflict' : 'ok', `${why()}\n改 话${marks.get(target.id)}`);
+      } else if (op === 'send') {
+        mail.how = rand.pick(['ok', 'fail', 'unwritable']);
+        const dir = join(env.state, 'files', env.id);
+        mail.lock = mail.how === 'unwritable' ? () => chmodSync(dir, 0o500) : null;
+        try {
+          const told = mail.letters.length;
+          await env.comments.send(env.id, OLD_THREAD, { session: 's1' }).then(() => { unbooked = false; }, () => { unbooked ||= mail.letters.length > told; });
+        } finally {
+          chmodSync(dir, 0o700);
+        }
+        log.push(`${step} 发（${mail.how}）`);
+      } else if (op === 'remove' && messages.length > 1) {
+        await env.comments.remove(env.id, OLD_THREAD, rand.pick(messages).id);
+      } else if (op === 'agent' && rand.int(3) === 0) {
+        await env.comments.agentReply(env.id, OLD_THREAD, '助手的话');
+      } else if (op === 'reload' && !unbooked) {
+        env = await env.reload();
+      } else continue;
+      if (op !== 'send') log.push(`${step} ${op}`);
+      while (read < mail.letters.length) {
+        for (const [, mark] of mail.letters[read].matchAll(/话(\d+);/g)) for (const [id, own] of marks) if (own === Number(mark)) reached.add(id);
+        read += 1;
+      }
+      const shown = await shownMessages(env);
+      for (const one of shown) {
+        assert.equal(Boolean(one.sent), one.author.kind === 'person' && arrived(shown, one.id), `${why()}\n${one.text}`);
+      }
+    }
+  }
 });

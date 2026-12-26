@@ -121,6 +121,35 @@ async function page(host, drafts) {
 }
 const words = (comments) => Object.fromEntries(comments.store.getState().drafts.map((one) => [one.anchor.place, one.text]));
 
+test('清单到手没有另外说：没回来、没取到都不算，之后补来的那一次才算', async () => {
+  const host = fakeHost();
+  host.thread('a/0', AGENT, '早就答过了');
+  const real = host.capability.list;
+  let arrive;
+  host.capability.list = () => new Promise((resolve, reject) => (arrive = { resolve: () => resolve(real()), reject }));
+  const seen = async (finish) => {
+    const comments = createComments({ parse: () => WHOLE, serialize: () => '', label: () => '', canComment: () => true, canSendToAgent: () => false });
+    const states = [];
+    const note = () => {
+      const { available, listed, threads } = comments.store.getState();
+      states.push([available, listed, threads.length].join());
+    };
+    note();
+    comments.store.subscribe(note);
+    const started = comments.start(host.capability);
+    await settled();
+    note();
+    finish();
+    await started;
+    note();
+    host.heard();
+    note();
+    return [...new Set(states)];
+  };
+  assert.deepEqual(await seen(() => arrive.resolve()), ['false,false,0', 'true,false,0', 'true,true,1']);
+  assert.deepEqual(await seen(() => arrive.reject(new Error('没连上'))), ['false,false,0', 'true,false,0', 'true,true,1']);
+});
+
 test('写到一半的话按处记着：收掉、开别的、切批注模式、整份的框、同一处再开、刷新页面都还在', async () => {
   const host = fakeHost();
   const other = host.thread('z/0', AGENT, '看过了');
@@ -447,7 +476,7 @@ test('各处显示什么：线程底下那一行、全部批注的两段、发�
   const thread = (id, over = {}) => ({ id, label: `「${id}」`, status: 'open', messages: [{ at: id, author: ME, text: '一  句\n话' }], ...over });
   const facts = { unsent: false, sendable: true, queued: '等着', drafted: '写了草稿' };
   const line = (over, more) => threadLine(thread('t', over), { ...facts, ...more });
-  assert.deepEqual(line({}, { unsent: true }), { text: '先记着，还没发给助手', action: 'send' });
+  assert.deepEqual(line({}, { unsent: true }), { text: '先记下了，还没发给助手', action: 'send' });
   assert.equal(line({}, { unsent: true, sendable: false }), null);
   assert.deepEqual(line({ agent: { status: 'pending' } }, {}), { text: '等着' });
   assert.deepEqual(line({ agent: { status: 'delivered' } }, {}), { text: '处理中…' });
@@ -478,8 +507,8 @@ test('送达那一行：处理中、送到本会话或别的会话、没送到�
   const names = { session: 's1', label: (id) => `会话 ${id}` };
   assert.deepEqual(deliveryNote(null, 'processing', names), { ok: true, text: '处理中…' });
   assert.equal(deliveryNote(null, undefined, names), null);
-  assert.deepEqual(deliveryNote({ to: 's1', result: 'told' }, undefined, names), { ok: true, text: '已送到，你在聊天里发下一句时助手会看到' });
-  assert.deepEqual(deliveryNote({ to: 's2', result: 'told' }, undefined, names), { ok: true, text: '已送到「会话 s2」，你在那边发下一句时助手会看到' });
+  assert.deepEqual(deliveryNote({ to: 's1', result: 'told' }, undefined, names), { ok: true, text: '已送到，你在聊天里说一句话，助手就会读到' });
+  assert.deepEqual(deliveryNote({ to: 's2', result: 'told' }, undefined, names), { ok: true, text: '已送到「会话 s2」，你在那边说一句话，助手就会读到' });
   assert.deepEqual(deliveryNote({ to: 's2', result: 'not_told' }, undefined, names), { ok: false, text: '没送到「会话 s2」：会话已归档' });
   assert.deepEqual(deliveryNote({ to: 's1', result: 'failed', message: '查不到工作目录' }, undefined, names), { ok: false, text: '没送到：查不到工作目录' });
 });
@@ -490,8 +519,8 @@ test('批注能力说得出每条交出去后送到没有：交了、没送到�
   let target = 's2';
   const view = connectComments({ id, session: 's1', target: () => target });
   t.after(view.close);
+  view.take(db.initial);
   takers.add(view.take);
-  takers.add(db.capability.take ?? (() => {}));
   let notes = {};
   view.capability.delivery.onChange(() => (notes = view.capability.delivery.get()));
   const created = await view.capability.create({ anchor: '', label: '整块白板', text: '看看' });
@@ -544,7 +573,7 @@ test('新建并发送时切文件，回执返回后仍向原助手发原文件�
 });
 
 test('回复、改完就发、全部发给助手，做到一半换了文件：都做完，发给原来的助手，不碰新的那份', async (t) => {
-  const { id, mock, takers, workspace } = await start(t);
+  const { db, id, mock, takers, workspace } = await start(t);
   mock.threads.s2 = { path: workspace, state: 'ready', project: { id: 'project-1', name: '示例项目' } };
   mock.threads.s3 = mock.threads.s2;
   const plain = globalThis.fetch;
@@ -569,6 +598,7 @@ test('回复、改完就发、全部发给助手，做到一半换了文件：�
   for (const [part, act] of Object.entries(actions)) {
     let target = 's2';
     const view = connectComments({ id, session: 's1', target: () => target });
+    view.take(db.initial);
     takers.add(view.take);
     const one = createComments({ parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true });
     const thread = await view.capability.create({ anchor: '', label: '整块白板', text: `看看 ${part}` });

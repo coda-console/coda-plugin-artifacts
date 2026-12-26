@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。打字时有批注的字照样有底色。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。打字时有批注的字照样有底色；打了哪几个字告诉宿主。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The in-place text editor every element view shares (notes, shapes, free
  * text, section titles, arrow labels, table cells and embed sources).
@@ -76,6 +76,7 @@ import {
 } from './rich-dom.ts';
 import type { SaidRange } from './said-pieces.ts';
 import { surfaceWords } from './surface-words.ts';
+import { tellTyped } from './tell-typed.ts';
 import { serializeEditorText, storedTextCost, toggleBulletLines, type ListKind } from './rich-text.ts';
 import type { ViewStyle } from './style.ts';
 
@@ -553,7 +554,7 @@ function RichTextEditor({
     root.toggleAttribute('data-blank', text === '');
     if (text === session.latest.current) return;
     session.latest.current = text;
-    handlers.current.onChange(text);
+    tellTyped(target, root, () => handlers.current.onChange(text));
   };
 
   /** Toggles a list on the selected lines (in a list of that kind: takes them out of it). */

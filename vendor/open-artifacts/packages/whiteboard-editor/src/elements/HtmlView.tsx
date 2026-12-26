@@ -70,7 +70,7 @@ export const HtmlView = memo(function HtmlView({ element }: { element: HtmlEleme
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'element');
   const live = useIsLive(element.id);
-  const title = htmlDocumentTitle(element.html) ?? '嵌入内容';
+  const title = htmlDocumentTitle(element.html) ?? '网页卡片';
   const style: ViewStyle = { left: element.x, top: element.y, width: element.w, height: element.h, ...rotationStyle(element) };
   return (
     <div {...item} className="wb-el wb-html" style={style} {...(live ? { 'data-wb-live': '' } : {})}>

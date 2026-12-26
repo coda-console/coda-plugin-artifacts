@@ -1,6 +1,7 @@
 // 批注里改一句：只有人自己写的、还没到过助手手里的能改（items.mjs 的 reachedAgent，comments.mjs 的 edit）。
 // 「到过」的真值直接看发出去的信里有没有这句话、助手有没有在它后面说过话，不看账。
 import assert from 'node:assert/strict';
+import { chmodSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -19,6 +20,7 @@ async function world(t) {
       if (mail.how === 'fail') return { told: false };
       if (mail.how === 'ok') {
         mail.delivered.push(letter);
+        mail.onTell?.();
         return { told: true };
       }
       return new Promise((done) => {
@@ -82,6 +84,41 @@ test('正在发的那几句不让改；发的时候另说的一句不算发过�
     assert.equal(await going, told ? 'ok' : 'fail');
     assert.deepEqual(await sentOf(made.id), [told, false]);
     if (!told) await edit(made.id, made.messages[0].id, '没送到，改得了');
+  }
+});
+
+test('信送到了、账没写进去：这几句照样算发过、不能改；再点只补账；又添一句再发，新旧都算', async (t) => {
+  for (const queued of [false, true]) {
+    const { env, mail, thread, sentOf, send, edit } = await world(t);
+    const dir = join(env.state, 'files', env.id);
+    t.after(() => chmodSync(dir, 0o700));
+    const made = await env.comments.create(env.id, onElement('第一句'));
+    await env.comments.agentReply(env.id, made.id, '好的');
+    await env.comments.reply(env.id, made.id, '第二句');
+    if (queued) await env.comments.enqueue(env.id, { thread: made.id, session: 's1' });
+    const hand = () => (queued ? env.comments.handout(env.id, { session: 's1' }) : send(made.id));
+    const refused = async () => {
+      for (const one of (await thread(made.id)).messages.filter((message) => message.author.kind === 'person')) {
+        await assert.rejects(edit(made.id, one.id, '偷偷换掉'), { code: 'conflict', message: /已经发给助手了/ });
+      }
+    };
+    mail.onTell = () => chmodSync(dir, 0o500); // 信发出去的那一刻起账写不进
+    await assert.rejects(hand(), { code: 'internal' });
+    mail.onTell = null;
+    assert.deepEqual(await sentOf(made.id), [true, false, true], '账还写不进的时候');
+    await refused();
+    chmodSync(dir, 0o700);
+    await hand();
+    assert.equal(mail.delivered.length, 1, '还是那一封信');
+    assert.match(await readFile(join(dir, 'comments.json'), 'utf8'), /"letters"/, '账补上了');
+    await refused();
+    await env.comments.reply(env.id, made.id, '第三句');
+    assert.deepEqual(await sentOf(made.id), [true, false, true, false]);
+    if (queued) await env.comments.enqueue(env.id, { thread: made.id, session: 's1' });
+    await hand();
+    assert.equal(mail.delivered.length, 2);
+    assert.deepEqual(await sentOf(made.id), [true, false, true, true]);
+    await refused();
   }
 });
 

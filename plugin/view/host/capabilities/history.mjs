@@ -3,9 +3,12 @@
 //   scope、setScope 也在 capability 上（OA 契约之外，我们加的可选成员），编辑器的版本面板据此显示「本会话 / 全部」切换。
 //   每条的 n 是模块列表上的 version（这一条最后一批的版本号），读它就是这一条之后的白板；最新的一条带 current。
 // - 作者：OA 只有 person、agent、system（system 显示成「初始版本」）。这一页的会话里的人是 owner（面板显示「你」），
-//   别的会话的人、agent 名字里注明；外部改动（直接改文件）照 OA 的说法算 agent（「磁盘上的改动」），名字是「外部改动」。
+//   别的会话的人、agent 名字里注明；外部改动（直接改文件）照 OA 的说法算 agent（「磁盘上的改动」），名字是「别处」。
 // - 改了什么：模块按格式给每一条算了摘要（白板 elements、meta；文档 changed、lines、headings、moreHeadings），原样放在 summary 里（OA 契约之外），
 //   编辑器拿它说成一句话。
+// - 列表用「跟上」（../keep-up.mjs，没人等着就不拉），本会话和全部各一条：每次列出都现问，同时只有一趟。
+// - 恢复用的依据是这个纪元里听到过的最大的版本号：版本号只往上加，列表和恢复的回执谁先到都一样。
+// - 换了纪元（../link.mjs），依据和缓存着的旧版本都不算数了：版本记录可能换过。
 // - 路径照 OA 的版本历史写成 db/<集合>/<文档>（db/elements/<id>、db/board/meta）。
 // - 读某一版（files、read）：一次取整版（GET /files/<编号>/history/<版本>），按版本缓存最近几版，预览逐个文档 read 时不再请求。
 // - diff：列表上包含这一版的那一条之前、这一版之后的同一文档（POST …/history/diff），JSON 缩进两格，面板按行比较。
@@ -16,12 +19,16 @@
 // - onChange：事件流里来了改动（谁改的都算），或 db 经请求取到快照（启动、续不上时），停手 NOTIFY_MS 后通知一次（{ n: null }），面板重新列出；连续改动时每来一条就重新计时。
 // - notices、note：不支持（列表里没有提醒，note 以 unavailable 失败）。
 import { ArtifactError, rewrap } from '../errors.mjs';
-import { call } from '../service.mjs';
+import { keepUp } from '../keep-up.mjs';
+import { createLink } from '../link.mjs';
+import { call, orUnsure, unheard } from '../service.mjs';
 
 const PREFIX = 'db/';
 const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict' };
 const KEEP_VERSIONS = 4; // 缓存最近几版的内容
 const NOTIFY_MS = 250; // 停手多久后通知面板重新列出（模块每次列出都要读一遍 ops.jsonl）
+const LIMIT_MS = 10_000; // 列出、恢复、比较最多等模块这么久
+const READ_LIMIT_MS = 30_000; // 取一整版的内容，同 db.mjs 取快照
 const SUMMARY = ['elements', 'meta', 'changed', 'lines', 'headings', 'moreHeadings']; // 列表条目里格式适配器给的那几项
 
 const failed = (error) => Promise.reject(rewrap(CODES[error.code] ?? 'unavailable', error));
@@ -29,31 +36,59 @@ const docOf = (path) => (path.startsWith(PREFIX) ? path.slice(PREFIX.length) : p
 
 /** 模块列表上一条的作者 → OA 的 HistoryAuthor。`session`：这一页的会话。 */
 export function authorOf({ actor, session: by }, session) {
-  if (actor === 'external') return { kind: 'agent', id: 'external', name: '外部改动' };
+  if (actor === 'external') return { kind: 'agent', id: 'external', name: '别处' };
   const other = by !== session;
   if (actor === 'agent') return { kind: 'agent', id: `agent:${by}`, name: other ? '助手（别的会话）' : '助手' };
-  return other ? { kind: 'person', id: `person:${by}`, name: '我（别的会话）' } : { kind: 'person', id: 'owner', name: '我' };
+  return other ? { kind: 'person', id: `person:${by}`, name: '你（别的会话）' } : { kind: 'person', id: 'owner', name: '我' };
 }
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`show(data)`：一个文档给人看、给编辑器读的样子（格式说明的 `versionText`，默认缩进的 JSON）。
+ * `link`：认纪元的那一处。`limit`、`readLimit`：最多等多久，后一个是取一整版的内容。
  * 回答 { capability, take(event), scope(), setScope(scope), close() }：take 收 db.mjs 交来的事件流事件；
  * scope 为 'session'（默认，只列这个会话的版本）或 'all'；close 停掉排着的通知。
  */
-export function connectHistory({ id, session, show = (data) => JSON.stringify(data, null, 2) }) {
+export function connectHistory({ id, session, link = createLink(), limit = LIMIT_MS, readLimit = READ_LIMIT_MS, show = (data) => JSON.stringify(data, null, 2) }) {
   const text = (data) => (data === null ? null : show(data));
   const base = `files/files/${id}/history`;
   const listeners = new Set();
   const versions = new Map(); // 版本号 → Promise<{ documents, hashes }>
   const controller = new AbortController();
-  const request = async (path, body) => {
-    const answer = await call(path, body, { signal: controller.signal });
+  const request = async (path, body, options) => {
+    const answer = await call(path, body, { signal: controller.signal, ...options });
     controller.signal.throwIfAborted();
     return answer;
   };
   let scope = 'session';
   let timer = null;
-  let current;
+  let current; // 恢复用的依据
+  const heard = (version) => {
+    current = Math.max(current ?? 0, version);
+  };
+
+  const lineOf = (which) => {
+    let listed;
+    const line = keepUp({
+      link, lazy: true, limit,
+      run: (signal) => call(base, { session, scope: which }, { signal }),
+      landed(answer) {
+        listed = answer;
+        heard(answer.current);
+      },
+    });
+    const ask = async () => {
+      line.nudge();
+      await line.settled().catch(failed);
+      return listed;
+    };
+    return { ask, close: line.close };
+  };
+  const lines = { session: lineOf('session'), all: lineOf('all') };
+  const off = link.on((what) => {
+    if (what !== 'turn') return;
+    current = undefined;
+    versions.clear();
+  });
 
   const notify = () => {
     clearTimeout(timer);
@@ -62,7 +97,9 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
   };
   const version = (n) => {
     if (!versions.has(n)) {
-      const loading = request(`${base}/${n}`);
+      const { era } = link;
+      // 路上换了纪元：回答是上一个纪元的，重取。
+      const loading = request(`${base}/${n}`, undefined, { limit: readLimit }).then((answer) => (era.aborted ? version(n) : answer));
       versions.set(n, loading);
       loading.catch(() => versions.get(n) === loading && versions.delete(n));
       if (versions.size > KEEP_VERSIONS) versions.delete(versions.keys().next().value);
@@ -72,7 +109,7 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
 
   const summaryOf = (one) => Object.fromEntries(SUMMARY.filter((key) => one[key] !== undefined).map((key) => [key, one[key]]));
 
-  const versionOf = (one) => ({
+  const versionOf = (head) => (one) => ({
     n: one.version,
     summary: summaryOf(one),
     first: one.first,
@@ -80,16 +117,15 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
     author: authorOf(one, session),
     files: one.changes.map(({ path, op }) => ({ path: PREFIX + path, op })),
     ...(one.restoredFrom ? { restoredFrom: one.restoredFrom } : {}),
-    ...(one.version === current ? { current: true } : {}),
+    ...(one.version === head ? { current: true } : {}),
   });
 
   const capability = {
     async list({ scope: requested = scope } = {}) {
-      const { current: head, versions: listed } = await request(base, { session, scope: requested }).catch(failed);
-      current = head;
+      const { current: head, versions: listed } = await lines[requested].ask();
       return {
         current: head,
-        versions: listed.map(versionOf),
+        versions: listed.map(versionOf(head)),
         notices: [],
         canRestore: true,
       };
@@ -108,7 +144,7 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
       return new TextEncoder().encode(await capability.read(n, path));
     },
     async diff(n, path) {
-      const { op, before, after } = await request(`${base}/diff`, { version: n, path: docOf(path) }).catch(failed);
+      const { op, before, after } = await request(`${base}/diff`, { version: n, path: docOf(path) }, { limit }).catch(failed);
       return { path, n, op, before: text(before), after: text(after) };
     },
     async restore(n, paths, basis = current) {
@@ -116,17 +152,18 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
         notify();
         throw new ArtifactError('conflict', '请先刷新版本列表再恢复');
       }
-      const answer = await request(`${base}/restore`, { session, current: basis, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch((error) => {
-        if (error.code === 'conflict') notify();
-        return failed(error);
+      const { era } = link;
+      const answer = await request(`${base}/restore`, { session, current: basis, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }, { limit }).catch((error) => {
+        if (error.code === 'conflict' || unheard(error)) notify();
+        return failed(orUnsure(error, '没有回答，不确定恢复了没有。看更新后的版本列表。'));
       });
-      if (answer.version != null) current = answer.version;
+      if (answer.version != null && !era.aborted) heard(answer.version);
       const skipped = Array.isArray(answer.skippedLocked) && answer.skippedLocked.length > 0 ? { skippedLocked: [...answer.skippedLocked] } : {};
       return { version: answer.version, changed: answer.changed.map((path) => PREFIX + path), ...skipped };
     },
     async versionsAfter(n) {
-      const { versions: listed } = await request(base, { session, scope: 'all' }).catch(failed);
-      return listed.filter((one) => one.version > n).map(versionOf);
+      const { current: head, versions: listed } = await lines.all.ask();
+      return listed.filter((one) => one.version > n).map(versionOf(head));
     },
     dismissNotice: async () => {},
     note: () => Promise.reject(new ArtifactError('unavailable', '不支持版本备注')),
@@ -145,7 +182,7 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
   return {
     capability,
     take(event) {
-      if (event.type !== 'change' && event.type !== 'snapshot') return;
+      if (!link.take(event).some(({ type }) => type === 'change' || type === 'snapshot')) return;
       clearTimeout(timer);
       timer = setTimeout(notify, NOTIFY_MS);
     },
@@ -153,6 +190,8 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
     setScope: (next) => capability.setScope(next),
     close() {
       controller.abort();
+      off();
+      for (const line of Object.values(lines)) line.close();
       listeners.clear();
       versions.clear();
       clearTimeout(timer);

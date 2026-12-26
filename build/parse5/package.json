@@ -1,0 +1,12 @@
+{
+  "name": "coda-artifacts-parse5-build",
+  "private": true,
+  "description": "打包模块用的 HTML 解析器（scripts/build-parse5.mjs）用的第三方依赖，和两个编辑器的分开锁。不是插件清单，Coda 安装插件时不会装这些。",
+  "type": "module",
+  "dependencies": {
+    "parse5": "8.1.1"
+  },
+  "devDependencies": {
+    "vite": "7.3.8"
+  }
+}

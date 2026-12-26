@@ -129,7 +129,7 @@ test('写回途中又写入一批（两个互相独立的文档）：这次写�
   assert.equal((await buffer.snapshot(id)).saved, true);
 });
 
-test('写回失败而且清理临时文件也失败：待写的改动照旧恢复、write_failed 照旧上报（报的是原始写回错误），之后重试能写进文件', async (t) => {
+test('没写进文件而且清理临时文件也失败：待写的改动照旧恢复、write_failed 照旧上报（报的是原始写回错误），之后重试能写进文件', async (t) => {
   const { buffer, id, file } = await start(t);
   await person(buffer, id, '要写的');
   // 清理（rm 临时文件）失败：换掉 rm，让它对 .tmp 一律拒绝（模拟父目录的写权限被撤掉）。

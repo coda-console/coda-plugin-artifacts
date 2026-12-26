@@ -960,7 +960,7 @@ step('另一处正在试：这一处写明，画面收回以后就不写', async
   const service = (route, body) => services.get('files')(new Request(`http://service${route}`, body ? { method: 'POST', body: JSON.stringify(body) } : {}), { caller: { local: true }, signal: gone.signal });
   const gone = new AbortController();
   const { id } = await (await service('/open', { session: SESSION, path: FILE, format: 'tune' })).json();
-  const reader = (await service(`/files/${id}/events?live=view-other`)).body.getReader();
+  const reader = (await service(`/files/${id}/events?view=view-other`)).body.getReader();
   await reader.read();
   const { version } = await (await service(`/files/${id}/snapshot`)).json();
   assert.equal((await service(`/files/${id}/live/values`, { view: 'view-other', values: { ...FEEL, hitstop: 0.05, gravity: 2222 }, version })).status, 200);

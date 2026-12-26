@@ -51,7 +51,7 @@ test('发之前先收下格里的字、锚跟到新字上；记下的不带当�
 
 test('等的时候收起来了：不建', async () => {
   const { made, send } = posting({ during: (world) => { world.draft = undefined; } });
-  await assert.rejects(send(), /收起来了/);
+  await assert.rejects(send(), /已经撤掉/);
   assert.equal(made.length, 0);
 });
 

@@ -21,7 +21,7 @@ export interface VersionEntry {
   /** 这一条最早、最晚一次改动的时间（ISO 8601）。 */
   first: string;
   at: string;
-  /** 谁：「你」「助手」「助手（别的会话）」「外部改动」…… */
+  /** 谁：「你」「助手」「助手（别的会话）」「别处」…… */
   who: string;
   /** 改了什么，一句话；说不出来是空的。 */
   what: string;
@@ -110,7 +110,7 @@ const MOVED = '刚才又有新的改动，所以没有写。再看一眼，还�
 class Closed extends Error {}
 
 const message = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-const unreadable = (error: unknown): string => (isArtifactError(error, 'not_found') ? '这一版已经不在历史里了' : `这一版现在读不出来：${message(error)}`);
+const unreadable = (error: unknown): string => (isArtifactError(error, 'not_found') ? '这一版已经没有了' : `这一版现在读不出来：${message(error)}`);
 
 /** 是不是这个会话里的人。 */
 const mine = ({ author }: HistoryVersion): boolean => author.id === 'owner';

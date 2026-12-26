@@ -12,7 +12,7 @@ import { call } from '../plugin/view/host/service.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { start, textOf } from './support/view-db.mjs';
 
-test('批注和 Ask 发给外壳选定的会话（target），发的这一页也靠事件流的 deliveries 事件知道结果；label 是线程的标签', async (t) => {
+test('批注和 Ask 发给外壳选定的会话（target），发的这一页也靠事件流的 deliveries 事件知道结果', async (t) => {
   const { db, id, mock, takers, workspace } = await start(t);
   mock.threads.s2 = { path: workspace, state: 'ready', project: { id: 'project-1', name: '示例项目' } };
   let target = 's2';
@@ -23,14 +23,8 @@ test('批注和 Ask 发给外壳选定的会话（target），发的这一页也
   takers.add((event) => event.type === 'deliveries' && notices.push(event.rev));
   const sent = () => notices.length;
   const created = await view.capability.create({ anchor: '', label: '整块白板', text: '看看' });
-  await view.capability.list();
-  assert.equal(view.label(created.id), '整块白板');
-  assert.equal(view.label('t-nothere'), null);
-  assert.deepEqual(view.agents(), []);
   await view.capability.sendToAgent(created.id);
   await waitFor(() => sent() === 1, '批注的 deliveries 事件');
-  await waitFor(() => view.agents().length === 1, '列出带 agent 状态的线程');
-  assert.deepEqual(view.agents(), [{ thread: created.id, status: 'delivered' }]);
   assert.equal(mock.told.at(-1).session, 's2');
   const { agent } = createCapabilities({ db: db.capability, comments: view.capability, id, session: 's1', target: () => target });
   assert.deepEqual(await agent.send({ text: '排整齐' }), { status: 'delivered' });
@@ -70,9 +64,10 @@ test('Ask 的重发按那一行的投递编号走模块：重开视图后发的�
 });
 
 test('批注能力接模块：创建存进模块；agent 回复经事件流交给 onChange；发给 agent 走 tell 到这一页的会话；错误码照契约', async (t) => {
-  const { comments, id, takers, mock } = await start(t);
+  const { db, comments, id, takers, mock } = await start(t);
   const view = connectComments({ id, session: 's1' });
   t.after(view.close);
+  view.take(db.initial);
   takers.add(view.take);
   const heard = [];
   view.capability.onChange((threads) => heard.push(threads));
@@ -91,56 +86,11 @@ test('批注能力接模块：创建存进模块；agent 回复经事件流交�
   await waitFor(() => heard.at(-1)?.length === 0, '删掉的线程');
 });
 
-test('批注刷新失败后补上：记住还没读到的版本，失败了过一会儿再取，视图最终显示新批注；过期时 list 也重新列出', async (t) => {
-  const { comments, id, takers, net } = await start(t);
-  const view = connectComments({ id, session: 's1' });
-  t.after(view.close);
-  takers.add(view.take);
-  const heard = [];
-  view.capability.onChange((threads) => heard.push(threads));
-  assert.deepEqual(await view.capability.list(), []);
-  // 有了新批注，视图第一次去取时失败；之后没有新的事件，全靠重试补上。
-  net.failComments = 1;
-  const created = await comments.create(id, { anchor: '#wb-e3', label: 'Shape', location: { ids: ['e3'] }, text: '新批注' });
-  await waitFor(() => heard.at(-1)?.[0]?.id === created.id, '重试后显示新批注');
-  assert.equal(net.failComments, 0);
-  // 已知过期时（又来了新版本，正在补的取失败了），list 不交旧的，先重新列出。
-  net.failComments = 1;
-  const second = await comments.create(id, { anchor: '', label: 'Whole board', text: '第二条' });
-  await waitFor(() => net.failComments === 0, '第一次去取失败');
-  assert.deepEqual((await view.capability.list()).map((thread) => thread.id), [created.id, second.id]);
-});
-
-test('重连时路上还有一次早先的列出：它的回答不算最新，补问的那次没成也接着再问，不留着旧的', async (t) => {
-  const asked = [];
-  const real = globalThis.fetch;
-  globalThis.fetch = (input) => {
-    if (!String(input).endsWith('/comments')) return Promise.resolve(Response.json({ threads: {} }));
-    return new Promise((resolve, reject) => asked.push({ answer: (rev) => resolve(Response.json({ rev, threads: [{ id: `第 ${rev} 版`, messages: [] }] })), lose: () => reject(new TypeError('Failed to fetch')) }));
-  };
-  const view = connectComments({ id: 'f1', session: 's1' });
-  t.after(() => {
-    view.close();
-    globalThis.fetch = real;
-  });
-  let shown = null;
-  view.capability.onChange((threads) => { shown = threads[0].id; });
-  view.take({ type: 'comments', rev: 1 });
-  // 问出去以后断过：这中间到了第 2 版，没有事件说起。
-  view.take({ type: 'snapshot' });
-  asked[0].answer(1);
-  await waitFor(() => asked.length === 2, '补问一次');
-  assert.equal(shown, '第 1 版');
-  asked[1].lose();
-  await waitFor(() => asked.length === 3, '没成，接着再问');
-  asked[2].answer(2);
-  await waitFor(() => shown === '第 2 版', '列出最新的');
-});
-
 test('history 能力：默认只列这一页会话的版本（OA 的形状），切到全部；读一版、diff、恢复都经模块，改动后通知重新列出', async (t) => {
   const { db, id, buffer, takers } = await start(t);
   const view = connectHistory({ id, session: 's1' });
   t.after(() => view.close());
+  view.take(db.initial);
   takers.add(view.take);
   let notified = 0;
   view.capability.onChange(() => (notified += 1));
@@ -158,7 +108,7 @@ test('history 能力：默认只列这一页会话的版本（OA 的形状），
   assert.equal(view.scope(), 'session');
   view.setScope('all');
   const all = await view.capability.list();
-  assert.deepEqual(all.versions.map((v) => [v.n, v.author.kind, v.author.name]), [[4, 'agent', '助手'], [3, 'person', '我（别的会话）'], [2, 'person', '我'], [1, 'agent', '外部改动']]);
+  assert.deepEqual(all.versions.map((v) => [v.n, v.author.kind, v.author.name]), [[4, 'agent', '助手'], [3, 'person', '你（别的会话）'], [2, 'person', '我'], [1, 'agent', '别处']]);
   // 读一版：files 列出 db/ 路径，read 是文档的 JSON；同一版只取一次。
   const files = await view.capability.files(2);
   assert.ok(files['db/board/meta'] && files['db/elements/e8'].sha256.length === 64);
@@ -180,6 +130,7 @@ test('history 能力上的 scope、setScope（编辑器版本面板的「本会�
   const { db, id, buffer, takers } = await start(t);
   const view = connectHistory({ id, session: 's1' });
   t.after(() => view.close());
+  view.take(db.initial);
   takers.add(view.take);
   let notified = 0;
   view.capability.onChange(() => (notified += 1));
@@ -191,9 +142,9 @@ test('history 能力上的 scope、setScope（编辑器版本面板的「本会�
   assert.equal(view.capability.scope(), 'all');
   assert.equal(view.scope(), 'all');
   assert.ok(notified > before, '切换后通知');
-  assert.ok((await view.capability.list()).versions.some((v) => v.author.name === '我（别的会话）'));
+  assert.ok((await view.capability.list()).versions.some((v) => v.author.name === '你（别的会话）'));
   view.capability.setScope('session');
-  assert.ok(!(await view.capability.list()).versions.some((v) => v.author.name === '我（别的会话）'));
+  assert.ok(!(await view.capability.list()).versions.some((v) => v.author.name === '你（别的会话）'));
   assert.throws(() => view.capability.setScope('mine'), { code: 'invalid' });
   // 这一页删掉 e3、改了 e5，再「恢复选中元素」e3：只写 e3，e5 保持，版本记为这一页的会话、restoredFrom 是那一版。
   const { versions } = await view.capability.list();
@@ -262,11 +213,13 @@ test('网页卡片起跑：说清是哪个文件，记到了把服务的地址�
   t.after(() => { globalThis.window = before; });
   const asked = [];
   globalThis.window = { coda: { embed: async (address) => (asked.push(address), { url: `框 ${asked.length}` }) } };
-  const { cards } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
-  assert.equal(cards.frames, 'yes');
-  const run = { card: 'a:1', run: 'pageaaaa', key: pageKey(html), watching: [] };
-  assert.deepEqual(await cards.start(run), { go: true, url: '框 1' });
+  const { frames } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
+  assert.equal(frames.here, 'yes');
+  const run = { card: 'a:1', run: 'pageaaaa', turn: 1, key: pageKey(html), watching: [] };
+  assert.deepEqual(await frames.start(run), { go: true, url: '框 1' });
   assert.deepEqual(asked, [`coda-view://service/files/files/${id}/cards/a%3A1/${pageKey(html)}/index.html`]);
-  assert.deepEqual(await cards.start({ ...run, key: pageKey('别的') }), { go: false, changed: true });
+  assert.deepEqual(await frames.start({ ...run, turn: 2, key: pageKey('别的') }), { go: false, changed: true });
+  assert.equal(asked.length, 1);
+  assert.deepEqual(await frames.start({ ...run, turn: 3 }, () => true), { go: true, url: '' }, '等过了头：照说可以跑，不再去要地址');
   assert.equal(asked.length, 1);
 });

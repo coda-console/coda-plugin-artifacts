@@ -37,7 +37,7 @@ export function parseBoardText(text) {
   // OA 规整时会丢掉读不了的元素（类型不认识、id 不合法或重复等）。照样载入的话，下次写回就把它们从文件里删了，所以拒绝。
   const kept = new Set(parsed.elements.map((element) => element.id));
   const dropped = value.items.map((item, index) => (kept.delete(item?.id) ? null : typeof item?.id === 'string' ? item.id : `第 ${index + 1} 项`)).filter(Boolean);
-  if (dropped.length > 0) throw badFile(`有元素读不了，为免写回时丢掉，不载入：${dropped.join('、')}`);
+  if (dropped.length > 0) throw badFile(`有元素读不了，为免写进文件时丢掉，不载入：${dropped.join('、')}`);
   const documents = decomposeBoard({ title: parsed.title, content: { elements: parsed.elements } });
   return { documents, url: parsed.url };
 }

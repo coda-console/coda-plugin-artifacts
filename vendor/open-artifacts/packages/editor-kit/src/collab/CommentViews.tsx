@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）。正在写的那一框记在 composer-focus.ts。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）、各占一行的提示（useNotes）。正在写的那一框记在 composer-focus.ts。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -1065,6 +1065,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   const resolved = thread.status === 'resolved';
   const note = comments.stateNote(state ?? comments.stateOf(comments.anchorOf(thread)));
   const saidLine = comments.adapter.useSaidNote?.(thread) ?? null;
+  const notes = comments.adapter.useNotes?.(thread) ?? [];
   const titles = comments.adapter.useTitles?.();
   const line = threadLine(thread, {
     unsent: unsentThreads([thread], handoutReady, comments.canSendThread).length > 0,
@@ -1130,7 +1131,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
                 <span>{line.text}</span>
                 {line.action ? (
                   <button type="button" className="cds-talk-link" data-comment-send="" disabled={writing.includes('send')} onClick={() => void comments.sendToAgent(thread.id)}>
-                    {line.action === 'retry' ? '重试' : `发给${agent.name}`}
+                    {line.action === 'retry' ? '再试一次' : `发给${agent.name}`}
                   </button>
                 ) : null}
               </div>
@@ -1168,6 +1169,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
             <span>{saidLine.after}</span>
           </div>
         ) : null}
+        {notes.map((one) => <div key={one} className="cds-talk-said" data-comment-note="">{one}</div>)}
         </>
       }
       reply={

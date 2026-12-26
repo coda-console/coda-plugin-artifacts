@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：宿主说页面要走了（openartifacts:leaving）就马上交攒着的改动。同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。看方案的效果（按「写进去之后的样子」算出一块白板给画的那一层，不动文档）和采纳后的那一步撤销。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：宿主说页面要走了（openartifacts:leaving）就马上交攒着的改动。同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。看方案的效果（按「写进去之后的样子」算出一块白板给画的那一层，不动文档）和采纳后的那一步撤销。不替贴纸补写位置（模块写入时已经挪过去了）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Live sync and undo: binds the board store to the live board document
  * over the session's `db` capability, and records this person's edits as
@@ -72,7 +72,7 @@ import { useSelection } from '../state/selection.ts';
 import { isGestureKey } from '../tools/gesture.ts';
 import { askedRecently, useAgent } from './agent.ts';
 import { installUndoHandler, redo, undo } from './commands.ts';
-import { session } from './session.ts';
+import { maybeSession, session } from './session.ts';
 import { onShellCommand, setShellReport, useShellDraws } from './shell.ts';
 import { boardScope } from './storage-scope.ts';
 import { setLayerHistory } from './drawing-layers.ts';
@@ -113,6 +113,8 @@ export interface ProposalSync {
   settle(): Promise<boolean>;
   /** Whether {@link documents} are the store's as far as this page was told: not while it reads them again after a reconnect, nor with an edit unsaved. */
   caughtUp(): boolean;
+  /** How many changes of others came into {@link documents} so far. */
+  theirs(): number;
   /**
    * Keeps the place in this person's undo history for a change about to be written to the store; the function returned
    * records it there once the board holds it (never, should it not go in). Writes nothing. Edits made meanwhile, and what
@@ -129,6 +131,12 @@ let proposalSync: ProposalSync | null = null;
 /** The running sync as proposals use it, or `null` while there is none. */
 export function syncForProposals(): ProposalSync | null {
   return proposalSync;
+}
+
+/** The version of the board as this page holds it; `null` while an edit is unsaved, documents are read again, or it cannot be told. */
+export function boardVersion(): number | null {
+  if (!live?.caughtUp() || live.getSnapshot().pending > 0) return null;
+  return maybeSession()?.db.version?.() ?? null;
 }
 
 /** The live board document, or `null` before sync started. */
@@ -283,6 +291,8 @@ export function startSync(options: SyncOptions = {}): () => void {
     cache: savedCopyCache(),
     readOnly: !canEdit,
     measures: currentMeasures,
+    // 宿主挪了，贴纸由模块在写入时一起挪；页面只管照着推出显示位置。
+    storeFollowedStickers: false,
     initial: useBoard.getState().board,
     formatTime: (epochMs) => new Date(epochMs).toLocaleTimeString('zh-CN', { hour: 'numeric', minute: '2-digit' }),
   });
@@ -448,6 +458,7 @@ export function startSync(options: SyncOptions = {}): () => void {
     });
   };
   stops.push(history.subscribe(publishHistory));
+  let theirs = 0;
   proposalSync = {
     documents: () => decomposeBoard(doc.value()),
     async settle() {
@@ -456,6 +467,7 @@ export function startSync(options: SyncOptions = {}): () => void {
       return doc.getSnapshot().pending === 0;
     },
     caughtUp: () => doc.caughtUp() && doc.getSnapshot().pending === 0,
+    theirs: () => theirs,
     reserve(there) {
       // What is typed from here on comes after it.
       open = null;
@@ -532,6 +544,7 @@ export function startSync(options: SyncOptions = {}): () => void {
   stops.push(
     doc.subscribe((change) => {
       const previous = useBoard.getState().board;
+      if (change.remote && change.valueChanged) theirs += 1;
       publish();
       if (change.remote && change.valueChanged) {
         const { board, byId } = useBoard.getState();

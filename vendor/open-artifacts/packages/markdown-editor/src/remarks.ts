@@ -1,20 +1,20 @@
 // 已修改（Coda Artifacts）：新增文件。卡片上带「原来说的是」那一行。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 文档上的批注：线程、卡片、草稿、列表都是 editor-kit 的（和白板同一套），这里管的是正文这一侧：每条指着哪段字（keeper.ts）、
+ * 文档上的批注：线程、卡片、草稿、列表都是 editor-kit 的（和白板同一套），这里管的是正文这一侧：每条指着哪段字（tracker.ts）、
  * 标记在哪一行、开着的气泡贴着哪段、选中的字能不能新开一条。画出来在 RemarksView.tsx。
  *
  * 锚在编辑器里就是宿主给的一个字符串，空串是整份文档；里面有什么只有宿主的算法知道。
  */
 import { toast } from '@openartifactsai/ui';
-import { createComments, createRestorePoints, localDrafts, saidNote, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
+import { createComments, createRestorePoints, localDrafts, MAYBE, saidNote, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, CommentThread, HistoryCapability, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { MARK, WORDS } from './choices.ts';
 import type { Borrow } from './borrow.ts';
 import type { Box, Sheet } from './sheet.ts';
-import { createKeeper, draftSlot } from './keeper.ts';
 import { post } from './posting.ts';
-import { oneLine, remarkQuoted, remarkTitle } from './titles.ts';
+import { createTracker, draftSlot } from './tracker.ts';
+import { oneLine, remarkNote, remarkQuoted, remarkTitle } from './titles.ts';
 import type { Panels } from './tuning.ts';
 
 /** 窄于它，气泡贴底。 */
@@ -32,7 +32,8 @@ export interface RemarksLayout {
   top: number;
   /** 标记挂在哪一层。 */
   rail: HTMLElement | null;
-  pins: readonly { id: string; top: number }[];
+  /** `maybe`：在哪是猜的，标记画成空心的。 */
+  pins: readonly { id: string; top: number; maybe: boolean }[];
   /** 气泡贴着的那段字；`null`：没有这样一段（整份的、原文没了的）。 */
   quote: Box | null;
   /** 人不想看到标记。 */
@@ -49,10 +50,10 @@ export interface Remarks {
   show(sheet: Sheet): void;
   /** 正文改了这几处。 */
   moved(hunks: readonly TextHunk[], byPerson: boolean, before: () => string): void;
+  /** 存下了、合进来了：正文可能正好是批注照的那一版了；自己跟丢了、模块却没说没了的也再认一次。 */
+  saved(): void;
   /** 画面动了（重排、滚动、改大小）：下一帧重新量。 */
   measure(): void;
-  /** 文件里已经是编辑器里这份。 */
-  saved(): void;
   /** 选区变了。 */
   selected(range: TextRange | null): void;
   /** 有气泡开着，或正在写一条。 */
@@ -69,6 +70,10 @@ export interface Remarks {
   setAside(on: boolean): void;
   /** 这条批注的原文没了。 */
   detached(thread: CommentThread): boolean;
+  /** 列表里标题后面加的那一句：原文没了，或者在哪是猜的。 */
+  note(thread: CommentThread): string | null;
+  /** 写着的那一处是猜的。 */
+  maybe(anchor: string): boolean;
   /** 写了一半的那处在正文里找不着了（正文上没有它的标记，要从列表里接着写）。 */
   lost(anchor: string): boolean;
   stop(): void;
@@ -86,6 +91,8 @@ export interface RemarksHost {
   slice(from: number, to: number): string;
   /** 模块收下了编辑器里这份字（不等写回磁盘）；等不到回答 `false`。 */
   settled(): Promise<boolean>;
+  /** 正文是文件的第几版；有没存的、没合进来的，或不知道，是 `null`。 */
+  version(): number | null;
   comments: CommentsCapability;
   agent: AgentCapability | null;
   history(): HistoryCapability | null;
@@ -106,7 +113,7 @@ const stored = (): boolean => {
 };
 const same = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a && b && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom);
 
-export function createRemarks({ scope, page, tools, text, slice, settled, comments: capability, agent, history, useHistoryAvailable, preview, panels, borrow, openLink }: RemarksHost): Remarks {
+export function createRemarks({ scope, page, tools, text, slice, settled, version, comments: capability, agent, history, useHistoryAvailable, preview, panels, borrow, openLink }: RemarksHost): Remarks {
   const layout = create<RemarksLayout>()(() => ({ width: 0, height: 0, top: 0, rail: null, pins: [], quote: null, hidden: stored(), aside: false, agent: { available: false, name: '助手' } }));
   const coarse = window.matchMedia('(pointer: coarse)');
   const stops: (() => void)[] = [];
@@ -116,9 +123,10 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
   const bump = (): void => written.setState(({ n }) => ({ n: n + 1 }));
   /** 这条批注现在指着的字；没了回答 `null`。 */
   const wordsNow = (id: string): string | null => {
-    const range = keeper.at(id);
+    const range = tracker.at(id);
     return range ? slice(range.from, range.to) : null;
   };
+  const tracker = createTracker(tools);
   const restore: RestorePoints = createRestorePoints({ comments: () => capability, history, useHistoryAvailable, preview, notify: (message) => toast.add(message) });
   const comments: CommentsController<string> = createComments<string>({
     notify: (message) => message.description !== WORDS.dropped && toast.add(message),
@@ -138,6 +146,12 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       written((state) => state.n);
       return thread.anchor === '' ? null : saidNote(tools, thread.anchor, wordsNow(thread.id), { title: thread.label, quoted: remarkQuoted });
     },
+    useNotes: (thread) => {
+      written((state) => state.n);
+      return tracker.guessed(thread.id) ? [MAYBE] : [];
+    },
+    // 和网页一样：说了可能是这一处，标题多给一行，看得全现在指着的是哪几个字。
+    wrapsTitle: (thread) => tracker.guessed(thread.id),
     useTitles: () => {
       written((state) => state.n);
       return (thread) => remarkTitle(thread, thread.anchor === '' ? null : wordsNow(thread.id));
@@ -164,7 +178,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
   const begun = ({ drafts, draft }: ReturnType<typeof store.getState>): string[] => [...new Set([...drafts.map((one) => one.anchor), ...(draft === null ? [] : [draft])])].filter((anchor) => anchor !== '');
   function spanOf(anchor: string): TextRange | null {
     if (anchor === '') return null;
-    const kept = keeper.at(draftSlot(anchor));
+    const kept = tracker.at(draftSlot(anchor));
     if (kept) return kept;
     const found = tools.locate(text(), anchor);
     return found?.sure ? { from: found.from, to: found.to } : null;
@@ -182,7 +196,12 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
   const isOpen = (): boolean => openId() !== null && store.getState().draft !== '';
   const docked = (): boolean => layout.getState().width < NARROW;
 
-  const hold = (): void => keeper.hold(begun(store.getState()));
+  /** 批注的位置照的就是眼前这份正文。 */
+  const inStep = (): boolean => { const at = version(); return at !== null && at === capability.placedAt?.(); };
+  const hold = (): void => tracker.hold([
+    ...store.getState().threads.filter((one) => one.anchor !== ''),
+    ...begun(store.getState()).map((anchor) => ({ id: draftSlot(anchor), anchor, fixed: true as const })),
+  ], text(), inStep());
 
   /* ---- 量 ---- */
 
@@ -208,7 +227,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
     const { threads, active, showResolved } = store.getState();
     const origin = sheet.rail.getBoundingClientRect().top;
     const boxOf = (id: string): Box | null => {
-      const range = keeper.at(id);
+      const range = tracker.at(id);
       return range && sheet!.box(range);
     };
     const within = (box: Box | null): Box | null =>
@@ -226,7 +245,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       .sort((a, b) => a.top - b.top)
       .map(({ id, top }) => {
         last = Math.max(top, last + gap);
-        return { id, top: last };
+        return { id, top: last, maybe: tracker.guessed(id) };
       });
     const id = openId();
     const before = layout.getState();
@@ -237,7 +256,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       rail: sheet.rail,
       quote: id ? within(boxOf(id)) : null,
     };
-    const samePins = pins.length === before.pins.length && pins.every((pin, n) => pin.id === before.pins[n]!.id && pin.top === before.pins[n]!.top);
+    const samePins = pins.length === before.pins.length && pins.every((pin, n) => pin.id === before.pins[n]!.id && pin.top === before.pins[n]!.top && pin.maybe === before.pins[n]!.maybe);
     if (samePins && next.width === before.width && next.height === before.height && next.top === before.top && next.rail === before.rail && same(next.quote, before.quote)) return;
     layout.setState({ ...next, ...(samePins ? {} : { pins }) });
   };
@@ -246,7 +265,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
 
   const light = (): void => {
     const id = openId();
-    sheet?.light(id && !layout.getState().aside ? keeper.at(id) : null);
+    sheet?.light(id && !layout.getState().aside ? tracker.at(id) : null);
   };
   let bringing = 0;
   /** 让开着的那条说的字露在气泡没盖住的地方。一次滚到位，不隔几帧再量再滚：这中间人自己滚走了，会又被拉回来。 */
@@ -254,7 +273,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
     const turn = ++bringing;
     requestAnimationFrame(() => {
       const id = openId();
-      const range = id && keeper.at(id);
+      const range = id && tracker.at(id);
       if (turn !== bringing || stopped) return;
       if (!sheet || !range) return;
       place();
@@ -281,20 +300,6 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
     borrow.reflow(() => page.style.setProperty('--md-card', `${height}px`));
   };
 
-  /* ---- 锚跟着正文走，该存的存 ---- */
-
-  const keeper = createKeeper({
-    tools,
-    text,
-    threads: () => store.getState().threads,
-    move: (thread, to, from) => capability.move(thread.id, to, thread.location, { from }),
-    onSettled() {
-      bump();
-      light();
-      measure();
-    },
-  });
-
   void comments.start({
     ...capability,
     create: (input) => post(input, {
@@ -308,7 +313,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
         return written ? 'put away' : 'gone';
       },
       subscribe: (listener) => store.subscribe(listener),
-      keeper,
+      anchorOf: (slot) => tracker.anchorOf(slot, text()),
       create: capability.create,
     }),
   });
@@ -368,14 +373,20 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       measure();
     },
     moved(hunks, byPerson, before) {
-      keeper.moved(hunks, byPerson, before);
+      tracker.moved(hunks, byPerson, text, before);
       bump();
       choosing &&= tools.follow(choosing, hunks);
       if (isOpen()) light();
       measure();
     },
+    saved() {
+      if (version() === null) return;
+      hold();
+      bump();
+      light();
+      measure();
+    },
     measure,
-    saved: keeper.saved,
     selected(range) {
       choosing = range;
     },
@@ -421,12 +432,13 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       layout.setState({ aside: on });
       light();
     },
-    detached: (thread) => thread.anchor !== '' && keeper.at(thread.id) === null,
-    lost: (anchor) => anchor !== '' && keeper.at(draftSlot(anchor)) === null,
+    detached: (thread) => thread.anchor !== '' && tracker.at(thread.id) === null,
+    note: (thread) => remarkNote(tracker, thread),
+    maybe: (anchor) => tracker.guessed(draftSlot(anchor)),
+    lost: (anchor) => anchor !== '' && tracker.at(draftSlot(anchor)) === null,
     stop() {
       stopped = true;
       cancelAnimationFrame(frame);
-      keeper.stop();
       sheet?.light(null);
       sheet?.scroller.removeEventListener('scroll', measure);
       restore.reset();

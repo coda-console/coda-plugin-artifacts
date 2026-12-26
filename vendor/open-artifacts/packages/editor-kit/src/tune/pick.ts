@@ -10,7 +10,9 @@ export interface Picked { id: string; thread: string }
 
 export const pickedOf = ({ id, thread }: Picked): Picked => ({ id, thread });
 
-export const tuneCount = (shelf: PanelShelf | null): { count: number; fresh: boolean } => ({ count: shelf?.pending ?? 0, fresh: (shelf?.unseen ?? 0) > 0 });
+/** `ready`：清单到手没有。没到手时的 0 不是真的 0。 */
+export const tuneCount = (shelf: PanelShelf | null): { count: number; fresh: boolean; ready: boolean } =>
+  ({ count: shelf?.pending ?? 0, fresh: (shelf?.unseen ?? 0) > 0, ready: shelf !== null });
 
 export function tabsOf(panels: readonly ShelfPanel[]): { id: string; label: string; done: boolean; fresh: boolean }[] {
   return panels.map((panel) => ({ id: panel.id, label: panel.title, done: panel.adopted, fresh: !panel.seen }));

@@ -12,7 +12,9 @@
 // - 没交上的改动留一份底（../unsent.mjs）：一改就存，写进去了就清；接上时把上次留下的补交（unsent-text.mjs），事件流照别人的改动交回来。
 // - 编辑器卸下（detach：换文件、换会话）：接过最后那份字，把没交完的交完再停，最多 CLOSE_MS。这时已经没有外壳可报。
 import { createSync, fromEvent, fromSnapshot, serviceTransport, toEditor } from '../../../lib/text/sync.mjs';
+import { createTrail } from '../../../lib/text/spans.mjs';
 import { ArtifactError, said } from '../errors.mjs';
+import { createLink } from '../link.mjs';
 import { saveState } from '../save-state.mjs';
 import { call } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
@@ -41,10 +43,10 @@ function heldText(text) {
 }
 
 /**
- * `id`：/open 回答的文件编号；`session`：这一页的会话；`path`：整份文字所在的文档路径（格式说明给）；`report(event)`：报给外壳；`tools`：文字上的算法；`timing`：时限和同步核心的钟（测试给短的）。
+ * `id`：/open 回答的文件编号；`session`：这一页的会话；`path`：整份文字所在的文档路径（格式说明给）；`link`：认纪元的那一处；`report(event)`：报给外壳；`tools`：文字上的算法；`timing`：时限和同步核心的钟（测试给短的）。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。close 不停正在收尾的那一次。
  */
-export function connectText({ id, session, path, report, tools = null, unsent = pageUnsent, timing: { writeMs = WRITE_MS, readMs = READ_MS, closeMs = CLOSE_MS, settleMs = SETTLE_MS, ...clocks } = {} }) {
+export function connectText({ id, session, path, link = createLink(), report, tools = null, unsent = pageUnsent, timing: { writeMs = WRITE_MS, readMs = READ_MS, closeMs = CLOSE_MS, settleMs = SETTLE_MS, ...clocks } = {} }) {
   const base = `files/files/${id}`;
   // 视图不是安全上下文，没有 crypto.randomUUID。
   const origin = `text-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -55,16 +57,6 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
   const gone = () => file.problem()?.code === 'missing';
   let bindings = 0;
   const halt = new AbortController();
-
-  const within = async (ms, run) => {
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(new Error(`${ms / 1000} 秒没有回答`)), ms);
-    try {
-      return await run(abort.signal);
-    } finally {
-      clearTimeout(timer);
-    }
-  };
 
   // 一次写和它的保存状态。`tell` 是报给外壳的（卸下之后换成不报）。
   // 同一笔（按 writeId，重发也算）由请求的回答或事件流里自己那条 change 结一次，先到的算：事件先到（landed）的，请求随后怎么结束都不再报。
@@ -77,19 +69,20 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
     const post = async (body) => {
       if (last.id !== body.writeId) last = { id: body.writeId, unsure: false, landed: false };
       const write = last;
+      const left = link.era;
       tell({ type: 'write-start' });
       try {
-        const receipt = await within(writeMs, (signal) => call(`${base}/write`, body, { signal }));
+        const receipt = await call(`${base}/write`, body, { limit: writeMs });
         if (write.landed) return receipt;
         known(write);
-        tell({ type: 'write-end', receipt });
+        tell({ type: 'write-end', left, receipt });
         return receipt;
       } catch (error) {
         if (write.landed) throw error;
         const answered = !error.unknown && error.code !== 'unavailable';
         if (answered) known(write);
         else if (error.unknown) write.unsure = true;
-        tell({ type: 'write-failed', error, paths: [path], unknown: Boolean(error.unknown), merging: error.code === 'conflict', parked: answered && error.code !== 'conflict' });
+        tell({ type: 'write-failed', left, error, paths: [path], unknown: Boolean(error.unknown), merging: error.code === 'conflict', parked: answered && error.code !== 'conflict' });
         throw error;
       }
     };
@@ -132,6 +125,11 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
         if (!mine.quiet) report(event);
       };
       const { post, landed } = poster(tell);
+      const trail = createTrail(); // 人从上次交出去到现在换了哪几处，随写入带给模块
+      const tracked = ({ writes: [write], ...body }) => {
+        const s = trail.take(body.writeId, toEditor(mine.sync.base().text), toEditor(write.data.text));
+        return post({ ...body, writes: [s ? { ...write, s } : write] });
+      };
       let finished = () => {};
       const draft = unsent.keep(id, 'text', () => mine.sync?.unsent() ?? null);
       const conflictsOf = (list) => list.filter((one) => !kept.has(one.id)).map((one) => {
@@ -142,10 +140,10 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
         editor: port,
         transport: serviceTransport({
           // 人选了放弃，正要重新打开：不再往外送。没走成的话同步核心会自己再试。
-          post: (body) => (draft.dropped() ? Promise.reject(new ArtifactError('unavailable', '改动已放弃')) : post(body)),
+          post: (body) => (draft.dropped() ? Promise.reject(new ArtifactError('unavailable', '改动已放弃')) : tracked(body)),
           // 重读到的快照可能比事件流先到：和 db.mjs 一样报一声，方案据此知道手里最新可能是第几版。
           async get() {
-            const value = await within(readMs, (signal) => call(`${base}/snapshot`, undefined, { signal }));
+            const value = await call(`${base}/snapshot`, undefined, { limit: readMs });
             tell({ type: 'read', epoch: value.epoch, version: value.version });
             return value;
           },
@@ -170,7 +168,8 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
       const stopLeaving = unsent.onLeave(() => draft.dropped() || sync.flush());
       let raw = null; // { base, view, raw }：编辑器里的字按文件的换行写法，字没变就不重拼
       return {
-        edited() {
+        edited(spans, before) {
+          if (spans) trail.typed(spans, before);
           sync.edited();
           draft.changed();
         },
@@ -241,9 +240,9 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
     for (const entry of unsent.leftovers(id, 'text')) {
       const result = await recoverText(entry, {
         path, session, signal: halt.signal,
-        post: (body) => within(writeMs, (signal) => call(`${base}/write`, body, { signal })),
-        read: () => within(readMs, (signal) => call(`${base}/snapshot`, undefined, { signal })),
-        at: (n) => within(readMs, (signal) => call(`${base}/history/${n}`, undefined, { signal })),
+        post: (body) => call(`${base}/write`, body, { limit: writeMs }),
+        read: () => call(`${base}/snapshot`, undefined, { limit: readMs }),
+        at: (n) => call(`${base}/history/${n}`, undefined, { limit: readMs }),
       });
       if (!result || halt.signal.aborted) return;
       unsent.settle(entry, result.stuck);
@@ -251,22 +250,25 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
     }
   })();
 
+  const hear = (event) => {
+    if (event.type === 'connection') {
+      if (event.connected) bound?.sync.flush();
+      return;
+    }
+    const was = gone();
+    file.take(event);
+    if (gone() !== was) bound?.announce();
+    const remote = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
+    if (Number.isInteger(event.version)) version = event.version;
+    if (!remote) return;
+    latest = remote;
+    bound?.sync.remote(remote);
+    bound?.announce(); // 写的回答比事件先到时，听到事件才算和模块一样（caughtUp）
+  };
+
   return {
     capability,
-    take(event) {
-      if (event.type === 'connection') {
-        if (event.connected) bound?.sync.flush();
-        return;
-      }
-      const was = gone();
-      file.take(event);
-      if (gone() !== was) bound?.announce();
-      const remote = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
-      if (Number.isInteger(event.version)) version = event.version;
-      if (!remote) return;
-      latest = remote;
-      bound?.sync.remote(remote);
-    },
+    take: (event) => link.take(event).forEach(hear),
     close: () => halt.abort(),
   };
 }

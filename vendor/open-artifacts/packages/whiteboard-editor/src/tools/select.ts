@@ -46,6 +46,7 @@ import {
 import type { Point, Rect } from '../lib/camera.ts';
 import { announce, duplicatedMessage, movedMessage, selectionCountMessage } from '../services/announce.ts';
 import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } from '../services/actions.ts';
+import { blankTapped, cornersAway } from '../services/blank-tap.ts';
 import { cancelPendingLinkOpen, clickBoardLink, openLink } from '../services/link-card.ts';
 import { enterLayerAt, pressWhilePicked } from '../services/drawing-layers.ts';
 import { hintBoxSelect, knowsBoxSelect } from '../services/pan-hint.ts';
@@ -57,7 +58,7 @@ import { useInteraction } from '../selection/store.ts';
 import { setLiftedElements } from '../elements/view-state.ts';
 import { gestureKey, pastThreshold, type Gesture, type PointerSample } from './gesture.ts';
 import { panGesture } from './hand.ts';
-import { containerAtPoint, hitContext, hitElementAt, pressTargetAt, previewOnTop, type HitContext } from './hit.ts';
+import { containerAtPoint, hitContext, hitElementAt, onSectionBlank, pressTargetAt, previewOnTop, type HitContext } from './hit.ts';
 import { LASSO, isGathering, lassoPick, setGathering } from './lasso.ts';
 import { PEN_DOUBLE_TAP, isTouchScreenPen, pressKind } from './pen-input.ts';
 import { penPressWhileTyping } from './pen-text.ts';
@@ -577,10 +578,16 @@ export function selectPress(sample: PointerSample): Gesture | null {
   if (event.pointerType === 'touch' && !event.shiftKey && !mod) {
     const pressed = hit ?? null;
     return touchGesture(sample, pressed, editable && pressed !== null && !isElementLocked(pressed), (end) => {
-      if (pressed === null) {
+      const spare = cornersAway() && onSectionBlank(context, pressed ?? undefined, sample.board, pressKind(event));
+      if (pressed === null || spare) {
         if (useSelection.getState().ids.length > 0) touchClearedAt = end.event.timeStamp;
         useSelection.getState().clear();
         setGathering(false);
+        blankTapped();
+        if (spare) {
+          rememberTap(end, null);
+          return;
+        }
       } else if (isGathering()) {
         togglePicked(expandSelectionToGroups(boardElements(), new Set([pressed.id]), new Set()), selectedIds());
         rememberTap(end, pressed.id);

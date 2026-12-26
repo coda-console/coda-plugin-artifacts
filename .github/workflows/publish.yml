@@ -50,7 +50,8 @@ jobs:
             exit 1
           fi
       - if: steps.decide.outputs.publish == 'true'
-        run: node --test 'test/*.test.mjs'
+        # Per test, not per file; without the forced exit a test cut off this way keeps its process alive.
+        run: node --test --test-timeout=180000 --test-force-exit 'test/*.test.mjs'
       # The manifest check (`coda plugin check plugin`) runs locally before the version bump: the npm
       # @coda-console/plugin-check lags behind the Coda schema this plugin uses (contributes.protocols[].resource).
       - if: steps.decide.outputs.publish == 'true'

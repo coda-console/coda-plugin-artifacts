@@ -101,7 +101,7 @@ export const fromReceipt = (receipt, path) => ({ text: receipt.documents[path]?.
 /** change 事件里没改到这份文字的回答 null。 */
 export function fromEvent(event, path) {
   if (event.type !== 'change' || !(path in event.changes)) return null;
-  return { text: event.changes[path]?.text ?? null, hash: event.hashes[path] ?? null, seq: event.seq, epoch: event.epoch, origin: event.origin, actor: event.actor, ...versioned(event) };
+  return { text: event.changes[path]?.text ?? null, hash: event.hashes[path] ?? null, seq: event.seq, epoch: event.epoch, origin: event.origin, actor: event.actor, ...(event.missed ? { missed: true } : {}), ...versioned(event) };
 }
 
 /** 照服务接口包出 transport。`post(body)` 是 POST /files/<编号>/write，`get()` 是 GET /files/<编号>/snapshot，失败时抛带 code 的错误。 */
@@ -116,7 +116,7 @@ const REFUSED = new Set(['invalid', 'too_large', 'log_failed', 'bad_file', 'lock
 const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (handle) => clearTimeout(handle) };
 
 /**
- * `editor`：{ text() → 现在的文字（只有 \n）, apply(changes, { actor }) 套远端改动、不进撤销, composing() → 输入法组字中, replace(from, to, insert) 当作人的改动,
+ * `editor`：{ text() → 现在的文字（只有 \n）, apply(changes, { actor, missed? }) 套远端改动、不进撤销（missed：没连上时错过、现在补来的）, composing() → 输入法组字中, replace(from, to, insert) 当作人的改动,
  *   holding?(on) 提交开始和结束（这中间人打的字先不交）,
  *   step(changes, own, result, turns) 把已经写进文件的改动当作人的一步套进去（能撤销、不算新打的字；采纳面板用）：`changes` 对着现在的字，
  *     `own` 对着提交开始时的字，`result` 是套完应有的字；编辑器办得到时把这一步放回提交开始的位置。`turns`：按字认撤销、重做
@@ -128,7 +128,7 @@ const realClock = { now: () => Date.now(), setTimeout: (fn, ms) => setTimeout(fn
  * `transport`：{ write({ text, ifMatch, writeId }) → { text, hash, seq, epoch }, snapshot() → 同样的形状 }。
  * `initial`：打开时读到的 { text, hash, seq, epoch }。`origin`：这一页的记号，和交给服务端的一样（认出自己写的那条事件）。
  * 写入编号另带一段随机字：服务端重启后还认编号，同一个 `origin` 重开一次也不能撞上以前的。
- * `onChange(state)`：状态或冲突变了。
+ * `onChange(state)`：状态、冲突或 `caughtUp()` 变了。
  * `onLanded(writeId, remote)`：在途（或没得到回答、等着重发）的那次写，回答还没来，事件流里先认出它落地了；不会再为它发请求。
  *
  * 用法：人改了字调 edited()；组字结束调 composed()；收到事件或重取的快照调 remote()；页面要藏起来调 flush()。
@@ -170,7 +170,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
   };
   const state = () => ({ status: status(), error, conflicts: conflicts.map(shown) });
   const announce = () => {
-    const now = `${status()}|${error?.code ?? ''}|${conflicts.map((one) => `${one.id}:${one.from}:${one.split}:${one.to}`).join(',')}`;
+    const now = `${status()}|${caughtUp()}|${error?.code ?? ''}|${conflicts.map((one) => `${one.id}:${one.from}:${one.split}:${one.to}`).join(',')}`;
     if (now === announced) return;
     announced = now;
     onChange(state());
@@ -237,7 +237,8 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
   // `now` 是刚取来的现状，纪元以它为准。
   function accept(now) {
     if (stale(now, base) || stale(now, pending)) return;
-    pending = { ...now, actor: pending?.actor === 'agent' ? 'agent' : now.actor };
+    // 攒成一份的几次里有一次是补来的，就都算：分不出哪几行是正在改的。
+    pending = { ...now, actor: pending?.actor === 'agent' ? 'agent' : now.actor, ...(pending?.missed ? { missed: true } : {}) };
   }
   function queue(remote) {
     if (remote.epoch !== base.epoch) check();
@@ -283,7 +284,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
       return;
     }
     missing = false;
-    absorb(remote, (changes) => editor.apply(changes, { actor: remote.actor }));
+    absorb(remote, (changes) => editor.apply(changes, { actor: remote.actor, ...(remote.missed ? { missed: true } : {}) }));
     schedule();
   }
 
@@ -469,6 +470,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
       const list = [];
       held = list;
       editor.holding?.(true);
+      announce();
       return {
         /** 写进去的那一版到了没有（攒着的里面有没有）。 */
         has: (written) => held === list && list.some((remote) => remote.text === written),
@@ -515,7 +517,7 @@ export function createSync({ editor, transport, initial, origin, clock = realClo
       schedule();
       announce();
     },
-    /** 事件或快照里的现状：{ text, hash, seq, epoch, origin?, actor? }。 */
+    /** 事件或快照里的现状：{ text, hash, seq, epoch, origin?, actor?, missed? }。 */
     remote(remote) {
       if (disposed || !remote) return;
       if (held) return void held.push(remote);

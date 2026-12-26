@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
-import { tunePage } from './support/tune-page.mjs';
+import { format, tunePage } from './support/tune-page.mjs';
 
 // 一行一样东西：甲乙丙各归一个控件，和归两个，备注谁也不归。
 const NAMES = { a: '甲', b: '乙', c: '丙' };
@@ -273,6 +273,7 @@ async function walk(t, seed, seen) {
   const adoptions = []; // { before, after }：采纳写进去的
   const stack = []; // 能撤销的、能重做的：[{ before, after }]
   const redo = [];
+  let rewritten = []; // 上回采纳以后别处改过哪几行
   const log = [];
   /** 不看实现：拨过的控件管的行按拨的值写，别的行照旧。合那一行两个控件管，没拨过的那个照内容（量不出来的按停着的）。 */
   const expected = () => {
@@ -324,20 +325,32 @@ async function walk(t, seed, seen) {
       const edited = withLine(text, name, value);
       if (Object.keys(chosen).some((id) => NAMES[id] !== name)) seen.add('拨过以后手改别处');
       await write(edited, what);
+      rewritten.push(name);
     } else if (kind === 'adopt') {
       if (hidden || Object.keys(chosen).length === 0 || expected() === text) continue;
       await settle(`${what}：之前`);
       await waitFor(() => page.panel.state().ready, `${what}：可以采纳`);
       const wanted = expected();
+      // 甲、乙还管着合那一行：改了一个，拨着另一个，合那一行要写成的就变了。
+      const written = new Set(Object.keys(chosen).flatMap((id) => (id === 'c' ? [NAMES.c] : [NAMES.a, NAMES.b])));
       log.push('采纳');
       await page.panel.adopt();
-      assert.equal(page.panel.state().problem, null, what);
+      // 要写的那一行刚被别处改过、效果还没重画就点了：一个字不写，说一句，照新的重画了再点一次。
+      if (page.panel.state().news === format.words.stale) {
+        assert.ok(rewritten.some((name) => written.has(name)), `${what}：没人改过要写的，却没写`);
+        assert.equal(await stored(), text, `${what}：说了再看一眼，却写了`);
+        await waitFor(() => page.panel.state().ready, `${what}：再点一次`);
+        seen.add('再点一次');
+        await page.panel.adopt();
+      }
+      assert.deepEqual([page.panel.state().problem, page.panel.state().news], [null, null], what);
       if (Object.keys(chosen).length < 3) seen.add('部分采纳');
       adoptions.push({ before: text, after: wanted });
       stack.push({ before: text, after: wanted });
       redo.length = 0;
       text = wanted;
       for (const id of Object.keys(chosen)) delete chosen[id];
+      rewritten = [];
       await onDisk(wanted, what);
     } else if (kind === 'undo' || kind === 'redo') {
       const [from, to] = kind === 'undo' ? [stack, redo] : [redo, stack];
@@ -370,4 +383,17 @@ test('随机：拨控件、手改、采纳、撤销、重做、还原、重开�
   const seen = new Set();
   for (const seed of Array.from({ length: 24 }, (_, i) => i + 1)) await t.test(`种子 ${seed}`, (t) => walk(t, seed, seen));
   for (const kind of ['拨过以后手改别处', '部分采纳', 'undo', 'redo', '撤回']) assert.ok(seen.has(kind), `没走到：${kind}`);
+});
+
+test('点了采纳马上又拨：控件锁着，写进文件的是点的那一档', async (t) => {
+  const { open, onDisk } = await setup(t);
+  const page = await open();
+  await waitFor(() => inputs(page).a === 10, '控件照内容');
+  page.panel.set({ b: 25 });
+  await waitFor(() => page.panel.state().ready, '可以采纳');
+  const going = page.panel.adopt();
+  page.panel.set({ b: 27 });
+  assert.deepEqual([page.panel.state().busy, inputs(page).b], [true, 25]);
+  await going;
+  await onDisk(withLine(withLine(DOC, '乙', 25), '合', '10＋25'));
 });

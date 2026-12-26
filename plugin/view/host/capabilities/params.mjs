@@ -16,6 +16,7 @@
 //   撤销或重做的时刻（moved）。合的时候同一步照后动过的那份，按做的先后排；重做的只留比最近一步更晚撤的（又做了新的就不能重做更早撤的）。
 // - fits：一个文档写不写得进文件，和模块的适配器同一处判断。
 import { ArtifactError } from '../errors.mjs';
+import { createLink } from '../link.mjs';
 import { sha256 } from '../sha256.mjs';
 
 const PREFIX = 'keys/';
@@ -32,11 +33,11 @@ const pathOf = (name) => PREFIX + name;
 const hashOf = (value) => (value === undefined ? null : sha256(JSON.stringify({ value })));
 
 /**
- * `write(writes, again)`：db 能力的 write；`report(event)`：报给外壳（editor-sync）；`isPath`、`validate`：模块适配器的同名成员；
+ * `link`：认纪元的那一处；`write(writes, again)`：db 能力的 write；`report(event)`：报给外壳（editor-sync）；`isPath`、`validate`：模块适配器的同名成员；
  * `unsent(changes)`：没确认的改动 [{ write, base（改之前的文档）, sent（在途的） }]，从旧到新；
  * `timing`：重送的等待、settled、steps 的时限（测试给短的），钟。回答 { capability, take(event), close() }。
  */
-export function connectParams({ write, report = () => {}, unsent: keep = () => {}, isPath, validate, timing: { retryMs = RETRY_MS, settleMs = SETTLE_MS, stepsMs = STEPS_WAIT_MS, clock = Date.now } = {} }) {
+export function connectParams({ link = createLink(), write, report = () => {}, unsent: keep = () => {}, isPath, validate, timing: { retryMs = RETRY_MS, settleMs = SETTLE_MS, stepsMs = STEPS_WAIT_MS, clock = Date.now } = {} }) {
   let base = new Map(); // 名字 → 值：模块那边的
   let position = null; // 它在事件流里的位置 { epoch, seq }
   let version = null;
@@ -91,7 +92,8 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
 
   /** 事件流到了的，不用再盖着。 */
   function settle() {
-    for (const [name, at] of landed) if (position && (at.epoch !== position.epoch || at.seq <= position.seq)) landed.delete(name);
+    // 写进了新纪元、它的快照还没到的留着。
+    for (const [name, at] of landed) if (position && (at.epoch === position.epoch ? at.seq <= position.seq : !link.ahead())) landed.delete(name);
   }
 
   const writeOf = (name, was, value) => {
@@ -374,34 +376,34 @@ export function connectParams({ write, report = () => {}, unsent: keep = () => {
 
   return {
     capability,
-    take(event) {
-      if (event.type === 'snapshot') {
-        const same = position?.epoch === event.epoch;
-        if (same && event.seq < position.seq) return; // 晚到的旧快照
-        base = new Map(event.documents.filter((one) => one.path.startsWith(PREFIX)).map(({ path, data }) => [nameOf(path), data.value]));
-        position = { epoch: event.epoch, seq: event.seq };
-        version = Number.isInteger(event.version) ? event.version : null;
-        ready = true;
-      } else if (event.type === 'change') {
-        if (position?.epoch === event.epoch && event.seq <= position.seq) return;
-        for (const [path, data] of Object.entries(event.changes)) {
-          if (!path.startsWith(PREFIX)) continue;
-          if (data === null) base.delete(nameOf(path));
-          else base.set(nameOf(path), data.value);
+    take(raw) {
+      for (const event of link.take(raw)) {
+        if (event.type === 'snapshot') {
+          if (!event.turned && event.seq < position?.seq) continue; // 晚到的旧快照
+          base = new Map(event.documents.filter((one) => one.path.startsWith(PREFIX)).map(({ path, data }) => [nameOf(path), data.value]));
+          version = Number.isInteger(event.version) ? event.version : null;
+          ready = true;
+        } else if (event.type === 'change') {
+          if (event.seq <= position?.seq) continue;
+          for (const [path, data] of Object.entries(event.changes)) {
+            if (!path.startsWith(PREFIX)) continue;
+            if (data === null) base.delete(nameOf(path));
+            else base.set(nameOf(path), data.value);
+          }
+          if (Number.isInteger(event.version)) version = event.version;
+        } else {
+          if (event.type === 'connection' && event.connected) wake?.(); // 连上了就马上再送
+          if (event.type === 'gone') {
+            stopped = true;
+            wake?.();
+            tell();
+          }
+          continue;
         }
         position = { epoch: event.epoch, seq: event.seq };
-        if (Number.isInteger(event.version)) version = event.version;
-      } else {
-        if (event.type === 'connection' && event.connected) wake?.(); // 连上了就马上再送
-        if (event.type === 'gone') {
-          stopped = true;
-          wake?.();
-          tell();
-        }
-        return;
+        settle();
+        tell();
       }
-      settle();
-      tell();
     },
     // 还没送的交给 db 送一次：它关掉之前排好队的那几批送得出去，前一批没交到，后面的也不送。
     close() {
