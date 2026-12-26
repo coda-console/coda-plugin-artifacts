@@ -279,12 +279,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - `LICENSE`、`NOTICE` 和原有版权声明不动；
   - 改过的文件第一行写 `// 已修改（Coda Artifacts）：…`；
   - 全部改动记在 `vendor/open-artifacts/CHANGES.md`；
-  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和改动清单，编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
+  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE`；改动清单整个插件只放一份（`plugin/lib/oa/CHANGES.md`，目录有 10 MiB 的上限），编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
 - **网页的框**（`editor-kit/src/frame/`）：把一份网页从静态样子到跑起来的全部，起跑、引导脚本、口子、防护、键盘。不认识白板，别的编辑器用同一份；白板自己的事（选中、缩放、状态存到哪）在 `HtmlView.tsx`。
   - 引导脚本只有一份源码：模块经 `plugin/lib/oa` 用它加进给出去的网页，页面只听它说话。
   - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。
 - **第三方许可**：
-  - `plugin/view/editor/licenses/`：构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），复制各自的许可原文，`licenses/README.md` 列出包、版本、许可。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
+  - `plugin/view/editor/licenses/`：构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），复制各自的许可原文，`licenses/README.md` 列出包、版本、许可。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制成编辑器产物的 `licenses/wasm-wb-geom__THIRD-PARTY-NOTICES.md` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
   - HTML 解析器 [parse5](https://github.com/inikulin/parse5)（MIT）和它用的 `entities`（BSD-2-Clause）打成一个文件 `plugin/lib/parse5/parse5.mjs`，没有改过代码。包、版本、许可列在同目录的 `README.md`，原文在 `licenses/`。
 - **构建**：`node scripts/build-editor.mjs` 出四个编辑器（可加 `board`、`markdown`、`html`、`tune` 只出一个），`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
