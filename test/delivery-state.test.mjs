@@ -23,18 +23,18 @@ test('没送到：写明原因（会话已归档、出错的消息），可以�
   assert.equal(timeOf(at(11, 0, 1), now), '00:01');
 });
 
-test('列表：每个线程最近一次和最近一次 Ask，新的在前；线程写标签，没有标签写编号；Ask 按投递编号重发，没存请求的不能重发', () => {
+test('列表：每个线程最近一次和最近一次 Ask，新的在前；Ask 按投递编号重发，没存请求的不能重发', () => {
   const rows = deliveryRows({
     threads: {
       't-1': { kind: 'comment', thread: 't-1', to: 's1', result: 'told', at: at(11, 10, 0) },
       't-2': { kind: 'comment', thread: 't-2', to: 's1', result: 'failed', message: '超长', at: at(11, 12, 0) },
     },
     ask: { kind: 'ask', id: 'd-a', thread: null, to: 's2', result: 'told', at: at(11, 11, 0) },
-  }, { labelOf: (thread) => (thread === 't-1' ? 'Shape "文件"' : null), sessions, now });
+  }, { sessions, now });
   assert.deepEqual(rows.map(({ thread, delivery, label, ok, retry }) => [thread, delivery, label, ok, retry]), [
     ['t-2', null, '批注 t-2', false, true],
     [null, 'd-a', '向助手提问', true, false],
-    ['t-1', null, '批注 Shape "文件"', true, false],
+    ['t-1', null, '批注 t-1', true, false],
   ]);
   // 没送到的 Ask：模块存了请求原文（resendable）才能重发。
   const failedAsk = (extra) => deliveryRows({ ask: { kind: 'ask', id: 'd-b', to: 's1', result: 'failed', message: '出错', at: at(11, 13, 0), ...extra } }, { now })[0].retry;

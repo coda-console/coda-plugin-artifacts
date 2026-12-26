@@ -216,12 +216,11 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
     await boot.step('runtime', () => {
       const granted = Object.fromEntries(format.capabilities.map((name) => [name, parts[name].capability]));
       const opened = { path: meta.path, follow: shell.follow, arrival };
-      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients, opened });
+      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients, opened, numbers: comments.numbers });
       shell.setDeliveries({
-        load: () => call(`files/files/${meta.id}/deliveries`, undefined, { signal }),
-        resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, to: shell.target(), delivery: row.delivery })),
-        labelOf: (thread) => comments.label(thread),
-        agents: () => comments.agents(),
+        watch: comments.watchDeliveries,
+        refresh: comments.refreshDeliveries,
+        resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, numbers: comments.numbers, to: shell.target(), delivery: row.delivery })),
       });
       // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。上次没交上的补没补上，也在这里说。
       Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }), tucked: tuckedOf(format.name, meta.tucked, meta.tuckHint, tuckedAsked) });

@@ -20,8 +20,10 @@
 // - localFiles（OA 契约之外，我们加的）：readImage(path) 经模块的 paste 服务按路径读工作目录里的图片，回答 File。
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
 import { rewrap } from '../errors.mjs';
-import { call } from '../service.mjs';
-import { connectComments } from './comments.mjs';
+import { createLink } from '../link.mjs';
+import { createNumbers } from '../numbers.mjs';
+import { call, orUnsure } from '../service.mjs';
+import { ACT_LIMIT_MS, UNSURE_SENT, connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
 import { connectFocus } from './focus.mjs';
 import { connectFrames } from './frames.mjs';
@@ -39,11 +41,12 @@ const noop = () => () => {};
  * 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。回答各项 { capability, … }，按能力名放。
  */
 export async function connectFile({ id, session, target, recipients, signal, report, connect, versionText }) {
-  const comments = connectComments({ id, session, target, recipients });
+  const link = createLink(); // 各项的 take 都会把事件喂给它
+  const comments = connectComments({ id, session, link, target, recipients });
   const history = connectHistory({ id, session, show: versionText });
   // 这个画面的编号：事件流带着它，模块才知道画面还在不在。视图不是安全上下文，没有 crypto.randomUUID。
   const view = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  const focus = connectFocus({ id, view, session, recipients });
+  const focus = connectFocus({ id, view, session, link, recipients });
   signal.addEventListener('abort', focus.close, { once: true });
   const tell = (event) => {
     if (!signal.aborted) report(event);
@@ -54,7 +57,7 @@ export async function connectFile({ id, session, target, recipients, signal, rep
     focus.take(event);
     tell(event);
   };
-  own = connect ? await connect({ id, session, signal, comments, reportAs: (name) => (event) => share(name, event) }) : {};
+  own = connect ? await connect({ id, session, signal, link, comments, reportAs: (name) => (event) => share(name, event) }) : {};
   const closeOwn = () => {
     for (const part of Object.values(own)) part.close?.();
   };
@@ -80,21 +83,26 @@ export async function connectFile({ id, session, target, recipients, signal, rep
   return { comments, history, focus, db, ...own };
 }
 
+// 向助手提问：`what` 是 { request } 或 { delivery }，和收件人一起认是不是同一次。
+const askTo = ({ id, session, to, signal, limit = ACT_LIMIT_MS, numbers = createNumbers() }, what) =>
+  numbers.send(JSON.stringify([to, what]), (operation) => call(`files/files/${id}/ask`, { session, to, ...what, operation }, { signal, limit }));
+
 /** 重发一次 Ask：模块取投递编号 `delivery` 那一行存下的请求原文，发给 `to`。哪一页、什么时候点都发同一条。 */
-export const resendAsk = ({ id, session, to, delivery, signal }) => call(`files/files/${id}/ask`, { session, to, delivery }, { signal });
+export const resendAsk = ({ delivery, ...where }) => askTo(where, { delivery });
 
 /**
  * `granted`（其余的键）：给编辑器的能力，connectFile 回答的各项的 capability，按能力名放；`id`、`session`：文件编号和这一页的会话；
  * `target()`：发给 agent 时发到的会话。发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
+ * `numbers`：送给助手的编号（connectComments 回答的那一份）；`limit`：一次提问最多等多久。
  * `opened`：{ path（开着的文件）, follow(path, fragment), arrival }，给 links.mjs。
  */
-export function createCapabilities({ id, session, signal, target = () => session, opened = {}, ...granted }) {
+export function createCapabilities({ id, session, signal, target = () => session, opened = {}, numbers = createNumbers(), limit, ...granted }) {
   const ask = async (request) => {
     try {
-      await call(`files/files/${id}/ask`, { session, to: target(), request: { text: request.text, title: request.title, context: request.context } }, { signal });
+      await askTo({ id, session, to: target(), signal, limit, numbers }, { request: { text: request.text, title: request.title, context: request.context } });
       return { status: 'delivered' };
     } catch (error) {
-      return { status: 'failed', reason: error.message };
+      return { status: 'failed', reason: orUnsure(error, UNSURE_SENT).message };
     }
   };
   return {

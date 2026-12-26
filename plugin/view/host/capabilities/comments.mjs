@@ -1,30 +1,36 @@
 // comments 能力：接插件模块里的批注（docs/module-api.md 第 10 节），形状照 OA 契约（CommentsCapability、CommentThread）。
-// - 线程存在模块里（files 服务的 /files/<编号>/comments），这里只留最近一次列出的全部线程和它的版本号 rev。
+// - 线程存在模块里（files 服务的 /files/<编号>/comments），这里只留最近一次列出的全部线程。
 // - 每个操作 POST 给模块，回答改后的线程（编辑器拿它立即更新）；sendToAgent 由模块经 coda.tell 发给外壳选定的会话（默认是这一页的会话），
 //   发完（送没送到都算）告诉外壳，外壳据此刷新送达状态。
 // - describeView（OA 契约之外，我们加的）：编辑器登记一个「现在正看着哪里」的函数；每次交给 agent（单条、全部、重发）时现取一次随请求带去，
 //   模块写进那一封信，不存。没登记、取不出就不带。
-// - 别处（agent 工具、另一页）改了：模块在事件流里推 { type: 'comments', rev }（db.mjs 交给 take），rev 比手里的新就重新列出，
-//   把全部线程交给 onChange。db 交来快照时（启动、续不上后经请求重取）也重新列出（断线时可能漏了）。列出的结果按 rev 只往前走，模块重启过（快照的 epoch 变了）就重新算起。
-// - 记住还没读到的版本（事件里的 rev），快照后、第一次列出前则是「不知道最新版本」：手里的已知过期。
-//   过期时 list 也先重新列出；列出失败就过一会儿再试（0.25～5 秒逐次加长），直到取到这个版本或更新的为止。
-// - handout（OA 契约之外，我们加的可选成员）：「全部发给助手」。每个线程在流程的哪一站取自 GET /queue（草稿、待交、已交出、处理中、已关闭），
-//   事件流里来了 queue、comments、快照就重新取；可交的是开着、最后一句是人说的、还在草稿或待交的线程（已交出、助手正在处理的不重复交；
+// - 批注、每条在哪一站、送达结果是三份清单，各是一条「跟上」（keep-up.mjs）：事件流里来了 comments、queue、deliveries 就重取，
+//   又取了快照、重新连上也重取。list 等到跟上才回答，不交已知过期的；和上次一样的不再交给 onChange。
+// - 每个操作最多等 ACT_LIMIT_MS。没听到准话的说「不确定」，同时把清单重取一遍，做没做成看清单。不自动再交：晚到的旧一次会盖掉人后点的。
+// - handout（OA 契约之外，我们加的可选成员）：「全部发给助手」。每个线程在流程的哪一站取自 GET /queue（草稿、待交、已交出、处理中、已关闭）；可交的是开着、最后一句是人说的、还在草稿或待交的线程（已交出、助手正在处理的不重复交；
 //   助手处理完一轮之后人又说了话的，是草稿，可以交）。send 先取最新的再放进待交、一次交出，交给外壳选定的会话；回答实际交出的条目，失败抛人能看懂的话。
 // - itemOutcomes（同样是我们加的）：交出去的那几个条目结束了没有（GET /outcomes：只读账，版本记录读不了也能答；不看线程的状态），请求列表里那一行据此收尾。
 // - onRestorePointsChange（同样是我们加的）：事件流里来了白板的改动（助手可能刚写过某个线程）就通知一次（停手 RESTORE_NOTIFY_MS 后，一阵改动只通知一次），
 //   卡片开着时据此重读 restorePoints，不靠定时器。
-// - delivery（同样是我们加的）：每条线程最近一次交出的结果，一句人话（送到了、没送到和原因、助手处理中）。取自 GET /deliveries 和上面的站点；
-//   事件流里来了 deliveries、快照就重新取。批注卡片上那行小字用它。
+// - delivery（同样是我们加的）：每条线程最近一次交出的结果，一句人话（送到了、没送到和原因、助手处理中）。取自 GET /deliveries 和上面的站点。
+//   批注卡片上那行小字用它。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
 import { sessionName } from '../delivery-state.mjs';
 import { ArtifactError, rewrap } from '../errors.mjs';
-import { call } from '../service.mjs';
+import { keepUp } from '../keep-up.mjs';
+import { createLink } from '../link.mjs';
+import { createNumbers } from '../numbers.mjs';
+import { call, orUnsure, unheard } from '../service.mjs';
+
+/** 一次操作最多等模块这么久。 */
+export const ACT_LIMIT_MS = 10_000;
+/** 送给助手没听到准话时说的。 */
+export const UNSURE_SENT = '没有回答，不确定送到没有。可以再点一次。';
+const UNSURE_WRITTEN = '没有回答，不确定记下没有。再点一次不会多出一条。';
+const UNSURE_DONE = '没有回答，不确定做成没有。以更新后的样子为准。';
 
 // 模块的错误码 → 编辑器认识的码；其余当 unavailable。
 const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict' };
-// 列出失败后重试的等待（毫秒），连续失败时逐次加长。
-const RETRY_MS = [250, 500, 1000, 2000, 5000];
 // 交给助手时，线程在流程的这几站才算还没交出去。
 const NOT_HANDED = new Set(['draft', 'queued']);
 // 白板改动之后过多久通知「回到这条之前」的数据可能变了（一阵连着的改动只通知一次）。
@@ -62,63 +68,19 @@ export function handoutFailure(error) {
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话（记作发的一方）；`target()`：发给 agent 时发到的会话（外壳里选的，默认就是 session）；
  * 发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
- * 回答 { capability, take(event), label(thread), agents(), close() }：label 是最近一次列出的线程的标签（外壳的送达状态用），不知道为 null；
- * agents 是最近一次列出的线程里有 agent 状态的 [{ thread, status }]（送达状态在投递记录里找不到线程时的提示用）；
- * close 停掉排着的重试、之后不再重试。
+ * `limit`：一次操作最多等多久。
+ * `link`：认纪元的那一处（link.mjs）。
+ * 回答 { capability, numbers, take(event), watchDeliveries(listener), refreshDeliveries(), close() }：numbers 是送给助手的编号，向助手提问也用它（index.mjs）；
+ * watchDeliveries 把模块最近一次说的送达清单（{ threads, ask }，这一阵取不到是 null）当场和以后每次都告诉 listener，外壳的送达状态用；close 以后不再取。
  */
-export function connectComments({ id, session, target = () => session, recipients }) {
+export function connectComments({ id, session, link = createLink(), target = () => session, recipients, limit = ACT_LIMIT_MS }) {
   const base = `files/files/${id}/comments`;
+  const numbers = createNumbers();
   const listeners = new Set();
-  let rev = -1;
   let threads = [];
-  let loading = null;
-  let again = false;
-  let wanted = -1; // 事件里见过的最新版本
-  let epoch; // 上一份快照的
-  let unsure = true; // 不知道最新版本（还没列出过，或 db 又取了一份快照），列出成功才清
-  let failures = 0;
-  let retry = null;
+  let shown = null; // 上一次交给编辑器的那份（JSON）
   const controller = new AbortController();
   const { signal } = controller;
-  const stale = () => unsure || rev < wanted;
-
-  const apply = (answer) => {
-    if (answer.rev <= rev) return;
-    rev = answer.rev;
-    threads = answer.threads;
-    for (const listener of listeners) listener(structuredClone(threads));
-    stationsChanged();
-  };
-  // 重新列出；正在列时又有改动，列完再列一次（在途的那次可能早于改动）。失败了、手里的仍过期，就排一次重试。
-  const refresh = () => {
-    if (loading) {
-      again = true;
-      return loading;
-    }
-    clearTimeout(retry);
-    loading = (async () => {
-      try {
-        do {
-          again = false;
-          const from = epoch;
-          const answer = await call(base, undefined, { signal });
-          signal.throwIfAborted();
-          if (from !== epoch) continue; // 问出去以后模块重启过，这份是重启前的：不算（那份快照已经叫它再问一次）
-          // 问出去以后又来过快照、新版本的：这份可能是早先的，补问的那次答了才算知道。
-          if (!again) unsure = false;
-          apply(answer);
-        } while (again);
-        failures = 0;
-      } catch (error) {
-        if (!signal.aborted) retry = setTimeout(() => stale() && refresh().catch(() => {}), RETRY_MS[Math.min(failures, RETRY_MS.length - 1)]);
-        failures += 1;
-        throw error;
-      } finally {
-        loading = null;
-      }
-    })();
-    return loading;
-  };
   const failed = (error) => Promise.reject(rewrap(CODES[error.code] ?? 'unavailable', error));
 
   // 每个线程在流程的哪一站（GET /queue 的 threads[].state）；还没取到、上次没取成都是 null（这时没有可交的）。
@@ -134,43 +96,8 @@ export function connectComments({ id, session, target = () => session, recipient
     }, RESTORE_NOTIFY_MS);
   };
   let stations = null;
-  let stationsLoading = null;
-  let stationsAgain = false;
-  let stationsFailures = 0;
-  let stationsRetry = null;
   const stationsChanged = () => {
     for (const listener of handoutListeners) listener();
-  };
-  const refreshStations = () => {
-    if (stationsLoading) {
-      stationsAgain = true;
-      return stationsLoading;
-    }
-    clearTimeout(stationsRetry);
-    stationsLoading = (async () => {
-      try {
-        do {
-          stationsAgain = false;
-          const answer = await call(queueBase, undefined, { signal });
-          signal.throwIfAborted();
-          stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.state]));
-          stationsChanged();
-          noteDeliveries();
-        } while (stationsAgain);
-        stationsFailures = 0;
-      } catch (error) {
-        // 这次没取成：留着上次取到的（点击时会重新取，取不到就不交），并过一会儿自己再取，直到取到为止，不靠别的事件来唤醒。
-        if (!signal.aborted) {
-          clearTimeout(stationsRetry);
-          stationsRetry = setTimeout(() => refreshStations().catch(() => {}), RETRY_MS[Math.min(stationsFailures, RETRY_MS.length - 1)]);
-        }
-        stationsFailures += 1;
-        throw error;
-      } finally {
-        stationsLoading = null;
-      }
-    })();
-    return stationsLoading;
   };
   // 每条线程的送达结果（delivery 能力）：最近一次投递的那一行，加上它在哪一站。
   let entries = {};
@@ -190,35 +117,35 @@ export function connectComments({ id, session, target = () => session, recipient
     notes = next;
     for (const listener of deliveryListeners) listener();
   };
-  let deliveriesLoading = null;
-  let deliveriesAgain = false;
-  let deliveriesFailures = 0;
-  let deliveriesRetry = null;
-  const refreshDeliveries = () => {
-    if (deliveriesLoading) {
-      deliveriesAgain = true;
-      return deliveriesLoading;
-    }
-    clearTimeout(deliveriesRetry);
-    deliveriesLoading = (async () => {
-      try {
-        do {
-          deliveriesAgain = false;
-          const answer = await call(`files/files/${id}/deliveries`, undefined, { signal });
-          signal.throwIfAborted();
-          entries = answer.threads ?? {};
-          noteDeliveries();
-        } while (deliveriesAgain);
-        deliveriesFailures = 0;
-      } catch {
-        if (!signal.aborted) deliveriesRetry = setTimeout(refreshDeliveries, RETRY_MS[Math.min(deliveriesFailures, RETRY_MS.length - 1)]);
-        deliveriesFailures += 1;
-      } finally {
-        deliveriesLoading = null;
-      }
-    })();
-    return deliveriesLoading;
+  // 拉的三份清单，各是一条「跟上」。
+  const pull = (path, landed, more) => keepUp({ link, limit, run: (to) => call(path, undefined, { signal: to }), landed, ...more });
+  const list = pull(base, (answer) => {
+    // 一样的不再交：编辑器手里可能已经画上了刚写下、这一份里还没有的。
+    const now = JSON.stringify(answer.threads);
+    if (now === shown) return;
+    shown = now;
+    ({ threads } = answer);
+    for (const listener of listeners) listener(structuredClone(threads));
+    stationsChanged();
+  });
+  const queue = pull(queueBase, (answer) => {
+    stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.state]));
+    stationsChanged();
+    noteDeliveries();
+  });
+  const letterListeners = new Set();
+  let letters; // 上一次的回答；这一阵取不到是 null，还没取过没有
+  const lettersAre = (answer) => {
+    letters = answer;
+    for (const listener of letterListeners) listener(letters);
   };
+  const deliveries = pull(`files/files/${id}/deliveries`, (answer) => {
+    entries = answer.threads ?? {};
+    numbers.heard(answer);
+    noteDeliveries();
+    lettersAre(answer);
+  }, { missed: () => lettersAre(null) });
+  const lines = [list, queue, deliveries];
   const ready = () => (stations === null ? [] : threads
     .filter((thread) => thread.status === 'open' && thread.messages.at(-1)?.author?.kind === 'person' && NOT_HANDED.has(stations.get(thread.id)))
     .map((thread) => thread.id));
@@ -232,34 +159,39 @@ export function connectComments({ id, session, target = () => session, recipient
       return undefined;
     }
   };
-  const act = (action, body, options = { signal }) => call(`${base}/${action}`, { ...body, session }, options).then(({ thread }) => thread, failed);
-  // 等一会儿再试；页面关掉就不等了。
-  const pause = (ms) => new Promise((done) => {
-    const stop = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', stop);
-      done();
-    };
-    const timer = setTimeout(stop, ms);
-    signal.addEventListener('abort', stop);
-  });
-
-  const sendTo = (to, view) => (thread, options) => act('send', { thread, to, view, messageId: options?.messageId, operation: options?.operation }, {});
+  /** 批注和站点都取一份现在的。 */
+  const fresh = () => {
+    list.nudge();
+    queue.nudge();
+    return Promise.all([list.settled(), queue.settled()]);
+  };
+  /** 写了、改了没听到准话：做没做成看清单。 */
+  const lookAgain = (error, words) => {
+    if (unheard(error)) fresh().catch(() => {});
+    return failed(orUnsure(error, words));
+  };
+  const act = (action, body, { words = UNSURE_DONE, ...options } = {}) => call(`${base}/${action}`, { ...body, session }, { limit, ...options }).then(({ thread }) => thread, (error) => lookAgain(error, words));
+  // 编号：写下那一句就发的用那一句的，单独点的由 numbers 给。
+  const sendTo = (to, view) => (thread, options) => numbers.send(
+    JSON.stringify([thread, to]),
+    (operation) => call(`${base}/send`, { thread, to, view, messageId: options?.messageId, operation, session }, { limit }),
+    options?.operation,
+  ).then((answer) => answer.thread, (error) => lookAgain(error, UNSURE_SENT));
   const capability = {
     async list() {
-      if (stale()) await refresh().catch(failed);
+      await list.settled().catch(failed);
       return structuredClone(threads);
     },
     // 写批注、回复带的 operation 是编辑器给这份草稿的编号：回答丢了再点一次，模块认得出是同一句，不多写一条。
     // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
-    create: (input) => act('create', input, {}),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, operation: options.operation }, {}),
-    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }, {}),
-    react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }),
-    setResolved: (thread, resolved) => act('resolve', { thread, resolved }, {}),
-    move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }),
+    create: (input) => act('create', input, { words: UNSURE_WRITTEN }),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, operation: options.operation }, { words: UNSURE_WRITTEN }),
+    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }),
+    react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }, { signal }),
+    setResolved: (thread, resolved) => act('resolve', { thread, resolved }),
+    move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }, { signal }),
     remove: async (thread, message) => {
-      await act('remove', { thread, message });
+      await act('remove', { thread, message }, { signal });
     },
     // 按了发送才走到这里：同样换了文件也做完（批注常常是刚建好、紧接着发）。
     sendToAgent: (thread, options) => sendTo(options?.to ?? target(), sight())(thread, options),
@@ -287,23 +219,25 @@ export function connectComments({ id, session, target = () => session, recipient
         const to = target();
         const view = sight();
         try {
-          await Promise.all([refresh(), refreshStations()]);
+          await fresh();
         } catch (error) {
           return Promise.reject(new ArtifactError('unavailable', handoutFailure(error)));
         }
         const picked = ready();
         if (picked.length === 0) return { threads: structuredClone(threads), sent: 0, handed: [] };
         let answer;
+        let sending = false; // 只有交出那一步没听到准话才说不准：放进去的时候信一定没送
         try {
           // 放进去和交出是两步：换了文件也做完，不停在一半。
-          await call(`${queueBase}/add`, { threads: picked, session });
-          answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view });
+          await call(`${queueBase}/add`, { threads: picked, session }, { limit });
+          sending = true;
+          answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit });
         } catch (error) {
-          refreshStations().catch(() => {});
-          return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', handoutFailure(error)));
+          fresh().catch(() => {});
+          return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', sending && error.unknown && !error.said ? UNSURE_SENT : handoutFailure(error)));
         }
         // 交出后线程的状态由模块推来的 comments、queue 事件带来；这里先取一遍，让返回的就是交出之后的样子。
-        await Promise.all([refresh(), refreshStations()]).catch(() => {});
+        await fresh().catch(() => {});
         // 实际交出的是模块记上的条目（<线程编号>#<轮次>）：点击到交出之间线程可能变了；信已送出但没能记上的（被删、被撤回）不在里面。
         const handed = answer.items.map((item) => ({ thread: item.slice(0, item.lastIndexOf('#')), item }));
         return { threads: structuredClone(threads), sent: handed.length, handed };
@@ -324,25 +258,32 @@ export function connectComments({ id, session, target = () => session, recipient
     // 早先一轮迟到的回报、之后再交出的一轮都会改它。线程被删（条目跟着没了）、被人关闭、被撤回的不再等。
     // 读不了就过一会儿再读，直到读到为止：不知道的时候不说处理完了。页面关掉后回答 null。
     async itemOutcomes(ids) {
-      for (let tries = 0; !signal.aborted; tries += 1) {
-        // 先看线程、后读条目：助手关闭线程时，它的条目在同一步里已经结束，不会当成人关闭的。
-        const closed = new Set(threads.filter((one) => one.status !== 'open').map((one) => one.id));
-        try {
-          const { items } = await call(`files/files/${id}/outcomes`, undefined, { signal });
+      if (signal.aborted) return null;
+      let known = null;
+      const line = keepUp({
+        limit,
+        async run(to) {
+          // 先看线程、后读条目：助手关闭线程时，它的条目在同一步里已经结束，不会当成人关闭的。
+          const closed = new Set(threads.filter((one) => one.status !== 'open').map((one) => one.id));
+          const { items } = await call(`files/files/${id}/outcomes`, undefined, { signal: to });
           const mine = items.filter((one) => ids.includes(one.item));
           return {
             open: mine.filter((one) => one.end === null && !closed.has(one.thread)).length,
             failed: mine.filter((one) => one.end === 'failed').length,
           };
-        } catch {
-          if (!signal.aborted) await pause(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]);
-        }
-      }
-      return null;
+        },
+        landed(answer) {
+          known = answer;
+        },
+      });
+      lines.push(line); // 关掉时一起停
+      await line.settled({ through: true }).catch(() => {});
+      lines.splice(lines.indexOf(line), 1);
+      return known;
     },
     async restorePoints() {
       try {
-        const { items } = await call(`files/files/${id}/items`, undefined, { signal });
+        const { items } = await call(`files/files/${id}/items`, undefined, { signal, limit });
         const latest = new Map();
         for (const item of items ?? []) if (!latest.has(item.thread) || item.round > latest.get(item.thread).round) latest.set(item.thread, item);
         return Object.fromEntries([...latest].filter(([, item]) => Number.isInteger(item.before)).map(([thread, item]) => [thread, item.before]));
@@ -356,28 +297,23 @@ export function connectComments({ id, session, target = () => session, recipient
     if (signal.aborted) return;
     // 白板有改动，或重连后经快照补回了（断线期间助手写的改动不会再当 change 推来）：「回到这条之前」的数据可能变了。
     if (event.type === 'change' || event.type === 'snapshot') restoreMaybeChanged();
-    if (event.type === 'deliveries' || event.type === 'snapshot') refreshDeliveries();
-    if (event.type === 'comments') wanted = Math.max(wanted, event.rev);
-    else if (event.type === 'snapshot') {
-      unsure = true;
-      // 模块重启过，推过却没写进盘的没了，rev 会比手里的小：以它现在回答的为准。没重启过的只往前走，路上那份旧的不盖掉刚写下的。
-      if (event.epoch !== epoch) rev = wanted = -1;
-      epoch = event.epoch;
-    } else if (event.type !== 'queue') return;
-    refreshStations().catch(() => {});
-    if (stale()) refresh().catch(() => {});
+    link.take(event);
+    if (event.type === 'comments') list.nudge();
+    if (event.type === 'comments' || event.type === 'queue') queue.nudge();
+    if (event.type === 'deliveries') deliveries.nudge();
   };
   const close = () => {
     controller.abort();
+    for (const line of [...lines]) line.close();
     listeners.clear();
     restoreListeners.clear();
     deliveryListeners.clear();
-    clearTimeout(retry);
-    clearTimeout(deliveriesRetry);
-    clearTimeout(stationsRetry);
+    letterListeners.clear();
     clearTimeout(restoreTimer);
   };
-  const label = (thread) => threads.find((one) => one.id === thread)?.label || null;
-  const agents = () => threads.filter((one) => one.agent?.status).map((one) => ({ thread: one.id, status: one.agent.status }));
-  return { capability, take, label, agents, close };
+  const watchDeliveries = (listener) => {
+    letterListeners.add(listener);
+    if (letters !== undefined) listener(letters);
+  };
+  return { capability, numbers, take, watchDeliveries, refreshDeliveries: deliveries.nudge, close };
 }

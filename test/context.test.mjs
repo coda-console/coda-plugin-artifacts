@@ -64,7 +64,9 @@ test('复用视图：A → B → A，各自恢复白板和目标，旧订阅和�
   assert.ok(!events.some(([session, type]) => session === 'A' && type.startsWith('write-')));
   await b.history.capability.list();
   await b.comments.capability.sendToAgent('thread');
-  assert.deepEqual(requests, [{ session: 'B', scope: 'session' }, { thread: 'thread', to: 'B', session: 'B' }]);
+  const { operation, ...sent } = requests.pop();
+  assert.ok(operation, '送给助手的带编号');
+  assert.deepEqual([...requests, sent], [{ session: 'B', scope: 'session' }, { thread: 'thread', to: 'B', session: 'B' }]);
   const before = events.slice();
   late.resolve(Response.json({ rev: 1, threads: [{ id: 'stale' }] }));
   await assert.rejects(loading);
