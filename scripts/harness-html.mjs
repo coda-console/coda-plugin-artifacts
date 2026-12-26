@@ -4,6 +4,7 @@
 //   node scripts/harness-html.mjs --webkit     系统的 WebKit（只在 macOS 上，鼠标和键盘）
 //   node scripts/harness-html.mjs --size=1200x800   换一个尺寸
 //   node scripts/harness-html.mjs --only=open,point   只跑名字以这些开头的
+//   node scripts/harness-html.mjs --quick [--ios]   只跑要紧的几步（清单在 harness-quick.mjs，项目检查跑的就是它）
 //   node scripts/harness-html.mjs --lag=300    框里的手说的话晚这么多毫秒才到外面：偶尔红的多半是这个先后，用它摆成每次都有
 //   node scripts/harness-html.mjs --lag=where:300   只晚这一种话（种类见 frame/inside-talk.ts 的 InsideSays）：全都晚时先后不变，摆不出哪一句抢了先
 //   node scripts/harness-html.mjs --as=mac-2   截图另放一处，分几份同时跑时用
@@ -19,6 +20,7 @@ import * as plugin from '../plugin/main.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { mayGo, startEmbeds } from './harness-embeds.mjs';
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
+import { QUICK_STEPS } from './harness-quick.mjs';
 import { samplePage } from './html-sample.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
@@ -30,7 +32,9 @@ const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`)
 const IOS = process.argv.includes('--ios');
 const WEBKIT = process.argv.includes('--webkit');
 if (IOS && WEBKIT) throw new Error('系统的 WebKit 没有手指，--ios 只能用 Chrome');
-const ONLY = option('only')?.split(',') ?? null;
+// --quick：只跑清单里的步骤（见 harness-quick.mjs）。
+const QUICK = process.argv.includes('--quick') ? QUICK_STEPS.html[IOS ? 'ios' : 'mac'] : null;
+const ONLY = QUICK ?? option('only')?.split(',') ?? null;
 const [width, height] = option('size')?.split('x').map(Number) ?? (IOS ? [390, 844] : [760, 700]);
 const [, LATE, LAG] = /^(?:(\w[\w-]*):)?(\d+)$/.exec(option('lag') ?? '0');
 const WORK = join(ROOT, '.cache', 'harness-html', option('as') ?? (WEBKIT ? 'webkit' : IOS ? 'phone' : 'mac'));
@@ -414,10 +418,12 @@ const watchdog = setTimeout(() => {
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void finish(1));
 
 let failed = 0;
+const passedIds = new Set();
 try {
   const all = [];
   for (const name of STEPS) all.push(...(await import(`./html-steps-${name}.mjs`)).steps(h));
-  const wanted = all.filter(({ id }) => !ONLY || ONLY.some((one) => id.startsWith(one)));
+  // --quick 认整个编号，--only 认开头。
+  const wanted = all.filter(({ id }) => !ONLY || (QUICK ? QUICK.includes(id) : ONLY.some((one) => id.startsWith(one))));
   // 名字写错了、一步都没挑中，不能算过。
   if (wanted.length === 0) throw new Error(`没有名字以 ${ONLY?.join('、')} 开头的步骤；有的是：${all.map(({ id }) => id).join(' ')}`);
   console.log(`${WEBKIT ? 'WebKit' : 'Chrome'}，${IOS ? 'iPhone' : 'Mac'} ${width}×${height}，${wanted.length} 步`);
@@ -431,6 +437,7 @@ try {
       const seen = await Promise.race([browser.during(walk()), new Promise((_, fail) => { late = setTimeout(() => fail(new Error(`${STEP_MS / 1000} 秒还没走完`)), STEP_MS); })]).finally(() => clearTimeout(late));
       const lost = [...spilled.splice(0), ...(await h.dropped())];
       if (lost.length > 0) throw new Error(`框里说的话被当成形状不对丢掉了：\n${lost.slice(0, 5).join('\n')}`);
+      passedIds.add(id);
       console.log(`✓ ${id}  ${title}（${((Date.now() - began) / 1000).toFixed(1)} 秒）${seen ? `\n    ${seen}` : ''}`);
     } catch (error) {
       failed += 1;
@@ -459,4 +466,7 @@ try {
   failed += 1;
   console.error('测试台没跑完：', error);
 }
-await finish(failed ? 1 : 0);
+// --quick：清单里的每一步都要通过。没跑到的不算过；测试台里没有这个编号（改了名、删了）也落在这里。
+const missed = (QUICK ?? []).filter((id) => !passedIds.has(id));
+if (missed.length) console.log(`--quick 清单里没通过或没跑到：${missed.join('、')}`);
+await finish(failed || missed.length ? 1 : 0);
