@@ -3,8 +3,9 @@
 //   node scripts/harness-tune.mjs                  Mac 的尺寸
 //   node scripts/harness-tune.mjs --size=320x700   换一个尺寸
 //   node scripts/harness-tune.mjs --ios            iPhone 的尺寸
+//   node scripts/harness-tune.mjs --quick [--ios]  只跑要紧的几步（清单在 harness-quick.mjs，项目检查跑的就是它）
 // 画面用软件渲染，HARNESS_GPU=1 用这台机器的显卡（和 harness.mjs 一样）。
-// 一条走到底：端口被占 → 没有画面 → 不接、点头 → 拖动画面跟着变 → 采纳 → 撤销 → 就地改 → 重新载入 → 在画面里选 → 批注 → 画面没用到、没跟上 → 另一处在试
+// 一条走到底：端口被占 → 没有画面 → 不接、点头 → 拖动画面跟着变 → 采纳 → 撤销 → 就地改 → 重新载入 → 助手问、指 → 在画面里选 → 批注 → 画面没用到、没跟上 → 另一处在试
 // → 看旧版本 → 浮窗（弹到画面上、让开画面、拖着挪、在画面里选、采纳、带着数回来、自己收掉）→ 接着另一份、换回来 → 画面关了。截图在 .cache/harness-tune/<名字>/。
 // 都是真的点、真的拖。测不到的：WebKit、真机键盘、网页预览里两页同时在不在、浮窗真的盖不盖得住网页预览（这里是照客户端的规矩摆在画面那一页上的一个框）。
 import assert from 'node:assert/strict';
@@ -18,10 +19,12 @@ import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
 import { chromeTools, openTunePanel } from './chrome-steps.mjs';
 import { ENTRY, FLOAT_ENTRY, TYPES, entryHtml, floatScript, hostPage, relay } from './harness-host.mjs';
+import { QUICK_STEPS } from './harness-quick.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
 const IOS = process.argv.includes('--ios');
+const QUICK = process.argv.includes('--quick') ? QUICK_STEPS.tune[IOS ? 'ios' : 'mac'] : null;
 const SIZE = process.argv.find((arg) => arg.startsWith('--size='))?.slice(7).split('x').map(Number) ?? null;
 const [WIDTH, HEIGHT] = SIZE ?? (IOS ? [390, 844] : [760, 720]);
 const NAME = IOS ? 'phone' : `mac-${WIDTH}`;
@@ -439,7 +442,7 @@ const names = () => ev(`[...document.querySelectorAll('.tn-part')].map((one) => 
 const t0 = Date.now();
 let bad = 0;
 const steps = [];
-const step = (title, run) => steps.push({ title, run });
+const step = (id, title, run) => steps.push({ id, title, run });
 async function escape(where = frame) {
   for (const type of ['rawKeyDown', 'keyUp']) await where.call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
   await where.evaluate('new Promise((done) => setTimeout(done, 50))'); // 外框等这一下传完了才收块
@@ -448,7 +451,7 @@ async function escape(where = frame) {
 const composing = (key) => ev(`(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, keyCode: 229, bubbles: true, cancelable: true, composed: true }))`);
 const chrome = chromeTools({ ev, until, sleep, click, IOS, escape, press: (x, y) => frame.click(x, y), shot: async () => {} });
 
-step('端口被别的程序占着：照实说，清单照样能用', async () => {
+step('port', '端口被别的程序占着：照实说，清单照样能用', async () => {
   await visit();
   const { text, acts } = await liveIs('problem');
   assert.match(text, /被别的程序占着/);
@@ -458,7 +461,7 @@ step('端口被别的程序占着：照实说，清单照样能用', async () =>
   loaded.clear();
 });
 
-step('打开：清单照文件里的先后，画面那一行说还没有画面；只载入自己的编辑器', async () => {
+step('open', '打开：清单照文件里的先后，画面那一行说还没有画面；只载入自己的编辑器', async () => {
   await visit();
   assert.deepEqual((await rows()).map(([name, value]) => [name, value]), [['gravity', '1800'], ['jumpSpeed', '620'], ['coyote', '0.1'], ['shake', '2'], ['hitstop', '0.02'], ['trail', '开'], ['music', '夜里'], ['offset', '-12']]);
   const { text, acts } = await liveIs('none');
@@ -474,7 +477,7 @@ step('打开：清单照文件里的先后，画面那一行说还没有画面�
   return `编辑器 ${(own / 1000).toFixed(1)} KB，打开这一页一共 ${(total / 1000).toFixed(1)} KB、${files.length} 个文件（没压缩）`;
 });
 
-step('写到一半的话：「想怎么调」、一行上的批注，重新载入都还在；清空了就不再冒出来', async () => {
+step('drafts', '写到一半的话：「想怎么调」、一行上的批注，重新载入都还在；清空了就不再冒出来', async () => {
   const wish = '[data-tune-panel] .cds-tune-wish';
   await click('.ca-chrome [data-opens="tune"]');
   await click(wish);
@@ -503,7 +506,7 @@ step('写到一半的话：「想怎么调」、一行上的批注，重新载�
   assert.deepEqual(await each(wish, '(node) => node.value'), []);
 });
 
-step('改了没写进去、页面就没了：再打开补上，左上说一句；外面已经改成别的就不盖，留一条「看一看」', async () => {
+step('lost', '改了没写进去、页面就没了：再打开补上，左上说一句；外面已经改成别的就不盖，留一条「看一看」', async () => {
   const jump = async (value) => {
     floats.down = true;
     for (const one of [...streams]) one.destroy();
@@ -547,7 +550,7 @@ step('改了没写进去、页面就没了：再打开补上，左上说一句�
   await wordIs('jumpSpeed', '620');
 });
 
-step('人点了链接：清单上出来「允许」；画面那边先看不到游戏', async () => {
+step('link', '人点了链接：清单上出来「允许」；画面那边先看不到游戏', async () => {
   await openGame();
   const { text, acts } = await liveIs('ask');
   assert.ok(text.includes(String(gamePort)));
@@ -556,7 +559,7 @@ step('人点了链接：清单上出来「允许」；画面那边先看不到�
   await shot('有画面在等');
 });
 
-step('点「不接」：不问了，画面还是看不到游戏；再点一次链接又问', async () => {
+step('refuse', '点「不接」：不问了，画面还是看不到游戏；再点一次链接又问', async () => {
   await click('.tn-live [data-live="deny"]');
   await liveIs('none');
   assert.equal(await screen.evaluate('Boolean(window.ball)'), false);
@@ -564,7 +567,7 @@ step('点「不接」：不问了，画面还是看不到游戏；再点一次�
   await liveIs('ask');
 });
 
-step(`${IOS ? '在浮窗里点「允许」' : '点「允许」'}：画面自己进到游戏，值就是文件里的`, async () => {
+step('allow', `${IOS ? '在浮窗里点「允许」' : '点「允许」'}：画面自己进到游戏，值就是文件里的`, async () => {
   if (IOS) {
     // 手机上网页盖着参数页：画面还没进来的时候，浮窗已经浮在上面了。
     const stand = await browser.page({ width: 390, height: 844, mobile: true });
@@ -589,7 +592,7 @@ step(`${IOS ? '在浮窗里点「允许」' : '点「允许」'}：画面自己�
   await shot('接着');
 });
 
-step('批注标记旁边开「调整」，拖动：画面当场跟着变，清单写着 1800 → 3000、没变的变淡；文件不动，不成版本', async () => {
+step('panel', '批注标记旁边开「调整」，拖动：画面当场跟着变，清单写着 1800 → 3000、没变的变淡；文件不动，不成版本', async () => {
   const before = await versions();
   await openPanel();
   const { block, page: all, root } = await until('内容让开了', async () => { const now = await chrome.boxes(); return now.block && now.root.h + (WIDTH < 640 ? now.block.h : 0) <= now.page.h && now; });
@@ -607,7 +610,7 @@ step('批注标记旁边开「调整」，拖动：画面当场跟着变，清�
   await shot('正在拖');
 });
 
-step('采纳：写进文件，成一版，画面停在这儿', async () => {
+step('adopt', '采纳：写进文件，成一版，画面停在这儿', async () => {
   const before = await versions();
   await click('.cds-tune-block button', '采纳');
   await until('写进文件', async () => (await onDisk()).gravity === 3000);
@@ -618,7 +621,7 @@ step('采纳：写进文件，成一版，画面停在这儿', async () => {
   await shot('采纳后');
 });
 
-step('撤销、重做：文件、清单、画面一起回去、回来；刚点完「采纳」，焦点还在面板里，⌘Z 也撤得了', async () => {
+step('undo', '撤销、重做：文件、清单、画面一起回去、回来；刚点完「采纳」，焦点还在面板里，⌘Z 也撤得了', async () => {
   if (IOS) await act('undo');
   else await frame.key('z', { modifiers: 4 });
   await wordIs('gravity', '1800');
@@ -632,7 +635,7 @@ step('撤销、重做：文件、清单、画面一起回去、回来；刚点�
   await seenIs('gravity', 1800);
 });
 
-step('就地改：点值、打字、回车，画面跟着变，能撤；不是数的说一句；真假点一下就换', async () => {
+step('edit', '就地改：点值、打字、回车，画面跟着变，能撤；不是数的说一句；真假点一下就换', async () => {
   await click('[data-value="jumpSpeed"]');
   await until('框里全选着', () => ev(`(() => { const one = document.activeElement; return one.classList.contains('tn-input') && one.selectionEnd - one.selectionStart === 3; })()`));
   if (IOS) await until('底下有「完成」', () => ev(`document.querySelector('.ca-chrome').innerText.includes('完成')`));
@@ -669,7 +672,7 @@ step('就地改：点值、打字、回车，画面跟着变，能撤；不是�
   await wordIs('offset', '-12');
 });
 
-step('试着的时候就地改别的：试着的还在，画面从头到尾没跳回去过', async () => {
+step('edit-trying', '试着的时候就地改别的：试着的还在，画面从头到尾没跳回去过', async () => {
   await openPanel();
   await gravityTo(2700, 2500);
   await seenIs('gravity', 2500);
@@ -690,7 +693,7 @@ step('试着的时候就地改别的：试着的还在，画面从头到尾没�
   await seenIs('coyote', 0.1);
 });
 
-step('重新载入画面：游戏那一页真的重新载入，值还是文件里的', async () => {
+step('reload', '重新载入画面：游戏那一页真的重新载入，值还是文件里的', async () => {
   await screen.evaluate('window.before = true');
   await act('reload');
   await until('重新载入了', async () => (await screen.evaluate('window.before === undefined && Boolean(window.now)')) === true);
@@ -698,13 +701,47 @@ step('重新载入画面：游戏那一页真的重新载入，值还是文件�
   await liveIs('on');
 });
 
-step('助手改了文件：清单和画面都跟上', async () => {
+step('agent', '助手改了文件：清单和画面都跟上', async () => {
   await writeFile(join(WORKSPACE, FILE), `${JSON.stringify({ ...FEEL, hitstop: 0.05 }, null, 2)}\n`);
   await wordIs('hitstop', '0.05');
   await seenIs('hitstop', 0.05);
 });
 
-step('在画面里选：登记了才有这一颗；点中叠着的两样，游戏一个事件没收到，管它的几行亮着；点另一个名字就换', async () => {
+step('focus', '助手问得到眼前几个、选着哪个；它指的两行圈出来、话贴着，正试着效果时不画、收了就亮，Esc、点别处收掉', async () => {
+  const asked = async () => (await agent('focus', {})).open.find((one) => one.file === FILE);
+  const rings = () => ev(`[...document.querySelectorAll('.ca-point-ring')].filter((one) => one.getClientRects().length > 0).map((one) => { const box = one.getBoundingClientRect(); return [box.top, box.bottom]; })`);
+  const point = () => agent('point', { file: FILE, at: ['gravity', 'jumpSpeed'], say: '先调这两个' });
+  await click('[data-key="shake"] .tn-name');
+  const now = await until('问得到选中的', async () => { const one = await asked(); return one?.selected?.keys?.join() === 'shake' && one; });
+  assert.equal(now.selected.where, '参数 shake（现在是 2）');
+  assert.ok(now.seeing.keys.includes('gravity') && now.here === true && !now.trying, JSON.stringify(now));
+  assert.equal((await point()).shown, true);
+  await until('两行都圈了', async () => (await rings()).length === 2);
+  const boxes = await ev(`['gravity', 'jumpSpeed'].map((name) => { const box = document.querySelector('[data-key="' + name + '"]').getBoundingClientRect(); return [box.top, box.bottom]; })`);
+  for (const [i, [top, bottom]] of (await rings()).entries()) assert.ok(Math.abs(top - boxes[i][0]) <= 1 && Math.abs(bottom - boxes[i][1]) <= 1, JSON.stringify([boxes, await rings()]));
+  const [said] = await each('.ca-point-say', '(node) => { const box = node.getBoundingClientRect(); return [node.textContent, box.top, box.bottom]; }');
+  assert.ok(said[0].includes('先调这两个') && said[1] >= boxes[0][0] && said[2] <= boxes[0][1], `那句话没放在头一行里：${JSON.stringify([said, boxes])}`);
+  await shot('助手指着');
+  await escape();
+  await until('先放开选中的', async () => (await rowsWith('tn-picked')).length === 0);
+  assert.equal((await rings()).length, 2, '一下 Esc 收了两样');
+  await escape();
+  await until('再一下收掉圈', async () => (await rings()).length === 0);
+  await openPanel();
+  await gravityTo(2500);
+  await until('答得上正试着哪块', async () => (await asked())?.trying === PANEL.title);
+  const { shown, message } = await point();
+  assert.equal(shown, false);
+  assert.match(message, /正套着「跳跃手感」/);
+  assert.equal((await rings()).length, 0);
+  await chrome.closeAll();
+  await until('效果收了就亮', async () => (await rings()).length === 2);
+  await click('[data-key="trail"] .tn-name');
+  await until('点别处收掉', async () => (await rings()).length === 0);
+  await escape();
+});
+
+step('pick', '在画面里选：登记了才有这一颗；点中叠着的两样，游戏一个事件没收到，管它的几行亮着；点另一个名字就换', async () => {
   await restage({ parts: true });
   if (IOS) await click('.ca-chrome .cc-plus button');
   await until('有了「在画面里选」', pickable);
@@ -738,7 +775,7 @@ step('在画面里选：登记了才有这一颗；点中叠着的两样，游�
   await click('[data-key="offset"] .tn-name');
 });
 
-step('链接、子页、对话框上也点得到，它们自己一下都没收到；下一次照常', async () => {
+step('pick-page', '链接、子页、对话框上也点得到，它们自己一下都没收到；下一次照常', async () => {
   const tap = async (spot, name, key) => {
     await startPicking();
     await screen.evaluate('window.heard.length = 0');
@@ -760,7 +797,7 @@ step('链接、子页、对话框上也点得到，它们自己一下都没收�
   await escape();
 });
 
-step('没写归谁管的只有名字；没登记的地方说一句、过一会儿自己收；网页的元素、三种取消都行', async () => {
+step('pick-nothing', '没写归谁管的只有名字；没登记的地方说一句、过一会儿自己收；网页的元素、三种取消都行', async () => {
   await startPicking();
   await screen.click(...SPOTS.cloud);
   await until('只有名字', async () => JSON.stringify(await names()) === '[["云","true"]]');
@@ -787,7 +824,7 @@ step('没写归谁管的只有名字；没登记的地方说一句、过一会�
   assert.equal((await live()).text, '画面接上了');
 });
 
-step('点到以后「说一句」：批注挂在管它的几个参数上，助手读得到是从「主角」点过来的；标记点开、处理掉就收', async () => {
+step('say', '点到以后「说一句」：批注挂在管它的几个参数上，助手读得到是从「主角」点过来的；标记点开、处理掉就收', async () => {
   await startPicking();
   await screen.click(...SPOTS.both);
   await until('亮着', async () => (await rowsWith('tn-picked')).length === 3);
@@ -837,7 +874,7 @@ step('点到以后「说一句」：批注挂在管它的几个参数上，助�
   await until('卡片收了', async () => (await cards()).length === 0);
 });
 
-step('开着一条点另一条的标记：换成那一条，不会一起收掉；右上的眼睛藏起标记，再点回来', async () => {
+step('marks', '开着一条点另一条的标记：换成那一条，不会一起收掉；右上的眼睛藏起标记，再点回来', async () => {
   const marks = () => ev(`document.querySelectorAll('.tn-mark').length`);
   for (const [key, words] of [['music', '换一首'], ['offset', '往左一点']]) {
     await click(`[data-key="${key}"] .tn-name`);
@@ -877,13 +914,13 @@ step('开着一条点另一条的标记：换成那一条，不会一起收掉�
   await until('只剩面板那一颗', async () => (await marks()) === 1);
 });
 
-step('右上「批注」、名字那一层：和白板、文档一样', async () => {
+step('comments', '右上「批注」、名字那一层：和白板、文档一样', async () => {
   const said = await chrome.comments(WIDTH < 640);
   await chrome.nameLayer(FILE);
   return said;
 });
 
-step('批注里的链接：网页交给系统浏览器，「#参数名」选中那一行，没有这个参数就说一句', async () => {
+step('links', '批注里的链接：网页交给系统浏览器，「#参数名」选中那一行，没有这个参数就说一句', async () => {
   await click('[data-key="trail"] .tn-name');
   await click('.ca-chrome .cc-pop:not([hidden]) [data-id="say"]');
   await until('写字的框', async () => (await each('textarea', '(node) => node.getRootNode().activeElement === node')).includes(true));
@@ -899,11 +936,16 @@ step('批注里的链接：网页交给系统浏览器，「#参数名」选中�
   await click('[data-comment-card] a[data-link]', '抖动');
   await until('卡片收了，选中的是抖动', async () => (await cards()).length === 0 && JSON.stringify(await rowsWith('tn-picked')) === '["shake"]');
   await escape();
+  // 同一个链接再点一次，还是到那一行。
+  await click('[data-key="trail"] .tn-mark');
+  await click('[data-comment-card] a[data-link]', '抖动');
+  await until('又选中了', async () => (await cards()).length === 0 && JSON.stringify(await rowsWith('tn-picked')) === '["shake"]');
+  await escape();
   for (const { id } of (await agent('threads', { file: FILE })).threads) if (id !== thread) await agent('resolve', { file: FILE, thread: id });
   await until('只剩面板那一颗', () => ev(`document.querySelectorAll('.tn-mark').length === 1`));
 });
 
-step('批注里指着另一份参数文件的一个参数：换到那一份，选中的就是它', async () => {
+step('links-other', '批注里指着另一份参数文件的一个参数：换到那一份，选中的就是它', async () => {
   await writeFile(join(WORKSPACE, 'other.tune'), `${JSON.stringify({ speed: 3, gravity: 1 }, null, 2)}\n`);
   await click('[data-key="trail"] .tn-name');
   await click('.ca-chrome .cc-pop:not([hidden]) [data-id="say"]');
@@ -920,7 +962,37 @@ step('批注里指着另一份参数文件的一个参数：换到那一份，�
   await until('只剩面板那一颗', () => ev(`document.querySelectorAll('.tn-mark').length === 1`));
 });
 
-if (IOS) step('停在下面的面板开着时往下滚，四角藏了；收了面板，清单没得滚了，四角自己回来', async () => {
+/** 收着没有：Mac 三块都不在、只剩细条；手机四角藏着。 */
+const tucked = () => ev(IOS ? `Boolean(document.querySelector('.ca-chrome.cc-away'))`
+  : `['.cc-tl', '.cc-tr', '.cc-bar'].every((one) => getComputedStyle(document.querySelector('.ca-chrome ' + one)).visibility === 'hidden') && Boolean(document.querySelector('.ca-chrome [data-id="show"]')?.getClientRects().length)`);
+const rowTops = () => ev(`[...document.querySelectorAll('.tn-row')].map((row) => Math.round(row.getBoundingClientRect().top)).join()`);
+
+if (!IOS) step('away', '收起：左上、右上、底边一起收成一条细条，清单一动不动；换一次页还收着；滚动、选一行都不自己回来，点细条才回来', async () => {
+  await chrome.closeAll();
+  const before = await rowTops();
+  await click('.ca-chrome [data-id="tuck"]');
+  await until('收起了', tucked);
+  assert.equal(await rowTops(), before, '清单挪了');
+  await sleep(300);
+  await shot('收起');
+  await click('[data-key="trail"] .tn-name');
+  await until('选得中', async () => (await rowsWith('tn-picked')).join() === 'trail');
+  await escape();
+  await sleep(600); // 收没收是发出去就不等的
+  await visit();
+  await until('重新打开还收着', tucked);
+  await until('细条点得到', () => ev(`(() => { const one = document.querySelector('.ca-chrome [data-id="show"]'), box = one.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height - 6); return one === hit || one.contains(hit); })()`));
+  await click('.ca-chrome [data-id="show"]');
+  await until('回来了', async () => !(await tucked()));
+  await sleep(600);
+  assert.equal(await rowTops(), before, '放回来以后清单挪了');
+  await liveIs('on');
+});
+else step('away', '手指往下划四角就藏，收了面板也不自己回来，点空处才出来；右下「收起」也一样', async () => {
+  const blank = async () => {
+    const { x, y } = await until('清单下面有空处', () => ev(`(() => { const box = document.querySelector('.tn-page').getBoundingClientRect(), last = [...document.querySelectorAll('.tn-row')].at(-1).getBoundingClientRect(); const y = last.bottom + 40; return y < box.bottom - 20 && { x: box.x + box.width / 2, y }; })()`));
+    await frame.click(x, y);
+  };
   await roomy(page, [WIDTH, 640]); // 面板停着时清单放不下，收了就放得下
   await openPanel();
   const { root } = await until('内容让开了', async () => { const now = await chrome.boxes(); return now.block && now.root.h + now.block.h <= now.page.h && now; });
@@ -931,17 +1003,25 @@ if (IOS) step('停在下面的面板开着时往下滚，四角藏了；收了�
   for (let n = 1; n <= 6; n += 1) await touch('touchMove', [{ x, y: y - n * 14 }]);
   await sleep(150); // 停住再抬手：不甩出惯性
   await touch('touchEnd', []);
-  const hidden = () => ev(`Boolean(document.querySelector('.ca-chrome.cc-away'))`);
-  await until('往下滚藏起来了', hidden, 3000);
-  await sleep(800);
-  assert.equal(await hidden(), true, '没收面板就自己回来了');
+  await until('往下划藏起来了', tucked, 3000);
   await escape();
   await until('面板收了', async () => (await each('[data-tune-panel]')).length === 0);
-  await until('四角回来了', async () => !(await hidden()), 3000);
   await roomy(page, [WIDTH, HEIGHT]);
+  await sleep(500);
+  assert.equal(await tucked(), true, '自己回来了');
+  await blank();
+  await until('点空处出来了', async () => !(await tucked()), 3000);
+  await sleep(300);
+  await click('.ca-chrome .cc-plus [data-id="tuck"]');
+  await until('「收起」藏起来了', tucked, 3000);
+  await sleep(400);
+  await shot('收起');
+  await blank();
+  await until('又出来了', async () => !(await tucked()), 3000);
+  await sleep(300);
 });
 
-step('画面没用到的：名字后面一句小灰字，别的不加；套用时抛错：灯变橙、说「画面没跟上」', async () => {
+step('unread', '画面没用到的：名字后面一句小灰字，别的不加；套用时抛错：灯变橙、说「画面没跟上」', async () => {
   await restage({ without: ['offset'] });
   await until('写明了', async () => (await each('.tn-unread')).length === 1);
   assert.deepEqual(await ev(`[...document.querySelectorAll('.tn-unread')].map((one) => [one.closest('.tn-row').dataset.key, one.innerText.trim()])`), [['offset', WIDTH < 480 ? '没用到' : '画面没用到']]);
@@ -956,7 +1036,7 @@ step('画面没用到的：名字后面一句小灰字，别的不加；套用�
   await liveIs('on');
 });
 
-step('另一处正在试：这一处写明，画面收回以后就不写', async () => {
+step('elsewhere', '另一处正在试：这一处写明，画面收回以后就不写', async () => {
   const service = (route, body) => services.get('files')(new Request(`http://service${route}`, body ? { method: 'POST', body: JSON.stringify(body) } : {}), { caller: { local: true }, signal: gone.signal });
   const gone = new AbortController();
   const { id } = await (await service('/open', { session: SESSION, path: FILE, format: 'tune' })).json();
@@ -973,7 +1053,7 @@ step('另一处正在试：这一处写明，画面收回以后就不写', async
   await seenIs('gravity', 1800);
 });
 
-step('看旧版本：整张清单换成那一版、只能看；选中一个「恢复这一个」，回到现在', async () => {
+step('old', '看旧版本：整张清单换成那一版、只能看；选中一个「恢复这一个」，回到现在', async () => {
   await click('.ca-chrome [data-opens="name"]');
   const old = await until('列表里有旧版本', () => ev(`(() => { const list = [...document.querySelectorAll('.ca-chrome .cc-versions [data-id]')]; return list.length > 2 && list.at(-1).dataset.id; })()`));
   await ev(`document.querySelector('.ca-chrome .cc-versions').scrollTo(0, 9999)`);
@@ -999,7 +1079,7 @@ step('看旧版本：整张清单换成那一版、只能看；选中一个「�
   await seenIs('hitstop', 0.02);
 });
 
-step('深色；助手新交来一块面板，打开就开着它', async () => {
+step('dark', '深色；助手新交来一块面板，打开就开着它', async () => {
   ({ proposal, thread } = await agent('propose', { file: FILE, at: ['gravity', 'shake'], say: '落地也调一调', ...LANDING }));
   await visit({ dark: true });
   await liveIs('on');
@@ -1020,7 +1100,7 @@ step('深色；助手新交来一块面板，打开就开着它', async () => {
   await shot('深色');
 });
 
-step('弹成浮窗：参数页上那一块收了，正在试的数带过去，画面没跳；窗口只有卡片那么大的地方接点按', async () => {
+step('float', '弹成浮窗：参数页上那一块收了，正在试的数带过去，画面没跳；窗口只有卡片那么大的地方接点按', async () => {
   const { gravity } = await seen();
   assert.equal(gravity, 3000);
   await popOut(screen);
@@ -1044,7 +1124,7 @@ step('弹成浮窗：参数页上那一块收了，正在试的数带过去，�
   return `卡片 ${Math.round(card.w)}×${Math.round(card.h)}`;
 });
 
-step('在浮窗里拖：画面跟着变，文件不动；字小的、能点的都够大', async () => {
+step('float-drag', '在浮窗里拖：画面跟着变，文件不动；字小的、能点的都够大', async () => {
   await inFloat(() => gravityTo(2600, 2200, 2000));
   await seenIs('gravity', 2000);
   assert.equal((await onDisk()).gravity, 1800);
@@ -1054,7 +1134,7 @@ step('在浮窗里拖：画面跟着变，文件不动；字小的、能点的�
   assert.deepEqual([words, await inFloat(async () => (await each('[data-tune-panel] input[type="text"]')).length)], IOS ? [['曲子 夜里在参数页里改'], 0] : [[], 1], '手机的浮窗没有键盘，要打字的只写着值');
 });
 
-step('抓着头挪：新客户端自己跟手、老客户端由页面挪，都不出屏幕；挪到上半屏就往下长', async () => {
+step('float-move', '抓着头挪：新客户端自己跟手、老客户端由页面挪，都不出屏幕；挪到上半屏就往下长', async () => {
   const room = await screen.evaluate('({ w: innerWidth, h: innerHeight })');
   for (const follows of [true, false]) {
     if (!follows) {
@@ -1076,7 +1156,7 @@ step('抓着头挪：新客户端自己跟手、老客户端由页面挪，都�
   }
 });
 
-step('在浮窗里选：缩成一条让开画面，刚才被它盖着的也点得到；点到了展开，管它的亮着', async () => {
+step('float-pick', '在浮窗里选：缩成一条让开画面，刚才被它盖着的也点得到；点到了展开，管它的亮着', async () => {
   const room = await screen.evaluate('({ w: innerWidth, h: innerHeight })');
   const before = await cardAt();
   // 先把它挪到主角身上。
@@ -1118,7 +1198,7 @@ step('在浮窗里选：缩成一条让开画面，刚才被它盖着的也点�
   await until('自己收了', async () => (await line()) === null);
 });
 
-step('在浮窗里采纳：写进文件、成一版，参数页的清单跟上', async () => {
+step('float-adopt', '在浮窗里采纳：写进文件、成一版，参数页的清单跟上', async () => {
   const before = await versions();
   await inFloat(() => gravityTo(2400));
   await seenIs('gravity', 2400);
@@ -1134,7 +1214,7 @@ step('在浮窗里采纳：写进文件、成一版，参数页的清单跟上',
   await seenIs('gravity', 1800);
 });
 
-step('采纳了就地退：「还原」那颗换成「撤销」，数、文件、画面都回去；动了滑杆、换了面板又是「还原」；别处改过的不动', async () => {
+step('float-undo', '采纳了就地退：「还原」那颗换成「撤销」，数、文件、画面都回去；动了滑杆、换了面板又是「还原」；别处改过的不动', async () => {
   const foot = () => inFloat(() => each('.cds-tune-actions button, .cds-tune-done'));
   const footIs = (...wanted) => until(`脚上是「${wanted.join('」「')}」`, async () => JSON.stringify(await foot()) === JSON.stringify(wanted) || Promise.reject(new Error((await foot()).join())));
   const press = (name) => inFloat(() => click('.cds-tune-actions button', name));
@@ -1202,7 +1282,7 @@ step('采纳了就地退：「还原」那颗换成「撤销」，数、文件�
   await seenIs('gravity', 1800);
 });
 
-step(`撤销跟着浮窗来回：浮窗里采纳的，${IOS ? '关掉' : '停回'}以后页内退得了；页内采纳的，弹出去浮窗里退得了；两边都改过，按做的先后一步步退`, async () => {
+step('float-steps', `撤销跟着浮窗来回：浮窗里采纳的，${IOS ? '关掉' : '停回'}以后页内退得了；页内采纳的，弹出去浮窗里退得了；两边都改过，按做的先后一步步退`, async () => {
   const start = await onDisk();
   const press = (name) => inFloat(() => click('.cds-tune-actions button', name));
   const canPress = (name) => inFloat(() => until(`脚上有「${name}」`, async () => (await each('.cds-tune-actions button')).includes(name)));
@@ -1266,7 +1346,7 @@ step(`撤销跟着浮窗来回：浮窗里采纳的，${IOS ? '关掉' : '停回
   await canPress('还原');
 });
 
-step(IOS ? '关掉浮窗：画面回到文件里的，参数页接着用刚才的数' : '停回右边：参数页上那一块开了，接着用刚才的数；浮窗收了', async () => {
+step('float-back', IOS ? '关掉浮窗：画面回到文件里的，参数页接着用刚才的数' : '停回右边：参数页上那一块开了，接着用刚才的数；浮窗收了', async () => {
   await inFloat(() => gravityTo(2900));
   await seenIs('gravity', 2900);
   const text = await onDisk();
@@ -1322,7 +1402,7 @@ step(IOS ? '关掉浮窗：画面回到文件里的，参数页接着用刚才�
   await wordIs('gravity', '1800 → 2900');
 });
 
-step('进旧版本：那一块收起、试着的收回、取值留着；浮窗说的是现在的，不跟着变，在浮窗里拖画面照样变', async () => {
+step('float-old', '进旧版本：那一块收起、试着的收回、取值留着；浮窗说的是现在的，不跟着变，在浮窗里拖画面照样变', async () => {
   const look = async () => {
     await click('.ca-chrome [data-opens="name"]');
     const old = await until('列表里有旧版本', () => ev(`(() => { const list = [...document.querySelectorAll('.ca-chrome .cc-versions [data-id]')]; return list.length > 2 && list.at(-1).dataset.id; })()`));
@@ -1385,7 +1465,7 @@ step('进旧版本：那一块收起、试着的收回、取值留着；浮窗�
   await seenIs('gravity', 2500);
 });
 
-step(IOS ? '客户端开不出浮窗：底中说一句，面板还在' : WIDTH < 640 ? '客户端开不出浮窗：底中说一句，面板还在' : '客户端开不出浮窗：照旧弹成页内的小窗，能停回去', async () => {
+step('float-refused', IOS ? '客户端开不出浮窗：底中说一句，面板还在' : WIDTH < 640 ? '客户端开不出浮窗：底中说一句，面板还在' : '客户端开不出浮窗：照旧弹成页内的小窗，能停回去', async () => {
   floats.refuse = true;
   await click('.ca-chrome [data-id="pop"]');
   if (WIDTH < 640) await hinted('没弹出去');
@@ -1398,7 +1478,7 @@ step(IOS ? '客户端开不出浮窗：底中说一句，面板还在' : WIDTH <
   assert.equal(await blockOpen(), true);
 });
 
-step('App 重开、文件没了、模块不应：都自己收掉，没画出来过坏的', async () => {
+step('float-gone', 'App 重开、文件没了、模块不应：都自己收掉，没画出来过坏的', async () => {
   await popOut(screen);
   const again = floats.target;
   const drew = () => floating.on.evaluate(`__float.calls.some(([method, params]) => method === 'layout' && params.surfaces.length > 0)`);
@@ -1447,7 +1527,7 @@ step('App 重开、文件没了、模块不应：都自己收掉，没画出来�
   await roomy(screen, [480, 320]);
 });
 
-step(IOS ? '右下那颗是「更多」：撤销、重做、在画面里选、重新载入画面都在里面' : '底边一排：撤销、重做、在画面里选、重新载入画面', async () => {
+step('bar', IOS ? '右下那颗是「更多」：撤销、重做、在画面里选、重新载入画面都在里面' : '底边一排：撤销、重做、在画面里选、重新载入画面', async () => {
   const names = (where) => ev(`[...document.querySelectorAll('.ca-chrome ${where} button[data-id]')].filter((one) => one.getClientRects().length).map((one) => one.dataset.id)`);
   if (!IOS) return assert.deepEqual((await names('')).filter((id) => ['undo', 'redo', 'pick', 'reload'].includes(id)), ['undo', 'redo', 'pick', 'reload']);
   await chrome.closeAll();
@@ -1458,7 +1538,7 @@ step(IOS ? '右下那颗是「更多」：撤销、重做、在画面里选、�
   await chrome.closeAll();
 });
 
-step('画面换去接另一份：照实说，点「换到这份」换回来', async () => {
+step('switched', '画面换去接另一份：照实说，点「换到这份」换回来', async () => {
   await writeFile(join(WORKSPACE, 'other.tune'), '{ "gravity": 1 }\n');
   const service = async (route, body) => (await services.get('files')(new Request(`http://service${route}`, { method: 'POST', body: JSON.stringify(body) }), { caller: { local: true }, signal: new AbortController().signal })).json();
   const other = await service('/open', { session: SESSION, path: 'other.tune', format: 'tune' });
@@ -1472,13 +1552,13 @@ step('画面换去接另一份：照实说，点「换到这份」换回来', as
   await liveIs('on');
 });
 
-step('整页关了：画面收回试着的；再打开接着用，不用再点头', async () => {
+step('closed', '整页关了：画面收回试着的；再打开接着用，不用再点头', async () => {
   await visit();
   await seenIs('gravity', 1800);
   await liveIs('on');
 });
 
-step('画面关了：照实说，「重新载入画面」点不了', async () => {
+step('screen-off', '画面关了：照实说，「重新载入画面」点不了', async () => {
   await screen.close();
   screen = null;
   const { text } = await liveIs('closed');
@@ -1489,26 +1569,29 @@ step('画面关了：照实说，「重新载入画面」点不了', async () =>
   await shot('画面关了');
 });
 
-step('没有没处理的错误', async () => {
+step('errors', '没有没处理的错误', async () => {
   const trace = await ev('({ errors: __codaArtifacts.errors, csp: __codaArtifacts.csp })');
   assert.deepEqual(trace, { errors: [], csp: [] });
   // 面板自己打开时把焦点给它；人还没点过这个框，测试台这种跨进程的框里不许。
   assert.deepEqual(pages.flatMap((one) => one.problems).filter((one) => !one.includes('focus-without-user-activation') && !one.includes('重力不能是这个数') && !floats.said.has(one)), []);
 });
 
+const passed = new Set();
 const timer = setTimeout(() => {
   console.error('测试台超过 180 秒，停下');
   process.exit(1);
 }, 180_000);
 try {
-  for (const { title, run } of steps) {
+  for (const { id, title, run } of steps) {
+    if (QUICK && !QUICK.includes(id)) continue;
     try {
       const note = await run();
-      console.log(`ok  ${title}${note ? `：${note}` : ''}`);
+      passed.add(id);
+      console.log(`ok  ${id}  ${title}${note ? `：${note}` : ''}`);
     } catch (error) {
       bad += 1;
       await shot(`失败-${bad}`).catch(() => {});
-      console.log(`不对  ${title}\n    ${error.message}`);
+      console.log(`不对  ${id}  ${title}\n    ${error.message}`);
       break; // 一条走到底：后面的都靠前面的
     }
   }
@@ -1523,5 +1606,8 @@ try {
   }
   await rm(WORK, { recursive: true, force: true });
 }
-console.log(`${NAME}（${WIDTH}×${HEIGHT}）：${bad ? '没走完' : `${steps.length} 步都对`}，${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
-process.exitCode = bad ? 1 : 0;
+// --quick：清单里的每一步都要通过。没跑到的不算过；这里没有这个编号（改了名、删了）也落在这里。
+const missed = (QUICK ?? []).filter((id) => !passed.has(id));
+if (missed.length) console.log(`--quick 清单里没通过或没跑到：${missed.join('、')}`);
+console.log(`${NAME}（${WIDTH}×${HEIGHT}）：${bad ? '没走完' : `${passed.size} 步都对`}，${((Date.now() - t0) / 1000).toFixed(1)} 秒`);
+process.exitCode = bad || missed.length ? 1 : 0;

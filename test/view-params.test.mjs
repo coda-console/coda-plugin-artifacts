@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { connectParams } from '../plugin/view/host/capabilities/params.mjs';
 import { tuneFormat } from '../plugin/lib/formats/tune.mjs';
 import { documentHash } from '../plugin/lib/buffer.mjs';
+import { createLink } from '../plugin/view/host/link.mjs';
 import { sleep, waitFor } from './support/mock-coda.mjs';
 
 const fail = (code) => Object.assign(new Error(code), { code });
@@ -15,7 +16,7 @@ const docsOf = (values) => Object.fromEntries(Object.entries(values).map(([name,
  * batches 是各不相同的几批，tries 是一共交了几次；broke 记下不合约定的：不明的还没答复就发了别的，或再交时没说 again。
  * `landing({ batch, name, from, to })`：第几批里的一处写落下去之前叫。
  */
-function fake(values, { plan = () => 'ok', auto = true, clock, retryMs = [1, 2], landing = () => {}, unsent } = {}) {
+function fake(values, { plan = () => 'ok', auto = true, clock, retryMs = [1, 2], landing = () => {}, unsent, link } = {}) {
   const store = new Map(Object.entries(values));
   const events = [];
   const at = { epoch: 'e1', seq: 0, version: 1 };
@@ -27,7 +28,7 @@ function fake(values, { plan = () => 'ok', auto = true, clock, retryMs = [1, 2],
     const given = new Map(); // 交过的数组 → { batch（第几批）, receipt }
     let unclear = null; // 不明的那一批
     const self = connectParams({
-      unsent, isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs, settleMs: 200, stepsMs: 60, ...(clock && { clock }) }, report: (event) => reports.push(event),
+      unsent, ...(link && { link }), isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs, settleMs: 200, stepsMs: 60, ...(clock && { clock }) }, report: (event) => reports.push(event),
     async write(writes, again) {
       mod.tries += 1;
       if (again !== given.has(writes) || (unclear && unclear !== writes)) mod.broke.push(`第 ${mod.tries} 次：${JSON.stringify(writes)}`);
@@ -82,6 +83,8 @@ function fake(values, { plan = () => 'ok', auto = true, clock, retryMs = [1, 2],
       return other;
     },
     snapshot,
+    /** 模块换了一个进程，这边还不知道。 */
+    restart: () => void Object.assign(at, { epoch: `e${Number(at.epoch.slice(1)) + 1}`, seq: 0 }),
     /** 断开再连：没到的事件不要了，重取快照。restart 为真换一个进程。 */
     reconnect(restart = false) {
       queue = [];
@@ -104,6 +107,38 @@ test('一份文档没变就是同一个对象；变了的才换', () => {
   assert.notEqual(params.docs(), docs);
   assert.deepEqual(params.docs(), docsOf({ a: 5, b: 2 }));
   assert.equal(params.version(), 2);
+});
+
+test('模块换过进程：写进新的那个、快照还没到时，清单上还是自己写的；快照到了照它的', async () => {
+  const link = createLink();
+  const mod = fake({ a: 1, b: 2 }, { auto: false, link, landing: () => link.take({ type: 'write-end', ok: true, receipt: { epoch: 'e2', seq: 1 } }) });
+  mod.restart();
+  mod.page.capability.set({ a: 9 });
+  await waitFor(() => mod.values().a === 9);
+  await sleep(5);
+  assert.equal(mod.seen().a, 9);
+  assert.equal(mod.page.capability.caughtUp(), false);
+  mod.commit({ b: 7 });
+  mod.late(mod.snapshot());
+  assert.deepEqual(mod.seen(), { a: 9, b: 7 });
+  assert.equal(mod.page.capability.caughtUp(), true);
+});
+
+test('别处改过几次：自己写的不算，事件到了也不算；别处改的、重连补上的才算', async () => {
+  const mod = fake({ a: 1, b: 2 }, { auto: false });
+  const { capability: params } = mod.page;
+  const start = params.theirs();
+  params.set({ a: 9 });
+  await waitFor(() => mod.values().a === 9);
+  mod.deliver();
+  await params.settled();
+  assert.equal(params.theirs(), start);
+  mod.commit({ b: 5 });
+  mod.deliver();
+  assert.equal(params.theirs(), start + 1);
+  mod.commit({ b: 6 });
+  mod.reconnect();
+  assert.equal(params.theirs(), start + 2);
 });
 
 test('先后照文件里的；事件晚到、旧快照晚到都不往回走', async () => {

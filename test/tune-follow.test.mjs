@@ -25,6 +25,7 @@ const PANEL = {
   compute: '(inputs, artifact, kit) => kit.set({ gravity: inputs.gravity, jumpSpeed: inputs.jumpSpeed, shake: inputs.bounce, force: inputs.gravity + inputs.jumpSpeed })',
 };
 const content = `${JSON.stringify(SOURCE, null, 2)}\n`;
+const STALE = '参数刚变了，效果已经重算，再看一眼';
 const same = async (read, wanted, what) => {
   const is = () => JSON.stringify(read()) === JSON.stringify(wanted);
   await waitFor(is, what).catch(() => assert.deepEqual(read(), wanted, what));
@@ -264,6 +265,14 @@ async function walk(t, seed, seen) {
       await waitFor(() => panel.state().ready, `${what}：可以采纳`);
       await panel.adopt();
       assert.equal(panel.state().problem, null, what);
+      // 要写的几处别人刚改过：这一下不写，重算好再点一次。自己刚改的不用。
+      if (panel.state().news === STALE) {
+        assert.ok(log.slice(-3).some((one) => one.startsWith('别人改')), `${what}：没人改过却没写`);
+        seen.add('再点一次');
+        await waitFor(() => panel.state().ready, `${what}：重算好了`);
+        await panel.adopt();
+        assert.equal(panel.state().news, null, what);
+      }
       log.push('采纳');
       if (Object.keys(moved).length < 3) seen.add('部分采纳');
       adoptions.push(Object.fromEntries(Object.entries(wanted).map(([name, value]) => [name, [file[name], value]])));
@@ -295,5 +304,5 @@ const SEEDS = 10;
 test('随机：拨、手改、别人改、采纳、撤销、重做、还原——没拨过的控件管的数从不被写回去，两页的勾和文件对得上', async (t) => {
   const seen = new Set();
   for (let seed = 1; seed <= SEEDS; seed += 1) await t.test(`种子 ${seed}`, (t) => walk(t, seed, seen));
-  for (const kind of ['拨过以后手改别的', '部分采纳', 'undo', 'redo', '全撤回了']) assert.ok(seen.has(kind), `没走到：${kind}`);
+  for (const kind of ['拨过以后手改别的', '部分采纳', 'undo', 'redo', '全撤回了', '再点一次']) assert.ok(seen.has(kind), `没走到：${kind}`);
 });

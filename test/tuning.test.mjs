@@ -360,6 +360,26 @@ async function live(t) {
   return { env, id, act: (what, body) => env.service('POST', `/files/${id}/live/${what}`, body) };
 }
 
+test('记录整本换掉时缓冲层先断开、紧接着又载入：接着的画面照样跟着文件', async (t) => {
+  const { env, id } = await live(t);
+  const { buffer } = main;
+  const { connect } = buffer;
+  t.after(() => { buffer.connect = connect; });
+  const cuts = [];
+  // 换本时每个订着的都这样断开（buffer.mjs 的 carry）。
+  buffer.connect = async (file, position, client) => {
+    const stop = await connect.call(buffer, file, position, client);
+    cuts.push(() => (stop(), client.end()));
+    return stop;
+  };
+  const page = await screen(env);
+  t.after(() => page.close());
+  await waitFor(() => cuts.length > 0, '跟着文件');
+  cuts[0]();
+  await env.ok('POST', `/files/${id}/write`, { session: 's1', writes: [{ op: 'update', path: 'keys/gravity', patch: { value: 1555 } }] });
+  await page.until((values) => values.gravity === 1555, '断开以后又跟上了');
+});
+
 test('试着的时候改别的参数：画面收到的每一次都还是试着的那个数，不先回去一下；改到正在试的那几个，才回到文件里的', async (t) => {
   const { env, id, act } = await live(t);
   await env.watch(id, 'a');

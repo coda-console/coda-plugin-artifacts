@@ -12,7 +12,7 @@ import type { Desk, DeskEvent } from './chrome/editor.ts';
 import { mountTuneChrome } from './chrome/mount.ts';
 import { mountFloat } from './float.tsx';
 import { createTuneVersions } from './old-version.ts';
-import { openPage, type OpenPage } from './page.ts';
+import { NO_TALK, openPage, type OpenPage } from './page.ts';
 import './styles.css';
 
 let current: OpenPage | null = null;
@@ -38,12 +38,13 @@ const desk: Desk = {
 const talkWatchers = new Set<() => void>();
 const tellTalk = (): void => talkWatchers.forEach((watcher) => watcher());
 const talk: TalkDesk = {
-  state: () => current?.talk() ?? { available: false, open: false, count: 0, hidden: false, marked: false },
+  state: () => current?.talk() ?? NO_TALK,
   subscribe(watcher) {
     talkWatchers.add(watcher);
     return () => talkWatchers.delete(watcher);
   },
   toggle: (open) => current?.toggleTalk(open),
+  latest: () => current?.showLatestReply() ?? false,
   hide: (hidden) => current?.hideMarks(hidden),
 };
 
@@ -52,7 +53,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   const versions = createTuneVersions();
   // 外框在编辑器之前挂上：它要先听到 Esc。
   const removeChrome = mountTuneChrome(container, { versions: versions.viewer, desk, talk });
-  void connectHost(['params', 'live', 'history', 'proposals', 'comments', 'agent', 'links'], null).then(({ caps: { params, ...caps } }) => {
+  void connectHost(['params', 'live', 'history', 'proposals', 'comments', 'agent', 'links', 'focus'], null).then(({ caps: { params, ...caps } }) => {
     if (!mounted) return;
     if (!params) throw new Error('宿主没有给这份参数文件。');
     current = openPage(container, { ...caps, params }, scope, versions, touchLayout(), tell, tellTalk);

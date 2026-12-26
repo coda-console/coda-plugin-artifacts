@@ -104,7 +104,7 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
 
   // 外框在这里只剩「调整」这一块，一直开着。
   let block: Block | null = null;
-  const state: ChromeState = { layer: null, block: 'tune', popped: true, reviewing: false, away: false };
+  const state: ChromeState = { layer: null, block: 'tune', popped: true, reviewing: false, away: false, tucked: false };
   const never = (): (() => void) => () => {};
   let threads: readonly CommentThread[] = [];
   const dock = tuneDock({
@@ -115,7 +115,7 @@ function model({ params, proposals, live, comments }: Caps, host: FloatHost): Mo
     },
     open: (_id, tab) => void (tab !== undefined && block?.pick?.(tab)),
     went() {},
-    motion: { finger() {}, scrolled() {}, hold() {} },
+    motion: { swiped() {}, tapped() {}, hold() {}, aside() {} },
     state: { get: () => state, subscribe: never },
   }, {
     subscribe(listener) {

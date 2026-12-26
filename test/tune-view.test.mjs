@@ -291,8 +291,8 @@ test('画面的状态不占事件流的位置：重连还从文件的位置续�
   await waitFor(() => page.values().gravity === 2222, '续上了');
   assert.equal(page.sync.resets, 0);
   const streams = view.net.calls.filter(({ route }) => route.includes('/events?')).map(({ route }) => new URLSearchParams(route.split('?')[1]));
-  assert.equal(new Set(streams.map((query) => query.get('live'))).size, 1);
-  assert.match(streams[0].get('live'), /^view-/);
+  assert.equal(new Set(streams.map((query) => query.get('view'))).size, 1);
+  assert.match(streams[0].get('view'), /^v-/);
   assert.equal(streams.at(-1).get('since'), String(position.seq));
 });
 
@@ -400,6 +400,7 @@ test('弹成浮窗：要用的都带在 args 里，每次一张新票；浮窗�
   await page.live.float({ ...page.panels.carry(), steps: await page.params.steps() });
   const float = await view.open();
   float.params.merge(structuredClone(taken[0].args.steps));
+  await waitFor(() => float.proposals.list().length === 1, '面板到了那一页');
   const there = float.panels.open(proposal);
   there.set({ gravity: 3000 });
   await waitFor(() => there.state().ready, '算好了');

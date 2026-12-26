@@ -3,14 +3,16 @@
  * 打开着的一份参数文件：把参数、正试着的效果、画面的状态、批注、在看的旧版本合成清单要画的样子，把清单和外框上点的交给各自的能力。
  * 清单不经 React；批注的卡片和列表是 React 画的（TalkView.tsx），叠在清单上面。
  */
-import { followHref, LINK_PLACE_MISSING_MESSAGE, showMarksForComments } from '@openartifactsai/editor-kit';
+import { agentReplies, followHref, latestReplied, LINK_PLACE_MISSING_MESSAGE, showMarksForComments } from '@openartifactsai/editor-kit';
 import { toast } from '@openartifactsai/ui';
 import { isComposingKey } from '@openartifactsai/ui/keys';
-import type { AgentCapability, CarriedPanel, CommentsCapability, HistoryCapability, LinksCapability, LiveCapability, PanelShelf, ParamsCapability, ParamValue, ProposalsCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CarriedPanel, CommentsCapability, FocusCapability, HistoryCapability, LinksCapability, LiveCapability, PanelShelf, ParamsCapability, ParamValue, ProposalsCapability } from '@openartifactsai/runtime';
+import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { anchorOf, nameOfPlace } from './anchors.ts';
 import type { Desk, DeskEvent, Wish } from './chrome/editor.ts';
+import { connectPageFocus, type PageFocus } from './focus.ts';
 import { createList, type Row, type Sheet } from './list.ts';
 import type { OldParams, TuneVersions } from './old-version.ts';
 import { tunePanels } from './panels.ts';
@@ -29,17 +31,20 @@ export interface PageCaps {
   comments: CommentsCapability | null;
   agent: AgentCapability | null;
   links: LinksCapability | null;
+  focus: FocusCapability | null;
 }
 
 export interface OpenPage {
   desk: Omit<Desk, 'subscribe'>;
   /** 外框里全部批注、显示批注标记要的。变了会叫 `onTalk`。 */
-  talk(): { available: boolean; open: boolean; count: number; hidden: boolean; marked: boolean };
+  talk(): ReturnType<TalkDesk['state']>;
   toggleTalk(open?: boolean): void;
+  showLatestReply(): boolean;
   hideMarks(hidden: boolean): void;
   close(): void;
 }
 
+export const NO_TALK: ReturnType<TalkDesk['state']> = { available: false, ready: false, open: false, count: 0, replies: 0, hidden: false, marked: false };
 const WAITING = '刚才采纳的还没弄清写进去没有，稍等再撤';
 /** 点在没登记的地方，那句话留这么久（毫秒）。 */
 const NOTHING_MS = 4000;
@@ -63,6 +68,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
   let forget: ReturnType<typeof setTimeout> | undefined;
   let talk: Talk | null = null;
   let offered: OfferedPanels | null = null;
+  let focus: PageFocus | null = null;
   /** 面板清单：宿主每问一次给一份新的，这里留着同一份到它变了为止。 */
   let shelf: PanelShelf | null = proposals?.shelf() ?? null;
   /** 带到眼前过的那个改动：同一处只管一次，不和人抢着滚。 */
@@ -203,6 +209,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
     if (first && first !== revealed) list.reveal(first);
     revealed = first;
     follow();
+    focus?.moved();
     const has = (talk?.all().size ?? 0) > 0;
     if (has === marked) return;
     marked = has;
@@ -272,7 +279,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
     stops.push(
       showMarksForComments(store, () => talk!.layout.getState().hidden, () => talk!.hide(false)),
       store.subscribe((state, before) => {
-        if (state.listOpen !== before.listOpen || state.available !== before.available) onTalk();
+        if (state.listOpen !== before.listOpen || state.available !== before.available || state.listed !== before.listed) onTalk();
         const opened = (state.active !== null && state.active !== before.active) || (state.draft !== null && state.draft !== '' && state.draft !== before.draft);
         if (!opened) return;
         // 看着旧版本时在列表里点了一条：说的是现在的，回到现在的。
@@ -363,20 +370,22 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
     page.style.setProperty('--tn-keys', `${up ? Math.max(0, Math.round(page.getBoundingClientRect().bottom - view.height - view.offsetTop)) : 0}px`);
     const at = list.editing();
     if (at) list.reveal(at);
+    focus?.moved();
   };
   view?.addEventListener('resize', onKeyboard);
   const onScroll = (): void => {
     follow();
+    focus?.moved();
     if (picked.length > 0) tell('moved');
   };
   page.addEventListener('scroll', onScroll, { passive: true });
   function onKey(event: KeyboardEvent): void {
-    // 看旧版本时：先放开选中的，再回到现在的。
+    // 看旧版本时：先放开选中的，再回到现在的。助手指着的排在最后。
     if (event.key === 'Escape' && !event.defaultPrevented && !isComposingKey(event)) {
       if (asking()) askPicture(false);
       else if (unfind() || picked.length > 0) select([]);
       else if (old) versions.viewer.now();
-      else return;
+      else if (!focus?.dismiss()) return;
       event.preventDefault();
       return;
     }
@@ -389,6 +398,22 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
   stops.push(versions.viewer.store.subscribe((state, before) => {
     if (state.comparing !== before.comparing || state.differences !== before.differences) later();
   }));
+  if (caps.focus) {
+    focus = connectPageFocus({
+      focus: caps.focus, frame, page, around,
+      gapOf: list.gapOf,
+      seen: list.seen,
+      selected() {
+        const about = old ? null : talk?.about();
+        return about ? { keys: about } : { keys: picked, ...(from === undefined ? {} : { from }) };
+      },
+      version: () => (params.caughtUp() ? params.version() : null),
+      old: () => versions.viewer.store.getState().viewing?.n ?? null,
+      trying: () => panels?.trying() ?? null,
+      typing: list.editing,
+      go: (name) => void list.reveal(name),
+    });
+  }
   paint();
   draw();
   // 点链接换过来、带着位置的：到那个参数，只这一次。等提示层挂上再去：没有那个参数时说得出话。
@@ -402,11 +427,17 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
   };
   return {
     talk() {
-      if (!talk) return { available: false, open: false, count: 0, hidden: false, marked: false };
-      const { available, listOpen, threads } = talk.comments.store.getState();
-      return { available, open: listOpen, count: threads.filter((one) => one.status === 'open').length, hidden: talk.layout.getState().hidden, marked: talk.all().size > 0 };
+      if (!talk) return NO_TALK;
+      const { available, listed, listOpen, threads } = talk.comments.store.getState();
+      return { available, ready: listed, open: listOpen, count: threads.filter((one) => one.status === 'open').length, replies: agentReplies(threads), hidden: talk.layout.getState().hidden, marked: talk.all().size > 0 };
     },
     toggleTalk: (open) => talk?.comments.store.getState().setListOpen(open ?? !talk.comments.store.getState().listOpen),
+    showLatestReply() {
+      const thread = latestReplied(talk?.comments.store.getState().threads ?? []);
+      if (!thread || talk!.comments.isWhole(thread)) return false;
+      talk!.comments.show(thread);
+      return true;
+    },
     hideMarks: (hidden) => talk?.hide(hidden),
     desk: {
       facts() {
@@ -452,6 +483,7 @@ export function openPage(container: HTMLElement, caps: PageCaps, scope: string, 
       cancelAnimationFrame(arriving);
       clearTimeout(forget);
       if (asking()) void live?.unpick().catch(() => {});
+      focus?.stop();
       list.destroy();
       view?.removeEventListener('resize', onKeyboard);
       window.removeEventListener('keydown', onKey);

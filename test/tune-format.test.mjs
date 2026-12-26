@@ -132,6 +132,20 @@ test('批注锚在参数上：知会里写现在的值，删掉的写明；没�
   assert.deepEqual(tuneFormat.anchorPaths({ location: {} }), []);
 });
 
+test('助手来问人看着哪：眼前几个参数、选着哪几个，连同那一版的值；太多只列前面的；锚是名字，文件怎么变都不用重新认', () => {
+  const { documents } = round('{"gravity": 1800, "shake": 2}');
+  assert.deepEqual(tuneFormat.focusForAgent({ seeing: { ids: ['gravity', 'shake'] }, selected: { keys: ['shake'], from: '主角' } }, documents), {
+    seeing: { keys: ['gravity', 'shake'] }, selected: { keys: ['shake'], where: '参数 shake（现在是 2），从画面里的「主角」点过来' },
+  });
+  assert.deepEqual(tuneFormat.focusForAgent({ seeing: null, selected: { keys: ['shake'] } }, null), { selected: { keys: ['shake'] } }, '不知道是哪一版，只交名字');
+  assert.deepEqual(tuneFormat.focusForAgent({ seeing: { ids: [] }, selected: null }, documents), {});
+  assert.deepEqual(tuneFormat.focusForAgent({ seeing: { ids: ['a', 5, null] }, selected: { keys: 'gravity' } }, documents), { seeing: { keys: ['a'] } }, '画面报来的不合样子的不认');
+  const many = Array.from({ length: 200 }, (_, i) => `k${i}`);
+  const { seeing } = tuneFormat.focusForAgent({ seeing: { ids: many.slice(0, 60), total: 200 }, selected: null }, null);
+  assert.deepEqual([seeing.keys, seeing.more], [many.slice(0, 40), 160]);
+  assert.equal(tuneFormat.tracksAnchor({ location: { keys: ['gravity'] } }), false);
+});
+
 const TEXT = '{\n    "gravity": 1800,\n    "jumpSpeed": 620,\n\n    "shake": 2\n}\n';
 
 async function opened(t, text = TEXT) {

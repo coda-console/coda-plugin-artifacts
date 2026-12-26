@@ -1535,6 +1535,8 @@ export interface ParamsCapability {
   version(): number | null;
   /** None of this page's changes is on its way. */
   caughtUp(): boolean;
+  /** Goes up each time something changed that this page did not write itself. */
+  theirs(): number;
   /** Resolves `true` once that is so, `false` when it takes too long or the page stops. */
   settled(): Promise<boolean>;
   /** Writes the person's change as one step; `false` when nothing differs. Throws, with words for the person, on a value the file cannot hold. */

@@ -46,6 +46,7 @@ export function connectParams({ link = createLink(), write, report = () => {}, u
   const own = new Map();
   const landed = new Map(); // 写成了、事件流还没到那里的：名字 → { value, epoch, seq }
   let docs = Object.freeze({});
+  let theirs = 0; // 别处的改动进来过几次
   const undos = []; // 每一步是 Map(名字 → [原来的, 改成的])，带 { id, at, moved, by（谁占的位，可省） }；或占位 { place: true, … }
   const redos = [];
   const page = Math.random().toString(36).slice(2, 12);
@@ -268,6 +269,8 @@ export function connectParams({ link = createLink(), write, report = () => {}, u
     docs: () => docs,
     entries: () => Object.entries(docs).map(([path, { value }]) => [nameOf(path), value]),
     version: () => version,
+    /** 别处改过几次：没变就是这一阵都是自己改的。 */
+    theirs: () => theirs,
     caughtUp: () => ready && own.size === 0 && landed.size === 0,
     settled: () => new Promise((resolve) => {
       if (stopped) return resolve(false);
@@ -402,6 +405,10 @@ export function connectParams({ link = createLink(), write, report = () => {}, u
         }
         position = { epoch: event.epoch, seq: event.seq };
         settle();
+        // 自己写的早就算上了，事件到了样子不变；变了就是别处改的。
+        const before = docs;
+        rebuild();
+        if (docs !== before) theirs += 1;
         tell();
       }
     },

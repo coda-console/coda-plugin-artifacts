@@ -10,9 +10,9 @@
 flowchart TB
   subgraph view["视图（插件页面，Coda 的沙箱框架里）"]
     shell["外壳 view/host/<br/>入口、栏、诊断、重新载入"]
-    formatsView["格式说明 view/host/formats/<br/>白板、文档、参数页各一份"]
+    formatsView["格式说明 view/host/formats/<br/>白板、文档、网页、参数页各一份"]
     caps["能力 view/host/capabilities/<br/>db、text、params、live、<br/>comments、history、agent"]
-    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）、<br/>view/editor-tune/（参数页）<br/>构建产物"]
+    editor["编辑器 view/editor/（白板）、<br/>view/editor-markdown/（文档）、<br/>view/editor-html/（网页）、<br/>view/editor-tune/（参数页）<br/>构建产物"]
   end
   bridge["桥 window.coda<br/>copy、close、paste"]
   svc["服务 coda-view://service/…<br/>files、boards、paste"]
@@ -66,7 +66,7 @@ flowchart TB
 
 | 哪一层 | 代码 | 能依赖 | 不能依赖 |
 | --- | --- | --- | --- |
-| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档）、`plugin/view/editor-tune/`（参数页），都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
+| 界面层 | 编辑器 `plugin/view/editor/`（白板）、`plugin/view/editor-markdown/`（文档）、`plugin/view/editor-html/`（网页）、`plugin/view/editor-tune/`（参数页），都是构建产物 | 宿主装好的 `window.openartifacts`（能力） | 服务、桥、模块；另一个编辑器：只认能力接口 |
 | 界面层 | 格式说明 `plugin/view/host/formats/` | 自己那种格式要的能力（动态载入） | 别的格式的说明、编辑器内部 |
 | 界面层 | 能力 `plugin/view/host/capabilities/` | 服务（`view/host/service.mjs` 的 `call`）、共用的错误码表 | 模块代码（不在一个进程） |
 | 界面层 | 同步的件 `plugin/view/host/link.mjs`、`keep-up.mjs` | 什么都不用：认纪元、拦下过期的事件，和「一头变了另一头追到最新」的循环 | 格式、拉的报的是什么、界面（module-api.md 第 9 节「跟上模块」） |
@@ -279,7 +279,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - `LICENSE`、`NOTICE` 和原有版权声明不动；
   - 改过的文件第一行写 `// 已修改（Coda Artifacts）：…`；
   - 全部改动记在 `vendor/open-artifacts/CHANGES.md`；
-  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和改动清单，编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
+  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和改动清单，编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
 - **网页的框**（`editor-kit/src/frame/`）：把一份网页从静态样子到跑起来的全部，起跑、引导脚本、口子、防护、键盘。不认识白板，别的编辑器用同一份；白板自己的事（选中、缩放、状态存到哪）在 `HtmlView.tsx`。
   - 引导脚本只有一份源码：模块经 `plugin/lib/oa` 用它加进给出去的网页，页面只听它说话。
   - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。

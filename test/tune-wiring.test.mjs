@@ -1,7 +1,7 @@
 // 参数页接到外框和批注上的那几处（tune-editor 的 tune.ts、talk.ts，换锚那一层）：发给谁按发起时的算，写到一半的话留底，标记藏起来还算不算。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { anchoredComments } from '../plugin/view/host/capabilities/anchored-comments.mjs';
+import { placedComments } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { draftStorage } from '../plugin/view/host/shims.mjs';
 import { editorSource } from './support/editor.mjs';
 import { slot } from './support/kept.mjs';
@@ -62,13 +62,13 @@ async function open(t, { scope = '["s","f"]', comments = capability(), shelf = (
 
 test('换锚那一层也认发起时的收件人，回来的批注换回编辑器的锚', async () => {
   const inner = capability([thread('t0', '')]);
-  const outer = anchoredComments(inner, { shown: () => '换过的', stored: (anchor, location) => ({ anchor, location }) });
+  const outer = placedComments(inner, { shown: () => '换过的', stored: (anchor, location) => ({ ...location, anchor }) });
   const { to, send } = outer.prepareSend();
   inner.world.to = '乙';
   assert.equal(to, '甲');
   assert.equal((await send('t0')).anchor, '换过的');
   assert.deepEqual(inner.sent, [['甲', 't0']]);
-  assert.equal(anchoredComments({ sendToAgent() {} }, {}).prepareSend, undefined, '里头没有就不给');
+  assert.equal(placedComments({ sendToAgent() {} }, {}).prepareSend, undefined, '里头没有就不给');
 });
 
 test('「想怎么调」：按下去以后换了收件人，还是发给原来那个；换收件人时面板那一块重看一遍', async (t) => {

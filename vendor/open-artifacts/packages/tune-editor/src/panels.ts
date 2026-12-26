@@ -41,6 +41,8 @@ export interface TunePanels {
   open(id: string): TunePanel | null;
   /** 正试着的效果：路径 → 会变成的文档（`null`：没了）；没在试是 `null`。 */
   effect(): ProposalChanges | null;
+  /** 那是哪一块的：它的名字；没在试是 `null`。 */
+  trying(): string | null;
   onEffect(listener: () => void): () => void;
   /** 收起效果，取值留着；面板照样开着。 */
   dismiss(): void;
@@ -155,6 +157,7 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
     },
     clear: () => clear(id),
     settleEdits: () => params.settled(),
+    theirs: () => params.theirs(),
     caughtUp: () => params.caughtUp() && (params.version() ?? undefined) === host.version(),
     begin(proposal, at) {
       const place = params.place(proposal.id);
@@ -241,6 +244,7 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
       };
     },
     effect: () => shown?.changes ?? null,
+    trying: () => (shown ? (listed(shown.by)?.title ?? open?.proposal.title ?? '') : null),
     onEffect(listener) {
       watchers.add(listener);
       return () => watchers.delete(listener);

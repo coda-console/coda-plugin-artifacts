@@ -5,11 +5,13 @@
 import type { Block, Chrome } from '../chrome/index.ts';
 import { hostCommentList, hostNear } from './list-host.ts';
 
-/** 接线要读、要调的。`open`：列表开没开；`count`：没处理完的几条；`hidden`：人不想看到标记；`marked`：内容边上画着标记。 */
+/** 接线要读、要调的。`ready`：数得准了（列表取到了）；`open`：列表开没开；`count`：没处理完的几条；`replies`：助手回过几句；`hidden`：人不想看到标记；`marked`：内容边上画着标记。 */
 export interface TalkDesk {
-  state(): { available: boolean; open: boolean; count: number; hidden: boolean; marked: boolean };
+  state(): { available: boolean; ready: boolean; open: boolean; count: number; replies: number; hidden: boolean; marked: boolean };
   subscribe(watcher: () => void): () => void;
   toggle(open?: boolean): void;
+  /** 打开助手最近回的那一条；`false`：没有，或说的是整份（那就开列表）。 */
+  latest(): boolean;
   hide(hidden: boolean): void;
 }
 

@@ -1987,7 +1987,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 网页（`.html`）的内容在隔离框里，几样都由框里的手说（`vendor/open-artifacts/packages/html-editor/src/focus.ts`）：眼前露着哪几样（`seen`，停下来以后约 40 像素看一行、每行三处；粘在屏幕上的导航、装着别的那一层都不算）换成源码的行；选着的是指中的那一处，没在指就是网页里选中的几个字；圈画在框里跟着滚，那句话和边上那几条在框外盖着它的那一层；点在哪由 `pressed` 的 `at` 说，转给 `Pointed.tap(x, y, away)`。没有框在跑（停着、上次卡住、客户端太旧）时 `seeing` 是空的，指着的也画不出来，跑起来再亮。
 
-以后接的：参数页没有滚动的画布，`seeing` 说开着哪一组，`box` 是那一行控件，`vertical` 为真。
+参数页（`.tune`，`tune-editor/src/focus.ts`）：`seeing` 是 `{ ids }`，眼前露着的几个参数名，从上到下；`selected` 是选着的几个，开着批注时是它说的那几个。圈在那几行上，参数按名字认，不用跟着内容挪。清单上写着正试着的数也还是那几行，所以试着效果时 `seeing`、`selected` 照报；圈和别的格式一样，收起效果才画。浮窗不报焦点，`point` 把它当成不在眼前的画面，参数页打开就亮。助手看到的是 `seeing: { keys, more? }`、`selected: { keys, where? }`。
 
 ## 17. 接着用上一份的记录
 
@@ -2191,7 +2191,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 ### 视图这一侧
 
 - **`params`**（`capabilities/params.mjs`）：现在的每个值、就地改、撤销重做。编辑器看到的是模块那一份盖上这一页还没从事件流回来的改动。写经 `db` 能力的 `write`（重发、对账、保存状态都在那里），一次一批，没送到就隔一会儿再送；一批里有被拒的拆开送，被拒的收回并说一句。是改还是建看动手那一刻有没有它：改到一半被删了的，不又建出来。撤销一步只放回还停在自己值上的参数，别人之后改过的不动：送出去时带 `ifMatch`，事件还没到、文件里已经是别人的，就不写那一个，说一句「刚才别处也改了」。人直接改的不带，照旧后写的赢。一批的结果不明时照「db 能力怎么接」的约定：同一批原样再交（`again`），弄清之前后来的改动、撤销都等着；页面要关时先把它再交一次，再送后面的。面板的采纳也是一步，结果没弄清之前撤销等着。`steps()` 把步子交出来（撤了还能重做的也在里面），同一份文件的另一页 `merge(steps)` 合进去。`stops(方案, 文档)` 回答编号和参数同名的控件停在哪（`lib/proposal/schema.mjs` 的 `readInputs`）：超范围的夹进来，对不上类型、选项里没有的不答。
-- **`live`**（`capabilities/live.mjs`）：画面的状态跟着文件的那条事件流走；`allow`、`deny`、`reload`、`pick` 只在人点的时候调；点到的经 `onPicked` 交出。推取值一次只有一个请求在路上，回来后只发最新的，`release` 排在同一处，但不等前面的：在途的取值当场放弃，马上发。每次最多等 10 秒，都带 `turn`，放弃了的晚到也盖不回来。409 不重发，等面板按新快照重算；503 和断线隔一会儿再送；事件流重连后面板还开着就再发一次。
+- **`live`**（`capabilities/live.mjs`）：画面的状态跟着文件的那条事件流走；`allow`、`deny`、`reload`、`pick` 只在人点的时候调；点到的经 `onPicked` 交出。推取值是一条「跟上」（第 9 节）：一次只有一个请求在路上，回来后只发最新的，没成隔一会儿自己再来，重新连上、换了纪元再发一次。`release` 走同一条，但不等前面的：在途的取值当场放弃，马上发。都带 `turn`，放弃了的晚到也盖不回来。409 不重发，等面板按新快照重算。
 - **批注**（`capabilities/param-comments.mjs`）：`location.keys`、`from` 和编辑器的锚字符串之间的换算；外面那一层和文档共用（`text-comments.mjs` 的 `placedComments`）。
 - **效果往外发的口子**（`capabilities/proposals.mjs` 的 `outward`）：编辑器画上面板的效果时叫 `drawn`、收起时叫 `cleared`，各叫一次。它不认识参数文件，别的格式接上也能用；没接就什么都不做。
 - **链接**：批注里的经 `links` 能力开（`capabilities/links.mjs`），和文档、白板同一套，相对路径从工作目录算。指着参数文件的写 `#参数名`：选中那一行、滚到看得见，没有就说「没找到那一处」。

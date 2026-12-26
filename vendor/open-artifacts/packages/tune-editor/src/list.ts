@@ -55,6 +55,10 @@ export interface List {
   /** 让这一行看得见；`false`：没有这一行。 */
   reveal(name: string): boolean;
   rectOf(name: string): DOMRect | null;
+  /** 这一行名字和值之间空着的地方；正在改的那一行没有。 */
+  gapOf(name: string): { x: number; y: number; w: number; h: number } | null;
+  /** 眼前露着的几行（中间那条线没被外框、键盘压住），从上到下。 */
+  seen(): string[];
   /** 收起正在改的那个框：`true` 写进去，`false` 不要了。 */
   finish(save: boolean): void;
   editing(): string | null;
@@ -282,15 +286,18 @@ export function createList(container: HTMLElement, host: ListHost): List {
     emptyBox.textContent = next.empty;
   }
 
-  /** 键盘盖住的也不算看得见。 */
+  /** 露着的一截：键盘盖住的也不算看得见。 */
+  function clear(): { top: number; bottom: number } {
+    const box = page.getBoundingClientRect();
+    const style = getComputedStyle(page);
+    return { top: box.top + parseFloat(style.scrollPaddingTop || '0'), bottom: box.bottom - parseFloat(style.scrollPaddingBottom || '0') };
+  }
+
   function reveal(name: string): boolean {
     const row = drawn.get(name);
     if (!row) return false;
-    const box = page.getBoundingClientRect();
     const at = row.root.getBoundingClientRect();
-    const style = getComputedStyle(page);
-    const top = box.top + parseFloat(style.scrollPaddingTop || '0');
-    const bottom = box.bottom - parseFloat(style.scrollPaddingBottom || '0');
+    const { top, bottom } = clear();
     const by = at.top < top ? at.top - top : at.bottom > bottom ? Math.min(at.bottom - bottom, at.top - top) : 0;
     if (by !== 0) page.scrollBy({ top: by, behavior: 'instant' });
     return true;
@@ -309,6 +316,23 @@ export function createList(container: HTMLElement, host: ListHost): List {
     draw,
     reveal,
     rectOf: (name) => drawn.get(name)?.root.getBoundingClientRect() ?? null,
+    gapOf(name) {
+      const row = drawn.get(name);
+      if (!row || edit?.name === name) return null;
+      const words = doc.createRange();
+      words.selectNodeContents(row.name);
+      const { right } = row.name.getBoundingClientRect();
+      const x = Math.min(right, words.getBoundingClientRect().right);
+      const { top, height } = row.root.getBoundingClientRect();
+      return { x, y: top, w: row.value.getBoundingClientRect().left - x, h: height };
+    },
+    seen() {
+      const { top, bottom } = clear();
+      return sheet.rows.map((one) => one.name).filter((name) => {
+        const { top: from, height } = drawn.get(name)!.root.getBoundingClientRect();
+        return from + height / 2 > top && from + height / 2 < bottom;
+      });
+    },
     finish,
     editing: () => edit?.name ?? null,
     destroy() {
