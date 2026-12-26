@@ -219,6 +219,20 @@ test('挂进缓冲层：连着两次写回都保住原样，两边改不同的�
   assert.match(await read(), /"shake": 8/);
 });
 
+test('挂进缓冲层：改走又改回来、删了又恢复，文件一字不差回到原样，超过精度的整数也是', async (t) => {
+  const source = '{ "seed": 9007199254740993,\n  "speed" : 1800.0,\n  "name":"\\u4e2d", "loud":true }\n';
+  const { buffer, id, write, read } = await opened(t, source);
+  const { version } = await buffer.snapshot(id);
+  await write('seed', 1);
+  await write('name', '改了');
+  await buffer.write(id, [{ op: 'delete', path: 'keys/speed' }], { actor: 'person', session: 's1' });
+  await buffer.flush(id);
+  assert.equal(await read(), '{ "seed": 1,\n  "name":"改了", "loud":true }\n');
+  await buffer.restore(id, { version, actor: 'person', session: 's1' });
+  await buffer.flush(id);
+  assert.equal(await read(), source);
+});
+
 test('挂进缓冲层：照原来的写法放不下时先不写，原文件一个字节不动；重开还是这样，改短就写回，没碰过的数一字不差', async (t) => {
   const { buffer, id, write, read, reopen } = await opened(t, SOURCE);
   await write('label', EDGE);

@@ -46,7 +46,11 @@ const standard = (written) => (written.length === 0 ? '{}\n' : `{\n${written.map
 
 /** 按数写出来的文字。 */
 const plainText = (entries) => entries.map(([name, value]) => [name, JSON.stringify(value)]);
-/** 值没变的连写法一起留着（1800.0、1e3、\u4e2d、超过精度的整数不被改掉），变了的、新的按数写。 */
+/**
+ * 值没变的连写法一起留着（1800.0、1e3、\u4e2d、超过精度的整数不被改掉），变了的、新的按数写。
+ * 「没变」是和 context 那份比：改走又改回来、删了又加回来的，也写回原来的写法和位置，这样撤销、恢复之后文件一字不差。
+ * 所以自己写回之后不换 context。超过精度的整数分不出相邻的两个，在这里算同一个数。
+ */
 function keptText({ members }, entries) {
   const was = new Map(members.map(({ key, valueText }) => [key, valueText]));
   return entries.map(([name, value]) => [name, was.has(name) && JSON.parse(was.get(name)) === value ? was.get(name) : JSON.stringify(value)]);
