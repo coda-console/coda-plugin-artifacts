@@ -85,14 +85,10 @@ export async function registerFile(host, state, where) {
 }
 
 /**
- * 校验一个文件、算出它的登记信息，不登记。`path` 是绝对路径或相对会话工作目录的路径。
- * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
+ * `path`（绝对的，或相对 `checkout`）现在打开的是哪个文件：解开链接以后相对 `checkout` 的路径。不在、出了工作目录、不是普通文件的抛错。
+ * `check`：认出真实路径以后还要核对的。
  */
-export async function locateFile(host, state, { session, path, only }) {
-  if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
-  if (typeof path !== 'string' || !path) throw new BufferError('invalid', '要给出文件路径');
-  accept(path, only);
-  const { checkout, project } = await workspaceOf(host, session);
+export async function fileAt(checkout, path, check = () => {}) {
   let real;
   try {
     real = await realpath(isAbsolute(path) ? path : join(checkout, path));
@@ -101,8 +97,21 @@ export async function locateFile(host, state, { session, path, only }) {
   }
   const rel = relative(checkout, real);
   if (rel === '' || !inside(checkout, real)) throw new BufferError('outside_workspace', '文件不在会话的工作目录之内');
-  accept(real, only);
+  check(real);
   if (!(await stat(real)).isFile()) throw new BufferError('not_found', `不是文件：${path}`);
+  return rel;
+}
+
+/**
+ * 校验一个文件、算出它的登记信息，不登记。`path` 是绝对路径或相对会话工作目录的路径。
+ * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
+ */
+export async function locateFile(host, state, { session, path, only }) {
+  if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
+  if (typeof path !== 'string' || !path) throw new BufferError('invalid', '要给出文件路径');
+  accept(path, only);
+  const { checkout, project } = await workspaceOf(host, session);
+  const rel = await fileAt(checkout, path, (real) => accept(real, only));
   const id = fileIdOf(checkout, rel);
   const previous = await readMeta(state, id).catch(absentOr(() => null)); // 读不出的不当没登记过：下面会整份写掉
   return { id, project, checkout, path: rel, hash: previous?.hash ?? null };

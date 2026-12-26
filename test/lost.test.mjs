@@ -14,7 +14,7 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { fileIdOf } from '../plugin/lib/files.mjs';
 import { runGit } from '../plugin/lib/find-files.mjs';
 import { seatOf, takenAway } from '../plugin/lib/gone.mjs';
-import { createLost } from '../plugin/lib/lost.mjs';
+import { createLost, namesIn } from '../plugin/lib/lost.mjs';
 import { proposalsFor } from '../plugin/lib/proposals.mjs';
 import { inLine } from '../plugin/lib/turns.mjs';
 import { treeOf } from './support/carry-world.mjs';
@@ -245,15 +245,93 @@ test('项目是仓库里的子目录、工作树从根开：路径按根数，�
   assert.deepEqual((await env.list()).map((one) => one.path), ['app/docs/新的.md']);
 });
 
-test('这里已经有一模一样的一份：打开就自动接上，不列；内容不一样的才列，写明有同名的；在这里打开过、自动接上了的不列', async (t) => {
+test('这里有同名的一份、还没打开过：一模一样的也列，写明有同名的；打开以后接上了才不列', async (t) => {
+  for (const same of [true, false]) {
+    const env = await away(t);
+    await mkdir(join(env.main, 'docs'));
+    await writeFile(join(env.main, 'docs/计划.md'), same ? env.last : '# 又写了一份\n');
+    assert.deepEqual((await env.list()).map((one) => [one.id, one.taken]), [[env.id, true]]);
+    assert.deepEqual(await env.said('docs/计划.md'), ['a 说的'], '第 17 节：上一份没了，自动接');
+    assert.deepEqual(await env.list(), [], '最后的样子在它的版本列表里');
+  }
+});
+
+test('只打开看过的，这里有一模一样的一份：照列，打开了也没有东西可接，还列着', async (t) => {
+  const env = await world(t);
+  await env.tree('a');
+  const id = await env.look('a', 'docs/计划.md');
+  await env.leave('a');
+  await env.look('now', 'docs/计划.md');
+  assert.deepEqual((await env.list()).map((one) => [one.id, one.taken]), [[id, true]]);
+});
+
+test('两份内容一样、批注不一样的都没了，这里有一模一样的一份：两份都列；打开它接上一份，另一份还列着', async (t) => {
+  const env = await world(t);
+  const ids = [];
+  for (const name of ['a', 'b']) {
+    await env.tree(name);
+    ids.push(await env.look(name, 'same.md', '# 一样的\n'));
+  }
+  for (const [n, name] of ['a', 'b'].entries()) await env.comments.create(ids[n], { anchor: '', label: '一处', location: { note: 1 }, text: `${name} 说的`, session: name });
+  await env.leave('a', 'b');
+  await writeFile(join(env.main, 'same.md'), '# 一样的\n');
+  assert.deepEqual((await env.list()).map((one) => [one.id, one.taken]).sort(), ids.map((id) => [id, true]).sort());
+  const [said, ...more] = await env.said('same.md');
+  assert.deepEqual(more, []);
+  assert.deepEqual((await env.list()).map((one) => one.id), [ids[said === 'a 说的' ? 1 : 0]]);
+});
+
+test('文件夹是通到工作目录外面的链接：外面那份一字不差也照列；放回来过的，原处后来成了这样，也照列，点了不拿打不开的来答', async (t) => {
+  for (const put of [false, true]) {
+    const env = await away(t);
+    if (put) {
+      assert.deepEqual(await env.ask('/back', { id: env.id }), { path: 'docs/计划.md' });
+      assert.deepEqual(await env.list(), []);
+      await env.boot();
+      await rename(join(env.main, 'docs'), join(env.root, '外面'));
+    } else {
+      await mkdir(join(env.root, '外面'));
+      await writeFile(join(env.root, '外面/计划.md'), env.last);
+    }
+    await symlink(join(env.root, '外面'), join(env.main, 'docs'));
+    assert.deepEqual((await env.list()).map((one) => one.id), [env.id], String(put));
+    for (const again of [false, true]) await assert.rejects(env.ask('/back', { id: env.id, rename: again }), { code: 'outside_workspace' });
+    // 通到工作目录里面别处的，打开的是另一个文件，也不算
+    await rm(join(env.main, 'docs'));
+    await rename(join(env.root, '外面'), join(env.main, '别处'));
+    await symlink(join(env.main, '别处'), join(env.main, 'docs'));
+    assert.deepEqual((await env.list()).map((one) => one.id), [env.id], String(put));
+  }
+});
+
+test('换了名字放回来，只提交了新名字的那份又归档：接走它的那份自己不列，原来那份要列', async (t) => {
   const env = await away(t);
-  await mkdir(join(env.main, 'docs'));
-  await writeFile(join(env.main, 'docs/计划.md'), env.last);
+  const there = join(await env.tree('b'), 'docs');
+  await mkdir(there);
+  await writeFile(join(there, '计划.md'), '# 助手又建的\n');
+  assert.deepEqual(await env.ask('/back', { id: env.id, rename: true }, 'b'), { path: 'docs/计划 2.md' });
   assert.deepEqual(await env.list(), []);
-  await writeFile(join(env.main, 'docs/计划.md'), '# 又写了一份\n');
-  assert.deepEqual((await env.list()).map((one) => one.taken), [true]);
-  assert.deepEqual(await env.said('docs/计划.md'), ['a 说的'], '第 17 节：上一份没了，自动接');
-  assert.deepEqual(await env.list(), [], '最后的样子在它的版本列表里');
+  await git(join(env.root, 'b'), 'add', 'docs/计划 2.md');
+  await git(join(env.root, 'b'), 'commit', '-qm', '只提交新的');
+  await env.leave('b');
+  assert.deepEqual((await env.list()).map((one) => one.id), [env.id]);
+});
+
+test('有没有同名的只有一种算法：不分大小写、不分重音拆没拆开，磁盘分不分大小写都一样', async (t) => {
+  const dir = await tempDir('lost-names-');
+  await writeFile(join(dir, 'case.md'), '');
+  await writeFile(join(dir, 'caf\u00e9.md'), '');
+  await mkdir(join(dir, '文件夹.md'));
+  const has = await namesIn(dir);
+  assert.deepEqual(['Case.md', 'case.md', 'cafe\u0301.md', '文件夹.md', 'case 2.md'].map(has), [true, true, true, true, false]);
+
+  const env = await world(t);
+  await env.tree('a');
+  const { id } = await env.work('a', 'Case.md');
+  await env.leave('a');
+  await writeFile(join(env.main, 'case.md'), '# 小写的\n');
+  assert.deepEqual((await env.list()).map((one) => [one.id, one.taken]), [[id, true]]);
+  assert.deepEqual(await env.ask('/back', { id }), { taken: true });
 });
 
 for (const [path, second, third] of [['docs/计划.md', 'docs/计划 2.md', 'docs/计划 3.md'], ['图/流程.board.json', '图/流程 2.board.json', '图/流程 3.board.json'], ['说明.htm', '说明 2.htm', '说明 3.htm']]) {
@@ -671,11 +749,11 @@ test('起算以后提交过，那个分支后来没合并就删了：日子从�
   env.clock.now = T0 + 45 * DAY;
   assert.equal((await env.list())[0].left, 30);
   assert.equal(await env.kept(env.id), true);
-  // 这里有一模一样的一份，只是从这个会话看不用找回：日子不去掉
+  // 这里有一模一样的一份：日子照算
   await mkdir(join(env.main, 'docs'));
   await writeFile(join(env.main, 'docs/计划.md'), env.last);
   env.clock.now = T0 + 50 * DAY;
-  assert.deepEqual(await env.list(), []);
+  assert.deepEqual((await env.list()).map((one) => [one.left, one.taken]), [[25, true]]);
   assert.equal((await env.meta(env.id)).goneSince, new Date(T0 + 45 * DAY).toISOString());
 });
 
