@@ -733,8 +733,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - **不带编号**：照旧，来一次写一条。
 - 编号由页面给，跟着那份草稿：头一次交时定下，和草稿一起存在本机，重新打开还是它；字改了（只差头尾空白不算）是新的一份，换一个；写成了就丢掉。
 - **已知、照这样定的两处**：回答丢了以后又拉大区域批注的框，算新的一份，再交会多一条；同一份草稿在头一次交之前就开在两个页面里，两页各定各的编号，都交就是两条。
-- **写下并交给助手**：写成以后接着 `send`，带同一个 `operation`。账上带着那一句的信送到过、那一轮没被撤回（前一次交成了，或人从别处交过），`send` 不再发信，照常回答。那一轮被撤回了的算没交过：照交一封新的，新开一轮，撤回时放回待交队列的那一项跟着移出。只是放在待交队列里、没交出过的也照交。助手在那一句后面说过话不算交过，它可能是在答上一封。人自己点「发给助手」不带编号，照发。
-- **没有哪条路会自己重发 `send`**，所以撤回过的只有人再点才会重新交出：视图的请求不重试；「全部发给助手」、重试、面板的重做都是人点的；客户端只在签名被拒（401，请求没到模块）时重发。没验过的一处：连接断掉时系统网络层会不会自己补发一次；直接用 Chrome 开的测试台会（POST 也会），那时回答还没到页面，要正好在这一下之间撤回才碰得上。以后要是加自动重试，不能直接重发带编号的 `send`，得先认出撤回。
+- **写下并交给助手**：写成以后接着 `send`，带同一个 `operation`。账上带着那一句的信送到过、那一轮没被撤回（前一次交成了，或人从别处交过），`send` 不再发信，照常回答。那一轮被撤回了的算没交过：照交一封新的，新开一轮，撤回时放回待交队列的那一项跟着移出。只是放在待交队列里、没交出过的也照交。助手在那一句后面说过话不算交过，它可能是在答上一封。单独点的「发给助手」也带编号，另有认法，见下「同一次投递只送一封」。
+- **没有哪条路会自己重发 `send`**：视图的请求不重试；「全部发给助手」、重试、面板的重做都是人点的；客户端只在签名被拒（401，请求没到模块）时重发。所以撤回过的只有人再点才会重新交出。以后要是加自动再交，得先认出撤回：带编号的 `send` 对撤回了的那一轮会照送一封新的。
 - **新旧混用**：旧模块不认识请求里的 `operation`，照旧来一次写一条；读到盘上带 `messages[].operation` 的账不报错，写回时原样留着，它给出的线程上会多这个键。
 
 ### 几样一起说的位置
@@ -912,8 +912,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `POST /files/<编号>/comments/resolve` | `{ thread, resolved }` | `{ thread }` |
 | `POST /files/<编号>/comments/move` | `{ thread, anchor, location?, from?, was? }`；给了 `from` 而线程已不在那里或不是 open，或给了 `was` 而 `location` 已经不是它，报 `conflict` | `{ thread }` |
 | `POST /files/<编号>/comments/remove` | `{ thread, message? }`：不给 `message` 删整个线程 | `{ thread: null }` |
-| `POST /files/<编号>/comments/send` | `{ thread, session, to?, view?, operation? }`：发给 `to`（不给就是 `session`）的 agent；`view` 是发的那一刻正看着哪里；`operation` 见下「写一句的编号」 | `{ thread }` |
-| `POST /files/<编号>/ask` | `{ session, to?, request: { text, title?, context? } }`：白板上的「向助手提问」，发到的会话同上。重发时不给 `request`、给 `delivery`（投递编号），取那一行存下的请求再发；没有这一行或它没存请求报 `not_found` | `{}` |
+| `POST /files/<编号>/comments/send` | `{ thread, session, to?, view?, operation? }`：发给 `to`（不给就是 `session`）的 agent；`view` 是发的那一刻正看着哪里；`operation` 见下「写一句的编号」和「同一次投递只送一封」 | `{ thread }` |
+| `POST /files/<编号>/ask` | `{ session, to?, request: { text, title?, context? }, operation? }`：白板上的「向助手提问」，发到的会话同上。重发时不给 `request`、给 `delivery`（投递编号），取那一行存下的请求再发；没有这一行或它没存请求报 `not_found`。`operation` 见下「同一次投递只送一封」 | `{}` |
 | `GET /files/<编号>/queue` | — | `{ rev, queue, threads }`：待交队列（按顺序）和每个线程在流程的哪一站，见下「待交队列」 |
 | `POST /files/<编号>/queue/add` | `{ session, threads }`（也收单个 `thread`）：放进待交队列 | `{ rev, queue }` |
 | `POST /files/<编号>/queue/remove` | `{ session, threads }`：移出待交队列 | `{ rev, queue }` |
@@ -1214,11 +1214,22 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - `kind` 为 `comment`（批注）或 `ask`（`thread` 为 null，另存 `request`：请求原文，重发用）。`by.session` 是视图所在的会话，`to` 是发到的会话，两者可以不同。
   - `result` 为 `told`、`not_told`（会话已归档）或 `failed`；`failed` 另带 `message`。
   - 请重做走 `/comments/send`，另带 `messageId`。发送前核对它仍是线程的最后一句，并在投递记录上存同一个编号。用 `/deliveries?thread=…&to=…&messageId=…` 查这个收件人的这一次投递。
+  - 请求带了 `operation` 的，行上另有 `operation: { id, request, round? }`：编号、内容指纹，批注另有是第几轮。没带的没有这个键。
   - 记录写不进（追加失败）时只在模块日志里记一条警告，不改变投递本身的结果和抛出的错：`coda.tell` 已经送出去了，报失败会让用户重发。
   - 追加用 `plugin/lib/jsonl.mjs`（和 `ops.jsonl` 同一个工具：同一文件的追加排队、失败截回、停在半行时先补分隔）。记下后在这个文件的事件流里推一条 `{ type: 'deliveries', rev }`（`rev` 是记完后 `deliveries.jsonl` 的长度，只往前走），所有打开这个文件的页面据此重新取送达状态。
   - 读（`/deliveries`、重发找请求原文）只读最后 200 行（`RECENT_DELIVERIES`），从文件尾往前读，不随文件变大而变慢。更早的投递不再出现在送达状态里，也不能重发。
   - Ask 请求（`text`、`title`、`context`）的 JSON 超过 64 KiB（`MAX_ASK_BYTES`；OA 自己把 Ask 的上下文限在约 72 KB）：不发，回答 `too_large`，`message` 写明大小和上限；也记一行 `failed`（不存请求原文，不能重发），外壳的送达状态里看得到原因。
 - 缓冲层释放一个文件（空闲释放、关闭）时，批注模块丢掉这个文件线程的内存缓存（排在这个文件已有的改动之后），再用时从盘上重新读（`buffer.onRelease`，第 7 节）。
+
+#### 同一次投递只送一封
+
+信送到了、回答在路上丢了，人会再点一次。`/comments/send` 和 `/ask` 的请求可以带 `operation`（格式同上，不合法报 `invalid`）：
+
+- **同一个编号、同样的话**：正在送的等它的结果；送到过的不再送，照常回答。「同样的话」是收件人和内容都一样（批注是人说的那几句，提问是整个请求）。
+- **照送一封新的**：上一次没送到；人又说了话或改了字；换了收件人；那一轮被撤回了。
+- **不带编号**：照旧，来一次送一封。旧页面、旧行都算没带。
+- 照投递记录认，只看最近 200 行，重启后也认得。那一行还没写下、写不进，或并进了别人正在送的那一封时，照内存里的认。**已知**：信送出、那一行没写下时进程没了，补不上，再点会多一封。
+- 编号由视图给（`plugin/view/host/numbers.mjs`）：没听到准话（断线、10 秒没回答、回答不是模块给的）时界面说不确定，人原样再点就沿用那次的编号；模块回 `internal`（可能是做完以后才出错）时照它的原话说，编号也留着；听到了准话，或送达清单里说那个编号送到了，就忘掉，再点是有意再发。只记在打开着的这一页，不自动再交。
 
 ### 视图这一侧
 

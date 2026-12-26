@@ -19,7 +19,13 @@
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
 import { sessionName } from '../delivery-state.mjs';
 import { ArtifactError, rewrap } from '../errors.mjs';
-import { call } from '../service.mjs';
+import { createNumbers } from '../numbers.mjs';
+import { call, orUnsure } from '../service.mjs';
+
+/** 一次操作最多等模块这么久。 */
+export const ACT_LIMIT_MS = 10_000;
+/** 送给助手没听到准话时说的。 */
+export const UNSURE_SENT = '没有回答，不确定送到没有。可以再点一次。';
 
 // 模块的错误码 → 编辑器认识的码；其余当 unavailable。
 const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict' };
@@ -62,12 +68,14 @@ export function handoutFailure(error) {
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话（记作发的一方）；`target()`：发给 agent 时发到的会话（外壳里选的，默认就是 session）；
  * 发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
- * 回答 { capability, take(event), label(thread), agents(), close() }：label 是最近一次列出的线程的标签（外壳的送达状态用），不知道为 null；
+ * `limit`：一次操作最多等多久。
+ * 回答 { capability, numbers, take(event), label(thread), agents(), close() }：numbers 是送给助手的编号，向助手提问也用它（index.mjs）；label 是最近一次列出的线程的标签（外壳的送达状态用），不知道为 null；
  * agents 是最近一次列出的线程里有 agent 状态的 [{ thread, status }]（送达状态在投递记录里找不到线程时的提示用）；
  * close 停掉排着的重试、之后不再重试。
  */
-export function connectComments({ id, session, target = () => session, recipients }) {
+export function connectComments({ id, session, target = () => session, recipients, limit = ACT_LIMIT_MS }) {
   const base = `files/files/${id}/comments`;
+  const numbers = createNumbers();
   const listeners = new Set();
   let rev = -1;
   let threads = [];
@@ -207,6 +215,7 @@ export function connectComments({ id, session, target = () => session, recipient
           const answer = await call(`files/files/${id}/deliveries`, undefined, { signal });
           signal.throwIfAborted();
           entries = answer.threads ?? {};
+          numbers.heard(answer);
           noteDeliveries();
         } while (deliveriesAgain);
         deliveriesFailures = 0;
@@ -244,7 +253,12 @@ export function connectComments({ id, session, target = () => session, recipient
     signal.addEventListener('abort', stop);
   });
 
-  const sendTo = (to, view) => (thread, options) => act('send', { thread, to, view, messageId: options?.messageId, operation: options?.operation }, {});
+  // 编号：写下那一句就发的用那一句的，单独点的由 numbers 给。
+  const sendTo = (to, view) => (thread, options) => numbers.send(
+    JSON.stringify([thread, to]),
+    (operation) => call(`${base}/send`, { thread, to, view, messageId: options?.messageId, operation, session }, { limit }),
+    options?.operation,
+  ).then((answer) => answer.thread, (error) => failed(orUnsure(error, UNSURE_SENT)));
   const capability = {
     async list() {
       if (stale()) await refresh().catch(failed);
@@ -379,5 +393,5 @@ export function connectComments({ id, session, target = () => session, recipient
   };
   const label = (thread) => threads.find((one) => one.id === thread)?.label || null;
   const agents = () => threads.filter((one) => one.agent?.status).map((one) => ({ thread: one.id, status: one.agent.status }));
-  return { capability, take, label, agents, close };
+  return { capability, numbers, take, label, agents, close };
 }

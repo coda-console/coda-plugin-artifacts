@@ -10,6 +10,7 @@ export const SERVICE = 'coda-view://service/';
  * unknown 为真表示请求的结果不明（可能已经做了，只是回答没到）、可以原样重发：没收到回答（fetch 失败）、回答成功但正文读不出（读到一半断了、解析不了）、
  * 5xx 而不是模块的回答（正文里没有模块的错误码：桥接层、平台可能拿自己的错误换掉了模块的回答），或模块自己回答 unavailable。
  * 别的失败为假：模块带着别的错误码回答的；4xx 而不是模块的回答（平台拒收，没到模块）。
+ * said 为真：是模块自己回答的（带着它的错误码）。
  */
 export class ServiceError extends Error {
   constructor(code, message, paths) {
@@ -24,8 +25,13 @@ export class ServiceError extends Error {
 export async function failureOf(response) {
   const error = (await response.json().catch(() => null))?.error;
   const unknown = typeof error?.code === 'string' ? error.code === 'unavailable' : response.status >= 500;
-  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件出错了（HTTP ${response.status}）`, error?.paths), { unknown, status: response.status }, error?.unexpected ? { unexpected: true } : {});
+  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件出错了（HTTP ${response.status}）`, error?.paths), { unknown, status: response.status, said: typeof error?.code === 'string' }, error?.unexpected ? { unexpected: true } : {});
 }
+
+/** 给人看的那句：没听到准话时是 `words`；模块自己说了什么（包括 internal：「已送达，但没能记下」），照它的原话。 */
+export const orUnsure = (error, words) => (unheard(error) && !error.said ? Object.assign(error, { message: words }) : error);
+/** 没听到准话：可能做了，只是不知道。模块说了 unavailable 的是准话（没送到、现在不行）；internal 不是，可能是做完以后才抛的。 */
+export const unheard = (error) => error.code === 'internal' || (error.unknown === true && !error.said);
 
 // 浏览器自己的话（Failed to fetch、Load failed 之类）不写给人看，留在 cause 里。
 // 解析报错带着一截回答的原文，不接。

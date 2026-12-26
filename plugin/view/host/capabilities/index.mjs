@@ -20,8 +20,9 @@
 // - localFiles（OA 契约之外，我们加的）：readImage(path) 经模块的 paste 服务按路径读工作目录里的图片，回答 File。
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
 import { rewrap } from '../errors.mjs';
-import { call } from '../service.mjs';
-import { connectComments } from './comments.mjs';
+import { createNumbers } from '../numbers.mjs';
+import { call, orUnsure } from '../service.mjs';
+import { ACT_LIMIT_MS, UNSURE_SENT, connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
 import { connectFocus } from './focus.mjs';
 import { connectFrames } from './frames.mjs';
@@ -80,21 +81,26 @@ export async function connectFile({ id, session, target, recipients, signal, rep
   return { comments, history, focus, db, ...own };
 }
 
+// 向助手提问：`what` 是 { request } 或 { delivery }，和收件人一起认是不是同一次。
+const askTo = ({ id, session, to, signal, limit = ACT_LIMIT_MS, numbers = createNumbers() }, what) =>
+  numbers.send(JSON.stringify([to, what]), (operation) => call(`files/files/${id}/ask`, { session, to, ...what, operation }, { signal, limit }));
+
 /** 重发一次 Ask：模块取投递编号 `delivery` 那一行存下的请求原文，发给 `to`。哪一页、什么时候点都发同一条。 */
-export const resendAsk = ({ id, session, to, delivery, signal }) => call(`files/files/${id}/ask`, { session, to, delivery }, { signal });
+export const resendAsk = ({ delivery, ...where }) => askTo(where, { delivery });
 
 /**
  * `granted`（其余的键）：给编辑器的能力，connectFile 回答的各项的 capability，按能力名放；`id`、`session`：文件编号和这一页的会话；
  * `target()`：发给 agent 时发到的会话。发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
+ * `numbers`：送给助手的编号（connectComments 回答的那一份）；`limit`：一次提问最多等多久。
  * `opened`：{ path（开着的文件）, follow(path, fragment), arrival }，给 links.mjs。
  */
-export function createCapabilities({ id, session, signal, target = () => session, opened = {}, ...granted }) {
+export function createCapabilities({ id, session, signal, target = () => session, opened = {}, numbers = createNumbers(), limit, ...granted }) {
   const ask = async (request) => {
     try {
-      await call(`files/files/${id}/ask`, { session, to: target(), request: { text: request.text, title: request.title, context: request.context } }, { signal });
+      await askTo({ id, session, to: target(), signal, limit, numbers }, { request: { text: request.text, title: request.title, context: request.context } });
       return { status: 'delivered' };
     } catch (error) {
-      return { status: 'failed', reason: error.message };
+      return { status: 'failed', reason: orUnsure(error, UNSURE_SENT).message };
     }
   };
   return {

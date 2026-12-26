@@ -216,10 +216,10 @@ bindContexts(window.coda, async ({ session, path, home, switched, fallback, via,
     await boot.step('runtime', () => {
       const granted = Object.fromEntries(format.capabilities.map((name) => [name, parts[name].capability]));
       const opened = { path: meta.path, follow: shell.follow, arrival };
-      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients, opened });
+      const capabilities = createCapabilities({ ...granted, id: meta.id, session, signal, target: shell.target, recipients: shell.recipients, opened, numbers: comments.numbers });
       shell.setDeliveries({
         load: () => call(`files/files/${meta.id}/deliveries`, undefined, { signal }),
-        resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, to: shell.target(), delivery: row.delivery })),
+        resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, numbers: comments.numbers, to: shell.target(), delivery: row.delivery })),
         labelOf: (thread) => comments.label(thread),
         agents: () => comments.agents(),
       });
