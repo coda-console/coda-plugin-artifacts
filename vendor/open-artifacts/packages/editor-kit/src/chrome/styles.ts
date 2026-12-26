@@ -171,6 +171,11 @@ export const CHROME_CSS = `
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
 .cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }
+/* 最窄的手机：四个字排不下，折成两行。 */
+@media (max-width: 350px) {
+  .cc-touch .cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 44px); }
+  .cc-touch .cc-problem .cc-b:not(.cc-what) { width: 44px; white-space: normal; word-break: keep-all; font-size: 12px; line-height: 14px; }
+}
 .ca-chrome .cc-chip.cc-whole { top: calc(14px + var(--cc-h) + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); height: auto; max-width: min(360px, calc(100% - var(--cc-right) - 16px)); padding: 8px 10px; color: var(--cc-warn); white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .cc-recent { justify-content: flex-start; gap: 8px; padding: 0 10px; }
 .cc-recent .cc-text { overflow: hidden; text-overflow: ellipsis; }

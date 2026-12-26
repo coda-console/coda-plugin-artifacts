@@ -258,7 +258,7 @@ export const mountChrome: MountChrome = (options) => {
     drawName();
   });
   const retry = button(doc, 'cc-b cc-t');
-  retry.textContent = '再试一次';
+  retry.append('再试', el(doc, 'wbr'), '一次'); // 挤的时候从中间折
   problem.append(problemText, retry);
   // 点链接换过来的才有，在名字前面。
   const back = button(doc, 'cc-b cc-back');
