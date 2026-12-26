@@ -123,9 +123,13 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
     }
   }
 
+  /** 各处手上的先落盘。没落完就问「接哪一份」，落完再问，排在最前的可能换成另一份：产品答「刚有变化」，再点一次就行，不算错。 */
+  async function settle() {
+    for (const id of buffer.loaded()) await Promise.all([buffer.flush(id), comments.exclusive(id, () => {})]).catch(() => {});
+  }
   /** 打开（或点「接过来」）`one` 一次，前后都看：接没接、该不该接、别的有没有被动到。`during`：同时在上一份里做的事。 */
   async function look(one, act, during = null) {
-    for (const id of buffer.loaded()) await Promise.all([buffer.flush(id), comments.exclusive(id, () => {})]).catch(() => {}); // 别处手上的先落盘
+    await settle();
     const before = await contentOf(one);
     const record = await treeOf(recordOf(one));
     const others = new Map(await Promise.all(all.filter((other) => other !== one).map(async (other) => [other, await treeOf(recordOf(other))])));
@@ -341,9 +345,11 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
     const found = await findPredecessor(state, await readMeta(state, one.id), await contentOf(one));
     return found?.auto ? found : null;
   };
-  const clickOn = async (one) => { // 照那一行说的点
-    const { from } = await buffer.predecessor(one.id);
-    return Object.assign(() => comments.exclusive(one.id, () => buffer.carry(one.id, from)), { click: true });
+  /** 照那一行说的点：点的是哪一份在 `from` 上；没有那一行为 null。 */
+  const clickOn = async (one) => {
+    await settle();
+    const found = await buffer.predecessor(one.id);
+    return found && Object.assign(() => comments.exclusive(one.id, () => buffer.carry(one.id, found.from)), { click: true, from: found.from });
   };
 
   try {
@@ -383,8 +389,9 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
         it.returned = true;
       } else if (kind === 'click') {
         await openOne(one);
-        if (!(await buffer.predecessor(one.id))) continue;
-        const { switched, error } = await look(one, await clickOn(one));
+        const go = await clickOn(one);
+        if (!go) continue;
+        const { switched, error } = await look(one, go);
         assert.ok(switched, `让人点了又接不上：${error?.message}`);
       } else if (kind === 'busy') { // 上一份正在写
         const others = live().filter((it) => it !== one && it.opened && (ready.length === 0 || may(one, it)));
@@ -401,10 +408,12 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
         await openOne(one);
         for (const it of live()) await openOne(it);
         if (!click) await restart();
-        const took = click ? await buffer.predecessor(one.id) : await nextFor(one);
+        const go = click ? await clickOn(one) : () => open(one);
+        const took = click ? go : await nextFor(one);
         const from = took && live().find((it) => it.id === took.from);
         if (!from) continue;
         if (!loaded(from)) await openOne(from);
+        await settle();
         if (!click && (await nextFor(one))?.from !== from.id) continue; // 打开的时候它自己先接了别的
         const [stop, what] = [r.pick(['folder', 'ledger', 'proposals', 'log', 'meta']), r.pick(['write', 'say', 'answer', 'panel', 'drag'])];
         let struck = null;
@@ -414,7 +423,7 @@ export async function carryRound(seed, { steps = 26, checkouts = 3 } = {}) {
           await act[what](from);
           struck = !isDeepStrictEqual(await treeOf(recordOf(from)), was);
         };
-        const { switched } = await look(one, click ? await clickOn(one) : () => open(one), () => {});
+        const { switched } = await look(one, go, () => {});
         hook = () => {};
         if (!struck) continue;
         assert.equal(switched, false, `抄到「${stop}」时上一份动了（${what}），还是接了`);
