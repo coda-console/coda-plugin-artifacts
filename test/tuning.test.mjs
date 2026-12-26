@@ -10,14 +10,11 @@ import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
 import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
 import * as main from '../plugin/main.mjs';
 import { ask, freePort, listen, targetOf, upstream } from './support/live.mjs';
+import { panel as PANEL, params } from './support/tune-example.mjs';
 import { kindOf, readEvents, request, setup, sleep, waitFor } from './support/mock-coda.mjs';
 
-const skill = await readFile(new URL('../plugin/skills/tune/SKILL.md', import.meta.url), 'utf8');
-const blocks = (language) => [...skill.matchAll(new RegExp(`\`\`\`${language}\\n([\\s\\S]*?)\\n\`\`\``, 'g'))].map(([, body]) => body);
-// 技能里的例子就是这里走的那一个：参数文件、面板、compute。
-const [PARAMS, PANEL] = blocks('json');
-const COMPUTE = blocks('js').find((one) => one.startsWith('(inputs'));
-const START = blocks('js').find((one) => one.startsWith('// start')).replace(/^.*\n/, '');
+// 技能里的例子就是这里走的那一个。
+const PARAMS = JSON.stringify(params, null, 2);
 
 /** 起模块、写参数文件、打开它；回答视图和助手这两头能做的事。 */
 async function start(t) {
@@ -65,7 +62,7 @@ async function start(t) {
   return { workspace, state, path, mock, livePort, game, activate, call, service, ok, open, watch, snapshot, file, docsOf, valuesOf };
 }
 
-const propose = (env) => env.call('propose', { file: 'feel.tune', at: ['gravity', 'jumpSpeed'], say: '拖着试试', ...JSON.parse(PANEL), compute: COMPUTE, start: START });
+const propose = (env) => env.call('propose', PANEL);
 
 /** 照视图的做法问 start 各控件停在哪。 */
 async function measured(t, proposal, docs) {

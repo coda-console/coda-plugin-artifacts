@@ -315,7 +315,8 @@ function pageClient(target) {
   }
   function swallow(event) {
     event.stopImmediatePropagation();
-    if (event.cancelable) event.preventDefault();
+    // 触屏那几种挂的是 passive：取消不了默认动作，调了只会在控制台报警告。补出来的点按在 mousedown、click 上取消。
+    if (event.cancelable && event.type.indexOf('touch') !== 0) event.preventDefault();
   }
   // 载入时就挂好，平时原样放过：等到要选时再挂，画面先挂在 window 上的会先收到那一下。
   ['pointerdown', 'mousedown', 'touchstart', 'pointerup', 'pointercancel', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu', 'touchend', 'touchmove', 'touchcancel',

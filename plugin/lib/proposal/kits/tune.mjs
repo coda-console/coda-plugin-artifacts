@@ -1,4 +1,4 @@
-// 参数文件（.tune）的现成算法（docs/runtime.md 第 4.2 节的 kit），用法见 skills/tune/SKILL.md。
+// 参数文件（.tune）的现成算法（docs/runtime.md 第 4.2 节的 kit），用法见 skills/tune/references/tweak-panel.md。
 // tuneKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面不能引用函数外的任何东西。
 export function tuneKit(artifact) {
   const docs = artifact?.docs ?? {};
