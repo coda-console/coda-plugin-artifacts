@@ -386,7 +386,7 @@ export async function embedChecks(h) {
   });
 
   await step('embed-unfinished', '记录里有没划掉的一笔：正在起跑的那张先不跑，同一页在观察的不受连累', async () => {
-    await open({ a: A, b: B }, { record: { runs: { pagedead: { at: Date.now() - 60_000, starting: pageKey(A), watching: [pageKey(B)] } } } });
+    await open({ a: A, b: B }, { record: { runs: { pagedead: { at: Date.now() - 60_000, turn: 1, starting: pageKey(A), watching: [pageKey(B)] } } } });
     const now = await become('甲被拦下、乙活了', (seen) => seen.a?.again && seen.b?.live);
     same(Object.keys((await saved()).stuck), [pageKey(A)], '记成卡住过的');
     return now.a.says;

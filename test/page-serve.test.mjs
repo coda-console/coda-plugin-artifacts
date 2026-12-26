@@ -28,7 +28,8 @@ async function site(t, files = { 'p.html': page('一') }) {
   const handler = filesHandler(buffer, createComments({ host: env.mock.host, state: env.state, buffer }), env.state);
   const open = async (name) => (await (await request(handler, 'POST', '/open', { session: 's1', path: `site/${name}`, format: 'html' })).json()).id;
   const ask = async (path, body) => (await request(handler, 'POST', path, body)).json();
-  const start = (body) => ask('/frames/start', { run: RUN, ...body });
+  let turn = 0;
+  const start = (body) => ask('/frames/start', { run: RUN, turn: ++turn, ...body });
   const put = async (file, text) => (await buffer.write(file, [{ op: 'set', path: 'text/body', data: { text } }], { actor: 'person', session: 's1' })).version;
   const get = async (path, method = 'GET') => {
     const response = await request(handler, method, path, method === 'POST' ? {} : undefined);
@@ -164,7 +165,7 @@ test('卡没卡住过按这个文件的这一份记：在观察的时候卡死�
   const [file, twin] = [await open('p.html'), await open('q.html')];
   const one = { file, key: wholeKey(file, page('一')) };
   assert.equal((await start(one)).go, true);
-  await ask('/frames/watch', { run: RUN, watching: [one.key] });
+  await ask('/frames/watch', { run: RUN, turn: 2, watching: [one.key] });
   const line = new AbortController();
   const response = await request(handler, 'GET', `/frames/hold/${RUN}`, undefined, { signal: line.signal });
   await response.body.getReader().read();

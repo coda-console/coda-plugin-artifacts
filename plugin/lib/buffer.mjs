@@ -126,8 +126,8 @@ function checkWrites(writes, format) {
 export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
   const rebuildable = new WeakMap(); // 写回执 → 它的文档里版本记录读得回来的路径（这一批在版本里改了的）
   const loaded = new Map(); // 文件编号 → Promise<Board>
-  const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号)
-  const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, changes: [{ path, before, after }], item })
+  const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号, { closing })
+  const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, version, changes: [{ path, before, after }], item })
   let closing = null; // close() 的那一次结果；有了它，所有入口一律 unavailable
   const unavailable = () => new BufferError('unavailable', '缓冲层已关闭');
   // 入口：关闭后直接拒绝，不进登记、载入等任何逻辑。
@@ -336,14 +336,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.adopt(history);
       const pending = changedPaths(base, latest);
       if (exact) {
-        const replayed = [];
         for (const path of pending) {
-          replayed.push({ path, before: this.documents.get(path) ?? null, after: latest.get(path) ?? null });
           if (latest.has(path)) this.documents.set(path, latest.get(path));
           else this.documents.delete(path);
           this.dirty.add(path);
         }
-        this.committed(replayed);
         return this.dirty.size > 0 ? this.writeBack() : this.markIfSynced();
       }
       for (const path of [...this.documents.keys()]) if (this.format.isPersisted(path)) this.documents.delete(path);
@@ -532,7 +529,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         before: recorded.get(path) ?? null, after: current.get(path) ?? null,
       }));
       this.unlogged = [...this.stamp(entries), ...this.unlogged.filter((entry) => entry.type !== undefined)];
-      this.committed(entries.map(({ path, before, after }) => ({ path, before, after })));
+      this.committed(entries.map(({ path, before, after }) => ({ path, before, after })), this.unlogged[0]?.v ?? null);
     }
 
     // 给一批的行编上版本号和提交边界：v 接在已记上的和排着的之后，b 是这一批的编号，i、n 是行序号和行数。
@@ -872,11 +869,12 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
 
     // 内存里的文档变了：告诉要跟着走的（批注的锚）。在改内存的同一段同步代码里叫，按改动的先后；对方不能让这里等，也不能让这次写入失败。
-    committed(changes, item = null) {
+    // `version`：这次改动是第几版；没产生版本、版本记录读不了时为 null。载入时补的那一版，`before` 是从记录里来的，大字段只是引用（blobs.mjs），用到的自己解开。
+    committed(changes, version, item = null) {
       if (changes.length === 0) return;
       for (const listener of commitListeners) {
         try {
-          listener({ id: this.id, format: this.format, changes, item });
+          listener({ id: this.id, format: this.format, version, changes, item });
         } catch (error) {
           console.warn(`改动之后的处理出错（${this.id}）：${error.stack ?? error.message}`);
         }
@@ -1207,7 +1205,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         this.emit({ type: 'change', actor, session, origin, changes: own, hashes: Object.fromEntries(Object.keys(own).map((path) => [path, hashes[path]])), version: this.version });
         if (extra) this.emit({ type: 'change', actor, session, origin: null, changes: adjusted, hashes: Object.fromEntries(Object.keys(adjusted).map((path) => [path, hashes[path]])), version: this.version });
         this.scheduleWrite();
-        this.committed(changed, attribution ? item : null);
+        this.committed(changed, versioned ? this.version : null, attribution ? item : null);
       }
       if (versioned) await this.checkpointIfDue();
       const receipt = { epoch: this.epoch, seq: this.seq, documents, hashes, named: [...intended.keys()], version: this.version, ...(submitted ? { record: submitted } : {}) };
@@ -1511,7 +1509,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       // 记不下来时快照的版本号还是原来的，拿事件里的号当依据会回 stale。
       const version = this.version === null ? null : entries.reduce((latest, entry) => Math.max(latest, entry.v ?? 0), this.version);
       if (Object.keys(changes).length > 0) this.emit({ type: 'change', actor: 'external', session: null, origin: null, changes, hashes, version });
-      this.committed(entries.map(({ path, before, after }) => ({ path, before, after })));
+      this.committed(entries.map(({ path, before, after }) => ({ path, before, after })), version);
       for (const conflict of conflicts) this.emit({ type: 'conflict', ...conflict });
       // 已经写进过文件的（确知磁盘是哪一版，标记记没记上都算）照认。
       for (const conflict of conflicts) this.forgetWrites((one) => one.v > (this.synced?.v ?? 0) && one.named.includes(conflict.path));
@@ -1651,7 +1649,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         subscription.client.end();
       }
       loaded.delete(this.id);
-      for (const listener of releaseListeners) listener(this.id);
+      for (const listener of releaseListeners) listener(this.id, { closing: closing !== null });
     }
   }
 
@@ -1746,12 +1744,15 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         one.flushing -= 1;
       }
     }),
-    /** 文档变了时调用 `listener({ id, format, changes, item })`（`item`：归属的条目编号，没有为 null）。回答取消的函数。 */
+    /** 文档变了时调用 `listener({ id, format, version, changes, item })`（`version`、`changes` 见 committed；`item`：归属的条目编号，没有为 null）。回答取消的函数。 */
     onCommit(listener) {
       commitListeners.add(listener);
       return () => commitListeners.delete(listener);
     },
-    /** 文件释放（空闲释放、关闭）时调用 `listener(文件编号)`：别的模块据此丢掉这个文件的缓存。回答取消的函数。 */
+    /**
+     * 文件释放（空闲释放、关闭）时调用 `listener(文件编号, { closing })`：别的模块据此丢掉这个文件的缓存。回答取消的函数。
+     * `closing`：整个缓冲层在关。那时不等 listener 做完，它不该再写盘。
+     */
     onRelease(listener) {
       releaseListeners.add(listener);
       return () => releaseListeners.delete(listener);

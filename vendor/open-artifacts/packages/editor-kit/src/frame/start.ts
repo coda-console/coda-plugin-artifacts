@@ -9,6 +9,7 @@
  * - 观察期间隔一会儿报一声到，另挂一条连接：页面关掉时连接断开，模块看最近报没报到，分得出是好好关掉的还是卡死了。
  *
  * - 每句话最多等 ASK_MS，到时间就不等了，后面的接着说。问能不能跑的那一次作废，照「后台没回应」办；晚来的「可以跑」不用，模块为它记的那一笔划掉。
+ * - 不等了的那句可能还在路上，比后面的晚到。所以每句都带着自己是第几句（`turn`），模块不拿早说的盖掉后说的。
  *
  * 起跑按「哪一处」排（{@link Starter.want} 的 `id`，两处内容一样也各要各的地址），卡没卡住过认内容的指纹：内容改过就算新的，抄到别处也认得。
  * 每次出现在页面上都从头来一遍：离开再回来是新的框、新的地址。不碰页面，所以能单测。
@@ -40,9 +41,9 @@ const nth = (list: readonly number[], n: number): number => list[Math.min(n, lis
 export interface FrameHost<At extends object = object> {
   /** 这里放不放得了隔离框：能；要更新客户端才能；这里就是不能。 */
   readonly here: 'yes' | 'update' | 'no';
-  /** 要跑。`url`：框的地址，只管这一次。`changed`：和文件里的不一样，先别跑；`wait`：别的页正在起跑同一份，过这么多毫秒再问；都没有就是上次没跑完。`over()`：已经不等了，不用再向客户端要地址，模块答了什么仍要照说。 */
-  start(request: { run: string; key: string; watching: string[]; force?: boolean } & At, over: () => boolean): Promise<{ go: true; url: string } | { go: false; wait?: number; changed?: boolean }>;
-  watch(request: { run: string; watching: string[] }): Promise<unknown>;
+  /** 要跑。`url`：框的地址，只管这一次。`changed`：和文件里的不一样，先别跑；`wait`：别的页正在起跑同一份，过这么多毫秒再问；`late`：后面的话先到了，这一句不算；都没有就是上次没跑完。`over()`：已经不等了，不用再向客户端要地址，模块答了什么仍要照说。 */
+  start(request: { run: string; turn: number; key: string; watching: string[]; force?: boolean } & At, over: () => boolean): Promise<{ go: true; url: string } | { go: false; wait?: number; changed?: boolean; late?: true }>;
+  watch(request: { run: string; turn: number; watching: string[] }): Promise<unknown>;
   pulse(request: { run: string }): Promise<unknown>;
   /** 挂上连接；回答松开它的函数。 */
   hold(run: string): () => void;
@@ -96,6 +97,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
   type Run = { id: string; key: string; went: boolean; timer?: unknown };
   let starting: Run | null = null;
   let count = 0;
+  let turn = 0; // 对模块说到第几句
   let unsaid = false; // 在观察的变了，还没告诉模块（等着随下一次起跑带去）
   let quietUntil = -Infinity;
   let last: Promise<unknown> = Promise.resolve();
@@ -104,6 +106,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
   let ended = false;
 
   const keys = (): string[] => [...new Set([...watching.values()].map(({ key }) => key))];
+  const watch = (host: FrameHost, list: string[]): Promise<unknown> => host.watch({ run, turn: ++turn, watching: list });
   /** 报给模块的几句话一句接一句，先说的先到；一句最多等 ASK_MS，到时间叫 `lost`，后面的不再等它。 */
   const say = <T>(what: (host: FrameHost) => Promise<T>, lost: () => void = () => {}): Promise<T | null> => {
     const said = last.then(hostOf).then((host) => (host ? what(host) : null));
@@ -145,9 +148,9 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
     again();
   };
   const report = (): void => {
-    if (starting || clock.now() < quietUntil) return; // 下一次起跑会带上现在在观察的几张
-    unsaid = false;
-    void say((host) => host.watch({ run, watching: keys() })).catch(() => {});
+    unsaid = starting !== null || clock.now() < quietUntil; // 起跑的那一句会带上现在在观察的几张，没跑成再另说
+    if (unsaid) return;
+    void say((host) => watch(host, keys())).catch(() => {});
   };
   /** 腾出起跑的位置：后面还有就起跑下一张，没有就报一声现在在观察哪几张。 */
   const settle = (): void => {
@@ -163,7 +166,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
   };
   /** 不等了以后才答可以跑：模块记着一笔没人跑的，划掉。正有别的在起跑，这时报会连它一起划掉：随它完了的那一次。 */
   const strike = (): void => {
-    if (ended) return void say((host) => host.watch({ run, watching: [] })).catch(() => {});
+    if (ended) return void say((host) => watch(host, [])).catch(() => {});
     unsaid = true;
     const quiet = quietUntil - clock.now();
     if (quiet > 0) clock.setTimeout(strike, quiet);
@@ -198,7 +201,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
       later(id, want, nth(RETRY_MS, want.tries++));
       failed();
     };
-    const ask = async (host: FrameHost) => (over ? null : host.start({ ...want.at(), run, key, watching: keys(), ...(want.force ? { force: true } : {}) }, () => over));
+    const ask = async (host: FrameHost) => (over ? null : host.start({ ...want.at(), run, turn: ++turn, key, watching: keys(), ...(want.force ? { force: true } : {}) }, () => over));
     say(ask, () => {
       over = true;
       if (starting === mine) unsaid = true; // 模块可能已经记下了，只是地址没来
@@ -317,7 +320,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
       watching.clear();
       if (nothing) return;
       // 不排队：页面马上就没了。
-      void hostOf().then((host) => host?.watch({ run, watching: [] })).catch(() => {});
+      void hostOf().then((host) => host && watch(host, [])).catch(() => {});
     },
     end() {
       ended = true;
@@ -328,7 +331,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
       wants.clear();
       starting = null;
       line = [];
-      if (!nothing) void say((host) => host.watch({ run, watching: [] })).catch(() => {}); // 排在还没回答的那一笔后面，不会被它盖回去
+      if (!nothing) void say((host) => watch(host, [])).catch(() => {}); // 排在还没回答的那一笔后面，不会被它盖回去
       void last.finally(letGo);
     },
   };

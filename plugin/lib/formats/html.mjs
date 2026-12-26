@@ -108,6 +108,8 @@ export const htmlFormat = Object.freeze({
   /** 整个文件就是一份网页（pages.mjs）。 */
   page: { path: (card) => (card === undefined ? TEXT_PATH : null), text: textOf },
 
+  /** 锚着元素的（图片、空白处、脚本画出来的也是）都在整份文字里：文字一变就得跟一步。 */
+  anchorPaths: (thread) => (isElementAnchor(thread.location) ? [TEXT_PATH] : plain.anchorPaths(thread)),
   /** 碰没碰到锚着的元素，以及锚跟到新文字上的样子。脚本画出来的不知道出自哪一段源码：回答 undefined，整份里任何改动都算。 */
   anchorTouched(location, before, after) {
     if (!isElementAnchor(location)) return plain.anchorTouched(location, before, after);

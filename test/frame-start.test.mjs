@@ -12,14 +12,25 @@ function page(answer = () => ({ go: true }), { here = 'yes', hosted = true, watc
   let now = 0;
   const timers = new Set();
   const log = [];
+  let heard = 0;
+  /** 每句话的序号都往上走：晚到的靠它认。 */
+  const inOrder = ({ turn }) => {
+    if (!(Number.isInteger(turn) && turn > heard)) log.push(`序号乱了：${heard} 之后是 ${turn}`);
+    heard = turn;
+  };
   const host = {
     here,
     start: async (body, over) => {
+      inOrder(body);
       log.push(`记 ${body.card}=${body.key}${body.force ? '!' : ''}[${body.watching}]`);
       const said = await answer(body, over);
       return said.go ? { go: true, url: `框:${body.card}` } : said;
     },
-    watch: async ({ watching }) => { log.push(`观察 [${watching}]`); await watched(); },
+    watch: async (body) => {
+      inOrder(body);
+      log.push(`观察 [${body.watching}]`);
+      await watched();
+    },
     pulse: async () => {},
     hold: () => { log.push('挂上'); return () => log.push('松开'); },
   };
@@ -225,6 +236,21 @@ test('问了一直没回音：到时间说没回应、让出位置，后面的�
 
 /** 连接什么时候松开不在这里看（报到的间隔里才看一次）。 */
 const said = (take) => take().filter((one) => !/^(?:挂上|松开)$/.test(one));
+
+test('稳定了正赶上后面一张在问：它没跑成，这一句就另说，不落下', async () => {
+  let reply;
+  const { starter, want, pass, take } = page(({ card }) => (card === 'b' ? new Promise((done) => { reply = done; }) : { go: true }));
+  want('a');
+  await pass(100);
+  starter.loaded('a');
+  await pass(WATCH_MS - 100);
+  want('b');
+  await pass(1000);
+  assert.deepEqual(said(take), ['记 a=a[]', 'a go 1 框:a', '观察 [a]', '记 b=b[a]']);
+  reply({ go: false });
+  await pass(100);
+  assert.deepEqual(said(take), ['b held', '观察 []']);
+});
 
 test('过了头才答可以跑：地址不要，模块记的那一笔划掉；正有别的在起跑，等它完了随它划', async () => {
   const held = stuckOnce('a');

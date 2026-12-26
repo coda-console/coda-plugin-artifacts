@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { checkLedger } from '../plugin/lib/ledger.mjs';
+import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { onElement, report, writeText } from './support/items.mjs';
 import { assertReadable, dequeue, draft, enqueue, handout, itemsOf, ledgerOf, ledgerPath, queueState, withdraw } from './support/queue.mjs';
@@ -46,6 +47,12 @@ const CASES = [
   ['reached 值不是数组', ledger({ reached: { 't-a': 'm-1' } }), false],
   ['reached 里有空串', ledger({ reached: { 't-a': [''] } }), false],
   ['reached 是数组', ledger({ reached: ['m-1'] }), false],
+  ['followed 是版本号', ledger({ followed: 7 }), true],
+  ['followed 为 0（一版都还没有）', ledger({ followed: 0 }), true],
+  ['followed 为负', ledger({ followed: -1 }), false],
+  ['followed 不是整数', ledger({ followed: 1.5 }), false],
+  ['followed 不是数', ledger({ followed: '7' }), false],
+  ['followed 是 null', ledger({ followed: null }), false],
   ['结束 done（没有 by）', ledger({ rounds: { 't-a': [round({ end: ended() })] } }), true],
   ['结束 failed（有原因）', ledger({ rounds: { 't-a': [round({ end: ended({ state: 'failed', reason: '做不成' }) })] } }), true],
   ['结束 withdrawn（有 by）', ledger({ rounds: { 't-a': [round({ end: ended({ state: 'withdrawn', by: 's2' }) })] } }), true],
@@ -140,7 +147,7 @@ test('0.1.4 读到带着「那时的样子」的账：不出错、不丢别的�
 
 // ---- 每一条写账路径写出的账，重开都读得回来 ----
 
-test('每一条写账的路径写出的账，关掉重开后都能读回并通过校验：创建（带会话、不带）、回复、编辑、表情、移动、关闭和重开、删批注、删线程、放进队列、移出、交出、「发给助手」、撤回、再交出、助手的回复、回报（已处理、没做成、对已撤回的）、助手关闭线程', async (t) => {
+test('每一条写账的路径写出的账，关掉重开后都能读回并通过校验：创建（带会话、不带、指着几个字）、跟着改动挪、回复、编辑、表情、移动、关闭和重开、删批注、删线程、放进队列、移出、交出、「发给助手」、撤回、再交出、助手的回复、回报（已处理、没做成、对已撤回的）、助手关闭线程', async (t) => {
   const env = await baselineEnv(t);
   const steps = [];
   const step = (name, run) => steps.push([name, run]);
@@ -148,6 +155,12 @@ test('每一条写账的路径写出的账，关掉重开后都能读回并通�
   step('创建（带会话，记写者）', async () => { state.a = await draft(env, 'e3', { session: 's2' }); });
   step('创建（直接调用，没有会话）', async () => { state.b = await env.comments.create(env.id, onElement(['e4'], '直接')); });
   step('创建（经路由）再一条', async () => { state.c = await draft(env, 'e5'); state.d = await draft(env, 'e8'); });
+  step('对几个字说一句（账记下照的是第几版）', async () => {
+    await writeText(env, '一：同意\n二：再议', { elem: 'e3' });
+    const text = saying(makeAnchor('一：同意\n二：再议', 2, 4), '同意');
+    await env.comments.create(env.id, { anchor: '#wb-e3', label: '同意', location: { ids: ['e3'], part: 'text', text }, text: '这两个字' });
+  });
+  step('那几个字改了，批注跟着挪', () => writeText(env, '零\n一：不同意\n二：再议', { elem: 'e3' }));
   step('回复', () => env.comments.reply(env.id, state.a.id, '追加一句', { to: ['Agent'] }));
   step('编辑', async () => { const one = await env.comments.thread(env.id, state.a.id); await env.comments.edit(env.id, state.a.id, one.messages[1].id, '改过'); });
   step('表情', async () => { const one = await env.comments.thread(env.id, state.a.id); await env.comments.react(env.id, state.a.id, one.messages[0].id, '👍', true); });
@@ -182,12 +195,12 @@ test('每一条写账的路径写出的账，关掉重开后都能读回并通�
     assert.ok(Number.isInteger(stored.rev), name);
   }
   const last = await ledgerOf(env);
-  assert.ok(last.writers && last.rounds, '走完之后账里还留着写者和轮次');
+  assert.ok(last.writers && last.rounds && last.followed > 0, '走完之后账里还留着写者、轮次和照的是第几版');
 });
 
-test('写账只有一个出口：comments.json 只在 mutate 里写，写之前先过 checkLedger（写出的账一定读得回来）', async () => {
+test('写账只有一个出口：comments.json 只在 writeBook 里写，写之前先过 checkLedger（写出的账一定读得回来）', async () => {
   const source = await readFile(new URL('../plugin/lib/comments.mjs', import.meta.url), 'utf8');
   assert.equal(source.match(/writeAtomic\(commentsPath/g).length, 1);
   const writing = source.indexOf('writeAtomic(commentsPath');
-  assert.ok(source.lastIndexOf('checkLedger(buildLedger', writing) > source.lastIndexOf('async function mutate', writing), '写之前自检');
+  assert.ok(source.lastIndexOf('checkLedger(buildLedger', writing) > source.lastIndexOf('async function writeBook', writing), '写之前自检');
 });

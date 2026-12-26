@@ -347,6 +347,7 @@ function createStarter({ host: hostOf, tell, clock, run }) {
   let line = [];
   let starting = null;
   let count = 0;
+  let turn = 0;
   let unsaid = false;
   let quietUntil = -Infinity;
   let last = Promise.resolve();
@@ -354,6 +355,7 @@ function createStarter({ host: hostOf, tell, clock, run }) {
   let release = null;
   let ended = false;
   const keys = () => [...new Set([...watching.values()].map(({ key }) => key))];
+  const watch = (host, list) => host.watch({ run, turn: ++turn, watching: list });
   const say = (what, lost = () => {
   }) => {
     const said = last.then(hostOf).then((host) => host ? what(host) : null);
@@ -395,9 +397,9 @@ function createStarter({ host: hostOf, tell, clock, run }) {
     again();
   };
   const report = () => {
-    if (starting || clock.now() < quietUntil) return;
-    unsaid = false;
-    void say((host) => host.watch({ run, watching: keys() })).catch(() => {
+    unsaid = starting !== null || clock.now() < quietUntil;
+    if (unsaid) return;
+    void say((host) => watch(host, keys())).catch(() => {
     });
   };
   const settle = () => {
@@ -411,7 +413,7 @@ function createStarter({ host: hostOf, tell, clock, run }) {
     next();
   };
   const strike = () => {
-    if (ended) return void say((host) => host.watch({ run, watching: [] })).catch(() => {
+    if (ended) return void say((host) => watch(host, [])).catch(() => {
     });
     unsaid = true;
     const quiet = quietUntil - clock.now();
@@ -446,7 +448,7 @@ function createStarter({ host: hostOf, tell, clock, run }) {
       later(id, want, nth(RETRY_MS, want.tries++));
       failed();
     };
-    const ask = async (host) => over ? null : host.start({ ...want.at(), run, key, watching: keys(), ...want.force ? { force: true } : {} }, () => over);
+    const ask = async (host) => over ? null : host.start({ ...want.at(), run, turn: ++turn, key, watching: keys(), ...want.force ? { force: true } : {} }, () => over);
     say(ask, () => {
       over = true;
       if (starting === mine) unsaid = true;
@@ -560,7 +562,7 @@ function createStarter({ host: hostOf, tell, clock, run }) {
       const nothing = watching.size === 0 && !starting;
       watching.clear();
       if (nothing) return;
-      void hostOf().then((host) => host?.watch({ run, watching: [] })).catch(() => {
+      void hostOf().then((host) => host && watch(host, [])).catch(() => {
       });
     },
     end() {
@@ -572,7 +574,7 @@ function createStarter({ host: hostOf, tell, clock, run }) {
       wants.clear();
       starting = null;
       line = [];
-      if (!nothing) void say((host) => host.watch({ run, watching: [] })).catch(() => {
+      if (!nothing) void say((host) => watch(host, [])).catch(() => {
       });
       void last.finally(letGo);
     }
