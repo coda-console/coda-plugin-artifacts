@@ -1,0 +1,232 @@
+// 批注里改一句：只有人自己写的、还没到过助手手里的能改（items.mjs 的 reachedAgent，comments.mjs 的 edit）。
+// 「到过」的真值直接看发出去的信里有没有这句话、助手有没有在它后面说过话，不看账。
+import assert from 'node:assert/strict';
+import { chmodSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { baselineEnv } from './support/baseline.mjs';
+import { editorSource } from './support/editor.mjs';
+import { waitFor } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
+
+const onElement = (text) => ({ anchor: '#wb-e3', label: 'Shape "e3"', location: { ids: ['e3'] }, text });
+
+/** `how`：下一次投递怎么答——'ok' 送到，'fail' 没送到，'hold' 扣着，等 `pending` 里那一项被放开。 */
+async function world(t) {
+  const mail = { how: 'ok', delivered: [], pending: [] };
+  const env = await baselineEnv(t, {
+    tell: (session, letter) => {
+      if (mail.how === 'fail') return { told: false };
+      if (mail.how === 'ok') {
+        mail.delivered.push(letter);
+        mail.onTell?.();
+        return { told: true };
+      }
+      return new Promise((done) => {
+        mail.pending.push({ letter, answer: (told) => { if (told) mail.delivered.push(letter); done({ told }); } });
+      });
+    },
+  });
+  const thread = async (id) => (await env.comments.list(env.id)).threads.find((one) => one.id === id);
+  const sentOf = async (id) => (await env.comments.forView(env.id, await thread(id))).messages.map((one) => Boolean(one.sent));
+  const send = (id) => env.comments.send(env.id, id, { session: 's1' });
+  const edit = (id, message, text) => env.comments.edit(env.id, id, message, text);
+  return { env, mail, thread, sentOf, send, edit };
+}
+
+test('改一句：没发的能改；发过的不能（字没变的重交照常回答）；撤回了也算发过；新说的那句还能改', async (t) => {
+  const { env, sentOf, send, edit } = await world(t);
+  const made = await env.comments.create(env.id, onElement('第一句'));
+  const [first] = made.messages;
+  await edit(made.id, first.id, '第一句（改过）');
+  assert.deepEqual(await sentOf(made.id), [false]);
+  await send(made.id);
+  assert.deepEqual(await sentOf(made.id), [true]);
+  await assert.rejects(edit(made.id, first.id, '偷偷换掉'), { code: 'conflict', message: /已经发给助手了/ });
+  assert.equal((await edit(made.id, first.id, '第一句（改过）')).messages[0].text, '第一句（改过）');
+  await env.comments.withdraw(env.id, { item: `${made.id}#1`, session: 's1' });
+  await assert.rejects(edit(made.id, first.id, '撤回以后换掉'), { code: 'conflict' });
+  const after = await env.comments.reply(env.id, made.id, '第二句');
+  assert.deepEqual(await sentOf(made.id), [true, false]);
+  assert.equal((await edit(made.id, after.messages[1].id, '第二句（改过）')).messages[1].text, '第二句（改过）');
+  // 盘上的形状没变：`sent` 是算出来的。
+  assert.doesNotMatch(await readFile(join(env.state, 'files', env.id, 'comments.json'), 'utf8'), /"sent"/);
+});
+
+test('改一句：没送到的还能改；助手在它后面说过话的不能；助手的话谁也改不了', async (t) => {
+  const { env, mail, sentOf, send, edit } = await world(t);
+  const made = await env.comments.create(env.id, onElement('先记着'));
+  mail.how = 'fail';
+  await assert.rejects(send(made.id), { code: 'unavailable' });
+  assert.deepEqual(await sentOf(made.id), [false]);
+  await edit(made.id, made.messages[0].id, '没送到，改一下');
+  const answered = await env.comments.agentReply(env.id, made.id, '好的');
+  assert.deepEqual(await sentOf(made.id), [true, false]);
+  await assert.rejects(edit(made.id, made.messages[0].id, '再换'), { code: 'conflict' });
+  await assert.rejects(edit(made.id, answered.messages[1].id, '换掉助手的话'), { code: 'invalid' });
+});
+
+test('正在发的那几句不让改；发的时候另说的一句不算发过（同一毫秒里说的也是）；没送到就放开', async (t) => {
+  // 钟停住：取信和紧跟着说的一句落在同一毫秒。
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  for (const told of [true, false]) {
+    const { env, mail, sentOf, send, edit } = await world(t);
+    const made = await env.comments.create(env.id, onElement('在路上'));
+    mail.how = 'hold';
+    const going = send(made.id).then(() => 'ok', () => 'fail');
+    await waitFor(() => mail.pending.length === 1, '信发出去了');
+    await assert.rejects(edit(made.id, made.messages[0].id, '路上改'), { code: 'conflict', message: /正在发给助手/ });
+    // 马上跟着说的一句：信里没有它，时刻再近也不能算成发过。
+    const more = await env.comments.reply(env.id, made.id, '路上又说一句');
+    await edit(made.id, more.messages[1].id, '路上又说一句（改）');
+    mail.pending[0].answer(told);
+    assert.equal(await going, told ? 'ok' : 'fail');
+    assert.deepEqual(await sentOf(made.id), [told, false]);
+    if (!told) await edit(made.id, made.messages[0].id, '没送到，改得了');
+  }
+});
+
+test('信送到了、账没写进去：这几句照样算发过、不能改；再点只补账；又添一句再发，新旧都算', async (t) => {
+  for (const queued of [false, true]) {
+    const { env, mail, thread, sentOf, send, edit } = await world(t);
+    const dir = join(env.state, 'files', env.id);
+    t.after(() => chmodSync(dir, 0o700));
+    const made = await env.comments.create(env.id, onElement('第一句'));
+    await env.comments.agentReply(env.id, made.id, '好的');
+    await env.comments.reply(env.id, made.id, '第二句');
+    if (queued) await env.comments.enqueue(env.id, { thread: made.id, session: 's1' });
+    const hand = () => (queued ? env.comments.handout(env.id, { session: 's1' }) : send(made.id));
+    const refused = async () => {
+      for (const one of (await thread(made.id)).messages.filter((message) => message.author.kind === 'person')) {
+        await assert.rejects(edit(made.id, one.id, '偷偷换掉'), { code: 'conflict', message: /已经发给助手了/ });
+      }
+    };
+    mail.onTell = () => chmodSync(dir, 0o500); // 信发出去的那一刻起账写不进
+    await assert.rejects(hand(), { code: 'internal' });
+    mail.onTell = null;
+    assert.deepEqual(await sentOf(made.id), [true, false, true], '账还写不进的时候');
+    await refused();
+    chmodSync(dir, 0o700);
+    await hand();
+    assert.equal(mail.delivered.length, 1, '还是那一封信');
+    assert.match(await readFile(join(dir, 'comments.json'), 'utf8'), /"letters"/, '账补上了');
+    await refused();
+    await env.comments.reply(env.id, made.id, '第三句');
+    assert.deepEqual(await sentOf(made.id), [true, false, true, false]);
+    if (queued) await env.comments.enqueue(env.id, { thread: made.id, session: 's1' });
+    await hand();
+    assert.equal(mail.delivered.length, 2);
+    assert.deepEqual(await sentOf(made.id), [true, false, true, true]);
+    await refused();
+  }
+});
+
+test('随机：建、回、改、发（送到、没送到、扣着）、攒着一起交、撤回、助手回话混着来，和看信的笨办法一致', async (t) => {
+  for (let seed = 1; seed <= 40; seed += 1) {
+    const { env, mail, send, edit } = await world(t);
+    const rand = random(seed);
+    let said = 0;
+    /** 一句话带一个不重样的记号，改了字记号还在：信里有没有它，一眼看得出。 */
+    const words = (mark) => `话${mark}; 第${rand.int(1000)}稿`;
+    const marks = new Map(); // 批注编号 → 记号
+    const reached = new Set(); // 记号
+    const note = (letter) => { for (const [, mark] of letter.matchAll(/话(\d+);/g)) reached.add(Number(mark)); };
+    const threads = async () => (await env.comments.list(env.id)).threads;
+    const flying = []; // 扣着的投递：{ answer, done, marks }
+    const log = [];
+    const why = () => `种子 ${seed}：\n${log.join('\n')}`;
+    let seen = 0;
+    const settle = () => { while (seen < mail.delivered.length) note(mail.delivered[seen++]); };
+    const tellHow = () => (mail.how = rand.pick(flying.length ? ['ok', 'fail'] : ['ok', 'ok', 'fail', 'hold']));
+
+    for (let step = 0; step < 30; step += 1) {
+      const all = await threads();
+      const open = all.filter((one) => one.status === 'open');
+      const op = all.length === 0 ? 'create' : rand.pick(['create', 'reply', 'reply', 'edit', 'edit', 'edit', 'send', 'handout', 'withdraw', 'agent', 'land']);
+      if (op === 'create' && all.length < 4) {
+        const made = await env.comments.create(env.id, onElement(words(++said)));
+        marks.set(made.messages[0].id, said);
+        log.push(`${step} 新建 话${said}`);
+      } else if (op === 'reply' && open.length) {
+        const one = rand.pick(open);
+        const out = await env.comments.reply(env.id, one.id, words(++said));
+        marks.set(out.messages.at(-1).id, said);
+        log.push(`${step} 回一句 话${said}`);
+      } else if (op === 'agent' && open.length) {
+        const one = rand.pick(open);
+        await env.comments.agentReply(env.id, one.id, '助手的话');
+        for (const message of one.messages) if (marks.has(message.id)) reached.add(marks.get(message.id));
+        log.push(`${step} 助手回 ${one.id.slice(0, 6)}`);
+      } else if (op === 'edit') {
+        const one = rand.pick(all);
+        const mine = one.messages.filter((message) => message.author.kind === 'person');
+        if (!mine.length) continue;
+        const target = rand.pick(mine);
+        const mark = marks.get(target.id);
+        const next = rand.int(5) === 0 ? target.text : words(mark);
+        const locked = reached.has(mark) || flying.some((going) => going.marks.has(mark));
+        const outcome = await edit(one.id, target.id, next).then(() => 'ok', (error) => error.code);
+        assert.equal(outcome, locked && next !== target.text ? 'conflict' : 'ok', `${why()}\n改 话${mark}`);
+        log.push(`${step} 改 话${mark} → ${outcome}`);
+      } else if (op === 'send') {
+        // 内容没变时再点一次发送，共用扣着的那一次投递（不会另发一封）：这里不等它，扣着的线程先不发。
+        const free = open.filter((one) => !flying.some((going) => going.thread === one.id));
+        if (!free.length) continue;
+        const one = rand.pick(free);
+        const how = tellHow();
+        const before = mail.pending.length;
+        const done = send(one.id).then(() => true, () => false);
+        if (how === 'hold') {
+          await waitFor(() => mail.pending.length > before, why());
+          const held = mail.pending.at(-1);
+          flying.push({ thread: one.id, answer: held.answer, done, marks: new Set([...held.letter.matchAll(/话(\d+);/g)].map(([, mark]) => Number(mark))) });
+        } else await done;
+        log.push(`${step} 发 ${one.id.slice(0, 6)}（${how}）`);
+      } else if (op === 'handout' && open.length && !flying.length) {
+        for (const one of open.filter(() => rand.int(2))) await env.comments.enqueue(env.id, { thread: one.id, session: 's1' });
+        mail.how = rand.pick(['ok', 'fail']);
+        const out = await env.comments.handout(env.id, { session: 's1' }).then(() => mail.how, (error) => error.code);
+        log.push(`${step} 一起交 → ${out}`);
+      } else if (op === 'withdraw' && !flying.length) {
+        const { threads: stations } = await env.comments.queue(env.id);
+        const out = Object.values(stations).map((one) => one.round).filter((round) => round?.state === 'delivered');
+        if (!out.length) continue;
+        const round = rand.pick(out);
+        await env.comments.withdraw(env.id, { item: round.item, session: 's1' });
+        log.push(`${step} 撤回 ${round.item.slice(0, 6)}`);
+      } else if (op === 'land' && flying.length) {
+        const going = flying.shift();
+        const told = rand.int(3) > 0;
+        going.answer(told);
+        await going.done;
+        log.push(`${step} 扣着的那封${told ? '送到了' : '没送到'}`);
+      }
+      settle();
+      for (const one of await threads()) {
+        const shown = await env.comments.forView(env.id, one);
+        for (const [at, message] of shown.messages.entries()) {
+          if (!marks.has(message.id)) continue;
+          assert.equal(Boolean(message.sent), reached.has(marks.get(message.id)), `${why()}\n线程 ${one.id} 第 ${at} 句（话${marks.get(message.id)}）`);
+        }
+      }
+    }
+    for (const going of flying) {
+      going.answer(false);
+      await going.done;
+    }
+  }
+});
+
+test('「编辑」给谁：自己的、还没发的；不按显示的名字认', async () => {
+  const { createComments } = await editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' })('editor-kit/src/collab/comments');
+  const comments = createComments({ canComment: () => true, viewerName: () => '你' });
+  await comments.start({ onChange: () => () => {}, list: async () => [] });
+  const mine = { author: { kind: 'person', name: '我' }, text: 'x' };
+  assert.equal(comments.canEdit(mine), true);
+  assert.equal(comments.canEdit({ ...mine, sent: true }), false);
+  assert.equal(comments.canEdit({ ...mine, author: { kind: 'agent', name: '助手' } }), false);
+  comments.store.setState({ self: { id: 'owner', name: '你' } });
+  assert.equal(comments.canEdit({ ...mine, author: { kind: 'person', name: '别的叫法', id: 'owner' } }), true);
+  assert.equal(comments.canEdit({ ...mine, author: { kind: 'person', name: '你', id: 'someone' } }), false);
+});

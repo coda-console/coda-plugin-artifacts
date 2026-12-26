@@ -92,6 +92,35 @@ export async function registerFile(host, state, { session, path, only }) {
   return meta;
 }
 
+/**
+ * 页面上点了一个指向文件的链接：`path` 是页面拼好的相对工作目录的路径（没有 `..`）。页面拼得对不对这里不信，解开链接后自己再判。
+ * 回答 { path（真实路径相对工作目录的）, absolute（真实路径）, format（打得开的格式名，打不开为 null） }。
+ */
+export async function linkedFile(host, { session, path }) {
+  if (typeof path !== 'string' || !path || isAbsolute(path) || path.split('/').includes('..')) throw new BufferError('invalid', '这个路径写得不对');
+  const { checkout } = await workspaceOf(host, session);
+  let real;
+  try {
+    real = await realpath(join(checkout, path));
+  } catch {
+    throw new BufferError('not_found', `没有这个文件：${path}`);
+  }
+  const rel = relative(checkout, real);
+  if (rel === '' || !inside(checkout, real)) throw new BufferError('outside_workspace', `不在工作目录里：${path}`);
+  const found = await stat(real);
+  if (found.isDirectory()) throw new BufferError('not_found', `是文件夹：${path}`);
+  if (!found.isFile()) throw new BufferError('not_found', `不是文件：${path}`);
+  // 和登记一样：按写的路径和真实路径各认一次，都认得且是同一种才算打得开。
+  const [written, actual] = [path, real].map((one) => {
+    try {
+      return formatOf(one).name;
+    } catch {
+      return null;
+    }
+  });
+  return { path: rel.split(sep).join('/'), absolute: real, format: written === actual ? written : null };
+}
+
 /** 文件编号：`checkout` 是真实路径，`rel` 相对它。 */
 export const fileIdOf = (checkout, rel) => sha256(`${checkout}\0${rel}`).slice(0, 24);
 

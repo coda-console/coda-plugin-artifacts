@@ -69,12 +69,16 @@ import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
+import { connect } from './cdp.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
+import { EMBED_CHECKS, embedChecks } from './harness-embed.mjs';
+import { startEmbeds } from './harness-embeds.mjs';
 import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
+import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -125,7 +129,11 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   // 白板的画面（harness-look.mjs）
   ...LOOK_CHECKS,
   ...TOOLS_CHECKS,
+  // 白板里的网页卡片（harness-embed.mjs）
+  ...EMBED_CHECKS,
   ...FIXES_CHECKS,
+  // 对几个字、对一格说一句（harness-words.mjs）
+  ...WORDS_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -209,15 +217,19 @@ const tool = (operation, input) => operations.get(`${operations.has(`${BOARD_KIN
 // Mac 跑法压末尾（HOLD_OVER）：heldTails 数压过几次，releasedTails 记每次放出（{ at, by, pingsInTask }：by 为 'ping'、'event' 是被单独的写出（ping 或事件）放出，
 // 'heartbeat' 是 flushIgnored 时被心跳放出，'end' 是流结束；pingsInTask 是当作同一个宏任务接住的 ping 数）；
 // flushIgnored 为真时压住的只由心跳放出（冲刷块没起作用，之后的事件也没放出它），swallowed 数这样接住过几块；
-// transportRequests 数传输测试的请求；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
+// transportRequests 数传输测试的请求；refuseEdit 时改一句批注的请求回 503（不交给模块），是 Promise 就等它兑现了才回；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
 // holdEntry 时入口地址回答 204（浏览器不换文档，页面留在原处，模拟 Coda 客户端取消了跳回入口），heldEntries 记下挡了几次；
 // refuseForget 时 boards/forget 回答 unavailable（不交给模块，「上次打开」不变）；
 // holdWrite 时写请求先压住（writes 记每个写请求到测试台的时间），releaseWrites() 放开，releaseWrites(true) 改回答 503 丢掉；
 // holdOpen 时 files/open 先不回答（模拟模块请求慢），release() 之后才照常交给模块。
 const net = {
-  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
+  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
+  // 再载入的视图里有没有 window.coda.embed：yes 有；update 是老客户端；no 是访客打开的视图、好友的界面（harness-host.mjs 的 entryHtml）。
+  frames: 'yes',
+  // 隔离框来取网页时先问它：回答 Response 就用它的，null 照常；可以拖着不答。
+  beforeEmbed: async () => null,
   // 最近 12 次写和采纳：{ to（write、commit）, at（到测试台）, answered（回答出去的时间，没回答为 null）, status, body（截到 400 字） }。检查失败时打印。
   sent: [],
   // 版本恢复相关的桩（模块侧另一个分支在加的键，这个分支的模块还没有）：itemsBefore { 线程: [{ round, before, force? }] } 给 /items 的条目补 before（模块自己给了就不动，force 为真的桩盖过它）；
@@ -271,6 +283,10 @@ async function serveService(req, res, url) {
   if (id === 'files' && /^files\/[^/]+\/write$/.test(rest.join('/')) && net.refuseWrite) {
     net.refuseWrite = false;
     return res.writeHead(409, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'too_many_elements', message: '测试台拒收：白板最多 800 个元素' } }));
+  }
+  if (id === 'files' && /^files\/[^/]+\/comments\/edit$/.test(rest.join('/')) && net.refuseEdit) {
+    await net.refuseEdit;
+    return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台丢掉了这一次改' } }));
   }
   if (id === 'files' && /^files\/[^/]+\/write$/.test(rest.join('/'))) {
     net.writes.push(Date.now()); // 写请求到测试台的时间
@@ -363,7 +379,7 @@ async function serveFile(res, origin, path) {
     net.heldEntries += 1;
     return res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
   }
-  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept });
+  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   res.end(body);
 }
@@ -378,6 +394,7 @@ const server = createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       res.write(': open\n\n');
       const handlers = {};
+      embeds.forget();
       view = {
         id: 'harness-view', view: 'board', context: { session: SESSION, args: null }, caller: { local: true }, handlers,
         postMessage: (message) => {
@@ -400,6 +417,7 @@ const server = createServer(async (req, res) => {
         viewPosts.push(params.message);
         await view?.handlers.message?.(params.message);
       }
+      if (method === 'embed') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: embeds.embed(params?.url) }));
       return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: method === 'post' ? {} : null }));
     }
     if (url.pathname === '/log') {
@@ -417,10 +435,19 @@ const server = createServer(async (req, res) => {
 });
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 const ORIGIN = `http://${HOST}:${server.address().port}`;
+const embeds = await startEmbeds({
+  host: HOST,
+  before: (path) => net.beforeEmbed(path),
+  read(path) {
+    const [id, ...rest] = path.split('/');
+    return services.get(id)(new Request(`http://service/${rest.join('/')}`), { caller: { local: true }, signal: new AbortController().signal });
+  },
+});
 
 // ---- Chrome 与 CDP ----
 
 let chrome = null;
+let link = null; // 调试口（cdp.mjs 的 connect）
 let chromeExited = Promise.resolve();
 let finished = false;
 /** Chrome 在 `ms` 内结束了吗。 */
@@ -429,9 +456,11 @@ const chromeEnded = (ms) => Promise.race([chromeExited.then(() => true), sleep(m
 async function cleanup() {
   if (finished) return;
   finished = true;
+  link?.leave();
   // 服务先关，不看 Chrome 退没退。
   server.closeAllConnections();
   server.close();
+  embeds.close();
   // 等 Chrome 至多 5 秒，不退就 SIGKILL，再等 1 秒，之后不管结果往下走。
   if (chrome) {
     chrome.kill();
@@ -459,34 +488,6 @@ const watchdog = setTimeout(async () => {
   await cleanup();
   process.exit(1);
 }, TOTAL_TIMEOUT_MS);
-
-function connect(wsUrl) {
-  const ws = new WebSocket(wsUrl);
-  let seq = 0;
-  const waiting = new Map();
-  const handlers = new Set();
-  ws.addEventListener('message', (event) => {
-    const message = JSON.parse(event.data);
-    if (message.id !== undefined) {
-      const pending = waiting.get(message.id);
-      waiting.delete(message.id);
-      if (message.error) pending?.reject(new Error(`${message.error.message}`));
-      else pending?.resolve(message.result);
-      return;
-    }
-    for (const handler of handlers) handler(message);
-  });
-  return {
-    opened: new Promise((resolve) => ws.addEventListener('open', resolve)),
-    send: (method, params = {}, sessionId) => new Promise((resolve, reject) => {
-      const id = ++seq;
-      waiting.set(id, { resolve, reject });
-      ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
-    }),
-    on: (handler) => handlers.add(handler),
-    close: () => ws.close(),
-  };
-}
 
 // ---- 编辑器改造的检查（vendor/open-artifacts/CHANGES.md）：单独成函数，`h` 是主流程交来的测试台工具（harness()） ----
 
@@ -894,8 +895,8 @@ try {
     });
     chromeExited.then((how) => reject(new Error(`Chrome 提前结束（${how}）：${stderr}`)));
   });
-  const cdp = connect(wsUrl);
-  await cdp.opened;
+  link = await connect(wsUrl, chrome);
+  const cdp = link;
   log(`Chrome：${(await cdp.send('Browser.getVersion')).product}`);
 
   // 每个 target（页面、跨进程的 iframe、Worker）都收集异常和执行上下文。
@@ -903,7 +904,7 @@ try {
   const consoleErrors = [];
   const contexts = [];
   const sessions = new Map();
-  cdp.on(async (message) => {
+  cdp.listeners.add(async (message) => {
     const { method, params, sessionId } = message;
     if (method === 'Target.attachedToTarget') {
       const child = params.sessionId;
@@ -983,7 +984,24 @@ try {
   // （2026-12-12 Chrome 159 下 --ios 大面积不通过的原因是另一回事：模拟像素比让视图的视口只有 130×281，见 setDeviceMetricsOverride 处；开头有自检。）
   // 视图和宿主页同进程时没有自己的会话，照旧发给宿主页。
   const viewInput = () => viewContext.sessionId ?? page;
-  const mouseClick = async ({ x, y }, count = 1) => {
+  /** center、deepCenter 给的点 → 页面里求出那个节点的表达式。 */
+  const aimed = new WeakMap();
+  const aim = (target, x, y) => {
+    const point = { x, y };
+    aimed.set(point, target);
+    return point;
+  };
+  /** 点一下。点是 center、deepCenter、exposed 给的，就先核对那里最上面是它（或它里面的）：被盖住了点下去会点到别的，步骤却可能照样过。 */
+  const mouseClick = async (point, count = 1) => {
+    const { x, y } = point;
+    const target = aimed.get(point);
+    if (target) {
+      let above = null;
+      await until('点得到', async () => {
+        above = await evaluate(viewContext, `(() => { const node = ${target}, hit = ${HIT}(${x}, ${y}); for (let one = hit; one; one = one.parentNode ?? one.host) if (one === node) return null; return (hit?.outerHTML ?? '没有节点').slice(0, 200); })()`);
+        return above === null;
+      }, 3000).catch((error) => { throw above === null ? error : new Error(`${target} 被盖住了，点不到：最上面是 ${above}`); });
+    }
     const mouse = (type, clickCount) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount }, viewInput());
     await mouse('mouseMoved', 0);
     for (let n = 1; n <= count; n++) {
@@ -991,7 +1009,7 @@ try {
       await mouse('mouseReleased', n);
     }
   };
-  /** 用真实的鼠标事件按住 `from` 拖过 (dx, dy)。 */
+  /** 用真实的鼠标事件按住 `from` 拖过 (dx, dy)。路上别经过接鼠标的跨进程框（选中了的网页卡片）：这里的鼠标不认指针捕获，会被框接走。 */
   const mouseDrag = async (from, dx, dy, steps = 8) => {
     const mouse = (type, x, y) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }, viewInput());
     await mouse('mouseMoved', from.x, from.y);
@@ -1021,10 +1039,23 @@ try {
       await new Promise((done) => requestAnimationFrame(done));
     }
   })()`);
-  /** `selector` 的中心，停稳之后的。 */
+  /** `selector` 的中心，停稳之后的。拿去点时 mouseClick 会核对最上面是它。 */
   const center = async (selector) => {
-    const [x, y, width, height] = await settledRect(`document.querySelector(${JSON.stringify(selector)})`);
-    return { x: x + width / 2, y: y + height / 2 };
+    const target = `document.querySelector(${JSON.stringify(selector)})`;
+    const [x, y, width, height] = await settledRect(target);
+    return aim(target, x + width / 2, y + height / 2);
+  };
+  /** `selector` 露在外面的一点（停稳之后，离中心最近的）：白板上的东西可以互相压着，中心不一定是它。 */
+  const exposed = async (selector) => {
+    const target = `document.querySelector(${JSON.stringify(selector)})`;
+    const [x, y, width, height] = await settledRect(target);
+    const spot = await evaluate(viewContext, `(() => {
+      const node = ${target}, spots = [];
+      for (let i = 1; i < 10; i += 1) for (let j = 1; j < 10; j += 1) spots.push({ x: ${x} + ${width} * i / 10, y: ${y} + ${height} * j / 10, far: Math.hypot(i - 5, j - 5) });
+      return spots.sort((a, b) => a.far - b.far).find((one) => node.contains(${HIT}(one.x, one.y))) ?? null;
+    })()`);
+    if (!spot) throw new Error(`${selector} 整个被盖住了，没有一处点得到`);
+    return aim(target, spot.x, spot.y);
   };
   /**
    * 每 `every` 毫秒（默认 100）看一次 `probe()`，回答第一个为真的结果；`ms` 内（默认 10 秒，平时几百毫秒内就成立）一直不成立就抛错，
@@ -1064,12 +1095,14 @@ try {
       results.push({ id, label, ms: 0, status: 'skipped', detail: `等「${SKIPPED.get(id)}」搬过来再改` });
       return;
     }
+    if (cdp.lost) throw cdp.lost;
     const started = Date.now();
     doing = { id, started };
-    const result = await run().then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
+    const result = await cdp.during(run()).then((detail) => ({ status: 'pass', detail }), (error) => ({ status: 'fail', detail: `没跑完：${error.message}` }));
     doing = null;
     results.push({ id, label, ms: Date.now() - started, ...result });
     if (ONLY || result.status !== 'pass') console.log(`${result.status === 'pass' ? '·' : '×'} ${id} ${Date.now() - started} 毫秒${result.status === 'pass' ? '' : `：${result.detail}`}`);
+    if (cdp.lost) throw new Error(`停在第 ${results.length} 项 ${id}，后面的没跑：${cdp.lost.message}`);
   };
 
   // 模块和文件里的白板：模块用它的函数接口读（buffer.snapshot），文件直接读盘。
@@ -1139,7 +1172,7 @@ try {
   };
   /** 在界面外框上点东西用的。 */
   const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, tool, IOS });
-  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView });
+  await boardChromeSteps({ evaluate, view: () => viewContext, step, until, sleep, mouseClick, mouseDrag, center, exposed, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView });
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
   await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
   await reloadView();
@@ -1539,11 +1572,12 @@ try {
   const deepText = (selector) => evaluate(viewContext, `${DEEP}(${JSON.stringify(selector)}).map((node) => node.innerText).join('\\n')`);
   /** 第一个匹配的节点的中心，等它停稳（卡片弹出、展开有动画）、大小不为零。 */
   const deepCenter = async (selector) => {
+    const target = `${DEEP}(${JSON.stringify(selector)})[0]`;
     const rect = await until(`${selector} 停稳`, async () => {
-      const now = await settledRect(`${DEEP}(${JSON.stringify(selector)})[0]`);
+      const now = await settledRect(target);
       return now[2] > 0 && now[3] > 0 && now;
     });
-    return { x: rect[0] + rect[2] / 2, y: rect[1] + rect[3] / 2 };
+    return aim(target, rect[0] + rect[2] / 2, rect[1] + rect[3] / 2);
   };
   /** 往 `selector` 的输入框里打字：点它，打字，等字出现在框里。 */
   const typeInto = async (selector, text) => {
@@ -1989,8 +2023,8 @@ try {
   });
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
-    evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, deepCenter, deepHas, deepText, DEEP, cdp, page,
-    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), results, WORKSPACE, bridgeCopies, bridgeOpens, personVersion: () => personVersion, viewInput,
+    evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, exposed, deepCenter, deepHas, deepText, DEEP, cdp, page,
+    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
     hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
@@ -2010,7 +2044,9 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('proposal'))) await proposalChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('look'))) await lookChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('tools'))) await toolsChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
   if (ONLY) {
     cdp.close();
     throw new OnlyDone();
@@ -2864,10 +2900,10 @@ try {
     detail: oaShellMessages.length ? JSON.stringify(oaShellMessages).slice(0, 500) : '宿主页没有收到 openArtifacts 消息',
   });
   const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
-  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
-  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
-  // 这几份用到才载入（面板只拨几个控件时按行、按元素归属），没载入不算缺。
-  const ON_DEMAND = ['proposal/reach', 'text/diff', 'text/origin'].map((name) => `/view/lib/${name}.mjs`);
+  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引），指着几个字的算法（capabilities/words.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
+  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', ...['anchor', 'compare', 'diff', 'fuzzy'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
+  // 这几份用到才载入（面板只拨几个控件时按行、按元素归属；点链接换到一篇文档时的文档那几份），没载入不算缺。
+  const ON_DEMAND = ['proposal/reach', 'proposal/kits/markdown', ...['marks', 'merge', 'origin', 'sync', 'title'].map((name) => `text/${name}`)].map((name) => `/view/lib/${name}.mjs`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p) && !ON_DEMAND.includes(p));
   const sharedLoaded = SHARED.every((path) => requests.includes(path));
   results.push({
@@ -2903,6 +2939,6 @@ const failedCritical = CRITICAL.filter((id) => !SKIPPED.has(id)).filter((id) => 
 const failed = results.filter((r) => r.status === 'fail').map((r) => r.id);
 const notRun = failedCritical.filter((id) => !results.some((r) => r.id === id));
 if (notRun.length) log(`\n没跑到：${notRun.join('、')}`);
-if (failedCritical.length || results.find((r) => r.id === 'cdp-exceptions')?.status === 'fail') exitCode = 1;
+if (link?.lost || failedCritical.length || results.find((r) => r.id === 'cdp-exceptions')?.status === 'fail') exitCode = 1;
 log(`\n结果：${results.filter((r) => r.status === 'pass').length} 通过，${failed.length} 不通过${failed.length ? `（${failed.join('、')}）` : ''}，${results.filter((r) => r.status === 'unverified').length} 未验证，${results.filter((r) => r.status === 'info').length} 记录`);
 process.exit(exitCode);

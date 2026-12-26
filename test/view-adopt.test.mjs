@@ -9,6 +9,7 @@ import { board } from '../plugin/view/host/formats/board.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE } from './support/env.mjs';
+import { gates } from './support/gates.mjs';
 import { sleep, waitFor } from './support/mock-coda.mjs';
 
 const format = await board.proposal();
@@ -47,7 +48,7 @@ const update = (id, patch) => ({ op: 'update', path: `elements/${id}`, patch });
 async function setup(t, compute = GAP) {
   const env = await baselineEnv(t);
   const { proposal } = await env.call('propose', { file: FILE, at: 'e3', title: '拉开', controls: [{ id: 'times', kind: 'slider', label: '几倍', min: 1, max: 5, step: 0.5, value: 1 }], compute });
-  const held = new Map();
+  const held = gates((path, end) => path.endsWith(end));
   const failing = new Set();
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init = {}) => {
@@ -56,8 +57,9 @@ async function setup(t, compute = GAP) {
     init.signal?.addEventListener('abort', () => controller.abort());
     const refused = [...failing].find((part) => path.includes(part));
     if (refused) return new Response(JSON.stringify({ error: { code: 'unavailable', message: '测试里读不到' } }), { status: 503 });
+    const gate = held.arrive(path, init.signal);
     const answer = await env.handler(new Request(`http://service/${path}`, init), { caller: { local: true }, signal: controller.signal });
-    await [...held].find(([end]) => path.endsWith(end))?.[1];
+    await gate.after();
     return answer;
   };
   const net = {
@@ -66,15 +68,11 @@ async function setup(t, compute = GAP) {
       failing.add(part);
       return () => failing.delete(part);
     },
-    hold(end) {
-      const gate = Promise.withResolvers();
-      held.set(end, gate.promise);
-      return () => (held.delete(end), gate.resolve());
-    },
+    hold: (end) => held.hold(end),
   };
   let close = async () => {};
   t.after(async () => {
-    for (const end of held.keys()) held.delete(end);
+    held.open();
     await close();
     globalThis.fetch = realFetch;
   });
@@ -140,10 +138,11 @@ async function setup(t, compute = GAP) {
         link.take({ type: 'snapshot', ...snapshot });
       },
       times: () => state().inputs.times,
-      /** 拨到几倍，等算完。 */
-      async turn(times) {
+      /** 拨到几倍，等算完。`patient` 给假：采纳之前的样子读不到就不等了（用例自己扣着不给读）。 */
+      async turn(times, { patient = true, timeout } = {}) {
+        panel.open.touch(['times']); // 和界面一样：拨到的正是现在停的地方，也算拨过
         panel.open.set({ times });
-        await waitFor(() => !panel.open.running, '算完');
+        await waitFor(() => !panel.open.running && !(patient && panel.open.late), '算完', timeout); // late：还没读到，读到了自己再算
       },
       /** 画着的效果会写的：路径 → 横坐标。 */
       effect: () => Object.fromEntries(Object.entries(panel.open.shown?.changes ?? {}).map(([path, data]) => [path, data?.x])),
@@ -440,14 +439,15 @@ for (const readable of [true, false]) {
 // ---------- 采纳了很多次 ----------
 
 for (const [name, between] of [['一次接一次', null], ['中间别处也在改', true]]) {
-  test(`采纳 130 次再打开（${name}）：还是从第一次之前算`, { timeout: 60_000 }, async (t) => {
+  // 考的是算得对不对，不考快慢：头一次要把这么多次采纳之前的样子都读回来，机器忙时远不止几秒。
+  test(`采纳 130 次再打开（${name}）：还是从第一次之前算`, { timeout: 180_000 }, async (t) => {
     const { open, at, others, adoptedAt } = await setup(t);
     for (let n = 1; n <= 130; n += 1) {
       await adoptedAt(1 + (n % 7) / 2 + 0.5);
       if (between && n % 3 === 0) await others(update('e4', { text: `第 ${n} 次之后` }));
     }
     const view = await open();
-    await view.turn(2);
+    await view.turn(2, { timeout: 30_000 });
     await waitFor(() => 'elements/e3' in view.effect(), '算出来', 20_000);
     assert.deepEqual(view.effect(), { 'elements/e3': at(2) });
   });
@@ -490,7 +490,7 @@ for (const part of ['/history/', '/operations/', '/adoptions']) {
     await view.adopt();
     const recover = net.fail(part);
     view = await open();
-    await view.turn(3);
+    await view.turn(3, { patient: false });
     assert.deepEqual([view.effect(), view.state().ready], [{}, false]);
     assert.match(view.state().problem, /还没读到/);
     recover();

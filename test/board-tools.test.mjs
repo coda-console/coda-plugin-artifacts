@@ -110,12 +110,12 @@ test('有图层的图多一颗图层；选中一层时条换成这一层的', ()
   assert.deepEqual(layer.tools.flat().map((item) => item.disabled === true), [false, true, false, false, false]);
 });
 
-test('打字时换成打字用的几颗，没有说一句；格子里多行列', () => {
+test('打字时换成打字用的几颗，最后还是「说一句」；格子里多行列', () => {
   for (const what of ['note', 'shape', 'text']) {
     const made = bar([sample(what, 'a')], ['a'], { editing: { kind: 'element', id: 'a' }, typed: TYPED });
     assert.equal(made.face(true), 'bold italic list link text color', what);
     assert.equal(made.layer('text'), 'size size-px text-align', '条上有的不再摆一遍');
-    assert.equal(made.say, undefined);
+    assert.ok(made.say, what);
     assert.equal(made.tools[0][0].on, true, '粗体看正在打的地方');
   }
   const cell = (row) => bar([sample('table', 'a')], ['a'], { editing: { kind: 'cell', id: 'a', row, col: 'c1' }, typed: { ...TYPED, canList: false } });
@@ -123,6 +123,14 @@ test('打字时换成打字用的几颗，没有说一句；格子里多行列',
   assert.equal(cell('r2').layer('color'), 'fill cell-fill heat-cols heat-rows');
   assert.equal(cell('r1').layer('color'), 'fill heat-cols', '表头那一行没有单元格颜色和行热力图');
   assert.ok(bar([sample('note', 'a')], ['a'], { editing: { kind: 'element', id: 'a' } }).tools[0].slice(0, 2).every((act) => act.disabled), '还没落进去时粗斜是灰的');
+});
+
+test('右键、长按一格有「在这里说一句」，说的是那一格', () => {
+  const made = bar([sample('table', 'a')], ['a']);
+  const cell = { table: 'a', row: 'r2', col: 'c1' };
+  const rows = checkRows(itemMenu(snapshot([sample('table', 'a')], ['a']), made.hand, null, cell), 'table');
+  assert.deepEqual(pressAll(rows, made.hand).filter((one) => one.do === 'say'), [{ do: 'say', at: null, cell }]);
+  assert.ok(!idsOf(itemMenu(snapshot([sample('table', 'a')], ['a']), made.hand, null, null)).includes('say'), '不在格子上没有');
 });
 
 test('不该出条的时候不出', () => {

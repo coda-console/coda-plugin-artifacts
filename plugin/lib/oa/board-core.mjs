@@ -232,8 +232,8 @@ function svgTextToBase64DataUrl(src) {
     return void 0;
   }
   const dataUrl = `data:image/svg+xml;base64,${btoa(binary)}`;
-  const decoded = decodeSvgDataUrl(dataUrl, true);
-  const result = decoded === void 0 || typeof checkSvgSource(decoded) === "string" ? void 0 : dataUrl;
+  const decoded2 = decodeSvgDataUrl(dataUrl, true);
+  const result = decoded2 === void 0 || typeof checkSvgSource(decoded2) === "string" ? void 0 : dataUrl;
   svgTextCache.set(src, result);
   return result;
 }
@@ -344,6 +344,60 @@ const COMMENT_HEADER = "[Artifact comment sent to agent]";
 const REQUEST_HEADER = "[Artifact edit request sent to agent]";
 const TASK_HEADER = "[Artifact task finished]";
 const WAKE_HANDOFF_PREFIX = "[Open Artifacts] ";
+const MAX_LINK_CHARS = 2048;
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+const UNSEEN = /[\p{Cc}\p{Cf}\u2028\u2029]/u;
+const SPACE$1 = /\s/u;
+const decoded = (text) => {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return void 0;
+  }
+};
+function webLink(url) {
+  if (SPACE$1.test(url) || !/^https?:\/\/[^/?#]/i.test(url)) return void 0;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname !== "" && parsed.username === "" && parsed.password === "" ? { kind: "web", url } : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function mailLink(url) {
+  const address = decoded(url.slice("mailto:".length).split("?")[0]);
+  if (address === void 0 || !/^[^\s@]+@[^\s@]+$/u.test(address) || UNSEEN.test(address)) return void 0;
+  return { kind: "mail", url, address };
+}
+function fileLink(text) {
+  if (text.startsWith("/") || text.includes("\\")) return void 0;
+  const cut = text.search(/[?#]/);
+  const written = cut < 0 ? text : text.slice(0, cut);
+  if (written === "") return void 0;
+  const segments = [];
+  for (const part of written.split("/")) {
+    if (part === "." || part === ".." || part === "") {
+      segments.push(part);
+      continue;
+    }
+    const name = decoded(part);
+    if (name === void 0 || name === "." || name === ".." || /[/\\]/.test(name) || UNSEEN.test(name)) return void 0;
+    segments.push(name);
+  }
+  const hash = text.indexOf("#");
+  const fragment = hash < 0 ? "" : text.slice(hash + 1);
+  return { kind: "file", path: segments.join("/"), ...fragment === "" ? {} : { fragment } };
+}
+function parseLink(href) {
+  if (typeof href !== "string") return void 0;
+  const text = href.trim();
+  if (text === "" || text.length > MAX_LINK_CHARS || UNSEEN.test(text)) return void 0;
+  if (text.startsWith("#")) return text.length > 1 ? { kind: "anchor", fragment: text.slice(1) } : void 0;
+  if (/^https?:/i.test(text)) return webLink(text);
+  if (/^coda:/i.test(text)) return /^coda:\/\/[a-z][a-z0-9-]*\/[^\s]+$/i.test(text) ? { kind: "coda", url: text } : void 0;
+  if (/^mailto:/i.test(text)) return mailLink(text);
+  return SCHEME.test(text) ? void 0 : fileLink(text);
+}
 const ARTIFACT_ACTIONS = ["quickstart", "list", "publish", "read", "open", "call", "adopt", "import", "delete", "share"];
 const DATA_ACTIONS = ["get", "list", "query", "set", "update", "delete", "str_replace", "batch"];
 const COMMENTS_ACTIONS = ["read", "reply", "resolve", "reopen", "wait"];
@@ -696,11 +750,20 @@ function normalizeArtifactAddress(href) {
   const parts = artifactAddressParts(href);
   return parts === void 0 ? void 0 : artifactAddress(parts.artifact, parts.place);
 }
+function otherLink(href) {
+  const target = parseLink(href);
+  return target?.kind === "coda" || target?.kind === "mail" || target?.kind === "file" ? target : void 0;
+}
+function normalizeOtherLink(href, maxChars) {
+  if (typeof href !== "string" || otherLink(href) === void 0) return void 0;
+  const written = href.trim();
+  return written.length <= maxChars ? written : void 0;
+}
 function normalizeLinkHref(href) {
-  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_LINK_HREF_CHARS);
+  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_LINK_HREF_CHARS) ?? normalizeOtherLink(href, MAX_LINK_HREF_CHARS);
 }
 function normalizeImageHref(href) {
-  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_IMAGE_HREF_CHARS);
+  return normalizeElementAnchor(href) ?? normalizeArtifactAddress(href) ?? normalizeHttpUrl(href, MAX_IMAGE_HREF_CHARS) ?? normalizeOtherLink(href, MAX_IMAGE_HREF_CHARS);
 }
 function isArtifactLink(href) {
   return normalizeArtifactAddress(href) !== void 0;
@@ -722,7 +785,7 @@ function normalizeLinkFields(input) {
   return {
     href,
     ...title !== "" ? { title } : {},
-    ...isLinkKind(kind) ? { kind } : isArtifactLink(href) ? {} : { kind: "web" }
+    ...isLinkKind(kind) ? { kind } : isArtifactLink(href) || otherLink(href) !== void 0 ? {} : { kind: "web" }
   };
 }
 const EMOJI_ROWS = {
@@ -2073,20 +2136,20 @@ function scrubExportLinks(text) {
   return text.replace(/\S+/g, (word) => {
     const clean = withoutShareKeys(word);
     if (!/[%&]/.test(clean)) return clean;
-    let decoded = clean;
+    let decoded2 = clean;
     for (let round2 = 0; round2 < 8; round2++) {
-      const next = decoded.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) => {
+      const next = decoded2.replace(/(?:%[0-9a-f]{2})+/gi, (bytes) => {
         try {
           return decodeURIComponent(bytes);
         } catch {
           return bytes;
         }
       }).replace(/&#(?:x([0-9a-f]{1,6})|(\d{1,7}));/gi, (_, hex, decimal) => String.fromCodePoint(Math.min(1114111, hex ? parseInt(hex, 16) : Number(decimal)))).replace(/&amp;/gi, "&");
-      if (decoded === next) break;
-      decoded = next;
+      if (decoded2 === next) break;
+      decoded2 = next;
     }
-    const scrubbed = withoutShareKeys(decoded);
-    return scrubbed === decoded ? clean : scrubbed;
+    const scrubbed = withoutShareKeys(decoded2);
+    return scrubbed === decoded2 ? clean : scrubbed;
   });
 }
 function boardFileJsonReplacer(_key, value) {
@@ -3690,6 +3753,7 @@ function decodePoints$1(values, start = 0, count = values.length - start >> 1) {
   for (let index = 0; index < count; index++) points[index] = [values[start + index * 2], values[start + index * 2 + 1]];
   return points;
 }
+const TEXT_RUN_SEPARATOR = "﷕";
 const ARROW_JOINER = "‌";
 const ARROW_TEXT_TRANSFORM = {
   find: "(?<!<)<?(?<![-\\u2013\\u2014])[-\\u2013\\u2014]+(?:>(?!>)|(?![-\\u2013\\u2014\\d>]))",
@@ -3698,10 +3762,27 @@ const ARROW_TEXT_TRANSFORM = {
   never: /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/
 };
 const TEXT_TRANSFORMS = [ARROW_TEXT_TRANSFORM];
-new RegExp(
+const MARKDOWN_ARROW_PATTERN = new RegExp(
   "(?<!`)(`+)(?!`)[^]*?(?<!`)\\1(?!`)|`[^]*|\\]\\([^)\\s]*\\)?|https?:\\/\\/\\S+|<!--[^]*?(?:-->|$)" + TEXT_TRANSFORMS.map((transform) => `|(${transform.find})`).join(""),
   "g"
 );
+function drawTextArrows(text, onDraw, context = text) {
+  const allowed = TEXT_TRANSFORMS.map((transform) => transform.never?.test(context) !== true);
+  return text.replace(MARKDOWN_ARROW_PATTERN, (token, ...groups) => {
+    const ruleIndex = TEXT_TRANSFORMS.findIndex((_, index) => groups[index + 1] !== void 0);
+    const rule = allowed[ruleIndex] === true ? TEXT_TRANSFORMS[ruleIndex] : void 0;
+    const drawn = rule?.draw(token) ?? "";
+    const offset = groups[TEXT_TRANSFORMS.length + 1];
+    if (rule === void 0 || drawn === "" || typeof offset !== "number") return token;
+    return drawn;
+  });
+}
+function drawArrowsInLines(text, context) {
+  return text.split("\n").map((line) => drawTextArrows(line, void 0, context ?? line)).join("\n");
+}
+function dropArrowJoiners(text) {
+  return text.replace(/(.)\u200C(?=(.))/gu, (whole, before, after) => drawTextArrows(before + after) === before + after ? whole : before);
+}
 const SIDES = ["top", "bottom", "left", "right"];
 const SHAPES = ["level", "Z", "U", "loop", "corner", "four"];
 const NO_SIDE = 255;
@@ -4035,7 +4116,270 @@ function arrowGeometry(arrow, board, layoutBox) {
   const { record, bends } = encodeArrowOn(geom, arrow, plan.sides);
   return decodeGeometry(geom.handle.geometry(record, bends, plan.exits[0], plan.exits[1], plan.stagger), 0);
 }
+const TEXT_LINK_PATTERN = /^(?:https?:\/\/[^\s)[]*|#element=[A-Za-z0-9_.~:@+-]{1,40}|open-artifacts?:\/\/artifact\/art_[0-9a-z]{10,40}(?:#[A-Za-z0-9_.~:@+\-=&%/]{1,200})?)$/;
+function isTextLinkTarget(href) {
+  if (TEXT_LINK_PATTERN.test(href)) return true;
+  const kind = /[\s)[]/.test(href) ? void 0 : parseLink(href)?.kind;
+  return kind === "coda" || kind === "mail" || kind === "file";
+}
+const INLINE_MARKDOWN_PATTERN = /(\*\*\*([^*]+)\*\*\*)|(\*\*([^*]+)\*\*)|(\*([^*]+)\*)|(\[([^\][]+)\]\(([^)\s[]+)\))/g;
+const MARKDOWN_ESCAPABLE_CHARACTERS = "*`[]\\";
+const MARKDOWN_ESCAPE_SENTINEL_PATTERN = /[\uFDD0-\uFDD4]/g;
+const FIRST_ESCAPE_SENTINEL = 64976;
+const MARKDOWN_LINK_PATTERN = /\[[^\][]+\]\(([^)\s[]+)\)/g;
+function encodeMarkdownEscapes(text) {
+  return text.replace(MARKDOWN_ESCAPE_SENTINEL_PATTERN, "").replace(/\\([*`[\]\\])/g, (_, char) => String.fromCharCode(FIRST_ESCAPE_SENTINEL + MARKDOWN_ESCAPABLE_CHARACTERS.indexOf(char)));
+}
+function decodeMarkdownEscapes(text, keepBackslash = false) {
+  return text.replace(MARKDOWN_ESCAPE_SENTINEL_PATTERN, (sentinel) => (keepBackslash ? "\\" : "") + (MARKDOWN_ESCAPABLE_CHARACTERS[sentinel.charCodeAt(0) - FIRST_ESCAPE_SENTINEL] ?? ""));
+}
+function escapeInlineMarkdown(text) {
+  return text.replace(/[*`[\]\\]/g, "\\$&");
+}
+function markdownLinkUrls(text) {
+  const urls = /* @__PURE__ */ new Set();
+  for (const match of text.matchAll(MARKDOWN_LINK_PATTERN)) if (match[1] !== void 0 && isTextLinkTarget(match[1])) urls.add(match[1]);
+  return urls;
+}
+function codeSpanText(text, span) {
+  if (span.to - span.from > 2 && text.charCodeAt(span.from) === 32 && text.charCodeAt(span.to - 1) === 32) {
+    let from = span.from;
+    while (from < span.to && text.charCodeAt(from) === 32) from++;
+    let to = span.to - 1;
+    while (to > from && text.charCodeAt(to) === 32) to--;
+    if (from < span.to && (text.charCodeAt(from) === 96 || text.charCodeAt(to) === 96)) return text.slice(span.from + 1, span.to - 1);
+  }
+  return text.slice(span.from, span.to);
+}
+function createCodeSpanScanner(text) {
+  const runStarts = [];
+  const runLengths = [];
+  for (let index = 0; index < text.length; ) {
+    if (text.charCodeAt(index) !== 96) {
+      index++;
+      continue;
+    }
+    let end = index;
+    while (end < text.length && text.charCodeAt(end) === 96) end++;
+    runStarts.push(index);
+    runLengths.push(end - index);
+    index = end;
+  }
+  const closers = Array(runStarts.length).fill(-1);
+  const nextOfLength = /* @__PURE__ */ new Map();
+  for (let run2 = runStarts.length - 1; run2 >= 0; run2--) {
+    closers[run2] = nextOfLength.get(runLengths[run2]) ?? -1;
+    nextOfLength.set(runLengths[run2], run2);
+  }
+  let run = 0;
+  return (from) => {
+    for (; run < runStarts.length; run++) {
+      const start = runStarts[run];
+      if (start < from) continue;
+      const closer = closers[run];
+      if (closer < 0) continue;
+      const length = runLengths[run];
+      return { start, end: runStarts[closer] + length, from: start + length, to: runStarts[closer] };
+    }
+    return void 0;
+  };
+}
+function tokenizeInlineMarkdown(input, options) {
+  const tokens = [];
+  const text = encodeMarkdownEscapes(input);
+  const nextCodeSpan = createCodeSpanScanner(text);
+  let match;
+  let index = 0;
+  while (index < text.length) {
+    const code = nextCodeSpan(index);
+    if (match === void 0 || match !== null && match.index < index) {
+      INLINE_MARKDOWN_PATTERN.lastIndex = index;
+      match = INLINE_MARKDOWN_PATTERN.exec(text);
+    }
+    if (match === null && code === void 0) {
+      tokens.push({ kind: "text", text: text.slice(index) });
+      break;
+    }
+    if (code !== void 0 && (match === null || code.start < match.index)) {
+      if (code.start > index) tokens.push({ kind: "text", text: text.slice(index, code.start) });
+      tokens.push({ kind: "code", text: codeSpanText(text, code) });
+      index = code.end;
+      continue;
+    }
+    const found = match;
+    if (found.index > index) tokens.push({ kind: "text", text: text.slice(index, found.index) });
+    if (found[2] !== void 0) tokens.push({ kind: "bolditalic", text: found[2] });
+    else if (found[4] !== void 0) tokens.push({ kind: "bold", text: found[4] });
+    else if (found[6] !== void 0) tokens.push({ kind: "italic", text: found[6] });
+    else if (found[8] !== void 0 && found[9] !== void 0)
+      if (isTextLinkTarget(found[9]) && (options?.linksTo === void 0 || options.linksTo.has(text === input ? found[9] : decodeMarkdownEscapes(found[9]))))
+        tokens.push({ kind: "link", text: found[8], href: found[9] });
+      else tokens.push({ kind: "text", text: found[0] });
+    index = found.index + found[0].length;
+  }
+  const merged = [];
+  for (const token of tokens) {
+    const last = merged[merged.length - 1];
+    if (token.kind === "text" && last?.kind === "text") last.text += token.text;
+    else merged.push(token);
+  }
+  if (text !== input)
+    for (const token of merged) {
+      token.text = decodeMarkdownEscapes(token.text, token.kind === "code");
+      if (token.kind === "link") token.href = decodeMarkdownEscapes(token.href);
+    }
+  {
+    const parts = drawArrowsInLines(merged.map((token) => token.kind === "code" ? "" : token.text).join(TEXT_RUN_SEPARATOR), input).split(TEXT_RUN_SEPARATOR);
+    if (parts.length === merged.length) merged.forEach((token, at) => void (token.kind !== "code" && (token.text = parts[at] ?? token.text)));
+  }
+  return merged;
+}
+const BULLET_LINE_PATTERN = /^ *[-•*] (.*)$/;
+const NUMBERED_LINE_PATTERN = /^ *(\d{1,3})\. (.*)$/;
+const ESCAPED_LIST_MARKER_PATTERN = /^( *(?:\d{1,3})?)\\([-•.](?= ))/;
+function parseNoteBlocks(text, options) {
+  const blocks = [];
+  const listsEnabled = options?.lists !== false;
+  for (const line of text.replace(/\u00A0/g, " ").replace(/[\uFDD0-\uFDD4]/g, "").replace(/\n$/, "").split("\n")) {
+    const lastBlock = blocks[blocks.length - 1];
+    const bulletMatch = listsEnabled ? BULLET_LINE_PATTERN.exec(line) : null;
+    const numberMatch = bulletMatch !== null || !listsEnabled ? null : NUMBERED_LINE_PATTERN.exec(line);
+    if (bulletMatch !== null) {
+      if (lastBlock?.kind === "ul") lastBlock.items.push(bulletMatch[1] ?? "");
+      else blocks.push({ kind: "ul", items: [bulletMatch[1] ?? ""] });
+    } else if (numberMatch !== null) {
+      if (lastBlock?.kind === "ol") lastBlock.items.push(numberMatch[2] ?? "");
+      else blocks.push({ kind: "ol", start: Number(numberMatch[1]), items: [numberMatch[2] ?? ""] });
+    } else blocks.push({ kind: "p", text: listsEnabled ? line.replace(ESCAPED_LIST_MARKER_PATTERN, "$1$2") : line });
+  }
+  return blocks;
+}
+const BASE_TEXT_PROFILE = { marks: "on", lists: true, lines: "many", cap: MAX_TEXT_CHARS };
+const BLOCK_TEXT_PROFILE = {
+  ...BASE_TEXT_PROFILE,
+  keys: { Return: "line", "Shift+Return": "line", "Alt+Return": "line", "Mod+Return": "next", Tab: "indent", Escape: "end" }
+};
+const TEXT_PROFILES = {
+  note: BLOCK_TEXT_PROFILE,
+  block: BLOCK_TEXT_PROFILE,
+  text: BLOCK_TEXT_PROFILE,
+  cell: {
+    ...BASE_TEXT_PROFILE,
+    keys: { Return: "host", "Shift+Return": "line", "Alt+Return": "line", "Mod+Return": "host", Tab: "host", Escape: "host", Menu: "host" }
+  },
+  title: { marks: "kept", lists: false }
+};
+const DEFAULT_TEXT_PROFILE = TEXT_PROFILES.block;
 const MAX_LIST_INDENT_LEVEL = 4;
+function pushListIndent(stack, indent) {
+  while (stack.length > 0 && stack[stack.length - 1] > indent) stack.pop();
+  if (stack.length === 0 || stack[stack.length - 1] < indent && stack.length <= MAX_LIST_INDENT_LEVEL) stack.push(indent);
+  return stack.length - 1;
+}
+function flattenListIndents(text) {
+  const stack = [];
+  const levels = [];
+  const flat = text.replace(/\r\n?/g, "\n").split("\n").map((line) => {
+    const indent = /^([ \u00A0]*)(?:[-•*]|\d{1,3}\.)[ \u00A0]/.exec(line)?.[1]?.length;
+    if (indent === void 0 || indent > 0 && stack.length === 0) {
+      stack.length = 0;
+      levels.push(0);
+      return line;
+    }
+    levels.push(pushListIndent(stack, indent));
+    return line.slice(indent);
+  }).join("\n");
+  return { flat, levels };
+}
+function linkTargetsInText(text) {
+  return new Set([...markdownLinkUrls(text)].flatMap((href) => [href, unescapeMarkdownChars(href)]));
+}
+function normalizeTextForProfile(text, profile) {
+  const normalized = text.replace(/\r\n?/g, "\n").replace(/\u00A0/g, " ").replace(/[\uFDD0-\uFDD4]/g, "");
+  const unmarked = profile.marks === "off" ? escapeInlineMarkdown(normalized) : normalized;
+  return !profile.lists ? unmarked : unmarked.replace(/(?<=^|\n)( +)(?:([-•*])|(\d{1,3})\.)(?= )/g, (_, indent, bullet, number) => indent + (bullet !== void 0 ? "\\" + bullet : String(number) + "\\."));
+}
+function parseTextRows(text, profile) {
+  const { flat, levels } = !profile.lists ? { flat: text, levels: [] } : flattenListIndents(text);
+  const normalized = normalizeTextForProfile(flat, profile);
+  const lines = normalized.split("\n");
+  let rowIndex = 0;
+  const makeRow = (kind, rowText) => ({
+    kind,
+    n: kind === "ol" ? Number.parseInt(lines[rowIndex] ?? "", 10) : 0,
+    level: levels[rowIndex++] ?? 0,
+    text: rowText
+  });
+  return {
+    given: normalized,
+    rows: parseNoteBlocks(normalized, profile).flatMap((block) => block.kind === "p" ? [makeRow("p", block.text)] : block.items.map((item) => makeRow(block.kind, item)))
+  };
+}
+function nestListRows(rows) {
+  const blocks = [];
+  const openLists = [];
+  rows.forEach((row, index) => {
+    if (row.kind === "p") {
+      openLists.length = 0;
+      blocks.push({ kind: "p", row: index, text: row.text });
+      return;
+    }
+    openLists.length = Math.min(openLists.length, row.level + 1);
+    let list = openLists[row.level];
+    if (list === void 0 || list.kind !== row.kind || row.kind === "ol" && row.n !== list.start + list.items.length) {
+      list = { kind: row.kind, start: row.n, items: [] };
+      (openLists[row.level - 1]?.items.at(-1)?.lists ?? blocks).push(list);
+      openLists[row.level] = list;
+    }
+    list.items.push({ row: index, text: row.text, lists: [] });
+  });
+  return blocks;
+}
+const BULLET_MARKS = ["•", "◦", "▪︎"];
+function rowsWithMarks(rows) {
+  return rows.map((row) => ({
+    mark: row.kind === "p" ? "" : row.kind === "ul" ? BULLET_MARKS[row.level] ?? BULLET_MARKS[2] : String(row.n) + ".",
+    level: row.level,
+    text: row.text
+  }));
+}
+function trailingNewlineOf(text) {
+  return normalizeTextForProfile(text, TEXT_PROFILES.title).endsWith("\n") ? "\n" : "";
+}
+function unescapeMarkdownChars(text) {
+  return text.replace(/\\([*`[\]\\])/g, "$1");
+}
+function zeroDigits(mark) {
+  return mark.replace(/\d/g, "0");
+}
+function listMarkMeasureSample(mark) {
+  return zeroDigits(mark) + (/\d/.test(mark) ? " " : "  ");
+}
+function widestListMark(marks, measure) {
+  return marks.reduce((widest, mark) => Math.max(widest, measure(listMarkMeasureSample(mark))), 0);
+}
+function topLevelListMarks(rows) {
+  return rows.flatMap((row) => row.mark !== "" && row.level === 0 ? [row.mark] : []);
+}
+function parseRichText(text, profile = DEFAULT_TEXT_PROFILE, measureMark) {
+  const linksTo = linkTargetsInText(text);
+  const spansOf = (line) => tokenizeInlineMarkdown(line, { linksTo });
+  const { rows } = parseTextRows(text, profile);
+  if (rows.some((row) => row.kind !== "p")) {
+    const blankOr = (line) => line === "" ? [] : spansOf(line);
+    const mapList = (list) => ({
+      kind: list.kind,
+      start: list.start,
+      items: list.items.map((item) => ({ row: item.row, text: blankOr(item.text), lists: item.lists.map(mapList) }))
+    });
+    const blocks = nestListRows(rows).map((block) => block.kind === "p" ? { kind: "p", row: block.row, text: blankOr(block.text) } : mapList(block));
+    return measureMark === void 0 ? { kind: "blocks", blocks } : { kind: "blocks", blocks, hang: widestListMark(topLevelListMarks(rowsWithMarks(rows)), measureMark) };
+  }
+  const lines = rows.map((row) => row.text);
+  const trailingNewline = trailingNewlineOf(text) !== "";
+  if (lines.length === 1 && !trailingNewline) return { kind: "inline", spans: spansOf(lines[0] ?? "") };
+  return { kind: "lines", lines: lines.map(spansOf), trailingNewline };
+}
 const resolverByMeasures = /* @__PURE__ */ new WeakMap();
 const unmeasuredResolver = (element) => elementLayoutBox(element);
 function layoutBoxResolver(measures) {
@@ -4381,6 +4725,184 @@ const ANCHOR_KIND_LABELS = {
   link: "链接卡片",
   table: "表格"
 };
+const CANVAS = `on('DOMContentLoaded',function(){
+var sheet=document.createElement('style');sheet.textContent=':where(html){background:Canvas}';
+function painted(node){var own=getComputedStyle(node);return own.backgroundColor!=='rgba(0, 0, 0, 0)'||own.backgroundImage!=='none';}
+function base(){sheet.remove();if(painted(document.documentElement)||(document.body&&painted(document.body)))return;(document.head||document.documentElement).appendChild(sheet);}
+base();addEventListener('load',base);matchMedia('(prefers-color-scheme: dark)').addEventListener('change',base);
+});`;
+function bootScript({ gift, hand } = {}) {
+  return `(function(){'use strict';
+${hand ? "var hear=function(){};" : ""}var given=${gift ? JSON.stringify(gift).replace(/[\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16)}`) : `null;try{given=JSON.parse(window.name);}catch(e){}window.name=''`};
+if(typeof given!=='object'||!given)given={};
+var apply=Reflect.apply,read=Object.getOwnPropertyDescriptor(MessageEvent.prototype,'data').get,bare=Object.setPrototypeOf,later=setTimeout,send=MessagePort.prototype.postMessage,now=performance.now.bind(performance),channel=new MessageChannel(),port=channel.port1;
+function tell(message){try{apply(send,port,[message]);}catch(e){}}
+var keys=given.keys===true,entered=!keys,hold=Event.prototype.preventDefault,halt=Event.prototype.stopImmediatePropagation;
+// 这里头不能叫到网页的代码，也不能改页面：回调一完浏览器先跑微任务，那时 window.event 还是口子的事件。心跳、进出当场办，别的都等出去了再说。
+port.onmessage=function(event){var data=apply(read,event,[]);if(!data)return;bare(data,null);if(data.ping>=0)tell({kind:'echo',n:data.ping});else if(typeof data.enter==='boolean')entered=!keys||data.enter;else later(function(){told(data);},0);};
+function told(data){if(typeof data.ping==='number'){if(here())tell({kind:'echo',n:data.ping});}${hand ? "else if('inside' in data)hear(data.inside);" : ""}}
+parent.postMessage({boardEmbed:'port',n:given.n},'*',[channel.port2]);
+// 挂在页面上的都经 on 记一份：网页载入完又 document.open、document.write 会把它们全清掉，清了就当场挂回来，赶在新写进来的脚本之前。
+var listen=addEventListener,hung=[];function on(type,hear,capture){hung.push([type,hear,capture]);apply(listen,window,[type,hear,capture]);}
+function rehang(){if(here())return;for(var i=0;i<hung.length;i++)apply(listen,window,hung[i]);}
+var HERE='boardembed-here',heard=false;on(HERE,function(){heard=true;});
+function here(){heard=false;apply(fire,window,[new Happening(HERE)]);return heard;}
+var missed=false;function miss(){if(!missed){missed=true;tell({kind:'missing'});}}
+on('error',function(event){var node=event.target;if(!(node instanceof Element))return;var url=node.currentSrc||node.src||node.href;if(typeof url==='object'&&url)url=url.baseVal;if(typeof url==='string'&&/^(?!data:|blob:|about:)[a-z][a-z0-9+.-]*:/i.test(url))miss();},true);
+on('securitypolicyviolation',function(event){if(!/^(?:|inline|eval|wasm-eval|data|blob|about)$/.test(event.blockedURI)&&!/^(?:data|blob|about):/.test(event.blockedURI))miss();});
+function keep(event){if(!event.isTrusted||entered)return;apply(hold,event,[]);apply(halt,event,[]);}
+if(keys){
+on('pointerdown',function(event){if(event.isTrusted){entered=true;tell({kind:'press',age:now()-event.timeStamp});}},true);
+on('keydown',function(event){if(!event.isTrusted)return;if(event.key==='Escape'){entered=false;if(!event.repeat&&!event.isComposing&&event.keyCode!==229)tell({kind:'key',key:'Escape'});return;}keep(event);},true);
+['keypress','keyup','beforeinput','paste','drop'].forEach(function(type){on(type,keep,true);});
+on('dragover',function(event){if(event.isTrusted&&!entered){apply(hold,event,[]);apply(halt,event,[]);if(event.dataTransfer)event.dataTransfer.dropEffect='none';}},true);
+}
+var path=Event.prototype.composedPath,matches=Element.prototype.matches,attr=Element.prototype.getAttribute,fire=EventTarget.prototype.dispatchEvent,connected=Object.getOwnPropertyDescriptor(Node.prototype,'isConnected').get,Happening=Event,Ui=UIEvent,Form=HTMLFormElement;
+var LINK='a[href],area[href],a[*|href]',SUBMIT='button,input[type=submit],input[type=image]',IN_FORM='form a[href],form button,form input';
+function modified(event){return event.ctrlKey||event.metaKey||event.shiftKey||event.altKey;}
+function reach(event,selector){var nodes=apply(path,event,[]);for(var i=0;i<nodes.length;i++){var node=nodes[i];if(node instanceof Element&&apply(matches,node,[selector]))return node;}return null;}
+function clicked(event){var link=reach(event,LINK);if(!link&&!reach(event,SUBMIT))return;var plain=!modified(event)&&event.button===0;if(!link){if(!plain)apply(hold,event,[]);return;}
+var href=(apply(attr,link,['href'])||'').trim(),frame=apply(attr,link,['target']);if(plain&&href.charAt(0)==='#'&&(!frame||frame==='_self'))return;
+apply(hold,event,[]);if(event.isTrusted&&event.button<2&&/^(?:https?:)?\\/\\//i.test(href))tell({kind:'open',url:href.charAt(0)==='/'?'https:'+href:href});}
+on('click',clicked,true);on('auxclick',clicked,true);
+function entering(event){if(event.key==='Enter'&&modified(event)&&reach(event,LINK+','+IN_FORM))apply(hold,event,[]);}
+on('keydown',entering,true);on('keypress',entering,true);
+on('submit',function(event){var by=event.submitter,form=event.target;if(by instanceof Element&&apply(attr,by,['formmethod'])==='dialog')return;if(form instanceof Form&&form.method==='dialog')return;apply(hold,event,[]);},true);
+function onPage(target){return target===window||target===document||(target instanceof Node&&apply(connected,target,[]));}
+EventTarget.prototype.dispatchEvent=function(event){var target=this===undefined?window:this;if(event instanceof Ui&&!event.isTrusted&&(modified(event)||!onPage(target))){if(!event.cancelable)event=new event.constructor(event.type,{bubbles:event.bubbles,cancelable:true,composed:event.composed,view:event.view,detail:event.detail,button:event.button,buttons:event.buttons,clientX:event.clientX,clientY:event.clientY,screenX:event.screenX,screenY:event.screenY,key:event.key,code:event.code,ctrlKey:event.ctrlKey,metaKey:event.metaKey,shiftKey:event.shiftKey,altKey:event.altKey});apply(hold,event,[]);}return apply(fire,target,[event]);};
+var state=typeof given.state==='string'?given.state:null,listeners=[],MAX=given.max>0?given.max:0;
+function parse(text){if(text==null)return null;try{return JSON.parse(text);}catch(e){return null;}}
+// 改一次换一份新的：正挨个叫着时加了、去掉了，不影响这一轮。
+function grown(all,fn){var next=[];for(var i=0;i<all.length;i++)next[i]=all[i];next[all.length]=fn;return next;}
+function without(all,fn){var next=[],gone=false;for(var i=0;i<all.length;i++)if(!gone&&all[i]===fn)gone=true;else next[next.length]=all[i];return next;}
+function hearing(fn,value){try{fn(value);}catch(error){setTimeout(function(){throw error;});}}
+var api={
+load:function(){return parse(state);},
+save:function(value){var text;try{text=JSON.stringify(value);}catch(e){return false;}if(typeof text!=='string'||text.length>MAX)return false;state=text;parent.postMessage({boardEmbed:'save',state:text},'*');return true;},
+onLoad:function(fn){if(typeof fn!=='function')return function(){};listeners=grown(listeners,fn);return function(){listeners=without(listeners,fn);};}
+};
+Object.defineProperty(window,'boardEmbed',{value:Object.freeze(api)});
+${CANVAS}
+on('message',function(event){if(event.source!==parent)return;var data=event.data;if(!data||data.boardEmbed!=='state')return;state=typeof data.state==='string'?data.state:null;var value=parse(state),all=listeners;for(var i=0;i<all.length;i++)hearing(all[i],value);});
+var written=Document.prototype,reopen=written.open;
+['open','write','writeln'].forEach(function(name){var own=written[name];written[name]=function(){var mine=this===document;if(mine&&name!=='open'&&document.readyState==='complete'){apply(reopen,document,[]);rehang();}var out=apply(own,this,arguments);if(mine)rehang();return out;};});
+${hand ? `(${hand})({say:function(message){tell({inside:message});},listen:function(to){hear=to;}});` : ""}
+})();`;
+}
+const FLUSH_STYLE = "html,body{margin:0;padding:0}";
+const SPACE = /[\t\n\f\r ]*/y;
+const DOCTYPE = /<!doctype[^>]*>/iy;
+const IDLE = /<!--(?:-?>|[^]*?--!?>)|<\?[^>]*>|<!(?!--|doctype)[^>]*>/iy;
+function afterTag(text, at, name) {
+  const end = at + 1 + name.length;
+  if (text[at] !== "<" || text.slice(at + 1, end).toLowerCase() !== name || !/^[\t\n\f\r />]/.test(text.slice(end, end + 1))) return -1;
+  for (let i = end; i < text.length; i += 1) {
+    if (text[i] === ">") return i + 1;
+    if (text[i] !== "=") continue;
+    SPACE.lastIndex = i + 1;
+    const value = i + 1 + SPACE.exec(text)[0].length;
+    const quote = text[value];
+    if (quote !== '"' && quote !== "'") continue;
+    i = text.indexOf(quote, value + 1);
+    if (i < 0) return -1;
+  }
+  return -1;
+}
+function withBoot(text, { style = "", ...options } = {}) {
+  let at = text.charCodeAt(0) === 65279 ? 1 : 0;
+  const start = at;
+  const pass = (mark) => {
+    mark.lastIndex = at;
+    const found = mark.exec(text);
+    if (!found || found[0] === "") return false;
+    at += found[0].length;
+    return true;
+  };
+  const idle = () => {
+    while (pass(SPACE) || pass(IDLE)) ;
+  };
+  idle();
+  const typed = pass(DOCTYPE);
+  idle();
+  for (const name of ["html", "head"]) {
+    const after = afterTag(text, at, name);
+    if (after < 0) continue;
+    at = after;
+    idle();
+  }
+  const script = bootScript(options).replace(/<(?=\/script|!--)/gi, "\\x3c");
+  const boot = `${style ? `<style>${style}</style>` : ""}<script>${script}<\/script>`;
+  return `${text.slice(0, start)}${typed ? "" : "<!doctype html>"}${text.slice(start, at)}${boot}${text.slice(at)}`;
+}
+function pageKey(html) {
+  const hash = (seed) => {
+    let a = 3735928559 ^ seed;
+    let b = 1103547991 ^ seed;
+    for (let i = 0; i < html.length; i += 1) {
+      const code = html.charCodeAt(i);
+      a = Math.imul(a ^ code, 2654435761);
+      b = Math.imul(b ^ code, 1597334677);
+    }
+    a = Math.imul(a ^ a >>> 16, 2246822507) ^ Math.imul(b ^ b >>> 13, 3266489909);
+    b = Math.imul(b ^ b >>> 16, 2246822507) ^ Math.imul(a ^ a >>> 13, 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36).padStart(11, "0");
+  };
+  return hash(1) + hash(2);
+}
+const TEXT_PART = "text";
+function partCell(part) {
+  const match = /^rows\/([^/]+)\/([^/]+)$/.exec(part);
+  return match ? { row: match[1], column: match[2] } : null;
+}
+function richTextLines(tree) {
+  if (tree.kind === "inline") return [tree.spans];
+  if (tree.kind === "lines") return tree.lines;
+  const lines = [];
+  const walk = (list) => {
+    for (const item of list.items) {
+      lines.push(item.text);
+      item.lists.forEach(walk);
+    }
+  };
+  for (const block of tree.blocks) {
+    if (block.kind === "p") lines.push(block.text);
+    else walk(block);
+  }
+  return lines;
+}
+const tokenWords = (token) => dropArrowJoiners(token.text);
+function drawnText(stored, profile) {
+  return richTextLines(parseRichText(stored, profile)).map((line) => line.map(tokenWords).join("")).join("\n").replace(/\n+$/, "");
+}
+const PROFILE_OF = {
+  note: TEXT_PROFILES.note,
+  shape: TEXT_PROFILES.block,
+  text: TEXT_PROFILES.text
+};
+function partSource(element, part) {
+  if (!element) return null;
+  if (element.type === "table") {
+    const cell = partCell(part);
+    if (!cell || !Object.hasOwn(element.rows, cell.row) || !Object.hasOwn(element.cols, cell.column)) return null;
+    return { stored: tableCellValue(element, cell.row, cell.column), profile: TEXT_PROFILES.cell };
+  }
+  const profile = PROFILE_OF[element.type];
+  if (!profile || part !== TEXT_PART) return null;
+  return { stored: element.text ?? "", profile };
+}
+function partText(element, part) {
+  const source = partSource(element, part);
+  return source && drawnText(source.stored, source.profile);
+}
+function cellName(table, row, column) {
+  const rows = tableRowIds(table);
+  const columns = tableColumnIds(table);
+  const words = (r, c) => drawnText(tableCellValue(table, r, c), TEXT_PROFILES.cell).replace(/\s+/g, " ").trim();
+  const rowName = columns[0] !== void 0 && column !== columns[0] ? words(row, columns[0]) : "";
+  const columnName = table.head && rows[0] !== void 0 && row !== rows[0] ? words(rows[0], column) : "";
+  const short = (name) => name.length > 16 ? `${[...name].slice(0, 15).join("")}…` : name;
+  return `${rowName ? short(rowName) : `第 ${rows.indexOf(row) + 1} 行`} · ${columnName ? short(columnName) : `第 ${columns.indexOf(column) + 1} 列`}`;
+}
 export {
   ANCHOR_KIND_LABELS,
   BOARD_FILE_FORMAT,
@@ -4388,11 +4910,14 @@ export {
   BOARD_META_PATH,
   ELEMENT_ID_PATTERN,
   ELEMENT_TYPES,
+  FLUSH_STYLE,
   MAX_ANCHOR_ITEMS,
   MAX_BOARD_ELEMENTS,
   MAX_SYNC_RECORD_BYTES,
   boardFileJsonReplacer,
+  bootScript,
   buildBoardFile,
+  cellName,
   commentAnchorMembers,
   composeBoard,
   decomposeBoard,
@@ -4403,7 +4928,11 @@ export {
   normalizeElement,
   normalizeImageSource,
   orderElementsForReading,
+  pageKey,
   parseBoardContent,
   parseBoardFile,
-  toStoredElement
+  partCell,
+  partText,
+  toStoredElement,
+  withBoot
 };

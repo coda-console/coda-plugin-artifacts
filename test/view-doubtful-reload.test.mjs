@@ -121,6 +121,8 @@ async function doubt(d, page, { moment, arrived, then }) {
   const before = (await d.now('e3')).text;
   page.type('e3', { text: '人一' });
   await waitFor(() => d.net.sent.length >= 1, '头一批发出去');
+  // 发出去了不等于进了模块：说好写进去的，进去了才算数，不然别人接着改的那一下反倒落在它前头。
+  if (arrived) await waitFor(async () => (await d.now('e3')).text === '人一', '头一批进了模块');
   if (moment !== '头一次') await waitFor(() => page.gaveUp() >= 1, '放弃了');
   if (moment === '再交中') d.net.how = 'hang';
   if (then !== null) page.type('e3', { text: then === '原' ? before : then });

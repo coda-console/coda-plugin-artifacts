@@ -1,18 +1,17 @@
 // propose 的另一种给法：交工作目录里试过的那份文件（试跑脚本的 方案.json 和 --compute 函数.js）。
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { mkdtempSync, realpathSync } from 'node:fs';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { LIMITS } from '../plugin/lib/proposal/schema.mjs';
 import { baselineEnv, failure } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
+import { scriptIn } from './support/script.mjs';
 
-const script = fileURLToPath(new URL('../plugin/skills/board/scripts/try-proposal.mjs', import.meta.url));
+const TRY = fileURLToPath(new URL('../plugin/skills/board/scripts/try-proposal.mjs', import.meta.url));
 const controls = [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 80, value: 24 }];
 // 默认取值不改东西、拖动了改一个元素的字：试跑脚本要算得出效果才给过（白板标题面板改不了）。
 const compute = "function (inputs) { return inputs.gap === 24 ? [] : [{ op: 'update', path: 'elements/e3', patch: { text: String(inputs.gap) } }]; }";
@@ -51,7 +50,8 @@ test('compute 单独一个文件：和试跑脚本吃同样两个文件，开头
   await mkdir(join(env.workspace, 'work'));
   await env.put('work/plan.json', { title: '松紧', controls, presets });
   await env.put('work/compute.js', `\uFEFFexport default ${compute}\n`);
-  const { stdout } = await promisify(execFile)(process.execPath, [script, 'work/plan.json', FILE, '--compute', 'work/compute.js'], { cwd: env.workspace });
+  const { code, stdout, stderr } = await scriptIn(env.workspace)(TRY, 'work/plan.json', FILE, '--compute', 'work/compute.js');
+  assert.equal(code, 0, stdout + stderr);
   assert.match(stdout, /方案核对通过/);
   await env.propose({ proposalFile: 'work/plan.json', computeFile: join(env.workspace, 'work/compute.js') });
   assert.deepEqual((await env.stored()).map((one) => [one.title, one.compute, one.presets]), [['松紧', compute, presets]]);
@@ -71,7 +71,7 @@ test('start 和 compute 一样：直接给、写在 JSON 里、单独一个文�
   assert.equal((await env.call('thread', { file: FILE, thread: threads[0].id })).panel.start, start);
   await assert.rejects(env.propose({ startFile: 'start.js', title: '松紧', controls, compute }), /要和 proposalFile 一起给/);
   await assert.rejects(env.propose({ title: '松紧', controls, compute, start: 'async () => ({})' }), /start.*async/);
-  const { stdout } = await promisify(execFile)(process.execPath, [script, 'plan.json', FILE, '--compute', 'compute.js', '--start', 'start.js'], { cwd: env.workspace }).catch((error) => error);
+  const { stdout } = await scriptIn(env.workspace)(TRY, 'plan.json', FILE, '--compute', 'compute.js', '--start', 'start.js');
   assert.match(stdout, /start 照现在的内容答：\{"gap":12\}/);
 });
 
@@ -142,10 +142,7 @@ test('文件没有、不是文件、不是 UTF-8、JSON 坏了、内容写错：
 
 test('试跑脚本和 propose 是同一个读法：同样的坏文件两边说同一句话，带 BOM 的两边都收', async (t) => {
   const env = await setup(t);
-  const tried = (...args) => promisify(execFile)(process.execPath, [script, args[0], FILE, ...args.slice(1)], { cwd: env.workspace }).then(
-    (out) => out,
-    (error) => error,
-  );
+  const tried = (name, ...args) => scriptIn(env.workspace)(TRY, name, FILE, ...args);
   const whole = JSON.stringify({ title: '松紧', controls, compute });
   await env.put('plan.json', whole);
   await env.put('bom.json', `\uFEFF${whole}`);

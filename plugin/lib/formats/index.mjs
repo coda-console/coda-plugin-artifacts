@@ -8,6 +8,7 @@
 // - parse(text) → { documents: Map, context }（读不了抛 bad_file），serialize(documents, context) → text；
 // - validate(path, data, before) → 不能收时的原因（字符串），能收为 undefined。`before` 是改之前的那一份（没有为 null）：大小上限只卡变大的改动，
 //   已经超了的（外部改动合进来超限）还能一步步删短；
+// - page（可选）：文件里有能放进客户端隔离框跑的网页时（pages.mjs）：{ path(处) → 文档路径, text(文档) → 网页全文或 null, style（排在网页自己的样式前面的一句）}；
 // - refusesProposal(path, before, after)（可选）→ 采纳面板的提交不收这个改动时的原因；别的写入不问它；
 // - merge(path, base, mine, theirs) → { value, conflict }，合不了为 null（外部改动与内存两边都改了时）；
 // - mergeIncoming(path, current, incoming, exists) → 人（视图）写进来的文档和模块现在的合并后的值；
@@ -33,6 +34,9 @@
 // - anchorTouched(location, before, after)（可选）→ 锚比整个文档细时（文档里的一段话）：一个版本把 anchorPaths 里的某个文档从 before 改成 after，
 //   碰没碰到 location 锚着的地方。回答 { touched, location（锚跟到 after 上的样子，下一版接着问） }；这个 location 本来就该按整个文档判断时回答 undefined。
 //   没有这个成员的适配器按文档判断。有它的格式，交出时把当时的锚记在那一轮上（comments.mjs）；
+// - followAnchor(location, changes, { own })（可选，有它的要有 anchorPaths）→ 指着文档里几个字的批注跟着改动挪（comments.mjs）：一版改动
+//   （changes：[{ path, before, after }]，一个文档只出现一次，没有为 null）之后 location 该记成什么样，不用动回答 null；own：改的人正在处理的就是这一条；
+// - tracksAnchor(location)（可选）→ 这一条批注指着的东西会不会挪；没有这个成员当都会；
 // - anchorSummary(thread)（可选）→ 批注列表（artifact@1 的 threads）里这一条锚着什么，几个简短的键并进摘要（白板：{ ids }，文档：{ quote }）；
 // - viewForAgent(view, documents)（可选）→ 人发批注那一刻正看着哪里，写进那封信的一行（视图随请求带来，不存；documents 不知道时为 null）；形状不对回答 undefined。没有这个成员的格式不带；
 // - describeAnchor(thread, documents) → 发给会话的批注知会里，锚点指向哪里（「锚点：」后的第一段，标签和详情由通用代码接上）：

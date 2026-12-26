@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：分区标题的缩放按画出来的尺寸算（state/measures.ts）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：分区标题的缩放按画出来的尺寸算（state/measures.ts）。将白板编辑器文案改为中文。有批注、查找命中的字上底色。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of the elements that hold text in a box: sticky notes, shapes,
  * free text and sections (containers with a title above them).
@@ -14,6 +14,7 @@ import { memo, useEffect, useMemo, useRef, type RefObject } from 'react';
 import { Lock } from 'lucide-react';
 import {
   NOTE_SHADOWS,
+  TEXT_PART,
   TEXT_PROFILES,
   blockColorHex,
   boxShadowCss,
@@ -49,6 +50,7 @@ import { editTextActionLabel, placeholderHintId, placeholderNeedsDescription } f
 import { useIsFeatured, useMeasureNode } from './hooks.ts';
 import { useSelection } from '../state/selection.ts';
 import { useItemProps } from './item.tsx';
+import { TITLE_PART, usePartMarks } from '../collab/said.ts';
 import { RichText } from './markup.tsx';
 import { alignStyle, fontStyle, paperFont, rotationStyle, shapeTextAreaStyle, type ViewStyle } from './style.ts';
 import { TextEditor, useEditing, writeElementText } from './TextEditor.tsx';
@@ -60,6 +62,7 @@ import { useElementView } from './view-state.ts';
 
 /** A sticky note: colored paper with rich text and, optionally, who last edited it. */
 export const NoteView = memo(function NoteView({ element }: { element: NoteElement }) {
+  const marks = usePartMarks(element.id);
   const scheme = useColorScheme();
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'element');
@@ -92,11 +95,12 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
             value={element.text}
             onChange={(text) => writeElementText(element.id, text)}
             profile={TEXT_PROFILES.note}
+            marks={marks.get(TEXT_PART)?.ranges}
             label={editTextActionLabel(element)}
             hint="输入内容"
           />
         ) : (
-          <RichText text={element.text} profile={TEXT_PROFILES.note} font={font} />
+          <RichText text={element.text} profile={TEXT_PROFILES.note} font={font} marks={marks.get(TEXT_PART)?.ranges} />
         )}
         {element.author ? (
           <div className="wb-note-author">
@@ -120,6 +124,7 @@ export const NoteView = memo(function NoteView({ element }: { element: NoteEleme
  * into a card below it that shows all of its text.
  */
 export const ShapeView = memo(function ShapeView({ element }: { element: ShapeElement }) {
+  const marks = usePartMarks(element.id);
   const scheme = useColorScheme();
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'element');
@@ -155,10 +160,11 @@ export const ShapeView = memo(function ShapeView({ element }: { element: ShapeEl
               value={element.text}
               onChange={(text) => writeElementText(element.id, text)}
               profile={TEXT_PROFILES.block}
+              marks={marks.get(TEXT_PART)?.ranges}
               label={editTextActionLabel(element)}
             />
           ) : (
-            <RichText text={element.text} profile={TEXT_PROFILES.block} font={font} />
+            <RichText text={element.text} profile={TEXT_PROFILES.block} font={font} marks={marks.get(TEXT_PART)?.ranges} />
           )}
         </div>
       </div>
@@ -172,6 +178,7 @@ export const ShapeView = memo(function ShapeView({ element }: { element: ShapeEl
 
 /** Free text: one line per line unless it has a wrap width; its size is measured. */
 export const TextView = memo(function TextView({ element }: { element: TextElement }) {
+  const marks = usePartMarks(element.id);
   const scheme = useColorScheme();
   const item = useItemProps(element);
   const editing = useEditing(element.id, 'element');
@@ -204,13 +211,14 @@ export const TextView = memo(function TextView({ element }: { element: TextEleme
           value={element.text}
           onChange={(text) => writeElementText(element.id, text)}
           profile={TEXT_PROFILES.text}
+          marks={marks.get(TEXT_PART)?.ranges}
           label={editTextActionLabel(element)}
           describedBy={hintId}
           hint={hinted ? '' : '输入内容'}
           className={hinted ? 'wb-edit-over-hint' : undefined}
         />
       ) : hinted ? null : (
-        <RichText text={element.text} profile={TEXT_PROFILES.text} font={font} />
+        <RichText text={element.text} profile={TEXT_PROFILES.text} font={font} marks={marks.get(TEXT_PART)?.ranges} />
       )}
       {hintId !== undefined ? (
         <span id={hintId} hidden>
@@ -293,6 +301,7 @@ function useTitleScale(box: RefObject<HTMLDivElement | null>, element: Container
 
 /** The title of a section, scaled to the zoom imperatively (no re-render on zoom). */
 function SectionTitle({ element }: { element: ContainerElement }) {
+  const marks = usePartMarks(element.id);
   const editing = useEditing(element.id, 'element');
   const featured = useIsFeatured(element.id);
   const asked = useSectionHover((state) => state.id === element.id);
@@ -314,13 +323,14 @@ function SectionTitle({ element }: { element: ContainerElement }) {
             value={element.text}
             onChange={(text) => writeElementText(element.id, text)}
             profile={profile}
+            marks={marks.get(TITLE_PART)?.ranges}
             label={editTextActionLabel(element)}
             hint="标题"
           />
         ) : empty ? (
           <span className="wb-container-hint">添加标题</span>
         ) : (
-          <RichText text={element.text} profile={profile} />
+          <RichText text={element.text} profile={profile} marks={marks.get(TITLE_PART)?.ranges} />
         )}
       </span>
     </div>

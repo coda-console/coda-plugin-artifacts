@@ -14,6 +14,7 @@ import { textTools } from '../../plugin/view/host/capabilities/text-comments.mjs
 import { nodeSpawn } from '../../plugin/skills/board/scripts/node-spawn.mjs';
 import { baselineEnv } from './baseline.mjs';
 import { loadLib, startEnv } from './env.mjs';
+import { gates } from './gates.mjs';
 import { editorSource } from './editor.mjs';
 import { headlessEditor } from './headless-markdown.mjs';
 import { waitFor, workspaceOf } from './mock-coda.mjs';
@@ -27,6 +28,7 @@ export const FILE = 'a.md';
  * net：hold(片段) 扣住路径里有它的请求的回答，回答放行的函数，holdBefore 扣的是请求本身；refuse(片段) 让这种请求回 503，回答撤掉的函数；
  * outage(commits) 提交的回答都丢了，直到总时限（和 adopt-page.mjs 的一样：'written' 写成了、'never' 没送到、'late' 压着到 deliver() 才到），
  * 查回执也断着，over() 接上；lose(片段) 让下一个这种请求的回答丢在路上，丢了之后兑现；answers 是写请求的回答。
+ * calls 是发出的请求，answered 是回答已经交给页面的：等页面听说什么，看后一个，发出去了不等于到了。
  * restart()：模块写回、关掉，在同一个状态目录上重新起一份，这一页自己重连。
  */
 export async function tunePage(t, { content, compute, start, anchor, controls, real = false }) {
@@ -37,10 +39,11 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
   const made = await env.call('propose', { file: FILE, at: anchor, title: '长短', controls, compute, ...(start ? { start } : {}) });
   // 面板清单（shelf）要批注清单：这里只有放面板的那一条，一直开着。
   const comments = { list: async () => [{ id: made.thread, status: 'open', anchor: '', label: '', location: {} }], onChange: () => () => {} };
-  const held = new Map();
-  const early = new Map();
+  const held = gates((path, part) => path.includes(part));
+  const early = gates((path, part) => path.includes(part));
   const refused = new Set();
   const calls = [];
+  const answered = [];
   const limits = { attempt: 10_000, commit: 30_000 }; // 视图提交的时限（proposals.mjs），outage 时缩短
   let out = null; // 正断着：{ commits, late, gate }
   const losing = new Map(); // 路径片段 → 丢了一个之后兑现
@@ -54,8 +57,8 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
     const controller = new AbortController();
     init.signal?.addEventListener('abort', () => controller.abort());
     const ask = (signal) => env.handler(new Request(`http://service/${path}`, { method: init.method, body: init.body }), { caller: { local: true }, signal });
-    const waiting = [...early].find(([part]) => path.includes(part))?.[1];
-    if (waiting && waiting.skip-- <= 0) await waiting.gate;
+    const gate = held.arrive(path, init.signal);
+    await early.arrive(path, init.signal).before();
     if (out && path.endsWith('/commit')) {
       if (out.commits === 'written') await ask(controller.signal);
       if (out.commits === 'late') out.late ??= () => ask(new AbortController().signal);
@@ -71,11 +74,13 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
       losing.delete(lost);
       throw new TypeError('断开');
     }
-    await [...held].find(([part]) => path.includes(part))?.[1];
+    await gate.after();
+    answered.push(path);
     return answer;
   };
   const net = {
     calls,
+    answered,
     answers,
     lose: (part) => new Promise((resolve) => losing.set(part, resolve)),
     outage(commits) {
@@ -89,17 +94,9 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
         deliver: () => mine.late(),
       };
     },
-    hold(part) {
-      const gate = Promise.withResolvers();
-      held.set(part, gate.promise);
-      return () => (held.delete(part), gate.resolve());
-    },
+    hold: (part) => held.hold(part),
     /** 扣住请求，先别交给模块。`skip`：头几个照常放过去。 */
-    holdBefore(part, skip = 0) {
-      const gate = Promise.withResolvers();
-      early.set(part, { gate: gate.promise, skip });
-      return () => (early.delete(part), gate.resolve());
-    },
+    holdBefore: (part, skip = 0) => early.hold(part, { before: true, skip }),
     refuse(part) {
       refused.add(part);
       return () => refused.delete(part);
@@ -107,8 +104,8 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
   };
   let close = async () => {};
   t.after(async () => {
-    held.clear();
-    early.clear();
+    held.open();
+    early.open();
     await close();
     globalThis.fetch = realFetch;
   });

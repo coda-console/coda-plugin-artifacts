@@ -1,8 +1,11 @@
+// 已修改（Coda Artifacts）：批注气泡里的链接能点。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Markdown in comment bodies: the small subset its comment cards
  * render when the boot flag commentMarkdownEnabled is on. Fenced code, block quotes, ## to ###### headings (bold,
- * not bigger), - / * / 1. lists, inline code, *em*, **strong**, ~~del~~. Links and bare URLs are kept out of emphasis but
- * stay text. Block mode is a thread's card; flat mode (one run of text: quotes in italics, list items as "• " / "1. ")
+ * not bigger), - / * / 1. lists, inline code, *em*, **strong**, ~~del~~. Links and bare URLs are kept out of emphasis.
+ * With a `link` handler (a thread's card), `[words](address)` and bare http, https and coda addresses are links; an
+ * address that cannot be opened (relative ones are read from the workspace root) stays as written. Without it they stay
+ * text. Block mode is a thread's card; flat mode (one run of text: quotes in italics, list items as "• " / "1. ")
  * is a row in the "All comments" panel. Same limits, flanking rules and class strings.
  *
  * `mentions`: the `@names` a message names (the agent's, and the people in its `to`) are drawn in the accent colour
@@ -12,12 +15,13 @@
  * does not have).
  */
 import { Fragment, type ReactNode } from 'react';
+import { commentLink, trimUrl, type CommentLink } from './comment-links.ts';
 import { mentionPieces } from '../mentions.ts';
 
 export const COMMENT_MARKDOWN = true;
 
 /** Only text with one of these goes through the parser; the rest renders as it is. */
-const DETECT = /[\u0060*_~]|^[ \t]*(?:>|#{2,6}[ \t]|-[ \t]|\d{1,3}[.)][ \t])/m;
+const DETECT = /[\u0060*_~]|\]\(|(?:https?|coda):\/\/|^[ \t]*(?:>|#{2,6}[ \t]|-[ \t]|\d{1,3}[.)][ \t])/im;
 /** The backtick, written so (here and in the regexes) to keep build-css.mjs's template-literal scan off this file. */
 const TICK = '\u0060';
 const MAX_LENGTH = 4096;
@@ -36,6 +40,7 @@ type Inline =
   | string
   | { t: 'raw'; raw: string }
   | { t: 'code'; text: string }
+  | ({ t: 'link' } & CommentLink)
   | { t: 'em' | 'strong' | 'del'; c: Inline[]; depth: number };
 
 type ListItem = { n: number; c: Block[] };
@@ -51,16 +56,19 @@ type Block =
 type Parsed = { blocks: Block[]; endsWithNewline: boolean };
 
 /** A comment's text as React children: Markdown when it has any, else the text itself. flat: a panel row. */
-export function commentMarkdown(text: string, { flat = false, mentions = [] }: { flat?: boolean; mentions?: readonly string[] } = {}): ReactNode {
-  if (mentions.length === 0 || !text.includes('@')) return blocksOf(text, flat);
-  // Plain runs read the names while the blocks render; text with no Markdown is one plain run.
-  const outer = marking;
-  marking = mentions;
+export function commentMarkdown(
+  text: string,
+  { flat = false, mentions = [], link }: { flat?: boolean; mentions?: readonly string[]; link?: ((href: string) => void) | undefined } = {},
+): ReactNode {
+  const outer = [marking, linking] as const;
+  marking = mentions.length > 0 && text.includes('@') ? mentions : [];
+  linking = flat ? undefined : link;
   try {
+    // Plain runs read the names while the blocks render; text with no Markdown is one plain run.
     const drawn = blocksOf(text, flat);
-    return typeof drawn === 'string' ? marked(drawn, mentions, 'm') : drawn;
+    return typeof drawn === 'string' && marking.length > 0 ? marked(drawn, marking, 'm') : drawn;
   } finally {
-    marking = outer;
+    [marking, linking] = outer;
   }
 }
 
@@ -73,8 +81,9 @@ function blocksOf(text: string, flat: boolean): ReactNode {
   return out;
 }
 
-/** The names {@link commentMarkdown} is drawing as mentions while it renders. */
+/** The names {@link commentMarkdown} is drawing as mentions while it renders, and where its links go. */
 let marking: readonly string[] = [];
+let linking: ((href: string) => void) | undefined;
 
 const MENTION = 'font-medium text-accent';
 
@@ -308,20 +317,6 @@ const URL_TEXT = /(?:[a-z][a-z0-9+.-]{0,31}:\/\/|www\.)[^\s<]+/giu;
 const LINK =
   /!?\[[^\]\n]{0,300}\]\((?:<[^>\n]{0,1000}>|[^\s()]{1,1000}(?:\([^\s()]{0,200}\)[^\s()]{0,200}){0,8})(?:[ \t]+"[^"\n]{0,300}")?\)/g;
 
-/** A bare URL without the punctuation that ends the sentence around it (and unmatched closing parentheses). */
-function trimUrl(url: string): string {
-  let unbalanced = url.split(')').length - url.split('(').length;
-  let end = url.length;
-  for (;;) {
-    const c = url[end - 1];
-    if (end > 0 && /[?!.,:;*_~'"]/.test(c ?? '')) end--;
-    else if (c === ')' && unbalanced > 0) {
-      end--;
-      unbalanced--;
-    } else return url.slice(0, end);
-  }
-}
-
 /** Start → end of every Markdown link and bare URL: no emphasis or code starts inside them. */
 function linkRanges(text: string): Map<number, number> {
   const ranges = new Map<number, number>();
@@ -369,7 +364,19 @@ function inline(text: string): Inline[] {
   };
   let at = 0;
   while (at < text.length) {
-    guarded = Math.max(guarded, links.get(at) ?? 0);
+    const linkEnd = links.get(at);
+    if (linkEnd !== undefined && at >= guarded) {
+      const link = commentLink(text.slice(at, linkEnd));
+      if (link) {
+        flush();
+        out.push({ t: 'link', ...link });
+        // What follows a bare address inside its range (punctuation, words) stays literal.
+        guarded = linkEnd;
+        at += link.raw.length;
+        continue;
+      }
+    }
+    guarded = Math.max(guarded, linkEnd ?? 0);
     const ch = text[at] ?? '';
     if (at < guarded) {
       run += ch;
@@ -588,6 +595,28 @@ function renderInline(nodes: Inline[], key: string): ReactNode[] {
     switch (node.t) {
       case 'raw':
         return <Fragment key={k}>{node.raw}</Fragment>;
+      case 'link': {
+        const open = linking;
+        if (!open) return <Fragment key={k}>{node.raw}</Fragment>;
+        return (
+          // 地址不写进 href：相对路径会让页面跳走。
+          <a
+            key={k}
+            href="#"
+            data-link={node.href}
+            data-ca-own=""
+            title={node.title}
+            className="text-accent underline break-words"
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              open(node.href);
+            }}
+          >
+            {node.words}
+          </a>
+        );
+      }
       case 'code':
         return (
           <code key={k} dir="ltr" className={CODE}>

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉 downloads.ts（只给整板导出用，导出已裁掉）和 collab/presence.ts（经 room 的在线状态，多人协作界面已裁掉）；加上从白板挪来的 coalesce.ts、restore-points.ts、side-panels.ts。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉 downloads.ts（只给整板导出用，导出已裁掉）和 collab/presence.ts（经 room 的在线状态，多人协作界面已裁掉）；加上从白板挪来的 coalesce.ts、restore-points.ts、side-panels.ts。交出 saidNote、focusComposer。见 vendor/open-artifacts/CHANGES.md。
 /**
  * `@openartifactsai/editor-kit`: the logic every artifact editor shares. This
  * entry is pure TypeScript (no JSX), so node's test runner loads it; the
@@ -11,6 +11,8 @@ export * from './collab/version-chrome.ts';
 export * from './collab/peer-colors.ts';
 export * from './collab/collab.ts';
 export * from './collab/pins.ts';
+export * from './collab/composer-focus.ts';
+export * from './collab/said-note.ts';
 export * from './collab/coalesce.ts';
 export * from './collab/restore-points.ts';
 export * from './collab/side-panels.ts';
@@ -26,6 +28,7 @@ export * from './session.ts';
 export * from './shell.ts';
 export * from './agent.ts';
 export * from './clipboard.ts';
+export * from './follow-link.ts';
 export * from './find.ts';
 export * from './file-drop.ts';
 export * from './right-drag-pan.ts';

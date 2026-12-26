@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：命中交给元素视图拆段上底色，不再用 CSS 高亮。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Find in page over the words on the board: the text of notes, shapes,
  * free text, section titles and table cells, item by item in reading
@@ -11,8 +12,9 @@
  * clear of the chrome and of the find bar.
  */
 
-import { orderElementsForReading, type ElementId } from '@openartifactsai/whiteboard-core';
+import { cellPart, orderElementsForReading, TEXT_PART, type ElementId } from '@openartifactsai/whiteboard-core';
 import { screenToBoard } from '../lib/camera.ts';
+import { drawnOffset } from '../elements/drawn-words.ts';
 import { elementDomId } from '../elements/item.tsx';
 import { revealBox, revealElements } from '../services/navigation.ts';
 import { useBoard } from '../state/board.ts';
@@ -20,7 +22,8 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import type { FindAdapter, FindMatch } from './find-controller.ts';
-import { clearFindHighlights, findTextRanges, nextFrame, paintFindHighlights, rangeRect, rectsOverlap } from './find-dom.ts';
+import { marksBuilder, TITLE_PART, useSaid } from '../collab/said.ts';
+import { findTextRanges, nextFrame, rangeRect, rectsOverlap } from './find-dom.ts';
 
 /** The parts of an item that hold its words. */
 export const FIND_WORDS_SELECTOR = '.wb-note-paper, .wb-shape-text, .wb-el.wb-text, .wb-container-title-text, .wb-table td, .wb-table th';
@@ -41,10 +44,47 @@ function markFound(node: Element | null): void {
 
 const skipNonWords = (element: Element): boolean => element.matches(FIND_SKIP_SELECTOR);
 
+/** A query's matches in one item's words, each with the holder it is in. */
+function findMatches(item: Element, query: string): { holder: Element; range: AbstractRange }[] {
+  const holders = item.matches(FIND_WORDS_SELECTOR) ? [item] : [...item.querySelectorAll(FIND_WORDS_SELECTOR)];
+  return holders.flatMap((holder) => findTextRanges(holder, query, { skip: skipNonWords }).map((range) => ({ holder, range })));
+}
+
 /** The ranges of a query in one item's words. */
 export function findWordRanges(item: Element, query: string): AbstractRange[] {
-  const holders = item.matches(FIND_WORDS_SELECTOR) ? [item] : [...item.querySelectorAll(FIND_WORDS_SELECTOR)];
-  return holders.flatMap((holder) => findTextRanges(holder, query, { skip: skipNonWords }));
+  return findMatches(item, query).map((match) => match.range);
+}
+
+/** The part of its item a holder of words is. */
+function holderPart(holder: Element): string {
+  const { wbRow, wbCol } = (holder as HTMLElement).dataset;
+  if (wbRow !== undefined && wbCol !== undefined) return cellPart(wbRow, wbCol);
+  return holder.matches('.wb-container-title-text') ? TITLE_PART : TEXT_PART;
+}
+
+/**
+ * Tints the matches, the current one brighter. In spans, as commented words are:
+ * the page's text is not selectable, and there a CSS highlight may not paint.
+ */
+function paintMatches(matches: readonly FindMatch[], current: number, query: string): void {
+  const marks = marksBuilder();
+  const items = new Map<string, { holder: Element; range: AbstractRange }[]>();
+  matches.forEach((match, index) => {
+    let found = items.get(match.id);
+    if (!found) {
+      const node = itemNode(match.id as ElementId);
+      items.set(match.id, (found = node ? findMatches(node, query) : []));
+    }
+    const hit = found[match.nth];
+    if (!hit) return;
+    const { holder, range } = hit;
+    marks.range(match.id, holderPart(holder), {
+      from: drawnOffset(holder, range.startContainer, range.startOffset),
+      to: drawnOffset(holder, range.endContainer, range.endOffset),
+      kind: index === current ? 'found-now' : 'found',
+    });
+  });
+  useSaid.setState((state) => ({ found: marks.done(state.found) }));
 }
 
 /** An item's view, unless its text is being edited. */
@@ -122,23 +162,12 @@ export function createBoardFindAdapter(subscribe: (listener: () => void) => () =
     },
     paint(matches, current) {
       if (matches[current] === undefined) markFound(null);
-      const ranges: AbstractRange[] = [];
-      let currentRange: AbstractRange | null = null;
-      const cache = new Map<ElementId, AbstractRange[]>();
-      matches.forEach((match, index) => {
-        let found = cache.get(match.id);
-        if (found === undefined) cache.set(match.id, (found = rangesFor(match.id)));
-        const range = found[match.nth];
-        if (range === undefined) return;
-        ranges.push(range);
-        if (index === current) currentRange = range;
-      });
-      paintFindHighlights(ranges, currentRange);
+      paintMatches(matches, current, query);
     },
     clear() {
       query = '';
       markFound(null);
-      clearFindHighlights();
+      useSaid.setState({ found: new Map() });
     },
     subscribe,
   };

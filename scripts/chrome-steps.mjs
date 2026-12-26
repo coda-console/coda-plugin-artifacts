@@ -140,6 +140,11 @@ export function chromeTools(h) {
   /** 名字那一层：文件名、位置、全部文件，没有批注标记的开关（在右上的眼睛上）；点旁边收掉。 */
   async function nameLayer(path) {
     await closeAll();
+    // 名字左边的留白：没有返回箭头时和右边一样（8px），有箭头时贴着它。箭头收着时还在节点里，这里两种都摆一下再量。
+    const gap = await ev(`(() => { const tl = document.querySelector('.ca-chrome .cc-tl'), name = tl.querySelector('.cc-name'), back = tl.querySelector('.cc-back'), was = back.hidden;
+      const left = (hidden) => { back.hidden = hidden; return getComputedStyle(name).paddingLeft; };
+      const seen = { alone: left(true), after: left(false), right: getComputedStyle(name).paddingRight }; back.hidden = was; return seen; })()`);
+    must(gap.alone === '8px' && gap.right === '8px' && gap.after === '2px', '名字左边的留白不对', gap);
     await click('.ca-chrome .cc-tl [data-opens="name"]');
     await wait('名字那一层开了', '.ca-chrome [data-layer="name"]');
     const seen = await ev(`(() => {
@@ -216,10 +221,9 @@ export async function drag(h, x, y, dx, dy, lift = true) {
   if (lift) await h.touch('touchEnd', []);
 }
 
-/** 手指点一下（鼠标的点不产生触摸事件，「点空白」只认触摸）。 */
+/** 手指点一下（鼠标的点不产生触摸事件，「点空白」只认触摸）。按下、抬起连着发：等按下的回执再抬，机器忙时就成了按住不放。 */
 export async function fingerTap(h, x, y) {
-  await h.touch('touchStart', [{ x, y }]);
-  await h.touch('touchEnd', []);
+  await Promise.all([h.touch('touchStart', [{ x, y }]), h.touch('touchEnd', [])]);
 }
 
 export const away = (h) => h.ev(`Boolean(document.querySelector('.ca-chrome.cc-away'))`);
@@ -439,7 +443,7 @@ export function docChromeChecks(h) {
 
 /** 白板。`harness.mjs` 给的那套工具。 */
 export async function boardChromeSteps(harness) {
-  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView } = harness;
+  const { evaluate, view, step, until, sleep, mouseClick, mouseDrag, center, exposed, shot, cdp, viewInput, IOS, moduleDoc, shownIds, reloadView } = harness;
   const ev = (code) => evaluate(view(), code);
   const h = {
     ev, until, sleep, IOS, shot,
@@ -653,8 +657,8 @@ export async function boardChromeSteps(harness) {
       await until('藏起来了', () => away(h), 2000);
       await sleep(900);
       must(await away(h), '手指还按着就回来了', null);
+      const released = Date.now(); // 抬手之前就记：机器忙时回执晚到，从回执算起会显得回来得太早
       await h.touch('touchEnd', []);
-      const released = Date.now();
       await until('回来了', async () => !(await away(h)), 3000);
       const waited = Date.now() - released;
       must(waited >= 450, `回来得太早（${waited} 毫秒）`, null);
@@ -705,10 +709,15 @@ export async function boardChromeSteps(harness) {
 
   await step('chrome-toast-bar', '贴身条落在提示条要出来的地方时，提示条让到它上面', async () => {
     await tools.closeAll();
-    const ids = await shownIds();
-    const id = ids.includes('e4') ? 'e4' : ids[0];
+    // 手机上缩得小，连线的点按区能把一个元素整个盖住：挑一个点得到的便签或形状。
+    let id = null, spot = null;
+    for (const one of ['e4', ...await ev("[...document.querySelectorAll('#root .wb-el:is(.wb-note, .wb-shape)')].map((node) => node.dataset.wbId)")]) {
+      spot = await exposed(`#root [data-wb-id="${one}"]`).catch(() => null);
+      if (spot) { id = one; break; }
+    }
+    must(id !== null, '没有一个点得到的便签或形状');
     const seen = () => ev(`(() => { const node = document.querySelector('.ca-chrome .cc-pop'); const r = node.getBoundingClientRect(); return { y: r.y, h: r.height, H: innerHeight, foot: parseFloat(document.documentElement.style.getPropertyValue('--ca-toast-foot')) }; })()`);
-    await mouseClick(await center(`#root [data-wb-id="${id}"]`));
+    await mouseClick(spot);
     await until('选中了', () => tools.has('.ca-chrome .cc-pop button'));
     await sleep(400);
     const first = await seen();

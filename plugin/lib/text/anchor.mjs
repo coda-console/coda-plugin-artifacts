@@ -3,6 +3,9 @@
 // 锚：{ quote, prefix, suffix, start }；引文很长时不整段存：quote 是开头一截，另带 tail（结尾一截）和 length。
 // 建的时候别处还有同样的字，另带 twins（别处有几份）：以后才知道该多要几分把握，不把批注挂到长得一样的另一句上。
 // 存进批注线程的 location.text（location 整个的 JSON 不超过 4096 字，见 comments.mjs）。
+// 另记两样，都说的是这几个字本身，跟着锚走：
+// - said（超过 SAID 字只记开头，另有 saidMore 认全文）：当初说的原话。现在的字和它不一样，卡片上写得出原来说的是什么。
+// - lost：跟着改动时认定这几个字改掉了。记下来，免得以后别处出现同样的字被认过去；前后文和记的一字不差才认回来。
 //
 // 重新定位（locate）：先精确，再看前后文，再模糊；拿不准就回答 null（脱锚），原引文留着，不猜。
 // 跟着改动移动（follow）：知道改了哪些段（diff.mjs 的 hunks）时直接换算位置，改写掉的引文跟到新文字上。
@@ -17,6 +20,7 @@ const DISTINCT = 12; // 引文不短于它、且只出现一次时，前后文�
 const CLEAR = 8; // 别处的比换算过来的位置多对上这么多字，才信别处的
 const SIDE = 16; // 只有一边的前后文对得上时，至少这么长才算数
 const SPANS = 500; // 一样的话从头数这么多处；记下的位置排在更后面的，另加它附近的
+export const SAID = 120; // 原话在卡片上只写一行
 
 const slice = (text, start, end) => {
   const from = Math.max(0, start);
@@ -40,6 +44,25 @@ export function makeAnchor(text, start, end) {
     const twins = Math.min(exactSpans(text, anchor).length, SPANS) - 1;
     return twins > 0 ? { ...anchor, twins } : anchor;
   }
+}
+
+// FNV-1a：原话太长只记开头时，认后面改没改过。
+const digest = (text) => {
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < text.length; at += 1) hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193);
+  return `${text.length}:${(hash >>> 0).toString(16)}`;
+};
+const heard = (words) => (words.length <= SAID ? { said: words } : { said: slice(words, 0, SAID), saidMore: digest(words) });
+
+/** 记下当初说的是哪几个字。已经记过的不改。 */
+export const saying = (anchor, words) => (anchor.said === undefined && words ? { ...anchor, ...heard(words) } : anchor);
+/** 换锚时原话带过去。 */
+export const carry = (from, to) => (from?.said === undefined ? to : { ...to, said: from.said, ...(from.saidMore === undefined ? {} : { saidMore: from.saidMore }) });
+/** 现在指着的是 `words`：和当初说的不一样时回答原话（超长的只有开头），一样、或没记过原话回答 null。 */
+export function saidBefore(anchor, words) {
+  if (anchor?.said === undefined) return null;
+  const now = heard(words);
+  return now.said === anchor.said && now.saidMore === anchor.saidMore ? null : anchor.said;
 }
 
 export const isAnchor = (value) => typeof value === 'object' && value !== null && typeof value.quote === 'string' && value.quote !== ''
@@ -177,9 +200,29 @@ function ends(text, anchor) {
   return found.length === 1 ? found[0] : null;
 }
 
+// 引文原样在记的位置上，紧挨着的字和记的前后文一字不差。
+function fits(text, anchor) {
+  const end = anchor.start + (anchor.length ?? anchor.quote.length);
+  return text.startsWith(anchor.quote, anchor.start) && (anchor.tail === undefined || text.slice(end - anchor.tail.length, end) === anchor.tail)
+    && text.slice(0, anchor.start).endsWith(anchor.prefix) && text.startsWith(anchor.suffix, end);
+}
+
+// 认回「改掉了」的那几个字：原样在，而且紧挨着的字和记的前后文一字不差（前后文是空的就得顶着开头、末尾）。
+// 记的引文可能已经跟过一次改写，撤销回到最初时认原话。
+function back(text, anchor) {
+  const fits = ({ start, end }) => {
+    const [before, after] = [text.slice(0, start), text.slice(end)];
+    return (anchor.prefix === '' ? before === '' : before.endsWith(anchor.prefix)) && (anchor.suffix === '' ? after === '' : after.startsWith(anchor.suffix));
+  };
+  const nearest = (spans) => spans.filter(fits).reduce((best, span) => (best === null || Math.abs(span.start - anchor.start) < Math.abs(best.start - anchor.start) ? span : best), null);
+  const found = nearest(exactSpans(text, anchor)) ?? (anchor.said !== undefined && anchor.saidMore === undefined ? nearest(exactSpans(text, { quote: anchor.said, start: anchor.start })) : null);
+  return found && { start: found.start, end: found.end, how: 'exact' };
+}
+
 /** 回答 { start, end, how: exact | context | fuzzy }；定不了回答 null。`hint`：知道改了哪几处时，照改动换算过来的 { start, end }。 */
 export function locate(text, anchor, hint = null) {
   if (!isAnchor(anchor)) return null;
+  if (anchor.lost) return back(text, anchor);
   return exact(text, anchor, hint) ?? between(text, anchor) ?? fuzzy(text, anchor) ?? ends(text, anchor);
 }
 
@@ -187,7 +230,7 @@ const MOST = 50; // 最多比这么多种不一样的行（长引文每比一种
 const ROW = 128; // 比两行像不像时，引文前后最多各看这么多字。比前后文长：只截几十个字，中间删掉几个字窗口就错开半句
 /** 引文所在的那一行（引文跨几行的，从第一行开头到最后一行末尾）。 */
 const rowAt = (text, { start, end }) => {
-  const from = text.lastIndexOf('\n', start - 1) + 1;
+  const from = start > 0 ? text.lastIndexOf('\n', start - 1) + 1 : 0; // 起点给负数会被当成 0：引文自己开头的换行不是上一行的
   const to = text.indexOf('\n', Math.max(start, end - 1));
   return { row: text.slice(from, to < 0 ? text.length : to), at: start - from };
 };
@@ -211,13 +254,16 @@ function rivalled(before, after, quote, now, old, mine) {
   const compared = new Set();
   const single = !quote.includes('\n'); // 单行引文：同一行里的几处只切一次
   let [from, to, written] = [0, -1, false];
+  // 换算到的那一行里的另几处不算对手：说不准的是「哪一行」，一行里的先后照改动换算。
+  const here = rowAt(after, now);
+  const mineFrom = now.start - here.at;
   for (let start = after.indexOf(quote); start >= 0; start = after.indexOf(quote, start + 1)) {
     if (!single || start > to) {
       const { row, at } = rowAt(after, { start, end: start + quote.length });
       [from, to] = [start - at, start - at + row.length];
       written = !row.split('\n').every((line) => known.has(line));
     }
-    if (!written || start === now.start) continue;
+    if (!written || (start >= mineFrom && start < mineFrom + here.row.length)) continue;
     const near = nearby({ row: after.slice(from, to), at: start - from }, quote.length);
     if (compared.has(near)) continue;
     if (compared.size >= MOST || similarity(near, target) >= mine) return true;
@@ -241,7 +287,8 @@ export function realign(before, after, was, now) {
   const kin = sameRows(before, old);
   const kept = sameRows(after, old).filter((start) => start !== now.start);
   const index = kin.indexOf(was.start);
-  if (index >= 0 && kept.length === kin.length) return { start: kept[index], end: kept[index] + quote.length };
+  // 引文末尾带着换行的，那一行到了全文最后就没有这个换行了。
+  if (index >= 0 && kept.length === kin.length) return { start: kept[index], end: Math.min(after.length, kept[index] + quote.length) };
   const mine = similarity(nearby(here, quote.length), nearby(old, quote.length));
   return rivalled(before, after, quote, now, old, mine) ? null : now;
 }
@@ -269,5 +316,31 @@ export function follow(anchor, before, after, hunks = textHunks(before, after)) 
     if (same) ({ start, end } = same);
   }
   const span = wholeSpan(after, start, end);
-  return { anchor: makeAnchor(after, span.start, span.end), ...span };
+  return { anchor: carry(anchor, makeAnchor(after, span.start, span.end)), ...span };
+}
+
+/**
+ * 这一版改动之后，这个锚该记成什么样。`before`、`after` 是它指着的那段文字改前改后的样子（这段文字没有了是 null）。
+ * 回答新的锚（挪了、记下改掉了、认回来了）；账上不用动回答 null。`own`：正在处理这条批注的人自己改的，照改动跟，不过 realign。
+ */
+export function step(anchor, before, after, { own = false } = {}) {
+  // 整段没了（行、列、元素删了）不记：撤销回来照原样认。
+  if (!isAnchor(anchor) || after === null || before === after) return null;
+  const at = (span) => carry(anchor, makeAnchor(after, span.start, span.end));
+  if (anchor.lost) {
+    const found = locate(after, anchor);
+    return found && at(found);
+  }
+  const lost = { ...anchor, lost: true };
+  if (before === null) return locate(after, anchor) ? null : lost; // 删掉的又回来了
+  // 账上的锚已经是这一版的（重启补写时同一版会走两遍）：和改后的字严丝合缝、和改前的不合，不再挪一次。
+  if (!fits(before, anchor) && fits(after, anchor)) return null;
+  const was = locate(before, anchor);
+  if (!was) return locate(after, anchor) ? null : lost;
+  const moved = follow(anchor, before, after);
+  const now = moved && (own ? moved : realign(before, after, was, moved));
+  if (!now) return lost;
+  const next = at(now);
+  // 只是位置提示变了（前面插了几个字）不写：引文和前后文还认得出。
+  return ['quote', 'tail', 'prefix', 'suffix'].every((key) => next[key] === anchor[key]) ? null : next;
 }

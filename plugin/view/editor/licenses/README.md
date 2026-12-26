@@ -14,6 +14,7 @@ Open Artifacts 本身的许可见上一级的 `LICENSE`、`NOTICE`，改动见 `
 | `@floating-ui/utils` | 0.2.12 | MIT | [floating-ui__utils.txt](floating-ui__utils.txt) |
 | `@fontsource-variable/inter` | 5.3.0 | OFL-1.1 | [fontsource-variable__inter.txt](fontsource-variable__inter.txt) |
 | `clsx` | 2.1.1 | MIT | [clsx.txt](clsx.txt) |
+| `dompurify` | 3.5.2 | (MPL-2.0 OR Apache-2.0) | [dompurify.txt](dompurify.txt) |
 | `lucide-react` | 1.65.0 | ISC | [lucide-react.txt](lucide-react.txt) |
 | `react` | 19.2.4 | MIT | [react.txt](react.txt) |
 | `react-dom` | 19.2.4 | MIT | [react-dom.txt](react-dom.txt) |

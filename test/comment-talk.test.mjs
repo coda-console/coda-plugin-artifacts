@@ -461,6 +461,8 @@ test('各处显示什么：线程底下那一行、全部批注的两段、发�
   const unsent = unsentThreads(threads, ['1'], () => true);
   const rows = listRows(threads, { unsent, whole: '整份文档', isWhole: (one) => one.anchor === 'whole', note: (one) => (one.id === '1' ? '原文已改动' : null) });
   assert.deepEqual(rows.open.map(({ where, text, unsent: waiting, answered }) => [where, text, waiting, answered]), [['整份文档', '答', false, true], ['「1」 · 原文已改动', '一 句 话', true, false]]);
+  // 带一句话的那一行另记着这句话，清单把它写全。
+  assert.deepEqual(rows.open.map((row) => row.remark), [undefined, '原文已改动']);
   assert.deepEqual(rows.resolved.map((row) => row.thread.id), ['3']);
   assert.equal(commentCount(threads), 2);
 
@@ -606,4 +608,10 @@ test('挪标记没成、重取列表时换了文件：旧文件的列表不放�
   listed.resolve([row('t-A')]);
   await moved;
   assert.deepEqual(one.store.getState().threads.map((thread) => thread.id), ['t-B']);
+});
+
+test('要给位置单占一行的那几条，列表行带 wrap；别的行不带', () => {
+  const thread = (id, part) => ({ id, status: 'open', label: `便签里的「${id}」`, location: part ? { part } : {}, messages: [{ id: 'm', at: '2026-01-01T00:00:00Z', text: '看看', author: ME }] });
+  const rows = listRows([thread('a', 'text'), thread('b')], { unsent: [], whole: '整份', isWhole: () => false, note: () => null, wraps: (one) => Boolean(one.location.part) });
+  assert.deepEqual(Object.fromEntries(rows.open.map((row) => [row.thread.id, row.wrap ?? false])), { a: true, b: false });
 });

@@ -1,5 +1,6 @@
-// 已修改（Coda Artifacts）：新增文件。卸载时还原白板级状态。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。卸载时还原白板级状态，网页卡片的起跑也从头来。见 vendor/open-artifacts/CHANGES.md。
 import type { StoreApi } from 'zustand';
+import { resetStarts } from '@openartifactsai/editor-kit/frame';
 import { resetHostSync } from '../services/host-sync.ts';
 import { stopCameraGlide } from '../services/viewport.ts';
 import { useAgentActivity } from '../collab/activity.ts';
@@ -45,6 +46,7 @@ export function resetBoardState(): void {
   reset(useIdea);
   reset(useUploads);
   reset(useEmbedStops);
+  resetStarts();
   reset(useElementView);
   reset(useNextOffer);
   reset(useInteraction);

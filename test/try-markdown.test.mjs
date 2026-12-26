@@ -1,17 +1,16 @@
 // Markdown 面板的说明书（skills/markdown/references/tweak-panel.md）和试跑脚本：
 // 说明书要短、和白板那份共用的控件声明不走样、照抄的写法真的能跑；脚本对每种毛病都要报得出来、好方案不冤枉。
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
 import { readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { promisify } from 'node:util';
 import { markdownKit } from '../plugin/lib/proposal/kits/markdown.mjs';
 import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
 import { checkProposal, CONTROL_KINDS, defaultInputs } from '../plugin/lib/proposal/schema.mjs';
 import { nodeSpawn } from '../plugin/lib/node-spawn.mjs';
 import { ADVICE, BRIEF, LEAD, PLAN, STYLE, TONE, WEEKLY } from './support/markdown-examples.mjs';
 import { PLUGIN, tempDir } from './support/mock-coda.mjs';
+import { script } from './support/script.mjs';
 
 const SKILL_DIR = join(PLUGIN, 'skills', 'markdown');
 const guideOf = (skill) => readFile(join(PLUGIN, 'skills', skill, 'references', 'tweak-panel.md'), 'utf8');
@@ -83,10 +82,6 @@ test('说明书里的每段代码在 Worker 里都能跑，默认取值什么都
 
 // ---- 试跑脚本 ----
 
-const script = (path, ...args) => promisify(execFile)(process.execPath, [path, ...args]).then(
-  (out) => ({ code: 0, ...out }),
-  (error) => ({ code: error.code, stdout: error.stdout, stderr: error.stderr }),
-);
 const TRY = join(SKILL_DIR, 'scripts', 'try-proposal.mjs');
 
 const DOC = [

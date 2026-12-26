@@ -158,6 +158,31 @@ export function mayDo(_action, _who, _target) {
 }
 
 /**
+ * 人写的一句到过助手手里没有：写下以后送达过一封信（撤回的那一轮，信还在会话里，也算），或助手在它后面说过话。到过的不能再改。
+ * `records`：这个线程账上存的各轮，没有给空数组。`at`：这一句在 `thread.messages` 里的下标。`earlier`：账的 reached 里记着的那几句（reachedBefore）。
+ * 没有轮次账、也没记过的旧线程按整条算，已交出就都算到过。
+ */
+export function reachedAgent(thread, records, at, earlier) {
+  const said = thread.messages[at];
+  if (said.author.kind !== 'person') return false;
+  if (thread.messages.slice(at + 1).some((one) => one.author.kind === 'agent')) return true;
+  if (earlier?.includes(said.id)) return true;
+  if (records.length === 0) return earlier === undefined && thread.agent?.status === 'delivered';
+  return records.some((round) => round.letters.some((letter) => letter.at >= said.at));
+}
+
+/**
+ * 没有轮次账的旧线程（0.1.2 留下的）状态是已交出时，只能整条算到过。添进新话之前要把当时那几句记下（账的 reached），之后添的才认得出没发过。
+ * `was`、`now`：改动前后的同一个线程；`records`：改动前它的轮次。要记时回答那几句（人写的）的编号，否则 undefined。
+ */
+export function reachedBefore(was, now, records = []) {
+  if (records.length > 0 || was.agent?.status !== 'delivered') return undefined;
+  const had = new Set(was.messages.map((one) => one.id));
+  if (now.messages.every((one) => had.has(one.id))) return undefined;
+  return was.messages.filter((one) => one.author.kind === 'person').map((one) => one.id);
+}
+
+/**
  * 线程现在在流程的哪一站（视图画队列和每条的状态用）。`records`：这个线程的轮次（recordsOf，带版本记录里的事实）；`queued`：在不在待交队列里。
  * state：closed（线程已关闭）、delivered / processing（有没结束的一轮）、queued（待交）、draft（草稿：开着、没有没结束的一轮、不在队列里、最后一句是人说的）、
  * idle（同样开着、没有没结束的一轮、不在队列里，但没有要发的：最后一句是助手的，或一句话都没有）；

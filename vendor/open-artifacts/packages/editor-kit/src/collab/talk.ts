@@ -66,6 +66,10 @@ export interface ListRow {
   unsent: boolean;
   /** The agent said something last. */
   answered: boolean;
+  /** Coda Artifacts: where it is ends in the words it is about, so it takes its own line (`wrapsTitle`). */
+  wrap?: boolean;
+  /** Coda Artifacts: the sentence that ends `where` (原文已改动): the row takes two lines and shows it whole. */
+  remark?: string;
 }
 
 export interface ListFacts {
@@ -75,12 +79,16 @@ export interface ListFacts {
   isWhole(thread: CommentThread): boolean;
   /** A short remark after what it is about (原文已改动). */
   note?(thread: CommentThread): string | null;
+  /** Coda Artifacts: whether a thread's row gives where it is a line of its own. */
+  wraps?(thread: CommentThread): boolean;
+  /** Coda Artifacts: a thread's title as it is drawn, in place of its stored label. */
+  title?(thread: CommentThread): string;
 }
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 /** The list: open threads newest first, and the resolved ones (newest first too) to be shown under them. */
-export function listRows(threads: readonly CommentThread[], { unsent, whole, isWhole, note }: ListFacts): { open: ListRow[]; resolved: ListRow[] } {
+export function listRows(threads: readonly CommentThread[], { unsent, whole, isWhole, note, wraps, title }: ListFacts): { open: ListRow[]; resolved: ListRow[] } {
   const waiting = new Set(unsent.map((thread) => thread.id));
   const rows = threads
     .filter(shown)
@@ -90,10 +98,12 @@ export function listRows(threads: readonly CommentThread[], { unsent, whole, isW
       const remark = note?.(thread);
       return {
         thread,
-        where: `${isWhole(thread) ? whole : thread.label}${remark ? ` · ${remark}` : ''}`,
+        where: `${isWhole(thread) ? whole : (title?.(thread) ?? thread.label)}${remark ? ` · ${remark}` : ''}`,
         text: flat(last.text),
         unsent: waiting.has(thread.id),
         answered: last.author.kind === 'agent',
+        ...(wraps?.(thread) ? { wrap: true } : {}),
+        ...(remark ? { remark } : {}),
       };
     });
   return { open: rows.filter((row) => row.thread.status === 'open'), resolved: rows.filter((row) => row.thread.status !== 'open') };

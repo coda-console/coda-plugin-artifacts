@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）；新增 proposals（助手的可调方案）、text（一份文字的同步）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。CommentsCapability 加可选的 describeView（发给助手时带上正看着哪里）；新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -37,7 +37,7 @@ import type {
   DocTabResponse,
   DocVersionResponse,
 } from './doc-api.ts';
-import type { ArtifactRequest, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
+import type { ArtifactRequest, ResolvedLink, SelectionSnapshot, SelectionSnapshotItem } from '@openartifactsai/protocol';
 import type { SampleCapability } from './sample.ts';
 
 export type { SelectionSnapshot, SelectionSnapshotItem };
@@ -567,6 +567,8 @@ export interface DbCapability {
 export interface CommentAuthor {
   kind: 'person' | 'agent';
   name: string;
+  /** Coda Artifacts: who it is, where the host says; the module's person has none. */
+  id?: string;
 }
 
 /** People who reacted to a message with one emoji. */
@@ -584,6 +586,8 @@ export interface CommentMessage {
   at: string;
   /** ISO 8601 time of the last edit. */
   editedAt?: string;
+  /** Coda Artifacts: it has reached the agent, so its words stay as they are. Worked out by the module, not stored. */
+  sent?: boolean;
   /** Who the message asks, as the page named them (`agent` asks the agent). */
   to?: string[];
   reactions?: CommentReaction[];
@@ -970,7 +974,15 @@ export interface TextTools {
   compare(before: string, after: string): ComparedLine[];
   /** Where a stretch went; `null` when nothing of it is left. */
   follow(range: TextRange, hunks: readonly TextHunk[]): TextRange | null;
-  anchor(text: string, range: TextRange): string;
+  /** `prior`: the anchor this one replaces on the same comment (what was first said goes along); without it the words are newly said. */
+  anchor(text: string, range: TextRange, prior?: string): string;
+  /** What was first said, when a card should say so: the words now are `words` (`null`: they cannot be found). */
+  said(anchor: string, words: string | null): string | null;
+  /**
+   * The text the anchor is on went from `before` to `after`: the anchor to keep from now on (moved, or marked as
+   * changed beyond recognition), or `null` to keep the one given.
+   */
+  step(anchor: string, before: string, after: string): string | null;
   /**
    * Where an anchor is in a text (`sure: false`: guessed from similar words); `null` when it cannot be told.
    * `hint`: where {@link follow} took it; weighed against other places with the same words.
@@ -985,9 +997,18 @@ export interface TextTools {
   quote(anchor: string): string;
 }
 
-/** Coda Artifacts: opens web addresses outside the view. */
+/** Coda Artifacts: follows a link that leaves what is on show (`protocol`'s link-target reads how it is written). */
 export interface LinksCapability {
-  open(url: string): Promise<void>;
+  /** The open file, relative to the workspace: relative links written in it start from its folder. */
+  readonly path: string;
+  /**
+   * A web or `coda://` address, a mail address or a file (`path` relative to the workspace, already resolved).
+   * Resolves with a line to tell the person, or with the place in the open file when the link leads there;
+   * rejects with why it does not open.
+   */
+  open(target: ResolvedLink): Promise<{ notice?: string; here?: string }>;
+  /** The `#…` this page was opened at (a link led here), once; `undefined` otherwise. */
+  arrival(): string | undefined;
 }
 
 /** Coda Artifacts: the artifact is one text. The host saves it, merges what others write and reports the save state. */
@@ -1615,7 +1636,9 @@ export interface CapabilityMap {
   recipients: RecipientsCapability;
   /** Coda Artifacts: the artifact's one text. */
   text: TextCapability;
-  /** Coda Artifacts: web addresses open in the system's browser. */
+  /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */
+  words: TextTools;
+  /** Coda Artifacts: links that leave what is on show. */
   links: LinksCapability;
   doc: DocCapability;
   mcp: McpCapability;

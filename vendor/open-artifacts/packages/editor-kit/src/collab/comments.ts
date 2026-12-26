@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、openPanel（线程有面板时卡片里放一张指过去的小卡片）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。从列表再点开着的那一条也算点开。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单不再从 room 取在线的人和成员（多人协作已裁掉），只问宿主看板者是谁。批注总览的「全部发给助手」经宿主的 handout 一次交出（sendAllToAgent、状态里的 handoutReady、适配器的 sendAll）；适配器加 useThreadItems（批注卡片上编辑器自己的项）、openPanel（线程有面板时卡片里放一张指过去的小卡片）。将白板编辑器文案改为中文。适配器加可选的 read（锚点串要结合 location 读）。写到一半的字按「说的是哪一处」各存一份（新批注、每条的回复、改到一半的各是各的），收掉、去看别的、重新打开页面都还在；「搁置」和勾选框去掉。状态里加送达结果、面板清单、发给谁。从列表再点开着的那一条也算点开。适配器多 useSaidNote。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment threads for any editor: the store (threads, comment mode, the
  * open card, the draft, the list), and the thread actions over the
@@ -12,7 +12,7 @@
 
 import {
   useCapability,
-  type CommentAuthor,
+  type CommentMessage,
   type CommentDelivery,
   type CommentHandedItem,
   type CommentSendOptions,
@@ -28,6 +28,7 @@ import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { draftedText } from '../agent.ts';
 import { AGENT_KEY, MENTION_PEOPLE_LIMIT, mentionLimitText, peopleNamed, type MentionPerson } from './mentions.ts';
 import type { AnchorState } from './pins.ts';
+import type { SaidNote } from './said-note.ts';
 
 /**
  * Longest comment, in UTF-8 bytes of the trimmed text: claude.ai's comment boxes take as much. The boxes also set it
@@ -56,6 +57,8 @@ export function commentTextBytes(text: string): number {
 export interface CommentsAdapter<A> {
   /** Shows a short message (a toast); default: nothing. */
   notify?(message: { title: string; description?: string }): void;
+  /** Coda Artifacts: a link in a message was clicked; without this the card shows links as text. */
+  openLink?(href: string): void;
   /** Reads a stored anchor; anything unreadable should come back as a whole-document anchor. */
   parse(text: string): A;
   serialize(anchor: A): string;
@@ -120,6 +123,18 @@ export interface CommentsAdapter<A> {
    * mark and pressing it opens the panel instead of the card (`fresh`: nobody has looked at it). Called as a hook.
    */
   usePinPanel?(threadId: string): { title: string; fresh: boolean; open(): void } | null;
+  /**
+   * Coda Artifacts: the line a card adds under its head when the words the comment was made on are not what stands
+   * there now (see `saidNote`). Called as a hook.
+   */
+  useSaidNote?(thread: CommentThread): SaidNote | null;
+  /**
+   * Coda Artifacts: a thread's title as it is drawn (card head, pin, list row), where it differs from the stored
+   * label: written from the words that stand there now. Called as a hook; answers for any thread.
+   */
+  useTitles?(): (thread: CommentThread) => string;
+  /** Coda Artifacts: whether a card's title may take a second line (it ends in the words it is about). */
+  wrapsTitle?(thread: CommentThread): boolean;
   /** A new thread's card opens once it is saved (default: always); `sent`: it went to the agent too. */
   opensCreated?(sent: boolean): boolean;
   /**
@@ -342,7 +357,7 @@ export interface CommentsController<A> {
   /** Changes the text of one of the viewer's own messages (`send`: and hands the thread to the agent); resolves whether it was saved. */
   edit(id: string, messageId: string, text: string, options?: MessageOptions): Promise<boolean>;
   /** The viewer wrote this and may still change it. */
-  canEdit(author: CommentAuthor): boolean;
+  canEdit(message: CommentMessage): boolean;
   /** Asks the host who the viewer is, to leave them out of `@` (once; the `@` list asks for it when it first opens). */
   learnViewer(): void;
   /** Whom `@` can name besides the agent, in the order the list shows them (the viewer included: the list leaves them out). */
@@ -819,7 +834,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         return false;
       }
     },
-    canEdit: (author) => canComment() && author.kind === 'person' && author.name === controller.viewerName(),
+    // 只有这个人自己写的、还没到助手手里的能改。是不是自己按身份认，不按显示的名字：这份东西只有一个人在写，带了 id 的才和看的人比。
+    canEdit: ({ author, sent }) => canComment() && !sent && author.kind === 'person' && (author.id === undefined || author.id === store.getState().self?.id),
     learnViewer() {
       if (learning) return;
       learning = true;

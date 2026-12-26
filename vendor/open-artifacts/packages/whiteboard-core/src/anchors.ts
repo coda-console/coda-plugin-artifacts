@@ -11,7 +11,7 @@
 import { artifactAddress, artifactAddressParts, ELEMENT_ANCHOR_PREFIX, elementAnchor, elementAnchorId, linkSubtitle, linkTitle, sanitizeShortLabel } from './links.ts';
 import { MAX_LINK_TITLE_CHARS, elementPlainText, type BoardElement, type ElementId, type ElementType, type LinkElement } from './schema.ts';
 import { stripInlineMarkers, stripMarkdownLinks, tableColumnIds, tableRowIds } from './table.ts';
-import { MARKDOWN_LINK_PATTERN, TEXT_LINK_PATTERN } from './text/inline-markdown.ts';
+import { MARKDOWN_LINK_PATTERN, isTextLinkTarget } from './text/inline-markdown.ts';
 
 /** What a card to an element of the same board calls the element's kind. */
 export const ANCHOR_KIND_LABELS: Readonly<Record<ElementType, string>> = {
@@ -59,7 +59,7 @@ export function elementLinkHrefs(element: BoardElement): string[] {
   if (element.type === 'link') hrefs.push(element.href);
   if (element.type === 'image' && element.href !== undefined) hrefs.push(element.href);
   for (const text of linkableTexts(element)) {
-    for (const match of text.matchAll(MARKDOWN_LINK_PATTERN)) if (match[1] !== undefined && TEXT_LINK_PATTERN.test(match[1])) hrefs.push(match[1]);
+    for (const match of text.matchAll(MARKDOWN_LINK_PATTERN)) if (match[1] !== undefined && isTextLinkTarget(match[1])) hrefs.push(match[1]);
   }
   return hrefs;
 }
@@ -158,7 +158,7 @@ export function linkCardFace(link: LinkElement, byId: ReadonlyMap<ElementId, Boa
 export function rewriteElementLinks<T extends BoardElement>(element: T, rewrite: (href: string) => string | undefined): T {
   const swap = (href: string): string => rewrite(href) ?? href;
   const inText = (text: string): string =>
-    text.includes('](') ? text.replace(MARKDOWN_LINK_PATTERN, (whole, href: string) => (TEXT_LINK_PATTERN.test(href) ? whole.slice(0, whole.length - href.length - 1) + swap(href) + ')' : whole)) : text;
+    text.includes('](') ? text.replace(MARKDOWN_LINK_PATTERN, (whole, href: string) => (isTextLinkTarget(href) ? whole.slice(0, whole.length - href.length - 1) + swap(href) + ')' : whole)) : text;
   let next: BoardElement = element;
   if (element.type === 'link') {
     const href = swap(element.href);

@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）。视频放不了的那一句；去掉播放器样式。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）；批注指着的字和格的底色；网页卡片的框、静态样子的样式在 editor-kit 的 frame.css。视频放不了的那一句；去掉播放器样式。见 vendor/open-artifacts/CHANGES.md。 */
 /*
  * elements/elements.css: styles of the element views.
  *
@@ -912,61 +912,33 @@
 
 .wb-html-card {
   position: relative;
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--wbc-line);
   border-radius: 8px;
-  background: #ffffff;
+  background: var(--wbc-card);
   box-shadow: var(--wbc-card-shadow);
+  --pf-fg: var(--wbc-fg);
+  --pf-dim: var(--wbc-muted);
+  --pf-line: var(--wbc-line);
+  --pf-ground: var(--wbc-card);
+  --pf-hover: var(--wbc-hover);
+  --pf-accent: var(--color-chrome-accent);
+  --pf-face: var(--wb-face);
 }
 
-.wb-html-frame {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
+/* 网页的框和替身（editor-kit 的 frame/）：选中了才接得到点按和滚动。 */
+.wb-html .pf-frame,
+.wb-html .pf-still {
   pointer-events: none;
 }
 
-.wb-html[data-wb-live] .wb-html-frame {
+.wb-html[data-wb-live] .pf-frame,
+.wb-html[data-wb-live] .pf-still {
   pointer-events: auto;
-}
-
-.wb-html-stopped {
-  padding: 16px;
-  color: #3b3b3b;
-  font: 13px/1.45 var(--wb-face);
-}
-
-/* ---- HTML embed: guarded frames (silent frames, Run it again) -------------- */
-
-/* A frame that stopped answering the heartbeat is hidden until it answers. */
-.wb-html-frame[data-wb-silent] {
-  visibility: hidden;
-}
-
-.wb-html-again {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  padding: 5px 10px;
-  border: 1px solid #d4d4d4;
-  border-radius: 6px;
-  background: #ffffff;
-  color: #1f1f1f;
-  font: 500 12px/1.4 var(--wb-face);
-  cursor: pointer;
-}
-
-.wb-html-again:hover {
-  background: #f3f3f3;
-}
-
-.wb-html-again:focus-visible {
-  outline: 2px solid var(--color-chrome-accent);
-  outline-offset: 2px;
 }
 
 /* ---- Dark scheme ------------------------------------------------------------ */
@@ -1014,3 +986,37 @@
     transition: none;
   }
 }
+
+/* ---- Coda Artifacts: commented words and cells, find hits (collab/said.ts) -- */
+
+:root {
+  --wb-said: rgba(174, 115, 3, 0.28);
+  --wb-said-open: rgba(174, 115, 3, 0.46);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --wb-said: rgba(234, 170, 40, 0.34);
+    --wb-said-open: rgba(234, 170, 40, 0.52);
+  }
+}
+:root[data-theme="dark"] {
+  --wb-said: rgba(234, 170, 40, 0.34);
+  --wb-said-open: rgba(234, 170, 40, 0.52);
+}
+
+/* No padding: tinting must not move a single word. */
+.wb-said { border-radius: 2px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+.wb-said[data-kind~='said'] { background: var(--wb-said); }
+.wb-said[data-kind~='open'] { background: var(--wb-said-open); }
+.wb-said[data-kind~='found'] { background: rgb(255 213 0); color: #000; }
+.wb-said[data-kind~='found-now'] { background: rgb(255 150 50); color: #000; }
+
+/* The editing surface keeps its DOM: highlights there. */
+::highlight(wb-said) { background-color: var(--wb-said); }
+::highlight(wb-said-open) { background-color: var(--wb-said-open); }
+
+/* A comment on a cell as a whole, over whatever fill the cell has. */
+.wb-table td[data-wb-said],
+.wb-table th[data-wb-said] { background-image: linear-gradient(var(--wb-said), var(--wb-said)) !important; }
+.wb-table td[data-wb-said='open'],
+.wb-table th[data-wb-said='open'] { background-image: linear-gradient(var(--wb-said-open), var(--wb-said-open)) !important; }
