@@ -5,6 +5,7 @@
 //   node scripts/harness-html.mjs --size=1200x800   换一个尺寸
 //   node scripts/harness-html.mjs --only=open,point   只跑名字以这些开头的
 //   node scripts/harness-html.mjs --lag=300    框里的手说的话晚这么多毫秒才到外面：偶尔红的多半是这个先后，用它摆成每次都有
+//   node scripts/harness-html.mjs --lag=where:300   只晚这一种话（种类见 frame/inside-talk.ts 的 InsideSays）：全都晚时先后不变，摆不出哪一句抢了先
 //   node scripts/harness-html.mjs --as=mac-2   截图另放一处，分几份同时跑时用
 // 步骤按路分文件，这里只列有哪几份（STEPS）。一份导出 `steps(h)`，回答一串 { id, title, run }；`h` 有什么见 vendor/open-artifacts/packages/html-editor/README.md。
 // 每一步自己开一份文件（h.open），所以每步都顺带走了一次换文件。截图在 .cache/harness-html/<mac|phone|webkit>/shots/。
@@ -31,7 +32,7 @@ const WEBKIT = process.argv.includes('--webkit');
 if (IOS && WEBKIT) throw new Error('系统的 WebKit 没有手指，--ios 只能用 Chrome');
 const ONLY = option('only')?.split(',') ?? null;
 const [width, height] = option('size')?.split('x').map(Number) ?? (IOS ? [390, 844] : [760, 700]);
-const LAG = Number(option('lag') ?? 0);
+const [, LATE, LAG] = /^(?:(\w[\w-]*):)?(\d+)$/.exec(option('lag') ?? '0');
 const WORK = join(ROOT, '.cache', 'harness-html', option('as') ?? (WEBKIT ? 'webkit' : IOS ? 'phone' : 'mac'));
 const SHOTS = join(WORK, 'shots');
 const SESSION = 'harness-session';
@@ -109,7 +110,7 @@ const HOSTING = `<script>(() => {
     rig.raw = (data) => hear.call(this, { data });
     if (!event.data?.inside) return hear.call(this, event);
     rig.forge = (inside) => hear.call(this, { data: { inside } });
-    if (LAG) setTimeout(() => hear.call(this, event), LAG); else hear.call(this, event);
+    if (LAG && (!LATE || LATE === event.data.inside.kind)) setTimeout(() => hear.call(this, event), LAG); else hear.call(this, event);
   })); } });
   const warn = console.warn;
   console.warn = (...said) => { if (String(said[0]).startsWith('网页说的一句不合形状')) rig.dropped.push(said.map(String).join(' ')); warn.apply(console, said); };
@@ -188,7 +189,7 @@ async function serve(req, res) {
   const which = url.searchParams.get('view');
   const { opening = null, kept = null } = views.get(which) ?? {};
   const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
-  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin)).replace('VIEW', JSON.stringify(which)).replaceAll('LAG', String(LAG))}`));
+  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin)).replace('VIEW', JSON.stringify(which)).replaceAll('LATE', JSON.stringify(LATE ?? '')).replaceAll('LAG', LAG)}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
   if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
@@ -268,10 +269,25 @@ function screen() {
   const each = (selector, look = '(node) => node.textContent') => run(`${ALL}(${JSON.stringify(selector)}).filter((one) => one.getClientRects().length > 0).map(${look})`);
   /** `look`（页面里的函数，回答位置）连着四帧一样才算停稳。 */
   const settled = (look) => run(`(async () => { const look = ${look}, until = performance.now() + 10_000; for (let last = null, same = 0; ; ) { const now = look(); if (!now) return null; const seen = JSON.stringify(now); same = seen === last ? same + 1 : 0; if (same >= 3) return now; if (performance.now() > until) throw new Error('10 秒还没停稳'); last = seen; await new Promise((done) => requestAnimationFrame(done)); } })()`);
+  /**
+   * 真的动手。Chrome 的调试协议把鼠标直接放进网页那个框里，外面这一页听不见它走了，还当它停在原来那颗钮上：外框的「鼠标停在上面就不让开」会一直算数。
+   * 真的鼠标（系统的 WebKit 里核对过）进框时外面会听见离开，这里补上：先挪出窗口，再到那里。滚轮也是在鼠标停着的地方滚。
+   */
+  let within = false;
+  const act = async (what) => {
+    if (!IOS && !WEBKIT && what.x !== undefined) {
+      const { x, y } = what;
+      const enters = await run(`document.elementFromPoint(${x}, ${y})?.tagName === 'IFRAME'`);
+      if (enters && !within) await page.act({ type: 'move', x: -1, y: -1 });
+      within = enters;
+      if (what.type === 'wheel') await page.act({ type: 'move', x, y });
+    }
+    await page.act(what);
+  };
   /** 点一下（iPhone 上是手指）。坐标是页面的，网页里的也这么点。 */
   const press = async (x, y) => {
-    if (!IOS) await page.act({ type: 'move', x, y });
-    await page.act({ type: 'click', x, y });
+    if (!IOS) await act({ type: 'move', x, y });
+    await act({ type: 'click', x, y });
   };
   /** 真的点一下 `selector`（文字含 `label` 的那个），先确认停稳了、没被盖住。 */
   async function click(selector, label = '') {
@@ -340,6 +356,7 @@ function screen() {
     if (page) problems.push(...page.problems.splice(0), ...(await run('__rig.errors').catch(() => [])));
     await page?.close();
     page = await browser.open(`${origin}/?view=${id}`);
+    within = false;
     await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK})`), 60_000);
     if (wait) await running();
   }
@@ -357,7 +374,7 @@ function screen() {
   }
   return {
     front: () => page.front?.(),
-    run, inside, each, settled, press, click, spotOf, touch, state, running, showing, open, go, visit, shot, dropped, close, act: (what) => page.act(what),
+    run, inside, each, settled, press, click, spotOf, touch, state, running, showing, open, go, visit, shot, dropped, close, act,
     key: (key) => page.act({ type: 'key', key }), type: (text) => page.act({ type: 'text', text }),
   };
 }

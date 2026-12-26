@@ -251,7 +251,7 @@ export function steps(h) {
         await h.shot('抢个没完停掉以后');
         const had = await t.field();
         assert.match(had ?? '', /^先写的写*$/, '留话框还在，光标也在里面，先写的字都在');
-        assert.ok((await h.each('[class*="toast" i], [role="status"], [role="dialog"]')).some((one) => one.includes('一直抢键盘')), '说了一声');
+        await until('底边上方说了一声', async () => (await h.each('.ca-chrome .cc-notice')).some((one) => one.includes('一直抢键盘')));
         await write('，接着写完');
         assert.equal(await t.field(), `${had}，接着写完`, '停了以后一个字不落');
         await click('button', '先记下');
