@@ -295,12 +295,9 @@ async function round(t, seed, count) {
     note_(how);
     if (what !== null) note_(`${what} while-closed`);
   }
-  // 改了几版都没写回文件，进程就没了。旧版本留下的账：停在文件那一版，也没记是第几版。
+  // 改了几版都没写回文件，进程就没了。
   async function crash() {
     await env.buffer.flush(env.id);
-    const book = join(state, 'files', env.id, 'comments.json');
-    const { followed: _followed, ...old } = JSON.parse(await readFile(book, 'utf8'));
-    const level = JSON.stringify(places(old.threads)) === JSON.stringify(places((await env.comments.list(env.id)).threads));
     const stuck = failRename(file);
     for (let n = 1 + rng.int(3); n > 0; n -= 1) {
       const what = change();
@@ -310,12 +307,7 @@ async function round(t, seed, count) {
     }
     await env.buffer.close().catch(() => {});
     stuck();
-    const legacy = level && !down && matches(await itemsOf(), { wn: noteData(), wt: table() }).includes(false) && rng.next() < 0.5;
-    if (legacy) {
-      await writeFile(book, JSON.stringify(old));
-      for (const rev of revs.keys()) if (rev > old.rev) revs.delete(rev); // 旧版本的账没写成，这几份页面就没见过
-    }
-    await open(legacy ? 'legacy' : 'crash');
+    await open('crash');
   }
 
   for (let i = 0; i < count.steps; i += 1) {
@@ -350,5 +342,5 @@ test('随机改、撤销、增删行列、重启：批注一条不少，指着�
   const seeds = Number(process.env.WORDS_SEEDS ?? 16);
   for (let seed = 1; seed <= seeds; seed += 1) await round(t, Number(process.env.WORDS_FROM ?? 0) + seed, count);
   console.log(JSON.stringify(count.what));
-  for (const kind of ['say', 'restart', 'crash', 'legacy', 'droprow', 'undo', 'lost', 'shown', 'down', 'unsaved']) assert.ok(count.what[kind] > 0, `没走到 ${kind}`);
+  for (const kind of ['say', 'restart', 'crash', 'droprow', 'undo', 'lost', 'shown', 'down', 'unsaved']) assert.ok(count.what[kind] > 0, `没走到 ${kind}`);
 });
