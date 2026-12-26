@@ -13,7 +13,7 @@
 // 「发给助手」和队列的交出是同一段实现（handOut）；撤回、助手的写入、交出的落账是同一个文件队列里的任务，所以撤回和助手的第一笔写入只会有一个先到。说明见 docs/module-api.md 第 10 节「待交队列」。
 import { parseJson } from './json.mjs';
 import { randomBytes } from 'node:crypto';
-import { readFile, stat } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { blobStore } from './blobs.mjs';
@@ -309,10 +309,6 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    */
   async function mutate(id, fn, { comments = true, idempotent = false } = {}) {
     const current = await load(id);
-    // 没记 followed 的账，载入时版本记录正好读不了：写过一次就认不出它照的是第几版了，写之前再补一回。
-    const { rev } = current;
-    if (current.followed === undefined) await catchUp(id, current, passed.get(id)).catch(() => {});
-    if (current.rev !== rev) buffer.publish(id, { type: 'comments', rev: current.rev });
     const threads = structuredClone(current.threads);
     const rounds = structuredClone(current.rounds ?? {});
     const book = { queue: structuredClone(current.queue ?? []), writers: structuredClone(current.writers ?? {}), reached: structuredClone(current.reached ?? {}) };
@@ -384,7 +380,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
 
   // ---- 文件的内容变了：指着里面几个字的批注跟着挪 ----
   // 位置记在账里，账另记它们照的是文件第几版（followed）：位置和版本总是一对。改动来了先挪内存里的、告诉页面，再写盘；写不成不退，
-  // 下一次改动来了再写，进程没了就在下次载入时从盘上记的那一版往后，照版本记录补（catchUp）。没记的账自己认（basedOn）。
+  // 下一次改动来了再写，进程没了就在下次载入时从盘上记的那一版往后，照版本记录补（catchUp）；没记的账从现在起跟。
   // 一版里有挪了的，rev 就加一，写没写成都加：一个 rev 只说一份位置。补的时候一版一版走，加得一样多，重开以后的 rev 不会比页面见过的小。
 
   /** 这个格式的这条批注指着的东西会不会挪。 */
@@ -393,9 +389,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
 
   /**
    * 走过一次改动之后的线程（`changes`：[{ path, before, after }]）；没有要挪的回答原来那个数组。`item`：这次改动归属的条目，没有为 null。
-   * 正在处理某一条的人自己改的，那一条照改动跟（own）。已经关掉的也跟：打开时照锚找。`strict`：有读不出来的字就抛错，不将就。
+   * 正在处理某一条的人自己改的，那一条照改动跟（own）。已经关掉的也跟：打开时照锚找。
    */
-  async function stepped(id, format, threads, changes, item, { strict = false } = {}) {
+  async function stepped(id, format, threads, changes, item) {
     const paths = new Set(threads.filter((one) => moves(format, one)).flatMap((one) => format.anchorPaths?.(one) ?? []));
     // 一次改动里同一个文档可能写了几回：从头一回的改前到最后一回的改后。
     const net = new Map();
@@ -405,10 +401,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const known = [];
     for (const { path, before, after } of net.values()) {
       try {
-        const was = await store.resolve(before).catch((error) => (strict ? Promise.reject(error) : null));
-        known.push({ path, before: was, after: await store.resolve(after) });
+        known.push({ path, before: await store.resolve(before).catch(() => null), after: await store.resolve(after) });
       } catch (error) {
-        if (strict) throw error;
         console.warn(`批注跳过一处读不出来的改动（${id} ${path}）：${error.message}`);
       }
     }
@@ -437,39 +431,14 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   async function catchUp(id, book, until) {
     const format = await formatIn(id);
     if (!format?.followAnchor || !book.threads.some((one) => moves(format, one))) return;
-    const history = await readHistory(state, id, format);
-    const { versions, head } = history;
+    const { versions, head } = await readHistory(state, id, format);
     const last = until ?? head;
-    const replay = async (which, from, to) => {
-      for (const { v, item, entries } of versions) if (v > from && v <= to) await walk(id, format, which, { version: v, changes: entries, item });
-    };
-    if (book.followed === undefined) {
-      const { from, to } = await basedOn(id, history);
-      // 说不准照的是 from 还是 to，一条一条认：中间这几版合成一次走也不用动的（step），已经照着 to 了；别的、字读不出来认不准的，从 from 一版一版走。
-      const between = versions.filter(({ v }) => v > from && v <= to).flatMap(({ entries }) => entries);
-      const still = [];
-      for (const one of book.threads) still.push(await stepped(id, format, [one], between, null, { strict: true }).then(([next]) => next === one, () => false));
-      const rest = { ...book, threads: book.threads.filter((_, at) => !still[at]) };
-      await replay(rest, from, to);
-      const walked = rest.threads.values();
-      Object.assign(book, rest, { followed: to, threads: book.threads.map((one, at) => (still[at] ? one : walked.next().value)) });
+    book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
+    for (const { v, item, entries } of versions) {
+      if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries, item });
     }
-    await replay(book, book.followed, last);
     // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（step）。
     book.followed = last;
-  }
-
-  /**
-   * 没记 followed 的账（不认得这个键的旧版本写过一次就会丢掉它）照的是第几版：写它那一刻，磁盘上的文件是第几版，从写回标记的时刻认。
-   * 只看账和版本记录，什么时候认、认几回都一样。标记只记到毫秒：有一个和账在同一毫秒的，先后分不出，照的是它那一版（to）或前一个标记的（from）；
-   * 别的时候 from、to 是同一版。比头一个标记还早的，从那个标记的那一版算起；一个标记都没有的，当作照的是最新一版。
-   */
-  async function basedOn(id, { marks, head }) {
-    const written = Math.floor((await stat(commentsPath(id))).mtimeMs);
-    const first = marks[0]?.v ?? head;
-    const from = marks.findLast(({ at }) => Date.parse(at) < written)?.v ?? first;
-    const to = marks.findLast(({ at }) => Date.parse(at) <= written)?.v ?? first;
-    return { from, to };
   }
 
   /**
