@@ -33,7 +33,7 @@ import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
-import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
+import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, findPredecessor } from './carry.mjs';
 import { fits } from './text/spans.mjs';
@@ -268,7 +268,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.receiptBytes = 0; // 回执里的文档合计占的字节
       this.writeIds = new Map(); // 版本记录里认得的写入编号 → { v, paths }，按先后，和 operations 一样随版本记录建、随写入更新
       this.version = null; // 记进 ops.jsonl 的最新版本号；版本记录还没读出来（读不了）时为 null
-      this.logId = null; // 这本版本记录的编号（第一版那一批的编号）：清空后版本号从头数，靠它认出不是同一本
+      this.logId = null; // 这是哪一本版本记录（history.mjs 的 bookOf）：清空、整本换掉后版本号可能又对上，靠它认出不是同一本
       this.logSince = null; // 这本记录第一版记下的时刻：比它早记的版本号说的是另一本
       this.itemLog = new Map(); // 条目编号 → { firstVersion, startedAt, lastVersion }：版本记录里归属到每个条目的版本（版本记录读出来时建，之后随写入更新）
       this.operations = new Map(); // 操作编号 → 记下的回执（history.mjs 的 receiptOf），按先后；和 itemLog 一样随版本记录建、随写入更新
@@ -416,7 +416,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     // 恢复时直接用读出的版本记录（不再和文件比较记载入版本）。
     adopt(history) {
       this.version = history.head;
-      this.logId = history.versions[0]?.entries[0].b ?? null;
+      this.logId = bookOf(history);
       this.logSince = history.versions[0]?.at ?? null;
       this.checkpoint = history.snapshots.at(-1) ?? 0;
       this.track(history);
@@ -559,7 +559,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const current = this.persisted(this.documents);
       const compared = new Map([...current].map(([path, data]) => [path, compact(data)]));
       this.version = history.head;
-      this.logId = history.versions[0]?.entries[0].b ?? null;
+      this.logId = bookOf(history);
       this.logSince = history.versions[0]?.at ?? null;
       this.checkpoint = history.snapshots.at(-1) ?? 0;
       this.track(history);

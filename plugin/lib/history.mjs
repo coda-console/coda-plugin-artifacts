@@ -225,6 +225,9 @@ export async function readHistory(state, id, format) {
   return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, format: adapter };
 }
 
+/** 这是哪一本：最近一次接来时起的编号（docs/module-api.md 第 17 节），没接过就是第一版那一批的编号，一版都没有为 null。 */
+export const bookOf = ({ carried, versions }) => carried.at(-1)?.book ?? versions[0]?.entries[0].b ?? null;
+
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 // 快照的内容；读不了、对不上版本号、内容哈希对不上，或 documents 不是「进文件的文档路径 → 对象」的映射，回答 null。

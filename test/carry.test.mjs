@@ -13,6 +13,9 @@ import { fileIdOf } from '../plugin/lib/files.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { seenFor } from '../plugin/lib/seen.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { BOARD_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { registerTools } from '../plugin/lib/tools.mjs';
+import { swapIn, writeIn } from '../plugin/lib/turns.mjs';
 import { treeOf } from './support/carry-world.mjs';
 import { SAMPLE, mockCoda, readLines, request, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
@@ -640,4 +643,59 @@ test('两边的送达记录并在一起按时间排：最近一次是这里后�
   const rows = (await readFile(join(env.state, 'files', env.ids.s2, 'deliveries.jsonl'), 'utf8')).split('\n');
   assert.deepEqual(rows.slice(0, 2).sort(), ['{"at":17}', '读不出'].sort(), '读不出时刻的在最前');
   assert.deepEqual(rows.slice(2, -1).map((row) => JSON.parse(row).request.text), ['先问的', '后问的']);
+});
+
+test('同一拍里来的：先换后追加，追加等换完、写进新的那本；两个换一个接一个', async () => {
+  const dir = await tempDir();
+  const did = [];
+  const swap = (name) => swapIn(dir, async (flip) => {
+    did.push(`${name} 开始`);
+    await new Promise(setImmediate);
+    flip();
+    did.push(`${name} 换上`);
+  });
+  await Promise.all([swap('一'), writeIn(dir, null, () => did.push('追加')), swap('二'), writeIn(dir, null, () => did.push('又追加'))]);
+  assert.deepEqual(did.filter((one) => /[一二]/.test(one)), ['一 开始', '一 换上', '二 开始', '二 换上']);
+  const swapping = (what) => did.slice(0, did.indexOf(what)).filter((one) => one.endsWith('开始')).length - did.slice(0, did.indexOf(what)).filter((one) => one.endsWith('换上')).length;
+  for (const what of ['追加', '又追加']) assert.deepEqual([did.indexOf(what) > did.indexOf('一 换上'), swapping(what)], [true, 0], `${what}：${did}`);
+});
+
+for (const [name, kind] of [['plan.board.json', 'board'], ['notes.md', 'text']]) {
+  test(`${name}：带着不存在的条目去写，文件在这里没登记过：说没有这个条目，不打开、不登记、不接`, async (t) => {
+    const env = await desk(t, { name });
+    await env.open('s1');
+    await env.say('s1', '那边有，能自动接');
+    await env.boot();
+    const state = await treeOf(env.state);
+    await registerTools(env.mock.host, { buffer: env.buffer, comments: env.comments });
+    const [protocol, input] = kind === 'board'
+      ? [BOARD_KIND, { writes: [{ op: 'update', path: 'elements/e3', patch: { text: '改' } }] }]
+      : [TEXT_KIND, { edits: [{ old: '先备份', new: '先停机' }] }];
+    await assert.rejects(env.mock.invoke(protocol, 'write', { file: name, item: 't-000000000000#1', ...input }, 's2'), { code: 'not_found', message: /没有这个条目/ });
+    assert.deepEqual(await treeOf(env.state), state, '状态目录里什么都没多');
+    assert.deepEqual(env.buffer.loaded(), []);
+  });
+}
+
+test('接过来前后版本号一样：拿接之前的依据交，算过期；重启以后本的编号不变', async (t) => {
+  const env = await desk(t);
+  await env.open('s1');
+  await env.write('s1', '一起有的');
+  await writeFile(env.fileOf('s2'), await readFile(env.fileOf('s1'), 'utf8'));
+  await env.open('s2'); // 从这里起两份是同一段来的，第一版那一批也一样
+  await env.write('s1', '那边又写');
+  await writeFile(env.fileOf('s2'), await readFile(env.fileOf('s1'), 'utf8'));
+  const before = await env.buffer.snapshot(env.ids.s2, { checkDisk: true });
+  assert.equal((await click(env)).status, 200);
+  const after = await env.buffer.snapshot(env.ids.s2);
+  assert.equal(after.version, before.version, '版本号碰巧一样');
+  const commit = ({ version, log }, operation) => request(env.handler, 'POST', `/files/${env.ids.s2}/commit`, {
+    session: 's2', operation, basis: { kind: 'artifact', version, log }, writes: [{ op: 'set', path: 'text/body', data: { text: '新的\n' } }],
+  });
+  const old = await commit(before, 'old');
+  assert.deepEqual([old.status, (await old.json()).error.code], [409, 'stale']);
+  await env.boot();
+  await env.open('s2');
+  assert.equal((await env.buffer.snapshot(env.ids.s2)).log, after.log);
+  assert.equal((await commit(after, 'new')).status, 200);
 });

@@ -23,6 +23,7 @@ import { isAnchor } from './text/anchor.mjs';
 import { bare, dominantEol, lines, offsets, unix, unixAt } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
 import { spansOf } from './text/spans.mjs';
+import { registeredFile } from './files.mjs';
 import { FOLDED, folded, foldsOf, unfold } from './folds.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -284,7 +285,7 @@ export function createTextTools({ host, buffer, comments }) {
       // 给了 item：和白板一样，登记、载入之前先核对（文件还没登记过就不可能有条目）。
       if (input.item !== undefined) {
         parseItem(input.item);
-        const known = await buffer.recorded({ session, path: input.file }).catch((error) => {
+        const known = await registeredFile(host, host.stateDir, { session, path: input.file }).catch((error) => {
           if (error.code !== 'not_found') throw error;
           throw new BufferError('not_found', `没有这个条目：${input.item}（${input.file} 还没有任何条目）`);
         });

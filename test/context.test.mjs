@@ -262,3 +262,25 @@ test('没带文件打开的，再点一次停在原来的地方', () => {
   send({ opening: 3 });
   assert.equal(views.length, 2);
 });
+
+test('等人答要不要离开时，宿主把同一次点开又发一遍：确认还在，答了能过去；改点了别的才换', () => {
+  for (const [target, other] of [['/repo/a.md', '/repo/d.md'], ['/repo/c.md', '/repo/a.md']]) { // 点回宿主开着的那一份、去第三份
+    const { send, now, waiting, accept, tried } = page(at('/repo/a.md', 1), { ask: true });
+    now().at('a.md');
+    now().go({ path: 'b.md' });
+    now().at('b.md');
+    send(at(target, 2));
+    const asked = waiting();
+    assert.ok(asked);
+    send(at(target, 2));
+    assert.equal(waiting(), asked, '没有取消，也没有重新问');
+    accept();
+    assert.equal(tried().at(-1), target);
+
+    now().at(target);
+    send(at(other, 3));
+    send(at('/repo/e.md', 4));
+    accept();
+    assert.equal(tried().at(-1), '/repo/e.md', '改点了别的：照后来的');
+  }
+});
