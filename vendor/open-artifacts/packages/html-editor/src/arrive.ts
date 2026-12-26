@@ -1,13 +1,14 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 把「调整」说的那样东西带到眼前（露着的框里不动）。等什么、人动过就不带，规矩和文档、白板是同一份：editor-kit 的 `tune/arrive.ts`。
- * 这里只说网页占的地方怎么看、哪些动静算人动过。不碰页面，test/html-arrive.test.mjs 直接用。
+ * 这里只说网页占的地方怎么看、画面到了没有、哪些动静算人动过。不碰页面，test/html-arrive.test.mjs 直接用。
  */
 import type { CommentsController } from '@openartifactsai/editor-kit';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import { createArrival } from '@openartifactsai/editor-kit/tune/arrive';
+import type { PageShown } from '@openartifactsai/runtime';
 import type { Desk, Old } from './desk.ts';
-import type { Page, Target } from './page.ts';
+import { arrivedAt, type Page, type Target } from './page.ts';
 
 /**
  * 框里的手说的这几句是人在用网页。按了标记的不算：面板多半就是那一下打开的。眼前露着的变了（`seen`）也不算，我们自己滚过去它一样说。
@@ -17,14 +18,14 @@ const TOUCHED = /^(?:down|swiped|pressed|pointed)$/;
 
 export interface PanelArrivalHost {
   layout: Pick<Chrome['layout'], 'get'>;
-  page: Pick<Page, 'on' | 'box' | 'reveal'>;
+  page: Pick<Page, 'on' | 'box' | 'reveal' | 'shown' | 'file'>;
   pointing: Pick<Desk['pointing'], 'get' | 'subscribe'>;
   old: Pick<Old, 'get' | 'subscribe'>;
   comments: { store: Pick<CommentsController<string>['store'], 'subscribe'> };
   /** 开着的是哪一块。 */
   current(): string | null;
-  /** 这一块说的那样东西在哪；说不出是 `null`。 */
-  targetOf(id: string): Target | null;
+  /** 这一块说的那样东西在画面上的这一份里是哪一处；说不出是 `null`。 */
+  targetOf(shown: PageShown, id: string): Target | null;
   frame(run: () => void): void;
 }
 
@@ -45,6 +46,7 @@ export function panelArrival({ layout, page, pointing, old, comments, current, t
       return [left, top, right, bottom, layout.get().covered.bottom].join();
     },
     frame,
+    there: () => arrivedAt(page) !== null,
   });
   let shown = '';
   const look = (): void => {
@@ -55,12 +57,14 @@ export function panelArrival({ layout, page, pointing, old, comments, current, t
     shown = next;
     if (!id) return;
     arrival.bring(() => {
-      const at = targetOf(id);
+      const now = arrivedAt(page);
+      const at = now && targetOf(now, id);
       if (at) void page.reveal(at, { bottom: layout.get().covered.bottom });
     });
   };
   let picked = pointing.get().picked?.id;
   const stops = [
+    page.on('shown', arrival.changed),
     page.on('heard', ({ message }) => {
       if (TOUCHED.test(message.kind)) arrival.act();
     }),

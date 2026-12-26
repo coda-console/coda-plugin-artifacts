@@ -7,9 +7,10 @@
  * 当成另一处，光标会丢），现在指到哪另记，交的时候、存到这台设备上的时候才用。
  */
 import { createComments, createRestorePoints, followHref, localDrafts, watchAgentStatus, type CommentsController, type Draft, type DraftStore } from '@openartifactsai/editor-kit';
+import type { PageShown } from '@openartifactsai/runtime';
 import { watched, type Desk, type Old, type Panels, type Pointing, type Watched } from './desk.ts';
 import { createLooks } from './looks.ts';
-import { wholeOf, type Mark, type Page, type Rect, type Target } from './page.ts';
+import { arrivedAt, wholeOf, type Mark, type Page, type Rect, type Target } from './page.ts';
 import { pageWide } from './panel.ts';
 import { SKIN } from './skin.ts';
 import { createSpot, type Spot } from './spot.ts';
@@ -300,23 +301,28 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     };
     flashing = { stop };
   }
-  /** 画面换到文件现在的那一份、在跑着；等不到是 `false`。 */
-  const arrived = (): Promise<boolean> => new Promise((done) => {
-    const there = (): boolean => page.shown()?.text === page.file().text;
-    if (there()) return done(true);
-    const end = (ok: boolean): void => {
+  /** 等画面到了（见 `arrivedAt`），回那一份；等不到是 `null`。 */
+  const arrived = (): Promise<PageShown | null> => new Promise((done) => {
+    const there = arrivedAt(page);
+    if (there) return done(there);
+    const end = (shown: PageShown | null): void => {
       off.forEach((stop) => stop());
       clearTimeout(timer);
-      done(ok);
+      done(shown);
     };
-    const off = [page.on('shown', () => there() && end(true)), page.on('state', ({ running, how }) => !running && how !== 'starting' && end(false))];
-    const timer = setTimeout(() => end(false), ARRIVE_MS);
+    const again = (): void => {
+      const shown = arrivedAt(page);
+      if (shown) end(shown);
+    };
+    const off = [page.on('shown', again), page.on('state', ({ running, how }) => !running && how !== 'starting' && end(null))];
+    const timer = setTimeout(() => end(null), ARRIVE_MS);
   });
   async function goto(anchor: string): Promise<boolean> {
     const mine = ++trips;
     old.now();
-    if (anchor === '' || !(await arrived()) || mine !== trips) return false;
-    const { aim } = look(page.shown()!.text, nowOf(anchor));
+    const shown = anchor === '' ? null : await arrived();
+    if (!shown || mine !== trips) return false;
+    const { aim } = look(shown.text, nowOf(anchor));
     if (!aim || !(await page.reveal(aim, covered())) || mine !== trips) return false;
     flash(anchor);
     return true;

@@ -114,6 +114,11 @@ export function steps(h) {
     await until('晚画的内容画出来了', drawn);
     return before;
   }
+  /** 面板说的那一段整个露着。回答露到哪；没露着是 null。 */
+  const showsQuote = async () => {
+    const [now, bottom] = [await quote(), await low()];
+    return now.top >= 0 && now.bottom <= bottom ? { ...now, low: bottom } : null;
+  };
   return [
     {
       id: 'tune-late', title: '里头的内容画得晚：先只有标题时露着的那一段，画出来盖住了再带过去；这中间人在网页里按过就不带',
@@ -148,6 +153,64 @@ export function steps(h) {
         const last = await quote();
         assert.ok(Math.abs(last.top - stayed.top) < 1, `人按过了还带：${stayed.top} → ${last.top}`);
         return `${Math.round(before.top)} → ${Math.round(now.top)}，露到 ${Math.round(full)}`;
+      },
+    },
+    {
+      id: 'tune-source', title: '拨着控件点「来自批注：…」：那一段滚到眼前、闪一下，不用先采纳',
+      async run() {
+        const name = await joinPanel();
+        const text = await h.disk(name);
+        await openPanel();
+        await slideTo(0.9);
+        await until('卡片变了', async () => (await round()) > 30);
+        await inside("void scrollTo({ top: 0, behavior: 'instant' })");
+        await until('那一段滚走了', async () => !(await showsQuote()));
+        await h.click('.cds-tune-from');
+        // 旧的毛病是等满 8 秒也不滚：这里的时限要比它短。
+        const flashed = await until('那一处闪一下', () => run(`(__rig.sent.marks?.marks ?? []).some((mark) => mark.tone === 'flash') && { trial: ${DESK}.page.shown().trial }`), 5000);
+        await h.shot('拨着点来自批注');
+        const now = await until('那一段到了眼前', showsQuote, 5000);
+        assert.equal(await h.disk(name), text, '文件没动');
+        return `停在 ${Math.round(now.top)}～${Math.round(now.bottom)}，露到 ${Math.round(now.low)}；闪的时候${flashed.trial ? '还试着看' : '试着的已经收了'}`;
+      },
+    },
+    {
+      id: 'tune-past', title: '正看着旧版本时点「调整」：等现在的那一份换上来再带，要调的在眼前',
+      async run() {
+        const name = await h.open();
+        const first = await h.disk(name);
+        // 多出高高的一段：编号错开，网页要整页重来，要调的那一段也远远地在下面。
+        await h.agent(name, '<section id="plan">', '<div style="height: 1800px"><p>路线</p><p>装备</p><p>天气</p></div>\n<section id="plan">');
+        await h.showing(await h.disk(name));
+        await h.artifact('propose', { file: name, at: '名额二十个', ...PANEL });
+        await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
+        const versions = () => run(`${DESK}.caps.history.list({ scope: 'all' }).then((all) => all.versions.map((one) => one.n).sort((a, b) => a - b))`);
+        const [oldest] = await until('有两版', async () => { const all = await versions(); return all.length > 1 && all; }, 15_000);
+        await run(`${DESK}.old.show(${oldest})`);
+        await h.showing(first);
+        await frames(30); // 看旧版本自己也会走到第一处不同，等它走完
+        await inside("void scrollTo({ top: 0, behavior: 'instant' })");
+        // 整页重来要的内容先扣着，数够帧再放行：那时外框早让好了地方，画面还是旧版本。
+        let release;
+        const gate = new Promise((done) => { release = done; });
+        h.net.before = async () => (await gate, null);
+        try {
+          await run('void delete __rig.sent.reveal');
+          await openPanel();
+          await until('画出来了', drawn);
+          await frames(60);
+          const [old, asked] = await run(`[${DESK}.page.shown()?.text === ${JSON.stringify(first)}, __rig.sent.reveal ?? null]`);
+          assert.ok(old, '场面没摆出来：画面已经不是旧版本');
+          await h.shot('旧版本上点开调整');
+          assert.equal(asked, null, '对着旧版本就叫它滚了');
+        } finally {
+          h.net.before = async () => null;
+          release();
+        }
+        await h.showing(await h.disk(name));
+        const now = await until('要调的在眼前', showsQuote, 5000);
+        await h.shot('从旧版本过来带到了');
+        return `停在 ${Math.round(now.top)}～${Math.round(now.bottom)}，露到 ${Math.round(now.low)}`;
       },
     },
     {

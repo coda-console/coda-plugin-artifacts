@@ -20,10 +20,10 @@ function world({ at = 540, height = 600 } = {}) {
     for (; n > 0; n -= 1) for (const run of queue.splice(0)) run();
   };
   const after = (n, run) => void queue.push(n > 1 ? () => after(n - 1, run) : run);
-  const it = { scroll: 0, looks: [] };
+  const it = { scroll: 0, looks: [], on: { text: '甲', trial: false }, numbered: [] };
   let bound = null;
   const view = {
-    state: () => ({ how: 'running', running: true, behind: false }), shown: () => ({ text: '甲', trial: false }), detach() {},
+    state: () => ({ how: 'running', running: true, behind: false }), shown: () => it.on, detach() {},
     hand: {
       set() {},
       say(message) {
@@ -44,10 +44,15 @@ function world({ at = 540, height = 600 } = {}) {
   let talk = { active: null, activeByItself: false };
   const comments = { store: { subscribe: (listener) => (heard.add(listener), () => heard.delete(listener)) } };
   let id = null;
-  const arrival = panelArrival({ layout, page, pointing, old, comments, current: () => id, targetOf: (one) => (one === '没处' ? null : { n: one }), frame: (run) => void queue.push(run) });
+  const arrival = panelArrival({ layout, page, pointing, old, comments, current: () => id, targetOf: (shown, one) => (it.numbered.push(shown.text), one === '没处' ? null : { n: one }), frame: (run) => void queue.push(run) });
   layout.subscribe(arrival.look);
   return Object.assign(it, {
     frame, arrival, place, layout, pointing, old,
+    /** 画面换成了 `next`。 */
+    turn(next) {
+      it.on = next;
+      bound.shown(next);
+    },
     says: (message) => bound.heard(message, view.shown()),
     talk(next) {
       const before = talk;
@@ -200,4 +205,56 @@ test('换一块、收起再开：从头算；收起了、拆掉了不再带', ()
   it.arrival.stop();
   it.frame(12);
   assert.deepEqual(it.looks, ['乙', '乙']);
+});
+
+const NOW = { text: '甲', trial: false };
+const PENDING = { '还是旧版本': { text: '旧的', version: 1, trial: false }, '还没有在跑的': null, 试着的没换上: { text: null, trial: true } };
+test('画面还不是该看的那一份：等它换上来再带一回；试着看的也算到了，照画面上的那一份找', () => {
+  for (const [name, pending] of Object.entries(PENDING)) {
+    for (const next of [NOW, { text: '试着的', trial: true }]) {
+      const it = world();
+      it.on = pending;
+      it.open();
+      it.draw();
+      it.frame(60);
+      if (pending) it.turn(pending); // 又换过一次，还不是
+      it.frame(60);
+      assert.deepEqual([it.looks, it.numbered], [[], []], name);
+      it.turn(next);
+      it.frame(12);
+      it.turn(next);
+      it.frame(12);
+      assert.deepEqual([it.looks, it.numbered, it.seen()], [['甲'], [next.text], true], name);
+    }
+  }
+});
+
+test('拨着控件时画面一直在换：不耽误带，也不多带', () => {
+  const it = world();
+  it.open();
+  it.draw();
+  for (let n = 0; n < 12; n += 1) {
+    it.turn({ text: `拨到 ${n}`, trial: true });
+    it.frame();
+  }
+  assert.deepEqual(it.looks, ['甲']);
+});
+
+test('等画面的时候人动过、换了一块、收起了、拆掉了：换上来也不带', () => {
+  const others = {
+    换了一块: (it) => it.open('乙'),
+    收起了: (it) => it.open(null),
+    拆掉了: (it) => it.arrival.stop(),
+  };
+  for (const [name, act] of Object.entries({ ...PERSON, ...others })) {
+    const it = world();
+    it.on = PENDING['还是旧版本'];
+    it.open();
+    it.draw();
+    it.frame(40);
+    act(it);
+    it.turn(NOW);
+    it.frame(40);
+    assert.deepEqual([it.looks, it.scroll], [[], 0], name);
+  }
 });

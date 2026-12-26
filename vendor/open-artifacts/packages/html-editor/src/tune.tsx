@@ -128,7 +128,7 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     layout: chrome.layout,
     page, pointing, old, comments,
     current: () => dock.current(),
-    targetOf: (id) => targetOf(page.file(), id) as Target | null,
+    targetOf: (shown, id) => targetOf(shown, id) as Target | null,
     frame: (run) => void requestAnimationFrame(run),
   });
   const dock = connectTuneDock(chrome, source);
