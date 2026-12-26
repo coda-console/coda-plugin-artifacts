@@ -367,6 +367,177 @@ test('两边接来接去过，那边没了、东西都接回来了：不列，�
   assert.deepEqual(await env.list(), []);
 });
 
+/** a 写了一份，b 打开一样的、接了过去；`before`、`after`：接之前、之后从外面改 a 的那份。回答两份的编号。 */
+async function carried(env, { before, after }) {
+  const path = 'docs/计划.md';
+  for (const name of ['a', 'b']) await env.tree(name);
+  const a = await env.work('a', path);
+  const [there, here] = ['a', 'b'].map((name) => join(env.root, name, path));
+  const outside = async (text) => {
+    if (text === undefined) return;
+    await writeFile(there, text);
+    await env.buffer.open({ session: 'a', path, only: undefined }); // 打开时认出外面改过，记成一版
+  };
+  await outside(before);
+  await mkdir(dirname(here), { recursive: true });
+  await writeFile(here, await readFile(there));
+  const b = await env.buffer.open({ session: 'b', path, only: undefined });
+  assert.deepEqual(await env.said(path, 'b'), ['a 说的'], '接过去了');
+  await outside(after);
+  return { a: a.id, b: b.id, path };
+}
+
+test('接走以后，原来那份又从外面改过：照列，放回来的是它最后的样子，不拿接走的那份来答', async (t) => {
+  const env = await world(t);
+  const last = '# 接走以后才改的\n';
+  const { a, path } = await carried(env, { after: last });
+  await env.leave('a');
+  assert.deepEqual((await env.list()).map((one) => [one.id, one.taken]), [[a, undefined]]);
+  assert.deepEqual((await env.list('b')).map((one) => [one.id, one.taken]), [[a, true]], '在接走的那边看也一样');
+  assert.deepEqual(await env.ask('/back', { id: a }, 'b'), { taken: true });
+  const second = 'docs/计划 2.md';
+  assert.deepEqual(await env.ask('/back', { id: a, rename: true }, 'b'), { path: second });
+  assert.equal(await readFile(join(env.root, 'b', second), 'utf8'), last);
+  assert.deepEqual(await env.said(second, 'b'), ['a 说的']);
+  assert.deepEqual(await env.list(), [], '这回都在了');
+  assert.deepEqual(await env.ask('/back', { id: a }), { path });
+  assert.equal(await readFile(join(env.main, path), 'utf8'), last);
+});
+
+test('从外面改完才接走的：都在接走的那份里，不列', async (t) => {
+  const env = await world(t);
+  await carried(env, { before: '# 接走之前改的\n' });
+  await env.leave('a');
+  assert.deepEqual(await env.list(), []);
+});
+
+test('接走的和原来的都没了：原来那份多一版外部改动的，要列；没多的只列一份', async (t) => {
+  for (const [after, both] of [['# 接走以后才改的\n', true], [undefined, false]]) {
+    const env = await world(t);
+    const { a, b } = await carried(env, { after });
+    await env.leave('a', 'b');
+    assert.deepEqual((await env.list()).map((one) => one.id).sort(), (both ? [a, b] : [b]).sort());
+  }
+});
+
+test('两边接来接去过、都没了：后来又从外面改过的那一份一定列，另一份在它里面；编号谁大谁小都一样', async (t) => {
+  const env = await world(t);
+  for (const name of ['a', 'b']) await env.tree(name);
+  const small = (path) => fileIdOf(join(env.root, 'a'), path) < fileIdOf(join(env.root, 'b'), path);
+  const paths = [true, false].map((want) => Array.from({ length: 200 }, (_, n) => `${n}.md`).find((path) => small(path) === want));
+  const lasts = [];
+  for (const path of paths) {
+    const file = (name) => join(env.root, name, path);
+    const { id } = await env.work('a', path);
+    await writeFile(file('b'), await readFile(file('a')));
+    const b = await env.buffer.open({ session: 'b', path, only: undefined }); // 接过去，又说了一句
+    await env.comments.create(b.id, { anchor: '', label: '一处', location: { note: 2 }, text: 'b 说的', session: 'b' });
+    await env.boot();
+    assert.deepEqual((await env.said(path, 'a')).sort(), ['a 说的', 'b 说的'], '又接回来');
+    await writeFile(file('a'), '# 后来改的\n');
+    await env.buffer.open({ session: 'a', path, only: undefined });
+    lasts.push(id);
+  }
+  await env.leave('a', 'b');
+  assert.deepEqual((await env.list()).map((one) => one.id).sort(), lasts.sort());
+});
+
+test('提交过的按路径一字不差地认：名字以换行开头的、子目录里的、合并进来的都认得，不列、不起算', async (t) => {
+  const env = await world(t);
+  const paths = ['\n开头.md', '\n\n:100644 像头.md', 'docs/\n里面.md', '普通.md'];
+  for (const name of ['a', 'b']) await env.tree(name);
+  const ids = [];
+  for (const path of [...paths, '开头.md']) ids.push((await env.work('a', path)).id);
+  for (const path of paths) {
+    const file = join(env.root, 'b', path);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, '# 提交的\n');
+    await git(join(env.root, 'b'), 'add', '-A');
+    await git(join(env.root, 'b'), 'commit', '-qm', '一份');
+  }
+  await writeFile(join(env.main, '别的.md'), '# 别的\n');
+  await git(env.main, 'add', '-A');
+  await git(env.main, 'commit', '-qm', '别的');
+  await git(env.main, 'merge', '-q', '--no-ff', '-m', '合并', 'b');
+  await env.leave('a');
+  assert.deepEqual((await env.list()).map((one) => one.path), ['开头.md'], '去掉换行才一样的是另一个文件');
+  for (const id of ids.slice(0, -1)) assert.equal((await env.meta(id)).goneSince, undefined);
+});
+
+test('仓库或人自己的 Git 设置改了输出的样子：提交过的照样认得出', async (t) => {
+  const env = await world(t);
+  await mkdir(join(env.main, 'app'));
+  await env.tree('a');
+  await env.work('a', 'README.md'); // 头一次提交里就有
+  await env.work('a', 'app/新的.md');
+  await git(join(env.root, 'a'), 'add', 'app');
+  await git(join(env.root, 'a'), 'commit', '-qm', '子目录');
+  await writeFile(join(env.main, '别的.md'), '# 别的\n');
+  await git(env.main, 'add', '-A');
+  await git(env.main, 'commit', '-qm', '别的');
+  await env.work('a', '合并时才有.md');
+  await git(env.main, 'merge', '-q', '--no-ff', '--no-commit', 'a');
+  await writeFile(join(env.main, '合并时才有.md'), '# 合并时才有\n');
+  await git(env.main, 'add', '-A');
+  await git(env.main, 'commit', '-qm', '合并');
+  await env.leave('a');
+  env.threads.now = workspaceOf(join(env.main, 'app'));
+  for (const [key, value] of [['log.showRoot', 'false'], ['diff.relative', 'true'], ['log.diffMerges', 'combined']]) {
+    await git(env.main, 'config', key, value);
+    assert.deepEqual((await env.list()).map((one) => one.path), [], key);
+    await git(env.main, 'config', '--unset', key);
+  }
+});
+
+test('项目是子目录：工作树里根下那份没提交过，子目录里提交过同名的，不当成它', async (t) => {
+  const env = await world(t);
+  await mkdir(join(env.main, 'app'), { recursive: true });
+  await writeFile(join(env.main, 'app/说明.md'), '# 子目录的\n');
+  await git(env.main, 'add', '-A');
+  await git(env.main, 'commit', '-qm', '子目录');
+  await env.tree('a');
+  await env.work('a', '说明.md');
+  await env.leave('a');
+  env.threads.now = workspaceOf(join(env.main, 'app'));
+  assert.deepEqual((await env.list()).map((one) => one.path), ['说明.md']);
+});
+
+test('那个位置上不是普通文件（命名管道、链接）：列表不等它，写明有同名的，换个名字放得成', { timeout: 20_000 }, async (t) => {
+  for (const kind of ['pipe', 'link']) {
+    const env = await away(t);
+    const file = join(env.main, 'docs/计划.md');
+    await mkdir(dirname(file));
+    if (kind === 'pipe') await run('mkfifo', [file]);
+    else {
+      await writeFile(join(env.root, '别处.md'), env.last);
+      await symlink(join(env.root, '别处.md'), file);
+    }
+    const soon = Promise.race([env.list(), new Promise((_, reject) => { setTimeout(reject, 3000, new Error(`${kind}：列表没回来`)).unref(); })]);
+    try {
+      assert.deepEqual((await soon).map((one) => [one.id, one.taken]), [[env.id, true]], kind);
+    } finally {
+      if (kind === 'pipe') await run('sh', ['-c', 'exec 3<>"$1"', 'sh', file]); // 旧写法卡在打开上：开一下放它走
+    }
+    assert.deepEqual(await env.ask('/back', { id: env.id }), { taken: true });
+    assert.deepEqual(await env.ask('/back', { id: env.id, rename: true }), { path: 'docs/计划 2.md' });
+    // 放回来的那份，原处后来换成了管道：打不开了，不算还在
+    await env.boot();
+    await rm(join(env.main, 'docs/计划 2.md'));
+    await run('mkfifo', [join(env.main, 'docs/计划 2.md')]);
+    assert.deepEqual((await env.list()).map((one) => one.id), [env.id]);
+  }
+});
+
+test('认目录：.git 是命名管道的不等它，记不出来', { timeout: 20_000 }, async (t) => {
+  const dir = await tempDir('lost-pipe-');
+  const pipe = join(dir, '.git');
+  await run('mkfifo', [pipe]);
+  const timer = new Promise((resolve) => { setTimeout(resolve, 3000, '没回来').unref(); });
+  const seat = await Promise.race([seatOf(dir, dir), timer]);
+  if (seat === '没回来') await run('sh', ['-c', 'exec 3<>"$1"', 'sh', pipe]);
+  assert.equal(seat, null);
+});
+
 test('放不成的说清原因，什么都不留；再点一次照样能放', async (t) => {
   const env = await away(t);
   // 原来的文件夹现在是个链接，通到外面
@@ -600,7 +771,7 @@ test('到期那一刻又提交了、还开着：不清', counts, async (t) => {
   // 列的时候还没提交，轮到清时已经提交了
   let calls = 0;
   env.git = async (cwd, args, options) => {
-    if (args[0] === 'log' && ++calls === 2) {
+    if (args.includes('log') && ++calls === 2) {
       await mkdir(join(env.main, 'docs'), { recursive: true });
       await writeFile(join(env.main, 'docs/计划.md'), '# 提交了\n');
       await git(env.main, 'add', '-A');

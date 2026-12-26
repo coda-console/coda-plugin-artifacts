@@ -79,8 +79,8 @@ export async function placeNew(path, text) {
 /** `path` 写不写得回去：写回时的临时文件名还要长一截，这块磁盘放不放得下。各种磁盘数法不一样（有的按字，有的按字节），所以问它，不自己数。 */
 const fitsDisk = (path) => lstat(tempPathOf(path)).then(() => true, (error) => error.code !== 'ENAMETOOLONG');
 
-/** 读开头 `limit` 字节；`whole` 时比它大的不读，回答 null。不跟随链接。 */
-async function readHead(path, limit, whole = false) {
+/** 读开头 `limit` 字节；`whole` 时比它大的不读，回答 null。不是普通文件的也是 null，不等它（命名管道）。不跟随链接。 */
+export async function readHead(path, limit, whole = false) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();

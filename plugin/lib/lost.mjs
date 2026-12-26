@@ -5,7 +5,7 @@
 // - 原来的目录是不是真的收走了只问 gone.mjs；它说不准的只列、能放回，不起算、不清。
 // - 接走、放回来、清掉按记录排同一个队（turns.mjs 的 inLine）；轮到清时重新核对一遍，先改名挪走再删。
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { compact, forgetLinks } from './blobs.mjs';
@@ -16,7 +16,7 @@ import { runGit } from './find-files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { takenAway } from './gone.mjs';
 import { compactStateAt, forgetHistory, stateAt } from './history.mjs';
-import { placeNew } from './home.mjs';
+import { placeNew, readHead } from './home.mjs';
 import { folded, stemOf } from './names.mjs';
 import { inLine, swapIn, writeIn } from './turns.mjs';
 
@@ -32,25 +32,50 @@ const absent = (error) => (error.code === 'ENOENT' ? null : Promise.reject(error
 const isGone = (path) => stat(path).then(() => false, (error) => error.code === 'ENOENT');
 const nfc = (path) => path.normalize('NFC');
 
+// 仓库或人自己的设置会改 git log 的回答：头一次提交不给看、合并换个写法、路径从子目录数。都定死。
+const PLAIN_LOG = ['log.showRoot=true', 'log.diffMerges=separate', 'diff.relative=false'].flatMap((one) => ['-c', one]);
+
+/** `git log --raw -z` 里的路径。一项是两段：以 `:` 开头的头、一字不差的路径。读头的地方只许另有提交之间的空行，别的抛错。 */
+function* rawPaths(out) {
+  const parts = out.split('\0');
+  for (let at = 0; at < parts.length; at += 1) {
+    if (/^\n*$/.test(parts[at])) continue;
+    if (!/^\n*:\d{6} \d{6} [0-9a-f]+ [0-9a-f]+ [A-Z]\d*$/.test(parts[at]) || !parts[at + 1]) throw new Error('git log 的回答读不懂');
+    at += 1;
+    yield parts[at];
+  }
+}
+
 /**
- * 这些路径（相对工作目录）里，Git 的任何一个分支、任何时候提交过的：Set。问不出来（不是仓库、没有 git）为 null。
- * 工作目录是仓库里的子目录时，路径可能是从仓库根数的（工作树里打开的），两种都算。
+ * 这几份（登记信息）里，Git 的任何一个分支、任何时候提交过那个路径的：编号的 Set。问不出来（不是仓库、没有 git）为 null。
+ * 记着是从工作树的根登记的，路径就从仓库根数；别的说不准，`checkout` 是仓库里的子目录时两种都算。
  */
-async function committedOf(checkout, paths, git) {
+async function committedOf(checkout, metas, git) {
   try {
     const prefix = (await git(checkout, ['rev-parse', '--show-prefix'])).out.replace(/\n$/, '');
+    const namesOf = ({ path, seat }) => (seat?.entry ? [path] : [path, prefix + path]);
+    const asked = [...new Set(metas.flatMap(namesOf).flatMap((path) => [path, nfc(path)]))];
     const found = new Set();
-    for (let at = 0; at < paths.length; at += PATHS_AT_ONCE) {
-      const some = new Set(paths.slice(at, at + PATHS_AT_ONCE).flatMap((path) => [path, nfc(path)]).flatMap((path) => [path, prefix + path]));
+    for (let at = 0; at < asked.length; at += PATHS_AT_ONCE) {
       // --full-history、-m：合并时丢掉的那一边也算提交过。
-      const { out } = await git(checkout, ['log', '--all', '--full-history', '-m', '--no-show-signature', '--no-renames', '--no-ext-diff', '--format=', '--name-only', '-z', '--', ...[...some].map((path) => `:(top,literal)${path}`)]);
-      for (const name of out.split('\0')) found.add(nfc(name.replace(/^\n+/, '')));
+      const { out } = await git(checkout, [...PLAIN_LOG, 'log', '--all', '--full-history', '-m', '--no-show-signature', '--no-renames', '--no-ext-diff', '--format=', '--raw', '-z', '--', ...asked.slice(at, at + PATHS_AT_ONCE).map((path) => `:(top,literal)${path}`)]);
+      for (const path of rawPaths(out)) found.add(nfc(path));
     }
-    return new Set(paths.filter((path) => found.has(nfc(path)) || found.has(nfc(prefix + path))));
+    return new Set(metas.filter((meta) => namesOf(meta).some((path) => found.has(nfc(path)))).map(({ id }) => id));
   } catch {
     return null;
   }
 }
+
+/**
+ * `one` 的东西全在 `other` 里（都是 { meta, facts }）：来历里有它、它自己的改动和批注都经过了，它最后的那一版也在。
+ * passes 只管自己的改动和批注：接走以后又从外面改过的，它照样说经过了，最后的样子却只有原来那份有。
+ */
+const within = (one, other) => {
+  const [mine, theirs] = [one.facts.book, other.facts.book];
+  const last = mine.history.versions.at(-1).entries[0].b;
+  return theirs.history.carried.some((line) => line.from.file === one.meta.id) && passes(mine, theirs) && theirs.history.versions.some(({ entries }) => entries[0].b === last);
+};
 
 /** 起算以后还剩几天；到期了为 0，没起算为 null。 */
 const daysLeft = ({ goneSince }, now) => {
@@ -122,14 +147,14 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     return (await each(ids, (id) => readMeta(state, id).catch(() => null))).filter((meta) => meta?.project?.id === project.id);
   };
 
-  /** 在 `checkout` 看来没了的：{ meta, facts }。原来的目录没了、有最后的样子（只打开看过的也有）、Git 里从来没有过。`committed`：查到提交过的路径，Git 问不出来为 null。 */
+  /** 在 `checkout` 看来没了的：{ meta, facts }。原来的目录没了、有最后的样子（只打开看过的也有）、Git 里从来没有过。`committed`：查到提交过的那几份的编号，Git 问不出来为 null。 */
   async function goneFrom(checkout, metas) {
     const others = metas.filter((meta) => meta.checkout !== checkout);
     const dirs = [...new Set(others.map((meta) => meta.checkout))];
     const gone = new Set((await each(dirs, async (dir) => (await isGone(dir)) && dir)).filter(Boolean));
     const mine = others.filter((meta) => gone.has(meta.checkout) && formatOf(meta.path).home);
-    const committed = mine.length > 0 ? await committedOf(checkout, mine.map((meta) => meta.path), git) : null;
-    const lost = await each(mine.filter((meta) => !committed?.has(meta.path)), async (meta) => {
+    const committed = mine.length > 0 ? await committedOf(checkout, mine, git) : null;
+    const lost = await each(mine.filter((meta) => !committed?.has(meta.id)), async (meta) => {
       const one = { meta, facts: await factsOf(meta) };
       return one.facts && !(await opensHere(checkout, one)) && one;
     });
@@ -139,8 +164,8 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
   /** 这里已经有一模一样的一份，打开它就自动接上（carry.mjs）；只打开看过的没有东西要接，字一样就行：不算没了。 */
   async function opensHere(checkout, { meta, facts }) {
     const format = formatOf(meta.path);
-    const bytes = await readFile(join(checkout, meta.path)).catch(() => null);
-    if (bytes === null) return false;
+    const bytes = await readHead(join(checkout, meta.path), Infinity, true).catch(() => null);
+    if (bytes === null) return false; // 没有，或者不是普通文件：打开它接不上
     try {
       const { documents } = format.parse(format.decode ? format.decode(bytes) : bytes.toString('utf8'));
       const { history } = await readBook(state, meta.id, format);
@@ -153,16 +178,15 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     return !here || passes(here.book, facts.book);
   }
 
-  /** 它的东西已经全在另一份里了（放回来过、或接走了）：回答那一份的登记，没有为 null。那一份得还在，或者也没了、自己会列出来。 */
+  /** 它的东西已经全在另一份里了（放回来过、或接走了）：回答那一份的登记，没有为 null。那一份得还是个文件，或者工作目录也没了、自己会列出来。 */
   async function heldBy(one, metas, gone) {
-    const from = (facts, id) => facts.book.history.carried.some((line) => line.from.file === id);
     for (const meta of metas) {
       if (meta.id === one.meta.id) continue;
-      const facts = await factsOf(meta);
-      if (!facts || !from(facts, one.meta.id) || !passes(one.facts.book, facts.book)) continue;
+      const other = { meta, facts: await factsOf(meta) };
+      if (!other.facts || !within(one, other)) continue;
       if (!gone.has(meta.checkout)) {
-        if (await lstat(join(meta.checkout, meta.path)).then(() => true, () => false)) return meta;
-      } else if (!(from(one.facts, meta.id) && passes(facts.book, one.facts.book) && one.meta.id < meta.id)) return meta; // 都没了，接来接去、两边一样的，留一份
+        if (await lstat(join(meta.checkout, meta.path)).then((info) => info.isFile(), () => false)) return meta;
+      } else if (!(within(other, one) && one.meta.id < meta.id)) return meta; // 都没了，接来接去、两边一样的，留一份
     }
     return null;
   }
@@ -204,7 +228,7 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
       try {
         if (!counted.has(meta.id) && meta.goneSince === undefined) continue;
         const left = daysLeft(meta, now());
-        if (committed?.has(meta.path) || !(await takenAway(state, meta))) { // 又提交过的也从头算：那个分支以后删了，不能照老日子当场清掉
+        if (committed?.has(meta.id) || !(await takenAway(state, meta))) { // 又提交过的也从头算：那个分支以后删了，不能照老日子当场清掉
           if (meta.goneSince !== undefined) await remark(meta.id, ({ goneSince: _goneSince, ...rest }) => rest);
         } else if (!counted.has(meta.id)) continue;
         else if (left === null) await remark(meta.id, (one) => ({ ...one, goneSince: new Date(now()).toISOString() }));

@@ -16,7 +16,9 @@ const missing = (path) => stat(path).then(() => false, (error) => (error.code ==
 /** 登记时记下的三样：{ entry（仓库里的登记在哪）, inode（目录的）, home（状态目录的 inode） }。记不全（不是工作树的根、和状态目录不在同一块盘）回答 null。 */
 export async function seatOf(state, checkout) {
   try {
-    const said = /^gitdir: (.+?)\s*$/.exec(await readFile(join(checkout, '.git'), 'utf8'));
+    const link = join(checkout, '.git');
+    if (!(await stat(link)).isFile()) return null; // 命名管道会一直等
+    const said = /^gitdir: (.+?)\s*$/.exec(await readFile(link, 'utf8'));
     const entry = said && resolve(checkout, said[1]);
     if (!entry || basename(dirname(entry)) !== 'worktrees') return null; // 子模块的 .git 也是个小文件
     await access(join(entry, 'commondir'));
