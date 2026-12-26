@@ -18,7 +18,7 @@ import { parseItem } from './items.mjs';
 import { createNotices } from './notice.mjs';
 import { TEXT_KIND } from './protocols.mjs';
 import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } from './runtime.mjs';
-import { follow, isAnchor, locateLine as locate, plain, realign, touches } from './text/anchor.mjs';
+import { follow, isAnchor, locateLine as locate, modern, realign, touches } from './text/anchor.mjs';
 import { bare, dominantEol, lines, unix, unixAt } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
 import { cut, oneLine } from './text.mjs';
@@ -204,7 +204,7 @@ export function createTextTools({ host, buffer, comments }) {
       const isOwn = thread.id === own;
       // 已经关掉的批注不说也不挪：打开时照样按引文重新定位。
       if (!isAnchor(stored) || (!isOwn && thread.status !== 'open')) return;
-      const anchor = plain(stored);
+      const anchor = modern(source, stored);
       const found = locate(before, anchor);
       if (!found) return;
       const hit = touches(hunks, found);

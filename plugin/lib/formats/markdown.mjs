@@ -8,7 +8,7 @@
 import { BufferError } from '../errors.mjs';
 import { markdownKit } from '../proposal/kits/markdown.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
-import { follow, isAnchor, locateLine as locate, makeAnchor, plain, saidBefore, saying, touches } from '../text/anchor.mjs';
+import { follow, isAnchor, locateLine as locate, makeAnchor, modern, saidBefore, saying, touches } from '../text/anchor.mjs';
 import { bare, diff, lines, textHunks, unix } from '../text/diff.mjs';
 import { BOM, findOnce, lineAt } from '../text/edits.mjs';
 import { merge3 } from '../text/merge.mjs';
@@ -88,10 +88,14 @@ function brief(anchor) {
   return `${cut(flat, QUOTE_CHARS - QUOTE_TAIL)}…${/^[\uDC00-\uDFFF]/.test(tail) ? tail.slice(1) : tail}`;
 }
 
+/** 账上（或画面报来）的锚在原文的哪里。行号、摘句都照这里的 `text`（换行统一成 \n）算。 */
+function seek(source, record) {
+  const [text, anchor] = [unix(source), modern(source, record)];
+  return { text, anchor, found: locate(text, anchor) };
+}
+
 /** 批注锚的位置描述。 */
-function where(source, anchor) {
-  const text = unix(source);
-  const found = locate(text, anchor);
+function where({ text, anchor, found }) {
   const quote = oneLine(anchor.tail === undefined ? anchor.quote : `${anchor.quote}…${anchor.tail}`, 60);
   const lost = `原文已经改过或删掉，定不到位置；${anchor.said === undefined ? `原引文「${quote}」` : `原来说的是「${oneLine(anchor.said, 60)}」`}`;
   if (!found) return lost;
@@ -258,20 +262,22 @@ export const markdownFormat = Object.freeze({
   /** 这一版改动碰没碰到锚着的那段话，以及锚跟到新文字上的样子。整份的批注回答 undefined：按文档判断。 */
   anchorTouched(location, before, after) {
     if (!isAnchor(location?.text)) return undefined;
-    const anchor = plain(location.text);
-    const old = unix(textOf(before) ?? '');
-    const now = unix(textOf(after) ?? '');
+    const [was, is] = [textOf(before) ?? '', textOf(after) ?? ''];
+    const [old, now] = [unix(was), unix(is)];
     // `deleted`：走到前面某一版时删掉了。往后只认原样回来的，不把隔壁长得像的一句当成它。只在一版一版走的时候用，不进账。
     const { deleted = false, ...place } = location;
-    const find = (text) => {
+    const find = (text, anchor) => {
       const found = locate(text, anchor);
       return deleted && found?.how === 'fuzzy' ? null : found;
     };
-    const found = find(old);
-    if (!found) return { touched: find(now) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
+    const anchor = modern(was, location.text);
+    const found = find(old, anchor);
+    if (!found) return { touched: find(now, modern(is, location.text)) !== null, location }; // 早先删掉的：这一版又出现了也算碰到
     const hunks = textHunks(old, now);
     const moved = follow(anchor, old, now, hunks);
-    return { touched: touches(hunks, found), location: moved ? { ...place, text: moved.anchor } : { ...place, deleted: true } };
+    // 上一版还在、这一版认定删掉的也算碰到；本来就只是猜的（猜到的是隔壁）不算。
+    const gone = !moved && found.how !== 'fuzzy';
+    return { touched: gone || touches(hunks, found), location: moved ? { ...place, text: moved.anchor } : { ...place, deleted: true } };
   },
   anchorSummary: (thread) => (isAnchor(thread.location?.text) ? { quote: brief(thread.location.text) } : {}),
   /** 人的焦点：`seeing` 是画面上露着的行 { from, to }，`selected` 是选中的那段 { text: 锚 }。 */
@@ -285,18 +291,19 @@ export const markdownFormat = Object.freeze({
       answer.seeing = { from, to, ...(heading ? { heading } : {}) };
     }
     if (isAnchor(selected?.text)) {
-      const found = typeof text === 'string' ? locate(text, selected.text) : null;
+      const place = typeof text === 'string' ? seek(text, selected.text) : null;
+      const line = (at) => lineAt(place.text, at);
       answer.selected = {
         quote: brief(selected.text),
-        ...(found ? { from: lineAt(text, found.start), to: lineAt(text, Math.max(found.start, found.end - 1)) } : {}),
-        ...(typeof text === 'string' ? { where: where(text, selected.text) } : {}),
+        ...(place?.found ? { from: line(place.found.start), to: line(Math.max(place.found.start, place.found.end - 1)) } : {}),
+        ...(place ? { where: where(place) } : {}),
       };
     }
     return answer;
   },
   describeAnchor(thread, documents) {
     const text = body(documents) ?? '';
-    return isAnchor(thread.location?.text) ? where(text, thread.location.text) : `整份文档（共 ${lines(text).length} 行）`;
+    return isAnchor(thread.location?.text) ? where(seek(text, thread.location.text)) : `整份文档（共 ${lines(text).length} 行）`;
   },
   kit: markdownKit,
   panelGuide: '写法见技能 markdown 的 references/tweak-panel.md',

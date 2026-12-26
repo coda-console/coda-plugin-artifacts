@@ -10,7 +10,7 @@
 //
 // 重新定位（locate）：先精确，再看前后文，再模糊；拿不准就回答 null（脱锚），原引文留着，不猜。
 // 跟着改动移动（follow）：知道改了哪些段（diff.mjs 的 hunks）时直接换算位置，改写掉的引文跟到新文字上。
-import { mapEnd, mapStart, textHunks } from './diff.mjs';
+import { mapEnd, mapStart, textHunks, unix, unixAt } from './diff.mjs';
 import { fate, rowName } from './fate.mjs';
 import { distance, fuzzyFind, wholeSpan } from './fuzzy.mjs';
 
@@ -74,11 +74,16 @@ export function carryLine(from, to, text) {
   const first = from.home === undefined && from.quote === said && !from.twins ? { prefix: slice(from.prefix, from.prefix.length - SIDE, from.prefix.length), suffix: slice(from.suffix, 0, SIDE) } : null;
   return { ...next, home: elsewhere ? null : (from.home ?? first) };
 }
-/** 现在指着的是 `words`：和当初说的不一样时回答原话（超长的只有开头），一样、或没记过原话回答 null。 */
+/** 换行写成 \n；两个字中间切开、末尾只剩半个 \r 的也去掉。 */
+const bareEnds = (text) => text.replace(/\r(?=\n|$)/g, '');
+/** 现在指着的是 `words`：和当初说的不一样时回答原话（超长的只有开头），一样、或没记过原话回答 null。从前长原话的指纹是照 \r\n 算的，把 `words` 也写成那样再比。 */
 export function saidBefore(anchor, words) {
   if (anchor?.said === undefined) return null;
-  const now = heard(words);
-  return now.said === anchor.said && now.saidMore === anchor.saidMore ? null : anchor.said;
+  const same = (text) => {
+    const now = heard(text);
+    return bareEnds(now.said) === bareEnds(anchor.said) && now.saidMore === anchor.saidMore;
+  };
+  return same(words) || (anchor.saidMore !== undefined && same(unix(words).replaceAll('\n', '\r\n'))) ? null : anchor.said;
 }
 
 export const isAnchor = (value) => typeof value === 'object' && value !== null && typeof value.quote === 'string' && value.quote !== ''
@@ -256,9 +261,30 @@ export function locate(text, anchor, hint = null, how = {}) {
 
 /** 文档的锚照 \n 记。从前模块在 Windows 换行的文件里记下的带着 \r（前后文切在两个字中间的只剩半个），去掉再认。 */
 export function plain(anchor) {
-  if (!`${anchor.prefix}${anchor.quote}${anchor.tail ?? ''}${anchor.suffix}`.includes('\r')) return anchor;
-  const bare = (value) => value.replace(/\r(?=\n|$)/g, '');
-  return { ...anchor, quote: bare(anchor.quote), prefix: bare(anchor.prefix), suffix: bare(anchor.suffix), ...(anchor.tail === undefined ? {} : { tail: bare(anchor.tail) }), ...(anchor.said === undefined ? {} : { said: bare(anchor.said) }) };
+  if (!`${anchor.prefix}${anchor.quote}${anchor.tail ?? ''}${anchor.suffix}${anchor.said ?? ''}`.includes('\r')) return anchor;
+  return { ...anchor, ...Object.fromEntries(['quote', 'tail', 'prefix', 'suffix', 'said'].filter((key) => anchor[key] !== undefined).map((key) => [key, bareEnds(anchor[key])])) };
+}
+
+/**
+ * 账上的锚换成照 \n 记的，交给 locateLine、follow 用。`source` 是文件的原文。
+ * 长引文只存两头和长度，从前的长度是照带 \r\n 的原文算的，光看两头不知道中间有几个换行：拿原文和原来的锚对一次，
+ * 两头、长度都一字不差，才把那一段换算过来重建；对不上的只去掉 \r。
+ * 长原话的指纹、一样的话不止一份时靠它分清是哪一份的位置，也是照原文算的，一样换过来。
+ */
+export function modern(source, record) {
+  const anchor = plain(record);
+  if ((anchor.tail === undefined && anchor.saidMore === undefined && !anchor.twins) || !source.includes('\r\n')) return anchor;
+  const text = unix(source);
+  // 看不出 \r 的多半本来就是照 \n 记的；除非记的位置只在原文里对得上。
+  const older = anchor !== record || (fits(source, record) && !fits(text, record));
+  if (!older && (locateLine(text, anchor)?.how ?? 'fuzzy') !== 'fuzzy') return anchor;
+  const found = exact(source, record, null, { lines: true });
+  if (!found) return anchor;
+  const at = unixAt(source);
+  const [start, end] = [at(found.start), at(found.end)];
+  const made = makeAnchor(text, start, end);
+  if (record.said === undefined) return made;
+  return saidBefore(record, source.slice(found.start, found.end)) === null ? saying(made, text.slice(start, end)) : carryLine(anchor, made, text);
 }
 
 /**
@@ -355,12 +381,13 @@ export function realign(before, after, was, now) {
 export const touches = (hunks, { start, end }) => hunks.some((hunk) => (hunk.oldStart === hunk.oldEnd ? hunk.oldStart > start && hunk.oldStart < end : hunk.oldStart < end && hunk.oldEnd > start));
 
 // 只照改动段换算：`found` 在新文字的哪里。整段没了、可原样挪到了别处的认过去；定不了回答 null。`how`：同 exact。
-function carried(anchor, before, after, hunks, found, how = {}) {
+// `here`：`found` 这一段在旧文字上的锚，手上已经有的给进来，省得整篇再数一遍。
+function carried(anchor, before, after, hunks, found, how = {}, here = null) {
   const [start, end] = [mapStart(hunks, found.start), mapEnd(hunks, found.end)];
   // 只剩下空白也是没了：不把批注挂在一个空行上。
   if (end <= start || (after.slice(start, end).trim() === '' && before.slice(found.start, found.end).trim() !== '')) return exact(after, anchor, null, how);
   // 引文原样还在（可能对错了行）；或者原处换成了别的字，而那一行整个挪走了：看看前后文认得出的那处。
-  return exact(after, makeAnchor(before, found.start, found.end), { start, end }, how) ?? { start, end };
+  return exact(after, here ?? makeAnchor(before, found.start, found.end), { start, end }, how) ?? { start, end };
 }
 const placed = (anchor, after, at) => {
   const span = wholeSpan(after, at.start, at.end);
@@ -370,7 +397,7 @@ const placed = (anchor, after, at) => {
 /** 旧文字里的一段在改动之后是哪一段；删掉了回答 null（和 {@link follow} 是同一个判断，编辑器里跟着走时用）。 */
 export function trace(before, after, was, hunks = textHunks(before, after), pieces = undefined) {
   const anchor = makeAnchor(before, was.start, was.end);
-  return fate(before, after, was, carried(anchor, before, after, hunks, was, { lines: true }), pieces);
+  return fate(before, after, was, carried(anchor, before, after, hunks, was, { lines: true }, anchor), pieces, hunks);
 }
 
 /**
@@ -384,7 +411,7 @@ export function follow(anchor, before, after, hunks = textHunks(before, after), 
   // 改写过的又写回了当初说的那句：就是它，不看原处这次换成了什么。
   const back = found && anchor.home && anchor.quote !== anchor.said && locateLine(after, anchor);
   if (back && back.how !== 'fuzzy' && after.slice(back.start, back.end) === anchor.said) return placed(anchor, after, back);
-  const at = found && fate(before, after, found, carried(anchor, before, after, hunks, found, { lines: true }), pieces);
+  const at = found && fate(before, after, found, carried(anchor, before, after, hunks, found, { lines: true }), pieces, hunks);
   return at && placed(anchor, after, at);
 }
 

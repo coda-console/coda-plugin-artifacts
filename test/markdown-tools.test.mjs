@@ -10,6 +10,8 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { TEXT_PATH, markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { TEXT_PROTOCOL, createTextTools } from '../plugin/lib/text-tools.mjs';
 import { locateLine as locate, makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
+import { textTools } from '../plugin/view/host/capabilities/text-comments.mjs';
+import { createTracker } from '../vendor/open-artifacts/packages/markdown-editor/src/tracker.ts';
 import { failRename } from './support/faults.mjs';
 import { setup, tempDir } from './support/mock-coda.mjs';
 
@@ -412,6 +414,96 @@ test('锚：说的那句改写过，再恢复那一版——回到原句；连�
   const { hash } = await env.read();
   const done = await env.write({ item: own.id, hash, content: before });
   assert.deepEqual([done.anchor.quote, await anchorText(env, own)], [quote, quote]);
+});
+
+test('锚：一次删掉说的那几个字、又把两行并成一行——助手的回答、账、页面三处都说没了，恢复后认回来', async (t) => {
+  const before = '- 重复行🌱\n列表甲：这里有一句。下一句也在。\n';
+  const after = before.replace('🌱\n列表甲：', '');
+  for (const step of [after, { old: '🌱\n列表甲：', new: '' }]) {
+    const { status, kept, env, own } = await handled(t, before, '甲', step);
+    assert.deepEqual([status, kept], ['detached', true]);
+    await person(env, before);
+    assert.equal(await anchorText(env, own), '甲');
+  }
+  const at = before.indexOf('甲');
+  for (const byPerson of [false, true]) {
+    const page = createTracker(textTools);
+    page.hold([{ id: 'a', anchor: textTools.anchor(before, { from: at, to: at + 1 }) }], before);
+    page.moved(byPerson ? [{ oldStart: 5, oldEnd: 12, newStart: 5, newEnd: 5 }] : textTools.hunks(before, after), byPerson, () => after, () => before);
+    assert.equal(page.at('a'), null);
+    assert.deepEqual(page.settle(after), []);
+    assert.equal(page.at('a'), null);
+  }
+});
+
+test('人选中的一段：Windows 换行的文件里前面有很多行，行号照样说得出，和位置那句话是同一处', () => {
+  const page = `${'abcdefghij\n'.repeat(15)}\n这是唯一的短句\n接着第二行\n末行\n`;
+  for (const quote of ['这是唯一的短句', '这是唯一的短句\n接着第二行']) {
+    const at = page.indexOf(quote);
+    const selected = { text: makeAnchor(page, at, at + quote.length) };
+    const says = (text) => markdownFormat.focusForAgent({ selected }, new Map([[TEXT_PATH, { text }]])).selected;
+    assert.deepEqual([says(page).from, says(page).to], [17, 16 + quote.split('\n').length]);
+    assert.deepEqual(says(page.replaceAll('\n', '\r\n')), says(page));
+  }
+});
+
+test('锚：从前照 \\r\\n 记下的、一样的话有十几份——还是原来那一份，不认到隔壁；前后文里看不出 \\r 的也一样', () => {
+  const long = '这一行很长，前后各三十多个字里都没有换行，所以锚里看不出它是照哪种换行记下来的，';
+  for (const [block, quote] of [['| 名 | 说明 | 频率 |\r\n| - | - | - |\r\n| 1 | 看一遍 | 每周 |\r\n\r\n收尾。\r\n\r\n', '说明 | 频率 |'], [`${long}看说明，${long}\r\n\r\n\r\n\r\n\r\n\r\n`, '看说明']]) {
+    const raw = block.repeat(14);
+    for (let n = 0, at = -1; n < 14; n += 1) {
+      at = raw.indexOf(quote, at + 1);
+      const anchor = saying(makeAnchor(raw, at, at + quote.length), quote);
+      const says = markdownFormat.describeAnchor({ location: { text: anchor } }, new Map([[TEXT_PATH, { text: raw }]]));
+      assert.ok(says.startsWith(`第 ${n * 6 + 1} 行「`), `第 ${n + 1} 份：${says}`);
+    }
+  }
+});
+
+test('锚：从前照 \\r\\n 记下的长引文，正文没变就还是确定的；助手改写了里面一句，照样跟过去；真的变了才说是猜的', async (t) => {
+  const crlf = (text) => text.replaceAll('\n', '\r\n');
+  const lines = Array.from({ length: 45 }, (_, i) => `第${i}行 包含中文与表情🌱。12345678901234567890`);
+  const page = `开头\n${lines.join('\n')}\n结尾\n`;
+  const raw = crlf(page);
+  const [from, to] = [raw.indexOf('第0行'), raw.lastIndexOf('\r\n结尾')];
+  const legacy = saying(makeAnchor(raw, from, to), raw.slice(from, to));
+  assert.ok(legacy.tail && legacy.length === crlf(lines.join('\n')).length);
+  const documents = (text) => new Map([[TEXT_PATH, { text }]]);
+  const says = (text, anchor = legacy) => markdownFormat.describeAnchor({ location: { text: anchor } }, documents(text));
+  assert.match(says(raw), /^第 2–46 行「[^」]*」$/);
+  // 前后文正好切在 \r\n 中间、里头看不出 \r 的也一样。
+  const bare = { ...legacy, quote: legacy.quote.slice(0, 20), tail: legacy.tail.slice(-20), prefix: '', suffix: '' };
+  assert.match(says(raw, bare), /^第 2–46 行/);
+  // 没长到只记两头、原话只记开头和指纹的：两种换行混着的文件里也不说「原来说的是」。
+  const mixed = raw.replace(`${lines[1]}\r\n`, `${lines[1]}\n`);
+  const some = [mixed.indexOf('第0行'), mixed.indexOf('\r\n第5行')];
+  const short = saying(makeAnchor(mixed, ...some), mixed.slice(...some));
+  assert.ok(short.saidMore && short.tail === undefined);
+  assert.match(says(mixed, short), /^第 2–6 行「[^」]*」$/);
+  // 中间少了一行，两头对得上、长度对不上：不去猜。
+  assert.match(says(raw.replace(crlf(`${lines[20]}\n`), '')), /不一定是它$/);
+  // 看历史：只动了别处的不算碰到，动了里面的算，锚跟着走。
+  const elsewhere = markdownFormat.anchorTouched({ text: legacy }, { text: raw }, { text: `先看这里。\r\n${raw}` });
+  assert.equal(elsewhere.touched, false);
+  assert.match(says(`先看这里。\r\n${raw}`, elsewhere.location.text), /^第 3–47 行「[^」]*」$/);
+  const env = await start(t, raw);
+  const own = await env.comments.create(env.id, { anchor: '', label: 'x', location: { text: legacy }, text: '改一下' });
+  await env.comments.send(env.id, own.id, { session: 's1' });
+  await env.read();
+  const done = await env.write({ item: own.id, edits: [{ old: lines[10], new: '第10行换掉了' }] });
+  assert.deepEqual([done.anchor.status, done.anchor.line], ['followed', 2]);
+  const kept = (await env.comments.thread(env.id, own.id)).location.text;
+  const after = page.replace(lines[10], '第10行换掉了');
+  const found = locate(after, kept);
+  assert.notEqual(found.how, 'fuzzy');
+  assert.equal(after.slice(found.start, found.end), lines.join('\n').replace(lines[10], '第10行换掉了'));
+  assert.match(says(crlf(after), kept), /原来说的是/);
+  // 早就改写过、原话还是照 \r\n 记的：说得出原来说的是什么，跟着走时重记的锚里不带 \r。
+  const at = raw.indexOf(lines[3]);
+  const rewritten = { ...makeAnchor(raw, at, at + lines[3].length), said: legacy.said, saidMore: legacy.saidMore };
+  const { location } = markdownFormat.anchorTouched({ text: rewritten }, { text: raw }, { text: `先看这里。\r\n${raw}` });
+  assert.match(says(`先看这里。\r\n${raw}`, location.text), /^第 6 行.*原来说的是「第0行/);
+  for (const one of [kept, location.text]) assert.ok(!Object.values(one).some((value) => typeof value === 'string' && value.includes('\r')));
 });
 
 test('锚：Windows 换行的文件——页面看到的是 \\n，记下的整段短句模块照样认得；改写、挪位置、版本核对都一样，换行符一个字节不动', async (t) => {
