@@ -11,6 +11,7 @@ const gone = () => Object.assign(new Error('已停止同步'), { code: 'unavaila
 /**
  * - run(signal)：走一趟，回答交给 landed；没有要做的直接返回。作废、到时限时 signal 中止。
  * - landed(answer)：在这里又 nudge 也行；抛错算这一趟没成。
+ * - lazy：没人在等（settled）就只记下落后了，不去走，也不自己再试。
  * - rests(error)：这种错不再试，等 link 说话。
  * - missed(error)：没成时说一声。
  * 回答：
@@ -18,7 +19,7 @@ const gone = () => Object.assign(new Error('已停止同步'), { code: 'unavaila
  * - settled({ through })：等到跟上为止，没走过一趟也算没跟上。这一趟没成就抛（自己仍会再来）；through 为真时不抛，等到成了为止。
  * - close()：不再走，等着的都抛，一个定时器都不留。
  */
-export function keepUp({ link = null, run, landed = () => {}, limit = LIMIT_MS, waits = RETRY_MS, rests = () => false, missed = () => {} }) {
+export function keepUp({ link = null, run, landed = () => {}, lazy = false, limit = LIMIT_MS, waits = RETRY_MS, rests = () => false, missed = () => {} }) {
   let behind = true;
   let going = null;
   let deadline = null;
@@ -27,6 +28,7 @@ export function keepUp({ link = null, run, landed = () => {}, limit = LIMIT_MS, 
   let resting = false;
   let closed = false;
   let waiting = [];
+  const idle = () => closed || resting || (lazy && waiting.length === 0);
 
   const settle = (how, value, which = () => true) => {
     const now = waiting.filter(which);
@@ -63,13 +65,13 @@ export function keepUp({ link = null, run, landed = () => {}, limit = LIMIT_MS, 
         resting = rests(error);
         missed(error);
         settle('reject', error, (one) => !one.through);
-        if (!resting && !closed) retry = setTimeout(go, waits[Math.min(misses, waits.length - 1)]);
+        if (!idle()) retry = setTimeout(go, waits[Math.min(misses, waits.length - 1)]);
         misses += 1;
       });
   };
   const nudge = () => {
     behind = true;
-    if (!going && !resting && !closed) go();
+    if (!going && !idle()) go();
   };
   const off = link?.on((what) => {
     if (what === 'turn') drop();

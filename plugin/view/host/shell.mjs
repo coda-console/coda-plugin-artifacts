@@ -22,6 +22,7 @@ import { formatFor } from './formats/index.mjs';
 import { entryOf, reloader, switcher } from './reload.mjs';
 import { call } from './service.mjs';
 import { createRecipients } from './recipients.mjs';
+import { inOrder } from './link.mjs';
 import { saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
 import { LIMITS_MS, slowText, stopText, waiting } from './startup.mjs';
@@ -88,15 +89,12 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
   const entry = entryOf(location.href); // 编辑器加载前记下：重新载入就跳回这里
   const name = shell.querySelector('.ca-name');
   let format = null; // setFormat 给的，停在首页时没有
-  let filename = '', title, titleEpoch, titleSeq = -1;
+  let filename = '', title, titleInOrder = inOrder();
   const HOME = 'Artifacts'; // 停在首页时的名字
   name.textContent = HOME;
   function updateTitle(event) {
     const next = format.titleOf(event);
-    if (next === undefined) return;
-    if (event.epoch === titleEpoch && event.seq < titleSeq) return;
-    titleEpoch = event.epoch;
-    titleSeq = event.seq;
+    if ((next === undefined && !event.turned) || !titleInOrder(event) || next === undefined) return;
     title = next;
     name.textContent = format.nameOf(filename, title);
     publish();
@@ -435,8 +433,8 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     showNotice,
     setFormat(next) {
       format = next;
-      title = titleEpoch = undefined; // 上一次没打开成的留下的
-      titleSeq = -1;
+      title = undefined; // 上一次没打开成的留下的
+      titleInOrder = inOrder();
       name.textContent = format ? format.nameOf('') : HOME;
     },
     setFile(path, id) {

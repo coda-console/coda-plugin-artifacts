@@ -292,14 +292,15 @@ export function connectComments({ id, session, link = createLink(), target = () 
     },
   };
   /** db.mjs 交来的事件流事件。 */
-  const take = (event) => {
-    if (signal.aborted) return;
+  const hear = (event) => {
     // 白板有改动，或重连后经快照补回了（断线期间助手写的改动不会再当 change 推来）：「回到这条之前」的数据可能变了。
     if (event.type === 'change' || event.type === 'snapshot') restoreMaybeChanged();
-    link.take(event);
     if (event.type === 'comments') list.nudge();
     if (event.type === 'comments' || event.type === 'queue') queue.nudge();
     if (event.type === 'deliveries') deliveries.nudge();
+  };
+  const take = (event) => {
+    if (!signal.aborted) link.take(event).forEach(hear);
   };
   const close = () => {
     controller.abort();

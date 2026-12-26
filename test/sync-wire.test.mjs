@@ -1,4 +1,4 @@
-// 页面和真的模块之间，走「跟上」的几样（批注、在哪一站、送达、方案、焦点）随机跑：丢请求、丢回答、晚到、不回答、模块说现在不行、
+// 页面和真的模块之间，走「跟上」的几样（批注、在哪一站、送达、方案、焦点、版本列表）和保存状态随机跑：丢请求、丢回答、晚到、不回答、模块说现在不行、
 // 平台挡下、事件流断开、写盘失败、模块重启、页面重载。停下来以后，页面手里的和模块现在答的一样；人写的话不多、说成了的不少。
 // 件自己的规矩见 keep-up.test.mjs，这里核对接得对不对。只有网和画面是假的。
 import assert from 'node:assert/strict';
@@ -9,10 +9,12 @@ import { focusFor } from '../plugin/lib/focus.mjs';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { connectFocus } from '../plugin/view/host/capabilities/focus.mjs';
+import { connectHistory } from '../plugin/view/host/capabilities/history.mjs';
 import { connectProposals } from '../plugin/view/host/capabilities/proposals.mjs';
 import { board } from '../plugin/view/host/formats/board.mjs';
 import { markdown } from '../plugin/view/host/formats/markdown.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
+import { saveState } from '../plugin/view/host/save-state.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
 import { failAppend, failRename } from './support/faults.mjs';
@@ -24,14 +26,14 @@ import { wireGate } from './support/wire-gate.mjs';
 const lib = await loadLib();
 const LIMIT = 60;
 const KINDS = {
-  board: { file: FILE, format: board, at: ['e3', 'e4', 'e5'], seeing: { x: 0, y: 0, w: 800, h: 600, zoom: 1, ids: [] }, selected: (n) => ({ ids: [['e3', 'e4', 'e5'][n % 3]] }) },
-  markdown: { file: 'notes.md', format: markdown, at: ['## 甲', '## 乙', '## 丙'], seeing: { from: 1, to: 3 }, selected: (n) => ({ from: 1, to: 1 + (n % 5) }) },
+  board: { file: FILE, format: board, at: ['e3', 'e4', 'e5'], seeing: { x: 0, y: 0, w: 800, h: 600, zoom: 1, ids: [] }, selected: (n) => ({ ids: [['e3', 'e4', 'e5'][n % 3]] }), edit: (n) => ({ op: 'update', path: 'elements/e3', patch: { text: `改${n}` } }) },
+  markdown: { file: 'notes.md', format: markdown, at: ['## 甲', '## 乙', '## 丙'], seeing: { from: 1, to: 3 }, selected: (n) => ({ from: 1, to: 1 + (n % 5) }), edit: (n) => ({ op: 'set', path: 'text/body', data: { text: `# 题${n}\n\n## 甲\n\n一\n\n## 乙\n\n二\n\n## 丙\n\n三\n` } }) },
 };
 const quiet = (run) => Promise.resolve().then(run).then(() => true, () => false);
 
 async function round(t, kind, seed) {
   const { next, int, pick } = random(seed);
-  const { file, format, at, seeing, selected } = KINDS[kind];
+  const { file, format, at, seeing, selected, edit } = KINDS[kind];
   const proposal = await format.proposal();
   const first = await baselineEnv(t, { open: false });
   const { workspace, state } = first;
@@ -58,7 +60,9 @@ async function round(t, kind, seed) {
     const comments = connectComments({ id, session: 's1', link, limit: LIMIT });
     const proposals = connectProposals({ id, session: 's1', link, format: proposal, limits: { attempt: LIMIT, commit: LIMIT } });
     const focus = connectFocus({ id, view, session: 's1', link, page: { visibilityState: 'visible', hasFocus: () => true }, coda: undefined, limit: LIMIT });
-    const page = { view, comments, focus, picked: int(9), shown: null, letters: null };
+    const history = connectHistory({ id, session: 's1', link, limit: LIMIT });
+    const bar = saveState();
+    const page = { view, history, bar, comments, focus, picked: int(9), shown: null, letters: null };
     comments.capability.onChange((threads) => (page.shown = threads));
     comments.watchDeliveries((answer) => (page.letters = answer));
     const sight = focus.capability.watch(() => ({ at: null, seeing, selected: selected(page.picked) }));
@@ -68,11 +72,17 @@ async function round(t, kind, seed) {
     };
     page.close = () => {
       halt.abort();
-      for (const one of [comments, proposals, focus]) one.close();
+      for (const one of [comments, history, proposals, focus]) one.close();
     };
     page.panels = () => proposals.capability.list().map((one) => one.id);
-    const parts = [comments, proposals, focus];
-    await connectDb({ id, session: 's1', view, signal: halt.signal, readMs: LIMIT * 4, report: (event) => { for (const part of parts) part.take(event); } });
+    const parts = [comments, history, proposals, focus];
+    page.db = await connectDb({
+      id, session: 's1', view, link, signal: halt.signal, readMs: LIMIT * 4, attemptMs: LIMIT, limitMs: LIMIT * 3,
+      report(event) {
+        for (const part of parts) part.take(event);
+        link.take(event).forEach(bar.take);
+      },
+    });
     return page;
   };
   let page = await open();
@@ -114,10 +124,16 @@ async function round(t, kind, seed) {
       const lit = page.focus.capability.point();
       story.push(`收掉 ${lit?.id}`);
       if (lit) page.focus.capability.clear(lit.id);
-    } else if (what < 0.83) {
+    } else if (what < 0.79) {
+      story.push('人改');
+      pending.push(quiet(() => page.db.capability.write([edit(step)])));
+    } else if (what < 0.81) {
+      story.push('列版本');
+      pending.push(quiet(() => page.history.capability.list({ scope: pick(['session', 'all']) })));
+    } else if (what < 0.85) {
       story.push('换选中');
       page.pick();
-    } else if (what < 0.87) {
+    } else if (what < 0.88) {
       story.push('断流');
       gate.cut();
     } else if (what < 0.91) {
@@ -152,15 +168,22 @@ async function round(t, kind, seed) {
   gate.open();
   await gate.deliver();
 
+  page.bar.take({ type: 'editor-sync', pending: 0, parked: [] }); // 没成的那几处编辑器撤了，不再送
+
   // 停下来：页面手里的和模块现在答的一样。
   const now = async () => {
+    await world.env.buffer.flush(id); // 测试里停手很久才写回，这里催一下
     const [{ threads }, { threads: stations }, letters, { proposals }, { point }] = await Promise.all(['comments', 'queue', 'deliveries', 'proposals', 'focus'].map((route) => ask('GET', route)));
     const views = focusFor(world.env.buffer).list().find((one) => one.id === id)?.views ?? [];
     const { capability } = page.comments;
+    const { current, versions } = await world.env.svc('POST', `/files/${id}/history`, { session: 's1', scope: 'all' }).then(({ body }) => body);
+    const listed = await page.history.capability.list({ scope: 'all' }).catch(() => ({}));
     return {
       批注: [page.shown ?? [], threads],
       可交: [capability.handout.ready(), threads.filter((one) => one.status === 'open' && one.messages.at(-1).author.kind === 'person' && ['draft', 'queued'].includes(stations[one.id]?.state)).map((one) => one.id)],
       送达: [page.letters, letters],
+      版本: [[listed.current, listed.versions?.map((one) => one.n)], [current, versions.map((one) => one.version)]],
+      保存: [page.bar.text(), '已保存'],
       方案: [page.panels(), proposals.map((one) => one.id)],
       指着: [page.focus.capability.point()?.id ?? null, point?.id ?? null],
       看着: [views.filter((one) => !one.away).map((one) => one.selected), [selected(page.picked)]],

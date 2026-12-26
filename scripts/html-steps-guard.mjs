@@ -85,12 +85,17 @@ export function steps(h) {
       await sleep(90);
     }
   }
-  /** 指着一处、打开留话框，光标在里面。 */
+  /** 指着一处、打开留话框，光标在里面：一失焦就抢回去的网页会先抢走一次，隔一两百毫秒才放回来，隔一会儿再看还在才算。 */
   async function draft() {
     await t.pointAt();
     await t.choose('#note', 0, t.WORDS);
     await click('button', '说一句');
-    await sleep(300);
+    const there = async () => (await t.field()) === '';
+    await until('光标停在留话框里', async () => {
+      if (!(await there())) return false;
+      await sleep(100);
+      return there();
+    });
   }
   const how = async () => { const { how: is, reason } = await h.state(); return reason ? `${is} ${reason}` : is; };
 

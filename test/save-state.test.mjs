@@ -4,6 +4,7 @@
 // 编辑器那一侧的搁置列表见 test/editor.test.mjs。unsaved()：换白板、重新打开前问不问（reload.mjs 的确认）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { createLink } from '../plugin/view/host/link.mjs';
 import { saveState } from '../plugin/view/host/save-state.mjs';
 import { call } from '../plugin/view/host/service.mjs';
 
@@ -231,11 +232,23 @@ test('同一纪元里比已知回执旧的快照：不拉回「已保存」；�
   assert.equal(step({ type: 'saved', epoch: E1, seq: 6 }), '已保存');
 });
 
-test('纪元变了（模块重启）：快照照旧是新的起点，序号比旧纪元的小也认；旧纪元的回执不再算', () => {
-  const step = stepper();
+/** 和外壳一样：事件先过认纪元的那一处（link.mjs），写的结果带着出发时的 left。 */
+function linked() {
+  const link = createLink();
+  const state = saveState();
+  const step = (...events) => {
+    for (const event of events) for (const one of link.take(event)) state.take(one);
+    return state.text();
+  };
+  return { link, state, step };
+}
+
+test('纪元变了（模块重启）：快照是新的起点，序号比旧纪元的小也认；旧纪元的回执只算那一次写完了', () => {
+  const { link, step } = linked();
   step(settled(E1, 3), { type: 'write-start' });
-  assert.equal(step(receiptAt(E1, 50, 'elements/a')), '保存中');
-  assert.equal(step(settled(E2, 2)), '已保存');
+  const { era: left } = link;
+  assert.equal(step(settled(E2, 2)), '保存中', '那一次还没有结果');
+  assert.equal(step({ ...receiptAt(E1, 50, 'elements/a'), left }), '已保存');
   // 新纪元里的回执、快照照常比：旧快照不拉回。
   step(receiptAt(E2, 4, 'elements/a'));
   assert.equal(step(settled(E2, 2)), '保存中');
@@ -268,52 +281,51 @@ test('独立的冲突通知不经保存状态的判断：旧快照、旧 status 
   assert.equal(state.text(), before);
 });
 
-// 评审：模块重启后，新纪元的回执可能先于旧连接里缓冲的事件到。已经离开的纪元的迟到事件不重置状态、不改序号和问题。
+// 评审：模块重启后，新纪元的回执可能先于旧连接里缓冲的事件到。回执压着等快照，这一小段还照旧纪元说；快照到了才换过去，以后旧的都不算。
+const bad = { code: 'write_failed', message: '旧纪元的问题' };
 const late = {
-  status: { type: 'status', epoch: E1, seq: 9, problem: null },
+  status: { type: 'status', epoch: E1, seq: 9, problem: bad },
   saved: { type: 'saved', epoch: E1, seq: 10 },
   change: { type: 'change', epoch: E1, actor: 'person', seq: 11 },
-  快照: settled(E1, 12),
+  快照: { ...settled(E1, 12), problem: bad },
   回执: receiptAt(E1, 13, 'elements/c'),
 };
 for (const [name, event] of Object.entries(late)) {
-  test(`新纪元的回执先到、旧纪元的${name}后到：不回到旧纪元，写回确认前不是「已保存」`, () => {
-    const state = saveState();
-    state.take(settled(E1, 3));
-    state.take({ type: 'write-start' });
-    state.take(receiptAt(E2, 1, 'elements/b')); // 模块重启，新纪元的第一批
-    assert.equal(state.text(), '保存中');
-    state.take(event);
-    assert.equal(state.text(), '保存中');
-    assert.notEqual(state.unsaved(), null);
-    // 新纪元写回确认后才是已保存（旧纪元的 saved、快照到过也一样）。
-    state.take({ type: 'saved', epoch: E2, seq: 2 });
-    assert.equal(state.text(), '已保存');
-    state.take(event);
-    assert.equal(state.text(), '已保存', '迟到的旧纪元事件之后也不改状态');
+  test(`新纪元的回执先到、旧纪元的${name}后到：写完没写完等快照，换过去以后旧的不算`, () => {
+    const { step } = linked();
+    step(settled(E1, 3), { type: 'write-start' });
+    assert.equal(step(receiptAt(E2, 4, 'elements/b')), '保存中'); // 模块重启，新纪元的第一批
+    if (event.problem) assert.equal(step(event), '没写进文件：旧纪元的问题', '快照来以前照旧显示');
+    else if (name !== '回执') assert.equal(step(event), '保存中');
+    assert.equal(step(settled(E2, 2)), '保存中', '快照比回执旧，那一批还没写回');
+    assert.equal(step({ ...event }), '保存中');
+    assert.equal(step({ type: 'saved', epoch: E2, seq: 5 }), '已保存');
+    assert.equal(step({ ...event }), '已保存', '迟到的旧纪元事件之后也不改状态');
+    assert.equal(step({ type: 'change', epoch: E2, actor: 'person', seq: 6 }), '保存中', '还认现在的');
   });
 }
 
-test('新纪元的回执先到、旧纪元的 status 带着问题后到：问题不算', () => {
-  const state = saveState();
-  state.take(settled(E1, 3));
-  state.take(receiptAt(E2, 1, 'elements/b'));
-  state.take({ type: 'status', epoch: E1, seq: 99, problem: { code: 'write_failed', message: '旧纪元的问题' } });
-  assert.equal(state.problem(), null);
-  assert.equal(state.text(), '保存中');
+test('中间那个纪元的回执迟到：不拿它的序号当新的，现在这一代存好了就是「已保存」', () => {
+  const { step } = linked();
+  step(settled(E1, 1), { type: 'write-start' });
+  step(receiptAt('epoch-1.5', 9, 'elements/a')); // 又重启了一次，它的快照没来过
+  assert.equal(step(settled(E2, 1)), '已保存');
+  assert.equal(step({ type: 'change', epoch: E2, actor: 'person', seq: 2 }, { type: 'saved', epoch: E2, seq: 2 }), '已保存');
 });
 
 test('旧纪元的成功和失败回执不结束现在的写、不改拒收原因和丢失提示', () => {
-  const step = stepper();
+  const { link, step } = linked();
   const start = { type: 'write-start' };
-  const lost = { ...failed('missing_document', '已删除', false, 'elements/a'), dropped: true };
-  step(settled(E1, 1), start, settled(E2, 1));
-  assert.equal(step(lost), '已保存', '失败没带纪元，按发出时的纪元判断');
-  step(start, lost, start, failed('invalid', '当前原因', true, 'elements/b'), editor(parkedDoc('elements/b')));
+  const lost = () => ({ ...failed('missing_document', '已删除', false, 'elements/a'), dropped: true });
+  step(settled(E1, 1), start, start, start);
+  const { era: left } = link;
+  step(settled(E2, 1));
+  assert.equal(step({ ...lost(), left }), '保存中', '失败没带纪元，按发出时的纪元判断');
+  step(start, lost(), start, failed('invalid', '当前原因', true, 'elements/b'), editor(parkedDoc('elements/b')));
   const before = step(start);
   assert.match(before, /^保存中 · 有改动没存上.*当前原因/);
-  assert.equal(step(receiptAt(E1, 10, 'elements/b')), before);
-  assert.equal(step({ ...failed('conflict', '旧失败'), epoch: E1 }), before);
+  assert.equal(step({ ...receiptAt(E1, 10, 'elements/b'), left }), before);
+  assert.equal(step({ ...failed('conflict', '旧失败'), left }), before);
   assert.match(step(receiptAt(E2, 1, 'elements/c')), /^已保存 · 有改动没存上.*当前原因/);
 });
 
