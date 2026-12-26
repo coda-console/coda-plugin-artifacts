@@ -50,6 +50,8 @@ export interface Remarks {
   show(sheet: Sheet): void;
   /** 正文改了这几处。 */
   moved(hunks: readonly TextHunk[], byPerson: boolean, before: () => string): void;
+  /** 存下了、合进来了：正文可能正好是批注照的那一版了；自己跟丢了、模块却没说没了的也再认一次。 */
+  saved(): void;
   /** 画面动了（重排、滚动、改大小）：下一帧重新量。 */
   measure(): void;
   /** 选区变了。 */
@@ -89,6 +91,8 @@ export interface RemarksHost {
   slice(from: number, to: number): string;
   /** 模块收下了编辑器里这份字（不等写回磁盘）；等不到回答 `false`。 */
   settled(): Promise<boolean>;
+  /** 正文是文件的第几版；有没存的、没合进来的，或不知道，是 `null`。 */
+  version(): number | null;
   comments: CommentsCapability;
   agent: AgentCapability | null;
   history(): HistoryCapability | null;
@@ -109,7 +113,7 @@ const stored = (): boolean => {
 };
 const same = (a: Box | null, b: Box | null): boolean => a === b || Boolean(a && b && a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom);
 
-export function createRemarks({ scope, page, tools, text, slice, settled, comments: capability, agent, history, useHistoryAvailable, preview, panels, borrow, openLink }: RemarksHost): Remarks {
+export function createRemarks({ scope, page, tools, text, slice, settled, version, comments: capability, agent, history, useHistoryAvailable, preview, panels, borrow, openLink }: RemarksHost): Remarks {
   const layout = create<RemarksLayout>()(() => ({ width: 0, height: 0, top: 0, rail: null, pins: [], quote: null, hidden: stored(), aside: false, agent: { available: false, name: '助手' } }));
   const coarse = window.matchMedia('(pointer: coarse)');
   const stops: (() => void)[] = [];
@@ -192,10 +196,12 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
   const isOpen = (): boolean => openId() !== null && store.getState().draft !== '';
   const docked = (): boolean => layout.getState().width < NARROW;
 
+  /** 批注的位置照的就是眼前这份正文。 */
+  const inStep = (): boolean => { const at = version(); return at !== null && at === capability.placedAt?.(); };
   const hold = (): void => tracker.hold([
     ...store.getState().threads.filter((one) => one.anchor !== ''),
     ...begun(store.getState()).map((anchor) => ({ id: draftSlot(anchor), anchor, fixed: true as const })),
-  ], text());
+  ], text(), inStep());
 
   /* ---- 量 ---- */
 
@@ -371,6 +377,13 @@ export function createRemarks({ scope, page, tools, text, slice, settled, commen
       bump();
       choosing &&= tools.follow(choosing, hunks);
       if (isOpen()) light();
+      measure();
+    },
+    saved() {
+      if (version() === null) return;
+      hold();
+      bump();
+      light();
       measure();
     },
     measure,

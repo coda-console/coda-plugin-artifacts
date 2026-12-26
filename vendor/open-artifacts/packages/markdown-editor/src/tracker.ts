@@ -2,14 +2,14 @@
 /**
  * 每条批注现在指着正文的哪一段。纯逻辑，不碰界面。
  *
- * 位置由模块照版本记录推算，锚里记着。这里只管字还没存下、模块还没说到的那一小会儿：
- * - 正文变了，照换掉的几处平移；整段没了就是没了，撤销、贴回来时原样回到正文里再认上。
- * - 锚换了、别处的改动套进来了：锚记的位置正好就是那几个字，就是它（一样的话不止一份，模块会告诉是哪一份）；不然引文和前后文一字不差的那一处是它；还对不上（字没到，或这里又打了几个），留在自己跟到的地方。
+ * 位置由模块照版本记录推算，锚里记着：
+ * - 锚照的那一版就是这里的字时，它说在哪就在哪（一样的话不止一份，它会说是哪一份）。
+ * - 不是时（有没存的、没合进来的；只是平移的模块也不说）两边的位置不是一回事，自己跟：照换掉的几处平移，引文和前后文一字不差的就近那一处是它；整段没了就是没了，撤销、贴回来时再认上。
  * - 是不是推的、是不是没了，听锚的；锚说没了的，字回来了也等模块说。
  */
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
-export type Tools = Pick<TextTools, 'slide' | 'pieces' | 'here' | 'near' | 'locate' | 'anchor' | 'standing'>;
+export type Tools = Pick<TextTools, 'follow' | 'slide' | 'pieces' | 'here' | 'near' | 'locate' | 'anchor' | 'standing'>;
 
 /** 没发出去的草稿在标记和这里的名字（按它起笔时的锚）；线程用自己的编号。 */
 export const draftSlot = (anchor: string): string => `draft:${anchor}`;
@@ -18,8 +18,6 @@ export const draftOf = (id: string): string | null => (id.startsWith('draft:') ?
 
 interface Spot {
   anchor: string;
-  /** 锚不会有人跟着换（草稿、助手指着的）：位置过了时就不算数。 */
-  fixed: boolean;
   range: TextRange | null;
   /** 说不准：显示时标明。 */
   guessed: boolean;
@@ -28,8 +26,8 @@ interface Spot {
 }
 
 export interface Tracker {
-  /** 现在有哪几条（线程，和还没发出去的草稿）：没列出的忘掉。`fixed`：模块不跟着换的锚。 */
-  hold(entries: Iterable<{ id: string; anchor: string; fixed?: true }>, text: string): void;
+  /** 现在有哪几条（线程，和还没发出去的草稿）：没列出的忘掉。`fixed`：模块不跟着换的锚。`same`：`text` 就是锚照的那一版，不给就当是。 */
+  hold(entries: Iterable<{ id: string; anchor: string; fixed?: true }>, text: string, same?: boolean): void;
   /** 正文改了这几处。`text`、`before`（改之前的正文）只在用得着时才取。 */
   moved(hunks: readonly TextHunk[], byPerson: boolean, text: () => string, before: () => string): void;
   at(id: string): TextRange | null;
@@ -50,38 +48,48 @@ const once = <T>(read: () => T): (() => T) => {
 export function createTracker(tools: Tools): Tracker {
   let spots = new Map<string, Spot>();
   return {
-    hold(entries, text) {
+    hold(entries, text, same = true) {
       const next = new Map<string, Spot>();
       for (const { id, anchor, fixed = false } of entries) {
         const spot = spots.get(id);
-        if (spot?.anchor === anchor) {
+        const known = spot?.anchor === anchor;
+        if (known && (fixed || spot.state === 'gone')) {
           next.set(id, spot);
           continue;
         }
         const standing = tools.standing(anchor);
         if (standing === 'gone') {
-          next.set(id, { anchor, fixed, range: null, state: 'gone', guessed: false });
+          next.set(id, { anchor, range: null, state: 'gone', guessed: false });
           continue;
         }
-        const near = tools.here(text, anchor) ?? tools.near(text, anchor, spot?.range?.from);
+        const near = (fixed || !same ? null : tools.here(text, anchor)) ?? tools.near(text, anchor, spot?.range?.from);
+        if (known && !near) {
+          next.set(id, spot);
+          continue;
+        }
         const found = near ?? spot?.range ?? null;
         const located = found ? null : tools.locate(text, anchor);
-        next.set(id, { anchor, fixed, range: found ?? (located && { from: located.from, to: located.to }), state: near ? 'met' : 'coming', guessed: standing === 'maybe' || located?.sure === false });
+        next.set(id, { anchor, range: found ?? (located && { from: located.from, to: located.to }), state: near ? 'met' : 'coming', guessed: standing === 'maybe' || located?.sure === false });
       }
       spots = next;
     },
     moved(hunks, byPerson, now, then) {
       if (hunks.length === 0) return;
       const [text, before] = [once(now), once(then)];
-      const pieces = once(() => tools.pieces(before(), text(), byPerson ? hunks : undefined));
+      const pieces = once(() => (byPerson ? hunks : tools.pieces(before(), text())));
       for (const spot of spots.values()) {
         if (spot.state === 'gone') continue;
         const was = spot.range;
+        // 人打的字没碰到它：编辑器报的几处是准的，换算坐标就够。别取正文：拼整篇很贵，这里每键都走。
+        if (byPerson && was && !hunks.some((hunk) => hunk.oldStart <= was.to && hunk.oldEnd >= was.from)) {
+          spot.range = tools.follow(was, hunks);
+          continue;
+        }
         if (was) spot.range = tools.slide(before(), text(), was, pieces());
         if (spot.range && byPerson) continue;
         const { range } = spot;
         if (was && !byPerson && (!range || text().slice(range.from, range.to) !== before().slice(was.from, was.to))) spot.state = 'coming';
-        const near = (spot.fixed ? null : tools.here(text(), spot.anchor)) ?? tools.near(text(), spot.anchor, spot.range?.from);
+        const near = tools.near(text(), spot.anchor, spot.range?.from);
         if (near && (spot.range || spot.state === 'coming' || fresh(hunks, near))) Object.assign(spot, { range: near, state: 'met', guessed: tools.standing(spot.anchor) === 'maybe' });
       }
     },

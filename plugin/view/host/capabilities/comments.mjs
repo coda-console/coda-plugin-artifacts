@@ -14,6 +14,7 @@
 //   卡片开着时据此重读 restorePoints，不靠定时器。
 // - delivery（同样是我们加的）：每条线程最近一次交出的结果，一句人话（送到了、没送到和原因、助手处理中）。取自 GET /deliveries 和上面的站点。
 //   批注卡片上那行小字用它。
+// - placedAt（同样是我们加的）：手里这份清单里，指着几个字的位置照的是文件第几版。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
 import { sessionName } from '../delivery-state.mjs';
 import { ArtifactError, rewrap } from '../errors.mjs';
@@ -78,6 +79,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
   const numbers = createNumbers();
   const listeners = new Set();
   let threads = [];
+  let followed; // 这份清单里的位置照的是文件第几版
   let shown = null; // 上一次交给编辑器的那份（JSON）
   const controller = new AbortController();
   const { signal } = controller;
@@ -120,11 +122,11 @@ export function connectComments({ id, session, link = createLink(), target = () 
   // 拉的三份清单，各是一条「跟上」。
   const pull = (path, landed, more) => keepUp({ link, limit, run: (to) => call(path, undefined, { signal: to }), landed, ...more });
   const list = pull(base, (answer) => {
-    // 一样的不再交：编辑器手里可能已经画上了刚写下、这一份里还没有的。
-    const now = JSON.stringify(answer.threads);
+    // 一样的不再交：编辑器手里可能已经画上了刚写下、这一份里还没有的。位置照的版本变了的算不一样：编辑器要照它再认一次。
+    const now = JSON.stringify([answer.followed, answer.threads]);
     if (now === shown) return;
     shown = now;
-    ({ threads } = answer);
+    ({ threads, followed } = answer);
     for (const listener of listeners) listener(structuredClone(threads));
     stationsChanged();
   });
@@ -208,6 +210,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    placedAt: () => followed ?? null,
     handout: {
       ready,
       onChange(listener) {

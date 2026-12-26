@@ -496,12 +496,12 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       let location = null;
       try {
         if (moves(format, thread)) location = format.followAnchor(thread.location, known);
+        told ||= live && unclear(format, location ?? thread.location, known, location !== null);
       } catch (error) {
         console.warn(`批注 ${thread.id} 没跟上改动（${id}）：${error.stack ?? error.message}`); // 一条算不出来不耽误别的
       }
       next.push(location ? { ...thread, location } : thread);
       told ||= location !== null && !slid(thread.location, location);
-      told ||= live && unclear(format, location ?? thread.location, known, location !== null);
     }
     return { threads: next.some((thread, at) => thread !== threads[at]) ? next : threads, told };
   }
@@ -548,7 +548,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const { versions, head } = await readHistory(state, id, format);
     const last = until ?? head;
     book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
-    if (!book.renewed) await renew(id, format, book, versions);
+    if (!book.renewed && book.followed <= head) await renew(id, format, book, versions); // 账比记录新（那一版没记成）：记录里没有它的字，锚原样留着
     for (const { v, entries } of versions) {
       if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries });
     }
@@ -934,11 +934,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   }
 
   return {
-    /** 这个文件的全部线程：{ rev, threads }。 */
+    /** 这个文件的全部线程：{ rev, threads, followed? }；`followed`：指着几个字的，位置照的是文件第几版。 */
     async list(id) {
       await following.get(id);
-      const { rev, threads } = await load(id);
-      return structuredClone({ rev, threads: threads.map(shownThread) });
+      const { rev, threads, followed } = await load(id);
+      return structuredClone({ rev, threads: threads.map(shownThread), ...(followed === undefined ? {} : { followed }) });
     },
     thread,
     /** 给视图的线程：到过助手手里的批注带 `sent`（照账算出来的，不存）。 */

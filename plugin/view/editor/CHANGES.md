@@ -21,16 +21,18 @@
 
 ## 2026-12-26：一模一样的话不止一份时，批注听模块说的是哪一份
 
-两个页面开着同一份，在有批注的那段前面贴一份一样的，另一个页面只有前后两份字，会停在贴出来的那份上。模块现在会说，页面先看锚说的那个位置。
+两个页面开着同一份，在有批注的那段前面贴一份一样的，另一个页面只有前后两份字，会停在贴出来的那份上。模块现在会说是哪一份。
+
+锚里的位置是模块某一版上的坐标，批注清单说是哪一版（`placedAt`）。页面上的字正是那一版，就照锚；有没存的、没合进来的，或只是平移、模块没说，就自己跟，到了那一版再照一次。
 
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
-| `runtime/src/capabilities.ts` | `TextTools` 多一个 `here`；`PageTools.kept` 可以带上模块交来的那个锚。 |
-| `markdown-editor/src/tracker.ts` | 锚换了、别处的改动套进来时先问 `here`；草稿、助手指着的（`fixed`）不问，它们的锚没人跟着换。人把整行挪走，跟到新的地方。 |
-| `markdown-editor/src/remarks.ts`、`pointing.ts` | 说明哪几条是 `fixed`。 |
-| `whiteboard-editor/src/collab/said.ts` | 字变了先问 `here`。 |
+| `runtime/src/capabilities.ts` | `TextTools` 多一个 `here`；`CommentsCapability` 多一个可选的 `placedAt`；`PageTools.kept` 可以带上模块交来的那个锚。 |
+| `markdown-editor/src/tracker.ts` | `hold` 多一个参数：手里的字是不是锚照的那一版，是就先问 `here`。别处的改动套进来时只平移、就近找。自己跟丢了、模块没说没了的，再认一次。草稿、助手指着的（`fixed`）没人跟着换锚，不问 `here`。人把整行挪走，跟到新的地方。 |
+| `markdown-editor/src/remarks.ts`、`document.tsx`、`pointing.ts` | 说明正文是第几版、哪几条是 `fixed`；存下了、合进来了再照一次。 |
+| `whiteboard-editor/src/collab/said.ts`、`comments.ts` | 同一个锚对上过以后照改动平移；清单换了、白板正是它照的那一版时重新照锚。 |
 | `html-editor/src/remarks.ts` | 交给 `kept` 模块给的那个锚。 |
 
 ## 2026-12-26：网页整页重来后，带人过去的不再被拉回原处
@@ -1411,7 +1413,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `markdown-editor/src/tracker.ts` | 重写：打字、别处的改动套进来时平移；锚换了就用锚的；没了、说不准都听锚的。`anchorOf` 给要交的草稿照现在的字建锚，字刚被别处换过的不建，用原来的。 |
+| `markdown-editor/src/tracker.ts` | 重写：打字、别处的改动套进来时平移（人打字没碰到的只换算坐标，不取整份正文：大文档上每键都拼一遍，每键多花约四分之一）；锚换了就用锚的；没了、说不准都听锚的。`anchorOf` 给要交的草稿照现在的字建锚，字刚被别处换过的不建，用原来的。 |
 | `markdown-editor/src/keeper.ts` | 删掉。 |
 | `markdown-editor/src/{remarks,posting,titles}.ts`、`{document,RemarksView}.tsx` | 跟着改接口：不存锚，`saved`、`move` 去掉。 |
 | `runtime/src/capabilities.ts` | `TextTools`：加 `slide`、`pieces`、`near`、`standing`，去掉 `trace`、`realign`、`step`、`fits` 和 `locate` 的 `hint`。只有类型。 |

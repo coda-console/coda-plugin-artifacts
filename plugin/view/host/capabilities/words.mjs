@@ -4,7 +4,6 @@ import { carry, fits, isAnchor, makeAnchor, nearest, saidBefore, saying } from '
 import { compareLines } from '../../../lib/text/compare.mjs';
 import { mapEnd, mapStart, textHunks } from '../../../lib/text/diff.mjs';
 import { changeOf, placeOf, slide } from '../../../lib/text/drift.mjs';
-import { spansOf } from '../../../lib/text/spans.mjs';
 
 /** 交给编辑器的锚字符串拆回对象；认不出的是 null。 */
 export const read = (anchor) => {
@@ -30,8 +29,8 @@ export const textTools = Object.freeze({
     const at = slide(before, after, { start: from, end: to }, hunks);
     return at && { from: at.start, to: at.end };
   },
-  /** 换了哪几处，和模块同一个算法；{@link slide} 用。`typed`：人打字换掉的那几处，不给就比两份文字。 */
-  pieces: (before, after, typed) => changeOf(before, after, typed && { s: spansOf(typed), actor: 'person' }).split().segs,
+  /** 换了哪几处，和模块同一个算法；{@link slide} 用。人打字时编辑器自己知道，不用问。 */
+  pieces: (before, after) => changeOf(before, after).split().segs,
   /** 给一段字建锚。`prior`：同一条换锚时原来的那个，当初说的原话带过去（从前没记的不补）；不给就是新说的，记下这几个字。 */
   anchor(text, { from, to }, prior) {
     const made = makeAnchor(text, from, to);
@@ -51,7 +50,7 @@ export const textTools = Object.freeze({
   /** 引文和两边紧挨着的字都一字不差的那一处；不止一处取离 `from`（不给就是锚记的位置）最近的，没有、模块说没了的回答 null。 */
   near(text, anchor, from) {
     const value = read(anchor);
-    const at = value && !value.lost && nearest(text, value, from);
+    const at = value && !value.lost ? nearest(text, value, from) : null;
     return at && { from: at.start, to: at.end };
   },
   /** 模块怎么说这几个字：在（sure）、说不准（maybe）、没了（gone）。 */

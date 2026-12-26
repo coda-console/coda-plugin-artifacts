@@ -5,14 +5,17 @@ import { readFile, readdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { forgetBlobs } from '../plugin/lib/blobs.mjs';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { boardFormat } from '../plugin/lib/formats/board.mjs';
+import { TEXT_PATH } from '../plugin/lib/formats/markdown.mjs';
 import { normalizedElement } from '../plugin/lib/formats/board-elements.mjs';
 import { partText } from '../plugin/lib/oa/board-core.mjs';
 import { locate, makeAnchor, saidBefore, saying } from '../plugin/lib/text/anchor.mjs';
 import { baselineEnv, editFile } from './support/baseline.mjs';
-import { failRead, failRename } from './support/faults.mjs';
+import { failAppend, failRead, failRename } from './support/faults.mjs';
 import { onElement, versionOf, writeText } from './support/items.mjs';
+import { setup } from './support/mock-coda.mjs';
 import { ledgerOf, ledgerPath, reopen } from './support/queue.mjs';
 
 const NOTE = '一：同意\n二：同意\n三：再议';
@@ -35,6 +38,8 @@ function say(env, text, words, nth = 1) {
 }
 const about = async (env, words, nth) => say(env, await textOf(env), words, nth);
 const anchorsIn = (threads) => threads.filter((one) => one.location.text).map((one) => one.location.text);
+/** 列出来的 { rev, threads }：照的是第几版（followed）不比，它每一版都往前。 */
+const said = async (env, listed) => (({ rev, threads }) => ({ rev, threads }))(listed ?? await env.comments.list(env.id));
 /** 列出来的、盘上的：这几条批注的锚。 */
 const anchors = async (env) => anchorsIn((await env.comments.list(env.id)).threads);
 const stored = async (env) => anchorsIn((await ledgerOf(env)).threads);
@@ -126,10 +131,10 @@ test('账写不成就重开：补出来的 rev 和页面见过的对得上，一
   assert.equal(seen.rev, rev + 2);
   const next = await again(t, env);
   fixed();
-  assert.deepEqual(await next.comments.list(next.id), seen);
+  assert.deepEqual(await said(next), await said(env, seen));
   assert.equal((await ledgerOf(next)).rev, rev, '只是打开看看，不写盘');
   await move(next, 1400);
-  assert.deepEqual(await next.comments.list(next.id), seen);
+  assert.deepEqual(await said(next), await said(env, seen));
   assert.deepEqual([(await stored(next))[0].lost, (await ledgerOf(next)).rev], [true, rev + 2]);
 });
 
@@ -150,7 +155,7 @@ test('没写回文件的几版，重开时接回来：位置不多挪一遍', as
   assert.deepEqual(await points(next), { words: '二：不同意', said: '二：同意', lost: false });
   assert.equal(await around(next, 0, 9, 1), '二：不同意\n');
   await move(next, 1300);
-  assert.deepEqual(await next.comments.list(next.id), listed);
+  assert.deepEqual(await said(next), await said(next, listed));
   const now = await ledgerOf(next);
   assert.deepEqual([now.rev, anchorsIn(now.threads)], [rev + 2, anchorsIn(listed.threads)]);
   assert.ok(now.followed >= followed + 2, '写进账时记下是第几版');
@@ -341,9 +346,9 @@ test('载入时已经照记录补过的那一版，它的事件晚到也不再�
   assert.equal((await listed())[0].lost, true);
 });
 
-test('有一条的位置写坏了（页面交来的是原样的 JSON）：只有它停在原处，别的照跟，账上的版本照样往前', async (t) => {
+for (const tail of [7, null]) test(`有一条的位置写坏了（页面交来的是原样的 JSON，tail 是 ${tail}）：只有它停在原处，别的照跟，账上的版本照样往前`, async (t) => {
   const env = await board(t);
-  const text = { quote: '同意', prefix: '', suffix: '', start: 2, tail: 7 };
+  const text = { quote: '同意', prefix: '', suffix: '', start: 2, tail };
   await env.comments.create(env.id, { anchor: '#wb-wn', label: '坏的', location: { ids: ['wn'], part: 'text', text }, text: '看看' });
   await about(env, '二：同意');
   const warned = await quietly(t, async () => {
@@ -397,18 +402,56 @@ test('版本记录里「换了哪几处」坏了：照两份字现比，批注�
   }
 });
 
-test('旧版本记的「没了」只有一两个字：字原样回来、只有一份，照它从前的规矩认回', async (t) => {
+/** 旧版本把「是」记成了没了（只写 lost）时，便签上是 `away`；再改成 `then`。 */
+async function longLost(t, away, then) {
   let env = await board(t, '是');
   await about(env, '是');
   const ledger = await ledgerOf(env);
-  await retext(env, '否');
+  await retext(env, away);
   const { followed } = await env.comments.list(env.id).then(() => ledgerOf(env));
   await env.buffer.flush(env.id);
   await env.buffer.close();
-  ledger.threads.find((one) => one.location.text).location.text.lost = true; // 旧版本只记这一样
+  ledger.threads.find((one) => one.location.text).location.text.lost = true;
   await writeFile(ledgerPath(env), JSON.stringify({ ...ledger, followed }));
   env = await open(t, env);
   assert.equal((await points(env)).lost, true);
-  await retext(env, '是');
-  assert.deepEqual(await points(env), { words: '是', said: null, lost: false });
+  await retext(env, then);
+  return points(env);
+}
+
+test('旧版本记的「没了」照它从前的规矩认：原样回来、两边也和当初一样，多短、改之前有没有都算；只是夹在别的字里不算', async (t) => {
+  assert.deepEqual(await longLost(t, '否', '是'), { words: '是', said: null, lost: false });
+  assert.deepEqual(await longLost(t, '不是', '是'), { words: '是', said: null, lost: false });
+  assert.equal((await longLost(t, '否', '是否待定')).lost, true);
+});
+
+test('关着时改的那一版没记成：账比记录新，再打开位置原样留着，不拿旧的一版去对', async (t) => {
+  const { state, workspace, mock: { host } } = await setup();
+  const [quote, old] = ['暂定为项目承担', '暂定为团队承担'];
+  const before = `小组审批安排及相关注意事项。\n审批说明：运输费用目前${old}，交接会议周二举行。\n请在会议前发出。\n`;
+  await writeFile(join(workspace, 'notes.md'), before);
+  let env;
+  const start = async () => {
+    const buffer = createBuffer({ host, state, writeDelayMs: 60_000 });
+    const comments = createComments({ host, state, buffer });
+    env = { buffer, comments, id: (await buffer.open({ session: 's1', path: 'notes.md' })).id };
+  };
+  t.after(() => env.buffer.close());
+  await start();
+  const at = before.indexOf(old);
+  await env.comments.create(env.id, { anchor: '', label: 'x', location: { text: makeAnchor(before, at, at + old.length) }, text: '看看' });
+  await env.buffer.write(env.id, [{ op: 'set', path: TEXT_PATH, data: { text: before.replace(old, quote) } }], { actor: 'agent', session: 's1' });
+  assert.equal((await anchors(env))[0].at.soft, true, '是推的');
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  const last = before.replace(old, quote).replace('审批说明：', '补写这段说明。\n审批说明：');
+  await writeFile(join(workspace, 'notes.md'), last);
+  t.after(failAppend(join(state, 'files', env.id, 'ops.jsonl'), 'batch'));
+  for (const round of [1, 2]) {
+    await start();
+    const [{ start: from, at: notes }] = await anchors(env);
+    assert.deepEqual([from, notes?.soft], [last.indexOf(quote), true], `第 ${round} 次打开`);
+    await env.comments.reply(env.id, (await env.comments.list(env.id)).threads[0].id, '再记一笔'); // 账写下来了
+    if (round === 1) await env.buffer.close();
+  }
 });
