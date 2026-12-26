@@ -183,7 +183,7 @@ test('没写回文件的几版，重开时接回来：记了版本的账不多�
   }
 });
 
-test('没记版本的账：头一件事是回一句、只看看就关、跟过却写不成、写它以后旧版本里又改过，都补得齐，rev 不回头', async (t) => {
+test('没记版本的账：头一件事是回一句、只看看就关、跟过却写不成、写它以后旧版本里又改过、载入时记录正好读不了，都补得齐，rev 不回头', async (t) => {
   const texts = ['一：同意\n二：不同意\n三：再议', '二：不同意\n一：同意\n三：再议'];
   const right = { words: '二：不同意', said: '二：同意', lost: false };
   const start = async () => {
@@ -239,6 +239,25 @@ test('没记版本的账：头一件事是回一句、只看看就关、跟过�
   await legacy(older, ledger, mtime);
   next = await again(t, older);
   assert.deepEqual([(await next.comments.list(next.id)).rev, await points(next)], [ledger.rev + 2, right]);
+
+  // 也是这样的账，载入时版本记录正好读不了；读得了以后头一件事是助手回一句。
+  const blind = await start();
+  const before = await ledgerOf(blind);
+  const { mtime: when } = await stat(ledgerPath(blind));
+  await change(blind);
+  await anchors(blind);
+  await blind.buffer.close();
+  await legacy(blind, before, when);
+  const unread = failRead(join(blind.state, 'files', blind.id, 'ops.jsonl'));
+  const warned = await quietly(t, async () => {
+    next = await open(t, blind);
+    await next.comments.list(next.id);
+  });
+  unread();
+  assert.match(warned.join('\n'), /批注没补上落下的改动/);
+  await next.comments.reply(next.id, blind.made.id, '改好了', { kind: 'agent' });
+  assert.deepEqual([(await next.comments.list(next.id)).rev, await points(next)], [before.rev + 3, right], '两版各挪一次，再加这一句');
+  assert.equal((await ledgerOf(next)).followed, before.followed + 2);
 });
 
 test('账写不成、又出了几版、进程没了：重开照版本记录一版一版补上', async (t) => {

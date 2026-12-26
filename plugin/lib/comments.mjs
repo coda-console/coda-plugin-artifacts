@@ -309,6 +309,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    */
   async function mutate(id, fn, { comments = true, idempotent = false } = {}) {
     const current = await load(id);
+    // 没记 followed 的账，载入时版本记录正好读不了：写过一次就认不出它照的是第几版了，写之前再补一回。
+    if (current.followed === undefined) await catchUp(id, current, passed.get(id)).catch(() => {});
     const threads = structuredClone(current.threads);
     const rounds = structuredClone(current.rounds ?? {});
     const book = { queue: structuredClone(current.queue ?? []), writers: structuredClone(current.writers ?? {}), reached: structuredClone(current.reached ?? {}) };
@@ -444,7 +446,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
 
   /**
    * 没记 followed 的账（不认得这个键的旧版本写过一次就会丢掉它）照的是第几版：写它那一刻，磁盘上的文件是第几版，从写回标记的时刻认。
-   * 只看账和版本记录，什么时候认、认几回都一样。认早了不要紧，走过的那一版再走一遍不会多挪；它之前没有标记的当作照的是最新一版。
+   * 只看账和版本记录，什么时候认、认几回都一样。认早一版不要紧，走过的那一版再走一遍不会多挪；它之前没有标记的当作照的是最新一版。
    */
   async function basedOn(id, { marks, head }) {
     const { mtimeMs } = await stat(commentsPath(id));
