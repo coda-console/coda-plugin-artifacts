@@ -37,6 +37,8 @@ export function wireGate({ gives = /^write$/ } = {}) {
           } catch {}
         };
         streams.add(cut);
+        if (signal?.aborted) cut();
+        else signal?.addEventListener('abort', cut, { once: true }); // 页面关了，浏览器会断开它的流
       },
       async pull(controller) {
         const { value, done } = await reader.read();
@@ -70,7 +72,7 @@ export function wireGate({ gives = /^write$/ } = {}) {
     if (how === '平台忙') return new Response('忙', { status: 429 });
     if (how === '模块忙') return Response.json({ error: { code: 'unavailable', message: '忙' } }, { status: 503 });
     const response = await inner(input, init);
-    if (gives.test(name) && response.ok) reached.push(JSON.parse(init.body));
+    if (gives.test(name) && response.ok) reached.push(init.body && JSON.parse(init.body));
     if (lose > 0 && gives.test(name)) {
       lose -= 1;
       throw new TypeError('回执丢了');

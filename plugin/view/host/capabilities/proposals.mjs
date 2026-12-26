@@ -1,7 +1,7 @@
 // proposals 能力（OA 契约之外，我们加的）：助手留在批注上的可调方案。形状见 runtime/src/capabilities.ts 的 ProposalsCapability，
 // 模块的路由见 docs/module-api.md 第 14、15 节，取值怎么变成画面、怎么采纳见编辑器的 collab/proposal-panel.ts。
-// - 列出（GET /files/<编号>/proposals）：只留最近一次的，事件流里来了 { type: 'proposals', rev } 比手里的新、或 db 交来快照时重取。
-//   这次取不到就当没有方案，不打扰人，过一会儿再试。
+// - 列出（GET /files/<编号>/proposals）：只留最近一次的，是一条「跟上」（keep-up.mjs），事件流里来了 { type: 'proposals' } 就重取。
+//   没取到就当没有方案，不打扰人。
 // - compute：在专用的 Worker 里跑（每个方案一个，用到才起，面板关掉就停）；交回的改动套到 artifact.docs 上，锁着的、不认识的剔掉，
 //   再经编辑器给的 settle 换成会写进文件的样子（和模块的规整一致：看到的就是会写进去的），回答「变了的文档」。
 //   没有一条套得上、又不是因为锁，或者编辑器认不出改出来的东西，就以人能看懂的话失败。算不出来时另报给模块（POST …/proposals/<方案编号>/trouble），
@@ -40,6 +40,8 @@ import { isEnabled, otherValues, troubleWords } from '../../../lib/proposal/sche
 import { equal } from '../../../lib/proposal/values.mjs';
 import { REDO_WORDS, panelShelf } from '../../../lib/proposal/shelf.mjs';
 import { ArtifactError } from '../errors.mjs';
+import { keepUp } from '../keep-up.mjs';
+import { createLink } from '../link.mjs';
 import { call } from '../service.mjs';
 import { NativeWorker } from '../shims.mjs';
 
@@ -97,6 +99,7 @@ const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', w
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`spawn(source)`：起一个跑这段脚本的 Worker，`limits`：单次请求和整个提交的时限（都是测试里换掉）。
+ * `link`：认纪元的那一处（link.mjs）。
  * `comments`：这一页编辑器用的 comments 能力（list、onChange、reply、sendToAgent）；不给就没有 shelf，askRedo 回答没送到。
  * `format`：这种格式自己的东西——
  *   kit（Worker 里的现成算法）、apply（applyWrites 的 { isPath, isLocked?, settled? }：试算只认写得进文件的，看到的就是会写进去的）、
@@ -104,7 +107,7 @@ const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', w
  *   notReady、lagging、stale、offline、locked、refused）。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
  */
-export function connectProposals({ id, session, format, comments = null, target = () => session, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
+export function connectProposals({ id, session, link = createLink(), format, comments = null, target = () => session, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
   const base = `files/files/${id}`;
   const { words } = format;
   const controller = new AbortController();
@@ -112,9 +115,8 @@ export function connectProposals({ id, session, format, comments = null, target 
   const listeners = new Set();
   const runners = new Map(); // 方案编号 → { runner, artifact }
   const telling = new Set(); // 正在报的问题：到有了结果、列表带上它为止
-  const waiting = new Set(); // 等版本、等列表的：每来一条事件、每次换了列表就看一遍
+  const waiting = new Set(); // 等版本的：每来一条事件就看一遍
   const naps = new Set(); // 查不明的提交时歇着的：重连了（或关了）就叫醒
-  let rev = -1;
   let proposals = [];
   let listed = false; // 面板清单至少取到过一次
   let threads = null; // 批注清单，还没取到是 null
@@ -130,10 +132,6 @@ export function connectProposals({ id, session, format, comments = null, target 
   let written = null; // 这一页自己写成的（回执带来的内容）最新一版 { epoch, version }
   let newest = null; // 听说过的最新一版 { epoch, version }，不管从哪听说的
   const past = new Set(); // 模块换过的进程（事件流的纪元）：它们迟到的回执说的不是现在的版本
-  let loading = false;
-  let again = false;
-  let retry;
-  let failures = 0;
   let commits = 0;
 
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -153,34 +151,18 @@ export function connectProposals({ id, session, format, comments = null, target 
   /** 读一样东西（带单次时限）。 */
   const read = (path) => call(`${base}/${path}`, undefined, { signal, limit: limits.attempt });
 
-  async function refresh() {
-    if (loading) {
-      again = true;
-      return;
-    }
-    clearTimeout(retry);
-    loading = true;
-    try {
-      do {
-        again = false;
-        const answer = await read('proposals');
-        if (signal.aborted) return;
-        if (answer.rev > rev) {
-          ({ rev } = answer);
-          proposals = answer.proposals.map(known);
-          listed = true;
-          for (const check of [...waiting]) check();
-          tell();
-        }
-      } while (again);
-      failures = 0;
-    } catch (error) {
-      // not_found：文件没了，再试也一样，等下一条事件或快照。
-      if (!signal.aborted && error.code !== 'not_found') retry = setTimeout(refresh, RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]);
-    } finally {
-      loading = false;
-    }
-  }
+  const list = keepUp({
+    link, limit: limits.attempt,
+    run: (to) => call(`${base}/proposals`, undefined, { signal: to }),
+    landed(answer) {
+      const next = answer.proposals.map(known);
+      if (listed && JSON.stringify(next) === JSON.stringify(proposals)) return;
+      proposals = next;
+      listed = true;
+      tell();
+    },
+    rests: ({ code }) => code === 'not_found', // 文件没了，再试也一样
+  });
 
   const until = (holds, ms) => (holds() ? Promise.resolve(true) : new Promise((resolve) => {
     const done = (ok) => {
@@ -231,6 +213,7 @@ export function connectProposals({ id, session, format, comments = null, target 
   }, () => {});
 
   function take(event) {
+    link.take(event);
     if (event.type === 'snapshot') log = event.log;
     if (event.type === 'snapshot' && position && event.epoch !== position.epoch) {
       // 模块换过进程：版本号从它的版本记录重新来，之前没记成的不算数。
@@ -243,14 +226,8 @@ export function connectProposals({ id, session, format, comments = null, target 
     const { epoch, version: made, current: version = made } = event.receipt ?? event;
     const news = hear(epoch, version);
     if (Number.isInteger(event.seq) && (event.epoch !== position?.epoch || event.seq > position.seq)) position = { epoch: event.epoch, seq: event.seq };
-    if (event.type === 'snapshot') {
-      rev = -1; // 重连后可能是换过进程的模块：以它现在回答的为准
-      refresh();
-      wakeAll();
-    } else if (event.type === 'proposals') {
-      if (event.rev > rev) refresh();
-      return;
-    }
+    if (event.type === 'snapshot') wakeAll();
+    else if (event.type === 'proposals') return list.nudge();
     if (event.type === 'write-end') {
       // 新进程的回执可以早于它的快照：记着，等快照。
       if (Number.isInteger(version) && !past.has(epoch) && (written?.epoch !== epoch || version > written.version)) written = { epoch, version };
@@ -283,7 +260,10 @@ export function connectProposals({ id, session, format, comments = null, target 
     if (telling.has(key) || (before?.reason === reason && before.message === words)) return;
     telling.add(key);
     call(`${base}/proposals/${encodeURIComponent(proposal)}/trouble`, { reason, message, inputs }, { signal, limit: limits.attempt })
-      .then((answer) => until(() => rev >= answer.rev, EVENT_LIMIT_MS))
+      .then(() => {
+        list.nudge();
+        return list.settled({ through: true });
+      })
       .catch(() => {})
       .finally(() => telling.delete(key));
   }
@@ -523,7 +503,7 @@ export function connectProposals({ id, session, format, comments = null, target 
   const close = () => {
     controller.abort();
     unheed?.();
-    clearTimeout(retry);
+    list.close();
     wakeAll();
     listeners.clear();
     for (const { runner } of runners.values()) runner.close();

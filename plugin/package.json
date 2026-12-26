@@ -3,7 +3,7 @@
   "name": "@coda-console/coda-artifacts",
   "displayName": "Coda Artifacts",
   "description": "把文件用 Artifacts 的方式打开：人和助手在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）、Markdown 文档（.md）和网页（.html），改动实时写进文件；批注存在插件里，可以发给会话，助手用插件工具读写文件、回复批注、查看和恢复版本。",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "icon": { "light": "icons/coda-artifacts.pdf" },
   "categories": ["工作流程"],
   "license": "MIT",

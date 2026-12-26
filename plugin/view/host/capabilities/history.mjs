@@ -16,12 +16,13 @@
 // - onChange：事件流里来了改动（谁改的都算），或 db 经请求取到快照（启动、续不上时），停手 NOTIFY_MS 后通知一次（{ n: null }），面板重新列出；连续改动时每来一条就重新计时。
 // - notices、note：不支持（列表里没有提醒，note 以 unavailable 失败）。
 import { ArtifactError, rewrap } from '../errors.mjs';
-import { call } from '../service.mjs';
+import { call, orUnsure, unheard } from '../service.mjs';
 
 const PREFIX = 'db/';
 const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict' };
 const KEEP_VERSIONS = 4; // 缓存最近几版的内容
 const NOTIFY_MS = 250; // 停手多久后通知面板重新列出（模块每次列出都要读一遍 ops.jsonl）
+const RESTORE_LIMIT_MS = 10_000; // 恢复最多等模块这么久
 const SUMMARY = ['elements', 'meta', 'changed', 'lines', 'headings', 'moreHeadings']; // 列表条目里格式适配器给的那几项
 
 const failed = (error) => Promise.reject(rewrap(CODES[error.code] ?? 'unavailable', error));
@@ -37,17 +38,18 @@ export function authorOf({ actor, session: by }, session) {
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`show(data)`：一个文档给人看、给编辑器读的样子（格式说明的 `versionText`，默认缩进的 JSON）。
+ * `limit`：恢复最多等多久。
  * 回答 { capability, take(event), scope(), setScope(scope), close() }：take 收 db.mjs 交来的事件流事件；
  * scope 为 'session'（默认，只列这个会话的版本）或 'all'；close 停掉排着的通知。
  */
-export function connectHistory({ id, session, show = (data) => JSON.stringify(data, null, 2) }) {
+export function connectHistory({ id, session, limit = RESTORE_LIMIT_MS, show = (data) => JSON.stringify(data, null, 2) }) {
   const text = (data) => (data === null ? null : show(data));
   const base = `files/files/${id}/history`;
   const listeners = new Set();
   const versions = new Map(); // 版本号 → Promise<{ documents, hashes }>
   const controller = new AbortController();
-  const request = async (path, body) => {
-    const answer = await call(path, body, { signal: controller.signal });
+  const request = async (path, body, options) => {
+    const answer = await call(path, body, { signal: controller.signal, ...options });
     controller.signal.throwIfAborted();
     return answer;
   };
@@ -116,9 +118,9 @@ export function connectHistory({ id, session, show = (data) => JSON.stringify(da
         notify();
         throw new ArtifactError('conflict', '请先刷新版本列表再恢复');
       }
-      const answer = await request(`${base}/restore`, { session, current: basis, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }).catch((error) => {
-        if (error.code === 'conflict') notify();
-        return failed(error);
+      const answer = await request(`${base}/restore`, { session, current: basis, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }, { limit }).catch((error) => {
+        if (error.code === 'conflict' || unheard(error)) notify();
+        return failed(orUnsure(error, '没有回答，不确定恢复了没有。看更新后的版本列表。'));
       });
       if (answer.version != null) current = answer.version;
       const skipped = Array.isArray(answer.skippedLocked) && answer.skippedLocked.length > 0 ? { skippedLocked: [...answer.skippedLocked] } : {};

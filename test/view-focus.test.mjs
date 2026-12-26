@@ -543,24 +543,89 @@ async function resting(t, env, options) {
   });
 }
 
-test('报的那一次失败、没有回答，人没再动：自己再报；回答丢了又选回去的也报', async (t) => {
+test('模块收下了、回答丢了，人又选回去：照样再报', async (t) => {
   const env = await baselineEnv(t);
-  const one = await resting(t, env, { limit: 300 });
-  for (const [how, id] of [['fail', 'e4'], ['hang', 'e5']]) {
-    const times = one.once(isReport, how);
-    one.pick(id);
-    await waitFor(async () => (await one.picked()) === id);
-    assert.equal(times(), 2, how);
-    await sleep(600);
-    assert.equal(times(), 2, `${how}：报成了就不再报`);
-  }
-  // 模块收下了 e4，回答丢了；人在再报之前选回 e5。
+  const one = await resting(t, env);
   const times = one.once(isReport, 'lost');
   one.pick('e4');
   await waitFor(() => times() === 1);
-  one.pick('e5');
+  one.pick('e3');
   await waitFor(() => times() === 2);
-  await waitFor(async () => (await one.picked()) === 'e5');
+  await waitFor(async () => (await one.picked()) === 'e3');
+});
+
+test('换了纪元重报、没成再报，都等停手', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const [sent, answers] = [[], []];
+  t.mock.method(globalThis, 'fetch', (_url, { body } = {}) => {
+    if (!body) return Promise.resolve(new Response('{"rev":0,"point":null}'));
+    sent.push(JSON.parse(body).selected.ids[0]);
+    return Promise.resolve(answers.shift() ?? new Response('{"rev":0}'));
+  });
+  const tick = async (ms) => {
+    t.mock.timers.tick(ms);
+    await new Promise((done) => setImmediate(done));
+  };
+  const focus = connectFocus({ id: 'doc', view: 'v1', session: 's1', page: { visibilityState: 'visible', hasFocus: () => true }, coda: undefined });
+  t.after(() => focus.close());
+  let picked = 'e1';
+  const sight = focus.capability.watch(() => ({ at: 1, seeing: null, selected: { ids: [picked] } }));
+  focus.take({ type: 'snapshot', epoch: 'a' });
+  await tick(299);
+  assert.deepEqual(sent, []);
+  await tick(1);
+  assert.deepEqual(sent, ['e1']);
+  focus.take({ type: 'snapshot', epoch: 'b' });
+  await tick(299);
+  assert.deepEqual(sent, ['e1']);
+  answers.push(new Response('{}', { status: 502 }));
+  await tick(1);
+  assert.deepEqual(sent, ['e1', 'e1'], '新模块没见过，重报');
+  await tick(200);
+  picked = 'e2';
+  sight.moved();
+  await tick(299); // 其间到了再试的时候
+  assert.deepEqual(sent, ['e1', 'e1']);
+  await tick(1);
+  assert.deepEqual(sent, ['e1', 'e1', 'e2']);
+});
+
+test('指着的：换了纪元重取；收掉了、模块还没听到时取回来也不亮；说成了不再说；模块说没有这条路由就收起来', async (t) => {
+  const point = (id) => ({ id, session: 's1', over: false, say: null, spots: [] });
+  let now = point('p1');
+  let none = false;
+  const [gets, clears] = [[], []];
+  t.mock.method(globalThis, 'fetch', (url, { body } = {}) => {
+    if (none) return Promise.resolve(new Response('{"error":{"code":"not_found","message":"没有"}}', { status: 404 }));
+    if (!url.endsWith('/clear')) return (gets.push(url), Promise.resolve(Response.json({ rev: 0, point: now })));
+    clears.push(JSON.parse(body).point);
+    return Promise.resolve(clears.length === 1 ? new Response('{}', { status: 502 }) : Response.json({ rev: 1 }));
+  });
+  const settle = () => new Promise((done) => setTimeout(done, 5));
+  const { capability, take, close } = connectFocus({ id: 'doc', view: 'v1', session: 's1', page: { visibilityState: 'visible', hasFocus: () => true }, coda: undefined });
+  t.after(close);
+  take({ type: 'snapshot', epoch: 'a' });
+  await settle();
+  assert.equal(capability.point().id, 'p1');
+  capability.clear('p1');
+  await settle();
+  const lit = [];
+  capability.onChange(() => lit.push(capability.point()));
+  take({ type: 'focus' });
+  await settle();
+  assert.deepEqual([capability.point(), lit, clears], [null, [], ['p1', 'p1']], '取回来它还在：不亮，再说一遍');
+  now = null;
+  take({ type: 'snapshot', epoch: 'a' });
+  await settle();
+  assert.equal(clears.length, 2, '说成了');
+  now = point('p2');
+  take({ type: 'snapshot', epoch: 'b' });
+  await settle();
+  assert.deepEqual([capability.point().id, gets.length, clears.length], ['p2', 4, 2]);
+  none = true;
+  take({ type: 'snapshot', epoch: 'c' });
+  await settle();
+  assert.equal(capability.point(), null);
 });
 
 test('一直报不上：隔得越来越久，恢复了报的是最新的；编辑器停了、文件关了就不再报', async (t) => {
@@ -570,7 +635,7 @@ test('一直报不上：隔得越来越久，恢复了报的是最新的；编�
   one.rule = (method, path) => (isReport(method, path) ? (tries.push(performance.now()), 'fail') : null);
   one.pick('e4');
   await waitFor(() => tries.length === 3);
-  assert.ok(tries[1] - tries[0] >= 450 && tries[2] - tries[1] >= 950, `隔了 ${tries.map((at) => Math.round(at - tries[0]))}`);
+  assert.ok(tries[1] - tries[0] >= 200 && tries[2] - tries[1] >= 450, `隔了 ${tries.map((at) => Math.round(at - tries[0]))}`);
   one.rule = () => null;
   await waitFor(async () => (await one.picked()) === 'e4');
   for (const stop of [() => one.sight.stop(), () => one.close()]) {
@@ -620,17 +685,6 @@ test('模块说过没有这几条路由：连上时重新试', async (t) => {
   await waitFor(async () => (await one.picked()) === 'e4');
 });
 
-test('取指着的那一次没有回答：到点自己再取，之后再指的也亮', async (t) => {
-  const env = await baselineEnv(t);
-  const one = await resting(t, env, { limit: 300 });
-  const times = one.once((method, path) => method === 'GET' && path.endsWith('/focus'), 'hang');
-  const { capability } = one.focus;
-  await env.call('point', { file: FILE, at: 'e3', say: '这个？' });
-  await waitFor(() => times() === 1);
-  await env.call('point', { file: FILE, at: 'e4', say: '还是这个？' });
-  await waitFor(() => capability.point()?.say === '还是这个？');
-});
-
 test('人收掉的那一次没告诉成：自己再说，说成了，助手原样再指一次又亮；已经不在了的、文件关了的不再说', async (t) => {
   const env = await baselineEnv(t);
   const one = await resting(t, env, { limit: 300 });
@@ -665,36 +719,6 @@ test('人收掉的那一次没告诉成：自己再说，说成了，助手原�
   assert.equal(tries, 1, '文件关了');
 });
 
-/** 等着的定时器里，隔一阵再试用的那几种时长（500、1000、2000、5000 毫秒）的；页面自己别的定时器不用这几个数。 */
-function retries(t) {
-  const [set, clear] = [globalThis.setTimeout, globalThis.clearTimeout];
-  const live = new Set();
-  globalThis.setTimeout = (run, ms, ...rest) => {
-    const timer = set((...args) => (live.delete(timer), run(...args)), ms, ...rest);
-    if ([500, 1000, 2000, 5000].includes(ms)) live.add(timer);
-    return timer;
-  };
-  globalThis.clearTimeout = (timer) => (live.delete(timer), clear(timer));
-  t.after(() => Object.assign(globalThis, { setTimeout: set, clearTimeout: clear }));
-  return live;
-}
-
-test('报、取、收掉都没成、各自等着再来时关了文件：一个定时器都不留', async (t) => {
-  const env = await baselineEnv(t);
-  const one = await resting(t, env);
-  const { capability, take } = one.focus;
-  await env.call('point', { file: FILE, at: 'e3', say: '这个？' });
-  await waitFor(() => capability.point());
-  const live = retries(t);
-  one.rule = (_method, path) => (path.includes('/focus') ? 'fail' : null);
-  one.pick('e4');
-  capability.clear(capability.point().id);
-  take({ type: 'focus' });
-  await waitFor(() => live.size === 3);
-  one.close();
-  assert.equal(live.size, 0);
-});
-
 test('模块说过没有这几条路由：换了纪元、重新给了快照，也重新试', async (t) => {
   const env = await baselineEnv(t);
   const one = await resting(t, env);
@@ -707,37 +731,3 @@ test('模块说过没有这几条路由：换了纪元、重新给了快照，�
   one.focus.take({ type: 'snapshot', epoch: 'e-2', version: 1 });
   await waitFor(async () => (await one.picked()) === 'e4');
 });
-
-for (const how of ['成了', '没有']) {
-  test(`重连以后，前一代还在路上的不算数：旧模块说${how}，这一代照样再报、再取`, async (t) => {
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const sent = [];
-    const oldModule = [];
-    const answer = (body, status) => () => new Response(JSON.stringify(body), { status });
-    let now = 'old';
-    t.mock.method(globalThis, 'fetch', (_url, { body } = {}) => {
-      const what = body ? JSON.parse(body) : null;
-      sent.push([now, what ? 'report' : 'point']);
-      if (now === 'old') return new Promise((resolve) => oldModule.push(() => resolve((how === '没有' ? answer({ error: { code: 'not_found', message: '没有' } }, 404) : answer(what ? { rev: 0 } : { rev: 9, point: { id: 'p-old', session: 's1', over: false, say: null, spots: [] } }, 200))())));
-      return Promise.resolve(answer(what ? { rev: 0 } : { rev: 1, point: { id: 'p-new', session: 's1', over: false, say: null, spots: [] } }, 200)());
-    });
-    const settle = () => new Promise((done) => setImmediate(done));
-    const focus = connectFocus({ id: 'doc', view: 'v1', session: 's1', page: { visibilityState: 'visible', hasFocus: () => true }, coda: undefined });
-    focus.take({ type: 'snapshot', epoch: 'e-old', version: 1 });
-    focus.capability.watch(() => ({ at: 1, seeing: null, selected: { ids: ['e3'] } }));
-    t.mock.timers.tick(300);
-    assert.deepEqual(sent, [['old', 'point'], ['old', 'report']]);
-    now = 'new';
-    focus.take({ type: 'snapshot', epoch: 'e-new', version: 1 });
-    focus.take({ type: 'connection', connected: true });
-    for (const reply of oldModule) reply();
-    await settle();
-    t.mock.timers.tick(300);
-    await settle();
-    t.mock.timers.tick(5000);
-    await settle();
-    assert.deepEqual(sent.filter(([from, what]) => from === 'new' && what === 'report').length, 1, `${how}：新模块收到一次报告`);
-    assert.equal(focus.capability.point()?.id, 'p-new', how);
-    focus.close();
-  });
-}

@@ -235,6 +235,8 @@ test('写下以后在别处改过字、挪过地方、添过话：拿原来的�
   await world.env.comments.edit(world.env.id, thread.id, thread.messages[0].id, '这里不对（手机上改的）');
   await world.env.comments.move(world.env.id, thread.id, 'z/0');
   await world.env.comments.agentReply(world.env.id, thread.id, '好的');
+  page.view.take({ type: 'comments' }); // 这里没接事件流，替它说一声
+  await page.view.capability.list();
   assert.equal(await page.post(spot('a')), true);
   const [now, ...more] = page.state().threads;
   assert.deepEqual([more.length, now.anchor, now.messages.map((one) => one.text)], [0, 'z/0', ['这里不对（手机上改的）', '好的']]);

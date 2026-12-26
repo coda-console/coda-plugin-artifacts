@@ -1,6 +1,6 @@
 // 大网页：版本记录里同一大段只存一份、每一版读回来一字不差；助手读的时候大段折起来、写的时候换回原文；太大的说清多大。
 import assert from 'node:assert/strict';
-import { readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import * as main from '../plugin/main.mjs';
@@ -332,6 +332,12 @@ test('删掉、挪动几百万字的一段：改动段套回去正好是新的�
   assert.deepEqual(hunks.map(({ oldStart, oldEnd }) => [oldStart, oldEnd]), [[16, 16], [25, 25 + lib.length]]);
 });
 
+// 换掉打开着的文件：写好再整个换上。直接写会先清空，机器慢时模块恰好在中间读到空文件，照规矩多记一版。
+async function swap(file, content) {
+  await writeFile(`${file}.new`, content);
+  await rename(`${file}.new`, file);
+}
+
 test('太大的：码还是 bad_file，另带现在多大、最多多大；打开着的长过了头，文件状态里也有', async (t) => {
   const big = 'x'.repeat(MAX_PAGE_BYTES + 5);
   const env = await start(t, big);
@@ -342,11 +348,11 @@ test('太大的：码还是 bad_file，另带现在多大、最多多大；打�
   assert.match(error.message, /8 MB/);
   await writeFile(env.file, '<p>小</p>');
   await env.open();
-  await writeFile(env.file, big);
+  await swap(env.file, big);
   const { problem } = await env.buffer.snapshot(env.id, { checkDisk: true });
   assert.deepEqual([problem.code, problem.tooLarge], ['bad_file', { bytes: MAX_PAGE_BYTES + 5, max: MAX_PAGE_BYTES }]);
   assert.equal(await env.now(), '<p>小</p>');
-  await writeFile(env.file, new Uint8Array([0xff, 0xfe, 0x3c, 0]));
+  await swap(env.file, new Uint8Array([0xff, 0xfe, 0x3c, 0]));
   assert.equal((await env.buffer.snapshot(env.id, { checkDisk: true })).problem.tooLarge, undefined);
   assert.equal((await readHistory(env.state, env.id, htmlFormat)).versions.length, 1);
 });

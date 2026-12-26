@@ -16,7 +16,7 @@
 //   POST /files/<编号>/comments/<动作>   人的批注操作（create、reply、edit、react、resolve、move、remove、send），见 COMMENT_ACTIONS
 //   GET  /files/<编号>/queue       { rev, queue, threads }：待交队列（按顺序）和每个线程在流程的哪一站（草稿、空闲、待交、已交出、处理中、已关闭，以及最近一轮的状态）
 //   POST /files/<编号>/queue/<动作>  人的队列操作（add 放进队列、remove 移出、handout 交出、withdraw 撤回），见 QUEUE_ACTIONS；队列变了另推事件 { type: 'queue', rev }
-//   POST /files/<编号>/ask         { session, to?, request } → {}：把白板上的「问 agent」发给会话 to（不给就是 session）
+//   POST /files/<编号>/ask         { session, to?, request, operation? } → {}：把白板上的「问 agent」发给会话 to（不给就是 session）
 //   GET  /files/<编号>/items       { rev, items }：这个文件的全部条目（线程的一轮交办）及状态，只读
 //   GET  /files/<编号>/outcomes    { rev, items: [{ item, thread, end }] }：每一轮结束了没有，只读账，版本记录读不了时照样能答
 //   GET  /files/<编号>/deliveries  { threads, ask }：每个线程最近一次投递和最近一次「问 agent」（外壳的送达状态）
