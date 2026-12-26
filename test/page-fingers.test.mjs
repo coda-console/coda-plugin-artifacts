@@ -1,15 +1,15 @@
-// 网页里的动静换成外框的几件事（vendor 的 html-editor/src/fingers.ts）：iPhone 上划了藏、点空处出来、说不准的等一秒；Mac 上滚了、点进输入框就让开，⌘\ 收和放。手指怎么认出来在 scripts/harness-inside.mjs 里走。
+// 网页里的动静换成外框的几件事（vendor 的 html-editor/src/fingers.ts）：iPhone 上划了藏、点空处出来、说不准的等一秒；Mac 上滚了、点进输入框不动外框，⌘\ 收和放。手指怎么认出来在 scripts/harness-inside.mjs 里走。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { hearFingers, UNSURE_MS } from '../vendor/open-artifacts/packages/html-editor/src/fingers.ts';
 import { random } from './support/random.mjs';
 
 const [EMPTY, UNSURE, OTHER] = [{ kind: 'pressed', on: 'empty' }, { kind: 'pressed', on: 'unsure' }, { kind: 'pressed' }];
-function world(t, touch = true) {
+function world(t) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const did = [];
   const state = { pointing: false };
-  const fingers = hearFingers({ motion: { swiped: () => did.push('藏'), tapped: () => did.push('出') }, toggleTucked: () => did.push('收') }, () => state.pointing, touch);
+  const fingers = hearFingers({ motion: { swiped: () => did.push('藏'), tapped: () => did.push('出') }, toggleTucked: () => did.push('收') }, () => state.pointing);
   return { did, state, pass: (ms) => t.mock.timers.tick(ms), stop: fingers.stop, hear: (...all) => all.forEach((one) => fingers.hear(typeof one === 'string' ? { kind: one } : one)), take: () => did.splice(0).join('') };
 }
 
@@ -59,7 +59,7 @@ test('在指的时候：划照样藏，点按不拿来叫四角；等的那一�
   assert.equal(w.take(), '');
 });
 
-test('iPhone：不是手指划的不算（接着键盘、触控板滚的），也不打断等着的那一秒', (t) => {
+test('不是手指划的不算（滚轮、键盘、触控板滚的，点进输入框的），也不打断等着的那一秒', (t) => {
   const w = world(t);
   w.hear('swiped');
   assert.equal(w.take(), '');
@@ -72,20 +72,14 @@ test('iPhone：不是手指划的不算（接着键盘、触控板滚的），�
   assert.equal(w.take(), '出');
 });
 
-test('Mac：滚了、点进输入框就让开；在指的时候滚是在找要指的，不让开；⌘\\ 什么时候都转', (t) => {
-  const w = world(t, false);
-  w.hear('swiped');
-  assert.equal(w.take(), '藏');
-  w.hear(OTHER, 'swiped');
-  assert.equal(w.take(), '藏');
-  w.state.pointing = true;
-  w.hear('swiped', 'swiped');
+test('Mac：滚了、点进输入框、点了别处都不动外框；⌘\\ 什么时候都转', (t) => {
+  const w = world(t);
+  w.hear('swiped', OTHER, 'swiped');
   assert.equal(w.take(), '');
   w.hear('tuck');
-  assert.equal(w.take(), '收');
-  w.state.pointing = false;
-  w.hear('tuck', 'swiped');
-  assert.equal(w.take(), '收藏');
+  w.state.pointing = true;
+  w.hear('swiped', 'tuck');
+  assert.equal(w.take(), '收收');
 });
 
 test('⌘\\ 不打断等着的那一秒', (t) => {

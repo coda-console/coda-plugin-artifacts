@@ -2,41 +2,40 @@
 // 带随机的几样和一份笨办法算出来的结果比。种子固定，失败时打印是第几个。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { baseline, isTucked, newsOf, newsWords, SAY_MS, topTucked, tuckState, tuckStep, tuckView } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/tuck.ts';
+import { baseline, newsOf, newsWords, SAY_MS, topTucked, tuckState, tuckStep, tuckView } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/tuck.ts';
 import { editorSource } from './support/editor.mjs';
 import { random } from './support/random.mjs';
 
-test('收起、放回、开始用内容、指一处：和笨办法比', () => {
+test('收起、放回、指一处、看旧版本：和笨办法比', () => {
   for (let seed = 1; seed <= 300; seed += 1) {
     const { int: next } = random(seed * 7919);
     const flip = () => next(2) === 0;
     let real = tuckState(flip());
-    // 笨办法只记两件事：是谁收的（人、滚动和输入框、没收），在不在指。
-    let why = real.chosen ? 'person' : null;
+    // 笨办法只记两件事：收着没有，在不在指。
+    let away = real.chosen;
     let aside = false;
     // 看旧版本：在不在看；收着进来的另记两角这会儿放没放出来（放着进来的是 null）。
     let looking = false;
     let peek = null;
     const oldName = () => (!looking ? null : peek === null ? 'plain' : peek ? 'out' : 'in');
     for (let i = 0; i < 60; i += 1) {
-      const type = ['collapse', 'restore', 'toggle', 'yield', 'aside', 'old'][next(6)];
-      const event = type === 'yield' ? { type, held: next(4) === 0 } : type === 'aside' || type === 'old' ? { type, on: flip() } : { type };
-      const before = [why, aside, oldName()].join();
-      const act = type === 'toggle' ? (peek !== null ? 'peek' : why ? 'restore' : 'collapse') : type;
+      const type = ['collapse', 'restore', 'toggle', 'aside', 'old'][next(5)];
+      const event = type === 'aside' || type === 'old' ? { type, on: flip() } : { type };
+      const before = [away, aside, oldName()].join();
+      const act = type === 'toggle' ? (peek !== null ? 'peek' : away ? 'restore' : 'collapse') : type;
       if (act === 'peek') peek = !peek;
       else if (act === 'collapse') {
         if (peek !== null) peek = false;
-        else [why, aside] = ['person', false];
-      } else if (act === 'restore') { if (why) [why, peek] = [null, null]; }
-      else if (act === 'yield') { if (!why && !aside && !looking && !event.held) why = 'content'; }
+        else [away, aside] = [true, false];
+      } else if (act === 'restore') { if (away) [away, peek] = [false, null]; }
       else if (act === 'aside') aside = event.on;
-      else if (event.on !== looking) [looking, peek] = [event.on, event.on && why ? true : null];
+      else if (event.on !== looking) [looking, peek] = [event.on, event.on && away ? true : null];
       const old = real;
       real = tuckStep(real, event);
       const where = `种子 ${seed} 第 ${i} 步 ${JSON.stringify(event)}`;
-      assert.deepEqual([real.chosen, real.yielded, real.aside, real.old, isTucked(real), topTucked(real)], [why === 'person', why === 'content', aside, oldName(), why !== null, why !== null && !peek], where);
+      assert.deepEqual([real.chosen, real.aside, real.old, topTucked(real)], [away, aside, oldName(), away && !peek], where);
       // 没变化时原样回答（外框靠这个不重画）。
-      if (act !== 'collapse' && before === [why, aside, oldName()].join()) assert.equal(real, old, where);
+      if (act !== 'collapse' && before === [away, aside, oldName()].join()) assert.equal(real, old, where);
     }
   }
 });

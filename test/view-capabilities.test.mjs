@@ -12,7 +12,7 @@ import { call } from '../plugin/view/host/service.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { start, textOf } from './support/view-db.mjs';
 
-test('批注和 Ask 发给外壳选定的会话（target），发的这一页也靠事件流的 deliveries 事件知道结果；label 是线程的标签', async (t) => {
+test('批注和 Ask 发给外壳选定的会话（target），发的这一页也靠事件流的 deliveries 事件知道结果', async (t) => {
   const { db, id, mock, takers, workspace } = await start(t);
   mock.threads.s2 = { path: workspace, state: 'ready', project: { id: 'project-1', name: '示例项目' } };
   let target = 's2';
@@ -23,14 +23,8 @@ test('批注和 Ask 发给外壳选定的会话（target），发的这一页也
   takers.add((event) => event.type === 'deliveries' && notices.push(event.rev));
   const sent = () => notices.length;
   const created = await view.capability.create({ anchor: '', label: '整块白板', text: '看看' });
-  await view.capability.list();
-  assert.equal(view.label(created.id), '整块白板');
-  assert.equal(view.label('t-nothere'), null);
-  assert.deepEqual(view.agents(), []);
   await view.capability.sendToAgent(created.id);
   await waitFor(() => sent() === 1, '批注的 deliveries 事件');
-  await waitFor(() => view.agents().length === 1, '列出带 agent 状态的线程');
-  assert.deepEqual(view.agents(), [{ thread: created.id, status: 'delivered' }]);
   assert.equal(mock.told.at(-1).session, 's2');
   const { agent } = createCapabilities({ db: db.capability, comments: view.capability, id, session: 's1', target: () => target });
   assert.deepEqual(await agent.send({ text: '排整齐' }), { status: 'delivered' });
@@ -70,9 +64,10 @@ test('Ask 的重发按那一行的投递编号走模块：重开视图后发的�
 });
 
 test('批注能力接模块：创建存进模块；agent 回复经事件流交给 onChange；发给 agent 走 tell 到这一页的会话；错误码照契约', async (t) => {
-  const { comments, id, takers, mock } = await start(t);
+  const { db, comments, id, takers, mock } = await start(t);
   const view = connectComments({ id, session: 's1' });
   t.after(view.close);
+  view.take(db.initial);
   takers.add(view.take);
   const heard = [];
   view.capability.onChange((threads) => heard.push(threads));
@@ -91,84 +86,11 @@ test('批注能力接模块：创建存进模块；agent 回复经事件流交�
   await waitFor(() => heard.at(-1)?.length === 0, '删掉的线程');
 });
 
-test('批注刷新失败后补上：记住还没读到的版本，失败了过一会儿再取，视图最终显示新批注；过期时 list 也重新列出', async (t) => {
-  const { comments, id, takers, net } = await start(t);
-  const view = connectComments({ id, session: 's1' });
-  t.after(view.close);
-  takers.add(view.take);
-  const heard = [];
-  view.capability.onChange((threads) => heard.push(threads));
-  assert.deepEqual(await view.capability.list(), []);
-  // 有了新批注，视图第一次去取时失败；之后没有新的事件，全靠重试补上。
-  net.failComments = 1;
-  const created = await comments.create(id, { anchor: '#wb-e3', label: 'Shape', location: { ids: ['e3'] }, text: '新批注' });
-  await waitFor(() => heard.at(-1)?.[0]?.id === created.id, '重试后显示新批注');
-  assert.equal(net.failComments, 0);
-  // 已知过期时（又来了新版本，正在补的取失败了），list 不交旧的，先重新列出。
-  net.failComments = 1;
-  const second = await comments.create(id, { anchor: '', label: 'Whole board', text: '第二条' });
-  await waitFor(() => net.failComments === 0, '第一次去取失败');
-  assert.deepEqual((await view.capability.list()).map((thread) => thread.id), [created.id, second.id]);
-});
-
-test('重连时路上还有一次早先的列出：它的回答不算最新，补问的那次没成也接着再问，不留着旧的；模块重启过、版本号退回去了也以它为准', async (t) => {
-  const asked = [];
-  const real = globalThis.fetch;
-  globalThis.fetch = (input) => {
-    if (!String(input).endsWith('/comments')) return Promise.resolve(Response.json({ threads: {} }));
-    return new Promise((resolve, reject) => asked.push({ answer: (rev) => resolve(Response.json({ rev, threads: [{ id: `第 ${rev} 版`, messages: [] }] })), lose: () => reject(new TypeError('Failed to fetch')) }));
-  };
-  const view = connectComments({ id: 'f1', session: 's1' });
-  t.after(() => {
-    view.close();
-    globalThis.fetch = real;
-  });
-  const shown = []; // 交给编辑器的每一份
-  view.capability.onChange((threads) => shown.push(threads[0].id));
-  const latest = (id, what) => waitFor(() => shown.at(-1) === id, what);
-  view.take({ type: 'snapshot', epoch: '甲' }); // 打开时那一份
-  // 问出去以后断过：这中间到了第 2 版，没有事件说起。
-  view.take({ type: 'snapshot', epoch: '甲' });
-  asked[0].answer(1);
-  await waitFor(() => asked.length === 2, '补问一次');
-  assert.deepEqual(shown, ['第 1 版']);
-  asked[1].lose();
-  await waitFor(() => asked.length === 3, '没成，接着再问');
-  asked[2].answer(2);
-  await latest('第 2 版', '列出最新的');
-  // 又断过，模块没重启：答的还是第 2 版，不再交一遍（刚写下、还没列出来的一条不会被它盖掉）。
-  view.take({ type: 'snapshot', epoch: '甲' });
-  await waitFor(() => asked.length === 4, '重连后再问');
-  asked[3].answer(2);
-  view.take({ type: 'comments', rev: 3 });
-  await waitFor(() => asked.length === 5, '有新的');
-  asked[4].answer(3);
-  await latest('第 3 版', '接着往前');
-  // 模块重启过，推过却没写进盘的没了：号比手里的小，也以它现在回答的为准，之后接着往前。
-  view.take({ type: 'snapshot', epoch: '乙' });
-  await waitFor(() => asked.length === 6, '重启后再问');
-  asked[5].answer(1);
-  await latest('第 1 版', '照模块现在的');
-  view.take({ type: 'comments', rev: 2 });
-  await waitFor(() => asked.length === 7, '又变了');
-  asked[6].answer(2);
-  await latest('第 2 版', '接着往前');
-  assert.deepEqual(shown, ['第 1 版', '第 2 版', '第 3 版', '第 1 版', '第 2 版']);
-  // 重启前问出去的那次，重启以后才答：不算，也不抬高要比的号，新的（号更小）照样收。
-  view.take({ type: 'comments', rev: 9 });
-  await waitFor(() => asked.length === 8, '还没重启时问的');
-  view.take({ type: 'snapshot', epoch: '丙' });
-  asked[7].answer(9);
-  await waitFor(() => asked.length === 9, '重启后再问');
-  asked[8].answer(1);
-  await latest('第 1 版', '照重启以后答的');
-  assert.deepEqual(shown.slice(5), ['第 1 版']);
-});
-
 test('history 能力：默认只列这一页会话的版本（OA 的形状），切到全部；读一版、diff、恢复都经模块，改动后通知重新列出', async (t) => {
   const { db, id, buffer, takers } = await start(t);
   const view = connectHistory({ id, session: 's1' });
   t.after(() => view.close());
+  view.take(db.initial);
   takers.add(view.take);
   let notified = 0;
   view.capability.onChange(() => (notified += 1));
@@ -208,6 +130,7 @@ test('history 能力上的 scope、setScope（编辑器版本面板的「本会�
   const { db, id, buffer, takers } = await start(t);
   const view = connectHistory({ id, session: 's1' });
   t.after(() => view.close());
+  view.take(db.initial);
   takers.add(view.take);
   let notified = 0;
   view.capability.onChange(() => (notified += 1));

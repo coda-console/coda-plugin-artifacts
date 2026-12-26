@@ -17,7 +17,6 @@ export const SERVICE = 'coda-view://service/';
  * net.writes 记下每个 POST 的请求体（写请求是每一次发出，不是每一次落地）；
  * net.answerWrite 是函数时，下一个写请求不交给模块，回答它给的 Response（模拟平台拒收）；
  * net.breakBody 为 { how, then } 时，下一个写请求照常交给模块，然后调 then，再回答 200 和读不出的正文：how 为 'cut' 读到一半断开，'garbled' 是解析不了的半截 JSON；
- * net.failComments 大于 0 时，列出批注（GET …/comments）的请求就让 fetch 失败，每次减一；
  * net.answerEvents 是函数时，事件流的请求不交给模块，回答它给的 Response（模拟不是模块回答的 404）。net.eventRequests 数事件流的请求。
  * 取快照的请求：net.snapshotAt 记下每次的时刻；net.nextSnapshot() 回答一个 Promise，下一个请求到了（还没回答）就兑现，是测试的同步点；
  * net.answerSnapshot 是函数时，下一个请求不交给模块，回答它给的 Response（可以是 Promise），不管请求有没有被中止（回答已经在路上）；
@@ -31,7 +30,7 @@ export async function start(t, { writeDelayMs = 60_000, signal, stallMs, readMs,
   const buffer = createBuffer({ host: env.mock.host, state: env.state, writeDelayMs, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 });
   const comments = createComments({ host: env.mock.host, state: env.state, buffer });
   const handler = filesHandler(buffer, comments, env.state);
-  const net = { streams: new Set(), writes: [], blocked: false, rewrite: (url) => url, loseReceipt: null, answerWrite: null, breakBody: null, failComments: 0, answerEvents: null, eventRequests: 0, holdSnapshot: false, abortedSnapshots: 0, snapshotAt: [], answerSnapshot: null, failWrites: 0, holdWrites: 0, abortedWrites: 0 };
+  const net = { streams: new Set(), writes: [], blocked: false, rewrite: (url) => url, loseReceipt: null, answerWrite: null, breakBody: null, answerEvents: null, eventRequests: 0, holdSnapshot: false, abortedSnapshots: 0, snapshotAt: [], answerSnapshot: null, failWrites: 0, holdWrites: 0, abortedWrites: 0 };
   const arrivals = [];
   const aborts = [];
   net.nextSnapshot = () => new Promise((resolve) => arrivals.push(resolve));
@@ -93,10 +92,6 @@ export async function start(t, { writeDelayMs = 60_000, signal, stallMs, readMs,
     const controller = new AbortController();
     init.signal?.addEventListener('abort', () => controller.abort());
     if (events) net.streams.add(controller);
-    if (/\/comments$/.test(path) && !init.method && net.failComments > 0) {
-      net.failComments -= 1;
-      throw new TypeError('Failed to fetch');
-    }
     const answer = /\/write$/.test(path) && net.answerWrite;
     if (answer) {
       net.answerWrite = null;

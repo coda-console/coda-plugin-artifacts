@@ -67,7 +67,7 @@ export async function embedChecks(h) {
   const { until, sleep, net, IOS } = h;
   const { shot, go } = boardPages(h);
   const { ev, escape } = toolHands(h);
-  const book = join(h.STATE, 'frames.json');
+  const book = join(h.STATE, 'cards.json');
   const saved = async () => JSON.parse(await readFile(book, 'utf8').catch(() => '{"runs":{},"stuck":{}}'));
   const layout = (cards) => Object.entries(cards).map(([id, html], n) => ({ id, type: 'html', x: IOS ? 0 : (n % 2) * 360, y: IOS ? n * 280 : Math.floor(n / 2) * 290, w: 340, h: 220, html }));
   /** 整页重新载入，再从示例白板换到一块放着 `cards` 的板。`frames`：哪一种客户端；`record`：先写好的起跑记录。 */

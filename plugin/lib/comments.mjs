@@ -305,6 +305,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   const inFlight = new Set(); // 正在投递的信里带着的批注（一次投递一个消息编号的集合）：成败落定之前不让改
   // 送到过助手手里的批注编号。送到了不会反悔，账写没写成都算；只增不减，只在内存里：账写不进又赶上进程重启，两处都坏，不管。
   const told = new Set();
+  // 带编号送到了、投递记录里却查不到这个编号的信：{ file, id, request, round? }。那一行还没写下、写不进，或是并进了别人正在送的那一封。
+  // 写下了就去掉，往后照记录认；只在内存里，写不进又赶上进程重启就认不出了。
+  const mailed = new Set();
+  const asking = new Map(); // 正在送的提问：文件、编号、内容 → 那一次的结果
   /** 线程里下标 `at` 那一句到过助手手里没有：账里算得出，或这个进程里送到过。给视图的 `sent` 和改一句用同一个判断。 */
   const arrived = (thread, records, earlier, at) => told.has(thread.messages[at].id) || reachedAgent(thread, records ?? [], at, earlier);
   const commentsPath = (id) => join(fileDir(state, id), 'comments.json');
@@ -633,8 +637,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   // 记录只是事后记账：host.tell 已经送出去了，记不下来也不能让这次调用失败（用户会重发，造成重复投递），
   // 也不能盖掉调用方本来要抛的错，所以写不进只留一条警告。
   async function logDelivery(id, entry) {
+    const mark = entry.operation && entry.result === 'told' ? { file: id, ...entry.operation } : null;
+    if (mark) mailed.add(mark);
     try {
       const rev = await appendLines(deliveriesPath(id), [{ at: new Date().toISOString(), file: id, ...entry }]);
+      mailed.delete(mark);
       buffer.publish(id, { type: 'deliveries', rev });
     } catch (error) {
       console.warn(`投递记录没写进 ${deliveriesPath(id)}（${entry.kind} ${entry.id} → ${entry.to}，${entry.result}）：${error.message}`);
@@ -644,6 +651,13 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
   async function readDeliveries(id) {
     await readMeta(state, id);
     return (await readTail(deliveriesPath(id), RECENT_DELIVERIES)).values;
+  }
+  /** 同一个编号、同样的话，已经送到过没有。没送到的不算，再来照送。`counts(那一次)`：送到了还算不算数（撤回了的不算）。 */
+  async function mailedBefore(id, { id: operation, request }, counts = () => true) {
+    const mine = (one) => one?.id === operation && one.request === request && counts(one);
+    // 先看内存：反过来的话，读着的时候刚写下的那一行两边都查不到。
+    if ([...mailed].some((one) => one.file === id && mine(one))) return true;
+    return (await readDeliveries(id)).some((row) => row.result === 'told' && mine(row.operation));
   }
 
   /** 一封信涉及几个线程就记几行（第一行用 entry 的投递编号，其余另取编号）；一个线程就是 entry 一行。 */
@@ -655,12 +669,12 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    * 先核对 `to` 的工作目录就是文件的检出目录：查不到（unavailable、no_workspace，同 /open）或不同（invalid）都算这次没送到，记下原因再照原码抛出。
    * tell 没送到（会话已归档、出错）也先记再抛 unavailable。送到了回答这一行（还没记，由调用方记）。`request`：Ask 的请求原文，随这一行存下。
    */
-  async function tell(id, meta, { session, to = session, kind, thread: threadId = null, threads: many, text: words, request, messageId }) {
+  async function tell(id, meta, { session, to = session, kind, thread: threadId = null, threads: many, text: words, request, messageId, operation }) {
     if (typeof session !== 'string' || !session) throw invalid('要给出视图所在的会话');
     if (typeof to !== 'string' || !to) throw invalid('要给出发到哪个会话');
     // 一封信里有几个线程（`threads`）：每个线程记一行，送达状态按线程取最近一行；只有一个线程（或没有，Ask）时就是一行，和以前一样。
     const lines = many ?? [threadId];
-    const entry = { id: newId('d'), by: { actor: 'person', session }, to, kind, thread: lines[0], chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}) };
+    const entry = { id: newId('d'), by: { actor: 'person', session }, to, kind, thread: lines[0], chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}), ...(operation ? { operation } : {}) };
     try {
       if ((await workspaceOf(host, to)).checkout !== meta.checkout) throw invalid(`这个会话的工作目录不是这份${formatOf(meta.path).labels.file}所在的目录，读不到这条批注`);
     } catch (error) {
@@ -796,12 +810,16 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     // 正在看哪里、这时算出来的轮次：两次点击之间别人可能动了批注指着的东西，助手可能照前一封开工了，交的还是同一次。
     const said = before.map((one) => one.messages.filter((message) => message.author.kind === 'person').map((message) => [message.id, message.text]));
     const key = sha256(JSON.stringify([id, ids, session, to, said, messageId]));
+    // 带了编号的（只有「发给助手」）：回答丢了又来一次，话没变、也没被撤回，就当交过了。人又说了话的不算，要照交。
+    const posted = operation === undefined ? undefined : { id: operation, request: requestOf({ to, said }) };
+    const sentBefore = posted !== undefined && await mailedBefore(id, posted, ({ round }) => rounds[ids[0]]?.find((one) => one.round === round)?.end?.state !== STATES.withdrawn);
     const numbers = plan.map((one) => one.round).join();
     let out = sending.get(key);
     const first = !out || out.settled < born || (out.failed < born && out.numbers !== numbers);
+    if (first && sentBefore) return shownThread(before[0]);
     if (first) {
       const letter = newId('l');
-      out = { letter, plan, numbers, sent: tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, text: render(ids.length, sight)(letter) }) };
+      out = { letter, plan, numbers, sent: tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, operation: posted && { ...posted, round: plan[0].round }, text: render(ids.length, sight)(letter) }) };
       sending.set(key, out);
       const made = out;
       // 一答送到就记下，不等落账。
@@ -811,6 +829,8 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     }
     const { letter, sent, plan: booked } = out; // 记账照信里印的那一轮，不照这一次自己算的
     const entry = await sent;
+    // 并进了别人那一封：记录里那一行不是这个编号。
+    if (posted && entry.operation?.id !== posted.id) mailed.add({ file: id, ...posted, round: booked[0].round });
     try {
       // 第二段（投递返回之后）：按这一刻的账落账，基准版本也取这一刻的文件版本，和结束上一轮在同一步里（items.mjs 的 bookLetter）。
       const saved = await change(id, async (threads, ledgerRounds, book, { rev }) => {
@@ -1016,10 +1036,10 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      * 没送到抛 unavailable，线程不变（还能再发）。`session` 是视图所在的会话，记作发的一方。和队列的 handout 是同一段实现（handOut），
      * 区别只有：不要求线程已经在队列里，也不要求线程是开着的；回答是线程。
      * `operation`（可选）：「写下并交给助手」带着写下那一句的编号。账上那一句已经交给了助手（前一次交成了，或人从别处交过）就不再交一封，照常回答；
-     * 那一轮被撤回了的算没交过，照交一封新的。
+     * 那一轮被撤回了的算没交过，照交一封新的。单独点的「发给助手」也带一个：记在投递记录那一行上，同一个编号、同样的话送到过就不再送。
      */
-    send: (id, threadId, { session, to = session, view, messageId, operation }) => handOut(id, { session, to, legacy: true, threads: [threadId], view, messageId, operation }),
-
+    send: async (id, threadId, { session, to = session, view, messageId, operation }) =>
+      handOut(id, { session, to, legacy: true, threads: [threadId], view, messageId, operation: operation === undefined ? undefined : checkOperation(operation) }),
 
     // ---- 待交队列（人这一侧；草稿和队列是这个文件的，不归会话，谁都可以放、交、撤，由 permit 判断）----
 
@@ -1113,9 +1133,9 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     /**
      * 白板上的「问 agent」（agent 能力的 send，请求形状照 OA 的 AgentRequest）发给 `to`（不给就是 `session`）；没送到抛 unavailable。
      * 给 `delivery`（投递编号）而不给 `request` 时是重发：取那一行存下的请求原文再发一次（只在最近 RECENT_DELIVERIES 行里找），
-     * 没有这一行或它没存请求报 not_found。请求的 JSON 超过 MAX_ASK_BYTES 报 too_large（也记一行没送到）。
+     * 没有这一行或它没存请求报 not_found。`operation`（可选）：同一个编号、同样的请求，正在送的等它，送到过就不再送。请求的 JSON 超过 MAX_ASK_BYTES 报 too_large（也记一行没送到）。
      */
-    async ask(id, { session, to, request, delivery }) {
+    async ask(id, { session, to = session, request, delivery, operation }) {
       if (request === undefined && delivery !== undefined) {
         request = (await readDeliveries(id)).find((entry) => entry.kind === 'ask' && entry.id === delivery && entry.request)?.request;
         if (!request) throw new BufferError('not_found', `没有可以重发的投递：${delivery}`);
@@ -1124,7 +1144,12 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       const asked = askRequest(request);
       const bytes = Buffer.byteLength(JSON.stringify(asked));
       if (bytes > MAX_ASK_BYTES) await refuseLargeAsk(id, { session, to }, bytes);
-      await logDelivery(id, await tell(id, meta, { session, to, kind: 'ask', text: askText({ path: meta.path, request: asked, format: formatOf(meta.path), toolName }), request: asked }));
+      const posted = operation === undefined ? undefined : { id: checkOperation(operation), request: requestOf({ to, asked }) };
+      const deliver = async () => logDelivery(id, await tell(id, meta, { session, to, kind: 'ask', text: askText({ path: meta.path, request: asked, format: formatOf(meta.path), toolName }), request: asked, operation: posted }));
+      if (!posted) return deliver();
+      const key = JSON.stringify([id, posted]);
+      if (!asking.has(key)) asking.set(key, mailedBefore(id, posted).then((done) => done || deliver()).finally(() => asking.delete(key)));
+      await asking.get(key);
     },
     /**
      * 每个线程最近一次投递和最近一次「问 agent」（只看 deliveries.jsonl 的最近 RECENT_DELIVERIES 行）：{ threads: { 线程 → 记录 }, ask: 记录 | null }。

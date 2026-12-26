@@ -68,7 +68,7 @@ export function steps(h) {
       },
     },
     {
-      id: 'tuck', title: 'Mac：整套一起收、从细条一起回来，网页一动不动；人收的记着，换一份、重新打开还收着；往下滚、点进输入框自己让开，不记；在指的时候左上、右上让开，这时收起就是放下；⌘\\ 焦点在网页里也管用',
+      id: 'tuck', title: 'Mac：整套一起收、从细条一起回来，网页一动不动；人收的记着，换一份、重新打开还收着；往下滚、点进输入框都不收；在指的时候左上、右上让开，这时收起就是放下；⌘\\ 焦点在网页里也管用',
       async run() {
         const talk = talking(h);
         const shows = async () => (await run("['.cc-tl', '.cc-tr', '.cc-bar', '[data-id=\"show\"]'].map((one) => { const node = document.querySelector('.ca-chrome ' + one); return node && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden' ? 1 : 0; })")).join('');
@@ -116,25 +116,18 @@ export function steps(h) {
         await h.click('.ca-chrome [data-id="show"]');
         await sees('一起回来', ALL);
         await h.sleep(500);
-        // 开始用网页：自己让开，不记
+        // 用着网页：外框一动不动，只有人自己收
         await h.act({ type: 'move', x: 200, y: 420 });
-        await wheel(30);
-        await stays('才滚 30', ALL);
-        await wheel(200);
-        await sees('往下滚', AWAY);
-        await inside('scrollTo(0, 0)');
-        await stays('滚回顶上不自己回来', AWAY);
-        await h.visit(name);
-        await sees('自己让开的不记', ALL);
+        await wheel(400);
+        await stays('往下滚', ALL);
+        await h.shot('往下滚了，按钮还在');
         await h.touch('#who');
-        await sees('点进输入框', AWAY);
+        await stays('点进输入框', ALL);
         // 焦点在网页里
-        await slash();
-        await sees('⌘\\ 放出来', ALL);
         await slash();
         await sees('⌘\\ 收', AWAY);
         await slash();
-        await sees('再放出来', ALL);
+        await sees('⌘\\ 放出来', ALL);
         // 在指的时候
         await h.click('[data-id="point"]');
         await sees('在指', ASIDE);
@@ -157,7 +150,7 @@ export function steps(h) {
       },
     },
     {
-      id: 'use', title: '开始用网页就告诉外框：往下滚过 48、点进输入框；改了文件、整页重来、滚过去看一处都不算；在指的时候说在指，不说开始用；⌘\\ 转出去；静态的样子也一样',
+      id: 'use', title: '用网页时告诉外框的：在指、放下，⌘\\；往下滚、点进输入框不说（静态的样子也一样）',
       async run() {
         const CHROME = 'window.__codaArtifacts.chrome';
         // 记下外框听到的几句，照样交给它
@@ -175,24 +168,15 @@ export function steps(h) {
           await h.click('[data-id="point"]');
           return void await until('说放下了', async () => (await told()) === 'aside false');
         }
-        await wheel(30);
-        assert.equal(await told(), '', '才滚 30');
-        await wheel(40);
-        assert.match(await told(), /^swiped(?:,swiped)*$/, '一共过了 48');
-        const at = () => inside('scrollY');
-        const was = await at();
-        await h.write(name, h.samplePage({ more: `${more}<section><h2>又一节</h2></section>` }));
-        await until('整页重来了，滚到哪还在哪', async () => (await inside("document.body.textContent.includes('又一节')").catch(() => false)) && Math.abs((await at()) - was) < 2);
-        await h.sleep(500);
-        assert.equal(await told(), '', '整页重来不算');
-        await inside('scrollTo(0, 0)');
+        await wheel(400);
         await h.touch('#who');
-        await until('点进输入框', async () => (await told()) === 'swiped');
-        await h.touch('#join', 0, { fx: 0.8, fy: 0.8 });
         await h.sleep(300);
-        assert.equal(await told(), '', '点别处不算');
-        await h.act({ type: 'key', key: '\\', meta: true });
-        await until('⌘\\ 转出来', async () => (await told()) === 'tuck');
+        assert.equal(await told(), '', '往下滚、点进输入框');
+        for (const what of ['收', '放']) {
+          await h.act({ type: 'key', key: '\\', meta: true });
+          await until(`⌘\\ 转出来（${what}）`, async () => (await told()) === 'tuck');
+          await h.sleep(300);
+        }
         await h.click('[data-id="point"]');
         await until('在指', async () => (await told()) === 'aside true');
         await wheel(200);
@@ -206,10 +190,8 @@ export function steps(h) {
         await h.visit(name, { wait: false });
         await until('静态的样子', () => run("[...document.querySelector('.hp-page').querySelectorAll('*')].some((node) => node.shadowRoot?.textContent.includes('周末去露营'))"));
         await spy();
-        await wheel(30);
-        assert.equal(await told(), '', '静态的，才滚 30');
-        await wheel(60);
-        assert.match(await told(), /^swiped(?:,swiped)*$/, '静态的样子上滚也算');
+        await wheel(400);
+        assert.equal(await told(), '', '静态的样子上滚');
         h.net.frames = 'yes';
         await h.visit('first.html');
       },

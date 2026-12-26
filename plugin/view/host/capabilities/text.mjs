@@ -14,6 +14,7 @@
 import { createSync, fromEvent, fromSnapshot, serviceTransport, toEditor } from '../../../lib/text/sync.mjs';
 import { createTrail } from '../../../lib/text/spans.mjs';
 import { ArtifactError, said } from '../errors.mjs';
+import { createLink } from '../link.mjs';
 import { saveState } from '../save-state.mjs';
 import { call } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
@@ -42,10 +43,10 @@ function heldText(text) {
 }
 
 /**
- * `id`：/open 回答的文件编号；`session`：这一页的会话；`path`：整份文字所在的文档路径（格式说明给）；`report(event)`：报给外壳；`tools`：文字上的算法；`timing`：时限和同步核心的钟（测试给短的）。
+ * `id`：/open 回答的文件编号；`session`：这一页的会话；`path`：整份文字所在的文档路径（格式说明给）；`link`：认纪元的那一处；`report(event)`：报给外壳；`tools`：文字上的算法；`timing`：时限和同步核心的钟（测试给短的）。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。close 不停正在收尾的那一次。
  */
-export function connectText({ id, session, path, report, tools = null, unsent = pageUnsent, timing: { writeMs = WRITE_MS, readMs = READ_MS, closeMs = CLOSE_MS, settleMs = SETTLE_MS, ...clocks } = {} }) {
+export function connectText({ id, session, path, link = createLink(), report, tools = null, unsent = pageUnsent, timing: { writeMs = WRITE_MS, readMs = READ_MS, closeMs = CLOSE_MS, settleMs = SETTLE_MS, ...clocks } = {} }) {
   const base = `files/files/${id}`;
   // 视图不是安全上下文，没有 crypto.randomUUID。
   const origin = `text-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -68,19 +69,20 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
     const post = async (body) => {
       if (last.id !== body.writeId) last = { id: body.writeId, unsure: false, landed: false };
       const write = last;
+      const left = link.era;
       tell({ type: 'write-start' });
       try {
         const receipt = await call(`${base}/write`, body, { limit: writeMs });
         if (write.landed) return receipt;
         known(write);
-        tell({ type: 'write-end', receipt });
+        tell({ type: 'write-end', left, receipt });
         return receipt;
       } catch (error) {
         if (write.landed) throw error;
         const answered = !error.unknown && error.code !== 'unavailable';
         if (answered) known(write);
         else if (error.unknown) write.unsure = true;
-        tell({ type: 'write-failed', error, paths: [path], unknown: Boolean(error.unknown), merging: error.code === 'conflict', parked: answered && error.code !== 'conflict' });
+        tell({ type: 'write-failed', left, error, paths: [path], unknown: Boolean(error.unknown), merging: error.code === 'conflict', parked: answered && error.code !== 'conflict' });
         throw error;
       }
     };
@@ -248,22 +250,24 @@ export function connectText({ id, session, path, report, tools = null, unsent = 
     }
   })();
 
+  const hear = (event) => {
+    if (event.type === 'connection') {
+      if (event.connected) bound?.sync.flush();
+      return;
+    }
+    const was = gone();
+    file.take(event);
+    if (gone() !== was) bound?.announce();
+    const remote = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
+    if (Number.isInteger(event.version)) version = event.version;
+    if (!remote) return;
+    latest = remote;
+    bound?.sync.remote(remote);
+  };
+
   return {
     capability,
-    take(event) {
-      if (event.type === 'connection') {
-        if (event.connected) bound?.sync.flush();
-        return;
-      }
-      const was = gone();
-      file.take(event);
-      if (gone() !== was) bound?.announce();
-      const remote = event.type === 'snapshot' ? fromSnapshot(event, path) : fromEvent(event, path);
-      if (Number.isInteger(event.version)) version = event.version;
-      if (!remote) return;
-      latest = remote;
-      bound?.sync.remote(remote);
-    },
+    take: (event) => link.take(event).forEach(hear),
     close: () => halt.abort(),
   };
 }

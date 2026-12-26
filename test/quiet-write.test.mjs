@@ -84,6 +84,7 @@ async function world(t, { content = FULL, path = 'notes.md' } = {}) {
   const { id } = await buffer.open({ session: 's1', path });
   const events = [];
   await buffer.connect(id, {}, { send: (event) => events.push(event), end() {} });
+  await buffer.snapshot(id, { checkDisk: true }); // 连上时会核对一次，等它做完，别和用例的写撞上
   const document = async () => (await buffer.snapshot(id)).documents.find((one) => one.path === TEXT_PATH);
   const type = async (change) => {
     const { data, sha256: ifMatch } = await document();
@@ -263,6 +264,31 @@ test('读的时候没有要保的改动：照旧马上合，不等静默计时�
   await w.check(); // 计时器一个都没让它到点
   assert.ok((await w.document()).data.text.includes('外部加的'));
   assert.equal(w.clock.count(QUIET_LIMIT_MS), 0);
+});
+
+test('没有要保的改动，外部先清空再写：空的那一眼不认，写好的马上认，只多一版', async (t) => {
+  const w = await world(t);
+  await writeFile(w.file, '');
+  const looking = w.check();
+  await doneOrPutOff(w.clock, looking);
+  assert.equal((await w.document()).data.text, FULL);
+  await writeFile(w.file, FULL.replace('第二段', '改过的第二段'));
+  await w.buffer.open({ session: 's1', path: 'notes.md' }); // 不等静默计时到点
+  assert.equal((await w.document()).data.text, FULL.replace('第二段', '改过的第二段'));
+  await finish(w.clock, looking);
+  assert.equal((await readHistory(w.env.state, w.id)).versions.length, 2);
+  assert.deepEqual(w.events.filter((event) => event.type === 'change').length, 1);
+});
+
+test('外部真把文件清空了：静下来以后认', async (t) => {
+  const w = await world(t);
+  await writeFile(w.file, '');
+  const { documents, problem } = await finish(w.clock, w.check());
+  assert.deepEqual([documents.find((one) => one.path === TEXT_PATH).data.text, problem], ['', null]);
+  assert.equal((await readHistory(w.env.state, w.id)).versions.length, 2);
+  await writeFile(w.file, FULL); // 空的再有内容：马上认
+  await w.check();
+  assert.equal((await w.document()).data.text, FULL);
 });
 
 test('没有外部改动：写回不等、不起任何静默计时；自己写回的那份不算别人动过', async (t) => {

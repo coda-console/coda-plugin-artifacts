@@ -519,8 +519,8 @@ test('批注能力说得出每条交出去后送到没有：交了、没送到�
   let target = 's2';
   const view = connectComments({ id, session: 's1', target: () => target });
   t.after(view.close);
+  view.take(db.initial);
   takers.add(view.take);
-  takers.add(db.capability.take ?? (() => {}));
   let notes = {};
   view.capability.delivery.onChange(() => (notes = view.capability.delivery.get()));
   const created = await view.capability.create({ anchor: '', label: '整块白板', text: '看看' });
@@ -573,7 +573,7 @@ test('新建并发送时切文件，回执返回后仍向原助手发原文件�
 });
 
 test('回复、改完就发、全部发给助手，做到一半换了文件：都做完，发给原来的助手，不碰新的那份', async (t) => {
-  const { id, mock, takers, workspace } = await start(t);
+  const { db, id, mock, takers, workspace } = await start(t);
   mock.threads.s2 = { path: workspace, state: 'ready', project: { id: 'project-1', name: '示例项目' } };
   mock.threads.s3 = mock.threads.s2;
   const plain = globalThis.fetch;
@@ -598,6 +598,7 @@ test('回复、改完就发、全部发给助手，做到一半换了文件：�
   for (const [part, act] of Object.entries(actions)) {
     let target = 's2';
     const view = connectComments({ id, session: 's1', target: () => target });
+    view.take(db.initial);
     takers.add(view.take);
     const one = createComments({ parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true });
     const thread = await view.capability.create({ anchor: '', label: '整块白板', text: `看看 ${part}` });
