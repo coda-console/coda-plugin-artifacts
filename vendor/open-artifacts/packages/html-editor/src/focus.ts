@@ -115,20 +115,22 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     pointed.moved();
   };
   let away = false; // 手指按下时四角藏着
+  /** 手指按下时指着的一处都没有位置：这一下点开了页签、折着的，才露出来的，不能又被这一下收掉。鼠标是按下就报，排在露出来前面。 */
+  let bare = false;
   const stops = [
     page.on('heard', ({ message, shown }) => {
       if (/^(?:down|pressed|pointed)$/.test(message.kind)) watching.pressed(); // 按在框里，宿主听不见
       if (message.kind === 'ready') [seen, words] = [null, null];
       else if (message.kind === 'seen') seen = { text: shown.text, at: message.at };
       else if (message.kind === 'words') words = message.at && tools.words(shown.text, message.at, message);
-      else if (message.kind === 'down') away = cornersAway();
+      else if (message.kind === 'down') [away, bare] = [cornersAway(), ![...places.values()].some(Boolean)];
       else if (message.kind === 'pressed') {
         // 画布上说不准是不是在用的一下，过一秒外框才放四角出来：藏着的时候不算。
-        if (message.at && !(away && message.on === 'unsure')) {
+        if (message.at && !bare && !(away && message.on === 'unsure')) {
           const { x, y } = page.onPage({ x: message.at[0], y: message.at[1], width: 0, height: 0 });
           pointed.tap(x, y, away);
         }
-        away = false;
+        [away, bare] = [false, false];
       } else if (message.kind === 'pointed') {
         const at = tools.anchor(shown.text, message.at);
         if (at && !anchors.now.some((one) => /^(?:same|inside)$/.test(tools.relation(shown.text, at, one) ?? ''))) pointed.dismiss();

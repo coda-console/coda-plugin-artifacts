@@ -7,21 +7,22 @@ import { fresh } from '../vendor/open-artifacts/packages/editor-kit/src/frame/in
 import { openPage } from '../vendor/open-artifacts/packages/html-editor/src/page.ts';
 import { editorSource } from './support/editor.mjs';
 
-const { createFocus } = await editorSource({ 'editor-kit/src/focus/index': 'export const cornersAway = () => false; export const createPointed = () => ({ moved() {}, tap() {}, dismiss: () => false, stop() {} });' })('html-editor/src/focus');
+const { createFocus } = await editorSource({ 'editor-kit/src/focus/index': 'export const cornersAway = () => false; export const createPointed = (focus, surface) => ({ moved() {}, tap() { focus.taps += 1; }, surface: focus.surface = surface, dismiss: () => false, stop() {} });' })('html-editor/src/focus');
 const TEXT = '<!doctype html><html><body><div style="position:fixed;inset:0"><p>第一段</p></div></body></html>';
 const still = (value) => ({ get: () => value, subscribe: () => () => {} });
 
 function world() {
-  let bound, sight, state = { how: 'running', running: true, behind: false, trial: null };
+  let bound, sight, focus, state = { how: 'running', running: true, behind: false, trial: null };
   const shown = () => ({ text: TEXT, trial: false });
-  const view = { state: () => state, shown, again() {}, stop() {}, trial() {}, look: async () => true, detach() {}, hand: { set() {}, say: () => true } };
+  const hands = {};
+  const view = { state: () => state, shown, again() {}, stop() {}, trial() {}, look: async () => true, detach() {}, hand: { set: (name, what) => (hands[name] = what), say: () => true } };
   const place = { dataset: {}, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 9, bottom: 9 }) };
   const page = openPage({ tools: pageTools, file: () => ({ text: TEXT, version: 1 }), onFile: () => () => {}, attach: (_, on) => ((bound = on), view) }, place, '题');
   createFocus({
-    focus: { watch: (look) => ((sight = look), { moved() {}, pressed() {}, stop() {} }), point: () => null, onChange: () => () => {}, clear() {} },
+    focus: focus = { taps: 0, watch: (look) => ((sight = look), { moved() {}, pressed() {}, stop() {} }), point: () => null, onChange: () => () => {}, clear() {} },
     page, pointing: still({ on: false, picked: null }), old: still({ n: null }), panels: still({ source: null }), layer: {}, covered: () => ({ top: 0, bottom: 0 }),
   });
-  return { sight: () => sight(), says: (message) => bound.heard(message, shown()), state: (next) => bound.changed(state = { ...state, ...next }) };
+  return { hands, shown, taps: () => focus.taps, paint: (spots) => focus.surface.paint(spots), sight: () => sight(), says: (message) => bound.heard(message, shown()), state: (next) => bound.changed(state = { ...state, ...next }) };
 }
 
 test('头一次总说，空的也说；没变不再说', () => {
@@ -48,4 +49,25 @@ test('选着几个字时停下：不再答还选着', () => {
   assert.equal(w.sight().selected, null, '停下了');
   w.state({ how: 'running', running: true });
   assert.equal(w.sight().selected, null, '再跑起来也不会自己回来');
+});
+
+test('手指点开折着的：指着的那一处这时才露出来，这一下不收它；再点别处才收', async () => {
+  const w = world();
+  w.says({ kind: 'ready' });
+  const { n } = pageOf(TEXT).elements.find(({ tag }) => tag === 'p');
+  const anchor = pageTools.anchor(TEXT, { n, tag: 'p', words: '第一段', drawn: false, rect: { x: 0, y: 0, width: 90, height: 40 }, size: [90, 40], wide: 700 });
+  w.paint([{ location: JSON.parse(anchor) }]);
+  await new Promise((done) => setImmediate(done));
+  const where = (rect) => w.says({ kind: 'where', select: null, places: w.hands.follow(w.shown()).places.map(({ id }) => ({ id, rect })) });
+  const tap = () => w.says({ kind: 'pressed', at: [5, 5] });
+  where(null);
+  w.says({ kind: 'down' });
+  where({ x: 1, y: 2, width: 3, height: 4 });
+  tap();
+  assert.equal(w.taps(), 0, '露出来的就是这一下');
+  w.says({ kind: 'down' });
+  tap();
+  assert.equal(w.taps(), 1);
+  tap();
+  assert.equal(w.taps(), 2, '鼠标没有先报按下，照常算');
 });

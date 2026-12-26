@@ -16,7 +16,7 @@
 | --- | --- |
 | `editor-kit/src/frame/inside-talk.ts`、`inside-pick.ts`、`inside.ts` | 框里报位置时，在里层滚动框里滚出去的多一项 `out`：往哪边滚就出来，框是它整个的。滚不过去的（`overflow: hidden` 裁掉的、收成零高的）、折着的、拿掉了的仍是 `null`。 |
 | `editor-kit/src/focus/pointed.ts` | 带 `out` 的不算露着：不贴那句话，写在边上那一条里；点在它的框上不算点着它。 |
-| `html-editor/src/focus.ts` | 助手指着的几处把 `out` 带出去。 |
+| `html-editor/src/focus.ts` | 助手指着的几处把 `out` 带出去。手指点开页签、折着的，指着的那一处才露出来的，不再被同一下当成「点别处」收掉。 |
 | `html-editor/src/page.ts`、`spot.ts`、`tune.tsx` | 贴着东西的条、气泡、调整的小窗、批注标记只要看得见的位置：带 `out` 的照旧当看不见。 |
 
 ## 2026-12-26：整屏都是固定的一层时也说有人在看；停下以后选着的字不算
