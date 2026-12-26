@@ -120,11 +120,12 @@ const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && A
 async function readBatches(state, id) {
   const path = join(fileDir(state, id), 'ops.jsonl');
   const info = await stat(path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [] };
+  if (info === null) return { versions: [], written: null, marks: [], notes: [], disk: [], intent: null, idle: [] };
   const cached = logs.get(path);
   if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.result;
   const batches = new Map(); // 批编号 → { n, lines: Map<i, entry> }
   let written = null;
+  const marks = []; // 每个写回标记的 { v, at }，按先后
   const notes = [];
   let disk = [];
   const unsettled = new Map(); // 批编号 → 批：还没有写回标记结清的、带写入编号的批
@@ -141,6 +142,7 @@ async function readBatches(state, id) {
     if (!isRecord(entry)) continue;
     if (entry.type === WRITTEN && typeof entry.hash === 'string' && Number.isInteger(entry.v)) {
       written = { hash: entry.hash, v: entry.v };
+      marks.push({ v: entry.v, at: entry.at });
       disk = [];
       // 标记只结清它那一版和之前的批：补记的标记（buffer.mjs 的 record）排得再靠后，也不说明比它新的批写进去了。
       for (const [id, batch] of unsettled) if (batch.lines.get(0).v <= entry.v) unsettled.delete(id);
@@ -187,7 +189,7 @@ async function readBatches(state, id) {
     versions.delete(first.v);
     versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), ...(isWriteId(first.writeId) && !superseded ? { writeId: first.writeId } : {}), entries });
   }
-  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded) };
+  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, marks, notes, disk, intent, idle: idle.filter((one) => !one.superseded) };
   logs.delete(path);
   logs.set(path, { size: info.size, mtimeMs: info.mtimeMs, result });
   if (logs.size > KEEP_LOGS) logs.delete(logs.keys().next().value);
@@ -201,17 +203,17 @@ const listSnapshots = async (state, id) => (await readdir(snapshotsDir(state, id
 
 /**
  * 一个文件的全部版本：{ versions（写完整的批，按 v 排序：{ v, at, actor, session, restoredFrom?, entries }）, snapshots（可用的快照版本号）,
- * head（最新的 v，没有为 0）, written（最后一个写回标记 { hash, v }，没有为 null）, notes（没产生版本的提交记的行）,
+ * head（最新的 v，没有为 0）, written（最后一个写回标记 { hash, v }，没有为 null）, marks（每个写回标记的 { v, at }，按先后）, notes（没产生版本的提交记的行）,
  * disk（最后一个写回标记之后记的外部改动：按先后的 { 路径: 文件里的样子 }）, intent（说不准写成了没有的写回，见 readBatches）,
  * idle（内容没变的批记的写入编号 { writeId, v, named }，不认的已去掉）, format（这个文件的格式适配器） }。
  * `format` 是调用方已经持有的格式适配器（缓冲层）；不给时按文件登记的路径找，读不到 meta.json 抛 not_found。ops.jsonl 读不了抛出。
  */
 export async function readHistory(state, id, format) {
-  const [{ versions, written, notes, disk, intent, idle }, snapshots, adapter] = await Promise.all([
+  const [{ versions, written, marks, notes, disk, intent, idle }, snapshots, adapter] = await Promise.all([
     readBatches(state, id), listSnapshots(state, id), format ?? readMeta(state, id).then(({ path }) => formatOf(path)),
   ]);
   const known = new Set(versions.map((version) => version.v));
-  return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, format: adapter };
+  return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, marks, notes, disk, intent, idle, format: adapter };
 }
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);

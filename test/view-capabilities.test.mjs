@@ -111,7 +111,7 @@ test('批注刷新失败后补上：记住还没读到的版本，失败了过�
   assert.deepEqual((await view.capability.list()).map((thread) => thread.id), [created.id, second.id]);
 });
 
-test('重连时路上还有一次早先的列出：它的回答不算最新，补问的那次没成也接着再问，不留着旧的', async (t) => {
+test('重连时路上还有一次早先的列出：它的回答不算最新，补问的那次没成也接着再问，不留着旧的；模块的版本号退回去了也以它为准', async (t) => {
   const asked = [];
   const real = globalThis.fetch;
   globalThis.fetch = (input) => {
@@ -135,6 +135,15 @@ test('重连时路上还有一次早先的列出：它的回答不算最新，�
   await waitFor(() => asked.length === 3, '没成，接着再问');
   asked[2].answer(2);
   await waitFor(() => shown === '第 2 版', '列出最新的');
+  // 模块换过进程，推过却没写进盘的没了：号比手里的小，也以它现在回答的为准，之后接着往前。
+  view.take({ type: 'snapshot' });
+  await waitFor(() => asked.length === 4, '重连后再问');
+  asked[3].answer(1);
+  await waitFor(() => shown === '第 1 版', '照模块现在的');
+  view.take({ type: 'comments', rev: 2 });
+  await waitFor(() => asked.length === 5, '又变了');
+  asked[4].answer(2);
+  await waitFor(() => shown === '第 2 版', '接着往前');
 });
 
 test('history 能力：默认只列这一页会话的版本（OA 的形状），切到全部；读一版、diff、恢复都经模块，改动后通知重新列出', async (t) => {

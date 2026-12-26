@@ -13,7 +13,7 @@
 // 「发给助手」和队列的交出是同一段实现（handOut）；撤回、助手的写入、交出的落账是同一个文件队列里的任务，所以撤回和助手的第一笔写入只会有一个先到。说明见 docs/module-api.md 第 10 节「待交队列」。
 import { parseJson } from './json.mjs';
 import { randomBytes } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { blobStore } from './blobs.mjs';
@@ -380,7 +380,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
 
   // ---- 文件的内容变了：指着里面几个字的批注跟着挪 ----
   // 位置记在账里，账另记它们照的是文件第几版（followed）：位置和版本总是一对。改动来了先挪内存里的、告诉页面，再写盘；写不成不退，
-  // 下一次改动来了再写，进程没了就在下次载入时从盘上记的那一版往后，照版本记录补（catchUp）。
+  // 下一次改动来了再写，进程没了就在下次载入时从盘上记的那一版往后，照版本记录补（catchUp）。没记的账自己认（basedOn）。
   // 一版里有挪了的，rev 就加一，写没写成都加：一个 rev 只说一份位置。补的时候一版一版走，加得一样多，重开以后的 rev 不会比页面见过的小。
 
   /** 这个格式的这条批注指着的东西会不会挪。 */
@@ -429,16 +429,26 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
 
   /** 照版本记录把 `book` 里的位置一版一版补到 `until`（不给就是记录里最新的一版）。记录读不了抛错，`book` 停在补到的那一版。 */
   async function catchUp(id, book, until) {
-    if (book.followed === undefined) return;
     const format = await formatIn(id);
-    if (!format?.followAnchor) return;
-    const { versions, head } = await readHistory(state, id, format);
+    if (!format?.followAnchor || !book.threads.some((one) => moves(format, one))) return;
+    const history = await readHistory(state, id, format);
+    const { versions, head } = history;
+    book.followed ??= await basedOn(id, history);
     const last = until ?? head;
     for (const { v, item, entries } of versions) {
       if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries, item });
     }
     // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（step）。
     book.followed = last;
+  }
+
+  /**
+   * 没记 followed 的账（不认得这个键的旧版本写过一次就会丢掉它）照的是第几版：写它那一刻，磁盘上的文件是第几版，从写回标记的时刻认。
+   * 只看账和版本记录，什么时候认、认几回都一样。认早了不要紧，走过的那一版再走一遍不会多挪；它之前没有标记的当作照的是最新一版。
+   */
+  async function basedOn(id, { marks, head }) {
+    const { mtimeMs } = await stat(commentsPath(id));
+    return marks.findLast(({ at }) => Date.parse(at) < Math.floor(mtimeMs))?.v ?? head;
   }
 
   /**
@@ -453,18 +463,14 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     return passed.get(id) ?? now ?? undefined;
   }
 
-  // `since`：恢复时接回内存的几版（buffer.mjs 的 recover），从文件那一版之后到 `version`。记了版本的账照记录补；没记的（旧版本写的账）就从文件那一版往后补。
-  async function follow({ id, format, version, since, changes, item }) {
+  async function follow({ id, format, version, changes, item }) {
     // 账不在内存里就先从盘上看一眼：没有会挪的批注，跟没有这回事一样，不留着。
     if (!files.has(id) && !(await readLedger(id)).threads.some((one) => moves(format, one))) return;
     const current = await load(id);
-    const { rev, followed } = current;
-    if (since !== undefined) current.followed ??= since;
-    if (version !== null && current.followed < recordedBy({ version, since })) await catchUp(id, current, recordedBy({ version, since })); // 载入时没补上：不跳过中间的
+    const { rev } = current;
+    if (version !== null && !(current.followed >= version - 1)) await catchUp(id, current, version - 1); // 载入时没补上：不跳过中间的
     if (version === null || !(current.followed >= version)) await walk(id, format, current, { version, changes, item }); // 照记录补过的不再走
     if (current.rev !== rev) buffer.publish(id, { type: 'comments', rev: current.rev });
-    // 头一回知道照的是第几版，没挪也写下来：不然下一回挪了没写成、进程又没了，就不知道从哪一版补起。
-    if (followed === undefined && version !== null && current.threads.some((one) => moves(format, one))) current.unsaved = true;
     if (!current.unsaved) return;
     try {
       await writeBook(id, current);
@@ -473,13 +479,11 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       console.warn(`批注挪过的位置没写进账，下一次改动再写（${id}）：${error.message}`);
     }
   }
-  /** 一次改动报来时，版本记录里已经有到第几版：新改动自己的那一版可能还没记上，恢复时接回来的几版早就在了。 */
-  const recordedBy = ({ version, since }) => (since === undefined ? version - 1 : version);
   // 按改动的先后排进这个文件的队列。
   buffer.onCommit?.((commit) => {
     const { id, format, version } = commit;
     if (!format.followAnchor) return;
-    if (version !== null && !passed.has(id)) passed.set(id, recordedBy(commit));
+    if (version !== null && !passed.has(id)) passed.set(id, version - 1);
     const step = () => follow(commit).finally(() => version !== null && passed.set(id, version));
     following.set(id, enqueue(id, step).catch((error) => console.warn(`批注没跟上这次改动（${id}）：${error.message}`)));
   });
