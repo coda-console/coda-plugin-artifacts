@@ -805,6 +805,49 @@ test('收着时点「看看」：只回了一句就开那一条，说的是总�
   p.chrome.destroy();
 });
 
+test('那一句缩回以后点带蓝点的细条，和点「看看」一样；没有蓝点的细条、⌘\\ 只展开', async () => {
+  const p = tuckPage({ stored: true });
+  const opened = [];
+  const picked = [];
+  p.chrome.block('comments', { content: () => () => {} });
+  p.chrome.block('tune', { tabs: [{ id: '色', label: '色' }, { id: '字', label: '字', fresh: true }], pick: (id) => picked.push(id), content: () => () => {} });
+  const say = (replies, tune = 0) => p.chrome.assistant({ comments: { count: 2, replies, ready: true, latest: () => (opened.push(1), true) }, tune: { count: tune, fresh: false, ready: true } });
+  /** 点开以后开的是什么；随后关掉、再收起。 */
+  const after = () => {
+    const out = [opened.splice(0).length, p.chrome.state.get().block, picked.splice(0).join()];
+    assert.deepEqual(p.tucked(), NONE);
+    p.chrome.close();
+    p.byId('tuck').click();
+    return out;
+  };
+  const press = () => {
+    p.later.splice(0).at(-1)?.();
+    assert.equal(p.byId('show').hidden, false, '缩回细条了');
+    p.byId('show').click();
+    return after();
+  };
+  say(2);
+  say(3);
+  assert.equal(p.dot(), true);
+  assert.deepEqual(press(), [1, null, ''], '只回了一句：开那一条');
+  say(5);
+  assert.deepEqual(press(), [0, 'comments', ''], '说的是总数：开整列');
+  say(5, 1);
+  assert.deepEqual(press(), [0, 'tune', '字'], '只给了一块新的调整：停在那一页');
+  say(6, 2);
+  assert.deepEqual(press(), [0, 'comments', ''], '一句加一块');
+  assert.equal(p.dot(), false);
+  assert.deepEqual(press(), [0, null, ''], '没有蓝点：照常展开');
+  // ⌘\ 只展开，不带人去看。
+  say(7, 2);
+  p.later.splice(0).at(-1)?.();
+  assert.equal(p.dot(), true);
+  p.key();
+  await settle();
+  assert.deepEqual(after(), [0, null, '']);
+  p.chrome.destroy();
+});
+
 test('收着时看旧版本：左上、右上自己出来，⌘\\ 照旧能收，记着的不动；退出以后还是收着', async () => {
   const p = tuckPage({ stored: true });
   const noop = () => {};

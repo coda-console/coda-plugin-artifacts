@@ -623,7 +623,7 @@ export const mountChrome: MountChrome = (options) => {
     toldHow = true;
   }
 
-  /** 收着时那一句点下去：整套回来，到它说的那一样跟前；说的是总数时开整列。 */
+  /** 收着时那一句、带蓝点的细条点下去：整套回来，到新来的那一样跟前；说的是总数时开整列。 */
   function seeNews(keys: boolean): void {
     const id: BlockId = news.replies ? 'comments' : 'tune';
     // 只回了一句：打开那一条，和点它的标记一样。
@@ -1269,7 +1269,11 @@ export const mountChrome: MountChrome = (options) => {
   else {
     // 键盘按的没有点击次数。
     listen(tuckButton, 'click', (event: MouseEvent) => fold({ type: isTucked(tucking) ? 'restore' : 'collapse' }, event.detail === 0));
-    listen(strip, 'click', (event: MouseEvent) => fold({ type: 'restore' }, event.detail === 0));
+    // 带着蓝点（还有没看的新东西）的细条和那一句是一回事；没有点的只展开。
+    listen(strip, 'click', (event: MouseEvent) => {
+      if (news.replies || news.tune) seeNews(event.detail === 0);
+      else fold({ type: 'restore' }, event.detail === 0);
+    });
     listen(newsButton, 'click', (event: MouseEvent) => seeNews(event.detail === 0));
     // 在捕获时听：批注卡片的事件盾拦着按键往上传。等这一下传完，没人用掉才收、放。
     listen(win, 'keydown', (event: KeyboardEvent) => {
