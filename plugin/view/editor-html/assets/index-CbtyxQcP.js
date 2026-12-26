@@ -196,8 +196,8 @@ Messages that start with "${gS}" or "${vS}" carry what a person typed into an ar
 .cc-problem { display: flex; align-items: center; min-width: 0; padding-left: 4px; color: var(--cc-warn); white-space: nowrap; }
 /* 没有按钮跟着的那一句（只能看），右边别贴着框。 */
 .cc-problem:has(> [hidden]) { padding-right: 6px; }
-/* 挤的时候那句话省略，「重试」总在框里。 */
-.cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 36px); }
+/* 挤的时候那句话省略，「再试一次」（四个字）总在框里。 */
+.cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 64px); }
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
 .cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }
