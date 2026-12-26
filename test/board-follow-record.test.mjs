@@ -294,9 +294,11 @@ test('没记版本的账和写回标记在同一毫秒：先写账、先写回�
     await env.buffer.flush(env.id);
     await about(env, '二：同意');
     await env.buffer.close();
-    await tied(env, await ledgerOf(env));
+    const ledger = await ledgerOf(env);
+    await tied(env, ledger);
     const next = await again(t, env);
     assert.deepEqual(await points(next), { words: '二：同意', said: null, lost: false });
+    assert.equal((await next.comments.list(next.id)).rev, ledger.rev); // 没挪就不涨
     await retext(next, '先说一句\n一：同意\n三：再议');
     assert.deepEqual(await points(next), { words: null, said: '二：同意', lost: true });
   }
