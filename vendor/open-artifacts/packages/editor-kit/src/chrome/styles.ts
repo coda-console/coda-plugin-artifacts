@@ -206,6 +206,7 @@ export const CHROME_CSS = `
 .cc-touch .cc-recent small, .cc-touch .cc-versions small { font-size: 12px; }
 .cc-carry { flex-wrap: nowrap; gap: 4px; padding: 4px 0 4px 10px; border-top: 1px solid var(--cc-line); }
 .cc-carry .cc-say { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--cc-dim); }
+.cc-carry .cc-say:last-child { padding-right: 10px; }
 .cc-carry .cc-b { flex: none; padding: 0 10px; color: var(--cc-accent); }
 
 .cc-near { flex-direction: column; align-items: stretch; width: min(288px, calc(100% - 16px)); max-height: 60%; overflow: auto; z-index: 1; }
