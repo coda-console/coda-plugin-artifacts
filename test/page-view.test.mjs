@@ -226,7 +226,7 @@ test('网页自己改过那几处、或一直不答：文件里的整页重来�
 });
 
 test('看旧版本再回来：旧版本带着版本号去要，看的时候文件又变了不打扰；没有的版本抛错', async () => {
-  const w = world('a/1');
+  const w = world('a/1', { numbered: true });
   await w.pass(100);
   w.write('b/1');
   await w.pass(100);
