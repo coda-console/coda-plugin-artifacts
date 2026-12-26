@@ -13,8 +13,8 @@ const patch = (id, fields) => ({ op: 'update', path: `elements/${id}`, patch: fi
 const change = (id, fields) => (elements) => elements.map((element) => (element.id === id ? { ...element, ...fields } : element));
 
 /** 人自己的一笔（`own`）还没存上，拨到 5（横坐标 500）就点「采纳」；扣着那次保存的时候 `meanwhile`，再放行。 */
-async function race(t, own, meanwhile = async () => {}, compute = PLACE) {
-  const env = await adoptPage(t, { compute, elements: BOARD });
+async function race(t, own, meanwhile = async () => {}, compute = PLACE, elements = BOARD) {
+  const env = await adoptPage(t, { compute, elements });
   const page = await env.open();
   const release = env.hold('/write', { before: true });
   page.edit(own);
@@ -45,6 +45,31 @@ test('白板：助手先挪了同一个元素，不盖，说一句，再点一�
   await page.adopt();
   await page.quiet();
   assert.deepEqual([(await b(env)).x, (await env.docs())['elements/a'].color, env.sent()], [500, 'pink', 1]);
+});
+
+/* 贴着便签 a 的贴纸：别处挪 a，模块在同一批里替它挪过去；面板要把它放到便签 c 上。 */
+const STUCK = { ...BOARD, 'elements/s': { type: 'sticker', x: 40, y: 40, size: 48, art: 'star', on: ['a', 0, 0, 40, 40] } };
+const TO_C = '(inputs) => [{ op: "update", path: "elements/s", patch: { x: inputs.times * 88, on: ["c", 400, 0, inputs.times * 88, 40] } }]';
+const sticker = async (env) => {
+  const { x, on } = (await env.docs())['elements/s'];
+  return [x, on[0]];
+};
+
+test('白板：助手挪的是贴纸底下的便签，贴纸由模块带过去，不算助手改了贴纸，照旧写进去', { timeout: 60_000 }, async (t) => {
+  const { env, page } = await race(t, change('b', { color: 'pink' }), async ({ others, page }) => {
+    await others(patch('a', { x: 100, color: 'blue' }));
+    await heard(page, 's', 'x', 140);
+  }, TO_C, STUCK);
+  await page.quiet();
+  assert.deepEqual([await sticker(env), page.state().news, env.sent()], [[440, 'c'], null, 1]);
+});
+
+test('白板：助手挪了便签，贴纸另外放到了别处，算助手改了贴纸：不盖，说一句', { timeout: 60_000 }, async (t) => {
+  const { env, page } = await race(t, change('b', { color: 'pink' }), async ({ others, page }) => {
+    await others(patch('a', { x: 100 }), patch('s', { x: 160, on: ['a', 100, 0, 160, 40] }));
+    await heard(page, 's', 'x', 160);
+  }, TO_C, STUCK);
+  assert.deepEqual([await sticker(env), page.state().news, env.sent()], [[160, 'a'], '白板刚变了，效果已经重画，再看一眼', 0]);
 });
 
 test('白板：助手改的是同一个元素的别的字段，照旧写进去', { timeout: 60_000 }, async (t) => {

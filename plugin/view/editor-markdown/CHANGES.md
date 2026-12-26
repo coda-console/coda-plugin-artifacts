@@ -1313,3 +1313,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/mount.ts`、`collab/{CommentViews,TuneBlock}.tsx`、`collab/{comments,restore-points,talk,version-viewer}.ts`、`frame/PageFrame.tsx` | 批注、版本、重试、关掉和网页卡片那几句的说法。 |
 | `html-editor/src/{panel,status}.ts`、`live-store/src/engine.ts` | 保存状态和面板里的说法。 |
 | `whiteboard-core/src/anchors.ts`、`whiteboard-editor/src/{App.tsx,collab,elements,lib,services}` | 网页卡片、素材、冲突提示的说法。 |
+
+## 2026-12-26：别处挪了便签、贴纸跟着走，不拦「采纳」
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts`、`runtime/src/capabilities.ts` | 交出去之前再比一次时，把格式的规整一起给宿主：规整顺带改的不算别处改了那一处。原来模块替贴纸挪的那一下，会被当成别处刚改了贴纸，要人再点一次。 |
