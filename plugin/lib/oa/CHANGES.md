@@ -8,6 +8,17 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：Mac 上看网页，按钮不再自己收起
+
+以前在 Mac 上往下滚网页、点进网页里的输入框，按钮会整套收起，要人点一下才回来；白板、文档没有这一条。现在三种格式一样，只有人自己收。iPhone 不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/tuck.ts`、`mount.ts`、`index.ts` | 去掉「开始用内容了自己让开」这个状态；`motion.swiped()` 在 Mac 上什么也不做。 |
+| `html-editor/src/fingers.ts`、`still-fingers.ts`、`chrome/mount.ts` | 只转告手指划的；静态样子上不再听滚轮、鼠标。框里照旧报 `swiped`，「调整」面板靠它知道人动过。 |
+
 ## 2026-12-26：正试着面板的效果时，焦点不再说画面是第几版
 
 以前白板、文档在效果画着时照报版本号和位置，助手会把眼前的当成那一版的内容。以效果有没有画在画面上为准，不以面板开没开为准。

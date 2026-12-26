@@ -45,7 +45,7 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
       if (trace) trace.desk = desk;
       const halves = assistantHalves(chrome);
       const bar = bottomBar(chrome);
-      const fingers = hearFingers(chrome, () => desk.pointing.get().on, touchLayout());
+      const fingers = hearFingers(chrome, () => desk.pointing.get().on);
       const notices = createNotices((note) => chrome.notice(note));
       stops = [
         connectPoint(chrome, bar, desk, remarks),
@@ -55,7 +55,7 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
         connectStatus(notices, beside.say, desk, touchLayout()),
         connectLook(chrome, bar, desk),
         connectLinks(desk),
-        // 网页里按了一下、划了一段、往下滚了：外框自己看不见，转告它。
+        // 网页里按了一下、划了一段：外框自己看不见，转告它。
         fingers.stop,
         stillFingers(desk.page.place, () => !desk.page.state().running, fingers.hear),
         desk.page.on('heard', ({ message }) => {
