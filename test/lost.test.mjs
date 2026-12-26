@@ -210,6 +210,17 @@ for (const [path, second, third] of [['docs/计划.md', 'docs/计划 2.md', 'doc
   });
 }
 
+test('同名的那份没在这里打开过：换个名字放好以后再打开它，字不动，批注照第 17 节也接上', async (t) => {
+  const env = await away(t);
+  await mkdir(join(env.main, 'docs'));
+  await writeFile(join(env.main, 'docs/计划.md'), '# 助手又建的\n');
+  assert.deepEqual(await env.ask('/back', { id: env.id, rename: true }), { path: 'docs/计划 2.md' });
+  assert.equal(await readFile(join(env.main, 'docs/计划 2.md'), 'utf8'), env.last);
+  assert.deepEqual([await env.said('docs/计划 2.md'), await env.said('docs/计划.md')], [['a 说的'], ['a 说的']], '同名的头一次打开，照第 17 节也接上一份：两边都有');
+  assert.equal(await readFile(join(env.main, 'docs/计划.md'), 'utf8'), '# 助手又建的\n');
+  assert.deepEqual(await env.list(), []);
+});
+
 test('两份同名的都没了：各列一行，放回一份以后另一份写明有同名的，换个名字放', async (t) => {
   const env = await world(t);
   for (const name of ['a', 'b']) await env.tree(name);
