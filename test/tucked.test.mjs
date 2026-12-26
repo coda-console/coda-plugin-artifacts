@@ -93,7 +93,7 @@ test('打开时顺便交回；记走 /tucked；认不得的格式不收', async 
   assert.deepEqual(JSON.parse(await readFile(join(env.state, TUCKED_FILE), 'utf8')), { v: 1, board: true, hinted: true });
 });
 
-test('模块这一头：同一页早的一次晚到就不写，照样算成；另一种格式、另一个窗口、不带编号的照写', async () => {
+test('模块这一头：同一页早的一次晚到、同一次说重了都不写，照样算成；另一种格式、另一个窗口、不带编号的照写', async () => {
   const state = await tempDir('coda-artifacts-tucked-');
   const store = createTucked(state);
   const [a, b] = ['pageaaaa', 'pagebbbb'];
@@ -107,14 +107,14 @@ test('模块这一头：同一页早的一次晚到就不写，照样算成；�
   assert.equal(await say('board', false, a, 5), false);
   await store.set('board', true);
   assert.equal(await store.get('board'), true);
-  // 随机：几页的话打乱了到，留下的总是照到的先后、去掉晚到的以后最后那一次。
+  // 随机：几页的话打乱了到，留下的总是照到的先后、去掉晚到的和说重了的以后最后那一次。
   const { int } = random(11);
   const last = new Map();
   let now = true;
   for (let round = 0; round < 60; round += 1) {
     const batch = Array.from({ length: 1 + int(4) }, () => ({ page: `page000${int(3)}`, turn: 1 + int(40), tucked: int(2) === 0 }));
     await Promise.all(batch.map(({ page, turn, tucked }) => store.set('board', tucked, { page, turn })));
-    for (const { page, turn, tucked } of batch) if (turn >= (last.get(page) ?? 0)) [now] = [tucked, last.set(page, turn)];
+    for (const { page, turn, tucked } of batch) if (turn > (last.get(page) ?? 0)) [now] = [tucked, last.set(page, turn)];
     assert.equal(await store.get('board'), now, `第 ${round} 轮`);
   }
 });
@@ -223,6 +223,28 @@ test('不等了的那次收起，晚到模块时已经展开过：不盖掉后�
   await landed.promise;
   assert.equal((await deliver()).status, 200, '照样回成功');
   assert.deepEqual(await readJson(join(env.state, TUCKED_FILE)), { v: 1, board: false });
+});
+
+test('收起记上了、没听到回答，另一个窗口又放出来：这一窗口再说一遍不盖掉；没写成的再说一遍照写', async () => {
+  const state = await tempDir('coda-artifacts-tucked-');
+  const store = createTucked(state);
+  let cut = true;
+  const save = async ({ format, tucked, page, turn }) => {
+    await store.set(format, tucked, { page, turn });
+    if (cut) throw new Error('断了');
+  };
+  tuckedStore({ save, page: 'pageaaaa' })('board', false).set(true);
+  await waitFor(async () => store.get('board'));
+  await store.set('board', false, { page: 'pagebbbb', turn: 1 });
+  cut = false;
+  await sleep(400); // 隔 0.25 秒再说一遍
+  assert.equal(await store.get('board'), false);
+
+  const undo = failRead(join(state, TUCKED_FILE), 'EMFILE');
+  await assert.rejects(store.set('board', true, { page: 'pagebbbb', turn: 2 }), { code: 'unavailable' });
+  undo();
+  await store.set('board', true, { page: 'pagebbbb', turn: 2 });
+  assert.equal(await store.get('board'), true);
 });
 
 test('视图这一头：「点空白处就回来」一页里最多说一次，说了记回模块；模块说过了就不说', async () => {
