@@ -1,4 +1,5 @@
 // 接画面的测试共用：问转发口（能自己给请求头）、读它的事件流、一个记下收到什么的假开发服务器。
+import dgram from 'node:dgram';
 import http from 'node:http';
 import { waitFor } from './mock-coda.mjs';
 
@@ -79,19 +80,27 @@ export async function upstream(handle) {
   };
 }
 
-let ports = 0;
+let next = 20_000;
+/** 开始听（或占）一个口，回答成了没有。 */
+const took = (socket, start) => new Promise((resolve) => {
+  socket.once('error', () => resolve(false));
+  start(() => resolve(true));
+});
 /**
- * 现在没人听的一个端口，过一会儿才用。不向系统要（听 0 号口）：那一段（Linux 从 32768 起，macOS 从 49152 起）它随手分给别人，
- * 放掉以后、真用上以前，并行的别的测试往外连一下就可能占走。在那一段以外挑，一个进程一段，互不相碰。
+ * 现在没人听的一个端口，过一会儿才用（要先告诉模块，停了再起还得是同一个）。这中间替它占着的是同一个号码的 UDP 口，占到进程结束：
+ * 系统保证一个号码只有一家占得到，并行的别的测试挑不到它；进程没了自己就松开，也不碍着 TCP 这边。
+ * 只在系统随手分配的那一段（Linux 从 32768 起，macOS 从 49152 起）以外挑：那里的号码别人往外连一下就可能占走。
  */
 export async function freePort() {
-  for (let tries = 0; tries < 100; tries += 1) {
-    const port = 20_000 + (process.pid % 100) * 100 + (ports++ % 100);
+  while (next < 32_768) {
+    const port = next++;
+    const claim = dgram.createSocket('udp4').unref();
     const server = http.createServer();
-    const free = await new Promise((resolve) => server.once('error', () => resolve(false)).listen(port, '127.0.0.1', () => resolve(true)));
-    if (!free) continue;
-    await new Promise((resolve) => server.close(resolve));
-    return port;
+    if (await took(claim, (done) => claim.bind(port, '127.0.0.1', done)) && await took(server, (done) => server.listen(port, '127.0.0.1', done))) {
+      await new Promise((resolve) => server.close(resolve));
+      return port;
+    }
+    claim.close();
   }
   throw new Error('没有空着的端口');
 }

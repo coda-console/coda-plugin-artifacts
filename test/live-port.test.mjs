@@ -236,6 +236,13 @@ test('取值推给接着的页面，重新载入也推得到；页面走了计�
   assert.ok(changes.includes(FILE));
 });
 
+test('测试挑端口：各挑各的两份（两个测试进程就是这样）挑不到同一个', async () => {
+  const [one, two] = await Promise.all(['one', 'two'].map((name) => import(`./support/live.mjs?${name}`)));
+  const picked = [];
+  for (let turn = 0; turn < 5; turn += 1) picked.push(...await Promise.all([one.freePort(), two.freePort()]));
+  assert.equal(new Set(picked).size, picked.length, picked.join(' '));
+});
+
 test('重启后还认得：点过的头、在等的、接着哪一个都在；上次接着画面的把端口开回来', async (t) => {
   const state = await tempDir('coda-artifacts-live-');
   const fixed = await freePort();
