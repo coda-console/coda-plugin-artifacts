@@ -27,6 +27,8 @@ export interface NearCardProps {
 
 /** 屏幕上边至少留出这么高（顶上那排名字牌）。 */
 const TOP_CLEAR = 60;
+/** 转屏以后这么久之内，说的那一处位置又变了就再量一次，毫秒：内容在另一个框里的，新的位置晚一点才报来，头一次量的是转以前的。 */
+const TURNED_MS = 1000;
 
 /** 卡片最多多高：页面的六成，键盘上来时不超过看得见的那一截。 */
 function useRoom(): number {
@@ -47,6 +49,9 @@ function useRoom(): number {
 export function NearCard({ chrome, at, about, onClose, reveal, lift, children }: NearCardProps): ReactNode {
   const [host, setHost] = useState<HTMLElement | null>(null);
   const marker = useRef<HTMLDivElement>(null);
+  /** 刚转过屏，到这时为止；再量一次的办法。 */
+  const turned = useRef(-Infinity);
+  const again = useRef<(() => void) | null>(null);
   const latest = useRef({ onClose, reveal, lift });
   latest.current = { onClose, reveal, lift };
   const room = useRoom();
@@ -75,6 +80,11 @@ export function NearCard({ chrome, at, about, onClose, reveal, lift, children }:
     if (!host || !host.closest('.cc-touch')) return;
     let frame = 0;
     let gone = false;
+    let wide = window.innerWidth;
+    const turn = (): void => {
+      if (wide !== window.innerWidth) turned.current = performance.now() + TURNED_MS;
+      wide = window.innerWidth;
+    };
     const measure = (): { by: number; top: number } | null => {
       const spot = marker.current?.getBoundingClientRect();
       const card = host.parentElement?.getBoundingClientRect();
@@ -94,14 +104,23 @@ export function NearCard({ chrome, at, about, onClose, reveal, lift, children }:
     const observer = new ResizeObserver(check);
     observer.observe(host);
     window.visualViewport?.addEventListener('resize', check);
+    window.addEventListener('resize', turn);
+    again.current = check;
     check();
     return () => {
       gone = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
       window.visualViewport?.removeEventListener('resize', check);
+      window.removeEventListener('resize', turn);
+      again.current = null;
     };
   }, [host, about]);
+
+  const place = at && `${at.left} ${at.top} ${at.width} ${at.height}`;
+  useEffect(() => {
+    if (latest.current.lift && performance.now() < turned.current) again.current?.();
+  }, [place]);
 
   return (
     <>

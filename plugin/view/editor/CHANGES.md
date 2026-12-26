@@ -8,6 +8,12 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE` 和本清单，编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-26：手机转屏以后，最底下的几个字照样从留话框底下露出来
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/NearCard.tsx` | 转屏那一刻量到的还是网页转以前报的位置，会以为没盖住。转过以后一秒之内位置又变了就再量一次；只管给了 `lift` 的（网页），白板、文档不变。路径相对 `packages/`。 |
+
 ## 2026-12-26：在网页自己的滚动框里滚出去的，也说往哪边滚
 
 原来被里层滚动框裁没了就和「没打开的」说成一样，助手指着的那一处画面上什么都没有。路径相对 `packages/`。
