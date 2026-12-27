@@ -46,13 +46,16 @@ export async function writeIn(dir, turn, write) {
   }
 }
 
-const lines = new Map(); // 目录 → 最后排上的那一件
-/** 接走、放回来、清掉（lost.mjs）：同一个目录的一件做完再做下一件。`task` 里不能再给同一个目录排。 */
-export function inLine(dir, task) {
-  const run = (lines.get(dir) ?? Promise.resolve()).then(task);
+const lines = new Map(); // 路径 → 最后排上的那一件
+/**
+ * 同一个路径的一件做完再做下一件：记录目录（接走、放回来、清掉，lost.mjs），或磁盘上的文件（写回，buffer.mjs）。
+ * `task` 里不能再给同一个路径排。
+ */
+export function inLine(path, task) {
+  const run = (lines.get(path) ?? Promise.resolve()).then(task);
   const tail = run.then(() => {}, () => {});
-  lines.set(dir, tail);
-  tail.then(() => lines.get(dir) === tail && lines.delete(dir));
+  lines.set(path, tail);
+  tail.then(() => lines.get(path) === tail && lines.delete(path));
   return run;
 }
 

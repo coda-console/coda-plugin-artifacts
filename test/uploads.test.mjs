@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { copyFile, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -16,7 +16,7 @@ import { proposalsFor } from '../plugin/lib/proposals.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { ARTIFACT_KIND, BOARD_KIND, registerTools, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { createTuning } from '../plugin/lib/tuning.mjs';
-import { mockCoda, request, SAMPLE, tempDir, workspaceOf } from './support/mock-coda.mjs';
+import { mockCoda, request, SAMPLE, sleep, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 const NOTE = '# 附件\n\n先备份，再发布。\n\n## 二\n\n完。\n';
 const PAGE = '<!doctype html>\n<html><body><p>页</p></body></html>\n';
@@ -525,6 +525,41 @@ test('同一个目录在这边是工作目录、在那边是上传目录：各�
   assert.deepEqual((await w.view.boards('/recent', { session: 'own' })).body.files.map((one) => one.path), ['note.md']);
   assert.match(await readFile(file, 'utf8'), /这边改的。[^]*那边改的。/);
 });
+
+for (const [what, rootOf] of [['同一个目录的两种用法', (w) => w.up], ['工作目录罩着上传目录', (w) => w.base]]) {
+  test(`同一个文件有两份登记（${what}），两边同时存：后存的先看到先存的，两处改动都在盘上`, async (t) => {
+    const w = await world(t);
+    const file = await put(join(w.up, 'note.md'), NOTE);
+    w.mock.threads.own = workspaceOf(rootOf(w));
+    const name = relative(rootOf(w), file);
+    const [own, att] = [(await w.view.open(name, 'own')).body.id, (await w.view.open(file)).body.id];
+    assert.notEqual(own, att);
+    for (const [path, session, old, words] of [[name, 'own', '先备份，再发布。', '这边改的。'], [file, 's1', '完。', '那边改的。']]) {
+      await w.text('read', { file: path }, session);
+      assert.equal((await w.text('write', { file: path, edits: [{ old, new: words }] }, session)).written, true);
+    }
+    // 头一个要改名的停住，等另一个也走到改名（没排队时两个都已经核对过了）；排着队的到不了，过一会儿就放行。
+    const { rename: real } = fs.promises;
+    const both = Promise.withResolvers();
+    let arrived = 0;
+    fs.promises.rename = async (from, to) => {
+      if (to === file && (arrived += 1) >= 2) both.resolve();
+      if (to === file) await Promise.race([both.promise, sleep(300)]);
+      return real(from, to);
+    };
+    syncBuiltinESMExports();
+    t.after(() => {
+      fs.promises.rename = real;
+      syncBuiltinESMExports();
+    });
+    const saved = async (id) => (await w.buffer.flush(id), (await w.buffer.snapshot(id)).saved);
+    await Promise.all([own, att].map((id) => waitFor(() => saved(id), '存下了')));
+    assert.match(await readFile(file, 'utf8'), /这边改的。[^]*那边改的。/);
+    // 先存的那一份随后也认出后存的，两边一样。
+    const textIn = async (id) => (await w.buffer.snapshot(id, { checkDisk: true })).documents.find((one) => one.path === 'text/body').data.text;
+    assert.deepEqual([await textIn(own), await textIn(att)], Array(2).fill(await readFile(file, 'utf8')));
+  });
+}
 
 test('上传目录里的不参加接着用，也不进找回', async (t) => {
   const w = await world(t);

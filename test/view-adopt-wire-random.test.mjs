@@ -141,6 +141,18 @@ test('撤销那一批结果不明地放弃了，期间按过的重做照样写�
   assert.deepEqual([gapOf(one.docs()), gapOf(await page.docs())], [240, 240]);
 });
 
+// 这几条里一次请求实际只等 50 毫秒，机器一忙模块写得比它久：到时限的时候，回执还没往回走。
+test('模块写得比一次请求的时限还久，也放弃得了，期间按过的重做照样写进去', { timeout: 30_000 }, async (t) => {
+  const { page, wire, one, abandoned, settled } = await gaveUp(t);
+  wire.slower(200);
+  one.undo();
+  await lands(page, wire, 48, /^发 write$/);
+  redo(one);
+  await abandoned();
+  await settled();
+  assert.deepEqual([gapOf(one.docs()), gapOf(await page.docs())], [240, 240]);
+});
+
 test('放弃之后、读到模块现状之前按重做，照样写进去', { timeout: 30_000 }, async (t) => {
   const { page, wire, one, abandoned, settled } = await gaveUp(t);
   one.undo();
