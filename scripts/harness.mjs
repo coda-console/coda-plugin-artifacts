@@ -219,7 +219,7 @@ const coda = {
 await activate(coda, { heartbeatMs: HEARTBEAT_MS });
 /** 当测试台的会话调一个插件工具（ctx.caller.parent 是会话）。 */
 // 白板的读写在 coda-artifacts/board@1，批注和版本在 coda-artifacts/artifact@1：按操作登记在哪个协议上选。
-const tool = (operation, input) => operations.get(`${operations.has(`${BOARD_KIND} ${operation}`) ? BOARD_KIND : ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, turnId: turns.id } } });
+const tool = (operation, input, session = SESSION) => operations.get(`${operations.has(`${BOARD_KIND} ${operation}`) ? BOARD_KIND : ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session, turnId: turns.id } } });
 
 
 // ---- HTTP ----

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉光标聊天的空白板提示（光标聊天随多人协作裁掉）。将白板编辑器文案改为中文。看旧版本时不提示。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉光标聊天的空白板提示（光标聊天随多人协作裁掉）。将白板编辑器文案改为中文。看旧版本时不提示。助手手上正弄着（虚框画着）时不给起步提示。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The empty board's guidance: one tip about asking the agent, with a small
  * scene acting it out, shown once for the scene's length (plus a moment)
@@ -10,7 +10,7 @@
  */
 
 import { isComposingKey } from '@openartifactsai/ui/keys';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { isApplePlatform } from '../lib/tools.ts';
 import { useAgent } from '../services/agent.ts';
 import { maybeSession } from '../services/session.ts';
@@ -184,6 +184,13 @@ interface EmptyBoardStateProps {
   onShown: () => void;
 }
 
+/** 助手手上正弄着哪一片（哪个会话的都算）。 */
+function useAgentFraming(): boolean {
+  const focus = maybeSession()?.focus;
+  const subscribe = useCallback((changed: () => void) => focus?.onChange(changed) ?? (() => {}), [focus]);
+  return useSyncExternalStore(subscribe, () => (focus?.work?.().length ?? 0) > 0);
+}
+
 /** The tip while the agent can be asked, or the working line while it works. */
 function EmptyBoardState({ fresh, begun, gone, chance, onUp, onShown }: EmptyBoardStateProps) {
   const available = useAgent((state) => state.available);
@@ -191,6 +198,8 @@ function EmptyBoardState({ fresh, begun, gone, chance, onUp, onShown }: EmptyBoa
   const name = useAgent((state) => state.name);
   // The agent claiming ground (a request in hand) ends the tip.
   const claiming = useBoard((state) => (state.board.content.claimed?.length ?? 0) > 0);
+  // 虚框画着时提示收掉（助手已经在弄了），框没了再回来。
+  const framing = useAgentFraming();
   const touch = useCoarsePointer();
   const visible = useDocumentHasBeenVisible();
   useEffect(() => {
@@ -206,7 +215,7 @@ function EmptyBoardState({ fresh, begun, gone, chance, onUp, onShown }: EmptyBoa
   if (!available) return null;
   return (
     <div className="wb-empty">
-      {!(fresh && claiming) && visible ? (
+      {!(fresh && claiming) && !framing && visible ? (
         <EmptyBoardTip touch={touch} name={name} chance={chance} gone={gone || claiming} onUp={onUp} onShown={onShown} />
       ) : null}
     </div>

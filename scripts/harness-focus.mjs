@@ -13,7 +13,7 @@ const LEFT = {
   back: 'void (delete document.hasFocus)',
 };
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply', 'focus-empty'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -826,6 +826,22 @@ export async function focusBoardChecks(h) {
     await until('框收掉', async () => (await ev(WORKED)).rings.length === 0);
     await finger(false);
     return '两句都点得开';
+  });
+  await step('focus-empty', '空白板上圈了一片：起步提示收掉，框收了再回来；别的会话的框也算', async () => {
+    const BLANK = 'focus-blank.board.json';
+    await writeFile(join(h.WORKSPACE, BLANK), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '空的', items: [] }));
+    await go(BLANK);
+    const up = () => ev(`document.querySelectorAll('.wb-empty-tip[data-up]').length`);
+    const rings = async () => (await ev(WORKED)).rings.length;
+    await until('起步提示出来', async () => (await up()) === 1);
+    for (const [who, session] of [['自己', h.SESSION], ['别的会话', h.OTHER]]) {
+      await h.tool('point', { file: BLANK, at: [0, 0, 600, 400], work: true, say: '这里放流程图' }, session);
+      await until(`${who}的虚框画出来`, async () => (await rings()) === 1);
+      await until(`${who}圈着时起步提示收掉`, async () => (await ev(`document.querySelectorAll('.wb-empty-tip').length`)) === 0);
+      await h.tool('point', { file: BLANK, at: [], work: true }, session);
+      await until(`${who}收了框，提示回来`, async () => (await rings()) === 0 && (await up()) === 1);
+    }
+    return '自己的、别的会话的都收得掉、回得来';
   });
   // 后面的步骤接着用示例白板。
   await go('sample.board.json');
