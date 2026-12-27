@@ -52,9 +52,9 @@ export const failLink = (hits, code) => patch('link', (_from, to) => hits(to), c
  */
 export function journal(log, target) {
   const state = { fail: null, tear: null, dead: false, torn: null, accepted: [], rejected: [], renamed: 0 };
-  const original = Object.fromEntries(['appendFile', 'truncate', 'rename', 'writeFile', 'rm', 'open'].map((name) => [name, fs[name]]));
+  const original = Object.fromEntries(['appendFile', 'truncate', 'rename', 'writeFile', 'rm', 'open', 'copyFile', 'utimes'].map((name) => [name, fs[name]]));
   const refuse = (name) => Promise.reject(Object.assign(new Error(`模拟：进程停了，${name} 没做成`), { code: 'EIO' }));
-  for (const name of ['truncate', 'writeFile', 'rm']) {
+  for (const name of ['truncate', 'writeFile', 'rm', 'copyFile', 'utimes']) {
     fs[name] = (...args) => (state.dead ? refuse(name) : original[name](...args));
   }
   // 真落盘（jsonl.mjs 的 settle）要的那一下；只读地打开照旧。

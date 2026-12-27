@@ -1,0 +1,169 @@
+// 大块内容另存的一格：文档里放不下的整块字节，文档里只写编号。只有成品的格式（formats/index.mjs 的 derived）用。见 docs/module-api.md 第 21 节。
+// - 原料 files/<编号>/matter/<sha256>：编号就是内容的哈希。丢了找不回，存的时候等真的落盘。
+// - 算出来的 files/<编号>/made/<madeKey>：编号由「做法、照着哪几块、算法版本」定，同样的算法算出来一样，随时能清、能重算。
+// 都是先写临时文件再改名：看得到的一定是完整的。名字后面带 .part 的是还没交完的。
+import { constants, createReadStream, statSync, unlinkSync } from 'node:fs';
+import { appendFile, copyFile, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { createHash, randomBytes } from 'node:crypto';
+import { join } from 'node:path';
+import { BufferError } from './errors.mjs';
+import { fileDir, sha256 } from './files.mjs';
+import { settle } from './jsonl.mjs';
+
+/** 页面一次最多交多少字节。 */
+export const MAX_PIECE = 1_048_576;
+/** 一块最大多少字节。 */
+export const MAX_MATTER = 268_435_456;
+/** 没用到的原料、没交完的，放多久才清。 */
+export const KEEP_MS = 86_400_000;
+
+const KEY = /^[0-9a-f]{64}$/;
+const KEYS = /[0-9a-f]{64}/g;
+const UPLOAD = /^[0-9A-Za-z-]{8,64}$/;
+const PART = '.part';
+const absent = (error) => (error.code === 'ENOENT' ? null : Promise.reject(error));
+
+/** 算出来的那一块的编号：`how` 做法、`from` 照着哪几块（按先后）、`by` 算法版本。 */
+export const madeKey = ({ how, from, by }) => sha256(JSON.stringify([how, from, by]));
+
+async function hashOf(path) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+export function matterFor(state, { now = Date.now } = {}) {
+  const dirOf = (id, kind) => join(fileDir(state, id), kind);
+  const lines = new Map(); // 还在交的：临时文件 → 排在最后的一下
+  const temp = () => `${randomBytes(12).toString('hex')}${PART}`;
+
+  /** 临时文件就位：落盘、改名。同一个编号已经有了也换上，坏了的那份跟着修好。 */
+  async function place(from, dir, key) {
+    await settle(from);
+    await rename(from, join(dir, key));
+    return key;
+  }
+
+  /** 把 `fill(临时文件)` 写出来的收下；`key` 不给就用内容的哈希。没收成不留临时文件。 */
+  async function take(dir, fill, key) {
+    await mkdir(dir, { recursive: true });
+    const path = join(dir, temp());
+    try {
+      await fill(path);
+      return await place(path, dir, key ?? await hashOf(path));
+    } catch (error) {
+      await rm(path, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+
+  /** 收一块原料，回答编号。已经有的只把日子算新。 */
+  async function put(id, bytes) {
+    const dir = dirOf(id, 'matter');
+    const key = sha256(bytes);
+    if (await hashOf(join(dir, key)).catch(() => null) === key) {
+      const at = new Date(now());
+      await utimes(join(dir, key), at, at);
+      return key;
+    }
+    return take(dir, (path) => writeFile(path, bytes), key);
+  }
+
+  /** 把一个文件整份留一份，回答编号。`cheap`：只在磁盘能写时复制（不占地方、不真的抄）时留，不能就回答 null。 */
+  async function putFile(id, path, { cheap = false } = {}) {
+    const mode = cheap ? constants.COPYFILE_FICLONE_FORCE : constants.COPYFILE_FICLONE;
+    try {
+      return await take(dirOf(id, 'matter'), (to) => copyFile(path, to, mode));
+    } catch (error) {
+      if (cheap && ['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EINVAL', 'ENOTTY'].includes(error.code)) return null;
+      throw error;
+    }
+  }
+
+  /** 收一块算出来的。 */
+  const make = (id, recipe, bytes) => take(dirOf(id, 'made'), (path) => writeFile(path, bytes), madeKey(recipe));
+
+  /**
+   * 页面一片一片交：`upload` 是这一块的临时名字（页面起），`at` 是这一片从第几个字节起。回答 { at }（现在到哪了）；`done` 的那一片收完回答 { key, size }。
+   * `at` 和已经收到的对不上就不收，照样回答 { at }：回答丢了重发的、中途换过进程的，都从那里接着交；0 就是从头来。
+   */
+  function piece(id, { upload, at, done = false }, bytes) {
+    if (typeof upload !== 'string' || !UPLOAD.test(upload)) throw new BufferError('invalid', 'upload 应为 8～64 个字母、数字或横线');
+    if (!Number.isSafeInteger(at) || at < 0) throw new BufferError('invalid', 'at 应为不小于 0 的整数');
+    if (bytes.length > MAX_PIECE) throw new BufferError('too_large', `一次最多交 ${MAX_PIECE} 字节`);
+    if (at + bytes.length > MAX_MATTER) throw new BufferError('too_large', `一块最大 ${MAX_MATTER / 1_048_576} MiB`);
+    const dir = dirOf(id, 'matter');
+    const path = join(dir, `up-${upload}${PART}`);
+    const run = (lines.get(path) ?? Promise.resolve()).then(async () => {
+      const size = await stat(path).then((info) => info.size, absent) ?? 0;
+      if (at !== size) return { at: size };
+      await mkdir(dir, { recursive: true });
+      await appendFile(path, bytes); // 写了一半失败的，下一次照实际的长度接着
+      const end = at + bytes.length;
+      return done ? { key: await place(path, dir, await hashOf(path)), size: end } : { at: end };
+    });
+    const tail = run.then(() => {}, () => {});
+    lines.set(path, tail);
+    tail.then(() => lines.get(path) === tail && lines.delete(path));
+    return run;
+  }
+
+  /** 这一块在哪、多大 { path, size }；没有为 null。 */
+  async function find(id, key) {
+    if (typeof key !== 'string' || !KEY.test(key)) return null;
+    for (const kind of ['matter', 'made']) {
+      const path = join(dirOf(id, kind), key);
+      const info = await stat(path).catch(absent);
+      if (info) return { path, size: info.size };
+    }
+    return null;
+  }
+
+  /** 一块原料的字节，照编号核对过；没有、坏了为 null。 */
+  async function read(id, key) {
+    if (!KEY.test(key)) return null;
+    const bytes = await readFile(join(dirOf(id, 'matter'), key)).catch(absent);
+    return bytes !== null && sha256(bytes) === key ? bytes : null;
+  }
+
+  /** 这几块里没有的。 */
+  async function missing(id, keys) {
+    const found = await Promise.all([...new Set(keys)].map(async (key) => [key, await find(id, key)]));
+    return found.filter(([, one]) => one === null).map(([key]) => key);
+  }
+
+  /**
+   * 清一遍，回答清了几块：算出来的全清；原料和没交完的，放了一天以上、版本记录里从没提过的才清。
+   * 用没用到看版本记录的原文里有没有这个编号，坏掉的行也算提过。`idle()`：这份文件没人开着、也没有在算；每删一个之前都问，中间没有等待。
+   */
+  async function clean(id, idle) {
+    const log = join(fileDir(state, id), 'ops.jsonl');
+    const stamp = () => {
+      const info = statSync(log, { throwIfNoEntry: false });
+      return info ? `${info.size} ${info.mtimeMs}` : '';
+    };
+    if (!idle()) return 0;
+    const before = stamp();
+    const used = new Set((await readFile(log, 'utf8').catch(absent) ?? '').match(KEYS));
+    const spare = [];
+    for (const kind of ['matter', 'made']) {
+      for (const name of await readdir(dirOf(id, kind)).catch(absent) ?? []) {
+        const path = join(dirOf(id, kind), name);
+        const old = (info) => now() - info.mtimeMs >= KEEP_MS;
+        if (kind === 'made' && KEY.test(name)) spare.push([path, () => true]);
+        else if (name.endsWith(PART) || (KEY.test(name) && !used.has(name))) spare.push([path, old]);
+      }
+    }
+    let count = 0;
+    for (const [path, ripe] of spare) {
+      if (!idle() || stamp() !== before) break;
+      const info = statSync(path, { throwIfNoEntry: false });
+      if (!info || !ripe(info)) continue;
+      unlinkSync(path);
+      count += 1;
+    }
+    return count;
+  }
+
+  return { put, putFile, make, piece, find, read, missing, clean };
+}

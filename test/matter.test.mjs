@@ -1,0 +1,165 @@
+// 大块内容另存的一格（plugin/lib/matter.mjs）：存、取、清，和页面用的两条路由。
+import assert from 'node:assert/strict';
+import { mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
+import { createComments } from '../plugin/lib/comments.mjs';
+import { fileDir, sha256, writeMeta } from '../plugin/lib/files.mjs';
+import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { KEEP_MS, MAX_PIECE, madeKey, matterFor } from '../plugin/lib/matter.mjs';
+import { filesHandler } from '../plugin/lib/service.mjs';
+import { failRename, journal } from './support/faults.mjs';
+import { setup, tempDir } from './support/mock-coda.mjs';
+import { textFormat } from './support/text-format.mjs';
+
+const ID = 'a'.repeat(24);
+const bytes = (n, seed = 1) => Buffer.from(Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed) % 251));
+const names = async (state, kind) => (await readdir(join(fileDir(state, ID), kind)).catch(() => [])).sort();
+const always = () => true;
+
+test('原料：编号是内容的哈希，同样的只有一份；坏了的读不出来，再存一遍就好', async () => {
+  const state = await tempDir();
+  const matter = matterFor(state);
+  const one = bytes(5000);
+  const key = await matter.put(ID, one);
+  assert.equal(key, sha256(one));
+  assert.equal(await matter.put(ID, one), key);
+  assert.deepEqual(await names(state, 'matter'), [key]);
+  assert.deepEqual(await matter.read(ID, key), one);
+  const { path, size } = await matter.find(ID, key);
+  assert.equal(size, 5000);
+  await writeFile(path, bytes(5000, 9));
+  assert.equal(await matter.read(ID, key), null);
+  await matter.put(ID, one);
+  assert.deepEqual(await matter.read(ID, key), one);
+  assert.deepEqual(await matter.missing(ID, [key, 'f'.repeat(64), '../meta.json']), ['f'.repeat(64), '../meta.json']);
+});
+
+test('整份留一个文件；算出来的照做法起编号；没存成不留半截', async () => {
+  const state = await tempDir();
+  const matter = matterFor(state);
+  const from = join(await tempDir(), 'x.png');
+  await writeFile(from, bytes(9000));
+  const key = await matter.putFile(ID, from);
+  assert.deepEqual(await matter.read(ID, key), bytes(9000));
+  const recipe = { how: 'blur', from: [key], by: 1 };
+  assert.equal(await matter.make(ID, recipe, bytes(10)), madeKey(recipe));
+  assert.notEqual(madeKey(recipe), madeKey({ ...recipe, by: 2 }));
+  assert.deepEqual(await readFile((await matter.find(ID, madeKey(recipe))).path), bytes(10));
+  const other = bytes(77, 5);
+  const restore = failRename(join(fileDir(state, ID), 'matter', sha256(other)));
+  await assert.rejects(matter.put(ID, other), { code: 'EACCES' });
+  restore();
+  assert.deepEqual(await names(state, 'matter'), [key]);
+  await assert.rejects(matter.putFile(ID, `${from}.none`), { code: 'ENOENT' });
+  assert.deepEqual(await names(state, 'matter'), [key]);
+});
+
+test('只在能写时复制时留：留得成就是原样，留不成回答 null，都不抛', async () => {
+  const state = await tempDir();
+  const from = join(state, 'x.png');
+  await writeFile(from, bytes(9000));
+  const key = await matterFor(state).putFile(ID, from, { cheap: true });
+  if (key === null) assert.deepEqual(await names(state, 'matter'), []);
+  else assert.equal(key, sha256(bytes(9000)));
+});
+
+test('一片一片交：对不上位置的不收、说出现在到哪；换了进程接着交；两片同时来只收一片', async () => {
+  const state = await tempDir();
+  const whole = bytes(2500);
+  const matter = matterFor(state);
+  const upload = 'u-1234567';
+  assert.deepEqual(await matter.piece(ID, { upload, at: 0 }, whole.subarray(0, 1000)), { at: 1000 });
+  assert.deepEqual(await matter.piece(ID, { upload, at: 0 }, whole.subarray(0, 1000)), { at: 1000 }, '重发的不写第二遍');
+  const answers = await Promise.all([0, 1].map(() => matter.piece(ID, { upload, at: 1000 }, whole.subarray(1000, 2000))));
+  assert.deepEqual(answers, [{ at: 2000 }, { at: 2000 }]);
+  assert.deepEqual(await matterFor(state).piece(ID, { upload, at: 2000, done: true }, whole.subarray(2000)), { key: sha256(whole), size: 2500 });
+  assert.deepEqual(await names(state, 'matter'), [sha256(whole)]);
+  assert.deepEqual(await matter.piece(ID, { upload, at: 2000, done: true }, whole.subarray(2000)), { at: 0 }, '回答丢了再来：从头交');
+});
+
+test('清：没人开着才清；算出来的全清；原料要满一天、记录里从没提过，坏行里的也算提过', async () => {
+  const state = await tempDir();
+  const day = Date.now() + KEEP_MS + 1000;
+  const matter = matterFor(state);
+  const later = matterFor(state, { now: () => day });
+  const [used, torn, spare] = await Promise.all([1, 2, 3].map((seed) => matter.put(ID, bytes(100, seed))));
+  await matter.make(ID, { how: 'x', from: [], by: 1 }, bytes(5));
+  await matter.piece(ID, { upload: 'unfinished', at: 0 }, bytes(10));
+  const log = join(fileDir(state, ID), 'ops.jsonl');
+  await writeFile(log, `${JSON.stringify({ after: { key: used } })}\n{"after":{"key":"${torn}"`);
+  assert.equal(await later.clean(ID, () => false), 0);
+  assert.equal((await names(state, 'made')).length, 1);
+  assert.equal(await matter.clean(ID, always), 1, '不到一天只清算出来的');
+  assert.equal((await names(state, 'matter')).length, 4);
+  const fresh = await matter.put(ID, bytes(100, 4));
+  const at = new Date(day);
+  await utimes((await matter.find(ID, fresh)).path, at, at);
+  assert.equal(await later.clean(ID, always), 2);
+  assert.deepEqual(await names(state, 'matter'), [used, torn, fresh].sort());
+  assert.equal((await names(state, 'matter')).includes(spare), false);
+});
+
+test('清到一半有人打开、记录又写过：马上停手', async () => {
+  const state = await tempDir();
+  const later = matterFor(state, { now: () => Date.now() + KEEP_MS + 1000 });
+  for (const seed of [1, 2, 3]) await later.put(ID, bytes(100, seed));
+  const old = new Date(0);
+  for (const name of await names(state, 'matter')) await utimes(join(fileDir(state, ID), 'matter', name), old, old);
+  let asked = 0;
+  assert.equal(await later.clean(ID, () => (asked += 1) < 3), 1);
+  const log = join(fileDir(state, ID), 'ops.jsonl');
+  let turn = 0;
+  const { writeFileSync } = await import('node:fs');
+  assert.equal(await later.clean(ID, () => { if ((turn += 1) === 2) writeFileSync(log, '{}\n'); return true; }), 0);
+  assert.equal((await names(state, 'matter')).length, 2);
+});
+
+test('进程停在任何一步：看得到的都是完整的', async () => {
+  const state = await tempDir();
+  const seen = journal('', '');
+  try {
+    const matter = matterFor(state);
+    const key = await matter.put(ID, bytes(100));
+    seen.state.dead = true;
+    await assert.rejects(matter.put(ID, bytes(100, 2)));
+    await assert.rejects(matter.piece(ID, { upload: 'uploading', at: 0 }, bytes(5)));
+    assert.deepEqual(await names(state, 'matter'), [key]);
+  } finally {
+    seen.restore();
+  }
+});
+
+test('路由：交、取；只有成品的格式有；不是编号的、太大的不收；取回来的不缓存、不当网页', async (t) => {
+  t.after(registerFormat({ ...textFormat, name: 'pic', extensions: ['.fake.pic'], derived: true }));
+  const env = await setup();
+  const buffer = createBuffer({ host: env.mock.host, state: env.state });
+  t.after(() => buffer.close());
+  const handler = filesHandler(buffer, createComments({ host: env.mock.host, state: env.state, buffer }), env.state);
+  const call = (method, path, body) => handler(new Request(`http://module${path}`, { method, body }), { signal: new AbortController().signal });
+  const at = async (path) => {
+    const id = sha256(path).slice(0, 24);
+    await mkdir(fileDir(env.state, id), { recursive: true });
+    await writeMeta(env.state, { id, project: null, checkout: '/x', path, hash: null });
+    return id;
+  };
+  const id = await at('a.fake.pic');
+  const board = await at('a.board.json');
+  const whole = bytes(MAX_PIECE + 10);
+  const first = await call('POST', `/files/${id}/matter?upload=abcdefgh&at=0`, whole.subarray(0, MAX_PIECE));
+  assert.deepEqual(await first.json(), { at: MAX_PIECE });
+  const { key, size } = await (await call('POST', `/files/${id}/matter?upload=abcdefgh&at=${MAX_PIECE}&done=1`, whole.subarray(MAX_PIECE))).json();
+  assert.deepEqual([key, size], [sha256(whole), whole.length]);
+  const got = await call('GET', `/files/${id}/matter/${key}`);
+  assert.deepEqual(Buffer.from(await got.arrayBuffer()), whole);
+  assert.deepEqual(['content-type', 'cache-control', 'x-content-type-options', 'content-security-policy'].map((name) => got.headers.get(name)), ['application/octet-stream', 'no-store', 'nosniff', 'sandbox']);
+  const status = async (...args) => (await call(...args)).status;
+  assert.equal(await status('POST', `/files/${id}/matter?upload=abcdefgh&at=0`, bytes(MAX_PIECE + 1)), 413);
+  assert.equal(await status('POST', `/files/${id}/matter?upload=../../x12&at=0`, bytes(1)), 400);
+  assert.equal(await status('POST', `/files/${id}/matter?upload=abcdefgh&at=-1`, bytes(1)), 400);
+  assert.equal(await status('POST', `/files/${id}/matter?upload=abcdefgh`, bytes(1)), 400);
+  for (const name of ['f'.repeat(64), '..%2Fmeta.json', 'meta.json', '']) assert.equal(await status('GET', `/files/${id}/matter/${name}`), 404);
+  assert.equal(await status('POST', `/files/${board}/matter?upload=abcdefgh&at=0`, bytes(1)), 404);
+  assert.equal(await stat(join(fileDir(env.state, board), 'matter')).catch(() => null), null);
+});
