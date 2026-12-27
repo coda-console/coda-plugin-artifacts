@@ -229,7 +229,9 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     for (const thread of threads) {
       if (!bubbled(thread, text) || thread.messages.length === 0 || (thread.status !== 'open' && !showResolved && thread.id !== active)) continue;
       const agent = thread.messages[0]!.author.kind === 'agent';
-      put(thread.id, nowOf(thread.anchor), agent ? '' : '我', [agent ? 'agent' : 'person', thread.id === active && 'open', thread.status !== 'open' && 'resolved']);
+      // 助手问的还没人答：和文档、白板一样画问号。
+      const asking = thread.status === 'open' && thread.mark?.choices !== undefined && !thread.messages.some((one) => one.author.kind === 'person');
+      put(thread.id, nowOf(thread.anchor), agent ? '' : '我', [agent ? 'agent' : 'person', asking && 'ask', thread.id === active && 'open', thread.status !== 'open' && 'resolved']);
     }
     for (const anchor of parked(store.getState())) put(DRAFT + anchor, nowOf(anchor), '', ['draft']);
     return marks;

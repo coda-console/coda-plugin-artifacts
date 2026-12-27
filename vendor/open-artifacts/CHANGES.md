@@ -21,7 +21,8 @@
 | `editor-kit/src/collab/CommentViews.tsx` | 卡片里的现成答法；没人答过的问题，图钉里画问号；这种线程的回复只能发出去。 |
 | `editor-kit/src/collab/cds/comment-composer.tsx` | 加 `only`：不给「先记下」。 |
 | `editor-kit/src/collab/cds/{comments.css,comments-css.ts}` | 现成答法的样子。 |
-| `markdown-editor/src/RemarksView.tsx` | 页边标记：没人答过的问题画问号（网页用的同一份）。 |
+| `markdown-editor/src/RemarksView.tsx` | 页边标记：没人答过的问题画问号。 |
+| `html-editor/src/{remarks,skin}.ts` | 网页的标记画在框里，是另一套：没人答过的问题同样画问号。 |
 
 ## 2026-12-28：助手标出正在改的那一片
 
