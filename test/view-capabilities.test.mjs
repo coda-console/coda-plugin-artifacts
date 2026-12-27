@@ -223,3 +223,21 @@ test('网页卡片起跑：说清是哪个文件，记到了把服务的地址�
   assert.deepEqual(await frames.start({ ...run, turn: 3 }, () => true), { go: true, url: '' }, '等过了头：照说可以跑，不再去要地址');
   assert.equal(asked.length, 1);
 });
+
+test('回一个已经处理掉的问题，模块回 409：抛出来的错认得出是 conflict，话是模块那一句', async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = real;
+  });
+  const said = '这个问题已经处理过了，要答先重新打开';
+  const asked = [];
+  globalThis.fetch = async (url, options) => {
+    if (!String(url).endsWith('/comments/reply')) return Response.json({ threads: [] });
+    asked.push(JSON.parse(options.body).choice);
+    return Response.json({ error: { code: 'conflict', message: said } }, { status: 409 });
+  };
+  const view = connectComments({ id: 'f', session: 's1' });
+  t.after(view.close);
+  await assert.rejects(view.capability.reply('t1', '好', { choice: true }), { name: 'ArtifactError', code: 'conflict', message: said });
+  assert.deepEqual(asked, [true]);
+});
