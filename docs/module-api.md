@@ -758,6 +758,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
   | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent?, look? }]`（`look` 见「说一句时网页上的样子」）。盘上人写的那几句另可带 `operation`（见下「写一句的编号」），不给出去。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
 
+  - `mark`（线程字段，可选）：`{ session, id?, say?, choices?, at? }`。这条批注要交给 `session`，不论人选着谁；它收不到了（归档、换了目录）才交给选中的，投递记录上另记 `instead`。`choices` 是助手问的那句给的现成答法：`reply` 带 `choice: true` 时只收其中一个、且只在还没人答过时收。人回画面上那句话时，`create` 带 `mark: { id, session, say? }`，`say` 是那句话原文（最多 200 字），信里写「你在这里写过：“…”」。旧版插件读到它原样留着。
   - `wants: 'panel'`（线程字段）：人开这条批注时要的是一块能自己调的面板。只有 `create` 的请求能带（别的值 `invalid`），记在线程上、不在 `location` 里，挪图钉、回复都不丢；旧批注没有就是没要。能收面板的格式，交给助手的信在这一条的锚点后面多一行「人想要一块能自己调的面板」，这条批注上有了面板就不再说。
 
 - 上限：一块白板（文案里的「白板」取文件格式适配器的 `labels.file`）500 个线程，一个线程 500 条；一条批注最多 4096 字节（同 OA 编辑器的 `COMMENT_TEXT_BYTES`）；`anchor`、`label`、`detail` 最多 4096 字，`location` 的 JSON 最多 4096 字。超了报 `invalid`。
@@ -1944,7 +1945,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `GET /files/<编号>/events?…&view=<画面>` | — | 事件流照旧。`view` 是画面自己起的编号（字母、数字、`_`、`-`，最长 64），在回答之前就登记。同一个画面可以同时有几条流，全断了才算断开。不带它的（旧版插件留下的页面）照常收事件，只是焦点不认识它 |
 | `POST /files/<编号>/focus` | `{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected? }` | `{ rev }`。`n` 是这个画面第几次报，比记着的小的不算；`idle` 是看的、选的有多少毫秒没变；`visible` 是页面在不在眼前；`version`：看着的、选着的照的是第几版，说不准不带；`old`：正看着旧版本；`trying`：正套着哪块面板的效果；`blank`：这会儿圈不出来的缘故（网页没在跑）。`seeing`、`selected` 的样子由格式定，合计不超过 16384 字：宿主先截短（见「编辑器怎么接」）；还是超了的不拒绝，丢掉 `seeing`，选中的也收不下就记成不知道选着什么，不留着上一次的 |
 | 同上 | `{ view, n, gone: true }` | 人关掉、换文件：当场不算了 |
-| `GET /files/<编号>/focus` | — | `{ rev, point }`。`point`：`{ id, session, over, say, spots: [{ anchor, label, location }] }`，没有为 null；`over` 表示顶掉过别的会话指的；一处的三个键照批注线程 |
+| `GET /files/<编号>/focus` | — | `{ rev, point, work }`。`point`：`{ id, session, over, say, spots: [{ anchor, label, location }] }`，没有为 null；`over` 表示顶掉过别的会话指的；一处的三个键照批注线程。`work`：手上正弄着的几片 `[{ id, session, say, spots, anchor?, area?, ids? }]`，`anchor` 是回这一句时批注落的地方（和一处同形，只在它不是第一处时给） |
 | `POST /files/<编号>/focus/clear` | `{ point }` | `{ rev }`。人收掉；编号对不上就不动 |
 
 变了只推 `{ type: 'focus', rev }`，画面再去取：事件在重连后会补发，带着内容推的话，收掉的会又亮起来。
@@ -1954,11 +1955,13 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 - **人的焦点**：画面断开留 5 分钟，标 `away`；说了 `gone` 的当场没。位置和它照的那一版是一对，模块只拿报来的 `version` 那一版解释，连着、断开都一样；画面换上了新的一版会自己补报。`ago` 从 `idle` 换算，补报、重连后重报、切到后台都不算动过。
 - **助手指的**，满足一条就收：人在任一个画面收掉；助手用 `at: []` 收掉自己指的；后指的顶掉（不回来）；哪一处的内容被改了收掉哪一处，谁改的都算，一处不剩就整个没（`spotAfter`：适配器的 `anchorPaths` 说在哪个文档，`anchorTouched` 说碰没碰到，没碰到的跟着挪）；最后一个画面断开满 10 秒（断着时又来指，从那一刻重新算）；在人眼前亮满 30 分钟（页面不在眼前、在看旧版本、正套着效果时没画出来，不算；原样再指一次从头算）。
 
+- **手上正弄着的**（`point` 带 `work`）：每份文件每个会话一块。同一轮里又圈同一处还是那一块，换一处是挪过去。里面改了不收，跟着走。满足一条就收：这个会话的这一轮结束（模块盯着宿主的会话名单，`coda.watch('threads')`，发起调用的轮次取 `ctx.caller.parent.turnId`；会话归档、从名单里没了也算）；助手用 `at: []` 带 `work` 收掉；圈的那几样全删了；圈的时候就拿不到轮次的，满 10 分钟。人收不掉它。模块重启就没了。
+
 ### 工具
 
 - `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。正试着一块面板的效果时也没有 `version`，另带一句 `note`：「正在试「…」的效果，画面不是任何一版」；文档这时没有 `seeing`、`selected`。白板的编号没全列出来时，`seeing`、`selected` 里的 `more` 是还有几个没列。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
-- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say? }` → `{ file, shown, views }`。`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。白板还认 `<元素>/layers/<层>`（见「指着几个字、一格的位置」）。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
+- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say?, work?, choices? }` → `{ file, shown, views }`。`work: true` 是圈一片在改的，回答 `{ file, framed, shown }`，白板的 `at` 还能给一块空地 `[x,y,w,h]`。`choices`（1～4 个、每个 20 字）是问一句：不亮画面，钉成一条带 `mark: { session, choices, at }` 的批注，`say` 最多 200 字，回答 `{ file, thread }`；同一会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它。`work` 和 `choices` 只给一个。以下说的是指给人看那一种：`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。白板还认 `<元素>/layers/<层>`（见「指着几个字、一格的位置」）。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
 
 ### 编辑器怎么接
 
@@ -1998,6 +2001,8 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `tail(spot, n)` 可选 | 那一段末尾空着的地方，放得下就把那句话放那里 |
 | `typing()` 可选 | 正打字的那一行、那一格，那句话不压它 |
 | `vertical` 可选 | 上下排的内容：看不见的只分上下，那句话先往下贴 |
+
+那句话是一颗按钮：点它发一个 `ca-reply-mark`（`document` 上，`{ mark: { id, session, say? }, spot }`），批注的控制器接着：回过同一句的开原来那条，没回过的在 `spot` 那里起一句草稿（适配器的 `marked(spot, framed)`，没给就用 `parse(spot.anchor)`）。手上正弄着的画法是 `createWorking(focus, surface)`，`surface` 少几样（`frame`、`layer`、`box`、`go`、`vertical?`、`hidden`），宿主的 `focus.work()` 给要画的几片。
 
 内容动了、`hidden()` 变了都叫 `moved()`。Esc 由编辑器自己的次序决定，轮到没有别的可退时叫 `dismiss()`，回答收掉了没有（一处都认不出、什么也没画时不收，回答没有）。被改到的那一处由模块收，编辑器不判断。
 
