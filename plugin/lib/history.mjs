@@ -123,7 +123,8 @@ const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && A
 // { versions：写完整的批，按 v 排序（同一个 v 有几批写完整的，极少：报了失败其实写进去了，取文件里靠后的）,
 //   written：最后一个写回标记 { hash, v }，没有为 null；disk：那个标记之后记的外部改动的文件样子；
 //   intent：还说不准写成了没有的那次写回 { v, hash, from, temp?, was? }（from 是写之前磁盘的字节哈希或 null），没有为 null；
-//   prints：字节哈希 → 版本：写回标记和「打算写」说过的，几版写出来一样的取最新的。只答「这份字节是照哪一版写的」，写没写成过不管 }。
+//   prints：字节哈希 → 版本：写回标记和「打算写」说过的，几版写出来一样的取最新的。只答「这份字节是照哪一版写的」，
+//   写没写成过、那一版还读不读得出来都不管 }。
 async function readBatches(state, id) {
   const path = join(fileDir(state, id), 'ops.jsonl');
   const info = await stat(path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
@@ -200,7 +201,7 @@ async function readBatches(state, id) {
     versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), ...(isWriteId(first.writeId) && !superseded ? { writeId: first.writeId } : {}), entries });
   }
   const prints = new Map();
-  for (const [hash, v] of said) if (versions.has(v) && v > (prints.get(hash) ?? 0)) prints.set(hash, v);
+  for (const [hash, v] of said) if (hash !== '' && v > (prints.get(hash) ?? 0)) prints.set(hash, v);
   const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded), carried, prints };
   logs.delete(path);
   logs.set(path, { size: info.size, mtimeMs: info.mtimeMs, result });

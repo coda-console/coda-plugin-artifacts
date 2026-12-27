@@ -36,6 +36,8 @@ import { changedPaths } from './changed-paths.mjs';
 import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, carryKept, findKept, findPredecessor } from './carry.mjs';
+import { derivedBoard } from './derived.mjs';
+import { matterFor } from './matter.mjs';
 import { fits } from './text/spans.mjs';
 import { inLine } from './turns.mjs';
 
@@ -126,9 +128,10 @@ function checkWrites(writes, format) {
  * keepEvents、keepEventBytes 每个文件留多少条、多少字节的事件供重连补发（哪个先到算哪个；单条超过字节上限的不留，重连收到 reset）；
  * keepReceiptBytes 每个文件的写回执里文档最多占多少字节，超了把旧回执里版本记录读得回来的文档丢掉，重交时再读。
  * quietMs、quietLimitMs、clock：等文件静下来用的两个时长和计时器（测试给手动的）。
+ * matter、derived：只有成品的格式用（derived.mjs）：大块内容的存取，和它的几个时长。
  * carrying：接上一份的记录时，每一步做之前叫一声（见 carry.mjs 的 step；测试在那里断开、夹别的事）。
  */
-export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, carrying, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
+export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, carrying, matter = matterFor(state), derived = {}, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
   const rebuildable = new WeakMap(); // 写回执 → 它的文档里版本记录读得回来的路径（这一批在版本里改了的）
   const loaded = new Map(); // 文件编号 → Promise<Board>
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号, { closing })
@@ -237,9 +240,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     if (format.partialReads && text !== null && sha256(text) !== meta.hash && await unwritten(id, format)) ({ text, key } = await readQuiet(absolute, format.decode));
     if (text === null) throw new BufferError('not_found', `文件不存在：${meta.path}`);
     const parsed = format.parse(text);
-    const done = await carryOn(meta, text, take);
+    const done = format.derived ? false : await carryOn(meta, text, take);
     if (take) take.done = done;
-    const one = new Board({ meta, format, absolute, dir, name, parsed, hash: sha256(text) });
+    const one = new (format.derived ? Derived : Board)({ meta, format, absolute, dir, name, parsed, hash: sha256(text) });
     one.seenKey = key;
     await one.recover(text);
     if (meta.hash !== one.diskHash) await writeMeta(state, { ...meta, hash: one.diskHash });
@@ -943,8 +946,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 追加到 ops.jsonl（jsonl.mjs：排队、失败截回、半行补分隔）；失败就抛出，调用方决定怎么办。版本号只在记上之后才前进。
     // 大字段先存进 blob（blobs.mjs），都落盘了才追加引用它们的行；blob 写不了同样抛出，这几行不追加。
-    // `advance` 为 false 时版本号由调用方前进（和内存里的文档放在同一步，别人读快照时不会拿到新版本号配旧内容）。
-    async record(entries, { advance = true } = {}) {
+    // `advance` 为 false 时版本号由调用方前进（和内存里的文档放在同一步，别人读快照时不会拿到新版本号配旧内容）。`durable`：等真的落盘（jsonl.mjs）。
+    async record(entries, { advance = true, durable = false } = {}) {
       // 还没记上的写回标记跟着这次追加补上，排在那之后的行（尤其是外部改动的 disk 行）前面：载入时靠这个先后。
       const mark = this.unrecordedMark();
       if (mark) entries = entries.toSpliced(entries.indexOf(mark.after) + 1, 0, { type: WRITTEN, hash: mark.hash, v: mark.v });
@@ -971,7 +974,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       }
       // 不止一行的追加每行带上它的编号和行数：只写进了一部分的整次不算（history.mjs）。
       const a = lines.length > 1 ? randomBytes(6).toString('hex') : null;
-      await appendLines(join(fileDir(state, this.id), 'ops.jsonl'), a === null ? lines : lines.map((line) => ({ ...line, a, an: lines.length })));
+      await appendLines(join(fileDir(state, this.id), 'ops.jsonl'), a === null ? lines : lines.map((line) => ({ ...line, a, an: lines.length })), { durable });
       if (mark) this.lastMark = { hash: mark.hash, v: mark.v };
       if (advance) this.advance(entries);
     }
@@ -1192,6 +1195,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       }
       // 软锁：助手的写入、恢复、采纳方案的提交不能改、换、删当前锁着的元素（只加锁、解锁的除外）；人的写入不受限。放在规整之后，连带被改的也算。
       if (strict) this.checkLocks(next, writes);
+      if (this.format.derived) await this.admit(next);
       // 归属的批每一行带 item（推断的另带 inferred）和同一个 at：版本记录据此知道这个版本属于哪个条目、什么时候。
       const at = new Date().toISOString();
       const attribution = (actor === 'agent' || operation?.proposal) && item ? { item, ...(inferred ? { inferred: true } : {}) } : null;
@@ -1731,6 +1735,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
+  const Derived = derivedBoard(Board, { state, matter, clock, identityOf, sameFile, documentHash, ...derived });
+
   /**
    * 校验、登记并载入一个文件（`only`：只收这个格式；`within`：要还在这个工作目录里，见 locateFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
    * 视图启动是 /open 再 /snapshot，这样第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）。/snapshot 本身每次请求都要，不在每次读时核对。
@@ -1752,7 +1758,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     recorded: live(async ({ session, path }) => {
       const waiting = async () => {
         const meta = await locateFile(host, state, { session, path });
-        return !loaded.has(meta.id) && Boolean((await findPredecessor(state, meta, await textOf(meta)))?.auto);
+        return !loaded.has(meta.id) && !formatOf(meta.path).derived && Boolean((await findPredecessor(state, meta, await textOf(meta)))?.auto);
       };
       if (await waiting().catch(() => false)) await open({ session, path });
       return registeredFile(host, state, { session, path });
@@ -1834,7 +1840,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      * （docs/module-api.md 第 17 节）。
      */
     predecessor: live(async (id) => {
-      const { meta } = await board(id);
+      const { meta, format } = await board(id);
+      if (format.derived) return null;
       const found = await findPredecessor(state, meta, await textOf(meta));
       return found && { from: found.from, threads: found.threads, versions: found.versions };
     }),
@@ -1845,6 +1852,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     carry: live(async (id, from) => {
       if (typeof from !== 'string') throw new BufferError('invalid', '没说接哪一份');
       const one = await board(id);
+      if (one.format.derived) throw new BufferError('conflict', CHANGED);
       await one.flush();
       const done = await one.enqueue(async () => {
         await one.retryLog();

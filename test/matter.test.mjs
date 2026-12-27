@@ -40,8 +40,10 @@ test('整份留一个文件；算出来的照做法起编号；没存成不留�
   const state = await tempDir();
   const matter = matterFor(state);
   const from = join(await tempDir(), 'x.png');
-  await writeFile(from, bytes(9000));
+  await writeFile(from, bytes(9000), { mode: 0o444 });
+  await utimes(from, new Date(0), new Date(0));
   const key = await matter.putFile(ID, from);
+  assert.ok(Date.now() - (await stat((await matter.find(ID, key)).path)).mtimeMs < 60_000, '日子从留的时候算');
   assert.deepEqual(await matter.read(ID, key), bytes(9000));
   const recipe = { how: 'blur', from: [key], by: 1 };
   assert.equal(await matter.make(ID, recipe, bytes(10)), madeKey(recipe));
@@ -61,6 +63,7 @@ test('只在能写时复制时留：留得成就是原样，留不成回答 null
   const from = join(state, 'x.png');
   await writeFile(from, bytes(9000));
   const key = await matterFor(state).putFile(ID, from, { cheap: true });
+  if (process.platform === 'darwin') assert.notEqual(key, null, '这里的盘都是 APFS');
   if (key === null) assert.deepEqual(await names(state, 'matter'), []);
   else assert.equal(key, sha256(bytes(9000)));
 });

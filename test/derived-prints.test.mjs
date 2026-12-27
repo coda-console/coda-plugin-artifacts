@@ -36,10 +36,10 @@ test('几版写出来一样：认最新的那一版，和行的先后无关', as
   assert.deepEqual(await printsOf([...batch(1), written('同', 1), ...batch(2), writing('同', 2), nothing, ...batch(3), written('别', 3), written('同', 1)]), { 同: 2, 别: 3 });
 });
 
-test('只写进了一部分的追加、没有写完整的那一版，都不算数', async () => {
+test('只写进了一部分的追加不算数；那一版自己缺了也照样说得出是哪一版：不许当成没见过', async () => {
   assert.deepEqual(await printsOf([
     ...batch(1), written('一', 1),
     { ...written('半', 1), a: 'x', an: 2 },
     ...batch(2, 2).slice(0, 1), writing('二', 2),
-  ]), { 一: 1 });
+  ]), { 一: 1, 二: 2 });
 });

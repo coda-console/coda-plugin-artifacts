@@ -2,10 +2,12 @@
 // - 原料 files/<编号>/matter/<sha256>：编号就是内容的哈希。丢了找不回，存的时候等真的落盘。
 // - 算出来的 files/<编号>/made/<madeKey>：编号由「做法、照着哪几块、算法版本」定，同样的算法算出来一样，随时能清、能重算。
 // 都是先写临时文件再改名：看得到的一定是完整的。名字后面带 .part 的是还没交完的。
+import { execFile } from 'node:child_process';
 import { constants, createReadStream, statSync, unlinkSync } from 'node:fs';
-import { appendFile, copyFile, mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, statfs, utimes, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { promisify } from 'node:util';
 import { BufferError } from './errors.mjs';
 import { fileDir, sha256 } from './files.mjs';
 import { settle } from './jsonl.mjs';
@@ -25,6 +27,25 @@ const absent = (error) => (error.code === 'ENOENT' ? null : Promise.reject(error
 
 /** 算出来的那一块的编号：`how` 做法、`from` 照着哪几块（按先后）、`by` 算法版本。 */
 export const madeKey = ({ how, from, by }) => sha256(JSON.stringify([how, from, by]));
+
+const APFS = 26; // statfs 的类型号
+
+/**
+ * 写时复制：不占地方、不真的抄。做不到（系统、磁盘不支持，不在一块盘上）回答 false。
+ * macOS 上 Node 的 copyFile 不做这件事（FICLONE_FORCE 回 ENOSYS，FICLONE 是真抄一份），用系统的 cp -c；它做不到时会悄悄改成真抄，所以先看是不是同一块 APFS。
+ */
+async function clone(from, to) {
+  if (process.platform === 'darwin') {
+    const dir = dirname(to);
+    const [one, other, { type }] = await Promise.all([stat(from), stat(dir), statfs(dir)]);
+    if (one.dev !== other.dev || type !== APFS) return false;
+    await promisify(execFile)('/bin/cp', ['-c', from, to]);
+  } else {
+    const done = await copyFile(from, to, constants.COPYFILE_FICLONE_FORCE).then(() => true, (error) => (error.code === 'ENOENT' ? Promise.reject(error) : false));
+    if (!done) return false;
+  }
+  return true;
+}
 
 async function hashOf(path) {
   const hash = createHash('sha256');
@@ -71,13 +92,17 @@ export function matterFor(state, { now = Date.now } = {}) {
 
   /** 把一个文件整份留一份，回答编号。`cheap`：只在磁盘能写时复制（不占地方、不真的抄）时留，不能就回答 null。 */
   async function putFile(id, path, { cheap = false } = {}) {
-    const mode = cheap ? constants.COPYFILE_FICLONE_FORCE : constants.COPYFILE_FICLONE;
-    try {
-      return await take(dirOf(id, 'matter'), (to) => copyFile(path, to, mode));
-    } catch (error) {
-      if (cheap && ['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV', 'EINVAL', 'ENOTTY'].includes(error.code)) return null;
-      throw error;
-    }
+    const no = new Error('不能写时复制');
+    return take(dirOf(id, 'matter'), async (to) => {
+      if (!(await clone(path, to))) {
+        if (cheap) throw no;
+        await copyFile(path, to);
+      }
+      // 复制会连只读、修改时间一起带过来：要能落盘、改名换上，日子从现在算。
+      await chmod(to, 0o600);
+      const at = new Date(now());
+      await utimes(to, at, at);
+    }).catch((error) => (error === no ? null : Promise.reject(error)));
   }
 
   /** 收一块算出来的。 */
