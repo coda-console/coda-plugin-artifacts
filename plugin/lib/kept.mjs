@@ -1,8 +1,9 @@
 // 网页自己记住的东西（localStorage、boardEmbed），一份文件一个 kept.json，说明见 docs/module-api.md 第 20 节。
 //
 // { v: 1, cleared, at, items: [[名字, 值]…], state? }
-// - items 是 localStorage，state 是 boardEmbed 存的那一份（JSON 文字）；cleared 是清过几次。
+// - items 是 localStorage，state 是 boardEmbed 存的那一份（JSON 文字）；cleared 是第几本：清掉、撤销、整本换过都加一。
 // - 按项合：谁后存到算谁的，别的项都留。清掉写一份空的、cleared 加一，不删文件：拿着旧值的画面来存时对不上，不收。
+// - 清掉、撤销都是「换一本」，照的是第几本写在请求里。清掉的那一份只留在内存里等着撤销，不写盘：人点了清掉，盘上就该没有。
 // - 坏了的当没有，下次整份重写；v 不认识的（以后的版本写的）也当没有，但不写，免得降级时毁掉；一时读不出的报 unavailable，不写。
 // - 单独一个文件：和批注、版本、方案放在一起的话，人拨一下就会让接续作废（carry.mjs 的 marksOf）。
 // 里面是人在网页里填的，是明文；不进版本记录，不进诊断。
@@ -88,11 +89,16 @@ export function keptForAgent({ items, state, over }) {
   };
 }
 
+const checkedBook = (cleared) => {
+  if (!Number.isInteger(cleared)) throw new BufferError('invalid', 'cleared 应为整数');
+  return cleared;
+};
+
 function checked({ view, n, cleared, set = [], drop = [], state, over }) {
   const bad = (what) => { throw new BufferError('invalid', what); };
   if (!isText(view) || view === '' || view.length > 64) bad('view 应为画面的编号');
   if (!Number.isInteger(n)) bad('n 应为整数');
-  if (!Number.isInteger(cleared)) bad('cleared 应为整数');
+  checkedBook(cleared);
   if (!Array.isArray(set) || !set.every(isPair)) bad('set 应为 [名字, 值] 的数组，都是字');
   if (!Array.isArray(drop) || !drop.every(isText)) bad('drop 应为名字的数组');
   if (state !== undefined && state !== null && !(isText(state) && state.length <= MAX_STATE)) bad(`state 应为最长 ${MAX_STATE} 个字的 JSON 文字，或 null`);
@@ -101,7 +107,9 @@ function checked({ view, n, cleared, set = [], drop = [], state, over }) {
 
 export function createKept({ state, buffer }) {
   const queues = new Map();
-  const files = new Map(); // 文件编号 → { views: Map(画面 → 最后一批 { n, said（那次的回答） }), over }，只在内存里
+  // 文件编号 → { views: Map(画面 → 最后一批 { n, said（那次的回答） }), over, was, backs }，只在内存里。
+  // was：最后一次清掉的那一份 { cleared（清出来的是第几本）, items, state }；backs：撤销过的，清出来的那一本 → 放回去以后是第几本。
+  const files = new Map();
   let rev = Date.now(); // 只往前走，进程换了也不倒退：页面据此认出比自己刚存的还早的一份
 
   const enqueue = (id, task) => {
@@ -113,7 +121,7 @@ export function createKept({ state, buffer }) {
   };
   buffer.onRelease?.((id) => files.delete(id));
   const about = (id) => {
-    if (!files.has(id)) files.set(id, { views: new Map(), over: false });
+    if (!files.has(id)) files.set(id, { views: new Map(), over: false, was: null, backs: new Map() });
     return files.get(id);
   };
   const check = async (id) => {
@@ -170,14 +178,42 @@ export function createKept({ state, buffer }) {
         return said;
       });
     },
-    /** 清掉。回答 { rev, cleared }。 */
-    async clear(id, { view } = {}) {
+    /**
+     * 清掉第 `cleared` 本，回答 { rev, cleared（清出来的是第几本） }。实际清掉的那一份留着，给 undo。
+     * 画面没听到回答会原样再来：照的是更早的一本，而现在这一本就是清出来的（进程换过、不记得了的，看它是不是空的），照样回答清成了，不再清一遍。
+     * 别的对不上（撤销过、整本换过）带 stale，什么都不动。
+     */
+    async clear(id, { view, cleared }) {
       await check(id);
+      checkedBook(cleared);
       return enqueue(id, async () => {
         const { now, put } = await readNow(id);
+        const one = about(id);
+        if (now.cleared !== cleared) return { rev, cleared: now.cleared, ...(cleared < now.cleared && (one.was?.cleared === now.cleared || isEmpty(now)) ? {} : { stale: true }) };
         const next = blank(now.cleared + 1);
         await put(next, isText(view) ? view : null);
-        about(id).over = false;
+        one.was = { cleared: next.cleared, items: now.items, state: now.state };
+        one.backs.delete(next.cleared);
+        one.over = false;
+        return { rev, cleared: next.cleared };
+      });
+    },
+    /**
+     * 撤销清出第 `cleared` 本的那一次：把清掉的整份放回去，也算换了一本，回答 { rev, cleared（现在是第几本） }。已经放回过、又来一次的，回答同一句。
+     * 后来又清过、整本换过、进程换过的，带 stale，什么都不动。
+     */
+    async undo(id, { view, cleared }) {
+      await check(id);
+      checkedBook(cleared);
+      return enqueue(id, async () => {
+        const { now, put } = await readNow(id);
+        const one = about(id);
+        if (now.cleared !== cleared || one.was?.cleared !== cleared) return one.backs.has(cleared) ? { rev, cleared: one.backs.get(cleared) } : { rev, cleared: now.cleared, stale: true };
+        const next = { ...one.was, cleared: now.cleared + 1 };
+        await put(next, isText(view) ? view : null);
+        one.was = null;
+        one.backs.set(cleared, next.cleared);
+        one.over = false;
         return { rev, cleared: next.cleared };
       });
     },

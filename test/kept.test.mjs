@@ -90,7 +90,7 @@ test('存了、清了告诉别的画面是谁，不带内容；没变的不说�
   await env.save('s1', { n: 100, set: [['a', '1']] });
   await env.save('s1', { n: 101, set: [['a', '1']] });
   await env.save('s1', { n: 99, set: [['a', '旧的']] });
-  await env.svc('POST', `/files/${env.ids.s1}/kept/clear`, { view: 'v1' });
+  await env.svc('POST', `/files/${env.ids.s1}/kept/clear`, { view: 'v1', cleared: 0 });
   await waitFor(() => events().length === 2);
   assert.deepEqual(events(), [['v1', undefined, undefined], ['v1', undefined, undefined]]);
 });
@@ -99,13 +99,45 @@ test('清掉：写一份空的、cleared 加一；拿着旧值的画面再来存
   const env = await desk(t);
   await env.open('s1');
   await env.save('s1', { set: [['count', '3']], state: '1' });
-  assert.equal((await env.svc('POST', `/files/${env.ids.s1}/kept/clear`, { view: 'v1' })).body.cleared, 1);
+  assert.equal((await env.svc('POST', `/files/${env.ids.s1}/kept/clear`, { view: 'v1', cleared: 0 })).body.cleared, 1);
   const late = await env.save('s1', { view: 'v2', set: [['count', '3']] });
   assert.deepEqual([late.stale, late.cleared], [true, 1]);
   const { rev: _rev, ...now } = await env.kept('s1');
   assert.deepEqual(now, { cleared: 1, items: [], state: null });
   assert.equal((await env.save('s1', { cleared: 1, set: [['count', '1']] })).stale, undefined);
   assert.deepEqual((await env.kept('s1')).items, [['count', '1']]);
+});
+
+test('清掉、撤销都说照的是第几本：同一次再来不做两遍，答同一句；撤销放回清掉那一刻的整份；对不上的 stale，什么都不写', async (t) => {
+  const env = await desk(t);
+  await env.open('s1');
+  const post = async (what, cleared, view = 'v1') => { const { rev, ...said } = (await env.svc('POST', `/files/${env.ids.s1}/kept/${what}`, { view, cleared })).body; assert.ok(rev > 0); return said; };
+  const now = async () => { const { cleared, items, state } = await env.kept('s1'); return [cleared, Object.fromEntries(items), state]; };
+  await env.save('s1', { set: [['count', '3'], ['__proto__', 'x']], state: '1' });
+  const whole = (await now()).slice(1);
+  assert.deepEqual([await post('undo', 0), await post('undo', 1)], [{ cleared: 0, stale: true }, { cleared: 0, stale: true }], '没清过');
+  assert.deepEqual(await post('clear', 0), { cleared: 1 });
+  assert.deepEqual((await env.onDisk('s1')).items, [], '清掉的那一份不留在盘上');
+  assert.ok(!(await readFile(env.pathOf('s1'), 'utf8')).includes('count'));
+  await env.save('s1', { cleared: 1, set: [['新', '1']] });
+  assert.deepEqual([await post('clear', 0), await post('clear', 0, 'v2'), await now()], [{ cleared: 1 }, { cleared: 1 }, [1, { 新: '1' }, null]], '已经清过了');
+  assert.deepEqual([await post('undo', 1), await now()], [{ cleared: 2 }, [2, ...whole]]);
+  assert.equal((await env.save('s1', { cleared: 1, set: [['晚', '1']] })).stale, true);
+  await env.save('s1', { cleared: 2, set: [['count', '4']] });
+  assert.deepEqual([await post('undo', 1), (await now())[1].count], [{ cleared: 2 }, '4'], '再来一次的答同一句，不又放一遍');
+  assert.deepEqual([await post('clear', 0), (await now())[1].count], [{ cleared: 2, stale: true }, '4'], '晚到的清掉：撤销过了，不清');
+  await post('clear', 2);
+  await post('clear', 3);
+  assert.deepEqual([await post('undo', 3), await now()], [{ cleared: 4, stale: true }, [4, {}, null]]);
+  assert.deepEqual([await post('undo', 4), await now()], [{ cleared: 5 }, [5, {}, null]], '只留最后一次的');
+  await env.save('s1', { cleared: 5, set: [['a', '1']] });
+  await post('clear', 5);
+  await env.boot();
+  await env.open('s1');
+  assert.deepEqual([await post('clear', 5), await post('undo', 6), await now()], [{ cleared: 6 }, { cleared: 6, stale: true }, [6, {}, null]], '重启过：空着的就是清过了，撤不回来');
+  await env.save('s1', { cleared: 6, set: [['b', '1']] });
+  assert.deepEqual([await post('clear', 5), (await now())[1]], [{ cleared: 6, stale: true }, { b: '1' }]);
+  assert.equal((await env.svc('POST', `/files/${env.ids.s1}/kept/undo`, { view: 'v1' })).status, 400);
 });
 
 test('放不下：这一次改的都不存，上一次的还在；减到放得下照常；boardEmbed 另算', async (t) => {
@@ -155,7 +187,7 @@ test('归档以后，只拨过的也接：内容一字不差才抄', async (t) =
   assert.deepEqual([got.items, got.state, got.cleared], [[['count', '3'], ['__proto__', 'x']], '1', 1]);
   assert.deepEqual((await env.onDisk('s1')).cleared, 0, '上一份不动');
   // 这里清掉以后重开，不又抄回来。
-  await env.svc('POST', `/files/${env.ids.s2}/kept/clear`, {});
+  await env.svc('POST', `/files/${env.ids.s2}/kept/clear`, { cleared: (await env.kept('s2')).cleared });
   await env.boot();
   await env.open('s2');
   assert.deepEqual((await env.kept('s2')).items, []);
@@ -319,7 +351,7 @@ test('随机：两个画面按项存、清掉、换进程，和笨办法记的�
       const view = r.pick(['v1', 'v2']);
       const what = r.pick(['set', 'set', 'set', 'drop', 'state', 'clear', 'boot', 'learn']);
       const name = r.pick(['a', 'b', '__proto__', '字']);
-      if (what === 'clear') { cleared = (await env.svc('POST', `/files/${env.ids.s1}/kept/clear`, { view })).body.cleared; known[view] = cleared; want.clear(); state = null; }
+      if (what === 'clear') { cleared = (await env.svc('POST', `/files/${env.ids.s1}/kept/clear`, { view, cleared })).body.cleared; known[view] = cleared; want.clear(); state = null; }
       else if (what === 'boot') { await env.boot(); await env.open('s1'); }
       else if (what === 'learn') known[view] = cleared;
       else {

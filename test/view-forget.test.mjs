@@ -14,7 +14,7 @@ function desk(clear) {
 test('记着东西才有这一行；点着的时候再点没用；清掉了说一声，带「撤销」', async () => {
   let cleared = 0;
   let undone = 0;
-  const one = desk(async () => { cleared += 1; one.set(false); return () => { undone += 1; }; });
+  const one = desk(async () => { cleared += 1; one.set(false); return async () => { undone += 1; }; });
   assert.equal(one.forget.row(), undefined);
   one.set(true);
   const { go, busy } = one.forget.row();
@@ -34,4 +34,19 @@ test('没清成：说一声，那一行还在、还能点', async () => {
   one.set(true);
   await one.forget.row().go();
   assert.deepEqual([one.said, one.forget.row().busy], [[['没清掉，再点一次']], false]);
+});
+
+test('撤销：撤不回来的说一句；没撤成的带着「撤销」再说一次；页面关了什么都不说', async () => {
+  const answers = [async () => { throw new Error('不让'); }, async () => false];
+  const one = desk(async () => () => answers.shift()());
+  one.set(true);
+  await one.forget.row().go();
+  await one.said[0][1].run();
+  assert.deepEqual([one.said[1][0], one.said[1][1].label], ['没撤回来，再点一次', '撤销']);
+  await one.said[1][1].run();
+  assert.deepEqual(one.said[2], ['后来又清过一次，撤不回来了']);
+  answers.push(async () => false);
+  one.stop.abort();
+  await one.said[0][1].run();
+  assert.equal(one.said.length, 3);
 });

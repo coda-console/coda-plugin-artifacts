@@ -1734,11 +1734,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   }
 
   /**
-   * 校验、登记并载入一个文件（`only`：只收这个格式，见 registerFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
+   * 校验、登记并载入一个文件（`only`：只收这个格式；`within`：要还在这个工作目录里，见 locateFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
    * 视图启动是 /open 再 /snapshot，这样第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）。/snapshot 本身每次请求都要，不在每次读时核对。
    */
-  const open = live(async ({ session, path, only }) => {
-    const meta = await registerFile(host, state, { session, path, only });
+  const open = live(async ({ session, path, only, within }) => {
+    const meta = await registerFile(host, state, { session, path, only, within });
     const one = await board(meta.id);
     await one.settled(() => one.verifyDisk());
     const { seat: _seat, ...known } = one.meta; // 只给模块自己认目录用

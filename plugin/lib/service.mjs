@@ -10,7 +10,8 @@
 //   POST /files/<编号>/focus/clear { point } → { rev }：人收掉助手指着的
 //   GET  /files/<编号>/kept        { rev, cleared, items, state }：网页自己记住的东西（kept.mjs，只有网页有）；存了、清了时事件流里推 { type: 'kept', by: 画面 }，不带内容
 //   POST /files/<编号>/kept        { view, n, cleared, set?, drop?, state?, over? } → { rev, cleared, stale?, over? }：按项存
-//   POST /files/<编号>/kept/clear  { view } → { rev, cleared }：清掉
+//   POST /files/<编号>/kept/clear  { view, cleared } → { rev, cleared, stale? }：清掉第 cleared 本
+//   POST /files/<编号>/kept/undo   { view, cleared } → { rev, cleared, stale? }：撤销清出第 cleared 本的那一次
 //   GET  /files/<编号>/comments    { rev, threads, followed? }：批注线程
 //   GET  /files/<编号>/proposals   { rev, proposals }：助手给的可调面板；有增减、被采纳、报了问题时事件流里推 { type: 'proposals', rev }
 //   GET  /files/<编号>/proposals/<方案编号>/adoptions  { adoptions: [{ operation, version }] }：这块面板的全部采纳，取自版本记录
@@ -320,7 +321,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         if (request.method === 'POST' && rest.length === 1 && Object.hasOwn(LIVE_ACTIONS, rest[0])) return json(await LIVE_ACTIONS[rest[0]](tuning, id, await readBody(request)));
       }
       if (files === 'files' && action === 'focus' && rest.length === 1 && rest[0] === 'clear' && request.method === 'POST') return json(focus.clear(id, (await readBody(request)).point));
-      if (files === 'files' && action === 'kept' && rest.length === 1 && rest[0] === 'clear' && request.method === 'POST') return json(await kept.clear(id, await readBody(request)));
+      if (files === 'files' && action === 'kept' && rest.length === 1 && ['clear', 'undo'].includes(rest[0]) && request.method === 'POST') return json(await kept[rest[0]](id, await readBody(request)));
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'trouble' && request.method === 'POST') return json(await proposals.trouble(id, decodeURIComponent(rest[0]), await readBody(request)));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'seen' && request.method === 'POST') return json(await proposals.see(id, decodeURIComponent(rest[0])));

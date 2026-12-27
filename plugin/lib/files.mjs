@@ -105,12 +105,14 @@ export async function fileAt(checkout, path, check = () => {}) {
 /**
  * 校验一个文件、算出它的登记信息，不登记。`path` 是绝对路径或相对会话工作目录的路径。
  * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
+ * `within`：先前认出的工作目录，会话已经换到别的的抛 outside_workspace：换到上一层的，绝对路径还在里面，别的核对拦不住。
  */
-export async function locateFile(host, state, { session, path, only }) {
+export async function locateFile(host, state, { session, path, only, within }) {
   if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
   if (typeof path !== 'string' || !path) throw new BufferError('invalid', '要给出文件路径');
   accept(path, only);
   const { checkout, project } = await workspaceOf(host, session);
+  if (within !== undefined && checkout !== within) throw new BufferError('outside_workspace', '会话的工作目录刚换过，这个文件不在原来认出的那个里。再试一次');
   const rel = await fileAt(checkout, path, (real) => accept(real, only));
   const id = fileIdOf(checkout, rel);
   const previous = await readMeta(state, id).catch(absentOr(() => null)); // 读不出的不当没登记过：下面会整份写掉

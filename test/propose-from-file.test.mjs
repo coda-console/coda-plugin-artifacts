@@ -197,18 +197,20 @@ test('会话的工作目录中途换了：方案照要改的那个文件所在�
   assert.ok((await env.stored()).every(({ title }) => title === '松紧'));
 });
 
-test('中途换到上一层目录：绝对路径还在里面，照样报 outside_workspace，不在那边留面板和批注', async (t) => {
+test('中途换到上一层目录：绝对路径还在里面，照样报 outside_workspace，也不在那边登记、载入', async (t) => {
   const env = await setup(t);
   await env.put('plan.json', { title: '松紧', controls, compute });
   const real = realpathSync(env.workspace);
   const { host } = env.mock;
   const asked = host.workspace;
+  const files = () => readdir(join(env.state, 'files'));
+  const before = await files();
   let times = 0;
   host.workspace = async (session) => ((times += 1) > 1 ? { ...await asked(session), path: dirname(real) } : asked(session));
   const error = await failure(() => env.propose({ proposalFile: 'plan.json' }));
   host.workspace = asked;
   assert.equal(error?.code, 'outside_workspace', error?.message);
   await env.untouched();
-  const there = fileIdOf(dirname(real), join(basename(real), FILE));
-  assert.deepEqual([(await env.comments.list(there)).threads, (await env.svc('GET', `/files/${there}/proposals`)).body.proposals], [[], []]);
+  assert.deepEqual(await files(), before);
+  assert.ok(!before.includes(fileIdOf(dirname(real), join(basename(real), FILE))));
 });

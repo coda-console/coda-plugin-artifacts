@@ -2,16 +2,18 @@
 //
 // 手里三层：`base` 是模块说的那一份，`sent` 是交出去、还没听到准话的那一批（最多一批），`mine` 是那以后又改的。现在的 = base 套 sent 套 mine。
 // - 停手 REST_MS 交；一直在写的（动画网页）最多隔 LIMIT_MS 交一次。人走开、关掉时 flush() 马上交。
-// - 交和取各是一条「跟上」（keep-up.mjs）：没成自己再来。
+// - 交、取、换一本（清掉、撤销）各是一条「跟上」（keep-up.mjs）：没成自己再来。
 // - 交出去的那一批钉住：没听到准话就原样再交，编号、内容都不变，模块认得出是同一次，不再套一遍（别处可能已经改过同一项了）。
 //   听到了才把 mine 整个搬成下一批、编号加一。回来的不是现在这一批的，不理。
 // - 放不下的那一批退回 mine 底下，等下一次改动再交。`over` 只说框里自己放不下。
 // - mine 里改回和下面两层一样的，拿掉：反复加了又删的名字不会越攒越多。
 // - 取到的比已经知道的旧（rev 小）：是交到以前取的，不要，再取一次。换了纪元从头认。
 // - 清过几次（cleared）变了：别处清掉了，或整本换成了另一份。没交上的都不要，叫页面拿新的重来；照旧的去交，模块也不收（stale）。
+// - 换一本：先把手里的交完再换，模块清掉的那一份里才有这边最后几下。网页一直在写的，也只多等一批；等着的时候别的先不交。
+//   照的是第几本写在请求里，没听到准话就原样再来，模块明确不让动的才算没成。换成了靠再取一次知道新的样子，不自己拼。
 // - 一开始没取到以前：网页照跑，它写的先放着、不交。取到以后，那边有的听那边的（网页没见到记着的，写的多半是默认值），那边没有的才算数。
 // - 模块是旧版没有这条路由、或记着的是新版写的不让动：安静地歇着，不存也不说。
-import { changesBetween, withChanges } from '../../../lib/html/kept.mjs';
+import { withChanges } from '../../../lib/html/kept.mjs';
 import { keepUp, LIMIT_MS as ATTEMPT_MS } from '../keep-up.mjs';
 import { createLink } from '../link.mjs';
 import { call } from '../service.mjs';
@@ -24,10 +26,10 @@ const isEmpty = ({ items, state }) => items.size === 0 && state === null;
 const split = (changes) => ({ set: changes.filter(([, value]) => value !== null), drop: changes.filter(([, value]) => value === null).map(([name]) => name) });
 
 /**
- * `id`：文件编号；`view`：这个画面的编号，事件流带的也是它。`rest`、`longest`、`limit` 测试给短的。
+ * `id`：文件编号；`view`：这个画面的编号，事件流带的也是它。`rest`、`longest`、`limit`、`waits` 测试给短的。
  * 回答 { page（给 page.mjs 的）, capability（给外壳的）, take(event), close() }。
  */
-export function connectKept({ id, view, link = createLink(), rest = REST_MS, longest = LIMIT_MS, limit = ATTEMPT_MS }) {
+export function connectKept({ id, view, link = createLink(), rest = REST_MS, longest = LIMIT_MS, limit = ATTEMPT_MS, waits }) {
   const path = `files/files/${id}/kept`;
   let base = null; // { cleared, items（Map）, state }
   let rev = -1; // 知道的最新的一份
@@ -37,7 +39,9 @@ export function connectKept({ id, view, link = createLink(), rest = REST_MS, lon
   let over = false; // 框里记的太多，放不下，没把内容交过来
   let overTold = false; // 模块那头记着的是不是超了
   let count = 0;
-  let clearing = false;
+  let trade = null; // 正换着的 { what（'clear'、'undo'）, cleared, spare（还能再交一批）, heard, resolve, reject }
+  let line = Promise.resolve(); // 换一本一次一个
+  let barred = false; // 模块不让交：换一本的不等它了
   let closed = false;
   let timer = null;
   let since = null;
@@ -84,7 +88,7 @@ export function connectKept({ id, view, link = createLink(), rest = REST_MS, lon
   const letter = ({ n, cleared, items, state, over: full }) => ({ view, n, cleared, ...split(full ? [] : [...items]), ...(state === undefined ? {} : { state }), ...(full ? { over: true } : {}) });
 
   const pull = keepUp({
-    link, limit,
+    link, limit, waits,
     run: (signal) => call(path, undefined, { signal }),
     landed(got) {
       if (got.rev < rev) return void pull.nudge();
@@ -107,19 +111,26 @@ export function connectKept({ id, view, link = createLink(), rest = REST_MS, lon
     missed: () => opened(),
   });
   const push = keepUp({
-    link, limit,
+    link, limit, waits,
     async run(signal) {
-      if (base === null || clearing || !(sent || more(overTold))) return null;
+      barred = false;
+      if (base === null || !(sent || more(overTold))) return null;
+      if (!sent && trade) {
+        if (!trade.spare) return null;
+        trade.spare = false;
+      }
       const one = (sent ??= batch());
       return { one, got: await call(path, letter(one), { signal }) };
     },
     landed(answer) {
-      if (!answer || answer.one !== sent) return;
+      if (!answer) return void swap.nudge(); // 等着换的时候又改回原样，没有要交的了
+      if (answer.one !== sent) return goOn();
       const { one, got } = answer;
       const waits = more(one.over) && timer === null; // 路上又改的，那时叫过的一声已经用在再交上了
       sent = null;
       if (got.stale) {
         forget();
+        goOn();
         return void pull.nudge();
       }
       if (got.rev > rev) { // 不比它新的，取来的那一份里已经有这一次的了
@@ -134,9 +145,56 @@ export function connectKept({ id, view, link = createLink(), rest = REST_MS, lon
       tidy();
       tell('items');
       if (waits) push.nudge();
+      goOn();
     },
     rests: refused,
+    missed(error) {
+      barred = refused(error);
+      if (barred) swap.nudge();
+    },
   });
+  const swap = keepUp({
+    link, limit, waits,
+    async run(signal) {
+      const one = trade;
+      if (!one || one.heard || (!barred && (sent || (one.spare && more(overTold))))) return null;
+      return { one, got: await call(`${path}/${one.what}`, { view, cleared: one.cleared }, { signal }) };
+    },
+    landed(answer) {
+      if (!answer || answer.one !== trade) return;
+      trade.heard = true;
+      trade.resolve(answer.got);
+    },
+    missed: (error) => refused(error) && trade?.reject(error),
+  });
+  /** 等着换的，手里的少了一批（交完了、作废了）就再看一眼轮到它没有。 */
+  function goOn() {
+    if (!trade) return;
+    push.nudge();
+    swap.nudge();
+  }
+  /** 换一本，回答模块说的；页面这时已经照新的重来了。`book`：轮到它时照的是第几本。 */
+  const exchange = (what, book) => {
+    const run = async () => {
+      if (closed || base === null) throw new Error('现在换不了');
+      try {
+        const got = await new Promise((resolve, reject) => {
+          trade = { what, cleared: book(), spare: true, heard: false, resolve, reject };
+          goOn();
+        });
+        pull.nudge();
+        await pull.settled({ through: true });
+        return got;
+      } finally {
+        trade = null;
+        pull.nudge(); // 不让动的，也看一眼现在是什么样
+        later();
+      }
+    };
+    const done = line.then(run);
+    line = done.catch(() => {});
+    return done;
+  };
   // 换了纪元：模块可能换过进程，编号从头认。要赶在上面两条自己再走以前。
   link.on((what) => { if (what === 'turn') rev = -1; });
 
@@ -203,40 +261,13 @@ export function connectKept({ id, view, link = createLink(), rest = REST_MS, lon
         return () => watchers.delete(watcher);
       },
       /**
-       * 清掉，整页重来。没清成会抛错，什么都没变。
-       * 回答撤销它的函数：整份写回去，再重来一次。只对这一次清掉有效：别处后来又清过的，什么都不写，回答 false。
+       * 清掉，整页重来。模块不让动、那一本已经换成别的了，会抛错。
+       * 回答撤销它的函数：清掉的整份放回去，再重来一次，回答 true。只对这一次清掉有效：别处后来又清过的，什么都不写，回答 false。
        */
       async clear() {
-        const before = now();
-        let got;
-        clearing = true; // 路上的那一次不管成没成，都是清掉以前的
-        try {
-          got = await call(`${path}/clear`, { view }, { limit });
-          if (!(got.cleared <= base?.cleared)) { // 一样的是已经取到了，页面也重来过了；小的是别处后来又清过
-            forget();
-            rev = Math.max(rev, got.rev);
-            base = { cleared: got.cleared, items: new Map(), state: null };
-            tell('renew');
-          }
-        } catch (error) {
-          pull.nudge(); // 说不准清了没有
-          throw error;
-        } finally {
-          clearing = false;
-          later();
-        }
-        return () => {
-          if (closed || !before) return true;
-          if (base.cleared !== got.cleared) return false;
-          const { items } = under();
-          mine = new Map(changesBetween(items, before.items));
-          mineState = before.state;
-          over = false;
-          tidy();
-          flush();
-          tell('renew');
-          return true;
-        };
+        const { cleared, stale } = await exchange('clear', () => base.cleared);
+        if (stale) throw new Error('要清的那一本已经换掉了');
+        return async () => !(await exchange('undo', () => cleared)).stale;
       },
     },
     take(event) {
@@ -248,6 +279,9 @@ export function connectKept({ id, view, link = createLink(), rest = REST_MS, lon
       clearTimeout(timer);
       push.close();
       pull.close();
+      swap.close();
+      const last = trade && !trade.heard ? trade : null;
+      trade?.reject(new Error('页面关了'));
       // 不跟着页面中止：正要靠它把最后几项交上。
       if (base === null) return;
       if (more(sent ? sent.over : overTold)) {
@@ -257,7 +291,8 @@ export function connectKept({ id, view, link = createLink(), rest = REST_MS, lon
         if (mineState === undefined) mineState = state;
         sent = batch();
       }
-      if (sent) void call(path, letter(sent), { limit }).catch(() => {});
+      const saved = sent && call(path, letter(sent), { limit }).catch(() => {});
+      if (last) void Promise.resolve(saved).then(() => call(`${path}/${last.what}`, { view, cleared: last.cleared }, { limit })).catch(() => {}); // 先交完再换
     },
   };
 }

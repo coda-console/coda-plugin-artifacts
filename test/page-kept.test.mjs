@@ -9,6 +9,7 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { wholeKey } from '../plugin/lib/oa/page-frame.mjs';
+import { createForget } from '../plugin/view/host/forget.mjs';
 import { connectKept } from '../plugin/view/host/capabilities/kept.mjs';
 import { connectPage } from '../plugin/view/host/capabilities/page.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
@@ -180,9 +181,9 @@ function open(env, { first = 'a/1', versions = [first], rest = REST, longest = 6
 const now = (frame) => Object.fromEntries(frame.items);
 
 /** 只有存取那一头的一个窗口，没有框。 */
-function windowOf(env, { rest = 5, longest = 20, limit = 2000 } = {}) {
+function windowOf(env, { rest = 5, longest = 20, limit = 2000, waits } = {}) {
   const [view, link] = [`w${++names}`, createLink()];
-  const kept = connectKept({ id: env.id, view, link, rest, longest, limit });
+  const kept = connectKept({ id: env.id, view, link, rest, longest, limit, waits });
   const one = {
     view, kept, page: kept.page, clear: kept.capability.clear,
     event: (event) => { if (env.views.has(one)) kept.take(event); },
@@ -318,7 +319,7 @@ test('清掉：整页重来是空的，外壳知道有没有；另一个开着�
   const again = a.front();
   a.front().set('new', '1');
   await waitFor(async () => (await env.saved()).new === '1');
-  undo();
+  assert.equal(await undo(), true);
   await waitFor(() => a.front() && a.front() !== again && a.all.length === 1);
   assert.deepEqual([now(a.front()), a.front().own], [{ count: '7' }, '"x"']);
   await waitFor(async () => (await env.saved()).count === '7');
@@ -373,14 +374,14 @@ test('第一个框还在载入，别处清掉了：手里那份是旧的，重�
   assert.deepEqual([b.at.state().how, b.front().given], ['running', []]);
 });
 
-test('停着的清掉：只清，不放它跑；没清成抛错，什么都没变', async (t) => {
+test('停着的清掉：只清，不放它跑；模块不让动的抛错，什么都没变', async (t) => {
   const env = await desk(t);
   const a = open(env);
   await a.ready();
   a.front().set('count', '1');
   await waitFor(async () => (await env.saved()).count === '1');
   a.at.stop();
-  env.rule = (method, path) => (path.endsWith('/clear') ? 'fail' : null);
+  env.rule = (method, path) => (path.endsWith('/clear') ? 'old' : null);
   await assert.rejects(a.kept.capability.clear());
   assert.equal(a.kept.capability.any(), true);
   env.rule = () => null;
@@ -536,16 +537,86 @@ test('撤销只管它那一次清掉：别处后来又清过，什么都不写�
   const undo = await a.clear();
   await waitFor(() => same(b.now(), {}));
   await b.clear();
-  await waitFor(() => env.flying === 0);
-  await sleep(30);
-  assert.equal(undo(), false);
+  assert.equal(await undo(), false);
   await sleep(60);
   assert.deepEqual([await env.saved(), a.now()], [{}, {}]);
   a.page.change([['count', '8']]);
   await waitFor(async () => (await env.saved()).count === '8');
   const again = await a.clear();
-  assert.notEqual(again(), false);
+  assert.equal(await again(), true);
   await waitFor(async () => (await env.saved()).count === '8', '有效的照旧撤');
+});
+
+/** 左上那一行和顶上的提示，接在真的存取上：said 是说过的，换过几次样子记在 seen。 */
+function shellOf(one) {
+  const [said, seen] = [[], []];
+  const forget = createForget({ kept: one.kept.capability, signal: new AbortController().signal, changed: () => {}, tell: (...what) => said.push(what) });
+  one.page.on((what) => what === 'renew' && seen.push(one.now()));
+  return { forget, said, seen };
+}
+
+test('甲清掉、乙又清了一次、通知还没到甲，甲点撤销：不恢复，也不先冒出来再被清空；说一声撤不回来了', async (t) => {
+  const env = await desk(t);
+  const [a, b] = [windowOf(env), windowOf(env)];
+  await Promise.all([a.page.ready, b.page.ready]);
+  const { forget, said, seen } = shellOf(a);
+  a.page.change([['count', '7']]);
+  await waitFor(() => b.now().count === '7');
+  await forget.row().go();
+  assert.deepEqual([said.length, said[0][1].label], [1, '撤销']);
+  await waitFor(() => same(b.now(), {}));
+  env.late = () => 60_000; // 乙的通知到不了甲
+  await b.clear();
+  assert.equal(JSON.parse(await readFile(join(env.state, 'files', env.id, 'kept.json'), 'utf8')).cleared, 2);
+  seen.length = 0;
+  const shown = [];
+  a.page.on(() => shown.push(a.now()));
+  await said[0][1].run();
+  await waitFor(() => said.length === 2);
+  assert.deepEqual(said[1], ['后来又清过一次，撤不回来了']);
+  await sleep(60);
+  assert.ok([...seen, ...shown].every((each) => same(each, {})), JSON.stringify([seen, shown]));
+  const disk = JSON.parse(await readFile(join(env.state, 'files', env.id, 'kept.json'), 'utf8'));
+  assert.deepEqual([disk.items, disk.cleared, a.now()], [[], 2, {}]);
+});
+
+test('清掉的请求没到模块：不报错，那一行一直忙着，什么都没动；通了自己清成，只清一遍，撤得回来', async (t) => {
+  const env = await desk(t);
+  const a = windowOf(env);
+  await a.page.ready;
+  const { forget, said } = shellOf(a);
+  a.page.change([['count', '7']]);
+  await waitFor(async () => (await env.saved()).count === '7');
+  const disk = async () => JSON.parse(await readFile(join(env.state, 'files', env.id, 'kept.json'), 'utf8'));
+  env.rule = (method, path) => (path.endsWith('/clear') ? 'fail' : null);
+  const going = forget.row().go();
+  await waitFor(() => env.calls.filter(({ path }) => path.endsWith('/clear')).length >= 2);
+  assert.deepEqual([said, forget.row().busy, (await disk()).cleared, await env.saved(), a.now()], [[], true, 0, { count: '7' }, { count: '7' }]);
+  env.rule = () => null;
+  await going;
+  assert.deepEqual([said.map(([text]) => text), (await disk()).cleared, a.now()], [['网页记住的东西清掉了'], 1, {}]);
+  await said[0][1].run();
+  assert.deepEqual([await env.saved(), a.now()], [{ count: '7' }, { count: '7' }]);
+});
+
+test('清掉已经写进去了，回答在路上丢了：再来一次不又清一遍；说清掉了，点撤销拿得回来', async (t) => {
+  const env = await desk(t);
+  const a = windowOf(env);
+  await a.page.ready;
+  const { forget, said } = shellOf(a);
+  a.page.change([['count', '7']]);
+  await waitFor(async () => (await env.saved()).count === '7');
+  const disk = async () => JSON.parse(await readFile(join(env.state, 'files', env.id, 'kept.json'), 'utf8'));
+  let lost = null;
+  env.rule = (method, path) => (path.endsWith('/clear') && lost === null ? (lost = 'yes', 'lost') : null);
+  await forget.row().go();
+  assert.deepEqual([said.length, said[0][0], said[0][1]?.label], [1, '网页记住的东西清掉了', '撤销']);
+  const { cleared, items } = await disk();
+  assert.deepEqual([cleared, items, a.now(), forget.row()], [1, [], {}, undefined]);
+  assert.equal(env.calls.filter(({ path }) => path.endsWith('/clear')).length, 2);
+  await said[0][1].run();
+  await waitFor(async () => (await env.saved()).count === '7');
+  assert.deepEqual([a.now(), said.length], [{ count: '7' }, 1]);
 });
 
 test('清掉的回答晚到，这中间别处又清过：停在新的上，接着写的存得进去', async (t) => {
@@ -562,31 +633,192 @@ test('清掉的回答晚到，这中间别处又清过：停在新的上，接�
   a.page.change([['新的', '1']]);
   await sleep(60);
   assert.deepEqual([await env.saved(), a.now()], [{ 新的: '1' }, { 新的: '1' }]);
-  assert.equal(undo(), false);
+  assert.equal(await undo(), false);
 });
 
-test('随机：几个窗口改、删、存 state、清、撤销，回答丢、晚到、乱序，通知晚到，中途关一个：最后都一样，每一项是模块第一次收到它时先后最后的那一次', async (t) => {
+const clears = (env) => env.calls.filter(({ path }) => path.endsWith('/clear'));
+
+test('清掉的是模块里那一整份：别的窗口刚存、这边还没听说的，撤销一起回来；另一个窗口也重来', async (t) => {
+  const env = await desk(t);
+  const [a, b] = [windowOf(env), windowOf(env)];
+  await Promise.all([a.page.ready, b.page.ready]);
+  a.page.change([['tab', 'A']]);
+  await waitFor(() => b.now().tab === 'A');
+  env.late = () => 150;
+  b.page.change([['tab', 'B'], ['乙的', '1']]);
+  await waitFor(async () => (await env.saved()).tab === 'B');
+  assert.equal(a.now().tab, 'A');
+  const undo = await a.clear();
+  assert.deepEqual([await env.saved(), a.now()], [{}, {}]);
+  assert.equal(await undo(), true);
+  const whole = { tab: 'B', 乙的: '1' };
+  assert.deepEqual([await env.saved(), a.now()], [whole, whole]);
+  await waitFor(() => same(b.now(), whole));
+});
+
+test('模块清成了、回答丢了：原样再来，不报错，撤得回来；只清了一遍', async (t) => {
+  const env = await desk(t);
+  const [a, b] = [windowOf(env), windowOf(env)];
+  await Promise.all([a.page.ready, b.page.ready]);
+  a.page.change([['count', '7']]);
+  await waitFor(() => b.now().count === '7');
+  env.rule = (method, path) => (path.endsWith('/clear') ? 'lost' : null);
+  const going = a.clear();
+  going.catch(() => {});
+  await waitFor(() => same(b.now(), {}));
+  b.page.change([['清掉以后', '1']]);
+  await waitFor(async () => (await env.saved()).清掉以后 === '1');
+  env.rule = (method, path) => (path.endsWith('/undo') && !env.calls.some((one) => one.path === path && one.lost) ? (env.calls.at(-1).lost = true, 'lost') : null);
+  const undo = await going;
+  assert.deepEqual([await env.saved(), a.now()], [{ 清掉以后: '1' }, { 清掉以后: '1' }], '再来的那次没有又清一遍');
+  assert.ok(clears(env).length >= 2 && clears(env).every(({ body }) => same(body, clears(env)[0].body)), '原样再来');
+  assert.equal(await undo(), true, '撤销的回答丢了也一样');
+  assert.deepEqual([await env.saved(), a.now()], [{ count: '7' }, { count: '7' }]);
+  await waitFor(() => same(b.now(), { count: '7' }));
+});
+
+test('清成了、回答丢了，模块又重启过：说清掉了；撤不回来，也不放回别的东西', async (t) => {
+  const env = await desk(t);
+  const a = windowOf(env);
+  await a.page.ready;
+  a.page.change([['count', '7']]);
+  await waitFor(async () => (await env.saved()).count === '7');
+  env.rule = (method, path) => (path.endsWith('/clear') ? 'lost' : null);
+  const going = a.clear();
+  going.catch(() => {});
+  await waitFor(async () => same(await env.saved(), {}));
+  await env.boot();
+  env.rule = () => null;
+  a.kept.take({ type: 'snapshot', epoch: 'e2', seq: 1, documents: [] });
+  const undo = await going;
+  assert.deepEqual(a.now(), {});
+  assert.equal(await undo(), false);
+  assert.deepEqual([await env.saved(), a.now()], [{}, {}]);
+});
+
+test('先把手里的交完再换：撤得回这个窗口最后几下；网页一直在写也只等这一阵', async (t) => {
+  const env = await desk(t);
+  const a = windowOf(env);
+  await a.page.ready;
+  env.rule = (method) => (method === 'POST' ? 15 : null);
+  a.page.change([['x', '1']]);
+  await waitFor(() => env.calls.some(({ method }) => method === 'POST')); // 这一批在路上
+  a.page.change([['y', '2']]);
+  a.page.state('3');
+  let n = 0;
+  const busy = setInterval(() => a.page.change([['一直写', String(n += 1)]]), 2);
+  const going = a.clear();
+  const undo = await going.finally(() => clearInterval(busy));
+  const posts = env.calls.filter(({ method }) => method === 'POST').map(({ path }) => path.split('/').at(-1));
+  assert.deepEqual(posts, ['kept', 'kept', 'clear'], '等着换的时候不起新的');
+  await waitFor(() => env.flying === 0);
+  assert.equal(await undo(), true);
+  const { 一直写: last, ...rest } = await env.saved();
+  assert.deepEqual([rest, Number(last) > 0], [{ x: '1', y: '2', own: '3' }, true]);
+  await waitFor(async () => same(a.now(), await env.saved()));
+});
+
+test('还没听到准话就关了页面：最后那一批和「换一本」照先后再送一次', async (t) => {
+  const env = await desk(t);
+  const a = windowOf(env);
+  await a.page.ready;
+  a.page.change([['x', '1']]);
+  await waitFor(async () => (await env.saved()).x === '1');
+  env.rule = (method) => (method === 'POST' ? 'fail' : null);
+  a.page.change([['x', '2']]);
+  const going = a.clear();
+  const failed = assert.rejects(going);
+  await sleep(20);
+  env.rule = (method, path) => (path.endsWith('/kept') ? 30 : null);
+  const from = env.calls.length;
+  a.close();
+  await failed;
+  await waitFor(async () => env.calls.length === from + 2 && same(await env.saved(), {}));
+  assert.deepEqual(env.calls.slice(from).map(({ path }) => path.split('/').at(-1)), ['kept', 'clear']);
+  await request(env.handler, 'POST', `/files/${env.id}/kept/undo`, { view: 'v', cleared: 1 });
+  assert.deepEqual(await env.saved(), { x: '2' }, '清掉的那一份里有最后那一批');
+});
+
+test('等着交完再清的时候，别处先清掉了：手里那一批作废，照样有结果', async (t) => {
+  const env = await desk(t);
+  const [a, b] = [windowOf(env), windowOf(env)];
+  await Promise.all([a.page.ready, b.page.ready]);
+  a.page.change([['x', '1']]);
+  await waitFor(() => b.now().x === '1');
+  let tries = 0;
+  env.rule = (method, path, body) => (body?.view === a.view && path.endsWith('/kept') ? (tries += 1) === 1 ? 'fail' : 150 : null);
+  a.page.change([['x', '2']]);
+  await waitFor(() => tries === 1);
+  const going = a.clear();
+  await waitFor(() => tries === 2); // 原样再交的那一趟在路上
+  await b.clear();
+  await waitFor(() => same(a.now(), {}));
+  assert.equal(await Promise.race([going.then(() => '清成了'), sleep(2000)]), '清成了');
+  assert.deepEqual([await env.saved(), a.now(), b.now()], [{}, {}, {}]);
+});
+
+test('模块连存都不让：点清掉当场说没清成，不干等；让了以后再点照常', async (t) => {
+  const env = await desk(t);
+  const a = windowOf(env);
+  await a.page.ready;
+  a.page.change([['x', '1']]);
+  await waitFor(async () => (await env.saved()).x === '1');
+  env.rule = (method) => (method === 'POST' ? 'old' : null);
+  a.page.change([['x', '2']]);
+  assert.equal(await Promise.race([a.clear().then(() => '清成了', () => '没清成'), sleep(1000)]), '没清成');
+  assert.equal(await Promise.race([a.clear().then(() => '清成了', () => '没清成'), sleep(1000)]), '没清成', '再点一次也说');
+  assert.deepEqual([await env.saved(), a.now()], [{ x: '1' }, { x: '2' }]);
+  env.rule = () => null;
+  await a.clear();
+  assert.deepEqual([await env.saved(), a.now()], [{}, {}]);
+});
+
+test('随机：几个窗口改、删、存 state、清、撤销，回答丢、晚到、乱序，通知晚到，模块重启，中途关一个：最后都一样，每一项是模块第一次收到它时先后最后的那一次；撤销是清掉那一刻的整份', async (t) => {
   t.mock.method(console, 'warn', () => {});
+  // 一批 12 份，道理同下一条。重试也给短的：到时候还没有结果的，就是真卡住了，不是还在等。
   const from = Number(process.env.FROM ?? 1);
   const seeds = Array.from({ length: Number(process.env.SEEDS ?? 40) }, (_, at) => from + at);
-  while (seeds.length > 0) await Promise.all(seeds.splice(0, 40).map(async (seed) => {
+  while (seeds.length > 0) await Promise.all(seeds.splice(0, 12).map(async (seed) => {
     const { int, pick } = random(seed * 6151);
     const env = await desk(t);
-    const all = Array.from({ length: 2 + int(2) }, () => windowOf(env, { rest: 3, longest: 10, limit: 40 }));
+    const all = Array.from({ length: 2 + int(2) }, () => windowOf(env, { rest: 3, longest: 10, limit: 40, waits: [5, 10, 20, 40] }));
     await Promise.all(all.map((one) => one.page.ready));
     // 笨办法：每个窗口按项记下改过的每一次；模块收到一封，里面是第几次改的一查就知道，收到过的那一次不再算。
     const OWN = '\0own';
     const wrote = new Map(all.map((one) => [one.view, new Map()]));
     const landed = new Map(all.map((one) => [one.view, new Map()]));
     const letters = new Map();
-    const model = { cleared: 0, items: new Map() };
+    const model = { cleared: 0, items: new Map(), was: null, back: new Map(), boots: 0 }; // was：清掉那一刻的整份 { cleared, items }；back：放回过的，清出来的那一本 → 换成的那一本
+    const cleaned = new Map(); // 哪个窗口照哪一本清的 → { boots（那时重启过几次）, cleared（清出来的） }
+    const want = () => ({ ...Object.fromEntries([...model.items].map(([name, value]) => [name === '__proto__' ? 'proto' : name === OWN ? 'own' : name, value])) });
     const wrong = [];
     const write = (one, name, value) => { const own = wrote.get(one.view); if (!own.has(name)) own.set(name, []); own.get(name).push(value); };
     env.sending = async (method, path, body) => {
       if (method !== 'POST') return undefined;
-      if (path.endsWith('/clear')) return ({ cleared }) => { if (cleared === undefined) return; model.cleared = cleared; model.items.clear(); };
+      if (path.endsWith('/clear')) return async ({ error, cleared, stale }) => {
+        if (error || stale) return;
+        const key = `${body.view} ${body.cleared}`;
+        if (cleared > model.cleared) {
+          if (cleaned.has(key)) wrong.push(`同一次清掉清了两遍 ${key}`);
+          cleaned.set(key, { boots: model.boots, cleared });
+          model.was = { cleared, items: new Map(model.items) };
+          model.cleared = cleared;
+          model.items.clear();
+        } else if (cleared !== model.cleared) wrong.push('清掉的回答不是现在这一本');
+        if (!same(await env.saved(), want())) wrong.push('清掉以后不对');
+      };
+      if (path.endsWith('/undo')) return async ({ error, cleared, stale }) => {
+        if (error) return;
+        const back = model.back.get(body.cleared);
+        const able = model.was?.cleared === body.cleared && model.cleared === body.cleared;
+        if (back !== undefined ? cleared !== back : Boolean(stale) === able) wrong.push(`撤销答得不对 ${JSON.stringify([body, cleared, stale, back, able])}`);
+        if (stale || back !== undefined) return;
+        model.items = new Map(model.was.items);
+        model.back.set(body.cleared, cleared);
+        Object.assign(model, { was: null, cleared });
+        if (!same(await env.saved(), want())) wrong.push(`撤销回来的不是清掉那一刻的整份：该是 ${JSON.stringify(want()).slice(0, 300)}`);
+      };
       const closing = !all.some((one) => one.view === body.view && env.views.has(one));
-      await null; // 撤销当场就交，等它做完、下面记上了再认
       const entries = [...body.drop.map((name) => [name, null]), ...body.set, ...(body.state === undefined ? [] : [[OWN, body.state]])].map(([name, value]) => [name, value, wrote.get(body.view).get(name)?.lastIndexOf(value) ?? -1]);
       if (entries.some(([, value, at]) => at < 0 && value !== null)) wrong.push(`交了没写过的 ${JSON.stringify(entries).slice(0, 200)}`);
       return ({ error, stale, over }) => {
@@ -619,25 +851,39 @@ test('随机：几个窗口改、删、存 state、清、撤销，回答丢、�
       if (does <= 8) one.page.change(Array.from({ length: 1 + int(2) }, () => change(pick(['a', 'b', 'c', '__proto__']), `${one.view}-${step}-${int(99)}`)));
       else if (does <= 11) one.page.change([change(pick(['a', 'b', 'c', '__proto__']), null)]);
       else if (does <= 13) { write(one, OWN, `${step}`); one.page.state(`${step}`); }
-      else if (does === 14 && int(2) === 0) busy.push(one.clear().then((undo) => undos.push([one, undo]), () => {}));
+      else if (does === 14) {
+        busy.push(one.clear().then((undo) => undos.push([one, undo]), () => {
+          const last = env.calls.findLast(({ path, body }) => path.endsWith('/clear') && body.view === one.view);
+          const got = last && cleaned.get(`${one.view} ${last.body.cleared}`);
+          if (env.views.has(one) && got?.boots === model.boots && !model.back.has(got.cleared)) wrong.push(`清成了却说没清掉 ${one.view}`); // 又被别的窗口撤销了的，算没清掉
+        }));
+      }
       else if (does === 15 && undos.length > 0) {
         const [who, undo] = undos.splice(int(undos.length), 1)[0];
         if (!env.views.has(who)) continue;
-        const was = who.page.now();
-        if (undo() === false) { if (!same(was, who.page.now())) wrong.push('说撤不回来，却写了'); continue; }
-        const next = who.page.now();
-        for (const name of new Set([...was.items.keys(), ...next.items.keys()])) if (was.items.get(name) !== next.items.get(name)) write(who, name, next.items.get(name) ?? null);
-        if (was.state !== next.state) write(who, OWN, next.state);
+        busy.push(Promise.resolve(undo()).catch(() => { if (env.views.has(who)) wrong.push('撤销报错了'); }));
       } else if (does === 16 && step > 20 && env.views.size === all.length) one.close();
       else if (does === 17 && big) one.page.change([change(pick(['大1', '大2', '大3']), `${step}`.padEnd(100_000, 'x'))]);
       else if (does === 18) one.page.flush();
+      else if (does === 19 && int(4) === 0) {
+        env.line = env.line.then(async () => { // 内存里的都没了：清掉的那一份、每个画面最后一批
+          await env.boot();
+          letters.clear();
+          for (const got of landed.values()) got.clear();
+          model.boots += 1;
+          model.was = null;
+          model.back.clear();
+          for (const each of env.views) each.kept.take({ type: 'snapshot', epoch: `e${step}`, seq: 1, documents: [] });
+        });
+        await env.line;
+      }
     }
     env.rule = () => null;
     env.late = null;
-    await Promise.all(busy);
+    const results = await Promise.race([Promise.all(busy), sleep(12_000).then(() => 'late')]);
+    if (results === 'late') wrong.push('清掉、撤销一直没有结果');
     const alive = all.filter((one) => env.views.has(one));
     for (const one of alive) one.page.change(['大1', '大2', '大3'].map((name) => { write(one, name, null); return [name, null]; }));
-    const want = () => ({ ...Object.fromEntries([...model.items].map(([name, value]) => [name === '__proto__' ? 'proto' : name === OWN ? 'own' : name, value])) });
     const settled = async () => { const saved = await env.saved(); return env.flying === 0 && same(saved, want()) && alive.every((one) => same(one.now(), saved)); };
     await waitFor(async () => await settled() && (await sleep(20), await settled()), '一样', 12_000).catch(async () => {
       const short = (value) => JSON.stringify(value, (_, each) => (typeof each === 'string' ? each.slice(0, 30) : each));

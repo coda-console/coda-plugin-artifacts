@@ -992,7 +992,8 @@ export async function toolsChecks(h) {
     const thread = async () => (await h.comments.list(art.id)).threads.find((one) => JSON.stringify(one).includes('房子窄一点'));
     const made = await until('批注记下了', thread);
     must(made.location?.part === 'layers/房子', '批注记的不是这一层', made.location);
-    for (let i = 0; i < 4; i += 1) await ui.escape();
+    // 发完，这条的气泡晚一步自己弹出来（留话框也算一张气泡，所以认字）。就让它开着，层删掉以后看它当场改口。
+    await until('发完气泡开了', () => ev(`${h.DEEP}('[data-comment-card]').some((node) => node.innerText.includes('房子窄一点'))`));
     /** 图钉离图里 (x, y) 那一点多远。 */
     const away = async (x, y) => {
       const pin = await h.deepCenter(`[data-comment-pin="${made.id}"]`);
@@ -1003,9 +1004,11 @@ export async function toolsChecks(h) {
     await h.buffer.write(art.id, [{ op: 'update', path: 'elements/art', patch: { src: layered(SKY, TREE) } }], { actor: 'agent', session: h.SESSION });
     await until('图钉退到整张图的角上', async () => (await away(200, 0)) < 40);
     must((await away(150, 56)) > 60, '图钉挂到了旁边那层');
-    await h.mouseClick(await h.deepCenter(`[data-comment-pin="${made.id}"]`));
     const line = () => ev(`${h.DEEP}('[data-comment-said]')[0]?.textContent ?? null`);
-    await until('卡片上写着找不到了', async () => (await line()) === '原来说的那一层找不到了');
+    await until('卡片上写着找不到了', async () => (await line()) === '原来说的那一层找不到了').catch(async (error) => {
+      const seen = await ev(`({ cards: ${h.DEEP}('[data-comment-card]').map((node) => node.innerText.slice(0, 200)), lines: ${h.DEEP}('[data-comment-said]').map((node) => node.textContent) })`);
+      throw new Error(`${error.message}；${JSON.stringify(seen)}`);
+    });
     await shot(`层没了-${kind}`);
     const kept = await thread();
     must(kept.location?.part === 'layers/房子', '批注改记到别处了', kept.location);
