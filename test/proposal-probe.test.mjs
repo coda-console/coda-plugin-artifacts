@@ -162,6 +162,23 @@ test('时间到了就停，说还差几对', async () => {
   assert.deepEqual([found, left], [[], 2]);
 });
 
+test('每一档试到一半到点了：一个结果都没拿到、只拿到一个也不当成「照样起作用」，算没试全', async () => {
+  for (const reached of [0, 1, 5]) {
+    const held = panel([slider('gap', 0, 100), toggle('compact')], ({ gap, compact }) => ({ a: { x: compact ? 8 : gap } }));
+    // 粗看那一遍最后一档是 100；之后的就是一档一档地试，做完 `reached` 档到点。
+    let fine = false;
+    let done = 0;
+    const ask = async (inputs) => {
+      const result = await held.ask(inputs);
+      if (fine) done += 1;
+      if (inputs.compact && inputs.gap === 100) fine = true;
+      return result;
+    };
+    const { found, unsure } = await contested(held.proposal, { docs: DOCS, ask, expired: () => fine && done >= reached });
+    assert.deepEqual([found, unsure.map(({ loser, winner, value }) => [loser.id, winner.id, value])], [[], [['gap', 'compact', true]]], `做完 ${reached} 档到点`);
+  }
+});
+
 /* ---- 随机：和笨办法（每个取值都换一遍）对 ---- */
 
 function randomPanel(seed) {

@@ -203,7 +203,8 @@ export async function contested(proposal, { docs, units, values = valuesOf, ask,
             got.push(...(await sweep(loser.id, at, [one])));
           }
           whole = all !== null && got.length === all.length;
-          if (all) places = still(got);
+          // 到点打断、只拿到一个结果的比不出「变不变」：粗看那一遍说的留着。
+          if (whole || got.length > 1) places = still(got);
         }
         if (places.length > 0) (whole ? pressed : maybe).push([value, places.map(({ keys, was }) => ({ keys, was }))]);
         else free += 1;
