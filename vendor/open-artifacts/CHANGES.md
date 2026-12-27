@@ -1537,3 +1537,18 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `editor-kit/src/frame/run.ts` | 网页存 `boardEmbed` 时先记下它手里是什么，再交出去，没收下才还原：以前交的当口各处对一遍，会把它刚存的又经 `onLoad` 送回给它。 |
 | `editor-kit/src/frame/boot.ts` | 别处删光了也一项项发 `storage`，不合成一句 `key: null`；对面已经收到的那几项不再记着。 |
+
+## 2026-12-28：画面上助手那句话点得开，能回一句
+
+路径相对 `packages/`。
+
+「看这儿」和「我在改这儿」的那句话是一颗按钮（手指按的地方不小于 44，鼠标不小于 24，键盘走得到）。点它在那一处起一句批注，上面写着助手那句话，只能发给说话的那个会话；那句话单独存在批注上，图钉挪走了还在。回过的再点，开原来那一条。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 指向和虚框带 `session`、虚框带 `anchor`；`CommentCreate.mark`，`CommentThread.mark` 多 `id`。 |
+| `editor-kit/src/focus/{pointed,working,styles}.ts` | 那句话从一块字改成按钮（`sayButton`），点了发 `ca-reply-mark`。点它不算「点了别处」。 |
+| `editor-kit/src/collab/comments.ts` | 接 `ca-reply-mark`：回过的打开，没回过的起草稿并记下回的是哪一句；适配器可给 `marked`。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`cds/comment-composer.tsx` | 这种草稿上面写着那句话（折行），下面一行「回给说这句话的会话」，没有「先记下」。 |
+| `whiteboard-editor/src/collab/comments.ts` | `marked`：模块给的落点原样当草稿。 |
+| `markdown-editor/src/remarks.ts`、`html-editor/src/remarks.ts` | `marked`：这两种的锚在落点的 `location` 里，不在 `anchor` 里；文档回「我在改这儿」时不给那几个字上底色。 |

@@ -9,7 +9,7 @@
 import type { FocusCapability, WorkMark } from '@openartifactsai/runtime';
 import type { Rect } from '../chrome/index.ts';
 import { edgeAt, isSeen, overlap, sideOf, type SayPlace, type Side } from './place.ts';
-import { clearOf, floats, rectOf } from './pointed.ts';
+import { clearOf, floats, rectOf, sayButton } from './pointed.ts';
 
 export interface WorkSurface {
   /** 露着内容的那一块（同 `PointSurface.frame`）。 */
@@ -44,18 +44,19 @@ export const WORKING_CSS = `
 .ca-working > * { position: absolute; top: 0; left: 0; box-sizing: border-box; }
 .ca-work-ring { border: 2px dashed var(--ca-point); border-radius: 12px; background: color-mix(in srgb, var(--ca-point) 6%, transparent); }
 .ca-work-say {
-  width: max-content; max-width: min(300px, 80vw); margin: 0; padding: 3px 9px; border: 0; border-radius: 8px;
+  width: max-content; max-width: min(300px, 80vw); margin: 0; padding: 4px 9px; border: 0; border-radius: 8px;
   background: #9333ea; color: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
   font: 500 12px/1.45 -apple-system, BlinkMacSystemFont, 'PingFang SC', system-ui, sans-serif;
   text-align: left; white-space: normal; overflow-wrap: anywhere; user-select: none; -webkit-user-select: none; -webkit-font-smoothing: antialiased;
 }
 .ca-work-from { margin-right: 6px; opacity: 0.82; }
-button.ca-work-edge { pointer-events: auto; cursor: pointer; border-radius: 999px; padding: 4px 12px; }
-button.ca-work-edge:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+button.ca-work-say { pointer-events: auto; cursor: pointer; }
+button.ca-work-say:focus-visible { outline: 2px solid #fff; outline-offset: -4px; }
+button.ca-work-edge { border-radius: 999px; padding: 4px 12px; }
 @media (pointer: coarse) {
   .ca-work-say { font-size: 13px; padding: 5px 10px; }
   button.ca-work-edge { padding: 7px 14px; }
-  button.ca-work-edge::after { content: ''; position: absolute; inset: -9px; }
+  button.ca-work-say::after { content: ''; position: absolute; inset: -9px; }
 }
 `;
 
@@ -199,9 +200,11 @@ export function createWorking(focus: FocusCapability, surface: WorkSurface): Wor
       const ring = document.createElement('div');
       ring.className = 'ca-work-ring';
       ring.setAttribute('aria-hidden', 'true');
-      const say = document.createElement('div');
-      say.className = 'ca-work-say';
-      say.setAttribute('role', 'status');
+      const say = sayButton('ca-work-say', () => {
+        const { id, session, say: words, anchor, spots } = drawn.get(work.id)!.work;
+        return { id, session, say: words, spot: anchor ?? spots[0] };
+      });
+      say.addEventListener('click', () => later());
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'ca-work-say ca-work-edge';

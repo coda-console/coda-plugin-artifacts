@@ -675,9 +675,9 @@ export interface CommentThread {
   id: string;
   /**
    * Coda Artifacts: the thread answers to the session that wrote a mark on the page, not to whichever one is picked:
-   * a question of the agent's with ready answers (`choices`), or its sentence that was replied to (`say`).
+   * a question of the agent's with ready answers (`choices`), or its sentence that was replied to (`say`; `id` tells which one).
    */
-  mark?: { session: string; say?: string; choices?: readonly string[] };
+  mark?: { session: string; id?: string; say?: string; choices?: readonly string[] };
   /**
    * The type's own anchor, serialized (a board stores a JSON object naming
    * an element and an offset). Opaque to the host.
@@ -708,6 +708,8 @@ export interface CommentCreate {
   text: string;
   /** Who the first message asks. */
   to?: string[];
+  /** Coda Artifacts: the first message replies to this sentence on the page ({@link CommentThread.mark}). */
+  mark?: { id: string; session: string; say?: string };
   /** Assigns the new thread to this person. */
   assignee?: string;
   /** Coda Artifacts: {@link CommentThread.wants}. */
@@ -1103,6 +1105,10 @@ export interface Sight {
  */
 export interface WorkMark {
   id: string;
+  /** Who is working on it. */
+  session: string;
+  /** Where a reply to it lands, when that is not its first spot. */
+  anchor?: PointedSpot;
   say: string | null;
   from: string | null;
   spots: readonly PointedSpot[];
@@ -1116,7 +1122,7 @@ export interface FocusCapability {
    *  `pressed`: the person pressed inside a frame, where the host does not hear it. Call it before the `moved` for what the press changed. */
   watch(look: () => Sight | null): { moved(): void; pressed(): void; stop(): void };
   /** The places pointed at now. `say`: a short line, plain text. `from`: which session, when that needs saying. */
-  point(): { id: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  point(): { id: string; session: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
   /** Coda Artifacts: what agents are working on now; `onChange` also says when this changes. */
   work?(): readonly WorkMark[];
   onChange(listener: () => void): () => void;

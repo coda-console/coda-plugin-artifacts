@@ -271,6 +271,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
         point: point ? { id: point.id, session: point.session, over: point.over, say: point.say, spots: structuredClone(point.spots) } : null,
         work: [...file?.work.values() ?? []].map((frame) => ({
           id: frame.id, session: frame.session, say: frame.say, spots: structuredClone(frame.spots),
+          ...(frame.anchor ? { anchor: structuredClone(frame.anchor) } : {}),
           ...(frame.area ? { area: { ...frame.area } } : {}), ...(frame.ids ? { ids: [...frame.ids] } : {}),
         })),
       };
@@ -315,7 +316,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
      * 助手圈一片在改的。`turn`：发起调用的那一轮（没有为 null）；`at`：调用时给的那一处（认是不是又圈了同一处）；`spots` 同 point；
      * `area`：{ x, y, w, h } 或 null；`ids`：归框的元素编号，没有这回事的格式给 null。回答开着的画面；没有画面开着也记着，回答空的。
      */
-    work(id, { session, turn = null, at, say, spots, area = null, ids = null }) {
+    work(id, { session, turn = null, at, say, spots, anchor, area = null, ids = null }) {
       const file = fileOf(id);
       const known = turns.get(session);
       const noted = turn ?? known ?? null;
@@ -324,10 +325,10 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       // 同一轮里又圈同一处（工具是可以重发的）：还是那一块，归它的东西留着，话和位置照新的。
       if (before && isDeepStrictEqual(before.asked, at) && (before.turn === null || noted === null || before.turn === noted)) {
         const changed = before.say !== say || !isDeepStrictEqual(before.spots, spots);
-        Object.assign(before, { say, spots, at: state.at }, before.turn === null ? state : {});
+        Object.assign(before, { say, spots, anchor, at: state.at }, before.turn === null ? state : {});
         if (changed) tell(id);
       } else {
-        file.work.set(session, { id: `w-${randomBytes(6).toString('hex')}`, session, asked: at, say, spots, area, ids: ids && new Set(ids), ...state });
+        file.work.set(session, { id: `w-${randomBytes(6).toString('hex')}`, session, asked: at, say, spots, anchor, area, ids: ids && new Set(ids), ...state });
         tell(id);
       }
       const open = openViews(file);

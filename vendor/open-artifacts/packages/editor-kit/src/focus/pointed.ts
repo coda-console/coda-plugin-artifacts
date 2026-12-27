@@ -107,6 +107,24 @@ export const floats = (): Rect[] =>
   [...[...document.querySelectorAll('.ca-chrome > :not(style), .ca-chrome > .cc-strip > .cc-strip-pill')].filter((node) => !isAway(node)), ...[...document.querySelectorAll(CARDS)].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[data-comment-card], [data-comment-pin]') ?? [])])]
     .map(rectOf).filter(({ w, h }) => w > 1 && h > 1);
 
+/**
+ * 画面上助手写的那句话是一颗按钮：点它回一句。这里只喊一声 `ca-reply-mark`，批注那边接着（`collab/comments.ts`）。
+ * `what`：这时点到的是哪一句、回话落在哪。
+ */
+export function sayButton(className: string, what: () => { id: string; session: string; say: string | null; spot: PointedSpot | undefined }): HTMLButtonElement {
+  const button = Object.assign(document.createElement('button'), { type: 'button' as const, className, title: '回一句' });
+  button.setAttribute('aria-live', 'polite');
+  // 不抢焦点：正打着字、键盘开着都不动。
+  button.addEventListener('mousedown', (event) => event.preventDefault());
+  button.addEventListener('click', (event) => {
+    // 不往外冒：正文那边把点在它身上的当成「点了别处」，会把刚起的草稿收掉。
+    event.stopPropagation();
+    const { id, session, say, spot } = what();
+    if (spot) document.dispatchEvent(new CustomEvent('ca-reply-mark', { detail: { mark: { id, session, ...(say === null ? {} : { say }) }, spot } }));
+  });
+  return button;
+}
+
 export function createPointed(focus: FocusCapability, surface: PointSurface): Pointed {
   const style = document.createElement('style');
   style.textContent = POINTED_CSS;
@@ -116,9 +134,9 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   const edge = document.createElement('div');
   edge.className = 'ca-pointed ca-point-edges';
   for (const node of [near, edge]) node.dataset['caPointed'] = '';
-  const say = document.createElement('div');
-  say.className = 'ca-point-say';
-  say.setAttribute('role', 'status');
+  const say = sayButton('ca-point-say', () => ({ id: point!.id, session: point!.session, say: point!.say, spot: point!.spots[held?.n ?? 0] }));
+  // 气泡出来了，那句话让开它。
+  say.addEventListener('click', () => later());
   let point: ReturnType<FocusCapability['point']> = null;
   let drawn = false; // 该画着没有：一处都认不出时也是真，等位置出来
   let loose = false; // 圈和那句话自己跟着内容滚
@@ -292,7 +310,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   let press: { x: number; y: number; at: number; id: number; away: boolean; point: string } | null = null;
   const down = (event: PointerEvent): void => {
     const target = event.target;
-    press = lit() && event.isPrimary && target instanceof Element && surface.frame().contains(target) && !target.closest(`.ca-chrome, [data-ca-pointed] button, ${CARDS}`)
+    press = lit() && event.isPrimary && target instanceof Element && surface.frame().contains(target) && !target.closest(`.ca-chrome, [data-ca-pointed] button, [data-ca-working] button, ${CARDS}`)
       ? { x: event.clientX, y: event.clientY, at: event.timeStamp, id: event.pointerId, away: cornersAway(), point: point!.id } : null;
   };
   const up = (event: PointerEvent): void => {

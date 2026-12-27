@@ -228,12 +228,12 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       point() {
         if (!point) return null;
         const mine = point.session === session;
-        return { id: point.id, say: point.say, from: mine && !point.over ? null : mine ? '本会话' : nameOf(point.session), spots: point.spots };
+        return { id: point.id, session: point.session, say: point.say, from: mine && !point.over ? null : mine ? '本会话' : nameOf(point.session), spots: point.spots };
       },
       /** `from`：同一份文件里不止一个会话在弄时才说是谁。 */
       work() {
         const several = new Set(work.map((one) => one.session)).size > 1;
-        return work.map(({ session: from, ...one }) => ({ ...one, from: !several ? null : from === session ? '本会话' : nameOf(from) }));
+        return work.map((one) => ({ ...one, from: !several ? null : one.session === session ? '本会话' : nameOf(one.session) }));
       },
       onChange(listener) {
         listeners.add(listener);

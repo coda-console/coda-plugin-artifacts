@@ -422,7 +422,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const missing = spots.flatMap((spot) => spot.missing ?? []);
       if (missing.length > 0) throw new BufferError('not_found', `at 里的${format.labels.entity}不存在：${oneLine(missing.join('、'), 300)}。先读一下现在有哪些，一处都没亮`);
       if (work) {
-        const views = focus.work(meta.id, { session, turn, at: area ?? asked, say, spots, area, ids: format.working ? spots.flatMap((spot) => format.working.ids(spot)) : null });
+        // 人回这一句时批注落在哪：圈的空地，或圈的那几样合起来；只圈一样的就是它自己。
+        const anchor = area ? format.anchorForArea(area, docs) : format.working?.area && asked.length > 1 ? format.anchorFor(asked, docs) : undefined;
+        const views = focus.work(meta.id, { session, turn, at: area ?? asked, say, spots, anchor, area, ids: format.working ? spots.flatMap((spot) => format.working.ids(spot)) : null });
         return { file: meta.path, framed: true, shown: views.length > 0, ...(views.length > 0 ? {} : { message: '没有画面开着这份文件。框记着了，人这时打开就看得到。' }) };
       }
       const views = focus.point(meta.id, { session, say, spots });

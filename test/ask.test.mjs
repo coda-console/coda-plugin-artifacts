@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createFocus } from '../plugin/lib/focus.mjs';
 import { failure } from './support/baseline.mjs';
 import { loadLib, startEnv } from './support/env.mjs';
 import { setup, workspaceOf } from './support/mock-coda.mjs';
@@ -19,7 +20,7 @@ async function start(t, { tell } = {}) {
   const threads = Object.fromEntries(SESSIONS.map((one) => [one, workspaceOf(workspace)]));
   await writeFile(join(workspace, BOARD), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: 't', items: [note('n1', 0), note('n2', 400)] }));
   await writeFile(join(workspace, 'plan.md'), PLAN);
-  const env = await startEnv({ lib, workspace, state, threads, tell, open: false });
+  const env = await startEnv({ lib, workspace, state, threads, tell, open: false, focus: (buffer) => createFocus({ buffer }) });
   t.after(() => env.buffer.close());
   const open = async (file) => (await env.buffer.open({ session: 's1', path: file })).id;
   const list = async (id) => (await env.svc('GET', `/files/${id}/comments`)).body.threads;
@@ -166,4 +167,62 @@ test('模块重启：问题还在，点答法照样回给提问的会话', async
   await post('reply', { thread, text: '保留', choice: true, operation: 'op-x' });
   await post('send', { thread, session: 's2', to: 's2', operation: 'op-x' });
   assert.deepEqual(again.mock.told.map((one) => one.session), ['s1']);
+});
+
+/** 人点那句话回一句：页面带着那句话的记号写下批注，再发给选中的会话 s2。 */
+async function replyTo(env, id, mark, words = '好', operation = 'op-r') {
+  const posted = await env.post(id, 'create', { anchor: '#wb-n1', label: '便签', location: { ids: ['n1'] }, text: words, mark, operation, session: 's2' });
+  if (posted.status !== 200) return posted;
+  const { thread } = posted.body;
+  await env.post(id, 'send', { thread: thread.id, session: 's2', to: 's2', operation });
+  return { ...posted, thread: thread.id };
+}
+
+test('回一句「看这儿」：那句话单存着，发给说话的会话；挪了图钉、接着说，话和信里都还在', async (t) => {
+  const env = await start(t);
+  const id = await env.open(BOARD);
+  const mark = { id: 'p-1', session: 's1', say: '看看这张' };
+  const made = await replyTo(env, id, mark);
+  assert.equal(made.status, 200);
+  assert.deepEqual(env.mock.told.map((one) => one.session), ['s1']);
+  assert.ok(env.mock.told[0].text.includes('你在这里写过：“看看这张”'), env.mock.told[0].text);
+  await env.post(id, 'move', { thread: made.thread, anchor: '#wb-n2', location: { ids: ['n2'] } });
+  const [moved] = await env.list(id);
+  assert.equal(moved.anchor, '#wb-n2');
+  assert.deepEqual(moved.mark, mark);
+  await env.post(id, 'reply', { thread: made.thread, text: '再问一句', operation: 'op-m' });
+  await env.post(id, 'send', { thread: made.thread, session: 's2', to: 's2', operation: 'op-m' });
+  assert.deepEqual(env.mock.told.map((one) => one.session), ['s1', 's1']);
+  assert.ok(env.mock.told[1].text.includes('你在这里写过：“看看这张”'), env.mock.told[1].text);
+});
+
+test('没写话的记号照收，信里不添那一行', async (t) => {
+  const env = await start(t);
+  const id = await env.open(BOARD);
+  await replyTo(env, id, { id: 'w-1', session: 's1' });
+  assert.deepEqual((await env.list(id))[0].mark, { id: 'w-1', session: 's1' });
+  assert.ok(!env.mock.told[0].text.includes('你在这里写过'));
+  assert.equal(env.mock.told[0].session, 's1');
+});
+
+test('记号缺东西、太长、多带别的：不收', async (t) => {
+  const env = await start(t);
+  const id = await env.open(BOARD);
+  for (const mark of [{ id: 'p-1' }, { session: 's1' }, { id: 'p-1', session: '' }, { id: 'p-1', session: 's1', say: '长'.repeat(201) }, { id: 'p-1', session: 's1', choices: ['好'] }, 's1']) {
+    assert.equal((await env.post(id, 'create', { anchor: '#wb-n1', label: '便签', text: '好', mark })).status, 400, JSON.stringify(mark));
+  }
+  assert.equal((await env.list(id)).length, 0);
+});
+
+test('圈空地、圈几张在改的，模块给得出回话落在哪', async (t) => {
+  const env = await start(t);
+  const id = await env.open(BOARD);
+  await env.svc('POST', `/files/${id}/focus`, { view: 'v1', n: 1, visible: true, seeing: null, selected: null, session: 's1' });
+  const read = async () => (await env.svc('GET', `/files/${id}/focus`)).body.work[0];
+  await env.call('point', { file: BOARD, at: [700, 0, 200, 120], work: true }, 's1');
+  assert.match((await read()).anchor.anchor, /./);
+  await env.call('point', { file: BOARD, at: ['n1', 'n2'], work: true }, 's1');
+  assert.deepEqual((await read()).anchor.location.ids, ['n1', 'n2']);
+  await env.call('point', { file: BOARD, at: ['n1'], work: true }, 's1');
+  assert.equal((await read()).anchor, undefined);
 });

@@ -133,6 +133,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, versio
     openLink,
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
+    marked: (spot) => JSON.stringify(spot.location['text']),
     label: (anchor) => (anchor === '' ? WORDS.whole : remarkQuoted(tools.quote(anchor))),
     stateNote: (state) => {
       const { threads, active } = comments.store.getState();
@@ -265,7 +266,10 @@ export function createRemarks({ scope, page, tools, text, slice, settled, versio
 
   const light = (): void => {
     const id = openId();
-    sheet?.light(id && !layout.getState().aside ? tracker.at(id) : null);
+    const { draft, marks } = store.getState();
+    // Coda Artifacts: 回「我在改这儿」那一句时那一片已经框着，字不再上底色。
+    const framed = draft !== null && marks[draft]?.id.startsWith('w-');
+    sheet?.light(id && !framed && !layout.getState().aside ? tracker.at(id) : null);
   };
   let bringing = 0;
   /** 让开着的那条说的字露在气泡没盖住的地方。一次滚到位，不隔几帧再量再滚：这中间人自己滚走了，会又被拉回来。 */
@@ -323,7 +327,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, versio
   stops.push(store.subscribe((state, before) => {
     // 打字只改草稿里的字，不必重新认位置。
     const moved = state.draft !== before.draft || (state.drafts !== before.drafts && begun(state).join('\n') !== begun(before).join('\n'));
-    const held = state.threads !== before.threads || moved;
+    const held = state.threads !== before.threads || state.marks !== before.marks || moved;
     if (held) hold();
     const [now, was] = [idOf(state), idOf(before)];
     if (now !== was) {

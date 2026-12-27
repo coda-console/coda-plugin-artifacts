@@ -112,6 +112,7 @@ const createBoardComments = () => createComments<BoardAnchor>({
   notify: (message) => toast.add(message),
   openLink: followFromComment,
   parse: (anchor) => ({ anchor }),
+  marked: (spot) => spot,
   read: threadAnchor,
   serialize: (anchor) => anchor.anchor,
   label: (anchor) => anchor.label ?? '白板',

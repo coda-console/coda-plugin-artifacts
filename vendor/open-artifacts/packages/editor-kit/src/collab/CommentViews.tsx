@@ -1344,6 +1344,8 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
   const sendable = comments.canSendToAgent() && agent.available;
   const mentions = useMentionsSpec(comments, agent, sendable);
   const spot = comments.adapter.serialize(anchor);
+  // Coda Artifacts: 这一句回的是画面上助手的话：那句话写在上面，只能交给说它的会话。
+  const mark = comments.store((s) => s.marks[spot]);
   useLayoutEffect(() => {
     if (!standing) return holdComposer(field.current);
   }, [standing]);
@@ -1358,19 +1360,20 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
   return (
     <CdsComposer
       textareaRef={field}
-      context={standing || comments.isWholeAnchor(anchor) ? undefined : comments.labelOf(anchor)}
+      context={mark?.say ? `「${mark.say}」` : standing || comments.isWholeAnchor(anchor) ? undefined : comments.labelOf(anchor)}
+      only={mark !== undefined}
       placeholder={placeholder}
       label={placeholder === '说一句' ? '批注' : placeholder}
       quiet={standing}
       value={text}
       onChange={(next) => comments.store.getState().writeDraft(anchor, next)}
       // The standing box says whom it goes to in the list's own radio row.
-      agent={sendable ? { name: agent.name, ...(standing ? {} : { line: sendingTo(recipients) }) } : undefined}
+      agent={sendable ? { name: agent.name, ...(mark ? { line: '回给说这句话的会话' } : standing ? {} : { line: sendingTo(recipients) }) } : undefined}
       mentions={mentions}
       busy={busy}
       onSubmit={(body, how) => {
         if (busy) return;
-        void comments.create(anchor, body, { send: sendable && how.send, to: how.to, ...(standing ? { open: false } : {}) });
+        void comments.create(anchor, body, { send: sendable && (how.send || mark !== undefined), to: how.to, ...(standing ? { open: false } : {}) });
       }}
       onCancel={cancel}
     />

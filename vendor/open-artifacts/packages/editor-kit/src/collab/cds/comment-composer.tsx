@@ -181,7 +181,7 @@ export function CommentComposer({
 
   const body = (
     <>
-      {standalone && context && <div className="mb-md truncate text-muted">{context}</div>}
+      {standalone && context && <div className={cn('mb-md text-muted', only ? 'break-words' : 'truncate')}>{context}</div>}
       <div className={cn('flex min-w-0 items-end gap-sm', inReplyField && !hasFooter && '-me-[calc(var(--cds-pad-md)-var(--cds-pad-sm))]')}>
         <div className={cn('min-w-0 flex-1 self-center', ENTRY)}>{entry}</div>
         {hasFooter ? null : restingSend}

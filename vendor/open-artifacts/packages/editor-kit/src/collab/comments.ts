@@ -12,6 +12,7 @@
 
 import {
   useCapability,
+  type CommentCreate,
   type CommentMessage,
   type CommentDelivery,
   type CommentHandedItem,
@@ -20,6 +21,7 @@ import {
   type CommentsCapability,
   type CommentThread,
   type JsonRecord,
+  type PointedSpot,
   type ProposalsCapability,
   type RecipientsCapability,
   type Recipients,
@@ -63,6 +65,8 @@ export interface CommentsAdapter<A> {
   openLink?(href: string): void;
   /** Reads a stored anchor; anything unreadable should come back as a whole-document anchor. */
   parse(text: string): A;
+  /** Coda Artifacts: the draft for a place the host pointed out, when {@link parse} of its anchor is not enough. */
+  marked?(spot: PointedSpot): A;
   serialize(anchor: A): string;
   /**
    * Coda Artifacts: the stored string to read a thread's anchor from, when its `location` has a say in it (default: its
@@ -195,6 +199,8 @@ export interface CommentsState<A> {
    * only by typing there, and go only when that place's comment is saved.
    */
   drafts: readonly Draft<A>[];
+  /** Coda Artifacts: which drafts (by serialized anchor) reply to a sentence on the page. Not kept across reloads. */
+  marks: Readonly<Record<string, NonNullable<CommentCreate['mark']>>>;
   /** Each thread's reply box, when it has words. */
   replies: Record<string, string>;
   /** Coda Artifacts: the numbers of the replies already sent once ({@link Draft.operation}), by thread. */
@@ -499,6 +505,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     draft: null,
     showResolved: false,
     drafts: [],
+    marks: {},
     replies: {},
     replyOperations: {},
     edits: {},
@@ -539,7 +546,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const { drafts } = get();
       // Words already begun at this place move with it.
       const at = draftIndex(drafts, draft);
-      set({ draft, active: null, editing: null, gone: null, ...(at < 0 ? {} : { drafts: drafts.map((one, n) => (n === at ? { ...one, anchor: draft } : one)) }) });
+      // Coda Artifacts: 回话的记号只跟着写下的字走：空着的地方再点开是一句寻常的批注。
+      set({ draft, active: null, editing: null, gone: null, ...(at < 0 ? { marks: without(get().marks, adapter.serialize(draft)) } : { drafts: drafts.map((one, n) => (n === at ? { ...one, anchor: draft } : one)) }) });
     },
     setShowResolved(showResolved) {
       set({ showResolved });
@@ -702,6 +710,21 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           }),
         );
       }
+      // Coda Artifacts: 人点了画面上助手那句话（focus/pointed.ts）。回过的开原来那条，没回过的就地起一句。
+      if (typeof document !== 'undefined') {
+        const reply = (event: Event): void => {
+          const { mark, spot } = (event as CustomEvent<{ mark: NonNullable<CommentCreate['mark']>; spot: PointedSpot }>).detail;
+          const { threads, setActive, setDraft } = store.getState();
+          const known = threads.find((one) => one.mark?.id === mark.id && one.mark.say === mark.say);
+          if (known) return setActive(known.id);
+          if (!canComment()) return;
+          const anchor = adapter.marked?.(spot) ?? adapter.parse(spot.anchor);
+          setDraft(anchor);
+          store.setState(({ marks }) => ({ marks: { ...marks, [adapter.serialize(anchor)]: mark } }));
+        };
+        document.addEventListener('ca-reply-mark', reply);
+        following.push(() => document.removeEventListener('ca-reply-mark', reply));
+      }
       const { look } = adapter;
       if (look) {
         following.push(
@@ -816,6 +839,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const started = generation;
       const send = options?.send ? prepareSend() : null;
       const operation = draftOperation(anchor, text);
+      const mark = store.getState().marks[adapter.serialize(anchor)];
       try {
         const detail = adapter.detail?.(anchor);
         const thread = await writing('new', () => withLook(anchor, (look) => cap.create({
@@ -826,6 +850,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           text: body,
           operation,
           ...named,
+          ...(mark ? { mark } : {}),
           ...look,
         })));
         if (started !== generation) {
@@ -843,6 +868,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         const opens = open === null && state.active === null && options?.open !== false && adapter.opensCreated?.(sends) !== false;
         keep(stored.some((t) => t.id === thread.id) ? stored : [...stored, thread], {
           ...(sent ? { drafts: state.drafts.filter((_, n) => n !== at) } : {}),
+          ...(mark ? { marks: without(state.marks, adapter.serialize(anchor)) } : {}),
           draft: open,
           ...(opens ? { active: thread.id, activeByItself: true } : {}),
         });

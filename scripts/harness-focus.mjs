@@ -13,7 +13,7 @@ const LEFT = {
   back: 'void (delete document.hasFocus)',
 };
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -751,6 +751,59 @@ export async function focusBoardChecks(h) {
     await shot(`focus-answered-${kind}`);
     return card.status;
   });
+
+  await step('focus-reply', '两句话点得开：就地起一句，上面是助手那句话；写着时那处被改了、圈没了，字还在、照发；再点同一句开原来那条', async () => {
+    const SAYS = `[...document.querySelectorAll('button.ca-point-say:not(.ca-point-edge), button.ca-work-say:not(.ca-work-edge)')].filter((n) => n.getClientRects().length > 0).map((n) => {
+      const r = n.getBoundingClientRect(); const after = getComputedStyle(n, '::after');
+      return { work: n.className.startsWith('ca-work'), text: n.textContent, title: n.title, left: r.left, top: r.top, right: r.right, bottom: r.bottom, hit: r.height - 2 * (after.content === 'none' ? 0 : parseFloat(after.top)) };
+    })`;
+    const CARD = `(() => { const field = ${h.DEEP}('textarea').find((node) => node.getClientRects().length > 0); if (!field) return null; const r = field.closest('[data-comment-card]')?.getBoundingClientRect(); return { words: field.getRootNode().textContent, value: field.value, keep: ${h.DEEP}('[data-cds-part=keep]').length, box: r && { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, host: [...(field.getRootNode().host?.attributes ?? [])].map((a) => a.name).join() }; })()`;
+    const card = (name, holds) => until(name, async () => { const now = await ev(CARD); return now && holds(now) && now; });
+    const said = async (work) => (await ev(SAYS)).find((one) => one.work === work);
+    const send = async (words) => {
+      const before = h.told.length;
+      await cdp.send('Input.insertText', { text: words }, input());
+      await h.mouseClick(await h.deepCenter('[data-cds-part=send]'));
+      await until('发出去了', () => h.told.length === before + 1);
+      return h.told.at(-1).text;
+    };
+    await h.tool('point', { file: BOARD, at: ['n1'], work: true, say: '在整理这张' });
+    await point(['n2'], '看看这张');
+    await until('两句话都画出来', async () => (await ev(SAYS)).length === 2);
+    await settled();
+    const says = await ev(SAYS);
+    must(says.every((one) => one.hit >= (IOS ? 44 : 24) && one.title === '回一句'), '那句话太小，或没说能回', says);
+    await h.mouseClick(middle(await said(false)));
+    const open = await card('输入框出来，上面是那句话', (now) => now.words.includes('「看看这张」') && now.words.includes('回给说这句话的会话'));
+    must(open.keep === 0, '还给了「先记下」', open);
+    await cdp.send('Input.insertText', { text: '这张先' }, input());
+    await h.buffer.write(fileId, [{ op: 'update', path: 'elements/n2', patch: { text: '改过了' } }], { actor: 'agent', session: h.SESSION });
+    await until('圈没了', async () => (await drawn()).rings.length === 0);
+    await settled();
+    await card('圈没了字还在', (now) => now.value === '这张先');
+    await shot(`focus-reply-${kind}`);
+    let letter = await send('留着');
+    must(letter.includes('你在这里写过：“看看这张”') && letter.includes('这张先留着'), '信不对', letter);
+    await ui.escape();
+
+    await h.mouseClick(middle(await said(true)));
+    await card('虚框那一句也点得开', (now) => now.words.includes('「在整理这张」'));
+    await settled();
+    const [words, shown] = [await said(true), await ev(CARD)];
+    must(shown.box && !cross(shown.box, words), '气泡盖住了那句话', { words, shown });
+    await shot(`focus-reply-work-${kind}`);
+    letter = await send('这张不用动');
+    must(letter.includes('你在这里写过：“在整理这张”'), '信不对', letter);
+    await ui.escape();
+    const pins = await ev(`${h.DEEP}('[data-comment-pin]').length`);
+    await h.mouseClick(middle(await said(true)));
+    await card('再点同一句开原来那条', (now) => now.words.includes('这张不用动') && now.value === '' && !now.words.includes('「在整理这张」'));
+    must((await ev(`${h.DEEP}('[data-comment-pin]').length`)) === pins, '多出一颗图钉');
+    await ui.escape();
+    h.turns.end();
+    await until('框收掉', async () => (await ev(WORKED)).rings.length === 0);
+    return '两句都点得开';
+  });
   // 后面的步骤接着用示例白板。
   await go('sample.board.json');
 }
@@ -1168,6 +1221,31 @@ export function focusTextChecks(t) {
       const status = await until('卡片说了什么时候读到', () => ev(`${DEEP}('[data-comment-status]').map((node) => node.textContent).join().includes('下一轮开始时读到')`));
       must(await ev(`${DEEP}('[data-comment-choice]').every((node) => node.disabled)`), '答过以后答法还能点');
       return String(status);
+    }],
+    ['focus-reply', '回一句：虚框那一句点开就地写，上面是那句话，字不底色；写着时那段被改了字还在、照发', async () => {
+      const name = await open(DOC, { shown: null });
+      await artifact('point', { file: name, at: '写回文件由缓冲层排队。（1）', work: true, say: '在改这一句' });
+      const DEEP = `((selector) => { const found = []; const walk = (root) => { found.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return found.filter((node) => node.getClientRects().length > 0); })`;
+      const CARD = `(() => { const field = ${DEEP}('textarea')[0]; return field ? { words: field.getRootNode().textContent, value: field.value } : null; })()`;
+      const card = (label, holds) => until(label, async () => { const now = await ev(CARD); return now && holds(now) && now; });
+      const say = await until('虚框那一句出来', async () => (await ev(WORKED)).says[0]);
+      await press(say);
+      await card('输入框出来，上面是那句话', (now) => now.words.includes('「在改这一句」') && now.words.includes('回给说这句话的会话'));
+      await sleep(600);
+      const seen = await ev(`({ lit: document.querySelectorAll('.md-quoted').length + (CSS.highlights.get('md-quoted')?.size ?? 0), cards: ${DEEP}('[data-comment-card]').map((node) => { const r = node.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; }) })`);
+      const now = (await ev(WORKED)).says[0];
+      must(seen.lit === 0, '框着的字又上了底色', seen.lit);
+      must(now && seen.cards.every((one) => !(one.left < now.right && one.right > now.left && one.top < now.bottom && one.bottom > now.top)), '气泡盖住了那句话', { now, seen });
+      await frame().call('Input.insertText', { text: '这样改' });
+      await agent(name, '写回文件由缓冲层排队。（1）', '写回文件改由缓冲层按顺序排队，一次一批。（1）');
+      await until('改过的字画出来', () => ev(`document.querySelector('.md-source > .cm-editor .cm-content')?.textContent.includes('一次一批') || document.querySelector('.md-preview')?.textContent.includes('一次一批')`));
+      await sleep(800);
+      await card('改了以后字还在', (one) => one.value === '这样改');
+      await shot('focus-reply-doc');
+      await press(await ev(`(() => { const r = ${DEEP}('[data-cds-part=send]')[0].getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()`));
+      await until('发出去了', async () => (await ev(`${DEEP}('[data-comment-status]').map((node) => node.textContent).join()`)).includes('下一轮开始时读到'));
+      turns.end();
+      return '点得开、发得出';
     }],
   ];
 }

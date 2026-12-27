@@ -190,6 +190,7 @@ export function deliveryText({ letter, items, toolName, sight }) {
         // 能收面板的格式才说；没要的批注，信的文字一个字不变。
         ...(format.kit && wantsPanel(thread) ? ['人想要一块能自己调的面板'] : []),
         // 问的那句和人的回答在下面的原文里，这里只补当时给了哪几个现成答法。
+        ...(thread.mark?.say ? [`你在这里写过：“${oneLine(thread.mark.say, 200)}”`] : []),
         ...(thread.mark?.choices ? [`这条是助手提的问题，给过的答法：${thread.mark.choices.map((one) => `「${one}」`).join('')}`] : []),
       ].join('\n'),
       body: thread.messages.map((one) => `${one.author.kind === 'agent' ? 'agent' : '人'}：${one.text}`).join('\n'),
@@ -286,6 +287,14 @@ function dequeue(book, threadId) {
  * 失败抛 BufferError：invalid、not_found、conflict（move 的 from 对不上）、unavailable（tell 没送到）。
  * `permit`：谁可以放进队列、交出、撤回的判断（默认是 items.mjs 的 mayDo，现在谁都可以；测试可以换成别的）。
  */
+/** 人回画面上那句话时页面带来的记号：`id` 认是不是同一句，`session` 是说话的会话，`say` 是那句话。 */
+function markOf(value) {
+  const named = (one) => typeof one === 'string' && one !== '' && one.length <= 200;
+  const { id, session, say, ...rest } = Object(value) === value ? value : {};
+  if (!named(id) || !named(session) || (say !== undefined && !named(say)) || Object.keys(rest).length > 0) throw invalid('mark 应为 { id, session, say? }');
+  return { id, session, ...(say === undefined ? {} : { say }) };
+}
+
 export function createComments({ host, state, buffer, permit = mayDo }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
   const runtime = runtimeFor(buffer, state);
@@ -988,6 +997,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     // 人还在按「发」，字得留下来；多一条看得见、删得掉，说它「没了」丢的是人写的字。
     async create(id, input) {
       const posted = postedBy(input.operation, { kind: 'create', text: text(input.text), wants: input.wants });
+      const mark = input.mark === undefined ? undefined : markOf(input.mark);
       return post(id, posted, async (threads, rounds, book) => {
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const detail = field(input.detail, 'detail', true);
@@ -1003,6 +1013,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
           location: place,
           status: 'open',
           ...wanting(input.wants),
+          ...(mark ? { mark } : {}),
           messages: [message(PERSON, input.text, { ...recipients(input.to), ...looked(input.look), ...posted })],
         };
         threads.push(created);

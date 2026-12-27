@@ -145,6 +145,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     look: { ahead: (anchor) => looks.ahead(nowOf(anchor)), take: (anchor) => looks.take(nowOf(anchor)) },
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
+    marked: (spot) => JSON.stringify(spot.location),
     label: (anchor) => (anchor === '' ? WHOLE.whole : here(anchor).label),
     stateNote: () => null, // 说的话各占一行，见 useNotes
     useNotes: (thread) => {

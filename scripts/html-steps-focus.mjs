@@ -138,6 +138,25 @@ export function steps(h) {
       },
     },
     {
+      id: 'focus-reply', title: '回一句：点那句话就地写，上面是那句话；发出去的落在指的那一处',
+      async run() {
+        const name = await h.open();
+        await until('连上了', async () => (await ask(name)).seeing);
+        await point(name, '立即报名', '这个按钮看一眼');
+        await until('话画出来', async () => (await drawn()).say === '这个按钮看一眼');
+        const DEEP = `((selector) => { const found = []; const walk = (root) => { found.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return found.filter((node) => node.getClientRects().length > 0); })`;
+        const words = () => run(`${DEEP}('textarea')[0]?.getRootNode().textContent ?? ''`);
+        await h.click(SAY);
+        await until('输入框出来，上面是那句话', async () => { const now = await words(); return now.includes('「这个按钮看一眼」') && now.includes('回给说这句话的会话'); });
+        await h.shot('focus-reply-html');
+        const threads = async () => (await h.artifact('threads', { file: name })).threads;
+        const before = (await threads()).length;
+        await h.type('挪到上面');
+        await h.key('Enter');
+        await until('发出去了', async () => (await threads()).length === before + 1);
+      },
+    },
+    {
       id: 'focus-changed', title: '指着的哪一处被改了收哪一处，挪了的跟着；套着面板的效果、看旧版本时不画，回来又亮',
       async run() {
         const name = await h.open();
