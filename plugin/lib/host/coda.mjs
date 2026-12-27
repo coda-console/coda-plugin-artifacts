@@ -26,7 +26,8 @@ export function createCodaHost(coda) {
     async workspace(session) {
       const detail = await coda.query({ kind: THREAD, id: session }, 'workspace', {});
       if (detail?.state !== 'ready' || typeof detail.path !== 'string' || !detail.path) return null;
-      return { path: detail.path, project: detail.project ?? null };
+      const { uploadsPath } = detail; // 旧宿主没有这一项
+      return { path: detail.path, project: detail.project ?? null, ...(typeof uploadsPath === 'string' && uploadsPath ? { uploadsPath } : {}) };
     },
     async sessions() {
       // 本机的会话记录（权限组 read）：spec.project 是项目编号，status.archived、status.familyArchived 是会话自己、它所在一族是否归档。

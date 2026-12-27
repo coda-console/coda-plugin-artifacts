@@ -1,7 +1,8 @@
-// 文件登记：文件身份是「检出目录 + 相对路径」，文件编号由它派生（同一份文件总是同一个编号）。
-// 状态目录下每个文件一个 files/<文件编号>/：meta.json（项目、检出目录、相对路径、当前内容哈希）、ops.jsonl、snapshots/；
+// 文件登记：文件身份是「根 + 相对路径」，文件编号由它派生（同一份文件总是同一个编号）。
+// 根是会话的工作目录，或宿主给的上传目录（rootsOf）；登记信息的 checkout 写的就是这个根的真实路径，上传目录里的另记 place: 'uploads'、没有项目。
+// 状态目录下每个文件一个 files/<文件编号>/：meta.json（项目、根、相对路径、当前内容哈希）、ops.jsonl、snapshots/；
 // comments.json、deliveries.jsonl 由后面的块加。
-// 打开时只认两种路径：扩展名登记过（formats/index.mjs），且（解开链接后）在会话的工作目录之内；工作目录经适配层的 host.workspace 取得（host/interface.mjs）。
+// 打开时只认两种路径：扩展名登记过（formats/index.mjs），且（解开链接后）在某个根之内；根经适配层的 host.workspace 取得（host/interface.mjs），每次现问。
 // 登记之后的读写只认文件编号。
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -38,8 +39,11 @@ export async function writeAtomic(path, text) {
   }
 }
 
-/** 会话的工作目录（realpath）和所在项目；没有可用的工作目录时抛 no_workspace。 */
-export async function workspaceOf(host, session) {
+/**
+ * 这个会话能打开文件的几个根，工作目录在前：[{ checkout（真实路径）, project, place? }]。没有可用的工作目录时抛 no_workspace。
+ * 宿主给了上传目录（绝对路径、解得开）就多一个 { place: 'uploads', project: null }；没给、写得不对、目录不在，就只有工作目录。
+ */
+export async function rootsOf(host, session) {
   let detail;
   try {
     detail = await host.workspace(session);
@@ -47,11 +51,61 @@ export async function workspaceOf(host, session) {
     throw new BufferError('unavailable', `查不到会话的工作目录：${error?.message ?? error}`);
   }
   if (!detail) throw new BufferError('no_workspace', '会话没有可用的工作目录');
+  let checkout;
   try {
-    return { checkout: await realpath(detail.path), project: detail.project };
+    checkout = await realpath(detail.path);
   } catch {
     throw new BufferError('no_workspace', '会话的工作目录已不在');
   }
+  const roots = [{ checkout, project: detail.project }];
+  const { uploadsPath } = detail;
+  const uploads = typeof uploadsPath === 'string' && isAbsolute(uploadsPath) ? await realpath(uploadsPath).catch(() => null) : null;
+  if (uploads !== null && uploads !== checkout) roots.push({ checkout: uploads, project: null, place: 'uploads' });
+  return roots;
+}
+
+/** 会话的工作目录（realpath）和所在项目。只管工作目录的用它：首页、新建、找回这些不碰上传目录。 */
+export async function workspaceOf(host, session) {
+  const [{ checkout, project }] = await rootsOf(host, session);
+  return { checkout, project };
+}
+
+/** 对外叫什么（页面、工具回答、信里写的路径、报错）：工作目录里的写相对路径，上传目录里的写绝对路径。原样交回来认得出是同一份。 */
+export const nameOf = ({ checkout, path, place }) => (place === 'uploads' ? join(checkout, path) : path);
+
+/** 真实路径 `real` 落在哪个根里：那个根另带 path（相对它），都不在为 null。靠前的优先，所以两个根套着时算工作目录的。 */
+function rootHolding(roots, real) {
+  for (const root of roots) {
+    const rel = relative(root.checkout, real);
+    if (rel !== '' && inside(root.checkout, real)) return { ...root, path: rel };
+  }
+  return null;
+}
+
+// 相对路径永远相对工作目录：写着就出了工作目录的（..），不因为落进了别的根就收。
+const rootsFor = (roots, path) => (isAbsolute(path) || inside(roots[0].checkout, join(roots[0].checkout, path)) ? roots : roots.slice(0, 1));
+const absoluteIn = (roots, path) => (isAbsolute(path) ? path : join(roots[0].checkout, path));
+const outsideOf = (roots) => new BufferError('outside_workspace', `文件不在会话的工作目录${roots.length > 1 ? '和上传目录' : ''}之内`);
+
+/** 会话 `roots` 照 `meta` 对外的名字去找，找到的是不是 `meta` 这一份（同一个根、同一个编号）。 */
+export const reaches = (roots, meta) => {
+  const name = nameOf(meta);
+  return rootHolding(rootsFor(roots, name), join(meta.checkout, meta.path))?.checkout === meta.checkout;
+};
+
+/** `path` 现在打开的是哪个根里的哪个文件。不在、出了这几个根、不是普通文件的抛错。`check`：认出真实路径以后还要核对的。 */
+async function locate(roots, path, check) {
+  let real;
+  try {
+    real = await realpath(absoluteIn(roots, path));
+  } catch {
+    throw new BufferError('not_found', `文件不存在：${path}`);
+  }
+  const found = rootHolding(rootsFor(roots, path), real);
+  if (!found) throw outsideOf(roots);
+  check(real);
+  if (!(await stat(real)).isFile()) throw new BufferError('not_found', `不是文件：${path}`);
+  return found;
 }
 
 // 路径的扩展名要登记过；给了 `only`（一种格式，或几种的数组）时还要是其中的。哪个格式都不认的扩展名，报错里只说这次收的那几种。
@@ -69,71 +123,66 @@ function accept(path, only) {
 }
 
 /**
- * 校验并登记一个文件，规矩见 {@link locateFile}。回答 { id, project, checkout, path（相对检出目录）, hash }（hash 是登记过的上次内容哈希，没有为 null）。
+ * 校验并登记一个文件，规矩见 {@link locateFile}。回答 { id, project, checkout, path（相对 checkout）, place?, hash }（hash 是登记过的上次内容哈希，没有为 null）。
  */
 export async function registerFile(host, state, where) {
   const located = await locateFile(host, state, where);
   const { id, checkout } = located;
   return writeIn(fileDir(state, id), null, async () => {
     await mkdir(join(fileDir(state, id), 'snapshots'), { recursive: true });
-    // 以后认得出这个工作目录是不是真的收走了（gone.mjs）。每次打开整份重写，起算的日子（goneSince）跟着没了。
+    // 以后认得出这个工作目录是不是真的收走了（gone.mjs）。每次打开整份重写，起算的日子（goneSince）跟着没了。上传目录不会收走，不记。
     const before = await readMeta(state, id).catch(absentOr(() => null));
-    const meta = { ...located, seat: seatAfter(before?.seat, await seatOf(state, checkout)) };
+    const meta = located.place ? located : { ...located, seat: seatAfter(before?.seat, await seatOf(state, checkout)) };
     await writeMeta(state, meta);
     return meta;
   });
 }
 
-/**
- * `path`（绝对的，或相对 `checkout`）现在打开的是哪个文件：解开链接以后相对 `checkout` 的路径。不在、出了工作目录、不是普通文件的抛错。
- * `check`：认出真实路径以后还要核对的。
- */
-export async function fileAt(checkout, path, check = () => {}) {
-  let real;
-  try {
-    real = await realpath(isAbsolute(path) ? path : join(checkout, path));
-  } catch {
-    throw new BufferError('not_found', `文件不存在：${path}`);
-  }
-  const rel = relative(checkout, real);
-  if (rel === '' || !inside(checkout, real)) throw new BufferError('outside_workspace', '文件不在会话的工作目录之内');
-  check(real);
-  if (!(await stat(real)).isFile()) throw new BufferError('not_found', `不是文件：${path}`);
-  return rel;
-}
+/** 只认一个目录时的 {@link locate}：回答解开链接以后相对 `checkout` 的路径。 */
+export const fileAt = async (checkout, path, check = () => {}) => (await locate([{ checkout }], path, check)).path;
 
 /**
  * 校验一个文件、算出它的登记信息，不登记。`path` 是绝对路径或相对会话工作目录的路径。
  * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
- * `within`：先前认出的工作目录，会话已经换到别的的抛 outside_workspace：换到上一层的，绝对路径还在里面，别的核对拦不住。
+ * `within`：先前认出的根，会话已经换到别的的抛 outside_workspace：换到上一层的，绝对路径还在里面，别的核对拦不住。
  */
 export async function locateFile(host, state, { session, path, only, within }) {
   if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
   if (typeof path !== 'string' || !path) throw new BufferError('invalid', '要给出文件路径');
   accept(path, only);
-  const { checkout, project } = await workspaceOf(host, session);
-  if (within !== undefined && checkout !== within) throw new BufferError('outside_workspace', '会话的工作目录刚换过，这个文件不在原来认出的那个里。再试一次');
-  const rel = await fileAt(checkout, path, (real) => accept(real, only));
+  const roots = await rootsOf(host, session);
+  const moved = () => new BufferError('outside_workspace', '会话的工作目录刚换过，这个文件不在原来认出的那个里。再试一次');
+  if (within !== undefined && !roots.some((root) => root.checkout === within)) throw moved();
+  const { checkout, project, place, path: rel } = await locate(roots, path, (real) => accept(real, only));
+  if (within !== undefined && checkout !== within) throw moved();
   const id = fileIdOf(checkout, rel);
   const previous = await readMeta(state, id).catch(absentOr(() => null)); // 读不出的不当没登记过：下面会整份写掉
-  return { id, project, checkout, path: rel, hash: previous?.hash ?? null };
+  return { id, project, checkout, path: rel, ...(place ? { place } : {}), hash: previous?.hash ?? null };
 }
 
 /**
- * 页面上点了一个指向文件的链接：`path` 是页面拼好的相对工作目录的路径（没有 `..`）。页面拼得对不对这里不信，解开链接后自己再判。
- * 回答 { path（真实路径相对工作目录的）, absolute（真实路径）, format（打得开的格式名，打不开为 null） }。
+ * 页面上点了一个指向文件的链接。`path` 是页面拼好的路径（没有 `..`）：一般相对工作目录；从上传目录里的文档点的是绝对路径，
+ * 另带 `from`（那份的文件编号），只认它那个上传目录里的。页面拼得对不对这里不信，解开链接后自己再判。
+ * 回答 { path（对外的名字）, absolute（真实路径）, format（打得开的格式名，打不开为 null） }。
  */
-export async function linkedFile(host, { session, path }) {
-  if (typeof path !== 'string' || !path || isAbsolute(path) || path.split('/').includes('..')) throw new BufferError('invalid', '这个路径写得不对');
-  const { checkout } = await workspaceOf(host, session);
+export async function linkedFile(host, state, { session, path, from }) {
+  if (typeof path !== 'string' || !path || path.split('/').includes('..')) throw new BufferError('invalid', '这个路径写得不对');
+  const absolute = isAbsolute(path);
+  if (absolute && from === undefined) throw new BufferError('invalid', '这个路径写得不对');
+  const roots = await rootsOf(host, session);
+  let [base] = roots;
+  if (absolute) {
+    const meta = await readMeta(state, from);
+    base = meta.place === 'uploads' ? roots.find((root) => root.checkout === meta.checkout) : undefined;
+    if (!base) throw outsideOf(roots);
+  }
   let real;
   try {
-    real = await realpath(join(checkout, path));
+    real = await realpath(absolute ? path : join(base.checkout, path));
   } catch {
     throw new BufferError('not_found', `没有这个文件：${path}`);
   }
-  const rel = relative(checkout, real);
-  if (rel === '' || !inside(checkout, real)) throw new BufferError('outside_workspace', `不在工作目录里：${path}`);
+  if (real === base.checkout || !inside(base.checkout, real)) throw new BufferError('outside_workspace', `不在${absolute ? '上传' : '工作'}目录里：${path}`);
   const found = await stat(real);
   if (found.isDirectory()) throw new BufferError('not_found', `是文件夹：${path}`);
   if (!found.isFile()) throw new BufferError('not_found', `不是文件：${path}`);
@@ -145,25 +194,25 @@ export async function linkedFile(host, { session, path }) {
       return null;
     }
   });
-  return { path: rel.split(sep).join('/'), absolute: real, format: written === actual ? written : null };
+  return { path: nameOf(rootHolding(roots, real)), absolute: real, format: written === actual ? written : null };
 }
 
 /** 文件编号：`checkout` 是真实路径，`rel` 相对它。 */
 export const fileIdOf = (checkout, rel) => sha256(`${checkout}\0${rel}`).slice(0, 24);
 
 /**
- * 只读历史用：按调用会话的工作目录和路径找登记过的文件，不要求文件还在（删掉了也能读它的版本）。
- * 规则同 registerFile：扩展名、在工作目录之内；文件还在时解开链接，不在时按字面。回答登记信息，没登记过抛 not_found。
+ * 只读历史用：按调用会话的根和路径找登记过的文件，不要求文件还在（删掉了也能读它的版本）。
+ * 规则同 registerFile：扩展名、在根之内；文件还在时解开链接，不在时按字面。回答登记信息，没登记过抛 not_found。
  */
 export async function registeredFile(host, state, { session, path }) {
   formatOf(path);
-  const { checkout } = await workspaceOf(host, session);
-  const absolute = isAbsolute(path) ? path : join(checkout, path);
+  const roots = await rootsOf(host, session);
+  const absolute = absoluteIn(roots, path);
   const real = await realpath(absolute).catch(() => absolute);
-  const rel = relative(checkout, real);
-  if (rel === '' || !inside(checkout, real)) throw new BufferError('outside_workspace', '文件不在会话的工作目录之内');
-  const meta = await readMeta(state, fileIdOf(checkout, rel)).catch(absentOr(() => Promise.reject(new BufferError('not_found', `没有 ${path} 的版本记录`))));
-  if (meta.checkout !== checkout) throw new BufferError('not_found', `没有 ${path} 的版本记录`);
+  const found = rootHolding(rootsFor(roots, path), real);
+  if (!found) throw outsideOf(roots);
+  const meta = await readMeta(state, fileIdOf(found.checkout, found.path)).catch(absentOr(() => Promise.reject(new BufferError('not_found', `没有 ${path} 的版本记录`))));
+  if (meta.checkout !== found.checkout) throw new BufferError('not_found', `没有 ${path} 的版本记录`);
   return meta;
 }
 
@@ -197,10 +246,10 @@ export async function confine(meta) {
     root = await realpath(meta.checkout);
     dir = await realpath(dirname(absolute));
   } catch {
-    throw new BufferError('not_found', `文件所在目录不在了：${meta.path}`);
+    throw new BufferError('not_found', `文件所在目录不在了：${nameOf(meta)}`);
   }
   const file = await realpath(absolute).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
   if (root !== meta.checkout || !inside(root, dir) || (file !== null && !inside(root, file))) {
-    throw new BufferError('outside_workspace', '文件已不在登记时的工作目录之内（目录被换成了链接？），拒绝读写');
+    throw new BufferError('outside_workspace', '文件已不在登记时的那个目录之内（目录被换成了链接？），拒绝读写');
   }
 }

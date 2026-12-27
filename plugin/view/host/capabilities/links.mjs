@@ -14,17 +14,29 @@ export function fileAddress(absolute, fragment) {
 }
 
 /**
- * `path`：开着的文件（相对工作目录），相对链接从它的文件夹算起；`follow(path, fragment)`：换到另一个文件；
- * `arrival`：这一页是点链接换过来的、要到的那一处（`#` 之后那段），只给一次。
+ * `path`、`id`：开着的文件对外的名字和编号，相对链接从它的文件夹算起（上传目录里的名字是绝对路径，拼出来的也是）；
+ * `follow(path, fragment)`：换到另一个文件；`arrival`：这一页是点链接换过来的、要到的那一处（`#` 之后那段），只给一次。
+ * arrive(at)：开着的这一份又被人从外面点到某一处（不经链接）；编辑器经 onArrival 订，还没订上就当作打开时要到的。
  */
-export function createLinks({ session, path, signal, follow, arrival }) {
+export function createLinks({ session, path, id, signal, follow, arrival }) {
   let pending = arrival;
+  let go = null;
   return {
     path,
     arrival() {
       const at = pending;
       pending = undefined;
       return at;
+    },
+    onArrival(run) {
+      go = run;
+      return () => {
+        if (go === run) go = null;
+      };
+    },
+    arrive(at) {
+      if (go) go(at);
+      else pending = at;
     },
     /** `target` 是认好的链接。回答 { notice?（要对人说的一句）, here?（就在开着的文件里，滚到这一处） }；打不开就抛出原因。 */
     async open(target) {
@@ -37,7 +49,8 @@ export function createLinks({ session, path, signal, follow, arrival }) {
           await window.coda.copy(target.address);
           return { notice: '已复制邮箱' };
         case 'file': {
-          const found = await call('boards/link', { session, path: target.path }, { signal }).catch((error) => Promise.reject(rewrap('unavailable', error)));
+          const from = target.path.startsWith('/') ? id : undefined; // 绝对路径只认点它的那份所在的上传目录
+          const found = await call('boards/link', { session, path: target.path, from }, { signal }).catch((error) => Promise.reject(rewrap('unavailable', error)));
           if (!found.format) {
             await window.coda.open(fileAddress(found.absolute, target.fragment));
             return {};

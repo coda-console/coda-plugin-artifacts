@@ -12,8 +12,9 @@
 //   true 只表示这个宿主实现支持该能力，不代表此刻一定调得通（比如列会话可能因权限失败，调用时照样抛错，调用方要处理）。
 //   现在内核不据此分支（现宿主全有），新增依赖某个能力的代码时先在这里登记，再按 can 决定怎么用。
 //
-// host.workspace(session: string): Promise<{ path: string, project: any } | null>
+// host.workspace(session: string): Promise<{ path: string, project: any, uploadsPath?: string } | null>
 //   能力 workspace。会话的工作目录：path 是绝对路径（还没做 realpath），project 是会话所在项目的描述（对象 { id, … }，没有为 null）：内核读 id，其余字段原样记进文件登记信息（meta.json 和 /open 的回答都带整个对象）。
+//   uploadsPath（可以没有）：这个会话另外够得着的上传目录，绝对路径；旧宿主、绑了封装助手的会话没有这一项，内核就只认工作目录。内核每次请求现问，不跨请求记住。
 //   项目身份在适配层里只有这一种形状：带 id 的对象；sessions() 里的 project 也是这个形状（至少有 id）。
 //   会话没有可用的工作目录（还没准备好、没有路径）回答 null；查询本身失败（没有这个会话、权限、平台不支持）抛错，由调用方按 unavailable 处理。
 //

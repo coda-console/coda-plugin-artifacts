@@ -33,6 +33,13 @@ test('workspace：就绪的给 { path, project }，没准备好或没有路径�
   await assert.rejects(host.workspace('unknown'), { code: 'not_found' });
 });
 
+test('workspace：宿主给了上传目录就带上，没给、给的不是字（旧宿主）就没有这一项', async () => {
+  const ready = workspaceOf('/ws');
+  const { host } = mockCoda({ state: STATE, threads: { with: { ...ready, uploadsPath: '/up' }, none: ready, empty: { ...ready, uploadsPath: '' }, odd: { ...ready, uploadsPath: 1 } } });
+  assert.equal((await host.workspace('with')).uploadsPath, '/up');
+  for (const one of ['none', 'empty', 'odd']) assert.equal('uploadsPath' in await host.workspace(one), false, one);
+});
+
 test('sessions：会话记录翻成 { id, title, project: { id }, archived }，会话自己或所在一族归档都算归档；列不出在取记录时抛，形状不对在 read() 时抛', async () => {
   const entry = (id, status, project = 'project-1') => ({ id, spec: { project, parent: null }, status });
   const { host } = mockCoda({ state: STATE, sessions: [entry('a', { title: '甲' }), entry('b', { title: '乙', archived: true }), entry('c', { familyArchived: true }, 'p2')] });

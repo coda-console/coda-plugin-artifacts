@@ -222,19 +222,24 @@ test('几个一模一样、各有各的 id：改其中一个的字，每一条�
 });
 
 test('嵌套八千层、一层两万项的网页上有一条批注：改掉那一处，跟一遍不比解析几遍慢', () => {
-  const deep = (words) => `<!doctype html><body>${'<div>'.repeat(8000)}${words}${'</div>'.repeat(8000)}</body>`;
-  const long = (words) => `<!doctype html><body><ol>${Array.from({ length: 20_000 }, (_, n) => `<li>${n === 9000 ? words : `第 ${n + 1} 项，编号 ${n * 7}`}</li>`).join('')}</ol></body>`;
+  const deep = (words, round) => `<!doctype html><!--${round}--><body>${'<div>'.repeat(8000)}${words}${'</div>'.repeat(8000)}</body>`;
+  const long = (words, round) => `<!doctype html><!--${round}--><body><ol>${Array.from({ length: 20_000 }, (_, n) => `<li>${n === 9000 ? words : `第 ${n + 1} 项，编号 ${n * 7}`}</li>`).join('')}</ol></body>`;
   for (const page of [deep, long]) {
-    const [before, after] = [page('原来的几个字'), page('改过的几个字')];
-    const all = pageOf(before).elements;
-    const location = anchorOf(before, page === deep ? 4000 : all.find((one) => one.words === '原来的几个字').n);
-    const begun = performance.now();
-    pageOf(after);
-    const start = performance.now();
-    const next = keepAnchor(location, before, after) ?? location;
-    assert.ok(findAnchor(after, next).element);
-    const [parsing, took] = [start - begun, performance.now() - start]; // 和解析一遍比，机器忙不忙都一样
-    assert.ok(took < 6 * parsing, `解析 ${Math.round(parsing)} 毫秒，跟一遍 ${Math.round(took)} 毫秒`);
+    const slow = []; // 机器忙的时候一趟量不准：三次都超才算慢
+    for (let round = 0; round < 3 && slow.length === round; round += 1) {
+      // 解析结果按原文留着，每一趟换一份原文，量到的才是真解析
+      const [before, after] = [page('原来的几个字', round), page('改过的几个字', round)];
+      const all = pageOf(before).elements;
+      const location = anchorOf(before, page === deep ? 4000 : all.find((one) => one.words === '原来的几个字').n);
+      const begun = performance.now();
+      pageOf(after);
+      const start = performance.now();
+      const next = keepAnchor(location, before, after) ?? location;
+      assert.ok(findAnchor(after, next).element);
+      const [parsing, took] = [start - begun, performance.now() - start]; // 和解析一遍比
+      if (took >= 6 * parsing) slow.push(`解析 ${Math.round(parsing)} 毫秒，跟一遍 ${Math.round(took)} 毫秒`);
+    }
+    assert.ok(slow.length < 3, slow.join('；'));
   }
 });
 

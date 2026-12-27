@@ -6,13 +6,20 @@
 
 ## 1. 文件身份与状态目录
 
-- 文件身份是「检出目录 + 相对路径」，检出目录就是会话的工作目录。同一项目不同工作树里的同一路径，算两份文件。
+- 文件身份是「检出目录 + 相对路径」，检出目录是文件所在的那个根（见下）。同一项目不同工作树里的同一路径，算两份文件。
 - 文件编号由身份派生：`sha256(检出目录 + "\0" + 相对路径)` 的前 24 位小写十六进制。同一份文件总是同一个编号，模块重启后也一样。
 - 打开（`/open`）只认两种路径，其余一律拒绝：
   - 扩展名是登记过的格式（`.board.json`、`.md`），而且是这次要的那一种（第 3 节；解开链接后也是）；
-  - 解开链接后在会话的工作目录之内。
+  - 解开链接后在会话能打开的某个根之内。
+- **一个会话能打开的是几个根**（`files.mjs` 的 `rootsOf`，只在这一处认）：会话的工作目录，排第一；宿主给会话的上传目录（聊天里的附件放在那里），`workspace` 查询的回答带 `uploadsPath` 时才有。旧宿主、包装助手的会话、没权限的来访者可能没有这一项，那就只有工作目录。
+  - 每个带路径的请求现问，不跨请求记住：这一项中途没了，下一次就打不开上传目录里的文件。
+  - 文件算哪个根，按解开链接后的真实路径认；两个根套着时算工作目录的，编号和以前一样。
+  - 相对路径一律按工作目录拼，不到上传目录里找；按字面就出了工作目录的（`..`），只按工作目录核对。
+  - 上传目录里的文件，登记信息的 `checkout` 是上传目录的真实路径，`project` 为空，另带 `place: "uploads"`。工作目录里的登记和以前一样，编号不变。
+  - **对外叫什么**（`nameOf`，只此一处）：工作目录里的是相对路径，上传目录里的是绝对路径。服务回答的 `path`、agent 工具的 `file`、批注信里的「文件：」都是它，原样填回来认的是同一份。
+  - 首页、搜索、新建、示例、另存、找回、接着用记录、方案文件只管工作目录。
 - 工作目录经 `coda/thread@1` 的 `workspace` 查询取得。外壳还要列出本机的会话（权限组 `read`，第 9 节的 `/sessions`），清单里因此写 `uses: { "coda/thread@1": ["read", "workspace"] }`。
-- 会话编号由视图在请求里给出（视图从自己的 `window.coda.session` 取）。`coda.serve` 的 `caller` 只说明是哪台设备，不说明是哪个会话，所以模块只能信请求体。能打开哪些文件，仍由这个会话的工作目录决定。
+- 会话编号由视图在请求里给出（视图从自己的 `window.coda.session` 取）。`coda.serve` 的 `caller` 只说明是哪台设备，不说明是哪个会话，所以模块只能信请求体。能打开哪些文件，仍由这个会话的根决定。
 - 登记之后的所有读写只认文件编号，不再接受路径。
 - 之后每次读写文件（载入、监听到变化后回读、写临时文件、改名前回读）都要重新取真实路径核对：
   - 登记时的检出目录（真实路径）还是它自己；
@@ -89,9 +96,9 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 ### `POST /open`
 
-请求：`{ session, path, format? }`。`path` 可以是绝对路径，也可以是相对会话工作目录的路径。`format` 是要打开的格式（`board`、`markdown`、`tune`），**不给就是 `board`**：白板视图不带它，拿到别的格式的路径照旧报 `not_board`。名字不认得报 `invalid`。
+请求：`{ session, path, format? }`。`path` 可以是绝对路径，也可以是相对会话工作目录的路径（上传目录里的文件只能写绝对路径）。`format` 是要打开的格式（`board`、`markdown`、`tune`），**不给就是 `board`**：白板视图不带它，拿到别的格式的路径照旧报 `not_board`。名字不认得报 `invalid`。
 
-回答：`{ id, project, checkout, path, hash }`，与 `meta.json` 相同；另有 `tucked`：这种格式的外框收着没有；`tuckHint`：「点空白处就回来」还没说过（见下面 `POST /tucked`）。
+回答：`{ id, project, checkout, path, place?, hash }`，与 `meta.json` 相同，只是 `path` 是对外的名字（第 1 节：上传目录里的是绝对路径）；另有 `tucked`：这种格式的外框收着没有；`tuckHint`：「点空白处就回来」还没说过（见下面 `POST /tucked`）。
 
 这个调用会登记并载入文件。同一份文件再打开，回答同一个编号。文件已经在内存里时，先用 stat 核对一次磁盘（监听的通知万一丢了，这里补上；指纹没变不读文件，变了按外部改动合并并记一个版本）。视图启动是 `/open` 再 `/snapshot`，所以第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）；`/snapshot` 本身每次请求不核对，连事件流时也核对一次（`connect`，合并出的改动作为 `change` 事件补发）。
 
@@ -220,7 +227,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | --- | --- | --- | --- |
 | `invalid` | 400 | | 请求体不是 JSON 对象、写法或路径不合法、文档太大、缺会话或路径；队列操作缺会话、没给线程、点名交出的线程不在队列里、队列是空的；元素不是 OA 认得的形状；agent 把图片摘要当 `src` 写回（第 11 节） |
 | `not_board` | 400 | | 扩展名没有登记，或不是要的那种格式：`/open` 按 `format`，`board@1` 只收 `.board.json`，`text@1` 只收 `.md`、`.html`、`.htm` |
-| `outside_workspace` | 403 | 是 | 文件（解开链接后）不在会话的工作目录之内 |
+| `outside_workspace` | 403 | 是 | 文件（解开链接后）不在会话能打开的根之内（工作目录、上传目录，第 1 节） |
 | `not_found` | 404 | | 文件不存在、文件编号没登记过、地址不对；没有这个批注线程、版本或元素 |
 | `conflict` | 409 | | `ifMatch` 不符，整批没写。`paths: [{ path, expected, actual }]` 列出每个不符的文档，`actual` 是当前哈希（不存在为 null）；把已关闭的线程放进待交队列也报它（没有 `paths`）；接上一份的记录时这当口有变化、接不上也报它，`message` 说明原因（第 17 节） |
 | `missing_document` | 404 | | 不带 `ifMatch` 的 `update` 改的文档已经不在了（别人删了），整批没写。`paths: [{ path }]`。视图转成契约的 `not_found` |
@@ -471,8 +478,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `POST /lost` | `{ session }` | `{ files, total }`：没提交就归档的，见第 19 节 |
 | `POST /back` | `{ session, id, rename? }` | 把其中一份放回来：`{ path }`、`{ taken: true }` 或 `{ expired: true }`，见第 19 节 |
 | `POST /recent` | `{ session, id? }` | `{ files: [{ path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 3 个；`title` 和 `/files` 里的一样；不含 `id` 那个、已经不在的和打不开的格式 |
-| `POST /link` | `{ session, path }` | `{ path, absolute, format }`：页面上点了指向文件的链接。`path` 是页面按出发的文件拼好的、相对工作目录的路径（带 `..` 的回 `invalid`）。回答里 `path` 是解开链接后的真实路径（相对工作目录），`absolute` 是它的绝对路径，`format` 是打得开它的格式名（写的路径和真实路径都认得且相同才给），打不开为 null。不存在、是文件夹回 `not_found`，解开链接后不在工作目录里回 `outside_workspace`；只读，不登记 |
-| `POST /last` | `{ session }` | `{ path }`：这个会话上次打开的文件（相对工作目录），没有为 null；记录里没有工作目录、或会话现在的工作目录（realpath）和记下时的不一样也是 null |
+| `POST /link` | `{ session, path, from? }` | `{ path, absolute, format }`：页面上点了指向文件的链接。`path` 是页面按出发的文件拼好的路径（带 `..` 的回 `invalid`）：一般相对工作目录；从上传目录里的文件点的是绝对路径，另带 `from`（那份的文件编号），只认它那个上传目录里的。回答里 `path` 是解开链接后那份文件的对外名字（第 1 节），`absolute` 是它的绝对路径，`format` 是打得开它的格式名（写的路径和真实路径都认得且相同才给），打不开为 null。不存在、是文件夹回 `not_found`，解开链接后不在出发的那个目录里回 `outside_workspace`；只读，不登记 |
+| `POST /last` | `{ session }` | `{ path }`：这个会话上次打开的文件（对外的名字），没有为 null；记录里没有检出目录、或记下的那个现在不是会话的根（realpath）也是 null |
 | `POST /remember` | `{ session, id, order? }` | `{}`：记下这个会话上次打开的文件；`id` 是 `/open` 回答的文件编号，路径和检出目录取这个编号登记的（视图打开成功后调）。没给 `id` 回 `invalid`，没登记过回 `not_found`，都不写记录 |
 | `POST /forget` | `{ session, order? }` | `{}`：清掉这个会话的「上次打开」 |
 | `POST /sessions` | `{ session, id }` | `{ sessions: [{ id, title, current }], listed, reason? }`：批注能发给哪些会话，见下 |
@@ -494,8 +501,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - **上次打开**：存在状态目录的 `last/` 下，一个会话一个文件，后打开的盖掉前一个，不分格式；文件名和以前只记白板时一样，升级前记着的白板照样打开。会话编号来自请求体，散列后作文件名。模块重启后照样在。
   - 同一个会话的 `/last`、`/remember`、`/forget` 在模块里按到达的先后一个接一个执行（不同会话互不等），慢的请求不会在后到的 `/forget` 之后把记录写回去。排队只管到达模块之后：请求本身还在路上、比 `/forget` 晚到时，仍会在 `/forget` 之后写入。
   - **怎么写**：`/remember` 带视图打开时拿到的文件编号，记录里的路径和检出目录取自这个编号登记的（打开成功的那个文件），不查 `/remember` 到达时会话的工作目录。所以打开和记录之间会话换了工作目录，记下的仍是打开的那个文件。
-  - **怎么读**：`/last` 核对记录里的检出目录和会话现在的工作目录一致，不一致交回 `null`（记录留着，下一次 `/remember` 覆盖）。记录里没有检出目录的（0.1.2 以前写的）当没有，交回 `null`，视图到首页。`/last` 要查会话的工作目录，查不到同 `/open`（`unavailable`、`no_workspace`）；`/remember` 不查。
-- **`/sessions`**：只列检出目录和文件 `id` 登记时的检出目录（realpath）相同的会话。文件身份是「检出目录 + 路径」，别的工作树里的会话按自己的目录找文件，读不到这条批注。
+  - **怎么读**：`/last` 核对记录里的检出目录是会话现在的根之一，不是就交回 `null`（记录留着，下一次 `/remember` 覆盖）。记录里没有检出目录的（0.1.2 以前写的）当没有，交回 `null`，视图到首页。`/last` 要查会话的工作目录，查不到同 `/open`（`unavailable`、`no_workspace`）；`/remember` 不查。
+- **`/sessions`**：上传目录是一个会话自己的，里面的文件只回发请求的这个会话。工作目录里的文件，只列检出目录和文件 `id` 登记时的检出目录（realpath）相同的会话。文件身份是「检出目录 + 路径」，别的工作树里的会话按自己的目录找文件，读不到这条批注。
   - 内核经适配对象的 `sessions()` 取本机的会话记录（`lib/host/interface.mjs`）；现宿主（Coda）的实现里它是 `coda.list('coda/thread@1', { scope: 'local' })`（权限组 `read`）。宿主的记录是 `{ id, spec: { project, parent }, status: { title, archived, … } }`，不带路径，所以逐个查 `workspace`，把路径的 realpath 和检出目录比较。
   - 文件登记时有项目的，只查同项目的会话（记录的 `spec.project` 和 `workspace` 回答的 `project.id` 在运行时里取自同一个项目编号）；跳过已归档的（`archived`、`familyArchived`）；工作目录没就绪、查不到的不列。最多列 50 个。
   - 视图所在的会话 `session` 总在第一个（`current: true`）。列举抛错（没有 `read` 权限、平台不支持）时只给它，`listed` 为 false，`reason` 写原因；列举成功但回答不是数组、或数组里有 `null` 元素，不算列不出，是内部错误（500）；错误文字是运行时给的，不作约定。别的元素不校验（例如 `[0]` 照常回 200）。
@@ -618,6 +625,8 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 ### 格式说明和 text 能力
 
 外壳按打开的路径取一份格式说明（`view/host/formats/`，成员见 `index.mjs` 文件头），用哪个编辑器、给哪几项能力、怎么称呼都从它问；`/open` 总带 `format`。还没选文件时（首页）不认定是哪种格式，栏上写「Artifacts」，两种编辑器都不取。调用方给了路径（`args.path` 或 `args.file`）就直接打开它，打不开时到首页，写明原因。
+
+Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`，后缀就是首页列的几种）走的也是这一条：`args.file` 是 `{ name, path, line?, writable }`，`path` 是绝对路径，要在会话的工作目录或上传目录里（聊天里的附件在后一个）；`line` 是人点的那个链接带的行号，格式说明有 `spotOfLine` 的（现在只有文档）停到那一行，白板、网页不理它。视图开着时再点一个，不重新载入，照换文件的规矩换过去（没存完的先收尾）。点的就是开着的这一份时也不重新载入，带着行号的跳过去，走页内 `#L12` 链接那一条（`links` 能力的 `onArrival`），正打着的字不动，看着旧版本的回到现在的。只认人新点的这一下（`coda.context` 的 `opening` 变了）；同一份 `opening` 重发不跳。
 
 `text`（`view/host/capabilities/text.mjs`）给以整份文字为真相的格式：
 
@@ -918,6 +927,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 不给的：别的类型（别的网页、JSON、文本、音视频）、文件夹、点开头的名字、文件夹以外的，包括解开链接后在外面的。地址只解码一次，带 `..`、反斜杠、空段、编码过的 `/`、盘符的不给。
 - 核过路径再打开时路上不许有链接，中途换掉也读不到外面。
 - 旁边的文件没有版本记录：看网页的旧版本时，它们是现在的样子。
+- 上传目录里的网页收紧一层：直接放在上传目录顶层的什么都不给（那一层和别的附件混着）；放在子文件夹里的照常给那个子文件夹。这一条在模块的路由里判（`lib/pages.mjs`）。
 
 **就地换**（`lib/html/patch.mjs` 的 `patchOf(before, after)`）：两份网页只差样式块、属性、正文的字时，回答要换的几处；一样是 `[]`；换不了是 `null`，画面整页重来。
 
@@ -1119,7 +1129,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 `handout`：`threads` 给了就是队列的这个子集（**按队列顺序**，不按请求里的顺序），不给是整个队列；点名的不在队列里（没放进来、已关闭）报 `invalid`，线程不存在报 `not_found`，队列是空的报 `invalid`，都什么都不发。和「发给助手」是**同一段实现**（`handOut`），也分两段，沿用上面「条目」的规则：
 
-1. 投递之前：每个线程按当时的账决定写哪一轮（`planRound`：没有轮次、上一轮已结束或已撤回开新的一轮；上一轮是已交出重发这一轮；上一轮是处理中开新的一轮），拼成一封信，一次 `tell` 交给 `to`（会话的工作目录要和文件的检出目录相同，同 `/open`）。
+1. 投递之前：每个线程按当时的账决定写哪一轮（`planRound`：没有轮次、上一轮已结束或已撤回开新的一轮；上一轮是已交出重发这一轮；上一轮是处理中开新的一轮），拼成一封信，一次 `tell` 交给 `to`（文件的检出目录要是 `to` 的根之一，同 `/open`）。
 2. 投递返回后：在批注队列里**一次改动**落账，每条各自按那一刻的账记（`bookLetter`），线程的 `agent` 状态是 `delivered`。**只移出出发时实际选中的那些队列项**（按队列项的 `id`，出发时记下）；投递期间新放进去的项——哪怕是同一个线程被移出再放回——是另一项，原样留在队列里。「发给助手」出发时线程不在队列里的，返回后不动队列。见下表。
 3. **投递失败**（`told: false`、`tell` 抛错、工作目录对不上）：抛 `unavailable` 或 `invalid`，**批注账（`comments.json`）和队列一个字节都不变，没有轮次**。送达日志（`deliveries.jsonl`）照旧追加：每个线程记一行没送到（`not_told` 或 `failed`），送达状态按线程取——这是原有的行为，「发给助手」失败时也一样；「什么都不落账」说的是批注账和队列。
 4. 送到了：每个线程记一行 `told`（一封信涉及几个线程就几行，`chars` 是整封信的长度；一个线程的信还是一行，和以前一样）。
@@ -1211,7 +1221,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 - `send` 用 `coda.tell(to, 文字)` 发到会话 `to`。
   - 请求是 `{ thread, session, to? }`：`session` 是视图所在的会话（记作发的一方），`to` 是外壳里选的会话，不给就是 `session`。
-  - `to` 的工作目录（`workspace` 查询，realpath）必须就是文件登记时的检出目录，不是就报 `invalid`，什么也不发。查不到工作目录同 `/open`（`unavailable`、`no_workspace`）。
+  - 文件登记时的检出目录必须是 `to` 现在的根之一（`workspace` 查询，realpath），不是就报 `invalid`，什么也不发。查不到工作目录同 `/open`（`unavailable`、`no_workspace`）。
   - 核对没过（目录不同、查不到工作目录）也算一次没送到的投递：先在 `deliveries.jsonl` 记一行（`result: "failed"`，`message` 是原因），再照原码回答失败，外壳的送达状态随之显示这次没送到。请求本身不合法（没给会话、线程不存在、Ask 没有文字）不记。
   - `coda.tell` 是知会：纯文本，最多 4000 字，不唤醒，会话下一轮读到。
 - 结果：
@@ -1233,7 +1243,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   要改白板：改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_board_write，改、删已有元素时带 ifMatch。
   第 1 条
   条目：t-…#1
-  文件：<相对会话工作目录的路径>
+  文件：<对外的名字：相对会话工作目录的路径；上传目录里的是绝对路径>
   锚点：元素 e3（shape：“文件”）、e4（…）；标签 Shape "文件"；<detail>
   批注原文：
   人：…
@@ -1327,7 +1337,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
   - 依据：`plugin.d.mts` 说 `parent` 是直接调用方（例如发起调用的会话），由发起的后端转述、接收方核对不了；研究记忆插件（`memory`）也这样认会话。
   - 没有 `parent`（不是会话调的），就报 `no_session`，不读写任何东西。
   - 不接受参数里自报的会话：那样谁都能冒用别的会话的工作目录。
-- **文件**：`file` 是相对调用会话工作目录的路径（绝对路径也行，同样要在工作目录内）。经 `buffer.open` 按和 `/open` 相同的规则核对、登记、载入（工具只收自己那种格式，批注与版本收任何登记过的）（第 1 节）。
+- **文件**：`file` 是相对调用会话工作目录的路径，或绝对路径（要在它的某个根内；上传目录里的文件只能这样写）。回答里的 `file` 是对外的名字（第 1 节）。经 `buffer.open` 按和 `/open` 相同的规则核对、登记、载入（工具只收自己那种格式，批注与版本收任何登记过的）（第 1 节）。
 - **错误**：缓冲层、批注的错误按第 4 节的错误码抛出（`coda.error`），都带 `effects: 'none'`：都在动手之前失败，什么也没写。
 - **图片摘要**：交给 agent 的元素内容里（`read` 的 `full`、`write` 冲突的 `current`、`version` 的 `full`、`compare` 的字段前后值），图片元素（`type: "image"`）data URL 形式的 `src` 换成 `{ mime, bytes, sha256 }`（`bytes`、`sha256` 按解开后的图片字节算），其余字段不动；http(s) 地址、`_blob` 路径这类不是 data URL 的照原样，别的类型的元素多带的 `src` 也不动。文字形式的 SVG（`data:image/svg+xml,<svg…>`）先经 OA 的 `normalizeImageSource` 换成它存储用的 base64 形式再解，解码规则和 OA 一致（只解 `%XX`，字面的 `%` 原样）。帮助函数在 `plugin/lib/formats/board-elements.mjs`（`elementForAgent`、`imageDigest`、`decodeDataUrl`）。`compare` 在两版交给 agent 的样子上比，所以 `src` 的前后值也是摘要。
 - **防误写**：`write` 前把这批按顺序套到现在的文档上（`set` 整个换、`update` 按 RFC 7396 合并），合并后是图片元素（`type: "image"`）的，`src` 必须是 OA 收的图片（data URL 或 `_blob` 路径，按 OA 的规整判断，`isImageSource`）；摘要、摘要转成的文字都不是，整批以 `invalid` 拒绝，说明改用 `update`、只给要改的字段（位置、大小、裁剪都不用碰 `src`）。别的类型的元素不查，`{"src": null}` 清掉多余的 `src` 照常。
@@ -1523,11 +1533,11 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### agent 工具
 
-- `versions`（给 `file` 时）、`version`、`compare` 只读记录，不要求文件还在：凭登记信息找文件，规则同不给 `file` 的 `versions`，只认检出目录就是调用会话工作目录的登记（路径相对它，或在它之内的绝对路径；文件还在时解开链接）。源文件删掉后同一会话仍能读它的历史，别的工作目录的会话读不到（`not_found`）。
+- `versions`（给 `file` 时）、`version`、`compare` 只读记录，不要求文件还在：凭登记信息找文件，规则同不给 `file` 的 `versions`，只认检出目录是调用会话现在的根的登记（相对工作目录的路径，或根之内的绝对路径；文件还在时解开链接）。源文件删掉后同一会话仍能读它的历史，别的工作目录的会话读不到（`not_found`）。
 
 | 操作 | 输入 | 回答 |
 | --- | --- | --- |
-| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它工作目录里改过的全部文件（只看检出目录就是这个工作目录的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, item?, inferred?, operation?, proposal?, thread?, inputs?, elements, meta }` |
+| `versions` | `{ file?, mine? }` | 给 `file`：`{ file, current, versions }`，`mine` 为真只列调用会话的，`current` 是记录里最新的版本号。不给 `file`：`{ session, files: [{ file, current, versions }] }`，调用会话在它能打开的根里改过的全部文件（只看检出目录是它的根的文件，不读别的工作树的记录；不载入白板；某个文件的记录读不了就跳过它并在模块日志里记一条警告，别的文件照常列出）。每条版本：`{ version, from, first, at, actor, session, mine, restoredFrom?, item?, inferred?, operation?, proposal?, thread?, inputs?, elements, meta }` |
 | `version` | `{ file, version, full? }` | 默认 `{ file, version, title, elements }`，元素摘要同 `read`（没有 `hash`）；`full` 为真时 `{ file, version, meta, elements: [{ id, data }] }`。元素按绘制顺序。这一版带操作编号、是采纳方案的，另带 `operation`、`proposal`、`inputs`，有记录时带批注编号 `thread`。没有这一版报 `not_found` |
 | `compare` | `{ file, from, to }` | `{ file, from, to, added, removed, changed, meta }`：`added`、`removed` 是元素摘要；`changed` 是 `[{ id, type, fields: [{ field, before, after }] }]`；`meta` 是 `board/meta` 的 `{ fields }`（没改为 null）。字段值的 JSON 超过 300 字时只写长度 |
 | `restore` | `{ file, version, current }` | 要求文件还在（不在报 `not_found`）。恢复了：`{ restored: true, version, changed }`。已经一样：`{ restored: false, version: null, message }`。当前锁着的元素被跳过时另带 `skippedLocked`（元素编号的数组，见第 12 节；没有被跳过的就没有这个键）。白板在 `current` 之后变过：`{ restored: false, conflict: true, message, current }`，什么也没写，和 `write` 的冲突一样是正常回答 |
@@ -1964,7 +1974,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 工具
 
-- `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录和调用会话的工作目录相同的文件；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。正试着一块面板的效果时也没有 `version`，另带一句 `note`：「正在试「…」的效果，画面不是任何一版」；文档这时没有 `seeing`、`selected`。白板的编号没全列出来时，`seeing`、`selected` 里的 `more` 是还有几个没列。
+- `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录是调用会话的根之一的文件，上传目录里的再收一层：只答本会话的画面（那个目录是大家共用的，别的会话开着什么、选着什么不说；`point` 对这样的文件也只认本会话开着的画面）；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。正试着一块面板的效果时也没有 `version`，另带一句 `note`：「正在试「…」的效果，画面不是任何一版」；文档这时没有 `seeing`、`selected`。白板的编号没全列出来时，`seeing`、`selected` 里的 `more` 是还有几个没列。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
 - `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say?, work?, choices? }` → `{ file, shown, views }`。`work: true` 是圈一片在改的，回答 `{ file, framed, shown }`，白板的 `at` 还能给一块空地 `[x,y,w,h]`。`choices`（1～4 个、每个 20 字）是问一句：不亮画面，钉成一条带 `mark: { session, choices, at }` 的批注，`say` 最多 200 字，回答 `{ file, thread }`；同一会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它。`work` 和 `choices` 只给一个。以下说的是指给人看那一种：`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。白板还认 `<元素>/layers/<层>`（见「指着几个字、一格的位置」）。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
 
@@ -2023,6 +2033,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 - 只抄，不搬、不合并：上一份一个字节不变；两边各有新东西时不接，各留各的。
 - 「项目 + 相对路径」只用来找上一份，不是身份：编号的算法不变。
+- 上传目录里的文件不参加：它没有项目，也不会跟着工作树收走。
 
 ### 来历：记在哪
 
@@ -2303,6 +2314,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 - 清的只是插件自己的记录，不碰任何工作目录里的文件。
 - 说不准的一律只列、能放回，不倒计时，不清。
+- 上传目录里的文件不参加：不算收走，不列，不倒计时，不清。
 
 ### 哪些列
 

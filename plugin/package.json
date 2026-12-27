@@ -11,13 +11,16 @@
   "publishConfig": { "access": "public" },
   "files": ["main.mjs", "lib", "view", "skills", "icons/coda-artifacts.pdf", "fixtures/sample.board.json", "README.md"],
   "type": "module",
-  "engines": { "coda": 15 },
+  "engines": { "coda": 106 },
   "main": "main.mjs",
   "uses": { "coda/thread@1": ["read", "workspace"] },
   "contributes": {
     "views": [
       { "id": "board", "title": "Artifacts", "entry": "view/index.html", "in": ["side"], "icon": "square.stack", "frame": "canvas" },
       { "id": "float", "title": "调整", "entry": "view/float.html", "icon": "slider.horizontal.3", "frame": "canvas" }
+    ],
+    "fileActions": [
+      { "id": "open-artifact", "view": "board", "title": "在 Artifacts 中打开", "suffixes": ["board.json", "md", "html", "htm"], "needs": ["path", "write"] }
     ],
     "skills": ["skills/board", "skills/markdown", "skills/html"],
     "protocolImplementations": ["coda-artifacts/board@1", "coda-artifacts/artifact@1", "coda-artifacts/text@1"],

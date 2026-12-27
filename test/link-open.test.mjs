@@ -14,14 +14,14 @@ function world(t, files = {}) {
   t.after(() => Object.assign(globalThis, before));
   globalThis.window = { coda: { open: async (url) => void calls.open.push(url), copy: async (text) => void calls.copy.push(text) } };
   globalThis.fetch = async (url, init) => {
-    const { path } = JSON.parse(init.body);
-    calls.asked.push([url, path]);
+    const { path, from } = JSON.parse(init.body);
+    calls.asked.push([url, path, ...(from === undefined ? [] : [from])]);
     const found = files[path];
     return found
       ? new Response(JSON.stringify(found), { status: 200 })
       : new Response(JSON.stringify({ error: { code: 'not_found', message: `没有这个文件：${path}` } }), { status: 404 });
   };
-  const links = createLinks({ session: 's1', path: 'docs/a.md', follow: (path, fragment) => void calls.follow.push([path, fragment]), arrival: '二' });
+  const links = createLinks({ session: 's1', id: 'f1', path: 'docs/a.md', follow: (path, fragment) => void calls.follow.push([path, fragment]), arrival: '二' });
   return { calls, links };
 }
 
@@ -50,6 +50,28 @@ test('文件：打得开的在本页换，别的交给打开方式，就在开�
   assert.equal(calls.asked[0][0], 'coda-view://service/boards/link');
   await assert.rejects(links.open({ kind: 'file', path: 'docs/none.md' }), /没有这个文件：docs\/none\.md/);
   await assert.rejects(links.open(undefined), /只能打开网页地址/);
+});
+
+test('绝对路径（上传目录里的文档拼出来的）另带「从哪份点的」，相对路径不带', async (t) => {
+  const { calls, links } = world(t, { '/up/b.md': { path: '/up/b.md', absolute: '/up/b.md', format: 'markdown' }, 'docs/b.md': { path: 'docs/b.md', absolute: '/ws/docs/b.md', format: 'markdown' } });
+  await links.open({ kind: 'file', path: '/up/b.md' });
+  await links.open({ kind: 'file', path: 'docs/b.md' });
+  assert.deepEqual(calls.asked.map(([, ...rest]) => rest), [['/up/b.md', 'f1'], ['docs/b.md']]);
+  assert.deepEqual(calls.follow, [['/up/b.md', undefined], ['docs/b.md', undefined]]);
+});
+
+test('开着的这一份又被点到某一处：编辑器订上了就交给它，还没订上就当作打开时要到的', (t) => {
+  const early = world(t).links;
+  early.arrive('L9');
+  assert.equal(early.arrival(), 'L9', '盖过打开时记下的那一处');
+  const { links } = world(t);
+  const got = [];
+  const off = links.onArrival((at) => got.push(at));
+  links.arrive('L3');
+  links.arrive('L3');
+  off();
+  links.arrive('L4');
+  assert.deepEqual(got, ['L3', 'L3']);
 });
 
 test('file:// 地址逐段编码', () => {

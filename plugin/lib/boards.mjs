@@ -2,18 +2,18 @@
 //   POST /files、/thumbs、/new、/adopt                     「全部文件」这一页的四条：分段列、搜索、缩略图、新建、另存（home.mjs）
 //   POST /lost      { session } → { files, total }；POST /back { session, id, rename? } → { path } 或 { taken } 或 { expired }  没提交就归档的，放回来（lost.mjs）
 //   POST /recent    { session, id? } → { files: [{ path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个和已经不在的；标题和 /files 里的一样
-//   POST /link      { session, path } → { path, absolute, format }  页面上点了指向文件的链接：在不在、在不在工作目录里、有没有打得开它的格式（files.mjs 的 linkedFile）
+//   POST /link      { session, path, from? } → { path, absolute, format }  页面上点了指向文件的链接：在不在、在不在能打开的目录里、有没有打得开它的格式（files.mjs 的 linkedFile）
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
-//   POST /last      { session } → { path }                这个会话上次打开的文件（哪种格式都行；相对工作目录），没有为 null；会话现在的工作目录和记下时不一样、记录里没有工作目录（0.1.2 之前的）也是 null
+//   POST /last      { session } → { path }                这个会话上次打开的文件（哪种格式都行；对外的名字，files.mjs 的 nameOf），没有为 null；记下时的根不是会话现在的根之一、记录里没有根（0.1.2 之前的）也是 null
 //   POST /remember  { session, id } → {}                  记下这个会话上次打开的文件（只记一个）：id 是 /open 回答的文件编号，目录和路径取这个编号登记的，不再查会话现在的工作目录；没给或没登记过报错
 //   POST /forget    { session } → {}                      清掉这个会话的「上次打开」
 //   这三个按同一个会话分别排队，一个接一个按到达的先后执行（不同会话互不等）。
-//   POST /sessions  { session, id } → { sessions, listed, reason? }   检出目录和文件 id 一样的会话（批注发给谁）
+//   POST /sessions  { session, id } → { sessions, listed, reason? }   工作目录和文件 id 的根一样的会话（批注发给谁）；上传目录里的只给自己
 // 打开、读写仍走 files 服务的 /open，由它按缓冲层的规则校验和登记。
 import { copyFile, constants, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { confine, fileDir, linkedFile, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
+import { confine, fileDir, linkedFile, nameOf, readMeta, rootsOf, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { createHome } from './home.mjs';
 import { failure, json, readBody } from './service.mjs';
@@ -70,6 +70,8 @@ export async function sessionsOf(host, { session, meta }) {
   const titleOf = (entry) => entry?.title || '未命名会话';
   const own = entries.find((entry) => entry.id === session);
   if (own) current.title = titleOf(own);
+  // 上传目录谁都够得着：只发给打开它的这个会话，不把别人列出来。
+  if (meta.place === 'uploads') return { sessions: [current], listed: true };
   // 会话记录的 project.id 和 workspace 回答里的 project.id 是同一个项目编号（运行时里都取自会话的 projectId）。
   const candidates = entries.filter((entry) => entry.id !== session && !entry.archived
     && (!meta.project || entry.project.id === meta.project.id));
@@ -146,12 +148,12 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       }
       return { path: SAMPLE_NAME };
     },
-    // 记录里的 checkout 是记下时的工作目录：和会话现在的不一样（会话换了目录）就当没有；没有这个字段的（0.1.2 之前的）也当没有。
+    // 记录里的 checkout 是记下时的根：不是会话现在的根之一（会话换了目录、上传目录没了）就当没有；没有这个字段的（0.1.2 之前的）也当没有。
     '/last': ({ session }) => inOrder(session, async () => {
       const saved = await readLast(session);
       if (saved?.session !== session || typeof saved.path !== 'string' || typeof saved.checkout !== 'string') return { path: null };
-      if (saved.checkout !== (await workspaceOf(host, session)).checkout) return { path: null };
-      return { path: saved.path };
+      const root = (await rootsOf(host, session)).find((one) => one.checkout === saved.checkout);
+      return { path: root ? nameOf({ ...root, path: saved.path }) : null };
     }),
     // 目录和路径取 id 登记的（打开成功的那个文件），和 /remember 到达时会话的工作目录无关；到达就入队（登记信息在队里读），按先后落盘。
     '/remember': async ({ session, id, order: given }) => {
@@ -173,7 +175,7 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
         return {};
       });
     },
-    '/link': (body) => linkedFile(host, body),
+    '/link': (body) => linkedFile(host, state, body),
     async '/sessions'({ session, id }) {
       return sessionsOf(host, { session, meta: await readMeta(state, id) });
     },

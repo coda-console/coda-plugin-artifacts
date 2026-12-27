@@ -284,3 +284,66 @@ test('等人答要不要离开时，宿主把同一次点开又发一遍：确�
     assert.equal(tried().at(-1), '/repo/e.md', '改点了别的：照后来的');
   }
 });
+
+test('宿主按文件点开的（args.file）：照它给的路径开，行号只跟着这一份；开着时点了别的换过去，不像行号的不当行号', () => {
+  const file = (path, opening, more) => ({ args: { action: 'open-artifact', file: { name: path.split('/').pop(), path, writable: true, ...more } }, opening });
+  const { views, send, now, tried } = page(file('/repo/docs/a.md', 1, { line: 12 }));
+  assert.deepEqual([tried(), now().line], [['/repo/docs/a.md'], 12]);
+  now().at('docs/a.md');
+  now().go({ path: 'b.md' });
+  assert.equal(now().line, undefined, '页面里自己换的，和那一行无关');
+  now().at('b.md');
+  send(file('/repo/docs/a.md', 2, { line: 40 }));
+  assert.deepEqual([tried().at(-1), now().line], ['/repo/docs/a.md', 40], '再点一次，照这次的行号');
+  now().at('docs/a.md');
+  send(file('/repo/c.html', 3));
+  assert.deepEqual([tried().at(-1), now().line, views.length], ['/repo/c.html', undefined, 4]);
+  for (const line of [0, -1, 1.5, '7', null]) assert.equal(page(file('/repo/a.md', 1, { line })).now().line, undefined, `${line}`);
+});
+
+// 同一份已经开着、人又带着行号点了一次：跳过去，不重新挂。
+const lined = (path, opening, line) => ({ args: { file: { path, line } }, opening });
+/** 照 boot.mjs：挂好能力以后交出「跳到第几行」。 */
+const jumps = (view) => {
+  const got = [];
+  view.onJump((line) => got.push(line));
+  return got;
+};
+
+test('开着的那一份又带着行号点开：连着几个行号都跳，不重新挂；同一次点开再发一遍不跳；不带行号的什么也不做', () => {
+  const { views, send, now } = page(lined('/repo/a.md', 1, 12));
+  now().at('a.md', '/repo/a.md');
+  const got = jumps(now());
+  for (const [opening, line] of [[2, 40], [3, 40], [4, 7]]) send(lined('/repo/a.md', opening, line));
+  assert.deepEqual(got, [40, 40, 7], '同一行再点也跳');
+  send(lined('/repo/a.md', 4, 7));
+  send(lined('/repo/a.md', 5));
+  send(lined('/repo/a.md', 6, 0));
+  assert.deepEqual([got, views.length], [[40, 40, 7], 1]);
+});
+
+test('还没挂好就又点了一行：挂好时给最后那一行；没打开成的不留给下一份', () => {
+  const opening = page(lined('/repo/a.md', 1, 3));
+  opening.send(lined('/repo/a.md', 2, 20));
+  opening.send(lined('/repo/a.md', 3, 30));
+  assert.deepEqual([jumps(opening.now()), opening.views.length], [[30], 1]);
+  const failed = page(lined('/repo/a.md', 1, 3));
+  failed.send(lined('/repo/a.md', 2, 20));
+  failed.now().at(null);
+  assert.deepEqual(jumps(failed.now()), []);
+});
+
+test('页面里自己换走又换回来的：画面上是哪一份认模块的叫法和绝对路径，再点它还是跳，不重新挂', () => {
+  const { views, send, now } = page(lined('/repo/a.md', 1));
+  now().at('a.md', '/repo/a.md');
+  now().go({ path: 'b.md' });
+  now().at('b.md', '/repo/b.md');
+  now().go({ path: 'a.md' });
+  now().at('a.md', '/repo/a.md');
+  const got = jumps(now());
+  send(lined('/repo/a.md', 2, 9));
+  assert.deepEqual([got, views.length], [[9], 3]);
+  // 画面上是另一份时点它：照常换过去，带着那一行。
+  send(lined('/repo/b.md', 3, 5));
+  assert.deepEqual([views.length, now().path, now().line], [4, '/repo/b.md', 5]);
+});

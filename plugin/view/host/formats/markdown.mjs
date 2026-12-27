@@ -61,6 +61,7 @@ export const markdown = Object.freeze({
     if (event.type === 'change' && Object.hasOwn(event.changes, TEXT_PATH)) return titleOfText(event.changes[TEXT_PATH]?.text);
     return undefined;
   },
+  spotOfLine: (line) => `L${line}`,
   conflictNotice: () => '文件在别处被改了，和你刚写的撞在同一处，留的是文件里的那份。你写的那份在「版本」里',
   versionText: (data) => data.text.replace(/\r\n?/g, '\n'), // 和编辑器里一样只有 \n，比起来才不会整份都不同
   proposal,

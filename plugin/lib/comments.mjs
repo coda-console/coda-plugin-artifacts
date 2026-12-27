@@ -20,7 +20,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { blobStore } from './blobs.mjs';
 import { BufferError } from './errors.mjs';
 import { MAX_LOOK } from './html/look.mjs';
-import { fileDir, readMeta, sha256, workspaceOf, writeAtomic } from './files.mjs';
+import { fileDir, nameOf, reaches, readMeta, rootsOf, sha256, writeAtomic } from './files.mjs';
 import { editHintOf, formatFor, formatOf } from './formats/index.mjs';
 import { sightOf } from './focus.mjs';
 import { itemFacts, readHistory, shownAt } from './history.mjs';
@@ -152,7 +152,7 @@ const isLive = (location) => isArea(location) || location?.picked === true;
  * 一封信（一次交出的若干条目）发给 agent 的纯文字，不超过 TELL_LIMIT 字。依次是：标记行、信的编号和条数、约定、怎么改文件（适配器的 editHint）、
  * 然后每条一段：条目编号、文件路径、锚点（位置描述由格式的适配器给）、批注原文。现在一封信只有一条，拼装按 N 条写。
  * 批注原文太长时截断（几条平分剩下的字数），并写明用哪个工具读全文。
- * `letter`：信的编号；`items`：[{ item（条目编号）, path（相对会话工作目录的路径）, thread, documents（现在的全部文档，路径 → 文档，来自缓冲层；不知道为 null）, format（文件的格式适配器） }]；
+ * `letter`：信的编号；`items`：[{ item（条目编号）, path（对外的名字，files.mjs 的 nameOf）, thread, documents（现在的全部文档，路径 → 文档，来自缓冲层；不知道为 null）, format（文件的格式适配器） }]；
  * `toolName`：适配层的 host.toolName。
  * `sight`：发的那一刻人正看着哪里（sightLine 给的一行），不给就没有。它是可有可无的：带上之后整封信放不下，就不带。
  * 消息带着当时的样子（look）的，这一条里多一段「上下文」。也是可有可无的，放不下时最先省：先只留每条最近的一次，再都不要，然后才轮到 sight，最后才截批注原文。
@@ -727,7 +727,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const lines = many ?? [threadId];
     const entry = { id: newId('d'), by: { actor: 'person', session }, to, kind, thread: lines[0], chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}), ...(operation ? { operation } : {}), ...(instead ? { instead } : {}) };
     try {
-      if ((await workspaceOf(host, to)).checkout !== meta.checkout) throw Object.assign(invalid(`这个会话的工作目录不是这份${formatOf(meta.path).labels.file}所在的目录，读不到这条批注`), { gone: true });
+      if (!reaches(await rootsOf(host, to), meta)) throw Object.assign(invalid(`这个会话的工作目录不是这份${formatOf(meta.path).labels.file}所在的目录，读不到这条批注`), { gone: true });
     } catch (error) {
       if (error.code === 'no_workspace') error.gone = true;
       await logLines(id, { ...entry, result: 'failed', message: error.message }, lines);
@@ -858,7 +858,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     const render = (count, seen) => (letter) => deliveryText({
       letter,
       sight: seen,
-      items: before.slice(0, count).map((one, n) => ({ item: itemId(one.id, plan[n].round), path: meta.path, thread: one, documents: snapshot?.documents ?? null, format: formatOf(meta.path) })),
+      items: before.slice(0, count).map((one, n) => ({ item: itemId(one.id, plan[n].round), path: nameOf(meta), thread: one, documents: snapshot?.documents ?? null, format: formatOf(meta.path) })),
       toolName,
     });
     // 先拼一次看放不放得下：用和真信编号一样长的占位（l- 加 12 位），不然固定部分恰好在上限前几个字时这里过了、真的信却超长。
@@ -1226,7 +1226,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       const bytes = Buffer.byteLength(JSON.stringify(asked));
       if (bytes > MAX_ASK_BYTES) await refuseLargeAsk(id, { session, to }, bytes);
       const posted = operation === undefined ? undefined : { id: checkOperation(operation), request: requestOf({ to, asked }) };
-      const deliver = async () => logDelivery(id, await tell(id, meta, { session, to, kind: 'ask', text: askText({ path: meta.path, request: asked, format: formatOf(meta.path), toolName }), request: asked, operation: posted }));
+      const deliver = async () => logDelivery(id, await tell(id, meta, { session, to, kind: 'ask', text: askText({ path: nameOf(meta), request: asked, format: formatOf(meta.path), toolName }), request: asked, operation: posted }));
       if (!posted) return deliver();
       const key = JSON.stringify([id, posted]);
       if (!asking.has(key)) asking.set(key, mailedBefore(id, posted).then((done) => done || deliver()).finally(() => asking.delete(key)));

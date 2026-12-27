@@ -188,7 +188,9 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
  * setLeave 之后收到 context 也先交给离开检查；只有最后一个目标能经 go 生效。
  * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件；人又点了一次的除外：`opening` 是宿主给的编号，每点开一次换一个，
  * 别的原因重发时不变（正等着人答要不要离开的那一次也是，接着等）。画面上正是这一份（开着、正在开）就不动，不然当成新的一次。没有这个编号的旧宿主分不出是不是人点的，只在上次没打开成时再试。
- * start 拿到的 `at(real)`：开成了哪一份（模块认的路径），没开成给 null。
+ * start 拿到的 `at(real, absolute)`：开成了哪一份（模块认的名字和它的绝对路径），没开成给 null。
+ * 文件从 `args.file` 来：{ name, path, line?, writable }（清单的 fileActions 声明要了 path、write），`line` 是人点的那个链接带的行号。
+ * 换着打开时它跟着这一次开的这一份；人点的正是画面上这一份、又带着行号的，不重新挂，经 `onJump(run)` 交来的 run(line) 跳过去（还没交来就先记着）。
  */
 export function bindContexts(coda, start) {
   let active;
@@ -197,16 +199,22 @@ export function bindContexts(coda, start) {
   let pending;
   let generation = 0;
   let showing; // 画面上的那一份；在首页、没打开成是 null
+  let shownAt; // 它的绝对路径，开成了才知道
   let failed = false; // 宿主要开的那一份没打开成
+  let jump; // 画面上这一页跳到第几行
+  let due; // 它还没挂好时又点的那一行
   const mount = (target = null) => {
-    const { session, path } = active;
+    const { session, path, line } = active;
     const mine = ++generation;
     controller?.abort();
     controller = new AbortController();
     leave = null;
     pending = null;
     showing = target?.home ? null : (target?.path ?? path);
+    shownAt = undefined;
     failed = false;
+    jump = null;
+    due = undefined;
     const go = (next) => {
       if (generation !== mine) return;
       if (next.context) {
@@ -217,15 +225,23 @@ export function bindContexts(coda, start) {
         mount(next);
       }
     };
-    const at = (real) => {
+    const at = (real, absolute) => {
       if (generation !== mine) return;
       const asked = showing === path;
       if (asked) active.real = real ?? undefined; // 宿主给的写法和模块认的不一定一样
       failed = real === null && (asked || failed); // 人自己在首页开成了别的，就不再替宿主重试
       showing = real;
+      shownAt = absolute;
+      if (real === null) due = undefined;
     };
-    start({ session, path: target ? target.path : path, home: Boolean(target?.home), switched: Boolean(target?.path),
-      fallback: target?.fallback, via: target?.via, go, at, generation: mine, signal: controller.signal, current: () => generation === mine,
+    const onJump = (run) => {
+      if (generation !== mine) return;
+      jump = run;
+      if (due !== undefined) run(due);
+      due = undefined;
+    };
+    start({ session, path: target ? target.path : path, line: target ? undefined : line, home: Boolean(target?.home), switched: Boolean(target?.path),
+      fallback: target?.fallback, via: target?.via, go, at, onJump, generation: mine, signal: controller.signal, current: () => generation === mine,
       setLeave: (run) => { if (generation === mine) leave = run; } });
   };
   const bind = ({ session, args, opening }) => {
@@ -233,17 +249,25 @@ export function bindContexts(coda, start) {
     const path = pathOfInput(args?.path ?? (typeof file === 'string' ? file : file?.path));
     const waiting = pending?.context;
     if (waiting && opening !== undefined && waiting.opening === opening && waiting.session === session && waiting.path === path) return;
-    if (active && active.session === session && active.path === path) {
+    const line = Number.isSafeInteger(file?.line) && file.line > 0 ? file.line : undefined;
+    const clicked = opening !== undefined && opening !== active?.opening;
+    const onScreen = () => showing !== null && (showing === path || shownAt === path);
+    // 要的还是上一回那一份；或者人点的正是画面上这一份（页面里自己换过来的，宿主上一回给的是别的）。
+    if (active && active.session === session && (active.path === path || (clicked && path && onScreen()))) {
       if (pending) {
         pending = null;
         leave?.(null);
       }
-      const clicked = opening !== undefined && opening !== active.opening;
       active.opening = opening;
-      const here = showing !== null && (showing === path || showing === active.real);
+      if (active.path !== path) Object.assign(active, { path, real: showing });
+      const here = showing !== null && (onScreen() || showing === active.real);
+      if (here && clicked && line) {
+        if (jump) jump(line);
+        else due = line;
+      }
       if (!path || here || !(clicked || (opening === undefined && failed))) return;
     }
-    const next = { session, path, opening };
+    const next = { session, path, opening, line };
     if (leave) {
       pending = { context: next };
       leave(pending);

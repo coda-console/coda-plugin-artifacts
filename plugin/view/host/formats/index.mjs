@@ -17,6 +17,7 @@
 //   - thumb(data, { small }) → SVG（可选）：画模块算好的缩略图（适配器的 home.thumb）；art() → SVG（可选）：没有缩略图的格式固定的小图。都没有就用 icon；
 //   - create：能在这一页新建（适配器有 home.blank）；sample（可选）：空的时候「看一块示例」那个按钮的字；
 //   - adopts（可选）：里面可能是这种内容的别的扩展名，粘贴这样的路径时问模块（适配器的 home.adopt）；
+// - spotOfLine(line)（可选）：从外面点开、带着行号的（`文件#L41`），第几行在这种格式里是哪一处（链接里 `#` 之后那样写）；没有它的不管行号；
 // - conflictNotice(event)：外部改动盖过没写回的改动时的提示；
 // - inspect({ path, documents })：打开时记进 trace 的东西；rendered：诊断里「画出来没有」这一项 { id, label, empty, look(trace) → { ok, detail } }。
 import { board } from './board.mjs';
@@ -26,5 +27,5 @@ import { tune } from './tune.mjs';
 
 export const FORMATS = [board, markdown, html, tune];
 
-/** 路径对应的格式说明；扩展名不认得的回答 undefined。 */
-export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.endsWith(extension)));
+/** 路径对应的格式说明，扩展名不分大小写；不认得的回答 undefined。 */
+export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.toLowerCase().endsWith(extension)));

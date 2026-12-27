@@ -113,6 +113,8 @@ export function createPages({ buffer, state, frames }) {
       const meta = await readMeta(state, file);
       const { page } = formatOf(meta.path);
       if (!page || page.path(undefined) === null) throw gone();
+      // 上传目录最上一层堆着别的会话的附件，网页里的脚本不该读得到：直接放在那里的网页，旁边一个都不给。在子文件夹里的照旧只给它那个文件夹里的。
+      if (meta.place === 'uploads' && !meta.path.includes('/')) throw gone();
       const found = await readBeside({ file: join(meta.checkout, meta.path), path: path.join('/'), signal });
       if (!found) throw gone();
       return new Response(found.body, { headers: { 'content-type': found.type, 'content-length': String(found.size), 'cache-control': 'no-store' } });

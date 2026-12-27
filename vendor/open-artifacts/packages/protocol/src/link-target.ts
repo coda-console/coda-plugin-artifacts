@@ -89,7 +89,10 @@ export function parseLink(href: unknown): LinkTarget | undefined {
 /** `path`（相对工作目录）所在的文件夹，工作目录自己是空串。 */
 export const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
-/** 从文件夹 `dir`（相对工作目录）按字面走 `path`：走出工作目录、或走回工作目录自己，回答 undefined。 */
+/**
+ * 从文件夹 `dir`（相对工作目录）按字面走 `path`：走出工作目录、或走回工作目录自己，回答 undefined。
+ * `dir` 是绝对路径的（上传目录里的文件），拼出来的还是绝对路径；出没出它那个目录由模块判。
+ */
 export function resolveLinkPath(dir: string, path: string): string | undefined {
   const parts = dir.split('/').filter((part) => part !== '' && part !== '.');
   for (const part of path.split('/')) {
@@ -97,7 +100,7 @@ export function resolveLinkPath(dir: string, path: string): string | undefined {
     if (part !== '..') parts.push(part);
     else if (parts.pop() === undefined) return undefined;
   }
-  return parts.length === 0 ? undefined : parts.join('/');
+  return parts.length === 0 ? undefined : `${dir.startsWith('/') ? '/' : ''}${parts.join('/')}`;
 }
 
 /** 能去开的链接：相对路径从文件夹 `dir` 算起（批注里给空串，就是工作目录）。不认的、走出工作目录的回答 undefined。 */

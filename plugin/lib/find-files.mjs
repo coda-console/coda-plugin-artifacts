@@ -58,7 +58,7 @@ async function gitFiles(dir, git) {
   return { tracked, others, nested, skipped: untracked.err.split('could not open directory').length - 1 };
 }
 
-const patterns = () => allFormats().filter((format) => format.home).flatMap((format) => format.extensions).map((extension) => `*${extension}`);
+const patterns = () => allFormats().filter((format) => format.home).flatMap((format) => format.extensions).map((extension) => `:(icase)*${extension}`); // 和 formatFor 一样不分大小写
 
 /** 最近 MAX_COMMITS 次碰过这些文件的提交：{ last（路径 → 最后一次的时间）, oldest（看到的最老一次） }，oldest 只在没看完时有。 */
 async function readLog(dir, git) {
