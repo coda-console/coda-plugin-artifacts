@@ -3827,6 +3827,7 @@ function sidesForBends(fromBox, toBox, firstAxis, bends) {
   const code = wbGeom().sides_for_bends(encodeBoxes(fromBox, toBox), firstAxis === "h" ? 0 : 1, Float64Array.from(bends));
   return [SIDES[code >> 2], SIDES[code & 3]];
 }
+const PLACEHOLDER_HIT_MIN_PX = 40;
 function showsTextPlaceholder(element) {
   return element.type === "text" && element.placeholder !== void 0 && element.placeholder !== "" && element.text.trim() === "";
 }
@@ -3976,7 +3977,7 @@ function encodeBoard(board, layoutBox) {
   const records = [];
   const rerouted = /* @__PURE__ */ new Map();
   let obstacles;
-  const obstaclesOnBoard = () => obstacles ??= routeObstacles(elements, (element) => elementBounds(element, layoutBox));
+  const obstaclesOnBoard = () => obstacles ??= routeObstacles(elements, (element) => elementBounds$1(element, layoutBox));
   let bendCount = 0;
   elements.forEach((element, index) => {
     if (element.type !== "arrow") return;
@@ -4056,14 +4057,14 @@ function storedArrowIsCurrent(geom, board, arrow) {
   }
   return true;
 }
-function rotatedBoundingBox(box, degrees) {
+function rotatedBoundingBox$1(box, degrees) {
   if (!degrees) return box;
   const [x, y, w, h] = wbGeom().rotated_bounding_box(box.x, box.y, box.w, box.h, degrees);
   return { x, y, w, h };
 }
-function elementBounds(element, layoutBox) {
+function elementBounds$1(element, layoutBox) {
   const box = layoutBox(element);
-  return box && rotatedBoundingBox(box, elementTurn(element));
+  return box && rotatedBoundingBox$1(box, elementTurn(element));
 }
 function bendOrigins(first, count, fromCenter, toCenter) {
   return Array.from({ length: count }, (_, index) => {
@@ -4074,7 +4075,13 @@ function bendOrigins(first, count, fromCenter, toCenter) {
 function resolveArrowEndGeometry(end, board, layoutBox) {
   if (typeof end !== "string") return { x: end[0], y: end[1] };
   const target = board.get(end);
-  return target === void 0 || target.type === "arrow" ? void 0 : elementBounds(target, layoutBox);
+  return target === void 0 || target.type === "arrow" ? void 0 : elementBounds$1(target, layoutBox);
+}
+const elementIndexCache = /* @__PURE__ */ new WeakMap();
+function indexElementsById(elements) {
+  const byId = elementIndexCache.get(elements) ?? new Map(elements.map((element) => [element.id, element]));
+  elementIndexCache.set(elements, byId);
+  return byId;
 }
 function planBoardArrows(board, layoutBox) {
   const geom = boardGeom(board, layoutBox);
@@ -4135,6 +4142,77 @@ function arrowGeometry(arrow, board, layoutBox) {
   const plan = routePlanForArrow(arrow, board, layoutBox);
   const { record, bends } = encodeArrowOn(geom, arrow, plan.sides);
   return decodeGeometry(geom.handle.geometry(record, bends, plan.exits[0], plan.exits[1], plan.stagger), 0);
+}
+const ARROW_LABEL_PAD_Y = 3.5;
+function headCode(kind) {
+  return kind === "none" ? 0 : kind === "arrow" ? 1 : 2;
+}
+function normalizeArrowLabel(label) {
+  return drawArrowsInLines(label.replace(/\s+/g, " ").trim());
+}
+function estimateLabelWordWidth(word) {
+  return [...word].length * 6.5;
+}
+function measureLabelWords(label, widthOf = estimateLabelWordWidth) {
+  const words = label === "" ? [] : label.split(" ");
+  return { words, widths: words.map((word) => widthOf(word)), space: widthOf(" ") };
+}
+function encodeEndBoxes(endBoxes) {
+  const out = new Float64Array(10);
+  endBoxes?.slice(0, 2).forEach((box, index) => {
+    if (box !== void 0) out.set([1, box.x, box.y, box.w, box.h], index * 5);
+  });
+  return out;
+}
+function placeLabel(line, heads, measure, endBoxes, elbow) {
+  const points = line.elbow ?? [];
+  const lineValues = new Float64Array(6 + points.length * 2);
+  lineValues.set([line.x1, line.y1, line.x2, line.y2, line.bent ? 1 : 0, line.elbow ? 1 : 0]);
+  lineValues.set(encodePoints(points), 6);
+  const values = wbGeom().place_arrow_label(lineValues, headCode(heads[0]), headCode(heads[1]), measure.words.length, Float64Array.from(measure.widths), measure.space, encodeEndBoxes(endBoxes), elbow);
+  if (values.length === 0) throw new TypeError("Reduce of empty array with no initial value");
+  const lines = [];
+  for (let index = 0; index < values[5]; index++) lines.push(measure.words.slice(values[6 + index * 2], values[7 + index * 2]).join(" "));
+  return { x: values[0], y: values[1], w: values[2], h: values[3], onLine: values[4] === 1, lines };
+}
+function placeArrowLabel(line, heads, measure, endBoxes) {
+  if (line.elbow && line.elbow.length > 2) return placeElbowArrowLabelCached(line, heads, measure, endBoxes);
+  return placeLabel(line, heads, measure, endBoxes, false);
+}
+const elbowLabelCache = /* @__PURE__ */ new Map();
+function placeElbowArrowLabelCached(line, heads, measure, endBoxes) {
+  const key = JSON.stringify([line.elbow, line.bent, heads, measure, endBoxes]);
+  const cached = elbowLabelCache.get(key);
+  if (cached) {
+    elbowLabelCache.delete(key);
+    elbowLabelCache.set(key, cached);
+    return cached;
+  }
+  const placed = placeElbowArrowLabel(line, heads, measure, endBoxes);
+  const frozen = Object.freeze({ ...placed, lines: Object.freeze([...placed.lines]) });
+  if (elbowLabelCache.size >= 512)
+    for (const oldest of elbowLabelCache.keys()) {
+      elbowLabelCache.delete(oldest);
+      break;
+    }
+  elbowLabelCache.set(key, frozen);
+  return frozen;
+}
+function placeElbowArrowLabel(line, heads, measure, endBoxes) {
+  return placeLabel(line, heads, measure, endBoxes, true);
+}
+function arrowEndBoxes(arrow, board, layoutBox) {
+  const boxOf = (ref) => {
+    const end = resolveArrowEndGeometry(ref, board, layoutBox);
+    return end !== void 0 && "w" in end ? end : void 0;
+  };
+  return [boxOf(arrow.from), boxOf(arrow.to)];
+}
+function arrowLabelBox(arrow, line, board, layoutBox, measure) {
+  const label = normalizeArrowLabel(arrow.label ?? "");
+  if (label === "") return void 0;
+  const placed = placeArrowLabel(line, arrowHeads(arrow), measure ?? measureLabelWords(label), arrowEndBoxes(arrow, board, layoutBox));
+  return { x: placed.x, y: placed.y - ARROW_LABEL_PAD_Y, w: placed.w, h: placed.h + 2 * ARROW_LABEL_PAD_Y, onLine: placed.onLine };
 }
 const TEXT_LINK_PATTERN = /^(?:https?:\/\/[^\s)[]*|#element=[A-Za-z0-9_.~:@+-]{1,40}|open-artifacts?:\/\/artifact\/art_[0-9a-z]{10,40}(?:#[A-Za-z0-9_.~:@+\-=&%/]{1,200})?)$/;
 function isTextLinkTarget(href) {
@@ -4400,6 +4478,13 @@ function parseRichText(text, profile = DEFAULT_TEXT_PROFILE, measureMark) {
   if (lines.length === 1 && !trailingNewline) return { kind: "inline", spans: spansOf(lines[0] ?? "") };
   return { kind: "lines", lines: lines.map(spansOf), trailingNewline };
 }
+function stripInlineMarkup(text) {
+  return text.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*`\\]/g, "");
+}
+let hooks = { plainTextWithListPrefixes: stripInlineMarkup };
+function geometryHooks() {
+  return hooks;
+}
 const resolverByMeasures = /* @__PURE__ */ new WeakMap();
 const unmeasuredResolver = (element) => elementLayoutBox(element);
 function layoutBoxResolver(measures) {
@@ -4411,10 +4496,22 @@ function layoutBoxResolver(measures) {
 function measuredArrowGeometry(arrow, byId, measures) {
   return arrowGeometry(arrow, byId, layoutBoxResolver(measures));
 }
+function measuredArrowLabelBox(arrow, line, byId, measures) {
+  return arrowLabelBox(arrow, line, byId, layoutBoxResolver(measures), measures?.get(arrow.id)?.label);
+}
+function arrowHeadFlags(heads) {
+  return [heads[0] !== "none", heads[1] !== "none"];
+}
 function arrowLineBounds(line) {
   const coords = line.elbow ? encodePoints(line.elbow) : Float64Array.of(line.x1, line.y1, line.x2, line.y2);
   const [x0, y0, x1, y1] = wbGeom().arrow_line_bounds(coords);
   return { x0, y0, x1, y1 };
+}
+function arrowPolyline(line, heads) {
+  if (!line.elbow) return [line.x1, line.y1, line.x2, line.y2];
+  if (line.elbow.length === 0) return [void 0, void 0];
+  const [headFrom, headTo] = arrowHeadFlags(heads);
+  return Array.from(wbGeom().arrow_polyline(encodePoints(line.elbow), headFrom, headTo));
 }
 function arrowBoundsBox(arrow, byId, measures) {
   const line = measuredArrowGeometry(arrow, byId, measures);
@@ -4425,6 +4522,7 @@ function arrowBoundsBox(arrow, byId, measures) {
 TEXT_SIZE_STYLES.body.px;
 const CONTAINER_TITLE_GAP = 6;
 const CONTAINER_TITLE_GAP_SCALED = 2;
+const MIN_TITLED_CONTAINER_SCREEN_WIDTH = 48;
 const TIMER_WIDTH = 240;
 const TIMER_HEIGHT = 132;
 const NOTE_AUTHOR_STYLE = { px: 9, line: 1.2, up: 14 };
@@ -4437,6 +4535,9 @@ function pointInBox(box, x, y) {
 }
 function encodeBox$1(box) {
   return Float64Array.of(box.x, box.y, box.w, box.h);
+}
+function decodeBox(values) {
+  return { x: values[0], y: values[1], w: values[2], h: values[3] };
 }
 function estimateTextBlockSize(text, size2, wrapWidth) {
   const px = textStyleForSize(size2).px;
@@ -4518,6 +4619,14 @@ function elementLayoutBox(element, measures) {
     }
   }
 }
+function elementBounds(element, measures) {
+  const box = elementLayoutBox(element, measures);
+  return box && rotatedBoundingBox(box, elementTurn(element));
+}
+function rotatedBoundingBox(box, degrees) {
+  if (!degrees) return box;
+  return decodeBox(wbGeom().rotated_bounding_box_of(encodeBox$1(box), degrees));
+}
 function rotateBoxAround(box, center, degrees) {
   if (degrees === 0) return box;
   const [x, y] = wbGeom().rotate_box_around_of(encodeBox$1(box), center.x, center.y, degrees);
@@ -4527,6 +4636,25 @@ function containerTitleScaleForZoom(zoom, maxScale = Infinity) {
   return wbGeom().container_title_scale_for_zoom(zoom, maxScale);
 }
 (CONTAINER_TITLE_GAP - CONTAINER_TITLE_GAP_SCALED) * containerTitleScaleForZoom(1);
+function hasRoomForContainerTitle(element, zoom) {
+  return element.w * zoom >= MIN_TITLED_CONTAINER_SCREEN_WIDTH;
+}
+function containerTitleScale(element, measures, zoom) {
+  if (zoom === void 0) return 1;
+  return hasRoomForContainerTitle(element, zoom) ? containerTitleScaleForZoom(zoom, measures?.get(element.id)?.titleMost) : void 0;
+}
+function containerTitleBounds(element, measures, zoom) {
+  const scale = containerTitleScale(element, measures, zoom);
+  if (element.text.trim() === "" || scale === void 0) return void 0;
+  const measuredWidth = measures?.get(element.id)?.w;
+  return decodeBox(wbGeom().container_title_bounds(encodeBox$1(element), element.text.length, measuredWidth ?? NaN, scale, zoom ?? NaN, measuredWidth !== void 0));
+}
+function containerTitleTextBounds(element, measures, zoom) {
+  const scale = containerTitleScale(element, measures, zoom);
+  const measuredWidth = element.text.trim() === "" ? void 0 : measures?.get(element.id)?.w;
+  if (measuredWidth === void 0 || scale === void 0) return void 0;
+  return decodeBox(wbGeom().container_title_text_bounds(encodeBox$1(element), measuredWidth, scale, zoom ?? NaN));
+}
 function databasePath(width, height) {
   return decodeCommands(wbGeom().shape_path_part(0, width, height));
 }
@@ -4549,11 +4677,184 @@ const CURVED_SHAPE_PATHS = {
 function isCurvedShapeKind(kind) {
   return typeof kind === "string" && Object.hasOwn(CURVED_SHAPE_PATHS, kind);
 }
+function shapeTextInsets(kind, width, height) {
+  const [left, right, top, bottom] = wbGeom().shape_text_insets(kindCode(kind), width, height);
+  return { left, right, top, bottom };
+}
 function encodeBox(box) {
   return Float64Array.of(box.x, box.y, box.w, box.h);
 }
+const TEXT_ALIGN_FRACTION = { left: 0, center: 0.5, right: 1 };
+function byIdOf(elements, byId) {
+  return byId ?? new Map(elements.map((element) => [element.id, element]));
+}
+const BODY_OTHER = 0;
+const BODY_NO_LINE = 1;
+const BODY_ARROW = 2;
+const BODY_STICKER = 3;
+const BODY_BOX = 4;
+const BODY_CONTAINER = 5;
+const BODY_SHAPE = 6;
+const BODY_STROKE = 7;
+function pushBox(out, box) {
+  if (box === void 0) out.push(0, 0, 0, 0, 0);
+  else out.push(1, box.x, box.y, box.w, box.h);
+}
+function hitLayoutBox(element, measures, zoom) {
+  const box = elementLayoutBox(element, measures);
+  if (box === void 0 || !showsTextPlaceholder(element)) return box;
+  const least = PLACEHOLDER_HIT_MIN_PX / (zoom !== void 0 && zoom > 0 ? zoom : 1);
+  return box.h >= least ? box : { ...box, y: box.y - (least - box.h) / 2, h: least };
+}
+function buildHitRecord(element, measures, byId, zoom) {
+  const out = [0, BODY_OTHER, elementTurn(element)];
+  pushBox(out, hitLayoutBox(element, measures, zoom));
+  switch (element.type) {
+    case "arrow": {
+      const line = byId === void 0 ? void 0 : measuredArrowGeometry(element, byId, measures);
+      if (byId === void 0 || line === void 0) {
+        out[1] = BODY_NO_LINE;
+        break;
+      }
+      const heads = arrowHeads(element);
+      const polyline = arrowPolyline(line, heads);
+      const crossed = textBoxesCrossedByArrow(element, line, byId, measures);
+      out[1] = BODY_ARROW;
+      out.push(line.x1, line.y1, line.x2, line.y2, heads[0] !== "none" ? 1 : 0, heads[1] !== "none" ? 1 : 0);
+      pushBox(out, measuredArrowLabelBox(element, line, byId, measures));
+      out.push(crossed.length, polyline.length);
+      for (const box of crossed) out.push(box.x, box.y, box.w, box.h);
+      for (const value of polyline) out.push(value);
+      break;
+    }
+    case "sticker":
+      out[1] = BODY_STICKER;
+      out.push(element.x, element.y, element.w, element.h, element.art === FACE_STICKER_ART && element.authorId !== void 0 ? 1 : 0);
+      break;
+    case "image":
+    case "html":
+    case "timer":
+    case "link":
+    case "note":
+    case "text":
+    case "table":
+      out[1] = BODY_BOX;
+      break;
+    case "container":
+      out[1] = BODY_CONTAINER;
+      pushBox(out, containerTitleBounds(element, measures, zoom));
+      pushBox(out, containerTitleTextBounds(element, measures, zoom));
+      break;
+    case "shape":
+      out[1] = BODY_SHAPE;
+      out.push(element.x, element.y, element.w, element.h, kindCode(element.kind), element.hollow === true ? 1 : 0, element.kind === "ellipse" ? 1 : 0);
+      pushBox(out, element.hollow === true ? shapeTextBox(element) : void 0);
+      break;
+    case "stroke":
+      out[1] = BODY_STROKE;
+      out.push(element.x, element.y, element.width * strokeWidestFactor(element), element.points.length);
+      for (const value of element.points) out.push(value);
+      break;
+  }
+  out[0] = out.length;
+  return Float64Array.from(out);
+}
+const hitRecordCache = /* @__PURE__ */ new WeakMap();
+function hitRecord(element, measures, byId, zoom) {
+  const key = {
+    measures,
+    byId: element.type === "arrow" ? byId : void 0,
+    zoom: element.type === "container" || showsTextPlaceholder(element) ? zoom : void 0,
+    hooks: element.type === "shape" ? geometryHooks() : void 0
+  };
+  const cached = hitRecordCache.get(element);
+  if (cached && cached.measures === key.measures && cached.byId === key.byId && Object.is(cached.zoom, key.zoom) && cached.hooks === key.hooks) return cached.record;
+  const record = buildHitRecord(element, measures, byId, zoom);
+  hitRecordCache.set(element, { ...key, record });
+  return record;
+}
+function hitRecords(elements, measures, byId, zoom) {
+  const records = elements.map((element) => hitRecord(element, measures, byId, zoom));
+  let length = 0;
+  for (const record of records) length += record.length;
+  const out = new Float64Array(length);
+  let at = 0;
+  for (const record of records) {
+    out.set(record, at);
+    at += record.length;
+  }
+  return out;
+}
+const boardTextBoxesCache = /* @__PURE__ */ new WeakMap();
+function boardTextBoxes(byId, measures) {
+  const cached = boardTextBoxesCache.get(byId);
+  if (cached && cached.measures === measures) return cached.words;
+  const words = [...byId.values()].flatMap(
+    (element) => element.type === "text" && element.text.trim() !== "" && elementTurn(element) === 0 ? [{ id: element.id, box: elementLayoutBox(element, measures) }] : []
+  );
+  boardTextBoxesCache.set(byId, { measures, words });
+  return words;
+}
+function textBoxesCrossedByArrow(arrow, line, byId, measures) {
+  const texts = boardTextBoxes(byId, measures);
+  if (texts.length === 0) return [];
+  const values = new Float64Array(texts.length * 6);
+  texts.forEach(
+    ({ id, box }, index) => values.set([box.x, box.y, box.w, box.h, typeof arrow.from !== "string" || arrow.from === id ? 1 : 0, typeof arrow.to !== "string" || arrow.to === id ? 1 : 0], index * 6)
+  );
+  const elbow = line.elbow ?? [];
+  const elbowValues = new Float64Array(elbow.length * 2);
+  elbow.forEach((point, index) => elbowValues.set([point[0], point[1]], index * 2));
+  const crossed = wbGeom().text_boxes_crossed_by_arrow(
+    Float64Array.of(line.x1, line.y1, line.x2, line.y2),
+    line.elbow !== void 0,
+    elbowValues,
+    Float64Array.from(arrowPolyline(line, arrowHeads(arrow))),
+    values
+  );
+  return Array.from(crossed, (index) => texts[index].box);
+}
 function shapeOutlineDepth(shape, x, y) {
   return wbGeom().shape_outline_depth(kindCode(shape.kind), encodeBox(shape), x, y);
+}
+function estimateTextBox(text, px, box, alignX, alignY) {
+  const plain = geometryHooks().plainTextWithListPrefixes(text);
+  if (plain.trim() === "") return void 0;
+  const lines = [];
+  for (const line of plain.split("\n")) {
+    const words = line.split(/\s+/).filter((part) => part !== "");
+    lines.push(words.length, ...words.map((word) => word.length));
+  }
+  const [x, y, w, h] = wbGeom().estimate_text_box(Float64Array.from(lines), px, encodeBox(box), alignX, alignY);
+  return { x, y, w, h };
+}
+function shapeTextBox(shape) {
+  const insets = shapeTextInsets(shape.kind, shape.w, shape.h);
+  const area = {
+    x: shape.x + shape.w * insets.left,
+    y: shape.y + shape.h * insets.top,
+    w: shape.w * (1 - insets.left - insets.right),
+    h: shape.h * (1 - insets.top - insets.bottom)
+  };
+  return estimateTextBox(shape.text, textStyleForSize(shape.size ?? "small").px, area, TEXT_ALIGN_FRACTION[shape.textAlign ?? "center"], 0.5);
+}
+function elementsInMarquee(elements, marquee, measures, byId, zoom) {
+  const board = byIdOf(elements, byId);
+  const numbers = /* @__PURE__ */ new Map();
+  const numberOf = (id) => {
+    let number = numbers.get(id);
+    if (number === void 0) numbers.set(id, number = numbers.size);
+    return number;
+  };
+  const ids = Uint32Array.from(elements, (element) => numberOf(element.id));
+  const ends = new Float64Array(elements.length * 2).fill(-1);
+  elements.forEach((element, index) => {
+    if (element.type !== "arrow") return;
+    const endIds = arrowEndIds(element);
+    if (endIds.length === 2) ends.set([numberOf(endIds[0]), numberOf(endIds[1])], index * 2);
+  });
+  const found = wbGeom().elements_in_marquee(hitRecords(elements, measures, board, zoom), ids, ends, encodeBox(marquee));
+  return Array.from(found, (index) => elements[index].id);
 }
 const HOST_TYPES = /* @__PURE__ */ new Set(["note", "text", "shape", "image", "html", "link", "table"]);
 function canHostSticker(element) {
@@ -4740,8 +5041,12 @@ function orderElementsForReading(elements, measures) {
   });
   return result;
 }
+const COMMENT_LABEL_MAX_UTF8_BYTES = 128;
 const COMMENT_LABEL_MAX_CODEPOINTS = 40;
-new TextEncoder();
+const labelEncoder = new TextEncoder();
+function commentLabelByteLength(text) {
+  return labelEncoder.encode(text).length;
+}
 function replaceUnpairedSurrogates(text) {
   return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, String.fromCharCode(65533));
 }
@@ -4750,6 +5055,22 @@ function normalizeCommentLabelText(text, maxChars = COMMENT_LABEL_MAX_CODEPOINTS
     replaceUnpairedSurrogates(text ?? "").replace(/\s+/g, " ").trim().replace(/"/g, "’")
   );
   return chars.length <= maxChars ? chars.join("") : chars.slice(0, Math.max(0, maxChars - 1)).join("").trimEnd() + "…";
+}
+function truncateCommentLabelToBytes(text, maxBytes) {
+  if (commentLabelByteLength(text) <= maxBytes) return text;
+  const chars = Array.from(text);
+  let length = chars.length;
+  while (length > 0 && commentLabelByteLength(chars.slice(0, length).join("").trimEnd() + "…") > maxBytes) length--;
+  return chars.slice(0, length).join("").trimEnd() + "…";
+}
+function flattenSpokenText(text, element) {
+  return geometryHooks().plainTextWithListPrefixes(text, element).replace(/\s+/g, " ").trim();
+}
+function quoteSpokenText(text, element) {
+  const flat = flattenSpokenText(text, element);
+  if (flat === "") return void 0;
+  const chars = [...flat];
+  return "“" + (chars.length > 40 ? chars.slice(0, 37).join("") + "…" : flat) + "”";
 }
 const CSS_ID_SELECTOR_PATTERN = /^#[A-Za-z_-][A-Za-z0-9_-]{0,31}$/;
 const BOARD_ID_ANCHOR_PATTERN = /^#wb-([A-Za-z0-9_-]{1,29})$/;
@@ -4803,6 +5124,76 @@ function commentAnchorMembers(anchor, location) {
   if (!namedItems(written)) return null;
   const recorded = location;
   return recorded?.picked === true && namedItems(recorded.ids) ? [...recorded.ids] : written;
+}
+function describeCommentBoxPart(part, coverage) {
+  if (coverage >= 0.85) return "";
+  if (part.x1 <= 0.15) return "左边缘";
+  if (part.x0 >= 0.85) return "右边缘";
+  if (part.y1 <= 0.15) return "上边缘";
+  if (part.y0 >= 0.85) return "下边缘";
+  const midY = (part.y0 + part.y1) / 2;
+  const midX = (part.x0 + part.x1) / 2;
+  const vertical = part.y1 <= 0.55 && midY <= 0.35 ? "上" : part.y0 >= 0.45 && midY >= 0.65 ? "下" : "";
+  const horizontal = part.x1 <= 0.55 && midX <= 0.35 ? "左" : part.x0 >= 0.45 && midX >= 0.65 ? "右" : "";
+  if (horizontal && vertical) return horizontal + vertical + "方";
+  if (vertical) return vertical + (part.x1 - part.x0 <= 0.5 ? "方中间" : "半部");
+  if (horizontal) return horizontal + (part.y1 - part.y0 <= 0.5 ? "侧中间" : "侧");
+  return part.y1 - part.y0 <= 0.5 || part.x1 - part.x0 <= 0.5 ? "中间" : "局部";
+}
+const FRAME_COVER_MIN_RATIO = 0.5;
+const SECTION_PART_MAX_RATIO = 0.5;
+function commentAreaCover(rect, elements, measures, zoom) {
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  const insideIds = new Set(elementsInMarquee(elements, rect, measures, byId, zoom));
+  const inside = elements.filter((element) => insideIds.has(element.id) && element.type !== "arrow");
+  const frames = elements.flatMap((element) => {
+    const box = element.type === "container" ? elementLayoutBox(element, measures) : void 0;
+    if (element.type !== "container" || !box || !(box.w > 0 && box.h > 0)) return [];
+    const overlapW2 = Math.max(0, Math.min(rect.x + rect.w, box.x + box.w) - Math.max(rect.x, box.x));
+    const overlapH2 = Math.max(0, Math.min(rect.y + rect.h, box.y + box.h) - Math.max(rect.y, box.y));
+    const titleBox = containerTitleBounds(element, measures, zoom);
+    const titled = titleBox !== void 0 && Math.abs(titleBox.x + titleBox.w / 2 - (rect.x + rect.w / 2)) <= rect.w / 2 && Math.abs(titleBox.y + titleBox.h / 2 - (rect.y + rect.h / 2)) <= rect.h / 2;
+    return [{ el: element, b: box, w: overlapW2, h: overlapH2, titled, carried: new Set(elementsWithinBox(box, elements, measures, element.id)) }];
+  });
+  const partialFrames = new Set(
+    frames.filter((frame2) => !frame2.titled && frame2.w * frame2.h < SECTION_PART_MAX_RATIO * frame2.b.w * frame2.b.h && !inside.some((element) => frame2.carried.has(element.id))).map((frame2) => frame2.el.id)
+  );
+  const looseIds = new Set(inside.filter((element) => !partialFrames.has(element.id)).map((element) => element.id));
+  const keptIds = new Set(
+    elementsInMarquee(
+      elements.filter((element) => !partialFrames.has(element.id)),
+      rect,
+      measures,
+      byId,
+      zoom
+    )
+  );
+  const items = elements.filter(
+    (element) => keptIds.has(element.id) && !(element.type === "arrow" && arrowEndIds(element).some((id) => looseIds.has(id)))
+  );
+  const frame = frames.filter(
+    (candidate) => candidate.w * candidate.h > FRAME_COVER_MIN_RATIO * rect.w * rect.h && items.every((element) => element.id === candidate.el.id || element.type === "arrow" || candidate.carried.has(element.id))
+  ).sort((a, b) => a.b.w * a.b.h - b.b.w * b.b.h)[0];
+  if (!frame) return { frame: null, items };
+  const { el: frameElement, b: frameBox, w: overlapW, h: overlapH } = frame;
+  const fx = (Math.max(rect.x, frameBox.x) - frameBox.x) / frameBox.w;
+  const fy = (Math.max(rect.y, frameBox.y) - frameBox.y) / frameBox.h;
+  const part = describeCommentBoxPart({ x0: fx, y0: fy, x1: fx + overlapW / frameBox.w, y1: fy + overlapH / frameBox.h }, overlapW * overlapH / (frameBox.w * frameBox.h));
+  return {
+    frame: { el: frameElement, at: { x: frameBox.x, y: frameBox.y }, part },
+    items: items.filter((element) => element.id !== frameElement.id)
+  };
+}
+function areaAnchorFor(rect, corner, cover) {
+  const frame = cover.frame;
+  return frame ? { kind: "item-area", id: frame.el.id, dx: rect.x - frame.at.x, dy: rect.y - frame.at.y, w: rect.w, h: rect.h, corner } : { kind: "area", x: rect.x, y: rect.y, w: rect.w, h: rect.h, corner };
+}
+function areaCommentLabel(cover, fallback) {
+  const count = cover.items.length;
+  const suffix = (cover.frame?.part ? " (" + cover.frame.part + ")" : "") + (count === 0 ? "" : " · " + String(count) + " 个元素");
+  const title = cover.frame ? quoteSpokenText(cover.frame.el.text, cover.frame.el) : void 0;
+  const label = cover.frame ? "分区" + (title !== void 0 ? "，" + title : "") : fallback;
+  return truncateCommentLabelToBytes(replaceUnpairedSurrogates(label), COMMENT_LABEL_MAX_UTF8_BYTES - commentLabelByteLength(suffix)) + suffix;
 }
 const ANCHOR_KIND_LABELS = {
   note: "便签",
@@ -5250,6 +5641,34 @@ function layerDrawn(element, part) {
   const found = id === null ? void 0 : onlyLayer(element, id);
   return found ? found.svg.slice(found.layer.from, found.layer.to) : null;
 }
+const CLAIM_PADDING = 12;
+const OUTSIDE_CLAIM_JOIN_PX = 160;
+function claimRectGap(a, b) {
+  return Math.hypot(Math.max(0, a.x - b.x - b.w, b.x - a.x - a.w), Math.max(0, a.y - b.y - b.h, b.y - a.y - a.h));
+}
+function unionClaimBoxes(boxes) {
+  if (boxes.length === 0) return void 0;
+  let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+  for (const box of boxes) {
+    x0 = Math.min(x0, box.x);
+    y0 = Math.min(y0, box.y);
+    x1 = Math.max(x1, box.x + box.w);
+    y1 = Math.max(y1, box.y + box.h);
+  }
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+function claimItemsBounds(ids, elements, boundsOf) {
+  if (ids.length === 0) return void 0;
+  const byId = new Map(elements.map((element) => [element.id, element]));
+  const bounds = unionClaimBoxes(
+    ids.flatMap((id) => {
+      const element = byId.get(id);
+      const box = element === void 0 ? void 0 : boundsOf(element, elements);
+      return box === void 0 ? [] : [box];
+    })
+  );
+  return bounds === void 0 ? void 0 : { x: bounds.x - CLAIM_PADDING, y: bounds.y - CLAIM_PADDING, w: bounds.w + 2 * CLAIM_PADDING, h: bounds.h + 2 * CLAIM_PADDING };
+}
 export {
   ANCHOR_KIND_LABELS,
   BOARD_FILE_FORMAT,
@@ -5263,18 +5682,27 @@ export {
   MAX_ANCHOR_ITEMS,
   MAX_BOARD_ELEMENTS,
   MAX_SYNC_RECORD_BYTES,
+  OUTSIDE_CLAIM_JOIN_PX,
+  areaAnchorFor,
+  areaCommentLabel,
+  arrowBoundsBox,
   boardFileJsonReplacer,
   bootScript,
   buildBoardFile,
   cellName,
+  claimItemsBounds,
+  claimRectGap,
   commentAnchorMembers,
+  commentAreaCover,
   composeBoard,
   decomposeBoard,
   drawingLayerName,
+  elementBounds,
   elementLayers,
   encodeCommentAnchor,
   encodeItemsAnchor,
   followedStickers,
+  indexElementsById,
   isBoxElement,
   layerDrawn,
   layerPart,
@@ -5291,6 +5719,7 @@ export {
   partText,
   textParts,
   toStoredElement,
+  unionClaimBoxes,
   wholeKey,
   withBoot
 };
