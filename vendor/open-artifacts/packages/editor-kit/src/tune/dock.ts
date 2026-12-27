@@ -11,7 +11,7 @@ import type { CommentThread, PanelShelf, Proposal, ProposalInputs } from '@opena
 import type { Block, Chrome, Mount, Rect } from '../chrome/index.ts';
 import type { DraftStore } from '../collab/comments.ts';
 import { newCommentOperation } from '../collab/operation.ts';
-import { movedSince, type PanelState } from '../proposals.ts';
+import { movedSince, type Asides, type PanelState } from '../proposals.ts';
 import { panelBody, wishOf, type Redo, type TuneBody } from './body.ts';
 import { firstPanel, keptPanel, pickedOf, tabsOf, tuneCount, type Picked } from './pick.ts';
 
@@ -28,6 +28,12 @@ export interface DockPanel {
   hold(on: boolean): void;
   /** 指针停在一个选项上：换成它会怎样，先画出来（`null`：离开了）。画不了先看的格式不给。 */
   peek?(inputs: ProposalInputs | null): void;
+  /** 指针停在一个控件的名字上：描出它管着哪几样（`null`：离开了）。`tap`：手指点的，亮一下。 */
+  name?(control: string | null, tap?: boolean): void;
+  /** 接着的那次 `set`、`preset` 是手指点出来的：画出来以后亮一下差在哪。 */
+  tapped?(): void;
+  /** 眼前这一会儿要说的几句。 */
+  asides?(): Asides | undefined;
   adopt(): void;
   reset(): void;
   /** 收起效果，取值留着。 */
@@ -83,6 +89,8 @@ export interface TuneDock {
   preset(inputs: ProposalInputs): void;
   hold(on: boolean): void;
   peek(inputs: ProposalInputs | null): void;
+  name(control: string | null, tap?: boolean): void;
+  tapped(): void;
   adopt(): void;
   reset(): void;
   redo(): void;
@@ -271,6 +279,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
         proposal,
         thread: threadOf(proposal.thread),
         state: panel.state(),
+        asides: panel.asides?.(),
         stands: panel.stands(),
         restChanges: rest?.id === id ? rest.value : null,
         version: source.version(),
@@ -288,6 +297,8 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
     input: (control, value) => opened?.panel.set(control, value),
     preset: (inputs) => opened?.panel.preset(inputs),
     peek: (inputs) => opened?.panel.peek?.(inputs),
+    name: (control, tap) => opened?.panel.name?.(control, tap),
+    tapped: () => opened?.panel.tapped?.(),
     hold(on) {
       if (!opened || held === on) return;
       held = on;

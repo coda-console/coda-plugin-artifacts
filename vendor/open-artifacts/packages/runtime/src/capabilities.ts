@@ -1171,6 +1171,11 @@ export interface PageView {
    * `null`: no page is running, the thing is not there, or it took too long. Never rejects.
    */
   why(at: (text: string) => object | null, props?: readonly string[]): Promise<PageWhy | null>;
+  /**
+   * The elements in sight that going from the text `from` to any of `to` touches, as numbers in `from`. Asked once the
+   * picture is the one it should be; `null`: it cannot be told. Never rejects.
+   */
+  touched(from: string, to: readonly string[]): Promise<readonly number[] | null>;
   hand: {
     /** Something that holds until it is said otherwise, repeated to every page that starts. One saying per name. */
     set(name: string, message: PageMessage | ((shown: PageShown) => PageMessage) | null): void;

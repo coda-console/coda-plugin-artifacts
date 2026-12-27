@@ -23,12 +23,15 @@ import { createLink } from '../link.mjs';
 import { call } from '../service.mjs';
 import { LEAVING } from '../unsent.mjs';
 import { connectFrames, openLink } from './frames.mjs';
+import { createTuneAsker } from './page-tune.mjs';
 import { createAsker } from './why.mjs';
 
 /** 框里答不答得出「换上了没有」最多等这么久，毫秒。 */
 export const PATCH_MS = 2000;
 /** 问「样子由谁决定」一共最多等这么久，毫秒：等画面停在一份上、答话、答晚了重问都算。 */
 export const WHY_MS = 10_000;
+/** 调整面板问画面上的东西，等画面换到该有的那一份最多这么久。 */
+const TUNE_MS = 3000;
 /** 这几句是人在碰网页：键盘跟着过去不算抢（还要外面看得见的对得上，见 frame/writing.ts）。 */
 const TOUCHED = new Set(['down', 'pressed', 'pointed', 'mark']);
 /** 头一次起跑最多等这么久，毫秒：先问到网页记住了什么。 */
@@ -107,13 +110,13 @@ export function pageBody(place) {
 }
 
 /**
- * `id`：文件编号；`path`：整份文字所在的文档路径；`signal`：这份文件卸下就停；`link`：认纪元的那一处。其余是测试换的：`frames` 起跑的能力，`body` 页面，`patch` 算就地换哪几处，`read` 读旧版本，`clock`，`asker` 问样子的那一块；`kept` 是网页记住的东西（kept.mjs 回答的 page），不给就只在内存里。
+ * `id`：文件编号；`path`：整份文字所在的文档路径；`signal`：这份文件卸下就停；`link`：认纪元的那一处。其余是测试换的：`frames` 起跑的能力，`body` 页面，`patch` 算就地换哪几处，`read` 读旧版本，`clock`，`asker` 问样子的那一块，`tuneAsker` 调整面板问的那一块；`kept` 是网页记住的东西（kept.mjs 回答的 page），不给就只在内存里。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report。`capability`：
  * - attach：见下；
  * - file()：文件现在的 { text, version? }，没有在跑的框时也有（文件没了是最后那一份）；onFile(听的)：它变了，回答怎么不听。
  */
 export function connectPage({
-  id, signal, link = createLink(), path = 'text/body', frames = connectFrames({ id, signal }), body = pageBody, patch = patchOf, clock = pageClock, open = openLink, asker = createAsker, kept = null,
+  id, signal, link = createLink(), path = 'text/body', frames = connectFrames({ id, signal }), body = pageBody, patch = patchOf, clock = pageClock, open = openLink, asker = createAsker, tuneAsker = createTuneAsker, kept = null,
   read = async (version) => (await call(`files/files/${id}/history/${version}`, undefined, { signal })).documents[path]?.text,
 }) {
   let now = null; // 文件现在的
@@ -209,6 +212,7 @@ export function connectPage({
       }
       if (message.kind === 'patched') return answered(one, message);
       if (message.kind === 'added' && message.name === 'few') return;
+      if (message.kind === 'tune' || (message.kind === 'added' && message.name === 'tune')) return one.tune?.hear(message);
       if (message.kind === 'added' || message.kind === 'why') return one.why?.hear(message);
       if (one === front) {
         if (TOUCHED.has(message.kind)) keyboard.pressed();
@@ -230,12 +234,13 @@ export function connectPage({
       one.frame?.close();
       one.frame = null;
       one.why?.close();
-      one.why = null;
+      one.tune?.close();
+      one.why = one.tune = null;
       for (const none of one.asks.splice(0)) heard(none, about(one));
     }
     async function begin() {
       const { text, version } = file();
-      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [], turns: 0, told: 0, unsure: false, why: null, few: false, odd: 0, held: null, wrote: { items: new Map(), state: undefined }, strayed: false };
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [], turns: 0, told: 0, unsure: false, why: null, tune: null, few: false, odd: 0, held: null, wrote: { items: new Map(), state: undefined }, strayed: false };
       back = mine;
       await Promise.all([whereabouts(), known]);
       if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));
@@ -597,6 +602,34 @@ export function connectPage({
           clock.clearTimeout(timer);
         }
       },
+      /**
+       * 从 `from` 换到 `to` 里的随便哪一份（都是整份文字），动到的是画面上现在看得见的哪几样：编号，照 `from` 数的。
+       * 等画面换到该有的那一份才问；没有在跑的、问着的时候画面又换了、等了 TUNE_MS 是 null。不报错。
+       */
+      async touched(from, to) {
+        let late = false;
+        const timer = clock.setTimeout(() => {
+          late = true;
+          stir();
+        }, TUNE_MS);
+        try {
+          for (;;) {
+            const one = front;
+            if (ended || late || off) return null;
+            if (one?.say && !back && !one.asked && !one.unsure && one.text === goal()) {
+              const { text } = one;
+              const found = await (one.tune ??= tuneAsker({ say: (message) => one.say?.(message) })).touched(from, to);
+              return one === front && one.text === text ? found : null;
+            }
+            await new Promise((done) => { stirs.push(done); });
+          }
+        } catch (error) {
+          console.warn(`说不出动了网页的哪几处：${error.message}`);
+          return null;
+        } finally {
+          clock.clearTimeout(timer);
+        }
+      },
       hand: {
         /** 一直算数的一句（InsideHears 里的 marks、select、follow、skin、listen、point 这些）：现在就说，整页重来以后再说一遍。
          *  `what` 是那句话，或 (shown) => 那句话：编号跟着文字走的给函数，画面换了一份就重算，变了才说。null 是以后不用再说。 */
@@ -626,6 +659,7 @@ export function connectPage({
           clock.clearTimeout(one?.asked?.timer);
           one?.frame?.close();
           one?.why?.close();
+          one?.tune?.close();
         }
         still?.close();
         keyboard.close();

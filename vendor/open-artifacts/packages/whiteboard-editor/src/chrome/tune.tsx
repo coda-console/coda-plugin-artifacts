@@ -74,6 +74,9 @@ function openPanel(id: string): DockPanel | null {
     },
     hold: (on) => mine()?.hold(on),
     peek: (inputs) => mine()?.peek(inputs),
+    name: (control, tap) => mine()?.name(control, tap),
+    tapped: () => mine()?.tapped(),
+    asides: () => mine()?.asides,
     adopt: () => void mine()?.adopt(),
     reset: () => mine()?.reset(),
     close() {

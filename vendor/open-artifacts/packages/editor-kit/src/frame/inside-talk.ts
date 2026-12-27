@@ -131,6 +131,9 @@ export interface Found {
   moving?: true;
 }
 
+/** 调整面板问的（`inside-tune.ts`）：几条选择器现在选中哪几样。`m`：这几个媒体条件都成立才算；`in`：得在它们哪一个里面。 */
+export interface TuneAsk { picks: { s: string; m?: string[]; in?: string[] }[] }
+
 /** 外面 → 框里。 */
 export type InsideHears =
   /** 开始、停止指一处。指中了、按了 Escape 都不会自己停。 */
@@ -156,9 +159,11 @@ export type InsideHears =
   /** 人正在外框的输入框里写：网页这时叫 `focus()`、`select()` 不起作用，不然后面的字会打进网页。写完了说一声 `on: false`（`writing.ts`）。 */
   | { kind: 'writing'; on: boolean }
   /** 送进来一段问到才用的，一次运行送一回，回一句 `added`。 */
-  | { kind: 'add'; name: 'why' | 'few'; code: string }
+  | { kind: 'add'; name: 'why' | 'few' | 'tune'; code: string }
   /** 这几个属性现在的样子由谁决定。`raw`：浏览器读不出原文的几条（简写里有变量、又被盖掉一半），照源码补：拆开后的哪个属性，源码里写的是哪个、什么值。先要送过 `why`。 */
-  | { kind: 'why'; id: number; at: Target; props: string[]; raw: [at: RuleAt, long: string, prop: string, value: string][] };
+  | { kind: 'why'; id: number; at: Target; props: string[]; raw: [at: RuleAt, long: string, prop: string, value: string][] }
+  /** 调整面板问的。先要送过 `tune`。 */
+  | { kind: 'tune'; id: number; ask: TuneAsk };
 
 /** 框里 → 外面。 */
 export type InsideSays =
@@ -202,7 +207,9 @@ export type InsideSays =
   /** 送进来了没有：网页自带的策略不许跑内联脚本就没有。 */
   | { kind: 'added'; name: string; ok: boolean }
   /** `found` 是 `null`：找不到那样东西。`unread`：读不到的样式表。 */
-  | { kind: 'why'; id: number; found: Found[] | null; unread: string[] };
+  | { kind: 'why'; id: number; found: Found[] | null; unread: string[] }
+  /** `said` 是几串源文字里的编号；答不出来是 `null`。 */
+  | { kind: 'tune'; id: number; said: number[][] | null };
 
 /** 一段字最多多长：网页能照样子编一句，长短由这里管。 */
 const LONG = 4000;
@@ -291,6 +298,8 @@ export function readInside(data: unknown): InsideSays | undefined {
         return isText(it.name) && typeof it.ok === 'boolean';
       case 'why':
         return isNumber(it.id) && (it.found === null || listOf(it.found, isFound)) && listOf(it.unread, isShort);
+      case 'tune':
+        return isNumber(it.id) && (it.said === null || listOf(it.said, (one) => listOf(one, isNumber, PLACES)));
       default:
         return false;
     }

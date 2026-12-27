@@ -68,6 +68,8 @@ export interface Page {
   trial(text: string | null): void;
   /** 眼前这个框当场换得成 `text` 吗（只算，不换）；没有在跑的是 `false`。 */
   fits(text: string): boolean;
+  /** 从 `from` 换到 `to` 里的随便哪一份，动到画面上看得见的哪几样（照 `from` 数的编号）；说不出来是 `null`。 */
+  touched(from: string, to: readonly string[]): Promise<readonly number[] | null>;
   /** 看第几版；`null` 是现在的。 */
   look(version: number | null): Promise<boolean>;
   /** 在看的旧版本；在看现在的是 `null`。 */
@@ -269,6 +271,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     stop: live.stop,
     trial: live.trial,
     fits: live.fits,
+    touched: live.touched,
     look: live.look,
     old: live.old,
     rewrite: capability.rewrite,

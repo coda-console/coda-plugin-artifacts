@@ -9,7 +9,7 @@ import { connectTuneDock, type TuneDockSource } from '@openartifactsai/editor-ki
 import type { CommentThread, PageShown } from '@openartifactsai/runtime';
 import { panelArrival } from './arrive.ts';
 import type { Desk } from './desk.ts';
-import { PAGE_WORDS, pagePanels, panelSource, panelsOn, slidersShown, tuneMarks, type Kept } from './panel.ts';
+import { PAGE_WORDS, pagePanels, panelSource, panelsOn, slidersShown, tuneMarks, type Kept, type Ringed } from './panel.ts';
 import type { Placed, Target } from './page.ts';
 
 /** 每份文件记着各块面板停在哪：换了文件再回来接着调。 */
@@ -17,7 +17,13 @@ const KEPT = new Map<string, Map<string, Kept>>();
 
 /** 小滑杆标记：白底圆上两道杆。同一样还有批注标记的话，框里自己上下叠开。 */
 const SKIN = `.mark[data-tone="tune"] .dot{display:block;width:20px;height:20px;border-radius:50%;box-shadow:0 1px 4px rgba(0,0,0,.35);
-background:radial-gradient(circle at 8px 7px,#2563eb 2px,transparent 2.5px),radial-gradient(circle at 12px 13px,#2563eb 2px,transparent 2.5px),linear-gradient(#2563eb,#2563eb) 4px 6.5px/12px 1px no-repeat,linear-gradient(#2563eb,#2563eb) 4px 12.5px/12px 1px no-repeat,#fff}`;
+background:radial-gradient(circle at 8px 7px,#2563eb 2px,transparent 2.5px),radial-gradient(circle at 12px 13px,#2563eb 2px,transparent 2.5px),linear-gradient(#2563eb,#2563eb) 4px 6.5px/12px 1px no-repeat,linear-gradient(#2563eb,#2563eb) 4px 12.5px/12px 1px no-repeat,#fff}
+.ring[data-tone^=tuned]{outline:2px solid #d97706;outline-offset:2px;border-radius:4px;box-shadow:0 0 0 5px rgba(255,255,255,.7)}
+.ring[data-tone^=tuned-governed]{outline-color:#111827}
+.ring[data-tone$=-flash]{animation:tuned 1.5s ease-in forwards}
+.ring[data-tone=tuned-governed-flash]{animation-duration:1.2s}
+@keyframes tuned{70%{opacity:1}to{opacity:0}}
+@media (prefers-reduced-motion:reduce){.ring[data-tone$=-flash]{animation:none}}`;
 
 export function connectTune(chrome: Chrome, desk: Desk): () => void {
   const host = desk.caps.proposals;
@@ -25,7 +31,18 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
   const { page, comments, old, pointing, eye } = desk;
   let kept = KEPT.get(desk.scope);
   if (!kept) KEPT.set(desk.scope, (kept = new Map()));
-  const panels = pagePanels({ host: host as typeof host & { text: NonNullable<typeof host.text> }, page, old, kept });
+  /** 停在选项、名字上时描的几样，和那时画着的是哪一份：换了一份，编号就不算数了。 */
+  let ringed: { what: Ringed; text: string } | null = null;
+  const rings = page.marks('tuned', {
+    draw: ({ text }: PageShown) => (ringed?.text !== text ? [] : ringed.what.at.map((n) => ({ id: String(n), at: { n }, look: 'ring' as const, tone: `tuned-${ringed!.what.kind}${ringed!.what.ms ? '-flash' : ''}` }))),
+  });
+  const ring = (what: Ringed | null): void => {
+    const text = page.shown()?.text;
+    if (!what && !ringed) return;
+    ringed = what && text !== undefined ? { what, text } : null;
+    rings.again();
+  };
+  const panels = pagePanels({ host: host as typeof host & { text: NonNullable<typeof host.text> }, page, old, ring, kept });
   /** 宿主每问一次给一份新的：这里留着同一份到它变了为止。 */
   let shelf = host.shelf();
   const listed = () => shelf?.panels ?? [];
@@ -147,6 +164,7 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     dock.destroy();
     panels.close();
     marks.stop();
+    rings.stop();
     places.stop();
     page.skin('tune', '');
     desk.panels.offer(null);

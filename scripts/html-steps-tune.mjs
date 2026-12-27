@@ -266,6 +266,50 @@ export function steps(h) {
       },
     },
     {
+      id: 'tune-outline', title: '描出动了哪几处：停在选项上（iPhone 点一下）、停在名字上；描的是框里现在选中的那几样；移开、到点就收，网页不重来',
+      async run() {
+        const name = await h.open();
+        const text = await h.disk(name);
+        await h.artifact('propose', { file: name, at: '立即报名', say: '试试', title: '卡片样子', controls: [
+          { id: 'round', kind: 'choice', label: '圆角', options: ['16px', '30px'].map((value) => ({ value, label: value })), value: '16px' },
+          { id: 'main', kind: 'choice', label: '主色', options: [{ value: '#2f6f4f', label: '绿' }, { value: '#7a3b00', label: '棕' }], value: '#2f6f4f' },
+        ], compute: `(inputs, artifact, kit) => [kit.set('.card', 'border-radius', inputs.round), kit.set(':root', '--main', inputs.main)]` });
+        await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
+        await inside('void (window.mine = 1)');
+        await openPanel();
+        /** 叫框里描的：颜色那一类，和按编号找回来是哪一样。 */
+        const rings = async () => {
+          const marks = await run("(__rig.sent.marks?.marks ?? []).filter((mark) => mark.tone?.startsWith('tuned')).map((mark) => [mark.tone, mark.at.n])");
+          return Promise.all(marks.map(async ([tone, n]) => [tone, await inside(`(() => { const el = document.querySelector('[data-coda-n="${n}"]'); return el && (el.id || el.className || el.localName + ' ' + el.textContent); })()`)]));
+        };
+        const go = async (selector, label) => {
+          if (h.IOS) return h.click(selector, label);
+          const spot = await until(`找到「${label}」`, async () => (await h.each(selector, '(node) => { const r = node.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, text: node.textContent }; }')).find((one) => one.text.includes(label)));
+          return h.act({ type: 'move', x: spot.x, y: spot.y });
+        };
+        const shows = async (what, wanted) => {
+          let now;
+          await until(what, async () => JSON.stringify(now = await rings()) === JSON.stringify(wanted), 5000).catch(() => { throw new Error(`${what}：${JSON.stringify(now)}`); });
+        };
+        const flash = h.IOS ? '-flash' : '';
+        const cards = (tone) => [0, 1, 2].map(() => [`${tone}${flash}`, 'card']);
+        await go('.cds-tune-segment', '30px');
+        await shows('描三张卡片', cards('tuned-changed'));
+        assert.equal(await round(), 30, '画面先变了');
+        await h.shot('描三张卡片');
+        if (h.IOS) await shows('到点收了', []);
+        await go('.cds-tune-segment', '棕');
+        await shows('变量：描用到它的', [[`tuned-changed${flash}`, 'b 松果营地'], [`tuned-changed${flash}`, 'cta']]);
+        if (h.IOS) await shows('到点收了', []);
+        await go('.cds-tune-name', '圆角');
+        await shows('名字管着三张卡片', cards('tuned-governed'));
+        await h.shot('名字管着三张卡片');
+        if (!h.IOS) await h.act({ type: 'move', x: 5, y: 5 });
+        await shows('收了', []);
+        assert.deepEqual([await inside('window.mine'), await h.disk(name)], [1, text], '网页没重来，文件没动');
+      },
+    },
+    {
       id: 'tune-adopt', title: '采纳：写进去的就是看到的那一份，画面不重来',
       async run() {
         const name = await offered();

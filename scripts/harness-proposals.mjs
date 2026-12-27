@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-toast', 'proposal-tone', 'proposal-old-version', 'proposal-version-stays', 'proposal-late', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes'];
+export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-peek', 'proposal-outline', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-toast', 'proposal-tone', 'proposal-old-version', 'proposal-version-stays', 'proposal-late', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes'];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -1158,6 +1158,49 @@ export async function proposalChecks(h) {
     await until('点下去', canAdopt);
     equal('和先看的一样', JSON.stringify(await drawn()), looks.at(-1));
     return `先看过 ${looks.length} 档；截图 ${picture}`;
+  });
+
+  await step('proposal-outline', '描出动了哪几处：停在选项上（iPhone 点一下）描它和选着的那一档差在哪，停在名字上描它管着的；框正好套着；移开、到点就收', async () => {
+    await startOver();
+    await setProposals({ every: { title: '描边', controls: [
+      { id: 'order', kind: 'choice', label: '排法', options: [{ value: 'row', label: '一行' }, { value: 'low', label: '压低' }], value: 'row' },
+      { id: 'card', kind: 'choice', label: '卡片', options: [{ value: 'same', label: '四张' }, { value: 'less', label: '去掉一张' }], value: 'same' },
+    ], compute: `(inputs, artifact, kit) => kit.merge(inputs.order === 'low' ? kit.moveTo({ c1: { y: 260 }, c2: { y: 260 } }) : [], inputs.card === 'less' ? [{ op: 'delete', path: 'elements/c4' }, { op: 'set', path: 'elements/new1', data: { type: 'note', x: 40, y: 700, w: 160, h: 120, text: '新的', color: 'yellow' } }] : [])` } });
+    await open('every');
+    await sleep(400);
+    // 描的框和它那样东西差多远（像素）；去掉的那样板上没有了，只报在哪。
+    const rings = () => evaluate(view(), `[...document.querySelectorAll('#root [data-tune-outline]')].map((ring) => {
+      const at = ring.getBoundingClientRect(), id = ring.dataset.wbFor;
+      const node = document.querySelector('#root .wb-surface [data-wb-id="' + id + '"]'), its = (node?.closest('[data-wb-type]') ?? node)?.getBoundingClientRect();
+      const off = its ? Math.max(Math.abs(at.left + at.width / 2 - its.left - its.width / 2), Math.abs(at.top + at.height / 2 - its.top - its.height / 2)) : null;
+      return [ring.dataset.tuneOutline, id, off !== null && off < 3 ? 'on' : off, at.width > 20 && at.height > 20];
+    }).sort((a, b) => (a[1] < b[1] ? -1 : 1))`);
+    const at = (selector, label) => evaluate(view(), `(() => { const node = ${h.DEEP}('${selector}').find((one) => one.textContent.includes('${label}')); const { left, top, width, height } = node.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+    const go = async (selector, label) => {
+      const spot = await at(selector, label);
+      if (!h.IOS) return h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot }, h.viewInput());
+      // 亮一下只认手指。
+      await h.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [spot] }, h.viewInput());
+      await h.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, h.viewInput());
+    };
+    const shows = async (what, wanted) => {
+      let now;
+      await until(what, async () => JSON.stringify(now = await rings()) === JSON.stringify(wanted), 5000).catch(() => { throw new Error(`${what}：${JSON.stringify(now)}`); });
+    };
+    await go('.cds-tune-segment', '压低');
+    await shows('描压低的两张', [['changed', 'c1', 'on', true], ['changed', 'c2', 'on', true]]);
+    const picture = await shot('9-outline');
+    if (h.IOS) await shows('到点收了', []);
+    await go('.cds-tune-segment', '去掉一张');
+    // iPhone 上「压低」已经选着了：描的还是只有这一下换的。
+    await shows('去掉的、新加的', [['removed', 'c4', null, true], ['added', 'new1', 'on', true]]);
+    const other = await shot('9-outline-gone');
+    if (h.IOS) await shows('到点收了', []);
+    await go('.cds-tune-name', '排法');
+    await shows('名字管着的', [['governed', 'c1', 'on', true], ['governed', 'c2', 'on', true]]);
+    if (!h.IOS) await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, h.viewInput());
+    await shows('收了', []);
+    return `截图 ${picture} ${other}`;
   });
 
   await step('proposal-grab', '看着效果拖一张被挪过的卡片：只写手上这一张，落点是看到的位置加拖动的距离', async () => {

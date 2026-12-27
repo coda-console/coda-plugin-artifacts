@@ -144,8 +144,9 @@ const ROLLS = /auto|scroll/;
 /** 实到这个程度，下面的就看不见了。 */
 const DENSE = 0.9;
 
-/** 问到才送进来的一段（现在只有 `inside-why.ts`）：收那样东西、那句问话、怎么叫一样东西，答回话里除了 `kind`、`id` 的几项。 */
+/** 问到才送进来的一段（`inside-why.ts`；`inside-tune.ts` 的收法、答法见 `hear`）：收那样东西、那句问话、怎么叫一样东西，答回话里除了 `kind`、`id` 的几项。 */
 type Added = (el: Element, question: Extract<InsideHears, { kind: 'why' }>, wordsOf: (el: Element) => string) => Promise<Answered>;
+type Tune = typeof import('./inside-tune.ts').tune;
 type Answered = Pick<Extract<InsideSays, { kind: 'why' }>, 'found' | 'unread'>;
 
 export function inside(line: InsideLine): void {
@@ -1234,6 +1235,13 @@ export function inside(line: InsideLine): void {
         return line.say({ kind: 'added', name: message.name, ok: admit(message.name, message.code) });
       case 'why':
         return why(message);
+      case 'tune': {
+        let said: number[][] | null = null;
+        try {
+          said = (added.get('tune') as unknown as Tune)(message.ask);
+        } catch { /* 没送进来 */ }
+        return line.say({ kind: 'tune', id: message.id, said });
+      }
       case 'skin':
         skin.textContent = message.css;
         return stir();

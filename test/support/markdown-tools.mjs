@@ -8,7 +8,10 @@ const PLACES = {
   '@codemirror/commands': 'commands.mjs', '@lezer/common': 'lezer-common.mjs', '@lezer/highlight': 'lezer-highlight.mjs', '@lezer/markdown': 'lezer-markdown.mjs',
 };
 // 编辑器自己的包按源码载（类型由 Node 剥掉）。
-const LINKS = new URL('../../vendor/open-artifacts/packages/protocol/src/link-target.ts', import.meta.url).href;
+const LINKS = {
+  '@openartifactsai/protocol/link-target': new URL('../../vendor/open-artifacts/packages/protocol/src/link-target.ts', import.meta.url).href,
+  '@openartifactsai/editor-kit/tune/outline': new URL('../../vendor/open-artifacts/packages/editor-kit/src/tune/outline.ts', import.meta.url).href,
+};
 // 撤销历史只在挂页面事件那一处用到 view，缩进那几条命令才用到 language：这里都走不到。
 const stub = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
 const STUBS = {
@@ -16,14 +19,14 @@ const STUBS = {
   '@codemirror/language': stub('export const IndentContext = null, getIndentation = null, indentString = null, matchBrackets = null, getIndentUnit = null, indentUnit = null, syntaxTree = null;'),
 };
 const hooks = registerHooks({
-  resolve: (name, context, next) => name === '@openartifactsai/protocol/link-target' ? next(LINKS, context) : (Object.hasOwn(STUBS, name) ? { url: STUBS[name], format: 'module', shortCircuit: true } : Object.hasOwn(PLACES, name) ? { url: new URL(PLACES[name], COPIES).href, format: 'module', shortCircuit: true } : next(name, context)),
+  resolve: (name, context, next) => Object.hasOwn(LINKS, name) ? next(LINKS[name], context) : (Object.hasOwn(STUBS, name) ? { url: STUBS[name], format: 'module', shortCircuit: true } : Object.hasOwn(PLACES, name) ? { url: new URL(PLACES[name], COPIES).href, format: 'module', shortCircuit: true } : next(name, context)),
 });
 const own = (file) => import(new URL(file, SOURCE).href);
-const [format, bar, presses, paragraphs, { history, redo, undo }, { ChangeSet, EditorState, Text }, { GFM, parser }] = await Promise.all([
-  own('format.ts'), own('bar.ts'), own('press.ts'), own('../paragraphs.ts'), own('../history.ts'), import('@codemirror/state'), import('@lezer/markdown'),
+const [format, bar, presses, paragraphs, outlines, { history, redo, undo }, { ChangeSet, EditorState, Text }, { GFM, parser }] = await Promise.all([
+  own('format.ts'), own('bar.ts'), own('press.ts'), own('../paragraphs.ts'), own('../outlines.ts'), own('../history.ts'), import('@codemirror/state'), import('@lezer/markdown'),
 ]);
 hooks.deregister();
-export { bar, format, paragraphs };
+export { bar, format, outlines, paragraphs };
 
 const language = parser.configure(GFM);
 export const parse = (text) => language.parse(text);

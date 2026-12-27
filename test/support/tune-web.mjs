@@ -26,7 +26,7 @@ export const FILE = 'a.html';
 /**
  * 一份网页、几块面板。open() 打开一页（再开就是重新载入，`kept` 跟着走）。
  * net：calls 来过的请求；holdBefore(片段) 扣住请求先别交给模块，回答放行的函数；outage(commits) 提交的回答丢了：'written' 写成了、'never' 没送到、'late' 堵在路上（over() 之后 deliver() 才到，回答写成的有几个），
- * 查回执也断着，over() 接上。frame：held(text) 回答真就是「上次卡住了」；patchMs 当场换多久答，gate（Promise）扣着它不答。`options`：缓冲层的时长（startEnv 的 options）。
+ * 查回执也断着，over() 接上。frame：said(问的, 画着的字) 答调整面板问框的（几串编号），held(text) 回答真就是「上次卡住了」；patchMs 当场换多久答，gate（Promise）扣着它不答。`options`：缓冲层的时长（startEnv 的 options）。
  * open 还可以给：session 是哪个会话的窗口；beside 是另开一个窗口，原来的不关（各自 close()）；talk 用真的批注能力（页面上多出 comments、history），
  * also(会话, signal) 回答另外几样要收事件的能力 [{ take }]。
  */
@@ -128,6 +128,8 @@ export async function webPage(t, { content, panels, frame = {}, options }) {
         const gone = () => !frames.includes(one);
         const say = (message) => {
           if (message.kind === 'settle') one.base = one.text;
+          if (message.kind === 'add') setTimeout(() => gone() || hand.hear({ kind: 'added', name: message.name, ok: true }), 1);
+          if (message.kind === 'tune') setTimeout(() => gone() || hand.hear({ kind: 'tune', id: message.id, said: frame.said?.(message.ask, one.text) ?? null }), 1);
           if (message.kind !== 'patch') return;
           const next = message.changes[0] ?? one.base;
           setTimeout(async () => {
@@ -204,14 +206,17 @@ export async function webPage(t, { content, panels, frame = {}, options }) {
       state: view.state,
       trial: view.trial,
       fits: view.fits,
+      touched: view.touched,
       on(kind, listener) {
         if (kind === 'file') return page.capability.onFile(listener);
         states.add(listener);
         return () => states.delete(listener);
       },
     };
+    const rings = []; // 叫描的每一次，和那时画着的是哪一份
     const host = { ...proposals.capability, text: textProposals(format.words) };
-    const shelf = pagePanels({ host, page: surface, old, kept });
+    const shelf = pagePanels({ host, page: surface, old, kept, ring: (what) => rings.push(what && { ...what, text: seen() }) });
+
     let shut = false;
     const leave = async () => {
       if (shut) return;
@@ -241,6 +246,7 @@ export async function webPage(t, { content, panels, frame = {}, options }) {
       seen,
       /** 看得见的画面依次画过的字。 */
       drawn,
+      rings,
       started: () => started,
       /** 开第几块面板。 */
       panel: (n = 0) => shelf.open(made[n].proposal),

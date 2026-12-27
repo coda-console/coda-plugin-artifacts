@@ -5,7 +5,7 @@
  */
 import type { CommentThread, PanelShelf, Proposal, ProposalControl, ProposalInputs } from '@openartifactsai/runtime';
 import { adoptedWords } from '../collab/tune-words.ts';
-import { defaultsOf, movedSince, restOf, sameJson, type PanelState } from '../proposals.ts';
+import { defaultsOf, movedSince, restOf, sameJson, type Asides, type PanelState } from '../proposals.ts';
 
 /** 「请助手照现在的重做」走到哪了。 */
 export type Redo = 'idle' | 'sending' | 'sent' | 'failed';
@@ -45,6 +45,8 @@ export interface PanelBodyInput {
   thread: CommentThread | undefined;
   /** 停着的取值和它周边：面板没开过时是 `panelStore` 给的那一份。 */
   state: PanelState;
+  /** 眼前这一会儿要说的几句：不存，画不了先看的格式没有。 */
+  asides?: Asides;
   /** 上一次采纳改的地方现在还是那样。 */
   stands: boolean;
   /**
@@ -68,7 +70,7 @@ export function fromWords(thread: CommentThread | undefined): string {
   return (said?.text ?? '').replace(/\s+/g, ' ').trim();
 }
 
-export function panelBody({ proposal, thread, state, stands, restChanges, version, redo, canEdit, unsure, enabled }: PanelBodyInput): PanelBody {
+export function panelBody({ proposal, thread, state, asides, stands, restChanges, version, redo, canEdit, unsure, enabled }: PanelBodyInput): PanelBody {
   const rest = restOf(proposal, state.adopted, state.measured);
   const atRest = proposal.controls.every((control) => sameJson(state.inputs[control.id], rest[control.id]));
   const words = (): string => {
@@ -89,6 +91,8 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
     // 「刚才那次怎样了」和读不到、算不出来同时有时，两句都说，它在前。
     if (state.problem) return { text: [state.news, state.problem].filter(Boolean).join('；'), tone: 'problem' };
     if (state.unsure > 0) return { text: unsure };
+    // 停着看的时候替一会儿这一行，移开就还回来。
+    if (asides?.many) return { text: `动了 ${asides.many} 处` };
     const said = [state.news, locked, vague, missed].filter(Boolean).join('；');
     if (said) return { text: said };
     if (adopted !== null || !last || state.dirty) return null;

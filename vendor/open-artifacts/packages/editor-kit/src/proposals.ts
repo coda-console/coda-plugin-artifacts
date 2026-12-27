@@ -26,6 +26,7 @@
  */
 
 import type { Proposal, ProposalArtifact, ProposalAsk, ProposalBasis, ProposalChanges, ProposalInputs, ProposalReceipt, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
+import { FLASH_MS, MOST_OUTLINED, NAME_FLASH_MS, type Outlined } from './tune/outline.ts';
 
 /** After the artifact changed underneath, wait for a pause this long before working the effect out again. */
 const RECOMPUTE_MS = 150;
@@ -208,6 +209,11 @@ export interface ProposalFormat<A extends AdoptionOf> {
   /** Draws `changes` over `now`; nothing is written. */
   show(changes: ProposalChanges, now: ProposalArtifact): void;
   clear(): void;
+  /**
+   * Outlines places on the artifact as it is drawn, until the next (`null`: none any more), and answers how many there
+   * are; more than {@link MOST_OUTLINED} are not drawn. Left out: this format has no way to.
+   */
+  outline?(what: Outlined | null): number | Promise<number>;
   /** Sends the person's own edits; `false` when they cannot be saved. */
   settleEdits(): Promise<boolean>;
   /** The page has nothing unsaved and nothing it heard of left to read. */
@@ -478,6 +484,13 @@ interface Work extends Effect {
 /** Most of those kept at hand. */
 const EFFECTS = 64;
 
+/** What the panel says about what is on screen this very moment: never kept, nor taken to the next page. */
+export interface Asides {
+  /** So many places differ that they are not outlined. */
+  many: number | null;
+}
+const NO_ASIDES: Asides = { many: null };
+
 /** The panel whose effect the artifact shows. */
 export class ProposalPanel<A extends AdoptionOf> {
   protected closed = false;
@@ -498,6 +511,15 @@ export class ProposalPanel<A extends AdoptionOf> {
   private glimpse: Pick<Shown, 'changes' | 'over'> | null = null;
   private glancing = false;
   private leaving: ReturnType<typeof setTimeout> | undefined;
+  asides: Asides = NO_ASIDES;
+  /** Which outlining is the latest asked for, and whether any is drawn. */
+  private outlining = 0;
+  private outlined: Outlined['what'] | null = null;
+  private fading: ReturnType<typeof setTimeout> | undefined;
+  /** Which name the pointer is on: the latest. */
+  private naming = 0;
+  /** Where the controls were before a finger picked something: what differs is shown for a moment once it is drawn. */
+  private before: { inputs: ProposalInputs; touched: readonly string[] } | null = null;
   /** Resolves once what opening does by itself is done. */
   protected opening: Promise<void> | null = null;
   /** Computes once that is known, after having waited for it in vain. */
@@ -718,6 +740,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     if (this.state.busy) return;
     // (What is drawn of the option just picked stays until its effect is.)
     this.unwish();
+    this.naming += 1;
     this.trying = false;
     this.touch(Object.keys(inputs).filter((id) => !sameJson(inputs[id], this.state.inputs[id])));
     this.patch({ inputs, dirty: true, hidden: false, news: null });
@@ -754,6 +777,8 @@ export class ProposalPanel<A extends AdoptionOf> {
   close(): void {
     this.closed = true;
     this.unwish();
+    this.naming += 1;
+    this.outline(null);
     this.deps.book.opened(this, false);
     clearTimeout(this.timer);
     // What is said while the panel is closed is still news when it opens.
@@ -784,6 +809,78 @@ export class ProposalPanel<A extends AdoptionOf> {
     const on = this.glimpse ?? this.shown;
     if (on) format.show(on.changes, on.over);
     else format.clear();
+    this.outline(null);
+  }
+
+  /** Says something of what is on screen, in place of what it said before. */
+  protected aside(next: Partial<Asides>): void {
+    if (Object.entries(next).every(([key, value]) => sameJson(this.asides[key as keyof Asides], value))) return;
+    this.asides = { ...this.asides, ...next };
+    // (Nothing of the state changes: whoever draws the panel looks again.)
+    this.patch({});
+  }
+
+  private outline(what: Outlined | null): void {
+    const { outline } = this.deps.format;
+    if (!outline || (!what && !this.outlined)) return;
+    clearTimeout(this.fading);
+    const mine = ++this.outlining;
+    this.outlined = what?.what ?? null;
+    const told = (count: number): void => {
+      if (mine === this.outlining && !this.closed) this.aside({ many: count > MOST_OUTLINED ? count : null });
+    };
+    const count = outline(what);
+    if (typeof count === 'number') told(count);
+    else void count.then(told, () => {});
+    if (what?.ms) this.fading = setTimeout(() => this.outline(null), what.ms);
+  }
+
+  /** What is picked, as changes over `over`. */
+  private picked(over: ProposalArtifact): ProposalChanges {
+    return this.shown?.over === over ? this.shown.changes : {};
+  }
+
+  /** The next move is a finger's on an option: there is no looking first, so what it changed shows for a moment after. */
+  tapped(): void {
+    const { inputs, touched = [], dirty } = this.state;
+    this.before = { inputs, touched: dirty ? touched : [] };
+  }
+
+  private async flash(): Promise<void> {
+    // What is drawn is of an earlier move: the one after it is on its way.
+    if (this.again) return;
+    const { before, shown } = this;
+    this.before = null;
+    const host = this.deps.host();
+    if (!before || !shown || !host || !this.deps.format.outline) return;
+    const standing = (): boolean => this.shown === shown && !this.glimpse && !this.closed;
+    // Tapped in a row, the one in between may never have been drawn: it is worked out for this.
+    const was = await this.workOut(host, before.inputs, before.touched, shown.over, standing, true).catch(() => null);
+    if (was && standing()) this.outline({ what: 'differs', from: was.changes, to: [shown.changes], over: shown.over, ms: FLASH_MS });
+  }
+
+  /** The pointer rests on a control's name: what that control has a say in is outlined. `null`: it left. `tap`: a finger's, for a moment. */
+  name(control: string | null, tap = false): void {
+    clearTimeout(this.leaving);
+    const mine = ++this.naming;
+    if (control === null) this.leaving = setTimeout(() => mine === this.naming && this.outline(null), LEAVE_MS);
+    else if (this.mayPeek() && this.deps.format.outline) void this.governed(control, tap, () => mine === this.naming && !this.closed).catch(() => {});
+  }
+
+  private async governed(control: string, tap: boolean, standing: () => boolean): Promise<void> {
+    this.peek(null, true);
+    await this.opening;
+    await this.running;
+    await this.learn();
+    await this.measure();
+    const host = this.deps.host();
+    const now = this.deps.format.now();
+    if (!host || !now || !standing()) return;
+    const { inputs, adopted, measured } = this.state;
+    const ask = this.asking(host, this.deps.book.startFor(this.proposal.id, now), now, () => standing() && this.deps.format.now() === now);
+    const to = await (await host.tries(this.proposal.id)).governs(control, { inputs, rest: restOf(this.proposal, adopted, measured) }, ask);
+    const from = await ask(inputs, { quiet: true });
+    this.outline({ what: 'governed', from, to, over: now, ...(tap ? { ms: NAME_FLASH_MS } : {}) });
   }
 
   /**
@@ -792,6 +889,10 @@ export class ProposalPanel<A extends AdoptionOf> {
    */
   peek(inputs: ProposalInputs | null, now = false): void {
     clearTimeout(this.leaving);
+    if (inputs) {
+      this.naming += 1;
+      if (this.outlined === 'governed') this.outline(null);
+    }
     if (inputs && this.mayPeek()) {
       this.wished = inputs;
       void this.look();
@@ -853,7 +954,8 @@ export class ProposalPanel<A extends AdoptionOf> {
         if (!standing()) continue;
         if (!work || !this.canDraw(work.changes, now)) return this.blind();
         this.glimpse = { changes: work.changes, over: now };
-        return this.draw();
+        this.draw();
+        return this.outline({ what: 'differs', from: this.picked(now), to: [work.changes], over: now });
       }
     } finally {
       this.glancing = false;
@@ -900,9 +1002,13 @@ export class ProposalPanel<A extends AdoptionOf> {
     return effect;
   }
 
-  /** {@link effectAt}, for the host's own tries. */
-  protected asking(host: ProposalsCapability, start: Start<A>, now: ProposalArtifact): ProposalAsk {
-    return async (inputs, { quiet }) => (await this.effectAt(host, inputs, start, now, quiet)).changes;
+  /** {@link effectAt}, for the host's own tries; given up once not `standing`. */
+  protected asking(host: ProposalsCapability, start: Start<A>, now: ProposalArtifact, standing = (): boolean => true): ProposalAsk {
+    return async (inputs, { quiet }) => {
+      const { changes } = await this.effectAt(host, inputs, start, now, quiet);
+      if (!standing()) throw Object.assign(new Error('no longer asked for'), { code: 'superseded' });
+      return changes;
+    };
   }
 
   /** Works the effect out for the controls as they are; resolves once the latest is drawn. */
@@ -990,6 +1096,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       const recorded = missed.length > 0 ? { ...inputs, ...Object.fromEntries(missed.map((control) => [control, rest[control]!])) } : inputs;
       this.shown = { changes, inputs: recorded, over: now, theirs: format.theirs?.() };
       this.draw();
+      void this.flash();
       this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped, vague, missed: missed.length > 0 ? missed : undefined, problem: null });
       if (trial) this.putForward();
     } catch (error) {

@@ -25,6 +25,7 @@ import {
   type PanelState,
   type ProposalFormat,
 } from '@openartifactsai/editor-kit/proposals';
+import { MOST_OUTLINED, type OutlineKind } from '@openartifactsai/editor-kit/tune/outline';
 import type { PanelSource } from './desk.ts';
 import type { PageState, PageTools, Proposal, ProposalArtifact, ProposalChanges, ProposalsCapability, ShelfPanel, TextProposals } from '@openartifactsai/runtime';
 
@@ -58,6 +59,8 @@ export interface PageSurface {
   trial(text: string | null): void;
   /** 眼前这个框当场换得成 `text` 吗（只算，不换）。 */
   fits(text: string): boolean;
+  /** 从 `from` 换到 `to` 里的随便哪一份，动到画面上看得见的哪几样；说不出来是 `null`。 */
+  touched(from: string, to: readonly string[]): Promise<readonly number[] | null>;
   on(kind: 'file', listener: () => void): () => void;
   on(kind: 'state', listener: (state: PageState) => void): () => void;
 }
@@ -75,10 +78,19 @@ export interface PageAdoption extends AdoptionOf {
   after: string;
 }
 
+/** 描在网页上的几样：编号照画着的那一份数。`ms`：亮一下就收的那种。 */
+export interface Ringed {
+  at: readonly number[];
+  kind: OutlineKind;
+  ms?: number;
+}
+
 export interface PagePanelsDeps {
   host: ProposalsCapability & { text: TextProposals };
   page: PageSurface;
   old: OldView;
+  /** 描这几样；`null` 收起。 */
+  ring?(what: Ringed | null): void;
   /** 按面板记着的取值；关掉时写进去，下回开同一块接着用。 */
   kept?: Map<string, Kept>;
 }
@@ -122,7 +134,7 @@ class OpenPagePanel extends ProposalPanel<PageAdoption> {
   }
 }
 
-export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps): PagePanels {
+export function pagePanels({ host, page, old, ring = () => {}, kept = new Map() }: PagePanelsDeps): PagePanels {
   const text = host.text;
   const listed = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
   const states = new Map<string, PanelState>();
@@ -164,6 +176,8 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
   };
 
   let stopped = false;
+  /** 描边要问框，答得晚：只认最后问的那一回。 */
+  let ringing = 0;
   /** 写进去的那一版到没到页面上。回执跑在事件前面时等一等。 */
   const arrived = async (version: number, written: string): Promise<void> => {
     for (const until = performance.now() + ARRIVAL_MS; !stopped && performance.now() < until; await delay(ARRIVAL_STEP_MS)) {
@@ -188,6 +202,17 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
     },
     show: (changes) => page.trial(changes[PATH] ? textOf(changes as Docs) : null),
     clear: () => page.trial(null),
+    // 换得了现成画面的改动不会添掉、多出元素：只有「改了的」和「管着的」。
+    async outline(what) {
+      const mine = ++ringing;
+      ring(null);
+      if (!what) return 0;
+      const whole = (changes: ProposalChanges): string => textOf(changes[PATH] ? (changes as Docs) : what.over.docs);
+      const at = (await page.touched(whole(what.from), what.to.map(whole))) ?? [];
+      if (mine !== ringing || stopped) return 0;
+      if (at.length > 0 && at.length <= MOST_OUTLINED) ring({ at, kind: what.what === 'differs' ? 'changed' : 'governed', ms: what.ms });
+      return at.length;
+    },
     // 人不在这里打字，没有要先交出去的。
     settleEdits: async () => !stopped,
     // 依据的版本要是算效果用的那份文字自己的版本。
@@ -306,6 +331,9 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
         hold: () => {},
         // 看着旧版本、网页没在跑：没处先看。
         peek: (inputs) => panel.peek(may() ? inputs : null),
+        name: (control, tap) => panel.name(may() ? control : null, tap),
+        tapped: () => panel.tapped(),
+        asides: () => panel.asides,
         adopt: () => void (may() && panel.adopt()),
         reset() {
           if (!panel.state.busy) panel.reset();

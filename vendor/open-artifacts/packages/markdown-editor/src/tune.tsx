@@ -39,6 +39,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       view,
       tools,
       reading: () => !preview.hidden,
+      box: (range) => sheet().box(range),
       onLeave(at) {
         current?.dismiss();
         if (at === null) return;
@@ -75,7 +76,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
     const open = (id: string): DockPanel | null => {
       // 看着旧版本时效果画不出来：先回到现在。
       leaveVersion();
-      const panel = panels.open(id, { show: draw });
+      const panel = panels.open(id, { show: draw, outline: effect.outline });
       if (!panel) return null;
       current = panel;
       const stop = panel.subscribe(changed);
@@ -88,6 +89,9 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         preset: panel.set,
         hold: () => {},
         peek: (inputs) => panel.peek(looking() ? null : inputs),
+        name: (control, tap) => panel.name(looking() ? null : control, tap),
+        tapped: panel.tapped,
+        asides: panel.asides,
         adopt: () => void panel.adopt(),
         reset: panel.reset,
         close() {

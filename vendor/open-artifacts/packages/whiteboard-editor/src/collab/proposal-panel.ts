@@ -55,6 +55,7 @@ import { lookingBack } from '../state/looking-back.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { clearPreview, showPreview, useShownBoard } from '../state/shown-board.ts';
+import { drawOutlines } from './tune-outlines.ts';
 import { arrangedOn, droppedOf, placesIn, type Arrangement, type Boxes } from './arranged.ts';
 
 export { defaultsOf, sameJson, type PanelState };
@@ -210,6 +211,12 @@ function begin(proposal: Proposal, now: ProposalArtifact, there: () => boolean):
   };
 }
 
+/** How large `then`, an element as stored, was drawn: as large as it is now where it has the same size and text; other text is laid out to see. */
+function measureThen(then: BoardElement): ElementMeasure | undefined {
+  const there = useBoard.getState().byId.get(then.id);
+  return there && sameSize(there, then) ? currentMeasures().get(then.id) : measureUnseen(then);
+}
+
 /** The board as {@link ProposalPanel} sees it; `owner` is whose preview it draws. */
 function boardFormat(owner: object): ProposalFormat<Adoption> {
   return {
@@ -218,14 +225,8 @@ function boardFormat(owner: object): ProposalFormat<Adoption> {
     tidy: (docs) => tidy(docs as Docs) as ProposalArtifact['docs'],
     ownChange: (own, before, after) => adoptionOf(own, before, after, undefined, () => undefined),
     adoptionOf(own, before, after, earlier) {
-      const { byId } = useBoard.getState();
-      const measures = currentMeasures();
-      // Nothing of then is on screen: what is drawn at the same size now is as large as it was; other text is laid out to see.
-      return adoptionOf(own, before, after, earlier, (element, doc) => {
-        const there = byId.get(element);
-        const then = { ...doc, id: element } as unknown as BoardElement;
-        return there && sameSize(there, then) ? measures.get(element) : measureUnseen(then);
-      });
+      // Nothing of then is on screen.
+      return adoptionOf(own, before, after, earlier, (element, doc) => measureThen({ ...doc, id: element } as unknown as BoardElement));
     },
     standing: (adoptions, docs) => standing(adoptions, docs),
     mayStand,
@@ -237,6 +238,7 @@ function boardFormat(owner: object): ProposalFormat<Adoption> {
     settle,
     show: (changes) => showPreview(owner, new Map(Object.entries(changes)) as ReadonlyMap<string, DocumentValue | null>),
     clear: () => clearPreview(owner),
+    outline: (what) => drawOutlines(what, measureThen),
     settleEdits: async () => (await syncForProposals()?.settle()) ?? false,
     caughtUp: () => syncForProposals()?.caughtUp() ?? false,
     theirs: () => syncForProposals()?.theirs() ?? 0,

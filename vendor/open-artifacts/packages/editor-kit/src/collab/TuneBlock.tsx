@@ -13,17 +13,15 @@ import type { PanelBody, TuneBody } from '../tune/body.ts';
 import { watchFit } from '../tune/fit.ts';
 import { Button, cn, Icon } from './cds/cds.tsx';
 import { CommentsLayer } from './cds/layer.tsx';
-import { hovers, TuneControls } from './TunePanel.tsx';
+import { TuneControls, usePicks, type Looking } from './TunePanel.tsx';
 
 /** 发出去以后什么时候到助手手里。 */
 const TOLD = '已送到，你在聊天里说一句话，助手就会读到';
 
-export interface TuneBlockActions {
+export interface TuneBlockActions extends Looking {
   onInput(id: string, value: unknown): void;
   onPreset(inputs: ProposalInputs): void;
   onHold?(on: boolean): void;
-  /** 指针停在一个选项上：换成它先看看；`null`：离开了。 */
-  onPeek?(inputs: ProposalInputs | null): void;
   onAdopt(): void;
   onReset(): void;
   /** 退掉刚才的采纳。给了，「还原」那颗的位置就是「撤销」（浮窗里没有底边那颗撤销）。 */
@@ -96,6 +94,7 @@ function Panel({ body, paint, lit, typing, ...actions }: TuneBlockActions & { bo
     if (lit?.size) ref.current?.querySelector('[data-lit]')?.scrollIntoView({ block: 'nearest' });
   }, [lit]);
   const locked = body.readOnly || body.busy;
+  const picks = usePicks(actions, locked);
   const done = <span className="cds-tune-done"><Icon name="Check" size="xs" />已采纳</span>;
   return (
     <>
@@ -104,11 +103,11 @@ function Panel({ body, paint, lit, typing, ...actions }: TuneBlockActions & { bo
         {body.presets?.length ? (
           <div className="cds-tune-presets" role="group" aria-label="预设">
             {body.presets.map((preset, index) => (
-              <Button key={`${index}:${preset.label}`} className="cds-tune-button" disabled={locked} {...hovers((on) => actions.onPeek?.(on ? preset.inputs : null))} onClick={() => actions.onPreset(preset.inputs)}>{preset.label}</Button>
+              <Button key={`${index}:${preset.label}`} className="cds-tune-button" disabled={locked} {...picks.on(preset.inputs)} onClick={() => { picks.picking(); actions.onPreset(preset.inputs); }}>{preset.label}</Button>
             ))}
           </div>
         ) : null}
-        <TuneControls controls={body.controls} inputs={body.inputs} isEnabled={body.enabled} disabled={locked} paint={paint} lit={lit} typing={typing} onInput={actions.onInput} onHold={actions.onHold} onPeek={actions.onPeek} />
+        <TuneControls controls={body.controls} inputs={body.inputs} isEnabled={body.enabled} disabled={locked} paint={paint} lit={lit} typing={typing} onInput={actions.onInput} onHold={actions.onHold} onPeek={actions.onPeek} onName={actions.onName} onTapped={actions.onTapped} />
       </div>
       <div className="cds-tune-block-foot" data-more={more || undefined}>
         {/* Always there, so a line appearing is read out; empty, it takes no room. */}
