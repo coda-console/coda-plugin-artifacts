@@ -133,10 +133,10 @@ export function matterFor(state, { now = Date.now } = {}) {
     return run;
   }
 
-  /** 这一块在哪、多大 { path, size }；没有为 null。 */
-  async function find(id, key) {
+  /** 这一块在哪、多大 { path, size }；没有为 null。`kinds`：在哪几格里找。 */
+  async function find(id, key, kinds = ['matter', 'made']) {
     if (typeof key !== 'string' || !KEY.test(key)) return null;
-    for (const kind of ['matter', 'made']) {
+    for (const kind of kinds) {
       const path = join(dirOf(id, kind), key);
       const info = await stat(path).catch(absent);
       if (info) return { path, size: info.size };
@@ -151,9 +151,9 @@ export function matterFor(state, { now = Date.now } = {}) {
     return bytes !== null && sha256(bytes) === key ? bytes : null;
   }
 
-  /** 这几块里没有的。 */
+  /** 这几块原料里没有的。算出来的不算有：随时会清，出图也不读它。 */
   async function missing(id, keys) {
-    const found = await Promise.all([...new Set(keys)].map(async (key) => [key, await find(id, key)]));
+    const found = await Promise.all([...new Set(keys)].map(async (key) => [key, await find(id, key, ['matter'])]));
     return found.filter(([, one]) => one === null).map(([key]) => key);
   }
 

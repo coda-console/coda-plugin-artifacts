@@ -241,6 +241,127 @@ test('只看不改的时候外面换上一张新的：照常换过来，又能�
   await env.write([layer('b', 'blue')]);
 });
 
+// 记录里说第 `v` 版的那几行坏在半截。
+async function damage(env, v) {
+  const torn = (line) => line.endsWith('}') && !line.includes('"type":') && JSON.parse(line).v === v;
+  const text = await readFile(env.log, 'utf8');
+  await writeFile(env.log, text.split('\n').map((line) => (torn(line) ? line.slice(0, 40) : line)).join('\n'));
+}
+
+test('记录中间缺过一版：外面换上新图就又能改，之后收的重开还读得出来；缺着的那几版不给恢复', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.write([layer('b', 'blue')]);
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await damage(env, 2);
+  env.start();
+  await env.open();
+  assert.equal(await env.problem(), 'read_only');
+  await env.put(photo('新的'));
+  await env.check();
+  assert.equal(await env.problem(), null, '换上新的又能改了');
+  await env.write([layer('c', 'green')]);
+  await env.buffer.flush(env.id);
+  assert.deepEqual((await env.disk()).toString(), paint(await env.at()).toString());
+  await env.write([layer('d', 'black')]); // 收下了、还没写进文件
+  env.desk.fail();
+  await env.buffer.close().catch(() => {});
+  env.desk.fail(0);
+  env.start();
+  await env.open();
+  await env.buffer.flush(env.id);
+  assert.equal(await env.problem(), null, '重开就读不出来了');
+  assert.equal((await env.documents())['layers/d']?.color, 'black');
+  await assert.rejects(env.buffer.restore(env.id, { version: 3, actor: 'person' }), { code: 'bad_file' });
+  await env.buffer.restore(env.id, { version: 5, actor: 'person' });
+  assert.deepEqual(Object.keys(await env.documents()).sort(), ['canvas', 'layers/base', 'layers/c']);
+});
+
+test('外面换上的那一版之后，更早的又坏了一行：照样算缺，不拿拼错的图层去改', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.buffer.flush(env.id);
+  const two = await env.disk();
+  await env.write([layer('a', 'blue')]);
+  await env.buffer.flush(env.id);
+  await env.put(two); // 第 4 版：回到第 2 版
+  await env.check();
+  await env.write([layer('b', 'green')]); // 第 5 版，a 没动过
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await damage(env, 4);
+  env.start();
+  await env.open();
+  assert.equal(await env.problem(), 'read_only');
+  await env.put(two); // 第 6 版：照缺着第 4 版的样子记的
+  await env.check();
+  assert.equal(await env.problem(), null);
+  assert.equal((await env.at(6))['layers/a'].color, 'red');
+  await env.buffer.close();
+  await damage(env, 2);
+  env.start();
+  await env.open();
+  assert.equal(await env.problem(), 'read_only');
+});
+
+test('开着的时候记录坏了一行，外面再换图：换上的那一版照记录拼出来也是对的', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.buffer.flush(env.id);
+  const two = await env.disk();
+  await env.write([layer('a', 'blue')]);
+  await env.write([layer('a', 'red'), layer('b', 'green')]);
+  await env.buffer.flush(env.id);
+  await damage(env, 4); // 内存里 a 是红的，照记录拼是蓝的
+  await env.put(two);
+  await env.check();
+  await again(env);
+  assert.equal(await env.problem(), null);
+  assert.deepEqual([(await env.documents())['layers/a'].color, (await env.at(5))['layers/a'].color], ['red', 'red']);
+});
+
+test('缺着的那一版之后存过快照：换上的那一版不接在旧快照上', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.buffer.flush(env.id);
+  const two = await env.disk();
+  await env.write([layer('z', 'blue')]); // 第 3 版
+  for (let i = 0; i < 50; i += 1) await env.write([layer('a', `c${i}`)]);
+  await env.buffer.flush(env.id);
+  assert.ok((await env.history()).snapshots.length > 0);
+  await env.buffer.close();
+  await damage(env, 3);
+  env.start();
+  await env.open();
+  assert.equal(await env.problem(), 'read_only');
+  await env.put(two);
+  await env.check();
+  await again(env);
+  assert.equal(await env.problem(), null);
+  assert.deepEqual(await env.documents(), await env.at(2));
+  assert.deepEqual(await env.at(), await env.at(2));
+});
+
+test('最后一版自己的几行坏了：只看不改；换上新图以后，它的编号不给别的版用', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.write([layer('b', 'blue')]);
+  await env.buffer.flush(env.id);
+  const three = await env.disk();
+  await env.buffer.close();
+  await damage(env, 3);
+  env.start();
+  await env.open();
+  assert.equal(await env.problem(), 'read_only');
+  await env.put(photo('新的'));
+  await env.check();
+  assert.equal((await versions(env)).at(-1)[0], 4);
+  await env.put(three); // 认得是第 3 版，拼不出来
+  await env.check();
+  assert.equal(await env.problem(), 'read_only');
+});
+
 for (const restart of [false, true]) {
   test(`被外面换掉的写入，编号不再认：再交一次照新的来，不拿旧回执冒充（${restart ? '重启以后' : '没重启'}）`, async (t) => {
     const env = await begin(t);
@@ -269,6 +390,12 @@ test('文档里写了没交上来的编号：整批不收；交了再来就收',
   await env.write([layer('b', 'blue'), layer('a', 'red', 'n', { key })]);
   await rm(join(fileDir(env.state, env.id), 'matter', key));
   await env.write([layer('a', 'green', 'n', { key })]); // 早就在用的，丢了也不挡着改别的
+});
+
+test('算出来的那一格的编号写进文档：不当原料收下', async (t) => {
+  const env = await begin(t);
+  const key = await env.matter.make(env.id, { how: 'x', from: [], by: 1 }, Buffer.from('算出来的'));
+  await assert.rejects(env.write([layer('a', 'red', 'n', { key })]), { code: 'missing_pieces' });
 });
 
 test('系统不能写时复制：打开时不留底，第一次改之前才留；那之前文件被换了，这一次不收', async (t) => {
@@ -322,6 +449,50 @@ test('文件不在了、读到一半的：内存不动；同样的字节回来�
   await env.check();
   assert.equal(await env.problem(), null);
   assert.equal((await versions(env)).length, 3);
+});
+
+for (const [name, code, spoil] of [
+  ['换成一份读不了的', 'bad_file', (env) => env.put(Buffer.from('PIC16\n读不了的另一种图\nEND'))],
+  ['删掉了', 'missing', (env) => rm(env.file)],
+]) {
+  test(`外面换来的一张还没记上，文件又${name}：补记上以后毛病还在，人再改也不写`, async (t) => {
+    const env = await begin(t);
+    const restore = failAppend(env.log);
+    t.after(restore);
+    await env.put(photo('甲'));
+    await env.check();
+    assert.equal(await env.problem(), 'log_failed');
+    await spoil(env);
+    const there = await env.disk().catch(() => null);
+    await env.check();
+    restore();
+    await env.check(); // 甲补记上了
+    assert.equal(await env.problem(), code);
+    assert.equal(await keyOf(env), sha256(photo('甲')));
+    await env.write([layer('a', 'red')]);
+    await env.buffer.flush(env.id);
+    assert.deepEqual((await env.disk().catch(() => null))?.toString(), there?.toString());
+    assert.equal(await env.problem(), code);
+    await env.put(photo('乙'));
+    await env.check();
+    assert.equal(await env.problem(), null);
+    assert.equal(await keyOf(env), sha256(photo('乙')));
+  });
+}
+
+test('一时读不出来：好了以后指纹没变也重新读，欠着的接着写', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  const { mode } = await fsp.stat(env.file);
+  await fsp.chmod(env.file, 0); // 打不开，指纹（大小、修改时间）没变
+  await assert.rejects(env.write([layer('b', 'blue')], { actor: 'agent', checkDisk: true }), { code: 'unavailable' });
+  await env.buffer.flush(env.id);
+  assert.deepEqual([await env.problem(), (await fsp.stat(env.file)).size], ['read_failed', env.first.length]);
+  await fsp.chmod(env.file, mode);
+  await env.check();
+  assert.equal(await env.problem(), null);
+  await env.buffer.flush(env.id);
+  assert.deepEqual((await env.disk()).toString(), paint(await env.at(2)).toString());
 });
 
 test('批注锚着的那层被外面换没了：留着画布上的位置', async (t) => {

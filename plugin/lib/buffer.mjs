@@ -952,7 +952,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const mark = this.unrecordedMark();
       if (mark) entries = entries.toSpliced(entries.indexOf(mark.after) + 1, 0, { type: WRITTEN, hash: mark.hash, v: mark.v });
       if (entries.length === 0) return;
-      const store = blobStore(state, this.id);
+      const store = blobStore(state, this.id, { durable: this.format.derived === true });
       const lines = [];
       for (const entry of entries) {
         // 格式要随版本记下的东西（可选的 annotate）：版本列表的摘要用，记录里的大段内容之后只剩哈希。算不出来不挡记录。

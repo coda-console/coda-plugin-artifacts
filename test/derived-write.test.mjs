@@ -1,6 +1,7 @@
 // 成品的格式怎么写回（plugin/lib/derived.mjs）：起头、出图、收尾，算不出来再试，欠着的起来自己补，助手等写进文件。
 import assert from 'node:assert/strict';
-import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import fsp, { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileDir, sha256 } from '../plugin/lib/files.mjs';
@@ -270,6 +271,78 @@ test('改了名、写回标记没记上就没了进程：起来照样认得是�
   const versions = (await env.history()).versions.map(({ v, actor, restoredFrom }) => [v, actor, restoredFrom]);
   assert.deepEqual(versions.at(-1), [4, 'external', 1]);
   assert.deepEqual(await env.disk(), env.first);
+});
+
+test('写成了、没记上，外面又把上一版的字节换回来：起来补写不盖它，打开时记成外面换的', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await flush(env);
+  const two = await env.disk();
+  const restore = failAppend(env.log, 'written');
+  await env.write([layer('a', 'blue')]);
+  await flush(env);
+  assert.notDeepEqual(await env.disk(), two);
+  restore();
+  await die(env, () => env.put(two));
+  await env.buffer.settleOwed();
+  assert.deepEqual(await env.disk(), two);
+  await env.open();
+  await flush(env);
+  assert.deepEqual(await env.disk(), two);
+  const last = (await env.history()).versions.at(-1);
+  assert.deepEqual([last.v, last.actor, last.restoredFrom], [4, 'external', 2]);
+});
+
+test('记「打算写」的时候外面换了图：改名前那一眼看得见，不盖', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  const real = fsp.appendFile;
+  const theirs = photo('外面的');
+  fsp.appendFile = async (path, text, ...rest) => {
+    await real(path, text, ...rest);
+    if (path === env.log && String(text).includes('"writing"')) await env.put(theirs);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    fsp.appendFile = real;
+    syncBuiltinESMExports();
+  });
+  await flush(env);
+  assert.deepEqual((await env.disk()).toString(), theirs.toString());
+});
+
+test('改名之前，这一版引用的大字段（blobs/）也真的落了盘', async (t) => {
+  const env = await begin(t);
+  const synced = new Set();
+  const blobs = new Set();
+  let missed = null;
+  const real = { open: fsp.open, rename: fsp.rename };
+  fsp.open = async (path, ...rest) => {
+    const handle = await real.open(path, ...rest);
+    const sync = handle.sync.bind(handle);
+    handle.sync = async () => {
+      synced.add(String(path));
+      return sync();
+    };
+    return handle;
+  };
+  fsp.rename = async (from, to) => {
+    if (String(to).includes('/blobs/')) {
+      blobs.add(String(to));
+      if (synced.has(String(from))) synced.add(String(to));
+    }
+    if (to === env.file) missed = [...blobs].filter((one) => !synced.has(one));
+    return real.rename(from, to);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    Object.assign(fsp, real);
+    syncBuiltinESMExports();
+  });
+  await env.write([layer('a', 'x'.repeat(5000))]);
+  await flush(env);
+  assert.ok(blobs.size > 0);
+  assert.deepEqual(missed, [], '有没落盘的大字段');
 });
 
 test('欠账标记放不上：一笔都不收', async (t) => {

@@ -147,9 +147,10 @@ function keep(hash, content) {
 
 /**
  * 文件 `id` 的 blob 仓库：encode(value) 把要引用的 blob 写完再回答落盘的值；resolve(value) 解开 BlobRef。
- * 每个文件编号一份，进程里共用（解开过的留在内存里）。
+ * 每个文件编号一份，进程里共用（解开过的留在内存里）。`durable`：写的每一份都等真的落盘（成品的格式用）。
  */
-export function blobStore(state, id) {
+export function blobStore(state, id, { durable = false } = {}) {
+  const write = (path, text) => writeAtomic(path, text, { durable });
   const dir = blobsDir(state, id);
   const pathOf = (hash) => join(dir, hash);
 
@@ -200,7 +201,7 @@ export function blobStore(state, id) {
   async function putAll(list) {
     const hashes = list.map(sha256);
     await each([...new Map(hashes.map((hash, k) => [hash, list[k]]))], async ([hash, piece]) => {
-      if (!(await intact(hash, Buffer.byteLength(piece)))) await writeAtomic(pathOf(hash), piece);
+      if (!(await intact(hash, Buffer.byteLength(piece)))) await write(pathOf(hash), piece);
     });
     return hashes;
   }
@@ -302,7 +303,7 @@ export function blobStore(state, id) {
     if (patch > bytes / 2 || weight > bytes) return false;
     // 链长、链上合计照插进来的字数算，不管切没切块：读一版要读的就是这么多。
     const stored = split ? await each(splices, async ([start, end, insert]) => [start, end, insert.length < SPLIT_CHARS || !insert.isWellFormed() ? insert : { parts: await putAll(pieces(insert)) }]) : splices;
-    await writeAtomic(pathOf(hash) + DELTA, JSON.stringify({ base: from, depth, weight, splices: stored }));
+    await write(pathOf(hash) + DELTA, JSON.stringify({ base: from, depth, weight, splices: stored }));
     remember(pathOf(hash), { kind: DELTA, depth, weight, split: inParts(stored) });
     return true;
   }
@@ -315,7 +316,7 @@ export function blobStore(state, id) {
     if (size !== null) {
       // 全文在：长度和哈希对得上就不再写，对不上重写一份（差异链上用到它的版本跟着修好）。
       if (size === bytes && sha256(await readFile(path)) === hash) return;
-      await writeAtomic(path, text);
+      await write(path, text);
       keep(hash, text);
       remember(path, { kind: FULL, depth: 0, weight: 0 });
       return;
@@ -328,7 +329,7 @@ export function blobStore(state, id) {
     await mkdir(dir, { recursive: true });
     if (!repair && from && await putDelta(text, hash, bytes, from, split)) return;
     const parts = split && text.length >= SPLIT_CHARS ? await putPieces(text) : null;
-    await (parts ? writeAtomic(path + PARTS, JSON.stringify({ parts })) : writeAtomic(path, text));
+    await (parts ? write(path + PARTS, JSON.stringify({ parts })) : write(path, text));
     remember(path, { kind: parts ? PARTS : FULL, depth: 0, weight: 0, split: parts !== null });
   }
 

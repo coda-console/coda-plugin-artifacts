@@ -1,10 +1,11 @@
 // 成品格式的随机测试：按种子排一串动作（人改、助手改、恢复、外面换图、换回以前的、删掉又放回、出图拖着、停在半路、失败，记录写不进，
-// 任何一次写盘之前进程没了或外面换了图，原料不见了），中途和收尾核对五条（docs/module-api.md 第 22 节）：
+// 任何一次写盘之前进程没了或外面换了图，原料不见了，外面换上一份读不了的，关着的时候记录坏了一行），中途和收尾核对五条（docs/module-api.md 第 22 节）：
 // 1. 回过「写进去了」的改动，一个不少地在记录说的那一版里；没有外面的改动时，内存等于记录里最新那一版。
-// 2. 磁盘上的字节，要么是外面写的，要么记录里认得出、而且那一版画出来就是它。
+// 2. 磁盘上的字节，要么是外面写的，要么记录里认得出、而且那一版画出来就是它。看见过的一份读不了的，谁都不许拿成品盖掉，也不许说没毛病。
 // 3. 读到过的每一张外面的图，在版本里找得回原样。
 // 4. 停手、不再出错以后，文件就是最新那一版画出来的（最新那一版是外面来的，就是外面那份原样的字节）；重开模块、不打开那份文件也一样。
 // 5. 只看不改时，没有哪个入口写得进去。
+// 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由 paint 笨算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
 import assert from 'node:assert/strict';
 import fsp from 'node:fs/promises';
@@ -18,8 +19,9 @@ import { paint, photo } from './derived-format.mjs';
 import { journal } from './faults.mjs';
 import { random } from './random.mjs';
 
-const { readFile, rename, readdir, stat } = { ...fsp };
+const { readFile, rename, readdir, stat, writeFile } = { ...fsp };
 const plain = (value) => JSON.parse(JSON.stringify(value));
+const readable = (bytes) => bytes.toString().startsWith('PIC\n') && bytes.toString().endsWith('\nEND');
 const same = (documents, want) => isDeepStrictEqual(plain(Object.fromEntries(documents)), want);
 
 export async function round(seed, { steps = 24 } = {}) {
@@ -41,6 +43,7 @@ export async function round(seed, { steps = 24 } = {}) {
   let landings = 0;
   let wrong = null;
   fsp.rename = async (from, to) => {
+    if (to === file && odd.has(sha256(await readFile(file).catch(() => '')))) wrong ??= new Error('看见过的一份读不了的，被成品盖掉了');
     await renamed(from, to);
     if (to !== file) return;
     landings += 1;
@@ -56,25 +59,38 @@ export async function round(seed, { steps = 24 } = {}) {
   let last = env.first; // 外面最后一次放上去的（换走又换回、删掉又放回的也算）
   const read = new Set(); // 模块确实读到过、也说没事了的外面的图
   const waiting = new Set(); // 读到了、还没记上的
-  const acked = []; // { v, path, data }
+  const odd = new Set(); // 模块看见过、报了读不了的
+  const damages = []; // 记录坏过几次：{ lost（丢了哪几版）, after（那时说到过的最大的版本号） }
+  let acked = []; // { v, path, data }
   const products = []; // 磁盘上出现过的字节
   let spoiled = null;
   let serial = 0;
   const options = { derived: { landMs: 3, closeMs: 1000, retryMs: [600_000] } };
 
-  const lines = async () => (await readFile(env.log, 'utf8')).split('\n').slice(0, -1).flatMap((line) => {
-    try {
-      return [JSON.parse(line)];
-    } catch {
-      return [];
-    }
-  });
+  // 一次追加的几行缺了一行，整次不算。
+  const lines = async () => {
+    const all = (await readFile(env.log, 'utf8').catch(() => '')).split('\n').slice(0, -1).flatMap((line) => {
+      try {
+        return [JSON.parse(line)];
+      } catch {
+        return [];
+      }
+    });
+    return all.filter((line) => line.a === undefined || all.filter(({ a }) => a === line.a).length >= line.an);
+  };
+  const isVersion = (line) => line.type === undefined && line.v !== undefined;
+  // 坏掉的每一处，之后都有外面整份换上的一版顶着，第 v 版才读得出来。
+  const intact = async (v) => {
+    const whole = (await lines()).filter((line) => isVersion(line) && line.actor === 'external').map((line) => line.v);
+    return damages.every(({ lost, after }) => !lost.some((one) => one <= v) || whole.some((one) => one > after && one <= v));
+  };
   const put = async (bytes) => {
     outside.set(sha256(bytes), bytes);
     last = bytes;
     await env.put(bytes);
   };
-  const someBytes = () => (chance(0.5) && products.length > 0 ? pick(products) : photo(`外面 ${seed}-${serial += 1}`));
+  const oddOne = () => Buffer.from(`PIC16\n读不了的 ${seed}-${serial += 1}\nEND`);
+  const someBytes = () => (chance(0.1) ? oddOne() : chance(0.5) && products.length > 0 ? pick(products) : photo(`外面 ${seed}-${serial += 1}`));
   const attempt = async (what, task) => {
     try {
       const answer = await task();
@@ -113,6 +129,7 @@ export async function round(seed, { steps = 24 } = {}) {
     if (outside.has(hash)) return;
     const v = Math.max(0, ...(await lines()).filter((line) => ['writing', 'written'].includes(line.type) && line.hash === hash).map((line) => line.v));
     assert.ok(v > 0, '磁盘上这份字节，记录里认不出');
+    if (!(await intact(v))) return;
     assert.ok(paint(await env.at(v)).equals(bytes), `磁盘上这份字节认成了第 ${v} 版，那一版画出来却不是它`);
   };
   const observe = async () => {
@@ -121,6 +138,11 @@ export async function round(seed, { steps = 24 } = {}) {
     const snapshot = await attempt('核对', () => env.check());
     if (!snapshot || await now() !== hash) return; // 核对到一半又换了的，说不准读到的是哪一份
     if (snapshot.problem?.code === 'log_failed' && outside.has(hash)) waiting.add(hash);
+    if (outside.has(hash) && !readable(outside.get(hash))) {
+      assert.notEqual(snapshot.problem, null, '文件其实读不了，却说没毛病');
+      if (snapshot.problem.code === 'bad_file') odd.add(hash);
+      return;
+    }
     if (snapshot.problem !== null) return;
     if (outside.has(hash)) read.add(hash);
     for (const one of waiting) read.add(one);
@@ -174,6 +196,20 @@ export async function round(seed, { steps = 24 } = {}) {
       await rename(`${file}.gone`, file);
       say('放回');
     }],
+    odd: [2, async () => {
+      // 有时前面还有一张好的，读到了、没记上，正排着等。
+      const queued = chance(0.4);
+      if (queued) {
+        faults.fail = {};
+        await put(someBytes());
+        say('记录写不进，外面换图');
+        await observe();
+      }
+      await put(oddOne());
+      say('外面换上一份读不了的');
+      if (chance(0.7)) await observe();
+      if (queued) faults.fail = null;
+    }],
     look: [4, observe],
     flush: [3, async () => { if (desk.mode === null) await attempt('写回', () => env.buffer.flush(id)); }],
     kick: [3, async () => { const slow = desk.mode; attempt('起头', () => env.buffer.flush(id)); await new Promise(setImmediate); say(`出图 ${slow ?? '照常'}`); }],
@@ -196,6 +232,30 @@ export async function round(seed, { steps = 24 } = {}) {
       };
     }],
     tear: [1, () => { faults.tear = { skip: int(3), cut: (bytes) => int(bytes.length + 1) }; say('记录要写一半'); }],
+    damage: [1, async () => {
+      await crash();
+      const text = (await readFile(env.log, 'utf8').catch(() => '')).split('\n');
+      if (text.length < 4) return start();
+      const before = await lines();
+      const at = int(text.length - 1);
+      text[at] = text[at].slice(0, int(text[at].length));
+      await writeFile(env.log, text.join('\n'));
+      const left = await lines();
+      const kept = new Set(left.filter(isVersion).map((line) => line.v));
+      const gone = before.filter((line) => isVersion(line) && !kept.has(line.v));
+      const lost = [...new Set(gone.map((line) => line.v))];
+      damages.push({ lost, after: Math.max(0, ...before.map((line) => line.v ?? 0)) });
+      acked = acked.filter(({ v }) => !lost.includes(v));
+      for (const line of gone) if (line.actor === 'external') read.delete(line.after?.key);
+      // 说它是照哪一版写的那几行没了，就没人认得出它，和外面来的一样。
+      const bytes = await readFile(file).catch(() => null);
+      if (bytes && !outside.has(sha256(bytes)) && !left.some((line) => ['writing', 'written'].includes(line.type) && line.hash === sha256(bytes))) {
+        outside.set(sha256(bytes), bytes);
+        last = bytes;
+      }
+      say(`记录第 ${at + 1} 行坏了，丢了 ${lost.map((v) => `第 ${v} 版`).join('、') || '一行说明'}`);
+      return start();
+    }],
     crash: [2, async () => { await crash(); await start(); }],
     spoil: [1, async () => {
       if (spoiled) {
@@ -248,14 +308,38 @@ export async function round(seed, { steps = 24 } = {}) {
       const bytes = await readFile(file);
       // 打算写了、没记写成的：写成以后外面又换回旧的那份字节，也算外面换的，等人打开再记。还是原来那个文件的才算没换过。
       const moved = intent !== null && sha256(bytes) !== intent.hash && String((await stat(file, { bigint: true })).ino) !== intent.was?.ino;
-      if (written && sha256(bytes) === written.hash && versions.length > 0 && !moved) {
+      if (written && sha256(bytes) === written.hash && versions.length > 0 && !moved && await intact(versions.at(-1).v)) {
         assert.ok(!owed && (paint(await env.at()).equals(bytes) || versions.at(-1).actor === 'external' || outside.has(sha256(bytes))), '没人打开时没补上');
       }
     }
-    await env.open();
-    for (let i = 0; i < 3; i += 1) {
-      await observe();
+    const settleDown = async () => {
+      await attempt('打开', () => env.open());
+      for (let i = 0; i < 3; i += 1) {
+        await observe();
+        await env.buffer.flush(id);
+      }
+    };
+    await settleDown();
+    if (wrong) throw wrong;
+    // 停手时外面那份就是读不了的：一直留着它，直到外面换上一张好的。
+    const stuck = await readFile(file);
+    if (!readable(stuck)) {
+      await env.write([layer('stuck', 'red')]).catch(() => {});
       await env.buffer.flush(id);
+      assert.ok((await readFile(file)).equals(stuck), '读不了的那份没留住');
+      await put(photo(`外面 ${seed} 好的`));
+      say('换上一张好的');
+      await settleDown();
+    }
+    // 记录坏了，读不出来：只能看。外面换上一张新的就又能改了，之后收的重开还在（下面照样核对）。
+    if ((await env.buffer.snapshot(id)).problem?.code === 'read_only') {
+      assert.ok(damages.length > 0, '记录没坏过，却读不出来');
+      await refuses();
+      await put(photo(`外面 ${seed} 新的`));
+      say('只能看，换上一张新的');
+      await settleDown();
+      await edit();
+      await settleDown();
     }
     await honest();
     if (wrong) throw wrong;
@@ -290,6 +374,7 @@ export async function round(seed, { steps = 24 } = {}) {
     await env.buffer.settleOwed();
     await env.open();
     await env.buffer.flush(id);
+    assert.equal((await env.buffer.snapshot(id)).problem, null, '重开就读不出来了');
     assert.deepEqual([await readFile(env.log), await readFile(file)], still, '重开一次又动了');
     assert.deepEqual(plain(await env.documents()), want);
     return { versions: history.versions.length, landings, trail };
