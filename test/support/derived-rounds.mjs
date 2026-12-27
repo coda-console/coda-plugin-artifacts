@@ -27,6 +27,7 @@ const same = (documents, want) => isDeepStrictEqual(plain(Object.fromEntries(doc
 export async function round(seed, { steps = 24 } = {}) {
   const { int, pick, next } = random(seed);
   const chance = (p) => next() < p;
+  const rough = seed % 2 === 0; // 双数的种子才有读不了的图、坏掉的记录：每一轮都有的话，别的先后就撞得少了
   const env = await pictures({ first: photo(`原图 ${seed}`) });
   const { desk, file, id } = env;
   const seenLog = journal(env.log, file);
@@ -90,7 +91,7 @@ export async function round(seed, { steps = 24 } = {}) {
     await env.put(bytes);
   };
   const oddOne = () => Buffer.from(`PIC16\n读不了的 ${seed}-${serial += 1}\nEND`);
-  const someBytes = () => (chance(0.1) ? oddOne() : chance(0.5) && products.length > 0 ? pick(products) : photo(`外面 ${seed}-${serial += 1}`));
+  const someBytes = () => (rough && chance(0.1) ? oddOne() : chance(0.5) && products.length > 0 ? pick(products) : photo(`外面 ${seed}-${serial += 1}`));
   const attempt = async (what, task) => {
     try {
       const answer = await task();
@@ -196,7 +197,7 @@ export async function round(seed, { steps = 24 } = {}) {
       await rename(`${file}.gone`, file);
       say('放回');
     }],
-    odd: [2, async () => {
+    odd: [rough ? 2 : 0, async () => {
       // 有时前面还有一张好的，读到了、没记上，正排着等。
       const queued = chance(0.4);
       if (queued) {
@@ -232,7 +233,7 @@ export async function round(seed, { steps = 24 } = {}) {
       };
     }],
     tear: [1, () => { faults.tear = { skip: int(3), cut: (bytes) => int(bytes.length + 1) }; say('记录要写一半'); }],
-    damage: [1, async () => {
+    damage: [rough ? 1 : 0, async () => {
       await crash();
       const text = (await readFile(env.log, 'utf8').catch(() => '')).split('\n');
       if (text.length < 4) return start();

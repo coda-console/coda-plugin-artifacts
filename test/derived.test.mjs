@@ -343,6 +343,24 @@ test('缺着的那一版之后存过快照：换上的那一版不接在旧快�
   assert.deepEqual(await env.at(), await env.at(2));
 });
 
+test('换回来的和缺着拼出来的正好一样、没有新的一版：那一版没缺时存的快照也不用', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('z', 'blue')]); // 第 2 版
+  for (let v = 3; v <= 50; v += 1) await env.write([v % 2 ? layer('a', 'red') : { op: 'delete', path: 'layers/a' }]);
+  await env.buffer.flush(env.id);
+  assert.deepEqual((await env.history()).snapshots, [50]);
+  await env.buffer.close();
+  await damage(env, 2);
+  env.start();
+  await env.open();
+  await env.put(env.first);
+  await env.check();
+  assert.equal((await env.history()).head, 50);
+  await again(env);
+  assert.equal(await env.problem(), null);
+  assert.deepEqual(await env.documents(), await env.at(1));
+});
+
 test('最后一版自己的几行坏了：只看不改；换上新图以后，它的编号不给别的版用', async (t) => {
   const env = await begin(t);
   await env.write([layer('a', 'red')]);

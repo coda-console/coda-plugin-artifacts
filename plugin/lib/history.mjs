@@ -232,9 +232,9 @@ export async function readHistory(state, id, format) {
     readBatches(state, id), listSnapshots(state, id), format ?? readMeta(state, id).then(({ path }) => formatOf(path)),
   ]);
   const known = new Set(versions.map((version) => version.v));
-  // 缺着几版时换上的那一版，差别是和逐行重放比的：它之前的快照接不上，不用。
+  // 缺着几版时换上的那一版，差别是和逐行重放比的：它和更早的快照接不上，不用（同号的可能是没缺时存的）。
   const since = vouched.at(-1)?.v ?? 0;
-  return { versions, snapshots: snapshots.filter((v) => known.has(v) && v >= since), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, prints, vouched, format: adapter };
+  return { versions, snapshots: snapshots.filter((v) => known.has(v) && v > since), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, prints, vouched, format: adapter };
 }
 
 /**
