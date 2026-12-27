@@ -23,7 +23,7 @@
  * - What could not be read is not taken for what is not there: rather no effect than one that piles up.
  */
 
-import type { Proposal, ProposalArtifact, ProposalBasis, ProposalChanges, ProposalInputs, ProposalReceipt, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
+import type { Proposal, ProposalArtifact, ProposalAsk, ProposalBasis, ProposalChanges, ProposalInputs, ProposalReceipt, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
 
 /** After the artifact changed underneath, wait for a pause this long before working the effect out again. */
 const RECOMPUTE_MS = 150;
@@ -461,6 +461,14 @@ interface Shown {
   theirs: number | undefined;
 }
 
+/** What a proposal comes to at some settings, as changes over the artifact as it is. */
+interface Effect {
+  changes: ProposalChanges;
+  skipped: number;
+}
+/** Most of those kept at hand. */
+const EFFECTS = 64;
+
 /** The panel whose effect the artifact shows. */
 export class ProposalPanel<A extends AdoptionOf> {
   protected closed = false;
@@ -480,6 +488,8 @@ export class ProposalPanel<A extends AdoptionOf> {
   protected opening: Promise<void> | null = null;
   /** Computes once that is known, after having waited for it in vain. */
   private late: Promise<void> | null = null;
+  /** What was worked out over the artifact as it is, by settings ({@link effectAt}). */
+  private worked: { now: ProposalArtifact; start: ProposalArtifact; effects: Map<string, Effect> } | null = null;
   /** The artifact {@link PanelState.measured} was taken from. */
   private measuredOn: ProposalArtifact | null = null;
   private measuring: Promise<void> | null = null;
@@ -674,9 +684,9 @@ export class ProposalPanel<A extends AdoptionOf> {
     if (goesBy(this.proposal, this.state)) return false;
     const start = book.startFor(this.proposal.id, now);
     try {
-      const effect = await host.compute(this.proposal.id, restOf(this.proposal, this.state.adopted), start.artifact, format.settle ? { settle: format.settle } : {});
+      const { changes } = await this.effectAt(host, restOf(this.proposal, this.state.adopted), start, now, false);
       if (this.closed || format.now() !== now) return null;
-      return Object.keys(format.overNow(effect.changes, start, now)).length > 0;
+      return Object.keys(changes).length > 0;
     } catch {
       // Whatever is wrong with it shows once a control is moved.
       return null;
@@ -768,6 +778,30 @@ export class ProposalPanel<A extends AdoptionOf> {
     }, RECOMPUTE_MS);
   }
 
+  /**
+   * What the proposal comes to at some settings, as changes over `now`: nothing is drawn, nothing of the panel moves.
+   * Remembered for as long as the artifact and what it is worked out from stay the same ones.
+   */
+  protected async effectAt(host: ProposalsCapability, inputs: ProposalInputs, start: Start<A>, now: ProposalArtifact, quiet: boolean): Promise<Effect> {
+    const { format } = this.deps;
+    if (this.worked?.now !== now || this.worked.start !== start.artifact) this.worked = { now, start: start.artifact, effects: new Map() };
+    const { effects } = this.worked;
+    const key = JSON.stringify(this.proposal.controls.map(({ id }) => inputs[id]));
+    const had = effects.get(key);
+    if (had) return had;
+    const { changes, skippedLocked } = await host.compute(this.proposal.id, inputs, start.artifact, { ...(format.settle ? { settle: format.settle } : {}), quiet });
+    const effect = { changes: format.overNow(changes, start, now), skipped: skippedLocked };
+    // (The oldest goes: each may hold a whole page of text.)
+    if (effects.size >= EFFECTS) effects.delete(effects.keys().next().value!);
+    effects.set(key, effect);
+    return effect;
+  }
+
+  /** {@link effectAt}, for the host's own tries. */
+  protected asking(host: ProposalsCapability, start: Start<A>, now: ProposalArtifact): ProposalAsk {
+    return async (inputs, { quiet }) => (await this.effectAt(host, inputs, start, now, quiet)).changes;
+  }
+
   /** Works the effect out for the controls as they are; resolves once the latest is drawn. */
   protected compute(): Promise<void> {
     if (this.running) {
@@ -827,14 +861,14 @@ export class ProposalPanel<A extends AdoptionOf> {
     // Moved, or put back, while it ran: what comes out is about neither.
     const overtaken = (): boolean => this.closed || this.state.hidden || this.state.dirty === trial || (trial && !this.trying);
     try {
-      const effect = await host.compute(this.proposal.id, inputs, start.artifact, format.settle ? { settle: format.settle } : {});
+      const effect = await this.effectAt(host, inputs, start, now, false);
       if (overtaken()) return;
       // The artifact changed while this ran: its result is about one that is gone (on trial: nothing to put forward).
       if (format.now() !== now) {
         this.again = !trial;
         return;
       }
-      let changes = format.overNow(effect.changes, start, now);
+      let { changes } = effect;
       let vague = false;
       let missed: string[] = [];
       if (following) {
@@ -855,7 +889,7 @@ export class ProposalPanel<A extends AdoptionOf> {
       const recorded = missed.length > 0 ? { ...inputs, ...Object.fromEntries(missed.map((control) => [control, rest[control]!])) } : inputs;
       this.shown = { changes, inputs: recorded, over: now, theirs: format.theirs?.() };
       format.show(changes, now);
-      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skippedLocked, vague, missed: missed.length > 0 ? missed : undefined, problem: null });
+      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skipped, vague, missed: missed.length > 0 ? missed : undefined, problem: null });
       if (trial) this.putForward();
     } catch (error) {
       // Given up for a newer one, or with the panel: there is nothing to say about it.
@@ -882,37 +916,13 @@ export class ProposalPanel<A extends AdoptionOf> {
     // All of it moved: all of it is theirs.
     if (moved.length === controls.length) return { changes, vague: false, missed: [] };
     const rest = restOf(this.proposal, this.state.adopted, this.state.measured);
-    const settle = format.settle ? { settle: format.settle } : {};
-    const probes: ProposalChanges[] = [];
-    const probe = async (at: ProposalInputs, quiet: boolean): Promise<ProposalChanges> => {
-      const effect = await host.compute(id, at, start.artifact, { ...settle, quiet });
-      const over = format.overNow(effect.changes, start, now);
-      probes.push(over);
-      return over;
-    };
-    // Two that do the same show nothing one at a time: put back alone, the other one still does it. And without this one
-    // there is no telling what moving them did: better no effect than a part of one.
-    const still = { ...inputs, ...Object.fromEntries(moved.map((control) => [control, rest[control]])) };
+    // Two that do the same show nothing one at a time: put back alone, the other one still does it. So all of them put
+    // back comes first; without it there is no telling what moving them did: better no effect than a part of one. A
+    // setting nobody chose that cannot be worked out is no reason to refuse the one chosen: the person hears of what it
+    // leaves open (`untold`).
+    const { still, by, untold, probes } = await (await host.tries(id)).reaching({ moved, inputs, rest }, this.asking(host, start, now));
     // Where `still` differs is what this time's moves ask to have written; `by` says which of it is whose.
-    const rested = sameJson(still, inputs) ? null : await probe(still, false);
-    const by: Array<[string, ProposalChanges[]]> = moved.map((control) => [control, []]);
-    let untold = false;
-    for (const [control, own] of by) {
-      for (const value of host.others(id, control, inputs, rest)) {
-        const at = { ...inputs, [control]: value };
-        if (sameJson(at, still)) continue;
-        try {
-          own.push(await probe(at, true));
-        } catch (error) {
-          const { code } = (error ?? {}) as { code?: string };
-          if (code === 'superseded' || code === 'closed') throw error;
-          // Nobody chose this setting, and a panel need not take every one (its furthest, an empty text, one switch
-          // without the other): that is no reason to refuse the one chosen. The person hears of what it leaves open.
-          untold = true;
-        }
-      }
-    }
-    const { changes: kept, left, missed = [] } = await host.only(now.docs, changes, probes, rested ? { still: rested, by: by.filter(([control]) => !sameJson(inputs[control], rest[control])) } : undefined);
+    const { changes: kept, left, missed = [] } = await host.only(now.docs, changes, probes, still ? { still, by: by.filter(([control]) => !sameJson(inputs[control], rest[control])) } : undefined);
     const vague = untold && left;
     if (!format.settle) return { changes: kept, vague, missed };
     const { changes: settled } = format.settle(new Map(Object.entries(now.docs)), new Map(Object.entries(kept)));

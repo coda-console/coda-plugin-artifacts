@@ -422,8 +422,8 @@ export class OpenPanel extends ProposalPanel<Adoption> {
         // The person's own moves come first: the sandbox works on one setting at a time.
         if (this.closed || this.running) break;
         const { adopted, measured } = this.state;
-        const effect = await capability.compute(id, { ...restOf(this.proposal, adopted, measured), ...inputs }, start.artifact, { settle });
-        for (const path of Object.keys(overNow(effect.changes, start, artifact))) this.touched.add(path);
+        const { changes } = await this.effectAt(capability, { ...restOf(this.proposal, adopted, measured), ...inputs }, start, artifact, false);
+        for (const path of Object.keys(changes)) this.touched.add(path);
       }
     } catch {
       // Whatever is wrong with it shows once a control is moved.

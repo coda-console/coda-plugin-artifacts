@@ -1,0 +1,186 @@
+// 换着试：把一个控件换成别的取值各算一遍，看结果变不变、哪几处跟着变（docs/runtime.md 第 4.1、4.5 节）。
+// 「哪个控件管着哪几处」只在这里算一份，四处共用，不认识任何一种格式：
+// - 拨过几个控件时只让跟着它们变的生效（reaching，交给 reach.mjs 归）；
+// - 停在一项的名字上，描它管着哪几样（governs）；
+// - 面板上「这会儿不起作用，「紧凑」在管同一处」（overruled）；
+// - 交面板前查两个控件抢同一处（contested，试跑脚本用）。
+// `ask(取值, 选项)` 由调用的给：回答这组取值的结果（改动：路径 → 写后的文档），算过的记着，算不出来就抛。
+import { comparedPlaces } from './places.mjs';
+import { defaultInputs, isEnabled, otherValues } from './schema.mjs';
+import { enable, valuesOf } from './tryout.mjs';
+import { equal } from './values.mjs';
+
+/** 让给更新的一次、面板关了、时间到了：整轮不算数，往外抛。别的算不出来只是这一档不能取。 */
+const givenUp = ({ code } = {}) => code === 'superseded' || code === 'closed';
+
+/** `control` 换成 `values` 里的每一个各算一遍：{ value, result }，那一档算不出来的是 { value, failed: true }。 */
+async function* swings(ask, inputs, control, values) {
+  for (const value of values) {
+    let result;
+    try {
+      result = await ask({ ...inputs, [control]: value }, { quiet: true });
+    } catch (error) {
+      if (givenUp(error)) throw error;
+      yield { value, failed: true };
+      continue;
+    }
+    yield { value, result };
+  }
+}
+
+const without = (values, ...gone) => values.filter((value) => !gone.some((one) => equal(one, value)));
+const controlOf = (proposal, id) => proposal.controls.find((one) => one.id === id);
+
+/**
+ * 拨过的 `moved` 各定了哪几处，要的几份试算：`still` 全放回原处算的（本来就都在原处是 null），`by` [[控件编号, [只换它一个算的]]]，
+ * `probes` 是它们合起来，`untold`：有一档算不出来，说不准还有没有别的归它们。
+ * `still` 算不出来就抛（不带 quiet）：说不出拨动做了什么，宁可没有效果。
+ */
+export async function reaching(proposal, { moved, inputs, rest }, ask) {
+  const put = { ...inputs, ...Object.fromEntries(moved.map((id) => [id, rest[id]])) };
+  const still = equal(put, inputs) ? null : await ask(put, { quiet: false });
+  const by = [];
+  let untold = false;
+  for (const id of moved) {
+    const own = [];
+    const values = otherValues(proposal, id, inputs, rest).filter((value) => !equal({ ...inputs, [id]: value }, put));
+    for await (const { result, failed } of swings(ask, inputs, id, values)) {
+      if (failed) untold = true;
+      else own.push(result);
+    }
+    by.push([id, own]);
+  }
+  return { still, by, untold, probes: [...(still ? [still] : []), ...by.flatMap(([, own]) => own)] };
+}
+
+/** 要试的次序：先是离得最远的那一两个（多半一下就看得出来），再是别的每一档（档数多的取几个点）。 */
+function around(proposal, id, inputs, rest) {
+  const first = otherValues(proposal, id, inputs, rest);
+  return [...first, ...without(valuesOf(controlOf(proposal, id)), inputs[id], ...first)];
+}
+
+/**
+ * 控件 `id` 换成别的取值时，和现在不一样的那几份结果；一份也没有就是这会儿怎么拨都不变。
+ * 挑一个的、开关每一档都给（各档动的常不是同一处），别的一样的往下找、找到不一样的那一头就够。
+ */
+export async function governs(proposal, id, { inputs, rest }, ask) {
+  const here = await ask(inputs, { quiet: true });
+  const { kind } = controlOf(proposal, id);
+  const near = otherValues(proposal, id, inputs, rest);
+  const found = [];
+  let tried = 0;
+  for await (const { result, failed } of swings(ask, inputs, id, around(proposal, id, inputs, rest))) {
+    tried += 1;
+    if (!failed && !equal(result, here)) found.push(result);
+    if (found.length > 0 && tried >= near.length && kind !== 'choice' && kind !== 'color') break;
+  }
+  return found;
+}
+
+/** 换成别的取值，结果变不变。有一档算不出来的不敢说不变。 */
+async function works(proposal, id, inputs, rest, ask) {
+  const here = await ask(inputs, { quiet: true });
+  for await (const { result, failed } of swings(ask, inputs, id, around(proposal, id, inputs, rest))) if (failed || !equal(result, here)) return true;
+  return false;
+}
+
+/**
+ * 拨离原处的控件里，这会儿不起作用的（别的不动、只换它一个，结果都不变），各被谁压着：把那一个放回原处它就又起作用。
+ * 回答 { 控件编号: 压着它的控件编号 或 null（找不出） }。只拨了一个的、被 when 关着的不看。
+ */
+export async function overruled(proposal, { inputs, rest }, ask) {
+  const moved = proposal.controls.map(({ id }) => id).filter((id) => !equal(inputs[id], rest[id]));
+  const found = {};
+  if (moved.length < 2) return found;
+  for (const id of moved) {
+    if (!isEnabled(proposal, id, inputs) || (await works(proposal, id, inputs, rest, ask))) continue;
+    found[id] = null;
+    for (const other of moved) {
+      if (other === id) continue;
+      const back = { ...inputs, [other]: rest[other] };
+      if (!isEnabled(proposal, id, back)) continue;
+      let again;
+      try {
+        again = await works(proposal, id, back, rest, ask);
+      } catch (error) {
+        if (givenUp(error)) throw error;
+        continue; // 放回这一个就算不出来：说不准
+      }
+      if (!again) continue;
+      found[id] = other;
+      break;
+    }
+  }
+  return found;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 交面板前：两个控件抢同一处                                                     */
+/* -------------------------------------------------------------------------- */
+
+const picks = ({ kind }) => kind === 'choice' || kind === 'toggle' || kind === 'color';
+const GRID = 5; // 两两配着试时一个控件最多取这么多点
+
+/** 一个控件试的几档：挑一个的全试，档数多的匀着取几个，两头都在。 */
+function spread(control, values) {
+  const all = values(control);
+  if (picks(control) || all.length <= GRID) return all;
+  return Array.from({ length: GRID }, (_, n) => all[Math.round((n * (all.length - 1)) / (GRID - 1))]);
+}
+
+/**
+ * 两个控件各自都动得了同一处，一起拨时其中一个怎么拨那一处都不变：回答 [{ loser, winner, value（winner 拨到这一档时）, places }]。
+ * 两个都起作用的（间距乘上整体缩放）不算；winner 把那样东西整个拿走的不算；那一档下 loser 被 when 关着的不算。
+ * 挑一个的有一档压住就算；连续的要拨离现在以后处处都压住才算：缩放拨到 0 时谁都不起作用，那不是抢。
+ * `docs`：改之前的文档；`ask` 的结果是对它的改动；`units`：文字里怎么算一处（见 reach.mjs 的 asSeen）；`expired()` 真了就停，`left` 是没查完的几对。
+ */
+export async function contested(proposal, { docs, units, values = valuesOf, ask, expired = () => false }) {
+  const defaults = defaultInputs(proposal);
+  const found = [];
+  let left = 0;
+  const sweep = async (id, base, list) => {
+    const results = [];
+    for await (const one of swings(ask, base, id, list)) if (!one.failed) results.push(one.result);
+    return results;
+  };
+  /** 单独拨它各是什么样；`base`：让它起作用的那一组。 */
+  const alone = [];
+  for (const control of proposal.controls) {
+    if (expired()) break;
+    const base = enable(proposal, control, defaults);
+    alone.push({ control, base, results: await sweep(control.id, base, spread(control, values)) });
+  }
+  const differs = (list) => list.some((one) => !equal(one, list[0]));
+  for (const { control: loser, base: apart, results: own } of alone) {
+    for (const { control: winner, results: theirs } of alone) {
+      if (loser === winner || own.length === 0 || theirs.length === 0) continue;
+      if (expired()) {
+        left += 1;
+        continue;
+      }
+      const shared = (extra) => comparedPlaces(docs, [...own, ...theirs, ...extra], { units })
+        .map(({ keys, was, values: all }) => ({ keys, was, own: all.slice(0, own.length), theirs: all.slice(own.length, own.length + theirs.length), both: all.slice(own.length + theirs.length) }))
+        .filter((place) => differs(place.own) && differs(place.theirs));
+      if (shared([]).length === 0) continue;
+      const base = enable(proposal, winner, apart);
+      const pressed = []; // [拨到哪一档, 压住的几处]
+      let free = 0; // 拨离了现在、loser 照样起作用的档数
+      for (const value of without(spread(winner, values), base[winner.id])) {
+        const at = { ...base, [winner.id]: value };
+        if (!isEnabled(proposal, loser.id, at)) continue;
+        const still = (results) => shared(results).filter(({ both }) => both.length > 1 && !differs(both) && !both[0].gone);
+        let places = still(await sweep(loser.id, at, spread(loser, values)));
+        // 只取了几个点的，每一档都试过才算数。
+        if (places.length > 0) places = still(await sweep(loser.id, at, values(loser)));
+        if (places.length > 0) pressed.push([value, places.map(({ keys, was }) => ({ keys, was }))]);
+        else free += 1;
+        if (pressed.length > 0 && picks(winner)) break;
+        if (free > 0 && !picks(winner)) break;
+      }
+      if (pressed.length === 0 || (!picks(winner) && free > 0)) continue;
+      const [[value, places]] = pressed;
+      found.push({ loser, winner, value, places });
+    }
+  }
+  return { found, left };
+}

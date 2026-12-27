@@ -2,8 +2,8 @@
 // 用一个假格式单测共用的面板（editor-kit/src/proposals.ts）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { reaching } from '../plugin/lib/proposal/probe.mjs';
 import { leavesOut, onlyReached } from '../plugin/lib/proposal/reach.mjs';
-import { otherValues } from '../plugin/lib/proposal/schema.mjs';
 import { editorSource } from './support/editor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
@@ -23,7 +23,7 @@ function setup({ follow, start, controls = sliders, params = { gap: 10, size: 20
     version: () => 1,
     adoptionsOf: async () => [],
     measure: async () => ({ ...start }),
-    others: (_id, control, inputs, rest) => [...new Set([rest[control], 99])].filter((value) => value !== inputs[control]),
+    tries: async () => ({ reaching: (at, ask) => reaching(proposal, at, ask) }),
     compute: async (_id, inputs, over) => ({ changes: { params: { ...over.docs.params, gap: inputs.gap, size: inputs.size } }, skippedLocked: 0 }),
     only: (now, own, probes) => {
       const params = { ...now.params };
@@ -32,7 +32,6 @@ function setup({ follow, start, controls = sliders, params = { gap: 10, size: 20
     },
     release() {},
     ...(work && {
-      others: (_id, control, inputs, rest) => otherValues(proposal, control, inputs, rest),
       compute: async (_id, inputs, over) => ({ changes: { params: { ...over.docs.params, ...work(inputs) } }, skippedLocked: 0 }),
       only: async (now, own, probes) => {
         const changes = onlyReached(now, own, probes);
