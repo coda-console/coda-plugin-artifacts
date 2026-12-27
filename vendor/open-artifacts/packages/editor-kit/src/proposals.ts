@@ -214,6 +214,13 @@ export interface ProposalFormat<A extends AdoptionOf> {
    * are; more than {@link MOST_OUTLINED} are not drawn. Left out: this format has no way to.
    */
   outline?(what: Outlined | null): number | Promise<number>;
+  /**
+   * What is wrong with the artifact with `changes` drawn over `now` that is not without them, worst first. Asked once
+   * nothing moves, with them on screen. Left out: there is nothing this format looks for.
+   */
+  troubles?(changes: ProposalChanges, now: ProposalArtifact): Promise<readonly Trouble[]>;
+  /** Brings what is wrong into sight and outlines it for a moment. */
+  seek?(trouble: Trouble): void;
   /** Sends the person's own edits; `false` when they cannot be saved. */
   settleEdits(): Promise<boolean>;
   /** The page has nothing unsaved and nothing it heard of left to read. */
@@ -484,14 +491,24 @@ interface Work extends Effect {
 /** Most of those kept at hand. */
 const EFFECTS = 64;
 
+/** Something the settings together do wrong: in words, and where (the format's own names; none: nowhere to go). */
+export interface Trouble {
+  words: string;
+  at: ReadonlyArray<string | number>;
+}
+
 /** What the panel says about what is on screen this very moment: never kept, nor taken to the next page. */
 export interface Asides {
   /** So many places differ that they are not outlined. */
   many: number | null;
   /** The controls moved that do nothing as the others are, each with the one that has the say instead (`null`: no single one). */
   idle: Readonly<Record<string, string | null>>;
+  /** The worst of what is wrong with what is picked, and how many more there are. */
+  trouble: (Trouble & { more: number }) | null;
+  /** An option is looked at: what is on screen is not what `trouble` is about. */
+  looking: boolean;
 }
-const NO_ASIDES: Asides = { many: null, idle: {} };
+const NO_ASIDES: Asides = { many: null, idle: {}, trouble: null, looking: false };
 /** Once an effect is drawn and nothing moved for this long, what is to be said of it is worked out, for at most so long. */
 const PAUSE_MS = 250;
 const PONDER_MS = 1500;
@@ -826,6 +843,7 @@ export class ProposalPanel<A extends AdoptionOf> {
     if (on) format.show(on.changes, on.over);
     else format.clear();
     this.outline(null);
+    this.aside({ looking: this.glimpse !== null });
   }
 
   /** Says something of what is on screen, in place of what it said before. */
@@ -840,7 +858,7 @@ export class ProposalPanel<A extends AdoptionOf> {
   private hush(): void {
     clearTimeout(this.pausing);
     this.pondering += 1;
-    this.aside({ idle: {} });
+    this.aside({ idle: {}, trouble: null });
   }
 
   /** The effect stands: once nothing moves for a while, says what is to be said of it. What was said before stays till then. */
@@ -854,15 +872,26 @@ export class ProposalPanel<A extends AdoptionOf> {
   }
 
   private async consider(shown: Shown, standing: () => boolean): Promise<void> {
+    const idle = await this.idling(shown, standing);
+    if (!standing()) return;
+    this.aside({ idle });
+    // What is looked at is not what is picked: wait till that is back on screen.
+    while (this.glimpse && standing()) await delay(PAUSE_MS);
+    if (!standing()) return;
+    const { format } = this.deps;
+    const found = Object.keys(shown.changes).length > 0 ? await format.troubles?.(shown.changes, shown.over).catch(() => null) : null;
+    if (standing()) this.aside({ trouble: found?.[0] ? { ...found[0], more: found.length - 1 } : null });
+  }
+
+  /** The controls moved that do nothing as the others are ({@link Asides.idle}). */
+  private async idling(shown: Shown, standing: () => boolean): Promise<Asides['idle']> {
     const until = performance.now() + PONDER_MS;
-    const host = this.deps.host();
-    if (!host || !standing()) return;
     const { inputs, adopted, measured } = this.state;
     const rest = restOf(this.proposal, adopted, measured);
     const inTime = (): boolean => standing() && performance.now() < until;
-    let idle: Asides['idle'] = {};
+    const host = this.deps.host();
     // One control moved: there is no other to keep it from anything.
-    while (inTime() && this.proposal.controls.filter(({ id }) => !sameJson(inputs[id], rest[id])).length > 1) {
+    while (host && inTime() && this.proposal.controls.filter(({ id }) => !sameJson(inputs[id], rest[id])).length > 1) {
       try {
         const ask = this.asking(host, this.deps.book.startFor(this.proposal.id, shown.over), shown.over, inTime);
         const tries = await host.tries(this.proposal.id);
@@ -870,15 +899,22 @@ export class ProposalPanel<A extends AdoptionOf> {
           while (inTime() && (this.awaited > 0 || this.running)) await delay(PATIENT_MS);
           return ask(at, options);
         };
-        idle = await tries.overruled({ inputs, rest }, patient);
-        break;
+        return await tries.overruled({ inputs, rest }, patient);
       } catch (error) {
         // Given way to what the person waits for: once more, most of it is at hand by now.
         if ((error as { code?: string } | null)?.code !== 'superseded') break;
         await delay(PATIENT_MS);
       }
     }
-    if (standing()) this.aside({ idle });
+    return {};
+  }
+
+  /** The person asks where that is. */
+  seek(): void {
+    const { trouble } = this.asides;
+    if (!trouble) return;
+    this.peek(null, true);
+    this.deps.format.seek?.(trouble);
   }
 
   private outline(what: Outlined | null): void {

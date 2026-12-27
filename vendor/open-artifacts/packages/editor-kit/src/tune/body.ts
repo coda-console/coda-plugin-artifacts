@@ -23,6 +23,8 @@ export interface PanelBody {
   enabled(control: string): boolean;
   /** 拨了却不起作用的那个控件底下写什么；没有就是 `null`。 */
   idle(control: string): string | null;
+  /** 合起来出的毛病：一句话，和有没有地方可看。`hidden`：正先看着别的一档，说的不是眼前这个，位置留着。 */
+  trouble: { text: string; go: boolean; hidden: boolean } | null;
   /** 内容变过了（这块是照旧样子做的）：控件照样能用。 */
   stale: { redo: Redo } | null;
   note: { text: string; tone?: 'problem' } | null;
@@ -94,6 +96,8 @@ export function panelBody({ proposal, thread, state, asides, stands, restChanges
     if (by === undefined || !enabled(id, state.inputs)) return null;
     return by === null ? '这会儿不起作用' : `这会儿不起作用，「${named(by)}」在管同一处`;
   };
+  const wrong = asides?.trouble;
+  const trouble = wrong ? { text: `这样拨，${wrong.words}${wrong.more > 0 ? `，还有 ${wrong.more} 处` : ''}`, go: wrong.at.length > 0, hidden: asides!.looking } : null;
   const locked = state.skipped > 0 ? `有 ${state.skipped} 个锁着的没动` : '';
   const vague = state.vague ? '有几处说不准该不该跟着变，先没动' : '';
   const short = proposal.controls.filter((control) => state.missed?.includes(control.id)).map((control) => control.label);
@@ -123,6 +127,7 @@ export function panelBody({ proposal, thread, state, asides, stands, restChanges
     presets: proposal.presets,
     enabled: (control) => enabled(control, state.inputs),
     idle,
+    trouble,
     stale: restChanges && movedSince(proposal, version) ? { redo } : null,
     note,
     adopted,

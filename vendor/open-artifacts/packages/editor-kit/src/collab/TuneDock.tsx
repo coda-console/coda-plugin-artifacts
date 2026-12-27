@@ -39,6 +39,7 @@ function View({ dock, source, chrome, onDrawn }: { dock: TuneDock; source: TuneD
       onPeek={dock.peek}
       onName={dock.name}
       onTapped={dock.tapped}
+      onSeek={dock.seek}
       onAdopt={dock.adopt}
       onReset={dock.reset}
       onRedo={dock.redo}

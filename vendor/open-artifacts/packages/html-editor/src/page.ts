@@ -6,7 +6,7 @@
  * 手说回来的（点了哪个标记、几处现在在哪）按名字分回去。编号跟着文字走，所以放的是「照这一份文字算」的函数，画面换了一份会重算。
  */
 import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from '@openartifactsai/editor-kit/frame/inside';
-import type { PageCapability, PageShown, PageState, PageTools, PageView, PageWhy } from '@openartifactsai/runtime';
+import type { PageCapability, PageFlaws, PageShown, PageState, PageTools, PageView, PageWhy } from '@openartifactsai/runtime';
 
 export type { Mark, Placed, Rect, Target };
 
@@ -70,6 +70,8 @@ export interface Page {
   fits(text: string): boolean;
   /** 从 `from` 换到 `to` 里的随便哪一份，动到画面上看得见的哪几样（照 `from` 数的编号）；说不出来是 `null`。 */
   touched(from: string, to: readonly string[]): Promise<readonly number[] | null>;
+  /** 画着 `text` 时页面有什么毛病；说不出来是 `null`。 */
+  flaws(text: string): Promise<PageFlaws | null>;
   /** 看第几版；`null` 是现在的。 */
   look(version: number | null): Promise<boolean>;
   /** 在看的旧版本；在看现在的是 `null`。 */
@@ -272,6 +274,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     trial: live.trial,
     fits: live.fits,
     touched: live.touched,
+    flaws: live.flaws,
     look: live.look,
     old: live.old,
     rewrite: capability.rewrite,

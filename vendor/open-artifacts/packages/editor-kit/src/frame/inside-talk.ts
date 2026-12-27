@@ -131,8 +131,11 @@ export interface Found {
   moving?: true;
 }
 
-/** 调整面板问的（`inside-tune.ts`）：几条选择器现在选中哪几样。`m`：这几个媒体条件都成立才算；`in`：得在它们哪一个里面。 */
-export interface TuneAsk { picks: { s: string; m?: string[]; in?: string[] }[] }
+/**
+ * 调整面板问的（`inside-tune.ts`）。`picks`：几条选择器现在选中哪几样；`m`：这几个媒体条件都成立才算；`in`：得在它们哪一个里面。
+ * `flaws`：这会儿页面有什么毛病，回 [[画面多宽, 页面宽出去多少], 伸出去的几样, 字被切掉的几样]。
+ */
+export type TuneAsk = { picks: { s: string; m?: string[]; in?: string[] }[] } | { flaws: true };
 
 /** 外面 → 框里。 */
 export type InsideHears =

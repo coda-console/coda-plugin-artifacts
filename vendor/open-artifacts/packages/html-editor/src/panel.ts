@@ -25,9 +25,9 @@ import {
   type PanelState,
   type ProposalFormat,
 } from '@openartifactsai/editor-kit/proposals';
-import { MOST_OUTLINED, type OutlineKind } from '@openartifactsai/editor-kit/tune/outline';
+import { FLASH_MS, MOST_OUTLINED, type OutlineKind } from '@openartifactsai/editor-kit/tune/outline';
 import type { PanelSource } from './desk.ts';
-import type { PageState, PageTools, Proposal, ProposalArtifact, ProposalChanges, ProposalsCapability, ShelfPanel, TextProposals } from '@openartifactsai/runtime';
+import type { PageFlaws, PageState, PageTools, Proposal, ProposalArtifact, ProposalChanges, ProposalsCapability, ShelfPanel, TextProposals } from '@openartifactsai/runtime';
 
 const PATH = 'text/body';
 /** 写进去的那一版最多等它到页面上这么久。 */
@@ -61,6 +61,8 @@ export interface PageSurface {
   fits(text: string): boolean;
   /** 从 `from` 换到 `to` 里的随便哪一份，动到画面上看得见的哪几样；说不出来是 `null`。 */
   touched(from: string, to: readonly string[]): Promise<readonly number[] | null>;
+  /** 画着 `text` 时页面有什么毛病；说不出来是 `null`。 */
+  flaws(text: string): Promise<PageFlaws | null>;
   on(kind: 'file', listener: () => void): () => void;
   on(kind: 'state', listener: (state: PageState) => void): () => void;
 }
@@ -91,6 +93,8 @@ export interface PagePanelsDeps {
   old: OldView;
   /** 描这几样；`null` 收起。 */
   ring?(what: Ringed | null): void;
+  /** 滚到这一样，露出来就行。 */
+  reveal?(n: number): Promise<unknown>;
   /** 按面板记着的取值；关掉时写进去，下回开同一块接着用。 */
   kept?: Map<string, Kept>;
 }
@@ -134,7 +138,7 @@ class OpenPagePanel extends ProposalPanel<PageAdoption> {
   }
 }
 
-export function pagePanels({ host, page, old, ring = () => {}, kept = new Map() }: PagePanelsDeps): PagePanels {
+export function pagePanels({ host, page, old, ring = () => {}, reveal = async () => {}, kept = new Map() }: PagePanelsDeps): PagePanels {
   const text = host.text;
   const listed = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
   const states = new Map<string, PanelState>();
@@ -176,6 +180,18 @@ export function pagePanels({ host, page, old, ring = () => {}, kept = new Map() 
   };
 
   let stopped = false;
+  /** 没在试的时候网页本来就有的毛病，照哪一份文字量的：比它多出来的才说。没量到（打开就带着拨过的、试着的时候文件变了）就不说。 */
+  let clean: { text: string; flaws: PageFlaws } | null = null;
+  let gauging: string | null = null;
+  const gauge = (): void => {
+    const { text } = page.file();
+    if (!open || clean?.text === text || gauging === text) return;
+    gauging = text;
+    void page.flaws(text).then((flaws) => {
+      if (gauging === text) gauging = null;
+      if (flaws && !stopped) clean = { text, flaws };
+    });
+  };
   /** 描边要问框，答得晚：只认最后问的那一回。 */
   let ringing = 0;
   /** 写进去的那一版到没到页面上。回执跑在事件前面时等一等。 */
@@ -202,6 +218,30 @@ export function pagePanels({ host, page, old, ring = () => {}, kept = new Map() 
     },
     show: (changes) => page.trial(changes[PATH] ? textOf(changes as Docs) : null),
     clear: () => page.trial(null),
+    async troubles(changes, at) {
+      const [was, text] = [clean, textOf(changes[PATH] ? (changes as Docs) : at.docs)];
+      if (was?.text !== textOf(at.docs)) return [];
+      const is = await page.flaws(text);
+      if (!is) return [];
+      // 量的那会儿画面不一样宽（转了屏、换成手机版）：比不出来，等不试了重新量。
+      if (is.view !== was.flaws.view) {
+        clean = null;
+        return [];
+      }
+      const cut = is.cut.filter((n) => !was.flaws.cut.includes(n));
+      return [
+        ...(is.over > 1 && was.flaws.over <= 1 ? [{ words: '页面比屏幕宽了', at: is.wide.slice(0, 1) }] : []),
+        ...cut.map((n) => ({ words: '有字被切掉了', at: [n] })),
+      ];
+    },
+    seek({ at }) {
+      const [n] = at as number[];
+      if (n === undefined) return;
+      const mine = ++ringing;
+      void reveal(n).then(() => {
+        if (mine === ringing && !stopped) ring({ at: [n], kind: 'changed', ms: FLASH_MS });
+      });
+    },
     // 换得了现成画面的改动不会添掉、多出元素：只有「改了的」和「管着的」。
     async outline(what) {
       const mine = ++ringing;
@@ -262,6 +302,7 @@ export function pagePanels({ host, page, old, ring = () => {}, kept = new Map() 
     }),
     page.on('state', (state) => {
       if (state.trial === 'cannot') open?.refused();
+      if (state.trial === 'none') gauge();
       notify();
     }),
     old.subscribe(notify),
@@ -304,6 +345,7 @@ export function pagePanels({ host, page, old, ring = () => {}, kept = new Map() 
       if (before && !states.has(id)) states.set(id, { ...store.panelOf(proposal), ...before, ready: false });
       const panel = new OpenPagePanel(proposal, { format, store, book, host: () => (stopped ? null : host) });
       open = panel;
+      gauge();
       panel.begin();
       const face = faced();
       // 从清单里没了的，停在最后的样子等外框收走。
@@ -333,6 +375,7 @@ export function pagePanels({ host, page, old, ring = () => {}, kept = new Map() 
         peek: (inputs) => panel.peek(may() ? inputs : null),
         name: (control, tap) => panel.name(may() ? control : null, tap),
         tapped: () => panel.tapped(),
+        seek: () => panel.seek(),
         asides: () => panel.asides,
         adopt: () => void (may() && panel.adopt()),
         reset() {

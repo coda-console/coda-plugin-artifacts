@@ -1141,6 +1141,14 @@ export interface PageWhy {
   unread: readonly string[];
 }
 
+/** {@link PageView.flaws}. */
+export interface PageFlaws {
+  view: number;
+  over: number;
+  wide: readonly number[];
+  cut: readonly number[];
+}
+
 export interface PageListeners {
   title?: string;
   changed?(state: PageState): void;
@@ -1176,6 +1184,12 @@ export interface PageView {
    * picture is the one it should be; `null`: it cannot be told. Never rejects.
    */
   touched(from: string, to: readonly string[]): Promise<readonly number[] | null>;
+  /**
+   * What is wrong with the page while `text` is in sight: how wide the window is, by how much the page is wider, the
+   * elements that stick out, and those with words cut off (as numbers). Asked once `text` is in sight; `null`: it cannot
+   * be told, or it did not come in time. Never rejects.
+   */
+  flaws(text: string): Promise<PageFlaws | null>;
   hand: {
     /** Something that holds until it is said otherwise, repeated to every page that starts. One saying per name. */
     set(name: string, message: PageMessage | ((shown: PageShown) => PageMessage) | null): void;
@@ -1475,6 +1489,12 @@ export interface ProposalsCapability {
    * changes by itself (a sticker going along with its note) is no change of theirs to that place.
    */
   asSeen(seen: ProposalWrite, next: ProposalWrite, others: boolean, settle?: ProposalSettle): Promise<boolean>;
+  /**
+   * What is wrong with `artifact` with `changes` over it that is not without them, worst first: `kind` and `at` are the
+   * artifact's own (a board: `over`, the two that overlap; `out`, an element and the section it left). `drawn`: the sizes
+   * measured with the changes on screen. Empty where the host looks for nothing.
+   */
+  troubles(artifact: ProposalArtifact, changes: ProposalChanges, drawn: ProposalArtifact['boxes']): Promise<ReadonlyArray<{ kind: string; at: readonly string[]; by: number }>>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again

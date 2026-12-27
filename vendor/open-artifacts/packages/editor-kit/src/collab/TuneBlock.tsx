@@ -24,6 +24,8 @@ export interface TuneBlockActions extends Looking {
   onHold?(on: boolean): void;
   onAdopt(): void;
   onReset(): void;
+  /** 去看这样拨出的毛病在哪。不给就只写那一句。 */
+  onSeek?(): void;
   /** 退掉刚才的采纳。给了，「还原」那颗的位置就是「撤销」（浮窗里没有底边那颗撤销）。 */
   onUndo?(): void;
   /** 请助手照现在的重做。 */
@@ -110,6 +112,10 @@ function Panel({ body, paint, lit, typing, ...actions }: TuneBlockActions & { bo
         <TuneControls controls={body.controls} inputs={body.inputs} isEnabled={body.enabled} idle={body.idle} disabled={locked} paint={paint} lit={lit} typing={typing} onInput={actions.onInput} onHold={actions.onHold} onPeek={actions.onPeek} onName={actions.onName} onTapped={actions.onTapped} />
       </div>
       <div className="cds-tune-block-foot" data-more={more || undefined}>
+        <div className="cds-tune-trouble" role="status" data-hidden={body.trouble?.hidden || undefined}>
+          {body.trouble ? <span title={body.trouble.text}>{body.trouble.text}</span> : null}
+          {body.trouble?.go && actions.onSeek ? <button type="button" className="cds-tune-link" data-goto="" onClick={actions.onSeek}>看看</button> : null}
+        </div>
         {/* Always there, so a line appearing is read out; empty, it takes no room. */}
         <div className={cn('cds-tune-block-note', body.note?.tone === 'problem' && 'cds-tune-problem', !body.note && 'cds-tune-words')} role="status">
           {body.note?.text ?? body.adopted ?? ''}

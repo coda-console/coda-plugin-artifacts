@@ -2,7 +2,7 @@
 /** 面板停上去时板子上描哪几样：新加的、改了的、去掉的，或者一个控件管着的。画在 `CollabBoardLayer.tsx`。 */
 import { create } from 'zustand';
 import type { ProposalChanges } from '@openartifactsai/runtime';
-import { MOST_OUTLINED, type Outlined, type OutlineKind } from '@openartifactsai/editor-kit/tune/outline';
+import { FLASH_MS, MOST_OUTLINED, type Outlined, type OutlineKind } from '@openartifactsai/editor-kit/tune/outline';
 import { canonicalValuesEqual, type BoardElement, type DocumentValue, type ElementMeasure } from '@openartifactsai/whiteboard-core';
 
 export interface Outline {
@@ -44,4 +44,13 @@ export function drawOutlines(what: Outlined | null, measure: (element: BoardElem
   const outlines = all.length > MOST_OUTLINED ? [] : all;
   if (outlines.length > 0 || useTuneOutlines.getState().outlines.length > 0) useTuneOutlines.setState({ outlines, flash: what?.ms ? (flashes += 1) : 0 });
   return all.length;
+}
+
+/** 这几样亮一下就收：面板上点了「看看」。 */
+export function flashOutlines(elements: readonly BoardElement[]): void {
+  const mine = (flashes += 1);
+  useTuneOutlines.setState({ outlines: elements.map((element) => ({ kind: 'changed', element })), flash: mine });
+  setTimeout(() => {
+    if (useTuneOutlines.getState().flash === mine) useTuneOutlines.setState({ outlines: [], flash: 0 });
+  }, FLASH_MS);
 }

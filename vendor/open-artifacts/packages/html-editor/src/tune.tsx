@@ -42,7 +42,7 @@ export function connectTune(chrome: Chrome, desk: Desk): () => void {
     ringed = what && text !== undefined ? { what, text } : null;
     rings.again();
   };
-  const panels = pagePanels({ host: host as typeof host & { text: NonNullable<typeof host.text> }, page, old, ring, kept });
+  const panels = pagePanels({ host: host as typeof host & { text: NonNullable<typeof host.text> }, page, old, ring, reveal: (n) => page.reveal({ n }, { bottom: chrome.layout.get().covered.bottom }), kept });
   /** 宿主每问一次给一份新的：这里留着同一份到它变了为止。 */
   let shelf = host.shelf();
   const listed = () => shelf?.panels ?? [];

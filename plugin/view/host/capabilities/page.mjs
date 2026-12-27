@@ -513,6 +513,32 @@ export function connectPage({
       draw();
     }
 
+    /** 等看得见的那一个画着 `wanted()`、没有在路上的，拿调整面板问的那一块去问。 */
+    async function tuning(wanted, ask) {
+      let late = false;
+      const timer = clock.setTimeout(() => {
+        late = true;
+        stir();
+      }, TUNE_MS);
+      try {
+        for (;;) {
+          const one = front;
+          if (ended || late || off) return null;
+          if (one?.say && !back && !one.asked && !one.unsure && one.text === wanted()) {
+            const { text } = one;
+            const found = await ask((one.tune ??= tuneAsker({ say: (message) => one.say?.(message) })));
+            return one === front && one.text === text ? found : null;
+          }
+          await new Promise((done) => { stirs.push(done); });
+        }
+      } catch (error) {
+        console.warn(`说不出调整面板要问的：${error.message}`);
+        return null;
+      } finally {
+        clock.clearTimeout(timer);
+      }
+    }
+
     const leave = () => {
       handOver();
       starter.leave();
@@ -606,30 +632,9 @@ export function connectPage({
        * 从 `from` 换到 `to` 里的随便哪一份（都是整份文字），动到的是画面上现在看得见的哪几样：编号，照 `from` 数的。
        * 等画面换到该有的那一份才问；没有在跑的、问着的时候画面又换了、等了 TUNE_MS 是 null。不报错。
        */
-      async touched(from, to) {
-        let late = false;
-        const timer = clock.setTimeout(() => {
-          late = true;
-          stir();
-        }, TUNE_MS);
-        try {
-          for (;;) {
-            const one = front;
-            if (ended || late || off) return null;
-            if (one?.say && !back && !one.asked && !one.unsure && one.text === goal()) {
-              const { text } = one;
-              const found = await (one.tune ??= tuneAsker({ say: (message) => one.say?.(message) })).touched(from, to);
-              return one === front && one.text === text ? found : null;
-            }
-            await new Promise((done) => { stirs.push(done); });
-          }
-        } catch (error) {
-          console.warn(`说不出动了网页的哪几处：${error.message}`);
-          return null;
-        } finally {
-          clock.clearTimeout(timer);
-        }
-      },
+      touched: (from, to) => tuning(goal, (asker) => asker.touched(from, to)),
+      /** 画着 `text` 时页面有什么毛病（runtime 的 PageFlaws）；画的不是它就等一等，说不出来是 null。不报错。 */
+      flaws: (text) => tuning(() => text, (asker) => asker.flaws()),
       hand: {
         /** 一直算数的一句（InsideHears 里的 marks、select、follow、skin、listen、point 这些）：现在就说，整页重来以后再说一遍。
          *  `what` 是那句话，或 (shown) => 那句话：编号跟着文字走的给函数，画面换了一份就重算，变了才说。null 是以后不用再说。 */

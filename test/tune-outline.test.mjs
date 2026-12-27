@@ -211,7 +211,7 @@ test('网页：停上去问框里选中了哪几样，画上了才问；移开�
       ],
       compute: "function (inputs, artifact, kit) { return [kit.set('.card', 'padding', inputs.pad), kit.set('.card', 'color', inputs.ink)]; }",
     }],
-    frame: { said: (ask, text) => (asked.push([ask.picks, /padding:(\d+)/.exec(text)[1]]), [answer]) },
+    frame: { said: (ask, text) => ('flaws' in ask ? null : asked.push([ask.picks, /padding:(\d+)/.exec(text)[1]]) && [answer]) },
   });
   const page = await env.open();
   const panel = page.panel();

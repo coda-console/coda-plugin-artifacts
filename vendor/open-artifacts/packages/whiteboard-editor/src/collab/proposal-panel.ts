@@ -38,9 +38,9 @@
 
 import { create } from 'zustand';
 import type { PanelShelf, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
-import { adoptedElsewhere, adoptionBook, defaultsOf, delay, goneFrom, overtake, panelStore, ProposalPanel, restOf, sameJson, watchRevoked, type PanelState, type ProposalFormat, type Start, type Step } from '@openartifactsai/editor-kit/proposals';
+import { adoptedElsewhere, adoptionBook, defaultsOf, delay, goneFrom, overtake, panelStore, ProposalPanel, restOf, sameJson, watchRevoked, type PanelState, type ProposalFormat, type Start, type Step, type Trouble } from '@openartifactsai/editor-kit/proposals';
 import { whenSteady, type Room } from '@openartifactsai/editor-kit/tune/arrive';
-import { canonicalValuesEqual, elementBounds, settleDocuments, unionBounds, type BoardElement, type Box, type DocumentMap, type DocumentValue, type ElementMeasure } from '@openartifactsai/whiteboard-core';
+import { ANCHOR_KIND_LABELS, anchorTitle, canonicalValuesEqual, elementBounds, settleDocuments, unionBounds, type BoardElement, type Box, type DocumentMap, type DocumentValue, type ElementId, type ElementMeasure } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { anchorPlace, threadAnchor } from './comment-places.ts';
 import { maybeSession } from '../services/session.ts';
@@ -55,7 +55,7 @@ import { lookingBack } from '../state/looking-back.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { clearPreview, showPreview, useShownBoard } from '../state/shown-board.ts';
-import { drawOutlines } from './tune-outlines.ts';
+import { drawOutlines, flashOutlines } from './tune-outlines.ts';
 import { arrangedOn, droppedOf, placesIn, type Arrangement, type Boxes } from './arranged.ts';
 
 export { defaultsOf, sameJson, type PanelState };
@@ -217,6 +217,20 @@ function measureThen(then: BoardElement): ElementMeasure | undefined {
   return there && sameSize(there, then) ? currentMeasures().get(then.id) : measureUnseen(then);
 }
 
+/** What the person knows an element by. */
+function called(id: string): string {
+  const element = useShownBoard.getState().byId.get(id as ElementId);
+  const [words, kind] = element ? [[...anchorTitle(element)], ANCHOR_KIND_LABELS[element.type]] : [[], ''];
+  return words.join('') === kind ? kind : `「${words.slice(0, 10).join('')}${words.length > 10 ? '…' : ''}」`;
+}
+
+/** What lies on what, and what left its section, as it is drawn right now. */
+async function troubles(changes: ProposalChanges, now: ProposalArtifact): Promise<Trouble[]> {
+  const drawn = boxesOf(useShownBoard.getState().board.content.elements, shownMeasures());
+  const found = (await capability?.troubles(now, changes, drawn)) ?? [];
+  return found.map(({ kind, at }) => ({ words: kind === 'out' ? `${called(at[0]!)}跑出了${called(at[1]!)}` : `${called(at[0]!)}和${called(at[1]!)}压住了`, at }));
+}
+
 /** The board as {@link ProposalPanel} sees it; `owner` is whose preview it draws. */
 function boardFormat(owner: object): ProposalFormat<Adoption> {
   return {
@@ -239,6 +253,7 @@ function boardFormat(owner: object): ProposalFormat<Adoption> {
     show: (changes) => showPreview(owner, new Map(Object.entries(changes)) as ReadonlyMap<string, DocumentValue | null>),
     clear: () => clearPreview(owner),
     outline: (what) => drawOutlines(what, measureThen),
+    troubles,
     settleEdits: async () => (await syncForProposals()?.settle()) ?? false,
     caughtUp: () => syncForProposals()?.caughtUp() ?? false,
     theirs: () => syncForProposals()?.theirs() ?? 0,
@@ -282,7 +297,7 @@ function probesOf({ controls, presets = [] }: Proposal): ProposalInputs[] {
 function panelFormat(id: string): ProposalFormat<Adoption> {
   const format = boardFormat({});
   const seen = (artifact: ProposalArtifact | null): ProposalArtifact | null => artifact && arrangedOn(artifact, arrangements.get(id));
-  return { ...format, now: () => seen(format.now()), last: () => seen(format.last()) };
+  return { ...format, now: () => seen(format.now()), last: () => seen(format.last()), seek };
 }
 
 /** What a drag starts from: the board as drawn then, and as it really was. */
@@ -638,6 +653,16 @@ function moveView(to: Camera): void {
   if (sameCamera(own?.to ?? camera, to)) return;
   moved = { from: own?.from ?? camera, base: own?.base ?? camera, to };
   glideTo(to);
+}
+
+/** Goes to where `trouble` is, and outlines it for a moment. */
+function seek({ at }: Trouble): void {
+  const { byId } = useShownBoard.getState();
+  const found = at.flatMap((id) => byId.get(id as ElementId) ?? []);
+  const area = unionBounds(found.flatMap((element) => elementBounds(element, shownMeasures()) ?? []));
+  if (!area) return;
+  moveView(brought(area, useCamera.getState().camera, surfaceNow()));
+  flashOutlines(found);
 }
 
 /** Stops the view where it is, should it be on its way. */

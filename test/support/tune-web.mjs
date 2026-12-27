@@ -207,15 +207,17 @@ export async function webPage(t, { content, panels, frame = {}, options }) {
       trial: view.trial,
       fits: view.fits,
       touched: view.touched,
+      flaws: view.flaws,
       on(kind, listener) {
         if (kind === 'file') return page.capability.onFile(listener);
         states.add(listener);
         return () => states.delete(listener);
       },
     };
+    const reveals = []; // 叫滚过去的
     const rings = []; // 叫描的每一次，和那时画着的是哪一份
     const host = { ...proposals.capability, text: textProposals(format.words) };
-    const shelf = pagePanels({ host, page: surface, old, kept, ring: (what) => rings.push(what && { ...what, text: seen() }) });
+    const shelf = pagePanels({ host, page: surface, old, kept, reveal: async (n) => reveals.push(n), ring: (what) => rings.push(what && { ...what, text: seen() }) });
 
     let shut = false;
     const leave = async () => {
@@ -247,6 +249,7 @@ export async function webPage(t, { content, panels, frame = {}, options }) {
       /** 看得见的画面依次画过的字。 */
       drawn,
       rings,
+      reveals,
       started: () => started,
       /** 开第几块面板。 */
       panel: (n = 0) => shelf.open(made[n].proposal),

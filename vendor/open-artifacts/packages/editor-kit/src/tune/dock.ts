@@ -32,6 +32,8 @@ export interface DockPanel {
   name?(control: string | null, tap?: boolean): void;
   /** 接着的那次 `set`、`preset` 是手指点出来的：画出来以后亮一下差在哪。 */
   tapped?(): void;
+  /** 去看这样拨出的毛病在哪。 */
+  seek?(): void;
   /** 眼前这一会儿要说的几句。 */
   asides?(): Asides | undefined;
   adopt(): void;
@@ -91,6 +93,7 @@ export interface TuneDock {
   peek(inputs: ProposalInputs | null): void;
   name(control: string | null, tap?: boolean): void;
   tapped(): void;
+  seek(): void;
   adopt(): void;
   reset(): void;
   redo(): void;
@@ -299,6 +302,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
     peek: (inputs) => opened?.panel.peek?.(inputs),
     name: (control, tap) => opened?.panel.name?.(control, tap),
     tapped: () => opened?.panel.tapped?.(),
+    seek: () => opened?.panel.seek?.(),
     hold(on) {
       if (!opened || held === on) return;
       held = on;

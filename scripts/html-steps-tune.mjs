@@ -310,6 +310,42 @@ export function steps(h) {
       },
     },
     {
+      id: 'tune-trouble', title: '拨完当场提醒：页面比屏幕宽了、有字被切掉了各说一句，点「看看」露出来描一下；放回去就没；本来就切着的不说',
+      async run() {
+        const name = await h.open();
+        await h.artifact('propose', { file: name, at: '立即报名', say: '试试', title: '卡片大小', controls: [
+          { id: 'wide', kind: 'choice', label: '宽', options: [{ value: 'auto', label: '原样' }, { value: '1800px', label: '很宽' }], value: 'auto' },
+          { id: 'low', kind: 'choice', label: '高', options: [{ value: 'none', label: '不限' }, { value: '30px', label: '压扁' }], value: 'none' },
+        ], compute: `(inputs, artifact, kit) => [
+          ...(inputs.wide === 'auto' ? [] : [kit.set('.card', 'width', inputs.wide)]),
+          ...(inputs.low === 'none' ? [] : [kit.set('.card', 'height', inputs.low), kit.set('.card', 'overflow', 'hidden')]),
+        ].flat()` });
+        await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
+        await inside('void (window.mine = 1)');
+        await openPanel();
+        const line = async () => (await h.each('.cds-tune-trouble', '(node) => node.querySelector("span")?.textContent ?? ""')).join('');
+        const says = async (wanted) => {
+          let now;
+          await until(wanted || '没有提醒', async () => (now = await line()) === wanted, 5000).catch(() => { throw new Error(`「${wanted}」：${now}`); });
+        };
+        const ringed = () => run("(__rig.sent.marks?.marks ?? []).filter((mark) => mark.tone === 'tuned-changed-flash').map((mark) => mark.at.n)");
+        const classOf = (n) => inside(`document.querySelector('[data-coda-n="${n}"]')?.className`);
+        await h.click('.cds-tune-segment', '很宽');
+        await says('这样拨，页面比屏幕宽了');
+        await h.shot('页面比屏幕宽了');
+        await h.click('.cds-tune-link', '看看');
+        const [n] = await until('描一下', async () => { const at = await ringed(); return at.length > 0 && at; });
+        assert.equal(await classOf(n), 'card');
+        await h.click('.cds-tune-segment', '原样');
+        await says('');
+        await h.click('.cds-tune-segment', '压扁');
+        await until('字被切掉了', async () => (await line()).startsWith('这样拨，有字被切掉了'));
+        await h.click('.cds-tune-segment', '不限');
+        await says('');
+        assert.equal(await inside('window.mine'), 1, '网页没重来');
+      },
+    },
+    {
       id: 'tune-adopt', title: '采纳：写进去的就是看到的那一份，画面不重来',
       async run() {
         const name = await offered();

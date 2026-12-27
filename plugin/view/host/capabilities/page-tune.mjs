@@ -30,6 +30,11 @@ export function createTuneAsker({ say, tools = load }) {
       const picks = touched(from, to);
       return picks.length === 0 ? [] : (await ask({ picks }))?.[0] ?? null;
     },
+    /** 这会儿页面有什么毛病（runtime 的 PageFlaws）。框撤了、送不进去是 null。 */
+    async flaws() {
+      const said = await ask({ flaws: true });
+      return said && { view: said[0][0], over: said[0][1], wide: said[1], cut: said[2] };
+    },
     /** 框里说的一句，是这里等着的就收下。 */
     hear(message) {
       if (message.kind === 'added') return entered?.(message.ok);

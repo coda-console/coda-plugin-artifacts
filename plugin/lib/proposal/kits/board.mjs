@@ -592,9 +592,15 @@ export function boardKit(artifact) {
       if (write.op === 'delete') delete next[write.path];
       else next[write.path] = write.op === 'set' ? write.data : mergePatch(old, write.patch);
       const now = next[write.path];
-      if (!write.path.startsWith(PREFIX) || !old || !now) continue;
-      // 大小或文字变了的元素，量过的大小跟着换算或作废。
+      if (!write.path.startsWith(PREFIX) || !now) continue;
       const id = write.path.slice(PREFIX.length);
+      // 已经画出来量过了（面板查毛病时给，lib/formats/board-troubles.mjs）：照量的。
+      if (artifact?.drawn?.[id]) {
+        sizes[id] = artifact.drawn[id];
+        continue;
+      }
+      if (!old) continue;
+      // 大小或文字变了的元素，量过的大小跟着换算或作废。
       const seen = measured(id);
       if (!seen || ['w', 'h', 'size', 'text', 'wrap', 'rows', 'cols'].every((key) => same(old[key], now[key]))) continue;
       delete sizes[id];
@@ -716,9 +722,13 @@ export function boardKit(artifact) {
     const state = writes !== undefined && writes.length > 0 ? after(writes) : { element, box, ids };
     const wanted = list === undefined || list === null ? null : new Set(flat(list).map((id) => (state.element(id) ? id : need(id))));
     const pieces = state.ids((data, id) => data.type !== 'arrow' && (wanted === null || wanted.has(id))).map((id) => piece(state, id));
+    // 外框都不碰的不用细算：板子大时几乎都是。
+    const frames = pieces.map((one) => extentOf(titled(one).rect, one.angle));
+    const apart = (a, b) => a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
     const found = [];
     for (let i = 0; i < pieces.length; i += 1) {
       for (let j = i + 1; j < pieces.length; j += 1) {
+        if (apart(frames[i], frames[j])) continue;
         const depth = pairDepth(pieces[i], pieces[j]);
         if (depth > 0.5) found.push({ a: pieces[i].id, b: pieces[j].id, depth: round(depth) });
       }
