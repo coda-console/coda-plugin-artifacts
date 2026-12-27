@@ -19,7 +19,7 @@ export function createForget({ kept, signal, changed, tell }) {
     async run() {
       const back = await undo().catch(() => null);
       if (signal.aborted || back === true) return;
-      if (back === false) tell('后来又清过一次，撤不回来了');
+      if (back === false) tell('撤不回来了，清掉的那一份已经不在了');
       else offer('没撤回来，再点一次', undo);
     },
   });
@@ -28,7 +28,8 @@ export function createForget({ kept, signal, changed, tell }) {
     set(true);
     try {
       const undo = await kept.clear();
-      if (!signal.aborted) offer('网页记住的东西清掉了', undo);
+      if (!signal.aborted && undo) offer('网页记住的东西清掉了', undo);
+      else if (!signal.aborted) tell('网页记住的东西清掉了，这次撤不回来');
     } catch {
       if (!signal.aborted) tell('没清掉，再点一次');
     }

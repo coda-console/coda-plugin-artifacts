@@ -15,6 +15,22 @@ const change = (one, id, part) => one.edit((list) => list.map((element) => (elem
 const MARKS = { 先: (w) => w.path === 'elements/c1' && w.patch?.color === 'blue', 中: (w) => w.path === 'elements/c3' && w.patch?.y === 300, 后: (w) => w.path === 'elements/c1' && w.patch?.color === 'pink' };
 const orderOf = (reached) => Object.fromEntries(Object.entries(MARKS).map(([name, is]) => [name, reached.findIndex((body) => body.writes.some(is))]));
 
+/**
+ * 确定没写进去、交回给编辑器的是哪几处：照规矩它不拦后面的，会落到后面去。
+ * 中间那批在头一批后面排着，等的时间也算在时限里；机器忙得停了半秒，轮到它时已经过了时限，一次没发就交回了。
+ */
+function watchUnsent() {
+  const { db } = globalThis.__adoptPage.session;
+  const real = db.write;
+  const unsent = new Set();
+  db.write = (writes, again) => {
+    const turn = real(writes, again);
+    turn.catch((error) => { if (error.notWritten) for (const { path } of writes) unsent.add(path); });
+    return turn;
+  };
+  return unsent;
+}
+
 async function begin(t) {
   quicken(10);
   t.after(hurry(3000));
@@ -24,7 +40,7 @@ async function begin(t) {
   const one = await page.open();
   await one.quiet();
   wire.start();
-  return { page, wire, one };
+  return { page, wire, one, unsent: watchUnsent() };
 }
 /** 头一批发出去，结果不明地放弃。 */
 async function inDoubt({ page, wire, one }, arrived) {
@@ -40,7 +56,7 @@ async function inDoubt({ page, wire, one }, arrived) {
 /** 人接着改一处并让它马上交（该等的话它自己等着）。 */
 const next = (one, id, part) => (change(one, id, part), void one.doc.flush());
 
-async function ends({ page, wire, one }, arrived) {
+async function ends({ page, wire, one, unsent }, arrived) {
   // 忙和断都发生在网络彻底恢复之前。
   await waitFor(() => (wire.releaseAll(/./), wire.refusals() === 0), '忙和断都碰上了', 40_000);
   wire.open();
@@ -51,7 +67,7 @@ async function ends({ page, wire, one }, arrived) {
   assert.deepEqual([docs['elements/c1'].color, docs['elements/c3'].y], ['pink', 300], '一处都没丢');
   const { 先, 中, 后 } = orderOf(wire.reached());
   if (!arrived) assert.ok(先 >= 0, '头一批补上了');
-  assert.ok(先 <= 中 && 中 <= 后, `到模块的先后：先 ${先}、中 ${中}、后 ${后}`);
+  assert.ok(先 <= 中 && 先 <= 后 && (中 <= 后 || unsent.has('elements/c3')), `到模块的先后：先 ${先}、中 ${中}、后 ${后}`);
 }
 
 const HOWS = {

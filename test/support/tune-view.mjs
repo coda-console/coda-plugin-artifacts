@@ -50,6 +50,8 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
   await activate();
   const pages = new Set();
   const streams = new Set();
+  const reached = new Set(); // 已经到了模块、还没做完的请求
+  const gone = new Set(); // 没了的页（写的时候报的 origin）：真的页面没了，代码也就停了；这里它还在跑，再发的一律不通
   const rules = { refuse: new Set(), lose: new Set(), hold: new Map() };
   const net = {
     calls: [],
@@ -82,7 +84,7 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
     const method = init.method ?? 'GET';
     const body = init.body === undefined ? undefined : JSON.parse(init.body);
     net.calls.push({ method, route, body });
-    if (net.offline) throw new TypeError('Failed to fetch');
+    if (net.offline || gone.has(body?.origin)) throw new TypeError('Failed to fetch');
     if (hit(rules.refuse, route)) return new Response(JSON.stringify({ error: { code: 'unavailable', message: '测试里不通' } }), { status: 503 });
     const go = async () => {
       if (net.offline) throw new TypeError('Failed to fetch');
@@ -90,7 +92,9 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
       if (init.signal?.aborted) controller.abort();
       init.signal?.addEventListener('abort', () => controller.abort(), { once: true });
       if (/\/events(\?|$)/.test(route)) streams.add(controller);
-      const response = await request(mock.services.get('files'), method, `/${route}`, body, { signal: controller.signal });
+      const asked = request(mock.services.get('files'), method, `/${route}`, body, { signal: controller.signal });
+      reached.add(asked);
+      const response = await asked.finally(() => reached.delete(asked));
       if (hit(rules.lose, route)) throw new TypeError('Failed to fetch');
       return response;
     };
@@ -119,7 +123,9 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
     const events = [];
     const { unsent, told, coda } = client.page();
     unsent.opened(id, 's1');
-    const parts = await connectFile({ unsent, limits, id, path: 'feel.tune', session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
+    let left = () => null; // 这一页还没交成的
+    const keep = (file, kind, body) => (kind === 'board' && (left = body), unsent.keep(file, kind, body));
+    const parts = await connectFile({ unsent: { ...unsent, keep }, limits, id, path: 'feel.tune', session: 's1', target: () => 's1', signal: abort.signal, report: (event) => events.push(event), connect: tune.connect, versionText: tune.versionText });
     const caps = Object.fromEntries(tune.capabilities.map((name) => [name, parts[name].capability]));
     const panels = tunePanels(caps.proposals, caps.params);
     const page = {
@@ -135,9 +141,12 @@ export async function tuneView(t, { content = `${JSON.stringify(FEEL, null, 2)}\
       },
       async die() {
         coda.setState = () => {};
+        const prefix = left()?.prefix;
+        if (prefix) gone.add(prefix.slice(0, -1));
         net.offline = true;
         page.close();
         await sleep(5);
+        await Promise.allSettled([...reached]); // 已经到了模块的等它做完，后面别人的改动才真的在它后面
         net.offline = false;
       },
     };

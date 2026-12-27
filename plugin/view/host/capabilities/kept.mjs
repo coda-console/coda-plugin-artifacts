@@ -263,11 +263,12 @@ export function connectKept({ id, view, link = createLink(), rest = REST_MS, lon
       /**
        * 清掉，整页重来。模块不让动、那一本已经换成别的了，会抛错。
        * 回答撤销它的函数：清掉的整份放回去，再重来一次，回答 true。只对这一次清掉有效：别处后来又清过的，什么都不写，回答 false。
+       * 清成了、可是等到准话时那一份已经不在了，回答 null。
        */
       async clear() {
-        const { cleared, stale } = await exchange('clear', () => base.cleared);
+        const { cleared, stale, gone } = await exchange('clear', () => base.cleared);
         if (stale) throw new Error('要清的那一本已经换掉了');
-        return async () => !(await exchange('undo', () => cleared)).stale;
+        return gone ? null : async () => !(await exchange('undo', () => cleared)).stale;
       },
     },
     take(event) {

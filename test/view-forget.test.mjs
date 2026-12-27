@@ -29,6 +29,13 @@ test('记着东西才有这一行；点着的时候再点没用；清掉了说�
   assert.equal(one.watchers.size, 0);
 });
 
+test('清掉了、可是撤不回来了（kept.clear 回答 null）：说清楚，不带「撤销」', async () => {
+  const one = desk(async () => { one.set(false); return null; });
+  one.set(true);
+  await one.forget.row().go();
+  assert.deepEqual([one.said, one.forget.row()], [[['网页记住的东西清掉了，这次撤不回来']], undefined]);
+});
+
 test('没清成：说一声，那一行还在、还能点', async () => {
   const one = desk(async () => { throw new Error('连不上'); });
   one.set(true);
@@ -44,7 +51,7 @@ test('撤销：撤不回来的说一句；没撤成的带着「撤销」再说�
   await one.said[0][1].run();
   assert.deepEqual([one.said[1][0], one.said[1][1].label], ['没撤回来，再点一次', '撤销']);
   await one.said[1][1].run();
-  assert.deepEqual(one.said[2], ['后来又清过一次，撤不回来了']);
+  assert.deepEqual(one.said[2], ['撤不回来了，清掉的那一份已经不在了']);
   answers.push(async () => false);
   one.stop.abort();
   await one.said[0][1].run();
