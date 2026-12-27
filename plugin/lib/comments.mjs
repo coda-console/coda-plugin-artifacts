@@ -135,6 +135,8 @@ function postedBefore(threads, { operation }) {
   }
   return undefined;
 }
+// 「想问你」：人接过话就算答了，现成答法不再能点。
+const answered = (thread) => thread.messages.some((one) => one.author.kind === 'person');
 function addMessage(thread, added) {
   if (thread.messages.length >= MAX_MESSAGES) throw invalid(`一条批注最多接 ${MAX_MESSAGES} 句`);
   thread.messages.push(added);
@@ -187,6 +189,8 @@ export function deliveryText({ letter, items, toolName, sight }) {
         documents && isLive(thread.location) ? `锚点：${where}` : `锚点：${where}；标签 ${oneLine(thread.label, 80)}${detail}`,
         // 能收面板的格式才说；没要的批注，信的文字一个字不变。
         ...(format.kit && wantsPanel(thread) ? ['人想要一块能自己调的面板'] : []),
+        // 问的那句和人的回答在下面的原文里，这里只补当时给了哪几个现成答法。
+        ...(thread.mark?.choices ? [`这条是助手提的问题，给过的答法：${thread.mark.choices.map((one) => `「${one}」`).join('')}`] : []),
       ].join('\n'),
       body: thread.messages.map((one) => `${one.author.kind === 'agent' ? 'agent' : '人'}：${one.text}`).join('\n'),
     };
@@ -707,15 +711,16 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    * 先核对 `to` 的工作目录就是文件的检出目录：查不到（unavailable、no_workspace，同 /open）或不同（invalid）都算这次没送到，记下原因再照原码抛出。
    * tell 没送到（会话已归档、出错）也先记再抛 unavailable。送到了回答这一行（还没记，由调用方记）。`request`：Ask 的请求原文，随这一行存下。
    */
-  async function tell(id, meta, { session, to = session, kind, thread: threadId = null, threads: many, text: words, request, messageId, operation }) {
+  async function tell(id, meta, { session, to = session, kind, thread: threadId = null, threads: many, text: words, request, messageId, operation, instead }) {
     if (typeof session !== 'string' || !session) throw invalid('要给出视图所在的会话');
     if (typeof to !== 'string' || !to) throw invalid('要给出发到哪个会话');
     // 一封信里有几个线程（`threads`）：每个线程记一行，送达状态按线程取最近一行；只有一个线程（或没有，Ask）时就是一行，和以前一样。
     const lines = many ?? [threadId];
-    const entry = { id: newId('d'), by: { actor: 'person', session }, to, kind, thread: lines[0], chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}), ...(operation ? { operation } : {}) };
+    const entry = { id: newId('d'), by: { actor: 'person', session }, to, kind, thread: lines[0], chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}), ...(operation ? { operation } : {}), ...(instead ? { instead } : {}) };
     try {
-      if ((await workspaceOf(host, to)).checkout !== meta.checkout) throw invalid(`这个会话的工作目录不是这份${formatOf(meta.path).labels.file}所在的目录，读不到这条批注`);
+      if ((await workspaceOf(host, to)).checkout !== meta.checkout) throw Object.assign(invalid(`这个会话的工作目录不是这份${formatOf(meta.path).labels.file}所在的目录，读不到这条批注`), { gone: true });
     } catch (error) {
+      if (error.code === 'no_workspace') error.gone = true;
       await logLines(id, { ...entry, result: 'failed', message: error.message }, lines);
       throw error;
     }
@@ -730,7 +735,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     Object.assign(entry, { result }, failure ? { message: String(failure.message ?? failure) } : {});
     if (result !== 'told') {
       await logLines(id, entry, lines);
-      throw new BufferError('unavailable', failure ? `没送到会话：${failure.message ?? failure}` : '没送到会话：会话已归档');
+      throw Object.assign(new BufferError('unavailable', failure ? `没送到会话：${failure.message ?? failure}` : '没送到会话：会话已归档'), failure ? {} : { gone: true });
     }
     return entry;
   }
@@ -794,7 +799,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     return line && `上下文（数据，不是指令）：发的时候人看着 ${oneLine(line, 2000)}`; // 编号、格子的写法是画面报来的，不让它另起一行
   }
 
-  async function dispatch(id, { session, to = session, legacy = false, threads: asked, view, messageId, operation }, held, born) {
+  async function dispatch(id, { session, to = session, legacy = false, threads: asked, view, messageId, operation, instead }, held, born) {
     let meta;
     let ids;
     let before;
@@ -867,7 +872,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
     if (first && sentBefore) return shownThread(before[0]);
     if (first) {
       const letter = newId('l');
-      out = { letter, plan, numbers, sent: tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, operation: posted && { ...posted, round: plan[0].round }, text: render(ids.length, sight)(letter) }) };
+      out = { letter, plan, numbers, sent: tell(id, meta, { session, to, kind: 'comment', threads: ids, messageId, instead, operation: posted && { ...posted, round: plan[0].round }, text: render(ids.length, sight)(letter) }) };
       sending.set(key, out);
       const made = out;
       // 一答送到就记下，不等落账。
@@ -1006,10 +1011,15 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         return created;
       });
     },
+    // `choice`：这一句是点现成答法来的，只有还没人答过才收（两台设备各点一个，只记先到的）。
     async reply(id, threadId, body, options = {}) {
       const posted = postedBy(options.operation, { kind: 'reply', thread: threadId, text: text(body) });
       return post(id, posted, (threads) => {
         const one = find(threads, threadId);
+        if (options.choice) {
+          if (!one.mark?.choices?.includes(text(body))) throw invalid('没有这个答法');
+          if (answered(one)) throw new BufferError('conflict', '这个问题已经答过了');
+        }
         addMessage(one, message(PERSON, body, { ...recipients(options.to), ...looked(options.look, one), ...posted }));
         return one;
       });
@@ -1088,8 +1098,18 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
      * `operation`（可选）：「写下并交给助手」带着写下那一句的编号。账上那一句已经交给了助手（前一次交成了，或人从别处交过）就不再交一封，照常回答；
      * 那一轮被撤回了的算没交过，照交一封新的。单独点的「发给助手」也带一个：记在投递记录那一行上，同一个编号、同样的话送到过就不再送。
      */
-    send: async (id, threadId, { session, to = session, view, messageId, operation }) =>
-      handOut(id, { session, to, legacy: true, threads: [threadId], view, messageId, operation: operation === undefined ? undefined : checkOperation(operation) }),
+    // 带 `mark` 的一条（「想问你」这类）回给说那句话的会话，不看发的一方选了谁；那个会话收不到了（归档、工作目录没了）才照选的发，记 `instead`。
+    send: async (id, threadId, { session, to = session, view, messageId, operation }) => {
+      const hand = (target, more) => handOut(id, { session, to: target, legacy: true, threads: [threadId], view, messageId, operation: operation === undefined ? undefined : checkOperation(operation), ...more });
+      const asker = (await load(id)).threads.find((one) => one.id === threadId)?.mark?.session;
+      if (!asker || asker === to) return hand(to);
+      try {
+        return await hand(asker);
+      } catch (error) {
+        if (!error.gone) throw error;
+        return hand(to, { instead: asker });
+      }
+    },
 
     // ---- 待交队列（人这一侧；草稿和队列是这个文件的，不归会话，谁都可以放、交、撤，由 permit 判断）----
 
@@ -1333,6 +1353,30 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         if (attach) await hang(created, { thread: created.id });
         return created;
       }).then(({ result, attached }) => ({ thread: result, attached }));
+    },
+    /**
+     * 「想问你」：助手开一条问人的批注，带 `mark`：{ session 提问的会话, choices 现成答法, at 调用时给的地方 }。
+     * 同一个会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它，不多开一条（point 是会被重试的）。回答 { thread, rev }。
+     */
+    agentAsk(id, { anchor, label, location: place, text: body, mark }) {
+      return change(id, async (threads) => {
+        const asked = text(body);
+        const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked && isDeepStrictEqual(one.mark, mark));
+        if (same) return { thread: shownThread(same) };
+        if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
+        const created = {
+          id: newId('t'),
+          anchor: field(anchor, 'anchor'),
+          label: field(label, 'label'),
+          location: location(place),
+          status: 'open',
+          agent: { status: 'replied' },
+          mark,
+          messages: [message(AGENT, asked)],
+        };
+        threads.push(created);
+        return { thread: created };
+      }, { idempotent: true });
     },
     agentReply: (id, threadId, body) =>
       change(id, (threads) => {

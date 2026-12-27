@@ -75,12 +75,12 @@ export function sightOf(view) {
 }
 
 /** 助手配的那一小句：只当文字，换行和连着的空白压成一个空格；太长的拒绝，不截断。 */
-export function sayOf(value) {
+export function sayOf(value, most = MAX_SAY) {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string') throw new BufferError('invalid', 'say 应为一小句文字');
   const text = value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
   const { length } = [...text];
-  if (length > MAX_SAY) throw new BufferError('invalid', `say 最多 ${MAX_SAY} 字，现在 ${length} 字。写短一点，细说的放在回复里；这次没亮`);
+  if (length > most) throw new BufferError('invalid', `say 最多 ${most} 字，现在 ${length} 字。写短一点，细说的放在回复里；这次没亮`);
   return text || null;
 }
 

@@ -5,7 +5,7 @@ import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
-import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partCell, partText, textParts, toStoredElement, partLayer, drawingLayerName, elementLayers, layerDrawn, layerPart } from '../oa/board-core.mjs';
+import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partCell, partText, textParts, toStoredElement, partLayer, drawingLayerName, elementLayers, layerDrawn, layerPart, areaAnchorFor, areaCommentLabel, commentAreaCover } from '../oa/board-core.mjs';
 import { boardWorking } from './board-working.mjs';
 import { fits, saidBefore } from '../text/anchor.mjs';
 import { anchorIn, changeOf, drift } from '../text/drift.mjs';
@@ -352,6 +352,17 @@ export const boardFormat = Object.freeze({
    * location.picked），图钉在它们围成的区域上，删掉其中几个还锚着剩下的。location.ids 带上全部元素：锚点提示和知会里的描述读它。
    * 只给一个、写成 `<元素>/layers/<层>` 的：指着图里的那一层（见 layerSpot）。
    */
+  /** 一块空地 { x, y, w, h } 上的批注锚，写法同画面上拖出来的区域批注。 */
+  anchorForArea({ x, y, w, h }, documents) {
+    const elements = [...documents].filter(([path]) => elementId(path) !== null).map(([path, data]) => normalizedElement(elementId(path), data));
+    const cover = commentAreaCover({ x, y, w, h }, elements);
+    return {
+      anchor: encodeCommentAnchor(areaAnchorFor({ x, y, w, h }, 1, cover)),
+      label: areaCommentLabel(cover, '区域'),
+      location: { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h), ids: cover.items.slice(0, 50).map((element) => element.id) },
+    };
+  },
+
   anchorFor(asked, documents) {
     const layer = asked.length === 1 ? layerSpot(asked[0], documents) : undefined;
     if (layer !== undefined) return layer;
