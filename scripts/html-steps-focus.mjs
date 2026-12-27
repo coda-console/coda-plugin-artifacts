@@ -10,7 +10,7 @@ const EDGE = '[data-ca-pointed] .ca-point-edge';
 
 export function steps(h) {
   const { run, inside, until, each, sleep, IOS, DESK } = h;
-  const { pointAt, choose, card, markSpot, pressMark, POINT, WORDS } = talking(h);
+  const { pointAt, choose, card, eye, markSpot, pressMark, POINT, WORDS } = talking(h);
   const ask = async (name) => (await h.artifact('focus', { file: name })).open[0] ?? {};
   const point = (name, at, say) => h.artifact('point', { file: name, at, ...(say ? { say } : {}) });
   const lineOf = (text, words) => text.slice(0, text.indexOf(words)).split('\n').length;
@@ -160,6 +160,7 @@ export function steps(h) {
         await until('连上了', async () => (await ask(name)).seeing);
         const asked = await h.artifact('point', { file: name, at: '立即报名', say: '这个按钮还要留着吗？', choices: ['留着', '删掉'] });
         assert.ok(asked.thread, JSON.stringify(asked));
+        await eye('显示'); // 网页上批注标记默认藏着，「想问你」也归眼睛管
         const pin = await markSpot('#cta');
         await until('图钉里是问号', async () => (await purple(pin)) > 150);
         await pressMark('#cta');
@@ -177,6 +178,7 @@ export function steps(h) {
         await h.key('Escape');
         await until('收起气泡', async () => (await card()).length === 0);
         await until('答过了换回平常的标记', async () => (await purple(pin)) < 10);
+        await eye('隐藏'); // 这个开关记得住，还给后面的步骤
       },
     },
     {
