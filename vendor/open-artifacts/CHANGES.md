@@ -1549,7 +1549,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `runtime/src/capabilities.ts` | 指向和虚框带 `session`、虚框带 `anchor`；`CommentCreate.mark`，`CommentThread.mark` 多 `id`。 |
 | `editor-kit/src/focus/{pointed,working,styles}.ts` | 那句话从一块字改成按钮（`sayButton`），点了发 `ca-reply-mark`。点它不算「点了别处」。 |
-| `editor-kit/src/collab/comments.ts` | 接 `ca-reply-mark`：回过的打开，没回过的起草稿并记下回的是哪一句；适配器可给 `marked`。 |
+| `editor-kit/src/collab/comments.ts` | 接 `ca-reply-mark`：回过的打开，没回过的起草稿；适配器可给 `marked`。回的是哪一句记在草稿那一条上（`Draft.mark`，跟着存下），一处、一个对象各留各的，发给开头时的那个；`setDraft` 带记号、`resumeDraft` 照图钉接着写。现成答法撞上已处理的：说模块那一句，清单重取，不重新打开。 |
 | `editor-kit/src/collab/CommentViews.tsx`、`cds/comment-composer.tsx` | 这种草稿上面写着那句话（折行），下面一行「回给说这句话的会话」，没有「先记下」。 |
 | `editor-kit/src/collab/{CommentViews.tsx,cds/comments.css}` | 「想问你」的问号和答法边框用助手那种紫，和两种框、那两句话一个颜色（之前是强调色蓝）。 |
 | `whiteboard-editor/src/collab/{comments,comment-places,CommentPins}.ts(x)` | `marked`：落点当草稿，记下这会儿的位置（那样东西删了框子不跟着没）；虚框里不再套批注自己的框（`framed`）；回话时藏着的标记回来。 |

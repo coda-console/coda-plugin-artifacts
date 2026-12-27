@@ -194,7 +194,7 @@ function Panel<A>({ comments, agent, top, bottom, fill, words, note, lost, embed
       {/* 矮的地方（手机上半屏、键盘上来）：列表至少露两行，挤不下的整块一起滚。 */}
       <div className={cn('flex min-h-0 flex-col overflow-y-auto', embedded ? 'flex-auto' : fill && 'flex-1')} style={{ padding: '0 8px 8px', ...(rows.open.length + stranded.length > 0 ? { minHeight: rows.open.length + stranded.length > 1 ? 96 : 52 } : {}) }}>
         {stranded.map((one) => (
-          <StrandedRow key={comments.adapter.serialize(one.anchor)} comments={comments} draft={one} />
+          <StrandedRow key={JSON.stringify([comments.adapter.serialize(one.anchor), one.mark?.id, one.mark?.say])} comments={comments} draft={one} />
         ))}
         {rows.open.map(row)}
         {rows.open.length === 0 && stranded.length === 0 ? (
@@ -240,7 +240,7 @@ function Row({ row, current, onClick }: { row: ListRow; current: boolean; onClic
 
 function StrandedRow<A>({ comments, draft }: { comments: CommentsController<A>; draft: Draft<A> }): ReactNode {
   return (
-    <button type="button" className="cds-talk-row" data-comment-draft="" data-goto="" data-ca-keep="" onClick={() => comments.store.getState().setDraft(draft.anchor)}>
+    <button type="button" className="cds-talk-row" data-comment-draft="" data-goto="" data-ca-keep="" onClick={() => comments.store.getState().setDraft(draft.anchor, draft.mark)}>
       <span className="cds-talk-row-where">草稿 · {comments.labelOf(draft.anchor)}</span>
       <span className="cds-talk-row-text">{draft.text}</span>
     </button>

@@ -239,8 +239,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   const marking = page.marks('talk', {
     draw,
     press(id) {
-      const { active, setActive, setDraft } = store.getState();
-      if (id.startsWith(DRAFT)) setDraft(id.slice(DRAFT.length));
+      const { active, setActive, resumeDraft } = store.getState();
+      if (id.startsWith(DRAFT)) resumeDraft(id.slice(DRAFT.length));
       else setActive(active === id ? null : id);
     },
   });

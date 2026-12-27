@@ -193,15 +193,15 @@ export interface CommentsState<A> {
   activeByItself: boolean;
   /** A thread being written (its anchor chosen, no message yet). */
   draft: A | null;
+  /** Coda Artifacts: the sentence on the page the comment being written replies to; `null`: a plain comment. */
+  draftMark: Mark | null;
   /** Show resolved threads (pins and list). */
   showResolved: boolean;
   /**
-   * Coda Artifacts: words of new comments not sent yet, one per place, the one written last at the end. They change
-   * only by typing there, and go only when that place's comment is saved.
+   * Coda Artifacts: words of new comments not sent yet, one per place and per {@link Draft.mark}, the one written last
+   * at the end. They change only by typing there, and go only when their comment is saved.
    */
   drafts: readonly Draft<A>[];
-  /** Coda Artifacts: which drafts (by serialized anchor) reply to a sentence on the page. Not kept across reloads. */
-  marks: Readonly<Record<string, NonNullable<CommentCreate['mark']>>>;
   /** Each thread's reply box, when it has words. */
   replies: Record<string, string>;
   /** Coda Artifacts: the numbers of the replies already sent once ({@link Draft.operation}), by thread. */
@@ -230,7 +230,10 @@ export interface CommentsState<A> {
   setOn(on: boolean): void;
   setListOpen(open: boolean): void;
   setActive(id: string | null): void;
-  setDraft(draft: A | null): void;
+  /** Coda Artifacts: with `mark`, the comment being written replies to that sentence; without, it is a plain one. */
+  setDraft(draft: A | null, mark?: Mark | null): void;
+  /** Coda Artifacts: opens the words kept at this place (the ones written last), whomever they were for. */
+  resumeDraft(anchor: A): void;
   /** Changes the anchor of the comment being written, keeping its words. */
   resizeDraft(anchor: A): void;
   setShowResolved(show: boolean): void;
@@ -254,7 +257,21 @@ export interface Draft<A> {
    * answer was lost and does not write it twice. Other words are another draft: they get a number of their own.
    */
   operation?: string;
+  /** Coda Artifacts: the sentence on the page these words reply to. None: a plain comment. */
+  mark?: Mark;
 }
+
+/** Coda Artifacts: a sentence of an agent's on the page: replying to it goes to the session that said it. */
+export type Mark = NonNullable<CommentCreate['mark']>;
+
+/** Coda Artifacts: whether two drafts at one place are the same one: both plain, or for the same sentence. */
+export const sameMark = (a: Mark | null | undefined, b: Mark | null | undefined): boolean =>
+  a && b ? a.id === b.id && a.session === b.session && a.say === b.say : !a && !b;
+
+const isMark = (value: unknown): value is Mark => {
+  const mark = value as Partial<Mark> | null;
+  return typeof mark?.id === 'string' && typeof mark.session === 'string' && (mark.say === undefined || typeof mark.say === 'string');
+};
 
 /** A message whose edit box is open: its thread and itself. */
 export interface Editing {
@@ -313,7 +330,10 @@ function readKept<A>(text: string | null): Kept<A> {
   const words = (value: unknown): value is string => typeof value === 'string' && value !== '';
   const entries = (value: unknown): [string, unknown][] => (value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : []);
   if (Array.isArray(found.drafts)) {
-    out.drafts = found.drafts.filter((one): one is Draft<A> => Boolean(one) && one.anchor !== undefined && one.anchor !== null && words(one.text));
+    out.drafts = found.drafts
+      .filter((one): one is Draft<A> => Boolean(one) && one.anchor !== undefined && one.anchor !== null && words(one.text))
+      // Coda Artifacts: a mark that cannot be read leaves plain words.
+      .map(({ mark, ...one }) => (isMark(mark) ? { ...one, mark } : one) as Draft<A>);
   }
   for (const [thread, value] of entries(found.replies)) if (words(value)) out.replies[thread] = value;
   for (const [thread, value] of entries(found.replyOperations)) if (words(value) && thread in out.replies) out.replyOperations[thread] = value;
@@ -372,8 +392,12 @@ export interface CommentsController<A> {
   isWholeAnchor(anchor: A): boolean;
   /** Opens the composer for a comment on the whole artifact. */
   composeWhole(): void;
-  /** Where in `drafts` the words of the new comment at `anchor` are (-1: there are none). */
+  /** Where in `drafts` the first words kept at this place are (-1: there are none), whomever they are for. */
   draftIndex(drafts: readonly Draft<A>[], anchor: A): number;
+  /** Coda Artifacts: the sentence a comment written at `anchor` now replies to (`null`: none). */
+  markOf(state: Pick<CommentsState<A>, 'draft' | 'draftMark'>, anchor: A): Mark | null;
+  /** Coda Artifacts: where in `drafts` the words that box shows are (-1: there are none). */
+  wordsIndex(state: Pick<CommentsState<A>, 'draft' | 'draftMark' | 'drafts'>, anchor: A): number;
   /** Sends threads and requests to the session `id` from now on. */
   chooseRecipient(id: string): void;
   labelOf(anchor: A): string;
@@ -489,6 +513,15 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     const exact = drafts.findIndex((one) => adapter.serialize(one.anchor) === key);
     return exact >= 0 || !adapter.same ? exact : drafts.findIndex((one) => adapter.same!(one.anchor, anchor));
   };
+  /** Coda Artifacts: {@link draftIndex}, among the words for that sentence (or the plain ones) only. */
+  const indexOf = (drafts: readonly Draft<A>[], anchor: A, mark: Mark | null): number => {
+    const theirs = drafts.filter((one) => sameMark(one.mark, mark));
+    const at = draftIndex(theirs, anchor);
+    return at < 0 ? -1 : drafts.indexOf(theirs[at]!);
+  };
+  /** The sentence the words at this anchor are for: the open comment's, when it is this place; else they are plain. */
+  const markOf = (state: Pick<CommentsState<A>, 'draft' | 'draftMark'>, anchor: A): Mark | null =>
+    state.draft !== null && draftIndex([{ anchor: state.draft, text: '' }], anchor) === 0 ? state.draftMark : null;
   const without = <T,>(record: Record<string, T>, key: string): Record<string, T> => {
     const { [key]: _, ...rest } = record;
     return rest;
@@ -504,9 +537,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     active: null,
     activeByItself: false,
     draft: null,
+    draftMark: null,
     showResolved: false,
     drafts: [],
-    marks: {},
     replies: {},
     replyOperations: {},
     edits: {},
@@ -519,7 +552,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     self: null,
     statusChange: null,
     setOn(on) {
-      set({ on, draft: null });
+      set({ on, draft: null, draftMark: null });
       adapter.onModeChange?.(on);
     },
     setListOpen(listOpen) {
@@ -529,39 +562,44 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     },
     setActive(active) {
       const { editing } = get();
-      set({ active, activeByItself: false, draft: null, gone: null, editing: editing && editing.thread === active ? editing : null });
+      set({ active, activeByItself: false, draft: null, draftMark: null, gone: null, editing: editing && editing.thread === active ? editing : null });
     },
     resizeDraft(anchor) {
-      const { draft, drafts } = get();
+      const { draft, draftMark, drafts } = get();
       if (draft === null) return;
-      const from = draftIndex(drafts, draft);
-      const to = draftIndex(drafts, anchor);
+      const from = indexOf(drafts, draft, draftMark);
+      const to = indexOf(drafts, anchor, draftMark);
       const words = drafts[from]?.text;
-      if (words === undefined) return get().setDraft(anchor);
+      if (words === undefined) return get().setDraft(anchor, draftMark);
       // Keep any separate draft already at the destination, as well as the words being moved.
       const text = to < 0 || to === from ? words : `${drafts[to]!.text}\n${words}`;
-      set({ draft: anchor, drafts: [...drafts.filter((_, n) => n !== from && n !== to), { anchor, text }] });
+      set({ draft: anchor, drafts: [...drafts.filter((_, n) => n !== from && n !== to), { anchor, text, ...(draftMark ? { mark: draftMark } : {}) }] });
     },
-    setDraft(draft) {
-      if (draft === null) return set({ draft, active: null, editing: null });
+    setDraft(draft, mark = null) {
+      if (draft === null) return set({ draft, draftMark: null, active: null, editing: null });
       const { drafts } = get();
-      // Words already begun at this place move with it.
-      const at = draftIndex(drafts, draft);
-      set({ draft, active: null, editing: null, gone: null, ...(at < 0 ? {} : { drafts: drafts.map((one, n) => (n === at ? { ...one, anchor: draft } : one)) }) });
+      // Words already begun at this place (for the same sentence) move with it.
+      const at = indexOf(drafts, draft, mark);
+      set({ draft, draftMark: mark, active: null, editing: null, gone: null, ...(at < 0 ? {} : { drafts: drafts.map((one, n) => (n === at ? { ...one, anchor: draft } : one)) }) });
+    },
+    resumeDraft(anchor) {
+      const { drafts } = get();
+      get().setDraft(anchor, drafts[draftIndex(drafts, anchor)]?.mark ?? null);
     },
     setShowResolved(showResolved) {
       set({ showResolved });
     },
     writeDraft(anchor, text) {
       const { drafts } = get();
-      const at = draftIndex(drafts, anchor);
+      const mark = markOf(get(), anchor);
+      const at = indexOf(drafts, anchor, mark);
       const rest = at < 0 ? drafts : drafts.filter((_, n) => n !== at);
       const before = drafts[at];
       const operation = before?.text.trim() === text.trim() ? before.operation : undefined;
       // Coda Artifacts: a type may read several kept drafts as one place. The one being written stays the first of them; the others wait behind it.
       const key = adapter.serialize(anchor);
       const waits = (one: Draft<A>): boolean => adapter.serialize(one.anchor) === key;
-      set({ drafts: [...rest.filter((one) => !waits(one)), ...(text === '' ? [] : [{ anchor, text, ...(operation ? { operation } : {}) }]), ...rest.filter(waits)] });
+      set({ drafts: [...rest.filter((one) => !waits(one)), ...(text === '' ? [] : [{ anchor, text, ...(operation ? { operation } : {}), ...(mark ? { mark } : {}) }]), ...rest.filter(waits)] });
     },
     setReply(id, text) {
       set((state) => ({
@@ -627,14 +665,15 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     return true;
   };
   /** The number of the new comment at `anchor`: its draft's, given (and kept with it) the first time it is sent. */
-  const draftOperation = (anchor: A, text: string): string => {
+  const draftOperation = (anchor: A, mark: Mark | null, text: string): string => {
     const { drafts } = store.getState();
-    const at = draftIndex(drafts, anchor);
+    const at = indexOf(drafts, anchor, mark);
     const own = drafts[at]?.text.trim() === text.trim() ? drafts[at] : undefined;
     const operation = own?.operation ?? newCommentOperation();
     if (own && !own.operation) store.setState({ drafts: drafts.map((one) => (one === own ? { ...one, operation } : one)) });
     return operation;
   };
+  const unnumbered = ({ operation: _, ...draft }: Draft<A>): Draft<A> => draft;
   const replyOperation = (id: string, text: string): string => {
     const { replies, replyOperations } = store.getState();
     const own = replies[id]?.trim() === text.trim();
@@ -713,25 +752,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       // Coda Artifacts: 人点了画面上助手那句话（focus/pointed.ts）。回过的开原来那条，没回过的就地起一句。
       if (typeof document !== 'undefined') {
         const reply = (event: Event): void => {
-          const { mark, spot } = (event as CustomEvent<{ mark: NonNullable<CommentCreate['mark']>; spot: PointedSpot }>).detail;
+          const { mark, spot } = (event as CustomEvent<{ mark: Mark; spot: PointedSpot }>).detail;
           const { threads, setActive, setDraft } = store.getState();
           const known = threads.find((one) => one.mark?.id === mark.id && one.mark.say === mark.say);
           if (known) return setActive(known.id);
           if (!canComment()) return;
           const anchor = adapter.marked?.(spot, mark.id.startsWith('w-')) ?? adapter.parse(spot.anchor);
-          setDraft(anchor);
-          store.setState(({ marks }) => ({ marks: { ...marks, [adapter.serialize(anchor)]: mark } }));
+          setDraft(anchor, mark);
         };
         document.addEventListener('ca-reply-mark', reply);
-        following.push(
-          () => document.removeEventListener('ca-reply-mark', reply),
-          // 记号只跟着写下的字走：草稿空着关掉、换走，它就没了，不会粘到下一句寻常的批注上。
-          store.subscribe(({ draft, drafts, marks }, { draft: left }) => {
-            if (left === null) return;
-            const key = adapter.serialize(left);
-            if (key in marks && (draft === null || adapter.serialize(draft) !== key) && draftIndex(drafts, left) < 0) store.setState({ marks: without(marks, key) });
-          }),
-        );
+        following.push(() => document.removeEventListener('ca-reply-mark', reply));
       }
       const { look } = adapter;
       if (look) {
@@ -825,6 +855,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       if (whole !== null && whole !== undefined) store.getState().setDraft(whole);
     },
     draftIndex,
+    markOf,
+    wordsIndex: (state, anchor) => indexOf(state.drafts, anchor, markOf(state, anchor)),
     chooseRecipient(id) {
       offered?.choose(id);
     },
@@ -838,16 +870,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const named = addressed(options, 'post');
       if (!named) return false;
       const { threads, drafts } = store.getState();
+      const mark = markOf(store.getState(), anchor);
       // Sent before: it may be there already, one of those counted.
-      if (threads.length >= maxThreads && !drafts[draftIndex(drafts, anchor)]?.operation) {
+      if (threads.length >= maxThreads && !drafts[indexOf(drafts, anchor, mark)]?.operation) {
         notify({ title: `批注已达上限（${maxThreads} 条）` });
         return false;
       }
       const cap = capability;
       const started = generation;
       const send = options?.send ? prepareSend() : null;
-      const operation = draftOperation(anchor, text);
-      const mark = store.getState().marks[adapter.serialize(anchor)];
+      const operation = draftOperation(anchor, mark, text);
       try {
         const detail = adapter.detail?.(anchor);
         const thread = await writing('new', () => withLook(anchor, (look) => cap.create({
@@ -867,17 +899,17 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         }
         const sends = send !== null;
         const state = store.getState();
-        const at = draftIndex(state.drafts, anchor);
+        const at = indexOf(state.drafts, anchor, mark);
         // Only the words that went: others typed there meanwhile (or waiting there all along) stay.
         const sent = at >= 0 && state.drafts[at]!.text.trim() === text.trim();
-        const mine = state.draft !== null && draftIndex([{ anchor: state.draft, text: '' }], anchor) === 0 && (at < 0 || sent);
+        const mine = state.draft !== null && draftIndex([{ anchor: state.draft, text: '' }], anchor) === 0 && sameMark(state.draftMark, mark) && (at < 0 || sent);
         const open = mine ? null : state.draft;
         // The new thread's card opens unless something else is in the person's hands.
         const opens = open === null && state.active === null && options?.open !== false && adapter.opensCreated?.(sends) !== false;
         keep(stored.some((t) => t.id === thread.id) ? stored : [...stored, thread], {
           ...(sent ? { drafts: state.drafts.filter((_, n) => n !== at) } : {}),
-          ...(mark ? { marks: without(state.marks, adapter.serialize(anchor)) } : {}),
           draft: open,
+          ...(mine ? { draftMark: null } : {}),
           ...(opens ? { active: thread.id, activeByItself: true } : {}),
         });
         adapter.heard?.([thread]);
@@ -885,7 +917,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         return true;
       } catch (error) {
         if (!taken(error)) failed(error);
-        else if (started === generation) store.setState((state) => ({ drafts: state.drafts.map((one) => (one.operation === operation ? { anchor: one.anchor, text: one.text } : one)) }));
+        else if (started === generation) store.setState((state) => ({ drafts: state.drafts.map((one) => (one.operation === operation ? unnumbered(one) : one)) }));
         return false;
       }
     },
@@ -903,8 +935,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         const thread = await writing(`reply:${id}`, async () => {
           const thread = stored.find((one) => one.id === id);
           const posted = await withLook(thread && anchorOf(thread), (look) => cap.reply(id, body, { ...named, ...look, operation, ...(options?.choice ? { choice: true } : {}) }));
-          // A reply to a resolved thread reopens it.
-          return posted.status === 'resolved' ? cap.setResolved(id, false) : posted;
+          // A reply to a resolved thread reopens it. Coda Artifacts: a ready answer does not (the host takes none there).
+          return posted.status === 'resolved' && !options?.choice ? cap.setResolved(id, false) : posted;
         });
         if (started !== generation) {
           await send?.(id, operation);
@@ -915,8 +947,13 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         await send?.(id, operation);
         return true;
       } catch (error) {
-        if (!taken(error)) failed(error);
-        else if (started === generation) store.setState((state) => (state.replyOperations[id] === operation ? { replyOperations: without(state.replyOperations, id) } : {}));
+        // Coda Artifacts: a ready answer is refused when the thread was handled meanwhile: show it as it is now.
+        const conflicted = (error as { code?: string } | null)?.code === 'conflict';
+        const stale = conflicted && Boolean(options?.choice);
+        if (stale || !taken(error)) failed(error);
+        if (conflicted && started === generation) store.setState((state) => (state.replyOperations[id] === operation ? { replyOperations: without(state.replyOperations, id) } : {}));
+        const listed = stale ? await cap.list().catch(() => null) : null;
+        if (listed && started === generation) keep(listed);
         return false;
       }
     },
