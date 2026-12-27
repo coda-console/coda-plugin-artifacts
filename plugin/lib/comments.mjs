@@ -1022,13 +1022,14 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
         return created;
       });
     },
-    // `choice`：这一句是点现成答法来的，只有还没人答过才收（两台设备各点一个，只记先到的）。
+    // `choice`：这一句是点现成答法来的，只有问题还开着、没人答过才收（两台设备各点一个，只记先到的；处理掉的要先重新打开）。
     async reply(id, threadId, body, options = {}) {
       const posted = postedBy(options.operation, { kind: 'reply', thread: threadId, text: text(body) });
       return post(id, posted, (threads) => {
         const one = find(threads, threadId);
         if (options.choice) {
           if (!one.mark?.choices?.includes(text(body))) throw invalid('没有这个答法');
+          if (one.status !== 'open') throw new BufferError('conflict', '这个问题已经处理过了，要答先重新打开');
           if (answered(one)) throw new BufferError('conflict', '这个问题已经答过了');
         }
         addMessage(one, message(PERSON, body, { ...recipients(options.to), ...looked(options.look, one), ...posted }));

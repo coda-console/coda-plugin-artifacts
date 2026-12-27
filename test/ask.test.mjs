@@ -36,6 +36,25 @@ async function click(env, id, thread, choice, operation = `op-${CHOICES.indexOf(
   return env.post(id, 'send', { thread, session: 's2', to: 's2', operation });
 }
 
+test('处理掉的问题不收现成答法：没记上、没发信；重新打开以后再点就成；原来那一次重交照回', async (t) => {
+  const env = await start(t);
+  const { thread } = await env.ask();
+  const id = await env.open(BOARD);
+  const resolve = async (resolved) => assert.equal((await env.post(id, 'resolve', { thread, resolved })).status, 200);
+  await resolve(true);
+  const stale = await click(env, id, thread, '保留');
+  assert.equal(stale.status, 409);
+  assert.match(stale.body.error.message, /处理过了/);
+  assert.deepEqual([(await env.list(id))[0].messages.length, (await env.list(id))[0].status, env.mock.told.length], [1, 'resolved', 0]);
+  await resolve(false);
+  assert.equal((await click(env, id, thread, '保留', 'op-again')).status, 200);
+  assert.equal(env.mock.told.length, 1);
+  // 记下以后被处理掉了，页面没收到回答又交了一次：还是那一句，不算新的。
+  await resolve(true);
+  assert.equal((await env.post(id, 'reply', { thread, text: '保留', choice: true, operation: 'op-again' })).status, 200);
+  assert.equal((await env.list(id))[0].messages.length, 2);
+});
+
 test('问一句：钉成一条批注，第一句是问的话，带着答法和提问的会话', async (t) => {
   const env = await start(t);
   const answer = await env.ask();
