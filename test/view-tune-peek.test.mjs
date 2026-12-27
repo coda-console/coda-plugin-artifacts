@@ -152,6 +152,46 @@ test('白板：从一项挪到旁边那项，中间不弹回去；只认最后�
   assert.deepEqual([xs(page.drawn()), seen], [[0, 180, 360], ['show']]);
 });
 
+test('白板：停在一档上、停在名字上时切出窗口，当作移开；回来鼠标在原处动一下又看得见', async (t) => {
+  const { open, docs } = await adoptPage(t, BOARD);
+  const page = await open();
+  await settled(page);
+  page.move({ paint: 'blue' });
+  await waitFor(() => page.state().ready && page.idle(), '选中的一档画好');
+  const [picked, kept, stored] = [JSON.stringify(page.drawn()), held(page), await docs()];
+  const away = () => window.dispatchEvent(new Event('blur'));
+  const stir = (pointerType) => window.dispatchEvent(Object.assign(new Event('pointermove'), { pointerType }));
+  const looking = () => waitFor(() => same(xs(page.drawn()), [0, 400, 800]), '先看着');
+  const back = () => assert.equal(JSON.stringify(page.drawn()), picked);
+  page.panel().peek({ gap: 'far' });
+  await looking();
+  // 焦点进了这一页里网页那个框：窗口也报失焦，整页其实还有焦点。
+  globalThis.document = { hasFocus: () => true };
+  away();
+  delete globalThis.document;
+  assert.deepEqual(xs(page.drawn()), [0, 400, 800]);
+  away();
+  back();
+  assert.deepEqual([held(page), await docs()], [kept, stored]);
+  stir('touch');
+  back();
+  stir('mouse');
+  await looking();
+  // 回来之前鼠标已经挪开了：不再自己冒出来。
+  away();
+  page.panel().peek(null);
+  stir('mouse');
+  await settled(page);
+  back();
+  // 名字上的描边。
+  page.panel().name('gap');
+  await waitFor(() => page.panel().outlined === 'governed', '描上');
+  away();
+  assert.equal(page.panel().outlined, null);
+  stir('mouse');
+  await waitFor(() => page.panel().outlined === 'governed', '又描上');
+});
+
 test('白板：正在编辑文字时没有先看', async (t) => {
   const { open } = await adoptPage(t, { ...BOARD });
   const page = await open();

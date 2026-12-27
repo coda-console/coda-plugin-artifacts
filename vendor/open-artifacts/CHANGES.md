@@ -1562,7 +1562,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/proposals.ts` | 先看（`peek`）只画，不动取值和「拨过哪几个」；画哪一份只有 `draw()` 说了算。算一组取值的结果都经 `effectAt`，算过的记着。停在名字上（`name`）、手指点的（`tapped`）叫格式描边。停手以后算两句：拨过却不起作用的、比原来多出的毛病（`Asides`）。格式多三样可以不给的：`outline`、`troubles`、`seek`。 |
+| `editor-kit/src/proposals.ts` | 先看（`peek`）只画，不动取值和「拨过哪几个」；画哪一份只有 `draw()` 说了算。算一组取值的结果都经 `effectAt`，算过的记着。停在名字上（`name`）、手指点的（`tapped`）叫格式描边。停手以后算两句：拨过却不起作用的、比原来多出的毛病（`Asides`）。格式多三样可以不给的：`outline`、`troubles`、`seek`。 窗口失焦、整页确实没有焦点了（`document.hasFocus()` 为假，焦点进了网页那个框不算）当作鼠标移开，收掉先看和名字上的描边；鼠标在原处再动一下又看得见。 |
 | `editor-kit/src/tune/outline.ts` | 新增：描边共用的几个数和类型。 |
 | `editor-kit/src/tune/{body,dock}.ts`、`collab/{TuneDock,TuneBlock,TunePanel}.tsx`、`collab/cds/{comments,tune-block}.css` | 选项、开关、颜色、预设和名字听鼠标停上去；开关的名字不再拨动开关。控件底下「这会儿不起作用」一行，按钮上面「这样拨，……压住了　看看」一行。 |
 | `editor-kit/src/frame/inside-tune.ts`、`inside-talk.ts`、`inside.ts` | 新增一段问到才送进框里的：几条选择器现在选中了哪几样；页面是不是比画面宽了、哪几样的字被切掉了。 |
