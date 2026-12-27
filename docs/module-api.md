@@ -597,6 +597,9 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `hand.set(名字, 话)` | 对框里说一句一直算数的（标记、描边、跟着哪几处、样式）。整页重来以后自动再说。`话` 可以是 `(shown) => 话`：编号跟着文字走，画面换了一份就重算（批注用 `targetOf(shown.text, location)`，点在哪、是不是空处、`seen` 那几项都带着，原样交给框）。`null` 是以后不用再说。指着（`point`）也用它说：整页重来以后还在指 |
 | `hand.say(话)`、`heard(话, shown)` | 说一次；框里说的，带上它说的是哪一份。框里说来的先照 `inside-talk.ts` 的 `readInside` 核对形状和长短，不对就丢掉（控制台记一句，一个框最多 20 句），对的原样转；换内容的 `patch`、`settle` 归这一层，外面说会抛错。问大一圈的 `ring` 每问必有一答：整页重来、停下时还没答的，补一句 `{ kind: 'ring', at: null, up, more: false }`，滚过去的 `reveal` 一样，补的是 `{ kind: 'revealed', id, ok: false }`；`say` 回答 `false` 是没有在跑的框，没问出去 |
 | `why(at, props?)` | 一样东西现在的样子由谁决定，见第 10 节「网页的样子由谁决定」 |
+| `fits(整份文字)` | 眼前这个框当场换得成这一份吗。只算，不换 |
+| `touched(from, to)` | 从一份文字换到另几份里的随便哪一份，动到画面上看得见的哪几样：编号，照 `from` 数的 |
+| `flaws(整份文字)` | 画着这一份时页面有什么毛病：`{ view, over, wide, cut }`，画面多宽、页面宽出去多少、伸出去的几样、字被切掉的几样。和 `touched` 一样等画面换到了才问，说不出来是 `null`，不抛错；问话的那一段第一次问才送进框里（`capabilities/page-tune.mjs`） |
 | `detach()` | 撤下来 |
 
 在 `capability` 上、不必先 `attach` 的：`file()` 是文件现在的 `{ text, version? }`，没有在跑的框时也有；`onFile(听的)` 文字变了说一声，回答怎么不听。给编辑器时另带 `tools`（`view/host/capabilities/page-comments.mjs`：锚和编号互换、叫什么、跟着文件走、叫某个 `id` 的在哪，和看旧版本用的 `compare`、`partAt`、`putBack`，见第 10 节）和 `rewrite(edit)`。
@@ -1880,10 +1883,12 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 
 ### 拖动前后的样子
 
-面板的控件照现在的内容停（`docs/runtime.md` 4.2 节末、4.5 节），这个能力另给四样，编辑器共用的面板（`editor-kit/src/proposals.ts`）在用：
+面板的控件照现在的内容停（`docs/runtime.md` 4.2 节末、4.5 节），这个能力另给几样，编辑器共用的面板（`editor-kit/src/proposals.ts`）在用：
 
 - `measure(编号, artifact)` → `{ 控件编号: 取值 }`：这块面板的 `start` 照这份内容答什么（只有认下的那几个）。被顶掉、关掉了回 `null`；`start` 抛错或超时记成这块的问题、回 `{}`，到释放这块之前不再问。没有 `start` 的不要调。
-- `others(编号, 控件编号, inputs, rest)` → 一组取值的列表：把这个控件换一两个别的值；`only(now, own, probes, pulled?)` → `{ changes, left, missed }`：只留下 `own` 里在某一组试算中和它不一样的那些处，`left` 是有没有落下的；`pulled` 是 `{ still, by }`（`still`：拨过的控件一起放回 `rest` 算出来的改动；`by`：这一次取值和 `rest` 不同的控件各自的那几份试算），给了就再保证这一次拨动了的写在 `changes` 里，`missed` 是实在没写进去的东西归哪几个控件，视图把它们记回原处、面板上列出名字（`lib/proposal/reach.mjs`：对象按字段、文字一行一行、元素先后两两认，认不准归谁的保持现状。网页的格式说明另给了切法 `pieces`（`lib/html/pieces.mjs`），一行里再按段认，归好以后另照样式结构补齐（`lib/html/pulled.mjs`）；文档照行认）。这几组取值没人选过，试算用 `compute` 的 `quiet` 选项：失败不记问题。拨过的控件一起放回 `rest` 的那一次不带：它算不出来，效果就画不出来。
+- `tries(编号)` → `{ reaching, governs, overruled }`：换着试这块面板的控件，哪个管着哪几处都从这里问（`lib/proposal/probe.mjs`）。每个都收 `ask(取值, { quiet })`，由编辑器回答那组取值会改成什么，算过的它自己记着；`ask` 以 `superseded`、`closed` 失败时整轮不算数。`reaching({ moved, inputs, rest }, ask)` 是下面 `only` 要的那几份试算；`governs(控件, { inputs, rest }, ask)` 是这个控件换成别的取值时和现在不一样的几份结果；`overruled({ inputs, rest }, ask)` → `{ 控件: 压着它的控件或 null }`，拨过却不起作用的。
+- `troubles(artifact, changes, drawn)` → `[{ kind, at, by }]`：画着这份改动时比原来多出的毛病，厉害的在前；`drawn` 是画出来以后量的大小。格式说明的 `troubles` 答，没给就是空的。白板的 `kind` 是 `over`（两样压住了）、`out`（东西出了分区）。
+- `only(now, own, probes, pulled?)` → `{ changes, left, missed }`：只留下 `own` 里在某一组试算中和它不一样的那些处，`left` 是有没有落下的；`pulled` 是 `{ still, by }`（`still`：拨过的控件一起放回 `rest` 算出来的改动；`by`：这一次取值和 `rest` 不同的控件各自的那几份试算），给了就再保证这一次拨动了的写在 `changes` 里，`missed` 是实在没写进去的东西归哪几个控件，视图把它们记回原处、面板上列出名字（`lib/proposal/reach.mjs`：对象按字段、文字一行一行、元素先后两两认，认不准归谁的保持现状。网页的格式说明另给了切法 `pieces`（`lib/html/pieces.mjs`），一行里再按段认，归好以后另照样式结构补齐（`lib/html/pulled.mjs`）；文档照行认）。这几组取值没人选过，试算用 `compute` 的 `quiet` 选项：失败不记问题。拨过的控件一起放回 `rest` 的那一次不带：它算不出来，效果就画不出来。
 - `reverted(编号, docs, tidy)`：这块的采纳在这份内容上是不是都撤掉了；是的话 `shelf()` 里它按没采纳过算，回 `true`。
 
 交给 `compute` 的 `artifact` 可以带 `arranged`：`{ before, after }`（`docs/runtime.md` 4.2）。编辑器在算之前放进去，视图能力原样交给沙箱，沙箱用 `checkArranged` 核对后放进 `artifact`；模块不经手。
