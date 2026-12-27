@@ -266,6 +266,86 @@ export function steps(h) {
       },
     },
     {
+      id: 'tune-outline', title: '描出动了哪几处：停在选项上（iPhone 点一下）、停在名字上；描的是框里现在选中的那几样；移开、到点就收，网页不重来',
+      async run() {
+        const name = await h.open();
+        const text = await h.disk(name);
+        await h.artifact('propose', { file: name, at: '立即报名', say: '试试', title: '卡片样子', controls: [
+          { id: 'round', kind: 'choice', label: '圆角', options: ['16px', '30px'].map((value) => ({ value, label: value })), value: '16px' },
+          { id: 'main', kind: 'choice', label: '主色', options: [{ value: '#2f6f4f', label: '绿' }, { value: '#7a3b00', label: '棕' }], value: '#2f6f4f' },
+        ], compute: `(inputs, artifact, kit) => [kit.set('.card', 'border-radius', inputs.round), kit.set(':root', '--main', inputs.main)]` });
+        await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
+        await inside('void (window.mine = 1)');
+        await openPanel();
+        /** 叫框里描的：颜色那一类，和按编号找回来是哪一样。 */
+        const rings = async () => {
+          const marks = await run("(__rig.sent.marks?.marks ?? []).filter((mark) => mark.tone?.startsWith('tuned')).map((mark) => [mark.tone, mark.at.n])");
+          return Promise.all(marks.map(async ([tone, n]) => [tone, await inside(`(() => { const el = document.querySelector('[data-coda-n="${n}"]'); return el && (el.id || el.className || el.localName + ' ' + el.textContent); })()`)]));
+        };
+        const go = async (selector, label) => {
+          if (h.IOS) return h.click(selector, label);
+          const spot = await until(`找到「${label}」`, async () => (await h.each(selector, '(node) => { const r = node.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2, text: node.textContent }; }')).find((one) => one.text.includes(label)));
+          return h.act({ type: 'move', x: spot.x, y: spot.y });
+        };
+        const shows = async (what, wanted) => {
+          let now;
+          await until(what, async () => JSON.stringify(now = await rings()) === JSON.stringify(wanted), 5000).catch(() => { throw new Error(`${what}：${JSON.stringify(now)}`); });
+        };
+        const flash = h.IOS ? '-flash' : '';
+        const cards = (tone) => [0, 1, 2].map(() => [`${tone}${flash}`, 'card']);
+        await go('.cds-tune-segment', '30px');
+        await shows('描三张卡片', cards('tuned-changed'));
+        assert.equal(await round(), 30, '画面先变了');
+        await h.shot('描三张卡片');
+        if (h.IOS) await shows('到点收了', []);
+        await go('.cds-tune-segment', '棕');
+        await shows('变量：描用到它的', [[`tuned-changed${flash}`, 'b 松果营地'], [`tuned-changed${flash}`, 'cta']]);
+        if (h.IOS) await shows('到点收了', []);
+        await go('.cds-tune-name', '圆角');
+        await shows('名字管着三张卡片', cards('tuned-governed'));
+        await h.shot('名字管着三张卡片');
+        if (!h.IOS) await h.act({ type: 'move', x: 5, y: 5 });
+        await shows('收了', []);
+        assert.deepEqual([await inside('window.mine'), await h.disk(name)], [1, text], '网页没重来，文件没动');
+      },
+    },
+    {
+      id: 'tune-trouble', title: '拨完当场提醒：页面比屏幕宽了、有字被切掉了各说一句，点「看看」露出来描一下；放回去就没；本来就切着的不说',
+      async run() {
+        const name = await h.open();
+        await h.artifact('propose', { file: name, at: '立即报名', say: '试试', title: '卡片大小', controls: [
+          { id: 'wide', kind: 'choice', label: '宽', options: [{ value: 'auto', label: '原样' }, { value: '1800px', label: '很宽' }], value: 'auto' },
+          { id: 'low', kind: 'choice', label: '高', options: [{ value: 'none', label: '不限' }, { value: '30px', label: '压扁' }], value: 'none' },
+        ], compute: `(inputs, artifact, kit) => [
+          ...(inputs.wide === 'auto' ? [] : [kit.set('.card', 'width', inputs.wide)]),
+          ...(inputs.low === 'none' ? [] : [kit.set('.card', 'height', inputs.low), kit.set('.card', 'overflow', 'hidden')]),
+        ].flat()` });
+        await until('右上有「调整」', () => run(`Boolean(document.querySelector('${BUTTON}')?.getClientRects().length)`));
+        await inside('void (window.mine = 1)');
+        await openPanel();
+        const line = async () => (await h.each('.cds-tune-trouble', '(node) => node.querySelector("span")?.textContent ?? ""')).join('');
+        const says = async (wanted) => {
+          let now;
+          await until(wanted || '没有提醒', async () => (now = await line()) === wanted, 5000).catch(() => { throw new Error(`「${wanted}」：${now}`); });
+        };
+        const ringed = () => run("(__rig.sent.marks?.marks ?? []).filter((mark) => mark.tone === 'tuned-changed-flash').map((mark) => mark.at.n)");
+        const classOf = (n) => inside(`document.querySelector('[data-coda-n="${n}"]')?.className`);
+        await h.click('.cds-tune-segment', '很宽');
+        await says('这样拨，页面比屏幕宽了');
+        await h.shot('页面比屏幕宽了');
+        await h.click('.cds-tune-link', '看看');
+        const [n] = await until('描一下', async () => { const at = await ringed(); return at.length > 0 && at; });
+        assert.equal(await classOf(n), 'card');
+        await h.click('.cds-tune-segment', '原样');
+        await says('');
+        await h.click('.cds-tune-segment', '压扁');
+        await until('字被切掉了', async () => (await line()).startsWith('这样拨，有字被切掉了'));
+        await h.click('.cds-tune-segment', '不限');
+        await says('');
+        assert.equal(await inside('window.mine'), 1, '网页没重来');
+      },
+    },
+    {
       id: 'tune-adopt', title: '采纳：写进去的就是看到的那一份，画面不重来',
       async run() {
         const name = await offered();

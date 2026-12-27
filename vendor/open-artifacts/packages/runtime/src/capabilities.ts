@@ -1169,6 +1169,14 @@ export interface PageWhy {
   unread: readonly string[];
 }
 
+/** {@link PageView.flaws}. */
+export interface PageFlaws {
+  view: number;
+  over: number;
+  wide: readonly number[];
+  cut: readonly number[];
+}
+
 export interface PageListeners {
   title?: string;
   changed?(state: PageState): void;
@@ -1187,6 +1195,8 @@ export interface PageView {
   stop(): void;
   /** Tries a whole text; `null` stops trying. */
   trial(text: string | null): void;
+  /** Whether the running picture can be turned into `text` as it is, without starting over. Only looks. */
+  fits(text: string): boolean;
   /** Looks at a version, `null` at the present one. Resolves whether it got there. */
   look(version: number | null): Promise<boolean>;
   /** The old version being looked at (what is in sight may still be on its way there). */
@@ -1197,6 +1207,17 @@ export interface PageView {
    * `null`: no page is running, the thing is not there, or it took too long. Never rejects.
    */
   why(at: (text: string) => object | null, props?: readonly string[]): Promise<PageWhy | null>;
+  /**
+   * The elements in sight that going from the text `from` to any of `to` touches, as numbers in `from`. Asked once the
+   * picture is the one it should be; `null`: it cannot be told. Never rejects.
+   */
+  touched(from: string, to: readonly string[]): Promise<readonly number[] | null>;
+  /**
+   * What is wrong with the page while `text` is in sight: how wide the window is, by how much the page is wider, the
+   * elements that stick out, and those with words cut off (as numbers). Asked once `text` is in sight; `null`: it cannot
+   * be told, or it did not come in time. Never rejects.
+   */
+  flaws(text: string): Promise<PageFlaws | null>;
   hand: {
     /** Something that holds until it is said otherwise, repeated to every page that starts. One saying per name. */
     set(name: string, message: PageMessage | ((shown: PageShown) => PageMessage) | null): void;
@@ -1408,6 +1429,28 @@ export interface ProposalWrite {
   changes: ProposalChanges;
 }
 
+/** What the proposal comes to at `inputs`, as changes over the same documents every time; rejects when it cannot be worked out. */
+export type ProposalAsk = (inputs: ProposalInputs, options: { quiet: boolean }) => Promise<ProposalChanges>;
+/** Where the controls are, and where they rest. */
+export interface ProposalStand { inputs: ProposalInputs; rest: ProposalInputs }
+
+/**
+ * Coda Artifacts: a proposal's controls tried at other settings ({@link ProposalsCapability.tries}), each time through
+ * `ask`. A rejection with code `superseded` or `closed` gives the whole round up; any other is a setting that does not work.
+ */
+export interface ProposalTries {
+  /**
+   * What tells the reach of the controls `moved`, for {@link ProposalsCapability.only}: all of them put back (`still`;
+   * `null`: they are where they rest), and each alone at up to two others (`by`); `probes` is all of it. `untold`: one
+   * of those could not be worked out.
+   */
+  reaching(at: ProposalStand & { moved: readonly string[] }, ask: ProposalAsk): Promise<{ still: ProposalChanges | null; by: Array<[string, ProposalChanges[]]>; untold: boolean; probes: ProposalChanges[] }>;
+  /** What it comes to with `control` elsewhere, only where that differs; none: it does nothing as the others are. */
+  governs(control: string, at: ProposalStand, ask: ProposalAsk): Promise<ProposalChanges[]>;
+  /** The controls away from rest that do nothing as the others are, each with the one that keeps it from it (`null`: no single one). */
+  overruled(at: ProposalStand, ask: ProposalAsk): Promise<Readonly<Record<string, string | null>>>;
+}
+
 /**
  * Coda Artifacts: the agent's adjustable proposals. The page draws the controls and the effect; the host keeps the
  * proposals, runs what they compute (away from the page) and writes what the person adopts.
@@ -1454,8 +1497,8 @@ export interface ProposalsCapability {
    * newer artifact or with the panel. Never rejects for what the `start` does.
    */
   measure(id: string, artifact: ProposalArtifact): Promise<ProposalInputs | null>;
-  /** Up to two other settings for control `control` to try the effect at, for {@link ProposalsCapability.only}. */
-  others(id: string, control: string, inputs: ProposalInputs, rest: ProposalInputs): ReadonlyArray<ProposalInputs[string]>;
+  /** Tells what each control of proposal `id` has a say in, by trying it at other settings: the one place that is worked out. */
+  tries(id: string): Promise<ProposalTries>;
   /**
    * Of `changes` over `docs`, only what comes out otherwise in one of `others` (the same controls worked out at other
    * settings): key by key, and in a text passage by passage. `left`: whether any of `changes` is left out.
@@ -1474,6 +1517,12 @@ export interface ProposalsCapability {
    * changes by itself (a sticker going along with its note) is no change of theirs to that place.
    */
   asSeen(seen: ProposalWrite, next: ProposalWrite, others: boolean, settle?: ProposalSettle): Promise<boolean>;
+  /**
+   * What is wrong with `artifact` with `changes` over it that is not without them, worst first: `kind` and `at` are the
+   * artifact's own (a board: `over`, the two that overlap; `out`, an element and the section it left). `drawn`: the sizes
+   * measured with the changes on screen. Empty where the host looks for nothing.
+   */
+  troubles(artifact: ProposalArtifact, changes: ProposalChanges, drawn: ProposalArtifact['boxes']): Promise<ReadonlyArray<{ kind: string; at: readonly string[]; by: number }>>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again

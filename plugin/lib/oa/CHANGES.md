@@ -1553,3 +1553,24 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/collab/{CommentViews.tsx,cds/comments.css}` | 「想问你」的问号和答法边框用助手那种紫，和两种框、那两句话一个颜色（之前是强调色蓝）。 |
 | `whiteboard-editor/src/collab/{comments,comment-places,CommentPins}.ts(x)` | `marked`：落点当草稿，记下这会儿的位置（那样东西删了框子不跟着没）；虚框里不再套批注自己的框（`framed`）；回话时藏着的标记回来。 |
 | `markdown-editor/src/remarks.ts`、`html-editor/src/remarks.ts` | `marked`：这两种的锚在落点的 `location` 里，不在 `anchor` 里；文档回「我在改这儿」时不给那几个字上底色。 |
+| `whiteboard-editor/src/collab/EmptyBoard.tsx` | 助手手上正弄着（虚框画着，哪个会话的都算）时起步提示收掉，框没了再回来：以前只认旧的认领数据。 |
+
+## 2026-12-28：调整面板先看再选、描出动了哪几处，停手以后说哪一项不起作用、合起来出了什么毛病
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 先看（`peek`）只画，不动取值和「拨过哪几个」；画哪一份只有 `draw()` 说了算。算一组取值的结果都经 `effectAt`，算过的记着。停在名字上（`name`）、手指点的（`tapped`）叫格式描边。停手以后算两句：拨过却不起作用的、比原来多出的毛病（`Asides`）。格式多三样可以不给的：`outline`、`troubles`、`seek`。 |
+| `editor-kit/src/tune/outline.ts` | 新增：描边共用的几个数和类型。 |
+| `editor-kit/src/tune/{body,dock}.ts`、`collab/{TuneDock,TuneBlock,TunePanel}.tsx`、`collab/cds/{comments,tune-block}.css` | 选项、开关、颜色、预设和名字听鼠标停上去；开关的名字不再拨动开关。控件底下「这会儿不起作用」一行，按钮上面「这样拨，……压住了　看看」一行。 |
+| `editor-kit/src/frame/inside-tune.ts`、`inside-talk.ts`、`inside.ts` | 新增一段问到才送进框里的：几条选择器现在选中了哪几样；页面是不是比画面宽了、哪几样的字被切掉了。 |
+| `editor-kit/package.json` | 导出 `tune/outline`。 |
+| `whiteboard-editor/src/collab/tune-outlines.ts` | 新增：描哪几样、亮一下。 |
+| `whiteboard-editor/src/collab/{proposal-panel.ts,CollabBoardLayer.tsx,collab.css}`、`chrome/tune.tsx` | 在板子上画那几个框；压住了、出了分区照画出来量的大小问宿主；「看看」把视角移过去。 |
+| `markdown-editor/src/outlines.ts` | 新增：两份正文差在哪几段，描出来。 |
+| `markdown-editor/src/paragraphs.ts` | 多一样：两份正文差在哪几段、表格差在哪几格。 |
+| `markdown-editor/src/{effect,panel}.ts`、`tune.tsx`、`styles.css` | 在效果预览上描那几段。 |
+| `html-editor/src/{page,panel}.ts`、`tune.tsx` | 换得了现成画面的才先看；描边、毛病问框，毛病和没试时量的那一份比。 |
+| `runtime/src/capabilities.ts` | 类型：`ProposalsCapability` 的 `tries`（原来的 `others` 去掉）、`troubles`，`PageView` 的 `fits`、`touched`、`flaws`。 |
+| `tune-editor/src/{panels,tune}.ts` | 「这会儿不起作用」在参数页也写；先看和描边不接。 |

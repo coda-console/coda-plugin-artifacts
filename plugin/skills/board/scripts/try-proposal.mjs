@@ -11,8 +11,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 技能目录可能是经符号链接铺到别处的：按本文件的真实路径找 lib/。
 const lib = join(dirname(realpathSync(fileURLToPath(import.meta.url))), '../../../lib');
 const load = (path) => import(pathToFileURL(join(lib, path)).href);
-const [{ coerceInputs, defaultInputs }, { applyWrites }, { createRunner }, { boardFormat }, { normalizedElement }, { brief, enable, gather, json, same, valuesOf }, { tryProposal }, { nodeSpawn }] = await Promise.all(
-  ['proposal/schema.mjs', 'proposal/apply.mjs', 'proposal/sandbox.mjs', 'formats/board.mjs', 'formats/board-elements.mjs', 'proposal/tryout.mjs', 'try-cli.mjs', 'node-spawn.mjs'].map(load),
+const [{ coerceInputs, defaultInputs }, { applyWrites }, { createRunner }, { boardFormat }, { normalizedElement }, { brief, enable, gather, json, same, valuesOf }, { tryProposal }, { nodeSpawn }, { extent, troublesAfter, troublesBefore }] = await Promise.all(
+  ['proposal/schema.mjs', 'proposal/apply.mjs', 'proposal/sandbox.mjs', 'formats/board.mjs', 'formats/board-elements.mjs', 'proposal/tryout.mjs', 'try-cli.mjs', 'node-spawn.mjs', 'formats/board-troubles.mjs'].map(load),
 );
 
 /** 每种元素能写的字段：别的字段写进文件时被丢掉。测试拿它和格式的规整对过。 */
@@ -38,20 +38,6 @@ const fields = (before, after) =>
     .join('，');
 const bare = (path) => path.replace('elements/', '');
 
-// ---- 一组取值查什么 ----
-
-// 画出来占的地方：转过的元素取转过之后的外框。
-function extent(kit, id) {
-  const box = kit.box(id);
-  const element = kit.element(id);
-  const radians = (((element.turn ?? 0) + (element.type === 'note' ? (element.tilt ?? 0) : 0)) * Math.PI) / 180;
-  const [sin, cos] = [Math.abs(Math.sin(radians)), Math.abs(Math.cos(radians))];
-  const w = box.w * cos + box.h * sin;
-  const h = box.w * sin + box.h * cos;
-  return { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h };
-}
-const outside = (frame, one) => Math.max(frame.x - one.x, frame.y - one.y, one.x + one.w - frame.x - frame.w, one.y + one.h - frame.y - frame.h);
-
 // ---- 摊得太开 ----
 
 // 390 宽的手机上，气泡上面能看白板的那一块大约这么大（pt），缩放最小 5%。要缩到 FAR 以下才看得全、又比原来远了一倍，算摊得太开。
@@ -69,17 +55,12 @@ function frameOf(kit) {
   };
 }
 
+// ---- 一组取值查什么（压住了、出了分区：lib/formats/board-troubles.mjs） ----
+
 /** 现在的白板上本来就有的重叠和分区里本来装着的元素：只报新出现的。 */
 function baseline(documents) {
   const kit = boardFormat.kit({ docs: Object.fromEntries(documents) });
-  const sections = kit.ids('container').map((id) => ({ id, inner: kit.members(id).filter((one) => outside(kit.box(id), extent(kit, one)) <= 0.5) }));
-  return {
-    kit,
-    frame: frameOf(kit),
-    boxes: Object.fromEntries(kit.ids().map((id) => [id, kit.box(id)])),
-    overlaps: new Set(kit.overlaps().map(({ a, b }) => json([a, b].sort()))),
-    sections,
-  };
+  return { troubles: troublesBefore(kit), frame: frameOf(kit), boxes: Object.fromEntries(kit.ids().map((id) => [id, kit.box(id)])) };
 }
 
 // 只换了写法、意思没变的（大写的颜色和首尾空格、像素写的字号、超出一圈的角度）不算写丢。after 是存下来的样子。
@@ -139,21 +120,9 @@ async function attempt(runner, documents, base, inputs) {
   const dangling = connected.filter((path) => changed.get(path));
   if (dangling.length > 0) return { errors: dangling.map((path) => `${bare(path)}：箭头两端要连着白板上的盒子，采纳时整批不收`) };
   const kit = boardFormat.kit({ docs: Object.fromEntries(next) });
-  const out = [];
-  for (const { id, inner } of base.sections) {
-    if (!kit.element(id)) continue;
-    for (const one of inner) {
-      if (!kit.element(one)) continue;
-      const by = outside(kit.box(id), extent(kit, one));
-      if (by > 0.5) out.push({ key: `${bare(one)} 跑出了分区 ${id}`, by, pair: json([id, one].sort()) });
-    }
-  }
-  const gone = new Set(out.map((one) => one.pair));
-  // 在改动前的 kit 上查改动后的样子：分区长大把外面的东西吞进去，也要报。
-  const after = [...changed].map(([path, data]) => (data === null ? { op: 'delete', path } : { op: 'set', path, data }));
-  const overlaps = base.kit.overlaps(undefined, after)
-    .map(({ a, b, depth }) => ({ key: `${a} × ${b} 压住了`, by: depth, pair: json([a, b].sort()) }))
-    .filter((one) => !base.overlaps.has(one.pair) && !gone.has(one.pair));
+  const found = troublesAfter(base.troubles, [...changed].map(([path, data]) => (data === null ? { op: 'delete', path } : { op: 'set', path, data })));
+  const out = found.filter(({ kind }) => kind === 'out').map(({ at: [one, section], by }) => ({ key: `${one} 跑出了分区 ${section}`, by }));
+  const overlaps = found.filter(({ kind }) => kind === 'over').map(({ at: [a, b], by }) => ({ key: `${a} × ${b} 压住了`, by }));
   return { writes: result.writes, changed, skippedLocked, connected, losses, overlaps, out, frame: frameOf(kit), ms: result.ms, errors };
 }
 

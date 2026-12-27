@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：别人的选中框、别人正在画的笔画和箭头、别人共享的请求标记；「向助手提问」去掉后，它的范围框和请求标记一并去掉；看方案的效果时，开着的那条批注的范围框先收起。几样一起说的批注，范围框按还在的几样画。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：别人的选中框、别人正在画的笔画和箭头、别人共享的请求标记；「向助手提问」去掉后，它的范围框和请求标记一并去掉；看方案的效果时，开着的那条批注的范围框先收起；加上面板停上去时描的那几圈。几样一起说的批注，范围框按还在的几样画。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Collaboration drawings in board units, inside the camera layer: the
  * agent's claim frames, outlines previewing an idea's option and the areas
@@ -12,9 +12,11 @@ import { useMemo } from 'react';
 import { CLAIM_FADE_MS, elementBounds, type BoardElement, type Box } from '@openartifactsai/whiteboard-core';
 import { useBoard } from '../state/board.ts';
 import { useMeasures } from '../state/measures.ts';
+import { useShownBoard } from '../state/shown-board.ts';
 import { anchorPlace, isCommentDraft, threadAnchor, useCommentDrag, useComments } from './comments.ts';
 import { useClaimViews, useFading } from './hooks.ts';
 import { useTuning } from './proposal-panel.ts';
+import { useTuneOutlines } from './tune-outlines.ts';
 import { previewIdeaVersion } from './idea-edits.ts';
 import { useIdea } from './ideas.ts';
 
@@ -101,6 +103,30 @@ function CommentAreas() {
   );
 }
 
+/** 面板停上去时描的那几圈：底下垫一道纸色，深色、花哨的地方也看得清。去掉的已经不在板上，描它原来的地方，连同上面的字。 */
+function TuneOutlines() {
+  const { outlines, flash } = useTuneOutlines();
+  const byId = useShownBoard((state) => state.byId);
+  const measures = useMeasures((state) => state.measures);
+  return (
+    <>
+      {outlines.map(({ kind, element, measure }) => {
+        const gone = kind === 'removed';
+        const box = elementBounds(gone ? element : byId.get(element.id) ?? element, gone ? new Map(measure ? [[element.id, measure]] : []) : measures);
+        if (!box) return null;
+        const words = gone && 'text' in element ? String(element.text ?? '') : '';
+        return (
+          <g key={`${kind}:${element.id}:${flash}`} className="wb-tune" data-tune-outline={kind} data-wb-for={element.id} data-flash={flash > 0 || undefined}>
+            <Rect box={box} className="wb-tune-under" pad={5} />
+            <Rect box={box} className="wb-tune-edge" pad={5} />
+            {words ? <foreignObject x={box.x} y={box.y} width={box.w} height={box.h}><div className="wb-tune-ghost">{words}</div></foreignObject> : null}
+          </g>
+        );
+      })}
+    </>
+  );
+}
+
 /** Collaboration drawings in board units (place inside the camera layer). */
 export function CollabBoardLayer() {
   return (
@@ -108,6 +134,7 @@ export function CollabBoardLayer() {
       <ClaimFrames />
       <IdeaPreview />
       <CommentAreas />
+      <TuneOutlines />
     </svg>
   );
 }

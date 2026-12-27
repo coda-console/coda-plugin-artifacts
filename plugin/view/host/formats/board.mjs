@@ -30,12 +30,13 @@ const PANEL_WORDS = Object.freeze({
 
 /** 面板要的、白板自己的东西（capabilities/proposals.mjs 的 `format`）。 */
 async function proposal() {
-  const [{ boardKit }, { isLocked, isPath, isPersisted, settled }] = await Promise.all([import('../../../lib/proposal/kits/board.mjs'), import('../../../lib/formats/board-paths.mjs')]);
+  const [{ boardKit }, { isLocked, isPath, isPersisted, settled }, { boardTroubles }] = await Promise.all([import('../../../lib/proposal/kits/board.mjs'), import('../../../lib/formats/board-paths.mjs'), import('../../../lib/formats/board-troubles.mjs')]);
   return {
     kit: boardKit,
     // 提交只收写进文件的文档，试算时同样只认这些：看到的就是会写进去的。
     apply: { isPath: (path) => isPath(path) && isPersisted(path), isLocked, settled },
     isGone: (message) => message.startsWith('没有元素 '),
+    troubles: (artifact, changes, drawn) => boardTroubles(boardKit, artifact, changes, drawn),
     words: PANEL_WORDS,
   };
 }

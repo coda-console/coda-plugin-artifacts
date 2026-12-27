@@ -152,6 +152,72 @@
   stroke: var(--wb-idea-removed);
 }
 
+/* 调整面板停上去时描的那几圈。 */
+.wb-tune rect {
+  fill: none;
+}
+
+/* 手指点了亮的那一下：到点由代码收掉，末尾渐隐。 */
+.wb-tune[data-flash] {
+  animation: wb-tune-fade 1500ms linear forwards;
+}
+
+.wb-tune[data-flash][data-tune-outline='governed'] {
+  animation-duration: 1200ms;
+}
+
+@keyframes wb-tune-fade {
+  80% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-tune[data-flash] {
+    animation: none;
+  }
+}
+
+.wb-tune-under {
+  stroke: var(--color-surface);
+  stroke-width: 5;
+  stroke-opacity: 0.9;
+}
+
+.wb-tune-edge {
+  stroke: var(--color-chrome-fg, currentColor);
+  stroke-width: 2.5;
+}
+
+.wb-tune[data-tune-outline='added'] .wb-tune-edge {
+  stroke: var(--wb-idea-added);
+}
+
+.wb-tune[data-tune-outline='changed'] .wb-tune-edge {
+  stroke: var(--wb-idea-changed);
+}
+
+.wb-tune[data-tune-outline='removed'] .wb-tune-edge {
+  stroke: var(--wb-idea-removed);
+  stroke-dasharray: 6 4;
+  fill: var(--wb-idea-removed);
+  fill-opacity: 0.12;
+}
+
+.wb-tune-ghost {
+  padding: 8px 10px;
+  color: var(--wb-idea-removed);
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow: hidden;
+  opacity: 0.75;
+}
+
 .wb-comment-area {
   fill: var(--color-warning);
   fill-opacity: 0.08;

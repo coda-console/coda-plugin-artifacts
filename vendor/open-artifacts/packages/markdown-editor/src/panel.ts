@@ -19,7 +19,7 @@
  * No view in here: the editor draws the controls and the effect.
  */
 
-import type { Proposal, ProposalArtifact, ProposalInputs, ProposalsCapability, TextBinding, TextPlace, TextProposals, ProposalEffectView } from '@openartifactsai/runtime';
+import type { Proposal, ProposalArtifact, ProposalChanges, ProposalEffectView, ProposalInputs, ProposalsCapability, TextBinding, TextPlace, TextProposals } from '@openartifactsai/runtime';
 import {
   adoptedElsewhere,
   adoptionBook,
@@ -31,10 +31,12 @@ import {
   ProposalPanel,
   sameJson,
   type AdoptionOf,
+  type Asides,
   type Docs,
   type PanelState,
   type ProposalFormat,
 } from '@openartifactsai/editor-kit/proposals';
+import type { Outlined } from '@openartifactsai/editor-kit/tune/outline';
 
 const PATH = 'text/body';
 /** After the person typed, this long before looking again at where the controls rest. */
@@ -53,9 +55,19 @@ export interface TextAdoption extends AdoptionOf {
   over?: string;
 }
 
+/** {@link Outlined}, as texts with `\n` line breaks. */
+export interface TextOutlined {
+  what: Outlined['what'];
+  from: string;
+  to: readonly string[];
+  ms?: number;
+}
+
 export interface EffectSurface {
   /** Draws the effect over the text (`null`: takes it away). */
   show(effect: ProposalEffectView | null): void;
+  /** Outlines what is different, or governed, on the text as it is drawn (`null`: takes that away); answers how many places. */
+  outline?(what: TextOutlined | null): number;
 }
 
 export interface TextPanel {
@@ -71,6 +83,14 @@ export interface TextPanel {
   readonly unsure: string;
   /** Moves some controls (a preset is several at once); the effect follows. */
   set(inputs: ProposalInputs): void;
+  /** What picking these would do, drawn without picking them; `null`: back to what is picked. */
+  peek(inputs: ProposalInputs | null): void;
+  /** Outlines what a control has a say in (`null`: no more); `tap`: a finger's, for a moment. */
+  name(control: string | null, tap?: boolean): void;
+  /** The `set` that follows is a finger's on an option. */
+  tapped(): void;
+  /** What to say of what is on screen this very moment. */
+  asides(): Asides;
   reset(): void;
   adopt(): Promise<void>;
   /** The person tapped the text: back to the real document. */
@@ -273,6 +293,12 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
       surface.show(changes[PATH] ? text.effect(textOf(at.docs), textOf(changes as Docs)) : null);
     },
     clear: () => surface.show(null),
+    outline(what) {
+      if (!what || mute()) return surface.outline?.(null) ?? 0;
+      const { over, from, to, ms } = what;
+      const left = (changes: ProposalChanges): string => textOf(changes[PATH] ? (changes as Docs) : over.docs).replace(/\r\n?/g, '\n');
+      return surface.outline?.({ what: what.what, from: left(from), to: to.map(left), ms }) ?? 0;
+    },
   });
   const book = adoptionBook(format, store);
   let open: OpenTextPanel | null = null;
@@ -334,6 +360,10 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
           panel.touch(Object.keys(inputs));
           panel.set({ ...panel.state.inputs, ...inputs });
         },
+        peek: (inputs) => panel.peek(inputs),
+        name: (control, tap) => panel.name(control, tap),
+        tapped: () => panel.tapped(),
+        asides: () => panel.asides,
         reset() {
           if (!panel.state.busy) panel.reset();
         },

@@ -68,6 +68,8 @@ function readInside(data) {
         return isText$1(it.name) && typeof it.ok === "boolean";
       case "why":
         return isNumber(it.id) && (it.found === null || listOf(it.found, isFound)) && listOf(it.unread, isShort);
+      case "tune":
+        return isNumber(it.id) && (it.said === null || listOf(it.said, (one) => listOf(one, isNumber, PLACES)));
       default:
         return false;
     }

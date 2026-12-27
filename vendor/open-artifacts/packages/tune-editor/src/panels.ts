@@ -12,7 +12,7 @@
  */
 import type { CarriedPanel, ParamsCapability, Proposal, ProposalArtifact, ProposalChanges, ProposalInputs, ProposalsCapability } from '@openartifactsai/runtime';
 import {
-  adoptedElsewhere, adoptionBook, goesBy, goneFrom, overtake, panelStore, ProposalPanel, restOf, sameJson, watchRevoked, writtenOver, type PanelState, type ProposalFormat,
+  adoptedElsewhere, adoptionBook, goesBy, goneFrom, overtake, panelStore, ProposalPanel, restOf, sameJson, watchRevoked, writtenOver, type Asides, type PanelState, type ProposalFormat,
 } from '@openartifactsai/editor-kit/proposals';
 import { adoptionOf, changesBetween, ownChange, stands, startOf, type TuneAdoption } from './changes.ts';
 
@@ -25,6 +25,8 @@ export interface TunePanel {
   stands(): boolean;
   /** 停着的取值在现在的参数上有没有改动（只算不画）；`null`：这会儿算不出来。 */
   restChanges(): Promise<boolean | null>;
+  /** 这会儿画面上的事：哪个拨过的控件不起作用、听谁的。 */
+  asides(): Asides;
   /** 不知道采纳写进去没有时说什么。 */
   readonly unsure: string;
   /** 动几个控件（预设是一次好几个），效果跟着变。 */
@@ -228,6 +230,7 @@ export function tunePanels(host: ProposalsCapability, params: ParamsCapability):
         isEnabled: (control) => host.isEnabled(id, control, panel.state.inputs),
         stands: () => panel.state.adopted !== null && sameJson(panel.state.adopted, panel.state.last?.inputs),
         restChanges: () => panel.restChanges(),
+        asides: () => panel.asides,
         unsure: words.unsure,
         set(inputs) {
           panel.touch(Object.keys(inputs));

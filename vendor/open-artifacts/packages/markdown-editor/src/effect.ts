@@ -9,11 +9,15 @@
  */
 import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
-import type { EffectMarks, ProposalEffectView, TextTools } from '@openartifactsai/runtime';
+import type { EffectMarks, ProposalEffectView, TextRange, TextTools } from '@openartifactsai/runtime';
 import { DELETED, EFFECT } from './choices.ts';
 import { look } from './editor.ts';
-import { renderMarkdown } from './preview.ts';
+import { apart, createOutlines, governed, onto, type TextSpot } from './outlines.ts';
+import type { TextOutlined } from './panel.ts';
+import { cellsOf } from './paragraphs.ts';
+import { renderMarkdown, type Block } from './preview.ts';
 import { markPreview, type Say } from './preview-marks.ts';
+import type { Box } from './sheet.ts';
 
 export const setMarks = StateEffect.define<DecorationSet>();
 export const markField = StateField.define<DecorationSet>({
@@ -183,6 +187,8 @@ export interface EffectView {
   show(effect: ProposalEffectView | null): void;
   /** 换了编辑、预览：按现在的样子画。 */
   redraw(): void;
+  /** 在画着的这一份上描几处（`null`：收起），回答有几处。 */
+  outline(what: TextOutlined | null): number;
   showing(): boolean;
   /** 面板盖住了哪一块（屏幕坐标），找「改动在不在眼前」时扣掉。 */
   setCover(cover: (() => DOMRect | null) | null): void;
@@ -197,6 +203,8 @@ export interface EffectViewOptions {
   /** 预览里按源码位置找画出来的字用。 */
   tools: TextTools | null;
   reading(): boolean;
+  /** 真的正文里一段字的四边（视口坐标）：没盖着效果时描名字管着哪几样用。 */
+  box(range: TextRange): Box | null;
   /** 人点了效果：回到真的文档（`at`：那个字在真文档里大概的位置）。 */
   onLeave(at: number | null): void;
 }
@@ -226,7 +234,7 @@ function goTo(scroller: HTMLElement, spots: readonly Spot[], else_: number): voi
   }
 }
 
-export function createEffectView({ page, source, preview, view, tools, reading, onLeave }: EffectViewOptions): EffectView {
+export function createEffectView({ page, source, preview, view, tools, reading, box, onLeave }: EffectViewOptions): EffectView {
   const overlay = document.createElement('div');
   overlay.className = 'md-effect';
   overlay.hidden = true;
@@ -255,6 +263,9 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
   let scrolled = false;
   let cover: (() => DOMRect | null) | null = null;
   let looking = 0;
+  /** 盖着的那份预览里每一块在原文的哪一段。 */
+  let blocks: readonly Block[] = [];
+  const outlines = createOutlines(page);
 
   /** 眼前没盖住的那一段（屏幕坐标）：浮着的左上右上、底边（界面外框写的 `--ca-covered-*`）和小窗盖着的都不算。 */
   const sight = (box: DOMRect): { top: number; bottom: number } => {
@@ -354,7 +365,9 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
     const from = read.hidden ? preview : read;
     const top = from.scrollTop;
     const spots = !read.hidden && held && Math.abs(top - held.at) <= 2 ? held.spots : spotsIn(from);
-    markPreview(body, renderMarkdown(view.state.doc.toString()).fragment, renderMarkdown(effect.text), effect.text, marks, tools, DELETED);
+    const now = renderMarkdown(effect.text);
+    blocks = now.blocks;
+    markPreview(body, renderMarkdown(view.state.doc.toString()).fragment, now, effect.text, marks, tools, DELETED);
     const moved = !read.hidden && Math.abs(read.scrollTop - placed) > 2;
     read.hidden = false;
     goTo(read, spots, top);
@@ -381,7 +394,75 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
     if (at) scrollTo(view, { line: across(at.line, hunks, true), offset: at.offset });
   };
 
+  /** 预览里 `at` 往后头一块；清单的一条、整张表各算一块。 */
+  const blockFrom = (at: number): Element | undefined => {
+    const element = blocks.find((one) => one.from >= at)?.element;
+    return element && (element.closest('.md-table') ?? element.closest('li') ?? element);
+  };
+  /** 真的那份预览里每一块在原文的哪一段：没盖着效果、要描表格里的一格时才算。 */
+  let own: { text: string; blocks: readonly Block[]; tables: Element[] } | null = null;
+  /** 预览里的一格：在那张表里数到第几行第几格。 */
+  const cellAt = (spot: TextSpot): Element | undefined => {
+    const text = effect?.text ?? view.state.doc.toString();
+    if (!effect && own?.text !== text) {
+      const { fragment, blocks } = renderMarkdown(text);
+      own = { text, blocks, tables: [...fragment.querySelectorAll('table')] };
+    }
+    const its = (effect ? blocks : own!.blocks).find((one) => one.element.localName === 'table' && one.from <= spot.from && spot.from < one.to);
+    const drawn = its?.element as HTMLTableElement | undefined;
+    const table = effect ? drawn : preview.querySelectorAll('table')[drawn ? own!.tables.indexOf(drawn) : -1];
+    if (!its || !table) return undefined;
+    const rows = cellsOf(text.slice(its.from, its.to)) ?? [];
+    const row = rows.findIndex((cells) => cells.some((one) => its.from + one.from === spot.from));
+    return row < 0 ? undefined : table.rows[row]?.cells[rows[row]!.findIndex((one) => its.from + one.from === spot.from)];
+  };
+  /** 一处画在哪。编辑里的一段占整栏宽，一格就是那一格的字。 */
+  const placeOf = (spot: TextSpot): Box | null => {
+    const wide = (sides: { left: number; right: number }, { top, bottom }: { top: number; bottom: number }): Box => ({ left: sides.left, right: sides.right, top, bottom });
+    const gone = spot.kind === 'removed';
+    if (reading()) {
+      const cell = spot.cell && cellAt(spot);
+      if (cell) return cell.getBoundingClientRect();
+      if (!effect) return gone ? null : box(spot);
+      const column = body.getBoundingClientRect();
+      if (gone) {
+        const next = blockFrom(spot.from);
+        const before = next ? next.previousElementSibling : body.lastElementChild;
+        if (before?.matches('.md-gone')) return wide(column, before.getBoundingClientRect());
+        const y = next ? next.getBoundingClientRect().top : column.bottom;
+        return wide(column, { top: y, bottom: y });
+      }
+      const inside = blocks.filter((one) => one.from < Math.max(spot.to, spot.from + 1) && one.to > spot.from).map((one) => one.element);
+      const rects = inside.filter((one) => !inside.some((other) => other !== one && one.contains(other))).map((one) => (one.closest('.md-table') ?? one).getBoundingClientRect());
+      return rects.length === 0 ? null : wide({ left: Math.min(...rects.map((one) => one.left)), right: Math.max(...rects.map((one) => one.right)) }, { top: Math.min(...rects.map((one) => one.top)), bottom: Math.max(...rects.map((one) => one.bottom)) });
+    }
+    const drawn = ghost ?? view;
+    const { length } = drawn.state.doc;
+    if (spot.to > length) return null;
+    const line = drawn.contentDOM.querySelector('.cm-line');
+    const around = drawn.contentDOM.getBoundingClientRect();
+    const style = line && getComputedStyle(line);
+    const column = { left: around.left + (parseFloat(style?.paddingLeft ?? '') || 0) - 4, right: around.right - (parseFloat(style?.paddingRight ?? '') || 0) + 4 };
+    const [from, to] = [drawn.lineBlockAt(spot.from), drawn.lineBlockAt(spot.to)];
+    const [start, end] = [drawn.coordsAtPos(spot.from, 1), drawn.coordsAtPos(spot.to, -1)];
+    if (gone) {
+      // 「删掉了几行」那一行占位就在这儿：描在它上面。
+      const top = drawn.documentTop + from.top;
+      if (spot.from >= length && length > 0) return wide(column, { top: end?.bottom ?? drawn.documentTop + from.bottom, bottom: drawn.documentTop + from.bottom });
+      return wide(column, { top, bottom: start?.top ?? top });
+    }
+    if (spot.cell && start && end && end.top < start.bottom) return { left: start.left - 3, right: end.right + 3, top: start.top, bottom: end.bottom };
+    return wide(column, { top: start?.top ?? drawn.documentTop + from.top, bottom: end?.bottom ?? drawn.documentTop + to.bottom });
+  };
+  const outline = (what: TextOutlined | null): number => {
+    const shown = effect?.text ?? view.state.doc.toString();
+    const found = !what ? [] : what.what === 'differs' ? apart(what.from, what.to[0]!) : onto(governed(what.from, what.to), what.from, shown);
+    outlines.draw(found, placeOf, what?.ms);
+    return found.length;
+  };
+
   const redraw = (): void => {
+    outlines.draw([], placeOf);
     if (!effect) return;
     if (reading()) {
       // 编辑里那一份这时看不见，切回去再画。
@@ -399,6 +480,7 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
   const hide = (): void => {
     chip.hidden = true;
     cancelAnimationFrame(looking);
+    outlines.draw([], placeOf);
     dropSource();
     dropReading();
     effect = null;
@@ -439,6 +521,7 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
       lookAround();
     },
     redraw,
+    outline,
     showing: () => effect !== null,
     setCover(next) {
       cover = next;
@@ -446,6 +529,7 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
     },
     destroy() {
       hide();
+      outlines.destroy();
       read.remove();
       overlay.remove();
       chip.remove();
