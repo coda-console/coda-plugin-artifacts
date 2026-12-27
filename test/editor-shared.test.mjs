@@ -1,4 +1,5 @@
-// 几个编辑器共用的字体和许可原文（plugin/view/fonts/、plugin/view/licenses/）：产物里指着的都在、没有多余的、各编辑器不再自己带一份；
+// 整个插件只放一份的东西。几个编辑器共用的字体和许可原文（plugin/view/fonts/、plugin/view/licenses/）：产物里指着的都在、没有多余的、各编辑器不再自己带一份；
+// 改动清单包里只带摘要（plugin/lib/oa/CHANGES.md）；
 // 构建脚本放共用文件的那几步：只添不删，内容不同的各留各的，没人用的才清。
 import assert from 'node:assert/strict';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
@@ -41,6 +42,22 @@ test('各编辑器的许可清单指着的原文都在，文件名对得上内�
   }
   assert.deepEqual(await list(join(VIEW, 'licenses')), [...used].sort());
   for (const name of ['LICENSE', 'NOTICE', 'CHANGES.md']) await readFile(join(PLUGIN, 'lib', 'oa', name)); // 编辑器的说明和许可注释指着这三份
+});
+
+test('包里的改动清单是摘要：仓库全文开头那一段，一个字不差，再指到全文；产物指着它的地方都还在', async () => {
+  const full = await readFile(join(PLUGIN, '..', 'vendor', 'open-artifacts', 'CHANGES.md'), 'utf8');
+  const packed = await readFile(join(PLUGIN, 'lib', 'oa', 'CHANGES.md'), 'utf8');
+  const head = full.slice(0, full.indexOf('\n## ')).trimEnd();
+  assert.ok(packed.startsWith(`${head}\n`));
+  assert.match(packed.slice(head.length), /全文在公开仓库 .*vendor\/open-artifacts\/CHANGES\.md/);
+  assert.ok(Buffer.byteLength(packed) < 4096, '开头那一段长了，改动要记在按日期的小节里');
+  for (const words of ['d1bcf6a9bbd1498fe7dfeeb567f11e59b1acb954', 'Apache-2.0', '// 已修改（Coda Artifacts）']) assert.ok(packed.includes(words), words);
+  for (const editor of EDITORS) {
+    const assets = join(VIEW, editor, 'assets');
+    for (const name of (await readdir(assets)).filter((file) => /\.(js|css)$/.test(file))) {
+      assert.match((await readFile(join(assets, name), 'utf8')).slice(0, 400), /^\/\*! Open Artifacts[\s\S]*已修改[\s\S]*plugin\/lib\/oa\/ 的 LICENSE、NOTICE、CHANGES\.md/, `${editor}/${name}`);
+    }
+  }
 });
 
 const put = async (dir, files) => {

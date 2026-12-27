@@ -9,7 +9,7 @@
   - 保留 `LICENSE`、`NOTICE` 和文件里原有的版权声明。
   - 改过的文件（含新增的）第一行写一句 `// 已修改（Coda Artifacts）：<改了什么>。见 vendor/open-artifacts/CHANGES.md。`（CSS 用 `/* … */`）。
   - 每次改动在 [CHANGES.md](CHANGES.md) 里按日期记下：哪个文件、改了什么、为什么。
-- `LICENSE`、`NOTICE`、`CHANGES.md` 整个插件只带一份，在 `plugin/lib/oa/`；编辑器产物的第三方许可原文在 `plugin/view/licenses/`（几个编辑器共用，构建脚本按真正进了产物的包复制），每个 .js、.css 开头有一段 `/*!` 许可证注释（构建脚本加）。
+- `LICENSE`、`NOTICE` 整个插件只带一份，在 `plugin/lib/oa/`；那里的 `CHANGES.md` 是摘要，由 `scripts/build-board-core.mjs` 取 [CHANGES.md](CHANGES.md) 第一个 `##` 小节之前的部分生成；编辑器产物的第三方许可原文在 `plugin/view/licenses/`（几个编辑器共用，构建脚本按真正进了产物的包复制），每个 .js、.css 开头有一段 `/*!` 许可证注释（构建脚本加）。
 
 ## 构建
 

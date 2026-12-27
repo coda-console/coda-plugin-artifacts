@@ -86,4 +86,4 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 
 MIT，见 [LICENSE](LICENSE)。
 
-借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单 `CHANGES.md` 在 `lib/oa/`，整个插件一份；第三方包的许可原文在 `view/licenses/`（几个编辑器共用，各编辑器的 `licenses/README.md` 列出用到哪些）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）。
+借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单的摘要 `CHANGES.md` 在 `lib/oa/`，整个插件一份（改动清单的全文在仓库的 `vendor/open-artifacts/CHANGES.md`）；第三方包的许可原文在 `view/licenses/`（几个编辑器共用，各编辑器的 `licenses/README.md` 列出用到哪些）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）。

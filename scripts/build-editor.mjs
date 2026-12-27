@@ -7,7 +7,7 @@
 //    再核对编译好的批注样式是不是照现在的源码出的，过期就构建失败。
 // 3. 照 OA 的 scripts/build.mjs 跑这个编辑器的 Vite 构建，产物放进 plugin/view/editor/，写 SOURCE.md。
 //    插件目录有 10 MiB 的上限，几个编辑器一样的东西整个插件只放一份：
-//    - OA 的 LICENSE、NOTICE 和改动清单在 plugin/lib/oa/（build-board-core.mjs 放的）；
+//    - OA 的 LICENSE、NOTICE 和改动清单的摘要在 plugin/lib/oa/（build-board-core.mjs 放的）；
 //    - 字体在 plugin/view/fonts/，样式里的地址改成指过去（takeFonts）；
 //    - 第三方许可原文在 plugin/view/licenses/，文件名带内容的散列：版本不一样、内容不同的各留各的，谁也盖不掉谁。
 //    共用的两个目录只往里添（share）；四个都构建成了，才清掉没人用的（prune）：只构建一个时不知道别的还用着哪些。
@@ -312,7 +312,7 @@ ${about}
 | 项 | 值 |
 | --- | --- |
 | 源码 | \`vendor/open-artifacts/\`：起点是上游 Release 0.26.3（提交 \`${SOURCE_COMMIT}\`），之后由本仓库直接修改，见 \`vendor/open-artifacts/SOURCE.md\` |
-| 改动 | \`plugin/lib/oa/CHANGES.md\`（即 \`vendor/open-artifacts/CHANGES.md\`，整个插件只放这一份） |
+| 改动 | 全文在仓库的 \`vendor/open-artifacts/CHANGES.md\`；插件里只带摘要 \`plugin/lib/oa/CHANGES.md\` |
 | 构建依赖 | \`${build}/package.json\`、\`${build}/package-lock.json\`${locked} |
 | 构建 | \`${EDITOR}/vite.config.ts\`${like} |
 
