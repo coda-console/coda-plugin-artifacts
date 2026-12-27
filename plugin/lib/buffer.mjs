@@ -36,7 +36,7 @@ import { changedPaths } from './changed-paths.mjs';
 import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, carryKept, findKept, findPredecessor } from './carry.mjs';
-import { derivedBoard } from './derived.mjs';
+import { derivedBoard, lastHeld, owedIds } from './derived.mjs';
 import { matterFor } from './matter.mjs';
 import { fits } from './text/spans.mjs';
 import { inLine } from './turns.mjs';
@@ -1735,7 +1735,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
-  const Derived = derivedBoard(Board, { state, matter, clock, identityOf, sameFile, documentHash, ...derived });
+  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id), identityOf, sameFile, statKey, documentHash, ...derived });
 
   /**
    * 校验、登记并载入一个文件（`only`：只收这个格式；`within`：要还在这个工作目录里，见 locateFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
@@ -1836,6 +1836,27 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       await one?.flush();
     }),
     /**
+     * 成品的格式：上次没来得及写进文件的补上（模块起来时叫，不等人打开）。只补磁盘上还是我们最后写的那一份的；
+     * 换过了、没了、认不准的不动，欠账的标记留着，等人打开时照外面换了办。
+     */
+    settleOwed: live(async () => {
+      for (const id of await owedIds(state)) {
+        try {
+          const meta = await readMeta(state, id);
+          const format = formatOf(meta.path);
+          if (!format.derived || loaded.has(id)) continue;
+          await confine(meta);
+          const path = join(meta.checkout, meta.path);
+          const { text } = await readWithKey(path, format.decode);
+          const hash = text === null ? null : sha256(text);
+          if (hash === null || lastHeld(await readHistory(state, id, format), hash, identityOf(await stat(path, { bigint: true })), sameFile).hash !== hash) continue;
+          await (await board(id)).flush();
+        } catch (error) {
+          console.warn(`欠着的一份没补上（${id}）：${error.message}`);
+        }
+      }
+    }),
+    /**
      * 别的检出里有没有能接过来的批注和版本：{ from（哪一份的编号）, threads, versions }（各有几条），没有为 null。能自动接的在载入时已经接了，这里是等人点的
      * （docs/module-api.md 第 17 节）。
      */
@@ -1932,6 +1953,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
               }
               return later ? LATER : undefined;
             };
+            if (one?.format.derived) {
+              if (await one.shut()) return;
+              unsaved.push({ id: one.id, path: one.meta.path });
+              throw new BufferError(one.problem?.code ?? 'write_failed', `${one.meta.path} 有改动没写进文件，下次起来补写`);
+            }
             if (one) await one.patiently(last);
           }),
         );

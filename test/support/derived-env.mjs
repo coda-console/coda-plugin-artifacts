@@ -1,5 +1,5 @@
 // 成品格式的测试共用的一套：一个工作目录、一张图、登记好的假格式，和开关模块、看磁盘、看记录的小函数。
-import { mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import fsp, { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createBuffer } from '../../plugin/lib/buffer.mjs';
 import { fileIdOf } from '../../plugin/lib/files.mjs';
@@ -8,6 +8,9 @@ import { readHistory, stateAt } from '../../plugin/lib/history.mjs';
 import { matterFor } from '../../plugin/lib/matter.mjs';
 import { EXTENSION, createDesk, derivedFormat, photo } from './derived-format.mjs';
 import { mockCoda, tempDir, workspaceOf } from './mock-coda.mjs';
+
+// 外面的程序写文件：不走测试给模块安的那些故障。
+const { rename, writeFile: writeRaw } = { ...fsp };
 
 export const PATH = `a${EXTENSION}`;
 /** 写回、重试都推到很久以后：测试里只在 flush、明说的时候发生。 */
@@ -25,6 +28,7 @@ export async function pictures({ first = photo('原图') } = {}) {
   const format = derivedFormat(desk);
   const unregister = registerFormat(format);
   const id = fileIdOf(await realpath(checkout), PATH);
+  let serial = 0;
   const env = {
     state, checkout, file, host, desk, format, id, unregister, log: join(state, 'files', id, 'ops.jsonl'), first,
     buffer: null,
@@ -41,8 +45,9 @@ export async function pictures({ first = photo('原图') } = {}) {
     disk: () => readFile(file),
     /** 外面整份换上一张。 */
     async put(bytes) {
-      await writeFile(`${file}.outside`, bytes);
-      await rename(`${file}.outside`, file);
+      const temp = join(root, `outside-${serial += 1}`);
+      await writeRaw(temp, bytes);
+      await rename(temp, file);
     },
     /** 核对一次磁盘（和监听到变化一样）。 */
     check: () => env.buffer.snapshot(id, { checkDisk: true }),

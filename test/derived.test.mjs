@@ -47,7 +47,7 @@ test('和 Board 撞上的名字都是有意盖掉的', () => {
   const body = source.slice(source.indexOf('  class Board {'), source.indexOf('  const Derived = '));
   const taken = new Set([...body.matchAll(/^ {4}(?:async |get )?([a-zA-Z]+)\(/gm)].map(([, name]) => name));
   assert.ok(taken.size > 60);
-  assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['apply', 'close', 'ensureHistory', 'logProblem', 'reconcile', 'recover', 'scheduleWrite', 'syncDisk', 'verifyDisk', 'writeBack']);
+  assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['apply', 'close', 'ensureHistory', 'flush', 'logProblem', 'reconcile', 'recover', 'release', 'restore', 'scheduleWrite', 'setProblem', 'syncDisk', 'syncFromDisk', 'verifyDisk', 'write', 'writeBack']);
 });
 
 test('头一次打开：当平图，记成第 1 版，原图留了底；再打开什么都不变', async (t) => {
@@ -244,6 +244,7 @@ test('只看不改的时候外面换上一张新的：照常换过来，又能�
 for (const restart of [false, true]) {
   test(`被外面换掉的写入，编号不再认：再交一次照新的来，不拿旧回执冒充（${restart ? '重启以后' : '没重启'}）`, async (t) => {
     const env = await begin(t);
+    env.desk.fail(); // 没写进文件
     await env.write([layer('a', 'red')], { writeId: 'w2' });
     if (restart) await env.buffer.close().catch(() => {});
     await env.put(photo('外面的'));
