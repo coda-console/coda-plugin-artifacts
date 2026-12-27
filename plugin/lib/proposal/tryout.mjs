@@ -32,6 +32,16 @@ export function valuesOf(control) {
   if (control.kind === 'seed') return [0, 1, 2, 7].map((more) => control.value + more);
   return [control.value, ...endsOf(control)];
 }
+// 一个控件能取的每一档；列不全的（文字、两维板、换一版、档数多得过分的）回答 null。说一个控件「不起作用」之前照它试全。
+const LISTED = 1000;
+export function allValuesOf(control) {
+  if (control.kind === 'slider' || control.kind === 'stepper') {
+    const steps = Math.floor((control.max - control.min) / control.step + 1e-9);
+    if (steps > LISTED) return null;
+    return [...new Set([...Array.from({ length: steps + 1 }, (_, index) => onStep(control, control.min + index * control.step)), control.max])];
+  }
+  return ['choice', 'toggle', 'color'].includes(control.kind) ? valuesOf(control) : null;
+}
 function endsOf(control) {
   if (control.kind === 'slider' || control.kind === 'stepper') return [control.min, control.max];
   if (control.kind === 'pad') return [0, 1].flatMap((x) => [0, 1].map((y) => ({ x, y })));

@@ -205,6 +205,7 @@ export async function tryProposal(args, format) {
       };
       const fights = await contested(proposal, { docs: format.artifact(opened).docs, units: format.units, values, ask, expired: () => performance.now() > until });
       todo.push(...contestWords(fights.found));
+      for (const { loser, winner } of fights.unsure.slice(0, CONTESTS)) notes.push(`「${loser.label}」（${loser.id}）和「${winner.label}」（${winner.id}）看着像抢同一处，没试全`);
       if (fights.left > 0) notes.push(`时间到了，还有 ${fights.left} 对控件没查抢不抢同一处`);
     }
     const more = await format.after?.({ proposal, opened, inputs: results.map((one) => one.inputs), single, values });

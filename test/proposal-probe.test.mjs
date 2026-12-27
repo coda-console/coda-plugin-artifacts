@@ -73,6 +73,33 @@ test('有一档算不出来的，不说它不起作用；让给更新的一次�
   await assert.rejects(over({ ...one, ask: gone }, { gap: 3, dense: 'tight' }), { code: 'superseded' });
 });
 
+test('说「不起作用」之前每一档都试过：只在没抽到的那一档上起作用的，不说它', async () => {
+  const narrow = panel([slider('gap', 0, 100), toggle('compact')], ({ gap, compact }) => ({ a: { x: compact ? Math.max(0, 10 - Math.abs(gap - 37)) : gap } }));
+  assert.deepEqual(await over(narrow, { gap: 10, compact: true }), {});
+  assert.deepEqual(await fights(narrow), []);
+  // 真压住的照样报。
+  const held = panel([slider('gap', 0, 100), toggle('compact')], ({ gap, compact }) => ({ a: { x: compact ? 8 : gap } }));
+  assert.deepEqual(await over(held, { gap: 10, compact: true }), { gap: 'compact' });
+  assert.deepEqual(await fights(held), [{ loser: 'gap', winner: 'compact', value: true, places: ['elements/a.x'] }]);
+});
+
+test('列不全档的（换一版）、有一档算不出来的：面板不说，试跑只说看着像、没试全', async () => {
+  const seed = { id: 'turn', kind: 'seed', label: 'turn', value: 0 };
+  const unlisted = panel([seed, toggle('fixed')], ({ turn, fixed }) => ({ a: { x: fixed ? 8 : turn + 1 } }));
+  assert.deepEqual(await over(unlisted, { turn: 3, fixed: true }), {});
+  const looked = await contested(unlisted.proposal, { docs: DOCS, ask: unlisted.ask });
+  assert.deepEqual(looked.found, []);
+  assert.deepEqual(looked.unsure.map(({ loser, winner }) => [loser.id, winner.id]), [['turn', 'fixed']]);
+  const held = panel([slider('gap', 0, 100), toggle('compact')], ({ gap, compact }) => ({ a: { x: compact ? 8 : gap } }));
+  const ask = async (inputs) => {
+    if (inputs.gap === 37) throw Object.assign(new Error('坏'), { code: 'error' });
+    return held.ask(inputs);
+  };
+  assert.deepEqual(await over({ ...held, ask }, { gap: 10, compact: true }), {});
+  const part = await contested(held.proposal, { docs: DOCS, ask });
+  assert.deepEqual([part.found, part.unsure.map(({ loser, winner, value }) => [loser.id, winner.id, value])], [[], [['gap', 'compact', true]]]);
+});
+
 test('名字管着哪几样：挑一个的每一档都看，滑杆找到不一样的就够，怎么拨都不变的一份也没有', async () => {
   const each = panel([choice('look', 'none', ['none', 'left', 'right'])], ({ look }) => (look === 'left' ? { a: { w: 20 } } : look === 'right' ? { b: { w: 20 } } : {}));
   const found = await governs(each.proposal, 'look', { inputs: each.rest, rest: each.rest }, each.ask);
