@@ -22,6 +22,11 @@
 // - diffText(before, after)（可选）→ 两个字符串之间改了哪些：[[start, end, insert], ...]（下标是 before 的，从前到后、互不重叠，见 text/splices.mjs）。
 //   给了它的格式，版本记录把改过的大字符串存成和上一版的差异、隔一段存一份全文（blobs.mjs）；不给的照旧存全文；
 // - splitText（可选）：版本记录把大段内容切成块存，同样的块只有一份（blobs.mjs）。文件里常带几百 KB 到几 MB 整段内嵌内容的格式才要（网页的图片、字体、脚本库）；
+// - derived（可选）：成品的格式：文件是照文档算出来的，从文件读不回文档。缓冲层换一条路走（derived.mjs，docs/module-api.md 第 22 节）。有它的：
+//   decode 原样回字节；parse(字节) 当一张平图读，文档里要有一处写着这份字节的 sha256（原图就按它留底）；读到一半的要抛 bad_file；不用给 serialize、merge；
+//   pieces(文档数据) → 它写了哪些大块内容的编号（matter.mjs），没有为 []；
+//   render(documents, { to, piece(编号) → 字节或 null }) → Promise<{ hash, pixels? }>：照进文件的文档画出来，写进 `to`，自己读回来核过；hash 是字节的 sha256，pixels 是像素的哈希。
+//   同样的文档画出来要是同样的字节；在缓冲层的队外跑，会不会卡住由格式自己管；
 // - partialReads（可选）：写到一半的文件也解析得过（任何前缀都是合法内容）。缓冲层对这样的格式，读外部改动、写回之前要确认文件静下来了（buffer.mjs）；
 // - decode(bytes)（可选）→ 文件的字节解成文字；不给按 UTF-8 读（解不出的字节会变成替换字符）。解不了抛 bad_file；
 // - isLocked(path, data)、withoutLock(data)、unlockHint（可选）：软锁。isLocked 回答这个文档现在锁着吗，withoutLock 去掉锁的标记（两个值只差锁就是纯粹的加锁、解锁），

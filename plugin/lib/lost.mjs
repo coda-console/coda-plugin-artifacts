@@ -14,7 +14,7 @@ import { each, hasOwn, marksOf, passes, readBook, worth } from './carry.mjs';
 import { BufferError } from './errors.mjs';
 import { fileAt, fileDir, fileIdOf, inside, readMeta, registerFile, workspaceOf, writeMeta } from './files.mjs';
 import { runGit } from './find-files.mjs';
-import { formatOf } from './formats/index.mjs';
+import { formatFor, formatOf } from './formats/index.mjs';
 import { takenAway } from './gone.mjs';
 import { forgetHistory, stateAt } from './history.mjs';
 import { placeNew } from './home.mjs';
@@ -152,7 +152,7 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
     if (!project?.id) return [];
     const ids = await readdir(join(state, 'files')).catch(() => []);
     // 上传目录不会收走，里面的不进找回。
-    return (await each(ids, (id) => readMeta(state, id).catch(() => null))).filter((meta) => meta?.project?.id === project.id && meta.place !== 'uploads');
+    return (await each(ids, (id) => readMeta(state, id).catch(() => null))).filter((meta) => meta?.project?.id === project.id && meta.place !== 'uploads' && !formatFor(meta.path)?.derived); // 成品的从文件读不回文档，还不能这样找回
   };
 
   /** 在 `checkout` 看来没了的：{ meta, facts }。原来的目录没了、有最后的样子（只打开看过的也有）、Git 里从来没有过。列不列另说（list）。`committed`：查到提交过的那几份的编号，Git 问不出来为 null。 */

@@ -5,6 +5,7 @@ import { appendFile, readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { append, readLines, readTail } from '../plugin/lib/jsonl.mjs';
+import { failSync } from './support/faults.mjs';
 import { tempDir } from './support/mock-coda.mjs';
 
 const fsp = createRequire(import.meta.url)('node:fs/promises');
@@ -80,4 +81,19 @@ test('只读最近若干行：从文件尾往前读，跨块、半行、坏行�
   assert.equal((await readTail(path, 1000)).values.length, 300, '不够就全给');
   await appendFile(path, '坏行\n{"n":"半行');
   assert.deepEqual(await readTail(path, 2).then(({ values, skipped }) => [values.map((value) => value.n), skipped]), [[299], 1]);
+});
+
+test('要真落盘的追加：落不了就和没追加一样，截回去、抛出；不要的不去落', async (t) => {
+  const path = join(await tempDir(), 'log.jsonl');
+  await append(path, [{ n: 1 }], { durable: true });
+  const before = await readFile(path, 'utf8');
+  const restore = failSync(path);
+  t.after(restore);
+  await assert.rejects(append(path, [{ n: 2 }], { durable: true }), { code: 'EIO' });
+  assert.equal(await readFile(path, 'utf8'), before);
+  await append(path, [{ n: 3 }]);
+  assert.equal(restore.state.count, 1);
+  restore();
+  await append(path, [{ n: 4 }], { durable: true });
+  assert.deepEqual((await readLines(path)).values, [{ n: 1 }, { n: 3 }, { n: 4 }]);
 });

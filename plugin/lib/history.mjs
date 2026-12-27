@@ -94,7 +94,7 @@ export function receiptsOf({ versions, notes, format }) {
   ].sort((a, b) => a.version - b.version || (a.changed.length === 0) - (b.changed.length === 0));
 }
 
-/** 写回改名之前记的一行的 type：{ type, v, hash, from?: { v, hash }, temp?: { ino }, was?: { ino, mtime } }。v、hash 是要写出去的那一版和字节，from.v 是最后一次整版一致时的版本，from.hash 是写之前磁盘的字节；temp 是临时文件的身份，was 是写之前正式文件的身份和修改时间。 */
+/** 写回改名之前记的一行的 type：{ type, v, hash, from?: { v, hash }, temp?: { ino }, was?: { ino, mtime } }。v、hash 是要写出去的那一版和字节，from.v 是最后一次整版一致时的版本，from.hash 是写之前磁盘的字节；temp 是临时文件的身份，was 是写之前正式文件的身份和修改时间。成品的格式（formats/index.mjs 的 derived）另带 pixels：画出来的像素的哈希，只记不比。 */
 export const WRITING = 'writing';
 
 /** 外部改动并进来时记的一行的 type：{ type, changes: { 路径: 文件里的样子（删了为 null） } }，恢复时靠它算出磁盘上应该是什么。 */
@@ -122,15 +122,20 @@ const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && A
 
 // { versions：写完整的批，按 v 排序（同一个 v 有几批写完整的，极少：报了失败其实写进去了，取文件里靠后的）,
 //   written：最后一个写回标记 { hash, v }，没有为 null；disk：那个标记之后记的外部改动的文件样子；
-//   intent：还说不准写成了没有的那次写回 { v, hash, from, temp?, was? }（from 是写之前磁盘的字节哈希或 null），没有为 null }。
+//   intent：还说不准写成了没有的那次写回 { v, hash, from, temp?, was? }（from 是写之前磁盘的字节哈希或 null），没有为 null；
+//   prints：字节哈希 → 版本：写回标记和「打算写」说过的，几版写出来一样的取最新的。只答「这份字节是照哪一版写的」，
+//   写没写成过、那一版还读不读得出来都不管；
+//   vouched：成品的格式整份换上一版时，记录已经缺着几版的（写回标记带 lacking）：{ v, lacking }，按先后，见 gapsOf }。
 async function readBatches(state, id) {
   const path = join(fileDir(state, id), 'ops.jsonl');
   const info = await stat(path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [], carried: [] };
+  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [], carried: [], prints: new Map(), vouched: [] };
   const cached = logs.get(path);
   if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.result;
   const batches = new Map(); // 批编号 → { n, lines: Map<i, entry> }
   let written = null;
+  const said = []; // 写回标记和「打算写」说过的 [哈希, 版本]
+  const vouched = [];
   const notes = [];
   const carried = [];
   let disk = [];
@@ -148,6 +153,8 @@ async function readBatches(state, id) {
     if (!isRecord(entry)) continue;
     if (entry.type === WRITTEN && typeof entry.hash === 'string' && Number.isInteger(entry.v)) {
       written = { hash: entry.hash, v: entry.v };
+      said.push([entry.hash, entry.v]);
+      if (Array.isArray(entry.lacking)) vouched.push({ v: entry.v, lacking: entry.lacking });
       disk = [];
       // 标记只结清它那一版和之前的批：补记的标记（buffer.mjs 的 record）排得再靠后，也不说明比它新的批写进去了。
       for (const [id, batch] of unsettled) if (batch.lines.get(0).v <= entry.v) unsettled.delete(id);
@@ -161,6 +168,7 @@ async function readBatches(state, id) {
       for (const batch of unsettled.values()) if ([...batch.lines.values()].some((one) => one.v > entry.written && one.v <= entry.head)) (batch.one ?? batch).superseded = true;
     }
     if (entry.type === WRITING && typeof entry.hash === 'string' && isCount(entry.v)) {
+      said.push([entry.hash, entry.v]);
       // temp、was 是文件身份（旧记录、平台给不出可靠 inode 时没有）：要写出去的临时文件，和那时的正式文件。
       intent = {
         v: entry.v, hash: entry.hash, from: typeof entry.from?.hash === 'string' ? entry.from.hash : null,
@@ -195,7 +203,9 @@ async function readBatches(state, id) {
     versions.delete(first.v);
     versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), ...(isWriteId(first.writeId) && !superseded ? { writeId: first.writeId } : {}), entries });
   }
-  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded), carried };
+  const prints = new Map();
+  for (const [hash, v] of said) if (hash !== '' && v > (prints.get(hash) ?? 0)) prints.set(hash, v);
+  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded), carried, prints, vouched };
   logs.delete(path);
   logs.set(path, { size: info.size, mtimeMs: info.mtimeMs, result });
   if (logs.size > KEEP_LOGS) logs.delete(logs.keys().next().value);
@@ -214,15 +224,28 @@ const listSnapshots = async (state, id) => (await readdir(snapshotsDir(state, id
  * 一个文件的全部版本：{ versions（写完整的批，按 v 排序：{ v, at, actor, session, restoredFrom?, entries }）, snapshots（可用的快照版本号）,
  * head（最新的 v，没有为 0）, written（最后一个写回标记 { hash, v }，没有为 null）, notes（没产生版本的提交记的行）,
  * disk（最后一个写回标记之后记的外部改动：按先后的 { 路径: 文件里的样子 }）, intent（说不准写成了没有的写回，见 readBatches）,
- * idle（内容没变的批记的写入编号 { writeId, v, named }，不认的已去掉）, carried（来历，一次一行，按先后）, format（这个文件的格式适配器） }。
+ * idle（内容没变的批记的写入编号 { writeId, v, named }，不认的已去掉）, carried（来历，一次一行，按先后）, prints（字节哈希 → 版本，见 readBatches）, vouched（同上）, format（这个文件的格式适配器） }。
  * `format` 是调用方已经持有的格式适配器（缓冲层）；不给时按文件登记的路径找，读不到 meta.json 抛 not_found。ops.jsonl 读不了抛出。
  */
 export async function readHistory(state, id, format) {
-  const [{ versions, written, notes, disk, intent, idle, carried }, snapshots, adapter] = await Promise.all([
+  const [{ versions, written, notes, disk, intent, idle, carried, prints, vouched }, snapshots, adapter] = await Promise.all([
     readBatches(state, id), listSnapshots(state, id), format ?? readMeta(state, id).then(({ path }) => formatOf(path)),
   ]);
   const known = new Set(versions.map((version) => version.v));
-  return { versions, snapshots: snapshots.filter((v) => known.has(v)), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, format: adapter };
+  // 缺着几版时换上的那一版，差别是和逐行重放比的：它和更早的快照接不上，不用（同号的可能是没缺时存的）。
+  const since = vouched.at(-1)?.v ?? 0;
+  return { versions, snapshots: snapshots.filter((v) => known.has(v) && v > since), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, prints, vouched, format: adapter };
+}
+
+/**
+ * 成品的格式：要拼出第 `v` 版，记录里缺着哪几版（没缺为 []）。外面整份换上一版时已经缺着的不算：那一版照缺着的样子把整份说全了。
+ * 只免当时就缺着的那几版：换上以后更早的又坏了一行，那一版说的就不全了，照算缺。
+ */
+export function gapsOf({ versions, vouched }, v) {
+  const known = new Set(versions.map((version) => version.v));
+  const lacking = [];
+  for (let one = 1; one <= v; one += 1) if (!known.has(one)) lacking.push(one);
+  return vouched.some((vouch) => vouch.v <= v && lacking.every((one) => vouch.lacking.includes(one))) ? [] : lacking;
 }
 
 /** 这是哪一本：最近一次接来时起的编号（docs/module-api.md 第 17 节），没接过就是第一版那一批的编号，一版都没有为 null。 */

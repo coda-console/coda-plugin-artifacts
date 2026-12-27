@@ -68,6 +68,7 @@ export async function activate(coda, { heartbeatMs, livePort } = {}) {
   await host.serve('transport', transportHandler());
   await registerTools(host, { buffer, comments, proposals, tuning });
   await tuning.resume();
+  buffer.settleOwed().catch(() => {}); // 不挡着起来
 }
 
 /** 停模块：转发口关掉，连接断干净（宿主只给两秒，这里不等文件写回：缓冲层有预写日志）。 */
