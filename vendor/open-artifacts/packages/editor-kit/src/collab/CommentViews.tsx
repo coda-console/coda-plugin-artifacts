@@ -484,6 +484,15 @@ export function TuneMark({ fresh }: { fresh: boolean }): ReactNode {
   );
 }
 
+/** Coda Artifacts: the mark on the pin of the agent's question while nobody has answered it. */
+export function AskMark(): ReactNode {
+  return (
+    <span aria-hidden data-ask-mark="" className="flex size-[20px] items-center justify-center rounded-full bg-fill-accent text-[13px] font-semibold text-white">
+      ?
+    </span>
+  );
+}
+
 /** A message's author as the cards name them. */
 function authorName(message: CommentMessage, agent: AgentBadge): string {
   if (message.author.kind === 'agent') return message.author.name === 'Agent' ? agent.name : message.author.name || agent.name;
@@ -894,6 +903,7 @@ function ThreadPin<A>({
   const dragged = useRef(false);
   const resolved = thread.status === 'resolved';
   const panel = comments.adapter.usePinPanel?.(thread.id) ?? null;
+  const asking = !resolved && thread.mark?.choices !== undefined && !thread.messages.some((m) => m.author.kind === 'person');
   const titles = comments.adapter.useTitles?.();
   const heading = titles?.(thread) ?? thread.label;
   const dropUnmoved = (): void => {
@@ -909,12 +919,12 @@ function ThreadPin<A>({
       pinId={thread.id}
       pin={box}
       screenTransform={screenTransform}
-      avatar={panel ? <TuneMark fresh={panel.fresh} /> : avatar}
+      avatar={panel ? <TuneMark fresh={panel.fresh} /> : asking ? <AskMark /> : avatar}
       opens={panel ? 'tune' : undefined}
       expanded={panel ? false : expanded}
       faded={detached}
       aside={aside}
-      label={panel ? `调整 · ${panel.title}` : `批注 · ${heading}${resolved ? '（已处理）' : ''}`}
+      label={panel ? `调整 · ${panel.title}` : asking ? `助手想问你 · ${thread.messages[0]!.text}` : `批注 · ${heading}${resolved ? '（已处理）' : ''}`}
       title={panel ? panel.title : detached ? '批注指向的内容已移除' : heading}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
@@ -1077,6 +1087,9 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   /** The line goes under the last thing a person said. */
   const lined = line ? thread.messages.findLast((m) => m.author.kind === 'person')?.id : undefined;
   const extraItems = comments.adapter.useThreadItems?.(thread) ?? [];
+  /** 「想问你」的现成答法：人接过话就不能再点，点的那一个看得出来。 */
+  const choices = thread.mark?.choices;
+  const answer = choices ? thread.messages.find((m) => m.author.kind === 'person') : undefined;
   const openPanel = comments.adapter.openPanel;
   const cards = openPanel ? panelCards.filter((panel) => panel.thread === thread.id) : [];
 
@@ -1107,6 +1120,28 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
       />
     );
   };
+
+  const offered = choices ? (
+    <div className="cds-talk-choices" role="group" aria-label="现成的答法">
+      {choices.map((choice) => (
+        <button
+          key={choice}
+          type="button"
+          className="cds-talk-choice"
+          data-comment-choice=""
+          aria-pressed={answer?.text === choice}
+          disabled={!commenting || answer !== undefined || replying}
+          onClick={() => {
+            follow.start();
+            void comments.reply(thread.id, choice, { send: sendable, choice: true });
+          }}
+        >
+          {choice}
+        </button>
+      ))}
+      {answer === undefined && commenting && sendable ? <span className="cds-talk-choices-note">点一个或打字就交给提问的会话，它下一轮开始时读到。</span> : null}
+    </div>
+  ) : null;
 
   const row = (message: CommentMessage, first: boolean): ReactNode => {
     const editing = editor(message);
@@ -1181,12 +1216,13 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
               placeholder={resolved ? '回复并重新打开…' : '说一句'}
               value={reply}
               onChange={(text) => comments.store.getState().setReply(thread.id, text)}
-              agent={sendable ? { name: agent.name, line: sendingTo(recipients) } : undefined}
+              agent={sendable ? { name: agent.name, line: thread.mark ? (choices ? '回给提问的会话' : '回给说这句话的会话') : sendingTo(recipients) } : undefined}
+              only={thread.mark !== undefined}
               mentions={mentions}
               busy={replying}
               onSubmit={(text, { send, to }) => {
                 follow.start();
-                void comments.reply(thread.id, text, { send: sendable && send, to });
+                void comments.reply(thread.id, text, { send: sendable && (send || thread.mark !== undefined), to });
               }}
               onCancel={close}
             />
@@ -1195,7 +1231,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
       }
     >
       <div className="cds-talk-messages">
-        {thread.messages.map((message, n) => row(message, n === 0))}
+        {thread.messages.map((message, n) => (n === 0 && offered ? <Fragment key={message.id}>{row(message, true)}{offered}</Fragment> : row(message, n === 0)))}
         {resolved ? (
           <span className="cds-talk-meta" data-cds-part="resolved-mark">
             这条批注已处理。

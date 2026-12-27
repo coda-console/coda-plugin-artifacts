@@ -44,6 +44,8 @@ export interface CommentComposerProps {
   placeholder?: string;
   /** Omitted when no agent can take comments: the arrow saves. `line`: what is said beside the buttons (发给 …). */
   agent?: { name: string; line?: string };
+  /** Coda Artifacts: the words can only go to the agent (the answer to its question): no 先记下. */
+  only?: boolean;
   /** A box that stays put (the list's): its footer shows once it has words or focus, as a reply box's does. */
   quiet?: boolean;
   busy?: boolean;
@@ -62,6 +64,7 @@ export function CommentComposer({
   onCancel,
   placeholder = '说一句',
   agent,
+  only = false,
   quiet = false,
   busy = false,
   form,
@@ -203,9 +206,11 @@ export function CommentComposer({
             <span data-cds-part="sending-to" className="min-w-0 flex-1 truncate text-caption text-muted">
               {agent.line}
             </span>
-            <Button variant="ghost" data-cds-part="keep" data-size="sm" disabled={empty || busy} onMouseDown={event => event.preventDefault()} onClick={() => submit(false)}>
-              先记下
-            </Button>
+            {only ? null : (
+              <Button variant="ghost" data-cds-part="keep" data-size="sm" disabled={empty || busy} onMouseDown={event => event.preventDefault()} onClick={() => submit(false)}>
+                先记下
+              </Button>
+            )}
             {sendButton}
           </div>
         </div>

@@ -658,6 +658,8 @@ export interface CommentReplyOptions extends CommentEditOptions {
   look?: CommentLook;
   /** Coda Artifacts: {@link CommentCreate.operation}. */
   operation?: string;
+  /** Coda Artifacts: the words are one of the ready answers ({@link CommentThread.mark}); taken only while nobody has answered. */
+  choice?: boolean;
 }
 
 /** Where a thread stands with the agent. */
@@ -671,6 +673,11 @@ export interface CommentAgentState {
 /** A comment thread. */
 export interface CommentThread {
   id: string;
+  /**
+   * Coda Artifacts: the thread answers to the session that wrote a mark on the page, not to whichever one is picked:
+   * a question of the agent's with ready answers (`choices`), or its sentence that was replied to (`say`).
+   */
+  mark?: { session: string; say?: string; choices?: readonly string[] };
   /**
    * The type's own anchor, serialized (a board stores a JSON object naming
    * an element and an offset). Opaque to the host.

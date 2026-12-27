@@ -13,7 +13,7 @@ const LEFT = {
   back: 'void (delete document.hasFocus)',
 };
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -721,6 +721,36 @@ export async function focusBoardChecks(h) {
     await until('这一轮结束框收掉', async () => { const now = await ev(WORKED); return now.rings.length + now.says.length + now.edges.length === 0; });
     return seen.edges[0].text;
   });
+
+  await step('focus-question', '想问你：图钉里是问号；点开一个答法就交给提问的会话，卡片照实说什么时候读到，答法不能再点', async () => {
+    /** 卡片在影子树里：答法、「先记下」、送达那一行。 */
+    const ASKED = `(() => {
+      const all = (selector) => ${h.DEEP}(selector).filter((node) => node.getClientRects().length > 0);
+      return {
+        choices: all('[data-comment-choice]').map((node) => ({ text: node.textContent, off: node.disabled, on: node.getAttribute('aria-pressed') === 'true', h: node.getBoundingClientRect().height })),
+        keep: all('[data-cds-part=keep]').length,
+        status: all('[data-comment-status]').map((node) => node.textContent).join(),
+      };
+    })()`;
+    const answer = await h.tool('point', { file: BOARD, at: ['n1'], say: '这一张还要留着吗？', choices: ['留着', '删掉', '改一改'] });
+    must(typeof answer.thread === 'string', '没钉上', answer);
+    await until('图钉里是问号', () => h.deepHas('[data-comment-pin] [data-ask-mark]'));
+    await h.mouseClick(await h.deepCenter('[data-comment-pin]'));
+    await until('答法出来', async () => (await ev(ASKED)).choices.length === 3);
+    let card = await ev(ASKED);
+    must(card.choices.every((one) => !one.off && !one.on && one.h >= (IOS ? 44 : 24)) && card.keep === 0, '答法点不了或太小，或还给了「先记下」', card);
+    await shot(`focus-question-${kind}`);
+    const before = h.told.length;
+    await h.mouseClick(await h.deepCenter('[data-comment-choice]:nth-of-type(2)'));
+    await until('交出去了', () => h.told.length === before + 1);
+    const letter = h.told.at(-1);
+    must(letter.session === h.SESSION && letter.text.includes('人：删掉') && letter.text.includes('给过的答法：「留着」「删掉」「改一改」'), '信不对', letter);
+    card = await until('卡片说了什么时候读到', async () => { const now = await ev(ASKED); return now.status.includes('下一轮开始时读到') && now; });
+    must(card.choices.every((one) => one.off) && card.choices.map((one) => one.on).join() === 'false,true,false', '答过以后答法还能点，或看不出点的哪个', card);
+    must(!(await h.deepHas('[data-comment-pin] [data-ask-mark]')), '答过了图钉还是问号');
+    await shot(`focus-answered-${kind}`);
+    return card.status;
+  });
   // 后面的步骤接着用示例白板。
   await go('sample.board.json');
 }
@@ -1123,6 +1153,21 @@ export function focusTextChecks(t) {
       turns.end();
       await until('这一轮结束框收掉', async () => { const now = await ev(WORKED); return now.rings.length + now.says.length + now.edges.length === 0; });
       return '框住、跟着走、收掉';
+    }],
+    ['focus-question', '想问你：页边是问号；点开一个答法就交出去，卡片照实说什么时候读到', async () => {
+      const name = await open(DOC, { shown: null });
+      await artifact('point', { file: name, at: '写回文件由缓冲层排队。（1）', say: '这一句还这么定吗？', choices: ['是', '改一下'] });
+      const DEEP = `((selector) => { const found = []; const walk = (root) => { found.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return found.filter((node) => node.getClientRects().length > 0); })`;
+      const box = (selector) => ev(`(() => { const r = ${DEEP}(${JSON.stringify(selector)})[0]?.getBoundingClientRect(); return r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null; })()`);
+      await until('页边是问号', () => box('[data-mark] [data-ask-mark]'));
+      await press(await box('[data-mark]'));
+      await until('答法出来', () => box('[data-comment-choice]'));
+      await sleep(400);
+      await shot('focus-question-doc');
+      await press(await box('[data-comment-choice]'));
+      const status = await until('卡片说了什么时候读到', () => ev(`${DEEP}('[data-comment-status]').map((node) => node.textContent).join().includes('下一轮开始时读到')`));
+      must(await ev(`${DEEP}('[data-comment-choice]').every((node) => node.disabled)`), '答过以后答法还能点');
+      return String(status);
     }],
   ];
 }

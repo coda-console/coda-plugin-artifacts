@@ -8,6 +8,21 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE`；本清单整个插件只带一份，在 `plugin/lib/oa/`。编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：助手钉一个问题在画面上
+
+助手开一条带现成答法的批注（「想问你」）：图钉里是问号，卡片里第一句是问的话，下面一排答法，点一下就答了；打字也行。回答当场交给提问的那个会话，不进待交队列，也没有「先记下」。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `CommentThread` 加可选的 `mark`；`CommentReplyOptions` 加 `choice`。 |
+| `editor-kit/src/collab/comments.ts` | 回复带得上 `choice`（点现成答法）。 |
+| `editor-kit/src/collab/CommentViews.tsx` | 卡片里的现成答法；没人答过的问题，图钉里画问号；这种线程的回复只能发出去。 |
+| `editor-kit/src/collab/cds/comment-composer.tsx` | 加 `only`：不给「先记下」。 |
+| `editor-kit/src/collab/cds/{comments.css,comments-css.ts}` | 现成答法的样子。 |
+| `markdown-editor/src/RemarksView.tsx` | 页边标记：没人答过的问题画问号（网页用的同一份）。 |
+
 ## 2026-12-28：助手标出正在改的那一片
 
 助手圈出它正弄着的地方，画面上是一圈虚框，左上一句话；整个框不在画面里时画面边上出一条，点它过去。画法不认识格式，白板、文档、网页的编辑器各交一份「框在哪」。和原来的指向一样不落盘。

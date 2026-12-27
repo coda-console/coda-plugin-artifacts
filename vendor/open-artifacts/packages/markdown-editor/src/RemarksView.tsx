@@ -2,7 +2,7 @@
 /** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、列表。卡片和列表是 editor-kit 的，和白板同一套。 */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AllComments, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
+import { AllComments, AskMark, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
 import { MAYBE, MAYBE_MARK } from '@openartifactsai/editor-kit';
 import { followHeight } from './card-height.ts';
 import { MARK, WORDS } from './choices.ts';
@@ -45,6 +45,8 @@ function Mark({ remarks, id, top, maybe }: { remarks: Remarks; id: string; top: 
   const first = thread?.messages[0];
   const titles = comments.adapter.useTitles?.();
   const byAgent = first?.author.kind === 'agent';
+  /** 助手问人的、还没人答的：标记里画问号。 */
+  const asking = thread?.status === 'open' && thread.mark?.choices !== undefined && !thread.messages.some((m) => m.author.kind === 'person');
   const own = !thread;
   const press = (): void => {
     const state = comments.store.getState();
@@ -60,7 +62,7 @@ function Mark({ remarks, id, top, maybe }: { remarks: Remarks; id: string; top: 
       data-maybe={maybe ? '' : undefined}
       data-ca-keep=""
       data-opens={panel ? 'tune' : undefined}
-      aria-label={panel ? `调整 · ${panel.title}` : thread ? `批注 · ${titles?.(thread) ?? thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : open ? '新批注' : '批注草稿'}
+      aria-label={panel ? `调整 · ${panel.title}` : asking ? `助手想问你 · ${first!.text}` : thread ? `批注 · ${titles?.(thread) ?? thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : open ? '新批注' : '批注草稿'}
       aria-expanded={panel ? false : open}
       className={`cds-reset absolute flex items-center justify-center rounded-full rounded-tl-none border-0 p-0 cursor-[var(--cds-cursor-interactive)] outline-none focus-visible:outline-hidden focus-visible:shadow-focus ${maybe ? '' : own ? 'bg-fill-accent' : 'bg-surface-2 shadow-panel-sm'}`}
       style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: begun !== null && open ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1, ...(maybe ? { background: MAYBE_MARK.background } : {}) }}
@@ -71,7 +73,7 @@ function Mark({ remarks, id, top, maybe }: { remarks: Remarks; id: string; top: 
       {/* 圈画在里面一层：按钮自己的阴影留给键盘焦点。 */}
       {maybe ? <span aria-hidden style={{ position: 'absolute', inset: 0, borderRadius: 'inherit', boxShadow: MAYBE_MARK.boxShadow }} /> : null}
       <span className="flex rounded-full bg-surface-1" style={maybe ? { visibility: 'hidden' } : undefined}>
-        {panel ? <TuneMark fresh={panel.fresh} /> : <Avatar name={byAgent ? agent.name : first?.author.name || comments.viewerName()} variant={byAgent ? 'agent' : 'default'} size="sm" />}
+        {panel ? <TuneMark fresh={panel.fresh} /> : asking ? <AskMark /> : <Avatar name={byAgent ? agent.name : first?.author.name || comments.viewerName()} variant={byAgent ? 'agent' : 'default'} size="sm" />}
       </span>
     </button>
   );

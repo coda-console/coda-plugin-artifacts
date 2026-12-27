@@ -419,6 +419,8 @@ export interface MessageOptions {
   to?: readonly string[];
   /** `false`: the new thread's card is not opened (the box it was written in stays where it is). */
   open?: boolean;
+  /** Coda Artifacts: a ready answer pressed (see {@link CommentThread.mark}). */
+  choice?: boolean;
 }
 
 /** Under a thread sent to the agent that has not taken it yet; one that is not woken while it idles needs a message. */
@@ -866,7 +868,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       try {
         const thread = await writing(`reply:${id}`, async () => {
           const thread = stored.find((one) => one.id === id);
-          const posted = await withLook(thread && anchorOf(thread), (look) => cap.reply(id, body, { ...named, ...look, operation }));
+          const posted = await withLook(thread && anchorOf(thread), (look) => cap.reply(id, body, { ...named, ...look, operation, ...(options?.choice ? { choice: true } : {}) }));
           // A reply to a resolved thread reopens it.
           return posted.status === 'resolved' ? cap.setResolved(id, false) : posted;
         });
