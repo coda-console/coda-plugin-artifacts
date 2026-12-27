@@ -160,7 +160,9 @@ export function steps(h) {
         await until('连上了', async () => (await ask(name)).seeing);
         const asked = await h.artifact('point', { file: name, at: '立即报名', say: '这个按钮还要留着吗？', choices: ['留着', '删掉'] });
         assert.ok(asked.thread, JSON.stringify(asked));
-        await eye('显示'); // 网页上批注标记默认藏着，「想问你」也归眼睛管
+        // 网页上批注标记默认藏着，「想问你」也归眼睛管；前面的步骤可能已经打开过（开关记得住）。
+        const hidden = await run("localStorage.getItem('coda-artifacts-html-show-marks') !== '1'");
+        if (hidden) await eye('显示');
         const pin = await markSpot('#cta');
         await until('图钉里是问号', async () => (await purple(pin)) > 150);
         await pressMark('#cta');
@@ -178,7 +180,7 @@ export function steps(h) {
         await h.key('Escape');
         await until('收起气泡', async () => (await card()).length === 0);
         await until('答过了换回平常的标记', async () => (await purple(pin)) < 10);
-        await eye('隐藏'); // 这个开关记得住，还给后面的步骤
+        if (hidden) await eye('隐藏'); // 原来藏着的，藏回去
       },
     },
     {
