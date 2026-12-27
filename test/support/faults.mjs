@@ -29,6 +29,9 @@ export function failAppend(path, type) {
   return patch('appendFile', (file, text) => file === path && matches(text, type), 'EIO');
 }
 
+/** 写进 `path` 的真落盘失败（追加本身照常成）。 */
+export const failSync = (path) => patch('open', (file, flags) => file === path && flags === 'r+', 'EIO');
+
 /** 读 `path` 失败（默认是打开的文件太多）。 */
 export const failRead = (path, code = 'EMFILE') => patch('readFile', (file) => file === path, code);
 
@@ -49,11 +52,13 @@ export const failLink = (hits, code) => patch('link', (_from, to) => hits(to), c
  */
 export function journal(log, target) {
   const state = { fail: null, tear: null, dead: false, torn: null, accepted: [], rejected: [], renamed: 0 };
-  const original = Object.fromEntries(['appendFile', 'truncate', 'rename', 'writeFile', 'rm'].map((name) => [name, fs[name]]));
+  const original = Object.fromEntries(['appendFile', 'truncate', 'rename', 'writeFile', 'rm', 'open'].map((name) => [name, fs[name]]));
   const refuse = (name) => Promise.reject(Object.assign(new Error(`模拟：进程停了，${name} 没做成`), { code: 'EIO' }));
   for (const name of ['truncate', 'writeFile', 'rm']) {
     fs[name] = (...args) => (state.dead ? refuse(name) : original[name](...args));
   }
+  // 真落盘（jsonl.mjs 的 settle）要的那一下；只读地打开照旧。
+  fs.open = (file, flags, ...rest) => (state.dead && flags === 'r+' ? refuse('open') : original.open(file, flags, ...rest));
   fs.rename = async (from, to) => {
     if (state.dead) return refuse('rename');
     await original.rename(from, to);
