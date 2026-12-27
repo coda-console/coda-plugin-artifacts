@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import test from 'node:test';
+import { focusFor } from '../plugin/lib/focus.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { connectFocus, fitted, PRESS_MS } from '../plugin/view/host/capabilities/focus.mjs';
@@ -500,6 +501,28 @@ test('指着的：来了就给，换成人话说是谁；人收掉当场没，�
   await waitFor(() => capability.point());
   await env.buffer.write(env.id, [{ op: 'update', path: 'elements/e5', patch: { x: 1 } }], { actor: 'person', session: 's1' });
   await waitFor(() => capability.point() === null);
+});
+
+test('指着的只给一个会话时：页面取的时候说自己是哪个会话，不是给它的一下都不亮', async (t) => {
+  const env = await baselineEnv(t);
+  const mine = await page(t, env);
+  const theirs = await page(t, env, { view: 'v-other', session: 's2' }); // 后起的这一页的替身，两页的请求都记
+  for (const one of [mine, theirs]) one.focus.capability.watch(() => ({ seeing: SEEING, selected: null }));
+  const focus = focusFor(env.buffer);
+  await waitFor(() => focus.list()[0]?.views.length === 2);
+  const shown = [];
+  theirs.focus.capability.onChange(() => shown.push(theirs.focus.capability.point()?.say ?? null));
+  const point = (session, say) => focus.point(env.id, { session, only: session, say, spots: [{ anchor: '#x', label: 'x', location: { ids: ['e3'] } }] });
+  const asked = () => theirs.calls.filter(({ method, path }) => method === 'GET' && path.endsWith('/focus?session=s2')).length;
+  const before = asked();
+  assert.equal(point('s1', '看这里').length, 1);
+  await waitFor(() => mine.focus.capability.point()?.say === '看这里');
+  await waitFor(() => asked() > before);
+  await sleep(20); // 那一次的回答也到了
+  point('s2', '看那里');
+  await waitFor(() => theirs.focus.capability.point()?.say === '看那里');
+  await waitFor(() => mine.focus.capability.point() === null);
+  assert.deepEqual(shown, ['看那里']);
 });
 
 test('新页面配旧模块：没有这几条路由，安静地停着，别的照旧', async (t) => {

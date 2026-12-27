@@ -428,9 +428,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         // 人回这一句时批注落在哪：圈的空地，或圈的那几样合起来；只圈一样的就是它自己。
         const anchor = area ? format.anchorForArea(area, docs) : format.working?.area && asked.length > 1 ? format.anchorFor(asked, docs) : undefined;
         const views = focus.work(meta.id, { session, turn, at: area ?? asked, say, spots, anchor, area, ids: format.working ? spots.flatMap((spot) => format.working.ids(spot)) : null, only: meta.place === 'uploads' ? session : undefined });
-        return { file: nameOf(meta), framed: true, shown: views.length > 0, ...(views.length > 0 ? {} : { message: '没有画面开着这份文件。框记着了，人这时打开就看得到。' }) };
+        return { file: nameOf(meta), framed: true, shown: views.length > 0, ...(views.length > 0 ? {} : { message: `没有画面开着这份文件。框记着了，人这时${meta.place === 'uploads' ? '在这个会话里' : ''}打开就看得到。` }) };
       }
-      // 上传目录里的和 focus 一样收一层：只认本会话开着的画面。
+      // 上传目录里的和 focus 一样收一层：只认本会话开着的画面，也只亮给它。
       const views = focus.point(meta.id, { session, say, spots, only: meta.place === 'uploads' ? session : undefined });
       if (views.length === 0) return { file: nameOf(meta), shown: false, message: '没有画面开着这份文件，没亮。在回复里用话说清是哪一处。' };
       const told = views.map(({ session: from, away, old, trying, blank }) => ({ ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}), ...(blank ? { blank } : {}) }));

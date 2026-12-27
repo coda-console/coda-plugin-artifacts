@@ -1,5 +1,6 @@
 // 文件登记：文件身份是「根 + 相对路径」，文件编号由它派生（同一份文件总是同一个编号）。
 // 根是会话的工作目录，或宿主给的上传目录（rootsOf）；登记信息的 checkout 写的就是这个根的真实路径，上传目录里的另记 place: 'uploads'、没有项目。
+// 同一个目录在这个会话是工作目录、在那个会话是上传目录的，算两个根：叫什么、给谁看都不一样，各登记各的。
 // 状态目录下每个文件一个 files/<文件编号>/：meta.json（项目、根、相对路径、当前内容哈希）、ops.jsonl、snapshots/；
 // comments.json、deliveries.jsonl 由后面的块加。
 // 打开时只认两种路径：扩展名登记过（formats/index.mjs），且（解开链接后）在某个根之内；根经适配层的 host.workspace 取得（host/interface.mjs），每次现问。
@@ -87,10 +88,11 @@ const rootsFor = (roots, path) => (isAbsolute(path) || inside(roots[0].checkout,
 const absoluteIn = (roots, path) => (isAbsolute(path) ? path : join(roots[0].checkout, path));
 const outsideOf = (roots) => new BufferError('outside_workspace', `文件不在会话的工作目录${roots.length > 1 ? '和上传目录' : ''}之内`);
 
-/** 会话 `roots` 照 `meta` 对外的名字去找，找到的是不是 `meta` 这一份（同一个根、同一个编号）。 */
+/** 会话 `roots` 照 `meta` 对外的名字去打开，开到的是不是 `meta` 这一份（同一个编号）。 */
 export const reaches = (roots, meta) => {
   const name = nameOf(meta);
-  return rootHolding(rootsFor(roots, name), join(meta.checkout, meta.path))?.checkout === meta.checkout;
+  const found = rootHolding(rootsFor(roots, name), absoluteIn(roots, name));
+  return found !== null && fileIdOf(found.checkout, found.path, found.place) === fileIdOf(meta.checkout, meta.path, meta.place);
 };
 
 /** `path` 现在打开的是哪个根里的哪个文件。不在、出了这几个根、不是普通文件的抛错。`check`：认出真实路径以后还要核对的。 */
@@ -155,7 +157,7 @@ export async function locateFile(host, state, { session, path, only, within }) {
   if (within !== undefined && !roots.some((root) => root.checkout === within)) throw moved();
   const { checkout, project, place, path: rel } = await locate(roots, path, (real) => accept(real, only));
   if (within !== undefined && checkout !== within) throw moved();
-  const id = fileIdOf(checkout, rel);
+  const id = fileIdOf(checkout, rel, place);
   const previous = await readMeta(state, id).catch(absentOr(() => null)); // 读不出的不当没登记过：下面会整份写掉
   return { id, project, checkout, path: rel, ...(place ? { place } : {}), hash: previous?.hash ?? null };
 }
@@ -197,8 +199,8 @@ export async function linkedFile(host, state, { session, path, from }) {
   return { path: nameOf(rootHolding(roots, real)), absolute: real, format: written === actual ? written : null };
 }
 
-/** 文件编号：`checkout` 是真实路径，`rel` 相对它。 */
-export const fileIdOf = (checkout, rel) => sha256(`${checkout}\0${rel}`).slice(0, 24);
+/** 文件编号：`checkout` 是真实路径，`rel` 相对它；上传目录里的再加上 `place`。 */
+export const fileIdOf = (checkout, rel, place) => sha256([checkout, rel, ...(place ? [place] : [])].join('\0')).slice(0, 24);
 
 /**
  * 只读历史用：按调用会话的根和路径找登记过的文件，不要求文件还在（删掉了也能读它的版本）。
@@ -211,7 +213,7 @@ export async function registeredFile(host, state, { session, path }) {
   const real = await realpath(absolute).catch(() => absolute);
   const found = rootHolding(rootsFor(roots, path), real);
   if (!found) throw outsideOf(roots);
-  const meta = await readMeta(state, fileIdOf(found.checkout, found.path)).catch(absentOr(() => Promise.reject(new BufferError('not_found', `没有 ${path} 的版本记录`))));
+  const meta = await readMeta(state, fileIdOf(found.checkout, found.path, found.place)).catch(absentOr(() => Promise.reject(new BufferError('not_found', `没有 ${path} 的版本记录`))));
   if (meta.checkout !== found.checkout) throw new BufferError('not_found', `没有 ${path} 的版本记录`);
   return meta;
 }

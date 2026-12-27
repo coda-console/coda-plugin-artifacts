@@ -4,7 +4,7 @@
 //   POST /recent    { session, id? } → { files: [{ path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个和已经不在的；标题和 /files 里的一样
 //   POST /link      { session, path, from? } → { path, absolute, format }  页面上点了指向文件的链接：在不在、在不在能打开的目录里、有没有打得开它的格式（files.mjs 的 linkedFile）
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
-//   POST /last      { session } → { path }                这个会话上次打开的文件（哪种格式都行；对外的名字，files.mjs 的 nameOf），没有为 null；记下时的根不是会话现在的根之一、记录里没有根（0.1.2 之前的）也是 null
+//   POST /last      { session } → { path }                这个会话上次打开的文件（哪种格式都行；对外的名字，files.mjs 的 nameOf），没有为 null；会话现在照这个名字打开的不是记下的那一份、记录里没有根（0.1.2 之前的）也是 null
 //   POST /remember  { session, id } → {}                  记下这个会话上次打开的文件（只记一个）：id 是 /open 回答的文件编号，目录和路径取这个编号登记的，不再查会话现在的工作目录；没给或没登记过报错
 //   POST /forget    { session } → {}                      清掉这个会话的「上次打开」
 //   这三个按同一个会话分别排队，一个接一个按到达的先后执行（不同会话互不等）。
@@ -13,7 +13,7 @@
 import { copyFile, constants, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { confine, fileDir, linkedFile, nameOf, readMeta, rootsOf, sha256, workspaceOf, writeAtomic } from './files.mjs';
+import { confine, fileDir, linkedFile, nameOf, reaches, readMeta, rootsOf, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { createHome } from './home.mjs';
 import { failure, json, readBody } from './service.mjs';
@@ -31,7 +31,7 @@ export async function recentFiles(state, checkout, { except, limit = RECENT } = 
   const seen = await Promise.all(ids.filter((id) => id !== except).map(async (id) => {
     try {
       const meta = await readMeta(state, id);
-      if (meta.checkout !== checkout) return null;
+      if (meta.checkout !== checkout || meta.place === 'uploads') return null; // 别的会话拿这个目录当上传目录时登记的，这里另有一份
       return { meta, at: (await stat(join(fileDir(state, id), 'meta.json'))).mtimeMs };
     } catch {
       return null; // 不是登记目录、或记录读不出来
@@ -148,12 +148,11 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       }
       return { path: SAMPLE_NAME };
     },
-    // 记录里的 checkout 是记下时的根：不是会话现在的根之一（会话换了目录、上传目录没了）就当没有；没有这个字段的（0.1.2 之前的）也当没有。
+    // 记录里的是记下时的那一份（根、路径、当哪种目录用）：会话现在照它的名字打开的不是这一份（换了目录、上传目录没了）就当没有；没有 checkout 的（0.1.2 之前的）也当没有。
     '/last': ({ session }) => inOrder(session, async () => {
       const saved = await readLast(session);
       if (saved?.session !== session || typeof saved.path !== 'string' || typeof saved.checkout !== 'string') return { path: null };
-      const root = (await rootsOf(host, session)).find((one) => one.checkout === saved.checkout);
-      return { path: root ? nameOf({ ...root, path: saved.path }) : null };
+      return { path: reaches(await rootsOf(host, session), saved) ? nameOf(saved) : null };
     }),
     // 目录和路径取 id 登记的（打开成功的那个文件），和 /remember 到达时会话的工作目录无关；到达就入队（登记信息在队里读），按先后落盘。
     '/remember': async ({ session, id, order: given }) => {
@@ -161,8 +160,8 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       const order = checkedOrder(given);
       return inOrder(session, async () => {
         if (behind(order, await readLast(session))) return {};
-        const { checkout, path } = await readMeta(state, id);
-        await saveLast(session, { path, checkout, at: new Date().toISOString(), ...(order ? { order: stamped(order) } : {}) });
+        const { checkout, path, place } = await readMeta(state, id);
+        await saveLast(session, { path, checkout, ...(place ? { place } : {}), at: new Date().toISOString(), ...(order ? { order: stamped(order) } : {}) });
         return {};
       });
     },
