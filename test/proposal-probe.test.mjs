@@ -207,6 +207,7 @@ test('随机 600 块面板：谁不起作用、被谁压着、抢不抢同一处
       for (const winner of proposal.controls) {
         if (loser === winner) continue;
         const pressed = new Map(); // 拨到的档 → 压住的几处
+        const live = new Map(); // 拨到的档 → 两个都起作用的有几处
         const off = valuesOf(winner).filter((value) => value !== winner.value);
         for (const path of Object.keys(DOCS)) {
           for (const key of ['x', 'w']) {
@@ -218,10 +219,13 @@ test('随机 600 块面板：谁不起作用、被谁压着、抢不抢同一处
             if (new Set(await swept(rest, loser)).size === 1 || new Set(await swept(rest, winner)).size === 1) continue;
             for (const value of off) {
               const list = await swept({ ...rest, [winner.id]: value }, loser);
-              if (new Set(list).size === 1 && list[0] !== 'gone') pressed.set(value, [...(pressed.get(value) ?? []), `${path}.${key}`]);
+              if (list[0] === 'gone' || (await at({ ...rest, [winner.id]: value }, path, key)) === (await at(rest, path, key))) continue;
+              if (new Set(list).size === 1) pressed.set(value, [...(pressed.get(value) ?? []), `${path}.${key}`]);
+              else live.set(value, (live.get(value) ?? 0) + 1);
             }
           }
         }
+        for (const value of [...pressed.keys()]) if ((live.get(value) ?? 0) > pressed.get(value).length) pressed.delete(value);
         if (winner.kind === 'slider' ? pressed.size === off.length && off.length > 0 : pressed.size > 0) {
           const value = off.find((one) => pressed.has(one));
           wanted.push({ loser: loser.id, winner: winner.id, value, places: pressed.get(value).sort() });

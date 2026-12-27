@@ -10,8 +10,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 // 技能目录可能是经符号链接铺到别处的：按本文件的真实路径找 lib/。
 const lib = join(dirname(realpathSync(fileURLToPath(import.meta.url))), '../../../lib');
 const load = (path) => import(pathToFileURL(join(lib, path)).href);
-const [{ defaultInputs }, { applyWrites }, { createRunner }, { htmlFormat }, { TEXT_PATH }, { htmlKit }, { patchOf }, { diff }, { brief, enable, json, valuesOf }, { tryProposal }, { nodeSpawn }] = await Promise.all(
-  ['proposal/schema.mjs', 'proposal/apply.mjs', 'proposal/sandbox.mjs', 'formats/html.mjs', 'formats/text-file.mjs', 'proposal/kits/html.mjs', 'html/patch.mjs', 'text/diff.mjs', 'proposal/tryout.mjs', 'try-cli.mjs', 'node-spawn.mjs'].map(load),
+const [{ defaultInputs }, { applyWrites }, { createRunner }, { htmlFormat }, { TEXT_PATH }, { htmlKit }, { patchOf }, { diff }, { brief, enable, json, valuesOf }, { tryProposal }, { nodeSpawn }, { unitsOf }] = await Promise.all(
+  ['proposal/schema.mjs', 'proposal/apply.mjs', 'proposal/sandbox.mjs', 'formats/html.mjs', 'formats/text-file.mjs', 'proposal/kits/html.mjs', 'html/patch.mjs', 'text/diff.mjs', 'proposal/tryout.mjs', 'try-cli.mjs', 'node-spawn.mjs', 'html/units.mjs'].map(load),
 );
 
 const SHOWN = 60; // --inputs 时最多打这么多处
@@ -143,6 +143,7 @@ const format = {
   spawn: nodeSpawn,
   kit: htmlKit,
   unit: '处',
+  units: unitsOf,
   // 和文档一样：按手机宽度的气泡量的（估）。
   panel: { room: 300, wide: 306 },
   open: (content) => ({ text: htmlFormat.parse(content).documents.get(TEXT_PATH).text }),

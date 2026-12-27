@@ -558,6 +558,8 @@
   .cds-tune-presets { display: flex; flex-wrap: wrap; gap: var(--cds-pad-xs); }
 
   .cds-tune-problem { color: var(--cds-text-danger); }
+  /* 拨了却不起作用：写在那个控件底下，不置灰。 */
+  .cds-tune-idle { margin-top: var(--cds-pad-xs); color: var(--cds-text-secondary); font-size: 12px; line-height: 1.4; }
   .cds-tune-actions { display: flex; flex-shrink: 0; justify-content: flex-end; gap: var(--cds-pad-xs); }
 
   /* Fingers: every control takes a press at least 44 px tall. */

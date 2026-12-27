@@ -21,6 +21,8 @@ export interface PanelBody {
   presets: Proposal['presets'];
   /** 这组取值下这个控件有没有用。 */
   enabled(control: string): boolean;
+  /** 拨了却不起作用的那个控件底下写什么；没有就是 `null`。 */
+  idle(control: string): string | null;
   /** 内容变过了（这块是照旧样子做的）：控件照样能用。 */
   stale: { redo: Redo } | null;
   note: { text: string; tone?: 'problem' } | null;
@@ -79,6 +81,19 @@ export function panelBody({ proposal, thread, state, asides, stands, restChanges
     if (Object.keys(inputs).length === 0) return '';
     return adoptedWords(proposal.controls.filter((control) => enabled(control.id, { ...defaultsOf(proposal), ...inputs })), inputs);
   };
+  /** 一个控件停着的那一档叫什么：挑一个的是那一项的名字，别的是控件的名字。 */
+  const named = (id: string): string => {
+    const control = proposal.controls.find((one) => one.id === id)!;
+    const now = state.inputs[id];
+    if (control.kind === 'choice') return control.options.find((one) => one.value === now)?.label ?? control.label;
+    if (control.kind === 'color') return control.swatches.find((one) => one.value === now)?.label ?? control.label;
+    return control.label;
+  };
+  const idle = (id: string): string | null => {
+    const by = asides?.idle[id];
+    if (by === undefined || !enabled(id, state.inputs)) return null;
+    return by === null ? '这会儿不起作用' : `这会儿不起作用，「${named(by)}」在管同一处`;
+  };
   const locked = state.skipped > 0 ? `有 ${state.skipped} 个锁着的没动` : '';
   const vague = state.vague ? '有几处说不准该不该跟着变，先没动' : '';
   const short = proposal.controls.filter((control) => state.missed?.includes(control.id)).map((control) => control.label);
@@ -107,6 +122,7 @@ export function panelBody({ proposal, thread, state, asides, stands, restChanges
     inputs: state.inputs,
     presets: proposal.presets,
     enabled: (control) => enabled(control, state.inputs),
+    idle,
     stale: restChanges && movedSince(proposal, version) ? { redo } : null,
     note,
     adopted,

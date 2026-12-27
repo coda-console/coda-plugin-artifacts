@@ -34,7 +34,9 @@ function textPlaces(before, afters, units) {
         at = one.to;
       }
       text += before.slice(at, end);
-      return text === '' && was !== '' ? GONE : { value: text };
+      if (text === '' && was !== '') return GONE;
+      const own = mine.filter((one) => one.which === which);
+      return { value: text, spans: own.map(({ from, to }) => [from, to]), cuts: own.filter((one) => one.from < one.to && one.text.trim() === '').map(({ from, to }) => [from, to]) };
     });
     return { was, values };
   });
@@ -43,7 +45,8 @@ function textPlaces(before, afters, units) {
 /**
  * `docs`（路径 → 文档）的几种改法 `results`（各是 路径 → 写后的文档，删掉的为 null）改到的每一处：
  * [{ keys: [路径, 一层层的键], was, values }]。`values` 和 `results` 一一对应：{ value }（没有这一项是 undefined），
- * 连同外面那样东西一起没了的是 { gone: true }。都没动的不列。文字的 `was` 是那一段原来的字。
+ * 连同外面那样东西一起没了的是 { gone: true }。都没动的不列。文字的 `was` 是那一段原来的字，每种改法另带 `spans`（改到原文的哪几截）和
+ * `cuts`（其中整截删掉的）。
  */
 export function comparedPlaces(docs, results, { units = wholeLines } = {}) {
   const from = new Map(entriesOf(docs));

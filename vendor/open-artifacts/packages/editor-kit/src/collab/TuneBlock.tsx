@@ -107,7 +107,7 @@ function Panel({ body, paint, lit, typing, ...actions }: TuneBlockActions & { bo
             ))}
           </div>
         ) : null}
-        <TuneControls controls={body.controls} inputs={body.inputs} isEnabled={body.enabled} disabled={locked} paint={paint} lit={lit} typing={typing} onInput={actions.onInput} onHold={actions.onHold} onPeek={actions.onPeek} onName={actions.onName} onTapped={actions.onTapped} />
+        <TuneControls controls={body.controls} inputs={body.inputs} isEnabled={body.enabled} idle={body.idle} disabled={locked} paint={paint} lit={lit} typing={typing} onInput={actions.onInput} onHold={actions.onHold} onPeek={actions.onPeek} onName={actions.onName} onTapped={actions.onTapped} />
       </div>
       <div className="cds-tune-block-foot" data-more={more || undefined}>
         {/* Always there, so a line appearing is read out; empty, it takes no room. */}

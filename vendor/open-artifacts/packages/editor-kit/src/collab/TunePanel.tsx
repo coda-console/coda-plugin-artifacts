@@ -425,10 +425,12 @@ function ControlView({ control, value, disabled, onChange, paint }: { control: P
 const ignore = (): void => {};
 
 /** 一块面板的那几个控件（批注气泡里和调整面板里画的是同一组）。 */
-export function TuneControls({ controls, inputs, isEnabled, disabled = false, paint = (value) => value, lit, typing = true, onInput, onHold, ...looking }: Looking & {
+export function TuneControls({ controls, inputs, isEnabled, idle, disabled = false, paint = (value) => value, lit, typing = true, onInput, onHold, ...looking }: Looking & {
   controls: readonly ProposalControl[];
   inputs: ProposalInputs;
   isEnabled(id: string): boolean;
+  /** 拨了却不起作用的，底下写这一句。 */
+  idle?(id: string): string | null;
   /** 全部不能动（只许看，或正在写进去）。 */
   disabled?: boolean;
   paint?(value: string): string;
@@ -444,9 +446,11 @@ export function TuneControls({ controls, inputs, isEnabled, disabled = false, pa
     <Pointing.Provider value={looking}>
       {controls.map((control) => {
         const off = !isEnabled(control.id);
+        const words = idle?.(control.id);
         return (
           <div key={control.id} className="cds-tune-control" data-off={off || undefined} data-lit={lit?.has(control.id) || undefined}>
             {control.kind === 'text' && !typing ? <ReadWords label={control.label} value={(inputs[control.id] ?? control.value) as string} /> : <ControlView control={control} value={inputs[control.id] ?? control.value} disabled={disabled || off} paint={paint} onChange={(value) => onInput(control.id, value)} />}
+            {words ? <div className="cds-tune-idle" role="status">{words}</div> : null}
           </div>
         );
       })}

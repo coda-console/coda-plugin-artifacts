@@ -130,7 +130,8 @@ function spread(control, values) {
 
 /**
  * 两个控件各自都动得了同一处，一起拨时其中一个怎么拨那一处都不变：回答 [{ loser, winner, value（winner 拨到这一档时）, places }]。
- * 两个都起作用的（间距乘上整体缩放）不算；winner 把那样东西整个拿走的不算；那一档下 loser 被 when 关着的不算。
+ * 两个都起作用的（间距乘上整体缩放）不算；winner 把那样东西、那几句整个拿走的不算；那一档下 loser 被 when 关着的不算；
+ * 那一档两个都写的几处里，多半还是两个都起作用的不算：摆成拱形时打头的那一张挪不动，不是谁压着谁。
  * 挑一个的有一档压住就算；连续的要拨离现在以后处处都压住才算：缩放拨到 0 时谁都不起作用，那不是抢。
  * `docs`：改之前的文档；`ask` 的结果是对它的改动；`units`：文字里怎么算一处（见 reach.mjs 的 asSeen）；`expired()` 真了就停，`left` 是没查完的几对。
  */
@@ -139,26 +140,29 @@ export async function contested(proposal, { docs, units, values = valuesOf, ask,
   const found = [];
   let left = 0;
   const sweep = async (id, base, list) => {
-    const results = [];
-    for await (const one of swings(ask, base, id, list)) if (!one.failed) results.push(one.result);
-    return results;
+    const got = [];
+    for await (const one of swings(ask, base, id, list)) if (!one.failed) got.push(one);
+    return got;
   };
   /** 单独拨它各是什么样；`base`：让它起作用的那一组。 */
   const alone = [];
   for (const control of proposal.controls) {
     if (expired()) break;
     const base = enable(proposal, control, defaults);
-    alone.push({ control, base, results: await sweep(control.id, base, spread(control, values)) });
+    alone.push({ control, base, swept: await sweep(control.id, base, [...without(spread(control, values), base[control.id]), base[control.id]]) });
   }
-  const differs = (list) => list.some((one) => !equal(one, list[0]));
-  for (const { control: loser, base: apart, results: own } of alone) {
-    for (const { control: winner, results: theirs } of alone) {
+  const alike = (a, b) => a.gone === b.gone && equal(a.value, b.value);
+  const differs = (list) => list.some((one) => !alike(one, list[0]));
+  /** 一处文字：`list` 改到的几截，在 `one` 里整截都删掉了。 */
+  const cutAway = (list, { cuts }) => cuts !== undefined && list.every(({ spans = [] }) => spans.every(([from, to]) => cuts.some((cut) => cut[0] <= from && to <= cut[1])));
+  for (const { control: loser, base: apart, swept: own } of alone) {
+    for (const { control: winner, swept: theirs } of alone) {
       if (loser === winner || own.length === 0 || theirs.length === 0) continue;
       if (expired()) {
         left += 1;
         continue;
       }
-      const shared = (extra) => comparedPlaces(docs, [...own, ...theirs, ...extra], { units })
+      const shared = (extra) => comparedPlaces(docs, [...own, ...theirs, ...extra].map(({ result }) => result), { units })
         .map(({ keys, was, values: all }) => ({ keys, was, own: all.slice(0, own.length), theirs: all.slice(own.length, own.length + theirs.length), both: all.slice(own.length + theirs.length) }))
         .filter((place) => differs(place.own) && differs(place.theirs));
       if (shared([]).length === 0) continue;
@@ -168,7 +172,12 @@ export async function contested(proposal, { docs, units, values = valuesOf, ask,
       for (const value of without(spread(winner, values), base[winner.id])) {
         const at = { ...base, [winner.id]: value };
         if (!isEnabled(proposal, loser.id, at)) continue;
-        const still = (results) => shared(results).filter(({ both }) => both.length > 1 && !differs(both) && !both[0].gone);
+        const now = theirs.findIndex((one) => equal(one.value, value));
+        const still = (got) => {
+          const written = now < 0 ? [] : shared(got).filter((place) => got.length > 1 && !alike(place.theirs[now], place.theirs.at(-1)) && !place.both[0].gone && !cutAway(place.own, place.both[0]));
+          const dead = written.filter(({ both }) => !differs(both));
+          return dead.length * 2 >= written.length ? dead : [];
+        };
         let places = still(await sweep(loser.id, at, spread(loser, values)));
         // 只取了几个点的，每一档都试过才算数。
         if (places.length > 0) places = still(await sweep(loser.id, at, values(loser)));

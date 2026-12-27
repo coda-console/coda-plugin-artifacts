@@ -11,17 +11,36 @@
 //                          early 是排在「时间到了」「缺 when」这些提示前面的那几条
 //   panel                { room, wide }：手机上一屏能放的面板高和面板里一行的宽，估放不放得下用
 //   after?({ proposal, opened, inputs, single, values }) → { todo?, notes? }（默认取值算得出来之后另做的检查）
+//   units?               文字里怎么算一处（proposal/reach.mjs 的 asSeen），不给就按行
 //   unit                 「单独动某控件改了几什么」的单位
 //   switches?            本格式另认的开关（如 ['--full']），只和 --inputs 一起用；交给 collector.show 的第三个参数
 import { readFile } from 'node:fs/promises';
 import { readProposalFiles } from './proposal/file.mjs';
 import { tooTall } from './proposal/panel-height.mjs';
 import { createRunner } from './proposal/sandbox.mjs';
+import { contested } from './proposal/probe.mjs';
 import { checkProposal, coerceInputs, defaultInputs } from './proposal/schema.mjs';
 import { brief, effect, enable, gather, inputSets, json, presetProblems, same, valuesOf, whenFor } from './proposal/tryout.mjs';
 
 const TIME_BUDGET_MS = 8000;
 const WHEN_BUDGET_MS = 2000; // 找 when 要补算几组，过了就只提一句
+const CONTEST_BUDGET_MS = 3000; // 查两个控件抢不抢同一处，两两都要换着试
+const CONTESTS = 6; // 最多报这么多对
+
+/** 改到的一处叫什么：对象说元素和字段，文字引那一段。 */
+function placeName({ keys, was }) {
+  const [path, ...inner] = keys;
+  if (typeof was === 'string' && path === 'text/body') return `「${was.trim().replace(/\s+/g, ' ').slice(0, 40)}」`;
+  return ' ' + [path.replace('elements/', ''), ...(inner.length > 0 ? [inner.join('.')] : [])].join(' 的 ');
+}
+/** 两个控件抢同一处的，写成要改的几条。 */
+function contestWords(found) {
+  const said = found.slice(0, CONTESTS).map(({ loser, winner, value, places }) =>
+    `「${loser.label}」（${loser.id}）和「${winner.label}」（${winner.id}）抢同一处：「${winner.label}」是 ${brief(value)} 时怎么拨「${loser.label}」都动不了${placeName(places[0])}${places.length > 1 ? ` 等 ${places.length} 处` : ''}，听「${winner.label}」的`);
+  if (found.length > CONTESTS) said.push(`同类的还有 ${found.length - CONTESTS} 对`);
+  if (said.length > 0) said.push('抢同一处的这样改，照先后挑头一个说得通的：一个管整体、一个管细处的，管整体的写成预设（点一下把细处拨过去）；一个只在另一个取某些值时有用的，给它写 when；本来是一件事的，合成一个控件');
+  return said;
+}
 
 export async function tryProposal(args, format) {
   const extra = (format.switches ?? []).map((name) => ` [${name}]`).join('');
@@ -177,6 +196,16 @@ export async function tryProposal(args, format) {
         if (when) notes.push(`只动「${control.label}」没有效果，要「${gate.label}」先动过：给它写上 "when": ${when}，界面会置灰`);
         else notes.push(`只动「${control.label}」没有效果，要别的控件先动过（${control.when ? '它的 when 没说全' : '给它写上 when，界面会置灰'}）`);
       }
+      const until = performance.now() + CONTEST_BUDGET_MS;
+      const ask = async (inputs) => {
+        const tried = known.get(json(inputs)) ?? (await format.attempt(runner, opened, inputs));
+        known.set(json(inputs), tried);
+        if (tried.errors.length > 0) throw new Error(tried.errors.join('；'));
+        return Object.fromEntries(tried.changed);
+      };
+      const fights = await contested(proposal, { docs: format.artifact(opened).docs, units: format.units, values, ask, expired: () => performance.now() > until });
+      todo.push(...contestWords(fights.found));
+      if (fights.left > 0) notes.push(`时间到了，还有 ${fights.left} 对控件没查抢不抢同一处`);
     }
     const more = await format.after?.({ proposal, opened, inputs: results.map((one) => one.inputs), single, values });
     todo.push(...(more?.todo ?? []));
