@@ -3,7 +3,7 @@
 // list（coda/thread@1 的记录，由 records 给：数组，或 Error 表示列不出）、
 // handle（登记操作，经 invoke 当会话去调）、stream（登记记录的流，经 openStream 当会话去读）、replace（记下登记的记录）、error、tell（记下发给会话的文字，回答由 tell 给）。
 // 另有 host：经「Coda 实现」（plugin/lib/host/coda.mjs）由这个假 coda 构造的适配对象，内核的测试把它传给缓冲层、批注、服务和工具；
-// 以及临时目录、按时限等条件、读事件流的小工具。
+// 以及临时目录、按时限等条件、读事件流的小工具。引入它，macOS 上的「盯目录」就换成轻的（见 folder-watch.mjs）。
 import { readFileSync } from 'node:fs';
 import { copyFile, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createCodaHost } from '../../plugin/lib/host/coda.mjs';
+import './folder-watch.mjs';
 
 export const PLUGIN = fileURLToPath(new URL('../../plugin/', import.meta.url));
 export const SAMPLE = join(PLUGIN, 'fixtures', 'sample.board.json');

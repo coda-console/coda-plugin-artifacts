@@ -9,7 +9,10 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { realFolderWatch } from './support/folder-watch.mjs';
 import { readEvents, readOps, request, setup, sleep, tempDir, waitFor } from './support/mock-coda.mjs';
+
+realFolderWatch(); // 这一份查的就是系统的监听
 
 const FAST = { writeDelayMs: 40, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 20 };
 const ROUNDS = 20;
