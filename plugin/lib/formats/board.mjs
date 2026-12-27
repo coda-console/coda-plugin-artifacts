@@ -6,6 +6,7 @@ import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
 import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partCell, partText, textParts, toStoredElement, partLayer, drawingLayerName, elementLayers, layerDrawn, layerPart } from '../oa/board-core.mjs';
+import { boardWorking } from './board-working.mjs';
 import { fits, saidBefore } from '../text/anchor.mjs';
 import { anchorIn, changeOf, drift } from '../text/drift.mjs';
 import { oneLine } from '../text.mjs';
@@ -162,6 +163,8 @@ const wordsIn = ({ id, part }, { before, after }) =>
 const step = (anchor, old, now, by) => (old === null && fits(now, anchor) ? { anchor, touched: true } : drift(anchor, changeOf(old ?? '', now, by)));
 
 export const boardFormat = Object.freeze({
+  /** 「我在改这儿」的框归哪些东西（board-working.mjs）。 */
+  working: boardWorking,
   name: 'board',
   extensions: ['.board.json'],
   typed: BOARD_TYPED,

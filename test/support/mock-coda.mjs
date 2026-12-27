@@ -34,8 +34,9 @@ export const workspaceOf = (path, state = 'ready') => ({ path, state, project: {
 /**
  * `threads`：会话 → workspace 的回答（对象，或 Error）。`tell(session, text)`：tell 的回答（默认 { told: true }），可以抛错。
  * `sessions`：coda.list('coda/thread@1') 的回答（会话记录 { id, spec, status } 的数组，或 Error），默认按 threads 的键各给一条同项目、未归档的记录。
+ * `turn(会话, 轮)`：coda.watch('threads') 那一头的变化，没在跑是 null，从名单里没了不给第二个参数；`watchError`：让 watch 失败。
  */
-export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), sessions = null }) {
+export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), sessions = null, watchError = null }) {
   const services = new Map();
   const views = new Map();
   const queries = [];
@@ -43,7 +44,24 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
   const records = new Map(); // kind → 登记的记录
   const streams = new Map(); // `${kind} ${name}` → 流的处理函数
   const told = []; // { session, text }
+  const running = new Map(); // 会话 → 正在跑的轮
+  const watchers = new Set();
+  const row = (id, turn) => ({ id, object: { id, turn, needsAction: false, title: `会话 ${id}` } });
+  const turn = (session, value) => {
+    const type = value === undefined ? 'DELETED' : running.has(session) ? 'MODIFIED' : 'ADDED';
+    const was = running.get(session) ?? null;
+    if (value === undefined) running.delete(session);
+    else running.set(session, value);
+    for (const fn of watchers) fn({ type, ...row(session, value === undefined ? was : value) });
+  };
   const coda = {
+    async watch(collection, fn) {
+      if (collection !== 'threads') throw new Error(`不认识的监听：${collection}`);
+      if (watchError) throw watchError;
+      watchers.add(fn);
+      for (const [id, value] of running) fn({ type: 'ADDED', ...row(id, value) });
+      return { dispose: () => watchers.delete(fn) };
+    },
     handle(kind, operation, handler) {
       operations.set(`${kind} ${operation}`, handler);
       return { dispose: () => operations.delete(`${kind} ${operation}`) };
@@ -81,11 +99,11 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
       return structuredClone(answer);
     },
   };
-  /** 当会话 `session` 调一个操作（ctx.caller.parent 是这个会话；session 为 null 时没有 parent）。 */
-  const invoke = (kind, operation, input, session) => {
+  /** 当会话 `session` 调一个操作（ctx.caller.parent 是这个会话；session 为 null 时没有 parent）。`turnId`：发起调用的那一轮。 */
+  const invoke = (kind, operation, input, session, turnId) => {
     const handler = operations.get(`${kind} ${operation}`);
     if (!handler) throw new Error(`没登记的操作：${kind} ${operation}`);
-    return handler(input, { caller: { local: true, ...(session ? { parent: { kind: 'coda/thread@1', id: session } } : {}) } });
+    return handler(input, { caller: { local: true, ...(session ? { parent: { kind: 'coda/thread@1', id: session, ...(turnId ? { turnId } : {}) } } : {}) } });
   };
   /** 当会话 `session` 读一条流（ctx.caller 有 plugin 和 parent，参数是查询串的字符串，同时给成 ctx.input）。回答处理函数的 Response。 */
   const openStream = (kind, name, input, session) => {
@@ -94,7 +112,7 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
     const caller = { plugin: 'coda-artifacts', ...(session ? { parent: { kind: 'coda/thread@1', id: session } } : {}) };
     return handler(new Request(`http://stream/?${new URLSearchParams(input)}`), { input, caller, signal: new AbortController().signal });
   };
-  return { coda, host: createCodaHost(coda), services, views, queries, threads, operations, records, streams, told, invoke, openStream };
+  return { coda, host: createCodaHost(coda), services, views, queries, threads, operations, records, streams, told, invoke, openStream, turn };
 }
 
 /** 当视图去问一个服务处理函数。 */

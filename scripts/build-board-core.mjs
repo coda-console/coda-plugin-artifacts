@@ -92,6 +92,9 @@ export { cellName, partCell, partText, textParts } from './${CORE}/text/part-tex
 export { elementLayers, layerDrawn, layerPart, onlyLayer, partLayer } from './${CORE}/drawn-svg/layer-part.ts';
 export { drawingLayerName } from './${CORE}/drawn-svg/layers.ts';
 export { DRAWING_STYLES } from './${CORE}/schema.ts';
+export { arrowBoundsBox, elementBounds } from './${CORE}/geometry.ts';
+export { indexElementsById } from './${CORE}/arrows/layout.ts';
+export { OUTSIDE_CLAIM_JOIN_PX, claimItemsBounds, claimRectGap, unionClaimBoxes } from './${CORE}/claims.ts';
 `);
 
 const banner = `// 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 ${SOURCE_COMMIT}），

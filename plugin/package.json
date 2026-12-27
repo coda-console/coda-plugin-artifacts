@@ -253,13 +253,14 @@
             "safe": true
           },
           "point": {
-            "description": "拿不准是不是这处、改了几处要人看时，在人的画面上亮出 at（元素 id 或原文），say 是一小句；at 给 [] 收掉。",
+            "description": "拿不准是不是这处、改了几处要人看时，在人的画面上亮出 at（元素 id 或原文），say 是一小句；at 给 [] 收掉。work 画虚框表示在改，at 可给 [x,y,w,h]。",
             "input": {
               "type": "object",
               "properties": {
                 "file": { "type": "string" },
                 "at": { "type": ["string", "array"] },
-                "say": { "type": "string" }
+                "say": { "type": "string" },
+                "work": { "type": "boolean" }
               },
               "required": ["file", "at"],
               "additionalProperties": false

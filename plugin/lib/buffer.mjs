@@ -136,7 +136,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
   const replaced = (id) => {
     for (const listener of replaceListeners) listener(id);
   };
-  const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, version, changes: [{ path, before, after }], item })
+  const commitListeners = new Set(); // 文档变了时调用：listener({ id, format, version, changes: [{ path, before, after }], actor?, session?, read })
   let closing = null; // close() 的那一次结果；有了它，所有入口一律 unavailable
   const unavailable = () => new BufferError('unavailable', '插件正在关闭');
   // 入口：关闭后直接拒绝，不进登记、载入等任何逻辑。
@@ -915,12 +915,14 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     // 内存里的文档变了：告诉要跟着走的（批注的锚）。在改内存的同一段同步代码里叫，按改动的先后；对方不能让这里等，也不能让这次写入失败。
     // `changes`：[{ path, before, after, s?, actor? }]，后两样和版本记录里那一行的一样：谁写的、他说换了哪几处。
+    // 经 apply 写的一批另带 `actor`、`session`（谁、哪个会话写的；外面改的、载入时补的没有）；`read(path)` 是这个文档现在的内容。
     // `version`：这次改动是第几版；没产生版本、版本记录读不了时为 null。载入时补的那一版，`before` 是从记录里来的，大字段只是引用（blobs.mjs），用到的自己解开。
-    committed(changes, version) {
+    committed(changes, version, by = {}) {
       if (changes.length === 0) return;
+      const read = (path) => this.documents.get(path) ?? null;
       for (const listener of commitListeners) {
         try {
-          listener({ id: this.id, format: this.format, version, changes });
+          listener({ id: this.id, format: this.format, version, changes, ...by, read });
         } catch (error) {
           console.warn(`改动之后的处理出错（${this.id}）：${error.stack ?? error.message}`);
         }
@@ -1262,7 +1264,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         this.emit({ type: 'change', actor, session, origin, changes: own, hashes: Object.fromEntries(Object.keys(own).map((path) => [path, hashes[path]])), version: this.version });
         if (extra) this.emit({ type: 'change', actor, session, origin: null, changes: adjusted, hashes: Object.fromEntries(Object.keys(adjusted).map((path) => [path, hashes[path]])), version: this.version });
         this.scheduleWrite();
-        this.committed(changed, versioned ? this.version : null);
+        this.committed(changed, versioned ? this.version : null, { actor, session });
       }
       if (versioned) await this.checkpointIfDue();
       const receipt = { epoch: this.epoch, seq: this.seq, documents, hashes, named: [...intended.keys()], version: this.version, ...(submitted ? { record: submitted } : {}) };

@@ -27,6 +27,10 @@
 // host.tell(session: string, text: string): Promise<{ told: boolean }>
 //   能力 tell。把一段纯文本投递给会话（对话里出现，agent 据此行动）。told 为 false 表示没送到（会话已归档）；出错抛错。
 //
+// host.turns(listener: (session: string, turn: string | null | undefined) => void): Promise<void>
+//   能力 turns。各会话正在跑哪一轮：先把现在知道的逐个说一遍，之后开始、结束各说一次。没在跑是 null；会话从名单里没了（归档等）是 undefined。
+//   装不上抛错，调用方当作一直不知道。
+//
 // host.toolName(protocol: string, operation: string): string
 //   会话里某个 agent 工具的名字：protocol 是协议名（protocols.mjs 的 BOARD_KIND、ARTIFACT_KIND），operation 是操作名或流名。发给 agent 的文字里写工具名都经它取，内核不自己拼。
 //   例如 (ARTIFACT_KIND, 'reply') → 'coda-artifacts_artifact_reply'。要是不依赖 this 的普通函数。
@@ -38,6 +42,7 @@
 //   host.tools.handle(protocol, operation, handler): disposable
 //     登记一个操作。handler(input, call) 回答操作的结果（可以是 Promise）；call.session: string | null 是调用者的会话编号，
 //     不是会话（没有会话身份）调用时为 null，内核据此拒绝（no_session）。会话身份只取宿主填的，不取 input 里自报的。
+//     call.turn: string | null 是发起这次调用的那一轮（和 turns() 说的是同一种编号）；宿主没带为 null（只读的操作不带）。
 //   host.tools.stream(protocol, name, handler): Promise<disposable>
 //     登记一条读的流。handler(request: Request, call) 回答 Response（可以是 Promise）；call.session 同上，call.input 是调用时给的参数（对象）。
 //   host.tools.records(protocol, entries): Promise<void>
@@ -50,5 +55,5 @@
 // host.serve(name: string, handler: (request: Request, extra: { signal: AbortSignal }) => Response | Promise<Response>): Promise<disposable>
 //   登记一个服务：视图经它的地址 coda-view://service/<name>/… 请求。handler 回答 Response；extra.signal 在请求被取消时中止。
 
-/** `host.can` 认的能力名：workspace、sessions、tell、tools、views、services。 */
-export const CAPABILITIES = Object.freeze(['workspace', 'sessions', 'tell', 'tools', 'views', 'services']);
+/** `host.can` 认的能力名：workspace、sessions、tell、turns、tools、views、services。 */
+export const CAPABILITIES = Object.freeze(['workspace', 'sessions', 'tell', 'turns', 'tools', 'views', 'services']);
