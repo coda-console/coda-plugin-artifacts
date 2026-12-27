@@ -142,6 +142,7 @@ export function steps(h) {
         await click(forget);
         await until('又说了一声', () => run("!document.getElementById('ca-notice').hidden"));
         await reads('还没点过'); // 等清掉以后那一页换上来再点：点进正要换掉的那一页，照规矩不算
+        await h.running(); // 刚换到前面、还没画过的框，手指点下去会落空
         await h.write('记.md', '# 一篇文档\n');
         await tap(1);
         await stored(name, '1');
