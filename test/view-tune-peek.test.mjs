@@ -5,12 +5,16 @@ import test from 'node:test';
 import { adoptPage, core, useSelection } from './support/adopt-page.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
+import { opening } from './support/real-panel.mjs';
 import { tunePage } from './support/tune-page.mjs';
 import { CANNOT, webPage } from './support/tune-web.mjs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** 看着的那一下算完、画完了（没在看也算）。 */
-const looked = (panel) => waitFor(() => !panel.glancing, '看过了');
+const looked = (panel) => {
+  assert.ok('glancing' in panel, '没有 glancing：拿到的不是面板本身，这么等当场就过');
+  return waitFor(() => !panel.glancing, '看过了');
+};
 
 /* ---- 白板 ---- */
 const note = (x, text) => ({ type: 'note', x, y: 0, w: 160, h: 120, text, color: 'yellow' });
@@ -300,7 +304,7 @@ const face = (panel) => JSON.stringify([panel.state(), panel.note?.() ?? null]);
 test('网页：先看、移开；停着点采纳写的是选着的；换不了现成画面的那一档什么都不变、不提示', async (t) => {
   const env = await webPage(t, { content: PAGE, panels: [WEB], frame: { patchMs: 30 } });
   const page = await env.open();
-  const panel = page.panel();
+  const [panel, inside] = opening(() => page.panel());
   const before = face(panel);
   panel.peek({ pad: '40' });
   await waitFor(() => page.seen() === padded(40), '先看');
@@ -309,7 +313,7 @@ test('网页：先看、移开；停着点采纳写的是选着的；换不了�
   await waitFor(() => page.seen() === PAGE, '回去');
   const { length } = page.drawn;
   panel.peek({ count: true });
-  await looked(panel);
+  await looked(inside);
   assert.deepEqual([page.seen(), page.drawn.length, face(panel)], [PAGE, length, before], '动了脚本的那一档');
   // 从看得了的挪到看不了的：回到选着的。
   panel.peek({ pad: '40' });
@@ -331,12 +335,12 @@ test('网页：先看、移开；停着点采纳写的是选着的；换不了�
 test('网页：看着旧版本时没有先看', async (t) => {
   const env = await webPage(t, { content: PAGE, panels: [WEB] });
   const page = await env.open();
-  const panel = page.panel();
+  const [panel, inside] = opening(() => page.panel());
   await env.agent('内容', '新内容');
   await waitFor(() => page.seen()?.includes('新内容'), '换新');
   await page.old.look(1);
   await waitFor(() => page.seen() === PAGE, '看第一版');
   panel.peek({ pad: '40' });
-  await looked(panel);
-  assert.equal(page.seen(), PAGE);
+  await looked(inside);
+  assert.deepEqual([page.seen(), inside.peeking], [PAGE, false]);
 });

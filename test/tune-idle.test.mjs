@@ -6,6 +6,7 @@ import test from 'node:test';
 import { adoptPage, panel as proposals } from './support/adopt-page.mjs';
 import { editorSource } from './support/editor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
+import { opening } from './support/real-panel.mjs';
 import { tunePage } from './support/tune-page.mjs';
 import { webPage } from './support/tune-web.mjs';
 
@@ -13,6 +14,7 @@ const { useProposals } = proposals;
 const { panelBody } = await editorSource()('editor-kit/src/tune/body');
 /** 装在面板上，回答「停手以后该说的说完了」的等法：最后那一轮 `consider` 做完了，或者没有画着的、没什么可说。装好以后再拨。 */
 const heeded = (panel) => {
+  for (const field of ['consider', 'pondering', 'shown']) assert.ok(field in panel, `没有 ${field}：拿到的不是面板本身，这么等当场就过`);
   let done = panel.pondering;
   const { consider } = panel;
   panel.consider = async (...given) => {
@@ -202,7 +204,8 @@ test('文档：后写的赢，那句对；别人改了文档照样在', async (t
   }` });
   const page = await open();
   const said = () => words({ proposal: page.panel.proposal(), state: page.panel.state(), asides: page.panel.asides() });
-  const calm = heeded(page.panel);
+  const [, inside] = opening(() => page.reopen());
+  const calm = heeded(inside);
   page.panel.set({ tone: '热' });
   await waitFor(() => page.panel.state().ready, '拨了');
   page.panel.set({ mode: '正式' });
