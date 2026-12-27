@@ -5,7 +5,7 @@
 - Open Artifacts 以 Apache-2.0 许可发布（见 `LICENSE`、`NOTICE`，Copyright 2026 Jim Liu 宝玉）。
 - 改过的文件第一行都有一句 `// 已修改（Coda Artifacts）：…`，说明改了什么并指向本清单。
 - 新增的文件第一行写 `// 已修改（Coda Artifacts）：新增文件。…`。
-- 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE`；本清单整个插件只带一份，在 `plugin/lib/oa/`。编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
+- 原有的版权声明、`LICENSE`、`NOTICE` 不动。`LICENSE`、`NOTICE` 和本清单整个插件只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
 ## 2026-12-28：助手钉一个问题在画面上
@@ -1187,12 +1187,12 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 - mediabunny（MPL-2.0）不再进产物，也不再是构建依赖（`build/package.json`、`build/package-lock.json` 去掉它和只给它用的 `@types/dom-webcodecs`、`@types/dom-mediacapture-transform`、`tslib`）。
 - 产物里原来随视频帧字体带的 `assets/*-OFL-*.txt` 随字体一起没了。
-- 第三方许可原文随产物分发（构建脚本改动，不是 OA 源码改动）：`scripts/build-editor.mjs` 构建时记下真正进了产物的 node_modules 包，把每个包的许可文件复制到 `plugin/view/editor/licenses/`，并写 `licenses/README.md` 列出包、版本、许可。找不到许可文件就构建失败。
-  - 字体：产物里只有 Inter（`@fontsource-variable/inter` 5.3.0，OFL-1.1），许可原文在 `licenses/fontsource-variable__inter.txt`。裁剪前也带着它，但没附许可文本。
+- 第三方许可原文随产物分发（构建脚本改动，不是 OA 源码改动）：`scripts/build-editor.mjs` 构建时记下真正进了产物的 node_modules 包，把每个包的许可文件复制到 `plugin/view/licenses/`（几个编辑器共用，文件名带内容的散列），并在各编辑器的 `licenses/README.md` 列出包、版本、许可、原文在哪。找不到许可文件就构建失败。
+  - 字体：产物里只有 Inter（`@fontsource-variable/inter` 5.3.0，OFL-1.1），许可原文在 `plugin/view/licenses/` 的 `fontsource-variable__inter-<散列>.txt`。裁剪前也带着它，但没附许可文本。
   - 代码：React、react-dom、scheduler、use-sync-external-store、Base UI（react、utils）、Floating UI（core、dom、react-dom、utils）、clsx、zustand、Tailwind（生成的样式）是 MIT，lucide-react 是 ISC。压缩后它们原来的许可注释没了，现在都有原文。
   - 别的资源：贴纸用的 Noto 表情图运行时从 fonts.gstatic.com 取（视图的 CSP 不放行，实际取不到），不在产物里；产物里的 `data:image/svg+xml` 是代码里拼出来的图标，没有单独的许可要求。
-  - Vite 注入的代码：产物里有 Vite 的虚拟模块 `vite/modulepreload-polyfill.js`、`vite/preload-helper.js`，以及 Vite 内置的 @rollup/plugin-commonjs 注入的 `commonjsHelpers.js`，都算在 `vite` 名下，许可原文取 `build/node_modules/vite/LICENSE.md`（MIT；@rollup/plugin-commonjs 的声明在它里面）。modulepreload polyfill 改编自 es-module-shims（MIT），Vite 的许可文件里没有它的声明，构建脚本在 `licenses/vite.txt` 末尾补上 es-module-shims 的 MIT 原文。
-  - 预编译的 WASM：新增 `packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，列出 `generated/` 下 WASM 里的第三方代码：Rust 标准库（core、alloc、std，rustc 1.99.1，版权方照 Rust 的 `COPYRIGHT`）和 `std` 带进来的 hashbrown 0.17.1、dlmalloc 0.2.14，以及 wasm-bindgen 0.2.117，都是 MIT OR Apache-2.0，附两种许可原文。这份清单是从 WASM 字节里认出的来源（`producers` 段和内嵌的源码路径）整理的，本仓库没有这个 crate 的 Rust 源码和 Cargo.lock，没法从依赖清单核对。编辑器产物用到 wasm-wb-geom 时构建脚本把它复制成 `licenses/wasm-wb-geom__THIRD-PARTY-NOTICES.md`；`plugin/lib/oa/board-core.mjs` 也内嵌同一份 WASM 字节，`scripts/build-board-core.mjs` 把它带进 `plugin/lib/oa/`。
+  - Vite 注入的代码：产物里有 Vite 的虚拟模块 `vite/modulepreload-polyfill.js`、`vite/preload-helper.js`，以及 Vite 内置的 @rollup/plugin-commonjs 注入的 `commonjsHelpers.js`，都算在 `vite` 名下，许可原文取 `build/node_modules/vite/LICENSE.md`（MIT；@rollup/plugin-commonjs 的声明在它里面）。modulepreload polyfill 改编自 es-module-shims（MIT），Vite 的许可文件里没有它的声明，构建脚本在 vite 那份许可原文末尾补上 es-module-shims 的 MIT 原文。
+  - 预编译的 WASM：新增 `packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，列出 `generated/` 下 WASM 里的第三方代码：Rust 标准库（core、alloc、std，rustc 1.99.1，版权方照 Rust 的 `COPYRIGHT`）和 `std` 带进来的 hashbrown 0.17.1、dlmalloc 0.2.14，以及 wasm-bindgen 0.2.117，都是 MIT OR Apache-2.0，附两种许可原文。这份清单是从 WASM 字节里认出的来源（`producers` 段和内嵌的源码路径）整理的，本仓库没有这个 crate 的 Rust 源码和 Cargo.lock，没法从依赖清单核对。编辑器产物用到 wasm-wb-geom 时构建脚本把它复制成 `plugin/view/licenses/` 的 `wasm-wb-geom__THIRD-PARTY-NOTICES-<散列>.md`；`plugin/lib/oa/board-core.mjs` 也内嵌同一份 WASM 字节，`scripts/build-board-core.mjs` 把它带进 `plugin/lib/oa/`。
   - 认不出许可来源就构建失败：产物里每个模块要么来自 node_modules 包、要么是 OA 自己的 `packages/`、要么是 Vite 的虚拟模块，别的一律报错。
 - OA 的 `LICENSE`、`NOTICE` 原文不变。
 

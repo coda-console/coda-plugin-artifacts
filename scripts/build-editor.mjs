@@ -5,13 +5,17 @@
 //    vendor/open-artifacts/ 就是我们维护的源码（起点是上游 0.26.3，改动见 vendor/open-artifacts/CHANGES.md），直接构建，不打补丁。
 // 2. 安装构建依赖（npm ci --ignore-scripts，版本见 build/package-lock.json），把 @openartifactsai/* 链接到工作副本的 packages/。
 //    再核对编译好的批注样式是不是照现在的源码出的，过期就构建失败。
-// 3. 照 OA 的 scripts/build.mjs 跑这个编辑器的 Vite 构建，产物放进 plugin/view/editor/，附上 OA 的 LICENSE、NOTICE，写 SOURCE.md。
-//    改动清单整个插件只放一份，在 plugin/lib/oa/CHANGES.md（build-board-core.mjs 放的）：插件目录有 10 MiB 的上限，各编辑器各带一份放不下。
+// 3. 照 OA 的 scripts/build.mjs 跑这个编辑器的 Vite 构建，产物放进 plugin/view/editor/，写 SOURCE.md。
+//    插件目录有 10 MiB 的上限，几个编辑器一样的东西整个插件只放一份：
+//    - OA 的 LICENSE、NOTICE 和改动清单在 plugin/lib/oa/（build-board-core.mjs 放的）；
+//    - 字体在 plugin/view/fonts/，样式里的地址改成指过去（takeFonts）；
+//    - 第三方许可原文在 plugin/view/licenses/，文件名带内容的散列：版本不一样、内容不同的各留各的，谁也盖不掉谁。
+//    共用的两个目录只往里添（share）；四个都构建成了，才清掉没人用的（prune）：只构建一个时不知道别的还用着哪些。
 //    第三方许可：构建时用一个只读的插件（LICENSES_CONFIG，包在编辑器的 vite.config.ts 外面）记下真正进了产物的 node_modules 包
 //    （JS 模块有代码留下的，主线程和 Worker 都算；字体等资源按它的来源文件）和 Vite 注入的虚拟模块（算在 vite 名下，许可取
 //    工作副本 node_modules/vite 里的，只留进了产物的那几段，用到 modulepreload polyfill 就补上它的上游 es-module-shims 的声明，见 viteLicense），再加上产物里带着它自己许可注释的
-//    Tailwind 样式。每个包的许可文件复制到 plugin/view/editor/licenses/，用到 wasm-wb-geom 就带上它预编译 WASM 的第三方声明，
-//    并写 licenses/README.md 列出包、版本、许可。有模块认不出许可来源、或找不到许可文件，就构建失败。
+//    Tailwind 样式。每个包的许可文件放进共用的那个目录，用到 wasm-wb-geom 就带上它预编译 WASM 的第三方声明，
+//    并在编辑器自己的 licenses/README.md 里列出包、版本、许可、原文在哪。有模块认不出许可来源、或找不到许可文件，就构建失败。
 //    每个 .js、.css 开头加一段许可证注释（LICENSE_BANNER，/*! 开头，压缩器和以后的工具都不删）：出处、Apache-2.0、已修改。
 // 4. 写 workers.json：产物里 `new Worker(new URL(...))` 起的 Worker 脚本。插件视图里只有 blob 地址的 Worker 起得来，
 //    宿主代码（view/host/shims.mjs）在编辑器加载前按这份清单取到脚本内容，改用 blob 地址起。
@@ -19,7 +23,8 @@
 // 5. 文档的另抄几个 CodeMirror 的文件给单测（test/support/codemirror/，见 FIXTURES）。
 // 可重复运行：每次先清空工作副本；产物在工作副本里做完整后才替换 plugin/view/editor/，中途失败旧产物不动。
 import { spawn } from 'node:child_process';
-import { cp, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 
@@ -85,7 +90,7 @@ ${rows.join('\n')}
 
 // 产物每个 .js、.css 开头的许可证注释。
 const LICENSE_BANNER = `/*! Open Artifacts (https://github.com/openartifactsai/open-artifacts), Copyright 2026 Jim Liu 宝玉, Apache-2.0.
- * 已修改：Coda Artifacts 在上游 0.26.3（${SOURCE_COMMIT.slice(0, 7)}）之上改过，改动见 plugin/lib/oa/CHANGES.md；许可见 LICENSE、NOTICE。 */
+ * 已修改：Coda Artifacts 在上游 0.26.3（${SOURCE_COMMIT.slice(0, 7)}）之上改过，许可、声明和改动见 plugin/lib/oa/ 的 LICENSE、NOTICE、CHANGES.md。 */
 `;
 
 // 预编译 WASM 的第三方声明（静态文件，从 WASM 字节里认出的来源整理，见 CHANGES.md）。
@@ -119,6 +124,49 @@ function viteLicense(text) {
   const commonjs = text.split(/\n-{20,}\n/).map((part) => part.trim()).find((part) => /^## .*@rollup\/plugin-commonjs/.test(part));
   if (core === text || !core.startsWith('# Vite core license') || !commonjs) throw new Error('Vite 的许可文件换了写法，认不出要留的几段');
   return `${core.trim()}\n\n# Bundled dependencies in this build\n\n${commonjs}\n`;
+}
+
+// ---- 几个编辑器共用的文件 ----
+
+/** plugin/view/ 下共用的目录。 */
+const SHARED = ['fonts', 'licenses'];
+const FONT = /\.(woff2?|ttf|otf)$/;
+
+/** 许可原文在共用目录里叫什么：包名加内容的散列。内容一样的是同一个文件，不一样的各是各的。 */
+export const licenseName = (name, text, ext = 'txt') => `${name.replace(/^@/, '').replace('/', '__')}-${createHash('sha256').update(text).digest('hex').slice(0, 8)}.${ext}`;
+
+/** 把 `assets` 里的字体挪进 `fonts`，样式里的地址改成指着编辑器目录旁边的 fonts/。别处还提到字体（脚本里拼的地址）就构建失败：那种地址没人改，会取不到。 */
+export async function takeFonts(assets, fonts) {
+  const names = await readdir(assets);
+  const taken = names.filter((name) => FONT.test(name));
+  if (taken.length === 0) return;
+  await mkdir(fonts, { recursive: true });
+  for (const name of names) {
+    if (!/\.(css|js)$/.test(name)) continue;
+    const before = await readFile(join(assets, name), 'utf8');
+    let text = before;
+    if (name.endsWith('.css')) for (const font of taken) text = text.replaceAll(`url(./${font})`, `url(../../fonts/${font})`);
+    const left = taken.find((font) => text.replaceAll(`url(../../fonts/${font})`, '').includes(font));
+    if (left) throw new Error(`${name} 里提到字体 ${left} 的地方改不了地址`);
+    if (text !== before) await writeFile(join(assets, name), text);
+  }
+  for (const name of taken) await rename(join(assets, name), join(fonts, name));
+}
+
+/** 把 `from` 里的文件放进共用目录 `to`，只添不删，回答文件名。一样的不碰；同名内容不同的换成这次的（名字带内容的散列，不同就是那份被改坏了）。 */
+export async function share(from, to) {
+  const names = await readdir(from).catch((error) => (error.code === 'ENOENT' ? [] : Promise.reject(error)));
+  if (names.length > 0) await mkdir(to, { recursive: true });
+  for (const name of names) {
+    const had = await readFile(join(to, name)).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+    if (!had?.equals(await readFile(join(from, name)))) await rename(join(from, name), join(to, name));
+  }
+  return names;
+}
+
+/** 清掉共用目录里 `used` 之外的。 */
+export async function prune(dir, used) {
+  for (const name of await readdir(dir)) if (!used.has(name)) await rm(join(dir, name), { recursive: true });
 }
 
 // 包在编辑器的 vite.config.ts 外面的配置：多一个插件，记下产物里每段代码、每个资源的许可来源，写进 BUNDLED_PACKAGES：
@@ -164,6 +212,7 @@ export default { ...base, plugins: [...(base.plugins ?? []), record()], worker: 
 async function buildEditor({ source: EDITOR, out, cache, build, view, about, locked, like, again, extras, carried, fixtures }) {
   const work = join(root, '.cache', cache);
   const target = join(root, 'plugin', 'view', view);
+  const shared = join(work, 'shared'); // 这个编辑器要的共用文件，先在这里做完整
   const run = (command, args) => new Promise((resolve, reject) => {
     spawn(command, args, { cwd: work, stdio: 'inherit' }).once('error', reject)
       .once('exit', (code) => (code === 0 ? resolve() : reject(new Error(`${command} ${args.join(' ')} 的退出码是 ${code}`))));
@@ -189,9 +238,10 @@ async function buildEditor({ source: EDITOR, out, cache, build, view, about, loc
   await writeFile(join(work, LICENSES_CONFIG), licensesConfig(EDITOR, work));
   await run(process.execPath, [join(work, 'node_modules/vite/bin/vite.js'), 'build', '--config', LICENSES_CONFIG, '--logLevel', 'warn']);
 
-  // 产物先在 Vite 的输出目录里做完整（加许可注释、许可文件、workers.json、SOURCE.md 等），全部成功后再替换 plugin/view/editor/。
+  // 产物先在 Vite 的输出目录里做完整（加许可注释、许可清单、workers.json、SOURCE.md 等），共用的在 shared 里，全部成功后再放进 plugin/view/。
   const stage = join(work, out);
   const assets = join(stage, 'assets');
+  await takeFonts(assets, join(shared, 'fonts'));
   for (const name of await readdir(assets)) {
     if (!name.endsWith('.js') && !name.endsWith('.css')) continue;
     await writeFile(join(assets, name), LICENSE_BANNER + (await readFile(join(assets, name), 'utf8')));
@@ -204,13 +254,19 @@ async function buildEditor({ source: EDITOR, out, cache, build, view, about, loc
   }
   const licenseRows = [];
   await mkdir(join(stage, 'licenses'), { recursive: true });
+  await mkdir(join(shared, 'licenses'), { recursive: true });
+  /** 放一份许可原文，回答清单里指着它的链接。 */
+  const keep = async (name, text, ext) => {
+    const copy = licenseName(name, text, ext);
+    await writeFile(join(shared, 'licenses', copy), text);
+    return `[${copy}](../../licenses/${copy})`;
+  };
   for (const name of Object.keys(bundled).sort()) {
     const dir = bundled[name];
     const meta = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
     const entries = await readdir(dir);
     const file = entries.find((entry) => /^licen[cs]e(\.(md|txt))?$/i.test(entry)) ?? entries.find((entry) => /^licen[cs]e-mit(\.(md|txt))?$/i.test(entry));
     if (!file) throw new Error(`产物里有 ${name} 的代码或资源，但找不到它的许可文件`);
-    const copy = `${name.replace(/^@/, '').replace('/', '__')}.txt`;
     let text = await readFile(join(dir, file), 'utf8');
     let note = '';
     if (name === 'vite') {
@@ -222,19 +278,18 @@ async function buildEditor({ source: EDITOR, out, cache, build, view, about, loc
       text += ES_MODULE_SHIMS_NOTICE;
       note = '（只留进了产物的几段，末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明）';
     }
-    await writeFile(join(stage, 'licenses', copy), text);
-    licenseRows.push(`| \`${name}\` | ${meta.version} | ${meta.license}${note} | [${copy}](${copy}) |`);
+    licenseRows.push(`| \`${name}\` | ${meta.version} | ${meta.license}${note} | ${await keep(name, text)} |`);
   }
   // OA 自己的包里只有 wasm-wb-geom 带着第三方代码（预编译的 WASM），声明见它旁边的 THIRD-PARTY-NOTICES.md。
   if (oa.includes('wasm-wb-geom')) {
-    await cp(join(vendor, WASM_NOTICES), join(stage, 'licenses', 'wasm-wb-geom__THIRD-PARTY-NOTICES.md'));
-    licenseRows.push('| `@openartifactsai/wasm-wb-geom` 里预编译的 WASM：Rust 标准库、wasm-bindgen 等 | 见原文 | MIT OR Apache-2.0 | [wasm-wb-geom__THIRD-PARTY-NOTICES.md](wasm-wb-geom__THIRD-PARTY-NOTICES.md) |');
+    const link = await keep('wasm-wb-geom__THIRD-PARTY-NOTICES', await readFile(join(vendor, WASM_NOTICES), 'utf8'), 'md');
+    licenseRows.push(`| \`@openartifactsai/wasm-wb-geom\` 里预编译的 WASM：Rust 标准库、wasm-bindgen 等 | 见原文 | MIT OR Apache-2.0 | ${link} |`);
   }
   await writeFile(join(stage, 'licenses', 'README.md'), `# 第三方许可
 
-编辑器产物（\`plugin/view/${view}/assets/\`）里带着下面这些${carried}每个包的许可原文在同目录的文件里，由 \`scripts/build-editor.mjs\` 按构建时真正进了产物的包复制。
+编辑器产物（\`plugin/view/${view}/assets/\`，字体在 \`plugin/view/fonts/\`）里带着下面这些${carried}许可原文在 \`plugin/view/licenses/\`，几个编辑器共用一份，由 \`scripts/build-editor.mjs\` 按构建时真正进了产物的包复制；文件名末尾是内容的散列。
 
-Open Artifacts 本身的许可见上一级的 \`LICENSE\`、\`NOTICE\`，改动见 \`plugin/lib/oa/CHANGES.md\`。
+Open Artifacts 本身的许可、声明和改动见 \`plugin/lib/oa/\` 的 \`LICENSE\`、\`NOTICE\`、\`CHANGES.md\`。
 
 | 包 | 版本 | 许可 | 原文 |
 | --- | --- | --- | --- |
@@ -250,8 +305,6 @@ ${licenseRows.join('\n')}
     if (!source.startsWith('(function(){') || source.includes('import.meta')) throw new Error(`Worker 脚本 assets/${file} 不是单文件经典脚本，不能用 blob 地址起`);
   }
   if (workers.size > 0) await writeFile(join(stage, 'workers.json'), JSON.stringify([...workers].sort().map((file) => `assets/${file}`), null, 2) + '\n');
-  await cp(join(vendor, 'LICENSE'), join(stage, 'LICENSE'));
-  await cp(join(vendor, 'NOTICE'), join(stage, 'NOTICE'));
   await writeFile(join(stage, 'SOURCE.md'), `# 来源
 
 ${about}
@@ -264,10 +317,13 @@ ${about}
 | 构建 | \`${EDITOR}/vite.config.ts\`${like} |
 
 ${workers.size > 0 ? `- \`workers.json\` 是构建脚本列出的 Worker 脚本，宿主代码据此改用 blob 地址起 Worker。
-` : ''}- \`LICENSE\`、\`NOTICE\` 取自 OA 根目录；\`licenses/\` 是产物里${extras}，清单见 \`licenses/README.md\`；\`assets/\` 下每个 .js、.css 开头有一段 \`/*!\` 许可证注释。
+` : ''}- OA 的 \`LICENSE\`、\`NOTICE\` 在 \`plugin/lib/oa/\`；字体在 \`plugin/view/fonts/\`；产物里${extras}在 \`plugin/view/licenses/\`，清单见 \`licenses/README.md\`。这几样整个插件只放一份。
+- \`assets/\` 下每个 .js、.css 开头有一段 \`/*!\` 许可证注释。
 - 重新生成：\`node scripts/build-editor.mjs${again}\`。
 `);
-  // 全部做完才替换旧产物：上面任何一步失败，plugin/view/editor/ 保持原样。
+  // 全部做完才动 plugin/：上面任何一步失败，旧产物保持原样。共用的先放进去（只添），编辑器目录换过来时要的都在了。
+  const used = {};
+  for (const kind of SHARED) used[kind] = await share(join(shared, kind), join(root, 'plugin', 'view', kind));
   const backup = `${target}.bak-${process.pid}`;
   let backedUp = false;
   try {
@@ -285,9 +341,15 @@ ${workers.size > 0 ? `- \`workers.json\` 是构建脚本列出的 Worker 脚本�
   if (backedUp) await rm(backup, { recursive: true });
   if (fixtures) await copyFixtures(work, join(root, fixtures));
   console.log(`已构建到 ${target}（起点 OA ${SOURCE_COMMIT.slice(0, 8)}，改动见 vendor/open-artifacts/CHANGES.md，Worker ${workers.size} 个）`);
+  return used;
 }
 
-const wanted = process.argv[2];
-if (wanted && !Object.hasOwn(EDITORS, wanted)) throw new Error(`没有这个编辑器：${wanted}（${Object.keys(EDITORS).join('、')}）`);
-const done = await Promise.allSettled((wanted ? [wanted] : Object.keys(EDITORS)).map((name) => buildEditor(EDITORS[name])));
-for (const one of done) if (one.status === 'rejected') throw one.reason;
+async function main(wanted) {
+  if (wanted && !Object.hasOwn(EDITORS, wanted)) throw new Error(`没有这个编辑器：${wanted}（${Object.keys(EDITORS).join('、')}）`);
+  const done = await Promise.allSettled((wanted ? [wanted] : Object.keys(EDITORS)).map((name) => buildEditor(EDITORS[name])));
+  for (const one of done) if (one.status === 'rejected') throw one.reason;
+  if (wanted) return;
+  for (const kind of SHARED) await prune(join(root, 'plugin', 'view', kind), new Set(done.flatMap((one) => one.value[kind])));
+}
+// 单测只引用上面几个函数，不构建。
+if (process.argv[1] && await realpath(process.argv[1]) === await realpath(fileURLToPath(import.meta.url))) await main(process.argv[2]);
