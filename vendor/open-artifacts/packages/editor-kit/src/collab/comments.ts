@@ -65,8 +65,9 @@ export interface CommentsAdapter<A> {
   openLink?(href: string): void;
   /** Reads a stored anchor; anything unreadable should come back as a whole-document anchor. */
   parse(text: string): A;
-  /** Coda Artifacts: the draft for a place the host pointed out, when {@link parse} of its anchor is not enough. */
-  marked?(spot: PointedSpot): A;
+  /** Coda Artifacts: the draft for a place the host pointed out, when {@link parse} of its anchor is not enough.
+   *  `framed`: a dashed frame is already drawn round it, so it is not outlined again. */
+  marked?(spot: PointedSpot, framed: boolean): A;
   serialize(anchor: A): string;
   /**
    * Coda Artifacts: the stored string to read a thread's anchor from, when its `location` has a say in it (default: its
@@ -546,8 +547,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const { drafts } = get();
       // Words already begun at this place move with it.
       const at = draftIndex(drafts, draft);
-      // Coda Artifacts: 回话的记号只跟着写下的字走：空着的地方再点开是一句寻常的批注。
-      set({ draft, active: null, editing: null, gone: null, ...(at < 0 ? { marks: without(get().marks, adapter.serialize(draft)) } : { drafts: drafts.map((one, n) => (n === at ? { ...one, anchor: draft } : one)) }) });
+      set({ draft, active: null, editing: null, gone: null, ...(at < 0 ? {} : { drafts: drafts.map((one, n) => (n === at ? { ...one, anchor: draft } : one)) }) });
     },
     setShowResolved(showResolved) {
       set({ showResolved });
@@ -718,12 +718,20 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           const known = threads.find((one) => one.mark?.id === mark.id && one.mark.say === mark.say);
           if (known) return setActive(known.id);
           if (!canComment()) return;
-          const anchor = adapter.marked?.(spot) ?? adapter.parse(spot.anchor);
+          const anchor = adapter.marked?.(spot, mark.id.startsWith('w-')) ?? adapter.parse(spot.anchor);
           setDraft(anchor);
           store.setState(({ marks }) => ({ marks: { ...marks, [adapter.serialize(anchor)]: mark } }));
         };
         document.addEventListener('ca-reply-mark', reply);
-        following.push(() => document.removeEventListener('ca-reply-mark', reply));
+        following.push(
+          () => document.removeEventListener('ca-reply-mark', reply),
+          // 记号只跟着写下的字走：草稿空着关掉、换走，它就没了，不会粘到下一句寻常的批注上。
+          store.subscribe(({ draft, drafts, marks }, { draft: left }) => {
+            if (left === null) return;
+            const key = adapter.serialize(left);
+            if (key in marks && (draft === null || adapter.serialize(draft) !== key) && draftIndex(drafts, left) < 0) store.setState({ marks: without(marks, key) });
+          }),
+        );
       }
       const { look } = adapter;
       if (look) {

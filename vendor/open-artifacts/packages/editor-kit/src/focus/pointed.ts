@@ -283,6 +283,8 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     const text = document.createElement('span');
     text.textContent = next.say ?? (next.from === null ? '' : '指着这里');
     say.replaceChildren(...(next.from === null ? [] : [from]), text);
+    // 读屏要念出是谁：自己这个会话指的画面上不写名字。
+    say.setAttribute('aria-label', `${next.from ?? '助手'}：${text.textContent}`);
     if (surface.paint) surface.paint(next.spots);
     else {
       rings = next.spots.map(() => {

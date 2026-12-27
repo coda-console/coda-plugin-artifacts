@@ -722,6 +722,13 @@ export async function focusBoardChecks(h) {
     return seen.edges[0].text;
   });
 
+  /** 这个台子的 iPhone 模式只改视口：要按手指的尺寸量时另开触屏（`pointer: coarse`），量完关掉。 */
+  const finger = async (on) => {
+    if (!IOS) return;
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: on, maxTouchPoints: on ? 5 : 1 }, input());
+    await until('指针换了', async () => (await ev(`matchMedia('(pointer: coarse)').matches`)) === on);
+  };
+
   await step('focus-question', '想问你：图钉里是问号；点开一个答法就交给提问的会话，卡片照实说什么时候读到，答法不能再点', async () => {
     /** 卡片在影子树里：答法、「先记下」、送达那一行。 */
     const ASKED = `(() => {
@@ -732,6 +739,7 @@ export async function focusBoardChecks(h) {
         status: all('[data-comment-status]').map((node) => node.textContent).join(),
       };
     })()`;
+    await finger(true);
     const answer = await h.tool('point', { file: BOARD, at: ['n1'], say: '这一张还要留着吗？', choices: ['留着', '删掉', '改一改'] });
     must(typeof answer.thread === 'string', '没钉上', answer);
     await until('图钉里是问号', () => h.deepHas('[data-comment-pin] [data-ask-mark]'));
@@ -749,6 +757,7 @@ export async function focusBoardChecks(h) {
     must(card.choices.every((one) => one.off) && card.choices.map((one) => one.on).join() === 'false,true,false', '答过以后答法还能点，或看不出点的哪个', card);
     must(!(await h.deepHas('[data-comment-pin] [data-ask-mark]')), '答过了图钉还是问号');
     await shot(`focus-answered-${kind}`);
+    await finger(false);
     return card.status;
   });
 
@@ -767,6 +776,7 @@ export async function focusBoardChecks(h) {
       await until('发出去了', () => h.told.length === before + 1);
       return h.told.at(-1).text;
     };
+    await finger(true);
     await h.tool('point', { file: BOARD, at: ['n1'], work: true, say: '在整理这张' });
     await point(['n2'], '看看这张');
     await until('两句话都画出来', async () => (await ev(SAYS)).length === 2);
@@ -782,13 +792,25 @@ export async function focusBoardChecks(h) {
     await settled();
     await card('圈没了字还在', (now) => now.value === '这张先');
     await shot(`focus-reply-${kind}`);
+    // 写着的时候那一张整个删了：框子和字都还在，照样发得出。
+    await h.buffer.write(fileId, [{ op: 'delete', path: 'elements/n2' }], { actor: 'agent', session: h.SESSION });
+    await until('那一张没了', async () => !(await at('n2')));
+    await settled();
+    await card('那一张删了框子还在', (now) => now.value === '这张先' && now.box);
     let letter = await send('留着');
     must(letter.includes('你在这里写过：“看看这张”') && letter.includes('这张先留着'), '信不对', letter);
     await ui.escape();
 
-    await h.mouseClick(middle(await said(true)));
+    // 眼睛关着时点开：标记回来；键盘走到那句话上按回车也开得出；虚框里不再套批注自己的框。
+    await h.mouseClick(await h.deepCenter('.ca-chrome [aria-label="隐藏批注标记"]'));
+    await until('标记藏起来了', () => h.deepHas('.ca-chrome [aria-label="显示批注标记"]'));
+    await ev(`document.querySelector('button.ca-work-say').focus()`);
+    for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }, input());
     await card('虚框那一句也点得开', (now) => now.words.includes('「在整理这张」'));
+    await until('标记回来了', () => h.deepHas('.ca-chrome [aria-label="隐藏批注标记"]'));
     await settled();
+    must(!(await h.deepHas('[data-comment-target]')), '虚框里又套了一圈批注的框');
+    must((await ev(`document.querySelector('button.ca-work-say').getAttribute('aria-label')`)) === '助手：在整理这张', '读屏念不出是谁');
     const [words, shown] = [await said(true), await ev(CARD)];
     must(shown.box && !cross(shown.box, words), '气泡盖住了那句话', { words, shown });
     await shot(`focus-reply-work-${kind}`);
@@ -802,6 +824,7 @@ export async function focusBoardChecks(h) {
     await ui.escape();
     h.turns.end();
     await until('框收掉', async () => (await ev(WORKED)).rings.length === 0);
+    await finger(false);
     return '两句都点得开';
   });
   // 后面的步骤接着用示例白板。

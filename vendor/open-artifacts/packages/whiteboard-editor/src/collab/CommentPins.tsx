@@ -97,14 +97,14 @@ export function CommentPins() {
       // A comment being written sits where it was clicked (an area's top-right corner).
       if (isCommentDraft(anchor)) return { world: 'w' in anchor.at ? { x: anchor.at.x + anchor.at.w, y: anchor.at.y } : anchor.at, state: 'ok' };
       const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom) ?? anchorPlace(anchor.anchor, elements, measures, board.zoom);
-      return at ? { world: at.point, state: 'ok' } : null;
+      return at ? { world: at.point, state: 'ok' } : anchor.at && !('w' in anchor.at) ? { world: anchor.at, state: 'ok' } : null;
     },
     [drawn, elements, measures, board.zoom, spots],
   );
   // The open comment's element is outlined (an area's box is drawn on the board: CollabBoardLayer.tsx).
   const highlight = useCallback(
     (anchor: BoardAnchor): Box | null => {
-      if (isCommentDraft(anchor) && 'w' in anchor.at) return null;
+      if (anchor.framed || (isCommentDraft(anchor) && 'w' in anchor.at)) return null;
       const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom);
       if (!at || at.rect) return null;
       const element = at.id ? drawn.find((other) => other.id === at.id) : undefined;
@@ -114,6 +114,7 @@ export function CommentPins() {
   );
   const drawnArea = useCallback(
     (anchor: BoardAnchor): Box | null => {
+      if (anchor.framed) return null;
       if (isCommentDraft(anchor)) return 'w' in anchor.at ? anchor.at : null;
       const at = anchorPlace(anchor.anchor, drawn, measures, board.zoom);
       return at?.rect && !at.ids ? at.rect : null;

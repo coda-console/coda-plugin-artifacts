@@ -66,6 +66,7 @@ function written(node: HTMLElement, { from, say }: WorkMark, side: Side | null):
   const next = `${side ?? ''}|${from ?? ''}|${words}`;
   if (node.dataset['words'] === next) return;
   node.dataset['words'] = next;
+  node.setAttribute('aria-label', `${from ?? '助手'}：${words}`);
   const part = (text: string, className = ''): HTMLSpanElement => Object.assign(document.createElement('span'), { textContent: text, className });
   node.replaceChildren(...(side && side !== 'right' ? [part(`${ARROW[side]} `)] : []), ...(from === null ? [] : [part(`「${from}」`, 'ca-work-from')]), part(words), ...(side === 'right' ? [part(' →')] : []));
 }
