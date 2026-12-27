@@ -21,7 +21,8 @@
 // - 助手自己收掉；
 // - 它这一轮结束，或会话从名单里没了（归档）。按圈的时候记下的那一轮变过没有判，不看「现在在不在跑」：名单可能晚到一步、还停在上一轮、
 //   把几步并成一步。记哪一轮认发起调用的那一轮，调用没带就认名单里说的，都没有就等第一次知道的；
-// - 一直认不出那一轮（不在名单里、监听装不上）：最后一次写入以后满 UNTRACKED_MS；
+// - 认不出那一轮，会话在名单里（开始和结束并成了一步，或者圈上时那一轮已经完了）：最后一次写入以后满 UNCONFIRMED_MS；
+// - 认不出那一轮，会话不在名单里、监听装不上：最后一次写入以后满 UNTRACKED_MS；
 // - 没圈空地、归它的东西一样都不在了（白板）。
 // 归哪些东西、跟着改动走：白板见格式适配器的 working；文字类的照批注的 followAnchor 跟，认不回来的记成丢了，框和那句话留着。
 //
@@ -35,6 +36,8 @@ export const GRACE_MS = 10_000;
 export const LIT_MS = 30 * 60_000;
 /** 认不出是哪一轮的框，最后一次写入以后留这么久。 */
 export const UNTRACKED_MS = 30 * 60_000;
+/** 名单里有这个会话、却一直没说过框是哪一轮的：最后一次写入以后留这么久。 */
+export const UNCONFIRMED_MS = 15_000;
 export const MAX_SPOTS = 10;
 export const MAX_SAY = 40;
 const MAX_VIEWS = 50; // 一份文件最多记这么多个画面，超了先丢断开最久的
@@ -88,7 +91,7 @@ export function sayOf(value, most = MAX_SAY) {
 
 /** `now`、`timers`、`limits`：测试注入。 */
 export function createFocus({ buffer, now = Date.now, timers = globalThis, limits: given }) {
-  const limits = { away: AWAY_MS, grace: GRACE_MS, lit: LIT_MS, untracked: UNTRACKED_MS, ...given };
+  const limits = { away: AWAY_MS, grace: GRACE_MS, lit: LIT_MS, untracked: UNTRACKED_MS, unconfirmed: UNCONFIRMED_MS, ...given };
   const files = new Map(); // 文件编号 → { views: Map(画面 → …), point, work: Map(会话 → 框), emptyAt, litSince, timer }
   const turns = new Map(); // 会话 → 名单里说的正在跑的那一轮，没在跑是 null；不在名单里的没有
   let rev = 0; // 全部文件共用一个，只往前走：一份文件忘掉又想起来时也不倒退
@@ -123,8 +126,10 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       file.litSince = null;
       tell(id);
     }
+    // 认不出那一轮的框，最后一次写入以后还留多久：名单里有这个会话的，它要说早该说了。
+    const patience = (session) => (turns.has(session) ? limits.unconfirmed : limits.untracked);
     for (const [session, frame] of file.work) {
-      if (frame.confirmed || at - frame.at < limits.untracked) continue;
+      if (frame.confirmed || at - frame.at < patience(session)) continue;
       file.work.delete(session);
       tell(id);
     }
@@ -140,7 +145,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     const waits = [...file.views.values()].filter((view) => !connected(view)).map((view) => view.goneAt + limits.away - at);
     if (file.point && file.emptyAt !== null) waits.push(file.emptyAt + limits.grace - at);
     if (file.litSince !== null) waits.push(limits.lit - file.point.lit);
-    for (const frame of file.work.values()) if (!frame.confirmed) waits.push(frame.at + limits.untracked - at);
+    for (const [session, frame] of file.work) if (!frame.confirmed) waits.push(frame.at + patience(session) - at);
     if (waits.length === 0) return;
     file.timer = timers.setTimeout(() => settle(id), Math.max(1, Math.min(...waits)));
     file.timer?.unref?.();
