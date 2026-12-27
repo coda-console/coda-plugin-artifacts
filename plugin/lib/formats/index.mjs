@@ -112,8 +112,8 @@ export function formatNamed(name) {
   return format;
 }
 
-/** 路径对应的格式；没有登记的扩展名回答 undefined。 */
-export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.endsWith(extension)));
+/** 路径对应的格式，扩展名不分大小写；没有登记的回答 undefined。 */
+export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.toLowerCase().endsWith(extension)));
 
 /** 路径对应的格式；不是字符串或没有登记的扩展名抛 not_board。 */
 export function formatOf(path) {

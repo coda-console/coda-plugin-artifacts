@@ -291,11 +291,11 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     /**
      * 助手指。`spots`：[{ anchor, label, location }]（适配器的 anchorFor）。回答画面 [{ session, away, old, trying, blank }]；没有画面开着就不记，回答空的。
      * 后三样有一样的，这会儿圈不出来（`blank`：为什么，画面自己说的）；还记着，画得出来了就亮。
-     * 断开不到 GRACE_MS 的算开着：多半在重连，连上就来取。
+     * 断开不到 GRACE_MS 的算开着：多半在重连，连上就来取。给了 `only` 就只认、只回答自报是这个会话的画面，一个都没有就不记（已经记下的那一处，同一份文件的画面都看得见）。
      */
-    point(id, { session, say, spots }) {
+    point(id, { session, say, spots, only }) {
       const file = files.get(id);
-      const open = openViews(file);
+      const open = openViews(file).filter((view) => only === undefined || view.session === only);
       if (open.length === 0) return [];
       if (file.emptyAt !== null) file.emptyAt = now(); // 说了亮着，就等满一整段：不然断线快满时来指的，人连回来时已经没了
       const before = file.point;
@@ -315,8 +315,9 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     /**
      * 助手圈一片在改的。`turn`：发起调用的那一轮（没有为 null）；`at`：调用时给的那一处（认是不是又圈了同一处）；`spots` 同 point；
      * `area`：{ x, y, w, h } 或 null；`ids`：归框的元素编号，没有这回事的格式给 null。回答开着的画面；没有画面开着也记着，回答空的。
+     * 给了 `only` 就只回答自报是这个会话的画面（和 point 一样）；框照样记下、画给开着同一份文件的每一块画面。
      */
-    work(id, { session, turn = null, at, say, spots, anchor, area = null, ids = null }) {
+    work(id, { session, turn = null, at, say, spots, anchor, area = null, ids = null, only }) {
       const file = fileOf(id);
       const known = turns.get(session);
       const noted = turn ?? known ?? null;
@@ -331,7 +332,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
         file.work.set(session, { id: `w-${randomBytes(6).toString('hex')}`, session, asked: at, say, spots, anchor, area, ids: ids && new Set(ids), ...state });
         tell(id);
       }
-      const open = openViews(file);
+      const open = openViews(file).filter((view) => only === undefined || view.session === only);
       settle(id);
       return shownAs(open);
     },

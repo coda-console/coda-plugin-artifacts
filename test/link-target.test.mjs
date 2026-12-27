@@ -80,6 +80,10 @@ test('按出发的文件拼路径', () => {
     ['docs', '..', undefined],
     ['docs', '../docs', 'docs'],
     ['', '.', undefined],
+    // 出发的文件夹是绝对路径（上传目录里的文档）：拼出来的还是绝对路径，出没出那个目录由模块判。
+    ['/up/a', 'b.md', '/up/a/b.md'],
+    ['/up/a', '../b.md', '/up/b.md'],
+    ['/up', '../../b.md', undefined],
   ];
   for (const [dir, path, expected] of rows) assert.equal(resolveLinkPath(dir, path), expected, `${dir} + ${path}`);
   assert.equal(folderOf('a.md'), '');

@@ -12,7 +12,7 @@ import { copyFile, link, mkdir, readFile, readdir, rm, stat, writeFile } from 'n
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { compact, forgetLinks } from './blobs.mjs';
-import { fileDir, readMeta, sha256 } from './files.mjs';
+import { confine, fileDir, readMeta, sha256 } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { CARRIED, WRITTEN, bookOf, compactStateAt, forgetHistory, groupVersions, readHistory, stateAt } from './history.mjs';
 import { reachedAgent } from './items.mjs';
@@ -115,7 +115,7 @@ export async function each(list, task) {
 
 // 同一个项目、同一个相对路径、别的检出里登记过的。
 async function siblings(state, meta) {
-  if (!meta.project?.id) return [];
+  if (meta.place === 'uploads' || !meta.project?.id) return []; // 上传目录里的不参加接着用
   const ids = await readdir(join(state, 'files')).catch(() => []);
   const metas = await each(ids.filter((id) => id !== meta.id), (id) => readMeta(state, id).catch(() => null));
   return metas.filter((one) => one && one.project?.id === meta.project.id && one.path === meta.path && one.checkout !== meta.checkout);
@@ -140,7 +140,8 @@ async function standing(state, meta, book, here) {
     if (error.code !== 'ENOENT') return { gone: false, same: false };
     return { gone: true, same: isDeepStrictEqual(await compactStateAt(state, meta.id, book.history.head, book.history), here.documents) };
   }
-  const bytes = await readFile(join(meta.checkout, meta.path)).catch(() => null);
+  // 那边的文件或上级目录换成了指到外面的链接的，不读，按不一样算。
+  const bytes = await confine(meta).then(() => readFile(join(meta.checkout, meta.path))).catch(() => null);
   return { gone: false, same: bytes !== null && textOf(book.format, bytes) === here.text };
 }
 

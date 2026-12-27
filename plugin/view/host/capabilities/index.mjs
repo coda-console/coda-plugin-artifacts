@@ -115,7 +115,7 @@ export function createCapabilities({ id, session, signal, target = () => session
     user: { me: async () => ({ ...OWNER }) },
     ...granted,
     // 视图的框自己跳走就回不来了，链接都经这里开。
-    links: createLinks({ session, signal, ...opened }),
+    links: createLinks({ session, id, signal, ...opened }),
     frames: connectFrames({ id, signal }),
     localFiles: {
       async readImage(path) {

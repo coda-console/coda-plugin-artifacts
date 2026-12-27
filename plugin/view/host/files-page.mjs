@@ -435,7 +435,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     return button;
   }
 
-  const openable = (path) => formats.some((format) => format.extensions.some((end) => path.endsWith(end))); // 不列的格式写明了路径也打得开
+  const openable = (path) => formats.some((format) => format.extensions.some((end) => path.toLowerCase().endsWith(end))); // 不列的格式写明了路径也打得开
   const opening = (path) => doing(`打开 ${path}`, '', () => open(path), { path });
 
   /** 没搜到时能做什么：指着的文件存在就打开它；新建成这个名字；不能建的路径照样让人打开试试。 */

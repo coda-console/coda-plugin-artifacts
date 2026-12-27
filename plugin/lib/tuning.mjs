@@ -9,7 +9,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { readMeta } from './files.mjs';
+import { confine, readMeta } from './files.mjs';
 import { formatFor } from './formats/index.mjs';
 import { createLivePort } from './live/port.mjs';
 import { isPlainObject } from './proposal/values.mjs';
@@ -286,8 +286,9 @@ export function createTuning({ buffer, state, port, beatMs, lateMs, pickMs }) {
       try {
         const format = await formatIfLive(id);
         if (!format) return snapshot;
-        const { checkout, path } = await readMeta(state, id);
-        const at = new Map([...format.parse(await readFile(join(checkout, path), 'utf8')).documents.keys()].map((one, i) => [one, i]));
+        const meta = await readMeta(state, id);
+        await confine(meta); // 换成了指到外面的链接的不读，按原样回答
+        const at = new Map([...format.parse(await readFile(join(meta.checkout, meta.path), 'utf8')).documents.keys()].map((one, i) => [one, i]));
         const place = (one) => at.get(one.path) ?? Infinity;
         return { ...snapshot, documents: snapshot.documents.toSorted((a, b) => (place(a) === place(b) ? 0 : place(a) - place(b))) };
       } catch {

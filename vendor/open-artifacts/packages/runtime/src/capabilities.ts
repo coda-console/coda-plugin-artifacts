@@ -1069,6 +1069,8 @@ export interface LinksCapability {
   open(target: ResolvedLink): Promise<{ notice?: string; here?: string }>;
   /** The `#…` this page was opened at (a link led here), once; `undefined` otherwise. */
   arrival(): string | undefined;
+  /** The open file was pointed at a place again (`#…`), from outside the page. Resolves nothing; returns a function that stops. */
+  onArrival?(listener: (fragment: string) => void): () => void;
 }
 
 /** One of the places the agent points at, in the shape of a comment thread's own fields. */

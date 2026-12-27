@@ -2,7 +2,7 @@
 // 随机的一套在 carry-random.test.mjs，真的 git 工作树走一遍在 carry-worktree.test.mjs。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { appendFile, chmod, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -149,6 +149,23 @@ test('自动接还是等人点：没了的自动接，除非这里还是它起�
     assert.equal(await readFile(env.fileOf('s2'), 'utf8'), before, what);
     assert.equal(await offered(env), null, what);
   }
+});
+
+test('还在的那边，文件换成了指到外面的链接：不读外面的来比，不自动接', async (t) => {
+  const env = await desk(t);
+  await env.open('s1');
+  await env.say('s1', '一条');
+  await env.write('s1', '定稿');
+  const final = await readFile(env.fileOf('s1'), 'utf8');
+  await env.boot();
+  const outside = join(await tempDir(), env.name);
+  await writeFile(outside, final);
+  await rm(env.fileOf('s1'));
+  await symlink(outside, env.fileOf('s1'));
+  await writeFile(env.fileOf('s2'), final);
+  await env.open('s2');
+  assert.deepEqual(await env.listed('s2'), []);
+  assert.equal((await offered(env)).from, env.ids.s1);
 });
 
 test('那边只在外面改过、没经过这里写的，字没合并过来：也等人点', async (t) => {

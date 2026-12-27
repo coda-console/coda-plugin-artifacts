@@ -496,6 +496,12 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const found = wanted === undefined ? undefined : lineOfPlace(now(), wanted);
   if (found !== undefined) sheets[mode].read(found);
   let missed = wanted !== undefined && found === undefined;
+  // 开着时又被点到某一处：同页内链接。行号说的是现在这一份，正看着旧版本的先回来。
+  const offArrival = links?.onArrival?.((place) => {
+    if (away()) versions.viewer.now();
+    goTo(place, sheets[mode], now());
+  });
+  if (offArrival) stops.push(offArrival);
   function setMode(next: Mode): void {
     if (next === mode) return;
     const at = sheets[mode].reading();

@@ -162,13 +162,13 @@ test('时间：没有未提交改动的用最后一次提交的，改了的、�
   const { workspace, put: add } = await start();
   const at = (days) => git(workspace, T0 + days * DAY);
   await at(1)('init', '-q');
-  for (const path of ['一.md', 'sub/二 号.md', 'sub/改了.md', 'sub/暂存.md', 'sub/旧名.md']) await add(path, 'v1\n');
+  for (const path of ['一.md', 'READ.MD', 'sub/二 号.md', 'sub/改了.md', 'sub/暂存.md', 'sub/旧名.md']) await add(path, 'v1\n');
   await at(1)('add', '-A');
   await at(1)('commit', '-qm', '1');
   await add('sub/二 号.md', '第二版\n');
   await at(2)('commit', '-qam', '2');
   const now = T0 + 9 * DAY;
-  for (const path of ['一.md', 'sub/二 号.md']) await utimes(join(workspace, path), now / 1000, now / 1000); // 像刚克隆下来
+  for (const path of ['一.md', 'READ.MD', 'sub/二 号.md']) await utimes(join(workspace, path), now / 1000, now / 1000); // 像刚克隆下来
   await add('sub/改了.md', '第二版\n', now);
   await add('sub/暂存.md', '第二版\n', now);
   await at(3)('add', 'sub/暂存.md');
@@ -182,7 +182,7 @@ test('时间：没有未提交改动的用最后一次提交的，改了的、�
   await inner('commit', '-qm', '1');
   const sub = { '二 号.md': T0 + 2 * DAY, '改了.md': now, '暂存.md': now, '新名.md': T0, '没进.md': now + 1000 };
   const prefixed = Object.fromEntries(Object.entries(sub).map(([path, time]) => [`sub/${path}`, time]));
-  assert.deepEqual(await timesOf(workspace), { '一.md': T0 + DAY, ...prefixed, 'inner/里.md': T0 + 4 * DAY });
+  assert.deepEqual(await timesOf(workspace), { '一.md': T0 + DAY, 'READ.MD': T0 + DAY, ...prefixed, 'inner/里.md': T0 + 4 * DAY });
   assert.deepEqual(await timesOf(join(workspace, 'sub')), sub);
 });
 

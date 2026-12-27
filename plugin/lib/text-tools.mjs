@@ -24,7 +24,7 @@ import { isAnchor } from './text/anchor.mjs';
 import { bare, dominantEol, lines, offsets, unix, unixAt } from './text/diff.mjs';
 import { applyEdits, lineAt, rewrite } from './text/edits.mjs';
 import { spansOf } from './text/spans.mjs';
-import { registeredFile } from './files.mjs';
+import { nameOf, registeredFile } from './files.mjs';
 import { FOLDED, folded, foldsOf, unfold } from './folds.mjs';
 import { cut, oneLine } from './text.mjs';
 
@@ -271,7 +271,7 @@ export function createTextTools({ host, buffer, comments }) {
       const { all, whole } = readPart(keyOf(meta.id, session), version, part, long);
       if (all) await runtime.read(meta.id, session, version, { whole });
       return {
-        file: meta.path,
+        file: nameOf(meta),
         hash,
         version,
         eol: eolOf(text),

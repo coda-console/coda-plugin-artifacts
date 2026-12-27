@@ -1574,3 +1574,12 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `html-editor/src/{page,panel}.ts`、`tune.tsx` | 换得了现成画面的才先看；描边、毛病问框，毛病和没试时量的那一份比。 |
 | `runtime/src/capabilities.ts` | 类型：`ProposalsCapability` 的 `tries`（原来的 `others` 去掉）、`troubles`，`PageView` 的 `fits`、`touched`、`flaws`。 |
 | `tune-editor/src/{panels,tune}.ts` | 「这会儿不起作用」在参数页也写；先看和描边不接。 |
+
+## 2026-12-28：上传目录里的文件，和开着时再点某一行
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `protocol/src/link-target.ts` | 出发的文件夹是绝对路径时（工作目录以外、宿主放行的目录里的文件），拼出来的链接仍是绝对路径。 |
+| `runtime/src/capabilities.ts`、`markdown-editor/src/document.tsx` | `links` 能力多一个可选的 `onArrival`：开着的这一份从页面外面又被点到某一处时，照页内链接 `#…` 滚过去，正看着旧版本的先回到现在的。 |

@@ -151,7 +151,8 @@ export function createLost({ host, state, buffer, now = Date.now, git = runGit, 
   const metasOf = async (project) => {
     if (!project?.id) return [];
     const ids = await readdir(join(state, 'files')).catch(() => []);
-    return (await each(ids, (id) => readMeta(state, id).catch(() => null))).filter((meta) => meta?.project?.id === project.id);
+    // 上传目录不会收走，里面的不进找回。
+    return (await each(ids, (id) => readMeta(state, id).catch(() => null))).filter((meta) => meta?.project?.id === project.id && meta.place !== 'uploads');
   };
 
   /** 在 `checkout` 看来没了的：{ meta, facts }。原来的目录没了、有最后的样子（只打开看过的也有）、Git 里从来没有过。列不列另说（list）。`committed`：查到提交过的那几份的编号，Git 问不出来为 null。 */

@@ -31,6 +31,27 @@ test('每份说明都有对应的适配器：名字、扩展名、文字的路�
   assert.deepEqual(['docs/a.md', 'a.board.json', 'a.html', 'b.htm', 'a.txt', ''].map((path) => formatFor(path)?.name), ['markdown', 'board', 'html', 'html', undefined, undefined]);
 });
 
+test('扩展名不分大小写：页面和模块认的是同一种（Coda 的菜单也这样匹配）', () => {
+  for (const [path, name] of [['README.MD', 'markdown'], ['图.Board.JSON', 'board'], ['Index.HTML', 'html'], ['A.Htm', 'html']]) {
+    assert.deepEqual([formatFor(path)?.name, formatOf(path).name], [name, name], path);
+  }
+  assert.equal(formatFor('BOARD.JSON'), undefined, '前面没有名字的不算白板');
+});
+
+test('清单里「在 Artifacts 中打开」的后缀，就是首页列的那几种格式的扩展名；指着侧栏那个视图，要路径', async () => {
+  const { contributes, engines } = JSON.parse(await readFile(join(PLUGIN, 'package.json'), 'utf8'));
+  const [action, ...more] = contributes.fileActions;
+  assert.deepEqual(more, []);
+  assert.deepEqual(action.suffixes.toSorted(), FORMATS.filter((format) => format.home).flatMap((format) => format.extensions.map((extension) => extension.slice(1))).toSorted());
+  assert.deepEqual(contributes.views.find((view) => view.id === action.view)?.in, ['side']);
+  assert.deepEqual(action.needs, ['path', 'write']);
+  assert.ok(engines.coda >= 106, '这一项从 API Level 106 起才有');
+});
+
+test('点开时带的行号：只有文档说得出那一处，别的格式不管', () => {
+  assert.deepEqual(FORMATS.filter((format) => format.spotOfLine).map((format) => [format.name, format.spotOfLine(41)]), [['markdown', 'L41']]);
+});
+
 test('网页叫什么：<title>，没有就第一个大标题，再没有是文件名；改了跟着变，别的改动不算', async () => {
   await loadTitle();
   const opened = (text) => html.titleOf({ type: 'snapshot', documents: [{ path: TEXT_PATH, data: { text } }] });

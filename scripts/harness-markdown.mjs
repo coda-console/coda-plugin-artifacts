@@ -55,6 +55,7 @@ await mkdir(join(WORK, 'state'), { recursive: true });
 await mkdir(SHOTS, { recursive: true });
 const WORKSPACE = await realpath(await mkdtemp(join(tmpdir(), 'coda-artifacts-markdown-')));
 const elsewhere = new Map(); // 会话 → 别的工作目录。有了才算在一个项目里：只有「接过来」一步要，别的步骤不受影响
+let uploads = null; // 宿主给的上传目录；只有看附件的一步给
 const register = (map, key, value) => {
   map.set(key, value);
   return { dispose: () => map.delete(key) };
@@ -63,7 +64,7 @@ const coda = {
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(WORK, 'state') },
   views: { register: (id, provider) => register(providers, id, provider) },
   serve: async (id, handler) => register(services, id, handler),
-  query: async ({ id }) => ({ state: 'ready', path: elsewhere.get(id) ?? WORKSPACE, project: elsewhere.size > 0 ? { id: 'harness', name: '测试台' } : null }),
+  query: async ({ id }) => ({ state: 'ready', path: elsewhere.get(id) ?? WORKSPACE, project: elsewhere.size > 0 ? { id: 'harness', name: '测试台' } : null, ...(uploads ? { uploadsPath: uploads } : {}) }),
   list: async () => [SESSION, SIBLING].map((id) => ({ id, spec: { project: 'harness', parent: null }, status: { title: id === SESSION ? '改文档的会话' : '另一个会话', archived: false } })),
   handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
   stream: async () => ({ dispose: () => {} }),
@@ -223,9 +224,9 @@ async function until(what, probe, ms = 10_000) {
   }
 }
 
-/** 整页打开宿主页，视图直接打开 `path`。 */
+/** 整页打开宿主页，视图直接打开 `path`（给对象就原样当视图的参数）。 */
 async function visit(path, { dark = false } = {}) {
-  opening = path && { path };
+  opening = typeof path === 'string' ? { path } : path;
   net.paths.length = 0;
   if (page) await page.close();
   page = await browser.page({ ...DEVICE, dark });
@@ -5026,6 +5027,93 @@ check('links', '链接：各类点了交给谁，文件在本页换过去、带�
   await goBack();
   await nowAt('links.md');
   assert.equal(await ev('window.__hacked ?? null'), null);
+});
+
+check('file-action', '从文件菜单点开（args.file）：照给的绝对路径打开、停在那一行，开着时点了别的换过去，走开了再点回来，大写的扩展名也开，工作目录外面的说清楚', async () => {
+  await mkdir(at('docs'), { recursive: true });
+  await writeFile(at('docs/点开.md'), `# 按行\n\n${Array.from({ length: 80 }, (_, i) => `行 ${i + 3}`).join('\n\n')}\n`);
+  await writeFile(at('READ.MD'), '# 大写\n\n只有一句。\n');
+  let opening = 100;
+  const argsOf = (path, more) => ({ action: 'open-artifact', file: { name: basename(path), path, writable: true, ...more } });
+  /** 视图已经开着，人在菜单里又点了一次「在 Artifacts 中打开」。 */
+  const act = (path, more = {}) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session: SESSION, opening: ++opening, args: argsOf(path, more) })} }, '*')`);
+  await visit(argsOf(at('docs/点开.md'), { line: 41 })); // 视图还没开着：打开它的就是这一次
+  await nowAt('docs/点开.md');
+  await nearTop('停在第 41 行', PREVIEW, 'p', 0, '行 22');
+  await act(at('READ.MD'));
+  await nowAt('READ.MD');
+  await until('大写扩展名的也画出来', () => ev(`document.querySelector('${PREVIEW} h1')?.textContent === '大写'`));
+  await act(at('docs/点开.md'), { line: 61 });
+  await nowAt('docs/点开.md');
+  await nearTop('照这次的行号', PREVIEW, 'p', 0, '行 32');
+  const outside = await mkdtemp(join(tmpdir(), 'coda-artifacts-outside-'));
+  try {
+    await writeFile(join(outside, '外面的.md'), '# 外面的\n');
+    await act(join(outside, '外面的.md'));
+    await until('说清为什么打不开', () => ev(`document.querySelector('.ca-files-fault')?.textContent === '打不开：文件不在会话的工作目录之内'`));
+  } finally {
+    await rm(outside, { recursive: true, force: true });
+  }
+  await act(at('docs/点开.md'));
+  await nowAt('docs/点开.md');
+});
+
+check('file-uploads', '上传目录里的文件（聊天里的附件）：按绝对路径打开；同一份开着时连点几个行号都跳、不重新载入、正打着的字不丢，看着旧版本时点了回到现在的；附件之间的链接照样走', async () => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'coda-artifacts-uploads-')));
+  const long = join(dir, '附件', '长.md');
+  const other = join(dir, '附件', '另一份.md');
+  uploads = dir;
+  try {
+    await mkdir(join(dir, '附件'), { recursive: true });
+    await writeFile(long, `[另一份](另一份.md)\n\n${Array.from({ length: 80 }, (_, i) => `行 ${i + 3}`).join('\n\n')}\n`);
+    await writeFile(other, '# 另一份\n\n只有一句。\n');
+    let opening = 200;
+    const args = (line) => ({ action: 'open-artifact', file: { name: '长.md', path: long, writable: true, ...(line ? { line } : {}) } });
+    const act = (line) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session: SESSION, opening: ++opening, args: args(line) })} }, '*')`);
+    await visit(args(41));
+    await nowAt(long);
+    await nearTop('停在第 41 行', PREVIEW, 'p', 0, '行 22');
+    await ev(`void (document.querySelector('${PREVIEW}').dataset.kept = '1')`);
+    for (const [line, words] of [[61, '行 32'], [101, '行 52'], [21, '行 12']]) {
+      await act(line);
+      await nearTop(`跳到第 ${line} 行`, PREVIEW, 'p', 0, words);
+    }
+    await ev(`void (document.querySelector('${PREVIEW}').scrollTop = 0)`);
+    await act(21); // 同一行再点一次
+    await nearTop('滚走了再点同一行', PREVIEW, 'p', 0, '行 12');
+    assert.equal(await ev(`document.querySelector('${PREVIEW}').dataset.kept`), '1', '没有重新挂');
+
+    // 正打着字时点：字还在，也照样跳。
+    await mode('编辑');
+    await caret('行 12');
+    await frame.type('打着的字');
+    await act(101);
+    await nearTop('编辑时跳到第 101 行', '.cm-scroller', '.cm-line', 0, '行 52');
+    await until('打的字进了文件', async () => (await readFile(long, 'utf8')).includes('\n行 12打着的字\n'));
+
+    // 看着旧版本时点：行号说的是现在这一份，回到现在的再跳。
+    await viewVersion(-1);
+    await until('在看旧版本', () => ev(`Boolean(document.querySelector('.md-old'))`));
+    await act(61);
+    await until('回到现在的', () => ev(`!document.querySelector('.md-old')`));
+    await nearTop('回来以后跳到第 61 行', '.cm-scroller', '.cm-line', 0, '行 32');
+
+    // 附件之间的链接：从这一份的文件夹算起，退得回来。
+    await mode('预览');
+    await ev(`void (document.querySelector('${PREVIEW}').scrollTop = 0)`);
+    await click(`${PREVIEW} a`, '另一份');
+    await nowAt(other);
+    await goBack();
+    await nowAt(long);
+    // 页面里换过去又换回来的，再点它还是跳，不重新挂。
+    await ev(`void (document.querySelector('${PREVIEW}').dataset.kept = '2')`);
+    await act(81);
+    await nearTop('换回来以后再点', PREVIEW, 'p', 0, '行 42');
+    assert.equal(await ev(`document.querySelector('${PREVIEW}').dataset.kept`), '2');
+  } finally {
+    uploads = null;
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 // 焦点（harness-focus.mjs，和白板的在同一份里）。
