@@ -73,6 +73,7 @@ function openPanel(id: string): DockPanel | null {
       mine()?.set({ ...panels.panelOf(proposal).inputs, ...inputs });
     },
     hold: (on) => mine()?.hold(on),
+    peek: (inputs) => mine()?.peek(inputs),
     adopt: () => void mine()?.adopt(),
     reset: () => mine()?.reset(),
     close() {

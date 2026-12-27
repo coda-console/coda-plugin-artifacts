@@ -87,6 +87,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         set: (control, value) => panel.set({ [control]: value }),
         preset: panel.set,
         hold: () => {},
+        peek: (inputs) => panel.peek(looking() ? null : inputs),
         adopt: () => void panel.adopt(),
         reset: panel.reset,
         close() {

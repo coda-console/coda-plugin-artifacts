@@ -26,7 +26,7 @@ import {
   type ProposalFormat,
 } from '@openartifactsai/editor-kit/proposals';
 import type { PanelSource } from './desk.ts';
-import type { PageState, PageTools, Proposal, ProposalArtifact, ProposalsCapability, ShelfPanel, TextProposals } from '@openartifactsai/runtime';
+import type { PageState, PageTools, Proposal, ProposalArtifact, ProposalChanges, ProposalsCapability, ShelfPanel, TextProposals } from '@openartifactsai/runtime';
 
 const PATH = 'text/body';
 /** 写进去的那一版最多等它到页面上这么久。 */
@@ -56,7 +56,10 @@ export interface PageSurface {
   file(): { text: string; version?: number };
   state(): PageState;
   trial(text: string | null): void;
-  on(kind: 'file' | 'state', listener: () => void): () => void;
+  /** 眼前这个框当场换得成 `text` 吗（只算，不换）。 */
+  fits(text: string): boolean;
+  on(kind: 'file', listener: () => void): () => void;
+  on(kind: 'state', listener: (state: PageState) => void): () => void;
 }
 /** 看没看着旧版本（`desk.old`）。 */
 export interface OldView {
@@ -97,8 +100,21 @@ class OpenPagePanel extends ProposalPanel<PageAdoption> {
   /** 等画面跟上，回答还该不该写（open 里接上）。 */
   painted: () => Promise<boolean> = () => Promise.resolve(true);
 
+  /** 这份文字现在画不画得出来（open 里接上）。 */
+  fits: (text: string) => boolean = () => true;
+
   protected override drawn(): Promise<boolean> {
     return this.painted();
+  }
+
+  /** 换不了现成画面的那一档，停上去什么都不变。 */
+  protected override canDraw(changes: ProposalChanges, now: ProposalArtifact): boolean {
+    return this.fits(textOf(changes[PATH] ? (changes as Docs) : now.docs));
+  }
+
+  /** 框说换不成：正先看着的那一档就当没停上去。 */
+  refused(): void {
+    if (this.peeking) this.blind();
   }
 
   begin(): void {
@@ -219,7 +235,10 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
       moved();
       revoke();
     }),
-    page.on('state', notify),
+    page.on('state', (state) => {
+      if (state.trial === 'cannot') open?.refused();
+      notify();
+    }),
     old.subscribe(notify),
   ];
   revoke();
@@ -238,7 +257,7 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
     let memo: { state: PanelState; note: string | null; held: boolean; face: PanelState } | null = null;
     return (state) => {
       const { running, how, trial } = page.state();
-      const note = !running && how !== 'starting' ? IDLE : trial === 'cannot' && state.ready ? CANNOT : null;
+      const note = !running && how !== 'starting' ? IDLE : trial === 'cannot' && state.ready && !open?.peeking ? CANNOT : null;
       const held = !running || old.get().n !== null;
       if (memo?.state !== state || memo.note !== note || memo.held !== held) {
         const face = note || held
@@ -266,6 +285,7 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
       let { state } = panel;
       /** 写进去的要是看得到的那一份：网页没在跑、看着旧版本时不写；画得慢时等画面跟上。 */
       const may = (): boolean => open === panel && page.state().running && old.get().n === null;
+      panel.fits = (text) => page.fits(text);
       panel.painted = async () => {
         for (const until = performance.now() + PAINT_MS; page.state().behind && may() && performance.now() < until; ) await delay(ARRIVAL_STEP_MS);
         return may();
@@ -284,6 +304,8 @@ export function pagePanels({ host, page, old, kept = new Map() }: PagePanelsDeps
         set: (control, value) => set({ [control]: value }),
         preset: set,
         hold: () => {},
+        // 看着旧版本、网页没在跑：没处先看。
+        peek: (inputs) => panel.peek(may() ? inputs : null),
         adopt: () => void (may() && panel.adopt()),
         reset() {
           if (!panel.state.busy) panel.reset();

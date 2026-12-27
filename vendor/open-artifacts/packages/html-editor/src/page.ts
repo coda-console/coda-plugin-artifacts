@@ -66,6 +66,8 @@ export interface Page {
   stop(): void;
   /** 试着看看这一份；`null` 是不试了。 */
   trial(text: string | null): void;
+  /** 眼前这个框当场换得成 `text` 吗（只算，不换）；没有在跑的是 `false`。 */
+  fits(text: string): boolean;
   /** 看第几版；`null` 是现在的。 */
   look(version: number | null): Promise<boolean>;
   /** 在看的旧版本；在看现在的是 `null`。 */
@@ -266,6 +268,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     again: live.again,
     stop: live.stop,
     trial: live.trial,
+    fits: live.fits,
     look: live.look,
     old: live.old,
     rewrite: capability.rewrite,

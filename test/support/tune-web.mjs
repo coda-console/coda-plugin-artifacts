@@ -170,7 +170,7 @@ export async function webPage(t, { content, panels, frame = {}, options }) {
     });
     const states = new Set();
     const turned = new Set();
-    const view = page.capability.attach(null, { changed: () => [...states].forEach((listener) => listener()), shown: (now) => [...turned].forEach((listener) => listener(now)) });
+    const view = page.capability.attach(null, { changed: (now) => [...states].forEach((listener) => listener(now)), shown: (now) => [...turned].forEach((listener) => listener(now)) });
 
     let looking = null;
     const olds = new Set();
@@ -203,6 +203,7 @@ export async function webPage(t, { content, panels, frame = {}, options }) {
       file: () => page.capability.file(),
       state: view.state,
       trial: view.trial,
+      fits: view.fits,
       on(kind, listener) {
         if (kind === 'file') return page.capability.onFile(listener);
         states.add(listener);

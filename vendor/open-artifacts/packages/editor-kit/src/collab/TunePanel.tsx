@@ -15,6 +15,24 @@ import { Button } from './cds/cds.tsx';
 
 /** The panel's drags: whoever listens is told when one starts and ends. */
 const Holding = createContext<(on: boolean) => void>(() => {});
+/** 指针停在一个选项上，换成它先看看：控件和那个取值；`null`：离开了。 */
+const Peeking = createContext<(inputs: ProposalInputs | null) => void>(() => {});
+
+/**
+ * 鼠标停上来、离开。手指点下去也会带来一次进入，不算。用 over、out 自己判：这一块是单独挂的一棵树，指针从别的树挪进来时
+ * React 的 enter 不会来。
+ */
+export const hovers = (run: (on: boolean) => void): Pick<HTMLAttributes<HTMLElement>, 'onPointerOver' | 'onPointerOut'> => {
+  const crossed = (event: ReactPointerEvent, on: boolean): void => {
+    if (event.pointerType === 'mouse' && !event.currentTarget.contains(event.relatedTarget as Node | null)) run(on);
+  };
+  return { onPointerOver: (event) => crossed(event, true), onPointerOut: (event) => crossed(event, false) };
+};
+/** 一个控件的几个选项用的：停在 `value` 上先看它。 */
+function usePeek({ id }: ProposalControl, disabled: boolean): (value: ProposalInputs[string]) => ReturnType<typeof hovers> {
+  const peek = useContext(Peeking);
+  return (value) => hovers((on) => peek(on && !disabled ? { [id]: value } : null));
+}
 
 type Control<K extends ProposalControl['kind']> = Extract<ProposalControl, { kind: K }>;
 interface ControlProps<K extends ProposalControl['kind'], V> {
@@ -206,12 +224,13 @@ function Choice({ control, value, disabled, onChange }: ControlProps<'choice', s
   const cards = control.look === 'cards';
   // Nothing under the labels, and all of them short: two to a row.
   const pairs = cards && control.options.every((option) => !option.note && widthOf(option.label) <= HALF);
+  const peek = usePeek(control, disabled);
   return (
     <fieldset className="cds-tune-field" disabled={disabled}>
       <legend className="cds-tune-label">{control.label}</legend>
       <div className={cards ? 'cds-tune-cards' : 'cds-tune-segments'} data-pairs={pairs || undefined}>
         {control.options.map((option) => (
-          <label key={option.value} className={cards ? 'cds-tune-card' : 'cds-tune-segment'} data-on={option.value === value || undefined}>
+          <label key={option.value} className={cards ? 'cds-tune-card' : 'cds-tune-segment'} data-on={option.value === value || undefined} {...peek(option.value)}>
             <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} />
             <span className="cds-tune-option">{option.label}</span>
             {cards && option.note ? <span className="cds-tune-option-note">{option.note}</span> : null}
@@ -222,12 +241,16 @@ function Choice({ control, value, disabled, onChange }: ControlProps<'choice', s
   );
 }
 
+/** 名字和拨的地方分开：停在开关上先看拨过去的样子，停在名字上另有意思。 */
 function Toggle({ control, value, disabled, onChange }: ControlProps<'toggle', boolean>): ReactNode {
+  const peek = usePeek(control, disabled);
   return (
-    <label className="cds-tune-field cds-tune-row">
+    <div className="cds-tune-field cds-tune-row">
       <span className="cds-tune-label">{control.label}</span>
-      <input type="checkbox" role="switch" className="cds-tune-switch" checked={value} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-    </label>
+      <label className="cds-tune-flip" {...peek(!value)}>
+        <input type="checkbox" role="switch" aria-label={control.label} className="cds-tune-switch" checked={value} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+      </label>
+    </div>
   );
 }
 
@@ -271,12 +294,13 @@ function Stepper({ control, value, disabled, onChange }: ControlProps<'stepper',
 function Colors({ control, value, disabled, onChange, paint }: ControlProps<'color', string> & { paint(value: string): string }): ReactNode {
   const name = useId();
   const picked = control.swatches.find((swatch) => swatch.value === value);
+  const peek = usePeek(control, disabled);
   return (
     <fieldset className="cds-tune-field" disabled={disabled}>
       <legend className="cds-tune-label">{control.label}{picked ? <span className="cds-tune-value">{picked.label}</span> : null}</legend>
       <div className="cds-tune-swatches">
         {control.swatches.map((swatch) => (
-          <label key={swatch.value} className="cds-tune-swatch" title={swatch.label} data-on={swatch.value === value || undefined} data-as-is={swatch.asIs || undefined}>
+          <label key={swatch.value} className="cds-tune-swatch" title={swatch.label} data-on={swatch.value === value || undefined} data-as-is={swatch.asIs || undefined} {...peek(swatch.value)}>
             <input type="radio" name={name} value={swatch.value} aria-label={swatch.label} checked={swatch.value === value} onChange={() => onChange(swatch.value)} />
             {swatch.asIs ? <span aria-hidden="true">原样</span> : <span aria-hidden="true" style={{ backgroundColor: paint(swatch.value) }} />}
           </label>
@@ -369,7 +393,7 @@ function ControlView({ control, value, disabled, onChange, paint }: { control: P
 const ignore = (): void => {};
 
 /** 一块面板的那几个控件（批注气泡里和调整面板里画的是同一组）。 */
-export function TuneControls({ controls, inputs, isEnabled, disabled = false, paint = (value) => value, lit, typing = true, onInput, onHold }: {
+export function TuneControls({ controls, inputs, isEnabled, disabled = false, paint = (value) => value, lit, typing = true, onInput, onHold, onPeek }: {
   controls: readonly ProposalControl[];
   inputs: ProposalInputs;
   isEnabled(id: string): boolean;
@@ -382,9 +406,11 @@ export function TuneControls({ controls, inputs, isEnabled, disabled = false, pa
   typing?: boolean;
   onInput(id: string, value: unknown): void;
   onHold?(on: boolean): void;
+  onPeek?(inputs: ProposalInputs | null): void;
 }): ReactNode {
   return (
     <Holding.Provider value={onHold ?? ignore}>
+    <Peeking.Provider value={onPeek ?? ignore}>
       {controls.map((control) => {
         const off = !isEnabled(control.id);
         return (
@@ -393,6 +419,7 @@ export function TuneControls({ controls, inputs, isEnabled, disabled = false, pa
           </div>
         );
       })}
+    </Peeking.Provider>
     </Holding.Provider>
   );
 }

@@ -71,6 +71,8 @@ export interface TextPanel {
   readonly unsure: string;
   /** Moves some controls (a preset is several at once); the effect follows. */
   set(inputs: ProposalInputs): void;
+  /** What picking these would do, drawn without picking them; `null`: back to what is picked. */
+  peek(inputs: ProposalInputs | null): void;
   reset(): void;
   adopt(): Promise<void>;
   /** The person tapped the text: back to the real document. */
@@ -334,6 +336,7 @@ export function textPanels({ host, binding, composing, timing: { typedMs = TYPED
           panel.touch(Object.keys(inputs));
           panel.set({ ...panel.state.inputs, ...inputs });
         },
+        peek: (inputs) => panel.peek(inputs),
         reset() {
           if (!panel.state.busy) panel.reset();
         },

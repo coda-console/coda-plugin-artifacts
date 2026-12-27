@@ -539,6 +539,8 @@ export function connectPage({
         cannot = null;
         turn();
       },
+      /** 眼前这个框当场换得成 `text` 吗：只算，不换。换不成的（动了脚本这类）试了会先回到文件的样子，外壳先问一声。 */
+      fits: (text) => front !== null && (front.text === text || patch(front.base, text) !== null),
       /** 看第 `version` 版；null 回到现在。回答换过去了没有（后来又要看别的是 false）；没有那一版会抛错。 */
       async look(version) {
         const mine = ++looks;

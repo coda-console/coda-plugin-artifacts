@@ -21,6 +21,8 @@
  *   before it, back to before the first of those it stood on. Once someone changed one of those places again, it starts
  *   from the artifact as it is and the controls go back to where the proposal put them.
  * - What could not be read is not taken for what is not there: rather no effect than one that piles up.
+ * - What a setting would do can be seen before it is picked ({@link ProposalPanel.peek}): drawn as if it were, while the
+ *   controls, what they were moved to and what an adoption writes stay those of the setting picked.
  */
 
 import type { Proposal, ProposalArtifact, ProposalAsk, ProposalBasis, ProposalChanges, ProposalInputs, ProposalReceipt, ProposalsCapability, ProposalSettle } from '@openartifactsai/runtime';
@@ -35,6 +37,8 @@ const LEARN_RETRY_MS = [250, 500, 1000, 2000, 5000] as const;
 /** An adoption waits at most this long for the page to have read the artifact as it is. */
 const GROUND_MS = 10_000;
 const GROUND_STEP_MS = 50;
+/** The pointer going from one option to the next is off both this long at most: the picture does not go back in between. */
+const LEAVE_MS = 90;
 
 export const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -466,6 +470,11 @@ interface Effect {
   changes: ProposalChanges;
   skipped: number;
 }
+/** {@link Effect}, only what the controls moved have a say in. */
+interface Work extends Effect {
+  vague: boolean;
+  missed: string[];
+}
 /** Most of those kept at hand. */
 const EFFECTS = 64;
 
@@ -484,6 +493,11 @@ export class ProposalPanel<A extends AdoptionOf> {
   private offered: ProposalInputs | null = null;
   /** Working those out to see whether there is anything to put forward: nothing of the panel says so meanwhile. */
   private trying = false;
+  /** The settings looked at before picking them, and what is drawn for them: over {@link shown}, never adopted. */
+  private wished: ProposalInputs | null = null;
+  private glimpse: Pick<Shown, 'changes' | 'over'> | null = null;
+  private glancing = false;
+  private leaving: ReturnType<typeof setTimeout> | undefined;
   /** Resolves once what opening does by itself is done. */
   protected opening: Promise<void> | null = null;
   /** Computes once that is known, after having waited for it in vain. */
@@ -702,6 +716,8 @@ export class ProposalPanel<A extends AdoptionOf> {
   /** Moves controls; the effect follows. */
   set(inputs: ProposalInputs): void {
     if (this.state.busy) return;
+    // (What is drawn of the option just picked stays until its effect is.)
+    this.unwish();
     this.trying = false;
     this.touch(Object.keys(inputs).filter((id) => !sameJson(inputs[id], this.state.inputs[id])));
     this.patch({ inputs, dirty: true, hidden: false, news: null });
@@ -713,6 +729,7 @@ export class ProposalPanel<A extends AdoptionOf> {
    * still to be looked at ({@link changed}) stays due: where the controls rest is asked of the artifact it left.
    */
   reset(): void {
+    this.unwish();
     this.shown = null;
     this.again = false;
     this.trying = false;
@@ -725,7 +742,9 @@ export class ProposalPanel<A extends AdoptionOf> {
    * nobody moved still follow a change that is yet to be looked at).
    */
   putAside(news: string | null): void {
-    if (this.adopting || this.closed || !this.state.dirty || this.state.hidden) return;
+    if (this.adopting || this.closed) return;
+    if (!this.state.dirty || this.state.hidden) return this.peek(null, true);
+    this.unwish();
     this.shown = null;
     this.again = false;
     this.deps.format.clear();
@@ -734,6 +753,7 @@ export class ProposalPanel<A extends AdoptionOf> {
 
   close(): void {
     this.closed = true;
+    this.unwish();
     this.deps.book.opened(this, false);
     clearTimeout(this.timer);
     // What is said while the panel is closed is still news when it opens.
@@ -755,7 +775,89 @@ export class ProposalPanel<A extends AdoptionOf> {
   /** Takes the effect off the artifact: it is in now. */
   drop(): void {
     this.shown = null;
-    this.deps.format.clear();
+    this.draw();
+  }
+
+  /** The one place that says which effect is drawn: of what is looked at, else of what is picked, else none. */
+  private draw(): void {
+    const { format } = this.deps;
+    const on = this.glimpse ?? this.shown;
+    if (on) format.show(on.changes, on.over);
+    else format.clear();
+  }
+
+  /**
+   * The pointer rests on something to pick (`inputs`: what it would put in place): it is drawn as if it were picked, and
+   * nothing else changes. `null`: it left, and what is picked is drawn again, a moment later unless `now`.
+   */
+  peek(inputs: ProposalInputs | null, now = false): void {
+    clearTimeout(this.leaving);
+    if (inputs && this.mayPeek()) {
+      this.wished = inputs;
+      void this.look();
+    } else if (this.wished && (now || inputs)) {
+      const drawn = this.glimpse !== null;
+      this.unwish();
+      if (drawn) this.draw();
+    } else if (this.wished) this.leaving = setTimeout(() => this.peek(null, true), LEAVE_MS);
+  }
+
+  /** Whether an effect may be drawn just for looking. */
+  protected mayPeek(): boolean {
+    return !this.closed && !this.adopting && !this.state.busy && !this.busyHand();
+  }
+
+  /** Whether the picture as it runs can show these changes. */
+  protected canDraw(_changes: ProposalChanges, _now: ProposalArtifact): boolean {
+    return true;
+  }
+
+  /** What is looked at counts no more; what is drawn of it is the caller's to put right. */
+  private unwish(): void {
+    clearTimeout(this.leaving);
+    this.wished = null;
+    this.glimpse = null;
+  }
+
+  /** An option is being looked at. */
+  get peeking(): boolean {
+    return this.wished !== null;
+  }
+
+  /** The picture turned out not to take what is looked at: as if the pointer were not there. */
+  protected blind(): void {
+    if (!this.glimpse) return;
+    this.glimpse = null;
+    this.draw();
+  }
+
+  /** Works out what is looked at and draws it: one at a time, and always the latest. */
+  private async look(): Promise<void> {
+    if (this.glancing) return;
+    this.glancing = true;
+    try {
+      while (this.wished) {
+        // What is picked, and where the controls rest, go first.
+        await this.opening;
+        await this.running;
+        await this.learn();
+        await this.measure();
+        const { wished } = this;
+        const host = this.deps.host();
+        const now = this.deps.format.now();
+        if (!wished || !host || !now) return;
+        if (this.running) continue;
+        const { inputs, touched = [] } = this.state;
+        const standing = (): boolean => this.wished === wished && this.deps.format.now() === now && this.state.inputs === inputs;
+        const work = await this.workOut(host, { ...inputs, ...wished }, [...new Set([...touched, ...Object.keys(wished)])], now, standing, true).catch(() => null);
+        if (!standing()) continue;
+        if (!work || !this.canDraw(work.changes, now)) return this.blind();
+        this.glimpse = { changes: work.changes, over: now };
+        return this.draw();
+      }
+    } finally {
+      this.glancing = false;
+    }
   }
 
   /** `true` while the person is in the middle of something: the effect waits for it to end. */
@@ -770,9 +872,10 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.timer = setTimeout(() => {
       if (this.busyHand()) return; // whoever ends it calls changed() again
       this.timer = undefined;
-      if (!this.state.dirty || this.state.hidden) return void this.settleRest();
+      if (!this.state.dirty || this.state.hidden) return void this.settleRest().then(() => this.look());
       const drawn = this.shown !== null;
       void this.compute().then(() => {
+        void this.look();
         if (drawn && this.shown && this.state.news === null) this.patch({ news: this.deps.format.words.recomputed });
       });
     }, RECOMPUTE_MS);
@@ -825,13 +928,26 @@ export class ProposalPanel<A extends AdoptionOf> {
   /** Every place an effect was seen to change. */
   protected seen(_changes: ProposalChanges): void {}
 
+  /**
+   * What `inputs` come to with the controls `moved` moved: on a panel that goes by the artifact, only what those have a
+   * say in. `null`: no longer asked for (`standing`).
+   */
+  private async workOut(host: ProposalsCapability, inputs: ProposalInputs, moved: readonly string[], now: ProposalArtifact, standing: () => boolean, quiet = false): Promise<Work | null> {
+    const start = this.deps.book.startFor(this.proposal.id, now);
+    const following = goesBy(this.proposal, this.state);
+    // Nothing of it moved: it stands where the artifact does.
+    if (following && moved.length === 0) return { changes: {}, skipped: 0, vague: false, missed: [] };
+    const { changes, skipped } = await this.effectAt(host, inputs, start, now, quiet);
+    if (!standing()) return null;
+    return following ? { ...(await this.reached(host, changes, inputs, moved, start, now)), skipped } : { changes, skipped, vague: false, missed: [] };
+  }
+
   private async computeOnce(): Promise<void> {
     const { format, book } = this.deps;
     if (!(await Promise.race([this.learn().then(() => true), delay(LEARN_MS)]))) {
       if (this.closed || !this.state.dirty) return;
       // Worked out over what was adopted, the effect would pile up: rather none, until what was before is read.
-      this.shown = null;
-      format.clear();
+      this.drop();
       this.patch({ ...NO_EFFECT, news: this.missed(), problem: format.words.unread });
       this.late ??= this.learn().then(() => {
         this.late = null;
@@ -847,13 +963,9 @@ export class ProposalPanel<A extends AdoptionOf> {
     await this.measure();
     const now = format.now();
     if (this.closed || !now || this.state.hidden) return;
-    const start = book.startFor(this.proposal.id, now);
-    const { inputs } = this.state;
-    const following = goesBy(this.proposal, this.state);
-    // Nothing of it moved: it stands where the artifact does.
-    if (following && (this.state.touched ?? []).length === 0) {
-      this.shown = null;
-      format.clear();
+    const { inputs, touched = [] } = this.state;
+    if (goesBy(this.proposal, this.state) && touched.length === 0) {
+      this.drop();
       this.patch({ ...NO_EFFECT, problem: null });
       return;
     }
@@ -861,25 +973,14 @@ export class ProposalPanel<A extends AdoptionOf> {
     // Moved, or put back, while it ran: what comes out is about neither.
     const overtaken = (): boolean => this.closed || this.state.hidden || this.state.dirty === trial || (trial && !this.trying);
     try {
-      const effect = await this.effectAt(host, inputs, start, now, false);
+      const work = await this.workOut(host, inputs, touched, now, () => !overtaken() && format.now() === now);
       if (overtaken()) return;
       // The artifact changed while this ran: its result is about one that is gone (on trial: nothing to put forward).
-      if (format.now() !== now) {
+      if (!work || format.now() !== now) {
         this.again = !trial;
         return;
       }
-      let { changes } = effect;
-      let vague = false;
-      let missed: string[] = [];
-      if (following) {
-        const reached = await this.reached(host, changes, inputs, start, now);
-        if (overtaken()) return;
-        if (format.now() !== now) {
-          this.again = true;
-          return;
-        }
-        ({ changes, vague, missed } = reached);
-      }
+      const { changes, skipped, vague, missed } = work;
       // Tried on opening and nothing would change: as if it had not been.
       if (trial && Object.keys(changes).length === 0) return;
       if (trial) this.offered = this.state.inputs;
@@ -888,15 +989,14 @@ export class ProposalPanel<A extends AdoptionOf> {
       const rest = restOf(this.proposal, this.state.adopted, this.state.measured);
       const recorded = missed.length > 0 ? { ...inputs, ...Object.fromEntries(missed.map((control) => [control, rest[control]!])) } : inputs;
       this.shown = { changes, inputs: recorded, over: now, theirs: format.theirs?.() };
-      format.show(changes, now);
-      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped: effect.skipped, vague, missed: missed.length > 0 ? missed : undefined, problem: null });
+      this.draw();
+      this.patch({ ...(trial ? { dirty: true } : {}), ready: !this.again && Object.keys(changes).length > 0, skipped, vague, missed: missed.length > 0 ? missed : undefined, problem: null });
       if (trial) this.putForward();
     } catch (error) {
       // Given up for a newer one, or with the panel: there is nothing to say about it.
       const { code } = (error ?? {}) as { code?: string };
       if (this.closed || !this.state.dirty || code === 'superseded' || code === 'closed') return;
-      this.shown = null;
-      format.clear();
+      this.drop();
       this.patch({ ...NO_EFFECT, news: this.missed(), problem: `算不出来：${error instanceof Error ? error.message : String(error)}` });
     }
   }
@@ -908,11 +1008,10 @@ export class ProposalPanel<A extends AdoptionOf> {
    * the artifact has it. So a control nobody moved never takes back what was changed by hand, however roughly it was
    * measured. `vague`: some of what is left may be theirs all the same, there was no telling.
    */
-  private async reached(host: ProposalsCapability, changes: ProposalChanges, inputs: ProposalInputs, start: Start<A>, now: ProposalArtifact): Promise<{ changes: ProposalChanges; vague: boolean; missed: string[] }> {
+  private async reached(host: ProposalsCapability, changes: ProposalChanges, inputs: ProposalInputs, touched: readonly string[], start: Start<A>, now: ProposalArtifact): Promise<{ changes: ProposalChanges; vague: boolean; missed: string[] }> {
     const { format } = this.deps;
     const { id, controls } = this.proposal;
-    const touched = new Set(this.state.touched);
-    const moved = controls.map((control) => control.id).filter((control) => touched.has(control));
+    const moved = controls.map((control) => control.id).filter((control) => touched.includes(control));
     // All of it moved: all of it is theirs.
     if (moved.length === controls.length) return { changes, vague: false, missed: [] };
     const rest = restOf(this.proposal, this.state.adopted, this.state.measured);
@@ -971,6 +1070,8 @@ export class ProposalPanel<A extends AdoptionOf> {
     const { format, book } = this.deps;
     const host = this.deps.host();
     if (!host || this.adopting || !this.state.ready) return;
+    // What goes in is what is picked, and that is on screen first ({@link drawn}).
+    this.peek(null, true);
     this.adopting = true;
     this.patch({ busy: true, news: null, problem: null });
     const { proposal } = this;

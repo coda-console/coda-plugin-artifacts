@@ -1159,6 +1159,8 @@ export interface PageView {
   stop(): void;
   /** Tries a whole text; `null` stops trying. */
   trial(text: string | null): void;
+  /** Whether the running picture can be turned into `text` as it is, without starting over. Only looks. */
+  fits(text: string): boolean;
   /** Looks at a version, `null` at the present one. Resolves whether it got there. */
   look(version: number | null): Promise<boolean>;
   /** The old version being looked at (what is in sight may still be on its way there). */

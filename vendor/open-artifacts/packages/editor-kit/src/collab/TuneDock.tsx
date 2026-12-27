@@ -36,6 +36,7 @@ function View({ dock, source, chrome, onDrawn }: { dock: TuneDock; source: TuneD
       onInput={(id, value) => { if (panel !== null && dock.current() === panel) dock.input(id, value); }}
       onPreset={dock.preset}
       onHold={hold}
+      onPeek={dock.peek}
       onAdopt={dock.adopt}
       onReset={dock.reset}
       onRedo={dock.redo}

@@ -396,6 +396,11 @@ export class OpenPanel extends ProposalPanel<Adoption> {
     return this.pressed;
   }
 
+  /** Not over an old version, nor under what is being typed. */
+  protected override mayPeek(): boolean {
+    return super.mayPeek() && !lookingBack() && !useSelection.getState().editing;
+  }
+
   protected override putForward(): void {
     this.follow();
   }

@@ -1130,6 +1130,36 @@ export async function proposalChecks(h) {
     return `截图 ${picture}`;
   });
 
+  if (!h.IOS) await step('proposal-peek', '鼠标停在选项上：画面先是它的样子，挪到旁边那项直接换过去，移开一点不差地回来；没有写入，「采纳」不亮', async () => {
+    await startOver();
+    await setProposals();
+    await open('layout');
+    await sleep(400);
+    const [start, counts] = [await drawn(), await written()];
+    const hover = async ({ x, y }) => h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, h.viewInput());
+    const cards = await evaluate(view(), `${h.DEEP}('.cds-tune-card').map((card) => { const { left, top, width, height } = card.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })`);
+    const looks = [];
+    for (const card of cards.slice(1)) {
+      await hover(card);
+      const last = looks.at(-1) ?? JSON.stringify(start);
+      await until('停上去白板先变', async () => JSON.stringify(await drawn()) !== last);
+      // 记着的就是这一档定下来的样子。
+      await sleep(150);
+      looks.push(JSON.stringify(await drawn()));
+    }
+    const picture = await shot('9-peek');
+    equal('选着的还是第一项', await evaluate(view(), `${h.DEEP}('.cds-tune-card input').findIndex((one) => one.checked)`), 0);
+    equal('「采纳」没亮', await canAdopt(), false);
+    await hover({ x: cards[0].x, y: 5 });
+    await until('移开就回来', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    equal('没有写入', await written(), counts);
+    // 停上去看的和点下去的一样。
+    await h.mouseClick(cards.at(-1));
+    await until('点下去', canAdopt);
+    equal('和先看的一样', JSON.stringify(await drawn()), looks.at(-1));
+    return `先看过 ${looks.length} 档；截图 ${picture}`;
+  });
+
   await step('proposal-grab', '看着效果拖一张被挪过的卡片：只写手上这一张，落点是看到的位置加拖动的距离', async () => {
     await startOver();
     // 第二张画在第四张真的位置上，第四张画在第二张的。

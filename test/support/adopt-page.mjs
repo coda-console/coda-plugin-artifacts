@@ -44,6 +44,7 @@ export const core = await load('whiteboard-core/src/index');
 export const { surfaceRef } = await load(`${EDITOR}canvas/surface`);
 export const { useCamera } = await load(`${EDITOR}state/camera`);
 export const { useSelection } = await load(`${EDITOR}state/selection`);
+const { useShownBoard } = await load(`${EDITOR}state/shown-board`);
 /** 报「正看着哪」的那一个；它带进来的批注层、画圈要页面，这里用不到。 */
 export const { sightNow } = await editorSource({
   ...STUBS,
@@ -248,6 +249,8 @@ export async function adoptPage(t, { compute, start, second, elements, controls 
         return seen;
       },
       shown: () => useBoard.getState().board.content,
+      /** 屏幕上画着的（盖上效果的）白板。 */
+      drawn: () => useShownBoard.getState().board.content,
       /** 画着的效果会写的。 */
       effect: () => panel.open.shown?.changes ?? null,
       /** 断开：之后的改动听不到。`what` 为 'stream'：只有事件流没到，请求照常有回答。 */

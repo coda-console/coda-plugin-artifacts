@@ -26,6 +26,8 @@ export interface DockPanel {
   set(control: string, value: unknown): void;
   preset(inputs: ProposalInputs): void;
   hold(on: boolean): void;
+  /** 指针停在一个选项上：换成它会怎样，先画出来（`null`：离开了）。画不了先看的格式不给。 */
+  peek?(inputs: ProposalInputs | null): void;
   adopt(): void;
   reset(): void;
   /** 收起效果，取值留着。 */
@@ -80,6 +82,7 @@ export interface TuneDock {
   input(control: string, value: unknown): void;
   preset(inputs: ProposalInputs): void;
   hold(on: boolean): void;
+  peek(inputs: ProposalInputs | null): void;
   adopt(): void;
   reset(): void;
   redo(): void;
@@ -284,6 +287,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
     },
     input: (control, value) => opened?.panel.set(control, value),
     preset: (inputs) => opened?.panel.preset(inputs),
+    peek: (inputs) => opened?.panel.peek?.(inputs),
     hold(on) {
       if (!opened || held === on) return;
       held = on;
