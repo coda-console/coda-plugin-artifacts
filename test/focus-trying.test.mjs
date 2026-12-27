@@ -30,7 +30,7 @@ test('白板：效果画着时说不出是第几版，眼前有哪些照旧说�
 });
 
 const { createPointing } = await editorSource({
-  'editor-kit/src/focus/index': 'export const createPointed = () => ({ moved() {}, dismiss: () => false, stop() {} });',
+  'editor-kit/src/focus/index': 'export const createPointed = () => ({ moved() {}, dismiss: () => false, stop() {} }); export const createWorking = () => ({ moved() {}, stop() {} }); export const around = () => null; export const RING_GAP = 6;',
   'markdown-editor/src/sheet': 'export const FOUND_AT = 0.3;',
 })('markdown-editor/src/pointing');
 

@@ -6,8 +6,8 @@
  * 网页在隔离框里，眼前露着什么、选了哪几个字、点在哪，都由框里的手说（inside-talk.ts 的 `seen`、`words`、`pressed`）；圈也画在框里，跟着网页滚。
  * 没有框在跑的时候说不出看着哪，也指不出来。
  */
-import { cornersAway, createPointed } from '@openartifactsai/editor-kit/focus';
-import type { FocusCapability, JsonRecord, PageShown, PointedSpot, Sight } from '@openartifactsai/runtime';
+import { RING_GAP, around, cornersAway, createPointed, createWorking } from '@openartifactsai/editor-kit/focus';
+import type { FocusCapability, JsonRecord, PageShown, PointedSpot, Sight, WorkMark } from '@openartifactsai/runtime';
 import type { Old, Panels, Pointing } from './desk.ts';
 import { wholeOf, type Page, type Placed, type Target } from './page.ts';
 
@@ -116,11 +116,45 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     hidden: () => !page.state().running || page.state().trial === 'on' || old.get().n !== null,
   });
 
+  /* ---- 助手正弄着的几处 ---- */
+
+  /** 框里报回来的位置：`片:第几处`。 */
+  let worked: ReadonlyMap<string, Placed | null> = new Map();
+  const keys = (work: WorkMark): string[] => work.spots.map((_, n) => `${work.id}:${n}`);
+  const ats = (shown: PageShown): { id: string; at: Target }[] => (focus.work?.() ?? []).flatMap((work) => work.spots.flatMap((spot, n) => {
+    const { sure, at } = tools.target(shown.text, JSON.stringify(spot.location));
+    const whole = at && (sure === 'exact' || sure === 'likely') ? wholeOf(at) : null;
+    return whole ? [{ id: `${work.id}:${n}`, at: whole }] : [];
+  }));
+  const tracking = page.places('working', {
+    places: ats,
+    moved(next) {
+      worked = next;
+      working.moved();
+    },
+  });
+  const working = createWorking(focus, {
+    frame: () => page.place,
+    layer: () => ({ near: layer, edge: layer }),
+    box: (work) => around(keys(work).flatMap((id) => {
+      const at = worked.get(id);
+      return at ? [{ x: at.x, y: at.y, w: at.width, h: at.height, out: at.out }] : [];
+    }), RING_GAP),
+    go(work) {
+      const shown = page.shown();
+      const first = shown && ats(shown).find(({ id }) => keys(work).includes(id));
+      if (first) void page.reveal(first.at, covered());
+    },
+    hidden: () => !page.state().running || page.state().trial === 'on' || old.get().n !== null,
+  });
+  const offWork = focus.onChange(() => tracking.again());
+
   /* ---- 动静 ---- */
 
   const both = (): void => {
     watching.moved();
     pointed.moved();
+    working.moved();
   };
   let away = false; // 手指按下时四角藏着
   /**
@@ -175,6 +209,9 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     stop() {
       for (const stop of stops) stop();
       pointed.stop();
+      offWork();
+      working.stop();
+      tracking.stop();
       watching.stop();
       rings.stop();
       placing.stop();

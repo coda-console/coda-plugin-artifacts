@@ -82,6 +82,7 @@ import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
+import { mockTurns } from './turns-rig.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -175,6 +176,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const providers = new Map();
 const services = new Map();
 const operations = new Map(); // 插件工具：`${协议} ${操作}` → 处理函数
+const turns = mockTurns(SESSION);
 const told = []; // 模块经 coda.tell 发给会话的：{ session, text }
 let tellAnswer = { told: true }; // coda.tell 的回答，改成 { told: false } 模拟没送到
 let listFails = false; // coda.list 抛错（见 list）
@@ -207,6 +209,7 @@ const coda = {
   stream: async () => ({ dispose: () => {} }),
   replace: async () => {},
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
+  watch: turns.watch,
   // coda.tell 的替身：记下发给哪个会话、什么文字，回答 tellAnswer（默认送到了）。
   async tell(session, text) {
     told.push({ session, text });
@@ -216,7 +219,7 @@ const coda = {
 await activate(coda, { heartbeatMs: HEARTBEAT_MS });
 /** 当测试台的会话调一个插件工具（ctx.caller.parent 是会话）。 */
 // 白板的读写在 coda-artifacts/board@1，批注和版本在 coda-artifacts/artifact@1：按操作登记在哪个协议上选。
-const tool = (operation, input) => operations.get(`${operations.has(`${BOARD_KIND} ${operation}`) ? BOARD_KIND : ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION } } });
+const tool = (operation, input) => operations.get(`${operations.has(`${BOARD_KIND} ${operation}`) ? BOARD_KIND : ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, turnId: turns.id } } });
 
 
 // ---- HTTP ----
@@ -2058,7 +2061,7 @@ try {
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, exposed, deepCenter, deepHas, deepText, DEEP, cdp, page,
-    statusText, moduleDoc, moduleElements, agentWrite, tool, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
+    statusText, moduleDoc, moduleElements, agentWrite, tool, turns, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
     hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。

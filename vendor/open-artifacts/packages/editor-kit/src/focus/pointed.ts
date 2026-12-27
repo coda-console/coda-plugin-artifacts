@@ -65,7 +65,7 @@ export function edgeWords(side: Side, count: number, { say, from, total, all }: 
   return side === 'right' ? `${words} →` : `${ARROW[side]} ${words}`;
 }
 
-const rectOf = (node: Element): Rect => {
+export const rectOf = (node: Element): Rect => {
   const { left, top, width, height } = node.getBoundingClientRect();
   return { x: left, y: top, w: width, h: height };
 };
@@ -84,7 +84,7 @@ const freed = (parts: string): boolean => {
  * 露着、没被外框和键盘压住的那一块。外框让开时不改 `--ca-covered-*`（内容才不会跟着挪），这里自己扣掉：
  * 让开的那一边只剩屏幕圆角、刘海那一截（`edge` 的内边距）。
  */
-function clearOf(frame: HTMLElement, edge: HTMLElement): Rect {
+export function clearOf(frame: HTMLElement, edge: HTMLElement): Rect {
   const box = rectOf(frame);
   const style = getComputedStyle(frame);
   const inset = getComputedStyle(edge);
@@ -103,7 +103,7 @@ function clearOf(frame: HTMLElement, edge: HTMLElement): Rect {
 /** 批注气泡画在这几层的影子树里。 */
 const CARDS = '[data-comment-layer], [data-comments-layer], [data-md-cards]';
 /** 浮着的每一样：外框的四角、贴身条、卡片、底边、提示，和批注的气泡、标记。让开了的不算；细条连鼠标移上去长出来的「展开」那一颗一起算。 */
-const floats = (): Rect[] =>
+export const floats = (): Rect[] =>
   [...[...document.querySelectorAll('.ca-chrome > :not(style), .ca-chrome > .cc-strip > .cc-strip-pill')].filter((node) => !isAway(node)), ...[...document.querySelectorAll(CARDS)].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[data-comment-card], [data-comment-pin]') ?? [])])]
     .map(rectOf).filter(({ w, h }) => w > 1 && h > 1);
 
@@ -182,7 +182,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     const seen = all.map((box) => box !== null && !box.out && isSeen(box, clear));
     const first = seen.indexOf(true);
     const typing = surface.typing?.() ?? null;
-    const avoid = [...floats(), ...(typing ? [typing] : [])];
+    const avoid = [...floats(), ...[...document.querySelectorAll('[data-ca-working] .ca-work-say')].map(rectOf).filter(({ w }) => w > 1), ...(typing ? [typing] : [])];
     const words = point.say ?? (point.from === null ? null : '指着这里');
 
     const box = all[first];

@@ -8,6 +8,20 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE`；本清单整个插件只带一份，在 `plugin/lib/oa/`。编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：助手标出正在改的那一片
+
+助手圈出它正弄着的地方，画面上是一圈虚框，左上一句话；整个框不在画面里时画面边上出一条，点它过去。画法不认识格式，白板、文档、网页的编辑器各交一份「框在哪」。和原来的指向一样不落盘。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/focus/working.ts`（新增）、`focus/index.ts` | 虚框和那一句话怎么画、摆在哪。 |
+| `editor-kit/src/focus/pointed.ts` | 指向贴着的那一句让开虚框的那一句。 |
+| `runtime/src/capabilities.ts` | `FocusCapability` 加可选的 `work()`。 |
+| `whiteboard-editor/src/collab/focus.ts` | 白板的虚框：圈过的那块地方和归进来的元素合起来。 |
+| `markdown-editor/src/pointing.ts`、`html-editor/src/focus.ts` | 文档圈小节或段落，网页圈元素。 |
+
 ## 2026-12-27：批注、指向能说到插图里的一层
 
 点进一层以后那一条上的「说一句」、⌘K 和助手指向，落在那一层上：`location` 是 `{ ids: [<元素>], part: "layers/<层的编号>" }`。层按编号认，只认唯一的那一个；没了说找不到了，不挂到隔壁那层。

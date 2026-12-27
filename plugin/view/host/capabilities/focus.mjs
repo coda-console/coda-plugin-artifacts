@@ -1,4 +1,4 @@
-// focus 能力（OA 契约之外，我们加的）：人正看着哪、选着什么报给模块，助手在画面上指着的几处取来给编辑器画。路由见 docs/module-api.md 第 16 节。
+// focus 能力（OA 契约之外，我们加的）：人正看着哪、选着什么报给模块，助手在画面上指着的几处、手上正弄着的几片取来给编辑器画。路由见 docs/module-api.md 第 16 节。
 // 和格式无关，每个编辑器都用这一份；编辑器只交一个「现在看着哪」的函数（watch），动了叫一声，多久报一次、什么算没变都在这里定：
 // - 停手 REST_MS 报；一直在动时最多 LIMIT_MS 一次；和上次报的一样就不报，没有心跳。
 // - 看着的位置和它照的那一版（编辑器说的 at）是一对，一起看、一起报。人没动、只是版本换了，也攒一攒补报一次，不算人动过。
@@ -12,7 +12,7 @@
 // 报出去、取回来、把人收掉的告诉模块，各是一条「跟上」（keep-up.mjs）：没成自己再来，报的总是最新的，换了纪元路上的作废。
 // 晚到的旧的一次报告，模块按第几次（n）认出来，不算。
 //
-// 指着的：事件只说变了（{ type: 'focus' }），内容去取。人收掉的当场不画，告诉成了、或取到的已经不是它了为止。
+// 指着的、正弄着的：事件只说变了（{ type: 'focus' }），内容去取；画面一开也取一次（开之前圈的要看得到）。正弄着的人收不掉，跟着取到的走。人收掉的当场不画，告诉成了、或取到的已经不是它了为止。
 // 模块是旧版、没有这几条路由时（not_found；没有这个文件编号也是这个码），安静地停着，又取了快照、重新连上再试。
 import { sessionName } from '../delivery-state.mjs';
 import { keepUp, LIMIT_MS as ATTEMPT_MS } from '../keep-up.mjs';
@@ -165,22 +165,27 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
   let point = null;
   const cleared = new Set(); // 人收掉过的
   let untold = null; // 收掉了、还没告诉成模块的；模块那边同时只有一处
-  const show = (next) => {
-    if (JSON.stringify(next) === JSON.stringify(point)) return;
-    point = next;
+  let work = []; // 助手手上正弄着的几片
+  const changed = () => {
     for (const listener of [...listeners]) listener();
+  };
+  const show = (next, going = work) => {
+    if (JSON.stringify([next, going]) === JSON.stringify([point, work])) return;
+    point = next;
+    work = going;
+    changed();
   };
   const pull = keepUp({
     link, limit,
     run: (to) => call(base, undefined, { signal: to }),
-    landed({ point: now }) {
+    landed({ point: now, work: going = [] }) {
       const off = now && cleared.has(now.id);
       untold = off ? now.id : null; // 已经不在了的，不用再说
-      show(off ? null : now);
+      show(off ? null : now, going);
       if (off) tell.nudge();
     },
     rests: missing,
-    missed: (error) => missing(error) && show(null),
+    missed: (error) => missing(error) && show(null, []),
   });
   const tell = keepUp({
     link, limit,
@@ -207,6 +212,7 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       watch(provide) {
         look = provide;
         moved();
+        pull.nudge();
         return {
           moved,
           pressed: () => act('pointerdown'),
@@ -223,6 +229,11 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
         if (!point) return null;
         const mine = point.session === session;
         return { id: point.id, say: point.say, from: mine && !point.over ? null : mine ? '本会话' : nameOf(point.session), spots: point.spots };
+      },
+      /** `from`：同一份文件里不止一个会话在弄时才说是谁。 */
+      work() {
+        const several = new Set(work.map((one) => one.session)).size > 1;
+        return work.map(({ session: from, ...one }) => ({ ...one, from: !several ? null : from === session ? '本会话' : nameOf(from) }));
       },
       onChange(listener) {
         listeners.add(listener);

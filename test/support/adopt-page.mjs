@@ -47,7 +47,7 @@ export const { useSelection } = await load(`${EDITOR}state/selection`);
 /** 报「正看着哪」的那一个；它带进来的批注层、画圈要页面，这里用不到。 */
 export const { sightNow } = await editorSource({
   ...STUBS,
-  'editor-kit/src/focus/index': 'export const createPointed = () => null;',
+  'editor-kit/src/focus/index': 'export const createPointed = () => null; export const createWorking = () => ({ moved() {}, stop() {} }); export const around = () => null; export const RING_GAP = 6;',
   [`${EDITOR}collab/comments`]: 'export const useComments = {};',
   [`${EDITOR}collab/say-words`]: 'export const typedPick = () => null;',
   [`${EDITOR}services/navigation`]: 'export const contentBounds = () => null, glideToReveal = () => {};',

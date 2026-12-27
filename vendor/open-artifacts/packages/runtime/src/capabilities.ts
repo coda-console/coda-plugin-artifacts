@@ -1090,6 +1090,19 @@ export interface Sight {
 }
 
 /** Coda Artifacts: what the person looks at, told to the agent when it asks; and the places the agent points at. */
+/**
+ * Coda Artifacts: one piece of the file an agent says it is working on. `from`: which session, when more than one is at it.
+ * `spots`: the places named; on a board `ids` are the elements that belong to it and `area` the blank ground circled.
+ */
+export interface WorkMark {
+  id: string;
+  say: string | null;
+  from: string | null;
+  spots: readonly PointedSpot[];
+  area?: { x: number; y: number; w: number; h: number };
+  ids?: readonly string[];
+}
+
 export interface FocusCapability {
   /** `look` tells what is in view now (`null`: nothing yet). Call `moved` whenever it may have changed, as often as every frame.
    *  The host also asks it at the moment something is handed to the agent, and sends the answer along.
@@ -1097,6 +1110,8 @@ export interface FocusCapability {
   watch(look: () => Sight | null): { moved(): void; pressed(): void; stop(): void };
   /** The places pointed at now. `say`: a short line, plain text. `from`: which session, when that needs saying. */
   point(): { id: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  /** Coda Artifacts: what agents are working on now; `onChange` also says when this changes. */
+  work?(): readonly WorkMark[];
   onChange(listener: () => void): () => void;
   /** The person put the pointing `id` away; it goes in every page. */
   clear(id: string): void;

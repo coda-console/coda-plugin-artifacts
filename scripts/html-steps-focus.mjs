@@ -119,6 +119,25 @@ export function steps(h) {
       },
     },
     {
+      id: 'focus-work', title: '在改这儿：看不见时边上一条，点了带过去；虚框套住那一段，上面插了一段框跟着走；这一轮结束框收掉',
+      async run() {
+        const name = await h.open(h.samplePage());
+        const framed = () => until('虚框画出来', async () => (await each('.ca-work-ring')).length === 1 && (await each('.ca-work-say:not(.ca-work-edge)')).join() === '在改这一段');
+        const answer = await h.artifact('point', { file: name, at: '名额二十个', work: true, say: '在改这一段' });
+        assert.deepEqual([answer.framed, answer.shown], [true, true]);
+        await until('在画面外的写在底边', async () => (await each('.ca-work-edge')).join() === '↓ 在改这一段');
+        await h.click('.ca-work-edge');
+        await framed();
+        await sleep(600);
+        await h.shot('focus-work-html');
+        await h.agent(name, '<header>', '<p>先看这一句。</p>\n<header>');
+        await sleep(1200);
+        await framed();
+        h.turns.end();
+        await until('这一轮结束框收掉', async () => (await each('.ca-work-ring')).length === 0 && (await each('.ca-work-say')).length === 0);
+      },
+    },
+    {
       id: 'focus-changed', title: '指着的哪一处被改了收哪一处，挪了的跟着；套着面板的效果、看旧版本时不画，回来又亮',
       async run() {
         const name = await h.open();

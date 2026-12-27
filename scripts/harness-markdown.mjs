@@ -21,6 +21,7 @@ import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { unwritten } from '../vendor/open-artifacts/packages/markdown-editor/src/opening.ts';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { focusTextChecks } from './harness-focus.mjs';
+import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 
@@ -48,6 +49,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const services = new Map();
 const providers = new Map();
 const operations = new Map();
+const turns = mockTurns(SESSION);
 await rm(WORK, { recursive: true, force: true });
 await mkdir(join(WORK, 'state'), { recursive: true });
 await mkdir(SHOTS, { recursive: true });
@@ -68,6 +70,7 @@ const coda = {
   replace: async () => {},
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
   tell: async () => ({ told: true }),
+  watch: turns.watch,
 };
 const start = () => plugin.activate(coda, { heartbeatMs: 2000 });
 await start();
@@ -78,7 +81,7 @@ const restart = async () => {
 
 const at = (name) => join(WORKSPACE, name);
 const onDisk = (name) => readFile(at(name), 'utf8');
-const asAgent = { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION } } };
+const asAgent = { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } };
 const tool = (operation, input) => operations.get(`${TEXT_KIND} ${operation}`)(input, asAgent);
 /** 助手的批注和版本工具。 */
 const artifact = (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, asAgent);
@@ -4974,7 +4977,7 @@ check('links', '链接：各类点了交给谁，文件在本页换过去、带�
 
 // 焦点（harness-focus.mjs，和白板的在同一份里）。
 checks.push(...focusTextChecks({
-  ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, ALL, click, each, onDisk, get buffer() { return plugin.buffer; }, SESSION, SIBLING, go, hold, text,
+  turns, ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, ALL, click, each, onDisk, get buffer() { return plugin.buffer; }, SESSION, SIBLING, go, hold, text,
   artifactAs: (session) => (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session } } }),
   /** 模块现在记着的指着的，没有是 null。 */
   pointed: async (id) => (await (await services.get('files')(new Request(`http://service/files/${id}/focus`), { caller: { local: true }, signal: new AbortController().signal })).json()).point,

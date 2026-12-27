@@ -13,7 +13,7 @@ const LEFT = {
   back: 'void (delete document.hasFocus)',
 };
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -34,6 +34,17 @@ const DRAWN = `(() => {
     page: { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
   };
 })()`;
+
+/** 页面里：「我在改这儿」的虚框、框上那一句、边上那几条。 */
+const WORKED = `(() => {
+  const all = (selector) => [...document.querySelectorAll(selector)].filter((n) => n.getClientRects().length > 0).map((n) => {
+    const r = n.getBoundingClientRect();
+    return { text: n.textContent, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  });
+  return { rings: all('.ca-work-ring'), says: all('.ca-work-say:not(.ca-work-edge)'), edges: all('.ca-work-edge'), page: { right: innerWidth, bottom: innerHeight } };
+})()`;
+/** `outer` 把 `inner` 整个套在里面。 */
+const holds = (outer, inner) => outer.left <= inner.left + 1 && outer.top <= inner.top + 1 && outer.right >= inner.right - 1 && outer.bottom >= inner.bottom - 1;
 
 /** 页面里：助手刚改过、正闪着的那几圈各在哪（由路径算回页面坐标），还有画法。 */
 const FLASHED = `(() => {
@@ -669,6 +680,47 @@ export async function focusBoardChecks(h) {
     await until('四角回来', async () => !(await away(touching)), 3000);
     return '带过去、放出来都不算；露着时点空处才收';
   });
+
+  await step('focus-work', '在改这儿：虚框套住圈的两张、左上一句；近处新添的框进去；两句话不叠；整片在画面外时边上一条，点了带过去；这一轮结束框收掉', async () => {
+    const worked = async () => {
+      let last = '';
+      for (let tries = 0; tries < 60; tries += 1) {
+        await sleep(150);
+        const now = await ev(WORKED);
+        if (JSON.stringify(now) === last) return now;
+        last = JSON.stringify(now);
+      }
+      throw new Error('画着的一直在动');
+    };
+    const answer = await h.tool('point', { file: BOARD, at: ['n1', 'n2'], work: true, say: '在整理这两张' });
+    must(answer.framed === true && answer.shown === true, '模块说没圈上', answer);
+    await until('虚框画出来', async () => (await ev(WORKED)).rings.length === 1);
+    let seen = await worked();
+    for (const id of ['n1', 'n2']) must(holds(seen.rings[0], await at(id)), `虚框没套住 ${id}`, seen);
+    must(seen.says.length === 1 && seen.says[0].text === '在整理这两张' && seen.edges.length === 0, '那一句不对', seen);
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/n3', data: { type: 'note', x: 0, y: 440, w: 220, h: 100, color: 'blue', text: '刚添的一张', tilt: 0 } }], { actor: 'agent', session: h.SESSION });
+    await until('新添的那张画出来', () => at('n3'));
+    seen = await worked();
+    must(holds(seen.rings[0], await at('n3')), '近处新添的没框进去', { ring: seen.rings[0], n3: await at('n3') });
+    await point(['n1'], '先看这一张');
+    await rings(1);
+    const said = (await drawn()).say;
+    seen = await worked();
+    must(seen.says.length === 1 && said && !cross(seen.says[0], said), '两句话叠着', { work: seen.says, point: said });
+    await shot(`focus-work-${kind}`);
+    await point([]);
+    await put('far', 60, 200);
+    await until('整片在画面外时只剩边上一条', async () => { const now = await ev(WORKED); return now.rings.length === 0 && now.says.length === 0 && now.edges.length === 1; });
+    seen = await worked();
+    must(seen.edges[0].text === '← 在整理这两张' && seen.edges[0].left >= 0, '边上那一条不对', seen.edges);
+    await h.mouseClick(middle(seen.edges[0]));
+    await settled();
+    await until('带过去以后框又画着', async () => (await ev(WORKED)).rings.length === 1);
+    must(await at('n1') && (await at('n1')).right > 0, '没带到', await at('n1'));
+    h.turns.end();
+    await until('这一轮结束框收掉', async () => { const now = await ev(WORKED); return now.rings.length + now.says.length + now.edges.length === 0; });
+    return seen.edges[0].text;
+  });
   // 后面的步骤接着用示例白板。
   await go('sample.board.json');
 }
@@ -680,7 +732,7 @@ const DOC = `# 值守手册\n\n先读这一段。\n\n${SECTIONS}\n`;
 
 /** 回答 [编号, 标题, 做什么] 的清单；`t` 是 harness-markdown.mjs 的那套工具。 */
 export function focusTextChecks(t) {
-  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, artifactAs, net, viewVersion, reviewing, remark, say, write, ALL, text } = t;
+  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, artifactAs, net, viewVersion, reviewing, remark, say, write, ALL, text, turns } = t;
   const drawn = async () => {
     for (let last = '', tries = 0; tries < 60; tries += 1) {
       await sleep(150);
@@ -1055,6 +1107,22 @@ export function focusTextChecks(t) {
       await dark('回来以后');
       await ev('cancelAnimationFrame(window.__freshTick)');
       return '只亮了正在改的两次';
+    }],
+    ['focus-work', '在改这儿：虚框套住那一段，改了里面的字框还在；这一轮结束框收掉', async () => {
+      const name = await open(DOC, { shown: null });
+      const answer = await artifact('point', { file: name, at: '写回文件由缓冲层排队。（1）', work: true, say: '在改这一句' });
+      must(answer.framed === true && answer.shown === true, '模块说没圈上', answer);
+      const framed = () => until('虚框画出来', async () => { const now = await ev(WORKED); return now.rings.length === 1 && now.says.length === 1 && now; });
+      let seen = await framed();
+      must(seen.says[0].text === '在改这一句' && seen.edges.length === 0, '那一句不对', seen);
+      await shot('focus-work-doc');
+      await agent(name, '写回文件由缓冲层排队。（1）', '写回文件改由缓冲层按顺序排队，一次一批。（1）');
+      await until('改过的字画出来', () => ev(`document.querySelector('.md-source > .cm-editor .cm-content')?.textContent.includes('一次一批') || document.querySelector('.md-preview')?.textContent.includes('一次一批')`));
+      await sleep(800);
+      seen = await framed();
+      turns.end();
+      await until('这一轮结束框收掉', async () => { const now = await ev(WORKED); return now.rings.length + now.says.length + now.edges.length === 0; });
+      return '框住、跟着走、收掉';
     }],
   ];
 }

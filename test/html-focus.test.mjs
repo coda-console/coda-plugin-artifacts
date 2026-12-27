@@ -7,7 +7,7 @@ import { fresh } from '../vendor/open-artifacts/packages/editor-kit/src/frame/in
 import { openPage } from '../vendor/open-artifacts/packages/html-editor/src/page.ts';
 import { editorSource } from './support/editor.mjs';
 
-const { createFocus } = await editorSource({ 'editor-kit/src/focus/index': 'export const cornersAway = () => false; export const createPointed = (focus, surface) => ({ moved() {}, tap(x, y, away, id = focus.point()?.id) { focus.taps += id === focus.point()?.id ? 1 : 0; }, surface: focus.surface = surface, dismiss: () => false, stop() {} });' })('html-editor/src/focus');
+const { createFocus } = await editorSource({ 'editor-kit/src/focus/index': 'export const cornersAway = () => false; export const createPointed = (focus, surface) => ({ moved() {}, tap(x, y, away, id = focus.point()?.id) { focus.taps += id === focus.point()?.id ? 1 : 0; }, surface: focus.surface = surface, dismiss: () => false, stop() {} }); export const createWorking = () => ({ moved() {}, stop() {} }); export const around = () => null; export const RING_GAP = 6;' })('html-editor/src/focus');
 const TEXT = '<!doctype html><html><body><div style="position:fixed;inset:0"><p>第一段</p></div></body></html>';
 const still = (value) => ({ get: () => value, subscribe: () => () => {} });
 
