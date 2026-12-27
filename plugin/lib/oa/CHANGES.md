@@ -1549,7 +1549,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `runtime/src/capabilities.ts` | 指向和虚框带 `session`、虚框带 `anchor`；`CommentCreate.mark`，`CommentThread.mark` 多 `id`。 |
 | `editor-kit/src/focus/{pointed,working,styles}.ts` | 那句话从一块字改成按钮（`sayButton`），点了发 `ca-reply-mark`。点它不算「点了别处」。 |
-| `editor-kit/src/collab/comments.ts` | 接 `ca-reply-mark`：回过的打开，没回过的起草稿并记下回的是哪一句；适配器可给 `marked`。 |
+| `editor-kit/src/collab/comments.ts` | 接 `ca-reply-mark`：回过的打开，没回过的起草稿；适配器可给 `marked`。回的是哪一句记在草稿那一条上（`Draft.mark`，跟着存下），一处、一个对象各留各的，发给开头时的那个；`setDraft` 带记号、`resumeDraft` 照图钉接着写。现成答法撞上已处理的：说模块那一句，清单重取，不重新打开。 |
 | `editor-kit/src/collab/CommentViews.tsx`、`cds/comment-composer.tsx` | 这种草稿上面写着那句话（折行），下面一行「回给说这句话的会话」，没有「先记下」。 |
 | `editor-kit/src/collab/{CommentViews.tsx,cds/comments.css}` | 「想问你」的问号和答法边框用助手那种紫，和两种框、那两句话一个颜色（之前是强调色蓝）。 |
 | `whiteboard-editor/src/collab/{comments,comment-places,CommentPins}.ts(x)` | `marked`：落点当草稿，记下这会儿的位置（那样东西删了框子不跟着没）；虚框里不再套批注自己的框（`framed`）；回话时藏着的标记回来。 |
@@ -1562,7 +1562,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/proposals.ts` | 先看（`peek`）只画，不动取值和「拨过哪几个」；画哪一份只有 `draw()` 说了算。算一组取值的结果都经 `effectAt`，算过的记着。停在名字上（`name`）、手指点的（`tapped`）叫格式描边。停手以后算两句：拨过却不起作用的、比原来多出的毛病（`Asides`）。格式多三样可以不给的：`outline`、`troubles`、`seek`。 |
+| `editor-kit/src/proposals.ts` | 先看（`peek`）只画，不动取值和「拨过哪几个」；画哪一份只有 `draw()` 说了算。算一组取值的结果都经 `effectAt`，算过的记着。停在名字上（`name`）、手指点的（`tapped`）叫格式描边。停手以后算两句：拨过却不起作用的、比原来多出的毛病（`Asides`）。格式多三样可以不给的：`outline`、`troubles`、`seek`。 窗口失焦、整页确实没有焦点了（`document.hasFocus()` 为假，焦点进了网页那个框不算）当作鼠标移开，收掉先看和名字上的描边；鼠标在原处再动一下又看得见。 |
 | `editor-kit/src/tune/outline.ts` | 新增：描边共用的几个数和类型。 |
 | `editor-kit/src/tune/{body,dock}.ts`、`collab/{TuneDock,TuneBlock,TunePanel}.tsx`、`collab/cds/{comments,tune-block}.css` | 选项、开关、颜色、预设和名字听鼠标停上去；开关的名字不再拨动开关。控件底下「这会儿不起作用」一行，按钮上面「这样拨，……压住了　看看」一行。 |
 | `editor-kit/src/frame/inside-tune.ts`、`inside-talk.ts`、`inside.ts` | 新增一段问到才送进框里的：几条选择器现在选中了哪几样；页面是不是比画面宽了、哪几样的字被切掉了。 |
