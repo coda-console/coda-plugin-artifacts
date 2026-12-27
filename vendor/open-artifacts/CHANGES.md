@@ -1550,5 +1550,6 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/focus/{pointed,working,styles}.ts` | 那句话从一块字改成按钮（`sayButton`），点了发 `ca-reply-mark`。点它不算「点了别处」。 |
 | `editor-kit/src/collab/comments.ts` | 接 `ca-reply-mark`：回过的打开，没回过的起草稿并记下回的是哪一句；适配器可给 `marked`。 |
 | `editor-kit/src/collab/CommentViews.tsx`、`cds/comment-composer.tsx` | 这种草稿上面写着那句话（折行），下面一行「回给说这句话的会话」，没有「先记下」。 |
-| `whiteboard-editor/src/collab/comments.ts` | `marked`：模块给的落点原样当草稿。 |
+| `editor-kit/src/collab/{CommentViews.tsx,cds/comments.css}` | 「想问你」的问号和答法边框用助手那种紫，和两种框、那两句话一个颜色（之前是强调色蓝）。 |
+| `whiteboard-editor/src/collab/{comments,comment-places,CommentPins}.ts(x)` | `marked`：落点当草稿，记下这会儿的位置（那样东西删了框子不跟着没）；虚框里不再套批注自己的框（`framed`）；回话时藏着的标记回来。 |
 | `markdown-editor/src/remarks.ts`、`html-editor/src/remarks.ts` | `marked`：这两种的锚在落点的 `location` 里，不在 `anchor` 里；文档回「我在改这儿」时不给那几个字上底色。 |

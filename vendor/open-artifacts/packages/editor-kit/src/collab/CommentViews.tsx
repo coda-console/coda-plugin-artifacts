@@ -487,7 +487,7 @@ export function TuneMark({ fresh }: { fresh: boolean }): ReactNode {
 /** Coda Artifacts: the mark on the pin of the agent's question while nobody has answered it. */
 export function AskMark(): ReactNode {
   return (
-    <span aria-hidden data-ask-mark="" className="flex size-[20px] items-center justify-center rounded-full bg-fill-accent text-[13px] font-semibold text-white">
+    <span aria-hidden data-ask-mark="" className="flex size-[20px] items-center justify-center rounded-full bg-[#9333ea] text-[13px] font-semibold text-white">
       ?
     </span>
   );
