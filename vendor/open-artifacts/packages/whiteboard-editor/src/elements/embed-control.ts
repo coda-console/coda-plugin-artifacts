@@ -23,6 +23,7 @@ import { type ElementId, type HtmlElement } from '@openartifactsai/whiteboard-co
 import { canRunAgain, type StopReason } from '@openartifactsai/editor-kit/frame';
 import { announce } from '../services/announce.ts';
 import { useSelection } from '../state/selection.ts';
+import { effectiveTool, useTool } from '../state/tool.ts';
 
 /** Longest embed title an announcement names before cutting it. */
 const ANNOUNCED_TITLE_CHARS = 30;
@@ -120,6 +121,20 @@ export function enterEmbed(id: ElementId): boolean {
 export function focusBoardHome(): void {
   if (typeof document === 'undefined') return;
   document.querySelector<HTMLElement>('.wb-surface')?.focus({ preventScroll: true });
+}
+
+/** Whether an embed or a big card's page may be used now: selected alone, with the select tool, not in comment mode. */
+export function embedIsLive(id: ElementId): boolean {
+  const { ids } = useSelection.getState();
+  const tool = useTool.getState();
+  return ids.length === 1 && ids[0] === id && effectiveTool(tool) === 'select' && !tool.commentMode;
+}
+
+/** Whether the keyboard is the board's now: it is in this page, on the board or an item, not in a field, a bar or a frame. */
+export function boardHasKeyboard(): boolean {
+  if (!document.hasFocus()) return false;
+  const at = document.activeElement;
+  return at === null || at === document.body || at.matches('.wb-surface, .wb-surface [data-wb-id]');
 }
 
 /** Whether a DOM node is in the selection's bar. */

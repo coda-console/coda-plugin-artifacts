@@ -16,12 +16,17 @@ const POLL_MS = 10_000;
 const MAX_PIXELS = 64;
 const MAX_FACES = 32;
 const MAX_BYTES = 4 * 1024 ** 2;
+/** 当回答给人看的：再读一次也还是这样，要等文件变了。别的是眼下取不到，页面自己隔一会儿再要。 */
 const PROBLEMS = new Set(['not_found', 'outside_workspace', 'read_failed', 'bad_file', 'too_large', 'not_board']);
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const identity = (info) => `${info.dev} ${info.ino}`;
 const stamp = (info) => `${identity(info)} ${info.mtimeNs} ${info.ctimeNs} ${info.size}`;
 const unavailable = () => new BufferError('unavailable', '插件正在关闭');
 const readFailed = (path) => new BufferError('read_failed', `读不了文件：${path}`);
+/** 这会儿读不了：读到一半文件变了，或系统一时忙不过来。 */
+const notNow = (path) => new BufferError('unavailable', `这会儿读不了文件，过一会儿再试：${path}`);
+/** 这份文件自己读不了：没有权限、是个目录、链接绕圈、名字太长。 */
+const ITS_OWN = new Set(['EACCES', 'EPERM', 'EISDIR', 'ELOOP', 'ENAMETOOLONG']);
 const gone = () => new BufferError('not_found', '没有这张卡面');
 
 function validate({ session, view, path, at, width, height, dark, have, from }) {
@@ -39,7 +44,8 @@ function validate({ session, view, path, at, width, height, dark, have, from }) 
 function problem(error, path) {
   if (error instanceof BufferError) return error;
   if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return new BufferError('not_found', `没有这个文件：${path}`);
-  return readFailed(path);
+  // 系统报的、不是这份文件自己的事（句柄用完、忙、内存不够、设备出错）是一时的；没有错误码的是画它的代码出错，再来一次也一样。
+  return typeof error?.code === 'string' && !ITS_OWN.has(error.code) ? notNow(path) : readFailed(path);
 }
 
 /** 未载入的从核过的句柄读；不把开头被截在半个字上的文档判成坏文件。 */
@@ -57,7 +63,7 @@ async function readText(handle, info, format, at, memory, path, signal, ask = fo
     for (let offset = 0; offset < length;) {
       signal.throwIfAborted();
       const { bytesRead } = await handle.read(bytes, offset, length - offset, offset);
-      if (!bytesRead) throw readFailed(path);
+      if (!bytesRead) throw notNow(path); // 读着读着变短了
       offset += bytesRead;
     }
   }
@@ -235,14 +241,15 @@ export function createFaces({ host, state, buffer, formats = allFormats(), made:
   }
 
   async function withFile(found, path, run, { content = true } = {}) {
-    const handle = await openReal(found.absolute);
-    if (!handle) throw readFailed(path);
+    // 路上哪一段刚换成了链接：macOS 打开就失败（ELOOP），Linux 打开以后核对不上（null）；别的系统没办法核，一直读不了。
+    const handle = await openReal(found.absolute).catch((error) => { throw error.code === 'ELOOP' ? notNow(path) : error; });
+    if (!handle) throw process.platform === 'linux' ? notNow(path) : readFailed(path);
     try {
       const info = await handle.stat({ bigint: true });
       const mark = content ? stamp : identity;
-      if (!info.isFile() || mark(info) !== mark(found.stat)) throw readFailed(path);
+      if (!info.isFile() || mark(info) !== mark(found.stat)) throw notNow(path);
       const value = await run(handle, info);
-      if (content && stamp(await handle.stat({ bigint: true })) !== stamp(info)) throw readFailed(path);
+      if (content && stamp(await handle.stat({ bigint: true })) !== stamp(info)) throw notNow(path);
       return value;
     } finally {
       await handle.close();
@@ -251,7 +258,7 @@ export function createFaces({ host, state, buffer, formats = allFormats(), made:
 
   async function verify(file, ask, found, { content = true } = {}) {
     const current = await locate(file, ask);
-    if (!samePlace(found, current) || (content && stamp(found.stat) !== stamp(current.stat))) throw readFailed(ask.path);
+    if (!samePlace(found, current) || (content && stamp(found.stat) !== stamp(current.stat))) throw notNow(ask.path);
     return current;
   }
 
@@ -318,7 +325,7 @@ export function createFaces({ host, state, buffer, formats = allFormats(), made:
       const { text } = await withFile(current, ask.path, (handle, info) => readText(handle, info, format, undefined, memory, ask.path, signal));
       await verify(file, ask, current);
       const latest = await buffer.peek(current.id);
-      if (latest !== null && latest !== text) throw readFailed(ask.path);
+      if (latest !== null && latest !== text) throw notNow(ask.path);
       signal.throwIfAborted();
       if (keyOfPage(current.id, text) === entry.key && tickets.get(ticket) === entry) return { entry, text: text.replace(/^\uFEFF+/, '') };
     } catch {
@@ -377,9 +384,10 @@ export function createFaces({ host, state, buffer, formats = allFormats(), made:
       } catch (error) {
         if (closed) throw unavailable();
         if (signal.aborted) throw signal.reason;
-        const { code, message } = problem(error, ask.path);
+        const trouble = problem(error, ask.path);
+        const { code, message } = trouble;
         entry.mark ??= code;
-        if (!PROBLEMS.has(code)) throw error;
+        if (!PROBLEMS.has(code)) throw trouble;
         return { kind: 'none', problem: { code, message } };
       }
     },
@@ -417,7 +425,7 @@ export function createFaces({ host, state, buffer, formats = allFormats(), made:
         await verify(file, ask, found, { content: false });
         const after = await stat(folder, { bigint: true });
         if (tickets.get(ticket) !== entry || signal.aborted) throw gone();
-        if (identity(before) !== identity(after) || await realpath(folder) !== folder) throw readFailed(ask.path);
+        if (identity(before) !== identity(after) || await realpath(folder) !== folder) throw notNow(ask.path);
         if (asset) return asset;
       } catch {
         await asset?.body.cancel().catch(() => {});

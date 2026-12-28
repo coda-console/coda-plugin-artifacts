@@ -1,0 +1,259 @@
+// 按 ↑，助手当场开始：交出去写什么、助手来读了变「在做」、做完、撤回、点现成答法，叫不起来的四种各写什么。
+// 白板（harness.mjs）、文档（harness-markdown.mjs）、网页（harness-html.mjs）走的是同一套，各自交来一个 `a`：
+//   open()             新开一份，回答文件名；这时后端叫得动
+//   compose(n, words)  在第 n 处开留话框写上这句，不发
+//   card(id)           把这条的气泡开着（发完自己会开的就等它开）；回答是不是它自己开的
+//   staysClosed        写完气泡不会自己开（网页：还在指东西）
+//   away()             气泡、列表收起来
+//   ask(file)          助手在第 0 处问一句、给两个现成答法，回答 point 工具的回答
+//   write(file, item)  助手带着条目编号改第 1 处
+//   reopen(file, id)   人把关掉的这一条重新打开
+//   ev、click(选择器, 字)、shot、until、sleep、artifact(操作, 入参)、queue(文件, 动作, 入参)、starts（start-rig.mjs）、SESSION
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { toolHands } from './board-hands.mjs';
+import { boardPages } from './harness-look.mjs';
+
+const DEEP = '((selector) => { const out = []; const walk = (root) => { out.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll(\'*\')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return out.filter((node) => node.getClientRects().length > 0); })';
+/** 开着的气泡：里面的字、最后一句底下那一行、那一行的按钮、现成答法和它底下那句。 */
+const CARD = `(() => {
+  const line = ${DEEP}('[data-comment-card] [data-comment-status]')[0];
+  return {
+    text: ${DEEP}('[data-comment-card]').map((node) => node.innerText).join('\\n'),
+    line: line?.querySelector('span')?.innerText ?? '', button: line?.querySelector('button')?.innerText ?? '',
+    choices: ${DEEP}('[data-comment-choice]').map((node) => ({ text: node.textContent, off: node.disabled })), note: ${DEEP}('.cds-talk-choices-note').map((node) => node.innerText).join(),
+  };
+})()`;
+const TOP = `(() => { const box = ${DEEP}('.ca-chrome .cc-problem')[0]; return box?.querySelector('.cc-what')?.textContent ?? ''; })()`;
+const TOAST = `${DEEP}('[data-toast]').map((node) => node.innerText).join('\\n')`;
+
+/** 逐帧记着：气泡那一行的每个节点先后写过什么，弹过哪些提示。 */
+const WATCH = `(() => {
+  const now = window.__startWatch = { nodes: new Map(), toasts: new Set() };
+  const look = () => {
+    if (window.__startWatch !== now) return;
+    for (const node of ${DEEP}('[data-comment-card] [data-comment-status] [role=status]')) {
+      const said = now.nodes.get(node) ?? [];
+      if (said.at(-1) !== node.textContent) now.nodes.set(node, [...said, node.textContent]);
+    }
+    for (const node of ${DEEP}('[data-toast]')) now.toasts.add(node.innerText);
+    requestAnimationFrame(look);
+  };
+  look();
+})()`;
+const WATCHED = `(() => { const now = window.__startWatch; return { lines: [...now.nodes.values()], toasts: [...now.toasts] }; })()`;
+
+export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-archived'];
+
+const must = (ok, what, seen) => {
+  if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
+};
+
+export function startSteps(a) {
+  const { until, starts } = a;
+  const { world } = starts;
+  const card = () => a.ev(CARD);
+  const seen = (what, holds) => until(what, async () => { const now = await card(); return holds(now) && now; })
+    .catch(async (error) => { throw new Error(`${error.message}；气泡现在是 ${JSON.stringify(await card())}`); });
+  const line = (words, button = '') => seen(`那一行写「${words}」`, (now) => now.line === words && now.button === button);
+  /** 左上名字旁的那一句；没有是空的。 */
+  const topLeft = (words) => {
+    let now;
+    return until(`左上写「${words}」`, async () => (now = await a.ev(TOP)) === words).catch((error) => { throw new Error(`${error.message}；现在是「${now}」`); });
+  };
+  const threads = async (file) => (await a.artifact('threads', { file, status: 'all' })).threads;
+  /** 在第 n 处说一句、按 ↑：回答新的那条的编号。 */
+  const say = async (file, n, words) => {
+    const before = new Set((await threads(file)).map((one) => one.id));
+    await a.compose(n, words);
+    await a.click('[data-cds-part=send]');
+    return until('多了一条', async () => (await threads(file)).find((one) => !before.has(one.id))?.id);
+  };
+  /** 聊天里那条「你」只有三样：在哪份哪一处、人的话、编号。 */
+  const plainly = (message, file, words, item) => {
+    const [head, ...rest] = message.split('\n');
+    must(head.startsWith(`〔${file} · `) && head.endsWith(`〕${words}`) && rest.join('\n') === `[Coda Artifacts 批注 ${item}]`, '聊天里那条「你」不只是三样', message);
+  };
+  /** 一步：开始时叫得动、手上是干净的，走完不管过没过都放回叫不动。 */
+  const step = (id, title, run) => [id, title, async () => {
+    starts.on();
+    try {
+      const counts = () => ({ calls: world.calls.length, taken: world.taken.length, told: starts.told.length });
+      const from = counts();
+      return await run(await a.open(), () => { const now = counts(); return { calls: now.calls - from.calls, taken: now.taken - from.taken, told: now.told - from.told }; });
+    } finally {
+      await a.away().catch(() => {});
+      starts.off();
+    }
+  }];
+  const equal = (now, want, what) => must(JSON.stringify(now) === JSON.stringify(want), what, now);
+
+  return [
+    step('start-now', '按 ↑ 当场交给助手：气泡写「交给它了」，助手拿编号来读变「在做」，报了结果那一行收掉', async (file, counts) => {
+      await a.ev(WATCH);
+      const id = await say(file, 0, '这里短一点');
+      const item = `${id}#1`;
+      await until('叫到了', () => counts().taken === 1);
+      equal(counts(), { calls: 1, taken: 1, told: 0 }, '应该只叫一次、不留话');
+      const { session, message } = world.taken.at(-1);
+      must(session === a.SESSION, '交错了会话', session);
+      plainly(message, file, '这里短一点', item);
+      // 气泡不会自己开的，先等到提示再去开：回答还在路上就开了的，产品照规矩不弹。
+      if (a.staysClosed) await until('气泡没开，弹了提示', async () => (await a.ev(WATCHED)).toasts.some((each) => each.includes('交给它了')));
+      const own = await a.card(id) === true;
+      await line('交给它了');
+      const words = (node) => node.length > 1 && node.at(-1) === '交给它了';
+      await until('逐帧记着的那份也看到了', async () => (await a.ev(WATCHED)).lines.some((node) => node.at(-1) === '交给它了'));
+      const { lines, toasts } = await a.ev(WATCHED);
+      // 气泡自己开着的，那一行写了就不另弹；气泡没开的才弹。
+      equal(toasts.filter((each) => each.includes('交给它了')).length, own ? 0 : 1, own ? '气泡里写着，又弹了一条一样的' : '气泡没开，也没弹提示');
+      // 读屏只念先在那儿、后来变了字的：同一个节点，前面写的是别的。
+      must(lines.some(words), '那一行是带着字新冒出来的，读屏念不出', lines);
+      await a.shot('交出去');
+      const { thread } = await a.artifact('threads', { file, thread: item });
+      const note = thread.messages.at(-1).pluginNote ?? '';
+      must(thread.messages.at(-1).text === '这里短一点' && note.startsWith('插件附注（Coda Artifacts 写的，不是人的话）') && note.includes(item), '附注不对', thread.messages);
+      const doing = await line('在做');
+      must(!doing.text.includes('附注'), '附注给人看见了', doing);
+      await a.shot('在做');
+      await a.artifact('reply', { file, thread: item, text: '改好了。', result: 'done' });
+      await seen('助手回了，那一行收掉', (now) => now.text.includes('改好了。') && now.line === '');
+      equal(counts(), { calls: 1, taken: 1, told: 0 }, '做完以后又叫了');
+      return message.replaceAll('\n', ' ⏎ ');
+    }),
+    step('start-withdraw', '交出去又撤回：气泡回到「先记下了」，助手来读、来写都知道不用做；再交是新的一轮', async (file, counts) => {
+      const id = await say(file, 1, '这句先别动');
+      await a.card(id);
+      await line('交给它了');
+      await a.queue(file, 'withdraw', { item: `${id}#1`, session: a.SESSION });
+      await line('先记下了，还没发给助手', '发给助手');
+      const { thread } = await a.artifact('threads', { file, thread: `${id}#1` });
+      must(thread.messages.at(-1).pluginNote?.includes('已经被人收回了，不用做'), '来读时没说收回了', thread.messages);
+      const wrote = await a.write(file, `${id}#1`).then((answer) => JSON.stringify(answer), (error) => error.message);
+      must(/撤回|收回/.test(wrote), '撤回了的还写得进去', wrote);
+      await a.click('[data-comment-card] [data-comment-status] button');
+      await line('交给它了');
+      plainly(world.taken.at(-1).message, file, '这句先别动', `${id}#2`);
+      equal(counts(), { calls: 2, taken: 2, told: 0 }, '应该各叫一次');
+    }),
+    step('start-choice', '点助手给的现成答法：当场交给它，聊天里写明是选的', async (file, counts) => {
+      const { thread: id } = await a.ask(file);
+      await a.card(id);
+      const asked = await seen('答法出来', (now) => now.choices.length === 2);
+      must(asked.note === '点一个或打字就交给提问的会话。', '叫得动时底下那句不对', asked.note);
+      await a.click('[data-comment-choice]', '删掉');
+      const said = await line('已交给提问的会话');
+      must(said.choices.every((one) => one.off), '答过了答法还能点', said);
+      plainly(world.taken.at(-1).message, file, '选了它给的：「删掉」', `${id}#1`);
+      equal(counts(), { calls: 1, taken: 1, told: 0 }, '应该只叫一次、不留话');
+    }),
+    step('start-refused', '叫不起来、退回留话的两种：没给这组权限，后端说现在不行；都写「它下一轮会读到」', async (file, counts) => {
+      const [ours, told] = [world.listing, () => starts.told.at(-1)[1]];
+      world.listing = Object.assign(new Error('插件没有做这件事的权限'), { code: 'forbidden' });
+      const first = await say(file, 0, '没给权限时说的');
+      await a.card(first);
+      await line('它下一轮会读到');
+      equal(counts(), { calls: 0, taken: 0, told: 1 }, '没有权限时应该只留一次话');
+      must(told().startsWith('[Coda Artifacts 批注]') && told().includes(`条目：${first}#1`), '留的话不是原来那封信', told());
+      await a.shot('没给权限');
+      await a.away();
+      world.listing = ours;
+      world.answers = () => 'refuse';
+      const second = await say(file, 1, '后端不让时说的');
+      await a.card(second);
+      await line('它下一轮会读到');
+      equal(counts(), { calls: 1, taken: 0, told: 2 }, '后端不收时应该叫一次、留一次话');
+      await a.shot('后端不让');
+    }),
+    step('start-silent', '一直没有回音：等着时写「正在交给它…」；同一个编号、一样的字再叫两次，还说不准就停，气泡和左上都写「没听到回音，先记下了」，弹的标题是「没听到回音」；关掉了左上不再数；点「再试一次」还是那一份', async (file, counts) => {
+      let answer;
+      world.answers = () => new Promise((resolve) => { answer = () => resolve('lost'); });
+      const id = await say(file, 0, '没回音时说的');
+      await a.card(id);
+      await line('正在交给它…');
+      await a.shot('等着');
+      world.answers = () => 'lost';
+      answer();
+      await line('没听到回音，先记下了', '再试一次');
+      await topLeft('没听到回音，先记下了');
+      equal(counts(), { calls: 3, taken: 1, told: 0 }, '应该叫三次、不留话');
+      const toast = await a.ev(TOAST);
+      must(toast.startsWith('没听到回音') && toast.includes('它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。') && !toast.includes('没有交给'), '弹的那句不对', toast);
+      await a.shot('没有回音');
+      await a.artifact('resolve', { file, thread: id });
+      await topLeft('');
+      await a.shot('关掉了');
+      must(counts().calls === 3, '关掉以后又叫了', counts());
+      await a.reopen(file, id);
+      await topLeft('没听到回音，先记下了');
+      await a.card(id);
+      world.answers = () => 'ok';
+      await a.click('[data-comment-card] [data-comment-status] button');
+      await line('交给它了');
+      const same = new Set(world.calls.slice(-4).map(({ id: call, message }) => `${call} ${message}`));
+      equal([counts(), same.size], [{ calls: 4, taken: 1, told: 0 }, 1], '再试一次应该还是那一份');
+    }),
+    step('start-archived', '会话归档了：不叫，也不留话，写「这个会话归档了，换一个」', async (file, counts) => {
+      starts.archived.add(a.SESSION);
+      const id = await say(file, 1, '归档以后说的');
+      await a.card(id);
+      await line('这个会话归档了，换一个', '再试一次');
+      equal(counts(), { calls: 0, taken: 0, told: 0 }, '归档了还去叫或留话');
+      await a.shot('归档了');
+    }),
+  ];
+}
+
+/* ---- 白板 ---- */
+
+const BOARD = 'start.board.json';
+const NOTES = ['这一张写得太长了，读起来费劲', '这一张先别动'].map((text, i) => ({ id: `n${i}`, type: 'note', x: 0, y: i * 220, w: 240, h: 160, color: 'yellow', text, tilt: 0 }));
+
+export async function startBoardChecks(h) {
+  const { until } = h;
+  const { shot, settled, go } = boardPages(h);
+  const ui = toolHands(h);
+  const { ev } = ui;
+  let made = 0;
+  let fileId = null;
+  const a = {
+    ev, until, starts: h.starts, SESSION: h.SESSION,
+    shot: (name) => shot(`白板-${h.IOS ? 'iPhone' : 'Mac'}-${name}`),
+    artifact: h.tool,
+    click: async (selector, words = '') => h.clickDeep(selector, words),
+    async open() {
+      const file = `${made += 1}-${BOARD}`;
+      await writeFile(join(h.WORKSPACE, file), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '当场开始', items: NOTES }, null, 2));
+      await go(file);
+      fileId = (await h.buffer.open({ session: h.SESSION, path: file })).id;
+      return file;
+    },
+    async compose(n, words) {
+      await h.mouseClick(await h.center(`#root .wb-surface [data-wb-id="n${n}"]`));
+      await ui.pop('say');
+      await until('留话框里有光标', () => ev(`${h.DEEP}('[data-cds="CommentComposer"] textarea').length > 0`));
+      await h.cdp.send('Input.insertText', { text: words }, h.viewInput());
+    },
+    async card(id) {
+      const opened = () => ev(`${h.DEEP}('[data-comment-card]').some((node) => node.getClientRects().length > 0)`);
+      const own = await until('气泡自己开了', opened, 3000).then(() => true, () => false);
+      if (!own) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
+      await until('气泡开了', opened);
+      await settled();
+      return own;
+    },
+    async away() {
+      await until('气泡收掉', async () => {
+        await ui.escape();
+        return !(await h.deepHas('[data-comment-card]'));
+      });
+    },
+    ask: (file) => h.tool('point', { file, at: ['n0'], say: '这一张还要留着吗？', choices: ['留着', '删掉'] }),
+    write: (file, item) => h.tool('write', { file, item, writes: [{ op: 'update', path: 'elements/n1', patch: { text: '不该写进去的' } }] }),
+    queue: (_file, action, body) => h.files(`files/${fileId}/queue/${action}`, body),
+    reopen: (_file, id) => h.files(`files/${fileId}/comments/resolve`, { thread: id, resolved: false, session: h.SESSION }),
+  };
+  for (const [id, title, run] of startSteps(a)) await h.step(id, title, run);
+  // 后面的步骤接着用示例白板。
+  await go('sample.board.json');
+}

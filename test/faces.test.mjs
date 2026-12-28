@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, rename, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, symlink, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { recentFiles } from '../plugin/lib/boards.mjs';
@@ -14,8 +14,13 @@ import { allFormats } from '../plugin/lib/formats/index.mjs';
 import { withBoot, wholeKey } from '../plugin/lib/oa/board-core.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { formatFor as viewFormatFor } from '../plugin/view/host/formats/index.mjs';
+import { editorSource } from './support/editor.mjs';
+import { beforeRead, failOpen } from './support/faults.mjs';
 import { withImages } from './support/image-listed.mjs';
 import { request, setup, tempDir } from './support/mock-coda.mjs';
+import { ticking } from './support/ticking.mjs';
+
+const { RETRY_MS, createDesk } = await editorSource()('editor-kit/src/face/desk');
 
 const defaults = { session: 's1', view: 'v-one', width: 256, height: 192, dark: false };
 const CHANGED = { go: false, changed: true };
@@ -248,13 +253,95 @@ test('读到一半换了文件夹就不给，重新核对后可以复用同一�
   await rename(join(f.workspace, 'sub'), join(f.workspace, 'moved'));
   await symlink('moved', join(f.workspace, 'sub'));
   release.resolve();
-  assert.equal((await old).problem.code, 'read_failed');
+  assert.equal((await old).error.code, 'unavailable', '文件没坏，过一会儿再要');
   assert.deepEqual((await f.ask('sub/doc.md')).data, { text: '原来\n' });
   assert.equal(draws, 1, '同一内容只算一次画面');
   f.faces.close();
   const closed = await f.call('POST', f.base + '/face', { ...defaults, path: 'sub/doc.md' });
   assert.equal(closed.status, 503);
   assert.equal((await closed.json()).error.code, 'unavailable');
+});
+
+test('读文件一时失败、文件没变：卡面自己好起来；这份文件自己读不了的照说，不反复去要', async (t) => {
+  const f = await fixture(t);
+  await f.put('doc.md', '# 甲\n');
+  const real = join(f.workspace, 'doc.md');
+  /** 页面那一侧是真的（editor-kit 的 desk.ts），钟是假的。 */
+  const look = async (code) => {
+    const time = ticking();
+    let asks = 0;
+    const done = []; // 第几次问完了
+    const nth = (count) => (done[count] ??= Promise.withResolvers());
+    const host = {
+      async ask({ signal, ...ask }) {
+        const count = ++asks;
+        try {
+          const response = await f.call('POST', f.base + '/face', { ...defaults, ...ask }, signal);
+          const body = await response.json();
+          if (!response.ok) throw Object.assign(new Error(body.error.message), { code: body.error.code });
+          return body;
+        } finally {
+          nth(count).resolve();
+        }
+      },
+      onStale: () => () => {},
+    };
+    const desk = createDesk({ host, clock: time.clock });
+    const seen = [];
+    const answered = async (count) => {
+      await nth(count).promise; // 真的在读文件，等它读完，不数轮数
+      await time.settle();
+      assert.equal(desk.count().asking, 0);
+    };
+    const undo = failOpen(real, code);
+    try {
+      desk.see({ path: 'doc.md' }, () => ({ width: 256, height: 192, dark: false }), (one) => seen.push(one.face?.data ?? one.problem?.code));
+      await answered(1);
+    } finally {
+      undo();
+    }
+    assert.equal(undo.state.count, 1, '真的失败过一次');
+    return { ...time, seen, answered, asks: () => asks, close: () => desk.close() };
+  };
+  for (const code of ['EMFILE', 'ENFILE', 'EBUSY', 'EINTR', 'EIO', 'ENOMEM']) {
+    const one = await look(code);
+    assert.deepEqual(one.seen, [], `${code}：不说读不了`);
+    await one.pass(RETRY_MS[0]);
+    await one.answered(2);
+    assert.deepEqual([one.seen, one.asks()], [[{ text: '# 甲\n' }], 2], code);
+    one.close();
+  }
+  for (const code of ['EACCES', 'EPERM', 'EISDIR', 'ENAMETOOLONG']) {
+    const one = await look(code);
+    await one.pass(60_000);
+    assert.deepEqual([one.seen, one.asks()], [['read_failed'], 1], code);
+    one.close();
+  }
+});
+
+test('画它的代码出错：说读不了，不反复去要；读着读着变短、变了：过一会儿再要', async (t) => {
+  let next = () => { throw new TypeError('画错了'); };
+  const face = async (ask) => next(ask);
+  const f = await fixture(t, { formats: allFormats().map((format) => format === markdownFormat ? { ...format, face } : format) });
+  await f.put('doc.md', '一\n');
+  assert.equal((await f.ask('doc.md')).problem.code, 'read_failed');
+  next = async (ask) => {
+    await f.put('doc.md', '写到一半\n');
+    return markdownFormat.face(ask);
+  };
+  assert.equal((await f.ask('doc.md')).error.code, 'unavailable');
+  next = markdownFormat.face;
+  assert.deepEqual((await f.ask('doc.md')).data, { text: '写到一半\n' });
+  await f.put('short.md', '写到一半\n');
+  const real = join(f.workspace, 'short.md');
+  const undo = beforeRead(real, () => truncate(real, 3));
+  try {
+    assert.equal((await f.ask('short.md')).error.code, 'unavailable');
+    assert.ok(undo.state.count > 0, '真的在读的时候变短了');
+  } finally {
+    undo();
+  }
+  assert.deepEqual((await f.ask('short.md')).data, { text: '写' });
 });
 
 test('上传目录的绝对路径只认这块板的根，根最上层的网页不给旁边的文件', async (t) => {

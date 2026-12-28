@@ -33,6 +33,7 @@ import { AGENT_KEY, MENTION_PEOPLE_LIMIT, mentionLimitText, peopleNamed, type Me
 import { newCommentOperation } from './operation.ts';
 import type { AnchorState } from './pins.ts';
 import type { SaidNote } from './said-note.ts';
+import { HANDED, LEFT, handedWords } from './talk.ts';
 
 /**
  * Longest comment, in UTF-8 bytes of the trimmed text: claude.ai's comment boxes take as much. The boxes also set it
@@ -90,7 +91,7 @@ export interface CommentsAdapter<A> {
   canSendToAgent(): boolean;
   /** The agent's name in toasts. */
   agentName?(): string;
-  /** false: the agent is not woken while it idles, so the toast tells the person to message it. */
+  /** false: the agent is not woken while it idles. Asked only where the host does not say how a hand-over went. */
   agentWakesIdle?(): boolean | undefined;
   /** The viewer's name (the new comment's pin shows their initials; default `You`). */
   viewerName?(): string;
@@ -220,7 +221,7 @@ export interface CommentsState<A> {
   panels: readonly ShelfPanel[];
   /** Whom threads can go to, when the host offers a choice. */
   recipients: Recipients | null;
-  /** Writes on their way to the host, one key each: `new`, `reply:<thread>`, `edit:<message>`, `delete:<thread>`, `send`. */
+  /** Writes on their way to the host, one key each: `new`, `reply:<thread>`, `edit:<message>`, `delete:<thread>`, `send:<thread>`. */
   writing: string[];
   /** The viewer as the host names them (to leave them out of `@`), once known. */
   self: { id: string; name: string } | null;
@@ -481,26 +482,25 @@ export interface MessageOptions {
   wants?: 'panel';
 }
 
-/** Under a thread sent to the agent that has not taken it yet; one that is not woken while it idles needs a message. */
-export function queuedNote(agent: { name: string; wakesIdle?: boolean }): string {
-  return agent.wakesIdle === false ? `${agent.name} 会在下一轮读到，发条消息即可开始` : '等待助手';
+/** Under a thread sent to the agent that has not taken it yet, when the host does not say how it went. */
+export function queuedNote(agent: { wakesIdle?: boolean }): string {
+  return handedWords(agent.wakesIdle !== false);
 }
 
-/** The toast after a thread goes to the agent; one that is not woken while it idles needs a message from the person. */
-export function sentNotice(name: string, wakesIdle: boolean | undefined): { title: string; description?: string } {
-  return wakesIdle === false
-    ? { title: `已发给${name}`, description: `到那个会话里说一句话，${name}才会读到。` }
-    : { title: `已发给${name}` };
+/** The toast after a thread goes to the agent. `started`: it was set to work at once; else it reads the thread on its next turn. */
+export function sentNotice(name: string, started: boolean): { title: string; description?: string } {
+  return started ? { title: HANDED } : { title: `已发给${name}`, description: `${LEFT}。` };
 }
 
 /** Coda Artifacts: the toast after "send all" when it did not all go to one session: some did not get there, some got there but could not be written down, or several got one. */
-export function splitNotice(name: string, wakesIdle: boolean | undefined, result: { sent: number; undelivered?: { reason: string }[]; unrecorded?: number; sessions?: number }): { title: string; description?: string } | null {
+export function splitNotice(name: string, left: number, result: { sent: number; undelivered?: { reason: string }[]; unrecorded?: number; sessions?: number }): { title: string; description?: string } | null {
   const { sent, undelivered: missed = [], unrecorded = 0, sessions = 1 } = result;
   if (!missed.length && !unrecorded && sessions < 2) return null;
   // What did not get there, and where the rest went, are each true on their own: say each.
   const went = [
     ...(sessions > 1 ? [`分给了 ${sessions} 个会话`] : []),
-    ...(wakesIdle === false ? [`到${sessions > 1 ? '各个' : ''}会话里说一句话，${name}才会读到`] : []),
+    // `left`: how many of them only had word left.
+    ...(left > 0 ? [left < sent ? `其中 ${left} 条${LEFT}` : sessions > 1 ? LEFT.replace('它', '各自') : LEFT] : []),
   ].join('，');
   if (!missed.length && !unrecorded) return { title: `已发给${name}`, description: `${went}。` };
   const rest = sent ? `其余 ${sent} 条已发给${name}${went ? `，${went}` : ''}。` : '';
@@ -534,7 +534,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   const handedNotice = (thread: CommentThread | undefined): { title: string; description?: string } =>
     thread?.agent?.status === 'delivered' && thread.agent.drafted === true
       ? { title: draftedText(adapter.agentName?.()).sent }
-      : sentNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.());
+      : sentNotice(adapter.agentName?.() || '助手', wokeFor(thread));
+  /** The host says how this one went; one that does not wakes the agent or never does. */
+  const wokeFor = (thread: CommentThread | undefined): boolean => (thread?.agent?.how ? thread.agent.how === 'start' : adapter.agentWakesIdle?.() !== false);
   let capability: CommentsCapability | null = null;
   let unfollow: (() => void) | undefined;
   let unhandout: (() => void) | undefined;
@@ -661,18 +663,24 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     },
   }));
 
-  /** Marks a write as on its way to the host until it settles. */
-  const writing = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
-    store.setState((state) => ({ writing: [...state.writing, key] }));
+  /** Marks a write (or several going as one) as on its way to the host until it settles. */
+  const writing = async <T>(key: string | string[], work: () => Promise<T>): Promise<T> => {
+    const keys = [key].flat();
+    store.setState((state) => ({ writing: [...state.writing, ...keys] }));
     try {
       return await work();
     } finally {
       store.setState((state) => {
-        const at = state.writing.indexOf(key);
-        return { writing: at < 0 ? state.writing : [...state.writing.slice(0, at), ...state.writing.slice(at + 1)] };
+        const left = [...state.writing];
+        for (const one of keys) {
+          const at = left.indexOf(one);
+          if (at >= 0) left.splice(at, 1);
+        }
+        return { writing: left };
       });
     }
   };
+  const sendingKey = (thread: string): string => `send:${thread}`;
 
   /** Anchors parsed once per stored string. */
   const parsed = new Map<string, A>();
@@ -761,6 +769,12 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
   let learning = false;
 
+  /** Coda Artifacts: the host marks a hand-over that was tried and got no word back (`noEcho`): the agent may well have it, so the title does not say it was not handed over. */
+  const notHandedNotice = (error: unknown) => ({
+    title: (error as { noEcho?: boolean } | null)?.noEcho ? '没听到回音' : `没有交给${adapter.agentName?.() || '助手'}`,
+    description: error instanceof Error ? error.message : String(error),
+  });
+
   const prepareSend = (parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>) => {
     const cap = capability;
     if (!cap || !canSendToAgent()) return null;
@@ -769,14 +783,17 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     const send = prepared?.send ?? ((id: string, options?: CommentSendOptions) => options?.userText || options?.selectionSnapshot || options?.operation ? cap.sendToAgent(id, options) : cap.sendToAgent(id));
     return async (id: string, operation?: string): Promise<boolean> => {
       try {
-        const sent = await writing('send', () => handing(() => send(id, operation ? { ...parts, operation } : parts)));
+        const sent = await writing(sendingKey(id), () => handing(() => send(id, operation ? { ...parts, operation } : parts)));
         if (started === generation) {
           put(sent);
-          notify(handedNotice(sent));
+          // Coda Artifacts: its own card is open (a new comment being written shows instead of it) and its line says the
+          // agent has it: a toast would say the same again, over what the person looks at.
+          const { active, draft } = store.getState();
+          if (active !== id || draft !== null || sent.agent?.how !== 'start') notify(handedNotice(sent));
         }
         return true;
       } catch (error) {
-        if (started === generation) notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
+        if (started === generation) notify(notHandedNotice(error));
         return false;
       }
     };
@@ -1167,13 +1184,14 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           return result;
         };
         try {
-          const result = await writing('send', () => handing(send));
+          const result = await writing(picked.map((thread) => sendingKey(thread.id)), () => handing(send));
           if (started !== generation) return;
-          const split = splitNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.(), result);
+          const left = result.handed.filter(({ thread }) => !wokeFor(result.threads.find((t) => t.id === thread))).length;
+          const split = splitNotice(adapter.agentName?.() || '助手', left, result);
           if (split) notify(split);
           else if (result.sent > 0) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
         } catch (error) {
-          notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
+          notify(notHandedNotice(error));
         }
         return;
       }
@@ -1182,7 +1200,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       // All at once: the host merges what reaches it within a short window into one message, so the agent gets
       // every thread in one turn. One after another, each would wait out the window and arrive (or queue) alone.
       const cap = capability;
-      const results = await writing('send', () => handing(() => Promise.allSettled(open.map((thread) => cap.sendToAgent(thread.id)))));
+      const results = await writing(open.map((thread) => sendingKey(thread.id)), () => handing(() => Promise.allSettled(open.map((thread) => cap.sendToAgent(thread.id)))));
       let first: CommentThread | undefined;
       for (const result of results) {
         if (result.status === 'fulfilled') {

@@ -759,6 +759,28 @@ test('名额：「换它跑」收回最久没点过的那张，点一下只起�
   assert.equal(on(), 'acd');
 });
 
+test('名额：停着的来排不占位子，等着的那张照样拿到；人点了马上给，换成没停的又算新的，换成停着的让出来', async () => {
+  const { slots, pass, on } = slotsWith(1);
+  slots.offer('a', 'a', true);
+  slots.offer('b', 'b');
+  await pass(READY_MS);
+  assert.deepEqual([on(), slots.refused('a', 'a')], ['b', true]);
+  slots.withdraw('b');
+  assert.equal(on(), '', '空着也不自动发给停着的');
+  slots.offer('a', 'a');
+  assert.equal(slots.refused('a'), true, '同一份再报一次，还是停着的');
+  slots.run('a');
+  assert.deepEqual([on(), slots.refused('a'), slots.spend('a', 'a')], ['a', false, true]);
+  slots.offer('c', 'c');
+  await pass(READY_MS);
+  assert.equal(on(), 'a');
+  slots.offer('a', '停着的另一份', true);
+  assert.deepEqual([on(), slots.refused('a')], ['c', true]);
+  slots.withdraw('c');
+  slots.offer('a', '改过的');
+  assert.equal(on(), 'a');
+});
+
 test('点一次「仍要运行」只管那一份内容的那一次起跑：换成另一份也卡死过的，照样先拦下', async (t) => {
   const state = await mkdtemp(join(tmpdir(), 'slots-'));
   t.after(() => rm(state, { recursive: true, force: true }));
@@ -820,7 +842,7 @@ test('随机：名额，同时跑的从不超过上限；有空位时看得见�
     const rand = random(seed).next;
     const most = 1 + Math.floor(rand() * 4);
     const { clock, pass, left } = ticking();
-    const cards = new Map(Array.from('abcdefghij', (id) => [id, { x: rand() * 3000, near: false, key: 1, refused: false, forced: null }]));
+    const cards = new Map(Array.from('abcdefghij', (id) => [id, { x: rand() * 3000, near: false, key: 1, stopped: null, refused: false, forced: null }]));
     let camera = 0;
     let on = new Set();
     let most_ = 0;
@@ -829,7 +851,10 @@ test('随机：名额，同时跑的从不超过上限；有空位时看得见�
     const look = () => {
       for (const [id, card] of cards) {
         const near = Math.abs(card.x - camera) < 700;
-        if (near && !card.near) slots.offer(id, `${id}${card.key}`);
+        if (near && !card.near) {
+          slots.offer(id, `${id}${card.key}`, card.stopped === card.key);
+          card.refused = card.stopped === card.key;
+        }
         if (!near && card.near) {
           slots.withdraw(id);
           Object.assign(card, { refused: false, forced: null });
@@ -850,7 +875,7 @@ test('随机：名额，同时跑的从不超过上限；有空位时看得见�
         look();
       } else if (what < 0.7) {
         const [was, held] = [on.has(id), card.refused];
-        if (card.near) card.refused = false;
+        if (card.near) Object.assign(card, { refused: false, stopped: card.stopped === card.key ? null : card.stopped });
         assert.equal(slots.run(id), card.near, said);
         if (card.near && !was) card.forced = held ? card.key : null;
         if (card.near) assert.ok(on.has(id), `${said}：点了就给`);
@@ -858,12 +883,16 @@ test('随机：名额，同时跑的从不超过上限；有空位时看得见�
       } else if (what < 0.8) slots.touch(id);
       else if (what < 0.9 && card.near) {
         slots.refuse(id, `${id}${card.key}`);
-        Object.assign(card, { refused: true, forced: null });
+        Object.assign(card, { refused: true, forced: null, stopped: rand() < 0.5 ? card.key : card.stopped });
         took = true;
       } else if (card.near) {
-        card.key += 1;
-        card.refused = false;
-        slots.offer(id, `${id}${card.key}`);
+        // 改过，或者改回停着的那一份。
+        card.key = card.stopped !== null && rand() < 0.3 ? card.stopped : card.key + 1;
+        const [same, stopped] = [slots.refused(id, `${id}${card.key}`), card.stopped === card.key];
+        slots.offer(id, `${id}${card.key}`, stopped);
+        card.refused = stopped || same;
+        if (stopped) Object.assign(card, { forced: null });
+        took = stopped;
       }
       // 起跑（或重挂）的时候来问：许可只给点过的那一份，只给一次；名额没了的作废。
       for (const [one, held] of cards) if (!on.has(one)) held.forced = null;
@@ -900,7 +929,7 @@ test('宿主：每次连上都说全部旧了；带纪元以外的「旧了」�
     sent.push([String(url), JSON.parse(body)]);
     return answer.error ? new Response(JSON.stringify(answer), { status: 409 }) : new Response(JSON.stringify(answer));
   };
-  const { capability, take, close } = connectFaces({ id: 'f1', session: 's1', view: 'v1', sees: () => true });
+  const { capability, take, close } = connectFaces({ id: 'f1', session: 's1', view: 'v1', formatOf: () => ({ name: 'html', face: true }) });
   const heard = [];
   const off = capability.onStale((paths) => heard.push(paths));
   take({ type: 'connection', connected: true });

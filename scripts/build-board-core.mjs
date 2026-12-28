@@ -12,6 +12,8 @@
 //    front-matter.mjs 是「开头的元数据块到哪为止」那一条规则：模块、视图、方案的 Worker 都要，所以不放进大的那份。
 //    board-rules.mjs 是元素的大小、角度、能不能转和缩、颜色名这些规则（下面的 RULES）：规整和白板都用这几个函数，方案的现成算法（plugin/lib/proposal/kits/board.mjs）
 //    也问它们。它要跟着现成算法把源码送进 Worker，视图也直接载入，所以另出一份小的，写成一个自带全部内容的函数。
+//    md-headings.mjs 是「Markdown 的标题在第几行、叫什么，`#…` 指哪一处」：模块截文档卡、文档编辑器停到那一处用同一份源码。带着 markdown-it 和它用的几个小库，
+//    白板指着标题时才载入；压缩过，真正进了产物的每个包各附一份许可原文。
 // 5. 接着跑 build-parse5.mjs：模块用的另一份打包代码（HTML 解析器），一起重建、一起核对。
 // 可重复运行，产物逐字节相同。用法：node scripts/build-board-core.mjs
 import { execFileSync } from 'node:child_process';
@@ -111,7 +113,7 @@ export { DRAWING_STYLES } from './${CORE}/schema.ts';
 export { arrowBoundsBox, elementBounds } from './${CORE}/geometry.ts';
 export { indexElementsById } from './${CORE}/arrows/layout.ts';
 export { OUTSIDE_CLAIM_JOIN_PX, claimItemsBounds, claimRectGap, unionClaimBoxes } from './${CORE}/claims.ts';
-export { fragmentLine, fragmentSlug, headingIds } from './packages/protocol/src/link-target.ts';
+export { fragmentLine } from './packages/protocol/src/link-target.ts';
 ${RULES_ENTRY}`);
 
 const banner = `// 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 ${SOURCE_COMMIT}），
@@ -155,6 +157,37 @@ const origin = banner.split('\n').slice(0, 2).join('\n');
   const missing = strangers(output[0].code);
   if (missing.length > 0) throw new Error(`board-rules.ts 里叫着没定义的名字：${missing.join('、')}`);
   await writeFile(join(out, 'board-rules.mjs'), `${origin}\nexport function boardRules() {\n${output[0].code.trim()}\nreturn __rules;\n}\n`);
+}
+// md-headings.mjs：库模式出 ES 模块时不去空白，所以打成一个算出来的值，再把名字导出去。
+{
+  const used = new Set(); // 真有代码进了产物的包
+  const [{ output }] = [await build({
+    configFile: false, root: work, logLevel: 'warn',
+    plugins: [{
+      name: 'used-packages',
+      generateBundle(_, chunks) {
+        for (const { modules = {} } of Object.values(chunks)) {
+          for (const [id, { renderedLength }] of Object.entries(modules)) {
+            const name = renderedLength > 0 && /\/node_modules\/((?:@[^/]+\/)?[^/]+)\/(?!.*\/node_modules\/)/.exec(id)?.[1];
+            if (name) used.add(name);
+          }
+        }
+      },
+    }],
+    build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: join(work, 'packages/editor-kit/src/paper/headings.ts'), formats: ['iife'], name: '__headings', fileName: () => 'headings.js' } },
+  })].flat();
+  const missing = strangers(output[0].code);
+  if (missing.length > 0) throw new Error(`paper/headings.ts 里叫着没定义的名字：${missing.join('、')}`);
+  const rows = [];
+  for (const name of [...used].sort()) {
+    const from = join(work, 'node_modules', name);
+    const { version, license } = JSON.parse(await readFile(join(from, 'package.json'), 'utf8'));
+    const [file, ...others] = (await readdir(from)).filter((one) => /^licen[cs]e/i.test(one));
+    if (!file || others.length > 0) throw new Error(`${name} 的许可原文该是哪一份：${[file, ...others].join('、')}`);
+    await cp(join(from, file), join(out, `${name.replace('/', '__')}__LICENSE`));
+    rows.push(`${name} ${version}（${license}）`);
+  }
+  await writeFile(join(out, 'md-headings.mjs'), `${origin}\n// 内含 ${rows.join('、')}，没有改过，许可原文见同目录的 <包名>__LICENSE。\n${output[0].code.trim()}\nexport const { headingsOf, placeOf } = __headings;\n`);
 }
 await writeFile(join(out, 'page-few.mjs'), `${origin}\nexport const FEW_SCRIPT = ${await scriptOf('inside-few.ts', 'few')};\n`);
 await writeFile(join(out, 'page-tune.mjs'), `${origin}\nexport const TUNE_SCRIPT = ${await scriptOf('inside-tune.ts', 'tune')};\n`);

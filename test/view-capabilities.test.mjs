@@ -27,7 +27,7 @@ test('批注和 Ask 发给外壳选定的会话（target），发的这一页也
   await waitFor(() => sent() === 1, '批注的 deliveries 事件');
   assert.equal(mock.told.at(-1).session, 's2');
   const { agent } = createCapabilities({ db: db.capability, comments: view.capability, id, session: 's1', target: () => target });
-  assert.deepEqual(await agent.send({ text: '排整齐' }), { status: 'delivered' });
+  assert.deepEqual(await agent.send({ text: '排整齐' }), { status: 'queued' });
   await waitFor(() => sent() === 2, 'Ask 的 deliveries 事件');
   assert.equal(mock.told.at(-1).session, 's2');
 });
@@ -78,7 +78,7 @@ test('批注能力接模块：创建存进模块；agent 回复经事件流交�
   await waitFor(() => heard.at(-1)?.[0]?.agent?.status === 'replied', 'agent 的回复');
   assert.deepEqual(heard.at(-1)[0].messages.map((message) => [message.author.kind, message.text]), [['person', '改成红色'], ['agent', '改好了']]);
   const sent = await view.capability.sendToAgent(created.id);
-  assert.deepEqual(sent.agent, { status: 'delivered' });
+  assert.deepEqual(sent.agent, { status: 'delivered', how: 'tell' });
   assert.equal(mock.told.at(-1).session, 's1');
   const missing = await view.capability.reply('t-nothere', '有').then(() => null, (error) => error);
   assert.deepEqual([missing?.name, missing?.code], ['ArtifactError', 'not_found']);
@@ -193,11 +193,11 @@ test('history 无变化的恢复保留 current，别的会话推进版本后恢�
   assert.equal(await textOf(db, 'elements/e3'), '别的会话');
 });
 
-test('agent 能力：可用、不唤醒；Ask Agent 的请求经模块 tell 到这一页的会话', async (t) => {
+test('agent 能力：可用；后端叫不了会话时不唤醒；Ask Agent 的请求经模块 tell 到这一页的会话，它下一轮才读到', async (t) => {
   const { db, id, mock } = await start(t);
   const { agent } = createCapabilities({ db: db.capability, comments: null, id, session: 's1' });
   assert.deepEqual(await agent.status(), { available: true, busy: false, name: '助手', wakesIdle: false });
-  assert.deepEqual(await agent.send({ text: '把三个框排整齐', title: 'Ask agent', context: { ids: ['e3'] }, selectionSnapshot: { big: 'x'.repeat(10) } }, { deliver: 'send' }), { status: 'delivered' });
+  assert.deepEqual(await agent.send({ text: '把三个框排整齐', title: 'Ask agent', context: { ids: ['e3'] }, selectionSnapshot: { big: 'x'.repeat(10) } }, { deliver: 'send' }), { status: 'queued' });
   assert.equal(mock.told.at(-1).session, 's1');
   assert.match(mock.told.at(-1).text, /^\[Coda Artifacts 请求\][\s\S]*把三个框排整齐/);
   const failed = await agent.send({ text: '' });

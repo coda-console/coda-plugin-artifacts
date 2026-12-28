@@ -1,6 +1,6 @@
 // 「白板放一份文件」的测试台：真的模块（plugin/main.mjs）、真的视图和编辑器、照客户端规矩的假隔离框，照检验白板（test/fixtures/formats/）一步步走。
 //   zsh browser.sh node scripts/harness-cards.mjs [--ios] [--webkit-limits]
-//   --only=打开      只跑名字以它开头的步骤
+//   --only=打开,里面   只跑名字以这些开头的步骤
 //   --all            标着「等……」的步骤也跑（拿来试）
 //   --shots <目录>   打开以后、哪一步没过时各存一张图
 //   --fake           不起模块和编辑器，只拿一张假页面核对认记号的那几个助手（cards-hands.mjs）
@@ -29,7 +29,7 @@ const IOS = has('--ios');
 const LIMITS = has('--webkit-limits');
 const ALL = has('--all');
 const SHOTS = has('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
-const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7) ?? '';
+const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7).split(',') ?? [''];
 const HOST = LIMITS ? 'coda-harness.test' : '127.0.0.1';
 const SESSION = 'cards';
 // 检验白板放在子文件夹里，名字带中文和空格。
@@ -147,12 +147,13 @@ async function run() {
 
   // ---- 外壳：宿主页、桥、服务、假隔离框 ----
   const net = { starts: [], blocked: false, streams: new Set(), held: null, opened: [], faces: [] };
-  /** 扣住下一次要卡面的回答；回答 { taken（扣到了）, release() }。 */
-  net.holdFace = () => {
+  /** 扣住下一次 `route` 的回答；回答 { taken（扣到了）, release() }。 */
+  net.hold = (route) => {
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
-    return (net.held = { gate, taken: false, release: () => release() });
+    return (net.held = { route, gate, taken: false, release: () => release() });
   };
+  net.holdFace = () => net.hold(/\/face$/);
   let view = null; // 模块眼里的这一页
   let kept = null;
   let origin;
@@ -176,7 +177,7 @@ async function run() {
     const response = await handler(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, body: sent }), { caller: { local: true }, signal: gone.signal });
     if (/\/face$/.test(route)) net.faces.push(JSON.parse(sent));
     const hold = net.held;
-    if (hold && !hold.taken && /\/face$/.test(route)) {
+    if (hold && !hold.taken && hold.route.test(route)) {
       hold.taken = true;
       await hold.gate;
     }
@@ -394,7 +395,7 @@ async function run() {
   const waiting = [];
   let passed = 0;
   async function step(name, needs, work) {
-    if (!name.startsWith(ONLY)) return;
+    if (!ONLY.some((one) => name.startsWith(one))) return;
     const left = needs.filter((one) => WAITING[one]);
     if (left.length > 0 && !ALL) return void waiting.push(`${name}（${left.map((one) => WAITING[one]).join('；')}）`);
     const began = Date.now();
@@ -818,6 +819,186 @@ async function run() {
       await cards.press(left.id, 'run');
       await cards.state(left.id, ['live'], 20_000);
       await until('同时跑的还是那么多', async () => (await running()).length === LIVE);
+    });
+
+    // ---- 双击网页大卡：人要进去，不管它这时走到哪一步 ----
+    /** 收按键的网页：收到什么键告诉外面一声，带着自己的名字。 */
+    const keyed = (name) => `<!doctype html><meta charset="utf-8"><title>${name}</title><h1>${name}</h1><script>addEventListener('keydown', (event) => parent.postMessage({ sample: '${name} ' + event.key }, '*'))</script>`;
+    const press = async (key) => {
+      for (const type of ['keyDown', 'keyUp']) await tab.call('Input.dispatchKeyEvent', { type, key, code: `Key${key.toUpperCase()}`, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), ...(type === 'keyDown' ? { text: key } : {}) });
+    };
+    const listen = () => ev("(window.__samples = [], window.__listens ??= (addEventListener('message', (event) => event.data?.sample && __samples.push(event.data.sample)), true))");
+    /** 按一个键，进了 `name` 那一张。 */
+    const typesInto = async (name, key) => {
+      await press(key);
+      await until(`按键进了${name}`, () => ev(`window.__samples.includes(${q(`${name} ${key}`)})`), 15_000);
+    };
+    const inFrame = () => ev("document.activeElement?.tagName === 'IFRAME'");
+    /** 摆一块只有这几张网页的板，卡片依次是 p1、p2……；回答它的路径。 */
+    async function pagesBoard(name, pages) {
+      const columns = IOS ? 1 : 3;
+      for (const page of pages) await writeFile(at(`${page}.html`), keyed(page));
+      return boardOf(`${name}.board.json`, pages.map((page, n) => link(`p${n + 1}`, (n % columns) * 340, Math.floor(n / columns) * 260, `${encodeURIComponent(page)}.html`, { w: 320, h: 240 })));
+    }
+
+    await step('候补的网页双击一次：换它跑，露出来键盘就在里面', ['卡'], async () => {
+      const pages = Array.from({ length: LIVE + 1 }, (_, n) => `候补${n + 1}`);
+      await go(await pagesBoard('候补', pages));
+      await listen();
+      const left = await until(`${LIVE} 张在跑、一张静着`, async () => {
+        const all = await cards.cards();
+        const idle = all.filter((one) => one.state === 'still' && one.run);
+        return all.filter((one) => one.state === 'live').length === LIVE && idle.length === 1 && idle[0];
+      }, 30_000);
+      await double(left.id);
+      await cards.state(left.id, ['live'], 20_000);
+      await until('键盘到了框里', inFrame, 15_000);
+      await typesInto(pages[left.id.slice(1) - 1], 'a');
+      await ui.escape();
+    });
+
+    await step('卡面扣着时双击：留在白板上，放行以后跑起来，键盘在里面', ['卡'], async () => {
+      const held = net.holdFace();
+      try {
+        await go(await pagesBoard('扣卡面', ['扣着的']));
+        await listen();
+        await until('扣到卡面的回答', () => held.taken);
+        await double('p1');
+        await sleep(300);
+        assert.deepEqual([await path(), await toast()], [`${DIR}/扣卡面.board.json`, ''], '离开了白板');
+        assert.equal((await cards.card('p1')).state, 'wait');
+        held.release();
+        await cards.state('p1', ['live'], 20_000);
+        await until('键盘到了框里', inFrame, 15_000);
+        await typesInto('扣着的', 'b');
+        assert.equal(await path(), `${DIR}/扣卡面.board.json`);
+        await ui.escape();
+      } finally {
+        held.release();
+        net.held = null;
+      }
+    });
+
+    await step('起跑扣着时双击、回车都算：放行以后键盘在里面', ['卡'], async () => {
+      for (const [name, enter] of [['扣起跑', () => double('p1')], ['扣起跑回车', async () => {
+        await click(await inBox('p1', 160, 200));
+        await tab.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        await tab.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      }]]) {
+        const held = net.hold(/^frames\/start$/);
+        try {
+          await go(await pagesBoard(name, ['慢的']));
+          await listen();
+          await until('扣到起跑的回答', () => held.taken);
+          await enter();
+          await sleep(300);
+          assert.equal(await inFrame(), false);
+          held.release();
+          await cards.state('p1', ['live'], 20_000);
+          await until('键盘到了框里', inFrame, 15_000);
+          await typesInto('慢的', 'c');
+          assert.equal(await path(), `${DIR}/${name}.board.json`);
+          await ui.escape();
+        } finally {
+          held.release();
+          net.held = null;
+        }
+      }
+    });
+
+    await step('双击以后去写批注：露出来也不抢光标', ['卡'], async () => {
+      const held = net.hold(/^frames\/start$/);
+      try {
+        await go(await pagesBoard('写批注', ['等着的']));
+        await listen();
+        await until('扣到起跑的回答', () => held.taken);
+        await double('p1');
+        await ui.pop('say');
+        // 写批注的框在影子里，光标要一层层往里认。
+        const writing = () => ev("(() => { let on = document.activeElement; while (on?.shadowRoot?.activeElement) on = on.shadowRoot.activeElement; return on?.matches('textarea') ? on.value : on?.isContentEditable ? on.textContent : null; })()");
+        await until('光标在写批注的地方', async () => (await writing()) === '');
+        held.release();
+        await cards.state('p1', ['live'], 20_000);
+        await sleep(300);
+        await tab.call('Input.insertText', { text: '看这里' });
+        assert.equal(await writing(), '看这里');
+        assert.deepEqual(await ev('window.__samples'), []);
+        await ui.escape();
+      } finally {
+        held.release();
+        net.held = null;
+      }
+    });
+
+    await step('双击以后卡面说读不了：不离开白板，再双击一次才去开', ['卡'], async () => {
+      const board = await pagesBoard('读不了', ['没了的']);
+      await rm(at('没了的.html'));
+      const held = net.holdFace();
+      try {
+        await go(board);
+        await until('扣到卡面的回答', () => held.taken);
+        await double('p1');
+        held.release();
+        assert.match((await cards.state('p1', ['none'])).why, /没有这个文件/);
+        await sleep(800);
+        assert.deepEqual([await path(), await toast()], [`${DIR}/读不了.board.json`, ''], '迟到地去开了链接');
+        await double('p1');
+        await until('这回去开了，说打不开', toast);
+      } finally {
+        held.release();
+        net.held = null;
+      }
+    });
+
+    await step('停下的网页划走再回来：不占名额，别的都跑着；点「重新运行」、按回车都跑得起来', ['卡'], async () => {
+      const others = Array.from({ length: LIVE }, (_, n) => `别的${n + 1}`);
+      const board = await pagesBoard('停下的', ['抢键盘', ...others]);
+      // 在它里面按一下 g，它就开始反复把键盘要回去（人没动过手的网页，浏览器不让它抢）。
+      await writeFile(at('抢键盘.html'), `${keyed('抢键盘')}<input id="i"><script>addEventListener('keydown', (event) => event.key === 'g' && setInterval(() => { window.focus(); i.focus(); }, 120))</script>`);
+      await go(board);
+      const stopped = () => ev(`Boolean(document.querySelector('[data-wb-id="p1"] .pf-stopped'))`);
+      const running = async () => (await cards.cards()).filter((one) => one.state === 'live').map((one) => one.id).sort();
+      const allRun = () => until(`别的 ${LIVE} 张都在跑`, async () => q(await running()) === q(others.map((_, n) => `p${n + 2}`)), 30_000);
+      /** 点进去再出来，等它抢到被停。在跑、在等名额都一样：双击就进（iPhone 上头一张和末一张离中间一样远，谁先跑不一定）。 */
+      const provoke = async () => {
+        await double('p1');
+        await until('键盘到了框里', inFrame, 20_000);
+        await listen();
+        await typesInto('抢键盘', 'g');
+        await ui.escape();
+        await until('抢了几次被停下', stopped, 20_000);
+      };
+      await provoke();
+      await allRun();
+      const wheel = (deltaX) => tab.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 6, y: 300, deltaX, deltaY: 0 });
+      await wheel(6000);
+      await until('都划走了，也收了', async () => (await ev(`document.querySelectorAll('[data-wb-card-in] iframe').length`)) === 0 && (await running()).length === 0);
+      await sleep(1300); // 离开满一秒才算走（near.ts 的 LEAVE_MS）
+      await wheel(-6000);
+      await settled();
+      await corners();
+      await until('回来还是停着的', stopped);
+      await allRun();
+      assert.equal(await ev(`document.querySelector('[data-wb-id="p1"] .wb-file-foot')?.textContent ?? ''`), '', '停下的卡上又多说一句');
+      await inBox('p1', 160, 120);
+      await cards.tap('[data-wb-id="p1"] .pf-again');
+      await provoke();
+      await allRun();
+      // 框在另一个进程里抢着键盘时被拆掉，Chrome 偶尔还把按键派给它，页面这边怎么点都收不到（二十来次里一次）；借别的框过一下才认回来。
+      // 客户端里框和页面在同一个进程，没有这回事。
+      await ev(`(async () => {
+        const turn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        document.querySelector('[data-wb-id="p2"] iframe').focus();
+        await turn();
+        document.querySelector('.wb-surface').focus();
+        await turn();
+        return true;
+      })()`);
+      await click(await inBox('p1', 160, 225));
+      await tab.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await tab.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await cards.state('p1', ['live'], 20_000);
+      assert.equal(await path(), `${DIR}/停下的.board.json`, '去开链接了');
     });
 
     await step('断线时改了文件，连回来卡片是新的', ['卡'], async () => {

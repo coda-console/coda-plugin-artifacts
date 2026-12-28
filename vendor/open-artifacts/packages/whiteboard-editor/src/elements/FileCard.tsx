@@ -12,11 +12,11 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ExternalLink } from 'lucide-react';
 import { createLife, loadPicture, RUNS, stageIn, type Life, type Look } from '@openartifactsai/editor-kit/face';
-import { PageFrame, WHY, type NotRunning, type StopReason } from '@openartifactsai/editor-kit/frame';
+import { PageFrame, WHY, type StopReason } from '@openartifactsai/editor-kit/frame';
 import { pageClock } from '@openartifactsai/editor-kit/frame/start';
 import { linkCardFace, linkSize, type BoardElement, type ElementId, type LinkElement } from '@openartifactsai/whiteboard-core';
 import { announce } from '../services/announce.ts';
-import { fileCards, iconOf, placeOf, runCard } from '../services/file-card.ts';
+import { cardInside, fileCards, iconOf, placeOf, runCard, runsHere, type Inside } from '../services/file-card.ts';
 import { openInBrowser, openLink } from '../services/link-card.ts';
 import { useBoardRecovery } from '../services/load-recovery.ts';
 import { useSlots } from '../services/live-slots.ts';
@@ -67,7 +67,7 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
   const life = useRef<Life | null>(null);
   const [near, setNear] = useState(false);
   const [look, setLook] = useState<Look>({ state: 'wait' });
-  const [up, setUp] = useState(false);
+  const [how, setHow] = useState<Inside['how']>();
   const place = useMemo(() => placeOf(href), [href]);
   const name = linkCardFace(element, NO_ELEMENTS).title;
   const plain = narrow || old || paused;
@@ -92,12 +92,16 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
   const runs = run !== undefined;
   useEffect(() => (runs ? () => fileCards()?.slots.withdraw(id) : undefined), [id, runs]);
   useEffect(() => {
-    if (run !== undefined) fileCards()?.slots.offer(id, run);
+    if (run !== undefined) fileCards()?.slots.offer(id, run, embedStopFor(useEmbedStops.getState().stops, id, run) !== undefined);
   }, [id, run]);
   useEffect(() => {
     if (live && runs) fileCards()?.slots.touch(id);
   }, [id, live, runs]);
-  const state = page && up ? 'live' : look.state;
+  // Told after the offer above: going into the card asks for its slot. A page whose look is on its way can be asked for too.
+  const coming = near && !plain && look.state === 'wait' && place !== undefined && runsHere(place);
+  useEffect(() => cardInside(id, run !== undefined ? { key: run, how } : coming ? {} : null), [id, run, how, coming]);
+  useEffect(() => () => cardInside(id, null), [id]);
+  const state = page && how === 'up' ? 'live' : look.state;
   const style: ViewStyle = { left: element.x, top: element.y, width: w, height: h };
   return (
     <div
@@ -124,7 +128,7 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
         )}
       </div>
       <div ref={inside} className="wb-file-in" data-wb-card-in="">
-        {page ? <PageInside key={page.run?.ticket ?? page.rev} card={element} page={page} name={name} scheme={scheme} size={{ width: w, height: h }} onUp={setUp} /> : null}
+        {page ? <PageInside key={page.run?.ticket ?? page.rev} card={element} page={page} name={name} scheme={scheme} size={{ width: w, height: h }} onHow={setHow} /> : null}
       </div>
       {look.state === 'none' ? (
         <div className="wb-file-why" data-wb-card-why="">
@@ -138,13 +142,14 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
 });
 
 /** A page in its card: a still picture, running when it has a slot. A new ticket makes a new one of these. */
-function PageInside({ card, page, name, scheme, size, onUp }: {
+function PageInside({ card, page, name, scheme, size, onHow }: {
   card: LinkElement;
   page: NonNullable<Look['page']>;
   name: string;
   scheme: unknown;
   size: { width: number; height: number };
-  onUp: (up: boolean) => void;
+  /** How running it goes; `undefined` when it is taken away. */
+  onHow: (how: Inside['how']) => void;
 }) {
   const { id } = card;
   const { html } = page.data as { html: string | null };
@@ -152,17 +157,17 @@ function PageInside({ card, page, name, scheme, size, onUp }: {
   const mine = useSlots((state) => state.slots.has(id));
   const stopped = useEmbedStops((state) => embedStopFor(state.stops, id, key));
   const keyboard = useMemo(() => keyboardOf(id), [id]);
-  const [how, setHow] = useState<'up' | NotRunning | undefined>();
+  const [how, setHow] = useState<Inside['how']>();
   const slots = fileCards()?.slots;
   const [held, setHeld] = useState(() => slots?.refused(id, key) ?? false);
 
   useEffect(() => {
-    onUp(how === 'up');
+    onHow(how);
     if (how === 'held') {
       setHeld(true);
       slots?.refuse(id, key);
     } else if (how === 'update' || how === 'no') slots?.unlimited();
-    return () => onUp(false);
+    return () => onHow(undefined);
   }, [how]);
   useEffect(() => {
     if (mine) setHeld(false);
@@ -178,7 +183,8 @@ function PageInside({ card, page, name, scheme, size, onUp }: {
     runCard(id);
   };
   const waits = !mine && stopped === undefined && ticket !== '';
-  const words = held ? WHY.held : html === null && how !== 'up' ? '这份网页比较长，跑起来才看得到' : undefined;
+  // Stopped says so itself, and why.
+  const words = held && stopped === undefined ? WHY.held : html === null && how !== 'up' ? '这份网页比较长，跑起来才看得到' : undefined;
   return (
     <>
       <PageFrame

@@ -1,7 +1,7 @@
 // 格式适配器的登记：按扩展名找文件的格式。缓冲层只经适配器处理格式。
 //
 // 一个适配器（见 formats/board.mjs）：
-// - name、extensions（登记的扩展名）、labels（报错用的叫法：file、entity、persistedPaths）；
+// - name、extensions（登记的扩展名）、labels（给人看的叫法：file、entity、persistedPaths；whole 是指着整份的批注怎么叫，和批注列表里写的一样）；
 // - live（可选）：能把值推到运行中的画面上（tuning.mjs）；
 // - limits：{ entities（实体个数上限，超了不写回）, documentBytes（一个文档的 JSON 字节上限） }；
 // - unwritable（可选）：每个文档都收得下、合起来却读不回来的，说给人看的原因（半句，buffer.mjs 的 unwritableReason 接着说）；

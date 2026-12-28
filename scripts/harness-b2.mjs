@@ -237,7 +237,7 @@ export async function b2Checks(h) {
     await h.mouseClick(await h.deepCenter('[data-comments-send-all]'));
     await until('提示出现', async () => (await toastText()).includes('没有交给'));
     const text = await toastText();
-    if (NOTE_WORDS.test(text) || !text.includes('可以再点一次')) throw new Error(`失败提示不对：${text}`);
+    if (NOTE_WORDS.test(text) || !text.includes('这个会话归档了，换一个')) throw new Error(`失败提示不对：${text}`);
     if (await disabled()) throw new Error('失败之后按钮应仍可点');
     if ((await h.comments.thread(fileId, failing.id)).agent) throw new Error('没送到，线程却记成了已交出');
     h.setTell({ told: true });

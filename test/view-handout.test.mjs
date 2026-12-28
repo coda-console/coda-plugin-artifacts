@@ -77,8 +77,7 @@ test('全部发给助手：没送到时批注不丢（仍待交），报一句�
   const [a, b] = [await personThread(env, 'e3'), await personThread(env, 'e4')];
   const view = await page(env);
   await assert.rejects(view.capability.handout.send(), (error) => {
-    assert.match(error.message, /没送到会话/);
-    assert.match(error.message, /可以再点一次/);
+    assert.equal(error.message, '这个会话归档了，换一个。');
     assert.doesNotMatch(error.message, /队列|信的|条目|轮次|ifMatch/);
     return true;
   });
@@ -120,7 +119,7 @@ test('交出失败的话：不同的错误各有一句人看得懂的话，不�
   ];
   for (const text of said) assert.doesNotMatch(text, /队列|信的|条目|轮次|ifMatch|线程/, text);
   assert.match(said[0], /分批/);
-  assert.match(said[2], /会话已归档/);
+  assert.match(said[2], /归档了，换一个/);
   assert.equal(new Set(said).size >= 4, true);
 });
 
@@ -189,30 +188,30 @@ test('全部发给助手：有一个会话送不到：提示写明几条没送�
   let down = true;
   const { env, view, editor, notices, marked } = await twoWays(t, { tell: (session) => { if (session === 's3' && down) throw new Error('暂时不通'); return { told: true }; } });
   await editor.sendAllToAgent();
-  assert.deepEqual(notices, [{ title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手。没送到的可以再点一次。' }]);
+  assert.deepEqual(notices, [{ title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手，它下一轮会读到。没送到的可以再点一次。' }]);
   await waitFor(() => view.capability.handout.ready().join() === marked.id, '只剩没送到的那条');
   down = false;
   const before = env.mock.told.length;
   await editor.sendAllToAgent();
   assert.deepEqual(env.mock.told.slice(before).map((one) => one.session), ['s3']);
-  assert.deepEqual(notices[1], { title: '已发给助手' });
+  assert.deepEqual(notices[1], { title: '已发给助手', description: '它下一轮会读到。' });
 });
 
 test('全部发给助手：几条去了不同会话：提示说分给了几个，不只让人去其中一个', async (t) => {
-  const { env, editor, notices } = await twoWays(t, { agentWakesIdle: false });
+  const { env, editor, notices } = await twoWays(t, { agentWakesIdle: true });
   await editor.sendAllToAgent();
   assert.deepEqual(env.mock.told.map((one) => one.session).sort(), ['s2', 's3']);
-  assert.deepEqual(notices, [{ title: '已发给助手', description: '分给了 2 个会话，到各个会话里说一句话，助手才会读到。' }]);
+  assert.deepEqual(notices, [{ title: '已发给助手', description: '分给了 2 个会话，各自下一轮会读到。' }]);
 });
 
-test('全部发给助手的提示：有没送到的，送到的那些去了几个会话、要不要去说一句话照样说', () => {
+test('全部发给助手的提示：有没送到的，送到的那些去了几个会话、几条要等下一轮照样说', () => {
   const missed = [{ reason: '暂时不通' }];
-  const said = (wakesIdle, result) => splitNotice('助手', wakesIdle, result);
-  assert.deepEqual(said(false, { sent: 2, undelivered: missed, sessions: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，分给了 2 个会话，到各个会话里说一句话，助手才会读到。没送到的可以再点一次。' });
-  assert.deepEqual(said(undefined, { sent: 2, undelivered: missed, sessions: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，分给了 2 个会话。没送到的可以再点一次。' });
-  assert.deepEqual(said(false, { sent: 2, undelivered: missed }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，到会话里说一句话，助手才会读到。没送到的可以再点一次。' });
-  assert.deepEqual(said(false, { sent: 0, undelivered: missed }), { title: '有 1 条没送到', description: '原因：暂时不通。没送到的可以再点一次。' });
-  assert.equal(said(false, { sent: 2 }), null, '一个会话、都送到了：用平常那句');
+  const said = (left, result) => splitNotice('助手', left, result);
+  assert.deepEqual(said(2, { sent: 2, undelivered: missed, sessions: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，分给了 2 个会话，各自下一轮会读到。没送到的可以再点一次。' });
+  assert.deepEqual(said(0, { sent: 2, undelivered: missed, sessions: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，分给了 2 个会话。没送到的可以再点一次。' });
+  assert.deepEqual(said(1, { sent: 2, undelivered: missed }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，其中 1 条它下一轮会读到。没送到的可以再点一次。' });
+  assert.deepEqual(said(0, { sent: 0, undelivered: missed }), { title: '有 1 条没送到', description: '原因：暂时不通。没送到的可以再点一次。' });
+  assert.equal(said(2, { sent: 2 }), null, '一个会话、都送到了：用平常那句');
 });
 
 
@@ -231,16 +230,16 @@ test('全部发给助手：有送到了没记上的：提示说再点只补记�
   release();
   await sending;
   chmodSync(dir, 0o700);
-  assert.deepEqual(notices, [{ title: '有 1 条没记上', description: '其余 1 条已发给助手。有 1 条送到了但没记上，再点一次只补记，不会重发。' }]);
+  assert.deepEqual(notices, [{ title: '有 1 条没记上', description: '其余 1 条已发给助手，它下一轮会读到。有 1 条送到了但没记上，再点一次只补记，不会重发。' }]);
   await waitFor(() => view.capability.handout.ready().join() === marked.id, '只剩没记上的那条');
   await editor.sendAllToAgent();
   assert.equal(env.mock.told.length, 2);
-  assert.deepEqual(notices[1], { title: '已发给助手' });
+  assert.deepEqual(notices[1], { title: '已发给助手', description: '它下一轮会读到。' });
 });
 
 test('全部发给助手的提示：没送到的、没记上的、发出去的各说各的', () => {
   const missed = [{ reason: '暂时不通' }];
-  assert.deepEqual(splitNotice('助手', undefined, { sent: 1, undelivered: missed, unrecorded: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手。没送到的可以再点一次。有 2 条送到了但没记上，再点一次只补记，不会重发。' });
-  assert.deepEqual(splitNotice('助手', false, { sent: 2, unrecorded: 1, sessions: 2 }), { title: '有 1 条没记上', description: '其余 2 条已发给助手，分给了 2 个会话，到各个会话里说一句话，助手才会读到。有 1 条送到了但没记上，再点一次只补记，不会重发。' });
-  assert.deepEqual(splitNotice('助手', undefined, { sent: 0, unrecorded: 1 }), { title: '有 1 条没记上', description: '有 1 条送到了但没记上，再点一次只补记，不会重发。' });
+  assert.deepEqual(splitNotice('助手', 0, { sent: 1, undelivered: missed, unrecorded: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手。没送到的可以再点一次。有 2 条送到了但没记上，再点一次只补记，不会重发。' });
+  assert.deepEqual(splitNotice('助手', 2, { sent: 2, unrecorded: 1, sessions: 2 }), { title: '有 1 条没记上', description: '其余 2 条已发给助手，分给了 2 个会话，各自下一轮会读到。有 1 条送到了但没记上，再点一次只补记，不会重发。' });
+  assert.deepEqual(splitNotice('助手', 0, { sent: 0, unrecorded: 1 }), { title: '有 1 条没记上', description: '有 1 条送到了但没记上，再点一次只补记，不会重发。' });
 });

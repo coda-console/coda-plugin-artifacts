@@ -479,7 +479,9 @@ test('各处显示什么：线程底下那一行、全部批注的两段、发�
   assert.deepEqual(line({}, { unsent: true }), { text: '先记下了，还没发给助手', action: 'send' });
   assert.equal(line({}, { unsent: true, sendable: false }), null);
   assert.deepEqual(line({ agent: { status: 'pending' } }, {}), { text: '等着' });
-  assert.deepEqual(line({ agent: { status: 'delivered' } }, {}), { text: '处理中…' });
+  assert.deepEqual(line({ agent: { status: 'delivered' } }, {}), { text: '等着' }, '没有证据不说在做');
+  assert.deepEqual(line({ agent: { status: 'delivered', how: 'start' } }, {}), { text: '交给它了' });
+  assert.deepEqual(line({ agent: { status: 'delivered', how: 'tell' } }, {}), { text: '它下一轮会读到' });
   assert.deepEqual(line({ agent: { status: 'delivered', drafted: true } }, {}), { text: '写了草稿' });
   assert.deepEqual(line({ agent: { status: 'pending' } }, { delivery: { ok: true, text: '已送到' } }), { text: '已送到' });
   assert.deepEqual(line({ agent: { status: 'pending' } }, { delivery: { ok: false, text: '没送到：原因' } }), { text: '没送到：原因', action: 'retry' });
@@ -503,13 +505,18 @@ test('各处显示什么：线程底下那一行、全部批注的两段、发�
   assert.equal(recipientRows({ options: [recipients.options[0]], chosen: 's1', listed: false, reason: '连不上' }).reason, '别的会话没列出来：连不上');
 });
 
-test('送达那一行：处理中、送到本会话或别的会话、没送到写原因', () => {
+test('送达那一行：照这一次怎么交的写；读到了、有版本了才说在做；没交成的四种', () => {
   const names = { session: 's1', label: (id) => `会话 ${id}` };
-  assert.deepEqual(deliveryNote(null, 'processing', names), { ok: true, text: '处理中…' });
+  assert.deepEqual(deliveryNote(null, 'processing', names), { ok: true, text: '在做' });
+  assert.deepEqual(deliveryNote({ to: 's1', result: 'told', how: 'start' }, 'read', names), { ok: true, text: '在做' });
   assert.equal(deliveryNote(null, undefined, names), null);
-  assert.deepEqual(deliveryNote({ to: 's1', result: 'told' }, undefined, names), { ok: true, text: '已送到，你在聊天里说一句话，助手就会读到' });
-  assert.deepEqual(deliveryNote({ to: 's2', result: 'told' }, undefined, names), { ok: true, text: '已送到「会话 s2」，你在那边说一句话，助手就会读到' });
-  assert.deepEqual(deliveryNote({ to: 's2', result: 'not_told' }, undefined, names), { ok: false, text: '没送到「会话 s2」：会话已归档' });
+  assert.deepEqual(deliveryNote({ to: 's1', result: 'told' }, undefined, names), { ok: true, text: '它下一轮会读到' });
+  assert.deepEqual(deliveryNote({ to: 's1', result: 'told', how: 'start' }, 'delivered', names), { ok: true, text: '交给它了' });
+  assert.deepEqual(deliveryNote({ to: 's2', result: 'told', how: 'start' }, 'delivered', names), { ok: true, text: '交给「会话 s2」了' });
+  assert.deepEqual(deliveryNote({ to: 's1', result: 'unknown', message: '没有回音' }, undefined, names), { ok: false, text: '没听到回音，先记下了' });
+  assert.deepEqual(deliveryNote({ to: 's1', result: 'not_told' }, undefined, names), { ok: false, text: '这个会话归档了，换一个' });
+  assert.deepEqual(deliveryNote({ to: 's2', result: 'told' }, undefined, names), { ok: true, text: '「会话 s2」下一轮会读到' });
+  assert.deepEqual(deliveryNote({ to: 's2', result: 'not_told' }, undefined, names), { ok: false, text: '「会话 s2」归档了，换一个' });
   assert.deepEqual(deliveryNote({ to: 's1', result: 'failed', message: '查不到工作目录' }, undefined, names), { ok: false, text: '没送到：查不到工作目录' });
 });
 
@@ -527,7 +534,7 @@ test('批注能力说得出每条交出去后送到没有：交了、没送到�
   await view.capability.list();
   await view.capability.sendToAgent(created.id);
   await waitFor(() => notes[created.id]?.ok === true, '送到了');
-  assert.match(notes[created.id].text, /^已送到/);
+  assert.match(notes[created.id].text, /下一轮会读到$/);
   mock.threads.s3 = new Error('查不到工作目录');
   target = 's3';
   await view.capability.reply(created.id, '再看看');

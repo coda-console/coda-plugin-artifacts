@@ -1279,7 +1279,8 @@
           }
         ],
         "agent": {
-          "status": "delivered"
+          "status": "delivered",
+          "how": "tell"
         }
       }
     }
@@ -1335,7 +1336,8 @@
             }
           ],
           "agent": {
-            "status": "delivered"
+            "status": "delivered",
+            "how": "tell"
           }
         }
       ]

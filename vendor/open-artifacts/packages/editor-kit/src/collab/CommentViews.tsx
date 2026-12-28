@@ -32,7 +32,7 @@ import { openMessageCount, queuedNote, type CommentsController, type Draft } fro
 import { CARD_WIDTH, commentListRoom } from './comment-layout.ts';
 import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
-import { sendingTo, threadLine, unsentThreads } from './talk.ts';
+import { LEFT, sendingTo, threadLine, unsentThreads } from './talk.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
 import { BESIDE_SIDES, choosePinSide, screenBox, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
 
@@ -1062,6 +1062,19 @@ function ThreadHead({ id, where, wrap, children }: { id: string; where: string; 
 
 const CloseButton = ({ onClick }: { onClick(): void }): ReactNode => <Button variant="ghost" iconOnly aria-label="关闭" data-cds-part="close" icon={<Icon name="X" size="sm" />} onClick={onClick} />;
 
+/**
+ * Coda Artifacts: where the thread stands, read out when it changes (a hand-over from the open card has no toast). A
+ * status that arrives with its words in it is not read: it comes in empty and gets them a frame later.
+ */
+function StatusWords({ text }: { text: string }): ReactNode {
+  const [there, setThere] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setThere(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return <span role="status">{there ? text : '\u00a0'}</span>;
+}
+
 function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose }: ThreadCardProps<A>): ReactNode {
   const [confirming, setConfirming] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -1091,6 +1104,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   const notes = comments.adapter.useNotes?.(thread) ?? [];
   const titles = comments.adapter.useTitles?.();
   const line = threadLine(thread, {
+    handing: writing.includes(`send:${thread.id}`),
     unsent: unsentThreads([thread], handoutReady, comments.canSendThread).length > 0,
     delivery,
     sendable,
@@ -1154,7 +1168,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
           {choice}
         </button>
       ))}
-      {answer === undefined && !handled && commenting && sendable ? <span className="cds-talk-choices-note">点一个或打字就交给提问的会话，它下一轮开始时读到。</span> : null}
+      {answer === undefined && !handled && commenting && sendable ? <span className="cds-talk-choices-note">{`点一个或打字就交给提问的会话${agent.wakesIdle === false ? `，${LEFT}` : ''}。`}</span> : null}
     </div>
   ) : null;
 
@@ -1178,9 +1192,9 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
             </div>
             {line && lined === message.id ? (
               <div className="cds-talk-meta" data-comment-status="">
-                <span>{line.text}</span>
+                <StatusWords text={line.text} />
                 {line.action ? (
-                  <button type="button" className="cds-talk-link" data-comment-send="" disabled={writing.includes('send')} onClick={() => void comments.sendToAgent(thread.id)}>
+                  <button type="button" className="cds-talk-link" data-comment-send="" onClick={() => void comments.sendToAgent(thread.id)}>
                     {line.action === 'retry' ? '再试一次' : `发给${agent.name}`}
                   </button>
                 ) : null}
