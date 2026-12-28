@@ -596,7 +596,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /frames/start` | `{ file, card?, face?, version?, run, turn, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页（不带 `card` 是整个文件），手里那份的指纹是 `key`（看旧版本时带 `version`）；`turn` 是这一页说到第几句，`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问；`{ go: false, late: true }` 这一句晚到了，后面的已经记下，什么也没动 |
+| `POST /frames/start` | `{ file, card?, face?, version?, run, turn, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页（不带 `card` 是整个文件），手里那份的指纹是 `key`（看旧版本时带 `version`）；`turn` 是这一页说到第几句，`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒（最多 500）再问，别的页已经载入、只是还在观察的不用等；`{ go: false, late: true }` 这一句晚到了，后面的已经记下，什么也没动 |
 | `POST /frames/watch` | `{ run, turn, watching }`：现在在观察哪几张，空的就是划掉 | `{}`，晚到了也是，不写 |
 | `POST /frames/pulse` | `{ run }`：观察期间每 0.7 秒报一声到，只记在内存里 | `{}` |
 | `GET /frames/hold/<run>` | 起跑到稳定之间一直挂着 | 一直不结束的流。断开时 2 秒内报过到的算好好关掉，划掉；没有的算卡死 |
@@ -605,7 +605,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `GET /files/<编号>/page/<指纹或版本>/index.html` | 整个文件就是网页的，框来取 | 同上，内容见下「整页打开的网页」 |
 | `GET /files/<编号>/page/<指纹或版本>/<别的路径>` | 框里的网页要它旁边的文件 | `readBeside` 给的（第 10 节），不给的一律 404 |
 
-- `POST /frames/start` 不带 `file` 的只记账：`{ run, turn, key, each?, watching?, force? }` → 记到了答 `{ go: true }`，没有 `path`；其余回答照上表，没有 `changed`，`wait` 最多 1000（图画完半秒就划掉，不用等到算它卡死）。给要跑的东西在页面自己手里、也可能把页面卡死的用：文档里、白板的文档大卡里的图（Mermaid 在页面那条线上算，停不下来）。经视图的 `starts` 能力（`capabilities/frames.mjs` 的 `connectStarts`），只有 `start`、`watch`、`pulse`、`hold`，没有开框，所以没有隔离框的老客户端也有。几张图一起画时，`each` 是它们各自源码的指纹（最多 200 个，不能是空的），`key` 只是这一笔的名字：卡死了几张都记成卡过，下次碰到其中哪一张都先不画，页面再一张一张分开问，没卡过的照画。不给 `each` 就是只有 `key` 自己。认每张图自己的，所以卡片只露出文档的一截，和整页打开的也对得上。`cards.json` 里和网页的记在一起，规矩一样。
+- `POST /frames/start` 不带 `file` 的只记账：`{ run, turn, key, each?, watching?, force? }` → 记到了答 `{ go: true }`，没有 `path`；其余回答照上表，没有 `changed`。给要跑的东西在页面自己手里、也可能把页面卡死的用：文档里、白板的文档大卡里的图（Mermaid 在页面那条线上算，停不下来）。经视图的 `starts` 能力（`capabilities/frames.mjs` 的 `connectStarts`），只有 `start`、`watch`、`pulse`、`hold`，没有开框，所以没有隔离框的老客户端也有。几张图一起画时，`each` 是它们各自源码的指纹（最多 200 个，不能是空的），`key` 只是这一笔的名字：卡死了几张都记成卡过，下次碰到其中哪一张都先不画，页面再一张一张分开问，没卡过的照画。不给 `each` 就是只有 `key` 自己。认每张图自己的，所以卡片只露出文档的一截，和整页打开的也对得上。`cards.json` 里和网页的记在一起，规矩一样。
 - 网页所在的文件夹客户端都放给框里的网页问，所以这个文件夹里除了这一份什么都没有，`…/cards/` 下面别的地址一律 404。
 - 给出去的那一份是文件里的原文加一段引导脚本（`editor-kit/src/frame/boot.ts`，经 `lib/oa` 打包给模块用），放在网页自己的第一样东西前面，跟着一句去掉边距的样式；没写 doctype 的补一个，免得掉进怪异模式。文件不动。
 - 网页存下的状态、这一次的编号，页面写在框的 `name` 上，引导脚本一开始读走、清掉。
