@@ -691,3 +691,17 @@ test('重开清理有写入意图的临时文件，以及到期的孤儿，不�
   assert.deepEqual(await readdir(made), []);
   assert.deepEqual(await env.disk(), env.first);
 });
+
+test('取原料时暂时读不到，原料恢复后能写回同一版', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  const piece = join(fileDir(env.state, env.id), 'matter', sha256(env.first));
+  const saved = await readFile(piece);
+  await writeFile(piece, '原料暂时损坏');
+  await flush(env);
+  assert.equal(await env.problem(), 'write_failed');
+  assert.deepEqual(await env.disk(), env.first);
+  await writeFile(piece, saved);
+  await flush(env);
+  await isPaintingOf(env, 2);
+});

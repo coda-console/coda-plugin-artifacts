@@ -479,7 +479,8 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         job.signal.throwIfAborted();
         const source = async (key) => {
           const held = await matter.hold(this.id, key);
-          if (held === null) throw Object.assign(new BufferError('bad_file', `原料不在了，或者坏了：${key}`), { final: true });
+          // 原料在出图前可能被修好，保留重试。算图进程报告的 final 仍由 finish 遵守。
+          if (held === null) throw new BufferError('bad_file', `原料不在了，或者坏了：${key}`);
           return held.path;
         };
         made = await this.format.render(job.documents, { to, source, signal: job.signal });
