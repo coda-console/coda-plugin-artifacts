@@ -142,11 +142,17 @@ export function problemOf(path, data) {
   if ((data.kind === 'photo') !== (path === 'layers/photo')) return data.kind === 'photo' ? '原图只有一层，编号是 photo' : '编号 photo 只给原图用';
 }
 
-/** 合起来对不对：一份 canvas、一层原图，两边说的是同一张，不超过 100 层。 */
-export function problemOfAll(documents) {
+/** 底子对不对：一份 canvas、一层原图，两边说的是同一张。 */
+export function problemOfBase(documents) {
   const base = documents.get('canvas'), photo = documents.get('layers/photo');
   if (!base || !photo) return '缺画布或原图';
   if (photo.px !== base.src) return '画布和原图说的不是同一张图';
+}
+
+/** 合起来对不对：底子对，不超过 100 层。 */
+export function problemOfAll(documents) {
+  const wrong = problemOfBase(documents);
+  if (wrong) return wrong;
   if ([...documents.keys()].filter((path) => path.startsWith('layers/')).length > LIMITS.layers) return `最多 ${LIMITS.layers} 层`;
 }
 
@@ -304,4 +310,19 @@ export function boxOf(documents, id, sizeOf) {
 export function outOf({ w, h }, [x, y, bw, bh]) {
   if (x >= w || y >= h || x + bw <= 0 || y + bh <= 0) return 'all';
   if (x < 0 || y < 0 || x + bw > w || y + bh > h) return 'part';
+}
+
+/** 小图和字合起来有几张整图那么大，估内存用。字按最宽最高算。 */
+export function layersIn(documents) {
+  const { w, h } = documents.get('canvas');
+  let area = 0;
+  for (const [path, layer] of documents) {
+    if (!path.startsWith('layers/') || layer.hidden) continue;
+    if (layer.kind === 'picture') area += Math.max(layer.of[0] * layer.of[1], layer.size[0] * layer.size[1]);
+    if (layer.kind === 'text') {
+      const { t, size, line } = layer.text, rows = t.split('\n');
+      area += Math.min(LIMITS.pixels, Math.max(...rows.map((row) => row.length)) * size * rows.length * size * line);
+    }
+  }
+  return area / (w * h);
 }

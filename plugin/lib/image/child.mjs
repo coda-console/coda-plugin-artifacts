@@ -11,7 +11,7 @@ import { Worker } from 'node:worker_threads';
 import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
 import { CELL, render } from './core.mjs';
-import { LIMITS, layersOf, scene, shown } from './doc.mjs';
+import { LIMITS, layersIn, layersOf, scene, shown } from './doc.mjs';
 import { open, save } from './file.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, convert as recolor, SRGB } from './icc.mjs';
@@ -128,21 +128,6 @@ async function paint([doc, get], [x, y, w, h], progress = () => {}) {
 function pngOf({ w, h, data }, { icc, profile }) {
   if (icc) return make({ w, h, data }, { icc: colored(icc) });
   return make({ w, h, data: profile ? recolor(data, profile, SRGB) : data });
-}
-
-/** 那几层合起来有几张整图那么大，估内存用。字按最宽最高算。 */
-function layersIn(documents) {
-  const { w, h } = documents.get('canvas');
-  let area = 0;
-  for (const layer of layersOf(documents)) {
-    if (layer.hidden) continue;
-    if (layer.kind === 'picture') area += Math.max(layer.of[0] * layer.of[1], layer.size[0] * layer.size[1]);
-    if (layer.kind === 'text') {
-      const { t, size, line } = layer.text, rows = t.split('\n');
-      area += Math.min(LIMITS.pixels, Math.max(...rows.map((row) => row.length)) * size * rows.length * size * line);
-    }
-  }
-  return area / (w * h);
 }
 
 // ---- 几样活 ----
