@@ -78,6 +78,7 @@ test('刁钻的 HTML 不拖慢：没收尾的标签、引号、注释，成片�
   for (const [name, text] of Object.entries({
     没收尾的标签: '<div>\n' + '<a '.repeat(many),
     没收尾的引号: '<div>\n' + '<a b="'.repeat(many),
+    没收尾的属性: '<div>\n<a ' + "b='c'd = e/".repeat(many),
     没收尾的脚本: '<div>\n' + '<script></script'.repeat(many),
     没收尾的注释: '<div>\n' + '<!-- '.repeat(many),
     成片的标题: '<div>\n' + '<h2>甲</h2>\n'.repeat(many),

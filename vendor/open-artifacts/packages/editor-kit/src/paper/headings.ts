@@ -6,6 +6,7 @@
  * 照排版的同一套读法认块（`reader.ts`），只有标题那几行再读里面的字，不把全文的行内记号走一遍。
  * HTML 写的 `<h1>`～`<h6>` 也算，注释、脚本里的不算。它们只在行里出现时，行号是那一段的第一行。
  */
+import { decodeHTML, decodeHTMLAttribute } from 'entities/decode';
 import type { Env, Token } from 'markdown-it';
 import { fragmentLine, fragmentSlug, headingIds } from '@openartifactsai/protocol/link-target';
 import { frontMatterEnd } from './front-matter.ts';
@@ -22,7 +23,6 @@ export interface Heading {
 }
 
 const reader = paperReader();
-const plain = (written: string): string => (written.includes('&') ? reader.utils.unescapeAll(written.replace(/\\/g, '\\\\')) : written);
 
 const HAS_HEADING = /<\/?h[1-6][\s/>]/i;
 /** 注释或标签的开头。 */
@@ -30,25 +30,42 @@ const TAG = /<!--|<(\/?)([a-z][^\s/>]*)/gi;
 /** 里面写的不是正文，画的时候整段去掉。 */
 const APART = /^(?:script|style|template|title|textarea)$/i;
 
-/** 从 `at` 起的这个标签到哪收尾（`>` 后面那个字），引号里的 `>` 不算；没有收尾是 -1。 */
-function tagEnd(written: string, at: number): number {
-  const mark = /["'>]/g;
-  mark.lastIndex = at;
-  for (let found = mark.exec(written); found; found = mark.exec(written)) {
-    if (found[0] === '>') return mark.lastIndex;
-    const quoted = written.indexOf(found[0], mark.lastIndex);
-    if (quoted < 0) return -1;
-    mark.lastIndex = quoted + 1;
+/** 从 `at` 起一直到不是这几样的字为止；总对得上，不回头。 */
+const skip = (pass: RegExp, written: string, at: number): number => {
+  pass.lastIndex = at;
+  pass.exec(written);
+  return pass.lastIndex;
+};
+const BLANK = /[\t\n\f\r ]*/gy;
+const BETWEEN = /[\t\n\f\r /]*/gy;
+const NAME = /=?[^\t\n\f\r />=]*/gy;
+const BARE = /[^\t\n\f\r >]*/gy;
+
+/** 标签名后面从 `at` 起，照浏览器分属性的规矩读一遍：到哪收尾（`>` 后面那个字），写了哪些属性（名字小写，同名的先写的算数，值里的 `&…` 解开了）。没写完是 undefined。 */
+function readTag(written: string, at: number): { end: number; attributes: Map<string, string> } | undefined {
+  const attributes = new Map<string, string>();
+  for (at = skip(BETWEEN, written, at); at < written.length; at = skip(BETWEEN, written, at)) {
+    if (written[at] === '>') return { end: at + 1, attributes };
+    const named = skip(NAME, written, at);
+    const name = written.slice(at, named).toLowerCase();
+    let value = '';
+    at = skip(BLANK, written, named);
+    if (written[at] === '=') {
+      at = skip(BLANK, written, at + 1);
+      const quote = written[at];
+      const from = quote === '"' || quote === "'" ? at + 1 : at;
+      const to = from > at ? written.indexOf(quote!, from) : skip(BARE, written, from);
+      if (to < 0) return undefined;
+      value = written.slice(from, to);
+      at = from > at ? to + 1 : to;
+    }
+    if (!attributes.has(name)) attributes.set(name, decodeHTMLAttribute(value));
   }
-  return -1;
+  return undefined;
 }
 
 /** 图片画成的字：内嵌的是一张图，没有字；别的是它的说明。 */
 const imageWords = (src: string, alt: string): string => (INLINE_IMAGE.test(src) ? '' : alt || IMAGE_WORDS);
-const attribute = (written: string, name: string): string => {
-  const found = new RegExp(String.raw`\s${name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))`, 'i').exec(written);
-  return plain(found?.[1] ?? found?.[2] ?? found?.[3] ?? '');
-};
 
 /** 画成图片说明的字。 */
 const wordsOf = (tokens: readonly Token[]): string => tokens.map((token) => (token.type === 'image' ? wordsOf(token.children ?? []) : /break$/.test(token.type) ? '\n' : token.content)).join('');
@@ -107,24 +124,21 @@ export function headingsOf(text: string, from = frontMatterEnd(text)): Heading[]
       }
       TAG.lastIndex = at;
       const tag = TAG.exec(written);
-      say(plain(written.slice(at, tag?.index)));
+      say(decodeHTML(written.slice(at, tag?.index)));
       if (!tag) return;
       const [whole, slash, name = ''] = tag;
       if (whole === '<!--') {
         [until, at] = [/-->/g, tag.index + 2]; // `<!-->` 也算写完了
         continue;
       }
-      const from = TAG.lastIndex;
-      at = tagEnd(written, from);
-      if (at < 0) return;
+      const read = readTag(written, TAG.lastIndex);
+      if (!read) return;
+      at = read.end;
       if (/^h[1-6]$/i.test(name)) {
         if (slash) close();
         else start(lineOf(tag.index), Number(name[1]), top);
       } else if (!slash && APART.test(name)) until = new RegExp(`</${name}[\\s/>]`, 'gi');
-      else if (!slash && /^img$/i.test(name)) {
-        const rest = written.slice(from, at);
-        say(imageWords(attribute(rest, 'src'), attribute(rest, 'alt')));
-      }
+      else if (!slash && /^img$/i.test(name)) say(imageWords(read.attributes.get('src') ?? '', read.attributes.get('alt') ?? ''));
     }
   };
   const inline = (token: Token, row: number, top: boolean): void => {
@@ -153,7 +167,7 @@ export function headingsOf(text: string, from = frontMatterEnd(text)): Heading[]
   return found;
 }
 
-/** `#…` 指的那一处，都从 1 起按 `\n` 数。`end`：指的是标题时，这一节到哪一行为止（不含）：后面第一个不在引用、清单里、级别不低于它的标题；到文末是 undefined。 */
+/** `#…` 指的那一处，都从 1 起按 `\n` 数。`end`：指的是标题时，这一节到哪一行为止（不含）：后面第一个不在引用、清单里、级别不低于它的标题，至少到标题自己那一行之后（同一行可以写两个）；到文末是 undefined。 */
 export interface Place {
   line: number;
   end?: number;
@@ -170,5 +184,5 @@ export function placeOf(text: string, fragment: string, from?: number): Place | 
   const found = headings[at];
   if (!found) return undefined;
   const next = headings.slice(at + 1).find((heading) => heading.top && heading.level <= found.level);
-  return next ? { line: found.line, end: next.line } : { line: found.line };
+  return next ? { line: found.line, end: Math.max(next.line, found.line + 1) } : { line: found.line };
 }

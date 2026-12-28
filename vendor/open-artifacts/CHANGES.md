@@ -47,7 +47,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/paper/headings.ts` | 新增：`headingsOf` 说每个标题在第几行、几级、叫什么、在不在最外层，`placeOf` 说 `#…` 指哪一处、这一节到哪为止。只认块，标题那几行才读里面的字。模块也问它（打包成 `plugin/lib/oa/md-headings.mjs`，指着标题时才载入）。 |
+| `editor-kit/src/paper/headings.ts` | 新增：`headingsOf` 说每个标题在第几行、几级、叫什么、在不在最外层，`placeOf` 说 `#…` 指哪一处、这一节到哪为止（至少有标题自己那一行）。HTML 标签照浏览器分属性的规矩读一遍，里面的 `&…` 也照 HTML 的规矩解（markdown-it 本来就带着的 `entities`），没写分号的一样认。只认块，标题那几行才读里面的字。模块也问它（打包成 `plugin/lib/oa/md-headings.mjs`，指着标题时才载入）。 |
 | `editor-kit/src/paper/reader.ts` | 新增：markdown-it 照什么选项读，排版和找标题共用。 |
 | `editor-kit/src/paper/index.ts`、`package.json` | 改成引它；导出 `./paper/headings`。 |
 | `markdown-editor/src/preview.ts` | `lineOfPlace` 问 `placeOf`，不再为了找标题把整篇画一遍。写着行号、却没有那一行的，按标题找（`#2024`）。 |
