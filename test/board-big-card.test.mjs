@@ -118,10 +118,12 @@ test('改大小那一步撤销时别处已经收成小卡：保持小卡；别�
   assert.deepEqual([moved.x, ...size(moved)], [900, 480, 360]);
 });
 
-test('带角度的小卡放大再撤销，角度回来', () => {
+test('带角度的小卡放大再撤销，角度回来；之后别处改过宽的，留大卡、不带角度', () => {
   const [before, after] = [board(small({ turn: 30 })), board(big())];
   const diff = core.diffBoardContents(before, after);
   assert.equal(only(turnBack(diff, after)).turn, 30);
+  const widened = only(turnBack(diff, change(after, { w: 600 })));
+  assert.deepEqual([...size(widened), widened.turn], [600, 360, undefined]);
 });
 
 /* ---- 放大、收小：真的编辑器、同步和撤销栈 ---- */
@@ -218,10 +220,16 @@ test(`随机：规整两次和一次一样；旧版写回只少 w、h（种子 $
         assert.ok(once.w >= 240 && once.w <= 1600 && once.h >= 160 && once.h <= 1600, said);
         assert.ok(Number.isInteger(once.w) && Number.isInteger(once.h) && once.turn === undefined, said);
       }
-      // 旧版不认 w、h：读进去、写回来就是少了这两样。
-      const { w, h, ...old } = once;
-      const back = normalized(old);
-      assert.deepEqual(back, old, `${said}：别的字段不丢`);
+      // 旧版不认 w、h，读进去就丢掉：和它比，小卡一模一样，大卡只多 w、h、少 turn。
+      const { w: _w, h: _h, ...unsized } = raw;
+      const old = normalized(unsized);
+      if (core.isBigLink(once)) {
+        const { w, h, ...rest } = once;
+        const { turn: _turn, ...upright } = old;
+        assert.deepEqual(rest, upright, `${said}：别的字段不丢`);
+      } else assert.deepEqual(once, old, `${said}：别的字段不丢`);
+      // 旧版写回来的那一份，这一版读了原样。
+      assert.deepEqual(normalized(old), old, said);
     }
   }
 });
