@@ -69,9 +69,10 @@ export const STRIP_CSS = `
 .ask-acts button[data-act=back]{color:var(--cds-text-muted);font-weight:400}
 .ask-acts button:disabled{opacity:.5}
 @media (hover:hover){.ask-strip button:hover{background:var(--cds-fill-ghost-hover)}}
-.ask-strip[data-fold]{flex-wrap:nowrap}
-.ask-strip[data-fold] .ask-say{display:flex;align-items:center}
-.ask-strip[data-fold] .ask-say span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ask-strip[data-line]{flex-wrap:nowrap}
+.ask-strip[data-line] .ask-say{display:flex;align-items:center;white-space:nowrap}
+.ask-strip[data-line] .ask-say>:not(span){flex:none}
+.ask-strip[data-line] .ask-say span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .ask-strip[data-fold] .ask-say::after{content:'';flex:none;width:7px;height:7px;margin:-4px 3px 0 9px;border:solid currentColor;border-width:0 1.5px 1.5px 0;opacity:.5;transform:rotate(45deg)}
 .ask-see>i{position:absolute;border:2px dashed var(--ask-agent);border-radius:8px;box-shadow:0 0 0 1px rgb(255 255 255/.6)}
 .ask-see button{position:absolute;max-width:240px;padding:4px 9px;border-radius:9px;background:#9333ea;color:#fff;font-size:12px;font-weight:500;line-height:17px;text-align:left;pointer-events:auto}

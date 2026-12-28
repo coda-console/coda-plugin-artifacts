@@ -158,7 +158,7 @@ export function StripsView<A>({ ask, strips, chrome, touch, rectOf, away, hidden
           const { thread: { id }, says: { state, lead, text, acts, busy }, older } = one;
           const fold = touch && older && !wide.current.has(id);
           return (
-            <div key={id} className="ask-strip" role="status" data-thread={id} data-state={state} data-fold={fold ? '' : undefined} onPointerDown={() => { pressing.current = true; }} onPointerUp={lift} onPointerCancel={lift}>
+            <div key={id} className="ask-strip" role="status" data-thread={id} data-state={state} data-fold={fold ? '' : undefined} data-line={fold || state === 'waits' || state === 'doing' ? '' : undefined} onPointerDown={() => { pressing.current = true; }} onPointerUp={lift} onPointerCancel={lift}>
               <button
                 type="button" className="ask-say" title={fold ? '展开' : state === 'waits' ? `打开这条批注：${askedIn(one.thread)?.text ?? ''}` : '打开这条批注'} aria-expanded={fold ? false : undefined}
                 onMouseDown={(event) => event.preventDefault()}

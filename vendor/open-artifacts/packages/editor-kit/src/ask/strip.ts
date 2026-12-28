@@ -18,10 +18,10 @@ export interface StripFacts {
   left: number;
 }
 
-/** `busy`：它正做着，或马上就动手，前面有个紫点。 */
+/** 没结束的三种一个写法：`lead` 是状态，`text` 是那句话的开头。`busy`：它正做着，或马上就动手，前面有个紫点。 */
 export interface StripSays { state: StripState; lead: string; text: string; acts: readonly StripAct[]; busy?: true }
 
-/** 「在做」后面放多少个字。 */
+/** 状态后面放多少个字。 */
 const HEAD = 30;
 const firstLine = (text: string): string => text.split('\n').map((one) => one.trim()).find(Boolean) ?? '';
 const short = (text: string): string => {
@@ -39,7 +39,7 @@ export function askedIn({ messages }: Pick<CommentThread, 'messages'>): CommentT
 export function stripOf({ thread, round, wakes, panel, left }: StripFacts): StripSays | null {
   const said = askedIn(thread);
   if (!said || thread.status !== 'open') return null;
-  const waits = (starts: boolean, acts: readonly StripAct[]): StripSays => ({ state: 'waits', lead: '', text: starts ? '交给它了' : '它下一轮会读到', acts, ...(starts ? { busy: true } : {}) });
+  const waits = (starts: boolean, acts: readonly StripAct[]): StripSays => ({ state: 'waits', lead: starts ? '交给它了：' : '它下一轮会读到：', text: short(said.text), acts, ...(starts ? { busy: true } : {}) });
   const given = thread.agent?.status === 'delivered';
   // 刚交出去，账还没到手；到手的是上一轮的，也算还没到。
   if (!round || (given && round.endedAt !== null)) return given ? waits(wakes, []) : null;
