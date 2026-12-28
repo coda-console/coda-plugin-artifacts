@@ -210,7 +210,7 @@ export function deliveryText({ letter, items, toolName, sight }) {
   }
   const full = render(bodies);
   if (full.length <= TELL_LIMIT) return full;
-  const note = `…（批注太长，这里截断了；全文用 ${toolName(ARTIFACT_KIND, 'thread')} 读）`;
+  const note = `…（批注太长，这里截断了；全文用 ${toolName(ARTIFACT_KIND, 'threads')} 给 thread 读）`;
   // 各条的批注原文平分剩下的字数；比份额短的原样留着，不加说明。固定部分（不含批注原文）连同每条的说明就放不下时，拼不出信：抛错，不拼出超长的文字。
   const fixed = render(parts.map(() => '')).length + parts.length * note.length + 3;
   if (fixed > TELL_LIMIT) throw new BufferError('invalid', `信的固定部分（不含批注原文）就有 ${fixed} 字，超过 ${TELL_LIMIT} 字的上限，拼不出来：文件路径太长，或一封信里的条目太多`, { tooLong: true });

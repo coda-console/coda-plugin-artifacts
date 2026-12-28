@@ -18,8 +18,8 @@ import './folder-watch.mjs';
 export const PLUGIN = fileURLToPath(new URL('../../plugin/', import.meta.url));
 export const SAMPLE = join(PLUGIN, 'fixtures', 'sample.board.json');
 
-// 清单里每个操作在哪个协议：agent 工具分在白板（coda-artifacts/board@1）、批注与版本（coda-artifacts/artifact@1）和文档（coda-artifacts/text@1）上，测试按操作名去调。
-// 几个协议有同名的操作（read、write）时认清单里排在前面的（白板）；调别的协议的直接写协议名。
+// 清单里每个操作在哪个协议：agent 工具分在读写看和批注版本（coda-artifacts/artifact@1）、按文字读写（coda-artifacts/text@1）上，测试按操作名去调。
+// 两个协议有同名的操作（read、write）时认清单里排在前面的（artifact@1）；调别的协议的直接写协议名。
 const OPERATION_KINDS = new Map(JSON.parse(readFileSync(join(PLUGIN, 'package.json'), 'utf8')).contributes.protocols
   .flatMap((protocol) => Object.keys(protocol.operations ?? {}).map((operation) => [operation, protocol.name])).reverse());
 /** 操作 `operation` 所在的协议名。 */

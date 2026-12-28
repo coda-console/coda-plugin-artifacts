@@ -1,6 +1,6 @@
 // agent 工具（plugin/lib/tools.mjs）：经登记的处理函数当会话去调（ctx.caller.parent 是会话）。
 // 读白板、带 ifMatch 改、冲突交回现在的版本、批注的列出、读、回复、标记已处理；改动和回复经事件流推给视图。
-// 白板的读写在 coda-artifacts/board@1，批注和版本在 coda-artifacts/artifact@1，各登记恰好一条记录。
+// 读写看、批注和版本在 coda-artifacts/artifact@1，按文字读写在 coda-artifacts/text@1，各登记恰好一条记录。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,7 +8,7 @@ import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { ARTIFACT_KIND, BOARD_KIND, registerTools, TEXT_KIND } from '../plugin/lib/tools.mjs';
+import { ARTIFACT_KIND, registerTools, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { kindOf, PLUGIN, readEvents, readOps, request, setup, waitFor } from './support/mock-coda.mjs';
 
 async function start(t) {
@@ -43,8 +43,8 @@ test('空的文件、编号、文字和不像样的版本号，模块自己拒�
   const before = [(await comments.list(id)).rev, (await buffer.snapshot(id)).version];
   const bad = [
     ['read', { file: '' }], ['write', { file: '', writes: [] }], ['write', { file, writes: [{ op: 'delete', path: 'elements/e3' }], item: '' }],
-    ['threads', { file: '' }], ['thread', { file, thread: '' }], ['reply', { file, thread: '', text: '好' }], ['reply', { file, thread: thread.id, text: '' }], ['resolve', { file, thread: '' }],
-    ['versions', { file: '' }], ['version', { file, version: 0 }], ['version', { file, version: -1 }], ['compare', { file, from: 0, to: 0 }],
+    ['threads', { file: '' }], ['threads', { file, thread: '' }], ['reply', { file, thread: '', text: '好' }], ['reply', { file, thread: thread.id, text: '' }], ['resolve', { file, thread: '' }],
+    ['versions', { file: '' }], ['versions', { file, version: 0 }], ['versions', { file, version: -1 }], ['compare', { file, from: 0, to: 0 }],
     ['propose', { file: '', at: 'e3' }],
   ];
   for (const [name, input] of bad) await assert.rejects(call(name, input), (error) => ['invalid', 'not_board', 'not_found'].includes(error.code), `${name} ${JSON.stringify(input)}`);
@@ -174,7 +174,7 @@ test('批注：按状态列出、读一个、回复（agent 状态 replied）、
   const listed = await call('threads', { file: 'board.board.json' });
   assert.equal(listed.threads.length, 2);
   assert.deepEqual(listed.threads[0], { id: thread.id, label: 'Shape "文件"', ids: ['e3'], status: 'open', agent: null, messages: 1, last: { author: 'person', text: '改成红色' } });
-  assert.deepEqual((await call('thread', { file: 'board.board.json', thread: thread.id })).thread, await comments.thread(id, thread.id));
+  assert.deepEqual((await call('threads', { file: 'board.board.json', thread: thread.id })).thread, await comments.thread(id, thread.id));
   const replied = (await call('reply', { file: 'board.board.json', thread: thread.id, text: '已经改成红色了' })).thread;
   assert.deepEqual(replied.agent, { status: 'replied' });
   assert.deepEqual(replied.messages.at(-1).author, { kind: 'agent', name: 'Agent' });
@@ -188,11 +188,11 @@ test('批注：按状态列出、读一个、回复（agent 状态 replied）、
   await waitFor(() => stream.events.some((event) => event.type === 'comments' && event.rev === rev), '最后一条 comments 事件');
 });
 
-test('三个协议：模块登记的操作和流同清单一致，各登记恰好一条记录（会话省略 target 时用它）', async (t) => {
+test('两个协议：模块登记的操作和流同清单一致，各登记恰好一条记录（会话省略 target 时用它）', async (t) => {
   const { mock } = await start(t);
   const { contributes } = JSON.parse(await readFile(`${PLUGIN}package.json`, 'utf8'));
-  assert.deepEqual(contributes.protocols.map((protocol) => protocol.name), [BOARD_KIND, ARTIFACT_KIND, TEXT_KIND]);
-  assert.deepEqual(contributes.protocolImplementations, [BOARD_KIND, ARTIFACT_KIND, TEXT_KIND]);
+  assert.deepEqual(contributes.protocols.map((protocol) => protocol.name), [ARTIFACT_KIND, TEXT_KIND]);
+  assert.deepEqual(contributes.protocolImplementations, [ARTIFACT_KIND, TEXT_KIND]);
   const registered = (map, kind) => [...map.keys()].filter((key) => key.startsWith(`${kind} `)).map((key) => key.slice(kind.length + 1)).sort();
   for (const protocol of contributes.protocols) {
     assert.ok(protocol.resource, `${protocol.name} 要有资源声明`);
@@ -200,8 +200,7 @@ test('三个协议：模块登记的操作和流同清单一致，各登记恰�
     assert.deepEqual(registered(mock.streams, protocol.name), Object.keys(protocol.streams ?? {}).sort(), `${protocol.name} 的流`);
     assert.equal(mock.records.get(protocol.name)?.length, 1, `${protocol.name} 恰好一条记录`);
   }
-  assert.deepEqual(registered(mock.operations, BOARD_KIND), ['read', 'write']);
-  assert.deepEqual(mock.records.get(BOARD_KIND)[0].spec, { name: '白板' });
-  assert.deepEqual(mock.records.get(ARTIFACT_KIND)[0].spec, { name: '批注与版本' });
+  assert.deepEqual(registered(mock.streams, ARTIFACT_KIND), ['look']);
+  assert.deepEqual(mock.records.get(ARTIFACT_KIND)[0].spec, { name: 'Artifacts' });
   assert.deepEqual(mock.records.get(TEXT_KIND)[0].spec, { name: '文档' });
 });

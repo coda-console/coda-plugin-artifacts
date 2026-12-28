@@ -71,7 +71,7 @@ description: Coda Artifacts 的网页（.html、.htm）用法：收到关于网�
 
 处理一条：
 
-1. 读：`coda-artifacts_artifact_thread`（`file`、`thread`）。`location.element` 记着元素（`tag`、`attrs`、`words`；`seen` 里有 `trail` 的是脚本画出来的，`seen.words` 是人看见的字），`location.view` 记着人点在哪、当时网页多宽，`location.text.quote` 是当时的源码。**行号以来信和现在读到的为准**，不要用 `location` 里的旧行号。
+1. 读：`coda-artifacts_artifact_threads`（`file`、`thread`）。`location.element` 记着元素（`tag`、`attrs`、`words`；`seen` 里有 `trail` 的是脚本画出来的，`seen.words` 是人看见的字），`location.view` 记着人点在哪、当时网页多宽，`location.text.quote` 是当时的源码。**行号以来信和现在读到的为准**，不要用 `location` 里的旧行号。
 2. 改：`coda-artifacts_text_write` 带 `item`（条目编号，`t-…#1`）。
 3. 报结果：`coda-artifacts_artifact_reply`，`thread` 填条目编号，`result` 填 `done`；做不成填 `failed`，`text` 写原因。你自己看不到网页跑起来的样子：拿不准好不好看、动得对不对时如实说，请人看一眼那一处。
 
@@ -94,7 +94,7 @@ description: Coda Artifacts 的网页（.html、.htm）用法：收到关于网�
 `point` 还有两种用法。人在画面上点那句话能回你一句，来信里写着「你在这里写过：…」，只交给你这个会话。
 
 - **标出正在改的**（`work: true`）：要分几次写一大片的，先圈，写完收（`at: []` 带 `work: true`）。一个会话一份文件只有一块，再圈是挪过去，这一轮结束自己收掉。它不是锁，别拿它拦人。
-- **问一句**（`choices`：1～4 个现成答法，每个 20 字；`say` 是问的话，最多 200 字）：拿不准、又不值得停下来等的，钉一个问题，接着做别的；这一轮里还想知道答了没有，就用 `coda-artifacts_artifact_thread` 读那一条。非等答案不可的，用聊天里的提问。
+- **问一句**（`choices`：1～4 个现成答法，每个 20 字；`say` 是问的话，最多 200 字）：拿不准、又不值得停下来等的，钉一个问题，接着做别的；这一轮里还想知道答了没有，就用 `coda-artifacts_artifact_threads` 给 `thread` 读那一条。非等答案不可的，用聊天里的提问。
 
 ## 可调的面板
 
@@ -103,5 +103,5 @@ description: Coda Artifacts 的网页（.html、.htm）用法：收到关于网�
 ## 版本
 
 - `coda-artifacts_artifact_versions`：每条有 `version`、`actor`、`item`、`lines`（增删行数）、`headings`（改到哪些标题下，认 `<title>` 和 `<h1>`～`<h6>`）。
-- `coda-artifacts_artifact_version`：默认给大纲，`full: true` 给整份 `text`。`coda-artifacts_artifact_compare`：两版之间增删的行。
+- `coda-artifacts_artifact_versions` 带 `version`（`file` 一起给）：默认给大纲，`full: true` 给整份 `text`。`coda-artifacts_artifact_compare`：两版之间增删的行。
 - `coda-artifacts_artifact_restore`：整份回到某一版，`current` 填现在的版本号。只想撤自己的几处时不要整版恢复，用 `compare` 找出来，用 `edits` 改回去。

@@ -5,7 +5,7 @@ import test from 'node:test';
 import { text } from 'node:stream/consumers';
 import { createCodaHost } from '../plugin/lib/host/coda.mjs';
 import { CAPABILITIES } from '../plugin/lib/host/interface.mjs';
-import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/protocols.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const STATE = '/state';
@@ -22,7 +22,7 @@ test('能力查询只认登记过的能力；状态目录取 coda.plugin.state',
 test('工具名：协议名换成 <命名空间>_<协议短名>，加操作名；不依赖 this', () => {
   const { toolName } = mockCoda({ state: STATE }).host;
   assert.equal(toolName(ARTIFACT_KIND, 'reply'), 'coda-artifacts_artifact_reply');
-  assert.equal(toolName(BOARD_KIND, 'write'), 'coda-artifacts_board_write');
+  assert.equal(toolName(TEXT_KIND, 'write'), 'coda-artifacts_text_write');
 });
 
 test('workspace：就绪的给 { path, project }，没准备好或没有路径给 null，查询失败照抛', async () => {
@@ -73,19 +73,19 @@ test('登记工具：处理函数拿到调用者的会话（没有会话身份�
   const mock = mockCoda({ state: STATE });
   const seen = [];
   mock.host.tools.handle(ARTIFACT_KIND, 'ping', (input, call) => seen.push({ input, call }));
-  await mock.host.tools.stream(BOARD_KIND, 'image', (request, call) => { seen.push({ call }); return new Response('ok'); });
-  await mock.host.tools.records(BOARD_KIND, [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
+  await mock.host.tools.stream(ARTIFACT_KIND, 'look', (request, call) => { seen.push({ call }); return new Response('ok'); });
+  await mock.host.tools.records(ARTIFACT_KIND, [{ key: 'artifacts', spec: { name: 'Artifacts' }, status: {} }]);
   mock.invoke(ARTIFACT_KIND, 'ping', { a: 1 }, 's1');
   mock.invoke(ARTIFACT_KIND, 'ping', { a: 2 }, null);
   mock.invoke(ARTIFACT_KIND, 'ping', { a: 3 }, 's1', 't1');
-  await mock.openStream(BOARD_KIND, 'image', { file: 'x', id: 'e1' }, 's1');
+  await mock.openStream(ARTIFACT_KIND, 'look', { file: 'x', only: 'e1' }, 's1');
   assert.deepEqual(seen, [
     { input: { a: 1 }, call: { session: 's1', turn: null } },
     { input: { a: 2 }, call: { session: null, turn: null } },
     { input: { a: 3 }, call: { session: 's1', turn: 't1' } },
-    { call: { session: 's1', input: { file: 'x', id: 'e1' } } },
+    { call: { session: 's1', input: { file: 'x', only: 'e1' } } },
   ]);
-  assert.deepEqual(mock.records.get(BOARD_KIND), [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
+  assert.deepEqual(mock.records.get(ARTIFACT_KIND), [{ key: 'artifacts', spec: { name: 'Artifacts' }, status: {} }]);
 });
 
 test('turns：先说一遍现在知道的，之后开始、结束各说一次；从名单里没了是 undefined；装不上照抛', async () => {

@@ -39,13 +39,13 @@
 //   没有中止信号、时限和输出上限这几个入参，要的话调用方自己做；插件宿主停了时 exited 改为抛错（code 为 interrupted）。
 //
 // host.toolName(protocol: string, operation: string): string
-//   会话里某个 agent 工具的名字：protocol 是协议名（protocols.mjs 的 BOARD_KIND、ARTIFACT_KIND），operation 是操作名或流名。发给 agent 的文字里写工具名都经它取，内核不自己拼。
+//   会话里某个 agent 工具的名字：protocol 是协议名（protocols.mjs 的 ARTIFACT_KIND、TEXT_KIND），operation 是操作名或流名。发给 agent 的文字里写工具名都经它取，内核不自己拼。
 //   例如 (ARTIFACT_KIND, 'reply') → 'coda-artifacts_artifact_reply'。要是不依赖 this 的普通函数。
 //
 // host.toolError(code: string, message: string): Error
 //   工具调用要失败时抛的错：会话看到错误码和说明，并知道这次调用什么也没改。code 取 errors.mjs 的错误码表。
 //
-// host.tools：登记 agent 工具。protocol 是协议名（protocols.mjs 的 BOARD_KIND 读写白板、ARTIFACT_KIND 批注与版本），操作名、流名和清单一致。
+// host.tools：登记 agent 工具。protocol 是协议名（protocols.mjs 的 ARTIFACT_KIND 读写看、批注与版本，TEXT_KIND 按文字读写），操作名、流名和清单一致。
 //   host.tools.handle(protocol, operation, handler): disposable
 //     登记一个操作。handler(input, call) 回答操作的结果（可以是 Promise）；call.session: string | null 是调用者的会话编号，
 //     不是会话（没有会话身份）调用时为 null，内核据此拒绝（no_session）。会话身份只取宿主填的，不取 input 里自报的。

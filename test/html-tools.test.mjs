@@ -64,7 +64,7 @@ test('读、改、报结果、看版本：和文档一样的工具，按路径�
   const { threads } = await env.artifact('threads');
   assert.equal(threads[0].quote, '`<a class="cta">`「马上开通」');
   const { version } = done;
-  const old = await env.artifact('version', { version: version - 1, full: true });
+  const old = await env.artifact('versions', { version: version - 1, full: true });
   assert.equal(old.text, PAGE);
   assert.deepEqual((await env.artifact('compare', { from: version - 1, to: version })).hunks[0].added, ['<a class="cta" href="#buy">马上开通</a>']);
   await env.artifact('restore', { version: version - 1, current: version });
@@ -120,7 +120,7 @@ test('脚本画出来的那几个字：自己这一条照样跟着它的祖先�
   const done = await env.write({ item: thread.id, edits: [{ old: "'报表'", new: "'汇总'" }] });
   assert.deepEqual([done.anchor.status, done.anchor.line, done.anchor.quote], ['kept', 17, '`<div id="app">`']);
   await env.buffer.write(env.id, [{ op: 'set', path: 'text/body', data: { text: (await env.now()).replace('选一个', '挑一个') } }], { actor: 'person', session: 's1' });
-  const { anchorNotice } = await env.artifact('thread', { thread: thread.id });
+  const { anchorNotice } = await env.artifact('threads', { thread: thread.id });
   assert.equal(anchorNotice.total, 1);
 });
 
@@ -131,9 +131,9 @@ test('锚点提示：人改了别处不提，改到这个元素里才提', async
   const person = async (from, to) => env.buffer.write(env.id, [{ op: 'set', path: 'text/body', data: { text: (await env.now()).replace(from, to) } }], { actor: 'person', session: 's1' });
   await person('<h1>', '<p>新的一段</p>\n<h1>');
   await person('随时能退', '七天能退');
-  assert.equal('anchorNotice' in await env.artifact('thread', { thread: thread.id }), false);
+  assert.equal('anchorNotice' in await env.artifact('threads', { thread: thread.id }), false);
   await person('共用一份', '各付一份');
-  assert.equal((await env.artifact('thread', { thread: thread.id })).anchorNotice.total, 1);
+  assert.equal((await env.artifact('threads', { thread: thread.id })).anchorNotice.total, 1);
 });
 
 test('面板：at 是页面里恰好出现一次的一小段原文；对不上、写错的当场退回，什么都不记', async (t) => {
@@ -165,7 +165,7 @@ test('「全部文件」、最近改过的里有网页；白板的工具不收�
   await writeFile(join(env.workspace, 'a.md'), '# 一\n');
   assert.deepEqual((await listFiles(env.workspace)).files.map((one) => one.path), ['a.md', 'board.board.json', NAME]);
   assert.deepEqual((await recentFiles(env.state, await realpath(env.workspace))).map((one) => one.path), [NAME]);
-  await assert.rejects(env.mock.invoke('coda-artifacts/board@1', 'read', { file: NAME }, 's1'), { code: 'not_board' });
+  await assert.rejects(env.mock.invoke(ARTIFACT_KIND, 'read', { file: NAME }, 's1'), { code: 'not_board', message: '文档和网页用 text_read' });
   await assert.rejects(env.mock.invoke(TEXT_KIND, 'read', { file: 'a.txt' }, 's1'), (error) => error.code === 'not_board' && /只能打开 \.md、\.html、\.htm 文件/.test(error.message));
   assert.equal(await readFile(env.file, 'utf8'), PAGE);
 });

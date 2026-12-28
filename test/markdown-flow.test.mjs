@@ -87,7 +87,7 @@ test('人把批注交给助手 → 来信教它用读写工具 → 带条目写 
   assert.ok(letter.includes('第 7 行「写之前核对版本。」'));
 
   const item = `${thread}#1`;
-  const full = await env.artifact('thread', { thread: item });
+  const full = await env.artifact('threads', { thread: item });
   assert.equal(full.thread.location.text.quote, quote);
   const seen = await env.read();
   // 人在另一处接着打字：这是这一条开始之前的最后一版。

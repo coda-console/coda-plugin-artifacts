@@ -67,7 +67,7 @@ test('打开时控件停在内容现在的地方，什么都不画；内容换�
 test('撤掉的采纳当没采纳过：清单里的勾和控件回到采纳前，重做又算；只改回一部分仍算', async (t) => {
   const { env, thread, open, person, onDisk } = await setup(t);
   /** 助手读这条批注看到的那块面板。 */
-  const told = async () => (await env.call('thread', { file: 'a.md', thread })).panel;
+  const told = async () => (await env.call('threads', { file: 'a.md', thread })).panel;
   let page = await open();
   await waitFor(() => page.adopted() === false && inputs(page).a === 10, '清单和取值');
   page.panel.set({ a: 40 });
@@ -108,7 +108,7 @@ test('start 报错、超时（函数里、一求值就卡住）：控件照 valu
   for (const [start, said] of [[`(artifact) => { throw new Error('量不出来'); }`, /^start：.*量不出来/], [`(artifact) => { while (true) {} }`, /^start：.*超过/], [`(() => { while (true) {} })()`, /^start：.*超过/]]) {
     const { env, thread, open, onDisk } = await tunePage(t, { content: DOC, compute: COMPUTE, start, anchor: '备注', controls, real: true });
     const page = await open();
-    await waitFor(async () => said.test((await env.call('thread', { file: 'a.md', thread })).panel.trouble?.message ?? ''), '报给模块');
+    await waitFor(async () => said.test((await env.call('threads', { file: 'a.md', thread })).panel.trouble?.message ?? ''), '报给模块');
     assert.deepEqual(inputs(page), { a: 1, b: 1, c: 1 });
     page.panel.set({ b: 25 });
     // 合那一行归甲、乙两个：甲没量出来，照它的 value。
@@ -200,7 +200,7 @@ test('控件原来停着的那个取值这回算不出来：分不清动了哪�
   await waitFor(() => page.panel.state().problem !== null, '写出原因');
   assert.match(page.panel.state().problem, /一的样子缺东西/);
   assert.deepEqual([page.effect(), page.panel.state().ready], [null, false]);
-  await waitFor(async () => /一的样子缺东西/.test((await env.call('thread', { file: 'a.md', thread })).panel.trouble?.message ?? ''), '报给模块');
+  await waitFor(async () => /一的样子缺东西/.test((await env.call('threads', { file: 'a.md', thread })).panel.trouble?.message ?? ''), '报给模块');
   const next = withLine(DOC, '备注', '改过。');
   await person(next);
   await onDisk(next);
@@ -226,7 +226,7 @@ test('没人选的取值算不出来不碍事：不收空字的面板，改了�
   assert.equal(page.panel.state().problem, null);
   await page.panel.adopt();
   await onDisk(wanted);
-  assert.equal((await env.call('thread', { file: 'a.md', thread })).panel.trouble ?? null, null);
+  assert.equal((await env.call('threads', { file: 'a.md', thread })).panel.trouble ?? null, null);
 });
 
 test('没人选的取值算不出来，有处手改过的因此说不准归不归它：别处照常画，那处不动，说一句；再拨到看得出来就跟着变，不说了', async (t) => {
@@ -259,7 +259,7 @@ test('没人选的取值算不出来，有处手改过的因此说不准归不�
   await waitFor(() => page.panel.state().ready, '可以采纳');
   await page.panel.adopt();
   await onDisk(wanted);
-  assert.equal((await env.call('thread', { file: 'a.md', thread })).panel.trouble ?? null, null, '没人选过，不报给模块');
+  assert.equal((await env.call('threads', { file: 'a.md', thread })).panel.trouble ?? null, null, '没人选过，不报给模块');
 });
 
 /** 随机走一遍。回答走到过的几种情形。 */

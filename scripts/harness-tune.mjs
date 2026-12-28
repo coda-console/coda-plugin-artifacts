@@ -869,16 +869,16 @@ step('say', '行上开不出批注；旧的行批注在全部批注里当作整�
   await click('[data-comment-card] textarea');
   await frame.type('再硬一点');
   await click('[data-comment-card] [data-cds-part=keep]');
-  await until('回上了', async () => (await agent('thread', { file: FILE, thread: old.id })).thread.messages.length === 2);
+  await until('回上了', async () => (await agent('threads', { file: FILE, thread: old.id })).thread.messages.length === 2);
   // 模块记下了不等于卡片画上了：卡片贴底时（手机）一画上回复「已处理」就往上挪，量完位置再挪就按空。
   await until('卡片画完', async () => (await cards()).some((one) => one.includes('再硬一点') && one.includes('还没发给助手')));
   await click('[data-comment-resolve]');
-  const { thread: done } = await until('处理掉了', async () => { const now = await agent('thread', { file: FILE, thread: old.id }); return now.thread.status === 'resolved' && now; });
+  const { thread: done } = await until('处理掉了', async () => { const now = await agent('threads', { file: FILE, thread: old.id }); return now.thread.status === 'resolved' && now; });
   assert.deepEqual(done.location, location);
   await escape();
   await sayWhole('整体再轻一点', '整体再轻一点');
   const made = await until('存下了', async () => (await agent('threads', { file: FILE })).threads.find((one) => JSON.stringify(one).includes('整体再轻一点')));
-  assert.deepEqual((await agent('thread', { file: FILE, thread: made.id })).thread.location, {});
+  assert.deepEqual((await agent('threads', { file: FILE, thread: made.id })).thread.location, {});
   await shot('对整份说一句');
   await allResolved();
   await chrome.closeAll();

@@ -1892,7 +1892,7 @@
   "board.image.errors": {
     "notImage": {
       "code": "invalid",
-      "message": "元素 e3 不是图片",
+      "message": "白板还画不出来：元素 e3 不是图片，只能取图片元素的原图",
       "effects": "none"
     },
     "missing": {

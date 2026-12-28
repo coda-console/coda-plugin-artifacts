@@ -67,13 +67,13 @@ description: Coda Artifacts 的 Markdown（.md）文档用法：收到关于文�
 `point` 还有两种用法。人在画面上点那句话能回你一句，来信里写着「你在这里写过：…」，只交给你这个会话。
 
 - **标出正在改的**（`work: true`）：要分几次写一大片的，先圈，写完收（`at: []` 带 `work: true`）。一个会话一份文件只有一块，再圈是挪过去，这一轮结束自己收掉。它不是锁，别拿它拦人。
-- **问一句**（`choices`：1～4 个现成答法，每个 20 字；`say` 是问的话，最多 200 字）：拿不准、又不值得停下来等的，钉一个问题，接着做别的；这一轮里还想知道答了没有，就用 `coda-artifacts_artifact_thread` 读那一条。非等答案不可的，用聊天里的提问。
+- **问一句**（`choices`：1～4 个现成答法，每个 20 字；`say` 是问的话，最多 200 字）：拿不准、又不值得停下来等的，钉一个问题，接着做别的；这一轮里还想知道答了没有，就用 `coda-artifacts_artifact_threads` 给 `thread` 读那一条。非等答案不可的，用聊天里的提问。
 
 ## 批注
 
 来信里每条有「条目：t-…#1」。两个工具填同一个编号：
 
-1. 读：`coda-artifacts_artifact_thread`（`file`、`thread`）。`location.text.quote`（长的另有 `tail`）是人当时选中的原文，`location.whole` 是对整份说的。
+1. 读：`coda-artifacts_artifact_threads`（`file`、`thread`）。`location.text.quote`（长的另有 `tail`）是人当时选中的原文，`location.whole` 是对整份说的。
 2. 改：`coda-artifacts_text_write` 带 `item`。不带时，恰好有一条处理中的条目就归到它（结果里 `inferred: true`）；有两条以上哪条都不归，结果里的 `notice` 会说。
 3. 报结果：`coda-artifacts_artifact_reply`，`thread` 填条目编号，`result` 填 `done`；做不成填 `failed`，`text` 写原因。不带 `result` 是普通回复或提问。
 
@@ -92,11 +92,11 @@ description: Coda Artifacts 的 Markdown（.md）文档用法：收到关于文�
 - **同一件事接着在原来那条批注上给**（新的换掉旧的），另一件事才另开；**标题八个字以内**。
 - 控件管的是文里认得出来的东西就带 `start`，让控件跟着现在的内容停；抽象的不带。写法见说明书。
 - 批注带「人想要一块能自己调的面板」（那条批注带 `wants: "panel"`）：给面板，不替人直接改。
-- 批注里说「内容变过了，请照现在的样子重做这块面板」：先 `text_read` 现在的全文，再 `coda-artifacts_artifact_thread` 读出原来的 `panel`，原文照现在的抄，在同一条上交。
+- 批注里说「内容变过了，请照现在的样子重做这块面板」：先 `text_read` 现在的全文，再 `coda-artifacts_artifact_threads` 给 `thread` 读出原来的 `panel`，原文照现在的抄，在同一条上交。
 
 ## 版本
 
 - `coda-artifacts_artifact_versions`：每条有 `version`、`actor`（`person`、`agent`、`external`）、`item`、`lines`（增删行数）、`headings`（改到哪些标题下）。
-- `coda-artifacts_artifact_version`：默认给大纲，`full: true` 给整份 `text`。
+- `coda-artifacts_artifact_versions` 带 `version`（`file` 一起给）：默认给大纲，`full: true` 给整份 `text`。
 - `coda-artifacts_artifact_compare`：两版之间增删的行。
 - `coda-artifacts_artifact_restore`：整份回到某一版，`current` 填 `versions` 里的现在版本号；之后又变过就回 `conflict: true`，先看清改了什么。只想撤自己的几处、别人后来的改动要留着时，不要整版恢复，用 `compare` 找出那几处，用 `edits` 改回去。

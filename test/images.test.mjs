@@ -9,7 +9,7 @@ import { elementForAgent, imageDigest } from '../plugin/lib/formats/board-elemen
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { normalizeImageSource } from '../plugin/lib/oa/board-core.mjs';
-import { BOARD_KIND, registerTools } from '../plugin/lib/tools.mjs';
+import { ARTIFACT_KIND, registerTools } from '../plugin/lib/tools.mjs';
 import { kindOf, setup } from './support/mock-coda.mjs';
 
 const FILE = 'board.board.json';
@@ -29,7 +29,7 @@ async function start(t) {
   // 人贴了一张 PNG（p1），版本 2。
   await buffer.write(id, [{ op: 'set', path: 'elements/p1', data: { type: 'image', x: 0, y: 800, w: 200, h: 150, src: PNG }, ifMatch: null }], { actor: 'person', session: 's1' });
   const call = (operation, input, session = 's1') => env.mock.invoke(kindOf(operation), operation, input, session);
-  const image = (input, session = 's1') => env.mock.openStream(BOARD_KIND, 'image', input, session);
+  const image = ({ file, id }, session = 's1') => env.mock.openStream(ARTIFACT_KIND, 'look', { file, only: id }, session);
   const doc = async (path) => (await buffer.snapshot(id)).documents.find((one) => one.path === path);
   return { ...env, buffer, id, call, image, doc };
 }
@@ -141,17 +141,17 @@ test('version、compare：完整内容和逐字段的前后值里 src 是摘要�
   const { current } = await call('versions', { file: FILE });
   assert.equal(current, 3);
   for (const version of [1, 2, 3]) {
-    noDataUrl(await call('version', { file: FILE, version, full: true }), `version ${version} full`);
-    noDataUrl(await call('version', { file: FILE, version }), `version ${version}`);
+    noDataUrl(await call('versions', { file: FILE, version, full: true }), `version ${version} full`);
+    noDataUrl(await call('versions', { file: FILE, version }), `version ${version}`);
   }
-  const full = await call('version', { file: FILE, version: 3, full: true });
+  const full = await call('versions', { file: FILE, version: 3, full: true });
   assert.deepEqual(full.elements.find((one) => one.id === 'p1').data.src, imageDigest(other));
   const compared = await call('compare', { file: FILE, from: 1, to: 3 });
   noDataUrl(compared, 'compare');
   assert.deepEqual(compared.added.map((one) => one.id), ['p1']);
   const e12 = compared.changed.find((one) => one.id === 'e12');
   assert.equal(e12.type, 'image');
-  const first = (await call('version', { file: FILE, version: 1, full: true })).elements.find((one) => one.id === 'e12').data.src;
+  const first = (await call('versions', { file: FILE, version: 1, full: true })).elements.find((one) => one.id === 'e12').data.src;
   assert.deepEqual(Object.keys(first), ['mime', 'bytes', 'sha256']);
   assert.deepEqual(e12.fields, [{ field: 'src', before: first, after: imageDigest(OTHER_SVG) }]);
   const p1 = (await call('compare', { file: FILE, from: 2, to: 3 })).changed.find((one) => one.id === 'p1');
