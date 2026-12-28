@@ -224,7 +224,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf, toPaper: remarks.toPaper,
     old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? null, trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
     stay() {
-      if (size === '' || returning || !(versions?.drawn() ?? true)) return null;
+      if (size === '' || !(versions?.drawn() ?? true)) return null;
       const n = versions?.n() ?? null;
       return { ...(n === null ? {} : { old: n }), ...camera.stays() };
     },

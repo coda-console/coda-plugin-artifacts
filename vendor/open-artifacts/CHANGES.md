@@ -19,6 +19,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/camera.ts` | `stays()`、`put()`：停在哪说的是内容那一块正中对着画布上的哪一点，和浮着的东西压住多少无关；停回去以后外框再摆、窗口再变都照它重摆，人动了画面才放开。 |
 | `image-editor/src/{focus,main,old-version}.ts` | 停在哪交给宿主记着（`focus.watch` 的第二个函数），再打开时用 `focus.stayed()`；旧版本先读出来再算到了，读不出来就留在现在。 |
 | `image-editor/src/{stage,pieces,thumbs,fonts}.ts` | 停下时画布缩成零、像素当场放手、加的字体拿掉。 |
+| `editor-kit/src/collab/comments.ts` | `hand`（只有「请助手做」用它）：那条批注的编号用底里那句话自己的，回来原样再交还是那一条；人已经换走时，没交成也不收回那条批注。 |
+| `editor-kit/src/ask/ask.ts` | `stop()`：已经记成批注、还在等回音的那句从底里清掉，不会既在批注里又留在卡片里。 |
 
 ## 2026-12-29：「请助手做」跟上「当场开始」
 

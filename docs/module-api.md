@@ -2122,6 +2122,8 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 **停在哪**：`focus.watch(look, stay)` 的第二个函数回答现在停在哪、怎么看（样子自定，小而能 JSON），还没画出来回答 `null`；停手、藏起来、换走的那一下各问一次，宿主替它记着。下次打开时 `focus.stayed()` 还给它，只给一次。不报给助手。
 
+图片存 `{ x?, y?, zoom?, old? }`（`image-editor/src/camera.ts` 的 `stays()`、`put()`）：`x`、`y` 是内容那一块的正中对着画布上哪一点，`zoom` 是放大倍数，和浮着的东西压住多少、窗口多大都无关；整张放着的不带这三样；`old` 是正看着第几版。停回去以后，外框再摆、窗口再变都照这一处重摆，人动了画面才放开。带着 `old` 的，那一版读出来才摆（它的画布可能和现在的不一样大）；读不出来就留在现在。点了旧版本、还没读出来时回答 `null`。
+
 **一、现在看着哪**：`focus.watch(look)`，回答 `{ moved, pressed, stop }`。`look()` 当场算，还没画出来回答 `null`：
 
 | 键 | 内容 |

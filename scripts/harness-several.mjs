@@ -609,8 +609,9 @@ step('旧版本：图片那一版和现在的不一样大，还没读出来页�
   await sleep(1200);
   const { args, device, opening } = a;
   await a.close();
-  const b = await rig.open(null, { args, phone, device, opening, wait: false, hold: { part: /version/, gate: new Promise(() => {}) } }); // 旧的那一版一直读不到
+  const b = await rig.open(null, { args, phone, device, opening, wait: false, hold: { part: /history/, gate: new Promise(() => {}) } }); // 旧的那一版一直读不到
   await until('现在的先画着', () => b.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000);
+  assert.equal(await old(b), false, '旧的那一版没读到');
   await b.ev(`(${DESK}.stage.resize(), window.dispatchEvent(new Event('resize')), null)`);
   await sleep(1200);
   const c = await rig.again(b);
@@ -618,9 +619,20 @@ step('旧版本：图片那一版和现在的不一样大，还没读出来页�
   await stands(c, '图片', was, '还是那个位置');
   await c.click('.ca-chrome .cc-bar button', '看现在的');
   await until('现在的整张放着', async () => !await old(c) && c.ev(`${DESK}.camera.get().fitted`));
+  // 点了旧版本、还没读出来页面就没了：没看到过那一版，再来还是现在的
+  const d = await rig.again(c);
+  await until('画好了', () => d.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000);
+  d.hold = { part: /history\/\d/, gate: new Promise(() => {}) };
+  await lookBack(d);
+  await sleep(1200);
+  d.hold = null;
+  const e = await rig.again(d);
+  await until('画好了', () => e.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000);
+  await sleep(600);
+  assert.equal(await old(e), false, '没读出来的不算停在那一版');
 });
 
-step('文件：开着的照片，在白板的「文件」里挑得到', async (rig, phone) => {
+step('文件：开着的照片，在白板的「文件」里挑得到，首页「开着的几份」里也有', async (rig, phone) => {
   await files(rig);
   const a = await rig.open(PICTURE, { phone });
   await at(a, PICTURE);
@@ -629,6 +641,18 @@ step('文件：开着的照片，在白板的「文件」里挑得到', async (r
   if (phone) await a.click('.ca-chrome .cc-plus button');
   await a.click('.ca-chrome [data-opens="files"]');
   await until('列着照片', async () => (await a.each('.ca-chrome [data-layer="files"] .cc-recent[data-path]', '(node) => node.dataset.path')).includes(PICTURE));
+  // 首页：「开着的几份」里有它，名字、图标是图片自己的；下面按格式列的照旧没有图片
+  await a.page.key('Escape');
+  await sleep(300);
+  await browse(a);
+  await until('首页列着', async () => (await homeRows(a)).length === 2);
+  assert.deepEqual(await homeRows(a), [PICTURE, '乙.board.json']);
+  await until('下面的列出来了', () => a.has('#ca-entry button[data-path]:not([data-opened])', ''));
+  assert.ok(!(await a.each('#ca-entry button[data-path]:not([data-opened])', '(node) => node.dataset.path')).includes(PICTURE), '首页的文件清单不列图片');
+  const rows = await a.each('.ca-files-opens button[data-opened]', '(node) => [node.textContent.trim(), node.querySelector("path").getAttribute("d")]');
+  assert.match(rows[0][0], /^丁/);
+  assert.ok(rows[0][1] && rows[0][1] !== rows[1][1], '图标是图片的');
+  await a.shot(`首页-图片-${phone ? 'ios' : 'mac'}`);
 });
 
 step('首页：打全了名字按回车，开的是一模一样的那一份，不是名单里沾边的', async (rig, phone) => {
