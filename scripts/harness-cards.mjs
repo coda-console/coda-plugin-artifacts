@@ -550,6 +550,40 @@ async function run() {
       }, photo, board);
     });
 
+    await step('文档里点指着照片的链接：进图片编辑器，返回还停在原来那一段', [], async () => {
+      await writeFile(at('照片.jpg'), await webpOf(await look(picture(1200, 900)), 90, 'jpeg'));
+      const filler = (from) => Array.from({ length: 60 }, (_, n) => `铺开的第 ${from + n} 段。`).join('\n\n');
+      await writeFile(at('带照片.md'), `# 带照片的\n\n${filler(1)}\n\n看[这张照片](照片.jpg)。\n\n${filler(61)}\n`);
+      const doc = `${DIR}/带照片.md`;
+      await tab.evaluate(`document.getElementById('view').contentWindow.postMessage(${q({ codaView: 'event', name: 'context', value: { session: SESSION, args: { path: doc } } })}, '*')`);
+      await nowAt(doc);
+      /** 那条链接现在在哪、它那一页滚了多少；`by`：先滚这么多。 */
+      const seen = (by = 0) => ev(`(() => {
+        const link = [...document.querySelectorAll('#root a')].find((node) => node.textContent === '这张照片');
+        let page = link?.parentElement;
+        while (page && !(page.scrollHeight > page.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(page).overflowY))) page = page.parentElement;
+        if (!page) return null;
+        page.scrollTop += ${by};
+        const box = link.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2, top: Math.round(page.scrollTop) };
+      })()`);
+      const first = await until('预览里有那条链接', () => seen());
+      await seen(Math.round(first.y - 380));
+      await sleep(300);
+      await corners();
+      const link = await seen();
+      assert.ok(link.top > 500 && link.y > 200 && link.y < 560, `没滚到眼前：${q(link)}`);
+      await click(link);
+      await nowAt(`${DIR}/照片.jpg`);
+      await until('照片画出来', () => ev('window.__codaArtifacts?.desk?.stage?.settled?.() === true').catch(() => false), 20_000);
+      await back();
+      await nowAt(doc);
+      await until(`回到原来那一段（${q(link)}）`, async () => {
+        const now = await seen();
+        return now && Math.abs(now.top - link.top) <= 2 && Math.abs(now.y - link.y) <= 2;
+      });
+    });
+
     await step('中文、空格编码的路径加 #标题，停在那一节', [], async () => {
       const filler = Array.from({ length: 60 }, (_, n) => `铺开的第 ${n + 1} 段。`).join('\n\n');
       await mkdir(at('资料'), { recursive: true });
