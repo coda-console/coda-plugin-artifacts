@@ -120,10 +120,10 @@ async function upgraded(t, { before } = {}) {
   await writeFile(join(dir, 'runtime.json'), JSON.stringify(basis));
   await before?.({ state, dir });
 
-  // `gone`：再也收不到的会话（归档了）。
-  const world = { told: [], reach: true, gone: new Set(), id: old.id };
-  const mock = mockCoda({ state, threads, tell: (session, text) => {
-    const told = world.reach && !world.gone.has(session);
+  // `gone`：再也收不到的会话（归档了）。`receipt(会话, 信)`：回执什么时候来、送到了没有。
+  const world = { told: [], reach: true, gone: new Set(), receipt: () => true, id: old.id };
+  const mock = mockCoda({ state, threads, tell: async (session, text) => {
+    const told = world.reach && !world.gone.has(session) && await world.receipt(session, text);
     if (told) world.told.push({ session, text });
     return { told };
   } });
@@ -298,4 +298,32 @@ test('改投给另一个会话：带不带那一行看实际收到的那个，�
   assert.deepEqual(toTold.map((letter) => [letter.session, mentions(letter)]), [['seen', false]]);
   world.gone.clear();
   assert.ok(tailed(await world.comment('read')), '一封都没收到过的被划掉了');
+});
+
+test('几封信同时发给一个会话（一封直投、一封改投）、回执都还没到：只有一封带；带着的那封没送到，下一封再带', async (t) => {
+  const world = await upgraded(t);
+  /** 给 `to` 的两封都发出去了才一起回执，`lands(信)` 说哪封送到。 */
+  const together = (to, lands) => {
+    const sent = [];
+    let release;
+    const both = new Promise((resolve) => { release = resolve; });
+    world.receipt = async (session, text) => {
+      if (session !== to) return true;
+      if (sent.push(text) === 2) release();
+      await both;
+      return lands(text);
+    };
+    return sent;
+  };
+  for (const [asker, to, lands] of [['fresh', 'seen', () => true], ['looked', 'basis', (text) => !text.includes(RENAMED_LINE)]]) {
+    const marked = await world.marked(asker);
+    world.gone.add(asker);
+    const sent = together(to, lands);
+    await world.handout([marked], to, { plain: true });
+    assert.equal(sent.length, 2);
+    assert.equal(sent.filter((text) => text.endsWith(`\n\n${RENAMED_LINE}`)).length, 1, `${to} 的两封里带那一行的`);
+    world.receipt = () => true;
+    assert.equal(mentions(await world.comment(to)), to === 'basis', `${to} 的下一封`);
+    assert.ok(!mentions(await world.comment(to)), `${to} 收到过的又带了`);
+  }
 });
