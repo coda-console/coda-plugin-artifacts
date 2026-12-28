@@ -1031,6 +1031,7 @@ export function inside(line: InsideLine): void {
   /** 人滑的还在滚，到这时为止：这时按一下是刹车。 */
   let personUntil = -Infinity;
   let touched = -Infinity;
+  let told = -Infinity;
   /** 滚轮、键盘滚的：主要滚的是哪一层、上次在哪、往下一共滚了多少。 */
   let rolled = false;
   let [roller, top, down]: [EventTarget | null, number, number] = [null, 0, 0];
@@ -1044,6 +1045,10 @@ export function inside(line: InsideLine): void {
     if (/^(?:touchmove|wheel|keydown)$/.test(event.type)) {
       personUntil = touched + 150;
       rolled = event.type !== 'touchmove';
+      if (rolled && touched - told > 500) {
+        told = touched;
+        line.say({ kind: 'rolled' });
+      }
     }
   }
 
@@ -1063,6 +1068,12 @@ export function inside(line: InsideLine): void {
     }
   }
 
+  /** 站在哪，见 inside-talk.ts 的 `first`。 */
+  const stands = (el: Element): number => {
+    const { y, height } = boxOf(el);
+    return y >= 0 ? y / window.innerHeight : y / height;
+  };
+
   let glancing = 0;
   let news = fresh();
   /** 停下来以后看一遍眼前露着哪几样。还在载入就过一会儿再看。 */
@@ -1071,14 +1082,18 @@ export function inside(line: InsideLine): void {
     if (!hearing.seen) return;
     glancing = later(() => {
       const at = new Set<number>();
+      let first: Element | null = null;
+      const tall = (one: Element): number => boxOf(one).height;
       const rows = Math.min(ROWS, Math.ceil(window.innerHeight / 40));
       for (let i = 0; i < rows * 3; i += 1) {
         let el = elementsAt((window.innerWidth * ((i % 3) * 2 + 1)) / 6, (window.innerHeight * (Math.floor(i / 3) + 0.5)) / rows).find((one) => one !== host) ?? null;
         if (!el || floats(el)) continue;
         while (el && stampOf(el) < 0) el = outer(el);
         if (el) at.add(stampOf(el));
+        if (el && i % 3 === 1 && tall(el) > 0 && (!first || tall(el) < tall(first))) first = el;
       }
-      if (news(`${[...at]}`)) line.say({ kind: 'seen', at: [...at] });
+      const told = first && { n: stampOf(first), y: stands(first) };
+      if (news(`${[...at]} ${told?.n} ${told?.y.toFixed(3)}`)) line.say({ kind: 'seen', at: [...at], ...(told ? { first: told } : {}) });
       if (document.readyState !== 'complete') glance();
     }, GLANCE);
   }
@@ -1177,6 +1192,24 @@ export function inside(line: InsideLine): void {
     return shows(last) >= Math.min(last.height, 8) - 1;
   }
 
+  /** 摆回 `y` 那里：外面几层先滚，滚不动的留给里面的。 */
+  function stand(at: Target, y: number): boolean {
+    if (!following) finder.stale();
+    const el = finder.find(at);
+    if (!el || !visible(el)) return false;
+    line.stay();
+    const off = (): number => {
+      const box = boxOf(el);
+      return box.y - y * (y >= 0 ? window.innerHeight : box.height);
+    };
+    for (const by of [scrolling(), ...[...clipOf(el).by].reverse()]) {
+      if (!FIXED.test(styles(by).overflowY) && Math.abs(off()) >= 1) scrollBy(by, { left: 0, top: off() / (boxOf(by).width / (by as HTMLElement).offsetWidth || 1), behavior: 'instant' });
+    }
+    measure();
+    stir();
+    return Math.abs(off()) < 2;
+  }
+
   /* ---- 问到才送进来的 ---- */
 
   const added = new Map<string, Added>();
@@ -1220,7 +1253,7 @@ export function inside(line: InsideLine): void {
       case 'follow':
         return setFollows(message.places);
       case 'reveal':
-        return line.say({ kind: 'revealed', id: message.id, ok: reveal(message.at, message.top, message.bottom) });
+        return line.say({ kind: 'revealed', id: message.id, ok: message.y === undefined ? reveal(message.at, message.top, message.bottom) : stand(message.at, message.y) });
       case 'patch': {
         if (!following) finder.stale();
         const ok = patcher.apply(message.changes);

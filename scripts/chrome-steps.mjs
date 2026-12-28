@@ -1216,8 +1216,7 @@ export async function boardChromeSteps(harness) {
       await until('又选中了', () => tools.has('.ca-chrome .cc-pop [data-id="delete"]'));
       await h.escape();
       // 镜头还回打开时的样子。照放大的格数缩回去会缩过头：放到最大以后那几格没放大，却照样数了。
-      await ev(`for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
-      await reloadView();
+      await reloadView({ fresh: true });
       return `「删除」弹在指尖下面（${Math.round(spot.x)}, ${Math.round(spot.y)}），东西还是 ${before} 样`;
     });
   }

@@ -152,17 +152,22 @@ export const fileAt = async (checkout, path, check = () => {}) => (await locate(
  * 校验一个文件、算出它的登记信息，不登记。`path` 是绝对路径或相对会话工作目录的路径。
  * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
  * `within`：先前认出的根，会话已经换到别的的抛 outside_workspace：换到上一层的，绝对路径还在里面，别的核对拦不住。
+ * `expected`：要开的是哪一份（编号）。会话换了目录，同一个名字已经是另一份的，抛 elsewhere。
  */
-export async function locateFile(host, state, { session, path, only, within }) {
+export async function locateFile(host, state, { session, path, only, within, expected }) {
   if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
   if (typeof path !== 'string' || !path) throw new BufferError('invalid', '要给出文件路径');
   accept(path, only);
   const roots = await rootsOf(host, session);
   const moved = () => new BufferError('outside_workspace', '会话的工作目录刚换过，这个文件不在原来认出的那个里。再试一次');
   if (within !== undefined && !roots.some((root) => root.checkout === within)) throw moved();
+  const elsewhere = () => new BufferError('elsewhere', '它在会话原来的目录里，现在打不开');
+  const wanted = expected === undefined ? null : await readMeta(state, expected).catch(absentOr(() => null));
+  if (wanted && !reaches(roots, wanted)) throw elsewhere(); // 先于「文件不存在」：新目录里没有同名的也是这个缘故
   const { checkout, project, place, path: rel } = await locate(roots, path, (real) => accept(real, only));
   if (within !== undefined && checkout !== within) throw moved();
   const id = fileIdOf(checkout, rel, place);
+  if (expected !== undefined && id !== expected) throw elsewhere();
   const previous = await readMeta(state, id).catch(absentOr(() => null)); // 读不出的不当没登记过：下面会整份写掉
   return { id, project, checkout, path: rel, ...(place ? { place } : {}), hash: previous?.hash ?? null };
 }

@@ -7,6 +7,7 @@ import { random } from './support/random.mjs';
 const load = editorSource({
   'editor-kit/src/index': "export const wheelZooms = () => false; export const LINK_PLACE_MISSING_MESSAGE = '没找到那一处';",
   'whiteboard-editor/src/services/session': 'export const maybeSession = () => undefined;',
+  'whiteboard-editor/src/services/version-history': 'export const boardVersions = { store: { getState: () => ({ viewing: null }) } };',
   'whiteboard-editor/src/tools/pen-input': "export const useLastInput = { getState: () => ({ kind: 'mouse' }) }; export const isTouchScreenPen = () => false;",
   'whiteboard-editor/src/services/palm-rejection': 'export const penOrPalmDown = () => false;',
   'whiteboard-editor/src/services/shell': 'export const onShellCommand = () => () => {};',
@@ -25,6 +26,7 @@ const { fitBoard } = await load('whiteboard-editor/src/services/navigation');
 const { clearVersion, showVersion } = await load('whiteboard-editor/src/state/shown-board');
 const { startElementDeepLinks } = await load('whiteboard-editor/src/services/deep-links');
 const { setBoardScope } = await load('whiteboard-editor/src/services/storage-scope');
+const { placeIn, startPlace, stayNow } = await load('whiteboard-editor/src/services/stay');
 const { rememberCamera } = await load('whiteboard-editor/src/lib/camera');
 
 const insets = { left: 16, top: 56, right: 16, bottom: 88 };
@@ -267,4 +269,38 @@ test('打开时指着的元素：在就去看它；不在了照平时打开的�
     stop();
     delete globalThis.location;
   }
+});
+
+test('宿主记着的停在哪：正中那一点和缩放，换了大小的屏幕上还是那一点在正中；还是打开那一眼的不算；揭幕以后不再动', () => {
+  session.clear();
+  globalThis.location = { hash: '', pathname: '/' };
+  setBoardScope('k');
+  fresh();
+  assert.equal(stayNow(), null, '还没揭幕');
+  show([shape('a', 0, 0), shape('b', 9000, 9000)]);
+  startOpeningView('k');
+  useBoard.setState({ revealed: true });
+  assert.deepEqual(stayNow(), {}, '没动过：说得出，没有哪一处');
+  assert.equal(placeIn({}), undefined);
+  const { width, height } = useCamera.getState();
+  useCamera.getState().setCamera({ x: 100, y: 200, zoom: 2 });
+  const stay = stayNow();
+  assert.deepEqual(stay, { x: 100 + width / 4, y: 200 + height / 4, zoom: 2 });
+  fresh();
+  useCamera.setState({ width: 390, height: 760 });
+  show([shape('a', 0, 0), shape('b', 9000, 9000)]);
+  const stop = startPlace(placeIn(stay));
+  useCamera.setState({ width: 390, height: 700 }); // 揭幕前量到的大小又变了
+  useBoard.setState({ revealed: true });
+  assert.deepEqual([camera().x + 390 / 4, camera().y + 700 / 4, camera().zoom], [stay.x, stay.y, 2]);
+  useCamera.getState().setCamera({ x: 1, y: 2, zoom: 1 });
+  useCamera.setState({ height: 380 });
+  assert.deepEqual(camera(), { x: 1, y: 2, zoom: 1 });
+  stop();
+  showVersion({ title: '', content: { elements: [] } });
+  assert.equal(stayNow(), null, '画面上不是现在的、也说不出是哪一版');
+  clearVersion();
+  for (const bad of [undefined, { x: 1, y: 2 }, { x: 'a', y: 2, zoom: 1 }, { x: 1, y: null, zoom: 1 }]) assert.equal(placeIn(bad), undefined);
+  assert.equal(placeIn({ x: 1, y: 2, zoom: 900 }).zoom, 8);
+  delete globalThis.location;
 });

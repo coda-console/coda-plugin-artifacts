@@ -34,6 +34,8 @@ export interface PointingOptions {
   old(): { version: number; text: string; lines: { from: number; to: number } | null; picked: TextRange | null } | null;
   /** 效果正盖在正文上的那块面板；没盖着（只是开着面板、松开了）是 `null`。 */
   trying(): string | null;
+  /** 停在哪、怎么看，写给宿主记着；说不出是 `null`。 */
+  stay(): JsonRecord | null;
   /** 要带人过去了：之前替人记着的「回到哪」作废。 */
   leaving(): void;
 }
@@ -52,7 +54,7 @@ export interface Pointing {
 export const noPointing: Pointing = { moved: () => {}, edited: () => {}, redraw: () => {}, dismiss: () => false, stop: () => {} };
 
 export function createPointing(options: PointingOptions): Pointing {
-  const { focus, tools, page, text, version, sheet, clear, typing, composing, away, old, trying, leaving } = options;
+  const { focus, tools, page, text, version, sheet, clear, typing, composing, away, old, trying, stay, leaving } = options;
   const tracker = createTracker(tools);
   let spots: readonly PointedSpot[] = [];
   let shownOn: Sheet | null = null;
@@ -83,7 +85,7 @@ export function createPointing(options: PointingOptions): Pointing {
     if (title !== null) return { at: null, seeing: null, selected: null, trying: title };
     const { top, bottom } = clear();
     return { at: version(), seeing: { ...sheet().lines(top, bottom) }, selected: picked(text, sheet().selected()) };
-  });
+  }, stay);
 
   const pointed = createPointed(focus, {
     frame: () => sheet().scroller,

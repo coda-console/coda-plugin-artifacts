@@ -19,7 +19,8 @@ import { currentMeasures, useMeasures } from '../state/measures.ts';
 import { contentBounds } from './navigation.ts';
 import { restoreCamera, setCamera } from './viewport.ts';
 
-const openedKey = (key: string): string => `opened:${key}`;
+/** Where the camera the board opened with is remembered. */
+export const openedKey = (key: string): string => `opened:${key}`;
 
 /**
  * Restores the view the viewer left this board with; `false` when there is

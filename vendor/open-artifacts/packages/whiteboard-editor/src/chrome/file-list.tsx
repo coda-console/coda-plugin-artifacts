@@ -1,8 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 「文件」那一层：上面一行搜名字；没打字时是和左上同一份「最近改过的」，打了字换成搜到的。这一块高度定住，里面自己滚。 */
+/** 「文件」那一层：上面一行搜名字；没打字时是开着的别的几份，接着和左上同一份「最近改过的」，打了字换成搜到的。这一块高度定住，里面自己滚。 */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Search } from 'lucide-react';
-import type { FileRow } from '@openartifactsai/editor-kit/chrome';
+import type { FileFacts, FileRow } from '@openartifactsai/editor-kit/chrome';
 import { fileFacts } from '@openartifactsai/editor-kit/chrome/facts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { FormatIcon } from '../ui/FormatIcon.tsx';
@@ -12,11 +12,13 @@ type Found = { query: string; files: FileRow[] | null };
 
 const WAIT_MS = 150; // 停手这么久才搜，和首页一样
 
+const near = ({ handy, recent }: FileFacts): FileRow[] => handy ?? recent;
+
 const note = { padding: '6px 10px 10px', color: 'var(--cc-dim)' } as const;
 
 export function FileList({ touch, onPick }: { touch: boolean; onPick(file: FileRow): void }) {
   const [facts] = useState(() => fileFacts());
-  const [recent, setRecent] = useState(() => facts.get().recent);
+  const [recent, setRecent] = useState(() => near(facts.get()));
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Found>();
   const [again, setAgain] = useState(0);
@@ -26,7 +28,7 @@ export function FileList({ touch, onPick }: { touch: boolean; onPick(file: FileR
   const asked = query.trim();
 
   useEffect(() => {
-    const off = facts.subscribe((next) => setRecent(next.recent));
+    const off = facts.subscribe((next) => setRecent(near(next)));
     return () => {
       off();
       facts.stop();
@@ -94,7 +96,7 @@ export function FileList({ touch, onPick }: { touch: boolean; onPick(file: FileR
         </label>
       )}
       <div ref={list} style={{ display: 'flex', flexDirection: 'column', gap: 2, height: 'calc(var(--cc-h) * 6 + 36px)', overflowY: 'auto', overscrollBehavior: 'contain' }}>
-        {searching ? null : <h5 className="cc-section" style={{ borderTop: 0, flex: 'none' }}>最近改过的</h5>}
+        {searching ? null : <h5 className="cc-section" style={{ borderTop: 0, flex: 'none' }}>最近的文件</h5>}
         {!searching && recent.length === 0 ? <div style={note}>打开过的文件会列在这里，也可以搜名字</div> : null}
         {searching && found.files === null ? (
           <div role="status" style={note}>

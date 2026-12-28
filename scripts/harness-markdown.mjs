@@ -111,7 +111,7 @@ async function agent(name, old, next, item) {
 // held：扣住路径里有 part 的请求的回答（模块照办，事件照发）；before 时请求先别交给模块；part 以 /view/ 开头时扣的是视图自己的文件。release() 放行。
 // arrived、writes、refused 记到了几次写、交给模块几次、几次对不上依据（409）。
 // opened 记下交给系统浏览器开的网页；posted 记下视图交给模块的消息（诊断报告走这里）。
-const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null, posted: [], fragile: null, recents: [], copied: [], backs: [] };
+const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null, posted: [], fragile: null, recents: [], copied: [], backs: [], pages: new Set(), left: new Set() };
 let view = null; // { push(event) }：给宿主页的事件
 const read = async (req) => {
   const chunks = [];
@@ -139,6 +139,11 @@ async function serveService(req, res, url) {
     res.on('close', () => net.streams.delete(res));
   }
   if (net.held?.before && `${id}/${route}`.includes(net.held.part) && (await net.held.gate)) return res.writeHead(503, { 'access-control-allow-origin': '*' }).end(); // 放行时说了丢掉。掐连接的话浏览器会自己重发一遍
+  if (id === 'boards' && ['enter', 'keep'].includes(route)) {
+    const { by } = JSON.parse(body);
+    if (net.left.has(by)) return res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end('{}');
+    net.pages.add(by);
+  }
   const response = await services.get(id)(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, body }), { caller: { local: true }, signal: aborted.signal });
   if (net.held && !net.held.before && `${id}/${route}`.includes(net.held.part)) await net.held.gate;
   // 每一次「最近改过的」回了什么：点开名字以后手上的是上一次的单子，要等这一次的换上。
@@ -244,8 +249,11 @@ async function visit(path, { dark = false } = {}) {
   frame = await until('视图的框', () => page.frame(), 60_000);
   await until('视图载入', () => ev('document.readyState === "complete"'), 60_000);
 }
-/** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。`opening`：人每点开一次换一个的编号，旧客户端不给。 */
-const go = (path, session = SESSION, opening = undefined) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path }, opening })} }, '*')`);
+/** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。`count`：人每点开一次换一个的编号，旧客户端不给。 */
+const go = (path, session = SESSION, count = undefined) => {
+  if (session === SESSION) opening = { path }; // 重新载入照最近给的参数给，和真的宿主一样
+  return page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path }, opening: count })} }, '*')`);
+};
 
 const status = () => ev(`document.querySelector('.ca-status').textContent`);
 const text = () => ev(`[...document.querySelectorAll('.cm-content .cm-line')].map((line) => line.textContent).join('\\n')`);
@@ -662,7 +670,7 @@ const english = () => ev(`(() => {
   const walk = (node) => {
     if (node.nodeType === 3) return look(node.data);
     if (node.nodeType === 1) {
-      if (node.matches('script, style, .ca-files-body, .cm-line, .md-preview, .md-row-text, [data-cds-part="body"], [data-cds-part="author"]')) return;
+      if (node.matches('script, style, .ca-files-body, .ca-files-opens, .cm-line, .md-preview, .md-row-text, [data-cds-part="body"], [data-cds-part="author"]')) return;
       for (const name of ['aria-label', 'aria-description', 'aria-roledescription', 'title', 'placeholder', 'alt']) look(node.getAttribute(name));
       if (node.shadowRoot) walk(node.shadowRoot);
     }
@@ -1066,7 +1074,7 @@ check('carry', '别的会话里还有批注和版本：名字那一层版本下�
     await openNames();
     assert.deepEqual(await until('有那一行', row), { text: '另一个会话里还有 1 条批注、3 个版本', button: '接过来' });
     // 在版本那一段正下方，最近改过的上面；手机上按得着。
-    const [versions, line, recent] = await ev(`['.cc-versions', '.cc-carry', '.cc-recent'].map((one) => { const box = document.querySelector('${LAYER} ' + one)?.getBoundingClientRect(); return box ? [box.top, box.bottom] : null; })`);
+    const [versions, line, recent] = await ev(`['.cc-versions', '.cc-carry', '.cc-recent:not([data-id="opened"])'].map((one) => { const box = document.querySelector('${LAYER} ' + one)?.getBoundingClientRect(); return box ? [box.top, box.bottom] : null; })`);
     assert.ok(!versions || versions[1] <= line[0] + 1, `不在版本下面：${JSON.stringify([versions, line])}`);
     assert.ok(!recent || line[1] <= recent[0] + 1, `不在最近改过的上面：${JSON.stringify([line, recent])}`);
     if (IOS) assert.deepEqual(await tooSmall(`${ROW} button`), []);
@@ -1142,7 +1150,16 @@ async function foundFor(query) {
   });
 }
 const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
-const forgetLast = () => services.get('boards')(new Request('http://service/forget', { method: 'POST', body: JSON.stringify({ session: SESSION }) }));
+/** 从头来：这个会话开着哪几份、眼前哪一份都不记着。关掉的那几页走的时候还会说最后一次自己开着哪几份，不理。 */
+async function afresh() {
+  await page?.close();
+  page = null;
+  for (const by of net.pages) net.left.add(by);
+  await rm(join(WORK, 'state', 'last'), { recursive: true, force: true });
+}
+/** 名字那一层里「最近改过的」；「开着的几份」样子一样，不算。 */
+const RECENT = '.ca-chrome [data-layer="name"] .cc-recent:not([data-id="opened"])';
+const OPENED = '.ca-chrome [data-layer="name"] .cc-opened';
 const boardShown = (path) => until(`白板 ${path}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(path)} && document.querySelectorAll('#root [data-wb-id]').length > 0 && !document.querySelector('#root [data-wb-veil]')`), 20_000);
 /** 左上名字里点「全部文件」；没存完时会先问，不问就等回到首页。 */
 async function switchFile() {
@@ -1153,7 +1170,7 @@ async function openNames() {
   const before = net.recents.length;
   await click('.ca-chrome .cc-tl [data-opens="name"]');
   await until('这一次的单子摆出来', async () => net.recents.length > before
-    && (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).join() === net.recents.at(-1).slice(0, 3).join()); // 左上只摆前三个
+    && (await each(RECENT, '(node) => node.dataset.path')).join() === net.recents.at(-1).slice(0, 3).join()); // 左上只摆前三个
 }
 /** 跳回入口之后视图的框换了一页。 */
 async function homeAgain() {
@@ -1180,7 +1197,7 @@ const kinds = () => each('.ca-files-kinds button', '(node) => node.textContent')
 const listed = (section) => each(`.ca-files [data-section="${section}"] [data-path]`, '(node) => node.dataset.path');
 check('home', '首页：按种类分段，标题当名字，最近改过的在前；行够高、不横着溢出；点了就开', async () => {
   await homeFiles();
-  await forgetLast();
+  await afresh();
   await visit(null);
   await atHome();
   assert.deepEqual(await kinds(), ['全部', '白板', '文档']);
@@ -1218,7 +1235,7 @@ check('home-kinds', '首页：开着白板 → 全部文件 → 换到「文档�
   await switchFile();
   await homeAgain();
   await click('.ca-files-kinds button', '文档');
-  assert.deepEqual([(await listed('board')).length, (await each('.ca-files h2')).length], [0, 0]);
+  assert.deepEqual([(await listed('board')).length, (await each('.ca-files-body h2')).length], [0, 0]);
   const name = () => ev(`document.querySelector('.ca-chrome .cc-tl .cc-name')?.textContent`);
   await click('.ca-files-body [data-path]', '十二月 周会');
   await shownIs('# 十二月 **周会**\n\n正文。\n');
@@ -1231,7 +1248,7 @@ check('home-kinds', '首页：开着白板 → 全部文件 → 换到「文档�
   await click('.ca-files-body [data-path]', '收起来的样本');
   await shownIs('# 收起来的样本\n');
   await click('.ca-chrome .cc-tl [data-opens="name"]');
-  await until('最近里也是标题', async () => (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.innerText')).some((one) => one.includes('十二月 周会')));
+  await until('名单里也是标题', async () => (await each(`${OPENED} [data-id="opened"]`, '(node) => node.innerText')).some((one) => one.includes('十二月 周会')));
   await shot('home-recent-title');
   await click('.ca-chrome [data-layer="name"] [data-id="browse"]');
   await homeAgain();
@@ -1253,7 +1270,7 @@ check('home-kinds', '首页：开着白板 → 全部文件 → 换到「文档�
 
 check('home-search', '首页的搜索：边打边列，整个工作目录都搜；没有就说没有；贴路径能直接开；没动键盘时回车开第一个', async () => {
   await homeFiles();
-  await forgetLast();
+  await afresh();
   await visit(null);
   await search('readme pack');
   assert.deepEqual(await rows(), ['home/packages/editor/README.md', 'home/packages/runtime/README.md']);
@@ -1298,7 +1315,7 @@ check('home-search', '首页的搜索：边打边列，整个工作目录都搜�
 
 check('home-switch', '名字里换文件：没存完先存、存好才换；白板 → 全部文件 → 文档，再从最近改过的直接换回白板，页面全程不重新载入', async () => {
   await homeFiles();
-  await forgetLast();
+  await afresh();
   await visit(null);
   await search('发布计划');
   await click('.ca-files-body [data-path]', '发布计划');
@@ -1328,10 +1345,10 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await boardShown('home/docs/用户旅程.board.json');
   await saved();
   await openNames();
-  assert.ok(!(await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).includes('home/docs/用户旅程.board.json'), '现在开着的不该在最近里');
+  assert.ok(!(await each(RECENT, '(node) => node.dataset.path')).includes('home/docs/用户旅程.board.json'), '现在开着的不该在最近里');
   await sleep(500);
   // 白板的名字那一层：上面列着版本，下面是两条动作。
-  assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id]')].filter((one) => !one.closest('.cc-versions')).map((one) => one.dataset.id)`), ['browse']);
+  assert.deepEqual(await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id]')].filter((one) => !one.closest('.cc-versions, .cc-opened')).map((one) => one.dataset.id)`), ['browse']);
   await until('列着这块白板的版本', () => ev(`document.querySelectorAll('.ca-chrome [data-layer="name"] .cc-versions [data-id]').length > 0`));
   await shot('switch-1-board');
   await click('.ca-chrome [data-layer="name"] [data-id="browse"]');
@@ -1343,9 +1360,14 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await shot('switch-3-document');
   await samePage();
 
-  // 最近改过的：点了直接过去，不经首页；上次打开记的是新的那个。
+  // 开着的在名单里，不在最近改过的里；去掉以后才到那里。最近改过的：点了直接过去，不经首页；上次打开记的是新的那个。
   await openNames();
-  const recentPaths = () => each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path');
+  for (const path of ['home/发布计划.md', 'home/docs/用户旅程.board.json']) {
+    assert.ok(!(await each(RECENT, '(node) => node.dataset.path')).includes(path), `${path} 开着，不该又在最近里`);
+    await click(`${OPENED} [data-id="off"][data-path="${path}"]`);
+    await until(`${path} 到了最近里`, async () => (await each(RECENT, '(node) => node.dataset.path')).includes(path));
+  }
+  const recentPaths = () => each(RECENT, '(node) => node.dataset.path');
   assert.ok((await recentPaths()).length <= 3);
   await sleep(500);
   await shot('switch-4-recent');
@@ -1355,16 +1377,15 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
   await agent('home/发布计划.md', '正文补', '正文补了');
   await click('.ca-chrome .cc-tl [data-opens="name"]');
   await until('改过的排到最前', async () => (await recentPaths())[0] === 'home/发布计划.md');
-  await click('.ca-chrome [data-layer="name"] .cc-recent[data-path="home/docs/用户旅程.board.json"]');
+  await click(`${RECENT}[data-path="home/docs/用户旅程.board.json"]`);
   await boardShown('home/docs/用户旅程.board.json');
   await until('记下的是新的', async () => (await lastOpened()) === 'home/docs/用户旅程.board.json');
   await samePage();
 
   // 目标没了：留在原来的文件，说一句。
   await openNames();
-  assert.ok((await recentPaths()).includes('home/产品/访谈记录 2026-12.md'));
   await rm(at('home/产品/访谈记录 2026-12.md'));
-  await click('.ca-chrome [data-layer="name"] .cc-recent[data-path="home/产品/访谈记录 2026-12.md"]');
+  await click(`${OPENED} [data-id="opened"][data-path="home/产品/访谈记录 2026-12.md"]`);
   await until('说换不过去', () => ev(`document.querySelector('.ca-leave-text').textContent.includes('还在原来的文件')`));
   await shot('switch-5-gone');
   await boardShown('home/docs/用户旅程.board.json');
@@ -1407,8 +1428,10 @@ check('home-switch', '名字里换文件：没存完先存、存好才换；白�
 check('recent-late', '名字那一层开着、「最近改过的」的回答这时才到：按着的那一下不丢，松手以后再换上新单子', async () => {
   const older = await open('第一篇\n', { name: 'late-a.md', editing: false });
   const newer = await open('第二篇\n', { name: 'late-b.md', editing: false });
+  await afresh(); // 开着的不进「最近改过的」
+  await visit(null);
   await open('按着的时候。\n', { name: 'recent-late.md', editing: false });
-  const recent = () => each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path');
+  const recent = () => each(RECENT, '(node) => node.dataset.path');
   const spotOf = (selector) => ev(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   const press = (type, { x, y }) => IOS
     ? frame.call('Input.dispatchTouchEvent', { type: type === 'down' ? 'touchStart' : 'touchEnd', touchPoints: type === 'down' ? [{ x, y }] : [] })
@@ -1476,7 +1499,7 @@ check('leave-kept', '选了放弃的改动不会又补回来；换过去第二�
   await saved();
   await sleep(500);
   assert.equal(await onDisk(name), '第一段\n\n第二段\n');
-  await go('leave-other.md'); // 打开过才进「最近改过的」
+  await go('leave-other.md'); // 打开过才在名单里
   await shownIs('另一份\n');
   await go(name);
   await shownIs('第一段\n\n第二段\n');
@@ -1498,8 +1521,7 @@ check('leave-kept', '选了放弃的改动不会又补回来；换过去第二�
   try {
     await corners();
     await click('.ca-chrome .cc-tl [data-opens="name"]');
-    await until('最近里有另一份', async () => (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).includes('leave-other.md'));
-    await click('.ca-chrome [data-layer="name"] .cc-recent[data-path="leave-other.md"]');
+    await click(`${OPENED} [data-id="opened"][data-path="leave-other.md"]`);
     await until('说没能换到', () => ev(`document.body.textContent.includes('没能换到 leave-other.md')`));
   } finally {
     net.fragile = null;
@@ -1512,8 +1534,8 @@ check('leave-kept', '选了放弃的改动不会又补回来；换过去第二�
   await until('不要了就清掉', async () => (await keptNow()).length === 0);
 });
 
-check('leave-recent', '有没存下的字时从「最近改过的」换到另一份：打得开以后写明在存；点「放弃改动，照样换」当场换过去，丢掉的字不补回来', async () => {
-  const other = await open('另一份的正文\n', { name: 'leave-recent-other.md', editing: false }); // 打开过才进「最近改过的」
+check('leave-recent', '有没存下的字时从名单里换到另一份：打得开以后写明在存；点「放弃改动，照样换」当场换过去，丢掉的字不补回来', async () => {
+  const other = await open('另一份的正文\n', { name: 'leave-recent-other.md', editing: false });
   const name = await open('原来的正文\n', { name: 'leave-recent.md' });
   const { id } = await plugin.buffer.open({ session: SESSION, path: name });
   const keptNow = () => ev(`(window.coda.getState()?.unsent ?? []).filter((one) => one.file === '${id}').length`);
@@ -1525,7 +1547,7 @@ check('leave-recent', '有没存下的字时从「最近改过的」换到另一
   await corners();
   await openNames();
   net.delay = 1500; // 问打不打得开要一会儿：这时没得放弃，不然点完还要等，接着写的字会跟着丢
-  await click(`.ca-chrome [data-layer="name"] .cc-recent[data-path="${other}"]`);
+  await click(`${OPENED} [data-id="opened"][data-path="${other}"]`);
   await until('写着正在打开', async () => (await bar()).startsWith('正在打开 '), 1000);
   assert.deepEqual(await ev(`[...document.querySelectorAll('#ca-leave button')].map((one) => one.textContent)`), ['留在这里']);
   net.delay = 0;
@@ -1538,7 +1560,7 @@ check('leave-recent', '有没存下的字时从「最近改过的」换到另一
   net.held.release(true); // 扣着的那一批没到模块
   await corners();
   await openNames();
-  await click(`.ca-chrome [data-layer="name"] .cc-recent[data-path="${name}"]`);
+  await click(`${OPENED} [data-id="opened"][data-path="${name}"]`);
   await shownIs('原来的正文\n');
   await saved();
   await sleep(1500); // 底还在的话这时已经补回来了
@@ -1559,7 +1581,7 @@ check('leave-back', '选了放弃、换过去却打不开（问过以后才坏�
   await until('留了底', async () => (await keptNow()) === 1);
   await corners();
   await openNames();
-  await click(`.ca-chrome [data-layer="name"] .cc-recent[data-path="${other}"]`);
+  await click(`${OPENED} [data-id="opened"][data-path="${other}"]`);
   await until('写着正在存下', async () => (await bar()).startsWith('正在存下刚写的，存好就换过去。'));
   const stuck = net.held; // 扣着的那一批到最后丢掉；之后的写照常到模块
   net.held = null;
@@ -1614,9 +1636,9 @@ check('open-stuck', '打开文件一直没回答：栏下给「换一个文件�
 
 check('home-last', '上次打开：哪种格式都直接回到那一份；文件不在了就到首页，写明原因', async () => {
   await homeFiles();
-  await forgetLast();
+  await afresh();
   for (const [name, path] of [['想法', 'home/notes/想法.md'], ['竞品', 'home/notes/竞品.board.json']]) {
-    await forgetLast();
+    await afresh();
     await visit(null);
     await search(name);
     await click('.ca-files-body [data-path]', name);

@@ -1,0 +1,151 @@
+// 交给助手的时候人换到了另一份：没交成的，在眼前这一页上说，带上是哪一份的；还在交的时候换回来，照实写正在交。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
+import { lateNotice } from '../plugin/view/host/late-notice.mjs';
+import { editorSource } from './support/editor.mjs';
+import { defer } from './support/items.mjs';
+import { waitFor } from './support/mock-coda.mjs';
+import { draft } from './support/queue.mjs';
+import { startable } from './support/start.mjs';
+import { viaModule } from './support/view-host.mjs';
+
+const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
+const { createComments } = await load('editor-kit/src/collab/comments');
+const { threadLine } = await load('editor-kit/src/collab/talk');
+
+/** 一份文件里写了一条批注。`open()` 开一页：编辑器的批注控制器接着宿主的能力；几页共用一处提示，和真的一样。 */
+async function world(t, options) {
+  const env = await startable(t, options);
+  const net = { lost: null };
+  viaModule(t, env, { override(path) { if (net.lost?.test(path)) throw new TypeError('Failed to fetch'); } });
+  const one = await draft(env, 'e3');
+  const said = []; // 编辑器弹的
+  const away = []; // 换走以后宿主说的
+  const editor = createComments({ parse: (each) => each, serialize: (each) => each, label: (each) => each, canComment: () => true, canSendToAgent: () => true, notify: (each) => said.push(`${each.title} ${each.description ?? ''}`) });
+  let view;
+  const open = async () => {
+    view = connectComments({ id: env.id, session: 's1', away: (text) => away.push(text) });
+    view.take({ type: 'snapshot' });
+    await editor.start(view.capability);
+    await waitFor(() => Object.keys(view.capability.delivery.get()).length > 0 || view.capability.handout.ready().includes(one.id), '取到在哪一站');
+  };
+  const leave = () => {
+    editor.stop();
+    view.close();
+  };
+  await open();
+  t.after(leave);
+  const line = () => threadLine(editor.store.getState().threads.find((each) => each.id === one.id), {
+    handing: editor.store.getState().writing.includes(`send:${one.id}`), unsent: view.capability.handout.ready().includes(one.id), delivery: view.capability.delivery.get()[one.id], sendable: true, queued: '不该看到', drafted: '',
+  });
+  return { env, net, one, editor, said, away, open, leave, line, view: () => view };
+}
+const WAYS = { 单条: (it) => it.editor.sendToAgent(it.one.id), 全部发: (it) => it.editor.sendAllToAgent() };
+
+for (const [way, send] of Object.entries(WAYS)) {
+  test(`${way}：没换走的照旧由编辑器说，不带是哪一份`, async (t) => {
+    const it = await world(t, { answers: () => 'gone' });
+    await send(it);
+    assert.equal(it.said.length, 1);
+    assert.match(it.said[0], /^没听到回音 它可能已经收到了/);
+    assert.deepEqual(it.away, []);
+  });
+  test(`${way}：换走以后没听到回音、没送到，都说一句；编辑器不再说`, async (t) => {
+    for (const [options, words] of [
+      [{ answers: () => 'gone' }, /^那句没听到回音：它可能已经收到了。再试一次不会多出一条/],
+      [{ tell: () => ({ told: false }), listing: { workflows: [] } }, /^有话没交出去：.*归档/],
+    ]) {
+      const hold = defer();
+      const { answers, tell, ...more } = options;
+      const it = await world(t, { ...more, ...(answers && { answers: async (...args) => (await hold.promise, answers(...args)) }), ...(tell && { tell: async () => (await hold.promise, tell()) }) });
+      const going = send(it);
+      await waitFor(async () => (await it.env.svc('GET', `/files/${it.env.id}/queue`)).body.threads[it.one.id].handing, '正在交');
+      it.leave();
+      hold.resolve();
+      await going;
+      assert.deepEqual(it.said, []);
+      assert.equal(it.away.length, 1, JSON.stringify(it.away));
+      assert.match(it.away[0], words);
+    }
+  });
+  test(`${way}：换走以后交成了，什么都不说`, async (t) => {
+    const hold = defer();
+    const it = await world(t, { answers: async () => { await hold.promise; return 'ok'; } });
+    const going = send(it);
+    await waitFor(() => it.env.world.calls.length === 1, '叫了');
+    it.leave();
+    hold.resolve();
+    await going;
+    assert.deepEqual([it.said, it.away], [[], []]);
+  });
+}
+
+test('写下一句，回答没回来就换走：没记上的也带着是哪一份说；关不上的也是', async (t) => {
+  const it = await world(t);
+  it.net.lost = /comments\/(create|reply|edit|resolve)$/;
+  const { editor, one } = it;
+  const doing = [editor.create('p', '另一句'), editor.reply(one.id, '再说一句'), editor.resolve(one.id, true)];
+  it.leave();
+  await Promise.all(doing);
+  assert.deepEqual(it.said, []);
+  assert.deepEqual(it.away.map((text) => text.split('，')[0]).sort(), ['有句话没听到回音：没有回答', '有句话没听到回音：没有回答', '有条批注没改成：没有回答']);
+});
+
+for (const way of Object.keys(WAYS)) test(`${way}：还在交的时候换走又换回来，写的是正在交，不当成还没发；有了下场照下场写`, async (t) => {
+  for (const [answer, after] of [['ok', '交给它了'], ['gone', '没听到回音，可能已经收到']]) {
+    const hold = defer();
+    const it = await world(t, { answerMs: 60_000, answers: async () => { await hold.promise; return answer; } });
+    const going = WAYS[way](it);
+    await waitFor(() => it.env.world.calls.length === 1, '叫了');
+    it.leave();
+    await it.open();
+    await waitFor(() => it.line()?.text === '正在交给它…', '换回来写着正在交');
+    assert.deepEqual([it.line().action, it.view().capability.handout.ready()], [undefined, []], '不能再发一遍');
+    hold.resolve();
+    await going;
+    // 下场由模块推来
+    it.view().take({ type: 'queue' });
+    it.view().take({ type: 'deliveries' });
+    it.view().take({ type: 'comments' });
+    await waitFor(() => it.line()?.text !== '正在交给它…', '有了下场');
+    assert.ok(it.line().text.startsWith(after.slice(0, 4)), it.line().text);
+  }
+});
+
+test('正在交的时候人又补了一句：那一句照写还没发', async (t) => {
+  const hold = defer();
+  const it = await world(t, { answerMs: 60_000, answers: async () => { await hold.promise; return 'ok'; } });
+  const going = it.editor.sendToAgent(it.one.id);
+  await waitFor(() => it.env.world.calls.length === 1, '叫了');
+  await it.env.svc('POST', `/files/${it.env.id}/comments/reply`, { thread: it.one.id, text: '补一句', session: 's1' });
+  const { threads } = (await it.env.svc('GET', `/files/${it.env.id}/queue`)).body;
+  assert.equal(threads[it.one.id].handing, undefined);
+  hold.resolve();
+  await going;
+});
+
+test('没交成时另推一次 queue：别的页面据此不再写正在交', async (t) => {
+  const it = await world(t, { answers: () => 'gone' });
+  const heard = [];
+  const real = it.env.buffer.publish;
+  it.env.buffer.publish = (id, event) => (heard.push(event.type), real.call(it.env.buffer, id, event));
+  await it.editor.sendToAgent(it.one.id);
+  it.env.buffer.publish = real;
+  assert.equal(heard.at(-1), 'queue');
+});
+
+test('晚到的话说在现在这一页上：换页那一会儿先攒着，新的一页挂好再说；一样的只说一遍', () => {
+  const late = lateNotice();
+  const [first, second] = [[], []];
+  const gone = new AbortController();
+  late.on((text) => first.push(text), gone.signal);
+  late.say('甲');
+  gone.abort();
+  late.say('乙');
+  late.say('乙');
+  late.say('丙');
+  late.on((text) => second.push(text), new AbortController().signal);
+  late.say('丁');
+  assert.deepEqual([first, second], [['甲'], ['乙 丙', '丁']]);
+});

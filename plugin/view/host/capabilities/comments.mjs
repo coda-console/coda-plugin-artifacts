@@ -28,6 +28,7 @@ export const ACT_LIMIT_MS = 10_000;
 /** 交给助手最多等多久：叫不出准话时模块隔 2 秒、5 秒再各叫一次。 */
 export const HAND_LIMIT_MS = 30_000;
 const UNSURE_WRITTEN = '没有回答，不确定记下没有。再点一次不会多出一条。';
+const UNWRITTEN = '有句话没记上';
 const UNSURE_DONE = '没有回答，不确定做成没有。以更新后的样子为准。';
 const NOT_WITHDRAWN = { already_started: '它已经动手了，收不回来。', not_found: '这一条已经不在了。', log_failed: '看不出它动手没有，这次没有收回。可以再点一次。' };
 
@@ -41,9 +42,10 @@ const RESTORE_NOTIFY_MS = 300;
 /**
  * 一条线程的送达结果，给批注卡片上那行小字。`entry`：deliveries.jsonl 里它最近的一行（没有交出过是 undefined）；`station`：它在流程的哪一站，助手读过了是 'read'；
  * `session`：这一页的会话；`label(id)`：别的会话叫什么；`mark`：线程带的（回给说那句话的会话的那种，见 CommentThread.mark）。没什么可说的回答 null。
- * 没交成、又真有没交出去的话（`owed`）时先说这个：前面交过的在做着，补的那句可没到。那句删了的，照前面交过的那次说。
+ * 正在交（'handing'）的先说正在交。没交成、又真有没交出去的话（`owed`）时先说这个：前面交过的在做着，补的那句可没到。那句删了的，照前面交过的那次说。
  */
 export function deliveryNote(entry, station, { session, label, mark }) {
+  if (station === 'handing') return { ok: true, handing: true, text: '正在交给它…' };
   const missed = Boolean(entry) && entry.result !== 'told';
   if (!(missed && entry.owed)) {
     if (station === 'processing' || station === 'read') return { ok: true, text: '在做' };
@@ -95,11 +97,12 @@ export function handoutFailure(error) {
  * `id`：/open 回答的文件编号；`session`：这一页的会话（记作发的一方）；`target()`：发给 agent 时发到的会话（外壳里选的，默认就是 session）；
  * 发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
  * `limit`：一次操作最多等多久；`handLimit`：交给助手最多等多久。
+ * `away(text)`：人已经换到另一份了（close 以后），才知道没交成、没记上的：编辑器这时在说别的文件，由宿主在眼前那一页上说，带上是哪一份的。
  * `link`：认纪元的那一处（link.mjs）；`sight()`：这一刻正看着哪里（focus 能力的 now），没有为 null。
  * 回答 { capability, numbers, take(event), watchDeliveries(listener), refreshDeliveries(), close() }：numbers 是送给助手的编号，向助手提问也用它（index.mjs）；
  * watchDeliveries 把模块最近一次说的送达清单（{ threads, ask }，这一阵取不到是 null）当场和以后每次都告诉 listener，外壳的送达状态用；close 以后不再取。
  */
-export function connectComments({ id, session, link = createLink(), target = () => session, recipients, sight, limit = ACT_LIMIT_MS, handLimit = limit === ACT_LIMIT_MS ? HAND_LIMIT_MS : limit }) {
+export function connectComments({ id, session, link = createLink(), target = () => session, recipients, sight, away = () => {}, limit = ACT_LIMIT_MS, handLimit = limit === ACT_LIMIT_MS ? HAND_LIMIT_MS : limit }) {
   const base = `files/files/${id}/comments`;
   const numbers = createNumbers();
   const listeners = new Set();
@@ -174,7 +177,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     noteDeliveries();
   });
   const queue = pull(queueBase, (answer) => {
-    stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.state === 'delivered' && one.round?.readAt ? 'read' : one.state]));
+    stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.handing ? 'handing' : one.state === 'delivered' && one.round?.readAt ? 'read' : one.state]));
     stationsChanged();
     noteDeliveries();
   });
@@ -214,7 +217,18 @@ export function connectComments({ id, session, link = createLink(), target = () 
     if (unsure) fresh().catch(() => {});
     return failed(orUnsure(error, words)).catch((told) => Promise.reject(unsure ? Object.assign(told, { unsure }) : told));
   };
-  const act = (action, body, { words = UNSURE_DONE, ...options } = {}) => call(`${base}/${action}`, { ...body, session }, { limit, ...options }).then(({ thread }) => thread, (error) => lookAgain(error, words));
+  /** `lost`：换走以后没做成时怎么开头；不给的（跟着页面一起停的）不说。 */
+  const act = (action, body, { words = UNSURE_DONE, lost, ...options } = {}) => call(`${base}/${action}`, { ...body, session }, { limit, ...options }).then(({ thread }) => thread, (error) => {
+    const unsure = unheard(error);
+    return lookAgain(error, words).catch((failure) => {
+      if (signal.aborted && lost) away(`${unsure && lost === UNWRITTEN ? '有句话没听到回音' : lost}：${failure.message}`);
+      throw failure;
+    });
+  });
+  const notHanded = (failure) => {
+    if (signal.aborted) away(`${failure.noEcho ? '那句没听到回音' : '有话没交出去'}：${notSentReason(failure.message) ?? failure.message}`);
+    return Promise.reject(failure);
+  };
   // 编号：写下那一句就发的用那一句的，单独点的由 numbers 给。
   const sendTo = (to, view) => (thread, options) => numbers.send(
     JSON.stringify([thread, to]),
@@ -224,7 +238,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     const known = whyNot(orUnsure(error, NO_WORD).message); // 模块一直没回答，和它说没听到准话是一回事
     if (unheard(error)) fresh().catch(() => {});
     return known ? Promise.reject(notHandedOver('unavailable', known, error)) : failed(error);
-  });
+  }).catch(notHanded);
   const capability = {
     async list() {
       await list.settled().catch(failed);
@@ -232,11 +246,11 @@ export function connectComments({ id, session, link = createLink(), target = () 
     },
     // 写批注、回复带的 operation 是编辑器给这份草稿的编号：回答丢了再点一次，模块认得出是同一句，不多写一条。
     // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
-    create: (input) => act('create', input, { words: UNSURE_WRITTEN }),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, asks: options.asks, operation: options.operation, choice: options.choice }, { words: UNSURE_WRITTEN }),
-    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to, asks: options.asks }),
+    create: (input) => act('create', input, { words: UNSURE_WRITTEN, lost: UNWRITTEN }),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, asks: options.asks, operation: options.operation, choice: options.choice }, { words: UNSURE_WRITTEN, lost: UNWRITTEN }),
+    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to, asks: options.asks }, { lost: '有句话没改成' }),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }, { signal }),
-    setResolved: (thread, resolved) => act('resolve', { thread, resolved }),
+    setResolved: (thread, resolved) => act('resolve', { thread, resolved }, { lost: '有条批注没改成' }),
     move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }, { signal }),
     remove: async (thread, message) => {
       await act('remove', { thread, message }, { signal });
@@ -264,7 +278,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
         try {
           await fresh();
         } catch (error) {
-          return Promise.reject(new ArtifactError('unavailable', handoutFailure(error)));
+          return notHanded(new ArtifactError('unavailable', handoutFailure(error)));
         }
         const picked = ready();
         if (picked.length === 0) return { threads: structuredClone(threads), sent: 0, handed: [] };
@@ -277,14 +291,15 @@ export function connectComments({ id, session, link = createLink(), target = () 
           answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit: handLimit });
         } catch (error) {
           fresh().catch(() => {});
-          return Promise.reject(notHandedOver(CODES[error.code] ?? 'unavailable', handoutFailure(sending ? orUnsure(error, NO_WORD) : error), error));
+          return notHanded(notHandedOver(CODES[error.code] ?? 'unavailable', handoutFailure(sending ? orUnsure(error, NO_WORD) : error), error));
         }
+        const missed = answer.undelivered?.map(({ thread, message }) => ({ thread, reason: notSentReason(message) ?? '原因不明' }));
+        if (missed?.length && signal.aborted) away(`有 ${missed.length} 条没交出去：${[...new Set(missed.map((one) => one.reason))].join('；')}`);
         // 交出后线程的状态由模块推来的 comments、queue 事件带来；这里先取一遍，让返回的就是交出之后的样子。
         await fresh().catch(() => {});
         // 实际交出的是模块记上的条目（<线程编号>#<轮次>）：点击到交出之间线程可能变了；信已送出但没能记上的（被删、被撤回）不在里面。
         const handed = answer.items.map((item) => ({ thread: item.slice(0, item.lastIndexOf('#')), item }));
         // 带记号的批注各回各的会话，模块按会话分信：有没送到的、有送到了没记上的、分给了几个会话，都告诉画面。
-        const missed = answer.undelivered?.map(({ thread, message }) => ({ thread, reason: notSentReason(message) ?? '原因不明' }));
         const unrecorded = answer.unrecorded?.length;
         const sessions = new Set(answer.letters?.map((one) => one.to)).size;
         return { threads: structuredClone(threads), sent: handed.length, handed, ...(missed && { undelivered: missed }), ...(unrecorded && { unrecorded }), ...(sessions > 1 && { sessions }) };

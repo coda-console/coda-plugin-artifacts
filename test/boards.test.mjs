@@ -317,7 +317,7 @@ test('最近改过的：只算这个工作目录里登记过的，最后动过�
 
 test('最近改过的：一个都没登记过时是空的', async () => {
   const { handler } = await start();
-  assert.deepEqual((await post(handler, '/recent', { session: 's1' })).body, { files: [] });
+  assert.deepEqual((await post(handler, '/recent', { session: 's1' })).body, { files: [], opened: [] });
 });
 
 test('晚到的旧请求不能覆盖另一个页面的选择或清除记录，进程重启也一样', async () => {

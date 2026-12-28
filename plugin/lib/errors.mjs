@@ -13,6 +13,7 @@ export const ERRORS = Object.freeze({
   invalid: { http: 400, problem: false, meaning: '请求体不是 JSON 对象、写法或路径不合法、文档太大、缺会话或路径；元素不是 OA 认得的形状；把图片摘要当 src 写回' },
   not_board: { http: 400, problem: false, meaning: '扩展名没有登记，或不是这个工具、这次打开要的格式' },
   outside_workspace: { http: 403, problem: true, meaning: '文件（解开链接后）不在会话的工作目录之内' },
+  elsewhere: { http: 409, problem: false, meaning: '带着编号打开，会话现在照这个名字开到的不是那一份（会话换了工作目录）；没有登记任何东西' },
   not_found: { http: 404, problem: false, meaning: '文件不存在、文件编号没登记过、地址不对、没有这个批注线程或版本、没有这个元素' },
   conflict: { http: 409, problem: false, meaning: 'ifMatch 不符，整批没写；paths 列出每个不符的文档（path、expected、actual）' },
   missing_document: { http: 404, problem: false, meaning: '不带 ifMatch 的 update 改的文档已经不在了（别人删了），整批没写；paths 列出这些文档（path）；视图转成契约的 not_found' },

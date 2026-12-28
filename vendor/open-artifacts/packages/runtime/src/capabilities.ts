@@ -849,6 +849,8 @@ export interface CommentDelivery {
   ok: boolean;
   /** One line that says where it went, or why it did not. */
   text: string;
+  /** Coda Artifacts: it is on its way right now, from this page or from another one (one the person left meanwhile). */
+  handing?: true;
 }
 
 /** One thread as it was handed over: `item` names the round of it the host recorded. */
@@ -1225,10 +1227,16 @@ export interface WorkMark {
 export interface FocusCapability {
   /** `look` tells what is in view now (`null`: nothing yet). Call `moved` whenever it may have changed, as often as every frame.
    *  The host also asks it at the moment something is handed to the agent, and sends the answer along.
-   *  `pressed`: the person pressed inside a frame, where the host does not hear it. Call it before the `moved` for what the press changed. */
-  watch(look: () => Sight | null): { moved(): void; pressed(): void; stop(): void };
+   *  `pressed`: the person pressed inside a frame, where the host does not hear it. Call it before the `moved` for what the press changed.
+   *  `stay`: where to come back to and how it is looked at (an old version, reading or editing), in the editor's own terms and never
+   *  in pixels; `null` while it cannot be told. Asked when things come to rest and as the file closes. The host keeps it with this pane and does not read it. */
+  watch(look: () => Sight | null, stay?: () => JsonRecord | null): { moved(): void; pressed(): void; stop(): void };
+  /** What `stay` last said of this file in this pane, once; `undefined` when nothing is kept, or the file was opened at a place of its own. */
+  stayed?(): JsonRecord | undefined;
   /** The places pointed at now. `say`: a short line, plain text. `from`: which session, when that needs saying. */
   point(): { id: string; session: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  /** Whether the person came to this file for the pointing `id` (its dot was on): take them to it. True once. */
+  brought?(id: string): boolean;
   /** Coda Artifacts: what agents are working on now; `onChange` also says when this changes. */
   work?(): readonly WorkMark[];
   onChange(listener: () => void): () => void;
@@ -1374,6 +1382,8 @@ export interface PageTools {
   partAt(old: string, n: number, parts: readonly number[]): number;
   /** The present text with the element numbered `n` of the old one put back; `was` is what it takes the place of. */
   putBack(old: string, now: string, n: number): { how: 'write'; text: string; was: string } | { how: 'same' | 'whole' | 'gone' | 'unsure' | 'tangled' };
+  /** The anchor of the element numbered `n` (where a page was left); `null` when the text has no such element. */
+  mark(text: string, n: number): string | null;
   /** The lines of `text` these elements (by the number of their start tag) are written on; `null` when none is there. */
   lines(text: string, numbers: readonly number[]): { from: number; to: number } | null;
   /** What it is called, in a few words. */

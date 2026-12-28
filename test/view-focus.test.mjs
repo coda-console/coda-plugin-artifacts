@@ -79,6 +79,45 @@ async function page(t, env, { view = 'v-page', session = 's1', old = false, limi
 const SEEING = { x: 0, y: 0, w: 800, h: 600, zoom: 1, ids: [] };
 const open = async (env, session = 's1') => (await env.call('focus', {}, session)).open;
 
+/** 只有「停在哪」那一半的一页：模块不在。 */
+function stays(t, stayed) {
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { code: 'not_found', message: '没有' } }), { status: 404 });
+  t.after(() => { globalThis.fetch = real; });
+  const kept = [];
+  const listeners = {};
+  const page = { visibilityState: 'visible', hasFocus: () => true, addEventListener: (type, listener) => (listeners[type] = listener) };
+  const focus = connectFocus({ id: 'f', view: 'v-1', session: 's1', page, coda: undefined, stayed: () => stayed, keepStay: (one) => kept.push(one) });
+  t.after(() => focus.close());
+  return { focus, kept, hide: () => { page.visibilityState = 'hidden'; listeners.visibilitychange(); } };
+}
+
+test('停在哪：停手才交出去，说不出的留着上次的，没变不交；藏起来、换走的那一下当场再记一次', async (t) => {
+  const { focus, kept, hide } = stays(t, { line: 7 });
+  assert.deepEqual([focus.capability.stayed(), focus.capability.stayed()], [{ line: 7 }, undefined], '只给一次');
+  let at = { line: 7 };
+  const sight = focus.capability.watch(() => ({ seeing: null }), () => at);
+  await waitFor(() => kept.length === 1);
+  at = { line: 8 };
+  sight.moved();
+  await new Promise((done) => setImmediate(done));
+  assert.equal(kept.length, 1, '还在动');
+  focus.leave();
+  assert.deepEqual(kept.at(-1), { line: 8 }, '滚完当场就走：这一下记上了');
+  at = null;
+  focus.leave();
+  at = { line: 8 };
+  focus.leave();
+  assert.equal(kept.length, 2, '说不出的、没变的都不交');
+  at = { line: 9 };
+  hide();
+  assert.deepEqual(kept.at(-1), { line: 9 });
+  at = { line: 10 };
+  sight.stop();
+  focus.leave();
+  assert.equal(kept.length, 3, '编辑器卸下以后不再问它');
+});
+
 test('停手才报，一直在动时最多两秒一次，没变不报；多久没动按这一页的钟', async (t) => {
   const env = await baselineEnv(t);
   const one = await page(t, env);
@@ -513,7 +552,7 @@ test('指着的只给一个会话时：页面取的时候说自己是哪个会�
   const shown = [];
   theirs.focus.capability.onChange(() => shown.push(theirs.focus.capability.point()?.say ?? null));
   const point = (session, say) => focus.point(env.id, { session, only: session, say, spots: [{ anchor: '#x', label: 'x', location: { ids: ['e3'] } }] });
-  const asked = () => theirs.calls.filter(({ method, path }) => method === 'GET' && path.endsWith('/focus?session=s2')).length;
+  const asked = () => theirs.calls.filter(({ method, path }) => method === 'GET' && path.includes('/focus?session=s2&')).length;
   const before = asked();
   assert.equal(point('s1', '看这里').length, 1);
   await waitFor(() => mine.focus.capability.point()?.say === '看这里');

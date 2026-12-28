@@ -3,7 +3,7 @@
  * 把助手指着的几处画出来，和格式无关：圈（或由编辑器自己标字）、贴着的一小句、看不见的那几处在哪边、点别处和 Esc 收掉。
  * 编辑器只交一份 {@link PointSurface}：每一处画在哪、怎么过去、什么时候别画。
  *
- * - 只画，不抢焦点、不挪画面；那一小句按不到，点得到的只有边上那一条。
+ * - 只画，不抢焦点、不挪画面（人看见它的点、为它换过来的那一次例外：看不见就带过去）；那一小句按不到，点得到的只有边上那一条。
  * - 助手写的那句只当文字放进去（`textContent`）。
  * - 画面动了调 `moved()`：圈和那句当场跟着，摆在哪边下一帧再定。
  */
@@ -139,6 +139,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   say.addEventListener('click', () => later());
   let point: ReturnType<FocusCapability['point']> = null;
   let drawn = false; // 该画着没有：一处都认不出时也是真，等位置出来
+  let bring = false; // 人是为它换过来的，还没带到
   let loose = false; // 圈和那句话自己跟着内容滚
   let rings: HTMLElement[] = [];
   let chips = new Map<Side, HTMLButtonElement>();
@@ -199,6 +200,11 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     const origin = rectOf(near);
     const seen = all.map((box) => box !== null && !box.out && isSeen(box, clear));
     const first = seen.indexOf(true);
+    const there = all.findIndex((box) => box !== null);
+    if (bring && there >= 0) {
+      bring = false;
+      if (first < 0) surface.go(point.spots[there]!, there);
+    }
     const typing = surface.typing?.() ?? null;
     const avoid = [...floats(), ...[...document.querySelectorAll('[data-ca-working] .ca-work-say')].map(rectOf).filter(({ w }) => w > 1), ...(typing ? [typing] : [])];
     const words = point.say ?? (point.from === null ? null : '指着这里');
@@ -273,6 +279,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
       return erase();
     }
     const same = drawn && point?.id === next.id && JSON.stringify(point) === JSON.stringify(next);
+    bring = (bring && point?.id === next.id) || focus.brought?.(next.id) === true;
     point = next;
     if (same) return later();
     erase();

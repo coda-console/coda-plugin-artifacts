@@ -156,9 +156,14 @@ export function sourceSheet(view: EditorView): Sheet {
     },
     put(at, y) {
       const position = Math.max(0, Math.min(at, view.state.doc.length));
-      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: y - scroller.getBoundingClientRect().top }) });
-      // 问一声位置，编辑器就当场量好、滚过去，不等下一帧。
-      view.coordsAtPos(position);
+      const go = (): number | undefined => {
+        view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: y - scroller.getBoundingClientRect().top }) });
+        // 问一声位置，编辑器就当场量好、滚过去，不等下一帧。
+        return view.coordsAtPos(position)?.top;
+      };
+      // 滚过去以后，上面的标题离开眼前就不再按大字量，整个矮一截，编辑器不会补：差了再滚一次。
+      const top = go();
+      if (top !== undefined && Math.abs(top - y) > 1) go();
     },
     under(x, y) {
       // 行尾空着的地方也算那一行，正文下面空着的不算。
