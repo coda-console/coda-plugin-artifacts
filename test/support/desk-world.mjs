@@ -1,0 +1,355 @@
+// 算图台面（plugin/lib/image/desk.mjs）的随机先后：假的进程、假的时钟，随便挑下一步是谁动。
+// 进程会答、会慢、会听或不听喊停、会答两遍、会说胡话、会半路死、会超内存、会在刚派活时走掉；要的人会要一样的、会不要、会换新的。
+// 每一步都核对：一条队只有一个进程、一件活；答的是问的；没人要了才喊停；先来先做；同一件不做两遍；死过两次不再试；怎么说、要不要再试。
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { setImmediate as flush } from 'node:timers/promises';
+import { random } from './random.mjs';
+
+const SRC = 'a'.repeat(64);
+const CANVAS = { v: 1, w: 3000, h: 2000, src: SRC, kind: 'jpeg', space: 'srgb' };
+const LIMIT = { out: 60_000, text: 20_000, tiles: 20_000, look: 20_000 };
+/** 一个词 → 该答的宽：答错了一眼看得出。 */
+const widthOf = (unit) => 1 + [...unit].reduce((sum, char) => (sum * 31 + char.codePointAt(0)) % 9973, 7);
+
+function clockOf() {
+  const timers = new Map();
+  let now = 0, serial = 0;
+  return {
+    get now() { return now; },
+    timers,
+    setTimeout: (run, ms) => timers.set(++serial, { at: now + ms, run }) && serial,
+    clearTimeout: (id) => void timers.delete(id),
+    async advance(ms) {
+      const end = now + ms;
+      for (;;) {
+        const [id, first] = [...timers].filter(([, { at }]) => at <= end).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0] ?? [];
+        if (!first) break;
+        now = first.at;
+        timers.delete(id);
+        first.run();
+        await flush();
+      }
+      now = end;
+    },
+  };
+}
+
+export async function deskRound(seed, deskFor, steps = 220) {
+  const r = random(seed), clock = clockOf(), trail = [], say = (what) => trail.push(`${clock.now}ms ${what}`);
+  const store = new Map(), procs = [], asks = [], deaths = new Map();
+  let calm = false, papers = 0, starts = 0;
+
+  // 产品会接住它叫的东西抛的错：在进程这一侧核对出来的先记着，走完这一步再抛。
+  let broken = null;
+  const claim = (ok, what) => {
+    if (!ok) broken ??= new assert.AssertionError({ message: what });
+  };
+
+  // ---- 放东西的地方 ----
+  const temps = new Map();
+  const shelf = {
+    dir: '/made', path: (key) => `/made/${key}`, has: async (key) => store.has(key),
+    async take(keys, write) {
+      const paths = keys.map(() => `/made/t${++papers}`);
+      try {
+        const answer = await write(paths);
+        keys.forEach((key, i) => store.set(key, temps.get(paths[i])));
+        return answer;
+      } finally {
+        for (const path of paths) temps.delete(path);
+      }
+    },
+  };
+
+  // ---- 进程 ----
+  const unitsOf = (it) => ({ text: () => [`text:${it.text.t}`], tiles: () => it.tiles.map(({ tile }) => `tile:${tile}`), look: () => [`look:${it.max}`], out: () => [`out:${it.to}`] })[it.do]();
+  const alive = (kind) => procs.filter((proc) => proc.kind === kind && !proc.exited);
+  const live = (ask) => ask.outcome === null && !ask.stop.signal.aborted;
+  const wants = (ask, units) => units.every((unit) => ask.units.includes(unit));
+  class Proc {
+    constructor(kind) {
+      Object.assign(this, { kind, job: null, old: [], exited: false, dying: false, held: Buffer.alloc(0) });
+      this.stdout = new EventEmitter();
+      this.done = new Promise((resolve) => (this.finish = resolve));
+      this.handle = {
+        pid: procs.length + 1, stdout: this.stdout, stderr: { resume() {} }, exited: this.done, kill: (signal) => this.kill(signal),
+        stdin: { on() {}, end: () => this.exit(0), write: (text) => text.trim().split('\n').forEach((line) => this.hear(JSON.parse(line))) },
+      };
+    }
+    /** 随便断在哪儿：一个汉字也会切成两半。 */
+    say(...lines) {
+      this.held = Buffer.concat([this.held, ...lines.map((line) => Buffer.from(`${typeof line === 'string' ? line : JSON.stringify(line)}\n`))]);
+      while (this.held.length > 0) {
+        const n = 1 + r.int(this.held.length);
+        this.stdout.emit('data', this.held.subarray(0, n));
+        this.held = this.held.subarray(n);
+      }
+    }
+    hear(it) {
+      if (this.exited || this.dying) return;
+      if (it.cancel !== undefined) {
+        claim(it.cancel === this.job?.id, '喊停的不是手上这件');
+        if (!this.job) return;
+        const { units, since, limit } = this.job, rivals = asks.filter((ask) => ask.outcome === null && ask.joined && wants(ask, units));
+        // 几件要的有重叠时分不清说的是哪一件，不比
+        if (new Set(rivals.map((ask) => ask.units.join())).size <= 1 && clock.now - since < limit) claim(!rivals.some((ask) => live(ask) && ask.before <= this.job.order), '还有人在等就喊停了');
+        this.job.cancelled = true;
+        this.job.late = clock.now - since >= limit;
+        return;
+      }
+      claim(this.job === null, '手上还有一件就又派了');
+      const units = unitsOf(it), waiting = asks.filter((ask) => live(ask) && ask.kind === this.kind && !ask.begun);
+      claim(asks.some((ask) => live(ask) && wants(ask, units)), `没人要的也做：${units}`);
+      for (const unit of units) claim(!(known.has(unit) && store.has(known.get(unit))), `做过的又做：${unit}`);
+      const mine = waiting.filter((ask) => wants(ask, units));
+      if (mine.length > 0 && mine.every((ask) => ask.last)) claim(!waiting.some((ask) => !ask.last && ask.n < freed[this.kind] && !wants(ask, units)), '卡片的抢在别的前面');
+      starts++;
+      const count = ++ran[this.kind];
+      for (const ask of mine) {
+        ask.begun = true;
+        if (!ask.last) claim(count - 1 - ask.ranBefore - again[this.kind] + ask.againBefore <= ask.ahead, `前面本来有 ${ask.ahead} 件，做到第 ${count - ask.ranBefore} 件才轮到`);
+      }
+      const blame = it.do === 'out' ? `out:${it.docs['layers/photo'].name}` : units.join();
+      if (it.do !== 'tiles') claim((deaths.get(blame) ?? 0) < 2, '死过两次还做');
+      this.job = { id: it.id, it, units, blame, since: clock.now, limit: LIMIT[it.do], order: starts, cancelled: false, late: false };
+      say(`${this.kind} 收到 ${it.id} ${units}`);
+      // 它正要走，这一件其实没收到
+      if (!calm && missed[this.kind] < 3 && r.int(14) === 0) { // 真的顶多碰上一回：新起的进程要闲够了才走
+        missed[this.kind]++;
+        const { id } = this.job;
+        this.job = null;
+        for (const ask of mine) ask.begun = false;
+        again[this.kind]++;
+        queueMicrotask(() => {
+          say(`${this.kind} 没收到 ${id}，走了`);
+          this.dying = true;
+          this.say({ bye: 'idle' });
+          if (r.int(2)) this.exit(0);
+        });
+      } else missed[this.kind] = 0;
+    }
+    kill(signal) {
+      say(`${this.kind} ${signal}`);
+      if (signal === 'SIGKILL' || r.int(2)) this.exit(null);
+    }
+    /** `ends`：手上这件算怎么完的。 */
+    end(how) {
+      const { job } = this;
+      if (!job) return null;
+      this.job = null;
+      freed[this.kind] = asks.length;
+      this.old.push(job);
+      job.how = how;
+      for (const ask of asks) if (ask.outcome === null && wants(ask, job.units) && !(job.cancelled && !job.late && live(ask))) ask.fate = { how, late: job.late, blame: job.blame };
+      if (!job.cancelled || job.late) fresh.push({ units: job.units, how, late: job.late, blame: job.blame, at: clock.now });
+      if ((how === 'died' || how === 'over') && (!job.cancelled || job.late)) deaths.set(job.blame, (deaths.get(job.blame) ?? 0) + 1);
+      if (how === 'ok') deaths.delete(job.blame);
+      return job;
+    }
+    exit(code) {
+      if (this.exited) return;
+      say(`${this.kind} 退了`);
+      this.exited = true;
+      this.end(this.over ? 'over' : 'died');
+      this.finish({ code, signal: code === null ? 'SIGKILL' : null });
+      if (calm || r.int(3)) this.stdout.emit('end');
+    }
+    answer() {
+      const { it, units } = this.job, w = units.map(widthOf), paths = it.do === 'tiles' ? it.tiles.map(({ to }) => to) : [it.to];
+      const body = it.do === 'tiles' ? { tiles: w.map((v) => ({ w: v, h: 1 })) } : it.do === 'out' ? { hash: String(w[0]), pixels: 'p', bytes: 1 } : { w: w[0], h: 1, at: [0, 0], missing: ['缺', '字'] };
+      paths.forEach((path, i) => temps.set(path, w[i]));
+      const { id } = this.job;
+      say(`${this.kind} 做好 ${id}`);
+      this.end('ok');
+      this.say({ id, ok: true, ...body });
+    }
+    fail(code) {
+      const { id } = this.job;
+      say(`${this.kind} ${id} ${code}`);
+      this.end(code);
+      this.say({ id, ok: false, code, why: '坏了' });
+    }
+  }
+  const ran = { heavy: 0, light: 0 }, again = { heavy: 0, light: 0 }, freed = { heavy: 0, light: 0 }, missed = { heavy: 0, light: 0 }, known = new Map();
+  const fresh = []; // 刚完的几件：进程死了还在收尾时来的，接上去一起得那个说法
+  const host = {
+    async spawn(_, [, kind]) {
+      if (!calm && r.int(25) === 0) {
+        for (const ask of asks) if (live(ask) && ask.kind === kind) ask.spawnless = true;
+        throw Object.assign(new Error('起不了'), { code: 'EAGAIN' });
+      }
+      claim(alive(kind).length === 0, '旧的还没退就起新的');
+      const proc = new Proc(kind);
+      procs.push(proc);
+      say(`起 ${kind}`);
+      proc.say({ up: 1 });
+      return proc.handle;
+    },
+  };
+  const notes = [], desk = deskFor(host, { clock, note: (what) => notes.push(what) });
+
+  // ---- 要的人 ----
+  const source = async (key) => `/matter/${key}`;
+  function want() {
+    const stop = new AbortController(), what = r.pick(['text', 'text', 'text', 'tiles', 'tiles', 'look', 'out']), slot = r.int(2) ? `s${r.int(3)}` : undefined, common = { source, store: shelf, signal: stop.signal };
+    const kind = what === 'text' ? 'light' : 'heavy';
+    let units, run, last = false, to;
+    if (what === 'text') {
+      const t = `字${r.int(6)}`;
+      units = [`text:${t}`];
+      run = () => desk.text({ ...common, slot, canvas: CANVAS, n: 1, text: { t } }).then((got) => [got]);
+    } else if (what === 'tiles') {
+      const tiles = [[[0, 0], [1, 0]], [[1, 0], [2, 0]], [[0, 0]], [[2, 1]]][r.int(4)];
+      units = tiles.map((tile) => `tile:${tile}`);
+      run = () => desk.tiles({ ...common, slot, canvas: CANVAS, n: 1, tiles }).then((got) => got.tiles);
+    } else {
+      const documents = new Map([['canvas', CANVAS], ['layers/photo', { px: SRC, name: `第${what === 'out' ? r.int(2) : 0}份` }]]);
+      if (what === 'look') {
+        const max = 100 + r.int(4);
+        last = r.int(3) > 0;
+        units = [`look:${max}`];
+        run = () => desk.look({ ...common, slot, last, documents, max }).then((got) => [got]);
+      } else {
+        to = `/out/${++papers}`;
+        units = [`out:${to}`];
+        run = () => desk.out({ ...common, documents, to }).then(({ hash }) => [{ w: Number(hash) }]);
+      }
+    }
+    const others = new Set(asks.filter((ask) => live(ask) && ask.kind === kind && (ask.units.join() !== units.join() || ask.slot)).map((ask) => `${ask.units} ${ask.slot}`)); // 搭在一起的，换了新的就分开了
+    const ask = { n: asks.length, what, kind, units, slot: what === 'out' ? undefined : slot, last, to, stop, outcome: null, begun: false, joined: false, fate: null, before: starts, ahead: others.size, ranBefore: ran[kind], againBefore: again[kind] };
+    // 正好在做的那件接上了，就算轮到了
+    if (procs.some((proc) => proc.job && !proc.job.cancelled && proc.job.units.join() === units.join())) ask.begun = true;
+    asks.push(ask);
+    say(`要 ${ask.n} ${units}${ask.slot ? ` 位置 ${ask.slot}` : ''}${last ? ' 排最后' : ''}`);
+    ask.settled = run().then((got) => settle(ask, { got }), (error) => settle(ask, { error }));
+  }
+  function settle(ask, { got, error }) {
+    say(`${ask.n} ${got ? '好了' : `${error.name} ${error.code ?? ''} ${error.message}`}`);
+    const aborted = ask.stop.signal.aborted;
+    ask.outcome = { got, error };
+    if (got) {
+      assert.deepEqual(got.map(({ w }) => w), ask.units.map(widthOf), '答的不是问的');
+      if (ask.what !== 'out') {
+        got.forEach(({ key }, i) => {
+          known.set(ask.units[i], key);
+          assert.ok(!store.has(key) || store.get(key) === widthOf(ask.units[i]), '存的不是问的');
+        });
+        if (ask.what === 'text') assert.deepEqual(got[0].missing, ['缺', '字']);
+      }
+      assert.ok(!aborted, '不要了还说好了');
+      return;
+    }
+    if (ask.to) assert.ok(!procs.some((proc) => proc.job?.it.to === ask.to), '还在写就说完了');
+    if (aborted) return assert.equal(error.name, 'AbortError');
+    assert.notEqual(error.name, 'AbortError', '没说不要却说不要了');
+    if (/更新的一份/.test(error.message)) {
+      assert.equal(error.code, 'unavailable');
+      return assert.ok(ask.slot && asks.some((other) => other.n > ask.n && other.slot === ask.slot && other.kind === ask.kind), '没人顶它');
+    }
+    if (/起不了/.test(error.message)) return assert.ok(ask.spawnless && error.code === 'unavailable' && !error.final);
+    const blame = ask.what === 'tiles' ? null : ask.fate?.blame ?? ask.units.join(), { how, late } = ask.fate ?? fresh.findLast((one) => clock.now - one.at <= 1000 && wants(ask, one.units)) ?? {};
+    if (how === undefined || (error.final && error.message === '没做成，原图没动')) return assert.ok(error.final && (blame === null || ask.what === 'out' || deaths.get(blame) >= 2), `没来由的错：${error.message}`);
+    const right = how === 'over' || how === 'too_large' ? ['too_large', '这张图太大，没做成，原图没动', true] : late ? ['unavailable', '算得太久，停了，原图没动', true] : how === 'bad_file' ? ['bad_file', '坏了', true] : ['unavailable', '没做成，原图没动', false];
+    assert.deepEqual([error.code, error.message, error.final ?? false], right);
+  }
+
+  // ---- 一步一步来 ----
+  const acts = {
+    want, wantMore: want,
+    drop: () => {
+      const one = r.pick(asks.filter(live));
+      if (!one) return;
+      say(`${one.n} 不要了`);
+      one.stop.abort();
+    },
+    async time() {
+      await clock.advance(r.pick([100, 1000, 2000, 2500, 21_000, 61_000]));
+    },
+    work() {
+      const proc = r.pick(procs.filter(({ job, exited, dying }) => job && !exited && !dying));
+      if (!proc) return;
+      if (proc.job.cancelled && r.int(3)) return r.int(3) ? proc.fail('stopped') : undefined;
+      r.pick([
+        () => proc.answer(), () => proc.answer(), () => proc.answer(), () => proc.answer(),
+        () => proc.say({ id: proc.job.id, at: 0.5 }),
+        () => proc.fail(r.pick(['bad_file', 'failed', 'too_large'])),
+        () => proc.exit(null),
+        () => {
+          proc.over = true;
+          say(`${proc.kind} 超内存`);
+          proc.say('', { over: 2600 });
+          proc.dying = true;
+          proc.exit(null);
+        },
+      ])();
+    },
+    noise() {
+      const proc = r.pick(procs.filter(({ exited, dying }) => !exited && !dying));
+      if (!proc) return;
+      const old = r.pick([...proc.old, ...procs.flatMap((one) => one.old)]);
+      proc.say(r.pick(['{"id":', 'null', '[]', { id: 9999, ok: true, w: 1 }, ...(old ? [{ id: old.id, ok: true, w: 1, h: 1, tiles: [{ w: 1 }, { w: 1 }], hash: '1' }, { id: old.id, ok: true, w: 2, h: 1, tiles: [{ w: 2 }, { w: 2 }], hash: '2' }] : [])]));
+    },
+    idle() {
+      const proc = r.pick(procs.filter(({ job, exited, dying }) => !job && !exited && !dying));
+      if (!proc) return;
+      say(`${proc.kind} 闲着走了`);
+      proc.dying = true;
+      proc.say({ bye: 'idle' });
+    },
+    bury: () => r.pick(procs.filter(({ exited, dying }) => dying && !exited))?.exit(0),
+    clean: () => {
+      const key = r.pick([...store.keys()]);
+      if (key) store.delete(key);
+    },
+  };
+  async function check() {
+    await flush();
+    if (broken) throw broken;
+    for (const proc of procs) {
+      if (!proc.job || proc.exited) continue;
+      const { units, cancelled, since, limit } = proc.job;
+      if (!cancelled) assert.ok(asks.some((ask) => live(ask) && wants(ask, units)), '没人要了还不喊停');
+      assert.ok(clock.now - since <= limit + 4000, '到点了还没停下');
+    }
+    for (const ask of asks) if (ask.outcome === null) ask.joined = true;
+    const failed = asks.find((ask) => ask.crash);
+    if (failed) throw failed.crash;
+  }
+  const guard = (ask) => ask.settled.catch((error) => (ask.crash = error));
+  try {
+    for (let i = 0, seen = 0; i < steps; i++) {
+      await acts[r.pick(['want', 'wantMore', 'want', 'work', 'work', 'work', 'work', 'work', 'drop', 'noise', 'time', 'idle', 'bury', 'bury', 'clean'])]();
+      for (; seen < asks.length; seen++) guard(asks[seen]);
+      await check();
+    }
+    // 静下来：进程都老实做，每个人都等到一个说法。
+    calm = true;
+    for (let i = 0; i < 2000 && asks.some((ask) => ask.outcome === null); i++) {
+      const proc = procs.find(({ job, exited, dying }) => !exited && (job || dying));
+      if (proc?.dying) proc.exit(0);
+      else if (proc) proc.job.cancelled ? proc.fail('stopped') : proc.answer();
+      else await clock.advance(1000);
+      await check();
+    }
+    assert.deepEqual(asks.filter((ask) => ask.outcome === null).map(({ n }) => n), [], '有人一直没等到');
+    for (const proc of procs) if (proc.dying) proc.exit(0);
+    await clock.advance(5000);
+    assert.equal(clock.timers.size, 0, '还有计时没清');
+    assert.equal(temps.size, [...temps.keys()].filter((path) => path.startsWith('/out/')).length, '留下了半截文件');
+    // 关：手上的、排着的都有说法，进程都退。
+    for (let i = 0; i < 4; i++) want();
+    const late = asks.slice(-4), closing = desk.close();
+    const said = Promise.allSettled(late.map((ask) => ask.settled));
+    await clock.advance(1000);
+    await closing;
+    await said;
+    if (broken) throw broken;
+    assert.ok(late.every(({ outcome: { got, error } }) => got || error.code === 'unavailable'), '关的时候没说清');
+    assert.equal(procs.filter(({ exited }) => !exited).length, 0, '关了还有进程');
+  } catch (error) {
+    error.message = `种子 ${seed}：${error.message}\n  ${trail.slice(-25).join('\n  ')}`;
+    throw error;
+  }
+  return { asks: asks.length, good: asks.filter(({ outcome }) => outcome.got).length, notes: notes.length, starts };
+}

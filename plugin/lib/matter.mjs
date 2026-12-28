@@ -53,17 +53,39 @@ async function hashOf(path) {
   return hash.digest('hex');
 }
 
+/** 临时文件就位：落盘、改名。同一个编号已经有了也换上，坏了的那份跟着修好。 */
+async function place(from, dir, key) {
+  await settle(from);
+  await rename(from, join(dir, key));
+  return key;
+}
+const temp = () => `${randomBytes(12).toString('hex')}${PART}`;
+
+/**
+ * 放算出来的一格，给算图的进程直接往里写（image/desk.mjs）：
+ * - `has(编号)`：在不在；`path(编号)`：在哪儿。
+ * - `take([编号…], 写)`：给 `写` 几个临时文件的路径，写完一起就位，回 `写` 的回答；没写成一个不留。
+ */
+export const shelfAt = (dir) => ({
+  dir,
+  path: (key) => join(dir, key),
+  has: (key) => stat(join(dir, key)).then(() => true, absent).then(Boolean),
+  async take(keys, write) {
+    await mkdir(dir, { recursive: true });
+    const paths = keys.map(() => join(dir, temp()));
+    try {
+      const answer = await write(paths);
+      await Promise.all(paths.map((path, i) => place(path, dir, keys[i])));
+      return answer;
+    } finally {
+      await Promise.all(paths.map((path) => rm(path, { force: true }).catch(() => {})));
+    }
+  },
+});
+
 export function matterFor(state, { now = Date.now } = {}) {
   const dirOf = (id, kind) => join(fileDir(state, id), kind);
   const lines = new Map(); // 还在交的：临时文件 → 排在最后的一下
-  const temp = () => `${randomBytes(12).toString('hex')}${PART}`;
-
-  /** 临时文件就位：落盘、改名。同一个编号已经有了也换上，坏了的那份跟着修好。 */
-  async function place(from, dir, key) {
-    await settle(from);
-    await rename(from, join(dir, key));
-    return key;
-  }
 
   /** 把 `fill(临时文件)` 写出来的收下；`key` 不给就用内容的哈希。没收成不留临时文件。 */
   async function take(dir, fill, key) {
@@ -107,6 +129,9 @@ export function matterFor(state, { now = Date.now } = {}) {
 
   /** 收一块算出来的。 */
   const make = (id, recipe, bytes) => take(dirOf(id, 'made'), (path) => writeFile(path, bytes), madeKey(recipe));
+
+  /** 这份文件算出来的那一格。 */
+  const made = (id) => shelfAt(dirOf(id, 'made'));
 
   /**
    * 页面一片一片交：`upload` 是这一块的临时名字（页面起），`at` 是这一片从第几个字节起。回答 { at }（现在到哪了）；`done` 的那一片收完回答 { key, size }。
@@ -190,5 +215,5 @@ export function matterFor(state, { now = Date.now } = {}) {
     return count;
   }
 
-  return { put, putFile, make, piece, find, read, missing, clean };
+  return { put, putFile, make, made, piece, find, read, missing, clean };
 }
