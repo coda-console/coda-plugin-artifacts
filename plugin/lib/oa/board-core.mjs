@@ -84,6 +84,7 @@ const LINK_KINDS = ["whiteboard", "design", "design-system", "slides", "doc", "d
 const DRAWING_STYLES = ["watercolor", "comic", "draft", "paper", "blueprint", "marker", "plain"];
 const DRAWING_STYLE_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 const LINK_CARD_SIZE = { w: 320, h: 56 };
+const BIG_LINK_LIMITS = { minW: 240, maxW: 1600, minH: 160, maxH: 1600 };
 const ROTATABLE_ELEMENT_TYPES = ["note", "text", "shape", "image", "stroke", "sticker", "link"];
 const FACE_STICKER_ART = "face";
 const ELEMENT_TYPES = [
@@ -105,8 +106,14 @@ const ROTATABLE = new Set(ROTATABLE_ELEMENT_TYPES);
 function isBoxElement(element) {
   return BOX_TYPES.has(element.type);
 }
+function isBigLink(element) {
+  return element.type === "link" && Number.isFinite(element.w) && Number.isFinite(element.h);
+}
+function linkSize(element) {
+  return isBigLink(element) ? { w: element.w, h: element.h } : { ...LINK_CARD_SIZE };
+}
 function isRotatableElement(element) {
-  return ROTATABLE.has(element.type);
+  return ROTATABLE.has(element.type) && !isBigLink(element);
 }
 function elementTurn(element) {
   return element !== void 0 && isRotatableElement(element) ? element.turn ?? 0 : 0;
@@ -1877,6 +1884,11 @@ function derivedElementId(element, attempt) {
   }
   return `e-${hash.toString(36)}`;
 }
+function normalizeBigLinkSize(input, href) {
+  const w = clampFiniteNumber(input.w, BIG_LINK_LIMITS.minW, BIG_LINK_LIMITS.maxW);
+  const h = clampFiniteNumber(input.h, BIG_LINK_LIMITS.minH, BIG_LINK_LIMITS.maxH);
+  return w === void 0 || h === void 0 || otherLink(href)?.kind !== "file" ? {} : { w: Math.round(w), h: Math.round(h) };
+}
 const size = (value, fallback) => clampFiniteNumber(value, MIN_ELEMENT_SIZE, MAX_ELEMENT_SIZE) ?? fallback;
 const coordinate = (value) => clampFiniteNumber(value, -COORDINATE_LIMIT, COORDINATE_LIMIT);
 const elementText = (value) => clampElementText(sliceChars(value, Number.POSITIVE_INFINITY));
@@ -2069,7 +2081,7 @@ function normalizeElementFields(raw, takenIds) {
       return { type: "timer", id, x, y, ...normalizeTimerFields(input) };
     case "link": {
       const link = normalizeLinkFields(input);
-      return link === void 0 ? void 0 : { type: "link", id, x, y, ...link };
+      return link === void 0 ? void 0 : { type: "link", id, x, y, ...normalizeBigLinkSize(input, link.href), ...link };
     }
     case "table":
       return {
@@ -4592,7 +4604,7 @@ function elementLayoutBox(element, measures) {
     case "timer":
       return { x: element.x, y: element.y, w: TIMER_WIDTH, h: TIMER_HEIGHT };
     case "link":
-      return { x: element.x, y: element.y, ...LINK_CARD_SIZE };
+      return { x: element.x, y: element.y, ...linkSize(element) };
     case "table":
       return { x: element.x, y: element.y, w: tableWidth(element), h: measures?.get(element.id)?.h ?? tableTotalHeight(element) };
     case "text": {
@@ -4933,7 +4945,7 @@ function orderElementsForReading(elements, measures) {
   const boxOf = (id) => boxById.get(id);
   const areaOf = (id) => {
     const element = byId.get(id);
-    return element !== void 0 && "w" in element && "h" in element ? element.w * element.h : 0;
+    return element !== void 0 && "w" in element && "h" in element ? (element.w ?? 0) * (element.h ?? 0) : 0;
   };
   const parentOf = /* @__PURE__ */ new Map();
   for (const section of kept) {
