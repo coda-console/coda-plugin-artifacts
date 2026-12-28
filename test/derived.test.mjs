@@ -47,7 +47,7 @@ test('和 Board 撞上的名字都是有意盖掉的', () => {
   const body = source.slice(source.indexOf('  class Board {'), source.indexOf('  const Derived = '));
   const taken = new Set([...body.matchAll(/^ {4}(?:async |get )?([a-zA-Z]+)\(/gm)].map(([, name]) => name));
   assert.ok(taken.size > 60);
-  assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['apply', 'close', 'ensureHistory', 'flush', 'logProblem', 'reconcile', 'recover', 'release', 'restore', 'retryLog', 'scheduleWrite', 'setProblem', 'snapshot', 'syncDisk', 'syncFromDisk', 'verifyDisk', 'write', 'writeBack']);
+  assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['apply', 'checkRestoreVersion', 'close', 'ensureHistory', 'flush', 'logProblem', 'reconcile', 'recover', 'release', 'restore', 'retryLog', 'scheduleWrite', 'setProblem', 'snapshot', 'syncDisk', 'syncFromDisk', 'verifyDisk', 'write', 'writeBack']);
 });
 
 for (const clones of [true, false]) {
@@ -652,4 +652,20 @@ test('viewOnly：重启补写按现在磁盘上的字节重算，保留欠账', 
   assert.deepEqual(await readFile(env.log), log);
   assert.deepEqual(await env.disk(), env.first);
   assert.deepEqual(await readdir(join(env.state, 'owed')), [env.id]);
+});
+
+test('恢复先收下外部换图，再拒绝重放缺了一截的版本', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.write([layer('b', 'blue')]);
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await damage(env, 2);
+  env.start();
+  await env.open();
+  assert.equal(await env.problem(), 'read_only');
+  await env.put(photo('新的'));
+  await assert.rejects(env.buffer.restore(env.id, { version: 3, actor: 'person' }), { code: 'bad_file' });
+  assert.equal((await env.history()).head, 4);
+  assert.equal((await env.documents())['layers/b'], undefined);
 });

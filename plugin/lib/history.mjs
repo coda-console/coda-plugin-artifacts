@@ -247,11 +247,19 @@ export const NEWER_PROBLEM = Object.freeze({
   saveAs: false,
 });
 
+const newerByRaw = new WeakMap();
+
 /** 浏览旧版本时只检查那一版用到的文档，同样从记录原文找。 */
 export function newerProblem(history, v) {
   const { format, raw } = history;
   if (!format.newer) return null;
-  if (v === undefined) return format.newer(raw) ? NEWER_PROBLEM : null;
+  if (v === undefined) {
+    const cached = newerByRaw.get(raw);
+    if (cached?.format === format) return cached.problem;
+    const problem = format.newer(raw) ? NEWER_PROBLEM : null;
+    newerByRaw.set(raw, { format, problem });
+    return problem;
+  }
   const docs = new Map();
   const here = [];
   for (const entry of raw) {

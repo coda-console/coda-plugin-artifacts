@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { fileDir, sha256 } from '../plugin/lib/files.mjs';
-import { stateAt, writeSnapshot } from '../plugin/lib/history.mjs';
+import { newerProblem, stateAt, writeSnapshot } from '../plugin/lib/history.mjs';
 import { KEEP_MS } from '../plugin/lib/matter.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
@@ -127,3 +127,17 @@ for (let seed = first; seed <= last; seed += 1) {
     assert.deepEqual(await env.disk(), paint(latest));
   });
 }
+
+test('整本记录的兼容性按原始行缓存，换记录或适配器会重查', () => {
+  let calls = 0;
+  const format = { newer: (rows) => { calls += 1; return rows.length > 0; } };
+  const raw = [];
+  assert.equal(newerProblem({ raw, format }), null);
+  assert.equal(newerProblem({ raw, format }), null);
+  assert.equal(calls, 1);
+  const updated = [{ path: 'future/extra', before: null, after: {} }];
+  assert.equal(newerProblem({ raw: updated, format }).code, 'read_only');
+  assert.equal(newerProblem({ raw: updated, format }).code, 'read_only');
+  assert.equal(calls, 2);
+  assert.equal(newerProblem({ raw: updated, format: { newer: () => false } }), null);
+});

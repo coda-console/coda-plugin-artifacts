@@ -134,6 +134,7 @@ function checkWrites(writes, format) {
  */
 export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, carrying, matter = matterFor(state), derived = {}, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
   const rebuildable = new WeakMap(); // 写回执 → 它的文档里版本记录读得回来的路径（这一批在版本里改了的）
+  const waitingForLanding = new WeakMap(); // 已收下的助手回执 → 当时的成品缓冲，不再另行载入
   const loaded = new Map(); // 文件编号 → Promise<Board>
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号, { closing })
   const replaceListeners = new Set(); // 文件的记录整本换掉的那一刻调用（carry.mjs）：listener(文件编号)，里面不能有等待
@@ -1625,6 +1626,10 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       else await this.markIfSynced(); // 文件已经和内存一致：之后被还原成旧的字节时，载入不会把这批当成没写回的
     }
 
+    checkRestoreVersion(history, version) {
+      checkVersion(history, version);
+    }
+
     /**
      * 恢复到版本 `version`：和现在不一样的文档（给了 `paths` 就只看这些）作为一批改动写进来，记为调用者，行上带 restoredFrom。
      * 现在锁着的文档跳过（回答多一个 skippedLocked：被跳过的元素编号，没有就没有这个键）。
@@ -1646,7 +1651,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           if (current !== this.version) throw new BufferError('conflict', `${this.format.labels.file}在版本 ${current} 之后又变过，现在是版本 ${this.version}，没有恢复`, { current: this.version });
         }
         const history = await readHistory(state, this.id, this.format);
-        checkVersion(history, version);
+        this.checkRestoreVersion(history, version);
         const target = await stateAt(state, this.id, version, history);
         const now = this.persisted(this.documents);
         let writes = changedPaths(now, target)
@@ -1791,12 +1796,18 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     /** 现在的一个文档，没有为 undefined。 */
     document: live(async (id, path) => (await board(id)).documents.get(path)),
     /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred?, operation?, check?, guard? }（后三个见 apply）。writeId 重复时不再执行：交回原来的回执，重启过的回现在的样子并带 recorded（replayWrite）。 */
-    write: live(async (id, writes, options) => (await board(id)).write(writes, options)),
-    // 批注归属落账以后，调用方在批注队列外等。
-    waitForLanding: live(async (id, receipt) => {
-      const one = await loaded.get(id);
-      return one?.format.derived ? one.told(receipt, receipt.version) : receipt;
+    write: live(async (id, writes, options) => {
+      const one = await board(id);
+      const receipt = await one.write(writes, options);
+      if (one.format.derived && options.waitForLanding === false) waitingForLanding.set(receipt, one);
+      return receipt;
     }),
+    // 批注归属落账以后，调用方在批注队列外等。
+    async waitForLanding(id, receipt) {
+      const one = waitingForLanding.get(receipt);
+      if (one?.id !== id) return receipt;
+      return one.told(receipt, receipt.version, Boolean(closing));
+    },
     /** 受理过的操作编号记下的回执，没有为 null。排在这个文件已有的改动之后读。读不了版本记录抛 log_failed。 */
     operation: live(async (id, operationId) => {
       const one = await board(id);
@@ -1857,7 +1868,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      * 产品代码里没有调用它的地方（测试和测试台在用）。
      */
     flush: live(async (id) => {
-      const one = await loaded.get(id);
+      const one = await loaded.get(id)?.catch((error) => {
+        if (error !== SKIP_OWED) throw error;
+      });
       await one?.flush();
     }),
     /**

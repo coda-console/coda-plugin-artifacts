@@ -91,6 +91,11 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.watchers = new Set(); // 等着看写没写进文件的
     }
 
+    newBase() {
+      this.gen += 1;
+      this.renderAbort?.abort();
+    }
+
     // ---- 认 ----
 
     piecesOf(documents) {
@@ -114,7 +119,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     async recover(bytes, parsed = this.format.parse(bytes), owedOnly = false) {
       const hash = sha256(bytes);
       this.heldKey = this.seenKey;
-      this.gen += 1;
+      this.newBase();
       this.arrivals = [];
       this.ahead = null;
       try {
@@ -198,7 +203,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     // 显示磁盘上的平图，保留记录里的图层。
     lookOnly({ hash, documents }, problem) {
       this.readOnly = problem;
-      this.gen += 1;
+      this.newBase();
       this.ahead = null;
       this.diskHash = hash;
       this.show(documents);
@@ -210,7 +215,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     // ---- 外面动了文件 ----
 
     async reconcile(bytes) {
-      if (this.seenKey !== this.heldKey) this.gen += 1;
+      if (this.seenKey !== this.heldKey) this.newBase();
       this.heldKey = this.seenKey;
       this.diskProblem = null; // 读到了；不在、认不出的下面再记上
       if (bytes === null) return this.setProblem({ code: 'missing', message: '文件不在了，先不写进文件' });
@@ -339,7 +344,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       const { documents, lines, lost, was } = this.ahead;
       this.ahead = null;
       this.tries = 0;
-      this.gen += 1;
+      this.newBase();
       this.heldKey = this.seenKey;
       this.diskHash = hash;
       this.readOnly = null;
@@ -498,7 +503,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         await this.enqueue(() => this.finish(job, to, made, failed));
       } catch (error) {
         this.rendering = null;
-        if (!this.closed) this.fail(error.message); // 关掉了的不用管：改动在版本记录里，标记也在，下次起来补
+        if (!this.closed && !job.signal.aborted) this.fail(error.message); // 关掉了的不用管：改动在版本记录里，标记也在，下次起来补
       } finally {
         await rm(to, { force: true }).catch(() => {});
         activeParts.delete(to);
@@ -508,7 +513,8 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     // 收尾。底变过的只让出位置，再看一遍有没有欠着的。
     async finish(job, to, made, failed) {
       this.rendering = null;
-      if (this.gen !== job.gen || this.logId !== job.log || this.readOnly || this.viewOnly || this.diskProblem || this.arrivals.length > 0) return this.writeBack();
+      this.renderAbort = null;
+      if (job.signal.aborted || this.gen !== job.gen || this.logId !== job.log || this.readOnly || this.viewOnly || this.diskProblem || this.arrivals.length > 0) return this.writeBack();
       if (failed) {
         if (failed.final && job.v !== this.version) return this.writeBack();
         return this.fail(failed.message, Boolean(failed.final));
@@ -550,7 +556,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         activeTemps.delete(temp);
       }
       this.heldKey = this.seenKey;
-      this.gen += 1;
+      this.newBase();
       this.diskHash = made.hash;
       this.base = job.documents;
       this.due = false;
@@ -593,7 +599,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.watchers.clear();
     }
 
-    /** 等到第 `v` 版写进文件：写进去了为 true；没写成、被外面换掉了、等够了、关掉了为 false。 */
+    /** 等到第 `v` 版为止都不欠了：文件追上这一版或更新的一版就为 true，期间又改过的以后来的为准。 */
     async landed(v) {
       const { failures } = this;
       const answer = () => {
@@ -620,8 +626,8 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     // 助手写完等写进文件再回答，回执带 landed；没等到的多一句 note。
-    async told(receipt, v) {
-      if (await this.landed(v)) return { ...receipt, landed: true };
+    async told(receipt, v, closing = false) {
+      if (!closing && !this.closed && await this.landed(v)) return { ...receipt, landed: true };
       return { ...receipt, landed: false, note: v <= this.lost.to ? replacedNote(v) : NOT_YET };
     }
 
@@ -675,11 +681,13 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       return options?.actor === 'agent' && options.waitForLanding !== false ? this.told(receipt, receipt.version) : receipt;
     }
 
+    checkRestoreVersion(history, version) {
+      super.checkRestoreVersion(history, version);
+      if (gapsOf(history, version).length > 0) throw new BufferError('bad_file', `版本记录缺了一截，第 ${version} 版拼不出来，没有恢复`);
+    }
+
     async restore(options) {
       this.assertKnownHistory();
-      // 缺着一截的那几版拼出来是错的：不恢复。只看不改时由 admissible 说。
-      const history = this.readOnly || this.viewOnly ? null : await readHistory(state, this.id, this.format).catch(() => null);
-      if (history && options.version <= history.head && gapsOf(history, options.version).length > 0) throw new BufferError('bad_file', `版本记录缺了一截，第 ${options.version} 版拼不出来，没有恢复`);
       const answer = await super.restore(options);
       return options.actor === 'agent' && answer.version !== null ? this.told(answer, answer.version) : answer;
     }

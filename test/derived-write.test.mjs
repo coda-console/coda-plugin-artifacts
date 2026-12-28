@@ -108,7 +108,7 @@ for (const noticed of [false, true]) {
 
 test('收尾对不上，之后还欠着：让出位置，接着写欠的那一版', async (t) => {
   const env = await begin(t);
-  env.desk.hold();
+  env.desk.hold('start', { deferAbort: true });
   await env.write([layer('a', 'red')]);
   const done = flush(env);
   await rendering(env, 1);
@@ -712,4 +712,62 @@ test('取原料时暂时读不到，原料恢复后能写回同一版', async (t
   await writeFile(piece, saved);
   await flush(env);
   await isPaintingOf(env, 2);
+});
+
+test('等落盘时人把改动改回磁盘上的样子，助手的那版也算结清', async (t) => {
+  const alarm = Promise.withResolvers();
+  const env = await begin(t, {
+    derived: { landMs: 599_999 },
+    clock: {
+      setTimeout(run, ms) {
+        if (ms !== 599_999) return setTimeout(run, ms);
+        alarm.resolve(run);
+      },
+      clearTimeout,
+    },
+  });
+  await env.write([layer('a', 'red')]);
+  await flush(env);
+  const red = await env.disk();
+  env.desk.hold();
+  const pending = env.write([layer('a', 'blue')], { actor: 'agent' });
+  await rendering(env, 1);
+  const last = await env.write([layer('a', 'red')]);
+  (await alarm.promise)();
+  const receipt = await pending;
+  assert.deepEqual([receipt.version, receipt.landed, last.version], [3, true, 4]);
+  assert.deepEqual(await env.disk(), red);
+  assert.equal((await env.at(3))['layers/a'].color, 'blue');
+  assert.equal((await env.at(4))['layers/a'].color, 'red');
+});
+
+test('外面换完图就取消手上的出图，不报写回失败', async (t) => {
+  const env = await begin(t);
+  env.desk.hold('half');
+  await env.write([layer('a', 'red')]);
+  const pending = flush(env);
+  await rendering(env, 1);
+  const outside = photo('外面的');
+  await env.put(outside);
+  assert.equal((await env.check()).problem, null);
+  try {
+    await waitFor(() => env.desk.held.length === 0, '取消出图', 1000);
+    await pending;
+    assert.equal(await env.problem(), null);
+    assert.deepEqual(await env.disk(), outside);
+  } finally {
+    env.desk.go();
+    await pending;
+  }
+});
+
+test('助手收下的改动在关停后仍能拿到回执', async (t) => {
+  const env = await begin(t);
+  env.desk.fail(1);
+  const receipt = await env.write([layer('a', 'red')], { actor: 'agent', waitForLanding: false });
+  await assert.rejects(env.buffer.close());
+  assert.deepEqual(await env.buffer.waitForLanding(env.id, receipt), {
+    ...receipt, landed: false, note: '改动记下了，还没写进文件',
+  });
+  assert.equal((await env.at(receipt.version))['layers/a'].color, 'red');
 });

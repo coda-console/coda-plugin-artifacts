@@ -29,7 +29,9 @@ export function createDesk() {
   const desk = {
     calls: [], held: [], mode: null, failing: 0, running: 0, most: 0,
     /** 往后的出图拖着：'start' 一开始就停，'half' 写了一半停。 */
-    hold: (mode = 'start') => { desk.mode = mode; },
+    hold(mode = 'start', { deferAbort = false } = {}) {
+      Object.assign(desk, { mode, deferAbort });
+    },
     /** 放掉拖着的（和往后的）。`error`：让拖着的那几次失败。 */
     go(error) {
       desk.mode = null;
@@ -42,10 +44,11 @@ export function createDesk() {
     const wait = Promise.withResolvers();
     const stop = () => wait.reject(signal.reason);
     desk.held.push(wait);
-    signal?.addEventListener('abort', stop, { once: true });
+    if (!desk.deferAbort) signal?.addEventListener('abort', stop, { once: true });
     try {
       signal?.throwIfAborted();
       await wait.promise;
+      signal?.throwIfAborted();
     } finally {
       signal?.removeEventListener('abort', stop);
       const index = desk.held.indexOf(wait);
