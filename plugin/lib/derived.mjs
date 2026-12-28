@@ -427,6 +427,15 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     async admit(next) {
       const changed = [...next].filter(([path, data]) => this.format.isPersisted(path) && documentHash(data) !== documentHash(this.documents.get(path)));
       if (changed.length === 0) return;
+      if (this.format.roomFor) {
+        const documents = this.persisted(this.documents);
+        for (const [path, data] of changed) {
+          if (data === null) documents.delete(path);
+          else documents.set(path, data);
+        }
+        const reason = this.format.roomFor(documents);
+        if (reason !== undefined) throw new BufferError('too_large', reason);
+      }
       const fresh = changed.flatMap(([path, data]) => {
         const had = new Set(this.documents.has(path) ? this.format.pieces(this.documents.get(path)) : []);
         return data === null ? [] : this.format.pieces(data).filter((key) => !had.has(key));

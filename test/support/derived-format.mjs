@@ -81,7 +81,7 @@ export function createDesk() {
   return desk;
 }
 
-export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition } = {}) {
+export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition, roomFor, busy } = {}) {
   const usualPath = (path) => path === 'canvas' || path === 'cursor' || /^layers\/[a-z0-9]+$/.test(path);
   const known = (path, data) => usualPath(path) && (path !== 'canvas' || (data.revision !== 2 && typeof data.w === 'number')) && !Object.hasOwn(data, 'future')
     && data.kind !== 'future' && data.adjust?.type !== 'future' && data.area?.type !== 'future';
@@ -93,6 +93,8 @@ export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition
     labels: { file: '图片', entity: '图层', persistedPaths: 'canvas、layers/<编号>', at: '位置', atMany: '位置' },
     limits: { entities: 200, documentBytes: 65_536 },
     derived: true,
+    roomFor,
+    busy,
     decode: (bytes) => bytes,
     isPath: (path) => usualPath(path) || (edition === 'new' && path === 'future/extra'),
     ...(edition === 'old' && { newer: (entries) => entries.some(({ path, before, after }) => !usualPath(path) || [before, after].some((data) => data != null && !known(path, data))) }),

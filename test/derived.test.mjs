@@ -669,3 +669,25 @@ test('恢复先收下外部换图，再拒绝重放缺了一截的版本', async
   assert.equal((await env.history()).head, 4);
   assert.equal((await env.documents())['layers/b'], undefined);
 });
+
+test('收写入和恢复都先按整份图层估房间，拒绝时不留欠账', async (t) => {
+  let limit = 1;
+  const message = '图太大，放不下这一层';
+  const roomFor = (documents) => [...documents.keys()].filter((path) => path.startsWith('layers/')).length > limit + 1 ? message : undefined;
+  const env = await begin(t, { roomFor });
+  await env.write([layer('a', 'red')]);
+  await env.buffer.flush(env.id);
+  let log = await readFile(env.log);
+  await assert.rejects(env.write([layer('b', 'blue')]), { code: 'too_large', message });
+  assert.deepEqual(await readFile(env.log), log);
+  assert.deepEqual(await readdir(join(env.state, 'owed')), []);
+  await env.write([{ op: 'delete', path: 'layers/a' }, layer('b', 'blue')]);
+  await env.buffer.flush(env.id);
+  await env.write([{ op: 'delete', path: 'layers/b' }]);
+  await env.buffer.flush(env.id);
+  log = await readFile(env.log);
+  limit = 0;
+  await assert.rejects(env.buffer.restore(env.id, { actor: 'person', version: 2 }), { code: 'too_large', message });
+  assert.deepEqual(await readFile(env.log), log);
+  assert.deepEqual(await readdir(join(env.state, 'owed')), []);
+});
