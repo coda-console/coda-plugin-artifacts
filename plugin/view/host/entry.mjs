@@ -189,6 +189,8 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
  * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件；人又点了一次的除外：`opening` 是宿主给的编号，每点开一次换一个，
  * 别的原因重发时不变（正等着人答要不要离开的那一次也是，接着等）。画面上正是这一份（开着、正在开）就不动，不然当成新的一次。没有这个编号的旧宿主分不出是不是人点的，只在上次没打开成时再试。
  * start 拿到的 `at(real, absolute)`：开成了哪一份（模块认的名字和它的绝对路径），没开成给 null。
+ * `opening`、`asked`：现在听的是宿主的哪一次打开、它带的是哪个文件（没带是空的）；没有重新挂、只是又点了一次的，经 `onAsked(run)` 交来的 run({ opening, asked }) 说。
+ * `instead()`：这一次不开宿主带来的那一份（页面是重来的，开的是上次停着的那一份），要在 at 之前叫。不说的话，会把开成的那一份当成宿主要的，人再点宿主那一份就不动了。
  * 文件从 `args.file` 来：{ name, path, line?, writable }（清单的 fileActions 声明要了 path、write），`line` 是人点的那个链接带的行号。
  * 换着打开时它跟着这一次开的这一份；人点的正是画面上这一份、又带着行号的，不重新挂，经 `onJump(run)` 交来的 run(line) 跳过去（还没交来就先记着）。
  */
@@ -203,8 +205,9 @@ export function bindContexts(coda, start) {
   let failed = false; // 宿主要开的那一份没打开成
   let jump; // 画面上这一页跳到第几行
   let due; // 它还没挂好时又点的那一行
+  let heard; // 又点了一次、画面没动时说一声
   const mount = (target = null) => {
-    const { session, path, line } = active;
+    const { session, path, line, opening } = active;
     const mine = ++generation;
     controller?.abort();
     controller = new AbortController();
@@ -215,6 +218,7 @@ export function bindContexts(coda, start) {
     failed = false;
     jump = null;
     due = undefined;
+    heard = null;
     const go = (next) => {
       if (generation !== mine) return;
       if (next.context) {
@@ -234,6 +238,12 @@ export function bindContexts(coda, start) {
       shownAt = absolute;
       if (real === null) due = undefined;
     };
+    const instead = () => {
+      if (generation === mine) showing = null;
+    };
+    const onAsked = (run) => {
+      if (generation === mine) heard = run;
+    };
     const onJump = (run) => {
       if (generation !== mine) return;
       jump = run;
@@ -241,7 +251,7 @@ export function bindContexts(coda, start) {
       due = undefined;
     };
     start({ session, path: target ? target.path : path, line: target ? undefined : line, home: Boolean(target?.home), switched: Boolean(target?.path),
-      fallback: target?.fallback, via: target?.via, go, at, onJump, generation: mine, signal: controller.signal, current: () => generation === mine,
+      fallback: target?.fallback, via: target?.via, go, at, instead, onJump, onAsked, opening, asked: path, generation: mine, signal: controller.signal, current: () => generation === mine,
       setLeave: (run) => { if (generation === mine) leave = run; } });
   };
   const bind = ({ session, args, opening }) => {
@@ -261,6 +271,7 @@ export function bindContexts(coda, start) {
       active.opening = opening;
       if (active.path !== path) Object.assign(active, { path, real: showing });
       const here = showing !== null && (onScreen() || showing === active.real);
+      if (here && clicked) heard?.({ opening, asked: path });
       if (here && clicked && line) {
         if (jump) jump(line);
         else due = line;

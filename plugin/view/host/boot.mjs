@@ -1,6 +1,6 @@
 // 视图的启动顺序：记下平台原本的表现并垫上（shims）→ 外壳 → 首页（entry.mjs）：这个会话上次打开过文件就直接打开它，否则（或打不开）选一个。
 // 回首页、换到另一个文件不重新载入页面：卸掉现在的、在同一页照这个顺序再挂一次（entry.mjs 的 bindContexts 给的 go），和 context 变了走同一条路。
-// 「上次打开」的记和清按先后在后台发（reload.mjs 的 inTurn），页面从不等它。
+// 这一页开着哪几份、眼前是哪一份由 screen.mjs 在后台记，页面从不等它。
 // 定了打开哪个，才按路径取格式说明（formats/），下面用哪个编辑器、接哪些能力、怎么称呼都从它问：
 // 交给模块打开（files 服务的 /open），经请求取它的快照（事件流随后在后台连，启动不等它），记下「上次打开」（不等它）；Worker 脚本和编辑器入口这时就去取，和这些并行
 // → 外壳接上发给哪个会话、送达状态 → 装 window.openartifacts（capabilities/，给哪几项由格式说明定）→ 加载这种格式的编辑器。
@@ -14,9 +14,10 @@ import { tuckedStore } from './tucked.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
 import { said } from './errors.mjs';
 import { formatFor } from './formats/index.mjs';
-import { inTurn, pageOrder } from './reload.mjs';
+import { pageOrder } from './reload.mjs';
 import { asError } from './report-words.mjs';
 import { installRuntime } from './runtime.mjs';
+import { createScreen } from './screen.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
@@ -50,11 +51,7 @@ const editorMounted = (signal) => new Promise((done) => {
 // 冻结的运行时只安装一次。use() 每次取当前命名空间，旧编辑器拿到的对象始终绑定旧文件。
 const runtime = {};
 const template = document.body.cloneNode(true);
-const recall = inTurn();
-const nextOrder = pageOrder();
-const rememberIntent = (route, body, order = nextOrder()) => {
-  return recall(() => call(`boards/${route}`, { ...body, order }));
-};
+const screen = createScreen({ cell: unsent.page, on: window.coda?.platform, order: pageOrder() });
 watchLeaving(window.coda);
 
 // 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
@@ -76,7 +73,7 @@ if (nativeBack) window.coda.on('back', (event) => {
   if (!shown?.back(event?.steps)) declareBack(true);
 });
 
-bindContexts(window.coda, async ({ session, path, line, home, switched, fallback, via, go, at, onJump, generation, signal, current, setLeave }) => {
+bindContexts(window.coda, async ({ session, path, line, home, switched, fallback, via, go, at, onJump, generation, signal, current, setLeave, instead, onAsked, ...clicked }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
   const trace = { ...platform, format: null, marks: { start: performance.now() } };
   window.__codaArtifacts = trace;
@@ -111,21 +108,32 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
     if (!current()) return;
     shown = shell;
     setLeave(shell.switchTo);
-    const forgetOrder = nextOrder();
-    const forget = () => rememberIntent('forget', { session }, forgetOrder);
-    // 回首页：清「上次打开」放到后台，清不掉也照样到首页（记进诊断）。
-    if (home && session) forget().catch((error) => current() && shell.note({ step: 'forget', label: '清掉「上次打开」', error: asError(error) }));
-    const last = session && !path && !home ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
+    const where = { session, opening: clicked.opening, asked: clicked.asked };
+    // 停在首页：放到后台记，记不下也照样到首页（记进诊断）。
+    const atHome = () => {
+      screen.front(where, null);
+      screen.settled(session).catch((error) => current() && shell.note({ step: 'forget', label: '记下回了首页', error: asError(error) }));
+    };
+    // 这一页刚载入：问自己是哪个画面。重来的回到上次停着的那一份，人刚点的听它带的文件。页面里换文件的不用问。
+    const back = session ? await boot.step('last', () => screen.enter(where, signal)).catch(() => ({ failed: true })) : null;
     if (!current()) return;
+    const again = back?.again && !home && !switched;
+    if (again) {
+      instead();
+      path = line = undefined;
+    }
+    const last = again ? back.name : null;
+    // 问不到自己是谁时停在首页，不是人要回的，不记。
+    if (session && !path && !again && !back?.failed) atHome();
+    onAsked((now) => screen.asked({ session, ...now }));
     let format, own, ready; // 现在打开的（或正在试的）这一种
     let remembered;
     const asked = path;
     const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
       session, path, signal, last, switched, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
-      forget: () => boot.step('forget', forget),
+      forget: async () => screen.remove(session, back.id),
       async open(path) {
-        const order = nextOrder();
         trace.format = format = formatFor(path);
         shell.setFormat(format);
         own = editors.of(format);
@@ -152,7 +160,8 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
           throw error;
         }
         // 记不下只是下次要从首页选，所以不等它。
-        remembered = rememberIntent('remember', { session, id: meta.id }, order);
+        screen.front(where, { id: meta.id, name: meta.path });
+        remembered = screen.settled(session);
         boot.track('remember', remembered);
         return { meta, tuckedAsked, spot: line && path === asked ? format.spotOfLine?.(line) : undefined, ...connected };
       },

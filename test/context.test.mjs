@@ -347,3 +347,31 @@ test('页面里自己换走又换回来的：画面上是哪一份认模块的�
   send(lined('/repo/b.md', 3, 5));
   assert.deepEqual([views.length, now().path, now().line], [4, '/repo/b.md', 5]);
 });
+
+test('页面是重来的，开的是上次停着的那一份：宿主重发不动它；人再点宿主那一份，换过去；点的就是眼前这份，不动但记下是哪一次', () => {
+  for (const back of ['c.md', null]) { // null：上次停在首页
+    const { views, send, now, tried } = page(at('/repo/a.md', 5));
+    assert.deepEqual([now().opening, now().asked], [5, '/repo/a.md']);
+    now().instead();
+    const heard = [];
+    now().onAsked((one) => heard.push(one));
+    if (back) now().at(back, `/repo/${back}`);
+    send(at('/repo/a.md', 5));
+    assert.equal(views.length, 1, '重发的不动');
+    if (back) {
+      send(at(`/repo/${back}`, 6));
+      assert.deepEqual([views.length, heard], [1, [{ opening: 6, asked: `/repo/${back}` }]]);
+    }
+    send(at('/repo/a.md', 7));
+    assert.deepEqual([tried().length, now().path, now().opening], [2, '/repo/a.md', 7], '人点了宿主那一份');
+  }
+});
+
+test('页面里换文件、回首页，记的还是宿主最后那一次打开', () => {
+  const { now } = page(at('/repo/a.md', 5));
+  now().at('a.md');
+  now().go({ path: 'b.md' });
+  assert.deepEqual([now().path, now().opening, now().asked], ['b.md', 5, '/repo/a.md']);
+  now().go({ home: true });
+  assert.deepEqual([now().home, now().opening, now().asked], [true, 5, '/repo/a.md']);
+});

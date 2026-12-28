@@ -236,11 +236,11 @@ const tool = (operation, input, session = SESSION) => operations.get(`${ARTIFACT
 // flushIgnored 为真时压住的只由心跳放出（冲刷块没起作用，之后的事件也没放出它），swallowed 数这样接住过几块；
 // transportRequests 数传输测试的请求；refuseEdit 时改一句批注的请求回 503（不交给模块），是 Promise 就等它兑现了才回；loseComment 时下一次写批注、写回复照常存下、回答换成 503；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
 // holdEntry 时入口地址回答 204（浏览器不换文档，页面留在原处，模拟 Coda 客户端取消了跳回入口），heldEntries 记下挡了几次；
-// refuseForget 时 boards/forget 回答 unavailable（不交给模块，「上次打开」不变）；
+// refuseKeep 时 boards/keep 回答 unavailable（不交给模块，记着的开着哪几份、眼前哪一份不变）；
 // holdWrite 时写请求先压住（writes 记每个写请求到测试台的时间），releaseWrites() 放开，releaseWrites(true) 改回答 503 丢掉；
 // holdOpen 时 files/open 先不回答（模拟模块请求慢），release() 之后才照常交给模块。
 const net = {
-  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, loseComment: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
+  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, loseComment: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseKeep: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
   // 再载入的视图里有没有 window.coda.embed：yes 有；update 是老客户端；no 是访客打开的视图、好友的界面（harness-host.mjs 的 entryHtml）。
@@ -316,7 +316,7 @@ async function serveService(req, res, url) {
   if (id === 'boards' && rest.join('/') === 'files' && net.refuseList) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台无法读取目录' } }));
   }
-  if (id === 'boards' && rest.join('/') === 'forget' && net.refuseForget) {
+  if (id === 'boards' && rest.join('/') === 'keep' && net.refuseKeep) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台拒绝了清除' } }));
   }
   if (id === 'files' && rest.join('/') === 'open' && net.holdOpen) await new Promise((go) => net.held.push(go));
@@ -2737,11 +2737,11 @@ try {
     return `入口：「${reason}」，「上次打开」已清掉；从列表打开 sample.board.json，${await consistent()}`;
   });
 
-  // 清掉「上次打开」失败（模块出错）不挡路：照样到首页，记一份诊断。之后再打开 sample.board.json，后面的检查照常用这一页。
-  await step('reload-stuck', '「上次打开」清不掉时点「全部文件」：照样到首页、不整页载入，记一份诊断', async () => {
+  // 记不下「回了首页」（模块出错）不挡路：照样到首页，记一份诊断。之后再打开 sample.board.json，后面的检查照常用这一页。
+  await step('reload-stuck', '记不下时点「全部文件」：照样到首页、不整页载入，记一份诊断', async () => {
     await until('之前记着 sample.board.json', async () => (await lastOpened()) === 'sample.board.json');
     const from = viewPosts.length;
-    net.refuseForget = true;
+    net.refuseKeep = true;
     try {
       await evaluate(viewContext, 'window.__harnessStayed = true');
       await openSwitch();
@@ -2749,10 +2749,10 @@ try {
       if (!(await stayed())) throw new Error('页面重新载入了');
       await until('记了一份诊断', () => JSON.stringify(viewPosts.slice(from)).includes('forget'));
       const last = await lastOpened();
-      if (last !== 'sample.board.json') throw new Error(`清除失败后「上次打开」应不变：${last}`);
-      return `首页照常打开，页面没有重新载入；诊断里记了清不掉；「上次打开」仍是 ${last}`;
+      if (last !== 'sample.board.json') throw new Error(`没记下时「上次打开」应不变：${last}`);
+      return `首页照常打开，页面没有重新载入；诊断里记了没记下；「上次打开」仍是 ${last}`;
     } finally {
-      net.refuseForget = false;
+      net.refuseKeep = false;
       await backToBoard();
     }
   });

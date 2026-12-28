@@ -4,10 +4,13 @@
 //   POST /recent    { session, id? } → { files: [{ path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个和已经不在的；标题和 /files 里的一样
 //   POST /link      { session, path, from? } → { path, absolute, format }  页面上点了指向文件的链接：在不在、在不在能打开的目录里、有没有打得开它的格式（files.mjs 的 linkedFile）
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
+//   POST /enter     { session, by, page?, on, opening?, asked?, alone? } → { page, again, files: [{ id, name, at, spot? }], current }   一页问自己是哪个画面，怎么认见 screens.mjs；name 是对外的名字，会话现在照它打开的不是这一份为 null
+//   POST /keep      { session, by, page?, n, on, opening?, asked?, files: [{ id, at, spot? }], current } → { page } 或 { taken: true }   这个画面开着哪几份、眼前是哪一份，整份报；taken：画面归了别的页，不带 page 再报一次就另领一个
+//   下面三条给旧版插件的页面，只管最后那一份；它们合起来当一个画面。
 //   POST /last      { session } → { path }                这个会话上次打开的文件（哪种格式都行；对外的名字，files.mjs 的 nameOf），没有为 null；会话现在照这个名字打开的不是记下的那一份、记录里没有根（0.1.2 之前的）也是 null
 //   POST /remember  { session, id } → {}                  记下这个会话上次打开的文件（只记一个）：id 是 /open 回答的文件编号，目录和路径取这个编号登记的，不再查会话现在的工作目录；没给或没登记过报错
 //   POST /forget    { session } → {}                      清掉这个会话的「上次打开」
-//   这三个按同一个会话分别排队，一个接一个按到达的先后执行（不同会话互不等）。
+//   这几条按同一个会话分别排队，一个接一个按到达的先后执行（不同会话互不等）。
 //   POST /sessions  { session, id } → { sessions, listed, reason? }   工作目录和文件 id 的根一样的会话（批注发给谁）；上传目录里的只给自己
 // 打开、读写仍走 files 服务的 /open，由它按缓冲层的规则校验和登记。
 import { copyFile, constants, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
@@ -16,6 +19,7 @@ import { BufferError } from './errors.mjs';
 import { confine, fileDir, linkedFile, nameOf, reaches, readMeta, rootsOf, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { createHome } from './home.mjs';
+import { enter, keep, old, viewsOf, whoOf } from './screens.mjs';
 import { failure, json, readBody } from './service.mjs';
 
 const SAMPLE_NAME = 'sample.board.json';
@@ -94,7 +98,7 @@ const AHEAD = 5000;
 export function boardsHandler(host, sample, state, { now = Date.now, lost = null } = {}) {
   // 会话编号来自请求体，散列后作文件名。
   const lastPath = (session) => join(state, 'last', `${sha256(session).slice(0, 24)}.json`);
-  // 同一个会话的 last、remember、forget 排队；顺序标记处理桥把旧请求送晚了的情形。
+  // 同一个会话的 enter、keep、last、remember、forget 排队；顺序标记处理桥把旧请求送晚了的情形。
   const tails = new Map();
   const inOrder = (session, run) => {
     const result = (tails.get(session) ?? Promise.resolve()).then(run);
@@ -103,7 +107,7 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
     tail.then(() => tails.get(session) === tail && tails.delete(session));
     return result;
   };
-  const readLast = (session) => readFile(lastPath(session), 'utf8').then(JSON.parse, () => null);
+  const readLast = (session) => readFile(lastPath(session), 'utf8').then(JSON.parse).catch(() => null); // 没有、坏了都当没有记录
   const checkedOrder = (order) => {
     if (order === undefined) return null;
     if (!Number.isFinite(order?.at) || order.at < 0 || typeof order.page !== 'string' || !/^[a-z0-9]{1,32}$/.test(order.page)) {
@@ -125,8 +129,44 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
     await mkdir(join(state, 'last'), { recursive: true });
     await writeAtomic(lastPath(session), JSON.stringify({ session, ...value }) + '\n');
   };
+  /** 眼前那一份另写在最外面，照旧版的样子：退回旧版还读得懂。 */
+  const saveScreens = (session, { views, view }) => {
+    const front = view.files.find((one) => one.id === view.current);
+    const at = now();
+    return saveLast(session, {
+      ...(front ? { path: front.path, checkout: front.checkout, ...(front.place ? { place: front.place } : {}), at: new Date(at).toISOString() } : { path: null }),
+      order: { at, page: view.by, heard: at }, views,
+    });
+  };
+  const readViews = async (session) => {
+    const saved = await readLast(session);
+    return saved?.session === session ? { saved, views: viewsOf(saved) } : { saved: null, views: [] };
+  };
   const home = createHome({ state });
   const routes = {
+    '/enter': ({ session, ...ask }) => {
+      const who = whoOf(ask);
+      return inOrder(session, async () => {
+        const roots = await rootsOf(host, session);
+        const { saved, views } = await readViews(session);
+        const found = enter(views, who, now());
+        const { path = null, checkout, place, at, order } = saved ?? {};
+        await saveLast(session, { path, checkout, place, at, order, views: found.views });
+        const { page, files, current } = found.view;
+        return { page, again: found.again, current, files: files.map((one) => ({ id: one.id, name: reaches(roots, one) ? nameOf(one) : null, at: one.at, ...(one.spot ? { spot: one.spot } : {}) })) };
+      });
+    },
+    '/keep': ({ session, ...ask }) => {
+      const who = whoOf(ask);
+      return inOrder(session, async () => {
+        const { views } = await readViews(session);
+        const metas = new Map(await Promise.all((Array.isArray(ask.files) ? ask.files : []).filter((one) => typeof one?.id === 'string').map(async ({ id }) => [id, await readMeta(state, id).catch(() => null)])));
+        const kept = keep(views, who, ask, now(), (id) => metas.get(id));
+        if (kept.taken) return { taken: true };
+        if (kept.view) await saveScreens(session, kept);
+        return { page: kept.view?.page ?? views.find((one) => one.by === who.by).page };
+      });
+    },
     // 「全部文件」这一页的四条，见 home.mjs。
     '/files': (body, checkout) => home.files(checkout, body),
     '/thumbs': (body, checkout) => home.thumbs(checkout, body),
@@ -159,18 +199,21 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       if (typeof id !== 'string' || !id) throw new BufferError('invalid', '要给出文件编号');
       const order = checkedOrder(given);
       return inOrder(session, async () => {
-        if (behind(order, await readLast(session))) return {};
+        const { saved, views } = await readViews(session);
+        if (behind(order, saved)) return {};
         const { checkout, path, place } = await readMeta(state, id);
-        await saveLast(session, { path, checkout, ...(place ? { place } : {}), at: new Date().toISOString(), ...(order ? { order: stamped(order) } : {}) });
+        await saveLast(session, { path, checkout, ...(place ? { place } : {}), at: new Date(now()).toISOString(), ...(order ? { order: stamped(order) } : {}), views: old(views, { id, path, checkout, place }, now()) });
         return {};
       });
     },
     '/forget': ({ session, order: given }) => {
       const order = checkedOrder(given);
       return inOrder(session, async () => {
-        if (order) {
-          if (!behind(order, await readLast(session))) await saveLast(session, { path: null, order: stamped(order) });
-        } else await rm(lastPath(session), { force: true });
+        const { saved, views } = await readViews(session);
+        if (behind(order, saved)) return {};
+        const left = old(views, null, now());
+        if (order || left.length > 0) await saveLast(session, { path: null, ...(order ? { order: stamped(order) } : {}), views: left });
+        else await rm(lastPath(session), { force: true });
         return {};
       });
     },
