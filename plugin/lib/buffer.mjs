@@ -1035,6 +1035,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     write(writes, options) {
       checkWrites(writes, this.format);
       if (!ACTORS.has(options?.actor)) throw new BufferError('invalid', 'actor 应为 person 或 agent');
+      if (options.fromPage && this.format.act) throw new BufferError('invalid', '这种文件不收 /write，人的改动走 /act');
       if (options.item !== undefined && options.item !== null && (typeof options.item !== 'string' || !options.item || options.item.length > 200)) throw new BufferError('invalid', 'item 应为 1～200 个字符的字符串');
       const { writeId } = options;
       const stack = this.stackOf(options);
@@ -1933,7 +1934,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }),
     /** 现在的一个文档，没有为 undefined。 */
     document: live(async (id, path) => (await board(id)).documents.get(path)),
-    /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred?, operation?, check?, guard? }（后三个见 apply）。writeId 重复时不再执行：交回原来的回执，重启过的回现在的样子并带 recorded（replayWrite）。 */
+    /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred?, operation?, check?, guard?, fromPage? }（operation、check、guard 见 apply；fromPage：页面经 /write 交来的，收动作的格式不收）。writeId 重复时不再执行：交回原来的回执，重启过的回现在的样子并带 recorded（replayWrite）。 */
     write: live(async (id, writes, options) => {
       const one = await board(id);
       const receipt = await one.write(writes, options);

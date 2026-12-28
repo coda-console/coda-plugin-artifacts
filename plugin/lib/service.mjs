@@ -420,8 +420,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         }
         if (request.method === 'POST' && action === 'write') {
           const { writes, session = null, origin = null, writeId = null } = await readBody(request);
-          if (formatOf((await readMeta(state, id)).path).act) throw new BufferError('invalid', '这种文件不收 /write，人的改动走 /act');
-          return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
+          return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId, fromPage: true }));
         }
         if (action === 'focus' && ['GET', 'POST'].includes(request.method)) {
           await readMeta(state, id); // 核对编号：别给没有的文件记一份
