@@ -121,7 +121,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   }
   const placing = createPlacing({ desk, content, before: over, chrome, pieces, stage: picture, free: () => asking.store.getState().full === null, again: () => later(false) });
   const thumbs = createThumbs(layers.code, pieces);
-  const block = connectLayers({ chrome, desk, thumb: thumbs.of, mount: (host, below) => mountProps(host, { desk, frames, below, tone, pressing: chrome.motion.hold }) });
+  const stayed = caps.focus?.stayed?.();
+  const block = connectLayers({ chrome, desk, thumb: thumbs.of, was: typeof stayed?.layers === 'boolean' ? stayed.layers : null, mount: (host, below) => mountProps(host, { desk, frames, below, tone, pressing: chrome.motion.hold }) });
   const halves = assistantHalves(chrome);
   const pins = (): { x: number; y: number; w: number; h: number }[] => [...marks.querySelector('[data-comment-layer]')?.shadowRoot?.querySelectorAll('[data-comment-pin]') ?? []].map((pin) => {
     const { x, y, width: w, height: h } = pin.getBoundingClientRect();
@@ -226,13 +227,13 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     stay() {
       if (size === '' || !(versions?.drawn() ?? true)) return null;
       const n = versions?.n() ?? null;
-      return { ...(n === null ? {} : { old: n }), ...camera.stays() };
+      const layers = block.turned();
+      return { ...(n === null ? {} : { old: n }), ...camera.stays(), ...(layers === null ? {} : { layers }) };
     },
   });
 
   let size = '';
   // 上次停在哪。看着旧版本的，那一版画出来才算到了：它的画布可能和现在的不一样大。
-  const stayed = caps.focus?.stayed?.();
   const place = placeIn(stayed);
   let returning = typeof stayed?.old === 'number' && versions !== null;
   function show(): void {

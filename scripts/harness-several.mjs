@@ -69,7 +69,8 @@ const KINDS = {
       for (let i = 0; i < 4; i += 1) await wheel(p, -120, { modifiers: 4 });
       await wheel(p, 160);
     },
-    at: (p) => p.ev(`(() => { const r = document.querySelector('.im-paper')?.getBoundingClientRect(); return r && r.width > 0 && [r.width, r.x, r.y]; })()`),
+    // 图有多宽、内容那一块正中离图的左上角多远：边上那一块开了、关了，正中对着的还是那一点。
+    at: (p) => p.ev(`(() => { const r = document.querySelector('.im-paper')?.getBoundingClientRect(), c = document.querySelector('.im-stage')?.parentElement.getBoundingClientRect(); return r && r.width > 0 && [r.width, c.x + c.width / 2 - r.x, c.y + c.height / 2 - r.y]; })()`),
     ready: (p) => until('图画好了', () => p.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000),
     edit: async (rig) => assert.ok((await rig.artifact('write', { file: '丁.png', writes: [{ op: 'set', path: 'layers/title', data: { kind: 'text', name: '标题', at: [450, 500], text: { t: '助手加的', size: 60, weight: 700, color: '#fff6e6', align: 'center', line: 1.2 } } }] })).written),
     old: (p) => p.ev(`!${DESK}.docs().has('layers/title')`),
@@ -591,6 +592,30 @@ step('位置：图片回来还没画好就又换走，停着的地方不丢；�
   await sleep(600);
   await awayAndBack(a);
   assert.equal((await camera())[3], true);
+});
+
+step('位置：图片的「图层」关掉了，换走再回来、重来都还关着；又开了就开着；没动过的照旧自己开', async (rig, phone) => {
+  let a = await titled(rig, phone);
+  const shown = (p) => p.ev(`document.querySelector('.im-row') !== null`);
+  const home = !phone; // 手机上从不自己开
+  assert.equal(await shown(a), home, '叠了几层的一打开就开着');
+  await awayAndBack(a);
+  assert.equal(await shown(a), home, '没动过的照旧');
+  if (phone) return;
+  await bar(a, 'layers');
+  await until('关上了', async () => !await shown(a));
+  await awayAndBack(a);
+  await sleep(500);
+  assert.equal(await shown(a), false, '换走再回来还关着');
+  await sleep(800);
+  a = await rig.again(a);
+  await until('画好了', () => a.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000);
+  await sleep(500);
+  assert.equal(await shown(a), false, '重来还关着');
+  await bar(a, 'layers');
+  await until('开了', () => shown(a));
+  await awayAndBack(a);
+  assert.equal(await shown(a), true, '又开了就开着');
 });
 
 step('旧版本：图片那一版和现在的不一样大，还没读出来页面就又没了，再来还是那一版、那个位置；回到现在是整张放着', async (rig, phone) => {

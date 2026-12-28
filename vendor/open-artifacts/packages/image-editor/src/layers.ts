@@ -21,19 +21,23 @@ export interface LayersBlock {
   props(): void;
   /** 「这一层」看得见。 */
   propsShown(): boolean;
+  /** 和一打开时不一样的开关：人关掉了、或打开了。没动过、和一打开时一样是 `null`。 */
+  turned(): boolean | null;
   stop(): void;
 }
 export interface LayersHost {
   chrome: Chrome;
   desk: Desk;
   thumb(docs: PictureDocs, layer: Layer): HTMLCanvasElement | null;
+  /** 上次停在这里时 `turned()` 回答的。 */
+  was: boolean | null;
   /** 把「这一层」画进去，回答收掉它的函数。 */
   mount(host: HTMLElement, below: () => boolean): () => void;
 }
 
 interface Drag { row: HTMLElement; id: string; pointer: number; x: number; y: number; line: HTMLElement | null; may: boolean; /** 落在第几行前面；`null` 没换地方。 */ to: number | null }
 
-export function connectLayers({ chrome, desk, thumb, mount }: LayersHost): LayersBlock {
+export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersHost): LayersBlock {
   const { touch } = desk;
   let box: HTMLElement | null = null;
   let foot: HTMLElement | null = null;
@@ -41,8 +45,10 @@ export function connectLayers({ chrome, desk, thumb, mount }: LayersHost): Layer
   let given = '';
   let scrolledTo: string | null = null;
   /** 人想让它开着：调整、全部批注关了以后它自己回来。 */
-  let wanted = false;
+  let wanted = left ?? false;
   let opened = false;
+  /** 开过没有：没开过的，`wanted` 说明不了人关掉过。 */
+  let ever = left !== null;
   let page: 'layers' | 'props' = 'layers';
   let more: HTMLElement | null = null;
   /** 两样摆在一起。 */
@@ -248,18 +254,19 @@ export function connectLayers({ chrome, desk, thumb, mount }: LayersHost): Layer
     if (block === before) return;
     const was = before;
     before = block;
-    if (block === 'layers') wanted = true;
+    if (block === 'layers') wanted = ever = true;
     else if (block === null && was === 'layers' && !reviewing) wanted = false;
     else if (block === null && wanted && chrome.layout.get().wide && !touch) queueMicrotask(() => {
       if (chrome.state.get().block === null) chrome.open('layers');
     });
   });
+  const stacked = (): boolean => list().length > 1;
   return {
     draw() {
-      // 宽的时候，叠了几层的图一打开就停着；一张普通照片不开。
+      // 宽的时候，叠了几层的图一打开就停着；一张普通照片不开。上次人关掉了、打开了的，照上次。
       if (!opened && desk.layers.ready()) {
         opened = true;
-        if (!touch && chrome.layout.get().wide && list().length > 1) chrome.open('layers');
+        if (!touch && chrome.layout.get().wide && (left ?? stacked())) chrome.open('layers');
       }
       draw();
     },
@@ -275,6 +282,7 @@ export function connectLayers({ chrome, desk, thumb, mount }: LayersHost): Layer
       if (both()) more?.scrollIntoView({ block: 'nearest' });
     },
     propsShown: () => chrome.state.get().block === 'layers' && (both() || page === 'props'),
+    turned: () => (!touch && ever && wanted !== stacked() ? wanted : null),
     stop() {
       off();
       chrome.block('layers', null);
