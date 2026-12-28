@@ -1903,8 +1903,11 @@ const STEPS = [
       await patchOf(spot);
       await until('小图换成不缩的那一档', () => run(`${DESK}.pieces.held(${DESK}.layer('badge'))?.n === 1`));
       const [mine, seen] = [(await patchOf(spot)).split(',').map(Number), await decode(await lookAt({ file: name, area: [...spot, 60, 60] }))];
-      assert.deepEqual([seen.w, seen.h], [60, 60]);
-      const most = Math.max(...mine.map((v, i) => Math.abs(v - seen.data[i])));
+      // 小块整数倍放大到长边 800 左右交给助手：60 见方是 13 倍，取每一格正中那一点比。
+      const times = seen.w / 60;
+      assert.deepEqual([times, seen.h], [13, seen.w]);
+      const centre = (at) => { const spot = at >> 2, [x, y] = [spot % 60, Math.floor(spot / 60)].map((v) => v * times + 6); return seen.data[(y * seen.w + x) * 4 + (at & 3)]; };
+      const most = Math.max(...mine.map((v, i) => Math.abs(v - centre(i))));
       assert.ok(most <= 1, `助手看到的和页面画的差 ${most}`);
       const one = await decode(await lookAt({ file: name, only: 'badge' }));
       assert.ok(one.w > 0 && one.h > 0);
