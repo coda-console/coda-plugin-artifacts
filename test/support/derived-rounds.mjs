@@ -1,10 +1,11 @@
 // 成品格式的随机测试：按种子排一串动作（人改、助手改、恢复、外面换图、换回以前的、删掉又放回、出图拖着、停在半路、失败，记录写不进，
-// 任何一次写盘之前进程没了或外面换了图，原料不见了，外面换上一份读不了的，关着的时候记录坏了一行），中途和收尾核对五条（docs/module-api.md 第 22 节）：
+// 任何一次写盘之前进程没了或外面换了图，原料不见了，外面换上一份读不了的，关着的时候记录坏了一行），中途和收尾核对下面几条（docs/module-api.md 第 22 节）：
 // 1. 回过「写进去了」的改动，一个不少地在记录说的那一版里；没有外面的改动时，内存等于记录里最新那一版。
 // 2. 磁盘上的字节，要么是外面写的，要么记录里认得出、而且那一版画出来就是它。看见过的一份读不了的，谁都不许拿成品盖掉，也不许说没毛病。
 // 3. 读到过的每一张外面的图，在版本里找得回原样。
 // 4. 停手、不再出错以后，文件就是最新那一版画出来的（最新那一版是外面来的，就是外面那份原样的字节）；重开模块、不打开那份文件也一样。
 // 5. 只看不改时，没有哪个入口写得进去。
+// 一半种子当磁盘能写时复制，一半当不能（原图先欠着，第一次改之前才留），和跑在什么磁盘上无关。
 // 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由 paint 笨算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
 import assert from 'node:assert/strict';
@@ -29,7 +30,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
   const { int, pick, next } = random(seed);
   const chance = (p) => next() < p;
   const rough = seed % 2 === 0; // 双数的种子才有读不了的图、坏掉的记录：每一轮都有的话，别的先后就撞得少了
-  const env = await pictures({ first: photo(`原图 ${seed}`) });
+  const env = await pictures({ first: photo(`原图 ${seed}`), clones: seed % 4 < 2 });
   const { desk, file, id } = env;
   const seenLog = journal(env.log, file);
   const faults = seenLog.state;
@@ -63,6 +64,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
   const read = new Set(); // 模块确实读到过、也说没事了的外面的图
   const waiting = new Set(); // 读到了、还没记上的
   const odd = new Set(); // 模块看见过、报了读不了的
+  const authors = new Map(); // 见过的每一版是谁写的、底下是哪张图：版本号 → [{ actor, key }]，后来坏掉的也算
   const damages = []; // 记录坏过几次：{ lost（丢了哪几版）, after（那时说到过的最大的版本号） }
   let acked = []; // { v, path, data }
   const products = []; // 磁盘上出现过的字节
@@ -83,6 +85,18 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
     return all.filter((line) => line.a === undefined || all.filter(({ a }) => a === line.a).length >= line.an);
   };
   const isVersion = (line) => line.type === undefined && line.v !== undefined;
+  // 每一版的头一行带不出底图的，按没换过底图算。
+  const remember = (all) => {
+    for (const { v, actor, path, after, type } of all) {
+      if (type !== undefined || v === undefined) continue;
+      const key = path === 'layers/base' ? after?.key : undefined;
+      if (!(authors.get(v) ?? []).some((one) => one.actor === actor && one.key === key)) authors.set(v, [...(authors.get(v) ?? []), { actor, key }]);
+    }
+  };
+  // 不能写时复制时，头一次打开的那张先欠着。没人改过它就被外面换掉、之后也没再换回来过的，留不住；还没换掉的，就在磁盘上。
+  const owing = (hash, shown) => !env.clones && (authors.get(1) ?? []).some(({ key }) => key === hash)
+    && (authors.has(2) ? authors.get(2).every(({ actor }) => actor === 'external') : shown === hash)
+    && ![...authors].some(([v, all]) => v > 1 && all.some(({ key }) => key === hash));
   // 坏掉的每一处，之后都有外面整份换上的一版顶着，第 v 版才读得出来。
   const intact = async (v) => {
     const whole = (await lines()).filter((line) => isVersion(line) && line.actor === 'external').map((line) => line.v);
@@ -127,6 +141,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
 
   // 第 2 条，随时都要成立。
   const honest = async () => {
+    remember(await lines());
     const bytes = await readFile(file).catch(() => null);
     if (bytes === null) return;
     const hash = sha256(bytes);
@@ -242,6 +257,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
       const text = (await readFile(env.log, 'utf8').catch(() => '')).split('\n');
       if (text.length < 4) return start();
       const before = await lines();
+      remember(before);
       const at = int(text.length - 1);
       text[at] = text[at].slice(0, int(text[at].length));
       await writeFile(env.log, text.join('\n'));
@@ -361,6 +377,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
     else assert.ok(bytes.equals(paint(want)) || (outside.has(sha256(bytes)) && same(env.format.parse(bytes).documents, want)), '停手以后文件不是最新那一版画出来的');
     for (const { v, path, data } of acked) assert.deepEqual(plain(await env.at(v))[path] ?? null, data, `第 ${v} 版里 ${path} 不是收下的那样`);
     for (const hash of read) {
+      if (await env.matter.read(id, hash) === null && owing(hash, sha256(bytes))) continue;
       if (hash === sha256(env.first) || outside.get(hash).toString().includes('外面')) {
         const kept = await env.matter.read(id, hash);
         assert.ok(kept?.equals(outside.get(hash)), '读到过的一张外面的图没留下');

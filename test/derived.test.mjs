@@ -50,17 +50,20 @@ test('和 Board 撞上的名字都是有意盖掉的', () => {
   assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['apply', 'close', 'ensureHistory', 'flush', 'logProblem', 'reconcile', 'recover', 'release', 'restore', 'scheduleWrite', 'setProblem', 'syncDisk', 'syncFromDisk', 'verifyDisk', 'write', 'writeBack']);
 });
 
-test('头一次打开：当平图，记成第 1 版，原图留了底；再打开什么都不变', async (t) => {
-  const env = await begin(t);
-  assert.deepEqual(await versions(env), [[1, 'external']]);
-  const key = sha256(env.first);
-  assert.equal((await env.documents())['layers/base'].key, key);
-  assert.deepEqual(await env.matter.read(env.id, key), env.first);
-  const before = await readFile(env.log, 'utf8');
-  await again(env);
-  assert.equal(await readFile(env.log, 'utf8'), before);
-  assert.deepEqual(await env.disk(), env.first);
-});
+for (const clones of [true, false]) {
+  test(`头一次打开：当平图，记成第 1 版，${clones ? '原图留了底' : '磁盘不能写时复制的先欠着，不留底'}；再打开什么都不变`, async (t) => {
+    const env = await begin(t, { clones });
+    assert.deepEqual(await versions(env), [[1, 'external']]);
+    const key = sha256(env.first);
+    assert.equal((await env.documents())['layers/base'].key, key);
+    assert.deepEqual(await env.matter.read(env.id, key), clones ? env.first : null);
+    const before = await readFile(env.log, 'utf8');
+    await again(env);
+    assert.equal(await env.problem(), null);
+    assert.equal(await readFile(env.log, 'utf8'), before);
+    assert.deepEqual(await env.disk(), env.first);
+  });
+}
 
 test('磁盘上是以前写出去的：回到那一版的图层，不当平图', async (t) => {
   const env = await begin(t);
@@ -417,18 +420,10 @@ test('算出来的那一格的编号写进文档：不当原料收下', async (t
 });
 
 test('系统不能写时复制：打开时不留底，第一次改之前才留；那之前文件被换了，这一次不收', async (t) => {
-  const env = await pictures();
-  t.after(async () => {
-    await env.buffer.close().catch(() => {});
-    env.unregister();
-  });
-  const matter = matterFor(env.state);
-  const plain = { ...matter, putFile: (id, path, { cheap }) => (cheap ? Promise.resolve(null) : matter.putFile(id, path)) };
-  env.start({ matter: plain });
-  await env.open();
+  const env = await begin(t, { clones: false });
   const kept = () => readdir(join(fileDir(env.state, env.id), 'matter')).catch(() => []);
   assert.deepEqual(await kept(), []);
-  await again(env, { matter: plain });
+  await again(env);
   assert.equal(await env.problem(), null, '磁盘上就是它自己，不算原料没了');
   assert.deepEqual(await kept(), []);
   await env.write([layer('a', 'red')]);
@@ -436,14 +431,7 @@ test('系统不能写时复制：打开时不留底，第一次改之前才留�
   await env.put(photo('二'));
   await env.check();
   assert.deepEqual((await kept()).length, 2, '外面换上来的当场就留');
-  const other = await pictures();
-  t.after(async () => {
-    await other.buffer.close().catch(() => {});
-    other.unregister();
-  });
-  const theirs = matterFor(other.state);
-  other.start({ matter: { ...theirs, putFile: (id, path, { cheap }) => (cheap ? Promise.resolve(null) : theirs.putFile(id, path)) } });
-  await other.open();
+  const other = await begin(t, { clones: false });
   await other.put(photo('抢先'));
   await assert.rejects(other.write([layer('a', 'red')]), { code: 'conflict' });
   assert.equal((await other.history()).head, 1);
