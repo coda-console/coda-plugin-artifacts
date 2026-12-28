@@ -5,6 +5,7 @@
 import { fileURLToPath } from 'node:url';
 import { boardsHandler } from './lib/boards.mjs';
 import { createBuffer } from './lib/buffer.mjs';
+import { createFaces } from './lib/faces.mjs';
 import { createComments } from './lib/comments.mjs';
 import { saveDiagnostics } from './lib/diagnostics.mjs';
 import { createCodaHost } from './lib/host/coda.mjs';
@@ -25,6 +26,7 @@ export let buffer = null;
 export let comments = null;
 // 参数文件接画面（lib/tuning.mjs）。
 let tuning = null;
+let faces = null;
 
 /**
  * 装配：宿主对象 `coda` → 适配对象 `host`（lib/host/coda.mjs，接口见 lib/host/interface.mjs）→ 传给其余模块，它们只认适配对象。
@@ -62,7 +64,8 @@ export async function activate(coda, { heartbeatMs, livePort } = {}) {
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
   const proposals = proposalsFor(buffer, host.stateDir);
   tuning = createTuning({ buffer, state: host.stateDir, port: livePort });
-  await host.serve('files', filesHandler(buffer, comments, host.stateDir, { proposals, tuning }));
+  faces = createFaces({ host, state: host.stateDir, buffer });
+  await host.serve('files', filesHandler(buffer, comments, host.stateDir, { proposals, tuning, faces }));
   await host.serve('boards', boardsHandler(host, SAMPLE, host.stateDir, { lost: createLost({ host, state: host.stateDir, buffer }) }));
   await host.serve('paste', pasteHandler(host));
   await host.serve('transport', transportHandler());
@@ -73,6 +76,8 @@ export async function activate(coda, { heartbeatMs, livePort } = {}) {
 
 /** 停模块：转发口关掉，连接断干净（宿主只给两秒，这里不等文件写回：缓冲层有预写日志）。 */
 export async function deactivate() {
+  faces?.close();
+  faces = null;
   await tuning?.close();
   tuning = null;
 }

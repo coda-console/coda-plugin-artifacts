@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：大链接卡能缩放（isResizableElement），夹在范围里。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Pure selection helpers: what moves with a selection, aligning a
  * selection, rotating it, applying a move or resize drag, and which
@@ -28,6 +29,8 @@ import {
   MIN_ELEMENT_SIZE,
   arrowEndIds,
   elementTurn,
+  BIG_LINK_LIMITS,
+  isBigLink,
   isRotatableElement,
   normalizeTurnDegrees,
   withElementTurn,
@@ -571,7 +574,15 @@ export function applyResizeDrag(elements: readonly BoardElement[], drag: ResizeD
       if (solo) return drag.edge.x === null ? element : fitting.fitTextToWidth(element, member, drag.edge.x, Math.max(MIN_DRAG_TEXT_WIDTH, Math.round(member.w * scaleX)));
       return { ...element, x, y, ...(element.wrap !== undefined ? { wrap: Math.max(MIN_ELEMENT_SIZE, member.w * scaleX) } : {}) };
     }
-    if (element.type === 'timer' || element.type === 'link') return { ...element, x, y };
+    if (element.type === 'timer' || (element.type === 'link' && !isBigLink(element))) return { ...element, x, y };
+    if (element.type === 'link') {
+      // Held within its limits here, so that the side across from the dragged one stays where it is.
+      const within = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, Math.round(value)));
+      const [rawW, rawH] = [member.w * scaleX, member.h * scaleY];
+      const w = within(rawW, BIG_LINK_LIMITS.minW, BIG_LINK_LIMITS.maxW);
+      const h = within(rawH, BIG_LINK_LIMITS.minH, BIG_LINK_LIMITS.maxH);
+      return { ...element, x: drag.edge.x === 'left' ? x + rawW - w : x, y: drag.edge.y === 'top' ? y + rawH - h : y, w, h };
+    }
     if (element.type === 'table') {
       const prior = drag.before.elements.find((other) => other.id === element.id);
       const source = prior?.type === 'table' ? prior : element;
@@ -626,7 +637,7 @@ export type ElementDots = 'adds' | 'connects' | 'adds, connects' | 'none';
 /** How each kind of element behaves when selected. */
 export interface ElementKindAffordance {
   words: ElementWords;
-  /** Whether it has resize handles. */
+  /** Whether its kind has resize handles; ask {@link isResizableElement} about an element. */
   resizes: boolean;
   dots: ElementDots;
   /** Is a line (no selection outline). */
@@ -648,6 +659,11 @@ export const ELEMENT_KIND_AFFORDANCES: Record<ElementType, ElementKindAffordance
   stroke: { words: 'none', resizes: true, dots: 'none' },
   html: { words: 'source', resizes: true, dots: 'none' },
 };
+
+/** True when the element has resize handles: its type does, or it is a big link card. */
+export function isResizableElement(element: BoardElement): boolean {
+  return isBigLink(element) || ELEMENT_KIND_AFFORDANCES[element.type].resizes;
+}
 
 /** The chrome drawn around an element. */
 export interface SelectionChrome {

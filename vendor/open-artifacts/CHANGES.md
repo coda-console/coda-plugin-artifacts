@@ -25,6 +25,63 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/chrome/styles.ts` | iPhone 上名字旁有一句出事的话时，先让名字缩短，不挤掉那一句。 |
 | `editor-kit/src/chrome/README.md` | 写明上面几样。 |
 
+## 2026-12-28：白板上的大卡看得到文件的里面
+
+大卡上面一条写文件名和「打开」，下面画文件里的东西：文档照排版画，白板画缩略图，网页先是静的样子、轮到了真的跑。只画快进画面的，移开满一秒收掉；文件改了跟着换，新的画好才换掉旧的。屏幕上太窄、在看旧版本时只写文件名。取样子和一张卡的一生在 `editor-kit/src/face/`，不认识白板。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 新增 `FacesCapability`：别的文件是什么样子。 |
+| `editor-kit/src/face/`（新增） | `desk.ts` 取样子（合用、排队、旧了重取、留最近 30 份）；`life.ts` 一张卡从看见到收掉；`near.ts` 谁快进画面了；`pace.ts` 几张一起要画时分到几帧里；`markdown.ts`、`board.ts` 怎么画。 |
+| `editor-kit/package.json` | 导出 `./face`、`./frame/start`。 |
+| `whiteboard-editor/src/elements/FileCard.tsx`、`services/file-card.ts`（新增） | 大卡的样子；整块板共用的一套；`canLookInside`、`enterCard`、`runCard`。 |
+| `whiteboard-editor/src/elements/CardViews.tsx`、`elements.css` | 有宽高的链接卡交给 `FileCard`。 |
+| `whiteboard-editor/src/elements/HtmlView.tsx` | 导出三样给大卡共用，自己不变。 |
+| `whiteboard-editor/src/services/session.ts`、`state/reset.ts` | 多要一项 `faces`；卸载时收掉。 |
+
+网页同时最多真的跑 4 张（触屏 2 张）。看得见满 150 毫秒才起跑，离屏幕中间近的先；正在跑的不抢，点「换它跑」收回最久没点过的那张。上次跑死过的等人点「仍要运行」。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/live-slots.ts`（新增） | 发名额，和格式、页面都无关。 |
+| `editor-kit/src/frame/PageFrame.tsx`、`index.ts` | 可选的 `pageKey`（指纹由外面给）、`wait`（先只画静的）、`force`、`onHow`；导出 `WHY`。 |
+| `editor-kit/src/frame/start.ts` | `want` 可带 `force`。起跑记下以后要地址那一步抛了错，马上重报一次，不会留着一笔「在起跑」怪到它头上。 |
+
+## 2026-12-28：按着外框的按钮时换了里面的字，松手照样算点了
+
+右上「批注」的条数一变，按钮里的字整个换掉。鼠标正按在那几个字上时，按下的那个节点没了，浏览器不发这一下点按。现在外框按钮里面的东西都不接鼠标，按下、松手的目标总是按钮自己。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/styles.ts` | `.ca-chrome button > *` 不接鼠标。 |
+
+## 2026-12-28：链接卡能拉大（数据这一层）
+
+指着工作目录里文件的链接卡可以带 `w`、`h`，带上就是大卡（看得到里面的文件，里面怎么画另记）。两个要一起有，宽 240 到 1600、高 160 到 1600；大卡能缩放、不能转。撤销采纳时，宽或高后来被改过就两个都不退。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/schema.ts` | `LinkElement` 加可选的 `w`、`h`；加 `BIG_LINK_LIMITS`、`isBigLink`、`linkSize`；`isRotatableElement` 改成看元素。 |
+| `whiteboard-core/src/normalize.ts` | `w`、`h` 两个一起收或一起不要，取整、夹进范围；不是文件链接的不收。 |
+| `whiteboard-core/src/{geometry,selection}.ts` | 框按 `linkSize`；加 `isResizableElement`，大卡能缩放、夹在范围里。 |
+| `whiteboard-core/src/history/board-diff.ts` | `withoutLaterChanges` 里链接卡的 `w`、`h` 当一对。 |
+| `whiteboard-core/src/reading-order.ts` | 类型跟上：链接卡的 `w`、`h` 可以没有。 |
+| `whiteboard-editor/src/selection/transform.ts` | 缩放手柄问 `isResizableElement`。 |
+| `whiteboard-editor/src/elements/describe.ts` | 大卡读作「看得到里面的文件」。 |
+| `whiteboard-editor/src/services/link-size.ts`（新增） | `lookInside`、`shrinkCard`，各是一步撤销。 |
+
+大卡单击只选中；双击、回车先问卡片自己接不接，不接才打开链接。小卡照旧单击就开。指着画得出里面的文件的小卡，选中条和右键多一颗「看里面」，大卡多一颗「收成小卡」；只读、看旧版本、锁着时没有这两颗。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts` | 加 `openCard`：大卡先问 `enterCard`，不接的走 `openLink`。 |
+| `whiteboard-editor/src/tools/select.ts`、`services/keyboard.ts` | 双击、回车打开链接卡改走 `openCard`。 |
+| `whiteboard-editor/src/chrome/{facts,read,menus,selection,act,icons}.ts` | 快照里加 `card`；两颗钮和它们发的 `look-inside`、`shrink-card`。 |
+
 ## 2026-12-28：文档的排版和净化拆出来
 
 白板上要放得下一份排好的文档，所以把预览里「Markdown 排成页面、按白名单净化」那一段挪到 editor-kit，文档编辑器改成用它，画出来的一字不变。

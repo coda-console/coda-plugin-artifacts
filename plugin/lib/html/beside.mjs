@@ -33,7 +33,7 @@ function namesOf(path) {
  * 打开 `real`（解开链接后的路径），打开的一定就是它：核过之后有人把路上哪一段换成了链接，就不打开。
  * macOS 打开时路上有链接就失败；Linux 打开以后问系统打开的是哪个；别的系统没有办法核，不给。
  */
-async function openReal(real) {
+export async function openReal(real) {
   const flags = constants.O_RDONLY | constants.O_NONBLOCK;
   if (process.platform === 'darwin') return open(real, flags | 0x20000000); // O_NOFOLLOW_ANY，node 没有给名字
   if (process.platform !== 'linux') return null;

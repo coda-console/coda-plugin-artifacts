@@ -18,6 +18,8 @@
     "./tune/arrive": "./src/tune/arrive.ts",
     "./tune/outline": "./src/tune/outline.ts",
     "./frame": "./src/frame/index.ts",
+    "./frame/start": "./src/frame/start.ts",
+    "./face": "./src/face/index.ts",
     "./focus": "./src/focus/index.ts",
     "./frame/inside": "./src/frame/inside-talk.ts",
     "./frame/uses": "./src/frame/inside-uses.ts",

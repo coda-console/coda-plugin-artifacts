@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。大链接卡读作看得到里面的文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * What screen readers hear about board elements: a short description of
  * each element ("Yellow sticky note, “Ship it”", "Arrow from “A” to “B”,
@@ -37,6 +37,7 @@ import {
   type ElementId,
   type ElementMeasures,
   type ElementsById,
+  isBigLink,
 } from '@openartifactsai/whiteboard-core';
 
 /** Name of the list of board items. */
@@ -101,6 +102,7 @@ export function describeElementKind(element: BoardElement): string {
     case 'timer':
       return '共享计时器';
     case 'link':
+      if (isBigLink(element)) return '看得到里面的文件';
       return otherLink(element.href)?.kind === 'file' ? '文件链接' : otherLink(element.href)?.kind === 'mail' ? '邮箱链接' : otherLink(element.href) ? 'Coda 链接' : `${linkKindLabel(element).toLowerCase()}链接`;
     case 'table':
       return '表格';

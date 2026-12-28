@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：链接卡的框按它自己的大小（linkSize）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board geometry: the camera (pan and zoom), element layout boxes and
  * bounds, rotation math, size estimates for text that has not been measured
@@ -20,7 +21,7 @@ import { arrowLabelBox, offLineArrowLabelBox, type ArrowLabelBox, type LabelMeas
 import { arrowGeometry, type ArrowGeometry, type ElementLayoutBoxResolver } from './arrows/layout.ts';
 import { edgeCode, encodePoints } from './geom-codec.ts';
 import {
-  LINK_CARD_SIZE,
+  linkSize,
   MAX_ELEMENT_SIZE,
   TEXT_LINE_HEIGHT,
   TEXT_SIZE_STYLES,
@@ -418,7 +419,7 @@ export function elementLayoutBox(element: BoardElement, measures?: ElementMeasur
     case 'timer':
       return { x: element.x, y: element.y, w: TIMER_WIDTH, h: TIMER_HEIGHT };
     case 'link':
-      return { x: element.x, y: element.y, ...LINK_CARD_SIZE };
+      return { x: element.x, y: element.y, ...linkSize(element) };
     case 'table':
       return { x: element.x, y: element.y, w: tableWidth(element), h: measures?.get(element.id)?.h ?? tableTotalHeight(element) };
     case 'text': {

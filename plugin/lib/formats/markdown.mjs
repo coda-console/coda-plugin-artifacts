@@ -1,13 +1,45 @@
 // Markdown（.md）的格式适配器（接口见 formats/index.mjs）。整份文字的那些做法在 text-file.mjs，这里只有 Markdown 自己的：标题怎么认、面板、说法。
+import { fragmentLine, fragmentSlug, headingIds } from '../oa/board-core.mjs';
 import { markdownKit } from '../proposal/kits/markdown.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
+import { cut } from '../text.mjs';
 import { makeAnchor, saying } from '../text/anchor.mjs';
-import { unix } from '../text/diff.mjs';
-import { HEAD_BYTES, headingFor, headings, titleOfText } from '../text/title.mjs';
+import { bare, lines, unix } from '../text/diff.mjs';
+import { HEAD_BYTES, headingFor, headings, plainOf, titleOfText } from '../text/title.mjs';
 import { TEXT_PATH, body, placesLabel, placesOf, textMembers } from './text-file.mjs';
 
 export { headings };
 export { MAX_FILE_BYTES, TEXT_PATH } from './text-file.mjs';
+
+function faceText({ text, at }) {
+  text = text.replace(/^\uFEFF+/, '');
+  const rows = lines(text);
+  let start = 0;
+  let end = rows.length;
+  if (bare(rows[0] ?? '') === '---') {
+    const close = rows.findIndex((row, i) => i > 0 && ['---', '...'].includes(bare(row)));
+    start = close < 0 ? end : close + 1;
+  }
+  if (at) {
+    const line = fragmentLine(at);
+    if (line !== undefined && line <= rows.length) start = Math.max(start, line - 1);
+    else {
+      const { titles } = headings(text);
+      const wanted = fragmentSlug(at);
+      const index = wanted ? headingIds(titles.map(({ text }) => plainOf(text))).indexOf(wanted) : -1;
+      if (index >= 0) {
+        const { line, level } = titles[index];
+        start = line - 1;
+        end = (titles.slice(index + 1).find((title) => title.level <= level)?.line ?? end + 1) - 1;
+      }
+    }
+  }
+  const section = rows.slice(start, end).join('');
+  const head = cut(section, 8000);
+  if (head === section) return { data: { text: head }, cut: false };
+  const breaks = [...head.matchAll(/\r?\n[ \t]*\r?\n/g)];
+  return { data: { text: breaks.length ? head.slice(0, breaks.at(-1).index) : head }, cut: true };
+}
 
 export const markdownFormat = Object.freeze({
   name: 'markdown',
@@ -20,6 +52,8 @@ export const markdownFormat = Object.freeze({
   },
   labels: { file: '文档', entity: '段落', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
   ...textMembers({ headings, file: '文档' }),
+  faceBytes: (at) => at ? { limit: 2 * 1024 ** 2 } : { limit: 64 * 1024, head: true },
+  face: async (ask) => faceText(ask),
   kit: markdownKit,
   panelGuide: '写法见技能 markdown 的 references/tweak-panel.md',
   /** 给面板、要在一处原文上新开批注时的锚点。文本没有元素编号，`snippets` 是原文片段，每个都要恰好出现一次；批注锚在第一个上。 */

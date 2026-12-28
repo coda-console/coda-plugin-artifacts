@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画。将白板编辑器文案改为中文。看旧版本时没有计时器的按钮。有批注、查找命中的字上底色，有批注的格整格铺浅色。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画。将白板编辑器文案改为中文。看旧版本时没有计时器的按钮。有批注、查找命中的字上底色，有批注的格整格铺浅色。大链接卡交给 FileCard。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Views of card-like elements: link cards (to an artifact or a web page),
  * tables and shared countdown timers.
@@ -39,6 +39,7 @@ import {
   columnWidth,
   formatTimerDuration,
   formatTimerFace,
+  isBigLink,
   isTimerEnded,
   isTimerRunning,
   isTimerUnstarted,
@@ -65,6 +66,7 @@ import { useCanEditBoard } from '../services/actions.ts';
 import { updateElements } from '../state/board.ts';
 import { useShownBoard } from '../state/shown-board.ts';
 import { useColorScheme } from '../state/theme.ts';
+import { FileCard } from './FileCard.tsx';
 import { useMeasureNode } from './hooks.ts';
 import { useItemProps } from './item.tsx';
 import { boardLinkElement, boardLinkTarget, thisBoardId } from './links.ts';
@@ -98,9 +100,13 @@ const LINK_ICONS: Readonly<Record<LinkKind, LucideIcon>> = {
  * A link card: the kind's icon, the title and address, and an open arrow.
  * A card to an element of this board shows that element's title and kind
  * as they are now (the stored title, greyed, once it is gone) and an arrow
- * that goes there.
+ * that goes there. One made big shows what is in its file instead (`FileCard`).
  */
 export const LinkView = memo(function LinkView({ element }: { element: LinkElement }) {
+  return isBigLink(element) ? <FileCard element={element} /> : <LittleLink element={element} />;
+});
+
+const LittleLink = memo(function LittleLink({ element }: { element: LinkElement }) {
   const item = useItemProps(element);
   const anchored = boardLinkElement(element.href);
   const linked = useShownBoard((state) => (anchored === undefined ? undefined : state.byId.get(anchored)));

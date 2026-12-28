@@ -12,7 +12,7 @@ import { editorSource } from './support/editor.mjs';
 import { readJson, request, setup, sleep, tempDir, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
-const { ASK_MS, PULSE_MS, WATCH_MS, createStarter } = await editorSource()('editor-kit/src/frame/start');
+const { ASK_MS, LOAD_MS, PULSE_MS, WATCH_MS, createStarter } = await editorSource()('editor-kit/src/frame/start');
 const { pageKey } = await editorSource()('editor-kit/src/frame/key');
 const [A, B] = ['pageaaaa', 'pagebbbb'];
 const [X, Y, Z] = ['cardxxxx', 'cardyyyy', 'cardzzzz'];
@@ -313,6 +313,85 @@ test('说在观察谁的那一句晚到：盖不掉正在起跑的', async () =>
   assert.equal((await rows())[A].starting, Y);
   await clock.pass(GRACE_MS);
   assert.deepEqual([await cards.start({ run: B, turn: 1, key: Y }), await cards.start({ run: B, turn: 2, key: X })], [HELD, GO]);
+});
+
+/** 真的一页接真的记录，`embed(次数)` 是模块记下以后向客户端要地址那一步，抛错就是要不到。另一页问 `asks(key)`：过了多久才答可以跑。 */
+async function realPage(embed = () => '框') {
+  const state = await tempDir('coda-artifacts-cards-');
+  const clock = ticking();
+  const cards = createFrames({ state, now: clock.now });
+  const told = [];
+  let n = 0;
+  const host = {
+    here: 'yes', watch: (body) => clock.during(cards.watch(body)), pulse: (body) => cards.pulse(body), hold: () => () => {},
+    start: async (body) => {
+      const answer = await clock.during(cards.start(body));
+      return answer.go ? { ...answer, url: await embed((n += 1)) } : answer;
+    },
+  };
+  const starter = createStarter({ host: async () => host, run: A, clock, tell: (key, said) => told.push(`${key} ${said?.how}`) });
+  return { cards, clock, starter, told, want: (key) => starter.want(key, key, () => ({})), book: () => readJson(join(state, FRAMES_FILE)) };
+}
+const NOTHING = { v: 1, runs: {}, stuck: {} };
+
+test('模块记下了、向客户端要地址那一步抛了错：马上划掉，账上没有它在起跑；别的卡死了怪不到它', async () => {
+  const { cards, clock, told, want, book } = await realPage((n) => { if (n === 1) throw new Error('要不到地址'); return '框'; });
+  want(X);
+  await clock.pass(0);
+  assert.deepEqual([told, await book()], [[`${X} offline`], NOTHING], '一毫秒都没过就划掉了');
+  // 过一会儿自己再试，这回要到了；好好的那张照样算在起跑。
+  await clock.pass(1000);
+  assert.deepEqual([told.at(-1), (await book()).runs[A].starting], [`${X} go`, X]);
+  assert.deepEqual(await cards.start({ run: B, turn: 1, key: Y }), GO);
+});
+
+test('框一直没动静、地址取不到内容：放弃以后账上都没有它', async () => {
+  const quiet = await realPage();
+  quiet.want(X);
+  await quiet.clock.pass(LOAD_MS * 2 + 300);
+  assert.deepEqual((await quiet.book()).runs[A].watching, [X], '最后一次当它起来了，照样看五秒');
+  await quiet.clock.pass(WATCH_MS);
+  assert.deepEqual([quiet.told.filter((one) => one.endsWith('go')).length, await quiet.book()], [2, NOTHING], '重新要过一个地址，还是没有');
+  const empty = await realPage();
+  empty.want(X);
+  for (let n = 0; n < 3; n += 1) {
+    await empty.clock.pass(0);
+    empty.starter.empty(X);
+    await empty.clock.pass(2000);
+  }
+  assert.deepEqual([empty.told.at(-1), await empty.book()], [`${X} empty`, NOTHING]);
+});
+
+test('等过了头才答可以跑：没人跑的那一笔划掉', async () => {
+  let late;
+  const { cards, clock, told, want, book } = await realPage(() => new Promise((done) => { late = done; }));
+  want(X);
+  want(Y);
+  await clock.pass(ASK_MS - 1);
+  assert.equal((await book()).runs[A].starting, X, '模块记下了');
+  const first = late;
+  await clock.pass(1);
+  assert.deepEqual(told, [`${X} offline`]);
+  first('框');
+  await clock.pass(0);
+  assert.equal((await book()).runs[A].starting, Y, '轮到下一张，记着的换成它');
+  late('框');
+  await clock.pass(0);
+  assert.deepEqual([told.at(-1), await cards.start({ run: B, turn: 1, key: X })], [`${Y} go`, GO], '答晚了的那一笔没留着');
+});
+
+test('起跑以后五秒内就被收掉的不算跑死过；别的页马上能跑同一份，不用等满十秒', async () => {
+  for (const after of ['还没载入完', '在观察']) {
+    const { cards, clock, starter, want, book } = await realPage();
+    want(X);
+    await clock.pass(100);
+    if (after === '在观察') starter.loaded(X);
+    await clock.pass(1000);
+    assert.deepEqual((await cards.start({ run: B, turn: 1, key: X })).go, false, `${after}：两页同时起跑同一份才要等`);
+    starter.drop(X);
+    await clock.pass(0);
+    assert.deepEqual([await book(), await cards.start({ run: B, turn: 2, key: X })], [NOTHING, GO], after);
+  }
 });
 
 /* ---- 随机地用 ---- */

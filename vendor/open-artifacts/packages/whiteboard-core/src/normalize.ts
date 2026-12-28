@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：链接卡的 w、h 两个一起收，只认指着工作目录里文件的。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Element normalization: the one gate every element passes through, whether
  * it comes from the document store, the clipboard, a board file or the
@@ -10,6 +11,7 @@
  */
 
 import {
+  BIG_LINK_LIMITS,
   ARROW_HEAD_KINDS,
   ARROW_HEAD_MODES,
   ARROW_SIDES,
@@ -71,7 +73,7 @@ import {
 import { clampElementText, isSvgImageSource, isUploadedBlobSource, normalizeImageSource } from './image-source.ts';
 import { normalizeImageCrop } from './image-crop.ts';
 import { normalizeStrokeWidths } from './stroke-widths.ts';
-import { normalizeImageHref, normalizeLinkFields, sanitizeShortLabel } from './links.ts';
+import { normalizeImageHref, normalizeLinkFields, otherLink, sanitizeShortLabel } from './links.ts';
 import { isStickerArt, normalizeStickerGlyph, stickerGlyphForArt } from './stickers.ts';
 import { normalizeTable } from './table.ts';
 import { sliceChars, truncateAuthorName } from './text-limits.ts';
@@ -241,6 +243,13 @@ export function derivedElementId(element: unknown, attempt: number): ElementId {
 /* -------------------------------------------------------------------------- */
 /* Elements                                                                   */
 /* -------------------------------------------------------------------------- */
+
+/** A link card's own size: both or neither, and only for a file in the working folder. */
+function normalizeBigLinkSize(input: Loose, href: string): { w: number; h: number } | Record<string, never> {
+  const w = clampFiniteNumber(input.w, BIG_LINK_LIMITS.minW, BIG_LINK_LIMITS.maxW);
+  const h = clampFiniteNumber(input.h, BIG_LINK_LIMITS.minH, BIG_LINK_LIMITS.maxH);
+  return w === undefined || h === undefined || otherLink(href)?.kind !== 'file' ? {} : { w: Math.round(w), h: Math.round(h) };
+}
 
 const size = (value: unknown, fallback: number): number => clampFiniteNumber(value, MIN_ELEMENT_SIZE, MAX_ELEMENT_SIZE) ?? fallback;
 const coordinate = (value: unknown): number | undefined => clampFiniteNumber(value, -COORDINATE_LIMIT, COORDINATE_LIMIT);
@@ -441,7 +450,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
       return { type: 'timer', id, x, y, ...normalizeTimerFields(input) };
     case 'link': {
       const link = normalizeLinkFields(input);
-      return link === undefined ? undefined : { type: 'link', id, x, y, ...link };
+      return link === undefined ? undefined : { type: 'link', id, x, y, ...normalizeBigLinkSize(input, link.href), ...link };
     }
     case 'table':
       return {

@@ -26,6 +26,7 @@ import { runLayerAction } from '../services/drawing-layers.ts';
 import { insertFiles } from '../services/files.ts';
 import { selectEverything } from '../services/keyboard.ts';
 import { copyElementLink, openLink } from '../services/link-card.ts';
+import { lookInside, shrinkCard } from '../services/link-size.ts';
 import { fitBoard, fitSelection, goToSection, revealBox } from '../services/navigation.ts';
 import { pickTableHeatColor, setTableCellFill, toggleTableLineHeat } from '../services/table-edits.ts';
 import { toggleTypedList, toggleTypedMark } from '../services/text-format.ts';
@@ -220,6 +221,8 @@ export function createSend(chrome: Chrome, upload: () => void): (what: Do) => vo
       case 'crop': return useSelection.getState().setCropping(what.id);
       case 'open-link': return void openLink(what.href);
       case 'copy-link': return void copyElementLink(what.id);
+      case 'look-inside': return void lookInside(what.id);
+      case 'shrink-card': return void shrinkCard(what.id);
       case 'tidy': return void tidySelection();
       case 'group': return void groupSelection();
       case 'ungroup': return void ungroupSelection();

@@ -26,6 +26,7 @@ const STUBS = {
   'whiteboard-editor/src/services/announce': 'export const announce = (text) => globalThis.__ways.said.push(text); export const notify = announce; export const refuse = (text) => (announce(text), false);',
   'whiteboard-editor/src/services/navigation': 'export const goToElement = (id) => { globalThis.__ways.went.push(id); return true; }; export const MISSING_LINK_TARGET_MESSAGE = "不在了"; export const viewCenter = () => ({ x: 0, y: 0 }); export const revealElements = () => {};',
   'whiteboard-editor/src/services/actions': 'export const canEditBoard = () => true; export const ensureEditable = () => true;',
+  'whiteboard-editor/src/services/file-card': 'export const enterCard = () => false;',
   'whiteboard-editor/src/services/text-format': 'export const typingRoot = () => null;',
   'whiteboard-editor/src/elements/rich-dom': 'export const LINK_CHORD_EVENT = "chord"; export const caretLinkChip = () => null; export const editableRootOf = () => null; export const placeCaretAfter = () => {};',
   'whiteboard-editor/src/lib/tools': 'export const isApplePlatform = () => true;',

@@ -128,7 +128,7 @@ export function flushScheduler(ping) {
 }
 
 /** `leave`：这条流断了时叫一声（焦点据此知道画面还在不在）。`tuning`：参数文件的才给（tuning.mjs）。 */
-function events(buffer, id, url, signal, leave, tuning) {
+function events(buffer, id, url, signal, leave, tuning, faces) {
   const since = url.searchParams.has('since') ? Number(url.searchParams.get('since')) : undefined;
   const epoch = url.searchParams.get('epoch') ?? undefined;
   const encoder = new TextEncoder();
@@ -137,10 +137,12 @@ function events(buffer, id, url, signal, leave, tuning) {
   let flush = null; // 冲刷块的调度（flushScheduler）
   let stopped = false;
   let unwatch = () => {};
+  let unface = () => {};
   const stop = () => {
     stopped = true;
     flush?.stop();
     unwatch();
+    unface();
     disconnect();
     leave();
     signal.removeEventListener('abort', abort);
@@ -172,6 +174,7 @@ function events(buffer, id, url, signal, leave, tuning) {
       signal.addEventListener('abort', abort, { once: true });
       // 画面的状态不占序号、不补发：每次连上先发一次现在的。回答之前就登记：页面一听说连上，就能接着看效果。
       if (tuning) unwatch = tuning.watch(id, { view: url.searchParams.get('view'), send: (live) => client.send({ type: 'live', live }), picked: (parts) => client.send({ type: 'picked', parts }), home: (message) => client.send({ type: 'home', ...message }) });
+      unface = faces?.connect(id, url.searchParams.get('view'), client.send) ?? unface;
       try {
         disconnect = await buffer.connect(id, { since, epoch }, client);
       } catch (error) {
@@ -309,10 +312,10 @@ async function viewSeen(seen, state, id, { session, version }) {
 }
 
 /** `proposals`：方案的存储（proposals.mjs），不给就用这个缓冲层的那一份（工具用的同一份）。`tuning`：参数文件接画面（tuning.mjs），不给就没有那几条路由。 */
-export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), focus = focusFor(buffer), kept = keptFor(buffer, state), tuning } = {}) {
+export function filesHandler(buffer, comments, state, { proposals = proposalsFor(buffer, state), focus = focusFor(buffer), kept = keptFor(buffer, state), tuning, faces } = {}) {
   const runtime = runtimeFor(buffer, state);
   const frames = createFrames({ state });
-  const pages = createPages({ buffer, state, frames });
+  const pages = createPages({ buffer, state, frames, faces });
   const tucked = createTucked(state);
   const matter = matterFor(state);
   return async (request, { signal }) => {
@@ -334,9 +337,13 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         else await tucked.set(name, body.tucked, body);
         return json({});
       }
-      if (files === 'frames' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : frames)[id](await readBody(request)));
+      if (files === 'frames' && request.method === 'POST' && action === undefined && ['start', 'watch', 'pulse'].includes(id)) return json(await (id === 'start' ? pages : frames)[id](await readBody(request), signal));
       if (files === 'frames' && request.method === 'GET' && id === 'hold' && rest.length === 0) return hold(frames, action, signal);
       // 这两支到此为止：框里的网页够得着它自己那个文件夹，不许往下落到别的路由。
+      if (files === 'files' && action === 'faces' && faces) {
+        if (request.method !== 'GET') throw new BufferError('not_found', '没有这张卡面');
+        return await pages.face(id, rest, signal);
+      }
       if (files === 'files' && (action === 'cards' || action === 'page')) {
         if (request.method !== 'GET') throw new BufferError('not_found', '没有这个地址');
         return await (action === 'cards' ? pages.card(id, rest) : pages.whole(id, rest, signal));
@@ -362,6 +369,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       if (files === 'files' && rest.length === 0 && request.method === 'GET' && action === 'changes') return json(await viewChanges(seenFor(buffer, state), state, id, url.searchParams.get('session')));
       if (files === 'files' && rest.length === 0 && request.method === 'POST' && action === 'seen') return json(await viewSeen(seenFor(buffer, state), state, id, await readBody(request)));
       if (files === 'files' && rest.length === 0) {
+        if (faces && request.method === 'POST' && action === 'face') return json(await faces.ask(id, await readBody(request), signal));
         if (request.method === 'GET' && action === 'snapshot') {
           const snapshot = await buffer.snapshot(id);
           return json(tuning ? await tuning.arranged(id, snapshot) : snapshot);
@@ -401,7 +409,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
           await buffer.snapshot(id); // 先载入：文件读不了时回答错误，而不是开一条空的流
           const live = tuning && (await tuning.handles(id)) ? tuning : null;
           const view = url.searchParams.get('view');
-          return events(buffer, id, url, signal, view === null ? () => {} : focus.connect(id, view), live);
+          return events(buffer, id, url, signal, view === null ? () => {} : focus.connect(id, view), live, faces);
         }
       }
       throw new BufferError('not_found', '没有这个地址');
