@@ -29,6 +29,9 @@ export function failAppend(path, type) {
   return patch('appendFile', (file, text) => file === path && matches(text, type), 'EIO');
 }
 
+/** 写进 `path` 的真落盘失败（追加本身照常成）。 */
+export const failSync = (path) => patch('open', (file, flags) => file === path && flags === 'r+', 'EIO');
+
 /** 读 `path` 失败（默认是打开的文件太多）。 */
 export const failRead = (path, code = 'EMFILE') => patch('readFile', (file) => file === path, code);
 
@@ -45,15 +48,19 @@ export const failLink = (hits, code) => patch('link', (_from, to) => hits(to), c
  * 从头到尾看着一个进程写盘（随机测试用）。记下往 `log` 追加成了什么（accepted）、没成什么（rejected）、把临时文件改名到
  * `target` 做成了几次（renamed）。可以让某类行追加失败（state.fail = { type }，规则同 failAppend），或把往后第几次追加按任意字节
  * 截断（state.tear = { skip, cut: (字节) => 写进几个字节 }）：之后这个进程什么都写不进，等于停在那里，直到调用方把 dead 清掉。
+ * 这一刀从开始到 dead 置上隔着几次读写：不是等着那次写做完的，看 dead、清 dead 之前都要先等 state.tearing。state.tearMs 把这段拉长。
  * 叠在它上面的 failAppend、failRename 要先撤。
+ * `state.at = { skip, run }`：再写 `skip` 次盘之后、下一次写之前先等 `run(哪一种, 参数)` 做完（在任何一步夹别的事：停掉进程、外面换文件）。
  */
 export function journal(log, target) {
-  const state = { fail: null, tear: null, dead: false, torn: null, accepted: [], rejected: [], renamed: 0 };
-  const original = Object.fromEntries(['appendFile', 'truncate', 'rename', 'writeFile', 'rm'].map((name) => [name, fs[name]]));
+  const state = { at: null, fail: null, tear: null, dead: false, torn: null, tearing: null, tearMs: 0, accepted: [], rejected: [], renamed: 0 };
+  const original = Object.fromEntries(['appendFile', 'truncate', 'rename', 'writeFile', 'rm', 'open', 'copyFile', 'utimes'].map((name) => [name, fs[name]]));
   const refuse = (name) => Promise.reject(Object.assign(new Error(`模拟：进程停了，${name} 没做成`), { code: 'EIO' }));
-  for (const name of ['truncate', 'writeFile', 'rm']) {
+  for (const name of ['truncate', 'writeFile', 'rm', 'copyFile', 'utimes']) {
     fs[name] = (...args) => (state.dead ? refuse(name) : original[name](...args));
   }
+  // 真落盘（jsonl.mjs 的 settle）要的那一下；只读地打开照旧。
+  fs.open = (file, flags, ...rest) => (state.dead && flags === 'r+' ? refuse('open') : original.open(file, flags, ...rest));
   fs.rename = async (from, to) => {
     if (state.dead) return refuse('rename');
     await original.rename(from, to);
@@ -64,14 +71,18 @@ export function journal(log, target) {
     if (file !== log) return original.appendFile(file, data, ...rest);
     const text = String(data);
     if (state.tear && state.tear.skip-- === 0) {
-      const bytes = Buffer.from(text);
-      const kept = state.tear.cut(bytes);
-      const at = await fs.stat(file).then((info) => info.size, () => 0);
-      await original.appendFile(file, bytes.subarray(0, kept));
-      state.dead = true;
-      // 整段都写进去了才停的，算记上了（只是调用方不知道）。
-      state.torn = { at, kept, full: kept === bytes.length, text };
-      (state.torn.full ? state.accepted : state.rejected).push(text);
+      state.tearing = (async () => {
+        const bytes = Buffer.from(text);
+        const kept = state.tear.cut(bytes);
+        const at = await fs.stat(file).then((info) => info.size, () => 0);
+        if (state.tearMs > 0) await new Promise((resolve) => { setTimeout(resolve, state.tearMs); });
+        await original.appendFile(file, bytes.subarray(0, kept));
+        state.dead = true;
+        // 整段都写进去了才停的，算记上了（只是调用方不知道）。
+        state.torn = { at, kept, full: kept === bytes.length, text };
+        (state.torn.full ? state.accepted : state.rejected).push(text);
+      })();
+      await state.tearing;
       return refuse('appendFile');
     }
     if (state.fail && matches(text, state.fail.type)) {
@@ -82,6 +93,18 @@ export function journal(log, target) {
     state.accepted.push(text);
     return undefined;
   };
+  for (const name of Object.keys(original)) {
+    const inner = fs[name];
+    fs[name] = async (...args) => {
+      const writes = name !== 'open' || args[1] === 'r+';
+      if (writes && state.at && state.at.skip-- === 0) {
+        const { run } = state.at;
+        state.at = null;
+        await run(name, args);
+      }
+      return inner(...args);
+    };
+  }
   syncBuiltinESMExports();
   return {
     state,

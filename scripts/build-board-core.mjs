@@ -3,7 +3,7 @@
 // 1. 在 .cache/core-build/ 组装工作副本，做法与 build-editor.mjs 相同：vendor 里的包和 tsconfig.json，加 build/ 的
 //    package.json、package-lock.json。vendor/open-artifacts/ 就是我们维护的源码（起点是上游 0.26.3，改动见 CHANGES.md），模块和编辑器用同一份。
 // 2. 安装构建依赖（npm ci --ignore-scripts），把 @openartifactsai/* 链接到工作副本的 packages/。
-// 3. 用 Vite 的库模式打成一个 ES 模块，不压缩、不带 sourcemap、文件名固定，开头写明来源与许可；附上 OA 的 LICENSE、NOTICE 和改动清单 CHANGES.md。
+// 3. 用 Vite 的库模式打成一个 ES 模块，不压缩、不带 sourcemap、文件名固定，开头写明来源与许可；附上 OA 的 LICENSE、NOTICE 和改动清单的摘要 CHANGES.md。
 //    入口直接引各个源文件，不引包的 index（那样会带进整个白板核心）。阅读顺序要用 wasm-wb-geom（几何，wasm 字节内嵌、同步加载），
 //    所以也附上 wasm-wb-geom 预编译 WASM 的第三方声明（vendor 里它旁边的 THIRD-PARTY-NOTICES.md）。
 // 4. 另打两份给宿主页（plugin/view/host/capabilities/page.mjs，整页打开的网页）：page-frame.mjs 是隔离框的起跑、口子、防护，page-still.mjs 是静态样子，
@@ -142,7 +142,14 @@ await cp(join(work, 'node_modules', 'dompurify', 'LICENSE'), join(out, 'dompurif
 await writeFile(join(out, 'board-core.mjs'), bundle);
 await cp(join(vendor, 'LICENSE'), join(out, 'LICENSE'));
 await cp(join(vendor, 'NOTICE'), join(out, 'NOTICE'));
-await cp(join(vendor, 'CHANGES.md'), join(out, 'CHANGES.md'));
+// 改动清单包里只放一页摘要：全文是改源码的流水账，装的人用不上，插件目录又有 10 MiB 的上限。取全文第一个小节之前那一段（起点、许可、改过的文件怎么标），指到全文。
+const changes = await readFile(join(vendor, 'CHANGES.md'), 'utf8');
+const firstSection = changes.indexOf('\n## ');
+if (firstSection < 0) throw new Error('vendor/open-artifacts/CHANGES.md 里找不到第一个小节，切不出摘要');
+await writeFile(join(out, 'CHANGES.md'), `${changes.slice(0, firstSection).trimEnd()}
+
+这一份是摘要。逐次改了哪些文件、为什么，全文在公开仓库 [coda-console/coda-plugin-artifacts](https://github.com/coda-console/coda-plugin-artifacts) 的 \`vendor/open-artifacts/CHANGES.md\`。
+`);
 await cp(join(vendor, 'packages', 'wasm-wb-geom', 'THIRD-PARTY-NOTICES.md'), join(out, 'wasm-wb-geom__THIRD-PARTY-NOTICES.md'));
 const backup = `${target}.bak-${process.pid}`;
 let backedUp = false;

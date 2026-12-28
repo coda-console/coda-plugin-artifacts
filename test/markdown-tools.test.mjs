@@ -187,6 +187,7 @@ test('批注账写不进：文字照样写成，位置在内存里照样跟过�
   let done;
   try {
     done = await env.write({ item: own.id, edits: [{ old: '整份覆盖会丢字。', new: '两个人一起改时，后写的盖掉先写的。' }] });
+    while (restore.state.count === 0) await new Promise((resolve) => { setTimeout(resolve, 1); }); // 先回答，账随后才写：真的没写成了，再放开
   } finally {
     restore();
   }

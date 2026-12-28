@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { BufferError } from './errors.mjs';
 import { formatOf } from './formats/index.mjs';
 import { seatAfter, seatOf } from './gone.mjs';
+import { settle } from './jsonl.mjs';
 import { writeIn } from './turns.mjs';
 
 // 认不认这个文件由格式登记处（formats/index.mjs 的 formatOf）定。
@@ -28,11 +29,12 @@ export const fileDir = (state, id) => join(state, 'files', id);
 export const tempPathOf = (path) => `${path}.${randomBytes(6).toString('hex')}.tmp`;
 export const isTempOf = (name, base) => name.length === base.length + 17 && name.startsWith(`${base}.`) && /^\.[0-9a-f]{12}\.tmp$/.test(name.slice(base.length));
 
-/** 先写同目录的临时文件再改名：任何时候读到的都是完整的旧文件或新文件。 */
-export async function writeAtomic(path, text) {
+/** 先写同目录的临时文件再改名：任何时候读到的都是完整的旧文件或新文件。`durable`：改名之前等它真的落盘。 */
+export async function writeAtomic(path, text, { durable = false } = {}) {
   const temp = tempPathOf(path);
   try {
     await writeFile(temp, text);
+    if (durable) await settle(temp);
     await rename(temp, path);
   } catch (error) {
     await rm(temp, { force: true });

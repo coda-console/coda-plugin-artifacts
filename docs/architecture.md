@@ -280,17 +280,18 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - `LICENSE`、`NOTICE` 和原有版权声明不动；
   - 改过的文件第一行写 `// 已修改（Coda Artifacts）：…`；
   - 全部改动记在 `vendor/open-artifacts/CHANGES.md`；
-  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE`；改动清单整个插件只放一份（`plugin/lib/oa/CHANGES.md`，目录有 10 MiB 的上限），编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
+  - 产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）的 `LICENSE`、`NOTICE` 整个插件只放一份，在 `plugin/lib/oa/`；那里的 `CHANGES.md` 是改动清单开头的摘要，构建时生成，全文只在仓库里（目录有 10 MiB 的上限），编辑器产物的每个 .js、.css 开头有 `/*!` 许可证注释。
 - **网页的框**（`editor-kit/src/frame/`）：把一份网页从静态样子到跑起来的全部，起跑、引导脚本、口子、防护、键盘。不认识白板，别的编辑器用同一份；白板自己的事（选中、缩放、状态存到哪）在 `HtmlView.tsx`。
   - 引导脚本只有一份源码：模块经 `plugin/lib/oa` 用它加进给出去的网页，页面只听它说话。
   - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。
 - **第三方许可**：
-  - `plugin/view/editor/licenses/`：构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），复制各自的许可原文，`licenses/README.md` 列出包、版本、许可。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
-  - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制成编辑器产物的 `licenses/wasm-wb-geom__THIRD-PARTY-NOTICES.md` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
+  - 四个编辑器共用两个目录：字体在 `plugin/view/fonts/`（各编辑器的样式用相对地址指过去），许可原文在 `plugin/view/licenses/`。许可原文的文件名带内容的散列，两个编辑器锁的版本不同、内容不同时各留各的。只构建一个编辑器时这两个目录只添不删，四个一起构建才清掉没人用的。
+  - 构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），把各自的许可原文放进共用目录；每个编辑器的 `licenses/README.md` 列出它用到的包、版本、许可、原文在哪。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
+  - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制到 `plugin/view/licenses/` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
   - HTML 解析器 [parse5](https://github.com/inikulin/parse5)（MIT）和它用的 `entities`（BSD-2-Clause）打成一个文件 `plugin/lib/parse5/parse5.mjs`，没有改过代码。包、版本、许可列在同目录的 `README.md`，原文在 `licenses/`。
 - **构建**：`node scripts/build-editor.mjs` 出四个编辑器（可加 `board`、`markdown`、`html`、`tune` 只出一个），`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
   - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，文档编辑器的另锁在 `build/markdown/`，网页的在 `build/html/`，参数页的在 `build/tune/`，HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/editor-build-markdown/`、`.cache/editor-build-html/`、`.cache/editor-build-tune/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
-  - 产物先在工作副本里做完整（许可注释、许可文件、`workers.json` 等），全部成功后才替换 `plugin/view/editor/`、`plugin/lib/oa/`、`plugin/lib/parse5/`；中途失败旧产物不动。
+  - 产物先在工作副本里做完整（许可注释、许可清单、`workers.json`、共用的字体和许可原文），全部成功后才动 `plugin/`：先添共用的，再替换 `plugin/view/editor/`、`plugin/lib/oa/`、`plugin/lib/parse5/`；中途失败旧产物不动。
   - 产物可复现，项目检查会比对（第 9 节）。
 - **裁掉的**：都是 Coda 里没有入口、或只为 OA 自己的外壳和服务存在的功能。从源头删掉，不用隐藏或开关，细节见 `vendor/open-artifacts/CHANGES.md`。插件目录从约 5.9 MiB（6082 KiB）降到约 3.9 MiB（4025 KiB，`coda plugin check` 的计法）。
 

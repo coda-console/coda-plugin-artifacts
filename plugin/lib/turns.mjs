@@ -48,7 +48,7 @@ export async function writeIn(dir, turn, write) {
 
 const lines = new Map(); // 路径 → 最后排上的那一件
 /**
- * 同一个路径的一件做完再做下一件：记录目录（接走、放回来、清掉，lost.mjs），或磁盘上的文件（写回，buffer.mjs）。
+ * 同一个路径的一件做完再做下一件：记录目录（接走、放回来、清掉，lost.mjs），或磁盘上的文件（写回，buffer.mjs、derived.mjs）。
  * `task` 里不能再给同一个路径排。
  */
 export function inLine(path, task) {

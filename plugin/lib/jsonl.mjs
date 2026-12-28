@@ -11,26 +11,40 @@ import { appendFile, open, readFile, stat, truncate } from 'node:fs/promises';
 const queues = new Map(); // 路径 → 排在最后的追加
 const CHUNK = 65_536;
 
-/** 追加 `values`（每个一行），排在同一文件之前的追加之后。回答追加后的文件长度（字节）。 */
-export function append(path, values) {
-  const run = (queues.get(path) ?? Promise.resolve()).then(() => appendNow(path, values));
+/**
+ * 追加 `values`（每个一行），排在同一文件之前的追加之后。回答追加后的文件长度（字节）。
+ * `durable`：等系统说真的落了盘才回答（macOS 上连磁盘自己的缓存也刷，Node 替我们用的 F_FULLFSYNC）；落不了和没追加上一样，截回、抛出。
+ */
+export function append(path, values, { durable = false } = {}) {
+  const run = (queues.get(path) ?? Promise.resolve()).then(() => appendNow(path, values, durable));
   const tail = run.then(() => {}, () => {});
   queues.set(path, tail);
   tail.then(() => queues.get(path) === tail && queues.delete(path));
   return run;
 }
 
-async function appendNow(path, values) {
+async function appendNow(path, values, durable) {
   const size = await stat(path).then((info) => info.size, (error) => (error.code === 'ENOENT' ? 0 : Promise.reject(error)));
   if (values.length === 0) return size;
   const text = (size > 0 && (await endsMidLine(path, size)) ? '#\n' : '') + values.map((value) => JSON.stringify(value) + '\n').join('');
   try {
     await appendFile(path, text);
+    if (durable) await settle(path);
   } catch (error) {
     await truncate(path, size).catch(() => {}); // 截不回：停在半行，下一次追加先补分隔
     throw error;
   }
   return size + Buffer.byteLength(text);
+}
+
+/** 写过的内容真的落盘。 */
+export async function settle(path) {
+  const handle = await open(path, 'r+');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
 }
 
 async function endsMidLine(path, size) {
