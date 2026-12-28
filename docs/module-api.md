@@ -673,7 +673,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 外壳按打开的路径取一份格式说明（`view/host/formats/`，成员见 `index.mjs` 文件头），用哪个编辑器、给哪几项能力、怎么称呼都从它问；`/open` 总带 `format`。还没选文件时（首页）不认定是哪种格式，栏上写「Artifacts」，两种编辑器都不取。调用方给了路径（`args.path` 或 `args.file`）就直接打开它，打不开时到首页，写明原因。
 
-Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`，后缀就是首页列的几种）走的也是这一条：`args.file` 是 `{ name, path, line?, writable }`，`path` 是绝对路径，要在会话的工作目录或上传目录里（聊天里的附件在后一个）；`line` 是人点的那个链接带的行号，格式说明有 `spotOfLine` 的（现在只有文档）停到那一行，白板、网页不理它。视图开着时再点一个，不重新载入，照换文件的规矩换过去（没存完的先收尾）。点的就是开着的这一份时也不重新载入，带着行号的跳过去，走页内 `#L12` 链接那一条（`links` 能力的 `onArrival`），正打着的字不动，看着旧版本的回到现在的。是不是这一份按名字比（相对工作目录的、绝对路径都算）；从指着它的符号链接点开的，页面比不出来，照换文件办：先收尾，重开的还是这一份，一样停到那一行。只认人新点的这一下（`coda.context` 的 `opening` 变了）；同一份 `opening` 重发不跳。
+Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`，后缀是首页列的几种加上图片）走的也是这一条：`args.file` 是 `{ name, path, line?, writable }`，`path` 是绝对路径，要在会话的工作目录或上传目录里（聊天里的附件在后一个）；`line` 是人点的那个链接带的行号，格式说明有 `spotOfLine` 的（现在只有文档）停到那一行，白板、网页不理它。视图开着时再点一个，不重新载入，照换文件的规矩换过去（没存完的先收尾）。点的就是开着的这一份时也不重新载入，带着行号的跳过去，走页内 `#L12` 链接那一条（`links` 能力的 `onArrival`），正打着的字不动，看着旧版本的回到现在的。是不是这一份按名字比（相对工作目录的、绝对路径都算）；从指着它的符号链接点开的，页面比不出来，照换文件办：先收尾，重开的还是这一份，一样停到那一行。只认人新点的这一下（`coda.context` 的 `opening` 变了）；同一份 `opening` 重发不跳。
 
 `text`（`view/host/capabilities/text.mjs`）给以整份文字为真相的格式：
 
@@ -2651,9 +2651,9 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ## 23. 图片
 
-适配器在 `plugin/lib/formats/image.mjs`，是第 22 节说的成品格式：`.png` `.jpg` `.jpeg` `.webp` `.heic` `.heif`。文档的写法和合成的规则在 `plugin/lib/image/README.md`。**现在还没登记**：没登记之前，这一节的路由都答 `not_found`（字体除外），工具报 `not_board`。
+适配器在 `plugin/lib/formats/image.mjs`，是第 22 节说的成品格式：`.png` `.jpg` `.jpeg` `.webp` `.heic` `.heif`。文档的写法和合成的规则在 `plugin/lib/image/README.md`。
 
-登记要给它一张「台面」（排队和算图的进程）：模块起来时 `registerFormat(imageFormatOn(deskFor(host)))`，模块关时叫它的 `close()`。没打开过图片，不起进程，也不载入三个图片库。
+登记要给它一张「台面」（排队和算图的进程），所以不在 `formats/index.mjs` 那张写死的表里：`main.mjs` 起来时 `registerFormat(imageFormatOn(deskFor(host)))`，关时叫它的 `close()`、取消登记。页面那边照旧在 `view/host/formats/index.mjs` 的表里。没有 `home`，首页不列图片，从文件菜单打开。没打开过图片，不起进程，也不载入三个图片库。
 
 ### 能不能改
 
@@ -2682,6 +2682,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 - `read`：`{ canvas: { path, hash, w, h, kind }, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
+  - 能改、但存回去会丢东西的带 `note`（一句话，同快照的那个），第一次改之前说给人听；改过一次以后不再带。
 - `write`：只写 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
   - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画布外面）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）。这几样量不出来不算没写成。
 - `look`：`{ file, only?, area? }`，回一张 PNG，最长边不超过 2000。`only` 只看一层；调色层和藏着的层看不了，会说为什么。

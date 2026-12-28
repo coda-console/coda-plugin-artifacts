@@ -23,10 +23,11 @@
 // - inspect({ path, documents })：打开时记进 trace 的东西；rendered：诊断里「画出来没有」这一项 { id, label, empty, look(trace) → { ok, detail } }。
 import { board } from './board.mjs';
 import { html } from './html.mjs';
+import { image } from './image.mjs';
 import { markdown } from './markdown.mjs';
 import { tune } from './tune.mjs';
 
-export const FORMATS = [board, markdown, html, tune];
+export const FORMATS = [board, markdown, html, tune, image];
 
 /** 路径对应的格式说明，扩展名不分大小写；不认得的回答 undefined。 */
 export const formatFor = (path) => FORMATS.find((one) => one.extensions.some((extension) => path.toLowerCase().endsWith(extension)));

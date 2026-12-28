@@ -112,7 +112,7 @@ import { tuneFormat } from './tune.mjs';
 
 const FORMATS = [boardFormat, markdownFormat, htmlFormat, tuneFormat];
 
-/** 测试用的登记入口：多登记一个适配器，回答取消登记的函数。生产里登记的是 FORMATS 里那几个，不调它。 */
+/** 多登记一个适配器，回答取消登记的函数。图片要一张算图的台面，写不进上面那张表，由 main.mjs 起来时登记；别的只有测试用。 */
 export function registerFormat(format) {
   FORMATS.push(format);
   return () => {

@@ -7,6 +7,7 @@ import { allFormats } from '../plugin/lib/formats/index.mjs';
 import { connectFaces } from '../plugin/view/host/capabilities/faces.mjs';
 import { FORMATS } from '../plugin/view/host/formats/index.mjs';
 import { editorSource } from './support/editor.mjs';
+import { withImages } from './support/image-listed.mjs';
 import { random } from './support/random.mjs';
 import { ticking } from './support/ticking.mjs';
 
@@ -611,7 +612,8 @@ test('宿主：每次连上都说全部旧了；带纪元以外的「旧了」�
   close();
 });
 
-test('「看里面」和模块对得上：哪几种格式交得出样子，两边说的一样', () => {
+test('「看里面」和模块对得上：哪几种格式交得出样子，两边说的一样', (t) => {
+  t.after(withImages());
   const module = new Map(allFormats().map((format) => [format.name, typeof format.face === 'function']));
   assert.deepEqual(new Map(FORMATS.map(({ name, face }) => [name, face === true])), new Map(FORMATS.map(({ name }) => [name, module.get(name)])));
 });

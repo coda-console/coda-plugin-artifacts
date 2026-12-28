@@ -19,6 +19,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | 文件 | 改动 |
 | --- | --- |
 | `image-editor/` | 新增：图片编辑器。各文件管什么见那里的 `README.md`。 |
+| `protocol/src/link-target.ts` | 图片那几种扩展名也算我们自己打得开的。 |
 | `runtime/src/capabilities.ts` | 加 `layers` 能力：图层文档、人的动作、撤销重做、没送到的动作留底再交、放图、字体、请后台算的像素、合成用的代码。 |
 | `editor-kit/src/chrome/index.ts` | `BlockId` 多一个 `layers`；`Opener` 加 `text`（图标旁写字）、`again`（在 ＋ 里、收进别的层时点它，换成它自己的那一层）；`Block` 加 `old`（看旧版本时也开得了）。 |
 | `editor-kit/src/chrome/{mount,items,state,place}.ts` | 照上面的画和收。 |

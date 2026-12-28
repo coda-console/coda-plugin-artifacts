@@ -25,7 +25,7 @@
       { "id": "float", "title": "调整", "entry": "view/float.html", "icon": "slider.horizontal.3", "frame": "canvas" }
     ],
     "fileActions": [
-      { "id": "open-artifact", "view": "board", "title": "在 Artifacts 中打开", "suffixes": ["board.json", "md", "html", "htm"], "needs": ["path", "write"] }
+      { "id": "open-artifact", "view": "board", "title": "在 Artifacts 中打开", "suffixes": ["board.json", "md", "html", "htm", "jpg", "jpeg", "png", "webp", "heic", "heif"], "needs": ["path", "write"] }
     ],
     "skills": ["skills/board", "skills/image", "skills/markdown", "skills/html"],
     "protocolImplementations": ["coda-artifacts/artifact@1", "coda-artifacts/text@1"],
