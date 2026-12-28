@@ -24,6 +24,7 @@ import { formatFor } from './formats/index.mjs';
 import { entryOf, reloader, switcher } from './reload.mjs';
 import { call } from './service.mjs';
 import { createRecipients } from './recipients.mjs';
+import { roomUnder } from './room.mjs';
 import { inOrder } from './link.mjs';
 import { saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
@@ -202,9 +203,14 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     }
   }, { capture: true, signal });
   // 栏下的「连不上…了」：原因和两个按钮。`text` 为 null 时收起（问题解除了，且没有停止同步）。
+  // 要一直挂到问题解除：内容让到它下面，开头几行才看得到、点得到。
+  const goneRoom = roomUnder(document, '--ca-gone-bottom', () => [gone]);
+  goneRoom.watch(gone);
+  signal.addEventListener('abort', goneRoom.stop, { once: true });
   const showGone = (text) => {
     gone.querySelector('.ca-gone-text').textContent = text ?? '';
     gone.hidden = text === null;
+    goneRoom.make();
   };
   // 栏下的一条：`state` 为 { text, again }，again 为 null 时不给「重新载入」；null 收起。
   // `other`：启动停住了，外框还不在，这一条给「换一个文件」；知道是哪个文件的一并写明。
@@ -281,13 +287,6 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     reload.confirmReopen();
   });
   gone.querySelector('[data-action="switch"]').addEventListener('click', browse);
-  // 「连不上…了」要一直挂到问题解除：内容让到它下面，开头几行才看得到、点得到。
-  const room = new ResizeObserver(() => document.documentElement.style.setProperty('--ca-gone-bottom', `${Math.round(gone.getBoundingClientRect().bottom)}px`));
-  room.observe(gone);
-  signal.addEventListener('abort', () => {
-    room.disconnect();
-    document.documentElement.style.removeProperty('--ca-gone-bottom');
-  }, { once: true });
   stuckBar.querySelector('[data-action="switch"]').addEventListener('click', browse);
 
   // 还没回来的不再发一遍：那一句话在回来之前一直在，「重试」点得到。

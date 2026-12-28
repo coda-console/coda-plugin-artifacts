@@ -3,6 +3,7 @@
 // - 太大没保住：同一处说有几处。那一格在窄处只放得下八九个字，要紧的放在最前面；点一下看得到整句；
 // - 和现在的内容对不上：没有写，在画布顶上那一栏（#ca-bars）留一条，「看一看」就地展开没存上的那几处原话，「不要了」清掉。
 //   不点就一直留着，下次打开还在。要一直挂着，所以内容让到它下面（--ca-unsent-bottom）；换到别的文件时撤掉。
+import { roomUnder } from './room.mjs';
 import { unsent as pageUnsent } from './unsent.mjs';
 
 const FLASH_MS = 4000;
@@ -45,27 +46,22 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
 
   const bars = new Map(); // 条目编号 → 那一条
   // 内容让到最下面那一条的下沿；上面「连不上…了」那一条变高变矮时它跟着挪，一起看着。
-  // 自己动它的时候当场就让：等观察到了再让，一帧里来回改大小，浏览器会报 ResizeObserver 的错。
   let room = null;
-  const makeRoom = () => {
-    const bottom = Math.max(0, ...[...bars.values()].map((bar) => Math.round(bar.getBoundingClientRect().bottom)));
-    page.documentElement.style.setProperty('--ca-unsent-bottom', `${bottom}px`);
-  };
   const watchRoom = (bar) => {
     if (!room) {
-      room = new page.defaultView.ResizeObserver(makeRoom);
-      room.observe(page.getElementById('ca-gone'));
+      room = roomUnder(page, '--ca-unsent-bottom', () => bars.values());
+      room.watch(page.getElementById('ca-gone'));
     }
-    room.observe(bar);
-    makeRoom();
+    room.watch(bar);
+    room.make();
   };
   const takeDown = (entryId) => {
     const bar = bars.get(entryId);
     if (!bar) return;
     bars.delete(entryId);
-    room.unobserve(bar);
+    room.unwatch(bar);
     bar.remove();
-    makeRoom();
+    room.make();
   };
   function showStuck(entry) {
     takeDown(entry.id);
@@ -90,7 +86,7 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
     const look = button('look', '看一看', () => {
       said.hidden = !said.hidden;
       look.textContent = said.hidden ? '看一看' : '合上';
-      makeRoom();
+      room.make();
     });
     bar.append(text, look, button('drop', '不要了', () => {
       unsent.settle(entry);
@@ -112,8 +108,7 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
     flash = null;
     tint();
     for (const entryId of [...bars.keys()]) takeDown(entryId);
-    room?.disconnect();
-    page?.documentElement.style.removeProperty('--ca-unsent-bottom');
+    room?.stop();
   }, { once: true });
   return {
     get,

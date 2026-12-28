@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { samplePage } from './html-sample.mjs';
 import { talking } from './html-talking.mjs';
+import { barsBeside } from './chrome-steps.mjs';
 
 const PANEL = {
   title: '卡片样子',
@@ -176,6 +177,13 @@ export function steps(h) {
         const now = await until('那一段到了眼前', showsQuote, 5000);
         assert.equal(await h.disk(name), text, '文件没动');
         return `停在 ${Math.round(now.top)}～${Math.round(now.bottom)}，露到 ${Math.round(now.low)}；面板${stays ? '还开着，画面是试着的' : '点下去就收了'}`;
+      },
+    },
+    {
+      id: 'tune-bars', title: '顶上要一直挂着的那一条只占内容那一半：右边开着调整面板时到它的左沿为止，两边都点得到',
+      async run() {
+        await offered();
+        return barsBeside({ ...h, ev: run, shot: () => h.shot('顶上那一条和调整') }, { open: openPanel, shut: () => h.click(SHUT) });
       },
     },
     {

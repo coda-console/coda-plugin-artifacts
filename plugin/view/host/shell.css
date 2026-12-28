@@ -260,12 +260,13 @@ html body #root {
 
 /* 栏下的几条提示盖在画布顶上，同时出现时自上而下排开，谁都不盖谁（#ca-bars）：
    连不上这块白板（#ca-gone：文件不在了、模块不认这个文件）写明原因，给两个出路；
-   换文件、重新打开时的话和确认（#ca-leave）；上次有改动没存上、又对不上了（#ca-unsent，unsent-bar.mjs 加在 #ca-gone 后面）；启动慢了、停住了，跳回入口被挡（#ca-reload）。 */
+   换文件、重新打开时的话和确认（#ca-leave）；上次有改动没存上、又对不上了（#ca-unsent，unsent-bar.mjs 加在 #ca-gone 后面）；启动慢了、停住了，跳回入口被挡（#ca-reload）。
+   只占内容那一半：右边停着面板时到它的左沿为止（--ca-toast-right 是外框写的：右边让出去多宽，提示条也照它）。 */
 #ca-bars {
   position: fixed;
   z-index: 999;
   top: var(--ca-below-chrome);
-  right: 0;
+  right: var(--ca-toast-right, 0px);
   left: 0;
 }
 

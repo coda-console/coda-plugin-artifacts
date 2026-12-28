@@ -22,7 +22,7 @@ import { P3, SRGB, convert } from '../plugin/lib/image/icc.mjs';
 import { exifOf, look as decode, webpOf, withParts } from '../test/support/image-files.mjs';
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
-import { openTunePanel } from './chrome-steps.mjs';
+import { barsBeside, openTunePanel } from './chrome-steps.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
@@ -1442,6 +1442,11 @@ const STEPS = [
       await reborn(name);
       free(); // 那一页已经不在了
       await until('顶上说一句', async () => (await each('#ca-unsent .ca-unsent-text'))[0] === '有一处没存上的改动，写不进去：「小标」没传完，页面就关了，要的话再放一次');
+      if (!IOS) { // 图层停在右边：那一条到它的左沿为止，第一行点得到
+        const [bar] = await each('#ca-unsent', '(node) => node.getBoundingClientRect().right');
+        const [panel] = await each('.ca-chrome .cc-block.cc-dock-right', '(node) => node.getBoundingClientRect().left');
+        assert.equal(bar, panel);
+      }
       await shot('没传完');
       assert.deepEqual(Object.values(await stored(id)).filter((one) => one.name === '小标'), [], '没有加进来');
       await click('#ca-unsent [data-action=drop]');
