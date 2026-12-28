@@ -158,7 +158,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
           const brought = opened.dotted(session, id); // 看见点才换过来的：带到助手指的那一处，不回上次停的地方
           connected = await boot.step('snapshot', () => connectFile({
             id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
-            opened: { others: () => opened.ids(session).filter((one) => one !== id), lit: (ids) => opened.lit(session, ids), onChange: opened.onChange }, brought,
+            opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids) => opened.lit(session, ids), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought,
             stayed: () => (arrival === undefined && !brought ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));
           signal.throwIfAborted();

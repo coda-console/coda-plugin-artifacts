@@ -34,7 +34,10 @@ test('名单照打开的先后，叫标题、没有标题的叫文件名；眼�
   opened.lit('s', ['a', 'b']);
   opened.lit('s', ['b', 'a']);
   opened.named('s', [{ id: 'a', title: '发布安排' }]);
-  assert.equal(told, 2);
+  assert.equal(told, 2, '标题一次、点一次');
+  opened.saw('s', 'a');
+  assert.equal(opened.dotted('s', 'a'), false);
+  opened.lit('s', ['b', 'a']);
   const [one, two] = opened.rows('s', 'b');
   assert.deepEqual([one.name, one.path, one.dot, one.here, two.name, two.dot, two.here], ['发布安排', 'docs/甲.md', true, undefined, '乙', undefined, true]);
   assert.deepEqual([opened.dotted('s', 'b'), opened.dotted('别的', 'b')], [true, false]);
@@ -57,7 +60,7 @@ test('停在首页：当场问，隔几秒再问；藏起来不问，露出来�
   await settle();
   assert.equal(one.asked.length, 3);
   stop.abort();
-  assert.deepEqual([one.asked.at(-1)[1].gone, one.asked.at(-1)[1].view === one.asked[0][1].view, one.later().length], [true, true, 0]);
+  assert.deepEqual([one.asked.at(-1)[1].gone && one.asked.at(-1)[1].files.length === 1, one.asked.at(-1)[1].view === one.asked[0][1].view, one.later().length], [true, true, 0]);
 
   const old = pageOf([{ id: 'a', name: 'a.md' }], { answer: () => Promise.reject(Object.assign(new Error('没有'), { code: 'not_found' })) });
   old.opened.watch('s', new AbortController().signal);
@@ -70,7 +73,7 @@ test('名单随报告走，报成了再取哪几份该亮点；为它换过来�
   const posts = [];
   let gets = 0;
   let beside = ['b', 'c'];
-  const point = { id: 'p-1', session: 's1', say: null, over: false, spots: [] };
+  let point = { id: 'p-1', session: 's1', say: null, over: false, spots: [] };
   globalThis.fetch = async (url, init = {}) => {
     if (init.method === 'POST') {
       posts.push(JSON.parse(init.body));
@@ -83,19 +86,27 @@ test('名单随报告走，报成了再取哪几份该亮点；为它换过来�
   let change;
   const focus = connectFocus({
     id: 'a', view: 'v-1', session: 's1', page: { visibilityState: 'visible', addEventListener() {} }, coda: undefined, brought: true,
-    opened: { others: () => beside, lit: (ids) => lit.push(ids), onChange: (run) => { change = run; return () => { change = null; }; } },
+    opened: { others: () => beside, all: () => ['a', ...beside], lit: (ids) => lit.push(ids), saw: () => lit.push('看过'), onChange: (run) => { change = run; return () => { change = null; }; } },
   });
   t.after(() => { globalThis.fetch = real; });
   focus.capability.watch(() => ({ seeing: { from: 1 }, selected: null }));
   await waitFor(() => lit.length === 1);
   assert.deepEqual([posts.length, posts[0].beside, lit, gets], [1, ['b', 'c'], [['c']], 2], '报成以前取到的不作数');
   assert.deepEqual([focus.capability.brought('p-0'), focus.capability.brought('p-1'), focus.capability.brought('p-1')], [false, true, false]);
+  point = { ...point, id: 'p-2' };
+  focus.take({ type: 'focus', rev: 2 });
+  await waitFor(() => focus.capability.point()?.id === 'p-2');
+  assert.equal(focus.capability.brought('p-2'), false, '后来指的不挪画面');
   change(); // 名单没变
   beside = [];
   change();
   await waitFor(() => posts.length === 2);
   assert.equal('beside' in posts[1], false);
+  focus.take({ type: 'snapshot', epoch: 'e1', rev: 1 }); // 接上了
   focus.close();
+  assert.equal(lit.at(-1), '看过');
+  await waitFor(() => posts.at(-1).gone);
+  assert.equal(posts.at(-1).saw, 'p-2', '画出来过的，走的时候说一声');
   assert.equal(change, null);
 });
 

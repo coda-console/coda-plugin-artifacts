@@ -6,8 +6,8 @@
 //   GET  /files/<编号>/operations/<操作编号>   那次提交的回执，没有为 404
 //   GET  /files/<编号>/events?since=<序号>&epoch=<纪元>&view=<画面>   事件流，按行输出 JSON：不带快照，先发 ping，续不上发 reset；view 说是哪个画面（focus.mjs），可以不带
 //   GET  /files/<编号>/focus?session=&view=   { rev, point, work, beside }：助手正指着的几处，没有为 null；beside：这个画面的名单里、助手指着而人还没看过的几份（亮点）；变了时事件流里推 { type: 'focus', rev }
-//   POST /home      { view, session, files } 或 { view, gone: true } → { beside }：停在首页的画面隔几秒问一次，名单里哪几份该亮点
-//   POST /files/<编号>/focus       { view, n, session, visible, idle, version?, old?, trying?, seeing?, selected?, beside? } 或 { view, n, gone: true } → { rev }：这个画面正看着哪、选着什么
+//   POST /home      { view, session, files, gone? } → { beside }：停在首页的画面隔几秒问一次，名单里哪几份该亮点
+//   POST /files/<编号>/focus       { view, n, session, visible, idle, version?, old?, trying?, seeing?, selected?, beside? } 或 { view, n, gone: true, beside?, saw? } → { rev }：这个画面正看着哪、选着什么
 //   POST /files/<编号>/focus/clear { point } → { rev }：人收掉助手指着的
 //   GET  /files/<编号>/kept        { rev, cleared, items, state }：网页自己记住的东西（kept.mjs，只有网页有）；存了、清了时事件流里推 { type: 'kept', by: 画面 }，不带内容
 //   POST /files/<编号>/kept        { view, n, cleared, set?, drop?, state?, over? } → { rev, cleared, stale?, over? }：按项存

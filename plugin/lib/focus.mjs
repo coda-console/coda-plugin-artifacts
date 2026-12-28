@@ -7,6 +7,7 @@
 // - 断开的留 AWAY_MS，标 away；人关掉、换文件时画面说一声（gone），当场没。
 // - 「多久前动的」由画面报上来的「多久没动」换算成模块的时刻：重连后重报一次、切到后台又回来，都不算动过。
 // - 画面另报它的名单里还有哪几份（beside）：开着、没在眼前的。停在首页的没有事件流，隔一会儿来问一次（home），GRACE_MS 没来就算走了。
+//   换文件时旧画面先走，新画面要过一会儿才报得来：走的那一下带着名单，TURN_MS 以内助手来指的照样认它开着；断线的（多半在重连）认 GRACE_MS。
 // - 报得太长（画面自己会先截短，这里兜底）：丢掉看着的，照收选中的；选中的也收不下就记成「不知道选着什么」。不能拒掉了事：上一次报的还在，助手会拿到更早选的另一个。
 //
 // 助手指着的，每份文件一份，后指的顶掉先指的。指的时候说了只给一个会话的（上传目录里的文件，大家共用），下面说的画面都只算这个会话的，
@@ -37,6 +38,8 @@ export const AWAY_MS = 5 * 60_000;
 export const GRACE_MS = 10_000;
 /** 停在首页的画面隔这么久问一次（页面的 opened.mjs 照着它定）。 */
 export const HOME_ASKS_MS = 5000;
+/** 换走的画面，它的名单还认这么久：下一个画面这时早报来了。 */
+export const TURN_MS = 3000;
 const MAX_BESIDE = 24; // 一个画面的名单最多认这么多份
 export const LIT_MS = 30 * 60_000;
 /** 认不出是哪一轮的框，最后一次写入以后留这么久。 */
@@ -96,7 +99,7 @@ export function sayOf(value, most = MAX_SAY) {
 
 /** `now`、`timers`、`limits`：测试注入。 */
 export function createFocus({ buffer, now = Date.now, timers = globalThis, limits: given }) {
-  const limits = { away: AWAY_MS, grace: GRACE_MS, lit: LIT_MS, untracked: UNTRACKED_MS, unconfirmed: UNCONFIRMED_MS, ...given };
+  const limits = { away: AWAY_MS, grace: GRACE_MS, turn: TURN_MS, lit: LIT_MS, untracked: UNTRACKED_MS, unconfirmed: UNCONFIRMED_MS, ...given };
   const files = new Map(); // 文件编号 → { views: Map(画面 → …), point, work: Map(会话 → 框), emptyAt, litSince, timer }
   const homes = new Map(); // 停在首页的画面 → { session, beside, timer }
   const turns = new Map(); // 会话 → 名单里说的正在跑的那一轮，没在跑是 null；不在名单里的没有
@@ -115,10 +118,12 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     buffer.publish(id, { type: 'focus', rev });
   };
   const listOf = (ids) => new Set((Array.isArray(ids) ? ids : []).filter((one) => typeof one === 'string' && one !== '').slice(0, MAX_BESIDE));
-  /** 名单里有 `id`、眼前不是它的画面（连着的，或停在首页刚来问过的）：[{ session, front（眼前那一份，在首页没有） }]。 */
-  const holders = (id, only) => [
-    ...[...files].flatMap(([front, file]) => (front === id ? [] : [...file.views.values()].filter((view) => connected(view) && view.beside.has(id)).map(({ session }) => ({ session, front })))),
-    ...[...homes.values()].filter((home) => home.beside.has(id)).map(({ session }) => ({ session })),
+  /** 这个画面的名单算不算数：连着的算；`lately`：刚换走的、刚断开的也算。 */
+  const lists = (view, lately) => (connected(view) && !view.gone) || (lately && now() < view.listed);
+  /** 名单里有 `id`、眼前不是它的画面（停在首页的，刚来问过就算）：[{ session, front（眼前那一份，在首页没有） }]。 */
+  const holders = (id, only, lately = false) => [
+    ...[...files].flatMap(([front, file]) => [...file.views.values()].filter((view) => lists(view, lately) && view.beside.has(id) && (front !== id || view.gone)).map(({ session }) => ({ session, front }))),
+    ...[...homes.values()].filter((home) => (lately || !home.gone) && home.beside.has(id)).map(({ session }) => ({ session })),
   ].filter(({ session }) => meant({ only }, session));
   /** `ids` 里哪几份该亮点：助手指着、人还没看过的。 */
   const dotted = (ids, session) => [...ids].filter((id) => {
@@ -147,11 +152,9 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     if (file.point && file.litSince !== null) file.point.lit += at - file.litSince;
     file.litSince = file.point && views.some(shows) ? at : null;
     if (file.point && (file.point.lit >= limits.lit || (file.emptyAt !== null && at - file.emptyAt >= limits.grace))) {
-      const { seen } = file.point;
-      file.point = null;
+      file.point = null; // 没看过就到时限的，名单里有它的画面一个都不剩了：没有谁要告诉
       file.litSince = null;
       tell(id);
-      if (!seen) ripple(id);
     }
     // 认不出那一轮的框，最后一次写入以后还留多久：名单里有这个会话的，它要说早该说了。
     const patience = (session) => (turns.has(session) ? limits.unconfirmed : limits.untracked);
@@ -179,7 +182,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
   }
 
   const viewOf = (file, key) => {
-    if (!file.views.has(key)) file.views.set(key, { streams: 0, goneAt: now(), gone: false, n: -1, session: null, visible: false, old: false, trying: null, blank: null, version: null, at: null, report: null, beside: new Set() });
+    if (!file.views.has(key)) file.views.set(key, { streams: 0, goneAt: now(), listed: -Infinity, gone: false, n: -1, session: null, visible: false, old: false, trying: null, blank: null, version: null, at: null, report: null, beside: new Set() });
     return file.views.get(key);
   };
   // 人关掉的那个画面：已经不算数了，编号再留一小会儿，好认出晚到的旧的一次。
@@ -276,12 +279,13 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
         left = true;
         view.streams -= 1;
         view.goneAt = view.gone ? forgotten() : now();
+        if (!view.gone) view.listed = now() + limits.grace;
         settle(id);
         rethink(view.beside);
       };
     },
     /**
-     * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected?, beside? }，或 { view, n, gone: true }（人关掉、换文件）。
+     * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected?, beside? }，或 { view, n, gone: true, beside?, saw? }（人关掉、换文件；`saw`：这个画面画出来过的那一处的编号，刚开就走的来不及报自己露着；`beside` 是走的时候的名单，刚离开的这份还在里面也算）。
      * `n` 是这个画面的第几次报，晚到的旧的一次不算；`version`：位置照的是第几版，说不准不带；`idle`：看的、选的有多少毫秒没变了；`beside`：名单里别的几份。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
      */
     report(id, body) {
@@ -299,6 +303,11 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
           view.report = null;
           view.visible = false;
           view.goneAt = forgotten();
+          view.listed = now() + limits.turn;
+          if (file.point && !file.point.seen && body.saw === file.point.id) {
+            file.point.seen = true;
+            ripple(id);
+          }
         } else {
           // 流没连着也报得来，说明画面还在（正在重连、从后台整个恢复）：断开的时间从这时重新算。
           if (!connected(view)) view.goneAt = now();
@@ -311,28 +320,25 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
           view.at = now() - (Number.isFinite(body.idle) && body.idle > 0 ? body.idle : 0);
         }
         const was = view.beside;
-        view.beside = view.gone ? new Set() : listOf(body.beside);
-        view.beside.delete(id);
+        view.beside = listOf(body.beside);
+        if (!view.gone) view.beside.delete(id);
         rethink(was.union(view.beside));
       }
       settle(id);
       return { rev };
     },
-    /** 停在首页的画面来问（`gone`：不在首页了）：名单是 `ids`，回答其中该亮点的 { beside }。 */
+    /** 停在首页的画面来问（`gone`：不在首页了，名单照走的时候的再认 TURN_MS）：名单是 `ids`，回答其中该亮点的 { beside }。 */
     home({ view: key, session = null, files: ids, gone }) {
       checkView(key);
       const was = homes.get(key);
-      if (gone === true) {
-        leaveHome(key);
-        return { beside: [] };
-      }
+      if (gone === true && !was) return { beside: [] };
       const beside = listOf(ids);
       timers.clearTimeout(was?.timer);
-      const timer = timers.setTimeout(() => leaveHome(key), limits.grace);
+      const timer = timers.setTimeout(() => leaveHome(key), gone === true ? limits.turn : limits.grace);
       timer?.unref?.();
-      homes.set(key, { session: typeof session === 'string' ? session : null, beside, timer });
+      homes.set(key, { session: typeof session === 'string' ? session : was?.session ?? null, beside, gone: gone === true, timer });
       rethink(was ? was.beside.union(beside) : beside);
-      return { beside: dotted(beside, session) };
+      return { beside: gone === true ? [] : dotted(beside, session) };
     },
     /** 会话 `session` 的画面该亮着的：{ rev, point, work, beside }。`point` 没有为 null，`work` 是手上正弄着的几片，`beside` 是画面 `key` 的名单里该亮点的几份。 */
     current(id, session, key) {
@@ -369,7 +375,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
      */
     point(id, { session, say, spots, only }) {
       const open = openViews(files.get(id)).filter((view) => meant({ only }, view.session));
-      if (open.length === 0 && holders(id, only).length === 0) return [];
+      if (open.length === 0 && holders(id, only, true).length === 0) return [];
       const file = fileOf(id);
       if (file.emptyAt !== null) file.emptyAt = now(); // 说了亮着，就等满一整段：不然断线快满时来指的，人连回来时已经没了
       const before = file.point;
@@ -388,12 +394,12 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       return shownAs(open);
     },
     /** `id` 没在眼前、但在哪个画面的名单里。`only` 同 point。 */
-    held: (id, only) => holders(id, only).length > 0,
+    held: (id, only) => holders(id, only, true).length > 0,
     /** 会话 `session` 的画面这会儿开着哪几份：[{ id, front? }]，在眼前的在前。 */
     opened(session) {
       const front = [...files].filter(([, file]) => openViews(file).some((view) => view.session === session)).map(([id]) => id);
-      const lists = [...[...files.values()].flatMap((file) => [...file.views.values()].filter(connected)), ...homes.values()].filter((one) => one.session === session);
-      return [...front.map((id) => ({ id, front: true })), ...[...new Set(lists.flatMap((one) => [...one.beside]))].filter((id) => !front.includes(id)).map((id) => ({ id }))];
+      const known = [...[...files.values()].flatMap((file) => [...file.views.values()].filter((view) => lists(view, true))), ...homes.values()].filter((one) => one.session === session);
+      return [...front.map((id) => ({ id, front: true })), ...[...new Set(known.flatMap((one) => [...one.beside]))].filter((id) => !front.includes(id)).map((id) => ({ id }))];
     },
     /**
      * 助手圈一片在改的。`turn`：发起调用的那一轮（没有为 null）；`at`：调用时给的那一处（认是不是又圈了同一处）；`spots` 同 point；

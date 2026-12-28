@@ -149,7 +149,9 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
   const off = (id) => {
     if (id !== fileId) return screen.remove(session, id);
     const next = screen.beside(session, id);
-    switchTo({ ...(next ? { path: next.name } : { home: true }), drop: () => screen.remove(session, id, next?.id) });
+    const drop = () => screen.remove(session, id, next?.id);
+    if (next) turnTo({ path: next.name, drop }, switchTo);
+    else switchTo({ home: true, drop });
   };
   const browse = () => switchTo({ home: true });
   // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）。

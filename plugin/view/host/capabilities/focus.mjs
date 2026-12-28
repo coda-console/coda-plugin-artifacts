@@ -51,10 +51,10 @@ const told = ({ seeing = null, selected = null, old = false, trying = null }, ve
 /**
  * `view`：这个画面的编号，和事件流带的是同一个；`link`：认纪元的那一处；`recipients`：会话叫什么从它的清单里找；`page`、`coda`、`limit`：测试注入。
  * `stayed()`：上次停在哪（只给编辑器一次）；`keepStay(stay)`：现在停在哪。
- * `opened`：名单 { others()（别的几份的编号）, lit(ids)（该亮点的几份）, onChange(run) }；`brought`：人是看见这一份的点才换过来的，头一次取到的那一处带他过去。
+ * `opened`：名单 { others()（别的几份的编号）, all()（连这一份）, lit(ids)（该亮点的几份）, saw()（这一份的看过了）, onChange(run) }；`brought`：人是看见这一份的点才换过来的，头一次取到的那一处带他过去。
  * 回答 { capability, take(event), leave(), close() }；`leave()` 要在编辑器卸下以前叫。
  */
-export function connectFocus({ id, view, session, link = createLink(), recipients, stayed = () => undefined, keepStay = () => {}, opened = { others: () => [], lit() {}, onChange: () => () => {} }, brought = false, page = globalThis.document, coda = globalThis.window?.coda, limit = ATTEMPT_MS }) {
+export function connectFocus({ id, view, session, link = createLink(), recipients, stayed = () => undefined, keepStay = () => {}, opened = { others: () => [], all: () => [], lit() {}, saw() {}, onChange: () => () => {} }, brought = false, page = globalThis.document, coda = globalThis.window?.coda, limit = ATTEMPT_MS }) {
   const base = `files/files/${id}/focus`;
   const controller = new AbortController();
   const { signal } = controller;
@@ -308,8 +308,10 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       offShown?.dispose?.();
       if (typeof offShown === 'function') offShown();
       listeners.clear();
+      const saw = point && last && visible() && !last.old && last.trying === null && blank === null ? point.id : null; // 画出来过
+      if (saw) opened.saw(); // 不等下一个画面取回来
       // 还没接上就作废的，模块没见过这个画面，不用说。
-      if (met) void call(base, { view, n: (count += 1), gone: true }, { limit }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
+      if (met) void call(base, { view, n: (count += 1), gone: true, beside: opened.all(), ...(saw ? { saw } : {}) }, { limit }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
     },
   };
 }

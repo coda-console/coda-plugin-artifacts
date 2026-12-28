@@ -34,6 +34,8 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
     ids,
     dotted,
     lit,
+    /** 这一份的人看过了。 */
+    saw: (session, id) => lit(session, [...dots.get(session) ?? []].filter((one) => one !== id)),
     /** 这一份叫什么：编辑器说的，或模块的 /recent 连名单一起说的 [{ id, title }]。 */
     titled,
     named(session, list) {
@@ -70,7 +72,7 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
       page?.addEventListener?.('visibilitychange', look, { signal });
       signal.addEventListener('abort', () => {
         timers.clearTimeout(timer);
-        if (met) ask('files/home', { view, gone: true }, {}).catch(() => {});
+        if (met) ask('files/home', { view, session, files: ids(session), gone: true }, {}).catch(() => {});
       }, { once: true });
       void look();
     },

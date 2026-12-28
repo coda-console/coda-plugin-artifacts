@@ -661,14 +661,16 @@ function paged(real, key, session, list, front) {
   let leave = null;
   const one = {
     front: null, list: [...list],
+    left: [], // 走的那几次：{ list, until }
     say(more = {}) {
       real.focus.report(one.front, { view: `${key}${turns}`, n: (n += 1), session, visible: true, beside: one.list.filter((id) => id !== one.front), ...more });
     },
     turn(file, more) {
+      if (turns > 0) one.left.push({ list: [...one.list], until: real.now() + 3000 });
       if (one.front !== null) {
-        real.focus.report(one.front, { view: `${key}${turns}`, n: (n += 1), gone: true });
+        real.focus.report(one.front, { view: `${key}${turns}`, n: (n += 1), gone: true, beside: one.list });
         leave();
-      } else if (turns > 0) real.focus.home({ view: `${key}-h`, gone: true });
+      } else if (turns > 0) real.focus.home({ view: `${key}-h`, session, files: one.list, gone: true });
       turns += 1;
       one.front = file;
       if (file === null) return one.dots();
@@ -729,10 +731,25 @@ test('页面都走了、从名单里去掉了，过一会儿收；人收掉、�
   const a = paged(real, 'a', 's1', ['f', 'g'], 'f');
   const b = paged(real, 'b', 's2', ['h', 'g'], 'h');
   const point = (more) => real.focus.point('g', { session: 's1', say: null, spots: lone('x'), ...more });
-  point();
+  /** 做这一下，哪几份的画面听到要来取。 */
+  const heard = (run) => {
+    real.told.length = 0;
+    run();
+    return [...new Set(real.told.map(([id]) => id))].toSorted();
+  };
+  assert.deepEqual(heard(() => point()), ['f', 'g', 'h']);
   assert.deepEqual([a.dots(), b.dots()], [['g'], ['g']]);
-  real.change('g', ['x']);
+  assert.deepEqual(heard(() => real.change('g', ['x'])), ['f', 'g', 'h']);
   assert.deepEqual([a.dots(), b.dots(), real.focus.current('g').point], [[], [], null]);
+  point();
+  assert.deepEqual(heard(() => {
+    const leave = real.focus.connect('g', 'c1');
+    real.focus.report('g', { view: 'c1', n: 1, session: 's3', visible: true });
+    real.focus.report('g', { view: 'c1', n: 2, gone: true });
+    leave();
+  }).filter((id) => id !== 'g'), ['f', 'h'], '别的页看到了，也来取一次把点灭了');
+  assert.deepEqual([a.dots(), b.dots()], [[], []]);
+  real.focus.clear('g', real.focus.current('g').point.id);
   point();
   real.focus.clear('g', real.focus.current('g').point.id);
   assert.deepEqual([a.dots(), b.dots()], [[], []]);
@@ -772,6 +789,7 @@ test('停在首页的隔几秒来问一次，也算开着；不来问了、说�
   a.dots();
   a.turn('f');
   assert.deepEqual(real.focus.opened('s1'), [{ id: 'f', front: true }, { id: 'g' }]);
+  real.step(3000);
   assert.equal(real.waiting.size, 0);
 });
 
@@ -808,7 +826,7 @@ test('先后随机：两个会话几页各自换、回首页、藏起来、断�
       } else if (kind === 'point') {
         const only = next() < 0.3 ? 's1' : undefined;
         real.focus.point(file, { session: 's1', only, say: String(i), spots: lone('x') });
-        if (pages.some(({ session, page }) => (!only || session === only) && page.list.includes(file))) points.set(file, { only, seen: false, empty: 0 });
+        if (pages.some(({ session, page }) => (!only || session === only) && (page.list.includes(file) || page.left.some((was) => real.now() < was.until && was.list.includes(file))))) points.set(file, { only, seen: false, empty: 0 });
       } else if (kind === 'wait') {
         for (let s = 0; s < pick([1, 3, 7]); s += 1) {
           real.step(1000);
@@ -852,4 +870,37 @@ test('给助手的回答：开着、没在眼前的说亮了个点；都没开�
   // 停在首页的走 /home。
   assert.deepEqual((await env.svc('POST', '/home', { view: 'h-1', session: 's1', files: [env.doc] })).body, { beside: [env.doc] });
   await env.svc('POST', '/home', { view: 'h-1', gone: true });
+});
+
+test('刚换走、新画面还没报名单的那一会儿来指：认它开着，记下，新画面一报就亮；真走了的过一会儿收', () => {
+  for (const from of ['f', null]) {
+    const real = clocked();
+    const point = (id) => real.focus.point(id, { session: 's1', say: null, spots: lone('x') });
+    if (from) {
+      const leave = real.focus.connect('f', 'a1');
+      real.focus.report('f', { view: 'a1', n: 1, session: 's1', visible: true, beside: ['g', 'h'] });
+      real.focus.report('f', { view: 'a1', n: 2, gone: true, beside: ['f', 'g', 'h'] });
+      leave();
+    } else {
+      real.focus.home({ view: 'h1', session: 's1', files: ['f', 'g', 'h'] });
+      real.focus.home({ view: 'h1', session: 's1', files: ['f', 'g', 'h'], gone: true });
+    }
+    real.focus.connect('g', 'a2'); // 连上了，还没报
+    real.step(800);
+    assert.deepEqual([real.focus.held('f'), real.focus.held('h'), point('f'), point('h')], [true, true, [], []]);
+    real.focus.report('g', { view: 'a2', n: 1, session: 's1', visible: true, beside: ['f', 'h'] });
+    assert.deepEqual(real.focus.current('g', 's1', 'a2').beside, ['f', 'h']);
+    real.focus.report('g', { view: 'a2', n: 2, session: 's1', visible: true, beside: ['h'] });
+    real.step(3000);
+    assert.equal(real.focus.held('f'), false);
+    real.step(3000);
+    assert.deepEqual([real.focus.current('f').point, real.focus.current('h').point !== null], [null, true]);
+    // 开了就走，来不及报自己露着：走的时候说画出来过，也算看过；说的是别的一处不算。
+    for (const [view, saw, dots] of [['a3', 'p-别的', ['h']], ['a4', real.focus.current('h').point.id, []]]) {
+      const leave = real.focus.connect('h', view);
+      real.focus.report('h', { view, n: 1, gone: true, saw });
+      leave();
+      assert.deepEqual(real.focus.current('g', 's1', 'a2').beside, dots);
+    }
+  }
 });
