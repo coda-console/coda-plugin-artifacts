@@ -75,7 +75,7 @@ export function knobsOf(layer: Layer, box: Bounds | null, wide: number): Knob[] 
 
 const TIGHT = `.cds-tune-block-scroll{gap:7px;overflow:visible;padding:2px 14px 10px}.cds-tune-block{flex:none}
 .cds-tune-field:not(:has(.cds-tune-swatches)){display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;column-gap:6px;min-height:28px}
-.cds-tune-field:not(:has(.cds-tune-swatches))>legend.cds-tune-label{float:left;width:auto;margin:0;grid-column:1}
+.cds-tune-field:not(:has(.cds-tune-swatches)){position:relative}.cds-tune-field:not(:has(.cds-tune-swatches))>legend.cds-tune-label{position:absolute;inset:0 auto 0 0;width:auto;margin:0;display:flex;align-items:center}
 .cds-tune-field>.cds-tune-label{white-space:nowrap}.cds-tune-segments{grid-column:2}.cds-tune-idle{padding-left:82px}
 .im-p-head{display:flex;align-items:baseline;gap:6px;min-width:0;font-weight:600}.im-p-head small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:400;font-size:var(--cds-font-size-caption);color:var(--cds-text-muted)}
 .im-p-none{margin:0;color:var(--cds-text-muted)}
