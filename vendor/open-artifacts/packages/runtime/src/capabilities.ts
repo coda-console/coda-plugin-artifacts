@@ -829,6 +829,8 @@ export interface CommentRound {
   sentAt: string;
   /** When the session it went to first read it; `null`: not yet. */
   readAt?: string | null;
+  /** `start`: the hand-over set the agent to work at once; `tell`: it left word for its next turn. Older records do not say. */
+  how?: 'start' | 'tell';
   endedAt: string | null;
   /** Why it could not be done, in the agent's words. */
   reason: string | null;

@@ -116,7 +116,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     if (roundLine || signal.aborted) return;
     roundLine = pull(`files/files/${id}/items`, ({ items }) => {
       const next = {};
-      for (const { thread, round, item, state, sentAt, readAt, endedAt, reason, before } of items) if (!(next[thread]?.round > round)) next[thread] = { round, item, state, sentAt, readAt, endedAt, reason, before };
+      for (const { thread, round, item, state, sentAt, readAt, how, endedAt, reason, before } of items) if (!(next[thread]?.round > round)) next[thread] = { round, item, state, sentAt, readAt, how, endedAt, reason, before };
       if (JSON.stringify(next) === JSON.stringify(rounds)) return;
       rounds = next;
       for (const listener of roundListeners) listener();

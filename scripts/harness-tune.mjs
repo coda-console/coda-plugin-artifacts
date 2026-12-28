@@ -18,6 +18,7 @@ import * as plugin from '../plugin/main.mjs';
 import { GRACE_MS } from '../plugin/lib/focus.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
+import { sameComposer } from './composer-shape.mjs';
 import { chromeTools } from './chrome-steps.mjs';
 import { ENTRY, FLOAT_ENTRY, TYPES, entryHtml, floatScript, hostPage, relay } from './harness-host.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
@@ -878,6 +879,8 @@ step('say', '行上开不出批注；旧的行批注在全部批注里当作整�
   const { thread: done } = await until('处理掉了', async () => { const now = await agent('threads', { file: FILE, thread: old.id }); return now.thread.status === 'resolved' && now; });
   assert.deepEqual(done.location, location);
   await escape();
+  await openTalk();
+  await sameComposer(ev, `参数 ${IOS ? 'iPhone' : 'Mac'} 空的`);
   await sayWhole('整体再轻一点', '整体再轻一点');
   const made = await until('存下了', async () => (await agent('threads', { file: FILE })).threads.find((one) => JSON.stringify(one).includes('整体再轻一点')));
   assert.deepEqual((await agent('threads', { file: FILE, thread: made.id })).thread.location, {});

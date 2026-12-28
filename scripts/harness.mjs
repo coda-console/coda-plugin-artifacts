@@ -71,6 +71,7 @@ import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
 import { connect } from './cdp.mjs';
+import { sameComposer } from './composer-shape.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
@@ -1901,7 +1902,10 @@ try {
     await say();
     const composer = await placed('留话框贴着那样东西');
     await grey('新批注的框');
+    const same = (state) => sameComposer((code) => evaluate(viewContext, code), `白板 ${IOS ? 'iPhone' : 'Mac'} ${state}`);
+    await same('空的');
     await typeInto(box, '写到一半');
+    await same('写了字');
     await shot('near-composer.png');
     await key('Escape', 'Escape', 27);
     await gone();

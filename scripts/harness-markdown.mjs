@@ -17,6 +17,7 @@ import * as plugin from '../plugin/main.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
+import { sameComposer } from './composer-shape.mjs';
 import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { editorSource } from '../test/support/editor.mjs';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
@@ -4793,7 +4794,10 @@ check('comment-once', '写下了、回答丢了：重新载入再点一次还是
   const numbered = (text) => until('连编号一起存下', () => (kept?.words ?? []).some((one) => one.text.includes(text) && /peration/.test(one.text)));
   await pick('第一段');
   await say();
+  const same = (state) => sameComposer(ev, `文档 ${IOS ? 'iPhone' : 'Mac'} ${state}`);
+  await same('空的');
   await write('写到一半');
+  await same('写了字');
   await lost(() => click('[data-cds-part=keep]'));
   assert.equal((await threads(name)).length, 1, '这一条本该已经存下');
   assert.equal((await words())[0], '写到一半');
