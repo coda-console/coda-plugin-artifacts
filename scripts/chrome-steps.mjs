@@ -943,6 +943,37 @@ export async function boardChromeSteps(harness) {
   await step('chrome-name', '左上名字：点开是文件名、位置、全部文件', () => tools.nameLayer('sample.board.json'));
   await step('chrome-comments', '右上批注：列表停进临时的一块，内容让位', () => tools.comments(narrow));
 
+  await step('chrome-count', '按着右上「批注」时条数正好变了：松手照样打开', async () => {
+    await tools.closeAll();
+    const made = [await harness.remarked('先有一条')];
+    const COUNT = '.ca-chrome .cc-tr [data-id="comments"] .cc-count';
+    const count = () => ev(`document.querySelector(${JSON.stringify(COUNT)})?.textContent ?? null`);
+    const mouse = (type, at) => cdp.send('Input.dispatchMouseEvent', { type, ...at, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 }, viewInput());
+    const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints }, viewInput());
+    const down = (at) => (IOS ? touch('touchStart', [at]) : mouse('mousePressed', at));
+    const up = (at) => (IOS ? touch('touchEnd', []) : mouse('mouseReleased', at));
+    let held = null;
+    try {
+      const before = await until('写着条数', count);
+      const at = await center(COUNT); // 按在那几个字上：换字换掉的正是它
+      held = at;
+      const since = Date.now();
+      await down(at);
+      made.push(await harness.remarked('按着的时候又来一条'));
+      const after = await until('条数变了', async () => { const now = await count(); return now !== before && now; });
+      await up(at);
+      held = null;
+      const ms = Date.now() - since;
+      await until(`按了 ${ms} 毫秒，松手以后开了`, () => tools.has('.ca-chrome [data-block="comments"]'));
+      return `按着时从 ${before} 变成 ${after}，按了 ${ms} 毫秒，松手后列表开着`;
+    } finally {
+      if (held) await up(held);
+      if (await tools.has('.ca-chrome [data-block]')) await h.click('.ca-chrome [data-id="close-block"]');
+      await tools.wait('收掉了', '.ca-chrome [data-block]', false);
+      for (const undo of made) await undo();
+    }
+  });
+
   await step('chrome-fix-wish', '调整草稿留在当前文件，组字时按键不收面板', () => wishDraft(h, reloadView));
 
   if (!IOS) await step('chrome-fix-area', '圈一片写批注：拖角上那一颗改大小，写着的字还在；重新载入以后也还在', async () => {

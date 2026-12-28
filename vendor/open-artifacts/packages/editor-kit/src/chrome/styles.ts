@@ -47,6 +47,8 @@ export const CHROME_CSS = `
 .ca-chrome.cc-touch { --cc-h: 44px; font-size: 15px; }
 .ca-chrome *, .ca-chrome *::before, .ca-chrome *::after { box-sizing: border-box; }
 .ca-chrome [hidden] { display: none !important; }
+/* 按下、松手的目标总是按钮自己：正按着的时候换掉里面的字（条数变了），松手照样算点了一下。 */
+.ca-chrome button > * { pointer-events: none; }
 .cc-probe { position: absolute; width: 0; height: 0; visibility: hidden; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 
 .cc-float { position: absolute; display: flex; align-items: center; width: max-content; background: var(--cc-raised); box-shadow: var(--cc-shadow); border-radius: 12px; pointer-events: auto; }

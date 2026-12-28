@@ -8,6 +8,14 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：按着外框的按钮时换了里面的字，松手照样算点了
+
+右上「批注」的条数一变，按钮里的字整个换掉。鼠标正按在那几个字上时，按下的那个节点没了，浏览器不发这一下点按。现在外框按钮里面的东西都不接鼠标，按下、松手的目标总是按钮自己。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/styles.ts` | `.ca-chrome button > *` 不接鼠标。 |
+
 ## 2026-12-28：链接卡能拉大（数据这一层）
 
 指着工作目录里文件的链接卡可以带 `w`、`h`，带上就是大卡（看得到里面的文件，里面怎么画另记）。两个要一起有，宽 240 到 1600、高 160 到 1600；大卡能缩放、不能转。撤销采纳时，宽或高后来被改过就两个都不退。
