@@ -107,7 +107,11 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
     tail.then(() => tails.get(session) === tail && tails.delete(session));
     return result;
   };
-  const readLast = (session) => readFile(lastPath(session), 'utf8').then(JSON.parse).catch(() => null); // 没有、坏了都当没有记录
+  /** 没有、坏了都当没有记录。一时读不出的不能当没有：接着就会拿空的整份盖掉。 */
+  const readLast = (session) => readFile(lastPath(session), 'utf8').then(JSON.parse).catch((error) => {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
+    throw new BufferError('unavailable', '开着哪几份的记录一时读不出，过一会儿再试');
+  });
   const checkedOrder = (order) => {
     if (order === undefined) return null;
     if (!Number.isFinite(order?.at) || order.at < 0 || typeof order.page !== 'string' || !/^[a-z0-9]{1,32}$/.test(order.page)) {

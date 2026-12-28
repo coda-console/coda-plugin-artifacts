@@ -15,7 +15,7 @@ const AGAIN_MS = 100;
 /** 连着这么多次都在原处才算稳。 */
 const CALM = 3;
 /** 框里的手说的这几句是人在用网页：不再替他摆。 */
-const TOUCHED = /^(?:down|swiped|pressed|pointed)$/;
+const TOUCHED = /^(?:down|swiped|rolled|pressed|pointed)$/;
 
 export interface StayHost {
   page: Pick<Page, 'on' | 'shown' | 'state' | 'file' | 'old' | 'tools' | 'stand'>;

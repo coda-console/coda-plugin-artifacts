@@ -389,6 +389,11 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
         // 说了亮着，就从这时起亮满一整段。
         before.lit = 0;
         file.litSince = null;
+        // 看过、已经换走的：点早灭了，再亮起来。
+        if (open.length === 0 && before.seen) {
+          before.seen = false;
+          ripple(id);
+        }
       }
       settle(id);
       return shownAs(open);

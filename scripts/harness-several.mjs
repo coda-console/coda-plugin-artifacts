@@ -395,7 +395,7 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
   await turn(a, '乙.board.json');
   await turn(a, '甲.md');
   const line = '正在交给它…';
-  await a.click('[data-comment-pin]');
+  await a.click('.md-marks button');
   await until('换回来写着正在交', () => a.has('.cds-talk-message', line));
   await a.shot(`换走-正在交-${phone ? 'ios' : 'mac'}`);
   assert.ok(!await a.has('.cds-talk-message', '还没发给助手'));
@@ -405,6 +405,45 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
   assert.equal(await a.path(), '乙.board.json');
   await a.shot(`换走-没交成-${phone ? 'ios' : 'mac'}`);
   assert.deepEqual(await a.errors(), []);
+});
+
+step('首页：打全了名字按回车，开的是一模一样的那一份，不是名单里沾边的', async (rig, phone) => {
+  await rig.put('data.md', long('data'));
+  await rig.put('a.md', long('a'));
+  const a = await rig.open('data.md', { phone });
+  await at(a, 'data.md');
+  await browse(a);
+  await until('列出来了', () => a.has('#ca-entry .ca-files-body button[data-path]'));
+  await a.click('#ca-entry input');
+  await a.page.insert('a.md');
+  await until('搜到了', async () => (await a.each('.ca-files-body button[data-path="a.md"] mark')).length > 0 && (await homeRows(a)).length === 1);
+  await a.page.key('Enter');
+  await at(a, 'a.md');
+  await browse(a);
+  await a.click('#ca-entry input');
+  await a.page.insert('dat');
+  await until('只剩名单里那份', async () => (await homeRows(a)).join() === 'data.md');
+  await a.page.key('Enter');
+  await at(a, 'data.md');
+});
+
+step('网页：停在最底下，在更高的窗口里重来：滚轮、方向键一动就听人的，不再替他摆', async (rig, phone) => {
+  const tall = `<!doctype html><meta charset=utf-8><title>丙</title><body>${Array.from({ length: 90 }, (_, i) => `<p>第 ${i} 段，说一点事情。</p>`).join('\n')}<script>addEventListener('message', ({ data, source }) => { if (data?.run) source.postMessage({ ran: data.run, value: eval(data.code) }, '*'); });</script></body>`;
+  await rig.put('丙.html', tall);
+  const { ready } = KINDS.网页;
+  const a = await rig.open('丙.html', { phone });
+  await ready(a);
+  await a.inside('void scrollTo({ top: 1e6, behavior: "instant" })');
+  await sleep(1500);
+  const b = await rig.again(a, { wait: false });
+  await b.page.call('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1000, height: 1100, deviceScaleFactor: 1, mobile: phone });
+  await ready(b);
+  const from = await b.inside('scrollY');
+  await wheel(b, -60);
+  await until('滚动了', async () => (await b.inside('scrollY')) < from - 20, 1500);
+  const seen = [];
+  for (let n = 0; n < 8; n += 1) seen.push((await sleep(100), await b.inside('scrollY')));
+  assert.ok(seen.every((y) => y < from - 20), `又被摆回去了：从 ${from} 起 ${seen}`);
 });
 
 step('去掉：眼前这份有没存上的改动，先问；取消了名单不变，放弃了才去掉', async (rig, phone) => {

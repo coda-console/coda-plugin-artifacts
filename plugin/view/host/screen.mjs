@@ -33,8 +33,9 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
     room.page = answer.page;
     cell.write(room.session, answer.page, alone);
     const mine = new Map(room.files.map((one) => [one.id, one]));
-    const theirs = answer.files.filter((one) => !room.gone.has(one.id)).map((one) => mine.get(one.id) ?? one);
-    room.files = fewer([...theirs, ...room.files.filter((one) => !theirs.includes(one))], room.current);
+    // 自己动过的照自己的；没说过停在哪的，带上记着的。
+    const theirs = answer.files.filter((one) => !room.gone.has(one.id)).map((one) => (mine.has(one.id) ? { ...(one.spot ? { spot: one.spot } : {}), ...mine.get(one.id) } : one));
+    room.files = fewer([...theirs, ...room.files.filter(({ id }) => !theirs.some((one) => one.id === id))], room.current);
     told(room);
     return answer;
   }

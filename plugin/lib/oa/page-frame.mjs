@@ -45,6 +45,7 @@ function readInside(data) {
       case "escape":
       case "down":
       case "swiped":
+      case "rolled":
       case "tuck":
         return true;
       case "pressed":

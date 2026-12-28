@@ -1031,6 +1031,7 @@ export function inside(line: InsideLine): void {
   /** 人滑的还在滚，到这时为止：这时按一下是刹车。 */
   let personUntil = -Infinity;
   let touched = -Infinity;
+  let told = -Infinity;
   /** 滚轮、键盘滚的：主要滚的是哪一层、上次在哪、往下一共滚了多少。 */
   let rolled = false;
   let [roller, top, down]: [EventTarget | null, number, number] = [null, 0, 0];
@@ -1044,6 +1045,10 @@ export function inside(line: InsideLine): void {
     if (/^(?:touchmove|wheel|keydown)$/.test(event.type)) {
       personUntil = touched + 150;
       rolled = event.type !== 'touchmove';
+      if (rolled && touched - told > 500) {
+        told = touched;
+        line.say({ kind: 'rolled' });
+      }
     }
   }
 

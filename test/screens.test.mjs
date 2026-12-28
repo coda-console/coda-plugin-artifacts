@@ -1,7 +1,7 @@
 // 「上次打开」：一个会话里几个画面，各自开着哪几份、眼前是哪一份（plugin/lib/screens.mjs 和页面里的 view/host/screen.mjs）。
 // 先是一条条的规矩，两种先后各摆死；再是随机的开、换、滚到别处、去掉、丢掉、关掉、重开 App，和模型对着走，路上还有丢的、晚到的、模块重启。
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
@@ -489,4 +489,51 @@ for (const rough of [false, true]) {
 test('一份文件一个标签以后还照现在的找法（找最近的、抄名单）：那一趟认得出来', async () => {
   const bad = await sweep(30, async (seed) => walkTabs(await product(seed), seed, SHAPES['Mac 和 iPhone']));
   assert.ok(bad.length > 25, `${bad.length} 颗`);
+});
+
+test('记着的那份文件一时读不出：不当成没有，不盖掉；读得出了原样还在。坏了、不在了才当没有', async () => {
+  const it = await rig();
+  const [one, two] = Object.values(it.ids);
+  await it.post('/enter', { session: S, by: 'p1', on: 'mac', opening: 1, asked: null });
+  await it.post('/keep', { session: S, by: 'p1', on: 'mac', opening: 1, asked: null, n: 1, files: [{ id: one, at: 1 }, { id: two, at: 2 }], current: two });
+  const file = lastFile(it.state);
+  await rename(file, `${file}.aside`);
+  await mkdir(file); // 读它报的不是「没有」
+  const come = (by) => it.post('/enter', { session: S, by, on: 'mac', opening: 1, asked: null });
+  await assert.rejects(come('p2'), { code: 'unavailable' });
+  await assert.rejects(it.post('/keep', { session: S, by: 'p1', on: 'mac', opening: 1, asked: null, n: 2, files: [], current: null }), { code: 'unavailable' });
+  await assert.rejects(it.post('/last', { session: S }), { code: 'unavailable' });
+  await rmdir(file);
+  await rename(`${file}.aside`, file);
+  assert.deepEqual((await come('p2')).files.map((each) => each.id), [one, two]);
+  await writeFile(file, '{ 坏的');
+  assert.deepEqual((await come('p3')).files, []);
+});
+
+test('重来时头一问没成，后来问到了：这一页已经开着的那一份，记着的停在哪也带回来；自己说过停在哪的照自己的', async () => {
+  for (const own of [false, true]) {
+    const it = await rig();
+    const [name] = Object.keys(it.ids);
+    const id = it.ids[name];
+    const where = { session: S, opening: 1, asked: name };
+    const ask = (path, body) => it.post(path.replace('boards', ''), body);
+    const first = createScreen({ on: 'mac', order: pageOrder(), ask });
+    await first.enter(where);
+    first.front(where, { id, name });
+    first.stay(S, id, { y: 7 });
+    await first.settled(S);
+    let bad = true;
+    const again = createScreen({ on: 'mac', order: pageOrder(), waits: [1], ask: async (path, body) => {
+      if (bad && path.endsWith('enter')) {
+        bad = false;
+        throw Object.assign(new Error('一时'), { code: 'unavailable' });
+      }
+      return ask(path, body);
+    } });
+    await assert.rejects(again.enter(where), { code: 'unavailable' });
+    again.front(where, { id, name });
+    if (own) again.stay(S, id, { y: 1 });
+    await again.settled(S);
+    assert.deepEqual([again.stayed(S, id), again.files(S).length], [{ y: own ? 1 : 7 }, 1]);
+  }
 });

@@ -697,7 +697,12 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const seen = drawn === asked;
     if (!seen) await look();
     if (ended.aborted || inputRevision !== revision || wants() !== asked || drawn !== asked) return;
-    (opens.querySelector('[data-path]') ?? body.querySelector(seen ? '[data-path], [data-make], [data-adopt]' : '[data-path]'))?.click();
+    // 名字、路径和打的一模一样的排最前，不然名单里沾边的会抢在前面。
+    const typed = folded(pathOf(input.value));
+    const rows = [...opens.querySelectorAll('[data-path]'), ...body.querySelectorAll('[data-path]')];
+    const exact = (names) => rows.find((node) => names(node).some((name) => folded(name ?? '') === typed));
+    (exact((node) => [node.dataset.path]) ?? exact((node) => [node.dataset.path.split('/').pop(), node.querySelector('.ca-files-name')?.textContent])
+      ?? opens.querySelector('[data-path]') ?? body.querySelector(seen ? '[data-path], [data-make], [data-adopt]' : '[data-path]'))?.click();
   });
   on(clear, 'click', () => {
     inputRevision += 1;

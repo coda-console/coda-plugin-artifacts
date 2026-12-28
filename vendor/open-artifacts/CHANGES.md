@@ -33,7 +33,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `markdown-editor/src/sheet.ts` | 编辑里滚到某一处以后核对一次：上面的标题离开眼前就不按大字量了，整个矮一截，编辑器不会补，每重来一次往上漂 10 像素。差了再滚一次。 |
 | `whiteboard-editor/src/services/stay.ts`（新增）、`services/{boot,opening-view}.ts`、`collab/focus.ts` | 先听宿主记着的，再听这个标签自己记的镜头（同一页里几个画面共用那一格）；还是打开时那一眼的不算停在哪。位置和缩放存到小数后八位：换走再回来，画出来的变换一字不差。 |
 | `html-editor/src/stay.ts`（新增）、`{main,focus,page}.ts` | 跑起来以后摆回去，三秒里一直试到稳，人一动手就不管了。 |
-| `editor-kit/src/frame/{inside,inside-talk}.ts` | `seen` 带上拿来认位置的那一样 `first`；`reveal` 给了 `y` 就摆到原来站着的地方。 |
+| `editor-kit/src/frame/{inside,inside-talk}.ts` | `seen` 带上拿来认位置的那一样 `first`；`reveal` 给了 `y` 就摆到原来站着的地方。转滚轮、按键多说一句 `rolled`：往上滚的、滚不动的，外面也知道人动了手。 |
 
 ## 2026-12-28：交给助手，照实写它什么时候开始
 

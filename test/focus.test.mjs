@@ -904,3 +904,23 @@ test('刚换走、新画面还没报名单的那一会儿来指：认它开着�
     }
   }
 });
+
+test('看过、换走以后，又原样指了同一处：说亮了就真的亮；还在眼前的不重来一遍', () => {
+  const spots = [{ anchor: 'x', label: '第一段', location: {} }];
+  const focus = createFocus({ buffer: { publish() {}, onCommit: () => () => {} }, now: () => 1e6, timers: { setTimeout: () => ({}), clearTimeout() {} } });
+  const show = (id, view, beside) => focus.report(id, { view, n: 1, session: 's', visible: true, idle: 0, beside });
+  const point = () => focus.point('A', { session: 's', say: '看这里', spots });
+  const leave = focus.connect('A', 'va');
+  show('A', 'va', ['B']);
+  point();
+  const id = focus.current('A', 's', 'va').point.id;
+  assert.equal(point().length, 1);
+  assert.equal(focus.current('A', 's', 'va').point.id, id, '还是那一处');
+  focus.report('A', { view: 'va', n: 2, gone: true, beside: ['A', 'B'] });
+  leave();
+  focus.connect('B', 'vb');
+  show('B', 'vb', ['A']);
+  assert.deepEqual(focus.current('B', 's', 'vb').beside, [], '看过的');
+  assert.deepEqual([point(), focus.held('A')], [[], true]);
+  assert.deepEqual(focus.current('B', 's', 'vb').beside, ['A']);
+});

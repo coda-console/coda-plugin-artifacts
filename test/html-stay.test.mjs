@@ -75,7 +75,7 @@ test('一时摆不到就接着试，稳了才停；人动了手、页面收掉�
   await later(() => late.stood.length === 6);
   await new Promise((done) => setTimeout(done, 250));
   assert.equal(late.stood.length, 6, '连着三次都在原处就不再动它');
-  for (const how of ['down', 'swiped', 'stop']) {
+  for (const how of ['down', 'swiped', 'rolled', 'stop']) {
     const hand = world({ stayed: kept, reach: () => false });
     hand.stay.start();
     hand.draw(NOW);

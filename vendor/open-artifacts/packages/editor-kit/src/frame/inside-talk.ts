@@ -199,6 +199,8 @@ export type InsideSays =
    * 说过就从头数；网页自己滚的、外面叫它滚过去的不算）。鼠标：点进了输入框、能打字的地方。在指的时候也说。
    */
   | { kind: 'swiped' }
+  /** 人转了滚轮、按了键：往哪边、滚没滚动都说，隔半秒说一回。外面替他摆位置的据此停手。 */
+  | { kind: 'rolled' }
   /** 按了 ⌘\，网页自己没用掉（`preventDefault`）。在指的时候也说。 */
   | { kind: 'tuck' }
   | { kind: 'mark'; id: string; rect: Rect }
@@ -284,6 +286,7 @@ export function readInside(data: unknown): InsideSays | undefined {
       case 'escape':
       case 'down':
       case 'swiped':
+      case 'rolled':
       case 'tuck':
         return true;
       case 'pressed':
