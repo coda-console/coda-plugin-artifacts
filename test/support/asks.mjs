@@ -38,10 +38,10 @@ const ovalOf = ([x, y], rx, ry, n) => Array.from({ length: n }, (_, i) => {
 const rgbOf = (color) => [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
 /** 「融进去」里说的浓淡：平均色的（最大 − 最小）÷（最大 ＋ 最小）。 */
 export const deep = (color) => { const all = rgbOf(color), [high, low] = [Math.max(...all), Math.min(...all)]; return high + low === 0 ? 0 : (high - low) / (high + low); };
-/** 「光色跟上底图」有同类的那几步里的数：范围两头各放几成、明暗最多多少、浓淡往下往上各乘多少、最少最多多少。 */
+/** 「光色跟上底图」有同类的那几步里的数：范围两头各放几成；明暗先写差的几倍、多暗的写几倍、多亮的写几倍、最多多少；浓淡往下往上各乘多少、最少最多多少。 */
 const TENTHS = ' 一二三四五';
 const WIDER = /最小的减(.)成，到最大的加(.)成/.exec(text).slice(1).map((one) => TENTHS.indexOf(one) / 10);
-const MOST = Number(/还差多少补多少，最多 ±(\d+)/.exec(text)[1]);
+const [TWICE, DARK, MUCH, BRIGHT, LITTLE, MOST] = /先写差的 (\d) 倍，小图不到 (\d+) 的 (\d) 倍，过了 (\d+) 的 ([\d.]+) 倍；同样三处再量，还差就照刚才升了多少按比例补，最多 ±(\d+)/.exec(text).slice(1).map(Number);
 const [LESS, MORE, LEAST, TOP] = /× (\d+)，要加浓的改乘 (\d+)，最少 (-\d+)，最多 (\d+)/.exec(text).slice(1).map(Number);
 const middle = (all) => all.sort((a, b) => a - b)[all.length >> 1];
 /**
@@ -50,18 +50,28 @@ const middle = (all) => all.sort((a, b) => a - b)[all.length >> 1];
  */
 export async function follow(measure, kin) {
   const lightOf = ({ light }) => light[1], deepOf = ({ mean }) => deep(mean), now = (own, of) => middle(own.map(of)), within = (v, low, high) => Math.min(high, Math.max(low, v));
-  const nearest = (own, of) => { const all = kin.map(of); return within(now(own, of), Math.min(...all) * (1 - WIDER[0]), Math.max(...all) * (1 + WIDER[1])); };
-  let own = await measure(), light = 0, saturation = 0;
-  const to = nearest(own, lightOf), add = async (goal) => { light = within(whole(light + goal - now(own, lightOf)), -MOST, MOST); own = await measure({ light, saturation }); };
-  if (to === now(own, lightOf) && nearest(own, deepOf) === now(own, deepOf)) return null;
-  if (to !== now(own, lightOf)) { await add(to); await add(to); }
-  const held = now(own, lightOf), off = nearest(own, deepOf) / now(own, deepOf) - 1;
-  if (off !== 0) {
-    saturation = within(whole(off * (off < 0 ? LESS : MORE)), LEAST, TOP);
-    own = await measure({ light, saturation });
-    await add(held);
+  const off = (own, of) => { const all = kin.map(of), v = now(own, of); return within(v, Math.min(...all) * (1 - WIDER[0]), Math.max(...all) * (1 + WIDER[1])) - v; };
+  const write = async (light, saturation) => ({ light, saturation, own: await measure({ light, saturation }) });
+  const strays = (own) => off(own, lightOf);
+  /** 补明暗：还差（`lacks`）多少，先写几倍，再照升了多少补一次。 */
+  async function pull(from, lacks = strays) {
+    const was = now(from.own, lightOf), short = lacks(from.own);
+    if (short === 0) return from;
+    const first = await write(within(whole(from.light + short * (was < DARK ? MUCH : was > BRIGHT ? LITTLE : TWICE)), -MOST, MOST), from.saturation), left = lacks(first.own), rose = now(first.own, lightOf) - was;
+    return left === 0 || rose === 0 ? first : write(within(whole(first.light + (left * (first.light - from.light)) / rose), -MOST, MOST), from.saturation);
   }
-  return { light, saturation };
+  const bare = { light: 0, saturation: 0, own: await measure() };
+  if (off(bare.own, lightOf) === 0 && off(bare.own, deepOf) === 0) return null;
+  let made = await pull(bare);
+  const far = off(made.own, deepOf) / now(made.own, deepOf);
+  if (far !== 0) {
+    const thick = await write(made.light, within(whole(far * (far < 0 ? LESS : MORE)), LEAST, TOP));
+    const held = now(made.own, lightOf);
+    made = await pull(thick, far > 0 ? (own) => Math.max(0, held - now(own, lightOf)) : strays); // 加浓压暗的补回来；减淡提亮的，出了范围才拉
+    // 拉明暗又把浓淡带出去了：先顾浓淡，一半一半往回退。
+    for (let tries = 0; tries < 3 && off(thick.own, deepOf) === 0 && off(made.own, deepOf) !== 0; tries += 1) made = tries === 2 ? thick : await write(whole((made.light + thick.light) / 2), thick.saturation);
+  }
+  return { light: made.light, saturation: made.saturation };
 }
 /** 「椭圆外面」：画布四角走一圈，再走椭圆一圈。 */
 export const outside = (w, h, ring) => [[0, 0], [w, 0], [w, h], [0, h], [0, 0], ...ring, ring[0]];
