@@ -1,8 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-import MarkdownIt from 'markdown-it';
+import MarkdownIt, { type MarkdownIt as Reader } from 'markdown-it';
 
 /** 文档照什么写法读：排版（`index.ts`）和找标题（`headings.ts`）用同一套，两边认出来的才一样。每次给新的一个，各加各的规则。 */
-export function paperReader(): MarkdownIt {
+export function paperReader(): Reader {
   const reader = new MarkdownIt({ html: true, linkify: false });
   // markdown-it 自己也挡一道地址；这里放宽到内嵌图片，留不留由排版那边统一定。
   reader.validateLink = (url) => !/^\s*(?:javascript|vbscript|file):/i.test(url);

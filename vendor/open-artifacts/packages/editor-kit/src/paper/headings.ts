@@ -6,7 +6,7 @@
  * 照排版的同一套读法认块（`reader.ts`），只有标题那几行再读里面的字，不把全文的行内记号走一遍。
  * HTML 写的 `<h1>`～`<h6>` 也算，注释、脚本里的不算。它们只在行里出现时，行号是那一段的第一行。
  */
-import type { Token } from 'markdown-it';
+import type { Env, Token } from 'markdown-it';
 import { fragmentLine, fragmentSlug, headingIds } from '@openartifactsai/protocol/link-target';
 import { frontMatterEnd } from './front-matter.ts';
 import { IMAGE_WORDS, INLINE_IMAGE, paperReader } from './reader.ts';
@@ -67,7 +67,7 @@ export function headingsOf(text: string, from = frontMatterEnd(text)): Heading[]
   const body = text.slice(from).replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD');
   const lineAt = sourceLines(text, from);
   const tokens: Token[] = [];
-  const env: { references?: object; referenceBudget?: number } = {};
+  const env: Env = {};
   reader.block.parse(body, reader, env, tokens);
   // 和 markdown-it 走全文时一样：引用式链接的地址总共能展开多长。
   if (env.references) env.referenceBudget = Math.max(1e5, body.length);
@@ -132,7 +132,7 @@ export function headingsOf(text: string, from = frontMatterEnd(text)): Heading[]
     reader.inline.parse(token.content, reader, env, children);
     for (const child of children) {
       if (child.type === 'html_inline') html(child.content, row, false, top);
-      else if (child.type === 'image') say(imageWords(child.attrGet('src') ?? '', wordsOf(child.children ?? [])));
+      else if (child.type === 'image') say(imageWords(String(child.attrGet('src') ?? ''), wordsOf(child.children ?? [])));
       else if (child.type === 'softbreak' || child.type === 'hardbreak') say('\n');
       else say(child.content);
     }
