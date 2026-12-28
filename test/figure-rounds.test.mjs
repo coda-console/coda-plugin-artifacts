@@ -68,7 +68,7 @@ async function machine() {
     /** `far`：离眼前多远。画到 `page.stuck` 那一张就再也不回来，整页停住。 */
     const job = (code, far = 0) => ({
       code, far: () => far, load: async () => { page.log.push(`取 ${code}`); await page.slow; }, held: () => page.log.push(`先不画 ${code}`),
-      draw: () => { page.log.push(`画 ${code}`); if (page.stuck !== code) return Promise.resolve(); page.dead = true; return new Promise(() => {}); },
+      draw: () => { page.log.push(`画 ${code}`); page.after?.(); if (page.stuck !== code) return Promise.resolve(); page.dead = true; return new Promise(() => {}); },
     });
     const start = (jobs, all = jobs.map((one) => one.code)) => rounds.start(jobs, all);
     return Object.assign(page, { rounds, job, start, take: () => page.log.splice(0), kill() { page.dead = true; for (const one of mine) timers.delete(one); } });
@@ -135,6 +135,9 @@ test('画到一半没了：重开先都不画，点哪张画哪张；都画出�
   next.start(jobs);
   await pass(50);
   assert.deepEqual(next.take(), ['取 甲', '取 乙', '取 丙', '先不画 甲', '先不画 乙', '先不画 丙']);
+  // 别处改了字，正文重画一遍：照旧先不画，后面点着画完一样划得掉。
+  next.start(jobs);
+  assert.deepEqual(next.take(), ['先不画 甲', '先不画 乙', '先不画 丙']);
   next.rounds.force(jobs[2]);
   await pass(50);
   assert.deepEqual(next.take(), ['取 丙', '画 丙']);
@@ -231,6 +234,35 @@ test('两台设备一起画同一份：后到的那台等一两秒，不是等�
   assert.deepEqual([one.take(), two.take()], [['取 甲', '画 甲'], ['取 甲', '画 甲']]);
 });
 
+/** 拖了很久才画到卡死的那张：重开还是先不画。`wait(page)` 让它停着，回答放开的办法。 */
+async function dragged(wait) {
+  const { open, pass } = await machine();
+  const page = open();
+  page.stuck = '乙';
+  const go = wait(page);
+  page.start([page.job('甲'), page.job('乙', 500)]);
+  await pass(15_000);
+  assert.equal(page.dead, false);
+  go();
+  await pass(1000);
+  assert.equal(page.dead, true, '没画到卡死的那张，这一条是空的');
+  page.kill();
+  await pass(GRACE_MS + 100);
+  const next = open();
+  next.start([next.job('甲'), next.job('乙')]);
+  await pass(50);
+  assert.deepEqual(next.take().filter((one) => one.startsWith('画')), []);
+}
+test('画了一张，人滚了很久、切去编辑很久，接着画的那张卡死：那一笔还在', () => dragged((page) => {
+  page.after = () => { page.busy = true; };
+  return () => { page.busy = false; };
+}));
+test('脚本来得很慢，来了一画就卡死：那一笔还在', () => dragged((page) => {
+  const slow = Promise.withResolvers();
+  page.slow = slow.promise;
+  return () => slow.resolve();
+}));
+
 test('改了其中一张才卡死：重开时整份一起画，也拦得住', async () => {
   const { open, pass } = await machine();
   const page = open();
@@ -274,7 +306,7 @@ test('随机：改字、滚、点、卡死、断线混着来。没卡死的最�
       if (rand() < 0.4) page.stuck = codes[int(3)];
       show();
       for (let step = 0; step < 8 && !page.dead; step += 1) {
-        await pass(int(400));
+        await pass(rand() < 0.1 ? 4000 + int(12_000) : int(400));
         if (page.dead) break;
         const roll = rand();
         if (roll < 0.3) {

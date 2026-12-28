@@ -38,14 +38,21 @@ const SETTLE_MS = 150;
 /** 都画完了再停这么久才划掉，毫秒：页面把它们放上去也要算一算，那时也可能卡住。 */
 const STEADY_MS = 500;
 
+/** 一笔记下这么久还没画完，下一张之前重新记，毫秒。frame/start.ts 是给网页用的，4 秒没载入完就当没起来、把那一笔划掉；人滚了很久、脚本来得慢都会超过。 */
+const FRESH_MS = 3000;
+
 interface Round {
-  jobs: readonly Job[];
+  /** 正文里所有图的源码。 */
+  all: readonly string[];
+  /** 还没画的。 */
+  left: Job[];
+  /** 这一笔什么时候记到的；没记上是 null。 */
+  at: number | null;
   over: boolean;
   /** 记到了，或者记不上：可以画了。 */
   went: boolean;
   /** 画它们的脚本都到了。先等它，再看人忙不忙：等的那一会儿人可能滚起来了。 */
   loaded: Promise<unknown>;
-  done: boolean;
   held(): void;
 }
 
@@ -53,7 +60,8 @@ export function createRounds({ starts, busy, clock, run }: { starts: () => Promi
   const rounds = new Map<string, Round>();
   /** 先不画的几段源码。改过的就算新的。 */
   const stopped = new Set<string>();
-  let latest: Round | null = null;
+  /** 正文里现在所有图的源码。 */
+  let codes: readonly string[] = [];
   let count = 0;
   let last = -Infinity;
   const sleep = (ms: number): Promise<void> => new Promise((done) => void clock.setTimeout(done, ms));
@@ -66,18 +74,22 @@ export function createRounds({ starts, busy, clock, run }: { starts: () => Promi
       // `empty`：画得慢，它以为没起来，会自己再记一次。
       if (!round || !said || said.how === 'empty') return;
       if (said.how === 'held') return round.held();
-      if (round.done) return starter.drop(id);
+      if (said.how === 'go') round.at = clock.now();
       if (round.went) return;
       round.went = true;
       void work(id, round);
     },
   });
   async function work(id: string, round: Round): Promise<void> {
-    const left = [...round.jobs];
+    const { left } = round;
     await round.loaded;
     while (left.length > 0) {
       while (busy() && !round.over) await sleep(BUSY_MS);
       if (round.over) return;
+      if (round.at !== null && clock.now() - round.at > FRESH_MS) {
+        round.went = false;
+        return ask(id, round);
+      }
       const far = left.map((job) => job.far());
       await left.splice(far.indexOf(Math.min(...far)), 1)[0]!.draw();
       // 让页面先把这一张画出来、听一听人在干什么。
@@ -85,40 +97,42 @@ export function createRounds({ starts, busy, clock, run }: { starts: () => Promi
     }
     await sleep(STEADY_MS);
     if (round.over) return;
-    round.done = true;
-    starter.drop(id);
+    forget(id);
   }
+  /** 这一轮完了，或不要了：那一笔划掉。 */
+  const forget = (id: string): void => {
+    rounds.get(id)!.over = true;
+    rounds.delete(id);
+    starter.drop(id);
+  };
+  const ask = (id: string, { all }: Round): void => starter.want(id, pageKey(all.join('\n\0')), () => ({}));
   const open = async (jobs: readonly Job[], all: readonly string[], wait: number, held: (id: string) => void): Promise<void> => {
     const id = `round-${(count += 1)}`;
-    const round: Round = { jobs, over: false, went: false, loaded: Promise.resolve(), done: false, held: () => held(id) };
+    const round: Round = { all, left: [...jobs], at: null, over: false, went: false, loaded: Promise.resolve(), held: () => held(id) };
     rounds.set(id, round);
     if (wait > 0) await sleep(wait);
     while (busy() && !round.over) await sleep(BUSY_MS);
     if (round.over) return;
     round.loaded = Promise.all(jobs.map((job) => job.load()));
-    starter.want(id, pageKey(all.join('\n\0')), () => ({}));
+    ask(id, round);
   };
   const drop = (): void => {
-    for (const [id, round] of rounds) {
-      round.over = true;
-      starter.drop(id);
-    }
-    rounds.clear();
-    latest = null;
+    for (const id of [...rounds.keys()]) forget(id);
   };
 
   return {
     start(jobs, all) {
       drop();
+      codes = all;
       const often = clock.now() - last < 2 * SETTLE_MS;
       last = clock.now();
       const fresh = jobs.filter((job) => !stopped.has(job.code));
       for (const job of jobs) if (stopped.has(job.code)) job.held();
       if (fresh.length === 0) return;
       void open(fresh, all, often ? SETTLE_MS : 0, (id) => {
-        latest = rounds.get(id)!;
-        latest.done = true; // 这一轮不画了：以后记到了，只为划掉
-        for (const job of fresh) {
+        const { left } = rounds.get(id)!;
+        forget(id);
+        for (const job of left) {
           stopped.add(job.code);
           job.held();
         }
@@ -126,11 +140,10 @@ export function createRounds({ starts, busy, clock, run }: { starts: () => Promi
     },
     force(job) {
       stopped.delete(job.code);
-      const whole = latest;
       const draw = async (): Promise<void> => {
         await job.draw();
-        const id = [...rounds].find(([, one]) => one === whole)?.[0];
-        if (id !== undefined && whole!.jobs.every((one) => !stopped.has(one.code))) starter.force(id);
+        // 都画出来了：整份的那一笔也划掉，下次打开不再拦。只有一张的，它自己的就是整份的。
+        if (codes.length > 1 && codes.every((code) => !stopped.has(code))) void open([], codes, 0, (id) => starter.force(id));
       };
       void open([{ ...job, draw }], [job.code], 0, (id) => starter.force(id));
     },
