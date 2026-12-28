@@ -79,6 +79,11 @@ test('重来的回到自己那几份、眼前那一份；人刚点的听这一�
   assert.deepEqual(await second.screen.enter(click(1, 'a.md')), { again: true, id: env.ids['b.md'], name: 'b.md' });
   assert.deepEqual(names(second.screen), ['a.md', 'b.md']);
   assert.equal(await second.screen.enter(click(1, 'a.md')), null, '一页只问一次');
+  // 同一页切去别的会话又切回来：参数没变就回到眼前那份，这期间人又点开了别的就听它。
+  const moved = (opening, asked) => second.screen.enter({ ...click(opening, asked), moved: true });
+  assert.deepEqual(await moved(1, 'a.md'), { again: true, id: env.ids['b.md'], name: 'b.md' });
+  assert.equal((await moved(2, 'c.md')).again, false);
+  assert.equal((await moved(0)).again, false);
   // 收掉以后又从聊天里点了 c.md。
   const third = pageOn(env);
   assert.equal((await third.screen.enter(click(2, 'c.md'))).again, false);
@@ -197,6 +202,7 @@ test('按标签分了格的：问了没听到回答、又问一遍，还是同�
     return answer;
   } });
   await assert.rejects(one.screen.enter(click(1, 'a.md')));
+  await assert.rejects(one.screen.enter({ ...click(1, 'a.md'), moved: true }), undefined, '没问成就切走了，切回来再问');
   deaf = false;
   one.screen.front(click(1, 'a.md'), { id: env.ids['a.md'], name: 'a.md' });
   await one.settled();

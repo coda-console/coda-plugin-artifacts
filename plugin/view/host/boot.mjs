@@ -76,6 +76,7 @@ if (nativeBack) window.coda.on('back', (event) => {
   if (!shown?.back(event?.steps)) declareBack(true);
 });
 
+let hung; // 上一次挂的是哪个会话
 bindContexts(window.coda, async ({ session, path, line, home, switched, fallback, via, go, at, onJump, generation, signal, current, setLeave, instead, onAsked, ...clicked }) => {
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
   const trace = { ...platform, format: null, marks: { start: performance.now() } };
@@ -113,7 +114,8 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
     if (!current()) return;
     shown = shell;
     setLeave(shell.switchTo);
-    const where = { session, opening: clicked.opening, asked: clicked.asked };
+    const where = { session, opening: clicked.opening, asked: clicked.asked, moved: hung !== session };
+    hung = session;
     // 停在首页：放到后台记，记不下也照样到首页（记进诊断）。
     const atHome = () => {
       screen.front(where, null);

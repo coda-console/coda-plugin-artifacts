@@ -85,11 +85,17 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
   return {
     /**
      * 会话 `session` 第一次在这一页里挂上时问一次：回答 { again, name, id }。`again`：是重来，该开 `name` 那一份（没有为 null，停在首页）；不是就听这一次带的文件。
-     * 早就问过的（页面里换文件、又点了一次）回答 null。问不到抛错。
+     * 早就问过的（页面里换文件、又点了一次）回答 null；`moved`：这一页刚从别的会话切回来，规矩和重来一样，自己记着就不用问模块。问不到抛错。
      */
-    async enter({ session, opening = null, asked = null }, signal) {
-      if (rooms.has(session)) return null;
-      const room = make(session, opening, asked || null);
+    async enter({ session, opening = null, asked = null, moved = false }, signal) {
+      const was = rooms.get(session);
+      if (was && !moved) return null;
+      if (was?.known || was?.touched) {
+        const front = was.files.find((one) => one.id === was.current);
+        const same = was.opening === opening && was.asked === (asked || null) && (opening !== null || !asked);
+        return { again: same, id: front?.id ?? null, name: front?.name ?? null };
+      }
+      const room = was ? Object.assign(was, { opening, asked: asked || null }) : make(session, opening, asked || null);
       let answer;
       try {
         answer = await enter(room, signal);

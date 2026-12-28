@@ -2528,7 +2528,8 @@ try {
     const switchContext = async (session, args = hostArgs.get(session) ?? null) => {
       hostArgs.set(session, args);
       const count = await evaluate(viewContext, 'window.contextCount');
-      const event = { codaView: 'event', name: 'context', value: { session, args } };
+      const opening = session === SESSION ? 1 : args ? 2 : 0; // 切回来时照那个会话原来那一次给，和真的宿主一样
+      const event = { codaView: 'event', name: 'context', value: { session, args, opening } };
       await cdp.send('Runtime.evaluate', { expression: `document.getElementById('view').contentWindow.postMessage(${JSON.stringify(event)}, '*')` }, page);
       await until('原视图收到 context', () => evaluate(viewContext, `window.contextCount === ${count + 1}`));
     };
