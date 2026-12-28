@@ -7,7 +7,7 @@ import { BufferError } from '../plugin/lib/errors.mjs';
 import { P3, SRGB, convert, packProfile, profileOf, tablesOf } from '../plugin/lib/image/icc.mjs';
 import { colorOf } from '../vendor/open-artifacts/packages/image-editor/src/color.ts';
 import { createThumbs } from '../vendor/open-artifacts/packages/image-editor/src/thumbs.ts';
-import { imageWorld, openPage, screen } from './support/image-desk.mjs';
+import { imageWorld, openPage, screen, until } from './support/image-desk.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { picture } from './support/image-fake.mjs';
 import { iccOf, pngOf } from './support/image-files.mjs';
@@ -94,12 +94,7 @@ async function pageOf(t, note, hold = () => null) {
   t.after(page.stop);
   const flat = async (docs = layers.docs()) => (await it.fake.flat(docs, async (key) => Buffer.from(await layers.bytes(key)))).data;
   /** 手上的都写成、也都回来了（这里没接事件流）。 */
-  const arrive = async () => {
-    for (const end = Date.now() + 10_000; !layers.caughtUp(); await turns(2)) {
-      assert.ok(Date.now() < end, '那几步一直没写成');
-      await again();
-    }
-  };
+  const arrive = () => until(() => layers.caughtUp(), '那几步一直没写成', again);
   return { it, id, again, layers, page, asked, flat, arrive };
 }
 const gate = () => {
@@ -119,7 +114,7 @@ for (const [title, late] of [['先到颜色、后到原图', 'tiles'], ['先到�
     const photo = () => thumb(layers.docs(), { id: 'photo', ...layers.docs().get('layers/photo') });
     // 先到的那一样确实到了，还等着的那一样确实没到，再看。
     const come = () => [Boolean(page.pieces.color()), page.pieces.has(1, [0, 0])];
-    for (const end = Date.now() + 5000; !come().includes(true); await turns(2)) assert.ok(Date.now() < end, '先到的一直没到');
+    await until(() => come().includes(true), '先到的一直没到');
     await turns();
     assert.deepEqual(come(), late === 'tiles' ? [true, false] : [false, true]);
     assert.equal(page.stage.settled(), false);
@@ -208,7 +203,7 @@ test('图在外面换过、看旧版本：各照各的配置，晚到的不会�
   assert.equal(page.space(), 'display-p3');
   page.desk.see(old);
   const wanted = Buffer.from(convert(before, profileOf(ADOBE), P3));
-  for (const end = Date.now() + 5000; !page.pixels().equals(wanted); await turns(2)) assert.ok(Date.now() < end, '旧版本没照旧的那张换');
+  await until(() => page.pixels().equals(wanted), '旧版本没照旧的那张换');
   open(); // 看着旧的时候，新的那张的颜色才到
   await turns();
   await page.settled();

@@ -1,7 +1,7 @@
 // 不开浏览器也能走的图片页面：模块那边是真缓冲层接假图片模块（image-fake.mjs），页面这边是真的图层能力、桌面（desk.ts）、像素（pieces.ts）和舞台（stage.ts），画布是假的。
 // `rounds` 照种子随机地弄：人的八样、助手的改动混着来，每一步都看一格格补出来的和整张重算的一样不一样。
 import assert from 'node:assert/strict';
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createBuffer } from '../../plugin/lib/buffer.mjs';
 import { createComments } from '../../plugin/lib/comments.mjs';
@@ -114,7 +114,7 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
   return {
     desk, stage, pieces, said,
     async settled() {
-      for (const end = Date.now() + 20_000; !stage.settled(); await new Promise(setImmediate)) assert.ok(Date.now() < end, '画面一直没画完');
+      await until(() => stage.settled(), '画面一直没画完');
     },
     pixels: () => Buffer.from(latest(canvas).data),
     /** 屏幕上那张画布开的是哪一种颜色。 */
@@ -127,6 +127,16 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
   };
 }
 export const frame = () => new Promise((done) => setImmediate(() => setImmediate(done)));
+
+/** 等到 `ok()`，每圈先做一遍 `step`。数圈数，不数毫秒：一圈至少读一次盘，机器忙、盘慢时一圈跟着变长。平常几十圈，到了上限就是真的不会来了。 */
+export async function until(ok, what, step = () => {}) {
+  for (let n = 0; !ok(); n += 1) {
+    assert.ok(n < 50_000, what);
+    await step();
+    await stat(import.meta.filename);
+    await frame();
+  }
+}
 
 /* ---- 随机地弄 ---- */
 
@@ -161,12 +171,7 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
   let count = 0;
 
   /** 手上的都写成了，写成的也都从模块那边回来了（这里没接事件流，取一份快照当它到了）。 */
-  async function arrive() {
-    for (const end = Date.now() + 10_000; !layers.caughtUp(); await frame()) {
-      assert.ok(Date.now() < end, '那几步一直没写成');
-      await again();
-    }
-  }
+  const arrive = () => until(() => layers.caughtUp(), '那几步一直没写成', again);
   /** 画出来的 ＝ 从头整张算的 ＝ 写进文件的。 */
   async function right(what) {
     done.push(what);
