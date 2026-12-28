@@ -117,6 +117,8 @@ export interface Draws {
   /** 贴链接：整段文字、正在打的选区，或一张图。 */
   link(on: 'text' | 'typed' | 'image'): Mount;
   stickers(): Mount;
+  /** 「文件」那一层：最近改过的几个，点一个放到板上。 */
+  files(): Mount;
   /** 拿一种新颜色，加进大家共用的。 */
   mix(): Mount;
   /** 一张图的各层；`at` 是指着哪，那里的几层排前面。 */

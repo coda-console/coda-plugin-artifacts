@@ -20,7 +20,7 @@ import { failure, json, readBody } from './service.mjs';
 
 const SAMPLE_NAME = 'sample.board.json';
 const MAX_SESSIONS = 50;
-const RECENT = 3;
+const RECENT = 6; // 白板的「文件」那一层摆六个，左上只取前三个
 
 /**
  * 这个工作目录里在这里打开过、改过的文件，最后动过的在前，最多 `limit` 个。依据是登记（files/<编号>/meta.json）和它的写入时间：

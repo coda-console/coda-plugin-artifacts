@@ -18,7 +18,8 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
-import { mixInk, putSticker } from './act.ts';
+import { mixInk, putFile, putSticker } from './act.ts';
+import { FileList } from './file-list.tsx';
 import { LayerList, LinkBox, MixBox, StickerBox, block } from './blocks.tsx';
 import type { Draws, Point } from './facts.ts';
 import { Looks } from './looks.tsx';
@@ -137,6 +138,10 @@ export function createDraws(chrome: Chrome, touch: boolean): Draws {
           />
         ))(host);
       }),
+    files: () => once('files', () => block(() => <FileList onPick={(path, name) => {
+      went();
+      putFile(path, name);
+    }} />)),
     mix: () => once('mix', () => block(() => <MixBox onAdd={mixInk} />)),
     looks: () => sized((host) => {
       const id = only();

@@ -964,7 +964,7 @@ export const mountChrome: MountChrome = (options) => {
     }
     if (facts.recent.length) {
       parts.push(el(doc, 'h5', 'cc-section', '最近改过的'));
-      for (const one of facts.recent) {
+      for (const one of facts.recent.slice(0, 3)) {
         const node = button(doc, 'cc-b cc-t cc-recent');
         node.setAttribute('data-goto', '');
         node.setAttribute('data-path', one.path);

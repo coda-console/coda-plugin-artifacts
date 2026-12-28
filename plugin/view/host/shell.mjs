@@ -188,6 +188,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     if (!button) return;
     const what = button.getAttribute('data-opens') ?? button.getAttribute('data-id') ?? button.getAttribute('data-action') ?? button.getAttribute('data-goto');
     if (button.closest('.ca-chrome, #ca-bars')) act(`点 ${what}`);
+    if (button.getAttribute('data-opens') === 'files') loadRecent();
     if (button.getAttribute('data-opens') === 'name') {
       loadRecent();
       carry?.ask();

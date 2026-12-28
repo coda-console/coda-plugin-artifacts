@@ -8,6 +8,19 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：人自己放一份文件上白板（样子稿）
+
+底边多一颗「文件」，层里是「最近改过的」最多六个，点一个放到眼前的空处：看得到里面的直接是大卡。iPhone 的 ＋ 里同一颗。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/chrome/file-list.tsx`、`lib/file-href.ts` | 新增：那一层的清单；从白板所在的文件夹指到文件的链接写法。 |
+| `whiteboard-editor/src/chrome/{act,bottom,draws,facts}.ts` | 底边和 ＋ 里的「文件」，点了放卡。 |
+| `whiteboard-editor/src/services/link-size.ts` | 大卡的大小给放卡用。 |
+| `editor-kit/src/chrome/{icons,mount,styles}.ts` | 多一个文件图标；左上「最近改过的」仍只摆三个；＋ 里一排摆得下六颗。 |
+
 ## 2026-12-28：图片编辑器，外框补四处
 
 图片第一步的页面。一张图是一层层叠起来的，画面在页面里现合成，用的是模块写回文件的那份代码（`plugin/lib/image/`，由宿主载入后交来，不打进这个包）。
