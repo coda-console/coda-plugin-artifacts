@@ -5,7 +5,7 @@
  * - 分四档：每边缩 1、2、4、8 倍。最粗的一档整张都要，一直留着：细的没到之前先看它。
  * - 一档一次只问一趟，每趟几块，回来了再照那时最想要的问：画面挪得快，早先想要的多半不用了。
  * - 字的光晕合成时现算（`scene`），这里要的字都不带；光晕的颜色照这张图的色彩空间换过，跟字一起要来，换了颜色、新的没到之前不带。
- * - 色彩配置既不是 sRGB 也不是 P3 的图，换给屏幕看要查的表也从这里要：没到之前什么都不画，免得先偏色再变回来；要不到就照 sRGB。
+ * - 色彩配置既不是 sRGB 也不是 P3 的图，换给屏幕看要查的表也从这里要：没到之前什么都不画，免得先偏色再变回来；要不到就说一句、照 sRGB。
  * - 字和小图换了样，新的没到之前先用手上那份，大小不一样就照比例缩；换了档也先拿别档的缩一下。
  */
 import type { LayersCapability, MadeOne, PictureCanvas, PictureLayer, PixelBlock, ScreenTables } from '@openartifactsai/runtime';
@@ -136,6 +136,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
         if (src === picture.src) again(lane, () => void fetchColor());
         return;
       }
+      if (src === picture.src) failed((error as Error).message);
     }
     lanes.delete(lane);
     waits.delete(lane);

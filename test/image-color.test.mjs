@@ -137,10 +137,11 @@ for (const [title, late] of [['先到颜色、后到原图', 'tiles'], ['先到�
   });
 }
 
-test('写进文件、拿去量的还是文件自己的数；字、调色叠上去以后也对，手按着时也换', async (t) => {
+test('拿去量的还是文件自己的数；叠上字和调色、拖过以后，画的还是整张算好再换的', async (t) => {
   const { page, flat, arrive } = await pageOf(t, { space: 'other', icc: ADOBE });
   const { desk, stage } = page;
   void desk.act({ do: 'add', layer: 'text-1', data: { kind: 'text', name: '字', at: [80, 120], text: { t: '周末', size: 60, weight: 700, color: '#d08040', align: 'left', line: 1.2 } } });
+  void desk.act({ do: 'add', layer: 'tone-1', data: { kind: 'adjust', name: '暖一点', adjust: { type: 'tone', light: 10, contrast: 0, warm: 40, saturation: 0 } } });
   await page.settled();
   desk.attempt('text-1', { at: [120, 160] }, true);
   await turns();
@@ -163,7 +164,7 @@ test('sRGB、Display P3 的图：不问模块，数照贴', async (t) => {
   }
 });
 
-test('认不得的配置、问不出来的：照 sRGB 画，不报错；一时没答的再问；画布开不成 P3 的换成 sRGB', async (t) => {
+test('认不得的配置：照 sRGB 画，不报错；问不出来的也照 sRGB，说一句；一时没答的再问；画布开不成 P3 的换成 sRGB', async (t) => {
   const none = await pageOf(t, { space: 'other' });
   await none.page.settled();
   assert.deepEqual([none.page.space(), none.page.said], ['srgb', []]);
@@ -173,7 +174,7 @@ test('认不得的配置、问不出来的：照 sRGB 画，不报错；一时�
     if (body.do === 'screen') throw new BufferError('invalid', '没有这张图');
   });
   await broken.page.settled();
-  assert.deepEqual([broken.page.space(), broken.page.said], ['srgb', []]);
+  assert.deepEqual([broken.page.space(), broken.page.said], ['srgb', ['没有这张图']]);
   same(broken.page.pixels(), await broken.flat());
 
   let times = 0;

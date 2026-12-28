@@ -269,10 +269,11 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   }
   function tick(): void {
     frame = 0;
-    if (stopped || !docs || !picture || !brush || canvas.width === 0) return;
+    if (stopped || !docs || !picture || canvas.width === 0) return;
     clock += 1;
     const n = levelNow();
     ask(n);
+    if (!brush) return; // 还不知道开哪一种画布，原图先取着
     const list = todo(n);
     const began = performance.now();
     // 手按着：这一帧就得全跟上，隔点算到 24 毫秒里算得完。
@@ -304,10 +305,10 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     }
     soon();
   }
-  /** 照这张图的颜色开画布。开的时候定了就改不了：换颜色就换一张。还不知道的先不动，知道了再叫一次。 */
+  /** 照这张图的颜色开画布。开的时候定了就改不了：换颜色就换一张。还不知道的先不开、不换，知道了再叫一次。 */
   function open(): void {
-    const wanted = pieces.color()?.space ?? space;
-    if (brush && wanted === space) return;
+    const wanted = pieces.color()?.space;
+    if (!wanted || (brush && wanted === space)) return;
     space = wanted;
     if (brush) {
       const fresh = canvas.cloneNode(false) as HTMLCanvasElement;

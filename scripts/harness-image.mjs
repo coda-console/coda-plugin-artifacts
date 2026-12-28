@@ -1413,7 +1413,7 @@ const STEPS = [
     },
   },
   {
-    id: 'color', title: '带 Adobe RGB 这类配置的图：屏幕上和系统自己换出来的一样，图层的小图也是；存的、量的还是文件自己的数',
+    id: 'color', title: '带 Adobe RGB 这类配置的图：屏幕上和系统自己换出来的一样，图层的小图也是；量出来的还是文件自己的数',
     async run() {
       const own = option('photo') && headOf(PHOTO).space === 'other';
       const name = `相机的${own ? EXT : '.png'}`, bytes = own ? PHOTO : await adobeOf(png(patches()));
@@ -1431,6 +1431,11 @@ const STEPS = [
       await run("(document.querySelectorAll('.ruler').forEach((one) => one.remove()), null)");
       await sleep(100);
 
+      if (!own) {
+        const { decodePng } = await import('../vendor/open-artifacts/packages/image-editor/src/png.ts'), { w, data } = await decodePng(bytes);
+        const part = Array.from({ length: 60 }, (_, y) => [...data.subarray(((200 + y) * w + 200) * 4, ((200 + y) * w + 260) * 4)]).flat();
+        assert.equal(await patchOf([200, 200]), part.join());
+      }
       const wanted = await srgbOf(bytes), seen = await screenNow();
       await writeFile(join(SHOTS, '颜色.png'), await page.shot());
       // 一半挑平的（里面的数差不多），一半挑艳的，颜色尽量各不一样；sRGB 装不下的、图被压着的地方不挑。
