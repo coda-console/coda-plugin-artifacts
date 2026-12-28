@@ -7,8 +7,8 @@
 import { alignmentUnits, withoutLockedIds } from '@openartifactsai/whiteboard-core';
 import type { Act, BarItem, Groups, Opener, Selection } from '@openartifactsai/editor-kit/chrome';
 import { barLook, whatIs, type Facts, type Hands, type Look } from './facts.ts';
-import { BACKWARD, CELLS, CROP, FORWARD, HIDE, LAYERS, LINE, LOOK, OPEN, UNGROUP } from './icons.ts';
-import { canTidy, grouping, looseArrows, moreRows } from './menus.ts';
+import { BACKWARD, CELLS, CROP, FORWARD, HIDE, LAYERS, LINE, LOOK, LOOK_INSIDE, OPEN, SHRINK, UNGROUP } from './icons.ts';
+import { canTidy, cardAct, grouping, looseArrows, moreRows } from './menus.ts';
 import { arrowRows, cellRows, colors, edgeRows, keysLabel, listAct, markActs, textAlignChoice, textRows, worded } from './rows.ts';
 
 const list = (...items: (BarItem | undefined | false)[]): BarItem[] => items.filter((item): item is BarItem => item !== undefined && item !== false);
@@ -85,9 +85,11 @@ function toolsOf(facts: Facts, look: Look, hands: Hands): Groups {
   if (look.locked) return [list(open, unlock)];
 
   const align = worded(look);
+  const card = cardAct(facts, look, hands);
   return [
     list(
       open,
+      card && { ...card, icon: card.id === 'look-inside' ? LOOK_INSIDE : SHRINK, text: true },
       color,
       text,
       line,

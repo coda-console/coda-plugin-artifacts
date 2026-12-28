@@ -8,6 +8,32 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：链接卡能拉大（数据这一层）
+
+指着工作目录里文件的链接卡可以带 `w`、`h`，带上就是大卡（看得到里面的文件，里面怎么画另记）。两个要一起有，宽 240 到 1600、高 160 到 1600；大卡能缩放、不能转。撤销采纳时，宽或高后来被改过就两个都不退。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/schema.ts` | `LinkElement` 加可选的 `w`、`h`；加 `BIG_LINK_LIMITS`、`isBigLink`、`linkSize`；`isRotatableElement` 改成看元素。 |
+| `whiteboard-core/src/normalize.ts` | `w`、`h` 两个一起收或一起不要，取整、夹进范围；不是文件链接的不收。 |
+| `whiteboard-core/src/{geometry,selection}.ts` | 框按 `linkSize`；加 `isResizableElement`，大卡能缩放、夹在范围里。 |
+| `whiteboard-core/src/history/board-diff.ts` | `withoutLaterChanges` 里链接卡的 `w`、`h` 当一对。 |
+| `whiteboard-core/src/reading-order.ts` | 类型跟上：链接卡的 `w`、`h` 可以没有。 |
+| `whiteboard-editor/src/selection/transform.ts` | 缩放手柄问 `isResizableElement`。 |
+| `whiteboard-editor/src/elements/describe.ts` | 大卡读作「看得到里面的文件」。 |
+| `whiteboard-editor/src/services/link-size.ts`（新增） | `lookInside`、`shrinkCard`，各是一步撤销。 |
+
+大卡单击只选中；双击、回车先问卡片自己接不接，不接才打开链接。小卡照旧单击就开。指着画得出里面的文件的小卡，选中条和右键多一颗「看里面」，大卡多一颗「收成小卡」；只读、看旧版本、锁着时没有这两颗。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts` | 加 `openCard`：大卡先问 `enterCard`，不接的走 `openLink`。 |
+| `whiteboard-editor/src/tools/select.ts`、`services/keyboard.ts` | 双击、回车打开链接卡改走 `openCard`。 |
+| `whiteboard-editor/src/chrome/{facts,read,menus,selection,act,icons}.ts` | 快照里加 `card`；两颗钮和它们发的 `look-inside`、`shrink-card`。 |
+| `whiteboard-editor/src/services/file-card.stand-in.ts` | 新增：画卡片里面的那个模块写好以前顶着的两样，接上以后删。 |
+
 ## 2026-12-28：文档的排版和净化拆出来
 
 白板上要放得下一份排好的文档，所以把预览里「Markdown 排成页面、按白名单净化」那一段挪到 editor-kit，文档编辑器改成用它，画出来的一字不变。

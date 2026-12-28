@@ -61,6 +61,8 @@ export interface Facts {
   say: boolean;
   /** 右键的粘贴为什么用不了；用得了是 null。 */
   noPaste: string | null;
+  /** 选中的那张链接卡能换成什么样：拉大看里面，或收成小卡；别的是 null。 */
+  card: 'look-inside' | 'shrink-card' | null;
 }
 
 /** 点了要办的一件事。 */
@@ -100,6 +102,7 @@ export type Do =
   | { do: 'crop'; id: ElementId }
   | { do: 'open-link'; href: string }
   | { do: 'copy-link'; id: ElementId }
+  | { do: 'look-inside' | 'shrink-card'; id: ElementId }
   | { do: 'tidy' | 'group' | 'ungroup' | 'duplicate' | 'delete' | 'lock' | 'cut' | 'copy' | 'zoom-selection' | 'panel' }
   // 整块
   | { do: 'paste'; at: Point | null }

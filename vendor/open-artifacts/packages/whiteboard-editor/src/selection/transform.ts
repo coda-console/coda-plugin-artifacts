@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。大链接卡有缩放手柄。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The gestures the selection overlay's handles start: resizing (per-type
  * aspect rules, turned boxes, snapping edges to neighbours), turning,
@@ -11,7 +11,7 @@
 
 import {
   ARROW_LEG_GRAB_PX,
-  ELEMENT_KIND_AFFORDANCES,
+  isResizableElement,
   MAX_ELEMENT_SIZE,
   applyResizeDrag,
   bendsForDraggedSegment,
@@ -108,7 +108,7 @@ const ASPECT_TYPES: ReadonlySet<BoardElement['type']> = new Set(['sticker', 'ima
  */
 export function resizeHandlesFor(elements: readonly BoardElement[]): readonly HandleName[] {
   const boxes = elements.filter((element) => element.type !== 'arrow');
-  if (boxes.length === 0 || boxes.some((element) => !ELEMENT_KIND_AFFORDANCES[element.type].resizes)) return [];
+  if (boxes.length === 0 || boxes.some((element) => !isResizableElement(element))) return [];
   if (boxes.length === 1 && (boxes[0]!.type === 'text' || boxes[0]!.type === 'table')) return SIDES_X;
   if (boxes.every((element) => ASPECT_TYPES.has(element.type))) return CORNERS;
   return ALL_HANDLES;

@@ -5,12 +5,13 @@
 
 import { isApplePlatform, wheelZooms } from '@openartifactsai/editor-kit';
 import type { Watched } from '@openartifactsai/editor-kit/chrome';
-import { isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
+import { isBigLink, isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
 import { restylable } from '../export/drawn-svg.ts';
 import { boardComments } from '../collab/comments.ts';
 import { linksInText, isRichTextItem, profileOf } from '../elements/mark-across.ts';
 import { useInteraction } from '../selection/store.ts';
 import { canEditBoard } from '../services/actions.ts';
+import { canLookInside } from '../services/file-card.stand-in.ts';
 import { menuPasteRefusal } from '../services/clipboard.ts';
 import { layerActionRefusals, layeredDrawing, pickedDrawingLayer } from '../services/drawing-layers.ts';
 import { titledSections } from '../services/navigation.ts';
@@ -74,6 +75,7 @@ export function readFacts(touch: boolean): Facts {
     letterKeys, wheelZooms: wheelZooms(), animateLines,
     panel: one !== undefined && panelOf(one.id) !== null,
     say: boardComments.canComment() && !lookingBack(),
+    card: one?.type !== 'link' ? null : isBigLink(one) ? 'shrink-card' : canLookInside(one) ? 'look-inside' : null,
   };
 }
 
