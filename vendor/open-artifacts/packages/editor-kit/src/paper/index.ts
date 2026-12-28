@@ -11,10 +11,10 @@
  * 照样去掉；用完就从页面上拿掉。
  */
 import DOMPurify, { type Config } from 'dompurify';
-import MarkdownIt from 'markdown-it';
 import { describeLink, followLink, parseLink } from '@openartifactsai/protocol/link-target';
 import type { TextRange } from '@openartifactsai/runtime';
 import { frontMatterEnd } from './front-matter.ts';
+import { IMAGE_WORDS, INLINE_IMAGE, paperReader } from './reader.ts';
 
 const TAGS = [
   'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'dd', 'del', 'details', 'div', 'dl', 'dt', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre',
@@ -23,11 +23,7 @@ const TAGS = [
 const ATTRIBUTES = ['href', 'src', 'alt', 'title', 'align', 'colspan', 'rowspan', 'start', 'reversed', 'open', 'width', 'height'];
 const CONFIG: Config = { ALLOWED_TAGS: TAGS, ALLOWED_ATTR: ATTRIBUTES, ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false, RETURN_DOM_FRAGMENT: true };
 
-const INLINE_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|avif|svg\+xml)[;,]/i;
-
-const renderer = new MarkdownIt({ html: true, linkify: false });
-// markdown-it 自己也挡一道地址；这里放宽到内嵌图片，留不留由下面统一定。
-renderer.validateLink = (url) => !/^\s*(?:javascript|vbscript|file):/i.test(url);
+const renderer = paperReader();
 
 const LINES = 'data-md-lines';
 const word = (): string => Array.from(crypto.getRandomValues(new Uint32Array(3)), (n) => n.toString(36)).join('');
@@ -122,7 +118,7 @@ export function drawPaper(text: string, dir?: string, from = frontMatterEnd(text
   for (const image of fragment.querySelectorAll('img:not([src])')) {
     const words = document.createElement('span');
     words.className = 'md-image';
-    words.textContent = image.getAttribute('alt') || '图片';
+    words.textContent = image.getAttribute('alt') || IMAGE_WORDS;
     image.replaceWith(words);
   }
   links(fragment, dir);

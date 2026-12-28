@@ -8,6 +8,20 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：文档卡和整篇文档认同一份标题
+
+白板上的文档卡和打开的整篇，原来各认各的标题：数字开头加下划线、两行合成的、HTML 写的，`#…` 指到的不是同一处。现在只有一份规则。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/paper/headings.ts` | 新增：`headingsOf` 说每个标题在第几行、几级、叫什么、在不在最外层，`placeOf` 说 `#…` 指哪一处、这一节到哪为止。只认块，标题那几行才读里面的字。模块也问它（打包成 `plugin/lib/oa/md-headings.mjs`，指着标题时才载入）。 |
+| `editor-kit/src/paper/reader.ts` | 新增：markdown-it 照什么选项读，排版和找标题共用。 |
+| `editor-kit/src/paper/index.ts`、`package.json` | 改成引它；导出 `./paper/headings`。 |
+| `markdown-editor/src/preview.ts` | `lineOfPlace` 问 `placeOf`，不再为了找标题把整篇画一遍。写着行号、却没有那一行的，按标题找（`#2024`）。 |
+| `protocol/src/link-target.ts` | 重名标题编号记着数到几了，不每次从 1 找起；编出来的一样。 |
+
 ## 2026-12-28：白板卡里画出那块白板
 
 指着白板文件的大卡，里面原来是首页那张缩略图，只有色块和灰条。现在按内容画到画布上，字、表格、记号、箭头、图片都在，和编辑器里同一套排版。首页缩略图不动。

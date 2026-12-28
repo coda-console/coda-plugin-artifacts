@@ -4,25 +4,15 @@
  * 每一块在源码里是哪一段由 paper 给，块里面再按差异对到字：批注的标记、选字新开、来回切换时停在原处都靠它。
  */
 import { drawPaper, type Block } from '@openartifactsai/editor-kit/paper';
-import { fragmentLine, fragmentSlug, headingIds } from '@openartifactsai/protocol/link-target';
+import { placeOf } from '@openartifactsai/editor-kit/paper/headings';
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import type { ChangeDesc } from '@codemirror/state';
 import { blockMark, type BlockMark } from './block-mark.ts';
 import { placesOf } from './find.ts';
 import { FOUND_AT, railIn, type Box, type Sheet, type Where } from './sheet.ts';
 
-/** `#…` 指的那一处在正文第几行（从 1 起）：`#L12` 是第 12 行，别的按标题找；没有回答 undefined。 */
-export function lineOfPlace(text: string, place: string): number | undefined {
-  const line = fragmentLine(place);
-  if (line !== undefined) return line <= text.split('\n').length ? line : undefined;
-  const slug = fragmentSlug(place);
-  if (slug === '') return undefined;
-  const { fragment, blocks } = drawPaper(text);
-  const headings = [...fragment.querySelectorAll('h1, h2, h3, h4, h5, h6')];
-  const at = headingIds(headings.map((heading) => heading.textContent ?? '')).indexOf(slug);
-  const block = at < 0 ? undefined : blocks.findLast((one) => one.element.contains(headings[at]!));
-  return block && text.slice(0, block.from).split('\n').length;
-}
+/** `#…` 指的那一处在正文第几行（从 1 起）；没有回答 undefined。白板上的文档卡问的是同一个函数。 */
+export const lineOfPlace = (text: string, place: string): number | undefined => placeOf(text, place)?.line;
 
 /** 一块里的字：画出来的每个文本节点从第几个字起，和源码那一段怎么对。 */
 export interface Words {

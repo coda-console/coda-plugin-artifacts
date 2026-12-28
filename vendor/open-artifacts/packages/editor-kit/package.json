@@ -26,6 +26,7 @@
     "./frame/pins": "./src/frame/inside-pins.ts",
     "./frame.css": "./src/frame/frame.css",
     "./paper": "./src/paper/index.ts",
+    "./paper/headings": "./src/paper/headings.ts",
     "./paper/front-matter": "./src/paper/front-matter.ts",
     "./paper/content.css": "./src/paper/content.css",
     "./paper/paper.css": "./src/paper/paper.css",
