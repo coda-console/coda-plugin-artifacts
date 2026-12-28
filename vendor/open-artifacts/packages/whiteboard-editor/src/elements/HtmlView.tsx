@@ -27,7 +27,7 @@ import { shownVersion } from '../state/shown-board.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { editTextActionLabel } from './describe.ts';
-import { embedKeyboardStopMessage, embedStopFor, focusBoardHome, registerEmbedFrame, runEmbedAgain, stopEmbed, useEmbedStops } from './embed-control.ts';
+import { embedIsLive, embedKeyboardStopMessage, embedStopFor, focusBoardHome, registerEmbedFrame, runEmbedAgain, stopEmbed, useEmbedStops } from './embed-control.ts';
 import { embedState } from './embed-state.ts';
 import { useItemProps } from './item.tsx';
 import { rotationStyle, type ViewStyle } from './style.ts';
@@ -47,10 +47,7 @@ const selectedAlone = (id: HtmlElement['id']): boolean => {
 
 /** What an embed is to the board's keyboard. */
 export const keyboardOf = (id: HtmlElement['id']): KeyboardHost => ({
-  live() {
-    const tool = useTool.getState();
-    return selectedAlone(id) && effectiveTool(tool) === 'select' && !tool.commentMode;
-  },
+  live: () => embedIsLive(id),
   home: focusBoardHome,
   left(byKey) {
     if (!byKey && selectedAlone(id)) useSelection.getState().clear();

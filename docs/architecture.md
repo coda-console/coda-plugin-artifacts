@@ -170,6 +170,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `files/<编号>/blobs/<sha256>` | 记录和快照里不小于 4 KiB 的字符串 | 原子写，先落盘再引用 |
 | `files/<编号>/comments.json` | 批注线程 `{ rev, threads }` | 原子写 |
 | `files/<编号>/deliveries.jsonl` | 投递记录，一次投递一行 | JSONL 追加 |
+| `files/<编号>/letters/<信的编号>.json` | 当场叫会话的信：聊天里那条的字、调用编号、附注（[module-api.md](module-api.md) 第 10 节「当场开始」） | 原子写，落了盘才叫；读不出来当没有 |
 | `files/<编号>/runtime.json` | 每个会话的依据（最近读全、或核对过依据后写成的版本）和听到过的最后一次采纳 | 原子写；写不进只留警告；不存在、坏了、读不出来都当没有记录（改已有内容要先重读） |
 | `files/<编号>/proposals.json` | 可调面板 `{ v, rev, proposals }`，挂在批注上，批注删了跟着删；采纳不在这里，读的时候从版本记录推（[module-api.md](module-api.md) 第 15 节） | 原子写 |
 | `files/<编号>/seen.json` | 读取位置：每个读者（助手会话、视图）上次被告知到哪个版本，读到结构不对的当没有（[module-api.md](module-api.md) 第 13 节） | 原子写，同一文件的读改写串行；读不因它写盘 |
@@ -302,6 +303,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），把各自的许可原文放进 `plugin/view/licenses/`；那里的 `README.md` 列出包、版本、许可、进了哪几个目录、原文在哪。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制到 `plugin/view/licenses/` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
   - HTML 解析器 [parse5](https://github.com/inikulin/parse5)（MIT）和它用的 `entities`（BSD-2-Clause）打成一个文件 `plugin/lib/parse5/parse5.mjs`，没有改过代码。包、版本、许可列在同目录的 `README.md`，原文在 `licenses/`。
+  - 模块认 Markdown 标题的那一份 `plugin/lib/oa/md-headings.mjs` 内含 markdown-it 和它的五个小库（MIT，`entities` 是 BSD-2-Clause），只压缩过。包、版本、许可写在文件开头，原文是同目录的 `<包名>__LICENSE`，由构建按真正进了产物的包放。
   - 运行时依赖不进仓库、不进 npm 包，装插件时从 npm 官方源装，许可原文在各包里：`@napi-rs/canvas` 1.2.1（MIT）、`jpeg-js` 0.4.4（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc` 6.0.0（OFL-1.1）。
 - **构建**：`node scripts/build-editor.mjs` 出四个编辑器，`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
   - 四个编辑器一次打包（`build/bundle.mjs`），都用到的 JS 只出一份，放 `plugin/view/shared/`；先打开一种再换到别的，那几块不再取。每份样式还是只有自己包里用到的类名（`ui/src/styles.css` 的 `source(none)`），打包时另外单独出一遍来比，差一个字节就失败；样式由各编辑器的入口引，不由共用的包引，不然换编辑器时开关不了它。加一个编辑器：`scripts/build-editor.mjs` 的 `EDITORS` 里加一行。

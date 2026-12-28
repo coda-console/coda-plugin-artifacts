@@ -92,7 +92,7 @@ export const htmlFormat = Object.freeze({
     headBytes: HEAD_BYTES,
     titleOf: titleOfHead,
   },
-  labels: { file: FILE, entity: '元素', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
+  labels: { file: FILE, whole: '整个网页', entity: '元素', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
   ...plain,
   faceBytes: () => ({ limit: MAX_PAGE_BYTES }),
   async face({ text }) {

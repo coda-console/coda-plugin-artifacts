@@ -4,7 +4,8 @@
  *
  * - 看得见的卡片来排（{@link Slots.offer}），满 READY_MS 才算数：扫过去的不起跑。有空位就发，离屏幕中间近的先；没空位等着，不抢正在跑的。
  * - 人点了「换它跑」（{@link Slots.run}）：先收回最久没点过的那一张，马上给它。
- * - 上次跑死过的、跑着被停掉的不再自动发，等人点；内容换了就又算新的。
+ * - 上次跑死过的、跑着被停掉的不再自动发，等人点；内容换了就又算新的。停没停着记在 `embed-control.ts`，
+ *   这里不另存：卡片离开画面再回来重新来排时，由它带着来。
  * - 人点「仍要运行」给的许可只管那一份内容的一次起跑：起跑时用掉（{@link Slots.spend}），换了内容、名额没了就作废。
  * - 只管文件大卡，板上原来的网页卡片（`html` 元素）不算。
  *
@@ -18,8 +19,8 @@ import type { StartClock } from '@openartifactsai/editor-kit/frame/start';
 export const READY_MS = 150;
 
 export interface Slots {
-  /** 这张卡有东西可跑，`key` 认是哪一份内容。换了内容再叫一次，名额还在。 */
-  offer(id: ElementId, key: string): void;
+  /** 这张卡有东西可跑，`key` 认是哪一份内容。换了内容再叫一次，名额还在。`refused`：这一份现在停着，来排也只等人点，不发、已有的收回。 */
+  offer(id: ElementId, key: string, refused?: boolean): void;
   /** 走了，或没东西可跑了。 */
   withdraw(id: ElementId): void;
   /** 人点到了它。 */
@@ -73,15 +74,17 @@ export function createSlots({ most, far, clock, tell }: { most: number; far: (id
     return next.length > 0;
   };
   return {
-    offer(id, key) {
+    offer(id, key, refused = false) {
       const old = cards.get(id);
       if (old) {
         if (old.key === key) return;
-        Object.assign(old, { key, refused: false, forced: false });
-        if (fill()) say();
+        const loses = refused && old.runs;
+        if (loses) take(old);
+        Object.assign(old, { key, refused, forced: false });
+        if (fill() || loses) say();
         return;
       }
-      const card: Card = { key, ready: false, timer: null, refused: false, runs: false, forced: false, touched: 0, given: 0 };
+      const card: Card = { key, ready: false, timer: null, refused, runs: false, forced: false, touched: 0, given: 0 };
       card.timer = clock.setTimeout(() => {
         card.timer = null;
         card.ready = true;

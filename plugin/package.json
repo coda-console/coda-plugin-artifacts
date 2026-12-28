@@ -9,7 +9,7 @@
   "license": "MIT",
   "repository": { "type": "git", "url": "https://github.com/coda-console/coda-plugin-artifacts.git", "directory": "plugin" },
   "publishConfig": { "access": "public" },
-  "files": ["main.mjs", "lib", "view", "skills", "icons/coda-artifacts.pdf", "fixtures/sample.board.json", "README.md", "npm-shrinkwrap.json"],
+  "files": ["main.mjs", "lib", "view", "skills", "icons/coda-artifacts.pdf", "fixtures/sample.board.json", "README.md", "npm-shrinkwrap.json", ".coda"],
   "type": "module",
   "engines": { "coda": 106 },
   "dependencies": { "@fontsource-variable/noto-sans-sc": "6.0.0", "@napi-rs/canvas": "1.2.1", "jpeg-js": "0.4.4" },
@@ -19,6 +19,7 @@
   },
   "main": "main.mjs",
   "uses": { "coda/thread@1": ["read", "workspace"] },
+  "optionalUses": { "coda/thread@1": ["workflows"], "coda/workflow@1": ["run"] },
   "contributes": {
     "views": [
       { "id": "board", "title": "Artifacts", "entry": "view/index.html", "in": ["side"], "icon": "square.stack", "frame": "canvas" },
@@ -58,7 +59,7 @@
         },
         "operations": {
           "read": {
-            "description": "读由部件拼成的文件（白板的元素）：每件一行摘要和 hash；给 ids 另回全文。改删时拿 hash 作 ifMatch。",
+            "description": "读由部件拼成的文件（白板的元素）：每件一行摘要和 hash（作 ifMatch）；给 ids 另回全文。",
             "input": {
               "type": "object",
               "properties": {
@@ -72,7 +73,7 @@
             "safe": true
           },
           "write": {
-            "description": "改部件，整批全成或全不成。path 照技能写；set 用 data，update 用 patch。改删带读到的 hash 作 ifMatch，对不上回 conflicts；读后别人改过回 stale，重读再写。item 填条目编号。",
+            "description": "改部件，全成或全不成。path 照技能写；set 用 data，update 用 patch。改删带读到的 hash 作 ifMatch，对不上回 conflicts；别人改过回 stale，重读再写。item 填条目编号。",
             "input": {
               "type": "object",
               "properties": {
@@ -103,7 +104,7 @@
             "result": { "type": "object" }
           },
           "threads": {
-            "description": "列批注线程，status 默认 open；给 thread（线程或条目编号）读那一条的全文。",
+            "description": "列批注线程，status 默认 open；给 thread（线程或条目编号）读一条全文。消息末尾有 [Coda Artifacts 批注 编号] 先拿它读。",
             "input": {
               "type": "object",
               "properties": {
@@ -143,7 +144,7 @@
             "result": { "type": "object" }
           },
           "versions": {
-            "description": "列版本，新的在前；不给 file 列本会话改过的全部文件。给 version（连 file）读那一版的摘要，full 给全文。",
+            "description": "列版本；不给 file 列本会话改过的文件。给 version（连 file）读那版摘要，full 给全文。",
             "input": {
               "type": "object",
               "properties": {
@@ -173,7 +174,7 @@
             "safe": true
           },
           "restore": {
-            "description": "恢复到某版（新改动）。current 填 versions 的现版本号，已变过则不恢复。",
+            "description": "恢复到某版（新改动）。current 填 versions 的现版本号，已变则不恢复。",
             "input": {
               "type": "object",
               "properties": {

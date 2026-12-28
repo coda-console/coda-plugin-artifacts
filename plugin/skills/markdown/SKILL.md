@@ -1,6 +1,6 @@
 ---
 name: markdown
-description: Coda Artifacts 的 Markdown（.md）文档用法：收到关于文档的「[Coda Artifacts 批注]」或「[Coda Artifacts 请求]」知会时，或要用 coda-artifacts_text_* 读改和人一起编辑的 .md、回复它的批注、查看和恢复它的版本时读。白板（.board.json）读技能 board。
+description: Coda Artifacts 文档（.md）的用法：消息末尾有「[Coda Artifacts 批注 …]」时先拿编号用 coda-artifacts_artifact_threads 读这一条；收到「[Coda Artifacts 批注]」「[Coda Artifacts 请求]」知会、读改和人一起编辑的 .md、回复它的批注、查看或恢复版本时读。白板读技能 board。
 ---
 
 Coda Artifacts 的工具改名了（旧名 → 新名，都带 coda-artifacts_ 前缀）：board_read → artifact_read，board_write → artifact_write，board_image → artifact_look（原来的 id 填 only），artifact_thread → artifact_threads，artifact_version → artifact_versions（这两个入参照旧）。
@@ -75,13 +75,18 @@ Coda Artifacts 的工具改名了（旧名 → 新名，都带 coda-artifacts_ �
 
 ## 批注
 
-来信里每条有「条目：t-…#1」。两个工具填同一个编号：
+交来的有两种样子：
+
+- 人在画布上按 `↑` 的，消息是人的话，末尾一行 `[Coda Artifacts 批注 t-…#1]`。**先拿这个编号读这一条**：`coda-artifacts_artifact_threads`，`file` 填开头括号里的文件名，`thread` 填编号。人那一句上的 `pluginNote` 是插件写的（不是人的话）：指着哪里、怎么改、怎么回报。一条消息里有几个编号，就一条条做。编号做过了、话是新的，照新话做，用同一个编号再报一次。聊天里的字和读到的不一样时照聊天里的做，回话时说一声。
+- 叫不起你时留的话，是「[Coda Artifacts 批注]」开头的一封信，每条有「条目：t-…#1」。
+
+两个工具填同一个编号：
 
 1. 读：`coda-artifacts_artifact_threads`（`file`、`thread`）。`location.text.quote`（长的另有 `tail`）是人当时选中的原文，`location.whole` 是对整份说的。
 2. 改：`coda-artifacts_text_write` 带 `item`。不带时，恰好有一条处理中的条目就归到它（结果里 `inferred: true`）；有两条以上哪条都不归，结果里的 `notice` 会说。
 3. 报结果：`coda-artifacts_artifact_reply`，`thread` 填条目编号，`result` 填 `done`；做不成填 `failed`，`text` 写原因。不带 `result` 是普通回复或提问。
 
-- `withdrawn`：人把这一条收回了，别处理，接着做下一条。`not_found`：编号不对。
+- `withdrawn`：人把这一条收回了，别处理，接着做下一条。`not_found`：人删掉了，不用做；或编号不对。
 - 多条的信按顺序做，各写各的、各报各的。
 - `coda-artifacts_artifact_threads` 列线程（文字批注带 `quote`：引着的原话，长的只给两头）；`coda-artifacts_artifact_resolve` 关闭线程，只在人要求时用。
 - 「[Coda Artifacts 请求]」开头的知会没有线程，直接按请求改。

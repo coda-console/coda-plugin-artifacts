@@ -3,8 +3,8 @@
 // { rev, threads, rounds?, queue?, writers?, reached?, followed? }：
 // - rev：非负整数，每改一次加一；
 // - threads：有 id（字符串）和 messages（数组）的对象的数组（线程内部的字段由 comments.mjs 管，这里不逐个校验）；
-// - rounds：线程编号 → 轮次的数组，轮次从小到大、不重复。一轮：{ round（正整数）, base（整数或 null）, letters（至少一封）, end（null 或结束的标记）}。
-//   一封信：{ letter, from, to, at } 都是字符串；
+// - rounds：线程编号 → 轮次的数组，轮次从小到大、不重复。一轮：{ round（正整数）, base（整数或 null）, letters（至少一封）, end（null 或结束的标记）, read?（字符串：收信的会话头一次读到它的时刻）}。
+//   一封信：{ letter, from, to, at } 都是字符串，另有 how?（'start' 当场叫的，'tell' 留的话）；
 //   结束的标记：{ state: done | failed | withdrawn, at（字符串）, reason（字符串或 null）, inferred（布尔）}，withdrawn 另有 by（非空字符串：谁撤回的），done、failed 没有 by；
 // - queue：待交队列，按顺序，[{ id（非空字符串：队列项的编号，q- 加 12 位十六进制，不重复）, thread（非空字符串）, by（非空字符串：谁放进队列的）, at }]，同一个线程至多一项；
 //   交出时按 id 认「出发时选中的那一项」：投递期间同一个线程被移出再放回，是另一项（另一个 id），不会被旧的交出带走；
@@ -20,11 +20,15 @@ const filled = (value) => typeof value === 'string' && value !== '';
 /** 结束的标记里 state 的取值。 */
 export const END_STATES = Object.freeze(['done', 'failed', 'withdrawn']);
 
-const letterOk = (one) => isObject(one) && ['letter', 'from', 'to', 'at'].every((key) => text(one[key]));
+/** 一封信是怎么交的。 */
+const HOWS = ['start', 'tell'];
+
+const letterOk = (one) => isObject(one) && ['letter', 'from', 'to', 'at'].every((key) => text(one[key])) && (one.how === undefined || HOWS.includes(one.how));
 const endOk = (one) => isObject(one) && END_STATES.includes(one.state) && text(one.at) && (one.reason === null || text(one.reason)) && typeof one.inferred === 'boolean'
   && (one.state === 'withdrawn' ? filled(one.by) : one.by === undefined);
 const roundOk = (one) => isObject(one) && Number.isInteger(one.round) && one.round > 0 && (one.base === null || Number.isInteger(one.base))
-  && Array.isArray(one.letters) && one.letters.length > 0 && one.letters.every(letterOk) && (one.end === null || endOk(one.end));
+  && Array.isArray(one.letters) && one.letters.length > 0 && one.letters.every(letterOk) && (one.end === null || endOk(one.end))
+  && (one.read === undefined || text(one.read));
 // 轮次从小到大、不重复：「最后一轮就是当前的一轮」「新一轮的编号」都靠它。
 const listOk = (rounds) => Array.isArray(rounds) && rounds.every(roundOk) && rounds.every((one, n) => n === 0 || one.round > rounds[n - 1].round);
 const queueOk = (queue) => Array.isArray(queue) && queue.every((one) => isObject(one) && filled(one.id) && filled(one.thread) && filled(one.by) && text(one.at))

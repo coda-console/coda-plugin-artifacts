@@ -8,6 +8,15 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：交给助手，照实写它什么时候开始
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts`、`editor-kit/src/{agent.ts,collab/comments.ts,collab/talk.ts}`、`whiteboard-editor/src/collab/{ideas.ts,CommentPins.tsx}` | 交给助手以后写什么照这一次的结果：`CommentAgentState` 多一个可选的 `how`，当场叫到了写「交给它了」，只留了话写「它下一轮会读到」；没说的才看 `wakesIdle`。没有线程的请求一律是它下一轮读到。 |
+| `editor-kit/src/collab/{comments.ts,CommentViews.tsx}` | 当场叫到、那条的气泡又开着时，不再弹提示：气泡那一行已经写着「交给它了」。那一行标成 `role="status"`，先空着进来、下一帧再有字，读屏才念；没叫到的、几条一起交的照旧弹。 |
+| `editor-kit/src/collab/{talk.ts,comments.ts,CommentViews.tsx}` | 等着的时候写「正在交给它…」，不摆一颗灰的按钮：`writing` 里的 `send` 改成一条一个（`send:<线程>`），只有正在交的那一条这样写，别的照样能点。没交成的提示：宿主的错带 `noEcho` 时标题写「没听到回音」，别的仍是「没有交给…」。 |
+| `editor-kit/src/collab/{CommentViews,TuneBlock}.tsx`、`tune/body.ts` | 现成答法底下那句、面板请重做和还没有面板时那一句，同样照当场叫不叫得到来写。 |
+
 ## 2026-12-28：文档的预览直接画出 Mermaid 图
 
 正文里写成 ```` ```mermaid ```` 的几段，预览里画成图；点图上的一格等于选中它在源码里的那几个字，能对着它写批注。写错了留着源码，说第几行哪里不对。
@@ -18,7 +27,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/paper/figures.ts` | 新增：正文里的图：哪几段是、画好了换上、记着上一张、点一格、描一圈。 |
+| `editor-kit/src/paper/figures.ts` | 新增：正文里的图：哪几段是、画好了换上、记着上一张、点一格、描一圈。源码换成图时，点中的、找字停着的、引着的那一格横着露出来，还在原来那个高度。 |
 | `editor-kit/src/paper/rounds.ts` | 新增：一轮一轮地画，先后、等人停手、画之前记一笔（用 `frame/start.ts` 的起跑）；有卡过的就一张一张分开问。 |
 | `editor-kit/src/paper/{drawers,shelf}.ts` | 新增：一种画法要给什么（只有类型）；画好的放在哪、按什么认。 |
 | `editor-kit/src/face/figures.ts` | 新增：白板的文档大卡里的图。先缩到字 6 像素，再放不下露着头一格。 |
@@ -28,7 +37,35 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/paper/mermaid/{index,scan,cells,say}.ts` | 新增：载入 Mermaid、画前画后各拦一道；源码里每一格是哪几个字；和画出来的对上；写错了说哪一行。 |
 | `editor-kit/src/paper/index.ts`、`content.css` | 块多一个 `fence`：围栏的语言、内容、里面第几个字在文档的哪里；会画成图的外面包一层。图和描边的样子。 |
 | `editor-kit/package.json` | 导出 `./paper/figures`。 |
-| `markdown-editor/src/{preview,document,old-view,effect,tune,tuning,preview-marks,main}.ts(x)` | 预览、旧版本、看效果都画图；点一格新开批注、找字、滚到哪、复制都认图上的格子；接上视图的 `starts` 能力。 |
+| `markdown-editor/src/{preview,document,old-view,effect,tune,tuning,preview-marks,main}.ts(x)` | 预览、旧版本、看效果都画图；点一格新开批注、找字、滚到哪、复制都认图上的格子；源码还露着时搜到的、选中的字，图换上以后圈在格子上；接上视图的 `starts` 能力。 |
+
+## 2026-12-29：文档卡和整篇文档认同一份标题
+
+白板上的文档卡和打开的整篇，原来各认各的标题：数字开头加下划线、两行合成的、HTML 写的，`#…` 指到的不是同一处。现在只有一份规则。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/paper/headings.ts` | 新增：`headingsOf` 说每个标题在第几行、几级、叫什么、在不在最外层，`placeOf` 说 `#…` 指哪一处、这一节到哪为止（至少有标题自己那一行）。HTML 标签照浏览器分属性的规矩读一遍，里面的 `&…` 也照 HTML 的规矩解（markdown-it 本来就带着的 `entities`），没写分号的一样认。只认块，标题那几行才读里面的字。模块也问它（打包成 `plugin/lib/oa/md-headings.mjs`，指着标题时才载入）。 |
+| `editor-kit/src/paper/reader.ts` | 新增：markdown-it 照什么选项读，排版和找标题共用。 |
+| `editor-kit/src/paper/index.ts`、`package.json` | 改成引它；导出 `./paper/headings`。 |
+| `markdown-editor/src/preview.ts` | `lineOfPlace` 问 `placeOf`，不再为了找标题把整篇画一遍。写着行号、却没有那一行的，按标题找（`#2024`）。 |
+| `protocol/src/link-target.ts` | 重名标题编号记着数到几了，不每次从 1 找起；编出来的一样。 |
+
+## 2026-12-29：双击网页大卡，等它跑起来就进去；停着的不占名额
+
+双击（或选中按回车）一张网页大卡，早点晚点结果不一样：卡面还没回来会离开白板，还没跑的只起跑、没进去。停下的卡片划出画面再回来，会占掉一个名额却不跑。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/file-card.ts` | 卡片说自己到了哪一步（`cardInside`）；人要进的那一张记在这一处，能跑就起跑，露出来再把键盘交过去。人去做别的了、它跑不了，就作废，也不迟到地开链接。抢键盘停下的，双击、回车重新运行。 |
+| `whiteboard-editor/src/services/live-slots.ts` | `offer` 多一项：这一份停着的，来排也只等人点。 |
+| `whiteboard-editor/src/elements/FileCard.tsx` | 上面两样由它报；停着时不再另写「上次没跑完」。 |
+| `whiteboard-editor/src/elements/embed-control.ts`、`HtmlView.tsx` | 「现在用得了它」「键盘在白板手里」各抽成一个函数。 |
+| `runtime/src/capabilities.ts` | `faces` 能力加 `formatOf`：按名字是哪种格式。 |
 
 ## 2026-12-28：白板卡里画出那块白板
 

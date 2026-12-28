@@ -107,6 +107,36 @@ export function mermaidChecks(rig) {
     await fold();
     return id;
   };
+  /** 找字框里现在写着第几处、一共几处。 */
+  const counted = (wanted) => until(`数成 ${wanted}`, async () => {
+    const now = await ev(`document.querySelector('.cc-near .md-find span')?.textContent ?? null`);
+    return now === wanted || Promise.reject(new Error(now));
+  });
+  const seek = async (words, wanted) => {
+    await corners();
+    if (IOS) await frame().key('f', { modifiers: process.platform === 'darwin' ? 4 : 2 });
+    else await click('.ca-chrome .cc-bar [data-id="find"]');
+    await until('光标在找字框里', () => ev(`document.activeElement?.matches('.md-find input') ?? false`));
+    await frame().call('Input.insertText', { text: words });
+    await counted(wanted);
+  };
+  /** 打开 `name`，画图的脚本先压着：源码露着。回答放行。 */
+  const early = async (name) => {
+    const gate = Promise.withResolvers();
+    net.held = { part: '/view/mermaid/', gate: gate.promise, release: () => ((net.held = null), gate.resolve()) };
+    await visit(name);
+    await become('先显示源码', (all) => all.length > 0 && all.every((one) => one.code && !one.drawn));
+    // Chrome 自己会锚住滚动，WebKit 不会：关掉它，验的才是我们自己的。
+    await ev(`void (document.querySelector('${PAPER}').style.overflowAnchor = 'none')`);
+    return net.held.release;
+  };
+  /** 源码里亮着的那一处（`name`：哪一种高亮）离顶上多高。 */
+  const lit = (name) => ev(`[...CSS.highlights.get('${name}') ?? []][0]?.getBoundingClientRect().top ?? null`);
+  /** `kind` 那一圈左右都露着，顶上和源码里那几个字原来差不多高。 */
+  const inPlace = async (kind, was) => {
+    const seen = await ev(`(() => { const [view, ring] = ['${VIEW}', '${PAPER} .md-ring-${kind}'].map((one) => document.querySelector(one).getBoundingClientRect()); return { left: ring.left - view.left, right: view.right - ring.right, top: ring.top }; })()`);
+    assert.ok(seen.left >= -1 && seen.right >= -1 && Math.abs(seen.top - was) <= 2, `${kind}：原来在 ${was}，现在 ${JSON.stringify(seen)}`);
+  };
   const locationOf = async (file, id) => (await threadOf(file, id)).location.text;
   const lab = async () => {
     const [file] = (await readdir(join(PLUGIN, 'view', 'shared'))).filter((name) => name.startsWith('mermaid-'));
@@ -391,21 +421,82 @@ export function mermaidChecks(rig) {
 
   check('find', '找字：图里的字只数一份，圈在那一格上；滚得到', async () => {
     await show(`# 找字\n\n${FILLER(1, 8)}\n\n${FENCE(SMALL('要找的字'))}\n${FILLER(20, 6)}\n\n正文里也有要找的字。\n`);
-    await corners();
-    if (IOS) await frame().key('f', { modifiers: process.platform === 'darwin' ? 4 : 2 });
-    else await click('.ca-chrome .cc-bar [data-id="find"]');
-    await until('光标在找字框里', () => ev(`document.activeElement?.matches('.md-find input') ?? false`));
-    await frame().call('Input.insertText', { text: '要找的字' });
-    const count = () => ev(`document.querySelector('.cc-near .md-find span')?.textContent ?? null`);
-    await until('数成 1/2', async () => (await count()) === '1/2' || Promise.reject(new Error(await count())));
+    await seek('要找的字', '1/2');
     await ringed('圈着图里那一格', [['found', '要找的字'], ['found-now', '要找的字']]);
     assert.ok(await ev(`(() => { const box = document.querySelector('.md-ring-found-now').getBoundingClientRect(); return box.top > 0 && box.bottom < innerHeight; })()`), '没滚到');
     await shot('mermaid-find');
     await frame().key('Enter');
-    await until('2/2', async () => (await count()) === '2/2');
+    await counted('2/2');
     await ringed('图里那一格不再是停着的', [['found', '要找的字']]);
     await frame().key('Escape');
     await until('收起', clean);
+  });
+
+  check('find-early', '源码还露着就搜：图换上以后，每一处都圈在自己那一格上，停着的那一格在眼前；先画后搜的一样', async () => {
+    const code = `flowchart LR\n${Array.from({ length: 24 }, (_, n) => `  n${n}[第 ${n} 步${n === 3 || n === 20 ? '要找的字' : '要做的事'}] --> n${n + 1}`).join('\n')}`;
+    await writeFile(at('find-early.md'), `# 找字\n\n${FILLER(1, 8)}\n\n${FENCE(code)}\n${FILLER(20, 12)}\n\n正文里也有要找的字。\n`);
+    const wanted = [['found', '第 3 步要找的字'], ['found', '第 20 步要找的字'], ['found-now', '第 20 步要找的字']];
+    // 先搜，后画。
+    const release = await early('find-early.md');
+    await seek('要找的字', '1/3');
+    await frame().key('Enter');
+    await counted('2/3');
+    await sleep(300);
+    const was = await lit('md-found-now');
+    assert.ok(was > 0 && was < await ev('innerHeight') && await clean(), `源码里那一处要在眼前，还没有圈：${was}`);
+    release();
+    await drawn();
+    await ringed('先搜后画', wanted);
+    await inPlace('found-now', was);
+    await sleep(400);
+    await shot('mermaid-find-early');
+    await frame().key('Escape');
+    await until('收起', clean);
+    // 先画，后搜。
+    await visit('find-early.md');
+    await drawn();
+    await seek('要找的字', '1/3');
+    await frame().key('Enter');
+    await counted('2/3');
+    await ringed('先画后搜', wanted);
+    await frame().key('Escape');
+  });
+
+  check('say-early', '源码还露着就选了字、点开了标记：图换上以后圈在那一格上，还在眼前，照样能说一句', async () => {
+    const content = `# 选字\n\n${FILLER(1, 8)}\n\n${FENCE(FLOW)}\n${FILLER(20, 12)}\n`;
+    await writeFile(at('say-early.md'), content);
+    const choose = await early('say-early.md');
+    await ev(`(() => {
+      const pre = document.querySelector('${PAPER} .md-figure pre');
+      pre.scrollIntoView({ block: 'center' });
+      const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const at = walker.currentNode.data.indexOf('改一改');
+        if (at >= 0) return getSelection().setBaseAndExtent(walker.currentNode, at, walker.currentNode, at + 3);
+      }
+    })()`);
+    await sleep(300);
+    const was = await ev(`getSelection().getRangeAt(0).getBoundingClientRect().top`);
+    choose();
+    await drawn();
+    await ringed('选着的那几个字', [['picked', '改一改']]);
+    assert.equal(await ev(`getSelection().isCollapsed`), true, '选区留在藏起来的源码里');
+    await inPlace('picked', was);
+    const id = await remark('这一步写细一点');
+    const { quote, start } = await locationOf('say-early.md', id);
+    assert.deepEqual([quote, start ?? content.indexOf('改一改')], ['改一改', content.indexOf('改一改')]);
+    // 点开标记，后画。
+    const open = await early('say-early.md');
+    await ev(`document.querySelector('${PAPER} .md-figure pre').scrollIntoView({ block: 'center' })`);
+    await until('标记在', async () => (await markIds()).includes(id));
+    await pressMark(id);
+    await sleep(500);
+    const quoted = await lit('md-quoted');
+    open();
+    await drawn();
+    await ringed('引着的那一格', [['quoted', '改一改']]);
+    await inPlace('quoted', quoted);
+    await fold();
   });
 
   check('wide', '宽图：先缩，缩到字还看得清为止，再横着滑；最左、最右一格都滑得到，点得中', async () => {

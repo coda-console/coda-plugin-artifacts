@@ -13,10 +13,8 @@ import type { PanelBody, TuneBody } from '../tune/body.ts';
 import { watchFit } from '../tune/fit.ts';
 import { Button, cn, Icon } from './cds/cds.tsx';
 import { CommentsLayer } from './cds/layer.tsx';
+import { handedWords } from './talk.ts';
 import { TuneControls, usePicks, type Looking } from './TunePanel.tsx';
-
-/** 发出去以后什么时候到助手手里。 */
-const TOLD = '已送到，你在聊天里说一句话，助手就会读到';
 
 export interface TuneBlockActions extends Looking {
   onInput(id: string, value: unknown): void;
@@ -74,12 +72,12 @@ function useMore(of: string | null): { ref: { current: HTMLDivElement | null }; 
   return { ref, more };
 }
 
-function Stale({ redo, readOnly, onRedo }: { redo: NonNullable<PanelBody['stale']>['redo']; readOnly: boolean; onRedo(): void }): ReactNode {
+function Stale({ stale: { redo, started }, readOnly, onRedo }: { stale: NonNullable<PanelBody['stale']>; readOnly: boolean; onRedo(): void }): ReactNode {
   return (
     <div className="cds-tune-stale" role="status">
       <span>内容变过了，这块是照旧样子做的</span>
       {redo === 'sent' ? (
-        <span className="cds-tune-told">{TOLD}</span>
+        <span className="cds-tune-told">{handedWords(started)}</span>
       ) : (
         <>
           {redo === 'failed' ? <span className="cds-tune-problem">没送到，再点一次</span> : null}
@@ -101,7 +99,7 @@ function Panel({ body, paint, lit, typing, ...actions }: TuneBlockActions & { bo
   return (
     <>
       <div ref={ref} className="cds-tune-block-scroll">
-        {body.stale ? <Stale redo={body.stale.redo} readOnly={body.readOnly} onRedo={actions.onRedo} /> : null}
+        {body.stale ? <Stale stale={body.stale} readOnly={body.readOnly} onRedo={actions.onRedo} /> : null}
         {body.presets?.length ? (
           <div className="cds-tune-presets" role="group" aria-label="预设">
             {body.presets.map((preset, index) => (
@@ -167,7 +165,7 @@ function Empty({ wish, readOnly, text, failed, onWishText, onWish, onResend, onT
         </div>
       )}
       <div className="cds-tune-told" role="status">
-        {failed ? <span className="cds-tune-problem">没发出去，再试一次</span> : wish?.state === 'sent' ? TOLD : wish?.state === 'sending' ? '正在发…' : null}
+        {failed ? <span className="cds-tune-problem">没发出去，再试一次</span> : wish?.state === 'sent' ? handedWords(wish.started === true) : wish?.state === 'sending' ? '正在发…' : null}
         {!failed && wish?.state === 'unsent' && wish.thread ? (
           <>
             <span className="cds-tune-problem">写下了，还没送到</span>

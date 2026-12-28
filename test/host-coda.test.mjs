@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { text } from 'node:stream/consumers';
-import { createCodaHost } from '../plugin/lib/host/coda.mjs';
+import { START_WORKFLOW, createCodaHost } from '../plugin/lib/host/coda.mjs';
 import { CAPABILITIES } from '../plugin/lib/host/interface.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
+import { platform } from './support/platform.mjs';
 
 const STATE = '/state';
 
 test('能力查询只认登记过的能力；状态目录取 coda.plugin.state', () => {
   const { host } = mockCoda({ state: STATE });
-  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'turns', 'spawn', 'tools', 'views', 'services']);
+  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'start', 'turns', 'spawn', 'tools', 'views', 'services']);
   assert.equal(Object.isFrozen(CAPABILITIES), true);
   for (const name of CAPABILITIES) assert.equal(host.can(name), true, name);
   for (const name of ['', 'nope', undefined, null]) assert.equal(host.can(name), false, String(name));
@@ -67,6 +68,34 @@ test('tell 原样交给宿主；toolError 带 effects: none', async () => {
   const error = host.toolError('invalid', '不行');
   assert.equal(error.code, 'invalid');
   assert.equal(error.effects, 'none');
+});
+
+test('start：起的是插件自带的那一条流程，字、会话、编号原样给；收了、上次就收了都是 started，一定没收是 refused，别的说不准', async () => {
+  const world = platform();
+  const { host } = mockCoda({ state: STATE, platform: world, answerMs: 20 });
+  const id = '00000000-0000-4000-8000-000000000001';
+  assert.equal(await host.wakes('s1'), true);
+  assert.deepEqual(await host.start('s1', '字', { id }), { result: 'started' });
+  assert.deepEqual(await host.start('s1', '字', { id }), { result: 'started' });
+  assert.deepEqual(world.calls, [{ session: 's1', message: '字', id }, { session: 's1', message: '字', id }]);
+  assert.equal(world.taken.length, 1);
+  const other = await host.start('s1', '别的字', { id });
+  assert.deepEqual([other.result, other.again], ['unknown', false]);
+  for (const [how, result] of [['refuse', 'refused'], ['forbidden', 'refused'], ['lost', 'unknown'], ['gone', 'unknown'], ['mute', 'unknown']]) {
+    world.answers = () => how;
+    assert.equal((await host.start('s1', how, { id: `${how}` })).result, result, how);
+  }
+  const calls = world.calls.length;
+  const flow = (plugin, workflow = START_WORKFLOW) => ({ id: 'x', spec: { plugin, workflow } });
+  for (const listing of [{ workflows: [] }, {}, null, { workflows: [null, {}, flow(null), flow('somebody'), flow('coda-artifacts', 'other')] }, new Error('查不了')]) {
+    world.listing = listing;
+    assert.equal(await host.wakes('s1'), false);
+    assert.equal((await host.start('s1', '字', { id })).result, 'refused');
+  }
+  assert.equal(world.calls.length, calls, '没有自己那条流程，一次都不叫');
+  // 旧后端没有这个能力。
+  const old = mockCoda({ state: STATE }).host;
+  assert.deepEqual([await old.wakes('s1'), (await old.start('s1', '字', { id })).result], [false, 'refused']);
 });
 
 test('登记工具：处理函数拿到调用者的会话（没有会话身份时为 null），读的流另带参数；记录整份登记', async () => {
