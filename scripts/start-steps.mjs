@@ -2,7 +2,8 @@
 // 白板（harness.mjs）、文档（harness-markdown.mjs）、网页（harness-html.mjs）走的是同一套，各自交来一个 `a`：
 //   open()             新开一份，回答文件名；这时后端叫得动
 //   compose(n, words)  在第 n 处开留话框写上这句，不发
-//   card(id)           把这条的气泡开着（发完自己会开的就等它开）
+//   card(id)           把这条的气泡开着（发完自己会开的就等它开）；回答是不是它自己开的
+//   staysClosed        写完气泡不会自己开（网页：还在指东西）
 //   away()             气泡、列表收起来
 //   ask(file)          助手在第 0 处问一句、给两个现成答法，回答 point 工具的回答
 //   write(file, item)  助手带着条目编号改第 1 处
@@ -23,6 +24,22 @@ const CARD = `(() => {
   };
 })()`;
 const TOAST = `${DEEP}('[data-toast]').map((node) => node.innerText).join('\\n')`;
+
+/** 逐帧记着：气泡那一行的每个节点先后写过什么，弹过哪些提示。 */
+const WATCH = `(() => {
+  const now = window.__startWatch = { nodes: new Map(), toasts: new Set() };
+  const look = () => {
+    if (window.__startWatch !== now) return;
+    for (const node of ${DEEP}('[data-comment-card] [data-comment-status] [role=status]')) {
+      const said = now.nodes.get(node) ?? [];
+      if (said.at(-1) !== node.textContent) now.nodes.set(node, [...said, node.textContent]);
+    }
+    for (const node of ${DEEP}('[data-toast]')) now.toasts.add(node.innerText);
+    requestAnimationFrame(look);
+  };
+  look();
+})()`;
+const WATCHED = `(() => { const now = window.__startWatch; return { lines: [...now.nodes.values()], toasts: [...now.toasts] }; })()`;
 
 export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-archived'];
 
@@ -66,15 +83,25 @@ export function startSteps(a) {
 
   return [
     step('start-now', '按 ↑ 当场交给助手：气泡写「交给它了」，助手拿编号来读变「在做」，报了结果那一行收掉', async (file, counts) => {
+      await a.ev(WATCH);
       const id = await say(file, 0, '这里短一点');
       const item = `${id}#1`;
-      await until('提示写交给它了', async () => (await a.ev(TOAST)).includes('交给它了'));
+      await until('叫到了', () => counts().taken === 1);
       equal(counts(), { calls: 1, taken: 1, told: 0 }, '应该只叫一次、不留话');
       const { session, message } = world.taken.at(-1);
       must(session === a.SESSION, '交错了会话', session);
       plainly(message, file, '这里短一点', item);
-      await a.card(id);
+      // 气泡不会自己开的，先等到提示再去开：回答还在路上就开了的，产品照规矩不弹。
+      if (a.staysClosed) await until('气泡没开，弹了提示', async () => (await a.ev(WATCHED)).toasts.some((each) => each.includes('交给它了')));
+      const own = await a.card(id) === true;
       await line('交给它了');
+      const words = (node) => node.length > 1 && node.at(-1) === '交给它了';
+      await until('逐帧记着的那份也看到了', async () => (await a.ev(WATCHED)).lines.some((node) => node.at(-1) === '交给它了'));
+      const { lines, toasts } = await a.ev(WATCHED);
+      // 气泡自己开着的，那一行写了就不另弹；气泡没开的才弹。
+      equal(toasts.filter((each) => each.includes('交给它了')).length, own ? 0 : 1, own ? '气泡里写着，又弹了一条一样的' : '气泡没开，也没弹提示');
+      // 读屏只念先在那儿、后来变了字的：同一个节点，前面写的是别的。
+      must(lines.some(words), '那一行是带着字新冒出来的，读屏念不出', lines);
       await a.shot('交出去');
       const { thread } = await a.artifact('threads', { file, thread: item });
       const note = thread.messages.at(-1).pluginNote ?? '';
@@ -187,9 +214,11 @@ export async function startBoardChecks(h) {
     },
     async card(id) {
       const opened = () => ev(`${h.DEEP}('[data-comment-card]').some((node) => node.getClientRects().length > 0)`);
-      if (!(await until('气泡自己开了', opened, 3000).catch(() => false))) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
+      const own = await until('气泡自己开了', opened, 3000).then(() => true, () => false);
+      if (!own) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${id}"]`));
       await until('气泡开了', opened);
       await settled();
+      return own;
     },
     async away() {
       await until('气泡收掉', async () => {

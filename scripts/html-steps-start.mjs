@@ -38,7 +38,7 @@ export function steps(h) {
   const SPOTS = [['#cta', 0], ['.card h3', 1, WORDS]];
   const idOf = async (name) => (await h.buffer.open({ session: SESSION, path: name })).id;
   const a = {
-    ev: run, until, sleep, starts: h.starts, SESSION, artifact: h.artifact, click: h.click,
+    staysClosed: true, ev: run, until, sleep, starts: h.starts, SESSION, artifact: h.artifact, click: h.click,
     shot: (name) => h.shot(`网页-${IOS ? 'iPhone' : 'Mac'}-${name}`),
     open: () => h.open(),
     async compose(n, words) {

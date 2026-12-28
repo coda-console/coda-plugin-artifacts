@@ -55,6 +55,34 @@ test('交给它了 → 在做（读到了，或写了东西）；提示照这一
   await shows(desk, '在做');
 });
 
+test('它自己的气泡开着：当场叫到了只写在气泡里，不另弹提示；正写着别的一条、或没叫到的，照旧弹', async (t) => {
+  const desk = await page(t);
+  const { env, one, editor, notices } = desk;
+  editor.store.getState().setActive(one.id);
+  await editor.sendToAgent(one.id);
+  assert.equal(env.world.taken.length, 1);
+  assert.deepEqual(notices, []);
+  await shows(desk, '交给它了');
+  // 写新的一条时，画面上是那个输入框，不是这条的气泡。
+  editor.store.setState({ draft: 'e5' });
+  await editor.reply(one.id, '再浅一点', { send: true });
+  assert.deepEqual(notices.splice(0), [{ title: '交给它了' }]);
+  editor.store.setState({ draft: null });
+  // 开着的是别的一条。
+  const other = await draft(env, 'e4');
+  desk.fresh();
+  await waitFor(() => editor.store.getState().threads.some((each) => each.id === other.id), '另一条也来了');
+  await editor.sendToAgent(other.id);
+  assert.deepEqual(notices, [{ title: '交给它了' }]);
+});
+
+test('气泡开着、只留了话的照旧弹', async (t) => {
+  const desk = await page(t, { listing: { workflows: [] } });
+  desk.editor.store.getState().setActive(desk.one.id);
+  await desk.editor.sendToAgent(desk.one.id);
+  assert.deepEqual(desk.notices, [{ title: '已发给助手', description: '它下一轮会读到。' }]);
+});
+
 test('叫不动：它下一轮会读到', async (t) => {
   const desk = await page(t, { listing: { workflows: [] } });
   await desk.editor.sendToAgent(desk.one.id);

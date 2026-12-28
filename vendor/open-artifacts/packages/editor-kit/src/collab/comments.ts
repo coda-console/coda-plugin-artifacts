@@ -740,7 +740,10 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         const sent = await writing('send', () => handing(() => send(id, operation ? { ...parts, operation } : parts)));
         if (started === generation) {
           put(sent);
-          notify(handedNotice(sent));
+          // Coda Artifacts: its own card is open (a new comment being written shows instead of it) and its line says the
+          // agent has it: a toast would say the same again, over what the person looks at.
+          const { active, draft } = store.getState();
+          if (active !== id || draft !== null || sent.agent?.how !== 'start') notify(handedNotice(sent));
         }
         return true;
       } catch (error) {

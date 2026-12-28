@@ -5171,8 +5171,10 @@ checks.push(...startSteps({
   },
   card: async (id) => {
     const opened = async () => (await cards()).length > 0;
-    if (!(await until('气泡自己开了', opened, 3000).catch(() => false))) await pressMark(id);
+    const own = await until('气泡自己开了', opened, 3000).then(() => true, () => false);
+    if (!own) await pressMark(id);
     await until('气泡开了', opened);
+    return own;
   },
   away: () => fold(),
   ask: (file) => artifact('point', { file, at: '先跑一遍清单', say: '这一句还要留着吗？', choices: ['留着', '删掉'] }),

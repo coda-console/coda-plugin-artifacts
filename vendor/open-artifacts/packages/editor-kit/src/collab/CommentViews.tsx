@@ -1051,6 +1051,19 @@ function ThreadHead({ id, where, wrap, children }: { id: string; where: string; 
 
 const CloseButton = ({ onClick }: { onClick(): void }): ReactNode => <Button variant="ghost" iconOnly aria-label="关闭" data-cds-part="close" icon={<Icon name="X" size="sm" />} onClick={onClick} />;
 
+/**
+ * Coda Artifacts: where the thread stands, read out when it changes (a hand-over from the open card has no toast). A
+ * status that arrives with its words in it is not read: it comes in empty and gets them a frame later.
+ */
+function StatusWords({ text }: { text: string }): ReactNode {
+  const [there, setThere] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setThere(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return <span role="status">{there ? text : '\u00a0'}</span>;
+}
+
 function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose }: ThreadCardProps<A>): ReactNode {
   const [confirming, setConfirming] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -1167,7 +1180,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
             </div>
             {line && lined === message.id ? (
               <div className="cds-talk-meta" data-comment-status="">
-                <span>{line.text}</span>
+                <StatusWords text={line.text} />
                 {line.action ? (
                   <button type="button" className="cds-talk-link" data-comment-send="" disabled={writing.includes('send')} onClick={() => void comments.sendToAgent(thread.id)}>
                     {line.action === 'retry' ? '再试一次' : `发给${agent.name}`}
