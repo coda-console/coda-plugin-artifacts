@@ -18,7 +18,7 @@ export type Mount = (host: HTMLElement) => () => void;
 
 /** 图标：外框认得的名字；一次性的图标给 24×24 描边 SVG 的内部标记（代码里写死的，不许拼别人的文字）。 */
 export type Icon =
-  | 'note' | 'text' | 'shape' | 'rect' | 'round' | 'ellipse' | 'diamond' | 'arrow' | 'table' | 'frame' | 'pen' | 'image'
+  | 'note' | 'text' | 'shape' | 'rect' | 'round' | 'ellipse' | 'diamond' | 'arrow' | 'table' | 'frame' | 'pen' | 'image' | 'file'
   | 'undo' | 'redo' | 'fit' | 'zoom-in' | 'zoom-out' | 'heading' | 'bold' | 'italic' | 'list' | 'link' | 'copy' | 'trash' | 'more' | 'align' | 'tune'
   | 'aa' | 'group' | 'lock' | 'unlock' | { svg: string };
 
@@ -152,6 +152,8 @@ export interface FileFacts {
   name: string; path: string;
   /** 名字旁的一句。`standing`：一直在的（网上的素材没载入、只能看）；不给的是要人办的（没存上、没送到），不跟着滑动藏。 */
   problem?: { text: string; retry?(): void; standing?: boolean }; recent: { name: string; path: string }[]; open(path: string): void; browse(): void;
+  /** 按名字找工作目录里能放上白板的文件；宿主没给就搜不了。 */
+  search?(query: string): Promise<{ name: string; path: string }[]>;
   /** 别的会话里留下的批注和版本，等人点一下接过来：版本下面的一行。没有 `go` 就只有字（刚才没接上的原因）；`busy`：正在接，点不动。 */
   carry?: { text: string; go?(): void; busy?: boolean };
   /** 网页自己记住了东西：名字那一层里给一行「清掉」。`busy`：正在清，点不动。 */

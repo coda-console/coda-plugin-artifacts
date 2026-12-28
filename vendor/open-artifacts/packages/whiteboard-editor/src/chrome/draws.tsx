@@ -138,7 +138,7 @@ export function createDraws(chrome: Chrome, touch: boolean): Draws {
           />
         ))(host);
       }),
-    files: () => once('files', () => block(() => <FileList onPick={(path, name) => {
+    files: () => once('files', () => block(() => <FileList touch={touch} onPick={(path, name) => {
       went();
       putFile(path, name);
     }} />)),

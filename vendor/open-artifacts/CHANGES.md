@@ -10,7 +10,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 ## 2026-12-28：人自己放一份文件上白板（样子稿）
 
-底边多一颗「文件」，层里是「最近改过的」最多六个，点一个放到眼前的空处：看得到里面的直接是大卡。iPhone 的 ＋ 里同一颗。
+底边多一颗「文件」，层里上面一行搜名字，下面是「最近改过的」最多六个，打了字换成搜到的（最多二十个，回车放第一个）；点一个放到眼前的空处：看得到里面的直接是大卡。iPhone 的 ＋ 里同一颗。很窄时它第一个收进「形状」。
 
 路径相对 `packages/`。
 
@@ -19,7 +19,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/chrome/file-list.tsx`、`lib/file-href.ts` | 新增：那一层的清单；从白板所在的文件夹指到文件的链接写法。 |
 | `whiteboard-editor/src/chrome/{act,bottom,draws,facts}.ts` | 底边和 ＋ 里的「文件」，点了放卡。 |
 | `whiteboard-editor/src/services/link-size.ts` | 大卡的大小给放卡用。 |
-| `editor-kit/src/chrome/{icons,mount,styles}.ts` | 多一个文件图标；左上「最近改过的」仍只摆三个；＋ 里一排摆得下六颗。 |
+| `editor-kit/src/chrome/{icons,mount,styles}.ts` | 多一个文件图标；左上「最近改过的」仍只摆三个；＋ 里一排摆得下六颗。打字时弹出的键盘不盖住开着的那一层。 |
+| `editor-kit/src/chrome/index.ts` | `FileFacts` 多一个按名字找文件的口子 `search`，由宿主给。 |
 
 ## 2026-12-28：图片编辑器，外框补四处
 

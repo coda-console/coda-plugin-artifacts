@@ -40,7 +40,7 @@ export async function recentFiles(state, checkout, { except, limit = RECENT } = 
   const files = [];
   for (const { meta } of seen.filter(Boolean).sort((a, b) => b.at - a.at)) {
     try {
-      if (!formatOf(meta.path).home) continue; // 界面里还打不开的
+      if (!formatOf(meta.path).home && !formatOf(meta.path).pickable) continue; // 界面里还打不开的
       await confine(meta);
       const found = await stat(join(checkout, meta.path));
       if (found.isFile()) files.push({ path: meta.path, mtime: found.mtimeMs, size: found.size });

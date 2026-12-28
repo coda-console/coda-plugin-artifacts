@@ -150,7 +150,15 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     if (to) switchTo(to);
     return Boolean(to);
   };
-  let facts = { name: '', path: '', recent: [], open, browse };
+  // 白板的「文件」那一层搜名字：只列，不打开也不登记。现在开着的这一份不列。
+  async function search(query) {
+    const { files } = await call('boards/files', { session, query, every: true }, { signal });
+    return files.flatMap(({ path, title }) => {
+      const kind = formatFor(path);
+      return kind && path !== filename ? [{ path, name: kind.home ? kind.nameOf(path, title) : title }] : [];
+    }).slice(0, 20);
+  }
+  let facts = { name: '', path: '', recent: [], open, browse, search };
   let published = '';
   function publish() {
     const problem = problemNow();
@@ -162,7 +170,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null, waiting ?? null, kept ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), recent, open, browse };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), recent, open, browse, search };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
@@ -175,7 +183,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
       if (mine !== asking || signal.aborted) return;
       recent = files.flatMap(({ path, title }) => {
         const kind = formatFor(path);
-        return kind?.home ? [{ path, name: kind.nameOf(path, title) }] : [];
+        return kind ? [{ path, name: kind.home ? kind.nameOf(path, title) : title }] : [];
       });
       publish();
     } catch {

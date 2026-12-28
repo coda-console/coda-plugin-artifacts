@@ -1120,6 +1120,16 @@ export const mountChrome: MountChrome = (options) => {
         const away = anchor?.from === 'pop' && anchor.away ? selection?.rect() ?? undefined : undefined;
         at = placeLayer({ from: rectOf(from), host: rectOf(hostNode), size, view: view(), top: topStrip(), away, area: away && open() });
       }
+      // 打字时：整层留在键盘上面。
+      const covered = keyboardHeight();
+      if (covered) {
+        const floor = view().height - covered - 6;
+        const height = Math.min(size.height, at.maxHeight);
+        if (at.y + height > floor) {
+          const y = Math.max(topStrip(), floor - height);
+          at = { x: at.x, y, maxHeight: floor - y };
+        }
+      }
       layer.style.maxHeight = `${Math.round(at.maxHeight)}px`;
       move(layer, at.x, at.y);
     }
