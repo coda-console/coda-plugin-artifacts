@@ -726,6 +726,35 @@ check('conflict-shapes', '冲突的别的样子：我的那份排在前面；一
   return seen[0];
 });
 
+// 「谁改的」那一条是夹在两行中间的一块。紧挨着它上面那一行打的字，编辑器要从画面上读回来：读的时候碰到这一块不能卡住，
+// 卡住了 Chrome 里字只留在画面上、状态照样写着「已保存」，WebKit 里整页停住。我的在上面、助手的在上面各来一次。
+check('conflict-typing', '同一句两边都改、两份都在时，在上面那一份接着打字：字进了文件，页面不报错', async () => {
+  const before = page.problems.length;
+  const seen = [];
+  for (const [mine, bar, upper] of [
+    ['三号', '我改的 只留这份｜助手改的 都留 只留这份', '我们三号发布'],
+    ['周4', '助手改的 只留这份｜我改的 都留 只留这份', '我们下周二发布'],
+  ]) {
+    const name = await open('# 安排\n\n我们周五发布。\n\n别的不动。\n');
+    await caret('我们周五');
+    await frame.key('Backspace');
+    await frame.key('Backspace');
+    await frame.type(mine);
+    await agent(name, '我们周五发布。', '我们下周二发布。');
+    await until('标出冲突', async () => (await bars()) === bar);
+    const start = await text();
+    await diskIs(name, start);
+    await saved();
+    await caret(upper);
+    await frame.type('，接着写');
+    const wanted = start.replace(upper, `${upper}，接着写`);
+    assert.notEqual(wanted, start);
+    const kept = await diskIs(name, wanted).then(() => true, () => false);
+    seen.push({ 上面那份: upper, 画面上是: (await text()).split('\n').filter((line) => line.includes('发布')), 文件里有: kept, 状态: await status(), 报错: [...new Set(page.problems.slice(before).map((one) => one.split('\n')[0]))] });
+  }
+  assert.ok(seen.every((one) => one.画面上是[0] === `${one.上面那份}，接着写。` && one.文件里有 && one.报错.length === 0), seen.map((one) => JSON.stringify(one)).join('\n'));
+});
+
 check('composing', '组字中助手改了别处和同一行：组字不断、拼音不进文件，上屏后都在', async () => {
   const name = await open(DOC);
   await ev(`window.__composition = []; for (const type of ['compositionstart', 'compositionend']) document.addEventListener(type, () => __composition.push(type), true)`);
