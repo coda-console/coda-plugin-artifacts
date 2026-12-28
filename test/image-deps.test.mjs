@@ -23,6 +23,7 @@ const needDeps = () => {
 };
 
 const realSpawn = () => mockCoda({ state: '/state' }).host;
+const HANG = 'setInterval(() => {}, 1000);'; // 起来以后什么也不说、也不退
 
 /** 把子进程脚本拷到一个空目录里跑：那里找得到什么库，由 `modules`（名字 → 从哪拷）决定。 */
 async function childBeside(t, modules = {}) {
@@ -110,9 +111,9 @@ test('算图不能用时说得出为什么：起不了进程、进程没给结�
   const refuse = { spawn: async () => { throw Object.assign(new Error('/不该写进报告的路径'), { code: 'spawn_failed' }); } };
   assert.deepEqual(await checkImaging(refuse), { ok: false, detail: '不能用：起不了进程（spawn_failed）' });
   const script = await childBeside(t);
-  const run = async (body, options) => {
+  const run = async (body) => {
     await writeFile(script, body);
-    return checkImaging(realSpawn(), { script, ...options });
+    return checkImaging(realSpawn(), { script });
   };
   assert.deepEqual(await run('process.stderr.write("x".repeat(1 << 20)); process.exitCode = 7;'), { ok: false, detail: '不能用：进程没给结果就退了（退出码 7）' });
   assert.deepEqual(await run('process.kill(process.pid, "SIGKILL");'), { ok: false, detail: '不能用：进程没给结果就退了（信号 SIGKILL）' });
@@ -120,9 +121,25 @@ test('算图不能用时说得出为什么：起不了进程、进程没给结�
   assert.deepEqual(await run(`${saysOk} process.kill(process.pid, 'SIGTERM');`), { ok: false, detail: '不能用：进程说能用，却没有正常退出（信号 SIGTERM）' });
   assert.deepEqual(await run(`${saysOk} process.exitCode = 7;`), { ok: false, detail: '不能用：进程说能用，却没有正常退出（退出码 7）' });
   assert.equal((await run(saysOk)).ok, true); // 同一段话，正常退出就算能用
-  assert.deepEqual(await run('setInterval(() => {}, 1000);', { timeoutMs: 300 }), { ok: false, detail: '不能用：进程 0.3 秒没有回答，已停掉' });
+  const stuck = await realSpawn().spawn(process.execPath, ['-e', HANG]);
+  assert.deepEqual(await checkImaging({ spawn: async () => stuck }, { timeoutMs: 300 }), { ok: false, detail: '不能用：进程 0.3 秒没有回答，已停掉' });
+  assert.equal((await stuck.exited).signal, 'SIGKILL');
   const interrupted = { spawn: async (...args) => ({ ...(await realSpawn().spawn(...args)), exited: Promise.reject(new Error('插件宿主停了')) }) };
   assert.deepEqual(await checkImaging(interrupted, { script: await childBeside(t) }), { ok: false, detail: '不能用：进程半路被收掉了' });
+});
+
+test('平台一直没说进程起来没有：到时限照样回答，再问重新起；晚到的进程一到就收掉', { timeout: 60_000 }, async (t) => {
+  const arrivals = []; // 每次起进程都先不给回音，后面由测试来给
+  const handler = imagingHandler({ spawn: () => new Promise((resolve) => arrivals.push(resolve)) }, { timeoutMs: 50 });
+  const ask = async () => (await handler(new Request('http://service/check'), { signal: new AbortController().signal })).json();
+  const slow = { ok: false, detail: '不能用：等了 0.05 秒，进程还没起来' };
+  assert.deepEqual(await ask(), slow);
+  assert.deepEqual(await ask(), slow);
+  assert.equal(arrivals.length, 2, '上一次到时限就结束了，再问重新起');
+  const child = await realSpawn().spawn(process.execPath, ['-e', HANG]);
+  t.after(() => child.kill('SIGKILL'));
+  arrivals[0](child);
+  assert.equal((await child.exited).signal, 'SIGKILL');
 });
 
 /** 新开一个进程：先挂上记录「载入过什么」的钩子，再载入模块、装配、平常用一下。回答载入过的那三个库和起过的进程。 */
