@@ -1,39 +1,15 @@
 // Markdown（.md）的格式适配器（接口见 formats/index.mjs）。整份文字的那些做法在 text-file.mjs，这里只有 Markdown 自己的：标题怎么认、面板、说法。
+import { fragmentLine, fragmentSlug, headingIds } from '../oa/board-core.mjs';
 import { markdownKit } from '../proposal/kits/markdown.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
+import { cut } from '../text.mjs';
 import { makeAnchor, saying } from '../text/anchor.mjs';
 import { bare, lines, unix } from '../text/diff.mjs';
 import { HEAD_BYTES, headingFor, headings, plainOf, titleOfText } from '../text/title.mjs';
 import { TEXT_PATH, body, placesLabel, placesOf, textMembers } from './text-file.mjs';
 
-import { cut } from '../text.mjs';
-
 export { headings };
 export { MAX_FILE_BYTES, TEXT_PATH } from './text-file.mjs';
-
-// 标题编号和行号的写法见 protocol/src/link-target.ts；模块安装包里没有那份 TS。
-const lineFragment = /^L?([1-9][0-9]*)(?:[C:,][0-9]+)?(?:-L?[0-9]+(?:[C:,][0-9]+)?)?$/;
-const slug = (text) => text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, '').replace(/\s+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
-
-function headingIndex(titles, at) {
-  let fragment;
-  try {
-    fragment = decodeURIComponent(at);
-  } catch {
-    fragment = at;
-  }
-  const wanted = slug(fragment);
-  if (!wanted) return -1;
-  const taken = new Set();
-  return titles.findIndex(({ text }) => {
-    const base = slug(plainOf(text));
-    if (!base) return false;
-    let id = base;
-    for (let n = 1; taken.has(id); n++) id = `${base}-${n}`;
-    taken.add(id);
-    return id === wanted;
-  });
-}
 
 function faceText({ text, at }) {
   text = text.replace(/^\uFEFF+/, '');
@@ -45,11 +21,12 @@ function faceText({ text, at }) {
     start = close < 0 ? end : close + 1;
   }
   if (at) {
-    const line = Number(lineFragment.exec(at)?.[1]);
-    if (line <= rows.length) start = Math.max(start, line - 1);
+    const line = fragmentLine(at);
+    if (line !== undefined && line <= rows.length) start = Math.max(start, line - 1);
     else {
       const { titles } = headings(text);
-      const index = headingIndex(titles, at);
+      const wanted = fragmentSlug(at);
+      const index = wanted ? headingIds(titles.map(({ text }) => plainOf(text))).indexOf(wanted) : -1;
       if (index >= 0) {
         const { line, level } = titles[index];
         start = line - 1;
