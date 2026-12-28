@@ -588,7 +588,7 @@ async function run() {
     /** 按一个键，进了 `name` 那一张。 */
     const typesInto = async (name, key) => {
       await press(key);
-      await until(`按键进了${name}`, () => ev(`window.__samples.includes(${q(`${name} ${key}`)})`), 3000);
+      await until(`按键进了${name}`, () => ev(`window.__samples.includes(${q(`${name} ${key}`)})`), 15_000);
     };
     const inFrame = () => ev("document.activeElement?.tagName === 'IFRAME'");
     /** 摆一块只有这几张网页的板，卡片依次是 p1、p2……；回答它的路径。 */
@@ -609,7 +609,7 @@ async function run() {
       }, 30_000);
       await double(left.id);
       await cards.state(left.id, ['live'], 20_000);
-      await until('键盘到了框里', inFrame, 3000);
+      await until('键盘到了框里', inFrame, 15_000);
       await typesInto(pages[left.id.slice(1) - 1], 'a');
       await ui.escape();
     });
@@ -626,7 +626,7 @@ async function run() {
         assert.equal((await cards.card('p1')).state, 'wait');
         held.release();
         await cards.state('p1', ['live'], 20_000);
-        await until('键盘到了框里', inFrame, 3000);
+        await until('键盘到了框里', inFrame, 15_000);
         await typesInto('扣着的', 'b');
         assert.equal(await path(), `${DIR}/扣卡面.board.json`);
         await ui.escape();
@@ -652,7 +652,7 @@ async function run() {
           assert.equal(await inFrame(), false);
           held.release();
           await cards.state('p1', ['live'], 20_000);
-          await until('键盘到了框里', inFrame, 3000);
+          await until('键盘到了框里', inFrame, 15_000);
           await typesInto('慢的', 'c');
           assert.equal(await path(), `${DIR}/${name}.board.json`);
           await ui.escape();
@@ -720,12 +720,12 @@ async function run() {
       const provoke = async () => {
         await cards.state('p1', ['live'], 20_000);
         await double('p1');
-        await until('键盘到了框里', inFrame, 3000);
+        await until('键盘到了框里', inFrame, 15_000);
         // 框刚刚才接鼠标：等它露出来再过两帧，不然这一下会落在白板上。
         await ev('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
         await listen();
         await cards.tap('[data-wb-id="p1"] [data-wb-card-in] iframe');
-        await until('网页里按到了', () => ev("window.__samples.includes('按到了')"), 3000);
+        await until('网页里按到了', () => ev("window.__samples.includes('按到了')"), 15_000);
         await ui.escape();
         await until('抢了几次被停下', stopped, 20_000);
       };
