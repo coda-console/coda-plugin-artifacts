@@ -20,6 +20,7 @@ import { append } from './jsonl.mjs';
 import { parseJson } from './json.mjs';
 import { KEPT_FILE, copyKept, isGood, readKept } from './kept.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
+import { LETTERS_DIR } from './letters.mjs';
 import { stable } from './stable.mjs';
 import { swapIn, turnOf, writeIn } from './turns.mjs';
 
@@ -296,6 +297,10 @@ export async function carryFrom(state, meta, { from, marks, gone, placed = false
     const kept = ledger && (gone ? buildLedger(ledger) : withoutOpen(ledger));
     if (kept) await did('ledger', () => writeFile(join(ready, LEDGER), pretty(checkLedger(kept))));
     await did('proposals', () => copyFile(join(source, PROPOSALS), join(ready, PROPOSALS)).catch(absent));
+    // 没走完的几轮带过来的，它们的信（附注、说不准收没收的那几封）一起带。
+    const cards = gone ? await readdir(join(source, LETTERS_DIR)).catch(absent) ?? [] : [];
+    if (cards.length > 0) await did('letters', () => mkdir(join(ready, LETTERS_DIR)));
+    for (const name of cards) await did('letters', () => copyFile(join(source, LETTERS_DIR, name), join(ready, LETTERS_DIR, name)));
     await did('log', () => copyFile(join(source, LOG), join(ready, LOG)).catch(absent));
     for (const name of await readdir(join(source, 'blobs')).catch(absent) ?? []) {
       if (!BLOB.test(name)) continue;

@@ -37,9 +37,10 @@ export const workspaceOf = (path, state = 'ready') => ({ path, state, project: {
 /**
  * `threads`：会话 → workspace 的回答（对象，或 Error）。`tell(session, text)`：tell 的回答（默认 { told: true }），可以抛错。
  * `sessions`：coda.list('coda/thread@1') 的回答（会话记录 { id, spec, status } 的数组，或 Error），默认按 threads 的键各给一条同项目、未归档的记录。
+ * `platform`：当场叫会话的那一半（support/platform.mjs），不给就是后端叫不了；`answerMs` 同 createCodaHost。
  * `turn(会话, 轮)`：coda.watch('threads') 那一头的变化，没在跑是 null，从名单里没了不给第二个参数；`watchError`：让 watch 失败。
  */
-export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), sessions = null, watchError = null }) {
+export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), sessions = null, watchError = null, platform = null, answerMs }) {
   const services = new Map();
   const views = new Map();
   const queries = [];
@@ -103,7 +104,9 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
       if (answer instanceof Error) throw answer;
       return structuredClone(answer);
     },
+    ...(platform ? { call: (...args) => platform.call(...args) } : {}),
     async query(resource, name, input) {
+      if (platform && resource?.kind === 'coda/thread@1' && name === 'workflows') return platform.query(resource.id);
       if (resource?.kind !== 'coda/thread@1' || name !== 'workspace') throw new Error(`不认识的查询：${resource?.kind} ${name}`);
       queries.push({ resource, name, input });
       const answer = threads[resource.id];
@@ -125,7 +128,7 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
     const caller = { plugin: 'coda-artifacts', ...(session ? { parent: { kind: 'coda/thread@1', id: session } } : {}) };
     return handler(new Request(`http://stream/?${new URLSearchParams(input)}`), { input, caller, signal: new AbortController().signal });
   };
-  return { coda, host: createCodaHost(coda), services, views, queries, threads, operations, records, streams, told, spawned, invoke, openStream, turn };
+  return { coda, host: createCodaHost(coda, answerMs === undefined ? undefined : { answerMs }), services, views, queries, threads, operations, records, streams, told, spawned, invoke, openStream, turn };
 }
 
 /** 当视图去问一个服务处理函数。 */

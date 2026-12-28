@@ -28,6 +28,14 @@
 // host.tell(session: string, text: string): Promise<{ told: boolean }>
 //   能力 tell。把一段纯文本投递给会话（对话里出现，agent 据此行动）。told 为 false 表示没送到（会话已归档）；出错抛错。
 //
+// host.wakes(session: string): Promise<boolean>
+//   能力 start。现在叫不叫得动这个会话（有没有那组权限、那条流程记录）。不抛错，问不出来是 false。
+//
+// host.start(session: string, text: string, options: { id: string }): Promise<{ result: 'started' | 'refused' | 'unknown', message?: string, again?: false }>
+//   能力 start。把一段纯文本当成人的话交给会话，它马上开始；正忙就排在后面。id 是这一次的编号（UUID 的样子）：同一个编号、同样的字再叫算同一次。
+//   started：收了（上一次就收了的也是）。refused：一定没收。unknown：说不准，可能已经收了；again 为 false 的再叫也没用。不抛错。
+//   只给人亲手按的那一下用：会话已归档时平台会把它拉出来，调用方先自己认。
+//
 // host.turns(listener: (session: string, turn: string | null | undefined) => void): Promise<void>
 //   能力 turns。各会话正在跑哪一轮：先把现在知道的逐个说一遍，之后开始、结束各说一次。没在跑是 null；会话从名单里没了（归档等）是 undefined。
 //   装不上抛错，调用方当作一直不知道。
@@ -62,5 +70,5 @@
 // host.serve(name: string, handler: (request: Request, extra: { signal: AbortSignal }) => Response | Promise<Response>): Promise<disposable>
 //   登记一个服务：视图经它的地址 coda-view://service/<name>/… 请求。handler 回答 Response；extra.signal 在请求被取消时中止。
 
-/** `host.can` 认的能力名：workspace、sessions、tell、turns、spawn、tools、views、services。 */
-export const CAPABILITIES = Object.freeze(['workspace', 'sessions', 'tell', 'turns', 'spawn', 'tools', 'views', 'services']);
+/** `host.can` 认的能力名：workspace、sessions、tell、start、turns、spawn、tools、views、services。 */
+export const CAPABILITIES = Object.freeze(['workspace', 'sessions', 'tell', 'start', 'turns', 'spawn', 'tools', 'views', 'services']);

@@ -23,7 +23,7 @@ export const itemId = (thread, round) => `${thread}#${round}`;
 export const isEnded = (round) => (round.end !== undefined ? round.end !== null : round.state === STATES.done || round.state === STATES.failed || round.state === STATES.withdrawn);
 export const isWithdrawn = (round) => round.state === STATES.withdrawn;
 
-/** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at }], end: null | { state, at, reason, inferred }, read? }。 */
+/** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at, how? }], end: null | { state, at, reason, inferred }, read? }。 */
 export function newRound({ round, base, letter, location }) {
   return { round, base, letters: [letter], end: null, ...(location === undefined ? {} : { location }) };
 }
@@ -31,7 +31,7 @@ export function newRound({ round, base, letter, location }) {
 /**
  * 一轮带上版本记录里的事实之后的完整记录（给 `/items` 和各判定用）。`fact`：{ startedAt, lastVersion, before }，没有归属到它的版本为 undefined。
  * `withBefore`：记录里带 before（开始之前的版本）。只有 `GET /items`（listItems）要，别的用到条目记录的地方（撤回的回答、交出、队列、判定）都不带，回答和以前逐字节相同。
- * letter、from、to、sentAt 是最近送达的一封信；letters 是送达过的每一封。
+ * letter、from、to、sentAt、how 是最近送达的一封信；letters 是送达过的每一封。how：'start' 当场叫的，'tell' 留的话、它下一轮读到，旧账没记是 null。
  */
 export function materialize(thread, stored, fact, { withBefore = false } = {}) {
   const last = stored.letters.at(-1);
@@ -48,6 +48,7 @@ export function materialize(thread, stored, fact, { withBefore = false } = {}) {
     state,
     inferred: stored.end?.inferred === true,
     sentAt: last.at,
+    how: last.how ?? null,
     readAt: stored.read ?? null,
     startedAt: fact?.startedAt ?? null,
     endedAt: stored.end?.at ?? null,
@@ -117,17 +118,18 @@ export function planRound(records = [], floor = 0) {
  * 回答：true（记上了）、false（落账时账上的轮次已经对不上，比如线程被删又重建，不记）、WITHDRAWN（信里写的那一轮已被撤回，不记）。`list`：这个线程在账上的数组（会被改）。
  */
 export const WITHDRAWN = 'withdrawn';
-export function bookLetter(list, planned, { letter, from, to, at, base, floor = 0, location }) {
+export function bookLetter(list, planned, { letter, from, to, at, how, base, floor = 0, location }) {
+  const sent = { letter, from, to, at, ...(how === undefined ? {} : { how }) };
   const existing = list.find((one) => one.round === planned.round);
   if (existing) {
     // 信里写的那一轮在投递期间被人撤回了：撤回算数，这封信不记（线程已经回到待交队列，要交就重新交出，新开一轮）。信已经送到会话，收件人带这个编号写入会被拒绝（attribute）。
     if (existing.end?.state === STATES.withdrawn) return WITHDRAWN;
-    if (!existing.letters.some((one) => one.letter === letter)) existing.letters.push({ letter, from, to, at });
+    if (!existing.letters.some((one) => one.letter === letter)) existing.letters.push(sent);
     return true;
   }
   if (planned.round !== Math.max(0, ...list.map((one) => one.round), floor) + 1) return false;
   for (const open of list.filter((one) => !isEnded(one))) endRound(open, STATES.done, { at, reason: null, inferred: true });
-  list.push(newRound({ round: planned.round, base, location, letter: { letter, from, to, at } }));
+  list.push(newRound({ round: planned.round, base, location, letter: sent }));
   return true;
 }
 

@@ -47,7 +47,7 @@ export const markdownFormat = Object.freeze({
     titleOf: titleOfText,
     blank: headingFor,
   },
-  labels: { file: '文档', entity: '段落', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
+  labels: { file: '文档', whole: '整份文档', entity: '段落', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
   ...textMembers({ headings, file: '文档' }),
   faceBytes: (at) => at ? { limit: MAX_FILE_BYTES } : { limit: 64 * 1024, head: true, all: MAX_FILE_BYTES, unsure: (text) => frontMatterUnsure(text.replace(/^\uFEFF+/, '')) },
   face: async (ask) => faceText(ask),

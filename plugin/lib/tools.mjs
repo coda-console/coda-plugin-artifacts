@@ -228,7 +228,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           throw new BufferError('not_found', `没有这个条目：${input.item}（${input.file} 还没有任何条目）`);
         });
         // 受理过的编号是重交：条目后来怎样了都回答原来的结果。
-        if (!(input.operation !== undefined && await buffer.operation(known.id, input.operation))) await comments.checkItem(known.id, input.item);
+        if (!(input.operation !== undefined && await buffer.operation(known.id, input.operation))) await comments.checkItem(known.id, input.item, session);
       }
       const meta = await boardFileOf(input, session, 'write');
       // 只让 agent 写进文件的文档（read 也只给这些的 hash）；board/inks、board/timer 等只在内存里的不开放。
@@ -283,8 +283,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   const threadRead = async (input, session) => {
     const meta = await fileOf(input, session);
     const { thread, round } = parseItem(input.thread);
-    const found = await comments.thread(meta.id, thread);
+    // 先记它来了：正在叫它的那一次还没落完账的，等落完再读。
     await comments.agentRead(meta.id, thread, round, { session }).catch((error) => console.warn(`助手读了批注，没记进账（${input.thread}）：${error.message}`));
+    const found = await comments.withNote(meta.id, await comments.thread(meta.id, thread), round, session);
     // 上面挂着面板的带上它：换了会话、或上下文没了的助手也能接着改。
     const panel = await panelRead(() => proposals.panelOf(meta.id, found.id));
     // 采纳过、后来撤了（或手改回了原样）的另标出来：界面上按没采纳过算。查不出来时不标。
@@ -318,12 +319,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const { thread: threadId, round } = parseItem(input.thread);
       if (input.result === undefined) return { file: nameOf(meta), thread: await comments.agentReply(meta.id, threadId, input.text) };
       // 带结果：回复照记，结果登记到那一轮（批注存储，与格式无关）：完整编号指哪一轮就是哪一轮；只给线程编号时要调用者就是当前这一轮的收件会话。
+      await comments.cameWith(meta.id, input.thread, session);
       const { thread, notice } = await comments.agentReport(meta.id, threadId, round, input.text, input.result, { session });
       return { file: nameOf(meta), thread, ...(notice ? { notice } : {}) };
     },
     async resolve(input, session) {
       const meta = await fileOf(input, session);
       const { thread, round } = parseItem(input.thread);
+      await comments.cameWith(meta.id, input.thread, session);
       return { file: nameOf(meta), thread: await comments.agentResolve(meta.id, thread, round) };
     },
     // 交出一块面板。先把能查的都查完（格式收不收、二选一、面板写法），再动账；回复、交办结果和面板在批注队列的同一个任务里落下。
@@ -363,6 +366,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       let result;
       if (thread !== undefined) {
         const { thread: threadId, round } = parseItem(thread);
+        await comments.cameWith(meta.id, thread, session);
         const { notice, attached } = await comments.agentReport(meta.id, threadId, round, text, 'done', { session, attach: ({ item, latest }) => add({ thread: threadId, item, latest }) });
         // 结果没登记的说明照给；改了面板重给、采纳仍归原来那一条的，没有要说的。
         result = { proposal: attached.id, thread: threadId, item: attached.item, ...(notice && attached.item === null ? { notice } : {}) };
