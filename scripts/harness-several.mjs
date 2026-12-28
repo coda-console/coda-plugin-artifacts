@@ -404,7 +404,7 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
   await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「甲」里有话没交出去'));
   assert.equal(await a.path(), '乙.board.json');
   await a.shot(`换走-没交成-${phone ? 'ios' : 'mac'}`);
-  assert.deepEqual(await a.errors(), []);
+  assert.deepEqual((await a.errors()).filter((one) => !one.includes('status of 503')), []);
 });
 
 step('首页：打全了名字按回车，开的是一模一样的那一份，不是名单里沾边的', async (rig, phone) => {
