@@ -306,6 +306,47 @@ test('文档：圈一段，改里面的字框跟着走；整段重写认不回�
   assert.equal((await env.work(env.doc))[0].say, '在改这段');
 });
 
+const UNSEEN = [
+  ['白板', BOARD, null, [0, 0, 200, 100]],
+  ['文档', 'plan.md', null, '由当天值班的人决定'],
+  ['网页', 'p.html', '<!doctype html>\n<meta charset="utf-8">\n<p>由当天值班的人决定。</p>\n', '<p>由当天值班的人决定。</p>'],
+];
+for (const [what, file, content, at] of UNSEEN) {
+  test(`${what}：开着的画面都把框藏着，不说已经显示；有一个画得出就算显示`, async (t) => {
+    const env = await start(t);
+    if (content) await writeFile(join(env.workspace, file), content);
+    const opened = (await env.buffer.open({ session: 's1', path: file })).id;
+    let n = 0;
+    const says = (view, more = {}) => env.svc('POST', `/files/${opened}/focus`, { view, n: (n += 1), visible: true, seeing: null, selected: null, session: 's1', ...more });
+    const circle = () => env.call('point', { file, at, work: true }, 's1', 'T1');
+    const hidden = async (more, why) => {
+      await says('v1', more);
+      const answer = await circle();
+      assert.deepEqual([answer.framed, answer.shown], [true, false], JSON.stringify(more));
+      assert.match(answer.message, why);
+      assert.match(answer.message, /框记着了/);
+    };
+    await hidden({ old: true }, /旧版本/);
+    await hidden({ trying: '换个色' }, /换个色/);
+    await hidden({ trying: '' }, /效果/);
+    await hidden({ blank: '网页没在跑' }, /网页没在跑/);
+    assert.equal((await env.work(opened)).length, 1);
+    await says('v2');
+    const answer = await circle();
+    assert.deepEqual([answer.framed, answer.shown, answer.message], [true, true, undefined]);
+  });
+}
+
+test('调整面板上不画框：记着，可是不说已经显示', async (t) => {
+  const env = await start(t);
+  await writeFile(join(env.workspace, 'k.tune'), '{"speed": 3}\n');
+  const opened = (await env.buffer.open({ session: 's1', path: 'k.tune' })).id;
+  await env.svc('POST', `/files/${opened}/focus`, { view: 'v1', n: 1, visible: true, seeing: null, selected: null, session: 's1' });
+  const answer = await env.call('point', { file: 'k.tune', at: 'speed', work: true }, 's1', 'T1');
+  assert.deepEqual([answer.framed, answer.shown], [true, false]);
+  assert.match(answer.message, /不画框/);
+});
+
 test('随机：两个会话圈、加、挪、删、撤销、结束，归框的和逐个记谁加的、哪一轮的笨办法一样', async (t) => {
   const from = Number(process.env.FROM ?? 0);
   const seeds = Number(process.env.SEEDS ?? 40);

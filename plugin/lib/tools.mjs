@@ -127,6 +127,11 @@ function areaOf(at) {
   return at.length === 4 && at.every(Number.isFinite) && w > 0 && h > 0 ? { x, y, w, h } : null;
 }
 
+/** 开着的画面（focus.mjs 回的）这会儿画不画得出指的、圈的：有一个画得出回答 null，都画不出回答缘故。指一下和圈一片同一个说法。 */
+function undrawable(views) {
+  const why = views.map(({ old, trying, blank }) => (old ? '人在看旧版本' : trying === null ? blank : trying ? `正套着「${trying}」的效果` : '正套着一个效果'));
+  return why.every(Boolean) ? [...new Set(why)].join('；') : null;
+}
 export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir), focus = focusFor(buffer), tuning }) {
   const sessionOf = (call) => {
     if (!call.session) throw host.toolError('no_session', 'Coda Artifacts 的工具只能由会话调用：文件按调用会话的工作目录核对');
@@ -445,15 +450,19 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         // 人回这一句时批注落在哪：圈的空地，或圈的那几样合起来；只圈一样的就是它自己。
         const anchor = area ? format.anchorForArea(area, docs) : format.working?.area && asked.length > 1 ? format.anchorFor(asked, docs) : undefined;
         const views = focus.work(meta.id, { session, turn, at: area ?? asked, say, spots, anchor, area, ids: format.working ? spots.flatMap((spot) => format.working.ids(spot)) : null, only: meta.place === 'uploads' ? session : undefined });
-        return { file: nameOf(meta), framed: true, shown: views.length > 0, ...(views.length > 0 ? {} : { message: `没有画面开着这份文件。框记着了，人这时${meta.place === 'uploads' ? '在这个会话里' : ''}打开就看得到。` }) };
+        const framed = { file: nameOf(meta), framed: true };
+        if (views.length === 0) return { ...framed, shown: false, message: `没有画面开着这份文件。框记着了，人这时${meta.place === 'uploads' ? '在这个会话里' : ''}打开就看得到。` };
+        if (format.workUnframed) return { ...framed, shown: false, message: `框记着了。${format.workUnframed}，要让人知道就在回复里说。` };
+        const why = undrawable(views);
+        return why === null ? { ...framed, shown: true } : { ...framed, shown: false, message: `框记着了。${why}，画得出来了人就看得到。` };
       }
       // 上传目录里的和 focus 一样收一层：只认本会话开着的画面，也只亮给它。
       const views = focus.point(meta.id, { session, say, spots, only: meta.place === 'uploads' ? session : undefined });
       if (views.length === 0) return { file: nameOf(meta), shown: false, message: '没有画面开着这份文件，没亮。在回复里用话说清是哪一处。' };
       const told = views.map(({ session: from, away, old, trying, blank }) => ({ ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}), ...(blank ? { blank } : {}) }));
       // 哪个画面都画不出来的，不能说亮了。
-      const why = views.map(({ old, trying, blank }) => (old ? '人在看旧版本' : trying ? `正套着「${trying}」的效果` : blank));
-      if (why.every(Boolean)) return { file: nameOf(meta), shown: false, views: told, message: `没亮：${[...new Set(why)].join('；')}，现在圈不出来，等画得出来了才会亮。在回复里用话说清是哪一处。` };
+      const why = undrawable(views);
+      if (why !== null) return { file: nameOf(meta), shown: false, views: told, message: `没亮：${why}，现在圈不出来，等画得出来了才会亮。在回复里用话说清是哪一处。` };
       return { file: nameOf(meta), shown: true, views: told, ...(format.pointNote ? { message: format.pointNote } : {}) };
     },
     async versions(input, session) {

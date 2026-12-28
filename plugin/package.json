@@ -118,7 +118,7 @@
             "safe": true
           },
           "reply": {
-            "description": "回复批注线程，result 报这条的结果。",
+            "description": "回复批注线程，result 报本条结果。",
             "input": {
               "type": "object",
               "properties": {
@@ -173,7 +173,7 @@
             "safe": true
           },
           "restore": {
-            "description": "恢复到某一版（新改动）。current 填 versions 的现在版本号，已变过则不恢复。",
+            "description": "恢复到某版（新改动）。current 填 versions 的现版本号，已变过则不恢复。",
             "input": {
               "type": "object",
               "properties": {
@@ -187,7 +187,7 @@
             "result": { "type": "object" }
           },
           "propose": {
-            "description": "给人可调面板，点采纳才写入；数值说不准或要人挑时用。thread、at（元素 id 或原文）给一个，参数文件新开的不用 at。控件管的是量得出来的东西就带 start。试过的文件用 proposalFile 等交。先读技能 board、markdown、html 的 references/tweak-panel.md。",
+            "description": "给人可调面板，采纳才写入；数值说不准或要人挑时用。thread、at（元素 id 或原文）给一个，参数文件不用 at。控件管可量的东西就带 start。试过的文件用 proposalFile 等交。先读该类技能的 references/tweak-panel.md。",
             "input": {
               "type": "object",
               "properties": {
@@ -196,10 +196,10 @@
                 "at": { "type": ["string", "array"] },
                 "say": { "type": "string" },
                 "title": { "type": "string" },
-                "controls": { "type": "array" },
+                "controls": { "type": "array", "items": { "type": "object" } },
                 "compute": { "type": "string" },
                 "start": { "type": "string" },
-                "presets": { "type": "array" },
+                "presets": { "type": "array", "items": { "type": "object" } },
                 "proposalFile": { "type": "string" },
                 "computeFile": { "type": "string" },
                 "startFile": { "type": "string" }
@@ -210,7 +210,7 @@
             "result": { "type": "object" }
           },
           "focus": {
-            "description": "人说「这个」却没指明时先问：开着哪些文件、看着哪、选着什么、多久前动的。",
+            "description": "人说「这个」没指明时先问：开着哪些文件、看着哪、选着什么、多久前动的。",
             "input": {
               "type": "object",
               "properties": { "file": { "type": "string" } },
@@ -220,7 +220,7 @@
             "safe": true
           },
           "point": {
-            "description": "拿不准是不是这处、改了几处要人看时，在人的画面上亮出 at（元素 id 或原文），say 是一小句；at 给 [] 收掉。work 画虚框表示在改，at 可给 [x,y,w,h]；给 choices 是拿 say 问人。",
+            "description": "拿不准是否这处、改了几处要人看时，在人画面亮出 at（元素 id 或原文），say 一小句；at 给 [] 收掉。work 画虚框表示在改，at 可给 [x,y,w,h]；给 choices 是拿 say 问人。",
             "input": {
               "type": "object",
               "properties": {
@@ -228,7 +228,7 @@
                 "at": { "type": ["string", "array"] },
                 "say": { "type": "string" },
                 "work": { "type": "boolean" },
-                "choices": { "type": "array" }
+                "choices": { "type": "array", "items": { "type": "string" } }
               },
               "required": ["file", "at"],
               "additionalProperties": false

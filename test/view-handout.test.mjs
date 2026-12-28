@@ -1,11 +1,16 @@
 // 视图侧的「全部发给助手」（plugin/view/host/capabilities/comments.mjs 的 handout），跑在真模块上：
 // 视图里 fetch 的 coda-view://service/files/… 换成直接调模块的服务处理函数，和视图经桥走的是同一批路由。
 import assert from 'node:assert/strict';
+import { chmodSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileDir } from '../plugin/lib/files.mjs';
 import { connectComments, handoutFailure } from '../plugin/view/host/capabilities/comments.mjs';
 import { baselineEnv } from './support/baseline.mjs';
-import { report, writeText } from './support/items.mjs';
-import { draft, enqueue, handout, queueState } from './support/queue.mjs';
+import { editorSource } from './support/editor.mjs';
+import { onElement, report, sleep, writeText } from './support/items.mjs';
+import { draft, enqueue, handout, post, queueState } from './support/queue.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
 
@@ -160,4 +165,82 @@ test('全部发给助手：回答里的 handed 是实际交出的条目（线程
   assert.equal(answer.threads.some((one) => one.id === b.id), false);
   assert.deepEqual((await view.capability.handout.send()).handed, [], '没有可交的：handed 为空');
   view.close();
+});
+
+const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
+const { createComments, splitNotice } = await load('editor-kit/src/collab/comments');
+
+/** 一条回指示写下的批注（记号是会话 s3 画的）加一条普通的；页面选着 s2，接上编辑器的批注控制器，收下它弹的提示。 */
+async function twoWays(t, { tell, agentWakesIdle } = {}) {
+  const env = await baselineEnv(t, { tell });
+  viaModule(t, env);
+  const marked = (await post(env, 'comments/create', { ...onElement(['e3'], '这里再收一点'), session: 's2', mark: { id: 'm1', session: 's3' } })).body.thread;
+  const other = await personThread(env, 'e4');
+  const view = await page(env);
+  const notices = [];
+  const editor = createComments({ parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true, notify: (one) => notices.push(one), ...(agentWakesIdle === undefined ? {} : { agentWakesIdle: () => agentWakesIdle }) });
+  t.after(() => { editor.stop(); view.close(); });
+  await editor.start(view.capability);
+  await waitFor(() => view.capability.handout.ready().length === 2, '两条都可交');
+  return { env, view, editor, notices, marked, other };
+}
+
+test('全部发给助手：有一个会话送不到：提示写明几条没送到和原因，不只说交给了；那一条还可交，再点只发它', async (t) => {
+  let down = true;
+  const { env, view, editor, notices, marked } = await twoWays(t, { tell: (session) => { if (session === 's3' && down) throw new Error('暂时不通'); return { told: true }; } });
+  await editor.sendAllToAgent();
+  assert.deepEqual(notices, [{ title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手。没送到的可以再点一次。' }]);
+  await waitFor(() => view.capability.handout.ready().join() === marked.id, '只剩没送到的那条');
+  down = false;
+  const before = env.mock.told.length;
+  await editor.sendAllToAgent();
+  assert.deepEqual(env.mock.told.slice(before).map((one) => one.session), ['s3']);
+  assert.deepEqual(notices[1], { title: '已发给助手' });
+});
+
+test('全部发给助手：几条去了不同会话：提示说分给了几个，不只让人去其中一个', async (t) => {
+  const { env, editor, notices } = await twoWays(t, { agentWakesIdle: false });
+  await editor.sendAllToAgent();
+  assert.deepEqual(env.mock.told.map((one) => one.session).sort(), ['s2', 's3']);
+  assert.deepEqual(notices, [{ title: '已发给助手', description: '分给了 2 个会话，到各个会话里说一句话，助手才会读到。' }]);
+});
+
+test('全部发给助手的提示：有没送到的，送到的那些去了几个会话、要不要去说一句话照样说', () => {
+  const missed = [{ reason: '暂时不通' }];
+  const said = (wakesIdle, result) => splitNotice('助手', wakesIdle, result);
+  assert.deepEqual(said(false, { sent: 2, undelivered: missed, sessions: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，分给了 2 个会话，到各个会话里说一句话，助手才会读到。没送到的可以再点一次。' });
+  assert.deepEqual(said(undefined, { sent: 2, undelivered: missed, sessions: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，分给了 2 个会话。没送到的可以再点一次。' });
+  assert.deepEqual(said(false, { sent: 2, undelivered: missed }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，到会话里说一句话，助手才会读到。没送到的可以再点一次。' });
+  assert.deepEqual(said(false, { sent: 0, undelivered: missed }), { title: '有 1 条没送到', description: '原因：暂时不通。没送到的可以再点一次。' });
+  assert.equal(said(false, { sent: 2 }), null, '一个会话、都送到了：用平常那句');
+});
+
+
+test('全部发给助手：有送到了没记上的：提示说再点只补记、不会重发；点了确实没重发', async (t) => {
+  let release;
+  const hold = new Promise((resolve) => { release = resolve; });
+  t.after(() => release());
+  const { env, view, editor, notices, marked, other } = await twoWays(t, { tell: async (session) => { if (session === 's3') await hold; return { told: true }; } });
+  const dir = fileDir(env.state, env.id);
+  const booked = async () => JSON.parse(await readFile(join(dir, 'comments.json'), 'utf8')).rounds?.[other.id];
+  const sending = editor.sendAllToAgent();
+  await waitFor(() => env.mock.told.length === 2, '两组都在送');
+  for (let n = 0; n < 1000 && !(await booked()); n += 1) await sleep(10);
+  t.after(() => chmodSync(dir, 0o700));
+  chmodSync(dir, 0o500);
+  release();
+  await sending;
+  chmodSync(dir, 0o700);
+  assert.deepEqual(notices, [{ title: '有 1 条没记上', description: '其余 1 条已发给助手。有 1 条送到了但没记上，再点一次只补记，不会重发。' }]);
+  await waitFor(() => view.capability.handout.ready().join() === marked.id, '只剩没记上的那条');
+  await editor.sendAllToAgent();
+  assert.equal(env.mock.told.length, 2);
+  assert.deepEqual(notices[1], { title: '已发给助手' });
+});
+
+test('全部发给助手的提示：没送到的、没记上的、发出去的各说各的', () => {
+  const missed = [{ reason: '暂时不通' }];
+  assert.deepEqual(splitNotice('助手', undefined, { sent: 1, undelivered: missed, unrecorded: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手。没送到的可以再点一次。有 2 条送到了但没记上，再点一次只补记，不会重发。' });
+  assert.deepEqual(splitNotice('助手', false, { sent: 2, unrecorded: 1, sessions: 2 }), { title: '有 1 条没记上', description: '其余 2 条已发给助手，分给了 2 个会话，到各个会话里说一句话，助手才会读到。有 1 条送到了但没记上，再点一次只补记，不会重发。' });
+  assert.deepEqual(splitNotice('助手', undefined, { sent: 0, unrecorded: 1 }), { title: '有 1 条没记上', description: '有 1 条送到了但没记上，再点一次只补记，不会重发。' });
 });
