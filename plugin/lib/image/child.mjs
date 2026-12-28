@@ -12,7 +12,7 @@ import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
 import { CELL, render } from './core.mjs';
 import { LIMITS, layersIn, layersOf, scene, shown } from './doc.mjs';
-import { open, save, shotOf } from './file.mjs';
+import { open, preview, save, shotOf } from './file.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, convert as recolor, SRGB } from './icc.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
@@ -153,7 +153,7 @@ const work = {
   },
 
   /** 看一眼：整张、一块、一层，或者只要数字。`from`：用户那份文件在哪，给了就把它的拍摄信息带上（另存用）。 */
-  async look({ docs, pieces, free, only, area, max, numbers, from, to: path }) {
+  async look({ docs, pieces, free, only, area, max, numbers, from, as, to: path }) {
     const documents = new Map(Object.entries(docs)), { bytes, head, to } = original(documents, { pieces, free });
     const { w, h } = head, [x, y, aw, ah] = area ?? [0, 0, w, h];
     const scale = max && !numbers ? Math.min(1, max / Math.max(aw, ah)) : 1, n = [8, 4, 2, 1].find((v) => v <= 1 / scale);
@@ -170,8 +170,11 @@ const work = {
     if (numbers) return { numbers: numbersOf(seen) };
     const small = scale < 1 ? resize(seen, Math.max(1, Math.round(aw * scale)), Math.max(1, Math.round(ah * scale))) : seen;
     await pause();
-    const shot = from ? shotOf(free ? fetch(from, documents.get('canvas').src) : bytes, small) : null;
-    put(path, pngOf(small, { icc: head.icc, profile: to, shot }));
+    if (as === 'webp') put(path, await preview(small, { icc: head.icc, profile: to }));
+    else {
+      const shot = from ? shotOf(free ? fetch(from, documents.get('canvas').src) : bytes, small) : null;
+      put(path, pngOf(small, { icc: head.icc, profile: to, shot }));
+    }
     return { w: small.w, h: small.h };
   },
 
