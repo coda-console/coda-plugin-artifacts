@@ -275,7 +275,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (agent) flash(agent.filter((path) => path.startsWith('layers/')).map((path) => path.slice(7)));
     }),
     () => focus?.stop(), () => tune?.stop(), () => versions?.stop(),
-    strips.stop, remarks.stop, desk.stop, typing.stop, placing.stop, picture.stop, pieces.stop, block.stop, thumbs.stop, fonts.stop,
+    strips.stop, asking.stop, remarks.stop, desk.stop, typing.stop, placing.stop, picture.stop, pieces.stop, block.stop, thumbs.stop, fonts.stop,
   ];
   strips.start();
   // 这份文件要换掉了，宿主等手上的交完：把打着的、拨着的算完。

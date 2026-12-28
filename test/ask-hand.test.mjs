@@ -7,6 +7,7 @@ import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE } from './support/env.mjs';
 import { archivedSessions, startable } from './support/start.mjs';
+import { defer } from './support/items.mjs';
 import { request, waitFor } from './support/mock-coda.mjs';
 
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
@@ -28,7 +29,7 @@ async function setUp(t, start) {
     return { told: true };
   };
   const env = start ? await startable(t, { tell, ...start }) : await baselineEnv(t, { tell });
-  const world = { env, mail, lose: {}, asked: [], said: [], now: HERE, calm: true, gate: null };
+  const world = { env, mail, lose: {}, asked: [], said: [], now: HERE, calm: true, gate: null, hold: {}, away: [] };
   const real = globalThis.fetch;
   t.after(() => { globalThis.fetch = real; });
   globalThis.fetch = async (url, init = {}) => {
@@ -38,19 +39,22 @@ async function setUp(t, start) {
     if (init.method === 'POST') world.asked.push({ act, body });
     const { [act]: cut, ...rest } = world.lose;
     world.lose = rest;
-    if (init.method === 'POST') await world.gate;
+    if (init.method === 'POST') await (world.hold[act] ?? world.gate);
     if (cut === 'before') throw new TypeError('Failed to fetch');
     const response = await request(env.handler, init.method ?? 'GET', `/${path}`, body);
     if (cut === 'late') {
-      view.take({ type: 'comments' });
-      await waitFor(() => state().threads.some((one) => one.agent !== undefined));
+      world.view.take({ type: 'comments' });
+      await waitFor(() => world.state().threads.some((one) => one.agent !== undefined));
     }
     if (cut) throw new TypeError('Failed to fetch');
     return response;
   };
-  const view = connectComments({ id: env.id, session: 's1' });
+  let kept = null; // 写到一半的话的底，换走再回来是同一份
+  const page = async () => {
+  const view = connectComments({ id: env.id, session: 's1', away: (words) => world.away.push(words) });
   t.after(() => view.close());
   const comments = createComments({
+    draftStore: () => ({ read: () => kept, write: (words) => { kept = words; } }),
     notify: ({ title, description }) => world.said.push(description ?? title),
     parse: (anchor) => anchor, serialize: (anchor) => anchor, label: () => '照片',
     canComment: () => true, canSendToAgent: () => true, asks: table.asksIn,
@@ -61,12 +65,21 @@ async function setUp(t, start) {
   const text = (at = 'a') => state().drafts.find(({ anchor }) => anchor === at)?.text ?? '';
   return Object.assign(world, {
     view, comments, desk, state, text,
+    /** 换到别的文件，再换回来：编辑器拆了重装。 */
+    leave() {
+      desk.stop();
+      comments.stop();
+      view.close();
+    },
+    back: page,
     open: (words) => { desk.open(); state().writeDraft('a', words); },
     send: (more) => desk.submit(HERE, text(), { send: true, ...more }),
     isOpen: () => desk.store.getState().full !== null,
     threads: async () => (await env.comments.list(env.id)).threads,
     acts: () => world.asked.map(({ act }) => act),
   });
+  };
+  return page();
 }
 
 test('交出去：送到了卡片才收，字清掉；带上认出来的词；没写话的不交', async (t) => {
@@ -355,4 +368,63 @@ test('小条：补的那句没交成就让开，那条的气泡出来说；又�
   assert.deepEqual(see({}), ['doing', true]);
   assert.deepEqual(see({ t: { ok: false, text: '没听到回音，先记下了' } }), ['', false]);
   assert.deepEqual(see({ t: { ok: true, text: '在做' } }), ['doing', true]);
+});
+
+/* ---- 交的时候人换到了别的文件 ---- */
+
+for (const [how, heard] of [['交成了', true], ['没交成', false]]) test(`信还在路上人就换走了，后来${how}：那句话只在那条批注里，卡片里不再留一份；${heard ? '不提' : '在眼前那一页上说一次，换回来再交还是那一条'}`, async (t) => {
+  const world = await setUp(t);
+  world.open('颜色偏暖。');
+  const letter = defer();
+  world.hold.send = letter.promise;
+  world.mail.deaf = !heard;
+  const sent = world.send();
+  await waitFor(() => world.acts().includes('send'));
+  world.leave();
+  letter.resolve();
+  world.hold = {};
+  await sent;
+  await world.back();
+  assert.deepEqual([world.text(), world.state().threads.map(({ messages }) => messages[0].text), world.mail.letters.length], ['', ['颜色偏暖。'], heard ? 1 : 0]);
+  assert.equal(world.away.length, heard ? 0 : 1, world.away.join('；'));
+  assert.deepEqual(world.said, [], '编辑器自己不再说');
+  if (heard) return;
+  assert.match(world.away[0], /^有话没交出去：/);
+  world.mail.deaf = false;
+  await world.comments.sendToAgent(world.state().threads[0].id);
+  assert.deepEqual([(await world.threads()).length, world.mail.letters.length], [1, 1]);
+});
+
+test('还没听说记下没有人就换走了：话留在卡片里；其实记下了也交到了，原样再交还是那一条、那一封', async (t) => {
+  const world = await setUp(t);
+  world.open('颜色偏暖。');
+  const written = defer();
+  world.hold.create = written.promise;
+  const sent = world.send();
+  await waitFor(() => world.acts().includes('create'));
+  world.leave();
+  written.resolve();
+  world.hold = {};
+  await sent;
+  await world.back();
+  assert.deepEqual([world.text(), world.mail.letters.length, world.away], ['颜色偏暖。', 1, []]);
+  world.desk.open();
+  await world.send();
+  assert.deepEqual([(await world.threads()).length, world.mail.letters.length, world.text(), world.isOpen()], [1, 1, '', false]);
+});
+
+test('交的时候换走，那时卡片里已经又写了别的：别的留着', async (t) => {
+  const world = await setUp(t);
+  world.open('颜色偏暖。');
+  const letter = defer();
+  world.hold.send = letter.promise;
+  const sent = world.send();
+  await waitFor(() => world.acts().includes('send'));
+  world.state().writeDraft('a', '颜色偏暖。字再大一点。');
+  world.leave();
+  letter.resolve();
+  world.hold = {};
+  await sent;
+  await world.back();
+  assert.equal(world.text(), '颜色偏暖。字再大一点。');
 });

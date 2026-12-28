@@ -29,8 +29,8 @@ export async function until(what, probe, ms = 12_000) {
   throw new Error(`${ms / 1000} 秒没等到：${what}（最后 ${JSON.stringify(last)?.slice(0, 500)}）`);
 }
 
-/** `sameHost`：所有页走同一个主机名，受浏览器一台主机六条连接的限制；不然每页一个主机名。 */
-export async function createRig({ sameHost = false, scale = null } = {}) {
+/** `sameHost`：所有页走同一个主机名，受浏览器一台主机六条连接的限制；不然每页一个主机名。`engine`：换一个浏览器来开（系统的 WebKit：不认测试用的主机名，走回环地址）。 */
+export async function createRig({ sameHost = false, scale = null, engine = null } = {}) {
   const services = new Map(), providers = new Map(), operations = new Map();
   const register = (map, key, value) => { map.set(key, value); return { dispose: () => map.delete(key) }; };
   const root = await mkdtemp(join(tmpdir(), 'multi-'));
@@ -73,7 +73,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   const asService = (method, path) => services.get('files')(new Request(`http://service/${path}`, { method }), { caller: { local: true }, signal: new AbortController().signal });
   const embeds = await startEmbeds({ host: `frames.${BASE}`, read: (path) => asService('GET', path.replace(/^files\//, '')) });
   let port;
-  const originOf = (n) => `http://${sameHost ? 'one' : `p${n}`}.${BASE}:${port}`;
+  const originOf = (n) => engine ? `http://127.0.0.1:${port}` : `http://${sameHost ? 'one' : `p${n}`}.${BASE}:${port}`;
 
   const HOSTING = (n) => `<script>(() => {
     const base = ${JSON.stringify(`${originOf(n)}/p/${n}`)}, rig = window.__rig = { errors: [], asked: 0, waiting: new Map() };
@@ -152,7 +152,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   port = server.address().port;
 
   const DRAW = process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
-  const browser = process.env.NO_BROWSER ? { close() {} } : await launch({ scale, args: [`--host-resolver-rules=MAP *.${BASE} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW] });
+  const browser = engine ?? (process.env.NO_BROWSER ? { close() {} } : await launch({ scale, args: [`--host-resolver-rules=MAP *.${BASE} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW] }));
 
   let made = 0;
   let openings = 0; // 打开的编号：整台设备一起数，和客户端一样

@@ -979,7 +979,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       }
     },
     async hand(anchor, text, options = {}) {
-      const { asks, wants, operation = newCommentOperation() } = options;
+      // 底里那句话带着这个编号：没听说记下没有页面就换走、没了，回来原样再交，还是那一条。
+      const { asks, wants, operation = draftOperation(anchor, null, text) } = options;
       const lost = (reason: string, more?: { unsure?: boolean; thread?: string }): Handed => ({ ok: false, reason, unsure: false, operation, ...more });
       const cap = capability;
       const body = checkText(text);
@@ -1007,6 +1008,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           const words = error instanceof Error ? error.message : String(error);
           const reason = noEcho ? `没听到回音。${words}` : words;
           if (id === undefined || unsure) return lost(reason, { unsure, ...(id === undefined ? {} : { thread: id }) });
+          if (!here()) return lost(reason, { thread: id }); // 人已经换走，卡片没了：话留在那条批注里，回来在气泡里再交
           await cap.remove(id).then(() => {
             if (here()) keep(stored.filter((one) => one.id !== id));
           }, () => {}); // 没收回来的留在那儿，是一条还没发的批注：同样的字再交，认得出是它

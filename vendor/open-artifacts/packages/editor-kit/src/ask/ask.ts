@@ -72,6 +72,8 @@ export interface AskDesk<A> {
   wrongAt(anchor: A): string | null;
   /** 交出去：送到了才收卡片。`send` 是假的就先记下。 */
   submit(subject: AskSubject<A>, text: string, how: { send: boolean; to?: readonly string[] }): Promise<void>;
+  /** 页面要换走了：正在交、已经记成批注的那句，卡片里不再留一份。要在批注停下以前叫，底才跟着清。 */
+  stop(): void;
 }
 
 export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
@@ -88,6 +90,8 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
   /** 正在交；这时候点了另一样，先记着。 */
   let handing = false;
   let turned: { to: A } | null = null;
+  /** 已经记成批注、还在等回音的那句。 */
+  let sent: { anchor: A; said: string | null } | null = null;
   /** 那句话搬了家，没交成的原因跟着走。`mixed`：和那边本来有的接在一起了，交的不全是它。 */
   function bring(from: A, to: A, text: string, mixed: boolean): void {
     const { wrong } = store.getState();
@@ -151,7 +155,11 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
       return finish(anchor, text === said ? said : null);
     }
     const again = wrong && wrong.key === keyOf(anchor) && wrong.body === body ? { operation: wrong.operation } : {};
-    const how = await comments.hand(anchor, body, { ...more, ...again, written: (going) => store.setState({ going }) });
+    const how = await comments.hand(anchor, body, { ...more, ...again, written(going) {
+      sent = { anchor, said: text === said ? said : null };
+      store.setState({ going });
+    } });
+    sent = null;
     store.setState({ going: null });
     if (how.ok) return finish(anchor, text === said ? said : null);
     if (!how.reason) return;
@@ -244,6 +252,10 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
         if (after) desk.turn(after.to);
         desk.follow();
       }
+    },
+    stop() {
+      if (sent) finish(sent.anchor, sent.said);
+      sent = null;
     },
   };
   return desk;
