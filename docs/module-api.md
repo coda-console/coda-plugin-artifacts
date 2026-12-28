@@ -130,7 +130,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 ### `POST /files/<编号>/write`
 
-请求：`{ writes, session?, origin?, writeId? }`。收动作的格式（图片）不收这条，回 `invalid`，走 `/act`（第 24 节）。操作者记为 `person`；采纳方案、按依据提交不走这里，走 `POST /files/<编号>/commit`（第 14 节）。agent 工具直接调模块函数，记为 `agent`（第 11 节）。
+请求：`{ writes, session?, origin?, writeId? }`。收动作的格式（图片，还没登记）不收这条，回 `invalid`，走 `/act`（第 24 节）。操作者记为 `person`；采纳方案、按依据提交不走这里，走 `POST /files/<编号>/commit`（第 14 节）。agent 工具直接调模块函数，记为 `agent`（第 11 节）。
 
 `writes` 的写法与 OA 编辑器的 `DbWrite` 相同，可以原样转交：
 
@@ -1381,7 +1381,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 
 | 协议 | 记录 | 管什么 | 会话里的工具 |
 | --- | --- | --- | --- |
-| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，收白板和图片（格式有 `agent` 成员的，别的文件报 `not_board`；图片怎么读写见第 23 节）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
+| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，现在只收白板（格式有 `agent` 成员的才收，别的文件报 `not_board`；图片写好了，还没登记，见第 23 节）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
 | `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 按文字读写 `.md`、`.html`、`.htm`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
 
 读、写、看的工具名和文件格式无关，以后加一种格式不再加工具（0.2.10 起；此前白板另有一个协议和三个工具，旧名不再能叫）。
@@ -1396,7 +1396,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 - **错误**：缓冲层、批注的错误按第 4 节的错误码抛出（`coda.error`），都带 `effects: 'none'`：都在动手之前失败，什么也没写。
 - **图片摘要**：交给 agent 的元素内容里（`read` 的 `full`、`write` 冲突的 `current`、读一版的 `full`、`compare` 的字段前后值），图片元素（`type: "image"`）data URL 形式的 `src` 换成 `{ mime, bytes, sha256 }`（`bytes`、`sha256` 按解开后的图片字节算），其余字段不动；http(s) 地址、`_blob` 路径这类不是 data URL 的照原样，别的类型的元素多带的 `src` 也不动。文字形式的 SVG（`data:image/svg+xml,<svg…>`）先经 OA 的 `normalizeImageSource` 换成它存储用的 base64 形式再解，解码规则和 OA 一致（只解 `%XX`，字面的 `%` 原样）。帮助函数在 `plugin/lib/formats/board-elements.mjs`（`elementForAgent`、`imageDigest`、`decodeDataUrl`）。`compare` 在两版交给 agent 的样子上比，所以 `src` 的前后值也是摘要。
 - **防误写**：`write` 前把这批按顺序套到现在的文档上（`set` 整个换、`update` 按 RFC 7396 合并），合并后是图片元素（`type: "image"`）的，`src` 必须是 OA 收的图片（data URL 或 `_blob` 路径，按 OA 的规整判断，`isImageSource`）；摘要、摘要转成的文字都不是，整批以 `invalid` 拒绝，说明改用 `update`、只给要改的字段（位置、大小、裁剪都不用碰 `src`）。别的类型的元素不查，`{"src": null}` 清掉多余的 `src` 照常。
-- **取原图**：读的流 `look`（`{ file, only?, area? }`）。平台把流的入参拼成网址的查询串，到模块这里全是字符串，还要再照清单核对一遍：所以 `area` 在清单里写成数组和字符串都收，`"1,2,3,4"` 由模块拆开。白板现在只做得到一样：`only` 填一个图片元素的编号，应答体是原图的字节，`content-type` 是 data URL 里的 MIME，`content-length` 就是摘要的 `bytes`。会话调它时，平台把应答体写进会话临时目录的 `tool-results/<工具名>-<调用编号>`（没有扩展名），交回路径和字节数。错误在第一个字节之前用 `coda.error` 抛（会话看到错误码和说明）：没给 `only`（整张白板）、`only` 不是图片元素（`type` 不是 `image`，带了 `src` 也一样），都是 `invalid`、说明里写「白板还画不出来」；没有这个元素是 `not_found`；`src` 不是 data URL 是 `invalid`。流和操作一样以 `ctx.caller.parent` 认会话。
+- **取原图**：读的流 `look`（`{ file, only? }`；`area` 给图片用，清单里等它登记了再加）。平台把流的入参拼成网址的查询串，到模块这里全是字符串，还要再照清单核对一遍：所以 `area` 在清单里要写成数组和字符串都收，`"1,2,3,4"` 由模块拆开。白板现在只做得到一样：`only` 填一个图片元素的编号，应答体是原图的字节，`content-type` 是 data URL 里的 MIME，`content-length` 就是摘要的 `bytes`。会话调它时，平台把应答体写进会话临时目录的 `tool-results/<工具名>-<调用编号>`（没有扩展名），交回路径和字节数。错误在第一个字节之前用 `coda.error` 抛（会话看到错误码和说明）：没给 `only`（整张白板）、`only` 不是图片元素（`type` 不是 `image`，带了 `src` 也一样），都是 `invalid`、说明里写「白板还画不出来」；没有这个元素是 `not_found`；`src` 不是 data URL 是 `invalid`。流和操作一样以 `ctx.caller.parent` 认会话。
 
 | 操作 | 只读 | 输入 | 回答 |
 | --- | --- | --- | --- |
@@ -1408,7 +1408,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 | `versions` | 是 | `{ file?, mine?, version?, full? }`。给 `version` 是读那一版（`file` 要一起给，没给报 `invalid`），不给是列 | 见第 12 节 |
 | `compare` | 是 | `{ file, from, to }` | 见第 12 节 |
 | `restore` | 否 | `{ file, version, current }` | 见第 12 节 |
-| `look`（读的流） | 是 | `{ file, only?, area? }` | 白板：原图的字节，见上「取原图」。图片：第 23 节 |
+| `look`（读的流） | 是 | `{ file, only? }` | 白板：原图的字节，见上「取原图」。图片还没登记：第 23 节 |
 
 **读写文档**（`text@1`，`text-tools.mjs`）：
 
@@ -2687,6 +2687,8 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 工具
 
+登记的时候清单要跟着改：协议说明写上图片，`read`、`look` 加 `area`。
+
 - `read`：`{ canvas: { path, hash, w, h, kind }, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
 - `write`：只写 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
@@ -2709,7 +2711,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ## 24. 人的动作、撤销和重做
 
-给了 `act` 的格式（图片）：人的改动不交文档，交「做了什么」，模块照那一刻的文档算。撤销和重做由模块做，照版本记录算，所以刷新、重开都还退得回去。白板、文档、网页的撤销照旧是编辑器自己的，不走这里。
+给了 `act` 的格式（图片，还没登记）：人的改动不交文档，交「做了什么」，模块照那一刻的文档算。撤销和重做由模块做，照版本记录算，所以刷新、重开都还退得回去。白板、文档、网页的撤销照旧是编辑器自己的，不走这里。
 
 代码：`plugin/lib/steps.mjs`（账，不认识图片）、`buffer.mjs` 的 `act` `step` `turnBack` `passStep`、`plugin/lib/image/acts.mjs`（图片的几种动作）。
 

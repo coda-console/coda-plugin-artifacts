@@ -33,7 +33,7 @@
       {
         "name": "coda-artifacts/artifact@1",
         "title": "Artifacts",
-        "description": "会话工作目录里 Artifacts 文件（.board.json 白板、图片、.md 文档、.html 网页）的读写看、批注线程和版本。read、write、流 look 收白板和图片，改动实时出现在打开它的视图里；文档和网页按文字读写，在协议 coda-artifacts/text@1。批注和版本与文件格式无关：批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读这类文件的技能（board、markdown、html）。",
+        "description": "会话工作目录里 Artifacts 文件（.board.json 白板、.md 文档、.html 网页）的读写看、批注线程和版本。read、write、流 look 现在收白板，改动实时出现在打开它的视图里；文档和网页按文字读写，在协议 coda-artifacts/text@1。批注和版本与文件格式无关：批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读这类文件的技能（board、markdown、html）。",
         "spec": {
           "type": "object",
           "properties": { "name": { "type": "string", "minLength": 1, "title": "名称" } },
@@ -47,14 +47,10 @@
         },
         "streams": {
           "look": {
-            "description": "看样子，存成图片交回路径。only 只看一件，area [x,y,宽,高] 只看那一块。白板只能给 only 取图片元素的原图。",
+            "description": "看样子，存成图片交回路径。only 只看一件。白板只能给 only 取图片元素的原图。",
             "input": {
               "type": "object",
-              "properties": {
-                "file": { "type": "string" },
-                "only": { "type": "string" },
-                "area": { "type": ["array", "string"], "items": { "type": "integer" } }
-              },
+              "properties": { "file": { "type": "string" }, "only": { "type": "string" } },
               "required": ["file"],
               "additionalProperties": false
             }
@@ -62,13 +58,12 @@
         },
         "operations": {
           "read": {
-            "description": "读由部件拼成的文件（白板的元素、图片的图层）：每件一行摘要和 hash；给 ids 另回全文；图片给 area [x,y,宽,高] 另回那一块的颜色和亮度。改删时拿 hash 作 ifMatch。",
+            "description": "读由部件拼成的文件（白板的元素）：每件一行摘要和 hash；给 ids 另回全文。改删时拿 hash 作 ifMatch。",
             "input": {
               "type": "object",
               "properties": {
                 "file": { "type": "string" },
-                "ids": { "type": "array", "items": { "type": "string" }, "maxItems": 100 },
-                "area": { "type": "array", "items": { "type": "integer" } }
+                "ids": { "type": "array", "items": { "type": "string" }, "maxItems": 100 }
               },
               "required": ["file"],
               "additionalProperties": false
