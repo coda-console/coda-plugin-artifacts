@@ -5,15 +5,16 @@
  * 位置是一段 JSON（docs/module-api.md 里批注的 `location`）：`{ layer, p, at, src, area? }`。`p` 照那一层自己的坐标记，层挪了、放大了标记跟着走；
  * `at` 是落笔时在画布上的哪儿，层没了就画在那儿。圈着的一块照原图的坐标记，所以 `layer` 总是原图。空串是整张图。
  */
-import { agentReplies, createComments, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController } from '@openartifactsai/editor-kit';
+import { agentReplies, createComments, createRestorePoints, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController } from '@openartifactsai/editor-kit';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
-import type { AgentCapability, CommentsCapability, LinksCapability, PictureCanvas } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, PictureCanvas, ProposalsCapability } from '@openartifactsai/runtime';
+import { useSyncExternalStore } from 'react';
 import type { Desk } from './desk.ts';
 import type { Layer } from './pieces.ts';
 import { cornerOf, seen, type Bounds, type Point } from './sight.ts';
 import { watched, type Watched } from './watch.ts';
 
-interface Place { layer: string; p: Point; at: Point; src: string; area?: { type: 'polygon'; points: Point[] } }
+interface Place { layer: string; /** 助手开的只说是哪一层，没有点。 */ p?: Point; at?: Point; src?: string; area?: { type: 'polygon'; points: Point[] } }
 
 export const WHOLE = { whole: '整张图', say: '对整张图说一句' };
 const NOTES = { hidden: '在藏着的那一层上', gone: '原来说的那一层找不到了，大约在这儿', swapped: '说这句以后，图在外面换过' };
@@ -38,13 +39,24 @@ export interface Remarks {
   note(anchor: string): string | null;
   lost(anchor: string): boolean;
   dismiss(): boolean;
+  /** 说着的、开着的都收起来。 */
+  putAway(): void;
+  /** 那一处写成批注的位置是什么。 */
+  placeOf(about: { layer: string; p: Point | null } | { area: Point[] }): object | null;
+  /** 位置说的是哪一层。 */
+  layerOf(anchor: string): string | null;
+  toPaper(layer: string, p: Point): Point | null;
   stop(): void;
 }
 
 export interface RemarksHost {
   scope: string;
   desk: Desk;
-  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null };
+  caps: { comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; history: HistoryCapability | null; proposals: ProposalsCapability | null };
+  /** 开一块面板。 */
+  openPanel(id: string): void;
+  /** 去看第 `n` 版。 */
+  preview(n: number): void;
   notify(message: { title: string; description?: string }): void;
 }
 
@@ -52,7 +64,7 @@ const isPoint = (value: unknown): value is Point => Array.isArray(value) && valu
 function parse(anchor: string): Place | null {
   try {
     const place = JSON.parse(anchor) as Place;
-    return typeof place.layer === 'string' && isPoint(place.p) ? place : null;
+    return typeof place.layer === 'string' && (place.p === undefined || isPoint(place.p)) ? place : null;
   } catch {
     return null;
   }
@@ -65,7 +77,7 @@ const remembered = (): boolean => {
   }
 };
 
-export function createRemarks({ scope, desk, caps, notify }: RemarksHost): Remarks {
+export function createRemarks({ scope, desk, caps, openPanel, preview, notify }: RemarksHost): Remarks {
   const { doc } = desk.layers.code;
   const { sight, camera } = desk;
   const state = watched<RemarksState>({ hidden: remembered(), agent: { available: false, name: '助手' } });
@@ -79,17 +91,25 @@ export function createRemarks({ scope, desk, caps, notify }: RemarksHost): Remar
   /** 画布右上角里一点：在藏着的层上的标记停在这儿。 */
   const corner = (): { x: number; y: number } => ({ x: desk.paper()!.w - 44 / camera.get().zoom, y: 6 / camera.get().zoom });
 
+  /** 没说是哪一点的，挑个不挡着的地方。 */
+  function aside(layer: Layer): Point {
+    const { w, h } = desk.paper()!;
+    const { zoom } = camera.get();
+    const ring = sight.ring(desk.docs(), layer);
+    const box = layer.kind === 'text' || layer.kind === 'picture' ? sight.box(desk.docs(), layer.id) : null;
+    return ring ? cornerOf(ring) : box ? [Math.max(box[0], box[2] - 20 / zoom), box[1] + 10 / zoom] : [w * 0.85, h * 0.12];
+  }
   function spot(anchor: string): ReturnType<Remarks['spot']> {
     const place = parse(anchor);
     const paper = desk.paper();
     if (!place || !paper) return null;
     const layer = desk.layer(place.layer);
     if (!layer) {
-      const [x, y] = isPoint(place.at) ? place.at : [paper.w / 2, paper.h / 2];
+      const [x, y] = place.at && isPoint(place.at) ? place.at : [paper.w / 2, paper.h / 2];
       return { world: { x: Math.min(paper.w * 0.92, Math.max(0, x)), y: Math.min(paper.h * 0.92, Math.max(0, y)) }, state: 'orphaned' };
     }
     if (!seen(layer)) return { world: corner(), state: 'detached' };
-    const [x, y] = doc.apply(mapOf(layer), place.p);
+    const [x, y] = place.p ? doc.apply(mapOf(layer), place.p) : place.area ? cornerOf(place.area.points) : aside(layer);
     return { world: { x, y }, state: 'ok' };
   }
   function note(anchor: string): string | null {
@@ -102,6 +122,15 @@ export function createRemarks({ scope, desk, caps, notify }: RemarksHost): Remar
     const place = parse(anchor);
     return !place ? WHOLE.whole : place.area ? '圈的一块' : desk.layer(place.layer)?.name ?? '没了的一层';
   };
+
+  const { history, proposals } = caps;
+  const restore = createRestorePoints({ comments: () => caps.comments, history: () => history, useHistoryAvailable: () => history !== null, preview, notify });
+  // 宿主每次都给新的一份，没变的话照旧用原来那份。
+  const shelf = watched({ now: proposals?.shelf() ?? null });
+  const shelved = proposals?.onChange(() => {
+    const now = proposals.shelf();
+    if (JSON.stringify(now) !== JSON.stringify(shelf.get().now)) shelf.set({ now });
+  });
 
   const comments: CommentsController<string> = createComments<string>({
     notify,
@@ -118,6 +147,12 @@ export function createRemarks({ scope, desk, caps, notify }: RemarksHost): Remar
     useTitles: () => (thread) => {
       const place = parse(thread.anchor);
       return place && !place.area ? desk.layer(place.layer)?.name ?? thread.label : thread.label;
+    },
+    useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
+    openPanel,
+    usePinPanel(thread) {
+      const panel = useSyncExternalStore(shelf.subscribe, shelf.get).now?.panels.find((one) => one.thread === thread && !one.adopted);
+      return panel ? { title: panel.title, fresh: !panel.seen, open: () => openPanel(panel.id) } : null;
     },
     reveal: (anchor) => {
       hide(false);
@@ -170,12 +205,8 @@ export function createRemarks({ scope, desk, caps, notify }: RemarksHost): Remar
       return { layer: 'photo', p: at, at, src, area: { type: 'polygon', points: about.area.map(rounded) } };
     }
     const layer = desk.layer(about.layer);
-    const paper = desk.paper();
-    if (!layer || !paper) return null;
-    const ring = sight.ring(desk.docs(), layer);
-    const box = layer.kind === 'text' || layer.kind === 'picture' ? sight.box(desk.docs(), layer.id) : null;
-    const { zoom } = camera.get();
-    const at: Point = about.p ?? (ring ? cornerOf(ring) : box ? [Math.max(box[0], box[2] - 20 / zoom), box[1] + 10 / zoom] : [paper.w * 0.85, paper.h * 0.12]);
+    if (!layer || !desk.paper()) return null;
+    const at = about.p ?? aside(layer);
     return { layer: layer.id, p: rounded(doc.apply(doc.inverse(mapOf(layer)), at)), at: rounded(at), src };
   }
 
@@ -222,12 +253,22 @@ export function createRemarks({ scope, desk, caps, notify }: RemarksHost): Remar
     }),
     state.subscribe(tell),
     watchAgentStatus(caps.agent, ({ available, name, wakesIdle }) => state.set({ agent: { available, name, ...(wakesIdle === undefined ? {} : { wakesIdle }) } })),
-    () => comments.stop(),
+    () => comments.stop(), () => shelved?.(),
   ];
   void comments.start(caps.comments);
 
   return {
-    comments, state, talk, spot, note, dismiss,
+    comments, state, talk, spot, note, dismiss, placeOf: where,
+    putAway() {
+      const { setDraft, setActive } = store.getState();
+      setDraft(null);
+      setActive(null);
+    },
+    layerOf: (anchor) => parse(anchor)?.layer ?? null,
+    toPaper(id, p) {
+      const layer = desk.layer(id);
+      return layer && doc.apply(mapOf(layer), p);
+    },
     about(anchor) {
       const place = parse(anchor);
       const layer = place && !place.area ? desk.layer(place.layer) : null;

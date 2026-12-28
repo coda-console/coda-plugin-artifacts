@@ -15,10 +15,12 @@ export interface RemarksViewProps {
   desk: Desk;
   /** 画面上有什么挪了、变了：每一帧最多一回。 */
   frames: Watched<{ n: number }>;
+  /** 面板的效果正画着。 */
+  trying(): boolean;
   room(): { w: number; h: number; top: number; bottom: number };
 }
 
-export function RemarksView({ remarks, desk, frames, room }: RemarksViewProps): ReactNode {
+export function RemarksView({ remarks, desk, frames, trying, room }: RemarksViewProps): ReactNode {
   const { n } = useWatched(frames);
   const { hidden, agent } = useWatched(remarks.state);
   const { x, y, zoom } = desk.camera.get();
@@ -40,7 +42,7 @@ export function RemarksView({ remarks, desk, frames, room }: RemarksViewProps): 
           return ring && boxOf(boundsOf(ring), 0);
         }}
         movable={false}
-        aside={hidden || desk.hand.get().drag !== null}
+        aside={hidden || (desk.trial()?.held ?? false) || desk.viewing() || trying()}
         agent={agent}
         lift={desk.camera.lift}
         revision={n}
