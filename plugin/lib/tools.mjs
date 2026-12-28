@@ -282,7 +282,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   // 读一条批注。thread 入参：线程编号，或完整的条目编号（<线程>#<轮次>，信里写的就是它）。读全文、不带结果的回复只用 # 前面的线程；带结果的回复、关闭用轮次说清是哪一轮。
   const threadRead = async (input, session) => {
     const meta = await fileOf(input, session);
-    const found = await comments.thread(meta.id, parseItem(input.thread).thread);
+    const { thread, round } = parseItem(input.thread);
+    const found = await comments.thread(meta.id, thread);
+    await comments.agentRead(meta.id, thread, round, { session }).catch((error) => console.warn(`助手读了批注，没记进账（${input.thread}）：${error.message}`));
     // 上面挂着面板的带上它：换了会话、或上下文没了的助手也能接着改。
     const panel = await panelRead(() => proposals.panelOf(meta.id, found.id));
     // 采纳过、后来撤了（或手改回了原样）的另标出来：界面上按没采纳过算。查不出来时不标。
