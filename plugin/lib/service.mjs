@@ -31,7 +31,7 @@
 //   GET  /files/<编号>/carry       { found: { from, threads, versions } | null }：别的检出里有没有等人点的上一份记录，各有几条（第 17 节）
 //   POST /files/<编号>/carry       { from } → {}：接过来，页面随后自己重新连上；接不上 409 conflict，话是给人看的
 //   GET  /files/<编号>/changes?session=<会话>  { since, current, others, earlierGone? }：这个视图上次看到的版本之后，别人改了哪些（按谁分组）；只读，不动位置
-//   POST /frames/start  { file, card?, version?, run, turn, key, watching?, force? } → { go, path?, wait?, changed?, late? }：网页（卡片，不给 card 是整页）要跑之前核对内容、记一笔，写进盘了才答 go 和地址（pages.mjs、frames.mjs）
+//   POST /frames/start  { file, card?, version?, run, turn, key, watching?, force? } → { go, path?, wait?, changed?, late? }：网页（卡片，不给 card 是整页）要跑之前核对内容、记一笔，写进盘了才答 go 和地址（pages.mjs、frames.mjs）；不给 file 只记账，没有地址
 //   POST /frames/watch  { run, turn, watching } → {}：这一页还在观察哪几张，空的就是都稳定了、划掉
 //   POST /frames/pulse  { run } → {}：观察期间报一声到
 //   GET  /frames/hold/<run>  一直挂着、什么都不写的流：断开时据最近一次报到，认这一页是好好关掉的还是卡死了

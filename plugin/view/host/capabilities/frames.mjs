@@ -18,6 +18,28 @@ export async function openLink(url) {
   await window.coda.open(url);
 }
 
+/** 起跑记录的后半截：在观察哪几张、报到、挂连接。 */
+const ledger = (signal) => ({
+  watch: (request) => call('files/frames/watch', request), // 不跟着页面中止：被收起来那一下正要靠它划掉
+  pulse: (request) => call('files/frames/pulse', request, { signal }),
+  /** 挂上连接，回答一个松开它的函数。挂不上也不要紧，只是好好关掉时认不出来。 */
+  hold(run) {
+    const held = new AbortController();
+    void fetch(`${SERVICE}files/frames/hold/${run}`, { signal: held.signal }).then((answer) => answer.text()).catch(() => {});
+    return () => held.abort();
+  },
+});
+
+/** 只记账、不开框：要跑的在页面自己手里、也可能把页面卡死的（文档里的图）。不看客户端有没有隔离框。`request` 里没有 `card`、`version`。 */
+export const connectStarts = ({ signal }) => ({
+  here: 'yes',
+  async start(request) {
+    const answer = await call('files/frames/start', request, { signal });
+    return answer.go ? { go: true, url: '' } : answer;
+  },
+  ...ledger(signal),
+});
+
 /** `id`：文件编号；`signal`：这份文件卸下就停。 */
 export const connectFrames = ({ id, signal }) => ({
   here: framesOf(globalThis.window?.coda),
@@ -28,12 +50,5 @@ export const connectFrames = ({ id, signal }) => ({
     if (!answer.go) return answer;
     return { go: true, url: over() ? '' : (await window.coda.embed(`${SERVICE}files/${path}`)).url };
   },
-  watch: (request) => call('files/frames/watch', request), // 不跟着页面中止：被收起来那一下正要靠它划掉
-  pulse: (request) => call('files/frames/pulse', request, { signal }),
-  /** 挂上连接，回答一个松开它的函数。挂不上也不要紧，只是好好关掉时认不出来。 */
-  hold(run) {
-    const held = new AbortController();
-    void fetch(`${SERVICE}files/frames/hold/${run}`, { signal: held.signal }).then((answer) => answer.text()).catch(() => {});
-    return () => held.abort();
-  },
+  ...ledger(signal),
 });

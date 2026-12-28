@@ -17,6 +17,7 @@
 // - artifact：编辑器不要，不给。
 // - links（OA 契约之外，我们加的）：正文、批注里点了不留在本页的链接去哪开（links.mjs）：网页和 coda:// 交给桥，邮箱复制，文件在本页换过去或交给打开方式。
 // - frames（OA 契约之外，我们加的）：网页放进客户端的隔离框里跑（frames.mjs）。白板的网页卡片用它；整页打开的网页另有 page.mjs，底下是同一份。
+// - starts（OA 契约之外，我们加的）：起跑记录里只记账的那一半（frames.mjs 的 connectStarts），没有开框。文档画图之前用它记一笔。
 // - localFiles（OA 契约之外，我们加的）：readImage(path) 经模块的 paste 服务按路径读工作目录里的图片，回答 File。
 //   Finder 里复制的图片在剪贴板里只有路径，编辑器认出图片路径时用它（见 vendor/…/whiteboard-editor/src/services/clipboard.ts）。
 import { rewrap } from '../errors.mjs';
@@ -26,7 +27,7 @@ import { call, orUnsure } from '../service.mjs';
 import { ACT_LIMIT_MS, UNSURE_SENT, connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
 import { connectFocus } from './focus.mjs';
-import { connectFrames } from './frames.mjs';
+import { connectFrames, connectStarts } from './frames.mjs';
 import { connectHistory } from './history.mjs';
 import { createLinks } from './links.mjs';
 
@@ -117,6 +118,7 @@ export function createCapabilities({ id, session, signal, target = () => session
     // 视图的框自己跳走就回不来了，链接都经这里开。
     links: createLinks({ session, id, signal, ...opened }),
     frames: connectFrames({ id, signal }),
+    starts: connectStarts({ signal }),
     localFiles: {
       async readImage(path) {
         const { name, type, data } = await call('paste/image', { session, path }, { signal }).catch((error) => Promise.reject(rewrap(error.code === 'outside_workspace' ? 'not_found' : 'unavailable', error)));

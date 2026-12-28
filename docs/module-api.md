@@ -572,6 +572,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `GET /files/<编号>/page/<指纹或版本>/index.html` | 整个文件就是网页的，框来取 | 同上，内容见下「整页打开的网页」 |
 | `GET /files/<编号>/page/<指纹或版本>/<别的路径>` | 框里的网页要它旁边的文件 | `readBeside` 给的（第 10 节），不给的一律 404 |
 
+- `POST /frames/start` 不带 `file` 的只记账：`{ run, turn, key, watching?, force? }` → 记到了答 `{ go: true }`，没有 `path`；其余回答照上表，没有 `changed`。给要跑的东西在页面自己手里、也可能把页面卡死的用：文档里的图（Mermaid 在页面那条线上算，停不下来）。经视图的 `starts` 能力（`capabilities/frames.mjs` 的 `connectStarts`），只有 `start`、`watch`、`pulse`、`hold`，没有开框，所以没有隔离框的老客户端也有。`key` 是正文里所有图的源码合起来的指纹（改了其中一张才卡死的，重开整份也对得上），单画一张时是它自己的；`cards.json` 里和网页的记在一起，规矩一样。
 - 网页所在的文件夹客户端都放给框里的网页问，所以这个文件夹里除了这一份什么都没有，`…/cards/` 下面别的地址一律 404。
 - 给出去的那一份是文件里的原文加一段引导脚本（`editor-kit/src/frame/boot.ts`，经 `lib/oa` 打包给模块用），放在网页自己的第一样东西前面，跟着一句去掉边距的样式；没写 doctype 的补一个，免得掉进怪异模式。文件不动。
 - 网页存下的状态、这一次的编号，页面写在框的 `name` 上，引导脚本一开始读走、清掉。
