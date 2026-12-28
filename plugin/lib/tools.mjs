@@ -224,11 +224,12 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         const spot = async (item) => (await comments.thread(meta.id, parseItem(item).thread)).location;
         const snapshot = await buffer.snapshot(meta.id, { checkDisk: true });
         if (format.intake && snapshot.problem?.code === 'read_only') throw new BufferError('read_only', snapshot.problem.message);
-        writes = await agent.check(asked, dataOf(snapshot), { spot });
+        const documents = dataOf(snapshot);
+        writes = await agent.check(asked, documents, { spot });
         if (format.intake) {
-          const hands = intakeHands({ host, state, session, matter, id: meta.id, format, signal });
+          const hands = intakeHands({ buffer, host, state, session, matter, id: meta.id, format, signal });
           try {
-            ({ writes, shrunk } = await format.intake(writes, hands));
+            ({ writes, shrunk } = await format.intake(writes, documents, hands));
           } finally {
             await hands.done();
           }

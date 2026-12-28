@@ -312,17 +312,30 @@ export function outOf({ w, h }, [x, y, bw, bh]) {
   if (x < 0 || y < 0 || x + bw > w || y + bh > h) return 'part';
 }
 
-/** 小图和字合起来有几张整图那么大，估内存用。字按最宽最高算。 */
+/** 一层要占多少个点，估内存用。字按最宽最高算；原图、调色不另占。 */
+function areaOf(layer) {
+  if (layer.kind === 'picture') return Math.max(layer.of[0] * layer.of[1], layer.size[0] * layer.size[1]);
+  if (layer.kind !== 'text') return 0;
+  const { t, size, line } = layer.text, rows = t.split('\n');
+  return Math.min(LIMITS.pixels, Math.max(...rows.map((row) => row.length)) * size * rows.length * size * line);
+}
+
+/** 这一层是不是只变轻了：删了、藏了、变小了。小图画得小一点也算，哪怕占的是原料那么多。 */
+export function lighter(before, after) {
+  if (after === null) return true;
+  if (before === null || (before.hidden && !after.hidden)) return false;
+  if (after.hidden && !before.hidden) return true;
+  const [was, now] = [areaOf(before), areaOf(after)];
+  if (now !== was || before.kind !== 'picture' || after.kind !== 'picture') return now < was;
+  return after.size.every((side, i) => side <= before.size[i]) && after.size.some((side, i) => side < before.size[i]);
+}
+
+/** 小图和字合起来有几张整图那么大，估内存用。 */
 export function layersIn(documents) {
   const { w, h } = documents.get('canvas');
   let area = 0;
   for (const [path, layer] of documents) {
-    if (!path.startsWith('layers/') || layer.hidden) continue;
-    if (layer.kind === 'picture') area += Math.max(layer.of[0] * layer.of[1], layer.size[0] * layer.size[1]);
-    if (layer.kind === 'text') {
-      const { t, size, line } = layer.text, rows = t.split('\n');
-      area += Math.min(LIMITS.pixels, Math.max(...rows.map((row) => row.length)) * size * rows.length * size * line);
-    }
+    if (path.startsWith('layers/') && !layer.hidden) area += areaOf(layer);
   }
   return area / (w * h);
 }
