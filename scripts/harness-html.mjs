@@ -22,10 +22,11 @@ import { mayGo, startEmbeds } from './harness-embeds.mjs';
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { samplePage } from './html-sample.mjs';
+import { mockStart } from './start-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
-const STEPS = ['page', 'point', 'together', 'why', 'tune', 'files', 'guard', 'focus', 'remember', 'load'];
+const STEPS = ['page', 'point', 'together', 'why', 'tune', 'files', 'guard', 'focus', 'remember', 'load', 'start'];
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -59,7 +60,8 @@ const register = (map, key, value) => {
 };
 const told = []; // 发给会话的知会
 const turns = mockTurns(SESSION);
-await plugin.activate({
+const starts = mockStart();
+await plugin.activate(starts.wrap({
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(WORK, 'state') },
   views: { register: (id, provider) => register(providers, id, provider) },
   serve: async (id, handler) => register(services, id, handler),
@@ -74,7 +76,7 @@ await plugin.activate({
     told.push(said);
     return { told: true };
   },
-}, { heartbeatMs: 2000, livePort: 0 }); // 参数页的转发口用随机的：固定的那个这台机器上可能正被占着
+}), { heartbeatMs: 2000, livePort: 0 }); // 参数页的转发口用随机的：固定的那个这台机器上可能正被占着
 
 const at = (name) => join(WORKSPACE, name);
 const disk = (name) => readFile(at(name), 'utf8');
@@ -390,7 +392,9 @@ function screen() {
 
 const h = {
   IOS, WEBKIT, width, height, DESK, work: WORK, sleep, until, ...screen(),
-  at, disk, write, agent, tool, artifact, turns, told, samplePage, net, hold, offline, embeds, buffer: plugin.buffer,
+  at, disk, write, agent, tool, artifact, turns, told, samplePage, net, hold, offline, embeds, buffer: plugin.buffer, starts,
+  /** 页面向模块要的那一种请求，直接交过去；回答里的 JSON。 */
+  service: async (method, path, body) => (await call(method, path, body && JSON.stringify(body))).json(),
   /** 再开一个窗口，打开 `name`。用完 close()。 */
   second: WEBKIT ? null : async (name) => {
     const other = screen();

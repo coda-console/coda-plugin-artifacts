@@ -82,6 +82,8 @@ import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
+import { mockStart } from './start-rig.mjs';
+import { START_CHECKS, startBoardChecks } from './start-steps.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -144,6 +146,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   ...WORDS_CHECKS,
   // 焦点（harness-focus.mjs）
   ...FOCUS_CHECKS,
+  // 按 ↑ 当场开始（start-steps.mjs）
+  ...START_CHECKS,
   ...(IOS ? ['history-panel-narrow'] : [])];
 const CRITICAL = ['editor-started', 'uncaught-errors', 'board-rendered', ...E2E, 'worker', 'editor-worker', 'worker-none', 'worker-silent', 'worker-error',
   'worker-foreign-error', 'worker-sync-throw', 'worker-looks-silent', 'diagnostics-summary', 'diagnostics-file', 'transport-test', 'startup', 'diagnostics-not-reached',
@@ -216,7 +220,8 @@ const coda = {
     return tellAnswer;
   },
 };
-await activate(coda, { heartbeatMs: HEARTBEAT_MS });
+const starts = mockStart();
+await activate(starts.wrap(coda), { heartbeatMs: HEARTBEAT_MS });
 /** 当测试台的会话调一个插件工具（ctx.caller.parent 是会话）。 */
 // 白板的读写、批注和版本都在 coda-artifacts/artifact@1。
 const tool = (operation, input, session = SESSION) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session, turnId: turns.id } } });
@@ -1737,7 +1742,7 @@ try {
     await until(`「发给」选中 ${id}`, async () => (await recipients()).chosen === id);
   };
   // 送达状态：刚才发出的批注，它最后一句下面写着已送到会话；别处没送到时换成原因和「再试一次」，选另一个会话再试送到。
-  await step('delivery-status', '送达状态写在那条批注里：送到后写明到那个会话里说一句话它才读到，没送到写原因、能重试；「发给」只列工作目录相同的会话', async () => {
+  await step('delivery-status', '送达状态写在那条批注里：叫不起来、只留了话的写它下一轮会读到，会话归档了写换一个、能重试；「发给」只列工作目录相同的会话', async () => {
     if (!threadId) throw new Error('前面没加上批注');
     const card = () => evaluate(viewContext, `(() => { const line = ${DEEP}('[data-comment-card] [data-comment-status]')[0]; const button = line?.querySelector('button');
       return { line: line?.querySelector('span')?.innerText ?? '', button: button?.innerText ?? '', disabled: button?.disabled ?? false }; })()`);
@@ -1745,16 +1750,16 @@ try {
     const first = await recipients();
     if (first.chosen !== SESSION || textOf(first.options) !== textOf([SESSION, OTHER])) throw new Error(`「发给」应只列 ${SESSION}、${OTHER}，默认 ${SESSION}：${JSON.stringify(first)}`);
     if (!(await deepHas('[data-comment-card]'))) await mouseClick(await deepCenter(`[data-comment-row="${threadId}"]`));
-    const shown = await until('这一页发的批注：最后一句下面写明已送到、到那个会话里说一句话', async () => {
+    const shown = await until('这一页发的批注：最后一句下面写明它下一轮会读到', async () => {
       const seen = await card();
-      return seen.line.includes('已送到，你在聊天里说一句话，助手就会读到') && !seen.button && seen;
+      return seen.line === '它下一轮会读到' && !seen.button && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
     // 别处发了一次，没送到（会话已归档）：模块推 deliveries 事件，这一页什么也不做，卡片上就变成原因和「再试一次」。
     tellAnswer = { told: false };
     await comments.send(fileId, threadId, { session: SESSION }).then(() => { throw new Error('tell 回答没送到，send 却成功了'); }, (error) => { if (error.code !== 'unavailable') throw error; });
-    const failed = await until('页面不操作，那一行随 deliveries 事件变成没送到', async () => {
+    const failed = await until('页面不操作，那一行随 deliveries 事件变成会话归档了', async () => {
       const seen = await card();
-      return seen.line.includes('没送到：会话已归档') && seen.button === '再试一次' && seen;
+      return seen.line === '这个会话归档了，换一个' && seen.button === '再试一次' && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
     // 重试发给现在选的会话；tell 挂着时按钮不可点，再点也不会发第二次。
     let release;
@@ -1774,9 +1779,9 @@ try {
     await sleep(300);
     if (told.length !== sentBefore + 1) throw new Error(`同一条请求发了 ${told.length - sentBefore} 次`);
     release();
-    const resent = await until('重试后那一行变成已送到「同目录的会话」', async () => {
+    const resent = await until('重试后那一行变成「同目录的会话」下一轮会读到', async () => {
       const seen = await card();
-      return seen.line.includes('已送到「同目录的会话」，你在那边说一句话') && !seen.button && seen;
+      return seen.line === '「同目录的会话」下一轮会读到' && !seen.button && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
     if (told.at(-1).session !== OTHER) throw new Error(`重试应发到选定的 ${OTHER}，实际发到 ${told.at(-1).session}`);
     await comments.agentReply(fileId, threadId, 'agent 在重试之后回复了');
@@ -2065,7 +2070,7 @@ try {
   /** 交给单独的检查函数（editorChecks 等）用的测试台工具。 */
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, exposed, deepCenter, deepHas, deepText, DEEP, cdp, page,
-    statusText, moduleDoc, moduleElements, agentWrite, tool, turns, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
+    statusText, moduleDoc, moduleElements, agentWrite, tool, turns, starts, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
     hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
@@ -2089,6 +2094,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('focus'))) await focusBoardChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('start-'))) await startBoardChecks(harness());
   if (ONLY) {
     if (QUICK) pageErrors();
     cdp.close();
@@ -2628,7 +2634,7 @@ try {
     await rm(SECOND);
     const missing = await until('栏下写明文件不在了', async () => (await goneText()).includes('文件不在了') && goneText());
     await buffer.close().catch(() => {}); // 文件不在了，写回不了的改动留在 ops.jsonl 里等下次载入（这里没有改动）
-    await activate(coda, { heartbeatMs: HEARTBEAT_MS });
+    await activate(starts.wrap(coda), { heartbeatMs: HEARTBEAT_MS });
     const stopped = await until('栏下写明不再同步', async () => (await goneText()).includes('已停止同步') && goneText(), 15_000);
     const eventsPath = `/service/files/files/${secondId}/events`;
     const count = () => requests.filter((path) => path === eventsPath).length;

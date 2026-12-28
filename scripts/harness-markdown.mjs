@@ -21,6 +21,8 @@ import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { editorSource } from '../test/support/editor.mjs';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { focusTextChecks } from './harness-focus.mjs';
+import { mockStart } from './start-rig.mjs';
+import { startSteps } from './start-steps.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
@@ -75,7 +77,8 @@ const coda = {
   tell: async () => ({ told: true }),
   watch: turns.watch,
 };
-const start = () => plugin.activate(coda, { heartbeatMs: 2000 });
+const starts = mockStart();
+const start = () => plugin.activate(starts.wrap(coda), { heartbeatMs: 2000 });
 await start();
 const restart = async () => {
   await plugin.buffer.close();
@@ -5124,6 +5127,34 @@ checks.push(...focusTextChecks({
   artifactAs: (session) => (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session } } }),
   /** 模块现在记着的指着的，没有是 null。 */
   pointed: async (id) => (await (await services.get('files')(new Request(`http://service/files/${id}/focus`), { caller: { local: true }, signal: new AbortController().signal })).json()).point,
+}).map(([id, title, run]) => ({ id, title, run })));
+
+// 按 ↑ 当场开始（start-steps.mjs，三种格式一套）。
+const STARTED = ['发布前先跑一遍清单，每一项都要有人签字。', '第二段先放着，等数字出来。'];
+checks.push(...startSteps({
+  ev, until, sleep, click, artifact, starts, SESSION,
+  shot: (name) => shot(`文档-${IOS ? 'iPhone' : 'Mac'}-${name}`),
+  open: () => open(`# 当场开始\n\n${STARTED.join('\n\n')}\n`, { shown: null }),
+  compose: async (n, words) => {
+    await pick(['先跑一遍清单', '等数字出来'][n]);
+    await say();
+    await write(words);
+  },
+  card: async (id) => {
+    const opened = async () => (await cards()).length > 0;
+    if (!(await until('气泡自己开了', opened, 3000).catch(() => false))) await pressMark(id);
+    await until('气泡开了', opened);
+  },
+  away: () => fold(),
+  ask: (file) => artifact('point', { file, at: '先跑一遍清单', say: '这一句还要留着吗？', choices: ['留着', '删掉'] }),
+  write: async (file, item) => {
+    await tool('read', { file });
+    return tool('write', { file, item, edits: [{ old: '第二段先放着', new: '不该写进去的' }] });
+  },
+  queue: async (file, action, body) => {
+    const { id } = await plugin.buffer.open({ session: SESSION, path: file });
+    return (await services.get('files')(new Request(`http://service/files/${id}/queue/${action}`, { method: 'POST', body: JSON.stringify(body) }), { caller: { local: true }, signal: new AbortController().signal })).json();
+  },
 }).map(([id, title, run]) => ({ id, title, run })));
 
 // 图（harness-mermaid.mjs）。放在最后：前面的步骤留下的画面不受影响。

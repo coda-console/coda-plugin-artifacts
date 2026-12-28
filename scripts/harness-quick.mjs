@@ -14,6 +14,7 @@ export const QUICK_STEPS = {
       'chrome-bar', // 撤销、重做
       'comment-create', // 写一句批注
       'comment-send', // 交给助手（要 comment-create）
+      'start-now', // 按 ↑ 当场交给助手，读到了、做完了气泡照实写
       'tool-reply', // 助手的回复出现在页面上（要 comment-create）
       'reconnect-replay', // 断线再连上，断线时的改动补回来
       'look-old', // 看旧版本、回到这一版
@@ -32,6 +33,7 @@ export const QUICK_STEPS = {
       'chrome-bar', // 撤销、重做
       'comment-create', // 写一句批注
       'comment-send', // 交给助手（要 comment-create）
+      'start-now', // 按 ↑ 当场交给助手，读到了、做完了气泡照实写
       'tool-reply', // 助手的回复出现在页面上（要 comment-create）
       'chrome-swipe', // 手指一划四角让开，点空处出来
       'words-say', // 选几个字说一句，发给助手
@@ -47,6 +49,7 @@ export const QUICK_STEPS = {
       'undo', // 撤销、重做
       'remarks', // 选中字写批注，回复、处理
       'remark-agent', // 交给助手，改了、回了，能回到这条之前
+      'start-now', // 按 ↑ 当场交给助手，读到了、做完了气泡照实写
       'remark-follow', // 批注跟着字走
       'offline', // 断线接着打字，连上后补齐
       'switch', // 最后几个字没存就换文件，内容不丢
@@ -64,6 +67,7 @@ export const QUICK_STEPS = {
       'steps', // 手机那一排的撤销、重做
       'remarks', // 选中字写批注，回复、处理
       'remark-agent', // 交给助手，改了、回了，能回到这条之前
+      'start-now', // 按 ↑ 当场交给助手，读到了、做完了气泡照实写
       'chrome-swipe', // 划一下四角让开、不自己回来，点空处出来
       'offline', // 断线接着打字，连上后补齐
       'carry', // 别的会话里留下的批注和版本，点一下接过来
@@ -79,6 +83,8 @@ export const QUICK_STEPS = {
       'open', // 打开网页，真的跑起来
       'point', // 切到「指一处」，指中一样
       'talk', // 对它说一句，交给助手
+      'start-now', // 按 ↑ 当场交给助手，读到了、做完了气泡照实写
+      'start-script', // 网页自己的脚本够不着「交给助手」
       'focus-point', // 助手问得到选着的；指的圈得出来，收得掉
       'tuck', // 收着时收到助手的回复，点开看得见（整套收起、回来）
       'follow', // 助手改了内容，页面换成新的
@@ -96,6 +102,8 @@ export const QUICK_STEPS = {
       'open', // 打开网页，真的跑起来
       'point', // 切到「指一处」，指中一样
       'talk', // 对它说一句，交给助手
+      'start-now', // 按 ↑ 当场交给助手，读到了、做完了气泡照实写
+      'start-script', // 网页自己的脚本够不着「交给助手」
       'focus-point', // 助手问得到选着的；指的圈得出来，收得掉
       'follow', // 助手改了内容，页面换成新的
       'anchors', // 文件连着改，批注还跟着
