@@ -42,7 +42,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 ## 2026-12-28：链接卡能拉大（数据这一层）
 
-指着工作目录里文件的链接卡可以带 `w`、`h`，带上就是大卡（看得到里面的文件，里面怎么画另记）。两个要一起有，宽 240 到 1600、高 160 到 1600；大卡能缩放、不能转。撤销采纳时，宽或高后来被改过就两个都不退。
+指着工作目录里文件的链接卡可以带 `w`、`h`，带上就是大卡（看得到里面的文件，里面怎么画另记）。两个要一起有，宽 240 到 1600、高 160 到 1600；大卡能缩放、不能转。宽高是一对：撤销、重做（采纳方案的那一步也一样）时，有一个后来被改过，两个都留现在的。
 
 路径相对 `packages/`。
 
@@ -51,7 +51,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-core/src/schema.ts` | `LinkElement` 加可选的 `w`、`h`；加 `BIG_LINK_LIMITS`、`isBigLink`、`linkSize`；`isRotatableElement` 改成看元素。 |
 | `whiteboard-core/src/normalize.ts` | `w`、`h` 两个一起收或一起不要，取整、夹进范围；不是文件链接的不收。 |
 | `whiteboard-core/src/{geometry,selection}.ts` | 框按 `linkSize`；加 `isResizableElement`，大卡能缩放、夹在范围里。 |
-| `whiteboard-core/src/history/board-diff.ts` | `withoutLaterChanges` 里链接卡的 `w`、`h` 当一对。 |
+| `whiteboard-core/src/history/board-diff.ts` | 加 `linkSizeChanged`：按字段合并时链接卡的 `w`、`h` 当一对，`mergeChangedFields`（普通撤销、重做）和 `withoutLaterChanges`（撤销采纳）都问它。 |
 | `whiteboard-core/src/reading-order.ts` | 类型跟上：链接卡的 `w`、`h` 可以没有。 |
 | `whiteboard-editor/src/selection/transform.ts` | 缩放手柄问 `isResizableElement`。 |
 | `whiteboard-editor/src/elements/describe.ts` | 大卡读作「看得到里面的文件」。 |
