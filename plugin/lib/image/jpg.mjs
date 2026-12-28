@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { BufferError } from '../errors.mjs';
 import { facing, withoutThumb } from './exif.mjs';
-import { isExif, isIcc, isMpf, jpegParts, storesRgb } from './parts.mjs';
+import { colored } from './icc.mjs';
+import { isExif, isIcc, isMpf, jpegIcc, jpegParts, storesRgb } from './parts.mjs';
 
 const VERSION = '0.4.4';
 const PATCHES = [
@@ -107,7 +108,9 @@ export function restamp(it, was, now, turn = 1) {
   if (it.channels.length === 1 && a.some((v, i) => v !== b[i] && (now[i * 4] !== now[i * 4 + 1] || now[i * 4] !== now[i * 4 + 2]))) {
     const [light] = it.channels, flat = () => new Int16Array(light.blocks.length);
     it.channels = [{ ...light, id: 1 }, { ...light, id: 2, blocks: flat() }, { ...light, id: 3, blocks: flat() }];
-    it.keep = it.keep.filter((part) => !isIcc(part) && part.mark !== 0xee); // 灰度的色彩配置套不到彩色上；Adobe 那段说的是只有一个分量
+    const icc = jpegIcc(it.keep);
+    it.keep = it.keep.filter((part) => !isIcc(part) && part.mark !== 0xee); // Adobe 那段说的是只有一个分量
+    if (icc) it.keep.push({ mark: 0xe2, data: Buffer.concat([Buffer.from('ICC_PROFILE\0\x01\x01', 'latin1'), colored(icc)]) });
   }
   const mw = it.maxH * 8, mh = it.maxV * 8, planes = it.channels.map(() => new Float64Array(mw * mh)), tile = new Float64Array(64);
   let count = 0;

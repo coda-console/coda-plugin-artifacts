@@ -110,13 +110,12 @@ test('真的样本：读出来和画布解的一样；隔行的和不隔行的�
   }
 });
 
-test('灰度的色彩配置套不到彩色上；拍摄信息照抄，里面的小缩略图去掉', () => {
+test('没加彩色的灰度图，色彩配置照抄；拍摄信息照抄，里面的小缩略图去掉', () => {
   const r = random(5), icc = Buffer.from('g\0\0xx'), exif = exifOf({ turn: 6, thumb: Buffer.from('旧的样子') }).subarray(6);
   const it = read(pngOf({ w: 3, h: 1, bits: 8, type: 0, samples: [1, 2, 3], extra: [['iCCP', icc], ['eXIf', exif]] }, r));
   const kinds = (now) => Object.fromEntries(chunksOf(write(it, new Uint8ClampedArray(now))));
-  const gray = kinds([9, 9, 9, 255, 2, 2, 2, 255, 3, 3, 3, 255]), red = kinds([200, 9, 9, 255, 2, 2, 2, 255, 3, 3, 3, 255]);
+  const gray = kinds([9, 9, 9, 255, 2, 2, 2, 255, 3, 3, 3, 255]);
   assert.deepEqual(gray.iCCP, icc);
-  assert.equal(red.iCCP, undefined);
   assert.equal(gray.eXIf.length, exif.length);
   assert.ok(!gray.eXIf.includes('旧的样子') && gray.eXIf.includes('made for tests'));
 });

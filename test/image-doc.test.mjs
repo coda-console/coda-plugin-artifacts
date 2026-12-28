@@ -179,6 +179,9 @@ test('scene：像素没换，层的写法一个字不变；换了就换一个编
   assert.notEqual(made(a), made(b));
   const [doc] = scene(docs(), { n: 8, pieceOf: (layer) => (layer.id === 'title' ? a : null) }), [title] = doc.layers.filter(({ id }) => id === 'title');
   assert.deepEqual([doc.w, doc.h, title.at, title.shadow.blur], [504, 378, [252, 338], 5]);
+  const glowOf = (piece) => scene(docs(), { n: 1, pieceOf: () => piece })[0].layers.find(({ id }) => id === 'title').shadow.color, hex = docs().get('layers/title').glow.color;
+  assert.deepEqual(glowOf(a), [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)));
+  assert.deepEqual(glowOf({ ...a, glow: [1, 2, 3] }), [1, 2, 3]); // 换到这张图的色彩空间以后的数
   assert.deepEqual(scene(docs(), { n: 1, pieceOf: () => a, only: ({ id }) => id === 'logo' })[0].layers.map(({ id }) => id), ['logo']);
 });
 

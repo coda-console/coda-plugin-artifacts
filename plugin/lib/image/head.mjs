@@ -26,7 +26,7 @@ function readJpeg(bytes) {
   const uneven = channels.some((c) => !c.h || !c.v || most % c.h || tall % c.v);
   const loses = tail > 0 && parts.some(isMpf) ? '这个文件里还带着一张副图（HDR 或连拍用的），改过再存就没有了' : undefined;
   return {
-    kind: channels.length === 4 ? 'cmyk' : 'jpeg', w, h, bits: 8, gray: channels.length === 1, rgb: channels.length === 3 && storesRgb(parts, frame),
+    kind: channels.length === 4 ? 'cmyk' : 'jpeg', w, h, bits: 8, rgb: channels.length === 3 && storesRgb(parts, frame),
     turn: turnOf(parts.find(isExif)?.data), icc, profile, look: uneven || !profile ? 'yet' : undefined, note: loses,
   };
 }
@@ -98,7 +98,7 @@ export function headOf(bytes, { platform = process.platform } = {}) {
   if (foreign && platform !== 'darwin') throw strange('这台机器打不开这种图');
   const big = head.w * head.h > MOST.edit || megabytesOf(head) > MOST.megabytes;
   const { look, ...rest } = head, viewOnly = big ? SAY.big : foreign ? SAY.other : look && SAY[look], named = head.profile?.name;
-  return { ...rest, w, h, space: named === 'p3' ? 'p3' : named === 'srgb' || named === 'gray' ? 'srgb' : 'other', ...(viewOnly ? { viewOnly: { ...viewOnly }, note: undefined } : {}) };
+  return { ...rest, w, h, space: named === 'p3' ? 'p3' : named === 'srgb' ? 'srgb' : 'other', ...(viewOnly ? { viewOnly: { ...viewOnly }, note: undefined } : {}) };
 }
 
 /** 一张图 → 刚打开时的两份文档：{ documents, viewOnly?, note? }。坏的抛 bad_file。 */

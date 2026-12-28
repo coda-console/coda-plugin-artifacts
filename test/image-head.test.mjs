@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { deflateSync } from 'node:zlib';
 import { known, problemOfAll } from '../plugin/lib/image/doc.mjs';
 import { open, save } from '../plugin/lib/image/file.mjs';
 import { headOf, megabytesOf, newer, parse } from '../plugin/lib/image/head.mjs';
-import { colorIn, convert, P3, profileOf, SRGB } from '../plugin/lib/image/icc.mjs';
+import { colored, colorIn, convert, P3, profileOf, SRGB } from '../plugin/lib/image/icc.mjs';
 import { webpParts } from '../plugin/lib/image/parts.mjs';
-import { exifOf, fixture, look, pngOf, riff, webpOf, withParts } from './support/image-files.mjs';
+import { chunksOf, exifOf, fixture, look, pngOf, riff, webpOf, withParts } from './support/image-files.mjs';
 import { random } from './support/random.mjs';
 
 const YET = { message: '这种图还改不了，只能看', saveAs: false }, OTHER = { message: '这种图看得了，存不回去。要改就另存一份 PNG', saveAs: true }, BIG = { message: '这张图太大，只能看', saveAs: false };
@@ -19,7 +20,7 @@ function iccOf({ space = 'RGB ', m, gamma = 2.2, more = [] }) {
   const curve = Buffer.concat([Buffer.from('curv\0\0\0\0'), Buffer.from([0, 0, 0, 1]), Buffer.from([Math.floor(gamma), Math.round((gamma % 1) * 256), 0, 0])]);
   const tags = [...(space === 'GRAY' ? [['kTRC', curve]] : [['rXYZ', xyz(0)], ['gXYZ', xyz(1)], ['bXYZ', xyz(2)], ['rTRC', curve], ['gTRC', curve], ['bTRC', curve]]), ...more];
   const head = Buffer.alloc(132);
-  head.write(space, 16);
+  head.write(`${space}XYZ `, 16);
   head.writeUInt32BE(tags.length, 128);
   let at = 132 + tags.length * 12;
   const table = tags.map(([name, data]) => { const row = Buffer.alloc(12); row.write(name); row.writeUInt32BE(at, 4); row.writeUInt32BE(data.length, 8); at += data.length; return row; });
@@ -106,7 +107,10 @@ test('版本记录里有没有这一版不认识的：哪一行、改之前还�
 test('色彩配置：认得 sRGB、P3、Adobe RGB 和灰度的；查表式的、坏的认不得，那张图只能看', () => {
   assert.equal(profileOf(null), SRGB);
   assert.equal(profileOf(iccOf({ m: ADOBE })).name, 'other');
-  assert.equal(profileOf(iccOf({ space: 'GRAY' })).name, 'gray');
+  assert.equal(profileOf(iccOf({ space: 'GRAY', gamma: 1.5 })).name, 'other');
+  const light = iccOf({ space: 'GRAY' });
+  light.write('Lab ', 20);
+  assert.equal(profileOf(light), null);
   assert.equal(profileOf(iccOf({ m: ADOBE, more: [['A2B0', Buffer.from('mft2')]] })), null);
   assert.equal(profileOf(iccOf({ space: 'CMYK', m: ADOBE })), null);
   assert.equal(profileOf(Buffer.from('乱的')), null);
@@ -114,6 +118,25 @@ test('色彩配置：认得 sRGB、P3、Adobe RGB 和灰度的；查表式的、
   assert.deepEqual(headOf(withParts(fixture('plain-444.jpg'), [[0xe2, lut]])).viewOnly, YET);
   const cut = iccOf({ m: ADOBE }), two = [2, 1].map((n) => [0xe2, Buffer.concat([Buffer.from('ICC_PROFILE\0'), Buffer.from([n, 2]), n === 1 ? cut.subarray(0, 100) : cut.subarray(100)])]);
   assert.deepEqual(headOf(withParts(fixture('plain-444.jpg'), two)).icc, cut); // 分两段、次序反着放的
+});
+
+test('灰度的图加了彩色：灰度那份色彩配置换成彩色的，明暗曲线照旧，原来的灰看着不变，加的颜色也对', async () => {
+  const icc = iccOf({ space: 'GRAY', gamma: 1.5, more: [['cprt', Buffer.from('text\0\0\0\0abcde')]] }), gray = profileOf(icc), red = colorIn('#e04030', gray), same = profileOf(colored(icc));
+  assert.equal(colored(icc).readUInt32BE(0), colored(icc).length);
+  for (let v = 0; v <= 1; v += 0.05) for (const curve of same.curves) assert.equal(curve(v), gray.curves[0](v));
+  same.m.forEach((v, i) => assert.ok(Math.abs(v - gray.m[i]) < 1e-4));
+  const w = 48, h = 32, z = Buffer.concat([Buffer.from('g\0\0', 'latin1'), deflateSync(icc)]), app = Buffer.concat([Buffer.from('ICC_PROFILE\0\x01\x01', 'latin1'), icc]);
+  for (const bytes of [pngOf({ w, h, bits: 16, type: 0, samples: Array.from({ length: w * h }, (_, i) => i * 40), extra: [['iCCP', z]] }, random(2)), withParts(fixture('progressive-gray.jpg'), [[0xe2, app]])]) {
+    const it = await open(bytes), now = new Uint8ClampedArray(it.data);
+    assert.deepEqual([it.head.space, it.head.viewOnly], ['other', undefined]);
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) now.set(red, (y * it.w + x) * 4);
+    const out = await save(it, now), then = await open(out);
+    assert.deepEqual(then.head.icc, colored(icc));
+    const seen = convert(then.data, then.head.profile, SRGB), before = convert(it.data, gray, SRGB);
+    [224, 64, 48].forEach((v, q) => assert.ok(Math.abs(seen[(5 * it.w + 5) * 4 + q] - v) <= 3));
+    for (let y = 16; y < it.h; y++) for (let x = 16; x < it.w; x++) for (let q = 0; q < 4; q++) assert.ok(Math.abs(seen[(y * it.w + x) * 4 + q] - before[(y * it.w + x) * 4 + q]) <= 1);
+    if (it.head.kind === 'png') assert.equal(chunksOf(out)[1][0], 'iCCP');
+  }
 });
 
 test('换空间：同一个颜色在 P3、Adobe RGB 里是另外三个数，换回来差不多；灰的还是灰的', () => {

@@ -2,6 +2,7 @@
 // 装不下新颜色、新透明的才升格：灰度加了彩色变 RGB，查色表的、不足 8 位的升到 8 位，等等。隔行的读得了，存回去不隔行。
 import { crc32, deflateSync, inflateSync } from 'node:zlib';
 import { withoutThumb } from './exif.mjs';
+import { colored, packProfile, unpackProfile } from './icc.mjs';
 import { cut, pngParts } from './parts.mjs';
 
 const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
@@ -108,7 +109,7 @@ export function make({ w, h, data }, { icc = null, level = 6 } = {}) {
   head.writeUInt32BE(h, 4);
   head[8] = 8;
   head[9] = clear ? 6 : 2;
-  const color = icc ? [part('iCCP', Buffer.concat([Buffer.from('icc\0\0', 'latin1'), deflateSync(icc)]))] : [];
+  const color = icc ? [part('iCCP', packProfile(icc))] : [];
   return Buffer.concat([SIGNATURE, part('IHDR', head), ...color, part('IDAT', deflateSync(z, { level })), part('IEND', Buffer.alloc(0))]);
 }
 
@@ -165,7 +166,8 @@ export function write(it, now) {
     else if (kind === 'IDAT') {
       if (!packed) out.push(part(kind, deflateSync(z, { level: 6 })));
       packed = true;
-    } else if ((same || !DROPPED.has(kind)) && !(grown && kind === 'iCCP')) out.push(part(kind, kind === 'eXIf' ? withoutThumb(body) : body));
+    } else if (grown && kind === 'iCCP') out.push(part(kind, packProfile(colored(unpackProfile(body)))));
+    else if (same || !DROPPED.has(kind)) out.push(part(kind, kind === 'eXIf' ? withoutThumb(body) : body));
   }
   return Buffer.concat(out);
 }

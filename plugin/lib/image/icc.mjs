@@ -1,5 +1,5 @@
 // 色彩配置：认「三个基色加三条曲线」这一种（sRGB、Display P3、Adobe RGB 都是），和只有明暗的灰度那种。查表式的、四色的不认。
-import { inflateSync } from 'node:zlib';
+import { deflateSync, inflateSync } from 'node:zlib';
 
 const S = [0.4360747, 0.3850649, 0.1430804, 0.2225045, 0.7168786, 0.0606169, 0.0139322, 0.0971045, 0.7141733]; // sRGB 的基色，D50
 const WIDE = [0.5151, 0.292, 0.1571, 0.2412, 0.6922, 0.0666, -0.001, 0.0419, 0.7841];
@@ -40,26 +40,67 @@ function curveOf(tag) {
   return (v) => (v >= from ? Math.max(0, a * v + b) ** g + up : low(v));
 }
 
+function tagsOf(bytes) {
+  const tags = new Map();
+  for (let i = 0, n = bytes.readUInt32BE(128); i < n && i < 200; i++) {
+    const o = 132 + i * 12, at = bytes.readUInt32BE(o + 4);
+    tags.set(bytes.toString('latin1', o, o + 4), bytes.subarray(at, at + bytes.readUInt32BE(o + 8)));
+  }
+  return tags;
+}
+
 /**
- * 读一份色彩配置：没带当 sRGB；认得的回 { m, curves, name: 'srgb' | 'p3' | 'other' }，灰度的 name 是 'gray'；认不得回 null。
+ * 灰度的色彩配置套不到彩色上：换成一份彩色的，明暗曲线照抄、基色用 sRGB 的，图里原来的灰看着不变。
+ * 只收 profileOf 认得的灰度配置。
+ */
+export function colored(gray) {
+  const from = tagsOf(gray), xyz = (...values) => {
+    const out = Buffer.alloc(20);
+    out.write('XYZ ', 'latin1');
+    values.forEach((v, i) => out.writeInt32BE(Math.round(v * 65536), 8 + i * 4));
+    return out;
+  };
+  const curve = from.get('kTRC'), tags = [
+    ...['desc', 'cprt'].filter((k) => from.has(k)).map((k) => [k, from.get(k)]),
+    ['wtpt', xyz(0.9642, 1, 0.8249)], ...['rXYZ', 'gXYZ', 'bXYZ'].map((k, i) => [k, xyz(S[i], S[i + 3], S[i + 6])]),
+    ...['rTRC', 'gTRC', 'bTRC'].map((k) => [k, curve]),
+  ];
+  const head = Buffer.alloc(132 + tags.length * 12), bodies = [], placed = new Map();
+  gray.copy(head, 0, 0, 84); // 后面那 16 个字节是整份的摘要，留零
+  head.write('RGB ', 16, 'latin1');
+  head.writeUInt32BE(tags.length, 128);
+  let at = head.length;
+  tags.forEach(([kind, body], i) => {
+    if (!placed.has(body)) {
+      placed.set(body, at);
+      bodies.push(body, Buffer.alloc(-body.length & 3));
+      at += (body.length + 3) & ~3;
+    }
+    head.write(kind, 132 + i * 12, 'latin1');
+    head.writeUInt32BE(placed.get(body), 136 + i * 12);
+    head.writeUInt32BE(body.length, 140 + i * 12);
+  });
+  head.writeUInt32BE(at, 0);
+  return Buffer.concat([head, ...bodies]);
+}
+
+/**
+ * 读一份色彩配置：没带当 sRGB；认得的回 { m, curves, name: 'srgb' | 'p3' | 'other' }，灰度的当基色和 sRGB 一样；认不得回 null。
  * 坏的也是 null：图照看，只是不改。
  */
 export function profileOf(bytes) {
   if (!bytes) return SRGB;
   try {
-    const space = bytes.toString('latin1', 16, 20), tags = new Map();
-    for (let i = 0, n = bytes.readUInt32BE(128); i < n && i < 200; i++) {
-      const o = 132 + i * 12, at = bytes.readUInt32BE(o + 4);
-      tags.set(bytes.toString('latin1', o, o + 4), bytes.subarray(at, at + bytes.readUInt32BE(o + 8)));
-    }
+    const space = bytes.toString('latin1', 16, 20), tags = tagsOf(bytes), usualIn = (curves) => curves.every((curve) => [0.02, 0.2, 0.5, 0.8].every((v) => Math.abs(curve(v) - srgbCurve(v)) < 0.004));
     if (space === 'GRAY') {
-      const curve = curveOf(tags.get('kTRC'));
-      return { m: S, curves: [curve, curve, curve], name: 'gray' };
+      if (bytes.toString('latin1', 20, 24) !== 'XYZ ') return null; // 曲线说的是明度，不是光
+      const curve = curveOf(tags.get('kTRC')), curves = [curve, curve, curve];
+      return { m: S, curves, name: usualIn(curves) ? 'srgb' : 'other' };
     }
     if (space !== 'RGB ' || tags.has('A2B0')) return null;
     const xyz = ['rXYZ', 'gXYZ', 'bXYZ'].map((k) => [8, 12, 16].map((o) => tags.get(k).readInt32BE(o) / 65536));
     const m = [0, 1, 2].flatMap((row) => xyz.map((color) => color[row])), curves = ['rTRC', 'gTRC', 'bTRC'].map((k) => curveOf(tags.get(k)));
-    const usual = curves.every((curve) => [0.02, 0.2, 0.5, 0.8].every((v) => Math.abs(curve(v) - srgbCurve(v)) < 0.004));
+    const usual = usualIn(curves);
     return { m, curves, name: usual && close(m, S, 0.003) ? 'srgb' : usual && close(m, WIDE, 0.003) ? 'p3' : 'other' };
   } catch {
     return null;
@@ -78,6 +119,9 @@ export function profileOfGamma(value) {
   const curve = (v) => v ** (100_000 / value);
   return { m: S, curves: [curve, curve, curve], name: 'other' };
 }
+
+/** 一份色彩配置装成 PNG 的 iCCP 段里那些字节。 */
+export const packProfile = (icc) => Buffer.concat([Buffer.from('icc\0\0', 'latin1'), deflateSync(icc)]);
 
 /** PNG 的 iCCP 段：名字、一个 0、压缩方式，后面是压过的。坏的回一份空的，读出来就是「认不得」。 */
 export function unpackProfile(data) {
