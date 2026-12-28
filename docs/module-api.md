@@ -2704,7 +2704,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 - `item` 为 `null` 是整层。整层没退成、因为别人在上面改过的，另带 `touched`：改过哪几项。
 - 一项都没退成、没有可退的，都是 200：`done: false`，`documents` 是空的，`version` 不变。没有可退的 `say` 是 `null`。
 - 模块重启以后认出来的重交带 `recorded: true`，有 `steps`，没有 `undone`。
-- `steps` 和回执里的 `seq` 是同一刻的：重交拿回来的可能比手里的旧，`seq` 小的不要用。
+- 重交拿回来的是原来那份回执，只有 `steps` 说的是现在的。
 
 ### `GET /files/<编号>/steps?stack=<栈>`
 

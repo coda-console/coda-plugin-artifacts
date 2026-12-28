@@ -1079,12 +1079,14 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       checkName(stack, 'stack');
       if (origin !== null) checkName(origin, 'origin');
       const request = { session, origin, writeId, stack, src };
-      return this.once(writeId, async () => {
+      const again = this.receipts.has(writeId);
+      const receipt = await this.once(writeId, async () => {
         const seen = this.writeIds.has(writeId);
         if (!seen) this.checkBase(src);
         const { action: given = action, ...more } = (seen ? null : await ready?.(action)) ?? {};
         return this.enqueue(async () => Object.assign(await this.step(given, request), { steps: this.steps(stack) }, more));
       });
+      return again ? { ...receipt, steps: this.steps(stack) } : receipt; // 重交的：回执是原来那份，栈顶说现在的
     }
 
     // 人照着哪张底图做的：外面换过图，这一步就不算数了。

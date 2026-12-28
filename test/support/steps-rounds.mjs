@@ -288,8 +288,9 @@ export async function round(seed, env, moves, { steps = 40 } = {}) {
         assert.deepEqual([...await env.documents()], [...was], '重交又做了一遍');
         assert.deepEqual(await env.steps(tab.stack), top, '重交动了栈');
         assert.equal((await env.log()).head, head);
-        if (again.epoch === answer.epoch) assert.deepEqual(plain(again), plain(answer)); // 同一次启动里答的是同一份
-        else assert.deepEqual([again.recorded, again.steps], [true, top]);
+        assert.deepEqual(again.steps, top, '重交答的栈顶不是现在的');
+        if (again.epoch === answer.epoch) assert.deepEqual({ ...plain(again), steps: null }, { ...plain(answer), steps: null }); // 同一次启动里，回执是原来那一份
+        else assert.equal(again.recorded, true);
         tab.last.answer = again;
       }
       await agree(`第 ${i + 1} 下`);
