@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
-import { TELL_LIMIT, deliveryText } from '../plugin/lib/comments.mjs';
+import { TELL_LIMIT, askText, deliveryText } from '../plugin/lib/comments.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
 import { RENAMED_LINE } from '../plugin/lib/renamed.mjs';
@@ -50,16 +50,25 @@ test('看：只给 only 取得到图片元素的原图；整张、别的元素�
   await assert.rejects(look({ file: FILE, only: 'zz' }), { code: 'not_found', message: '没有这个元素：zz' });
 });
 
-test('拿文档和网页去读、写、看：码还是 not_board，话里指到 text 那一对；链接指过去的也一样；别的文件照旧', async (t) => {
+test('拿文档和网页去读、写、看：码还是 not_board，话里指到 text 那一对；那一对也不收的（链接两头不是一种）、别的文件照旧', async (t) => {
   const env = await baselineEnv(t);
   const workspace = dirname(env.file);
   await writeFile(join(workspace, 'a.md'), '# 一\n');
   await writeFile(join(workspace, 'b.html'), '<!doctype html><p>一</p>');
-  await symlink(join(workspace, 'a.md'), join(workspace, 'alias.board.json'));
-  for (const file of ['a.md', 'b.html', 'alias.board.json']) {
+  for (const file of ['a.md', 'b.html', '还没有.md']) {
     await assert.rejects(env.call('read', { file }), { code: 'not_board', message: '文档和网页用 coda-artifacts_text_read' }, file);
     await assert.rejects(env.call('write', { file, writes: [{ op: 'delete', path: 'elements/e3' }] }), { code: 'not_board', message: '文档和网页用 coda-artifacts_text_write' }, file);
     await assert.rejects(env.mock.openStream(ARTIFACT_KIND, 'look', { file, only: 'e1' }, 's1'), { code: 'not_board', message: '文档和网页用 coda-artifacts_text_read' }, file);
+  }
+  // 写的是一种、链接指过去的是另一种：文字那一对同样不收，不指过去。
+  await symlink(join(workspace, 'a.md'), join(workspace, 'alias.board.json'));
+  await symlink(env.file, join(workspace, 'alias.md'));
+  for (const file of ['alias.board.json', 'alias.md']) {
+    const refused = { code: 'not_board', message: /不是白板文件，只收 \.board\.json$/ };
+    await assert.rejects(env.call('read', { file }), refused, file);
+    await assert.rejects(env.call('write', { file, writes: [{ op: 'delete', path: 'elements/e3' }] }), refused, file);
+    await assert.rejects(env.mock.openStream(ARTIFACT_KIND, 'look', { file, only: 'e1' }, 's1'), refused, file);
+    await assert.rejects(env.mock.invoke(TEXT_KIND, 'read', { file }, 's1'), { code: 'not_board' }, file);
   }
   await writeFile(join(workspace, 'c.txt'), '一');
   await assert.rejects(env.call('read', { file: 'c.txt' }), { code: 'not_board', message: '只能打开 .board.json 文件' });
@@ -228,7 +237,23 @@ test('固定部分刚好放得下、再加那一行放不下的信：照发，�
   assert.ok(letter(10, RENAMED_LINE).endsWith(`\n\n${RENAMED_LINE}`));
 });
 
-test('分成几封信交出：带不带那一行，按这一封先给的会话定；没收到信的不划掉', async (t) => {
+test('请求信：加上那一行正文就没处放的（文件路径极长），照发、不带那一行', () => {
+  const letter = (length, footer, more) => askText({ path: `${'长'.repeat(length)}.board.json`, request: { text: '看', ...more }, format: formatOf('a.board.json'), toolName: (kind, operation) => `coda-artifacts_${kind.split('/')[1].split('@')[0]}_${operation}`, footer });
+  assert.ok(letter(10, RENAMED_LINE).endsWith(`\n\n${RENAMED_LINE}`));
+  let left = 0;
+  for (let length = 3000; letter(length).length <= TELL_LIMIT; length += 1) for (const more of [{}, { context: { selected: ['e1', 'e2'], view: { selected: ['e1'] } } }]) {
+    const plain = letter(length, undefined, more);
+    if (plain.length > TELL_LIMIT) continue;
+    const text = letter(length, RENAMED_LINE, more);
+    assert.ok(text.length <= TELL_LIMIT, `路径 ${length} 字，信 ${text.length} 字`);
+    assert.ok(text.includes('请求：看'), `路径 ${length} 字，请求没了`);
+    if (text === plain) left += 1;
+    else assert.ok(text.endsWith(`\n\n${RENAMED_LINE}`));
+  }
+  assert.ok(left > 0, '没走到放不下的那一段');
+});
+
+test('分成几封信交出：带不带那一行，按收到这一封的会话定；没收到信的不划掉', async (t) => {
   const world = await upgraded(t);
   // 两个老会话，各收一封、各带各的。
   const both = await world.handout([await world.marked('read')], 'seen', { plain: true });
@@ -254,6 +279,23 @@ test('提问的会话归档了、改投选中的：划掉的是实际收到的�
   const letters = await world.handout([marked], 'seen');
   assert.deepEqual(letters.map((letter) => [letter.session, tailed(letter)]), [['seen', true]]);
   assert.ok(!mentions(await world.comment('seen')), '收到过的又带了');
+  world.gone.clear();
+  assert.ok(tailed(await world.comment('read')), '一封都没收到过的被划掉了');
+});
+
+test('改投给另一个会话：带不带那一行看实际收到的那个，不看先给的那个', async (t) => {
+  const world = await upgraded(t);
+  // 提问的是新会话，归档了；改投的是老会话：它的第一封，要带。
+  const fresh = await world.marked('fresh');
+  world.gone.add('fresh');
+  const toOld = await world.handout([fresh], 'seen');
+  assert.deepEqual(toOld.map((letter) => [letter.session, tailed(letter)]), [['seen', true]]);
+  assert.ok(!mentions(await world.comment('seen')), '收到过的又带了');
+  // 提问的是老会话，归档了；改投的那个已经收过：不带，提问的那个也不划掉。
+  const read = await world.marked('read');
+  world.gone.add('read');
+  const toTold = await world.handout([read], 'seen');
+  assert.deepEqual(toTold.map((letter) => [letter.session, mentions(letter)]), [['seen', false]]);
   world.gone.clear();
   assert.ok(tailed(await world.comment('read')), '一封都没收到过的被划掉了');
 });

@@ -28,7 +28,7 @@ import { locateFile, nameOf, reaches, readMeta, registeredFile, rootsOf, workspa
 import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
 import { boardFormat } from './formats/board.mjs';
 import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, isUploadSource, orderedIds, uploadSource } from './formats/board-elements.mjs';
-import { formatFor, formatOf } from './formats/index.mjs';
+import { allFormats, formatOf } from './formats/index.mjs';
 import { checkVersion, groupVersions, readHistory, shownAt, stateAt, submissionAt, withInputs } from './history.mjs';
 import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
@@ -144,9 +144,10 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   // 拿文档、网页来的另说一句该用哪个（`operation`：text 协议里对应的那个）。
   const boardFileOf = async (input, session, operation) => buffer.open({ session, path: input.file, only: boardFormat }).catch(async (error) => {
     if (error.code !== 'not_board') throw error;
-    const textual = (path) => formatFor(path)?.wholeText; // 和 text_read、text_write 收哪些是同一把尺子
-    const real = async () => (await locateFile(host, state, { session, path: input.file })).path;
-    if (textual(input.file) || textual(await real().catch(() => ''))) throw new BufferError('not_board', `文档和网页用 ${host.toolName(TEXT_KIND, operation)}`);
+    // 照 text_read、text_write 的规矩核对一遍，那边不会因为格式拒收的才指过去。
+    const texts = allFormats().filter((format) => format.wholeText);
+    const refused = await locateFile(host, state, { session, path: input.file, only: texts }).then(() => null, ({ code }) => code);
+    if (refused !== 'not_board') throw new BufferError('not_board', `文档和网页用 ${host.toolName(TEXT_KIND, operation)}`);
     throw error;
   });
   // 只读的版本操作：凭登记信息找文件，不要求文件还在（规则同不给文件时的 versions）。
