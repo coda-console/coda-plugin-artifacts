@@ -151,7 +151,7 @@ test('投递文字（一封一条的信）：标记行、信的编号和条数�
     '3. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。',
     '4. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。',
     '例（第 1 条）：item 填 t-abc#1；回报时 thread 填 t-abc#1，result 填 done。',
-    '要改白板：改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_board_write，改、删已有元素时带 ifMatch。',
+    '要改白板：改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 coda-artifacts_artifact_write，改、删已有元素时带 ifMatch。',
     '人说不准数值、想自己调时，可以用 coda-artifacts_artifact_propose 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。',
     '第 1 条',
     '条目：t-abc#1',
@@ -209,8 +209,8 @@ test('投递文字太长：截断批注原文，写明用哪个工具读全文�
   const text = letterOf('a.board.json', thread, new Map());
   assert.ok(text.length <= TELL_LIMIT, `${text.length} 字`);
   assert.doesNotMatch(text, LONE_SURROGATE);
-  assert.match(text, /批注太长，这里截断了；全文用 coda-artifacts_artifact_thread 读/);
-  for (const part of ['文件：a.board.json', '条目：t-long#1', '等 30 个', 'coda-artifacts_artifact_reply', 'coda-artifacts_board_write']) assert.ok(text.includes(part), part);
+  assert.match(text, /批注太长，这里截断了；全文用 coda-artifacts_artifact_threads 给 thread 读/);
+  for (const part of ['文件：a.board.json', '条目：t-long#1', '等 30 个', 'coda-artifacts_artifact_reply', 'coda-artifacts_artifact_write']) assert.ok(text.includes(part), part);
 });
 
 test('发到选定的会话：工作目录要是文件的检出目录（别的工作树的会话不行）；投递记下谁发的、发到哪；每个线程最近一次投递和最近一次 Ask', async (t) => {
@@ -248,7 +248,7 @@ test('发到选定的会话：工作目录要是文件的检出目录（别的�
 test('Ask 的文字也提醒改元素前先带 ids 取完整内容，不超过 4000 字', () => {
   const text = askText({ path: 'a.board.json', request: { text: 'x'.repeat(5000), context: { selection: ['e1'] } }, format: boardFormat, toolName });
   assert.ok(text.length <= TELL_LIMIT);
-  assert.match(text.split('\n').at(-1), /改元素前先用 coda-artifacts_board_read 带上 ids 取完整内容/);
+  assert.match(text.split('\n').at(-1), /改元素前先用 coda-artifacts_artifact_read 带上 ids 取完整内容/);
 });
 
 test('收件会话核对没过（工作目录对不上、查不到工作目录）：批注和 Ask 都记一次没送到和原因，再回答失败；送达状态不再显示上一次的送到', async (t) => {

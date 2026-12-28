@@ -8,6 +8,7 @@
 import { NativeWorker } from './shims.mjs';
 import { errorsCheck, reportMeta, startupCheck } from './evidence.mjs';
 import { forReport } from './report-words.mjs';
+import { call } from './service.mjs';
 import { reached, whereNow } from './startup.mjs';
 
 const INITIAL_RENDER_TIMEOUT_MS = 15000;
@@ -271,6 +272,28 @@ function ourRuntime(trace, viewBase) {
     `CSP 拦截：${trace.csp.map((v) => `${v.directive} ${v.blocked}`).join(' ') || '没有'}`,
   ];
   return check('runtime', '用我们装的运行时，不连 OA 类型服务', ok ? 'pass' : 'fail', lines.join('\n'));
+}
+
+/**
+ * 「算图能不能用」：问模块（服务 imaging），模块起一个进程画一小块图。只给人打开的诊断面板问；runChecks 不带它，启动慢、出错时自动存的报告不起进程。
+ * 现在还没有功能用到算图，不能用只记一笔，不算不通过。
+ */
+export async function imagingCheck() {
+  const line = (status, detail) => check('imaging', '算图能不能用', status, detail);
+  const aside = (detail) => line('info', `${detail}。现在还没有功能用到它，别的照常`);
+  try {
+    const { ok, detail } = await call('imaging/check', undefined, { limit: 15_000 });
+    return ok ? line('pass', detail) : aside(detail);
+  } catch (error) {
+    return aside(`没问到模块：${forReport(error)}`);
+  }
+}
+
+/** 人打开的诊断面板要的整份报告：平台检查，另加「算图能不能用」。参数同 runChecks。 */
+export async function panelChecks(options) {
+  const [report, imaging] = await Promise.all([runChecks(options), imagingCheck()]);
+  report.checks.push(imaging);
+  return report;
 }
 
 /** 跑全部检查。`viewBase` 是插件目录的地址（coda-view://view/）。 */

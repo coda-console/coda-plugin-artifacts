@@ -40,8 +40,9 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 
 ## 测试和检查
 
+- 跑单测前装一次插件的依赖：`cd plugin && npm ci --omit=dev --include=optional --ignore-scripts`（和后端装插件是同一条命令）。没装的话，用到真库的那几条会红，第一句话写着这条命令；别的不受影响。插件检查、重建比对、测试台不需要它。
 - `node --test --test-timeout=180000 --test-force-exit 'test/*.test.mjs'`（每条用例最多三分钟，卡住会报出是哪一条）：单元测试（格式转换、缓冲层、入口服务（列出和搜索文件、上次打开、按路径打开、能发批注的会话）、批注和投递文字、送达状态、视图启动的分步记录和等待上限、传输测试的服务和视图里的测量、自动留证据和诊断落盘、agent 工具、技能里的元素模板、版本、粘贴图片的服务、编辑器构建产物，以及视图的 db、comments、history 能力接真实的模块）。不要在仓库根目录直接跑不带参数的 `node --test`：它会把 `vendor/` 里的 `hit-test.ts` 当成测试文件；传目录（`node --test test/`）也不行，Node 不会递归。
-- 回归基线（改版本、批注、工具的内部实现时看它们红不红）：`test/baseline-*.test.mjs` 把 11 个 agent 工具的结果、视图用的各服务地址的回答、发给会话的批注和提问知会全文整体存成 `test/fixtures/baseline/*.json`，有意改了对外结果时 `UPDATE_BASELINE=1 node --test test/<文件>` 重写、看 `git diff` 再提交；`test/state-sample.test.mjs` 载入 `test/fixtures/state-0.1.2/`（0.1.2 真实生成的状态目录，生成方式见它的 README）；`test/text-format.test.mjs` 用假的文本适配器（`test/support/text-format.mjs`，经 `registerFormat` 登记）试内核对整份文本的支持，过不了的几条是 `todo`。
+- 回归基线（改版本、批注、工具的内部实现时看它们红不红）：`test/baseline-*.test.mjs` 把读写看、批注和版本这几个 agent 工具的结果、视图用的各服务地址的回答、发给会话的批注和提问知会全文整体存成 `test/fixtures/baseline/*.json`，有意改了对外结果时 `UPDATE_BASELINE=1 node --test test/<文件>` 重写、看 `git diff` 再提交；`test/state-sample.test.mjs` 载入 `test/fixtures/state-0.1.2/`（0.1.2 真实生成的状态目录，生成方式见它的 README）；`test/text-format.test.mjs` 用假的文本适配器（`test/support/text-format.mjs`，经 `registerFormat` 登记）试内核对整份文本的支持，过不了的几条是 `todo`。
 - `node scripts/harness.mjs`：在无头 Chrome 里复刻 Coda 视图沙箱，加载真实的插件模块（mock 的 coda）和一个临时工作目录，跑平台检查和端到端检查（新建示例白板、编辑后写回文件、重新打开直接回到上次的白板且一秒内启动完、外部改文件和 agent 改动实时出现、冲突提示、断线重连（补发；纪元对不上时收 reset、经请求重取快照，不来回重取）、大白板照样在上限内打开、Mac 上大的实时改动的末尾被压住时（冲刷块放出，或冲刷块没起作用时由心跳放出）照样出现、事件流一直连不上时批注和版本面板照样有内容、加批注、发给 agent 和送达状态、用工具回复、标记已处理和改元素，版本的会话和身份、用工具恢复、编辑器的版本面板和面板里的「本会话 / 全部」，换一个文件、按路径打开、文件被删后不再重连，点开「发给」时重新取会话列表（模块列不出会话时留着已有的列表和选中的），模块请求过了上限才回答时先提示、给「重新载入」「关掉视图」、马上自动存一份诊断（白板相关项记为未到这一步），回答到了白板照常打开、提示收起，诊断报告带事件流的连接时序，诊断面板的「传输测试」只在点按钮时跑、五种情况都记全，以及编辑器改造：编辑器里没有重复的保存状态、拒收后撤销提示消失、恢复选中元素、粘贴图片路径和图片文件）。默认按 Mac 跑，照真机上传输测试的结果，事件流里一次写出超过 32 KB 时压住它的末尾，等这条流后面另有一次单独的写出才交给页面（同一个宏任务里紧跟着的写出不算），模块的心跳注入成 2 秒（[issue 草稿 7](docs/coda-issues/7-mac-stream-large-write-tail-held.md)）；加 `--ios` 按 iPhone 尺寸（390×844、像素比 3）跑，不压：像素比由 Chrome 的启动参数 `--force-device-scale-factor=3` 给，不用 `Emulation.setDeviceMetricsOverride` 模拟（Chrome 159 起，模拟 3 倍像素比会让跨进程的视图只有 130×281 的视口），视图加载后先自检它的尺寸和像素比，对不上就立刻失败退出；每次开头都打印 Chrome 的版本；加 `--webkit-limits` 复刻真机上 Chrome 没有的限制（Worker 只放行 blob 地址、非安全上下文），并检查没有 `navigator.clipboard` 时复制能用。
 - 入口测试覆盖已有文件时新建空白板、目录读取出错后重试、每种先列最近的 50 个。测试台还核对中文按钮、会话切换、送达面板刷新以及标题、目标选择、批注和底栏的可用空间。`--ios` 用 Chrome 模拟 iPhone 尺寸和视图桥，真机触控、系统键盘和安全区需另行验证。
 - 浏览器 90 秒没回答一个请求，几个测试台都会停下：说出停在第几步、哪个请求，收掉浏览器，汇总跑过的，退出码 1（`scripts/cdp.mjs` 的 `connect`）。
@@ -67,7 +68,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 发布 npm 包 `@coda-console/coda-artifacts`：
 
 1. 本机跑通 `coda plugin check plugin` 和整组测试台（见「测试和检查」，六遍，不带 `--quick`），改 `plugin/package.json` 的 `version`，合并到 `main`。插件检查放在本机跑，是因为 npm 上的 `@coda-console/plugin-check` 跟不上这个插件用到的 Coda 清单类型。
-2. 运行 `gh workflow run publish.yml --ref main`。工作流先看这个版本是不是已在 npm 上，已有就跳过；没有就跑单元测试，再从 `plugin/` 发布。包里放哪些文件由 `plugin/package.json` 的 `files` 决定，发布前可以先在本机 `npm pack --dry-run` 看清单。
+2. 运行 `gh workflow run publish.yml --ref main`。工作流先看这个版本是不是已在 npm 上，已有就跳过；没有就跑单元测试，再从 `plugin/` 发布。包里放哪些文件由 `plugin/package.json` 的 `files` 决定，发布前可以先在本机 `npm pack --dry-run` 看清单：里面要有 `npm-shrinkwrap.json`（`prepack` 照 `package-lock.json` 生成），没有的话从 npm 装的依赖版本会漂。
 
 工作流用 npm 可信发布，不需要令牌。在 npm 上 `@coda-console/coda-artifacts` 的可信发布要这样填：Organization or user 填 `coda-console`，Repository 填 `coda-plugin-artifacts`，Workflow filename 填 `publish.yml`，并勾选 Allow npm publish。只有手动运行才会发布，合并到 `main` 不会自动发布。
 
@@ -80,3 +81,5 @@ MIT，见 [LICENSE](LICENSE)（`plugin/LICENSE` 是同一份，随 npm 包分发
 Open Artifacts 的部分是 Apache-2.0：`vendor/open-artifacts/`（源码）、`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/view/shared/`（编辑器产物）、`plugin/lib/oa/`（模块用的白板核心代码）。Open Artifacts 的 `LICENSE`、`NOTICE` 原样放在 `plugin/lib/oa/`（整个插件一份），改动记在 `vendor/open-artifacts/CHANGES.md`（插件里只带它开头的摘要 `plugin/lib/oa/CHANGES.md`）；编辑器产物里第三方包（含字体）的许可原文在 `plugin/view/licenses/`，几个编辑器共用，随包分发。
 
 `plugin/lib/parse5/` 是 HTML 解析器 parse5（MIT，连它用的 entities，BSD-2-Clause）打成的一个文件，版本和许可原文在同一个目录里。
+
+插件另有三个运行时依赖，装插件时从 npm 装，不在仓库里，许可原文在各包里：`@napi-rs/canvas`（MIT）、`jpeg-js`（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc`（中文字体 Noto Sans SC，OFL-1.1）。

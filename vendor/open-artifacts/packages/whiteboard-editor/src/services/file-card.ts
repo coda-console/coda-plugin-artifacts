@@ -8,7 +8,7 @@
  */
 import { followLink } from '@openartifactsai/protocol';
 import { linkFolder } from '@openartifactsai/editor-kit';
-import { createDesk, createNear, createPace, drawsOf, lateFigures, type Desk, type Near, type Place } from '@openartifactsai/editor-kit/face';
+import { createDesk, createNear, createPace, drawsOf, lateFigures, type Desk, type Draw, type Near, type Place } from '@openartifactsai/editor-kit/face';
 import { pageClock } from '@openartifactsai/editor-kit/frame/start';
 import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 import { boardPressed, surfaceRef } from '../canvas/surface.ts';
@@ -71,6 +71,19 @@ function createBusy(calm: () => number): () => boolean {
   };
 }
 
+/** What the board cards' painter needs of this page. */
+const paintHost = (pace: (job: () => void) => void) => ({
+  zoom: () => useCamera.getState().camera.zoom,
+  onZoom: (heard: () => void) => useCamera.subscribe((state, before) => {
+    if (state.camera.zoom !== before.camera.zoom) heard();
+  }),
+  pace,
+  faceName: (personId: string) => {
+    const viewer = maybeSession()?.viewer;
+    return viewer && viewer.id === personId ? viewer.name : '其他人';
+  },
+});
+
 /** This board's set; `null` when the host has nothing to show of files. Made when the first card asks. */
 export function fileCards(): Board | null {
   if (board) return board;
@@ -79,10 +92,11 @@ export function fileCards(): Board | null {
   const { margin, pages } = room();
   const pace = createPace({ frame: (run) => requestAnimationFrame(run), now: () => performance.now() });
   const figures = lateFigures(createBusy(pace.calm));
+  let painted: Promise<Draw> | undefined; // one painter for the board's cards: they share a budget of pixels
   board = {
     desk: createDesk({ host: faces, clock: pageClock }),
     near: createNear({ observer: (hear) => new IntersectionObserver(hear, { root: surfaceRef.current, rootMargin: `${margin}px` }), clock: pageClock }),
-    draws: drawsOf(faces, figures.get),
+    draws: drawsOf(figures.get, { board: () => painted ??= import('../export/board-face.ts').then(({ boardFace }) => boardFace(paintHost(pace))) }),
     pace,
     figures,
     slots: createSlots({ most: pages, far: farOf, clock: pageClock, tell: (slots) => useSlots.setState({ slots }) }),
@@ -97,7 +111,7 @@ export function resetFileCards(): void {
   board?.slots.close();
   board?.figures.end();
   board = null;
-  useSlots.setState({ slots: new Map() });
+  useSlots.setState({ slots: new Set() });
 }
 
 /** Runs the page of a card, in the place of the one longest left alone when no more may run. */

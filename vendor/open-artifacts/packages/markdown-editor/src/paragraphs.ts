@@ -10,6 +10,7 @@
  *   写完再切一遍核对：该换的换了，别的一段没动，才算数。
  */
 import { GFM, parser } from '@lezer/markdown';
+import { frontMatterEnd } from '@openartifactsai/editor-kit/paper/front-matter';
 import type { TextRange } from '@openartifactsai/runtime';
 
 const language = parser.configure(GFM);
@@ -17,7 +18,6 @@ const language = parser.configure(GFM);
 export interface Piece extends TextRange { text: string }
 
 const LEAF = /^(?:Paragraph|Task|(?:ATX|Setext)Heading\d|FencedCode|CodeBlock|Table|HTMLBlock|CommentBlock|ProcessingInstructionBlock|HorizontalRule|LinkReference)$/;
-const FRONT_MATTER = /^---\n(?:.*\n)*?(?:---|\.\.\.)(?=\n|$)/;
 const EMPTY = /^[\s>]*$/;
 
 /** 切成一段一段。没切到段里的行都是空的。 */
@@ -41,7 +41,7 @@ export function piecesOf(text: string): Piece[] {
       inside.add(n);
     }
   };
-  const meta = FRONT_MATTER.exec(text)?.[0].length ?? 0;
+  const meta = frontMatterEnd(text);
   if (meta > 0) join(0, meta);
   language.parse(text).iterate({
     enter({ name, from, to }) {

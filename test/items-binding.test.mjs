@@ -81,7 +81,7 @@ test('resolve：thread 填完整条目编号时结束的是那一轮（没结束
   const thread = await twoRounds(env);
   await assert.rejects(env.call('resolve', { file: FILE, thread: `${thread.id}#7` }), { code: 'not_found', effects: 'none' });
   assert.equal((await env.comments.thread(env.id, thread.id)).status, 'open');
-  const read = await env.call('thread', { file: FILE, thread: `${thread.id}#2` });
+  const read = await env.call('threads', { file: FILE, thread: `${thread.id}#2` });
   assert.equal(read.thread.id, thread.id);
   const closed = await env.call('resolve', { file: FILE, thread: `${thread.id}#1` });
   assert.equal(closed.thread.status, 'resolved');

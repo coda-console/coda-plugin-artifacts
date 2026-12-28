@@ -11,16 +11,9 @@
  */
 
 import { FACE_STICKER_ART, iconStickerOf, isEmojiStickerArt, STICKER_EMOJI } from '@openartifactsai/whiteboard-core';
-import { avatarColor, avatarInk, hashString, initialsOf } from '../lib/avatar.ts';
+import { avatarColor, avatarInk, initialsOf } from '../lib/avatar.ts';
+import { iconStickerColor } from '../lib/sticker-colors.ts';
 import { stickerIconComponent } from '../lib/sticker-icons.ts';
-
-/** Marker colors icon stickers are drawn in (picked per icon). */
-const MARKER_COLORS = ['#e5484d', '#f76b15', '#e2a336', '#30a46c', '#0090ff', '#8e4ec6'] as const;
-
-/** The marker color of an icon sticker. */
-export function iconStickerColor(icon: string): string {
-  return MARKER_COLORS[hashString(icon) % MARKER_COLORS.length]!;
-}
 
 /** Props of {@link StickerGlyph}. */
 export interface StickerGlyphProps {

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 项目检查（加入挂点 check）：开发流程每一块审查前、PR 评审前对一个提交跑一遍，没通过就让调用它的运行失败。
      依次是单测、插件检查、从源码重建编辑器和 board-core 后与提交逐字节一致、白板测试台（Mac、iPhone 尺寸）、文档测试台（Mac、iPhone 尺寸）、网页测试台（Mac、iPhone 尺寸）、参数页测试台（Mac、iPhone 尺寸）、「全部文件」这一页的测试台。每步各自检出这个提交。
+     单测前照后端装插件的命令在 plugin/ 里装一次依赖（算图那几条要真库）；插件检查、重建对照、测试台用不着，不装。
      单测每条用例最多三分钟（自己写了时限的照自己的），到了就报出是哪一条；它留着没关的东西会让进程不退，所以跑完就强制退出。
      白板、文档、网页、参数页的八个测试台在这里只跑要紧的几步（加 --quick，清单在 scripts/harness-quick.mjs），不是整组。整组由提交的人在交之前跑一次、发 npm 前跑一次：
        node scripts/harness.mjs
@@ -27,6 +28,7 @@
     <scriptTask id="unit" name="单元测试" scriptFormat="bash" coda:timeout="15">
       <!-- 用自己的临时目录，跑完清掉：系统那个积了上万项以后，建一个小目录都慢，最慢的几条会超时。 -->
       <script>set -e
+(cd plugin &amp;&amp; npm ci --omit=dev --include=optional --ignore-scripts)
 export TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
 node --test --test-timeout=180000 --test-force-exit 'test/*.test.mjs'</script>

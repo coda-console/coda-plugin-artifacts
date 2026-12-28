@@ -181,14 +181,14 @@ test('读出的版本和当时的白板一致：人、agent、外部改动、释
   // 快照坏了：跳过它，从更早的快照或从头重放，读出的照样对。
   for (const name of snapshots) await writeFile(join(env.state, 'files', id, 'snapshots', name), '{坏了');
   for (const [version, expected] of seen) {
-    assert.deepEqual(asBoard(await restarted.call('version', { file: FILE, version, full: true })), expected, `版本 ${version}`);
+    assert.deepEqual(asBoard(await restarted.call('versions', { file: FILE, version, full: true })), expected, `版本 ${version}`);
     const { documents } = await (await request(restarted.handler, 'GET', `/files/${id}/history/${version}`)).json();
     assert.deepEqual(Object.fromEntries(Object.entries(documents).map(([path, data]) => [path, elementForAgent(data)])), expected, `路由读版本 ${version}`);
   }
-  const brief = await restarted.call('version', { file: FILE, version: 2 });
+  const brief = await restarted.call('versions', { file: FILE, version: 2 });
   assert.deepEqual(brief.elements.find((element) => element.id === 'e3'), { ...brief.elements.find((element) => element.id === 'e3'), type: 'shape', text: '人改的' });
   assert.equal(brief.elements.some((element) => element.id === 'e8'), false);
-  await assert.rejects(restarted.call('version', { file: FILE, version: 999 }), { code: 'not_found', effects: 'none' });
+  await assert.rejects(restarted.call('versions', { file: FILE, version: 999 }), { code: 'not_found', effects: 'none' });
 });
 
 test('比较两个版本：新增、删除、改动的元素，改动写到字段；board/meta 也逐字段', async (t) => {
@@ -232,7 +232,7 @@ test('恢复：那一版的内容作为一次新改动写进来（记为调用�
   ]);
   const listed = await call('versions', { file: FILE });
   assert.deepEqual([listed.current, listed.versions[0].version, listed.versions[0].actor, listed.versions[0].restoredFrom], [4, 4, 'agent', 1]);
-  assert.equal(asBoard(await call('version', { file: FILE, version: 3, full: true }))['elements/n1'].text, '新的', '恢复前的版本还能读');
+  assert.equal(asBoard(await call('versions', { file: FILE, version: 3, full: true }))['elements/n1'].text, '新的', '恢复前的版本还能读');
   assert.deepEqual(await call('restore', { file: FILE, version: 1, current: 4 }), { restored: false, version: null, message: '白板已经和版本 1 一样，没有写' });
   // 视图的恢复：记为 person，可以只恢复部分路径。
   const response = await request(handler, 'POST', `/files/${id}/history/restore`, { session: 's2', version: 3, paths: ['elements/n1'] });
@@ -330,8 +330,8 @@ test('外部改动记不进日志时：版本号、快照都不跑在日志前�
     last, [last, last, 'person', 'e5'], [external, external, 'external', 'e4'], [2, CHECKPOINT_EVERY, 'person', 'e3'], [1, 1, 'external', versions.at(-1).elements.ids.join()],
   ]);
   assert.deepEqual(await readdir(snapshots), [`${last}.json`], '快照只为记上的版本存');
-  assert.equal((await call('version', { file: FILE, version: CHECKPOINT_EVERY, full: true })).elements.find((element) => element.id === 'e4').data.text, '缓冲层');
-  assert.equal((await call('version', { file: FILE, version: external, full: true })).elements.find((element) => element.id === 'e4').data.text, '外部改的');
+  assert.equal((await call('versions', { file: FILE, version: CHECKPOINT_EVERY, full: true })).elements.find((element) => element.id === 'e4').data.text, '缓冲层');
+  assert.equal((await call('versions', { file: FILE, version: external, full: true })).elements.find((element) => element.id === 'e4').data.text, '外部改的');
   assert.equal((await buffer.snapshot(id)).problem, null);
 });
 
@@ -356,7 +356,7 @@ test('版本记录读不了、快照坏了时白板照样能打开；能读后�
   const { versions } = await call('versions', { file: FILE });
   // 版本 2、3 是同一会话两分钟内的人工改动，列表上合成一条。
   assert.deepEqual(versions.map((v) => [v.from, v.version, v.actor, v.elements.ids.join()]), [[2, 3, 'person', 'e3,e4'], [1, 1, 'external', versions.at(-1).elements.ids.join()]]);
-  assert.equal((await call('version', { file: FILE, version: 2, full: true })).elements.find((element) => element.id === 'e3').data.text, '人改的', '坏了的快照跳过');
+  assert.equal((await call('versions', { file: FILE, version: 2, full: true })).elements.find((element) => element.id === 'e3').data.text, '人改的', '坏了的快照跳过');
   assert.equal((await buffer.snapshot(id)).problem, null);
 });
 
@@ -367,11 +367,11 @@ test('重启后的列表和读取结果和重启前一样', async (t) => {
   // 不删有连线的元素：箭头会悬空，写回时被 OA 去掉，重新载入就和内存不一样了（会多一个载入版本，见 module-api 第 12 节）。
   await first.call('write', { file: FILE, writes: [{ op: 'update', path: 'elements/e5', patch: { text: 'agent 改的' }, ifMatch: (await first.call('read', { file: FILE })).elements.find((e) => e.id === 'e5').hash }] });
   const before = await first.call('versions', { file: FILE });
-  const reads = await Promise.all(before.versions.map((v) => first.call('version', { file: FILE, version: v.version, full: true })));
+  const reads = await Promise.all(before.versions.map((v) => first.call('versions', { file: FILE, version: v.version, full: true })));
   await first.buffer.close();
   const { call } = await start(t, env);
   assert.deepEqual(await call('versions', { file: FILE }), before);
-  assert.deepEqual(await Promise.all(before.versions.map((v) => call('version', { file: FILE, version: v.version, full: true }))), reads);
+  assert.deepEqual(await Promise.all(before.versions.map((v) => call('versions', { file: FILE, version: v.version, full: true }))), reads);
 });
 
 test('写了一半的批（进程中断）列表和读取都看不到；之后成功的一批单独成为一版', async (t) => {
@@ -385,11 +385,11 @@ test('写了一半的批（进程中断）列表和读取都看不到；之后�
   await appendFile(ops, `${line(0)}\n${line(1).slice(0, 40)}`);
   const { buffer, id, call } = await start(t, env);
   assert.deepEqual((await call('versions', { file: FILE })).versions.map((v) => v.version), [2, 1]);
-  await assert.rejects(call('version', { file: FILE, version: 3 }), { code: 'not_found' });
+  await assert.rejects(call('versions', { file: FILE, version: 3 }), { code: 'not_found' });
   await buffer.write(id, edit('e8', '之后的一批'), { actor: 'agent', session: 's1' }); // 箭头存不下 text（OA 规整时去掉），改形状 e8
   const { versions } = await call('versions', { file: FILE });
   assert.deepEqual(versions.map((v) => [v.version, v.actor, v.elements.ids.join()]), [[3, 'agent', 'e8'], [2, 'person', 'e3'], [1, 'external', versions.at(-1).elements.ids.join()]]);
-  const after = await call('version', { file: FILE, version: 3, full: true });
+  const after = await call('versions', { file: FILE, version: 3, full: true });
   assert.notEqual(after.elements.find((element) => element.id === 'e4').data.text, '半批');
 });
 
@@ -404,10 +404,10 @@ test('源文件删掉后：同一会话仍能列出、读取、比较；别的�
   const { call } = await start(t, env, { open: false });
   const listed = await call('versions', { file: FILE });
   assert.deepEqual(listed.versions.map((v) => [v.version, v.actor]), [[2, 'person'], [1, 'external']]);
-  assert.equal((await call('version', { file: FILE, version: 2 })).elements.find((element) => element.id === 'e3').text, '人改的');
+  assert.equal((await call('versions', { file: FILE, version: 2 })).elements.find((element) => element.id === 'e3').text, '人改的');
   assert.deepEqual((await call('compare', { file: FILE, from: 1, to: 2 })).changed.map((one) => one.id), ['e3']);
   await assert.rejects(call('versions', { file: FILE }, 's3'), { code: 'not_found' });
-  await assert.rejects(call('version', { file: join(env.workspace, FILE), version: 2 }, 's3'), { code: 'outside_workspace' });
+  await assert.rejects(call('versions', { file: join(env.workspace, FILE), version: 2 }, 's3'), { code: 'outside_workspace' });
   await assert.rejects(call('restore', { file: FILE, version: 1, current: 2 }), { code: 'not_found' });
 });
 
@@ -434,7 +434,7 @@ test('追加时中断、最后一行 JSON 完整只差换行的批不算；同�
   assert.equal(new Set(versions.map((v) => v.version)).size, versions.length);
   const all = await readLines(ops);
   assert.equal(all.some((line) => line.after?.text === '中断的批' || line.after?.text === '失败的批'), false, '残行都读不成 JSON');
-  assert.equal((await call('version', { file: FILE, version: 4, full: true })).elements.find((element) => element.id === 'e4').data.text, '缓冲层');
+  assert.equal((await call('versions', { file: FILE, version: 4, full: true })).elements.find((element) => element.id === 'e4').data.text, '缓冲层');
 });
 
 test('结构不对的快照（documents 是数组、键或值不对）当坏快照跳过：读取、比较、恢复和没有这份快照时一样', async (t) => {
@@ -443,7 +443,7 @@ test('结构不对的快照（documents 是数组、键或值不对）当坏快�
   const snapshots = join(state, 'files', id, 'snapshots');
   const [name] = await readdir(snapshots);
   const v = Number.parseInt(name, 10);
-  const read = () => call('version', { file: FILE, version: v + 1, full: true });
+  const read = () => call('versions', { file: FILE, version: v + 1, full: true });
   const compare = () => call('compare', { file: FILE, from: 1, to: v + 1 });
   const expected = [await read(), await compare()];
   // documents 换成数组、键不是 board/meta 或 elements/<id>、值不是对象，哈希都照着重算：只靠结构核对认出它是坏的。

@@ -215,6 +215,28 @@ test('试跑脚本：预设超范围、写了不存在的控件，控件没有�
   assert.match(result.stdout, /控件「摆设」（idle）怎么调都没有效果/);
 });
 
+test('试跑脚本：说一个控件「怎么调都没有效果」之前每一档都试过；列不全、有算不出来的就不说', async () => {
+  const fine = { step: 1, max: 40 };
+  const only = (compute, more = {}) => tried({ ...panel(compute), controls: [slider({ ...fine, ...more })] });
+  const move = 'kit.moveBy(["t1"], 0, -1)';
+  // 档数多的只挑几个点试（0、10、20、30、40）：动得了的那一档不在里头，也不能说没有效果，更不能让人去给它写 when。
+  const hidden = await only(`function (inputs, artifact, kit) { return inputs.v === 7 ? ${move} : []; }`);
+  assert.doesNotMatch(hidden.stdout, /没有效果/, hidden.stdout);
+  // 有一档算不出来：说不准。
+  const broken = await only('function (inputs) { if (inputs.v === 7) throw new Error("坏了一档"); return []; }');
+  assert.doesNotMatch(broken.stdout, /没有效果/, broken.stdout);
+  // 只在另一个控件取某个值时，才在没挑到的那一档上动得了：单独动确实没有效果。
+  const other = { id: 'how', kind: 'choice', label: '排法', value: 'now', options: [{ value: 'now', label: '现在' }, { value: 'up', label: '上移' }] };
+  const behind = await tried({ ...panel(`function (inputs, artifact, kit) { if (inputs.how !== "up") return []; return inputs.v === 7 ? kit.moveBy(["t1"], 0, -2) : ${move}; }`), controls: [slider(fine), other] });
+  assert.doesNotMatch(behind.stdout, /怎么调都没有效果/, behind.stdout);
+  // 列不全的（一段文字）不说。
+  const words = await tried({ ...panel('function () { return []; }'), controls: [{ id: 'w', kind: 'text', label: '字', value: '甲', maxLength: 20 }] });
+  assert.doesNotMatch(words.stdout, /没有效果/, words.stdout);
+  // 每一档都试过、真的没有：照说。
+  const dead = await only('function () { return []; }');
+  assert.match(dead.stdout, /控件「量」（v）怎么调都没有效果/);
+});
+
 test('试跑脚本：置灰的控件连着它要的取值一起试', async () => {
   const how = { id: 'how', kind: 'choice', label: '排法', value: 'now', options: [{ value: 'now', label: '现在' }, { value: 'up', label: '上移' }] };
   const gap = slider({ when: { id: 'how', is: ['up'] } });

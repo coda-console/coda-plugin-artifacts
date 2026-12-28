@@ -259,7 +259,7 @@ export const textMembers = ({
     return {
       ...total,
       hunks,
-      ...(truncated ? { truncated: true, message: '差异太长，只列了前面一部分（长行也截断了）；要看全，分别读两版（version 带 full）' } : {}),
+      ...(truncated ? { truncated: true, message: '差异太长，只列了前面一部分（长行也截断了）；要看全，分别读两版（versions 带 version 和 full）' } : {}),
       ...(changes.length === 0 && old !== now ? { note: '只有换行符或末尾换行不同' } : {}),
     };
   },

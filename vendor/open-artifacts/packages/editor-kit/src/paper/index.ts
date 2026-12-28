@@ -15,7 +15,7 @@ import MarkdownIt from 'markdown-it';
 import { describeLink, followLink, parseLink } from '@openartifactsai/protocol/link-target';
 import type { TextRange } from '@openartifactsai/runtime';
 import type { Drawer } from './drawers.ts';
-import { FRONT_MATTER } from './front-matter.ts';
+import { frontMatterEnd } from './front-matter.ts';
 
 const TAGS = [
   'a', 'abbr', 'b', 'blockquote', 'br', 'code', 'dd', 'del', 'details', 'div', 'dl', 'dt', 'em', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'ins', 'kbd', 'li', 'mark', 'ol', 'p', 'pre',
@@ -134,9 +134,9 @@ function rangeIn(text: string, starts: readonly number[], first: number, code: s
   };
 }
 
-/** Markdown → 可以放进页面的片段，和里面每一块的出处（按文档里的先后）。`dir`：文件所在的文件夹；不给时链接只看写法。 */
-export function drawPaper(text: string, dir?: string): { fragment: DocumentFragment; blocks: Block[] } {
-  const body = text.replace(FRONT_MATTER, '');
+/** Markdown → 可以放进页面的片段，和里面每一块的出处（按文档里的先后）。`dir`：文件所在的文件夹；不给时链接只看写法。`from`：正文从哪起；只给了一截正文时是 0。 */
+export function drawPaper(text: string, dir?: string, from = frontMatterEnd(text)): { fragment: DocumentFragment; blocks: Block[] } {
+  const body = text.slice(from);
   password = word();
   const fragment = purifier.sanitize(renderer.render(body).replace(BASE, '<x-base'), CONFIG) as unknown as DocumentFragment;
   const starts = [text.length - body.length];

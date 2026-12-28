@@ -27,6 +27,8 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 - 助手改的、别处直接改文件的，会实时出现。直接改文件和你还没写进去的改动撞在一处时，以文件为准。
 - 换文件时先存下刚写的；没存上会问你「留在这里」还是「放弃改动，照样换」。
 - 白板里能放网页卡片（让助手放一张），卡片里的网页是真的在运行。客户端不够新时只显示静态样子，写着「更新 Coda 后，就能在这里运行」。
+- 白板里能放一份文件（文档、网页、白板）：让助手放一张。是小卡的话，在上面右键（长按）选「看里面」，就拉大到直接看得见里面，拖角能再调大小；选中点「收成小卡」随时收回。文件改了，卡片跟着变。
+- 大卡上点「打开」进它自己的编辑器，返回时白板还停在原处。指着网页的大卡里，网页是真的在运行（客户端也要够新）：同一块板最多四张，手机两张，多出来的点「换它跑」。
 
 ## 对助手说一句
 
@@ -70,6 +72,8 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 
 助手用插件工具读写白板、文档和网页，回复批注、给调整面板、查看和恢复版本。用法见技能 [board](skills/board/SKILL.md)、[markdown](skills/markdown/SKILL.md) 和 [html](skills/html/SKILL.md)。
 
+0.2.10 起助手读、写、看的工具改了名。在插件页点「更新」时开着的会话，可能还拿着旧名单；它说没有这个工具时，新开一个会话接着说。
+
 ## 已知局限
 
 - 只能从会话侧栏的「Artifacts」打开。
@@ -88,3 +92,5 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 MIT，见 [LICENSE](LICENSE)。
 
 借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/shared/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单的摘要 `CHANGES.md` 在 `lib/oa/`，整个插件一份（改动清单的全文在仓库的 `vendor/open-artifacts/CHANGES.md`）；第三方包的许可原文在 `view/licenses/`（清单是那里的 `README.md`）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）。
+
+装插件时另从 npm 装三个库给图片用（多下约 25 MB，多占约 41 MB），许可原文在各包里：`@napi-rs/canvas`（MIT）、`jpeg-js`（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc`（中文字体 Noto Sans SC，OFL-1.1）。

@@ -2,7 +2,7 @@
 /**
  * 外面说它现在指着哪一处、看不看得见、画不画里面（{@link Life.set}）；这里去要（`desk.ts`）、画好、换上，再说现在是什么样子（{@link Look}）。
  *
- * - 新的画好才换掉旧的，中间不闪白。画法要现载入、画要排队，所以画之前再核一次号：等的时候旧了、换了地址、收掉了，就不画。
+ * - 新的画好才换掉旧的，中间不闪白。画法要现载入、画要排队，所以画之前再核一次号：等的时候旧了、换了地址、收掉了，就不画；核对说没变，再排上。
  * - 看不见的、不画里面的（太窄、在看旧版本）什么都不留：松手、收掉画的，取回来的由 desk 留着。
  * - 能跑的格式（网页）自己不画，把手上的那一份交出去（`page`），由放网页的那个部件画静的、跑活的。
  *
@@ -133,14 +133,23 @@ export function createLife({ desk, stage, draws, runs, pace, clock, tell }: {
     }), fail);
   }
 
-  const hear = ({ face, problem, lost }: Seen): void => {
+  /** 手上的旧了：画着的留着，等着画的都不画了。画着的那一份还能换深浅。 */
+  const outdated = (): void => {
+    turn += 1;
+    wanted = on && { rev: on.rev, dark: on.dark };
+    if (held?.rev !== on?.rev) held = null;
+  };
+
+  const hear = ({ face, problem, lost, old }: Seen): void => {
+    if (old) {
+      outdated();
+      if (lost && look.state === 'wait') say({ state: 'name' });
+      return;
+    }
     if (face) return draw(face);
     if (problem) {
       clear();
       say({ state: 'none', why: problem.message });
-    } else if (lost) {
-      clear();
-      say({ state: 'name' });
     }
   };
 

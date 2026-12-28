@@ -15,7 +15,7 @@ function drawable(blocks: readonly Block[], text: string, cut: boolean): Block[]
   return open ? all.slice(0, -1) : all;
 }
 
-/** `data`：{ text }，模块截好的一段。`figures`：画图的那一份，见到图才取。 */
+/** `data`：{ text }，模块截好的一段正文：元数据已经去掉了，不再认一遍。`figures`：画图的那一份，见到图才取。 */
 export const drawWith = (figures: () => Promise<CardFigures>): Draw => (root, data, { dark, cut }) => {
   if (!sheet) {
     sheet = new CSSStyleSheet();
@@ -29,7 +29,7 @@ export const drawWith = (figures: () => Promise<CardFigures>): Draw => (root, da
   const body = document.createElement('div');
   body.className = 'md-body';
   const { text } = data as { text: string };
-  const { fragment, blocks } = drawPaper(text);
+  const { fragment, blocks } = drawPaper(text, undefined, 0);
   body.append(fragment);
   if (cut) {
     const more = document.createElement('p');

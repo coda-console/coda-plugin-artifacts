@@ -235,6 +235,35 @@ async function run() {
     }
   };
   const zoom = async () => Number(/scale\(([\d.]+)\)/.exec(await camera())?.[1] ?? 1);
+  /** 捏合（带 ctrl 的滚轮）到大约这个缩放；`point` 那一处停在原地。 */
+  async function zoomTo(point, want) {
+    for (let tries = 0; tries < 60; tries += 1) {
+      const now = await zoom();
+      if (Math.abs(now / want - 1) < 0.12) break;
+      const delta = Math.max(-24, Math.min(24, -Math.log(want / now) * 100));
+      await tab.call('Input.dispatchMouseEvent', { type: 'mouseWheel', ...point, deltaX: 0, deltaY: delta, modifiers: 2 });
+      await settled();
+    }
+    assert.ok(Math.abs((await zoom()) / want - 1) < 0.2, `缩放到不了 ${want}：${await zoom()}`);
+    await corners();
+  }
+  /** 白板卡里那张画布：多宽、用了几种颜色、画面的一个和。没画出来时是 null。 */
+  const painted = (id) => ev(`(() => {
+    const canvas = document.querySelector('#root [data-wb-id=${q(id)}] [data-wb-card-in] > *')?.shadowRoot?.querySelector('canvas[data-painted]');
+    if (!canvas?.width) return null;
+    const small = document.createElement('canvas');
+    small.width = 120; small.height = 90;
+    const context = small.getContext('2d', { willReadFrequently: true });
+    context.drawImage(canvas, 0, 0, 120, 90);
+    const data = context.getImageData(0, 0, 120, 90).data;
+    const colors = new Set();
+    let sum = 0;
+    for (let n = 0; n < data.length; n += 4) {
+      colors.add((data[n] >> 4) << 8 | (data[n + 1] >> 4) << 4 | data[n + 2] >> 4);
+      sum = (sum * 31 + (data[n] >> 4) + (data[n + 1] >> 4) * 17 + (data[n + 2] >> 4) * 289) % 1000000007;
+    }
+    return { width: canvas.width, colors: colors.size, sum };
+  })()`);
   const rect = (id) => ev(`(() => { const box = document.querySelector('#root [data-wb-id=${q(id)}]')?.getBoundingClientRect(); return box && { x: box.x, y: box.y }; })()`);
   /** iPhone 上划过（挪画布、拖手柄）以后四角藏着，停下也不自己回来；后面要点它们。 */
   const corners = async () => {
@@ -362,7 +391,7 @@ async function run() {
       await cards.state('c4', ['live'], 20_000);
       await inBox('c6', 240, 180);
       await cards.state('c6', ['still']);
-      assert.ok(await ev(`document.querySelector('[data-wb-id="c6"] [data-wb-card-in] > *').shadowRoot.querySelectorAll('svg *').length`) > 0, '白板卡里什么也没画');
+      await until('白板卡画出来', async () => (await painted('c6'))?.colors > 8);
       for (const id of ['c8', 'c10', 'c12']) {
         await inBox(id, 240, 180);
         assert.ok((await cards.state(id, ['none'])).why, `${id} 没说为什么`);
@@ -386,11 +415,53 @@ async function run() {
       const before = await cards.state('c2', ['still']);
       const text = await readFile(at('说明.md'), 'utf8');
       try {
-        await writeFile(at('说明.md'), text.replace('# 检验用的说明\n\n开头', '# 检验用的说明\n\n改过的记号。\n\n开头'));
-        assert.match((await cards.changed('c2', before.rev, 30_000)).inside, /改过的记号/);
+        // 元数据后面紧跟着又是两条线夹着的字：那是正文，和打开时一样看得到。
+        await writeFile(at('说明.md'), `---\n作者: 甲\n---\n---\n改过的记号\n---\n\n${text}`);
+        const { inside } = await cards.changed('c2', before.rev, 30_000);
+        assert.match(inside, /改过的记号/);
+        assert.doesNotMatch(inside, /作者/);
       } finally {
         await writeFile(at('说明.md'), text);
       }
+    });
+
+    await step('白板卡：画出里面的字，放大了按新大小重画，文件改了跟着换', ['卡', '产物'], async () => {
+      const at6 = await inBox('c6', 240, 180);
+      await cards.state('c6', ['still']);
+      const first = await until('画出来', async () => {
+        const now = await painted('c6');
+        return now?.colors > 8 && now;
+      });
+      const before = await zoom();
+      await zoomTo(at6, before * 1.6);
+      await until(`按放大后的大小重画（原来 ${first.width}）`, async () => (await painted('c6'))?.width > first.width * 1.3);
+      await zoomTo(await inBox('c6', 240, 180), before);
+      const inner = at('另一块.board.json');
+      const text = await readFile(inner, 'utf8');
+      const then = await cards.state('c6', ['still']);
+      try {
+        await writeFile(inner, text.replace('"items": [', '"items": [{"type":"shape","id":"new1","kind":"rect","x":0,"y":400,"w":460,"h":200,"color":"red","fill":"solid","text":"新添的一块"},'));
+        await cards.changed('c6', then.rev, 30_000);
+        await until('画的是改过的', async () => {
+          const now = await painted('c6');
+          return now?.sum !== undefined && now.sum !== first.sum;
+        });
+      } finally {
+        await writeFile(inner, text);
+      }
+    });
+
+    await step('卡画得窄又选中着时，卡角不画「打开」', ['卡', '产物'], async () => {
+      const opens = () => ev(`Boolean(document.querySelector('[data-wb-id="c6"] [data-wb-card-open]'))`);
+      await select('c6');
+      await until('选中时卡角有「打开」', opens);
+      const before = await zoom();
+      // 480 宽的卡画成 120 到 200 像素之间。
+      await zoomTo(await inBox('c6', 240, 180), 0.34);
+      await until('窄了以后卡角没有「打开」', async () => !(await opens()));
+      await ui.escape();
+      await until('不选中时还在', opens);
+      await zoomTo(await inBox('c6', 240, 180), before);
     });
 
     await step('收成小卡、看里面、拉大，各是一步撤销', ['产物'], async () => {

@@ -8,6 +8,7 @@ import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { connectDb } from '../plugin/view/host/capabilities/db.mjs';
 import { createLiveStore } from '../vendor/open-artifacts/packages/live-store/src/engine.ts';
+import { SYSTEM_TIMERS } from '../vendor/open-artifacts/packages/live-store/src/transport.ts';
 import { slot } from './support/kept.mjs';
 import { setup, waitFor } from './support/mock-coda.mjs';
 import { docOf } from './support/view-db.mjs';
@@ -65,7 +66,8 @@ async function desk(t) {
   });
   return {
     net, client, id, env,
-    async open({ limitMs = 400 } = {}) {
+    /** `luck`：编辑器每次抽的随机数（头一次再交等多久：0 是 300 毫秒，1 是 800 毫秒），不给就真的随机。 */
+    async open({ limitMs = 400, luck } = {}) {
       const { unsent, told, coda } = client.page();
       unsent.opened(id, 's1');
       const reported = [];
@@ -77,7 +79,8 @@ async function desk(t) {
         asked.push(turn.catch(() => {}));
         return turn;
       };
-      const live = createLiveStore({ transport: { ...db.capability, write }, codec, initial: {} });
+      const timers = luck === undefined ? SYSTEM_TIMERS : { ...SYSTEM_TIMERS, random: () => luck };
+      const live = createLiveStore({ transport: { ...db.capability, write }, codec, initial: {}, timers });
       await waitFor(() => live.getSnapshot().loadState === 'live', '编辑器载入');
       let dead = false;
       const page = {
@@ -184,7 +187,8 @@ test('页面一直开着：头一批写进去了、没等到回答，别人改�
 // 头一批没送到的时候，后面已经排了三批（扣住没发，编号白占了）：之后真发出去的编号落得靠后，重开后照样问得到。
 test('后面扣住过三批：之后写进去、回答丢了的那一批，重开后认得出，别人的改动不被盖', { timeout: 30_000 }, async (t) => {
   const d = await desk(t);
-  const page = await d.open({ limitMs: 6000 });
+  // 后面三批退回来以后各自再停 350 毫秒才到点：头一批等得比这短的话，轮到它们时可能只有头一样到了点、自己先走。这里要三样一起走，头一批等最久的那一档。
+  const page = await d.open({ limitMs: 6000, luck: 1 });
   d.net.how = 'hang';
   page.type('e3', { text: '人一' });
   await waitFor(() => d.net.sent.length >= 1, '头一批发出去');

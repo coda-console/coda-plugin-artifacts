@@ -7,6 +7,8 @@ import { editorSource } from './support/editor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 import { boardKit } from '../plugin/lib/proposal/kits/board.mjs';
+import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
+import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
 
 const load = editorSource({
   'whiteboard-editor/src/services/session': 'export const session = () => globalThis.__adoptPage.session, maybeSession = session;',
@@ -126,6 +128,47 @@ test('带角度的小卡放大再撤销，角度回来；之后别处改过宽�
   assert.deepEqual([...size(widened), widened.turn], [600, 360, undefined]);
 });
 
+/** 照编辑器那样提交一步，回答撤销、重做和现在的那张卡。普通的撤销、重做不先去掉别人改过的，靠合并那一层。 */
+async function stepped(before, after) {
+  const { createBoardStepCommitter } = await load('whiteboard-core/src/history/board-steps');
+  const env = { live: board(before) };
+  createBoardStepCommitter({ content: () => env.live, setContent: (next) => { env.live = next; } }, { seed: (step) => { env.step = step; } })('一步', env.live, board(after));
+  return { undo: () => env.step.undo(), redo: () => env.step.do(), put: (element) => { env.live = board(element); }, now: () => only(env.live) };
+}
+
+test('普通撤销、重做：链接卡的宽高是一对，有一个和这一步留下的不同，就两个都留现在的', async () => {
+  const looked = await stepped(small({ turn: 30 }), big());
+  looked.put(big({ w: 600 }));
+  looked.undo();
+  assert.deepEqual([...size(looked.now()), looked.now().turn], [600, 360, undefined], '别处改过宽');
+  looked.redo();
+  assert.deepEqual(size(looked.now()), [600, 360], '重做也不盖');
+  looked.put(big({ h: 700, x: 900 }));
+  looked.undo();
+  assert.deepEqual([looked.now().x, ...size(looked.now())], [900, 480, 700], '别处改过高');
+  looked.put(big({ x: 900, title: '改名' }));
+  looked.undo();
+  assert.deepEqual([looked.now().x, looked.now().title, ...size(looked.now()), looked.now().turn], [900, '改名', undefined, undefined, 30], '没人动过宽高就照常退');
+  looked.put(big({ w: 800, h: 200 }));
+  looked.redo();
+  assert.deepEqual(size(looked.now()), [800, 200], '撤销以后别处自己放大过');
+
+  const wider = await stepped(big(), big({ w: 700, title: '新' }));
+  wider.put(small({ title: '新' }));
+  wider.undo();
+  assert.deepEqual([wider.now().title, ...size(wider.now())], ['发布计划', undefined, undefined], '别处收成了小卡：保持小卡，这一步的别的字段照退');
+  const shrunk = await stepped(big(), small());
+  shrunk.put(big({ w: 300 }));
+  shrunk.undo();
+  assert.deepEqual(size(shrunk.now()), [300, 360]);
+});
+
+test('整份换成一个样子（恢复旧版本、刚做的那一步）不走这条保护，照给的来', () => {
+  const [before, after] = [board(small()), board(big())];
+  const diff = core.diffBoardContents(before, after);
+  assert.deepEqual(size(only(core.applyBoardDiff(board(big({ w: 600 })), diff, 'forward', true))), [480, 360]);
+});
+
 /* ---- 放大、收小：真的编辑器、同步和撤销栈 ---- */
 
 const cards = {
@@ -188,6 +231,18 @@ test('采纳方案把卡放大，之后别处改了宽，撤销采纳不丢那�
   assert.deepEqual(size((await env.docs())['elements/k']), [600, 360]);
 });
 
+test('看里面以后别的窗口改了宽，再撤销：那一笔不丢，存下的也是它', async (t) => {
+  const { env, page, now, lookInside } = await cardPage(t);
+  lookInside('k');
+  await page.quiet();
+  await env.others({ op: 'update', path: 'elements/k', patch: { w: 600 } });
+  await waitFor(() => now().w === 600, '这一页听到了');
+  page.undo();
+  assert.deepEqual(size(now()), [600, 360]);
+  await page.quiet();
+  assert.deepEqual(size((await env.docs())['elements/k']), [600, 360]);
+});
+
 /* ---- 随机 ---- */
 
 const ODD = [undefined, null, NaN, Infinity, -Infinity, '480', true, {}, -5, 0, 1, 159.4, 239.5, 240, 481.7, 1600, 1600.4, 99999];
@@ -234,6 +289,30 @@ test(`随机：规整两次和一次一样；旧版写回只少 w、h（种子 $
   }
 });
 
+test(`随机：撤销、重做一步，宽高要么是这一步的，要么是别人后来的，不会混成一对（种子 ${from} 到 ${to}）`, () => {
+  for (let seed = from; seed <= to; seed += 1) {
+    const rand = random(seed);
+    const card = () => ({
+      ...(rand.next() < 0.3 ? small({ ...(rand.next() < 0.5 ? { turn: 30 } : {}) }) : big({ w: rand.pick([240, 480, 600]), h: rand.pick([160, 360, 700]) })),
+      x: rand.pick([10, 20]), title: rand.pick(['甲', '乙']),
+    });
+    for (let round = 0; round < 50; round += 1) {
+      const [before, after, held] = [board(card()), board(card()), board(card())];
+      const diff = core.diffBoardContents(before, after);
+      if (!diff) continue;
+      for (const [direction, left, wanted] of [['back', after, before], ['forward', before, after]]) {
+        const now = rand.next() < 0.3 ? left : held;
+        const kept = JSON.stringify(size(only(now))) !== JSON.stringify(size(only(left)));
+        const said = `种子 ${seed} 第 ${round} 个 ${direction} ${JSON.stringify([only(left), only(wanted), only(now)])}`;
+        for (const turned of [core.applyBoardDiff(now, diff, direction), turnBack(diff, now, direction)]) {
+          assert.deepEqual(size(only(turned)), size(only(kept ? now : wanted)), said);
+          assert.deepEqual(core.parseBoardContent(turned), turned, `${said}：存得下`);
+        }
+      }
+    }
+  }
+});
+
 /* ---- 方案里的现成算法（白板 kit） ---- */
 
 const artifact = (...elements) => ({ docs: Object.fromEntries(elements.map(({ id, ...data }) => [`elements/${id}`, data])), boxes: {} });
@@ -247,4 +326,33 @@ test('kit：大卡按自己的大小量，转不了、能缩放；小卡照旧',
   assert.deepEqual(kit.resize(['k'], 0.01), [{ op: 'update', path: 'elements/k', patch: { w: 240, x: 120, h: 160, y: 100 } }]);
   const shaken = kit.jitter(['k', 's'], { amount: 1, seed: 3, shift: 0, turn: 90 });
   assert.deepEqual(shaken.map((write) => write.path), ['elements/s']);
+});
+
+test('kit：先改大小再排，排的时候用的就是存下来的大小（直接用、在 Worker 里跑都一样）', async () => {
+  const docs = artifact(small({ id: 'a', x: 0, y: 0, href: 'a.md' }), small({ id: 'b', x: 500, y: 0, href: 'b.md' }), small({ id: 'web', x: 0, y: 300, href: 'https://example.com/', turn: 10 }));
+  const compute = (size) => `(inputs, artifact, kit) => {
+    const sized = kit.merge(kit.set('a', ${JSON.stringify(size)}), kit.set('web', { w: 480, h: 360 }));
+    const next = kit.after(sized);
+    return kit.merge(sized, next.row(['a', 'b'], { x: 0, y: 0, gap: 24 }));
+  }`;
+  const runner = createRunner({ spawn: nodeSpawn, kit: boardKit, timeoutMs: 5000, firstTimeoutMs: 20_000 });
+  try {
+    for (const [size, saved] of [[{ w: 1, h: 1 }, 240], [{ w: 480.6, h: 9999 }, 481], [{ w: 5000, h: 300 }, 1600], [{ w: 480 }, 320]]) {
+      const kit = boardKit(docs);
+      const next = kit.after(kit.set('a', size));
+      const stored = normalized({ ...docs.docs['elements/a'], id: 'a', ...size });
+      const box = core.elementLayoutBox(stored);
+      assert.deepEqual([next.box('a'), next.box('a').w], [box, saved], JSON.stringify(size));
+      // 网址卡写了宽高也不是大卡：照旧能转。
+      assert.deepEqual([kit.after(kit.set('web', { w: 480, h: 360 })).box('web').w, kit.after(kit.set('web', { w: 480, h: 360 })).element('web').turn], [320, 10]);
+      const direct = new Function(`return ${compute(size)}`)()({}, docs, kit);
+      const b = direct.find(({ path }) => path === 'elements/b');
+      assert.equal(b.patch.x, saved + 24, '隔开的正好是 24');
+      runner.load({ proposal: { controls: [], compute: compute(size) }, artifact: docs });
+      const ran = await runner.run({});
+      assert.deepEqual([ran.ok, ran.writes], [true, direct], ran.message);
+    }
+  } finally {
+    runner.close();
+  }
 });

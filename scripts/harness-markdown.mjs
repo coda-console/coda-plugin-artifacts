@@ -446,7 +446,7 @@ check('isolated', '打开文档不载入白板的编辑器，打开白板不载�
   assert.deepEqual([requested('/view/editor/'), requested('/view/lib/proposal/kits/board'), requested('board-paths')], [0, 0, 0], '打开文档时取了白板的东西');
   assert.ok(requested('/view/editor-markdown/') > 0);
   const shared = [...new Set(net.paths.filter((path) => path.startsWith('/view/lib/')).map((path) => path.slice('/view/lib/'.length)))].sort();
-  assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'json.mjs', 'merge-patch.mjs', 'names.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
+  assert.deepEqual(shared, ['errors.mjs', 'formats/board-names.mjs', 'json.mjs', 'merge-patch.mjs', 'names.mjs', 'oa/front-matter.mjs', 'proposal/apply.mjs', 'proposal/kits/markdown.mjs', 'proposal/sandbox.mjs', 'proposal/schema.mjs', 'proposal/shelf.mjs', 'proposal/source.mjs', 'proposal/values.mjs',
     'text.mjs', 'text/anchor.mjs', 'text/compare.mjs', 'text/diff.mjs', 'text/drift.mjs', 'text/fuzzy.mjs', 'text/marks.mjs', 'text/merge.mjs', 'text/origin.mjs', 'text/spans.mjs', 'text/sync.mjs', 'text/title.mjs'], '视图多载入了模块的文件');
   if (!IOS) await until('按钮', () => ev(`document.querySelectorAll('.ca-chrome .cc-bar [data-id="mode"] button').length === 2`));
   await go('looks.md');
@@ -1937,7 +1937,7 @@ const closeList = () => click('.ca-chrome [data-id="close-block"]');
 /** 右上「批注」上的数；没有数回答空串。 */
 const openCount = () => ev(`document.querySelector('.ca-chrome .cc-tr .cc-count')?.textContent ?? ''`);
 const threads = async (file) => (await artifact('threads', { file, status: 'all' })).threads;
-const threadOf = async (file, thread) => (await artifact('thread', { file, thread })).thread;
+const threadOf = async (file, thread) => (await artifact('threads', { file, thread })).thread;
 /** 存着的锚说的是哪几个字。 */
 const quoteOf = async (file, id) => (await threadOf(file, id)).location.text?.quote;
 /** 标记画在哪一行上：行的文字。 */

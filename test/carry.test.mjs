@@ -13,7 +13,7 @@ import { fileIdOf } from '../plugin/lib/files.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { seenFor } from '../plugin/lib/seen.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { ARTIFACT_KIND, BOARD_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { registerTools } from '../plugin/lib/tools.mjs';
 import { swapIn, writeIn } from '../plugin/lib/turns.mjs';
 import { treeOf } from './support/carry-world.mjs';
@@ -414,8 +414,8 @@ test('重启以后页面拿着编号直接写批注：先接上再写，不会�
 });
 
 test('换的当口正在写批注：照新的重来一次，不盖掉接来的，也不丢', async (t) => {
-  let late = 0;
-  for (let round = 0; round < 12; round += 1) {
+  // `order` 定「接」和六句批注的先后，回答 `{ carried }`。怎么排都查：话没丢，要么全接上、要么一条没有。
+  const collide = async (what, order) => {
     const env = await desk(t);
     await env.open('s1');
     await env.say('s1', '一条');
@@ -424,22 +424,47 @@ test('换的当口正在写批注：照新的重来一次，不盖掉接来的�
     await env.open('s2');
     // 正常走路由是排着队的；这里绕过去，让它们真的撞上。
     const says = [];
-    const carried = env.buffer.carry(env.ids.s2, env.ids.s1).then(() => true, (error) => (assert.equal(error.code, 'conflict'), false));
-    for (let n = 0; n < 6; n += 1) {
-      await new Promise((resolve) => setTimeout(resolve, round / 2));
+    const say = () => {
+      const n = says.length;
       says.push(env.say('s2', `第 ${n} 句`).then(() => n));
-    }
+      return says[n];
+    };
+    const carry = () => env.buffer.carry(env.ids.s2, env.ids.s1).then(() => true, (error) => (assert.equal(error.code, 'conflict'), false));
+    const { carried } = await order(say, carry);
     const writing = await Promise.allSettled(says);
     const done = await carried;
     const listed = await env.listed('s2');
+    assert.equal(writing.length, 6);
     for (const one of writing) {
-      assert.equal(one.status, 'fulfilled', String(one.reason?.message));
-      assert.ok(listed.includes(`第 ${one.value} 句`), `第 ${one.value} 句丢了`);
+      assert.equal(one.status, 'fulfilled', `${what}：${one.reason?.message}`);
+      assert.ok(listed.includes(`第 ${one.value} 句`), `${what}：第 ${one.value} 句丢了`);
     }
-    assert.equal(listed.includes('一条'), done, '接上了就全在，没接上就一条也没有');
-    if (done) late += 1;
+    assert.equal(listed.includes('一条'), done, `${what}：接上了就全在，没接上就一条也没有`);
+    return done;
+  };
+  for (let round = 0; round < 12; round += 1) {
+    await collide(`第 ${round} 轮`, async (say, carry) => {
+      const carried = carry();
+      for (let n = 0; n < 6; n += 1) {
+        await new Promise((resolve) => setTimeout(resolve, round / 2));
+        say();
+      }
+      return { carried };
+    });
   }
-  assert.ok(late > 0 && late < 12, `接上了 ${late} 次：两种都要碰到`);
+  // 撞上的那几轮落在哪一边看机器快慢，两边各再摆死一轮。
+  assert.equal(await collide('接完了才写', async (say, carry) => {
+    const carried = carry();
+    await carried;
+    for (let n = 0; n < 6; n += 1) say();
+    return { carried };
+  }), true, '接完了才写：要接上');
+  assert.equal(await collide('写在接之前', async (say, carry) => {
+    await say();
+    const carried = carry();
+    for (let n = 1; n < 6; n += 1) say();
+    return { carried };
+  }), false, '写在接之前：不接');
 });
 
 test('自己有没写回的字：先照常恢复，这次不自动接', async (t) => {
@@ -686,7 +711,7 @@ for (const [name, kind] of [['plan.board.json', 'board'], ['notes.md', 'text']])
     const state = await treeOf(env.state);
     await registerTools(env.mock.host, { buffer: env.buffer, comments: env.comments });
     const [protocol, input] = kind === 'board'
-      ? [BOARD_KIND, { writes: [{ op: 'update', path: 'elements/e3', patch: { text: '改' } }] }]
+      ? [ARTIFACT_KIND, { writes: [{ op: 'update', path: 'elements/e3', patch: { text: '改' } }] }]
       : [TEXT_KIND, { edits: [{ old: '先备份', new: '先停机' }] }];
     await assert.rejects(env.mock.invoke(protocol, 'write', { file: name, item: 't-000000000000#1', ...input }, 's2'), { code: 'not_found', message: /没有这个条目/ });
     assert.deepEqual(await treeOf(env.state), state, '状态目录里什么都没多');

@@ -69,7 +69,7 @@ test('start 和 compute 一样：直接给、写在 JSON 里、单独一个文�
   const [direct, fromFile] = await env.stored();
   assert.deepEqual([fromFile.start, fromFile], [start, direct]);
   const { threads } = await env.call('threads', { file: FILE });
-  assert.equal((await env.call('thread', { file: FILE, thread: threads[0].id })).panel.start, start);
+  assert.equal((await env.call('threads', { file: FILE, thread: threads[0].id })).panel.start, start);
   await assert.rejects(env.propose({ startFile: 'start.js', title: '松紧', controls, compute }), /要和 proposalFile 一起给/);
   await assert.rejects(env.propose({ title: '松紧', controls, compute, start: 'async () => ({})' }), /start.*async/);
   const { stdout } = await scriptIn(env.workspace)(TRY, 'plan.json', FILE, '--compute', 'compute.js', '--start', 'start.js');

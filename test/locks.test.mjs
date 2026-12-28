@@ -1,6 +1,6 @@
 // 软锁（元素的 locked: true）：只对助手的写入和恢复生效。docs/module-api.md 第 11 节「软锁」、第 12 节「恢复」。
 // 锁着的元素被助手改、换、删：整批以 locked 拒绝，什么都不写；只改 locked 的写入（加锁、解锁）照常；人这一侧的写入不受限制；
-// 恢复跳过锁着的元素并在回答里列出（skippedLocked）；board_read 的摘要里锁着的带 locked: true。
+// 恢复跳过锁着的元素并在回答里列出（skippedLocked）；read 的摘要里锁着的带 locked: true。
 import assert from 'node:assert/strict';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -170,7 +170,7 @@ test('人这一侧的写入不受锁限制：缓冲层的人写、服务的 POST
   assert.equal(removed.status, 200, '人也能删');
 });
 
-test('board_read 摘要：锁着的带 locked: true，没锁的没有这个键；version、compare 的摘要不带', async (t) => {
+test('read 摘要：锁着的带 locked: true，没锁的没有这个键；版本、compare 的摘要不带', async (t) => {
   const env = await baselineEnv(t);
   const plain = JSON.stringify(await read(env));
   await setLock(env, 'e3', true);
@@ -181,7 +181,7 @@ test('board_read 摘要：锁着的带 locked: true，没锁的没有这个键�
   assert.deepEqual((await read(env)).elements.map(({ hash: _hash, ...rest }) => rest), JSON.parse(plain).elements.map(({ hash: _hash, ...rest }) => rest), '解锁后摘要和没锁过的一样');
   await setLock(env, 'e3', true);
   const latest = (await env.call('versions', { file: FILE })).versions[0].version;
-  assert.equal(JSON.stringify(await env.call('version', { file: FILE, version: latest })).includes('"locked"'), false);
+  assert.equal(JSON.stringify(await env.call('versions', { file: FILE, version: latest })).includes('"locked"'), false);
 });
 
 // ---- 恢复 ----

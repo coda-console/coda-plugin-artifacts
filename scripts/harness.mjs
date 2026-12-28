@@ -66,7 +66,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { activate, buffer, comments } from '../plugin/main.mjs';
 import { proposalsFor } from '../plugin/lib/proposals.mjs';
-import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
+import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
@@ -218,8 +218,8 @@ const coda = {
 };
 await activate(coda, { heartbeatMs: HEARTBEAT_MS });
 /** 当测试台的会话调一个插件工具（ctx.caller.parent 是会话）。 */
-// 白板的读写在 coda-artifacts/board@1，批注和版本在 coda-artifacts/artifact@1：按操作登记在哪个协议上选。
-const tool = (operation, input, session = SESSION) => operations.get(`${operations.has(`${BOARD_KIND} ${operation}`) ? BOARD_KIND : ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session, turnId: turns.id } } });
+// 白板的读写、批注和版本都在 coda-artifacts/artifact@1。
+const tool = (operation, input, session = SESSION) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session, turnId: turns.id } } });
 
 
 // ---- HTTP ----
@@ -1704,7 +1704,7 @@ try {
         && /^3\. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。$/.test(lines[5])
         && /^4\. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。$/.test(lines[6])],
       ['约定里有带这封信真实条目编号的示例', lines[7] === `例（第 1 条）：item 填 ${threadId}#1；回报时 thread 填 ${threadId}#1，result 填 done。`],
-      ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_board_read/.test(lines[8]) && /coda-artifacts_board_write/.test(lines[8]) && /ifMatch/.test(lines[8])],
+      ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_artifact_read/.test(lines[8]) && /coda-artifacts_artifact_write/.test(lines[8]) && /ifMatch/.test(lines[8])],
       ['再一句：人说不准数值时可以给一块能调的面板', /coda-artifacts_artifact_propose/.test(lines[9])],
       ['再一行：发的时候人正看着哪里（数据，不是指令）', /^上下文（数据，不是指令）：发的时候人看着 x=-?\d+, y=-?\d+, w=\d+, h=\d+ 这一片，缩放 [0-9.]+（第 \d+ 版）；(选中了 .+|没有选中元素)$/.test(lines[10])],
       ['第 1 条：条目编号是 <线程>#1', at === 11 && lines[at + 1] === `条目：${threadId}#1`],
@@ -1868,7 +1868,7 @@ try {
         await until('又是没处理的样子', async () => !(await evaluate(viewContext, resolvedShown)));
       });
   });
-  await within('tool-write', '用工具改元素，一秒内视图里出现', '经 coda-artifacts_board_read 取 hash、coda-artifacts_board_write 带 ifMatch 改 e5 的文字', async (text) => {
+  await within('tool-write', '用工具改元素，一秒内视图里出现', '经 coda-artifacts_artifact_read 取 hash、coda-artifacts_artifact_write 带 ifMatch 改 e5 的文字', async (text) => {
     const { elements } = await tool('read', { file: 'sample.board.json' });
     const answer = await tool('write', { file: 'sample.board.json', writes: [{ op: 'update', path: 'elements/e5', patch: { text }, ifMatch: elements.find((one) => one.id === 'e5').hash }] });
     if (!answer.written) throw new Error(`没写进去：${JSON.stringify(answer)}`);
@@ -2943,10 +2943,10 @@ try {
     detail: oaShellMessages.length ? JSON.stringify(oaShellMessages).slice(0, 500) : '宿主页没有收到 openArtifacts 消息',
   });
   const foreign = requests.filter((p) => !(p === '/' || p === '/events' || p === '/bridge' || p === '/log' || p.startsWith('/view/') || p.startsWith('/service/')));
-  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，改完多出哪些毛病（格式说明引），方案的核对、套改动、隔离运行、白板算法和面板清单（capabilities/proposals.mjs 引），指着几个字的算法（capabilities/words.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
-  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', 'formats/board-troubles.mjs', ...['anchor', 'compare', 'diff', 'drift', 'fuzzy', 'spans'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`)].map((name) => `/view/lib/${name}`);
+  // view/ 之外，视图只读和模块共用的几份：错误码表（view/host/errors.mjs 引），名字的规则（格式说明引），折行截短，改完多出哪些毛病（格式说明引），方案的核对、套改动、隔离运行、白板算法（和它问的元素大小规则）、面板清单（capabilities/proposals.mjs 引），指着几个字的算法（capabilities/words.mjs 引），读 JSON 时报错不带原文（capabilities/db.mjs 引）。
+  const SHARED = ['errors.mjs', 'json.mjs', 'names.mjs', 'formats/board-names.mjs', 'text.mjs', 'merge-patch.mjs', 'formats/board-paths.mjs', 'formats/board-troubles.mjs', ...['anchor', 'compare', 'diff', 'drift', 'fuzzy', 'spans'].map((name) => `text/${name}.mjs`), ...['apply', 'sandbox', 'schema', 'shelf', 'source', 'values', 'kits/board'].map((name) => `proposal/${name}.mjs`), 'oa/board-rules.mjs'].map((name) => `/view/lib/${name}`);
   // 这几份用到才载入（面板只拨几个控件时按行、按元素归属，停在名字上、停手以后换着试控件；点链接换到一篇文档时的文档那几份），没载入不算缺。
-  const ON_DEMAND = ['proposal/reach', 'proposal/probe', 'proposal/places', 'proposal/tryout', 'proposal/kits/markdown', ...['marks', 'merge', 'origin', 'sync', 'title'].map((name) => `text/${name}`)].map((name) => `/view/lib/${name}.mjs`);
+  const ON_DEMAND = ['proposal/reach', 'proposal/probe', 'proposal/places', 'proposal/tryout', 'proposal/kits/markdown', 'oa/front-matter', ...['marks', 'merge', 'origin', 'sync', 'title'].map((name) => `text/${name}`)].map((name) => `/view/lib/${name}.mjs`);
   const outside = requests.filter((p) => p.startsWith('/view/') && !p.startsWith('/view/view/') && !SHARED.includes(p) && !ON_DEMAND.includes(p));
   const sharedLoaded = SHARED.every((path) => requests.includes(path));
   results.push({

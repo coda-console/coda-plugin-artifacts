@@ -8,6 +8,7 @@
 // （下面的 notes），merge 按处合并；压在一起而没有确定答案的，报错，不猜。
 //
 // 定位一律按原文或标题，不按行号、下标：人改过、或采纳过之后再算，行号早就不是那一行了。
+import { frontMatterEnd } from '../../oa/front-matter.mjs';
 import { abut } from '../../text/diff.mjs';
 
 export function markdownKit(artifact, inherited) {
@@ -81,15 +82,12 @@ export function markdownKit(artifact, inherited) {
     const titles = [];
     const fenced = [];
     let fence = null;
-    let front = lines.length > 0 && lines[0].text === '---';
-    let frontRows = front ? lines.length : 0;
+    const joined = lines.map(({ text }) => text).join('\n');
+    const front = joined.slice(0, frontMatterEnd(joined));
+    const frontRows = front === '' ? 0 : front.split('\n').length - (front.endsWith('\n') ? 1 : 0);
     lines.forEach(({ text }, n) => {
-      if (front) {
-        if (n > 0 && (text === '---' || text === '...')) {
-          front = false;
-          frontRows = n + 1;
-        }
-      } else if (fence) {
+      if (n < frontRows) return;
+      if (fence) {
         fenced[n] = true;
         if (text.trimStart().startsWith(fence) && text.trim().replace(/^(`+|~+)/, '') === '') fence = null;
       } else {
@@ -661,4 +659,4 @@ export function markdownKit(artifact, inherited) {
 }
 
 /** 要跟着源码一起送进 Worker 的函数（sandbox.mjs 的 workerSource）：各自也要自成一体。 */
-markdownKit.uses = { abut };
+markdownKit.uses = { abut, frontMatterEnd };

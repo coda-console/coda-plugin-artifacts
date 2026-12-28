@@ -81,9 +81,10 @@ flowchart TB
 `lib/proposal/` 是方案面板的纯代码：核对面板、套改动、跑 `compute` 的 Worker 源码、白板的现成算法，各文件给什么见 [runtime.md](runtime.md) 第 5.3 节。
 
 - **模块的内核只认宿主适配层，不认宿主对象**。`main.mjs` 装配：`activate(coda)` 拿到宿主对象，用 `lib/host/coda.mjs` 的 `createCodaHost(coda)` 造出适配对象 `host`，再把它传给缓冲层、批注、服务和工具。`lib/` 里除 `host/` 之外的文件不直接调宿主对象的方法，也不把宿主对象当参数传。
-  - 接口写在 `lib/host/interface.mjs` 的注释里：`stateDir`（状态目录）、`can(能力名)`（能力查询，只登记现宿主有、代码在用的能力）、`workspace(会话)`（会话的工作目录）、`sessions()`（本机会话列表）、`tell(会话, 文字)`（投递）、`toolName(协议, 操作)`（发给 agent 的文字里的工具名）、`toolError`、`tools`（登记工具：`handle`、`stream`、`records`，处理函数拿到的是调用者的会话 `call.session`，不是 `ctx`）、`views.register`、`serve`。
+  - 接口写在 `lib/host/interface.mjs` 的注释里：`stateDir`（状态目录）、`can(能力名)`（能力查询，只登记现宿主有、代码在用的能力）、`workspace(会话)`（会话的工作目录）、`sessions()`（本机会话列表）、`tell(会话, 文字)`（投递）、`spawn(命令, 参数, 选项)`（起进程，原样交给平台，交回带标准输入、输出、`exited`、`kill` 的把手；现在只有「算图能不能用」用它。首页列文件问 git 还没换到它上面：平台那条路要过模块进程和后端之间的传话，脱开正在跑的后端搭不起整条，没量到；在真后端里量过、慢不过一成再换，换的话时限、输出上限、中止要自己补）、`toolName(协议, 操作)`（发给 agent 的文字里的工具名）、`toolError`、`tools`（登记工具：`handle`、`stream`、`records`，处理函数拿到的是调用者的会话 `call.session`，不是 `ctx`）、`views.register`、`serve`。
   - 发给 agent 的文字里的工具名经 `host.toolName` 取；格式适配器的 `editHint` 提到工具名时写成 `(toolName) => 字符串`（`formats/index.mjs` 的 `editHintOf` 取用）。协议名在 `lib/protocols.mjs`。
   - 测试：`test/host-seam.test.mjs` 不用假 coda，只手写一个最小的适配对象（只给 `workspace`、`tell`、`toolName`，读到别的成员就抛错），证明打开文件、带 `ifMatch` 的写入与冲突、批注投递这三条路径只认适配层，别的路径（服务、工具、列会话）没有这样的测试；`test/host-coda.test.mjs` 单独核对 Coda 实现；其余测试经 `test/support/mock-coda.mjs` 的假 coda 和「Coda 实现」（`mock.host`）跑。
+- **模块的 npm 依赖只在子进程里载入**。`plugin/package.json` 的三个运行时依赖（画布 `@napi-rs/canvas`、`jpeg-js`、中文字体 `@fontsource-variable/noto-sans-sc`）由后端装插件时照锁文件装进 `plugin/node_modules`：版本写死，原生组件各平台一份、只装本机的。从 Git 装认 `package-lock.json`；从 npm 装认 `npm-shrinkwrap.json`，由 `prepack` 照锁文件生成、`postpack` 删掉，不进仓库。改了依赖的工作树后端不给预览，合进主分支才装得上。模块自己不 `import` 它们：要用时经 `host.spawn` 起子进程，现在只有诊断面板问的「算图能不能用」（`lib/image/`，[module-api.md](module-api.md) 第 3 节），没人问就不起进程。
 - **视图只经服务碰数据**。视图在沙箱里，读写文件、批注、版本都经 `coda-view://service/<服务>/…` 交给模块。模块按会话的工作目录核对路径，视图自报的会话只决定「能打开哪些文件」（[module-api.md](module-api.md) 第 1 节）。
 - **人和 agent 走同一个缓冲层**。人的改动经 db 能力和 files 服务进来，agent 的改动经协议操作进来。两边都写进同一份内存文档、同一份 `ops.jsonl`，事件流推给所有打开这个文件的页面。
 - **模块从不执行方案的 `compute` 和 `start`**。模块在宿主的进程里，能碰文件，只核对大小和语法；计算只在视图的一个专用 Worker 里跑（[runtime.md](runtime.md) 第 4.3 节）。
@@ -110,7 +111,7 @@ flowchart TB
 | `mergeIncoming(path, current, incoming, exists)` | 人写进来的文档与模块现在的合并（白板用它合并 `order`） |
 | `summarize(changes)` | 版本列表上一条的摘要：`changes` 是这一条的 `[{ path, op }]`（只含进文件的文档），回答的对象并进列表条目（白板：`{ elements: { count, ids }, meta }`） |
 | `normalize(documents, touched)` | 让内存与「写出再读回的文件」一致要一并改的文档 |
-| `versionForAgent(documents, { full })` | `artifact@1` 的 `version` 给 agent 的内容（并进 `{ file, version, … }`）：`full` 为真给原文，否则给摘要（白板：`{ meta, elements }` 或 `{ title, elements }`） |
+| `versionForAgent(documents, { full })` | `artifact@1` 的 `versions` 读一版给 agent 的内容（并进 `{ file, version, … }`）：`full` 为真给原文，否则给摘要（白板：`{ meta, elements }` 或 `{ title, elements }`） |
 | `compareForAgent(before, after)` | 两版比较的唯一入口（`artifact@1` 的 `compare` 用，并进 `{ file, from, to, … }`）：`before`、`after` 是两版（路径 → 文档，只含进文件的文档），形状由格式定（白板：`{ added, removed, changed, meta }`，在交给 agent 的样子上比，差异计算是适配器内部的函数） |
 | `describeAnchor(thread, documents)` | 批注知会里锚点指向哪里（「锚点：」后的第一段）；`documents` 是现在的全部文档 |
 | `annotate`、`decode`（可选） | 记版本时随行存一点附注给列表摘要用；文件字节怎么解成文字（Markdown 用） |
@@ -127,7 +128,7 @@ flowchart TB
 
 `labels.file` 还用在知会（「有人在<file>上…」）、版本恢复（「<file>已经和版本 N 一样」「<file>在版本 N 之后又变过」）和批注线程上限（「一块<file>最多…」）的文案里。
 
-- **白板适配器** `formats/board.mjs`：文件与文档的互转用 `board-format.mjs`（背后是 OA 的 `board-core.mjs`），元素摘要、绘制顺序、锚点描述、图片摘要等帮助函数在 `formats/board-elements.mjs`，只有白板适配器和 `board@1` 的工具直接用。实体是 `elements/<id>`，上限 800 个，一个文档最多 256 KiB。
+- **白板适配器** `formats/board.mjs`：文件与文档的互转用 `board-format.mjs`（背后是 OA 的 `board-core.mjs`），元素摘要、绘制顺序、锚点描述、图片摘要等帮助函数在 `formats/board-elements.mjs`，只有白板适配器和 `artifact@1` 读、写、看的实现直接用。实体是 `elements/<id>`，上限 800 个，一个文档最多 256 KiB。
   - **合并**：`board/meta` 两边都改时逐字段三方合并，`order` 单独算。
   - **规整**：
     - 写到的元素换成写出再读回的样子。
@@ -135,7 +136,7 @@ flowchart TB
     - `board/meta` 也走一遍文件往返，换成读回的样子。交给 OA 之前先规整 `order`：去掉不在的、去重，没列进去的按编号补在后面。这样不在的编号不会把后面的元素挤出顺序。
 - **整份文字的格式**（Markdown、网页）共用 `formats/text-file.mjs`：读字节、BOM、大小上限（Markdown 2 MB，网页 8 MB）、合并、存差异、按行的附注和比较、锚在一段文字上的批注。`formats/markdown.mjs`、`formats/html.mjs` 各自只写标题怎么认、锚比一段文字更细的部分和说法。
 - **网页适配器** `formats/html.mjs`：批注锚在元素上，或里面的几个字上（跟法同文档，`text/drift.mjs`），认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来，`say.mjs` 说它叫什么，`stamp.mjs` 给给出去的那一份加编号，`beside.mjs` 读网页旁边的文件，`patch.mjs` 算两份网页之间能就地换的几处，`folds.mjs` 说哪几段不用给助手看，`why.mjs` 把框里答的「样子由谁决定」对回源码第几行、写成话，`look.mjs` 是那几句话的上限），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。`page` 说整个文件就是网页，模块据此给隔离框内容（`pages.mjs`）。没有 `home`、`kit`：视图侧的打开方式还没登记。
-- **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`board@1` 只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
+- **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`artifact@1` 的读、写、看现在只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
 - **加一种格式**：写一个实现上表的适配器，加进 `FORMATS`；要给助手自己的读写工具，再加一个协议。缓冲层、`ops.jsonl`、批注、版本的存储不用改。视图侧加一份格式说明（`view/host/formats/`，成员见它的 `index.mjs` 文件头）和一个编辑器，外壳不用改。下面这些地方现在还只认白板：
 
 | 地方 | 现在只认白板的部分 |
@@ -149,13 +150,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 
 | 协议 | 管什么 | 记录（`target` 省略时用它） | 会话里的工具 |
 | --- | --- | --- | --- |
-| `coda-artifacts/board@1` | 白板读写 `read`、`write`，读的流 `image`（取图片原图） | 「白板」（`key: 'boards'`） | `coda-artifacts_board_*`，3 个 |
-| `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`；给人调的方案 `propose`；焦点 `focus`（问人看着哪、选着什么）、`point`（在人的画面上指几处）。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，11 个 |
+| `coda-artifacts/artifact@1` | 读、写、看 `read`、`write`、流 `look`（现在只收白板）；批注 `threads`、`reply`、`resolve`；版本 `versions`、`compare`、`restore`；给人调的方案 `propose`；焦点 `focus`（问人看着哪、选着什么）、`point`（在人的画面上指几处）。批注和版本与格式无关 | 「Artifacts」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，12 个 |
 | `coda-artifacts/text@1` | `.md`、`.html`、`.htm` 读写 `read`、`write` | 「文档」（`key: 'texts'`） | `coda-artifacts_text_*`，2 个 |
 
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以几个协议各用各的。
 - **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
-- 几个协议共用整个插件的**会话工具预算**。16 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
+- 几个协议共用整个插件的**会话工具预算**。14 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
 - **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和知会里提到的都存在、每个工具都有技能讲到。
 
 ## 4. 状态目录与持久化
@@ -178,6 +178,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `removing/<编号>-<随机>/` | 没提交就归档的文件，满了日子要清掉的记录，先挪到这里再删（[module-api.md](module-api.md) 第 19 节） | 整个目录改名挪过来 |
 | `last/<散列>.json` | 每个会话上次打开的文件，只记一个，不分格式：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
 | `live.json` | 参数文件接画面：点过头的（文件编号、端口）、在等点头的、正接着哪一个（[module-api.md](module-api.md) 第 18 节） | 原子写 |
+| `renamed.json` | 0.2.10 改工具名之前就读过文件、还没收到过「旧名 → 新名」那一行的会话（[module-api.md](module-api.md) 第 10 节）；0.2.12 删 | 原子写；读不了就重新记 |
 | `diagnostics/` | 视图诊断结果 | |
 
 - **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。改了文字的行可以另带 `s`（写的人确切换了哪几处）。`actor` 是 `person`、`agent` 或 `external`。
@@ -237,12 +238,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 好处：文件自包含，能进 git，在别处（OA、别的机器）打开不缺图。
   - 代价：OA 在没有上传能力时把贴进来的图片压到 70 KB 以内（细节见 [issue 草稿 6](coda-issues/6-plugin-view-workers-and-secure-context.md) 的补充）；文件随图片变大。
 - **历史不重复存图**：`ops.jsonl` 和快照里的大字符串进 blobs，按内容哈希只存一份（第 4 节）。
-- **agent 只看摘要**：工具交回的元素内容里，图片元素（`type: "image"`）的 data URL 换成 `{ mime, bytes, sha256 }`。原图经读的流 `image` 取，会话把应答体写进自己临时目录的 `tool-results/`，交回路径。把摘要当 `src` 写回的以 `invalid` 拒绝。
+- **agent 只看摘要**：工具交回的元素内容里，图片元素（`type: "image"`）的 data URL 换成 `{ mime, bytes, sha256 }`。原图经读的流 `look` 取，会话把应答体写进自己临时目录的 `tool-results/`，交回路径。把摘要当 `src` 写回的以 `invalid` 拒绝。
 - **以后若改成外置资源**，要改：
   - 视图：能力里给编辑器一个 assets（上传、取回）实现，经新的服务存进状态目录或工作目录；
   - 格式适配器：白板的 `src` 改成资源引用，`parse`、`serialize`、`validate` 跟着改；
   - 文件自包含没了：要定资源跟着文件走的办法（旁边的目录，或 git 里怎么放）；
-  - 流 `image` 和摘要改成按资源取；
+  - 流 `look` 和摘要改成按资源取；
   - blobs 只剩给别的大字段用。
 
 ## 6. 跨插件怎么耦合
@@ -296,6 +297,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），把各自的许可原文放进 `plugin/view/licenses/`；那里的 `README.md` 列出包、版本、许可、进了哪几个目录、原文在哪。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制到 `plugin/view/licenses/` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
   - HTML 解析器 [parse5](https://github.com/inikulin/parse5)（MIT）和它用的 `entities`（BSD-2-Clause）打成一个文件 `plugin/lib/parse5/parse5.mjs`，没有改过代码。包、版本、许可列在同目录的 `README.md`，原文在 `licenses/`。
+  - 运行时依赖不进仓库、不进 npm 包，装插件时从 npm 官方源装，许可原文在各包里：`@napi-rs/canvas` 1.2.1（MIT）、`jpeg-js` 0.4.4（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc` 6.0.0（OFL-1.1）。
 - **构建**：`node scripts/build-editor.mjs` 出四个编辑器，`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
   - 四个编辑器一次打包（`build/bundle.mjs`），都用到的 JS 只出一份，放 `plugin/view/shared/`；先打开一种再换到别的，那几块不再取。每份样式还是只有自己包里用到的类名（`ui/src/styles.css` 的 `source(none)`），打包时另外单独出一遍来比，差一个字节就失败；样式由各编辑器的入口引，不由共用的包引，不然换编辑器时开关不了它。加一个编辑器：`scripts/build-editor.mjs` 的 `EDITORS` 里加一行。
   - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，四个编辑器和 `board-core.mjs` 共用；HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
@@ -322,7 +324,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 
 `.coda/workflows/check.bpmn` 加入挂点 `check`，开发流程每一块审查前对提交跑一遍：
 
-1. 单元测试；
+1. 单元测试（先照后端装插件的命令在 `plugin/` 里装一次依赖，只有这一步要）；
 2. 插件检查；
 3. 从源码重建编辑器和 `board-core.mjs`（两个构建脚本自己装依赖，要能连 npm 源），`git status` 要干净；
 4. 白板测试台，默认（Mac）和 `--ios`（iPhone 尺寸）各一遍，串行跑，因为两次共用一个浏览器数据目录；

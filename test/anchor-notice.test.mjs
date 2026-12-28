@@ -9,7 +9,7 @@ import { handOut } from './support/items.mjs';
 const update = (path, patch, ifMatch) => ({ op: 'update', path, patch, ...(ifMatch === undefined ? {} : { ifMatch }) });
 const person = (env, session, writes) => env.buffer.write(env.id, writes, { actor: 'person', session });
 const hashIn = (read, id) => read.elements.find((element) => element.id === id).hash;
-const thread = (env, id, session = 's1') => env.call('thread', { file: FILE, thread: id }, session);
+const thread = (env, id, session = 's1') => env.call('threads', { file: FILE, thread: id }, session);
 
 test('10. 基准版本之后别人（人）改了锚点元素：读线程和带 item 写入的结果里提示被谁、哪个版本', async (t) => {
   const env = await baselineEnv(t);

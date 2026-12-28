@@ -176,7 +176,7 @@ test('before 只出现在 GET /items：撤回、交出、队列、线程列表�
   await env.call('write', { file: FILE, item: `${b.id}#1`, writes: [note('x1')] });
   answers.push((await post('queue/withdraw', { item: `${b.id}#1` })).body); // 已经开始：被拒的回答
   answers.push(await env.comments.list(env.id));
-  answers.push(await env.call('threads', { file: FILE, status: 'all' }), await env.call('thread', { file: FILE, thread: `${b.id}#1` }));
+  answers.push(await env.call('threads', { file: FILE, status: 'all' }), await env.call('threads', { file: FILE, thread: `${b.id}#1` }));
   answers.push(await env.call('reply', { file: FILE, thread: `${b.id}#1`, text: '好了', result: 'done' }));
   answers.push(await env.call('versions', { file: FILE }));
   for (const answer of answers) assert.doesNotMatch(JSON.stringify(answer), /"before"/);

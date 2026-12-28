@@ -10,7 +10,7 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import * as plugin from '../plugin/main.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
-import { ARTIFACT_KIND, BOARD_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { treeOf } from './support/carry-world.mjs';
 import { SAMPLE, mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
@@ -83,10 +83,10 @@ async function hold(env, session, file) {
     /** 助手把 `old` 改成 `next`，等写进文件。 */
     edit: async (old, next) => {
       if (format === 'board') {
-        await env.tool(BOARD_KIND, 'read', { file }, session); // 改已有内容要先读
+        await env.tool(ARTIFACT_KIND, 'read', { file }, session); // 改已有内容要先读
         const { documents } = await env.ask('GET', `/files/${id}/snapshot`);
         const doc = documents.find((one) => one.data?.text === old);
-        assert.ok((await env.tool(BOARD_KIND, 'write', { file, writes: [{ op: 'set', path: doc.path, data: { ...doc.data, text: next }, ifMatch: doc.sha256 }] }, session)).written);
+        assert.ok((await env.tool(ARTIFACT_KIND, 'write', { file, writes: [{ op: 'set', path: doc.path, data: { ...doc.data, text: next }, ifMatch: doc.sha256 }] }, session)).written);
       } else {
         for (let from = 1; from;) from = (await env.tool(TEXT_KIND, 'read', { file, from }, session)).next;
         const answer = await env.tool(TEXT_KIND, 'write', { file, edits: [{ old, new: next }] }, session);

@@ -2,7 +2,7 @@
 // 「哪个控件管着哪几处」只在这里算一份，四处共用，不认识任何一种格式：
 // - 拨过几个控件时只让跟着它们变的生效（reaching，交给 reach.mjs 归）；
 // - 停在一项的名字上，描它管着哪几样（governs）；
-// - 面板上「这会儿不起作用，「紧凑」在管同一处」（overruled）；
+// - 面板上「这会儿不起作用，被「紧凑」挡着」（overruled）；
 // - 交面板前查两个控件抢同一处（contested，试跑脚本用）。
 // `ask(取值, 选项)` 由调用的给：回答这组取值的结果（改动：路径 → 写后的文档），算过的记着，算不出来就抛。
 import { comparedPlaces } from './places.mjs';
@@ -96,8 +96,9 @@ async function works(proposal, id, inputs, rest, ask) {
 }
 
 /**
- * 拨离原处的控件里，这会儿不起作用的（别的不动、只换它一个，结果都不变），各被谁压着：把那一个放回原处它就又起作用。
- * 回答 { 控件编号: 压着它的控件编号 或 null（找不出） }。只拨了一个的、被 when 关着的不看。
+ * 拨离原处的控件里，这会儿不起作用的（别的不动、只换它一个，结果都不变），各被谁挡着：把那一个放回原处它就又起作用。
+ * 查到的只有这一件，可能是它盖掉了同一处，也可能是它让这一个写不出来，面板的话不说是哪种。
+ * 回答 { 控件编号: 挡着它的控件编号 或 null（找不出） }。只拨了一个的、被 when 关着的不看。
  */
 export async function overruled(proposal, { inputs, rest }, ask) {
   const moved = proposal.controls.map(({ id }) => id).filter((id) => !equal(inputs[id], rest[id]));
