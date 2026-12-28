@@ -127,6 +127,7 @@ description: Coda Artifacts 的图片（.jpg、.png、.webp、.heic）用法：�
 信里每条有「条目：t-…#1」，写的时候 `item`、回的时候 `thread` 都填它。
 
 - 锚点：「在图上圈的一块，外框 [x, y, 宽, 高]」，那四个数直接当 `area` 去读、去看；「图层 title「标题」」是那一层；「照片，画布 [x, y] 那一点」是原图上一点；「整张图」。
+- 读到的那句带 `pluginNote`，是人点着词说的：照它写的去读 [references/asks.md](references/asks.md) 里那一节。
 - 做完 `artifact_reply` 带 `result: "done"`；做不成 `"failed"`，`text` 写原因。不带 `result` 是普通回话。`withdrawn` 是人收回了，别做，接着下一条。
 - **做完一条就回，再动下一件。** 没回就接着写，后面的改动会算到这条头上（回执带 `inferred: true`）。
 - 「[Coda Artifacts 请求]」没有批注，直接照做，在聊天里回。

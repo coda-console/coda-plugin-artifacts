@@ -1,0 +1,86 @@
+// 「请助手做」每个词一道考题：照技能 image 的 references/asks.md 里那一段的例子填上这张图的数，经真的工具写进去，量画面：该变的变够了，不该变的没变。
+// 词表（editor-kit/src/ask/image.ts）、做法（asks.md）、考题（support/ask-exam.mjs）三处对得上，少一处就红。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createAsks, IMAGE_ASKS } from '../plugin/lib/oa/asks.mjs';
+import { AREA_TOO, EXAMS, judge, kitOf, make, open, seen } from './support/ask-exam.mjs';
+import { recipeOf, sections } from './support/asks.mjs';
+
+const { all } = createAsks(IMAGE_ASKS), words = all.filter(({ back }) => back !== 'pick'), byId = new Map(all.map((one) => [one.id, one]));
+
+test('词表、做法、考题对得上：每个词有一段做法、一道考题，反过来也是；要留旋钮的写了旋钮', () => {
+  assert.deepEqual(Object.keys(EXAMS).sort(), words.map(({ id }) => id).sort());
+  const told = all.map((one) => {
+    const { section, json, knobs } = recipeOf(one);
+    assert.ok(json, `${one.id} 没有做法`);
+    assert.equal(Boolean(knobs), one.back === 'dial', `${one.id} 的旋钮`);
+    return `${section}·${one.title}`;
+  });
+  assert.deepEqual([...sections].flatMap(([section, parts]) => [...parts.keys()].map((title) => `${section}·${title}`)).sort(), told.sort());
+});
+
+async function exam(t, id, rules, change) {
+  const { json } = recipeOf(byId.get(id)), stage = await open(t, rules.kind, rules.stage), from = await seen(stage);
+  await make(stage, rules, json, change);
+  const to = await seen(stage);
+  return { stage, wrong: [...await judge(rules.did, stage, from, to), ...await judge(rules.kept, stage, from, to)] };
+}
+for (const [set, more] of [[EXAMS, ''], [AREA_TOO, '（圈的一块）']]) for (const [id, rules] of Object.entries(set)) {
+  test(`${byId.get(id).rowTitle}·${byId.get(id).title}${more}`, async (t) => {
+    assert.deepEqual((await exam(t, id, rules)).wrong, []);
+  });
+}
+
+// 每一行故意写坏一处，考题要红：不然是尺子没在量。
+const spoil = (id, change) => (made) => { change(made[id]); return made; };
+const BAD = [
+  ['light.lift', '用 light 去救', spoil('lift', (one) => { one.adjust = { type: 'tone', light: 25, contrast: 0, warm: 0, saturation: 0 }; })],
+  ['light.lift', '顺手调暖了', spoil('light-more', (one) => { one.adjust.warm = 30; })],
+  ['light.hold', '整张都压了', spoil('hold', (one) => { one.adjust.rgb = [[0, 0], [255, 190]]; })],
+  ['light.up', '圈漏了', spoil('brighter', (one) => { delete one.area; })],
+  ['color.warm', '顺手加了亮度', spoil('color', (one) => { one.adjust.light = 15; })],
+  ['color.warm', '只动了一点', spoil('color', (one) => { one.adjust.warm = 6; })],
+  ['focus.star', '羽化忘了写', spoil('around', (one) => { one.area.feather = 0; })],
+  ['focus.star', '里外弄反了', (made) => { [made.around.area, made.star.area] = [made.star.area, made.around.area]; return made; }],
+  ['title.line', '压在主角上', spoil('title', (one) => { one.at[1] = 260; })],
+  ['words.short', '没改短', spoil('title', (one) => { one.text.t = '这个周末欢迎大家来领养小动物'; })],
+  ['look.bold', '顺手换了颜色', spoil('title', (one) => { one.text.color = '#ffcc00'; })],
+  ['spot.dodge', '没躲开', spoil('title', (one) => { one.at = [300, 200]; })],
+  ['place.corner', '压扁了', spoil('logo', (one) => { one.size = [120, 40]; })],
+  ['blend.shadow', '放在小图上面', spoil('shadow', (one) => { delete one.place; })],
+  ['blend.match', '没描轮廓，用了方框', spoil('match', (one) => { one.area.points = [[440, 60], [560, 60], [560, 140], [440, 140]]; })],
+];
+for (const [id, why, change] of BAD) {
+  test(`写坏了考得出来：${id}，${why}`, async (t) => {
+    assert.notDeepEqual((await exam(t, id, EXAMS[id], change)).wrong, []);
+  });
+}
+test('每一行都有一道写坏的', () => assert.deepEqual([...new Set(BAD.map(([id]) => id.split('.')[0]))].sort(), IMAGE_ASKS.map(({ name }) => name).sort()));
+
+for (const one of words.filter(({ back }) => back === 'dial')) {
+  test(`旋钮：${one.rowTitle}·${one.title}，停在现在的样子不改图，两头都拨得动、写得进`, async (t) => {
+    const rules = EXAMS[one.id], { json, knobs } = recipeOf(one), { inputs, compute } = knobs;
+    assert.ok(inputs.length >= 2 && inputs.length <= 4, `${inputs.length} 颗`);
+    const stage = await open(t, rules.kind, { ...rules.stage, texts: one.row === 'look' });
+    // 旋钮写的「现在」对的是文里那段例子：羽化、字号不照这张图换。
+    const wants = new Map(Object.entries(json)), layers = await stage.layers();
+    for (const [id, data] of wants) if (!data.kind) wants.set(id, { ...layers.get(id), ...data, text: { ...layers.get(id).text, ...data.text } });
+    if (inputs.some(({ id }) => ['light', 'contrast'].includes(id)) && one.row === 'light' && !wants.has('light-more')) wants.set('light-more', { kind: 'adjust', name: '明暗', adjust: { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 } });
+    const area = { type: 'polygon', points: [[40, 250], [160, 250], [160, 370]] };
+    for (const data of wants.values()) if (data.area) data.area = { ...area, feather: data.area.feather };
+    const news = [...wants].filter(([id]) => !layers.has(id));
+    if (news.length > 0) await stage.set(Object.fromEntries(news));
+    if (news.length < wants.size) await stage.update(Object.fromEntries([...wants].filter(([id]) => layers.has(id)).map(([id, { text, opacity }]) => [id, { text, ...(opacity === undefined ? {} : { opacity }) }])));
+    const now = Object.fromEntries(inputs.map(({ id, value }) => [id, value])), kit = kitOf(await stage.layers());
+    assert.deepEqual(compute(kit, now), [], '停在现在的样子，一层都不改');
+    for (const { id, min, max, value } of inputs) {
+      assert.ok(min < value || max > value);
+      for (const end of [min, max].filter((end) => end !== value)) {
+        const writes = compute(kit, { ...now, [id]: end });
+        assert.ok(writes.length > 0, `${id} 拨到 ${end} 没有动静`);
+      }
+    }
+    // 一起拨到头，真的写进去。
+    for (const end of ['min', 'max']) await stage.update(Object.fromEntries(compute(kitOf(await stage.layers()), Object.fromEntries(inputs.map((knob) => [knob.id, knob[end]]))).map(({ path, patch }) => [path.slice(7), patch])));
+  });
+}
