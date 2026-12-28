@@ -1731,3 +1731,12 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `packages/image-editor/src/desk.ts` | 撤销、重做有几样没动时，说清是谁后来改过、哪几样（`stuck`）；不止一层、不认识的项照模块给的原因说。 |
 | `packages/runtime/src/capabilities.ts` | `LayerReceipt` 的 `undone.skipped` 每条加可选的 `touched`：整层没退成时，别人在上面改过哪几项。 |
 | `packages/editor-kit/src/chrome/mount.ts` | 底中一闪的那句不被手机上展开的 ＋ 盖住：在 ＋ 里按了一样、回的那句挪到它上面。 |
+
+## 2026-12-28：「请助手做」的词表
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/{index,table,image}.ts` | 新增：词表的样子和认词、加、拿掉、搜几个纯函数，和图片的那一张表。页面、模块、测试三处读同一张。 |
+| `editor-kit/package.json` | 导出 `ask`。 |
