@@ -51,7 +51,9 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
   const { comments, table, whole, circle } = ask.host;
   const { anchor, kind, name } = subject;
   const text = comments.store((s) => s.drafts[comments.wordsIndex(s, anchor)]?.text ?? '');
+  const busy = comments.store((s) => s.writing.includes('new'));
   ask.store((s) => s.pressed);
+  const wrong = ask.store(() => ask.wrongAt(anchor));
   const [typing, setTyping] = useState(false);
   const [focused, setFocused] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -110,7 +112,7 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
       </div>
       {full && !short && sendable ? (
         <div className="ask-big">
-          {(['see', 'dials'] as const).map((which) => <button key={which} type="button" data-do={which} onClick={() => ask.submit(size, subject, WHOLE_ASKS[which], { send: true })}>{WHOLE_ASKS[which]}</button>)}
+          {(['see', 'dials'] as const).map((which) => <button key={which} type="button" data-do={which} disabled={busy} onClick={() => void ask.submit(subject, WHOLE_ASKS[which], { send: true })}>{WHOLE_ASKS[which]}</button>)}
         </div>
       ) : null}
       {row ? (row.length > 0 ? <div className="ask-line">{row.map((word) => Word(word, `${word.rowTitle}：${word.title}`))}</div> : null) : lines.length > 0 ? (
@@ -126,11 +128,12 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
           card={{
             field, rests: full, blocked: off.length > 0 && body === '',
             overlay: off.length > 0 ? <Dim field={field} text={text} says={off.map(({ say }) => say)} /> : null,
-            submit: (words, how) => ask.submit(size, subject, words, how),
+            submit: (words, how) => void ask.submit(subject, words, how),
           }}
         />
       </div>
       {off.length > 0 ? <p className="ask-note" role="status">这样东西没有这一项</p> : null}
+      {wrong ? <p className="ask-note" role="alert" data-wrong="">{wrong}</p> : null}
     </div>
   );
 }

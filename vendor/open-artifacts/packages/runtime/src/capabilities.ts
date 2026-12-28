@@ -609,6 +609,19 @@ export interface CommentMessage {
   assignee?: string | null;
   /** Coda Artifacts: how the thing looked when the person said it, see {@link CommentLook}. */
   look?: CommentLook;
+  /** Coda Artifacts: which ready words the person pressed or typed, see {@link CommentAsks}. */
+  asks?: CommentAsks;
+}
+
+/**
+ * Coda Artifacts: the words of a format's list a message holds, as recognized when it was said. On a message at all: it
+ * was written in the "ask the assistant" card (`words` may be empty).
+ */
+export interface CommentAsks {
+  /** The kind of thing it is about, as the list names it (`whole`, `text`…). */
+  on: string;
+  /** `<row>.<word>` ids in the list's order, or one of the two whole ones alone. */
+  words: readonly string[];
 }
 
 /**
@@ -648,6 +661,8 @@ export interface CommentSendOptions {
 /** What {@link CommentsCapability.edit} takes besides the text. */
 export interface CommentEditOptions {
   to?: string[];
+  /** Coda Artifacts: {@link CommentMessage.asks} of the changed words. Left out: the message has none any more. */
+  asks?: CommentAsks;
 }
 
 /** What {@link CommentsCapability.reply} takes besides the text. */
@@ -716,6 +731,8 @@ export interface CommentCreate {
   wants?: 'panel';
   /** Coda Artifacts: {@link CommentMessage.look} of the first message. */
   look?: CommentLook;
+  /** Coda Artifacts: {@link CommentMessage.asks} of the first message. */
+  asks?: CommentAsks;
   /**
    * Coda Artifacts: a number the page gives these words. Written before under it (the answer was lost), the thread
    * comes back as it is now and nothing is written; other words under it are refused (`conflict`).
@@ -748,7 +765,10 @@ export interface CommentsCapability {
   move(threadId: string, anchor: string, location?: JsonRecord, options?: CommentMoveOptions): Promise<CommentThread>;
   /** Deletes one message, or the whole thread when `messageId` is omitted. */
   remove(threadId: string, messageId?: string): Promise<void>;
-  /** Hands the thread to the agent (status `pending` until it reads it; `unasked` keeps the status). */
+  /**
+   * Hands the thread to the agent (status `pending` until it reads it; `unasked` keeps the status). Coda Artifacts: when
+   * no answer came, so nobody knows whether it went, the error carries `unsure: true`.
+   */
   sendToAgent(threadId: string, options?: CommentSendOptions): Promise<CommentThread>;
   /** Coda Artifacts: capture this file, the recipient and view before an action awaits another request. */
   prepareSend?(): { to: string; send(threadId: string, options?: CommentSendOptions): Promise<CommentThread> };

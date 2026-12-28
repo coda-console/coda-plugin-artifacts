@@ -57,6 +57,8 @@ export interface CommentComposerProps {
   mentions?: MentionsSpec;
   /** Coda Artifacts: the words cannot go as they are (the arrow and Enter do nothing). */
   blocked?: boolean;
+  /** Coda Artifacts: sending does not bring the caret (and a phone's keyboard) in. */
+  still?: boolean;
   /** Coda Artifacts: drawn over the words. */
   overlay?: ReactNode;
 }
@@ -77,6 +79,7 @@ export function CommentComposer({
   textareaRef,
   mentions,
   blocked = false,
+  still = false,
   overlay,
 }: CommentComposerProps) {
   const { dark } = useCdsRoot();
@@ -138,7 +141,7 @@ export function CommentComposer({
       onMouseDown={event => event.preventDefault()}
       onClick={() => {
         submit(agent !== undefined);
-        editor.current?.focus({ preventScroll: true });
+        if (!still) editor.current?.focus({ preventScroll: true });
       }}
       className="shrink-0"
       data-cds-part="send"

@@ -68,6 +68,8 @@ export interface Asks {
   rowsFor(kind: string): AskLine[];
   /** 那句话按标点切开，有一截和说法一字不差的才算点着了。按表的次序给。 */
   wordsIn(text: string): Ask[];
+  /** 随那句话存下的一项：说的是哪一类、认出哪几个词（这一类用不上的不算）。正好是两颗整的原话就只有它一个。 */
+  asksIn(text: string, on: string): { on: string; words: string[] };
   /** 打的这一小截对得上哪些词，最像的在前，最多五个。按整张表找，不只这一类。 */
   match(bit: string): Ask[];
   /** 正在打的这一小截：最后一个标点后面的。已经是一个词的说法、或者空的，就是没在打字。 */
@@ -118,6 +120,11 @@ export function createAsks(rows: readonly AskRow[]): Asks {
     return all.filter((one) => has.has(one.say));
   };
 
+  const asksIn = (text: string, on: string): { on: string; words: string[] } => {
+    const whole = Object.entries(WHOLE_ASKS).find(([, say]) => say === text.trim());
+    return { on, words: whole ? [whole[0]] : wordsIn(text).filter((one) => one.on.includes(on)).map(({ id }) => id) };
+  };
+
   const typingOf = (text: string): string => {
     const last = (pieces(text).at(-1) ?? '').trim();
     return all.some((one) => one.say === last) ? '' : last;
@@ -149,5 +156,5 @@ export function createAsks(rows: readonly AskRow[]): Asks {
     return wrong;
   };
 
-  return { all, rowsFor, wordsIn, match, typingOf, check };
+  return { all, rowsFor, wordsIn, asksIn, match, typingOf, check };
 }

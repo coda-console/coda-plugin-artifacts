@@ -6,6 +6,7 @@
  * `at` 是落笔时在画布上的哪儿，层没了就画在那儿。圈着的一块照原图的坐标记，所以 `layer` 总是原图。空串是整张图。
  */
 import { agentReplies, createComments, createRestorePoints, followHref, latestReplied, localDrafts, watchAgentStatus, type CommentsController } from '@openartifactsai/editor-kit';
+import { createAsks, IMAGE_ASKS } from '@openartifactsai/editor-kit/ask';
 import type { TalkDesk } from '@openartifactsai/editor-kit/react';
 import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapability, PictureCanvas, ProposalsCapability } from '@openartifactsai/runtime';
 import { useSyncExternalStore } from 'react';
@@ -16,6 +17,8 @@ import { watched, type Watched } from './watch.ts';
 
 interface Place { layer: string; /** 助手开的只说是哪一层，没有点。 */ p?: Point; at?: Point; src?: string; area?: { type: 'polygon'; points: Point[] } }
 
+/** 图片的词表。 */
+export const ASKS = createAsks(IMAGE_ASKS);
 export const WHOLE = { whole: '整张图', say: '对整张图说一句' };
 const NOTES = { hidden: '在藏着的那一层上', gone: '原来说的那一层找不到了，大约在这儿', swapped: '说这句以后，图在外面换过' };
 const MARKS_KEY = 'coda-artifacts-image-hide-marks';
@@ -153,6 +156,7 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
       return place && !place.area ? desk.layer(place.layer)?.name ?? thread.label : thread.label;
     },
     useThreadItems: (thread) => restore.useItems(thread, () => comments.store.getState().setActive(null)),
+    asks: ASKS.asksIn,
     openPanel,
     usePinPanel(thread) {
       const panel = useSyncExternalStore(shelf.subscribe, shelf.get).now?.panels.find((one) => one.thread === thread && !one.adopted);

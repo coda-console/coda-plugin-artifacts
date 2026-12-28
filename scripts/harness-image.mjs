@@ -22,6 +22,7 @@ import { exifOf, look as decode, webpOf, withParts } from '../test/support/image
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { openTunePanel } from './chrome-steps.mjs';
+import { asksStandIn } from './image-asks-stand-in.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
@@ -67,6 +68,8 @@ await plugin.activate({
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
   watch: turns.watch,
   tell: async (session, text) => {
+    await net.mail;
+    if (net.deaf) return { told: false };
     told.push(text);
     return { told: true };
   },
@@ -147,7 +150,9 @@ const stored = async (id) => Object.fromEntries((await plugin.buffer.snapshot(id
 
 /* ---- HTTP ---- */
 
-const net = { offline: false };
+/** `mail`：信卡在路上，等它；`deaf`：会话收不到；`lose`：模块照做，回答丢了（路径里含这几个字的下一次）。 */
+const net = { offline: false, mail: null, deaf: false, lose: null };
+const asks = asksStandIn();
 const streams = new Set();
 let origin;
 let view = {};
@@ -190,6 +195,15 @@ async function serve(req, res) {
     streams.add(res);
     res.on('close', () => { gone.abort(); streams.delete(res); });
     const answer = await services.get(id)(new Request(`http://service/${rest.join('/')}${url.search}`, { method: req.method, headers: req.headers, ...(body?.length ? { body } : {}) }), { caller: { local: true }, signal: gone.signal });
+    if (net.lose && url.pathname.includes(net.lose)) {
+      net.lose = null;
+      await answer.text();
+      return res.writeHead(503, open).end();
+    }
+    if (/\/(comments|items)(\/|$)/.test(url.pathname) && answer.headers.get('content-type')?.includes('json')) {
+      const text = JSON.stringify(asks.take(url.pathname, body?.length ? JSON.parse(body) : {}, await answer.json()));
+      return res.writeHead(answer.status, { 'content-type': TYPES['.json'], ...open }).end(text);
+    }
     res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
     return answer.body ? relay(answer.body, res) : res.end();
   }
@@ -1635,7 +1649,7 @@ const STEPS = [
   },
   ...askSteps({
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
-    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored,
+    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, net, asks, pins,
   }),
 ];
 

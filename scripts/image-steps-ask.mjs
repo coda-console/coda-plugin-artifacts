@@ -3,12 +3,14 @@
 import assert from 'node:assert/strict';
 
 export function askSteps(h) {
-  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads } = h;
+  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, asks, hint } = h;
   const CARD = '.ask[data-size=full]';
   const SMALL = '.ask[data-size=small]';
   const box = (selector) => each(selector, '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }').then(([one]) => one);
   const apart = (a, b) => a[0] >= b[0] + b[2] || b[0] >= a[0] + a[2] || a[1] >= b[1] + b[3] || b[1] >= a[1] + a[3];
   const steady = async (selector = CARD) => { let last = ''; return until(`${selector} 停稳了`, async () => { const now = await box(selector); const same = now && JSON.stringify(now) === last; last = JSON.stringify(now); return same && now; }); };
+  /** 画面让开、让回来都停了。 */
+  const calm = async () => { let last = ''; return until('画面停稳了', async () => { const now = JSON.stringify([await onPage([0, 0]), await onPage(u(1, 1))]); const same = now === last; last = now; await sleep(60); return same; }); };
   /** 说的是谁。 */
   const about = (card = CARD) => each(`${card} .ask-head > b`).then(([one]) => one);
   const written = (card = CARD) => each(`${card} textarea`, '(node) => node.value').then(([one]) => one);
@@ -155,6 +157,80 @@ export function askSteps(h) {
       await bar('ask');
       await until('换成大的，说的还是角标', async () => (await has(CARD)) && (await about()) === '角标' && !(await has(SMALL)));
       assert.equal(await written(), '靠左一点');
+    }),
+    step('hand', '交出去：没回音时卡片不收、`↑` 不再接；送到了才收，带上认出来的词；两颗整的直接交，要旋钮的说明要面板；先记下的不惊动助手', async () => {
+      const { name } = await layered();
+      await visit(name);
+      await open();
+      await word('light.lift');
+      await word('color.warm');
+      let arrive;
+      net.mail = new Promise((resolve) => { arrive = resolve; });
+      const letters = told.length;
+      await click(`${CARD} [data-cds-part=send]`);
+      await until('在交', () => run(`${store}.writing.includes('send')`));
+      assert.deepEqual([await has(CARD), await written(), await run(`(${h.ALL}('${CARD} [data-do=see]')[0].disabled)`), await h.pins()], [true, '把暗的地方救回来，颜色偏暖。', true, []]);
+      await shot('请助手做-在交');
+      if (IOS) assert.equal(await caret(), null, '交的时候不把键盘叫出来');
+      arrive();
+      net.mail = null;
+      await until('送到了才收', async () => !(await has(CARD)));
+      assert.equal(told.length, letters + 1);
+      assert.deepEqual([asks.sent.at(-1).asks, asks.sent.at(-1).wants], [{ on: 'whole', words: ['light.lift', 'color.warm'] }, undefined]);
+      assert.equal(await run(`${store}.active`), null, '不另开一张批注卡片');
+      await open();
+      assert.equal(await written(), '', '交出去的字清掉了');
+      await word('light.lift');
+      await click(`${CARD} [data-do=dials]`);
+      await until('要旋钮的也交了', async () => !(await has(CARD)));
+      assert.deepEqual([asks.sent.at(-1).text, asks.sent.at(-1).asks, asks.sent.at(-1).wants], ['给我几颗旋钮', { on: 'whole', words: ['dials'] }, 'panel']);
+      await open();
+      assert.equal(await written(), '把暗的地方救回来。', '没交的那句还在');
+      await click(`${CARD} button`, '先记下');
+      await until('记下了就收', async () => !(await has(CARD)));
+      assert.deepEqual([asks.sent.at(-1).asks.words, told.length], [['light.lift'], letters + 2]);
+
+      // 小号也算从卡片交的：说的是哪一类跟着走，自己打的话一个词都没认出来也带着。
+      await calm();
+      await tapPaper(await inkOf('title'));
+      await click('.ca-chrome .cc-pop button', '说一句');
+      await until('小号开了', () => has(SMALL));
+      await type('换个可爱一点的字体');
+      await click(`${SMALL} [data-cds-part=send]`);
+      await until('小号也收了', async () => !(await has(SMALL)));
+      assert.deepEqual(asks.sent.at(-1).asks, { on: 'text', words: [] });
+      assert.equal(told.length, letters + 3);
+    }),
+    step('lost', '没交成：卡片不收，话还在，写明为什么，不多出一条批注；再点一次就好。没听到准话、其实送到了的，看见以后自己收', async () => {
+      const { name } = await layered();
+      await visit(name);
+      await open();
+      await word('light.lift');
+      const wrong = () => each(`${CARD} [data-wrong]`).then(([one]) => one);
+      const send = () => click(`${CARD} [data-cds-part=send]`);
+      const count = async () => (await threads()).length;
+      const letters = told.length;
+      net.deaf = true;
+      await send();
+      await until('写明没交成', async () => /没交成/.test(await wrong()));
+      assert.deepEqual([await written(), await count()], ['把暗的地方救回来。', 0]);
+      await shot('请助手做-没交成');
+      await word('color.warm');
+      await until('字改了，那句原因就过去了', async () => !(await wrong()));
+      net.deaf = false;
+      net.lose = '/comments/create'; // 记下了，回答丢了
+      await send();
+      await until('说不准记下没有', async () => /不确定/.test(await wrong()));
+      await send();
+      await until('再点一次就交成了', async () => !(await has(CARD)));
+      assert.deepEqual([await count(), told.length], [1, letters + 1]);
+      await open();
+      await word('color.warm');
+      net.lose = '/comments/send'; // 送到了，回答丢了
+      await send();
+      await until('看见它到了，自己收', async () => told.length === letters + 2 && !(await has(CARD)));
+      await open();
+      assert.deepEqual([await written(), await count()], ['', 2]);
     }),
   ];
 }

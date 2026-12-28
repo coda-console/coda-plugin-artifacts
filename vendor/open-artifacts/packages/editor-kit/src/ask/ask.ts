@@ -34,9 +34,16 @@ export interface AskState<A> {
   full: AskSubject<A> | null;
   /** 去圈一块了，卡片先收着。 */
   away: { size: AskSize; anchor: A } | null;
+  /** 正在交的那一条，还不知道交成没有。 */
+  going: string | null;
+  /** 上一次没交成：交的是哪处的哪句话，为什么。字一改就不算了。 */
+  wrong: AskFailure | null;
   /** 哪些词是点出来的（自己打的不算），按锚。 */
   pressed: Readonly<Record<string, readonly string[]>>;
 }
+
+/** `said`：那时候框里写着什么，`own`：交的就是它；`thread`：没听到准话的，那条批注还留着，等着看它到底送到没有。 */
+export interface AskFailure { key: string; said: string; own: boolean; body: string; reason: string; operation: string; thread?: string }
 
 /** 那句话认出来是什么：点亮的词、点出来却用不上的、去掉它们以后交出去的字。 */
 export interface AskReading { lit: Ask[]; off: Ask[]; body: string }
@@ -57,13 +64,16 @@ export interface AskDesk<A> {
   circle(size: AskSize): void;
   /** 圈完了。`found`：手上圈着一块；没圈到的回到原来说的那样。 */
   back(found: boolean): void;
-  submit(size: AskSize, subject: AskSubject<A>, text: string, how: { send: boolean; to?: readonly string[] }): void;
+  /** 没交成的原因，说的正是现在写着的这句。 */
+  wrongAt(anchor: A): string | null;
+  /** 交出去：送到了才收卡片。`send` 是假的就先记下。 */
+  submit(subject: AskSubject<A>, text: string, how: { send: boolean; to?: readonly string[] }): Promise<void>;
 }
 
 export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
   const { comments, table } = host;
   const talk = comments.store;
-  const store = create<AskState<A>>()(() => ({ full: null, away: null, pressed: {} }));
+  const store = create<AskState<A>>()(() => ({ full: null, away: null, going: null, wrong: null, pressed: {} }));
   const keyOf = (anchor: A): string => comments.adapter.serialize(anchor);
   const textAt = (anchor: A): string => talk.getState().drafts[comments.wordsIndex(talk.getState(), anchor)]?.text ?? '';
   const pressedAt = (anchor: A): readonly string[] => store.getState().pressed[keyOf(anchor)] ?? [];
@@ -90,6 +100,26 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
   const close = (): void => {
     if (store.getState().full) store.setState({ full: null });
   };
+  /** 交出去了：那几个字清掉（`said` 是空的就是没动过它），说它的那张卡片收起来。 */
+  function finish(anchor: A, said: string | null): void {
+    if (said !== null && textAt(anchor) === said) {
+      talk.getState().writeDraft(anchor, '');
+      setPressed(anchor, []);
+    }
+    const { draft, setDraft } = talk.getState();
+    const { full } = store.getState();
+    if (full && keyOf(full.anchor) === keyOf(anchor)) close();
+    if (draft !== null && keyOf(draft) === keyOf(anchor)) setDraft(null);
+  }
+  // 没听到准话的，后来在清单里看见它到了：照交成了收。
+  talk.subscribe(({ threads }, before) => {
+    const { wrong } = store.getState();
+    if (!wrong?.thread || threads === before.threads) return;
+    const thread = threads.find((one) => one.id === wrong.thread);
+    if (thread?.agent === undefined) return;
+    store.setState({ wrong: null });
+    finish(comments.anchorOf(thread), wrong.own ? wrong.said : null);
+  });
 
   const desk: AskDesk<A> = {
     store, host, read, close,
@@ -144,12 +174,29 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
       store.setState({ away: null, full: away.size === 'full' ? now : null });
       if (away.size === 'small') talk.getState().setDraft(now.anchor);
     },
-    submit(_size, subject, text, { send, to }) {
+    wrongAt(anchor) {
+      const { wrong } = store.getState();
+      return wrong && wrong.key === keyOf(anchor) && wrong.said === textAt(anchor) ? wrong.reason : null;
+    },
+    async submit(subject, text, { send, to }) {
+      const { anchor, kind } = subject;
       const { body } = read(text, subject);
-      if (body === '') return;
-      void comments.create(subject.anchor, body, { send, ...(to ? { to } : {}), open: false }).then((saved) => {
-        if (saved) close();
-      });
+      if (body === '' || talk.getState().writing.includes('new')) return;
+      const said = textAt(anchor);
+      const asks = table.asksIn(body, kind);
+      const more = { ...(to ? { to } : {}), asks, ...(asks.words[0] === 'dials' ? { wants: 'panel' as const } : {}) };
+      const { wrong } = store.getState();
+      store.setState({ wrong: null });
+      if (!send) {
+        if (!(await comments.create(anchor, body, { ...more, open: false }))) return;
+        comments.adapter.notify?.({ title: '记下了，助手还没动', description: '攒好了在「批注」里一起发。' });
+        return finish(anchor, text === said ? said : null);
+      }
+      const again = wrong && wrong.key === keyOf(anchor) && wrong.body === body ? { operation: wrong.operation } : {};
+      const how = await comments.hand(anchor, body, { ...more, ...again, written: (going) => store.setState({ going }) });
+      store.setState({ going: null });
+      if (how.ok) return finish(anchor, text === said ? said : null);
+      if (how.reason) store.setState({ wrong: { key: keyOf(anchor), said, own: text === said, body, reason: how.unsure ? how.reason : `没交成。${how.reason}`, operation: how.operation, ...(how.thread ? { thread: how.thread } : {}) } });
     },
   };
   return desk;

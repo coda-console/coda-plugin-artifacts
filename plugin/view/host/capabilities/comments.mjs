@@ -176,8 +176,9 @@ export function connectComments({ id, session, link = createLink(), target = () 
   };
   /** 写了、改了没听到准话：做没做成看清单。 */
   const lookAgain = (error, words) => {
-    if (unheard(error)) fresh().catch(() => {});
-    return failed(orUnsure(error, words));
+    const unsure = unheard(error);
+    if (unsure) fresh().catch(() => {});
+    return failed(orUnsure(error, words)).catch((told) => Promise.reject(unsure ? Object.assign(told, { unsure }) : told));
   };
   const act = (action, body, { words = UNSURE_DONE, ...options } = {}) => call(`${base}/${action}`, { ...body, session }, { limit, ...options }).then(({ thread }) => thread, (error) => lookAgain(error, words));
   // 编号：写下那一句就发的用那一句的，单独点的由 numbers 给。
@@ -194,8 +195,8 @@ export function connectComments({ id, session, link = createLink(), target = () 
     // 写批注、回复带的 operation 是编辑器给这份草稿的编号：回答丢了再点一次，模块认得出是同一句，不多写一条。
     // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
     create: (input) => act('create', input, { words: UNSURE_WRITTEN }),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, operation: options.operation, choice: options.choice }, { words: UNSURE_WRITTEN }),
-    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, asks: options.asks, operation: options.operation, choice: options.choice }, { words: UNSURE_WRITTEN }),
+    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to, asks: options.asks }),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }, { signal }),
     setResolved: (thread, resolved) => act('resolve', { thread, resolved }),
     move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }, { signal }),

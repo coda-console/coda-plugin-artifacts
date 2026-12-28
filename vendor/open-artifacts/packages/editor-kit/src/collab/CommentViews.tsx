@@ -1391,6 +1391,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
       mentions={mentions}
       busy={busy}
       blocked={card?.blocked}
+      still={card?.rests}
       overlay={card?.overlay}
       onSubmit={(body, how) => {
         if (busy) return;

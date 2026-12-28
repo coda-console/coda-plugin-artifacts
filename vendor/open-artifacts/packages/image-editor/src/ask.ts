@@ -1,10 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 「请助手做」：卡片、词表都是 editor-kit 的（`ask/`），这里交图片这一侧：手上选中的是谁、圈一块、画面怎么让开它。 */
-import { createAsks, IMAGE_ASKS, type ImageKind } from '@openartifactsai/editor-kit/ask';
+import type { ImageKind } from '@openartifactsai/editor-kit/ask';
 import { createAsk, type AskDesk, type AskSubject } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { Desk, Hand } from './desk.ts';
-import { WHOLE, type Remarks } from './remarks.ts';
+import { ASKS, WHOLE, type Remarks } from './remarks.ts';
 import type { Point } from './sight.ts';
 
 export interface PictureAsk extends AskDesk<string> {
@@ -40,7 +40,7 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing }: Pic
     return { kind, name: comments.labelOf(anchor), anchor };
   };
   const ask = createAsk<string>({
-    comments, of, table: createAsks(IMAGE_ASKS), whole: WHOLE.whole,
+    comments, of, table: ASKS, whole: WHOLE.whole,
     now() {
       const { picked, area } = desk.hand.get();
       const place = area ? remarks.placeOf({ area }) : picked ? remarks.placeOf({ layer: picked.id, p: picked.p }) : null;
