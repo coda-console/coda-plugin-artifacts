@@ -103,7 +103,8 @@ export async function deskRound(seed, deskFor, steps = 220) {
       claim(asks.some((ask) => live(ask) && wants(ask, units)), `没人要的也做：${units}`);
       for (const unit of units) claim(!(known.has(unit) && store.has(known.get(unit))), `做过的又做：${unit}`);
       const mine = waiting.filter((ask) => wants(ask, units));
-      if (mine.length > 0 && mine.every((ask) => ask.last)) claim(!waiting.some((ask) => !ask.last && ask.n < freed[this.kind] && !wants(ask, units)), '卡片的抢在别的前面');
+      // 刚才派过、没收到的那件是重派，已经轮到了
+      if (missed[this.kind] === 0 && mine.length > 0 && mine.every((ask) => ask.last)) claim(!waiting.some((ask) => !ask.last && ask.n < freed[this.kind] && !wants(ask, units)), '卡片的抢在别的前面');
       starts++;
       const count = ++ran[this.kind];
       for (const ask of mine) {
