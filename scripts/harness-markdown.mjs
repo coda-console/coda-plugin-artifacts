@@ -18,13 +18,14 @@ import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
 import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
-import { unwritten } from '../vendor/open-artifacts/packages/markdown-editor/src/opening.ts';
+import { editorSource } from '../test/support/editor.mjs';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { focusTextChecks } from './harness-focus.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 
+const { unwritten } = await editorSource()('markdown-editor/src/opening');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
 const IOS = process.argv.includes('--ios');
