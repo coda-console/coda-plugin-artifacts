@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import * as plugin from '../plugin/main.mjs';
@@ -49,6 +49,14 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
     list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '开了几页的会话', archived: false } }],
     handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
     stream: async () => ({ dispose: () => {} }),
+    // 图片的算图进程是真的。
+    async spawn(command, args = [], options = {}) {
+      const child = spawn(command, args, { cwd: options.cwd ?? PLUGIN, env: { ...process.env, ...options.env }, stdio: 'pipe' });
+      const exited = new Promise((done) => child.once('close', (code, signal) => done({ code, signal })));
+      await new Promise((done, fail) => child.once('spawn', done).once('error', fail));
+      child.stdin.on('error', () => {});
+      return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
+    },
     replace: async () => {},
     error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
     watch: (...args) => turns.watch(...args),

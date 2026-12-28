@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：图片也能同时开着几份
+
+换到别的文件再回来、页面被丢掉重来，图片还是那个位置、那么大，看着旧版本的还是那一版；只是整张放着的不算停在哪。换走时把画布、解好的像素、加给页面的字体都放掉，来回换几张大图不越攒越多。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/camera.ts` | `stays()`、`put()`：停在哪说的是内容那一块正中对着画布上的哪一点，和浮着的东西压住多少无关；停回去以后外框再摆、窗口再变都照它重摆，人动了画面才放开。 |
+| `image-editor/src/{focus,main,old-version}.ts` | 停在哪交给宿主记着（`focus.watch` 的第二个函数），再打开时用 `focus.stayed()`；旧版本先读出来再算到了，读不出来就留在现在。 |
+| `image-editor/src/{stage,pieces,thumbs,fonts}.ts` | 停下时画布缩成零、像素当场放手、加的字体拿掉。 |
+
 ## 2026-12-29：「请助手做」跟上「当场开始」
 
 从卡片交出去，和批注气泡里交走同一条路、说同样的话：等着时写「正在交给它…」；没听到回音的那条留着，写明再试一次不会多出一条；会话归档了收回来，写明换一个。

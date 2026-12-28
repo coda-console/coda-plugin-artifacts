@@ -6,6 +6,7 @@
 // 截图在 .cache/harness-several/，没过的叫 fail-….png。
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
+import { picture } from '../test/support/image-fake.mjs';
 import { samplePage } from './html-sample.mjs';
 import { createRig, sleep, until } from './several-rig.mjs';
 
@@ -13,6 +14,8 @@ const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7) ?? 
 const PHONES = process.argv.includes('--mac') ? [false] : process.argv.includes('--ios') ? [true] : [false, true];
 const BOARD = await readFile(new URL('../plugin/fixtures/sample.board.json', import.meta.url), 'utf8');
 const long = (name, last = '') => `# ${name}\n\n${Array.from({ length: 120 }, (_, i) => `第 ${i} 段，${name}里说一点事情，凑够一行的长度，再长一点。\n`).join('\n')}${last}`;
+const PHOTO = picture(900, 600);
+const DESK = 'window.__codaArtifacts.desk';
 const near = (a, b, by) => Math.abs(a - b) <= by;
 
 /** 滚一下、放大一下：真的滚轮；手机上滚轮也管用，这里只考停在哪，不考手势。 */
@@ -59,6 +62,17 @@ const KINDS = {
     ready: (p) => until('网页在跑', async () => (await p.ev('window.__codaArtifacts.desk?.page?.state?.()'))?.how === 'running', 25_000),
     edit: (rig) => rig.agent('丙.html', '离城一个小时', '离城半个小时'),
     old: async (p) => (await p.inside('document.body.innerText')).includes('离城一个小时'),
+  },
+  图片: {
+    file: '丁.png', text: PHOTO, by: 1.5,
+    async move(p) {
+      for (let i = 0; i < 4; i += 1) await wheel(p, -120, { modifiers: 4 });
+      await wheel(p, 160);
+    },
+    at: (p) => p.ev(`(() => { const r = document.querySelector('.im-paper')?.getBoundingClientRect(); return r && r.width > 0 && [r.width, r.x, r.y]; })()`),
+    ready: (p) => until('图画好了', () => p.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000),
+    edit: async (rig) => assert.ok((await rig.artifact('write', { file: '丁.png', writes: [{ op: 'set', path: 'layers/title', data: { kind: 'text', name: '标题', at: [450, 500], text: { t: '助手加的', size: 60, weight: 700, color: '#fff6e6', align: 'center', line: 1.2 } } }] })).written),
+    old: (p) => p.ev(`!${DESK}.docs().has('layers/title')`),
   },
 };
 const same = (kind, a, b) => Array.isArray(a) && Array.isArray(b) && a.every((one, i) => near(one, b[i], KINDS[kind].by));
@@ -125,7 +139,7 @@ for (const kind of Object.keys(KINDS)) {
     b.go(one.file);
     await until('换回来', async () => (await b.path()) === one.file && b.done());
     await one.ready(b);
-    if (kind === '网页') await stands(b, kind, next, '换回来停在原处');
+    if (['网页', '图片'].includes(kind)) await stands(b, kind, next, '换回来停在原处');
     else {
       const now = await still(b, kind);
       assert.ok(!same(kind, now, first), '换回来不在开头');
@@ -213,7 +227,7 @@ step('位置：断着网滚走，断久了再连上，马上被丢掉，回来�
 });
 
 /** 各种格式里指哪一处：在人停着的地方看不见的。 */
-const SPOT = { 文档: '第 90 段', 白板: 'e8', 网页: '离城一个小时' };
+const SPOT = { 文档: '第 90 段', 白板: 'e8', 网页: '离城一个小时', 图片: 'title' };
 
 step('名单：窗口矮、那一层要滚，滚下去以后来了个小点，不跳回顶上', async (rig, phone) => {
   await files(rig);
@@ -240,9 +254,11 @@ step('名单：窗口矮、那一层要滚，滚下去以后来了个小点，�
 
 for (const kind of Object.keys(KINDS)) {
   const one = KINDS[kind];
-  const others = Object.values(KINDS).filter((other) => other !== one).map((other) => other.file);
+  const all = Object.values(KINDS), from = all.indexOf(one);
+  const others = [1, 2].map((n) => all[(from + n) % all.length].file); // 轮着来：每种都当过别的那一份
   step(`名单：${kind}和另外两份开着，来回换停在原处；助手指着没在眼前的亮小点，点过去看得到；去掉`, async (rig, phone) => {
     await files(rig);
+    if (kind === '图片') await one.edit(rig); // 指的是一层：先有这一层
     const tag = `${kind}-${phone ? 'ios' : 'mac'}`;
     const a = await rig.open(one.file, { phone });
     await at(a, one.file);
@@ -259,7 +275,7 @@ for (const kind of Object.keys(KINDS)) {
     await a.shot(`名单-${tag}`);
     assert.ok((await a.each(`${LAYER} .cc-opened button`, '(node) => { const r = node.getBoundingClientRect(); return [r.width, r.height]; }')).every(([w, h]) => w >= (phone ? 44 : 24) && h >= (phone ? 44 : 24)), '每颗都够大');
     await turn(a, one.file);
-    if (kind === '网页') await stands(a, kind, was, '换回来停在原处');
+    if (['网页', '图片'].includes(kind)) await stands(a, kind, was, '换回来停在原处');
     else assert.ok(near((await still(a, kind))[0], was[0], kind === '文档' ? 1 : one.by), `换回来还在那儿：${JSON.stringify([was, await one.at(a)])}`);
     assert.equal((await a.each(LAYER)).length, 0, '点过就收起');
     // 指着没在眼前的
@@ -272,6 +288,7 @@ for (const kind of Object.keys(KINDS)) {
     await a.shot(`小点-${tag}`);
     await turn(a, one.file);
     await until('亮着、看得见', () => lit(a), 15_000);
+    if (kind === '图片') assert.ok(!same(kind, await still(a, kind), was), '到指着的那一处，不回上次停的地方');
     await a.shot(`点过去-${tag}`);
     await until('点灭了', async () => !await nameDot(a));
     assert.deepEqual(await listed(a), [`${one.file} ←`, ...others]);

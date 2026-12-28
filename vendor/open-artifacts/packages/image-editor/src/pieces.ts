@@ -159,7 +159,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       const answer = await layers.made({ do: 'tiles', n, slot: `${layers.page}-tiles-${n}`, src, tiles: next }, { signal });
       await Promise.all(('tiles' in answer ? answer.tiles : []).map(async ({ tile, key }) => {
         const { w, h, data } = await decodePng(await layers.bytes(key, { signal }));
-        if (src !== picture.src) return;
+        if (src !== picture.src || signal.aborted) return;
         if (!tiles.has(n)) tiles.set(n, new Map());
         tiles.get(n)!.set(tileKey(tile), { w, h, at: [tile[0] * TILE, tile[1] * TILE], data });
         trim();
@@ -219,6 +219,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     try {
       const made = await layers.made(isText(layer) ? { do: 'text', n, slot, src, text: layer.text!, glow: layer.glow ?? null } : { do: 'scale', n, slot, src, px: layer.px!, size: layer.size! }, { signal }) as MadeOne;
       const block: PixelBlock = { w: made.w, h: made.h, at: made.at ?? [0, 0], data: await inflate(await layers.bytes(made.key, { signal })), ...(made.glow ? { glow: made.glow } : {}) };
+      if (signal.aborted) return;
       if (!own.has(id)) own.set(id, new Map());
       const mine = own.get(id)!;
       // 换了样以后头一份到了：别档的旧样子不留了。
@@ -305,6 +306,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     stop() {
       halt.abort();
       for (const timer of later) clearTimeout(timer);
+      // 解好的像素当场放手，不等谁把这一份也放了。
+      for (const kept of [tiles, own, asking, wanted, colors]) kept.clear();
     },
   };
 }

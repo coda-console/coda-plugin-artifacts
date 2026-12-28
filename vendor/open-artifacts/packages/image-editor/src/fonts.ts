@@ -16,6 +16,8 @@ export function widthOf(text: { t: string; weight: number; size: number }): numb
 export interface Fonts {
   /** 这些字要用。都有了回答 `false`；还要取的回答 `true`，取到了告诉一声。 */
   need(text: string): boolean;
+  /** 加给页面的几块拿掉：页面还在，不拿掉就一直占着。 */
+  stop(): void;
 }
 
 export function createFonts(layers: Pick<LayersCapability, 'font'>, arrived: () => void): Fonts {
@@ -23,6 +25,8 @@ export function createFonts(layers: Pick<LayersCapability, 'font'>, arrived: () 
   let slices: Slice[] | null = null;
   let asking: Promise<void> | null = null;
   const wanted = new Set<string>();
+  const added = new Set<FontFace>();
+  let stopped = false;
 
   async function start(): Promise<void> {
     const css = new TextDecoder().decode(await layers.font('index.css'));
@@ -40,7 +44,10 @@ export function createFonts(layers: Pick<LayersCapability, 'font'>, arrived: () 
       const face = new FontFace(FAMILY, (await layers.font(slice.file)).buffer as ArrayBuffer, {
         weight: '100 900', unicodeRange: slice.ranges.map(([from, to]) => `U+${from.toString(16)}-${to.toString(16)}`).join(),
       });
-      document.fonts.add(await face.load());
+      await face.load();
+      if (stopped) return;
+      document.fonts.add(face);
+      added.add(face);
       arrived();
     } catch {
       slice.asked = false; // 下回用到再试
@@ -61,8 +68,13 @@ export function createFonts(layers: Pick<LayersCapability, 'font'>, arrived: () 
     need(text) {
       for (const char of text) wanted.add(char);
       if (slices) return look();
-      asking ??= start().then(() => void look(), () => void (asking = null));
+      asking ??= start().then(() => void (stopped || look()), () => void (asking = null));
       return true;
+    },
+    stop() {
+      stopped = true;
+      for (const face of added) document.fonts.delete(face);
+      added.clear();
     },
   };
 }

@@ -18,8 +18,13 @@ function firstWords(data: Uint8Array | Uint8ClampedArray, w: number, [left, top,
   return most;
 }
 
-/** 回答这一层的小图；像素还没到是 `null`。没变的给同一张。 */
-export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): (docs: PictureDocs, layer: Layer) => HTMLCanvasElement | null {
+export interface Thumbs {
+  /** 这一层的小图；像素还没到是 `null`。没变的给同一张。 */
+  of(docs: PictureDocs, layer: Layer): HTMLCanvasElement | null;
+  stop(): void;
+}
+
+export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): Thumbs {
   const kept = new Map<string, HTMLCanvasElement>();
   /** 一张小画布。`data` 是照文件自己的数合成的像素，和舞台一样换成屏幕认得的再贴。 */
   const sheet = (w: number, h: number, data?: Uint8Array | Uint8ClampedArray): HTMLCanvasElement => {
@@ -98,7 +103,7 @@ export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): (docs: 
     g.drawImage(sheet(w, h, data), left, top, wide, tall, (SIDE - wide * k) / 2, (SIDE - tall * k) / 2, wide * k, tall * k);
     return node;
   }
-  return (docs, layer) => {
+  const of = (docs: PictureDocs, layer: Layer): HTMLCanvasElement | null => {
     const base = docs.get('canvas') as PictureCanvas;
     const held = pieces.held(layer);
     const key = JSON.stringify(layer.kind === 'photo' ? base.src : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area?.points, layer.area && base.src] : [held?.key, held?.block.w]);
@@ -109,5 +114,12 @@ export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): (docs: 
       kept.set(key, node);
     }
     return kept.get(key)!;
+  };
+  return {
+    of,
+    stop() {
+      for (const one of kept.values()) one.width = one.height = 0;
+      kept.clear();
+    },
   };
 }

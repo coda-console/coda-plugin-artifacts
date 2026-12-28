@@ -110,7 +110,7 @@ for (const [title, late] of [['先到颜色、后到原图', 'tiles'], ['先到�
   test(`Adobe RGB 的图画到屏幕上是换过的；没到齐之前什么都不画（${title}）`, async (t) => {
     const { shut, open } = gate();
     const { page, flat, layers } = await pageOf(t, { space: 'other', icc: ADOBE }, (body) => (body.do === late ? shut : null));
-    const thumb = createThumbs(layers.code, page.pieces);
+    const { of: thumb } = createThumbs(layers.code, page.pieces);
     const photo = () => thumb(layers.docs(), { id: 'photo', ...layers.docs().get('layers/photo') });
     // 先到的那一样确实到了，还等着的那一样确实没到，再看。
     const come = () => [Boolean(page.pieces.color()), page.pieces.has(1, [0, 0])];

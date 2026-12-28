@@ -373,6 +373,11 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
       stopped = true;
       cancelAnimationFrame(frame);
       offCamera();
+      // 画布占的内存浏览器不一定当场收：来回换几张大图会越攒越多，自己缩成零。
+      for (const level of levels.values()) for (const { image, next } of level.values()) for (const one of [image, next]) if (one) one.width = one.height = 0;
+      canvas.width = canvas.height = 0;
+      for (const kept of [levels, scenes, parts]) kept.clear();
+      docs = picture = null;
     },
   };
 }
