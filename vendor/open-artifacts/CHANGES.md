@@ -8,6 +8,17 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：开着的几份列在名字那一层，没在眼前的有要看的就亮个点
+
+一页里可以开着几份，来回换。哪几份、哪份该亮点都是宿主说的，这里只画；只开着一份时不列。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount,styles,icons}.ts` | `FileFacts` 多三样可选的：`opened`、`off`、`news`。名字那一层最上面列「开着的几份」，每行右边一颗 ×；名字旁、收起时的细条上亮小点。 |
+| `editor-kit/src/focus/pointed.ts`、`runtime/src/capabilities.ts` | 助手指着的那份没在眼前、人看见点才换过来的（`focus.brought`）：头一次画出来时看不见就带他过去。别的时候照旧不挪画面。 |
+
 ## 2026-12-28：页面重来、换走再换回来，停在原来那里
 
 编辑器多交一样「停在哪、怎么看」：文档是第几行、预览还是编辑，白板是画面正中那一点和缩放，网页是画面正中那一列里最矮的一样，都带上正看着的旧版本。宿主按画面记着、不认识内容，打开时还回来。都不写像素：屏幕可能换了大小。点着某一处进来的不还，听那一处的。

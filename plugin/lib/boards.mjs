@@ -1,7 +1,7 @@
 // 视图入口和外壳用的服务（host.serve 的 boards 服务，视图里是 coda-view://service/boards/…），见 docs/module-api.md 第 9 节：
 //   POST /files、/thumbs、/new、/adopt                     「全部文件」这一页的四条：分段列、搜索、缩略图、新建、另存（home.mjs）
 //   POST /lost      { session } → { files, total }；POST /back { session, id, rename? } → { path } 或 { taken } 或 { expired }  没提交就归档的，放回来（lost.mjs）
-//   POST /recent    { session, id? } → { files: [{ path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个和已经不在的；标题和 /files 里的一样
+//   POST /recent    { session, id?, opened? } → { files: [{ path, title }], opened: [{ id, path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个、名单里的几份（opened，编号）和已经不在的；标题和 /files 里的一样，名单里的也一并说
 //   POST /link      { session, path, from? } → { path, absolute, format }  页面上点了指向文件的链接：在不在、在不在能打开的目录里、有没有打得开它的格式（files.mjs 的 linkedFile）
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
 //   POST /enter     { session, by, page?, on, opening?, asked?, alone? } → { page, again, files: [{ id, name, at, spot? }], current }   一页问自己是哪个画面，怎么认见 screens.mjs；name 是对外的名字，会话现在照它打开的不是这一份为 null
@@ -19,7 +19,7 @@ import { BufferError } from './errors.mjs';
 import { confine, fileDir, linkedFile, nameOf, reaches, readMeta, rootsOf, sha256, workspaceOf, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { createHome } from './home.mjs';
-import { enter, keep, old, viewsOf, whoOf } from './screens.mjs';
+import { enter, keep, MOST, old, viewsOf, whoOf } from './screens.mjs';
 import { failure, json, readBody } from './service.mjs';
 
 const SAMPLE_NAME = 'sample.board.json';
@@ -28,11 +28,11 @@ const RECENT = 3;
 
 /**
  * 这个工作目录里在这里打开过、改过的文件，最后动过的在前，最多 `limit` 个。依据是登记（files/<编号>/meta.json）和它的写入时间：
- * 每次打开、每次写回都重写它。不含 `except`（现在开着的那个）、已经不在的、格式认不得的、界面里还打不开的（没有 home）。回答 [{ path, mtime, size }]。
+ * 每次打开、每次写回都重写它。不含 `except`（现在开着的几个）、已经不在的、格式认不得的、界面里还打不开的（没有 home）。回答 [{ path, mtime, size }]。
  */
-export async function recentFiles(state, checkout, { except, limit = RECENT } = {}) {
+export async function recentFiles(state, checkout, { except = [], limit = RECENT } = {}) {
   const ids = await readdir(join(state, 'files')).catch(() => []);
-  const seen = await Promise.all(ids.filter((id) => id !== except).map(async (id) => {
+  const seen = await Promise.all(ids.filter((id) => !except.includes(id)).map(async (id) => {
     try {
       const meta = await readMeta(state, id);
       if (meta.checkout !== checkout || meta.place === 'uploads') return null; // 别的会话拿这个目录当上传目录时登记的，这里另有一份
@@ -177,8 +177,22 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       if (!lost) throw new BufferError('not_found', '没有这个地址');
       return lost.putBack({ session, id, rename: rename === true });
     },
-    async '/recent'({ id }, checkout) {
-      return { files: await home.named(checkout, await recentFiles(state, checkout, { except: id })) };
+    async '/recent'({ id, opened, session }, checkout) {
+      const ids = (Array.isArray(opened) ? opened : []).filter((one) => typeof one === 'string').slice(0, MOST);
+      const roots = await rootsOf(host, session);
+      const listed = await Promise.all(ids.map(async (one) => {
+        try {
+          const meta = await readMeta(state, one);
+          if (!reaches(roots, meta)) return null;
+          await confine(meta);
+          const { mtimeMs: mtime, size } = await stat(join(meta.checkout, meta.path));
+          const [{ title }] = await home.named(meta.checkout, [{ path: meta.path, mtime, size }]);
+          return { id: one, path: nameOf(meta), title };
+        } catch {
+          return null; // 不在了、读不出：页面照名字列
+        }
+      }));
+      return { files: await home.named(checkout, await recentFiles(state, checkout, { except: [id, ...ids] })), opened: listed.filter(Boolean) };
     },
     async '/sample'(_, checkout) {
       try {

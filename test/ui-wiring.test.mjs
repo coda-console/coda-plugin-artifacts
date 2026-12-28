@@ -945,3 +945,28 @@ test('iPhone 指着时按「收起」：随后放下不把四角叫回来；划�
   assert.equal(p.chrome.state.get().away, false);
   p.chrome.destroy();
 });
+
+test('开着的几份列在名字那一层最上面：点一份换过去，× 从名单里去掉，眼前这份只收层；有要看的名字旁亮点', () => {
+  const calls = [];
+  const row = (id, more = {}) => ({ id, name: `名${id}`, path: `${id}.md`, icon: 'M1 1h2', ...more });
+  const facts = { name: '名a', path: 'a.md', recent: [{ name: '别的', path: 'z.md' }], open: (path) => calls.push(['open', path]), off: (id) => calls.push(['off', id]), browse() {}, news: true, opened: [row('a', { here: true }), row('b', { dot: true })] };
+  const { chrome, page } = chromePage(false, 'canvas', facts);
+  const name = page.all.find((e) => e.attributes['data-opens'] === 'name');
+  const dots = () => page.all.filter((e) => e.className === 'cc-dot' && !e.hidden).length;
+  assert.equal(dots(), 1);
+  name.click();
+  assert.equal(dots(), 2);
+  const layer = page.all.find((e) => e.dataset?.layer === 'name');
+  assert.equal(layer.children[0].textContent, '开着的几份');
+  const of = (id, path) => page.all.find((e) => e.attributes['data-id'] === id && e.attributes['data-path'] === path);
+  assert.equal(of('off', 'b.md').attributes['aria-label'], '从名单里去掉「名b」');
+  assert.equal(of('opened', 'a.md').attributes['aria-current'], 'true');
+  of('off', 'b.md').click();
+  assert.equal(chrome.state.get().layer, 'name', '去掉以后层还开着');
+  of('opened', 'a.md').click();
+  assert.equal(chrome.state.get().layer, null);
+  name.click();
+  of('opened', 'b.md').click();
+  assert.deepEqual(calls, [['off', 'b'], ['open', 'b.md']]);
+  chrome.destroy();
+});

@@ -126,12 +126,12 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
       const room = rooms.get(session);
       if (room?.touched || room?.known) change(room, { opening, asked: asked || null });
     },
-    /** 从名单里去掉一份。 */
-    remove(session, id) {
+    /** 从名单里去掉一份。去掉的是眼前那份时，`next` 是要换到的那一份（编号），没有就回首页。 */
+    remove(session, id, next = null) {
       const room = rooms.get(session);
       if (!room) return;
       room.gone.add(id);
-      change(room, { files: room.files.filter((one) => one.id !== id), ...(room.current === id ? { current: null } : {}) });
+      change(room, { files: room.files.filter((one) => one.id !== id), ...(room.current === id ? { current: next } : {}) });
     },
     /** 去掉 `id` 以后该换到哪一份：它后面那份，没有就前面那份，都没有为 null。 */
     beside(session, id) {

@@ -12,7 +12,7 @@ import { createScreen } from '../plugin/view/host/screen.mjs';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
 import { mockCoda, readJson, request, SAMPLE, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
-import { FILES, model, walk } from './support/screen-world.mjs';
+import { FILES, model, walk, walkTabs } from './support/screen-world.mjs';
 
 const S = 's1';
 const lastFile = (state) => join(state, 'last', `${sha256(S).slice(0, 24)}.json`);
@@ -395,7 +395,7 @@ async function product(seed, { hasOpening = true, alone = false, rough = false }
   return {
     async load(d) {
       const { tab } = d;
-      const key = alone ? 'tab' : String(tab.args);
+      const key = String(tab.args);
       const slot = { get state() { return d.slots.get(key) ?? null; }, set state(value) { d.slots.set(key, value); } };
       const { screen, settled } = pageOn(env, { on: d.on, slot, net, alone });
       let where = { session: S, opening: hasOpening ? tab.opening : undefined, asked: tab.args };
@@ -445,7 +445,6 @@ async function product(seed, { hasOpening = true, alone = false, rough = false }
 const SHAPES = {
   'Mac 和 iPhone': { devices: [{ on: 'mac' }, { on: 'ios' }] },
   '没有打开编号的旧客户端': { devices: [{ on: 'mac' }, { on: 'ios' }], hasOpening: false },
-  '按标签分了格的': { devices: [{ on: 'mac' }, { on: 'ios' }], alone: true },
 };
 /** 几十颗一起跑，回答出错的几颗。 */
 async function sweep(count, run) {
@@ -474,3 +473,14 @@ for (const [name, shape] of Object.entries(SHAPES)) {
     });
   }
 }
+
+for (const rough of [false, true]) {
+  test(`一份文件一个标签以后，随机地开、从页面里换、丢掉、关掉、重开 App${rough ? '；路上有丢的、晚到的，模块会重启' : ''}：每个标签就那一份、停在原处，空的一页停在首页`, async () => {
+    assert.deepEqual(await sweep(200, async (seed) => walkTabs(await product(seed, { alone: true, rough }), seed, SHAPES['Mac 和 iPhone'])), []);
+  });
+}
+
+test('一份文件一个标签以后还照现在的找法（找最近的、抄名单）：那一趟认得出来', async () => {
+  const bad = await sweep(30, async (seed) => walkTabs(await product(seed), seed, SHAPES['Mac 和 iPhone']));
+  assert.ok(bad.length > 25, `${bad.length} 颗`);
+});

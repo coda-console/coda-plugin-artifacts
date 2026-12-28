@@ -7,6 +7,7 @@ import { said } from './errors.mjs';
 import { filesPage } from './files-page.mjs';
 import { FORMATS, formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
+import { turnTo } from './turn-to.mjs';
 
 // 列出文件问了这么久还没回答，就写明已经等了多久。
 const SLOW_MS = 3000;
@@ -38,9 +39,10 @@ const wordsOf = (error) => error?.message ?? String(error);
 /**
  * 等用户选定并打开一个文件，回答 open(path) 的结果。`session`：当前会话，path 为 context 指定的文件；`last`：这个会话上次打开的文件（相对工作目录），没有为 null；
  * `switched`：path 是从另一个文件换过来的，打开途中页面上只写正在打开什么；`diagnose()`：打开诊断；
+ * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在「全部文件」最上面；
  * `forget()`：清掉「上次打开」（上次的文件打不开、而且不是暂时的问题时调用）；`step(id, run)`：startup.mjs 的步骤（不给就直接跑）。
  */
-export function chooseFile({ session, open, path, signal, last = null, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, step = (_, run) => run() }) {
+export function chooseFile({ session, open, path, signal, last = null, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, opened, screen, step = (_, run) => run() }) {
   const entry = document.getElementById('ca-entry');
   const hint = entry.querySelector('.ca-entry-hint');
   if (!session) {
@@ -113,7 +115,17 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
         sample: () => step('sample', () => ask('sample', {})),
         lost: () => ask('lost', {}),
         putBack: (body) => ask('back', body),
-        open: openFile,
+        opened: opened && {
+          rows: () => opened.rows(session),
+          off: (id) => screen.remove(session, id),
+          onChange: (run) => opened.onChange((of) => of === session && run()),
+          /** 画上了：问标题，隔一会儿问一次哪几份该亮点。 */
+          watch(until) {
+            opened.watch(session, until);
+            ask('recent', { opened: opened.ids(session) }, { signal: until }).then(({ opened: listed }) => until.aborted || opened.named(session, listed)).catch(() => {});
+          },
+        },
+        open: (path) => turnTo({ path }, () => openFile(path)),
         failed: (failure, retry) => page?.say(`列不出文件：${wordsOf(failure)}`, { label: '再试一次', run: retry }),
       });
       if (fault) page.complain(fault);

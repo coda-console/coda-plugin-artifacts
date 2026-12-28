@@ -14,7 +14,7 @@
 // 早就不在了的那一页，路上晚到的一报也只是听到 taken（没有人听），所以不会凭空多出一个画面。
 // 打开的编号和文件都和记着的一样，就是重来（again），听记着的；不一样是人刚点的，听这一次带的文件。
 // 从「打开…」进来的编号总是 0：分不出是人关掉再开，还是被系统收掉，都当重来，回到原来那一份。
-// 宿主按标签分格以后（alone），只认那一格里的编号，不找别的，也不抄名单。
+// 宿主按标签分格以后（alone），只认那一格里的编号，不找别的，也不抄名单；没带文件的就停在首页。
 // 都没有：头一次在这种设备上开，抄一份各个画面合起来的名单当自己的，之后各管各的。
 //
 // 旧版插件的页面当一个画面（编号 old，不知道在哪种设备上），一份文件里没有 views 的也是它：旧版写的。
@@ -90,7 +90,7 @@ export function enter(views, who, now) {
   }
   const view = { ...found, page: found.page === OLD ? newPage() : found.page, by, on, n: found.by === by ? found.n : 0, at: now };
   // 没有打开编号的旧客户端：带着文件的分不出是不是人刚点的，听它带的。
-  const again = match(found) && (opening !== null || asked === null);
+  const again = match(found) && (opening !== null || asked === null) && !(alone && asked === null);
   return { views: put(views.filter((one) => one !== found), view, now), view, again };
 }
 

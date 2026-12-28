@@ -8,7 +8,7 @@ export const FILES = ['a.md', 'b.md', 'c.md', 'd.md', 'e.md'];
  * 模型：一种设备上的那个标签就是一个画面。`how`：'mine' 是定下的写法；'spec' 是照字面的第一版（不问设备、查有没有活着的）；'last' 是从前的，一个会话只记最后一份。
  * 三种都用来核对这套断言：后两种要红。
  */
-export function model(how, { hasOpening = true, alone = false } = {}) {
+export function model(how, { hasOpening = true } = {}) {
   let clock = 0;
   let ids = 0;
   let holders = 0;
@@ -24,7 +24,7 @@ export function model(how, { hasOpening = true, alone = false } = {}) {
   return {
     load(d) {
       const { tab } = d;
-      const key = alone ? 'tab' : String(tab.args);
+      const key = String(tab.args);
       const opening = hasOpening ? tab.opening : null;
       const all = [...views.values()];
       const slot = views.get(d.slots.get(key));
@@ -85,9 +85,9 @@ export function model(how, { hasOpening = true, alone = false } = {}) {
         if (was && [...alive].some((one) => one !== page && one.id === was.id)) was = undefined;
       } else {
         const here = all.filter((view) => view.on === d.on).sort((a, b) => b.at - a.at);
-        was = (slot && (alone || same(slot)) ? slot : undefined) ?? (alone ? undefined : (opening ? here.find(same) : undefined) ?? here[0]);
+        was = (slot && same(slot) ? slot : undefined) ?? (opening ? here.find(same) : undefined) ?? here[0];
       }
-      Object.assign(page, { id: was?.id ?? (ids += 1), files: was ? copy(was.files) : how === 'mine' && !alone ? union() : [], current: was?.current ?? null });
+      Object.assign(page, { id: was?.id ?? (ids += 1), files: was ? copy(was.files) : how === 'mine' ? union() : [], current: was?.current ?? null });
       d.slots.set(key, page.id);
       if (was) was.by = page.by;
       const again = was && same(was) && (opening !== null || tab.args === null);
@@ -103,7 +103,7 @@ export function model(how, { hasOpening = true, alone = false } = {}) {
  * 走一趟。`worlds`：几个一起走（头一个用来挑下一步，后面的每一步都要和它一样）；`devices`：[{ on }]；`late(world)`：丢掉的那一下，原来那页是不是还没拆完。
  * 回答不对的几处。
  */
-export async function walk(worlds, seed, { devices, hasOpening = true, alone = false, steps = 60 }) {
+export async function walk(worlds, seed, { devices, hasOpening = true, steps = 60 }) {
   const { next, int, pick } = random(seed);
   const bad = [];
   const sets = worlds.map(() => devices.map((one) => ({ ...one, count: 0, slots: new Map(), tab: null, page: null })));
@@ -153,7 +153,7 @@ export async function walk(worlds, seed, { devices, hasOpening = true, alone = f
         if (!chosen) continue;
         await p.off(chosen);
       } else if (act === 'drop' || act === 'restart') {
-        if (act === 'restart' && !alone) d.slots.clear();
+        if (act === 'restart') d.slots.clear();
         await drop(load);
         const after = d.page.list();
         // 没有打开编号的旧客户端带着文件重来，分不出是不是人刚点的：照它带的。
@@ -167,12 +167,9 @@ export async function walk(worlds, seed, { devices, hasOpening = true, alone = f
       } else if (act === 'close') {
         d.page = null;
         d.tab = null;
-        if (alone) d.slots.clear(); // 关掉的标签，它那一格也没了
         await drop(() => open(null));
-        if (!alone) {
-          const after = kept('关掉再开，少了');
-          if (after.some((one) => !before.includes(one))) say(step, '去掉过的又回来了', { w, before, after });
-        }
+        const after = kept('关掉再开，少了');
+        if (after.some((one) => !before.includes(one))) say(step, '去掉过的又回来了', { w, before, after });
       }
       if (new Set(d.page.list()).size !== d.page.list().length) say(step, '同一份列了两次', { w });
       seen.push([w, JSON.stringify([d.page.list(), d.page.current, d.page.places()])]);
@@ -181,4 +178,63 @@ export async function walk(worlds, seed, { devices, hasOpening = true, alone = f
     if (bad.length > 0) break;
   }
   return bad;
+}
+
+/**
+ * 宿主一份文件给一个标签以后：替视图存的一格按会话加文件分，没带文件的另一格；开另一份是新载入的一页，开着的那份再点一次是原来那页收到新参数；
+ * 空的一页正在眼前时，新开的文件占它的位置（也是新载入的）。App 重开，标签和格子都没了。
+ * `world.load(d)` 同上，`d` 是一个标签 { on, tab, slots }。每一步都查：每个标签就那一份、停在原处，空的一页停在首页，谁也不带进别人的。
+ */
+export async function walkTabs(world, seed, { devices, steps = 40 }) {
+  const { next, int, pick } = random(seed);
+  const sets = devices.map(({ on }) => ({ on, count: 0, slots: new Map(), tabs: [], front: null }));
+  for (let step = 0; step < steps; step += 1) {
+    const d = sets[int(sets.length)];
+    const act = pick(['chat', 'chat', 'chat', 'in', 'in', 'empty', 'drop', 'drop', 'close', 'look', 'look', 'look', ...(step % 13 === 12 ? ['restart', 'restart', 'restart'] : [])]);
+    const [file, luck] = [pick(FILES), next()];
+    /** 载入一页；原来那页（有的话）先拆完，或新的先开起来。 */
+    const load = async (one, before) => {
+      if (luck < 0.5) await before?.die();
+      one.page = await world.load(one);
+      if (luck >= 0.5) await before?.die();
+    };
+    const open = async (args) => {
+      const there = d.tabs.find((one) => one.tab.args === args);
+      if (there) {
+        d.front = there;
+        there.tab.opening = args === null ? 0 : (d.count += 1);
+        if (args !== null) await there.page.click(args, there.tab.opening);
+        return;
+      }
+      const one = { on: d.on, slots: d.slots, tab: { args, opening: args === null ? 0 : (d.count += 1) } };
+      const empty = d.front?.tab.args === null ? d.front : null;
+      if (empty) d.tabs.splice(d.tabs.indexOf(empty), 1, one);
+      else d.tabs.push(one);
+      await load(one, empty?.page);
+      one.place = d.slots.places?.get(args);
+      d.front = one;
+    };
+    if (act === 'chat') await open(file);
+    else if (!d.front) continue;
+    else if (act === 'in') await open(file); // 页面里换文件也是请宿主开
+    else if (act === 'empty') await open(null);
+    else if (act === 'drop') await load(d.front, d.front.page);
+    else if (act === 'look' && d.front.tab.args !== null) {
+      d.front.place = step;
+      (d.slots.places ??= new Map()).set(d.front.tab.args, step);
+      await d.front.page.look(step);
+    } else if (act === 'close') {
+      const [gone] = d.tabs.splice(d.tabs.indexOf(d.front), 1);
+      await gone.page.die();
+      d.front = d.tabs.at(-1) ?? null;
+    } else if (act === 'restart') {
+      for (const one of d.tabs) await one.page.die();
+      Object.assign(d, { slots: new Map(), tabs: [], front: null });
+    }
+    for (const { on, tabs } of sets) for (const { tab: { args }, place, page } of tabs) {
+      const [now, want] = [[page.current ?? null, page.list(), page.places()], args === null ? [null, [], []] : [args, [args], [`${args}${place ?? ''}`]]];
+      if (JSON.stringify(now) !== JSON.stringify(want)) return [{ n: step, act, on, now, want }];
+    }
+  }
+  return [];
 }

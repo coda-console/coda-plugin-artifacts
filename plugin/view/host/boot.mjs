@@ -14,6 +14,7 @@ import { tuckedStore } from './tucked.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
 import { said } from './errors.mjs';
 import { formatFor } from './formats/index.mjs';
+import { createOpened } from './opened.mjs';
 import { pageOrder } from './reload.mjs';
 import { asError } from './report-words.mjs';
 import { installRuntime } from './runtime.mjs';
@@ -23,6 +24,7 @@ import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
 import { deadline, startup } from './startup.mjs';
 import { createTrail } from './trail.mjs';
+import { oneFile } from './turn-to.mjs';
 import { showUnsent } from './unsent-bar.mjs';
 import { unsent, watchLeaving } from './unsent.mjs';
 
@@ -51,7 +53,8 @@ const editorMounted = (signal) => new Promise((done) => {
 // 冻结的运行时只安装一次。use() 每次取当前命名空间，旧编辑器拿到的对象始终绑定旧文件。
 const runtime = {};
 const template = document.body.cloneNode(true);
-const screen = createScreen({ cell: unsent.page, on: window.coda?.platform, order: pageOrder() });
+const screen = createScreen({ cell: unsent.page, on: window.coda?.platform, order: pageOrder(), alone: oneFile() });
+const opened = createOpened({ screen });
 watchLeaving(window.coda);
 
 // 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
@@ -106,7 +109,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
       trail.clear();
       declareBack();
     }
-    shell = await boot.step('shell', () => mountShell({ trace, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how), trail, nativeBack }));
+    shell = await boot.step('shell', () => mountShell({ trace, opened, screen, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how), trail, nativeBack }));
     if (!current()) return;
     shown = shell;
     setLeave(shell.switchTo);
@@ -133,7 +136,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
     let remembered;
     const asked = path;
     const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
-      session, path, signal, last, switched, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
+      session, path, signal, last, switched, opened, screen, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
       forget: async () => screen.remove(session, back.id),
       async open(path) {
@@ -152,9 +155,11 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
           signal.throwIfAborted();
           unsent.opened(meta.id, session); // 上次没交上的改动按会话和文件编号找
           const { id } = meta;
+          const brought = opened.dotted(session, id); // 看见点才换过来的：带到助手指的那一处，不回上次停的地方
           connected = await boot.step('snapshot', () => connectFile({
             id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
-            stayed: () => (arrival === undefined ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
+            opened: { others: () => opened.ids(session).filter((one) => one !== id), lit: (ids) => opened.lit(session, ids), onChange: opened.onChange }, brought,
+            stayed: () => (arrival === undefined && !brought ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));
           signal.throwIfAborted();
           unsent.arrived(meta.id); // 快照也取到了才算换过去：换文件时放一边的底这时定去留

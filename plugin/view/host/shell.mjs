@@ -27,6 +27,7 @@ import { createRecipients } from './recipients.mjs';
 import { inOrder } from './link.mjs';
 import { saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
+import { turnTo } from './turn-to.mjs';
 import { LIMITS_MS, slowText, stopText, waiting } from './startup.mjs';
 
 const MARKS = { pass: '✓', fail: '✗', info: 'ℹ', unverified: '?', skipped: '–' };
@@ -62,6 +63,7 @@ function renderChecks(list, checks) {
 
 /**
  * 装上外壳。`session`：这一页的会话；`go(target)`：当场换过去（boot.mjs 给的，见 entry.mjs 的 bindContexts）；
+ * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在左上那一层最上面；
  * `trail`：点链接换过来的那一串（trail.mjs）；`nativeBack`：返回由客户端画。回答：
  * - follow(path, fragment)、back(steps)：点链接换到另一个文件、退回去（back 没得退回答 false）；
  * - setFormat(format)：定了打开哪个文件、开始打开时给它的格式说明（formats/），名字、叫法、标题、冲突提示都从它问；没打开成、退回首页时给 null；
@@ -76,7 +78,7 @@ function renderChecks(list, checks) {
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
-export function mountShell({ trace, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
+export function mountShell({ trace, opened, screen, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
   const state = panel.querySelector('.ca-diag-state');
@@ -98,6 +100,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     const next = format.titleOf(event);
     if ((next === undefined && !event.turned) || !titleInOrder(event) || next === undefined) return;
     title = next;
+    opened.titled(fileId, title);
     name.textContent = format.nameOf(filename, title);
     publish();
   }
@@ -141,10 +144,16 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     reload.cancel();
     switching.to(target);
   };
-  const open = (path) => switchTo({ path });
+  const open = (path) => turnTo({ path }, switchTo);
+  /** 从名单里去掉一份。眼前这份的先换到它后面那份（没有就前面那份，都没有回首页），真换走了才去掉。 */
+  const off = (id) => {
+    if (id !== fileId) return screen.remove(session, id);
+    const next = screen.beside(session, id);
+    switchTo({ ...(next ? { path: next.name } : { home: true }), drop: () => screen.remove(session, id, next?.id) });
+  };
   const browse = () => switchTo({ home: true });
   // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）。
-  const follow = (path, fragment) => switchTo({ path, via: { kind: 'follow', from: { path: filename, name: format?.nameOf(filename, title) ?? filename }, fragment } });
+  const follow = (path, fragment) => turnTo({ path, via: { kind: 'follow', from: { path: filename, name: format?.nameOf(filename, title) ?? filename }, fragment } }, switchTo);
   const back = (steps) => {
     const to = trail?.back(steps);
     if (to) switchTo(to);
@@ -159,20 +168,25 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     const from = filename && !nativeBack ? trail?.top() : undefined;
     const waiting = carry?.row();
     const kept = forget?.row();
-    const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null, waiting ?? null, kept ?? null]);
+    const rows = filename ? opened.rows(session, fileId) : [];
+    const news = rows.some((one) => one.dot);
+    const key = JSON.stringify([rows, next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null, waiting ?? null, kept ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), recent, open, browse };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), ...(rows.length > 1 ? { opened: rows, off } : {}), ...(news ? { news } : {}), recent, open, browse };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
   let asking = 0;
+  let listed = ''; // 问的时候名单里是哪几份
   async function loadRecent() {
     if (!fileId) return;
+    listed = String(opened.ids(session));
     const mine = ++asking;
     try {
-      const { files } = await call('boards/recent', { session, id: fileId }, { signal });
+      const { files, opened: known } = await call('boards/recent', { session, id: fileId, opened: opened.ids(session) }, { signal });
       if (mine !== asking || signal.aborted) return;
+      opened.named(session, known);
       recent = files.flatMap(({ path, title }) => {
         const kind = formatFor(path);
         return kind?.home ? [{ path, name: kind.nameOf(path, title) }] : [];
@@ -182,6 +196,13 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
       // 列不出只是少几行，「全部文件」还在
     }
   }
+  // 名单变了：两段里不重复列同一份，最近改过的跟着重问。
+  signal.addEventListener('abort', opened.onChange((of) => {
+    if (of !== session || !fileId) return;
+    const now = String(opened.ids(session));
+    if (now !== listed) loadRecent();
+    publish();
+  }), { once: true });
   // 点在外框、提示条上的哪颗按钮：捕获阶段记，不管后面的处理走到哪。
   document.addEventListener('click', (event) => {
     const button = event.composedPath().find((node) => node?.matches?.('[data-opens], [data-id], [data-goto], [data-action]'));
@@ -251,6 +272,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
         const back = target.path && filename; // 打不开退回现在这个文件
         // 真要卸下了才放弃：这一下被新的选择取代、还留在原来的文件时，底要在。可能退回来的，底先放一边。
         if (loses) discard(fileId, { aside: Boolean(back) });
+        target.drop?.();
         go(back ? { ...target, fallback: back } : target);
       });
     },

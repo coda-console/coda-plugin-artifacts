@@ -149,6 +149,12 @@ export interface FileFacts {
   carry?: { text: string; go?(): void; busy?: boolean };
   /** 网页自己记住了东西：名字那一层里给一行「清掉」。`busy`：正在清，点不动。 */
   kept?: { go(): void; busy?: boolean };
+  /** 开着的几份（多于一份才给），照打开的先后，列在名字那一层的最上面：`icon` 是 24×24 的一条线，`here` 是眼前这份，`dot`：里面有要看的。点一份走 `open`。 */
+  opened?: readonly { id: string; name: string; path: string; icon: string; here?: true; dot?: true }[];
+  /** 从名单里去掉一份。 */
+  off?(id: string): void;
+  /** 没在眼前的那几份里有要看的：名字旁亮一个点。 */
+  news?: true;
   /** 点链接换过来的：名字前面放 ‹，回到原来那个。由客户端画返回的（iPhone）不给。 */
   back?: { name: string; go(): void };
 }

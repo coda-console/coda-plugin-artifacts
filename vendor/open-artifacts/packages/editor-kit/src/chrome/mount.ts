@@ -7,6 +7,7 @@ import type {
   Act, Assistant, BarItem, Block, BlockId, Bottom, Chrome, ChromeState, Groups, Layout, MountChrome, Near, Opener, PhoneMode, Rect, Review, Rows, Selection, Versions, Watched,
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
+import { iconElement } from './icons.ts';
 import {
   BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
@@ -228,6 +229,13 @@ export const mountChrome: MountChrome = (options) => {
   };
 
   // ---- 左上、右上 ----
+  /** 小点：没在眼前的那一份里有要看的。 */
+  function dot(): HTMLElement {
+    const node = el(doc, 'i', 'cc-dot');
+    node.setAttribute('role', 'img');
+    node.setAttribute('aria-label', '有更新');
+    return node;
+  }
   const name = button(doc, 'cc-b cc-t cc-name');
   name.setAttribute('data-opens', 'name');
   // 名字太长时中间省略：开头和末尾几个字都留着，全名在点开的那层里。
@@ -237,7 +245,8 @@ export const mountChrome: MountChrome = (options) => {
   nameText.append(lead, tail);
   const chevron = el(doc, 'span');
   face(chevron, 'chev', null);
-  name.append(nameText, chevron.firstElementChild!);
+  const nameDot = dot();
+  name.append(nameText, nameDot, chevron.firstElementChild!);
   const problem = el(doc, 'span', 'cc-problem');
   // 出事的那句话放不下时只露一截，点它在下面写全。
   const problemText = button(doc, 'cc-b cc-t cc-what');
@@ -280,6 +289,7 @@ export const mountChrome: MountChrome = (options) => {
     lead.textContent = letters.slice(0, letters.length - keep).join('');
     tail.textContent = letters.slice(letters.length - keep).join('');
     attr(name, 'title', facts.path);
+    nameDot.hidden = !facts.news;
     back.hidden = !facts.back;
     attr(back, 'title', facts.back ? `回到 ${facts.back.name}` : null);
     attr(back, 'aria-label', facts.back ? `回到 ${facts.back.name}` : null);
@@ -583,7 +593,7 @@ export const mountChrome: MountChrome = (options) => {
     // 底下那一条还在时，那一句摆在它上面。
     newsButton.classList.toggle('cc-over', !view.bar);
     strip.hidden = !view.strip || words !== null;
-    stripDot.hidden = total === 0;
+    stripDot.hidden = total === 0 && !file.get().news;
   }
 
   /** 左上给右边让位：名字中间省略，不叠上。右上让开了的时候，出来的那一句用得上整个宽。 */
@@ -910,7 +920,36 @@ export const mountChrome: MountChrome = (options) => {
     const at = layer.querySelector('.cc-versions')?.scrollTop ?? 0;
     const head = el(doc, 'div', 'cc-head');
     head.append(el(doc, 'b', undefined, facts.name), el(doc, 'small', undefined, facts.path));
-    const parts: HTMLElement[] = [head];
+    const parts: HTMLElement[] = [];
+    if (facts.opened?.length) {
+      parts.push(el(doc, 'h5', 'cc-section', '开着的几份'));
+      for (const one of facts.opened) {
+        const row = el(doc, 'div', 'cc-opened');
+        const go = button(doc, 'cc-b cc-t cc-recent');
+        go.setAttribute('data-goto', '');
+        go.setAttribute('data-id', 'opened');
+        go.setAttribute('data-path', one.path);
+        attr(go, 'title', one.path);
+        attr(go, 'aria-current', one.here ? 'true' : null);
+        go.append(iconElement(doc, { svg: `<path d="${one.icon}"/>` }), el(doc, 'span', 'cc-text', one.name));
+        if (one.dot) go.append(dot());
+        if (one.here) go.append(iconElement(doc, 'check'));
+        go.addEventListener('click', () => {
+          apply({ type: 'went', wide: layout.wide });
+          if (!one.here) file.get().open(one.path);
+        });
+        const off = button(doc, 'cc-b cc-off');
+        off.setAttribute('data-id', 'off');
+        off.setAttribute('data-path', one.path);
+        attr(off, 'title', '从名单里去掉');
+        attr(off, 'aria-label', `从名单里去掉「${one.name}」`);
+        face(off, 'close', null);
+        off.addEventListener('click', () => file.get().off?.(one.id));
+        row.append(go, off);
+        parts.push(row);
+      }
+    }
+    parts.push(head);
     if (versions && versions.rows.length) {
       parts.push(el(doc, 'h5', 'cc-section', '版本'));
       const list = el(doc, 'div', 'cc-versions');

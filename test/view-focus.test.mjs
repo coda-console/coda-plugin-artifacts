@@ -552,7 +552,7 @@ test('指着的只给一个会话时：页面取的时候说自己是哪个会�
   const shown = [];
   theirs.focus.capability.onChange(() => shown.push(theirs.focus.capability.point()?.say ?? null));
   const point = (session, say) => focus.point(env.id, { session, only: session, say, spots: [{ anchor: '#x', label: 'x', location: { ids: ['e3'] } }] });
-  const asked = () => theirs.calls.filter(({ method, path }) => method === 'GET' && path.endsWith('/focus?session=s2')).length;
+  const asked = () => theirs.calls.filter(({ method, path }) => method === 'GET' && path.includes('/focus?session=s2&')).length;
   const before = asked();
   assert.equal(point('s1', '看这里').length, 1);
   await waitFor(() => mine.focus.capability.point()?.say === '看这里');

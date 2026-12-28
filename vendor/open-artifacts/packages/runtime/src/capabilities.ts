@@ -1183,6 +1183,8 @@ export interface FocusCapability {
   stayed?(): JsonRecord | undefined;
   /** The places pointed at now. `say`: a short line, plain text. `from`: which session, when that needs saying. */
   point(): { id: string; session: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  /** Whether the person came to this file for the pointing `id` (its dot was on): take them to it. True once. */
+  brought?(id: string): boolean;
   /** Coda Artifacts: what agents are working on now; `onChange` also says when this changes. */
   work?(): readonly WorkMark[];
   onChange(listener: () => void): () => void;

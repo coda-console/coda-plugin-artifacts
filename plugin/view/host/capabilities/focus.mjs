@@ -10,6 +10,7 @@
 // - 页面藏起来、又露出来，当场报；重连以后重报一次（模块可能换过进程）。「多久没动」（idle）按这一页自己的钟量，这几种都不算动过。
 // - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
 // - 「停在哪、怎么看」（watch 的第二个函数）不报给模块的焦点：照同样的节奏、藏起来和换走的那一下（leave）各问一次，变了交给 `keepStay`，画面自己记着（screen.mjs）。这里不认识它写的是什么。
+// - 名单里别的几份（beside）跟着一起报：助手指着其中一份时，模块说得出「开着、没在眼前」。哪几份该亮点随指着的一起取，报成了再取才作数。
 // 报出去、取回来、把人收掉的告诉模块，各是一条「跟上」（keep-up.mjs）：没成自己再来，报的总是最新的，换了纪元路上的作废。
 // 晚到的旧的一次报告，模块按第几次（n）认出来，不算。
 //
@@ -50,9 +51,10 @@ const told = ({ seeing = null, selected = null, old = false, trying = null }, ve
 /**
  * `view`：这个画面的编号，和事件流带的是同一个；`link`：认纪元的那一处；`recipients`：会话叫什么从它的清单里找；`page`、`coda`、`limit`：测试注入。
  * `stayed()`：上次停在哪（只给编辑器一次）；`keepStay(stay)`：现在停在哪。
+ * `opened`：名单 { others()（别的几份的编号）, lit(ids)（该亮点的几份）, onChange(run) }；`brought`：人是看见这一份的点才换过来的，头一次取到的那一处带他过去。
  * 回答 { capability, take(event), leave(), close() }；`leave()` 要在编辑器卸下以前叫。
  */
-export function connectFocus({ id, view, session, link = createLink(), recipients, stayed = () => undefined, keepStay = () => {}, page = globalThis.document, coda = globalThis.window?.coda, limit = ATTEMPT_MS }) {
+export function connectFocus({ id, view, session, link = createLink(), recipients, stayed = () => undefined, keepStay = () => {}, opened = { others: () => [], lit() {}, onChange: () => () => {} }, brought = false, page = globalThis.document, coda = globalThis.window?.coda, limit = ATTEMPT_MS }) {
   const base = `files/files/${id}/focus`;
   const controller = new AbortController();
   const { signal } = controller;
@@ -112,11 +114,15 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       }
     });
   };
-  const report = () => ({ visible: visible(), ...told(last, at), ...(blank === null ? {} : { blank }) });
+  let listed = null; // 模块知道的名单
+  const report = () => {
+    const beside = opened.others();
+    return { visible: visible(), ...told(last, at), ...(blank === null ? {} : { blank }), ...(beside.length > 0 ? { beside } : {}) };
+  };
   // 重连、换了纪元重报一次：模块可能换过进程。要在 push 听见之前排上，由它等停手。
   link.on(() => {
     met = true;
-    sent = null;
+    sent = listed = null;
     moved();
   });
   const push = keepUp({
@@ -132,6 +138,11 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
     },
     landed: (key) => {
       sent = key;
+      const now = key && JSON.stringify(JSON.parse(key).beside ?? []);
+      if (!now || now === listed) return;
+      const need = listed !== null || now !== '[]'; // 只开着一份的，没有点可亮
+      listed = now;
+      if (need) pull.nudge();
     },
     rests: missing,
   });
@@ -148,6 +159,7 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
     kept = said;
     keepStay(now);
   };
+  const offOpened = opened.onChange(() => look && JSON.stringify(opened.others()) !== listed && moved());
   const flush = () => {
     clearTimeout(timer);
     timer = null;
@@ -182,6 +194,7 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
   const listeners = new Set();
   let point = null;
   const cleared = new Set(); // 人收掉过的
+  let due = null; // 要带人过去的那一处
   let untold = null; // 收掉了、还没告诉成模块的；模块那边同时只有一处
   let work = []; // 助手手上正弄着的几片
   const changed = () => {
@@ -195,8 +208,11 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
   };
   const pull = keepUp({
     link, limit,
-    run: (to) => call(`${base}?session=${encodeURIComponent(session)}`, undefined, { signal: to }),
-    landed({ point: now, work: going = [] }) {
+    run: (to) => call(`${base}?session=${encodeURIComponent(session)}&view=${view}`, undefined, { signal: to }),
+    landed({ point: now, work: going = [], beside }) {
+      if (listed !== null) opened.lit(beside);
+      if (brought) due = now?.id ?? null;
+      brought = false;
       const off = now && cleared.has(now.id);
       untold = off ? now.id : null; // 已经不在了的，不用再说
       show(off ? null : now, going);
@@ -254,6 +270,12 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
         const mine = point.session === session;
         return { id: point.id, session: point.session, say: point.say, from: mine && !point.over ? null : mine ? '本会话' : nameOf(point.session), spots: point.spots };
       },
+      /** 人是为这一处换过来的：该带他过去。只说一次。 */
+      brought(one) {
+        const yes = due === one;
+        if (yes) due = null;
+        return yes;
+      },
       /** `from`：同一份文件里不止一个会话在弄时才说是谁。 */
       work() {
         const several = new Set(work.map((one) => one.session)).size > 1;
@@ -282,6 +304,7 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       clearTimeout(timer);
       for (const line of [push, pull, tell]) line.close();
       controller.abort();
+      offOpened();
       offShown?.dispose?.();
       if (typeof offShown === 'function') offShown();
       listeners.clear();

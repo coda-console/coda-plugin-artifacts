@@ -1,0 +1,125 @@
+// 「开着的几份」和小点的页面侧：名单配标题、哪几份亮点、停在首页时怎么问（view/host/opened.mjs），助手指着的随取来的一起说（capabilities/focus.mjs）。
+import assert from 'node:assert/strict';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { boardsHandler } from '../plugin/lib/boards.mjs';
+import { registerFile } from '../plugin/lib/files.mjs';
+import { connectFocus } from '../plugin/view/host/capabilities/focus.mjs';
+import { ASK_MS, createOpened } from '../plugin/view/host/opened.mjs';
+import { layoutOf } from '../plugin/view/host/files-page.mjs';
+import { mockCoda, request, SAMPLE, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
+
+/** 名单是 `files` 的一页。 */
+function pageOf(files, { answer = () => ({ beside: [] }) } = {}) {
+  const listeners = new Set();
+  const asked = [];
+  const waiting = [];
+  const events = {};
+  const page = { visibilityState: 'visible', addEventListener: (type, run) => { events[type] = run; } };
+  const screen = { files: () => files, onChange: (run) => listeners.add(run) };
+  const opened = createOpened({
+    screen, page, timers: { setTimeout: (run, ms) => (waiting.push({ run, ms }), waiting.length), clearTimeout: (n) => { if (n) waiting[n - 1] = null; } },
+    ask: async (path, body) => { asked.push([path, body]); return answer(body); },
+  });
+  return { opened, asked, page, fire: () => events.visibilitychange(), later: () => waiting.filter(Boolean), tick: () => { const [one] = waiting.filter(Boolean); waiting.fill(null); one.run(); } };
+}
+const settle = () => new Promise((done) => setImmediate(done));
+
+test('名单照打开的先后，叫标题、没有标题的叫文件名；眼前那份不亮点；没变不喊', () => {
+  const { opened } = pageOf([{ id: 'a', name: 'docs/甲.md' }, { id: 'b', name: '乙.board.json' }]);
+  let told = 0;
+  opened.onChange(() => { told += 1; });
+  opened.named('s', [{ id: 'a', title: '发布安排' }]);
+  opened.lit('s', ['a', 'b']);
+  opened.lit('s', ['b', 'a']);
+  opened.named('s', [{ id: 'a', title: '发布安排' }]);
+  assert.equal(told, 2);
+  const [one, two] = opened.rows('s', 'b');
+  assert.deepEqual([one.name, one.path, one.dot, one.here, two.name, two.dot, two.here], ['发布安排', 'docs/甲.md', true, undefined, '乙', undefined, true]);
+  assert.deepEqual([opened.dotted('s', 'b'), opened.dotted('别的', 'b')], [true, false]);
+});
+
+test('停在首页：当场问，隔几秒再问；藏起来不问，露出来马上问；走了说一声；旧版模块没有这条就不再问', async () => {
+  const one = pageOf([{ id: 'a', name: 'a.md' }], { answer: () => ({ beside: ['a'] }) });
+  const stop = new AbortController();
+  one.opened.watch('s', stop.signal);
+  await settle();
+  assert.deepEqual([one.asked.length, one.asked[0][1].files, one.opened.dotted('s', 'a'), one.later().map(({ ms }) => ms)], [1, ['a'], true, [ASK_MS]]);
+  one.tick();
+  await settle();
+  one.page.visibilityState = 'hidden';
+  one.fire();
+  await settle();
+  assert.deepEqual([one.asked.length, one.later().length], [2, 0]);
+  one.page.visibilityState = 'visible';
+  one.fire();
+  await settle();
+  assert.equal(one.asked.length, 3);
+  stop.abort();
+  assert.deepEqual([one.asked.at(-1)[1].gone, one.asked.at(-1)[1].view === one.asked[0][1].view, one.later().length], [true, true, 0]);
+
+  const old = pageOf([{ id: 'a', name: 'a.md' }], { answer: () => Promise.reject(Object.assign(new Error('没有'), { code: 'not_found' })) });
+  old.opened.watch('s', new AbortController().signal);
+  await settle();
+  assert.deepEqual([old.asked.length, old.later().length], [1, 0]);
+});
+
+test('名单随报告走，报成了再取哪几份该亮点；为它换过来的只说一次', async (t) => {
+  const real = globalThis.fetch;
+  const posts = [];
+  let gets = 0;
+  let beside = ['b', 'c'];
+  const point = { id: 'p-1', session: 's1', say: null, over: false, spots: [] };
+  globalThis.fetch = async (url, init = {}) => {
+    if (init.method === 'POST') {
+      posts.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ rev: 1 }));
+    }
+    gets += 1;
+    return new Response(JSON.stringify({ rev: 1, point, work: [], beside: posts.length > 0 ? ['c'] : [] }));
+  };
+  const lit = [];
+  let change;
+  const focus = connectFocus({
+    id: 'a', view: 'v-1', session: 's1', page: { visibilityState: 'visible', addEventListener() {} }, coda: undefined, brought: true,
+    opened: { others: () => beside, lit: (ids) => lit.push(ids), onChange: (run) => { change = run; return () => { change = null; }; } },
+  });
+  t.after(() => { globalThis.fetch = real; });
+  focus.capability.watch(() => ({ seeing: { from: 1 }, selected: null }));
+  await waitFor(() => lit.length === 1);
+  assert.deepEqual([posts.length, posts[0].beside, lit, gets], [1, ['b', 'c'], [['c']], 2], '报成以前取到的不作数');
+  assert.deepEqual([focus.capability.brought('p-0'), focus.capability.brought('p-1'), focus.capability.brought('p-1')], [false, true, false]);
+  change(); // 名单没变
+  beside = [];
+  change();
+  await waitFor(() => posts.length === 2);
+  assert.equal('beside' in posts[1], false);
+  focus.close();
+  assert.equal(change, null);
+});
+
+test('「最近改过的」不列名单里有的，名单里的一并说标题；不在了的不说', async () => {
+  const workspace = await tempDir('coda-artifacts-ws-');
+  const state = await tempDir('coda-artifacts-state-');
+  await mkdir(join(workspace, 'docs'));
+  const { host } = mockCoda({ state, threads: { s1: workspaceOf(workspace) } });
+  const ids = {};
+  for (const path of ['a.md', 'b.md', 'docs/c.md', 'd.md', 'e.md', 'f.md']) {
+    await writeFile(join(workspace, path), `# 标题 ${path}\n`);
+    ids[path] = (await registerFile(host, state, { session: 's1', path })).id;
+  }
+  const ask = async (body) => (await request(boardsHandler(host, SAMPLE, state), 'POST', '/recent', { session: 's1', ...body })).json();
+  const opened = [ids['a.md'], ids['docs/c.md'], ids['e.md'], 'nope'];
+  await rm(join(workspace, 'e.md'));
+  const answer = await ask({ id: ids['a.md'], opened });
+  assert.deepEqual(answer.files.map((one) => one.path).sort(), ['b.md', 'd.md', 'f.md'], '去掉名单里的再取头几个');
+  assert.deepEqual(answer.opened, [{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }, { id: ids['docs/c.md'], path: 'docs/c.md', title: '标题 docs/c.md' }]);
+  assert.deepEqual((await ask({ id: ids['a.md'] })).opened, []);
+});
+
+test('首页的「最近」不重复列上面有的，后面的补上来', () => {
+  const group = (format) => ({ format, total: 3, files: [1, 2, 3].map((n) => ({ path: `${format}${n}`, format, modifiedAt: `2026-01-0${n}` })), aside: { total: 0, why: [], files: [] } });
+  const { recent, sections } = layoutOf([group('board'), group('markdown'), group('html')], { opened: ['html3', 'board2'] });
+  assert.deepEqual([recent.length, recent.some((one) => ['html3', 'board2'].includes(one.path)), sections.length], [3, false, 3]);
+});
