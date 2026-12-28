@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, readFile, readdir, rename, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, stat, symlink, truncate, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { recentFiles } from '../plugin/lib/boards.mjs';
@@ -14,7 +14,7 @@ import { allFormats } from '../plugin/lib/formats/index.mjs';
 import { withBoot, wholeKey } from '../plugin/lib/oa/board-core.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { editorSource } from './support/editor.mjs';
-import { failOpen } from './support/faults.mjs';
+import { beforeRead, failOpen } from './support/faults.mjs';
 import { request, setup, tempDir } from './support/mock-coda.mjs';
 import { ticking } from './support/ticking.mjs';
 
@@ -323,6 +323,16 @@ test('画它的代码出错：说读不了，不反复去要；读着读着变�
   assert.equal((await f.ask('doc.md')).error.code, 'unavailable');
   next = markdownFormat.face;
   assert.deepEqual((await f.ask('doc.md')).data, { text: '写到一半\n' });
+  await f.put('short.md', '写到一半\n');
+  const real = join(f.workspace, 'short.md');
+  const undo = beforeRead(real, () => truncate(real, 3));
+  try {
+    assert.equal((await f.ask('short.md')).error.code, 'unavailable');
+    assert.ok(undo.state.count > 0, '真的在读的时候变短了');
+  } finally {
+    undo();
+  }
+  assert.deepEqual((await f.ask('short.md')).data, { text: '写' });
 });
 
 test('上传目录的绝对路径只认这块板的根，根最上层的网页不给旁边的文件', async (t) => {
