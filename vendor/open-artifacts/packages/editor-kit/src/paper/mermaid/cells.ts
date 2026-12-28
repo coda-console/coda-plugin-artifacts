@@ -5,7 +5,7 @@
  * 同一类、同一个编号、字也一样才算；有重复的，只有整列的个数和字都一一对得上才算；别的一律不算（算整张图）。宁可少对，不许对错。
  * 编号和类名是 Mermaid 内部的，升级可能变：变了多半掉成「整张图」，要是指错了，测试台随机的那一步会红（scripts/harness-mermaid.mjs）。
  */
-import type { Cell } from '../figures.ts';
+import type { Cell } from '../drawers.ts';
 import { mask, SCAN, type Kind, type Piece } from './scan.ts';
 
 /** 画出来的一格。`ends`：连着哪两头。 */

@@ -27,7 +27,7 @@ import { oldVersionPress } from '../tools/old-version.ts';
 import { isPenEraser } from '../tools/pen-input.ts';
 import { Grid } from './Grid.tsx';
 import { PlaceGhost } from './PlaceGhost.tsx';
-import { boardGestureCanceller, surfaceRef } from './surface.ts';
+import { boardGestureCanceller, boardPressed, surfaceRef } from './surface.ts';
 
 export { surfaceRef } from './surface.ts';
 
@@ -197,8 +197,11 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       current?.gesture.cancel?.();
     };
     boardGestureCanceller.current = cancel;
+    const pressed = (): boolean => active.current !== null || element.dataset.wbPinching !== undefined;
+    boardPressed.current = pressed;
     return () => {
       if (boardGestureCanceller.current === cancel) boardGestureCanceller.current = null;
+      if (boardPressed.current === pressed) boardPressed.current = null;
       element.removeEventListener('pointerdown', onDown);
       element.removeEventListener('pointermove', onMove);
       element.removeEventListener('pointerup', onUp);

@@ -11,6 +11,9 @@ export const surfaceRef: { current: HTMLDivElement | null } = { current: null };
 /** Cancels the gesture in progress on the mounted surface (set while a surface is mounted). */
 export const boardGestureCanceller: { current: (() => void) | null } = { current: null };
 
+/** Whether a press or a pinch is under way on the mounted surface. */
+export const boardPressed: { current: (() => boolean) | null } = { current: null };
+
 /**
  * Cancels the board gesture in progress, if any, as Escape would: for code
  * that takes over a press the active tool already started (a click on the

@@ -1,75 +1,28 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 正文里写成源码的图：哪几段是图、画好了换上、记着上一张、哪一格是源码里哪几个字。
- * 这里不认得哪一种图的写法，只认「一个元素加一张表」（{@link Figure}）；认得的是 {@link DRAWERS} 里的，用到才载入。
+ * 这里不认得哪一种图的写法，只认「一个元素加一张表」（{@link Figure}）；认得的是 index.ts 的 DRAWERS 里列着的，用到才载入。
  *
  * 先照旧显示源码，画好了把源码藏起来（不删：找字、记着看到哪都还靠它），图放在它后面。画不出来就留着源码，加一行小字说哪一行。
  * 正写到一半写不通了，上一张留着。先后和防卡死见 rounds.ts。
  */
 import type { TextRange } from '@openartifactsai/runtime';
-import { newRun, pageClock, type FrameHost } from '../frame/start.ts';
-import type { Block } from './index.ts';
+import { createStarter, newRun, pageClock, type FrameHost } from '../frame/start.ts';
+import type { Cell, Trouble } from './drawers.ts';
+import { DRAWERS, type Block } from './index.ts';
 import { createRounds, type Job } from './rounds.ts';
-
-/** 图上的一格，和它在这一段源码里的那几个字。 */
-export interface Cell {
-  element: Element;
-  /** 标题不在 `element` 里面的（分组的标题挪到了线上面）。 */
-  label?: Element;
-  from: number;
-  to: number;
-  /** 圈着别的格子的。 */
-  group: boolean;
-}
-export interface Figure {
-  element: SVGSVGElement;
-  cells: readonly Cell[];
-  /** 放进页面以后叫：放不下就缩，缩到图里最小的字是 `least` 像素为止。变宽变窄时再叫一次，不重画。 */
-  fit(room: number, least: number): void;
-}
-/** 画不出来：`line` 是这一段里第几行，说不清是 null。 */
-export interface Trouble {
-  line: number | null;
-  words: string;
-}
-export interface Drawer {
-  load(): Promise<unknown>;
-  draw(code: string, dark: boolean): Promise<Figure | Trouble>;
-}
-/** 围栏的语言 → 画它的。 */
-export const DRAWERS: Record<string, () => Promise<Drawer>> = {
-  mermaid: async () => (await import('./mermaid/index.ts')).drawer,
-};
+import { keyOf, put, shown as shownOf, take, type Shown } from './shelf.ts';
 
 /** 图里最小的字缩到多大为止，像素；窄屏上再小一点。 */
 const LEAST = { wide: 11, narrow: 10, below: 600 };
 /** 点在格子外面这么近，算点了它：格子常常不到手指大。 */
 const NEAR = 12;
-/** 画好的留着多少：换一换看法、改别处的字都不用重画。 */
-const KEEP = { figures: 40, letters: 4 * 1024 * 1024 };
+/** 画不出来的记着多少张：改别处的字不用再试。 */
+const TROUBLES = 40;
+const troubles = new Map<string, Trouble>();
 
 const HELD = '上次画到一半没画完，点一下再画';
 const NOT_LOADED = '画图的那一部分没取到，先显示源码。';
-
-interface Shown {
-  figure: Figure;
-  key: string;
-  /** 横着滚到哪；还没露出来过是 null。 */
-  left: number | null;
-}
-/** 画好了、现在没放在页面上的，先放进来的在前。整页共用：看旧版本、看效果时现在的那几张还在页面上，各画各的。 */
-let shelf: Shown[] = [];
-const troubles = new Map<string, Trouble>();
-const letters = ({ figure, key }: Shown): number => key.length + figure.element.innerHTML.length;
-function put(one: Shown): void {
-  shelf.push(one);
-  let sum = shelf.reduce((all, each) => all + letters(each), 0);
-  while (shelf.length > KEEP.figures || sum > KEEP.letters) sum -= letters(shelf.shift()!);
-}
-function take(key: string): Shown | null {
-  const at = shelf.findLastIndex((one) => one.key === key);
-  return at < 0 ? null : shelf.splice(at, 1)[0]!;
-}
 
 interface Slot {
   block: Block;
@@ -123,7 +76,7 @@ export function createFigures({ scroller, body, lead, busy, follows, reflow, sta
   let blocks: readonly Block[] = [];
   const rings = new Map<Ring, readonly TextRange[]>();
   const night = matchMedia('(prefers-color-scheme: dark)');
-  const rounds = createRounds({ starts, busy, clock: pageClock, run: newRun() });
+  const rounds = createRounds({ ledger: (tell) => createStarter({ host: starts, tell, clock: pageClock, run: newRun() }), busy, clock: pageClock });
   const make = (tag: string, name: string): HTMLElement => Object.assign(document.createElement(tag), { className: name });
 
   /** 画面上面的东西换了高矮，人正看着的那一块不动。 */
@@ -191,7 +144,7 @@ export function createFigures({ scroller, body, lead, busy, follows, reflow, sta
       load: () => drawer().then((one) => one.load()).then(() => {}, () => {}),
       async draw() {
         const made = await drawer().then((one) => one.draw(code, night.matches)).catch((): Trouble => ({ line: null, words: NOT_LOADED }));
-        const shown = 'element' in made ? { figure: made, key: slot.key, left: null } : null;
+        const shown = 'element' in made ? shownOf(made, slot.key) : null;
         if (!slots.includes(slot)) return void (shown && put(shown));
         keep(() => {
           if (shown) {
@@ -203,7 +156,7 @@ export function createFigures({ scroller, body, lead, busy, follows, reflow, sta
           }
           if ('words' in made) {
             if (made.words !== NOT_LOADED) troubles.set(slot.key, made);
-            if (troubles.size > KEEP.figures) troubles.delete(troubles.keys().next().value!);
+            if (troubles.size > TROUBLES) troubles.delete(troubles.keys().next().value!);
             complain(slot, made);
           }
         });
@@ -275,7 +228,7 @@ export function createFigures({ scroller, body, lead, busy, follows, reflow, sta
       const view = make('div', 'md-figure-view');
       // 点一格有自己的用处，手机上不算点空白（外框的规矩）。
       view.setAttribute('data-ca-own', '');
-      return [{ block, places: [], key: `${lang}\n${night.matches}\n${code}`, view, said: make('p', 'md-figure-say'), shown: null, stale: false }];
+      return [{ block, places: [], key: keyOf(lang, code!, night.matches), view, said: make('p', 'md-figure-say'), shown: null, stale: false }];
     });
     const want: Slot[] = [];
     for (const slot of slots) {
@@ -294,7 +247,7 @@ export function createFigures({ scroller, body, lead, busy, follows, reflow, sta
       if (known) complain(slot, known);
       return !known;
     });
-    rounds.start(unknown.map(jobOf), slots.map(({ block }) => block.fence!.code));
+    rounds.start(unknown.map(jobOf));
   };
   const laid = (): void => {
     slots.forEach(fit);

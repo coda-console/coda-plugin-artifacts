@@ -8,10 +8,10 @@
  */
 import { followLink } from '@openartifactsai/protocol';
 import { linkFolder } from '@openartifactsai/editor-kit';
-import { createDesk, createNear, createPace, drawsOf, type Desk, type Near, type Place } from '@openartifactsai/editor-kit/face';
+import { createDesk, createNear, createPace, drawsOf, lateFigures, type Desk, type Near, type Place } from '@openartifactsai/editor-kit/face';
 import { pageClock } from '@openartifactsai/editor-kit/frame/start';
 import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
-import { surfaceRef } from '../canvas/surface.ts';
+import { boardPressed, surfaceRef } from '../canvas/surface.ts';
 import { enterEmbed } from '../elements/embed-control.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
@@ -44,6 +44,7 @@ interface Board {
   draws: ReturnType<typeof drawsOf>;
   pace: ReturnType<typeof createPace>;
   slots: Slots;
+  figures: ReturnType<typeof lateFigures>;
 }
 let board: Board | null = null;
 
@@ -55,17 +56,35 @@ function farOf(id: ElementId): number {
   return Math.hypot((element.x + (element.w ?? 0) / 2 - camera.x) * camera.zoom - width / 2, (element.y + (element.h ?? 0) / 2 - camera.y) * camera.zoom - height / 2);
 }
 
+/** Diagrams in documents wait this long after the board stopped moving and the cards themselves are drawn, milliseconds. */
+const CALM_MS = 200;
+
+/** Whether a diagram must wait: one drawn while the board is dragged or zoomed would be felt. Asked again and again while one waits. */
+function createBusy(calm: () => number): () => boolean {
+  let { camera } = useCamera.getState();
+  let moved = -Infinity;
+  return () => {
+    const now = useCamera.getState().camera;
+    if (now !== camera) moved = performance.now();
+    camera = now;
+    return performance.now() - moved < CALM_MS || calm() < CALM_MS || boardPressed.current?.() === true;
+  };
+}
+
 /** This board's set; `null` when the host has nothing to show of files. Made when the first card asks. */
 export function fileCards(): Board | null {
   if (board) return board;
   const faces = maybeSession()?.faces;
   if (!faces) return null;
   const { margin, pages } = room();
+  const pace = createPace({ frame: (run) => requestAnimationFrame(run), now: () => performance.now() });
+  const figures = lateFigures(createBusy(pace.calm));
   board = {
     desk: createDesk({ host: faces, clock: pageClock }),
     near: createNear({ observer: (hear) => new IntersectionObserver(hear, { root: surfaceRef.current, rootMargin: `${margin}px` }), clock: pageClock }),
-    draws: drawsOf(faces),
-    pace: createPace({ frame: (run) => requestAnimationFrame(run), now: () => performance.now() }),
+    draws: drawsOf(faces, figures.get),
+    pace,
+    figures,
     slots: createSlots({ most: pages, far: farOf, clock: pageClock, tell: (slots) => useSlots.setState({ slots }) }),
   };
   return board;
@@ -76,6 +95,7 @@ export function resetFileCards(): void {
   board?.desk.close();
   board?.near.close();
   board?.slots.close();
+  board?.figures.end();
   board = null;
   useSlots.setState({ slots: new Map() });
 }

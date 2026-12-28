@@ -2,10 +2,12 @@
 // 所以真的要跑之前先在这里记一笔，写进盘了才跑；稳定几秒后划掉。下次打开看到没划掉的，先不跑，等人点「仍要运行」。
 //
 // 存在状态目录的 cards.json（只有卡片时起的名字，留着：升级以后，从前记下卡死的那张照样先不跑。不在客户端替视图存的那一格里：那一格在 App 的内存里，强行退掉就没了，而且每次存都整份盖过去）：
-// { v: 1, runs: { <页面编号>: { at, turn, starting, watching } }, stuck: { <指纹>: <时间> } }
+// { v: 1, runs: { <页面编号>: { at, turn, starting, each?, watching } }, stuck: { <指纹>: <时间> } }
 // - 指纹页面算好交来，这里只当一个名字：内容改过就算新的一张。卡片的只看内容，放到别的白板上也认得；整页的连文件编号一起算（pages.mjs）。不记内容、标题、文件。
 // - 每一页有自己的编号，只改自己那一行：几块板、几台设备同时开着互不相盖。
 // - 一页一张一张地起跑：starting 是正在起跑的那张，watching 是起来了、还在观察的几张。页面卡死时怪正在起跑的，没有才怪在观察的几张。
+// - 一次起跑的不止一样时（一段文档里的几张图一起画），each 是它们各自的指纹，starting 只是这一笔的名字：卡死了几样都算，下次碰到其中哪一样都先不跑。
+//   白板的卡片只画得出文档的一截，整页打开画的是全部：各认各的指纹，两边才对得上。
 // - 页面等一句话最多等十秒（frame/start.ts 的 ASK_MS），不等了就接着说下一句，前一句可能还在路上、晚到。turn 是这一行记的是它说的第几句：
 //   晚到的早话不算，不然会盖掉正在起跑的那张，卡死了怪到没跑过的头上，真卡死的又放行一次。那一行划掉以后，说到第几句记在内存里。
 // - 页面关掉时来不及自己划：它的最后一句话到不了这里（客户端当场拆掉页面）。所以观察期间它隔一会儿报一声到（pulse，只记在内存里），
@@ -29,7 +31,7 @@ const KEY = /^[0-9a-z]{8,32}$/;
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isKey = (value) => typeof value === 'string' && KEY.test(value);
 const isTurn = (value) => Number.isSafeInteger(value) && value > 0;
-const runOk = (one) => isObject(one) && Number.isFinite(one.at) && isTurn(one.turn) && (one.starting === null || isKey(one.starting)) && Array.isArray(one.watching) && one.watching.every(isKey);
+const runOk = (one) => isObject(one) && Number.isFinite(one.at) && isTurn(one.turn) && (one.starting === null || isKey(one.starting)) && (one.each === undefined || (Array.isArray(one.each) && one.each.every(isKey))) && Array.isArray(one.watching) && one.watching.every(isKey);
 const kept = (value, ok) => new Map(Object.entries(isObject(value) ? value : {}).filter(([key, one]) => isKey(key) && ok(one)));
 
 /** `now`：测试用的钟。 */
@@ -46,9 +48,11 @@ export function createFrames({ state, now = () => Date.now() }) {
     if (ended.size > MOST) ended.delete(ended.keys().next().value);
     return runs.delete(run);
   };
+  /** 这一行要是卡死了，怪哪几样。 */
+  const suspects = ({ starting, each, watching }) => (starting ? each ?? [starting] : watching);
   const blame = (book, run) => {
     const one = book.runs.get(run);
-    for (const key of one.starting ? [one.starting] : one.watching) book.stuck.set(key, one.at);
+    for (const key of suspects(one)) book.stuck.set(key, one.at);
     strike(book, run);
   };
 
@@ -96,29 +100,31 @@ export function createFrames({ state, now = () => Date.now() }) {
     if (!isTurn(turn)) throw new BufferError('invalid', 'turn 应为从 1 往上加的序号');
   };
   const listOf = (watching) => {
-    if (!Array.isArray(watching) || watching.length > MOST) throw new BufferError('invalid', `watching 应为最多 ${MOST} 个指纹`);
+    if (!Array.isArray(watching) || watching.length > MOST) throw new BufferError('invalid', `each、watching 应为最多 ${MOST} 个指纹`);
     return watching;
   };
 
   return {
     /**
      * 页面 `run` 要跑指纹为 `key` 的网页，这是它说的第 `turn` 句，`watching` 是它还在观察的几张。`force`：人点了「仍要运行」。
+     * `each`：这一次起跑的不止一样，它们各自的指纹（不给就是 `key` 自己）；有一样上次没跑完，就都先别跑。
      * 回答 { go: true }（已经写进盘，可以跑）、{ go: false }（上次没跑完，先别跑）、{ go: false, wait }（别的页正在起跑它，过这么多毫秒再问），
      * 或 { go: false, late: true }（晚到了，什么也没动）。
      */
-    async start({ run, turn, key, watching = [], force = false }) {
-      check(run, [key, ...listOf(watching)]);
+    async start({ run, turn, key, each, watching = [], force = false }) {
+      const mine = each === undefined ? [key] : listOf(each);
+      check(run, [key, ...mine, ...listOf(watching)]);
       checkTurn(turn);
       return inTurn((book) => {
         const { runs, stuck } = book;
         if (late(book, run, turn)) return { value: { go: false, late: true } };
         if (!force) {
-          if (stuck.has(key)) return { value: { go: false } };
-          const others = [...runs].filter(([id, one]) => id !== run && (one.starting ? one.starting === key : one.watching.includes(key)));
+          if (mine.some((one) => stuck.has(one))) return { value: { go: false } };
+          const others = [...runs].filter(([id, one]) => id !== run && suspects(one).some((other) => mine.includes(other)));
           if (others.length > 0) return { value: { go: false, wait: Math.max(...others.map(([id, one]) => heard(id, one) + GRACE_MS - now())) } };
         }
-        stuck.delete(key);
-        runs.set(run, { at: now(), turn, starting: key, watching });
+        for (const one of mine) stuck.delete(one);
+        runs.set(run, { at: now(), turn, starting: key, ...(each === undefined ? {} : { each }), watching });
         return { value: { go: true }, changed: true };
       });
     },

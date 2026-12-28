@@ -1,17 +1,32 @@
-// 已修改（Coda Artifacts）：新增文件。文件卡面：取样子（desk.ts）、一张卡的一生（life.ts）、谁快进画面了（near.ts）、几张一起要画时分几帧（pace.ts）、各格式怎么画。不认识白板。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。文件卡面：取样子（desk.ts）、一张卡的一生（life.ts）、谁快进画面了（near.ts）、几张一起要画时分几帧（pace.ts）、文档里的图（figures.ts）、各格式怎么画。不认识白板。见 vendor/open-artifacts/CHANGES.md。
 import type { FacesCapability } from '@openartifactsai/runtime';
+import { joinStarts } from '../frame/starts.ts';
 import { boardDraw } from './board.ts';
+import type { CardFigures } from './figures.ts';
 import type { Draw, Stage } from './life.ts';
 
+export type { CardFigures } from './figures.ts';
 export { createDesk, type Desk, type Held, type Place } from './desk.ts';
 export { createLife, type Given, type Life, type Look } from './life.ts';
 export { createNear, type Near } from './near.ts';
 export { createPace } from './pace.ts';
 
+/** 文档里的图：整块板一个，见到图才载入。`busy`：先别画。 */
+export function lateFigures(busy: () => boolean): { get(): Promise<CardFigures>; end(): void } {
+  let made: Promise<CardFigures> | undefined;
+  return {
+    get: () => (made ??= Promise.all([import('./figures.ts'), joinStarts()]).then(([{ createCardFigures }, ledger]) => createCardFigures(ledger, busy)).catch((error) => {
+      made = undefined;
+      throw error;
+    })),
+    end: () => void made?.then((all) => all.end(), () => {}),
+  };
+}
+
 /** 自己画的格式怎么画。加一种：在这里加一行，宿主的格式说明里写上 `face`。交像素的格式第一版不画，不在这里。 */
-export const drawsOf = (host: Pick<FacesCapability, 'boardPicture'>) => {
+export const drawsOf = (host: Pick<FacesCapability, 'boardPicture'>, figures: () => Promise<CardFigures>) => {
   const DRAWS: Record<string, () => Promise<Draw>> = {
-    markdown: () => import('./markdown.ts').then(({ draw }) => draw),
+    markdown: () => import('./markdown.ts').then(({ drawWith }) => drawWith(figures)),
     board: async () => boardDraw(host.boardPicture),
   };
   return (format: string): Promise<Draw> | undefined => (Object.hasOwn(DRAWS, format) ? DRAWS[format]!() : undefined);

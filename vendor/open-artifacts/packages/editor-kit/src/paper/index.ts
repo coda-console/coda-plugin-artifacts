@@ -14,7 +14,7 @@ import DOMPurify, { type Config } from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import { describeLink, followLink, parseLink } from '@openartifactsai/protocol/link-target';
 import type { TextRange } from '@openartifactsai/runtime';
-import { DRAWERS } from './figures.ts';
+import type { Drawer } from './drawers.ts';
 import { FRONT_MATTER } from './front-matter.ts';
 
 const TAGS = [
@@ -100,6 +100,11 @@ function links(root: DocumentFragment, dir: string | undefined): void {
     link.setAttribute('title', target.kind === 'web' ? readable(describeLink(target)) : describeLink(target));
   }
 }
+
+/** 会画成图的围栏：语言 → 画它的。用到才载入。放在这里，没有图的文档和卡片一个文件都不多取。 */
+export const DRAWERS: Record<string, () => Promise<Drawer>> = {
+  mermaid: async () => (await import('./mermaid/index.ts')).drawer,
+};
 
 /** 画出来的一块，和它在源码里的那一段。 */
 export interface Block extends TextRange {

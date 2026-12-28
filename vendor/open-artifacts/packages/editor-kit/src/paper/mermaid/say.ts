@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 图画不出来的原因 → 一句大白话和第几行（从图那一段的第一行数起）。 */
-import type { Trouble } from '../figures.ts';
+import type { Trouble } from '../drawers.ts';
 
 /** Mermaid 抛出来的：认语法的那几种带着 `hash`。 */
 interface Thrown {

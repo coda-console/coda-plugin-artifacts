@@ -454,11 +454,11 @@ export function mermaidChecks(rig) {
     };
     await stall('starts.md');
     // 真卡死的一页走的时候说不出话，过一会儿这一笔算作卡死（test/figure-rounds.test.mjs 照时间走了一遍）。这里的一页说得出：直接写成算过了的样子。
-    const [{ starting }] = Object.values((await book()).runs);
+    const [{ each }] = Object.values((await book()).runs);
     await page().goto('about:blank');
     net.held.release();
     await sleep(500);
-    await writeFile(BOOK, JSON.stringify({ v: 1, runs: {}, stuck: { [starting]: Date.now() } }));
+    await writeFile(BOOK, JSON.stringify({ v: 1, runs: {}, stuck: Object.fromEntries(each.map((key) => [key, Date.now()])) }));
     await visit('starts.md');
     const HELD = '上次画到一半没画完，点一下再画';
     await become('都先不画', (all) => all.length === 2 && all.every((one) => one.code && !one.drawn && one.said === HELD));

@@ -56,7 +56,7 @@ test('四个编辑器都用到的代码只有 shared/ 里一份：入口页预�
   };
   for (const one of [...used]) await follow(one);
   for (const editor of EDITORS) for (const name of (await list(join(VIEW, editor, 'assets'))).filter((name) => name.endsWith('.js'))) await follow(join(editor, 'assets', name));
-  assert.deepEqual([...later].map((name) => name.replace(/-[\w-]{8}\.js$/, '')).sort(), ['shared/markdown', 'shared/mermaid']);
+  assert.deepEqual([...later].map((name) => name.replace(/-[\w-]{8}\.js$/, '')).sort(), ['shared/figures', 'shared/markdown', 'shared/mermaid']);
   assert.deepEqual([...used, ...later].sort(), chunks.map((name) => `shared/${name}`));
 });
 

@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 用 Mermaid 把一段源码画成图。认得 Mermaid 的只有这个文件夹；外面只见到「一个元素加一张表」（figures.ts 的 Figure）。
+ * 用 Mermaid 把一段源码画成图。认得 Mermaid 的只有这个文件夹；外面只见到「一个元素加一张表」（drawers.ts 的 Figure）。
  * 用到才载入：没有图的文档连这个文件夹都不取。Mermaid 自己是 plugin/view/mermaid/ 里压过的一份，页面里解开。
  *
  * 图可能是别人写的，也可能是助手从网上抄来的，画的时候一个请求都不许出去。光靠画完再净化不够：Mermaid 量字时先把字和样式放进真页面，
@@ -8,7 +8,7 @@
  * 安全和样子的设置图里自带的改不动；样式里要取东西的整张不画（{@link reachesOut}）。画完照样再净化一遍。
  */
 import DOMPurify from 'dompurify';
-import type { Drawer, Figure, Trouble } from '../figures.ts';
+import type { Drawer, Figure, Trouble } from '../drawers.ts';
 import { cellsOf } from './cells.ts';
 import { FAILED, REACHES_OUT, TOO_BIG, say } from './say.ts';
 

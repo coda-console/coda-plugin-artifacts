@@ -90,7 +90,7 @@ export function createPages({ buffer, state, frames, faces }) {
      * 页面 `run` 要跑 `file` 里 `card` 这一处（不给是整页）、指纹是 `key` 的网页（看旧版本时带 `version`）。
      * 和文件里的不一样（还没存上，刚好又改了，或这一处没了）答 { go: false, changed: true }，不记，也不算卡住；
      * 一样的才去记一笔（frames.mjs 的 start），记到了答 { go: true, path }，path 是网页的地址（服务里的路径）。
-     * 不带 `file` 的只记账：要跑的在页面自己手里（文档里的图），没有内容可核对，也不给地址，记到了答 { go: true }。
+     * 不带 `file` 的只记账：要跑的在页面自己手里（文档里的图，`each` 是一起画的几张各自的指纹），没有内容可核对，也不给地址，记到了答 { go: true }。
      */
     async start({ file, card, version, face, ...ask }, signal) {
       if (file === undefined) {
