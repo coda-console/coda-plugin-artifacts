@@ -412,3 +412,110 @@ export function pictureWorld(env, { runtimeFor, photo }) {
     },
   };
 }
+
+/** 图片适配器的一套（image-env.mjs 的 imageEnv，已经打开过）。 */
+export function imageWorld(env, { createBuffer, runtimeFor, readHistory: read, stateAt, outside }) {
+  let serial = 0;
+  const now = async () => new Map((await env.buffer.snapshot(env.id)).documents.map(({ path, data }) => [path, data]));
+  return {
+    format: env.format,
+    documents: now,
+    async act({ stack, origin }, action, { writeId }) {
+      const src = (await now()).get('canvas').src;
+      return env.buffer.act(env.id, { session: 's1', stack, origin, src, writeId, action, ready: (one) => env.format.ready(one, { held: async (key) => (await env.matter.hold(env.id, key))?.path ?? null }) });
+    },
+    steps: (stack) => env.buffer.steps(env.id, stack),
+    log: () => read(env.state, env.id, env.format),
+    at: async (v) => stateAt(env.state, env.id, v, await read(env.state, env.id, env.format)),
+    agent: (writes) => env.buffer.write(env.id, writes, { actor: 'agent', session: 's1', waitForLanding: false }),
+    async adopt({ stack }, writes) {
+      const { version, log } = await env.buffer.snapshot(env.id);
+      const operation = `op-${serial += 1}`;
+      return runtimeFor(env.buffer, env.state).commit(env.id, { session: 's1', stack, basis: { kind: 'artifact', version, log }, operation, proposal: 'p1', inputs: {}, writes },
+        { comments: { exclusive: (_id, run) => run() }, proposals: { get: async () => ({ title: `面板 ${operation}`, session: 's1' }), adopted: async () => {} } });
+    },
+    restore: (tab, version) => env.buffer.restore(env.id, tab ? { version, actor: 'person', session: 's1', stack: tab.stack } : { version, actor: 'agent', session: 's1' }),
+    async outside({ next }) {
+      if (next() < 0.5) await env.buffer.flush(env.id);
+      await outside(serial += 1);
+      await env.buffer.snapshot(env.id, { checkDisk: true });
+    },
+    async restart() {
+      await env.buffer.close();
+      env.buffer = createBuffer({ host: env.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 });
+      await env.buffer.open({ session: 's1', path: env.path });
+    },
+  };
+}
+
+/** 图片的动作。`pictures`：已经交上来的两张小图的编号。 */
+export function imageMoves(pictures) {
+  const IDS = ['a', 'b', 'c', 'd'];
+  const TONE = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
+  const POINTS = [[[1, 1], [9, 1], [9, 9]], [[2, 2], [20, 2], [20, 30]]];
+  const OF = [[6, 4], [3, 9]];
+  const layerIds = (documents) => [...documents.keys()].filter((path) => path.startsWith('layers/') && path !== 'layers/photo').map((path) => path.slice(7));
+  const spot = ({ int }) => [int(60), int(40)];
+  const say = ({ pick }) => pick(['周末', '去哪儿玩', '一二三四五六七八九十', '好']);
+  /** 新的一层，还没填该由模块填的。 */
+  const fresh = (dice, person, documents) => {
+    const { int, pick, next } = dice;
+    const kind = pick(['text', 'text', 'picture', 'adjust', 'ring']);
+    const t = say(dice);
+    if (kind === 'text') return { kind, name: next() < 0.6 ? [...t].length > 9 ? `${[...t].slice(0, 8).join('')}…` : t : '标题', at: spot(dice), text: { t, size: 8 + int(20), weight: 500, color: '#ffffff', align: 'left', line: 1.3 } };
+    if (kind === 'picture') {
+      const which = int(2);
+      return { kind, name: '小图', px: pictures[which], ...(person ? { fit: [int(9), int(9), 1 + int(30), 1 + int(30)] } : { of: OF[which], at: spot(dice), size: [1 + int(30), 1 + int(30)] }) };
+    }
+    const about = layerIds(documents).filter((id) => documents.get(`layers/${id}`).kind !== 'adjust' && next() < 0.5).map((layer) => ({ layer }));
+    return { kind: 'adjust', name: '调色', adjust: TONE, ...(kind === 'ring' ? { area: { type: 'polygon', points: pick(POINTS), feather: int(9), ...(person || about.length === 0 ? {} : { about }) } } : {}) };
+  };
+  const change = (dice, data) => {
+    const { int, pick, next } = dice;
+    const ways = {
+      text: { at: () => spot(dice), 'text.t': () => say(dice), 'text.size': () => 8 + int(20), 'text.color': () => pick(['#ff0000', '#00ff00']), glow: () => (next() < 0.4 ? null : { color: '#000000', blur: int(9), opacity: 0.5, dx: 0, dy: 0 }) },
+      picture: { at: () => spot(dice), size: () => [1 + int(30), 1 + int(30)], opacity: () => (next() < 0.3 ? null : pick([0.2, 0.7])) },
+      adjust: { opacity: () => (next() < 0.3 ? null : pick([0.2, 0.7])), 'adjust.light': () => int(50), 'adjust.warm': () => int(50), ...(data.area ? { 'area.feather': () => int(40) } : {}) },
+    }[data.kind];
+    const names = Object.keys(ways).filter(() => next() < 0.4);
+    return Object.fromEntries((names.length > 0 ? names : [Object.keys(ways)[0]]).map((name) => [name, ways[name]()]));
+  };
+  const patchOf = (set) => {
+    const patch = {};
+    for (const [item, value] of Object.entries(set)) {
+      const [name, key] = item.split('.');
+      if (key === undefined) patch[name] = value;
+      else (patch[name] ??= {})[key] = value;
+    }
+    return patch;
+  };
+  return {
+    person(dice, documents) {
+      const { pick, next } = dice;
+      const ids = layerIds(documents);
+      const free = IDS.filter((id) => !ids.includes(id));
+      if (free.length > 0 && (ids.length === 0 || next() < 0.3)) return { do: 'add', layer: pick(free), data: fresh(dice, true, documents), ...(next() < 0.4 ? { after: pick(['photo', ...ids]) } : {}) };
+      if (next() < 0.1) return { do: 'hide', layer: 'photo', hidden: next() < 0.5 };
+      const layer = pick(ids);
+      return pick([
+        () => ({ do: 'move', layer, to: spot(dice) }), () => ({ do: 'order', layer, after: pick(['photo', ...ids]) }),
+        () => ({ do: 'hide', layer, hidden: next() < 0.6 }), () => ({ do: 'remove', layer }),
+        ...Array(3).fill(() => ({ do: 'set', layer, set: change(dice, documents.get(`layers/${layer}`)) })),
+      ])();
+    },
+    agent(dice, documents) {
+      const { next } = dice;
+      const writes = [];
+      for (const id of IDS.filter(() => next() < 0.35)) {
+        const now = documents.get(`layers/${id}`);
+        const path = `layers/${id}`;
+        if (!now) writes.push({ op: 'set', path, data: fresh(dice, false, documents) });
+        else if (next() < 0.25) writes.push({ op: 'delete', path });
+        else if (next() < 0.1) writes.push({ op: 'update', path, patch: { locked: now.locked ? null : true } });
+        else writes.push({ op: 'update', path, patch: patchOf(change(dice, now)) });
+      }
+      return writes;
+    },
+    adopt: (dice, documents) => layerIds(documents).filter(() => dice.next() < 0.6).map((id) => ({ op: 'update', path: `layers/${id}`, patch: patchOf(change(dice, documents.get(`layers/${id}`))) })),
+  };
+}
