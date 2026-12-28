@@ -438,6 +438,59 @@ test('关的时候等一下手上这次；写不完的说出来，下次起来�
   await isPaintingOf(env, 3);
 });
 
+// 收尾正停在拷临时文件那里的时候关：等它做完才关，关了以后一个字都不再写。
+test('关的时候收尾做到一半：等这一段做完才算关了，之后磁盘和记录都不再动', async (t) => {
+  const env = await begin(t, { derived: { closeMs: 0 } });
+  await env.write([layer('a', 'red')]);
+  const real = fsp.copyFile;
+  let go;
+  let reached;
+  const gate = new Promise((resolve) => { go = resolve; });
+  const stopped = new Promise((resolve) => { reached = resolve; });
+  fsp.copyFile = async (from, to, ...rest) => {
+    if (to.startsWith(env.checkout)) {
+      reached();
+      await gate;
+    }
+    return real(from, to, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    go();
+    fsp.copyFile = real;
+    syncBuiltinESMExports();
+  });
+  const still = async () => [await readFile(env.log, 'utf8'), await env.disk(), await readdir(env.checkout), await owed(env)];
+  const settled = async () => { for (let i = 0; i < 40; i += 1) await still(); };
+  flush(env).catch(() => {});
+  await stopped;
+  let after = null;
+  const closing = env.buffer.close().catch(() => {}).then(async () => { after = await still(); });
+  await sleep(0);
+  await settled();
+  go();
+  await closing;
+  await settled();
+  assert.deepEqual(await still(), after, '说关了以后又动了');
+  assert.equal((await lines(env, 'written')).at(-1).v, 2, '做到一半的那一次收完了');
+  await isPaintingOf(env, 2);
+});
+
+test('关的时候图还在算：等够就关，算完了也不写', async (t) => {
+  const env = await begin(t, { derived: { closeMs: 0 } });
+  await env.write([layer('a', 'red')]);
+  env.desk.hold('half');
+  flush(env).catch(() => {});
+  await rendering(env, 1);
+  await assert.rejects(env.buffer.close(), (error) => error.unsaved[0].path === 'a.fake.pic');
+  const still = async () => [await readFile(env.log, 'utf8'), await env.disk(), await readdir(env.checkout), await owed(env)];
+  const before = await still();
+  env.desk.go();
+  for (let i = 0; i < 40; i += 1) await still();
+  assert.deepEqual(await still(), before);
+  assert.deepEqual(before[1], env.first);
+});
+
 test('没人开着了：放掉以后把算出来的、从没用到的清掉，用着的留着', async (t) => {
   const matter = {};
   const env = await pictures();

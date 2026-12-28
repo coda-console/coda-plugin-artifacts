@@ -1,6 +1,8 @@
 // 大块内容另存的一格（plugin/lib/matter.mjs）：存、取、清，和页面用的两条路由。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { mkdir, readdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -34,6 +36,32 @@ test('原料：编号是内容的哈希，同样的只有一份；坏了的读�
   await matter.put(ID, one);
   assert.deepEqual(await matter.read(ID, key), one);
   assert.deepEqual(await matter.missing(ID, [key, 'f'.repeat(64), '../meta.json']), ['f'.repeat(64), '../meta.json']);
+});
+
+test('「有」只有一个意思：内容对得上编号；核过的记着，动过才重算', async () => {
+  const state = await tempDir();
+  const matter = matterFor(state);
+  const one = bytes(5000);
+  const key = await matter.put(ID, one);
+  const { path } = await matter.find(ID, key);
+  let reads = 0;
+  const real = fs.createReadStream;
+  fs.createReadStream = (...args) => { reads += 1; return real(...args); };
+  syncBuiltinESMExports();
+  try {
+    for (let i = 0; i < 5; i += 1) assert.deepEqual(await matter.missing(ID, [key]), []);
+    assert.equal(reads, 0, '刚才核过，没动过');
+    const { atime, mtime } = await stat(path);
+    await writeFile(path, bytes(5000, 9)); // 一样大，日子也改回去
+    await utimes(path, atime, mtime);
+    assert.deepEqual(await matter.missing(ID, [key]), [key]);
+    assert.deepEqual([await matter.read(ID, key), await matter.find(ID, key)], [null, null]);
+    await matter.put(ID, one);
+    assert.deepEqual(await matter.missing(ID, [key]), []);
+  } finally {
+    fs.createReadStream = real;
+    syncBuiltinESMExports();
+  }
 });
 
 test('整份留一个文件；算出来的照做法起编号；没存成不留半截', async () => {
