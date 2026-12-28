@@ -34,7 +34,6 @@ export function steps(h) {
   const lay = async () => { for (const name of NAMES) await h.write(name, await KINDS[name].text()); };
   // 光标一闪一闪，不比它。
   const still = () => run("void (() => { if (document.getElementById('no-caret')) return; const style = document.createElement('style'); style.id = 'no-caret'; style.textContent = '* { caret-color: transparent !important } .cm-cursorLayer { visibility: hidden !important }'; document.head.append(style); })()");
-  const LAST = "fetch('coda-view://service/boards/last', { method: 'POST', body: JSON.stringify({ session: 'harness-session' }) }).then((answer) => answer.json())";
   const picture = async () => readFile(await h.shot('mixed-now'));
 
   return [
@@ -100,10 +99,9 @@ export function steps(h) {
           ['共用的一块', new RegExp(`/view/${shared.at(-1).replaceAll('.', '\\.')}$`), true],
         ];
         for (const [what, part, reloads] of cases) {
-          // 没说开哪一份，照「上次打开」开：参数页不取这几个文件，先停在它上面。
+          // 人从「打开…」新开一页，没说开哪一份：停在首页，哪种编辑器都还没取。先带着文件开过一次，这一次才不是上一轮那页重来。
           await h.visit('mix.tune', { wait: false, ready: ready('mix.tune') });
-          await until('记下了上次打开', async () => (await run(LAST))?.path === 'mix.tune');
-          await h.visit(null, { wait: false, ready: ready('mix.tune') });
+          await h.visit(null, { wait: false, ready: "document.getElementById('ca-entry')?.hidden === false" });
           h.net.broken = part;
           const first = await began();
           await send('mix.md');

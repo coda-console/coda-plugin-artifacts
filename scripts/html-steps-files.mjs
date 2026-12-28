@@ -379,7 +379,8 @@ export function steps(h) {
         await h.agent(there, '营地、晚餐和篝火', '营地和篝火');
         await h.open();
         await click('.ca-chrome [data-opens="name"]');
-        await click(`.ca-chrome [data-layer="name"] .cc-recent[data-path="${there}"]`);
+        await click(`.ca-chrome [data-layer="name"] .cc-off[data-path="${there}"]`); // 开着的列在名单里，去掉了才到「最近改过的」
+        await click(`.ca-chrome [data-layer="name"] .cc-recent:not([data-id="opened"])[data-path="${there}"]`);
         await until('换过去了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)}`));
         await h.running();
         assert.equal(await headline(), '改过的一份');
