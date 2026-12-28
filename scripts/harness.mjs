@@ -838,6 +838,7 @@ async function editorChecks(h) {
   // 照 Chrome 原样（能编 WebP）和模拟 WebKit（canvas 编不出 WebP，OA 退到 JPEG、PNG）各粘一次。
   const screenshot = (await h.cdp.send('Page.captureScreenshot', { format: 'png' }, h.page)).data;
   const sizes = [];
+  const images = new Set((await h.moduleElements()).map((doc) => doc.path));
   for (const webp of [true, false]) {
     const measured = await (async () => {
       const before = new Set((await h.moduleElements()).map((doc) => doc.path));
@@ -853,6 +854,11 @@ async function editorChecks(h) {
     });
     sizes.push(measured);
   }
+  // 贴进来的大图收走：它们落在画面正中，会盖住后面几步要点的元素。
+  await h.key('Escape', 'Escape', 27);
+  const pasted = (await h.moduleElements()).filter((doc) => !images.has(doc.path)).map((doc) => doc.path);
+  if (pasted.length > 0) await h.personWrite(pasted.map((path) => ({ op: 'delete', path })));
+  await h.until('贴进来的图收走了', async () => { const ids = await h.shownIds(); return !pasted.some((path) => ids.includes(path.slice('elements/'.length))); });
   h.results.push({
     id: 'paste-image', label: '粘贴图片文件，记录 OA 压成多大（没有上传时内联，上限 70 KB）', status: sizes.some((line) => line.startsWith('没跑完')) ? 'fail' : 'info',
     detail: sizes.join('\n'),
@@ -1424,6 +1430,7 @@ try {
   const leaveButtons = () => evaluate(viewContext, "[...document.querySelectorAll('#ca-leave button')].map((b) => b.textContent)");
   const openSwitch = async () => {
     await mouseClick(await center('.ca-chrome .cc-tl [data-opens="name"]'));
+    await until('名字那一层开了', () => evaluate(viewContext, "((node) => Boolean(node) && (node.scrollIntoView({ block: 'nearest' }), true))(document.querySelector('.ca-chrome [data-id=\"browse\"]'))")); // 开着的几份多了，那一层要滚
     await mouseClick(await center('.ca-chrome [data-id="browse"]'));
   };
   // 画面上点得到的一个形状（前面的检查可能留着选中的图片，它的裁剪层会盖住别的元素）。
