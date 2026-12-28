@@ -57,9 +57,9 @@ test('拿文档和网页去读、写、看：码还是 not_board，话里指到 
   await writeFile(join(workspace, 'b.html'), '<!doctype html><p>一</p>');
   await symlink(join(workspace, 'a.md'), join(workspace, 'alias.board.json'));
   for (const file of ['a.md', 'b.html', 'alias.board.json']) {
-    await assert.rejects(env.call('read', { file }), { code: 'not_board', message: '文档和网页用 text_read' }, file);
-    await assert.rejects(env.call('write', { file, writes: [{ op: 'delete', path: 'elements/e3' }] }), { code: 'not_board', message: '文档和网页用 text_write' }, file);
-    await assert.rejects(env.mock.openStream(ARTIFACT_KIND, 'look', { file, only: 'e1' }, 's1'), { code: 'not_board', message: '文档和网页用 text_read' }, file);
+    await assert.rejects(env.call('read', { file }), { code: 'not_board', message: '文档和网页用 coda-artifacts_text_read' }, file);
+    await assert.rejects(env.call('write', { file, writes: [{ op: 'delete', path: 'elements/e3' }] }), { code: 'not_board', message: '文档和网页用 coda-artifacts_text_write' }, file);
+    await assert.rejects(env.mock.openStream(ARTIFACT_KIND, 'look', { file, only: 'e1' }, 's1'), { code: 'not_board', message: '文档和网页用 coda-artifacts_text_read' }, file);
   }
   await writeFile(join(workspace, 'c.txt'), '一');
   await assert.rejects(env.call('read', { file: 'c.txt' }), { code: 'not_board', message: '只能打开 .board.json 文件' });
