@@ -1,9 +1,10 @@
-// 图片从头走到尾：真的样本、真的算图进程，经缓冲层、助手的三个工具和路由。底子那一支还没给的在 support/image-env.mjs 里垫着。
+// 图片从头走到尾：真的样本、真的算图进程，经缓冲层、助手的三个工具和路由。
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { readHistory, receiptsOf } from '../plugin/lib/history.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { COUNT, exifOf, fixture, look, pngOf, samplesOf, webpOf, withParts } from './support/image-files.mjs';
@@ -69,13 +70,12 @@ test('只能看的样本：认得出，说得出为什么，打开不动文件',
 test('加字、放小图、圈一块：回执说占了哪、出没出画、哪些字换了、哪张缩小了；看得到、数得出', async (t) => {
   const env = await imageEnv(t, { '照片/猫.png': png(), '素材/标.png': png(30, 10) });
   await env.open();
-  // 放图那一口在另一支：这里照接口自己接。
-  const { intakeHands } = await import('../plugin/lib/hands.mjs');
-  const hands = intakeHands({ host: env.host, state: env.state, session: 's1', matter: env.matter, id: env.id, format: env.format });
-  const taken = await env.format.intake([set('layers/title', { ...TITLE, text: { ...TITLE.text, t: '好\u{20BB7}\u{2FFF0}' } }), set('layers/logo', { kind: 'picture', name: '标', src: '素材/标.png', at: [50, 35], size: [30, 10] })], hands);
-  await hands.done();
-  assert.deepEqual([taken.shrunk, taken.writes[1].data.of], [{}, [30, 10]]);
-  const wrote = await env.call('write', { writes: taken.writes });
+  const wrote = await env.call('write', { writes: [
+    set('layers/title', { ...TITLE, text: { ...TITLE.text, t: '好\u{20BB7}\u{2FFF0}' } }),
+    set('layers/logo', { kind: 'picture', name: '标', src: '素材/标.png', at: [50, 35], size: [30, 10] }),
+  ] });
+  assert.equal(wrote.shrunk, undefined);
+  assert.deepEqual((await env.documents()).get('layers/logo').of, [30, 10]);
   assert.deepEqual(wrote.boxes.logo, { box: [50, 35, 30, 10], out: 'part' });
   assert.ok(wrote.missing.title.includes('\u{2FFF0}'), JSON.stringify(wrote.missing));
   assert.equal(wrote.touched, undefined); // 都是这个会话自己加的
@@ -220,4 +220,23 @@ test('没打开过图片：白板、文档、网页各用一轮工具，不起�
   // 别的格式没有这两条路由。
   const { id } = await env.buffer.open({ session: 's1', path: 'b.board.json' });
   for (const action of ['made', 'save-as']) assert.equal((await env.ask('POST', `/files/${id}/${action}`, {})).status, 404);
+});
+
+test('助手放图重交：素材已删也回复原来的版本、哈希和缩小信息', async (t) => {
+  const name = '标.png';
+  const env = await imageEnv(t, { '底.png': png(), [name]: png(8300, 1) });
+  const input = { operation: 'place-logo', writes: [set('layers/logo', {
+    kind: 'picture', name: '标', src: name, at: [0, 0], size: [10, 1],
+  })] };
+  const first = await env.call('write', input);
+  const shrink = { logo: { from: [8300, 1], to: [8192, 1] } };
+  assert.deepEqual(first.shrunk, shrink);
+  assert.equal(first.landed, true);
+  const history = await readHistory(env.state, env.id, env.format);
+  assert.deepEqual(receiptsOf(history).find(({ operation }) => operation === input.operation).shrunk, shrink);
+  await unlink(join(env.checkout, name));
+  const repeat = await env.call('write', input);
+  for (const key of ['version', 'hashes', 'operation', 'shrunk']) assert.deepEqual(repeat[key], first[key]);
+  assert.deepEqual((await readdir(env.matter.made(env.id).dir)).filter((file) => file.endsWith('.part')), []);
+  await assert.rejects(env.call('write', { ...input, writes: [set('layers/logo', { ...input.writes[0].data, src: '另一张.png' })] }), { code: 'operation_reused' });
 });

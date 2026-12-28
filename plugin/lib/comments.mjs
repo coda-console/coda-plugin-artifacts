@@ -1345,7 +1345,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
      * - `operation`：操作编号，不给就生成一个。受理过的编号、同样的内容：回答原来的结果，不再写、不再核对；内容不同抛 operation_reused。
      * 回答 { receipt（缓冲层的回执，record 是记下的提交，replayed 为真是重交）, item（归属的条目，没有为 null）, inferred, notice（要告诉 agent 的话，没有为 null） }。
      */
-    async agentWrite(id, writes, { session, item, operation: given, request: own }) {
+    async agentWrite(id, writes, { session, item, operation: given, request: own, shrunk }) {
       const operation = given === undefined ? newOperation() : checkOperation(given);
       // 重交时比的内容指纹：写法是按现在内容算出来的调用方（text-tools.mjs）按自己的入参给。
       const request = own ?? requestOf({ actor: 'agent', session, writes, item: item ?? null });
@@ -1380,7 +1380,11 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
           receipt = await commit({
             checkDisk: true,
             ...(target?.id ? { item: target.id, inferred: target.inferred } : {}),
-            operation: { id: operation, request, ...(target?.notice ? { notice: target.notice } : {}) },
+            operation: {
+              id: operation, request,
+              ...(target?.notice ? { notice: target.notice } : {}),
+              ...(shrunk && Object.keys(shrunk).length > 0 ? { shrunk } : {}),
+            },
             ...(checked ? { check: unchangedSince(since, session) } : {}),
           });
         } catch (error) {

@@ -76,6 +76,7 @@ export function receiptOf(first, entries, format) {
     ...itemOf(first),
     ...(first.proposalSession && isProposal(first.proposal) ? { proposalSession: first.proposalSession } : {}),
     ...(first.notice ? { notice: first.notice } : {}),
+    ...(format.intake && isRecord(first.shrunk) ? { shrunk: first.shrunk } : {}),
     request: first.request,
     hashes: first.hashes ?? {},
     version: first.v ?? first.version,

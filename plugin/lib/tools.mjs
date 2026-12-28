@@ -28,7 +28,7 @@ import { BufferError } from './errors.mjs';
 import { locateFile, nameOf, reaches, readMeta, registeredFile, rootsOf, workspaceOf } from './files.mjs';
 import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
 import { allFormats, formatFor, formatOf } from './formats/index.mjs';
-import { handFor } from './hands.mjs';
+import { handFor, intakeHands } from './hands.mjs';
 import { checkVersion, groupVersions, readHistory, shownAt, stateAt, submissionAt, withInputs } from './history.mjs';
 import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
@@ -200,7 +200,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         ...(await notices.afterCall(meta.id, { session, upTo: version })),
       };
     },
-    async write(input, session) {
+    async write(input, session, _turn, signal) {
       // 给了 item：文件还没登记过就不可能有条目，登记、载入之前就拒绝（不留下登记、操作记录和快照，也不接别处的记录）；登记过的先核对账，再载入。
       if (input.item !== undefined) {
         parseItem(input.item);
@@ -212,25 +212,38 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         if (!(input.operation !== undefined && await buffer.operation(known.id, input.operation))) await comments.checkItem(known.id, input.item);
       }
       const meta = await partsFileOf(input, session, 'write');
-      const { agent } = formatOf(meta.path);
+      const format = formatOf(meta.path), { agent } = format;
       // 只让 agent 写进文件的文档（read 也只给这些的 hash）；白板的 board/inks、board/timer 等只在内存里的不开放。
       const other = input.writes.find((write) => !agent.allows(String(write.path)));
       if (other) throw new BufferError('invalid', `只能写 ${agent.writable}：${other.path}`);
       const asked = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
-      let writes = asked;
+      const request = requestOf({ actor: 'agent', session, writes: asked, item: input.item ?? null });
+      let writes = asked, shrunk;
       if (!(input.operation !== undefined && await buffer.operation(meta.id, input.operation))) {
         const spot = async (item) => (await comments.thread(meta.id, parseItem(item).thread)).location;
-        writes = await agent.check(asked, dataOf(await buffer.snapshot(meta.id, { checkDisk: true })), { spot });
+        const snapshot = await buffer.snapshot(meta.id, { checkDisk: true });
+        if (format.intake && snapshot.problem?.code === 'read_only') throw new BufferError('read_only', snapshot.problem.message);
+        writes = await agent.check(asked, dataOf(snapshot), { spot });
+        if (format.intake) {
+          const hands = intakeHands({ host, state, session, matter, id: meta.id, format, signal });
+          try {
+            ({ writes, shrunk } = await format.intake(writes, hands));
+          } finally {
+            await hands.done();
+          }
+        }
       }
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
-        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request: requestOf({ actor: 'agent', session, writes: asked, item: input.item ?? null }) });
+        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request, shrunk });
         return {
           written: true,
           seq: receipt.seq,
           hashes: receipt.hashes,
           version: receipt.version,
           operation: receipt.record.operation,
+          ...(receipt.record.shrunk ? { shrunk: receipt.record.shrunk } : {}),
+          ...(receipt.landed === undefined ? {} : { landed: receipt.landed, ...(receipt.note ? { note: receipt.note } : {}) }),
           ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
           ...(notice ? { notice } : {}),
           ...(await wroteOf(meta.id, agent, asked, session)),
@@ -518,7 +531,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       throw error;
     }
   };
-  const handle = (protocol, operations) => Object.entries(operations).map(([name, run]) => host.tools.handle(protocol, name, (input, call) => guarded(call, (session) => run(input, session, call.turn))));
+  const handle = (protocol, operations) => Object.entries(operations).map(([name, run]) => host.tools.handle(protocol, name, (input, call) => guarded(call, (session) => run(input, session, call.turn, call.signal))));
   // 文档的读、写在 text-tools.mjs，这里只接线。
   const text = createTextTools({ host, buffer, comments });
   const disposables = [...handle(ARTIFACT_KIND, { ...parts, ...artifact }), ...handle(TEXT_KIND, text)];
