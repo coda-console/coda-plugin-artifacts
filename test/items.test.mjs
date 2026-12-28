@@ -320,7 +320,8 @@ test('连点两下，中间画面动了：只发一封，信里写着点第一�
   await lateTwin(env, () => env.comments.send(env.id, thread.id, { session: 's1', view: views.shift() }));
   assert.equal(env.mock.told.length, 1);
   const alone = await env.comments.send(env.id, thread.id, { session: 's1', view: at(0) }).then(() => env.mock.told.at(-1).text);
-  const sight = (text) => text.split('\n').filter((line) => line.includes('800'));
+  // 认「w=800」，不认光秃秃的 800：信里带着随机编号，编号里正好有 800 就多认一行。
+  const sight = (text) => text.split('\n').filter((line) => line.includes('w=800'));
   assert.equal(sight(env.mock.told[0].text).length, 1, env.mock.told[0].text);
   assert.deepEqual(sight(env.mock.told[0].text), sight(alone));
 });
