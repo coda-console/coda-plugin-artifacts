@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：分区标题带高改从 schema.ts 引。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board layout: finding free space for new elements, and growing sections
  * whose contents grew.
@@ -17,7 +18,6 @@
 import { wbGeom } from '@openartifactsai/wasm-wb-geom';
 import { containmentAnchor } from './attachments.ts';
 import {
-  containerTitleBandHeight,
   containerTitleScaleForBand,
   containerTitleTextBounds,
   elementLayoutBox,
@@ -29,7 +29,7 @@ import {
   type ElementsById,
   type Point,
 } from './geometry.ts';
-import { MAX_ELEMENT_SIZE, arrowEndIds, type BoardContent, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
+import { MAX_ELEMENT_SIZE, arrowEndIds, containerTitleBandHeight, type BoardContent, type BoardElement, type ContainerElement, type ElementId } from './schema.ts';
 import { defaultShapeSize } from './shape-paths.ts';
 
 /* -------------------------------------------------------------------------- */

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：统一单文档和图片上限。将白板编辑器文案改为中文。链接卡可以带 w、h（大卡），大卡不能转。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：统一单文档和图片上限。将白板编辑器文案改为中文。链接卡可以带 w、h（大卡），大卡不能转。能缩放的类型、计时器大小、分区标题带高从 selection.ts、geometry.ts 挪来。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Whiteboard element schema: every element type, its fields, the named
  * enums (colors, sizes, shapes, arrow ends) and the limits the page and the
@@ -252,6 +252,20 @@ export const BIG_LINK_LIMITS = { minW: 240, maxW: 1600, minH: 160, maxH: 1600 } 
 
 /** Element types that may be rotated (`turn`). */
 export const ROTATABLE_ELEMENT_TYPES = ['note', 'text', 'shape', 'image', 'stroke', 'sticker', 'link'] as const;
+
+/** Element types that have resize handles; a big link card has them too ({@link isResizableElement}). */
+export const RESIZABLE_ELEMENT_TYPES = ['note', 'shape', 'text', 'table', 'container', 'image', 'sticker', 'stroke', 'html'] as const;
+
+/** Timer card size. */
+export const TIMER_WIDTH = 240;
+export const TIMER_HEIGHT = 132;
+
+/** Font size of section titles (board units at zoom 1). */
+export const containerTitleFontPx = TEXT_SIZE_STYLES.body.px;
+/** Gap between a section title and the section's top edge. */
+export const CONTAINER_TITLE_GAP = 6;
+/** Height of the band above a section that holds its title, gap included. */
+export const containerTitleBandHeight = Math.round(containerTitleFontPx * 1.375) + CONTAINER_TITLE_GAP;
 
 /** The special sticker art that draws the placer's avatar (a vote). */
 export const FACE_STICKER_ART = 'face';
@@ -606,6 +620,7 @@ export interface Board {
 
 const BOX_TYPES: ReadonlySet<ElementType> = new Set(['note', 'shape', 'image', 'text', 'container', 'sticker', 'html', 'timer', 'link', 'table']);
 const ROTATABLE: ReadonlySet<ElementType> = new Set(ROTATABLE_ELEMENT_TYPES);
+const RESIZABLE: ReadonlySet<ElementType> = new Set(RESIZABLE_ELEMENT_TYPES);
 
 /** True for elements with a frame (everything but strokes and arrows). */
 export function isBoxElement(element: BoardElement): element is BoxElement {
@@ -630,6 +645,11 @@ export function linkSize(element: LinkElement): { w: number; h: number } {
 /** True when the element can be rotated (its type can, and it is not a big link card). */
 export function isRotatableElement(element: BoardElement): boolean {
   return ROTATABLE.has(element.type) && !isBigLink(element);
+}
+
+/** True when the element has resize handles: its type does, or it is a big link card. */
+export function isResizableElement(element: BoardElement): boolean {
+  return RESIZABLE.has(element.type) || isBigLink(element);
 }
 
 /** The element's rotation in degrees (0 for types that do not rotate). */

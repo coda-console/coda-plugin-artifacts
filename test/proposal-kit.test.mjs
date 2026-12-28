@@ -183,8 +183,9 @@ test('分区跟着内容变大变小，四边的留白不变', () => {
   assert.deepEqual(next.box('s'), { x: 0, y: 0, w: 500, h: 200 });
 });
 
-test('整个函数自成一体：只凭源码就能用', () => {
-  const rebuilt = new Function(`return (${boardKit.toString()})`)()({ docs: Object.fromEntries(documents) });
+test('只凭源码就能用：自己的，加 uses 里写着的', () => {
+  const uses = Object.entries(boardKit.uses).map(([name, use]) => `const ${name} = ${use};`).join('\n');
+  const rebuilt = new Function(`${uses}\nreturn (${boardKit.toString()})`)()({ docs: Object.fromEntries(documents) });
   const calls = (k) => {
     const sized = k.emphasize(['a', 't'], 0.5);
     return [

@@ -7,6 +7,8 @@ import { editorSource } from './support/editor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 import { boardKit } from '../plugin/lib/proposal/kits/board.mjs';
+import { createRunner } from '../plugin/lib/proposal/sandbox.mjs';
+import { nodeSpawn } from '../plugin/skills/board/scripts/node-spawn.mjs';
 
 const load = editorSource({
   'whiteboard-editor/src/services/session': 'export const session = () => globalThis.__adoptPage.session, maybeSession = session;',
@@ -324,4 +326,33 @@ test('kit：大卡按自己的大小量，转不了、能缩放；小卡照旧',
   assert.deepEqual(kit.resize(['k'], 0.01), [{ op: 'update', path: 'elements/k', patch: { w: 240, x: 120, h: 160, y: 100 } }]);
   const shaken = kit.jitter(['k', 's'], { amount: 1, seed: 3, shift: 0, turn: 90 });
   assert.deepEqual(shaken.map((write) => write.path), ['elements/s']);
+});
+
+test('kit：先改大小再排，排的时候用的就是存下来的大小（直接用、在 Worker 里跑都一样）', async () => {
+  const docs = artifact(small({ id: 'a', x: 0, y: 0, href: 'a.md' }), small({ id: 'b', x: 500, y: 0, href: 'b.md' }), small({ id: 'web', x: 0, y: 300, href: 'https://example.com/', turn: 10 }));
+  const compute = (size) => `(inputs, artifact, kit) => {
+    const sized = kit.merge(kit.set('a', ${JSON.stringify(size)}), kit.set('web', { w: 480, h: 360 }));
+    const next = kit.after(sized);
+    return kit.merge(sized, next.row(['a', 'b'], { x: 0, y: 0, gap: 24 }));
+  }`;
+  const runner = createRunner({ spawn: nodeSpawn, kit: boardKit, timeoutMs: 5000, firstTimeoutMs: 20_000 });
+  try {
+    for (const [size, saved] of [[{ w: 1, h: 1 }, 240], [{ w: 480.6, h: 9999 }, 481], [{ w: 5000, h: 300 }, 1600], [{ w: 480 }, 320]]) {
+      const kit = boardKit(docs);
+      const next = kit.after(kit.set('a', size));
+      const stored = normalized({ ...docs.docs['elements/a'], id: 'a', ...size });
+      const box = core.elementLayoutBox(stored);
+      assert.deepEqual([next.box('a'), next.box('a').w], [box, saved], JSON.stringify(size));
+      // 网址卡写了宽高也不是大卡：照旧能转。
+      assert.deepEqual([kit.after(kit.set('web', { w: 480, h: 360 })).box('web').w, kit.after(kit.set('web', { w: 480, h: 360 })).element('web').turn], [320, 10]);
+      const direct = new Function(`return ${compute(size)}`)()({}, docs, kit);
+      const b = direct.find(({ path }) => path === 'elements/b');
+      assert.equal(b.patch.x, saved + 24, '隔开的正好是 24');
+      runner.load({ proposal: { controls: [], compute: compute(size) }, artifact: docs });
+      const ran = await runner.run({});
+      assert.deepEqual([ran.ok, ran.writes], [true, direct], ran.message);
+    }
+  } finally {
+    runner.close();
+  }
 });

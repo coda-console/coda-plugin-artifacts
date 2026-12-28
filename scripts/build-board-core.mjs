@@ -9,6 +9,8 @@
 // 4. 另打两份给宿主页（plugin/view/host/capabilities/page.mjs，整页打开的网页）：page-frame.mjs 是隔离框的起跑、口子、防护，page-still.mjs 是静态样子，
 //    用到才载入；后一份带着 DOMPurify，附上它的许可原文。和白板的卡片用同一份源码。page-why.mjs、page-tune.mjs 是问到「样子由谁决定」、描出动了哪几处时才送进框里的一段脚本文字。
 //    front-matter.mjs 是「开头的元数据块到哪为止」那一条规则：模块、视图、方案的 Worker 都要，所以不放进大的那份。
+//    board-rules.mjs 是元素的大小、角度、能不能转和缩、颜色名这些规则（下面的 RULES）：规整和白板都用这几个函数，方案的现成算法（plugin/lib/proposal/kits/board.mjs）
+//    也问它们。它要跟着现成算法把源码送进 Worker，视图也直接载入，所以另出一份小的，写成一个自带全部内容的函数。
 // 5. 接着跑 build-parse5.mjs：模块用的另一份打包代码（HTML 解析器），一起重建、一起核对。
 // 可重复运行，产物逐字节相同。用法：node scripts/build-board-core.mjs
 import { execFileSync } from 'node:child_process';
@@ -77,6 +79,17 @@ async function scriptOf(file, name) {
 }
 await writeFile(join(work, 'hand-script.ts'), `export const HAND_SCRIPT = ${await scriptOf('inside.ts', 'inside')};\n`);
 
+// 方案的现成算法问的规则：来源文件 → 名字。大的那份也导出同一张单子，测试拿两份互相核对。
+const RULES = {
+  'element-frame.ts': ['frameSize', 'keptCoordinate', 'keptFrame', 'keptSize', 'keptStrokeWidth', 'keptWrap'],
+  'schema.ts': ['INK_COLOR_NAMES', 'NOTE_COLORS', 'TEXT_SIZE_PIXEL_RANGE', 'containerTitleBandHeight', 'isResizableElement', 'isRotatableElement', 'normalizeBoardTextSize', 'normalizeTurnDegrees', 'shownTurn', 'textStyleForSize'],
+  'stroke-widths.ts': ['strokeWidestFactor'],
+  'table.ts': ['tableTotalHeight', 'tableWidth'],
+};
+const RULES_ENTRY = Object.entries(RULES).map(([file, names]) => `export { ${names.join(', ')} } from './${CORE}/${file}';\n`).join('');
+const rulesEntry = join(work, 'board-rules.ts');
+await writeFile(rulesEntry, RULES_ENTRY);
+
 const entry = join(work, 'board-core.ts');
 await writeFile(entry, `export { BOARD_FILE_FORMAT, BOARD_FILE_VERSION, boardFileJsonReplacer, buildBoardFile, parseBoardFile } from './${CORE}/board-file.ts';
 export { BOARD_META_PATH, composeBoard, decomposeBoard, toStoredElement } from './${CORE}/codec.ts';
@@ -98,7 +111,7 @@ export { arrowBoundsBox, elementBounds } from './${CORE}/geometry.ts';
 export { indexElementsById } from './${CORE}/arrows/layout.ts';
 export { OUTSIDE_CLAIM_JOIN_PX, claimItemsBounds, claimRectGap, unionClaimBoxes } from './${CORE}/claims.ts';
 export { fragmentLine, fragmentSlug, headingIds } from './packages/protocol/src/link-target.ts';
-`);
+${RULES_ENTRY}`);
 
 const banner = `// 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 ${SOURCE_COMMIT}），
 // 之后由 Coda Artifacts 直接修改，改动见同目录的 CHANGES.md。Open Artifacts 以 Apache-2.0 许可发布（Copyright 2026 Jim Liu 宝玉），见同目录的 LICENSE、NOTICE。
@@ -135,6 +148,13 @@ const finish = async (file, notes) => {
 };
 const bundle = await finish('board-core.mjs', banner);
 const origin = banner.split('\n').slice(0, 2).join('\n');
+// boardRules 的源码会原样送进 Worker（那里没有浏览器的东西，也引不到别的模块），所以整包写在函数里面。
+{
+  const [{ output }] = [await build({ configFile: false, root: work, logLevel: 'warn', build: { write: false, minify: 'esbuild', target: 'es2022', lib: { entry: rulesEntry, formats: ['iife'], name: '__rules', fileName: () => 'rules.js' } } })].flat();
+  const missing = strangers(output[0].code);
+  if (missing.length > 0) throw new Error(`board-rules.ts 里叫着没定义的名字：${missing.join('、')}`);
+  await writeFile(join(out, 'board-rules.mjs'), `${origin}\nexport function boardRules() {\n${output[0].code.trim()}\nreturn __rules;\n}\n`);
+}
 await writeFile(join(out, 'page-few.mjs'), `${origin}\nexport const FEW_SCRIPT = ${await scriptOf('inside-few.ts', 'few')};\n`);
 await writeFile(join(out, 'page-tune.mjs'), `${origin}\nexport const TUNE_SCRIPT = ${await scriptOf('inside-tune.ts', 'tune')};\n`);
 await writeFile(join(out, 'page-why.mjs'), `${origin}\nexport const WHY_SCRIPT = ${await scriptOf('inside-why.ts', 'why')};\n`);

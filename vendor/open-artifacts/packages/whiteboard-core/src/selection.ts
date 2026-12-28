@@ -12,7 +12,6 @@ import { carriedArrowEnds, containmentAnchor, findStickerHost, moveStickersWithH
 import { mapArrowEnds, offsetArrowEnds, patchElement, translateElements, type ArrowEndMoves } from './edits.ts';
 import {
   boxCenter,
-  containerTitleBandHeight,
   elementBounds,
   elementLayoutBox,
   resizeRotatedBox,
@@ -28,6 +27,7 @@ import { collectMovingSet, everyArrowEndId, selectionGroupCells } from './groups
 import {
   MIN_ELEMENT_SIZE,
   arrowEndIds,
+  containerTitleBandHeight,
   elementTurn,
   BIG_LINK_LIMITS,
   isBigLink,
@@ -637,8 +637,6 @@ export type ElementDots = 'adds' | 'connects' | 'adds, connects' | 'none';
 /** How each kind of element behaves when selected. */
 export interface ElementKindAffordance {
   words: ElementWords;
-  /** Whether its kind has resize handles; ask {@link isResizableElement} about an element. */
-  resizes: boolean;
   dots: ElementDots;
   /** Is a line (no selection outline). */
   line?: true;
@@ -646,24 +644,19 @@ export interface ElementKindAffordance {
 
 /** Selection behavior per element type. */
 export const ELEMENT_KIND_AFFORDANCES: Record<ElementType, ElementKindAffordance> = {
-  note: { words: 'body', resizes: true, dots: 'adds, connects' },
-  shape: { words: 'body', resizes: true, dots: 'adds, connects' },
-  text: { words: 'body', resizes: true, dots: 'none' },
-  table: { words: 'body', resizes: true, dots: 'none' },
-  container: { words: 'label', resizes: true, dots: 'none' },
-  arrow: { words: 'label', resizes: false, dots: 'none', line: true },
-  image: { words: 'none', resizes: true, dots: 'none' },
-  link: { words: 'none', resizes: false, dots: 'none' },
-  timer: { words: 'none', resizes: false, dots: 'none' },
-  sticker: { words: 'none', resizes: true, dots: 'none' },
-  stroke: { words: 'none', resizes: true, dots: 'none' },
-  html: { words: 'source', resizes: true, dots: 'none' },
+  note: { words: 'body', dots: 'adds, connects' },
+  shape: { words: 'body', dots: 'adds, connects' },
+  text: { words: 'body', dots: 'none' },
+  table: { words: 'body', dots: 'none' },
+  container: { words: 'label', dots: 'none' },
+  arrow: { words: 'label', dots: 'none', line: true },
+  image: { words: 'none', dots: 'none' },
+  link: { words: 'none', dots: 'none' },
+  timer: { words: 'none', dots: 'none' },
+  sticker: { words: 'none', dots: 'none' },
+  stroke: { words: 'none', dots: 'none' },
+  html: { words: 'source', dots: 'none' },
 };
-
-/** True when the element has resize handles: its type does, or it is a big link card. */
-export function isResizableElement(element: BoardElement): boolean {
-  return isBigLink(element) || ELEMENT_KIND_AFFORDANCES[element.type].resizes;
-}
 
 /** The chrome drawn around an element. */
 export interface SelectionChrome {

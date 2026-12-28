@@ -44,13 +44,16 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 指着工作目录里文件的链接卡可以带 `w`、`h`，带上就是大卡（看得到里面的文件，里面怎么画另记）。两个要一起有，宽 240 到 1600、高 160 到 1600；大卡能缩放、不能转。宽高是一对：撤销、重做（采纳方案的那一步也一样）时，有一个后来被改过，两个都留现在的。
 
+元素多大、转几度、能不能转和缩，存下来收成什么样，只有一份规则：保存、画、方案里的现成算法（打包成 `plugin/lib/oa/board-rules.mjs`，`scripts/build-board-core.mjs` 里的 `RULES` 是导出清单）都问它。
+
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
-| `whiteboard-core/src/schema.ts` | `LinkElement` 加可选的 `w`、`h`；加 `BIG_LINK_LIMITS`、`isBigLink`、`linkSize`；`isRotatableElement` 改成看元素。 |
-| `whiteboard-core/src/normalize.ts` | `w`、`h` 两个一起收或一起不要，取整、夹进范围；不是文件链接的不收。 |
-| `whiteboard-core/src/{geometry,selection}.ts` | 框按 `linkSize`；加 `isResizableElement`，大卡能缩放、夹在范围里。 |
+| `whiteboard-core/src/element-frame.ts` | 新增：位置、大小、角度、字号、换行宽、笔宽、列宽怎么收（`keptFrame`、`keptSize` 等），不用量就知道多大的元素有多大（`frameSize`）。从 `normalize.ts` 挪来，数值没变。 |
+| `whiteboard-core/src/schema.ts` | `LinkElement` 加可选的 `w`、`h`；加 `BIG_LINK_LIMITS`、`isBigLink`、`linkSize`；`isRotatableElement` 改成看元素。能缩放的类型和 `isResizableElement`、计时器大小、分区标题带高也放这里。 |
+| `whiteboard-core/src/normalize.ts` | `w`、`h` 两个一起收或一起不要，取整、夹进范围；不是文件链接的不收。大小、角度都改问 `element-frame.ts`。 |
+| `whiteboard-core/src/{geometry,selection}.ts` | 框按 `linkSize`；大卡能缩放、夹在范围里。计时器大小、分区标题带高、能缩放的类型挪去了 `schema.ts`（`layout.ts` 跟着改引处）。 |
 | `whiteboard-core/src/history/board-diff.ts` | 加 `linkSizeChanged`：按字段合并时链接卡的 `w`、`h` 当一对，`mergeChangedFields`（普通撤销、重做）和 `withoutLaterChanges`（撤销采纳）都问它。 |
 | `whiteboard-core/src/reading-order.ts` | 类型跟上：链接卡的 `w`、`h` 可以没有。 |
 | `whiteboard-editor/src/selection/transform.ts` | 缩放手柄问 `isResizableElement`。 |
