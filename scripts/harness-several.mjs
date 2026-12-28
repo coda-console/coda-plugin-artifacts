@@ -435,7 +435,7 @@ step('网页：停在最底下，在更高的窗口里重来：滚轮一动就�
   let long = 0;
   for (const name of await readdir(new URL(`../plugin/${at}`, import.meta.url))) {
     const code = name.endsWith('.js') ? await readFile(new URL(`../plugin/${at}${name}`, import.meta.url), 'utf8') : '';
-    const next = code.replace(/(Date\.now\(\)-[\w$]+>)3e3/g, (_, head) => ((long += 1), `${head}20e3`));
+    const next = code.replace(/(>=[\w$]+\|\|Date\.now\(\)-[\w$]+>)[\w$]+/g, (_, head) => ((long += 1), `${head}20e3`));
     if (next !== code) rig.instead.set(`${at}${name}`, next);
   }
   assert.equal(long, 1, '这一步没摆成：时限改了写法');
