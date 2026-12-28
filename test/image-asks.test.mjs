@@ -41,6 +41,7 @@ const BAD = [
   ['color.warm', '顺手加了亮度', spoil('color', (one) => { one.adjust.light = 15; })],
   ['color.warm', '只动了一点', spoil('color', (one) => { one.adjust.warm = 6; })],
   ['focus.star', '羽化忘了写', spoil('around', (one) => { one.area.feather = 0; })],
+  ['focus.star', '净墙上一圈亮光', (made) => { for (const id of ['around', 'star']) made[id].area.feather = 60; made.around.area.points = [...made.around.area.points.slice(0, 5), ...made.star.area.points, made.star.area.points[0]]; made.around.opacity = 0.78; made.star.adjust = { ...made.star.adjust, light: 8, contrast: 14 }; return made; }],
   ['focus.star', '里外弄反了', (made) => { [made.around.area, made.star.area] = [made.star.area, made.around.area]; return made; }],
   ['title.line', '压在主角上', spoil('title', (one) => { one.at[1] = 260; })],
   ['words.short', '没改短', spoil('title', (one) => { one.text.t = '这个周末欢迎大家来领养小动物'; })],

@@ -91,6 +91,12 @@ function seam(before, after, [x, y, w, h]) {
   const share = sums.filter(([a]) => a > 2000).map(([a, b]) => b / a);
   return Math.max(...share.slice(1).map((one, i) => Math.abs(one - share[i])));
 }
+/** 主角头顶上那条净墙，从上往下一格 10 像素看亮度剩几成：隔一格（主角短边的一成）最多差多少。变得太陡，净底上就是一圈亮光。 */
+function glow(before, after, [x, y, w, h]) {
+  const share = [];
+  for (let top = y % 10; top + 10 <= y; top += 10) { const box = [x + w * 0.3, top, w * 0.4, 10]; share.push(stats(after, box).mean / stats(before, box).mean); }
+  return Math.max(...share.slice(2).map((one, i) => Math.abs(one - share[i])));
+}
 const say = (...lines) => lines.flatMap(([ok, line]) => (ok ? [] : [line]));
 const f = (n) => Math.round(n * 100) / 100;
 /** 羽化能到的最远一圈以外，一点都不许变。 */
@@ -180,10 +186,12 @@ export const EXAMS = {
   },
   'focus.star': {
     kind: 'plain',
+    at: async (stage) => ({ mid: (await stage.numbers(STAR_CORE)).light[1] }),
     // 外面压下去一成五，眼睛才会先落在主角上；主角自己不许跟着暗、跟着平。
     did: ({ a, b }) => { const far = [[0, 0, 110, H], [500, 0, 100, H]], down = Math.max(...far.map((box) => stats(b, box).mean / stats(a, box).mean)), [x, y] = [stats(a, STAR_CORE), stats(b, STAR_CORE)]; return say([down <= 0.85, `外面还剩 ${f(down)}`], [y.mean >= x.mean - 1, `主角暗了 ${f(x.mean - y.mean)}`], [y.spread >= x.spread, '主角平了']); },
     // 相邻两圈（3 像素）差过 5% 就看得出一道印。冷暖看外面那一片，按亮度的比例：压暗本来就会让红减蓝变小。
-    kept: ({ a, b }) => { const d = seam(a, b, STAR), far = [0, 0, 110, H], [x, y] = [stats(a, far), stats(b, far)], tilt = y.warm / y.mean - x.warm / x.mean; return say([d <= 0.05, `边上看得出一道印 ${f(d)}`], [Math.abs(tilt) <= 0.03, `外面的冷暖偏了 ${f(tilt)}`]); },
+    // 亮圈的线是对着真照片定的：净墙上 0.066 一眼看得出，0.045 看不出。
+    kept: ({ a, b }) => { const d = seam(a, b, STAR), halo = glow(a, b, STAR), far = [0, 0, 110, H], [x, y] = [stats(a, far), stats(b, far)], tilt = y.warm / y.mean - x.warm / x.mean; return say([d <= 0.05, `边上看得出一道印 ${f(d)}`], [halo <= 0.05, `主角外面一圈亮光 ${halo.toFixed(3)}`], [Math.abs(tilt) <= 0.03, `外面的冷暖偏了 ${f(tilt)}`]); },
   },
   'focus.corners': {
     kind: 'plain',

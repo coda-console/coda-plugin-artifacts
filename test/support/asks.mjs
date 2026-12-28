@@ -40,16 +40,18 @@ const shape = (area, points, feather) => ({ ...area, points, feather: Math.min(5
 
 /** 文里的例子照这么大的画布写。 */
 const PAGE = 1200;
+/** 「托出主角」：主角本来就暗的，低于多少算、对比和提亮写多少。 */
+const DIM = /低于 (\d+) 的（黑猫、暗处的人），`contrast` 只写 (\d+)，`light` 写 (\d+)/.exec(text).slice(1).map(Number);
 /** 「别抢眼」：前面刚做过「颜色」的，浓淡只写多少。 */
 const AFTER_COLOR = Number(/「颜色」的，`saturation` 只写 (-\d+)/.exec(text)[1]);
 /** 文里写着「原来 64 号、500」的那几段：照现在的字号、粗细换算。 */
 const resized = (patch, now) => ({ ...patch, ...(patch.size === undefined ? {} : { size: whole((now.size * patch.size) / 64) }), ...(patch.weight === undefined ? {} : { weight: Math.min(900, Math.max(300, now.weight + patch.weight - 500)) }) });
 
 /**
- * 照文里的算法填数。`at`：{ w, h, star（主角外框）, area（圈的一块：{ points, short }）, light（量到的三个数）, logo（{ points（小图的形状）, size }）, ord（影子排在哪）,
+ * 照文里的算法填数。`at`：{ w, h, star（主角外框）, mid（主角中间那一块的中间亮度）, area（圈的一块：{ points, short }）, light（量到的三个数）, logo（{ points（小图的形状）, size }）, ord（影子排在哪）,
  * colored（前面刚做过「颜色」）, ink（标题照底的深浅定的颜色）, now（要改的那行字现在的 text）, top（标题能用的那一条的高）, spot（算好的位置，{ at, size? }）, color（从画面里取的） }。回答 { 层的编号: 内容 }，和文里一样的形状；用不着填的原样。
  */
-export function fill(json, { w, h, star, area, light, logo, ord, now, top, spot, color, colored, ink }) {
+export function fill(json, { w, h, star, mid, area, light, logo, ord, now, top, spot, color, colored, ink }) {
   const made = clone(json), short = Math.min(w, h);
   for (const [id, data] of Object.entries(made)) {
     if (id === 'title' && data.kind === 'text') {
@@ -67,8 +69,9 @@ export function fill(json, { w, h, star, area, light, logo, ord, now, top, spot,
       const low = light[0] * 0.7, high = 255 - (255 - light[2]) * 0.7;
       data.adjust.rgb = [[low, 0], [low + (high - low) / 4, 56], [low + ((high - low) * 3) / 4, 200], [high, 255]].map((point) => point.map(whole));
     }
-    if (id === 'around') data.area = shape(data.area, outside(w, h, oval(star, 1.1)), Math.min(star[2], star[3]) * 0.3);
+    if (id === 'around') data.area = shape(data.area, outside(w, h, oval(star, 1.4)), Math.min(star[2], star[3]) * 0.45);
     if (id === 'star') data.area = shape(data.area, oval(star, 1.1), Math.min(star[2], star[3]) * 0.3);
+    if (id === 'star' && mid < DIM[0]) Object.assign(data.adjust, { contrast: DIM[1], light: DIM[2] });
     if (id === 'corners') data.area = shape(data.area, outside(w, h, oval([0, 0, w, h], 1.04)), short * 0.22);
     if (id === 'match') data.area = shape(data.area, logo.points, 0);
     if (id === 'shadow') {
