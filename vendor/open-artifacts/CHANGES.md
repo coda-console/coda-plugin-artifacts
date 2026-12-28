@@ -10,7 +10,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 ## 2026-12-28：人自己放一份文件上白板
 
-底边多一颗「文件」，层里上面一行搜名字，下面是「最近改过的」最多六个，打了字换成搜到的（最多二十个，回车放第一个）；点一个放到眼前的空处，选中、能撤销。照片放下直接是看得见画面的大卡，文档、白板、网页是小卡。每一行、小卡和大卡的图标跟着文件的格式走，和首页同一套。iPhone 的 ＋ 里同一颗。很窄时它第一个收进「形状」；看旧版本、只能看的白板没有它。
+底边多一颗「文件」，层里上面一行搜名字，下面是「最近改过的」最多六个，打了字换成搜到的（最多二十个，回车放第一个）；点一个放到眼前的空处，选中、能撤销。照片放下直接是看得见画面的大卡，文档、白板、网页是小卡。每一行、小卡和大卡的图标跟着文件的格式走，和首页同一套。大卡比屏幕宽时（手机上），画面缩小到整张看得见，卡的大小不变。iPhone 的 ＋ 里同一颗。很窄时它第一个收进「形状」；看旧版本、只能看的白板没有它。
 
 路径相对 `packages/`。
 
@@ -20,6 +20,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/chrome/{act,bottom,draws,facts}.ts` | 底边和 ＋ 里的「文件」，点了放卡。 |
 | `whiteboard-editor/src/elements/{CardViews,FileCard}.tsx`、`services/file-card.ts`、`export/{paint,board-face}.ts` | 指着工作目录里一份文件的卡，图标跟着它的格式；白板卡里画出的板同样。 |
 | `whiteboard-editor/src/services/link-size.ts` | 大卡的大小给放卡用。 |
+| `whiteboard-editor/src/services/navigation.ts` | 放下的那一样比屏幕大时缩小到整个看得见。 |
 | `runtime/src/capabilities.ts` | `FacesCapability` 多一个 `icon(path)`，由宿主给。 |
 | `editor-kit/src/chrome/{icons,mount,styles}.ts` | 多一个文件图标；左上「最近改过的」仍只摆三个，每一行前面是格式图标；＋ 里一排摆得下六颗。打字时弹出的键盘不盖住开着的那一层。 |
 | `editor-kit/src/chrome/index.ts` | `FileRow`（`icon`、`big`）；`FileFacts` 多一个按名字找文件的口子 `search`，由宿主给。 |

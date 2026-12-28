@@ -819,6 +819,98 @@ async function run() {
       }
     });
 
+    await step('人自己放一份文件：清单按格式画图标，照片放下是画得出的大卡，文档是小卡，各能撤销', ['卡'], async () => {
+      // 新的几份，登记完就是「最近改过的」最上面那几行；放在白板外面的文件夹里，指过去要带 `..`。
+      await mkdir(join(workspace, '放一放'), { recursive: true });
+      const made = {
+        md: '放一放/周会记录.md', html: '放一放/价格页.html', board: '放一放/发布流程.board.json', jpg: '放一放/风景.jpg',
+      };
+      await writeFile(join(workspace, made.md), '# 周会记录\n\n放上白板的那一份。\n');
+      await writeFile(join(workspace, made.html), '<!doctype html><title>价格页</title><h1>价格</h1>');
+      await writeFile(join(workspace, made.board), q({ format: 'open-artifacts-whiteboard', version: 1, title: '发布流程', items: [] }));
+      await writeFile(join(workspace, made.jpg), await landscape(1200, 900, 5));
+      for (const file of Object.values(made)) {
+        await buffer.open({ session: SESSION, path: file });
+        await sleep(15);
+      }
+      const board = await boardOf('放文件.board.json', [{ type: 'note', id: 'n1', x: 0, y: 0, color: 'yellow', text: '把资料放上来' }]);
+      await go(board);
+      const id = (await buffer.open({ session: SESSION, path: board })).id;
+      const links = async () => (await buffer.snapshot(id)).documents.filter((one) => one.path.startsWith('elements/') && one.data.type === 'link').map((one) => ({ ...one.data, id: one.path.slice('elements/'.length) }));
+      const layer = '.ca-chrome [data-layer="files"]';
+      const rows = () => ev(`[...document.querySelectorAll(${q(`${layer} .cc-recent[data-path]`)})].map((row) => ({ path: row.dataset.path, icon: row.querySelector('svg path')?.getAttribute('d') ?? null }))`);
+      const openFiles = async () => {
+        if (IOS) await ui.open('add', '.cc-plus');
+        await ui.click('.ca-chrome [data-opens="files"]');
+        await until('「文件」那一层开了', () => ui.has(layer));
+      };
+      /** 放下一份以后：多出的那一个元素。 */
+      const putNew = async (path) => {
+        const before = new Set((await links()).map((one) => one.id));
+        await ui.click(`${layer} .cc-recent[data-path=${q(path)}]`);
+        const one = await until(`放下 ${path}`, async () => (await links()).find((each) => !before.has(each.id)));
+        await until('放下以后那一层收了', async () => !(await ui.has(layer)));
+        await until('放下就选中', async () => (await ui.popIds()).length > 0);
+        return one;
+      };
+      const iconOn = (element, part) => until(`${element} 的图标`, () => ev(`document.querySelector(${q(`#root [data-wb-id="${element}"] ${part} svg path`)})?.getAttribute('d') ?? null`));
+
+      await openFiles();
+      const listed = await until('最近改过的列出来', async () => {
+        const all = await rows();
+        return Object.values(made).every((file) => all.some((row) => row.path === file)) && all;
+      });
+      const iconOf = Object.fromEntries(Object.entries(made).map(([kind, file]) => [kind, listed.find((row) => row.path === file).icon]));
+      assert.ok(Object.values(iconOf).every(Boolean), `有的行没有图标：${q(iconOf)}`);
+      assert.equal(new Set(Object.values(iconOf)).size, 4, `四种格式的图标该各不一样：${q(iconOf)}`);
+      await shot('放文件-层');
+
+      // 搜名字找到照片，放下是看得见画面的大卡。
+      await ui.click(`${layer} input`);
+      await inner.insert('风景');
+      await until('只剩搜到的那一份', async () => {
+        const all = await rows();
+        return all.length === 1 && all[0].path === made.jpg;
+      });
+      await shot('放文件-搜');
+      const photoCard = await putNew(made.jpg);
+      assert.deepEqual([photoCard.w, photoCard.h], [480, 360]);
+      assert.equal(photoCard.href, `../${made.jpg}`);
+      await photoOn(photoCard.id);
+      // 手机比大卡窄：画面要缩到整张看得见，卡本身不变小。
+      await until('整张卡在屏幕里', () => ev(`(() => {
+        const box = document.querySelector(${q(`#root [data-wb-id="${photoCard.id}"]`)}).getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight;
+      })()`), 3000);
+      assert.equal(await iconOn(photoCard.id, ''), iconOf.jpg, '照片卡的图标和清单里不一样');
+      await shot('放文件-照片放下');
+
+      // 文档放下是小卡，图标和清单里一样。
+      await openFiles();
+      const docCard = await putNew(made.md);
+      assert.ok((docCard.h ?? 0) < 200, `文档该是小卡：${q(docCard)}`);
+      assert.equal(await cards.card(docCard.id), null, '文档放下成了大卡');
+      assert.equal(await iconOn(docCard.id, '.al-icon'), iconOf.md, '小卡的图标和清单里不一样');
+      await shot('放文件-文档放下');
+
+      // 左上「最近改过的」一样带图标。
+      await ui.open('name', '.cc-tl');
+      await until('左上列出来', () => ev(`(() => {
+        const all = [...document.querySelectorAll('.ca-chrome [data-layer="name"] .cc-recent')];
+        return all.length === 3 && all.every((row) => row.querySelector('svg path'));
+      })()`));
+      await shot('放文件-左上');
+      await ui.noLayer();
+
+      // 两张各是一步撤销。
+      await ui.bar('undo');
+      await until('撤掉文档那一张', async () => (await links()).map((one) => one.id).join() === photoCard.id);
+      await ui.noLayer();
+      await ui.bar('undo');
+      await until('撤掉照片那一张', async () => (await links()).length === 0);
+      await ui.noLayer();
+    });
+
     await step('页面里没有报错', [], async () => {
       assert.deepEqual(tab.problems.filter((one) => !/Failed to load resource|status of (404|503)/.test(one)), []);
     });

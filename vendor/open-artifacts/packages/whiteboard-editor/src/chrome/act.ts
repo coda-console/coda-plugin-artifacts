@@ -30,7 +30,7 @@ import { LOOK_SIZE, lookInside, shrinkCard } from '../services/link-size.ts';
 import { canLookInside } from '../services/file-card.ts';
 import { maybeSession } from '../services/session.ts';
 import { relativeHref } from '../lib/file-href.ts';
-import { fitBoard, fitSelection, goToSection, revealBox } from '../services/navigation.ts';
+import { fitBoard, fitSelection, goToSection, revealBox, showPut } from '../services/navigation.ts';
 import { pickTableHeatColor, setTableCellFill, toggleTableLineHeat } from '../services/table-edits.ts';
 import { toggleTypedList, toggleTypedMark } from '../services/text-format.ts';
 import { toggleSelectionBullets, toggleSelectionMark } from '../services/text-marks.ts';
@@ -130,7 +130,7 @@ export function putFile(file: FileRow): void {
   const size = file.big && canLookInside(little) ? LOOK_SIZE : undefined;
   const box = spotFor(size ?? LINK_CARD_SIZE);
   if (!placeElement({ ...little, ...size, x: Math.round(box.x), y: Math.round(box.y) }, { label: '放文件' })) return;
-  if (!box.seen) revealBox(box);
+  if (!box.seen) showPut(box);
 }
 
 export function putSticker(choice: StickerChoice): void {
