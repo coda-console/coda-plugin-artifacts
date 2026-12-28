@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：复制文字先经 Coda 视图桥的 window.coda.copy；没有它、又没有 navigator.clipboard（不是安全上下文）时经 document.execCommand('copy')。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：复制文字先经 Coda 视图桥的 window.coda.copy；没有它、又没有 navigator.clipboard（不是安全上下文）时经 document.execCommand('copy')，复制完选区放回原处。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Writing the system clipboard from an editor. Some browsers keep the
  * clipboard from framed pages whatever the frame's `allow` says; there the
@@ -97,6 +97,8 @@ export function copyWithCommand(formats: Readonly<Record<string, string>>, doc: 
     }
   };
   const active = doc.activeElement;
+  const selection = doc.getSelection?.();
+  const { anchorNode, anchorOffset = 0, focusNode, focusOffset = 0, isCollapsed = true } = selection ?? {};
   const area = doc.createElement('textarea');
   area.value = formats['text/plain'] || ' ';
   area.setAttribute('readonly', '');
@@ -117,6 +119,8 @@ export function copyWithCommand(formats: Readonly<Record<string, string>>, doc: 
     doc.removeEventListener('copy', listener, { capture: true });
     area.remove();
     if (active && 'focus' in active && (active as HTMLElement).isConnected) (active as HTMLElement).focus({ preventScroll: true });
+    // Taking the text area away leaves the page's own selection collapsed.
+    if (!isCollapsed && anchorNode?.isConnected && focusNode?.isConnected) selection!.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
   }
   return ran && wrote;
 }
