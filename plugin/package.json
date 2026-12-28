@@ -27,13 +27,13 @@
     "fileActions": [
       { "id": "open-artifact", "view": "board", "title": "在 Artifacts 中打开", "suffixes": ["board.json", "md", "html", "htm"], "needs": ["path", "write"] }
     ],
-    "skills": ["skills/board", "skills/markdown", "skills/html"],
+    "skills": ["skills/board", "skills/image", "skills/markdown", "skills/html"],
     "protocolImplementations": ["coda-artifacts/artifact@1", "coda-artifacts/text@1"],
     "protocols": [
       {
         "name": "coda-artifacts/artifact@1",
         "title": "Artifacts",
-        "description": "会话工作目录里 Artifacts 文件（.board.json 白板、图片、.md 文档、.html 网页）的读写看、批注线程和版本。read、write、流 look 收白板和图片，改动实时出现在打开它的视图里；文档和网页按文字读写，在协议 coda-artifacts/text@1。批注和版本与文件格式无关：批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读这类文件的技能（board、markdown、html）。",
+        "description": "会话工作目录里 Artifacts 文件（.board.json 白板、图片、.md 文档、.html 网页）的读写看、批注线程和版本。read、write、流 look 收白板和图片，改动实时出现在打开它的视图里；文档和网页按文字读写，在协议 coda-artifacts/text@1。批注和版本与文件格式无关：批注存在插件里，版本按文件记录。file 是相对会话工作目录的路径。先读这类文件的技能（board、image、markdown、html）。",
         "spec": {
           "type": "object",
           "properties": { "name": { "type": "string", "minLength": 1, "title": "名称" } },
