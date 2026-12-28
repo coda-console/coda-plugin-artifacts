@@ -628,6 +628,7 @@ const STEPS = [
       await visit('相机里的.heic');
       await until('写着原因', async () => (await each('.ca-chrome .cc-notice')).join().includes('这种图看得了，存不回去'));
       if (!IOS) assert.deepEqual(await each('.ca-chrome .cc-bar [data-id]', '(node) => node.dataset.id'), ['layers', 'out', 'fit', 'in', 'tuck']);
+      assert.deepEqual(await each('.ca-chrome .cc-problem .cc-text'), ['只能看'], '名字旁只说只能看，不说没存上');
       await tapPaper([300, 300]);
       await shot('只能看');
       await click('.ca-chrome .cc-notice button', '另存一份');
@@ -650,15 +651,17 @@ const STEPS = [
     },
   },
   {
-    id: 'trouble', title: '断线：出事的那句写得全，名字让着它；连上就好',
+    id: 'trouble', title: '断线：名字再长也不挤出事的那句，点开看得到整句；连上就好',
     async run() {
       const { name } = await layered('一张名字特别特别长的照片，手机上放不下这么多字.png');
       await visit(name);
       net.offline = true;
       for (const res of streams) res.destroy();
-      const seen = await until('写着断线', async () => (await each('.ca-chrome .cc-problem', '(node) => [node.textContent, node.scrollWidth <= node.clientWidth + 1, node.getBoundingClientRect().right <= innerWidth]'))[0], 20_000);
+      const seen = await until('写着断线', async () => (await each('.ca-chrome .cc-problem', '(node) => { const said = node.querySelector(".cc-text"), box = said.getBoundingClientRect(); return [said.textContent, box.width >= Math.min(said.scrollWidth, innerWidth * 0.3) - 1, node.getBoundingClientRect().right <= innerWidth]; }'))[0], 20_000);
       const [name2] = await each('.ca-chrome .cc-name', '(node) => node.getBoundingClientRect().width');
       await shot('断线');
+      await click('.ca-chrome .cc-problem .cc-what');
+      await until('点开是整句', async () => (await each('.ca-chrome .cc-whole')).join() === seen[0]);
       net.offline = false;
       assert.deepEqual(seen.slice(1), [true, true], seen[0]);
       assert.ok(name2 >= 40, `名字只剩 ${name2}`);
