@@ -47,6 +47,13 @@ async function clone(from, to) {
   return true;
 }
 
+// 文件的身份：动过内容、换过文件的一定不一样（改完把修改时间改回去的，状态改变时间也变了）。没有为 null。
+async function stampOf(path) {
+  const info = await stat(path, { bigint: true }).catch(absent);
+  return info && [info.size, info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(' ');
+}
+const sizeIn = (stamp) => Number(stamp.split(' ')[0]);
+
 async function hashOf(path) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
@@ -56,6 +63,7 @@ async function hashOf(path) {
 export function matterFor(state, { now = Date.now } = {}) {
   const dirOf = (id, kind) => join(fileDir(state, id), kind);
   const lines = new Map(); // 还在交的：临时文件 → 排在最后的一下
+  const sound = new Map(); // 核过、字节对得上编号的原料：路径 → 那时的文件身份
   const temp = () => `${randomBytes(12).toString('hex')}${PART}`;
 
   /** 临时文件就位：落盘、改名。同一个编号已经有了也换上，坏了的那份跟着修好。 */
@@ -78,16 +86,32 @@ export function matterFor(state, { now = Date.now } = {}) {
     }
   }
 
+  /**
+   * 「这块原料有」只由这里说：文件在，而且字节对得上编号。有就回答 { path, size, bytes? }，没有、坏了都是 null。
+   * 核过的照文件身份记着，没动过不重算；`bytes` 要字节的每次都现读现核。
+   */
+  async function hold(id, key, { bytes = false } = {}) {
+    if (typeof key !== 'string' || !KEY.test(key)) return null;
+    const path = join(dirOf(id, 'matter'), key);
+    const stamp = await stampOf(path);
+    if (stamp !== null && !bytes && sound.get(path) === stamp) return { path, size: sizeIn(stamp) };
+    sound.delete(path);
+    if (stamp === null) return null;
+    const data = bytes ? await readFile(path).catch(absent) : null;
+    const hash = bytes ? data && sha256(data) : await hashOf(path).catch(absent);
+    if (hash !== key) return null;
+    if (await stampOf(path) === stamp) sound.set(path, stamp); // 核的时候又动过的不记
+    return { path, size: sizeIn(stamp), ...(bytes ? { bytes: data } : {}) };
+  }
+
   /** 收一块原料，回答编号。已经有的只把日子算新。 */
   async function put(id, bytes) {
-    const dir = dirOf(id, 'matter');
     const key = sha256(bytes);
-    if (await hashOf(join(dir, key)).catch(() => null) === key) {
-      const at = new Date(now());
-      await utimes(join(dir, key), at, at);
-      return key;
-    }
-    return take(dir, (path) => writeFile(path, bytes), key);
+    const held = await hold(id, key).catch(() => null);
+    if (held === null) return take(dirOf(id, 'matter'), (path) => writeFile(path, bytes), key);
+    const at = new Date(now());
+    await utimes(held.path, at, at);
+    return key;
   }
 
   /** 把一个文件整份留一份，回答编号。`cheap`：只在磁盘能写时复制（不占地方、不真的抄）时留，不能就回答 null。 */
@@ -133,27 +157,21 @@ export function matterFor(state, { now = Date.now } = {}) {
     return run;
   }
 
-  /** 这一块在哪、多大 { path, size }；没有为 null。`kinds`：在哪几格里找。 */
-  async function find(id, key, kinds = ['matter', 'made']) {
-    if (typeof key !== 'string' || !KEY.test(key)) return null;
-    for (const kind of kinds) {
-      const path = join(dirOf(id, kind), key);
-      const info = await stat(path).catch(absent);
-      if (info) return { path, size: info.size };
-    }
-    return null;
+  /** 这一块在哪、多大 { path, size }；没有为 null。先找原料，再找算出来的：那一格的编号不是内容的哈希，在就算有。 */
+  async function find(id, key) {
+    const held = await hold(id, key);
+    if (held !== null || typeof key !== 'string' || !KEY.test(key)) return held;
+    const path = join(dirOf(id, 'made'), key);
+    const info = await stat(path).catch(absent);
+    return info && { path, size: info.size };
   }
 
-  /** 一块原料的字节，照编号核对过；没有、坏了为 null。 */
-  async function read(id, key) {
-    if (!KEY.test(key)) return null;
-    const bytes = await readFile(join(dirOf(id, 'matter'), key)).catch(absent);
-    return bytes !== null && sha256(bytes) === key ? bytes : null;
-  }
+  /** 一块原料的字节；没有、坏了为 null。 */
+  const read = async (id, key) => (await hold(id, key, { bytes: true }))?.bytes ?? null;
 
-  /** 这几块原料里没有的。算出来的不算有：随时会清，出图也不读它。 */
+  /** 这几块原料里没有的（坏了的也是）。算出来的不算有：随时会清，出图也不读它。 */
   async function missing(id, keys) {
-    const found = await Promise.all([...new Set(keys)].map(async (key) => [key, await find(id, key, ['matter'])]));
+    const found = await Promise.all([...new Set(keys)].map(async (key) => [key, await hold(id, key)]));
     return found.filter(([, one]) => one === null).map(([key]) => key);
   }
 
@@ -185,6 +203,7 @@ export function matterFor(state, { now = Date.now } = {}) {
       const info = statSync(path, { throwIfNoEntry: false });
       if (!info || !ripe(info)) continue;
       unlinkSync(path);
+      sound.delete(path);
       count += 1;
     }
     return count;

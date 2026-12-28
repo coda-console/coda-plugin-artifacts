@@ -397,14 +397,22 @@ test('只看不改以后，已经在算的那一次不许写', async (t) => {
   assert.deepEqual(await env.disk(), two);
 });
 
+// 「等够了」的钟由测试拨：平时不响，磁盘再慢也不会先响；要试等不到的那一次，马上响。
 test('助手写完等写进文件；等不到、算不出来、被外面换掉了，照实说', async (t) => {
-  const env = await begin(t, { derived: { landMs: 40 } });
+  const LAND = 599_999;
+  let enough = false;
+  const env = await begin(t, {
+    derived: { landMs: LAND },
+    clock: { setTimeout: (run, ms) => setTimeout(run, enough && ms === LAND ? 0 : ms), clearTimeout: (timer) => clearTimeout(timer) },
+  });
   const say = (id, color) => env.write([layer(id, color)], { actor: 'agent', checkDisk: true });
   const good = await say('a', 'red');
   assert.equal(good.landed, true);
   await isPaintingOf(env, 2);
   env.desk.hold();
+  enough = true;
   const slow = await say('a', 'blue');
+  enough = false;
   assert.deepEqual([slow.landed, slow.note], [false, '改动记下了，还没写进文件']);
   env.desk.go();
   await flush(env);
@@ -436,6 +444,59 @@ test('关的时候等一下手上这次；写不完的说出来，下次起来�
   env.start();
   await env.buffer.settleOwed();
   await isPaintingOf(env, 3);
+});
+
+// 收尾正停在拷临时文件那里的时候关：等它做完才关，关了以后一个字都不再写。
+test('关的时候收尾做到一半：等这一段做完才算关了，之后磁盘和记录都不再动', async (t) => {
+  const env = await begin(t, { derived: { closeMs: 0 } });
+  await env.write([layer('a', 'red')]);
+  const real = fsp.copyFile;
+  let go;
+  let reached;
+  const gate = new Promise((resolve) => { go = resolve; });
+  const stopped = new Promise((resolve) => { reached = resolve; });
+  fsp.copyFile = async (from, to, ...rest) => {
+    if (to.startsWith(env.checkout)) {
+      reached();
+      await gate;
+    }
+    return real(from, to, ...rest);
+  };
+  syncBuiltinESMExports();
+  t.after(() => {
+    go();
+    fsp.copyFile = real;
+    syncBuiltinESMExports();
+  });
+  const still = async () => [await readFile(env.log, 'utf8'), await env.disk(), await readdir(env.checkout), await owed(env)];
+  const settled = async () => { for (let i = 0; i < 40; i += 1) await still(); };
+  flush(env).catch(() => {});
+  await stopped;
+  let after = null;
+  const closing = env.buffer.close().catch(() => {}).then(async () => { after = await still(); });
+  await sleep(0);
+  await settled();
+  go();
+  await closing;
+  await settled();
+  assert.deepEqual(await still(), after, '说关了以后又动了');
+  assert.equal((await lines(env, 'written')).at(-1).v, 2, '做到一半的那一次收完了');
+  await isPaintingOf(env, 2);
+});
+
+test('关的时候图还在算：等够就关，算完了也不写', async (t) => {
+  const env = await begin(t, { derived: { closeMs: 0 } });
+  await env.write([layer('a', 'red')]);
+  env.desk.hold('half');
+  flush(env).catch(() => {});
+  await rendering(env, 1);
+  await assert.rejects(env.buffer.close(), (error) => error.unsaved[0].path === 'a.fake.pic');
+  const still = async () => [await readFile(env.log, 'utf8'), await env.disk(), await readdir(env.checkout), await owed(env)];
+  const before = await still();
+  env.desk.go();
+  for (let i = 0; i < 40; i += 1) await still();
+  assert.deepEqual(await still(), before);
+  assert.deepEqual(before[1], env.first);
 });
 
 test('没人开着了：放掉以后把算出来的、从没用到的清掉，用着的留着', async (t) => {
