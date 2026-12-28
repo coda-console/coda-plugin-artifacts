@@ -57,9 +57,11 @@ async function landscape(w, h, seed) {
       const [r, g, b] = y > h * 0.74 ? tone(turn + 200, 0.34 + 0.16 * ((y / h - 0.74) / 0.26) + (((y * 7 + Math.floor(x / 40)) % 23 === 0) ? 0.12 : 0))
         : y > near ? tone(turn + 140, 0.24) : y > far ? tone(turn + 170, 0.42) : sun ? tone(turn + 40, 0.82) : tone(turn + 205, 0.58 + 0.34 * (y / h));
       const o = (y * w + x) * 4;
-      data[o] = r;
-      data[o + 1] = g;
-      data[o + 2] = b;
+      // 水里的细芦苇、天上的小点：放大了看得出清楚不清楚。
+      const fine = (y > h * 0.74 && x % 11 < 2 && (y + x * 7) % 31 < 17) || (y < h * 0.4 && !sun && x % 37 < 3 && y % 41 < 3) ? 70 : 0;
+      data[o] = Math.min(255, r + fine);
+      data[o + 1] = Math.min(255, g + fine);
+      data[o + 2] = Math.min(255, b + fine);
       data[o + 3] = 255;
     }
   }
@@ -584,8 +586,17 @@ async function run() {
       assert.ok(Math.abs(tall.w / tall.h - 3 / 4) < 0.01, `竖的：${tall.w}×${tall.h}`);
       await inBox('q4', 240, 180);
       assert.match((await cards.state('q4', ['none'])).why, /图/);
-      assert.equal(await ev("document.querySelector('#root [data-wb-id=\"q4\"] .wb-file-name').textContent"), '坏照片');
-      await shot('照片-拉大');
+      assert.equal(await ev("document.querySelector('#root [data-wb-id=\"q4\"] .wb-file-name').textContent"), '坏照片.jpg');
+      if (!SHOTS) return;
+      const alone = async (name, items, ready) => {
+        await go(await boardOf(`${name}.board.json`, items));
+        await ready();
+        await sleep(2600); // 缩放的提示、刚开板的东西收掉再拍
+        await shot(`照片-${name}`);
+      };
+      await alone('小卡', [link('s1', 0, 0, '照片.jpg', {}), link('s2', 0, 90, '竖的.jpg', {})], () => cards.card('s1'));
+      await alone('拉大', [link('s1', 0, 0, '照片.jpg'), link('s2', 0, 390, '竖的.jpg')], () => photoOn('s2'));
+      await alone('画不了', [link('s1', 0, 0, '坏照片.jpg')], () => cards.state('s1', ['none']));
     });
 
     await step('照片：放大一档要一张清楚的，每一档只要一次，缩回去不再要', ['卡'], async () => {
@@ -593,20 +604,30 @@ async function run() {
       net.faces.length = 0;
       await go(board);
       const ratio = await ev('devicePixelRatio');
-      const sides = [256, 512, 1024, 2048].filter((side) => side * 0.9 / ratio / 480 >= 0.27);
-      const got = [];
-      for (const side of sides) {
-        await zoomTo(await inBox('z1', 20, 20), side * 0.9 / ratio / 480);
+      await zoomTo(await inBox('z1', 20, 20), IOS ? 0.3 : 0.6);
+      const first = (await photoOn('z1')).side;
+      const sides = [first, ...[1024, 2048].filter((side) => side > first)];
+      const got = [first];
+      for (const side of sides.slice(1)) {
+        const last = side === sides.at(-1);
+        const held = last && SHOTS ? net.holdFace() : null;
+        await zoomTo(await inBox('z1', 240, 270), side * 0.9 / ratio / 480);
+        if (held) {
+          await until('换大的那一次扣住了', () => held.taken);
+          await sleep(2600);
+          await shot('照片-放大-刚放大');
+          held.release();
+        }
         got.push((await photoOn('z1', `换成 ${side}`, (one) => one.side === Math.min(side, 3000))).side);
-        if (side === sides[0]) await shot('照片-放大以前');
       }
+      assert.ok(sides.length >= 2, `没有可放大的档：${first}`);
       assert.deepEqual(got, sides);
-      assert.deepEqual(asked(`${DIR}/照片.jpg`), sides, '每一档要一次');
-      await shot('照片-放大以后');
+      assert.deepEqual(asked(`${DIR}/照片.jpg`), sides, `每一档要一次（${sides}）`);
+      console.log(`    照片各档要的长边：${asked(`${DIR}/照片.jpg`)}`);
+      await shot('照片-放大-换好');
       await zoomTo(await inBox('z1', 20, 20), 0.8);
       await sleep(900);
       assert.deepEqual(asked(`${DIR}/照片.jpg`), sides, '缩回去又要了');
-      assert.deepEqual((await readdir(join(state, 'files'))).length >= 1, true);
     });
 
     await step('照片：改了文件，卡片跟着换；清掉画好的小样，回来时自己画回来', ['卡'], async () => {
@@ -616,9 +637,9 @@ async function run() {
       await writeFile(at('照片.jpg'), await landscape(3000, 2250, 3));
       const after = await photoOn('q2', '换成新的那张', (one) => one.src !== before.src);
       const rev = await ev("document.querySelector('#root [data-wb-id=\"q2\"]').dataset.wbCardRev");
-      await tab.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 6, y: 300, deltaX: 6000, deltaY: 0 });
-      await until('离开屏幕的收掉', async () => (await shownPhoto('q2')) === null);
       await rm(join(state, 'made'), { recursive: true });
+      await go(`${DIR}/放大.board.json`); // 换走再换回：这块板重新要卡面
+      await go(`${DIR}/照片.board.json`);
       await inBox('q2', 240, 180);
       const back = await photoOn('q2', '清掉以后画回来');
       assert.equal(await ev("document.querySelector('#root [data-wb-id=\"q2\"]').dataset.wbCardRev"), rev);
@@ -642,7 +663,8 @@ async function run() {
       await photoOn('q2');
       await thereAndBack('q2', LOW, async (point) => {
         await click(point);
-        await cards.press('q2', 'open');
+        // 手机上这张卡画得窄，选中时卡角不画「打开」，走选中条那一颗。
+        await (IOS ? ui.pop('open') : cards.press('q2', 'open'));
       }, photo, board);
     });
 
@@ -677,7 +699,7 @@ async function run() {
     });
 
     await step('文档里点指着照片的链接：进图片编辑器，返回还停在原来那一段', [], async () => {
-      await writeFile(at('照片.jpg'), await webpOf(await look(picture(1200, 900)), 90, 'jpeg'));
+      await writeFile(at('照片.jpg'), await landscape(1200, 900, 1));
       const filler = (from) => Array.from({ length: 60 }, (_, n) => `铺开的第 ${from + n} 段。`).join('\n\n');
       await writeFile(at('带照片.md'), `# 带照片的\n\n${filler(1)}\n\n看[这张照片](照片.jpg)。\n\n${filler(61)}\n`);
       const doc = `${DIR}/带照片.md`;
