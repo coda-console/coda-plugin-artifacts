@@ -12,7 +12,8 @@ import { cornersOf } from './outline.ts';
 import { boundsOf, drawnArea, type Point } from './sight.ts';
 import type { Typing } from './typing.ts';
 
-const TWICE_MS = 500; // 和 macOS 默认的双击一样长
+/** 鼠标照 macOS 默认的双击；手指短一点，点一下叫回四角、接着再点一下不当成双击。 */
+const TWICE_MS = { mouse: 500, touch: 400 };
 const TWICE_PX = 24;
 /** 圈得比这还小（屏幕上）不算。 */
 const LEAST = 14;
@@ -101,7 +102,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, dism
       chrome.hint(''); // 怎么放的那句
       return words.add(toPaper(event));
     }
-    if (tapped && event.timeStamp - tapped.t < TWICE_MS && Math.hypot(at[0] - tapped.at[0], at[1] - tapped.at[1]) < TWICE_PX) {
+    if (tapped && event.timeStamp - tapped.t < TWICE_MS[touch ? 'touch' : 'mouse'] && Math.hypot(at[0] - tapped.at[0], at[1] - tapped.at[1]) < TWICE_PX) {
       tapped = null;
       const p = toPaper(event);
       const [top] = desk.mayEdit() ? desk.under(p) : [];
