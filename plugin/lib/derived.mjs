@@ -48,6 +48,9 @@ export function lastHeld(history, hash, file, sameFile) {
   return file !== null && intent.temp !== undefined && (file.ino === intent.temp || (hash === mark.hash && !sameFile(file, intent.was))) ? planned : mark;
 }
 
+// 记录里说到过的最大的版本号。那一版自己的几行坏了，写回标记、内容没变的写入、没产生版本的提交还提着它：编号不许再给别的版用。
+const lastSaid = (history) => Math.max(history.head, ...history.prints.values(), ...history.idle.map(({ v }) => v), ...history.notes.map(({ version }) => version));
+
 /**
  * `matter`：大块内容（matter.mjs）。`identityOf`、`sameFile`、`statKey`、`documentHash`：buffer.mjs 的。几个时长和 `clock` 测试可以换。`isLoaded(编号)`：这份文件现在开着没有。
  */
@@ -117,8 +120,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       }
       this.adopt(history);
       this.lastMark = history.written;
-      // 最后一版按记录里说到过的算：那一版自己的几行坏了，写回标记还提着它。编号不许再给别的版用。
-      const head = Math.max(history.head, ...history.prints.values());
+      const head = lastSaid(history);
       const held = lastHeld(history, hash, identityOf(await stat(this.absolute, { bigint: true }).catch(() => null)), sameFile);
       this.synced = held.v > 0 ? held : null;
       if (held.hash !== hash) {
@@ -270,12 +272,13 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         if (!(one.first && await this.keepOriginal(one.hash, true))) await matter.put(this.id, one.bytes);
       }
       const head = this.ahead ?? { v: this.version, documents: this.persisted(this.documents), lines: [], lost: null, was: this.onDisk.v };
-      // 记录缺着的那几版没人补得回来：照缺着的样子重放（不靠快照）、和它比出差别，这一版就把整份说全了，写回标记上带着缺的是哪几版。
+      // 记录缺着的那几版没人补得回来：照缺着的样子重放（不靠快照），接着一律记成新的一版、一份不落地把整份说全，写回标记上带着缺的是哪几版。
+      // 正好和缺着的样子一样也要记：不记的话，最后一版的号就停在缺着的那几版前面，下一笔又把用过的号发出去。
       const lacking = gapsOf(history, head.v);
       if (lacking.length > 0) Object.assign(head, { compacted: true, documents: await compactStateAt(state, this.id, head.v, { ...history, snapshots: [] }) });
       const after = head.compacted ? new Map([...documents].map(([path, data]) => [path, compact(data)])) : documents;
       const at = new Date().toISOString();
-      const paths = changedPaths(head.documents, after);
+      const paths = lacking.length > 0 ? [...new Set([...head.documents.keys(), ...after.keys()])].sort() : changedPaths(head.documents, after);
       const v = head.v + (paths.length > 0);
       const b = randomBytes(6).toString('hex');
       const lines = paths.map((path, i) => ({

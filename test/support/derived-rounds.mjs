@@ -5,6 +5,7 @@
 // 3. 读到过的每一张外面的图，在版本里找得回原样。
 // 4. 停手、不再出错以后，文件就是最新那一版画出来的（最新那一版是外面来的，就是外面那份原样的字节）；重开模块、不打开那份文件也一样。
 // 5. 只看不改时，没有哪个入口写得进去。
+// 6. 只要能改，内存里的版本号、记录里最后一版的号、记录里说到过的最大号是同一个。
 // 一半种子当磁盘能写时复制，一半当不能（原图先欠着，第一次改之前才留），和跑在什么磁盘上无关。
 // 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由 paint 笨算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
@@ -120,6 +121,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
       return null;
     }
   };
+  const calm = () => !faults.dead && !faults.at && !faults.tear && !faults.fail;
   const start = async () => {
     env.start(options);
     if (chance(0.3)) await env.buffer.settleOwed();
@@ -168,6 +170,19 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
     for (const one of waiting) read.add(one);
     waiting.clear();
   };
+  // 记录里说到过的最大的版本号，照原文看。
+  const mentioned = async () => Math.max(0, ...(await lines()).flatMap(({ v, version, unversioned }) => [v, version, unversioned]).filter(Number.isInteger));
+  // 第 6 条。没打开成的（外面那份读不了）没有内存可看；后台正收着外面换上的一份时，先记后换，等它换完。
+  const counted = async () => {
+    for (let left = 200; ; left -= 1) {
+      const snapshot = await env.buffer.snapshot(id).catch(() => null);
+      if (snapshot === null || ![undefined, 'write_failed'].includes(snapshot.problem?.code)) return; // 文件没了、读不了时看不出能不能改
+      const most = await mentioned();
+      const got = [snapshot.version, (await env.history()).head];
+      if (left > 0 && got.some((one) => one !== most)) continue;
+      return assert.deepEqual(got, [most, most], '内存、记录里最后一版、记录里说到过的最大号，对不上');
+    }
+  };
   // 第 5 条。
   const refuses = async () => {
     const before = [await readFile(env.log), await readFile(file)];
@@ -177,6 +192,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
       () => env.write([layer('z', 'black')], { guard: true, checkDisk: true, operation: { id: `op${serial += 1}`, request: 'r' } }),
       () => env.buffer.restore(id, { version: 1, actor: 'person' }),
     ]) await assert.rejects(write(), { code: 'read_only' });
+    desk.go(); // 只看不改之前就在算、还拖着的那一次也放掉：算完了一样不许写
     await env.buffer.flush(id);
     assert.deepEqual([await readFile(env.log), await readFile(file)], before, '只看不改时写进去了');
   };
@@ -258,7 +274,8 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
       if (text.length < 4) return start();
       const before = await lines();
       remember(before);
-      const at = int(text.length - 1);
+      const newest = text.findLastIndex((line) => line.startsWith('{') && !line.includes('"type":'));
+      const at = chance(0.3) && newest >= 0 ? newest : int(text.length - 1); // 多坏几回最后一版自己的
       text[at] = text[at].slice(0, int(text[at].length));
       await writeFile(env.log, text.join('\n'));
       const left = await lines();
@@ -275,7 +292,12 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
         last = bytes;
       }
       say(`记录第 ${at + 1} 行坏了，丢了 ${lost.map((v) => `第 ${v} 版`).join('、') || '一行说明'}`);
-      return start();
+      await start();
+      if (chance(0.4)) {
+        await put(env.first);
+        say('外面换回头一张');
+        await observe();
+      }
     }],
     crash: [2, async () => { await crash(); await start(); }],
     spoil: [1, async () => {
@@ -306,6 +328,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
       }
       await honest();
       if (wrong) throw wrong;
+      if (calm()) await counted();
       const snapshot = await env.buffer.snapshot(id).catch(() => null);
       if (snapshot?.problem?.code === 'read_only' && !faults.at && !faults.tear && !faults.fail) {
         const now = await env.check();
@@ -330,7 +353,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
       const bytes = await readFile(file);
       // 打算写了、没记写成的：写成以后外面又换回旧的那份字节，也算外面换的，等人打开再记。还是原来那个文件的才算没换过。
       const moved = intent !== null && sha256(bytes) !== intent.hash && String((await stat(file, { bigint: true })).ino) !== intent.was?.ino;
-      if (written && sha256(bytes) === written.hash && versions.length > 0 && !moved && await intact(versions.at(-1).v)) {
+      if (written && sha256(bytes) === written.hash && versions.length > 0 && !moved && await intact(await mentioned())) {
         assert.ok(!owed && (paint(await env.at()).equals(bytes) || versions.at(-1).actor === 'external' || outside.has(sha256(bytes))), '没人打开时没补上');
       }
     }
@@ -368,6 +391,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
     assert.equal(faults.dead, false, '台子的毛病：进程停了没重开就在核对');
     const snapshot = await env.buffer.snapshot(id);
     assert.equal(snapshot.problem, null, '停手以后还有毛病');
+    await counted();
     const history = await env.history();
     const want = plain(await env.at());
     assert.deepEqual(plain(await env.documents()), want, '内存和记录里最新那一版不一样');

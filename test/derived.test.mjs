@@ -346,7 +346,7 @@ test('缺着的那一版之后存过快照：换上的那一版不接在旧快�
   assert.deepEqual(await env.at(), await env.at(2));
 });
 
-test('换回来的和缺着拼出来的正好一样、没有新的一版：那一版没缺时存的快照也不用', async (t) => {
+test('换回来的和缺着拼出来的正好一样：也另记一版，没缺时存的快照不用', async (t) => {
   const env = await begin(t);
   await env.write([layer('z', 'blue')]); // 第 2 版
   for (let v = 3; v <= 50; v += 1) await env.write([v % 2 ? layer('a', 'red') : { op: 'delete', path: 'layers/a' }]);
@@ -358,7 +358,7 @@ test('换回来的和缺着拼出来的正好一样、没有新的一版：那�
   await env.open();
   await env.put(env.first);
   await env.check();
-  assert.equal((await env.history()).head, 50);
+  assert.equal((await env.history()).head, 51);
   await again(env);
   assert.equal(await env.problem(), null);
   assert.deepEqual(await env.documents(), await env.at(1));
@@ -381,6 +381,28 @@ test('最后一版自己的几行坏了：只看不改；换上新图以后，�
   await env.put(three); // 认得是第 3 版，拼不出来
   await env.check();
   assert.equal(await env.problem(), 'read_only');
+});
+
+test('最后一版自己的几行坏了，换回来的又和缺着的样子一样：照样记成新的一版，用过的编号不再发', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await damage(env, 2);
+  env.start();
+  await env.open();
+  assert.equal(await env.problem(), 'read_only');
+  await env.put(env.first);
+  await env.check();
+  assert.equal(await env.problem(), null);
+  const now = (await env.buffer.snapshot(env.id)).version;
+  assert.deepEqual([now, await versions(env)], [3, [[1, 'external'], [3, 'external', 1]]]);
+  assert.equal((await env.write([layer('b', 'blue')])).version, 4);
+  await env.buffer.restore(env.id, { version: 3, current: (await env.history()).head, actor: 'person' });
+  await env.buffer.flush(env.id);
+  await again(env);
+  assert.equal(await env.problem(), null);
+  assert.deepEqual([(await env.buffer.snapshot(env.id)).version, await env.documents()], [5, await env.at(1)]);
 });
 
 for (const restart of [false, true]) {
