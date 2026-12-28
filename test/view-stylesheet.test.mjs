@@ -20,19 +20,20 @@ test('还没载入的只能改属性', () => {
   assert.equal(style.media, 'all');
 });
 
-test('等样式表：载入、出错、到时限都放行', async (t) => {
+test('等样式表：载入了、到时限都放行；没取到就抛错', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const states = [];
   const [loads, fails, hangs] = [new EventTarget(), new EventTarget(), new EventTarget()];
-  for (const [name, style] of [['load', loads], ['error', fails], ['limit', hangs]]) styled(style, 100).then(() => states.push(name));
+  fails.href = 'x.css';
+  for (const [name, style] of [['load', loads], ['error', fails], ['limit', hangs]]) styled(style, 100).then(() => states.push(name), (error) => states.push(error.message));
   const turn = () => new Promise((done) => setImmediate(done));
   await turn();
   assert.deepEqual(states, []);
   loads.dispatchEvent(new Event('load'));
   fails.dispatchEvent(new Event('error'));
   await turn();
-  assert.deepEqual(states, ['load', 'error']);
+  assert.deepEqual(states, ['load', '编辑器样式载入失败：x.css']);
   t.mock.timers.tick(100);
   await turn();
-  assert.deepEqual(states, ['load', 'error', 'limit']);
+  assert.deepEqual(states, ['load', '编辑器样式载入失败：x.css', 'limit']);
 });

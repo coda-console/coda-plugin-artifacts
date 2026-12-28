@@ -8,7 +8,7 @@
 // - 模块没起来：START_MS 里没好；开着以后断了 LOST_TICKS 秒还没连回来（一秒数一下，手机退到后台不数，回来接着数）；
 // - 编辑器没装上，或 args 不全。
 import { connectFile, createCapabilities } from './capabilities/index.mjs';
-import { loadEditor } from './editor-load.mjs';
+import { entryPage, loadEditor } from './editor-load.mjs';
 import { floatWindow } from './float-window.mjs';
 import { tune } from './formats/tune.mjs';
 import { installRuntime } from './runtime.mjs';
@@ -69,7 +69,7 @@ async function start() {
   const placed = floatWindow({ coda, kind, signal });
 
   const entry = new URL(tune.editor.page, new URL('../', import.meta.url)).href;
-  const editor = fetch(entry).then((answer) => answer.text()).then((html) => loadEditor(entry, html));
+  const editor = entryPage(entry).then((html) => loadEditor(entry, html));
   editor.catch(() => {});
 
   const { id } = await insist(() => call('files/open', { session, path, format: tune.name }, { signal }));
