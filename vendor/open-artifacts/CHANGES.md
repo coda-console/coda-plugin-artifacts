@@ -30,7 +30,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `runtime/src/capabilities.ts` | `focus.watch` 多一个可选的 `stay`，多一个可选的 `stayed()`；`PageTools` 多 `mark`：第几个元素的锚。 |
 | `markdown-editor/src/{whereabouts,document,pointing,old-view}.ts(x)` | 眼前头一行有字的写成几成屏高记着；上次是预览还是编辑、看着哪一版照旧。 |
 | `markdown-editor/src/sheet.ts` | 编辑里滚到某一处以后核对一次：上面的标题离开眼前就不按大字量了，整个矮一截，编辑器不会补，每重来一次往上漂 10 像素。差了再滚一次。 |
-| `whiteboard-editor/src/services/stay.ts`（新增）、`services/{boot,opening-view}.ts`、`collab/focus.ts` | 先听宿主记着的，再听这个标签自己记的镜头（同一页里几个画面共用那一格）；还是打开时那一眼的不算停在哪。 |
+| `whiteboard-editor/src/services/stay.ts`（新增）、`services/{boot,opening-view}.ts`、`collab/focus.ts` | 先听宿主记着的，再听这个标签自己记的镜头（同一页里几个画面共用那一格）；还是打开时那一眼的不算停在哪。位置和缩放存到小数后八位：换走再回来，画出来的变换一字不差。 |
 | `html-editor/src/stay.ts`（新增）、`{main,focus,page}.ts` | 跑起来以后摆回去，三秒里一直试到稳，人一动手就不管了。 |
 | `editor-kit/src/frame/{inside,inside-talk}.ts` | `seen` 带上拿来认位置的那一样 `first`；`reveal` 给了 `y` 就摆到原来站着的地方。 |
 

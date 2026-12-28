@@ -21,7 +21,8 @@ import { setCamera } from './viewport.ts';
 
 export interface BoardPlace { x: number; y: number; zoom: number }
 
-const round = (value: number): number => Math.round(value * 100) / 100;
+/** Fine enough that coming back draws the very same transform. */
+const round = (value: number): number => Math.round(value * 1e8) / 1e8;
 
 /** Where the board stands now; `null` while that cannot be told: under its veil, an old version still being read, a panel's effect drawn over it. */
 export function stayNow(): JsonRecord | null {
@@ -32,7 +33,7 @@ export function stayNow(): JsonRecord | null {
   const opened = recallCamera(openedKey(boardScope()));
   const still = opened !== undefined && sameCamera(camera, opened);
   const { x, y, zoom } = camera;
-  return { ...(viewing ? { old: viewing.n } : {}), ...(still ? {} : { x: round(x + width / 2 / zoom), y: round(y + height / 2 / zoom), zoom: Math.round(zoom * 1e4) / 1e4 }) };
+  return { ...(viewing ? { old: viewing.n } : {}), ...(still ? {} : { x: round(x + width / 2 / zoom), y: round(y + height / 2 / zoom), zoom: round(zoom) }) };
 }
 
 /** The place in what the host kept, if it holds one. */
