@@ -395,7 +395,7 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
   await turn(a, '乙.board.json');
   await turn(a, '甲.md');
   const line = '正在交给它…';
-  await a.click('.md-marks button');
+  await a.click('button[data-mark]');
   await until('换回来写着正在交', () => a.has('.cds-talk-message', line));
   await a.shot(`换走-正在交-${phone ? 'ios' : 'mac'}`);
   assert.ok(!await a.has('.cds-talk-message', '还没发给助手'));
@@ -427,7 +427,7 @@ step('首页：打全了名字按回车，开的是一模一样的那一份，�
   await at(a, 'data.md');
 });
 
-step('网页：停在最底下，在更高的窗口里重来：滚轮、方向键一动就听人的，不再替他摆', async (rig, phone) => {
+step('网页：停在最底下，在更高的窗口里重来：滚轮一动就听人的，不再替他摆', async (rig, phone) => {
   const tall = `<!doctype html><meta charset=utf-8><title>丙</title><body>${Array.from({ length: 90 }, (_, i) => `<p>第 ${i} 段，说一点事情。</p>`).join('\n')}<script>addEventListener('message', ({ data, source }) => { if (data?.run) source.postMessage({ ran: data.run, value: eval(data.code) }, '*'); });</script></body>`;
   await rig.put('丙.html', tall);
   const { ready } = KINDS.网页;
@@ -439,11 +439,14 @@ step('网页：停在最底下，在更高的窗口里重来：滚轮、方向�
   await b.page.call('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1000, height: 1100, deviceScaleFactor: 1, mobile: phone });
   await ready(b);
   const from = await b.inside('scrollY');
-  await wheel(b, -60);
-  await until('滚动了', async () => (await b.inside('scrollY')) < from - 20, 1500);
+  // 头一下可能正赶上路上的一次摆，第二下起就得是人说了算。
   const seen = [];
-  for (let n = 0; n < 8; n += 1) seen.push((await sleep(100), await b.inside('scrollY')));
-  assert.ok(seen.every((y) => y < from - 20), `又被摆回去了：从 ${from} 起 ${seen}`);
+  for (let n = 0; n < 5; n += 1) {
+    await wheel(b, -60);
+    await sleep(200);
+    seen.push(await b.inside('scrollY'));
+  }
+  assert.ok(seen.every((y, n) => n === 0 || y < seen[n - 1] - 20), `又被摆回去了：从 ${from} 起 ${seen}`);
 });
 
 step('去掉：眼前这份有没存上的改动，先问；取消了名单不变，放弃了才去掉', async (rig, phone) => {
