@@ -5,6 +5,7 @@
  * 只认宿主给的能力（`window.openartifacts`），不认模块的路由。文字怎么存、别人同时改怎么合，都在宿主的 `text` 能力里。
  * 对宿主的约定和白板编辑器一样：`mount(容器, 作用域)` 回答同步卸载的函数。按钮都在界面外框里（chrome/），保存没存上也由它说。
  */
+import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import type { Desk, DeskEvent, Watched } from './chrome/editor.ts';
 import { mountDocChrome } from './chrome/mount.ts';
@@ -13,6 +14,9 @@ import { createDocVersions } from './old-version.ts';
 import './styles.css';
 
 let current: OpenDocument | null = null;
+
+/** 起跑记录里只记账的那一半（plugin/view/host/capabilities/frames.mjs 的 connectStarts），画图之前用。用到才取。 */
+const starts = async (): Promise<FrameHost | null> => (await (globalThis as { openartifacts?: { use(name: string): Promise<unknown> } }).openartifacts?.use('starts').catch(() => null)) as FrameHost | null ?? null;
 
 /** 给外框看的一项状态：变了叫一声。 */
 function watched<S>(state: () => S): Watched<S> & { tell(): void } {
@@ -69,7 +73,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   void connectHost(['text', 'comments', 'history', 'links', 'agent', 'proposals', 'focus'], null).then(({ caps }) => {
     if (!mounted) return;
     if (!caps.text) throw new Error('宿主没有给这份文档。');
-    current = openDocument(container, { ...caps, text: caps.text }, scope, versions, tell, tellDesk);
+    current = openDocument(container, { ...caps, text: caps.text, starts }, scope, versions, tell, tellDesk);
     tell();
   });
   return () => {

@@ -21,6 +21,7 @@ import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { editorSource } from '../test/support/editor.mjs';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { focusTextChecks } from './harness-focus.mjs';
+import { mermaidChecks } from './harness-mermaid.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
@@ -5124,6 +5125,9 @@ checks.push(...focusTextChecks({
   /** 模块现在记着的指着的，没有是 null。 */
   pointed: async (id) => (await (await services.get('files')(new Request(`http://service/files/${id}/focus`), { caller: { local: true }, signal: new AbortController().signal })).json()).point,
 }).map(([id, title, run]) => ({ id, title, run })));
+
+// 图（harness-mermaid.mjs）。放在最后：前面的步骤留下的画面不受影响。
+checks.push(...mermaidChecks({ ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, page: () => page, agent, artifact, net, remark, say, write, ALL, click, each, onDisk, at, settled, frames, cards, markIds, pressMark, fold, threads, hold, visit, go, saved, corners, viewVersion, threadOf, PLUGIN, ROOT, WORK, POP }).map(([id, title, run]) => ({ id, title, run })));
 
 // ---- 跑 ----
 
