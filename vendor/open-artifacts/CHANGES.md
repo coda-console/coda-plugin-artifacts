@@ -8,6 +8,21 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：文档的排版和净化拆出来
+
+白板上要放得下一份排好的文档，所以把预览里「Markdown 排成页面、按白名单净化」那一段挪到 editor-kit，文档编辑器改成用它，画出来的一字不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/paper/index.ts` | 新增：`drawPaper(text, dir)`，从 `markdown-editor/src/preview.ts` 的 `renderMarkdown` 挪来。 |
+| `editor-kit/src/paper/front-matter.ts` | 新增：开头的元数据块怎么认，从 `markdown-editor/src/opening.ts` 挪来。 |
+| `editor-kit/src/paper/content.css` | 新增：各样东西怎么排，从 `markdown-editor/src/styles.css` 挪来。 |
+| `editor-kit/src/paper/paper.css` | 新增：放进影子树里用的一份，自己带配色、字体、边距。 |
+| `editor-kit/package.json` | 导出上面四样；写明用到 markdown-it。 |
+| `markdown-editor/src/{preview,effect,preview-marks,opening}.ts`、`styles.css` | 改成引它们。 |
+
 ## 2026-12-28：四个编辑器一次打包
 
 都用到的代码只出一份（`plugin/view/shared/`），插件小了约 1.9 MB，换到另一种格式时那几块不用再取。每份样式出来的字节和原来一样。

@@ -3,9 +3,10 @@
  * 预览里看效果：效果渲染出来的内容和现在的样子逐块比出改过、多了的块（清单按条比）；块里按宿主给的源码位置只标改了的字，
  * 删掉的字、整行照编辑里的样子画记号和占位。对不上字的块（表格、代码块、原样的 HTML）整块上底色。比的是渲染结果，不碰净化的白名单。
  */
+import type { Block } from '@openartifactsai/editor-kit/paper';
 import type { EffectMarks, TextRange, TextTools } from '@openartifactsai/runtime';
 import { EFFECT } from './choices.ts';
-import { wordsIn, type Block, type Words } from './preview.ts';
+import { wordsIn, type Words } from './preview.ts';
 
 const MAX_PAIRS = 250_000;
 const LISTS = new Set(['UL', 'OL']);

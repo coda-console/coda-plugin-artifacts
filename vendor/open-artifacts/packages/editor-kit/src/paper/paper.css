@@ -1,0 +1,38 @@
+/* 已修改（Coda Artifacts）：新增文件。放进影子树里的一份文档：<div class="md-preview" data-dark?><div class="md-body">…</div></div>，自己带全配色、字体、边距。
+ * 外面的样式进不了影子树，编辑器的清零（Tailwind 的）也没有，所以先照它清一遍，再用 content.css 排：和文档编辑器的预览一个样子。
+ * 深浅由放它的地方定，不看系统：白板有自己的深浅。见 vendor/open-artifacts/CHANGES.md。 */
+@import "./content.css";
+
+.md-preview {
+  --md-page: #ffffff;
+  --md-text: #1f1e1c;
+  --md-dim: #76736c;
+  --md-line: #e4e2dc;
+  --md-soft: #f5f4f0;
+  --md-accent: #2563eb;
+  color-scheme: light;
+  box-sizing: border-box;
+  padding: 16px;
+  background: var(--md-page);
+  color: var(--md-text);
+  font: 16px/1.75 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  overflow-wrap: anywhere;
+}
+.md-preview[data-dark] {
+  --md-page: #20201e;
+  --md-text: #ecebe6;
+  --md-dim: #9b988f;
+  --md-line: #37362f;
+  --md-soft: #2a2a27;
+  --md-accent: #7aa7ff;
+  color-scheme: dark;
+}
+
+:where(.md-preview) :where(*), :where(.md-preview *)::before, :where(.md-preview *)::after { box-sizing: border-box; margin: 0; padding: 0; border: 0 solid; }
+:where(.md-preview) :where(hr) { color: inherit; }
+:where(.md-preview) :where(img) { vertical-align: middle; }
+:where(.md-preview) :where(pre) { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+:where(.md-preview) :where(small) { font-size: 80%; }
+:where(.md-preview) :where(sub, sup) { position: relative; font-size: 75%; line-height: 0; vertical-align: baseline; }
+:where(.md-preview) :where(sub) { bottom: -0.25em; }
+:where(.md-preview) :where(sup) { top: -0.5em; }

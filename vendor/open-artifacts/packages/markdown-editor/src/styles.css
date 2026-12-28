@@ -1,7 +1,8 @@
 /* 文档编辑器的样式。颜色先用客户端给的（--coda-*），没有时按系统的深浅色取自己的。
- * 前两份是 ui、editor-kit 的（确认框、提示；批注的卡片在 shadow root 里，自带样式）。Tailwind 会把标题、列表、链接还原成素的，预览要的样子下面都写明。 */
+ * 前两份是 ui、editor-kit 的（确认框、提示；批注的卡片在 shadow root 里，自带样式）。Tailwind 会把标题、列表、链接还原成素的，排好的文档要的样子在 paper/content.css 里都写明。 */
 @import "@openartifactsai/ui/styles.css";
 @import "@openartifactsai/editor-kit/styles.css";
+@import "@openartifactsai/editor-kit/paper/content.css";
 @source "./";
 
 @theme {
@@ -103,32 +104,6 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 .md-version button::before { content: ''; position: absolute; inset: -9px -2px; }
 
 .md-preview { position: relative; box-sizing: border-box; height: 100%; overflow: auto; padding: var(--md-head) var(--md-right) var(--md-foot) var(--md-left); overflow-wrap: anywhere; outline: none; }
-.md-body > :first-child { margin-top: 0; }
-.md-preview :is(h1, h2, h3, h4, h5, h6, th, strong, b) { font-weight: 700; }
-.md-preview h1 { margin: 0 0 12px; font-size: 1.45em; line-height: 1.4; }
-.md-preview h2 { margin: 20px 0 6px; font-size: 1.15em; }
-.md-preview :is(h3, h4, h5, h6) { margin: 16px 0 4px; font-size: 1em; }
-.md-preview :is(p, ul, ol, dl) { margin: 0 0 10px; }
-.md-preview :is(ul, ol) { padding-left: 22px; }
-.md-preview ul { list-style: disc; }
-.md-preview ul ul { list-style: circle; }
-.md-preview ol { list-style: decimal; }
-.md-preview :is(em, i, var) { font-style: italic; }
-.md-preview li > :is(ul, ol) { margin-bottom: 0; }
-.md-preview .md-task { list-style: none; }
-.md-preview .md-check { display: inline-block; width: 20px; margin-left: -20px; color: var(--md-dim); }
-.md-preview a { color: var(--md-accent); text-decoration: underline; text-underline-offset: 2px; }
-.md-preview blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid var(--md-line); color: var(--md-dim); }
-.md-preview pre { overflow: auto; margin: 0 0 10px; padding: 10px 12px; border-radius: 8px; background: var(--md-soft); line-height: 1.55; overflow-wrap: normal; }
-.md-preview :is(code, kbd, samp) { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
-.md-preview :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--md-soft); }
-.md-preview .md-table { overflow-x: auto; margin: 0 0 10px; }
-.md-preview table { border-collapse: collapse; overflow-wrap: normal; }
-.md-preview :is(th, td) { padding: 4px 10px; border: 1px solid var(--md-line); }
-.md-preview th { background: var(--md-soft); text-align: left; }
-.md-preview img { display: inline; max-width: 100%; height: auto; }
-.md-preview .md-image { padding: 1px 6px; border: 1px dashed var(--md-line); border-radius: 4px; color: var(--md-dim); }
-.md-preview hr { margin: 18px 0; border: 0; border-top: 1px solid var(--md-line); }
 
 /* 批注：标记跟着正文滚，气泡和「批注」按钮盖在上面。引着的字只在气泡开着时有底色。 */
 .md-rail { position: absolute; z-index: 2; top: 0; left: 0; right: 0; height: 0; }

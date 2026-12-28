@@ -2,7 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { memoryStorage } from '../plugin/view/host/shims.mjs';
-import { openingMode, rememberMode, unwritten } from '../vendor/open-artifacts/packages/markdown-editor/src/opening.ts';
+import { editorSource } from './support/editor.mjs';
+
+const { openingMode, rememberMode, unwritten } = await editorSource()('markdown-editor/src/opening');
 
 test('除了标题什么都没写的才算还没写', () => {
   for (const text of ['', ' \n\n', '# 标题', '# 标题\n\n', '\n## 标题\n', '#', '标题\n===\n', '标题\n---', '---\ntags: 甲\n---\n', '---\ntags: 甲\n---\n# 标题\n', '# 标题\r\n\r\n']) assert.ok(unwritten(text), JSON.stringify(text));

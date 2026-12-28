@@ -23,6 +23,10 @@
     "./frame/uses": "./src/frame/inside-uses.ts",
     "./frame/pins": "./src/frame/inside-pins.ts",
     "./frame.css": "./src/frame/frame.css",
+    "./paper": "./src/paper/index.ts",
+    "./paper/front-matter": "./src/paper/front-matter.ts",
+    "./paper/content.css": "./src/paper/content.css",
+    "./paper/paper.css": "./src/paper/paper.css",
     "./styles.css": "./src/styles.css"
   },
   "dependencies": {
@@ -32,7 +36,8 @@
     "@openartifactsai/runtime": "0.26.3",
     "@openartifactsai/ui": "0.26.3",
     "clsx": "^2.1.1",
-    "dompurify": "3.5.2"
+    "dompurify": "3.5.2",
+    "markdown-it": "15.2.0"
   },
   "license": "Apache-2.0"
 }
