@@ -395,7 +395,9 @@ export function askSteps(h) {
       await send();
       await until('小条在', async () => (await strips()).length === 1);
       const free = hold('/withdraw');
-      await steady('.ask-strip'); // 卡片刚收，小条还在往下落
+      await until('卡片收了', async () => !(await has(CARD)));
+      await calm(); // 卡片刚收，画面还在落回去，小条跟着它走
+      await steady('.ask-strip');
       await act('withdraw');
       await until('在撤，还没回音', () => run(`${DESK}.strips.store.getState().withdrawing !== null`));
       await retype('title');
