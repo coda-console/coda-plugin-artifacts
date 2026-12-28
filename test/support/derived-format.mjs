@@ -78,7 +78,7 @@ export function createDesk() {
   return desk;
 }
 
-export function derivedFormat(desk = createDesk()) {
+export function derivedFormat(desk = createDesk(), { flags = () => ({}) } = {}) {
   return Object.freeze({
     name: 'pic',
     extensions: [EXTENSION],
@@ -94,7 +94,7 @@ export function derivedFormat(desk = createDesk()) {
     parse(bytes) {
       const text = bytes.toString();
       if (!text.startsWith('PIC\n') || !text.endsWith('\nEND')) throw new BufferError('bad_file', '不是一张完整的图');
-      return { documents: new Map([['canvas', { w: text.length, h: 1 }], ['layers/base', { kind: 'photo', at: 'm', key: sha(bytes) }]]), context: undefined };
+      return { documents: new Map([['canvas', { w: text.length, h: 1 }], ['layers/base', { kind: 'photo', at: 'm', key: sha(bytes) }]]), context: undefined, ...flags(bytes) };
     },
     serialize() {
       throw new Error('成品不走这条');

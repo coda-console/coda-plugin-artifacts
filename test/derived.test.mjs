@@ -47,7 +47,7 @@ test('和 Board 撞上的名字都是有意盖掉的', () => {
   const body = source.slice(source.indexOf('  class Board {'), source.indexOf('  const Derived = '));
   const taken = new Set([...body.matchAll(/^ {4}(?:async |get )?([a-zA-Z]+)\(/gm)].map(([, name]) => name));
   assert.ok(taken.size > 60);
-  assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['apply', 'close', 'ensureHistory', 'flush', 'logProblem', 'reconcile', 'recover', 'release', 'restore', 'scheduleWrite', 'setProblem', 'syncDisk', 'syncFromDisk', 'verifyDisk', 'write', 'writeBack']);
+  assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['apply', 'close', 'ensureHistory', 'flush', 'logProblem', 'reconcile', 'recover', 'release', 'restore', 'scheduleWrite', 'setProblem', 'snapshot', 'syncDisk', 'syncFromDisk', 'verifyDisk', 'write', 'writeBack']);
 });
 
 for (const clones of [true, false]) {
@@ -589,4 +589,46 @@ test('批注锚着的那层被外面换没了：留着画布上的位置', async
   }
   assert.deepEqual(thread.location, { layer: 'a', x: 3, y: 4, gone: true });
   assert.match(env.format.describeAnchor(thread), /原来那层没了，大约在这儿（3, 4）/);
+});
+
+test('viewOnly：打开照记、能批注、拒收写和恢复，外面换图重新判断', async (t) => {
+  const viewOnly = { message: '这种图要另存', saveAs: true };
+  const note = '存回去会变大';
+  const first = photo('只看');
+  const env = await begin(t, { first, flags: (bytes) => bytes.toString().includes('只看') ? { viewOnly } : { note } });
+  assert.deepEqual((await env.check()).problem, { code: 'read_only', ...viewOnly });
+  assert.equal((await env.history()).head, 1);
+  const comments = createComments({ host: env.host, state: env.state, buffer: env.buffer });
+  await comments.create(env.id, { anchor: 'base', label: '原图', text: '这里', location: { layer: 'base', x: 3, y: 4 }, session: 's1' });
+  await assert.rejects(env.write([layer('a', 'red')]), { code: 'read_only', message: viewOnly.message });
+  await assert.rejects(env.buffer.restore(env.id, { version: 1, actor: 'person' }), { code: 'read_only', message: viewOnly.message });
+  await env.put(photo('能改'));
+  assert.deepEqual([(await env.check()).note, await env.problem()], [note, null]);
+  await env.write([layer('a', 'blue')]);
+  assert.equal((await env.check()).note, undefined);
+  await env.put(first);
+  assert.deepEqual((await env.check()).problem, { code: 'read_only', ...viewOnly });
+  assert.equal((await env.history()).head, 4);
+  await env.buffer.flush(env.id);
+  assert.deepEqual(await env.disk(), first);
+  assert.equal(env.desk.calls.length, 0);
+});
+
+test('viewOnly：重启补写按现在磁盘上的字节重算，保留欠账', async (t) => {
+  const viewOnly = { message: '这种图只能看', saveAs: false };
+  let restricted = false;
+  const env = await begin(t, { flags: () => restricted ? { viewOnly } : {} });
+  await env.write([layer('a', 'red')]);
+  env.desk.fail(1);
+  await assert.rejects(env.buffer.close());
+  const calls = env.desk.calls.length;
+  const log = await readFile(env.log);
+  restricted = true;
+  env.start();
+  await env.buffer.settleOwed();
+  assert.deepEqual((await env.check()).problem, { code: 'read_only', ...viewOnly });
+  assert.equal(env.desk.calls.length, calls);
+  assert.deepEqual(await readFile(env.log), log);
+  assert.deepEqual(await env.disk(), env.first);
+  assert.deepEqual(await readdir(join(env.state, 'owed')), [env.id]);
 });

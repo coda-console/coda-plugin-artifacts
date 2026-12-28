@@ -66,6 +66,9 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.onDisk = { hash: null, v: 0 }; // 磁盘上那份字节是照哪一版写的
       this.arrivals = []; // 外面换上来、读到了、还没记进版本记录的：{ hash, bytes, documents（当平图读出来的）, first?, load? }，按先后
       this.ahead = null; // 版本记录比内存走在前面的那一段：{ v, documents, compacted?, lines, lost, was }，平时没有
+      this.viewOnly = null;
+      this.note = undefined;
+      this.edited = false;
       this.readOnly = null; // 只看不改的原因（文件状态的 problem）
       this.diskProblem = null; // 磁盘的毛病（文件状态的 problem）。只有读到了文件、又认得出的那一步才清
       this.due = false; // 磁盘上这份原图还没留底，第一次改之前要留
@@ -103,19 +106,20 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     /** 从版本记录恢复到最后知道的样子，再和磁盘上这份（`bytes`）对。只看不改的时候每次核对都重来一遍。 */
     async recover(bytes, parsed = this.format.parse(bytes), owedOnly = false) {
       const hash = sha256(bytes);
-      const { documents: flat } = parsed;
       this.heldKey = this.seenKey;
       this.gen += 1;
       this.arrivals = [];
       this.ahead = null;
       try {
-        return await this.recall(bytes, hash, flat, owedOnly);
+        return await this.recall(bytes, hash, parsed, owedOnly);
       } finally {
         this.ready = true;
       }
     }
 
-    async recall(bytes, hash, flat, owedOnly) {
+    async recall(bytes, hash, parsed, owedOnly) {
+      const { documents: flat } = parsed;
+      this.diskFlags(parsed);
       let history;
       try {
         history = await readHistory(state, this.id, this.format);
@@ -129,6 +133,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         await matter.clean(this.id, () => !this.ready, { partsOnly: true, busy: (path) => activeParts.has(path) }).catch(() => {});
       }
       this.adopt(history);
+      this.edited = history.versions.some(({ actor }) => actor !== 'external');
       this.lastMark = history.written;
       const head = lastSaid(history);
       this.synced = held.v > 0 ? held : null;
@@ -142,7 +147,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         this.dirty = new Set();
         this.diskHash = held.hash;
         this.readOnly = null;
-        this.arrivals.push({ hash, bytes, documents: flat, load: true, first: head === 0 });
+        this.arrivals.push({ ...parsed, hash, bytes, load: true, first: head === 0 });
         return this.takeArrivals();
       }
       const v = history.prints.get(hash) ?? held.v;
@@ -202,14 +207,14 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         this.setProblem(this.logProblem());
         return this.scheduleWrite(); // 不在了又回来的：欠着的接着写
       }
-      let documents;
+      let parsed;
       try {
-        ({ documents } = this.format.parse(bytes));
+        parsed = this.format.parse(bytes);
       } catch (error) {
         return this.setProblem({ code: error.code ?? 'bad_file', message: error.message, ...(error.tooLarge ? { tooLarge: error.tooLarge } : {}) });
       }
-      if (this.readOnly) return this.recover(bytes);
-      this.arrivals.push({ hash, bytes, documents });
+      if (this.readOnly) return this.recover(bytes, parsed);
+      this.arrivals.push({ ...parsed, hash, bytes });
       return this.takeArrivals();
     }
 
@@ -235,7 +240,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         if (!one.unreadable) last = one;
         if (this.arrivals.length === 0) await this.glance(one.hash);
       }
-      if (last) await this.swap(last.hash);
+      if (last) await this.swap(last);
       if (seen?.unreadable) this.lookOnly(seen, seen.unreadable);
       this.setProblem(this.logProblem());
       if (failed) this.again(() => this.takeArrivals());
@@ -256,7 +261,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         const { text: bytes, key } = await this.readDisk();
         if (bytes === null) return this.scheduleSync(false);
         const now = sha256(bytes);
-        if (now !== hash) this.arrivals.push({ hash: now, bytes, documents: this.format.parse(bytes).documents });
+        if (now !== hash) this.arrivals.push({ ...this.format.parse(bytes), hash: now, bytes });
         this.seenKey = key;
         this.diskProblem = null;
       } catch {
@@ -309,7 +314,9 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     // 记上了的换进内存。改内存、版本号前进、推事件在同一段同步代码里。
-    async swap(hash) {
+    async swap(one) {
+      const { hash } = one;
+      this.diskFlags(one);
       const { documents, lines, lost, was } = this.ahead;
       this.ahead = null;
       this.tries = 0;
@@ -345,11 +352,22 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       return key === null || key === hash;
     }
 
+    diskFlags({ viewOnly, note }) {
+      this.viewOnly = viewOnly ? { ...viewOnly, code: 'read_only' } : null;
+      this.note = note;
+    }
+
+    snapshot() {
+      const snapshot = super.snapshot();
+      return this.note && !this.edited && !this.readOnly ? { ...snapshot, note: this.note } : snapshot;
+    }
+
     // ---- 只看不改、外面换了还没记上：哪个入口都不收 ----
 
     async admissible() {
       if (this.arrivals.length > 0) await this.takeArrivals();
-      if (this.readOnly) throw new BufferError('read_only', this.readOnly.message);
+      const readOnly = this.readOnly ?? this.viewOnly;
+      if (readOnly) throw new BufferError('read_only', readOnly.message);
       if (this.arrivals.length > 0) throw new BufferError('log_failed', '文件被外面换了，还没记进版本记录，什么也没写');
     }
 
@@ -366,7 +384,10 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     async apply(writes, options) {
       await this.admissible();
       try {
-        return await super.apply(writes, options);
+        const before = this.version;
+        const receipt = await super.apply(writes, options);
+        if (this.version !== before) this.edited = true;
+        return receipt;
       } catch (error) {
         if (this.owed) this.scheduleWrite(); // 标记可能已经放上了、这一批却没收：到点看一眼，不欠就拿掉
         throw error;
@@ -419,7 +440,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     async writeBack() {
       clearTimeout(this.writeTimer);
       this.writeTimer = null;
-      if (this.rendering || this.readOnly || this.arrivals.length > 0 || this.closed) return;
+      if (this.rendering || this.readOnly || this.viewOnly || this.arrivals.length > 0 || this.closed) return;
       this.dirty = new Set(changedPaths(this.base, this.persisted(this.documents)));
       if (this.diskProblem) return;
       if (this.dirty.size === 0) return this.caughtUp();
@@ -462,7 +483,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     // 收尾。底变过的只让出位置，再看一遍有没有欠着的。
     async finish(job, to, made, failed) {
       this.rendering = null;
-      if (this.gen !== job.gen || this.logId !== job.log || this.readOnly || this.diskProblem || this.arrivals.length > 0) return this.writeBack();
+      if (this.gen !== job.gen || this.logId !== job.log || this.readOnly || this.viewOnly || this.diskProblem || this.arrivals.length > 0) return this.writeBack();
       if (failed) {
         if (failed.final && job.v !== this.version) return this.writeBack();
         return this.fail(failed.message, Boolean(failed.final));
@@ -616,7 +637,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       if (this.diskProblem) return this.diskProblem;
       if (this.readOnly) return this.readOnly;
       if (this.arrivals.length > 0) return { code: 'log_failed', message: '文件被外面换了，还没记进版本记录：先不换过来，隔一会儿再试' };
-      return this.trouble;
+      return this.viewOnly ?? this.trouble;
     }
 
     async write(writes, options) {
@@ -626,7 +647,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
 
     async restore(options) {
       // 缺着一截的那几版拼出来是错的：不恢复。只看不改时由 admissible 说。
-      const history = this.readOnly ? null : await readHistory(state, this.id, this.format).catch(() => null);
+      const history = this.readOnly || this.viewOnly ? null : await readHistory(state, this.id, this.format).catch(() => null);
       if (history && options.version <= history.head && gapsOf(history, options.version).length > 0) throw new BufferError('bad_file', `版本记录缺了一截，第 ${options.version} 版拼不出来，没有恢复`);
       const answer = await super.restore(options);
       return options.actor === 'agent' && answer.version !== null ? this.told(answer, answer.version) : answer;
