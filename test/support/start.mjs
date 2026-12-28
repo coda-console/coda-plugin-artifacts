@@ -38,7 +38,16 @@ export async function startable(t, { answers, listing, sessions, tell, renamed, 
     // 从停的那一刻的盘接着走：停掉的那个手上还有没做完的，只会写到旧的那份里。
     const last = all.at(-1);
     const state = `${env.state}-${all.length}`;
-    await cp(last.state, state, { recursive: true, filter: (name) => !name.endsWith('.tmp') });
+    // 拷着的时候它正好删掉一个文件（交到了的信），重拷一遍。
+    for (let left = 20; ; left -= 1) {
+      try {
+        await cp(last.state, state, { recursive: true, filter: (name) => !name.endsWith('.tmp') });
+        break;
+      } catch (error) {
+        if (error.code !== 'ENOENT' || left === 0) throw error;
+        await rm(state, { recursive: true, force: true });
+      }
+    }
     last.letters = last.mock.told.slice(); // 停了以后的不算
     const next = await startEnv({ lib, workspace: env.workspace, state, threads: Object.fromEntries(['s1', 's2', 's3'].map((id) => [id, workspaceOf(env.workspace)])), sessions, answerMs, renamed, ...process() });
     all.push(next);

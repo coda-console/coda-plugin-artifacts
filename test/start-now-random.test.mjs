@@ -58,12 +58,12 @@ async function round(t, seed) {
   }
   const mentions = (text, one) => text.includes(`${one.id}#`);
 
-  /** 送到时助手已经在做的那一轮（没有说不准的信在路上）：再点是催它，另算一次。 */
+  /** 话都交到了（没有说不准的信在路上）、那一轮助手已经在做或报过结果：再点是催它、要它重做，另算一次。几条合着的一封，点其中一条就都交到了。 */
   async function settled() {
     const [items, booked] = [await itemsOf(env), await bookedCalls()];
     for (const one of threads) {
       const loose = world.taken.some(({ message, id }) => mentions(message, one) && !booked.has(id) && !stale.has(id));
-      if (!loose && items.findLast((item) => item.thread === one.id)?.state === 'processing') Object.assign(one, { taken: 0, told: 0, had: true });
+      if (!loose && ['processing', 'done', 'failed'].includes(items.findLast((item) => item.thread === one.id)?.state)) Object.assign(one, { taken: 0, told: 0, had: true });
     }
   }
 
@@ -172,8 +172,8 @@ async function round(t, seed) {
   world.answers = () => 'ok';
   trail.push('都好了');
   world.listing = flows;
-  await settled();
   for (const one of threads) {
+    await settled();
     const before = [world.taken.length, told().length];
     const { status } = await send(env, one);
     assert.equal(status, 200, why());
