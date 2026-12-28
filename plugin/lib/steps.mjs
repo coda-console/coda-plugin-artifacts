@@ -132,6 +132,7 @@ export function ledgerFor(format) {
         // 要去掉这一层：别人后来在上面写过一样，就不去。
         const theirs = later.filter(([, who]) => !own(who));
         if (now === null) skip(change, record.all, '那一层已经不在了');
+        else if (record.all !== to.all) skip(change, record.all, '这个编号又用上了');
         else if (theirs.length > 0) skip(change, theirs[0][1], '后来在上面改过', { touched: theirs.map(([one]) => one).filter((one) => one !== '') });
         else next.set(path, null);
       } else if (change.now === undefined) {
