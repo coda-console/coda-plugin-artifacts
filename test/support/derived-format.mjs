@@ -38,22 +38,35 @@ export function createDesk() {
     /** 往后 `times` 次出图失败。 */
     fail: (times = Infinity) => { desk.failing = times; },
   };
-  const pause = () => new Promise((resolve, reject) => desk.held.push({ resolve, reject }));
-  desk.render = async (documents, { to, piece }) => {
+  const pause = async (signal) => {
+    const wait = Promise.withResolvers();
+    const stop = () => wait.reject(signal.reason);
+    desk.held.push(wait);
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      signal?.throwIfAborted();
+      await wait.promise;
+    } finally {
+      signal?.removeEventListener('abort', stop);
+      const index = desk.held.indexOf(wait);
+      if (index >= 0) desk.held.splice(index, 1);
+    }
+  };
+  desk.render = async (documents, { to, source, signal }) => {
     desk.calls.push(documents);
     desk.running += 1;
     desk.most = Math.max(desk.most, desk.running);
     try {
-      if (desk.mode === 'start') await pause();
+      if (desk.mode === 'start') await pause(signal);
       if (desk.failing > 0) {
         desk.failing -= 1;
         throw new Error('算不出来');
       }
-      for (const { key } of documents.values()) if (key && !(await piece(key))) throw new Error(`原料不在：${key}`);
+      for (const { key } of documents.values()) if (key && sha(await readFile(await source(key))) !== key) throw new Error(`原料坏了：${key}`);
       const bytes = paint(documents);
       const half = bytes.length >> 1;
       await writeFile(to, bytes.subarray(0, half));
-      if (desk.mode === 'half') await pause();
+      if (desk.mode === 'half') await pause(signal);
       await appendFile(to, bytes.subarray(half));
       const back = await readFile(to);
       if (!back.equals(bytes)) throw new Error('写出去的和算出来的不一样');

@@ -1,11 +1,12 @@
 // 成品的格式怎么写回（plugin/lib/derived.mjs）：起头、出图、收尾，算不出来再试，欠着的起来自己补，助手等写进文件。
 import assert from 'node:assert/strict';
-import fsp, { mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import fsp, { mkdir, readFile, readdir, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join, relative } from 'node:path';
 import test from 'node:test';
+import { createComments } from '../plugin/lib/comments.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
-import { fileDir, sha256 } from '../plugin/lib/files.mjs';
+import { fileDir, sha256, tempPathOf } from '../plugin/lib/files.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { WRITING } from '../plugin/lib/history.mjs';
 import { KEEP_MS, matterFor } from '../plugin/lib/matter.mjs';
@@ -580,3 +581,113 @@ for (const [what, rootOf] of [['同一个目录的两种用法', ({ up }) => up]
     assert.equal((await readFile(file)).toString(), disk);
   });
 }
+
+test('助手等落盘时，同一份文件的批注队列可以继续回话', async (t) => {
+  const env = await begin(t, { derived: { landMs: 60000 } });
+  const comments = createComments({ host: env.host, state: env.state, buffer: env.buffer });
+  const thread = await comments.create(env.id, { anchor: '', label: '整张', text: '改一下', session: 's1' });
+  env.desk.hold();
+  const pending = comments.agentWrite(env.id, [layer('a', 'red')], { session: 's1' });
+  const release = setTimeout(() => env.desk.go(), 500);
+  try {
+    await rendering(env, 1);
+    await comments.agentReply(env.id, thread.id, '正在改');
+    assert.equal(env.desk.held.length, 1);
+  } finally {
+    clearTimeout(release);
+    env.desk.go();
+    await pending;
+  }
+});
+
+test('出图拿到已核对的原料路径，关停时收到取消信号', async (t) => {
+  const env = await begin(t, { derived: { closeMs: 0 } });
+  const render = env.format.render;
+  // 通过注册另一份同样的假格式，观察 render 的调用接口。
+  env.unregister();
+  const received = Promise.withResolvers();
+  const unregister = registerFormat(derivedFormat({
+    async render(documents, options) {
+      received.resolve(options);
+      return render(documents, options);
+    },
+  }));
+  t.after(unregister);
+  await env.buffer.close();
+  env.start({ derived: { closeMs: 0 } });
+  await env.open();
+  await env.write([layer('a', 'red')]);
+  env.desk.hold();
+  const pending = flush(env).catch(() => {});
+  try {
+    const { source, signal } = await received.promise;
+    assert.deepEqual(await readFile(await source(sha256(env.first))), env.first);
+    await assert.rejects(env.buffer.close());
+    assert.equal(signal.aborted, true);
+    assert.deepEqual(await env.disk(), env.first);
+  } finally {
+    env.desk.go();
+    await pending;
+  }
+});
+
+test('带 final 的出图失败只在新改动之后再试', async (t) => {
+  const waits = [];
+  const clock = { setTimeout: (run, ms) => (waits.push(ms), waits.length), clearTimeout() {} };
+  const env = await begin(t, { clock });
+  await env.write([layer('a', 'red')]);
+  env.desk.hold();
+  const pending = flush(env);
+  await rendering(env, 1);
+  env.desk.go(Object.assign(new Error('图太大'), { final: true }));
+  await pending;
+  assert.deepEqual(waits.filter((ms) => ms === 5000), []);
+  assert.deepEqual(await env.disk(), env.first);
+  await env.write([layer('a', 'blue')]);
+  await flush(env);
+  await isPaintingOf(env, 3);
+});
+
+test('启动补写不会被前一份还在算的图挡住', async (t) => {
+  const env = await begin(t);
+  const second = `b${PATH.slice(1)}`;
+  const other = join(env.checkout, second);
+  await writeFile(other, photo('第二张'));
+  const { id } = await env.buffer.open({ session: 's1', path: second });
+  await env.write([layer('a', 'red')]);
+  await env.buffer.write(id, [layer('b', 'blue')], { actor: 'person', session: 's1' });
+  await die(env);
+  env.desk.hold();
+  const pending = env.buffer.settleOwed();
+  try {
+    await rendering(env, 2);
+    assert.deepEqual(await env.disk(), env.first);
+  } finally {
+    env.desk.go();
+    await pending;
+  }
+  await isPaintingOf(env, 2);
+  assert.match((await readFile(other, 'utf8')), /blue/);
+});
+
+test('重开清理有写入意图的临时文件，以及到期的孤儿，不碰新的孤儿', async (t) => {
+  const env = await begin(t);
+  await env.buffer.close();
+  const [announced, old, recent] = Array.from({ length: 3 }, () => tempPathOf(env.file));
+  const made = join(fileDir(env.state, env.id), 'made');
+  await mkdir(made, { recursive: true });
+  const part = join(made, 'unfinished.part');
+  await Promise.all([announced, old, recent, part].map((path) => writeFile(path, '未完成')));
+  const outdated = new Date(Date.now() - KEEP_MS - 1000);
+  await Promise.all([old, part].map((path) => utimes(path, outdated, outdated)));
+  const info = await stat(env.file, { bigint: true });
+  const line = { type: WRITING, v: 1, hash: sha256(photo('新图')),
+    temp: { ino: String((await stat(announced, { bigint: true })).ino) },
+    was: { ino: String(info.ino), mtime: String(info.mtimeNs), birth: String(info.birthtimeNs) } };
+  await fsp.appendFile(env.log, JSON.stringify(line) + '\n');
+  env.start();
+  await env.open();
+  assert.deepEqual((await readdir(env.checkout)).sort(), [PATH, relative(env.checkout, recent)].sort());
+  assert.deepEqual(await readdir(made), []);
+  assert.deepEqual(await env.disk(), env.first);
+});

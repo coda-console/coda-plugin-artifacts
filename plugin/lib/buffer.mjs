@@ -36,7 +36,7 @@ import { changedPaths } from './changed-paths.mjs';
 import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, carryKept, findKept, findPredecessor } from './carry.mjs';
-import { derivedBoard, lastHeld, owedIds } from './derived.mjs';
+import { activeTemps, derivedBoard, owedIds } from './derived.mjs';
 import { matterFor } from './matter.mjs';
 import { fits } from './text/spans.mjs';
 import { inLine } from './turns.mjs';
@@ -53,6 +53,7 @@ export const KEEP_WRITE_IDS = 5000;
 // 事件缓存和回执里带着整份文档（文本一条就是一份全文），只按条数限不住内存，另按字节限（字符串按 UTF-8 算）。
 const KEEP_EVENT_BYTES = 5 * 1024 * 1024; // 放得下最大的 Markdown 文件的一条冲突（两份全文）
 const KEEP_RECEIPT_BYTES = 2 * 1024 * 1024;
+const SKIP_OWED = Symbol('skip owed');
 export const ORPHAN_TEMP_MS = 60_000; // 载入时清理的孤儿临时文件至少多久没动过
 // 外部程序就地写（先清空再写）时读得到半截（只管 format.partialReads 的格式，见下面「就地写到一半」）：有要保的改动，或者一下子读成空的，文件静下来
 // 满 QUIET_MS 才认；实测一次就地写里两次变化最多隔几十毫秒。一直在写也最多等 QUIET_LIMIT_MS，到了上限只要求隔 QUIET_PROBE_MS 没变；
@@ -148,8 +149,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     return fn(...args);
   };
 
-  function reload(id, take) {
-    const loading = load(id, take);
+  function reload(id, take, owedOnly) {
+    const loading = load(id, take, owedOnly);
     loaded.set(id, loading);
     loading.catch(() => loaded.get(id) === loading && loaded.delete(id));
     return loading;
@@ -161,8 +162,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (closing) throw unavailable();
       if (!loaded.has(id)) reload(id);
       const loading = loaded.get(id);
-      const one = await loading;
-      if (loaded.get(id) === loading) {
+      const one = await loading.catch((error) => {
+        if (error !== SKIP_OWED) throw error;
+        return null;
+      });
+      if (one && loaded.get(id) === loading) {
         one.touch();
         return one;
       }
@@ -219,22 +223,27 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
+  async function cleanTemps(absolute, announced) {
+    const dir = dirname(absolute);
+    for (const entry of await readdir(dir).catch(() => [])) {
+      if (!isTempOf(entry, basename(absolute))) continue;
+      const temp = join(dir, entry);
+      const info = await stat(temp, { bigint: true }).catch(() => null);
+      if (!info?.isFile() || activeTemps.has(temp)) continue;
+      if (String(info.ino) === announced || Date.now() - Number(info.mtimeMs) > ORPHAN_TEMP_MS) await rm(temp, { force: true });
+    }
+  }
+
   // `take`：见 carryOn；接上了没有记在它的 done 上。
-  async function load(id, take) {
+  async function load(id, take, owedOnly) {
     const meta = await readMeta(state, id);
     await confine(meta);
     const absolute = join(meta.checkout, meta.path);
     const dir = dirname(absolute);
     const name = basename(absolute);
-    // 进程在写临时文件和改名之间退出留下的临时文件：原文件没被动过，删掉即可。只删名字完全是这个文件的临时文件格式、
-    // 而且超过 ORPHAN_TEMP_MS 没动过的（写临时文件到改名只要几毫秒；新的可能是别的进程正在写回）。别的文件一概不碰。
-    for (const entry of await readdir(dir).catch(() => [])) {
-      if (!isTempOf(entry, name)) continue;
-      const temp = join(dir, entry);
-      const info = await stat(temp).catch(() => null);
-      if (info?.isFile() && Date.now() - info.mtimeMs > ORPHAN_TEMP_MS) await rm(temp, { force: true });
-    }
     const format = formatOf(meta.path);
+    if (owedOnly && !format.derived) throw SKIP_OWED;
+    if (!format.derived) await cleanTemps(absolute);
     let { text, key } = await readWithKey(absolute, format.decode);
     // 文件和上次知道的不一样、版本记录里又有没写回的批：读到的可能是别人写了一半的，静下来再拿去恢复。
     if (format.partialReads && text !== null && sha256(text) !== meta.hash && await unwritten(id, format)) ({ text, key } = await readQuiet(absolute, format.decode));
@@ -244,7 +253,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     if (take) take.done = done;
     const one = new (format.derived ? Derived : Board)({ meta, format, absolute, dir, name, parsed, hash: sha256(text) });
     one.seenKey = key;
-    await one.recover(text);
+    if (await one.recover(text, parsed, owedOnly) === false) throw SKIP_OWED;
     if (meta.hash !== one.diskHash) await writeMeta(state, { ...meta, hash: one.diskHash });
     one.watch();
     return one;
@@ -1743,7 +1752,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
-  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id), identityOf, sameFile, statKey, documentHash, ...derived });
+  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id), identityOf, sameFile, statKey, documentHash, cleanTemps, ...derived });
 
   /**
    * 校验、登记并载入一个文件（`only`：只收这个格式；`within`：要还在这个工作目录里，见 locateFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
@@ -1781,6 +1790,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     document: live(async (id, path) => (await board(id)).documents.get(path)),
     /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred?, operation?, check?, guard? }（后三个见 apply）。writeId 重复时不再执行：交回原来的回执，重启过的回现在的样子并带 recorded（replayWrite）。 */
     write: live(async (id, writes, options) => (await board(id)).write(writes, options)),
+    // 批注归属落账以后，调用方在批注队列外等。
+    waitForLanding: live(async (id, receipt) => {
+      const one = await loaded.get(id);
+      return one?.format.derived ? one.told(receipt, receipt.version) : receipt;
+    }),
     /** 受理过的操作编号记下的回执，没有为 null。排在这个文件已有的改动之后读。读不了版本记录抛 log_failed。 */
     operation: live(async (id, operationId) => {
       const one = await board(id);
@@ -1848,21 +1862,15 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      * 换过了、没了、认不准的不动，欠账的标记留着，等人打开时照外面换了办。
      */
     settleOwed: live(async () => {
-      for (const id of await owedIds(state)) {
+      await Promise.all((await owedIds(state)).map(async (id) => {
         try {
-          const meta = await readMeta(state, id);
-          const format = formatOf(meta.path);
-          if (!format.derived || loaded.has(id)) continue;
-          await confine(meta);
-          const path = join(meta.checkout, meta.path);
-          const { text } = await readWithKey(path, format.decode);
-          const hash = text === null ? null : sha256(text);
-          if (hash === null || lastHeld(await readHistory(state, id, format), hash, identityOf(await stat(path, { bigint: true })), sameFile).hash !== hash) continue;
-          await (await board(id)).flush();
+          if (closing || loaded.has(id)) return;
+          await (await reload(id, undefined, true)).flush();
         } catch (error) {
+          if (error === SKIP_OWED || error.code === 'not_found') return;
           console.warn(`欠着的一份没补上（${id}）：${error.message}`);
         }
-      }
+      }));
     }),
     /**
      * 别的检出里有没有能接过来的批注和版本：{ from（哪一份的编号）, threads, versions }（各有几条），没有为 null。能自动接的在载入时已经接了，这里是等人点的

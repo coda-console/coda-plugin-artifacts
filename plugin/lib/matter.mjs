@@ -204,7 +204,7 @@ export function matterFor(state, { now = Date.now } = {}) {
    * 清一遍，回答清了几块：算出来的全清；原料和没交完的，放了一天以上、版本记录里从没提过的才清。
    * 用没用到看版本记录的原文里有没有这个编号，坏掉的行也算提过。`idle()`：这份文件没人开着、也没有在算；每删一个之前都问，中间没有等待。
    */
-  async function clean(id, idle) {
+  async function clean(id, idle, { partsOnly = false, busy = () => false } = {}) {
     const log = join(fileDir(state, id), 'ops.jsonl');
     const stamp = () => {
       const info = statSync(log, { throwIfNoEntry: false });
@@ -212,21 +212,24 @@ export function matterFor(state, { now = Date.now } = {}) {
     };
     if (!idle()) return 0;
     const before = stamp();
-    const used = new Set((await readFile(log, 'utf8').catch(absent) ?? '').match(KEYS));
+    const used = partsOnly ? null : new Set((await readFile(log, 'utf8').catch(absent) ?? '').match(KEYS));
     const spare = [];
     for (const kind of ['matter', 'made']) {
       for (const name of await readdir(dirOf(id, kind)).catch(absent) ?? []) {
         const path = join(dirOf(id, kind), name);
         const old = (info) => now() - info.mtimeMs >= KEEP_MS;
-        if (kind === 'made' && KEY.test(name)) spare.push([path, () => true]);
-        else if (name.endsWith(PART) || (KEY.test(name) && !used.has(name))) spare.push([path, old]);
+        if (name.endsWith(PART)) spare.push([path, old]);
+        else if (used && KEY.test(name)) {
+          if (kind === 'made') spare.push([path, () => true]);
+          else if (!used.has(name)) spare.push([path, old]);
+        }
       }
     }
     let count = 0;
     for (const [path, ripe] of spare) {
       if (!idle() || stamp() !== before) break;
       const info = statSync(path, { throwIfNoEntry: false });
-      if (!info || !ripe(info)) continue;
+      if (!info || busy(path) || !ripe(info)) continue;
       unlinkSync(path);
       sound.delete(path);
       count += 1;
@@ -234,5 +237,5 @@ export function matterFor(state, { now = Date.now } = {}) {
     return count;
   }
 
-  return { put, putFile, make, made, piece, find, read, missing, clean };
+  return { put, putFile, make, made, piece, find, read, missing, clean, hold };
 }

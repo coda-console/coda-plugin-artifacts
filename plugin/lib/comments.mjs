@@ -1334,8 +1334,8 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
       // 重交时比的内容指纹：写法是按现在内容算出来的调用方（text-tools.mjs）按自己的入参给。
       const request = own ?? requestOf({ actor: 'agent', session, writes, item: item ?? null });
       const basis = runtime.basisOf(id, session); // 现在就取：排队期间同一会话别的读不算这一次的依据
-      return enqueue(id, async () => {
-        const commit = (options) => buffer.write(id, writes, { actor: 'agent', session, ...options });
+      const answer = await enqueue(id, async () => {
+        const commit = (options) => buffer.write(id, writes, { actor: 'agent', session, waitForLanding: false, ...options });
         // 受理过的编号不再判归属、不核对依据：缓冲层直接回答原来的结果。
         if (given !== undefined && await buffer.operation(id, operation)) {
           const receipt = await commit({ operation: { id: operation, request } });
@@ -1379,6 +1379,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
         }
         return { receipt, item: target?.id ?? null, inferred: target?.inferred === true, notice: target?.notice ?? null };
       });
+      return { ...answer, receipt: await buffer.waitForLanding(id, answer.receipt) };
     },
     /**
      * 一个条目的锚点：回答 { item（条目编号）, base（这一轮的基准版本，没有为 null）, paths（批注锚着的文档路径，格式适配器的 anchorPaths；锚点没有指到具体文档为 []）,
