@@ -466,15 +466,22 @@ const STEPS = [
       const { name, id } = await layered();
       await visit(name);
       await plugin.buffer.flush(id);
-      const { data } = await (await import('../vendor/open-artifacts/packages/image-editor/src/png.ts')).decodePng(await readFile(at(name)));
+      const exact = KIND === 'png'; // 拿 JPG 当底图时，存进去本来就差一点，只看平均差多少
+      const file = await readFile(at(name));
+      const { data } = exact ? await (await import('../vendor/open-artifacts/packages/image-editor/src/png.ts')).decodePng(file) : await decode(file);
       const [w, h] = [Math.min(PW, 700), Math.min(PH, 600)];
       const [left, top] = [PW - w, PH - h];
       await run(`(${DESK}.pieces.want(1, [[0, 0], [1, 0], [0, 1], [1, 1]].filter(([x, y]) => x * 1024 < ${PW} && y * 1024 < ${PH})), null)`);
       const got = Buffer.from(await until('那一块的像素到齐', () => run(`(() => { const data = ${DESK}.stage.look(1, ${left}, ${top}, ${w}, ${h}); if (!data || !['title', 'logo'].every((id) => ${DESK}.pieces.held(${DESK}.layer(id))?.n === 1)) return null; let out = ''; for (let i = 0; i < data.length; i += 32768) out += String.fromCharCode(...data.subarray(i, i + 32768)); return btoa(out); })()`)), 'base64');
-      let off = 0;
-      for (let y = 0; y < h; y += 1) for (let x = 0; x < w * 4; x += 1) off += got[y * w * 4 + x] !== data[((top + y) * PW + left) * 4 + x];
-      assert.equal(off, 0, `有 ${off} 个数不一样`);
-      return `${w}×${h}，${got.length} 个数`;
+      let [off, far] = [0, 0];
+      for (let y = 0; y < h; y += 1) for (let x = 0; x < w * 4; x += 1) {
+        const gap = Math.abs(got[y * w * 4 + x] - data[((top + y) * PW + left) * 4 + x]);
+        off += gap > 0;
+        far += gap;
+      }
+      if (exact) assert.equal(off, 0, `有 ${off} 个数不一样`);
+      else assert.ok(far / got.length < 3, `平均差 ${far / got.length}`);
+      return `${w}×${h}，${got.length} 个数${exact ? '' : `，平均差 ${(far / got.length).toFixed(2)}`}`;
     },
   },
   {
