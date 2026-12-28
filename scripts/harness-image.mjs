@@ -226,14 +226,14 @@ async function press(x, y) {
   if (!IOS) await page.act({ type: 'move', x, y });
   await page.act({ type: 'click', x, y });
 }
-/** 双击。两下是分两趟送进去的，机器忙时隔得比 0.4 秒还久、不算双击：只有这时才再来一遍。 */
+/** 双击。两下是分两趟送进去的，机器忙时隔得比 0.5 秒还久、不算双击：只有这时才再来一遍。 */
 async function twice(x, y) {
   for (let i = 0; ; i += 1) {
     await run("(window.__ups = [], window.__upping ??= (addEventListener('pointerup', (event) => window.__ups.push(event.timeStamp), true), true), null)");
     await press(x, y);
     await press(x, y);
     const [one, two] = await run('window.__ups');
-    if (two - one < 380 || i === 4) return;
+    if (two - one < 480 || i === 4) return;
     slow.push(Math.round(two - one));
     await sleep(600);
   }
