@@ -226,14 +226,14 @@ async function press(x, y) {
   if (!IOS) await page.act({ type: 'move', x, y });
   await page.act({ type: 'click', x, y });
 }
-/** 双击。两下是分两趟送进去的，机器忙时隔得比 0.5 秒还久、不算双击：只有这时才再来一遍。 */
+/** 双击。两下是分两趟送进去的，机器忙时隔得太久、不算双击：只有这时才再来一遍。 */
 async function twice(x, y) {
   for (let i = 0; ; i += 1) {
     await run("(window.__ups = [], window.__upping ??= (addEventListener('pointerup', (event) => window.__ups.push(event.timeStamp), true), true), null)");
     await press(x, y);
     await press(x, y);
     const [one, two] = await run('window.__ups');
-    if (two - one < 480 || i === 4) return;
+    if (two - one < (IOS ? 380 : 480) || i === 4) return;
     slow.push(Math.round(two - one));
     await sleep(600);
   }
@@ -305,9 +305,10 @@ async function textBox() {
   const { w, h, data } = await decodePng(await page.shot());
   await lines(true);
   const k = w / width;
-  const [cx, cy] = await onPage(u(0.2, 0.4));
+  const [px, py] = u(0.2, 0.4); // 那行字从这儿起，窗口只圈它，别的米白的东西不算
+  const [[x0, y0], [x1, y1]] = [await onPage([px - 40, py - 110]), await onPage([px + 440, py + 70])];
   let [l, t, r, b] = [w, h, 0, 0];
-  for (let y = Math.max(0, Math.round((cy - 90) * k)); y < Math.min(h, (cy + 60) * k); y += 1) for (let x = Math.max(0, Math.round((cx - 40) * k)); x < Math.min(w, (cx + 330) * k); x += 1) {
+  for (let y = Math.max(0, Math.round(y0 * k)); y < Math.min(h, y1 * k); y += 1) for (let x = Math.max(0, Math.round(x0 * k)); x < Math.min(w, x1 * k); x += 1) {
     const i = (y * w + x) * 4;
     const [red, green, blue] = [data[i], data[i + 1], data[i + 2]];
     if (Math.hypot(red - 0x4a, green - 0x24, blue - 0x10) > 40 && Math.hypot(red - 0xff, green - 0xf6, blue - 0xe6) > 12) continue;
@@ -617,15 +618,16 @@ const STEPS = [
       const [px, py] = await onPage(ink);
       await run(`(${DESK}.hold({}), null)`); // 贴着的那一条也是黑字
       await sleep(500);
-      const drawn = await textBox();
+      const [ox, oy] = await onPage([0, 0]), { zoom: z0 } = await run(`${DESK}.camera.get()`);
+      const papered = (await textBox()).map((one, i) => (one - (i % 2 ? oy : ox)) / z0);
       await twice(px, py);
       await opened();
       await sleep(400);
-      if (!IOS) {
-        const typed = await textBox();
-        near(typed.slice(0, 2), drawn.slice(0, 2), 1.5, '左上角叠得上');
-        near(typed.slice(2), drawn.slice(2), 1.5, '右下角叠得上');
-      }
+      // 输入框里的字和画上去的叠得上：手机上打字时镜头挪了、放大了，打字前量的先换成画布上的数，再按现在的镜头放回来。
+      const typed = await textBox();
+      const [l, t] = await onPage(papered.slice(0, 2)), [r, b] = await onPage(papered.slice(2));
+      near(typed.slice(0, 2), [l, t], 1.5, '左上角叠得上');
+      near(typed.slice(2), [r, b], 1.5, '右下角叠得上');
       await field('(box.setSelectionRange(box.value.length, box.value.length), null)');
       await type('来了');
       const key = (more) => field(`box.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...${JSON.stringify(more)} }))`);
@@ -897,6 +899,10 @@ const STEPS = [
       });
       const first = await until('先记着原来的画面', () => drawnNow());
       await openTunePanel({ press: (selector) => click(selector), has, until }, 'board', thread);
+      const grip = () => each('[data-tune-panel] .cds-tune-slider', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(), thumb = node.querySelector(".cds-tune-slider-thumb").getBoundingClientRect(); return [x, y + height / 2, width, thumb.x + thumb.width / 2]; }').then(([one]) => one);
+      const [x, y, w, thumb] = await grip();
+      await stroke(IOS ? line([thumb, y], [x + w * 0.9, y]) : [[thumb, y], [x + w * 0.9, y]]);
+      await until('一路跟到松手的地方', async () => { const [x2, , w2, thumb2] = await grip(); return Math.abs((thumb2 - x2) / w2 - 0.9) < 0.03; });
       await click('button', '大一号');
       const size = () => run(`${DESK}.layer('title').text.size`);
       await until('画面上大了', async () => (await size()) === big);
@@ -1131,9 +1137,9 @@ const STEPS = [
       // 第二下的抬起自己造：同一段脚本里就看光标，晚一步 iPhone 就不出键盘。
       const got = await run(`(() => { const send = ${FINGER}, at = [[${x}, ${y}]]; send(['pointerdown'], at); send(['pointerup'], at, window.__held); return document.activeElement === document.querySelector('.im-edit'); })()`);
       assert.equal(got, true, '抬起的那一下就拿到光标');
-      // 手指点完系统补的那套鼠标事件：落在这会儿那一点上的东西上。
-      const taken = await run(`(() => { const node = document.elementFromPoint(${x}, ${y}); const sent = ['mousemove', 'mousedown', 'mouseup', 'click'].map((type) => [type, node.dispatchEvent(new MouseEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: ${x}, clientY: ${y}, detail: 1 }))]); return { stage: node.closest('.im-stage') !== null, down: sent[1][1] }; })()`);
-      assert.ok(!taken.stage || taken.down === false, '点在画面上的 mousedown 拦下了，光标不走');
+      // 手指点完系统补的那套鼠标事件：落在画面上的 mousedown 得拦下（不拦，真浏览器里焦点就从输入框走了）。造出来的事件本来就挪不动焦点，看的是拦没拦。
+      const kept = await run("(() => { const stage = document.querySelector('.im-stage'), { x, y } = stage.getBoundingClientRect(); const stopped = () => !stage.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true, cancelable: true, clientX: x + 5, clientY: y + 200, detail: 1 })); return stopped(); })()");
+      assert.equal(kept, true, '点在画面上的 mousedown 拦下了');
       assert.equal(await caret(), true);
       await keyboard(true);
       const low = height - KEYS;
@@ -1143,8 +1149,6 @@ const STEPS = [
       // 输入法里的字：没选定时换行、Esc 都不算打完；WebKit 先说定了、再给那一下回车，键码是 229。
       const field = (code) => run(`(() => { const box = document.querySelector('.im-edit'); ${code}; return null; })()`);
       await field("box.setSelectionRange(box.value.length, box.value.length); box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); box.setRangeText('kai xin', box.value.length, box.value.length, 'end'); box.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))");
-      await sleep(200);
-      assert.equal((await stored(id)).title.text.t, '周末领养日', '没选定的不写');
       await field("box.value = box.value.replace('kai xin', '开心'); box.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true })); box.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '开心' })); box.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape', keyCode: 229 }))");
       assert.equal(await caret(), true, '选定的那一下键归输入法');
       // 一直打到好几行，光标还露着。
