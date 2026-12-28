@@ -1093,6 +1093,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   const notes = comments.adapter.useNotes?.(thread) ?? [];
   const titles = comments.adapter.useTitles?.();
   const line = threadLine(thread, {
+    handing: writing.includes(`send:${thread.id}`),
     unsent: unsentThreads([thread], handoutReady, comments.canSendThread).length > 0,
     delivery,
     sendable,
@@ -1182,7 +1183,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
               <div className="cds-talk-meta" data-comment-status="">
                 <StatusWords text={line.text} />
                 {line.action ? (
-                  <button type="button" className="cds-talk-link" data-comment-send="" disabled={writing.includes('send')} onClick={() => void comments.sendToAgent(thread.id)}>
+                  <button type="button" className="cds-talk-link" data-comment-send="" onClick={() => void comments.sendToAgent(thread.id)}>
                     {line.action === 'retry' ? '再试一次' : `发给${agent.name}`}
                   </button>
                 ) : null}

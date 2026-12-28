@@ -8,8 +8,11 @@ import { ledgerOf, post } from './queue.mjs';
 
 const lib = await loadLib();
 
-/** `waits`：再叫之前每次说要等多久（不真等）。`sessions`：会话记录，默认 s1～s3 都没归档。 */
-export async function startable(t, { answers, listing, sessions, tell, renamed, answerMs = 40 } = {}) {
+/**
+ * `waits`：再叫之前每次说要等多久（不真等；`pause` 给了用它的，null 是真等）。`sessions`：会话记录，默认 s1～s3 都没归档。
+ * `limit()`：一次交出到点的信号，默认一直不到点；null 是产品自己的钟。
+ */
+export async function startable(t, { answers, listing, sessions, tell, renamed, answerMs = 40, pause, limit = () => new AbortController().signal } = {}) {
   const world = platform({ answers, listing });
   const waits = [];
   // 每个进程一份：停了的那个再也叫不出去、等不醒，免得它在重启以后还接着往下做。
@@ -20,7 +23,8 @@ export async function startable(t, { answers, listing, sessions, tell, renamed, 
     return {
       tell: async (...args) => (one.stopped ? new Promise(() => {}) : tell ? tell(...args) : { told: true }),
       platform: { query: (...args) => (one.stopped ? new Promise(() => {}) : world.query(...args)), call: (...args) => (one.stopped ? new Promise(() => {}) : world.call(...args)) },
-      pause: (ms) => {
+      limit,
+      pause: pause !== undefined ? pause : (ms) => {
         waits.push(ms);
         return new Promise((resolve) => { setImmediate(() => one.stopped || resolve()); });
       },

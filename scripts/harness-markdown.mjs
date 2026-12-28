@@ -5160,6 +5160,10 @@ checks.push(...focusTextChecks({
 
 // 按 ↑ 当场开始（start-steps.mjs，三种格式一套）。
 const STARTED = ['发布前先跑一遍清单，每一项都要有人签字。', '第二段先放着，等数字出来。'];
+const startPost = async (file, path, body) => {
+  const { id } = await plugin.buffer.open({ session: SESSION, path: file });
+  return (await services.get('files')(new Request(`http://service/files/${id}/${path}`, { method: 'POST', body: JSON.stringify(body) }), { caller: { local: true }, signal: new AbortController().signal })).json();
+};
 checks.push(...startSteps({
   ev, until, sleep, click, artifact, starts, SESSION,
   shot: (name) => shot(`文档-${IOS ? 'iPhone' : 'Mac'}-${name}`),
@@ -5182,10 +5186,8 @@ checks.push(...startSteps({
     await tool('read', { file });
     return tool('write', { file, item, edits: [{ old: '第二段先放着', new: '不该写进去的' }] });
   },
-  queue: async (file, action, body) => {
-    const { id } = await plugin.buffer.open({ session: SESSION, path: file });
-    return (await services.get('files')(new Request(`http://service/files/${id}/queue/${action}`, { method: 'POST', body: JSON.stringify(body) }), { caller: { local: true }, signal: new AbortController().signal })).json();
-  },
+  queue: (file, action, body) => startPost(file, `queue/${action}`, body),
+  reopen: (file, id) => startPost(file, 'comments/resolve', { thread: id, resolved: false, session: SESSION }),
 }).map(([id, title, run]) => ({ id, title, run })));
 
 // 图（harness-mermaid.mjs）。放在最后：前面的步骤留下的画面不受影响。

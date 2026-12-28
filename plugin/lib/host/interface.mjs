@@ -31,9 +31,10 @@
 // host.wakes(session: string): Promise<boolean>
 //   能力 start。现在叫不叫得动这个会话（有没有那组权限、那条流程记录）。不抛错，问不出来是 false。
 //
-// host.start(session: string, text: string, options: { id: string }): Promise<{ result: 'started' | 'refused' | 'unknown', message?: string, again?: false }>
+// host.start(session: string, text: string, options: { id: string, signal?: AbortSignal }): Promise<{ result: 'started' | 'refused' | 'unknown', message?: string, again?: false }>
 //   能力 start。把一段纯文本当成人的话交给会话，它马上开始；正忙就排在后面。id 是这一次的编号（UUID 的样子）：同一个编号、同样的字再叫算同一次。
 //   started：收了（上一次就收了的也是）。refused：一定没收。unknown：说不准，可能已经收了；again 为 false 的再叫也没用。不抛错。
+//   signal 到点了就不再等：还没叫出去的不叫了，是 refused；叫出去了的是 unknown。
 //   只给人亲手按的那一下用：会话已归档时平台会把它拉出来，调用方先自己认。
 //
 // host.turns(listener: (session: string, turn: string | null | undefined) => void): Promise<void>

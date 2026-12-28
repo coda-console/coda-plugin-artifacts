@@ -1,5 +1,6 @@
 // 「当场开始」的随机先后：按、连点、两处一起点、说话、撤回、助手读和写、回音丢了、叫的那一刻重启、账没写成，混着来。
 // 判据只看后端收下了什么：人说的一次话，聊天里最多多出一条，也不会又叫又留话；答了「交出去了」的，那边一定有。
+// 后一半是叫的途中有别的动作的，判据写在 roundAmid 上。
 // START_SEEDS=从-到 换一段种子跑；START_TRACE=1 红了时把每一步叫了谁、账上怎样一起打出来。
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -7,9 +8,9 @@ import { callId } from '../plugin/lib/letters.mjs';
 import { random } from './support/random.mjs';
 import { failRename } from './support/faults.mjs';
 import { report, writeText } from './support/items.mjs';
-import { draft, enqueue, handout, itemsOf, ledgerPath, post, withdraw } from './support/queue.mjs';
+import { dequeue, draft, enqueue, handout, itemsOf, ledgerPath, post, withdraw } from './support/queue.mjs';
 import { FILE } from './support/env.mjs';
-import { rowsOf, send, startable } from './support/start.mjs';
+import { archivedSessions, rowsOf, send, startable } from './support/start.mjs';
 
 const [from, to] = (process.env.START_SEEDS ?? '1-24').split('-').map(Number);
 const seen = { taken: 0, told: 0, unknown: 0, crash: 0, merged: 0, unwritten: 0 };
@@ -183,6 +184,172 @@ async function round(t, seed) {
 }
 
 for (let seed = from; seed <= to; seed += 1) test(`随机：一次话最多多出一条，种子 ${seed}`, (t) => round(t, seed));
+
+// ---- 叫的途中有别的动作 ----
+
+const AMID = ['说', '改', '删', '撤', '换会话', '归档', '关开', '移出', '读', '写', '报'];
+const amid = Object.fromEntries(AMID.map((what) => [`途中${what}`, 0]));
+
+/**
+ * 信正叫着的时候：补话、改话、删话、撤回、换一个会话再交、会话归档、关掉再开、移出待交、助手来读来写来报。判据不看实现：
+ * ① 途中没有别的动作时：同一个会话里，话没变过的一段，聊天里最多多一条，也不会叫了又留话。两种放过：先留了话、网络好了又叫（那时页面上没有按钮）；人自己换了会话再换回来。
+ * ② 答了「交出去了」的，那几句人的话真的都到过某个会话。
+ * ③ 最后网络好了各点一次，还开着的批注，人说过的每一句都到过。
+ */
+async function roundAmid(t, seed) {
+  const { next: rand, pick } = random(seed);
+  const chance = (p) => rand() < p;
+  let during = null;
+  let amidst; // 途中的那件事做完没有
+  let calm = false;
+  const sessions = archivedSessions();
+  const env0 = await startable(t, {
+    answerMs: 20,
+    sessions,
+    answers: async () => {
+      const job = during;
+      during = null;
+      // 助手来读来写的要等这一次叫完，不能反过来干等它：给一小会儿，没完的后面再收。
+      if (job) await Promise.race([amidst = job(), new Promise((resolve) => { setTimeout(resolve, 30); })]);
+      return calm ? 'ok' : pick(['ok', 'ok', 'ok', 'ok', 'lost', 'gone', 'mute', 'muted', 'refuse']);
+    },
+  });
+  const { world, told } = env0;
+  let env = env0;
+  const trail = [];
+  const why = () => `种子 ${seed}：${trail.join(' → ')}`;
+  let count = 0;
+  const words = () => `话${seed}_${(count += 1)}。`;
+  const threads = [];
+  for (const label of ['e3', 'e4', 'e5']) {
+    const text = words();
+    const made = await draft(env, label, { text });
+    threads.push({ id: made.id, said: [{ id: made.messages[0].id, text }], gone: false, since: 0, got: '' });
+  }
+  const live = () => threads.filter((one) => !one.gone);
+  const mentions = (text, one) => text.includes(`${one.id}#`);
+  /** 有一条的话变了：和它在同一封里的也会另发一封（docs/module-api.md 第 10 节），都从头算。 */
+  const afresh = () => { for (const one of live()) one.since += 1; };
+  const landed = new Set();
+  let [taken, left] = [0, 0];
+  const arrivals = () => {
+    const fresh = [...world.taken.slice(taken).map((one) => ({ text: one.message, to: one.session })), ...told().slice(left).map((text) => ({ text, to: null }))];
+    [taken, left] = [world.taken.length, told().length];
+    for (const { text } of fresh) for (const one of threads) if (mentions(text, one)) one.got += text;
+    return fresh;
+  };
+  const answers = []; // 途中又交的一次也在里面
+  const press = async (job, to) => {
+    const before = new Map(threads.map((one) => [one.id, one.said.map(({ text }) => text)]));
+    const answer = await (job.all ? handout(env, { to }) : send(env, job.one, { to, operation: job.operation }));
+    answers.push({ job, before, ...answer });
+  };
+
+  async function act(what, one) {
+    const resolve = (resolved) => post(env, 'comments/resolve', { thread: one.id, resolved, session: 's1' });
+    if (what === '说') {
+      const text = words();
+      const { status, body } = await post(env, 'comments/reply', { thread: one.id, text, session: 's1' });
+      assert.equal(status, 200, why());
+      one.said.push({ id: body.thread.messages.at(-1).id, text });
+      afresh();
+    } else if (what === '改') {
+      const last = one.said.at(-1);
+      const text = words();
+      if ((await post(env, 'comments/edit', { thread: one.id, message: last.id, text, session: 's1' })).status !== 200) return;
+      last.text = text;
+      afresh();
+    } else if (what === '删') {
+      // 有几句的删最后一句，只剩一句的整条删。
+      const last = one.said.length > 1 ? one.said.at(-1) : null;
+      if ((await post(env, 'comments/remove', { thread: one.id, ...(last ? { message: last.id } : {}), session: 's1' })).status !== 200) return;
+      if (last) one.said.pop();
+      else one.gone = true;
+      afresh();
+    } else if (what === '撤') {
+      const item = (await itemsOf(env)).findLast((each) => each.thread === one.id);
+      if (item && (await withdraw(env, item.item)).status === 200) afresh();
+    } else if (what === '关开') {
+      await resolve(true);
+      await resolve(false);
+    } else if (what === '移出') await dequeue(env, [one.id]);
+    else if (what === '归档') sessions[0].status.archived = !sessions[0].status.archived;
+    else if (what === '换会话') await press({ one, operation: `amid-${trail.length}` }, 's2');
+    else {
+      const letter = world.taken.findLast((each) => mentions(each.message, one));
+      const item = letter && [...letter.message.matchAll(/批注 (t-\S+#\d+)\]/g)].map(([, each]) => each).find((each) => each.startsWith(one.id));
+      if (!item) return;
+      const { session } = letter;
+      const doing = what === '读' ? env.call('threads', { file: FILE, thread: item }, session) : what === '写' ? writeText(env, words(), { item, session }) : report(env, item, pick(['done', 'failed']), { session });
+      await doing.catch(() => {}); // 撤回了的、写撞了的
+      if (what !== '读') afresh();
+    }
+  }
+
+  async function step() {
+    if (live().length === 0) return;
+    const to = pick(['s1', 's1', 's1', 's2']);
+    const jobs = Array.from({ length: 1 + Math.floor(rand() * 3) }, (_, n) => (chance(0.35) ? { all: true } : { one: pick(live()), operation: `op-${trail.length}-${chance(0.4) ? 0 : n}` }));
+    if (jobs.some((job) => job.all)) await enqueue(env, live().filter(() => chance(0.7)).map((one) => one.id).concat(live()[0].id));
+    const what = chance(0.6) ? pick(AMID) : null;
+    if (what) {
+      const one = pick(live());
+      during = async () => { amid[`途中${what}`] += 1; await act(what, one); };
+    }
+    trail.push(`按[${jobs.map((job) => (job.all ? '全部' : threads.indexOf(job.one)))}]给 ${to}${what ? `（途中${what}）` : ''}`);
+    answers.length = 0;
+    await Promise.all(jobs.map((job) => press(job, to)));
+    during = null;
+    await amidst;
+    for (const { text, to: whom } of arrivals()) {
+      for (const one of threads.filter((each) => mentions(text, each))) {
+        if (what) { one.since += 1; continue; } // 前后的话分不清，只看 ②③
+        if (one.last && one.last !== (whom ?? to)) one.since += 1;
+        one.last = whom ?? to;
+        const key = `${one.id}|${one.since}|${one.last}`;
+        assert.ok(!landed.has(key), `① ${whom ? '同样的话多了一条' : '叫了又留话'}（${threads.indexOf(one)}）\n${why()}`);
+        if (whom) landed.add(key);
+        else one.since += 1;
+      }
+    }
+    if (what === '改' || what === '删') return; // 说过的字变了，② 认不出
+    for (const { job, before, status, body } of answers) {
+      const handed = job.all ? (body.items ?? []).map((item) => item.split('#')[0]) : status === 200 ? [job.one.id] : [];
+      assert.equal(new Set(handed).size, handed.length, `一条答了两遍\n${why()}`);
+      for (const id of handed) {
+        const { got } = threads.find((one) => one.id === id);
+        assert.deepEqual(before.get(id).filter((text) => !got.includes(text)), [], `② 答了交出去了，那边没有\n${why()}`);
+      }
+    }
+  }
+
+  for (let n = 0; n < 12; n += 1) {
+    const dice = rand();
+    if (dice < 0.6) await step();
+    else if (dice < 0.66) {
+      trail.push('重启');
+      env = await env0.restart();
+    } else if (live().length > 0) {
+      const what = pick(['说', '说', '改', '撤', '关开', '移出', '读', '写', '报', '归档', '删']);
+      const one = pick(live());
+      trail.push(`${what}[${threads.indexOf(one)}]`);
+      await act(what, one);
+    }
+  }
+  calm = true;
+  sessions[0].status.archived = false;
+  trail.push('都好了');
+  for (const one of live()) {
+    assert.equal((await send(env, one, { to: 's1' })).status, 200, why());
+    arrivals();
+    assert.deepEqual(one.said.map(({ text }) => text).filter((text) => !one.got.includes(text)), [], `③ 到最后也没到（${threads.indexOf(one)}）\n${why()}`);
+  }
+}
+
+// 多半时间在等，几颗一起跑。
+test('随机：叫的途中有别的动作', { concurrency: 6 }, async (t) => {
+  await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundAmid(one, from + n))));
+});
 test('随机：这些种子真的走到了各种情形', () => {
-  if (to - from >= 20) for (const [name, count] of Object.entries(seen)) assert.ok(count > 0, `一次都没碰到：${name}`);
+  if (to - from >= 20) for (const [name, count] of Object.entries({ ...seen, ...amid })) assert.ok(count > 0, `一次都没碰到：${name}`);
 });

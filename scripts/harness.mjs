@@ -1754,14 +1754,15 @@ try {
       const seen = await card();
       return seen.line === '它下一轮会读到' && !seen.button && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
-    // 别处发了一次，没送到（会话已归档）：模块推 deliveries 事件，这一页什么也不做，卡片上就变成原因和「再试一次」。
+    // 别处又说了一句、发了一次，没送到（会话已归档）：模块推 deliveries 事件，这一页什么也不做，卡片上就变成原因和「再试一次」。
+    await comments.reply(fileId, threadId, '别处补的一句');
     tellAnswer = { told: false };
     await comments.send(fileId, threadId, { session: SESSION }).then(() => { throw new Error('tell 回答没送到，send 却成功了'); }, (error) => { if (error.code !== 'unavailable') throw error; });
     const failed = await until('页面不操作，那一行随 deliveries 事件变成会话归档了', async () => {
       const seen = await card();
       return seen.line === '这个会话归档了，换一个' && seen.button === '再试一次' && seen;
     }).catch(async (error) => { throw new Error(`${error.message}；现在是 ${JSON.stringify(await card())}`); });
-    // 重试发给现在选的会话；tell 挂着时按钮不可点，再点也不会发第二次。
+    // 重试发给现在选的会话；tell 挂着时写「正在交给它…」，没有按钮可点。
     let release;
     tellAnswer = new Promise((resolve) => { release = () => resolve({ told: true }); });
     const sentBefore = told.length;
@@ -1772,10 +1773,7 @@ try {
     await mouseClick(await deepCenter('[data-comment-card] [data-comment-status] button'));
     await until('重试的 tell 发出', () => told.length === sentBefore + 1);
     const pending = await card();
-    if (pending.button) {
-      if (!pending.disabled) throw new Error(`重试还没回来，按钮却能点：${JSON.stringify(pending)}`);
-      await mouseClick(await deepCenter('[data-comment-card] [data-comment-status] button'));
-    }
+    if (pending.button || pending.line !== '正在交给它…') throw new Error(`重试还没回来，应写着正在交给它、没有按钮：${JSON.stringify(pending)}`);
     await sleep(300);
     if (told.length !== sentBefore + 1) throw new Error(`同一条请求发了 ${told.length - sentBefore} 次`);
     release();
@@ -1800,6 +1798,7 @@ try {
     const note = () => evaluate(viewContext, `(() => { const box = document.querySelector('.ca-chrome .cc-problem'); return box && !box.hidden ? box.querySelector('.cc-what').textContent : ''; })()`);
     const RETRY = '.ca-chrome .cc-problem .cc-b:not(.cc-what)';
     await until('送到了的时候名字旁没有话', async () => !(await note()));
+    await comments.reply(fileId, threadId, '还有一句');
     tellAnswer = { told: false };
     await comments.send(fileId, threadId, { session: SESSION }).then(() => { throw new Error('tell 回答没送到，send 却成功了'); }, (error) => { if (error.code !== 'unavailable') throw error; });
     await until('名字旁写明没送到', async () => (await note()) === '没送到 1 条');

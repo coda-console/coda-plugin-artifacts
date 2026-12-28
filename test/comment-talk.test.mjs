@@ -513,7 +513,7 @@ test('送达那一行：照这一次怎么交的写；读到了、有版本了�
   assert.deepEqual(deliveryNote({ to: 's1', result: 'told' }, undefined, names), { ok: true, text: '它下一轮会读到' });
   assert.deepEqual(deliveryNote({ to: 's1', result: 'told', how: 'start' }, 'delivered', names), { ok: true, text: '交给它了' });
   assert.deepEqual(deliveryNote({ to: 's2', result: 'told', how: 'start' }, 'delivered', names), { ok: true, text: '交给「会话 s2」了' });
-  assert.deepEqual(deliveryNote({ to: 's1', result: 'unknown', message: '没有回音' }, undefined, names), { ok: false, text: '没交出去，先记下了' });
+  assert.deepEqual(deliveryNote({ to: 's1', result: 'unknown', message: '没有回音' }, undefined, names), { ok: false, text: '没听到回音，先记下了' });
   assert.deepEqual(deliveryNote({ to: 's1', result: 'not_told' }, undefined, names), { ok: false, text: '这个会话归档了，换一个' });
   assert.deepEqual(deliveryNote({ to: 's2', result: 'told' }, undefined, names), { ok: true, text: '「会话 s2」下一轮会读到' });
   assert.deepEqual(deliveryNote({ to: 's2', result: 'not_told' }, undefined, names), { ok: false, text: '「会话 s2」归档了，换一个' });

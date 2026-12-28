@@ -60,6 +60,7 @@ export function steps(h) {
       return h.tool('write', { file, item, edits: [{ old: '带上孩子', new: '不该写进去的' }] });
     },
     queue: async (file, action, body) => h.service('POST', `files/${await idOf(file)}/queue/${action}`, body),
+    reopen: async (file, id) => h.service('POST', `files/${await idOf(file)}/comments/resolve`, { thread: id, resolved: false, session: SESSION }),
   };
 
   return [
@@ -75,7 +76,7 @@ export function steps(h) {
           const id = await idOf(name);
           const counts = () => [world.calls.length, starts.told.length];
           const threads = async () => JSON.stringify((await h.artifact('threads', { file: name, status: 'all' })).threads.map((one) => [one.id, one.status, one.agent ?? null]));
-          // 开着现成答法、还写了半句没发；另一条停在「没交出去」，带着「再试一次」。
+          // 开着现成答法、还写了半句没发；另一条停在「没听到回音」，带着「再试一次」。
           const asked = await a.ask(name);
           world.answers = () => 'gone';
           const already = world.calls.length;

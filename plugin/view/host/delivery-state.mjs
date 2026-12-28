@@ -1,6 +1,6 @@
 // 送达状态：按模块的投递记录（files 服务的 /files/<编号>/deliveries，每个线程最近一次和最近一次「向助手提问」），算出外壳上的几行字。
 // 写什么照这一次的结果：当场叫到了的（how 是 'start'）说「交给它了」；叫不起来、只留了话的说「它下一轮会读到」（留话不叫醒会话）；
-// 叫了没听到准话的说「没交出去，先记下了」；没送到写明原因。后两种可以再试一次。
+// 叫了没听到准话的说「没听到回音，先记下了」；没送到写明原因。后两种可以再试一次。
 // 不碰页面，单元测试直接用（test/delivery-state.test.mjs）。
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -32,7 +32,7 @@ export function deliveryState(entry, { sessions = [], now = new Date() } = {}) {
 /** 留的话什么时候读到：`whom` 同 handedTo。 */
 export const leftFor = (whom = '') => `${whom || '它'}下一轮会读到`;
 /** 叫了没听到准话。模块失败时说的也是这一句（comments.mjs 的 NOT_HANDED）。 */
-export const NO_WORD = '没交出去，先记下了';
+export const NO_WORD = '没听到回音，先记下了';
 /** 当场叫到了：`whom` 是会话的名字（带引号），这一页的会话不用说名字。 */
 export const handedTo = (whom = '') => `交给${whom || '它'}了`;
 /** 归档了的会话不叫，也收不到留的话。 */
@@ -43,7 +43,7 @@ export const NO_RESEND = '不能重发：这次没存请求原文，在白板上
 
 /**
  * 模块的 { threads, ask } → 外壳的列表，新的在前：[{ thread（ask 为 null）, delivery（投递编号）, label, ok, retry, text }]。
- * 批注按线程重发；Ask 按投递编号重发，模块没存请求原文的（resendable 不为真）重发不了，retry 为假，text 后面写明不能重发和原因。
+ * 批注按线程重发，已经没有要交的（那条关了、那句删了，`owed` 是 false）不用重发，retry 为假；Ask 按投递编号重发，模块没存请求原文的（resendable 不为真）重发不了，retry 为假，text 后面写明不能重发和原因。
  */
 export function deliveryRows({ threads = {}, ask = null }, { sessions = [], now = new Date() } = {}) {
   const entries = [...Object.values(threads), ...(ask ? [ask] : [])].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
@@ -57,10 +57,18 @@ export function deliveryRows({ threads = {}, ask = null }, { sessions = [], now 
       label: ask ? '向助手提问' : `批注 ${entry.thread}`,
       ...state,
       ...(entry.how === 'start' ? { started: true } : {}),
-      retry: state.retry && !stuck,
+      ...(entry.result === 'unknown' ? { unheard: true } : {}),
+      retry: state.retry && !stuck && entry.owed !== false,
       ...(stuck ? { text: `${state.text}。${NO_RESEND}` } : {}),
     };
   });
+}
+
+/** 左上名字旁的一句：还要人再点一次的（`rows` 是 deliveryRows 的结果）。没有是 null；全是没听到回音的照实说，它们可能已经收到了。 */
+export function unsentLine(rows) {
+  const unsent = rows.filter((row) => row.retry);
+  if (unsent.length === 0) return null;
+  return { text: unsent.every((row) => row.unheard) ? NO_WORD : `没送到 ${unsent.length} 条`, rows: unsent };
 }
 
 /** 外壳栏上的一行（看最新的一条，`rows` 是 deliveryRows 的结果）：{ state: ok | fail, text }；没有投递为 null。 */
