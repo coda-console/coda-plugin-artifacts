@@ -31,6 +31,8 @@ import type { ViewStyle } from './style.ts';
 
 /** Narrower than this on screen, a card only says the file's name. */
 const NARROW = 120;
+/** Narrower than this, a selected card leaves 打开 to the selection bar: the corner handle would lie over the button. */
+const CRAMPED = 200;
 const SIDES = [256, 512, 1024, 2048] as const;
 const NO_ELEMENTS: ReadonlyMap<ElementId, BoardElement> = new Map();
 
@@ -51,6 +53,7 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
   const picked = useSelection((state) => state.ids.includes(id));
   const live = useIsLive(id);
   const narrow = useCamera((state) => w * state.camera.zoom < NARROW);
+  const cramped = useCamera((state) => w * state.camera.zoom < CRAMPED);
   const old = useShownBoard(() => shownVersion() !== undefined);
   const paused = useBoardRecovery((state) => state.paused);
   const root = useRef<HTMLDivElement>(null);
@@ -107,10 +110,12 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
         <span className="wb-file-name" title={place?.path ?? href}>
           {name}
         </span>
-        <button type="button" {...BUTTON} className="wb-file-button wb-file-open" data-wb-card-open="" onClick={() => openLink(href)}>
-          <ExternalLink size={13} aria-hidden="true" />
-          打开
-        </button>
+        {picked && cramped ? null : (
+          <button type="button" {...BUTTON} className="wb-file-button wb-file-open" data-wb-card-open="" onClick={() => openLink(href)}>
+            <ExternalLink size={13} aria-hidden="true" />
+            打开
+          </button>
+        )}
       </div>
       <div ref={inside} className="wb-file-in" data-wb-card-in="">
         {page ? <PageInside key={page.run?.ticket ?? page.rev} card={element} page={page} name={name} scheme={scheme} size={{ width: w, height: h }} onUp={setUp} /> : null}
