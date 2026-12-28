@@ -1848,8 +1848,8 @@ function keptFrame(raw) {
     if (value === void 0) delete next[key];
     else next[key] = value;
   };
-  put("x", keptCoordinate(raw.x) ?? raw.x);
-  put("y", keptCoordinate(raw.y) ?? raw.y);
+  put("x", raw.type === "arrow" ? void 0 : keptCoordinate(raw.x) ?? raw.x);
+  put("y", raw.type === "arrow" ? void 0 : keptCoordinate(raw.y) ?? raw.y);
   const { w, h } = keptSize(raw);
   put("w", w);
   put("h", h);

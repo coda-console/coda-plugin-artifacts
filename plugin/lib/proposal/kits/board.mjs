@@ -86,6 +86,16 @@ export function boardKit(artifact) {
     const rows = lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(lineWidth(line, px) / inner)), 0);
     return 16 + rows * px * 1.35 + (data.author ? 30 : 12);
   };
+  // 没量过的表格要一格一格估，格子多了很慢：同样的行、列宽、字号只估一次，改过之后的那些 kit 也接着用。
+  const tableSizes = artifact?.tableSizes ?? new WeakMap();
+  const tableSize = ({ cols = {}, rows = {}, size }) => {
+    const known = tableSizes.get(rows);
+    if (known && known.size === size && same(known.cols, cols)) return known;
+    const table = { cols, rows, size };
+    const found = { cols, size, w: rules.tableWidth(table), h: rules.tableTotalHeight(table) };
+    tableSizes.set(rows, found);
+    return found;
+  };
   const measured = (id) => read(boxes, id) ?? read(boxes, PREFIX + id);
   // 有外框的元素现在画出来的样子：量过的用量的宽高，没量过的用自带的、按类型的固定大小或估算。位置一律从文档算。
   const boxOf = (data, id) => {
@@ -101,8 +111,9 @@ export function boardKit(artifact) {
         return { ...at, w, h: Math.max(h, num(seen?.h, 0)) };
       }
       case 'table': {
-        const table = data.cols && data.rows ? data : { ...data, cols: data.cols ?? {}, rows: data.rows ?? {} };
-        return { ...at, w: num(seen?.w, rules.tableWidth(table)), h: num(seen?.h, rules.tableTotalHeight(table)) };
+        if (Number.isFinite(seen?.w) && Number.isFinite(seen?.h)) return { ...at, w: seen.w, h: seen.h };
+        const { w, h } = tableSize(data);
+        return { ...at, w: num(seen?.w, w), h: num(seen?.h, h) };
       }
       case 'stroke': {
         const points = Array.isArray(data.points) ? data.points : [];
@@ -600,7 +611,7 @@ export function boardKit(artifact) {
         sizes[id] = { ...seen, w: seen.w * ratio, h: seen.h * ratio };
       }
     }
-    return boardKit({ docs: next, boxes: sizes, carries, rules });
+    return boardKit({ docs: next, boxes: sizes, carries, rules, tableSizes });
   };
   /**
    * 让分区跟着里面的元素变大变小：按现在四边和内容的距离，回答套上 writes 之后分区该有的位置和大小。

@@ -607,3 +607,24 @@ test('腾地方：换了字变大的照样被推开；别的元素挪进来时�
   assert.equal(next.box('body').y, 30 + 60 + 24);
   assert.deepEqual(next.overlaps(), []);
 });
+
+test('没量过的表格只估一次：改过之后的 kit 接着用，换了字、列宽、字号才重估', () => {
+  const table = (more) => ({ type: 'table', x: 0, y: 0, cols: { a: { at: 1 }, b: { at: 2, w: 200 } }, rows: { r: { at: 1, a: '一二三', b: 'words' } }, ...more });
+  const docs = board({ t: table(), a: shape(0, 400) });
+  const data = docs.get('elements/t');
+  let reads = 0;
+  const rows = new Proxy(data.rows, { ownKeys: (target) => ((reads += 1), Reflect.ownKeys(target)) });
+  const k = boardKit({ docs: new Map([...docs, ['elements/t', { ...data, rows }]]) });
+  const first = k.box('t');
+  const once = reads;
+  assert.ok(once > 0);
+  assert.deepEqual(k.after(k.moveBy(['t'], 50, 0)).box('t'), { ...first, x: 50 });
+  assert.equal(reads, once, '只挪了地方不重估');
+  assert.equal(k.after(k.set('t', { cols: { b: { w: 300 } } })).box('t').w, first.w + 100);
+  assert.ok(k.after(k.set('t', { size: 'title' })).box('t').h > first.h);
+  assert.ok(k.after(k.set('t', { rows: { r: { a: '一\n二\n三' } } })).box('t').h > first.h);
+  assert.deepEqual(k.box('t'), first);
+  reads = 0;
+  assert.deepEqual(boardKit({ docs: new Map([...docs, ['elements/t', { ...data, rows }]]), boxes: { t: { x: 0, y: 0, w: 9, h: 8 } } }).box('t'), { x: 0, y: 0, w: 9, h: 8 });
+  assert.equal(reads, 0, '量过的不估');
+});

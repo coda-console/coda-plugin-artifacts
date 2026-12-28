@@ -87,8 +87,9 @@ export function keptFrame(raw: Loose): Loose {
     if (value === undefined) delete next[key];
     else next[key] = value;
   };
-  put('x', keptCoordinate(raw.x) ?? raw.x);
-  put('y', keptCoordinate(raw.y) ?? raw.y);
+  // An arrow is where its ends are.
+  put('x', raw.type === 'arrow' ? undefined : (keptCoordinate(raw.x) ?? raw.x));
+  put('y', raw.type === 'arrow' ? undefined : (keptCoordinate(raw.y) ?? raw.y));
   const { w, h } = keptSize(raw);
   put('w', w);
   put('h', h);

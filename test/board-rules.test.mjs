@@ -23,6 +23,7 @@ const TYPES = {
   sticker: () => ({ glyph: '🙂' }),
   html: () => ({ html: '<p>1</p>' }),
   timer: () => ({ ms: 60000 }),
+  arrow: ({ pick, int }) => ({ from: pick(['a', [int(400), int(400)]]), to: pick(['b', [int(400), int(400)]]), label: pick(WORDS), head: 'end', color: 'ink' }),
   link: ({ pick }) => ({ title: '标题', href: pick(['docs/plan.md', '计划 书.md#时间', 'a%20b.md?x=1', 'https://example.com/a.md', 'coda://threads/abc', 'mailto:a@b.co', '#element=k2', 'open-artifacts://artifact/art_abc123abc123', '/etc/hosts']) }),
   stroke: ({ pick, int }) => ({ color: 'ink', points: Array.from({ length: 8 }, () => int(400) - 100), widths: pick([undefined, 'cccc', 'c0zc', 'zz']) }),
   table: ({ pick }) => ({
@@ -75,7 +76,7 @@ test('先收一遍的位置、大小、角度、字号，和保存之后的一�
     seen.add(raw.type);
     assert.deepEqual(frameOf(rules.keptFrame(raw)), frameOf(stored), `${where}：${JSON.stringify(raw)}`);
   });
-  assert.deepEqual([...seen].sort(), Object.keys(TYPES).sort(), '每种元素都比到了');
+  assert.deepEqual([...seen].sort(), [...core.ELEMENT_TYPES].sort(), '每种元素都比到了');
 });
 
 test('现成算法：套上改动之后多大，和白板画出来的一样（要量字的便签、文字除外）', () => {
@@ -86,7 +87,7 @@ test('现成算法：套上改动之后多大，和白板画出来的一样（�
     if (!stored || !before) return;
     const kit = boardKit({ docs: { 'elements/e': before } });
     const next = kit.after([{ op: 'set', path: 'elements/e', data: raw }]);
-    if (type !== 'note' && type !== 'text') assert.deepEqual(next.box('e'), core.elementLayoutBox(stored), `${where}：${JSON.stringify(raw)}`);
+    if (!['note', 'text', 'arrow'].includes(type)) assert.deepEqual(next.box('e'), core.elementLayoutBox(stored), `${where}：${JSON.stringify(raw)}`);
     // 缩放、转动交出的值存下来不再变。
     for (const write of [...next.resize(['e'], source.pick([0.001, 0.5, 1.3, 900])), ...next.jitter(['e'], { amount: 1, seed: 1, turn: 300 })]) {
       const { type: _type, ...patch } = write.patch;
