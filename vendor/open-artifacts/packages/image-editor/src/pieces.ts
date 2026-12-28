@@ -4,8 +4,8 @@
  *
  * - 分四档：每边缩 1、2、4、8 倍。最粗的一档整张都要，一直留着：细的没到之前先看它。
  * - 一档一次只问一趟，每趟几块，回来了再照那时最想要的问：画面挪得快，早先想要的多半不用了。
- * - 字的光晕合成时现算（`scene`），这里要的字都不带。
- * - 字和小图换了样，新的没到之前先用手上那份；换了档，先拿别档的缩放一下。
+ * - 字的光晕合成时现算（`scene`），这里要的字都不带；光晕的颜色照这张图的色彩空间换过，跟字一起要来，换了颜色、新的没到之前不带。
+ * - 字和小图换了样，新的没到之前先用手上那份，大小不一样就照比例缩；换了档也先拿别档的缩一下。
  */
 import type { LayersCapability, MadeOne, PictureLayer, PixelBlock } from '@openartifactsai/runtime';
 import { decodePng, inflate } from './png.ts';
@@ -17,8 +17,8 @@ export const LEVELS = [1, 2, 4, 8] as const;
 const EACH = 4;
 const RETRY_MS = [400, 1000, 2000, 5000];
 
-/** 手上这一份是哪一档的；`ink`：里面看得见的那一块，左上右下，照这一份自己的点数。 */
-export interface Held { n: number; key: string; block: PixelBlock; ink: [number, number, number, number] }
+/** 手上这一份：它的一点合画布上几点（`n`；大小正在变的，不一定是整档）；`ink`：里面看得见的那一块，左上右下，照这一份自己的点数。 */
+export interface Held { n: number; key: string; block: PixelBlock; ink: [number, number, number, number]; /** 取它的时候多大、光晕什么颜色。 */ size: number; light: string | null }
 
 export interface Pieces {
   /** 哪一档算最粗：整张缩到一两块就装得下。 */
@@ -32,6 +32,8 @@ export interface Pieces {
   of(n: number, layer: Layer): PixelBlock | PixelBlock[] | null;
   /** 字、小图手上最细的那一份，量大小、看点没点中都照它。 */
   held(layer: Layer): Held | null;
+  /** 照这个样子、这一档的已经在手上，或者怎么也取不到。 */
+  fresh(n: number, layer: Layer): boolean;
   /** 正在取、想要还没到的都到齐了。 */
   settled(): boolean;
   stop(): void;
@@ -49,6 +51,10 @@ export interface PiecesHost {
 
 const tileKey = ([x, y]: Tile): string => `${x},${y}`;
 const isText = (layer: Layer): boolean => layer.kind === 'text';
+const sizeOf = (layer: Layer): number => (isText(layer) ? layer.text!.size : layer.size![0]);
+const lightOf = (layer: Layer): string | null => layer.glow?.color ?? null;
+/** 一份像素缩出来的留几种：拉着角的时候一帧一个大小。 */
+const KEPT_SIZES = 4;
 
 /** 透明到多少还算这一层的：点没点中、字的框画多大都照它。 */
 export const SOLID = 26;
@@ -66,7 +72,7 @@ function inkOf({ w, h, data }: PixelBlock): Held['ink'] {
 }
 
 /** 别档的缩放成这一档的：只垫一会儿，挑最近的点。 */
-function rescale({ w, h, at, data }: PixelBlock, k: number): PixelBlock {
+function rescale({ w, h, at, data, glow }: PixelBlock, k: number): PixelBlock {
   const [W, H] = [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))];
   const from = new Uint32Array(data.buffer, data.byteOffset, w * h);
   const out = new Uint32Array(W * H);
@@ -74,7 +80,7 @@ function rescale({ w, h, at, data }: PixelBlock, k: number): PixelBlock {
     const row = Math.min(h - 1, Math.floor((y + 0.5) / k)) * w;
     for (let x = 0; x < W; x++) out[y * W + x] = from[row + Math.min(w - 1, Math.floor((x + 0.5) / k))]!;
   }
-  return { w: W, h: H, at: [Math.round(at[0] * k), Math.round(at[1] * k)], data: new Uint8Array(out.buffer) };
+  return { w: W, h: H, at: [Math.round(at[0] * k), Math.round(at[1] * k)], data: new Uint8Array(out.buffer), ...(glow ? { glow } : {}) };
 }
 
 export function createPieces({ layers, budget, arrived, failed }: PiecesHost): Pieces {
@@ -161,7 +167,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
 
   /* ---- 字、小图 ---- */
 
-  const keyOf = (layer: Layer): string => JSON.stringify(isText(layer) ? layer.text : [layer.px, layer.size]);
+  const keyOf = (layer: Layer): string => JSON.stringify(isText(layer) ? [layer.text, lightOf(layer)] : [layer.px, layer.size]);
   async function fetchLayer(n: number, id: string): Promise<void> {
     const lane = `${id}-${n}`;
     const layer = asking.get(lane);
@@ -175,14 +181,14 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     const slot = `${layers.page}-${lane}`;
     let retry = false;
     try {
-      const made = await layers.made(isText(layer) ? { do: 'text', n, slot, text: layer.text!, glow: null } : { do: 'scale', n, slot, px: layer.px!, size: layer.size! }, { signal }) as MadeOne;
-      const block: PixelBlock = { w: made.w, h: made.h, at: made.at ?? [0, 0], data: await inflate(await layers.bytes(made.key, { signal })) };
+      const made = await layers.made(isText(layer) ? { do: 'text', n, slot, text: layer.text!, glow: layer.glow ?? null } : { do: 'scale', n, slot, px: layer.px!, size: layer.size! }, { signal }) as MadeOne;
+      const block: PixelBlock = { w: made.w, h: made.h, at: made.at ?? [0, 0], data: await inflate(await layers.bytes(made.key, { signal })), ...(made.glow ? { glow: made.glow } : {}) };
       if (!own.has(id)) own.set(id, new Map());
       const mine = own.get(id)!;
       // 换了样以后头一份到了：别档的旧样子不留了。
       const now = asking.get(lane);
       if (now && keyOf(now) === key) for (const one of [...mine.values()]) if (one.key !== key) mine.delete(one.n);
-      mine.set(n, { n, key, block, ink: inkOf(block) });
+      mine.set(n, { n, key, block, ink: inkOf(block), size: sizeOf(layer), light: lightOf(layer) });
       waits.delete(lane);
       arrived(n);
     } catch (error) {
@@ -211,11 +217,19 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       asking.set(`${layer.id}-${n}`, layer);
       void fetchLayer(n, layer.id);
     }
-    if (!found || found.n === n) return found?.block ?? null;
-    if (!scaled.has(found.block)) scaled.set(found.block, new Map());
-    const sizes = scaled.get(found.block)!;
-    if (!sizes.has(n)) sizes.set(n, rescale(found.block, found.n / n));
-    return sizes.get(n)!;
+    if (!found) return null;
+    const k = (found.n / n) * (sizeOf(layer) / found.size);
+    let block = found.block;
+    if (k !== 1) {
+      if (!scaled.has(found.block)) scaled.set(found.block, new Map());
+      const sizes = scaled.get(found.block)!;
+      if (!sizes.has(k)) sizes.set(k, rescale(found.block, k));
+      block = sizes.get(k)!;
+      if (sizes.size > KEPT_SIZES) sizes.delete(sizes.keys().next().value!);
+    }
+    if (!block.glow || found.light === lightOf(layer)) return block;
+    const { glow: _, ...plain } = block;
+    return plain;
   }
 
   return {
@@ -244,8 +258,10 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     held: (layer) => {
       const key = keyOf(layer);
       const all = [...(own.get(layer.id)?.values() ?? [])].sort((a, b) => a.n - b.n);
-      return all.find((one) => one.key === key) ?? all[0] ?? null;
+      const found = all.find((one) => one.key === key) ?? all[0];
+      return found ? { ...found, n: found.n * (sizeOf(layer) / found.size) } : null;
     },
+    fresh: (n, layer) => own.get(layer.id)?.get(n)?.key === keyOf(layer) || refused.has(`${n} ${keyOf(layer)}`),
     settled: () => lanes.size === 0 && later.size === 0 && LEVELS.every((n) => missing(n).length === 0),
     stop() {
       halt.abort();

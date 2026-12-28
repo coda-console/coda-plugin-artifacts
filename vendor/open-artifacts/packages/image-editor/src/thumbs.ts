@@ -97,7 +97,7 @@ export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): (docs: 
   return (docs, layer) => {
     const base = docs.get('canvas') as PictureCanvas;
     const held = pieces.held(layer);
-    const key = JSON.stringify(layer.kind === 'photo' ? base.src : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area?.points, layer.area && base.src] : [held?.key, held?.n]);
+    const key = JSON.stringify(layer.kind === 'photo' ? base.src : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area?.points, layer.area && base.src] : [held?.key, held?.block.w]);
     if (!kept.has(key)) {
       const node = draw(docs, layer);
       if (!node) return null;

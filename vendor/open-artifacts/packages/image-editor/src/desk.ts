@@ -1,9 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 手上正在弄的，和此刻画着的那一份图层：选中谁、圈着哪一块、正拖着谁。各处（舞台、图层那一块、选中条、批注）都从这里问，变了从这里听。
- * 改动只经 `act` 交给宿主，这里不记旧样子；没松手的那一下只盖在画面上，不算一步。
+ * 手上正在弄的，和此刻画着的那一份图层。各处（舞台、图层那一块、选中条、批注）都从这里问，变了从这里听。
+ * 改动只经 `act` 交给宿主，这里不记旧样子。还没算一步的盖在画面上，先后是：旧版本（整份换掉）→ 面板在试的 → 手上正挪正拨的 → 停在一个选项上先看看的。
+ * 做别的事之前先叫 `settle`：打着的字、拨着的杆就地算一步，两件事不搅在一起。
  */
-import type { LayerAction, LayersCapability, PictureCanvas, PictureDocs } from '@openartifactsai/runtime';
+import type { LayerAction, LayerReceipt, LayersCapability, PictureCanvas, PictureDocs, PictureLayer } from '@openartifactsai/runtime';
 import type { Camera } from './camera.ts';
 import type { Layer } from './pieces.ts';
 import { layerIn, pathOf, seen, type Point, type Sight } from './sight.ts';
@@ -17,11 +18,32 @@ export interface Hand {
   /** 正在画的那一圈，一路经过的点。 */
   path: Point[] | null;
   /** 拿在手上的。 */
-  tool: 'area' | null;
-  /** 正拖着的那一层，拖到哪了。 */
-  drag: { id: string; at: Point } | null;
+  tool: 'area' | 'text' | null;
 }
-const EMPTY: Hand = { picked: null, area: null, path: null, tool: null, drag: null };
+const EMPTY: Hand = { picked: null, area: null, path: null, tool: null };
+
+/** 一层上的几处新值：`at`、`text.size`、`adjust.light`……和 `/act` 的 `set` 一样写。 */
+export type Values = Record<string, unknown>;
+/** 正挪、正拉、正拨着的，还没算一步。 */
+export interface Trial { id: string; set: Values; /** 手还按着。 */ held: boolean }
+
+/** 键盘拨的：停这么久算一步，毫秒。 */
+const STILL_MS = 500;
+
+export const itemOf = (layer: object, item: string): unknown => item.split('.').reduce<unknown>((one, key) => (one as Record<string, unknown> | undefined)?.[key], layer);
+export const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+/** 换上几处新值的那一层；`null` 是去掉那一项。 */
+export function withValues<T extends object>(layer: T, set: Values): T {
+  const next = structuredClone(layer) as Record<string, unknown>;
+  for (const [item, value] of Object.entries(set)) {
+    const keys = item.split('.');
+    const last = keys.pop()!;
+    const holder = keys.reduce<Record<string, unknown>>((one, key) => (one[key] ??= {}) as Record<string, unknown>, next);
+    if (value === null) delete holder[last];
+    else holder[last] = value;
+  }
+  return next as T;
+}
 
 export interface Desk {
   layers: LayersCapability;
@@ -29,20 +51,47 @@ export interface Desk {
   camera: Camera;
   touch: boolean;
   hand: Watched<Hand>;
-  /** 此刻画着的：正拖着的那一下也算上。没变还是同一个对象。 */
+  /** 此刻画着的，盖上去的都算。没变还是同一个对象。 */
   docs(): PictureDocs;
   layer(id: string): Layer | null;
+  /** 不算手上在试的：拨杆从这里起。 */
+  still(id: string): Layer | null;
   paper(): { w: number; h: number } | null;
   mayEdit(): boolean;
-  /** 拖得动的：字、小图，看得见的。原图、调色拖不动。 */
+  /** 拖得动、拉得大的：字、小图，看得见的。原图、调色拖不动。 */
   movable(id: string): boolean;
   /** 那一点从上到下有谁。手指粗，容得多一点。 */
   under(p: Point): string[];
-  /** 撤得了、重做得了：刚做、还没听到准话的也撤得了。 */
+  /** 撤得了、重做得了：刚做、还没听到准话的，手上还没算一步的，也撤得了。 */
   steps(): { undo: boolean; redo: boolean };
-  act(action: LayerAction): void;
+  /** 做一步。手上没算完的先算。没做成是 `null`，已经说过了。 */
+  act(action: LayerAction): Promise<LayerReceipt | null>;
+  undo(): void;
+  redo(): void;
+  remove(id: string): void;
   /** 只留交来的这几样，别的放下。 */
   hold(next: Partial<Hand>): void;
+  /** 正试着的：手按着的、键盘拨着还没停的。 */
+  trial(): Trial | null;
+  /** 这一层换上这几处看看，还不算一步。`held` 是手按着，松手叫 `land`；不是的停半秒自己算。模块不收的值不换，回答 `false`。 */
+  attempt(id: string, set: Values, held: boolean): boolean;
+  /** 正试着的算一步；`false` 是不要了。 */
+  land(keep?: boolean): void;
+  /** 停在一个选项上，先看看那样；移开交 `null`。 */
+  peek(id: string, set: Values | null): void;
+  /** 面板在试的：照现在的算出来是什么样。 */
+  cover(effect: ((docs: PictureDocs) => PictureDocs) | null): void;
+  /** 看一个旧版本，整份换成它；`null` 回到现在。 */
+  see(old: PictureDocs | null): void;
+  viewing(): boolean;
+  settle(): void;
+  /** 打字的那一处自己登记：别的事要开始了，先把它算完。 */
+  onSettle(finish: () => void): void;
+  /** 新的一层叫什么编号。 */
+  newId(kind: 'text' | 'pic' | 'spot' | 'tone'): string;
+  /** 重了名的后面加个数。 */
+  named(name: string): string;
+  say(text: string): void;
   /** 图层或手上的变了（看哪儿变了听 `camera`）。 */
   onChange(watcher: () => void): () => void;
   stop(): void;
@@ -60,45 +109,104 @@ export interface DeskHost {
 }
 
 export function createDesk({ layers, sight, camera, touch, say, changed }: DeskHost): Desk {
+  const { doc } = layers.code;
   const hand = watched<Hand>(EMPTY);
   const watchers = new Set<() => void>();
   let going = 0;
-  let last: { docs: PictureDocs; drag: Hand['drag']; out: PictureDocs } | null = null;
+  let trial: Trial | null = null;
+  let peeking: { id: string; set: Values } | null = null;
+  let effect: ((docs: PictureDocs) => PictureDocs) | null = null;
+  let old: PictureDocs | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let finish = (): void => {};
+  let count = 0;
+  let last: { from: unknown[]; out: PictureDocs } | null = null;
 
+  const over = (docs: PictureDocs, on: { id: string; set: Values } | null): PictureDocs => {
+    const layer = on && (docs.get(pathOf(on.id)) as PictureLayer | undefined);
+    return layer ? new Map(docs).set(pathOf(on.id), withValues(layer, on.set)) : docs;
+  };
   const docs = (): PictureDocs => {
-    const now = layers.docs();
-    const { drag } = hand.get();
-    if (last?.docs === now && last.drag === drag) return last.out;
-    const layer = drag && now.get(pathOf(drag.id));
-    const out = layer ? new Map(now).set(pathOf(drag.id), { ...(layer as Layer), at: drag.at }) : now;
-    last = { docs: now, drag, out };
+    const from = [old ?? layers.docs(), effect, trial, peeking];
+    if (last && from.every((one, i) => one === last!.from[i])) return last.out;
+    let out = from[0] as PictureDocs;
+    if (!old) out = over(over(effect ? effect(out) : out, trial), peeking);
+    last = { from, out };
     return out;
   };
   const tell = (): void => {
     for (const watcher of [...watchers]) watcher();
   };
   const layer = (id: string): Layer | null => layerIn(docs(), id);
-  const mayEdit = (): boolean => layers.ready() && layers.readOnly() === null;
+  const still = (id: string): Layer | null => layerIn(old ?? layers.docs(), id);
+  const mayEdit = (): boolean => layers.ready() && layers.readOnly() === null && old === null;
   const picture = (): PictureCanvas | null => (docs().get('canvas') as PictureCanvas | undefined) ?? null;
+
+  function send(action: LayerAction): Promise<LayerReceipt | null> {
+    if (!mayEdit()) return Promise.resolve(null);
+    const back = action.do === 'undo' || action.do === 'redo';
+    if (!back) going += 1;
+    const answer = layers.act(action).then((receipt) => {
+      if (!back) going -= 1;
+      const undone = receipt?.undone;
+      if (undone && undone.skipped.length > 0) {
+        const [{ layer: id, why }] = undone.skipped as [typeof undone.skipped[number]];
+        say(undone.done ? `有 ${undone.skipped.length} 处${why}，留着没动` : `${action.do === 'undo' ? '撤' : '重做'}不了：「${still(id)?.name ?? '那一层'}」${why}`);
+      } else if (undone && !undone.done) say(action.do === 'undo' ? '没有可撤的了' : '没有可重做的了');
+      tell();
+      return receipt;
+    });
+    changed();
+    return answer;
+  }
+  function land(keep = true): void {
+    clearTimeout(timer);
+    const was = trial;
+    if (!was) return;
+    const now = still(was.id);
+    const set = now && Object.fromEntries(Object.entries(was.set).filter(([item, value]) => !same(itemOf(now, item) ?? null, value)));
+    // 先交出去再放手：中间不闪回原处。
+    if (keep && set && Object.keys(set).length > 0) {
+      void send(Object.keys(set).join() === 'at' ? { do: 'move', layer: was.id, to: set['at'] as Point } : { do: 'set', layer: was.id, set });
+    }
+    trial = null;
+    tell();
+  }
+  function settle(): void {
+    if (peeking) {
+      peeking = null;
+      tell();
+    }
+    finish();
+    land();
+  }
+  const back = (way: 'undo' | 'redo') => (): void => {
+    settle();
+    if (going > 0 && way === 'undo' ? true : layers.steps()[way]) void send({ do: way });
+  };
 
   let src = picture()?.src;
   const stops = [
     hand.subscribe(tell),
     layers.onChange(({ said }) => {
-      const now = picture()?.src;
-      const { picked, drag } = hand.get();
-      // 图在外面换过：手上的都是照旧样子指的。
-      if (src !== undefined && now !== src) hand.set(EMPTY);
-      // 别处删了：不再选着，正拖着的当没拖。
-      else hand.set({ picked: picked && layer(picked.id) ? picked : null, drag: drag && layers.docs().has(pathOf(drag.id)) ? drag : null });
+      const now = (layers.docs().get('canvas') as PictureCanvas | undefined)?.src;
+      const { picked, area, path, tool } = hand.get();
+      const swapped = src !== undefined && now !== src;
+      // 图在外面换过：手上的都是照旧样子指的。别处删了那一层：正试着的当没试。
+      if (trial && (swapped || !layers.docs().has(pathOf(trial.id)))) {
+        clearTimeout(timer);
+        trial = null;
+      }
+      if (peeking && (swapped || !layers.docs().has(pathOf(peeking.id)))) peeking = null;
       src = now;
+      if (old === null) hand.set(swapped ? EMPTY : { picked: picked && layer(picked.id) ? picked : null, area, path, tool });
       if (said) say(said);
       tell();
     }),
   ];
 
-  return {
-    layers, sight, camera, touch, docs, layer, mayEdit,
+  const desk: Desk = {
+    layers, sight, camera, touch, docs, layer, still, mayEdit, settle, say,
     hand: { get: hand.get, subscribe: hand.subscribe },
     paper: picture,
     movable(id) {
@@ -108,28 +216,75 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     under: (p) => sight.under(docs(), p, (touch ? 12 : 5) / camera.get().zoom),
     steps() {
       const { undo, redo } = layers.steps();
-      return { undo: undo !== null || going > 0, redo: redo !== null };
+      return { undo: undo !== null || going > 0 || (trial !== null && !trial.held), redo: redo !== null };
     },
     act(action) {
-      if (!mayEdit()) return;
-      const back = action.do === 'undo' || action.do === 'redo';
-      if (!back) going += 1;
-      void layers.act(action).then((receipt) => {
-        if (!back) going -= 1;
-        const undone = receipt?.undone;
-        if (undone && undone.skipped.length > 0) say(undone.done ? `有 ${undone.skipped.length} 处后来又改过，留着没动` : `${action.do === 'undo' ? '撤' : '重做'}不了：后来又改过，留着没动`);
-        tell();
-      });
-      changed();
+      settle();
+      return send(action);
     },
-    hold: (next) => hand.set({ ...EMPTY, ...next }),
+    undo: back('undo'),
+    redo: back('redo'),
+    remove(id) {
+      const found = still(id);
+      if (!found || !mayEdit()) return;
+      if (found.kind === 'photo') return say('照片删不掉，别的层都能删');
+      void desk.act({ do: 'remove', layer: id });
+    },
+    hold(next) {
+      settle();
+      hand.set({ ...EMPTY, ...next });
+    },
+    trial: () => trial,
+    attempt(id, set, held) {
+      if (trial && trial.id !== id) land();
+      const now = still(id);
+      if (!now || !mayEdit()) return false;
+      const all = { ...trial?.set, ...set };
+      const { id: _, ...data } = withValues(now, all);
+      if (doc.problemOf(pathOf(id), data)) return false;
+      peeking = null;
+      trial = { id, set: all, held };
+      clearTimeout(timer);
+      if (!held) timer = setTimeout(() => land(), STILL_MS);
+      tell();
+      return true;
+    },
+    land,
+    peek(id, set) {
+      if (set === null && peeking === null) return;
+      peeking = set && mayEdit() ? { id, set } : null;
+      tell();
+    },
+    cover(next) {
+      if (effect === next) return;
+      effect = next;
+      tell();
+    },
+    see(next) {
+      if (old === next) return;
+      if (next !== null) settle();
+      old = next;
+      hand.set(EMPTY);
+      tell();
+    },
+    viewing: () => old !== null,
+    onSettle: (now) => void (finish = now),
+    newId: (kind) => `${kind}-${layers.page.replace(/^p-/, '')}-${count += 1}`,
+    named(name) {
+      const taken = new Set([...layers.docs().values()].map((one) => (one as PictureLayer).name));
+      let out = name;
+      for (let n = 2; taken.has(out); n += 1) out = `${name} ${n}`;
+      return out;
+    },
     onChange(watcher) {
       watchers.add(watcher);
       return () => watchers.delete(watcher);
     },
     stop() {
+      settle();
       for (const stop of stops) stop();
       watchers.clear();
     },
   };
+  return desk;
 }

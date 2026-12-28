@@ -65,14 +65,16 @@ interface Cell {
 }
 
 export interface Stage {
-  /** 换成这一份来画。`held`：手还按着。 */
-  show(docs: PictureDocs, held?: boolean): void;
+  /** 换成这一份来画。`held`：手还按着；`hidden`：这一层先不画，像素照取（它的字正画在输入框里）。 */
+  show(docs: PictureDocs, held?: boolean, hidden?: string | null): void;
   /** 有像素到了。 */
   arrived(): void;
   /** 那块地方变了大小。 */
   resize(): void;
   /** 眼前的都是最细的、整的了。 */
   settled(): boolean;
+  /** 眼前没有等着重算的格子：交来的样子已经在屏幕上了。 */
+  shown(): boolean;
   /** 照这一档合成出来的一块（左上、宽高都照那一档数）：测试拿去和别处算的逐点比。像素没到齐是 `null`。 */
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
   /** 现在用的哪一档，画过几格。 */
@@ -94,6 +96,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
   let held = false;
+  let hidden: string | null = null;
   let brush: CanvasRenderingContext2D | null = null;
   let space: PredefinedColorSpace = 'srgb';
   const levels = new Map<number, Map<string, Cell>>();
@@ -126,7 +129,10 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   };
   function sceneAt(n: number): [PictureScene, unknown] {
     if (!scenes.has(n)) {
-      const made = doc.scene(docs!, { n, pieceOf: (layer) => pieces.of(n, layer) });
+      const made = doc.scene(docs!, { n, pieceOf(layer) {
+        const piece = pieces.of(n, layer);
+        return layer.id === hidden ? null : piece;
+      } });
       scenes.set(n, made);
       const now = partsOf(made[0]);
       for (const [left, top, right, bottom] of changedAt(parts.get(n) ?? [], now)) {
@@ -299,8 +305,9 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   const offCamera = camera.subscribe(soon);
 
   return {
-    show(next, now = false) {
-      const was = docs;
+    show(next, now = false, without = null) {
+      const was = without === hidden ? docs : null;
+      hidden = without;
       const released = held && !now;
       held = now;
       if (next === was) {
@@ -339,6 +346,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
       soon();
     },
     resize,
+    shown: () => frame === 0 && docs !== null && picture !== null && !todo(levelNow()).some((one) => one.n === levelNow()),
     settled: () => frame === 0 && docs !== null && picture !== null && todo(levelNow()).length === 0 && pieces.settled(),
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;
