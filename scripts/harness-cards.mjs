@@ -622,8 +622,8 @@ async function run() {
         await until('扣到卡面的回答', () => held.taken);
         await double('p1');
         await sleep(300);
+        assert.deepEqual([await path(), await toast()], [`${DIR}/扣卡面.board.json`, ''], '离开了白板');
         assert.equal((await cards.card('p1')).state, 'wait');
-        assert.equal(await path(), `${DIR}/扣卡面.board.json`, '离开了白板');
         held.release();
         await cards.state('p1', ['live'], 20_000);
         await until('键盘到了框里', inFrame, 3000);
