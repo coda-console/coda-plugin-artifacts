@@ -3,6 +3,12 @@ import { BufferError } from '../errors.mjs';
 
 export const cut = () => new BufferError('bad_file', '文件不完整');
 export const strange = (say = '这种图打不开') => new BufferError('bad_file', say);
+export const MOST_PARTS = 200_000;
+/** 一个文件最多拆成多少段：一段最小几个字节，塞满了读一遍要占文件的几十倍。1.5 亿像素的 PNG 每 8 KB 切一段也不到这么多。 */
+const many = () => strange('这个文件里的小段太多，打不开');
+const add = (parts, part) => {
+  if (parts.push(part) > MOST_PARTS) throw many();
+};
 const name = (bytes, at) => bytes.toString('latin1', at, at + 4);
 
 /** 看开头几个字节是哪种；都不是回 null。 */
@@ -38,7 +44,7 @@ export function jpegParts(bytes) {
     }
     at = end;
     if (mark !== 0xda) {
-      if (!scanned) parts.push({ mark, data });
+      if (!scanned) add(parts, { mark, data });
       continue;
     }
     if (!frame) throw strange('这种 JPG 打不开');
@@ -77,7 +83,7 @@ export function pngParts(bytes) {
     if (at + 12 > bytes.length) throw cut();
     const size = bytes.readUInt32BE(at), kind = name(bytes, at + 4), end = at + 12 + size;
     if (end > bytes.length) throw cut();
-    parts.push({ kind, data: bytes.subarray(at + 8, at + 8 + size) });
+    add(parts, { kind, data: bytes.subarray(at + 8, at + 8 + size) });
     if (parts.length === 1 && (kind !== 'IHDR' || size !== 13)) throw strange('这种 PNG 打不开');
     if (kind === 'IEND') return parts;
     at = end;
@@ -91,15 +97,17 @@ export function webpParts(bytes) {
   for (let at = 12; at + 8 <= end;) {
     const size = bytes.readUInt32LE(at + 4);
     if (at + 8 + size > end) throw cut();
-    parts.push({ kind: name(bytes, at), data: bytes.subarray(at + 8, at + 8 + size) });
+    add(parts, { kind: name(bytes, at), data: bytes.subarray(at + 8, at + 8 + size) });
     at += 8 + size + (size & 1);
   }
   if (!parts.length) throw cut();
   return parts;
 }
 
-/** HEIC 一层盒子：[{ kind, data }]。 */
-export function boxes(bytes) {
+/** 一份 HEIC 所有的表合着算，最多多少个盒子：1.5 亿像素切成 512 见方的小块也才六百来个。 */
+const MOST_BOXES = 50_000;
+/** HEIC 一层盒子：[{ kind, data }]。`count` 是 { boxes }，这份文件已经拆出来多少个，几层共用一份。 */
+export function boxes(bytes, count) {
   const found = [];
   for (let at = 0; at + 8 <= bytes.length;) {
     let size = bytes.readUInt32BE(at), head = 8;
@@ -109,6 +117,7 @@ export function boxes(bytes) {
       head = 16;
     } else if (size === 0) size = bytes.length - at;
     if (size < head || at + size > bytes.length) throw cut();
+    if (++count.boxes > MOST_BOXES) throw many();
     found.push({ kind: name(bytes, at + 4), data: bytes.subarray(at + head, at + size) });
     at += size;
   }

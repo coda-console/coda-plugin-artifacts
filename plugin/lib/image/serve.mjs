@@ -116,9 +116,9 @@ export function serveOn(desk) {
       return { path: hand.store.path(key), mime: 'image/png' };
     },
 
-    /** 另存用的一份 PNG，原来多大就多大 → { path, w, h }。 */
+    /** 另存用的一份 PNG，原来多大就多大，拍摄信息带着 → { path, w, h }。带不过去的，打开时就在 `viewOnly` 里说了（head.mjs）。 */
     async copy(documents, hand) {
-      const { key, w, h } = await hand.from(documents.get('canvas').src, (source) => desk.look({ documents, source, store: hand.store, signal: hand.signal }));
+      const { key, w, h } = await hand.from(documents.get('canvas').src, (source) => desk.look({ documents, source, store: hand.store, shot: true, signal: hand.signal }));
       return { path: hand.store.path(key), w, h };
     },
 
@@ -153,26 +153,43 @@ export function serveOn(desk) {
     },
 
     /**
-     * 助手放图：写着 `src`（图片文件的路径）的，读进来留成原料，换成 `px` 和 `of`。回答 { writes, shrunk: { 编号: { from, to } } }。
-     * `locate`、`put`、`convert`：hands.mjs 的 intakeHands。
+     * 助手放图：写着 `src`（图片文件的路径）的，读进来留成原料，换成 `px`；直接写 `px`（交过的原料）的照用。`of` 都由这里量，写了什么都不认。
+     * 回答 { writes, shrunk: { 编号: { from, to } } }。`documents`：现在的文档；后面几样是 hands.mjs 的 intakeHands。
      */
-    async intake(writes, { locate, put, convert }) {
+    async intake(writes, documents, { locate, held, original, put, convert }) {
       const next = [], shrunk = {};
       for (const write of writes) {
         const field = write.op === 'update' ? 'patch' : 'data', given = write[field];
-        if (!isObject(given) || given.src === undefined) {
+        if (!isObject(given) || write.path === 'layers/photo' || (given.src === undefined && given.px === undefined && given.of === undefined)) {
           next.push(write);
           continue;
         }
-        const { src, ...layer } = given, path = await locate(src);
-        let fit, key;
-        try {
-          fit = await fitPicture(path, convert);
-          key = await put(fit.path);
+        const { src, of, ...layer } = given, now = documents.get(write.path)?.px;
+        // 没换图的不用量：原来多大还是多大（fill.mjs）。
+        if (src === undefined && (typeof layer.px !== 'string' || layer.px === now)) {
+          next.push({ ...write, [field]: layer });
+          continue;
+        }
+        const add = async (path) => {
+          const fit = await fitPicture(path, convert);
+          if (src === undefined && fit.path === path) return { fit, key: layer.px };
+          const key = await put(fit.path);
           // 量的和留的得是同一份：正有人在写这个文件。
           if (fit.hash !== undefined && fit.hash !== key) throw new BufferError('conflict', '这个文件正在变，再试一次');
+          return { fit, key };
+        };
+        const place = async () => {
+          if (src !== undefined) return add(await locate(src));
+          const path = await held(layer.px);
+          if (path !== null) return add(path);
+          if (layer.px === documents.get('canvas').src) return original(layer.px, add); // 原图可能还没留底
+          throw new BufferError('missing_pieces', '这张图还没交上来，或者坏了，整批没有写入');
+        };
+        let fit, key;
+        try {
+          ({ fit, key } = await place());
         } catch (error) {
-          throw error instanceof BufferError ? new BufferError(error.code, `${src}：${error.message}`) : error;
+          throw error instanceof BufferError ? new BufferError(error.code, `${src ?? write.path}：${error.message}`) : error;
         }
         next.push({ ...write, [field]: { ...layer, px: key, of: fit.of } });
         if (fit.from) shrunk[write.path.slice('layers/'.length)] = { from: fit.from, to: fit.of };

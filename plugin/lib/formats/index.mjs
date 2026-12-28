@@ -31,8 +31,9 @@
 //   render(documents, { to, source(编号) → Promise<路径>，没留着就抛, signal }) → Promise<{ hash, pixels? }>：照进文件的文档画出来，写进 `to`，自己读回来核过；hash 是字节的 sha256，pixels 是像素的哈希。
 //   同样的文档画出来要是同样的字节；在缓冲层的队外跑，会不会卡住由格式自己管；
 //   newer(entries)（可选）→ 记录里有没有这一版不认识的（以后的插件写的），entries 是没筛过的每一行 { path, before, after }：有就整份只能看，不许丢掉不认识的；
-//   roomFor(documents)（可选）→ 加完这一批就存不回去了时的一句，存得回去为 undefined；
-//   intake(writes, { locate, put, convert })（可选）→ 助手的写里写着文件路径的，读进来留成原料、换成编号，回答 { writes, shrunk }（hands.mjs 的 intakeHands 给这几样）；
+//   roomFor(documents, { held(原料编号) → 路径或 null })（可选，可以是异步的）→ 加完这一批就存不回去了时的一句，存得回去为 undefined；
+//   lighter(before, after)（可选）→ 这一份是不是只变轻了：一批全是这样的和删掉的，不问 roomFor；
+//   intake(writes, documents, { locate, held, original, put, convert })（可选）→ 助手的写里写着文件路径的，读进来留成原料、换成编号，回答 { writes, shrunk }（hands.mjs 的 intakeHands 给这几样）；
 //   convert({ src, to, max, side, signal })（有 intake 的要有）→ 转一份能用的；
 //   made(body, documents, hand)、copy(documents, hand)（可选，要有就都有）→ 路由 /made、/save-as（第 23 节），hand 是 hands.mjs 的 handFor；
 //   busy(store)（可选）→ 有没有在算、要放进这一格的，清 made/ 之前问；close()（可选）→ 模块在关，停掉自己起的进程；

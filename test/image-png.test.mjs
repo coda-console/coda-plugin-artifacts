@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import test from 'node:test';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { make, read, write } from '../plugin/lib/image/png.mjs';
 import { chunk, chunksOf, COUNT, exifOf, fixture, look, pngOf, samplesOf } from './support/image-files.mjs';
 import { another, reddens } from './support/image-world.mjs';
@@ -126,6 +127,36 @@ test('半截的、断了的说文件不完整', () => {
   const parts = chunksOf(bytes), idat = parts.find(([kind]) => kind === 'IDAT')[1];
   const rebuilt = (data) => Buffer.concat([bytes.subarray(0, 8), ...parts.map(([kind, old]) => chunk(kind, kind === 'IDAT' ? data : old))]);
   assert.throws(() => read(rebuilt(idat.subarray(0, 20))), { code: 'bad_file' });
+});
+
+const TAILED = ['basn6a08.png', 'basn2c16.png', 'basn0g01.png', 'ibasn6a16.png'];
+/** 一份样本，像素解开后面多接一段（`more(原来的)`）；`cut`：反过来少几个字节。 */
+function tailed(name, more, cut = 0) {
+  const bytes = fixture(name), z = inflateSync(Buffer.concat(chunksOf(bytes).filter(([kind]) => kind === 'IDAT').map(([, data]) => data)));
+  const data = Buffer.concat([z.subarray(0, z.length - cut), more(z)]);
+  return { plain: read(bytes), made: Buffer.concat([bytes.subarray(0, 33), chunk('IDAT', deflateSync(data)), chunk('IEND', [])]) };
+}
+/** 照开、点一个不差；改过一处写回去的不带尾巴。 */
+function opens(name, more) {
+  const { plain, made } = tailed(name, more), got = read(made);
+  assert.deepEqual(got.samples, plain.samples, name);
+  const data = Uint8ClampedArray.from(got.data);
+  data[0] ^= 255;
+  const out = write(got, data), back = read(out), row = (back.samples.length / back.h) * (back.bits / 8);
+  const pixels = inflateSync(Buffer.concat(chunksOf(out).filter(([kind]) => kind === 'IDAT').map(([, part]) => part)));
+  assert.equal(pixels.length, back.h * (row + 1), `${name}：写回去的不带尾巴`);
+}
+test('像素解开后面多几个字节的照开，多的不看，写回去不带', () => {
+  for (const name of TAILED) for (const n of [0, 1, 7]) opens(name, () => Buffer.alloc(n, 0xff));
+});
+test('像素解开后面多一整行的照开；最多多 1 MiB，再多的、少了的是坏图', () => {
+  for (const name of TAILED) {
+    opens(name, (z) => z.subarray(0, Math.ceil(z.length / read(fixture(name)).h)));
+    opens(name, () => Buffer.alloc(1 << 20));
+    const bad = { code: 'bad_file', message: '文件不完整' };
+    assert.throws(() => read(tailed(name, () => Buffer.alloc((1 << 20) + 1)).made), bad, name);
+    assert.throws(() => read(tailed(name, () => Buffer.alloc(0), 1).made), bad, name);
+  }
 });
 
 test('新做一张：RGBA 一位不差，不透明的不带透明，色彩配置给了才带', () => {

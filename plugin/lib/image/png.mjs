@@ -27,6 +27,9 @@ function unfilter(z, from, row, rows, step) {
   return rows * (row + 1);
 }
 
+/** 像素解开以后最多多出来多少字节还照开：有的软件会多写几行、补几个字节，别的看图软件都照样显示。 */
+const TAIL = 1024 * 1024;
+
 /**
  * 读：{ w, h, bits, type, samples, data, parts }。samples 是每个点存着的数，一个通道一个（查色表的是第几号），原来几位就是几位；
  * data 是 8 位的 RGBA，没预乘，还没转正。
@@ -34,18 +37,21 @@ function unfilter(z, from, row, rows, step) {
 export function read(bytes) {
   const parts = pngParts(bytes), head = parts[0].data, of = (kind) => parts.find((part) => part.kind === kind)?.data;
   const w = head.readUInt32BE(0), h = head.readUInt32BE(4), bits = head[8], type = head[9], count = CHANNELS[type], deep = bits === 16;
+  const passes = (head[12] ? PASSES : [[0, 0, 1, 1]]).map(([x0, y0, dx, dy]) => {
+    const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy);
+    return { x0, y0, dx, dy, pw, ph, row: Math.ceil((pw * count * bits) / 8) };
+  }).filter(({ pw, ph }) => pw > 0 && ph > 0);
+  const whole = passes.reduce((sum, { ph, row }) => sum + ph * (row + 1), 0); // 解开该有多少字节：少了是坏的，多一点的不看
   let z;
   try {
-    z = inflateSync(Buffer.concat(parts.filter(({ kind }) => kind === 'IDAT').map(({ data }) => data)));
+    z = inflateSync(Buffer.concat(parts.filter(({ kind }) => kind === 'IDAT').map(({ data }) => data)), { maxOutputLength: whole + TAIL });
   } catch {
     throw cut();
   }
+  if (z.length < whole) throw cut();
   const samples = deep ? new Uint16Array(w * h * count) : new Uint8Array(w * h * count), step = Math.max(1, (count * bits) >> 3);
   let from = 0;
-  for (const [x0, y0, dx, dy] of head[12] ? PASSES : [[0, 0, 1, 1]]) {
-    const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy), row = Math.ceil((pw * count * bits) / 8);
-    if (pw <= 0 || ph <= 0) continue;
-    if (from + ph * (row + 1) > z.length) throw cut();
+  for (const { x0, y0, dx, dy, pw, ph, row } of passes) {
     const used = unfilter(z, from, row, ph, step), mask = (1 << bits) - 1;
     for (let y = 0; y < ph; y++) {
       const at = from + y * (row + 1) + 1, start = (y0 + y * dy) * w + x0;
@@ -93,9 +99,9 @@ const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 /**
  * 一块像素存成一张新的 PNG，RGBA 一位不差；都不透明就不存透明。`icc` 是色彩配置的原字节，不给就不带。
- * `level` 是压得多狠：给页面看的块用 1，存成文件的用 6。
+ * `shot` 是拍摄信息（file.mjs 的 shotOf）；`level` 是压得多狠：给页面看的块用 1，存成文件的用 6。
  */
-export function make({ w, h, data }, { icc = null, level = 6 } = {}) {
+export function make({ w, h, data }, { icc = null, shot = null, level = 6 } = {}) {
   let clear = false;
   for (let i = 3; i < data.length && !clear; i += 4) clear = data[i] < 255;
   const count = clear ? 4 : 3, row = w * count, z = Buffer.allocUnsafe((row + 1) * h), head = Buffer.alloc(13);
@@ -109,8 +115,8 @@ export function make({ w, h, data }, { icc = null, level = 6 } = {}) {
   head.writeUInt32BE(h, 4);
   head[8] = 8;
   head[9] = clear ? 6 : 2;
-  const color = icc ? [part('iCCP', packProfile(icc))] : [];
-  return Buffer.concat([SIGNATURE, part('IHDR', head), ...color, part('IDAT', deflateSync(z, { level })), part('IEND', Buffer.alloc(0))]);
+  const color = icc ? [part('iCCP', packProfile(icc))] : [], said = shot ? [part('eXIf', shot)] : [];
+  return Buffer.concat([SIGNATURE, part('IHDR', head), ...color, ...said, part('IDAT', deflateSync(z, { level })), part('IEND', Buffer.alloc(0))]);
 }
 
 const DROPPED = new Set(['PLTE', 'tRNS', 'bKGD', 'sBIT', 'hIST']); // 换了存法就说不通的段

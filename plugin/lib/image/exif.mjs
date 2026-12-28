@@ -1,4 +1,4 @@
-// 拍摄信息：只看方向，只动自带的小缩略图。别的一个字节都不碰。
+// 拍摄信息：看方向，去掉自带的小缩略图；画成一张新图的，另把方向和宽高写对。别的一个字节都不碰。
 //
 // 小缩略图是改之前的样子，图改了它不跟着变，文件夹里看到的就还是旧图，所以去掉。去的办法是断开指向它的那一下、把它那几个字节抹成 0：
 // 整段长短不变，别处写着的位置都还对得上。
@@ -10,7 +10,7 @@ function reader(block) {
   const from = block.toString('latin1', 0, 6) === HEAD ? 6 : 0, t = block.subarray(from), order = t.toString('latin1', 0, 2);
   if (t.length < 14 || (order !== 'II' && order !== 'MM')) return null;
   const little = order === 'II';
-  return { t, r16: (o) => (little ? t.readUInt16LE(o) : t.readUInt16BE(o)), r32: (o) => (little ? t.readUInt32LE(o) : t.readUInt32BE(o)) };
+  return { t, r16: (o) => (little ? t.readUInt16LE(o) : t.readUInt16BE(o)), r32: (o) => (little ? t.readUInt32LE(o) : t.readUInt32BE(o)), w16: (v, o) => (little ? t.writeUInt16LE(v, o) : t.writeUInt16BE(v, o)), w32: (v, o) => (little ? t.writeUInt32LE(v, o) : t.writeUInt32BE(v, o)) };
 }
 
 /** 一张目录里的几项：Map(编号 → 值所在的位置)，和接下来那张目录的位置写在哪。 */
@@ -46,6 +46,39 @@ export function withoutThumb(block) {
     return next;
   } catch {
     return block;
+  }
+}
+
+/**
+ * 转正、重画成一张 w × h 的新图以后，跟着走的那一段（不带 Exif 开头，PNG 要的就是这样）：方向写成正的，记着的宽高换成新的，小缩略图去掉。
+ * 读不出的回 null：方向说不准，带过去别处会再转一次。
+ */
+export function carried(block, { w, h }) {
+  try {
+    const it = reader(Buffer.from(withoutThumb(block))), first = directory(it, it.r32(4)), more = first.entries.get(0x8769);
+    const put = ({ entries }, id, value, type) => {
+      const at = entries.get(id);
+      if (!at) return;
+      it.w16(type, at - 6);
+      it.w32(1, at - 4);
+      it.w32(0, at);
+      if (type === 3) it.w16(value, at);
+      else it.w32(value, at);
+    };
+    if (more) {
+      const inner = directory(it, it.r32(more));
+      put(inner, 0xa002, w, 4);
+      put(inner, 0xa003, h, 4);
+    }
+    // 头一张目录后写：写坏了的，里面那张会和它叠在一起，方向以这里为准。
+    put(first, 0x100, w, 4);
+    put(first, 0x101, h, 4);
+    put(first, 0x112, 1, 3);
+    it.w32(0, first.next);
+    const now = directory(it, it.r32(4));
+    return now.next === first.next && turnOf(it.t) === 1 ? it.t : null;
+  } catch {
+    return null;
   }
 }
 

@@ -692,6 +692,21 @@ test('收写入和恢复都先按整份图层估房间，拒绝时不留欠账',
   assert.deepEqual(await readdir(join(env.state, 'owed')), []);
 });
 
+test('已经存不回去的：只删、只变轻的批照收，夹着别的整批不收', async (t) => {
+  let most = 9;
+  const message = '图太大', count = (documents) => [...documents.keys()].filter((path) => path.startsWith('layers/')).length;
+  const env = await begin(t, { roomFor: async (documents) => (count(documents) > most ? message : undefined), lighter: (before, after) => before?.color === 'red' && after.color === 'pink' });
+  for (const id of ['a', 'b', 'c', 'd']) await env.write([layer(id, 'red')]);
+  most = 2;
+  const refused = { code: 'too_large', message };
+  await assert.rejects(env.write([layer('a', 'blue')]), refused);
+  await assert.rejects(env.write([{ op: 'delete', path: 'layers/a' }, layer('b', 'blue')]), refused);
+  await assert.rejects(env.write([layer('e', 'pink')]), refused);
+  await env.write([{ op: 'delete', path: 'layers/a' }]);
+  await env.write([{ op: 'delete', path: 'layers/b' }, layer('c', 'pink')]);
+  assert.deepEqual(Object.keys(await env.documents()).filter((path) => path.startsWith('layers/')).sort(), ['layers/base', 'layers/c', 'layers/d']);
+});
+
 test('original 先找留底；没留时核对工作文件，变化后重试三次', async (t) => {
   const env = await begin(t, { clones: false });
   const key = sha256(env.first);

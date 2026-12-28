@@ -1,10 +1,11 @@
 // 一张图的读和写：读出来是转正的、文件自己的数（不换色彩）；写回去只动动过的地方。只在算图的进程里跑。
 import { createRequire } from 'node:module';
 import { BufferError } from '../errors.mjs';
-import { facing, upright } from './exif.mjs';
+import { carried, facing, upright } from './exif.mjs';
 import { headOf } from './head.mjs';
+import { shotIn } from './heic.mjs';
 import * as jpg from './jpg.mjs';
-import { isExif, isIcc, jpegParts } from './parts.mjs';
+import { formatOf, isExif, isIcc, jpegParts, pngParts, webpParts } from './parts.mjs';
 import * as png from './png.mjs';
 import * as webp from './webp.mjs';
 
@@ -54,6 +55,20 @@ function stored(data, { head: { turn }, sw, sh }) {
   const { at, du, dv } = facing(turn, sw, sh), from = new Uint32Array(data.buffer, data.byteOffset, sw * sh), out = new Uint32Array(sw * sh);
   for (let v = 0, i = 0; v < sh; v++) for (let u = 0, o = at + v * dv; u < sw; u++, o += du) out[i++] = from[o];
   return new Uint8ClampedArray(out.buffer);
+}
+
+/** 一张图的拍摄信息，写成能放进一张 w × h 的新 PNG 的样子。没有、读不出都是 null：不耽误存。 */
+export function shotOf(bytes, size) {
+  const find = {
+    jpeg: () => jpegParts(bytes).parts.find(isExif)?.data, heic: () => shotIn(bytes),
+    png: () => pngParts(bytes).find(({ kind }) => kind === 'eXIf')?.data, webp: () => webpParts(bytes).find(({ kind }) => kind === 'EXIF')?.data,
+  };
+  try {
+    const block = find[formatOf(bytes)]();
+    return block ? carried(block, size) : null;
+  } catch {
+    return null;
+  }
 }
 
 const equal = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));

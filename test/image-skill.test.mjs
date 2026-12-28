@@ -31,9 +31,9 @@ async function photo(t) {
     ...env,
     // 放图那一口在底子那一支：这里照接口自己接。
     async write({ writes, ...input }) {
-      const hands = intakeHands({ host: env.host, state: env.state, session: 's1', matter: env.matter, id: env.id, format: env.format });
+      const hands = intakeHands({ buffer: env.buffer, host: env.host, state: env.state, session: 's1', matter: env.matter, id: env.id, format: env.format });
       try {
-        return await env.call('write', { ...input, writes: (await env.format.intake(writes, hands)).writes });
+        return await env.call('write', { ...input, writes: (await env.format.intake(writes, await env.documents(), hands)).writes });
       } finally {
         await hands.done();
       }
