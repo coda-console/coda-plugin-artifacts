@@ -13,6 +13,11 @@ export function askSteps(h) {
   const calm = async () => { let last = ''; return until('画面停稳了', async () => { const now = JSON.stringify([await onPage([0, 0]), await onPage(u(1, 1))]); const same = now === last; last = now; await sleep(60); return same; }); };
   /** 说的是谁。 */
   const about = (card = CARD) => each(`${card} .ask-head > b`).then(([one]) => one);
+  /** 光标放进卡片里写字的那一格。系统的 WebKit 里造的手指放不进光标，另放一下。 */
+  const intoWords = async () => {
+    await click(`${CARD} textarea`);
+    if (WEBKIT && IOS) await run(`(${h.ALL}('${CARD} textarea')[0].focus(), null)`);
+  };
   const written = (card = CARD) => each(`${card} textarea`, '(node) => node.value').then(([one]) => one);
   const lit = (card = CARD) => each(`${card} [aria-pressed=true]`, '(node) => node.dataset.word');
   const word = (id, card = CARD) => click(`${card} [data-word="${id}"]`);
@@ -134,8 +139,7 @@ export function askSteps(h) {
       const { name } = await layered();
       await visit(name);
       await open();
-      await click(`${CARD} textarea`);
-      if (WEBKIT && IOS) await run(`(${h.ALL}('${CARD} textarea')[0].focus(), null)`);
+      await intoWords();
       await until('光标在里面', async () => (await caret()) === '');
       if (IOS) {
         await until('只剩一行词', async () => (await has(`${CARD} .ask-line`)) && !(await has(`${CARD} .ask-list`)));
@@ -386,12 +390,14 @@ export function askSteps(h) {
       await visit(name);
       await run(`(${DESK}.hold({ picked: { id: 'logo', p: null } }), null)`);
       await open();
-      await click(`${CARD} textarea`);
+      await intoWords();
       await type('角标小一点');
       await send();
       await until('小条在', async () => (await strips()).length === 1);
       const free = hold('/withdraw');
+      await steady('.ask-strip'); // 卡片刚收，小条还在往下落
       await act('withdraw');
+      await until('在撤，还没回音', () => run(`${DESK}.strips.store.getState().withdrawing !== null`));
       await retype('title');
       await type('第一截');
       const first = await typed();
@@ -445,7 +451,7 @@ export function askSteps(h) {
 
       await run(`(${DESK}.hold({}), null)`);
       await open();
-      await click(`${CARD} textarea`);
+      await intoWords();
       await type('改得好看点');
       net.deaf = true;
       let arrive;

@@ -45,6 +45,7 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
 
   const bars = new Map(); // 条目编号 → 那一条
   // 内容让到最下面那一条的下沿；上面「连不上…了」那一条变高变矮时它跟着挪，一起看着。
+  // 自己动它的时候当场就让：等观察到了再让，一帧里来回改大小，浏览器会报 ResizeObserver 的错。
   let room = null;
   const makeRoom = () => {
     const bottom = Math.max(0, ...[...bars.values()].map((bar) => Math.round(bar.getBoundingClientRect().bottom)));
@@ -56,6 +57,7 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
       room.observe(page.getElementById('ca-gone'));
     }
     room.observe(bar);
+    makeRoom();
   };
   const takeDown = (entryId) => {
     const bar = bars.get(entryId);
@@ -88,6 +90,7 @@ export function showUnsent({ id, file, signal, unsent = pageUnsent, page = docum
     const look = button('look', '看一看', () => {
       said.hidden = !said.hidden;
       look.textContent = said.hidden ? '看一看' : '合上';
+      makeRoom();
     });
     bar.append(text, look, button('drop', '不要了', () => {
       unsent.settle(entry);

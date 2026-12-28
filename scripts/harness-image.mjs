@@ -506,6 +506,7 @@ async function leaving() {
 async function reborn(name, between = async () => {}) {
   const kept = await leaving();
   await leave();
+  if (WEBKIT) await browser.open(`${origin}/none`); // 那边关不掉一页，只能换成空的：不然旧的那页还在接着交
   net.offline = false;
   await between();
   view = { opening: { path: name }, kept };
