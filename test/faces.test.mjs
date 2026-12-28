@@ -268,20 +268,27 @@ test('读文件一时失败、文件没变：卡面自己好起来；这份文�
   const look = async (code) => {
     const time = ticking();
     let asks = 0;
+    const done = []; // 第几次问完了
+    const nth = (count) => (done[count] ??= Promise.withResolvers());
     const host = {
       async ask({ signal, ...ask }) {
-        asks++;
-        const response = await f.call('POST', f.base + '/face', { ...defaults, ...ask }, signal);
-        const body = await response.json();
-        if (!response.ok) throw Object.assign(new Error(body.error.message), { code: body.error.code });
-        return body;
+        const count = ++asks;
+        try {
+          const response = await f.call('POST', f.base + '/face', { ...defaults, ...ask }, signal);
+          const body = await response.json();
+          if (!response.ok) throw Object.assign(new Error(body.error.message), { code: body.error.code });
+          return body;
+        } finally {
+          nth(count).resolve();
+        }
       },
       onStale: () => () => {},
     };
     const desk = createDesk({ host, clock: time.clock });
     const seen = [];
     const answered = async (count) => {
-      for (let n = 0; n < 200 && (asks < count || desk.count().asking > 0); n++) await time.settle();
+      await nth(count).promise; // 真的在读文件，等它读完，不数轮数
+      await time.settle();
       assert.equal(desk.count().asking, 0);
     };
     const undo = failOpen(real, code);
