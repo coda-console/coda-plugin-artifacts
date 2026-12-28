@@ -30,7 +30,10 @@ async function readers(state) {
   return sessions;
 }
 
-/** 回答 { line(会话) → 这封信要带的那一行或 undefined；delivered(会话, 信) → 信送到了，带着那一行就划掉 }。 */
+/**
+ * 回答 { carry(会话, 发信) }：`发信(那一行或 undefined)` 把一封信发给它，回答 { words（发出的整封信）, result（'told' 是送到了）, … }，原样交回。
+ * 还欠着的会话才给那一行；带着它送到了就划掉。带着它的那封还没有下场时，同时发给这个会话的别的信不带；那封没送到就还欠着，下一封再带。
+ */
 export async function createRenamed(state) {
   const path = join(state, RENAMED_FILE);
   let writing = Promise.resolve();
@@ -48,10 +51,22 @@ export async function createRenamed(state) {
     pending = await readers(state);
     await save(pending);
   }
+  const carrying = new Set(); // 带着那一行的信正发着的会话
   return {
-    line: (session) => (pending.has(session) ? RENAMED_LINE : undefined),
-    async delivered(session, text) {
-      if (text.endsWith(RENAMED_LINE) && pending.delete(session)) await save(pending);
+    async carry(session, send) {
+      if (!pending.has(session) || carrying.has(session)) return send();
+      carrying.add(session);
+      try {
+        const sent = await send(RENAMED_LINE);
+        // 放不下时信里没有那一行（comments.mjs 自己让开），也不算带过。
+        if (sent.result === 'told' && sent.words.endsWith(RENAMED_LINE)) {
+          pending.delete(session);
+          await save(pending);
+        }
+        return sent;
+      } finally {
+        carrying.delete(session);
+      }
     },
   };
 }
