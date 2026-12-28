@@ -445,13 +445,16 @@ test('没人开着了：放掉以后把算出来的、从没用到的清掉，�
     await env.buffer.close().catch(() => {});
     env.unregister();
   });
-  Object.assign(matter, matterFor(env.state, { now: () => Date.now() + KEEP_MS + 1000 }));
+  // 交原料到写进层之间隔久了也会放掉一次（idleMs 很短）：钟等写完再拨快，不然那一次就把刚交的当过期清了。
+  let ahead = 0;
+  Object.assign(matter, matterFor(env.state, { now: () => Date.now() + ahead }));
   env.start({ matter, idleMs: 20 });
   await env.open();
   const used = await env.matter.put(env.id, Buffer.from('用着的'));
   const spare = await env.matter.put(env.id, Buffer.from('没用到的'));
   await env.matter.make(env.id, { how: 'x', from: [], by: 1 }, Buffer.from('算出来的'));
   await env.write([layer('a', 'red', 'n', { key: used })]);
+  ahead = KEEP_MS + 1000;
   await waitFor(() => !env.buffer.loaded().includes(env.id), '放掉');
   await waitFor(async () => (await env.matter.missing(env.id, [spare])).length === 1, '清掉');
   assert.deepEqual(await env.matter.missing(env.id, [used, sha256(env.first)]), []);
