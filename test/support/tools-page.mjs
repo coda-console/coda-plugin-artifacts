@@ -125,7 +125,7 @@ export async function toolsPage(t, elements, { platform = 'mac', canEdit = true 
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init = {}) => env.handler(new Request(`http://service/${String(input).slice('coda-view://service/files/'.length)}`, init), { caller: { local: true }, signal: init.signal ?? new AbortController().signal });
   const db = await connectDb({ id, session: 's1', report: () => {} });
-  page.session = { canEdit, viewer: { id: 'v', role: 'editor' }, db: db.capability, faces: { sees: (path) => formatFor(path)?.face === true } };
+  page.session = { canEdit, viewer: { id: 'v', role: 'editor' }, db: db.capability, faces: { sees: (path) => formatFor(path)?.face === true, formatOf: (path) => formatFor(path)?.name } };
   setBoardSnapshot(EMPTY_BOARD); // 上一份的不留着
   const stopSync = withDocument(() => startSync());
   const chrome = fakeChrome();

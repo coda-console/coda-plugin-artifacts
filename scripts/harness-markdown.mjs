@@ -14,11 +14,13 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as plugin from '../plugin/main.mjs';
+import { headingsOf } from '../plugin/lib/oa/md-headings.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { launch } from './cdp.mjs';
 import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { editorSource } from '../test/support/editor.mjs';
+import { HEADING_WAYS, pieced } from '../test/support/heading-ways.mjs';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { focusTextChecks } from './harness-focus.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
@@ -4924,6 +4926,20 @@ const backTo = async (name) => {
   const title = () => each('.ca-chrome [data-action="back"]', '(node) => node.title');
   return until(`能退回 ${name}`, async () => (await title()).join() === (name ? `回到 ${name}` : ''));
 };
+
+check('headings-drawn', '画出来的标题和找标题那一份规则认的一样：几级、什么字、先后', async () => {
+  // 元数据、夹着 \r 的各占一份；别的写法接成一篇，再加几篇随机拼的。
+  const alone = ({ text }) => text.startsWith('---') || text.includes('\r');
+  const docs = [HEADING_WAYS.filter((one) => !alone(one)).map(({ text }) => text).join('\n\n一段隔开。\n\n'), ...HEADING_WAYS.filter(alone).map(({ text }) => text), ...[1, 2, 3, 4, 5].map((seed) => pieced(seed, 60).text)];
+  for (const text of docs) {
+    await open(text, { shown: null, editing: false });
+    const found = headingsOf(text).map(({ level, text: words }) => `${level} ${words}`);
+    assert.ok(found.length > 0);
+    const drawn = () => ev(`[...document.querySelectorAll('.md-preview :is(h1, h2, h3, h4, h5, h6)')].map((one) => one.localName[1] + ' ' + one.textContent.replace(/\\s+/g, ' ').trim())`);
+    await until('标题都画出来了', async () => (await drawn()).length >= found.length, 5000).catch(() => {});
+    assert.deepEqual(await drawn(), found);
+  }
+});
 
 check('links', '链接：各类点了交给谁，文件在本页换过去、带的那一处只滚一次、能连着退回，打不开的说一句', async () => {
   const filler = (n, from = 0) => Array.from({ length: n }, (_, i) => `铺开的第 ${from + i + 1} 段。`).join('\n\n');
