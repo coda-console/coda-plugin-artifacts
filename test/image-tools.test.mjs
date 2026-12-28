@@ -56,6 +56,14 @@ test('真的样本各走一遍：认 → 改一笔 → 出图 → 再认；没�
   }
 });
 
+test('有损的 WebP 存回去会变大：没改过时读一次说一次，改过以后不再说', async (t) => {
+  const env = await imageEnv(t, { '网.webp': await webpOf({ w: 48, h: 32, data: noise(48, 32, 4).map((v, i) => (i % 4 === 3 ? 255 : v)) }, 80), '图.png': png() });
+  for (let i = 0; i < 2; i += 1) assert.match((await env.call('read')).note, /无损/);
+  assert.equal((await env.call('write', { writes: [set('layers/title', TITLE)] })).written, true);
+  assert.equal((await env.call('read')).note, undefined);
+  assert.equal((await env.call('read', { file: '图.png' })).note, undefined);
+});
+
 test('只能看的样本：认得出，说得出为什么，打开不动文件', async (t) => {
   // 动图：PNG 里多一段 acTL。
   const moving = pngOf({ w: 60, h: 40, bits: 8, type: 6, samples: noise(60, 40, 4), extra: [['acTL', Buffer.alloc(8)]] }, random(1));

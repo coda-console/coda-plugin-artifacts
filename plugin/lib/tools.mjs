@@ -184,7 +184,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const { agent, labels } = formatOf(meta.path);
       if (input.area !== undefined && !agent.numbers) throw new BufferError('invalid', `area 是数像素用的，${labels.file}没有`);
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
-      const { documents, problem, version } = await runtime.snapshot(meta.id, { session });
+      const { documents, problem, note, version } = await runtime.snapshot(meta.id, { session });
       const data = dataOf({ documents });
       const hand = handOf(meta.id);
       const [boxes, numbers] = await Promise.all([
@@ -197,6 +197,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, boxes }),
         ...(numbers ? { numbers } : {}),
         ...(problem ? { problem } : {}),
+        ...(note ? { note } : {}),
         // 读到的内容是版本 version：有别人自上次告知以来的改动才附告知（notice.mjs），告知到这一版为止。
         ...(await notices.afterCall(meta.id, { session, upTo: version })),
       };
