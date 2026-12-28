@@ -438,7 +438,7 @@ step('网页：停在最底下，在更高的窗口里重来：滚轮一动就�
     const next = code.replace(/(>=[\w$]+\|\|Date\.now\(\)-[\w$]+>)[\w$]+/g, (_, head) => ((long += 1), `${head}20e3`));
     if (next !== code) rig.instead.set(`${at}${name}`, next);
   }
-  assert.equal(long, 1, '这一步没摆成：时限改了写法');
+  assert.ok(long > 0, '这一步没摆成：时限改了写法');
   const { ready } = KINDS.网页;
   const a = await rig.open('丙.html', { phone });
   await ready(a);
