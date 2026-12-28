@@ -19,7 +19,7 @@ import { createPictureAsk, type PictureAsk } from './ask.ts';
 import { connectBottom } from './bottom.ts';
 import { createCamera } from './camera.ts';
 import { createDesk } from './desk.ts';
-import { connectFocus, type PageFocus } from './focus.ts';
+import { connectFocus, placeIn, type PageFocus } from './focus.ts';
 import { createFonts } from './fonts.ts';
 import { connectHands } from './hands.ts';
 import { connectLayers } from './layers.ts';
@@ -223,9 +223,18 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   if (caps.focus) focus = connectFocus({
     desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf, toPaper: remarks.toPaper,
     old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? null, trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
+    stay() {
+      if (size === '' || returning || !(versions?.drawn() ?? true)) return null;
+      const n = versions?.n() ?? null;
+      return { ...(n === null ? {} : { old: n }), ...camera.stays() };
+    },
   });
 
   let size = '';
+  // 上次停在哪。看着旧版本的，那一版画出来才算到了：它的画布可能和现在的不一样大。
+  const stayed = caps.focus?.stayed?.();
+  const place = placeIn(stayed);
+  let returning = typeof stayed?.old === 'number' && versions !== null;
   function show(): void {
     if (!layers.ready() || !desk.paper()) return;
     const { w, h } = desk.paper()!;
@@ -234,8 +243,14 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const words = picked && desk.layer(picked.id)?.text;
     if (words) fonts.need(words.t); // 选中了就先取字体：双击进去就是对的样子
     if (size !== `${w} ${h}`) {
+      const first = size === '';
       size = `${w} ${h}`;
-      camera.fit();
+      if (place && (first || returning)) camera.put(place);
+      else camera.fit();
+      if (first && returning) void versions!.again(stayed!.old as number).finally(() => {
+        returning = false;
+        later(false);
+      });
     }
     later(true);
   }

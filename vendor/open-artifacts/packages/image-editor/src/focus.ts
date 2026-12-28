@@ -5,11 +5,13 @@
  *
  * 报的样子：`seeing` 是 `{ x, y, w, h, zoom, ids }`，都是画布的数，`ids` 从上到下；`selected` 和批注的 `location` 一个样子。
  * 指着的一处也是批注的 `location`：一层，或这层里一点 `p`，或圈着的一块 `area`。
+ * 停在哪（宿主替这一页记着，再打开时还给它）：`{ x?, y?, zoom?, old? }`，内容那一块正中对着画布上的哪一点、放多大、看着哪个旧版本；整张放着的不写位置。
  */
 import { createPointed, createWorking } from '@openartifactsai/editor-kit/focus';
 import type { Rect } from '@openartifactsai/editor-kit/chrome';
 import type { FocusCapability, JsonRecord, PointedSpot, Sight as Seen, WorkMark } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
+import type { Place } from './camera.ts';
 import { boundsOf, seen, type Bounds, type Point } from './sight.ts';
 
 /** 指着的是一点，不是一层：圈多大，屏幕上的。 */
@@ -31,6 +33,8 @@ export interface FocusHost {
   /** 效果正画着的那块面板。 */
   trying(): string | null;
   typing(): Bounds | null;
+  /** 现在停在哪；还说不出是 `null`。 */
+  stay(): JsonRecord | null;
   onPage(box: Bounds): Rect;
 }
 export interface PageFocus {
@@ -40,7 +44,13 @@ export interface PageFocus {
   stop(): void;
 }
 
-export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, trying, typing, onPage }: FocusHost): PageFocus {
+/** 宿主记着的里头，停在画布上的哪儿；没有、认不出是 `null`。 */
+export function placeIn(stayed: JsonRecord | undefined): Place | null {
+  const { x, y, zoom } = stayed ?? {};
+  return [x, y, zoom].every(Number.isFinite) ? { x, y, zoom } as Place : null;
+}
+
+export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, trying, typing, stay, onPage }: FocusHost): PageFocus {
   const { camera, sight, layers } = desk;
   const spotBox = ({ location }: Pick<PointedSpot, 'location'>): Bounds | null => {
     const { layer: id, p, area } = location as { layer?: string; p?: Point; area?: { points?: Point[] } };
@@ -91,7 +101,7 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
     const title = trying();
     if (title !== null) return { at: null, ...now, trying: title };
     return { at: layers.caughtUp() && !desk.trial() ? layers.version() : null, ...now };
-  });
+  }, stay);
   const paged = (box: Bounds | null): Rect | null => box && onPage(box);
   const surface = { frame: () => content, layer: () => ({ near: layer, edge: layer }), hidden };
   const pointed = createPointed(focus, { ...surface, box: (spot) => paged(spotBox(spot)), typing: () => paged(typing()), go: (spot) => go(spotBox(spot)) });

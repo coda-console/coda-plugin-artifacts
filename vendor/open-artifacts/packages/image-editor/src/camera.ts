@@ -5,6 +5,9 @@ import type { Point } from './sight.ts';
 
 export interface View { x: number; y: number; zoom: number; /** 整张放得下的那个样子：窗口变了跟着重放。 */ fitted: boolean }
 
+/** 停在哪：没被压住的那块地方不算，只说内容那一块的正中对着画布上的哪一点。 */
+export interface Place { x: number; y: number; zoom: number }
+
 export interface Camera extends Watched<View> {
   /** 整张放下。 */
   fit(): void;
@@ -27,6 +30,10 @@ export interface Camera extends Watched<View> {
   /** 打字时光标跑到外面了：挪这么多。 */
   follow(dx: number, dy: number): void;
   release(): void;
+  /** 停到这一处。外框还没摆好、窗口又变了，都照它重摆，直到人动了画面。 */
+  put(place: Place): void;
+  /** 现在停在哪；整张放着是 `null`。打着字时是原来看着的那里。 */
+  stays(): Place | null;
   toPaper(at: Point): Point;
   /** 没被压住的那一块的正中，屏幕上的。 */
   middle(): Point;
@@ -41,12 +48,16 @@ export interface CameraHost {
 
 const MOST = 8;
 const STEP = 1.4;
+/** 小数留这么多位：再回来，画出来的一点不差。 */
+const fine = (value: number): number => Math.round(value * 1e8) / 1e8;
 
 export function createCamera({ paper, room }: CameraHost): Camera {
   const view = watched<View>({ x: 0, y: 0, zoom: 1, fitted: true });
   let lifted = false;
   /** 打字时占着：原来看着哪儿。 */
   let taken: View | null = null;
+  /** 停到过、人还没动过的那一处。 */
+  let kept: Place | null = null;
   const place = (): { x: number; y: number; w: number; h: number } => {
     const { w, h, top, bottom, side } = room();
     return { x: side, y: top + 4, w: Math.max(40, w - 2 * side), h: Math.max(40, h - top - bottom - 8) };
@@ -68,16 +79,27 @@ export function createCamera({ paper, room }: CameraHost): Camera {
   const fit = (): void => {
     lifted = false;
     taken = null;
+    kept = null;
     view.set(settled({ x: 0, y: 0, zoom: whole(), fitted: true }));
   };
   function zoomTo(zoom: number, [px, py]: Point): void {
     lifted = false;
     taken = null;
+    kept = null;
     const now = view.get();
     const least = whole();
     const next = Math.min(Math.max(MOST, least), Math.max(least, zoom));
     const k = next / now.zoom;
     view.set(settled({ x: px - (px - now.x) * k, y: py - (py - now.y) * k, zoom: next, fitted: next <= least * 1.001 }));
+  }
+  function put(place: Place): void {
+    lifted = false;
+    taken = null;
+    kept = place;
+    const { w, h } = room();
+    const least = whole();
+    const zoom = Math.min(Math.max(MOST, least), Math.max(least, place.zoom));
+    view.set(settled({ x: w / 2 - place.x * zoom, y: h / 2 - place.y * zoom, zoom, fitted: zoom <= least * 1.001 }));
   }
   return {
     get: view.get, subscribe: view.subscribe, whole, fit, zoomTo, loose,
@@ -87,12 +109,14 @@ export function createCamera({ paper, room }: CameraHost): Camera {
     },
     pan(from, dx, dy) {
       taken = null;
+      kept = null;
       view.set(settled({ ...view.get(), x: from.x + dx, y: from.y + dy, fitted: false }));
     },
     again() {
       if (taken) return;
       lifted = false;
-      if (view.get().fitted) fit();
+      if (kept) put(kept);
+      else if (view.get().fitted) fit();
       else view.set(settled({ ...view.get(), zoom: Math.max(view.get().zoom, whole()) }));
     },
     lift(by) {
@@ -113,8 +137,17 @@ export function createCamera({ paper, room }: CameraHost): Camera {
       const before = taken;
       if (!before) return;
       taken = null;
-      if (before.fitted) fit();
+      if (kept) put(kept);
+      else if (before.fitted) fit();
       else view.set(settled(before));
+    },
+    put,
+    stays() {
+      if (kept) return kept;
+      const { x, y, zoom, fitted } = taken ?? view.get();
+      if (fitted || zoom <= whole() * 1.001) return null;
+      const { w, h } = room();
+      return { x: fine((w / 2 - x) / zoom), y: fine((h / 2 - y) / zoom), zoom: fine(zoom) };
     },
     middle() {
       const { x, y, w, h } = place();

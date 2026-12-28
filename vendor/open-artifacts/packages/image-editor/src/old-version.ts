@@ -18,6 +18,10 @@ export interface Versions {
   differs(): readonly string[];
   /** 去看第 `n` 版。 */
   open(n: number): void;
+  /** 再打开时接着看第 `n` 版：没有了、读不出来的，留在现在。 */
+  again(n: number): Promise<void>;
+  /** 看着的那一版画出来了；没在看也算。 */
+  drawn(): boolean;
   /** 回到现在；本来就在现在是 `false`。 */
   leave(): boolean;
   stop(): void;
@@ -81,6 +85,15 @@ export function connectVersions({ chrome, desk, history, entered, redraw }: Vers
       return viewing && comparing ? differences.filter((id) => [content, layers.docs()].some((docs) => { const layer = docs?.get(pathOf(id)) as PictureLayer | undefined; return layer !== undefined && seen(layer); })) : [];
     },
     open: (n) => void viewer.show(n),
+    async again(n) {
+      await viewer.show(n);
+      const { viewing, error } = store.getState();
+      if (viewing?.n === n && error !== null) viewer.now();
+    },
+    drawn() {
+      const { viewing, content, loading } = store.getState();
+      return viewing === null ? !shown : content !== null && !loading;
+    },
     leave() {
       if (store.getState().viewing === null) return false;
       viewer.now();
