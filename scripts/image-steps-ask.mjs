@@ -477,9 +477,9 @@ export function askSteps(h) {
       await strip('它读到了', 'doing', '在做：把暗的地方救回来，颜色偏暖。');
       await look(3, '在做');
       const tone = (light, contrast, warm, saturation) => ({ type: 'tone', light, contrast, warm, saturation });
-      const writes = Object.entries({
-        lift: { kind: 'adjust', name: '暗处救回来', adjust: { type: 'curves', rgb: [[0, 8], [32, 66], [80, 114], [130, 145], [180, 184], [255, 255]] }, opacity: 0.7 },
-        color: { kind: 'adjust', name: '颜色', adjust: tone(0, 0, 24, 12) },
+      const writes = Object.entries({ // 调色放在字的下面，字不跟着变
+        lift: { kind: 'adjust', name: '暗处救回来', place: { in: null, ord: '3' }, adjust: { type: 'curves', rgb: [[0, 8], [32, 66], [80, 114], [130, 145], [180, 184], [255, 255]] }, opacity: 0.7 },
+        color: { kind: 'adjust', name: '颜色', place: { in: null, ord: '5' }, adjust: tone(0, 0, 24, 12) },
       }).map(([layer, data]) => ({ op: 'set', path: `layers/${layer}`, data }));
       const wrote = await tool('write', { file: name, item: first, writes });
       assert.equal(wrote.written, true, JSON.stringify(wrote));
@@ -517,11 +517,11 @@ export function askSteps(h) {
       const { size } = (await stored(id)).title.text;
       const LOOKS = { bold: { 'text.size': Math.round(size * 1.2), 'text.weight': 900, 'text.color': '#ffffff', glow: { color: '#3a1c08', blur: 24, opacity: 0.6, dx: 0, dy: 0 } }, fine: { 'text.size': Math.round(size * 0.8), 'text.weight': 300 }, eyes: { 'text.weight': 700, 'text.color': '#1f6f86' } };
       await tool('propose', {
-        file: name, thread: second, say: '给了三个样子，挑一个。', title: '标题的样子',
+        file: name, thread: second, say: '三个样子：粗大、细巧、眼睛的蓝。', title: '标题的样子',
         controls: [{ id: 'look', kind: 'choice', label: '样子', options: [{ value: 'now', label: '原样' }, { value: 'bold', label: '粗大' }, { value: 'fine', label: '细巧' }, { value: 'eyes', label: '眼睛的蓝' }], value: 'now' }],
         compute: `({ look }, artifact, kit) => { const all = ${JSON.stringify(LOOKS)}; return all[look] ? kit.set('title', all[look]) : []; }`,
       });
-      await strip('给了几个', 'done', '给了三个样子，挑一个。', 'pick');
+      await strip('给了几个', 'done', '三个样子：粗大、细巧、眼睛的蓝。', 'pick');
       await quiet();
       await look(7, '给了几个');
       await act('pick');
