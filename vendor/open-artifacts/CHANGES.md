@@ -1690,3 +1690,11 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `protocol/src/link-target.ts` | 出发的文件夹是绝对路径时（工作目录以外、宿主放行的目录里的文件），拼出来的链接仍是绝对路径。 |
 | `runtime/src/capabilities.ts`、`markdown-editor/src/document.tsx` | `links` 能力多一个可选的 `onArrival`：开着的这一份从页面外面又被点到某一处时，照页内链接 `#…` 滚过去，正看着旧版本的先回到现在的。 |
+
+## 2026-12-28：图片接上真的按步撤销
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/image-editor/src/desk.ts` | 撤销、重做有几样没动时，说清是谁后来改过、哪几样（`stuck`）；不止一层、不认识的项照模块给的原因说。 |
+| `packages/runtime/src/capabilities.ts` | `LayerReceipt` 的 `undone.skipped` 每条加可选的 `touched`：整层没退成时，别人在上面改过哪几项。 |
+| `packages/editor-kit/src/chrome/mount.ts` | 底中一闪的那句不被手机上展开的 ＋ 盖住：在 ＋ 里按了一样、回的那句挪到它上面。 |

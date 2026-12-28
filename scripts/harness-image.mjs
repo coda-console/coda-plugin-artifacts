@@ -407,6 +407,8 @@ async function say(words, send = false) {
   return send ? { ...saved, item: /条目：(\S+)/.exec(told.at(-1))[1], letter: told.at(-1) } : saved;
 }
 const hint = async () => (await each('.ca-chrome .cc-hint')).join();
+/** 那一句看得见：两头和中间都没被别的盖着。 */
+const hintSeen = () => run("(() => { const node = document.querySelector('.ca-chrome .cc-hint'), { x, y, width, height } = node.getBoundingClientRect(); return [0.1, 0.5, 0.9].every((k) => node.contains(document.elementFromPoint(x + width * k, y + height / 2))); })()");
 /** 下一步撤什么、重做什么，页面上的。 */
 const tops = async () => { const { undo, redo } = await run(`${DESK}.layers.steps()`); return [undo?.say ?? null, redo?.say ?? null]; };
 /** 手上的都有了准话，画面也画好了。 */
@@ -787,6 +789,7 @@ const STEPS = [
       const before = await stored(id);
       await bar('undo');
       await until('说清楚没退成', async () => /撤不了：助手后来又改过「标题」的字/.test(await hint()));
+      assert.ok(await hintSeen(), '那一句被别的盖住了');
       await shot('撤不了');
       await until('栈往前走', async () => (await tops())[0] === '挪了「标题」');
       assert.deepEqual(await stored(id), before);

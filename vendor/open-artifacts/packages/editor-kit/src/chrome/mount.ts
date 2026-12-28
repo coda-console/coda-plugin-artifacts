@@ -840,13 +840,13 @@ export const mountChrome: MountChrome = (options) => {
    */
   /** 这一句挪到 `over` 上面。 */
   const above = (node: HTMLElement, over: HTMLElement, gap: number): void => { node.style.bottom = `${Math.round(view().height - rectOf(over).y + gap)}px`; };
-  /** 贴身条落到它那儿没有。 */
-  function underPop(node: HTMLElement): boolean {
-    if (pop.hidden) return false;
-    const [a, b] = [rectOf(node), rectOf(pop)];
+  /** 浮着的 `over`（贴身条、展开的 ＋）落到它那儿没有。 */
+  function under(node: HTMLElement, over: HTMLElement): boolean {
+    if (over.hidden) return false;
+    const [a, b] = [rectOf(node), rectOf(over)];
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
   }
-  /** 常驻那一句和底中那一句：常驻的贴着底边，一闪的叠在它上面；贴身条落到谁那儿，谁挪到条上面。 */
+  /** 常驻那一句和底中那一句：常驻的贴着底边，一闪的叠在它上面；贴身条落到谁那儿，谁挪到条上面。在展开的 ＋ 里按了一样、回的那句也不被它盖着。 */
   function placeHint(): void {
     noticeBox.style.bottom = '';
     hint.style.bottom = '';
@@ -854,11 +854,12 @@ export const mountChrome: MountChrome = (options) => {
       // 打字时底下那一排让到键盘上面，它跟着。
       const lift = barMode() === 'phone' ? keyboardHeight() : 0;
       if (lift) noticeBox.style.bottom = `${lift + BAR_HEIGHT_TOUCH + 14}px`;
-      if (underPop(noticeBox)) above(noticeBox, pop, 8);
+      if (under(noticeBox, pop)) above(noticeBox, pop, 8);
     }
     if (hint.hidden) return;
     if (!noticeBox.hidden) above(hint, noticeBox, 6);
-    if (underPop(hint)) above(hint, pop, 8);
+    if (under(hint, pop)) above(hint, pop, 8);
+    if (onAdd(state.layer) && under(hint, layer)) above(hint, layer, 8);
   }
 
   function placeToasts(): void {
