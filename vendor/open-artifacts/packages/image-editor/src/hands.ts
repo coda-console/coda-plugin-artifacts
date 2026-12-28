@@ -12,7 +12,7 @@ import { cornersOf } from './outline.ts';
 import { boundsOf, drawnArea, type Point } from './sight.ts';
 import type { Typing } from './typing.ts';
 
-const TWICE_MS = 400;
+const TWICE_MS = 500; // 和 macOS 默认的双击一样长
 const TWICE_PX = 24;
 /** 圈得比这还小（屏幕上）不算。 */
 const LEAST = 14;
