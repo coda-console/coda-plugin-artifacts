@@ -68,6 +68,13 @@ function openRows(facts: Facts, look: Look, hands: Pick<Hands, 'send'>): Item[][
   return rowsOf(...linkActs(facts, hands).map((act) => [act]), [code]);
 }
 
+/** 指着文件的链接卡：拉大看里面，或收成小卡。选中条和右键是同一颗。 */
+export function cardAct(facts: Facts, look: Look, { send }: Pick<Hands, 'send'>): Act | undefined {
+  const { one } = look;
+  const what = facts.card;
+  return one !== undefined && what !== null ? { kind: 'act', id: what, label: what === 'look-inside' ? '看里面' : '收成小卡', run: () => send({ do: what, id: one.id }) } : undefined;
+}
+
 const copyLink = (look: Look, { send }: Pick<Hands, 'send'>): Act | undefined => look.one && { kind: 'act', id: 'copy-link', label: '复制链接', run: () => send({ do: 'copy-link', id: look.one!.id }) };
 
 /** 选中条的「⋯」。图里选中一层时，只有这一层的置顶、置底。 */
@@ -104,6 +111,7 @@ export function itemMenu(facts: Facts, hands: Hands, at: Point | null, cell: Cel
   const inCell = cell !== null && one?.id === cell.table;
   return rowsOf(
     ...openRows(facts, look, hands),
+    [cardAct(facts, look, hands)],
     [inCell && facts.say && { kind: 'act', id: 'say', label: '在这里说一句', goto: true, run: () => send({ do: 'say', at: null, cell }) }],
     [one?.type === 'container' && { kind: 'act', id: 'rename', label: one.text.trim() === '' ? '加标题' : '改名', goto: true, run: () => send({ do: 'edit', id: one.id }) }],
     kindRow(look, hands),

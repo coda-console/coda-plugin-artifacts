@@ -62,8 +62,8 @@ export interface StartClock {
 }
 
 export interface Starter {
-  /** `id` 这一处要跑指纹是 `key` 的一份。`at()`：交给模块的「哪一处」，每次问的时候现取。 */
-  want(id: string, key: string, at: () => object): void;
+  /** `id` 这一处要跑指纹是 `key` 的一份。`at()`：交给模块的「哪一处」，每次问的时候现取。`force`：人已经点过「仍要运行」。 */
+  want(id: string, key: string, at: () => object, force?: boolean): void;
   /** 人点了「仍要运行」。同一份内容别处也被拦着的，跟着再问一次。 */
   force(id: string): void;
   /** 这一处载入完了。 */
@@ -197,6 +197,7 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
     const offline = (): void => {
       if (starting !== mine) return;
       starting = null;
+      unsaid = true; // 模块可能已经记下了，只是地址没要到（向客户端要的那一步抛了错）：马上再报一声现在在观察的，划掉它
       tell(id, { key, how: 'offline' });
       later(id, want, nth(RETRY_MS, want.tries++));
       failed();
@@ -204,7 +205,6 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
     const ask = async (host: FrameHost) => (over ? null : host.start({ ...want.at(), run, turn: ++turn, key, watching: keys(), ...(want.force ? { force: true } : {}) }, () => over));
     say(ask, () => {
       over = true;
-      if (starting === mine) unsaid = true; // 模块可能已经记下了，只是地址没来
       offline();
     }).then((answer) => {
       if (over) {
@@ -286,10 +286,10 @@ export function createStarter({ host: hostOf, tell, clock, run }: { host: () => 
   }
 
   return {
-    want(id, key, at) {
+    want(id, key, at, force = false) {
       if (ended) return;
       gone(id);
-      const want: Want = { key, at, force: false, held: false, tries: 0, changed: 0, empty: 0, late: false };
+      const want: Want = { key, at, force, held: false, tries: 0, changed: 0, empty: 0, late: false };
       wants.set(id, want);
       hostOf().catch(() => null).then((host) => {
         if (ended || wants.get(id) !== want) return;

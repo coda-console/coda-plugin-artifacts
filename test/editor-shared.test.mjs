@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { join, normalize } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { licenseName, swap } from '../scripts/build-editor.mjs';
@@ -28,7 +28,7 @@ test('四个编辑器的样式都指着共用的七个字体，一个不多一�
   }
 });
 
-test('四个编辑器都用到的代码只有 shared/ 里一份：入口页预先载入的就是入口静态引的那几块，没有没人引的；用到才载入的只有画图那一块', async () => {
+test('四个编辑器都用到的代码只有 shared/ 里一份：入口页预先载入的就是入口静态引的那几块，没有没人引的；用到才载入的只有列着的那几块', async () => {
   const chunks = (await list(join(VIEW, 'shared'))).filter((name) => name.endsWith('.js'));
   const importsOf = async (file) => [...(await readFile(join(VIEW, file), 'utf8')).matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[^"';()]*?from\s*)?["'](\.[^"']+)["']/g)].map(([, to]) => normalize(join(file, '..', to)));
   const used = new Set();
@@ -43,13 +43,20 @@ test('四个编辑器都用到的代码只有 shared/ 里一份：入口页预�
     assert.deepEqual([...ahead].sort(), [...needs].sort(), editor);
     for (const one of needs) used.add(one);
   }
+  // 用到才取的那几块（白板大卡里画文档的）：从上面这些里面 import() 过去的，它们自己引的也得在。
   const later = new Set();
-  for (const file of [...used, ...await Promise.all(EDITORS.map(async (editor) => normalize(join(editor, /<script type="module"[^>]* src="([^"]+)"/.exec(await readFile(join(VIEW, editor, 'index.html'), 'utf8'))[1]))))]) {
-    for (const [, to] of (await readFile(join(VIEW, file), 'utf8')).matchAll(/\bimport\(\s*["'`](\.[^"'`]+)["'`]/g)) later.add(normalize(join(file, '..', to)));
-  }
-  assert.equal([...later].length, 1);
-  assert.match([...later][0], /^shared\/mermaid-/);
-  assert.equal(used.has([...later][0]), false, '没有图的文档不载入它');
+  const follow = async (file) => {
+    for (const [, to] of (await readFile(join(VIEW, file), 'utf8')).matchAll(/\bimport\(["'`](\.[^"'`]+)["'`]\)/g)) {
+      const one = normalize(join(dirname(file), to));
+      if (used.has(one) || later.has(one)) continue;
+      later.add(one);
+      for (const need of await importsOf(one)) assert.ok(used.has(need), `${one} 引的 ${need} 编辑器自己也要用，不多取`);
+      await follow(one);
+    }
+  };
+  for (const one of [...used]) await follow(one);
+  for (const editor of EDITORS) for (const name of (await list(join(VIEW, editor, 'assets'))).filter((name) => name.endsWith('.js'))) await follow(join(editor, 'assets', name));
+  assert.deepEqual([...later].map((name) => name.replace(/-[\w-]{8}\.js$/, '')).sort(), ['shared/markdown', 'shared/mermaid']);
   assert.deepEqual([...used, ...later].sort(), chunks.map((name) => `shared/${name}`));
 });
 
@@ -69,7 +76,7 @@ test('许可清单整个插件一份：指着的原文都在，文件名对得�
     places.set(pack, dirs);
   }
   assert.deepEqual(files, [...used].sort());
-  assert.deepEqual(['react', 'markdown-it', '@fontsource-variable/inter', '@openartifactsai/wasm-wb-geom'].map((name) => places.get(name)), [['shared'], ['editor-markdown'], ['fonts'], ['editor']]);
+  assert.deepEqual(['react', 'markdown-it', '@fontsource-variable/inter', '@openartifactsai/wasm-wb-geom'].map((name) => places.get(name)), [['shared'], ['shared'], ['fonts'], ['editor']]);
   assert.deepEqual(['mermaid', 'langium', 'chevrotain', 'katex', 'heap'].map((name) => places.get(name)), Array(5).fill(['mermaid']));
   assert.deepEqual(places.get('tailwindcss'), [...EDITORS, 'shared'], '样式都是它出的');
   for (const editor of EDITORS) assert.deepEqual((await list(join(VIEW, editor))).filter((name) => name === 'licenses'), [], editor);

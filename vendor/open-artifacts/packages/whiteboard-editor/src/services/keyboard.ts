@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。去掉选中视频按键播放。Esc 最后收掉助手指着的。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。去掉选中视频按键播放。Esc 最后收掉助手指着的。大链接卡回车先问卡片自己接不接。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board keyboard shortcuts. {@link installKeyboard} listens on the window
  * and maps keys to the shared commands:
@@ -46,7 +46,7 @@ import { isElementLocked, orderElementsForReading, tableColumnIds, tableRowIds, 
 import { panBy, type Point } from '../lib/camera.ts';
 import { alignShortcutOf, layerOrderShortcutOf, toolShortcutOf, zoomShortcutOf } from '../lib/tools.ts';
 import { embedEnterAction, enterEmbed, focusBoardHome, isInSelectionBar, runEmbedAgain } from '../elements/embed-control.ts';
-import { openLink } from './link-card.ts';
+import { openCard } from './link-card.ts';
 import { describeElement } from '../elements/describe.ts';
 import { markShortcutOf } from '../elements/mark-across.ts';
 import { useInteraction } from '../selection/store.ts';
@@ -408,7 +408,7 @@ function actOnSelection(enter: boolean): boolean {
   if (!element) return false;
   switch (itemKeyAction(element, enter, canEditBoard())) {
     case 'open':
-      if (element.type === 'link') openLink(element.href);
+      if (element.type === 'link') openCard(element);
       return true;
     case 'use':
       return enterEmbed(element.id);

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：撤销、重做一步涉及多个元素时也按字段合并，不再整个值覆盖；新增 withoutLaterChanges：只退这一步改过、之后没再被改过的字段（采纳方案的那一步用）；它的先后只算最少的那几个真挪过的，撤销时放回没被别人挪过的邻居旁边，和字段分开判断；页面自己撑开的大小不算改动（asLeft），跟着宿主走的贴纸退回宿主上原来的地方；先后已经回去了的不再退一次（movedBack）；在别人换过的先后上只挪自己动过的那几个（rebaseOrder）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：撤销、重做一步涉及多个元素时也按字段合并，不再整个值覆盖；新增 withoutLaterChanges：只退这一步改过、之后没再被改过的字段（采纳方案的那一步用）；它的先后只算最少的那几个真挪过的，撤销时放回没被别人挪过的邻居旁边，和字段分开判断；页面自己撑开的大小不算改动（asLeft），跟着宿主走的贴纸退回宿主上原来的地方；先后已经回去了的不再退一次（movedBack）；在别人换过的先后上只挪自己动过的那几个（rebaseOrder）。链接卡的 w、h 有一个后来被改过，两个都不退。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board diffs for undo: what one edit changed (elements before and after,
  * and their drawing order), and how to apply that change forward or back to
@@ -396,6 +396,8 @@ export function withoutLaterChanges(diff: BoardDiff, content: BoardContent, dire
     for (const group of BOUND_FIELD_GROUPS) if (group.some((key) => later.has(key))) for (const key of group) later.add(key);
     // Where a sticker is and what it sits on go together.
     if (later.has('on')) later.add('x').add('y');
+    // A link card's width and height are one thing: one of them alone is no big card, so both stay.
+    if (current.type === 'link' && (later.has('w') || later.has('h'))) later.add('w').add('h');
     // A field that changed since is the same on both sides of the step, so no group it belongs to writes it back.
     for (const key of later) {
       for (const side of [from, to]) {

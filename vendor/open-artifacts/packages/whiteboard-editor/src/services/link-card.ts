@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。网页链接经宿主的 links 能力交给系统浏览器，打不开时说明；复制元素链接只拷 #element=。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。网页链接经宿主的 links 能力交给系统浏览器，打不开时说明；复制元素链接只拷 #element=。大链接卡双击先问卡片自己接不接。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board links: opening them and their hover card.
  *
@@ -18,7 +18,7 @@
  *   window gets focus back.
  */
 
-import { elementAnchor, elementAnchorId, isElementLocked, type ElementId } from '@openartifactsai/whiteboard-core';
+import { elementAnchor, elementAnchorId, isBigLink, isElementLocked, type ElementId, type LinkElement } from '@openartifactsai/whiteboard-core';
 import { toast } from '@openartifactsai/ui';
 import { followHref, linkFolder, LINK_OPEN_FAILED_TITLE, LINK_PLACE_MISSING_MESSAGE, writeClipboardText } from '@openartifactsai/editor-kit';
 import { boardLinkElement, boardLinkTarget } from '../elements/links.ts';
@@ -42,6 +42,7 @@ import { effectiveTool, useTool } from '../state/tool.ts';
 import type { PointerSample } from '../tools/gesture.ts';
 import { pressKind } from '../tools/pen-input.ts';
 import { canEditBoard } from './actions.ts';
+import { enterCard } from './file-card.ts';
 import { announce, notify } from './announce.ts';
 import { goToElement, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
 import { maybeSession } from './session.ts';
@@ -203,6 +204,11 @@ export function openLink(href: string, resume?: TextEditTarget | null): boolean 
   follow(target);
   if (resume) resumeTypingOnReturn(resume);
   return true;
+}
+
+/** A double click or Enter on a link card: a big one may be gone into where it is ({@link enterCard}); else its link opens. */
+export function openCard(card: LinkElement): void {
+  if (!(isBigLink(card) && enterCard(card.id))) openLink(card.href);
 }
 
 /**

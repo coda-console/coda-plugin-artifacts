@@ -48,7 +48,7 @@ export function recent(limit) {
 }
 
 /** `frames`：起跑记录（frames.mjs）。 */
-export function createPages({ buffer, state, frames }) {
+export function createPages({ buffer, state, frames, faces }) {
   // 加编号要把整份解析一遍：内容没变（指纹一样）的，框再来取、重新载入都用上回的。
   const stamped = recent(STAMPED_BYTES);
   /** 文件 `file` 里 `card` 这一处（不给是整页）现在的（或 `version` 那一版的）网页 { text, key, style }，没有为 null。编号、版本不对抛 not_found。 */
@@ -74,17 +74,36 @@ export function createPages({ buffer, state, frames }) {
     return page;
   }
   const answerWith = (body) => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
+  const assetWith = (found) => new Response(found.body, { headers: { 'content-type': found.type, 'content-length': String(found.size), 'cache-control': 'no-store' } });
+  const noFace = () => new BufferError('not_found', '没有这张卡面');
   return {
+    async face(file, [ticket, ...path], signal) {
+      if (path.length === 1 && path[0] === 'index.html') {
+        const text = await faces.text(file, ticket, signal);
+        if (text !== null) return answerWith(withBoot(text));
+        throw noFace();
+      }
+      if (!path.length) throw noFace();
+      return assetWith(await faces.beside(file, ticket, path.join('/'), signal));
+    },
     /**
      * 页面 `run` 要跑 `file` 里 `card` 这一处（不给是整页）、指纹是 `key` 的网页（看旧版本时带 `version`）。
      * 和文件里的不一样（还没存上，刚好又改了，或这一处没了）答 { go: false, changed: true }，不记，也不算卡住；
      * 一样的才去记一笔（frames.mjs 的 start），记到了答 { go: true, path }，path 是网页的地址（服务里的路径）。
      * 不带 `file` 的只记账：要跑的在页面自己手里（文档里的图），没有内容可核对，也不给地址，记到了答 { go: true }。
      */
-    async start({ file, card, version, ...ask }) {
+    async start({ file, card, version, face, ...ask }, signal) {
       if (file === undefined) {
         const said = await frames.start(ask);
         return said.wait > RETRY_MS ? { ...said, wait: RETRY_MS } : said;
+      }
+      if (face !== undefined && faces) {
+        if (card !== undefined || version !== undefined || typeof face !== 'string') {
+          throw new BufferError('invalid', 'face 应为卡面票，和 card、version 不能同给');
+        }
+        if (await faces.text(file, face, signal, ask.key ?? null) === null) return { go: false, changed: true };
+        const answer = await frames.start(ask);
+        return answer.go ? { ...answer, path: `files/${file}/faces/${face}/index.html` } : answer;
       }
       if (version !== undefined && !(Number.isSafeInteger(version) && version > 0)) throw new BufferError('invalid', 'version 应为版本号');
       const page = await read(file, card, version);
@@ -124,7 +143,7 @@ export function createPages({ buffer, state, frames }) {
       if (meta.place === 'uploads' && !meta.path.includes('/')) throw gone();
       const found = await readBeside({ file: join(meta.checkout, meta.path), path: path.join('/'), signal });
       if (!found) throw gone();
-      return new Response(found.body, { headers: { 'content-type': found.type, 'content-length': String(found.size), 'cache-control': 'no-store' } });
+      return assetWith(found);
     },
   };
 }

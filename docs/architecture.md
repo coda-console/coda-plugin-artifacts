@@ -255,7 +255,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 视图之间不能共享文件或服务，各插件的页面只读自己插件目录、只调自己的服务；
   - 视图代码在构建时共享（比如同一份编辑器组件打进两边的产物），不在运行时共享。
 - **组合产物用文件引用**：一个产物引用另一个文件的路径，不把别的插件的数据嵌进来。
-- **不受信的网页跑在客户端的隔离框里**（`window.coda.embed`），隔离由客户端保证，我们不另做一套。现在用它的是白板里的网页卡片（第 8 节）；还有整页打开的网页：能力在 `view/host/capabilities/page.mjs`，界面在 `vendor/open-artifacts/packages/html-editor/`。
+- **不受信的网页跑在客户端的隔离框里**（`window.coda.embed`），隔离由客户端保证，我们不另做一套。现在用它的是白板里的网页卡片（第 8 节）、指着网页文件的大链接卡；还有整页打开的网页：能力在 `view/host/capabilities/page.mjs`，界面在 `vendor/open-artifacts/packages/html-editor/`。
 
 ## 7. 平台约束与对策
 
@@ -289,6 +289,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - `mermaid/` 是认得 Mermaid 的那一层，见到图才载入；Mermaid 本身是压过的一份（`plugin/view/mermaid/`，约 0.95 MB，出处和核对的办法在 `vendor/mermaid/`），解开后用。画之前拦掉想取外面东西的，画完再净化一遍；对不准的格子算「整张图」，不猜。
   - `rounds.ts` 管先后和防卡死：画图停不下来，和网页用同一套起跑记录，一轮记一笔。
   - 升级 Mermaid：换 `vendor/mermaid/`，跑 `harness-markdown.mjs --only=mermaid`。格子的编号、类名是它内部的，变了会掉成「整张图」；指错了 `mermaid-random` 那一步会红。
+- **文件的样子**（`editor-kit/src/face/`）：白板的大链接卡里画别的文件。取样子、一张卡从看见到收掉、各格式怎么画，不认识白板；网页交给上面那个框去跑。同时跑几张由白板的 `services/live-slots.ts` 发名额。加一种自己画的格式：`face/index.ts` 加一行，宿主的格式说明写上 `face`，模块的适配器给 `face`（[module-api.md](module-api.md) 的「文件卡面」）。
 - **第三方许可**：
   - 四个编辑器共用两个目录：字体在 `plugin/view/fonts/`（各编辑器的样式用相对地址指过去），许可原文和清单在 `plugin/view/licenses/`。
   - 构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），把各自的许可原文放进 `plugin/view/licenses/`；那里的 `README.md` 列出包、版本、许可、进了哪几个目录、原文在哪。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
