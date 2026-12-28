@@ -232,10 +232,10 @@
                 "at": { "type": ["string", "array"] },
                 "say": { "type": "string" },
                 "title": { "type": "string" },
-                "controls": { "type": "array" },
+                "controls": { "type": "array", "items": { "type": "object" } },
                 "compute": { "type": "string" },
                 "start": { "type": "string" },
-                "presets": { "type": "array" },
+                "presets": { "type": "array", "items": { "type": "object" } },
                 "proposalFile": { "type": "string" },
                 "computeFile": { "type": "string" },
                 "startFile": { "type": "string" }
