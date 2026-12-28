@@ -7,6 +7,7 @@
 // 4. 同一个写入编号重交：文件不变，栈不变；
 // 5. 收尾：一路撤到头，全退成了的话，剩下的正好是只重放别人的改动。
 import assert from 'node:assert/strict';
+import { appendFileSync } from 'node:fs';
 import { groupVersions, readHistory } from '../../plugin/lib/history.mjs';
 import { ledgerOf } from '../../plugin/lib/steps.mjs';
 import { random } from './random.mjs';
@@ -154,6 +155,17 @@ class Naive {
     if (good.length > 0) mine[redo ? 'undo' : 'redo'].push({ events: good, at, under: new Map(good.map((event) => [event, this.under(event)])) });
     return { done: good.length > 0, skipped, under: entry.under };
   }
+}
+
+/**
+ * 「每一样都碰到了」。平时当场就查。分成好几份一起跑时（scripts/steps-many.mjs 会给 STEPS_TALLY）只把这一份的数记下来，
+ * 由它把整批加起来再查：少见的那几样，几百颗的一份里没轮到很平常，几千颗里一次都没有才是没考到。
+ */
+export function everyKind(t, total, names) {
+  t.diagnostic(JSON.stringify(total));
+  if (process.env.STEPS_TALLY) return appendFileSync(process.env.STEPS_TALLY, `${JSON.stringify({ names, total })}\n`);
+  const missing = names.filter((name) => !(total[name] > 0));
+  assert.deepEqual(missing, [], `一次都没有：${missing.join('、')}`);
 }
 
 /**
