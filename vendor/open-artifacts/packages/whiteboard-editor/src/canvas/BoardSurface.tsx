@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：注释：指针位置不再给光标聊天用（多人协作已裁掉）。看旧版本时按下只平移、点中，不交给手里的工具。右键和长按的监听挂在这里（services/context-menu.ts）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：注释：指针位置不再给光标聊天用（多人协作已裁掉）。看旧版本时按下只平移、点中，不交给手里的工具。右键和长按的监听挂在这里（services/context-menu.ts）。登记手按着没有（surface.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board surface: the viewport element. It measures itself, wires
  * wheel/trackpad/pinch gestures, applies the camera to the board layer and

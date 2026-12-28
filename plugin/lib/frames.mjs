@@ -113,6 +113,7 @@ export function createFrames({ state, now = () => Date.now() }) {
      */
     async start({ run, turn, key, each, watching = [], force = false }) {
       const mine = each === undefined ? [key] : listOf(each);
+      if (mine.length === 0) throw new BufferError('invalid', 'each 不能是空的');
       check(run, [key, ...mine, ...listOf(watching)]);
       checkTurn(turn);
       return inTurn((book) => {

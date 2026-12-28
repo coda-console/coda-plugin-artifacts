@@ -130,5 +130,8 @@ test('不带文件的只记账：不核对内容、不给地址，写进盘了�
   const other = await (await request(handler, 'POST', '/frames/start', { run: 'pagebbbb', turn: 1, key: 'figure01' })).json();
   assert.deepEqual([other.go, other.wait, 'path' in other], [false, 1000, false], '别的页正在画同一份：等');
   assert.deepEqual(await (await request(handler, 'POST', '/frames/start', { run: 'pagebbbb', turn: 2, key: 'figure01', force: true })).json(), { go: true }, '人点了就画');
+  const few = await (await request(handler, 'POST', '/frames/start', { run: 'pagecccc', turn: 1, key: 'figures1', each: ['figure01', 'figure02'] })).json();
+  assert.deepEqual([few.go, few.wait], [false, 1000], '几张一起画的，里面有一张别的页正在画');
+  assert.equal((await request(handler, 'POST', '/frames/start', { run: 'pagecccc', turn: 2, key: 'figures1', each: ['x'] })).status, 400);
   assert.equal((await request(handler, 'POST', '/frames/start', { run: 'x', turn: 1, key: 'figure01' })).status, 400);
 });

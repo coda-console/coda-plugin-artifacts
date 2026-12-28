@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：多一个 `boardPressed`：手按着白板没有。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Handles on the mounted board surface (`BoardSurface.tsx`) for code that
  * does not render it: its element, and a way to cancel the press gesture

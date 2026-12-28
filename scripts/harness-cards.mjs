@@ -526,13 +526,13 @@ async function run() {
     const FLOW = (word) => `flowchart LR\n  a[${word}] --> b[后一步]`;
     const WIDE = `flowchart LR\n${Array.from({ length: 24 }, (_, n) => `  n${n}[第 ${n} 步要做的事] --> n${n + 1}[第 ${n + 1} 步要做的事]`).join('\n')}`;
     const HELD = '上次画到一半没画完，打开文档再画';
-    /** 一张卡里的图：每一段是画出来了还是源码，图多宽、卡里放得下多宽。 */
+    /** 一张卡里的图：每一段是画出来了还是源码，图超出卡片多宽、头一格露没露着。 */
     const figures = (id) => ev(`(() => {
       const root = document.querySelector('[data-wb-id=${q(id)}] [data-wb-card-in] > *')?.shadowRoot;
       return root && [...root.querySelectorAll('.md-figure')].map((one) => {
         const svg = one.querySelector('svg');
         return { words: (svg?.querySelector('g.node') ?? one.querySelector('pre')).textContent.trim(), drawn: Boolean(svg), code: !one.querySelector('pre').hidden, said: one.querySelector('.md-figure-say')?.textContent ?? null,
-          over: svg ? svg.clientWidth - one.clientWidth : 0 };
+          over: svg ? svg.clientWidth - one.clientWidth : 0, head: svg ? (([a, b]) => a.left >= b.left - 1 && a.right <= b.right + 1)([svg.querySelector('g.node'), one].map((el) => el.getBoundingClientRect())) : null };
       });
     })()`);
     const drew = (id, want, ms) => until(`${id} 的图：${want}`, async () => {
@@ -551,7 +551,7 @@ async function run() {
       assert.deepEqual([asked(), net.starts.filter((one) => one.each).length], [before, noted]);
     });
 
-    await step('图：画出来，整张放得下；画不出来的照样是源码，别的卡不受影响；点在格子上只选中卡片', ['卡'], async () => {
+    await step('图：画出来，放不下的先缩、露着头一格；画不出来的照样是源码，别的卡不受影响；点在格子上只选中卡片', ['卡'], async () => {
       await writeFile(at('有图.md'), `# 有图\n\n${FENCE(FLOW('第一格'))}\n${FENCE(WIDE)}\n${FENCE('flowchart LR\n  a[没写完 -->')}\n后面的一段。\n`);
       await writeFile(at('也有图.md'), `# 也有图\n\n${FENCE(FLOW('别的卡'))}`);
       // 只有前一截的：截在图中间的那一段是源码。
@@ -562,7 +562,7 @@ async function run() {
       const [small, wide, bad] = await drew('f1', '图图码', 20_000);
       assert.match(small.words, /第一格/);
       assert.ok(!small.code && !wide.code && bad.code && bad.said === null, q([small, wide, bad]));
-      assert.ok(small.over <= 0 && wide.over <= 0, q([small, wide]));
+      assert.ok(small.over <= 0 && small.head && wide.over > 0 && wide.head, `小的整张放得下，太宽的露着头一格：${q([small, wide])}`);
       if (!IOS) await drew('f2', '图');
       const third = await inBox('f3', 240, 180).then(() => until('很长的那份', async () => (await figures('f3'))?.[0]?.drawn && figures('f3'), 20_000));
       assert.ok(third.slice(1).every((one) => !one.drawn), q(third));
