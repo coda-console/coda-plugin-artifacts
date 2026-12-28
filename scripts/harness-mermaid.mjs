@@ -223,6 +223,32 @@ export function mermaidChecks(rig) {
     await shot('mermaid-wrong');
   });
 
+  check('big', '太大的先不画、说一声，马上就答；刚好到上限的照画', async () => {
+    await lab();
+    const rows = (head, count, row) => [head, ...Array.from({ length: count - 1 }, (_, n) => row(n))].join('\n');
+    const chain = (count) => `flowchart LR\n  ${Array.from({ length: count + 1 }, (_, n) => `a${n}`).join(' --> ')}`;
+    const sizes = {
+      字数: [20_000, (n) => 'flowchart LR\n  a --> b\n%% '.padEnd(n, '注')],
+      行数: [400, (n) => rows('flowchart LR', n, (k) => `  a${k} --> a${k + 1}`)],
+      连线: [500, chain],
+      导图: [160, (n) => rows('mindmap', n, (k) => (k === 0 ? '  根' : `    第${k}条`))],
+      套娃: [100, (n) => `flowchart TD\n${Array.from({ length: n }, (_, k) => `subgraph s${k}`).join('\n')}\na --> b\n${'end\n'.repeat(n)}`],
+      方块: [99, (n) => `block-beta\n  columns 3\n  a["甲"]:${n}`],
+      报文: [9_999, (n) => `packet-beta\n0-${n}: "甲"`],
+    };
+    const off = [];
+    const took = [];
+    for (const [name, [most, make]] of Object.entries(sizes)) {
+      const draw = (code) => ev(`(async () => { const from = performance.now(); const made = await M.drawer.draw(${JSON.stringify(code)}, false); return { drawn: Boolean(made.element), words: made.words ?? null, ms: Math.round(performance.now() - from) }; })()`);
+      const [fits, over] = [await draw(make(most)), await draw(make(most + 1))];
+      if (!fits.drawn) off.push([name, '刚好的没画', fits]);
+      if (over.drawn || over.words !== '这张图太大，先不画。' || over.ms > 1000) off.push([name, '多一点的', over]);
+      took.push(`${name} ${fits.ms}/${over.ms}`);
+    }
+    assert.deepEqual(off, [], took.join('，'));
+    return `刚好的／多一点的，毫秒：${took.join('，')}`;
+  });
+
   check('evil', '使坏的 138 种：一个请求都没有，脚本不跑，盖不住页面；长得像的 12 张普通图一张都不拦', async () => {
     await lab();
     const all = Object.entries(evil(await ev(`new URL('/view/view/index.html', location.href).href`)));
