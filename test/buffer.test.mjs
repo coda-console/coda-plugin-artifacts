@@ -609,7 +609,7 @@ test('activate 登记 files、boards、paste、transport 服务、agent 工具�
   const main = await import('../plugin/main.mjs');
   await main.activate(mock.coda);
   t.after(() => main.buffer.close());
-  assert.deepEqual([...mock.services.keys()].sort(), ['boards', 'files', 'paste', 'transport']);
+  assert.deepEqual([...mock.services.keys()].sort(), ['boards', 'files', 'imaging', 'paste', 'transport']);
   const manifest = JSON.parse(await readFile(new URL('../plugin/package.json', import.meta.url), 'utf8'));
   const protocol = manifest.contributes.protocols[0];
   // agent 工具分在两个协议上（读写看、批注和版本是一个，按文字读写是一个），模块登记的是全部协议的操作。

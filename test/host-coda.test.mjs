@@ -1,16 +1,18 @@
 // 现宿主（Coda）的适配实现（plugin/lib/host/coda.mjs）：把假 coda 的形状翻成适配对象的形状。内核测试经它跑，这里单独核对每个成员。
 import assert from 'node:assert/strict';
+import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { text } from 'node:stream/consumers';
 import { createCodaHost } from '../plugin/lib/host/coda.mjs';
 import { CAPABILITIES } from '../plugin/lib/host/interface.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
-import { mockCoda, workspaceOf } from './support/mock-coda.mjs';
+import { mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const STATE = '/state';
 
 test('能力查询只认登记过的能力；状态目录取 coda.plugin.state', () => {
   const { host } = mockCoda({ state: STATE });
-  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'turns', 'tools', 'views', 'services']);
+  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'turns', 'spawn', 'tools', 'views', 'services']);
   assert.equal(Object.isFrozen(CAPABILITIES), true);
   for (const name of CAPABILITIES) assert.equal(host.can(name), true, name);
   for (const name of ['', 'nope', undefined, null]) assert.equal(host.can(name), false, String(name));
@@ -115,4 +117,31 @@ test('views.register、serve：处理函数原样交给宿主，服务上下文�
   assert.equal(seen[0].signal, controller.signal);
   controller.abort();
   assert.equal(seen[0].signal.aborted, true);
+});
+
+test('spawn：命令、参数、选项原样交给宿主，交回的把手也原样；起一个常驻进程，一问一答以后停掉', async () => {
+  const mock = mockCoda({ state: STATE });
+  const echo = 'process.stdin.setEncoding("utf8"); let rest = ""; process.stdin.on("data", (text) => { const lines = (rest + text).split("\\n"); rest = lines.pop(); for (const line of lines) console.log(`${process.env.WHO} ${process.cwd() === process.argv[1]} ${line}`); });';
+  const cwd = await tempDir();
+  const options = { cwd, env: { WHO: '回' } };
+  const child = await mock.host.spawn(process.execPath, ['-e', echo, cwd], options);
+  assert.deepEqual(mock.spawned, [{ command: process.execPath, args: ['-e', echo, cwd], options }]);
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  for (const word of ['一', '二']) {
+    child.stdin.write(`${word}\n`);
+    assert.equal((await lines.next()).value, `回 true ${word}`);
+  }
+  child.kill();
+  assert.deepEqual(await child.exited, { code: null, signal: 'SIGTERM' });
+});
+
+test('spawn：关掉标准输入进程自己退出，退出码照给；起不来的命令抛错', async () => {
+  const { host } = mockCoda({ state: STATE });
+  const child = await host.spawn(process.execPath, ['-e', 'process.stdin.resume(); process.stdin.on("end", () => { process.stderr.write("完了"); process.exit(3); });']);
+  const said = text(child.stderr);
+  child.stdout.resume();
+  child.stdin.end();
+  assert.deepEqual(await child.exited, { code: 3, signal: null });
+  assert.equal(await said, '完了');
+  await assert.rejects(host.spawn('/nowhere/at-all', []));
 });

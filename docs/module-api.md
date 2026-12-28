@@ -222,6 +222,16 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `GET /stream?first=<字节>&big=<字节>&after=<毫秒>&flush=1&heartbeat=<毫秒>` | `application/x-ndjson`，每行一块。第一行：`first` 为 0 时是 `{"type":"ping"}`，否则是一行共 `first` 字节（含换行）的载荷 `{"type":"payload","data":"…"}`；`big` 不为 0 时 `after` 毫秒后写一行共 `big` 字节的载荷，`flush=1` 时随后按事件流同样的调度（`service.mjs` 的 `flushScheduler`，另排 `setTimeout(0)`）写一行 ping；`heartbeat` 不为 0 时每隔这么久写一行 ping。调用方断开或 45 秒后结束 |
 | `GET /json?bytes=<字节>` | 一次答完的 `application/json`：`{"data":"…"}`，正文共 `bytes` 字节 |
 
+### 算图能不能用：`imaging` 服务
+
+诊断面板的一行（`view/host/probes.mjs` 的 `imagingCheck`）。只给人打开的面板问；启动慢、出错时自动存的报告不问。现在还没有功能用到算图，不能用只记一笔（`info`），别的照常。
+
+| 路由 | 回答 |
+| --- | --- |
+| `GET /check` | `{ ok, detail }`。`detail` 是给人看的一句话 |
+
+模块经 `host.spawn` 起一个进程（`lib/image/check-child.mjs`，用模块自己的 Node）：画一小块带中文字的图、存成 JPG 再读回来，对得上就算能用。库没装上、不支持这种系统或芯片、原生组件载不进来、中文字体登记不上、起不了进程、进程没给结果就退了、说了能用却没有正常退出、12 秒没等到结果，各说一句；`detail` 里不带路径和系统报错的原文。12 秒从叫平台起进程算起，到了这一次就结束，再问重新起；晚到的进程一到就收掉。连着问几次只起一个进程，问完进程就退。三个库只在子进程里载入（[architecture.md](architecture.md) 第 1 节）。
+
 ## 4. 错误
 
 错误码一张表在 `plugin/lib/errors.mjs`（`ERRORS`），模块和视图都从它取：视图的 `view/host/errors.mjs` 按相对路径载入同一个文件。新加错误码先加进表里，这一节跟着改（`test/errors.test.mjs` 核对模块里抛出的码都在表里、这一节列全了表里的码）。

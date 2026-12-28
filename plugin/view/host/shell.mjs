@@ -369,8 +369,8 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     saved.textContent = '';
     list.replaceChildren();
     try {
-      const { runChecks } = await import('./probes.mjs');
-      const report = await runChecks({ trace, viewBase: new URL('../../', import.meta.url).href });
+      const { panelChecks } = await import('./probes.mjs');
+      const report = await panelChecks({ trace, viewBase: new URL('../../', import.meta.url).href });
       if (signal.aborted) return;
       trace.report = report;
       renderChecks(list, report.checks);

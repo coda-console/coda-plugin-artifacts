@@ -81,9 +81,10 @@ flowchart TB
 `lib/proposal/` 是方案面板的纯代码：核对面板、套改动、跑 `compute` 的 Worker 源码、白板的现成算法，各文件给什么见 [runtime.md](runtime.md) 第 5.3 节。
 
 - **模块的内核只认宿主适配层，不认宿主对象**。`main.mjs` 装配：`activate(coda)` 拿到宿主对象，用 `lib/host/coda.mjs` 的 `createCodaHost(coda)` 造出适配对象 `host`，再把它传给缓冲层、批注、服务和工具。`lib/` 里除 `host/` 之外的文件不直接调宿主对象的方法，也不把宿主对象当参数传。
-  - 接口写在 `lib/host/interface.mjs` 的注释里：`stateDir`（状态目录）、`can(能力名)`（能力查询，只登记现宿主有、代码在用的能力）、`workspace(会话)`（会话的工作目录）、`sessions()`（本机会话列表）、`tell(会话, 文字)`（投递）、`toolName(协议, 操作)`（发给 agent 的文字里的工具名）、`toolError`、`tools`（登记工具：`handle`、`stream`、`records`，处理函数拿到的是调用者的会话 `call.session`，不是 `ctx`）、`views.register`、`serve`。
+  - 接口写在 `lib/host/interface.mjs` 的注释里：`stateDir`（状态目录）、`can(能力名)`（能力查询，只登记现宿主有、代码在用的能力）、`workspace(会话)`（会话的工作目录）、`sessions()`（本机会话列表）、`tell(会话, 文字)`（投递）、`spawn(命令, 参数, 选项)`（起进程，原样交给平台，交回带标准输入、输出、`exited`、`kill` 的把手；现在只有「算图能不能用」用它。首页列文件问 git 还没换到它上面：平台那条路要过模块进程和后端之间的传话，脱开正在跑的后端搭不起整条，没量到；在真后端里量过、慢不过一成再换，换的话时限、输出上限、中止要自己补）、`toolName(协议, 操作)`（发给 agent 的文字里的工具名）、`toolError`、`tools`（登记工具：`handle`、`stream`、`records`，处理函数拿到的是调用者的会话 `call.session`，不是 `ctx`）、`views.register`、`serve`。
   - 发给 agent 的文字里的工具名经 `host.toolName` 取；格式适配器的 `editHint` 提到工具名时写成 `(toolName) => 字符串`（`formats/index.mjs` 的 `editHintOf` 取用）。协议名在 `lib/protocols.mjs`。
   - 测试：`test/host-seam.test.mjs` 不用假 coda，只手写一个最小的适配对象（只给 `workspace`、`tell`、`toolName`，读到别的成员就抛错），证明打开文件、带 `ifMatch` 的写入与冲突、批注投递这三条路径只认适配层，别的路径（服务、工具、列会话）没有这样的测试；`test/host-coda.test.mjs` 单独核对 Coda 实现；其余测试经 `test/support/mock-coda.mjs` 的假 coda 和「Coda 实现」（`mock.host`）跑。
+- **模块的 npm 依赖只在子进程里载入**。`plugin/package.json` 的三个运行时依赖（画布 `@napi-rs/canvas`、`jpeg-js`、中文字体 `@fontsource-variable/noto-sans-sc`）由后端装插件时照锁文件装进 `plugin/node_modules`：版本写死，原生组件各平台一份、只装本机的。从 Git 装认 `package-lock.json`；从 npm 装认 `npm-shrinkwrap.json`，由 `prepack` 照锁文件生成、`postpack` 删掉，不进仓库。改了依赖的工作树后端不给预览，合进主分支才装得上。模块自己不 `import` 它们：要用时经 `host.spawn` 起子进程，现在只有诊断面板问的「算图能不能用」（`lib/image/`，[module-api.md](module-api.md) 第 3 节），没人问就不起进程。
 - **视图只经服务碰数据**。视图在沙箱里，读写文件、批注、版本都经 `coda-view://service/<服务>/…` 交给模块。模块按会话的工作目录核对路径，视图自报的会话只决定「能打开哪些文件」（[module-api.md](module-api.md) 第 1 节）。
 - **人和 agent 走同一个缓冲层**。人的改动经 db 能力和 files 服务进来，agent 的改动经协议操作进来。两边都写进同一份内存文档、同一份 `ops.jsonl`，事件流推给所有打开这个文件的页面。
 - **模块从不执行方案的 `compute` 和 `start`**。模块在宿主的进程里，能碰文件，只核对大小和语法；计算只在视图的一个专用 Worker 里跑（[runtime.md](runtime.md) 第 4.3 节）。
@@ -289,6 +290,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），把各自的许可原文放进共用目录；每个编辑器的 `licenses/README.md` 列出它用到的包、版本、许可、原文在哪。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制到 `plugin/view/licenses/` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
   - HTML 解析器 [parse5](https://github.com/inikulin/parse5)（MIT）和它用的 `entities`（BSD-2-Clause）打成一个文件 `plugin/lib/parse5/parse5.mjs`，没有改过代码。包、版本、许可列在同目录的 `README.md`，原文在 `licenses/`。
+  - 运行时依赖不进仓库、不进 npm 包，装插件时从 npm 官方源装，许可原文在各包里：`@napi-rs/canvas` 1.2.1（MIT）、`jpeg-js` 0.4.4（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc` 6.0.0（OFL-1.1）。
 - **构建**：`node scripts/build-editor.mjs` 出四个编辑器（可加 `board`、`markdown`、`html`、`tune` 只出一个），`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
   - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，文档编辑器的另锁在 `build/markdown/`，网页的在 `build/html/`，参数页的在 `build/tune/`，HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/editor-build-markdown/`、`.cache/editor-build-html/`、`.cache/editor-build-tune/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
   - 产物先在工作副本里做完整（许可注释、许可清单、`workers.json`、共用的字体和许可原文），全部成功后才动 `plugin/`：先添共用的，再替换 `plugin/view/editor/`、`plugin/lib/oa/`、`plugin/lib/parse5/`；中途失败旧产物不动。
@@ -313,7 +315,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 
 `.coda/workflows/check.bpmn` 加入挂点 `check`，开发流程每一块审查前对提交跑一遍：
 
-1. 单元测试；
+1. 单元测试（先照后端装插件的命令在 `plugin/` 里装一次依赖，只有这一步要）；
 2. 插件检查；
 3. 从源码重建编辑器和 `board-core.mjs`（两个构建脚本自己装依赖，要能连 npm 源），`git status` 要干净；
 4. 白板测试台，默认（Mac）和 `--ios`（iPhone 尺寸）各一遍，串行跑，因为两次共用一个浏览器数据目录；
