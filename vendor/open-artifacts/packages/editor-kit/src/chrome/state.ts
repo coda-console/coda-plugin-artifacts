@@ -6,7 +6,7 @@
  * - 开一块顶掉上一块；开别的块时，弹出去的面板一起收回。`+` 那一层随着收：块停在底边时 `+` 不在了，那一层没处摆。
  * - Esc、点旁边：先收层，再收块（点旁边只收层）。
  * - 去了内容上：收层；窄的时候连块也收。
- * - 看旧版本：进去那一下层和块都收。
+ * - 看旧版本：进去那一下层和块都收；说的就是眼前那一版的块（`keep`）留着。
  * - 没有人交过内容的块打不开；正开着的块被撤走就关。
  */
 import type { BlockId, ChromeState, Layer } from './index.ts';
@@ -27,12 +27,15 @@ export type RuleEvent =
   | { type: 'close' }
   | { type: 'outside' }
   | { type: 'went'; wide: boolean }
-  | { type: 'review'; on: boolean };
+  | { type: 'review'; on: boolean; keep?: BlockId };
 
 export const initialState: RuleState = { layer: null, block: null, popped: false, reviewing: false, has: [] };
 
 export const sameLayer = (a: Layer | null, b: Layer | null): boolean =>
   a === b || (a !== null && b !== null && typeof a === 'object' && typeof b === 'object' && a.tool === b.tool);
+
+/** 摆在 ＋ 上的：它铺开的那一层，和从那里面再点出来的。 */
+export const onAdd = (layer: Layer | null): boolean => layer === 'add' || (typeof layer === 'object' && layer?.add === true);
 
 /** 规矩。没有变化时原样回答 `s`（画法靠它省掉重画）。 */
 export function step(s: RuleState, e: RuleEvent): RuleState {
@@ -44,7 +47,7 @@ export function step(s: RuleState, e: RuleEvent): RuleState {
       return s.layer === null ? s : { ...s, layer: null };
     case 'open':
       if (!s.has.includes(e.block) || s.block === e.block) return s;
-      return { ...s, block: e.block, popped: false, layer: s.layer === 'add' ? null : s.layer };
+      return { ...s, block: e.block, popped: false, layer: onAdd(s.layer) ? null : s.layer };
     case 'toggle':
       if (s.block === e.block) return { ...s, block: null, popped: false };
       return step(s, { type: 'open', block: e.block });
@@ -70,6 +73,7 @@ export function step(s: RuleState, e: RuleEvent): RuleState {
     }
     case 'review':
       if (s.reviewing === e.on) return s;
-      return e.on ? { ...s, reviewing: true, layer: null, block: null, popped: false } : { ...s, reviewing: false };
+      if (!e.on) return { ...s, reviewing: false };
+      return s.block !== null && s.block === e.keep ? { ...s, reviewing: true, layer: null } : { ...s, reviewing: true, layer: null, block: null, popped: false };
   }
 }

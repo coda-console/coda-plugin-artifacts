@@ -20,7 +20,7 @@ export const BAR_GAP = 12;
 /** 底边那条连上下的空一共占多少。 */
 export const BAR_STRIP = BAR_HEIGHT + BAR_GAP + EDGE + 4;
 /** 临时的一块停下面时最多占页面高的几成（编辑器可以另给，见 `ChromeOptions.share`）。 */
-export const BLOCK_SHARE: Record<BlockId, number> = { tune: 0.4, comments: 0.6 };
+export const BLOCK_SHARE: Record<BlockId, number> = { tune: 0.4, comments: 0.6, layers: 0.44 };
 
 export type Dock = 'none' | 'right' | 'bottom' | 'float';
 

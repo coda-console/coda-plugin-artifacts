@@ -61,6 +61,8 @@ export interface Opener {
   id: string;
   label: string;
   icon: Icon | { swatch: string };
+  /** 同 {@link Act.text}：图标和字都显示。 */
+  text?: boolean;
   on?: boolean;
   /** 同 {@link Act.tool}。 */
   tool?: boolean;
@@ -72,8 +74,10 @@ export interface Opener {
   dismiss?(): void;
   /** 有它的，点一下只办它、不开层（拿着形状、图片时再点就是放下）。 */
   toggleOff?(): void;
-  /** ＋ 里、被收进别的层时不办 `press`，把各行直接铺开。没有 `press` 又不 `unroll` 的，在那两处就用不了。 */
+  /** ＋ 里、被收进别的层时不办 `press`，把各行直接铺开。没有 `press`、不 `unroll` 也不 `again` 的，在那两处就用不了。 */
   unroll?: boolean;
+  /** ＋ 里、被收进别的层时，点它换成它自己的那一层：盖着内容的还是一层，摆在原来那颗按钮上（从 ＋ 里点的和 ＋ 右边对齐）。 */
+  again?: boolean;
   /** 只对贴着选中那一条上的有用：点开的一层往离开选中那样东西的一边开，好看得见它变成什么样。 */
   away?: boolean;
 }
@@ -118,10 +122,13 @@ export interface Selection {
  */
 export interface Near { anchor(): Rect | null; content: Mount; closed(): void }
 
-export type BlockId = 'tune' | 'comments';
+/** `layers`：这份东西由哪几层叠成。右上不摆它的钮，由编辑器自己的钮调 `open`。 */
+export type BlockId = 'tune' | 'comments' | 'layers';
 /** 临时的一块里的内容。`tabs` 两个起是一排名字，没有或一个就当标题。`avoid`：弹成小窗时别盖住的地方。 */
 export interface Block {
   tabs?: { id: string; label: string; done?: boolean; fresh?: boolean }[]; current?: string; pick?(id: string): void; content: Mount; avoid?(): Rect | null;
+  /** 说的是眼前这一版（看旧版本时换成那一版的内容）：进旧版本时开着就留着，看旧版本时也打得开。不给的，一开就先回到现在。 */
+  old?: boolean;
 }
 /**
  * 右上两颗上的数。`tune: null` 不摆「调整」（这一页就是面板的格式）。
@@ -191,7 +198,8 @@ export interface ChromeOptions {
 }
 
 
-export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string };
+/** `add`：是从 ＋ 那一层里点出来的（{@link Opener.again}）。 */
+export type Layer = 'name' | 'add' | 'near' | 'menu' | { tool: string; add?: true };
 /** 现在开着什么。同时最多一层、一块。 */
 /** `away`：iPhone 上藏着。`tucked`：Mac 上整套收着；正在指的编辑器看到它变成收着就把指放下。 */
 export interface ChromeState { layer: Layer | null; block: BlockId | null; popped: boolean; reviewing: boolean; away: boolean; tucked: boolean }

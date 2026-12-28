@@ -170,6 +170,8 @@ export const CHROME_CSS = `
 .cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 64px); }
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
+/* 手机窄，两样都摆不下时名字先缩（全名在点开的那一层里），出事的那句话留全。 */
+.cc-touch .cc-name:has(~ .cc-problem:not([hidden])) { flex-shrink: 1000; min-width: 60px; }
 .cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }
 /* 最窄的手机：四个字排不下，折成两行（一行放得下两个字）。 */
 @media (max-width: 350px) {
