@@ -1,0 +1,209 @@
+// PNG 自己读写：16 位照旧 16 位，没动的点、没动的通道一位不差，别的段（色彩配置、拍摄信息…）照抄。
+// 装不下新颜色、新透明的才升格：灰度加了彩色变 RGB，查色表的、不足 8 位的升到 8 位，等等。隔行的读得了，存回去不隔行。
+import { crc32, deflateSync, inflateSync } from 'node:zlib';
+import { withoutThumb } from './exif.mjs';
+import { colored, packProfile, unpackProfile } from './icc.mjs';
+import { cut, pngParts } from './parts.mjs';
+
+const CHANNELS = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+const PASSES = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]]; // 隔行的七遍：从哪起、隔几个
+
+/** 解开一遍的过滤，就地改：每行开头那个字节是过滤的种类。回用掉多少字节。 */
+function unfilter(z, from, row, rows, step) {
+  for (let y = 0; y < rows; y++) {
+    const at = from + y * (row + 1) + 1, up = at - row - 1, kind = z[at - 1];
+    if (kind > 4) throw cut();
+    if (kind === 1) for (let x = step; x < row; x++) z[at + x] += z[at + x - step];
+    else if (kind === 2) { if (y) for (let x = 0; x < row; x++) z[at + x] += z[up + x]; }
+    else if (kind === 3) for (let x = 0; x < row; x++) z[at + x] += ((x >= step ? z[at + x - step] : 0) + (y ? z[up + x] : 0)) >> 1;
+    else if (kind === 4) {
+      for (let x = 0; x < row; x++) {
+        const a = x >= step ? z[at + x - step] : 0, b = y ? z[up + x] : 0, c = x >= step && y ? z[up + x - step] : 0;
+        const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - c - c);
+        z[at + x] += pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+      }
+    }
+  }
+  return rows * (row + 1);
+}
+
+/** 像素解开以后最多多出来多少字节还照开：有的软件会多写几行、补几个字节，别的看图软件都照样显示。 */
+const TAIL = 1024 * 1024;
+
+/**
+ * 读：{ w, h, bits, type, samples, data, parts }。samples 是每个点存着的数，一个通道一个（查色表的是第几号），原来几位就是几位；
+ * data 是 8 位的 RGBA，没预乘，还没转正。
+ */
+export function read(bytes) {
+  const parts = pngParts(bytes), head = parts[0].data, of = (kind) => parts.find((part) => part.kind === kind)?.data;
+  const w = head.readUInt32BE(0), h = head.readUInt32BE(4), bits = head[8], type = head[9], count = CHANNELS[type], deep = bits === 16;
+  const passes = (head[12] ? PASSES : [[0, 0, 1, 1]]).map(([x0, y0, dx, dy]) => {
+    const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy);
+    return { x0, y0, dx, dy, pw, ph, row: Math.ceil((pw * count * bits) / 8) };
+  }).filter(({ pw, ph }) => pw > 0 && ph > 0);
+  const whole = passes.reduce((sum, { ph, row }) => sum + ph * (row + 1), 0); // 解开该有多少字节：少了是坏的，多一点的不看
+  let z;
+  try {
+    z = inflateSync(Buffer.concat(parts.filter(({ kind }) => kind === 'IDAT').map(({ data }) => data)), { maxOutputLength: whole + TAIL });
+  } catch {
+    throw cut();
+  }
+  if (z.length < whole) throw cut();
+  const samples = deep ? new Uint16Array(w * h * count) : new Uint8Array(w * h * count), step = Math.max(1, (count * bits) >> 3);
+  let from = 0;
+  for (const { x0, y0, dx, dy, pw, ph, row } of passes) {
+    const used = unfilter(z, from, row, ph, step), mask = (1 << bits) - 1;
+    for (let y = 0; y < ph; y++) {
+      const at = from + y * (row + 1) + 1, start = (y0 + y * dy) * w + x0;
+      if (dx === 1 && bits === 8) samples.set(z.subarray(at, at + row), start * count);
+      else for (let x = 0; x < pw; x++) {
+        for (let c = 0; c < count; c++) {
+          const i = x * count + c;
+          samples[(start + x * dx) * count + c] = deep ? (z[at + i * 2] << 8) | z[at + i * 2 + 1] : bits === 8 ? z[at + i] : (z[at + ((i * bits) >> 3)] >> (8 - bits - ((i * bits) & 7))) & mask;
+        }
+      }
+    }
+    from += used;
+  }
+  const it = { w, h, bits, type, samples, parts, clear: type === 4 || type === 6 ? undefined : of('tRNS'), table: of('PLTE') };
+  return { ...it, data: toBytes(it) };
+}
+
+/** 一个点存着的数 → 0～255。 */
+const down = (v, bits) => (bits === 8 ? v : bits === 16 ? Math.round(v / 257) : (v * 255) / ((1 << bits) - 1));
+
+/** 整张 → 8 位 RGBA。 */
+function toBytes(it) {
+  const { w, h, bits, type, samples, clear, table } = it, count = CHANNELS[type], out = new Uint8ClampedArray(w * h * 4);
+  const key = clear && (type === 0 || type === 2) && clear.length >= count * 2 ? Array.from({ length: count }, (_, c) => clear.readUInt16BE(c * 2)) : null;
+  for (let i = 0, s = 0, o = 0; i < w * h; i++, s += count, o += 4) {
+    if (type === 3) {
+      const n = samples[s];
+      if (n * 3 + 2 >= table.length) throw cut();
+      out[o] = table[n * 3];
+      out[o + 1] = table[n * 3 + 1];
+      out[o + 2] = table[n * 3 + 2];
+      out[o + 3] = clear && n < clear.length ? clear[n] : 255;
+      continue;
+    }
+    const color = count > 2;
+    out[o] = down(samples[s], bits);
+    out[o + 1] = color ? down(samples[s + 1], bits) : out[o];
+    out[o + 2] = color ? down(samples[s + 2], bits) : out[o];
+    out[o + 3] = count === 2 || count === 4 ? down(samples[s + count - 1], bits) : key?.every((v, c) => v === samples[s + c]) ? 0 : 255;
+  }
+  return out;
+}
+
+const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+/**
+ * 一块像素存成一张新的 PNG，RGBA 一位不差；都不透明就不存透明。`icc` 是色彩配置的原字节，不给就不带。
+ * `shot` 是拍摄信息（file.mjs 的 shotOf）；`level` 是压得多狠：给页面看的块用 1，存成文件的用 6。
+ */
+export function make({ w, h, data }, { icc = null, shot = null, level = 6 } = {}) {
+  let clear = false;
+  for (let i = 3; i < data.length && !clear; i += 4) clear = data[i] < 255;
+  const count = clear ? 4 : 3, row = w * count, z = Buffer.allocUnsafe((row + 1) * h), head = Buffer.alloc(13);
+  const line = Buffer.alloc(row), before = Buffer.alloc(row);
+  for (let y = 0, i = 0; y < h; y++) {
+    line.copy(before);
+    for (let x = 0; x < row; x += count, i += 4) for (let c = 0; c < count; c++) line[x + c] = data[i + c];
+    filter(z, y * (row + 1), line, before, count, y === 0);
+  }
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  head[8] = 8;
+  head[9] = clear ? 6 : 2;
+  const color = icc ? [part('iCCP', packProfile(icc))] : [], said = shot ? [part('eXIf', shot)] : [];
+  return Buffer.concat([SIGNATURE, part('IHDR', head), ...color, ...said, part('IDAT', deflateSync(z, { level })), part('IEND', Buffer.alloc(0))]);
+}
+
+const DROPPED = new Set(['PLTE', 'tRNS', 'bKGD', 'sBIT', 'hIST']); // 换了存法就说不通的段
+
+/**
+ * 写：`now` 是改过的样子，和 `it.data` 一样摆（还没转正回来的、8 位 RGBA）。一样的通道照原来的数写，不一样的照 `now`。
+ * 原来全透明、现在也全透明的点算没动：底下藏着的颜色留着。
+ */
+export function write(it, now) {
+  const { w, h, bits, type, samples, clear, data, parts } = it, total = w * h;
+  let color = type === 2 || type === 3 || type === 6, alpha = type === 4 || type === 6 || !!clear, moved = false;
+  for (let i = 0; i < total * 4 && !(color && alpha && moved); i += 4) {
+    const a = now[i + 3];
+    if (a === 0 && data[i + 3] === 0) continue;
+    if (a !== data[i + 3] || now[i] !== data[i] || now[i + 1] !== data[i + 1] || now[i + 2] !== data[i + 2]) {
+      moved = true;
+      if (a !== 0 && (now[i] !== now[i + 1] || now[i] !== now[i + 2])) color = true;
+      if (a !== 255) alpha = true;
+    }
+  }
+  const deep = bits === 16, count = (color ? 3 : 1) + (alpha ? 1 : 0), type2 = (color ? 2 : 0) + (alpha ? 4 : 0);
+  const same = type2 === type && bits >= 8, had = CHANNELS[type], direct = type !== 3 && bits >= 8;
+  const row = w * count * (deep ? 2 : 1), step = count * (deep ? 2 : 1), line = Buffer.alloc(row), before = Buffer.alloc(row), z = Buffer.allocUnsafe((row + 1) * h);
+  const hadAlpha = type === 4 || type === 6, top = deep ? 65535 : 255;
+  for (let y = 0; y < h; y++) {
+    line.copy(before);
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x, p = i * 4, s = i * had, hidden = now[p + 3] === 0 && data[p + 3] === 0;
+      for (let c = 0; c < count; c++) {
+        const isAlpha = alpha && c === count - 1, q = isAlpha ? 3 : c, value = now[p + q];
+        let v;
+        if (!hidden && value !== data[p + q]) v = deep ? value * 257 : value;
+        else if (!direct) v = data[p + q];
+        else if (isAlpha) v = hadAlpha ? samples[s + had - 1] : data[p + 3] === 0 ? 0 : top;
+        else v = samples[s + (had > 2 ? q : 0)];
+        if (deep) {
+          line[(x * count + c) * 2] = v >> 8;
+          line[(x * count + c) * 2 + 1] = v & 255;
+        } else line[x * count + c] = v;
+      }
+    }
+    filter(z, y * (row + 1), line, before, step, y === 0);
+  }
+  const head = Buffer.from(parts[0].data);
+  head[8] = deep ? 16 : 8;
+  head[9] = type2;
+  head[12] = 0;
+  const grown = color && (type === 0 || type === 4);
+  const out = [SIGNATURE];
+  let packed = false;
+  for (const { kind, data: body } of parts) {
+    if (kind === 'IHDR') out.push(part(kind, head));
+    else if (kind === 'IDAT') {
+      if (!packed) out.push(part(kind, deflateSync(z, { level: 6 })));
+      packed = true;
+    } else if (grown && kind === 'iCCP') out.push(part(kind, packProfile(colored(unpackProfile(body)))));
+    else if (same || !DROPPED.has(kind)) out.push(part(kind, kind === 'eXIf' ? withoutThumb(body) : body));
+  }
+  return Buffer.concat(out);
+}
+
+/** 一行挑一种过滤：看哪种剩下的数最小。 */
+const tries = [];
+function filter(z, at, line, before, step, first) {
+  const n = line.length;
+  while (tries.length < 3) tries.push(Buffer.alloc(0));
+  for (let k = 0; k < 3; k++) if (tries[k].length !== n) tries[k] = Buffer.alloc(n);
+  const [sub, up, paeth] = tries;
+  let a1 = 0, a2 = 0, a4 = 0;
+  const cost = (v) => (v < 128 ? v : 256 - v);
+  for (let x = 0; x < n; x++) {
+    const v = line[x], a = x >= step ? line[x - step] : 0, b = before[x], c = x >= step ? before[x - step] : 0;
+    const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - c - c);
+    a1 += cost(sub[x] = v - a);
+    a2 += cost(up[x] = v - b);
+    a4 += cost(paeth[x] = v - (pa <= pb && pa <= pc ? a : pb <= pc ? b : c));
+  }
+  const best = first ? 1 : a2 <= a1 && a2 <= a4 ? 2 : a1 <= a4 ? 1 : 4;
+  z[at] = best;
+  (best === 1 ? sub : best === 2 ? up : paeth).copy(z, at + 1);
+}
+
+function part(kind, data) {
+  const out = Buffer.allocUnsafe(data.length + 12);
+  out.writeUInt32BE(data.length, 0);
+  out.write(kind, 4, 'latin1');
+  data.copy(out, 8);
+  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
+  return out;
+}

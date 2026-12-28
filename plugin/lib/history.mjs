@@ -18,6 +18,8 @@
 //   或恢复放弃了它），版本上不带编号：当没写进去，让视图重新合并。写回标记只结清版本号不超过它的批。
 //   内容没变的批不成版本（行上没有 v），第一行另带 unversioned（那时的版本号）和 named（这一批点名写的路径）；
 //   它说的内容在那个版本里，「不认」的规矩按那个版本号算。
+// - 按步撤销（steps.mjs）：人的一步在第一行记 stack（哪条栈），撤销、重做的那一批另记 undoes（倒过来的是哪一批的 b）、redo；
+//   一项都没退成的单记一行 type: undo_passed，不是版本。没有这几样的旧记录照旧，栈是空的。
 import { parseJson } from './json.mjs';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -27,6 +29,7 @@ import { fileDir, readMeta, sha256, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { readLines } from './jsonl.mjs';
 import { BlobRef, blobStore, compact, decode } from './blobs.mjs';
+import { PASSED, markOf, sayOfBatch } from './steps.mjs';
 
 export const MERGE_MS = 120_000;
 export const CHECKPOINT_EVERY = 50;
@@ -76,6 +79,7 @@ export function receiptOf(first, entries, format) {
     ...itemOf(first),
     ...(first.proposalSession && isProposal(first.proposal) ? { proposalSession: first.proposalSession } : {}),
     ...(first.notice ? { notice: first.notice } : {}),
+    ...(format.intake && isRecord(first.shrunk) ? { shrunk: first.shrunk } : {}),
     request: first.request,
     hashes: first.hashes ?? {},
     version: first.v ?? first.version,
@@ -117,6 +121,7 @@ const isEntry = (entry) => isCount(entry.v) && entry.v > 0 && isName(entry.b) &&
 const isPrint = (value) => value === null || isName(value);
 const isCarried = (entry) => typeof entry.at === 'string' && isName(entry.book) && isCount(entry.v) && isPrint(entry.print)
   && isRecord(entry.from) && isName(entry.from.file) && isName(entry.from.book) && isCount(entry.from.rev) && isPrint(entry.from.print);
+const isPassed = (entry) => isName(entry.stack) && (entry.of === null || isName(entry.of)) && isWriteId(entry.writeId) && isCount(entry.version);
 const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && ACTORS.has(entry.actor) && isSession(entry.session)
   && (entry.proposal === undefined || isRecord(entry.proposal));
 
@@ -125,19 +130,21 @@ const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && A
 //   intent：还说不准写成了没有的那次写回 { v, hash, from, temp?, was? }（from 是写之前磁盘的字节哈希或 null），没有为 null；
 //   prints：字节哈希 → 版本：写回标记和「打算写」说过的，几版写出来一样的取最新的。只答「这份字节是照哪一版写的」，
 //   写没写成过、那一版还读不读得出来都不管；
-//   vouched：成品的格式整份换上一版时，记录已经缺着几版的（写回标记带 lacking）：{ v, lacking }，按先后，见 gapsOf }。
-async function readBatches(state, id) {
+//   vouched：成品的格式整份换上一版时，记录已经缺着几版的（写回标记带 lacking）：{ v, lacking }，按先后，见 gapsOf；
+//   passed：撤销、重做一项都没退成的那几行，按先后 }。
+async function readBatches(state, id, withRaw) {
   const path = join(fileDir(state, id), 'ops.jsonl');
   const info = await stat(path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [], carried: [], prints: new Map(), vouched: [] };
+  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [], carried: [], prints: new Map(), vouched: [], passed: [], raw: [] };
   const cached = logs.get(path);
-  if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.result;
+  if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs && (!withRaw || cached.result.raw)) return cached.result;
   const batches = new Map(); // 批编号 → { n, lines: Map<i, entry> }
   let written = null;
   const said = []; // 写回标记和「打算写」说过的 [哈希, 版本]
   const vouched = [];
   const notes = [];
   const carried = [];
+  const passed = [];
   let disk = [];
   const unsettled = new Map(); // 批编号 → 批：还没有写回标记结清的、带写入编号的批
   const idle = []; // 内容没变的批记的写入编号：{ writeId, v, named, superseded? }
@@ -145,6 +152,9 @@ async function readBatches(state, id) {
   // jsonl.mjs 只交回以换行结尾、读得成 JSON 的行（追加时中断留下的半行、残行、「#」分隔都不算）。
   // 带 blobs: 1 的行解开引用，旧格式的行把大字符串换成带原文的 BlobRef：之后都在内存里的样子上比较（blobs.mjs）。
   const lines = (await readLines(path)).values;
+  // 适配器先看原始行。在批完整性、合法路径和快照筛选之前留下文档，不让这些步骤把新写法藏起来。
+  const raw = withRaw ? lines.filter((line) => line && typeof line.path === 'string'
+    && (Object.hasOwn(line, 'before') || Object.hasOwn(line, 'after'))) : undefined;
   const appended = new Map(); // 追加编号 → 读到了几行
   for (const line of lines) if (typeof line?.a === 'string') appended.set(line.a, (appended.get(line.a) ?? 0) + 1);
   for (const line of lines) {
@@ -182,6 +192,7 @@ async function readBatches(state, id) {
     }
     if (entry.type === OPERATION && isNote(entry)) notes.push(entry);
     if (entry.type === CARRIED && isCarried(entry)) carried.push(entry);
+    if (entry.type === PASSED && isPassed(entry)) passed.push(entry);
     if (entry.type === undefined && isWriteId(entry.writeId) && isCount(entry.unversioned) && Array.isArray(entry.named) && entry.named.length > 0 && entry.named.every((path) => typeof path === 'string')) {
       // 和成版本的批一样看有没有进文件：它的内容在版本 unversioned 里，那一版还没写回的，记下等着。
       const one = { writeId: entry.writeId, v: entry.unversioned, named: entry.named };
@@ -201,11 +212,11 @@ async function readBatches(state, id) {
     const entries = [...lines.values()].sort((a, b) => a.i - b.i);
     const [first] = entries;
     versions.delete(first.v);
-    versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), ...(isWriteId(first.writeId) && !superseded ? { writeId: first.writeId } : {}), entries });
+    versions.set(first.v, { v: first.v, at: first.at, actor: first.actor, session: first.session ?? null, ...(first.restoredFrom ? { restoredFrom: first.restoredFrom } : {}), ...itemOf(first), ...submissionOf(first), ...(isWriteId(first.writeId) && !superseded ? { writeId: first.writeId } : {}), ...markOf(first), entries });
   }
   const prints = new Map();
   for (const [hash, v] of said) if (hash !== '' && v > (prints.get(hash) ?? 0)) prints.set(hash, v);
-  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded), carried, prints, vouched };
+  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded), carried, prints, vouched, passed, raw };
   logs.delete(path);
   logs.set(path, { size: info.size, mtimeMs: info.mtimeMs, result });
   if (logs.size > KEEP_LOGS) logs.delete(logs.keys().next().value);
@@ -224,17 +235,49 @@ const listSnapshots = async (state, id) => (await readdir(snapshotsDir(state, id
  * 一个文件的全部版本：{ versions（写完整的批，按 v 排序：{ v, at, actor, session, restoredFrom?, entries }）, snapshots（可用的快照版本号）,
  * head（最新的 v，没有为 0）, written（最后一个写回标记 { hash, v }，没有为 null）, notes（没产生版本的提交记的行）,
  * disk（最后一个写回标记之后记的外部改动：按先后的 { 路径: 文件里的样子 }）, intent（说不准写成了没有的写回，见 readBatches）,
- * idle（内容没变的批记的写入编号 { writeId, v, named }，不认的已去掉）, carried（来历，一次一行，按先后）, prints（字节哈希 → 版本，见 readBatches）, vouched（同上）, format（这个文件的格式适配器） }。
+ * idle（内容没变的批记的写入编号 { writeId, v, named }，不认的已去掉）, carried（来历，一次一行，按先后）, prints（字节哈希 → 版本，见 readBatches）, vouched、passed（同上）, format（这个文件的格式适配器） }。
  * `format` 是调用方已经持有的格式适配器（缓冲层）；不给时按文件登记的路径找，读不到 meta.json 抛 not_found。ops.jsonl 读不了抛出。
  */
 export async function readHistory(state, id, format) {
-  const [{ versions, written, notes, disk, intent, idle, carried, prints, vouched }, snapshots, adapter] = await Promise.all([
-    readBatches(state, id), listSnapshots(state, id), format ?? readMeta(state, id).then(({ path }) => formatOf(path)),
+  const adapter = format ?? formatOf((await readMeta(state, id)).path);
+  const [{ versions, written, notes, disk, intent, idle, carried, prints, vouched, passed, raw }, snapshots] = await Promise.all([
+    readBatches(state, id, typeof adapter.newer === 'function'), listSnapshots(state, id),
   ]);
   const known = new Set(versions.map((version) => version.v));
   // 缺着几版时换上的那一版，差别是和逐行重放比的：它和更早的快照接不上，不用（同号的可能是没缺时存的）。
   const since = vouched.at(-1)?.v ?? 0;
-  return { versions, snapshots: snapshots.filter((v) => known.has(v) && v > since), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, prints, vouched, format: adapter };
+  return { versions, snapshots: snapshots.filter((v) => known.has(v) && v > since), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, prints, vouched, passed, ...(raw ? { raw } : {}), format: adapter };
+}
+
+export const NEWER_PROBLEM = Object.freeze({
+  code: 'read_only',
+  message: '这张图是更新的版本改过的，更新插件以后才能接着改',
+  saveAs: false,
+});
+
+const newerByRaw = new WeakMap();
+
+/** 浏览旧版本时只检查那一版用到的文档，同样从记录原文找。 */
+export function newerProblem(history, v) {
+  const { format, raw } = history;
+  if (!format.newer) return null;
+  if (v === undefined) {
+    const cached = newerByRaw.get(raw);
+    if (cached?.format === format) return cached.problem;
+    const problem = format.newer(raw) ? NEWER_PROBLEM : null;
+    newerByRaw.set(raw, { format, problem });
+    return problem;
+  }
+  const docs = new Map();
+  const here = [];
+  for (const entry of raw) {
+    if (entry.v === v && entry.after !== null) here.push({ path: entry.path, after: entry.after });
+    if (entry.v === v + 1 && entry.before != null) here.push({ path: entry.path, after: entry.before });
+    if (entry.v > v || !Number.isSafeInteger(entry.v) || !Object.hasOwn(entry, 'after')) continue;
+    if ((docs.get(entry.path)?.v ?? -1) <= entry.v) docs.set(entry.path, entry);
+  }
+  for (const { path, after } of docs.values()) if (after !== null) here.push({ path, after });
+  return format.newer(here) ? NEWER_PROBLEM : null;
 }
 
 /**
@@ -296,6 +339,8 @@ export async function compactStateAt(state, id, v, history) {
 // 重放到版本 v，再用 pick(内存里的样子, blob 仓库) 解开要用的部分；用到的 blob 不在或内容对不上时抛 bad_file（写明是哪个 blob）。
 async function resolvedAt(state, id, v, history, pick) {
   history ??= await readHistory(state, id);
+  const unknown = newerProblem(history, v);
+  if (unknown) throw new BufferError(unknown.code, unknown.message);
   const store = blobStore(state, id);
   for (;;) {
     const documents = await compactStateAt(state, id, v, history);
@@ -342,12 +387,24 @@ export function checkVersion(history, v) {
  * 合成列表上的条目（新的在前）：同一会话、同一身份、前后相隔不超过 MERGE_MS 的连续版本合成一条，agent 的每批、恢复、带操作编号的提交各自一条。
  * 每条：{ version（最后一批的 v，读它就是这条之后的内容）, from（第一批的 v）, first, at, actor, session, restoredFrom?, item?（agent 的这一批归属的条目）, inferred?（归属是推断的）,
  * operation?（这一批的操作编号）, proposal?、thread?、inputs?（采纳的方案、批注和取值）, changes: [{ path, op: added | edited | deleted }], ...格式适配器的 summarize(changes)（白板：elements: { count, ids }, meta） }。
+ * 撤销紧挨着它退的那一步时，两步合成一条；中间隔了别的就单独一条，重做也单独一条。它们的 say 是「撤了：…」「重做了：…」，不带那一步的操作编号和方案。
  */
 export function groupVersions(history) {
   const groups = [];
+  const batches = new Map(); // 批编号 → 版本：找退的是哪一步
   for (const version of history.versions) {
+    batches.set(version.entries[0].b, version);
     const last = groups.at(-1);
-    const joins = last && version.actor !== 'agent' && version.actor === last.actor && version.session === last.session
+    if (version.undoes) {
+      const undone = last?.members.at(-1);
+      const beside = !version.redo && undone?.entries[0].b === version.undoes;
+      if (beside && last.members.pop() && last.members.length === 0) groups.pop();
+      let step = version;
+      while (step.undoes && batches.has(step.undoes)) step = batches.get(step.undoes);
+      groups.push({ actor: version.actor, session: version.session, turned: `${version.redo ? '重做' : '撤'}了：${sayOfBatch(history.format, step.entries)}`, members: beside ? [undone, version] : [version] });
+      continue;
+    }
+    const joins = last && !last.turned && version.actor !== 'agent' && version.actor === last.actor && version.session === last.session
       && !version.restoredFrom && !last.restoredFrom && !version.operation && !last.operation && Date.parse(version.at) - Date.parse(last.members.at(-1).at) <= MERGE_MS;
     if (joins) last.members.push(version);
     else groups.push({ actor: version.actor, session: version.session, restoredFrom: version.restoredFrom, ...itemOf(version), ...submissionOf(version), members: [version] });
@@ -355,7 +412,7 @@ export function groupVersions(history) {
   return groups.map((group) => describe(group, history.format)).reverse();
 }
 
-function describe({ actor, session, restoredFrom, item, inferred, operation, proposal, thread, inputs, members }, format) {
+function describe({ actor, session, restoredFrom, item, inferred, operation, proposal, thread, inputs, turned, members }, format) {
   // 每个路径：这一条之前的和之后的文档；改了又改回的不算。
   const paths = new Map();
   for (const entry of members.flatMap((version) => version.entries)) {
@@ -379,6 +436,7 @@ function describe({ actor, session, restoredFrom, item, inferred, operation, pro
     ...submissionOf({ operation, proposal, thread, inputs }),
     changes,
     ...summaryOf(format, changes, members),
+    ...(turned ? { say: turned } : {}),
   };
 }
 

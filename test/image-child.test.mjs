@@ -1,0 +1,212 @@
+// 算图的进程（plugin/lib/image/child.mjs）真的起来跑：每样活算得对不对、喊停、坏的原料、超内存、自己什么时候走。
+// 队列和各种先后在 image-desk.test.mjs，那边的进程是假的。
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test, { after } from 'node:test';
+import { promisify } from 'node:util';
+import { inflateSync } from 'node:zlib';
+import { render } from '../plugin/lib/image/core.mjs';
+import { deskFor } from '../plugin/lib/image/desk.mjs';
+import { scene } from '../plugin/lib/image/doc.mjs';
+import { open } from '../plugin/lib/image/file.mjs';
+import { headOf, parse } from '../plugin/lib/image/head.mjs';
+import { numbersOf, resize } from '../plugin/lib/image/pixels.mjs';
+import { make } from '../plugin/lib/image/png.mjs';
+import { shelfAt } from '../plugin/lib/matter.mjs';
+import { chunk, chunksOf, look } from './support/image-files.mjs';
+import { blob } from './support/image-world.mjs';
+import { mockCoda, PLUGIN, tempDir } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
+
+const CHILD = join(PLUGIN, 'lib/image/child.mjs'), run = promisify(execFile);
+const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
+const desks = [];
+after(() => Promise.all(desks.map((desk) => desk.close())));
+
+/** 一个台子：原料放在 `dir`，算出来的放在 `store`。 */
+async function setup(options) {
+  const dir = await tempDir(), { host, spawned } = mockCoda({ state: dir }), store = shelfAt(join(dir, 'made')), children = [];
+  const desk = deskFor({ spawn: async (...args) => children[children.push(await host.spawn(...args)) - 1] }, options);
+  desks.push(desk);
+  const keep = async (bytes) => {
+    const key = sha(bytes);
+    await writeFile(join(dir, key), bytes);
+    return key;
+  };
+  return { dir, spawned, children, store, desk, keep, source: async (key) => join(dir, key), read: (key) => readFile(join(dir, 'made', key)) };
+}
+const layer = (data, ord) => ({ name: '一层', by: 'agent', place: { in: null, ord }, ...data });
+/** 换上一段 gAMA：不是 sRGB 那条曲线的图。 */
+const dim = (png) => {
+  const parts = chunksOf(png), gamma = Buffer.alloc(4);
+  gamma.writeUInt32BE(62_500);
+  return Buffer.concat([png.subarray(0, 8), chunk('IHDR', parts.find(([kind]) => kind === 'IHDR')[1]), chunk('gAMA', gamma), ...parts.filter(([kind]) => kind !== 'IHDR').map(([kind, data]) => chunk(kind, data))]);
+};
+
+/** 一张 1300 × 700 的图，上面一张小图、一层带光晕的字、圈的一块调色。 */
+async function picture(world, { gamma = false } = {}) {
+  const r = random(7), [w, h] = [1300, 700], plain = make({ w, h, data: blob(r, w, h, true) }), photo = gamma ? dim(plain) : plain;
+  const small = make({ w: 90, h: 60, data: blob(r, 90, 60) }), { documents } = parse(photo);
+  const px = await world.keep(small);
+  await world.keep(photo);
+  documents.set('layers/logo', layer({ kind: 'picture', px, of: [90, 60], at: [1000, 80], size: [181, 120] }, '3'));
+  documents.set('layers/word', layer({ kind: 'text', at: [650, 300], text: { t: '周末\n领养日', size: 90, weight: 700, color: '#d02468', align: 'center', line: 1.2 }, glow: { color: '#1040c0', blur: 12, opacity: 0.8, dx: 3, dy: 5 } }, '4'));
+  documents.set('layers/warm', layer({ kind: 'adjust', adjust: { type: 'tone', light: 15, contrast: 10, warm: 20, saturation: 0 }, area: { type: 'polygon', points: [[200, 100], [800, 160], [600, 600]], feather: 20, about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: documents.get('canvas').src } }] } }, '5'));
+  return { photo, documents, canvas: documents.get('canvas') };
+}
+
+/** 照页面的办法拼：原图的几块、字、小图都向后台要，自己合。 */
+async function asPage(world, { documents, canvas }, n) {
+  const { desk, store, source, read } = world, ask = { canvas, source, store, n }, size = [Math.ceil(canvas.w / n), Math.ceil(canvas.h / n)];
+  const spots = [];
+  for (let y = 0; y * 1024 < size[1]; y++) for (let x = 0; x * 1024 < size[0]; x++) spots.push([x, y]);
+  const word = documents.get('layers/word'), logo = documents.get('layers/logo');
+  const [{ tiles }, text, scale] = await Promise.all([desk.tiles({ ...ask, tiles: spots }), desk.text({ ...ask, text: word.text, glow: word.glow }), desk.scale({ ...ask, px: logo.px, size: logo.size })]);
+  const raw = async (one) => ({ ...one, data: new Uint8ClampedArray(inflateSync(await read(one.key))) });
+  const pieces = { photo: await Promise.all(tiles.map(async ({ tile, key, w, h }) => ({ w, h, at: [tile[0] * 1024, tile[1] * 1024], data: (await look(await read(key))).data }))), word: await raw(text), logo: await raw(scale) };
+  const [doc, get] = scene(documents, { n, pieceOf: ({ id }) => pieces[id] });
+  return { data: render(doc, get, 0, 0, ...size), text, scale, tiles };
+}
+
+for (const gamma of [false, true]) {
+  test(`写进文件的和页面照几块拼出来的一个字节不差${gamma ? '（色彩不是 sRGB 的图）' : ''}`, async () => {
+    const world = await setup(), it = await picture(world, { gamma }), to = join(world.dir, 'out.part'), marks = [];
+    assert.equal(it.canvas.space, gamma ? 'other' : 'srgb');
+    const made = await world.desk.out({ documents: it.documents, to, source: world.source, progress: (at) => marks.push(at) });
+    const bytes = await readFile(to), now = await open(bytes), page = await asPage(world, it, 1);
+    assert.deepEqual([made.hash, made.bytes, made.pixels], [sha(bytes), bytes.length, sha(now.data)]);
+    assert.ok(Buffer.from(now.data).equals(Buffer.from(page.data)), '两边不一样');
+    assert.ok(!Buffer.from(now.data).equals(Buffer.from((await open(it.photo)).data)), '什么都没改');
+    assert.ok(marks.length > 1 && marks.every((at, i) => at > (marks[i - 1] ?? 0) && at <= 1), String(marks));
+    assert.equal(page.text.as, 'rgba-deflate');
+    assert.deepEqual(page.text.missing, []);
+    const same = JSON.stringify(page.text.glow) === JSON.stringify([0x10, 0x40, 0xc0]);
+    assert.equal(same, !gamma, '光晕的颜色照图的色彩换过');
+    assert.deepEqual([page.scale.w, page.scale.h, page.scale.at], [181, 120, [0, 0]]);
+    assert.deepEqual(page.tiles.map(({ w, h }) => [w, h]), [[1024, 700], [276, 700]]);
+  });
+}
+
+test('看一眼：整张、一块、缩小、一层、数字；再要一次不重做，清掉了重做', async () => {
+  const world = await setup(), it = await picture(world), { desk, store, source, read, spawned } = world, ask = { documents: it.documents, source, store };
+  const page = await asPage(world, it, 1), whole = { w: 1300, h: 700, data: page.data };
+  const full = await desk.look(ask), seen = await look(await read(full.key));
+  assert.deepEqual([full.w, full.h], [1300, 700]);
+  assert.ok(Buffer.from(seen.data).equals(Buffer.from(page.data)));
+  const part = { w: 300, h: 200, data: render(...await sceneAt(world, it), 500, 200, 300, 200) };
+  const spot = await desk.look({ ...ask, area: [500, 200, 300, 200] });
+  assert.ok(Buffer.from((await look(await read(spot.key))).data).equals(Buffer.from(part.data)));
+  assert.deepEqual((await desk.look({ ...ask, area: [500, 200, 300, 200], numbers: true })).numbers, numbersOf(part));
+  // 缩小的先缩原料再合，和合好了再缩差不多。
+  const tiny = await desk.look({ ...ask, max: 256 }), near = resize(whole, 256, 138), got = await look(await read(tiny.key));
+  assert.deepEqual([tiny.w, tiny.h], [256, 138]);
+  const off = got.data.reduce((sum, v, i) => sum + Math.abs(v - near.data[i]), 0) / got.data.length;
+  assert.ok(off < 4, `平均差 ${off}`);
+  const word = await desk.look({ ...ask, only: 'word' }), alone = (await look(await read(word.key))).data;
+  assert.equal(alone[3], 0, '只有那一层，别处是透明的');
+  assert.ok(alone.some((v, i) => i % 4 === 3 && v === 255));
+  assert.equal(spawned.length, 2, '轻的、重的各一个');
+
+  assert.equal((await desk.look(ask)).key, full.key);
+  await rm(join(world.dir, 'made', full.key));
+  assert.equal((await desk.look(ask)).key, full.key);
+  assert.ok((await read(full.key)).length > 0);
+  assert.deepEqual((await readdir(join(world.dir, 'made'))).filter((name) => name.endsWith('.part')), []);
+});
+async function sceneAt(world, it) {
+  const pieces = { photo: { ...await open(it.photo), at: [0, 0] } }, ask = { canvas: it.canvas, source: world.source, store: world.store, n: 1 };
+  const raw = async (one) => ({ ...one, data: new Uint8ClampedArray(inflateSync(await world.read(one.key))) });
+  const word = it.documents.get('layers/word'), logo = it.documents.get('layers/logo');
+  pieces.word = await raw(await world.desk.text({ ...ask, text: word.text, glow: word.glow }));
+  pieces.logo = await raw(await world.desk.scale({ ...ask, px: logo.px, size: logo.size }));
+  return scene(it.documents, { pieceOf: ({ id }) => pieces[id] });
+}
+
+test('转存：太大的缩小，颜色照旧；坏的、和编号对不上的说坏了，不用再试', async () => {
+  const world = await setup(), { desk, dir, store, source } = world, it = await picture(world), from = join(dir, 'a'), to = join(dir, 'b.part');
+  await writeFile(from, it.photo);
+  assert.deepEqual(await desk.convert({ src: from, to, max: 100_000 }), { w: 430, h: 232, from: [1300, 700] });
+  assert.deepEqual([(await open(await readFile(to))).w], [430]);
+  assert.deepEqual(await desk.convert({ src: from, to, side: 650 }), { w: 650, h: 350, from: [1300, 700] });
+  assert.deepEqual(await desk.convert({ src: from, to }), { w: 1300, h: 700, from: [1300, 700] });
+  assert.ok(Buffer.from((await open(await readFile(to))).data).equals(Buffer.from((await open(it.photo)).data)));
+
+  await writeFile(from, it.photo.subarray(0, it.photo.length / 2));
+  await assert.rejects(desk.convert({ src: from, to }), { code: 'bad_file', final: true });
+  await writeFile(join(dir, it.canvas.src), make({ w: 1300, h: 700, data: new Uint8ClampedArray(1300 * 700 * 4) }));
+  for (const job of [desk.out({ documents: it.documents, to: join(dir, 'c.part'), source }), desk.tiles({ canvas: it.canvas, source, store, n: 1, tiles: [[0, 0]] })]) await assert.rejects(job, { code: 'bad_file', final: true });
+  assert.deepEqual((await readdir(dir)).filter((name) => name === 'c.part'), []);
+});
+
+test('喊停：进程还在，接着能做', async () => {
+  const world = await setup(), it = await picture(world), { desk, dir, source, spawned } = world, to = join(dir, 'x.part'), stop = new AbortController();
+  const job = desk.out({ documents: it.documents, to, source, signal: stop.signal, progress: () => stop.abort() });
+  await assert.rejects(job, { name: 'AbortError' });
+  await desk.out({ documents: it.documents, to, source });
+  assert.ok((await readdir(dir)).includes('x.part'));
+  assert.equal(spawned.length, 1);
+});
+
+test('超内存自己停，说图太大；估出来太大的不开工；闲够了自己走，再要时另起一个', async () => {
+  const world = await setup({ megabytes: { heavy: 10, light: 1000 }, idleMs: 400 }), it = await picture(world), { desk, dir, source, store, children } = world;
+  await assert.rejects(desk.out({ documents: it.documents, to: join(dir, 'x.part'), source }), { code: 'too_large', final: true, message: '这张图太大，没做成，原图没动' });
+  const word = (t) => desk.text({ canvas: it.canvas, source, store, n: 1, text: { t, size: 20, weight: 400, color: '#000000', align: 'left', line: 1 } });
+  await word('一');
+  const first = children.at(-1);
+  assert.equal((await first.exited).code, 0);
+  await word('二');
+  assert.notEqual(children.at(-1), first);
+
+  const roomy = await setup(), big = await picture(roomy);
+  // 单说一层有多大就行：没画到那儿就该拦下。
+  for (let i = 0; i < 90; i++) big.documents.set(`layers/big${i}`, layer({ ...big.documents.get('layers/logo'), size: [8000, 3000] }, `6${i}1`));
+  await assert.rejects(roomy.desk.out({ documents: big.documents, to: join(roomy.dir, 'x.part'), source: roomy.source }), { code: 'too_large', final: true });
+  await roomy.desk.tiles({ canvas: big.canvas, source: roomy.source, store: roomy.store, n: 1, tiles: [[0, 0]] });
+  assert.equal(roomy.spawned.length, 1, '没开工，进程还是那一个');
+});
+
+test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得的活不会把它弄死', async () => {
+  const dir = await tempDir(), to = join(dir, 't.part');
+  for (const [end, code] of [[(child) => child.stdin.end(), 0], [(child) => child.kill('SIGTERM'), 143]]) {
+    const child = spawn(process.execPath, [CHILD, 'light', '1000']), lines = [];
+    let text = '', ended = false;
+    child.stdout.setEncoding('utf8').on('data', (chunk) => {
+      text += chunk;
+      if (lines.push(chunk) === 1) child.stdin.write(`{"id":1,"do":"wat"}\n半句\n${JSON.stringify({ id: 2, do: 'text', n: 1, text: { t: '字', size: 20, weight: 400, color: '#000000', align: 'left', line: 1 }, to })}\n{"cancel":2}\n`);
+      if (text.includes('"id":2') && !ended) {
+        ended = true;
+        end(child);
+      }
+    });
+    assert.equal(await new Promise((resolve) => child.once('close', resolve)), code);
+    const said = text.trim().split('\n').map((line) => JSON.parse(line));
+    assert.equal(said[0].up, child.pid);
+    assert.deepEqual(said.slice(1, 3).map(({ id, ok, code }) => [id, ok, code]).sort(), [[1, false, 'failed'], [2, false, 'stopped']]);
+    assert.ok(!(await readdir(dir)).includes('t.part'), '喊停的没写出来');
+    if (code === 0) assert.deepEqual(said[3], { bye: 'eof' });
+  }
+});
+
+test('HEIC 由系统转成 PNG 再算，转好的留着用', { skip: process.platform !== 'darwin' }, async () => {
+  const world = await setup(), { desk, dir, store, source, spawned } = world, r = random(3), [w, h] = [320, 200];
+  await writeFile(join(dir, 'a.png'), make({ w, h, data: blob(r, w, h, true) }));
+  await run('/usr/bin/sips', ['-s', 'format', 'heic', join(dir, 'a.png'), '--out', join(dir, 'a.heic')]);
+  const bytes = await readFile(join(dir, 'a.heic')), { documents } = parse(bytes);
+  await world.keep(bytes);
+  assert.equal(headOf(bytes).kind, 'heic');
+  const { tiles: [tile] } = await desk.tiles({ canvas: documents.get('canvas'), source, store, n: 1, tiles: [[0, 0]] });
+  assert.deepEqual([tile.w, tile.h], [w, h]);
+  await desk.look({ documents, source, store, max: 100 });
+  assert.equal(spawned.filter(({ command }) => command === '/usr/bin/sips').length, 1);
+  assert.deepEqual(await desk.convert({ src: join(dir, 'a.heic'), to: join(dir, 'b.part') }), { w, h, from: [w, h] });
+  assert.ok(!(await readdir(dir)).some((name) => name.endsWith('.part.png')));
+});
+
+test('模块这一侧不载入三个图片库', async () => {
+  const { stdout } = await run(process.execPath, ['--input-type=module', '-e', `await import(${JSON.stringify(new URL('../plugin/lib/image/desk.mjs', import.meta.url).href)});
+    const { default: { _cache } } = await import('node:module'); console.log(JSON.stringify(Object.keys(_cache)));`]);
+  assert.deepEqual(JSON.parse(stdout), []);
+});

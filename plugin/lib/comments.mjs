@@ -23,7 +23,7 @@ import { MAX_LOOK } from './html/look.mjs';
 import { fileDir, nameOf, reaches, readMeta, rootsOf, sha256, writeAtomic } from './files.mjs';
 import { editHintOf, formatFor, formatOf } from './formats/index.mjs';
 import { sightOf } from './focus.mjs';
-import { itemFacts, readHistory, shownAt } from './history.mjs';
+import { itemFacts, newerProblem, readHistory, shownAt } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
 import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
@@ -485,6 +485,16 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
   });
   let busy = performance.now(); // 上次让别的请求先走是什么时候
   const formatIn = async (id) => formatFor((await readMeta(state, id)).path);
+  const compatibility = async (id, format = undefined) => {
+    format ??= await formatIn(id);
+    return format?.newer ? newerProblem(await readHistory(state, id, format)) : null;
+  };
+  async function checkCommentPlace(id, place) {
+    const problem = await compatibility(id);
+    if (problem && !(place?.whole === true && Object.keys(place).every((key) => key === 'whole' || key === 'src'))) {
+      throw new BufferError(problem.code, problem.message);
+    }
+  }
 
   /**
    * 走过一次改动之后的线程（`changes`：[{ path, before, after, s?, actor? }]）；没有要挪的回答原来那个数组。
@@ -565,7 +575,9 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
   async function catchUp(id, book, until) {
     const format = await formatIn(id);
     if (!format?.followAnchor || !book.threads.some((one) => moves(format, one))) return;
-    const { versions, head } = await readHistory(state, id, format);
+    const history = await readHistory(state, id, format);
+    if (newerProblem(history)) return;
+    const { versions, head } = history;
     const last = until ?? head;
     book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
     if (!book.renewed && book.followed <= head) await renew(id, format, book, versions); // 账比记录新（那一版没记成）：记录里没有它的字，锚原样留着
@@ -583,6 +595,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
   async function followedAt(id, current, threads) {
     const format = await formatIn(id);
     if (!format?.followAnchor || !threads.some((one) => moves(format, one))) return undefined;
+    if (await compatibility(id, format)) return current.followed;
     if (current.followed !== undefined) return current.followed;
     const now = await buffer.version?.(id).catch(() => null); // 先等它：打开文件时可能就出一版
     return passed.get(id) ?? now ?? undefined;
@@ -1067,6 +1080,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
       return post(id, posted, async (threads, rounds, book) => {
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const detail = field(input.detail, 'detail', true);
+        await checkCommentPlace(id, input.location);
         const place = await landed(id, location(input.location)).catch((error) => {
           console.warn(`新批注的位置没有照刚才的改动挪（${id}）：${error.message}`);
           return location(input.location);
@@ -1143,7 +1157,9 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
     // `from`、`was`：挪之前的锚、位置；给了而现在已经不是它，就不挪。锚在一段文字上的（锚是空串）靠 `was` 认。
     // 都没给的是人自己拖的，记下时刻：自动跟着内容挪的不算有人动过，这种算（carry.mjs 的 printOf）。
     move: (id, threadId, anchor, place, from, was) =>
-      change(id, (threads) => {
+      change(id, async (threads) => {
+        const problem = await compatibility(id);
+        if (problem) throw new BufferError(problem.code, problem.message);
         const one = find(threads, threadId);
         if (from !== undefined && (one.anchor !== from || one.status !== 'open')) throw new BufferError('conflict', '这条批注刚有变化，没有挪动');
         if (was !== undefined && !isDeepStrictEqual(one.location, was)) throw new BufferError('conflict', '这条批注的位置在别处改过了，没有挪动');
@@ -1334,13 +1350,13 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
      * - `operation`：操作编号，不给就生成一个。受理过的编号、同样的内容：回答原来的结果，不再写、不再核对；内容不同抛 operation_reused。
      * 回答 { receipt（缓冲层的回执，record 是记下的提交，replayed 为真是重交）, item（归属的条目，没有为 null）, inferred, notice（要告诉 agent 的话，没有为 null） }。
      */
-    async agentWrite(id, writes, { session, item, operation: given, request: own }) {
+    async agentWrite(id, writes, { session, item, operation: given, request: own, shrunk }) {
       const operation = given === undefined ? newOperation() : checkOperation(given);
       // 重交时比的内容指纹：写法是按现在内容算出来的调用方（text-tools.mjs）按自己的入参给。
       const request = own ?? requestOf({ actor: 'agent', session, writes, item: item ?? null });
       const basis = runtime.basisOf(id, session); // 现在就取：排队期间同一会话别的读不算这一次的依据
-      return enqueue(id, async () => {
-        const commit = (options) => buffer.write(id, writes, { actor: 'agent', session, ...options });
+      const answer = await enqueue(id, async () => {
+        const commit = (options) => buffer.write(id, writes, { actor: 'agent', session, waitForLanding: false, ...options });
         // 受理过的编号不再判归属、不核对依据：缓冲层直接回答原来的结果。
         if (given !== undefined && await buffer.operation(id, operation)) {
           const receipt = await commit({ operation: { id: operation, request } });
@@ -1369,7 +1385,11 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
           receipt = await commit({
             checkDisk: true,
             ...(target?.id ? { item: target.id, inferred: target.inferred } : {}),
-            operation: { id: operation, request, ...(target?.notice ? { notice: target.notice } : {}) },
+            operation: {
+              id: operation, request,
+              ...(target?.notice ? { notice: target.notice } : {}),
+              ...(shrunk && Object.keys(shrunk).length > 0 ? { shrunk } : {}),
+            },
             ...(checked ? { check: unchangedSince(since, session) } : {}),
           });
         } catch (error) {
@@ -1377,13 +1397,16 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
           throw error;
         }
         const versioned = receipt.record.changed.length > 0;
-        await runtime.wrote(id, session, since !== null && versioned ? receipt.version : null);
+        await runtime.wrote(id, session, since !== null && versioned ? receipt.version : null).catch(async (error) => {
+          if (error.code !== 'unavailable' || !(await formatIn(id).catch(() => null))?.derived) throw error;
+        });
         if (versioned) {
           await proposalsFor(buffer, state).authorWrote(id, session)
             .catch((error) => console.warn(`助手写成了，页面没得到面板更新通知：${error.message}`));
         }
         return { receipt, item: target?.id ?? null, inferred: target?.inferred === true, notice: target?.notice ?? null };
       });
+      return { ...answer, receipt: await buffer.waitForLanding(id, answer.receipt) };
     },
     /**
      * 一个条目的锚点：回答 { item（条目编号）, base（这一轮的基准版本，没有为 null）, paths（批注锚着的文档路径，格式适配器的 anchorPaths；锚点没有指到具体文档为 []）,
@@ -1408,6 +1431,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
      */
     agentCreate(id, { anchor, label, location: place, text: body }, { attach } = {}) {
       return changeWithPanel(id, attach, async (threads, rounds, book, hang) => {
+        await checkCommentPlace(id, place);
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const created = {
           id: newId('t'),
@@ -1429,6 +1453,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
      */
     agentAsk(id, { anchor, label, location: place, text: body, mark }) {
       return change(id, async (threads) => {
+        await checkCommentPlace(id, place);
         const asked = text(body);
         const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked && isDeepStrictEqual(one.mark, mark));
         if (same) return { thread: shownThread(same) };

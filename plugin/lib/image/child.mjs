@@ -1,0 +1,302 @@
+// 算图的进程（desk.mjs 起它，轻重同一份）：`node child.mjs heavy 2500 [闲多少毫秒就退]`，第二个数是内存上限（MB）。
+// 标准输入一行一件活，标准输出一行一句回话，写法见 README.md「算图的进程」。像素只走文件，管道里只有路径和数字。
+// 从不碰用户的文件：原料只读，算好的写到 `to`，换不换上去是模块的事。
+import { createHash } from 'node:crypto';
+import { readFileSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+import { setImmediate as breathe } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
+import { Worker } from 'node:worker_threads';
+import { deflateSync } from 'node:zlib';
+import { BufferError } from '../errors.mjs';
+import { CELL, render } from './core.mjs';
+import { LIMITS, layersIn, layersOf, scene, shown } from './doc.mjs';
+import { open, save, shotOf } from './file.mjs';
+import { headOf, megabytesOf, MOST } from './head.mjs';
+import { colored, convert as recolor, SRGB } from './icc.mjs';
+import { crop, numbersOf, resize } from './pixels.mjs';
+import { make } from './png.mjs';
+import { draw } from './type.mjs';
+
+const [kind, limit, idle = '30000'] = process.argv.slice(2);
+/** 做完这么大的一件就退：占过的内存不会还给系统。 */
+const BIG = 24_000_000;
+const TILE = 1024;
+// 每件做完就收一次垃圾，不等引擎自己想起来：不收的话，连着做几张 2400 万像素的，轻的会顶到 1 GB。
+setFlagsFromString('--expose-gc');
+const sweep = runInNewContext('gc');
+
+// ---- 说话 ----
+/** 几句一起写，读的那头一次收到。 */
+function say(...lines) {
+  let left = Buffer.from(lines.map((line) => `${JSON.stringify(line)}\n`).join(''));
+  while (left.length > 0) {
+    try {
+      left = left.subarray(writeSync(1, left));
+    } catch (error) {
+      if (error.code !== 'EAGAIN') process.exit(0); // 模块没了
+    }
+  }
+}
+
+// ---- 喊停 ----
+class Stopped extends Error {}
+let now = null; // 手上这件：{ id, stopped, files, big }
+const queue = [];
+/** 让一下，看有没有喊停。 */
+async function pause() {
+  await breathe();
+  if (now.stopped) throw new Stopped();
+}
+/** 算好的写到 `to`。半路没了的由 drop 收掉。 */
+function put(to, bytes) {
+  now.files.push(to);
+  writeFileSync(to, bytes);
+}
+function drop() {
+  for (const path of now?.files ?? []) {
+    try {
+      unlinkSync(path);
+    } catch {
+      // 还没写出来
+    }
+  }
+}
+
+// ---- 原料 ----
+const hashOf = (data) => createHash('sha256').update(data).digest('hex');
+/** 读一块原料；给了编号就核对。 */
+function fetch(path, key) {
+  let bytes;
+  try {
+    bytes = readFileSync(path);
+  } catch (error) {
+    throw new BufferError('bad_file', `原料读不了（${error.code}）`);
+  }
+  if (key && hashOf(bytes) !== key) throw new BufferError('bad_file', '原料和编号对不上');
+  return bytes;
+}
+/** 打开一张：大的记一下，做完就退。 */
+async function load(bytes) {
+  const it = await open(bytes);
+  if (it.w * it.h >= BIG) now.big = true;
+  await pause();
+  return it;
+}
+const tooLarge = () => new BufferError('too_large', '这张图太大');
+/** 写着 sRGB 的一律按标准的那一份：轻的进程不读原图也算得一样。 */
+const spaceOf = (head) => (head.space === 'srgb' ? SRGB : head.profile);
+
+/** 放进来的一张小图画成那么大：先缩，再换到底下那张图的色彩。轻的、重的都用它，页面看到的和文件里的才一样。 */
+async function pictureOf(bytes, size, n, to) {
+  const it = await load(bytes);
+  const small = resize(it, ...size.map((v) => Math.max(1, Math.round(v / n))));
+  await pause();
+  const from = spaceOf(it.head) ?? SRGB;
+  return { ...small, at: [0, 0], data: recolor(small.data, from, to) };
+}
+
+/** 每一层的像素先备好。`photo` 是原图那块，没给就是用不着。 */
+async function sceneOf(documents, { n, only, photo, pieces, to }) {
+  const wanted = (layer) => only === undefined || layer.id === only, made = new Map();
+  for (const layer of layersOf(documents)) {
+    if (!wanted(layer) || !shown(documents, layer)) continue;
+    if (layer.kind === 'photo') made.set(layer.id, { ...photo, at: [0, 0] });
+    if (layer.kind === 'picture') made.set(layer.id, await pictureOf(fetch(pieces[layer.px], layer.px), layer.size, n, to));
+    if (layer.kind === 'text') made.set(layer.id, draw(layer.text, { n, to, glow: layer.glow }));
+    await pause();
+  }
+  return scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id) });
+}
+
+/** 一格一格画出 [x, y, 宽, 高] 那一块，每格看一眼有没有喊停。 */
+async function paint([doc, get], [x, y, w, h], progress = () => {}) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let top = 0; top < h; top += CELL) {
+    for (let left = 0; left < w; left += CELL) {
+      const cw = Math.min(CELL, w - left), ch = Math.min(CELL, h - top), cell = render(doc, get, x + left, y + top, cw, ch);
+      for (let j = 0; j < ch; j++) data.set(cell.subarray(j * cw * 4, (j + 1) * cw * 4), ((top + j) * w + left) * 4);
+      await pause();
+    }
+    progress(Math.min(1, (top + CELL) / h));
+  }
+  return { w, h, data };
+}
+
+/** 存成一张新的 PNG，颜色在哪儿看都对：有色彩配置就带上，没有的换成 sRGB。 */
+function pngOf({ w, h, data }, { icc, profile, shot }) {
+  if (icc) return make({ w, h, data }, { icc: colored(icc), shot });
+  return make({ w, h, data: profile ? recolor(data, profile, SRGB) : data }, { shot });
+}
+
+// ---- 几样活 ----
+/** `free`：由系统转过的，内容和编号本来就对不上。 */
+function original(documents, { pieces, free }) {
+  const { src, w, h } = documents.get('canvas'), bytes = fetch(pieces[src], free ? null : src), head = headOf(bytes);
+  if (head.w !== w || head.h !== h) throw new BufferError('bad_file', '原图的大小和记的不一样');
+  return { bytes, head, to: spaceOf(head) ?? SRGB };
+}
+
+const work = {
+  /** 写回：照文档从原图算起，存成原来那种格式。 */
+  async out({ id, docs, pieces, to: path }) {
+    const documents = new Map(Object.entries(docs)), { bytes, head, to } = original(documents, { pieces });
+    if (megabytesOf(head, layersIn(documents)) > MOST.megabytes) throw tooLarge();
+    const it = await load(bytes);
+    const picture = await sceneOf(documents, { n: 1, photo: it, pieces, to });
+    const { data } = await paint(picture, [0, 0, it.w, it.h], (at) => say({ id, at: Math.round(at * 90) / 100 }));
+    const made = await save(it, data);
+    await pause();
+    put(path, made);
+    return { hash: hashOf(made), pixels: hashOf(data), bytes: made.length };
+  },
+
+  /** 看一眼：整张、一块、一层，或者只要数字。`from`：用户那份文件在哪，给了就把它的拍摄信息带上（另存用）。 */
+  async look({ docs, pieces, free, only, area, max, numbers, from, to: path }) {
+    const documents = new Map(Object.entries(docs)), { bytes, head, to } = original(documents, { pieces, free });
+    const { w, h } = head, [x, y, aw, ah] = area ?? [0, 0, w, h];
+    const scale = max && !numbers ? Math.min(1, max / Math.max(aw, ah)) : 1, n = [8, 4, 2, 1].find((v) => v <= 1 / scale);
+    let photo;
+    if (only === undefined || only === 'photo') {
+      photo = await load(bytes);
+      if (n > 1) photo = resize(photo, Math.ceil(w / n), Math.ceil(h / n));
+    }
+    const picture = await sceneOf(documents, { n, only, photo, pieces, to });
+    const left = Math.max(0, Math.floor(x / n)), top = Math.max(0, Math.floor(y / n));
+    const right = Math.min(Math.ceil(w / n), Math.ceil((x + aw) / n)), low = Math.min(Math.ceil(h / n), Math.ceil((y + ah) / n));
+    if (right <= left || low <= top) throw new Error('这一块在图外面');
+    const seen = await paint(picture, [left, top, right - left, low - top]);
+    if (numbers) return { numbers: numbersOf(seen) };
+    const small = scale < 1 ? resize(seen, Math.max(1, Math.round(aw * scale)), Math.max(1, Math.round(ah * scale))) : seen;
+    await pause();
+    const shot = from ? shotOf(free ? fetch(from, documents.get('canvas').src) : bytes, small) : null;
+    put(path, pngOf(small, { icc: head.icc, profile: to, shot }));
+    return { w: small.w, h: small.h };
+  },
+
+  /** 原图缩到 n 分之一，切成 1024 见方的几块。里面是文件自己的数，不带色彩配置。 */
+  async tiles({ src, key, n, tiles }) {
+    const it = await load(fetch(src, key));
+    const small = resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)), made = [];
+    for (const { tile: [column, row], to } of tiles) {
+      const x = column * TILE, y = row * TILE, w = Math.min(TILE, small.w - x), h = Math.min(TILE, small.h - y);
+      if (w <= 0 || h <= 0) throw new Error('这一块在图外面');
+      await pause();
+      put(to, make(crop(small, [x, y, w, h]), { level: 1 }));
+      made.push({ w, h });
+    }
+    return { tiles: made };
+  },
+
+  /** 转成 PNG，超过 `max` 个点、`side` 那么长的缩小。 */
+  async convert({ src, max = MOST.open, side = Infinity, to }) {
+    const it = await load(fetch(src)), scale = Math.min(1, Math.sqrt(max / (it.w * it.h)), side / Math.max(it.w, it.h));
+    const small = scale < 1 ? resize(it, Math.max(1, Math.floor(it.w * scale)), Math.max(1, Math.floor(it.h * scale))) : it;
+    await pause();
+    put(to, pngOf(small, it.head));
+    return { w: small.w, h: small.h, from: [it.w, it.h] };
+  },
+
+  /** 一层字。`like`：是 sRGB 以外的那张图，{ src, key }。 */
+  async text({ n, text, glow, like, to: path }) {
+    const { data, ...rest } = draw(text, { n, to: likeOf(like), glow });
+    await pause();
+    put(path, deflateSync(data, { level: 1 }));
+    return rest;
+  },
+
+  /** 一张小图缩到 n 分之一的 `size`。 */
+  async scale({ src, key, n, size, like, to: path }) {
+    const bytes = fetch(src, key), { w, h } = headOf(bytes);
+    if (w * h > LIMITS.pixels) throw tooLarge();
+    const { data, ...rest } = await pictureOf(bytes, size, n, likeOf(like));
+    put(path, deflateSync(data, { level: 1 }));
+    return rest;
+  },
+};
+
+let last = null; // 上回那张图的色彩：连着改一层字时不用每次都读原图
+function likeOf(like) {
+  if (!like) return SRGB;
+  if (last?.key !== like.key) last = { key: like.key, to: spaceOf(headOf(fetch(like.src, like.key))) ?? SRGB };
+  return last.to;
+}
+
+// ---- 一件接一件 ----
+let timer;
+function rest() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    say({ bye: 'idle' });
+    process.exit(0);
+  }, Number(idle));
+}
+
+async function next() {
+  if (now) return;
+  const job = queue.shift();
+  if (!job) return rest();
+  clearTimeout(timer);
+  now = { id: job.id, stopped: false, files: [], big: false };
+  let answer;
+  try {
+    if (!Object.hasOwn(work, job.do)) throw new Error(`不会做：${job.do}`);
+    await pause();
+    answer = { id: job.id, ok: true, ...await work[job.do](job) };
+  } catch (error) {
+    drop();
+    const code = error instanceof Stopped ? 'stopped' : ['bad_file', 'too_large'].includes(error.code) ? error.code : 'failed';
+    answer = { id: job.id, ok: false, code, why: error instanceof Stopped ? '取消了' : String(error.message) };
+  }
+  const { big } = now;
+  now = null;
+  if (kind === 'heavy' && big) {
+    say(answer, { bye: 'big' }); // 连在一起写：模块不会夹在中间再派一件
+    process.exit(0);
+  }
+  say(answer);
+  sweep();
+  next();
+}
+
+function hear(line) {
+  let it;
+  try {
+    it = JSON.parse(line);
+  } catch {
+    return; // 半行：模块正在关
+  }
+  if (it.cancel !== undefined) {
+    if (now?.id === it.cancel) now.stopped = true;
+    const at = queue.findIndex(({ id }) => id === it.cancel);
+    if (at >= 0) say({ id: queue.splice(at, 1)[0].id, ok: false, code: 'stopped', why: '取消了' });
+    return;
+  }
+  queue.push(it);
+  next();
+}
+
+// 自己盯内存：另起一条线程，主线程正忙着解码也停得下。前面先换行，免得接在写了一半的那句后面。
+const dog = new Worker(`
+  const { parentPort } = require('node:worker_threads'), { writeSync } = require('node:fs');
+  setInterval(() => {
+    const now = Math.round(process.memoryUsage.rss() / 1e6);
+    if (now <= ${Number(limit)}) return;
+    try { writeSync(1, '\\n' + JSON.stringify({ over: now }) + '\\n'); } catch {}
+    process.kill(process.pid, 'SIGKILL');
+  }, 100);
+  parentPort.postMessage('up');`, { eval: true });
+await new Promise((resolve) => dog.once('message', resolve));
+
+process.on('SIGTERM', () => {
+  drop();
+  process.exit(143);
+});
+say({ up: process.pid });
+createInterface({ input: process.stdin }).on('line', hear).on('close', () => { // 模块没了，跟着走
+  drop();
+  say({ bye: 'eof' });
+  process.exit(0);
+});
+next();

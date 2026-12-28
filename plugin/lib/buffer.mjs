@@ -33,11 +33,12 @@ import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
-import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
+import { NEWER_PROBLEM, CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, newerProblem, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, carryKept, findKept, findPredecessor } from './carry.mjs';
-import { derivedBoard, lastHeld, owedIds } from './derived.mjs';
-import { matterFor } from './matter.mjs';
+import { activeTemps, derivedBoard, owedIds } from './derived.mjs';
+import { hashOf, matterFor, stampOf } from './matter.mjs';
+import { PASSED, checkName, ledgerOf } from './steps.mjs';
 import { fits } from './text/spans.mjs';
 import { inLine } from './turns.mjs';
 
@@ -50,9 +51,12 @@ const KEEP_RECEIPTS = 200; // 每个文件记住最近多少批写的写入编�
 // 要把它挤掉，得在它重发之前别的页面往同一个文件成功写这么多批（按停手 0.8 秒交一次，一刻不停也要一个多小时）。
 // 挤掉了就当没写过：合并只会偏向多出一份。一条约 0.1～0.2 KB，一个文件约 1 MB 以内。
 export const KEEP_WRITE_IDS = 5000;
+// 退回去的样子收不下：再按多少次也一样，整步不退（别的错是一时的）。
+const NOT_FIT = new Set(['invalid', 'missing_document', 'missing_pieces', 'too_large', 'too_many_elements']);
 // 事件缓存和回执里带着整份文档（文本一条就是一份全文），只按条数限不住内存，另按字节限（字符串按 UTF-8 算）。
 const KEEP_EVENT_BYTES = 5 * 1024 * 1024; // 放得下最大的 Markdown 文件的一条冲突（两份全文）
 const KEEP_RECEIPT_BYTES = 2 * 1024 * 1024;
+const SKIP_OWED = Symbol('skip owed');
 export const ORPHAN_TEMP_MS = 60_000; // 载入时清理的孤儿临时文件至少多久没动过
 // 外部程序就地写（先清空再写）时读得到半截（只管 format.partialReads 的格式，见下面「就地写到一半」）：有要保的改动，或者一下子读成空的，文件静下来
 // 满 QUIET_MS 才认；实测一次就地写里两次变化最多隔几十毫秒。一直在写也最多等 QUIET_LIMIT_MS，到了上限只要求隔 QUIET_PROBE_MS 没变；
@@ -133,6 +137,8 @@ function checkWrites(writes, format) {
  */
 export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, carrying, matter = matterFor(state), derived = {}, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
   const rebuildable = new WeakMap(); // 写回执 → 它的文档里版本记录读得回来的路径（这一批在版本里改了的）
+  const originalUses = new Map(); // 正在读原料的编号，释放时先不清它
+  const waitingForLanding = new WeakMap(); // 已收下的助手回执 → 当时的成品缓冲，不再另行载入
   const loaded = new Map(); // 文件编号 → Promise<Board>
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号, { closing })
   const replaceListeners = new Set(); // 文件的记录整本换掉的那一刻调用（carry.mjs）：listener(文件编号)，里面不能有等待
@@ -148,8 +154,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     return fn(...args);
   };
 
-  function reload(id, take) {
-    const loading = load(id, take);
+  function reload(id, take, owedOnly) {
+    const loading = load(id, take, owedOnly);
     loaded.set(id, loading);
     loading.catch(() => loaded.get(id) === loading && loaded.delete(id));
     return loading;
@@ -161,8 +167,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (closing) throw unavailable();
       if (!loaded.has(id)) reload(id);
       const loading = loaded.get(id);
-      const one = await loading;
-      if (loaded.get(id) === loading) {
+      const one = await loading.catch((error) => {
+        if (error !== SKIP_OWED) throw error;
+        return null;
+      });
+      if (one && loaded.get(id) === loading) {
         one.touch();
         return one;
       }
@@ -219,22 +228,27 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
+  async function cleanTemps(absolute, announced) {
+    const dir = dirname(absolute);
+    for (const entry of await readdir(dir).catch(() => [])) {
+      if (!isTempOf(entry, basename(absolute))) continue;
+      const temp = join(dir, entry);
+      const info = await stat(temp, { bigint: true }).catch(() => null);
+      if (!info?.isFile() || activeTemps.has(temp)) continue;
+      if (String(info.ino) === announced || Date.now() - Number(info.mtimeMs) > ORPHAN_TEMP_MS) await rm(temp, { force: true });
+    }
+  }
+
   // `take`：见 carryOn；接上了没有记在它的 done 上。
-  async function load(id, take) {
+  async function load(id, take, owedOnly) {
     const meta = await readMeta(state, id);
     await confine(meta);
     const absolute = join(meta.checkout, meta.path);
     const dir = dirname(absolute);
     const name = basename(absolute);
-    // 进程在写临时文件和改名之间退出留下的临时文件：原文件没被动过，删掉即可。只删名字完全是这个文件的临时文件格式、
-    // 而且超过 ORPHAN_TEMP_MS 没动过的（写临时文件到改名只要几毫秒；新的可能是别的进程正在写回）。别的文件一概不碰。
-    for (const entry of await readdir(dir).catch(() => [])) {
-      if (!isTempOf(entry, name)) continue;
-      const temp = join(dir, entry);
-      const info = await stat(temp).catch(() => null);
-      if (info?.isFile() && Date.now() - info.mtimeMs > ORPHAN_TEMP_MS) await rm(temp, { force: true });
-    }
     const format = formatOf(meta.path);
+    if (owedOnly && !format.derived) throw SKIP_OWED;
+    if (!format.derived) await cleanTemps(absolute);
     let { text, key } = await readWithKey(absolute, format.decode);
     // 文件和上次知道的不一样、版本记录里又有没写回的批：读到的可能是别人写了一半的，静下来再拿去恢复。
     if (format.partialReads && text !== null && sha256(text) !== meta.hash && await unwritten(id, format)) ({ text, key } = await readQuiet(absolute, format.decode));
@@ -244,8 +258,8 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     if (take) take.done = done;
     const one = new (format.derived ? Derived : Board)({ meta, format, absolute, dir, name, parsed, hash: sha256(text) });
     one.seenKey = key;
-    await one.recover(text);
-    if (meta.hash !== one.diskHash) await writeMeta(state, { ...meta, hash: one.diskHash });
+    if (await one.recover(text, parsed, owedOnly) === false) throw SKIP_OWED;
+    if (meta.hash !== one.diskHash && one.readOnly !== NEWER_PROBLEM) await writeMeta(state, { ...meta, hash: one.diskHash });
     one.watch();
     return one;
   }
@@ -278,6 +292,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.logSince = null; // 这本记录第一版记下的时刻：比它早记的版本号说的是另一本
       this.itemLog = new Map(); // 条目编号 → { firstVersion, startedAt, lastVersion }：版本记录里归属到每个条目的版本（版本记录读出来时建，之后随写入更新）
       this.operations = new Map(); // 操作编号 → 记下的回执（history.mjs 的 receiptOf），按先后；和 itemLog 一样随版本记录建、随写入更新
+      this.ledger = null; // 按步撤销的账（steps.mjs），和上面几样一样随版本记录建、随写入更新；格式没有 itemsOf 的没有
       this.checkpoint = 0; // 最近一份快照的版本号
       this.lastMark = null; // 最后一个记上了的写回标记 { hash, v }
       this.synced = null; // 最后一次确知磁盘正好是某一版：{ hash, v, after }（after：当时待记队列的最后一行）。和 lastMark 不一样就是标记还没记上
@@ -437,7 +452,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       this.writeIds = new Map([
         ...history.versions.filter((version) => version.writeId !== undefined).map((version) => [version.writeId, writtenBy(version.v, version.entries)]),
         ...history.idle.map(({ writeId, v, named }) => [writeId, { v, paths: named, named }]),
+        ...history.passed.map(({ writeId, version }) => [writeId, { v: version, paths: [], named: [] }]),
       ].sort(([, a], [, b]) => a.v - b.v).slice(-KEEP_WRITE_IDS));
+      this.ledger = this.format.itemsOf ? ledgerOf(history) : null;
     }
 
     noteWrite(writeId, lines, v = lines[0].v) {
@@ -989,6 +1006,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         this.logId ??= entry.b;
         this.logSince ??= entry.at;
       }
+      this.ledger?.follow(entries);
     }
 
     // 补记没记上的外部改动和冲突；还是写不进就留着。
@@ -1017,19 +1035,114 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     write(writes, options) {
       checkWrites(writes, this.format);
       if (!ACTORS.has(options?.actor)) throw new BufferError('invalid', 'actor 应为 person 或 agent');
+      if (options.fromPage && this.format.act) throw new BufferError('invalid', '这种文件不收 /write，人的改动走 /act');
       if (options.item !== undefined && options.item !== null && (typeof options.item !== 'string' || !options.item || options.item.length > 200)) throw new BufferError('invalid', 'item 应为 1～200 个字符的字符串');
       const { writeId } = options;
-      const apply = () => this.apply(writes, options);
+      const stack = this.stackOf(options);
+      const apply = () => this.apply(writes, { ...options, stack });
       const queued = () => (options.checkDisk ? this.settled(apply) : this.enqueue(apply));
       if (writeId === undefined || writeId === null) return queued();
       if (typeof writeId !== 'string' || !writeId || writeId.length > 128) throw new BufferError('invalid', 'writeId 应为 1～128 个字符的字符串');
-      // 重放（回执丢了，视图把同一批再发一次）：交回原来的结果，不再执行。还在执行的也等同一个结果。
-      // 只记成功的：被拒的批没有生效，重放时照常再核对一次。
+      return this.once(writeId, queued);
+    }
+
+    // 重放（回执丢了，视图把同一批再发一次）：交回原来的结果，不再执行。还在执行的也等同一个结果。
+    // 只记成功的：被拒的批没有生效，重放时照常再核对一次。
+    once(writeId, queued) {
       const kept = this.receipts.get(writeId);
       if (kept) return kept.stripped ? this.enqueue(() => this.rebuild(kept)) : kept.result;
       const result = queued();
       this.keepReceipt(writeId, result);
       return result;
+    }
+
+    // ---- 人的一步、撤销和重做（steps.mjs，docs/module-api.md 第 24 节） ----
+
+    // 这一批算进哪条撤销栈：只有人的算；没有账的格式带了也不理。
+    stackOf({ actor, stack = null }) {
+      return stack === null || actor !== 'person' || !this.format.itemsOf ? null : checkName(stack, 'stack');
+    }
+
+    steps(stack) {
+      return this.ledger && !this.problemOfSteps() ? this.ledger.top(stack) : { undo: null, redo: null };
+    }
+
+    // 现在不收人的动作的原因，没有为 null。
+    problemOfSteps() {
+      return this.readOnly ?? this.viewOnly ?? null;
+    }
+
+    async act({ session = null, origin = null, writeId, stack, src, action, ready }) {
+      if (!this.format.act) throw new BufferError('invalid', `${this.format.labels.file}不收这样的动作`);
+      this.assertKnownHistory?.();
+      if (typeof session !== 'string' || session === '') throw new BufferError('invalid', 'session 应为视图所在的会话编号');
+      if (typeof writeId !== 'string' || !writeId || writeId.length > 128) throw new BufferError('invalid', 'writeId 应为 1～128 个字符的字符串');
+      checkName(stack, 'stack');
+      if (origin !== null) checkName(origin, 'origin');
+      const request = { session, origin, writeId, stack, src };
+      const again = this.receipts.has(writeId);
+      const receipt = await this.once(writeId, async () => {
+        const seen = this.writeIds.has(writeId);
+        if (!seen) this.checkBase(src);
+        const { action: given = action, ...more } = (seen ? null : await ready?.(action)) ?? {};
+        return this.enqueue(async () => Object.assign(await this.step(given, request), { steps: this.steps(stack) }, more));
+      });
+      return again ? { ...receipt, steps: this.steps(stack) } : receipt; // 重交的：回执是原来那份，栈顶说现在的
+    }
+
+    // 人照着哪张底图做的：外面换过图，这一步就不算数了。
+    checkBase(src) {
+      if (this.format.baseOf(this.documents) !== src) throw new BufferError('stale', '图在外面换过，这一步没做', { current: this.version });
+    }
+
+    // 在队里做一个动作。次序：先认写入编号，再比底图，再照这一刻的文档算。
+    async step(action, { src, ...request }) {
+      const known = this.writeIds.get(request.writeId);
+      if (known) return this.replayWrite(known, []);
+      await this.admissible?.();
+      this.checkBase(src);
+      if (action.do === 'undo' || action.do === 'redo') return this.turnBack(action.do === 'redo', request);
+      return this.applyStep(this.format.act(action, this.persisted(this.documents)), request);
+    }
+
+    // 算好的几份（路径 → 新的样子，null 是去掉）照人的写入走一遍：同样的校验、规整、记录。
+    applyStep(next, request) {
+      return this.apply([...next].map(([path, data]) => (data === null ? { op: 'delete', path } : { op: 'set', path, data })), { actor: 'person', ...request });
+    }
+
+    // 退（重做）最上面一步。退得动的几项记成一批；一项都退不动的单记一行，栈照样往前走，不然就卡在那里了。
+    async turnBack(redo, request) {
+      const { stack } = request;
+      const store = blobStore(state, this.id);
+      const { step, next, skipped } = await this.ledger.back(stack, redo, this.persisted(this.documents), (value) => store.resolve(value));
+      const undone = { say: step?.say ?? null, skipped };
+      if (next.size > 0) {
+        try {
+          const before = this.version;
+          const receipt = await this.applyStep(next, { ...request, undoes: step.b, redo });
+          if (this.version !== before) return Object.assign(receipt, { undone: { done: true, ...undone } });
+        } catch (error) {
+          if (!NOT_FIT.has(error.code)) throw error; // 一时记不下来的照旧报错，栈不动，再按一次还在
+          undone.skipped = this.ledger.none(step, error.code === 'missing_pieces' ? '用到的图不在了，或者坏了' : error.message, skipped).skipped;
+        }
+      }
+      return Object.assign(await this.passStep(redo, step, request), { undone: { done: false, ...undone } });
+    }
+
+    // 没退成的一行。没有可退的也记：同一次按键断线重交时，认得出已经答过了，不会退掉后来的一步。
+    async passStep(redo, step, { session, stack, writeId }) {
+      const line = { type: PASSED, actor: 'person', session, stack, of: step?.b ?? null, redo, writeId, version: this.version };
+      const lines = [...this.unlogged, line];
+      try {
+        await this.record(lines, { advance: false });
+      } catch (error) {
+        throw new BufferError('log_failed', `版本记录写不进去，没有撤销：${error.message}`);
+      }
+      this.unlogged = [];
+      this.advance(lines);
+      this.noteWrite(writeId, [], this.version);
+      if (this.problem?.code === 'log_failed') this.setProblem(null);
+      return { epoch: this.epoch, seq: this.seq, documents: {}, hashes: {}, named: [], version: this.version };
     }
 
     keepReceipt(writeId, result) {
@@ -1121,9 +1234,10 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
 
     /**
      * `operation`：{ id, request（内容指纹）, notice?, proposal?, thread?, proposalSession?, inputs? }，记进这一批，凭 id 能查回；`check({ version, history })`：依据的判断，不成立时抛错；
-     * `guard`：按 agent 写入的规则核对软锁和规整（采纳方案的提交：记为人，内容是助手写的）。
+     * `guard`：按 agent 写入的规则核对软锁和规整（采纳方案的提交：记为人，内容是助手写的）；
+     * `stack`：算进人的哪条撤销栈，`undoes`、`redo`：这一批是把哪一批倒过来（steps.mjs）。没有账的格式不记。
      */
-    async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false, item = null, inferred = false, operation = null, check = null, guard = false, writeId = null }) {
+    async apply(writes, { actor, session = null, origin = null, restoredFrom = null, checkDisk = false, item = null, inferred = false, operation = null, check = null, guard = false, writeId = null, stack = null, undoes = null, redo = false }) {
       if (writeId !== null) {
         if (this.version === null) await this.ensureHistory().catch(() => {}); // 读不了就认不出，下面照常因记不下来而拒绝
         const known = this.writeIds.get(writeId);
@@ -1235,6 +1349,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         if (writeId !== null && versioned) lines = [{ ...lines[0], writeId }, ...lines.slice(1)];
         // 这几行没有 v（不成版本，版本记录读的时候跳过），第一行多带编号、那时的版本号、这一批点名写的路径。
         else if (idle) lines = [{ ...lines[0], writeId, unversioned: Math.max(this.version, ...this.unlogged.map((entry) => entry.v ?? 0)), named: writtenBy(0, entries).named }, ...lines.slice(1)];
+        if (stack !== null && versioned && this.ledger) lines = [{ ...lines[0], stack, ...(undoes === null ? {} : { undoes, ...(redo ? { redo } : {}) }) }, ...lines.slice(1)];
         recorded = [...this.unlogged, ...lines, ...note];
         await this.record(recorded, { advance: false });
         this.unlogged = [];
@@ -1616,13 +1731,17 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       else await this.markIfSynced(); // 文件已经和内存一致：之后被还原成旧的字节时，载入不会把这批当成没写回的
     }
 
+    checkRestoreVersion(history, version) {
+      checkVersion(history, version);
+    }
+
     /**
      * 恢复到版本 `version`：和现在不一样的文档（给了 `paths` 就只看这些）作为一批改动写进来，记为调用者，行上带 restoredFrom。
      * 现在锁着的文档跳过（回答多一个 skippedLocked：被跳过的元素编号，没有就没有这个键）。
      * 给了 `current`（调用者看到的最新版本）而文件之后又变过，就以 conflict 拒绝。核对、算差异、写入在队里一次做完；
      * 核对前先以磁盘为准合并外部改动（syncDisk）。
      */
-    restore({ version, current, paths, actor, session = null }) {
+    restore({ version, current, paths, actor, session = null, stack = null }) {
       if (!ACTORS.has(actor)) throw new BufferError('invalid', 'actor 应为 person 或 agent');
       if (paths !== undefined && (!Array.isArray(paths) || !paths.every((path) => typeof path === 'string' && this.format.isPersisted(path)))) {
         throw new BufferError('invalid', `paths 应为 ${this.format.labels.persistedPaths} 的数组`);
@@ -1637,7 +1756,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
           if (current !== this.version) throw new BufferError('conflict', `${this.format.labels.file}在版本 ${current} 之后又变过，现在是版本 ${this.version}，没有恢复`, { current: this.version });
         }
         const history = await readHistory(state, this.id, this.format);
-        checkVersion(history, version);
+        this.checkRestoreVersion(history, version);
         const target = await stateAt(state, this.id, version, history);
         const now = this.persisted(this.documents);
         let writes = changedPaths(now, target)
@@ -1679,7 +1798,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         // 与锁无关、本来就恢复不了的写入（规整会丢掉，如缺端点的箭头）还在时不提前返回：照旧交给严格规整，以 invalid 拒绝。
         const unchanged = writes.length > 0 && this.droppedWrites(writes).length === 0 && changedPaths(now, this.persisted(this.simulate(writes).after)).length === 0;
         if (writes.length === 0 || unchanged) return { version: null, changed: [], ...left };
-        await this.apply(writes, { actor, session, restoredFrom: version });
+        await this.apply(writes, { actor, session, restoredFrom: version, stack: this.stackOf({ actor, stack }) });
         // 写了但规整后和原来一样的（同上的贴纸）不算改了的。
         const changed = writes.map((write) => write.path).filter((path) => !isDeepStrictEqual(now.get(path) ?? null, this.documents.get(path) ?? null));
         return { version: this.version, changed, ...left };
@@ -1743,14 +1862,16 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
-  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id), identityOf, sameFile, statKey, documentHash, ...derived });
+  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id) || originalUses.has(id), identityOf, sameFile, statKey, documentHash, cleanTemps, ...derived });
 
   /**
    * 校验、登记并载入一个文件（`only`：只收这个格式；`within`：要还在这个工作目录里，见 locateFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
    * 视图启动是 /open 再 /snapshot，这样第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）。/snapshot 本身每次请求都要，不在每次读时核对。
    */
   const open = live(async ({ session, path, only, within }) => {
-    const meta = await registerFile(host, state, { session, path, only, within });
+    const meta = await registerFile(host, state, { session, path, only, within }, {
+      keep: ({ id, path }) => readHistory(state, id, formatOf(path)).then(newerProblem, () => true),
+    });
     const one = await board(meta.id);
     await one.settled(() => one.verifyDisk());
     const { seat: _seat, ...known } = one.meta; // 只给模块自己认目录用
@@ -1777,14 +1898,60 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (checkDisk) await one.settled(() => one.verifyDisk());
       return one.snapshot();
     }),
+    /** 优先用已保存的原料。只看当前文件时，前后核对身份，换过就重新做。 */
+    original: live(async (id, src, run) => {
+      const meta = await readMeta(state, id);
+      const absolute = join(meta.checkout, meta.path);
+      originalUses.set(id, (originalUses.get(id) ?? 0) + 1);
+      try {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const held = await matter.hold(id, src);
+          if (held) return await run(held.path);
+          await confine(meta);
+          const before = await stampOf(absolute);
+          if (before === null) throw new BufferError('bad_file', '原料不在了，或者坏了');
+          let value;
+          try {
+            const hash = await hashOf(absolute);
+            if (await stampOf(absolute) !== before) continue;
+            if (hash !== src) {
+              if (attempt > 0) throw new BufferError('conflict', '外面正在换图，这一次没接住');
+              throw new BufferError('bad_file', '原料和编号对不上');
+            }
+            value = await run(absolute);
+          } catch (error) {
+            if (await stampOf(absolute) !== before) continue;
+            throw error;
+          }
+          if (await stampOf(absolute) === before) return value;
+        }
+        throw new BufferError('conflict', '外面正在换图，这一次没接住');
+      } finally {
+        const left = originalUses.get(id) - 1;
+        if (left) originalUses.set(id, left);
+        else originalUses.delete(id);
+      }
+    }),
     /** 现在的一个文档，没有为 undefined。 */
     document: live(async (id, path) => (await board(id)).documents.get(path)),
-    /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred?, operation?, check?, guard? }（后三个见 apply）。writeId 重复时不再执行：交回原来的回执，重启过的回现在的样子并带 recorded（replayWrite）。 */
-    write: live(async (id, writes, options) => (await board(id)).write(writes, options)),
+    /** `options`：{ actor: 'person' | 'agent', session?, origin?, writeId?, item?, inferred?, operation?, check?, guard?, fromPage? }（operation、check、guard 见 apply；fromPage：页面经 /write 交来的，收动作的格式不收）。writeId 重复时不再执行：交回原来的回执，重启过的回现在的样子并带 recorded（replayWrite）。 */
+    write: live(async (id, writes, options) => {
+      const one = await board(id);
+      const receipt = await one.write(writes, options);
+      if (one.format.derived && options.waitForLanding === false) waitingForLanding.set(receipt, one);
+      return receipt;
+    }),
+    // 批注归属落账以后，调用方在批注队列外等。
+    async waitForLanding(id, receipt) {
+      const one = waitingForLanding.get(receipt);
+      if (one?.id !== id) return receipt;
+      return one.told(receipt, receipt.version, Boolean(closing));
+    },
     /** 受理过的操作编号记下的回执，没有为 null。排在这个文件已有的改动之后读。读不了版本记录抛 log_failed。 */
     operation: live(async (id, operationId) => {
       const one = await board(id);
       return one.enqueue(async () => {
+        one.assertKnownHistory?.();
         await one.requireHistory();
         return one.operations.get(operationId) ?? null;
       });
@@ -1827,6 +1994,13 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      * 回答 { version（新版本号，什么都没变为 null）, changed（写了的路径） }；白板在 current 之后变过抛 conflict（带 current）。
      */
     restore: live(async (id, options) => (await board(id)).restore(options)),
+    /**
+     * 人的一个动作（docs/module-api.md 第 24 节）：{ session, origin, writeId, stack, src, action（{ do, … }）, ready? }。回答 write 那样的回执，多 `steps`；
+     * 撤销、重做多 `undone`。`ready(action)`：排队之前先做的慢活（转图），回答 { action, …并进回执的 }；重交的不再做。
+     */
+    act: live(async (id, request) => (await board(id)).act(request)),
+    /** 一条栈现在能退什么、能重做什么：{ undo: { say } | null, redo: { say } | null }。只能看的两个都是 null。 */
+    steps: live(async (id, stack) => (await board(id)).steps(checkName(stack, 'stack'))),
     /** 订阅事件。`client`：{ send(event), end() }。回答取消订阅的函数。 */
     connect: live(async (id, position, client) => (await board(id)).connect(position, client)),
     /**
@@ -1845,7 +2019,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      * 产品代码里没有调用它的地方（测试和测试台在用）。
      */
     flush: live(async (id) => {
-      const one = await loaded.get(id);
+      const one = await loaded.get(id)?.catch((error) => {
+        if (error !== SKIP_OWED) throw error;
+      });
       await one?.flush();
     }),
     /**
@@ -1853,21 +2029,20 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
      * 换过了、没了、认不准的不动，欠账的标记留着，等人打开时照外面换了办。
      */
     settleOwed: live(async () => {
-      for (const id of await owedIds(state)) {
+      await Promise.all((await owedIds(state)).map(async (id) => {
         try {
-          const meta = await readMeta(state, id);
-          const format = formatOf(meta.path);
-          if (!format.derived || loaded.has(id)) continue;
-          await confine(meta);
-          const path = join(meta.checkout, meta.path);
-          const { text } = await readWithKey(path, format.decode);
-          const hash = text === null ? null : sha256(text);
-          if (hash === null || lastHeld(await readHistory(state, id, format), hash, identityOf(await stat(path, { bigint: true })), sameFile).hash !== hash) continue;
-          await (await board(id)).flush();
+          if (closing || loaded.has(id)) return;
+          const one = await reload(id, undefined, true);
+          try {
+            await one.flush();
+          } finally {
+            if (!one.closed) one.touch(); // 没人打开它：和平常一样，空闲了就放掉
+          }
         } catch (error) {
+          if (error === SKIP_OWED || error.code === 'not_found') return;
           console.warn(`欠着的一份没补上（${id}）：${error.message}`);
         }
-      }
+      }));
     }),
     /**
      * 别的检出里有没有能接过来的批注和版本：{ from（哪一份的编号）, threads, versions }（各有几条），没有为 null。能自动接的在载入时已经接了，这里是等人点的
