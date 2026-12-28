@@ -24,18 +24,28 @@ function callerTurn(ctx) {
   return typeof turn === 'string' && turn ? turn : null;
 }
 
-const within = (promise, ms) => {
+/** 最多等 `ms` 毫秒；`signal` 到点了也不等了。 */
+const within = (promise, ms, signal) => {
   let timer;
-  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${ms / 1000} 秒没有回音`)), ms); });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+  let stop;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${ms / 1000} 秒没有回音`)), ms);
+    stop = () => reject(new Error('等到点了，没有回音'));
+    if (signal?.aborted) stop();
+    else signal?.addEventListener('abort', stop, { once: true });
+  });
+  return Promise.race([promise, late]).finally(() => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  });
 };
 
 /** `answerMs`：叫会话的每一问最多等多久。 */
 export function createCodaHost(coda, { answerMs = 5000 } = {}) {
   /** 会话能起的流程里我们自己那一条的记录编号；没有是 null。同名的别的流程不认。 */
-  async function flowOf(session) {
+  async function flowOf(session, signal) {
     if (typeof coda.query !== 'function' || typeof coda.call !== 'function') return null;
-    const listing = await within(coda.query({ kind: THREAD, id: session }, 'workflows', {}), answerMs);
+    const listing = await within(coda.query({ kind: THREAD, id: session }, 'workflows', {}), answerMs, signal);
     const ours = (Array.isArray(listing?.workflows) ? listing.workflows : []).find((one) => one?.spec?.plugin === coda.plugin.id && one.spec.workflow === START_WORKFLOW);
     return typeof ours?.id === 'string' && ours.id ? ours.id : null;
   }
@@ -63,16 +73,17 @@ export function createCodaHost(coda, { answerMs = 5000 } = {}) {
     },
     tell: (session, text) => coda.tell(session, text),
     wakes: (session) => flowOf(session).then((flow) => flow !== null, () => false),
-    async start(session, text, { id }) {
+    async start(session, text, { id, signal }) {
       let flow;
       try {
-        flow = await flowOf(session);
+        flow = await flowOf(session, signal);
       } catch (error) {
         return { result: 'refused', message: error?.message };
       }
       if (flow === null) return { result: 'refused', message: '没有能叫它的流程' };
+      if (signal?.aborted) return { result: 'refused', message: '还没叫就到点了' };
       try {
-        const answer = await within(coda.call({ kind: WORKFLOW, id: flow }, 'run', { session, message: text }, { id, timeout: answerMs }), answerMs + 500);
+        const answer = await within(coda.call({ kind: WORKFLOW, id: flow }, 'run', { session, message: text }, { id, timeout: answerMs }), answerMs + 500, signal);
         return typeof answer?.run === 'string' ? { result: 'started' } : { result: 'unknown', message: '回答里没有运行编号' };
       } catch (error) {
         const { code, effects, message } = error ?? {};

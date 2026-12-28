@@ -40,6 +40,9 @@ export function fileFacts(mayEdit?: Watched<boolean>): Watched<FileFacts> & { st
   };
 }
 
+/** 点下去自己有事做的：点「别处」会怎样（出来、收起、回到原文）的，都不把点在它们上面算进去。 */
+export const PRESSABLE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"]';
+
 /** 是不是 iPhone 的摆法：看宿主说的平台，不看宽度；没有宿主说（单独打开页面）时看是不是手指。 */
 export function touchLayout(): boolean {
   const platform = (window as unknown as { coda?: { platform?: string } }).coda?.platform;

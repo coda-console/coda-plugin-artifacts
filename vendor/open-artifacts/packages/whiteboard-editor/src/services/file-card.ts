@@ -8,11 +8,12 @@
  */
 import { followLink } from '@openartifactsai/protocol';
 import { linkFolder } from '@openartifactsai/editor-kit';
-import { createDesk, createNear, createPace, drawsOf, lateFigures, type Desk, type Draw, type Near, type Place } from '@openartifactsai/editor-kit/face';
+import { createDesk, createNear, createPace, drawsOf, lateFigures, RUNS, type Desk, type Draw, type Near, type Place } from '@openartifactsai/editor-kit/face';
+import { canRunAgain, type NotRunning } from '@openartifactsai/editor-kit/frame';
 import { pageClock } from '@openartifactsai/editor-kit/frame/start';
 import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 import { boardPressed, surfaceRef } from '../canvas/surface.ts';
-import { enterEmbed } from '../elements/embed-control.ts';
+import { boardHasKeyboard, embedIsLive, embedStopFor, enterEmbed, runEmbedAgain, useEmbedStops } from '../elements/embed-control.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
 import { useShownBoard } from '../state/shown-board.ts';
@@ -36,6 +37,12 @@ export function canLookInside(element: BoardElement): boolean {
   if (element.type !== 'link') return false;
   const place = placeOf(element.href);
   return place !== undefined && maybeSession()?.faces?.sees(place.path) === true;
+}
+
+/** Whether the file there is one that runs on the board (a page), by its name. */
+export function runsHere({ path }: Place): boolean {
+  const format = maybeSession()?.faces?.formatOf(path);
+  return format !== undefined && RUNS.has(format);
 }
 
 interface Board {
@@ -111,22 +118,86 @@ export function resetFileCards(): void {
   board?.slots.close();
   board?.figures.end();
   board = null;
+  insides.clear();
+  giveUp();
   useSlots.setState({ slots: new Set() });
 }
 
 /** Runs the page of a card, in the place of the one longest left alone when no more may run. */
 export function runCard(id: ElementId): void {
+  if (wanted?.id !== id) giveUp();
   board?.slots.run(id);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Going into a page                                                        */
+/* ------------------------------------------------------------------------ */
+
+/** What is in a page's card now. `key`: its contents, `undefined` while its look is on its way; `how`: how running it went. */
+export interface Inside {
+  key?: string;
+  how?: 'up' | NotRunning;
+}
+/** The cards there is something to go into, as they tell it themselves ({@link cardInside}). */
+const insides = new Map<ElementId, Inside>();
+
+/** The one card a person asked to go into before its page was up. One at a time: this is where every such ask is kept. */
+let wanted: { id: ElementId; stop: () => void } | null = null;
+
+function giveUp(): void {
+  wanted?.stop();
+  wanted = null;
+}
+
+/** Keeps that `id` is to be gone into once it is up, until the person turns to something else. */
+function want(id: ElementId): void {
+  giveUp();
+  const stop = useSelection.subscribe(({ ids, editing }) => {
+    if (editing !== null || ids.length !== 1 || ids[0] !== id) giveUp();
+  });
+  wanted = { id, stop };
+}
+
+/** Whether the page may still come up by itself. The rest wait for the person (`held`), or never run here. */
+const mayComeUp = ({ how }: Inside): boolean => how !== 'held' && how !== 'update' && how !== 'no';
+
 /**
- * A double click or Enter on a big card: a page is gone into to use it (and set running first, if it was not). `false`
- * when there is nothing here to go into (not a page, or one that hung last time): then its link opens.
+ * A card tells what is in it now; `null`: nothing to go into. The card wanted goes on from here: set running when it can
+ * be, handed the keyboard when it is up. Only if the person is still there, though: the card selected alone and the
+ * keyboard on the board; they may have begun to write elsewhere. What cannot be gone into is let go, and its link does
+ * not open now either: that would come long after the press.
+ */
+export function cardInside(id: ElementId, now: Inside | null): void {
+  if (now === null) insides.delete(id);
+  else insides.set(id, now);
+  if (wanted?.id !== id) return;
+  if (now?.how === 'up') {
+    giveUp();
+    if (embedIsLive(id) && boardHasKeyboard()) enterEmbed(id);
+  } else if (now === null || !mayComeUp(now) || board?.slots.refused(id)) giveUp();
+  else if (now.key !== undefined) board?.slots.run(id);
+}
+
+/**
+ * A double click or Enter on a big card. A page is gone into to use it: at once when it is up, else once it is (its look
+ * may still be on its way). One stopped for taking the keyboard runs again. `false` when there is nothing here to go into
+ * (not a page, one that hung last time, one that cannot run here): then its link opens.
  */
 export function enterCard(id: ElementId): boolean {
-  if (enterEmbed(id)) return true;
-  if (!board?.slots.has(id) || board.slots.refused(id)) return false;
+  giveUp();
+  const now = insides.get(id);
+  if (!now) return false;
+  if (now.how === 'up') return enterEmbed(id);
+  if (now.key !== undefined && board?.slots.refused(id)) {
+    const stopped = embedStopFor(useEmbedStops.getState().stops, id, now.key);
+    if (stopped === undefined || !canRunAgain(stopped)) return false;
+    runEmbedAgain(id);
+    runCard(id);
+    return true;
+  }
+  if (!mayComeUp(now)) return false;
   useSelection.getState().select([id]);
-  runCard(id);
+  want(id);
+  if (now.key !== undefined) board?.slots.run(id);
   return true;
 }

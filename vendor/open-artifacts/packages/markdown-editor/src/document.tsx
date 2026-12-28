@@ -292,19 +292,21 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     if (tree) format = formatAt(spotIn(state, tree));
     return format;
   };
-  const copy = (): string => {
-    const drawn = mode === 'preview' && chosen && (document.getSelection()?.isCollapsed ?? true);
+  /** 写完了才说：一次只说一句。 */
+  const copy = async (): Promise<string> => {
+    const selection = document.getSelection();
     // 点中的是图上的一格：没有选中的字，抄它在源码里的那几个字。
-    if (drawn) {
-      void writeClipboardText(view.state.sliceDoc(chosen!.from, chosen!.to)).catch(() => toast.add({ title: '没能复制，请用系统的复制' }));
+    const cell = mode === 'preview' && chosen && (selection?.isCollapsed ?? true);
+    // 浏览器自己的复制要趁人点的这一下，前面不能等别的。
+    if (!cell && document.execCommand('copy')) return '已复制';
+    try {
+      await writeClipboardText(cell ? view.state.sliceDoc(chosen!.from, chosen!.to) : String(selection ?? ''));
       return '已复制';
+    } catch {
+      return '没能复制，请用系统的复制';
     }
-    const words = String(document.getSelection() ?? '');
-    if (document.execCommand('copy')) return '已复制';
-    void navigator.clipboard?.writeText(words);
-    return navigator.clipboard ? '已复制' : '没能复制，请用系统的复制';
   };
-  const send = (wish: Wish): string | null => {
+  const send = (wish: Wish): string | null | Promise<string> => {
     if (away()) return null;
     switch (wish.do) {
       case 'view':

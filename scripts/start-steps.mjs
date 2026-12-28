@@ -7,6 +7,7 @@
 //   away()             气泡、列表收起来
 //   ask(file)          助手在第 0 处问一句、给两个现成答法，回答 point 工具的回答
 //   write(file, item)  助手带着条目编号改第 1 处
+//   reopen(file, id)   人把关掉的这一条重新打开
 //   ev、click(选择器, 字)、shot、until、sleep、artifact(操作, 入参)、queue(文件, 动作, 入参)、starts（start-rig.mjs）、SESSION
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -23,6 +24,7 @@ const CARD = `(() => {
     choices: ${DEEP}('[data-comment-choice]').map((node) => ({ text: node.textContent, off: node.disabled })), note: ${DEEP}('.cds-talk-choices-note').map((node) => node.innerText).join(),
   };
 })()`;
+const TOP = `(() => { const box = ${DEEP}('.ca-chrome .cc-problem')[0]; return box?.querySelector('.cc-what')?.textContent ?? ''; })()`;
 const TOAST = `${DEEP}('[data-toast]').map((node) => node.innerText).join('\\n')`;
 
 /** 逐帧记着：气泡那一行的每个节点先后写过什么，弹过哪些提示。 */
@@ -54,6 +56,11 @@ export function startSteps(a) {
   const seen = (what, holds) => until(what, async () => { const now = await card(); return holds(now) && now; })
     .catch(async (error) => { throw new Error(`${error.message}；气泡现在是 ${JSON.stringify(await card())}`); });
   const line = (words, button = '') => seen(`那一行写「${words}」`, (now) => now.line === words && now.button === button);
+  /** 左上名字旁的那一句；没有是空的。 */
+  const topLeft = (words) => {
+    let now;
+    return until(`左上写「${words}」`, async () => (now = await a.ev(TOP)) === words).catch((error) => { throw new Error(`${error.message}；现在是「${now}」`); });
+  };
   const threads = async (file) => (await a.artifact('threads', { file, status: 'all' })).threads;
   /** 在第 n 处说一句、按 ↑：回答新的那条的编号。 */
   const say = async (file, n, words) => {
@@ -158,13 +165,28 @@ export function startSteps(a) {
       equal(counts(), { calls: 1, taken: 0, told: 2 }, '后端不收时应该叫一次、留一次话');
       await a.shot('后端不让');
     }),
-    step('start-silent', '一直没有回音：同一个编号、一样的字再叫两次，还说不准就停；写「没交出去，先记下了」，点「再试一次」还是那一份', async (file, counts) => {
-      world.answers = () => 'lost';
+    step('start-silent', '一直没有回音：等着时写「正在交给它…」；同一个编号、一样的字再叫两次，还说不准就停，气泡和左上都写「没听到回音，先记下了」，弹的标题是「没听到回音」；关掉了左上不再数；点「再试一次」还是那一份', async (file, counts) => {
+      let answer;
+      world.answers = () => new Promise((resolve) => { answer = () => resolve('lost'); });
       const id = await say(file, 0, '没回音时说的');
       await a.card(id);
-      await line('没交出去，先记下了', '再试一次');
+      await line('正在交给它…');
+      await a.shot('等着');
+      world.answers = () => 'lost';
+      answer();
+      await line('没听到回音，先记下了', '再试一次');
+      await topLeft('没听到回音，先记下了');
       equal(counts(), { calls: 3, taken: 1, told: 0 }, '应该叫三次、不留话');
+      const toast = await a.ev(TOAST);
+      must(toast.startsWith('没听到回音') && toast.includes('它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。') && !toast.includes('没有交给'), '弹的那句不对', toast);
       await a.shot('没有回音');
+      await a.artifact('resolve', { file, thread: id });
+      await topLeft('');
+      await a.shot('关掉了');
+      must(counts().calls === 3, '关掉以后又叫了', counts());
+      await a.reopen(file, id);
+      await topLeft('没听到回音，先记下了');
+      await a.card(id);
       world.answers = () => 'ok';
       await a.click('[data-comment-card] [data-comment-status] button');
       await line('交给它了');
@@ -229,6 +251,7 @@ export async function startBoardChecks(h) {
     ask: (file) => h.tool('point', { file, at: ['n0'], say: '这一张还要留着吗？', choices: ['留着', '删掉'] }),
     write: (file, item) => h.tool('write', { file, item, writes: [{ op: 'update', path: 'elements/n1', patch: { text: '不该写进去的' } }] }),
     queue: (_file, action, body) => h.files(`files/${fileId}/queue/${action}`, body),
+    reopen: (_file, id) => h.files(`files/${fileId}/comments/resolve`, { thread: id, resolved: false, session: h.SESSION }),
   };
   for (const [id, title, run] of startSteps(a)) await h.step(id, title, run);
   // 后面的步骤接着用示例白板。

@@ -100,7 +100,7 @@ const ACTS = {
   remove: (one) => one.remove('t1'),
   send: (one) => one.sendToAgent('t1'),
 };
-const DOUBT = { create: /不确定记下没有/, reply: /不确定记下没有/, send: /不确定送到没有/ };
+const DOUBT = { create: /不确定记下没有/, reply: /不确定记下没有/, send: /^它可能已经收到了/ };
 for (const [name, go] of Object.entries(ACTS)) {
   test(`${name}：没有回答就到时限放开，说不确定，清单重取一遍；模块说了不行的照原话`, async (t) => {
     const one = page(t, { [name]: () => 'hang' });
@@ -124,7 +124,7 @@ test('全部发给助手：放进去时没有回答是没送，交出时没有�
   assert.equal(one.count('handout'), 0);
   one.all.add = () => ({ rev: 2, queue: [] });
   const before = one.count('queue');
-  await assert.rejects(send(), { code: 'unavailable', message: /不确定送到没有/ });
+  await assert.rejects(send(), { code: 'unavailable', message: /^它可能已经收到了/, noEcho: true });
   await waitFor(() => one.count('queue') === before + 2, '点的时候取一次，不确定了再取一次');
   one.all.handout = () => Response.json({ error: { code: 'unavailable', message: '没送到会话：会话已归档' } }, { status: 503 });
   await assert.rejects(send(), { message: '这个会话归档了，换一个。' });

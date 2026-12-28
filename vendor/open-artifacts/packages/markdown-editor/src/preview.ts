@@ -7,25 +7,15 @@
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import { drawPaper, type Block } from '@openartifactsai/editor-kit/paper';
 import { createFigures } from '@openartifactsai/editor-kit/paper/figures';
-import { fragmentLine, fragmentSlug, headingIds } from '@openartifactsai/protocol/link-target';
+import { placeOf } from '@openartifactsai/editor-kit/paper/headings';
 import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import type { ChangeDesc } from '@codemirror/state';
 import { blockMark, type BlockMark } from './block-mark.ts';
 import { placesOf } from './find.ts';
 import { FOUND_AT, railIn, type Box, type Sheet, type Where } from './sheet.ts';
 
-/** `#…` 指的那一处在正文第几行（从 1 起）：`#L12` 是第 12 行，别的按标题找；没有回答 undefined。 */
-export function lineOfPlace(text: string, place: string): number | undefined {
-  const line = fragmentLine(place);
-  if (line !== undefined) return line <= text.split('\n').length ? line : undefined;
-  const slug = fragmentSlug(place);
-  if (slug === '') return undefined;
-  const { fragment, blocks } = drawPaper(text);
-  const headings = [...fragment.querySelectorAll('h1, h2, h3, h4, h5, h6')];
-  const at = headingIds(headings.map((heading) => heading.textContent ?? '')).indexOf(slug);
-  const block = at < 0 ? undefined : blocks.findLast((one) => one.element.contains(headings[at]!));
-  return block && text.slice(0, block.from).split('\n').length;
-}
+/** `#…` 指的那一处在正文第几行（从 1 起）；没有回答 undefined。白板上的文档卡问的是同一个函数。 */
+export const lineOfPlace = (text: string, place: string): number | undefined => placeOf(text, place)?.line;
 
 /** 一块里的字：画出来的每个文本节点从第几个字起，和源码那一段怎么对。 */
 export interface Words {
@@ -161,6 +151,15 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
     follows: follow.same,
     reflow,
     starts,
+    spot: (range) => toPage(range)?.getBoundingClientRect() ?? null,
+    swapping({ element }) {
+      const selection = document.getSelection();
+      const pre = element.querySelector('pre')!;
+      if (!onPick || !selection || selection.isCollapsed || !pre.contains(selection.anchorNode) || !pre.contains(selection.focusNode)) return;
+      const range = toSource(selection.getRangeAt(0));
+      selection.removeAllRanges();
+      pick(range);
+    },
   });
 
   const wordsOf = (block: Block): Words => {
@@ -256,10 +255,10 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
     return { text, nodes };
   };
   let places: Range[] = [];
-  /** 找到的这一处在图里的话，是源码的哪一段。 */
+  /** 找到的这一处在写成图的那一段里的话，是源码的哪一段。图还没画好也算：画好了才描得上圈。 */
   const inFigure = (place: Range): TextRange | null => {
     const block = drawnBlocks.find((one) => one.element.contains(place.startContainer));
-    if (!block || !figures.box(block)) return null;
+    if (!block) return null;
     const { nodes } = wordsOf(block);
     const at = (node: Node, offset: number): number => (nodes.find((one) => one.node === node)?.at ?? 0) + offset;
     return block.fence!.range(at(place.startContainer, place.startOffset), at(place.endContainer, place.endOffset)) ?? block;
@@ -482,8 +481,9 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
       const frame = holder.closest('.md-table, pre');
       const inside = frame?.getBoundingClientRect();
       const { left, right } = place.getBoundingClientRect();
-      if (!spot && frame && inside && (left < inside.left || right > inside.right)) frame.scrollLeft += left - inside.left - inside.width * FOUND_AT;
-      const { top, bottom } = (spot && figures.box(spot)) ?? place.getBoundingClientRect();
+      const inDrawn = spot && figures.box(spot);
+      if (!inDrawn && frame && inside && (left < inside.left || right > inside.right)) frame.scrollLeft += left - inside.left - inside.width * FOUND_AT;
+      const { top, bottom } = inDrawn ?? place.getBoundingClientRect();
       if (top < sight.top || bottom > sight.bottom) scroller.scrollTop += top - (sight.top + (sight.bottom - sight.top) * FOUND_AT);
     },
     sight(y) {

@@ -8,8 +8,11 @@ import { ledgerOf, post } from './queue.mjs';
 
 const lib = await loadLib();
 
-/** `waits`：再叫之前每次说要等多久（不真等）。`sessions`：会话记录，默认 s1～s3 都没归档。 */
-export async function startable(t, { answers, listing, sessions, tell, renamed, answerMs = 40 } = {}) {
+/**
+ * `waits`：再叫之前每次说要等多久（不真等；`pause` 给了用它的，null 是真等）。`sessions`：会话记录，默认 s1～s3 都没归档。
+ * `limit()`：一次交出到点的信号，默认一直不到点；null 是产品自己的钟。
+ */
+export async function startable(t, { answers, listing, sessions, tell, renamed, answerMs = 40, pause, limit = () => new AbortController().signal } = {}) {
   const world = platform({ answers, listing });
   const waits = [];
   // 每个进程一份：停了的那个再也叫不出去、等不醒，免得它在重启以后还接着往下做。
@@ -20,7 +23,8 @@ export async function startable(t, { answers, listing, sessions, tell, renamed, 
     return {
       tell: async (...args) => (one.stopped ? new Promise(() => {}) : tell ? tell(...args) : { told: true }),
       platform: { query: (...args) => (one.stopped ? new Promise(() => {}) : world.query(...args)), call: (...args) => (one.stopped ? new Promise(() => {}) : world.call(...args)) },
-      pause: (ms) => {
+      limit,
+      pause: pause !== undefined ? pause : (ms) => {
         waits.push(ms);
         return new Promise((resolve) => { setImmediate(() => one.stopped || resolve()); });
       },
@@ -34,7 +38,16 @@ export async function startable(t, { answers, listing, sessions, tell, renamed, 
     // 从停的那一刻的盘接着走：停掉的那个手上还有没做完的，只会写到旧的那份里。
     const last = all.at(-1);
     const state = `${env.state}-${all.length}`;
-    await cp(last.state, state, { recursive: true, filter: (name) => !name.endsWith('.tmp') });
+    // 拷着的时候它正好删掉一个文件（交到了的信），重拷一遍。
+    for (let left = 20; ; left -= 1) {
+      try {
+        await cp(last.state, state, { recursive: true, filter: (name) => !name.endsWith('.tmp') });
+        break;
+      } catch (error) {
+        if (error.code !== 'ENOENT' || left === 0) throw error;
+        await rm(state, { recursive: true, force: true });
+      }
+    }
     last.letters = last.mock.told.slice(); // 停了以后的不算
     const next = await startEnv({ lib, workspace: env.workspace, state, threads: Object.fromEntries(['s1', 's2', 's3'].map((id) => [id, workspaceOf(env.workspace)])), sessions, answerMs, renamed, ...process() });
     all.push(next);

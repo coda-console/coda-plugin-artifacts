@@ -25,7 +25,7 @@ import { rewrap } from '../errors.mjs';
 import { createLink } from '../link.mjs';
 import { createNumbers } from '../numbers.mjs';
 import { call, orUnsure } from '../service.mjs';
-import { ACT_LIMIT_MS, UNSURE_SENT, connectComments } from './comments.mjs';
+import { ACT_LIMIT_MS, connectComments } from './comments.mjs';
 import { connectDb } from './db.mjs';
 import { connectFocus } from './focus.mjs';
 import { connectFrames, connectStarts } from './frames.mjs';
@@ -91,6 +91,9 @@ export async function connectFile({ id, path, session, target, recipients, signa
   signal.addEventListener('abort', history.close, { once: true });
   return { comments, history, focus, db, ...own };
 }
+
+/** 提问没听到准话时说的。 */
+const UNSURE_SENT = '没有回答，不确定送到没有。可以再点一次。';
 
 // 向助手提问：`what` 是 { request } 或 { delivery }，和收件人一起认是不是同一次。
 const askTo = ({ id, session, to, signal, limit = ACT_LIMIT_MS, numbers = createNumbers() }, what) =>

@@ -14,12 +14,12 @@
 // 这一栏总有「关闭」：关掉后，下面「连不上…了」的按钮照常能点。
 // 发给哪个会话：只列检出目录和这个文件一样的会话（boards 服务的 /sessions），默认是这一页的会话。清单和选中的在 recipients.mjs，
 // 由编辑器里的批注界面来画；视图重新可见时重新取一次。没刷新（请求失败、模块回答 listed: false、过了上限）时留着上一次的，提示条写明原因。
-// 送达状态：没送到的在左上名字旁写「没送到 N 条」，能重试；逐条的情况在批注里。
+// 送达状态：没送到的在左上名字旁写「没送到 N 条」（全是没听到回音的写「没听到回音，先记下了」），能重试；逐条的情况在批注里。
 // 文件不在了（status 的 missing）、或模块不认这个文件了、事件流不再重连（db.mjs 的 gone）：栏下写明原因，给「重新打开」和「换一个文件」。
 import { createCarry } from './carry.mjs';
 import { createForget } from './forget.mjs';
 import { said } from './errors.mjs';
-import { deliveryRows } from './delivery-state.mjs';
+import { deliveryRows, unsentLine } from './delivery-state.mjs';
 import { formatFor } from './formats/index.mjs';
 import { entryOf, reloader, switcher } from './reload.mjs';
 import { call } from './service.mjs';
@@ -313,9 +313,9 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
   }
   function takeDeliveries(answer) {
     const rows = answer ? deliveryRows(answer, { sessions: recipients.sessions() }) : [];
-    const unsent = rows.filter((row) => row.retry);
+    const unsent = unsentLine(rows);
     if (!answer) failed = { text: '送达状态取不到', retry: deliveries.refresh };
-    else failed = unsent.length ? { text: `没送到 ${unsent.length} 条`, retry: () => { for (const row of unsent) resend(row); } } : null;
+    else failed = unsent && { text: unsent.text, retry: () => { for (const row of unsent.rows) resend(row); } };
     publish();
   }
   window.addEventListener('openartifacts:sync', (event) => {

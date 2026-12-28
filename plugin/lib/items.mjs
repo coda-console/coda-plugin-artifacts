@@ -167,6 +167,8 @@ export function mayDo(_action, _who, _target) {
   return true;
 }
 
+/** 这一句现在的字是什么时候写下的：改过的照改的那一刻。没回音的那封后来认了收到，带的是改之前的字，现在的字不算交过。 */
+const saidAt = (said) => said.editedAt ?? said.at;
 /**
  * 人写的一句到过助手手里没有：写下以后送达过一封信（撤回的那一轮，信还在会话里，也算），或助手在它后面说过话。到过的不能再改。
  * `records`：这个线程账上存的各轮，没有给空数组。`at`：这一句在 `thread.messages` 里的下标。`earlier`：账的 reached 里记着的那几句（reachedBefore）。
@@ -178,7 +180,7 @@ export function reachedAgent(thread, records, at, earlier) {
   if (thread.messages.slice(at + 1).some((one) => one.author.kind === 'agent')) return true;
   if (earlier?.includes(said.id)) return true;
   if (records.length === 0) return earlier === undefined && thread.agent?.status === 'delivered';
-  return records.some((round) => round.letters.some((letter) => letter.at >= said.at));
+  return records.some((round) => round.letters.some((letter) => letter.at >= saidAt(said)));
 }
 
 /**
@@ -186,7 +188,7 @@ export function reachedAgent(thread, records, at, earlier) {
  * 和 reachedAgent 问的不一样：那边问的是助手见没见过（撤回了也见过，不能再改字）。助手在它后面说过话也不算交过：可能是在答上一封信。
  */
 export function handedOver(said, records) {
-  return records.some((round) => round.end?.state !== STATES.withdrawn && round.letters.some((letter) => letter.at >= said.at));
+  return records.some((round) => round.end?.state !== STATES.withdrawn && round.letters.some((letter) => letter.at >= saidAt(said)));
 }
 
 /**

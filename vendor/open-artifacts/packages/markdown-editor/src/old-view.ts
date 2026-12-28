@@ -8,6 +8,7 @@
  */
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import { PRESSABLE } from '@openartifactsai/editor-kit/chrome/facts';
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import type { EffectMarks, TextRange, TextTools } from '@openartifactsai/runtime';
 import { OLD } from './choices.ts';
@@ -156,7 +157,7 @@ export function createOldView({ page, tools, openLink, dir, starts, now, onPick 
     };
     const click = (event: MouseEvent): void => {
       const target = event.target as Element;
-      if (target.closest('a, summary') || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > TAP) return;
+      if (target.closest(PRESSABLE) || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > TAP) return;
       if (!(document.getSelection()?.isCollapsed ?? true)) return;
       const spot = sheet.under(event.clientX, event.clientY);
       const range = spot && open?.text ? piecesAt(open.text, spot) : null;

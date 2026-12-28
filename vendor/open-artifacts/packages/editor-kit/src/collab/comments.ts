@@ -218,7 +218,7 @@ export interface CommentsState<A> {
   panels: readonly ShelfPanel[];
   /** Whom threads can go to, when the host offers a choice. */
   recipients: Recipients | null;
-  /** Writes on their way to the host, one key each: `new`, `reply:<thread>`, `edit:<message>`, `delete:<thread>`, `send`. */
+  /** Writes on their way to the host, one key each: `new`, `reply:<thread>`, `edit:<message>`, `delete:<thread>`, `send:<thread>`. */
   writing: string[];
   /** The viewer as the host names them (to leave them out of `@`), once known. */
   self: { id: string; name: string } | null;
@@ -635,18 +635,24 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     },
   }));
 
-  /** Marks a write as on its way to the host until it settles. */
-  const writing = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
-    store.setState((state) => ({ writing: [...state.writing, key] }));
+  /** Marks a write (or several going as one) as on its way to the host until it settles. */
+  const writing = async <T>(key: string | string[], work: () => Promise<T>): Promise<T> => {
+    const keys = [key].flat();
+    store.setState((state) => ({ writing: [...state.writing, ...keys] }));
     try {
       return await work();
     } finally {
       store.setState((state) => {
-        const at = state.writing.indexOf(key);
-        return { writing: at < 0 ? state.writing : [...state.writing.slice(0, at), ...state.writing.slice(at + 1)] };
+        const left = [...state.writing];
+        for (const one of keys) {
+          const at = left.indexOf(one);
+          if (at >= 0) left.splice(at, 1);
+        }
+        return { writing: left };
       });
     }
   };
+  const sendingKey = (thread: string): string => `send:${thread}`;
 
   /** Anchors parsed once per stored string. */
   const parsed = new Map<string, A>();
@@ -729,6 +735,12 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
   let learning = false;
 
+  /** Coda Artifacts: the host marks a hand-over that was tried and got no word back (`noEcho`): the agent may well have it, so the title does not say it was not handed over. */
+  const notHandedNotice = (error: unknown) => ({
+    title: (error as { noEcho?: boolean } | null)?.noEcho ? '没听到回音' : `没有交给${adapter.agentName?.() || '助手'}`,
+    description: error instanceof Error ? error.message : String(error),
+  });
+
   const prepareSend = (parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>) => {
     const cap = capability;
     if (!cap || !canSendToAgent()) return null;
@@ -737,7 +749,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     const send = prepared?.send ?? ((id: string, options?: CommentSendOptions) => options?.userText || options?.selectionSnapshot || options?.operation ? cap.sendToAgent(id, options) : cap.sendToAgent(id));
     return async (id: string, operation?: string): Promise<boolean> => {
       try {
-        const sent = await writing('send', () => handing(() => send(id, operation ? { ...parts, operation } : parts)));
+        const sent = await writing(sendingKey(id), () => handing(() => send(id, operation ? { ...parts, operation } : parts)));
         if (started === generation) {
           put(sent);
           // Coda Artifacts: its own card is open (a new comment being written shows instead of it) and its line says the
@@ -747,7 +759,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         }
         return true;
       } catch (error) {
-        if (started === generation) notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
+        if (started === generation) notify(notHandedNotice(error));
         return false;
       }
     };
@@ -1113,14 +1125,14 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           return result;
         };
         try {
-          const result = await writing('send', () => handing(send));
+          const result = await writing(picked.map((thread) => sendingKey(thread.id)), () => handing(send));
           if (started !== generation) return;
           const left = result.handed.filter(({ thread }) => !wokeFor(result.threads.find((t) => t.id === thread))).length;
           const split = splitNotice(adapter.agentName?.() || '助手', left, result);
           if (split) notify(split);
           else if (result.sent > 0) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
         } catch (error) {
-          notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
+          notify(notHandedNotice(error));
         }
         return;
       }
@@ -1129,7 +1141,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       // All at once: the host merges what reaches it within a short window into one message, so the agent gets
       // every thread in one turn. One after another, each would wait out the window and arrive (or queue) alone.
       const cap = capability;
-      const results = await writing('send', () => handing(() => Promise.allSettled(open.map((thread) => cap.sendToAgent(thread.id)))));
+      const results = await writing(open.map((thread) => sendingKey(thread.id)), () => handing(() => Promise.allSettled(open.map((thread) => cap.sendToAgent(thread.id)))));
       let first: CommentThread | undefined;
       for (const result of results) {
         if (result.status === 'fulfilled') {

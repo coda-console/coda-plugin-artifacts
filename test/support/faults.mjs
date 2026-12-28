@@ -38,6 +38,30 @@ export const failRead = (path, code = 'EMFILE') => patch('readFile', (file) => f
 /** 列 `path` 这个目录失败。 */
 export const failReaddir = (path, code = 'EMFILE') => patch('readdir', (dir) => dir === path, code);
 
+/** 打开 `path` 失败。 */
+export const failOpen = (path, code) => patch('open', (file) => file === path, code);
+
+/** 打开了 `path`、大小也看过了，读头一段之前先等 `run()` 做完（夹一次外面的改动）。只管下一次打开；回答的函数带 state：{ count }。 */
+export function beforeRead(path, run) {
+  const { open } = fs;
+  const state = { count: 0 };
+  fs.open = async (file, ...rest) => {
+    const handle = await open(file, ...rest);
+    if (file !== path || state.count > 0) return handle;
+    const { read } = handle;
+    handle.read = async (...args) => {
+      if (state.count++ === 0) await run();
+      return read.apply(handle, args);
+    };
+    return handle;
+  };
+  syncBuiltinESMExports();
+  return Object.assign(() => {
+    fs.open = open;
+    syncBuiltinESMExports();
+  }, { state });
+}
+
 /** 改名到 `target` 失败；`skip`：头几次照常成。 */
 export const failRename = (target, skip = 0) => {
   let seen = 0;

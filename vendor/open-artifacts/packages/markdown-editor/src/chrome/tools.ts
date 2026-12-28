@@ -17,7 +17,8 @@ export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
   const send: Send = (wish) => {
     if (wish.do === 'find') return find.open();
     const said = desk.send(wish);
-    if (said) chrome.hint(said);
+    if (typeof said === 'string') chrome.hint(said);
+    else void said?.then((words) => chrome.hint(words));
   };
   /** 上次照着画的现状：没变就不重交。点了要做什么都从 `send` 走，不看是哪次画的。 */
   let [tools, over] = ['', ''];

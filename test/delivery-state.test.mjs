@@ -1,7 +1,7 @@
 // 外壳的送达状态（plugin/view/host/delivery-state.mjs）：投递记录 → 栏上和面板里的字。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deliveryRows, deliveryState, timeOf } from '../plugin/view/host/delivery-state.mjs';
+import { deliveryRows, unsentLine, deliveryState, timeOf } from '../plugin/view/host/delivery-state.mjs';
 
 const now = new Date(2026, 11, 11, 15, 0);
 const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute).toISOString();
@@ -21,7 +21,7 @@ test('没送到：写明原因（会话已归档、出错的消息），可以�
     ok: false, retry: true, text: '「另一个会话」归档了，换一个 · 14:30',
   });
   assert.deepEqual(deliveryState({ to: 's1', result: 'unknown', message: '没有回音', at: at(11, 14, 30) }, { sessions, now }), {
-    ok: false, retry: true, text: '没交出去，先记下了 · 14:30',
+    ok: false, retry: true, text: '没听到回音，先记下了 · 14:30',
   });
   assert.deepEqual(deliveryState({ to: 'abcdef1234567', result: 'failed', message: '插件在这个目录不生效', at: at(9, 8, 0) }, { sessions, now }), {
     ok: false, retry: true, text: '没送到「会话 abcdef12」：插件在这个目录不生效 · 12月9日 08:00',
@@ -47,4 +47,15 @@ test('列表：每个线程最近一次和最近一次 Ask，新的在前；Ask 
   assert.equal(failedAsk({ resendable: true }), true);
   assert.equal(failedAsk({}), false);
   assert.deepEqual(deliveryRows({ threads: {}, ask: null }), []);
+});
+
+test('左上那一句：还要再点一次的才数；全是没听到回音的照实说；关了的、那句删了的不数', () => {
+  const row = (thread, result, more) => [thread, { to: 's1', kind: 'comment', thread, result, at: at(11, 14, 30), ...more }];
+  const line = (...rows) => unsentLine(deliveryRows({ threads: Object.fromEntries(rows) }, { sessions, now }));
+  assert.equal(line(row('t-1', 'told')), null);
+  assert.equal(line(row('t-1', 'unknown', { owed: true }), row('t-2', 'unknown', { owed: true })).text, '没听到回音，先记下了');
+  const mixed = line(row('t-1', 'unknown', { owed: true }), row('t-2', 'not_told', { owed: true }), row('t-3', 'failed', { owed: false }));
+  assert.equal(mixed.text, '没送到 2 条');
+  assert.deepEqual(mixed.rows.map((one) => one.thread).toSorted(), ['t-1', 't-2']);
+  assert.equal(line(row('t-1', 'unknown', { owed: false })), null);
 });

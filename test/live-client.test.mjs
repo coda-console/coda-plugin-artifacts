@@ -8,6 +8,10 @@ import { listen, targetOf } from './support/live.mjs';
 import { tempDir, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
+// 每一页的脚本都跑在这一个空环境里，页面给它的东西当参数传进去。原来一页开一个环境，随机那条一口气要开四百个，
+// Node 24 偶尔会段错误（反复跑 820 次红 3 次）：断言一条没错，进程没了，整份算没过。
+const bare = vm.createContext({});
+
 /**
  * 假页面。`stackAt(x, y)`：那一点底下的元素，从上到下。`reply()`：下一次往回报得到的状态。
  * 时钟自己拨：run(ms) 走到那么久以后。reports 是送出去的正文。
@@ -46,12 +50,13 @@ function page(target, { stackAt = () => [], reply = () => 204 } = {}) {
     documentElement: { appendChild: (one) => layers.push(one) },
   };
   const console = { errors: [], error: (error) => console.errors.push(error) };
-  vm.runInNewContext(clientScript(target), {
+  const given = {
     window, document, EventSource, TextEncoder, console, encodeURIComponent, location: { reload: () => { reloads += 1; } },
     getComputedStyle: (element) => element.style ?? {}, requestAnimationFrame: () => {},
     setTimeout: (run, ms) => { const one = { run, ms, at: clock + ms }; timers.push(one); return one; },
     clearTimeout: (one) => { timers = timers.filter((other) => other !== one); },
-  });
+  };
+  vm.compileFunction(clientScript(target), Object.keys(given), { parsingContext: bare })(...Object.values(given));
   const settle = () => new Promise((resolve) => setImmediate(resolve));
   const prevented = []; // 默认动作被取消了的事件
   /** 画面收到一个事件；回答它有没有被拦下（画面自己的监听收不到了）。和浏览器一样：passive 的监听里取消不了默认动作，控制台报一句。 */
