@@ -41,7 +41,7 @@ const size = () => ({ width: 512, height: 384, dark: false });
 /** 看着 `path`；`seen` 是最近一次听到的。 */
 function eye(desk, path, at) {
   const mine = { heard: [], leave: null };
-  mine.leave = desk.see({ path, ...(at === undefined ? {} : { at }) }, size, (seen) => mine.heard.push(seen.face?.rev ?? seen.problem?.code ?? (seen.lost ? '没人答' : '等')));
+  mine.leave = desk.see({ path, ...(at === undefined ? {} : { at }) }, size, (seen) => mine.heard.push(seen.lost ? '没人答' : seen.old ? '旧了' : seen.face?.rev ?? seen.problem?.code));
   return mine;
 }
 
@@ -73,7 +73,7 @@ test(`同时最多 ${SAME_TIME} 个请求；掐掉的让出位置，不等它回
   assert.deepEqual([asks.length, desk.count().waiting], [SAME_TIME + 2, 0]);
 });
 
-test('说旧了：路上的当场作废；看着的过一会儿重取，再说不往后推；没人看的回来看时才取，先给手上的', async () => {
+test('说旧了：路上的当场作废；看着的过一会儿重取，再说不往后推；没人看的回来看时才取，不先给旧的', async () => {
   const { desk, asks, stale, pass, settle } = deskWith();
   const a = eye(desk, 'a.md');
   stale(['a.md', '别的.md']);
@@ -83,7 +83,7 @@ test('说旧了：路上的当场作废；看着的过一会儿重取，再说�
   stale(['a.md']);
   assert.equal(asks.length, 1);
   await pass(100);
-  assert.deepEqual([asks.length, a.heard], [2, []], '从头一次说起算');
+  assert.deepEqual([asks.length, a.heard], [2, ['旧了', '旧了']], '从头一次说起算');
   asks[1].answer(drawn('r2'));
   await settle();
   a.leave();
@@ -91,10 +91,10 @@ test('说旧了：路上的当场作废；看着的过一会儿重取，再说�
   await pass(STALE_MS * 3);
   assert.equal(asks.length, 2);
   const b = eye(desk, 'a.md');
-  assert.deepEqual([b.heard, asks.length, asks[2].have], [['r2'], 3, 'r2']);
+  assert.deepEqual([b.heard, asks.length, asks[2].have], [[], 3, 'r2']);
   asks[2].answer({ kind: 'same', rev: 'r2' });
   await settle();
-  assert.deepEqual(b.heard, ['r2', 'r2']);
+  assert.deepEqual(b.heard, ['r2']);
 });
 
 test('断线时改了文件：重新连上后全部带着手上的核对，卡片是新的；没变的只换票', async () => {
@@ -108,7 +108,7 @@ test('断线时改了文件：重新连上后全部带着手上的核对，卡�
   asks[2].answer(drawn('a2'));
   asks[3].answer({ kind: 'same', rev: 'b1', run: { key: 'k', ticket: 't2' } });
   await settle();
-  assert.deepEqual([a.heard, b.heard], [['a1', 'a2'], ['b1', 'b1']]);
+  assert.deepEqual([a.heard, b.heard], [['a1', '旧了', 'a2'], ['b1', '旧了', 'b1']]);
   let held;
   desk.see({ path: 'b.html' }, size, ({ face }) => { held = face; });
   assert.deepEqual([held.run.ticket, held.data], ['t2', { text: '' }]);
@@ -132,7 +132,7 @@ test('眼下取不到：留着手上的，隔 1、3、10 秒再要；没人答�
   stale(null);
   asks[6].refuse(failure('not_found'));
   await pass(60_000);
-  assert.deepEqual([a.heard, asks.length], [['r1'], 7], '手上的还在，也不再问');
+  assert.deepEqual([a.heard, asks.length], [['r1', '旧了', '没人答'], 7], '也不再问');
   const b = eye(desk, 'b.md');
   asks[7].refuse(failure('not_found'));
   await settle();
@@ -140,7 +140,7 @@ test('眼下取不到：留着手上的，隔 1、3、10 秒再要；没人答�
   stale(null);
   asks[9].answer(drawn('b1'));
   await settle();
-  assert.deepEqual(b.heard, ['没人答', 'b1']);
+  assert.deepEqual(b.heard, ['没人答', '没人答', 'b1']);
 });
 
 test(`没人看的最多留最近 ${KEPT} 份，挤掉的再来要整份取`, async () => {
@@ -242,6 +242,80 @@ test('排着队等画时又旧了、走了：轮到它什么也不画', async ()
   life.close();
   for (const job of jobs.splice(0)) job();
   assert.deepEqual([on(), counts()], [[], { made: 1, open: 0 }]);
+});
+
+test('旧了：等画法、等画的那一份都不画了，画着的留着；核对说没变，没画过的重新排上', async () => {
+  for (const waiting of ['画法', '队']) {
+    const { life, asks, settle, stale, on, hold, loads, queue, jobs, said, counts } = lifeWith();
+    const go = async () => {
+      for (const load of loads.splice(0)) load();
+      await settle();
+      for (const job of jobs.splice(0)) job();
+    };
+    hold(waiting === '画法');
+    queue(waiting === '队');
+    life.set(given('a.md'));
+    asks[0].answer(drawn('1'));
+    await settle();
+    stale(['a.md']);
+    await go();
+    assert.deepEqual([on(), counts().made, said.some(({ state }) => state === 'still')], [[], 0, false], `${waiting}：头一次`);
+    stale(null);
+    assert.equal(asks[1].have, '1');
+    asks[1].answer({ kind: 'same', rev: '1' });
+    await settle();
+    await go();
+    assert.deepEqual([on(), said.at(-1)], [['1'], { state: 'still', rev: '1' }], `${waiting}：没变，补上`);
+
+    stale(null);
+    asks[2].answer(drawn('2'));
+    await settle();
+    stale(['a.md']);
+    await go();
+    assert.deepEqual([on(), said.at(-1).rev, counts().made], [['1'], '1', 1], `${waiting}：画着的留着`);
+    stale(null);
+    asks[3].answer({ kind: 'same', rev: '2' });
+    await settle();
+    await go();
+    assert.deepEqual([on(), said.at(-1).rev, counts().open], [['2'], '2', 1], waiting);
+  }
+});
+
+test('旧了、还没核对：没画过的换深浅也不画；画着的照样换深浅；移开再回来等核对完；没人答就只写文件名', async () => {
+  const { life, asks, settle, stale, pass, on, layers, queue, jobs, said } = lifeWith();
+  queue(true);
+  const go = async () => { await settle(); for (const job of jobs.splice(0)) job(); };
+  life.set(given('a.md'));
+  asks[0].answer(drawn('1'));
+  await settle();
+  stale(['a.md']);
+  life.set(given('a.md', { dark: true }));
+  await go();
+  assert.deepEqual(on(), []);
+  await pass(STALE_MS);
+  asks[1].answer({ kind: 'same', rev: '1' });
+  await go();
+  assert.deepEqual([on(), layers[0].dark], [['1'], true]);
+  stale(['a.md']);
+  life.set(given('a.md', { dark: false }));
+  await go();
+  assert.deepEqual([on(), layers[0].dark], [['1'], false]);
+  life.set(given('a.md', { near: false }));
+  life.set(given('a.md'));
+  await go();
+  assert.deepEqual([on(), said.at(-1).state, asks.length], [[], 'wait', 3], '知道旧了的不先画出来');
+  asks[2].answer(drawn('2'));
+  await go();
+  assert.deepEqual(on(), ['2']);
+  stale(null);
+  asks[3].refuse(failure('not_found'));
+  await go();
+  assert.deepEqual(on(), ['2'], '没人答：画着的留着');
+  life.set(given('a.md', { near: false }));
+  life.set(given('a.md'));
+  asks[4].refuse(failure('not_found'));
+  await go();
+  assert.deepEqual([on(), said.at(-1).state], [[], 'name']);
 });
 
 test(`几张一起要画：一帧只画到 ${SPEND_MS} 毫秒，剩下的下一帧接着；画错一张不挡别的`, (t) => {
@@ -354,7 +428,7 @@ test('进来马上说，离开满一秒才说；其间回来的当没走过', as
 
 /**
  * 几张卡随机地看见、离开、改文件、删了又建、换地址、窄了宽了、换深浅、断线、连回来；模块的回答、「旧了」、画法的载入都随机拖延，
- * 掐掉的照样会回来。一直核对：同时不超过上限、同一处不会同时问两次、每张卡上最多一层。停稳以后：看得见的画着的就是现在那一份，
+ * 掐掉的照样会回来。画的那一刻核对：最近一次「旧了」之后问到过、说现在就是这一份的才画（画着的那一份换深浅除外）。一直核对：同时不超过上限、同一处不会同时问两次、每张卡上最多一层。停稳以后：看得见的画着的就是现在那一份，
  * 看不见的什么都没有，订阅和看得见的卡一样多；都收掉以后一个订阅、一个计时器都不剩。
  */
 async function cardLives(seed) {
@@ -368,6 +442,13 @@ async function cardLives(seed) {
   let quiet = false; // 停稳阶段：不再出错
   const listeners = new Set();
   const asked = new Set();
+  const confirmed = new Map(); // 哪一处 → 最近一次「旧了」之后问到的是哪一版
+  const olds = new Map(); // 路径 → 说过几次旧了
+  const tellOld = (paths) => {
+    for (const path of paths ?? PATHS) olds.set(path, (olds.get(path) ?? 0) + 1);
+    for (const key of [...confirmed.keys()]) if ((paths ?? PATHS).includes(key.split('#')[0])) confirmed.delete(key);
+    for (const run of [...listeners]) run(paths);
+  };
   const soon = (most, run) => clock.setTimeout(run, Math.floor(rand() * most));
   const going = new Map();
   const oops = [];
@@ -377,6 +458,7 @@ async function cardLives(seed) {
       const key = `${path}#${at}`;
       going.set(key, (going.get(key) ?? 0) + 1);
       if (going.get(key) > 1) oops.push(`同时问了两次 ${key}`);
+      const since = olds.get(path);
       let counted = true;
       const end = () => { if (counted) going.set(key, going.get(key) - 1); counted = false; };
       signal.addEventListener('abort', end, { once: true });
@@ -390,26 +472,35 @@ async function cardLives(seed) {
           const face = now === null ? { kind: 'none', problem: { code: 'not_found', message: `没有 ${path}` } }
             : have === rev ? { kind: 'same', rev, ...run }
               : { ...drawn(rev, rev), format: path.endsWith('.html') ? 'html' : 'markdown', ...run };
-          soon(quiet ? 100 : 1500, () => { end(); answer(face); });
+          soon(quiet ? 100 : 1500, () => {
+            end();
+            if (!signal.aborted && since === olds.get(path)) confirmed.set(key, now === null ? null : rev);
+            answer(face);
+          });
         });
       });
     },
   };
   const change = (path, to) => {
     files.set(path, to);
-    soon(1200, () => { if (online && asked.has(path)) for (const run of [...listeners]) run([path]); });
+    soon(1200, () => { if (online && asked.has(path)) tellOld([path]); });
   };
   const connect = () => {
     online = true;
-    for (const run of [...listeners]) run(null);
+    tellOld(null);
   };
   const desk = createDesk({ host, clock });
   const cards = Array.from({ length: 9 }, () => {
     const board = stageWith();
     const card = { ...board, look: { state: 'wait' }, at: { place: { path: pick(PATHS) }, near: false, plain: false, ...size() } };
+    const paint = (root, data) => {
+      const [key] = data.text.split('@');
+      if (confirmed.get(key) !== data.text && board.layers[0]?.root.text !== data.text) oops.push(`画了知道旧了的 ${data.text}`);
+      return board.paint(root, data);
+    };
     card.life = createLife({
       desk, stage: board.stage, clock, pace: (job) => soon(quiet ? 20 : 200, job), runs: new Set(['html']), tell: (look) => { card.look = look; },
-      draws: () => new Promise((done) => soon(quiet ? 50 : 600, () => done(board.paint))),
+      draws: () => new Promise((done) => soon(quiet ? 50 : 600, () => done(paint))),
     });
     card.set = (more) => { card.at = { ...card.at, ...more }; card.life.set(card.at); };
     card.set({});
