@@ -203,8 +203,8 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
       if (mine !== asking || signal.aborted) return;
       opened.named(session, known, ids);
       recent = rowsOf(files);
-      // 开着的别的几份「最近改过的」里不列，放上白板时照样要挑得到。
-      handy = rowsOf([...(known ?? []).filter((one) => one.id !== fileId), ...files]).slice(0, 6);
+      // 开着的别的几份「最近改过的」里不列，放上白板时照样要挑得到；开得再多也不挤掉最近改过的。
+      handy = rowsOf([...(known ?? []).filter((one) => one.id !== fileId), ...files]);
       publish();
     } catch {
       // 列不出只是少几行，「全部文件」还在

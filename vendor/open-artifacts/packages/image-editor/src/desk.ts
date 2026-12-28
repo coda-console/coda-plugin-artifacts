@@ -163,7 +163,9 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
   const { doc } = layers.code;
   const hand = watched<Hand>(EMPTY);
   const watchers = new Set<() => void>();
+  /** 在路上的几件，和它们做成以后撤得了、重做得了没有：回答还没到就又按了，不能丢。 */
   let going = 0;
+  let ahead = { undo: false, redo: false };
   let trial: Trial | null = null;
   let peeking: { id: string; set: Values } | null = null;
   let effect: ((docs: PictureDocs) => PictureDocs) | null = null;
@@ -215,10 +217,11 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       return Promise.resolve(null);
     }
     if (!mayEdit()) return layers.act(action); // 为什么不行，那一头会说
-    const back = action.do === 'undo' || action.do === 'redo';
-    if (!back) going += 1;
+    going += 1;
+    ahead = action.do === 'undo' ? { ...ahead, redo: true } : action.do === 'redo' ? { ...ahead, undo: true } : { undo: true, redo: false };
     const answer = layers.act(action).then((receipt) => {
-      if (!back) going -= 1;
+      going -= 1;
+      if (going === 0) ahead = { undo: false, redo: false };
       const undone = receipt?.undone;
       if (undone && undone.skipped.length > 0) say(stuck(undone, action.do === 'undo' ? '撤' : '重做', still));
       else if (undone && !undone.done) say(action.do === 'undo' ? '没有可撤的了' : '没有可重做的了');
@@ -251,7 +254,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
   }
   const back = (way: 'undo' | 'redo') => (): void => {
     settle();
-    if (going > 0 && way === 'undo' ? true : layers.steps()[way]) void send({ do: way });
+    if (ahead[way] || layers.steps()[way]) void send({ do: way });
   };
 
   let src = picture()?.src;
@@ -285,7 +288,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     under: (p) => sight.under(docs(), p, (touch ? 12 : 5) / camera.get().zoom),
     steps() {
       const { undo, redo } = layers.steps();
-      return { undo: undo !== null || going > 0 || (trial !== null && !trial.held), redo: redo !== null };
+      return { undo: undo !== null || ahead.undo || (trial !== null && !trial.held), redo: redo !== null || ahead.redo };
     },
     act(action) {
       settle();

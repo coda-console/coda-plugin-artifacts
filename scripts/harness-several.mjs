@@ -491,6 +491,27 @@ step('手上：图片里正打着的字、正拨着的，换走再回来都在�
   assert.deepEqual(await a.errors(), []);
 });
 
+step('手上：图片里撤销还在路上就按重做、重做还在路上就按撤销，一下都不丢', async (rig, phone) => {
+  if (phone) return; // 手机上没有这两个键，点的是同一处
+  const a = await titled(rig, phone);
+  const has = async () => (await words(rig)).includes('添的字');
+  await a.ev(`(void ${DESK}.act({ do: 'add', layer: 'added', data: { kind: 'text', name: '字', at: [200, 200], text: { t: '添的字', size: 40, weight: 700, color: '#fff6e6', align: 'left', line: 1.2 } } }), null)`);
+  await until('加上了', has);
+  await until('记下能撤了', () => a.ev(`${DESK}.layers.steps().undo !== null`));
+  for (const [first, second, left] of [['undo', 'redo', true], ['undo', null, false], ['redo', 'undo', false]]) {
+    const gate = Promise.withResolvers();
+    a.hold = { part: /\/act$/, gate: gate.promise };
+    await a[first]();
+    if (second) await a[second]();
+    await sleep(300);
+    a.hold = null;
+    gate.resolve();
+    await sleep(700);
+    assert.equal(await has(), left, `${first}${second ? `，马上 ${second}` : ''}`);
+  }
+  assert.deepEqual(await a.errors(), []);
+});
+
 step('手上：图片里圈了一块、话写到一半，「请助手做」写到一半，换走再回来都在', async (rig, phone) => {
   const a = await titled(rig, phone);
   await bar(a, 'area');

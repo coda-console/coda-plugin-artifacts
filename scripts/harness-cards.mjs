@@ -1225,7 +1225,7 @@ async function run() {
       // 左上「最近改过的」一样带图标。
       await ui.open('name', '.cc-tl');
       await until('左上列出来', () => ev(`(() => {
-        const all = [...document.querySelectorAll('.ca-chrome [data-layer="name"] .cc-recent')];
+        const all = [...document.querySelectorAll('.ca-chrome [data-layer="name"] .cc-recent:not([data-id="opened"])')];
         return all.length === 3 && all.every((row) => row.querySelector('svg path'));
       })()`));
       await shot('放文件-左上');
