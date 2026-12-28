@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { checkProposal } from '../plugin/lib/proposal/schema.mjs';
 import { intakeHands } from '../plugin/lib/hands.mjs';
+import { imageKit } from '../plugin/lib/proposal/kits/image.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { tempDir } from './support/mock-coda.mjs';
 import { pngOf } from './support/image-files.mjs';
@@ -57,6 +58,12 @@ test('SKILL 里字、小图、调色的写法，和文字里提到的几种调�
   const glow = JSON.parse(skill.match(/`"glow": (\{[^`]+\})`/)[1]);
   const writes = [...layers, ...adjusts.map((adjust) => ({ kind: 'adjust', name: '试一种', adjust })), { ...layers[0], glow }].map((data, n) => set(`n${n}`, data));
   assert.equal((await env.write({ writes })).written, true);
+  // 圈在字上的：照写的给层编号，跟着它挪的几样由模块补。
+  const about = JSON.parse(`{${skill.match(/`("about": \[[^`]+\])`/)[1]}}`), points = [[500, 80], [700, 80], [700, 200]];
+  assert.equal((await env.write({ writes: [set('title', layers[0]), set('spot', { ...layers[2], area: { type: 'polygon', points, feather: 40, ...about } })] })).written, true);
+  const [kept] = (await env.documents()).get('layers/spot').area.about;
+  assert.equal(kept.layer, 'title');
+  assert.ok(kept.was && kept.saw);
   // 点名的每一种都有：最少的写法也收。
   const least = { curves: { rgb: [[0, 0], [255, 255]] }, levels: { black: 0, white: 255, outBlack: 0, outWhite: 255 }, 'white balance': { warm: 1, tint: 1 }, 'hue/saturation': { hue: 1, saturation: 1, lightness: 1 }, 'brightness/contrast': { brightness: 1, contrast: 1 }, 'black & white': {}, invert: {} };
   for (const [type, rest] of Object.entries(least)) {
@@ -121,6 +128,13 @@ async function tryout(layers, proposal, [compute, start], ...rest) {
 }
 const [TONE, TITLE] = (([, tone, title]) => [tone, title])(jsons(panel)), functions = blocks(panel, 'js');
 
+test('`kit` 表里写的每个方法都真有', () => {
+  const kit = imageKit({ docs: {} }), rows = panel.slice(panel.indexOf('## `kit`')).match(/^\| `.*$/gm);
+  const names = rows.flatMap((row) => [...row.split(' | ')[0].matchAll(/`(\w+)(?:\(|`)/g)].map(([, name]) => name));
+  assert.ok(names.length >= 20, String(names));
+  for (const name of names) assert.equal(typeof kit[name], 'function', name);
+});
+
 test('说明书里的两块面板：核对得过，默认什么都不改，每颗都有用，没有要改的地方', async (t) => {
   assert.equal(functions.length, 4);
   const layers = await layersOf(t);
@@ -155,7 +169,7 @@ test('试跑脚本报得出来：默认就改图、跑出画面、没有的层�
   await wrong(`return kit.adjust('tone', { warm: 30 });`, /默认取值下就改了图[\s\S]*tone 的 adjust\.warm: 0 → 30/);
   await wrong(`return inputs.n === 140 ? [] : kit.set('title', { 'text.size': inputs.n });`, /title 有一部分跑到画面外面/);
   await wrong(`return kit.adjust('nope', { light: inputs.n });`, /没有图层 nope/);
-  await wrong(`return inputs.n === 140 ? [] : [{ op: 'set', path: 'layers/new', data: { kind: 'text' } }];`, /新/);
+  await wrong(`return inputs.n === 140 ? [] : [{ op: 'set', path: 'layers/new', data: ${JSON.stringify(jsons(skill)[2])} }];`, /面板不能新加一层/);
   const lost = await tryout({ file: PHOTO }, TONE, functions.slice(0, 2));
   assert.equal(lost.code, 1);
   assert.match(lost.said, /要是 artifact_read 的回答/);
