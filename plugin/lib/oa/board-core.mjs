@@ -5736,6 +5736,7 @@ export {
   fragmentLine,
   fragmentSlug,
   headingIds,
+  htmlTitleTagFor,
   indexElementsById,
   isBoxElement,
   layerDrawn,
