@@ -435,7 +435,7 @@ async function visit(name, { image = true, opening = { path: name } } = {}) {
   if (page) await leave();
   view = { opening, kept: null };
   page = await browser.open(`${origin}/`);
-  await until('编辑器挂上了', () => page.evaluate(image ? `Boolean(${DESK}?.stage)` : 'Boolean(document.querySelector(".ca-chrome .cc-tr"))'), 30_000);
+  await until('编辑器挂上了', () => page.evaluate(image ? `Boolean(window.__codaArtifacts?.desk?.stage)` : 'Boolean(document.querySelector(".ca-chrome .cc-tr"))'), 30_000);
   if (image) await settled();
 }
 async function leave() {
@@ -510,7 +510,7 @@ async function reborn(name, between = async () => {}) {
   await between();
   view = { opening: { path: name }, kept };
   page = await browser.open(`${origin}/`);
-  await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK}?.stage)`), 30_000);
+  await until('编辑器挂上了', () => page.evaluate(`Boolean(window.__codaArtifacts?.desk?.stage)`), 30_000);
   await settled();
 }
 /** 拖一张小标进来。 */
@@ -997,7 +997,7 @@ const STEPS = [
       await leave();
       view = { opening: { path: name }, kept };
       page = await browser.open(`${origin}/`);
-      await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK}?.stage)`), 30_000);
+      await until('编辑器挂上了', () => page.evaluate(`Boolean(window.__codaArtifacts?.desk?.stage)`), 30_000);
       await until('还记得上一步', async () => (await tops())[0] === '挪了「副标题」');
       await landed();
       await bar('undo');
@@ -1366,7 +1366,7 @@ const STEPS = [
       view = { opening: { path: name }, kept };
       page = await browser.open(`${origin}/`);
       await until('补上了', async () => { const now = await stored(id); return now.logo.hidden === true && now.title.at[0] === 500; }, 20_000);
-      await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK}?.stage)`), 30_000);
+      await until('编辑器挂上了', () => page.evaluate(`Boolean(window.__codaArtifacts?.desk?.stage)`), 30_000);
       await settled();
       // 撤两次正好回到原样：没有做两遍。
       for (let i = 0; i < 2; i += 1) {
@@ -1438,10 +1438,15 @@ const STEPS = [
       const free = hold('/matter');
       await giveLogo();
       await until('垫着', () => has('.im-coming'));
-      await reborn(name, async () => free());
+      await reborn(name);
+      free(); // 那一页已经不在了
       await until('顶上说一句', async () => (await each('#ca-unsent .ca-unsent-text'))[0] === '有一处没存上的改动，写不进去：「小标」没传完，页面就关了，要的话再放一次');
       await shot('没传完');
+      assert.deepEqual(Object.values(await stored(id)).filter((one) => one.name === '小标'), [], '没有加进来');
       await click('#ca-unsent [data-action=drop]');
+      await until('清了', async () => !(await has('#ca-unsent')));
+      await sleep(300); // 那一条没了，画面挪回去
+      await settled();
 
       // 框开着就去别处：先算完、存好再走，不停在「正在存下」。
       await retype('title');
@@ -1451,8 +1456,9 @@ const STEPS = [
       await click('.ca-chrome .cc-tl [data-opens="name"]');
       assert.ok((await typed())?.includes('走之前'), '点开名字那一层，框还开着');
       await click('.ca-chrome button', '全部文件');
-      await until('到首页了', () => page.evaluate("!document.getElementById('ca-entry').hidden && document.querySelectorAll('.ca-files-body [data-path]').length > 0"), 12_000);
+      await until('到首页了', () => page.evaluate("!document.getElementById('ca-entry').hidden && !document.querySelector('.im-canvas')"), 12_000);
       assert.ok((await title()).text.t.includes('走之前'));
+      assert.deepEqual(await run('__rig.errors'), []);
     },
   },
   {
