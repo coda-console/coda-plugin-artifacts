@@ -482,6 +482,9 @@ async function run() {
       await cards.state('c4', ['live'], 20_000);
       await ev("window.__samples = []; addEventListener('message', (event) => event.data?.sample && __samples.push(event.data.sample))");
       await double('c4');
+      // 框刚接鼠标：浏览器按上一帧派发，同一瞬间就点会落在白板上。人点不了这么快，等画面出过两帧。
+      await cards.spot('[data-wb-id="c4"] [data-wb-card-in] iframe');
+      await ev('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done))))');
       await cards.tap('[data-wb-id="c4"] [data-wb-card-in] iframe');
       await until('网页里说点过了', () => ev("window.__samples.includes('点过了')"));
       await ui.escape();
