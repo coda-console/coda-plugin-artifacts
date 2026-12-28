@@ -13,15 +13,15 @@ import { registerTools } from '../../plugin/lib/tools.mjs';
 import { shelfOf } from './derived-env.mjs';
 import { kindOf, mockCoda, request, tempDir, workspaceOf } from './mock-coda.mjs';
 
-/** `files`：{ 工作目录里的名字: 字节 }；头一个是图。`desk`：不给就是真的（会起进程）。`clones`：当磁盘能不能写时复制。 */
-export async function imageEnv(t, files, { desk: given, other, clones = true } = {}) {
+/** `files`：{ 工作目录里的名字: 字节 }；头一个是图。`desk`：不给就是真的（会起进程）。`clones`：当磁盘能不能写时复制；`platform`：当场叫会话的那一半（platform.mjs），不给就叫不动。 */
+export async function imageEnv(t, files, { desk: given, other, clones = true, platform } = {}) {
   const root = await tempDir(), state = join(root, 'state'), checkout = join(root, 'work');
   await Promise.all([mkdir(state), mkdir(checkout)]);
   for (const [name, bytes] of Object.entries(files)) {
     await mkdir(dirname(join(checkout, name)), { recursive: true });
     await writeFile(join(checkout, name), bytes);
   }
-  const mock = mockCoda({ state, threads: { s1: workspaceOf(checkout), s2: workspaceOf(checkout) } }), { host } = mock;
+  const mock = mockCoda({ state, threads: { s1: workspaceOf(checkout), s2: workspaceOf(checkout) }, platform }), { host } = mock;
   const spawned = [], spawn = host.spawn;
   const desk = given ?? deskFor({ spawn: (...args) => (spawned.push(args), spawn(...args)) });
   const format = imageFormatOn(desk, { made: sharedMade(state) }), matter = clones ? matterFor(state) : shelfOf(state, false);

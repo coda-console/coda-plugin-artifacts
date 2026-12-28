@@ -53,6 +53,7 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
   const text = comments.store((s) => s.drafts[comments.wordsIndex(s, anchor)]?.text ?? '');
   const busy = comments.store((s) => s.writing.includes('new'));
   ask.store((s) => s.pressed);
+  const handing = ask.store((s) => s.going !== null);
   const wrong = ask.store(() => ask.wrongAt(anchor));
   const [typing, setTyping] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -126,7 +127,7 @@ export function AskCard<A>({ ask, size, subject, agent, touch, onClose }: AskCar
         <CommentComposer
           comments={comments} agent={agent} anchor={anchor} onCancel={onClose}
           card={{
-            field, rests: full, blocked: off.length > 0 && body === '',
+            field, rests: full, blocked: off.length > 0 && body === '', handing,
             overlay: off.length > 0 ? <Dim field={field} text={text} says={off.map(({ say }) => say)} /> : null,
             submit: (words, how) => void ask.submit(subject, words, how),
           }}

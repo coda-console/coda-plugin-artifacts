@@ -62,6 +62,9 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
   const waiting = ({ status, mark, messages }: CommentThread): boolean => status === 'open' && mark?.choices !== undefined && !messages.some(({ author }) => author.kind === 'person');
   const seesOf = (item: string | undefined): CommentThread[] => (item === undefined ? [] : talk.getState().threads.filter((one) => one.mark?.item === item));
 
+  /** 最近一次没交成。 */
+  const missed = (thread: string): boolean => talk.getState().delivery[thread]?.ok === false;
+
   function work(): readonly Strip[] {
     const { threads, active } = talk.getState();
     const wakes = comments.adapter.agentWakesIdle?.() !== false;
@@ -72,7 +75,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
       const spots = seesOf(round?.item);
       const left = spots.filter(waiting).length;
       const offer = panel(thread.id)?.kind ?? null;
-      const says = stripOf({ thread, round, wakes, panel: offer, left });
+      const says = stripOf({ thread, missed: missed(thread.id), round, wakes, panel: offer, left });
       if (!says) continue;
       if (says.state === 'waits' || says.state === 'doing') {
         watched.add(thread.id);
@@ -120,6 +123,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
     bare(thread) {
       if (thread.mark?.item !== undefined && waiting(thread)) return true;
       if (desk.store.getState().going === thread.id) return true;
+      if (missed(thread.id)) return false;
       if (thread.status !== 'open' || talk.getState().active === thread.id || !askedIn(thread)) return false;
       return strips.some((one) => one.thread.id === thread.id) || (thread.agent?.status === 'replied' && roundOf(thread.id)?.state !== 'failed');
     },
@@ -149,7 +153,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
       const rounds = book();
       if (rounds) stops.push(rounds.onChange(again));
       stops.push(talk.subscribe((now, before) => {
-        if (now.threads !== before.threads || now.active !== before.active || now.panels !== before.panels) again();
+        if (now.threads !== before.threads || now.active !== before.active || now.panels !== before.panels || now.delivery !== before.delivery) again();
       }));
       again();
     },

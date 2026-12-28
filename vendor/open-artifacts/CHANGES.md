@@ -8,6 +8,19 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：「请助手做」跟上「当场开始」
+
+从卡片交出去，和批注气泡里交走同一条路、说同样的话：等着时写「正在交给它…」；没听到回音的那条留着，写明再试一次不会多出一条；会话归档了收回来，写明换一个。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | `hand`：没听到回音的（`noEcho`）和说不准的一样，那条不收回；正在交的标记改成一条一个（`send:<线程>`）。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`collab/cds/comment-composer.tsx` | `card.handing`：正在交时，「发给 …」那一格写「正在交给它…」、不摆「先记下」，字换了读屏会念。 |
+| `editor-kit/src/ask/{strip,strips}.ts` | 小条：账还没到手时照 `agent.how` 说；最近一次没交成（`missed`）就让开，由那条的气泡说。 |
+| `editor-kit/src/ask/AskCard.tsx` | 把正在交告诉输入框。 |
+
 ## 2026-12-29：图片编辑器，等来的结果不打断人，手上的东西不丢
 
 等网络的事（放的图传完、撤回收到回答）到的时候，人正打着字、拖着、拨着，就不收框、不换选中、不开卡片；看着旧版本时先留着，回到现在再加。正打着的字、正拨着的随时留着底，页面没了下次打开补上。正改着的那一层被别处删了，框不收，打的字另放一层。交给助手、还没有回音时换了选中，话先不搬，有了结果再跟过去，没交成的原因跟着话走。

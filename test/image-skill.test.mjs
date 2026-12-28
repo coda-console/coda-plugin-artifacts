@@ -50,6 +50,16 @@ test('SKILL 不超过 12 KB；指过去的文件都在；提到的工具都是�
   for (const text of [skill, examples, panel]) for (const [, name] of text.matchAll(/`artifact_(\w+)`/g)) assert.ok(known.has(name), `没有 artifact_${name}`);
 });
 
+test('当场叫的那种也认得：一开头就说先拿编号读，和别的几份技能同一句；收回了、删掉了的不用做', async () => {
+  const [, about] = /^description: (.+)$/m.exec(skill);
+  const first = '消息末尾有「[Coda Artifacts 批注 …]」时先拿编号用 coda-artifacts_artifact_threads 读这一条';
+  for (const other of ['board', 'markdown', 'html']) assert.ok((await readFile(join(DIR, '..', other, 'SKILL.md'), 'utf8')).includes(first), other);
+  assert.ok(about.includes(first));
+  assert.match(skill, /末尾一行 `\[Coda Artifacts 批注 t-…#1\]`。\*\*先拿编号读这一条\*\*：`artifact_threads`，`file` 填开头括号里的文件名，`thread` 填编号/);
+  assert.match(skill, /「被人收回了」、写时报 `withdrawn`：人收回了，别做/);
+  assert.match(skill, /`not_found`：人删掉了，也不用做/);
+});
+
 test('SKILL 里字、小图、调色的写法，和文字里提到的几种调色，适配器都收', async (t) => {
   const env = await photo(t), layers = jsons(skill);
   assert.deepEqual(layers.map(({ kind }) => kind), ['text', 'picture', 'adjust']);

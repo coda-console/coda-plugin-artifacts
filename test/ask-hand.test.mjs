@@ -6,6 +6,7 @@ import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE } from './support/env.mjs';
+import { archivedSessions, startable } from './support/start.mjs';
 import { request, waitFor } from './support/mock-coda.mjs';
 
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
@@ -18,14 +19,15 @@ const table = createAsks(IMAGE_ASKS);
 const HERE = { kind: 'photo', name: '照片', anchor: 'a' };
 const THERE = { kind: 'text', name: '标题', anchor: 'b' };
 
-/** `lose[路径的最后一段]`：下一次，`before` 模块没收到，`after` 做了、回答丢了，`late` 做了、清单先到了，回答才丢。 */
-async function setUp(t) {
+/** `lose[路径的最后一段]`：下一次，`before` 模块没收到，`after` 做了、回答丢了，`late` 做了、清单先到了，回答才丢。`start`：后端叫得动助手（support/start.mjs 的入参），不给就只能留话。 */
+async function setUp(t, start) {
   const mail = { letters: [], deaf: false };
-  const env = await baselineEnv(t, { tell: (session, letter) => {
+  const tell = (session, letter) => {
     if (mail.deaf) return { told: false };
     mail.letters.push(letter);
     return { told: true };
-  } });
+  };
+  const env = start ? await startable(t, { tell, ...start }) : await baselineEnv(t, { tell });
   const world = { env, mail, lose: {}, asked: [], said: [], now: HERE, calm: true, gate: null };
   const real = globalThis.fetch;
   t.after(() => { globalThis.fetch = real; });
@@ -126,9 +128,68 @@ test('送的时候断在路上、其实没到：那条留着、卡片不收；�
   world.lose = { send: 'before' };
   world.open('颜色偏暖。');
   await world.send();
-  assert.match(world.desk.wrongAt('a'), /不确定/);
+  assert.match(world.desk.wrongAt('a'), /^没听到回音。它可能已经收到了/);
   await world.send();
   assert.deepEqual([(await world.threads()).length, world.mail.letters.length, world.isOpen()], [1, 1, false]);
+});
+
+test('当场叫到了：不留话，小条不等账就说交给它了', async (t) => {
+  const world = await setUp(t, {});
+  world.open('颜色偏暖。');
+  await world.send();
+  assert.deepEqual([world.isOpen(), world.env.world.taken.length, world.mail.letters], [false, 1, []]);
+  const { stripOf } = await load('editor-kit/src/ask/strip');
+  const [thread] = world.state().threads;
+  thread.messages[0].asks = { on: 'photo', words: ['color.warm'] }; // 这里开的是白板，模块不存它
+  assert.equal(stripOf({ thread, round: null, missed: false, wakes: false, panel: null, left: 0 }).lead, '交给它了：');
+});
+
+test('叫了没听到回音：那条留着，卡片不收、写明再试一次不会多出一条；再点一次还是那一条、那个编号，听到了就收', async (t) => {
+  const world = await setUp(t, { answers: () => 'lost' });
+  world.open('颜色偏暖。');
+  await world.send();
+  assert.equal(world.desk.wrongAt('a'), '没听到回音。它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。');
+  assert.deepEqual([world.isOpen(), world.text(), world.acts().includes('remove'), (await world.threads()).length, world.mail.letters], [true, '颜色偏暖。', false, 1, []]);
+  world.env.world.answers = () => 'ok';
+  await world.send();
+  assert.deepEqual([world.isOpen(), world.text(), (await world.threads()).length, world.env.world.taken.length], [false, '', 1, 1]);
+  assert.equal(new Set(world.env.world.calls.map(({ id }) => id)).size, 1);
+});
+
+test('叫了没听到回音，助手其实收到了、拿着编号来读：卡片自己收', async (t) => {
+  const world = await setUp(t, { answers: () => 'lost' });
+  world.open('颜色偏暖。');
+  await world.send();
+  const [{ id }] = await world.threads();
+  await world.env.call('threads', { file: FILE, thread: `${id}#1` });
+  world.view.take({ type: 'comments' });
+  await waitFor(() => !world.isOpen());
+  assert.deepEqual([world.text(), (await world.threads()).length], ['', 1]);
+});
+
+test('会话归档了：那条收回来，写明换一个；叫不起来、留了话的照样收', async (t) => {
+  const world = await setUp(t, { sessions: archivedSessions('s1') });
+  world.open('颜色偏暖。');
+  await world.send();
+  assert.deepEqual([world.desk.wrongAt('a'), await world.threads(), world.env.world.calls.length, world.mail.letters.length], ['没交成。这个会话归档了，换一个。', [], 0, 0]);
+  const other = await setUp(t, { answers: () => 'refuse' });
+  other.open('颜色偏暖。');
+  await other.send();
+  assert.deepEqual([other.isOpen(), other.mail.letters.length], [false, 1]);
+});
+
+test('正在交的时候卡片认得出是在交：从写下那一刻到有结果；那条不算新写的，也不另画气泡', async (t) => {
+  let answer;
+  const world = await setUp(t, { answers: () => new Promise((resolve) => { answer = resolve; }) });
+  world.open('颜色偏暖。');
+  const sent = world.send();
+  await waitFor(() => answer);
+  const { going } = world.desk.store.getState();
+  assert.equal(going, (await world.threads())[0].id);
+  assert.deepEqual([...world.state().writing].sort(), ['new', `send:${going}`]);
+  answer('ok');
+  await sent;
+  assert.deepEqual([world.desk.store.getState().going, world.state().writing, world.isOpen()], [null, [], false]);
 });
 
 /** 交到一半停住；回答的那个函数放行。 */
@@ -262,7 +323,7 @@ test('小条：留的面板采纳了就收；清单一时没到手不算采纳�
   const person = { author: { kind: 'person' }, text: '颜色偏暖。', asks: { on: 'whole', words: ['color.warm'] } };
   const thread = { id: 't', status: 'open', messages: [person, { author: { kind: 'agent' }, text: '好了。' }], agent: { status: 'replied' } };
   const heard = [];
-  const [state, now] = [{ threads: [thread], active: null, panels: [] }, { round: null, panel: null, taken: false }];
+  const [state, now] = [{ threads: [thread], active: null, panels: [], delivery: {} }, { round: null, panel: null, taken: false }];
   const round = (n, more) => ({ item: `t#${n}`, state: 'done', endedAt: `2026-01-0${n}T00:00:00.000Z`, before: 1, readAt: null, ...more });
   const strips = createStrips(
     { host: { comments: { store: { getState: () => state, subscribe: () => () => {} }, adapter: {}, capability: () => ({ rounds: { get: () => ({ t: now.round }), onChange: (again) => { heard.push(again); return () => {}; } } }) } } },
@@ -277,4 +338,21 @@ test('小条：留的面板采纳了就收；清单一时没到手不算采纳�
   assert.deepEqual(see({ panel: null, taken: true }), [], '采纳了');
   see({ round: round(2, { state: 'processing', endedAt: null }) });
   assert.deepEqual(see({ round: round(2) }), ['back'], '又做了一轮，没留面板');
+});
+
+test('小条：补的那句没交成就让开，那条的气泡出来说；又交到了再回来', async () => {
+  const { createStrips } = await load('editor-kit/src/ask/strips');
+  const thread = { id: 't', status: 'open', messages: [{ author: { kind: 'person' }, text: '颜色偏暖。', asks: { on: 'whole', words: ['color.warm'] } }], agent: { status: 'replied' } };
+  const heard = [];
+  let state = { threads: [thread], active: null, panels: [], delivery: {} };
+  const store = { getState: () => state, subscribe: (listener) => { heard.push(listener); return () => {}; } };
+  const strips = createStrips(
+    { store: { getState: () => ({ going: null }) }, host: { comments: { store, adapter: {}, capability: () => ({ rounds: { get: () => ({ t: { item: 't#1', state: 'processing', endedAt: null, before: null, readAt: '1' } }), onChange: () => () => {} } }) } } },
+    { panel: () => null, taken: () => false, openPanel() {}, back() {} },
+  );
+  strips.start();
+  const see = (delivery) => { const before = state; state = { ...state, delivery }; for (const one of heard) one(state, before); return [strips.shown().map(({ says }) => says.state).join(), strips.bare(thread)]; };
+  assert.deepEqual(see({}), ['doing', true]);
+  assert.deepEqual(see({ t: { ok: false, text: '没听到回音，先记下了' } }), ['', false]);
+  assert.deepEqual(see({ t: { ok: true, text: '在做' } }), ['doing', true]);
 });

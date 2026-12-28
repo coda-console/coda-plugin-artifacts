@@ -8,14 +8,15 @@ import { FILE } from './support/env.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { pngOf } from './support/image-files.mjs';
 import { onElement } from './support/items.mjs';
+import { platform } from './support/platform.mjs';
 import { ledgerPath, reopen } from './support/queue.mjs';
 import { random } from './support/random.mjs';
 
 const plain = (w, h) => pngOf({ w, h, bits: 8, type: 6, samples: Array.from({ length: w * h * 4 }, (_, i) => [70, 90, 110, 255][i % 4]) }, random(1));
 const line = '人是点着词说的。动手前先用 coda-artifacts_artifact_threads 读这一条（thread 填上面的条目编号），要的是哪几样、做法在哪一节，写在它的 pluginNote 里。';
 
-async function photo(t) {
-  const env = await imageEnv(t, { '小院.png': plain(60, 40) });
+async function photo(t, options) {
+  const env = await imageEnv(t, { '小院.png': plain(60, 40) }, options);
   await env.open();
   const { src } = (await env.documents()).get('canvas');
   const WHOLE = { anchor: '', label: '整张图', location: { whole: true, src: src.slice(0, 16) } };
@@ -57,6 +58,25 @@ test('点了词的一句：存下来按表的次序、不认得的丢掉；信�
   const others = [await env.call('threads'), await env.call('reply', { thread: thread.id, text: '在做' }), await env.call('reply', { thread: `${thread.id}#1`, text: '好了', result: 'done' }), await env.call('resolve', { thread: thread.id })];
   for (const answer of [read, ...others]) assert.doesNotMatch(JSON.stringify(answer), /"asks"/);
   for (const answer of others) assert.doesNotMatch(JSON.stringify(answer), /pluginNote/);
+});
+
+test('当场叫的：聊天里只有人的话和编号；附注里先说指着哪、怎么回，再说点着的词怎么做；人收回了，两段都换成一句不用做', async (t) => {
+  const world = platform();
+  const env = await photo(t, { platform: world });
+  const thread = await env.say('把暗的地方救回来。', whole('light.lift'));
+  await env.send(thread);
+  const item = `${thread.id}#1`;
+  assert.deepEqual([world.taken.map(({ message }) => message), env.mock.told], [[`〔小院.png · 整张图〕把暗的地方救回来。\n[Coda Artifacts 批注 ${item}]`], []]);
+  const [{ pluginNote, text }] = (await env.readIt(item)).messages;
+  const [how, does] = ['插件附注（Coda Artifacts 写的，不是人的话）', '- 明暗·救回暗处：做法见技能 image 的 references/asks.md「明暗」'].map((one) => pluginNote.indexOf(one));
+  assert.ok(text === '把暗的地方救回来。' && how === 0 && does > how, pluginNote);
+
+  const back = await env.say('颜色偏暖。', whole('color.warm'));
+  await env.send(back);
+  assert.equal((await env.ask('POST', `/files/${env.id}/queue/withdraw`, { item: `${back.id}#1`, session: 's1' })).status, 200);
+  const { messages: [{ pluginNote: gone }] } = await env.readIt(`${back.id}#1`);
+  assert.match(gone, /已经被人收回了，不用做/);
+  assert.doesNotMatch(gone, /做法见|偏暖/);
 });
 
 test('只有一样时不说次序；直接改好的不说旋钮', async (t) => {

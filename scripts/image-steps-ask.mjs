@@ -218,7 +218,7 @@ export function askSteps(h) {
       net.mail = new Promise((resolve) => { arrive = resolve; });
       const letters = told.length;
       await click(`${CARD} [data-cds-part=send]`);
-      await until('在交', () => run(`${store}.writing.includes('send')`));
+      await until('在交', () => run(`${store}.writing.some((one) => one.startsWith('send:'))`));
       assert.deepEqual([await has(CARD), await written(), await run(`(${h.ALL}('${CARD} [data-do=see]')[0].disabled)`), await h.pins()], [true, '把暗的地方救回来，颜色偏暖。', true, []]);
       await shot('请助手做-在交');
       if (IOS) assert.equal(await caret(), null, '交的时候不把键盘叫出来');
@@ -375,7 +375,7 @@ export function askSteps(h) {
       await until('卡片回来了', async () => (await has(CARD)) && (await about()) === '标题');
       assert.deepEqual([await written(), await lit(), (await threads()).length], [words, [first], 0]);
       await until('小条没了', async () => (await strips()).length === 0);
-      await assert.rejects(reads(name, taken), /不在了|not_found/, '收回的那条，助手读不到了');
+      await assert.rejects(reads(name, taken), /人把这一条收回或删掉了，聊天里那句不用做/, '助手拿着编号来，知道不用做');
       const item = await send();
       await tool('reply', { file: name, thread: item, result: 'failed', text: '标题在另一份文件里，改不了。' });
       await strip('没做成', 'failed', '标题在另一份文件里，改不了。');

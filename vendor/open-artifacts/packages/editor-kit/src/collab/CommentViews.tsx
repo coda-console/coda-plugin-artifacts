@@ -32,7 +32,7 @@ import { openMessageCount, queuedNote, type CommentsController, type Draft } fro
 import { CARD_WIDTH, commentListRoom } from './comment-layout.ts';
 import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
-import { LEFT, sendingTo, threadLine, unsentThreads } from './talk.ts';
+import { HANDING, LEFT, sendingTo, threadLine, unsentThreads } from './talk.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
 import { BESIDE_SIDES, choosePinSide, screenBox, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
 
@@ -1356,9 +1356,10 @@ export interface CommentComposerProps<A> {
   standing?: boolean;
   /**
    * Coda Artifacts: the box is part of a larger card, which says itself what the words are on and sends them. `rests`: it
-   * takes no focus of its own; `blocked`: nothing to send; `overlay`: drawn over the words.
+   * takes no focus of its own; `blocked`: nothing to send; `handing`: on their way to the agent, said where whom they go to
+   * stood; `overlay`: drawn over the words.
    */
-  card?: { field: RefObject<HTMLTextAreaElement | null>; rests: boolean; blocked: boolean; overlay: ReactNode; submit(text: string, how: { send: boolean; to: string[] }): void };
+  card?: { field: RefObject<HTMLTextAreaElement | null>; rests: boolean; blocked: boolean; handing: boolean; overlay: ReactNode; submit(text: string, how: { send: boolean; to: string[] }): void };
 }
 
 export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
@@ -1397,14 +1398,14 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
     <CdsComposer
       textareaRef={field}
       context={mark?.say ? `「${mark.say}」` : standing || card || comments.isWholeAnchor(anchor) ? undefined : comments.labelOf(anchor)}
-      only={mark !== null}
+      only={mark !== null || card?.handing === true}
       placeholder={placeholder}
       label={placeholder === '说一句' ? '批注' : placeholder}
       quiet={standing}
       value={text}
       onChange={(next) => comments.store.getState().writeDraft(anchor, next)}
       // The standing box says whom it goes to in the list's own radio row.
-      agent={sendable ? { name: agent.name, ...(mark ? { line: '回给说这句话的会话' } : standing ? {} : { line: sendingTo(recipients) }) } : undefined}
+      agent={sendable ? { name: agent.name, ...(mark ? { line: '回给说这句话的会话' } : standing ? {} : { line: card?.handing ? HANDING : sendingTo(recipients), live: card !== undefined }) } : undefined}
       mentions={mentions}
       busy={busy}
       blocked={card?.blocked}

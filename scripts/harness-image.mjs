@@ -24,6 +24,8 @@ import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { barsBeside, openTunePanel } from './chrome-steps.mjs';
 import { askSteps } from './image-steps-ask.mjs';
+import { imageStartSteps } from './image-steps-start.mjs';
+import { mockStart } from './start-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -58,7 +60,8 @@ const streamed = new Map(); // 助手读的流
 const told = []; // 发给会话的信
 const kids = []; // 起过的算图进程
 const matter = matterFor(STATE);
-await plugin.activate({
+const starts = mockStart();
+await plugin.activate(starts.wrap({
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: STATE },
   views: { register: (id, provider) => register(providers, id, provider) },
   serve: async (id, handler) => register(services, id, handler),
@@ -81,7 +84,7 @@ await plugin.activate({
     kids.push({ pid: child.pid, exited });
     return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
   },
-}, { heartbeatMs: 2000, livePort: 0 });
+}), { heartbeatMs: 2000, livePort: 0 });
 
 const [W, H] = [1600, 1200];
 const PHOTO = option('photo') ? await readFile(option('photo')) : picture(W, H);
@@ -2042,6 +2045,9 @@ const STEPS = [
   ...askSteps({
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
+  }),
+  ...imageStartSteps({
+    IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),
 ];
 

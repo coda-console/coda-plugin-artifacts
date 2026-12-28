@@ -995,13 +995,16 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           const id = (thread = saved.id);
           options.written?.(id);
           if (here()) keep(stored.some((one) => one.id === id) ? stored : [...stored, saved]);
-          const sent = await writing('send', () => handing(() => send(id, { operation })));
+          const sent = await writing(sendingKey(id), () => handing(() => send(id, { operation })));
           if (here()) put(sent);
           return { ok: true, thread: id };
         } catch (error) {
           const id = thread;
-          const unsure = (error as { unsure?: boolean } | null)?.unsure === true;
-          const reason = error instanceof Error ? error.message : String(error);
+          // 叫了没听到准话的（`noEcho`），它可能已经收到了：和「不知道记下没有」一样，那条留着，原样还能再交。
+          const { unsure: asked, noEcho } = (error ?? {}) as { unsure?: boolean; noEcho?: boolean };
+          const unsure = asked === true || noEcho === true;
+          const words = error instanceof Error ? error.message : String(error);
+          const reason = noEcho ? `没听到回音。${words}` : words;
           if (id === undefined || unsure) return lost(reason, { unsure, ...(id === undefined ? {} : { thread: id }) });
           await cap.remove(id).then(() => {
             if (here()) keep(stored.filter((one) => one.id !== id));

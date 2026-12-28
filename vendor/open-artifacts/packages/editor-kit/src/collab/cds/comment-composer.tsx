@@ -42,8 +42,8 @@ export interface CommentComposerProps {
   /** Escape. */
   onCancel?: () => void;
   placeholder?: string;
-  /** Omitted when no agent can take comments: the arrow saves. `line`: what is said beside the buttons (发给 …). */
-  agent?: { name: string; line?: string };
+  /** Omitted when no agent can take comments: the arrow saves. `line`: what is said beside the buttons (发给 …); `live`: read out when it changes. */
+  agent?: { name: string; line?: string; live?: boolean };
   /** Coda Artifacts: the words can only go to the agent (the answer to its question): no 先记下. */
   only?: boolean;
   /** A box that stays put (the list's): its footer shows once it has words or focus, as a reply box's does. */
@@ -213,7 +213,7 @@ export function CommentComposer({
               footerIdle && 'overflow-hidden group-focus-within/cc:overflow-visible',
             )}
           >
-            <span data-cds-part="sending-to" className="min-w-0 flex-1 truncate text-caption text-muted">
+            <span data-cds-part="sending-to" role={agent.live ? 'status' : undefined} className="min-w-0 flex-1 truncate text-caption text-muted">
               {agent.line}
             </span>
             {only ? null : (
