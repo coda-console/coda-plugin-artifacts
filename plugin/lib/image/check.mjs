@@ -34,13 +34,16 @@ export async function checkImaging(host, { script = CHILD, timeoutMs = TIMEOUT_M
   if (got === null) return no(`进程 ${timeoutMs / 1000} 秒没有回答，已停掉`);
   if (!got) return no('进程半路被收掉了');
   const [said, { code, signal }] = got;
+  const ending = signal ? `信号 ${signal}` : `退出码 ${code}`;
   let result;
   try {
     result = JSON.parse(said.trim().split('\n').at(-1));
   } catch {
-    return no(`进程没给结果就退了（${signal ? `信号 ${signal}` : `退出码 ${code}`}）`);
+    return no(`进程没给结果就退了（${ending}）`);
   }
   if (!result?.ok) return no(String(result?.reason ?? '原因不明'));
+  // 说了能用，收尾时却崩了、被停了（这时 code 是 null）：不算能用。
+  if (code !== 0) return no(`进程说能用，却没有正常退出（${ending}）`);
   return { ok: true, detail: `能用（起进程、画中文字、存成 JPG 再读回来，共 ${Math.round(performance.now() - started)} 毫秒）` };
 }
 

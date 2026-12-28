@@ -106,7 +106,7 @@ test('算图不能用时说得出为什么：字体没装上，登记不上的�
   assert.deepEqual(got, { ok: false, detail: '不能用：中文字体装了但登记不上' });
 });
 
-test('算图不能用时说得出为什么：起不了进程、进程没给结果就退了、卡住了', async (t) => {
+test('算图不能用时说得出为什么：起不了进程、进程没给结果就退了、给了结果又没正常退出、卡住了', async (t) => {
   const refuse = { spawn: async () => { throw Object.assign(new Error('/不该写进报告的路径'), { code: 'spawn_failed' }); } };
   assert.deepEqual(await checkImaging(refuse), { ok: false, detail: '不能用：起不了进程（spawn_failed）' });
   const script = await childBeside(t);
@@ -116,6 +116,10 @@ test('算图不能用时说得出为什么：起不了进程、进程没给结�
   };
   assert.deepEqual(await run('process.stderr.write("x".repeat(1 << 20)); process.exitCode = 7;'), { ok: false, detail: '不能用：进程没给结果就退了（退出码 7）' });
   assert.deepEqual(await run('process.kill(process.pid, "SIGKILL");'), { ok: false, detail: '不能用：进程没给结果就退了（信号 SIGKILL）' });
+  const saysOk = `import { writeSync } from 'node:fs'; writeSync(1, '{"ok":true}\\n');`;
+  assert.deepEqual(await run(`${saysOk} process.kill(process.pid, 'SIGTERM');`), { ok: false, detail: '不能用：进程说能用，却没有正常退出（信号 SIGTERM）' });
+  assert.deepEqual(await run(`${saysOk} process.exitCode = 7;`), { ok: false, detail: '不能用：进程说能用，却没有正常退出（退出码 7）' });
+  assert.equal((await run(saysOk)).ok, true); // 同一段话，正常退出就算能用
   assert.deepEqual(await run('setInterval(() => {}, 1000);', { timeoutMs: 300 }), { ok: false, detail: '不能用：进程 0.3 秒没有回答，已停掉' });
   const interrupted = { spawn: async (...args) => ({ ...(await realSpawn().spawn(...args)), exited: Promise.reject(new Error('插件宿主停了')) }) };
   assert.deepEqual(await checkImaging(interrupted, { script: await childBeside(t) }), { ok: false, detail: '不能用：进程半路被收掉了' });
