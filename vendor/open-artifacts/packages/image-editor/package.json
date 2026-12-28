@@ -1,0 +1,17 @@
+{
+  "name": "@openartifactsai/image-editor",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Coda Artifacts: the picture editor. A picture is a stack of layers; what is drawn is worked out here with the same code that writes the file.",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@openartifactsai/editor-kit": "0.26.3",
+    "@openartifactsai/runtime": "0.26.3",
+    "@openartifactsai/ui": "0.26.3"
+  },
+  "license": "Apache-2.0"
+}

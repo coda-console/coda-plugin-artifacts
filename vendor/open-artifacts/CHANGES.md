@@ -8,6 +8,23 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：图片编辑器，外框补四处
+
+图片第一步的页面。一张图是一层层叠起来的，画面在页面里现合成，用的是模块写回文件的那份代码（`plugin/lib/image/`，由宿主载入后交来，不打进这个包）。
+
+外框补的四处都是通用的，不用它们的格式画面和行为不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/` | 新增：图片编辑器。各文件管什么见那里的 `README.md`。 |
+| `runtime/src/capabilities.ts` | 加 `layers` 能力：图层文档、人的动作、请后台算的像素、合成用的代码。 |
+| `editor-kit/src/chrome/index.ts` | `BlockId` 多一个 `layers`；`Opener` 加 `text`（图标旁写字）、`again`（在 ＋ 里、收进别的层时点它，换成它自己的那一层）；`Block` 加 `old`（看旧版本时也开得了）。 |
+| `editor-kit/src/chrome/{mount,items,state,place}.ts` | 照上面的画和收。 |
+| `editor-kit/src/chrome/styles.ts` | iPhone 上名字旁有一句出事的话时，先让名字缩短，不挤掉那一句。 |
+| `editor-kit/src/chrome/README.md` | 写明上面几样。 |
+
 ## 2026-12-28：文档的排版和净化拆出来
 
 白板上要放得下一份排好的文档，所以把预览里「Markdown 排成页面、按白名单净化」那一段挪到 editor-kit，文档编辑器改成用它，画出来的一字不变。

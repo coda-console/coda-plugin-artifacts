@@ -1721,19 +1721,33 @@ export type MadeAsk = { n: number; slot: string } & (
 export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h: number; at?: [number, number]; missing?: string[] }
 export type MadeAnswer = MadeOne | { tiles: (MadeOne & { tile: [number, number] })[] };
 
+/** What `scene` hands to `render`, without pixels: to be compared with an earlier one to see where to draw again. */
+export interface PictureScene {
+  w: number;
+  h: number;
+  layers: ({ id: string; opacity?: number } & (
+    | { kind: 'pixel'; at: [number, number]; w: number; h: number; px: string; blend: string; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
+    | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: { at: [number, number]; w: number; h: number; px: string } }
+    | { kind: 'fill'; color: number[] }
+  ))[];
+}
+
 /** The arithmetic of layers, the same the plugin writes the file with (`lib/image/`): fetched when a picture is opened. */
 export interface LayersCode {
   doc: {
     layersOf(docs: PictureDocs): (PictureLayer & { id: string })[];
+    /** Six numbers `a b c d e f`: `[x, y]` goes to `[a*x + c*y + e, b*x + d*y + f]`. From the layer's own coordinates to the picture's. */
     matrixOf(layer: PictureLayer): number[];
+    apply(map: readonly number[], point: readonly [number, number]): [number, number];
+    inverse(map: readonly number[]): number[];
     aim(docs: PictureDocs, layer: PictureLayer): { ok: true; map: number[] } | { ok: false; why: string };
     /** Opaque: only for `render`. */
-    scene(docs: PictureDocs, how: { n: number; pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null }): [doc: unknown, get: unknown];
-    boxOf(docs: PictureDocs, id: string, sizeOf: (layer: PictureLayer & { id: string }) => { w: number; h: number; at: [number, number] }): [x: number, y: number, w: number, h: number];
+    scene(docs: PictureDocs, how: { n: number; pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null }): [scene: PictureScene, get: unknown];
+    boxOf(docs: PictureDocs, id: string, sizeOf: (layer: PictureLayer) => { w: number; h: number; at: [number, number] } | null): [x: number, y: number, w: number, h: number] | null;
   };
   core: {
     CELL: number;
-    render(doc: unknown, get: unknown, x: number, y: number, w: number, h: number, step?: number): Uint8ClampedArray;
+    render(scene: PictureScene, get: unknown, x: number, y: number, w: number, h: number, step?: number): Uint8ClampedArray;
   };
 }
 

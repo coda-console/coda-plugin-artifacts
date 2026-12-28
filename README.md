@@ -12,7 +12,7 @@ Coda 插件：把文件用 Artifacts 的方式打开。人和 Agent 在同一个
 | --- | --- |
 | `plugin/` | 插件本身：清单 `package.json`、模块 `main.mjs`、`lib/`、视图 `view/`（宿主代码 `view/host/` 和编辑器产物 `view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`，都用到的在 `view/shared/`）、技能 `skills/`、示例白板 `fixtures/sample.board.json`。发布到 npm 的就是这个目录 |
 | `vendor/open-artifacts/` | 我们维护的 Open Artifacts 源码（起点上游 0.26.3），编辑器和白板核心从这里构建，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md) |
-| `build/` | 构建编辑器和白板核心用的依赖清单（`package.json`、`package-lock.json`）和四个编辑器的打包配置（`bundle.mjs`） |
+| `build/` | 构建编辑器和白板核心用的依赖清单（`package.json`、`package-lock.json`）和五个编辑器的打包配置（`bundle.mjs`） |
 | `scripts/` | 构建脚本、测试台 |
 | `test/` | 单元测试 |
 | `docs/` | 架构、设计、模块接口、界面原型、给 Coda 的 issue 草稿、视图沙箱实测记录 |
@@ -33,7 +33,7 @@ OA 源码、构建依赖和脚本留在插件目录外，不随插件安装。
 
 ## 构建
 
-- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建四个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`，网页放进 `plugin/view/editor-html/`，参数页放进 `plugin/view/editor-tune/`。四个一次打包，都用到的代码只出一份，在 `plugin/view/shared/`。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
+- `node scripts/build-editor.mjs`：从 `vendor/open-artifacts/` 的源码构建五个编辑器：白板放进 `plugin/view/editor/`，文档（Markdown）放进 `plugin/view/editor-markdown/`，网页放进 `plugin/view/editor-html/`，参数页放进 `plugin/view/editor-tune/`，图片放进 `plugin/view/editor-image/`。五个一次打包，都用到的代码只出一份，在 `plugin/view/shared/`。那里的 OA 代码是我们直接维护的（起点 0.26.3，改动见 `vendor/open-artifacts/CHANGES.md`）。构建依赖在 `build/`，见 [vendor/open-artifacts/README.md](vendor/open-artifacts/README.md)。
 - `node scripts/build-board-core.mjs`：把模块要用的 OA 白板代码（单文件格式、db 文档的拆分组合、规整、阅读顺序）从 `vendor/open-artifacts/` 打包成 `plugin/lib/oa/board-core.mjs`，构建依赖同上，产物可复现。
 
 改了 `vendor/open-artifacts/` 的代码，两个都重新跑，把产物一起提交。

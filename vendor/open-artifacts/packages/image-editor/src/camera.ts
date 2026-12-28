@@ -1,0 +1,100 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/** 看哪儿、多大：屏幕上的位置 = 画布上的 × `zoom` + (x, y)，都从内容那一块的左上角算，单位是 CSS 像素。 */
+import { watched, type Watched } from './watch.ts';
+import type { Point } from './sight.ts';
+
+export interface View { x: number; y: number; zoom: number; /** 整张放得下的那个样子：窗口变了跟着重放。 */ fitted: boolean }
+
+export interface Camera extends Watched<View> {
+  /** 整张放下。 */
+  fit(): void;
+  /** 正好放得下的那个倍数。 */
+  whole(): number;
+  /** 以屏幕上的一点为中心放大到 `zoom`。 */
+  zoomTo(zoom: number, at: Point): void;
+  /** 大一号、小一号，以中间为准。 */
+  step(by: 1 | -1): void;
+  /** 从 `from` 起挪这么多。 */
+  pan(from: { x: number; y: number }, dx: number, dy: number): void;
+  /** 比整张放下还大，挪得动。 */
+  loose(): boolean;
+  /** 那块地方、四边压住的变了，或换了一张：放得下的重放，放大过的只收回边界里。 */
+  again(): void;
+  /** 说着的那一处被底下的卡片盖住了：往上让这么多，不收边界。放回去叫 {@link again}。 */
+  lift(by: number): void;
+  toPaper(at: Point): Point;
+  /** 没被压住的那一块的正中，屏幕上的。 */
+  middle(): Point;
+}
+
+export interface CameraHost {
+  /** 画布多大；还没有是 `null`。 */
+  paper(): { w: number; h: number } | null;
+  /** 那块地方多大，浮着的东西压住四边多少。 */
+  room(): { w: number; h: number; top: number; bottom: number; side: number };
+}
+
+const MOST = 8;
+const STEP = 1.4;
+
+export function createCamera({ paper, room }: CameraHost): Camera {
+  const view = watched<View>({ x: 0, y: 0, zoom: 1, fitted: true });
+  let lifted = false;
+  const place = (): { x: number; y: number; w: number; h: number } => {
+    const { w, h, top, bottom, side } = room();
+    return { x: side, y: top + 4, w: Math.max(40, w - 2 * side), h: Math.max(40, h - top - bottom - 8) };
+  };
+  const whole = (): number => {
+    const [size, at] = [paper(), place()];
+    return size ? Math.min(at.w / size.w, at.h / size.h, 2) : 1;
+  };
+  /** 小于这一格就居中，大于就不露出太多边外的空。 */
+  function settled(next: View): View {
+    const size = paper();
+    if (!size) return next;
+    const at = place();
+    const along = (now: number, long: number, from: number, space: number): number =>
+      (long <= space + 1 ? from + (space - long) / 2 : Math.min(from + space * 0.3, Math.max(from + space * 0.7 - long, now)));
+    return { ...next, x: along(next.x, size.w * next.zoom, at.x, at.w), y: lifted ? next.y : along(next.y, size.h * next.zoom, at.y, at.h) };
+  }
+  const loose = (): boolean => view.get().zoom > whole() * 1.001;
+  const fit = (): void => {
+    lifted = false;
+    view.set(settled({ x: 0, y: 0, zoom: whole(), fitted: true }));
+  };
+  function zoomTo(zoom: number, [px, py]: Point): void {
+    lifted = false;
+    const now = view.get();
+    const least = whole();
+    const next = Math.min(Math.max(MOST, least), Math.max(least, zoom));
+    const k = next / now.zoom;
+    view.set(settled({ x: px - (px - now.x) * k, y: py - (py - now.y) * k, zoom: next, fitted: next <= least * 1.001 }));
+  }
+  return {
+    get: view.get, subscribe: view.subscribe, whole, fit, zoomTo, loose,
+    step(by) {
+      const { w, h } = room();
+      zoomTo(view.get().zoom * STEP ** by, [w / 2, h / 2]);
+    },
+    pan(from, dx, dy) {
+      view.set(settled({ ...view.get(), x: from.x + dx, y: from.y + dy, fitted: false }));
+    },
+    again() {
+      lifted = false;
+      if (view.get().fitted) fit();
+      else view.set(settled({ ...view.get(), zoom: Math.max(view.get().zoom, whole()) }));
+    },
+    lift(by) {
+      lifted = true;
+      view.set({ y: view.get().y - by });
+    },
+    middle() {
+      const { x, y, w, h } = place();
+      return [x + w / 2, y + h / 2];
+    },
+    toPaper([x, y]) {
+      const now = view.get();
+      return [(x - now.x) / now.zoom, (y - now.y) / now.zoom];
+    },
+  };
+}

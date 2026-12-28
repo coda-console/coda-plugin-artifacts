@@ -285,13 +285,13 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 引导脚本只有一份源码：模块经 `plugin/lib/oa` 用它加进给出去的网页，页面只听它说话。
   - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。
 - **第三方许可**：
-  - 四个编辑器共用两个目录：字体在 `plugin/view/fonts/`（各编辑器的样式用相对地址指过去），许可原文和清单在 `plugin/view/licenses/`。
+  - 几个编辑器共用两个目录：字体在 `plugin/view/fonts/`（各编辑器的样式用相对地址指过去），许可原文和清单在 `plugin/view/licenses/`。
   - 构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），把各自的许可原文放进 `plugin/view/licenses/`；那里的 `README.md` 列出包、版本、许可、进了哪几个目录、原文在哪。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。
   - 预编译 WASM（`wasm-wb-geom`，里面有 Rust 标准库、wasm-bindgen 等）的声明在 `vendor/open-artifacts/packages/wasm-wb-geom/THIRD-PARTY-NOTICES.md`，复制到 `plugin/view/licenses/` 和 `plugin/lib/oa/wasm-wb-geom__THIRD-PARTY-NOTICES.md`（`board-core.mjs` 内嵌同一份 WASM）。
   - HTML 解析器 [parse5](https://github.com/inikulin/parse5)（MIT）和它用的 `entities`（BSD-2-Clause）打成一个文件 `plugin/lib/parse5/parse5.mjs`，没有改过代码。包、版本、许可列在同目录的 `README.md`，原文在 `licenses/`。
-- **构建**：`node scripts/build-editor.mjs` 出四个编辑器，`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
-  - 四个编辑器一次打包（`build/bundle.mjs`），都用到的 JS 只出一份，放 `plugin/view/shared/`；先打开一种再换到别的，那几块不再取。每份样式还是只有自己包里用到的类名（`ui/src/styles.css` 的 `source(none)`），打包时另外单独出一遍来比，差一个字节就失败；样式由各编辑器的入口引，不由共用的包引，不然换编辑器时开关不了它。加一个编辑器：`scripts/build-editor.mjs` 的 `EDITORS` 里加一行。
-  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，四个编辑器和 `board-core.mjs` 共用；HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
+- **构建**：`node scripts/build-editor.mjs` 出五个编辑器，`node scripts/build-board-core.mjs` 出模块用的 `board-core.mjs`，再接着跑 `scripts/build-parse5.mjs` 出 HTML 解析器。
+  - 五个编辑器一次打包（`build/bundle.mjs`），都用到的 JS 只出一份，放 `plugin/view/shared/`；先打开一种再换到别的，那几块不再取。每份样式还是只有自己包里用到的类名（`ui/src/styles.css` 的 `source(none)`），打包时另外单独出一遍来比，差一个字节就失败；样式由各编辑器的入口引，不由共用的包引，不然换编辑器时开关不了它。加一个编辑器：`scripts/build-editor.mjs` 的 `EDITORS` 里加一行。
+  - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，五个编辑器和 `board-core.mjs` 共用；HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
   - 产物先在工作副本里做完整（许可注释、许可清单、`workers.json`、字体和许可原文），全部成功后才动 `plugin/`：`plugin/view/` 下的那几个目录整套换，换到一半失败就换回去；`plugin/lib/oa/`、`plugin/lib/parse5/` 各自换。中途失败旧产物不动。
   - 产物可复现，项目检查会比对（第 9 节）。
 - **编辑器没取到**（`view/host/editor-load.mjs`）：入口页、样式、脚本哪样没取到，插进页面的撤掉、记着的忘掉，停在「重新载入」。再点开一份文件：没取到的是入口页或样式，同一页里重新取；是脚本，就把页面设回入口地址（客户端给过打开参数的照参数开，没给的开刚点的那一份），因为 WebKit 在同一页里不再去取没取到过的脚本。只在人点的时候重新载入，不自动来。

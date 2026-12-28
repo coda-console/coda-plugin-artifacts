@@ -1,0 +1,109 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/** 图层每行前面的小图：照片、小图照原样缩小，字取头两三个，圈了一块的调色把圈外压暗，整张调色画一个半圆。 */
+import type { LayersCode, PictureCanvas, PictureDocs } from '@openartifactsai/runtime';
+import type { Layer, Pieces } from './pieces.ts';
+import { boundsOf, layerIn } from './sight.ts';
+
+/** 画多大；页面上摆成一半，高分屏上才清楚。 */
+export const SIDE = 72;
+const KEEP = 120;
+
+/** 头两三个字：在字和字中间的空当断开，不切到半个字。`ink` 左上右下。 */
+function firstWords(data: Uint8Array | Uint8ClampedArray, w: number, [left, top, right, bottom]: [number, number, number, number], most: number): number {
+  for (let x = Math.min(right - 1, Math.floor(left + most)); x > left + most * 0.35; x--) {
+    let clear = true;
+    for (let y = top; y < bottom && clear; y++) clear = data[(y * w + x) * 4 + 3]! <= 8;
+    if (clear) return x - left;
+  }
+  return most;
+}
+
+/** 回答这一层的小图；像素还没到是 `null`。没变的给同一张。 */
+export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): (docs: PictureDocs, layer: Layer) => HTMLCanvasElement | null {
+  const kept = new Map<string, HTMLCanvasElement>();
+  const sheet = (w: number, h: number, data?: Uint8Array | Uint8ClampedArray): HTMLCanvasElement => {
+    const node = document.createElement('canvas');
+    [node.width, node.height] = [w, h];
+    if (data) node.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data), w, h), 0, 0);
+    return node;
+  };
+  /** 照片中间一块正方的。 */
+  function photo(docs: PictureDocs): HTMLCanvasElement | null {
+    const layer = layerIn(docs, 'photo');
+    const canvas = docs.get('canvas') as PictureCanvas;
+    if (!layer) return null;
+    const n = pieces.coarse();
+    const [w, h] = [Math.ceil(canvas.w / n), Math.ceil(canvas.h / n)];
+    if (!pieces.has(n, [0, 0]) || (w > 1024 && !pieces.has(n, [1, 0])) || (h > 1024 && !pieces.has(n, [0, 1]))) return null;
+    const { hidden: _, id: __, ...bare } = layer;
+    const [scene, get] = doc.scene(new Map<string, PictureCanvas | typeof bare>([['canvas', canvas], ['layers/photo', bare]]), { n, pieceOf: (one) => pieces.of(n, one) });
+    const step = Math.max(1, Math.floor(Math.min(w, h) / SIDE));
+    const side = SIDE * step;
+    return sheet(SIDE, SIDE, core.render(scene, get, (w - side) >> 1, Math.round((h - side) * 0.42), SIDE, SIDE, step));
+  }
+  function draw(docs: PictureDocs, layer: Layer): HTMLCanvasElement | null {
+    if (layer.kind === 'photo') return photo(docs);
+    const node = sheet(SIDE, SIDE);
+    const g = node.getContext('2d')!;
+    g.imageSmoothingQuality = 'high';
+    if (layer.kind === 'adjust') {
+      if (layer.area) {
+        const under = photo(docs);
+        if (!under) return null;
+        g.drawImage(under, 0, 0);
+        const [left, top, right, bottom] = boundsOf(layer.area.points);
+        const [w, h] = [Math.max(1, right - left), Math.max(1, bottom - top)];
+        const k = Math.min(52 / w, 52 / h);
+        g.fillStyle = 'rgba(20,20,24,.62)';
+        g.beginPath();
+        g.rect(0, 0, SIDE, SIDE);
+        layer.area.points.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo']((SIDE - w * k) / 2 + (x - left) * k, (SIDE - h * k) / 2 + (y - top) * k));
+        g.closePath();
+        g.fill('evenodd');
+        return node;
+      }
+      g.fillStyle = '#f1f1f3';
+      g.fillRect(0, 0, SIDE, SIDE);
+      g.lineWidth = 4;
+      g.fillStyle = g.strokeStyle = Number(layer.adjust?.warm) > 0 ? '#e08a2c' : '#55555c';
+      g.beginPath();
+      g.arc(36, 36, 19, 0, 7);
+      g.stroke();
+      g.beginPath();
+      g.arc(36, 36, 19, -Math.PI / 2, Math.PI / 2);
+      g.fill();
+      return node;
+    }
+    const held = pieces.held(layer);
+    if (!held) return null;
+    const { block: { w, h, data }, ink, n } = held;
+    if (layer.kind === 'picture') {
+      const k = Math.min(64 / w, 64 / h);
+      g.fillStyle = '#fbf7f0';
+      g.fillRect(0, 0, SIDE, SIDE);
+      g.drawImage(sheet(w, h, data), (SIDE - w * k) / 2, (SIDE - h * k) / 2, w * k, h * k);
+      return node;
+    }
+    const { color, size } = layer.text!;
+    g.fillStyle = parseInt(color.slice(1, 3), 16) > 170 ? '#6d6a66' : '#fbf7f0'; // 浅字垫深底
+    g.fillRect(0, 0, SIDE, SIDE);
+    const [left, top, right, bottom] = ink;
+    const tall = Math.min(bottom - top, (size / n) * 1.2);
+    const wide = right - left <= tall * 2.6 ? right - left : firstWords(data, w, ink, tall * 2.5);
+    const k = Math.min(60 / wide, 40 / tall);
+    g.drawImage(sheet(w, h, data), left, top, wide, tall, (SIDE - wide * k) / 2, (SIDE - tall * k) / 2, wide * k, tall * k);
+    return node;
+  }
+  return (docs, layer) => {
+    const base = docs.get('canvas') as PictureCanvas;
+    const held = pieces.held(layer);
+    const key = JSON.stringify(layer.kind === 'photo' ? base.src : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area?.points, layer.area && base.src] : [held?.key, held?.n]);
+    if (!kept.has(key)) {
+      const node = draw(docs, layer);
+      if (!node) return null;
+      if (kept.size > KEEP) kept.clear();
+      kept.set(key, node);
+    }
+    return kept.get(key)!;
+  };
+}
