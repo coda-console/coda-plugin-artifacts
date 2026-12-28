@@ -12,7 +12,7 @@ import type { AgentCapability, CommentsCapability, HistoryCapability, LinksCapab
 import { useSyncExternalStore } from 'react';
 import type { Desk } from './desk.ts';
 import type { Layer } from './pieces.ts';
-import { cornerOf, seen, type Bounds, type Point } from './sight.ts';
+import { boundsOf, cornerOf, seen, type Bounds, type Point } from './sight.ts';
 import { watched, type Watched } from './watch.ts';
 
 interface Place { layer: string; /** 助手开的只说是哪一层，没有点。 */ p?: Point; at?: Point; src?: string; area?: { type: 'polygon'; points: Point[] } }
@@ -21,6 +21,8 @@ interface Place { layer: string; /** 助手开的只说是哪一层，没有点�
 export const ASKS = createAsks(IMAGE_ASKS);
 export const WHOLE = { whole: '整张图', say: '对整张图说一句' };
 const NOTES = { hidden: '在藏着的那一层上', gone: '原来说的那一层找不到了，大约在这儿', swapped: '说这句以后，图在外面换过' };
+/** 说的是一点，不是一样东西：算它多大，屏幕上的。 */
+const AROUND = 22;
 const MARKS_KEY = 'coda-artifacts-image-hide-marks';
 
 export interface RemarksState { /** 人不想看到标记。 */ hidden: boolean; agent: { available: boolean; name: string; wakesIdle?: boolean } }
@@ -51,6 +53,12 @@ export interface Remarks {
   toPaper(layer: string, p: Point): Point | null;
   /** 位置说的那一点此刻在画布上的哪儿；没说是哪一点的没有。 */
   spotOn(anchor: string): Point | null;
+  /** 说的那样东西、那一点、圈的那块此刻占着画布上的哪儿；整张图、看不见的没有。 */
+  boxOf(anchor: string): Bounds | null;
+  /** 挂在这条批注上、还没采纳的面板。 */
+  panelOf(thread: string): { id: string; kind: 'pick' | 'dials' } | null;
+  /** 去看第 `n` 版：助手做那件事之前。 */
+  back(n: number): void;
   /** 这一处写了一半的话正在「请助手做」里开着：不算一颗草稿标记。`null` 是没有了。 */
   hold(anchor: string | null): void;
   stop(): void;
@@ -295,6 +303,22 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
       return sight.box(desk.docs(), layer.id);
     },
     ring: (anchor) => parse(anchor)?.area?.points ?? null,
+    boxOf(anchor) {
+      const place = parse(anchor);
+      if (place?.area) return boundsOf(place.area.points);
+      const layer = place && desk.layer(place.layer);
+      if (!layer || !seen(layer)) return null;
+      if (layer.kind === 'text' || layer.kind === 'picture' || layer.area) return sight.box(desk.docs(), layer.id);
+      const at = spot(anchor)!.world;
+      const r = AROUND / camera.get().zoom;
+      return [at.x - r, at.y - r, at.x + r, at.y + r];
+    },
+    panelOf(thread) {
+      const found = proposals?.shelf()?.panels.find((one) => one.thread === thread && !one.adopted);
+      const [first] = proposals?.list().find(({ id }) => id === found?.id)?.controls ?? [];
+      return found ? { id: found.id, kind: first?.kind === 'choice' ? 'pick' : 'dials' } : null;
+    },
+    back: (n) => void restore.go(n),
     talking: () => parse(open())?.area?.points ?? null,
     lost: (anchor) => anchor !== '' && spot(anchor)?.state === 'orphaned',
     say(about) {

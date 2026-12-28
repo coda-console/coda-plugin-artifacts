@@ -14,6 +14,7 @@
 // - delivery（同样是我们加的）：每条线程最近一次交出的结果，一句人话（送到了、没送到和原因、助手处理中）。取自 GET /deliveries 和上面的站点。
 //   批注卡片上那行小字用它。
 // - placedAt（同样是我们加的）：手里这份清单里，指着几个字的位置照的是文件第几版。
+// - rounds（同样是我们加的）：每条线程最近一轮的账（GET /items），有人要看才取；withdraw 收回一条它还没动手的。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
 import { sessionName } from '../delivery-state.mjs';
 import { ArtifactError, rewrap } from '../errors.mjs';
@@ -28,6 +29,7 @@ export const ACT_LIMIT_MS = 10_000;
 export const UNSURE_SENT = '没有回答，不确定送到没有。可以再点一次。';
 const UNSURE_WRITTEN = '没有回答，不确定记下没有。再点一次不会多出一条。';
 const UNSURE_DONE = '没有回答，不确定做成没有。以更新后的样子为准。';
+const NOT_WITHDRAWN = { already_started: '它已经动手了，收不回来。', not_found: '这一条已经不在了。', log_failed: '看不出它动手没有，这次没有收回。可以再点一次。' };
 
 // 模块的错误码 → 编辑器认识的码；其余当 unavailable。
 const CODES = { invalid: 'invalid', not_found: 'not_found', conflict: 'conflict' };
@@ -103,7 +105,24 @@ export function connectComments({ id, session, link = createLink(), target = () 
     restoreTimer = setTimeout(() => {
       restoreTimer = null;
       for (const listener of restoreListeners) listener();
+      // 内容改了只影响还没结束的几轮：它可能刚动手。
+      if (Object.values(rounds ?? {}).some((one) => one.endedAt === null)) roundLine.nudge();
     }, RESTORE_NOTIFY_MS);
+  };
+  const roundListeners = new Set();
+  let rounds = null; // 线程 → 最近一轮；没人要看就不取
+  let roundLine = null;
+  const watchRounds = () => {
+    if (roundLine || signal.aborted) return;
+    roundLine = pull(`files/files/${id}/items`, ({ items }) => {
+      const next = {};
+      for (const { thread, round, item, state, sentAt, readAt, endedAt, reason, before } of items) if (!(next[thread]?.round > round)) next[thread] = { round, item, state, sentAt, readAt, endedAt, reason, before };
+      if (JSON.stringify(next) === JSON.stringify(rounds)) return;
+      rounds = next;
+      for (const listener of roundListeners) listener();
+    });
+    lines.push(roundLine);
+    roundLine.nudge();
   };
   let stations = null;
   const stationsChanged = () => {
@@ -259,6 +278,24 @@ export function connectComments({ id, session, link = createLink(), target = () 
         return () => deliveryListeners.delete(listener);
       },
     },
+    rounds: {
+      get: () => rounds,
+      onChange(listener) {
+        roundListeners.add(listener);
+        watchRounds();
+        return () => roundListeners.delete(listener);
+      },
+      async withdraw(item) {
+        try {
+          await call(`${queueBase}/withdraw`, { item, session }, { limit });
+        } catch (error) {
+          throw new ArtifactError(CODES[error.code] ?? 'unavailable', NOT_WITHDRAWN[error.code] ?? orUnsure(error, UNSURE_DONE).message);
+        } finally {
+          roundLine?.nudge();
+          fresh().catch(() => {});
+        }
+      },
+    },
     onRestorePointsChange(listener) {
       restoreListeners.add(listener);
       return () => restoreListeners.delete(listener);
@@ -306,7 +343,10 @@ export function connectComments({ id, session, link = createLink(), target = () 
     // 白板有改动，或重连后经快照补回了（断线期间助手写的改动不会再当 change 推来）：「回到这条之前」的数据可能变了。
     if (event.type === 'change' || event.type === 'snapshot') restoreMaybeChanged();
     if (event.type === 'comments') list.nudge();
-    if (event.type === 'comments' || event.type === 'queue') queue.nudge();
+    if (event.type === 'comments' || event.type === 'queue') {
+      queue.nudge();
+      roundLine?.nudge();
+    }
     if (event.type === 'deliveries') deliveries.nudge();
   };
   const take = (event) => {
@@ -317,6 +357,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     for (const line of [...lines]) line.close();
     listeners.clear();
     restoreListeners.clear();
+    roundListeners.clear();
     deliveryListeners.clear();
     letterListeners.clear();
     clearTimeout(restoreTimer);

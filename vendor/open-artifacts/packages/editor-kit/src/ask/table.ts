@@ -98,10 +98,13 @@ export function dropFrom(text: string, say: string): string {
 }
 
 export function createAsks(rows: readonly AskRow[]): Asks {
+  /** 词自己的叫法，不算行的。 */
+  const names = new Map<string, string>();
   const all: Ask[] = rows.flatMap((row) => {
     const about = (title: string, say: string, more = ''): string => `${title} ${say} ${more} ${row.title} ${row.description}`;
     const own = row.words.map((word): Ask => {
       const say = word.say ?? `${row.title}${word.title}`;
+      names.set(`${row.name}.${word.name}`, `${word.title} ${say} ${word.find ?? ''}`);
       return {
         id: `${row.name}.${word.name}`, row: row.name, rowTitle: row.title, title: word.title, say,
         ...(word.one === undefined ? {} : { one: word.one }), back: word.back ?? 'edit', on: word.on ?? row.on, about: about(word.title, say, word.find),
@@ -134,7 +137,7 @@ export function createAsks(rows: readonly AskRow[]): Asks {
     const letters = [...bit];
     if (letters.every((one) => COMMON.has(one))) return [];
     const pairs = letters.slice(1).map((one, i) => letters[i]! + one).filter((pair) => ![...pair].every((one) => COMMON.has(one)));
-    const score = (one: Ask): number => (one.about.includes(bit) ? 10 : 0) + (one.title.includes(bit) ? 5 : 0) + 2 * pairs.filter((pair) => one.about.includes(pair)).length;
+    const score = (one: Ask): number => (one.about.includes(bit) ? 10 : 0) + (one.title.includes(bit) ? 5 : 0) + (names.get(one.id)?.includes(bit) ? 3 : 0) + 2 * pairs.filter((pair) => one.about.includes(pair)).length;
     return all.map((one, at) => ({ one, at, by: score(one) })).filter(({ by }) => by >= 2).sort((a, b) => b.by - a.by || a.at - b.at).slice(0, 5).map(({ one }) => one);
   };
 

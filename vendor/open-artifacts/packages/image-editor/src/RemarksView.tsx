@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画出来的部分：画面上的图钉、贴着出的线程和留话框、全部批注。都是 editor-kit 的，和白板同一套。 */
-import { ASK_TALL, AskCard, AskCorner } from '@openartifactsai/editor-kit/ask/react';
+import { ASK_TALL, AskCard, AskCorner, StripsView, type Strips } from '@openartifactsai/editor-kit/ask/react';
 import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
 import { useSyncExternalStore, type ReactNode } from 'react';
@@ -22,13 +22,16 @@ export interface RemarksViewProps {
   trying(): boolean;
   chrome: Chrome;
   ask: PictureAsk;
+  strips: Strips;
+  /** 一条批注说的那样东西在页面的哪儿。 */
+  rectOf(anchor: string): Rect | null;
   /** 卡片要让开的：手上选中的、看得见的标记，页面上的。 */
   avoid(): readonly Rect[];
   pins(): readonly Rect[];
   room(): { w: number; h: number; top: number; bottom: number };
 }
 
-export function RemarksView({ remarks, desk, frames, trying, chrome, ask, avoid, pins, room }: RemarksViewProps): ReactNode {
+export function RemarksView({ remarks, desk, frames, trying, chrome, ask, strips, rectOf, avoid, pins, room }: RemarksViewProps): ReactNode {
   const { comments } = remarks;
   const { n } = useWatched(frames);
   const { hidden, agent } = useWatched(remarks.state);
@@ -63,7 +66,9 @@ export function RemarksView({ remarks, desk, frames, trying, chrome, ask, avoid,
           draw: (anchor) => (desk.mayEdit() && comments.store.getState().draftMark === null ? <AskCard ask={ask} size="small" subject={ask.host.of(anchor)} agent={agent} touch={touch} onClose={() => comments.store.getState().setDraft(null)} /> : null),
         }}
         revision={n}
+        bare={strips.bare}
       />
+      <StripsView ask={ask} strips={strips} chrome={chrome} touch={touch} rectOf={(thread) => rectOf(thread.anchor)} away={desk.viewing() || trying()} hidden={hidden} />
       <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} />
       <AllComments comments={comments} agent={agent} words={WHOLE} note={(thread) => remarks.note(thread.anchor)} lost={remarks.lost} />
     </>

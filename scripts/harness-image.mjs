@@ -145,6 +145,8 @@ async function onDisk(id, name, side = 40) {
   return { w, h, data, cut, mean, light: (spot) => { const [red, green, blue] = mean(spot); return 0.2126 * red + 0.7152 * green + 0.0722 * blue; }, same: (other, spot) => cut(spot).equals(other.cut(spot)) };
 }
 /** 助手改几层：`null` 是删掉。 */
+/** 直接叫模块的接口。 */
+const service = async (method, path, body) => (await services.get('files')(new Request(`http://service${path}`, { method, ...(body ? { body: JSON.stringify({ ...body, session: SESSION }) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json();
 const agent = (id, changes) => plugin.buffer.write(id, Object.entries(changes).map(([layer, data]) => (data ? { op: 'set', path: `layers/${layer}`, data } : { op: 'delete', path: `layers/${layer}` })), { actor: 'agent', session: SESSION });
 const stored = async (id) => Object.fromEntries((await plugin.buffer.snapshot(id)).documents.map(({ path, data }) => [path.replace('layers/', ''), data]));
 
@@ -1360,10 +1362,14 @@ const STEPS = [
       assert.equal(await patchOf(dark), lit);
       const disk4 = await onDisk(id, name);
       assert.ok(disk4.same(disk3, dark), '文件里那一块不亮了');
-      // 关掉重开，批注还指着原来那处。
+      // 关掉重开：做完的不留气泡，从「批注」里点开，还指着原来那处。
       await visit(name);
+      await until('批注到了页面', () => run(`${store}.threads.length === 1`));
+      assert.deepEqual(await pins(), []);
+      await run(`(${store}.setActive(${store}.threads[0].id), null)`);
       const [again] = await until('标记还在', async () => { const all = await pins(); return all.length === 1 && all; });
       near(again, await onPage(said.anchor.at), 6, '还指着原来那处');
+      await run(`(${store}.setActive(null), null)`);
       // 圈一块说一句，助手照那一条的条目只调它：点由模块照批注填。
       await bar('area');
       const [c, d] = [await onPage(u(0.6, 0.2)), await onPage(u(0.85, 0.45))];
@@ -1649,7 +1655,7 @@ const STEPS = [
   },
   ...askSteps({
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
-    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, net, asks, pins,
+    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, net, asks, pins, service,
   }),
 ];
 

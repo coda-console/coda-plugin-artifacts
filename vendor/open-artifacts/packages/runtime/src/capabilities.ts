@@ -692,7 +692,7 @@ export interface CommentThread {
    * Coda Artifacts: the thread answers to the session that wrote a mark on the page, not to whichever one is picked:
    * a question of the agent's with ready answers (`choices`), or its sentence that was replied to (`say`; `id` tells which one).
    */
-  mark?: { session: string; id?: string; say?: string; choices?: readonly string[] };
+  mark?: { session: string; id?: string; say?: string; choices?: readonly string[]; /** Asked while working on this item ({@link CommentRound.item}). */ item?: string };
   /**
    * The type's own anchor, serialized (a board stores a JSON object naming
    * an element and an offset). Opaque to the host.
@@ -810,6 +810,30 @@ export interface CommentsCapability {
    * While the record cannot be read this keeps trying; `null`: the page is gone. Never rejects.
    */
   itemOutcomes?(items: readonly string[]): Promise<{ open: number; failed: number } | null>;
+  /** Coda Artifacts: the latest round of every thread handed over. */
+  rounds?: {
+    /** By thread id; `null`: not read yet. Read only once somebody listens. */
+    get(): Readonly<Record<string, CommentRound>> | null;
+    /** Calls `listener` when {@link get} would answer differently; returns a function that stops it. */
+    onChange(listener: () => void): () => void;
+    /** Takes one back the agent has not begun on. Rejects with a line a person can read. */
+    withdraw(item: string): Promise<void>;
+  };
+}
+
+/** Coda Artifacts: one hand-over of a thread and what became of it, as the host's record has it. */
+export interface CommentRound {
+  item: string;
+  /** `delivered`: nothing written for it yet; `processing`: the agent has written for it. */
+  state: 'delivered' | 'processing' | 'done' | 'failed' | 'withdrawn';
+  sentAt: string;
+  /** When the session it went to first read it; `null`: not yet. */
+  readAt?: string | null;
+  endedAt: string | null;
+  /** Why it could not be done, in the agent's words. */
+  reason: string | null;
+  /** The version before the first thing written for it; `null`: nothing was, or it is not known. */
+  before: number | null;
 }
 
 /** Coda Artifacts: a thread's last hand-over to a session. */

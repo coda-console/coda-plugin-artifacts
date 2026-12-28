@@ -27,7 +27,11 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/collab/cds/comment-composer.tsx` | `blocked`（这样的话交不出去）、`overlay`（盖在字上面画的）、`still`（交的时候不把光标带进来：iPhone 上键盘不跳出来）。 |
 | `editor-kit/src/collab/comments.ts` | `hand`：送到了才算有这一条，没送到的收回来、把原因交给调用的，不弹提示；`create`、`edit` 带上认出来的词（`asks`）。 |
 | `editor-kit/src/ask/table.ts` | `asksIn`：随那句话存下的一项。 |
-| `runtime/src/capabilities.ts` | 批注的一句多 `asks`；没听到准话的错误带 `unsure`。 |
+| `runtime/src/capabilities.ts` | 批注的一句多 `asks`；没听到准话的错误带 `unsure`；`rounds`：每条最近一轮的账和撤回；`mark.item`：为哪一条问的。 |
+| `editor-kit/src/ask/{strip,strips,StripsView}`（新增） | 小条：`strip` 是纯函数（账上的事实 → 写什么、带哪几颗；摆在哪），`strips` 管哪几条、什么时候收、点了做什么，`StripsView` 画，也画助手为它指出来的几处（紫框紫字）。 |
+| `editor-kit/src/collab/CommentViews.tsx` | `CommentPins` 的 `bare`：别的东西已经替这条说着，不画气泡和描边，卡片照开。 |
+| `editor-kit/src/collab/restore-points.ts` | `go`：直接去看某一版。 |
+| `image-editor/src/{main,remarks,RemarksView}` | 接上小条：说的东西在哪、面板是哪块、人动了内容就收。 |
 | `image-editor/src/ask.ts`（新增）、`main.ts`、`bottom.ts`、`hands.ts`、`remarks.ts`、`RemarksView.tsx` | 底边那颗点得开；手上选中的是谁、圈一块、画面让到卡片上面。 |
 
 ## 2026-12-28：图片编辑器，外框补四处

@@ -1,0 +1,154 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 交出去的几条在画面上留的小条：哪几条、什么时候收、点了做什么。写什么在 strip.ts，画在 StripsView.tsx；都照账重算，自己什么也不存。
+ *
+ * 没结束的一直在；结束了的只有这一页看着它做完的才留，人动了别的、点开看过、又来了两条新的就收。最多三条。
+ */
+import type { CommentRound, CommentThread } from '@openartifactsai/runtime';
+import { create, type StoreApi, type UseBoundStore } from 'zustand';
+import type { AskDesk } from './ask.ts';
+import { askedIn, stripOf, type StripAct, type StripSays } from './strip.ts';
+
+const MOST = 3;
+const MOST_ENDED = 2;
+
+export interface Strip {
+  thread: CommentThread;
+  round: CommentRound | null;
+  says: StripSays;
+  /** 后面又做完了一条。 */
+  older: boolean;
+}
+
+export interface StripsHost {
+  /** 挂在这条上、还没采纳的面板。 */
+  panel(thread: string): { id: string; kind: 'pick' | 'dials' } | null;
+  openPanel(id: string): void;
+  /** 去看第 `n` 版。 */
+  back(n: number): void;
+}
+
+export interface Strips {
+  /** 变一次加一：画的人照它重画。 */
+  readonly store: UseBoundStore<StoreApi<{ n: number; withdrawing: string | null }>>;
+  shown(): readonly Strip[];
+  /** 助手为交出去的那几条指出来、还没处理的。 */
+  sees(): readonly CommentThread[];
+  /** 这条批注不画气泡：小条、紫框已经说着它，或者从卡片交出去做完了。点开着的照画。 */
+  bare(thread: CommentThread): boolean;
+  /** 点那一小条：打开那条批注。 */
+  open(strip: Strip): void;
+  act(strip: Strip, act: StripAct): void;
+  /** 人动了内容：做完的几条收掉。 */
+  touched(): void;
+  start(): void;
+  stop(): void;
+}
+
+export function createStrips<A>(desk: AskDesk<A>, { panel, openPanel, back }: StripsHost): Strips {
+  const { comments } = desk.host;
+  const talk = comments.store;
+  const store = create<{ n: number; withdrawing: string | null }>()(() => ({ n: 0, withdrawing: null }));
+  /** 这一页看着它做的；收掉了的几轮。 */
+  const watched = new Set<string>();
+  const put = new Set<string>();
+  let strips: readonly Strip[] = [];
+  const book = () => comments.capability()?.rounds;
+  const roundOf = (thread: string): CommentRound | null => book()?.get()?.[thread] ?? null;
+  const waiting = ({ status, mark, messages }: CommentThread): boolean => status === 'open' && mark?.choices !== undefined && !messages.some(({ author }) => author.kind === 'person');
+  const seesOf = (item: string | undefined): CommentThread[] => (item === undefined ? [] : talk.getState().threads.filter((one) => one.mark?.item === item));
+
+  function work(): readonly Strip[] {
+    const { threads, active } = talk.getState();
+    const wakes = comments.adapter.agentWakesIdle?.() !== false;
+    const all: Omit<Strip, 'older'>[] = [];
+    for (const thread of threads) {
+      if (!askedIn(thread)) continue;
+      const round = roundOf(thread.id);
+      const spots = seesOf(round?.item);
+      const left = spots.filter(waiting).length;
+      const says = stripOf({ thread, round, wakes, panel: panel(thread.id)?.kind ?? null, left });
+      if (!says) continue;
+      if (says.state === 'waits' || says.state === 'doing') {
+        watched.add(thread.id);
+        all.push({ thread, round, says });
+        continue;
+      }
+      if (active === thread.id || (spots.length > 0 && left === 0)) put.add(round!.item);
+      // 指出来的一处开着：它带路的活干完了，先收着；关掉以后还有没处理的再出来。
+      if (watched.has(thread.id) && !put.has(round!.item) && !spots.some(({ id }) => id === active)) all.push({ thread, round, says });
+    }
+    const ended = all.filter(({ round, says }) => round && (says.state === 'done' || says.state === 'failed')).sort((a, b) => a.round!.endedAt!.localeCompare(b.round!.endedAt!));
+    for (const { round } of ended.slice(0, -MOST_ENDED)) put.add(round!.item);
+    const latest = ended.at(-1);
+    return all.filter((one) => !ended.includes(one) || ended.slice(-MOST_ENDED).includes(one)).slice(-MOST).map((one) => ({ ...one, older: ended.includes(one) && one !== latest }));
+  }
+  const again = (): void => {
+    strips = work();
+    store.setState(({ n }) => ({ n: n + 1 }));
+  };
+
+  async function withdraw({ thread, round }: Strip): Promise<void> {
+    if (!round || store.getState().withdrawing !== null) return;
+    store.setState({ withdrawing: thread.id });
+    try {
+      await book()!.withdraw(round.item);
+    } catch (error) {
+      comments.adapter.notify?.({ title: error instanceof Error ? error.message : String(error) });
+      return;
+    } finally {
+      store.setState({ withdrawing: null });
+    }
+    // 只有这一句的，整条收回，话回到卡片里；还聊过别的，留着，打开它。
+    if (thread.messages.length > 1) return comments.show(thread);
+    const { text, asks } = askedIn(thread)!;
+    await comments.remove(thread.id);
+    if (!talk.getState().threads.some(({ id }) => id === thread.id)) desk.restore(comments.anchorOf(thread), text, asks!.words);
+  }
+
+  const stops: (() => void)[] = [];
+  return {
+    store,
+    shown: () => strips,
+    sees: () => talk.getState().threads.filter((one) => one.mark?.item !== undefined && waiting(one)),
+    bare(thread) {
+      if (thread.mark?.item !== undefined && waiting(thread)) return true;
+      if (desk.store.getState().going === thread.id) return true;
+      if (thread.status !== 'open' || talk.getState().active === thread.id || !askedIn(thread)) return false;
+      return strips.some((one) => one.thread.id === thread.id) || (thread.agent?.status === 'replied' && roundOf(thread.id)?.state !== 'failed');
+    },
+    open({ thread }) {
+      desk.close();
+      if (comments.isWhole(thread)) talk.getState().setListOpen(true);
+      comments.show(thread);
+    },
+    act(strip, act) {
+      const { thread, round } = strip;
+      if (act === 'withdraw') return void withdraw(strip);
+      if (act === 'back') return back(round!.before!);
+      if (act === 'see') {
+        const first = seesOf(round?.item).find(waiting);
+        return first && comments.show(first);
+      }
+      const found = panel(thread.id);
+      if (found) openPanel(found.id);
+    },
+    touched() {
+      const ended = strips.filter(({ says }) => says.state === 'done' || says.state === 'failed');
+      if (ended.length === 0) return;
+      for (const { round } of ended) put.add(round!.item);
+      again();
+    },
+    start() {
+      const rounds = book();
+      if (rounds) stops.push(rounds.onChange(again));
+      stops.push(talk.subscribe((now, before) => {
+        if (now.threads !== before.threads || now.active !== before.active || now.panels !== before.panels) again();
+      }));
+      again();
+    },
+    stop() {
+      for (const stop of stops.splice(0)) stop();
+    },
+  };
+}

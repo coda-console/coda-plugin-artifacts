@@ -9,6 +9,7 @@ import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
 import { connectTalk } from '@openartifactsai/editor-kit/react';
+import { createStrips } from '@openartifactsai/editor-kit/ask/react';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
@@ -82,7 +83,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   const sight = createSight(layers.code, pieces);
   const camera = createCamera({ paper: () => desk.paper(), room });
-  const desk = createDesk({ layers, sight, camera, touch, say: (text) => chrome.hint(text), changed: () => chrome.changed() });
+  const desk = createDesk({ layers, sight, camera, touch, say: (text) => chrome.hint(text), changed() {
+    chrome.changed();
+    strips.touched();
+  } });
   const picture = createStage({ canvas, paper, code: layers.code, pieces, camera, most: keeps.cells });
 
   const frames = watched({ n: 0 });
@@ -90,6 +94,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const typing = createTyping({ desk, content, before: over, stage: picture, pieces, fonts, changed: () => show(), again: () => later(false) });
   const remarks = createRemarks({ scope, desk, caps, openPanel: (id) => tune?.open(id), preview: (n) => versions?.open(n), notify: (message) => void toast.add(message) });
   const asking = ask = createPictureAsk({ desk, chrome, content, remarks, typing: typing.on });
+  const strips = createStrips(asking, { panel: remarks.panelOf, openPanel: (id) => tune?.open(id), back: remarks.back });
   const LEVEL = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
   let versions: Versions | null = null;
   let tune: Tune | null = null;
@@ -156,6 +161,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const around = content.getBoundingClientRect();
     const { x, y, zoom } = camera.get();
     return { x: around.x + left * zoom + x, y: around.y + top * zoom + y, w: (right - left) * zoom, h: (bottom - top) * zoom };
+  };
+  const rectOf = (anchor: string): ReturnType<typeof onPage> | null => {
+    const box = remarks.boxOf(anchor);
+    return box && onPage(box);
   };
   /** 「请助手做」的卡片要让开的：说的那样东西、看得见的标记。 */
   function avoid(): { x: number; y: number; w: number; h: number }[] {
@@ -235,6 +244,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     desk.onChange(show),
     camera.subscribe(() => later(false)),
     remarks.talk.subscribe(() => later(true)),
+    strips.store.subscribe(() => later(true)),
     asking.store.subscribe(() => later(true)),
     connectTalk(halves.talk, remarks.talk),
     connectHands({ desk, chrome, content, stage, typing, turn: asking.turnTo, dismiss: () => remarks.dismiss() || (focus?.dismiss() ?? false), leave: () => versions?.leave() ?? false }),
@@ -245,13 +255,14 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       covered = now;
       later(true);
     }),
-    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, chrome, ask: asking, avoid, pins, trying: () => tune?.panels.trying() != null, room })),
+    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, chrome, ask: asking, strips, rectOf, avoid, pins, trying: () => tune?.panels.trying() != null, room })),
     layers.onChange(({ agent }) => {
       if (agent) flash(agent.filter((path) => path.startsWith('layers/')).map((path) => path.slice(7)));
     }),
     () => focus?.stop(), () => tune?.stop(), () => versions?.stop(),
-    remarks.stop, desk.stop, typing.stop, placing.stop, picture.stop, pieces.stop, block.stop,
+    strips.stop, remarks.stop, desk.stop, typing.stop, placing.stop, picture.stop, pieces.stop, block.stop,
   ];
+  strips.start();
   const seen = new ResizeObserver(() => {
     picture.resize();
     camera.again();
@@ -259,7 +270,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   seen.observe(content);
   const trace = (window as unknown as { __codaArtifacts?: { desk?: unknown } }).__codaArtifacts;
-  if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks, typing, versions, tune, ask }; // 测试台用
+  if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks, typing, versions, tune, ask, strips }; // 测试台用
   show();
   return () => {
     cancelAnimationFrame(frame);

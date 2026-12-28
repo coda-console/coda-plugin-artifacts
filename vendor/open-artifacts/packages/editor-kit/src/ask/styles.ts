@@ -50,3 +50,33 @@ export const ASK_CSS = `
 .ask[data-touch] .ask-note{font-size:13px}
 .ask[data-touch] .ask-write [data-cds=CommentComposer]{padding:4px 6px 0 12px}
 `;
+
+/** 小条和助手指出来的几处。 */
+export const STRIP_CSS = `
+.ask-over{--ask-agent:#9333ea;position:absolute;inset:0;color:var(--cds-text-primary);font:13px/18px var(--cds-font-sans);-webkit-user-select:none;user-select:none}
+:where([data-mode=dark]) .ask-over{--ask-agent:#c084fc}
+.ask-over *{box-sizing:border-box}
+.ask-over button{margin:0;border:0;font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.ask-over button>*{pointer-events:none}
+.ask-over button:focus-visible{outline:2px solid var(--cds-fill-accent);outline-offset:1px}
+.ask-over[data-yields] .ask-strip{visibility:hidden}
+.ask-strip{position:absolute;display:flex;flex-wrap:wrap;align-items:center;gap:2px;width:max-content;min-height:36px;padding:3px 5px 3px 4px;border-radius:11px;background:var(--cds-surface-popover);box-shadow:var(--cds-shadow-panel);pointer-events:auto}
+.ask-say{flex:1 1 auto;min-width:0;padding:5px 7px;border-radius:8px;background:none;text-align:left}
+.ask-say b{font-weight:600}
+.ask-say i{display:inline-block;width:7px;height:7px;margin:0 7px 1px 1px;border-radius:50%;background:var(--ask-agent)}
+.ask-acts{display:flex;flex:none;gap:2px;margin-left:auto}
+.ask-acts button{min-height:28px;padding:0 8px;border-radius:8px;background:none;color:var(--cds-text-accent);font-weight:500;white-space:nowrap}
+.ask-acts button[data-act=back]{color:var(--cds-text-muted);font-weight:400}
+.ask-acts button:disabled{opacity:.5}
+@media (hover:hover){.ask-strip button:hover{background:var(--cds-fill-ghost-hover)}}
+.ask-strip[data-fold]{flex-wrap:nowrap}
+.ask-strip[data-fold] .ask-say{display:flex;align-items:center}
+.ask-strip[data-fold] .ask-say span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ask-strip[data-fold] .ask-say::after{content:'';flex:none;width:7px;height:7px;margin:-4px 3px 0 9px;border:solid currentColor;border-width:0 1.5px 1.5px 0;opacity:.5;transform:rotate(45deg)}
+.ask-see>i{position:absolute;border:2px dashed var(--ask-agent);border-radius:8px;box-shadow:0 0 0 1px rgb(255 255 255/.6)}
+.ask-see button{position:absolute;max-width:240px;padding:4px 9px;border-radius:9px;background:#9333ea;color:#fff;font-size:12px;font-weight:500;line-height:17px;text-align:left;pointer-events:auto}
+.ask-over[data-touch] .ask-strip{border-radius:13px;font-size:15px;line-height:20px}
+.ask-over[data-touch] .ask-say{min-height:44px;padding:8px 10px}
+.ask-over[data-touch] .ask-acts button{min-height:44px;padding:0 11px}
+.ask-over[data-touch] .ask-see button{max-width:220px;min-height:44px;border:4px solid transparent;border-radius:13px;background-clip:padding-box;font-size:14px;line-height:19px}
+`;

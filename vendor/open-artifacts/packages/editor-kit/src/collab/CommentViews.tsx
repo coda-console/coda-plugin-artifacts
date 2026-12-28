@@ -589,6 +589,8 @@ export interface CommentPinsProps<A> {
    * stays while the person picks other things; `avoid`: what it keeps clear of.
    */
   composer?: { draw(anchor: A): ReactNode; tall: number; avoid(): readonly Rect[] };
+  /** Coda Artifacts: something else on the canvas stands for this thread: no pin and no outline, its card opens all the same. */
+  bare?(thread: CommentThread): boolean;
 }
 
 
@@ -608,7 +610,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer, bare }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -700,7 +702,8 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
   const kept = placed.filter((p) => p.key.startsWith('kept:'));
   const lost = gone && !comments.isWhole(gone) ? { thread: gone, at: place(comments.anchorOf(gone), gone) } : null;
   const lit = screenTransform ? cachedHighlight : focus && highlight ? highlight(focus.anchor) : null;
-  const pinned = placed.filter((p) => p.thread);
+  const unmarked = (thread: CommentThread): boolean => bare?.(thread) ?? false;
+  const pinned = placed.filter((p) => p.thread && !unmarked(p.thread));
 
   const reserveRight = commentListRoom(viewport.width, listOpen, !!active || (draft !== null && !comments.isWholeAnchor(draft)));
   // 详情和输入卡片不盖住右侧列表，也给底栏留出位置。
@@ -745,7 +748,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
 
   return (
     <>
-      {lit ? (
+      {lit && !(focus?.thread && unmarked(focus.thread)) ? (
         // An area is drawn as it was dragged (dashed); an element, a board or a note gets the hover ring.
         <div
           data-comment-target=""

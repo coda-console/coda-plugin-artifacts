@@ -30,6 +30,8 @@ export interface RestorePointsHost {
 export interface RestorePoints {
   /** The extra links of a thread card: "回到这条之前" when the agent has written for the thread. A hook. */
   useItems(thread: CommentThread, closeCard: () => void): readonly { label: string; onSelect(): void }[];
+  /** Coda Artifacts: goes to look at version `n`, the one before some work of the agent's. */
+  go(n: number): Promise<void>;
   /** Forgets what was read (the artifact was closed). */
   reset(): void;
 }
@@ -113,6 +115,7 @@ export function createRestorePoints(host: RestorePointsHost): RestorePoints {
         },
       ];
     },
+    go: goBefore,
     reset: () => store.setState({ owner: null, before: {} }),
   };
 }
