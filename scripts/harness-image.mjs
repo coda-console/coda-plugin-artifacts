@@ -336,7 +336,8 @@ async function bar(id) {
 const type = (text) => page.act({ type: 'text', text });
 /** 不缩的那一档里 `[x, y]` 起 60 见方的一块。 */
 const patchOf = async ([x, y]) => {
-  await run(`(${DESK}.pieces.want(1, [[${Math.floor(x / 1024)}, ${Math.floor(y / 1024)}]]), null)`);
+  const tiles = [...new Set([[x, y], [x + 59, y], [x, y + 59], [x + 59, y + 59]].map((at) => JSON.stringify(at.map((v) => Math.floor(v / 1024)))))]; // 大图上可能正好跨两片
+  await run(`(${DESK}.pieces.want(1, [${tiles.join()}]), null)`);
   return until('那一块到了', () => run(`(() => { const data = ${DESK}.stage.look(1, ${x}, ${y}, 60, 60); return data && [...data].join(); })()`));
 };
 /** 屏幕上深棕色、米白色的字占着哪一块：左上右下，页面坐标。照整页的截图数。 */
@@ -1064,7 +1065,7 @@ const STEPS = [
       const big = Math.round(PW / 6);
       const { thread } = await tool('propose', {
         file: name, at: 'title', say: '大小你自己挑', title: '标题的大小',
-        controls: [{ id: 'size', kind: 'slider', label: '字号', min: 20, max: 400, step: 1, value: was.text.size }, { id: 'warm', kind: 'toggle', label: '去掉暖色', value: false }],
+        controls: [{ id: 'size', kind: 'slider', label: '字号', min: 20, max: Math.round(PW / 4), step: 1, value: was.text.size }, { id: 'warm', kind: 'toggle', label: '去掉暖色', value: false }],
         presets: [{ label: '大一号', inputs: { size: big } }],
         compute: "(inputs, artifact, kit) => [...kit.set('title', { 'text.size': inputs.size }), ...kit.set('warm', { hidden: inputs.warm ? true : null })]",
       });
