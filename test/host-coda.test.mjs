@@ -10,7 +10,7 @@ const STATE = '/state';
 
 test('能力查询只认登记过的能力；状态目录取 coda.plugin.state', () => {
   const { host } = mockCoda({ state: STATE });
-  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'tools', 'views', 'services']);
+  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'turns', 'tools', 'views', 'services']);
   assert.equal(Object.isFrozen(CAPABILITIES), true);
   for (const name of CAPABILITIES) assert.equal(host.can(name), true, name);
   for (const name of ['', 'nope', undefined, null]) assert.equal(host.can(name), false, String(name));
@@ -75,13 +75,28 @@ test('登记工具：处理函数拿到调用者的会话（没有会话身份�
   await mock.host.tools.records(BOARD_KIND, [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
   mock.invoke(ARTIFACT_KIND, 'ping', { a: 1 }, 's1');
   mock.invoke(ARTIFACT_KIND, 'ping', { a: 2 }, null);
+  mock.invoke(ARTIFACT_KIND, 'ping', { a: 3 }, 's1', 't1');
   await mock.openStream(BOARD_KIND, 'image', { file: 'x', id: 'e1' }, 's1');
   assert.deepEqual(seen, [
-    { input: { a: 1 }, call: { session: 's1' } },
-    { input: { a: 2 }, call: { session: null } },
+    { input: { a: 1 }, call: { session: 's1', turn: null } },
+    { input: { a: 2 }, call: { session: null, turn: null } },
+    { input: { a: 3 }, call: { session: 's1', turn: 't1' } },
     { call: { session: 's1', input: { file: 'x', id: 'e1' } } },
   ]);
   assert.deepEqual(mock.records.get(BOARD_KIND), [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
+});
+
+test('turns：先说一遍现在知道的，之后开始、结束各说一次；从名单里没了是 undefined；装不上照抛', async () => {
+  const mock = mockCoda({ state: STATE });
+  mock.turn('s1', 't1');
+  mock.turn('s2', null);
+  const seen = [];
+  await mock.host.turns((session, turn) => seen.push([session, turn]));
+  mock.turn('s1', null);
+  mock.turn('s2', 't2');
+  mock.turn('s2', undefined);
+  assert.deepEqual(seen, [['s1', 't1'], ['s2', null], ['s1', null], ['s2', 't2'], ['s2', undefined]]);
+  await assert.rejects(mockCoda({ state: STATE, watchError: new Error('没有权限') }).host.turns(() => {}), { message: '没有权限' });
 });
 
 test('views.register、serve：处理函数原样交给宿主，服务上下文里的 signal 到得了处理函数', async () => {

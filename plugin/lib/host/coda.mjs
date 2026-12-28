@@ -13,6 +13,12 @@ function callerSession(ctx) {
   return parent?.kind !== THREAD || typeof parent.id !== 'string' || !parent.id ? null : parent.id;
 }
 
+// 发起调用的那一轮（ctx.caller.parent.turnId）：宿主只在做事的操作上带，没有就是 null。
+function callerTurn(ctx) {
+  const turn = ctx?.caller?.parent?.turnId;
+  return typeof turn === 'string' && turn ? turn : null;
+}
+
 export function createCodaHost(coda) {
   return {
     stateDir: coda.plugin.state,
@@ -37,10 +43,14 @@ export function createCodaHost(coda) {
       };
     },
     tell: (session, text) => coda.tell(session, text),
+    // 会话名单（权限组 read）：每条 { id, turn, needsAction, title }，turn 是正在跑的那一轮，没在跑是 null；开始、结束各通知一次。
+    async turns(listener) {
+      await coda.watch('threads', ({ type, id, object }) => listener(id, type === 'DELETED' ? undefined : object?.turn ?? null));
+    },
     toolName: toolNameOf,
     toolError: (code, message) => coda.error(code, message, { effects: 'none' }),
     tools: {
-      handle: (protocol, operation, handler) => coda.handle(protocol, operation, (input, ctx) => handler(input, { session: callerSession(ctx) })),
+      handle: (protocol, operation, handler) => coda.handle(protocol, operation, (input, ctx) => handler(input, { session: callerSession(ctx), turn: callerTurn(ctx) })),
       stream: (protocol, name, handler) => coda.stream(protocol, name, (request, ctx) => handler(request, { session: callerSession(ctx), input: ctx?.input })),
       records: (protocol, entries) => coda.replace(protocol, entries),
     },

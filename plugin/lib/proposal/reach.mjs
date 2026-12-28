@@ -580,7 +580,7 @@ export function reverted(adoptions, now) {
 /* -------------------------------------------------------------------------- */
 
 /** 文字里的一处默认是改到的那几整行；只插进整行的，一行也没碰。 */
-const wholeLines = (text) => ({ from, to }) => {
+export const wholeLines = (text) => ({ from, to }) => {
   const start = text.lastIndexOf('\n', from - 1) + 1;
   if (from === to && from === start) return [from, to];
   const end = to > from && text[to - 1] === '\n' ? to : text.indexOf('\n', to) + 1 || text.length;

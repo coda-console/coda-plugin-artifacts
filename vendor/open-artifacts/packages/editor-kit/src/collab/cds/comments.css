@@ -473,6 +473,10 @@
   .cds-tune-row { flex-direction: row; align-items: center; justify-content: space-between; gap: var(--cds-gap-sm); min-height: var(--tune-hit); }
   .cds-tune-head { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); }
   .cds-tune-label { padding: 0; color: var(--cds-text-secondary); overflow-wrap: anywhere; }
+  @media (hover: hover) { .cds-tune-name:hover { color: var(--cds-text); } }
+  /* A finger's worth to tap; the control under it is painted later and keeps its own. */
+  @media (pointer: coarse) { .cds-tune-name { display: inline-flex; min-width: 44px; min-height: 44px; margin-block: -12px; align-items: center; } }
+  .cds-tune-flip { display: flex; align-items: center; justify-content: flex-end; align-self: stretch; min-width: var(--tune-hit); }
   legend.cds-tune-label { display: flex; width: 100%; justify-content: space-between; margin-bottom: var(--cds-pad-xs); }
   .cds-tune-value { flex-shrink: 0; color: var(--cds-text-muted); font-variant-numeric: tabular-nums; }
   .cds-tune-ends { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); line-height: var(--cds-leading-caption); color: var(--cds-text-muted); }
@@ -554,6 +558,8 @@
   .cds-tune-presets { display: flex; flex-wrap: wrap; gap: var(--cds-pad-xs); }
 
   .cds-tune-problem { color: var(--cds-text-danger); }
+  /* 拨了却不起作用：写在那个控件底下，不置灰。 */
+  .cds-tune-idle { margin-top: var(--cds-pad-xs); color: var(--cds-text-secondary); font-size: 12px; line-height: 1.4; }
   .cds-tune-actions { display: flex; flex-shrink: 0; justify-content: flex-end; gap: var(--cds-pad-xs); }
 
   /* Fingers: every control takes a press at least 44 px tall. */
@@ -595,6 +601,12 @@
 /* 正文里的链接压在下面那行按钮往上借的地方之上：点链接是打开链接，不是「编辑」。 */
 .cds-talk-text a { position: relative; z-index: 2; }
 .cds-talk-item { align-self: flex-start; font-size: 12px; }
+/* 「想问你」的现成答法。 */
+.cds-talk-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.cds-talk-choice { min-height: 28px; max-width: 100%; border: 1px solid #9333ea; border-radius: 999px; padding: 2px 12px; background: none; font: inherit; font-size: 13px; overflow-wrap: anywhere; color: inherit; cursor: pointer; }
+.cds-talk-choice:disabled { border-color: var(--cds-alpha-2, var(--cds-alpha-1)); color: var(--cds-text-muted); cursor: default; }
+.cds-talk-choice[aria-pressed='true'] { border-color: #9333ea; background: var(--cds-alpha-1); color: inherit; font-weight: 600; }
+.cds-talk-choices-note { flex-basis: 100%; font-size: 11px; line-height: 16px; color: var(--cds-text-muted); }
 .cds-talk-panel { display: flex; align-items: center; gap: 8px; min-height: 36px; border: 0; border-radius: var(--cds-radius); padding: 4px 10px; background: var(--cds-alpha-1); font: inherit; font-size: 13px; text-align: start; color: inherit; cursor: pointer; }
 
 /* 全部批注：一条一行；最下面一排单选选发给谁。 */
@@ -619,7 +631,7 @@
 .cds-talk-to input { margin: 0; accent-color: var(--cds-fill-accent); }
 .cds-talk-to-reason { flex-basis: 100%; }
 @media (pointer: coarse) {
-  .cds-talk-row, .cds-talk-resolved, .cds-talk-panel, .cds-talk-to label { min-height: 44px; }
+  .cds-talk-row, .cds-talk-resolved, .cds-talk-panel, .cds-talk-to label, .cds-talk-choice { min-height: 44px; }
   /* 往下不借地方：下面紧挨着回复框，借了也点不到，这一行自己让高。 */
   .cds-talk-link { min-width: 44px; padding-block: 14px; margin-block: -14px 0; }
   /* 线程卡片和清单里的按钮：手指点的地方至少 44。 */

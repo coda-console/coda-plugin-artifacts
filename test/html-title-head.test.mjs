@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { titleOfHead } from '../plugin/lib/html/title-head.mjs';
 import { titleOfPage } from '../plugin/lib/html/title.mjs';
+import { beats } from './support/pace.mjs';
 
 const same = (text, want) => {
   assert.equal(titleOfHead(text) ?? '', want, text);
@@ -28,11 +29,11 @@ test('断在半截的开头：没写完的标题不算，断在注释、脚本�
 
 test('标题里的看不见的字、换行收拾成一行；怪写法不会卡住', () => {
   assert.equal(titleOfHead('<title>a\u202e\nb&#0;</title>'), 'a b�');
-  // 没写完的标签、没闭合的注释一长串：一份几毫秒，列几百份也不拖。取三次里最快的，机器忙的时候别冤枉它。
-  const quickest = (text) => Math.min(...[0, 1, 2].map(() => { const from = performance.now(); titleOfHead(text); return performance.now() - from; }));
+  // 没写完的标签、没闭合的注释一长串：一份几毫秒，列几百份也不拖。
   for (const piece of ['<h1 ', '<h1>', '<h1>&a', '<!--', '<!-->', '<script ', '<script>', '<h1 "', '<h1 a="', '<svg>', '<title>', '<title ', '</', '<a ', '<']) {
-    const took = quickest(piece.repeat(Math.ceil(16_384 / piece.length)));
-    assert.ok(took < 15, `${piece} ${took}`);
+    const text = piece.repeat(Math.ceil(16_384 / piece.length));
+    const took = beats(() => titleOfHead(text), 15);
+    assert.ok(took < 15, `${piece} 用了 ${took.toFixed(1)} 拍`);
   }
 });
 

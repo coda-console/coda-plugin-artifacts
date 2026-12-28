@@ -65,7 +65,7 @@ export function edgeWords(side: Side, count: number, { say, from, total, all }: 
   return side === 'right' ? `${words} →` : `${ARROW[side]} ${words}`;
 }
 
-const rectOf = (node: Element): Rect => {
+export const rectOf = (node: Element): Rect => {
   const { left, top, width, height } = node.getBoundingClientRect();
   return { x: left, y: top, w: width, h: height };
 };
@@ -84,7 +84,7 @@ const freed = (parts: string): boolean => {
  * 露着、没被外框和键盘压住的那一块。外框让开时不改 `--ca-covered-*`（内容才不会跟着挪），这里自己扣掉：
  * 让开的那一边只剩屏幕圆角、刘海那一截（`edge` 的内边距）。
  */
-function clearOf(frame: HTMLElement, edge: HTMLElement): Rect {
+export function clearOf(frame: HTMLElement, edge: HTMLElement): Rect {
   const box = rectOf(frame);
   const style = getComputedStyle(frame);
   const inset = getComputedStyle(edge);
@@ -103,9 +103,27 @@ function clearOf(frame: HTMLElement, edge: HTMLElement): Rect {
 /** 批注气泡画在这几层的影子树里。 */
 const CARDS = '[data-comment-layer], [data-comments-layer], [data-md-cards]';
 /** 浮着的每一样：外框的四角、贴身条、卡片、底边、提示，和批注的气泡、标记。让开了的不算；细条连鼠标移上去长出来的「展开」那一颗一起算。 */
-const floats = (): Rect[] =>
+export const floats = (): Rect[] =>
   [...[...document.querySelectorAll('.ca-chrome > :not(style), .ca-chrome > .cc-strip > .cc-strip-pill')].filter((node) => !isAway(node)), ...[...document.querySelectorAll(CARDS)].flatMap((host) => [...(host.shadowRoot?.querySelectorAll('[data-comment-card], [data-comment-pin]') ?? [])])]
     .map(rectOf).filter(({ w, h }) => w > 1 && h > 1);
+
+/**
+ * 画面上助手写的那句话是一颗按钮：点它回一句。这里只喊一声 `ca-reply-mark`，批注那边接着（`collab/comments.ts`）。
+ * `what`：这时点到的是哪一句、回话落在哪。
+ */
+export function sayButton(className: string, what: () => { id: string; session: string; say: string | null; spot: PointedSpot | undefined }): HTMLButtonElement {
+  const button = Object.assign(document.createElement('button'), { type: 'button' as const, className, title: '回一句' });
+  button.setAttribute('aria-live', 'polite');
+  // 不抢焦点：正打着字、键盘开着都不动。
+  button.addEventListener('mousedown', (event) => event.preventDefault());
+  button.addEventListener('click', (event) => {
+    // 不往外冒：正文那边把点在它身上的当成「点了别处」，会把刚起的草稿收掉。
+    event.stopPropagation();
+    const { id, session, say, spot } = what();
+    if (spot) document.dispatchEvent(new CustomEvent('ca-reply-mark', { detail: { mark: { id, session, ...(say === null ? {} : { say }) }, spot } }));
+  });
+  return button;
+}
 
 export function createPointed(focus: FocusCapability, surface: PointSurface): Pointed {
   const style = document.createElement('style');
@@ -116,9 +134,9 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   const edge = document.createElement('div');
   edge.className = 'ca-pointed ca-point-edges';
   for (const node of [near, edge]) node.dataset['caPointed'] = '';
-  const say = document.createElement('div');
-  say.className = 'ca-point-say';
-  say.setAttribute('role', 'status');
+  const say = sayButton('ca-point-say', () => ({ id: point!.id, session: point!.session, say: point!.say, spot: point!.spots[held?.n ?? 0] }));
+  // 气泡出来了，那句话让开它。
+  say.addEventListener('click', () => later());
   let point: ReturnType<FocusCapability['point']> = null;
   let drawn = false; // 该画着没有：一处都认不出时也是真，等位置出来
   let loose = false; // 圈和那句话自己跟着内容滚
@@ -182,7 +200,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     const seen = all.map((box) => box !== null && !box.out && isSeen(box, clear));
     const first = seen.indexOf(true);
     const typing = surface.typing?.() ?? null;
-    const avoid = [...floats(), ...(typing ? [typing] : [])];
+    const avoid = [...floats(), ...[...document.querySelectorAll('[data-ca-working] .ca-work-say')].map(rectOf).filter(({ w }) => w > 1), ...(typing ? [typing] : [])];
     const words = point.say ?? (point.from === null ? null : '指着这里');
 
     const box = all[first];
@@ -265,6 +283,8 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     const text = document.createElement('span');
     text.textContent = next.say ?? (next.from === null ? '' : '指着这里');
     say.replaceChildren(...(next.from === null ? [] : [from]), text);
+    // 读屏要念出是谁：自己这个会话指的画面上不写名字。
+    say.setAttribute('aria-label', `${next.from ?? '助手'}：${text.textContent}`);
     if (surface.paint) surface.paint(next.spots);
     else {
       rings = next.spots.map(() => {
@@ -292,7 +312,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   let press: { x: number; y: number; at: number; id: number; away: boolean; point: string } | null = null;
   const down = (event: PointerEvent): void => {
     const target = event.target;
-    press = lit() && event.isPrimary && target instanceof Element && surface.frame().contains(target) && !target.closest(`.ca-chrome, [data-ca-pointed] button, ${CARDS}`)
+    press = lit() && event.isPrimary && target instanceof Element && surface.frame().contains(target) && !target.closest(`.ca-chrome, [data-ca-pointed] button, [data-ca-working] button, ${CARDS}`)
       ? { x: event.clientX, y: event.clientY, at: event.timeStamp, id: event.pointerId, away: cornersAway(), point: point!.id } : null;
   };
   const up = (event: PointerEvent): void => {

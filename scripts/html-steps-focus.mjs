@@ -1,6 +1,7 @@
 // 网页的焦点：助手问人看着哪、选着什么（focus），在人的画面上指几处（point）。由 harness-html.mjs 跑。
 // 圈画在网页里的封闭影子里，外面看不见：看交给框里的那一份，和截图。那句话、边上那几条在外面，直接看。
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { TALK } from './html-sample.mjs';
 import { talking } from './html-talking.mjs';
 
@@ -9,7 +10,7 @@ const EDGE = '[data-ca-pointed] .ca-point-edge';
 
 export function steps(h) {
   const { run, inside, until, each, sleep, IOS, DESK } = h;
-  const { pointAt, choose, POINT, WORDS } = talking(h);
+  const { pointAt, choose, card, eye, markSpot, pressMark, POINT, WORDS } = talking(h);
   const ask = async (name) => (await h.artifact('focus', { file: name })).open[0] ?? {};
   const point = (name, at, say) => h.artifact('point', { file: name, at, ...(say ? { say } : {}) });
   const lineOf = (text, words) => text.slice(0, text.indexOf(words)).split('\n').length;
@@ -41,6 +42,21 @@ export function steps(h) {
     if (shot) await h.shot(shot);
   }
   const say = async (words) => until(`亮着「${words}」`, async () => (await drawn()).say === words);
+  /** (x, y) 周围那一小块画面里，问号那种紫（#9333ea）占多少平方像素。标记在封闭的影子里，长什么样只能从画面上看。 */
+  const purple = async ({ x, y }) => {
+    const png = (await readFile(await h.shot('focus-question-html'))).toString('base64');
+    return run(`(async () => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(png)}), (one) => one.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const scale = image.width / innerWidth, side = Math.round(32 * scale);
+      const paint = new OffscreenCanvas(side, side).getContext('2d');
+      paint.drawImage(image, Math.round((${x} - 16) * scale), Math.round((${y} - 16) * scale), side, side, 0, 0, side, side);
+      const { data } = paint.getImageData(0, 0, side, side);
+      let found = 0;
+      for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 0x93) < 28 && Math.abs(data[i + 1] - 0x33) < 28 && Math.abs(data[i + 2] - 0xea) < 28) found += 1;
+      return found / scale / scale;
+    })()`);
+  };
   return [
     {
       id: 'focus-ask', title: '问：看着第几行到第几行、哪一节，滚了跟着变；选着哪一样、哪几个字；看旧版本按那一版说',
@@ -116,6 +132,74 @@ export function steps(h) {
         await h.key('Escape');
         await until('Esc 收掉', none);
         await until('模块也记下了', async () => (await h.artifact('point', { file: name, at: [] })).cleared === false);
+      },
+    },
+    {
+      id: 'focus-work', title: '在改这儿：看不见时边上一条，点了带过去；虚框套住那一段，上面插了一段框跟着走；这一轮结束框收掉',
+      async run() {
+        const name = await h.open(h.samplePage());
+        const framed = () => until('虚框画出来', async () => (await each('.ca-work-ring')).length === 1 && (await each('.ca-work-say:not(.ca-work-edge)')).join() === '在改这一段');
+        const answer = await h.artifact('point', { file: name, at: '名额二十个', work: true, say: '在改这一段' });
+        assert.deepEqual([answer.framed, answer.shown], [true, true]);
+        await until('在画面外的写在底边', async () => (await each('.ca-work-edge')).join() === '↓ 在改这一段');
+        await h.click('.ca-work-edge');
+        await framed();
+        await sleep(600);
+        await h.shot('focus-work-html');
+        await h.agent(name, '<header>', '<p>先看这一句。</p>\n<header>');
+        await sleep(1200);
+        await framed();
+        h.turns.end();
+        await until('这一轮结束框收掉', async () => (await each('.ca-work-ring')).length === 0 && (await each('.ca-work-say')).length === 0);
+      },
+    },
+    {
+      id: 'focus-question', title: '想问你：图钉里是问号；点开一个答法就交给提问的会话，卡片照实说什么时候读到，答过问号就换掉',
+      async run() {
+        const name = await h.open();
+        await until('连上了', async () => (await ask(name)).seeing);
+        const asked = await h.artifact('point', { file: name, at: '立即报名', say: '这个按钮还要留着吗？', choices: ['留着', '删掉'] });
+        assert.ok(asked.thread, JSON.stringify(asked));
+        // 网页上批注标记默认藏着，「想问你」也归眼睛管；前面的步骤可能已经打开过（开关记得住）。
+        const hidden = await run("localStorage.getItem('coda-artifacts-html-show-marks') !== '1'");
+        if (hidden) await eye('显示');
+        const pin = await markSpot('#cta');
+        await until('图钉里是问号', async () => (await purple(pin)) > 150);
+        await pressMark('#cta');
+        await until('点开是问的那句和两个答法', async () => (await card()).join().includes('这个按钮还要留着吗？') && (await h.each('[data-comment-choice]')).join() === '留着,删掉');
+        const tall = await h.each('[data-comment-choice]', '(node) => node.getBoundingClientRect().height');
+        assert.ok(tall.every((one) => one >= (IOS ? 44 : 24)), `答法太小：${tall}`);
+        assert.deepEqual(await h.each('[data-cds-part=keep]'), [], '问句不给「先记下」');
+        const before = h.told.length;
+        await h.click('[data-comment-choice]', '删掉');
+        await until('交出去了', () => h.told.length === before + 1);
+        const [, letter] = h.told.at(-1);
+        assert.ok(letter.includes('人：删掉') && letter.includes('给过的答法：「留着」「删掉」'), letter);
+        await until('卡片说了什么时候读到', async () => (await h.each('[data-comment-status]')).join().includes('下一轮开始时读到'));
+        assert.deepEqual(await h.each('[data-comment-choice]', '(node) => node.disabled'), [true, true], '答过以后答法还能点');
+        await h.key('Escape');
+        await until('收起气泡', async () => (await card()).length === 0);
+        await until('答过了换回平常的标记', async () => (await purple(pin)) < 10);
+        if (hidden) await eye('隐藏'); // 原来藏着的，藏回去
+      },
+    },
+    {
+      id: 'focus-reply', title: '回一句：点那句话就地写，上面是那句话；发出去的落在指的那一处',
+      async run() {
+        const name = await h.open();
+        await until('连上了', async () => (await ask(name)).seeing);
+        await point(name, '立即报名', '这个按钮看一眼');
+        await until('话画出来', async () => (await drawn()).say === '这个按钮看一眼');
+        const DEEP = `((selector) => { const found = []; const walk = (root) => { found.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return found.filter((node) => node.getClientRects().length > 0); })`;
+        const words = () => run(`${DEEP}('textarea')[0]?.getRootNode().textContent ?? ''`);
+        await h.click(SAY);
+        await until('输入框出来，上面是那句话', async () => { const now = await words(); return now.includes('「这个按钮看一眼」') && now.includes('回给说这句话的会话'); });
+        await h.shot('focus-reply-html');
+        const threads = async () => (await h.artifact('threads', { file: name })).threads;
+        const before = (await threads()).length;
+        await h.type('挪到上面');
+        await h.key('Enter');
+        await until('发出去了', async () => (await threads()).length === before + 1);
       },
     },
     {

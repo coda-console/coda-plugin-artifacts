@@ -8,6 +8,40 @@
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。构建产物（`plugin/view/editor/`、`plugin/view/editor-markdown/`、`plugin/view/editor-html/`、`plugin/view/editor-tune/`、`plugin/lib/oa/`）带上 `LICENSE`、`NOTICE`；本清单整个插件只带一份，在 `plugin/lib/oa/`。编辑器产物的每个 .js、.css 开头另有一段 `/*!` 许可证注释。
 - 核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：助手钉一个问题在画面上
+
+助手开一条带现成答法的批注（「想问你」）：图钉里是问号，卡片里第一句是问的话，下面一排答法，点一下就答了；打字也行。回答当场交给提问的那个会话，不进待交队列，也没有「先记下」。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `CommentThread` 加可选的 `mark`；`CommentReplyOptions` 加 `choice`。 |
+| `editor-kit/src/collab/comments.ts` | 回复带得上 `choice`（点现成答法）。 |
+| `editor-kit/src/collab/CommentViews.tsx` | 卡片里的现成答法；没人答过的问题，图钉里画问号；这种线程的回复只能发出去。 |
+| `editor-kit/src/collab/cds/comment-composer.tsx` | 加 `only`：不给「先记下」。 |
+| `editor-kit/src/collab/cds/{comments.css,comments-css.ts}` | 现成答法的样子。 |
+| `markdown-editor/src/RemarksView.tsx` | 页边标记：没人答过的问题画问号。 |
+| `html-editor/src/{remarks,skin}.ts` | 网页的标记画在框里，是另一套：没人答过的问题同样画问号。 |
+
+「全部发给助手」里带记号的批注回给各自的会话，一次点击可能是几封信：`runtime/src/capabilities.ts` 的 `CommentsHandout.send()` 多回 `undelivered`（没送到的和原因）、`unrecorded`（送到了但账没写成的条数，再点只补记、不重发）、`sessions`（分给了几个会话）；`editor-kit/src/collab/comments.ts` 照着如实提示（`splitNotice`）。
+
+调整面板上拨了不起作用的那一项，话改成只说查到的那一件：`editor-kit/src/tune/body.ts` 的「这会儿不起作用，被「X」挡着」（原来说「在管同一处」，X 只是把它关掉时这句不对）。
+
+## 2026-12-28：助手标出正在改的那一片
+
+助手圈出它正弄着的地方，画面上是一圈虚框，左上一句话；整个框不在画面里时画面边上出一条，点它过去。画法不认识格式，白板、文档、网页的编辑器各交一份「框在哪」。和原来的指向一样不落盘。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/focus/working.ts`（新增）、`focus/index.ts` | 虚框和那一句话怎么画、摆在哪。 |
+| `editor-kit/src/focus/pointed.ts` | 指向贴着的那一句让开虚框的那一句。 |
+| `runtime/src/capabilities.ts` | `FocusCapability` 加可选的 `work()`。 |
+| `whiteboard-editor/src/collab/focus.ts` | 白板的虚框：圈过的那块地方和归进来的元素合起来。 |
+| `markdown-editor/src/pointing.ts`、`html-editor/src/focus.ts` | 文档圈小节或段落，网页圈元素。 |
+
 ## 2026-12-27：批注、指向能说到插图里的一层
 
 点进一层以后那一条上的「说一句」、⌘K 和助手指向，落在那一层上：`location` 是 `{ ids: [<元素>], part: "layers/<层的编号>" }`。层按编号认，只认唯一的那一个；没了说找不到了，不挂到隔壁那层。
@@ -1508,6 +1542,43 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `editor-kit/src/frame/run.ts` | 网页存 `boardEmbed` 时先记下它手里是什么，再交出去，没收下才还原：以前交的当口各处对一遍，会把它刚存的又经 `onLoad` 送回给它。 |
 | `editor-kit/src/frame/boot.ts` | 别处删光了也一项项发 `storage`，不合成一句 `key: null`；对面已经收到的那几项不再记着。 |
+
+## 2026-12-28：画面上助手那句话点得开，能回一句
+
+路径相对 `packages/`。
+
+「看这儿」和「我在改这儿」的那句话是一颗按钮（手指按的地方不小于 44，鼠标不小于 24，键盘走得到）。点它在那一处起一句批注，上面写着助手那句话，只能发给说话的那个会话；那句话单独存在批注上，图钉挪走了还在。回过的再点，开原来那一条。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 指向和虚框带 `session`、虚框带 `anchor`；`CommentCreate.mark`，`CommentThread.mark` 多 `id`。 |
+| `editor-kit/src/focus/{pointed,working,styles}.ts` | 那句话从一块字改成按钮（`sayButton`），点了发 `ca-reply-mark`。点它不算「点了别处」。 |
+| `editor-kit/src/collab/comments.ts` | 接 `ca-reply-mark`：回过的打开，没回过的起草稿；适配器可给 `marked`。回的是哪一句记在草稿那一条上（`Draft.mark`，跟着存下），一处、一个对象各留各的，发给开头时的那个；`setDraft` 带记号、`resumeDraft` 照图钉接着写。现成答法撞上已处理的：说模块那一句，清单重取，不重新打开。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`cds/comment-composer.tsx` | 这种草稿上面写着那句话（折行），下面一行「回给说这句话的会话」，没有「先记下」。 |
+| `editor-kit/src/collab/{CommentViews.tsx,cds/comments.css}` | 「想问你」的问号和答法边框用助手那种紫，和两种框、那两句话一个颜色（之前是强调色蓝）。 |
+| `whiteboard-editor/src/collab/{comments,comment-places,CommentPins}.ts(x)` | `marked`：落点当草稿，记下这会儿的位置（那样东西删了框子不跟着没）；虚框里不再套批注自己的框（`framed`）；回话时藏着的标记回来。 |
+| `markdown-editor/src/remarks.ts`、`html-editor/src/remarks.ts` | `marked`：这两种的锚在落点的 `location` 里，不在 `anchor` 里；文档回「我在改这儿」时不给那几个字上底色。 |
+| `whiteboard-editor/src/collab/EmptyBoard.tsx` | 助手手上正弄着（虚框画着，哪个会话的都算）时起步提示收掉，框没了再回来：以前只认旧的认领数据。 |
+
+## 2026-12-28：调整面板先看再选、描出动了哪几处，停手以后说哪一项不起作用、合起来出了什么毛病
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/proposals.ts` | 先看（`peek`）只画，不动取值和「拨过哪几个」；画哪一份只有 `draw()` 说了算。算一组取值的结果都经 `effectAt`，算过的记着。停在名字上（`name`）、手指点的（`tapped`）叫格式描边。停手以后算两句：拨过却不起作用的、比原来多出的毛病（`Asides`）。格式多三样可以不给的：`outline`、`troubles`、`seek`。 窗口失焦、整页确实没有焦点了（`document.hasFocus()` 为假，焦点进了网页那个框不算）当作鼠标移开，收掉先看和名字上的描边；鼠标在原处再动一下又看得见。 |
+| `editor-kit/src/tune/outline.ts` | 新增：描边共用的几个数和类型。 |
+| `editor-kit/src/tune/{body,dock}.ts`、`collab/{TuneDock,TuneBlock,TunePanel}.tsx`、`collab/cds/{comments,tune-block}.css` | 选项、开关、颜色、预设和名字听鼠标停上去；开关的名字不再拨动开关。控件底下「这会儿不起作用」一行，按钮上面「这样拨，……压住了　看看」一行。 |
+| `editor-kit/src/frame/inside-tune.ts`、`inside-talk.ts`、`inside.ts` | 新增一段问到才送进框里的：几条选择器现在选中了哪几样；页面是不是比画面宽了、哪几样的字被切掉了。 |
+| `editor-kit/package.json` | 导出 `tune/outline`。 |
+| `whiteboard-editor/src/collab/tune-outlines.ts` | 新增：描哪几样、亮一下。 |
+| `whiteboard-editor/src/collab/{proposal-panel.ts,CollabBoardLayer.tsx,collab.css}`、`chrome/tune.tsx` | 在板子上画那几个框；压住了、出了分区照画出来量的大小问宿主；「看看」把视角移过去。 |
+| `markdown-editor/src/outlines.ts` | 新增：两份正文差在哪几段，描出来。 |
+| `markdown-editor/src/paragraphs.ts` | 多一样：两份正文差在哪几段、表格差在哪几格。 |
+| `markdown-editor/src/{effect,panel}.ts`、`tune.tsx`、`styles.css` | 在效果预览上描那几段。 |
+| `html-editor/src/{page,panel}.ts`、`tune.tsx` | 换得了现成画面的才先看；描边、毛病问框，毛病和没试时量的那一份比。 |
+| `runtime/src/capabilities.ts` | 类型：`ProposalsCapability` 的 `tries`（原来的 `others` 去掉）、`troubles`，`PageView` 的 `fits`、`touched`、`flaws`。 |
+| `tune-editor/src/{panels,tune}.ts` | 「这会儿不起作用」在参数页也写；先看和描边不接。 |
 
 ## 2026-12-28：上传目录里的文件，和开着时再点某一行
 

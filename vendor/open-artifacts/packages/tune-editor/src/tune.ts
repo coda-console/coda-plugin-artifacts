@@ -66,6 +66,7 @@ export function dockPanel(host: ProposalsCapability, panels: TunePanels, id: str
     enabled: (control, inputs) => host.isEnabled(id, control, inputs),
     stands: panel.stands,
     restChanges: panel.restChanges,
+    asides: panel.asides,
     set: (control, value) => panel.set({ [control]: value }),
     preset: panel.set,
     hold: () => {},

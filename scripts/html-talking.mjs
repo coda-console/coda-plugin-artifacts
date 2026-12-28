@@ -33,13 +33,17 @@ export function talking(h) {
   const saved = (n, one = h) => until(`存下了 ${n} 条`, async () => { const all = await threads(one); return all.length === n && all; });
   const card = (one = h) => one.each('[data-comment-card]', '(n) => n.innerText');
   const notes = (one = h) => one.each('[data-comment-note]');
-  /** 一样东西的标记在它那些字的右上角外面一点（inside.ts 的 OUT）。 */
-  async function pressMark(selector, n = 0) {
+  /** 一样东西的标记在页面上的哪里：它那些字的右上角外面一点（inside.ts 的 OUT）。 */
+  async function markSpot(selector, n = 0) {
     await h.spotOf(selector, n); // 滚过去
     await sleep(150); // 标记跟着画
     const [right, top] = await inside(`(() => { const words = document.createRange(); words.selectNodeContents(document.querySelectorAll(${JSON.stringify(selector)})[${n}]); return [words.getBoundingClientRect().right, document.querySelectorAll(${JSON.stringify(selector)})[${n}].getBoundingClientRect().top]; })()`);
     const { x, y } = await run("(({ x, y }) => ({ x, y }))(document.querySelector('.hp-page').getBoundingClientRect())");
-    await h.press(x + right + 17, y + top + 4);
+    return { x: x + right + 17, y: y + top + 4 };
+  }
+  async function pressMark(selector, n = 0) {
+    const { x, y } = await markSpot(selector, n);
+    await h.press(x, y);
   }
   const openId = () => run(`${store}.active`);
 
@@ -53,5 +57,5 @@ export function talking(h) {
     await h.click('.ca-chrome [data-id="comments"]');
     await until('全部批注', () => run(`${store}.listOpen`));
   };
-  return { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, pressMark, openId, marks, eye, list };
+  return { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, markSpot, pressMark, openId, marks, eye, list };
 }

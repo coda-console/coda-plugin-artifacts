@@ -2,6 +2,7 @@
 // 这里不用 test/support/mock-coda.mjs，也不碰 Coda 的实现（lib/host/coda.mjs）：只手写一个最小的假适配对象，
 // 跑通打开白板文件、带正确 ifMatch 的写、带错误 ifMatch 的冲突、一次批注投递。这三条路径要是还伸手去够适配对象没给的成员，这个测试就跑不通。
 // 它只证明这三条路径；服务、工具、列会话等别的路径不在这里，由 test/host-coda.test.mjs 核对 Coda 实现、其余测试经假 coda 覆盖。
+import './support/folder-watch.mjs'; // 盯目录换轻的：真盯要等系统服务答复，曾卡过几分钟
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

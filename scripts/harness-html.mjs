@@ -22,6 +22,7 @@ import { mayGo, startEmbeds } from './harness-embeds.mjs';
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { samplePage } from './html-sample.mjs';
+import { mockTurns } from './turns-rig.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
 const STEPS = ['page', 'point', 'together', 'why', 'tune', 'files', 'guard', 'focus', 'remember'];
@@ -57,6 +58,7 @@ const register = (map, key, value) => {
   return { dispose: () => map.delete(key) };
 };
 const told = []; // 发给会话的知会
+const turns = mockTurns(SESSION);
 await plugin.activate({
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(WORK, 'state') },
   views: { register: (id, provider) => register(providers, id, provider) },
@@ -67,6 +69,7 @@ await plugin.activate({
   stream: async () => ({ dispose: () => {} }),
   replace: async () => {},
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
+  watch: (...args) => turns.watch(...args),
   tell: async (...said) => {
     told.push(said);
     return { told: true };
@@ -76,7 +79,7 @@ await plugin.activate({
 const at = (name) => join(WORKSPACE, name);
 const disk = (name) => readFile(at(name), 'utf8');
 const write = (name, text) => writeFile(at(name), text);
-const asAgent = { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION } } };
+const asAgent = { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } };
 /** 助手的工具：`tool` 读写文字，`artifact` 批注、版本、面板。 */
 const tool = (operation, input) => operations.get(`${TEXT_KIND} ${operation}`)(input, asAgent);
 const artifact = (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, asAgent);
@@ -386,7 +389,7 @@ function screen() {
 
 const h = {
   IOS, WEBKIT, width, height, DESK, work: WORK, sleep, until, ...screen(),
-  at, disk, write, agent, tool, artifact, told, samplePage, net, hold, offline, embeds, buffer: plugin.buffer,
+  at, disk, write, agent, tool, artifact, turns, told, samplePage, net, hold, offline, embeds, buffer: plugin.buffer,
   /** 再开一个窗口，打开 `name`。用完 close()。 */
   second: WEBKIT ? null : async (name) => {
     const other = screen();

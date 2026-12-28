@@ -658,6 +658,8 @@ export interface CommentReplyOptions extends CommentEditOptions {
   look?: CommentLook;
   /** Coda Artifacts: {@link CommentCreate.operation}. */
   operation?: string;
+  /** Coda Artifacts: the words are one of the ready answers ({@link CommentThread.mark}); taken only while nobody has answered. */
+  choice?: boolean;
 }
 
 /** Where a thread stands with the agent. */
@@ -671,6 +673,11 @@ export interface CommentAgentState {
 /** A comment thread. */
 export interface CommentThread {
   id: string;
+  /**
+   * Coda Artifacts: the thread answers to the session that wrote a mark on the page, not to whichever one is picked:
+   * a question of the agent's with ready answers (`choices`), or its sentence that was replied to (`say`; `id` tells which one).
+   */
+  mark?: { session: string; id?: string; say?: string; choices?: readonly string[] };
   /**
    * The type's own anchor, serialized (a board stores a JSON object naming
    * an element and an offset). Opaque to the host.
@@ -701,6 +708,8 @@ export interface CommentCreate {
   text: string;
   /** Who the first message asks. */
   to?: string[];
+  /** Coda Artifacts: the first message replies to this sentence on the page ({@link CommentThread.mark}). */
+  mark?: { id: string; session: string; say?: string };
   /** Assigns the new thread to this person. */
   assignee?: string;
   /** Coda Artifacts: {@link CommentThread.wants}. */
@@ -807,8 +816,13 @@ export interface CommentsHandout {
    * Hands the ready threads over as one message, to the session the page sends to. Resolves every thread as it is
    * afterwards, how many went out and which ones (`handed`: what the host actually handed over, which can differ from
    * {@link CommentsHandout.ready} read a moment before); rejects with a message a person can read.
+   *
+   * Coda Artifacts: a thread that answers a session's mark goes back to that session, so one call can be several
+   * messages. `sessions`: how many sessions got one, when more than one. `undelivered`: threads that did not reach
+   * theirs while others did; they can be sent again. `unrecorded`: how many reached theirs but could not be written
+   * down as handed over; sending again writes them down without sending the message twice.
    */
-  send(): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[] }>;
+  send(): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[]; undelivered?: { thread: string; reason: string }[]; unrecorded?: number; sessions?: number }>;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1092,13 +1106,32 @@ export interface Sight {
 }
 
 /** Coda Artifacts: what the person looks at, told to the agent when it asks; and the places the agent points at. */
+/**
+ * Coda Artifacts: one piece of the file an agent says it is working on. `from`: which session, when more than one is at it.
+ * `spots`: the places named; on a board `ids` are the elements that belong to it and `area` the blank ground circled.
+ */
+export interface WorkMark {
+  id: string;
+  /** Who is working on it. */
+  session: string;
+  /** Where a reply to it lands, when that is not its first spot. */
+  anchor?: PointedSpot;
+  say: string | null;
+  from: string | null;
+  spots: readonly PointedSpot[];
+  area?: { x: number; y: number; w: number; h: number };
+  ids?: readonly string[];
+}
+
 export interface FocusCapability {
   /** `look` tells what is in view now (`null`: nothing yet). Call `moved` whenever it may have changed, as often as every frame.
    *  The host also asks it at the moment something is handed to the agent, and sends the answer along.
    *  `pressed`: the person pressed inside a frame, where the host does not hear it. Call it before the `moved` for what the press changed. */
   watch(look: () => Sight | null): { moved(): void; pressed(): void; stop(): void };
   /** The places pointed at now. `say`: a short line, plain text. `from`: which session, when that needs saying. */
-  point(): { id: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  point(): { id: string; session: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  /** Coda Artifacts: what agents are working on now; `onChange` also says when this changes. */
+  work?(): readonly WorkMark[];
   onChange(listener: () => void): () => void;
   /** The person put the pointing `id` away; it goes in every page. */
   clear(id: string): void;
@@ -1143,6 +1176,14 @@ export interface PageWhy {
   unread: readonly string[];
 }
 
+/** {@link PageView.flaws}. */
+export interface PageFlaws {
+  view: number;
+  over: number;
+  wide: readonly number[];
+  cut: readonly number[];
+}
+
 export interface PageListeners {
   title?: string;
   changed?(state: PageState): void;
@@ -1161,6 +1202,8 @@ export interface PageView {
   stop(): void;
   /** Tries a whole text; `null` stops trying. */
   trial(text: string | null): void;
+  /** Whether the running picture can be turned into `text` as it is, without starting over. Only looks. */
+  fits(text: string): boolean;
   /** Looks at a version, `null` at the present one. Resolves whether it got there. */
   look(version: number | null): Promise<boolean>;
   /** The old version being looked at (what is in sight may still be on its way there). */
@@ -1171,6 +1214,17 @@ export interface PageView {
    * `null`: no page is running, the thing is not there, or it took too long. Never rejects.
    */
   why(at: (text: string) => object | null, props?: readonly string[]): Promise<PageWhy | null>;
+  /**
+   * The elements in sight that going from the text `from` to any of `to` touches, as numbers in `from`. Asked once the
+   * picture is the one it should be; `null`: it cannot be told. Never rejects.
+   */
+  touched(from: string, to: readonly string[]): Promise<readonly number[] | null>;
+  /**
+   * What is wrong with the page while `text` is in sight: how wide the window is, by how much the page is wider, the
+   * elements that stick out, and those with words cut off (as numbers). Asked once `text` is in sight; `null`: it cannot
+   * be told, or it did not come in time. Never rejects.
+   */
+  flaws(text: string): Promise<PageFlaws | null>;
   hand: {
     /** Something that holds until it is said otherwise, repeated to every page that starts. One saying per name. */
     set(name: string, message: PageMessage | ((shown: PageShown) => PageMessage) | null): void;
@@ -1382,6 +1436,28 @@ export interface ProposalWrite {
   changes: ProposalChanges;
 }
 
+/** What the proposal comes to at `inputs`, as changes over the same documents every time; rejects when it cannot be worked out. */
+export type ProposalAsk = (inputs: ProposalInputs, options: { quiet: boolean }) => Promise<ProposalChanges>;
+/** Where the controls are, and where they rest. */
+export interface ProposalStand { inputs: ProposalInputs; rest: ProposalInputs }
+
+/**
+ * Coda Artifacts: a proposal's controls tried at other settings ({@link ProposalsCapability.tries}), each time through
+ * `ask`. A rejection with code `superseded` or `closed` gives the whole round up; any other is a setting that does not work.
+ */
+export interface ProposalTries {
+  /**
+   * What tells the reach of the controls `moved`, for {@link ProposalsCapability.only}: all of them put back (`still`;
+   * `null`: they are where they rest), and each alone at up to two others (`by`); `probes` is all of it. `untold`: one
+   * of those could not be worked out.
+   */
+  reaching(at: ProposalStand & { moved: readonly string[] }, ask: ProposalAsk): Promise<{ still: ProposalChanges | null; by: Array<[string, ProposalChanges[]]>; untold: boolean; probes: ProposalChanges[] }>;
+  /** What it comes to with `control` elsewhere, only where that differs; none: it does nothing as the others are. */
+  governs(control: string, at: ProposalStand, ask: ProposalAsk): Promise<ProposalChanges[]>;
+  /** The controls away from rest that do nothing as the others are, each with the one that keeps it from it (`null`: no single one). */
+  overruled(at: ProposalStand, ask: ProposalAsk): Promise<Readonly<Record<string, string | null>>>;
+}
+
 /**
  * Coda Artifacts: the agent's adjustable proposals. The page draws the controls and the effect; the host keeps the
  * proposals, runs what they compute (away from the page) and writes what the person adopts.
@@ -1428,8 +1504,8 @@ export interface ProposalsCapability {
    * newer artifact or with the panel. Never rejects for what the `start` does.
    */
   measure(id: string, artifact: ProposalArtifact): Promise<ProposalInputs | null>;
-  /** Up to two other settings for control `control` to try the effect at, for {@link ProposalsCapability.only}. */
-  others(id: string, control: string, inputs: ProposalInputs, rest: ProposalInputs): ReadonlyArray<ProposalInputs[string]>;
+  /** Tells what each control of proposal `id` has a say in, by trying it at other settings: the one place that is worked out. */
+  tries(id: string): Promise<ProposalTries>;
   /**
    * Of `changes` over `docs`, only what comes out otherwise in one of `others` (the same controls worked out at other
    * settings): key by key, and in a text passage by passage. `left`: whether any of `changes` is left out.
@@ -1448,6 +1524,12 @@ export interface ProposalsCapability {
    * changes by itself (a sticker going along with its note) is no change of theirs to that place.
    */
   asSeen(seen: ProposalWrite, next: ProposalWrite, others: boolean, settle?: ProposalSettle): Promise<boolean>;
+  /**
+   * What is wrong with `artifact` with `changes` over it that is not without them, worst first: `kind` and `at` are the
+   * artifact's own (a board: `over`, the two that overlap; `out`, an element and the section it left). `drawn`: the sizes
+   * measured with the changes on screen. Empty where the host looks for nothing.
+   */
+  troubles(artifact: ProposalArtifact, changes: ProposalChanges, drawn: ProposalArtifact['boxes']): Promise<ReadonlyArray<{ kind: string; at: readonly string[]; by: number }>>;
   /**
    * Whether every place the adoptions of proposal `id` changed is back in `docs` as it was before them; then the panel
    * shelf counts it as never adopted. `tidy` puts recorded documents the way `docs` hold them. `null`: asked again

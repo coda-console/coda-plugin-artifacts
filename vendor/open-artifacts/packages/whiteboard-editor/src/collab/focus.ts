@@ -6,11 +6,12 @@
  * (the drawing is `@openartifactsai/editor-kit/focus`, shared by every editor).
  */
 
-import { createPointed, type Pointed } from '@openartifactsai/editor-kit/focus';
-import type { JsonRecord, PointedSpot, Sight } from '@openartifactsai/runtime';
+import { createPointed, createWorking, type Pointed } from '@openartifactsai/editor-kit/focus';
+import type { JsonRecord, PointedSpot, Sight, WorkMark } from '@openartifactsai/runtime';
 import { TEXT_PART, arrowBoundsBox, cellPart, elementBounds, followViewArea, textParts, type Box, type ElementId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
 import { boardToScreen } from '../lib/camera.ts';
+import { claimFrame } from './claim-frames.ts';
 import { contentBounds, glideToReveal } from '../services/navigation.ts';
 import { maybeSession } from '../services/session.ts';
 import { boardVersion } from '../services/sync.ts';
@@ -108,6 +109,11 @@ function spotBounds(spot: PointedSpot): Box | undefined {
   return layer ?? boundsOf(id);
 }
 
+/** 助手正弄着的一片在白板上占哪：圈的空地和归它的元素（按量到的尺寸），和认领框同一个算法。 */
+function workBounds({ id, ids, area }: WorkMark): Box | undefined {
+  return claimFrame({ key: id, ...(ids ? { ids: [...ids] as ElementId[] } : {}), ...area }, useBoard.getState().board.content.elements, currentMeasures());
+}
+
 let pointed: Pointed | null = null;
 
 /** Escape with nothing left to step out of: puts away what the agent points at. */
@@ -137,10 +143,24 @@ export function startFocus(): () => void {
     hidden: () => !useBoard.getState().revealed || lookingBack() || trying(),
   });
   pointed = drawing;
+  const working = createWorking(focus, {
+    frame: () => surface,
+    layer: () => ({ near: layer, edge: layer }),
+    box: (work) => onPage(workBounds(work)),
+    go(work) {
+      const box = workBounds(work);
+      if (box) glideToReveal(box);
+    },
+    hidden: () => !useBoard.getState().revealed || lookingBack() || trying(),
+  });
+  const marks = (): void => {
+    drawing.moved();
+    working.moved();
+  };
 
   const both = (): void => {
     watching.moved();
-    drawing.moved();
+    marks();
   };
   const selection = (): void => watching.moved();
   document.addEventListener('selectionchange', selection);
@@ -153,12 +173,13 @@ export function startFocus(): () => void {
       if (state.revealed !== before.revealed || state.board !== before.board) both();
       else if (state.pending !== before.pending || state.status !== before.status) watching.moved(); // which version it is
     }),
-    useMeasures.subscribe(() => drawing.moved()),
+    useMeasures.subscribe(marks),
     useSelection.subscribe(both),
     useLookingBack.subscribe(both),
-    useComments.subscribe(() => drawing.moved()),
+    useComments.subscribe(marks),
     () => document.removeEventListener('selectionchange', selection),
     () => drawing.stop(),
+    () => working.stop(),
     () => watching.stop(),
     () => layer.remove(),
   ];

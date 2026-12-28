@@ -215,7 +215,9 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
     panels = textPanels({ host: { ...proposals.capability, compute, text: textProposals(format.words) }, binding, composing: () => false, timing: { typedMs: 10 } });
     await waitFor(() => proposals.capability.list().length > 0, '取到方案');
     const shown = [];
-    const panel = panels.open(made.proposal, { show: (effect) => shown.push(effect?.text ?? null) });
+    let outlined = null;
+    const surface = { show: (effect) => shown.push(effect?.text ?? null), outline: (what) => ((outlined = what), 0) };
+    const panel = panels.open(made.proposal, surface);
     const changed = () => {
       binding.edited();
       panels.typed();
@@ -231,7 +233,7 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
       /** 气泡关掉又打开。 */
       reopen() {
         page.panel.close();
-        page.panel = panels.open(made.proposal, { show: (effect) => shown.push(effect?.text ?? null) });
+        page.panel = panels.open(made.proposal, surface);
       },
       /** 同一页上的另一块面板（另一个方案）。 */
       async another({ anchor, compute, controls }) {
@@ -251,7 +253,7 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
       async use(proposal) {
         await waitFor(() => proposals.capability.list().some((one) => one.id === proposal), '取到那份方案');
         page.panel.close();
-        page.panel = panels.open(proposal, { show: (effect) => shown.push(effect?.text ?? null) });
+        page.panel = panels.open(proposal, surface);
       },
       /** 这一页听说的最新一份文字（压着没套进编辑器的也算）。 */
       heard: () => text.capability.current(),
@@ -259,6 +261,8 @@ export async function tunePage(t, { content, compute, start, anchor, controls, r
       redoable: () => undone.length,
       tangled: () => tangled,
       effect: () => shown.at(-1) ?? null,
+      /** 正描着的（没有是 null）。 */
+      outlined: () => outlined,
       draws: () => shown.length,
       /** 画上过几次效果（收起不算）。 */
       painted: () => shown.filter((one) => one !== null).length,

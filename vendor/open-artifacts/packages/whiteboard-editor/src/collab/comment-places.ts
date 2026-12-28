@@ -51,6 +51,8 @@ export interface BoardAnchor {
   detail?: string;
   location?: JsonRecord;
   at?: Point | Box;
+  /** Coda Artifacts: a dashed frame is drawn round it already. */
+  framed?: boolean;
 }
 
 /** A comment being written: where it goes, before its first message. */

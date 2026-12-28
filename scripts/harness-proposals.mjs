@@ -11,7 +11,7 @@ import { openTunePanel } from './chrome-steps.mjs';
 // { items, at: 批注放在哪个元素上, ask: 人说的话, say, panel, show: 截图前怎么拨 }。检查的编号是 proposal-real-<名字>。
 const REAL = process.env.HARNESS_PANELS ? readdirSync(process.env.HARNESS_PANELS).filter((name) => name.endsWith('.json')).map((name) => name.slice(0, -5)).sort() : [];
 
-export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-toast', 'proposal-tone', 'proposal-old-version', 'proposal-version-stays', 'proposal-late', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes'];
+export const PROPOSAL_CHECKS = ['proposal-redo-recipient', 'proposal-open', 'proposal-head', 'proposal-head-line', 'proposal-preview', 'proposal-adopt', 'proposal-again', 'proposal-reload', 'proposal-readopt', 'proposal-remeasure', 'proposal-sight', 'proposal-offer', 'proposal-undo-kept', 'proposal-undo-order', 'proposal-outside', 'proposal-gone', 'proposal-unreadable', 'proposal-stale', 'proposal-lost-answer', 'proposal-unsure', 'proposal-reopen', 'proposal-locked', 'proposal-linked-lock', 'proposal-pad', 'proposal-cards', 'proposal-peek', 'proposal-outline', 'proposal-asides', 'proposal-grab', 'proposal-entry', 'proposal-grab-comment', 'proposal-swipe', 'proposal-toast', 'proposal-tone', 'proposal-old-version', 'proposal-version-stays', 'proposal-late', 'proposal-replaced', 'proposal-agent-thread', 'proposal-controls', 'proposal-frames', 'proposal-shapes'];
 
 const FILE = 'sample.board.json';
 const example = async (name) => JSON.parse(await readFile(new URL(`../plugin/fixtures/proposals/${name}.json`, import.meta.url), 'utf8'));
@@ -1128,6 +1128,121 @@ export async function proposalChecks(h) {
     await until('箭头键选回「一行」，就是原样', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
     await until('和现在一样，「采纳」灰了', async () => !(await canAdopt()));
     return `截图 ${picture}`;
+  });
+
+  if (!h.IOS) await step('proposal-peek', '鼠标停在选项上：画面先是它的样子，挪到旁边那项直接换过去，移开一点不差地回来；没有写入，「采纳」不亮', async () => {
+    await startOver();
+    await setProposals();
+    await open('layout');
+    await sleep(400);
+    const [start, counts] = [await drawn(), await written()];
+    const hover = async ({ x, y }) => h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }, h.viewInput());
+    const cards = await evaluate(view(), `${h.DEEP}('.cds-tune-card').map((card) => { const { left, top, width, height } = card.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })`);
+    const looks = [];
+    for (const card of cards.slice(1)) {
+      await hover(card);
+      const last = looks.at(-1) ?? JSON.stringify(start);
+      await until('停上去白板先变', async () => JSON.stringify(await drawn()) !== last);
+      // 记着的就是这一档定下来的样子。
+      await sleep(150);
+      looks.push(JSON.stringify(await drawn()));
+    }
+    const picture = await shot('9-peek');
+    equal('选着的还是第一项', await evaluate(view(), `${h.DEEP}('.cds-tune-card input').findIndex((one) => one.checked)`), 0);
+    equal('「采纳」没亮', await canAdopt(), false);
+    await hover({ x: cards[0].x, y: 5 });
+    await until('移开就回来', async () => JSON.stringify(await drawn()) === JSON.stringify(start));
+    equal('没有写入', await written(), counts);
+    // 停上去看的和点下去的一样。
+    await h.mouseClick(cards.at(-1));
+    await until('点下去', canAdopt);
+    equal('和先看的一样', JSON.stringify(await drawn()), looks.at(-1));
+    return `先看过 ${looks.length} 档；截图 ${picture}`;
+  });
+
+  await step('proposal-outline', '描出动了哪几处：停在选项上（iPhone 点一下）描它和选着的那一档差在哪，停在名字上描它管着的；框正好套着；移开、到点就收', async () => {
+    await startOver();
+    await setProposals({ every: { title: '描边', controls: [
+      { id: 'order', kind: 'choice', label: '排法', options: [{ value: 'row', label: '一行' }, { value: 'low', label: '压低' }], value: 'row' },
+      { id: 'card', kind: 'choice', label: '卡片', options: [{ value: 'same', label: '四张' }, { value: 'less', label: '去掉一张' }], value: 'same' },
+    ], compute: `(inputs, artifact, kit) => kit.merge(inputs.order === 'low' ? kit.moveTo({ c1: { y: 260 }, c2: { y: 260 } }) : [], inputs.card === 'less' ? [{ op: 'delete', path: 'elements/c4' }, { op: 'set', path: 'elements/new1', data: { type: 'note', x: 40, y: 700, w: 160, h: 120, text: '新的', color: 'yellow' } }] : [])` } });
+    await open('every');
+    await sleep(400);
+    // 描的框和它那样东西差多远（像素）；去掉的那样板上没有了，只报在哪。
+    const rings = () => evaluate(view(), `[...document.querySelectorAll('#root [data-tune-outline]')].map((ring) => {
+      const at = ring.getBoundingClientRect(), id = ring.dataset.wbFor;
+      const node = document.querySelector('#root .wb-surface [data-wb-id="' + id + '"]'), its = (node?.closest('[data-wb-type]') ?? node)?.getBoundingClientRect();
+      const off = its ? Math.max(Math.abs(at.left + at.width / 2 - its.left - its.width / 2), Math.abs(at.top + at.height / 2 - its.top - its.height / 2)) : null;
+      return [ring.dataset.tuneOutline, id, off !== null && off < 3 ? 'on' : off, at.width > 20 && at.height > 20];
+    }).sort((a, b) => (a[1] < b[1] ? -1 : 1))`);
+    const at = (selector, label) => evaluate(view(), `(() => { const node = ${h.DEEP}('${selector}').find((one) => one.textContent.includes('${label}')); const { left, top, width, height } = node.getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2 }; })()`);
+    const go = async (selector, label) => {
+      const spot = await at(selector, label);
+      if (!h.IOS) return h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...spot }, h.viewInput());
+      // 亮一下只认手指。
+      await h.cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [spot] }, h.viewInput());
+      await h.cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }, h.viewInput());
+    };
+    const shows = async (what, wanted) => {
+      let now;
+      await until(what, async () => JSON.stringify(now = await rings()) === JSON.stringify(wanted), 5000).catch(() => { throw new Error(`${what}：${JSON.stringify(now)}`); });
+    };
+    await go('.cds-tune-segment', '压低');
+    await shows('描压低的两张', [['changed', 'c1', 'on', true], ['changed', 'c2', 'on', true]]);
+    const picture = await shot('9-outline');
+    if (h.IOS) await shows('到点收了', []);
+    await go('.cds-tune-segment', '去掉一张');
+    // iPhone 上「压低」已经选着了：描的还是只有这一下换的。
+    await shows('去掉的、新加的', [['removed', 'c4', null, true], ['added', 'new1', 'on', true]]);
+    const other = await shot('9-outline-gone');
+    if (h.IOS) await shows('到点收了', []);
+    await go('.cds-tune-name', '排法');
+    await shows('名字管着的', [['governed', 'c1', 'on', true], ['governed', 'c2', 'on', true]]);
+    if (!h.IOS) await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, h.viewInput());
+    await shows('收了', []);
+    return `截图 ${picture} ${other}`;
+  });
+
+  await step('proposal-asides', '停手以后面板说的两句：拨了却不起作用的那一项底下写听谁的；合起来压住了提醒一行，点「看看」那两样亮一下、在看得见的地方；放回去都没', async () => {
+    await startOver();
+    await setProposals({ every: { title: '两句', controls: [
+      { id: 'gap', kind: 'choice', label: '间距', options: [{ value: 'as', label: '原样' }, { value: 'wide', label: '拉开' }], value: 'as' },
+      { id: 'density', kind: 'choice', label: '密度', options: [{ value: 'as', label: '不管' }, { value: 'tight', label: '紧凑' }], value: 'as' },
+      { id: 'grow', kind: 'toggle', label: '放大头一张', value: false },
+    ], compute: `(inputs, artifact, kit) => kit.merge(inputs.density === 'tight' ? kit.moveTo({ c2: { x: 246 } }) : inputs.gap === 'wide' ? kit.moveTo({ c2: { x: 310 } }) : [], inputs.grow ? kit.set('c1', { w: 235 }) : [])` } });
+    await open('every');
+    await sleep(400);
+    const lines = () => evaluate(view(), `[...${h.DEEP}('.cds-tune-idle'), ...${h.DEEP}('.cds-tune-trouble > span')].filter((one) => one.getClientRects().length > 0).map((one) => one.textContent)`);
+    const says = async (what, wanted) => {
+      let now;
+      const from = Date.now();
+      await until(what, async () => JSON.stringify(now = await lines()) === JSON.stringify(wanted), 5000).catch(() => { throw new Error(`${what}：${JSON.stringify(now)}`); });
+      return Date.now() - from;
+    };
+    await h.clickDeep('.cds-tune-segment', '拉开');
+    await h.clickDeep('.cds-tune-segment', '紧凑');
+    const idle = '这会儿不起作用，被「紧凑」挡着';
+    const took = await says('间距底下写了', [idle]);
+    equal('写在间距那一项底下，照样能拨', await evaluate(view(), `(() => { const one = ${h.DEEP}('.cds-tune-idle')[0].closest('.cds-tune-control'); return [one.textContent.includes('间距'), one.dataset.off ?? null]; })()`), [true, null]);
+    if (!h.IOS) await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, h.viewInput());
+    await sleep(300);
+    const picture = await shot('9-idle');
+    await h.clickDeep('.cds-tune-switch');
+    const names = (await evaluate(view(), "['c1', 'c2'].map((one) => document.querySelector('#root .wb-surface [data-wb-id=\"' + one + '\"]').textContent.trim().split('\\n')[0])"));
+    let trouble;
+    await until('提醒', async () => (trouble = (await lines()).find((one) => one.startsWith('这样拨，')))?.endsWith('压住了'));
+    if (!h.IOS) await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, h.viewInput());
+    await sleep(300);
+    const other = await shot('9-trouble');
+    equal('采纳照样能点', await canAdopt(), true);
+    await h.clickDeep('.cds-tune-trouble .cds-tune-link');
+    let rings;
+    await until('那两样亮了', async () => (rings = await evaluate(view(), `[...document.querySelectorAll('#root [data-tune-outline]')].map((ring) => { const { left, top, right, bottom } = ring.getBoundingClientRect(); return [ring.dataset.wbFor, right > 0 && bottom > 0 && left < innerWidth && top < innerHeight]; }).sort()`)).length > 0);
+    equal('亮的是压住的两张', rings, [['c1', true], ['c2', true]]);
+    await until('到点收了', () => evaluate(view(), "document.querySelectorAll('#root [data-tune-outline]').length === 0"));
+    await h.clickDeep('.cds-tune-segment', '不管');
+    await says('放回去都没了', []);
+    return `「${trouble}」（${names.join('、')}）；停手到那行字 ${took} 毫秒；截图 ${picture} ${other}`;
   });
 
   await step('proposal-grab', '看着效果拖一张被挪过的卡片：只写手上这一张，落点是看到的位置加拖动的距离', async () => {

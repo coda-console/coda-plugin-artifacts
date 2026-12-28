@@ -95,7 +95,7 @@ function world(first, rules = {}, { here = 'yes', numbered = false } = {}) {
   });
   // 问样子的那一块是真的，算法是假的：答的就是框里那一刻的文字
   const tools = async () => ({ askAbout: (text) => ({ raw: [text], explain: ({ found }) => found }), lookWords: (facts) => facts[0].now, props: ['color'], code: '' });
-  const page = connectPage({ asker: (options) => createAsker({ ...options, tools }), id: ID, signal: undefined, frames, body, patch, clock, read: async (version) => versions[version], open: async () => {} });
+  const page = connectPage({ asker: (options) => createAsker({ ...options, tools }), ...(rules.tuneAsker ? { tuneAsker: rules.tuneAsker } : {}), id: ID, signal: undefined, frames, body, patch, clock, read: async (version) => versions[version], open: async () => {} });
   const states = [], shown = [], heard = [], rings = [], reveals = [], linked = [];
   const event = (type, text) => (type === 'snapshot'
     ? { type, seq: 1, ...(numbered ? { version: versions.length - 1 } : {}), documents: [{ path: 'text/body', sha256: 'x', data: { text } }] } : { type, seq: 1, ...(numbered ? { version: versions.length - 1 } : {}), changes: { 'text/body': { text } }, hashes: {} });
@@ -675,6 +675,16 @@ test('说到里面几个字：送描它们的那一段，一个框一回；没�
   w.view.hand.say({ kind: 'reveal', at: { n: 1, few: [0, '甲'] } });
   assert.deepEqual(w.front().heard.slice(-2).map(({ kind }) => kind), ['add', 'reveal'], '只说一次的也先送');
   assert.equal(w.heard.some(([kind]) => kind === 'added'), false);
+});
+
+test('调整面板问里层页面的一直不答：到时限当说不出来', async () => {
+  const silent = () => new Promise(() => {});
+  const w = world('a/1', { tuneAsker: () => ({ flaws: silent, touched: silent, close() {} }) });
+  await w.pass(100);
+  let got = '还没答';
+  w.view.flaws('a/1').then((answer) => { got = answer; });
+  await w.pass(3100);
+  assert.equal(got, null);
 });
 
 // ---- 问样子由谁决定：答话只认它问的那一份 ----

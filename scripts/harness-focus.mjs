@@ -13,7 +13,7 @@ const LEFT = {
   back: 'void (delete document.hasFocus)',
 };
 
-export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners'];
+export const FOCUS_CHECKS = ['focus-ask', 'focus-point', 'focus-outside', 'focus-typing', 'focus-talking', 'focus-dragging', 'focus-tuning', 'focus-put-away', 'focus-changed', 'focus-old', 'focus-offline', 'focus-flash', 'focus-flash-quiet', 'focus-corners', 'focus-work', 'focus-question', 'focus-reply', 'focus-empty'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -34,6 +34,17 @@ const DRAWN = `(() => {
     page: { left: 0, top: 0, right: innerWidth, bottom: innerHeight },
   };
 })()`;
+
+/** 页面里：「我在改这儿」的虚框、框上那一句、边上那几条。 */
+const WORKED = `(() => {
+  const all = (selector) => [...document.querySelectorAll(selector)].filter((n) => n.getClientRects().length > 0).map((n) => {
+    const r = n.getBoundingClientRect();
+    return { text: n.textContent, left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+  });
+  return { rings: all('.ca-work-ring'), says: all('.ca-work-say:not(.ca-work-edge)'), edges: all('.ca-work-edge'), page: { right: innerWidth, bottom: innerHeight } };
+})()`;
+/** `outer` 把 `inner` 整个套在里面。 */
+const holds = (outer, inner) => outer.left <= inner.left + 1 && outer.top <= inner.top + 1 && outer.right >= inner.right - 1 && outer.bottom >= inner.bottom - 1;
 
 /** 页面里：助手刚改过、正闪着的那几圈各在哪（由路径算回页面坐标），还有画法。 */
 const FLASHED = `(() => {
@@ -669,6 +680,169 @@ export async function focusBoardChecks(h) {
     await until('四角回来', async () => !(await away(touching)), 3000);
     return '带过去、放出来都不算；露着时点空处才收';
   });
+
+  await step('focus-work', '在改这儿：虚框套住圈的两张、左上一句；近处新添的框进去；两句话不叠；整片在画面外时边上一条，点了带过去；这一轮结束框收掉', async () => {
+    const worked = async () => {
+      let last = '';
+      for (let tries = 0; tries < 60; tries += 1) {
+        await sleep(150);
+        const now = await ev(WORKED);
+        if (JSON.stringify(now) === last) return now;
+        last = JSON.stringify(now);
+      }
+      throw new Error('画着的一直在动');
+    };
+    const answer = await h.tool('point', { file: BOARD, at: ['n1', 'n2'], work: true, say: '在整理这两张' });
+    must(answer.framed === true && answer.shown === true, '模块说没圈上', answer);
+    await until('虚框画出来', async () => (await ev(WORKED)).rings.length === 1);
+    let seen = await worked();
+    for (const id of ['n1', 'n2']) must(holds(seen.rings[0], await at(id)), `虚框没套住 ${id}`, seen);
+    must(seen.says.length === 1 && seen.says[0].text === '在整理这两张' && seen.edges.length === 0, '那一句不对', seen);
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/n3', data: { type: 'note', x: 0, y: 440, w: 220, h: 100, color: 'blue', text: '刚添的一张', tilt: 0 } }], { actor: 'agent', session: h.SESSION });
+    await until('新添的那张画出来', () => at('n3'));
+    seen = await worked();
+    must(holds(seen.rings[0], await at('n3')), '近处新添的没框进去', { ring: seen.rings[0], n3: await at('n3') });
+    await point(['n1'], '先看这一张');
+    await rings(1);
+    const said = (await drawn()).say;
+    seen = await worked();
+    must(seen.says.length === 1 && said && !cross(seen.says[0], said), '两句话叠着', { work: seen.says, point: said });
+    await shot(`focus-work-${kind}`);
+    await point([]);
+    await put('far', 60, 200);
+    await until('整片在画面外时只剩边上一条', async () => { const now = await ev(WORKED); return now.rings.length === 0 && now.says.length === 0 && now.edges.length === 1; });
+    seen = await worked();
+    must(seen.edges[0].text === '← 在整理这两张' && seen.edges[0].left >= 0, '边上那一条不对', seen.edges);
+    await h.mouseClick(middle(seen.edges[0]));
+    await settled();
+    await until('带过去以后框又画着', async () => (await ev(WORKED)).rings.length === 1);
+    must(await at('n1') && (await at('n1')).right > 0, '没带到', await at('n1'));
+    h.turns.end();
+    await until('这一轮结束框收掉', async () => { const now = await ev(WORKED); return now.rings.length + now.says.length + now.edges.length === 0; });
+    return seen.edges[0].text;
+  });
+
+  /** 这个台子的 iPhone 模式只改视口：要按手指的尺寸量时另开触屏（`pointer: coarse`），量完关掉。 */
+  const finger = async (on) => {
+    if (!IOS) return;
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: on, maxTouchPoints: on ? 5 : 1 }, input());
+    await until('指针换了', async () => (await ev(`matchMedia('(pointer: coarse)').matches`)) === on);
+  };
+
+  await step('focus-question', '想问你：图钉里是问号；点开一个答法就交给提问的会话，卡片照实说什么时候读到，答法不能再点', async () => {
+    /** 卡片在影子树里：答法、「先记下」、送达那一行。 */
+    const ASKED = `(() => {
+      const all = (selector) => ${h.DEEP}(selector).filter((node) => node.getClientRects().length > 0);
+      return {
+        choices: all('[data-comment-choice]').map((node) => ({ text: node.textContent, off: node.disabled, on: node.getAttribute('aria-pressed') === 'true', h: node.getBoundingClientRect().height })),
+        keep: all('[data-cds-part=keep]').length,
+        status: all('[data-comment-status]').map((node) => node.textContent).join(),
+      };
+    })()`;
+    await finger(true);
+    const answer = await h.tool('point', { file: BOARD, at: ['n1'], say: '这一张还要留着吗？', choices: ['留着', '删掉', '改一改'] });
+    must(typeof answer.thread === 'string', '没钉上', answer);
+    await until('图钉里是问号', () => h.deepHas('[data-comment-pin] [data-ask-mark]'));
+    await h.mouseClick(await h.deepCenter('[data-comment-pin]'));
+    await until('答法出来', async () => (await ev(ASKED)).choices.length === 3);
+    let card = await ev(ASKED);
+    must(card.choices.every((one) => !one.off && !one.on && one.h >= (IOS ? 44 : 24)) && card.keep === 0, '答法点不了或太小，或还给了「先记下」', card);
+    await shot(`focus-question-${kind}`);
+    const before = h.told.length;
+    await h.mouseClick(await h.deepCenter('[data-comment-choice]:nth-of-type(2)'));
+    await until('交出去了', () => h.told.length === before + 1);
+    const letter = h.told.at(-1);
+    must(letter.session === h.SESSION && letter.text.includes('人：删掉') && letter.text.includes('给过的答法：「留着」「删掉」「改一改」'), '信不对', letter);
+    card = await until('卡片说了什么时候读到', async () => { const now = await ev(ASKED); return now.status.includes('下一轮开始时读到') && now; });
+    must(card.choices.every((one) => one.off) && card.choices.map((one) => one.on).join() === 'false,true,false', '答过以后答法还能点，或看不出点的哪个', card);
+    must(!(await h.deepHas('[data-comment-pin] [data-ask-mark]')), '答过了图钉还是问号');
+    await shot(`focus-answered-${kind}`);
+    await finger(false);
+    return card.status;
+  });
+
+  await step('focus-reply', '两句话点得开：就地起一句，上面是助手那句话；写着时那处被改了、圈没了，字还在、照发；再点同一句开原来那条', async () => {
+    const SAYS = `[...document.querySelectorAll('button.ca-point-say:not(.ca-point-edge), button.ca-work-say:not(.ca-work-edge)')].filter((n) => n.getClientRects().length > 0).map((n) => {
+      const r = n.getBoundingClientRect(); const after = getComputedStyle(n, '::after');
+      return { work: n.className.startsWith('ca-work'), text: n.textContent, title: n.title, left: r.left, top: r.top, right: r.right, bottom: r.bottom, hit: r.height - 2 * (after.content === 'none' ? 0 : parseFloat(after.top)) };
+    })`;
+    const CARD = `(() => { const field = ${h.DEEP}('textarea').find((node) => node.getClientRects().length > 0); if (!field) return null; const r = field.closest('[data-comment-card]')?.getBoundingClientRect(); return { words: field.getRootNode().textContent, value: field.value, keep: ${h.DEEP}('[data-cds-part=keep]').length, box: r && { left: r.left, top: r.top, right: r.right, bottom: r.bottom }, host: [...(field.getRootNode().host?.attributes ?? [])].map((a) => a.name).join() }; })()`;
+    const card = (name, holds) => until(name, async () => { const now = await ev(CARD); return now && holds(now) && now; });
+    const said = async (work) => (await ev(SAYS)).find((one) => one.work === work);
+    const send = async (words) => {
+      const before = h.told.length;
+      await cdp.send('Input.insertText', { text: words }, input());
+      await h.mouseClick(await h.deepCenter('[data-cds-part=send]'));
+      await until('发出去了', () => h.told.length === before + 1);
+      return h.told.at(-1).text;
+    };
+    await finger(true);
+    await h.tool('point', { file: BOARD, at: ['n1'], work: true, say: '在整理这张' });
+    await point(['n2'], '看看这张');
+    await until('两句话都画出来', async () => (await ev(SAYS)).length === 2);
+    await settled();
+    const says = await ev(SAYS);
+    must(says.every((one) => one.hit >= (IOS ? 44 : 24) && one.title === '回一句'), '那句话太小，或没说能回', says);
+    await h.mouseClick(middle(await said(false)));
+    const open = await card('输入框出来，上面是那句话', (now) => now.words.includes('「看看这张」') && now.words.includes('回给说这句话的会话'));
+    must(open.keep === 0, '还给了「先记下」', open);
+    await cdp.send('Input.insertText', { text: '这张先' }, input());
+    await h.buffer.write(fileId, [{ op: 'update', path: 'elements/n2', patch: { text: '改过了' } }], { actor: 'agent', session: h.SESSION });
+    await until('圈没了', async () => (await drawn()).rings.length === 0);
+    await settled();
+    await card('圈没了字还在', (now) => now.value === '这张先');
+    await shot(`focus-reply-${kind}`);
+    // 写着的时候那一张整个删了：框子和字都还在，照样发得出。
+    await h.buffer.write(fileId, [{ op: 'delete', path: 'elements/n2' }], { actor: 'agent', session: h.SESSION });
+    await until('那一张没了', async () => !(await at('n2')));
+    await settled();
+    await card('那一张删了框子还在', (now) => now.value === '这张先' && now.box);
+    let letter = await send('留着');
+    must(letter.includes('你在这里写过：“看看这张”') && letter.includes('这张先留着'), '信不对', letter);
+    await ui.escape();
+
+    // 眼睛关着时点开：标记回来；键盘走到那句话上按回车也开得出；虚框里不再套批注自己的框。
+    await h.mouseClick(await h.deepCenter('.ca-chrome [aria-label="隐藏批注标记"]'));
+    await until('标记藏起来了', () => h.deepHas('.ca-chrome [aria-label="显示批注标记"]'));
+    await ev(`document.querySelector('button.ca-work-say').focus()`);
+    for (const type of ['keyDown', 'keyUp']) await cdp.send('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' }, input());
+    await card('虚框那一句也点得开', (now) => now.words.includes('「在整理这张」'));
+    await until('标记回来了', () => h.deepHas('.ca-chrome [aria-label="隐藏批注标记"]'));
+    await settled();
+    must(!(await h.deepHas('[data-comment-target]')), '虚框里又套了一圈批注的框');
+    must((await ev(`document.querySelector('button.ca-work-say').getAttribute('aria-label')`)) === '助手：在整理这张', '读屏念不出是谁');
+    const [words, shown] = [await said(true), await ev(CARD)];
+    must(shown.box && !cross(shown.box, words), '气泡盖住了那句话', { words, shown });
+    await shot(`focus-reply-work-${kind}`);
+    letter = await send('这张不用动');
+    must(letter.includes('你在这里写过：“在整理这张”'), '信不对', letter);
+    await ui.escape();
+    const pins = await ev(`${h.DEEP}('[data-comment-pin]').length`);
+    await h.mouseClick(middle(await said(true)));
+    await card('再点同一句开原来那条', (now) => now.words.includes('这张不用动') && now.value === '' && !now.words.includes('「在整理这张」'));
+    must((await ev(`${h.DEEP}('[data-comment-pin]').length`)) === pins, '多出一颗图钉');
+    await ui.escape();
+    h.turns.end();
+    await until('框收掉', async () => (await ev(WORKED)).rings.length === 0);
+    await finger(false);
+    return '两句都点得开';
+  });
+  await step('focus-empty', '空白板上圈了一片：起步提示收掉，框收了再回来；别的会话的框也算', async () => {
+    const BLANK = 'focus-blank.board.json';
+    await writeFile(join(h.WORKSPACE, BLANK), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '空的', items: [] }));
+    await go(BLANK);
+    const up = () => ev(`document.querySelectorAll('.wb-empty-tip[data-up]').length`);
+    const rings = async () => (await ev(WORKED)).rings.length;
+    await until('起步提示出来', async () => (await up()) === 1);
+    for (const [who, session] of [['自己', h.SESSION], ['别的会话', h.OTHER]]) {
+      await h.tool('point', { file: BLANK, at: [0, 0, 600, 400], work: true, say: '这里放流程图' }, session);
+      await until(`${who}的虚框画出来`, async () => (await rings()) === 1);
+      await until(`${who}圈着时起步提示收掉`, async () => (await ev(`document.querySelectorAll('.wb-empty-tip').length`)) === 0);
+      await h.tool('point', { file: BLANK, at: [], work: true }, session);
+      await until(`${who}收了框，提示回来`, async () => (await rings()) === 0 && (await up()) === 1);
+    }
+    return '自己的、别的会话的都收得掉、回得来';
+  });
   // 后面的步骤接着用示例白板。
   await go('sample.board.json');
 }
@@ -680,7 +854,7 @@ const DOC = `# 值守手册\n\n先读这一段。\n\n${SECTIONS}\n`;
 
 /** 回答 [编号, 标题, 做什么] 的清单；`t` 是 harness-markdown.mjs 的那套工具。 */
 export function focusTextChecks(t) {
-  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, artifactAs, net, viewVersion, reviewing, remark, say, write, ALL, text } = t;
+  const { ev, until, sleep, IOS, open, mode, caret, pick, shot, frame, agent, artifact, artifactAs, net, viewVersion, reviewing, remark, say, write, ALL, text, turns } = t;
   const drawn = async () => {
     for (let last = '', tries = 0; tries < 60; tries += 1) {
       await sleep(150);
@@ -1055,6 +1229,62 @@ export function focusTextChecks(t) {
       await dark('回来以后');
       await ev('cancelAnimationFrame(window.__freshTick)');
       return '只亮了正在改的两次';
+    }],
+    ['focus-work', '在改这儿：虚框套住那一段，改了里面的字框还在；这一轮结束框收掉', async () => {
+      const name = await open(DOC, { shown: null });
+      const answer = await artifact('point', { file: name, at: '写回文件由缓冲层排队。（1）', work: true, say: '在改这一句' });
+      must(answer.framed === true && answer.shown === true, '模块说没圈上', answer);
+      const framed = () => until('虚框画出来', async () => { const now = await ev(WORKED); return now.rings.length === 1 && now.says.length === 1 && now; });
+      let seen = await framed();
+      must(seen.says[0].text === '在改这一句' && seen.edges.length === 0, '那一句不对', seen);
+      await shot('focus-work-doc');
+      await agent(name, '写回文件由缓冲层排队。（1）', '写回文件改由缓冲层按顺序排队，一次一批。（1）');
+      await until('改过的字画出来', () => ev(`document.querySelector('.md-source > .cm-editor .cm-content')?.textContent.includes('一次一批') || document.querySelector('.md-preview')?.textContent.includes('一次一批')`));
+      await sleep(800);
+      seen = await framed();
+      turns.end();
+      await until('这一轮结束框收掉', async () => { const now = await ev(WORKED); return now.rings.length + now.says.length + now.edges.length === 0; });
+      return '框住、跟着走、收掉';
+    }],
+    ['focus-question', '想问你：页边是问号；点开一个答法就交出去，卡片照实说什么时候读到', async () => {
+      const name = await open(DOC, { shown: null });
+      await artifact('point', { file: name, at: '写回文件由缓冲层排队。（1）', say: '这一句还这么定吗？', choices: ['是', '改一下'] });
+      const DEEP = `((selector) => { const found = []; const walk = (root) => { found.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return found.filter((node) => node.getClientRects().length > 0); })`;
+      const box = (selector) => ev(`(() => { const r = ${DEEP}(${JSON.stringify(selector)})[0]?.getBoundingClientRect(); return r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom } : null; })()`);
+      await until('页边是问号', () => box('[data-mark] [data-ask-mark]'));
+      await press(await box('[data-mark]'));
+      await until('答法出来', () => box('[data-comment-choice]'));
+      await sleep(400);
+      await shot('focus-question-doc');
+      await press(await box('[data-comment-choice]'));
+      const status = await until('卡片说了什么时候读到', () => ev(`${DEEP}('[data-comment-status]').map((node) => node.textContent).join().includes('下一轮开始时读到')`));
+      must(await ev(`${DEEP}('[data-comment-choice]').every((node) => node.disabled)`), '答过以后答法还能点');
+      return String(status);
+    }],
+    ['focus-reply', '回一句：虚框那一句点开就地写，上面是那句话，字不底色；写着时那段被改了字还在、照发', async () => {
+      const name = await open(DOC, { shown: null });
+      await artifact('point', { file: name, at: '写回文件由缓冲层排队。（1）', work: true, say: '在改这一句' });
+      const DEEP = `((selector) => { const found = []; const walk = (root) => { found.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return found.filter((node) => node.getClientRects().length > 0); })`;
+      const CARD = `(() => { const field = ${DEEP}('textarea')[0]; return field ? { words: field.getRootNode().textContent, value: field.value } : null; })()`;
+      const card = (label, holds) => until(label, async () => { const now = await ev(CARD); return now && holds(now) && now; });
+      const say = await until('虚框那一句出来', async () => (await ev(WORKED)).says[0]);
+      await press(say);
+      await card('输入框出来，上面是那句话', (now) => now.words.includes('「在改这一句」') && now.words.includes('回给说这句话的会话'));
+      await sleep(600);
+      const seen = await ev(`({ lit: document.querySelectorAll('.md-quoted').length + (CSS.highlights.get('md-quoted')?.size ?? 0), cards: ${DEEP}('[data-comment-card]').map((node) => { const r = node.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; }) })`);
+      const now = (await ev(WORKED)).says[0];
+      must(seen.lit === 0, '框着的字又上了底色', seen.lit);
+      must(now && seen.cards.every((one) => !(one.left < now.right && one.right > now.left && one.top < now.bottom && one.bottom > now.top)), '气泡盖住了那句话', { now, seen });
+      await frame().call('Input.insertText', { text: '这样改' });
+      await agent(name, '写回文件由缓冲层排队。（1）', '写回文件改由缓冲层按顺序排队，一次一批。（1）');
+      await until('改过的字画出来', () => ev(`document.querySelector('.md-source > .cm-editor .cm-content')?.textContent.includes('一次一批') || document.querySelector('.md-preview')?.textContent.includes('一次一批')`));
+      await sleep(800);
+      await card('改了以后字还在', (one) => one.value === '这样改');
+      await shot('focus-reply-doc');
+      await press(await ev(`(() => { const r = ${DEEP}('[data-cds-part=send]')[0].getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom }; })()`));
+      await until('发出去了', async () => (await ev(`${DEEP}('[data-comment-status]').map((node) => node.textContent).join()`)).includes('下一轮开始时读到'));
+      turns.end();
+      return '点得开、发得出';
     }],
   ];
 }

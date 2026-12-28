@@ -7,8 +7,9 @@
 //   没有一条套得上、又不是因为锁，或者编辑器认不出改出来的东西，就以人能看懂的话失败。算不出来时另报给模块（POST …/proposals/<方案编号>/trouble），
 //   列表上这块面板已经记着同样的问题就不报。
 // - measure：面板带 start 时，同一个 Worker 照给的内容答各控件停在哪。start 坏了报给模块、这块面板关掉前不再问，各控件照 value。
-// - others、only：拨过几个控件以后，只让跟着这几个控件变的地方生效（lib/proposal/reach.mjs）。
+// - tries：换着试（lib/proposal/probe.mjs，哪个控件管着哪几处只在那里算一份）；only：拨过几个控件以后，据此只让跟着它们变的地方生效（lib/proposal/reach.mjs）。
 // - asSeen：点「采纳」时看到的，和真要提交时要写的，还是不是一回事（同一个文件）；文字里怎么算一处由格式的 `units` 说，不给就按行；编辑器给了 settle 的，规整顺带改的不算别处改的。
+// - troubles：画着这份改动时比原来多出哪些毛病，由格式的 `troubles` 答，没给就没有。
 // - reverted：这块面板的采纳改过的地方是不是全回到了采纳前（撤销掉了）。是的话清单里按没采纳算，重做、又采纳了再算回来；版本记录不动。
 // - 现成算法、哪些路径写得进、锁和归一、提示里怎么称呼，都是格式自己的，由格式说明给（formats/ 的 proposal），这里不认识任何一种格式。
 // - 依据：版本号只从快照和事件流来。这一页自己的写有了回执、事件还没到时，basis 等它到；回执认纪元，换过进程之后旧进程迟到的回执不算。
@@ -38,7 +39,7 @@
 //   只有编辑器知道效果此刻在不在画面上（算出来又作废的、人放到一边的都不算），所以由它说。没接 `outward` 就什么也不做。
 import { applyWrites, diffWrites } from '../../../lib/proposal/apply.mjs';
 import { createRunner } from '../../../lib/proposal/sandbox.mjs';
-import { isEnabled, otherValues, troubleWords } from '../../../lib/proposal/schema.mjs';
+import { isEnabled, troubleWords } from '../../../lib/proposal/schema.mjs';
 import { equal } from '../../../lib/proposal/values.mjs';
 import { REDO_WORDS, panelShelf } from '../../../lib/proposal/shelf.mjs';
 import { ArtifactError } from '../errors.mjs';
@@ -59,6 +60,7 @@ const REST_LIMIT_MS = 500;
 
 // 认字段和文字的那两个判断用到时才取：它们带着文字差异那一套，打开白板不该顺带载入。
 const reach = () => import('../../../lib/proposal/reach.mjs');
+const probing = () => import('../../../lib/proposal/probe.mjs');
 
 // 版本记录里确实没有、再问也一样的：编号认不出（记录换过）、那一版引用的内容丢了。
 const isMissing = ({ code }) => code === 'not_found' || code === 'bad_file' || code === 'invalid';
@@ -388,9 +390,14 @@ export function connectProposals({ id, session, link = createLink(), format, com
       trouble(proposalId, { reason: result.reason, message: `start：${result.message}` });
       return {};
     },
-    others(proposalId, control, inputs, rest) {
-      const proposal = proposals.find((one) => one.id === proposalId);
-      return proposal ? otherValues(proposal, control, inputs, rest) : [];
+    async tries(proposalId) {
+      const { governs, overruled, reaching } = await probing();
+      const proposal = find(proposalId);
+      return {
+        reaching: (at, ask) => reaching(proposal, at, ask),
+        governs: (control, at, ask) => governs(proposal, control, at, ask),
+        overruled: (at, ask) => overruled(proposal, at, ask),
+      };
     },
     async only(now, own, probes, pulled) {
       const { onlyReached, leavesOut, pulledIn } = await reach();
@@ -402,6 +409,7 @@ export function connectProposals({ id, session, link = createLink(), format, com
       const { asSeen } = await reach();
       return asSeen(seen, next, { others, units: format.units, settle });
     },
+    troubles: async (artifact, changes, drawn) => format.troubles?.(artifact, changes, drawn) ?? [],
     async reverted(proposalId, docs, tidy = (stored) => stored) {
       const latest = proposals.find((one) => one.id === proposalId)?.adopted.at(-1)?.operation;
       let known = judged.get(proposalId);

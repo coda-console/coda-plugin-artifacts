@@ -62,6 +62,39 @@ export function piecesOf(text: string): Piece[] {
   return pieces;
 }
 
+/** 一段要是表格，它的每一行、每一行的每一格（分隔线那一行不算）在这一段里的位置；不是表格是 null。空着的格子也占一格。 */
+export function cellsOf(text: string): TextRange[][] | null {
+  const rows: TextRange[][] = [];
+  let bars: number[] | null = null;
+  language.parse(text).iterate({
+    enter({ name, from, to, node }) {
+      if (name === 'Document' || name === 'Table') return true;
+      if (name === 'TableDelimiter' && bars) bars.push(from);
+      if (name !== 'TableHeader' && name !== 'TableRow') return false;
+      if (node.parent?.name !== 'Table') return false;
+      bars = [];
+      rows.push([{ from, to }]);
+      return true;
+    },
+    leave({ name, from, to }) {
+      if (name !== 'TableHeader' && name !== 'TableRow') return;
+      const edges = [from, ...bars!.map((at) => at + 1)];
+      const ends = [...bars!, to];
+      const cells = edges.map((start, n) => ({ from: start, to: ends[n]! }));
+      // 两头的竖线外面不是格子。
+      if (cells.length > 1 && text.slice(cells[0]!.from, cells[0]!.to).trim() === '') cells.shift();
+      if (cells.length > 1 && text.slice(cells.at(-1)!.from, cells.at(-1)!.to).trim() === '') cells.pop();
+      rows[rows.length - 1] = cells.map((cell) => {
+        const own = text.slice(cell.from, cell.to);
+        const lead = own.length - own.trimStart().length;
+        return own.trim() === '' ? cell : { from: cell.from + lead, to: cell.from + own.trimEnd().length };
+      });
+      bars = null;
+    },
+  });
+  return rows.length > 0 ? rows : null;
+}
+
 /* ---- 对 ---- */
 
 /** 比两串段最多用这么大的表。 */

@@ -1,4 +1,4 @@
-// 焦点：人现在正看着哪、选着什么（画面报上来，助手的 focus 工具读），和助手在画面上指着的几处（point 工具写，画面来取）。全在内存里，不写盘。
+// 焦点：人现在正看着哪、选着什么（画面报上来，助手的 focus 工具读），和助手在画面上指着的几处、手上正弄着的几片（point 工具写，画面来取）。全在内存里，不写盘。
 //
 // 人的焦点，每个画面一份，只留最近一次报的：
 // - 画面的身份跟着它的事件流来（/events 的 view 参数）。同一个画面可能同时有几条流（重连时新旧交叠），全断了才算断开。
@@ -15,6 +15,17 @@
 // - 最后一个画面断开满 GRACE_MS（平常的重连不到这么久；断着时又来指，从那一刻重新算）；
 // - 在人眼前亮满 LIT_MS：页面不在眼前、在看旧版本、正套着面板的效果时没画出来，不算。
 //
+//
+// 助手手上正弄着的（point 带 work），每份文件每个会话一块，和指着的互不相干；再圈一次就是挪过去。不是锁。
+// 上传目录里的和指着的一样，只画给圈它的那个会话的画面。什么时候没：
+// - 助手自己收掉；
+// - 它这一轮结束，或会话从名单里没了（归档）。按圈的时候记下的那一轮变过没有判，不看「现在在不在跑」：名单可能晚到一步、还停在上一轮、
+//   把几步并成一步。记哪一轮认发起调用的那一轮，调用没带就认名单里说的，都没有就等第一次知道的；
+// - 认不出那一轮，会话在名单里（开始和结束并成了一步，或者圈上时那一轮已经完了）：最后一次写入以后满 UNCONFIRMED_MS；
+// - 认不出那一轮，会话不在名单里、监听装不上：最后一次写入以后满 UNTRACKED_MS；
+// - 没圈空地、归它的东西一样都不在了（白板）。
+// 归哪些东西、跟着改动走：白板见格式适配器的 working；文字类的照批注的 followAnchor 跟，认不回来的记成丢了，框和那句话留着。
+//
 // 变了只在事件流里推 { type: 'focus', rev }，画面再来取：事件会在重连后补发，带着内容推的话，收掉的会又亮起来。
 import { isDeepStrictEqual } from 'node:util';
 import { randomBytes } from 'node:crypto';
@@ -23,6 +34,10 @@ import { BufferError } from './errors.mjs';
 export const AWAY_MS = 5 * 60_000;
 export const GRACE_MS = 10_000;
 export const LIT_MS = 30 * 60_000;
+/** 认不出是哪一轮的框，最后一次写入以后留这么久。 */
+export const UNTRACKED_MS = 30 * 60_000;
+/** 名单里有这个会话、却一直没说过框是哪一轮的：最后一次写入以后留这么久。 */
+export const UNCONFIRMED_MS = 15_000;
 export const MAX_SPOTS = 10;
 export const MAX_SAY = 40;
 const MAX_VIEWS = 50; // 一份文件最多记这么多个画面，超了先丢断开最久的
@@ -65,28 +80,30 @@ export function sightOf(view) {
 }
 
 /** 助手配的那一小句：只当文字，换行和连着的空白压成一个空格；太长的拒绝，不截断。 */
-export function sayOf(value) {
+export function sayOf(value, most = MAX_SAY) {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string') throw new BufferError('invalid', 'say 应为一小句文字');
   const text = value.replace(/[\s\p{Cc}]+/gu, ' ').trim();
   const { length } = [...text];
-  if (length > MAX_SAY) throw new BufferError('invalid', `say 最多 ${MAX_SAY} 字，现在 ${length} 字。写短一点，细说的放在回复里；这次没亮`);
+  if (length > most) throw new BufferError('invalid', `say 最多 ${most} 字，现在 ${length} 字。写短一点，细说的放在回复里；这次没亮`);
   return text || null;
 }
 
 /** `now`、`timers`、`limits`：测试注入。 */
-export function createFocus({ buffer, now = Date.now, timers = globalThis, limits = { away: AWAY_MS, grace: GRACE_MS, lit: LIT_MS } }) {
-  const files = new Map(); // 文件编号 → { views: Map(画面 → …), point, emptyAt, litSince, timer }
+export function createFocus({ buffer, now = Date.now, timers = globalThis, limits: given }) {
+  const limits = { away: AWAY_MS, grace: GRACE_MS, lit: LIT_MS, untracked: UNTRACKED_MS, unconfirmed: UNCONFIRMED_MS, ...given };
+  const files = new Map(); // 文件编号 → { views: Map(画面 → …), point, work: Map(会话 → 框), emptyAt, litSince, timer }
+  const turns = new Map(); // 会话 → 名单里说的正在跑的那一轮，没在跑是 null；不在名单里的没有
   let rev = 0; // 全部文件共用一个，只往前走：一份文件忘掉又想起来时也不倒退
 
   const fileOf = (id) => {
-    if (!files.has(id)) files.set(id, { views: new Map(), point: null, emptyAt: null, litSince: null, timer: null });
+    if (!files.has(id)) files.set(id, { views: new Map(), point: null, work: new Map(), emptyAt: null, litSince: null, timer: null });
     return files.get(id);
   };
   const connected = (view) => view.streams > 0;
-  /** 这一处给不给会话 `session` 看：指的时候给了 `only` 的，只给那一个。 */
-  const meant = (point, session) => point?.only === undefined || point.only === session;
-  const shows = (view) => connected(view) && view.visible && !view.old && !view.trying && !view.blank;
+  /** 指着的一处、弄着的一片给不给会话 `session` 看：指、圈的时候给了 `only` 的，只给那一个。 */
+  const meant = (mark, session) => mark?.only === undefined || mark.only === session;
+  const shows = (view) => connected(view) && view.visible && !view.old && view.trying === null && !view.blank;
   const tell = (id) => {
     rev += 1;
     buffer.publish(id, { type: 'focus', rev });
@@ -109,18 +126,26 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       file.litSince = null;
       tell(id);
     }
+    // 认不出那一轮的框，最后一次写入以后还留多久：名单里有这个会话的，它要说早该说了。
+    const patience = (session) => (turns.has(session) ? limits.unconfirmed : limits.untracked);
+    for (const [session, frame] of file.work) {
+      if (frame.confirmed || at - frame.at < patience(session)) continue;
+      file.work.delete(session);
+      tell(id);
+    }
     for (const [key, view] of file.views) if (!connected(view) && at - view.goneAt >= limits.away) file.views.delete(key);
     if (file.views.size > MAX_VIEWS) {
       const old = [...file.views].filter(([, view]) => !connected(view)).sort(([, a], [, b]) => a.goneAt - b.goneAt);
       for (const [key] of old.slice(0, file.views.size - MAX_VIEWS)) file.views.delete(key);
     }
-    if (file.views.size === 0 && !file.point) {
+    if (file.views.size === 0 && !file.point && file.work.size === 0) {
       files.delete(id);
       return;
     }
     const waits = [...file.views.values()].filter((view) => !connected(view)).map((view) => view.goneAt + limits.away - at);
     if (file.point && file.emptyAt !== null) waits.push(file.emptyAt + limits.grace - at);
     if (file.litSince !== null) waits.push(limits.lit - file.point.lit);
+    for (const [session, frame] of file.work) if (!frame.confirmed) waits.push(frame.at + patience(session) - at);
     if (waits.length === 0) return;
     file.timer = timers.setTimeout(() => settle(id), Math.max(1, Math.min(...waits)));
     file.timer?.unref?.();
@@ -136,8 +161,40 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     if (typeof view !== 'string' || !VIEW_ID.test(view)) throw new BufferError('invalid', 'view 应为画面的编号（字母、数字、下划线、连字符，最长 64）');
   };
 
-  const stopListening = buffer.onCommit?.(({ id, format, changes }) => {
+  /** 画面这会儿开着的几个（断开不到 GRACE_MS 的算开着：多半在重连，连上就来取）。 */
+  const openViews = (file) => [...file?.views.values() ?? []].filter((view) => !view.gone && (connected(view) || now() - view.goneAt < limits.grace));
+  const shownAs = (views) => views.map((view) => ({ session: view.session, away: !connected(view) || !view.visible, old: view.old, trying: view.trying, blank: view.blank }));
+
+  /** 框跟着这一批改动走：指着的挪位置、这个会话新加的归进来、空了的收掉。 */
+  function follow(id, file, { format, changes, actor, session, read }) {
+    let moved = false;
+    for (const [name, frame] of file.work) {
+      const mine = actor === 'agent' && session === name;
+      if (mine) frame.at = now();
+      try {
+        if (format.followAnchor) frame.spots = frame.spots.map((spot) => {
+          const location = format.followAnchor(spot.location, changes);
+          if (!location) return spot;
+          moved = true;
+          return { ...spot, location };
+        });
+        if (mine && format.working?.join(frame, changes, read)) moved = true;
+        if (format.working?.empty(frame, read)) {
+          file.work.delete(name);
+          moved = true;
+        }
+      } catch (error) {
+        console.warn(`「我在改这儿」的框没跟上改动（${id}）：${error.stack ?? error.message}`); // 一块算不出来不耽误别的
+      }
+    }
+    if (moved) tell(id);
+    settle(id);
+  }
+
+  const stopListening = buffer.onCommit?.((commit) => {
+    const { id, format, changes } = commit;
     const file = files.get(id);
+    if (file?.work.size) follow(id, file, commit);
     if (!file?.point) return;
     const spots = file.point.spots.flatMap((spot) => {
       const location = spotAfter(format, spot, changes);
@@ -214,10 +271,19 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       settle(id);
       return { rev };
     },
-    /** 会话 `session` 的画面该亮着的：{ rev, point }，没有为 null。 */
+    /** 会话 `session` 的画面该亮着的：{ rev, point, work }。`point` 没有为 null，`work` 是手上正弄着的几片。 */
     current(id, session) {
-      const point = files.get(id)?.point;
-      return { rev, point: point && meant(point, session) ? { id: point.id, session: point.session, over: point.over, say: point.say, spots: structuredClone(point.spots) } : null };
+      const file = files.get(id);
+      const point = file?.point;
+      return {
+        rev,
+        point: point && meant(point, session) ? { id: point.id, session: point.session, over: point.over, say: point.say, spots: structuredClone(point.spots) } : null,
+        work: [...file?.work.values() ?? []].filter((frame) => meant(frame, session)).map((frame) => ({
+          id: frame.id, session: frame.session, say: frame.say, spots: structuredClone(frame.spots),
+          ...(frame.anchor ? { anchor: structuredClone(frame.anchor) } : {}),
+          ...(frame.area ? { area: { ...frame.area } } : {}), ...(frame.ids ? { ids: [...frame.ids] } : {}),
+        })),
+      };
     },
     /**
      * 有画面报过的文件：[{ id, views: [{ session, away, old, trying, version, at, seeing, selected, lost? }] }]，不在这里排序、不核对谁能看。
@@ -238,7 +304,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
      */
     point(id, { session, say, spots, only }) {
       const file = files.get(id);
-      const open = [...file?.views.values() ?? []].filter((view) => meant({ only }, view.session) && !view.gone && (connected(view) || now() - view.goneAt < limits.grace));
+      const open = openViews(file).filter((view) => meant({ only }, view.session));
       if (open.length === 0) return [];
       if (file.emptyAt !== null) file.emptyAt = now(); // 说了亮着，就等满一整段：不然断线快满时来指的，人连回来时已经没了
       const before = file.point;
@@ -253,7 +319,56 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
         file.litSince = null;
       }
       settle(id);
-      return open.map((view) => ({ session: view.session, away: !connected(view) || !view.visible, old: view.old, trying: view.trying, blank: view.blank }));
+      return shownAs(open);
+    },
+    /**
+     * 助手圈一片在改的。`turn`：发起调用的那一轮（没有为 null）；`at`：调用时给的那一处（认是不是又圈了同一处）；`spots` 同 point；
+     * `area`：{ x, y, w, h } 或 null；`ids`：归框的元素编号，没有这回事的格式给 null。回答开着的画面；没有画面开着也记着，回答空的。
+     * 给了 `only` 就只回答自报是这个会话的画面，框也只画给它（和 point 一样；没有画面开着照记）；没给的画给开着这份文件的每一块画面。
+     */
+    work(id, { session, turn = null, at, say, spots, anchor, area = null, ids = null, only }) {
+      const file = fileOf(id);
+      const known = turns.get(session);
+      const noted = turn ?? known ?? null;
+      const state = { turn: noted, confirmed: noted !== null && known === noted, stale: known ?? null, at: now() };
+      const before = file.work.get(session);
+      // 同一轮里又圈同一处（工具是可以重发的）：还是那一块，归它的东西留着，话和位置照新的。
+      if (before && isDeepStrictEqual(before.asked, at) && (before.turn === null || noted === null || before.turn === noted)) {
+        const changed = before.say !== say || !isDeepStrictEqual(before.spots, spots);
+        Object.assign(before, { say, spots, anchor, at: state.at }, before.turn === null ? state : {});
+        if (changed) tell(id);
+      } else {
+        file.work.set(session, { id: `w-${randomBytes(6).toString('hex')}`, session, only, asked: at, say, spots, anchor, area, ids: ids && new Set(ids), ...state });
+        tell(id);
+      }
+      const open = openViews(file).filter((view) => meant({ only }, view.session));
+      settle(id);
+      return shownAs(open);
+    },
+    /** 助手收掉自己的框：回答 'cleared'，本来就没有回答 'none'。 */
+    unwork(id, session) {
+      if (!files.get(id)?.work.delete(session)) return 'none';
+      tell(id);
+      settle(id);
+      return 'cleared';
+    },
+    /** 名单里这个会话正在跑的那一轮变了：没在跑是 null；从名单里没了不给。 */
+    turn(session, value) {
+      if (value === undefined) turns.delete(session);
+      else turns.set(session, value);
+      for (const [id, file] of files) {
+        const frame = file.work.get(session);
+        if (!frame) continue;
+        const over = value === undefined // 归档了、从名单里没了
+          || (frame.turn !== null && value !== frame.turn && (frame.confirmed || (value !== null && value !== frame.stale)));
+        if (over) {
+          file.work.delete(session);
+          tell(id);
+        } else if (value !== null && (frame.turn === null || frame.turn === value)) {
+          Object.assign(frame, { turn: value, confirmed: true });
+        }
+        settle(id);
+      }
     },
     /** 助手自己收掉：回答 'cleared'，本来就没有回答 'none'，亮着的是别的会话指的不动、回答 'other'。 */
     unpoint(id, session) {

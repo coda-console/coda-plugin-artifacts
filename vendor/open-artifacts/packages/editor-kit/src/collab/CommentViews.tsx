@@ -27,7 +27,7 @@ import { useNearChrome } from './list-host.ts';
 import { NearCard, type NearSpot } from './NearCard.tsx';
 import { commentMarkdown } from './cds/markdown.tsx';
 import { commentTime } from './cds/time.ts';
-import { openMessageCount, queuedNote, type CommentsController } from './comments.ts';
+import { openMessageCount, queuedNote, type CommentsController, type Draft } from './comments.ts';
 import { CARD_WIDTH, commentListRoom } from './comment-layout.ts';
 import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
@@ -484,6 +484,15 @@ export function TuneMark({ fresh }: { fresh: boolean }): ReactNode {
   );
 }
 
+/** Coda Artifacts: the mark on the pin of the agent's question while nobody has answered it. */
+export function AskMark(): ReactNode {
+  return (
+    <span aria-hidden data-ask-mark="" className="flex size-[20px] items-center justify-center rounded-full bg-[#9333ea] text-[13px] font-semibold text-white">
+      ?
+    </span>
+  );
+}
+
 /** A message's author as the cards name them. */
 function authorName(message: CommentMessage, agent: AgentBadge): string {
   if (message.author.kind === 'agent') return message.author.name === 'Agent' ? agent.name : message.author.name || agent.name;
@@ -584,6 +593,8 @@ interface Anchored<A> {
   state: AnchorState;
   world: Point;
   beside?: PinPlace['beside'];
+  /** Coda Artifacts: of kept words, the sentence they reply to. */
+  mark?: Draft<A>['mark'];
 }
 
 
@@ -660,7 +671,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
     drafts.forEach((one, n) => {
       if (comments.isWholeAnchor(one.anchor) || (draft !== null && comments.draftIndex([one], draft) === 0)) return;
       const at = place(one.anchor, null);
-      if (at) out.push({ key: `kept:${n}`, thread: null, anchor: one.anchor, state: at.state, world: at.world, beside: at.beside });
+      if (at) out.push({ key: `kept:${n}`, thread: null, anchor: one.anchor, state: at.state, world: at.world, beside: at.beside, mark: one.mark });
     });
     return out;
   }, [available, threads, active, draft, drafts, showResolved, place, revision, comments, placementCamera]);
@@ -810,7 +821,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
             screenTransform={screenTransform}
             label="批注草稿"
             avatar={<Avatar name={comments.viewerName()} size="sm" />}
-            onClick={() => comments.store.getState().setDraft(one.anchor)}
+            onClick={() => comments.store.getState().setDraft(one.anchor, one.mark)}
           />
         ))}
         {lost && chrome ? (
@@ -894,6 +905,7 @@ function ThreadPin<A>({
   const dragged = useRef(false);
   const resolved = thread.status === 'resolved';
   const panel = comments.adapter.usePinPanel?.(thread.id) ?? null;
+  const asking = !resolved && thread.mark?.choices !== undefined && !thread.messages.some((m) => m.author.kind === 'person');
   const titles = comments.adapter.useTitles?.();
   const heading = titles?.(thread) ?? thread.label;
   const dropUnmoved = (): void => {
@@ -909,12 +921,12 @@ function ThreadPin<A>({
       pinId={thread.id}
       pin={box}
       screenTransform={screenTransform}
-      avatar={panel ? <TuneMark fresh={panel.fresh} /> : avatar}
+      avatar={panel ? <TuneMark fresh={panel.fresh} /> : asking ? <AskMark /> : avatar}
       opens={panel ? 'tune' : undefined}
       expanded={panel ? false : expanded}
       faded={detached}
       aside={aside}
-      label={panel ? `调整 · ${panel.title}` : `批注 · ${heading}${resolved ? '（已处理）' : ''}`}
+      label={panel ? `调整 · ${panel.title}` : asking ? `助手想问你 · ${thread.messages[0]!.text}` : `批注 · ${heading}${resolved ? '（已处理）' : ''}`}
       title={panel ? panel.title : detached ? '批注指向的内容已移除' : heading}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
@@ -1077,6 +1089,11 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   /** The line goes under the last thing a person said. */
   const lined = line ? thread.messages.findLast((m) => m.author.kind === 'person')?.id : undefined;
   const extraItems = comments.adapter.useThreadItems?.(thread) ?? [];
+  /** 「想问你」的现成答法：人接过话就不能再点，点的那一个看得出来。 */
+  const choices = thread.mark?.choices;
+  const answer = choices ? thread.messages.find((m) => m.author.kind === 'person') : undefined;
+  /** 处理掉的不收现成答法，要答先重新打开。 */
+  const handled = thread.status !== 'open';
   const openPanel = comments.adapter.openPanel;
   const cards = openPanel ? panelCards.filter((panel) => panel.thread === thread.id) : [];
 
@@ -1107,6 +1124,28 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
       />
     );
   };
+
+  const offered = choices ? (
+    <div className="cds-talk-choices" role="group" aria-label="现成的答法">
+      {choices.map((choice) => (
+        <button
+          key={choice}
+          type="button"
+          className="cds-talk-choice"
+          data-comment-choice=""
+          aria-pressed={answer?.text === choice}
+          disabled={!commenting || handled || answer !== undefined || replying}
+          onClick={() => {
+            follow.start();
+            void comments.reply(thread.id, choice, { send: sendable, choice: true });
+          }}
+        >
+          {choice}
+        </button>
+      ))}
+      {answer === undefined && !handled && commenting && sendable ? <span className="cds-talk-choices-note">点一个或打字就交给提问的会话，它下一轮开始时读到。</span> : null}
+    </div>
+  ) : null;
 
   const row = (message: CommentMessage, first: boolean): ReactNode => {
     const editing = editor(message);
@@ -1181,12 +1220,13 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
               placeholder={resolved ? '回复并重新打开…' : '说一句'}
               value={reply}
               onChange={(text) => comments.store.getState().setReply(thread.id, text)}
-              agent={sendable ? { name: agent.name, line: sendingTo(recipients) } : undefined}
+              agent={sendable ? { name: agent.name, line: thread.mark ? (choices ? '回给提问的会话' : '回给说这句话的会话') : sendingTo(recipients) } : undefined}
+              only={thread.mark !== undefined}
               mentions={mentions}
               busy={replying}
               onSubmit={(text, { send, to }) => {
                 follow.start();
-                void comments.reply(thread.id, text, { send: sendable && send, to });
+                void comments.reply(thread.id, text, { send: sendable && (send || thread.mark !== undefined), to });
               }}
               onCancel={close}
             />
@@ -1195,7 +1235,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
       }
     >
       <div className="cds-talk-messages">
-        {thread.messages.map((message, n) => row(message, n === 0))}
+        {thread.messages.map((message, n) => (n === 0 && offered ? <Fragment key={message.id}>{row(message, true)}{offered}</Fragment> : row(message, n === 0)))}
         {resolved ? (
           <span className="cds-talk-meta" data-cds-part="resolved-mark">
             这条批注已处理。
@@ -1300,7 +1340,7 @@ export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
 }
 
 function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false }: CommentComposerProps<A>): ReactNode {
-  const text = comments.store((s) => s.drafts[comments.draftIndex(s.drafts, anchor)]?.text ?? '');
+  const text = comments.store((s) => s.drafts[comments.wordsIndex(s, anchor)]?.text ?? '');
   const busy = comments.store((s) => s.writing.includes('new'));
   const recipients = comments.store((s) => s.recipients);
   const asked = comments.store((s) => s.draft !== null && comments.isWholeAnchor(s.draft));
@@ -1308,6 +1348,8 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
   const sendable = comments.canSendToAgent() && agent.available;
   const mentions = useMentionsSpec(comments, agent, sendable);
   const spot = comments.adapter.serialize(anchor);
+  // Coda Artifacts: 这一句回的是画面上助手的话：那句话写在上面，只能交给说它的会话。
+  const mark = comments.store((s) => comments.markOf(s, anchor));
   useLayoutEffect(() => {
     if (!standing) return holdComposer(field.current);
   }, [standing]);
@@ -1317,24 +1359,25 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
     box.focus({ preventScroll: true });
     // 上次写到一半的接着写：光标在最后，不在最前面。
     box.setSelectionRange(box.value.length, box.value.length);
-  }, [spot, standing, asked]);
+  }, [spot, mark?.say, standing, asked]);
   const cancel = (): void => (onCancel ? onCancel() : comments.store.getState().setDraft(null));
   return (
     <CdsComposer
       textareaRef={field}
-      context={standing || comments.isWholeAnchor(anchor) ? undefined : comments.labelOf(anchor)}
+      context={mark?.say ? `「${mark.say}」` : standing || comments.isWholeAnchor(anchor) ? undefined : comments.labelOf(anchor)}
+      only={mark !== null}
       placeholder={placeholder}
       label={placeholder === '说一句' ? '批注' : placeholder}
       quiet={standing}
       value={text}
       onChange={(next) => comments.store.getState().writeDraft(anchor, next)}
       // The standing box says whom it goes to in the list's own radio row.
-      agent={sendable ? { name: agent.name, ...(standing ? {} : { line: sendingTo(recipients) }) } : undefined}
+      agent={sendable ? { name: agent.name, ...(mark ? { line: '回给说这句话的会话' } : standing ? {} : { line: sendingTo(recipients) }) } : undefined}
       mentions={mentions}
       busy={busy}
       onSubmit={(body, how) => {
         if (busy) return;
-        void comments.create(anchor, body, { send: sendable && how.send, to: how.to, ...(standing ? { open: false } : {}) });
+        void comments.create(anchor, body, { send: sendable && (how.send || mark !== null), to: how.to, ...(standing ? { open: false } : {}) });
       }}
       onCancel={cancel}
     />

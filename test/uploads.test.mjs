@@ -363,6 +363,83 @@ test('「上次打开」只接回同一份：工作目录换成罩着上传目�
   assert.equal(await last(), null);
 });
 
+/** 上传目录里打开着一篇文档。`show(view, session)`：那个会话的一块画面连上、报到；`drawn()`：画面取到的这一份的标记。 */
+async function attached(t) {
+  const w = await world(t);
+  const file = await put(join(w.up, 'note.md'), NOTE);
+  const { id } = (await w.view.open(file)).body;
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const handler = filesHandler(w.buffer, w.comments, w.state);
+  const show = async (view, session) => {
+    await request(handler, 'GET', `/files/${id}/events?view=${view}`, undefined, { signal: controller.signal });
+    await request(handler, 'POST', `/files/${id}/focus`, { view, n: 1, session, visible: true, idle: 0, version: 1 });
+  };
+  const drawn = async (session = 's1') => (await request(handler, 'GET', `/files/${id}/focus?session=${session}`)).json();
+  return { w, file, id, handler, show, drawn };
+}
+
+test('上传目录里的看这儿：回答里的名字原样喂回去，收得掉同一处', async (t) => {
+  const { w, file, show, drawn } = await attached(t);
+  await show('v1', 's1');
+  const pointed = await w.artifact('point', { file, at: '先备份' });
+  assert.deepEqual([pointed.file, pointed.shown], [file, true]);
+  assert.deepEqual(await w.artifact('point', { file: pointed.file, at: [] }), { file, cleared: true });
+  assert.equal((await drawn()).point, null);
+});
+
+test('上传目录里的在改这儿：别的会话开着、本会话没开时说没有画面开着，框照记、不画给那一个；名字原样喂回去收得掉', async (t) => {
+  const { w, file, show, drawn } = await attached(t);
+  await show('v1', 's2');
+  const unseen = await w.artifact('point', { file, at: '先备份', work: true, say: '在改这句' });
+  assert.deepEqual([unseen.file, unseen.framed, unseen.shown], [file, true, false]);
+  assert.match(unseen.message, /没有画面开着/);
+  assert.deepEqual([(await drawn()).work.map((one) => one.session), (await drawn('s2')).work], [['s1'], []]);
+  await show('v2', 's1');
+  const seen = await w.artifact('point', { file: unseen.file, at: '先备份', work: true, say: '在改这句' });
+  assert.deepEqual([seen.shown, seen.message], [true, undefined]);
+  assert.deepEqual(await w.artifact('point', { file: seen.file, at: [], work: true }), { file, cleared: true });
+  assert.deepEqual((await drawn()).work ?? [], []);
+});
+
+test('上传目录里的在改这儿：框只画给圈它的那个会话，各收各的；工作目录里的两边都画', async (t) => {
+  const { w, file, handler, show, drawn } = await attached(t);
+  await show('v1', 's1');
+  await show('v2', 's2');
+  const frames = async () => Promise.all(['s1', 's2'].map(async (session) => (await drawn(session)).work.map((one) => one.session)));
+  const circle = (session, more, path = file) => w.artifact('point', { file: path, at: '先备份', work: true, ...more }, session);
+  assert.equal((await circle('s2')).shown, true);
+  assert.deepEqual(await frames(), [[], ['s2']]);
+  assert.equal((await circle('s1')).shown, true);
+  assert.deepEqual(await frames(), [['s1'], ['s2']]);
+  // 同一轮里又圈同一处、换一句话：还是只给自己。
+  await circle('s2', { say: '换一句' });
+  assert.deepEqual(await frames(), [['s1'], ['s2']]);
+  await circle('s1', { at: [] });
+  assert.deepEqual(await frames(), [[], ['s2']]);
+
+  await put(join(w.ws, 'own.md'), NOTE);
+  const own = (await w.view.open('own.md')).body.id;
+  await circle('old', {}, 'own.md'); // 和 s1 同一个工作目录
+  const seen = await Promise.all(['s1', 'old'].map(async (session) => (await (await request(handler, 'GET', `/files/${own}/focus?session=${session}`)).json()).work.map((one) => one.session)));
+  assert.deepEqual(seen, [['old'], ['old']]);
+});
+
+test('上传目录里的想问你：回答里的名字读得到那条、再问不另开；点了答法交给提问的会话，信里写的也是这个名字', async (t) => {
+  const { w, file, id, handler } = await attached(t);
+  const ask = { at: '先备份', say: '这句还要吗？', choices: ['要', '不要'] };
+  const asked = await w.artifact('point', { file, ...ask });
+  assert.equal(asked.file, file);
+  assert.equal((await w.artifact('thread', { file: asked.file, thread: asked.thread })).thread.id, asked.thread);
+  assert.equal((await w.artifact('point', { file: asked.file, ...ask })).thread, asked.thread);
+  // 页面这时选着的是另一个会话：答法照样回给提问的那个。
+  const post = async (action, body) => (await request(handler, 'POST', `/files/${id}/comments/${action}`, body)).status;
+  assert.equal(await post('reply', { thread: asked.thread, text: '不要', choice: true, operation: 'op-1' }), 200);
+  assert.equal(await post('send', { thread: asked.thread, session: 's2', to: 's2', operation: 'op-1' }), 200);
+  assert.deepEqual(w.mock.told.map((one) => one.session), ['s1']);
+  assert.ok(w.mock.told[0].text.includes(file), w.mock.told[0].text);
+});
+
 for (const [name, lay] of [
   ['上传目录在工作目录里', (base) => ({ ws: join(base, 'ws'), up: join(base, 'ws', 'uploads') })],
   ['工作目录在上传目录里', (base) => ({ ws: join(base, 'uploads', 'ws'), up: join(base, 'uploads') })],

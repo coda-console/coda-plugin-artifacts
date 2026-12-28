@@ -48,6 +48,10 @@ export { ARTIFACT_KIND, BOARD_KIND, TEXT_KIND };
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** 一块面板新开批注时最多指着几处。 */
 const MAX_AT = 50;
+// 「想问你」：问的那句最多 200 字，现成答法最多 4 个、每个 20 字。
+const MAX_ASK = 200;
+const MAX_CHOICES = 4;
+const MAX_CHOICE = 20;
 /** propose 回答里链接旁边的话。 */
 const LINK_NOTE = '把 PORT 换成开发服务器的端口，写进给人的回复；页面不在根路径时另加 &to=/路径。人第一次打开要在参数页点「允许」，你不能替人点';
 /** 连着这么多次因为别人在改没写成，就要助手停下来告诉人。 */
@@ -110,12 +114,33 @@ function threadSummary(thread, format) {
 }
 
 /** 登记操作和记录。回答 disposables。 */
+/** 「想问你」的现成答法：折成一行、去掉两头空白，不许重样（点了哪个要认得出来）。 */
+function choicesOf(value) {
+  const list = Array.isArray(value) ? value.map((one) => (typeof one === 'string' ? one.replace(/[\s\p{Cc}]+/gu, ' ').trim() : '')) : [];
+  if (list.length === 0 || list.length > MAX_CHOICES || list.some((one) => one === '' || [...one].length > MAX_CHOICE) || new Set(list).size !== list.length) throw new BufferError('invalid', `choices 应为 1～${MAX_CHOICES} 个不重样的答法，每个最多 ${MAX_CHOICE} 字`);
+  return list;
+}
+
+/** `at` 给的是空地 [x,y,w,h]：回答 { x, y, w, h }，数字不像样回答 null；不是数字（元素、原文）回答 undefined。 */
+function areaOf(at) {
+  if (!Array.isArray(at) || at.length === 0 || !at.every((one) => typeof one === 'number')) return undefined;
+  const [x, y, w, h] = at;
+  return at.length === 4 && at.every(Number.isFinite) && w > 0 && h > 0 ? { x, y, w, h } : null;
+}
+
+/** 开着的画面（focus.mjs 回的）这会儿画不画得出指的、圈的：有一个画得出回答 null，都画不出回答缘故。指一下和圈一片同一个说法。 */
+function undrawable(views) {
+  const why = views.map(({ old, trying, blank }) => (old ? '人在看旧版本' : trying === null ? blank : trying ? `正套着「${trying}」的效果` : '正套着一个效果'));
+  return why.every(Boolean) ? [...new Set(why)].join('；') : null;
+}
 export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir), focus = focusFor(buffer), tuning }) {
   const sessionOf = (call) => {
     if (!call.session) throw host.toolError('no_session', 'Coda Artifacts 的工具只能由会话调用：文件按调用会话的工作目录核对');
     return call.session;
   };
   const fileOf = async (input, session, within) => buffer.open({ session, path: input.file, within });
+  // 「我在改这儿」的框靠这个知道一轮什么时候结束（focus.mjs）。装不上不耽误工具，框按时限收。
+  if (host.can?.('turns')) host.turns((session, turn) => focus.turn(session, turn)).catch((error) => console.warn(`看不到各会话在跑哪一轮：${error.message}`));
   // board@1 只收白板：按给的路径和解开链接后的真实路径认格式，别的格式报 not_board，不登记、不载入，状态不动。
   const boardFileOf = async (input, session) => buffer.open({ session, path: input.file, only: boardFormat });
   // 只读的版本操作：凭登记信息找文件，不要求文件还在（规则同不给文件时的 versions）。
@@ -370,16 +395,33 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       }
       return { open: found.map(({ view }) => view) };
     },
-    // 只指：在开着这份文件的画面上亮出几处。全找得到才亮；一处一个锚，好一处一处地收。
-    async point(input, session) {
-      const asked = [...new Set([input.at].flat())];
-      const say = sayOf(input.say);
+    // 指一下（画面上亮出几处，全找得到才亮；一处一个锚，好一处一处地收）；带 work 的是圈一片在改的（focus.mjs）。
+    // 带 choices 的是拿 say 问人：钉成一条批注（comments.mjs 的 agentAsk），不在内存里记。
+    async point(input, session, turn) {
+      const work = input.work === true;
+      const choices = input.choices === undefined ? undefined : choicesOf(input.choices);
+      if (choices && work) throw new BufferError('invalid', 'work 和 choices 只给一个：一个是标出正在改的，一个是问人');
       const meta = await fileOf(input, session);
-      if (asked.length === 0) {
+      const format = formatOf(meta.path);
+      const area = areaOf(input.at);
+      if (area !== undefined && !(area && (choices ? format.anchorForArea : work && format.working?.area))) throw new BufferError('invalid', `at 给数字是圈一块空地 [x,y,w,h]（宽高大于 0）：只有白板、带 work 或 choices 时能圈`);
+      const asked = area ? [] : [...new Set([input.at].flat())];
+      const say = sayOf(input.say, choices ? MAX_ASK : undefined);
+      if (choices) {
+        if (!say) throw new BufferError('invalid', '问人要在 say 里写问什么');
+        if (!format.anchorFor) throw new BufferError('invalid', `${format.labels.file}这种文件还不能钉问题。在回复里问人`);
+        const at = area ? [area.x, area.y, area.w, area.h] : asked;
+        let anchor = format.wholePanel;
+        if (area) anchor = format.anchorForArea(area, new Map((await buffer.snapshot(meta.id, { checkDisk: true })).documents.map((doc) => [doc.path, doc.data])));
+        else anchor ??= await anchorOf(meta.id, format, at);
+        const { thread } = await comments.agentAsk(meta.id, { anchor: anchor.anchor, label: anchor.label, location: anchor.location, text: say, mark: { session, choices, at } });
+        return { file: nameOf(meta), thread: thread.id, message: `钉成了一条批注。人点答法或打字会当场交给你，下一轮开始时读到；这一轮里想知道答了没有，用 ${host.toolName(ARTIFACT_KIND, 'thread')} 读这一条。` };
+      }
+      if (!area && asked.length === 0) {
+        if (work) return { file: nameOf(meta), cleared: focus.unwork(meta.id, session) === 'cleared' };
         const done = focus.unpoint(meta.id, session);
         return { file: nameOf(meta), cleared: done === 'cleared', ...(done === 'other' ? { message: '现在亮着的是别的会话指的，没动。' } : {}) };
       }
-      const format = formatOf(meta.path);
       if (!format.anchorFor) throw new BufferError('invalid', `${format.labels.file}这种文件还不能指。在回复里用话说清是哪一处`);
       if (asked.length > MAX_SPOTS || !asked.every((one) => typeof one === 'string' && one !== '')) throw new BufferError('invalid', `at 应为一个${format.labels.at}或最多 ${MAX_SPOTS} 个${format.labels.atMany}；给 [] 是收掉`);
       const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
@@ -387,13 +429,23 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const spots = asked.map((one) => format.anchorFor([one], docs));
       const missing = spots.flatMap((spot) => spot.missing ?? []);
       if (missing.length > 0) throw new BufferError('not_found', `at 里的${format.labels.entity}不存在：${oneLine(missing.join('、'), 300)}。先读一下现在有哪些，一处都没亮`);
+      if (work) {
+        // 人回这一句时批注落在哪：圈的空地，或圈的那几样合起来；只圈一样的就是它自己。
+        const anchor = area ? format.anchorForArea(area, docs) : format.working?.area && asked.length > 1 ? format.anchorFor(asked, docs) : undefined;
+        const views = focus.work(meta.id, { session, turn, at: area ?? asked, say, spots, anchor, area, ids: format.working ? spots.flatMap((spot) => format.working.ids(spot)) : null, only: meta.place === 'uploads' ? session : undefined });
+        const framed = { file: nameOf(meta), framed: true };
+        if (views.length === 0) return { ...framed, shown: false, message: `没有画面开着这份文件。框记着了，人这时${meta.place === 'uploads' ? '在这个会话里' : ''}打开就看得到。` };
+        if (format.workUnframed) return { ...framed, shown: false, message: `框记着了。${format.workUnframed}，要让人知道就在回复里说。` };
+        const why = undrawable(views);
+        return why === null ? { ...framed, shown: true } : { ...framed, shown: false, message: `框记着了。${why}，画得出来了人就看得到。` };
+      }
       // 上传目录里的和 focus 一样收一层：只认本会话开着的画面，也只亮给它。
       const views = focus.point(meta.id, { session, say, spots, only: meta.place === 'uploads' ? session : undefined });
       if (views.length === 0) return { file: nameOf(meta), shown: false, message: '没有画面开着这份文件，没亮。在回复里用话说清是哪一处。' };
       const told = views.map(({ session: from, away, old, trying, blank }) => ({ ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}), ...(blank ? { blank } : {}) }));
       // 哪个画面都画不出来的，不能说亮了。
-      const why = views.map(({ old, trying, blank }) => (old ? '人在看旧版本' : trying ? `正套着「${trying}」的效果` : blank));
-      if (why.every(Boolean)) return { file: nameOf(meta), shown: false, views: told, message: `没亮：${[...new Set(why)].join('；')}，现在圈不出来，等画得出来了才会亮。在回复里用话说清是哪一处。` };
+      const why = undrawable(views);
+      if (why !== null) return { file: nameOf(meta), shown: false, views: told, message: `没亮：${why}，现在圈不出来，等画得出来了才会亮。在回复里用话说清是哪一处。` };
       return { file: nameOf(meta), shown: true, views: told, ...(format.pointNote ? { message: format.pointNote } : {}) };
     },
     async versions(input, session) {
@@ -467,7 +519,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       throw error;
     }
   };
-  const handle = (protocol, operations) => Object.entries(operations).map(([name, run]) => host.tools.handle(protocol, name, (input, call) => guarded(call, (session) => run(input, session))));
+  const handle = (protocol, operations) => Object.entries(operations).map(([name, run]) => host.tools.handle(protocol, name, (input, call) => guarded(call, (session) => run(input, session, call.turn))));
   // 文档的读、写在 text-tools.mjs，这里只接线。
   const text = createTextTools({ host, buffer, comments });
   const disposables = [...handle(BOARD_KIND, board), ...handle(ARTIFACT_KIND, artifact), ...handle(TEXT_KIND, text)];

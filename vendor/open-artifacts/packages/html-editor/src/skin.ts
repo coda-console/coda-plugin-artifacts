@@ -24,6 +24,7 @@ export const SKIN = `
 .mark>.dot{display:grid;place-items:center;width:24px;height:24px;box-sizing:border-box;border-radius:0 50% 50% 50%;background:#fff;color:#24241f;font:500 12px/1 -apple-system,"PingFang SC",sans-serif;box-shadow:0 0 0 1px rgba(0,0,0,.08),0 2px 6px rgba(0,0,0,.22)}
 .mark.few>.dot{border-radius:50% 50% 50% 0}
 .mark[data-tone~=agent]>.dot::before{content:"";width:16px;height:16px;background:#c15f3c;clip-path:path(evenodd,"${BOT}")}
+.mark[data-tone~=ask]>.dot::before{content:"?";width:20px;height:20px;border-radius:50%;clip-path:none;background:#9333ea;color:#fff;font:700 13px/20px -apple-system,"PingFang SC",sans-serif;text-align:center}
 .mark[data-tone~=draft]>.dot{background:${ACCENT}}
 .mark[data-tone~=resolved]>.dot{opacity:.6}
 .mark[data-tone~=unsure]>.dot,.mark.taken>.dot{background:${MAYBE_MARK.background};color:transparent;box-shadow:${MAYBE_MARK.boxShadow}}

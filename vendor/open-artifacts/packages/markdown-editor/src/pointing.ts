@@ -5,8 +5,8 @@
  *
  * 指着的几处按锚找到以后跟着正文走（tracker.ts）；字比锚晚到、一时找不到的，正文再变时重找。
  */
-import { createPointed } from '@openartifactsai/editor-kit/focus';
-import type { FocusCapability, JsonRecord, PointedSpot, Sight, TextHunk, TextRange } from '@openartifactsai/runtime';
+import { RING_GAP, around, createPointed, createWorking } from '@openartifactsai/editor-kit/focus';
+import type { FocusCapability, JsonRecord, PointedSpot, Sight, TextHunk, TextRange, WorkMark } from '@openartifactsai/runtime';
 import { FOUND_AT, type Box, type Sheet } from './sheet.ts';
 import { createTracker, type Tools } from './tracker.ts';
 
@@ -113,19 +113,63 @@ export function createPointing(options: PointingOptions): Pointing {
     hidden: () => away() || trying() !== null,
   });
 
+  /* ---- 助手正弄着的几段 ---- */
+
+  const worked = createTracker(tools);
+  let held = ''; // 记着位置的是哪几处的锚
+  const keys = (work: WorkMark): { id: string; anchor: string; fixed: true }[] => work.spots.map((spot, n) => ({ id: `${work.id}:${n}`, anchor: JSON.stringify(spot.location['text']), fixed: true }));
+  /** 模块那边挪过的（改了字、归了新的几处）照新的锚重新记。 */
+  const holding = (): void => {
+    const all = (focus.work?.() ?? []).flatMap(keys);
+    const next = JSON.stringify(all);
+    if (next === held) return;
+    held = next;
+    worked.hold([], '');
+    worked.hold(all, text());
+  };
+  const working = createWorking(focus, {
+    frame: () => sheet().scroller,
+    layer: () => ({ near: sheet().rail, edge: page }),
+    box(work) {
+      holding();
+      return around(keys(work).flatMap(({ id }) => {
+        const range = worked.at(id);
+        return (range && rect(sheet().box(range))) || [];
+      }), RING_GAP);
+    },
+    go(work) {
+      holding();
+      const range = keys(work).map(({ id }) => worked.at(id)).find(Boolean);
+      if (!range) return;
+      const { top, bottom } = clear();
+      leaving();
+      sheet().put(range.from, top + (bottom - top) * FOUND_AT);
+    },
+    vertical: true,
+    hidden: () => away() || trying() !== null,
+  });
+  const marks = (): void => {
+    pointed.moved();
+    working.moved();
+  };
+
   const again = (): void => {
     if (!missing()) return;
     locate();
     paint();
-    pointed.moved();
+    marks();
   };
   return {
     moved() {
       watching.moved();
-      pointed.moved();
+      marks();
     },
     edited(hunks, byPerson, before) {
       watching.moved();
+      if (held !== '' && held !== '[]') {
+        worked.moved(hunks, byPerson, text, before);
+        working.moved();
+      }
       if (spots.length === 0) return;
       // 编辑里的标记自己跟着改动走，这里只记位置。
       tracker.moved(hunks, byPerson, text, before);
@@ -135,13 +179,14 @@ export function createPointing(options: PointingOptions): Pointing {
     },
     redraw() {
       paint();
-      pointed.moved();
+      marks();
     },
     dismiss: pointed.dismiss,
     stop() {
       clearTimeout(retry);
       watching.stop();
       pointed.stop();
+      working.stop();
     },
   };
 }

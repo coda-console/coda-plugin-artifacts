@@ -47,20 +47,22 @@ export const answer = async (response) => ({
  * 起一套环境。`threads`：会话 → workspace 的回答（默认 s1 一个）；`tell`：假 coda 的 tell。
  * 回答 { mock, buffer, comments, handler, boards, id, call(操作, 入参, 会话), svc(方法, 路径, 体) → 回答, boardsSvc(路径, 体) → 回答 }。
  * `options`：盖过 OPTIONS 里的几项。`lib`：loadLib 的结果；`open` 为假时不打开文件（id 为 null）。
+ * `focus(buffer)`：换一份焦点（假时钟用）；`watchError` 同 mockCoda。call 的第四个参数是发起调用的那一轮。
  */
-export async function startEnv({ lib, workspace, state, threads, tell, open = true, options = {} }) {
-  const mock = mockCoda({ state, threads: threads ?? { s1: workspaceOf(workspace) }, ...(tell ? { tell } : {}) });
+export async function startEnv({ lib, workspace, state, threads, tell, open = true, options = {}, focus, watchError }) {
+  const mock = mockCoda({ state, threads: threads ?? { s1: workspaceOf(workspace) }, ...(tell ? { tell } : {}), watchError });
   const target = lib.hosted ? mock.host : mock.coda;
   const named = lib.hosted ? { host: target } : { coda: target };
   const buffer = lib.createBuffer({ ...named, state, ...OPTIONS, ...options });
   const comments = lib.createComments({ ...named, state, buffer });
-  await lib.registerTools(target, { buffer, comments });
-  const handler = lib.filesHandler(buffer, comments, state);
+  const store = focus?.(buffer);
+  await lib.registerTools(target, { buffer, comments, ...(store ? { focus: store } : {}) });
+  const handler = lib.filesHandler(buffer, comments, state, store ? { focus: store } : undefined);
   const boards = lib.boardsHandler(target, SAMPLE, state);
   const id = open ? (await buffer.open({ session: 's1', path: FILE })).id : null;
   return {
     mock, buffer, comments, handler, boards, id, state, workspace,
-    call: (operation, input, session = 's1') => mock.invoke(kindOf(operation), operation, input, session),
+    call: (operation, input, session = 's1', turn) => mock.invoke(kindOf(operation), operation, input, session, turn),
     svc: async (method, path, body) => answer(await request(handler, method, path, body)),
     boardsSvc: async (path, body) => answer(await request(boards, 'POST', path, body)),
   };

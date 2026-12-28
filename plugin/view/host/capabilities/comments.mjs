@@ -38,16 +38,25 @@ const RESTORE_NOTIFY_MS = 300;
 
 /**
  * 一条线程的送达结果，给批注卡片上那行小字。`entry`：deliveries.jsonl 里它最近的一行（没有交出过是 undefined）；`station`：它在流程的哪一站；
- * `session`：这一页的会话；`label(id)`：别的会话叫什么。没什么可说的回答 null。
+ * `session`：这一页的会话；`label(id)`：别的会话叫什么；`mark`：线程带的（回给说那句话的会话的那种，见 CommentThread.mark）。没什么可说的回答 null。
  */
-export function deliveryNote(entry, station, { session, label }) {
+export function deliveryNote(entry, station, { session, label, mark }) {
   if (station === 'processing') return { ok: true, text: '处理中…' };
   if (!entry) return null;
   const elsewhere = entry.to === session ? '' : `「${label(entry.to)}」`;
+  // 回给某个会话的那种：如实说它什么时候读到（知会不叫醒会话）。
+  if (mark && entry.result === 'told') {
+    const whom = mark.choices ? '提问的会话' : '说这句话的会话';
+    const to = entry.instead ? `${whom}收不到了，交给了${elsewhere || '这里的会话'}` : entry.to === mark.session ? `已交给${whom}${elsewhere}` : `交给了${elsewhere || '这里的会话'}`;
+    return { ok: true, text: `${to}：它不会被叫起来，下一轮开始时读到` };
+  }
   if (entry.result === 'told') return { ok: true, text: `已送到${elsewhere}，你在${elsewhere ? '那边' : '聊天里'}说一句话，助手就会读到` };
   const reason = entry.result === 'not_told' ? '会话已归档' : entry.message || '原因不明';
   return { ok: false, text: `没送到${elsewhere}：${reason}` };
 }
+
+/** 模块说的「没送到会话：…」里给人看的那个原因。 */
+const notSentReason = (message) => /^没送到会话：(.+)$/.exec(message ?? '')?.[1];
 
 /** 交出失败时人看的话（模块的原话里有「队列、信、条目」这类内部用词，不直接给人看）。 */
 export function handoutFailure(error) {
@@ -57,7 +66,7 @@ export function handoutFailure(error) {
     case 'conflict':
       return '有的批注刚标成已处理了，请再点一次。';
     case 'unavailable': {
-      const why = /^没送到会话：(.+)$/.exec(error.message ?? '')?.[1];
+      const why = notSentReason(error.message);
       return `没送到会话${why ? `（${why}）` : ''}，可以再点一次。`;
     }
     default:
@@ -109,7 +118,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
   const noteDeliveries = () => {
     const next = {};
     for (const thread of new Set([...Object.keys(entries), ...(stations?.keys() ?? [])])) {
-      const note = deliveryNote(entries[thread], stations?.get(thread), { session, label: nameOf });
+      const note = deliveryNote(entries[thread], stations?.get(thread), { session, label: nameOf, mark: threads.find((one) => one.id === thread)?.mark });
       if (note) next[thread] = note;
     }
     const now = JSON.stringify(next);
@@ -128,6 +137,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     ({ threads, followed } = answer);
     for (const listener of listeners) listener(structuredClone(threads));
     stationsChanged();
+    noteDeliveries();
   });
   const queue = pull(queueBase, (answer) => {
     stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.state]));
@@ -184,7 +194,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     // 写批注、回复带的 operation 是编辑器给这份草稿的编号：回答丢了再点一次，模块认得出是同一句，不多写一条。
     // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
     create: (input) => act('create', input, { words: UNSURE_WRITTEN }),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, operation: options.operation }, { words: UNSURE_WRITTEN }),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, operation: options.operation, choice: options.choice }, { words: UNSURE_WRITTEN }),
     edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }, { signal }),
     setResolved: (thread, resolved) => act('resolve', { thread, resolved }),
@@ -234,7 +244,11 @@ export function connectComments({ id, session, link = createLink(), target = () 
         await fresh().catch(() => {});
         // 实际交出的是模块记上的条目（<线程编号>#<轮次>）：点击到交出之间线程可能变了；信已送出但没能记上的（被删、被撤回）不在里面。
         const handed = answer.items.map((item) => ({ thread: item.slice(0, item.lastIndexOf('#')), item }));
-        return { threads: structuredClone(threads), sent: handed.length, handed };
+        // 带记号的批注各回各的会话，模块按会话分信：有没送到的、有送到了没记上的、分给了几个会话，都告诉画面。
+        const missed = answer.undelivered?.map(({ thread, message }) => ({ thread, reason: notSentReason(message) ?? '原因不明' }));
+        const unrecorded = answer.unrecorded?.length;
+        const sessions = new Set(answer.letters?.map((one) => one.to)).size;
+        return { threads: structuredClone(threads), sent: handed.length, handed, ...(missed && { undelivered: missed }), ...(unrecorded && { unrecorded }), ...(sessions > 1 && { sessions }) };
       },
     },
     delivery: {

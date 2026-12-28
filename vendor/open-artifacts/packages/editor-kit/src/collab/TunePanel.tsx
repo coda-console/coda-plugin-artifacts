@@ -15,6 +15,56 @@ import { Button } from './cds/cds.tsx';
 
 /** The panel's drags: whoever listens is told when one starts and ends. */
 const Holding = createContext<(on: boolean) => void>(() => {});
+/** 指针停在一块面板的哪儿。 */
+export interface Looking {
+  /** 停在一个选项上，换成它先看看；`null`：离开了。 */
+  onPeek?(inputs: ProposalInputs | null): void;
+  /** 停在一个控件的名字上，看它管着哪几样；`null`：离开了。`tap`：手指点的，没有离开这回事。 */
+  onName?(control: string | null, tap?: boolean): void;
+  /** 接着这一下取值变化是手指点出来的。 */
+  onTapped?(): void;
+}
+const Pointing = createContext<Looking>({});
+
+/**
+ * 鼠标停上来、离开。手指点下去也会带来一次进入，不算。用 over、out 自己判：这一块是单独挂的一棵树，指针从别的树挪进来时
+ * React 的 enter 不会来。
+ */
+const hovers = (run: (on: boolean) => void): Pick<HTMLAttributes<HTMLElement>, 'onPointerOver' | 'onPointerOut'> => {
+  const crossed = (event: ReactPointerEvent, on: boolean): void => {
+    if (event.pointerType === 'mouse' && !event.currentTarget.contains(event.relatedTarget as Node | null)) run(on);
+  };
+  return { onPointerOver: (event) => crossed(event, true), onPointerOut: (event) => crossed(event, false) };
+};
+/**
+ * 点得出一档的地方（选项、开关、颜色、预设）用的：鼠标停上去先看它。手指没有先看，点下去才变，所以变之前说一声是手指点的：
+ * 按下时先清掉，抬起记上，紧跟着的那次变化里用掉；点的是已经选着的那一档时没有变化，记下的由下一次按下清掉。
+ */
+export function usePicks({ onPeek, onTapped }: Looking, disabled: boolean) {
+  const finger = useRef(false);
+  return {
+    on: (inputs: ProposalInputs) => ({
+      ...hovers((on) => onPeek?.(on && !disabled ? inputs : null)),
+      onPointerDown: () => { finger.current = false; },
+      onPointerUp: (event: ReactPointerEvent) => { finger.current = event.pointerType !== 'mouse'; },
+    }),
+    /** 取值要变了：先叫它。 */
+    picking(): void {
+      if (finger.current) onTapped?.();
+      finger.current = false;
+    },
+  };
+}
+
+/** 一个控件的名字：停上去描出它管着哪几样；手指点一下亮一下。 */
+function Name({ control }: { control: ProposalControl }): ReactNode {
+  const { onName } = useContext(Pointing);
+  return (
+    <span className="cds-tune-name" {...hovers((on) => onName?.(on ? control.id : null))} onPointerUp={(event) => { if (event.pointerType !== 'mouse') onName?.(control.id, true); }}>
+      {control.label}
+    </span>
+  );
+}
 
 type Control<K extends ProposalControl['kind']> = Extract<ProposalControl, { kind: K }>;
 interface ControlProps<K extends ProposalControl['kind'], V> {
@@ -120,7 +170,7 @@ function Slider({ control, value, disabled, onChange }: ControlProps<'slider', n
   return (
     <div className="cds-tune-field">
       <div className="cds-tune-head">
-        <span className="cds-tune-label">{label}</span>
+        <span className="cds-tune-label"><Name control={control} /></span>
         {ends ? null : <span className="cds-tune-value">{plain(value)}{unit ? ` ${unit}` : ''}</span>}
       </div>
       <div className="cds-tune-slider" data-disabled={disabled || undefined} {...drag}>
@@ -178,7 +228,7 @@ function Pad({ control, value, disabled, onChange }: ControlProps<'pad', { x: nu
   );
   return (
     <div className="cds-tune-field">
-      <div className="cds-tune-head"><span className="cds-tune-label">{label}</span></div>
+      <div className="cds-tune-head"><span className="cds-tune-label"><Name control={control} /></span></div>
       <div className="cds-tune-pad" data-disabled={disabled || undefined}>
         <span className="cds-tune-pad-end" aria-hidden="true">{y.ends[1]}</span>
         <div className="cds-tune-pad-box">
@@ -206,13 +256,14 @@ function Choice({ control, value, disabled, onChange }: ControlProps<'choice', s
   const cards = control.look === 'cards';
   // Nothing under the labels, and all of them short: two to a row.
   const pairs = cards && control.options.every((option) => !option.note && widthOf(option.label) <= HALF);
+  const picks = usePicks(useContext(Pointing), disabled);
   return (
     <fieldset className="cds-tune-field" disabled={disabled}>
-      <legend className="cds-tune-label">{control.label}</legend>
+      <legend className="cds-tune-label"><Name control={control} /></legend>
       <div className={cards ? 'cds-tune-cards' : 'cds-tune-segments'} data-pairs={pairs || undefined}>
         {control.options.map((option) => (
-          <label key={option.value} className={cards ? 'cds-tune-card' : 'cds-tune-segment'} data-on={option.value === value || undefined}>
-            <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} />
+          <label key={option.value} className={cards ? 'cds-tune-card' : 'cds-tune-segment'} data-on={option.value === value || undefined} {...picks.on({ [control.id]: option.value })}>
+            <input type="radio" name={name} value={option.value} checked={option.value === value} onChange={() => { picks.picking(); onChange(option.value); }} />
             <span className="cds-tune-option">{option.label}</span>
             {cards && option.note ? <span className="cds-tune-option-note">{option.note}</span> : null}
           </label>
@@ -222,12 +273,16 @@ function Choice({ control, value, disabled, onChange }: ControlProps<'choice', s
   );
 }
 
+/** 名字和拨的地方分开：停在开关上先看拨过去的样子，停在名字上另有意思。 */
 function Toggle({ control, value, disabled, onChange }: ControlProps<'toggle', boolean>): ReactNode {
+  const picks = usePicks(useContext(Pointing), disabled);
   return (
-    <label className="cds-tune-field cds-tune-row">
-      <span className="cds-tune-label">{control.label}</span>
-      <input type="checkbox" role="switch" className="cds-tune-switch" checked={value} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-    </label>
+    <div className="cds-tune-field cds-tune-row">
+      <span className="cds-tune-label"><Name control={control} /></span>
+      <label className="cds-tune-flip" {...picks.on({ [control.id]: !value })}>
+        <input type="checkbox" role="switch" aria-label={control.label} className="cds-tune-switch" checked={value} disabled={disabled} onChange={(event) => { picks.picking(); onChange(event.target.checked); }} />
+      </label>
+    </div>
   );
 }
 
@@ -239,7 +294,7 @@ function Stepper({ control, value, disabled, onChange }: ControlProps<'stepper',
   };
   return (
     <div className="cds-tune-field cds-tune-row">
-      <span className="cds-tune-label">{label}</span>
+      <span className="cds-tune-label"><Name control={control} /></span>
       <span className="cds-tune-stepper">
         <button type="button" className="cds-tune-step" tabIndex={-1} aria-label={`${label}减少`} disabled={disabled || value <= min} onClick={() => to(value - step)}>−</button>
         <span
@@ -271,13 +326,14 @@ function Stepper({ control, value, disabled, onChange }: ControlProps<'stepper',
 function Colors({ control, value, disabled, onChange, paint }: ControlProps<'color', string> & { paint(value: string): string }): ReactNode {
   const name = useId();
   const picked = control.swatches.find((swatch) => swatch.value === value);
+  const picks = usePicks(useContext(Pointing), disabled);
   return (
     <fieldset className="cds-tune-field" disabled={disabled}>
-      <legend className="cds-tune-label">{control.label}{picked ? <span className="cds-tune-value">{picked.label}</span> : null}</legend>
+      <legend className="cds-tune-label"><Name control={control} />{picked ? <span className="cds-tune-value">{picked.label}</span> : null}</legend>
       <div className="cds-tune-swatches">
         {control.swatches.map((swatch) => (
-          <label key={swatch.value} className="cds-tune-swatch" title={swatch.label} data-on={swatch.value === value || undefined} data-as-is={swatch.asIs || undefined}>
-            <input type="radio" name={name} value={swatch.value} aria-label={swatch.label} checked={swatch.value === value} onChange={() => onChange(swatch.value)} />
+          <label key={swatch.value} className="cds-tune-swatch" title={swatch.label} data-on={swatch.value === value || undefined} data-as-is={swatch.asIs || undefined} {...picks.on({ [control.id]: swatch.value })}>
+            <input type="radio" name={name} value={swatch.value} aria-label={swatch.label} checked={swatch.value === value} onChange={() => { picks.picking(); onChange(swatch.value); }} />
             {swatch.asIs ? <span aria-hidden="true">原样</span> : <span aria-hidden="true" style={{ backgroundColor: paint(swatch.value) }} />}
           </label>
         ))}
@@ -294,7 +350,7 @@ function Words({ control, value, disabled, onChange }: ControlProps<'text', stri
   };
   return (
     <label className="cds-tune-field">
-      <span className="cds-tune-label">{control.label}</span>
+      <span className="cds-tune-label"><Name control={control} /></span>
       <input
         type="text"
         className="cds-tune-text cds-text-entry-floored"
@@ -333,7 +389,7 @@ function Seed({ control, value, disabled, onChange }: ControlProps<'seed', numbe
   };
   return (
     <div className="cds-tune-field cds-tune-row">
-      <span className="cds-tune-label">{control.label}</span>
+      <span className="cds-tune-label"><Name control={control} /></span>
       <span ref={next} className="cds-tune-seed">
         {value > control.value ? <Button variant="ghost" className="cds-tune-button" disabled={disabled} aria-label={`${control.label}：退回上一版`} onClick={back}>上一版</Button> : null}
         <Button className="cds-tune-button" disabled={disabled} aria-label={`${control.label}：换一版`} onClick={() => onChange(value + 1)}>换一版</Button>
@@ -369,10 +425,12 @@ function ControlView({ control, value, disabled, onChange, paint }: { control: P
 const ignore = (): void => {};
 
 /** 一块面板的那几个控件（批注气泡里和调整面板里画的是同一组）。 */
-export function TuneControls({ controls, inputs, isEnabled, disabled = false, paint = (value) => value, lit, typing = true, onInput, onHold }: {
+export function TuneControls({ controls, inputs, isEnabled, idle, disabled = false, paint = (value) => value, lit, typing = true, onInput, onHold, ...looking }: Looking & {
   controls: readonly ProposalControl[];
   inputs: ProposalInputs;
   isEnabled(id: string): boolean;
+  /** 拨了却不起作用的，底下写这一句。 */
+  idle?(id: string): string | null;
   /** 全部不能动（只许看，或正在写进去）。 */
   disabled?: boolean;
   paint?(value: string): string;
@@ -385,14 +443,18 @@ export function TuneControls({ controls, inputs, isEnabled, disabled = false, pa
 }): ReactNode {
   return (
     <Holding.Provider value={onHold ?? ignore}>
+    <Pointing.Provider value={looking}>
       {controls.map((control) => {
         const off = !isEnabled(control.id);
+        const words = idle?.(control.id);
         return (
           <div key={control.id} className="cds-tune-control" data-off={off || undefined} data-lit={lit?.has(control.id) || undefined}>
             {control.kind === 'text' && !typing ? <ReadWords label={control.label} value={(inputs[control.id] ?? control.value) as string} /> : <ControlView control={control} value={inputs[control.id] ?? control.value} disabled={disabled || off} paint={paint} onChange={(value) => onInput(control.id, value)} />}
+            {words ? <div className="cds-tune-idle" role="status">{words}</div> : null}
           </div>
         );
       })}
+    </Pointing.Provider>
     </Holding.Provider>
   );
 }

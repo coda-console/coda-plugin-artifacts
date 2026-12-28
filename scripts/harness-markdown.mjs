@@ -21,6 +21,7 @@ import { laterToday, reviewBar, reviewBarWrong } from './board-hands.mjs';
 import { unwritten } from '../vendor/open-artifacts/packages/markdown-editor/src/opening.ts';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { focusTextChecks } from './harness-focus.mjs';
+import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
 
@@ -48,6 +49,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const services = new Map();
 const providers = new Map();
 const operations = new Map();
+const turns = mockTurns(SESSION);
 await rm(WORK, { recursive: true, force: true });
 await mkdir(join(WORK, 'state'), { recursive: true });
 await mkdir(SHOTS, { recursive: true });
@@ -69,6 +71,7 @@ const coda = {
   replace: async () => {},
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
   tell: async () => ({ told: true }),
+  watch: turns.watch,
 };
 const start = () => plugin.activate(coda, { heartbeatMs: 2000 });
 await start();
@@ -79,7 +82,7 @@ const restart = async () => {
 
 const at = (name) => join(WORKSPACE, name);
 const onDisk = (name) => readFile(at(name), 'utf8');
-const asAgent = { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION } } };
+const asAgent = { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } };
 const tool = (operation, input) => operations.get(`${TEXT_KIND} ${operation}`)(input, asAgent);
 /** 助手的批注和版本工具。 */
 const artifact = (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, asAgent);
@@ -3259,6 +3262,59 @@ check('panel', '可调面板：看效果不写；采纳写一次；⌘Z、⇧⌘
   await until('标记回到引着的那一行', async () => (await lineOfMark(thread))?.includes('影响办公'));
 });
 
+check('panel-outline', '描出动了哪几段：停在选项上（iPhone 点一下）描差别，停在名字上描它管着的；编辑、预览都套得准；移开、到点就收', async () => {
+  const content = `# 通知\n\n访客先在前台登记。\n\n以往访客可以直接上楼，影响办公。\n\n| 名 | 价 |\n| --- | --- |\n| 苹果 | 3 |\n| 梨 | 5 |\n\n末段。\n`;
+  const name = await open(content);
+  const thread = await remark('影响办公', '换个说法');
+  await artifact('propose', { file: name, thread, say: '给你', title: '说法', controls: [
+    { id: 'first', kind: 'choice', label: '开头', options: [{ value: 'a', label: '原样' }, { value: 'b', label: '客气' }], value: 'a' },
+    { id: 'price', kind: 'choice', label: '价钱', options: [{ value: '3', label: '三元' }, { value: '4', label: '四元' }], value: '3' },
+  ], presets: [{ label: '都换', inputs: { first: 'b', price: '4' } }], compute: `(inputs, artifact, kit) => kit.merge(...(inputs.first === 'b' ? [kit.replace('访客先在前台', '请访客先在前台')] : []), ...(inputs.price === '4' ? [kit.replace('| 苹果 | 3 |', '| 苹果 | 4 |')] : []))` });
+  await openPanel(thread, '都换');
+  // 描的框，和框正中那一点上画着的字。
+  const rings = () => ev(`[...document.querySelectorAll('.md-outlines > [data-tune-outline]')].filter((one) => !one.hidden && one.getClientRects().length > 0).map((one) => {
+    const { left, top, width, height } = one.getBoundingClientRect();
+    const under = [...document.querySelectorAll('.md-body p, .md-body td, .cm-line')].filter((node) => { const box = node.getBoundingClientRect(); return box.width > 0 && getComputedStyle(node).visibility !== 'hidden' && box.top < top + height / 2 && box.bottom > top + height / 2 && box.left < left + width / 2 && box.right > left + 4; }).map((node) => node.textContent);
+    return [one.dataset.tuneOutline, under.at(-1) ?? null, height < 60];
+  })`);
+  const go = async (selector, label) => {
+    if (IOS) return click(selector, label);
+    const { x, y } = await until(`找到「${label}」`, () => settled(`() => { const node = ${ALL}('${selector}').find((one) => one.textContent.includes('${label}') && one.getClientRects().length > 0); if (!node) return null; const box = node.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 }; }`));
+    await frame.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+  };
+  const shows = async (what, wanted) => {
+    let now;
+    await until(what, async () => JSON.stringify(now = await rings()) === JSON.stringify(wanted), 5000).catch(() => { throw new Error(`${what}：${JSON.stringify(now)}`); });
+  };
+  const away = async () => {
+    if (!IOS) await frame.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 4, y: 4 });
+    await shows('收了', []);
+  };
+  for (const kind of ['编辑', '预览']) {
+    if (kind === '预览') {
+      if (IOS) await fold();
+      await mode('预览');
+      if (!(await blockOpen())) await click('.ca-chrome .cc-tr [data-id="tune"]');
+      if (IOS) { // 上一轮点过了，拨回去
+        await click('.cds-tune-segment', '原样');
+        await click('.cds-tune-segment', '三元');
+        await shows('收了', []);
+      }
+    }
+    const cell = kind === '预览' ? '4' : '| 苹果 | 4 |';
+    await go('.cds-tune-segment', '客气');
+    await shows(`${kind}：描第一段`, [['changed', '请访客先在前台登记。', true]]);
+    await shot(`panel-outline-${kind === '编辑' ? 'source' : 'preview'}`);
+    await away();
+    await go('.cds-tune-segment', '四元');
+    await shows(`${kind}：描那一格`, [['changed', cell, true]]);
+    await away();
+    await go('.cds-tune-name', '价钱');
+    await shows(`${kind}：名字管着那一格`, [['governed', IOS ? cell : cell.replace('4', '3'), true]]);
+    await away();
+  }
+});
+
 /** 滑块点到 part（0～1）处；气泡装进面板还在长，停稳了再点。 */
 async function dragTo(part) {
   const track = await until('滑块停稳', () => settled(`() => {
@@ -5062,7 +5118,7 @@ check('file-uploads', '上传目录里的文件（聊天里的附件）：按绝
 
 // 焦点（harness-focus.mjs，和白板的在同一份里）。
 checks.push(...focusTextChecks({
-  ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, ALL, click, each, onDisk, get buffer() { return plugin.buffer; }, SESSION, SIBLING, go, hold, text,
+  turns, ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, agent, artifact, net, viewVersion, reviewing, remark, say, write, ALL, click, each, onDisk, get buffer() { return plugin.buffer; }, SESSION, SIBLING, go, hold, text,
   artifactAs: (session) => (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session } } }),
   /** 模块现在记着的指着的，没有是 null。 */
   pointed: async (id) => (await (await services.get('files')(new Request(`http://service/files/${id}/focus`), { caller: { local: true }, signal: new AbortController().signal })).json()).point,

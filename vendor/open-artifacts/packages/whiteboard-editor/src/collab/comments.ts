@@ -112,6 +112,12 @@ const createBoardComments = () => createComments<BoardAnchor>({
   notify: (message) => toast.add(message),
   openLink: followFromComment,
   parse: (anchor) => ({ anchor }),
+  marked: (spot, framed) => {
+    // 回一句也是开始批注：藏着的标记回来。
+    usePreferences.getState().setHideCommentMarks(false);
+    // 记下这会儿在哪：写着的时候那样东西删了，框子还在原处。
+    return { ...spot, at: placeNow(spot.anchor)?.point, framed };
+  },
   read: threadAnchor,
   serialize: (anchor) => anchor.anchor,
   label: (anchor) => anchor.label ?? '白板',

@@ -5,7 +5,7 @@
  */
 import type { CommentThread, PanelShelf, Proposal, ProposalControl, ProposalInputs } from '@openartifactsai/runtime';
 import { adoptedWords } from '../collab/tune-words.ts';
-import { defaultsOf, movedSince, restOf, sameJson, type PanelState } from '../proposals.ts';
+import { defaultsOf, movedSince, restOf, sameJson, type Asides, type PanelState } from '../proposals.ts';
 
 /** 「请助手照现在的重做」走到哪了。 */
 export type Redo = 'idle' | 'sending' | 'sent' | 'failed';
@@ -21,6 +21,10 @@ export interface PanelBody {
   presets: Proposal['presets'];
   /** 这组取值下这个控件有没有用。 */
   enabled(control: string): boolean;
+  /** 拨了却不起作用的那个控件底下写什么；没有就是 `null`。 */
+  idle(control: string): string | null;
+  /** 合起来出的毛病：一句话，和有没有地方可看。`hidden`：正先看着别的一档，说的不是眼前这个，位置留着。 */
+  trouble: { text: string; go: boolean; hidden: boolean } | null;
   /** 内容变过了（这块是照旧样子做的）：控件照样能用。 */
   stale: { redo: Redo } | null;
   note: { text: string; tone?: 'problem' } | null;
@@ -45,6 +49,8 @@ export interface PanelBodyInput {
   thread: CommentThread | undefined;
   /** 停着的取值和它周边：面板没开过时是 `panelStore` 给的那一份。 */
   state: PanelState;
+  /** 眼前这一会儿要说的几句：不存，画不了先看的格式没有。 */
+  asides?: Asides;
   /** 上一次采纳改的地方现在还是那样。 */
   stands: boolean;
   /**
@@ -68,7 +74,7 @@ export function fromWords(thread: CommentThread | undefined): string {
   return (said?.text ?? '').replace(/\s+/g, ' ').trim();
 }
 
-export function panelBody({ proposal, thread, state, stands, restChanges, version, redo, canEdit, unsure, enabled }: PanelBodyInput): PanelBody {
+export function panelBody({ proposal, thread, state, asides, stands, restChanges, version, redo, canEdit, unsure, enabled }: PanelBodyInput): PanelBody {
   const rest = restOf(proposal, state.adopted, state.measured);
   const atRest = proposal.controls.every((control) => sameJson(state.inputs[control.id], rest[control.id]));
   const words = (): string => {
@@ -77,6 +83,21 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
     if (Object.keys(inputs).length === 0) return '';
     return adoptedWords(proposal.controls.filter((control) => enabled(control.id, { ...defaultsOf(proposal), ...inputs })), inputs);
   };
+  /** 一个控件停着的那一档叫什么：挑一个的是那一项的名字，别的是控件的名字。 */
+  const named = (id: string): string => {
+    const control = proposal.controls.find((one) => one.id === id)!;
+    const now = state.inputs[id];
+    if (control.kind === 'choice') return control.options.find((one) => one.value === now)?.label ?? control.label;
+    if (control.kind === 'color') return control.swatches.find((one) => one.value === now)?.label ?? control.label;
+    return control.label;
+  };
+  const idle = (id: string): string | null => {
+    const by = asides?.idle[id];
+    if (by === undefined || !enabled(id, state.inputs)) return null;
+    return by === null ? '这会儿不起作用' : `这会儿不起作用，被「${named(by)}」挡着`;
+  };
+  const wrong = asides?.trouble;
+  const trouble = wrong ? { text: `这样拨，${wrong.words}${wrong.more > 0 ? `，还有 ${wrong.more} 处` : ''}`, go: wrong.at.length > 0, hidden: asides!.looking } : null;
   const locked = state.skipped > 0 ? `有 ${state.skipped} 个锁着的没动` : '';
   const vague = state.vague ? '有几处说不准该不该跟着变，先没动' : '';
   const short = proposal.controls.filter((control) => state.missed?.includes(control.id)).map((control) => control.label);
@@ -89,6 +110,8 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
     // 「刚才那次怎样了」和读不到、算不出来同时有时，两句都说，它在前。
     if (state.problem) return { text: [state.news, state.problem].filter(Boolean).join('；'), tone: 'problem' };
     if (state.unsure > 0) return { text: unsure };
+    // 停着看的时候替一会儿这一行，移开就还回来。
+    if (asides?.many) return { text: `动了 ${asides.many} 处` };
     const said = [state.news, locked, vague, missed].filter(Boolean).join('；');
     if (said) return { text: said };
     if (adopted !== null || !last || state.dirty) return null;
@@ -103,6 +126,8 @@ export function panelBody({ proposal, thread, state, stands, restChanges, versio
     inputs: state.inputs,
     presets: proposal.presets,
     enabled: (control) => enabled(control, state.inputs),
+    idle,
+    trouble,
     stale: restChanges && movedSince(proposal, version) ? { redo } : null,
     note,
     adopted,
