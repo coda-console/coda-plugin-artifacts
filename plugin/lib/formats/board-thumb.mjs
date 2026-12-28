@@ -1,6 +1,11 @@
 // 白板的缩略图：只算出位置、大小和颜色的编号，怎么画由视图定（view/host/formats/board-thumb.mjs）。
 // 文件是别人能写的，这里直接看原始的 JSON（不走 OA 的规整，快），所以每个值都先查：不是数的当没有，太大的夹住，个数封顶，颜色只回答色板里的编号。
 
+import { createHash } from 'node:crypto';
+
+// 首页和卡面算同一份几何。结果由各自的缓存留着，这里只留弱引用。
+const geometry = new Map();
+
 /** 图的宽；高按内容算，最多 HEIGHT。 */
 export const WIDTH = 240;
 const HEIGHT = 192;
@@ -68,6 +73,17 @@ function sizeOf(item) {
  * 一个元素都没有回答 { blank: true }；读不成、没有能画的回答 null。太长的白板只取开头一截，免得缩成一条线。
  */
 export function boardThumb(text) {
+  const key = createHash('sha256').update(text).digest('hex');
+  const data = geometry.get(key)?.deref() ?? drawThumb(text);
+  if (data) {
+    geometry.delete(key);
+    geometry.set(key, new WeakRef(data));
+    if (geometry.size > 32) geometry.delete(geometry.keys().next().value);
+  }
+  return data;
+}
+
+function drawThumb(text) {
   let file;
   try {
     file = JSON.parse(text);
