@@ -3,6 +3,8 @@ name: board
 description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[Coda Artifacts 批注]」或「[Coda Artifacts 请求]」开头的知会时怎么读，怎么用 coda-artifacts_artifact_read、artifact_write 读写白板（带 ifMatch）、artifact_look 取图片原图，回复批注、查看和恢复版本。读改 .board.json、回复白板批注或恢复旧版本时读。
 ---
 
+Coda Artifacts 的工具改名了（旧名 → 新名，都带 coda-artifacts_ 前缀）：board_read → artifact_read，board_write → artifact_write，board_image → artifact_look（原来的 id 填 only），artifact_thread → artifact_threads，artifact_version → artifact_versions（这两个入参照旧）。
+
 # 白板
 
 工作目录里的 `.board.json` 是 Open Artifacts 的白板单文件格式。人在会话侧栏的「Artifacts」视图里编辑和批注；你用插件工具读写。两边的改动都经插件的缓冲层，一秒内出现在对方那里，停手约 300 毫秒后写回文件。

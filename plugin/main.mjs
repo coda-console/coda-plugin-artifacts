@@ -14,6 +14,7 @@ import { proposalsFor } from './lib/proposals.mjs';
 import { filesHandler } from './lib/service.mjs';
 import { transportHandler } from './lib/transport.mjs';
 import { createTuning } from './lib/tuning.mjs';
+import { createRenamed } from './lib/renamed.mjs';
 import { registerTools } from './lib/tools.mjs';
 
 /** 「新建示例白板」的模板。 */
@@ -58,7 +59,8 @@ export async function activate(coda, { heartbeatMs, livePort } = {}) {
   // 参数页弹出去的浮窗（view/float.html）：没有入口，只由参数页打开；它和模块只走服务，没有消息。
   host.views.register('float', { open() {} });
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
-  comments = createComments({ host, state: host.stateDir, buffer });
+  // 在起服务之前记下老会话（renamed.mjs）：服务一起来视图就能发信。
+  comments = createComments({ host, state: host.stateDir, buffer, renamed: await createRenamed(host.stateDir) });
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
   const proposals = proposalsFor(buffer, host.stateDir);
   tuning = createTuning({ buffer, state: host.stateDir, port: livePort });

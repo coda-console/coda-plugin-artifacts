@@ -3,6 +3,8 @@ name: html
 description: Coda Artifacts 的网页（.html、.htm）用法：收到关于网页文件的「[Coda Artifacts 批注]」或「[Coda Artifacts 请求]」知会时，或要用 coda-artifacts_text_* 读改和人一起看的 .html、回复它的批注、查看和恢复它的版本时读。文档（.md）读技能 markdown，白板（.board.json）读技能 board。
 ---
 
+Coda Artifacts 的工具改名了（旧名 → 新名，都带 coda-artifacts_ 前缀）：board_read → artifact_read，board_write → artifact_write，board_image → artifact_look（原来的 id 填 only），artifact_thread → artifact_threads，artifact_version → artifact_versions（这两个入参照旧）。
+
 # 网页
 
 工作目录里的 `.html`、`.htm` 按整份源码存，原样保存，不转格式。读写、批注、版本用和文档一样的工具，这里只写网页不同的地方和常用的几条。

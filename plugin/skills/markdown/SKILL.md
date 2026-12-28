@@ -3,6 +3,8 @@ name: markdown
 description: Coda Artifacts 的 Markdown（.md）文档用法：收到关于文档的「[Coda Artifacts 批注]」或「[Coda Artifacts 请求]」知会时，或要用 coda-artifacts_text_* 读改和人一起编辑的 .md、回复它的批注、查看和恢复它的版本时读。白板（.board.json）读技能 board。
 ---
 
+Coda Artifacts 的工具改名了（旧名 → 新名，都带 coda-artifacts_ 前缀）：board_read → artifact_read，board_write → artifact_write，board_image → artifact_look（原来的 id 填 only），artifact_thread → artifact_threads，artifact_version → artifact_versions（这两个入参照旧）。
+
 # 文档
 
 工作目录里的 `.md` 和人一起改，人在会话侧栏的「Artifacts」视图里编辑和批注：两边的改动都经插件的缓冲层。文字原样保存，不转格式。
