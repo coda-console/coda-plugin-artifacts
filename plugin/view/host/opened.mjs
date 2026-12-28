@@ -23,6 +23,7 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
     titles.set(id, title);
     return true;
   };
+  const called = (id, path) => formatFor(path)?.nameOf(path, titles.get(id)) ?? path;
   /** 现在该亮点的是 `list`。 */
   const lit = (session, list) => {
     const next = new Set(Array.isArray(list) ? list : []);
@@ -39,6 +40,7 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
     saw: (session, id) => lit(session, [...dots.get(session) ?? []].filter((one) => one !== id)),
     /** 这一份叫什么：编辑器说的，或模块的 /recent 连名单一起说的 [{ id, title }]。 */
     titled,
+    called,
     /** `asked`：问的是哪几份；没说到的，会话现在照名字开不到。 */
     named(session, list, asked = []) {
       const known = new Set((list ?? []).map((one) => one.id));
@@ -50,8 +52,7 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
     taken: (session) => screen.files(session).filter((one) => !away.has(one.id)).map((one) => one.name),
     /** 名单，照打开的先后：[{ id, path, name, icon, here?, dot? }]；`here`：眼前那一份的编号。 */
     rows: (session, here = null) => screen.files(session).map(({ id, name: path }) => {
-      const kind = formatFor(path);
-      return { id, path, name: kind?.nameOf(path, titles.get(id)) ?? path, icon: kind?.icon ?? '', ...(id === here ? { here: true } : {}), ...(id !== here && dotted(session, id) ? { dot: true } : {}) };
+      return { id, path, name: called(id, path), icon: formatFor(path)?.icon ?? '', ...(id === here ? { here: true } : {}), ...(id !== here && dotted(session, id) ? { dot: true } : {}) };
     }),
     onChange(listener) {
       listeners.add(listener);

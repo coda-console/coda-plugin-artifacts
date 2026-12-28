@@ -17,6 +17,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/chrome/{index,mount,styles,icons}.ts` | `FileFacts` 多三样可选的：`opened`、`off`、`news`。名字那一层最上面列「开着的几份」，每行右边一颗 ×；名字旁、收起时的细条上亮小点。层里滚到一半时重画，不再跳回顶上。点一份时把编号一起交给宿主的 `open`：同一个名字可能已经是另一份。 |
+| `editor-kit/src/collab/{comments,talk}.ts`、`runtime/src/capabilities.ts` | 批注没记上、没交成而编辑器已经换到另一份上了：编辑器不说，由宿主带上是哪一份的说。送达结果多一个可选的 `handing`：正在交（别的页面、换走以前点的也算），那一行写「正在交给它…」。 |
 | `editor-kit/src/focus/pointed.ts`、`runtime/src/capabilities.ts` | 助手指着的那份没在眼前、人看见点才换过来的（`focus.brought`）：头一次画出来时看不见就带他过去。别的时候照旧不挪画面。 |
 
 ## 2026-12-28：页面重来、换走再换回来，停在原来那里

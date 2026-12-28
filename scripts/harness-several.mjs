@@ -380,6 +380,32 @@ step('同名：会话换了工作目录，点名单里的一份不会开成新�
   assert.deepEqual([await rig.disk('甲.md'), (await a.errors()).filter((one) => !one.includes('status of 409'))], ['# 甲\n\n原目录的甲。\n', []]);
 });
 
+step('换走：交给助手的时候换到另一份，换回来写着正在交；没交成的在眼前这一页上说，带上是哪一份的', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open('乙.board.json', { phone });
+  await at(a, '乙.board.json');
+  a.go('甲.md');
+  await at(a, '甲.md');
+  await a.mode('编辑');
+  let gate = Promise.withResolvers();
+  rig.rig.tell = () => gate.promise;
+  await a.remark('第 2 段', '这里说清楚一点');
+  await until('在交了', () => rig.told.length === 1);
+  await turn(a, '乙.board.json');
+  await turn(a, '甲.md');
+  const line = '正在交给它…';
+  await a.click('.ca-chrome [data-id="comments"], .ca-chrome [data-opens="comments"]');
+  await until('换回来写着正在交', () => a.has('.ca-chrome *, .cc-card *, #root *', line)).catch(async (error) => { await a.shot('换走-没写'); throw error; });
+  await a.shot(`换走-正在交-${phone ? 'ios' : 'mac'}`);
+  assert.ok(!await a.has('.ca-chrome *, #root *', '还没发给助手'));
+  await turn(a, '乙.board.json');
+  gate.resolve({ told: false });
+  await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「甲」里有话没交出去'));
+  assert.equal(await a.path(), '乙.board.json');
+  await a.shot(`换走-没交成-${phone ? 'ios' : 'mac'}`);
+  assert.deepEqual(await a.errors(), []);
+});
+
 step('去掉：眼前这份有没存上的改动，先问；取消了名单不变，放弃了才去掉', async (rig, phone) => {
   await files(rig);
   const a = await rig.open('乙.board.json', { phone });

@@ -14,6 +14,7 @@ import { tuckedStore } from './tucked.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
 import { said } from './errors.mjs';
 import { formatFor } from './formats/index.mjs';
+import { lateNotice } from './late-notice.mjs';
 import { createOpened } from './opened.mjs';
 import { pageOrder } from './reload.mjs';
 import { asError } from './report-words.mjs';
@@ -55,6 +56,7 @@ const runtime = {};
 const template = document.body.cloneNode(true);
 const screen = createScreen({ cell: unsent.page, on: window.coda?.platform, order: pageOrder(), alone: oneFile() });
 const opened = createOpened({ screen });
+const late = lateNotice();
 watchLeaving(window.coda);
 
 // 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
@@ -115,6 +117,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
     shell = await boot.step('shell', () => mountShell({ trace, opened, screen, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how), trail, nativeBack }));
     if (!current()) return;
     shown = shell;
+    late.on(shell.showNotice, signal);
     setLeave(shell.switchTo);
     const where = { session, opening: clicked.opening, asked: clicked.asked, moved };
     // 停在首页：放到后台记，记不下也照样到首页（记进诊断）。
@@ -167,6 +170,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
           connected = await boot.step('snapshot', () => connectFile({
             id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: arrived, signal: AbortSignal.any([boot.signal, signal]),
             opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids) => opened.lit(session, ids), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought,
+            away: (text) => late.say(`「${opened.called(id, meta.path)}」里${text}`),
             stayed: () => (arrival === undefined && !brought ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));
           signal.throwIfAborted();

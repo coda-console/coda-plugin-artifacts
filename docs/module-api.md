@@ -210,7 +210,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `conflict` | `epoch, seq, path, id, mine, theirs` | 外部改动覆盖了内存里没写回的修改。`id` 是元素 id（`board/meta` 等不是元素的为 null），`mine` 是被覆盖的内存版本，`theirs` 是文件里的版本（已生效）。外壳据此提示「外部改动覆盖了你对某元素的修改」 |
 | `status` | `epoch, seq, problem` | 文件状态变了：`problem` 为 `{ code, message, tooLarge? }` 或 `null`（恢复；`tooLarge` 见第 4 节 `bad_file`）。`code` 有：`bad_file`（外部改成了读不了的内容）；`missing`（文件或所在目录不在了）；`outside_workspace`（路径核对不过，见第 1 节）；`too_many_elements`（合并后超过元素上限，暂停写回）；`unwritable`（合并后超过能读回的大小上限，暂停写回）；`write_failed`（写回出错）；`log_failed`（有外部改动或冲突还没记进 `ops.jsonl`，内存已跟上文件；全部补记上才清除）。除 `log_failed` 外都不写盘，内存里的改动留着，问题解除后再写回 |
 | `comments` | `epoch, seq, rev` | 这个文件的批注改了，`rev` 是改后的版本号（第 10 节）。视图收到就重新列出；取了快照也重新列出 |
-| `queue` | `epoch, seq, rev` | 这个文件的待交队列变了（放进、移出、交出、撤回、线程被关闭或删除移出了队列），`rev` 是改后的版本号（第 10 节）。视图收到后重新取 `GET /queue`。只动队列的操作不推 `comments`；同时改了线程的（交出、撤回、关闭、删除）两个都推 |
+| `queue` | `epoch, seq, rev` | 这个文件的待交队列变了（放进、移出、交出、撤回、线程被关闭或删除移出了队列），或一次交出有了下场；`rev` 是现在的版本号（第 10 节）。视图收到后重新取 `GET /queue`。只动队列的操作不推 `comments`；同时改了线程的（交出、撤回、关闭、删除）两个都推 |
 | `proposals` | `epoch, seq, rev` | 这个文件的可调面板有增减、被采纳或报了问题（第 15 节）。视图收到后重新取 `GET /proposals` |
 | `deliveries` | `epoch, seq, rev` | 这个文件的投递记录多了一行（第 10 节），`rev` 是记完后 `deliveries.jsonl` 的长度。视图收到后重新取送达状态 |
 | `saved` | `epoch, seq, hash` | 内存与文件一致了：写回成功，或外部改动合并后没有留下没写回的改动（外部改动盖过了所有没写回的修改也算）。`hash` 是文件内容的 sha256。外壳据此显示「已保存」：这一条之前的改动都已在文件里 |
@@ -1176,13 +1176,13 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 ```json
 { "rev": 12,
   "queue": [{ "id": "q-…", "thread": "t-…", "position": 1, "by": "<会话>", "at": "…", "writer": "<会话>|null" }],
-  "threads": { "t-…": { "state": "draft|idle|queued|delivered|processing|closed", "queued": true, "position": 1, "writer": null,
+  "threads": { "t-…": { "state": "draft|idle|queued|delivered|processing|closed", "queued": true, "position": 1, "writer": null, "handing": true,
                         "round": { "item": "t-…#1", "state": "delivered", "readAt": "…" }, "last": { "item": "t-…#1", "state": "withdrawn" } } } }
 ```
 
-`state`：线程关闭是 `closed`；有没结束的一轮是那一轮的状态（`delivered`、`processing`）；否则在队列里是 `queued`；都不是时看最后一句：人说的是 `draft`，否则是 `idle`。`queued` 单独给：有没结束的一轮又在队列里时 `state` 是那一轮的状态，`queued` 为 true，`position` 是队列里的位置（不在队列里为 null）。`round` 是没结束的一轮、`last` 是最近一轮（可以是已处理、没做成、已撤回），没有为 null。两样里的 `readAt` 是收信的会话头一次读到这一轮的时刻（账里的 `read`），没读到就没有这个键；页面看到它就写「在做」。账和版本事实在同一个队列任务里读（同 `GET /items`），版本记录读不了报 `log_failed`。每一条的完整记录（信、基准版本、版本点、结束时间）仍在 `GET /items`。
+`state`：线程关闭是 `closed`；有没结束的一轮是那一轮的状态（`delivered`、`processing`）；否则在队列里是 `queued`；都不是时看最后一句：人说的是 `draft`，否则是 `idle`。`handing` 只在为真时给：最后那一句正在一封信里往外送、还没有下场（哪一页点的都算）；页面据此写「正在交给它…」、不算进可交的，换走又换回来的也对。有了下场推一次 `queue`。`queued` 单独给：有没结束的一轮又在队列里时 `state` 是那一轮的状态，`queued` 为 true，`position` 是队列里的位置（不在队列里为 null）。`round` 是没结束的一轮、`last` 是最近一轮（可以是已处理、没做成、已撤回），没有为 null。两样里的 `readAt` 是收信的会话头一次读到这一轮的时刻（账里的 `read`），没读到就没有这个键；页面看到它就写「在做」。账和版本事实在同一个队列任务里读（同 `GET /items`），版本记录读不了报 `log_failed`。每一条的完整记录（信、基准版本、版本点、结束时间）仍在 `GET /items`。
 
-**事件**：`{ type: 'queue', rev }`，队列变了就推（放进、移出、交出、撤回、线程被关闭或删除移出了队列）。只动队列的操作（放进、移出）不推 `comments`；交出、撤回、关闭、删除同时改了线程，`comments` 也推。视图收到后重新取 `GET /queue`。没有用过队列的文件，事件流和以前一样。
+**事件**：`{ type: 'queue', rev }`，队列变了就推（放进、移出、交出、撤回、线程被关闭或删除移出了队列）；一次交出有了下场也推一次（`rev` 可能没变）。只动队列的操作（放进、移出）不推 `comments`；交出、撤回、关闭、删除同时改了线程，`comments` 也推。视图收到后重新取 `GET /queue`。没有用过队列、也没交过的文件，事件流里没有它。
 
 #### 放进、移出
 

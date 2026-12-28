@@ -803,6 +803,8 @@ export interface CommentDelivery {
   ok: boolean;
   /** One line that says where it went, or why it did not. */
   text: string;
+  /** Coda Artifacts: it is on its way right now, from this page or from another one (one the person left meanwhile). */
+  handing?: true;
 }
 
 /** One thread as it was handed over: `item` names the round of it the host recorded. */

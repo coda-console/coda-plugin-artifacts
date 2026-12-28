@@ -40,6 +40,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   let cwd = workspace; // 会话的工作目录，能中途换
   const turns = mockTurns(SESSION);
   const told = [];
+  const rig = { tell: () => ({ told: true }) }; // 留话的下场，能换
   const coda = {
     plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(root, 'state') },
     views: { register: (id, provider) => register(providers, id, provider) },
@@ -51,7 +52,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
     replace: async () => {},
     error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
     watch: (...args) => turns.watch(...args),
-    tell: async (...said) => { told.push(said); return { told: true }; },
+    tell: async (...said) => { told.push(said); return rig.tell(); },
   };
   const activate = () => plugin.activate(coda, { heartbeatMs: 2000, livePort: 0 });
   await activate();
@@ -233,7 +234,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   const op = (kind) => (operation, input) => operations.get(`${kind} ${operation}`)(input, asAgent);
   const text = op(TEXT_KIND), artifact = op(ARTIFACT_KIND);
   return {
-    SESSION, workspace, root, net, instead, slots, told, turns, pages, browser, embeds, operations, open, text, artifact, plugin,
+    rig, SESSION, workspace, root, net, instead, slots, told, turns, pages, browser, embeds, operations, open, text, artifact, plugin,
     at: (name) => join(workspace, name),
     put: (name, content) => writeFile(join(workspace, name), content),
     disk: (name) => readFile(join(workspace, name), 'utf8'),
