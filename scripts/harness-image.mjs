@@ -1434,13 +1434,23 @@ const STEPS = [
       await reborn(name);
       await until('拨的那一下也在', async () => (await title()).text.size === 120);
 
+      // 图传到一半页面没了：图存不下，说得出是哪一张。
+      const free = hold('/matter');
+      await giveLogo();
+      await until('垫着', () => has('.im-coming'));
+      await reborn(name, async () => free());
+      await until('顶上说一句', async () => (await each('#ca-unsent .ca-unsent-text'))[0] === '有一处没存上的改动，写不进去：「小标」没传完，页面就关了，要的话再放一次');
+      await shot('没传完');
+      await click('#ca-unsent [data-action=drop]');
+
       // 框开着就去别处：先算完、存好再走，不停在「正在存下」。
       await retype('title');
       await type('走之前');
       await until('写进去了', async () => (await typed()).includes('走之前'));
       if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
       await click('.ca-chrome .cc-tl [data-opens="name"]');
-      await click('.ca-chrome button', '换一个文件');
+      assert.ok((await typed())?.includes('走之前'), '点开名字那一层，框还开着');
+      await click('.ca-chrome button', '全部文件');
       await until('到首页了', () => page.evaluate("!document.getElementById('ca-entry').hidden && document.querySelectorAll('.ca-files-body [data-path]').length > 0"), 12_000);
       assert.ok((await title()).text.t.includes('走之前'));
     },
@@ -1580,6 +1590,23 @@ const STEPS = [
       await landed();
       await run(`(${DESK}.undo(), null)`);
       await until('是一步，撤得回', async () => !Object.values(await stored(id)).some((one) => one.kind === 'text'));
+
+      // 图在外面换成一张小的：框也不收，打的字放进新图里。
+      const next = await layered();
+      await visit(next.name);
+      await retype('title');
+      await type('换图前');
+      await until('写进去了', async () => (await typed()).includes('换图前'));
+      const kept = await typed();
+      await plugin.buffer.flush(next.id);
+      await writeFile(at(next.name), picture(W / 2, H / 2, { seed: 9 }));
+      await plugin.buffer.snapshot(next.id, { checkDisk: true });
+      await until('说一句', async () => (await said()).includes('图在外面换过，你打的字另放了一层'));
+      assert.equal(await typed(), kept, '框还开着');
+      await escape();
+      const [moved] = await until('另放了一层', async () => { const all = Object.values(await stored(next.id)).filter((one) => one.kind === 'text'); return all.length > 0 && all; });
+      assert.equal(moved.text.t, kept);
+      assert.ok(moved.at[0] >= 0 && moved.at[0] < W / 2 && moved.at[1] > 0 && moved.at[1] <= H / 2, `放在图里：${moved.at}`);
     },
   },
   {

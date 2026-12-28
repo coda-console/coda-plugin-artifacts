@@ -241,7 +241,10 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     if (!it || it.until !== null) return;
     const here = desk.still(it.id);
     if (here || it.fresh) {
-      if (here) it.layer = here;
+      if (here) {
+        it.layer = here;
+        it.src = desk.paper()!.src;
+      }
       return;
     }
     const swapped = desk.paper()!.src !== it.src;
