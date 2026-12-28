@@ -8,7 +8,7 @@ import {
   DEFAULT_ARROW_LENGTH, LINK_CARD_SIZE, createElementId, defaultShapeSize, tableRowHeights, tableWidth, cellPart, TEXT_PART, textParts, type ArrowElement, type BoardElement, type Box, type ElementId, type LinkElement,
 } from '@openartifactsai/whiteboard-core';
 import { linkFolder, setWheelZooms } from '@openartifactsai/editor-kit';
-import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import type { Chrome, FileRow } from '@openartifactsai/editor-kit/chrome';
 import { sayAbout, type SayTarget } from '../collab/say.ts';
 import { pickedLayerPart } from '../collab/layer-spot.ts';
 import { typedPick } from '../collab/say-words.ts';
@@ -124,13 +124,12 @@ export function putOnBoard(pick: ToolPick): void {
   if (!box.seen) revealBox(box);
 }
 
-/** 把工作目录里的一份文件放到眼前的空处：看得到里面的直接是大卡，看不到的是小卡。 */
-export function putFile(path: string, title: string): void {
-  const little: LinkElement = { type: 'link', id: createElementId(), x: 0, y: 0, href: relativeHref(linkFolder(maybeSession()?.links), path), title };
-  const size = canLookInside(little) ? LOOK_SIZE : undefined;
+/** 把工作目录里的一份文件放到眼前的空处：照片直接是看得见画面的大卡，别的是小卡（拉大看得到里面）。 */
+export function putFile(file: FileRow): void {
+  const little: LinkElement = { type: 'link', id: createElementId(), x: 0, y: 0, href: relativeHref(linkFolder(maybeSession()?.links), file.path), title: file.name };
+  const size = file.big && canLookInside(little) ? LOOK_SIZE : undefined;
   const box = spotFor(size ?? LINK_CARD_SIZE);
   if (!placeElement({ ...little, ...size, x: Math.round(box.x), y: Math.round(box.y) }, { label: '放文件' })) return;
-  useSelection.getState().select([little.id]);
   if (!box.seen) revealBox(box);
 }
 

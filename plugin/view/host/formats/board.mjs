@@ -68,7 +68,7 @@ export const board = Object.freeze({
       proposals: connectProposals({ id, session, link, format, comments: comments.capability }),
       // 指着便签里几个字、表格一格时的那套算法，和文档的批注是同一份。
       words: { capability: textTools },
-      faces: connectFaces({ id, session, view, link, sees: (path) => formatFor(path)?.face === true }),
+      faces: connectFaces({ id, session, view, link, sees: (path) => formatFor(path)?.face === true, icon: (path) => formatFor(path)?.icon }),
     };
   },
   inspect: ({ path, documents }) => ({

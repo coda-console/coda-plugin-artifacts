@@ -2,18 +2,19 @@
 /** 「文件」那一层：上面一行搜名字；没打字时是和左上同一份「最近改过的」，打了字换成搜到的。这一块高度定住，里面自己滚。 */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Search } from 'lucide-react';
+import type { FileRow } from '@openartifactsai/editor-kit/chrome';
 import { fileFacts } from '@openartifactsai/editor-kit/chrome/facts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
+import { FormatIcon } from '../ui/FormatIcon.tsx';
 
-type Row = { path: string; name: string };
 /** 一次搜的结果；`files` 是 null：没问到。 */
-type Found = { query: string; files: Row[] | null };
+type Found = { query: string; files: FileRow[] | null };
 
 const WAIT_MS = 150; // 停手这么久才搜，和首页一样
 
 const note = { padding: '6px 10px 10px', color: 'var(--cc-dim)' } as const;
 
-export function FileList({ touch, onPick }: { touch: boolean; onPick(path: string, name: string): void }) {
+export function FileList({ touch, onPick }: { touch: boolean; onPick(file: FileRow): void }) {
   const [facts] = useState(() => fileFacts());
   const [recent, setRecent] = useState(() => facts.get().recent);
   const [query, setQuery] = useState('');
@@ -39,13 +40,13 @@ export function FileList({ touch, onPick }: { touch: boolean; onPick(path: strin
     }
     // 字变了、这一块收掉了，晚到的回答就不要了。
     let live = true;
-    const got = (files: Row[] | null): void => {
+    const got = (files: FileRow[] | null): void => {
       if (!live) return;
       setFound({ query: asked, files });
       if (entered.current !== asked) return;
       entered.current = '';
       const first = files?.[0];
-      if (first) onPick(first.path, first.name);
+      if (first) onPick(first);
     };
     const timer = setTimeout(() => {
       const search = facts.get().search;
@@ -66,7 +67,7 @@ export function FileList({ touch, onPick }: { touch: boolean; onPick(path: strin
     } else if (event.key === 'Enter' && asked !== '') {
       event.preventDefault();
       if (found?.query !== asked) entered.current = asked;
-      else if (found.files?.[0]) onPick(found.files[0].path, found.files[0].name);
+      else if (found.files?.[0]) onPick(found.files[0]);
     }
   };
 
@@ -102,7 +103,8 @@ export function FileList({ touch, onPick }: { touch: boolean; onPick(path: strin
         ) : null}
         {searching && found.files?.length === 0 ? <div role="status" style={{ ...note, overflowWrap: 'anywhere' }}>没有找到「{found.query}」</div> : null}
         {rows.map((one) => (
-          <button type="button" key={one.path} className="cc-b cc-t cc-recent" style={{ flex: 'none' }} data-goto="" data-path={one.path} title={one.path} onClick={() => onPick(one.path, one.name)}>
+          <button type="button" key={one.path} className="cc-b cc-t cc-recent" style={{ flex: 'none' }} data-goto="" data-path={one.path} title={one.path} onClick={() => onPick(one)}>
+            <span style={{ display: 'flex', flex: 'none', color: 'var(--cc-dim)' }}><FormatIcon d={one.icon} size={18} /></span>
             <span className="cc-text" style={{ minWidth: 0 }}>{one.name}</span>
             <small style={{ flex: 'none', maxWidth: '40%' }}>{one.path.split('/').slice(0, -1).join('/')}</small>
           </button>

@@ -31,6 +31,12 @@ export function placeOf(href: string): Place | undefined {
   return { path: target.path, ...(target.fragment === undefined ? {} : { at: target.fragment }) };
 }
 
+/** The icon of the format of the workspace file a link points at; `undefined` for any other link, or a kind nobody knows. */
+export function iconOf(href: string): string | undefined {
+  const place = placeOf(href);
+  return place && maybeSession()?.faces?.icon?.(place.path);
+}
+
 /** Whether what is in the card's file can be shown on the board. */
 export function canLookInside(element: BoardElement): boolean {
   if (element.type !== 'link') return false;
@@ -57,6 +63,7 @@ function farOf(id: ElementId): number {
 
 /** What the board cards' painter needs of this page. */
 const paintHost = (pace: (job: () => void) => void) => ({
+  iconOf,
   zoom: () => useCamera.getState().camera.zoom,
   onZoom: (heard: () => void) => useCamera.subscribe((state, before) => {
     if (state.camera.zoom !== before.camera.zoom) heard();

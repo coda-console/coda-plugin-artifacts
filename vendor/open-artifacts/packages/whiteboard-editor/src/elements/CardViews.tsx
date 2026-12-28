@@ -66,6 +66,8 @@ import { useCanEditBoard } from '../services/actions.ts';
 import { updateElements } from '../state/board.ts';
 import { useShownBoard } from '../state/shown-board.ts';
 import { useColorScheme } from '../state/theme.ts';
+import { iconOf } from '../services/file-card.ts';
+import { FormatIcon } from '../ui/FormatIcon.tsx';
 import { FileCard } from './FileCard.tsx';
 import { useMeasureNode } from './hooks.ts';
 import { useItemProps } from './item.tsx';
@@ -115,12 +117,14 @@ const LittleLink = memo(function LittleLink({ element }: { element: LinkElement 
   const plain = other === 'file' ? FileText : other === 'mail' ? Mail : other === 'coda' ? MessageSquare : AppWindow;
   const Icon = anchored !== undefined ? LocateFixed : ((element.kind !== undefined ? LINK_ICONS[element.kind] : undefined) ?? plain);
   const Go = anchored !== undefined ? ArrowRight : ArrowUpRight;
+  // 指着工作目录里一份认得的文件、又没另说是哪一类的：图标跟着它的格式。
+  const format = anchored === undefined && element.kind === undefined && other === 'file' ? iconOf(element.href) : undefined;
   const target = boardLinkTarget(element.href);
   const style: ViewStyle = { left: element.x, top: element.y, width: LINK_CARD_SIZE.w, height: LINK_CARD_SIZE.h, ...rotationStyle(element) };
   const face = (
     <>
       <span className="al-icon" aria-hidden="true">
-        <Icon size={18} />
+        {format === undefined ? <Icon size={18} /> : <FormatIcon d={format} size={18} />}
       </span>
       <span className="al-text">
         <span className="al-title">{title}</span>

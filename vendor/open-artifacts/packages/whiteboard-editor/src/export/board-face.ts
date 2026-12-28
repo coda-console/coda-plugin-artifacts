@@ -34,6 +34,7 @@ export interface BoardFaceHost {
   /** Painting work, spread over frames. */
   pace(job: () => void): void;
   faceName(personId: string): string | undefined;
+  iconOf(href: string): string | undefined;
 }
 
 interface Painter {
@@ -174,6 +175,7 @@ export function boardFace(host: BoardFaceHost): Draw {
             return image && { source: image, width: ICON_PX, height: ICON_PX };
           },
           faceName: host.faceName,
+          iconOf: host.iconOf,
         });
         // What the test rigs go by: the canvas's size, and how large a board unit came out on screen.
         canvas.dataset.painted = `${size.width}x${size.height}`;

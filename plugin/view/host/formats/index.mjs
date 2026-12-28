@@ -6,6 +6,7 @@
 //   那个对象是 { mount(容器, 作用域) → 卸下, history?, comments?, modes?, steps? }，见 shell.mjs 的 setHistory、setComments、setModes、setSteps；
 // - capabilities：编辑器拿得到的能力（只给用得对的：文档、参数文件不给 db）；
 // - face（可选）：真，白板上的大链接卡看得到这种文件的里面；和模块的适配器有没有 face 一致（测试核对）；
+// - pixels（可选）：真，卡面是一张图（图片）：从「文件」那一层放上白板直接是大卡，别的格式放下是小卡；
 // - connect(ctx)：接上只有这种格式要的能力，回答 { 能力名: { capability, take(event), close() } }，ctx 为 { id, path, session, target, signal, link, view, comments, write, unsent, reportAs }（见 capabilities/index.mjs 的 connectFile）；
 // - proposal?()：有可调面板的格式给：面板里这种格式自己的现成算法、路径判断、归一和说法（见 capabilities/proposals.mjs 的 `format`）；
 // - icon：首页列表里的图标，24×24 的一条线（svg path 的 d）；

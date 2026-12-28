@@ -150,13 +150,15 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     if (to) switchTo(to);
     return Boolean(to);
   };
+  /** 「最近改过的」和「文件」那一层的一行：图标和首页用的是同一套；`big`：放上白板直接是大卡。认不得的不列。 */
+  const rowsOf = (files) => files.flatMap(({ path, title }) => {
+    const kind = formatFor(path);
+    return kind ? [{ path, name: kind.home ? kind.nameOf(path, title) : title, icon: kind.icon, ...(kind.pixels && { big: true }) }] : [];
+  });
   // 白板的「文件」那一层搜名字：只列，不打开也不登记。现在开着的这一份不列。
   async function search(query) {
     const { files } = await call('boards/files', { session, query, every: true }, { signal });
-    return files.flatMap(({ path, title }) => {
-      const kind = formatFor(path);
-      return kind && path !== filename ? [{ path, name: kind.home ? kind.nameOf(path, title) : title }] : [];
-    }).slice(0, 20);
+    return rowsOf(files.filter(({ path }) => path !== filename)).slice(0, 20);
   }
   let facts = { name: '', path: '', recent: [], open, browse, search };
   let published = '';
@@ -181,10 +183,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     try {
       const { files } = await call('boards/recent', { session, id: fileId }, { signal });
       if (mine !== asking || signal.aborted) return;
-      recent = files.flatMap(({ path, title }) => {
-        const kind = formatFor(path);
-        return kind ? [{ path, name: kind.home ? kind.nameOf(path, title) : title }] : [];
-      });
+      recent = rowsOf(files);
       publish();
     } catch {
       // 列不出只是少几行，「全部文件」还在

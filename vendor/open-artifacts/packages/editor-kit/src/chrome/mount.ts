@@ -14,6 +14,7 @@ import {
 import { initialState, onAdd, step, type RuleEvent, type RuleState } from './state.ts';
 import { baseline, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
+import { iconElement } from './icons.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, swipe, type SwipeEvent } from './swipe.ts';
 
@@ -970,7 +971,9 @@ export const mountChrome: MountChrome = (options) => {
         node.setAttribute('data-path', one.path);
         attr(node, 'title', one.path);
         const folder = one.path.split('/').slice(0, -1).join('/');
-        node.append(el(doc, 'span', 'cc-text', one.name), el(doc, 'small', undefined, folder));
+        const kind = iconElement(doc, one.icon === undefined ? 'file' : { svg: '<path/>' });
+        if (one.icon !== undefined) kind.firstElementChild!.setAttribute('d', one.icon);
+        node.append(kind, el(doc, 'span', 'cc-text', one.name), el(doc, 'small', undefined, folder));
         node.addEventListener('click', () => {
           apply({ type: 'went', wide: layout.wide });
           file.get().open(one.path);

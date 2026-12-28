@@ -8,19 +8,21 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
-## 2026-12-28：人自己放一份文件上白板（样子稿）
+## 2026-12-28：人自己放一份文件上白板
 
-底边多一颗「文件」，层里上面一行搜名字，下面是「最近改过的」最多六个，打了字换成搜到的（最多二十个，回车放第一个）；点一个放到眼前的空处：看得到里面的直接是大卡。iPhone 的 ＋ 里同一颗。很窄时它第一个收进「形状」。
+底边多一颗「文件」，层里上面一行搜名字，下面是「最近改过的」最多六个，打了字换成搜到的（最多二十个，回车放第一个）；点一个放到眼前的空处，选中、能撤销。照片放下直接是看得见画面的大卡，文档、白板、网页是小卡。每一行、小卡和大卡的图标跟着文件的格式走，和首页同一套。iPhone 的 ＋ 里同一颗。很窄时它第一个收进「形状」；看旧版本、只能看的白板没有它。
 
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
-| `whiteboard-editor/src/chrome/file-list.tsx`、`lib/file-href.ts` | 新增：那一层的清单；从白板所在的文件夹指到文件的链接写法。 |
+| `whiteboard-editor/src/chrome/file-list.tsx`、`lib/file-href.ts`、`ui/FormatIcon.tsx` | 新增：那一层的清单；从白板所在的文件夹指到文件的链接写法；格式图标。 |
 | `whiteboard-editor/src/chrome/{act,bottom,draws,facts}.ts` | 底边和 ＋ 里的「文件」，点了放卡。 |
+| `whiteboard-editor/src/elements/{CardViews,FileCard}.tsx`、`services/file-card.ts`、`export/{paint,board-face}.ts` | 指着工作目录里一份文件的卡，图标跟着它的格式；白板卡里画出的板同样。 |
 | `whiteboard-editor/src/services/link-size.ts` | 大卡的大小给放卡用。 |
-| `editor-kit/src/chrome/{icons,mount,styles}.ts` | 多一个文件图标；左上「最近改过的」仍只摆三个；＋ 里一排摆得下六颗。打字时弹出的键盘不盖住开着的那一层。 |
-| `editor-kit/src/chrome/index.ts` | `FileFacts` 多一个按名字找文件的口子 `search`，由宿主给。 |
+| `runtime/src/capabilities.ts` | `FacesCapability` 多一个 `icon(path)`，由宿主给。 |
+| `editor-kit/src/chrome/{icons,mount,styles}.ts` | 多一个文件图标；左上「最近改过的」仍只摆三个，每一行前面是格式图标；＋ 里一排摆得下六颗。打字时弹出的键盘不盖住开着的那一层。 |
+| `editor-kit/src/chrome/index.ts` | `FileRow`（`icon`、`big`）；`FileFacts` 多一个按名字找文件的口子 `search`，由宿主给。 |
 
 ## 2026-12-28：图片编辑器，外框补四处
 

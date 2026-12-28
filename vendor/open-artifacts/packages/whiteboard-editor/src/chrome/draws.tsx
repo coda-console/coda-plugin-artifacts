@@ -138,9 +138,9 @@ export function createDraws(chrome: Chrome, touch: boolean): Draws {
           />
         ))(host);
       }),
-    files: () => once('files', () => block(() => <FileList touch={touch} onPick={(path, name) => {
+    files: () => once('files', () => block(() => <FileList touch={touch} onPick={(file) => {
       went();
-      putFile(path, name);
+      putFile(file);
     }} />)),
     mix: () => once('mix', () => block(() => <MixBox onAdd={mixInk} />)),
     looks: () => sized((host) => {

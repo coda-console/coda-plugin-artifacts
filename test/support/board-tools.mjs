@@ -46,7 +46,7 @@ export const snapshot = (elements, ids, { tool, ...more } = {}) => ({
 export function hands() {
   const sent = [];
   const mount = (name) => (...args) => Object.assign(() => () => {}, { block: [name, ...args] });
-  return { sent, send: (what) => sent.push(what), draw: { link: mount('link'), stickers: mount('stickers'), mix: mount('mix'), scrub: mount('scrub'), layers: mount('layers'), looks: mount('looks') } };
+  return { sent, send: (what) => sent.push(what), draw: { link: mount('link'), stickers: mount('stickers'), mix: mount('mix'), scrub: mount('scrub'), layers: mount('layers'), looks: mount('looks'), files: mount('files') } };
 }
 
 const OF_KIND = {
@@ -93,12 +93,17 @@ export function checkGroups(groups, where) {
     if (item.kind === 'open') checkRows(item.rows(), `${where}/${item.id}`);
     if (!item.fold) continue;
     need(all.some((other) => other.kind === 'open' && other.id === item.fold.into && other !== item), `${where}/${item.id}：没有能收进去的 ${item.fold.into}`);
-    if (item.kind === 'open') need(item.press || item.unroll, `${where}/${item.id}：收进去以后点了没用`);
+    if (item.kind === 'open') need(item.press || item.unroll || item.again, `${where}/${item.id}：收进去以后点了没用`);
   }
   return groups;
 }
 
-const packed = (item) => (item.kind === 'open' ? (item.unroll ? item.rows() : [[{ kind: 'act', id: item.id, label: item.label, run: item.press }]]) : [[item]]);
+// `again` 的那颗收进别的层以后，点它换成它自己的那一层：这里记成一颗，带着它的那一层。
+const packed = (item) => {
+  if (item.kind !== 'open') return [[item]];
+  if (item.unroll) return item.rows();
+  return [[{ kind: 'act', id: item.id, label: item.label, ...(item.again ? { run: () => {}, opens: item } : { run: item.press }) }]];
+};
 /** 照外框的规则摆：宽不宽，面上再收掉 `drop` 颗。回答面上的，和每一层里有什么。 */
 export function laidOut(groups, wide, drop = 0) {
   const all = groups.flat();
@@ -118,7 +123,8 @@ export const plusRows = (groups) => checkRows(groups.flat().flatMap(packed), '�
 export function pressAll(rows, hand) {
   const start = hand.sent.length;
   for (const item of rows.flat()) {
-    if (item.kind === 'act') item.run();
+    if (item.opens) pressAll(item.opens.rows(), hand);
+    else if (item.kind === 'act') item.run();
     else if (item.kind === 'switch') item.toggle();
     else if (item.kind === 'field') item.commit('31');
     else if (item.kind === 'custom') hand.sent.push({ do: 'block', block: item.mount.block });

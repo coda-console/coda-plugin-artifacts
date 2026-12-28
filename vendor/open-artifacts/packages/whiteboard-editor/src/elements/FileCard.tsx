@@ -10,13 +10,13 @@
  * `data-wb-card*` are what the test rigs go by.
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, FileText } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import { createLife, loadPicture, RUNS, stageIn, type Life, type Look } from '@openartifactsai/editor-kit/face';
 import { PageFrame, WHY, type NotRunning, type StopReason } from '@openartifactsai/editor-kit/frame';
 import { pageClock } from '@openartifactsai/editor-kit/frame/start';
 import { linkCardFace, linkSize, type BoardElement, type ElementId, type LinkElement } from '@openartifactsai/whiteboard-core';
 import { announce } from '../services/announce.ts';
-import { fileCards, placeOf, runCard } from '../services/file-card.ts';
+import { fileCards, iconOf, placeOf, runCard } from '../services/file-card.ts';
 import { openInBrowser, openLink } from '../services/link-card.ts';
 import { useBoardRecovery } from '../services/load-recovery.ts';
 import { useSlots } from '../services/live-slots.ts';
@@ -25,6 +25,7 @@ import { useSelection } from '../state/selection.ts';
 import { shownVersion, useShownBoard } from '../state/shown-board.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { embedKeyboardStopMessage, embedStopFor, runEmbedAgain, stopEmbed, useEmbedStops } from './embed-control.ts';
+import { FormatIcon } from '../ui/FormatIcon.tsx';
 import { BUTTON, keyboardOf, useIsLive } from './HtmlView.tsx';
 import { useItemProps } from './item.tsx';
 import type { ViewStyle } from './style.ts';
@@ -111,7 +112,7 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
       {...(live ? { 'data-wb-live': '' } : {})}
     >
       <div className="wb-file-bar">
-        <FileText size={14} aria-hidden="true" />
+        <FormatIcon d={iconOf(href)} size={14} />
         <span className="wb-file-name" title={place?.path ?? href}>
           {name}
         </span>
