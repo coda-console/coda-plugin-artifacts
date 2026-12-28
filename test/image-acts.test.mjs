@@ -111,6 +111,25 @@ test('名字原来就是照字取的，改字跟着换，撤销、重做也是�
   assert.equal((await env.layer('b')).name, '大标题');
 });
 
+test('退了就收不下的整步不退，说为什么；下一次退的是更早的一步', async (t) => {
+  const env = await world(t);
+  const other = (action) => env.act(action, { stack: 's-2', origin: 'p-2' });
+  await env.act(words('a'));
+  await env.act({ do: 'set', layer: 'a', set: { 'text.t': '长'.repeat(200) } });
+  await env.act({ do: 'set', layer: 'a', set: { 'text.t': '短' } });
+  assert.equal((await other({ do: 'set', layer: 'a', set: { 'text.size': 2000 } })).status, 200);
+  // 二百个字配两千号：各退各的都对，凑到一起排不下。
+  const long = await env.act({ do: 'undo' });
+  assert.deepEqual([long.status, long.undone.done, (await env.layer('a')).text.t], [200, false, '短']);
+  assert.match(long.undone.skipped.find(({ item }) => item === 'text.t').why, /排出来太大/);
+  assert.equal((await env.act({ do: 'undo' })).undone.done, false); // 再往前那一步的字已经不是它写的了
+  await env.act(words('b'));
+  await env.act({ do: 'remove', layer: 'b' });
+  for (let i = (await env.order()).length; i < 100; i += 1) assert.equal((await other(words(`o${i}`))).status, 200);
+  const full = await env.act({ do: 'undo' });
+  assert.deepEqual([full.status, full.undone.done, full.undone.skipped.length, await env.layer('b')], [200, false, 1, undefined]);
+});
+
 test('放图：先交字节再放，照比例放进框的正中；没交上来的不收；要转的转好，回执说缩了', async (t) => {
   const env = await world(t);
   const px = await env.upload(png(20, 10, 5));
