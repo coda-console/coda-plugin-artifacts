@@ -37,7 +37,7 @@ import { NEWER_PROBLEM, CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRIT
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, carryKept, findKept, findPredecessor } from './carry.mjs';
 import { activeTemps, derivedBoard, owedIds } from './derived.mjs';
-import { matterFor } from './matter.mjs';
+import { hashOf, matterFor, stampOf } from './matter.mjs';
 import { fits } from './text/spans.mjs';
 import { inLine } from './turns.mjs';
 
@@ -134,6 +134,7 @@ function checkWrites(writes, format) {
  */
 export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60_000, heartbeatMs = 10_000, watchDelayMs = 50, keepEvents = 1000, keepEventBytes = KEEP_EVENT_BYTES, keepReceiptBytes = KEEP_RECEIPT_BYTES, quietMs = QUIET_MS, quietLimitMs = QUIET_LIMIT_MS, carrying, matter = matterFor(state), derived = {}, clock = { setTimeout: (run, ms) => setTimeout(run, ms), clearTimeout: (timer) => clearTimeout(timer) } }) {
   const rebuildable = new WeakMap(); // 写回执 → 它的文档里版本记录读得回来的路径（这一批在版本里改了的）
+  const originalUses = new Map(); // 正在读原料的编号，释放时先不清它
   const waitingForLanding = new WeakMap(); // 已收下的助手回执 → 当时的成品缓冲，不再另行载入
   const loaded = new Map(); // 文件编号 → Promise<Board>
   const releaseListeners = new Set(); // 文件释放（空闲或关闭）时调用：listener(文件编号, { closing })
@@ -1757,7 +1758,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     }
   }
 
-  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id), identityOf, sameFile, statKey, documentHash, cleanTemps, ...derived });
+  const Derived = derivedBoard(Board, { state, matter, clock, writeDelayMs, isLoaded: (id) => loaded.has(id) || originalUses.has(id), identityOf, sameFile, statKey, documentHash, cleanTemps, ...derived });
 
   /**
    * 校验、登记并载入一个文件（`only`：只收这个格式；`within`：要还在这个工作目录里，见 locateFile），回答它的登记信息（见 files.mjs）。已经在内存里的文件先用 stat 核对一次（监听的通知万一丢了，这里补上；没变不读文件）：
@@ -1792,6 +1793,40 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const one = await board(id);
       if (checkDisk) await one.settled(() => one.verifyDisk());
       return one.snapshot();
+    }),
+    /** 优先用已保存的原料。只看当前文件时，前后核对身份，换过就重新做。 */
+    original: live(async (id, src, run) => {
+      const meta = await readMeta(state, id);
+      const absolute = join(meta.checkout, meta.path);
+      originalUses.set(id, (originalUses.get(id) ?? 0) + 1);
+      try {
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          const held = await matter.hold(id, src);
+          if (held) return await run(held.path);
+          await confine(meta);
+          const before = await stampOf(absolute);
+          if (before === null) throw new BufferError('bad_file', '原料不在了，或者坏了');
+          let value;
+          try {
+            const hash = await hashOf(absolute);
+            if (await stampOf(absolute) !== before) continue;
+            if (hash !== src) {
+              if (attempt > 0) throw new BufferError('conflict', '外面正在换图，这一次没接住');
+              throw new BufferError('bad_file', '原料和编号对不上');
+            }
+            value = await run(absolute);
+          } catch (error) {
+            if (await stampOf(absolute) !== before) continue;
+            throw error;
+          }
+          if (await stampOf(absolute) === before) return value;
+        }
+        throw new BufferError('conflict', '外面正在换图，这一次没接住');
+      } finally {
+        const left = originalUses.get(id) - 1;
+        if (left) originalUses.set(id, left);
+        else originalUses.delete(id);
+      }
     }),
     /** 现在的一个文档，没有为 undefined。 */
     document: live(async (id, path) => (await board(id)).documents.get(path)),

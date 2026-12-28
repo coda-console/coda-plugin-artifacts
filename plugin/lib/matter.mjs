@@ -47,14 +47,22 @@ async function clone(from, to) {
   return true;
 }
 
+/** 先试写时复制。只许廉价留底时，复制不了就回答 false。 */
+export async function copyOriginal(from, to, { cheap = false } = {}) {
+  if (await clone(from, to)) return true;
+  if (cheap) return false;
+  await copyFile(from, to);
+  return true;
+}
+
 // 文件的身份：动过内容、换过文件的一定不一样（改完把修改时间改回去的，状态改变时间也变了）。没有为 null。
-async function stampOf(path) {
+export async function stampOf(path) {
   const info = await stat(path, { bigint: true }).catch(absent);
   return info && [info.size, info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(' ');
 }
 const sizeIn = (stamp) => Number(stamp.split(' ')[0]);
 
-async function hashOf(path) {
+export async function hashOf(path) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
@@ -140,10 +148,7 @@ export function matterFor(state, { now = Date.now } = {}) {
   async function putFile(id, path, { cheap = false } = {}) {
     const no = new Error('不能写时复制');
     return take(dirOf(id, 'matter'), async (to) => {
-      if (!(await clone(path, to))) {
-        if (cheap) throw no;
-        await copyFile(path, to);
-      }
+      if (!(await copyOriginal(path, to, { cheap }))) throw no;
       // 复制会连只读、修改时间一起带过来：要能落盘、改名换上，日子从现在算。
       await chmod(to, 0o600);
       const at = new Date(now());

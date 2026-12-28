@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { BufferError } from '../errors.mjs';
-import { madeKey } from '../matter.mjs';
+import { copyOriginal, hashOf, madeKey } from '../matter.mjs';
 import { headOf } from './head.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
@@ -355,7 +355,16 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
   async function photoOf({ kind, src }, source, store, hand) {
     if (kind !== 'cmyk' && kind !== 'heic') return { path: await source(src), free: false };
     const key = madeKey({ how: ['png'], from: [src], by: by() });
-    if (!(await store.has(key))) await store.take([key], async ([to]) => hand.tool(sips, ['-s', 'format', 'png', await source(src), '--out', to]));
+    if (!(await store.has(key))) await store.take([key], async ([to]) => {
+      const copy = `${to}.source.part`;
+      try {
+        await copyOriginal(await source(src), copy);
+        if (await hashOf(copy) !== src) throw new BufferError('bad_file', '原料和编号对不上');
+        await hand.tool(sips, ['-s', 'format', 'png', copy, '--out', to]);
+      } finally {
+        await rm(copy, { force: true }).catch(() => {});
+      }
+    });
     return { path: store.path(key), free: true };
   }
   /** 字和小图要照哪张图的色彩算。sRGB 的都一样，不用带。 */

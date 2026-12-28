@@ -1,9 +1,14 @@
 // 算图的台面（plugin/lib/image/desk.mjs）：排队、取消、结账、进程半路死。进程和时钟是假的，先后随便来（support/desk-world.mjs）。
 // 真的进程在 image-child.test.mjs。
 import assert from 'node:assert/strict';
+import { copyFile, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
+import { sha256 } from '../plugin/lib/files.mjs';
+import { shelfAt } from '../plugin/lib/matter.mjs';
+import { tempDir, waitFor } from './support/mock-coda.mjs';
 import { deskFor } from '../plugin/lib/image/desk.mjs';
 import { deskRound } from './support/desk-world.mjs';
 import { another } from './support/image-world.mjs';
@@ -18,7 +23,7 @@ test('随便什么先后：答的是问的，一次一件，每个人都等到�
 });
 
 /** 一步一步摆先后用的：进程听到什么记下来，叫它答才答。`sips(参数, 停)` 是系统那个程序怎么完的。 */
-function byHand(make = deskFor, sips = async () => ({ code: 0 })) {
+function byHand(make = deskFor, sips = async () => ({ code: 0 }), context = {}) {
   const heard = [], kept = new Set(), tools = [];
   const host = {
     async spawn(command, args) {
@@ -44,7 +49,8 @@ function byHand(make = deskFor, sips = async () => ({ code: 0 })) {
     for (const key of keys) kept.add(key);
     return answer;
   } };
-  const canvas = { v: 1, w: 100, h: 100, src: 'a'.repeat(64), kind: 'heic', space: 'srgb' }, common = { canvas, store, source: async (key) => `/matter/${key}`, n: 1 };
+  const canvas = { v: 1, w: 100, h: 100, src: 'a'.repeat(64), kind: 'heic', space: 'srgb', ...context.canvas };
+  const common = { store, source: async (key) => `/matter/${key}`, n: 1, ...context, canvas };
   const desk = make(host);
   return { desk, heard, tools, common, text: (t, more) => desk.text({ ...common, text: { t }, ...more }), tile: (more) => desk.tiles({ ...common, tiles: [[0, 0]], ...more }) };
 }
@@ -68,31 +74,81 @@ test('换了新的接它自己原来的位置；搭在别人那件上的，不�
   await assert.rejects(run((await another('desk.mjs', REPLACE)).deskFor), { name: 'AssertionError' });
 });
 
+async function foreign(sips) {
+  const dir = await tempDir();
+  const file = join(dir, 'photo.heic'), original = Buffer.from('旧照片');
+  await writeFile(file, original);
+  const shelf = shelfAt(join(dir, 'made'));
+  const store = { ...shelf, take: (keys, run) => shelf.take(keys, async (paths) => {
+    // 假进程只回答尺寸，先建好它本来会写的文件。
+    await Promise.all(paths.map((path) => writeFile(path, '')));
+    return run(paths);
+  }) };
+  const world = byHand(deskFor, sips ?? (async (args) => {
+    await copyFile(args[3], args[5]);
+    return { code: 0 };
+  }), { canvas: { src: sha256(original) }, store, source: () => file });
+  return { ...world, file, original, store };
+}
+
 test('四色 JPG、HEIC 先由系统转一次：转不成怎么说，不要了就停掉', async () => {
-  const good = byHand(), first = good.tile();
-  for (let i = 0; i < 3; i++) await flush();
-  assert.deepEqual(good.tools, [['-s', 'format', 'png', `/matter/${'a'.repeat(64)}`, '--out', '/made/0.part']]);
+  const good = await foreign(), first = good.tile();
+  await waitFor(() => good.heard.length === 1);
+  assert.notEqual(good.tools[0][3], good.file, '转换读经过哈希核验的副本');
   assert.equal(good.heard[0].key, undefined, '转过的和编号对不上，不核对');
   await good.heard[0].answer();
   assert.equal((await first).tiles[0].w, 1);
   const second = good.tile({ n: 2 });
-  for (let i = 0; i < 3; i++) await flush();
+  await waitFor(() => good.heard.length === 2);
   await good.heard[1].answer();
   await second;
   assert.equal(good.tools.length, 1, '转好的留着用');
+  assert.ok((await readdir(good.store.dir)).every((name) => !name.endsWith('.part')));
   await good.desk.close();
 
-  const broken = byHand(deskFor, async () => ({ code: 13 }));
+  const broken = await foreign(async () => ({ code: 13 }));
   await assert.rejects(broken.tile(), { code: 'bad_file', final: true, message: '这张图坏了，打不开' });
-  const none = byHand(deskFor, async () => { throw Object.assign(new Error('没有'), { code: 'ENOENT' }); });
+  assert.deepEqual(await readdir(broken.store.dir), []);
+  const none = await foreign(async () => { throw Object.assign(new Error('没有'), { code: 'ENOENT' }); });
   await assert.rejects(none.tile(), { code: 'bad_file', final: true, message: '这台机器打不开这种图' });
-  const stop = new AbortController(), slow = byHand(deskFor, async () => null), job = slow.tile({ signal: stop.signal });
-  for (let i = 0; i < 3; i++) await flush();
+  const stop = new AbortController(), slow = await foreign(async () => null), job = slow.tile({ signal: stop.signal });
+  await waitFor(() => slow.tools.length === 1);
   assert.equal(slow.desk.busy(slow.common.store), true);
   stop.abort();
   await assert.rejects(job, { name: 'AbortError' });
   assert.equal(slow.desk.busy(slow.common.store), false);
   assert.deepEqual(slow.heard, []);
+  assert.deepEqual(await readdir(slow.store.dir), []);
+});
+
+test('系统在读原图时外面换掉，转换缓存和下次看图仍按旧图编号取到旧图', async (t) => {
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const env = await foreign(async (args) => {
+    started.resolve();
+    await resume.promise;
+    await copyFile(args[3], args[5]);
+    return { code: 0 };
+  });
+  t.after(() => env.desk.close());
+  const { canvas, source, store } = env.common;
+  const documents = new Map([['canvas', canvas]]);
+  const pending = env.desk.look({ documents, source, store });
+  await started.promise;
+  await writeFile(`${env.file}.new`, '新照片');
+  await rename(`${env.file}.new`, env.file);
+  resume.resolve();
+  await waitFor(() => env.heard.length === 1);
+  await env.heard[0].answer();
+  await pending;
+  const cached = env.heard[0].pieces[canvas.src];
+  assert.deepEqual(await readFile(cached), env.original);
+  await writeFile(env.file, env.original);
+  const next = env.desk.look({ documents, source, store, max: 10 });
+  await waitFor(() => env.heard.length === 2);
+  assert.deepEqual(await readFile(env.heard[1].pieces[canvas.src]), env.original);
+  await env.heard[1].answer();
+  await next;
+  assert.ok((await readdir(store.dir)).every((name) => !name.endsWith('.part')));
 });
 
 const BROKEN = {

@@ -1,7 +1,6 @@
 // 图片适配器的测试共用的：真的缓冲层、批注、工具、路由、算图进程，图片格式在这里登记（产品里还没登记）。
-// 底子那一支还没给的两样在这里垫：出图时把取字节的 piece 换成取路径的 source，和 buffer.original。
 import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { createBuffer } from '../../plugin/lib/buffer.mjs';
 import { createComments } from '../../plugin/lib/comments.mjs';
 import { fileIdOf } from '../../plugin/lib/files.mjs';
@@ -24,12 +23,9 @@ export async function imageEnv(t, files, { desk: given, other } = {}) {
   const mock = mockCoda({ state, threads: { s1: workspaceOf(checkout), s2: workspaceOf(checkout) } }), { host } = mock;
   const spawned = [], spawn = host.spawn;
   const desk = given ?? deskFor({ spawn: (...args) => (spawned.push(args), spawn(...args)) });
-  const real = imageFormatOn(desk), matter = matterFor(state);
-  const source = (id) => async (key) => (await matter.find(id, key)).path;
-  const format = { ...real, render: (documents, { to, ...rest }) => real.render(documents, { to, source: source(basename(dirname(dirname(to)))), ...rest }) };
+  const format = imageFormatOn(desk), matter = matterFor(state);
   const unregister = registerFormat(format);
   const buffer = createBuffer({ host, state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 });
-  buffer.original ??= async (id, src, run) => run((await matter.find(id, src)).path);
   const comments = createComments({ host, state, buffer }), handler = filesHandler(buffer, comments, state);
   await registerTools(host, { buffer, comments });
   t.after(async () => {

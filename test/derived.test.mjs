@@ -691,3 +691,43 @@ test('收写入和恢复都先按整份图层估房间，拒绝时不留欠账',
   assert.deepEqual(await readFile(env.log), log);
   assert.deepEqual(await readdir(join(env.state, 'owed')), []);
 });
+
+test('original 先找留底；没留时核对工作文件，变化后重试三次', async (t) => {
+  const env = await begin(t, { clones: false });
+  const key = sha256(env.first);
+  assert.equal(await env.matter.hold(env.id, key), null);
+  let attempts = 0;
+  const answer = await env.buffer.original(env.id, key, async (path) => {
+    assert.equal(path, env.file);
+    if (attempts++ === 0) {
+      await env.put(photo('换过'));
+      await env.put(env.first);
+      throw new Error('第一次读被打断');
+    }
+    return readFile(path);
+  });
+  assert.deepEqual(answer, env.first);
+  assert.equal(attempts, 2);
+  attempts = 0;
+  await assert.rejects(env.buffer.original(env.id, key, async () => {
+    attempts += 1;
+    await env.put(env.first);
+  }), { code: 'conflict' });
+  assert.equal(attempts, 3);
+  await env.matter.put(env.id, env.first);
+  await env.put(photo('换过'));
+  const retained = await env.buffer.original(env.id, key, async (path) => {
+    assert.notEqual(path, env.file);
+    return readFile(path);
+  });
+  assert.deepEqual(retained, env.first);
+});
+
+test('original 不把另一张照片或坏掉的原料交给调用方', async (t) => {
+  const env = await begin(t);
+  const key = sha256(env.first);
+  await writeFile(join(fileDir(env.state, env.id), 'matter', key), '原料坏了');
+  assert.equal(await env.buffer.original(env.id, key, (path) => path), env.file);
+  await env.put(photo('另一张'));
+  await assert.rejects(env.buffer.original(env.id, key, () => assert.fail('不能读另一张')), { code: 'bad_file' });
+});

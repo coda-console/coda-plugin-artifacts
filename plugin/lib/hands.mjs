@@ -13,10 +13,10 @@ const LOST = '原料不在了，或者坏了';
  * 一份成品文件（编号 `id`）的一套：
  * - `store`：算出来的那一格（matter.mjs 的 made）；`signal`：不要了；
  * - `held(原料编号)` → 路径，没留着为 null（算出来的不算原料）；`source(原料编号)` → 路径，没留着就抛；
- * - `from(src, run)`：要用到原图 `src` 的活。`run(source)` 做完之前原图不会换（buffer.mjs 的 original）。
+ * - `from(src, run)`：要用到原图 `src` 的活。用工作目录的文件时，期间换过就丢掉这次结果并重做（buffer.mjs 的 original）。
  */
 export function handFor({ buffer, matter, id, signal }) {
-  const held = async (key) => ((await matter.missing(id, [key])).length > 0 ? null : (await matter.find(id, key))?.path ?? null);
+  const held = async (key) => (await matter.hold(id, key))?.path ?? null;
   const source = async (key) => {
     const path = await held(key);
     if (path === null) throw new BufferError('bad_file', LOST, { final: true });
