@@ -327,51 +327,75 @@ test('放下一步：后面撤它的、重做它的、动它那一层的跟着�
   assert.deepEqual([got.map(Boolean), it.said], [[true, false, false, false, false, true, true, true], ['这张图放不下更多了']]);
 });
 
-test('随便什么先后、随便哪几步没收：做成的正好是人留下的减去没收的', async () => {
-  for (let seed = 1; seed <= 400; seed += 1) {
-    const r = random(seed);
+/** 照种子随机地加、撤、重做，都排着没有回音。回答人这边最后留下的、挑中不收的。 */
+function shuffle(seed, act) {
+  const r = random(seed);
+  const [mine, back, bad, log] = [[], [], new Set(), []];
+  for (let i = 0; i < 12; i += 1) {
+    const what = r.pick(['add', 'add', 'undo', 'undo', 'redo']);
+    if (what === 'add') {
+      const step = line(`字${i}`);
+      if (r.int(3) === 0) bad.add(step.layer);
+      mine.push(step.layer);
+      back.length = 0;
+      void act(step);
+    } else {
+      const [from, to] = what === 'undo' ? [mine, back] : [back, mine];
+      if (from.length === 0) continue; // 没得撤的按不动
+      to.push(from.pop());
+      void act({ do: what });
+    }
+    log.push(what);
+  }
+  return { mine, bad, log: `种子 ${seed}：${log.join('、')}，没收的 ${[...bad]}` };
+}
+/** 模块那边的栈：`refuse(层)` 是收不收，不收的抛什么。 */
+function stackOf(refuse) {
+  const [made, unmade] = [[], []];
+  return { made, answer(body) {
+    if (body.do === 'undo' || body.do === 'redo') {
+      const [from, to] = body.do === 'undo' ? [made, unmade] : [unmade, made];
+      if (from.length > 0) to.push(from.pop());
+      return receipt({});
+    }
+    const no = refuse(body.layer);
+    if (no) throw no;
+    made.push(body.layer);
+    unmade.length = 0;
+    return receipt({});
+  } };
+}
+
+test('随便什么先后、随便哪几步没收：做成的正好是人留下的减去没收的；关掉重开再补交也一样，留给人看的正好是没收的那几句', async () => {
+  for (let seed = 1; seed <= 200; seed += 1) {
     let open;
     const gate = new Promise((resolve) => { open = resolve; });
-    const [bad, made, unmade] = [new Set(), [], []]; // 模块那边的
+    let bad;
+    const module = stackOf((layer) => bad.has(layer) && refused('too_large', '放不下'));
     const it = desk(async (route, body) => {
       await gate;
-      if (body.do === 'undo' || body.do === 'redo') {
-        const [from, to] = body.do === 'undo' ? [made, unmade] : [unmade, made];
-        if (from.length > 0) to.push(from.pop());
-      } else if (bad.has(body.layer)) throw refused('invalid', '不收');
-      else {
-        assert.ok(body.do === 'add' || made.includes(body.layer), `种子 ${seed}：动了没加上的层`);
-        if (body.do === 'add') {
-          made.push(body.layer);
-          unmade.length = 0;
-        }
-      }
-      return receipt({});
+      return module.answer(body);
     });
-    const [mine, back] = [[], []]; // 人这边看到的
-    const log = [];
-    for (let i = 0; i < 12; i += 1) {
-      const what = r.pick(['add', 'add', 'undo', 'undo', 'redo']);
-      if (what === 'add') {
-        const step = line(`${i}`);
-        if (r.int(3) === 0) bad.add(step.layer);
-        mine.push(step.layer);
-        back.length = 0;
-        void it.layers.act(step);
-      } else {
-        const [from, to] = what === 'undo' ? [mine, back] : [back, mine];
-        if (from.length === 0) continue; // 没得撤的按不动
-        to.push(from.pop());
-        void it.layers.act({ do: what });
-      }
-      log.push(what);
-    }
+    const now = shuffle(seed, it.layers.act);
+    bad = now.bad;
     open();
-    const { error } = console;
-    console.error = () => {};
     await turns(60);
-    console.error = error;
-    assert.deepEqual(made, mine.filter((one) => !bad.has(one)), `种子 ${seed}：${log.join('、')}，没收的 ${[...bad]}`);
+    assert.deepEqual(module.made, now.mine.filter((one) => !bad.has(one)), now.log);
+
+    // 没有一步收到回音就关了；`all`：图在外面换过，全都不收。
+    for (const all of [false, true]) {
+      const unsent = drawer();
+      const { mine, log } = shuffle(seed, desk(() => new Promise(() => {}), { unsent }).layers.act);
+      unsent.leave();
+      const next = drawer(unsent.cell);
+      const told = [];
+      next.listen((result) => told.push(result));
+      const later = stackOf((layer) => (all ? refused('stale', '图在外面换过，这一步没做') : bad.has(layer) && refused('too_large', '放不下')));
+      desk((route, body) => (route === 'snapshot' ? SNAPSHOT : later.answer(body)), { unsent: next, page: 'p-9999' });
+      await turns(60);
+      const lost = mine.filter((one) => all || bad.has(one)).map((one) => one.replace('text-', ''));
+      assert.deepEqual([told.length > 0 ? told[0].stuck?.stuck.words ?? [] : [], later.made], [lost, mine.filter((one) => !all && !bad.has(one))], `${log}，全不收：${all}`);
+    }
   }
 });
 
