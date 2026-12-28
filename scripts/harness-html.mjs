@@ -464,8 +464,9 @@ try {
     Object.assign(net, { offline: false, held: null, lose: null, broken: null, frames: 'yes', before: async () => null });
   }
   if (!browser.lost) await h.close();
+  // 网页自己的脚本去连模块、被内容安全策略拦下的（start-script 故意的）也不算。
   // 断线、没有回答时浏览器自己会记一条载入失败，步骤故意放的网上的图（example.com、example.org）会记一条被拦，都不算；形状不对丢掉的话每一步自己核对过了。
-  const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Blocked autofocusing|Load failed|allow-same-origin|网页说的一句不合形状|Loading the image 'https:\/\/example\.(?:com|org)\//.test(one));
+  const real = problems.filter((one) => !/Failed to load resource|net::ERR|focus-without-user-activation|Blocked autofocusing|Load failed|allow-same-origin|网页说的一句不合形状|(?:Connecting to|Fetch API cannot load) '?http:\/\/[^ ]+\/(?:comments\/send|queue\/handout)|Loading the image 'https:\/\/example\.(?:com|org)\//.test(one));
   if (real.length > 0) {
     failed += 1;
     console.log(`✗ console  页面里有没处理的错误\n    ${[...new Set(real)].slice(0, 8).join('\n    ')}`);

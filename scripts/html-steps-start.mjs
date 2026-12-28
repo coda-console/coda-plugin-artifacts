@@ -78,9 +78,11 @@ export function steps(h) {
           // 开着现成答法、还写了半句没发；另一条停在「没交出去」，带着「再试一次」。
           const asked = await a.ask(name);
           world.answers = () => 'gone';
+          const already = world.calls.length;
           await a.compose(0, '没交出去的');
           await h.click('button', '发给助手');
-          await until('叫了三次都没回音', () => world.calls.length % 3 === 0 && world.calls.length > 0 && threads().then((all) => all.split('"t-').length === 3), 20_000);
+          await until('叫了三次都没回音', () => world.calls.length === already + 3, 20_000);
+          await until('两条都在', async () => (await threads()).split('"t-').length === 3);
           const stuck = JSON.parse(await threads()).find(([one]) => one !== asked.thread)[0];
           await a.away();
           world.answers = () => 'ok';
@@ -102,7 +104,7 @@ export function steps(h) {
             await run("(() => { const chrome = window.__codaArtifacts?.chrome; if (chrome?.state.get().tucked) chrome.toggleTucked(); })()");
           }
           await h.dropped(); // 存心说错的那几句
-          return `叫过 ${world.calls.length} 次，都是人按的那一下`;
+          return `叫过 ${world.calls.length - already} 次，都是人按的那一下`;
         } finally {
           await a.away().catch(() => {});
           starts.off();
