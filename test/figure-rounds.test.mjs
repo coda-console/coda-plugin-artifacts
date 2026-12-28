@@ -4,12 +4,13 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { FRAMES_FILE, GRACE_MS, createFrames } from '../plugin/lib/frames.mjs';
+import { createPages } from '../plugin/lib/pages.mjs';
 import { editorSource } from './support/editor.mjs';
 import { tempDir } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
 const { createRounds } = await editorSource()('editor-kit/src/paper/rounds');
-const { ASK_MS, WATCH_MS } = await editorSource()('editor-kit/src/frame/start');
+const { ASK_MS } = await editorSource()('editor-kit/src/frame/start');
 
 /** 一台机器：一本记录、一个钟；`open()` 开一页。 */
 async function machine() {
@@ -26,6 +27,7 @@ async function machine() {
   };
   const during = (asked) => { going += 1; return asked.finally(() => { going -= 1; }); };
   const frames = createFrames({ state, now: () => now });
+  const pages = createPages({ buffer: null, state, frames });
   const pass = async (ms) => {
     for (const end = now + ms; ; ) {
       await settle();
@@ -47,7 +49,7 @@ async function machine() {
         page.asked.push(`${body.key.slice(0, 6)}${body.force ? '!' : ''}`);
         if (mute) return new Promise(() => {});
         if (page.offline) throw new Error('没有后台');
-        const answer = await during(frames.start(body));
+        const answer = await during(pages.start(body));
         return answer.go ? { ...answer, url: '' } : answer;
       },
       watch: (body) => (page.offline ? Promise.reject(new Error('没有后台')) : during(frames.watch(body))),
@@ -75,7 +77,7 @@ async function machine() {
   return { open, pass, saved, frames };
 }
 
-test('看得见的先画；一轮只记一笔，稳住以后划掉；没有要画的不记', async () => {
+test('看得见的先画；一轮只记一笔，画完半秒划掉；没有要画的不记', async () => {
   const { open, pass, saved } = await machine();
   const page = open();
   page.start([page.job('甲', 900), page.job('乙'), page.job('丙', 300)]);
@@ -83,7 +85,7 @@ test('看得见的先画；一轮只记一笔，稳住以后划掉；没有要�
   assert.deepEqual(page.take(), ['取 甲', '取 乙', '取 丙', '画 乙', '画 丙', '画 甲']);
   assert.equal(page.asked.length, 1);
   assert.equal(Object.keys((await saved()).runs).length, 1);
-  await pass(WATCH_MS + 100);
+  await pass(600);
   assert.deepEqual(await saved(), { v: 1, runs: {}, stuck: {} });
   page.start([]);
   await pass(1000);
@@ -137,10 +139,11 @@ test('画到一半没了：重开先都不画，点哪张画哪张；都画出�
   await pass(50);
   assert.deepEqual(next.take(), ['取 丙', '画 丙']);
   assert.equal(Object.keys((await saved()).stuck).length, 1, '还有没画的：这一轮照旧拦着');
+  await pass(600);
   next.rounds.force(jobs[0]);
-  await pass(50);
+  await pass(600);
   next.rounds.force(jobs[1]);
-  await pass(WATCH_MS * 3);
+  await pass(3000);
   assert.deepEqual(next.take(), ['取 甲', '画 甲', '取 乙', '画 乙']);
   assert.deepEqual(await saved(), { v: 1, runs: {}, stuck: {} });
   const last = open();
@@ -216,6 +219,16 @@ test('好好关掉的、画到一半换了一轮的：不拦下一次', async ()
   last.start([last.job('甲')]);
   await pass(50);
   assert.deepEqual(last.take(), ['取 甲', '画 甲']);
+});
+
+test('两台设备一起画同一份：后到的那台等一两秒，不是等到算它卡死', async () => {
+  const { open, pass } = await machine();
+  const [one, two] = [open(), open()];
+  one.start([one.job('甲')]);
+  await pass(10);
+  two.start([two.job('甲')]);
+  await pass(1200);
+  assert.deepEqual([one.take(), two.take()], [['取 甲', '画 甲'], ['取 甲', '画 甲']]);
 });
 
 test('改了其中一张才卡死：重开时整份一起画，也拦得住', async () => {

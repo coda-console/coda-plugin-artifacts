@@ -3,7 +3,7 @@
  * 一轮一轮地画图：先后、什么时候画、画之前记一笔。不碰页面，所以能单测。
  *
  * 画图在页面这条线上算，开始了就停不下来：碰上算不完的一张，整个视图卡死，重开同一份又会卡死。所以和网页用同一套起跑记录
- * （frame/start.ts、模块的 plugin/lib/frames.mjs）：一轮记一笔，记到了才画，画完稳住几秒划掉。
+ * （frame/start.ts、模块的 plugin/lib/frames.mjs）：一轮记一笔，记到了才画，画完停半秒划掉（图画完就完了，不像网页还有脚本在后面跑）。
  * 记的是正文里所有的图合起来的指纹，不只这一轮要画的：改了其中一张才卡死的，重开时整份一起画，也对得上。
  * 上次没划掉的，这一轮都先不画，人点哪张画哪张；几张都这样画出来了，把那一笔也划掉。记不上（后台没回应、没有这个能力）照画，不拦人。
  */
@@ -35,13 +35,14 @@ export interface Rounds {
 const BUSY_MS = 100;
 /** 字接连在变（打字、拖着滑杆）：停这么久再画，毫秒。 */
 const SETTLE_MS = 150;
+/** 都画完了再停这么久才划掉，毫秒：页面把它们放上去也要算一算，那时也可能卡住。 */
+const STEADY_MS = 500;
 
 interface Round {
   jobs: readonly Job[];
   over: boolean;
   /** 记到了，或者记不上：可以画了。 */
   went: boolean;
-  recorded: boolean;
   /** 画它们的脚本都到了。先等它，再看人忙不忙：等的那一会儿人可能滚起来了。 */
   loaded: Promise<unknown>;
   done: boolean;
@@ -65,8 +66,7 @@ export function createRounds({ starts, busy, clock, run }: { starts: () => Promi
       // `empty`：画得慢，它以为没起来，会自己再记一次。
       if (!round || !said || said.how === 'empty') return;
       if (said.how === 'held') return round.held();
-      round.recorded = said.how === 'go';
-      if (round.done) return void starter.loaded(id);
+      if (round.done) return starter.drop(id);
       if (round.went) return;
       round.went = true;
       void work(id, round);
@@ -83,14 +83,14 @@ export function createRounds({ starts, busy, clock, run }: { starts: () => Promi
       // 让页面先把这一张画出来、听一听人在干什么。
       await sleep(0);
     }
+    await sleep(STEADY_MS);
     if (round.over) return;
     round.done = true;
-    if (round.recorded) starter.loaded(id);
-    else starter.drop(id);
+    starter.drop(id);
   }
   const open = async (jobs: readonly Job[], all: readonly string[], wait: number, held: (id: string) => void): Promise<void> => {
     const id = `round-${(count += 1)}`;
-    const round: Round = { jobs, over: false, went: false, recorded: false, loaded: Promise.resolve(), done: false, held: () => held(id) };
+    const round: Round = { jobs, over: false, went: false, loaded: Promise.resolve(), done: false, held: () => held(id) };
     rounds.set(id, round);
     if (wait > 0) await sleep(wait);
     while (busy() && !round.over) await sleep(BUSY_MS);

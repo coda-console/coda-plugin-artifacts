@@ -22,6 +22,8 @@ import { HAND_SCRIPT, pageKey, wholeKey, withBoot } from './oa/board-core.mjs';
 const VERSION = /^\d{1,15}$/;
 const WHICH = /^(?:\d{1,15}|[0-9a-z]{22})$/;
 const gone = () => new BufferError('not_found', '没有这份网页');
+/** 只记账的，别的页正在画同一份时隔这么久再问，毫秒：图画完马上划掉，不用等到算它卡死的那一刻。 */
+const RETRY_MS = 1000;
 /** 加好编号的整页最多留这么多字节（一份网页最大 8 MB，加上编号还要长一些）。 */
 const STAMPED_BYTES = 32 * 1024 * 1024;
 
@@ -80,7 +82,10 @@ export function createPages({ buffer, state, frames }) {
      * 不带 `file` 的只记账：要跑的在页面自己手里（文档里的图），没有内容可核对，也不给地址，记到了答 { go: true }。
      */
     async start({ file, card, version, ...ask }) {
-      if (file === undefined) return frames.start(ask);
+      if (file === undefined) {
+        const said = await frames.start(ask);
+        return said.wait > RETRY_MS ? { ...said, wait: RETRY_MS } : said;
+      }
       if (version !== undefined && !(Number.isSafeInteger(version) && version > 0)) throw new BufferError('invalid', 'version 应为版本号');
       const page = await read(file, card, version);
       if (page === null || page.key !== ask.key) return { go: false, changed: true };
