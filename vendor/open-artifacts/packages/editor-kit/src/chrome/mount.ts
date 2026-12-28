@@ -1514,7 +1514,7 @@ export const mountChrome: MountChrome = (options) => {
       const show = (on: boolean): void => { hint.hidden = !on; placeHint(); placeToasts(); };
       if (run) node.addEventListener('click', () => { show(false); run(); });
       hint.replaceChildren(node);
-      show(true);
+      show(text !== '');
       win.clearTimeout(timers.hint);
       timers.hint = win.setTimeout(() => { show(false); }, HINT_MS);
     },

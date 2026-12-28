@@ -243,7 +243,7 @@ export interface Chrome {
   went(): void;
   /** iPhone：刚改了东西（左下出撤销，几秒后淡）。撤销、重做取底边里 id 为 `undo`、`redo` 的两颗。 */
   changed(): void;
-  /** 底中一闪的一句（缩放以后的「45% · 看全部」）。 */
+  /** 底中一闪的一句（缩放以后的「45% · 看全部」）。空串：正闪着的收掉。 */
   hint(text: string, run?: () => void): void;
   /**
    * 人在怎么用内容。iPhone 上：`swiped` 手指划过了 8px，四角藏起来；`tapped` 点了一下空处，藏着的一起出来；`hold` 正拖着别处的滑杆。
