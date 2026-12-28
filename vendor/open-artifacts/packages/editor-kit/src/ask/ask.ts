@@ -1,0 +1,156 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 「请助手做」那张卡片背后：说的是谁、写着什么、点过哪些词、交出去。画在 AskCard.tsx，不认识哪一种格式。
+ *
+ * 一张卡片两种大小。`full` 从底边开，说的是手上选中的那样东西，换选就跟着换；`small` 就是「说一句」的留话框（批注的草稿开着就是它开着）。
+ * 写了一半的话都放在批注的草稿里：关掉再开还在，换了说的是谁跟着过去。
+ */
+import { create, type StoreApi, type UseBoundStore } from 'zustand';
+import type { CommentsController } from '../collab/comments.ts';
+import { addTo, dropFrom, type Ask, type Asks } from './table.ts';
+
+/** 说的是谁：词表里的哪一类、叫什么、批注的锚。 */
+export interface AskSubject<A> { kind: string; name: string; anchor: A }
+
+export interface AskHost<A> {
+  comments: CommentsController<A>;
+  table: Asks;
+  /** 整份作品叫什么。 */
+  whole: string;
+  /** 手上选中的是谁；没选就是整份。 */
+  now(): AskSubject<A>;
+  /** 一个锚说的是谁。 */
+  of(anchor: A): AskSubject<A>;
+  /** 选中那个锚说的；整份的就是放下手上的。 */
+  select(anchor: A): void;
+  /** 让人圈一块。圈到了、不圈了都叫 `back`。 */
+  circle?(): void;
+}
+
+export type AskSize = 'full' | 'small';
+
+export interface AskState<A> {
+  /** 底边那张开着，说的是谁。 */
+  full: AskSubject<A> | null;
+  /** 去圈一块了，卡片先收着。 */
+  away: { size: AskSize; anchor: A } | null;
+  /** 哪些词是点出来的（自己打的不算），按锚。 */
+  pressed: Readonly<Record<string, readonly string[]>>;
+}
+
+/** 那句话认出来是什么：点亮的词、点出来却用不上的、去掉它们以后交出去的字。 */
+export interface AskReading { lit: Ask[]; off: Ask[]; body: string }
+
+export interface AskDesk<A> {
+  readonly store: UseBoundStore<StoreApi<AskState<A>>>;
+  readonly host: AskHost<A>;
+  read(text: string, subject: AskSubject<A>): AskReading;
+  open(): void;
+  close(): void;
+  toggle(): void;
+  /** 点一个词：写进那句话，再点拿掉；互相矛盾的换掉。`typed` 是正打着、拿来找它的那一小截。 */
+  press(word: Ask, subject: AskSubject<A>, typed?: string): void;
+  /** 手上选中的变了：底边那张跟着换。 */
+  follow(): void;
+  /** 小号开着时在画面上点了另一样。没开着是 `false`。 */
+  turn(anchor: A): boolean;
+  circle(size: AskSize): void;
+  /** 圈完了。`found`：手上圈着一块；没圈到的回到原来说的那样。 */
+  back(found: boolean): void;
+  submit(size: AskSize, subject: AskSubject<A>, text: string, how: { send: boolean; to?: readonly string[] }): void;
+}
+
+export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
+  const { comments, table } = host;
+  const talk = comments.store;
+  const store = create<AskState<A>>()(() => ({ full: null, away: null, pressed: {} }));
+  const keyOf = (anchor: A): string => comments.adapter.serialize(anchor);
+  const textAt = (anchor: A): string => talk.getState().drafts[comments.wordsIndex(talk.getState(), anchor)]?.text ?? '';
+  const pressedAt = (anchor: A): readonly string[] => store.getState().pressed[keyOf(anchor)] ?? [];
+  const setPressed = (anchor: A, words: readonly string[]): void => {
+    const { [keyOf(anchor)]: _, ...rest } = store.getState().pressed;
+    store.setState({ pressed: words.length > 0 ? { ...rest, [keyOf(anchor)]: words } : rest });
+  };
+  /** 话和点过的词都带过去。那边本来有话的接在后面，一个字不丢。 */
+  function carry(from: A, to: A): void {
+    if (keyOf(from) === keyOf(to)) return;
+    const [text, there, pressed] = [textAt(from), textAt(to), pressedAt(from)];
+    if (text === '') return;
+    talk.getState().writeDraft(from, '');
+    talk.getState().writeDraft(to, there ? `${there}\n${text}` : text);
+    setPressed(from, []);
+    setPressed(to, [...new Set([...pressedAt(to), ...pressed])]);
+  }
+  function read(text: string, { kind, anchor }: AskSubject<A>): AskReading {
+    const lit = table.wordsIn(text);
+    const pressed = pressedAt(anchor);
+    const off = lit.filter((one) => !one.on.includes(kind) && pressed.includes(one.id));
+    return { lit, off, body: off.reduce((left, one) => dropFrom(left, one.say), text).trim() };
+  }
+  const close = (): void => {
+    if (store.getState().full) store.setState({ full: null });
+  };
+
+  const desk: AskDesk<A> = {
+    store, host, read, close,
+    open() {
+      const { draft, setActive } = talk.getState();
+      if (draft !== null) host.select(draft); // 小号换成大的，说的还是那一样
+      setActive(null);
+      store.setState({ full: host.now(), away: null });
+    },
+    toggle: () => (store.getState().full ? close() : desk.open()),
+    press(word, { anchor }, typed = '') {
+      const text = textAt(anchor);
+      const lit = table.wordsIn(text);
+      if (lit.some(({ id }) => id === word.id)) return talk.getState().writeDraft(anchor, dropFrom(text, word.say));
+      // 打的这一小截就是在找它：换成它的说法。
+      let next = typed && word.about.includes(typed) && text.endsWith(typed) ? text.slice(0, -typed.length) : text;
+      if (word.one !== undefined) for (const other of lit) if (other.row === word.row && other.one === word.one) next = dropFrom(next, other.say);
+      talk.getState().writeDraft(anchor, addTo(next, word.say));
+      setPressed(anchor, [...new Set([...pressedAt(anchor), word.id])]);
+    },
+    follow() {
+      const { full } = store.getState();
+      if (!full) return;
+      const now = host.now();
+      if (keyOf(now.anchor) === keyOf(full.anchor) && now.name === full.name && now.kind === full.kind) return;
+      carry(full.anchor, now.anchor);
+      store.setState({ full: now });
+    },
+    turn(anchor) {
+      const { draft, draftMark, resizeDraft } = talk.getState();
+      if (draft === null || draftMark !== null || comments.isWholeAnchor(draft)) return false;
+      const pressed = pressedAt(draft);
+      setPressed(draft, []);
+      resizeDraft(anchor);
+      setPressed(anchor, [...new Set([...pressedAt(anchor), ...pressed])]);
+      return true;
+    },
+    circle(size) {
+      const { draft, setDraft } = talk.getState();
+      const anchor = size === 'full' ? store.getState().full?.anchor : draft;
+      if (anchor === undefined || anchor === null) return;
+      store.setState({ away: { size, anchor }, full: null });
+      if (size === 'small') setDraft(null);
+      host.circle?.();
+    },
+    back(found) {
+      const { away } = store.getState();
+      if (!away) return;
+      if (!found) host.select(away.anchor);
+      const now = found || away.size === 'full' ? host.now() : host.of(away.anchor);
+      carry(away.anchor, now.anchor);
+      store.setState({ away: null, full: away.size === 'full' ? now : null });
+      if (away.size === 'small') talk.getState().setDraft(now.anchor);
+    },
+    submit(_size, subject, text, { send, to }) {
+      const { body } = read(text, subject);
+      if (body === '') return;
+      void comments.create(subject.anchor, body, { send, ...(to ? { to } : {}), open: false }).then((saved) => {
+        if (saved) close();
+      });
+    },
+  };
+  return desk;
+}

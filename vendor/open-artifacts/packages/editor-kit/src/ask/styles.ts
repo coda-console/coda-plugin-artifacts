@@ -1,0 +1,52 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/** 「请助手做」那张卡片的样式。画在批注那一层的影子树里，用它的颜色；跟着卡片走，别的编辑器不带。 */
+export const ASK_CSS = `
+.ask{display:flex;flex-direction:column;box-sizing:border-box;width:428px;max-width:100%;max-height:var(--ca-near-room,340px);padding:8px 12px 12px;color:var(--cds-text-primary);font:13px/20px var(--cds-font-sans);-webkit-user-select:none;user-select:none}
+.ask *{box-sizing:border-box}
+.ask[data-size=small]{width:320px}
+.ask button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.ask button>*{pointer-events:none}
+.ask button:focus-visible{outline:2px solid var(--cds-fill-accent);outline-offset:1px}
+.ask-head{display:flex;align-items:center;gap:2px;flex:none;min-width:0;min-height:28px;margin-right:-6px}
+.ask-head>span{flex:none;margin-right:6px;color:var(--cds-text-muted)}
+.ask-head>b{min-width:0;overflow:hidden;font-weight:600;text-overflow:ellipsis;white-space:nowrap}
+.ask-head>i{flex:1}
+.ask .ask-link{flex:none;height:28px;padding:0 6px;border:0;border-radius:7px;background:none;color:var(--cds-text-accent)}
+.ask-shut{display:flex;flex:none;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:7px;background:none}
+.ask-shut svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.6}
+.ask-big{display:flex;flex:none;gap:6px;padding:2px 0 8px}
+.ask .ask-big button{flex:1 1 auto;height:30px;padding:0 10px;border:0;border-radius:8px;background:var(--cds-tint-accent);color:var(--cds-text-accent);font-weight:600;white-space:nowrap}
+.ask-list{flex:0 1 auto;min-height:0;margin:0 -4px;padding:0 4px 8px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.ask-list[data-more]{-webkit-mask-image:linear-gradient(#000 calc(100% - 30px),transparent);mask-image:linear-gradient(#000 calc(100% - 30px),transparent)}
+.ask-row{display:flex;align-items:flex-start;min-height:28px}
+.ask-row>span{flex:none;width:44px;padding-top:4px;color:var(--cds-text-muted);cursor:default}
+.ask-row>div{display:flex;flex:1;flex-wrap:wrap;gap:0 6px;min-width:0}
+.ask-word{height:28px;padding:0;border:0;background:none;white-space:nowrap}
+.ask-word>span{display:block;height:24px;padding:0 9px;border-radius:7px;background:var(--cds-fill-control);line-height:24px}
+.ask-word[data-pick]>span{background:none;box-shadow:inset 0 0 0 1px var(--cds-border-strong)}
+.ask-word[aria-pressed=true]>span{background:var(--cds-fill-accent);box-shadow:none;color:var(--cds-on-accent)}
+.ask-line{display:flex;flex:none;gap:6px;min-height:34px;padding:0 0 6px;overflow:hidden}
+.ask-write{flex:none}
+.ask .ask-write [data-cds=CommentComposer]{padding:6px 10px;border:0;border-radius:9px;background:var(--cds-fill-field);box-shadow:inset 0 0 0 1px var(--cds-border-strong)}
+.ask .ask-write [data-cds-part=footer]{padding-top:0}
+.ask .ask-write textarea{max-height:60px}
+.ask[data-dim] .ask-write textarea{-webkit-text-fill-color:transparent;caret-color:var(--cds-text-primary)}
+.ask-dim{position:absolute;inset:0;overflow:hidden;pointer-events:none}
+.ask-dim>div{color:var(--cds-text-primary);overflow-wrap:break-word;white-space:pre-wrap}
+.ask-dim s{color:color-mix(in srgb,var(--cds-text-primary) 36%,transparent);text-decoration:none}
+.ask-note{flex:none;margin:6px 0 0;color:var(--cds-text-muted);font-size:12px;line-height:18px}
+@media (hover:hover){.ask-link:hover,.ask-shut:hover{background:var(--cds-fill-ghost-hover)}.ask-word:hover>span{filter:brightness(.95)}.ask-big button:hover{filter:brightness(.96)}}
+.ask[data-touch]{width:100%;padding:4px 16px 8px;font-size:15px;line-height:21px}
+.ask[data-touch] .ask-head{min-height:44px;margin-right:-12px}
+.ask[data-touch] .ask-link{height:44px;padding:0 8px}
+.ask[data-touch] .ask-shut{width:44px;height:44px}
+.ask[data-touch] .ask-big{gap:8px;padding:0 0 4px}
+.ask[data-touch] .ask-big button{height:44px;padding:0 6px}
+.ask[data-touch] .ask-row{min-height:44px}
+.ask[data-touch] .ask-row>span{width:50px;padding-top:11px}
+.ask[data-touch] .ask-word{min-width:44px;height:44px}
+.ask[data-touch] .ask-word>span{height:34px;border-radius:9px;line-height:34px}
+.ask[data-touch] .ask-line{min-height:46px;margin:0 -16px;padding:0 0 2px 16px;overflow-x:auto;scrollbar-width:none}
+.ask[data-touch] .ask-note{font-size:13px}
+.ask[data-touch] .ask-write [data-cds=CommentComposer]{padding:4px 6px 0 12px}
+`;

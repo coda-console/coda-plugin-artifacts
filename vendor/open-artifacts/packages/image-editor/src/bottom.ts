@@ -21,10 +21,12 @@ export interface BottomHost {
   /** 放图：让人挑一张。 */
   pick(): void;
   typing: Typing;
+  /** 「请助手做」那张卡片：开着没有，开、收。 */
+  ask: { on(): boolean; toggle(): void };
 }
 
 /** 回答「再看一遍」。 */
-export function connectBottom({ chrome, desk, content, layers, pick, typing }: BottomHost): () => void {
+export function connectBottom({ chrome, desk, content, layers, pick, typing, ask }: BottomHost): () => void {
   const { camera, touch } = desk;
   let given = '';
   const act = (id: string, label: string, icon: Icon, run: () => void, more: Partial<Act> = {}): Act => ({ kind: 'act', id, label, icon, run, ...more });
@@ -37,7 +39,7 @@ export function connectBottom({ chrome, desk, content, layers, pick, typing }: B
     const { tool } = desk.hand.get();
     const { undo: undoable, redo: redoable } = desk.steps();
     const [may, on, big] = [desk.mayEdit(), chrome.state.get().block === 'layers', !touch && content.clientWidth >= ROOMY];
-    const now = JSON.stringify([may, on, big, tool, undoable, redoable, typing.on()]);
+    const now = JSON.stringify([may, on, big, tool, undoable, redoable, typing.on(), ask.on()]);
     if (now === given) return;
     given = now;
 
@@ -49,13 +51,12 @@ export function connectBottom({ chrome, desk, content, layers, pick, typing }: B
       if (touch) chrome.close();
       else chrome.hint(HOW[what]);
     };
-    // 请助手做：位置先摆上，做什么随后接。
     const own: BarItem[] = may ? [
       act('add-text', '加字', 'text', take('text'), { tool: true, on: tool === 'text', goto: true }),
       act('add-image', '放图', 'image', pick, { goto: true }),
       act('area', '圈一块', LASSO, take('area'), { tool: true, on: tool === 'area', goto: true, text: big }),
       list,
-      act('ask', '请助手做', HELPER, () => {}, { goto: true, text: big }),
+      act('ask', '请助手做', HELPER, ask.toggle, { on: ask.on(), text: big }),
     ] : [list];
     const back: BarItem[] = may ? [
       act('undo', '撤销', 'undo', desk.undo, { keys: '⌘Z', disabled: !undoable }),

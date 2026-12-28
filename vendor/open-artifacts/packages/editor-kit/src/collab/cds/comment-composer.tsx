@@ -8,7 +8,7 @@
  *
  * With `mentions`, `@` opens a list of whom the comment can name (see ../mentions/mention-list.tsx).
  */
-import { useContext, useRef, type KeyboardEvent, type MouseEvent, type Ref } from 'react';
+import { useContext, useRef, type KeyboardEvent, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { Button, cn, mergeRefs, panelClass, panelVars, PlainEditor, useCdsRoot } from './cds.tsx';
 import { COMMENT_TEXT_BYTES } from '../comments.ts';
 import { AGENT_KEY } from '../mentions.ts';
@@ -55,6 +55,10 @@ export interface CommentComposerProps {
   textareaRef?: Ref<HTMLTextAreaElement>;
   /** Who `@` can name; without it `@` is plain text. */
   mentions?: MentionsSpec;
+  /** Coda Artifacts: the words cannot go as they are (the arrow and Enter do nothing). */
+  blocked?: boolean;
+  /** Coda Artifacts: drawn over the words. */
+  overlay?: ReactNode;
 }
 
 export function CommentComposer({
@@ -72,6 +76,8 @@ export function CommentComposer({
   label = '批注',
   textareaRef,
   mentions,
+  blocked = false,
+  overlay,
 }: CommentComposerProps) {
   const { dark } = useCdsRoot();
   const inReplyField = useContext(ReplyFieldContext);
@@ -93,7 +99,7 @@ export function CommentComposer({
   const grid = useRef<HTMLDivElement>(null);
 
   const submit = (send: boolean) => {
-    if (busy || empty) return;
+    if (busy || empty || blocked) return;
     give(value.trim(), send);
   };
 
@@ -127,7 +133,7 @@ export function CommentComposer({
       icon="ArrowUp"
       aria-label={agent ? `发给${agent.name}` : '发送'}
       shortcut="enter"
-      disabled={empty && !busy}
+      disabled={(empty || blocked) && !busy}
       busy={busy}
       onMouseDown={event => event.preventDefault()}
       onClick={() => {
@@ -162,6 +168,7 @@ export function CommentComposer({
         />
       </div>
       <MentionMarks value={value} names={field.names} field={editor} />
+      {overlay}
       {field.parts}
     </div>
   );
@@ -207,7 +214,7 @@ export function CommentComposer({
               {agent.line}
             </span>
             {only ? null : (
-              <Button variant="ghost" data-cds-part="keep" data-size="sm" disabled={empty || busy} onMouseDown={event => event.preventDefault()} onClick={() => submit(false)}>
+              <Button variant="ghost" data-cds-part="keep" data-size="sm" disabled={empty || busy || blocked} onMouseDown={event => event.preventDefault()} onClick={() => submit(false)}>
                 先记下
               </Button>
             )}

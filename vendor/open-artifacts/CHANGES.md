@@ -22,6 +22,10 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/chrome/{mount,place,styles}.ts` | 照上面的摆和收；提示条、底中那句话让开它。 |
 | `editor-kit/src/collab/NearCard.tsx` | 把这三样递给外框；`docked` 停在底边那条上面。 |
 | `editor-kit/src/chrome/README.md` | 写明这三样。 |
+| `editor-kit/src/ask/{ask,AskCard,styles,react}`（新增） | 卡片背后和画出来的那一半，两种大小一个组件，不认识图片。从 `editor-kit/ask/react` 引，只有引它的编辑器多取。 |
+| `editor-kit/src/collab/CommentViews.tsx` | `CommentPins` 的 `composer`：编辑器自己画留话框，那张卡片点画面不收；`CommentComposer` 的 `card`：做成一张大卡片里的一块。不给就和以前一样。 |
+| `editor-kit/src/collab/cds/comment-composer.tsx` | `blocked`（这样的话交不出去）、`overlay`（盖在字上面画的）。 |
+| `image-editor/src/ask.ts`（新增）、`main.ts`、`bottom.ts`、`hands.ts`、`remarks.ts`、`RemarksView.tsx` | 底边那颗点得开；手上选中的是谁、圈一块、画面让到卡片上面。 |
 
 ## 2026-12-28：图片编辑器，外框补四处
 

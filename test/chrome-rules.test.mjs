@@ -357,7 +357,7 @@ test('一直开着的卡片：没有东西可贴的停底边上面，让开说�
   const area = { x: 8, y: 44, w: 984, h: 640 };
   const size = { width: 428, height: 340 };
   const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + size.width && a.y < b.y + b.h && b.y < a.y + size.height;
-  assert.deepEqual(placeStay(null, size, area, [], 8), { x: 286, y: 344, spot: 'middle' });
+  assert.deepEqual(placeStay(null, size, area, [], 8), { x: 286, y: 340, spot: 'middle' });
   const title = { x: 420, y: 560, w: 160, h: 60 };
   const clear = placeStay(null, size, area, [title], 8);
   assert.equal(hit(clear, title), false);
@@ -384,7 +384,7 @@ test('一直开着的卡片：没有东西可贴的停底边上面，让开说�
     assert.ok(one.x >= area.x && one.x + s.width <= area.x + area.w && one.y >= area.y && one.y + s.height <= area.y + area.h);
     const over = (spot) => [...(at ? [at] : []), ...keep].some((r) => spot.x < r.x + r.w && r.x < spot.x + s.width && spot.y < r.y + r.h && r.y < spot.y + s.height);
     if (!at && over(one)) {
-      const low = area.y + area.h - s.height;
+      const low = area.y + area.h - s.height - 4;
       for (const x of [area.x, area.x + (area.w - s.width) / 2, area.x + area.w - s.width]) assert.ok(over({ x, y: low }), JSON.stringify([s, keep, one]));
     }
     assert.equal(placeStay(at, s, area, keep, 8, one.spot).spot, one.spot);

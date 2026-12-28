@@ -14,6 +14,7 @@ import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LayersCapability, LinksCapability, ProposalsCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
+import { createPictureAsk, type PictureAsk } from './ask.ts';
 import { connectBottom } from './bottom.ts';
 import { createCamera } from './camera.ts';
 import { createDesk } from './desk.ts';
@@ -67,8 +68,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   const room = (): { w: number; h: number; top: number; bottom: number; side: number } => {
     const { top, bottom } = chrome.layout.get().covered;
-    return { w: content.clientWidth, h: content.clientHeight, top, bottom, side: touch ? 0 : SIDE };
+    return { w: content.clientWidth, h: content.clientHeight, top, bottom: Math.max(bottom, ask?.covers() ?? 0), side: touch ? 0 : SIDE };
   };
+  let ask: PictureAsk | null = null;
   const keeps = touch ? KEEPS.touch : KEEPS.mouse;
   const pieces = createPieces({
     layers, budget: keeps.pixels,
@@ -87,6 +89,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const fonts = createFonts(layers, () => later(false));
   const typing = createTyping({ desk, content, before: over, stage: picture, pieces, fonts, changed: () => show(), again: () => later(false) });
   const remarks = createRemarks({ scope, desk, caps, openPanel: (id) => tune?.open(id), preview: (n) => versions?.open(n), notify: (message) => void toast.add(message) });
+  const asking = ask = createPictureAsk({ desk, chrome, content, remarks, typing: typing.on });
   const LEVEL = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
   let versions: Versions | null = null;
   let tune: Tune | null = null;
@@ -119,7 +122,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const { x, y, width: w, height: h } = pin.getBoundingClientRect();
     return { x, y, w, h };
   });
-  const redraw = [connectBottom({ chrome, desk, content, layers: block.toggle, pick: placing.pick, typing }), block.draw, connectSelection({ chrome, desk, content, pins, say: remarks.say, typing: typing.on, panel: (layer) => tune?.about(layer) ?? null, tune: (id) => tune?.open(id), props: block.props, propsShown: block.propsShown, tone, spot }), connectStatus(chrome, layers, caps.links)];
+  const redraw = [connectBottom({ chrome, desk, content, layers: block.toggle, pick: placing.pick, typing, ask: { on: () => asking.store.getState().full !== null, toggle: asking.toggle } }), block.draw, connectSelection({ chrome, desk, content, pins, say: remarks.say, typing: typing.on, panel: (layer) => tune?.about(layer) ?? null, tune: (id) => tune?.open(id), props: block.props, propsShown: block.propsShown, tone, spot }), connectStatus(chrome, layers, caps.links)];
   const outline = createOutline(over.querySelector('svg')!, desk, remarks.talking, typing.box, () => [
     { ids: versions?.differs() ?? [], look: 'im-differs' }, { ids: tune?.panels.lit() ?? [], look: 'im-lit' }, { ids: versions?.viewing() ? [] : [...fresh.keys()], look: 'im-fresh' },
   ]);
@@ -142,6 +145,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       stage.hidden = wrong !== null;
       if (blank.textContent !== wrong) blank.textContent = wrong;
       focus?.moved();
+      asking.tick();
       if (whole) for (const draw of redraw) draw();
       else chrome.moved();
       whole = false;
@@ -153,6 +157,15 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     const { x, y, zoom } = camera.get();
     return { x: around.x + left * zoom + x, y: around.y + top * zoom + y, w: (right - left) * zoom, h: (bottom - top) * zoom };
   };
+  /** 「请助手做」的卡片要让开的：说的那样东西、看得见的标记。 */
+  function avoid(): { x: number; y: number; w: number; h: number }[] {
+    const { picked, area } = desk.hand.get();
+    const paper = desk.paper();
+    const box = area ? boundsOf(area) : picked ? sight.box(desk.docs(), picked.id) : null;
+    // 描边和四个角露在外面一点，也别压着。
+    const around = ({ x, y, w, h }: ReturnType<typeof onPage>): ReturnType<typeof onPage> => ({ x: x - 8, y: y - 8, w: w + 16, h: h + 16 });
+    return [...(box ? [around(onPage(box))] : paper ? [onPage([0, 0, paper.w, paper.h])] : []), ...pins()];
+  }
   /** 助手刚改过的几层，描着亮一下。 */
   const fresh = new Map<string, ReturnType<typeof setTimeout>>();
   const flash = (ids: readonly string[]): void => {
@@ -222,8 +235,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     desk.onChange(show),
     camera.subscribe(() => later(false)),
     remarks.talk.subscribe(() => later(true)),
+    asking.store.subscribe(() => later(true)),
     connectTalk(halves.talk, remarks.talk),
-    connectHands({ desk, chrome, content, stage, typing, dismiss: () => remarks.dismiss() || (focus?.dismiss() ?? false), leave: () => versions?.leave() ?? false }),
+    connectHands({ desk, chrome, content, stage, typing, turn: asking.turnTo, dismiss: () => remarks.dismiss() || (focus?.dismiss() ?? false), leave: () => versions?.leave() ?? false }),
     chrome.state.subscribe(() => later(true)),
     chrome.layout.subscribe((layout) => {
       const now = JSON.stringify([layout.covered.top, layout.covered.bottom, layout.wide]);
@@ -231,7 +245,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       covered = now;
       later(true);
     }),
-    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, trying: () => tune?.panels.trying() != null, room })),
+    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, chrome, ask: asking, avoid, pins, trying: () => tune?.panels.trying() != null, room })),
     layers.onChange(({ agent }) => {
       if (agent) flash(agent.filter((path) => path.startsWith('layers/')).map((path) => path.slice(7)));
     }),
@@ -245,7 +259,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   seen.observe(content);
   const trace = (window as unknown as { __codaArtifacts?: { desk?: unknown } }).__codaArtifacts;
-  if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks, typing, versions, tune }; // 测试台用
+  if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks, typing, versions, tune, ask }; // 测试台用
   show();
   return () => {
     cancelAnimationFrame(frame);

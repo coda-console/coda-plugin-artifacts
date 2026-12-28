@@ -22,6 +22,7 @@ import { exifOf, look as decode, webpOf, withParts } from '../test/support/image
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { openTunePanel } from './chrome-steps.mjs';
+import { askSteps } from './image-steps-ask.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -534,7 +535,7 @@ const STEPS = [
     },
   },
   {
-    id: 'bottom', title: '底边一排：次序，窄了怎么收，一颗都不少、不溢出；「请助手做」还没接，点了没有反应、不出错',
+    id: 'bottom', title: '底边一排：次序，窄了怎么收，一颗都不少、不溢出',
     async run() {
       const { name } = await layered();
       await visit(name);
@@ -545,9 +546,6 @@ const STEPS = [
         await shot('加号');
         assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'layers', 'ask', 'undo', 'redo', 'fit']);
       } else assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'layers', 'ask', 'undo', 'redo', 'out', 'fit', 'in']);
-      const before = await docs();
-      await bar('ask');
-      assert.deepEqual(await docs(), before);
       if (IOS || WEBKIT) return;
       if (await has('.im-layers')) await bar('layers');
       const seen = [];
@@ -1635,6 +1633,10 @@ const STEPS = [
       return `「${seen[0]}」，名字留 ${Math.round(name2)} 点`;
     },
   },
+  ...askSteps({
+    IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
+    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored,
+  }),
 ];
 
 /* ---- 跑 ---- */

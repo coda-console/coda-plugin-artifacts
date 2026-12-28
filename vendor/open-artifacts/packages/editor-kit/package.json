@@ -21,6 +21,7 @@
     "./frame/start": "./src/frame/start.ts",
     "./face": "./src/face/index.ts",
     "./ask": "./src/ask/index.ts",
+    "./ask/react": "./src/ask/react.ts",
     "./focus": "./src/focus/index.ts",
     "./frame/inside": "./src/frame/inside-talk.ts",
     "./frame/uses": "./src/frame/inside-uses.ts",

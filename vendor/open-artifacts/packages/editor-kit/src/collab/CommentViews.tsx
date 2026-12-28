@@ -25,6 +25,7 @@ import { EdgePiles, edgePiles, stackPins } from './cds/edge-piles.tsx';
 import { CommentsLayer, InLayer } from './cds/layer.tsx';
 import { useNearChrome } from './list-host.ts';
 import { NearCard, type NearSpot } from './NearCard.tsx';
+import type { Rect } from '../chrome/index.ts';
 import { commentMarkdown } from './cds/markdown.tsx';
 import { commentTime } from './cds/time.ts';
 import { openMessageCount, queuedNote, type CommentsController, type Draft } from './comments.ts';
@@ -583,6 +584,11 @@ export interface CommentPinsProps<A> {
   obstacles?(): (box: Box) => boolean;
   /** False while the view is still being set up: the pins keep no side from it. */
   settled?: boolean;
+  /**
+   * Coda Artifacts: draws the box a new comment is written in, instead of the plain one (`null`: the plain one). Its card
+   * stays while the person picks other things; `avoid`: what it keeps clear of.
+   */
+  composer?: { draw(anchor: A): ReactNode; tall: number; avoid(): readonly Rect[] };
 }
 
 
@@ -602,7 +608,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -735,6 +741,8 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
     return { left: box.left, top: box.top, width: PIN, height: PIN };
   };
 
+  const drawn = draft !== null && focus && !focus.thread ? composer?.draw(draft) : undefined;
+
   return (
     <>
       {lit ? (
@@ -849,8 +857,8 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
           <>
             <PinButton pin={boxOf(focus.key, focus.screen, focus.beside)} draft screenTransform={screenTransform} label="新批注" avatar={<Avatar name={comments.viewerName()} size="sm" />} />
             {chrome ? (
-              <NearCard chrome={chrome} at={spotAt(focus.key, focus.screen, focus.beside)} about={`${focus.world.x},${focus.world.y}`} onClose={() => comments.store.getState().setDraft(null)} reveal={lift}>
-                {() => <CommentComposer comments={comments} agent={agent} anchor={draft} />}
+              <NearCard chrome={chrome} at={spotAt(focus.key, focus.screen, focus.beside)} about={`${focus.world.x},${focus.world.y}`} onClose={() => comments.store.getState().setDraft(null)} reveal={lift} {...(drawn ? { stays: true, tall: composer!.tall, avoid: composer!.avoid } : {})}>
+                {() => drawn ?? <CommentComposer comments={comments} agent={agent} anchor={draft} />}
               </NearCard>
             ) : (
               <CommentPopover pin={boxOf(focus.key, focus.screen, focus.beside)} viewport={cardViewport} onEscape={() => comments.store.getState().setDraft(null)}>
@@ -1329,6 +1337,11 @@ export interface CommentComposerProps<A> {
    * use, it takes the focus only when asked for, and a saved comment does not open its card.
    */
   standing?: boolean;
+  /**
+   * Coda Artifacts: the box is part of a larger card, which says itself what the words are on and sends them. `rests`: it
+   * takes no focus of its own; `blocked`: nothing to send; `overlay`: drawn over the words.
+   */
+  card?: { field: RefObject<HTMLTextAreaElement | null>; rests: boolean; blocked: boolean; overlay: ReactNode; submit(text: string, how: { send: boolean; to: string[] }): void };
 }
 
 export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
@@ -1339,23 +1352,25 @@ export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
   );
 }
 
-function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false }: CommentComposerProps<A>): ReactNode {
+function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false, card }: CommentComposerProps<A>): ReactNode {
   const text = comments.store((s) => s.drafts[comments.wordsIndex(s, anchor)]?.text ?? '');
   const busy = comments.store((s) => s.writing.includes('new'));
   const recipients = comments.store((s) => s.recipients);
   const asked = comments.store((s) => s.draft !== null && comments.isWholeAnchor(s.draft));
-  const field = useRef<HTMLTextAreaElement>(null);
+  const own = useRef<HTMLTextAreaElement>(null);
+  const field = card?.field ?? own;
+  const rests = standing || card?.rests;
   const sendable = comments.canSendToAgent() && agent.available;
   const mentions = useMentionsSpec(comments, agent, sendable);
   const spot = comments.adapter.serialize(anchor);
   // Coda Artifacts: 这一句回的是画面上助手的话：那句话写在上面，只能交给说它的会话。
   const mark = comments.store((s) => comments.markOf(s, anchor));
   useLayoutEffect(() => {
-    if (!standing) return holdComposer(field.current);
-  }, [standing]);
+    if (!rests) return holdComposer(field.current);
+  }, [rests]);
   useEffect(() => {
     const box = field.current;
-    if (!box || (standing && !asked)) return;
+    if (!box || card?.rests || (standing && !asked)) return;
     box.focus({ preventScroll: true });
     // 上次写到一半的接着写：光标在最后，不在最前面。
     box.setSelectionRange(box.value.length, box.value.length);
@@ -1364,7 +1379,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
   return (
     <CdsComposer
       textareaRef={field}
-      context={mark?.say ? `「${mark.say}」` : standing || comments.isWholeAnchor(anchor) ? undefined : comments.labelOf(anchor)}
+      context={mark?.say ? `「${mark.say}」` : standing || card || comments.isWholeAnchor(anchor) ? undefined : comments.labelOf(anchor)}
       only={mark !== null}
       placeholder={placeholder}
       label={placeholder === '说一句' ? '批注' : placeholder}
@@ -1375,8 +1390,11 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
       agent={sendable ? { name: agent.name, ...(mark ? { line: '回给说这句话的会话' } : standing ? {} : { line: sendingTo(recipients) }) } : undefined}
       mentions={mentions}
       busy={busy}
+      blocked={card?.blocked}
+      overlay={card?.overlay}
       onSubmit={(body, how) => {
         if (busy) return;
+        if (card) return card.submit(body, { ...how, send: sendable && how.send });
         void comments.create(anchor, body, { send: sendable && (how.send || mark !== null), to: how.to, ...(standing ? { open: false } : {}) });
       }}
       onCancel={cancel}

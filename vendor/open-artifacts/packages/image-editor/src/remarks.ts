@@ -46,6 +46,10 @@ export interface Remarks {
   /** 位置说的是哪一层。 */
   layerOf(anchor: string): string | null;
   toPaper(layer: string, p: Point): Point | null;
+  /** 位置说的那一点此刻在画布上的哪儿；没说是哪一点的没有。 */
+  spotOn(anchor: string): Point | null;
+  /** 这一处写了一半的话正在「请助手做」里开着：不算一颗草稿标记。`null` 是没有了。 */
+  hold(anchor: string | null): void;
   stop(): void;
 }
 
@@ -214,10 +218,11 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
   const tell = (): void => {
     for (const watcher of [...watchers]) watcher();
   };
+  let held: string | null = null;
   const marked = (): boolean => {
     const { threads, showResolved, drafts, draft } = store.getState();
     return threads.some((one) => one.messages.length > 0 && (one.status === 'open' || showResolved) && !comments.isWhole(one))
-      || drafts.some((one) => !comments.isWholeAnchor(one.anchor) && !(draft !== null && comments.draftIndex([one], draft) === 0));
+      || drafts.some((one) => !comments.isWholeAnchor(one.anchor) && one.anchor !== held && !(draft !== null && comments.draftIndex([one], draft) === 0));
   };
   const talk: TalkDesk = {
     state() {
@@ -268,6 +273,16 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
     toPaper(id, p) {
       const layer = desk.layer(id);
       return layer && doc.apply(mapOf(layer), p);
+    },
+    hold(anchor) {
+      if (anchor === held) return;
+      held = anchor;
+      tell();
+    },
+    spotOn(anchor) {
+      const place = parse(anchor);
+      const layer = place?.p ? desk.layer(place.layer) : null;
+      return layer && doc.apply(mapOf(layer), place!.p!);
     },
     about(anchor) {
       const place = parse(anchor);

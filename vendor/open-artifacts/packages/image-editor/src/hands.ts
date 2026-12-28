@@ -30,13 +30,15 @@ export interface HandsHost {
   /** 接手指的那一层。 */
   stage: HTMLElement;
   typing: Typing;
+  /** 写着「说一句」时点了另一样：改说它。没在写是 `false`。 */
+  turn(layer: string, p: Point): boolean;
   /** 说着的那条收掉。没有可收的是 `false`。 */
   dismiss(): boolean;
   /** 看着旧版本：回到现在。没在看是 `false`。 */
   leave(): boolean;
 }
 
-export function connectHands({ desk, chrome, content, stage, typing: words, dismiss, leave }: HandsHost): () => void {
+export function connectHands({ desk, chrome, content, stage, typing: words, turn, dismiss, leave }: HandsHost): () => void {
   const { camera, hand, touch } = desk;
   const win = content.ownerDocument.defaultView!;
   const local = (event: { clientX: number; clientY: number }): Point => {
@@ -118,6 +120,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, dism
     const p = toPaper(event);
     const [top] = desk.under(p);
     const { away } = chrome.state.get();
+    if (top !== undefined && !away && turn(top, p)) return;
     dismiss();
     // 控件藏着时点到原图也算点空处：这一下只叫控件回来，要选再点一次。
     if (top === undefined || (away && desk.layer(top)?.kind === 'photo')) {

@@ -1,7 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 批注画出来的部分：画面上的图钉、贴着出的线程和留话框、全部批注。都是 editor-kit 的，和白板同一套。 */
+import { ASK_TALL, AskCard, AskCorner } from '@openartifactsai/editor-kit/ask/react';
+import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import { AllComments, CommentPins } from '@openartifactsai/editor-kit/react';
 import { useSyncExternalStore, type ReactNode } from 'react';
+import type { PictureAsk } from './ask.ts';
 import type { Desk } from './desk.ts';
 import { WHOLE, type Remarks } from './remarks.ts';
 import { boundsOf, type Bounds } from './sight.ts';
@@ -17,22 +20,32 @@ export interface RemarksViewProps {
   frames: Watched<{ n: number }>;
   /** 面板的效果正画着。 */
   trying(): boolean;
+  chrome: Chrome;
+  ask: PictureAsk;
+  /** 卡片要让开的：手上选中的、看得见的标记，页面上的。 */
+  avoid(): readonly Rect[];
+  pins(): readonly Rect[];
   room(): { w: number; h: number; top: number; bottom: number };
 }
 
-export function RemarksView({ remarks, desk, frames, trying, room }: RemarksViewProps): ReactNode {
+export function RemarksView({ remarks, desk, frames, trying, chrome, ask, avoid, pins, room }: RemarksViewProps): ReactNode {
+  const { comments } = remarks;
   const { n } = useWatched(frames);
   const { hidden, agent } = useWatched(remarks.state);
   const { x, y, zoom } = desk.camera.get();
   const { w, h, top, bottom } = room();
+  const { full, away } = ask.store();
+  const { touch } = desk;
+  /** 底边那张正说着它：写了一半的话在卡片里，不另画一颗。 */
+  const writing = full?.anchor ?? away?.anchor;
   return (
     <>
       <CommentPins
-        comments={remarks.comments}
+        comments={comments}
         camera={{ x, y, zoom }}
         viewport={{ width: w, height: h }}
         insets={{ top, bottom }}
-        place={remarks.spot}
+        place={(anchor, thread) => (thread === null && anchor === writing ? null : remarks.spot(anchor))}
         highlight={(anchor) => {
           const box = remarks.about(anchor);
           return box && boxOf(box, 8 / zoom);
@@ -45,9 +58,14 @@ export function RemarksView({ remarks, desk, frames, trying, room }: RemarksView
         aside={hidden || (desk.trial()?.held ?? false) || desk.viewing() || trying()}
         agent={agent}
         lift={desk.camera.lift}
+        composer={{
+          tall: ASK_TALL, avoid: pins,
+          draw: (anchor) => (desk.mayEdit() && comments.store.getState().draftMark === null ? <AskCard ask={ask} size="small" subject={ask.host.of(anchor)} agent={agent} touch={touch} onClose={() => comments.store.getState().setDraft(null)} /> : null),
+        }}
         revision={n}
       />
-      <AllComments comments={remarks.comments} agent={agent} words={WHOLE} note={(thread) => remarks.note(thread.anchor)} lost={remarks.lost} />
+      <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} />
+      <AllComments comments={comments} agent={agent} words={WHOLE} note={(thread) => remarks.note(thread.anchor)} lost={remarks.lost} />
     </>
   );
 }

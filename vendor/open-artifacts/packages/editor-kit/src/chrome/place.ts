@@ -258,8 +258,8 @@ export function placeClear(target: Rect, size: Size, area: Rect, below: boolean,
   return done(best.x, best.y);
 }
 
-/** 一直开着的那张卡片碰到一样东西就算这么多，再加上盖住的几成；离正中每远一点、每抬高一点各算多少；上次在的地方便宜多少。 */
-const STAY = { touch: 200, cover: 1000, aside: 0.5, up: 0.2, turn: 40, had: 60 };
+/** 一直开着的那张卡片碰到一样东西就算这么多，再加上盖住的几成；离正中每远一点、每抬高一点各算多少；上次在的地方便宜多少；停底边的离那条再远一点。 */
+const STAY = { touch: 200, cover: 1000, aside: 0.5, up: 0.2, turn: 40, had: 60, clear: 4 };
 
 /**
  * 一直开着的那张卡片（`Near.stays`）摆在哪。`at` 是说的那样东西，贴着它摆：下、上、右、左；`null` 是停在底边那条的上面：中、左、右。
@@ -269,7 +269,7 @@ const STAY = { touch: 200, cover: 1000, aside: 0.5, up: 0.2, turn: 40, had: 60 }
 export function placeStay(at: Rect | null, size: Size, area: Rect, keep: readonly Rect[], gap: number, had?: string): { x: number; y: number; spot: string } {
   const { width: w, height: h } = size;
   const right = Math.max(area.x, area.x + area.w - w);
-  const low = Math.max(area.y, area.y + area.h - h);
+  const low = Math.max(area.y, area.y + area.h - h - (at ? 0 : STAY.clear));
   const middle = clamp(area.x + (area.w - w) / 2, area.x, right);
   const spots: { x: number; y: number; spot: string; cost: number }[] = [];
   if (at) {
