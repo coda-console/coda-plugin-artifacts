@@ -230,16 +230,17 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
     撤: () => desk.undo(),
     重做: () => desk.redo(),
   };
-  /** 助手写一批。 */
+  /** 助手写一批：照模块那边现在的写，页面上还没写成的它看不见。 */
   async function helps() {
-    const own = [...layers.docs().keys()].filter((path) => (agent === 'any' ? path !== 'canvas' && path !== 'layers/photo' : path.startsWith('layers/a-')));
+    const there = new Map((await it.buffer.snapshot(id)).documents.map(({ path, data }) => [path, data]));
+    const own = [...there.keys()].filter((path) => (agent === 'any' ? path !== 'canvas' && path !== 'layers/photo' : path.startsWith('layers/a-')));
     const place = () => {
-      const all = doc.layersOf(layers.docs());
+      const all = doc.layersOf(there);
       const at = r.int(all.length);
       return { in: null, ord: doc.between(all[at].place.ord, all[at + 1]?.place.ord ?? null) };
     };
     const path = own.length > 0 && r.int(2) ? r.pick(own) : null;
-    const was = path && layers.docs().get(path);
+    const was = path && there.get(path);
     const data = !path ? { name: `助手 ${count}`, by: 'agent', place: place(), ...r.pick([{ kind: 'text', at: point(), text: text(), glow: glow() }, { kind: 'adjust', adjust: tone() }]) }
       : r.pick([null, { ...was, place: place() }, was.at ? { ...was, at: point() } : { ...was, opacity: r.int(100) / 100 }, was.text ? { ...was, text: { ...was.text, t: '助手改的' } } : { ...was, hidden: true }]);
     await it.buffer.write(id, [data ? { op: 'set', path: path ?? `layers/a-${count += 1}`, data } : { op: 'delete', path }], { actor: 'agent', session: 's1' });
