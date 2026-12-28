@@ -1162,10 +1162,10 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 { "rev": 12,
   "queue": [{ "id": "q-…", "thread": "t-…", "position": 1, "by": "<会话>", "at": "…", "writer": "<会话>|null" }],
   "threads": { "t-…": { "state": "draft|idle|queued|delivered|processing|closed", "queued": true, "position": 1, "writer": null,
-                        "round": { "item": "t-…#1", "state": "delivered" }, "last": { "item": "t-…#1", "state": "withdrawn" } } } }
+                        "round": { "item": "t-…#1", "state": "delivered", "readAt": "…" }, "last": { "item": "t-…#1", "state": "withdrawn" } } } }
 ```
 
-`state`：线程关闭是 `closed`；有没结束的一轮是那一轮的状态（`delivered`、`processing`）；否则在队列里是 `queued`；都不是时看最后一句：人说的是 `draft`，否则是 `idle`。`queued` 单独给：有没结束的一轮又在队列里时 `state` 是那一轮的状态，`queued` 为 true，`position` 是队列里的位置（不在队列里为 null）。`round` 是没结束的一轮、`last` 是最近一轮（可以是已处理、没做成、已撤回），没有为 null。账和版本事实在同一个队列任务里读（同 `GET /items`），版本记录读不了报 `log_failed`。每一条的完整记录（信、基准版本、版本点、结束时间）仍在 `GET /items`。
+`state`：线程关闭是 `closed`；有没结束的一轮是那一轮的状态（`delivered`、`processing`）；否则在队列里是 `queued`；都不是时看最后一句：人说的是 `draft`，否则是 `idle`。`queued` 单独给：有没结束的一轮又在队列里时 `state` 是那一轮的状态，`queued` 为 true，`position` 是队列里的位置（不在队列里为 null）。`round` 是没结束的一轮、`last` 是最近一轮（可以是已处理、没做成、已撤回），没有为 null。两样里的 `readAt` 是收信的会话头一次读到这一轮的时刻（账里的 `read`），没读到就没有这个键；页面看到它就写「在做」。账和版本事实在同一个队列任务里读（同 `GET /items`），版本记录读不了报 `log_failed`。每一条的完整记录（信、基准版本、版本点、结束时间）仍在 `GET /items`。
 
 **事件**：`{ type: 'queue', rev }`，队列变了就推（放进、移出、交出、撤回、线程被关闭或删除移出了队列）。只动队列的操作（放进、移出）不推 `comments`；交出、撤回、关闭、删除同时改了线程，`comments` 也推。视图收到后重新取 `GET /queue`。没有用过队列的文件，事件流和以前一样。
 

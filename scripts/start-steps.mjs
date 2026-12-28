@@ -202,4 +202,6 @@ export async function startBoardChecks(h) {
     queue: (_file, action, body) => h.files(`files/${fileId}/queue/${action}`, body),
   };
   for (const [id, title, run] of startSteps(a)) await h.step(id, title, run);
+  // 后面的步骤接着用示例白板。
+  await go('sample.board.json');
 }
