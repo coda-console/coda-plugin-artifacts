@@ -5,8 +5,19 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - Open Artifacts 以 Apache-2.0 许可发布（见同目录的 `LICENSE`、`NOTICE`，Copyright 2026 Jim Liu 宝玉）。
 - 改过的文件第一行都有一句 `// 已修改（Coda Artifacts）：…`，说明改了什么并指向 `vendor/open-artifacts/CHANGES.md`。
 - 新增的文件第一行写 `// 已修改（Coda Artifacts）：新增文件。…`。
-- 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
+- 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
+
+## 2026-12-28：四个编辑器一次打包
+
+都用到的代码只出一份（`plugin/view/shared/`），插件小了约 1.9 MB，换到另一种格式时那几块不用再取。每份样式出来的字节和原来一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `ui/src/styles.css` | `@import "tailwindcss" source(none)`：Tailwind 只看各编辑器自己写明的那几处，不自己到处找。不然一次打包时四份样式会混进彼此用的类名。 |
+| `{whiteboard,markdown,html,tune}-editor/vite.config.ts` | 删掉，设置并进仓库的 `build/bundle.mjs`。 |
 
 ## 2026-12-28：助手钉一个问题在画面上
 

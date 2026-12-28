@@ -1,6 +1,6 @@
 # 单测用的 CodeMirror
 
-由 `scripts/build-editor.mjs markdown` 从文档编辑器锁定的依赖里原样抄来，不要手改。只给单测用（`test/support/headless-markdown.mjs`、`test/support/markdown-tools.mjs`），不进插件。
+由 `scripts/build-editor.mjs` 从文档编辑器锁定的依赖里原样抄来，不要手改。只给单测用（`test/support/headless-markdown.mjs`、`test/support/markdown-tools.mjs`），不进插件。
 
 | 文件 | 出处 | 许可（同名的 .LICENSE） |
 | --- | --- | --- |

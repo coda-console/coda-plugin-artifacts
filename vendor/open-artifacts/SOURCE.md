@@ -61,9 +61,9 @@
 
 - `wasm-*/generated/` 是上游提交的 WebAssembly 构建产物（Rust 源码在上游 `crates/`，没有复制），构建时不重新生成。
 - `motion-core/fonts/` 曾是产物里视频导出用的那些字体的来源（随视频导出删掉）。
-- 白板编辑器自己的构建配置在包里：`whiteboard-editor/index.html`、`whiteboard-editor/vite.config.ts`。
+- 四个编辑器的入口页在各自的包里（如 `whiteboard-editor/index.html`）；打包配置是仓库的 `build/bundle.mjs`，四个一次打包。上游 `whiteboard-editor/vite.config.ts` 里的设置并进了它。
 - 根目录的 `tsconfig.json` 也参与构建：Vite 用它的 `"jsx": "react-jsx"` 等设置编译 TypeScript。
-- 上游的 `scripts/build.mjs` 没有复制。它构建全部编辑器和服务端，对这个编辑器只是在上游根目录运行 `vite build --config packages/whiteboard-editor/vite.config.ts --logLevel warn`，`scripts/build-editor.mjs` 照做。
+- 上游的 `scripts/build.mjs` 没有复制。它构建全部编辑器和服务端，对这个编辑器只是在上游根目录运行 `vite build --config packages/whiteboard-editor/vite.config.ts --logLevel warn`；这里由 `scripts/build-editor.mjs` 运行 `build/bundle.mjs`。
 - 第三方依赖的版本按上游的 `package-lock.json` 锁定，见 `build/package.json`、`build/package-lock.json`。
 
 ## 复制方法（起点，留作记录）

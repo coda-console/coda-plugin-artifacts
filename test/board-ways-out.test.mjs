@@ -152,7 +152,7 @@ test('表情贴纸不去外网取图：视图和模块的产物里都没有那�
       }
     }
   };
-  for (const dir of ['view/editor/', 'lib/oa/']) await walk(new URL(`../plugin/${dir}`, import.meta.url));
+  for (const dir of ['view/editor/', 'view/shared/', 'lib/oa/']) await walk(new URL(`../plugin/${dir}`, import.meta.url));
   assert.ok(seen > 3, '产物没看到');
   assert.deepEqual(found, []);
 });
