@@ -25,7 +25,7 @@ import { editHintOf, formatFor, formatOf } from './formats/index.mjs';
 import { sightOf } from './focus.mjs';
 import { itemFacts, newerProblem, readHistory, shownAt } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
-import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
+import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, markRead, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
@@ -310,10 +310,11 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
   const queues = new Map(); // 文件编号 → 排在最后的改动
   const following = new Map(); // 文件编号 → 排着的最后一次「批注跟着改动挪」；读线程的先等它（不会失败）
   const passed = new Map(); // 文件编号 → 队列里「跟着改动挪」走到了第几版；这个进程里还没出过新版本的没有
-  // 交给会话的每一次：同一次交出的键 → { letter, plan, sent, settled, failed }。同一次只认一次（连点、两台设备一起点）：
+  // 交给会话的每一次：同一次交出的键 → { letter, plan, sent, reads, settled, failed }。同一次只认一次（连点、两台设备一起点）：
   // 在前一次做完之前就开始的调用，哪怕它读盘慢、走到这里时前一次早落完账了，也只等前一次的结果，不发第二封。
   // `settled` 是前一次做完（落账成功或没送到）的先后，比它晚开始的才算再发一次。`failed` 是送到了、账没写成的先后：
   // 这种不算做完，之后再点只补账，不把送到了的信再发一遍；要是那时轮次已经不是信里那一轮了，才另发。
+  // `reads`：信到了、账还没落，会话就来读了（agentRead）：[{ thread, session, at }]，落账时一起记。
   const sending = new Map();
   let steps = 0; // 交出开始、做完的先后（一个只增的数，不是时间）
   const KEPT_SENDINGS = 100; // 做完的那些最多留几条：晚到的那次只差几次读盘，用不了这么多
@@ -932,7 +933,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
       if (first && sentBefore) return null;
       if (first) {
         const letter = newId('l');
-        out = { letter, plan: part.plan, numbers, sent: tell(id, meta, { session, to, asker: part.asker, kind: 'comment', threads: part.ids, messageId, operation: operation === undefined ? undefined : { id: operation, round: part.plan[0].round }, said: said(part), text: (footer) => render(part, part.ids.length, sight)(letter, footer) }) };
+        out = { letter, plan: part.plan, numbers, reads: [], sent: tell(id, meta, { session, to, asker: part.asker, kind: 'comment', threads: part.ids, messageId, operation: operation === undefined ? undefined : { id: operation, round: part.plan[0].round }, said: said(part), text: (footer) => render(part, part.ids.length, sight)(letter, footer) }) };
         sending.set(key, out);
         const made = out;
         // 一答送到就记下，不等落账。
@@ -945,7 +946,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
     if (going[0] === null) return shownThread(before[0]);
 
     /** 送到的这一封落账：一次改动，和别的改动排同一个队列。回答记上的、没记上的和改完的队列。 */
-    const book = ({ letter, plan: booked }, entry) => change(id, async (threads, ledgerRounds, ledger, { rev }) => { // 记账照信里印的那一轮，不照这一次自己算的
+    const book = ({ letter, plan: booked, reads }, entry) => change(id, async (threads, ledgerRounds, ledger, { rev }) => { // 记账照信里印的那一轮，不照这一次自己算的
       // legacy 是一条：线程已经不在就和以前一样抛 not_found。queue 是几条：已经不在的跳过，别的照记（信已经送到，记得上的都要记）。
       if (legacy) find(threads, ids[0]);
       const base = await buffer.snapshot(id).then((now) => now.version, () => null);
@@ -968,6 +969,8 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
           skipped.push({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'withdrawn' });
           continue;
         }
+        const early = reads.find((read) => read.thread === one.thread && read.session === entry.to);
+        if (written && early) markRead(list.find((round) => round.round === one.round), early.session, early.at);
         // 已回复的线程也能再次发起投递，但不能覆盖本次 tell 期间的新回复。
         const lastReply = (candidate) => candidate.messages.findLast((m) => m.author.kind === 'agent')?.id;
         if (target.agent?.status === was.agent?.status && lastReply(target) === lastReply(was)) target.agent = { status: 'delivered' };
@@ -1070,6 +1073,27 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
       }),
     /** 把 `task` 排进这个文件的批注队列：归属到条目的写入（如采纳方案）和交出、撤回、回报按先后依次执行。`task` 里不能再调批注的函数。 */
     exclusive: (id, task) => enqueue(id, task),
+
+    /**
+     * 会话 `session` 读了这一条（`round`：给的是条目编号时的轮次；只给线程编号是 null，算现在这一轮）：收过这一轮信的，头一次读的时刻记在账上（items.mjs 的 markRead）。
+     * 没有要记的不写盘、不推事件。信送到了、账还没落就来读的，先记在那封信上，落账时一起写。
+     */
+    async agentRead(id, threadId, round, { session }) {
+      const at = stamp();
+      for (const out of sending.values()) {
+        if (out.settled === undefined && out.plan.some((one) => one.thread === threadId && (round === null || one.round === round))) out.reads.push({ thread: threadId, session, at });
+      }
+      await enqueue(id, async () => {
+        const target = (rounds) => (round === null ? currentRound(rounds?.[threadId]) : rounds?.[threadId]?.find((one) => one.round === round));
+        const now = target((await load(id)).rounds);
+        if (!now || !markRead({ ...now }, session, at)) return; // 多半是读过的：不为它拷一整份账
+        await mutate(id, (_, rounds) => {
+          const one = target(rounds);
+          if (one) markRead(one, session, at);
+          return {};
+        }, { idempotent: true });
+      });
+    },
 
     // ---- 人（视图）的操作，形状照 OA 的 CommentsCapability ----
     // `operation`（可选）：这一句的编号。回答丢了、拿同一个编号再交，回答已有的那一条。那一条被删掉了，编号跟着没了，再交就是新写一条：
