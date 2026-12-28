@@ -8,16 +8,38 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：白板卡里画出那块白板
+
+指着白板文件的大卡，里面原来是首页那张缩略图，只有色块和灰条。现在按内容画到画布上，字、表格、记号、箭头、图片都在，和编辑器里同一套排版。首页缩略图不动。
+
+画法是一个纯函数（`export/paint.ts`）：给元素、深浅色、框、比例和画布，字体和图片由外面给，不读页面上的状态。板里的文件卡只画图标和文件名，网页只画灰框和名字，都不载入、不跑。模块交给卡片的是规整过的元素，网页卡的内容去掉只留标题，最多 512 KB，超了先去掉最大的图片。
+
+画布按卡在屏幕上的实际像素出，缩放或改大小停下 200 毫秒后重画；一张最多约 400 万像素，整页合起来约 2400 万。画法和排版单独一块，板上有白板卡才取。
+
+不画的：批注和查找的高亮、手绘质感、选中框和锁、图片上的链接角标、分区的锁。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/export/{paint,raster-text,text-layout}.ts` | 之前删掉的导图片画法拿回来，改成只往给它的画布上画；换行跟编辑器对齐。 |
+| `whiteboard-editor/src/export/{measure,pixel-budget,board-face}.ts`（新增） | 量尺寸；像素怎么分；接到页面上。 |
+| `whiteboard-editor/src/services/file-card.ts` | 白板卡的画法按需载入。 |
+| `whiteboard-editor/src/elements/FileCard.tsx` | 画出来窄于 200 像素又选中着的卡不画卡角的「打开」：缩放把手盖在上面，选中条上已经有。 |
+| `whiteboard-editor/src/lib/sticker-colors.ts`（新增）、`ui/StickerGlyph.tsx` | 图标贴纸的颜色挪出来共用。 |
+| `editor-kit/src/face/index.ts` | `drawsOf` 收外面给的画法；把框的大小记在画的那一层上。删掉 `board.ts`。 |
+| `runtime/src/capabilities.ts` | `FacesCapability` 去掉 `boardPicture`。 |
+
 ## 2026-12-28：白板上的大卡看得到文件的里面
 
-大卡上面一条写文件名和「打开」，下面画文件里的东西：文档照排版画，白板画缩略图，网页先是静的样子、轮到了真的跑。只画快进画面的，移开满一秒收掉；文件改了跟着换，新的画好才换掉旧的。屏幕上太窄、在看旧版本时只写文件名。取样子和一张卡的一生在 `editor-kit/src/face/`，不认识白板。
+大卡上面一条写文件名和「打开」，下面画文件里的东西：文档照排版画，白板画出里面的字、表格和箭头（下一节），网页先是静的样子、轮到了真的跑。只画快进画面的，移开满一秒收掉；文件改了跟着换，新的画好才换掉旧的。屏幕上太窄、在看旧版本时只写文件名。取样子和一张卡的一生在 `editor-kit/src/face/`，不认识白板。
 
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
 | `runtime/src/capabilities.ts` | 新增 `FacesCapability`：别的文件是什么样子。 |
-| `editor-kit/src/face/`（新增） | `desk.ts` 取样子（合用、排队、旧了重取、留最近 30 份）；`life.ts` 一张卡从看见到收掉；`near.ts` 谁快进画面了；`pace.ts` 几张一起要画时分到几帧里；`markdown.ts`、`board.ts` 怎么画。 |
+| `editor-kit/src/face/`（新增） | `desk.ts` 取样子（合用、排队、旧了重取、留最近 30 份）；`life.ts` 一张卡从看见到收掉；`near.ts` 谁快进画面了；`pace.ts` 几张一起要画时分到几帧里；`markdown.ts` 文档怎么画（白板的见下一节）。 |
 | `editor-kit/package.json` | 导出 `./face`、`./frame/start`。 |
 | `whiteboard-editor/src/elements/FileCard.tsx`、`services/file-card.ts`（新增） | 大卡的样子；整块板共用的一套；`canLookInside`、`enterCard`、`runCard`。 |
 | `whiteboard-editor/src/elements/CardViews.tsx`、`elements.css` | 有宽高的链接卡交给 `FileCard`。 |

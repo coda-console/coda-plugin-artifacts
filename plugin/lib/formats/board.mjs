@@ -14,6 +14,7 @@ import { oneLine } from '../text.mjs';
 import { anchorMembers, anchorWhere, describeElement, elementForAgent, elementSummary, elementText, NAMED_ELEMENTS, normalizedElement, orderedIds, partOf } from './board-elements.mjs';
 import { BOARD_TYPED } from './board-names.mjs';
 import { isLocked, isPath, isPersisted, settled } from './board-paths.mjs';
+import { boardFace } from './board-face.mjs';
 import { boardThumb } from './board-thumb.mjs';
 
 const META = 'board/meta';
@@ -169,9 +170,7 @@ export const boardFormat = Object.freeze({
   name: 'board',
   faceBytes: () => ({ limit: 4 * 1024 ** 2 }),
   async face({ text }) {
-    const data = boardThumb(text);
-    if (!data) throw new BufferError('bad_file', '白板读不成');
-    return { data, cut: false };
+    return boardFace(text);
   },
   extensions: ['.board.json'],
   typed: BOARD_TYPED,

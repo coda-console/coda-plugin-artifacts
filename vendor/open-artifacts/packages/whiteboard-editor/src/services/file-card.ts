@@ -8,7 +8,7 @@
  */
 import { followLink } from '@openartifactsai/protocol';
 import { linkFolder } from '@openartifactsai/editor-kit';
-import { createDesk, createNear, createPace, drawsOf, type Desk, type Near, type Place } from '@openartifactsai/editor-kit/face';
+import { createDesk, createNear, createPace, drawsOf, type Desk, type Draw, type Near, type Place } from '@openartifactsai/editor-kit/face';
 import { pageClock } from '@openartifactsai/editor-kit/frame/start';
 import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
@@ -55,17 +55,32 @@ function farOf(id: ElementId): number {
   return Math.hypot((element.x + (element.w ?? 0) / 2 - camera.x) * camera.zoom - width / 2, (element.y + (element.h ?? 0) / 2 - camera.y) * camera.zoom - height / 2);
 }
 
+/** What the board cards' painter needs of this page. */
+const paintHost = (pace: (job: () => void) => void) => ({
+  zoom: () => useCamera.getState().camera.zoom,
+  onZoom: (heard: () => void) => useCamera.subscribe((state, before) => {
+    if (state.camera.zoom !== before.camera.zoom) heard();
+  }),
+  pace,
+  faceName: (personId: string) => {
+    const viewer = maybeSession()?.viewer;
+    return viewer && viewer.id === personId ? viewer.name : '其他人';
+  },
+});
+
 /** This board's set; `null` when the host has nothing to show of files. Made when the first card asks. */
 export function fileCards(): Board | null {
   if (board) return board;
   const faces = maybeSession()?.faces;
   if (!faces) return null;
   const { margin, pages } = room();
+  const pace = createPace({ frame: (run) => requestAnimationFrame(run), now: () => performance.now() });
+  let painted: Promise<Draw> | undefined; // one painter for the board's cards: they share a budget of pixels
   board = {
     desk: createDesk({ host: faces, clock: pageClock }),
     near: createNear({ observer: (hear) => new IntersectionObserver(hear, { root: surfaceRef.current, rootMargin: `${margin}px` }), clock: pageClock }),
-    draws: drawsOf(faces),
-    pace: createPace({ frame: (run) => requestAnimationFrame(run), now: () => performance.now() }),
+    draws: drawsOf({ board: () => painted ??= import('../export/board-face.ts').then(({ boardFace }) => boardFace(paintHost(pace))) }),
+    pace,
     slots: createSlots({ most: pages, far: farOf, clock: pageClock, tell: (slots) => useSlots.setState({ slots }) }),
   };
   return board;

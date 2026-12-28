@@ -1115,8 +1115,6 @@ export interface FacesCapability {
   ask(ask: FaceAsk): Promise<Face>;
   /** Told that looks got old: the paths as they were asked for, or `null` for all of them. Returns a function that stops. */
   onStale(run: (paths: readonly string[] | null) => void): () => void;
-  /** The small picture of a whiteboard, from the `data` of its look: the one the list of files draws. */
-  boardPicture(data: unknown): Element;
 }
 
 /** One of the places the agent points at, in the shape of a comment thread's own fields. */

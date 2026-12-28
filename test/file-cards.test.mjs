@@ -592,7 +592,7 @@ test('宿主：每次连上都说全部旧了；带纪元以外的「旧了」�
     sent.push([String(url), JSON.parse(body)]);
     return answer.error ? new Response(JSON.stringify(answer), { status: 409 }) : new Response(JSON.stringify(answer));
   };
-  const { capability, take, close } = connectFaces({ id: 'f1', session: 's1', view: 'v1', sees: () => true, boardPicture: () => null });
+  const { capability, take, close } = connectFaces({ id: 'f1', session: 's1', view: 'v1', sees: () => true });
   const heard = [];
   const off = capability.onStale((paths) => heard.push(paths));
   take({ type: 'connection', connected: true });

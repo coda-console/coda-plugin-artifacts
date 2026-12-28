@@ -77,7 +77,7 @@ async function scriptOf(file, name) {
 await writeFile(join(work, 'hand-script.ts'), `export const HAND_SCRIPT = ${await scriptOf('inside.ts', 'inside')};\n`);
 
 const entry = join(work, 'board-core.ts');
-await writeFile(entry, `export { BOARD_FILE_FORMAT, BOARD_FILE_VERSION, boardFileJsonReplacer, buildBoardFile, parseBoardFile } from './${CORE}/board-file.ts';
+await writeFile(entry, `export { BOARD_FILE_FORMAT, BOARD_FILE_VERSION, boardFileJsonReplacer, buildBoardFile, htmlTitleTagFor, parseBoardFile } from './${CORE}/board-file.ts';
 export { BOARD_META_PATH, composeBoard, decomposeBoard, toStoredElement } from './${CORE}/codec.ts';
 export { normalizeElement, parseBoardContent } from './${CORE}/normalize.ts';
 export { ELEMENT_ID_PATTERN, ELEMENT_TYPES, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, isBoxElement } from './${CORE}/schema.ts';
