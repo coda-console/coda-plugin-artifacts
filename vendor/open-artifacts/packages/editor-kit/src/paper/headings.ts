@@ -6,6 +6,7 @@
  * 照排版的同一套读法认块（`reader.ts`），只有标题那几行再读里面的字，不把全文的行内记号走一遍。
  * HTML 写的 `<h1>`～`<h6>` 也算，注释、脚本里的不算。它们只在行里出现时，行号是那一段的第一行。
  */
+import { decodeHTML, decodeHTMLAttribute } from 'entities/decode';
 import type { Env, Token } from 'markdown-it';
 import { fragmentLine, fragmentSlug, headingIds } from '@openartifactsai/protocol/link-target';
 import { frontMatterEnd } from './front-matter.ts';
@@ -22,7 +23,6 @@ export interface Heading {
 }
 
 const reader = paperReader();
-const plain = (written: string): string => (written.includes('&') ? reader.utils.unescapeAll(written.replace(/\\/g, '\\\\')) : written);
 
 const HAS_HEADING = /<\/?h[1-6][\s/>]/i;
 /** 注释或标签的开头。 */
@@ -41,7 +41,7 @@ const BETWEEN = /[\t\n\f\r /]*/gy;
 const NAME = /=?[^\t\n\f\r />=]*/gy;
 const BARE = /[^\t\n\f\r >]*/gy;
 
-/** 标签名后面从 `at` 起，照浏览器分属性的规矩读一遍：到哪收尾（`>` 后面那个字），写了哪些属性（名字小写，同名的先写的算数）。没写完是 undefined。 */
+/** 标签名后面从 `at` 起，照浏览器分属性的规矩读一遍：到哪收尾（`>` 后面那个字），写了哪些属性（名字小写，同名的先写的算数，值里的 `&…` 解开了）。没写完是 undefined。 */
 function readTag(written: string, at: number): { end: number; attributes: Map<string, string> } | undefined {
   const attributes = new Map<string, string>();
   for (at = skip(BETWEEN, written, at); at < written.length; at = skip(BETWEEN, written, at)) {
@@ -59,7 +59,7 @@ function readTag(written: string, at: number): { end: number; attributes: Map<st
       value = written.slice(from, to);
       at = from > at ? to + 1 : to;
     }
-    if (!attributes.has(name)) attributes.set(name, value);
+    if (!attributes.has(name)) attributes.set(name, decodeHTMLAttribute(value));
   }
   return undefined;
 }
@@ -124,7 +124,7 @@ export function headingsOf(text: string, from = frontMatterEnd(text)): Heading[]
       }
       TAG.lastIndex = at;
       const tag = TAG.exec(written);
-      say(plain(written.slice(at, tag?.index)));
+      say(decodeHTML(written.slice(at, tag?.index)));
       if (!tag) return;
       const [whole, slash, name = ''] = tag;
       if (whole === '<!--') {
@@ -138,7 +138,7 @@ export function headingsOf(text: string, from = frontMatterEnd(text)): Heading[]
         if (slash) close();
         else start(lineOf(tag.index), Number(name[1]), top);
       } else if (!slash && APART.test(name)) until = new RegExp(`</${name}[\\s/>]`, 'gi');
-      else if (!slash && /^img$/i.test(name)) say(imageWords(plain(read.attributes.get('src') ?? ''), plain(read.attributes.get('alt') ?? '')));
+      else if (!slash && /^img$/i.test(name)) say(imageWords(read.attributes.get('src') ?? '', read.attributes.get('alt') ?? ''));
     }
   };
   const inline = (token: Token, row: number, top: boolean): void => {
