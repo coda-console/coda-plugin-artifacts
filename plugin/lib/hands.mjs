@@ -29,10 +29,11 @@ export function handFor({ buffer, matter, id, signal }) {
 }
 
 /**
- * 放图要的几样（格式适配器的 intake）：`locate(路径)` 照会话的规矩找文件，`put(绝对路径)` 留成原料，`convert(绝对路径, { max, side })` 转一份。
+ * 放图要的几样（格式适配器的 intake）：`locate(路径)` 照会话的规矩找文件，`held(原料编号)` → 路径，没交上来为 null，`original(原图编号, run)` 同 buffer.mjs 的，
+ * `put(绝对路径)` 留成原料，`convert(绝对路径, { max, side })` 转一份。
  * 转出来的临时放着，用完叫 `done()`。
  */
-export function intakeHands({ host, state, session, matter, id, format, signal }) {
+export function intakeHands({ buffer, host, state, session, matter, id, format, signal }) {
   return {
     async locate(path) {
       const { checkout, path: rel } = await locateFile(host, state, { session, path, only: format }).catch((error) => {
@@ -41,6 +42,7 @@ export function intakeHands({ host, state, session, matter, id, format, signal }
       });
       return join(checkout, rel);
     },
+    original: (src, run) => buffer.original(id, src, run),
     ...stepHands({ matter, id, format, signal }),
   };
 }

@@ -18,11 +18,11 @@ import { headOf } from '../plugin/lib/image/head.mjs';
 import { matterFor } from '../plugin/lib/matter.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { picture, png } from '../test/support/image-fake.mjs';
+import { P3, SRGB, convert } from '../plugin/lib/image/icc.mjs';
 import { exifOf, look as decode, webpOf, withParts } from '../test/support/image-files.mjs';
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { openTunePanel } from './chrome-steps.mjs';
-import { asksStandIn } from './image-asks-stand-in.mjs';
 import { askSteps } from './image-steps-ask.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
@@ -98,6 +98,41 @@ async function sips(bytes, to, ...how) {
 let sipped = 0;
 const heicOf = (bytes) => sips(bytes, '.heic', '-s', 'format', 'heic');
 const p3Of = (bytes) => sips(bytes, '.png', '-m', '/System/Library/ColorSync/Profiles/Display P3.icc');
+const adobeOf = (bytes) => sips(bytes, '.png', '-m', '/System/Library/ColorSync/Profiles/AdobeRGB1998.icc');
+/** 系统把它换成 sRGB 是什么样：转正以后的 { w, h, at(x, y) }。 */
+async function srgbOf(bytes) {
+  const { decodePng } = await import('../vendor/open-artifacts/packages/image-editor/src/png.ts');
+  const { w, h, data } = await decodePng(await sips(bytes, '.png', '--matchTo', '/System/Library/ColorSync/Profiles/sRGB Profile.icc', '-s', 'format', 'png'));
+  const { turn } = headOf(bytes);
+  if (![1, 6].includes(turn)) throw new Error(`这种方向没写：${turn}`);
+  const pick = turn === 6 ? (x, y) => (h - 1 - x) * w + y : (x, y) => y * w + x;
+  return { ...(turn === 6 ? { w: h, h: w } : { w, h }), at: (x, y) => data.subarray(pick(x, y) * 4, pick(x, y) * 4 + 3) };
+}
+/** 一张色块图：四十八块，都不怎么艳，换成 sRGB 也装得下。 */
+function patches() {
+  const [w, h] = [1200, 900], data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+    const n = Math.floor(y / 150) * 8 + Math.floor(x / 150);
+    data.set([60 + ((n * 53) % 140), 60 + ((n * 29) % 140), 60 + ((n * 97) % 140), 255], (y * w + x) * 4);
+  }
+  return { w, h, data };
+}
+/** 一块的平均色，和里面的数散得多开。边可以不在整点上：只盖着一点的一部分，就只算那一部分。 */
+function meanOf(at, x0, y0, x1, y1) {
+  const [sum, square] = [[0, 0, 0], [0, 0, 0]], count = (x1 - x0) * (y1 - y0);
+  for (let y = Math.floor(y0); y < y1; y += 1) for (let x = Math.floor(x0); x < x1; x += 1) {
+    const share = (Math.min(x + 1, x1) - Math.max(x, x0)) * (Math.min(y + 1, y1) - Math.max(y, y0));
+    at(x, y).forEach((v, c) => { sum[c] += v * share; square[c] += v * v * share; });
+  }
+  return { mean: sum.map((v) => v / count), spread: Math.max(...square.map((v, c) => Math.sqrt(Math.max(0, v / count - (sum[c] / count) ** 2)))) };
+}
+/** 截一张，数照截图自己的色彩配置换成 sRGB；`k` 是截图的几点合页面一点。 */
+async function screenNow() {
+  const { decodePng } = await import('../vendor/open-artifacts/packages/image-editor/src/png.ts');
+  const bytes = await page.shot(), { profile } = headOf(bytes), { w, h, data } = await decodePng(bytes);
+  const out = convert(data, profile, SRGB);
+  return { w, h, k: w / width, profile: profile.name, at: (x, y) => out.subarray((y * w + x) * 4, (y * w + x) * 4 + 3) };
+}
 const jpgOf = (bytes, quality = 92) => sips(bytes, '.jpg', '-s', 'format', 'jpeg', '-s', 'formatOptions', String(quality));
 /** 一个圆角小标，四角透明。 */
 const LOGO = (() => {
@@ -152,9 +187,8 @@ const stored = async (id) => Object.fromEntries((await plugin.buffer.snapshot(id
 
 /* ---- HTTP ---- */
 
-/** `mail`：信卡在路上，等它；`deaf`：会话收不到；`lose`：模块照做，回答丢了（路径里含这几个字的下一次）。 */
-const net = { offline: false, mail: null, deaf: false, lose: null };
-const asks = asksStandIn();
+/** `mail`：信卡在路上，等它；`deaf`：会话收不到；`lose`：模块照做，回答丢了（路径里含这几个字的下一次）；`how`：账上写着这一轮是怎么交的（模块还不记这一项）。 */
+const net = { offline: false, mail: null, deaf: false, lose: null, how: null };
 const streams = new Set();
 let origin;
 let view = {};
@@ -202,9 +236,9 @@ async function serve(req, res) {
       await answer.text();
       return res.writeHead(503, open).end();
     }
-    if (/\/(comments|items)(\/|$)/.test(url.pathname) && answer.headers.get('content-type')?.includes('json')) {
-      const text = JSON.stringify(asks.take(url.pathname, body?.length ? JSON.parse(body) : {}, await answer.json()));
-      return res.writeHead(answer.status, { 'content-type': TYPES['.json'], ...open }).end(text);
+    if (net.how && url.pathname.endsWith('/items') && answer.ok) {
+      const { items, ...more } = await answer.json();
+      return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ ...more, items: items.map((one) => ({ ...one, how: net.how })) }));
     }
     res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
     return answer.body ? relay(answer.body, res) : res.end();
@@ -1167,6 +1201,7 @@ const STEPS = [
         compute: "(inputs, artifact, kit) => [...kit.set('title', { 'text.size': inputs.size }), ...kit.set('warm', { hidden: inputs.warm ? true : null })]",
       });
       const first = await until('先记着原来的画面', () => drawnNow());
+      await until('提议到了页面上', () => has(`[data-comment-pin="${thread}"][data-opens="tune"]`)); // 机器忙时会晚到：没等到就开，面板里还是空的
       await openTunePanel({ press: (selector) => click(selector), has, until }, 'board', thread);
       const grip = () => each('[data-tune-panel] .cds-tune-slider', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(), thumb = node.querySelector(".cds-tune-slider-thumb").getBoundingClientRect(); return [x, y + height / 2, width, thumb.x + thumb.width / 2]; }').then(([one]) => one);
       const [x, y, w, thumb] = await grip();
@@ -1478,6 +1513,64 @@ const STEPS = [
     },
   },
   {
+    id: 'color', title: '带 Adobe RGB 这类配置的图：屏幕上和系统自己换出来的一样，图层的小图也是；量出来的还是文件自己的数',
+    async run() {
+      const own = option('photo') && headOf(PHOTO).space === 'other';
+      const name = `相机的${own ? EXT : '.png'}`, bytes = own ? PHOTO : await adobeOf(png(patches()));
+      await writeFile(at(name), bytes);
+      assert.equal(headOf(bytes).space, 'other');
+      await visit(name);
+      await run('document.fonts.ready.then(() => null)');
+      // 先验尺子：页面上直接写的两块 CSS 颜色，截图里读出来得是它。
+      await run(`(() => { for (const [i, color] of ['rgb(200 100 50)', 'color(display-p3 0.5 0.62 0.35)'].entries()) { const box = document.createElement('div'); box.className = 'ruler'; box.style.cssText = \`position:fixed;z-index:99999;left:\${100 + i * 60}px;top:300px;width:50px;height:50px;background:\${color}\`; document.body.append(box); } return null; })()`);
+      await sleep(200);
+      const ruler = await screenNow();
+      const cssOf = (i) => meanOf(ruler.at, ...[110 + i * 60, 310, 140 + i * 60, 340].map((v) => Math.round(v * ruler.k))).mean;
+      const p3 = [...convert(Uint8ClampedArray.of(...[0.5, 0.62, 0.35].map((v) => Math.round(v * 255)), 255), P3, SRGB).subarray(0, 3)];
+      [[200, 100, 50], p3].forEach((wanted, i) => assert.ok(cssOf(i).every((v, c) => Math.abs(v - wanted[c]) <= 1.5), `尺子不准：第 ${i + 1} 块读出 ${cssOf(i)}，该是 ${wanted}`));
+      await run("(document.querySelectorAll('.ruler').forEach((one) => one.remove()), null)");
+      await sleep(100);
+
+      if (!own) {
+        const { decodePng } = await import('../vendor/open-artifacts/packages/image-editor/src/png.ts'), { w, data } = await decodePng(bytes);
+        const part = Array.from({ length: 60 }, (_, y) => [...data.subarray(((200 + y) * w + 200) * 4, ((200 + y) * w + 260) * 4)]).flat();
+        assert.equal(await patchOf([200, 200]), part.join());
+      }
+      const wanted = await srgbOf(bytes), seen = await screenNow();
+      await writeFile(join(SHOTS, '颜色.png'), await page.shot());
+      // 一半挑平的（里面的数差不多），一半挑艳的，颜色尽量各不一样；sRGB 装不下的、图被压着的地方不挑。
+      const { zoom } = await run(`${DESK}.camera.get()`), side = Math.round(Math.max(Math.min(wanted.w, wanted.h) / 28, 16 / zoom)), found = []; // 屏幕上至少 16 点见方：再小，缩放时边上混进来的就占得多了
+      for (let y = side; y + side * 2 < wanted.h; y += side) for (let x = side; x + side * 2 < wanted.w; x += side) {
+        const { mean, spread } = meanOf(wanted.at, x, y, x + side, y + side);
+        if (mean.every((v) => v > 6 && v < 249)) found.push({ x, y, mean, spread });
+      }
+      const spots = [];
+      const vivid = ({ mean }) => Math.max(...mean) - Math.min(...mean), flat = [...found].sort((a, b) => a.spread - b.spread), bright = [...found].sort((a, b) => vivid(b) - vivid(a));
+      for (const one of flat.slice(0, 120).flatMap((one, i) => (bright[i] ? [one, bright[i]] : [one]))) {
+        const [l, t] = await onPage([one.x, one.y]), [r, b] = await onPage([one.x + side, one.y + side]);
+        if (spots.length >= 12 || spots.some(({ mean }) => Math.hypot(...mean.map((v, c) => v - one.mean[c])) < 24)) continue;
+        if (!(await run(`[[${l}, ${t}], [${r}, ${b}]].every(([x, y]) => document.elementFromPoint(x, y)?.closest('.im-stage'))`))) continue;
+        // 截图上取整点，再倒回图上是哪一块：两边量的是同一片。
+        const cut = [l, t, r, b].map((v) => Math.round(v * seen.k)), scale = side / (r - l);
+        const back = cut.map((v, i) => (i % 2 ? one.y + (v / seen.k - t) * scale : one.x + (v / seen.k - l) * scale));
+        spots.push({ ...one, mean: meanOf(wanted.at, ...back).mean, got: meanOf(seen.at, ...cut).mean });
+      }
+      assert.ok(spots.length >= 6, `只挑出 ${spots.length} 处`);
+      const off = spots.map(({ mean, got }) => Math.max(...mean.map((v, c) => Math.abs(v - got[c]))));
+      const list = spots.map(({ x, y, mean, got }, i) => `(${x},${y}) 该是 ${mean.map((v) => v.toFixed(1))} 画的 ${got.map((v) => v.toFixed(1))} 差 ${off[i].toFixed(1)}`);
+      assert.ok(Math.max(...off) <= 2, `有几处差过 2：\n${list.join('\n')}`);
+      // 图层里照片的小图：中间一块正方的，平均色也得对。
+      if (!(await has('.im-layers'))) await bar('layers');
+      await until('小图画好了', () => has('.im-row[data-layer-id="photo"] .im-thumb canvas'));
+      const thumb = await run(`(() => { const node = document.querySelector('.im-row[data-layer-id="photo"] .im-thumb canvas'), { data } = node.getContext('2d').getImageData(0, 0, node.width, node.height); return [0, 1, 2].map((c) => data.reduce((sum, v, i) => sum + (i % 4 === c ? v : 0), 0) / (data.length / 4)); })()`);
+      const n = await run(`${DESK}.pieces.coarse()`), [cw, ch] = [Math.ceil(wanted.w / n), Math.ceil(wanted.h / n)], box = Math.floor(Math.min(cw, ch) / 72) * 72;
+      const [left, top] = [(cw - box) >> 1, Math.round((ch - box) * 0.42)].map((v) => v * n), whole = meanOf(wanted.at, left, top, Math.min(wanted.w, left + box * n), Math.min(wanted.h, top + box * n)).mean;
+      assert.ok(thumb.every((v, c) => Math.abs(v - whole[c]) <= 3), `小图平均 ${thumb.map((v) => v.toFixed(1))}，该是 ${whole.map((v) => v.toFixed(1))}`);
+      await shot('颜色-图层');
+      return `小图平均差 ${Math.max(...thumb.map((v, c) => Math.abs(v - whole[c]))).toFixed(1)}；截图是 ${seen.profile} 的，画布是 ${await run("document.querySelector('.im-canvas').getContext('2d').getContextAttributes().colorSpace")}；${spots.length} 处最多差 ${Math.max(...off).toFixed(1)}${option('photo') ? `\n    ${list.join('\n    ')}` : ''}`;
+    },
+  },
+  {
     id: 'webp', title: '有损的 WebP：第一次改的时候页面说一句「存回去是无损的」，只说一回；存出来是无损的，没碰的地方不变',
     async run() {
       const name = '网上存的.webp';
@@ -1655,7 +1748,7 @@ const STEPS = [
   },
   ...askSteps({
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
-    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, net, asks, pins, service,
+    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, pins, service,
   }),
 ];
 

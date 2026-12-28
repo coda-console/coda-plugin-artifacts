@@ -233,7 +233,8 @@
                 "at": { "type": ["string", "array"] },
                 "say": { "type": "string" },
                 "work": { "type": "boolean" },
-                "choices": { "type": "array", "items": { "type": "string" } }
+                "choices": { "type": "array", "items": { "type": "string" } },
+                "item": { "type": "string" }
               },
               "required": ["file", "at"],
               "additionalProperties": false

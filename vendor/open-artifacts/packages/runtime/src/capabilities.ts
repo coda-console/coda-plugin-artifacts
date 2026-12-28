@@ -1810,14 +1810,18 @@ export interface PixelBlock {
 }
 
 /** Pixels the plugin works out: the original in slices, words, a picture at its drawn size. `n`: 1, 2, 4 or 8 times smaller. */
-export type MadeAsk = { n: number; slot: string } & (
-  | { do: 'tiles'; src: string; tiles: [number, number][] }
+/** `src`: the picture it goes on or is cut from (its key), whose colours count. `screen`: what turns that picture's numbers into those of a screen. */
+export type MadeAsk = ({ n: number; slot: string; src: string } & (
+  | { do: 'tiles'; tiles: [number, number][] }
   | { do: 'text'; text: NonNullable<PictureLayer['text']>; glow: PictureLayer['glow'] | null }
   | { do: 'scale'; px: string; size: [number, number] }
-);
+)) | { do: 'screen'; src: string; to: 'srgb' | 'display-p3' };
+/** Number to light for each channel, nine numbers between the lights, and light back to number, laid out by its square root. */
+export interface ScreenTables { light: number[][]; m: number[]; back: number[] }
 /** `glow`: words asked for with one, its colour as the picture's own numbers. */
 export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h: number; at?: [number, number]; missing?: string[]; glow?: [number, number, number] }
-export type MadeAnswer = MadeOne | { tiles: (MadeOne & { tile: [number, number] })[] };
+/** `tables`: `null` when the picture's colour profile could not be read. */
+export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { tiles: (MadeOne & { tile: [number, number] })[] };
 
 /** What `scene` hands to `render`, without pixels: to be compared with an earlier one to see where to draw again. */
 export interface PictureScene {

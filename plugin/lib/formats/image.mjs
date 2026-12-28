@@ -1,13 +1,15 @@
 // 图片（.jpg .png .webp，.heic 只能看）：文件是照图层算出来的成品（derived），图层存在版本记录里。文档写成什么样见 image/doc.mjs，字段的意思见 image/README.md。
 // 算图在另起的进程里（image/desk.mjs）；没有图片要算时不起进程，这里也不载入那三个图片库。
+import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { act, baseOf, ready } from '../image/acts.mjs';
-import { LIMITS, idOf, isPath, known, layersIn, problemOf, problemOfBase } from '../image/doc.mjs';
+import { LIMITS, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBase } from '../image/doc.mjs';
 import { filled, problemOfWritten } from '../image/fill.mjs';
-import { MOST, megabytesOf, newer, parse } from '../image/head.mjs';
+import { headOf, MOST, megabytesOf, newer, parse } from '../image/head.mjs';
 import { heldBy, itemsOf, joinSays, putItem, sayOf, sayOne } from '../image/items.mjs';
 import { serveOn } from '../image/serve.mjs';
+import { IMAGE_ASKS, createAsks } from '../oa/asks.mjs';
 import { imageKit } from '../proposal/kits/image.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { imageAgentOn } from './image-agent.mjs';
@@ -28,6 +30,22 @@ const brief = (id, data, unknown) => (unknown ? { id, unknown: true } : { id, ki
 /** `desk`：image/desk.mjs 的 deskFor。登记在模块起来时，见 docs/module-api.md 第 23 节。 */
 export function imageFormatOn(desk) {
   const serve = serveOn(desk), bits = new Map(); // 原图 → 每个通道几位，估内存用
+  const note = (src, deep) => {
+    bits.set(src, deep);
+    if (bits.size > KEEP) bits.delete(bits.keys().next().value);
+  };
+  /** 重启以后磁盘上是写回的成品，原图几位没见过：读留着的那份。读不出按 16 位估，宁可估多。 */
+  async function bitsOf({ src, kind }, held) {
+    if (kind !== 'png') return 8; // 别的都只有 8 位
+    if (!bits.has(src)) {
+      try {
+        note(src, headOf(await readFile(await held(src))).bits);
+      } catch {
+        return 16;
+      }
+    }
+    return bits.get(src);
+  }
 
   return Object.freeze({
     name: 'image',
@@ -46,8 +64,7 @@ export function imageFormatOn(desk) {
     decode: (bytes) => bytes,
     parse(bytes) {
       const { bits: deep, ...found } = parse(bytes), { src } = found.documents.get('canvas');
-      bits.set(src, deep);
-      if (bits.size > KEEP) bits.delete(bits.keys().next().value);
+      note(src, deep);
       return found;
     },
     newer,
@@ -59,11 +76,12 @@ export function imageFormatOn(desk) {
       const { hash, pixels } = await desk.out({ documents, to, source, signal });
       return { hash, pixels };
     },
-    /** 加完这一批还存不存得回去：存不了回一句话。 */
-    roomFor(documents) {
-      const { src, kind, w, h } = documents.get('canvas');
-      return megabytesOf({ kind, bits: bits.get(src), w, h }, layersIn(documents)) > MOST.megabytes ? '加完就存不回去了：图太大，字和小图又太多。放小一点、少放几层，或者先把图缩小' : undefined;
+    /** 加完这一批还存不存得回去：存不了回一句话。`held`：hands.mjs 里的那个。 */
+    async roomFor(documents, { held }) {
+      const canvas = documents.get('canvas'), { kind, w, h } = canvas;
+      return megabytesOf({ kind, bits: await bitsOf(canvas, held), w, h }, layersIn(documents)) > MOST.megabytes ? '加完就存不回去了：图太大，字和小图又太多。放小一点、少放几层，或者先把图缩小' : undefined;
     },
+    lighter,
 
     // ---- 收不收 ----
     /** 三个入参都一样的是查记录里的一份：由模块填的几样也要在。写进来的先不管那几样，normalize 填。 */
@@ -147,6 +165,8 @@ export function imageFormatOn(desk) {
     panelGuide: '写法见技能 image 的 references/tweak-panel.md',
     proposalHint: (toolName) => `人说不准数值、想自己调时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：只能调已有的层，没有就先加一层（写法见技能 image 的 references/tweak-panel.md）。`,
     agent: imageAgentOn(serve),
+    asks: createAsks(IMAGE_ASKS),
+    skill: 'image',
 
     // ---- 请后台算的 ----
     made: serve.made,

@@ -2,7 +2,7 @@
 /**
  * 交出去的几条在画面上留的小条：哪几条、什么时候收、点了做什么。写什么在 strip.ts，画在 StripsView.tsx；都照账重算，自己什么也不存。
  *
- * 没结束的一直在；结束了的只有这一页看着它做完的才留，人动了别的、点开看过、又来了两条新的就收。最多三条。
+ * 没结束的一直在；结束了的只有这一页看着它做完的才留，人动了别的、点开看过、它留的面板采纳了、又来了两条新的就收。最多三条。
  */
 import type { CommentRound, CommentThread } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
@@ -52,6 +52,8 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, openPanel, back }: St
   /** 这一页看着它做的；收掉了的几轮。 */
   const watched = new Set<string>();
   const put = new Set<string>();
+  /** 留过面板的几轮：面板不在了就是采纳了，这一条到头了。 */
+  const offered = new Set<string>();
   let strips: readonly Strip[] = [];
   const book = () => comments.capability()?.rounds;
   const roundOf = (thread: string): CommentRound | null => book()?.get()?.[thread] ?? null;
@@ -67,14 +69,16 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, openPanel, back }: St
       const round = roundOf(thread.id);
       const spots = seesOf(round?.item);
       const left = spots.filter(waiting).length;
-      const says = stripOf({ thread, round, wakes, panel: panel(thread.id)?.kind ?? null, left });
+      const offer = panel(thread.id)?.kind ?? null;
+      const says = stripOf({ thread, round, wakes, panel: offer, left });
       if (!says) continue;
       if (says.state === 'waits' || says.state === 'doing') {
         watched.add(thread.id);
         all.push({ thread, round, says });
         continue;
       }
-      if (active === thread.id || (spots.length > 0 && left === 0)) put.add(round!.item);
+      if (offer) offered.add(round!.item);
+      if (active === thread.id || (spots.length > 0 && left === 0) || (!offer && offered.has(round!.item))) put.add(round!.item);
       // 指出来的一处开着：它带路的活干完了，先收着；关掉以后还有没处理的再出来。
       if (watched.has(thread.id) && !put.has(round!.item) && !spots.some(({ id }) => id === active)) all.push({ thread, round, says });
     }

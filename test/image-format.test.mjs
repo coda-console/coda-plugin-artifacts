@@ -47,15 +47,37 @@ test('面板改不了的：画布、新加一层、换图、删原图；别的�
   assert.deepEqual([format.refusesProposal('layers/title', title, null), format.refusesProposal('layers/title', title, { ...title, at: [1, 1] })], [undefined, undefined]);
 });
 
-test('加完存不回去的提前说：照这张图的大小、位数和层数估', () => {
+test('加完存不回去的提前说：照这张图的大小、位数和层数估', async (t) => {
   const documents = base(), deep = fixture('basn2c16.png'), src = format.parse(deep).documents.get('canvas').src, big = (more) => new Map([...documents, ['canvas', { ...documents.get('canvas'), w: 8000, h: 6000, ...more }]]);
-  assert.equal(format.roomFor(documents), undefined);
+  const root = await tempDir(), file = join(root, '原图.png'), held = async (key) => (key === src ? file : key === KEY ? join(root, '没有') : null);
+  await writeFile(file, deep);
+  assert.equal(await format.roomFor(documents, { held }), undefined);
   const cover = (more) => big(more).set('layers/p', { kind: 'picture', name: 'p', px: PX, of: [8000, 6000], at: [0, 0], size: [8000, 6000] });
-  assert.deepEqual([format.roomFor(big({ src })), format.roomFor(cover())], [undefined, undefined]);
-  assert.match(format.roomFor(cover({ src })), /存不回去/); // 16 位的多占一半
+  const plain = format.parse(fixture('basn2c08.png')).documents.get('canvas').src;
+  assert.deepEqual([await format.roomFor(big({ src }), { held }), await format.roomFor(cover({ src: plain }), { held })], [undefined, undefined]);
+  assert.match(await format.roomFor(cover({ src }), { held }), /存不回去/); // 16 位的多占一半
+  // 重启以后没见过原图：读留着的那份的头；读不出、没留着的按 16 位估。不是 PNG 的不用问。
+  const again = imageFormatOn({}), never = { held: () => assert.fail('不用读') };
+  assert.match(await again.roomFor(cover({ src }), { held }), /存不回去/);
+  assert.match(await again.roomFor(cover({ src }), never), /存不回去/); // 读过一次就记着
+  await writeFile(file, fixture('basn2c08.png'));
+  const other = imageFormatOn({});
+  assert.equal(await other.roomFor(cover({ src }), { held }), undefined);
+  for (const lost of [cover(), cover({ src: PX })]) assert.match(await other.roomFor(lost, { held }), /存不回去/);
+  assert.equal(await other.roomFor(cover({ src: PX, kind: 'jpeg' }), never), undefined);
   const full = big({ kind: 'jpeg' });
   for (let i = 0; i < 10; i++) full.set(`layers/p${i}`, { kind: 'picture', name: 'p', px: PX, of: [6000, 4000], at: [0, 0], size: [6000, 4000] });
-  assert.match(format.roomFor(full), /存不回去/);
+  assert.match(await format.roomFor(full, never), /存不回去/);
+});
+
+test('只删、只藏、只变小的算变轻：别的都不算', () => {
+  const picture = { kind: 'picture', name: 'p', px: PX, of: [400, 300], at: [0, 0], size: [400, 300] }, title = base().get('layers/title');
+  const yes = [[picture, null], [title, null], [picture, { ...picture, hidden: true }], [picture, { ...picture, size: [200, 150], at: [9, 9] }], [{ ...picture, size: [800, 600] }, picture],
+    [picture, { ...picture, px: KEY, of: [100, 75], size: [100, 75] }], [title, { ...title, text: { ...TEXT, size: 20 } }], [{ ...picture, hidden: true }, { ...picture, hidden: true, size: [20, 15] }]];
+  const no = [[null, picture], [picture, picture], [picture, { ...picture, at: [5, 5] }], [picture, { ...picture, size: [200, 600] }], [{ ...picture, hidden: true }, picture], [{ ...picture, hidden: true }, { ...picture, size: [20, 15] }],
+    [picture, { ...picture, px: KEY, of: [4000, 3000], size: [100, 75] }], [title, { ...title, text: { ...TEXT, color: '#000000' } }], [title, { ...title, text: { ...TEXT, size: 41 } }]];
+  for (const [before, after] of yes) assert.equal(format.lighter(before, after), true, JSON.stringify([before, after]));
+  for (const [before, after] of no) assert.equal(format.lighter(before, after), false, JSON.stringify([before, after]));
 });
 
 test('位置：锚在哪、照谁说、那一层删了还指得出', () => {
@@ -161,6 +183,7 @@ async function intakeWorld(t) {
   await mkdir(join(state, 'files', id), { recursive: true });
   let serial = 0;
   const hands = {
+    held: async (key) => (await matter.hold(id, key))?.path ?? null,
     locate: async (path) => (path.startsWith('外面') ? Promise.reject(Object.assign(new Error('不在工作目录里'), { code: 'outside_workspace' })) : join(root, path)),
     put: (path) => matter.putFile(id, path),
     async convert(src, options) {
@@ -168,7 +191,7 @@ async function intakeWorld(t) {
       return { path: to, ...await convert({ src, to, ...options }) };
     },
   };
-  return { root, matter, id, add: (src, more) => intake([{ op: 'set', path: 'layers/p', data: { kind: 'picture', name: 'p', src, at: [0, 0], size: [4, 4], ...more } }], hands), intake: (writes) => intake(writes, hands), put: (name, bytes) => writeFile(join(root, name), bytes) };
+  return { root, matter, id, add: (src, more) => intake([{ op: 'set', path: 'layers/p', data: { kind: 'picture', name: 'p', src, at: [0, 0], size: [4, 4], ...more } }], base(), hands), intake: (writes) => intake(writes, base(), hands), put: (name, bytes) => writeFile(join(root, name), bytes) };
 }
 const flat = (w, h, bits = 8) => pngOf({ w, h, bits, type: 2, samples: Array.from({ length: w * h * 3 }, (_, i) => (i % 3 === 0 ? 2 ** bits - 1 : 0)) }, random(1));
 
@@ -201,5 +224,5 @@ test('放图：坏的、不是图的、不在这里的说清楚是哪一个；�
   await assert.rejects(add('外面/a.png'), { code: 'outside_workspace' });
   await put('换.png', flat(6, 4));
   const { intake } = serveOn({}), at = join(root, '换.png');
-  await assert.rejects(intake([{ op: 'set', path: 'layers/p', data: { src: '换.png' } }], { locate: async () => at, put: async () => (await writeFile(at, flat(9, 9)), sha256(await readFile(at))) }), { code: 'conflict' });
+  await assert.rejects(intake([{ op: 'set', path: 'layers/p', data: { src: '换.png' } }], base(), { locate: async () => at, put: async () => (await writeFile(at, flat(9, 9)), sha256(await readFile(at))) }), { code: 'conflict' });
 });

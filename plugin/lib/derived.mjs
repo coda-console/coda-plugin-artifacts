@@ -428,13 +428,14 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     async admit(next) {
       const changed = [...next].filter(([path, data]) => this.format.isPersisted(path) && documentHash(data) !== documentHash(this.documents.get(path)));
       if (changed.length === 0) return;
-      if (this.format.roomFor) {
+      // 只删、只变轻的不问：已经存不回去的，得让人一层层减下来。
+      if (this.format.roomFor && !changed.every(([path, data]) => data === null || this.format.lighter?.(this.documents.get(path) ?? null, data))) {
         const documents = this.persisted(this.documents);
         for (const [path, data] of changed) {
           if (data === null) documents.delete(path);
           else documents.set(path, data);
         }
-        const reason = this.format.roomFor(documents);
+        const reason = await this.format.roomFor(documents, { held: async (key) => (await matter.hold(this.id, key))?.path ?? null });
         if (reason !== undefined) throw new BufferError('too_large', reason);
       }
       const fresh = changed.flatMap(([path, data]) => {

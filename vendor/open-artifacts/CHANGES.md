@@ -1766,3 +1766,15 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | --- | --- |
 | `editor-kit/src/ask/{index,table,image}.ts` | 新增：词表的样子和认词、加、拿掉、搜几个纯函数，和图片的那一张表。页面、模块、测试三处读同一张。 |
 | `editor-kit/package.json` | 导出 `ask`。 |
+
+## 2026-12-28：图片的颜色，画到屏幕那一下才换
+
+带 Adobe RGB 这类配置的图，原来把文件里的数当 sRGB 贴上去，看着偏色。现在合成照旧用文件自己的数，和写进文件的一样；贴上画布那一下换成 Display P3，画布不会就换成 sRGB。sRGB、P3 的图不换、不多问。
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/image-editor/src/color.ts` | 新增：一张图的数怎么给屏幕看。要查的表由模块照文件里的配置算好；认不得的当 sRGB。 |
+| `packages/image-editor/src/pieces.ts` | 表从这里要，没到之前什么都不画。要字、小图时说清照哪张底图的色彩，底图换了就重要。 |
+| `packages/image-editor/src/stage.ts` | 一格算好就换好；画布照换成的那一种开。 |
+| `packages/image-editor/src/thumbs.ts` | 图层的小图走同一条路。P3 的图，小图原来也当 sRGB 贴，一起对了。 |
+| `packages/runtime/src/capabilities.ts` | `made` 多一样 `screen`：换颜色要查的表；`text`、`scale` 带上 `src`。 |

@@ -269,8 +269,8 @@ function hold(frames, run, signal) {
 // 人（视图）的批注操作：请求体 → 批注接口（comments.mjs）的调用。回答 { thread }（remove 为 { thread: null }）。
 const COMMENT_ACTIONS = {
   create: (comments, id, body) => comments.create(id, body),
-  reply: (comments, id, { thread, text, to, look, operation, choice }) => comments.reply(id, thread, text, { to, look, operation, choice }),
-  edit: (comments, id, { thread, message, text, to }) => comments.edit(id, thread, message, text, { to }),
+  reply: (comments, id, { thread, text, to, look, asks, operation, choice }) => comments.reply(id, thread, text, { to, look, asks, operation, choice }),
+  edit: (comments, id, { thread, message, text, to, asks }) => comments.edit(id, thread, message, text, { to, asks }),
   react: (comments, id, { thread, message, emoji, on }) => comments.react(id, thread, message, emoji, on === true),
   resolve: (comments, id, { thread, resolved }) => comments.setResolved(id, thread, resolved === true),
   move: (comments, id, { thread, anchor, location, from, was }) => comments.move(id, thread, anchor, location, from, was),
