@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { compose, createTrail, fits, hunksOf, spanAt, spansOf } from '../plugin/lib/text/spans.mjs';
+import { beats } from './support/pace.mjs';
 import { random } from './support/random.mjs';
 
 const apply = (text, list) => list.toReversed().reduce((now, [from, to, insert]) => now.slice(0, from) + insert + now.slice(to), text);
@@ -80,12 +81,15 @@ test('从上次交出去算起；中间掺进过别处的改动就说不准，�
 });
 
 test('一批就超过上限的（整份换词）：不去合成，这一次说不准，下一次照旧', () => {
-  const trail = createTrail();
   const text = '甲乙'.repeat(20_000);
-  trail.typed([[0, 0, 1]], () => text);
-  const from = performance.now();
-  trail.typed(Array.from({ length: 20_000 }, (_, n) => [n * 2 + 1, n * 2 + 2, 1]), () => assert.fail('不是头一笔，不用取'));
-  assert.ok(performance.now() - from < 200);
+  const all = Array.from({ length: 20_000 }, (_, n) => [n * 2 + 1, n * 2 + 2, 1]);
+  let trail;
+  const took = beats(() => {
+    trail = createTrail();
+    trail.typed([[0, 0, 1]], () => text);
+    trail.typed(all, () => assert.fail('不是头一笔，不用取'));
+  }, 200);
+  assert.ok(took < 200, `用了 ${took.toFixed(1)} 拍`);
   assert.equal(trail.take('1', text, `丙${text.replaceAll('甲', '丁')}`), undefined);
   trail.typed([[0, 1, 0]], () => '丙甲');
   assert.deepEqual(trail.take('2', '丙甲', '甲'), [[0, 1, 0]]);
