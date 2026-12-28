@@ -599,15 +599,18 @@ async function run() {
       await alone('画不了', [link('s1', 0, 0, '坏照片.jpg')], () => cards.state('s1', ['none']));
     });
 
-    await step('照片：放大一档要一张清楚的，每一档只要一次，缩回去不再要', ['卡'], async () => {
+    await step('照片：从最小一档放大，每一档要一张清楚的、只要一次，缩回去不再要', ['卡'], async () => {
       const board = await boardOf('放大.board.json', [link('z1', 0, 0, '照片.jpg')]);
-      net.faces.length = 0;
       await go(board);
       const ratio = await ev('devicePixelRatio');
-      await zoomTo(await inBox('z1', 20, 20), IOS ? 0.3 : 0.6);
-      const first = (await photoOn('z1')).side;
-      const sides = [first, ...[1024, 2048].filter((side) => side > first)];
-      const got = [first];
+      // 卡在屏幕上窄于 120 只写名字、不要图，所以三倍屏（手机）没有 256 那一档。
+      const sides = [256, 512, 1024, 2048].filter((side) => side >= 120 * ratio);
+      // 从最小那一档看起，每一档才都走得到：先缩小，换走再回来（镜头是记着的），这时卡片从头要图。
+      await zoomTo(await inBox('z1', 20, 20), sides[0] * 0.9 / ratio / 480);
+      await go(`${DIR}/照片.board.json`);
+      net.faces.length = 0;
+      await go(board);
+      const got = [(await photoOn('z1')).side];
       for (const side of sides.slice(1)) {
         const last = side === sides.at(-1);
         const held = last && SHOTS ? net.holdFace() : null;
@@ -620,7 +623,6 @@ async function run() {
         }
         got.push((await photoOn('z1', `换成 ${side}`, (one) => one.side === Math.min(side, 3000))).side);
       }
-      assert.ok(sides.length >= 2, `没有可放大的档：${first}`);
       assert.deepEqual(got, sides);
       assert.deepEqual(asked(`${DIR}/照片.jpg`), sides, `每一档要一次（${sides}）`);
       console.log(`    照片各档要的长边：${asked(`${DIR}/照片.jpg`)}`);
@@ -637,6 +639,19 @@ async function run() {
       await writeFile(at('照片.jpg'), await landscape(3000, 2250, 3));
       const after = await photoOn('q2', '换成新的那张', (one) => one.src !== before.src);
       const rev = await ev("document.querySelector('#root [data-wb-id=\"q2\"]').dataset.wbCardRev");
+      // 在图片里改一笔（和编辑器、助手走同一条写回文件的路），卡片也跟着换。
+      await writeFile(at('改.jpg'), await landscape(1200, 900, 2));
+      const edited = await boardOf('改图.board.json', [link('e1', 0, 0, '改.jpg')]);
+      await go(edited);
+      await inBox('e1', 240, 180);
+      const first = await photoOn('e1');
+      const wroteAt = (await stat(at('改.jpg'))).mtimeMs;
+      const wrote = await mock.invoke(kindOf('write'), 'write', { file: `${DIR}/改.jpg`, writes: [{ op: 'set', path: 'layers/flip', data: { kind: 'adjust', name: '反相', adjust: { type: 'invert' } } }] }, SESSION);
+      assert.equal(wrote.written, true, q(wrote));
+      assert.ok((await stat(at('改.jpg'))).mtimeMs > wroteAt, '没写回文件');
+      await photoOn('e1', '换成改过的', (one) => one.src !== first.src);
+      await shot('照片-改一笔');
+      await go(`${DIR}/照片.board.json`);
       await rm(join(state, 'made'), { recursive: true });
       await go(`${DIR}/放大.board.json`); // 换走再换回：这块板重新要卡面
       await go(`${DIR}/照片.board.json`);
