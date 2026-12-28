@@ -1134,6 +1134,8 @@ export const mountChrome: MountChrome = (options) => {
     } else near.hidden = true;
 
     if (!layer.hidden) {
+      // 放开了量高矮，滚到的地方会归零：量完放回去。
+      const scrolled = layer.scrollTop;
       layer.style.maxHeight = '';
       const size = { width: layer.offsetWidth, height: layer.offsetHeight };
       let at: { x: number; y: number; maxHeight: number };
@@ -1153,6 +1155,7 @@ export const mountChrome: MountChrome = (options) => {
         at = placeLayer({ from: rectOf(from), host: rectOf(hostNode), size, view: view(), top: topStrip(), away, area: away && open() });
       }
       layer.style.maxHeight = `${Math.round(at.maxHeight)}px`;
+      if (layer.scrollTop !== scrolled) layer.scrollTop = scrolled;
       move(layer, at.x, at.y);
     }
 
