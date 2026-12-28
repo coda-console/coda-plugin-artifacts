@@ -435,6 +435,58 @@ test('文档里写了没交上来的编号：整批不收；交了再来就收',
   await env.write([layer('a', 'green', 'n', { key })]); // 早就在用的，丢了也不挡着改别的
 });
 
+// 一块原料的内容坏了，文件还在。
+const rot = async (env, key) => writeFile(join(fileDir(env.state, env.id), 'matter', key), '坏了');
+
+test('原料的文件在、内容坏了：和没有一样，只看不改；修好了自己回来', async (t) => {
+  const env = await begin(t);
+  const bytes = Buffer.from('一笔');
+  const key = await env.matter.put(env.id, bytes);
+  await env.write([layer('a', 'red', 'n', { key })]);
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await rot(env, key);
+  env.start();
+  await env.open();
+  const { problem } = await env.buffer.snapshot(env.id);
+  assert.equal(problem?.code, 'read_only');
+  assert.match(problem.message, /1 块原料不在了，或者坏了/);
+  await assert.rejects(env.write([layer('b', 'blue')]), { code: 'read_only' });
+  await env.matter.put(env.id, bytes);
+  await env.check();
+  assert.equal(await env.problem(), null);
+  await env.write([layer('b', 'blue')]);
+});
+
+test('开着的时候原料坏了：再写它、恢复到用它的那一版，整批不收', async (t) => {
+  const env = await begin(t);
+  const key = await env.matter.put(env.id, Buffer.from('一笔'));
+  await env.write([layer('a', 'red', 'n', { key })]);
+  await env.write([{ op: 'delete', path: 'layers/a' }]);
+  await rot(env, key);
+  await assert.rejects(env.write([layer('b', 'blue', 'n', { key })]), { code: 'missing_pieces' });
+  await assert.rejects(env.buffer.restore(env.id, { version: 2, actor: 'person' }), { code: 'missing_pieces' });
+  assert.equal((await env.history()).head, 3);
+});
+
+for (const [when, clones] of [['关着', true], ['关着', false], ['开着', true]]) {
+  test(`${when}的时候原图的底坏了，磁盘上还是那张原图：先用它修好，再收改动（磁盘${clones ? '能' : '不能'}写时复制）`, async (t) => {
+    const env = await begin(t, { clones });
+    await env.write([layer('a', 'red')]);
+    await env.write([{ op: 'delete', path: 'layers/a' }]); // 原图的底有了，磁盘上还是原图
+    const key = sha256(env.first);
+    if (when === '关着') await env.buffer.close();
+    await rot(env, key);
+    if (when === '关着') await again(env);
+    assert.equal(await env.problem(), null);
+    await env.write([layer('b', 'blue')]);
+    assert.deepEqual(await env.matter.read(env.id, key), env.first);
+    await env.buffer.flush(env.id);
+    assert.equal(await env.problem(), null);
+    assert.deepEqual((await env.disk()).toString(), paint(await env.at()).toString());
+  });
+}
+
 test('算出来的那一格的编号写进文档：不当原料收下', async (t) => {
   const env = await begin(t);
   const key = await env.matter.make(env.id, { how: 'x', from: [], by: 1 }, Buffer.from('算出来的'));

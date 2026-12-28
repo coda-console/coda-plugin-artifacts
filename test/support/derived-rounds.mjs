@@ -1,11 +1,12 @@
 // 成品格式的随机测试：按种子排一串动作（人改、助手改、恢复、外面换图、换回以前的、删掉又放回、出图拖着、停在半路、失败，记录写不进，
-// 任何一次写盘之前进程没了或外面换了图，原料不见了，外面换上一份读不了的，关着的时候记录坏了一行），中途和收尾核对下面几条（docs/module-api.md 第 22 节）：
+// 任何一次写盘之前进程没了或外面换了图，原料不见了、内容坏了，外面换上一份读不了的，关着的时候记录坏了一行），中途和收尾核对下面几条（docs/module-api.md 第 22 节）：
 // 1. 回过「写进去了」的改动，一个不少地在记录说的那一版里；没有外面的改动时，内存等于记录里最新那一版。
 // 2. 磁盘上的字节，要么是外面写的，要么记录里认得出、而且那一版画出来就是它。看见过的一份读不了的，谁都不许拿成品盖掉，也不许说没毛病。
 // 3. 读到过的每一张外面的图，在版本里找得回原样。
 // 4. 停手、不再出错以后，文件就是最新那一版画出来的（最新那一版是外面来的，就是外面那份原样的字节）；重开模块、不打开那份文件也一样。
 // 5. 只看不改时，没有哪个入口写得进去。
 // 6. 只要能改，内存里的版本号、记录里最后一版的号、记录里说到过的最大号是同一个。
+// 7. 刚打开、能改的，和刚收下的一笔里新写上的，用到的原料都在、字节对得上编号（磁盘上那张图自己就是的除外）。
 // 一半种子当磁盘能写时复制，一半当不能（原图先欠着，第一次改之前才留），和跑在什么磁盘上无关。
 // 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由 paint 笨算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
@@ -121,11 +122,23 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
       return null;
     }
   };
+  // 第 7 条：这几份文档用到的原料，照磁盘上的原文笨算。
+  const sound = async (documents, what) => {
+    const shown = sha256(await readFile(file).catch(() => Buffer.alloc(0)));
+    for (const { key } of documents) {
+      if (key === undefined || key === shown) continue;
+      const bytes = await readFile(join(fileDir(env.state, id), 'matter', key)).catch(() => null);
+      assert.ok(bytes !== null && sha256(bytes) === key, `${what}，用到的一块原料却没有或者坏了`);
+    }
+  };
   const calm = () => !faults.dead && !faults.at && !faults.tear && !faults.fail;
   const start = async () => {
     env.start(options);
     if (chance(0.3)) await env.buffer.settleOwed();
-    await attempt('打开', () => env.open());
+    const opened = await attempt('打开', () => env.open());
+    if (!opened || !calm()) return;
+    const { problem, documents } = await env.buffer.snapshot(id);
+    if (problem === null) await sound(documents.map(({ data }) => data), '打开了、能改');
   };
   // 进程没了：之后什么都写不进，旧的那一个收尾也写不了；再起一个新的。
   const crash = async () => {
@@ -197,15 +210,19 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
     assert.deepEqual([await readFile(env.log), await readFile(file)], before, '只看不改时写进去了');
   };
 
+  const kept = async () => (await readdir(join(fileDir(env.state, id), 'matter')).catch(() => [])).filter((name) => /^[0-9a-f]{64}$/.test(name)).sort();
   const edit = async (extra = {}) => {
     const name = pick(['a', 'b', 'c']);
     const more = { ...(chance(0.3) ? { hidden: true } : {}), ...(chance(0.3) ? { group: pick(['g', 'h']) } : {}) };
     if (chance(0.3)) more.key = await env.matter.put(id, Buffer.from(`一笔 ${serial += 1}`)).catch(() => undefined);
+    else if (chance(0.15)) more.key = pick(await kept()); // 以前交过的，可能坏了
     if (more.key === undefined) delete more.key;
     const writes = [layer(name, pick(['red', 'green', 'blue']), pick(['a', 'an', 'n', 'nn', 'z']), more)];
     if (chance(0.2)) writes.push({ op: 'delete', path: `layers/${pick(['a', 'b', 'c', 'base'].filter((one) => one !== name))}` });
     const writeId = chance(0.5) ? `w${serial += 1}` : null;
+    const had = calm() ? (await env.documents().catch(() => ({})))[`layers/${name}`]?.key : undefined;
     const receipt = await attempt(`写 ${name}`, () => env.write(writes, { writeId, ...extra }));
+    if (receipt && calm() && more.key !== undefined && more.key !== had) await sound([more], '收下了');
     if (receipt && !receipt.recorded) for (const [path, data] of Object.entries(receipt.documents)) acked.push({ v: receipt.version, path, data: plain(data) });
   };
   const actions = {
@@ -301,19 +318,24 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
     }],
     crash: [2, async () => { await crash(); await start(); }],
     spoil: [1, async () => {
-      if (spoiled) {
-        await rename(`${spoiled}.away`, spoiled);
-        spoiled = null;
-        say('原料回来了');
-        return;
-      }
-      const dir = join(fileDir(env.state, id), 'matter');
-      const names = (await readdir(dir).catch(() => [])).filter((name) => /^[0-9a-f]{64}$/.test(name));
+      if (spoiled) return mend();
+      const names = await kept();
       if (names.length === 0) return;
-      spoiled = join(dir, pick(names));
+      spoiled = join(fileDir(env.state, id), 'matter', pick(names));
       await rename(spoiled, `${spoiled}.away`);
-      say('原料不见了');
+      if (chance(0.5)) return say('原料不见了');
+      await writeFile(spoiled, '坏了');
+      say('原料的内容坏了');
+      if (chance(0.5)) {
+        await crash();
+        await start();
+      }
     }],
+  };
+  const mend = async () => {
+    await rename(`${spoiled}.away`, spoiled);
+    spoiled = null;
+    say('原料好了');
   };
   const bag = Object.entries(actions).flatMap(([name, [weight]]) => Array(weight).fill(name));
 
@@ -341,7 +363,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
     await faults.tearing; // 正写到一半的那一下落了，才知道进程停没停
     desk.fail(0);
     desk.go();
-    if (spoiled) await rename(`${spoiled}.away`, spoiled);
+    if (spoiled) await mend();
     const cold = chance(0.5);
     if (faults.dead || cold) {
       await crash();

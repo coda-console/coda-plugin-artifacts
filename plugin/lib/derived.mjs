@@ -92,7 +92,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         if (reason !== undefined) throw new BufferError('bad_file', reason);
       }
       const lost = (await matter.missing(this.id, this.piecesOf(documents))).filter((key) => key !== hash);
-      if (lost.length > 0) throw new BufferError('bad_file', `第 ${v} 版用到的 ${lost.length} 块原料不在了`);
+      if (lost.length > 0) throw new BufferError('bad_file', `第 ${v} 版用到的 ${lost.length} 块原料不在了，或者坏了`);
       return documents;
     }
 
@@ -151,7 +151,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.readOnly = null;
       this.show(latest);
       this.base = new Map(base);
-      if (this.piecesOf(base).includes(hash) && (await matter.missing(this.id, [hash])).length > 0) this.due = !(await this.keepOriginal(hash, true).catch(() => false)) || this.due;
+      if ([base, latest].some((documents) => this.piecesOf(documents).includes(hash)) && (await matter.missing(this.id, [hash])).length > 0) this.due = !(await this.keepOriginal(hash, true).catch(() => false)) || this.due;
       this.setProblem(this.logProblem());
       this.scheduleWrite();
       await this.markIfSynced();
@@ -372,8 +372,10 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         const had = new Set(this.documents.has(path) ? this.format.pieces(this.documents.get(path)) : []);
         return data === null ? [] : this.format.pieces(data).filter((key) => !had.has(key));
       });
+      // 磁盘上现在这张自己就是一块原料的：底没了、坏了，趁它还在先留好，再收。
+      if (!this.due && this.piecesOf(this.documents).includes(this.diskHash)) this.due = (await matter.missing(this.id, [this.diskHash])).length > 0;
       const absent = (await matter.missing(this.id, fresh)).filter((key) => !(this.due && key === this.diskHash));
-      if (absent.length > 0) throw new BufferError('missing_pieces', `有 ${absent.length} 块内容还没交上来，整批没有写入：${absent.join('、')}`);
+      if (absent.length > 0) throw new BufferError('missing_pieces', `有 ${absent.length} 块内容还没交上来，或者坏了，整批没有写入：${absent.join('、')}`);
       if (this.due && !(await this.keepOriginal(this.diskHash, false))) {
         this.due = true;
         this.scheduleSync(true);
