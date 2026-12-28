@@ -62,11 +62,24 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
     tell();
   }, (id) => listed(id) !== undefined);
 
-  let taken: { from: PictureDocs; artifact: ProposalArtifact } | null = null;
+  let taken: { from: PictureDocs; artifact: ProposalArtifact; whole: boolean } | null = null;
+  /** 字、小图各占哪一块，算法拿去对齐。字的像素还没到的先不给，到了再补；给过的不变，放大缩小时不来回差一两点。 */
+  const boxesOf = (from: PictureDocs, had: ProposalArtifact['boxes']): { boxes: ProposalArtifact['boxes']; whole: boolean } => {
+    const things = desk.sight.list(from).filter(({ kind }) => kind === 'text' || kind === 'picture');
+    const boxes = Object.fromEntries(things.flatMap(({ id }) => {
+      if (had[id]) return [[id, had[id]]];
+      const box = desk.sight.box(from, id);
+      return box ? [[id, { x: box[0], y: box[1], w: box[2] - box[0], h: box[3] - box[1] }]] : [];
+    }));
+    return { boxes, whole: Object.keys(boxes).length === things.length };
+  };
   const now = (): ProposalArtifact | null => {
     if (!layers.ready() || layers.readOnly()) return null;
     const from = layers.docs();
-    if (taken?.from !== from) taken = { from, artifact: { docs: Object.fromEntries(from) as unknown as ProposalArtifact['docs'], boxes: {} } };
+    if (taken?.from === from && taken.whole) return taken.artifact;
+    const { boxes, whole } = boxesOf(from, taken?.from === from ? taken.artifact.boxes : {});
+    if (taken?.from !== from) taken = { from, whole, artifact: { docs: Object.fromEntries(from) as unknown as ProposalArtifact['docs'], boxes } };
+    else if (Object.keys(boxes).length > Object.keys(taken.artifact.boxes).length) taken = { from, whole, artifact: { ...taken.artifact, boxes } };
     return taken.artifact;
   };
   /** 每一块最近一次采纳改了哪几处。 */
