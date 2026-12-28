@@ -398,7 +398,9 @@ test('全部发给助手：一组暂时送不到：别的照常落账，这一�
   down = false;
   const again = await sendAll(env, id);
   assert.deepEqual([again.status, again.body.items, again.body.undelivered, again.body.letters], [200, [`${marked}#1`], undefined, undefined]);
-  assert.deepEqual(env.mock.told.map((one) => one.session), ['s1', 's2', 's1']);
+  // 头一次的两封是一起送的，谁先到没有先后；再点的那一次只有它这组。
+  const asked = env.mock.told.map((one) => one.session);
+  assert.deepEqual([asked.slice(0, 2).sort(), asked.slice(2)], [['s1', 's2'], ['s1']]);
 });
 
 test('全部发给助手：几组都送不到，照旧报错，账和队列不动', async (t) => {
