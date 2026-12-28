@@ -11,9 +11,12 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-stage, .im-over { position: absolute; inset: 0; overflow: hidden; }
 .im-stage { cursor: default; touch-action: none; -webkit-touch-callout: none; }
 .im-stage[data-can="move"] { cursor: move; }
+.im-stage[data-can="nwse"] { cursor: nwse-resize; }
+.im-stage[data-can="nesw"] { cursor: nesw-resize; }
 .im-stage[data-can="pan"] { cursor: grab; }
 .im-stage[data-now="pan"] { cursor: grabbing; }
 .im-stage[data-tool="area"] { cursor: crosshair; }
+.im-stage[data-tool="text"] { cursor: text; }
 /* 垫在画布底下：透明的地方看得见格子，细的还没到的地方也有个边。 */
 .im-paper { position: absolute; box-shadow: 0 1px 3px rgb(0 0 0 / .18), 0 6px 24px rgb(0 0 0 / .12); background: repeating-conic-gradient(light-dark(#fff, #3a3a3d) 0 25%, light-dark(#dcdce0, #2c2c2f) 0 50%) 0 0 / 20px 20px; }
 .im-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
@@ -21,11 +24,27 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-over > svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .im-back, .im-sel { fill: none; stroke: rgb(255 255 255 / .85); stroke-width: 3.75; }
 .im-sel { stroke: var(--im-blue); stroke-width: 1.75; }
+.im-lit, .im-fresh, .im-differs { fill: none; stroke: var(--im-blue); stroke-width: 1.75; }
+.im-fresh { stroke: light-dark(#8b3fd9, #c79bff); animation: im-fade 1.6s ease-in both; }
+.im-differs { stroke: #e08a2c; }
+@keyframes im-fade { 60% { opacity: 1; } to { opacity: 0; } }
+.im-blank { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; margin: 0; padding: 24px; text-align: center; color: var(--cc-dim); }
+.im-blank[hidden], .im-stage[hidden] { display: none; }
+.im-grab { fill: #fff; stroke: var(--im-blue); stroke-width: 1.5; }
 .im-area { fill: rgb(0 122 255 / .1); stroke: var(--im-blue); stroke-width: 1.75; stroke-dasharray: 6 4; stroke-linejoin: round; }
+
+/* 画面上打字的那一处：和画上去的字叠得上，自己没有边框、底色。 */
+.im-edit { position: absolute; box-sizing: border-box; margin: 0; padding: 0; border: 0; border-radius: 0; outline: none; background: none; resize: none; overflow: hidden; white-space: pre; letter-spacing: 0; -webkit-text-size-adjust: none; text-rendering: auto; -webkit-user-select: text; user-select: text; touch-action: manipulation; appearance: none; }
+.im-edit[data-done] { pointer-events: none; caret-color: transparent !important; }
+
+/* 正放进来的图：像素还没到，先垫着。 */
+.im-coming { position: absolute; pointer-events: none; }
+.im-coming img { display: block; width: 100%; height: 100%; object-fit: fill; }
+.im-coming[data-blank] { border: 1.75px dashed var(--im-blue); border-radius: 4px; background: rgb(0 122 255 / .1); }
 
 /* ---- 图层那一块 ---- */
 .im-col { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
-.im-layers { position: relative; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 8px; }
+.im-layers { position: relative; flex: 1 1 auto; min-height: 100px; overflow-y: auto; overscroll-behavior: contain; padding: 4px 8px 8px; }
 .im-row { position: relative; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 2px 0 6px; border-radius: 8px; cursor: default; touch-action: pan-y; }
 @media (hover: hover) { .im-row:hover { background: var(--cc-fill); } }
 .im-row[data-on] { background: color-mix(in srgb, var(--cc-accent) 14%, transparent); }
@@ -47,8 +66,10 @@ body { overflow: hidden; overscroll-behavior: none; background: var(--im-ground)
 .im-grip { flex: none; display: flex; align-items: center; justify-content: center; width: 24px; height: 48px; color: var(--cc-dim); cursor: grab; touch-action: none; }
 .im-grip:empty { cursor: default; touch-action: pan-y; }
 .im-grip svg { width: 14px; height: 14px; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
+.im-props { flex: 0 0 auto; margin-top: 2px; padding-top: 8px; border-top: .5px solid var(--cc-line, rgb(127 127 127 / .3)); }
+.cc-touch .im-props { padding-top: 0; border-top: 0; }
 .im-line { position: absolute; left: 12px; right: 12px; height: 2px; border-radius: 1px; background: var(--cc-accent); pointer-events: none; z-index: 3; }
-.im-line[hidden], .im-foot[hidden] { display: none; }
+.im-line[hidden], .im-foot[hidden], .im-props[hidden], .im-layers[hidden] { display: none; }
 .im-foot { display: flex; gap: 8px; padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px)); }
 .im-foot button { flex: 1; height: 44px; border: 0; border-radius: 9px; background: var(--cc-fill); color: inherit; font: inherit; font-weight: 500; }
 .im-foot button:disabled { opacity: .4; }

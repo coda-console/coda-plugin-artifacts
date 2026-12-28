@@ -12,23 +12,30 @@ import { connectTalk } from '@openartifactsai/editor-kit/react';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
-import type { AgentCapability, CommentsCapability, LayersCapability, LinksCapability } from '@openartifactsai/runtime';
+import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LayersCapability, LinksCapability, ProposalsCapability } from '@openartifactsai/runtime';
 import { createElement } from 'react';
 import { connectBottom } from './bottom.ts';
 import { createCamera } from './camera.ts';
 import { createDesk } from './desk.ts';
+import { connectFocus, type PageFocus } from './focus.ts';
+import { createFonts } from './fonts.ts';
 import { connectHands } from './hands.ts';
 import { connectLayers } from './layers.ts';
+import { connectVersions, type Versions } from './old-version.ts';
 import { createOutline } from './outline.ts';
 import { mountOver } from './over.tsx';
 import { createPieces } from './pieces.ts';
+import { createPlacing } from './place.ts';
+import { mountProps } from './props.tsx';
 import { createRemarks } from './remarks.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { connectSelection } from './selection.ts';
-import { createSight } from './sight.ts';
+import { boundsOf, createSight, type Bounds, type Point } from './sight.ts';
 import { createStage } from './stage.ts';
 import { connectStatus } from './status.ts';
 import { createThumbs } from './thumbs.ts';
+import { connectTune, type Tune } from './tune.ts';
+import { createTyping } from './typing.ts';
 import { watched } from './watch.ts';
 import './styles.css';
 
@@ -36,8 +43,10 @@ import './styles.css';
 const KEEPS = { touch: { pixels: 16e6, cells: 200 }, mouse: { pixels: 64e6, cells: 600 } };
 /** 没放大时，画面离两边多远（iPhone 顶到边）。 */
 const SIDE = 12;
+/** 助手改过的一层亮多久，毫秒。 */
+const FLASH_MS = 1600;
 
-interface Caps { layers: LayersCapability; comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null }
+interface Caps { layers: LayersCapability; comments: CommentsCapability | null; agent: AgentCapability | null; links: LinksCapability | null; history: HistoryCapability | null; proposals: ProposalsCapability | null; focus: FocusCapability | null }
 
 function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolean, caps: Caps): () => void {
   const { layers } = caps;
@@ -53,6 +62,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const over = put('div', 'im-over', content);
   over.innerHTML = '<svg aria-hidden="true"></svg>';
   const marks = put('div', 'im-over', content);
+  const blank = put('p', 'im-blank', content);
+  blank.hidden = true;
 
   const room = (): { w: number; h: number; top: number; bottom: number; side: number } => {
     const { top, bottom } = chrome.layout.get().covered;
@@ -72,23 +83,49 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   const desk = createDesk({ layers, sight, camera, touch, say: (text) => chrome.hint(text), changed: () => chrome.changed() });
   const picture = createStage({ canvas, paper, code: layers.code, pieces, camera, most: keeps.cells });
 
-  const undo = (): void => void (desk.steps().undo && desk.act({ do: 'undo' }));
-  const redo = (): void => void (desk.steps().redo && desk.act({ do: 'redo' }));
-  const remarks = createRemarks({ scope, desk, caps, notify: (message) => void toast.add(message) });
+  const frames = watched({ n: 0 });
+  const fonts = createFonts(layers, () => later(false));
+  const typing = createTyping({ desk, content, before: over, stage: picture, pieces, fonts, changed: () => show(), again: () => later(false) });
+  const remarks = createRemarks({ scope, desk, caps, openPanel: (id) => tune?.open(id), preview: (n) => versions?.open(n), notify: (message) => void toast.add(message) });
+  const LEVEL = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
+  let versions: Versions | null = null;
+  let tune: Tune | null = null;
+  let focus: PageFocus | null = null;
+  const pick = (id: string): void => {
+    desk.hold({ picked: { id, p: null } });
+    block.props();
+  };
+  /** 照片上面加一层调色；人已经加过的，接着用那一层。 */
+  function tone(): void {
+    desk.settle();
+    const had = [...sight.list(desk.docs())].reverse().find((layer) => layer.kind === 'adjust' && !layer.area && layer.by === 'person' && (layer.adjust as { type?: string }).type === 'tone');
+    const id = had?.id ?? desk.newId('tone');
+    if (!had) void desk.act({ do: 'add', layer: id, after: 'photo', data: { kind: 'adjust', name: desk.named('照片调色'), adjust: LEVEL } });
+    pick(id);
+  }
+  /** 只调圈着的这一块。羽化照它的大小，10 到 40。 */
+  function spot(area: Point[]): void {
+    const [left, top, right, bottom] = boundsOf(area);
+    const feather = Math.min(40, Math.max(10, Math.round(Math.min(right - left, bottom - top) / 80) * 10));
+    const id = desk.newId('spot');
+    void desk.act({ do: 'add', layer: id, data: { kind: 'adjust', name: desk.named('圈的一块'), adjust: LEVEL, area: { type: 'polygon', points: area, feather } } });
+    pick(id);
+  }
+  const placing = createPlacing({ desk, content, before: over, chrome, pieces, stage: picture, again: () => later(false) });
   const thumb = createThumbs(layers.code, pieces);
-  const block = connectLayers({ chrome, desk, thumb, undo, redo });
+  const block = connectLayers({ chrome, desk, thumb, mount: (host, below) => mountProps(host, { desk, frames, below, tone, pressing: chrome.motion.hold }) });
   const halves = assistantHalves(chrome);
-  halves.tune.assistant({ tune: { count: 0, fresh: false }, comments: { count: 0 } }); // 面板还没接：钮照样摆着
   const pins = (): { x: number; y: number; w: number; h: number }[] => [...marks.querySelector('[data-comment-layer]')?.shadowRoot?.querySelectorAll('[data-comment-pin]') ?? []].map((pin) => {
     const { x, y, width: w, height: h } = pin.getBoundingClientRect();
     return { x, y, w, h };
   });
-  const redraw = [connectBottom({ chrome, desk, content, layers: block.toggle, undo, redo }), block.draw, connectSelection({ chrome, desk, content, pins, say: remarks.say }), connectStatus(chrome, layers, caps.links)];
-  const outline = createOutline(over.querySelector('svg')!, desk, remarks.talking);
+  const redraw = [connectBottom({ chrome, desk, content, layers: block.toggle, pick: placing.pick, typing }), block.draw, connectSelection({ chrome, desk, content, pins, say: remarks.say, typing: typing.on, panel: (layer) => tune?.about(layer) ?? null, tune: (id) => tune?.open(id), props: block.props, propsShown: block.propsShown, tone, spot }), connectStatus(chrome, layers, caps.links)];
+  const outline = createOutline(over.querySelector('svg')!, desk, remarks.talking, typing.box, () => [
+    { ids: versions?.differs() ?? [], look: 'im-differs' }, { ids: tune?.panels.lit() ?? [], look: 'im-lit' }, { ids: versions?.viewing() ? [] : [...fresh.keys()], look: 'im-fresh' },
+  ]);
 
   /* ---- 什么时候重画 ---- */
 
-  const frames = watched({ n: 0 });
   let frame = 0;
   let whole = false;
   /** 下一帧：描边和标记跟着画面走；`all` 是图层、手上的、像素变了，外框里的也再看一遍。 */
@@ -97,17 +134,83 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     frame ||= requestAnimationFrame(() => {
       frame = 0;
       frames.set({ n: frames.get().n + 1 });
+      typing.tick();
+      placing.tick();
       outline();
+      const wrong = versions?.blank() ?? null;
+      blank.hidden = wrong === null;
+      stage.hidden = wrong !== null;
+      if (blank.textContent !== wrong) blank.textContent = wrong;
+      focus?.moved();
       if (whole) for (const draw of redraw) draw();
       else chrome.moved();
       whole = false;
     });
   }
+  /** 画布上的一块在页面的哪儿，滚出去的也说。 */
+  const onPage = ([left, top, right, bottom]: Bounds): { x: number; y: number; w: number; h: number } => {
+    const around = content.getBoundingClientRect();
+    const { x, y, zoom } = camera.get();
+    return { x: around.x + left * zoom + x, y: around.y + top * zoom + y, w: (right - left) * zoom, h: (bottom - top) * zoom };
+  };
+  /** 助手刚改过的几层，描着亮一下。 */
+  const fresh = new Map<string, ReturnType<typeof setTimeout>>();
+  const flash = (ids: readonly string[]): void => {
+    for (const id of ids) {
+      clearTimeout(fresh.get(id));
+      fresh.set(id, setTimeout(() => {
+        fresh.delete(id);
+        later(false);
+      }, FLASH_MS));
+    }
+    later(false);
+  };
+
+  /* ---- 旧版本、调整、焦点 ---- */
+
+  if (caps.history) versions = connectVersions({
+    chrome, desk, history: caps.history,
+    entered() {
+      chrome.hint(''); // 说的都是现在怎么改
+      remarks.putAway();
+      if (chrome.state.get().block !== 'layers') chrome.open('layers');
+    },
+    redraw: () => later(true),
+  });
+  if (caps.proposals && caps.comments) tune = connectTune({
+    scope, chrome: halves.tune, desk, host: caps.proposals, capability: caps.comments, comments: remarks.comments, layerOf: remarks.layerOf,
+    rectOf(layer) {
+      const box = sight.box(desk.docs(), layer);
+      return box && onPage(box);
+    },
+    content,
+    reveal(ids) {
+      const boxes = ids.map((id) => sight.box(desk.docs(), id)).filter((box) => box !== null);
+      if (boxes.length === 0 || camera.get().fitted) return;
+      const [l, t, r, b] = boundsOf(boxes.flatMap(([left, top, right, bottom]) => [[left, top], [right, bottom]] as Point[]));
+      const { w, h, top, bottom } = room();
+      const [near, far] = [camera.toPaper([0, top]), camera.toPaper([w, h - bottom])];
+      if (l >= near[0] && t >= near[1] && r <= far[0] && b <= far[1]) return;
+      const { x, y, zoom } = camera.get();
+      const [mx, my] = camera.middle();
+      camera.pan({ x, y }, mx - (((l + r) / 2) * zoom + x), my - (((t + b) / 2) * zoom + y));
+    },
+    redraw: () => later(false),
+    leave: () => void versions?.leave(),
+  });
+  if (caps.focus) focus = connectFocus({
+    desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf, toPaper: remarks.toPaper,
+    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? null, trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
+  });
+
   let size = '';
   function show(): void {
     if (!layers.ready() || !desk.paper()) return;
     const { w, h } = desk.paper()!;
-    picture.show(desk.docs(), desk.hand.get().drag !== null);
+    picture.show(desk.docs(), desk.trial()?.held ?? false, typing.hidden());
+    const { picked } = desk.hand.get();
+    const words = picked && desk.layer(picked.id)?.text;
+    if (words) fonts.need(words.t); // 选中了就先取字体：双击进去就是对的样子
     if (size !== `${w} ${h}`) {
       size = `${w} ${h}`;
       camera.fit();
@@ -120,7 +223,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     camera.subscribe(() => later(false)),
     remarks.talk.subscribe(() => later(true)),
     connectTalk(halves.talk, remarks.talk),
-    connectHands({ desk, chrome, content, stage, undo, redo, dismiss: remarks.dismiss }),
+    connectHands({ desk, chrome, content, stage, typing, dismiss: () => remarks.dismiss() || (focus?.dismiss() ?? false), leave: () => versions?.leave() ?? false }),
     chrome.state.subscribe(() => later(true)),
     chrome.layout.subscribe((layout) => {
       const now = JSON.stringify([layout.covered.top, layout.covered.bottom, layout.wide]);
@@ -128,8 +231,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       covered = now;
       later(true);
     }),
-    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, room })),
-    remarks.stop, desk.stop, picture.stop, pieces.stop, block.stop,
+    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, trying: () => tune?.panels.trying() != null, room })),
+    layers.onChange(({ agent }) => {
+      if (agent) flash(agent.filter((path) => path.startsWith('layers/')).map((path) => path.slice(7)));
+    }),
+    () => focus?.stop(), () => tune?.stop(), () => versions?.stop(),
+    remarks.stop, desk.stop, typing.stop, placing.stop, picture.stop, pieces.stop, block.stop,
   ];
   const seen = new ResizeObserver(() => {
     picture.resize();
@@ -138,14 +245,15 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   seen.observe(content);
   const trace = (window as unknown as { __codaArtifacts?: { desk?: unknown } }).__codaArtifacts;
-  if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks }; // 测试台用
+  if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks, typing, versions, tune }; // 测试台用
   show();
   return () => {
     cancelAnimationFrame(frame);
     seen.disconnect();
     for (const stop of stops) stop();
     if (trace) delete trace.desk;
-    for (const node of [stage, over, marks]) node.remove();
+    for (const timer of fresh.values()) clearTimeout(timer);
+    for (const node of [...content.querySelectorAll(':scope > :is(.im-stage, .im-over, .im-blank)')]) node.remove();
   };
 }
 
@@ -159,7 +267,7 @@ function mount(container: HTMLElement, scope: string): () => void {
   const chrome = mountChrome({ page: container.ownerDocument.body, content: container, surface: 'canvas', file, touch, tucked: tuckedStore() });
   const trace = (window as unknown as { __codaArtifacts?: { chrome?: unknown } }).__codaArtifacts;
   if (trace) trace.chrome = chrome;
-  void connectHost(['layers', 'comments', 'links', 'agent'], null).then(({ caps }) => {
+  void connectHost(['layers', 'comments', 'links', 'agent', 'history', 'proposals', 'focus'], null).then(({ caps }) => {
     if (!mounted) return;
     const { layers } = caps;
     if (!layers) throw new Error('宿主没有给这张图。');
