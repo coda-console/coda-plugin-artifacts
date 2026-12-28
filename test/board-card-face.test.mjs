@@ -46,6 +46,10 @@ const ALL = [
 function canvas() {
   const said = [];
   const did = [];
+  /** 每段字画出来时，一个单位是几个像素（跟着 save、restore、scale 走）。 */
+  const sizes = new Map();
+  const scales = [1];
+  const follow = { save: () => scales.push(scales.at(-1)), restore: () => scales.pop(), scale: (x) => (scales[scales.length - 1] *= x), setTransform: (a) => (scales[scales.length - 1] = a) };
   const state = { font: '10px x' };
   const ctx = new Proxy(state, {
     get(target, key) {
@@ -53,11 +57,13 @@ function canvas() {
       if (key === 'measureText') return (text) => ({ width: [...text].length * Number(/([\d.]+)px/.exec(target.font)[1]) * 0.6 });
       return (...args) => {
         did.push(key);
+        follow[key]?.(...args);
         if (key === 'fillText') said.push(args[0]);
+        if (key === 'fillText') sizes.set(args[0], scales.at(-1));
       };
     },
   });
-  return { ctx, said, did };
+  return { ctx, said, did, sizes };
 }
 const paint = (elements, more = {}) => {
   const board = canvas();
@@ -152,6 +158,21 @@ test('板里还有卡：文件大卡只写文件名，网页卡只写名字，�
   const { said, did } = paint(elements);
   assert.deepEqual(said, ['里面的另一块.board.json', '网页的名字']);
   assert.ok(!did.includes('drawImage'));
+});
+
+test('分区标题跟着内容缩：缩得再小，和便签字的比例都和 1:1 时一样，也不因此把整块板挤小', () => {
+  const at = (title, far) => paint(boardFace(file([
+    { type: 'container', id: 's1', x: 0, y: 0, w: 320, h: 240, color: 'blue', text: title },
+    note('n1', '便签上的字', { x: 40, y: 40 }),
+    ...(far ? [note('n2', '远处', { x: 3800, y: 2400 })] : []),
+  ])).data.elements);
+  const share = ({ sizes }) => sizes.get('分区的名字') / sizes.get('便签上的字');
+  const [near, small] = [at('分区的名字', false), at('分区的名字', true)];
+  assert.equal(near.scale, 2, '近处这块是 1:1（ratio 2）');
+  assert.ok(small.scale < 0.3, `这块板要缩得很小：${small.scale}`);
+  assert.ok(Math.abs(share(small) - share(near)) < 1e-9, `${share(small)} 对 ${share(near)}`);
+  // 标题只在分区上面占一行字高，不按屏幕上的大小占地方。
+  assert.ok(small.scale > at('', true).scale * 0.98);
 });
 
 test('小板不放大过头：一个单位最多画成给定的那么多像素', () => {

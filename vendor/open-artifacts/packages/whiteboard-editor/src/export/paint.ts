@@ -33,8 +33,6 @@ import {
   elementBoundsWithTitle,
   unionBounds,
   arrowLineBounds,
-  containerTitleScaledGap,
-  CONTAINER_TITLE_GAP_SCALED,
   withMeasuredNoteHeights,
   measuredArrowLabelBox,
   MAX_ELEMENT_SIZE,
@@ -741,19 +739,20 @@ function paintElement(scope: PaintScope, el: BoardElement, turn: number): void {
   }
 }
 
-/** Paints a section's title above it, the size it has on screen at this scale. */
+/**
+ * Paints a section's title above it, in the board's own units like every other word on it (`.wb-container-title` at
+ * 100 %: a 22 unit line 6 above the section). The editor enlarges titles when zoomed out; a card does not, or they
+ * would lie over what is in the section.
+ */
 function paintSectionTitle(scope: PaintScope, el: ContainerElement): void {
   const { ctx, options, palette, measures } = scope;
-  const zoom = scope.scale / options.ratio;
-  if (el.text.trim() !== '' && hasRoomForContainerTitle(el, zoom)) {
-    const scale = containerTitleScaleForZoom(zoom, measures.get(el.id)?.titleMost);
-    // `.wb-container-title`: a 22 unit line 6 above the section; zoomed out it is lifted and scaled about a point below itself.
-    const middle = zoom < 1 ? el.y - (containerTitleScaledGap + CONTAINER_TITLE_GAP_SCALED) + 2 - 13 * scale : el.y - 17 * scale;
+  if (el.text.trim() !== '' && hasRoomForContainerTitle(el, 1)) {
+    const scale = containerTitleScaleForZoom(1, measures.get(el.id)?.titleMost);
     ctx.save();
     ctx.font = canvasFontFor(containerTitleFontPx, 400, options.faces);
     ctx.textBaseline = 'middle';
     const title = truncateToWidth(singleLineTitleText(textWithListPrefixes(el.text, TEXT_PROFILES.title)), Math.max(0, el.w / scale - 8), (text) => ctx.measureText(text).width);
-    ctx.translate(el.x + TITLE_INSET * scale, middle);
+    ctx.translate(el.x + TITLE_INSET * scale, el.y - 17 * scale);
     ctx.scale(scale, scale);
     ctx.strokeStyle = palette.paper;
     ctx.lineWidth = 3;
@@ -770,22 +769,17 @@ export function fitBoard(elements: readonly BoardElement[], measures: ElementMea
   const edge = EDGE * ratio;
   const room = { w: Math.max(1, width - 2 * edge), h: Math.max(1, height - 2 * edge) };
   const byId = new Map(elements.map((element) => [element.id, element]));
-  let scale = most;
-  let around: Box | undefined;
-  // Titles keep their screen size, so what they take depends on the scale: fit, then twice more with them at that scale.
-  for (let pass = 0; pass < 3; pass++) {
-    around = unionBounds(
-      elements.flatMap((element) => {
-        const box = element.type === 'arrow' ? arrowBox(element, byId, measures) : elementBoundsWithTitle(element, measures, false, scale / ratio);
-        return box ? [box] : [];
-      }),
-    );
-    if (!around) return undefined;
-    scale = Math.min(most, room.w / Math.max(1, around.w), room.h / Math.max(1, around.h));
-  }
+  const around = unionBounds(
+    elements.flatMap((element) => {
+      const box = element.type === 'arrow' ? arrowBox(element, byId, measures) : elementBoundsWithTitle(element, measures, false, 1);
+      return box ? [box] : [];
+    }),
+  );
+  if (!around) return undefined;
+  const scale = Math.min(most, room.w / Math.max(1, around.w), room.h / Math.max(1, around.h));
   const w = width / scale;
   const h = height / scale;
-  return { scale, board: { x: around!.x + around!.w / 2 - w / 2, y: around!.y + around!.h / 2 - h / 2, w, h } };
+  return { scale, board: { x: around.x + around.w / 2 - w / 2, y: around.y + around.h / 2 - h / 2, w, h } };
 }
 
 /** Where an arrow's line is, its heads and a label on it included roughly. */
