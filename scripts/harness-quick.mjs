@@ -44,6 +44,7 @@ export const QUICK_STEPS = {
       'home', // 首页列出文件，点了就开
       'edit', // 打字落进文件
       'typing', // 人打字时助手改别处，两边都不丢
+      'conflict-typing', // 两边改到同一行以后接着打字，字进了文件
       'undo', // 撤销、重做
       'remarks', // 选中字写批注，回复、处理
       'remark-agent', // 交给助手，改了、回了，能回到这条之前
@@ -60,6 +61,7 @@ export const QUICK_STEPS = {
       'home', // 首页列出文件，点了就开
       'edit', // 打字落进文件
       'typing', // 人打字时助手改别处，两边都不丢
+      'conflict-typing', // 两边改到同一行以后接着打字，字进了文件
       'steps', // 手机那一排的撤销、重做
       'remarks', // 选中字写批注，回复、处理
       'remark-agent', // 交给助手，改了、回了，能回到这条之前

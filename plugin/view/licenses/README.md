@@ -11,7 +11,7 @@ Open Artifacts 本身的许可、声明和改动见 `plugin/lib/oa/` 的 `LICENS
 | `@codemirror/commands` | 6.11.2 | MIT | `editor-markdown/` | [codemirror__commands-05c6130c.txt](codemirror__commands-05c6130c.txt) |
 | `@codemirror/language` | 6.13.1 | MIT | `editor-markdown/` | [codemirror__language-05c6130c.txt](codemirror__language-05c6130c.txt) |
 | `@codemirror/state` | 6.7.6 | MIT | `editor-markdown/` | [codemirror__state-05c6130c.txt](codemirror__state-05c6130c.txt) |
-| `@codemirror/view` | 6.44.4 | MIT | `editor-markdown/` | [codemirror__view-05c6130c.txt](codemirror__view-05c6130c.txt) |
+| `@codemirror/view` | 6.44.5 | MIT | `editor-markdown/` | [codemirror__view-05c6130c.txt](codemirror__view-05c6130c.txt) |
 | `@floating-ui/core` | 1.8.0 | MIT | `shared/` | [floating-ui__core-0e4c9a9b.txt](floating-ui__core-0e4c9a9b.txt) |
 | `@floating-ui/dom` | 1.8.0 | MIT | `shared/` | [floating-ui__dom-0e4c9a9b.txt](floating-ui__dom-0e4c9a9b.txt) |
 | `@floating-ui/react-dom` | 2.1.9 | MIT | `shared/` | [floating-ui__react-dom-0e4c9a9b.txt](floating-ui__react-dom-0e4c9a9b.txt) |
