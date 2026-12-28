@@ -1,11 +1,11 @@
 // 新版 → 旧版 → 新版：每次真的换适配器、关闭模块并重读磁盘。
 import assert from 'node:assert/strict';
-import { readFile, readdir, utimes } from 'node:fs/promises';
+import { readFile, readdir, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { fileDir, sha256 } from '../plugin/lib/files.mjs';
-import { stateAt } from '../plugin/lib/history.mjs';
+import { stateAt, writeSnapshot } from '../plugin/lib/history.mjs';
 import { KEEP_MS } from '../plugin/lib/matter.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
@@ -49,20 +49,27 @@ for (let seed = first; seed <= last; seed += 1) {
     env.start();
     await env.open();
     const dir = fileDir(env.state, env.id);
-    const saved = () => Promise.all([readFile(env.log), readFile(join(dir, 'meta.json')), tree(join(dir, 'snapshots')), tree(join(dir, 'matter')), tree(join(env.state, 'owed'))]);
+    const saved = () => Promise.all([readFile(env.log), readFile(join(dir, 'meta.json')), tree(join(dir, 'snapshots')), tree(join(dir, 'matter')), tree(join(dir, 'made')), tree(join(env.state, 'owed'))]);
     const comments = () => createComments({ host: env.host, buffer: env.buffer, state: env.state });
     const place = { layer: 'a', x: 2, y: 3, area: { type: 'future' } };
     const newComments = comments();
     const thread = await newComments.create(env.id, { anchor: 'a', label: '图层', location: place, text: '这里', session: 's1' });
     const choice = novel[(seed - 1) % novel.length];
-    await env.write([choice]);
+    const changes = [choice];
+    for (let i = int(4); i > 0; i -= 1) {
+      const candidate = novel[int(novel.length)];
+      if (candidate.path.startsWith('layers/')) changes.push({ ...candidate, path: `layers/extra${i}` });
+    }
+    await env.write(changes);
     const inHistoryOnly = int(3) !== 0;
     if (inHistoryOnly) {
-      const back = choice.path === 'canvas' ? { op: 'set', path: 'canvas', data: { w: 5, h: 1 } } : { op: 'delete', path: choice.path };
-      await env.write([back]);
+      await env.write(changes.map(({ path }) => path === 'canvas'
+        ? { op: 'set', path, data: { w: 5, h: 1 } }
+        : { op: 'delete', path }));
     }
     await env.write([layer('b', 'blue')]);
     const latest = await env.documents();
+    await writeSnapshot(env.state, env.id, { v: (await env.history()).head, documents: Object.entries(latest) });
     const savedPlace = (await newComments.list(env.id)).threads.find(({ id }) => id === thread.id).location;
     const spare = await env.matter.put(env.id, photo('原料'));
     const outdated = new Date(Date.now() - KEEP_MS - 1000);
@@ -70,6 +77,9 @@ for (let seed = first; seed <= last; seed += 1) {
     env.desk.fail(1);
     await assert.rejects(env.buffer.close());
     const rendered = env.desk.calls.length;
+    const orphan = join(dir, 'made', 'old.part');
+    await writeFile(orphan, '上次没算完');
+    await utimes(orphan, outdated, outdated);
     const ledger = await saved();
     env.useEdition('old');
     env.start({ idleMs: seed <= 14 ? 250 : 60000 });
