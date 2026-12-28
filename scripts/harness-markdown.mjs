@@ -108,7 +108,7 @@ async function agent(name, old, next, item) {
 // held：扣住路径里有 part 的请求的回答（模块照办，事件照发）；before 时请求先别交给模块；part 以 /view/ 开头时扣的是视图自己的文件。release() 放行。
 // arrived、writes、refused 记到了几次写、交给模块几次、几次对不上依据（409）。
 // opened 记下交给系统浏览器开的网页；posted 记下视图交给模块的消息（诊断报告走这里）。
-const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null, posted: [], fragile: null, recents: [], copied: [], backs: [] };
+const net = { offline: false, lose: null, delay: 0, held: null, streams: new Set(), arrived: 0, writes: 0, refused: 0, paths: [], opened: [], unheard: null, broken: null, posted: [], fragile: null, recents: [], copied: [], backs: [], pages: new Set(), left: new Set() };
 let view = null; // { push(event) }：给宿主页的事件
 const read = async (req) => {
   const chunks = [];
@@ -136,6 +136,11 @@ async function serveService(req, res, url) {
     res.on('close', () => net.streams.delete(res));
   }
   if (net.held?.before && `${id}/${route}`.includes(net.held.part) && (await net.held.gate)) return res.writeHead(503, { 'access-control-allow-origin': '*' }).end(); // 放行时说了丢掉。掐连接的话浏览器会自己重发一遍
+  if (id === 'boards' && ['enter', 'keep'].includes(route)) {
+    const { by } = JSON.parse(body);
+    if (net.left.has(by)) return res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end('{}');
+    net.pages.add(by);
+  }
   const response = await services.get(id)(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, body }), { caller: { local: true }, signal: aborted.signal });
   if (net.held && !net.held.before && `${id}/${route}`.includes(net.held.part)) await net.held.gate;
   // 每一次「最近改过的」回了什么：点开名字以后手上的是上一次的单子，要等这一次的换上。
@@ -241,8 +246,11 @@ async function visit(path, { dark = false } = {}) {
   frame = await until('视图的框', () => page.frame(), 60_000);
   await until('视图载入', () => ev('document.readyState === "complete"'), 60_000);
 }
-/** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。`opening`：人每点开一次换一个的编号，旧客户端不给。 */
-const go = (path, session = SESSION, opening = undefined) => page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path }, opening })} }, '*')`);
+/** 不重新载入，换一个文件（或会话）：和 Coda 客户端一样经桥的 context 事件。`count`：人每点开一次换一个的编号，旧客户端不给。 */
+const go = (path, session = SESSION, count = undefined) => {
+  if (session === SESSION) opening = { path }; // 重新载入照最近给的参数给，和真的宿主一样
+  return page.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'context', value: ${JSON.stringify({ session, args: { path }, opening: count })} }, '*')`);
+};
 
 const status = () => ev(`document.querySelector('.ca-status').textContent`);
 const text = () => ev(`[...document.querySelectorAll('.cm-content .cm-line')].map((line) => line.textContent).join('\\n')`);
@@ -1139,10 +1147,11 @@ async function foundFor(query) {
   });
 }
 const lastOpened = async () => (await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }))).json()).path;
-/** 从头来：这个会话开着哪几份、眼前哪一份都不记着。先关页面，免得它又记上。 */
+/** 从头来：这个会话开着哪几份、眼前哪一份都不记着。关掉的那几页走的时候还会说最后一次自己开着哪几份，不理。 */
 async function afresh() {
   await page?.close();
   page = null;
+  for (const by of net.pages) net.left.add(by);
   await rm(join(WORK, 'state', 'last'), { recursive: true, force: true });
 }
 /** 名字那一层里「最近改过的」；「开着的几份」样子一样，不算。 */
@@ -1223,7 +1232,7 @@ check('home-kinds', '首页：开着白板 → 全部文件 → 换到「文档�
   await switchFile();
   await homeAgain();
   await click('.ca-files-kinds button', '文档');
-  assert.deepEqual([(await listed('board')).length, (await each('.ca-files h2')).length], [0, 0]);
+  assert.deepEqual([(await listed('board')).length, (await each('.ca-files-body h2')).length], [0, 0]);
   const name = () => ev(`document.querySelector('.ca-chrome .cc-tl .cc-name')?.textContent`);
   await click('.ca-files-body [data-path]', '十二月 周会');
   await shownIs('# 十二月 **周会**\n\n正文。\n');

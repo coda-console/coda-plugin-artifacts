@@ -281,6 +281,7 @@ const requests = [];
 const oaShellMessages = [];
 const bridgeCalls = {};
 let kept = null; // 视图最后存的那一格（window.coda.setState），重新载入再给它
+const hostArgs = new Map(); // 会话 → 宿主最近给的参数；重新载入照它给，和真的宿主一样
 const bridgeCopies = []; // 视图经桥的 window.coda.copy 交来的文字
 const bridgeOpens = []; // 视图经桥的 window.coda.open 交来的地址
 const posted = []; // 模块发给视图的消息（诊断存好了的回音等）
@@ -405,7 +406,7 @@ async function serveFile(res, origin, path) {
     net.heldEntries += 1;
     return res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
   }
-  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
+  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, args: hostArgs.get(SESSION) ?? null, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   res.end(body);
 }
@@ -2071,7 +2072,7 @@ try {
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, exposed, deepCenter, deepHas, deepText, DEEP, cdp, page,
     statusText, moduleDoc, moduleElements, agentWrite, tool, turns, starts, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
-    hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
+    hands, WORK, IOS, SESSION, OTHER, hostArgs, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
   await step('history-panel', '左上名字那一层里列着各个版本：你、助手、别处改的都在，恢复的写着回到哪一版', async () => {
@@ -2510,7 +2511,8 @@ try {
   });
   await step('context-switch', '复用视图切会话，按各自的上次打开恢复白板、发送目标和写入归属', async () => {
     await evaluate(viewContext, `window.contextCount = 0; coda.on('context', () => ++window.contextCount)`);
-    const switchContext = async (session, args = null) => {
+    const switchContext = async (session, args = hostArgs.get(session) ?? null) => {
+      hostArgs.set(session, args);
       const count = await evaluate(viewContext, 'window.contextCount');
       const event = { codaView: 'event', name: 'context', value: { session, args } };
       await cdp.send('Runtime.evaluate', { expression: `document.getElementById('view').contentWindow.postMessage(${JSON.stringify(event)}, '*')` }, page);

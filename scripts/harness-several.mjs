@@ -192,6 +192,26 @@ const takeOff = async (p, name) => {
 const nameDot = async (p) => (await p.each('.ca-chrome .cc-name .cc-dot')).length > 0;
 const lit = (p) => p.has('.ca-point-say', '看这里');
 const homeRows = (p) => p.each('.ca-files-opens button[data-opened]', '(node) => node.dataset.path + (node.querySelector(".ca-files-dot") ? " ●" : "")');
+/** 事件流接着。 */
+const live = (p) => [...p.streams.values()].some((route) => route.endsWith('/events'));
+step('位置：断着网滚走，断久了再连上，马上被丢掉，回来停在后来那里', async (rig, phone) => {
+  await files(rig);
+  const { move, file } = KINDS.文档;
+  const a = await rig.open(file, { phone });
+  await at(a, file);
+  await sleep(900);
+  a.cut(true);
+  await move(a);
+  const was = await still(a, '文档');
+  await sleep(4600); // 补报的间隔越试越长：0.25、0.5、1、2 秒都试过了，下一次在 5 秒以后
+  a.cut(false);
+  await until('又连上了', () => live(a), 12_000);
+  await sleep(300);
+  const b = await rig.again(a);
+  await at(b, file);
+  await stands(b, '文档', was, '回来停在后来那里');
+});
+
 /** 各种格式里指哪一处：在人停着的地方看不见的。 */
 const SPOT = { 文档: '第 90 段', 白板: 'e8', 网页: '离城一个小时' };
 
@@ -385,8 +405,10 @@ for (const order of ['先甲后乙', '先乙后甲']) step(`重来：两页各�
   }
   await turn(pages[0], names[0]);
   await sleep(600);
-  const [a, b] = [await rig.again(pages[0]), await rig.again(pages[1])];
+  const a = await rig.again(pages[0]);
   await at(a, names[0]);
+  await sleep(900); // 它安顿好了，另一页才来：下面接手的是最近用过的那个，得分得出先后
+  const b = await rig.again(pages[1]);
   await at(b, '丙.html');
   const list = async (p) => (await listed(p)).map((row) => row.split(' ')[0]);
   assert.deepEqual([await list(a), await list(b)], [[names[0], '丙.html'], [names[0], '丙.html', names[1]]], '后开的那页头一次开，接着前一页的名单');
@@ -493,8 +515,9 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
         assert.deepEqual(await paths(p), after.length > 1 ? after : []);
       } else if (what === '丢') {
         const mine = await paths(p);
+        const reached = !cut.has(i) && live(p); // 网刚好、还没重新连上的，停在哪可能没报到
         await sleep(900);
-        const place = cut.has(i) ? null : await still(p, '文档');
+        const place = !reached ? null : await still(p, '文档');
         const how = await KINDS.文档.how(p);
         pages[i] = await rig.again(p, { device: p.device });
         cut.delete(i);

@@ -28,7 +28,7 @@ export function steps(h) {
   const NAMES = Object.keys(KINDS);
   const at = (name) => `document.querySelector('.ca-path')?.textContent === ${JSON.stringify(name)}`;
   const ready = (name) => `(${at(name)} && document.querySelector('.ca-status')?.textContent === '已保存' && ${KINDS[name].drawn})`;
-  const send = (name) => run(`void __rig.go(${JSON.stringify({ session: 'harness-session', args: { path: name } })})`);
+  const { send } = h;
   const drawn = (name) => until(`${name} 画好了`, () => run(ready(name)), 20_000);
   const turn = async (name) => { await send(name); await drawn(name); };
   const lay = async () => { for (const name of NAMES) await h.write(name, await KINDS[name].text()); };
