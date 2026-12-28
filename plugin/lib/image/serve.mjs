@@ -101,9 +101,9 @@ export function serveOn(desk) {
       return { path: hand.store.path(key), mime: 'image/png' };
     },
 
-    /** 另存用的一份 PNG，原来多大就多大 → { path, w, h }。 */
+    /** 另存用的一份 PNG，原来多大就多大，拍摄信息带着 → { path, w, h }。带不过去的，打开时就在 `viewOnly` 里说了（head.mjs）。 */
     async copy(documents, hand) {
-      const { key, w, h } = await hand.from(documents.get('canvas').src, (source) => desk.look({ documents, source, store: hand.store, signal: hand.signal }));
+      const { key, w, h } = await hand.from(documents.get('canvas').src, (source) => desk.look({ documents, source, store: hand.store, shot: true, signal: hand.signal }));
       return { path: hand.store.path(key), w, h };
     },
 

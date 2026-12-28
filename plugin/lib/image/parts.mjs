@@ -3,10 +3,10 @@ import { BufferError } from '../errors.mjs';
 
 export const cut = () => new BufferError('bad_file', '文件不完整');
 export const strange = (say = '这种图打不开') => new BufferError('bad_file', say);
-const MOST = 200_000;
+export const MOST_PARTS = 200_000;
 /** 一个文件最多拆成多少段：一段最小几个字节，塞满了读一遍要占文件的几十倍。1.5 亿像素的 PNG 每 8 KB 切一段也不到这么多。 */
 const add = (parts, part) => {
-  if (parts.push(part) > MOST) throw strange('这个文件里的小段太多，打不开');
+  if (parts.push(part) > MOST_PARTS) throw strange('这个文件里的小段太多，打不开');
 };
 const name = (bytes, at) => bytes.toString('latin1', at, at + 4);
 
