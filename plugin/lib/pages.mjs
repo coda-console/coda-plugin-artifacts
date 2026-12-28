@@ -86,10 +86,10 @@ export function createPages({ buffer, state, frames, faces }) {
         throw noFace();
       }
       if (!path.length) throw noFace();
-      // 图片卡面的那张图。网页旁边也可能有个叫 look.png 的文件：这张票不是图片的就往下走。
-      if (path.length === 1 && path[0] === 'look.png') {
+      // 图片卡面的那张图。网页旁边也可能有个叫 look.webp 的文件：这张票不是图片的就往下走。
+      if (path.length === 1 && path[0] === 'look.webp') {
         const picture = await faces.pixels(file, ticket, signal);
-        if (picture) return assetWith({ body: Readable.toWeb(createReadStream(picture.path)), type: 'image/png', size: picture.size });
+        if (picture) return assetWith({ body: Readable.toWeb(createReadStream(picture.path)), type: 'image/webp', size: picture.size });
       }
       return assetWith(await faces.beside(file, ticket, path.join('/'), signal));
     },

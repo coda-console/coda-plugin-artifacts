@@ -10,14 +10,17 @@ import { recentFiles } from '../plugin/lib/boards.mjs';
 import { createFaces } from '../plugin/lib/faces.mjs';
 import { fileIdOf, sha256 } from '../plugin/lib/files.mjs';
 import { imageFormatOn } from '../plugin/lib/formats/image.mjs';
-import { headOf } from '../plugin/lib/image/head.mjs';
+import { headOf, parse } from '../plugin/lib/image/head.mjs';
+import { packProfile } from '../plugin/lib/image/icc.mjs';
+import { webpParts } from '../plugin/lib/image/parts.mjs';
 import { BufferError } from '../plugin/lib/errors.mjs';
 import { sharedMade } from '../plugin/lib/matter.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { imageEnv } from './support/image-env.mjs';
-import { chunk, look, webpOf } from './support/image-files.mjs';
+import { chunk, iccOf, look, pngOf, webpOf } from './support/image-files.mjs';
 import { picture } from './support/image-fake.mjs';
 import { request, tempDir } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
 
 const MAC = process.platform === 'darwin';
 const run = promisify(execFile);
@@ -46,7 +49,7 @@ async function world(t, files) {
         return (await request(handler, 'POST', `/files/${id}/face`, { ...ask, path, ...extra })).json();
       },
       async look(answer, name = BOARD) {
-        return request(handler, 'GET', `/files/${await board(name)}/faces/${answer.ticket}/look.png`);
+        return request(handler, 'GET', `/files/${await board(name)}/faces/${answer.ticket}/look.webp`);
       },
     };
   }
@@ -67,7 +70,7 @@ test('卡面照磁盘上的文件画：长边到要的那一档，走轻的那�
   assert.deepEqual([answer.kind, answer.format, answer.name, answer.rev, answer.width, answer.height], ['pixels', 'image', '照片.png', `${content}-1024`, 1024, 768]);
   const got = await w.look(answer);
   assert.equal(got.status, 200);
-  assert.equal(got.headers.get('content-type'), 'image/png');
+  assert.equal(got.headers.get('content-type'), 'image/webp');
   assert.equal(got.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await sizeOf(got), [1024, 768]);
   assert.deepEqual(spawnedLanes(w), ['light']);
@@ -184,8 +187,38 @@ test('HEIC、四色的 JPG 画得出来', { skip: !MAC }, async (t) => {
   }
 });
 
-test('票不对、文件没了：404；网页旁边也叫 look.png 的照样给旁边那一个', async (t) => {
-  const w = await world(t, { 'a.html': '<!doctype html><p>页', 'look.png': '旁边的' });
+test('卡面是有损的 WebP：带透明的照样透明，卡底露得出来；原图带的色彩配置照带', async (t) => {
+  const side = 64, bands = [0, 64, 200, 255], icc = iccOf();
+  const rgba = Array.from({ length: side * side * 4 }, (_, i) => (i % 4 === 3 ? bands[((i >> 2) % side) >> 4] : [200, 120, 30][i % 4]));
+  const rgb = Array.from({ length: side * side * 3 }, (_, i) => [200, 120, 30][i % 3]);
+  const w = await world(t, {
+    '透明.png': pngOf({ w: side, h: side, bits: 8, type: 6, samples: rgba }, random(3)),
+    '带色彩配置.png': pngOf({ w: side, h: side, bits: 8, type: 2, samples: rgb, extra: [['iCCP', packProfile(icc)]] }, random(4)),
+  });
+  const faceOf = async (path) => Buffer.from(await (await w.look(await w.face(path))).arrayBuffer());
+  const clear = await faceOf('透明.png');
+  assert.equal(headOf(clear).kind, 'webp');
+  assert.ok(webpParts(clear).some(({ kind }) => kind === 'VP8 '), '该是有损的');
+  const { data } = await look(clear);
+  assert.deepEqual(bands.map((_, i) => data[(32 * side + i * 16 + 8) * 4 + 3]), bands);
+  const colored = webpParts(await faceOf('带色彩配置.png')).find(({ kind }) => kind === 'ICCP');
+  assert.ok(colored.data.equals(icc), '色彩配置没带上原图那一份');
+});
+
+test('同一份存储里，卡面的 WebP 和看一眼的 PNG 是两个编号，问哪个给哪个', async (t) => {
+  const w = await world(t);
+  const real = join(w.checkout, '照片.png'), { documents } = parse(await readFile(real));
+  const seen = async (as) => {
+    const { key } = await w.desk.look({ documents, source: () => real, store: w.made, max: 64, as });
+    return { key, kind: headOf(await readFile(w.made.path(key))).kind };
+  };
+  const png = await seen(), webp = await seen('webp');
+  assert.notEqual(webp.key, png.key);
+  assert.deepEqual([png.kind, webp.kind], ['png', 'webp']);
+});
+
+test('票不对、文件没了：404；网页旁边也叫 look.webp 的照样给旁边那一个', async (t) => {
+  const w = await world(t, { 'a.html': '<!doctype html><p>页', 'look.webp': '旁边的' });
   const answer = await w.face();
   assert.equal((await w.look({ ticket: 'x'.repeat(32) })).status, 404);
   const page = await w.face('a.html', { width: 256, height: 192 });

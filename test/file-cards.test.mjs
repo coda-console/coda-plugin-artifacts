@@ -910,7 +910,7 @@ test('宿主：每次连上都说全部旧了；带纪元以外的「旧了」�
   assert.deepEqual(heard, [null, ['a.md'], null]);
   const face = await capability.ask({ path: 'a.png', ...size(), signal: new AbortController().signal });
   assert.deepEqual(sent, [['coda-view://service/files/files/f1/face', { session: 's1', view: 'v1', path: 'a.png', width: 512, height: 384, dark: false }]]);
-  assert.deepEqual([face.url, 'ticket' in face], ['coda-view://service/files/files/f1/faces/T/look.png', false]);
+  assert.deepEqual([face.url, 'ticket' in face], ['coda-view://service/files/files/f1/faces/T/look.webp', false]);
   answer = { error: { code: 'no_workspace', message: '还没好' } };
   await assert.rejects(capability.ask({ path: 'a.png', ...size(), signal: new AbortController().signal }), { code: 'no_workspace', message: '还没好' });
   off();

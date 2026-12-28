@@ -4,6 +4,7 @@ import { BufferError } from '../errors.mjs';
 import { carried, facing, upright } from './exif.mjs';
 import { headOf } from './head.mjs';
 import { shotIn } from './heic.mjs';
+import { colored, convert, SRGB } from './icc.mjs';
 import * as jpg from './jpg.mjs';
 import { formatOf, isExif, isIcc, jpegParts, pngParts, webpParts } from './parts.mjs';
 import * as png from './png.mjs';
@@ -72,6 +73,18 @@ export function shotOf(bytes, size) {
 }
 
 const equal = (a, b) => Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length));
+
+/**
+ * 白板卡面那张小样：有损的 WebP（走网络取，比 PNG 小一个数量级），带透明的照样透明。
+ * 颜色在哪儿看都对：原图带色彩配置 `icc` 的照样带上，没有的按 `profile` 换成 sRGB。
+ */
+export async function preview({ w, h, data }, { icc, profile }) {
+  const { createCanvas, ImageData } = kit(), paper = createCanvas(w, h);
+  paper.getContext('2d').putImageData(new ImageData(!icc && profile ? convert(data, profile, SRGB) : data, w, h), 0, 0);
+  const made = await paper.encode('webp', 85);
+  paper.width = paper.height = 1;
+  return icc ? webp.profiled(made, colored(icc)) : made;
+}
 
 /** 把改过的样子写回原来那种格式，回新的一份字节。`now` 和 `it.data` 一样摆。一个点都没变就是原来的字节。 */
 export async function save(it, now) {

@@ -222,7 +222,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `kind` | 其余字段 |
 | --- | --- |
 | `drawn` | `rev, format, name, cut, data, run?`。文档的 `data` 是 `{ text }`，最多 8000 字；白板给 `boardThumb` 的几何（空白给 `{ blank: true }`）；网页给 `{ html }`（超过 256 KiB 时为 null）和 `run: { key, ticket }` |
-| `pixels` | `rev, format, name, cut, ticket, width, height`。图片交这一种，图在 `GET /files/<白板编号>/faces/<ticket>/look.png`（`image/png`，不缓存；票不对、那一份没了回 404 `没有这张卡面`） |
+| `pixels` | `rev, format, name, cut, ticket, width, height`。图片交这一种，图在 `GET /files/<白板编号>/faces/<ticket>/look.webp`（`image/webp`，有损 85、带透明的照样透明，不缓存；票不对、那一份没了回 404 `没有这张卡面`） |
 | `same` | `rev, run?, ticket?`。手里的 `have` 相同，照样给网页或像素的票 |
 | `none` | `problem: { code, message }`，在大卡上给人看 |
 

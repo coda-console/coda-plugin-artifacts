@@ -1,4 +1,4 @@
-// WebP 的写回：只存无损的，色彩配置、拍摄信息和别的段照抄。编码借 @napi-rs/canvas，外壳自己拼。
+// WebP 的外壳：写回只存无损的，色彩配置、拍摄信息和别的段照抄；看一眼的小样只换色彩配置。编码借 @napi-rs/canvas，外壳自己拼。
 import { withoutThumb } from './exif.mjs';
 import { webpParts } from './parts.mjs';
 
@@ -35,4 +35,11 @@ export function write(bytes, encoded, { w, h, clear }) {
   wide.writeUIntLE(w - 1, 4, 3);
   wide.writeUIntLE(h - 1, 7, 3);
   return wrap([{ kind: 'VP8X', data: wide }, ...of('ICCP'), image, ...exif, ...rest]);
+}
+
+/** 画布编出来的一份，里面的色彩配置换成 `icc`（画布自己带的是 sRGB 那一份）。 */
+export function profiled(encoded, icc) {
+  const parts = webpParts(encoded);
+  if (!parts.some(({ kind }) => kind === 'ICCP')) throw new Error('编出来的 WebP 没有放色彩配置的地方');
+  return wrap(parts.map(({ kind, data }) => ({ kind, data: kind === 'ICCP' ? icc : data })));
 }
