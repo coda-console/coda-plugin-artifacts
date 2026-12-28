@@ -23,18 +23,18 @@ Open Artifacts 本身的许可、声明和改动见 `plugin/lib/oa/` 的 `LICENS
 | `@marijn/find-cluster-break` | 1.0.4 | MIT | `editor-markdown/` | [marijn__find-cluster-break-9360b00f.txt](marijn__find-cluster-break-9360b00f.txt) |
 | `clsx` | 2.1.1 | MIT | `shared/` | [clsx-9a9edad7.txt](clsx-9a9edad7.txt) |
 | `dompurify` | 3.5.2 | (MPL-2.0 OR Apache-2.0) | `shared/` | [dompurify-cfc7749b.txt](dompurify-cfc7749b.txt) |
-| `entities` | 8.1.0 | BSD-2-Clause | `editor-markdown/` | [entities-cb992345.txt](entities-cb992345.txt) |
-| `linkify-it` | 6.1.2 | MIT | `editor-markdown/` | [linkify-it-95e3f7f0.txt](linkify-it-95e3f7f0.txt) |
+| `entities` | 8.1.0 | BSD-2-Clause | `shared/` | [entities-cb992345.txt](entities-cb992345.txt) |
+| `linkify-it` | 6.1.2 | MIT | `shared/` | [linkify-it-95e3f7f0.txt](linkify-it-95e3f7f0.txt) |
 | `lucide-react` | 1.65.0 | ISC | `editor/`、`shared/` | [lucide-react-b495047b.txt](lucide-react-b495047b.txt) |
-| `markdown-it` | 15.2.0 | MIT | `editor-markdown/` | [markdown-it-792c48c5.txt](markdown-it-792c48c5.txt) |
-| `mdurl` | 2.1.0 | MIT | `editor-markdown/` | [mdurl-6b6a356c.txt](mdurl-6b6a356c.txt) |
-| `punycode.js` | 2.3.1 | MIT | `editor-markdown/` | [punycode.js-483acb26.txt](punycode.js-483acb26.txt) |
+| `markdown-it` | 15.2.0 | MIT | `shared/` | [markdown-it-792c48c5.txt](markdown-it-792c48c5.txt) |
+| `mdurl` | 2.1.0 | MIT | `shared/` | [mdurl-6b6a356c.txt](mdurl-6b6a356c.txt) |
+| `punycode.js` | 2.3.1 | MIT | `shared/` | [punycode.js-483acb26.txt](punycode.js-483acb26.txt) |
 | `react` | 19.2.4 | MIT | `shared/` | [react-da6d3703.txt](react-da6d3703.txt) |
 | `react-dom` | 19.2.4 | MIT | `shared/` | [react-dom-da6d3703.txt](react-dom-da6d3703.txt) |
 | `scheduler` | 0.27.0 | MIT | `shared/` | [scheduler-da6d3703.txt](scheduler-da6d3703.txt) |
 | `style-mod` | 4.1.5 | MIT | `editor-markdown/` | [style-mod-cb4474e2.txt](style-mod-cb4474e2.txt) |
 | `tailwindcss` | 4.3.3 | MIT | `editor/`、`editor-markdown/`、`editor-html/`、`editor-tune/`、`shared/` | [tailwindcss-60e0b68c.txt](tailwindcss-60e0b68c.txt) |
-| `uc.micro` | 3.0.0 | MIT | `editor-markdown/` | [uc.micro-483acb26.txt](uc.micro-483acb26.txt) |
+| `uc.micro` | 3.0.0 | MIT | `shared/` | [uc.micro-483acb26.txt](uc.micro-483acb26.txt) |
 | `use-sync-external-store` | 1.7.0 | MIT | `shared/` | [use-sync-external-store-da6d3703.txt](use-sync-external-store-da6d3703.txt) |
 | `vite` | 7.3.8 | MIT（只留进了产物的几段，末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明） | `editor/`、`shared/` | [vite-b44cae5f.txt](vite-b44cae5f.txt) |
 | `w3c-keyname` | 2.2.8 | MIT | `editor-markdown/` | [w3c-keyname-869c30f3.txt](w3c-keyname-869c30f3.txt) |
