@@ -37,9 +37,9 @@ test('刚打开：两份文档都收得下，写的是转正以后的宽高', ()
 });
 
 const box = (kind, ...data) => { const body = Buffer.concat(data.map((one) => Buffer.from(one))), head = Buffer.alloc(8); head.writeUInt32BE(body.length + 8); head.write(kind, 4); return Buffer.concat([head, body]); };
-const heic = (turn) => Buffer.concat([
+const heic = (turn, { own = [2, 3, 4], tile = [1] } = {}) => Buffer.concat([
   box('ftyp', 'heic\0\0\0\0mif1heic'),
-  box('meta', [0, 0, 0, 0], box('pitm', [0, 0, 0, 0, 0, 7]), box('iprp', box('ipco', box('ispe', [0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 9]), box('ispe', [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 200]), box('irot', [turn]), box('colr', 'nclx', [0, 12, 0, 13, 0, 6, 128])), box('ipma', [0, 0, 0, 0, 0, 0, 0, 2, 0, 1, 1, 1, 0, 7, 3, 2, 3, 4]))),
+  box('meta', [0, 0, 0, 0], box('pitm', [0, 0, 0, 0, 0, 7]), box('iprp', box('ipco', box('ispe', [0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 9]), box('ispe', [0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 200]), box('irot', [turn]), box('colr', 'nclx', [0, 12, 0, 13, 0, 6, 128])), box('ipma', [0, 0, 0, 0, 0, 0, 0, 2, 0, 1, tile.length, ...tile, 0, 7, own.length, ...own]))),
   box('mdat', 'xxxx'),
 ]);
 const wide = (w, h, flags = 0) => { const b = Buffer.alloc(10); b[0] = flags; b.writeUIntLE(w - 1, 4, 3); b.writeUIntLE(h - 1, 7, 3); return b; };
@@ -66,6 +66,9 @@ test('哪些能改、哪些只能看、哪些打不开', async () => {
   assert.deepEqual(say(four), OTHER);
   assert.throws(() => say(four, 'linux'), bad('这台机器打不开这种图'));
   assert.deepEqual([headOf(heic(0), { platform: 'darwin' }), headOf(heic(1), { platform: 'darwin' })].map(({ w, h, space, kind }) => [w, h, space, kind]), [[256, 200, 'p3', 'heic'], [200, 256, 'p3', 'heic']]);
+  const tiled = heic(0, { own: [2], tile: [1, 4] }); // 手机拍的常这样：主图自己不写色彩，写在小块上
+  assert.equal(headOf(tiled, { platform: 'darwin' }).space, 'p3');
+  assert.equal(headOf(heic(0, { own: [2], tile: [1] }), { platform: 'darwin' }).space, 'srgb');
   assert.deepEqual(say(heic(1)), OTHER);
   assert.throws(() => say(heic(1), 'win32'), bad('这台机器打不开这种图'));
 
