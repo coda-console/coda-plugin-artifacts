@@ -301,7 +301,7 @@ function markOf(value) {
   return { id, session, ...(say === undefined ? {} : { say }) };
 }
 
-export function createComments({ host, state, buffer, permit = mayDo, renamed = { carry: (session, send) => send() } }) {
+export function createComments({ host, state, buffer, permit = mayDo, renamed = { carry: async (session, compose, send) => send(compose()) } }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
   const runtime = runtimeFor(buffer, state);
   // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed?, kept?, unsaved? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）。
@@ -755,10 +755,11 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
     if (typeof to !== 'string' || !to) throw invalid('要给出发到哪个会话');
     // 一封信里有几个线程（`threads`）：每个线程记一行，送达状态按线程取最近一行；只有一个线程（或没有，Ask）时就是一行，和以前一样。
     const lines = many ?? [threadId];
-    const send = (target) => renamed.carry(target, async (line) => {
+    const compose = (line) => {
       const words = text(line);
-      return { target, words, ...await deliver(target, meta, words) };
-    });
+      return { words, carries: line !== undefined && words.endsWith(line) };
+    };
+    const send = (target) => renamed.carry(target, compose, async ({ words }) => ({ target, words, ...await deliver(target, meta, words) }));
     let tried = await send(asker ?? to);
     if (tried.gone && tried.target !== to) tried = await send(to);
     const { target, words, result, message, error } = tried;

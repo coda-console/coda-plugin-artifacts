@@ -35,6 +35,9 @@ export const failSync = (path) => patch('open', (file, flags) => file === path &
 /** 读 `path` 失败（默认是打开的文件太多）。 */
 export const failRead = (path, code = 'EMFILE') => patch('readFile', (file) => file === path, code);
 
+/** 列 `path` 这个目录失败。 */
+export const failReaddir = (path, code = 'EMFILE') => patch('readdir', (dir) => dir === path, code);
+
 /** 改名到 `target` 失败；`skip`：头几次照常成。 */
 export const failRename = (target, skip = 0) => {
   let seen = 0;
