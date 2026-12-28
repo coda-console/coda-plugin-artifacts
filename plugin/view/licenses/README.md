@@ -33,7 +33,7 @@ Open Artifacts 本身的许可、声明和改动见 `plugin/lib/oa/` 的 `LICENS
 | `react-dom` | 19.2.4 | MIT | `shared/` | [react-dom-da6d3703.txt](react-dom-da6d3703.txt) |
 | `scheduler` | 0.27.0 | MIT | `shared/` | [scheduler-da6d3703.txt](scheduler-da6d3703.txt) |
 | `style-mod` | 4.1.5 | MIT | `editor-markdown/` | [style-mod-cb4474e2.txt](style-mod-cb4474e2.txt) |
-| `tailwindcss` | 4.3.3 | MIT | `editor/`、`editor-markdown/`、`editor-html/`、`editor-tune/`、`shared/` | [tailwindcss-60e0b68c.txt](tailwindcss-60e0b68c.txt) |
+| `tailwindcss` | 4.3.3 | MIT | `editor/`、`editor-markdown/`、`editor-html/`、`editor-tune/`、`editor-image/`、`shared/` | [tailwindcss-60e0b68c.txt](tailwindcss-60e0b68c.txt) |
 | `uc.micro` | 3.0.0 | MIT | `editor-markdown/` | [uc.micro-483acb26.txt](uc.micro-483acb26.txt) |
 | `use-sync-external-store` | 1.7.0 | MIT | `shared/` | [use-sync-external-store-da6d3703.txt](use-sync-external-store-da6d3703.txt) |
 | `vite` | 7.3.8 | MIT（只留进了产物的几段，末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明） | `editor/`、`shared/` | [vite-b44cae5f.txt](vite-b44cae5f.txt) |
