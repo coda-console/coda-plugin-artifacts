@@ -965,7 +965,9 @@ export async function boardChromeSteps(harness) {
       held = null;
       const ms = Date.now() - since;
       await until(`按了 ${ms} 毫秒，松手以后开了`, () => tools.has('.ca-chrome [data-block="comments"]'));
-      return `按着时从 ${before} 变成 ${after}，按了 ${ms} 毫秒，松手后列表开着`;
+      await h.escape();
+      await tools.wait('Esc 收块', '.ca-chrome [data-block]', false);
+      return `按着时从 ${before} 变成 ${after}，按了 ${ms} 毫秒，松手后列表开着，Esc 收得掉`;
     } finally {
       if (held) await up(held);
       if (await tools.has('.ca-chrome [data-block]')) await h.click('.ca-chrome [data-id="close-block"]');
