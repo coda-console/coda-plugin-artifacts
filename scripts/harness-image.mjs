@@ -379,6 +379,10 @@ const drawnNow = () => run(`(() => { const c = document.querySelector('.im-canva
 /** 右上角那几颗：叫什么、图形、相对右上角的位置和大小、圆角、底色。 */
 const corner = () => run(`(() => { const chip = document.querySelector('.ca-chrome .cc-tr'), box = chip.getBoundingClientRect(), look = getComputedStyle(chip); return { chip: [innerWidth - box.right, box.top, box.width, box.height, look.borderRadius, look.backgroundColor, look.boxShadow], buttons: [...chip.querySelectorAll('button')].filter((one) => one.getClientRects().length).map((one) => { const r = one.getBoundingClientRect(), s = getComputedStyle(one); return { id: one.dataset.id, label: one.getAttribute('aria-label') ?? one.title, words: one.textContent, icon: [...one.querySelectorAll('svg')].map((svg) => svg.outerHTML), at: [innerWidth - r.right, r.top, r.width, r.height], look: [s.padding, s.gap, s.font, s.color, s.borderRadius] }; }) }; })()`);
 
+/** 假装键盘上来、下去：只改看得见的高。 */
+const KEYS = 336; // iPhone 竖着的中文键盘连候选那一排
+const keyboard = (on) => run(`(() => { if (${on}) { Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => innerHeight - ${KEYS} }); } else delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); return null; })()`);
+
 /* ---- 步骤 ---- */
 
 const store = `${DESK}.remarks.comments.store.getState()`;
@@ -565,6 +569,85 @@ const STEPS = [
       }
       await page.act({ type: 'size', x: width, y: height });
       return seen.join('，');
+    },
+  },
+  {
+    id: 'near', title: '一直开着的那张卡片（外框的 `near`，拿一张空的试）：停在底边上面，让开指的地方；点画面、换选不收；Esc、开了别的层、又来一张才收；键盘上来让到上面',
+    async run() {
+      const { name } = await layered();
+      await visit(name);
+      const box = (selector) => each(selector, '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }').then(([one]) => one);
+      const card = async () => { let last = ''; return until('卡片停稳了', async () => { const now = await box('.ca-chrome .cc-near'); const same = now && JSON.stringify(now) === last; last = JSON.stringify(now); return same && now; }); };
+      const open = () => has('.ca-chrome .cc-near');
+      const closed = () => run('window.__closed');
+      const apart = (a, b) => a[0] >= b[0] + b[2] || b[0] >= a[0] + a[2] || a[1] >= b[1] + b[3] || b[1] >= a[1] + a[3];
+      const put = (tall) => run(`(window.__closed = 0, window.__avoid = [], window.__near = __codaArtifacts.chrome.near({
+        stays: true, tall: 340, anchor: () => null, avoid: () => window.__avoid, closed: () => { window.__closed += 1; },
+        content: (host) => { const card = document.createElement('div'); card.id = 'blank'; card.style.cssText = 'box-sizing: border-box; width: ${IOS ? 'auto' : '428px'}; height: ${tall}px; max-height: var(--ca-near-room); overflow: auto; padding: 12px'; card.innerHTML = '<input>'; host.append(card); return () => card.remove(); },
+      }), null)`);
+
+      await put(600);
+      let at = await card();
+      if (IOS) {
+        near([at[0], at[0] + at[2]], [0, width], 1, '占满一行');
+        assert.ok(at[3] <= height * 0.6 + 1 && Math.abs(at[1] + at[3] - height) < 1, `从底下升起，不过六成：${at}`);
+      } else {
+        assert.equal(at[3], 340);
+        assert.ok(apart(at, await box('.ca-chrome .cc-bar')), '不压底边那条');
+        assert.ok((await box('.ca-chrome .cc-bar'))[1] - (at[1] + at[3]) < 24, '挨着底边那条');
+        await run(`(window.__avoid = [{ x: ${at[0] + 60}, y: ${at[1] + 200}, w: 300, h: 60 }], __codaArtifacts.chrome.moved(), null)`);
+        const moved = await card();
+        assert.ok(apart(moved, [at[0] + 60, at[1] + 200, 300, 60]), `让开指的地方：${moved}`);
+        await run('(window.__avoid = [], __codaArtifacts.chrome.hint("闪一下的一句"), null)');
+        assert.ok(apart(await card(), await box('.ca-chrome .cc-hint')), '闪一下的那句让着它');
+      }
+      await shot('空卡片');
+
+      // 点画面选一样、换选另一样、点空处：都不收，选中的跟着换。
+      await tapPaper(u(0.12, 0.1));
+      await until('选中了角标', () => run(`${DESK}.hand.get().picked?.id === 'logo'`));
+      await tapPaper(u(0.5, 0.05));
+      await until('换成别的一层', () => run(`${DESK}.hand.get().picked?.id !== 'logo'`));
+      assert.deepEqual([await open(), await closed()], [true, 0]);
+      assert.equal(await has('.ca-chrome .cc-pop'), false, '它开着时选中条不出来');
+
+      // Esc 收，告诉它一声；自己收的不用告诉。
+      await run('(document.activeElement?.blur?.(), null)');
+      if (!(WEBKIT && IOS)) await page.act({ type: 'key', key: 'Escape' });
+      else await run('(__codaArtifacts.chrome.close(), null)');
+      await until('收了', async () => !(await open()) && (await closed()) === 1);
+      await put(200);
+      await card();
+      await run('(window.__near(), null)');
+      assert.deepEqual([await open(), await closed()], [false, 0]);
+
+      // 开了别的一层先收它；反过来也一样。
+      await put(200);
+      await card();
+      await click('.ca-chrome .cc-name');
+      await until('名字那一层开着，它收了', async () => (await has('.ca-chrome [data-layer="name"]')) && !(await open()) && (await closed()) === 1);
+      await put(200);
+      await until('它开着，那一层收了', async () => (await open()) && !(await has('.ca-chrome [data-layer="name"]')));
+
+      // 又来一张平常的：高度、宽度不沾它的，点旁边照旧收。
+      await run(`(__codaArtifacts.chrome.near({ anchor: () => null, closed: () => { window.__other = 1; }, content: (host) => { const one = document.createElement('div'); one.style.height = '80px'; host.append(one); return () => one.remove(); } }), null)`);
+      at = await card();
+      assert.equal(await closed(), 1);
+      assert.deepEqual(await run(`(() => { const { style, className } = document.querySelector('.ca-chrome .cc-near'); return [style.maxHeight, style.getPropertyValue('--ca-near-room'), className]; })()`), ['', '', 'cc-float cc-near']);
+      if (!IOS) assert.ok(at[2] === 288 && at[1] < 100, `平常的没有东西可贴，照旧停右上：${at}`);
+      await tapPaper(u(0.3, 0.4));
+      await until('点旁边收了', async () => (await run('window.__other')) === 1 && !(await open()));
+
+      if (IOS) {
+        await put(600);
+        const before = await card();
+        await keyboard(true);
+        const now = await until('让到键盘上面', async () => { const one = await card(); return one[1] + one[3] <= height - KEYS + 1 && one; });
+        assert.ok(now[1] >= 59, `顶上还留着：${now}`);
+        await shot('空卡片，键盘上来');
+        await keyboard(false);
+        await until('键盘下去，回到原处', async () => JSON.stringify(await card()) === JSON.stringify(before));
+      }
     },
   },
   {
@@ -1432,8 +1515,6 @@ const STEPS = [
     async run() {
       const { name, id } = await layered();
       await visit(name);
-      const KEYS = 336; // iPhone 竖着的中文键盘连候选那一排
-      const keyboard = (on) => run(`(() => { if (${on}) { Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => innerHeight - ${KEYS} }); } else delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); return null; })()`);
       const caret = () => run("document.activeElement === document.querySelector('.im-edit:not([data-done])')");
       const [x, y] = await onPage(await inkOf('title'));
       const before = await run(`${DESK}.camera.get()`);

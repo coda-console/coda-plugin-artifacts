@@ -8,7 +8,7 @@ import type {
 } from './index.ts';
 import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawable, type Drawn, type ItemHost } from './items.ts';
 import {
-  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
+  BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeStay, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
 import { initialState, onAdd, step, type RuleEvent, type RuleState } from './state.ts';
@@ -19,6 +19,10 @@ import { initialSwipe, swipe, type SwipeEvent } from './swipe.ts';
 
 /** 手指点得到一样小东西至少要的见方。 */
 const HOT = 44;
+/** 从底下升起的那张最高也给顶上留这么多。 */
+const TOP_CLEAR = 60;
+/** 卡片里的东西晚一拍才画出来：高过这个数才算画好了，记它摆在哪一边。 */
+const DRAWN = 60;
 /** 手指抬起以后点按最晚隔多久到。 */
 const TAP_MS = 350;
 /** 左下的撤销留多久。 */
@@ -161,6 +165,8 @@ export const mountChrome: MountChrome = (options) => {
   let floating: { x: number; y: number } | null = null;
   let nearNow: Near | null = null;
   let nearShown: { body: HTMLElement; unmount: () => void } | null = null;
+  /** 一直开着的那张上次摆在哪一边。 */
+  let nearSpot: string | undefined;
   let menu: { at: { x: number; y: number }; rows: () => Rows } | null = null;
   let side: { width: number; content: (host: HTMLElement) => () => void } | null = null;
   let sideShown: { content: (host: HTMLElement) => () => void; unmount: () => void } | null = null;
@@ -186,7 +192,11 @@ export const mountChrome: MountChrome = (options) => {
       nearShown.unmount();
     }
     nearShown = null;
+    nearSpot = undefined;
     near.textContent = '';
+    near.classList.remove('cc-tall');
+    near.style.maxHeight = '';
+    near.style.removeProperty('--ca-near-room');
   }
   /** `mine`：是编辑器自己撤的，不用回头告诉它。 */
   function apply(event: RuleEvent, mine = false): boolean {
@@ -838,6 +848,8 @@ export const mountChrome: MountChrome = (options) => {
    * 提示条归页面上的提示组件画，固定在窗口上：让开多少由这里说一个数（`--ca-toast-right`、`--ca-toast-foot`），
    * 不管是哪一种格式、停着的是哪一块。
    */
+  /** 一直开着的那张卡片摆着：闪一下的几句都让着它。 */
+  const stays = (): boolean => !near.hidden && nearNow?.stays === true;
   /** 这一句挪到 `over` 上面。 */
   const above = (node: HTMLElement, over: HTMLElement, gap: number): void => { node.style.bottom = `${Math.round(view().height - rectOf(over).y + gap)}px`; };
   /** 浮着的 `over`（贴身条、展开的 ＋）落到它那儿没有。 */
@@ -855,10 +867,12 @@ export const mountChrome: MountChrome = (options) => {
       const lift = barMode() === 'phone' ? keyboardHeight() : 0;
       if (lift) noticeBox.style.bottom = `${lift + BAR_HEIGHT_TOUCH + 14}px`;
       if (under(noticeBox, pop)) above(noticeBox, pop, 8);
+      if (stays() && under(noticeBox, near)) above(noticeBox, near, 8);
     }
     if (hint.hidden) return;
     if (!noticeBox.hidden) above(hint, noticeBox, 6);
     if (under(hint, pop)) above(hint, pop, 8);
+    if (stays() && under(hint, near)) above(hint, near, 8);
     if (onAdd(state.layer) && under(hint, layer)) above(hint, layer, 8);
   }
 
@@ -875,7 +889,7 @@ export const mountChrome: MountChrome = (options) => {
       lift: keyboardHeight(),
     });
     // 底中那一句、手上的贴身条落在提示条要出来的地方时，提示条让到它上面。
-    const floating = [noticeBox, hint, pop].filter((one) => !one.hidden).map(rectOf);
+    const floating = [noticeBox, hint, pop, ...(stays() && !touch ? [near] : [])].filter((one) => !one.hidden).map(rectOf);
     const foot = toastClear(at.foot, floating, view().height, topStrip());
     doc.documentElement.style.setProperty('--ca-toast-right', `${at.right}px`);
     doc.documentElement.style.setProperty('--ca-toast-foot', `${foot}px`);
@@ -1088,17 +1102,33 @@ export const mountChrome: MountChrome = (options) => {
     else move(pop, at.x, at.y);
   }
 
+  /** 自己定高度的那张：最多能多高，告诉里面。 */
+  function nearRoom(most: number): void {
+    if (nearNow?.tall === undefined) return;
+    near.classList.add('cc-tall');
+    near.style.maxHeight = `${Math.floor(most)}px`;
+    near.style.setProperty('--ca-near-room', `${Math.floor(most - (touch ? safe().bottom : 0))}px`);
+  }
+
   function placeFloating(): void {
     if (nearNow && state.layer === 'near') {
       near.hidden = false;
       if (!touch) {
         const target = nearNow.anchor();
-        const size = { width: near.offsetWidth, height: near.offsetHeight };
         const area = open();
-        const at = target ? placeCard(target, size, rectOf(content), area, 8) : { x: area.x + area.w - size.width, y: area.y };
-        near.style.visibility = at ? '' : 'hidden';
-        if (at) move(near, at.x, at.y);
-      }
+        nearRoom(Math.min(nearNow.tall ?? Infinity, area.h));
+        const size = { width: near.offsetWidth, height: near.offsetHeight };
+        if (nearNow.stays) {
+          const at = placeStay(target, size, area, nearNow.avoid?.() ?? [], 8, nearSpot);
+          if (size.height > DRAWN) nearSpot = at.spot;
+          near.style.visibility = '';
+          move(near, at.x, at.y);
+        } else {
+          const at = target ? placeCard(target, size, rectOf(content), area, 8) : { x: area.x + area.w - size.width, y: area.y };
+          near.style.visibility = at ? '' : 'hidden';
+          if (at) move(near, at.x, at.y);
+        }
+      } else nearRoom(Math.min(view().height * 0.6, view().height - keyboardHeight() - TOP_CLEAR));
     } else near.hidden = true;
 
     if (!layer.hidden) {
@@ -1343,7 +1373,7 @@ export const mountChrome: MountChrome = (options) => {
     const inside = path.includes(layer) || path.includes(near) || (anchor !== null && path.includes(anchor.button))
       || (state.layer === 'name' && path.includes(name)) || (state.layer === 'add' && path.includes(plus))
       || path.some((n) => n instanceof win.Element && n.hasAttribute('data-ca-keep'));
-    if (inside) return;
+    if (inside || (state.layer === 'near' && nearNow?.stays)) return;
     apply({ type: 'outside' });
   };
   listen(doc, 'pointerdown', (event: PointerEvent) => pressed(event.composedPath()), true);

@@ -8,7 +8,7 @@ import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
 import { initialState, onAdd, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
-  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
+  BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeNear, placeStay, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
 
 /** 固定种子的随机数。 */
@@ -350,6 +350,44 @@ test('批注气泡：那段字压在浮着的条下面照样摆，整个出了�
     if (!at) continue;
     assert.ok(at.x >= area.x && at.x + size.width <= area.x + area.w && at.y >= area.y && at.y + size.height <= area.y + area.h, `种子 ${seed * 4241} ${JSON.stringify([t, at])}`);
     if (t.x >= area.x && t.x + t.w <= area.x + area.w && t.y >= area.y && t.y + t.h <= area.y + area.h) assert.deepEqual(at, placeNear(t, size, area, true, 8));
+  }
+});
+
+test('一直开着的卡片：没有东西可贴的停底边上面，让开说的那样东西；贴着的下、上、右、左挑一边', () => {
+  const area = { x: 8, y: 44, w: 984, h: 640 };
+  const size = { width: 428, height: 340 };
+  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + size.width && a.y < b.y + b.h && b.y < a.y + size.height;
+  assert.deepEqual(placeStay(null, size, area, [], 8), { x: 286, y: 344, spot: 'middle' });
+  const title = { x: 420, y: 560, w: 160, h: 60 };
+  const clear = placeStay(null, size, area, [title], 8);
+  assert.equal(hit(clear, title), false);
+  assert.ok(clear.y + size.height <= area.y + area.h);
+  // 一整张图躲不开：横着的照旧在正中，竖着的靠到露得多的那一边。
+  assert.equal(placeStay(null, size, area, [{ x: 65, y: 44, w: 870, h: 640 }], 8).spot, 'middle');
+  assert.equal(placeStay(null, size, area, [{ x: 260, y: 44, w: 480, h: 640 }], 8).x, 8);
+  const small = { width: 288, height: 150 };
+  assert.equal(placeStay({ x: 400, y: 200, w: 100, h: 40 }, small, area, [], 8).spot, 'down');
+  assert.equal(placeStay({ x: 400, y: 600, w: 100, h: 40 }, small, area, [], 8).spot, 'up');
+  // 屏外的停在边上，不藏。
+  assert.deepEqual(placeStay({ x: -900, y: 300, w: 100, h: 40 }, small, area, [], 8).x, 8);
+  // 范围比它还矮：从上沿摆起。
+  assert.equal(placeStay(null, size, { ...area, h: 200 }, [], 8).y, 44);
+
+  // 随便摆：总在范围里；躲得开就不压；卡片高矮变了、差不多好就不换边。
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 48271) % 2147483647; return seed % n; };
+  for (let i = 0; i < 4000; i += 1) {
+    const s = { width: 200 + rnd(300), height: 60 + rnd(280) };
+    const keep = Array.from({ length: rnd(4) }, () => ({ x: rnd(1000), y: rnd(700), w: 1 + rnd(120), h: 1 + rnd(80) }));
+    const at = rnd(2) ? { x: rnd(1000), y: rnd(700), w: 1 + rnd(200), h: 1 + rnd(100) } : null;
+    const one = placeStay(at, s, area, keep, 8);
+    assert.ok(one.x >= area.x && one.x + s.width <= area.x + area.w && one.y >= area.y && one.y + s.height <= area.y + area.h);
+    const over = (spot) => [...(at ? [at] : []), ...keep].some((r) => spot.x < r.x + r.w && r.x < spot.x + s.width && spot.y < r.y + r.h && r.y < spot.y + s.height);
+    if (!at && over(one)) {
+      const low = area.y + area.h - s.height;
+      for (const x of [area.x, area.x + (area.w - s.width) / 2, area.x + area.w - s.width]) assert.ok(over({ x, y: low }), JSON.stringify([s, keep, one]));
+    }
+    assert.equal(placeStay(at, s, area, keep, 8, one.spot).spot, one.spot);
   }
 });
 

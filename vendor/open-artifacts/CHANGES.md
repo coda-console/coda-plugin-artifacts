@@ -8,6 +8,21 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：请助手做
+
+图片底边「请助手做」点开一张卡片：点几个词，或者自己写，交给助手；交出去的在画面上留一条小条，看得见做到哪、能撤回、能回到这条之前。
+
+外框给「一直开着的卡片」补了三样：点画面、换选别的都不收；高度自己给上限；停在底边那条上面或贴着说的那样东西时，让开别的。不用这三样的卡片（批注气泡、留话框、查找条）摆法和收法都不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/index.ts` | `Near` 多 `stays`、`tall`、`avoid()`。 |
+| `editor-kit/src/chrome/{mount,place,styles}.ts` | 照上面的摆和收；提示条、底中那句话让开它。 |
+| `editor-kit/src/collab/NearCard.tsx` | 把这三样递给外框；`docked` 停在底边那条上面。 |
+| `editor-kit/src/chrome/README.md` | 写明这三样。 |
+
 ## 2026-12-28：图片编辑器，外框补四处
 
 图片第一步的页面。一张图是一层层叠起来的，画面在页面里现合成，用的是模块写回文件的那份代码（`plugin/lib/image/`，由宿主载入后交来，不打进这个包）。

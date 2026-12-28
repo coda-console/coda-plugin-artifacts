@@ -120,7 +120,18 @@ export interface Selection {
  * 贴着某样东西的线程、留话框：Mac 贴着出，iPhone 从底下升起。算一层；被收掉时调 `closed()`。
  * `anchor()` 回答 null（批注脱开了，或说的是整份）：Mac 停在内容右上、右上那块的下面。东西在屏外时，编辑器先带人过去再调。
  */
-export interface Near { anchor(): Rect | null; content: Mount; closed(): void }
+export interface Near {
+  anchor(): Rect | null; content: Mount; closed(): void;
+  /**
+   * 一直开着，直到人关掉：点画面、换选别的都不收；Esc、开了别的层、再交来一张照旧收。
+   * 它的 `anchor()` 回答 null 时停在底边那条的上面；东西挪到屏外也不跟着藏，停在边上。
+   */
+  stays?: true;
+  /** 自己定高度上限（只管 Mac，iPhone 上还是页面的六成）。宽跟着内容。最多能多高写在 `--ca-near-room` 上，内容照它限高、自己滚。 */
+  tall?: number;
+  /** 不要压住的框，页面坐标，每次摆时现问。只有 `stays` 的看它；iPhone 上从底下升起，躲不开，由编辑器把画面往上让。 */
+  avoid?(): readonly Rect[];
+}
 
 /** `layers`：这份东西由哪几层叠成。右上不摆它的钮，由编辑器自己的钮调 `open`。 */
 export type BlockId = 'tune' | 'comments' | 'layers';

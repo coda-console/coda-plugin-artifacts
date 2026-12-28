@@ -215,7 +215,8 @@ export const CHROME_CSS = `
 .cc-carry .cc-b { flex: none; padding: 0 10px; color: var(--cc-accent); }
 
 .cc-near { flex-direction: column; align-items: stretch; width: min(288px, calc(100% - 16px)); max-height: 60%; overflow: auto; z-index: 1; }
-.cc-touch .cc-near { left: 0; right: 0; bottom: 0; width: auto; border-radius: 12px 12px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+.cc-near.cc-tall { width: max-content; max-width: calc(100% - 16px); }
+.cc-touch .cc-near { left: 0; right: 0; bottom: 0; width: auto; max-width: none; border-radius: 12px 12px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
 
 .cc-block { position: absolute; display: flex; flex-direction: column; min-height: 0; background: var(--cc-raised); pointer-events: auto; }
 .cc-dock-right { top: 0; bottom: 0; right: var(--cc-side); width: 280px; border-left: 1px solid var(--cc-line); padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px); }

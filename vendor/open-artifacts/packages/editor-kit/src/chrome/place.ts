@@ -258,6 +258,43 @@ export function placeClear(target: Rect, size: Size, area: Rect, below: boolean,
   return done(best.x, best.y);
 }
 
+/** 一直开着的那张卡片碰到一样东西就算这么多，再加上盖住的几成；离正中每远一点、每抬高一点各算多少；上次在的地方便宜多少。 */
+const STAY = { touch: 200, cover: 1000, aside: 0.5, up: 0.2, turn: 40, had: 60 };
+
+/**
+ * 一直开着的那张卡片（`Near.stays`）摆在哪。`at` 是说的那样东西，贴着它摆：下、上、右、左；`null` 是停在底边那条的上面：中、左、右。
+ * 尽量不压 `keep`，停底边的也可以抬到它们上面去；哪儿都要压就挑压得最少的。总有地方摆，不回答 `null`。
+ * 回答里的 `spot` 下次作 `had` 交回来：差不多好就不挪，免得卡片变高变矮时来回跳。
+ */
+export function placeStay(at: Rect | null, size: Size, area: Rect, keep: readonly Rect[], gap: number, had?: string): { x: number; y: number; spot: string } {
+  const { width: w, height: h } = size;
+  const right = Math.max(area.x, area.x + area.w - w);
+  const low = Math.max(area.y, area.y + area.h - h);
+  const middle = clamp(area.x + (area.w - w) / 2, area.x, right);
+  const spots: { x: number; y: number; spot: string; cost: number }[] = [];
+  if (at) {
+    const x = clamp(at.x + at.w / 2 - w / 2, area.x, right);
+    const y = clamp(at.y, area.y, low);
+    const tries: [string, number, number][] = [['down', x, at.y + at.h + gap], ['up', x, at.y - gap - h], ['right', at.x + at.w + gap, y], ['left', at.x - gap - w, y]];
+    tries.forEach(([spot, left, top], i) => spots.push({ spot, x: clamp(left, area.x, right), y: clamp(top, area.y, low), cost: i * STAY.turn }));
+  } else {
+    const ys = [low, ...keep.map((one) => one.y - gap - h).filter((y) => y >= area.y && y < low)];
+    for (const [spot, x] of [['middle', middle], ['left', area.x], ['right', right]] as const) {
+      for (const y of ys) spots.push({ spot: y === low ? spot : `${spot} up`, x, y, cost: Math.abs(x - middle) * STAY.aside + (low - y) * STAY.up });
+    }
+  }
+  for (const one of spots) {
+    if (one.spot === had) one.cost -= STAY.had;
+    for (const other of at ? [at, ...keep] : keep) {
+      const hidden = overlap({ x: one.x, y: one.y, w, h }, other);
+      // 比卡片还大的（一整张图）本来就躲不开，只比盖住多少。
+      if (hidden > 0) one.cost += (hidden / Math.max(1, Math.min(w * h, other.w * other.h))) * STAY.cover + (other.w * other.h > w * h ? 0 : STAY.touch);
+    }
+  }
+  const { x, y, spot } = spots.reduce((best, one) => (one.cost < best.cost ? one : best));
+  return { x, y, spot };
+}
+
 /** 弹出去的面板落在哪：四个角里压住 `avoid` 最少的一个，先试右下。 */
 export function placeFloat(size: Size, view: Size, avoid: Rect | null, top: number, bottom: number): { x: number; y: number } {
   const right = Math.max(EDGE, view.width - EDGE - size.width);
