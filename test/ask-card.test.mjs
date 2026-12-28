@@ -90,9 +90,9 @@ test('小条：没读到时照这一轮怎么交的说，没记的照会不会�
   for (const [how, wakes, text] of [
     [undefined, false, '它下一轮会读到'], [undefined, true, '交给它了'],
     ['start', false, '交给它了'], ['start', true, '交给它了'], ['tell', false, '它下一轮会读到'], ['tell', true, '它下一轮会读到'],
-  ]) assert.deepEqual(strip({ round: round({ how }), wakes }), { state: 'waits', lead: '', text, acts: ['withdraw'] }, `${how}、${wakes}：账上记着怎么交的就照它`);
+  ]) assert.deepEqual(strip({ round: round({ how }), wakes }), { state: 'waits', lead: '', text, acts: ['withdraw'], ...(text === '交给它了' ? { busy: true } : {}) }, `${how}、${wakes}：账上记着怎么交的就照它`);
   assert.equal(strip({ round: round({ how: 'start', readAt: '2' }) }).state, 'doing');
-  const doing = { state: 'doing', lead: '在做：', text: '颜色偏暖。', acts: [] };
+  const doing = { state: 'doing', lead: '在做：', text: '颜色偏暖。', acts: [], busy: true };
   assert.deepEqual(strip({ round: round({ readAt: '2' }) }), doing);
   assert.deepEqual(strip({ round: round({ state: 'processing' }) }), doing, '没读就动手的也算');
   assert.equal(strip({ messages: [said('暗'.repeat(31))], round: round({ readAt: '2' }) }).text, `${'暗'.repeat(30)}…`);

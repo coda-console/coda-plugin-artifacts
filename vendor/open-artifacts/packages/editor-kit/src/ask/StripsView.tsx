@@ -155,7 +155,7 @@ export function StripsView<A>({ ask, strips, chrome, touch, rectOf, away, hidden
           </div>
         ))}
         {shown.current.map((one) => {
-          const { thread: { id }, says: { state, lead, text, acts }, older } = one;
+          const { thread: { id }, says: { state, lead, text, acts, busy }, older } = one;
           const fold = touch && older && !wide.current.has(id);
           return (
             <div key={id} className="ask-strip" role="status" data-thread={id} data-state={state} data-fold={fold ? '' : undefined} onPointerDown={() => { pressing.current = true; }} onPointerUp={lift} onPointerCancel={lift}>
@@ -168,7 +168,7 @@ export function StripsView<A>({ ask, strips, chrome, touch, rectOf, away, hidden
                   redraw();
                 }}
               >
-                {state === 'doing' ? <i /> : null}{lead ? <b>{lead}</b> : null}<span>{text}</span>
+                {busy ? <i /> : null}{lead ? <b>{lead}</b> : null}<span>{text}</span>
               </button>
               {fold || acts.length === 0 ? null : (
                 <span className="ask-acts">
