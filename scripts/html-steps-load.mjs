@@ -15,7 +15,7 @@ const random = (seed) => () => {
 };
 
 export function steps(h) {
-  const { run, each, until, sleep, DESK } = h;
+  const { run, until, sleep, DESK } = h;
   const TURNS = 40;
   const SLACK = 8; // 同一画面两次截图，文字边缘会差 1 到 3
   // 每种格式一份：编辑器的目录、内容、画好了没有（在页里算）。
@@ -55,13 +55,15 @@ export function steps(h) {
           await writeFile(join(h.work, 'shots', `mixed-alone-${name}.png`), alone[name]);
         }
         const trail = [];
+        const did = {}; // 每一种开着就换走的真做了几次
         let now = NAMES.at(-1);
         try {
           for (let n = 0; n < TURNS; n += 1) {
-            const mess = pick(['什么都不开', '名字', '批注', '提示', '没等停稳']);
+            const mess = pick(['什么都不开', '名字', '批注', '没等停稳', now.endsWith('.html') ? '提示' : '名字']); // 提示条从网页的编辑器手里发
+            did[mess] = (did[mess] ?? 0) + 1;
             if (mess === '名字') await h.click('.ca-chrome [data-opens="name"]');
-            if (mess === '批注' && (await each('.ca-chrome [data-id="comments"]')).length > 0) await h.click('.ca-chrome [data-id="comments"]');
-            if (mess === '提示' && now.endsWith('.html')) await run(`${DESK}.notify({ title: '换走以后不该还在' })`);
+            if (mess === '批注') await h.click('.ca-chrome [data-id="comments"]');
+            if (mess === '提示') await run(`${DESK}.notify({ title: '换走以后不该还在' })`);
             if (!h.IOS) await h.act({ type: 'move', x: h.width / 2, y: 20 }); // 鼠标停在哪一颗上，那一颗会亮：放到最上面中间，哪种格式那里都空着
             const others = NAMES.filter((name) => name !== now);
             if (mess === '没等停稳') {
@@ -79,7 +81,7 @@ export function steps(h) {
         } catch (error) {
           throw new Error(`SEED=${seed} ${trail.join(' ')}\n${error.message}`);
         }
-        return `SEED=${seed}`;
+        return `SEED=${seed}，${Object.entries(did).map(([what, times]) => `${what} ${times} 次`).join('、')}`;
       },
     },
     {

@@ -13,7 +13,7 @@ export const scriptsFailed = () => failedScript;
 
 /** 编辑器的入口页，`entry` 是它的地址。 */
 export async function entryPage(entry) {
-  const answer = await fetch(entry);
+  const answer = await fetch(entry).catch((cause) => { throw Object.assign(said('编辑器的入口页没取到'), { cause }); }); // 浏览器自己的话（Load failed）不给人看
   if (!answer.ok) throw said(`编辑器的入口页没取到：HTTP ${answer.status}`);
   return answer.text();
 }

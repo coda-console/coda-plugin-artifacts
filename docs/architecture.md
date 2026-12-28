@@ -294,7 +294,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 依赖版本锁在 `build/package.json`、`build/package-lock.json`，四个编辑器和 `board-core.mjs` 共用；HTML 解析器的在 `build/parse5/`。各自在 `.cache/editor-build/`、`.cache/core-build/`、`.cache/parse5-build/` 组装工作副本并在里面 `npm ci`，不用 `build/node_modules`。
   - 产物先在工作副本里做完整（许可注释、许可清单、`workers.json`、字体和许可原文），全部成功后才动 `plugin/`：`plugin/view/` 下的那几个目录整套换，换到一半失败就换回去；`plugin/lib/oa/`、`plugin/lib/parse5/` 各自换。中途失败旧产物不动。
   - 产物可复现，项目检查会比对（第 9 节）。
-- **编辑器没取到**（`view/host/editor-load.mjs`）：入口页、样式、脚本哪样没取到，插进页面的撤掉、记着的忘掉，停在「重新载入」。再点开一份文件：没取到的是入口页或样式，同一页里重新取；是脚本，就把页面设回入口地址、直接开刚点的那一份，因为 WebKit 在同一页里不再去取没取到过的脚本。只在人点的时候重新载入，不自动来。
+- **编辑器没取到**（`view/host/editor-load.mjs`）：入口页、样式、脚本哪样没取到，插进页面的撤掉、记着的忘掉，停在「重新载入」。再点开一份文件：没取到的是入口页或样式，同一页里重新取；是脚本，就把页面设回入口地址（客户端给过打开参数的照参数开，没给的开刚点的那一份），因为 WebKit 在同一页里不再去取没取到过的脚本。只在人点的时候重新载入，不自动来。
 - **裁掉的**：都是 Coda 里没有入口、或只为 OA 自己的外壳和服务存在的功能。从源头删掉，不用隐藏或开关，细节见 `vendor/open-artifacts/CHANGES.md`。插件目录从约 5.9 MiB（6082 KiB）降到约 3.9 MiB（4025 KiB，`coda plugin check` 的计法）。
 
 | 裁掉的 | 为什么 |

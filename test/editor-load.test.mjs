@@ -88,6 +88,9 @@ test('入口页没取到、样式没取到：抛错，插进去的都撤掉，�
   pages = [() => new Response('', { status: 503 })];
   await assert.rejects(store.of(FORMAT).load(), /入口页没取到：HTTP 503/);
   assert.equal(head.length, 0);
+  // 客户端没拿到文件时 fetch 自己抛错：不把浏览器的话给人看。
+  pages = [() => Promise.reject(new TypeError('Load failed'))];
+  await assert.rejects(store.of(FORMAT).load(), { message: '编辑器的入口页没取到', ours: true });
 
   const second = store.of(FORMAT).load();
   await turn();
