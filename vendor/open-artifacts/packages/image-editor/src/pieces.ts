@@ -32,6 +32,8 @@ export interface Pieces {
   /** 这一档想要这几块，最要紧的在前。 */
   want(n: number, tiles: Tile[]): void;
   has(n: number, tile: Tile): boolean;
+  /** 那一块还没到，还会来。 */
+  coming(n: number, tile: Tile): boolean;
   /** 合成时问：这一层在这一档的像素；`null` 还没到。 */
   of(n: number, layer: Layer): PixelBlock | PixelBlock[] | null;
   /** 字、小图手上最细的那一份，量大小、看点没点中都照它。 */
@@ -290,6 +292,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       if (!waits.has(`tiles-${n}`)) void fetchTiles(n);
     },
     has: (n, tile) => tiles.get(n)?.has(tileKey(tile)) ?? false,
+    coming: (n, tile) => !tiles.get(n)?.has(tileKey(tile)) && !refused.has(`${n} ${tileKey(tile)}`),
     of: (n, layer) => (layer.kind === 'photo' ? [...(tiles.get(n)?.values() ?? [])] : layerPiece(n, layer)),
     held: (layer) => {
       const key = keyOf(layer);

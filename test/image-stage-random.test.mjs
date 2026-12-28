@@ -4,7 +4,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { rounds } from './support/image-desk.mjs';
+import { frame, imageWorld, openPage, rounds, until } from './support/image-desk.mjs';
+import { picture } from './support/image-fake.mjs';
 import { tempDir } from './support/mock-coda.mjs';
 
 const SEEDS = Number(process.env.IMAGE_SEEDS ?? 3);
@@ -14,6 +15,26 @@ for (const [agent, title] of [[null, '只有人：每一步补几格等于整张
     for (let seed = FROM; seed < FROM + SEEDS; seed += 1) await rounds(t, { seed, agent });
   });
 }
+
+test('这一档的原图还在路上：不算画好了；到了才算，问不到的不等', async (t) => {
+  const it = await imageWorld(t, { 'a.png': picture(600, 300) });
+  const { layers } = await it.open('a.png');
+  for (const refused of [false, true]) {
+    let open;
+    const gate = new Promise((resolve) => { open = resolve; });
+    const slow = { ...layers, bytes: async (...all) => {
+      await gate;
+      if (refused) throw Object.assign(new Error('这一块没有了'), { code: 'not_found', said: true });
+      return layers.bytes(...all);
+    } };
+    const page = openPage(slow);
+    for (let i = 0; i < 30; i += 1) await frame();
+    assert.equal(page.stage.shown(), false, '一块都没到');
+    open();
+    await until(() => page.stage.shown(), '到了也不算');
+    page.stop();
+  }
+});
 
 /** 换掉几处字的一份（`swaps`：一对对的原文和新文）：相对的引用照原来的地方找。 */
 async function spoilt(file, ...swaps) {
@@ -42,7 +63,7 @@ const BROKEN = {
   '光晕伸出去的不重画': () => stage(['part.box = [left - more', 'if (more < 0) part.box = [left - more']),
   '松手以后粗的不补': () => stage(COARSE, ['(cell.rough && !held)', 'false']),
   '手上不要了的还盖着': () => desk('const from = [old ?? layers.docs(), effect, trial, peeking];', 'if (last && !trial && last.from[2]) return last.out;\n    const from = [old ?? layers.docs(), effect, trial, peeking];'),
-  '拖角只交了大小': () => desk("{ do: 'set', layer: was.id, set });", "{ do: 'set', layer: was.id, set: Object.fromEntries(Object.entries(set).slice(1)) });"),
+  '拖角只交了大小': () => desk("{ do: 'set', layer: id, set };", "{ do: 'set', layer: id, set: Object.fromEntries(Object.entries(set).slice(1)) };"),
 };
 for (const [name, make] of Object.entries(BROKEN)) {
   test(`写坏的一份会红：${name}`, async (t) => {

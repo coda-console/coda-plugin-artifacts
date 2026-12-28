@@ -189,14 +189,28 @@ const stored = async (id) => Object.fromEntries((await plugin.buffer.snapshot(id
 
 /** `mail`：信卡在路上，等它；`deaf`：会话收不到；`lose`：模块照做，回答丢了（路径里含这几个字的下一次）；`how`：账上写着这一轮是怎么交的（模块还不记这一项）。 */
 const net = { offline: false, mail: null, deaf: false, lose: null, how: null };
+/** 扣着不给的回答：路径的结尾 → 等什么。`hold('/act')` 起，模块照做，回答等到叫它回答的那个函数才给；`/events` 是事件流。 */
+const held = new Map();
+function hold(path) {
+  let go;
+  held.set(path, new Promise((done) => { go = done; }));
+  const free = () => {
+    if (held.get(path)?.free === free) held.delete(path);
+    go();
+  };
+  held.get(path).free = free;
+  return free;
+}
 const streams = new Set();
 let origin;
 let view = {};
 // 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。
 const HOSTING = `<script>(() => {
-  const base = ORIGIN, rig = window.__rig = { errors: [] }, real = window.fetch.bind(window);
+  const base = ORIGIN, rig = window.__rig = { errors: [], said: [] }, real = window.fetch.bind(window);
   window.addEventListener('error', (event) => rig.errors.push(String(event.message)));
   window.addEventListener('unhandledrejection', (event) => rig.errors.push(String(event.reason?.message ?? event.reason)));
+  // 说过的每一句，从一开始记起：一闪的那句、名字旁的、顶上那一条。
+  new MutationObserver(() => { for (const node of document.querySelectorAll('.cc-hint:not([hidden]), .cc-problem:not([hidden]) .cc-text, #ca-unsent .ca-unsent-text, [data-toast] [data-toast-body]')) { const text = node.textContent.trim(); if (text && !rig.said.includes(text)) rig.said.push(text); } }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
   window.addEventListener('message', async ({ data, source }) => {
     if (source !== window || data?.codaView !== 'call') return;
     let reply;
@@ -231,6 +245,11 @@ async function serve(req, res) {
     streams.add(res);
     res.on('close', () => { gone.abort(); streams.delete(res); });
     const answer = await services.get(id)(new Request(`http://service/${rest.join('/')}${url.search}`, { method: req.method, headers: req.headers, ...(body?.length ? { body } : {}) }), { caller: { local: true }, signal: gone.signal });
+    if (url.pathname.endsWith('/events') && answer.body) {
+      res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
+      return relay(answer.body.pipeThrough(new TransformStream({ async transform(chunk, to) { await held.get('/events'); to.enqueue(chunk); } })), res);
+    }
+    for (const [path, gate] of held) if (url.pathname.endsWith(path)) await gate;
     if (net.lose && url.pathname.includes(net.lose)) {
       net.lose = null;
       await answer.text();
@@ -467,6 +486,36 @@ const hint = async () => (await each('.ca-chrome .cc-hint')).join();
 const hintSeen = () => run("(() => { const node = document.querySelector('.ca-chrome .cc-hint'), { x, y, width, height } = node.getBoundingClientRect(); return [0.1, 0.5, 0.9].every((k) => node.contains(document.elementFromPoint(x + width * k, y + height / 2))); })()");
 /** 下一步撤什么、重做什么，页面上的。 */
 const tops = async () => { const { undo, redo } = await run(`${DESK}.layers.steps()`); return [undo?.say ?? null, redo?.say ?? null]; };
+/** 说过的，从 `clear` 以后算起。 */
+const said = (clear = false) => run(`(() => { const all = [...window.__rig.said]; if (${clear}) window.__rig.said.length = 0; return all; })()`);
+/** 正开着的输入框里写着什么；没开着是 `null`。 */
+const typed = () => run("document.querySelector('.im-edit:not([data-done])')?.value ?? null");
+/** 双击一行字，等输入框开了。 */
+async function retype(layer) {
+  await twice(...await onPage(await inkOf(layer)));
+  await until('输入框开了', async () => (await typed()) !== null);
+}
+const escape = () => run("(document.querySelector('.im-edit:not([data-done])').dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape' })), null)");
+/** 页面要走了的那个信号。回答这时客户端里存着的底。 */
+async function leaving() {
+  await run("(window.dispatchEvent(new Event('pagehide')), null)");
+  await sleep(200);
+  return view.kept;
+}
+/** 页面没了，过后带着留的底重开。`between`：中间这段时间别处做了什么。 */
+async function reborn(name, between = async () => {}) {
+  const kept = await leaving();
+  await leave();
+  net.offline = false;
+  await between();
+  view = { opening: { path: name }, kept };
+  page = await browser.open(`${origin}/`);
+  await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK}?.stage)`), 30_000);
+  await settled();
+}
+/** 拖一张小标进来。 */
+const giveLogo = () => run(`(() => { const data = new DataTransfer(), box = document.querySelector('#root').getBoundingClientRect(); data.items.add(new File([Uint8Array.from(atob('${LOGO.toString('base64')}'), (c) => c.charCodeAt(0))], '小标.png', { type: 'image/png' }));
+  document.querySelector('.im-stage').dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 })); return null; })()`);
 /** 手上的都有了准话，画面也画好了。 */
 const landed = async () => { await until('手上的都写成了', () => run(`${DESK}.layers.caughtUp()`)); await settled(); };
 const near = (a, b, slack, what) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) <= slack, `${what}：${a.map(Math.round)} 离 ${b.map(Math.round)} 太远`);
@@ -1329,6 +1378,211 @@ const STEPS = [
     },
   },
   {
+    id: 'kept', title: '字打到一半、拨到一半页面没了：重开补上，说一句；只是切出去又回来的，框还在、接着打，打完只有一份',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const title = async () => (await stored(id)).title;
+      const was = await title();
+      await retype('title');
+      await type('刚写的');
+      await until('写进去了', async () => (await typed()).includes('刚写的'));
+      await leaving();
+      const half = await typed();
+      assert.ok(half?.includes('刚写的'), '只存底，不收框');
+      await type('这句');
+      const words = half.replace('刚写的', '刚写的这句');
+      await until('接着打', async () => (await typed()) === words);
+      assert.deepEqual(await title(), was, '还没打完，不算一步');
+      await reborn(name);
+      await until('补上了', async () => (await title()).text.t === words);
+      await until('说一句', async () => (await said()).includes('刚写的补上了'));
+      await until('撤得了', async () => (await tops())[0] !== null);
+      await run(`(${DESK}.undo(), null)`);
+      await until('是一步，撤得回', async () => JSON.stringify(await title()) === JSON.stringify(was));
+      await until('没得撤了', async () => (await tops())[0] === null);
+
+      // 存了底以后又改回原样：没有要补的。
+      await retype('title');
+      await type('多');
+      await until('写进去了', async () => (await typed()).includes('多'));
+      await leaving();
+      await page.act({ type: 'key', key: 'Backspace' });
+      await until('改回来了', async () => (await typed()) === was.text.t);
+      await escape();
+      await reborn(name);
+      assert.deepEqual([await title(), (await said()).includes('刚写的补上了')], [was, false]);
+
+      // 新加的一行，存了底以后接着打完：只有一层，字是全的。
+      await bar('add-text');
+      await tapPaper(u(0.2, 0.4));
+      await until('输入框开了', async () => (await typed()) !== null);
+      await type('新的');
+      await until('写进去了', async () => (await typed()) === '新的');
+      await leaving();
+      await type('一行');
+      await until('写进去了', async () => (await typed()) === '新的一行');
+      await escape();
+      const added = async () => Object.entries(await stored(id)).filter(([key]) => key.startsWith('text-')).map(([, one]) => one.text.t);
+      await until('加上了', async () => (await added()).length === 1);
+      await landed();
+      await reborn(name);
+      assert.deepEqual([await added(), await said()], [['新的一行'], []]);
+
+      // 面板里用键盘拨的，不到半秒就没了。
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), ${DESK}.attempt('title', { 'text.size': 120 }, false), window.dispatchEvent(new Event('pagehide')), null)`);
+      await reborn(name);
+      await until('拨的那一下也在', async () => (await title()).text.size === 120);
+
+      // 框开着就去别处：先算完、存好再走，不停在「正在存下」。
+      await retype('title');
+      await type('走之前');
+      await until('写进去了', async () => (await typed()).includes('走之前'));
+      if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
+      await click('.ca-chrome .cc-tl [data-opens="name"]');
+      await click('.ca-chrome button', '换一个文件');
+      await until('到首页了', () => page.evaluate("!document.getElementById('ca-entry').hidden && document.querySelectorAll('.ca-files-body [data-path]').length > 0"), 12_000);
+      assert.ok((await title()).text.t.includes('走之前'));
+    },
+  },
+  {
+    id: 'stale', title: '断线时写了一行字、关掉，图在外面换过再打开：顶上留一条，看得到原话；再开还在，点了「不要了」才清',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      net.offline = true;
+      for (const res of streams) res.destroy();
+      await run(`(${DESK}.act({ do: 'add', layer: 'text-zz', data: { kind: 'text', name: '断线时写的', at: ${JSON.stringify(u(0.4, 0.4))}, text: { t: '断线时写的一整段话', size: 90, weight: 700, color: '#4a2410', align: 'left', line: 1.2 } } }), null)`);
+      await reborn(name, async () => {
+        await plugin.buffer.flush(id);
+        await writeFile(at(name), picture(W, H, { seed: 9 }));
+        await plugin.buffer.snapshot(id, { checkDisk: true });
+      });
+      for (const what of ['头一回', '不点，关掉再开']) {
+        await until(`顶上有一条：${what}`, async () => (await each('#ca-unsent .ca-unsent-text'))[0] === '有一处没存上的改动，和现在的内容对不上');
+        await click('#ca-unsent [data-action=look]');
+        assert.deepEqual(await each('#ca-unsent .ca-unsent-words'), ['断线时写的一整段话']);
+        await shot(`没存上-${what}`);
+        assert.equal('text-zz' in await stored(id), false);
+        if (what === '头一回') await reborn(name);
+      }
+      await click('#ca-unsent [data-action=drop]');
+      await until('清了', async () => !(await has('#ca-unsent')));
+      await reborn(name);
+      assert.deepEqual([await said(), view.kept?.unsent ?? []], [[], []]);
+    },
+  },
+  {
+    id: 'arrive', title: '放的图晚到：人正打着字，框不收、手上的不换，退格删的还是字；看着旧版本，回到现在再加',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const pics = async () => Object.keys(await stored(id)).filter((key) => key.startsWith('pic-'));
+      let free = hold('/matter');
+      await giveLogo();
+      await until('垫着', () => has('.im-coming'));
+      await retype('title');
+      await type('第一截');
+      const first = await typed();
+      free();
+      await until('图加上了', async () => (await pics()).length === 1);
+      await landed();
+      assert.equal(await typed(), first, '框还开着');
+      await type('第二');
+      await until('接着打', async () => (await typed()).includes('第一截第二'));
+      await page.act({ type: 'key', key: 'Backspace' });
+      await until('退的是字', async () => (await typed()) === first.replace('第一截', '第一截第'));
+      await escape();
+      await until('字都在', async () => (await stored(id)).title.text.t === first.replace('第一截', '第一截第'));
+      assert.deepEqual([(await pics()).length, await run(`${DESK}.hand.get().picked?.id`)], [1, 'title']);
+
+      // 正拖着的也一样。
+      free = hold('/matter');
+      await giveLogo();
+      await until('垫着', () => has('.im-coming'));
+      const spot = u(0.5, 0.6);
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), ${DESK}.attempt('title', { at: ${JSON.stringify(spot)} }, true), null)`);
+      free();
+      await until('图加上了', async () => (await pics()).length === 2);
+      assert.deepEqual(await run(`[${DESK}.trial()?.set.at, ${DESK}.hand.get().picked.id]`), [spot, 'title'], '还拖着');
+      await run(`(${DESK}.land(), null)`);
+      await until('松手算一步', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(spot));
+
+      // 看着旧版本时到的：先留着。
+      free = hold('/matter');
+      await giveLogo();
+      await until('垫着', () => has('.im-coming'));
+      const n = await run(`${DESK}.layers.version()`);
+      await run(`(${DESK}.versions.open(${n - 1}), null)`);
+      await until('看着旧版', () => run(`${DESK}.viewing()`));
+      const sent = page.problems.length;
+      free();
+      await sleep(600);
+      assert.deepEqual([(await pics()).length, await has('.im-coming'), page.problems.length], [2, false, sent], '旧版本上不垫，也还没加');
+      await run(`(${DESK}.versions.leave(), null)`);
+      await until('回到现在就加上', async () => (await pics()).length === 3);
+    },
+  },
+  {
+    id: 'swap', title: '回到换图以前那一版、再撤销：撤销重做和模块说的一样，不说用不上了；回答和事件哪个先到都一样',
+    async run() {
+      for (const first of ['事件先到', '回答先到']) {
+        const { name, id } = await layered();
+        await visit(name);
+        const old = await run(`${DESK}.layers.version()`);
+        const { src } = (await stored(id)).canvas;
+        await plugin.buffer.flush(id);
+        await writeFile(at(name), picture(W, H, { seed: 9 }));
+        await plugin.buffer.snapshot(id, { checkDisk: true });
+        await until('换了', async () => Object.keys(await docs()).length === 2);
+        await run(`(${DESK}.act({ do: 'add', layer: 'text-zz', data: { kind: 'text', name: '新字', at: ${JSON.stringify(u(0.4, 0.4))}, text: { t: '新字', size: 90, weight: 700, color: '#4a2410', align: 'left', line: 1.2 } } }), null)`);
+        await until('记下了', async () => (await tops())[0] === '加了「新字」');
+        await landed();
+        await run(`(${DESK}.versions.open(${old}), null)`);
+        await until('看着旧版', () => run(`${DESK}.viewing()`));
+        await said(true);
+        await click('.ca-chrome .cc-bar[data-mode="review"] [data-id="restore"]');
+        await until('回到那一版了', async () => (await docs()).canvas.src === src && (await run(`!${DESK}.viewing()`)));
+        await until('撤得了那次恢复', async () => (await tops())[0] === `回到第 ${old} 版`);
+        const swapped = (all) => all.filter((one) => one.includes('撤销用不上'));
+        assert.deepEqual(swapped(await said(true)), [], first);
+        const free = hold(first === '事件先到' ? '/act' : '/events');
+        await run(`(${DESK}.undo(), null)`);
+        if (first === '事件先到') await until('画面换回去了', async () => (await docs()).canvas.src !== src);
+        else await until('回答到了', async () => (await tops())[0] !== `回到第 ${old} 版`);
+        free();
+        await landed();
+        await until('和模块说的一样', async () => JSON.stringify(await tops()) === JSON.stringify(['加了「新字」', `回到第 ${old} 版`]));
+        await sleep(300);
+        assert.deepEqual([await tops(), swapped(await said())], [['加了「新字」', `回到第 ${old} 版`], []], first);
+      }
+    },
+  },
+  {
+    id: 'gone', title: '正改着的那一层被别处删了：框不收，接着打；打完照原处另放一层，说一句',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const { title } = await stored(id);
+      await retype('title');
+      await type('改过');
+      await until('写进去了', async () => (await typed()).includes('改过'));
+      await agent(id, { title: null });
+      await until('说一句', async () => (await said()).includes('那一层刚被删了，你打的字另放了一层'));
+      const now = await typed();
+      assert.ok(now?.includes('改过'), '框还开着');
+      await type('的字');
+      await until('接着打', async () => (await typed()).includes('改过的字'));
+      const words = await typed();
+      await escape();
+      const [made] = await until('另放了一层', async () => { const all = Object.values(await stored(id)).filter((one) => one.kind === 'text'); return all.length > 0 && all; });
+      assert.deepEqual([made.text, made.at, made.by, made.glow], [{ ...title.text, t: words }, title.at, 'person', title.glow]);
+      await landed();
+      await run(`(${DESK}.undo(), null)`);
+      await until('是一步，撤得回', async () => !Object.values(await stored(id)).some((one) => one.kind === 'text'));
+    },
+  },
+  {
     id: 'story', title: '一件真事，助手全用工具：写标题 → 人挪 → 说「这片太暗」→ 助手量一次、只亮那一块、再量、回话 → 人撤销 → 重开 → 圈一块说「偏冷」→ 照条目只调它 → 拖角、改字 → 看旧版本再回来；每一步都看文件',
     async run() {
       const name = '真事.jpg';
@@ -1748,7 +2002,7 @@ const STEPS = [
   },
   ...askSteps({
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
-    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, pins, service,
+    run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
 ];
 
@@ -1795,7 +2049,8 @@ try {
       if (browser.lost) break;
       await shot(`failed-${id}`).catch(() => {});
     }
-    net.offline = false;
+    Object.assign(net, { offline: false, mail: null, deaf: false, lose: null, how: null });
+    for (const { free } of [...held.values()]) free();
   }
   if (page && !browser.lost) await leave();
   const real = problems.filter((one) => !/Failed to load resource|net::ERR|Load failed|allow-same-origin|willReadFrequently/.test(one));

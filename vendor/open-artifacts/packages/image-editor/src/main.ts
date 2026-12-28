@@ -119,7 +119,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     void desk.act({ do: 'add', layer: id, data: { kind: 'adjust', name: desk.named('圈的一块'), adjust: LEVEL, area: { type: 'polygon', points: area, feather } } });
     pick(id);
   }
-  const placing = createPlacing({ desk, content, before: over, chrome, pieces, stage: picture, again: () => later(false) });
+  const placing = createPlacing({ desk, content, before: over, chrome, pieces, stage: picture, free: () => asking.store.getState().full === null, again: () => later(false) });
   const thumb = createThumbs(layers.code, pieces);
   const block = connectLayers({ chrome, desk, thumb, mount: (host, below) => mountProps(host, { desk, frames, below, tone, pressing: chrome.motion.hold }) });
   const halves = assistantHalves(chrome);
@@ -263,6 +263,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     strips.stop, remarks.stop, desk.stop, typing.stop, placing.stop, picture.stop, pieces.stop, block.stop,
   ];
   strips.start();
+  // 这份文件要换掉了，宿主等手上的交完：把打着的、拨着的算完。
+  const { defaultView } = content.ownerDocument;
+  defaultView!.addEventListener('openartifacts:finish', desk.finish);
+  stops.push(() => defaultView!.removeEventListener('openartifacts:finish', desk.finish));
   const seen = new ResizeObserver(() => {
     picture.resize();
     camera.again();

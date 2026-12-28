@@ -41,6 +41,7 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing }: Pic
   };
   const ask = createAsk<string>({
     comments, of, table: ASKS, whole: WHOLE.whole,
+    calm: () => !desk.viewing() && !desk.busy(),
     now() {
       const { picked, area } = desk.hand.get();
       const place = area ? remarks.placeOf({ area }) : picked ? remarks.placeOf({ layer: picked.id, p: picked.p }) : null;

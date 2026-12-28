@@ -239,7 +239,9 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     }
     state.choices.forEach((choice, n) => { box.children[n].onclick = choice.run; });
   };
-  const reload = reloader({ location: { replace: (url) => !signal.aborted && location.replace(url) }, entry, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent, file: () => format.words.file, discard: () => discard(fileId) });
+  /** 编辑器把手上的算完：图片正打着的字、正拨着的（vendor/…/image-editor/src/main.ts 听它）。 */
+  const finish = () => void window.dispatchEvent(new Event('openartifacts:finish'));
+  const reload = reloader({ location: { replace: (url) => !signal.aborted && location.replace(url) }, entry, show: showBar, ask: showLeave, unsaved: () => save.unsaved(), status: () => status.textContent, file: () => format.words.file, discard: () => discard(fileId), finish });
   const switching = switcher({
     ask: showLeave,
     unsaved: () => save.unsaved(),
@@ -262,6 +264,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
         go(back ? { ...target, fallback: back } : target);
       });
     },
+    finish,
     note: (what) => note(what),
     nameOf: (path) => formatFor(path)?.nameOf(path) ?? path,
     status: () => status.textContent,

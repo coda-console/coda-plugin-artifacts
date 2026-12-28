@@ -2,10 +2,13 @@
 // - 编辑器看到的 = 模块那边的（快照、事件流）盖上这一页做了、还没从事件流回来的。撤销、重做算不出会变成什么样，等回执。
 // - 动作走 /act，不走 /write：一次送一个，照做的先后。没做成（unavailable、没听到准话）用同一个写入编号再送，直到有准话；外面正在换图的（conflict）隔一秒再来，最多三次。
 //   图在外面换过、要动的那层没了：这一步不做，后面排着的也都是照旧样子做的，一起放下，取一份快照，说一句。别的不收只放下这一个。
+//   放下一步，后面靠着它的跟着放下（fallen）：撤的、重做的就是它，动的是它加的那一层。不然那一下「撤销」会退掉更早的一步。
 // - 没有准话的动作一直在留底里（../unsent.mjs，连交出去的那一份原样记着）：页面没了、宿主停了，下次打开时排在最前接着交，编号不变，做过的模块认得出。
-//   上次留下的没做成，只放下它自己那一串，不牵连这一页新做的。
+//   上次留下的没做成，只放下它自己那一串，不牵连这一页新做的；留在格子里，顶上说一条、看得到原话，人点了「不要了」才清，不再自己重交。
+// - 手上还没算一步的（正打着的字、正拨着的、等着加的图，inHand）也一起留底、也算没存的；页面还在的话照常由人做完。补交时它们各有各的编号，不占这一页的号。
+//   还在往上传的图存不下，记着是哪张，下次打开说一句。
 // - 「撤」那一栈的名字（stack）按会话和文件记在同一格留底里，重开以后还撤得了。撤、重做的下一步是什么由模块说（回执带着，载入、重连、采纳、恢复、别处换了图时另取）。
-//   图在外面换过，栈就空了：原来撤得了的说一句。
+//   图在外面换过，栈就空了：原来撤得了的说一句。底图换了、说不清是谁换的（断线期间）：问到栈真的空了再说。回到旧版本、撤销那次恢复也换底图，栈还在。
 // - 第一次改之前要说的那句（快照的 note）：这张图头一回改（人的、助手的都算）时说一次。以后还要不要说由模块定：改过的快照里就没有了。
 // - 这一版不认识的文档（更新的插件写的）：只留画布和原图给人看，不能改。
 import { inOrder } from '../link.mjs';
@@ -21,6 +24,7 @@ const LAYER = 'layers/';
 const SLICE = 1024 * 1024;
 const TRIES = 6;
 const SWAPPED = '图在外面换过，之前的撤销用不上了，要回去看旧版本';
+const STOPPED = '这张图已经停止同步，这一步没做';
 const NEWER = '这张图是更新的版本改过的，更新插件以后才能接着改';
 
 const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
@@ -94,12 +98,15 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
   let ready = false;
   let problem = null;
   const landed = new Map(); // 写成了、事件流还没到那里的：路径 → { data, epoch, seq }
-  const queue = []; // 还没有准话的动作，排在最前的那个在路上：{ body（交出去的整份）, n（这一页的第几个）, ahead, done, left（上次留下的哪一条） }
+  const queue = []; // 还没有准话的动作，排在最前的那个在路上：{ body（交出去的整份）, n（这一页的第几个）, ahead, done, left（上次留下的哪一条）, step（它在那一条里的样子） }
+  let look = () => ({ steps: [], coming: [] }); // 人手上还没算一步的，编辑器给
+  let hand = { count: 0, said: '', rev: 0 }; // 手上有几样；最近存进底里的样子和它的号
   let note = null; // 第一次改之前要说的
   let recovered = false; // 上次留下的排好了
   let docs = there;
   let newer = false; // 有这一版不认识的
   let steps = { undo: null, redo: null };
+  let owed = false; // 底图换了，还没问到栈空了没有：空了要说一句
   let asked = 0; // 问过几回「下一步撤什么」：晚到的旧回答不算
   let count = 0;
   let pumping = false;
@@ -125,13 +132,26 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     rebuild();
     for (const listener of [...listeners]) listener(event);
   };
+  const bodyOf = (writeId, action) => ({ session, origin: page, writeId, stack, src: docs.get('canvas')?.src, ...action });
+  /** 头一回动手：把那一栈的名字记下来，重开以后还是它。 */
+  const naming = () => void (count === 0 && !kept && unsent.words.write(named, stack));
+  /** 手上的也各算一步。样子变了就换编号：别的页可能已经照旧样子补交过，同一个编号模块只认头一回。 */
+  function inHand() {
+    const { steps: all, coming } = look();
+    const said = JSON.stringify(all);
+    if (said !== hand.said) hand = { ...hand, said, rev: hand.rev + 1 };
+    return [
+      ...all.map((action, i) => { const writeId = `${page}-h${hand.rev}.${i}`; return { key: writeId, after: count, body: bodyOf(writeId, action) }; }),
+      ...coming.map((name, i) => ({ key: `${page}-c${i}`, after: count, coming: name })),
+    ];
+  }
   const draft = unsent.keep(id, 'image', () => {
-    const mine = queue.filter((one) => !one.left);
-    return mine.length > 0 ? { prefix: `${page}-`, last: count, steps: mine.map(({ body, n }) => ({ key: body.writeId, after: n - 1, body })) } : null;
-  });
+    const mine = [...queue.filter((one) => !one.left).map(({ body, n }) => ({ key: body.writeId, after: n - 1, body })), ...inHand()];
+    return mine.length > 0 ? { prefix: `${page}-`, last: count, steps: mine } : null;
+  }, () => void pump());
   const synced = () => {
     draft.changed();
-    report({ type: 'editor-sync', pending: queue.length, parked: [] });
+    report({ type: 'editor-sync', pending: queue.length + hand.count, parked: [] });
   };
   const once = () => {
     const said = note;
@@ -147,10 +167,15 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     await unsent.handed(id);
     if (stopped) return;
     const old = unsent.leftovers(id, 'image').flatMap((entry) => {
-      const left = { entry, waiting: entry.steps.length, done: 0 };
-      if (left.waiting === 0) unsent.settle(entry);
+      if (entry.stuck) { // 上回就没做成的：照旧摆着，等人看
+        unsent.tell({ id, restored: 0, lost: 0, stuck: entry });
+        return [];
+      }
+      const steps = entry.steps.filter(({ body }) => body);
+      const left = { entry, waiting: steps.length, done: 0, rest: entry.steps.filter(({ body }) => !body), why: null };
       if (entry.lost?.length > 0) unsent.tell({ id, restored: 0, lost: entry.lost.length });
-      return entry.steps.map(({ body }) => ({ body: { ...body, session }, left, done: () => {} }));
+      if (left.waiting === 0) over(left);
+      return steps.map((step) => ({ body: { ...step.body, session }, step, left, done: () => {} }));
     });
     recovered = true;
     queue.unshift(...old);
@@ -160,26 +185,75 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     }
     pump();
   }
-  /** 有了准话。上次留下的那一串都有了，这一条底才清掉。 */
-  function finish(one, receipt) {
+  /** 上次留下的那一串都有了准话：做成的清掉，没做成的留给人看。 */
+  function over({ entry, done, rest, why: reason }) {
+    const why = reason ?? (rest.length > 0 && rest.every(({ coming }) => coming) ? `${rest.map(({ coming }) => `「${coming}」`).join('、')}没传完，页面就关了，要的话再放一次` : null);
+    const stuck = rest.length > 0 ? { ...entry, steps: rest, lost: undefined, stuck: { ...leftOf(rest), ...(why ? { why } : {}) } } : null;
+    unsent.settle(entry, stuck);
+    unsent.tell({ id, restored: done, lost: 0, ...(stuck ? { stuck } : {}) });
+  }
+  /** 有了准话。`kept`：没做成、要留给人看的，带着 `why`（说得出原因的）。 */
+  function finish(one, receipt, kept = false, why = null) {
     const { left } = one;
     if (left) {
       if (receipt) left.done += 1;
-      left.waiting -= 1;
-      if (left.waiting === 0) {
-        unsent.settle(left.entry);
-        unsent.tell({ id, restored: left.done, lost: 0 });
+      if (kept) {
+        left.rest.push(one.step);
+        left.why ??= why;
       }
+      left.waiting -= 1;
+      if (left.waiting === 0) over(left);
     }
     one.done(receipt);
   }
+  /**
+   * 放下 `gone` 这几步，还有哪些得跟着放下。照人做的先后走一遍：撤销、重做对着的是哪一步；加的那一层没加上，动它的也不算。
+   * 回答 { off：放下的, still：里面人没有自己撤掉的 }。
+   */
+  function fallen(gone) {
+    const off = new Set(gone);
+    const missing = new Set(); // 没加上的层
+    const [made, unmade] = [[], []]; // 做了的，撤了、还能重做的
+    const VOID = {}; // 没走成的一次撤销（重做）：接着的重做（撤销）对着的就是它，也不算
+    for (const one of queue) {
+      const { do: what, layer, after } = one.body;
+      if (what === 'undo' || what === 'redo') {
+        const [from, to] = what === 'undo' ? [made, unmade] : [unmade, made];
+        // 它自己没走成，对着的那步还在。对着的也放下了，就当人已经撤掉（重做回来）了。
+        if (off.has(one) && from.at(-1) !== VOID && !off.has(from.at(-1))) {
+          to.push(VOID);
+          continue;
+        }
+        const top = from.pop();
+        if (top === VOID || off.has(top)) off.add(one);
+        if (top !== VOID) to.push(top ?? null); // null：这一队以前做的
+        continue;
+      }
+      if (missing.has(layer) || missing.has(after)) off.add(one);
+      if (off.has(one) && what === 'add') missing.add(layer);
+      made.push(one);
+      unmade.length = 0;
+    }
+    return { off, still: new Set(made.filter((one) => off.has(one))) };
+  }
 
+  /** 知道了下一步撤什么。回答要说的那一句。 */
+  function learn({ undo, redo }) {
+    const said = owed && !undo && !redo ? { said: SWAPPED } : null;
+    owed = false;
+    steps = { undo, redo };
+    return said;
+  }
+  /** 问不到就隔一会儿再问，几回都不行等重新连上。 */
   async function refreshSteps() {
     const mine = ++asked;
-    const answer = await ask(`${base}/steps?stack=${stack}`, undefined, { signal: halt.signal, limit: actMs }).catch(() => null);
-    if (stopped || !answer || mine !== asked) return;
-    steps = { undo: answer.undo, redo: answer.redo };
-    tell();
+    for (const ms of [0, ...retryMs]) {
+      if (ms > 0) await new Promise((resolve) => setTimeout(resolve, ms));
+      if (stopped || mine !== asked) return;
+      const answer = await ask(`${base}/steps?stack=${stack}`, undefined, { signal: halt.signal, limit: actMs }).catch(() => null);
+      if (stopped || mine !== asked) return;
+      if (answer) return tell(learn(answer) ?? {});
+    }
   }
   /** 照模块现在的重来：图在外面换过，事件多半还在路上。 */
   async function refresh() {
@@ -216,25 +290,27 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
         }
         const swapped = error.code === 'stale' || error.code === 'missing_document';
         // 后面照着同一份旧样子做的也放下；上次留下的和这一页做的各算各的。
-        const dropped = swapped ? queue.filter(({ body }) => body.src === one.body.src && body.origin === one.body.origin) : [one];
-        for (const each of dropped) queue.splice(queue.indexOf(each), 1);
+        const { off, still } = fallen(swapped ? queue.filter(({ body }) => body.src === one.body.src && body.origin === one.body.origin) : [one]);
+        for (const each of off) queue.splice(queue.indexOf(each), 1);
         failures = conflicts = 0;
         if (swapped || error.code === 'read_only') void refresh();
         synced();
         const odd = error.code === 'invalid' || error.code === 'missing_pieces'; // 不该发生的
         if (odd) console.error(`图片的一步没收：${one.body.do} ${one.body.layer ?? ''}：${error.message}`);
-        tell({ said: odd ? '这一步没做成' : error.message });
-        for (const each of dropped) finish(each, null);
+        // 上次留下的没做成，顶上另有一条，带着原话。
+        tell(one.left ? {} : { said: odd ? '这一步没做成' : error.message });
+        for (const each of off) finish(each, null, still.has(each), swapped || odd ? null : error.message);
         continue;
       }
       failures = conflicts = 0;
       queue.shift();
       for (const [path, data] of Object.entries(receipt.documents)) landed.set(path, { data, epoch: receipt.epoch, seq: receipt.seq });
       asked += 1; // 这之前问的不算了
-      if (receipt.steps) steps = receipt.steps;
+      const more = receipt.steps && learn(receipt.steps);
       settle();
       synced();
       tell(Object.keys(receipt.documents).length > 0 ? once() : {});
+      if (more) tell(more);
       finish(one, { version: receipt.version, ...(receipt.undone ? { undone: receipt.undone } : {}) });
     }
     pumping = false;
@@ -244,6 +320,8 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     for (const event of link.take(raw)) {
       const more = {};
       const src = there.get('canvas')?.src;
+      const outside = event.type === 'change' && event.actor === 'external';
+      let look = event.type === 'snapshot';
       if (event.type === 'snapshot') {
         if (fresh(event)) problem = event.problem;
         if (!event.turned && event.seq < position?.seq) continue;
@@ -252,14 +330,13 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
         version = Number.isInteger(event.version) ? event.version : null;
         if (!ready) void recover();
         ready = true;
-        void refreshSteps();
       } else if (event.type === 'change') {
         if (event.seq <= position?.seq) continue;
         there = new Map(there);
         for (const [path, data] of Object.entries(event.changes)) data === null ? there.delete(path) : there.set(path, data);
         if (Number.isInteger(event.version)) version = event.version;
         // 同一份文件开在两处，用的是同一栈：那边做一步，这边的下一步也变了。
-        if (event.actor === 'external' || (event.actor === 'person' && event.origin !== page)) void refreshSteps();
+        look = outside || (event.actor === 'person' && event.origin !== page);
         if (event.actor === 'agent') Object.assign(more, once(), { agent: Object.keys(event.changes).filter((path) => event.changes[path] !== null) });
       } else if (event.type === 'status') {
         if (fresh(event)) problem = event.problem;
@@ -269,6 +346,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
         if (event.type === 'connection' && event.connected) {
           wake?.();
           if (ready) void refreshSteps();
+          void pump();
         }
         if (event.type === 'gone') {
           stop();
@@ -279,10 +357,17 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
       position = { epoch: event.epoch, seq: event.seq };
       settle();
       if (src !== undefined && there.get('canvas')?.src !== src) {
-        if (steps.undo || steps.redo) more.said = SWAPPED;
-        steps = { undo: null, redo: null };
+        const had = steps.undo !== null || steps.redo !== null;
+        if (outside) {
+          if (had) more.said = SWAPPED;
+          steps = { undo: null, redo: null };
+        } else {
+          owed ||= had;
+          look = true;
+        }
       }
       tell(more);
+      if (look) void refreshSteps();
     }
   }
   function stop() {
@@ -321,15 +406,30 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     readOnly: () => (newer ? { message: NEWER, saveAs: false } : problem?.code === 'read_only' ? { message: problem.message, saveAs: problem.saveAs === true } : null),
     steps: () => steps,
     act: (action) => new Promise((done) => {
-      if (stopped || capability.readOnly()) return done(null);
-      if (count === 0 && !kept) unsent.words.write(named, stack);
+      const why = stopped ? STOPPED : capability.readOnly()?.message;
+      if (why) {
+        tell({ said: why });
+        return done(null);
+      }
+      naming();
       count += 1;
       // `src` 是动手那一刻画着的那张：以后外面换了图，这一步就不做。
-      queue.push({ body: { session, origin: page, writeId: `${page}-${count}`, stack, src: docs.get('canvas')?.src, ...action }, n: count, done });
+      queue.push({ body: bodyOf(`${page}-${count}`, action), n: count, done });
       synced();
       tell();
       pump();
     }),
+    inHand(now) {
+      look = now;
+      return () => {
+        const { steps: all, coming } = look();
+        const last = hand.count;
+        hand.count = all.length + coming.length;
+        if (all.length > 0) naming();
+        if (hand.count !== last) synced();
+        else if (last > 0) draft.changed();
+      };
+    },
     made: (body, { signal } = {}) => ask(`${base}/made`, body, { signal: signal ?? halt.signal }),
     bytes: (key, { signal } = {}) => bytesAt(`${base}/matter/${key}`, signal),
     upload,
@@ -363,6 +463,17 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
       listeners.clear();
     },
   };
+}
+
+/** 没做成的几步给人看：几处，写了哪些字。同一层的只留最后的。 */
+function leftOf(steps) {
+  const words = new Map();
+  for (const { key, body, coming } of steps) {
+    const layer = body?.layer ?? key;
+    const text = coming ? `「${coming}」这张图（没传完）` : body.data?.text?.t ?? body.set?.['text.t'];
+    if (text !== undefined || !words.has(layer)) words.set(layer, text ?? null);
+  }
+  return { count: words.size, words: [...words.values()].filter(Boolean) };
 }
 
 const PLACE = ['layer', 'p', 'at', 'src', 'area', 'whole'];

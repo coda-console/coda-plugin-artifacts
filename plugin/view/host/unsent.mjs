@@ -134,11 +134,12 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
       sessions.set(id, session ?? '');
     },
     /**
-     * 给文件 `id` 的一种写法（kind：'board' 或 'text'）留底。`body()`：现在没确认的 { prefix, last, steps, … }，没有就 null。
+     * 给文件 `id` 的一种写法（kind：'board'、'text'、'image'）留底。`body()`：现在没确认的 { prefix, last, steps, … }，没有就 null。
+     * `again()`：人选了放弃、结果没走成，改动又算数了时叫（自己会接着试的不用给）。
      * 回答 { changed(), release(), releaseAfter(done), dropped() }：改了、确认了都调 changed；不再管了（文件关了、交不出去了）调 release，剩下的改动等下次打开；
      * 还有在途的、要等它有结果才能交的调 releaseAfter；dropped：人选了放弃这些改动（discard），别再往外交。
      */
-    keep(id, kind, body) {
+    keep(id, kind, body, again = () => {}) {
       load();
       const session = sessions.get(id);
       if (session === undefined) return { changed() {}, release() {}, releaseAfter() {}, dropped: () => false };
@@ -151,6 +152,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
         dropped: false,
         stays: false,
         closing: null,
+        again,
         entry() {
           const now = record.dropped && !record.stays ? null : body();
           if (!now || now.steps.length === 0) return null;
@@ -194,6 +196,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
           waiting.delete(one.id);
         }
         if (dropped.length > 0) save();
+        for (const one of dropped) one.again();
       };
     },
     /**

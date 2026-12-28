@@ -16,6 +16,7 @@ const { IMAGE_ASKS } = await load('editor-kit/src/ask/image');
 
 const table = createAsks(IMAGE_ASKS);
 const HERE = { kind: 'photo', name: '照片', anchor: 'a' };
+const THERE = { kind: 'text', name: '标题', anchor: 'b' };
 
 /** `lose[路径的最后一段]`：下一次，`before` 模块没收到，`after` 做了、回答丢了，`late` 做了、清单先到了，回答才丢。 */
 async function setUp(t) {
@@ -25,7 +26,7 @@ async function setUp(t) {
     mail.letters.push(letter);
     return { told: true };
   } });
-  const world = { env, mail, lose: {}, asked: [], said: [] };
+  const world = { env, mail, lose: {}, asked: [], said: [], now: HERE, calm: true, gate: null };
   const real = globalThis.fetch;
   t.after(() => { globalThis.fetch = real; });
   globalThis.fetch = async (url, init = {}) => {
@@ -35,6 +36,7 @@ async function setUp(t) {
     if (init.method === 'POST') world.asked.push({ act, body });
     const { [act]: cut, ...rest } = world.lose;
     world.lose = rest;
+    if (init.method === 'POST') await world.gate;
     if (cut === 'before') throw new TypeError('Failed to fetch');
     const response = await request(env.handler, init.method ?? 'GET', `/${path}`, body);
     if (cut === 'late') {
@@ -53,8 +55,8 @@ async function setUp(t) {
   });
   await comments.start(view.capability);
   const state = () => comments.store.getState();
-  const desk = createAsk({ comments, table, whole: '整张', now: () => HERE, of: () => HERE, select() {} });
-  const text = () => state().drafts.find(({ anchor }) => anchor === 'a')?.text ?? '';
+  const desk = createAsk({ comments, table, whole: '整张', now: () => world.now, of: (anchor) => (anchor === 'b' ? THERE : HERE), select: (anchor) => { world.now = anchor === 'b' ? THERE : HERE; }, calm: () => world.calm });
+  const text = (at = 'a') => state().drafts.find(({ anchor }) => anchor === at)?.text ?? '';
   return Object.assign(world, {
     view, comments, desk, state, text,
     open: (words) => { desk.open(); state().writeDraft('a', words); },
@@ -127,6 +129,89 @@ test('送的时候断在路上、其实没到：那条留着、卡片不收；�
   assert.match(world.desk.wrongAt('a'), /不确定/);
   await world.send();
   assert.deepEqual([(await world.threads()).length, world.mail.letters.length, world.isOpen()], [1, 1, false]);
+});
+
+/** 交到一半停住；回答的那个函数放行。 */
+function halt(world) {
+  let open;
+  world.gate = new Promise((resolve) => { open = resolve; });
+  return () => { world.gate = null; open(); };
+}
+for (const when of ['回音以前换', '回音以后换']) {
+  test(`交的时候换了选中，${when}，交成了：话不跟过去，卡片照样收`, async (t) => {
+    const world = await setUp(t);
+    world.open('颜色偏暖。');
+    const open = halt(world);
+    const sent = world.send();
+    const turn = () => { world.now = THERE; world.desk.follow(); };
+    if (when === '回音以前换') {
+      turn();
+      assert.deepEqual([world.text('a'), world.text('b'), world.desk.store.getState().full.anchor], ['颜色偏暖。', '', 'a'], '有结果以前不搬');
+    }
+    open();
+    await sent;
+    if (when === '回音以后换') turn();
+    assert.deepEqual([world.text('a'), world.text('b'), world.isOpen(), (await world.threads()).length], ['', '', false, 1]);
+  });
+
+  test(`交的时候换了选中，${when}，没交成：话和为什么都跟到新的那样上，再交只有一条`, async (t) => {
+    const world = await setUp(t);
+    world.mail.deaf = true;
+    world.open('颜色偏暖。');
+    const open = halt(world);
+    const sent = world.send();
+    const turn = () => { world.now = THERE; world.desk.follow(); };
+    if (when === '回音以前换') turn();
+    open();
+    await sent;
+    if (when === '回音以后换') turn();
+    assert.deepEqual([world.text('a'), world.text('b'), world.desk.store.getState().full.anchor], ['', '颜色偏暖。', 'b']);
+    assert.match(world.desk.wrongAt('b'), /^没交成。/);
+    assert.equal(world.desk.wrongAt('a'), null);
+    world.mail.deaf = false;
+    await world.desk.submit(THERE, world.text('b'), { send: true });
+    const [only, ...more] = await world.threads();
+    assert.deepEqual([more.length, world.isOpen(), world.text('b'), world.mail.letters.length], [0, false, '', 1]);
+    assert.ok(only);
+  });
+}
+
+test('说不准的那条换了选中以后才知道其实到了：话在哪就从哪清掉，卡片自己收', async (t) => {
+  const world = await setUp(t);
+  world.lose = { send: 'after' };
+  world.open('颜色偏暖。');
+  await world.send();
+  world.now = THERE;
+  world.desk.follow();
+  await waitFor(() => !world.isOpen());
+  assert.deepEqual([world.text('a'), world.text('b'), (await world.threads()).length], ['', '', 1]);
+});
+
+test('小号那张也一样：正在交时点了另一样，先记着；没交成才跟过去', async (t) => {
+  for (const deaf of [false, true]) {
+    const world = await setUp(t);
+    world.mail.deaf = deaf;
+    world.state().setDraft('a');
+    world.state().writeDraft('a', '颜色偏暖。');
+    const open = halt(world);
+    const sent = world.send();
+    assert.equal(world.desk.turn('b'), true);
+    assert.deepEqual([world.text('a'), world.text('b')], ['颜色偏暖。', '']);
+    open();
+    await sent;
+    assert.deepEqual([world.text('a'), world.text('b'), world.state().draft], ['', deaf ? '颜色偏暖。' : '', deaf ? 'b' : null]);
+    if (deaf) assert.match(world.desk.wrongAt('b'), /^没交成。/);
+  }
+});
+
+test('收回来的时候人正忙着：不换选中、不开卡片，话放回原处，说一句', async (t) => {
+  const world = await setUp(t);
+  Object.assign(world, { calm: false, now: THERE });
+  world.desk.restore('a', '颜色偏暖。', ['color.warm']);
+  assert.deepEqual([world.now, world.isOpen(), world.text('a'), world.said], [THERE, false, '颜色偏暖。', ['撤回来了，话还留在「照片」那儿']]);
+  world.calm = true;
+  world.desk.restore('a', '字别动。', []);
+  assert.deepEqual([world.now, world.isOpen(), world.text('a')], [HERE, true, '颜色偏暖。\n字别动。']);
 });
 
 test('先记下：记一条、不送、说一句', async (t) => {

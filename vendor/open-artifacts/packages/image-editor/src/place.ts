@@ -2,9 +2,10 @@
 /**
  * 放图：挑一张、粘贴、拖进来。字节先交给宿主，再加一层；多大、放哪由模块照原图的比例算进框里。
  * 等它回来的这一会儿，框里先垫着浏览器自己解的那张；浏览器解不了的（HEIC）先画个虚线框。
+ * 到了的时候人多半在做别的：只加上，手上空着才顺手选中它。
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
-import type { Desk } from './desk.ts';
+import { FIELDS, type Desk } from './desk.ts';
 import type { Pieces } from './pieces.ts';
 import type { Point } from './sight.ts';
 import type { Stage } from './stage.ts';
@@ -23,7 +24,7 @@ export interface Placing {
   tick(): void;
   stop(): void;
 }
-export interface PlacingHost { desk: Desk; content: HTMLElement; /** 垫着的放在它前面。 */ before: HTMLElement; chrome: Chrome; pieces: Pieces; stage: Stage; again(): void }
+export interface PlacingHost { desk: Desk; content: HTMLElement; /** 垫着的放在它前面。 */ before: HTMLElement; chrome: Chrome; pieces: Pieces; stage: Stage; /** 放好了能不能顺手选中它：正写着交给助手的话时不能，话会跟着换到它身上。 */ free(): boolean; again(): void }
 
 const nameOf = (file: File): string => {
   const name = [...file.name.replace(/\.\w+$/, '').replace(/[\u0000-\u001f\u007f]/g, '').trim()];
@@ -31,7 +32,7 @@ const nameOf = (file: File): string => {
 };
 const imageOf = (data: DataTransfer | null): File | undefined => [...(data?.files ?? [])].find((file) => file.type.startsWith('image/') || /\.(heic|heif)$/i.test(file.name));
 
-export function createPlacing({ desk, content, before, chrome, pieces, stage, again }: PlacingHost): Placing {
+export function createPlacing({ desk, content, before, chrome, pieces, stage, free, again }: PlacingHost): Placing {
   const { camera, touch } = desk;
   const coming = new Set<Coming>();
   let stopped = false;
@@ -66,26 +67,30 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, ag
     }, () => void (node.dataset.blank = ''));
     coming.add(one);
     before.before(node);
+    const name = nameOf(file);
+    const here = desk.awaiting(name);
     try {
       const [{ key }] = await Promise.all([desk.layers.upload(file), decoded]);
       if (stopped) return;
       again();
       const id = desk.newId('pic');
-      const receipt = await desk.act({ do: 'add', layer: id, data: { kind: 'picture', name: desk.named(nameOf(file)), px: key, fit: one.box } });
-      if (stopped || !receipt) return drop(one);
+      const added = desk.arrive({ do: 'add', layer: id, data: { kind: 'picture', name: desk.named(name), px: key, fit: one.box } });
+      here();
+      if (!(await added) || stopped) return drop(one);
       one.id = id;
       one.until = performance.now() + KEEP_MS;
-      if (!desk.hand.get().tool && !desk.trial() && !desk.viewing()) desk.hold({ picked: { id, p: null } });
+      if (free()) desk.offer({ picked: { id, p: null } });
     } catch (error) {
       drop(one);
       if (!stopped) desk.say((error as { code?: string }).code === 'unavailable' ? '没连上，这张没放进来，再试一次' : (error as Error).message || '这张图打不开，换一张试试');
     } finally {
+      here();
       URL.revokeObjectURL(url);
       again();
     }
   }
 
-  const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Element | undefined)?.matches?.('input, textarea, [contenteditable]'));
+  const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Element | undefined)?.matches?.(FIELDS));
   const picked = (): void => {
     const file = input.files?.[0];
     input.value = '';
@@ -124,6 +129,7 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, ag
     tick() {
       const { x, y, zoom } = camera.get();
       for (const one of coming) {
+        one.node.hidden = desk.viewing(); // 旧版本里没有它
         const layer = one.id === null ? null : desk.layer(one.id);
         if (one.id !== null && (!layer || performance.now() > one.until || (pieces.fresh(stage.facts().n, layer) && stage.shown()))) {
           drop(one);

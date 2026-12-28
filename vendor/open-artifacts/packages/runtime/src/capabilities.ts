@@ -1870,6 +1870,12 @@ export interface LayersCapability {
   steps(): { undo: { say: string } | null; redo: { say: string } | null };
   /** Shows at once, in the order asked; `null` when it was not done ({@link onChange} has said why). */
   act(action: LayerAction): Promise<LayerReceipt | null>;
+  /**
+   * What the person has in hand and has not finished, read whenever the host keeps a copy against the page going away:
+   * `steps`, what it would be if they stopped now; `coming`, the names of pictures still on their way up.
+   * Answers a function to call whenever that changed.
+   */
+  inHand(look: () => { steps: readonly LayerAction[]; coming: readonly string[] }): () => void;
   made(ask: MadeAsk, options?: { signal?: AbortSignal }): Promise<MadeAnswer>;
   /** The bytes of a block {@link made} named. */
   bytes(key: string, options?: { signal?: AbortSignal }): Promise<Uint8Array>;

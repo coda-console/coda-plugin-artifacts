@@ -7,7 +7,7 @@
  * - 点两下字是改字，别处是看全部。认两下看手按下去的时刻，不看轮到这里办的时刻：机器忙时差得出一截。
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
-import type { Desk } from './desk.ts';
+import { FIELDS, type Desk } from './desk.ts';
 import { cornersOf } from './outline.ts';
 import { boundsOf, drawnArea, type Point } from './sight.ts';
 import type { Typing } from './typing.ts';
@@ -20,7 +20,7 @@ const LEAST = 14;
 /** 拉小了也还剩这么多，画布上的：字的字号、小图的短边。 */
 const SMALLEST = { text: 12, picture: 8 };
 const LARGEST = { text: 2000, picture: 8192 };
-const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Element | undefined)?.matches?.('input:not([type=range], [type=radio], [type=checkbox]), textarea, [contenteditable]'));
+const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Element | undefined)?.matches?.(FIELDS));
 
 export interface HandsHost {
   desk: Desk;
@@ -142,6 +142,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     else desk.settle();
     content.focus({ preventScroll: true });
     fingers.set(event.pointerId, local(event));
+    desk.touching(true);
     try {
       stage.setPointerCapture(event.pointerId);
     } catch {
@@ -215,6 +216,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
 
   function up(event: PointerEvent): void {
     if (!fingers.delete(event.pointerId)) return;
+    desk.touching(fingers.size > 0);
     const done = event.type === 'pointerup';
     stage.dataset.now = '';
     if (pinch) {

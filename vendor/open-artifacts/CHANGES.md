@@ -8,6 +8,22 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：图片编辑器，等来的结果不打断人，手上的东西不丢
+
+等网络的事（放的图传完、撤回收到回答）到的时候，人正打着字、拖着、拨着，就不收框、不换选中、不开卡片；看着旧版本时先留着，回到现在再加。正打着的字、正拨着的随时留着底，页面没了下次打开补上。正改着的那一层被别处删了，框不收，打的字另放一层。交给助手、还没有回音时换了选中，话先不搬，有了结果再跟过去，没交成的原因跟着话走。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/desk.ts` | `arrive`、`offer`：等来的结果只走这两个口子；`busy` 说人手上忙不忙；手上还没算一步的随时交得出来（宿主拿去留底）；做不了的说一句为什么。 |
+| `image-editor/src/{typing,place,hands,ask,main}.ts` | 接上面那几样；层没了接着打；宿主说「这就要走了」（window 事件 `openartifacts:finish`）时把手上的算完。 |
+| `image-editor/src/{stage,pieces}.ts` | 这一档的原图还在路上时不算画好了：改完字收框时不闪回旧的字。 |
+| `editor-kit/src/ask/ask.ts` | 正在交的时候不搬话、不去圈；没交成的原因跟着话换地方；`calm` 说能不能换选中、开卡片。 |
+| `editor-kit/src/ask/strips.ts` | 撤回的回答到了，人正忙就不打开那条批注。 |
+| `runtime/src/capabilities.ts` | `LayersCapability` 多 `inHand`：手上还没算一步的由宿主随时来取。 |
+| `whiteboard-editor/src/chrome/bottom.ts` | 只改注释：＋ 最上一排是六颗。 |
+
 ## 2026-12-28：人自己放一份文件上白板
 
 底边多一颗「文件」，层里上面一行搜名字，下面是「最近改过的」最多六个，打了字换成搜到的（最多二十个，回车放第一个）；点一个放到眼前的空处，选中、能撤销。照片放下直接是看得见画面的大卡，文档、白板、网页是小卡。每一行、小卡和大卡的图标跟着文件的格式走，和首页同一套。大卡比屏幕宽时（手机上），画面缩小到整张看得见，卡的大小不变。iPhone 的 ＋ 里同一颗。很窄时它第一个收进「形状」；看旧版本、只能看的白板没有它。

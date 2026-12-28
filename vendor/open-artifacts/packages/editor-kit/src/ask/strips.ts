@@ -106,7 +106,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
       store.setState({ withdrawing: null });
     }
     // 只有这一句的，整条收回，话回到卡片里；还聊过别的，留着，打开它。
-    if (thread.messages.length > 1) return comments.show(thread);
+    if (thread.messages.length > 1) return desk.host.calm?.() === false ? undefined : comments.show(thread);
     const { text, asks } = askedIn(thread)!;
     await comments.remove(thread.id);
     if (!talk.getState().threads.some(({ id }) => id === thread.id)) desk.restore(comments.anchorOf(thread), text, asks!.words);

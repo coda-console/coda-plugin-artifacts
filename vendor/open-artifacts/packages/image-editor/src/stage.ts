@@ -73,7 +73,7 @@ export interface Stage {
   resize(): void;
   /** 眼前的都是最细的、整的了。 */
   settled(): boolean;
-  /** 眼前没有等着重算的格子：交来的样子已经在屏幕上了。 */
+  /** 眼前没有等着重算、等着原图的格子：交来的样子已经在屏幕上了。 */
   shown(): boolean;
   /** 照这一档合成出来的一块（左上、宽高都照那一档数）：测试拿去和别处算的逐点比。像素没到齐是 `null`。 */
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
@@ -122,11 +122,11 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     if (!level.has(key)) level.set(key, { image: null, next: null, stale: true, rough: false, used: 0 });
     return level.get(key)!;
   };
+  const tileOf = (x: number, y: number): Tile => [Math.floor((x * CELL) / TILE), Math.floor((y * CELL) / TILE)];
   /** 一格要的到了没有：怎么换颜色，和原图。原图藏着的不用等。 */
   const fed = (n: number, x: number, y: number): boolean => {
     if (!pieces.color()) return false;
-    const tile: Tile = [Math.floor((x * CELL) / TILE), Math.floor((y * CELL) / TILE)];
-    return pieces.has(n, tile) || Boolean((docs!.get('layers/photo') as { hidden?: true } | undefined)?.hidden);
+    return pieces.has(n, tileOf(x, y)) || Boolean((docs!.get('layers/photo') as { hidden?: true } | undefined)?.hidden);
   };
   function sceneAt(n: number): [PictureScene, unknown] {
     if (!scenes.has(n)) {
@@ -247,7 +247,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     const tilesOf = (level: number, cells: [number, number][]): Tile[] => {
       const out = new Map<string, Tile>();
       for (const [x, y] of cells) {
-        const tile: Tile = [Math.floor((x * CELL) / TILE), Math.floor((y * CELL) / TILE)];
+        const tile = tileOf(x, y);
         out.set(tile.join(), tile);
       }
       return [...out.values()];
@@ -353,7 +353,13 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
       soon();
     },
     resize,
-    shown: () => frame === 0 && docs !== null && picture !== null && !todo(levelNow()).some((one) => one.n === levelNow()),
+    shown() {
+      if (frame !== 0 || docs === null || picture === null) return false;
+      const n = levelNow();
+      if (todo(n).some((one) => one.n === n)) return false;
+      // 这一档的原图还在路上：屏幕上是别的档、从前的样子。
+      return !around(n).some(([x, y]) => cellAt(n, x, y).stale && pieces.coming(n, tileOf(x, y)));
+    },
     settled: () => frame === 0 && docs !== null && picture !== null && todo(levelNow()).length === 0 && pieces.settled(),
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;

@@ -14,9 +14,10 @@ import { filesHandler } from '../plugin/lib/service.mjs';
 import { ahead, connectLayers, places } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError, failureOf } from '../plugin/view/host/service.mjs';
-import { stuck } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
+import { createDesk, stuck } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { decodePng, inflate } from '../vendor/open-artifacts/packages/image-editor/src/png.ts';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
+import { random } from './support/random.mjs';
 import { NOTE, VIEW_ONLY, picture } from './support/image-fake.mjs';
 import { imageWorld as world } from './support/image-desk.mjs';
 
@@ -51,22 +52,23 @@ function drawer(cell = {}) {
 }
 
 /** 接上一份：`answer(路由, 请求体, 第几回)` 是模块的回答；抛出来的是错误。 */
-function desk(answer, { snapshot = SNAPSHOT, code = { doc, core }, unsent = drawer(), page = 'p-7k2m' } = {}) {
+function desk(answer, { snapshot = SNAPSHOT, code = { doc, core }, unsent = drawer(), page = 'p-7k2m', steps = () => EMPTY } = {}) {
   const asked = [];
-  const said = [];
+  const [said, pending] = [[], []];
   const part = connectLayers({
     id: 'f1', session: 's1', link: createLink(), code, unsent, page, timing: { retryMs: [1], conflictMs: 1 },
+    report: (event) => event.type === 'editor-sync' && pending.push(event.pending),
     async ask(path, body) {
       const route = path.replace('files/files/f1/', '');
       asked.push([route, structuredClone(body)]);
-      if (route.startsWith('steps')) return EMPTY;
+      if (route.startsWith('steps')) return steps();
       return answer(route, body, asked.filter(([one]) => one === route).length);
     },
   });
   part.capability.onChange((event) => event.said && said.push(event.said));
   part.take({ type: 'connection', connected: true });
   part.take(snapshot);
-  return { ...part, layers: part.capability, asked, said, acts: () => asked.filter(([route]) => route === 'act').map(([, body]) => body), at: (id) => part.capability.docs().get(`layers/${id}`) };
+  return { ...part, layers: part.capability, asked, said, pending, acts: () => asked.filter(([route]) => route === 'act').map(([, body]) => body), at: (id) => part.capability.docs().get(`layers/${id}`) };
 }
 const receipt = (documents, seq = 13, more = {}) => ({ epoch: '9f2c', seq, documents, hashes: {}, named: Object.keys(documents), version: 8, steps: { undo: { say: '挪了「标题」' }, redo: null }, ...more });
 
@@ -266,7 +268,7 @@ test('上次留下的那一串没做成，不牵连这一页新做的；人说�
   }, { unsent: next, page: 'p-9999' });
   assert.deepEqual(await again.layers.act({ do: 'move', layer: 'title', to: [3, 3] }), { version: 8 });
   next.leave();
-  assert.deepEqual([again.acts().length, again.said, unsent.cell.now.unsent], [2, ['那一层已经不在了'], []]);
+  assert.deepEqual([again.acts().length, again.said, unsent.cell.now.unsent.map((one) => one.stuck)], [2, [], [{ count: 1, words: [] }]], '底里那一条留着，顶上说，不另闪一句');
 
   const other = drawer();
   const gone = desk(() => {
@@ -306,7 +308,284 @@ test('第一次改之前要说的那句：头一回改时说一次，人的、�
   assert.deepEqual([by.said, agents], [[NOTE], [['layers/title']]]);
 });
 
+/** 一层新的字。 */
+const line = (t) => ({ do: 'add', layer: `text-${t}`, data: { kind: 'text', name: t, at: [9, 9], text: { ...TITLE.text, t } } });
+
+test('放下一步：后面撤它的、重做它的、动它那一层的跟着放下；撤别的照交', async () => {
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const it = desk(async (route, body) => {
+    await gate;
+    if (body.layer === 'text-甲') throw refused('too_large', '这张图放不下更多了');
+    return receipt({});
+  });
+  const { act } = it.layers;
+  const all = [act({ do: 'move', layer: 'title', to: [1, 1] }), act(line('甲')), act({ do: 'move', layer: 'text-甲', to: [2, 2] }), act({ do: 'undo' }), act({ do: 'undo' }), act({ do: 'undo' }), act({ do: 'redo' }), act({ do: 'hide', layer: 'logo', hidden: true })];
+  open();
+  const got = await Promise.all(all);
+  assert.deepEqual(it.acts().map((one) => one.do), ['move', 'add', 'undo', 'redo', 'hide'], '第三下撤的是挪标题，重做的也是它');
+  assert.deepEqual([got.map(Boolean), it.said], [[true, false, false, false, false, true, true, true], ['这张图放不下更多了']]);
+});
+
+test('随便什么先后、随便哪几步没收：做成的正好是人留下的减去没收的', async () => {
+  for (let seed = 1; seed <= 400; seed += 1) {
+    const r = random(seed);
+    let open;
+    const gate = new Promise((resolve) => { open = resolve; });
+    const [bad, made, unmade] = [new Set(), [], []]; // 模块那边的
+    const it = desk(async (route, body) => {
+      await gate;
+      if (body.do === 'undo' || body.do === 'redo') {
+        const [from, to] = body.do === 'undo' ? [made, unmade] : [unmade, made];
+        if (from.length > 0) to.push(from.pop());
+      } else if (bad.has(body.layer)) throw refused('invalid', '不收');
+      else {
+        assert.ok(body.do === 'add' || made.includes(body.layer), `种子 ${seed}：动了没加上的层`);
+        if (body.do === 'add') {
+          made.push(body.layer);
+          unmade.length = 0;
+        }
+      }
+      return receipt({});
+    });
+    const [mine, back] = [[], []]; // 人这边看到的
+    const log = [];
+    for (let i = 0; i < 12; i += 1) {
+      const what = r.pick(['add', 'add', 'undo', 'undo', 'redo']);
+      if (what === 'add') {
+        const step = line(`${i}`);
+        if (r.int(3) === 0) bad.add(step.layer);
+        mine.push(step.layer);
+        back.length = 0;
+        void it.layers.act(step);
+      } else {
+        const [from, to] = what === 'undo' ? [mine, back] : [back, mine];
+        if (from.length === 0) continue; // 没得撤的按不动
+        to.push(from.pop());
+        void it.layers.act({ do: what });
+      }
+      log.push(what);
+    }
+    open();
+    const { error } = console;
+    console.error = () => {};
+    await turns(60);
+    console.error = error;
+    assert.deepEqual(made, mine.filter((one) => !bad.has(one)), `种子 ${seed}：${log.join('、')}，没收的 ${[...bad]}`);
+  }
+});
+
+test('上次留下的没做成：留在格子里，看得到原话；再开还在，不再自己重交；人撤掉的不算；点了不要了才清', async () => {
+  const unsent = drawer();
+  const first = desk(() => new Promise(() => {}), { unsent });
+  void first.layers.act(line('一整段话'));
+  void first.layers.act({ do: 'set', layer: 'text-一整段话', set: { 'text.t': '一整段话，改过' } });
+  void first.layers.act({ do: 'move', layer: 'title', to: [7, 7] });
+  void first.layers.act(line('写了又撤的'));
+  void first.layers.act({ do: 'undo' });
+  unsent.leave();
+  for (const what of ['重交，没做成', '再开一次']) {
+    const next = drawer(unsent.cell);
+    const told = [];
+    next.listen((result) => told.push(result));
+    const again = desk((route) => {
+      if (route === 'snapshot') return SNAPSHOT;
+      throw refused('stale', '图在外面换过，这一步没做');
+    }, { unsent: next, page: 'p-9999' });
+    await turns(20);
+    assert.equal(again.acts().length, what === '再开一次' ? 0 : 1, what);
+    const [{ stuck: one, restored }] = told;
+    assert.deepEqual([told.length, restored, one.stuck, again.said], [1, 0, { count: 2, words: ['一整段话，改过'] }, []], what);
+    if (what === '再开一次') next.settle(one);
+    next.leave();
+    assert.equal((unsent.cell.now?.unsent ?? []).length, what === '再开一次' ? 0 : 1);
+  }
+  // 说得出为什么的带上。
+  const some = drawer();
+  void desk(() => new Promise(() => {}), { unsent: some }).layers.act(line('字'));
+  some.leave();
+  const later = drawer(some.cell);
+  const told = [];
+  later.listen((result) => told.push(result));
+  desk(() => { throw refused('too_large', '这张图放不下更多了'); }, { unsent: later, page: 'p-9999' });
+  await turns(20);
+  assert.equal(told[0].stuck.stuck.why, '这张图放不下更多了');
+});
+
+test('手上还没算一步的也存底、也算没存的；不算「没写成」。重开照样子补上，一样一个编号，样子变了就换号', async () => {
+  const unsent = drawer();
+  const it = desk(() => receipt({ 'layers/title': TITLE }), { unsent });
+  const hand = { steps: [], coming: [] };
+  const changed = it.layers.inHand(() => hand);
+  const kept = () => (unsent.leave(), unsent.cell.now?.unsent ?? []);
+  await turns();
+  assert.deepEqual(kept(), []);
+  hand.steps = [line('打了一半')];
+  changed();
+  assert.deepEqual([it.pending.at(-1), it.layers.caughtUp(), await it.layers.settled(), it.acts()], [1, true, true, []]);
+  const [{ steps: [one] }] = kept();
+  hand.steps = [line('打了一半')];
+  changed();
+  assert.equal(kept()[0].steps[0].body.writeId, one.body.writeId, '没变还是它');
+  hand.steps = [line('打了一半又接着')];
+  changed();
+  const [{ steps: [two] }] = kept();
+  assert.notEqual(two.body.writeId, one.body.writeId, '别的页可能已经照旧样子补交过');
+  // 做成一步以后，手上的排在它后面。
+  await it.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
+  assert.ok(kept()[0].steps[0].after >= 1 && kept()[0].steps[0].body.writeId !== it.acts()[0].writeId);
+
+  const later = drawer(unsent.cell);
+  const told = [];
+  later.listen((result) => told.push(result));
+  const again = desk(() => receipt({}), { unsent: later, page: 'p-9999' });
+  await turns(20);
+  assert.deepEqual(again.acts(), [two.body], '一个字不差');
+  assert.deepEqual([told, again.stack], [[{ id: 'f1', restored: 1, lost: 0 }], it.stack], '撤得回：还是那一栈');
+  hand.steps = [];
+  changed();
+  assert.equal(it.pending.at(-1), 0);
+});
+
+test('图传到一半页面没了：下次打开说得出是哪一张；传完了就不提', async () => {
+  const unsent = drawer();
+  const it = desk(() => receipt({}), { unsent });
+  let coming = ['小标'];
+  const changed = it.layers.inHand(() => ({ steps: [], coming }));
+  changed();
+  assert.equal(it.pending.at(-1), 1);
+  unsent.leave();
+  const later = drawer(unsent.cell);
+  const told = [];
+  later.listen((result) => told.push(result));
+  const again = desk(() => receipt({}), { unsent: later, page: 'p-9999' });
+  await turns(20);
+  assert.deepEqual([again.acts(), told[0].stuck.stuck], [[], { count: 1, words: ['「小标」这张图（没传完）'], why: '「小标」没传完，页面就关了，要的话再放一次' }]);
+  coming = [];
+  changed();
+  unsent.leave();
+  assert.equal(it.pending.at(-1), 0);
+});
+
+test('不能改的时候做一步：说为什么，不闷着', async () => {
+  const locked = desk(() => null, { snapshot: { ...SNAPSHOT, problem: { code: 'read_only', message: '这一种只能看', saveAs: true } } });
+  assert.equal(await locked.layers.act({ do: 'move', layer: 'title', to: [1, 1] }), null);
+  const over = desk(() => null);
+  over.take({ type: 'gone' });
+  assert.equal(await over.layers.act({ do: 'move', layer: 'title', to: [1, 1] }), null);
+  assert.deepEqual([locked.said, over.said, locked.acts(), over.acts()], [['这一种只能看'], ['这张图已经停止同步，这一步没做'], [], []]);
+});
+
+test('放弃了改动、没走成：连上以后接着交，不停在「保存中」', async () => {
+  const unsent = drawer();
+  let off = true;
+  const it = desk(() => {
+    if (off) throw refused('unavailable', '连不上');
+    return receipt({ 'layers/title': TITLE });
+  }, { unsent });
+  void it.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
+  await turns();
+  const undo = unsent.discard('f1');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const before = it.acts().length;
+  undo();
+  off = false;
+  it.take({ type: 'connection', connected: true });
+  for (let i = 0; i < 200 && !it.layers.caughtUp(); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual([it.acts().length > before, it.pending.at(-1)], [true, 0]);
+});
+
+test('断线期间底图换了：问到栈真的空了才说；还有得撤就不说。问不到再问', async () => {
+  const swapped = { ...SNAPSHOT, seq: 20, version: 9, documents: SNAPSHOT.documents.map((one) => (one.path === 'canvas' ? { ...one, data: { ...one.data, src: PX } } : one)) };
+  const top = { undo: { say: '挪了「标题」' }, redo: null };
+  for (const [now, said] of [[EMPTY, ['图在外面换过，之前的撤销用不上了，要回去看旧版本']], [top, []]]) {
+    let [answer, broken] = [EMPTY, 0];
+    const it = desk(() => receipt({ 'layers/title': TITLE }), { steps: () => {
+      if (broken-- > 0) throw refused('unavailable', '连不上');
+      return answer;
+    } });
+    await it.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
+    [answer, broken] = [now, 1];
+    it.take(swapped);
+    assert.deepEqual([it.said, it.layers.steps().undo !== null], [[], true], '还不知道，先不说');
+    for (let i = 0; i < 100 && broken >= 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 2));
+    await turns();
+    assert.deepEqual([it.said, it.layers.steps()], [said, now]);
+  }
+});
+
+test('手上的东西归谁：等来的不收框、不换手上的；看着旧版本先留着，回到现在再加', async () => {
+  const it = desk((route, body) => receipt({}, 13), {});
+  const said = [];
+  const camera = { get: () => ({ x: 0, y: 0, zoom: 1, fitted: true }), subscribe: () => () => {} };
+  const one = createDesk({ layers: it.layers, sight: {}, camera, touch: false, say: (text) => said.push(text), changed() {} });
+  const typing = { on: true, ended: 0 };
+  one.onTyping({ on: () => typing.on, end: () => { typing.ended += 1; }, step: () => null });
+  await turns();
+  const pictured = { do: 'add', layer: 'pic-1', data: { kind: 'picture', name: '小标', px: PX, at: [1, 1], size: [9, 9] } };
+  await one.arrive(pictured);
+  assert.deepEqual([it.acts().length, typing.ended, one.offer({ picked: { id: 'title', p: null } }), one.hand.get().picked], [1, 0, false, null]);
+  typing.on = false;
+  assert.equal(one.offer({ picked: { id: 'title', p: null } }), true);
+
+  const old = new Map(it.layers.docs());
+  one.see(old);
+  const late = one.arrive({ ...pictured, layer: 'pic-2' });
+  assert.deepEqual([one.offer({}), await one.act({ do: 'move', layer: 'title', to: [1, 1] }), said], [false, null, ['正在看旧版本，回到现在再改']]);
+  assert.deepEqual([it.acts().length, it.pending.at(-1)], [1, 1], '留着，也算没存的');
+  one.see(null);
+  assert.ok(await late);
+  assert.deepEqual([it.acts().length, it.acts()[1].layer, it.pending.at(-1)], [2, 'pic-2', 0]);
+
+  // 看着旧版本时要换文件了：留着的交出去，眼前的不变。
+  one.see(old);
+  const third = one.arrive({ ...pictured, layer: 'pic-3' });
+  one.finish();
+  assert.ok(await third);
+  assert.deepEqual([one.viewing(), it.acts().length, it.pending.at(-1)], [true, 3, 0]);
+  one.stop();
+});
+
 /* ---- 接上假模块 ---- */
+for (const late of [false, true]) test(`假模块：恢复到换图以前、再撤销那次恢复，${late ? '回答先到' : '事件先到'}：撤销重做和模块说的一样，不说用不上了`, async (t) => {
+  const it = await world(t, { 'a.png': picture(300, 200) });
+  const { id, part, layers, again } = await it.open('a.png');
+  const [said, held] = [[], []];
+  let hold = false;
+  layers.onChange((event) => event.said && said.push(event.said));
+  const from = await it.buffer.snapshot(id);
+  const stop = await it.buffer.connect(id, { since: from.seq, epoch: from.epoch }, { send: (event) => event.type === 'change' && (hold ? held.push(event) : part.take(event)) });
+  t.after(() => stop?.());
+  const truth = async () => (await it.ask(`files/files/${id}/steps?stack=${part.stack}`)).json();
+  const agree = async () => {
+    for (let i = 0; i < 100; i += 1) {
+      const [{ undo, redo }, now] = [await truth(), layers.steps()];
+      if (JSON.stringify([undo, redo]) === JSON.stringify([now.undo, now.redo]) && layers.caughtUp()) return now;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.fail(`一直不一样：页面 ${JSON.stringify(layers.steps())}，模块 ${JSON.stringify(await truth())}`);
+  };
+  const add = (n, at) => layers.act({ do: 'add', layer: `text-${n}`, data: { kind: 'text', name: `字${n}`, at, text: words } });
+  await add(1, [150, 100]);
+  await it.put('a.png', picture(300, 200, { seed: 9 }));
+  await it.buffer.snapshot(id, { checkDisk: true });
+  await again();
+  await add(2, [50, 60]);
+  await agree();
+  said.length = 0;
+  const { current, versions } = await (await it.ask(`files/files/${id}/history`, { session: 's1', scope: 'all' })).json();
+  const target = versions.find((one) => one.say === '加了「字1」');
+  await it.ask(`files/files/${id}/history/restore`, { session: 's1', stack: part.stack, current, version: target.n ?? target.version });
+  part.again();
+  assert.ok((await agree()).undo);
+  hold = late;
+  assert.ok(await layers.act({ do: 'undo' }));
+  hold = false;
+  for (const event of held.splice(0)) part.take(event);
+  await agree();
+  assert.deepEqual(said, []);
+});
+
 const words = { t: '周末 AB', size: 40, weight: 700, color: '#4a2410', align: 'center', line: 1.2 };
 
 test('假模块：加字、挪、藏、换先后、撤销重做，写进文件的就是合成的那一张', async (t) => {

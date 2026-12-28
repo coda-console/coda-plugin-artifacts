@@ -86,7 +86,7 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
 
 /**
  * iPhone 的 ＋：最上一排是常用的，带字；形状两排只有图标；贴纸一行横着滑；最下面撤销、重做、看全部。
- * 一排五颗、一排七个，照那一层最宽 320、每颗至少 44 排的。
+ * 最上一排六颗、形状一排七个，照那一层最宽 320、每颗至少 44 排的。
  */
 function phoneAdds(facts: Facts, hands: Hands, { add, pen, image, files, fit }: { add(id: string, label: string, icon: Act['icon'], pick: ToolPick): Act; pen: Opener; image: Opener; files: Opener; fit: Act }): Groups {
   const { send } = hands;

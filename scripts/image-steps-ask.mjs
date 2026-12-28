@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 
 export function askSteps(h) {
-  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins } = h;
+  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape } = h;
   const CARD = '.ask[data-size=full]';
   const SMALL = '.ask[data-size=small]';
   const box = (selector) => each(selector, '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }').then(([one]) => one);
@@ -380,6 +380,89 @@ export function askSteps(h) {
       await click('.ask-strip .ask-say');
       await until('打开那条批注', () => run(`${store}.active === ${JSON.stringify(threadOf(item))}`));
       await until('点开看过就收', async () => (await strips()).length === 0);
+    }),
+    step('take', '撤回的回答晚到，人已经在打字了：框不收、卡片不开；话留在原处，点那颗标记就在', async () => {
+      const { name, id } = await layered();
+      await visit(name);
+      await run(`(${DESK}.hold({ picked: { id: 'logo', p: null } }), null)`);
+      await open();
+      await click(`${CARD} textarea`);
+      await type('角标小一点');
+      await send();
+      await until('小条在', async () => (await strips()).length === 1);
+      const free = hold('/withdraw');
+      await act('withdraw');
+      await retype('title');
+      await type('第一截');
+      const first = await typed();
+      free();
+      await until('批注收回来了', async () => (await threads()).length === 0);
+      await until('说一句', async () => (await h.said()).includes('撤回来了，话还留在「角标」那儿'));
+      assert.deepEqual([await typed(), await has(CARD), await run(`${DESK}.hand.get().picked.id`)], [first, false, 'title']);
+      await type('第二截');
+      await until('接着打', async () => (await typed()).includes('第一截第二截'));
+      await escape();
+      await until('字都在', async () => (await stored(id)).title.text.t.includes('第一截第二截'));
+      await settled();
+      const [spot] = await until('画面上有一颗标记', async () => { const all = await each('[data-comment-parked]', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x + width / 2, y + height / 2]; }'); return all.length === 1 && all; });
+      await press(...spot);
+      await until('话在里面', async () => (await each('.ask textarea', '(node) => node.value'))[0] === '角标小一点');
+    }),
+    step('switch', '交出去、还没回音时换了选中：交成了照样收；没交成写着为什么，话跟到新的那样上，再交只有一条', async () => {
+      const { name } = await layered();
+      await visit(name);
+      const away = async () => {
+        if (!IOS && !(await has('.im-layers'))) await bar('layers');
+        if (IOS) await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), null)`);
+        else await click('.im-row[data-layer-id="title"] b');
+        await until('选中了', () => run(`${DESK}.hand.get().picked?.id === 'title'`));
+      };
+      for (const when of ['回音以前换', '回音以后换']) {
+        await run(`(${DESK}.hold({}), null)`);
+        await open();
+        await word('light.lift');
+        const letters = told.length;
+        let arrive;
+        net.mail = new Promise((resolve) => { arrive = resolve; });
+        await click(`${CARD} [data-cds-part=send]`);
+        await until('在交', () => run(`${DESK}.ask.store.getState().going !== null`));
+        if (when === '回音以前换') {
+          await away();
+          await sleep(200);
+          assert.deepEqual([await about(), await written()], ['整张图', '把暗的地方救回来。'], '话先不搬');
+        }
+        net.mail = null;
+        arrive();
+        await until('信到了', () => told.length === letters + 1);
+        await until(`${when}：卡片收了`, async () => !(await has(CARD)));
+        if (when === '回音以后换') await away();
+        assert.equal((await threads()).filter((one) => one.text === '把暗的地方救回来。' && one.anchor).length, 0, '没有以标题的名义再交');
+        // 点开标题的，是空的。
+        await open();
+        assert.deepEqual([await about(), await written()], ['标题', '']);
+        await click(`${CARD} [data-do=shut]`);
+      }
+
+      await run(`(${DESK}.hold({}), null)`);
+      await open();
+      await click(`${CARD} textarea`);
+      await type('改得好看点');
+      net.deaf = true;
+      let arrive;
+      net.mail = new Promise((resolve) => { arrive = resolve; });
+      const count = (await threads()).length;
+      await click(`${CARD} [data-cds-part=send]`);
+      await until('在交', () => run(`${DESK}.ask.store.getState().going !== null`));
+      await away();
+      net.mail = null;
+      arrive();
+      await until('写着为什么', async () => ((await each(`${CARD} [data-wrong]`))[0] ?? '').startsWith('没交成。'));
+      assert.deepEqual([await about(), await written(), (await threads()).length], ['标题', '改得好看点', count], '跟到现在选中的那样');
+      net.deaf = false;
+      await send();
+      await until('收了', async () => !(await has(CARD)));
+      const mine = (await threads()).filter((one) => one.text === '改得好看点');
+      assert.deepEqual([mine.length, mine[0].anchor.layer], [1, 'title']);
     }),
     step('dials', '「给我几颗旋钮」：做完了小条上有「拨一拨」，点开就是那块面板', async () => {
       const { name } = await layered();

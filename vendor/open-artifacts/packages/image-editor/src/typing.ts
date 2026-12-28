@@ -3,12 +3,13 @@
  * 在画面上打字：那一层先不画，原处摆一个输入框，字体、大小、颜色、行距都照那一层，看着就是在画面上改。
  *
  * - 打完算一步：没变的不算，新加的没写字就当没加，旧的删空了就是删掉这一层。
+ * - 打到一半，这一层被别处删了、图被外面换了：框不收，接着打；打完照原处另放一层。
  * - 打完以后输入框不马上收：后台把新的字画好、换到画面上了再收，中间不闪回旧的字。
  * - 输入法里还没选定的字，回车、Esc 归输入法，不算打完。
  * - iPhone 上键盘占掉下半边：先放大（字小于 17 点系统会自己把整页放大）、挪到上面来，光标一直露着；打完放回原来看着的地方。
  */
-import type { PictureLayer } from '@openartifactsai/runtime';
-import type { Desk, Values } from './desk.ts';
+import type { LayerAction, PictureLayer } from '@openartifactsai/runtime';
+import type { Desk } from './desk.ts';
 import { fontOf, type Fonts } from './fonts.ts';
 import type { Layer, Pieces } from './pieces.ts';
 import { pathOf, type Bounds, type Point } from './sight.ts';
@@ -37,8 +38,12 @@ const cleaned = (t: string): string => t.replace(/\r\n?|[\u2028\u2029]/g, '\n').
 interface Now {
   id: string;
   fresh: boolean;
-  /** 新加的那一层；旧的照此刻的文档。 */
+  /** 新加的那一层；旧的是文档里最近的样子。 */
   layer: Layer;
+  /** 照哪一张图打的。 */
+  src: string;
+  /** 新加的放在哪一层上面；没有是最上面。 */
+  after?: string;
   was: string;
   /** 最近一次收得下的。 */
   good: string;
@@ -163,10 +168,11 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     box.setAttribute('autocomplete', 'off');
     box.setAttribute('autocorrect', 'off');
     box.setAttribute('aria-label', fresh ? '新的一行字' : `改「${layer.name}」`);
-    const it: Now = { id: layer.id, fresh, layer, was: t, good: t, box, until: null, bare: false };
+    const it: Now = { id: layer.id, fresh, layer, src: desk.paper()!.src, was: t, good: t, box, until: null, bare: false };
     box.addEventListener('input', (event) => {
       if (now !== it) return;
       if (!(event as InputEvent).isComposing) fits(it);
+      desk.moved();
       fonts.need(box.value);
       seek = true;
       again();
@@ -220,7 +226,45 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     desk.say([...value].length > 500 ? '一层最多 500 个字' : value.split('\n').length > 20 ? '一层最多 20 行' : '太长了：字小一点，或者分几层写');
   }
 
+  /** 停在 `t` 会是哪一步；没改什么、删空了是 `null`。 */
+  function stepOf(it: Now, t: string): LayerAction | null {
+    if (t.trim() === '') return null;
+    const here = desk.still(it.id);
+    if (here) return t !== here.text!.t && t !== it.was ? { do: 'set', layer: it.id, set: { 'text.t': t } } : null;
+    if (!it.fresh) return null;
+    const { id, place: _, by: __, hidden: ___, ...data } = it.layer;
+    return { do: 'add', layer: id, ...(it.after === undefined ? {} : { after: it.after }), data: { ...data, name: desk.named(nameOf(t)), text: { ...data.text!, t } } };
+  }
+  /** 图层变了：正改着的那一层没了，接着打，当成新加的一层，还在原处。没改过的就收了。 */
+  function follows(): void {
+    const it = now;
+    if (!it || it.until !== null) return;
+    const here = desk.still(it.id);
+    if (here || it.fresh) {
+      if (here) it.layer = here;
+      return;
+    }
+    const swapped = desk.paper()!.src !== it.src;
+    if (cleaned(it.box.value) === it.was) {
+      drop();
+      if (!swapped) desk.say(`「${it.layer.name}」刚被删了`);
+      return changed();
+    }
+    const [x, y] = it.layer.at!;
+    const { size } = it.layer.text!;
+    const { w, h } = desk.paper()!;
+    const { ord } = it.layer.place;
+    it.after = desk.sight.list(desk.docs()).filter(({ place: { ord: other } }) => other < ord).at(-1)?.id;
+    it.id = desk.newId('text');
+    it.fresh = true;
+    // 换了张小的图：别放到外面去。
+    it.layer = { ...it.layer, id: it.id, at: swapped ? [Math.max(0, Math.min(w - 1, x)), Math.max(Math.min(size, h), Math.min(h, y))] : [x, y] };
+    desk.say(swapped ? '图在外面换过，你打的字另放了一层' : '那一层刚被删了，你打的字另放了一层');
+    changed();
+  }
+
   function end(): void {
+    follows();
     const it = now;
     if (!it || it.until !== null) return;
     it.until = performance.now() + SHADOW_MS;
@@ -231,25 +275,22 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     it.box.readOnly = true;
     it.box.dataset.done = '';
     camera.release();
-    const here = desk.still(it.id);
-    if (it.fresh) {
-      if (t.trim() === '') drop();
-      else {
-        const { id, place: _, by: __, ...data } = it.layer;
-        void desk.act({ do: 'add', layer: id, data: { ...data, name: desk.named(nameOf(t)), text: { ...it.layer.text!, t } } });
-        desk.hold({ picked: { id, p: null } });
-      }
-    } else if (!here) {
+    const step = stepOf(it, t);
+    if (step) {
+      void desk.act(step);
+      if (step.do === 'add') desk.hold({ picked: { id: it.id, p: null } });
+    } else {
       drop();
-      if (t !== it.was) desk.say(`「${it.layer.name}」被删了，刚打的字没处放`);
-    } else if (t.trim() === '') {
-      drop();
-      desk.remove(it.id);
-    } else if (t !== here.text!.t && t !== it.was) void desk.act({ do: 'set', layer: it.id, set: { 'text.t': t } satisfies Values });
-    else drop();
+      if (t.trim() === '' && desk.still(it.id)) desk.remove(it.id);
+    }
     changed();
   }
-  desk.onSettle(end);
+  desk.onTyping({
+    on: () => now !== null && now.until === null,
+    end,
+    step: () => (now && now.until === null ? stepOf(now, cleaned(now.box.value)) : null),
+  });
+  const off = desk.onChange(follows);
 
   /** 浏览器为了露出光标会自己卷：卷回来，由镜头去跟。 */
   const unroll = (): void => {
@@ -294,7 +335,6 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
       const it = now;
       if (!it) return;
       if (it.until === null) {
-        if (!it.fresh && !desk.layer(it.id)) return end();
         if (seek) follow(it);
         seek = false;
         return place(it);
@@ -305,10 +345,11 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
       if (!it.bare && (pieces.fresh(stage.facts().n, layer) || performance.now() > it.until)) {
         it.bare = true;
         changed();
-      } else if (it.bare && stage.shown()) return drop();
+      } else if (it.bare && (stage.shown() || performance.now() > it.until)) return drop();
       again();
     },
     stop() {
+      off();
       content.removeEventListener('scroll', unroll);
       window.visualViewport?.removeEventListener('resize', look);
       window.visualViewport?.removeEventListener('scroll', look);
