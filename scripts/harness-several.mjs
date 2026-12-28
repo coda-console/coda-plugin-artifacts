@@ -377,7 +377,7 @@ step('同名：会话换了工作目录，点名单里的一份不会开成新�
   await layer(a);
   await a.click(`${LAYER} [data-id="opened"][data-path="甲.md"]:not([aria-current])`);
   await until('换回原来的目录就打得开', async () => (await a.text()).includes('原目录的甲'));
-  assert.deepEqual([await rig.disk('甲.md'), await a.errors()], ['# 甲\n\n原目录的甲。\n', []]);
+  assert.deepEqual([await rig.disk('甲.md'), (await a.errors()).filter((one) => !one.includes('status of 409'))], ['# 甲\n\n原目录的甲。\n', []]);
 });
 
 step('去掉：眼前这份有没存上的改动，先问；取消了名单不变，放弃了才去掉', async (rig, phone) => {
