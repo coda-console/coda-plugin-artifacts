@@ -5,7 +5,7 @@
 import { BLENDS, polygon, serialOf, shelf } from './core.mjs';
 
 export const LIMITS = Object.freeze({
-  layers: 100, side: 8192, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200,
+  layers: 100, canvas: 1_000_000, side: 8192, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200,
 });
 const FAR = 200_000; // 坐标最远能写到哪：画外也收，但不收没边的数
 
@@ -126,7 +126,7 @@ const layer = kinds('kind', {
 });
 const canvas = shape({
   v: (v) => (v === 1 ? undefined : '是更新的写法'),
-  w: whole(1, 1_000_000), h: whole(1, 1_000_000), src: key,
+  w: whole(1, LIMITS.canvas), h: whole(1, LIMITS.canvas), src: key,
   kind: oneOf('jpeg', 'png', 'webp', 'cmyk', 'heic'), space: oneOf('srgb', 'p3', 'other'),
 });
 

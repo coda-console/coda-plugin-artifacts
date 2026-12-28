@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import test from 'node:test';
+import { deflateSync, inflateSync } from 'node:zlib';
 import { make, read, write } from '../plugin/lib/image/png.mjs';
 import { chunk, chunksOf, COUNT, exifOf, fixture, look, pngOf, samplesOf } from './support/image-files.mjs';
 import { another, reddens } from './support/image-world.mjs';
@@ -126,6 +127,15 @@ test('半截的、断了的说文件不完整', () => {
   const parts = chunksOf(bytes), idat = parts.find(([kind]) => kind === 'IDAT')[1];
   const rebuilt = (data) => Buffer.concat([bytes.subarray(0, 8), ...parts.map(([kind, old]) => chunk(kind, kind === 'IDAT' ? data : old))]);
   assert.throws(() => read(rebuilt(idat.subarray(0, 20))), { code: 'bad_file' });
+});
+
+test('解开的比宽、高、位数说的还多，是坏图；正好那么多照收，隔行的也是', () => {
+  for (const name of ['basn6a08.png', 'basn2c16.png', 'basn0g01.png', 'ibasn6a16.png']) {
+    const bytes = fixture(name), parts = chunksOf(bytes), z = inflateSync(Buffer.concat(parts.filter(([kind]) => kind === 'IDAT').map(([, data]) => data)));
+    const made = (data) => Buffer.concat([bytes.subarray(0, 33), chunk('IDAT', deflateSync(data)), chunk('IEND', [])]);
+    assert.deepEqual(read(made(z)).samples, read(bytes).samples, name);
+    assert.throws(() => read(made(Buffer.concat([z, Buffer.alloc(1)]))), { code: 'bad_file', message: '文件不完整' }, name);
+  }
 });
 
 test('新做一张：RGBA 一位不差，不透明的不带透明，色彩配置给了才带', () => {

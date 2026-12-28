@@ -1,6 +1,6 @@
 // 只读文件头：这张图多大、哪种、能不能改。同步，不解像素，在模块里跑，不引三个图片库。
 import { createHash } from 'node:crypto';
-import { isPath, known } from './doc.mjs';
+import { isPath, known, LIMITS } from './doc.mjs';
 import { facing, turnOf } from './exif.mjs';
 import { P3, profileOf, profileOfCodes, profileOfGamma, unpackProfile } from './icc.mjs';
 import { boxes, cut, formatOf, isExif, isMpf, jpegIcc, jpegParts, pngParts, storesRgb, strange, webpParts } from './parts.mjs';
@@ -38,7 +38,7 @@ function readPng(bytes) {
   const [bits, type] = [head[8], head[9]], allowed = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6: [8, 16] }[type];
   if (!allowed?.includes(bits) || head[12] > 1 || !of('IDAT') || (type === 3 && !of('PLTE'))) throw strange('这种 PNG 打不开');
   const packed = of('iCCP'), codes = of('cICP'), icc = packed ? unpackProfile(packed) : null, gamma = of('gAMA');
-  const profile = codes ? profileOfCodes(codes) : icc || of('sRGB') || !gamma ? profileOf(icc) : profileOfGamma(gamma.readUInt32BE(0));
+  const profile = icc?.length === 0 ? null : codes ? profileOfCodes(codes) : icc || of('sRGB') || !gamma ? profileOf(icc) : profileOfGamma(gamma.readUInt32BE(0));
   return { kind: 'png', w: head.readUInt32BE(0), h: head.readUInt32BE(4), bits, turn: turnOf(of('eXIf')), icc, profile, look: of('acTL') || !profile ? 'yet' : undefined };
 }
 
@@ -64,17 +64,21 @@ function readHeic(bytes) {
   if (!first || !shelf) throw strange();
   const main = first[0] ? first.readUInt32BE(4) : first.readUInt16BE(4), lists = boxes(shelf), all = boxes(of(lists, 'ipco')), table = of(lists, 'ipma');
   const wide = table[0] > 0, long = table[3] & 1;
-  let at = 8, mine = [], every = [];
+  const every = new Set(); // 用到过的盒子，一个只记一次：表里可以把同一个指上千万遍
+  let at = 8, mine = [];
   for (let i = table.readUInt32BE(4); i > 0; i--) {
     const id = wide ? table.readUInt32BE(at) : table.readUInt16BE(at), n = table[at + (wide ? 4 : 2)];
     at += wide ? 5 : 3;
-    const list = Array.from({ length: n }, (_, k) => all[(long ? table.readUInt16BE(at + k * 2) & 0x7fff : table[at + k] & 0x7f) - 1]);
-    at += n * (long ? 2 : 1);
-    if (id === main) mine = list.filter(Boolean);
-    every.push(...list.filter(Boolean));
+    if (id === main) mine = [];
+    for (let k = 0; k < n; k++, at += long ? 2 : 1) {
+      const box = all[(long ? table.readUInt16BE(at) & 0x7fff : table[at] & 0x7f) - 1];
+      if (!box) continue;
+      every.add(box);
+      if (id === main) mine.push(box);
+    }
   }
   const size = of(mine, 'ispe'), colored = (list) => list.filter(({ kind }) => kind === 'colr').map(({ data }) => data);
-  const own = colored(mine), colors = own.length ? own : colored(every); // 切成小块存的，色彩可以只写在小块上
+  const own = colored(mine), colors = own.length ? own : colored([...every]); // 切成小块存的，色彩可以只写在小块上
   const icc = colors.find((data) => ['prof', 'rICC'].includes(data.toString('latin1', 0, 4)))?.subarray(4) ?? null, codes = colors.find((data) => data.toString('latin1', 0, 4) === 'nclx');
   if (!size) throw strange();
   const quarter = (of(mine, 'irot')?.[0] ?? 0) & 1, [w, h] = [size.readUInt32BE(4), size.readUInt32BE(8)];
@@ -97,7 +101,7 @@ export function headOf(bytes, { platform = process.platform } = {}) {
     throw cut(); // 往下读读出了界
   }
   if (!(head.w > 0 && head.h > 0)) throw strange();
-  if (head.w * head.h > MOST.open) throw strange('这张图太大，打不开');
+  if (head.w * head.h > MOST.open || Math.max(head.w, head.h) > LIMITS.canvas) throw strange('这张图太大，打不开');
   const { w, h } = facing(head.turn, head.w, head.h), foreign = head.kind === 'cmyk' || head.kind === 'heic';
   if (foreign && platform !== 'darwin') throw strange('这台机器打不开这种图');
   const big = head.w * head.h > MOST.edit || megabytesOf(head) > MOST.megabytes;
@@ -115,5 +119,7 @@ export function parse(bytes, options) {
   return { documents, bits, ...(viewOnly ? { viewOnly } : {}), ...(note ? { note } : {}) };
 }
 
+/** 太长的画布以前收过：那不是更新的写法，换一张普通的图就该又能改。 */
+const within = ({ w, h, ...rest }) => ({ ...rest, w: Number.isInteger(w) ? Math.min(w, LIMITS.canvas) : w, h: Number.isInteger(h) ? Math.min(h, LIMITS.canvas) : h });
 /** 版本记录里有没有这一版不认识的。`entries` 是每一行的 { path, before, after }，没筛过的原文。 */
-export const newer = (entries) => entries.some(({ path, before, after }) => !isPath(path) || [before, after].some((data) => data != null && !known(path, data)));
+export const newer = (entries) => entries.some(({ path, before, after }) => !isPath(path) || [before, after].some((data) => data != null && !known(path, path === 'canvas' ? within(data) : data)));

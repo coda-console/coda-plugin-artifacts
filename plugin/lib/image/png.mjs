@@ -34,18 +34,21 @@ function unfilter(z, from, row, rows, step) {
 export function read(bytes) {
   const parts = pngParts(bytes), head = parts[0].data, of = (kind) => parts.find((part) => part.kind === kind)?.data;
   const w = head.readUInt32BE(0), h = head.readUInt32BE(4), bits = head[8], type = head[9], count = CHANNELS[type], deep = bits === 16;
+  const passes = (head[12] ? PASSES : [[0, 0, 1, 1]]).map(([x0, y0, dx, dy]) => {
+    const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy);
+    return { x0, y0, dx, dy, pw, ph, row: Math.ceil((pw * count * bits) / 8) };
+  }).filter(({ pw, ph }) => pw > 0 && ph > 0);
+  const whole = passes.reduce((sum, { ph, row }) => sum + ph * (row + 1), 0); // 解开该有多少字节：多了少了都是坏的
   let z;
   try {
-    z = inflateSync(Buffer.concat(parts.filter(({ kind }) => kind === 'IDAT').map(({ data }) => data)));
+    z = inflateSync(Buffer.concat(parts.filter(({ kind }) => kind === 'IDAT').map(({ data }) => data)), { maxOutputLength: whole });
   } catch {
     throw cut();
   }
+  if (z.length < whole) throw cut();
   const samples = deep ? new Uint16Array(w * h * count) : new Uint8Array(w * h * count), step = Math.max(1, (count * bits) >> 3);
   let from = 0;
-  for (const [x0, y0, dx, dy] of head[12] ? PASSES : [[0, 0, 1, 1]]) {
-    const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy), row = Math.ceil((pw * count * bits) / 8);
-    if (pw <= 0 || ph <= 0) continue;
-    if (from + ph * (row + 1) > z.length) throw cut();
+  for (const { x0, y0, dx, dy, pw, ph, row } of passes) {
     const used = unfilter(z, from, row, ph, step), mask = (1 << bits) - 1;
     for (let y = 0; y < ph; y++) {
       const at = from + y * (row + 1) + 1, start = (y0 + y * dy) * w + x0;
