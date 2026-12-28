@@ -223,7 +223,7 @@
             "result": { "type": "object" }
           },
           "propose": {
-            "description": "给人可调面板，采纳才写入；数值说不准或要人挑时用。thread、at（元素 id 或原文）给一个，新参数文件不用 at。控件管可量的东西就带 start。试过的文件用 proposalFile 等交。先读该类技能的 references/tweak-panel.md。",
+            "description": "给人可调面板，采纳才写入；数值说不准或要人挑时用。thread、at（元素 id 或原文）给一个，参数文件不用 at。控件管可量的东西就带 start。试过的文件用 proposalFile 等交。先读该类技能的 references/tweak-panel.md。",
             "input": {
               "type": "object",
               "properties": {
