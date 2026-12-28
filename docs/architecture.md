@@ -97,7 +97,7 @@ flowchart TB
 
 缓冲层不认识白板的字段，所有和格式有关的事都经 `plugin/lib/formats/` 的适配器做。
 
-- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（`boardFormat`、`markdownFormat`、`htmlFormat`、`tuneFormat`；Markdown 的界面做到哪了见 [plan-markdown.md](plan-markdown.md)，网页见 [plan.md](plan.md) 第 2 节；`.tune` 参数文件先收起来，还在表里，和运行中的画面一起见 [module-api.md](module-api.md) 第 18 节）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。`files.mjs` 认不认一个文件只问它。
+- **登记**：`formats/index.mjs` 的 `FORMATS` 数组列出全部适配器（`boardFormat`、`markdownFormat`、`htmlFormat`、`tuneFormat`；Markdown 的界面做到哪了见 [plan-markdown.md](plan-markdown.md)，网页见 [plan.md](plan.md) 第 2 节；`.tune` 参数文件先收起来，还在表里，和运行中的画面一起见 [module-api.md](module-api.md) 第 18 节）。`formatOf(path)` 按扩展名找；没有登记的扩展名抛 `not_board`。图片要一张自己的台面（算图的进程、几种临时文件），不在这张写死的表里：`main.mjs` 起来时登记，关时取消、收掉进程（[module-api.md](module-api.md) 第 23 节）。`files.mjs` 认不认一个文件只问它。
 - **接口**（`formats/index.mjs` 文件头）：
 
 | 成员 | 作用 |

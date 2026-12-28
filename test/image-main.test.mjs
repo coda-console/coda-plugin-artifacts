@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { formatFor } from '../plugin/lib/formats/index.mjs';
 import * as main from '../plugin/main.mjs';
-import { kindOf, mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
+import { kindOf, mockCoda, request, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { pngOf } from './support/image-files.mjs';
 import { random } from './support/random.mjs';
 
@@ -41,6 +41,12 @@ test('模块起来就认图片；没关又起来，旧的那份不留着；关�
   const wrote = await call('write', { writes: [{ op: 'set', path: 'layers/title', data: TITLE }] });
   assert.deepEqual([wrote.landed, Object.keys(wrote.boxes)], [true, ['title']]);
   assert.ok(kids.length > 0);
+  // 打开过、改过，也不进首页和「最近」：它们只列有 home 的格式。
+  await writeFile(join(work, '说明.md'), '# 好\n');
+  await mock.invoke('coda-artifacts/text@1', 'read', { file: '说明.md' }, 's1');
+  const list = async (route) => (await request(mock.services.get('boards'), 'POST', route, { session: 's1' })).json();
+  assert.deepEqual((await list('/recent')).files.map(({ path }) => path), ['说明.md']);
+  assert.equal(JSON.stringify(await list('/files')).includes('猫'), false);
   await main.buffer.close();
   await main.deactivate();
   assert.equal(formatFor('猫.png'), undefined);
