@@ -129,7 +129,7 @@ test('场景 8：「发给助手」和「放进队列、交出这一条」发出
   assert.doesNotMatch(legacy.told[0].text, /^5\. /m, '一条的信的约定不变（多条的信才多一条）');
 });
 
-test('场景 8：「发给助手」不碰队列：账里不出现 queue、writers，一次改动 rev 加一；线程在队列里时发出去之后移出队列；线程已关闭照样能发（和以前一样）', async (t) => {
+test('场景 8：「发给助手」不碰队列：账里不出现 queue、writers，一次改动 rev 加一；线程在队列里时发出去之后移出队列；线程已关闭的不发，重新打开再发', async (t) => {
   const env = await baselineEnv(t);
   const a = await env.comments.create(env.id, onElement(['e3'], '一'));
   const rev = (await env.comments.list(env.id)).rev;
@@ -141,6 +141,9 @@ test('场景 8：「发给助手」不碰队列：账里不出现 queue、writer
   await env.svc('POST', `/files/${env.id}/comments/send`, { thread: b.id, session: 's1' });
   assert.deepEqual(await queued(env), []);
   await env.comments.setResolved(env.id, a.id, true);
+  await assert.rejects(env.comments.send(env.id, a.id, { session: 's1' }), { code: 'conflict', message: '这条已经处理完了，要交给助手先重新打开' });
+  assert.equal(env.mock.told.length, 2);
+  await env.comments.setResolved(env.id, a.id, false);
   await env.comments.send(env.id, a.id, { session: 's1' });
   assert.equal(env.mock.told.length, 3);
 });

@@ -8,7 +8,8 @@ import { AGAIN_MS, HAND_OVER_MS, createComments } from '../plugin/lib/comments.m
 import { callId } from '../plugin/lib/letters.mjs';
 import { chatWords, roundNote } from '../plugin/lib/plugin-note.mjs';
 import { RENAMED_FILE, RENAMED_LINE, createRenamed } from '../plugin/lib/renamed.mjs';
-import { HAND_LIMIT_MS } from '../plugin/view/host/capabilities/comments.mjs';
+import { HAND_LIMIT_MS, deliveryNote } from '../plugin/view/host/capabilities/comments.mjs';
+import { deliveryRows } from '../plugin/view/host/delivery-state.mjs';
 import { FILE } from './support/env.mjs';
 import { failRename } from './support/faults.mjs';
 import { defer, report, writeText } from './support/items.mjs';
@@ -661,6 +662,25 @@ test('没交成的记录带着还有没有要交的：删掉那句、关掉都�
   assert.deepEqual(await owed(), ['unknown', false]);
 });
 
+test('没有新话、把交过的又交一次没成：照说没交成、能再试，「在做」的时候不盖过它；关掉了就不管', async (t) => {
+  let how = 'ok';
+  const env = await startable(t, { answers: () => how });
+  const a = await draft(env, 'e3', { text: '压短一点' });
+  await send(env, a);
+  how = 'gone';
+  await send(env, a, { to: 's2' });
+  const row = async () => (await rowsOf(env))[a.id];
+  const entry = await row();
+  assert.deepEqual([entry.result, 'owed' in entry, 'again' in entry], ['unknown', false, false]);
+  assert.equal(deliveryRows({ threads: { [a.id]: entry } })[0].retry, true);
+  const at = (station) => deliveryNote(entry, station, { session: 's1', label: (id) => id });
+  assert.deepEqual([at('delivered').ok, at('processing').text], [false, '在做']);
+  await say(env, a, '颜色也换成红的');
+  assert.equal((await row()).owed, true);
+  await post(env, 'comments/resolve', { thread: a.id, resolved: true, session: 's1' });
+  assert.equal((await row()).owed, false);
+});
+
 test('关掉了的不叫也不留话，说先重新打开；重新打开就能交', async (t) => {
   let how = 'lost';
   const env = await startable(t, { answers: () => how });
@@ -784,23 +804,95 @@ test('到点了、叫过的：不管是在等回答还是等着再叫，都停�
 test('真的钟：查得慢、叫了又一直不回话，到 25 秒就停，页面等的比它久', async (t) => {
   assert.ok(HAND_OVER_MS === 25_000 && HAND_LIMIT_MS > HAND_OVER_MS);
   const env = await startable(t, { answerMs: 5000, answers: () => 'mute', limit: null, pause: null });
-  const { query } = env.world;
-  env.world.query = async (...args) => { await new Promise((resolve) => { setTimeout(resolve, 4500); }); return query(...args); };
+  const { world } = env;
+  const { query } = world;
+  let asked = 0;
+  world.query = async (...args) => {
+    asked += 1;
+    await new Promise((resolve) => { setTimeout(resolve, 4500); });
+    return query(...args);
+  };
   const a = await draft(env, 'e3', { text: '压短一点' });
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let answer;
-  send(env, a).then((one) => { answer = one; });
-  let clock = 0;
-  const turn = async (times) => { for (let n = 0; n < times; n += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
-  await turn(200);
-  while (!answer && clock < 60_000) {
-    t.mock.timers.tick(500);
-    clock += 500;
-    await turn(clock <= 24_500 ? 60 : 400);
-    if (clock === 24_500) assert.equal(answer, undefined, '还没到点就停了');
-  }
+  const sent = send(env, a).then((one) => { answer = one; });
+  // 每拨一段，都等到看得见的那件事真的发生了再拨下一段：盘慢一点也不要紧。
+  const see = async (holds) => { while (!holds()) await new Promise((resolve) => { setImmediate(resolve); }); };
+  const turn = async () => { for (let n = 0; n < 20; n += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
+  await see(() => asked === 1); // 问叫不叫得动
+  t.mock.timers.tick(4500);
+  await see(() => asked === 2); // 叫之前再查一次
+  t.mock.timers.tick(4500);
+  await see(() => world.calls.length === 1);
+  t.mock.timers.tick(5500); // 不回话
+  await turn();
+  t.mock.timers.tick(AGAIN_MS[0]);
+  await see(() => asked === 3);
+  t.mock.timers.tick(4500);
+  await see(() => world.calls.length === 2);
+  t.mock.timers.tick(3999);
+  await turn();
+  assert.equal(answer, undefined, '还没到点就停了');
+  t.mock.timers.tick(1);
+  await sent;
   t.mock.timers.reset();
   assert.equal(answer.status, 503);
-  assert.ok(clock <= 25_500, `等了 ${clock} 毫秒`);
-  assert.equal(env.mock.told.length, 0);
+  assert.deepEqual([world.calls.length, env.mock.told.length], [2, 0]);
+});
+
+// ---- 现状：照这样定的，改了要知道 ----
+
+const marked = async (env, text) => (await post(env, 'comments/create', { anchor: '', label: 'Whole board', location: {}, text, session: 's1', mark: { id: 'm1', session: 's2', say: '我在改这儿' } })).body.thread;
+
+test('收了、助手还没动：换一个编号再点、放进待交再全部发，都不多叫；换一个会话是另叫一次，还是同一轮', async (t) => {
+  const env = await startable(t);
+  const a = await draft(env, 'e3', { text: '压短一点' });
+  await send(env, a, { operation: 'op1' });
+  await read(env, `${a.id}#1`);
+  assert.equal((await send(env, a, { operation: 'op2' })).status, 200);
+  await enqueue(env, [a.id]);
+  const all = await handout(env);
+  assert.deepEqual([all.status, all.body.items, env.world.calls.length, await queued(env)], [200, [`${a.id}#1`], 1, []]);
+  assert.equal((await send(env, a, { to: 's2' })).status, 200);
+  assert.deepEqual(env.world.calls.map((one) => one.session), ['s1', 's2']);
+  assert.deepEqual((await itemsOf(env)).map((one) => [one.item, one.letters.length]), [[`${a.id}#1`, 2]]);
+});
+
+test('带记号的，说话的会话查不出那条流程（已知限制）：不当场叫，归档了改投时也只留话', async (t) => {
+  const env = await startable(t, { sessions: archivedSessions('s2'), tell: async (session) => ({ told: session !== 's2' }) });
+  const { query } = env.world;
+  env.world.query = (session, ...rest) => ((session?.id ?? session) === 's2' ? Promise.reject(new Error('没有这个会话')) : query(session, ...rest));
+  assert.equal((await send(env, await marked(env, '第三条'))).status, 200);
+  assert.deepEqual([env.world.calls.length, env.mock.told.map((one) => one.session)], [0, ['s2', 's1']]);
+});
+
+test('几条一起发，有一组的会话归档了：那一组留在待交、说没送到，别的照样叫到', async (t) => {
+  const env = await startable(t, { sessions: archivedSessions('s1') });
+  const a = await draft(env, 'e4', { text: '第一条' });
+  const c = await marked(env, '第三条');
+  await enqueue(env, [a.id, c.id]);
+  const { status, body } = await handout(env);
+  assert.deepEqual([status, body.items, body.undelivered.map((one) => one.thread)], [200, [`${c.id}#1`], [a.id]]);
+  assert.deepEqual([env.world.calls.map((one) => one.session), env.mock.told.length, (await queued(env)).length], [['s2'], 0, 1]);
+});
+
+test('说不准以后：换会话是另一封（已知限制，两边可能都做）；移出待交再点，还是原样那一封', async (t) => {
+  for (const [name, taken] of [['换会话', ['s1', 's2']], ['移出', ['s1']]]) {
+    const env = await startable(t, { answers: (n) => (n <= 3 ? 'lost' : 'ok') });
+    const a = await draft(env, 'e3', { text: '压短一点' });
+    await enqueue(env, [a.id]);
+    assert.equal((await handout(env)).status, 503, name);
+    if (name === '移出') await post(env, 'queue/remove', { session: 's1', threads: [a.id] });
+    assert.equal((await send(env, a, name === '换会话' ? { to: 's2' } : {})).status, 200, name);
+    assert.deepEqual([env.world.taken.map((one) => one.session), env.mock.told.length], [taken, 0], name);
+  }
+});
+
+test('说不准的撤不回来（账上还没有这一轮）：再点还是原样那一封', async (t) => {
+  const env = await startable(t, { answers: (n) => (n <= 3 ? 'lost' : 'ok') });
+  const a = await draft(env, 'e3', { text: '压短一点' });
+  await send(env, a);
+  assert.notEqual((await withdraw(env, `${a.id}#1`)).status, 200);
+  assert.equal((await send(env, a)).status, 200);
+  assert.equal(env.world.taken.length, 1);
 });

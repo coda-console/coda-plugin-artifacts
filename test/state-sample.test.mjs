@@ -98,9 +98,12 @@ test('载入样本：只读的调用（版本列表、每一版、两版比较�
     Object.fromEntries(Object.entries(manifest.files).filter(([name]) => name.startsWith(`state/files/${OLD}/`) && !name.endsWith('/meta.json'))), '复制和换位置字段之后，除 meta.json 外和样本一致');
   const read = asJson(await readAll(env));
   // 给视图的批注现在另带 `sent`（照账算出来、不存），当时的回答里没有：去掉再比，另外核一下旧数据里送到过的话认得出。
+  // 没送到的投递另带 `owed`（还有没有没交出去的话），同样是算出来的。
   let marked = 0;
-  const actual = JSON.parse(JSON.stringify(read), (key, value) => (key === 'sent' && value === true ? void (marked += 1) : value));
+  const owed = [];
+  const actual = JSON.parse(JSON.stringify(read), (key, value) => (key === 'sent' && value === true ? void (marked += 1) : key === 'owed' ? void owed.push(value) : value));
   assert.ok(marked > 0, '旧版本发给过助手的话算作到过');
+  assert.deepEqual(owed, [true, false], '旧版本没送到的两条：一条还开着、话没交出去，一条已经处理完');
   // 说法换过一次：样本是当时的回答，不动它，只把这一句换成现在的再比。
   const { threadMissing } = expected.read.toolErrors;
   assert.equal(threadMissing.message, '没有这个批注线程：t-000000000000');

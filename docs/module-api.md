@@ -1337,7 +1337,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 
   - `id` 是投递编号（`d-` 加 12 位十六进制）。
   - `kind` 为 `comment`（批注）或 `ask`（`thread` 为 null，另存 `request`：请求原文，重发用）。`by.session` 是视图所在的会话，`to` 是发到的会话，两者可以不同。
-  - `result` 为 `told`、`not_told`（会话已归档）、`unknown`（当场叫了，说不准收没收）或 `failed`；后两种另带 `message`。没送到的批注另有 `owed`：还开着，而且真有一句人的话没交出去；`false` 的（关了、那句删了）不用再试，外壳不数。送到的批注另有 `how`：`start` 当场叫的，`tell` 留的话；0.2.13 以前的行没有。
+  - `result` 为 `told`、`not_told`（会话已归档）、`unknown`（当场叫了，说不准收没收）或 `failed`；后两种另带 `message`。没送到的批注另有 `owed`：还开着，而且真有一句人的话没交出去；`false` 的（关了、那句删了）不用再试，外壳不数；没有新话、把交过的又交一次没成的不带这个键，照说没交成、能再试，只是不盖过「在做」。送到的批注另有 `how`：`start` 当场叫的，`tell` 留的话；0.2.13 以前的行没有。
   - 请重做走 `/comments/send`，另带 `messageId`。发送前核对它仍是线程的最后一句，并在投递记录上存同一个编号。用 `/deliveries?thread=…&to=…&messageId=…` 查这个收件人的这一次投递。
   - 请求带了 `operation` 的，行上另有 `operation: { id, request, round? }`：编号、内容指纹，批注另有是第几轮。没带的没有这个键。
   - 记录写不进（追加失败）时只在模块日志里记一条警告，不改变投递本身的结果和抛出的错：`coda.tell` 已经送出去了，报失败会让用户重发。
