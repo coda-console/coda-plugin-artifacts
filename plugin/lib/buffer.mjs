@@ -2027,7 +2027,12 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       await Promise.all((await owedIds(state)).map(async (id) => {
         try {
           if (closing || loaded.has(id)) return;
-          await (await reload(id, undefined, true)).flush();
+          const one = await reload(id, undefined, true);
+          try {
+            await one.flush();
+          } finally {
+            if (!one.closed) one.touch(); // 没人打开它：和平常一样，空闲了就放掉
+          }
         } catch (error) {
           if (error === SKIP_OWED || error.code === 'not_found') return;
           console.warn(`欠着的一份没补上（${id}）：${error.message}`);
