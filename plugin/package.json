@@ -53,7 +53,7 @@
         },
         "operations": {
           "read": {
-            "description": "读由部件拼成的文件（白板的元素、图片的图层）：每件一行摘要和 hash；给 ids 另回全文。改删时拿 hash 作 ifMatch。",
+            "description": "读由部件拼成的文件（白板的元素）：每件一行摘要和 hash；给 ids 另回全文。改删时拿 hash 作 ifMatch。",
             "input": {
               "type": "object",
               "properties": {
