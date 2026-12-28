@@ -27,6 +27,9 @@ function unfilter(z, from, row, rows, step) {
   return rows * (row + 1);
 }
 
+/** 像素解开以后最多多出来多少字节还照开：有的软件会多写几行、补几个字节，别的看图软件都照样显示。 */
+const TAIL = 1024 * 1024;
+
 /**
  * 读：{ w, h, bits, type, samples, data, parts }。samples 是每个点存着的数，一个通道一个（查色表的是第几号），原来几位就是几位；
  * data 是 8 位的 RGBA，没预乘，还没转正。
@@ -38,10 +41,10 @@ export function read(bytes) {
     const pw = Math.ceil((w - x0) / dx), ph = Math.ceil((h - y0) / dy);
     return { x0, y0, dx, dy, pw, ph, row: Math.ceil((pw * count * bits) / 8) };
   }).filter(({ pw, ph }) => pw > 0 && ph > 0);
-  const whole = passes.reduce((sum, { ph, row }) => sum + ph * (row + 1), 0); // 解开该有多少字节：多了少了都是坏的
+  const whole = passes.reduce((sum, { ph, row }) => sum + ph * (row + 1), 0); // 解开该有多少字节：少了是坏的，多一点的不看
   let z;
   try {
-    z = inflateSync(Buffer.concat(parts.filter(({ kind }) => kind === 'IDAT').map(({ data }) => data)), { maxOutputLength: whole });
+    z = inflateSync(Buffer.concat(parts.filter(({ kind }) => kind === 'IDAT').map(({ data }) => data)), { maxOutputLength: whole + TAIL });
   } catch {
     throw cut();
   }
