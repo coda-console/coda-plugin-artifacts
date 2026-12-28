@@ -12,13 +12,15 @@ import { random } from './support/random.mjs';
 
 const onElement = (text) => ({ anchor: '#wb-e3', label: 'Shape "e3"', location: { ids: ['e3'] }, text });
 
-/** `how`：下一次投递怎么答——'ok' 送到，'fail' 没送到，'hold' 扣着，等 `pending` 里那一项被放开。 */
+/** `how`：下一次投递怎么答——'ok' 送到，'fail' 会话归档了，'down' 这一次不通，'hold' 扣着，等 `pending` 里那一项被放开。`by`：按会话另定。 */
 async function world(t) {
   const mail = { how: 'ok', delivered: [], pending: [] };
   const env = await baselineEnv(t, {
     tell: (session, letter) => {
-      if (mail.how === 'fail') return { told: false };
-      if (mail.how === 'ok') {
+      const how = mail.by?.[session] ?? mail.how;
+      if (how === 'fail') return { told: false };
+      if (how === 'down') throw new Error('暂时不通');
+      if (how === 'ok') {
         mail.delivered.push(letter);
         mail.onTell?.();
         return { told: true };
@@ -123,7 +125,9 @@ test('信送到了、账没写进去：这几句照样算发过、不能改；�
 });
 
 test('随机：建、回、改、发（送到、没送到、扣着）、攒着一起交、撤回、助手回话混着来，和看信的笨办法一致', async (t) => {
-  for (let seed = 1; seed <= 40; seed += 1) {
+  let partly = 0; // 一起交时有的组送到、有的没送到的次数
+  const SEEDS = Number(process.env.SEEDS) || 40;
+  for (let seed = 1; seed <= SEEDS; seed += 1) {
     const { env, mail, send, edit } = await world(t);
     const rand = random(seed);
     let said = 0;
@@ -145,9 +149,11 @@ test('随机：建、回、改、发（送到、没送到、扣着）、攒着�
       const open = all.filter((one) => one.status === 'open');
       const op = all.length === 0 ? 'create' : rand.pick(['create', 'reply', 'reply', 'edit', 'edit', 'edit', 'send', 'handout', 'withdraw', 'agent', 'land']);
       if (op === 'create' && all.length < 4) {
-        const made = await env.comments.create(env.id, onElement(words(++said)));
+        // 一半带记号：交出时给记号上的会话。
+        const asker = rand.int(2) ? rand.pick(['s1', 's2', 's3']) : undefined;
+        const made = await env.comments.create(env.id, { ...onElement(words(++said)), ...(asker ? { mark: { id: `m${said}`, session: asker } } : {}) });
         marks.set(made.messages[0].id, said);
-        log.push(`${step} 新建 话${said}`);
+        log.push(`${step} 新建 话${said}${asker ? ` 记着 ${asker}` : ''}`);
       } else if (op === 'reply' && open.length) {
         const one = rand.pick(open);
         const out = await env.comments.reply(env.id, one.id, words(++said));
@@ -185,9 +191,23 @@ test('随机：建、回、改、发（送到、没送到、扣着）、攒着�
         log.push(`${step} 发 ${one.id.slice(0, 6)}（${how}）`);
       } else if (op === 'handout' && open.length && !flying.length) {
         for (const one of open.filter(() => rand.int(2))) await env.comments.enqueue(env.id, { thread: one.id, session: 's1' });
-        mail.how = rand.pick(['ok', 'fail']);
-        const out = await env.comments.handout(env.id, { session: 's1' }).then(() => mail.how, (error) => error.code);
-        log.push(`${step} 一起交 → ${out}`);
+        mail.how = 'ok';
+        mail.by = Object.fromEntries(['s1', 's2', 's3'].map((one) => [one, rand.pick(['ok', 'ok', 'fail', 'down'])]));
+        const to = rand.pick(['s1', 's2', 's3']);
+        const waiting = (await env.comments.queue(env.id)).queue.map((one) => one.thread);
+        const talked = new Map((await threads()).map((one) => [one.id, one.messages.filter((message) => marks.has(message.id)).map((message) => marks.get(message.id))]));
+        const from = mail.delivered.length;
+        const out = await env.comments.handout(env.id, { session: 's1', to }).then((answer) => answer, (error) => error.code);
+        mail.by = undefined;
+        // 信里有它的话的移出队列，没有的原样留着。
+        const went = new Set(mail.delivered.slice(from).flatMap((letter) => [...letter.matchAll(/话(\d+);/g)].map(([, mark]) => Number(mark))));
+        const left = (await env.comments.queue(env.id)).queue.map((one) => one.thread);
+        assert.deepEqual(left.toSorted(), waiting.filter((thread) => !talked.get(thread).some((mark) => went.has(mark))).toSorted(), `${why()}\n一起交给 ${to}`);
+        if (out.undelivered) {
+          partly += 1;
+          assert.deepEqual(out.undelivered.map((one) => one.thread).toSorted(), left.toSorted(), `${why()}\n没送到的就是留下的`);
+        }
+        log.push(`${step} 一起交给 ${to} → ${typeof out === 'string' ? out : `${out.items.length} 条，没送到 ${out.undelivered?.length ?? 0}`}`);
       } else if (op === 'withdraw' && !flying.length) {
         const { threads: stations } = await env.comments.queue(env.id);
         const out = Object.values(stations).map((one) => one.round).filter((round) => round?.state === 'delivered');
@@ -198,6 +218,7 @@ test('随机：建、回、改、发（送到、没送到、扣着）、攒着�
       } else if (op === 'land' && flying.length) {
         const going = flying.shift();
         const told = rand.int(3) > 0;
+        mail.how = rand.pick(['ok', 'fail']); // 带记号的那一封：提问的会话归档了还要改投，这一次别再扣着
         going.answer(told);
         await going.done;
         log.push(`${step} 扣着的那封${told ? '送到了' : '没送到'}`);
@@ -211,11 +232,14 @@ test('随机：建、回、改、发（送到、没送到、扣着）、攒着�
         }
       }
     }
+    mail.how = 'fail';
     for (const going of flying) {
       going.answer(false);
       await going.done;
     }
+    await env.buffer.close(); // 一颗一关：二百个都开着盯目录，机器吃不住
   }
+  assert.ok(partly > SEEDS / 20, `有的送到、有的没送到只碰上 ${partly} 次`);
 });
 
 test('「编辑」给谁：自己的、还没发的；不按显示的名字认', async () => {

@@ -319,3 +319,117 @@ test('圈空地、圈几张在改的，模块给得出回话落在哪', async (t
   await env.call('point', { file: BOARD, at: ['n1'], work: true }, 's1');
   assert.equal((await read()).anchor, undefined);
 });
+
+/* ---- 全部发给助手：收件人每条自己定 ---- */
+
+/** 写一句不带记号的批注，回答线程编号。 */
+const plain = async (env, id, text, more = {}) => (await env.post(id, 'create', { anchor: '#wb-n2', label: '便签', location: { ids: ['n2'] }, text, session: 's2', ...more })).body.thread.id;
+/** 人在选着 s2 的画面点「全部发给助手」：放进待交、一次交出。不给 `threads` 是整个队列。 */
+async function sendAll(env, id, threads) {
+  if (threads) await env.svc('POST', `/files/${id}/queue/add`, { threads, session: 's2' });
+  return env.svc('POST', `/files/${id}/queue/handout`, { ...(threads ? { threads } : {}), session: 's2', to: 's2' });
+}
+/** 每封信给了谁、里头有哪几句。 */
+const mail = (env, words) => env.mock.told.map(({ session, text }) => [session, words.filter((one) => text.includes(one))]).sort();
+const ledger = async (env, id) => JSON.parse(await readFile(join(fileDir(env.state, id), 'comments.json'), 'utf8'));
+const queuedNow = async (env, id) => (await env.svc('GET', `/files/${id}/queue`)).body.queue.map((one) => one.thread);
+const rowOf = async (env, id, thread) => {
+  const { to, instead, result } = (await env.svc('GET', `/files/${id}/deliveries`)).body.threads[thread] ?? {};
+  return [to, instead, result];
+};
+const WORDS = ['人：保留', '另一句', '第三句'];
+
+/** 一条带记号（问话的是 s1，人答了、还没送到）加两条普通的。 */
+async function mixed(t, options) {
+  const env = await start(t, options);
+  const { thread } = await env.ask();
+  const id = await env.open(BOARD);
+  await answered(env, id, thread);
+  const others = [await plain(env, id, '另一句'), await plain(env, id, '第三句')];
+  return { env, id, marked: thread, others };
+}
+
+test('全部发给助手：带记号的照样回给它自己的会话，别的合成一封给选中的', async (t) => {
+  const { env, id, marked, others } = await mixed(t);
+  const sent = await sendAll(env, id, [marked, ...others]);
+  assert.equal(sent.status, 200);
+  assert.deepEqual(mail(env, WORDS), [['s1', ['人：保留']], ['s2', ['另一句', '第三句']]]);
+  assert.deepEqual(sent.body.items, [`${marked}#1`, `${others[0]}#1`, `${others[1]}#1`]);
+  assert.equal(sent.body.undelivered, undefined);
+  assert.deepEqual(sent.body.queue, []);
+  assert.deepEqual(sent.body.letters.map(({ to, items }) => [to, items.length]), [['s1', 1], ['s2', 2]]);
+  assert.deepEqual([await rowOf(env, id, marked), await rowOf(env, id, others[0])], [['s1', undefined, 'told'], ['s2', undefined, 'told']]);
+  const { rounds } = await ledger(env, id);
+  assert.deepEqual([rounds[marked][0].letters[0].to, rounds[others[0]][0].letters[0].to], ['s1', 's2']);
+});
+
+test('全部发给助手：提问的会话归档了，它那一条改投选中的，记着原来该给谁', async (t) => {
+  const { env, id, marked, others } = await mixed(t, { tell: (session) => ({ told: session !== 's1' }) });
+  const sent = await sendAll(env, id, [marked, ...others]);
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.undelivered, undefined);
+  assert.deepEqual(await rowOf(env, id, marked), ['s2', 's1', 'told']);
+  assert.deepEqual(await rowOf(env, id, others[0]), ['s2', undefined, 'told']);
+  assert.equal((await ledger(env, id)).rounds[marked][0].letters[0].to, 's2');
+});
+
+test('全部发给助手：一组暂时送不到：别的照常落账，这一组账和队列不动，再点一次只发这组', async (t) => {
+  let down = true;
+  const { env, id, marked, others } = await mixed(t, { tell: (session) => { if (session === 's1' && down) throw new Error('暂时不通'); return { told: true }; } });
+  const sent = await sendAll(env, id, [marked, ...others]);
+  assert.equal(sent.status, 200);
+  assert.deepEqual(sent.body.items, [`${others[0]}#1`, `${others[1]}#1`]);
+  assert.deepEqual(sent.body.undelivered.map(({ thread, item }) => [thread, item]), [[marked, `${marked}#1`]]);
+  assert.match(sent.body.undelivered[0].message, /暂时不通/);
+  assert.deepEqual(await queuedNow(env, id), [marked]);
+  const after = await ledger(env, id);
+  assert.equal(after.rounds[marked], undefined);
+  assert.equal(after.threads.find((one) => one.id === marked).agent.status, 'replied', '线程一点没动');
+  assert.deepEqual(await rowOf(env, id, marked), ['s1', undefined, 'failed']);
+  down = false;
+  const again = await sendAll(env, id);
+  assert.deepEqual([again.status, again.body.items, again.body.undelivered, again.body.letters], [200, [`${marked}#1`], undefined, undefined]);
+  assert.deepEqual(env.mock.told.map((one) => one.session), ['s1', 's2', 's1']);
+});
+
+test('全部发给助手：几组都送不到，照旧报错，账和队列不动', async (t) => {
+  const { env, id, marked, others } = await mixed(t, { tell: () => { throw new Error('暂时不通'); } });
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: [marked, ...others], session: 's2' });
+  const before = await ledger(env, id);
+  const sent = await sendAll(env, id);
+  assert.equal(sent.status, 503);
+  assert.match(sent.body.error.message, /暂时不通/);
+  assert.deepEqual(await ledger(env, id), before);
+  assert.equal(env.mock.told.length, 2, '两组各试过一次');
+});
+
+test('全部发给助手：有一组放不下，一封都不发、什么都不动', async (t) => {
+  const env = await start(t);
+  const { thread } = await env.ask();
+  const id = await env.open(BOARD);
+  await answered(env, id, thread);
+  const heavy = [];
+  for (let n = 0; n < 8; n += 1) heavy.push(await plain(env, id, `第${n}条：${'说明'.repeat(200)}`, { label: `标签${'很'.repeat(80)}`, detail: '详'.repeat(300) }));
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: [thread, ...heavy], session: 's2' });
+  const before = await ledger(env, id);
+  const sent = await sendAll(env, id);
+  assert.equal(sent.status, 413);
+  assert.match(sent.body.error.message, /最前面的 \d+ 条放得下/);
+  assert.equal(env.mock.told.length, 0);
+  assert.deepEqual(await ledger(env, id), before);
+});
+
+test('全部发给助手：连点两下，每组只有一封', async (t) => {
+  const gate = Promise.withResolvers();
+  const { env, id, marked, others } = await mixed(t, { tell: async () => { await gate.promise; return { told: true }; } });
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: [marked, ...others], session: 's2' });
+  const first = sendAll(env, id);
+  const second = sendAll(env, id);
+  await waitFor(() => env.mock.told.length === 2, '两组都在送');
+  await env.svc('GET', `/files/${id}/queue`);
+  gate.resolve();
+  const answers = await Promise.all([first, second]);
+  assert.deepEqual(answers.map((one) => one.status), [200, 200]);
+  assert.equal(env.mock.told.length, 2);
+  assert.equal(Object.values((await ledger(env, id)).rounds).flat().flatMap((one) => one.letters).length, 3, '三条各记一封');
+});
