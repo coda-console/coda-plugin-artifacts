@@ -36,7 +36,7 @@ const BOARD = `${DIR}/检验.board.json`;
 // 一块板上同时真跑的文件大卡最多几张。
 const LIVE = IOS ? 2 : 4;
 /** 还跑不了的步骤在等什么。接上以后从这里删掉，那些步骤就算数了。 */
-const WAITING = { 卡: '等第 4、5 笔：大卡里面还没画', 产物: '等编辑器产物重建：选中条上还没有那两颗钮' };
+const WAITING = {};
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const q = JSON.stringify;
@@ -66,7 +66,7 @@ async function fake() {
 <script>
 window.did = [];
 const [a, , c] = document.querySelectorAll('.wb-el');
-const inside = a.querySelector('[data-wb-card-in]').attachShadow({ mode: 'open' });
+const inside = a.querySelector('[data-wb-card-in]').appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
 setTimeout(() => { inside.textContent = '开头的记号'; a.dataset.wbCardRev = 'r1'; a.dataset.wbCardState = 'still'; }, 200);
 a.querySelector('button').onclick = () => did.push('open');
 c.querySelector('button').onclick = () => { did.push('run'); c.dataset.wbCardState = 'live'; };
@@ -326,7 +326,8 @@ async function run() {
   let passed = 0;
   async function step(name, needs, work) {
     if (!name.startsWith(ONLY)) return;
-    if (needs.length > 0 && !ALL) return void waiting.push(`${name}（${needs.map((one) => WAITING[one]).join('；')}）`);
+    const left = needs.filter((one) => WAITING[one]);
+    if (left.length > 0 && !ALL) return void waiting.push(`${name}（${left.map((one) => WAITING[one]).join('；')}）`);
     const began = Date.now();
     try {
       // 上一步没过时可能停在别处：每一步都从检验白板开始。
@@ -359,7 +360,7 @@ async function run() {
       await cards.state('c4', ['live'], 20_000);
       await inBox('c6', 240, 180);
       await cards.state('c6', ['still']);
-      assert.ok(await ev(`document.querySelector('[data-wb-id="c6"] [data-wb-card-in]').shadowRoot.querySelectorAll('svg *').length`) > 0, '白板卡里什么也没画');
+      assert.ok(await ev(`document.querySelector('[data-wb-id="c6"] [data-wb-card-in] > *').shadowRoot.querySelectorAll('svg *').length`) > 0, '白板卡里什么也没画');
       for (const id of ['c8', 'c10', 'c12']) {
         await inBox(id, 240, 180);
         assert.ok((await cards.state(id, ['none'])).why, `${id} 没说为什么`);

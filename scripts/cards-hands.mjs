@@ -5,7 +5,7 @@ const q = JSON.stringify;
 const READ = `(node) => ({
   id: node.dataset.wbId ?? null, href: node.dataset.wbCard, state: node.dataset.wbCardState ?? null, rev: node.dataset.wbCardRev ?? null,
   why: node.querySelector('[data-wb-card-why]')?.textContent ?? null, run: node.querySelector('[data-wb-card-run]')?.textContent ?? null,
-  inside: node.querySelector('[data-wb-card-in]')?.shadowRoot?.textContent ?? null,
+  inside: node.querySelector('[data-wb-card-in] > *')?.shadowRoot?.textContent ?? null,
 })`;
 
 export function cardHands({ evaluate, until, click }) {
