@@ -51,7 +51,14 @@ export function lastHeld(history, hash, file, sameFile) {
 }
 
 // 记录里说到过的最大的版本号。那一版自己的几行坏了，写回标记、内容没变的写入、没产生版本的提交还提着它：编号不许再给别的版用。
-const lastSaid = (history) => Math.max(history.head, ...history.prints.values(), ...history.idle.map(({ v }) => v), ...history.notes.map(({ version }) => version));
+// 这几样只增不减，逐个比：攒到十几万条，一次摊成参数会抛错。
+function lastSaid({ head, prints, idle, notes }) {
+  let last = head;
+  for (const v of prints.values()) if (v > last) last = v;
+  for (const { v } of idle) if (v > last) last = v;
+  for (const { version } of notes) if (version > last) last = version;
+  return last;
+}
 
 /**
  * `matter`：大块内容（matter.mjs）。`identityOf`、`sameFile`、`statKey`、`documentHash`：buffer.mjs 的。几个时长和 `clock` 测试可以换。`isLoaded(编号)`：这份文件现在开着没有。
