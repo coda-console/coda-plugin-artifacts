@@ -6,9 +6,9 @@ import { deflateSync } from 'node:zlib';
 import { known, problemOfAll } from '../plugin/lib/image/doc.mjs';
 import { open, save } from '../plugin/lib/image/file.mjs';
 import { headOf, megabytesOf, newer, parse } from '../plugin/lib/image/head.mjs';
-import { colored, colorIn, convert, P3, profileOf, SRGB } from '../plugin/lib/image/icc.mjs';
+import { colored, colorIn, convert, MOST_PROFILE, P3, profileOf, SRGB, unpackProfile } from '../plugin/lib/image/icc.mjs';
 import { webpParts } from '../plugin/lib/image/parts.mjs';
-import { chunksOf, exifOf, fixture, look, pngOf, riff, webpOf, withParts } from './support/image-files.mjs';
+import { chunk, chunksOf, exifOf, fixture, look, pngOf, riff, webpOf, withParts } from './support/image-files.mjs';
 import { random } from './support/random.mjs';
 
 const YET = { message: '这种图还改不了，只能看', saveAs: false }, OTHER = { message: '这种图看得了，存不回去。要改就另存一份 PNG', saveAs: true }, BIG = { message: '这张图太大，只能看', saveAs: false };
@@ -79,6 +79,57 @@ test('哪些能改、哪些只能看、哪些打不开', async () => {
   assert.deepEqual(say(sized(8000, 6200, 16, 6)), BIG); // 点数没超，估出来要 2.3 GB 以上
   assert.throws(() => say(sized(20000, 8000, 8, 2)), bad('这张图太大，打不开'));
   assert.equal(Math.round(megabytesOf({ kind: 'jpeg', w: 4000, h: 3000 }, 2)), 632);
+});
+
+test('宽或高超过一百万的打不开；以前记进去过的不算新写法', () => {
+  const strip = (w, h) => pngOf({ w, h, bits: 1, type: 0, samples: new Uint8Array(w * h) }, random(1));
+  for (const [w, h] of [[1_000_001, 1], [1, 1_000_001]]) assert.throws(() => headOf(strip(w, h)), bad('这张图太大，打不开'));
+  const { documents } = parse(strip(1_000_000, 1)), canvas = documents.get('canvas');
+  assert.equal(known('canvas', canvas), true);
+  const line = (more) => [{ path: 'canvas', before: null, after: { ...canvas, ...more } }];
+  assert.equal(newer(line({ w: 2_000_000 })), false);
+  assert.equal(newer([{ path: 'canvas', before: { ...canvas, h: 2_000_000 }, after: canvas }]), false);
+  for (const more of [{ w: 2_000_000, v: 2 }, { w: -1 }, { w: '2000000' }, { w: 1_000_000.5 }, { w: 2_000_000, more: 1 }]) assert.equal(newer(line(more)), true, JSON.stringify(more));
+});
+
+/** 期间一次开过的最长的数组。 */
+function longestArray(run) {
+  const real = Array.from;
+  let most = 0;
+  Array.from = function from(items, ...rest) {
+    most = Math.max(most, items?.length ?? 0);
+    return real.call(Array, items, ...rest);
+  };
+  try {
+    run();
+  } finally {
+    Array.from = real;
+  }
+  return most;
+}
+
+test('按文件里写的数开内存的都有上限：色彩配置解开多大、曲线说有几个点、一共多少段', () => {
+  const r = random(1), png = (extra) => pngOf({ w: 2, h: 2, bits: 8, type: 0, samples: [1, 2, 3, 4], extra }, r), packed = (icc) => Buffer.concat([Buffer.from('icc\0\0'), deflateSync(icc)]);
+  const good = iccOf({ m: ADOBE }), padded = (size) => Buffer.concat([good, Buffer.alloc(size - good.length)]);
+  assert.equal(unpackProfile(packed(padded(MOST_PROFILE))).length, MOST_PROFILE);
+  assert.equal(headOf(png([['iCCP', packed(padded(MOST_PROFILE))]])).viewOnly, undefined);
+  assert.equal(unpackProfile(packed(padded(MOST_PROFILE + 1))).length, 0);
+  // 太大的当认不得，另外写着认得的色彩也一样：存回去时抄不了它。
+  for (const extra of [[], [['cICP', [1, 13, 0, 1]]]]) assert.deepEqual(headOf(png([...extra, ['iCCP', packed(padded(MOST_PROFILE + 1))]])).viewOnly, YET);
+  assert.equal(profileOf(padded(MOST_PROFILE + 1)), null);
+
+  const lying = Buffer.from(good), at = lying.indexOf('curv');
+  lying.writeUInt32BE(20_000_000, at + 8);
+  assert.ok(longestArray(() => assert.equal(profileOf(lying), null)) < 1000);
+
+  const many = 200_001, times = (unit) => Buffer.alloc(unit.length * many, unit), say = bad('这个文件里的小段太多，打不开');
+  const jpg = fixture('plain-444.jpg'), plain = png([]), web = riff([['ABCD', Buffer.alloc(0)]]).subarray(12), whole = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBP'), times(web)]);
+  whole.writeUInt32LE(whole.length - 8, 4);
+  for (const bytes of [
+    Buffer.concat([plain.subarray(0, 33), times(chunk('tEXt', Buffer.alloc(0))), plain.subarray(33)]),
+    Buffer.concat([jpg.subarray(0, 2), times(Buffer.from([0xff, 0xfe, 0, 2])), jpg.subarray(2)]), whole,
+    Buffer.concat([heic(0), times(box('free'))]),
+  ]) assert.throws(() => headOf(bytes, { platform: 'darwin' }), say);
 });
 
 test('坏的：半截的说文件不完整，不认得的说打不开，从哪儿切断都不会抛别的错', async () => {

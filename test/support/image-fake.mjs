@@ -13,6 +13,7 @@ import { act, baseOf, ready } from '../../plugin/lib/image/acts.mjs';
 import { render } from '../../plugin/lib/image/core.mjs';
 import { LIMITS, isPath, layersOf, problemOf, scene } from '../../plugin/lib/image/doc.mjs';
 import { heldBy, itemsOf, putItem, sayOf } from '../../plugin/lib/image/items.mjs';
+import { P3, SRGB, profileOf, tablesOf } from '../../plugin/lib/image/icc.mjs';
 import { fontHome } from '../../plugin/lib/image/type.mjs';
 import { imageKit } from '../../plugin/lib/proposal/kits/image.mjs';
 import { failure, json, readBody } from '../../plugin/lib/service.mjs';
@@ -42,17 +43,18 @@ function wrapPng(w, h, packed, note) {
   head.set([8, 6, 0, 0, 0], 8);
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), chunk('IHDR', head), ...(note ? [chunk('tEXt', Buffer.from(`fake\0${JSON.stringify(note)}`))] : []), chunk('IDAT', packed), chunk('IEND', Buffer.alloc(0))]);
 }
+const noteIn = (bytes) => JSON.parse(/fake\0(\{.*?\})/.exec(bytes.toString('latin1', 0, 1500))?.[1] ?? '{}');
 function lines(w, h, data) {
   const raw = Buffer.alloc((w * 4 + 1) * h);
   for (let y = 0; y < h; y += 1) raw.set(data.subarray(y * w * 4, (y + 1) * w * 4), y * (w * 4 + 1) + 1);
   return raw;
 }
 const encode = async ({ w, h, data }, note) => wrapPng(w, h, await deflate(lines(w, h, data), { level: 1 }), note);
-/** 现成的像素编成一份文件。`note`：{ kind, space }，不给是 png、srgb。 */
+/** 现成的像素编成一份文件。`note`：{ kind, space, icc（base64，space 是 other 时的色彩配置，不给是认不得的） }，不给是 png、srgb。 */
 export const png = ({ w, h, data }, note) => wrapPng(w, h, deflateSync(lines(w, h, data), { level: 1 }), note);
 
 /** 一张看得出位置、放大看得出细节的图：底色渐变、一轮亮的、斜纹，每 256 点一道细线。 */
-export function picture(w, h, { seed = 0, kind, space, clear = false } = {}) {
+export function picture(w, h, { seed = 0, kind, space, icc, clear = false } = {}) {
   const data = new Uint8Array(w * h * 4);
   for (let y = 0, i = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1, i += 4) {
@@ -66,7 +68,7 @@ export function picture(w, h, { seed = 0, kind, space, clear = false } = {}) {
       data[i + 3] = clear && far > 0.45 ? 0 : 255;
     }
   }
-  return png({ w, h, data }, kind || space ? { kind, space } : undefined);
+  return png({ w, h, data }, kind || space ? { kind, space, icc: icc?.toString('base64') } : undefined);
 }
 
 /** 缩成 1/n：每边除以 n 向上取整，一格的平均，透明的按多少算。 */
@@ -183,7 +185,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
     parse(bytes) {
       if (bytes.length < 40 || bytes.readUInt32BE(0) !== 0x89504e47 || bytes.toString('latin1', bytes.length - 8, bytes.length - 4) !== 'IEND') throw new BufferError('bad_file', '不是一张完整的图');
       const src = sha(bytes);
-      const { kind = 'png', space = 'srgb' } = JSON.parse(/fake\0(\{.*?\})/.exec(bytes.toString('latin1', 0, 200))?.[1] ?? '{}');
+      const { kind = 'png', space = 'srgb' } = noteIn(bytes);
       return { documents: new Map([
         ['canvas', { v: 1, w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20), src, kind, space }],
         ['layers/photo', { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: src }],
@@ -241,6 +243,12 @@ export function fakeImages({ state, buffer, words = blocks }) {
     return key;
   };
   async function make(id, body, documents) {
+    if (body.do === 'screen') {
+      const { icc } = noteIn(await bytesOf(id, body.src)), profile = icc ? profileOf(Buffer.from(icc, 'base64')) : null;
+      if (!profile) return { tables: null };
+      const { light, m, back } = tablesOf(profile, { srgb: SRGB, 'display-p3': P3 }[body.to]);
+      return { tables: { light: light.map((one) => [...one]), m, back: [...back[0]] } };
+    }
     const { n } = body;
     if (![1, 2, 4, 8].includes(n)) throw new BufferError('invalid', 'n 应为 1、2、4、8');
     if (body.do === 'tiles') {

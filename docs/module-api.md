@@ -2563,6 +2563,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 - 编号在文档里要单独成一个字符串：清的时候照记录的原文找。
 - 存：先写临时文件，等真的落盘，再改名。看得到的一定是完整的；同样的内容只有一份。
 - 算图的进程直接往 `made/` 里写：`matter.made(编号)`（`shelfAt(目录)`）给出 `has` `path` `take`，写完一起就位，没写成一个不留。清之前要问一声 `desk.busy(这一格)`：正在算的那份还没就位。
+- 同一格里一样的一件只算一遍；同一张图有两份文件（两份登记）时各算各的、各放各的。弄死算图进程的次数按内容记，两份合着算。
 - **「有」只有一个意思：文件在，而且字节对得上编号。** 收改动、恢复、出图、再存一遍、页面来取，问的都是 `matter.mjs` 的同一处；坏了的和没有一样，再存一遍就好。核过的照文件身份（大小、inode、修改时间、状态改变时间）记着，没动过不重算。
 - 这份文件放掉（空闲释放）以后清一遍，见下面「清」。
 - **先交大块，后交文档**：文档里新写上的编号要是已经存着的原料，不然整批不收；算出来的（`made/`）随时会清、出图也不读，不算。
@@ -2678,13 +2679,14 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 `parse` 只看文件头，打开时就答得出：
 
 - 能改：什么都不带；存回去会丢东西的（有损的 WebP 存成无损的）带 `note`。
-- 只能看（`viewOnly: { message, saveAs }`）：四色 JPG、HEIC 的 `saveAs` 是 `true`，另存成 PNG 再改；动图、认不得的色彩配置、太大的是 `false`。
+- 只能看（`viewOnly: { message, saveAs }`）：四色 JPG、HEIC 的 `saveAs` 是 `true`，另存成 PNG 再改，拍摄信息带过去，里面别的图（立体照片的另一张、HDR 的增益图、连拍的别的几张）带不过去，有的话 `message` 里写明；动图、认不得的色彩配置、太大的是 `false`。色彩配置解开超过 4 MiB 的当认不得。
+- 打不开（`bad_file`）：宽或高超过一百万、点数太多、拆开超过二十万段（HEIC 五万个盒子）的。以前记进版本记录的太长的画布不算「不认识」，换上普通的图就又能改。
 - 版本记录里有一样这一版不认识：`newer` 答 `true`，整份只能看，不丢掉那一层。
-- `roomFor`：放进来的字和小图太多、估出来写回时要超过内存上限的，那一批不收。
+- `roomFor`：放进来的字和小图太多、估出来写回时要超过内存上限的，那一批不收。PNG 每个通道几位照留着的原图的头算，读不到按 16 位。整批都是删、藏、变小的（`lighter`）不问，已经超了也能一层层减下来。
 
 ### 谁填哪几样
 
-助手写一层不用给 `by` `place` `of`，调色圈的一块不用给 `about`：`normalize` 填好（`image/fill.mjs`）。页面和恢复给的已经是全的，差一样就不收。层的种类不能换，要换就删了用另一个编号重加。
+助手写一层不用给 `by` `place` `of`，调色圈的一块不用给 `about`：`normalize` 填好（`image/fill.mjs`）。页面和恢复给的已经是全的，差一样就不收。`of` 由模块读那块原料的头来量，写了什么都不认。层的种类不能换，要换就删了用另一个编号重加。
 
 ### 三种位置
 
@@ -2701,7 +2703,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 - `read`：`{ canvas: { path, hash, w, h, kind }, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
   - 能改、但存回去会丢东西的带 `note`（一句话，同快照的那个），第一次改之前说给人听；改过一次以后不再带。
-- `write`：只写 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
+- `write`：只写 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
   - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画布外面）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）。这几样量不出来不算没写成。
 - `look`：`{ file, only?, area? }`，回一张 PNG，最长边不超过 2000。`only` 只看一层；调色层和藏着的层看不了，会说为什么。
 
@@ -2709,13 +2711,16 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, slot? }` | 写好的字：编号、大小、离对齐点多远、`missing` |
-| 同上 | `{ do: 'scale', n, px, size, slot? }` | 缩好、换好色彩的小图 |
+| `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, src?, slot? }` | 写好的字：编号、大小、离对齐点多远、`missing` |
+| 同上 | `{ do: 'scale', n, px, size, src?, slot? }` | 缩好、换好色彩的小图 |
 | 同上 | `{ do: 'tiles', n, src, tiles: [[列, 行]], slot? }` | 原图切的块，一块 1024，一次最多 64 块 |
+| 同上 | `{ do: 'screen', src, to: 'srgb' 或 'display-p3' }` | `{ tables: { light, m, back } }`：把那张图的数换成屏幕认得的要查的表；色彩配置认不得的是 `{ tables: null }`，照 sRGB 显示 |
 | `POST /files/<编号>/save-as` | `{ session }` | `{ path, w, h }`：现在的样子另存成 PNG，叫「原名 2」，有了就 3，不盖已有的 |
 | `GET /fonts/index.css`、`/fonts/files/<名字>.woff2` | | 改图上的字用的字体，和后台画字的同一套 |
 
 - 字节照编号从第 21 节的 `GET …/matter/<编号>` 取。`n` 是缩到几分之一：1、2、4、8。
+- `src` 是照哪张底图的色彩算：现在这张，或这份文件留着的一张旧图；字和小图不给就照现在这张。
+- 算出来的字节都是文件自己的数，页面合成也用它，只在画到屏幕那一下换：`light` 是三张 256 项的「数 → 光」，`m` 是三乘三的九个数，`back` 是「光 → 数」，照开方以后的光摆。
 - 同一个 `slot` 只做最新的一份，被顶掉的回 `unavailable`；请求断了就不做了，同一件还有别处在等的接着做。
 - 只能看、`saveAs` 又是 `false` 的，`save-as` 回 `read_only`。
 

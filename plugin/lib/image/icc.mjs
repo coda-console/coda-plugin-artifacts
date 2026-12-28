@@ -1,6 +1,9 @@
 // 色彩配置：认「三个基色加三条曲线」这一种（sRGB、Display P3、Adobe RGB 都是），和只有明暗的灰度那种。查表式的、四色的不认。
 import { deflateSync, inflateSync } from 'node:zlib';
 
+/** 一份色彩配置最大多少字节。显示器、相机的几 KB 到几百 KB，印刷用的查表式的也就两三 MB；再大的当认不得。 */
+export const MOST_PROFILE = 4 * 1024 * 1024;
+
 const S = [0.4360747, 0.3850649, 0.1430804, 0.2225045, 0.7168786, 0.0606169, 0.0139322, 0.0971045, 0.7141733]; // sRGB 的基色，D50
 const WIDE = [0.5151, 0.292, 0.1571, 0.2412, 0.6922, 0.0666, -0.001, 0.0419, 0.7841];
 const srgbCurve = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
@@ -26,6 +29,7 @@ function curveOf(tag) {
       const power = tag.readUInt16BE(12) / 256;
       return (v) => v ** power;
     }
+    if (12 + n * 2 > tag.length) throw new Error('曲线不完整'); // 先核对再开数组：几百个字节也能写着有几千万个点
     const points = Array.from({ length: n }, (_, i) => tag.readUInt16BE(12 + i * 2) / 65535);
     return (v) => {
       const x = v * (n - 1), i = Math.min(n - 2, Math.floor(x));
@@ -91,6 +95,7 @@ export function colored(gray) {
  */
 export function profileOf(bytes) {
   if (!bytes) return SRGB;
+  if (bytes.length > MOST_PROFILE) return null;
   try {
     const space = bytes.toString('latin1', 16, 20), tags = tagsOf(bytes), usualIn = (curves) => curves.every((curve) => [0.02, 0.2, 0.5, 0.8].every((v) => Math.abs(curve(v) - srgbCurve(v)) < 0.004));
     if (space === 'GRAY') {
@@ -124,20 +129,21 @@ export function profileOfGamma(value) {
 /** 一份色彩配置装成 PNG 的 iCCP 段里那些字节。 */
 export const packProfile = (icc) => Buffer.concat([Buffer.from('icc\0\0', 'latin1'), deflateSync(icc)]);
 
-/** PNG 的 iCCP 段：名字、一个 0、压缩方式，后面是压过的。坏的回一份空的，读出来就是「认不得」。 */
+/** PNG 的 iCCP 段：名字、一个 0、压缩方式，后面是压过的。坏的、解开超过上限的回一份空的，读出来就是「认不得」。 */
 export function unpackProfile(data) {
   try {
-    return inflateSync(data.subarray(data.indexOf(0) + 2));
+    return inflateSync(data.subarray(data.indexOf(0) + 2), { maxOutputLength: MOST_PROFILE });
   } catch {
     return Buffer.alloc(0);
   }
 }
 
 const STEPS = 4096;
-/** 把一批 RGBA 的数从一个空间换到另一个，回新的一份；装不下的颜色收到边上。 */
-export function convert(data, from, to) {
-  const out = new Uint8ClampedArray(data);
-  if (from === to || (from.name === to.name && from.name !== 'other')) return out;
+/**
+ * 从一个空间换到另一个要查的几张表：{ light: 三张「数 → 光」, m: 九个数, back: 三张「光 → 数」，照开方以后的光摆 }。
+ * `convert` 照它算；页面显示时也照它算（image-editor/src/color.ts），两边才对得上。
+ */
+export function tablesOf(from, to) {
   const m = times(invert(to.m), from.m), light = from.curves.map((curve) => Float64Array.from({ length: 256 }, (_, i) => curve(i / 255)));
   const back = to.curves.map((curve) => { // 光 → 数，倒着查；表按开方摆，暗处才够细
     const table = new Uint8Array(STEPS + 1);
@@ -147,6 +153,13 @@ export function convert(data, from, to) {
     }
     return table;
   });
+  return { light, m, back };
+}
+/** 把一批 RGBA 的数从一个空间换到另一个，回新的一份；装不下的颜色收到边上。 */
+export function convert(data, from, to) {
+  const out = new Uint8ClampedArray(data);
+  if (from === to || (from.name === to.name && from.name !== 'other')) return out;
+  const { light, m, back } = tablesOf(from, to);
   for (let i = 0; i < data.length; i += 4) {
     if (data[i + 3] === 0) continue;
     const r = light[0][data[i]], g = light[1][data[i + 1]], b = light[2][data[i + 2]];

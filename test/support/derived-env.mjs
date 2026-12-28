@@ -25,7 +25,7 @@ export function shelfOf(state, clones) {
 }
 
 /** `clones`：当磁盘能不能写时复制。不能的，原图先欠着，第一次改之前才留。 */
-export async function pictures({ first = photo('原图'), clones = true, flags, edition, roomFor, busy } = {}) {
+export async function pictures({ first = photo('原图'), clones = true, flags, edition, roomFor, lighter, busy } = {}) {
   const root = await tempDir();
   const state = join(root, 'state');
   const checkout = join(root, 'work');
@@ -34,7 +34,7 @@ export async function pictures({ first = photo('原图'), clones = true, flags, 
   await writeFile(file, first);
   const { host } = mockCoda({ state, threads: { s1: workspaceOf(checkout) } });
   const desk = createDesk();
-  let format = derivedFormat(desk, { flags, edition, roomFor, busy });
+  let format = derivedFormat(desk, { flags, edition, roomFor, lighter, busy });
   let unregister = registerFormat(format);
   const id = fileIdOf(await realpath(checkout), PATH);
   let serial = 0;
@@ -45,7 +45,7 @@ export async function pictures({ first = photo('原图'), clones = true, flags, 
     unregister: () => unregister(),
     useEdition(next) {
       unregister();
-      format = derivedFormat(desk, { flags, edition: next, roomFor, busy });
+      format = derivedFormat(desk, { flags, edition: next, roomFor, lighter, busy });
       unregister = registerFormat(format);
     },
     start(options = {}) {

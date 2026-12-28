@@ -1,9 +1,10 @@
 // 图片从头走到尾：真的样本、真的算图进程，经缓冲层、助手的三个工具和路由。
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readdir, readFile, unlink } from 'node:fs/promises';
+import { readdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { readHistory, receiptsOf } from '../plugin/lib/history.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { imageEnv } from './support/image-env.mjs';
@@ -162,6 +163,64 @@ test('助手写不了的：画布、别的路径、删原图、换原图、没�
   assert.equal((await env.call('write', { writes: [{ op: 'update', path: 'layers/t', patch: { at: [0, 20] }, ifMatch: await hash() }] })).written, true);
 });
 
+test('直接写编号的小图：原料多大由模块读，写了什么都不认；读不出的不收，不能直接用的先转', async (t) => {
+  const env = await imageEnv(t, { 'a.png': png(60, 40) });
+  await env.open();
+  const src = (await env.documents()).get('canvas').src, put = (bytes) => env.matter.put(env.id, bytes), of = async (id = 'p') => (await env.documents()).get(`layers/${id}`).of;
+  const picture = (more) => ({ kind: 'picture', name: 'p', at: [0, 0], size: [6, 4], ...more });
+  const hash = async (id = 'p') => (await env.call('read')).layers.find((one) => one.id === id).hash;
+  const update = async (patch, id = 'p') => env.call('write', { writes: [{ op: 'update', path: `layers/${id}`, patch, ifMatch: await hash(id) }] });
+  await env.call('write', { writes: [set('layers/p', picture({ px: src, of: [10, 10] }))] });
+  assert.deepEqual(await of(), [60, 40]);
+  await update({ of: [1, 1] });
+  assert.deepEqual(await of(), [60, 40]);
+  const small = await put(png(7, 5));
+  await update({ px: small });
+  assert.deepEqual(await of(), [7, 5]);
+  await update({ px: src, of: [3, 3] });
+  assert.deepEqual(await of(), [60, 40]);
+  for (const given of [undefined, [9, 9], '乱写']) {
+    await env.call('write', { writes: [set('layers/q', picture({ px: small, ...(given && { of: given }) }))] });
+    assert.deepEqual(await of('q'), [7, 5]);
+    await env.call('write', { writes: [{ op: 'delete', path: 'layers/q', ifMatch: await hash('q') }] });
+  }
+  const text = await put(Buffer.from('不是图，是一段字，长一点免得算没写完'));
+  await assert.rejects(env.call('write', { writes: [set('layers/q', picture({ px: text, of: [4, 4] }))] }), { code: 'bad_file', message: /^layers\/q：/ });
+  await assert.rejects(env.call('write', { writes: [set('layers/q', picture({ px: 'c'.repeat(64), of: [4, 4] }))] }), { code: 'missing_pieces' });
+  const deep = await put(pngOf({ w: 6, h: 4, bits: 16, type: 2, samples: noise(6, 4, 3) }, random(1)));
+  const { shrunk } = await env.call('write', { writes: [set('layers/q', picture({ px: deep }))] }), made = (await env.documents()).get('layers/q');
+  assert.deepEqual([made.of, shrunk, made.px === deep], [[6, 4], undefined, false]);
+  await saved(env);
+  assert.equal((await env.buffer.snapshot(env.id)).problem ?? null, null);
+});
+
+test('原图还没留底（磁盘不能写时复制）：把它自己当小图放，也量得出', async (t) => {
+  const env = await imageEnv(t, { 'a.png': png(60, 40) }, { clones: false });
+  await env.open();
+  const { src } = (await env.documents()).get('canvas');
+  assert.equal(await env.matter.hold(env.id, src), null);
+  await env.call('write', { writes: [set('layers/p', { kind: 'picture', name: 'p', at: [0, 0], size: [6, 4], px: src, of: [1, 1] })] });
+  assert.deepEqual((await env.documents()).get('layers/p').of, [60, 40]);
+});
+
+test('以前记进去过太长的画布：换上普通的图就又能改', async (t) => {
+  const env = await imageEnv(t, { 'a.png': png(60, 40) });
+  await env.open();
+  await env.buffer.close();
+  const log = join(env.state, 'files', env.id, 'ops.jsonl'), lines = await readFile(log, 'utf8');
+  assert.ok(lines.includes('"w":60,'));
+  await writeFile(log, lines.replaceAll('"w":60,', '"w":1000001,'));
+  await writeFile(env.file, png(30, 20));
+  const again = createBuffer({ host: env.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 });
+  t.after(() => again.close());
+  await again.open({ session: 's1', path: 'a.png' });
+  const { problem, documents } = await again.snapshot(env.id, { checkDisk: true });
+  assert.deepEqual([problem ?? null, documents.find(({ path }) => path === 'canvas').data.w], [null, 30]);
+  await again.write(env.id, [set('layers/t', TITLE)], { actor: 'agent', session: 's1', waitForLanding: false });
+  await again.flush(env.id);
+  assert.equal((await numbers(await env.disk())).w, 30);
+});
+
 test('请后台算一块：写字、缩小图、原图切块，编号取得到字节；写错的都是 invalid', async (t) => {
   const env = await imageEnv(t, { 'a.png': png(1100, 20) }), made = async (body) => {
     const answer = await env.ask('POST', `/files/${env.id}/made`, body);
@@ -182,6 +241,19 @@ test('请后台算一块：写字、缩小图、原图切块，编号取得到�
     { do: 'text', n: 1, slot: '../x', text: TITLE.text }, { do: 'scale', n: 1, px: 'b'.repeat(64), size: [1, 1] }, { do: 'scale', n: 1, px: src, size: [0, 1] }, { do: 'scale', n: 1, px: 7, size: [1, 1] },
     { do: 'tiles', n: 1, src, tiles: [[2, 0]] }, { do: 'tiles', n: 1, src, tiles: [] }, { do: 'tiles', n: 1, src, tiles: [[0, 0], [0, 0]] }, { do: 'tiles', n: 1, src: 'b'.repeat(64), tiles: [[0, 0]] }, { do: 'tiles', n: 1, tiles: [[0, 0]] },
   ]) assert.deepEqual([(await made(body)).status], [400], JSON.stringify(body));
+});
+
+test('同一张图的两份文件同时要一样的：编号都取得到字节，看一眼、另存也都成', async (t) => {
+  const bytes = png(1100, 20), env = await imageEnv(t, { 'a.png': bytes, 'b.png': bytes });
+  await env.open();
+  const other = (await env.buffer.open({ session: 's1', path: 'b.png' })).id, src = (await env.documents()).get('canvas').src, both = [env.id, other];
+  const made = await Promise.all(both.map(async (id) => (await env.ask('POST', `/files/${id}/made`, { do: 'tiles', n: 1, src, tiles: [[0, 0], [1, 0]] })).json()));
+  assert.deepEqual(made[0], made[1]);
+  for (const id of both) for (const { key } of made[0].tiles) assert.equal((await env.ask('GET', `/files/${id}/matter/${key}`)).status, 200);
+  const seen = await Promise.all(['a.png', 'b.png'].map(async (file) => (await env.mock.openStream(ARTIFACT_KIND, 'look', { file }, 's1')).arrayBuffer()));
+  assert.deepEqual(Buffer.from(seen[0]), Buffer.from(seen[1]));
+  const copies = await Promise.all(both.map((id) => env.ask('POST', `/files/${id}/save-as`, {})));
+  assert.deepEqual(copies.map(({ status }) => status), [200, 200]);
 });
 
 test('另存一份：存成 PNG 放在旁边，有了就往后排，不盖；只能看又转不了的不收', async (t) => {

@@ -21,10 +21,14 @@ function firstWords(data: Uint8Array | Uint8ClampedArray, w: number, [left, top,
 /** 回答这一层的小图；像素还没到是 `null`。没变的给同一张。 */
 export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): (docs: PictureDocs, layer: Layer) => HTMLCanvasElement | null {
   const kept = new Map<string, HTMLCanvasElement>();
+  /** 一张小画布。`data` 是照文件自己的数合成的像素，和舞台一样换成屏幕认得的再贴。 */
   const sheet = (w: number, h: number, data?: Uint8Array | Uint8ClampedArray): HTMLCanvasElement => {
     const node = document.createElement('canvas');
     [node.width, node.height] = [w, h];
-    if (data) node.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(data), w, h), 0, 0);
+    if (data) {
+      const { space, paint } = pieces.color()!;
+      node.getContext('2d', { colorSpace: space })!.putImageData(new ImageData(paint(new Uint8ClampedArray(data)), w, h, { colorSpace: space }), 0, 0);
+    }
     return node;
   };
   /** 照片中间一块正方的。 */
@@ -99,7 +103,7 @@ export function createThumbs({ doc, core }: LayersCode, pieces: Pieces): (docs: 
     const held = pieces.held(layer);
     const key = JSON.stringify(layer.kind === 'photo' ? base.src : layer.kind === 'adjust' ? [Number(layer.adjust?.warm) > 0, layer.area?.points, layer.area && base.src] : [held?.key, held?.block.w]);
     if (!kept.has(key)) {
-      const node = draw(docs, layer);
+      const node = pieces.color() ? draw(docs, layer) : null;
       if (!node) return null;
       if (kept.size > KEEP) kept.clear();
       kept.set(key, node);

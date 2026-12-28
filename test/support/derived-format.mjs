@@ -82,7 +82,7 @@ export function createDesk() {
   return desk;
 }
 
-export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition, roomFor, busy } = {}) {
+export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition, roomFor, lighter, busy } = {}) {
   const usualPath = (path) => path === 'canvas' || path === 'cursor' || /^layers\/[a-z0-9]+$/.test(path);
   const known = (path, data) => usualPath(path) && (path !== 'canvas' || (data.revision !== 2 && typeof data.w === 'number')) && !Object.hasOwn(data, 'future')
     && data.kind !== 'future' && data.adjust?.type !== 'future' && data.area?.type !== 'future';
@@ -95,6 +95,7 @@ export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition
     limits: { entities: 200, documentBytes: 65_536 },
     derived: true,
     roomFor,
+    lighter,
     busy,
     decode: (bytes) => bytes,
     isPath: (path) => usualPath(path) || (edition === 'new' && path === 'future/extra'),

@@ -657,6 +657,21 @@ test('带 final 的出图失败只在新改动之后再试', async (t) => {
   await isPaintingOf(env, 3);
 });
 
+test('启动补写完没人打开的，照平常那样空闲了就放掉；写不进去的留着接着试', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await die(env, undefined, { idleMs: 20 });
+  await env.buffer.settleOwed();
+  await isPaintingOf(env, 2);
+  await waitFor(() => env.buffer.loaded().length === 0);
+  await env.write([layer('b', 'blue')]);
+  await die(env, undefined, { idleMs: 20 });
+  env.desk.fail(1);
+  await env.buffer.settleOwed();
+  await waitFor(() => env.buffer.loaded().length === 0);
+  await isPaintingOf(env, 3);
+});
+
 test('启动补写不会被前一份还在算的图挡住', async (t) => {
   const env = await begin(t);
   const second = `b${PATH.slice(1)}`;

@@ -1,7 +1,7 @@
 // 算图这一侧的台面：排队、派活、收回话（进程是 child.mjs）。只在模块里跑，自己不引三个图片库。
 // - 两条队，各有一个进程，用到才起：重的（写回、看一眼、原图切块、转存）和轻的（写字、缩小图）。一条队同时只有一件、只有一个进程：旧的退干净了才起新的。
 // - 先来先做；同一个 `slot` 只留最新的一份在排，接着原来的位置，所以别的不会被一直往后挤；`last` 的（白板的图片卡）别的都做完了才做。
-// - 同一件不做两遍：编号由做法、照着哪几块、算法版本定；几处在等同一件，最后一个不要了才算不要。
+// - 同一件不做两遍：编号由做法、照着哪几块、算法版本定；几处在等同一件，最后一个不要了才算不要。放进哪一格也算在内：同一张图的两份文件各算各的。
 // - 一件只结一次账。回话按哪个进程、第几件认，迟到的、认不得的丢掉。
 // - 错误用 errors.mjs 的码，话直接给人看；带 `final: true` 的再试也一样。不要了的抛名为 AbortError 的错。
 import { createHash } from 'node:crypto';
@@ -39,7 +39,7 @@ let version = null;
 function by() {
   if (version) return version;
   const hash = createHash('sha256');
-  for (const file of ['child', 'core', 'doc', 'exif', 'file', 'head', 'icc', 'jpg', 'parts', 'pixels', 'png', 'type', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
+  for (const file of ['child', 'core', 'doc', 'exif', 'file', 'head', 'heic', 'icc', 'jpg', 'parts', 'pixels', 'png', 'type', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
   hash.update(JSON.stringify(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).dependencies));
   return (version = hash.digest('hex').slice(0, 16));
 }
@@ -256,8 +256,9 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       job.stop?.();
     }
 
-    /** 排一件。`spec`：{ key, blame?, work, progress?, ready? }。`blame`：进程死了记在谁头上，不给就是 key。`ready()` 现成有就回回答，不用排。 */
+    /** 排一件。`spec`：{ key, blame, work, store?, progress?, ready? }。`key` 一样的合成一件；`blame`：进程死了记在谁头上，照内容编，不分是哪份文件要的。`ready()` 现成有就回回答，不用排。 */
     async function ask(spec, { signal, slot, last = false } = {}) {
+      if (!spec.blame) throw new TypeError('这一件没说弄死进程记在谁头上');
       let turn = ++turns;
       if (slot !== undefined) newest.set(slot, turn);
       const mine = turn;
@@ -269,7 +270,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
         if (closed) throw closing();
         if (signal?.aborted) throw stopped();
         if (slot !== undefined && newest.get(slot) !== mine) throw replaced();
-        fit(spec.blame ?? spec.key);
+        fit(spec.blame);
         let job = [now, ...waiting].find((other) => other && !other.unwanted && other.key === spec.key);
         if (slot !== undefined) {
           for (const old of [...waiting]) {
@@ -283,7 +284,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
           const one = { slot, last, turn, resolve, reject };
           if (job) job.waiters.push(one);
           else {
-            job = { blame: spec.key, ...spec, waiters: [one], unwanted: false, stop: null, left: null };
+            job = { ...spec, waiters: [one], unwanted: false, stop: null, left: null };
             waiting.push(job);
           }
           const gone = () => job.waiters.includes(one) && leave(job, one, stopped());
@@ -318,12 +319,15 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
 
   const heavy = laneFor('heavy'), light = laneFor('light');
 
+  /** 照内容编的号 → 放进这一格的那一件。 */
+  const jobIn = (store, blame) => ({ key: `${store.dir} ${blame}`, blame, store });
+
   /** 算出来放进 `store` 的一件：`recipes` 每份一个 { how, from }；`make(缺的是第几份, 临时文件, 手)` 派活，回每份的回答。 */
   function kept(store, recipes, make) {
     const keys = recipes.map((recipe) => madeKey({ ...recipe, by: by() })), here = async (key) => answers.has(key) && await store.has(key) && answers.get(key);
     const all = (found) => found.map((answer, i) => ({ key: keys[i], ...answer }));
     return {
-      key: keys.join(), store,
+      ...jobIn(store, keys.join()),
       async ready() {
         const found = await Promise.all(keys.map(here));
         return found.every(Boolean) && all(found);
@@ -382,18 +386,18 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       return { hash, pixels, bytes };
     },
 
-    /** 看一眼：整张，或 `area` 那一块、`only` 那一层，最长边不超过 `max`。→ { key, w, h }；`numbers` 要数字：→ { numbers }。 */
-    async look({ documents, source, store, only, area, max, numbers = false, ...rest }) {
-      const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, numbers };
+    /** 看一眼：整张，或 `area` 那一块、`only` 那一层，最长边不超过 `max`。→ { key, w, h }；`shot` 带上原来那份文件的拍摄信息；`numbers` 要数字：→ { numbers }。 */
+    async look({ documents, source, store, only, area, max, shot = false, numbers = false, ...rest }) {
+      const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, shot, numbers };
       const ask = async (hand, to) => {
         const photo = await photoOf(canvas, source, store, hand), pieces = await piecesOf(documents, async (key) => (key === canvas.src ? photo.path : source(key)));
-        return hand.talk({ do: 'look', docs, pieces, free: photo.free, ...what, to }, max ? SHORT_MS : long(size(canvas))); // 不缩的要按原大小合一遍、存一遍
+        return hand.talk({ do: 'look', docs, pieces, free: photo.free, only, area, max, numbers, ...(shot ? { from: await source(canvas.src) } : {}), to }, max ? SHORT_MS : long(size(canvas))); // 不缩的要按原大小合一遍、存一遍
       };
       const recipe = { how: ['look', docs, what], from: [canvas.src] };
       if (numbers) {
         const key = madeKey({ ...recipe, by: by() });
         return heavy.ask({
-          key, store, ready: () => answers.get(key),
+          ...jobIn(store, key), ready: () => answers.get(key),
           async work(hand) {
             const answer = { numbers: (await ask(hand)).numbers };
             remember(answers, key, answer);
