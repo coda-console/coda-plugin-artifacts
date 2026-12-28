@@ -390,14 +390,15 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
   let gate = Promise.withResolvers();
   rig.rig.tell = () => gate.promise;
   await a.remark('第 2 段', '这里说清楚一点');
+  await a.click('.cds-talk-message button', '发给助手');
   await until('在交了', () => rig.told.length === 1);
   await turn(a, '乙.board.json');
   await turn(a, '甲.md');
   const line = '正在交给它…';
-  await a.click('.ca-chrome [data-id="comments"], .ca-chrome [data-opens="comments"]');
-  await until('换回来写着正在交', () => a.has('.ca-chrome *, .cc-card *, #root *', line)).catch(async (error) => { await a.shot('换走-没写'); throw error; });
+  await a.click('[data-comment-pin]');
+  await until('换回来写着正在交', () => a.has('.cds-talk-message', line));
   await a.shot(`换走-正在交-${phone ? 'ios' : 'mac'}`);
-  assert.ok(!await a.has('.ca-chrome *, #root *', '还没发给助手'));
+  assert.ok(!await a.has('.cds-talk-message', '还没发给助手'));
   await turn(a, '乙.board.json');
   gate.resolve({ told: false });
   await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「甲」里有话没交出去'));
