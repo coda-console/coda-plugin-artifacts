@@ -2,7 +2,7 @@
 export { FLUSH_STYLE, type HandLine } from './boot.ts';
 export { canRunAgain, type StopReason } from './guards.ts';
 export type { KeyboardHost } from './keyboard.ts';
-export { PageFrame, type PageFrameProps } from './PageFrame.tsx';
+export { PageFrame, WHY, type PageFrameProps } from './PageFrame.tsx';
 export type { HandHost, PageState } from './run.ts';
-export type { FrameHost } from './start.ts';
+export type { FrameHost, NotRunning } from './start.ts';
 export { resetStarts } from './starts.ts';
