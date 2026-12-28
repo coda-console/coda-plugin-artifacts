@@ -6,13 +6,24 @@ export { createLife, type Draw, type Given, type Life, type Look } from './life.
 export { createNear, type Near } from './near.ts';
 export { createPace } from './pace.ts';
 
-/** 自己画的格式怎么画。加一种：在这里加一行，宿主的格式说明里写上 `face`。交像素的格式第一版不画，不在这里。`own`：只有这个编辑器画得了的（白板要它自己的画法）。 */
+/** 自己画的格式怎么画。加一种：在这里加一行，宿主的格式说明里写上 `face`。交像素的格式（图片）不用在这里，取 {@link loadPicture}。`own`：只有这个编辑器画得了的（白板要它自己的画法）。 */
 export const drawsOf = (own: Record<string, () => Promise<Draw>> = {}) => {
   const DRAWS: Record<string, () => Promise<Draw>> = {
     markdown: () => import('./markdown.ts').then(({ draw }) => draw),
     ...own,
   };
   return (format: string): Promise<Draw> | undefined => (Object.hasOwn(DRAWS, format) ? DRAWS[format]!() : undefined);
+};
+
+/** 交像素的那一张：照原来的样子整张放得下，不裁不拉，四周留白板的底色。 */
+export const loadPicture = async (url: string): Promise<HTMLImageElement> => {
+  const image = new Image();
+  image.alt = '';
+  image.draggable = false;
+  image.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain;background:var(--wb-paper)';
+  image.src = url;
+  await image.decode();
+  return image;
 };
 
 /** 能真的跑的格式：静的、活的都由 `PageFrame` 画。 */

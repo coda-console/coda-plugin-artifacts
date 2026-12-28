@@ -8,7 +8,8 @@
  * - 新的取到以前，手上的一直留着（卡片画着的不撤，核对时也用得上）。没人看的最近 KEPT 份也留着。
  * - 眼下取不到的（目录还没好、模块在关、断线）隔 RETRY_MS 再要；这里没人答这个的（404）等下次连上再要。
  *
- * 按大小、深浅各出一张图的格式（交像素的）第一版不画，所以这里不按它们分；要画的时候，分的键在 `keyOf`。不碰页面，所以能单测。
+ * 交像素的格式（图片）同一份也只分一格：按看着的几张里最大的那张要。手上的不够清楚了（画面放大了、卡拉大了），停稳 {@link SHARPEN_MS} 再换一张大的，不往小换；
+ * 手上的留着画到新的画好。不碰页面，所以能单测。
  */
 import type { Face, FaceAsk, FacesCapability } from '@openartifactsai/runtime';
 import type { StartClock } from '../frame/start.ts';
@@ -16,6 +17,7 @@ import type { StartClock } from '../frame/start.ts';
 export const SAME_TIME = 6;
 export const KEPT = 30;
 export const STALE_MS = 300;
+export const SHARPEN_MS = 300;
 export const RETRY_MS: readonly number[] = [1000, 3000, 10_000];
 
 /** 取到了的一份。 */
@@ -37,6 +39,10 @@ export interface Seen {
 export interface Desk {
   /** 要看 `place`；`size` 每次去取时现问。手上有没旧的当场就告诉。回答松手的函数，之后不再告诉它。 */
   see(place: Place, size: () => Size, tell: (seen: Seen) => void): () => void;
+  /** 看着 `place` 的要得大了没有：交像素的那一份不够清楚了就过一会儿换一张。 */
+  sharper(place: Place): void;
+  /** 交来的地址取不到图：不带手上的那一版再要一次。 */
+  again(place: Place): void;
   /** 现在有几个请求在路上、几个在排队、留着几份、几张卡看着（测试核对）。 */
   count(): { asking: number; waiting: number; kept: number; watched: number };
   close(): void;
@@ -53,13 +59,20 @@ interface Entry extends Omit<Seen, 'old'> {
   turn: number;
   tries: number;
   eyes: Set<Eye>;
+  /** 上一次要的长边。 */
+  asked: number;
+  /** 下一次不带手上的那一版。 */
+  blind: boolean;
   /** 掐掉路上的那一次。 */
   stop: (() => void) | null;
-  timer: { for: 'stale' | 'retry'; id: unknown } | null;
+  timer: { for: 'stale' | 'retry' | 'size'; id: unknown } | null;
 }
 
 const keyOf = ({ path, at }: Place): string => JSON.stringify([path, at ?? null]);
 const nth = (list: readonly number[], n: number): number => list[Math.min(n, list.length - 1)]!;
+const long = ({ width, height }: Size): number => Math.max(width, height);
+/** 看着的几张里要得最大的那张要多大。 */
+const biggest = ({ eyes }: Entry): Size => [...eyes].map((eye) => eye.size()).reduce((most, size) => (long(size) > long(most) ? size : most));
 
 export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' | 'onStale'>; clock: StartClock }): Desk {
   const entries = new Map<string, Entry>(); // 没人看的里面，越靠前走得越早
@@ -75,7 +88,7 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
     if (entry.timer) clock.clearTimeout(entry.timer.id);
     entry.timer = null;
   };
-  const wait = (entry: Entry, what: 'stale' | 'retry', ms: number): void => {
+  const wait = (entry: Entry, what: 'stale' | 'retry' | 'size', ms: number): void => {
     rest(entry);
     const id = clock.setTimeout(() => {
       entry.timer = null;
@@ -97,6 +110,14 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
   const pump = (): void => {
     while (!closed && busy < SAME_TIME && line.length > 0) void go(line.shift()!);
   };
+  /** 在等着重取、在路上、在排队的不用另排：去取的时候现问多大，回来再看一眼。 */
+  const sharpen = (entry: Entry): void => {
+    if (closed || entry.face?.kind !== 'pixels' || !entry.fresh || entry.eyes.size === 0 || entry.stop || line.includes(entry)) return;
+    if (entry.timer && entry.timer.for !== 'size') return;
+    const want = long(biggest(entry));
+    if (want <= entry.asked) return rest(entry);
+    wait(entry, 'size', SHARPEN_MS);
+  };
 
   async function go(entry: Entry): Promise<void> {
     const turn = entry.turn;
@@ -111,12 +132,13 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
       pump();
     };
     entry.stop = stop;
-    const [eye] = entry.eyes;
-    const have = entry.face?.rev;
+    const size = biggest(entry);
+    entry.asked = long(size);
+    const have = entry.blind ? undefined : entry.face?.rev;
     let face: Face | null = null;
     let code: string | undefined;
     try {
-      face = await host.ask({ ...entry.place, ...eye!.size(), ...(have === undefined ? {} : { have }), signal: controller.signal });
+      face = await host.ask({ ...entry.place, ...size, ...(have === undefined ? {} : { have }), signal: controller.signal });
       // 手上没有却说没变：当没答，再要一次。
       if (face.kind === 'same' && face.rev !== entry.face?.rev) code = 'unavailable';
     } catch (error) {
@@ -130,13 +152,14 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
       entry.lost = true;
       return tell(entry);
     }
-    Object.assign(entry, { fresh: true, tries: 0, lost: false });
+    Object.assign(entry, { fresh: true, tries: 0, lost: false, blind: false });
     if (face!.kind === 'same') {
       const { run, url } = face!;
       entry.face = { ...entry.face!, ...(run ? { run } : {}), ...(url ? { url } : {}) } as Held;
     } else if (face!.kind === 'none') Object.assign(entry, { face: null, problem: face!.problem });
     else Object.assign(entry, { face, problem: null });
     tell(entry);
+    sharpen(entry);
   }
 
   const off = host.onStale((paths) => {
@@ -158,7 +181,7 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
       const key = keyOf(place);
       let entry = entries.get(key);
       if (!entry) {
-        entry = { place, face: null, problem: null, lost: false, fresh: false, turn: 0, tries: 0, eyes: new Set(), stop: null, timer: null };
+        entry = { place, face: null, problem: null, lost: false, fresh: false, turn: 0, tries: 0, eyes: new Set(), asked: 0, blind: false, stop: null, timer: null };
         entries.set(key, entry);
       }
       const mine = entry;
@@ -168,6 +191,7 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
       if (first) mine.lost = false;
       if (mine.fresh || mine.lost) told(seen(mine));
       if (first && !mine.fresh) need(mine);
+      else sharpen(mine);
       return () => {
         if (!mine.eyes.delete(eye) || mine.eyes.size > 0 || closed) return;
         drop(mine);
@@ -179,6 +203,17 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
         const idle = [...entries].filter(([, one]) => one.eyes.size === 0);
         for (const [old] of idle.slice(0, Math.max(0, idle.length - KEPT))) entries.delete(old);
       };
+    },
+    sharper(place) {
+      const entry = entries.get(keyOf(place));
+      if (entry) sharpen(entry);
+    },
+    again(place) {
+      const entry = entries.get(keyOf(place));
+      if (!entry || entry.eyes.size === 0) return;
+      entry.blind = true;
+      rest(entry);
+      need(entry);
     },
     count: () => ({ asking: busy, waiting: line.length, kept: entries.size, watched: [...entries.values()].reduce((sum, { eyes }) => sum + eyes.size, 0) }),
     close() {

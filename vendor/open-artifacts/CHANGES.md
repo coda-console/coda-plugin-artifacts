@@ -1743,3 +1743,14 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `packages/image-editor/src/stage.ts` | 一格算好就换好；画布照换成的那一种开。 |
 | `packages/image-editor/src/thumbs.ts` | 图层的小图走同一条路。P3 的图，小图原来也当 sRGB 贴，一起对了。 |
 | `packages/runtime/src/capabilities.ts` | `made` 多一样 `screen`：换颜色要查的表；`text`、`scale` 带上 `src`。 |
+
+## 2026-12-28：白板上看得到照片
+
+指着图片文件的小卡拉大以后，里面就是那张照片：整张放得下，不裁不拉，四周是白板的底色。双击进图片编辑器。画的小样由模块照磁盘上的文件出（`plugin/lib/formats/image.mjs`），页面只放一张图。
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/editor-kit/src/face/desk.ts` | 交像素的同一份按看着的最大那张要；画面放大、卡拉大，停稳 300 毫秒换一张大的，不往小换；地址取不到的不带手上那一版再要一次。 |
+| `packages/editor-kit/src/face/life.ts` | 交像素的那一张：图解开了才换上去，旧的留到那时，不闪白；取两回都不成只写文件名。 |
+| `packages/editor-kit/src/face/index.ts` | `loadPicture`：取一张图并摆成整张放得下的样子。 |
+| `packages/whiteboard-editor/src/elements/FileCard.tsx` | 按卡片在屏幕上的大小要图，跨到另一档才重画；接上 `loadPicture`。 |
