@@ -2,9 +2,11 @@
 // 改动清单包里只带摘要（plugin/lib/oa/CHANGES.md）；
 // 构建脚本把一套产物换进来的那一步：要么全换、要么一个都不换。
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, normalize } from 'node:path';
 import test from 'node:test';
+import { gunzipSync } from 'node:zlib';
 import { licenseName, swap } from '../scripts/build-editor.mjs';
 import { PLUGIN, tempDir } from './support/mock-coda.mjs';
 
@@ -56,14 +58,23 @@ test('许可清单整个插件一份：指着的原文都在，文件名对得�
     assert.equal(name, licenseName(kept, await readFile(join(VIEW, 'licenses', name), 'utf8'), ext));
     used.add(name);
     const dirs = [...where.matchAll(/`([^`]+)\/`/g)].map(([, dir]) => dir);
-    assert.ok(dirs.length > 0 && dirs.every((dir) => [...EDITORS, 'shared', 'fonts'].includes(dir)), pack);
+    assert.ok(dirs.length > 0 && dirs.every((dir) => [...EDITORS, 'shared', 'fonts', 'mermaid'].includes(dir)), pack);
     places.set(pack, dirs);
   }
   assert.deepEqual(files, [...used].sort());
   assert.deepEqual(['react', 'markdown-it', '@fontsource-variable/inter', '@openartifactsai/wasm-wb-geom'].map((name) => places.get(name)), [['shared'], ['editor-markdown'], ['fonts'], ['editor']]);
+  assert.deepEqual(['mermaid', 'langium', 'chevrotain', 'katex', 'heap'].map((name) => places.get(name)), Array(5).fill(['mermaid']));
   assert.deepEqual(places.get('tailwindcss'), [...EDITORS, 'shared'], '样式都是它出的');
   for (const editor of EDITORS) assert.deepEqual((await list(join(VIEW, editor))).filter((name) => name === 'licenses'), [], editor);
   for (const name of ['LICENSE', 'NOTICE', 'CHANGES.md']) await readFile(join(PLUGIN, 'lib', 'oa', name)); // 编辑器的说明和许可注释指着这三份
+});
+
+test('画图用的 Mermaid 只放压过的一份，和 vendor/ 里的一样，解开就是发布的那一份', async () => {
+  assert.deepEqual(await list(join(VIEW, 'mermaid')), ['mermaid.js.gz']);
+  const [packed, source] = await Promise.all([join(VIEW, 'mermaid'), join(PLUGIN, '..', 'vendor', 'mermaid')].map((dir) => readFile(join(dir, 'mermaid.js.gz'))));
+  assert.ok(packed.equals(source));
+  const readme = await readFile(join(PLUGIN, '..', 'vendor', 'mermaid', 'README.md'), 'utf8');
+  assert.ok(readme.includes(createHash('sha256').update(gunzipSync(packed)).digest('hex')));
 });
 
 test('包里的改动清单是摘要：仓库全文开头那一段，一个字不差，再指到全文；产物指着它的地方都还在', async () => {
