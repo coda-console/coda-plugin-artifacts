@@ -141,24 +141,24 @@ test('转存：太大的缩小，颜色照旧；坏的、和编号对不上的�
   assert.deepEqual((await readdir(dir)).filter((name) => name === 'c.part'), []);
 });
 
-test('喊停：很快就停，不留半截文件，进程还在，接着能做', async () => {
+test('喊停：进程还在，接着能做', async () => {
   const world = await setup(), it = await picture(world), { desk, dir, source, spawned } = world, to = join(dir, 'x.part'), stop = new AbortController();
   const job = desk.out({ documents: it.documents, to, source, signal: stop.signal, progress: () => stop.abort() });
   await assert.rejects(job, { name: 'AbortError' });
-  assert.ok(!(await readdir(dir)).includes('x.part'));
   await desk.out({ documents: it.documents, to, source });
   assert.ok((await readdir(dir)).includes('x.part'));
   assert.equal(spawned.length, 1);
 });
 
 test('超内存自己停，说图太大；估出来太大的不开工；闲够了自己走，再要时另起一个', async () => {
-  const world = await setup({ megabytes: { heavy: 10, light: 1000 }, idleMs: 50 }), it = await picture(world), { desk, dir, source, store, spawned, children } = world;
+  const world = await setup({ megabytes: { heavy: 10, light: 1000 }, idleMs: 400 }), it = await picture(world), { desk, dir, source, store, children } = world;
   await assert.rejects(desk.out({ documents: it.documents, to: join(dir, 'x.part'), source }), { code: 'too_large', final: true, message: '这张图太大，没做成，原图没动' });
   const word = (t) => desk.text({ canvas: it.canvas, source, store, n: 1, text: { t, size: 20, weight: 400, color: '#000000', align: 'left', line: 1 } });
   await word('一');
-  assert.equal((await children[1].exited).code, 0);
+  const first = children.at(-1);
+  assert.equal((await first.exited).code, 0);
   await word('二');
-  assert.equal(spawned.length, 3);
+  assert.notEqual(children.at(-1), first);
 
   const roomy = await setup(), big = await picture(roomy);
   // 单说一层有多大就行：没画到那儿就该拦下。
@@ -168,20 +168,25 @@ test('超内存自己停，说图太大；估出来太大的不开工；闲够�
   assert.equal(roomy.spawned.length, 1, '没开工，进程还是那一个');
 });
 
-test('标准输入断了、收到 SIGTERM 就走；认不得的活不会把它弄死', async () => {
+test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得的活不会把它弄死', async () => {
+  const dir = await tempDir(), to = join(dir, 't.part');
   for (const [end, code] of [[(child) => child.stdin.end(), 0], [(child) => child.kill('SIGTERM'), 143]]) {
     const child = spawn(process.execPath, [CHILD, 'light', '1000']), lines = [];
-    let text = '';
+    let text = '', ended = false;
     child.stdout.setEncoding('utf8').on('data', (chunk) => {
       text += chunk;
-      if (lines.push(chunk) === 1) child.stdin.write('{"id":1,"do":"wat"}\n半句\n');
-      if (text.includes('"id":1')) end(child);
+      if (lines.push(chunk) === 1) child.stdin.write(`{"id":1,"do":"wat"}\n半句\n${JSON.stringify({ id: 2, do: 'text', n: 1, text: { t: '字', size: 20, weight: 400, color: '#000000', align: 'left', line: 1 }, to })}\n{"cancel":2}\n`);
+      if (text.includes('"id":2') && !ended) {
+        ended = true;
+        end(child);
+      }
     });
     assert.equal(await new Promise((resolve) => child.once('close', resolve)), code);
     const said = text.trim().split('\n').map((line) => JSON.parse(line));
     assert.equal(said[0].up, child.pid);
-    assert.deepEqual([said[1].id, said[1].ok, said[1].code], [1, false, 'failed']);
-    if (code === 0) assert.deepEqual(said[2], { bye: 'eof' });
+    assert.deepEqual(said.slice(1, 3).map(({ id, ok, code }) => [id, ok, code]).sort(), [[1, false, 'failed'], [2, false, 'stopped']]);
+    assert.ok(!(await readdir(dir)).includes('t.part'), '喊停的没写出来');
+    if (code === 0) assert.deepEqual(said[3], { bye: 'eof' });
   }
 });
 

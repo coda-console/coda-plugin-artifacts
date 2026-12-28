@@ -378,7 +378,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, numbers };
       const ask = async (hand, to) => {
         const photo = await photoOf(canvas, source, store, hand), pieces = await piecesOf(documents, async (key) => (key === canvas.src ? photo.path : source(key)));
-        return hand.talk({ do: 'look', docs, pieces, free: photo.free, ...what, to }, SHORT_MS);
+        return hand.talk({ do: 'look', docs, pieces, free: photo.free, ...what, to }, max ? SHORT_MS : long(size(canvas))); // 不缩的要按原大小合一遍、存一遍
       };
       const recipe = { how: ['look', docs, what], from: [canvas.src] };
       if (numbers) {

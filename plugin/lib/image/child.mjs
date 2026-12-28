@@ -5,6 +5,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { setImmediate as breathe } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { Worker } from 'node:worker_threads';
 import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
@@ -21,6 +23,9 @@ const [kind, limit, idle = '30000'] = process.argv.slice(2);
 /** 做完这么大的一件就退：占过的内存不会还给系统。 */
 const BIG = 24_000_000;
 const TILE = 1024;
+// 每件做完就收一次垃圾，不等引擎自己想起来：不收的话，连着做几张 2400 万像素的，轻的会顶到 1 GB。
+setFlagsFromString('--expose-gc');
+const sweep = runInNewContext('gc');
 
 // ---- 说话 ----
 /** 几句一起写，读的那头一次收到。 */
@@ -265,6 +270,7 @@ async function next() {
     process.exit(0);
   }
   say(answer);
+  sweep();
   next();
 }
 
