@@ -77,7 +77,7 @@ export function resetFileCards(): void {
   board?.near.close();
   board?.slots.close();
   board = null;
-  useSlots.setState({ slots: new Map() });
+  useSlots.setState({ slots: new Set() });
 }
 
 /** Runs the page of a card, in the place of the one longest left alone when no more may run. */

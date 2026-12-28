@@ -2,7 +2,11 @@
 // 发名额（白板编辑器的 services/live-slots.ts）、宿主给的 faces 能力。模块那一半在 faces.test.mjs，真的页面上的在测试台。
 // 随机的两套按种子重放：FACE_SEEDS=起-止。
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { createFrames } from '../plugin/lib/frames.mjs';
 import { allFormats } from '../plugin/lib/formats/index.mjs';
 import { connectFaces } from '../plugin/view/host/capabilities/faces.mjs';
 import { FORMATS } from '../plugin/view/host/formats/index.mjs';
@@ -464,9 +468,9 @@ test('随机：卡片一生，停稳后每张画的都是现在那一份，没�
 
 function slotsWith(most, far = () => 0) {
   const time = ticking();
-  let now = new Map();
+  let now = new Set();
   const slots = createSlots({ most, far, clock: time.clock, tell: (next) => { now = next; } });
-  return { ...time, slots, on: () => [...now.keys()].sort().join(''), how: (id) => now.get(id) };
+  return { ...time, slots, on: () => [...now.keys()].sort().join('') };
 }
 
 test('名额：满一会儿才发，离中间近的先；没空位的等着；有人走了轮到下一张', async () => {
@@ -491,7 +495,7 @@ test('名额：满一会儿才发，离中间近的先；没空位的等着；�
 });
 
 test('名额：「换它跑」收回最久没点过的那张，点一下只起一次；跑死过的不自动发，点了才给', async () => {
-  const { slots, pass, on, how } = slotsWith(2);
+  const { slots, pass, on } = slotsWith(2);
   for (const id of 'abc') slots.offer(id, id);
   await pass(READY_MS);
   assert.equal(on(), 'ab');
@@ -507,10 +511,10 @@ test('名额：「换它跑」收回最久没点过的那张，点一下只起�
   slots.withdraw('b');
   assert.equal(on(), 'c', '跑死过的不自动补上');
   slots.run('a');
-  assert.deepEqual([on(), how('a'), how('c')], ['ac', 'force', 'run']);
+  assert.deepEqual([on(), slots.spend('a', 'a'), slots.spend('c', 'c')], ['ac', true, false]);
   slots.refuse('a', 'a');
   slots.offer('a', '改过的');
-  assert.deepEqual([on(), how('a')], ['ac', 'run'], '内容换了又算新的');
+  assert.deepEqual([on(), slots.spend('a', '改过的')], ['ac', false], '内容换了又算新的');
   assert.equal(slots.run('没有的'), false);
   slots.offer('d', 'd');
   slots.unlimited();
@@ -518,14 +522,70 @@ test('名额：「换它跑」收回最久没点过的那张，点一下只起�
   assert.equal(on(), 'acd');
 });
 
+test('点一次「仍要运行」只管那一份内容的那一次起跑：换成另一份也卡死过的，照样先拦下', async (t) => {
+  const state = await mkdtemp(join(tmpdir(), 'slots-'));
+  t.after(() => rm(state, { recursive: true, force: true }));
+  const [good, bad] = ['goodpage', 'badpage1'];
+  await writeFile(join(state, 'cards.json'), JSON.stringify({ v: 1, runs: {}, stuck: { [good]: 0, [bad]: 0 } }));
+  const frames = createFrames({ state, now: () => 0 });
+  const { slots, pass, on } = slotsWith(4);
+  let turn = 0;
+  // 卡片拿到名额就这样去起跑（FileCard 把许可交给 PageFrame，它交给 start.ts）。
+  const start = (key) => frames.start({ key, run: 'window01', turn: (turn += 1), watching: [], force: slots.spend('a', key) });
+  slots.offer('a', good);
+  await pass(READY_MS);
+  assert.deepEqual(await start(good), { go: false });
+  slots.refuse('a', good);
+  slots.run('a');
+  assert.deepEqual([on(), await start(good)], ['a', { go: true }]);
+  await frames.watch({ run: 'window01', turn: (turn += 1), watching: [] });
+  // 新的一份：卡片先挂上新的网页、再报「换了内容」，两种先后都不能沿用。
+  assert.equal(slots.spend('a', bad), false);
+  slots.offer('a', bad);
+  assert.equal(on(), 'a', '名额还在');
+  assert.deepEqual([slots.spend('a', bad), await start(bad)], [false, { go: false }]);
+  slots.refuse('a', bad);
+  slots.run('a');
+  assert.deepEqual(await start(bad), { go: true }, '人对这一份点了才跑');
+});
+
+test('「仍要运行」的许可：交出去就用掉，重挂不再带；还没交就换了内容、让出名额、又被拦下，都作废', async () => {
+  const { slots, pass } = slotsWith(1);
+  const again = async (id, key) => {
+    slots.offer(id, key);
+    await pass(READY_MS);
+    slots.refuse(id, key);
+    assert.equal(slots.refused(id, key), true);
+    slots.run(id);
+    assert.equal(slots.refused(id, key), false);
+  };
+  await again('a', '一');
+  assert.deepEqual([slots.spend('a', '一'), slots.spend('a', '一')], [true, false]);
+  await again('a', '二');
+  slots.offer('a', '三');
+  slots.offer('a', '二');
+  assert.equal(slots.spend('a', '二'), false, '换走又换回来');
+  await again('a', '四');
+  slots.offer('b', 'b');
+  await pass(READY_MS);
+  slots.run('b');
+  slots.run('a');
+  assert.equal(slots.spend('a', '四'), false, '名额让给了别的卡，再点「换它跑」是普通的');
+  await again('a', '五');
+  slots.refuse('a', '五');
+  assert.equal(slots.spend('a', '五'), false);
+  slots.offer('a', '六');
+  assert.equal(slots.refused('a', '五'), false, '拦下的是那一份，不是这张卡');
+});
+
 test('随机：名额，同时跑的从不超过上限；有空位时看得见的不会一直等着；没人点就不抢', async () => {
   for (let seed = from; seed <= to; seed += 1) {
     const rand = random(seed).next;
     const most = 1 + Math.floor(rand() * 4);
     const { clock, pass, left } = ticking();
-    const cards = new Map(Array.from('abcdefghij', (id) => [id, { x: rand() * 3000, near: false, key: 1, refused: false }]));
+    const cards = new Map(Array.from('abcdefghij', (id) => [id, { x: rand() * 3000, near: false, key: 1, refused: false, forced: null }]));
     let camera = 0;
-    let on = new Map();
+    let on = new Set();
     let most_ = 0;
     const slots = createSlots({ most, clock, far: (id) => Math.abs(cards.get(id).x - camera), tell: (next) => { on = next; most_ = Math.max(most_, next.size); } });
     /** 看得见的来，走了的走。 */
@@ -535,7 +595,7 @@ test('随机：名额，同时跑的从不超过上限；有空位时看得见�
         if (near && !card.near) slots.offer(id, `${id}${card.key}`);
         if (!near && card.near) {
           slots.withdraw(id);
-          card.refused = false;
+          Object.assign(card, { refused: false, forced: null });
         }
         card.near = near;
       }
@@ -545,26 +605,37 @@ test('随机：名额，同时跑的从不超过上限；有空位时看得见�
       const said = `种子 ${seed} 第 ${step} 步`;
       const id = [...cards.keys()][Math.floor(rand() * cards.size)];
       const card = cards.get(id);
-      const before = new Set(on.keys());
+      const before = new Set(on);
       const what = rand();
       let took = false; // 人点了，或那一张自己不行了：可以少掉一张
       if (what < 0.5) {
         camera = Math.max(0, Math.min(3000, camera + (rand() - 0.5) * 1500));
         look();
       } else if (what < 0.7) {
+        const [was, held] = [on.has(id), card.refused];
         if (card.near) card.refused = false;
         assert.equal(slots.run(id), card.near, said);
+        if (card.near && !was) card.forced = held ? card.key : null;
         if (card.near) assert.ok(on.has(id), `${said}：点了就给`);
         took = true;
       } else if (what < 0.8) slots.touch(id);
       else if (what < 0.9 && card.near) {
         slots.refuse(id, `${id}${card.key}`);
-        card.refused = true;
+        Object.assign(card, { refused: true, forced: null });
         took = true;
       } else if (card.near) {
         card.key += 1;
         card.refused = false;
         slots.offer(id, `${id}${card.key}`);
+      }
+      // 起跑（或重挂）的时候来问：许可只给点过的那一份，只给一次；名额没了的作废。
+      for (const [one, held] of cards) if (!on.has(one)) held.forced = null;
+      const asks = [...on][Math.floor(rand() * on.size)];
+      if (asks !== undefined && rand() < 0.5) {
+        const asked = cards.get(asks);
+        assert.equal(slots.spend(asks, `${asks}${asked.key + 1}`), false, said);
+        assert.equal(slots.spend(asks, `${asks}${asked.key}`), asked.forced === asked.key, `${said}：${asks} 的许可`);
+        asked.forced = null;
       }
       if (!took) for (const one of before) if (cards.get(one).near) assert.ok(on.has(one), `${said}：${one} 看得见又没人点，不该被抢`);
       if (rand() < 0.6) await pass(Math.floor(rand() * 400));
@@ -573,7 +644,7 @@ test('随机：名额，同时跑的从不超过上限；有空位时看得见�
         const waiting = [...cards].filter(([one, { near, refused }]) => near && !refused && !on.has(one));
         assert.ok(on.size === most || waiting.length === 0, `${said}：有空位，还有等着的`);
       }
-      for (const one of on.keys()) assert.ok(cards.get(one).near, `${said}：走了的还占着`);
+      for (const one of on) assert.ok(cards.get(one).near, `${said}：走了的还占着`);
     }
     assert.ok(most_ <= most, `种子 ${seed}：同时跑了 ${most_} 张，最多 ${most}`);
     slots.close();

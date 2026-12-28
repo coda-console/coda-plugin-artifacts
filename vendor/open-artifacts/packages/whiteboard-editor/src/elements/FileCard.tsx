@@ -138,12 +138,12 @@ function PageInside({ card, page, name, scheme, size, onUp }: {
   const { id } = card;
   const { html } = page.data as { html: string | null };
   const { key, ticket } = page.run ?? { key: page.rev, ticket: '' };
-  const slot = useSlots((state) => state.slots.get(id));
+  const mine = useSlots((state) => state.slots.has(id));
   const stopped = useEmbedStops((state) => embedStopFor(state.stops, id, key));
   const keyboard = useMemo(() => keyboardOf(id), [id]);
   const [how, setHow] = useState<'up' | NotRunning | undefined>();
   const slots = fileCards()?.slots;
-  const [held, setHeld] = useState(() => slots?.refused(id) ?? false);
+  const [held, setHeld] = useState(() => slots?.refused(id, key) ?? false);
 
   useEffect(() => {
     onUp(how === 'up');
@@ -154,8 +154,8 @@ function PageInside({ card, page, name, scheme, size, onUp }: {
     return () => onUp(false);
   }, [how]);
   useEffect(() => {
-    if (slot !== undefined) setHeld(false);
-  }, [slot]);
+    if (mine) setHeld(false);
+  }, [mine]);
 
   const stop = (reason: StopReason): void => {
     stopEmbed(id, key, reason);
@@ -166,15 +166,15 @@ function PageInside({ card, page, name, scheme, size, onUp }: {
     runEmbedAgain(id);
     runCard(id);
   };
-  const waits = slot === undefined && stopped === undefined && ticket !== '';
+  const waits = !mine && stopped === undefined && ticket !== '';
   const words = held ? WHY.held : html === null && how !== 'up' ? '这份网页比较长，跑起来才看得到' : undefined;
   return (
     <>
       <PageFrame
         text={html ?? ''}
         pageKey={key}
-        wait={slot === undefined}
-        force={slot === 'force'}
+        wait={!mine}
+        forced={() => slots?.spend(id, key) ?? false}
         onHow={setHow}
         title={name}
         size={size}

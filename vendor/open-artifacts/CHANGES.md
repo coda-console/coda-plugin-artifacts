@@ -28,8 +28,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `whiteboard-editor/src/services/live-slots.ts`（新增） | 发名额，和格式、页面都无关。 |
-| `editor-kit/src/frame/PageFrame.tsx`、`index.ts` | 可选的 `pageKey`（指纹由外面给）、`wait`（先只画静的）、`force`、`onHow`；导出 `WHY`。 |
+| `whiteboard-editor/src/services/live-slots.ts`（新增） | 发名额，和格式、页面都无关。「仍要运行」的许可跟着哪一份内容记，起跑时用掉（`spend`），换了内容就作废。 |
+| `editor-kit/src/frame/PageFrame.tsx`、`index.ts` | 可选的 `pageKey`（指纹由外面给）、`wait`（先只画静的）、`forced`（起跑时问一次人点过「仍要运行」吗）、`onHow`；导出 `WHY`。 |
 | `editor-kit/src/frame/start.ts` | `want` 可带 `force`。起跑记下以后要地址那一步抛了错，马上重报一次，不会留着一笔「在起跑」怪到它头上。 |
 
 ## 2026-12-28：按着外框的按钮时换了里面的字，松手照样算点了
