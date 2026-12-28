@@ -35,11 +35,14 @@ export async function startable(t, { answers, listing, sessions, tell, renamed, 
     const last = all.at(-1);
     const state = `${env.state}-${all.length}`;
     await cp(last.state, state, { recursive: true, filter: (name) => !name.endsWith('.tmp') });
-    t.after(() => rm(state, { recursive: true, force: true }));
     last.letters = last.mock.told.slice(); // 停了以后的不算
     const next = await startEnv({ lib, workspace: env.workspace, state, threads: Object.fromEntries(['s1', 's2', 's3'].map((id) => [id, workspaceOf(env.workspace)])), sessions, answerMs, renamed, ...process() });
     all.push(next);
-    t.after(() => next.buffer.close().catch(() => {}));
+    // 先关再删；停掉的那个手上没做完的可能还在写，删不动就再试。
+    t.after(async () => {
+      await next.buffer.close().catch(() => {});
+      await rm(state, { recursive: true, force: true, maxRetries: 5 });
+    });
     return next;
   };
   /** 留过的话，几个进程的按先后。 */

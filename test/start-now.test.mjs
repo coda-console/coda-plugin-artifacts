@@ -412,3 +412,26 @@ test('整个模块里只有一处叫会话；起的流程只会是自带的那�
     assert.doesNotMatch(await readFile(new URL(`../plugin/view/host/${view}`, import.meta.url), 'utf8'), /coda\/workflow@1/, view);
   }
 });
+
+test('撤回又删掉的，助手拿着编号来：说人收回了、不用做；编的编号只说没有，不说成人收回了', async (t) => {
+  const env = await startable(t);
+  const a = await draft(env, 'e3', { text: '换成蓝色' });
+  const b = await draft(env, 'e4', { text: '这条没撤，直接删' });
+  const c = await draft(env, 'e5', { text: '这条没交出去过' });
+  for (const one of [a, b]) assert.equal((await send(env, one)).status, 200);
+  assert.equal((await withdraw(env, `${a.id}#1`)).status, 200);
+  for (const one of [a, b, c]) assert.equal((await post(env, 'comments/remove', { thread: one.id })).status, 200);
+  const gone = { code: 'not_found', message: /人把这一条收回或删掉了，聊天里那句不用做/ };
+  for (const one of [`${a.id}#1`, a.id, `${b.id}#1`]) {
+    await assert.rejects(read(env, one), gone, one);
+    // 没先读就动手的也一样：什么都没写。
+    await assert.rejects(writeText(env, '不该写进去的', { item: one }), { ...gone, effects: 'none' }, one);
+    await assert.rejects(report(env, one, 'done'), gone, one);
+    await assert.rejects(env.call('resolve', { file: FILE, thread: one }, 's1'), gone, one);
+    await assert.rejects(env.call('propose', { file: FILE, thread: one, title: '间距', compute: '() => []', controls: [{ id: 'gap', label: '间距', kind: 'slider', min: 0, max: 80, value: 24 }] }, 's1'), gone, one);
+  }
+  for (const one of ['t-0123456789ab#1', 't-0123456789ab', `${c.id}#1`]) {
+    await assert.rejects(read(env, one), (error) => error.code === 'not_found' && error.message.startsWith('没有这个编号，核对一下是不是抄错了') && !/收回/.test(error.message), one);
+    await assert.rejects(writeText(env, '不该写进去的', { item: one }), (error) => error.code === 'not_found' && !/收回/.test(error.message), one);
+  }
+});

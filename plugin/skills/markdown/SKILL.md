@@ -86,7 +86,7 @@ Coda Artifacts 的工具改名了（旧名 → 新名，都带 coda-artifacts_ �
 2. 改：`coda-artifacts_text_write` 带 `item`。不带时，恰好有一条处理中的条目就归到它（结果里 `inferred: true`）；有两条以上哪条都不归，结果里的 `notice` 会说。
 3. 报结果：`coda-artifacts_artifact_reply`，`thread` 填条目编号，`result` 填 `done`；做不成填 `failed`，`text` 写原因。不带 `result` 是普通回复或提问。
 
-- `withdrawn`：人把这一条收回了，别处理，接着做下一条。`not_found`：编号不对。
+- `withdrawn`：人把这一条收回了，别处理，接着做下一条。`not_found`：人删掉了，不用做；或编号不对。
 - 多条的信按顺序做，各写各的、各报各的。
 - `coda-artifacts_artifact_threads` 列线程（文字批注带 `quote`：引着的原话，长的只给两头）；`coda-artifacts_artifact_resolve` 关闭线程，只在人要求时用。
 - 「[Coda Artifacts 请求]」开头的知会没有线程，直接按请求改。

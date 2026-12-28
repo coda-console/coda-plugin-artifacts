@@ -747,6 +747,19 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = sl
     await readMeta(state, id);
     return (await readTail(deliveriesPath(id), RECENT_DELIVERIES)).values;
   }
+  /**
+   * 助手拿着编号来，这一条已经没了（`error`：碰到的那个 not_found；别的错、线程还在的，原样回答）：交出去过的是人收回或删掉了，聊天里那句还在，要说清不用做。
+   * 批注一删，账上那几轮和存着的信跟着没了，只有投递记录还认得出，所以整份找，不只看最近的。
+   * `unknown`：没交出去过的换成什么说法，不给就是原来那个。
+   */
+  async function goneFor(id, threadId, error, unknown) {
+    if (error.code !== 'not_found' || (await load(id)).threads.some((one) => one.id === threadId)) return error;
+    const { values } = await readTail(deliveriesPath(id), Infinity).catch(() => ({ values: [] }));
+    if (values.some((row) => row.kind === 'comment' && row.thread === threadId && ['told', 'unknown'].includes(row.result))) {
+      return new BufferError('not_found', `人把这一条收回或删掉了，聊天里那句不用做，回一句就行（${threadId}）`);
+    }
+    return unknown === undefined ? error : new BufferError('not_found', `${unknown}（${threadId}）`);
+  }
   /** 同一个编号、同样的话，已经送到过没有。没送到的不算，再来照送。`request` 给几个指纹时中一个就算。`counts(那一次)`：送到了还算不算数（撤回了的不算）。 */
   async function mailedBefore(id, { id: operation, request }, counts = () => true) {
     const mine = (one) => one?.id === operation && [request].flat().includes(one.request) && counts(one);
@@ -1652,8 +1665,16 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = sl
         throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${error.message}`);
       }
       const threadIds = ledger.threads.map((one) => one.id);
-      attribute({ rounds: Object.fromEntries(threadIds.map((thread) => [thread, recordsOf(ledger.rounds ?? {}, thread, null)])), threadIds, item, inference: false });
+      try {
+        attribute({ rounds: Object.fromEntries(threadIds.map((thread) => [thread, recordsOf(ledger.rounds ?? {}, thread, null)])), threadIds, item, inference: false });
+      } catch (error) {
+        throw await goneFor(id, asked.thread, error);
+      }
     },
+    /** 助手照编号读、回、关一条（`work`）：这一条没了时说清是人收回了，还是编号不对。 */
+    byNumber: (id, item, work) => work.catch(async (error) => {
+      throw await goneFor(id, parseItem(item).thread, error, '没有这个编号，核对一下是不是抄错了');
+    }),
     /**
      * agent 写文件（缓冲层的写入，记为 agent 和它的会话），并把这批写入归属到条目（items.mjs 的 attribute）：
      * 给了 `item` 就归到它（线程或轮次不存在抛 not_found，整批什么都没写）；没给就看交给这个会话、处理中的条目（恰好 1 条推断，2 条以上不归属，0 条什么都不说）。

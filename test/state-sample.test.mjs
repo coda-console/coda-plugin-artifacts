@@ -104,7 +104,7 @@ test('载入样本：只读的调用（版本列表、每一版、两版比较�
   // 说法换过一次：样本是当时的回答，不动它，只把这一句换成现在的再比。
   const { threadMissing } = expected.read.toolErrors;
   assert.equal(threadMissing.message, '没有这个批注线程：t-000000000000');
-  threadMissing.message = '这条批注已经不在了（t-000000000000）';
+  threadMissing.message = '没有这个编号，核对一下是不是抄错了（t-000000000000）';
   for (const key of Object.keys(expected.read)) await t.test(key, () => assert.deepStrictEqual(actual[key], expected.read[key]));
   assert.deepEqual(Object.keys(actual), Object.keys(expected.read), '调用清单没有多出或少掉');
   assert.deepEqual(await durable(env.state, env.id), before, '只读的调用没有改 ops.jsonl、快照、blob、批注、投递记录');
