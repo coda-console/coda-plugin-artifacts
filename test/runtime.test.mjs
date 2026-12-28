@@ -392,7 +392,7 @@ test('提交：记为人，回执写明版本、改了哪些、方案和取值�
   assert.deepEqual(versions.slice(0, 3).map((line) => [line.version, line.actor, line.operation, line.proposal?.id]), [[4, 'person', undefined, undefined], [3, 'person', 'c-1', 'pr-1'], [2, 'person', undefined, undefined]]);
   assert.deepEqual(versions[1].inputs, inputs);
   assert.equal('operation' in versions[0], false);
-  const one = await env.call('version', { file: FILE, version: 3 });
+  const one = await env.call('versions', { file: FILE, version: 3 });
   assert.deepEqual([one.operation, one.proposal, one.inputs], ['c-1', { id: 'pr-1', title: '间距' }, inputs]);
   const view = await env.svc('POST', `/files/${env.id}/history`, { session: 's1', scope: 'all' });
   const line = view.body.versions.find((entry) => entry.version === 3);

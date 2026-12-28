@@ -19,9 +19,9 @@ export async function readAll({ call, svc, boardsSvc, id }) {
   out.versionsAllFiles = await call('versions', {});
   const head = listed.current;
   out.versionEach = {};
-  for (let version = 1; version <= head; version += 1) out.versionEach[version] = await call('version', { file: FILE, version });
+  for (let version = 1; version <= head; version += 1) out.versionEach[version] = await call('versions', { file: FILE, version });
   out.versionFull = {};
-  for (const version of [1, 9, 50, head]) out.versionFull[version] = await call('version', { file: FILE, version, full: true });
+  for (const version of [1, 9, 50, head]) out.versionFull[version] = await call('versions', { file: FILE, version, full: true });
   out.compare = {};
   for (const [from, to] of [[1, head], [head - 1, head], [2, 3], [49, 51], [50, head], [head, 1]]) out.compare[`${from}-${to}`] = await call('compare', { file: FILE, from, to });
   out.threadsOpen = await call('threads', { file: FILE });
@@ -29,12 +29,12 @@ export async function readAll({ call, svc, boardsSvc, id }) {
   const threads = await call('threads', { file: FILE, status: 'all' });
   out.threadsAll = threads;
   out.thread = {};
-  for (const { id: thread } of threads.threads) out.thread[thread] = await call('thread', { file: FILE, thread });
+  for (const { id: thread } of threads.threads) out.thread[thread] = await call('threads', { file: FILE, thread });
   out.toolErrors = {};
   for (const [name, run] of Object.entries({
-    versionMissing: () => call('version', { file: FILE, version: head + 1 }),
+    versionMissing: () => call('versions', { file: FILE, version: head + 1 }),
     compareMissing: () => call('compare', { file: FILE, from: 1, to: head + 1 }),
-    threadMissing: () => call('thread', { file: FILE, thread: 't-000000000000' }),
+    threadMissing: () => call('threads', { file: FILE, thread: 't-000000000000' }),
   })) out.toolErrors[name] = await run().then(() => null, (error) => ({ code: error.code, message: error.message }));
 
   // ---- 视图用的服务 ----
@@ -77,7 +77,7 @@ export async function restoreAll({ call, svc, id }) {
   out.agentRestore = await call('restore', { file: FILE, version: 3, current: head });
   out.agentRestoreVersions = await call('versions', { file: FILE });
   out.agentRestoredCompare = await call('compare', { file: FILE, from: 3, to: out.agentRestore.version });
-  out.agentRestoredFull = await call('version', { file: FILE, version: out.agentRestore.version, full: true });
+  out.agentRestoredFull = await call('versions', { file: FILE, version: out.agentRestore.version, full: true });
   out.same = await call('restore', { file: FILE, version: 3, current: out.agentRestore.version });
   out.personPaths = await svc('POST', `/files/${id}/history/restore`, { session: 's2', version: 1, paths: ['elements/e3'] });
   out.personWhole = await svc('POST', `/files/${id}/history/restore`, { session: SESSION, version: 50 });

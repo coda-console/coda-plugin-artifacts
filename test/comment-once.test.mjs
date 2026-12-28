@@ -426,7 +426,7 @@ test('不带编号的照旧，一次一条；编号只在账里，界面和工�
   const again = (await env.svc('POST', `${base}/send`, { thread: thread.id, session: 's1', operation: 'c-2' })).body;
   assert.deepEqual([replayed.thread, again.thread, world.mail.letters.length], [replied.thread, sent.thread, 1]);
   assert.match(await world.ledger(), /"operation"/);
-  const shown = [thread, replied, sent, (await env.svc('GET', base)).body, await env.call('threads', { file: FILE }), await env.call('thread', { file: FILE, thread: thread.id })];
+  const shown = [thread, replied, sent, (await env.svc('GET', base)).body, await env.call('threads', { file: FILE }), await env.call('threads', { file: FILE, thread: thread.id })];
   assert.doesNotMatch(JSON.stringify(shown), /operation|c-1|c-2/);
 });
 

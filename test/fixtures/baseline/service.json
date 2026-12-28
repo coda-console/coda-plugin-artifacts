@@ -1689,7 +1689,7 @@
           "to": "s3",
           "kind": "comment",
           "thread": "<THREAD>",
-          "chars": 657,
+          "chars": 663,
           "result": "not_told"
         }
       },
@@ -1704,7 +1704,7 @@
         "to": "nobody",
         "kind": "ask",
         "thread": null,
-        "chars": 175,
+        "chars": 181,
         "result": "failed",
         "message": "查不到会话的工作目录：没有会话 nobody",
         "resendable": true
@@ -3846,7 +3846,7 @@
       "to": "s1",
       "kind": "ask",
       "thread": null,
-      "chars": 178,
+      "chars": 184,
       "result": "told",
       "resendable": true
     },
@@ -3879,7 +3879,7 @@
           "to": "s3",
           "kind": "comment",
           "thread": "<THREAD>",
-          "chars": 657,
+          "chars": 663,
           "result": "not_told"
         }
       },
@@ -3894,7 +3894,7 @@
         "to": "s1",
         "kind": "ask",
         "thread": null,
-        "chars": 178,
+        "chars": 184,
         "result": "told",
         "resendable": true
       }

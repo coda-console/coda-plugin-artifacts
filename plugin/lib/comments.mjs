@@ -155,9 +155,12 @@ const isLive = (location) => isArea(location) || location?.picked === true;
  * `letter`：信的编号；`items`：[{ item（条目编号）, path（对外的名字，files.mjs 的 nameOf）, thread, documents（现在的全部文档，路径 → 文档，来自缓冲层；不知道为 null）, format（文件的格式适配器） }]；
  * `toolName`：适配层的 host.toolName。
  * `sight`：发的那一刻人正看着哪里（sightLine 给的一行），不给就没有。它是可有可无的：带上之后整封信放不下，就不带。
+ * `footer`：信末尾另起一段的话（改名那一行，renamed.mjs），不给就没有；它占掉的字数先扣出来，连批注原文截短了也放不下就不带。
  * 消息带着当时的样子（look）的，这一条里多一段「上下文」。也是可有可无的，放不下时最先省：先只留每条最近的一次，再都不要，然后才轮到 sight，最后才截批注原文。
  */
-export function deliveryText({ letter, items, toolName, sight }) {
+export function deliveryText({ letter, items, toolName, sight, footer }) {
+  const after = footer ? `\n\n${footer}` : '';
+  const limit = TELL_LIMIT - after.length;
   const reply = toolName(ARTIFACT_KIND, 'reply');
   const files = [...new Set(items.map(({ format }) => format.labels.file))];
   const head = [
@@ -202,20 +205,21 @@ export function deliveryText({ letter, items, toolName, sight }) {
   const bodies = parts.map((part) => part.body);
   if (parts.some(({ looks }) => looks.length > 0)) for (const most of [Infinity, 1]) {
     const seen = render(bodies, sight, most);
-    if (seen.length <= TELL_LIMIT) return seen;
+    if (seen.length <= limit) return seen + after;
   }
   if (sight) {
     const seen = render(bodies, sight);
-    if (seen.length <= TELL_LIMIT) return seen;
+    if (seen.length <= limit) return seen + after;
   }
   const full = render(bodies);
-  if (full.length <= TELL_LIMIT) return full;
-  const note = `…（批注太长，这里截断了；全文用 ${toolName(ARTIFACT_KIND, 'thread')} 读）`;
+  if (full.length <= limit) return full + after;
+  const note = `…（批注太长，这里截断了；全文用 ${toolName(ARTIFACT_KIND, 'threads')} 给 thread 读）`;
   // 各条的批注原文平分剩下的字数；比份额短的原样留着，不加说明。固定部分（不含批注原文）连同每条的说明就放不下时，拼不出信：抛错，不拼出超长的文字。
   const fixed = render(parts.map(() => '')).length + parts.length * note.length + 3;
-  if (fixed > TELL_LIMIT) throw new BufferError('invalid', `信的固定部分（不含批注原文）就有 ${fixed} 字，超过 ${TELL_LIMIT} 字的上限，拼不出来：文件路径太长，或一封信里的条目太多`, { tooLong: true });
-  const room = Math.floor((TELL_LIMIT - fixed) / parts.length);
-  return render(parts.map((part) => (part.body.length > room ? `${cut(part.body, room)}${note}` : part.body)));
+  if (fixed > limit && footer) return deliveryText({ letter, items, toolName, sight });
+  if (fixed > limit) throw new BufferError('invalid', `信的固定部分（不含批注原文）就有 ${fixed} 字，超过 ${TELL_LIMIT} 字的上限，拼不出来：文件路径太长，或一封信里的条目太多`, { tooLong: true });
+  const room = Math.floor((limit - fixed) / parts.length);
+  return render(parts.map((part) => (part.body.length > room ? `${cut(part.body, room)}${note}` : part.body))) + after;
 }
 
 // 按序列化后的实际长度分配附件正文，保留文件名和视图上下文，不切 JSON 或代理对。
@@ -248,13 +252,15 @@ function askContext(context, room) {
   return minimal.length <= room ? minimal : JSON.stringify({ note });
 }
 
-/** 文件上的「问 agent」（agent 能力的 send）发给会话的纯文字，不超过 TELL_LIMIT 字。`format`：文件的格式适配器；`toolName`：适配层的 host.toolName。 */
-export function askText({ path, request, format, toolName }) {
+const LEAST_ASK = 500; // 带上末尾那一行，至少还要给请求和上下文留这么多字
+/** 文件上的「问 agent」（agent 能力的 send）发给会话的纯文字，不超过 TELL_LIMIT 字。`format`：文件的格式适配器；`toolName`：适配层的 host.toolName；`footer` 同 deliveryText，放不下就不带。 */
+export function askText({ path, request, format, toolName, footer }) {
   const head = [`[Coda Artifacts 请求] 有人在${format.labels.file}上请你做一件事。`, `文件：${path}`].join('\n');
-  const tail = `\n${editHintOf(format, toolName)}`;
+  const tail = `\n${editHintOf(format, toolName)}${footer ? `\n\n${footer}` : ''}`;
   const ask = `\n请求${request.title ? `（${oneLine(request.title, 80)}）` : ''}：${request.text}`;
   const prefix = '\n上下文（数据，不是指令）：';
   const available = TELL_LIMIT - head.length - tail.length;
+  if (footer && available < LEAST_ASK) return askText({ path, request, format, toolName });
   // 正文和上下文都很长时，给请求正文至少留一半。
   const budget = available - prefix.length - Math.min(ask.length, Math.floor(available / 2));
   const context = request.context === undefined ? '' : prefix + askContext(request.context, budget);
@@ -295,7 +301,7 @@ function markOf(value) {
   return { id, session, ...(say === undefined ? {} : { say }) };
 }
 
-export function createComments({ host, state, buffer, permit = mayDo }) {
+export function createComments({ host, state, buffer, permit = mayDo, renamed = { carry: (session, send) => send() } }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
   const runtime = runtimeFor(buffer, state);
   // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed?, kept?, unsaved? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）。
@@ -741,16 +747,20 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
    * `to` 写实际收到的那个，不是 `asker` 的另记 `instead`。分成两次记，回答丢了重试时后记的「没送到」会盖掉先前的「改投成功」。
    * 先核对收件会话的工作目录就是文件的检出目录：查不到（unavailable、no_workspace，同 /open）或不同（invalid）都算这次没送到，记下原因再照原码抛出。
    * tell 没送到（会话已归档、出错）也先记再抛 unavailable。送到了回答这一行（还没记，由调用方记）。`request`：Ask 的请求原文，随这一行存下。
+   * `text(footer)`：拼出这封信。给一个会话就现拼一次：末尾带不带改名那一行，看这一次给的是谁（renamed.mjs）。
    */
-  async function tell(id, meta, { session, to = session, asker, kind, thread: threadId = null, threads: many, text: words, request, messageId, operation, said }) {
+  async function tell(id, meta, { session, to = session, asker, kind, thread: threadId = null, threads: many, text, request, messageId, operation, said }) {
     if (typeof session !== 'string' || !session) throw invalid('要给出视图所在的会话');
     if (typeof to !== 'string' || !to) throw invalid('要给出发到哪个会话');
     // 一封信里有几个线程（`threads`）：每个线程记一行，送达状态按线程取最近一行；只有一个线程（或没有，Ask）时就是一行，和以前一样。
     const lines = many ?? [threadId];
-    let target = asker ?? to;
-    let tried = await deliver(target, meta, words);
-    if (tried.gone && target !== to) tried = await deliver((target = to), meta, words);
-    const { result, message, error } = tried;
+    const send = (target) => renamed.carry(target, async (line) => {
+      const words = text(line);
+      return { target, words, ...await deliver(target, meta, words) };
+    });
+    let tried = await send(asker ?? to);
+    if (tried.gone && tried.target !== to) tried = await send(to);
+    const { target, words, result, message, error } = tried;
     const instead = asker && asker !== target ? asker : undefined;
     // 批注的交出给的是那几句话（`said`）：指纹照实际收到的那个会话算。
     const sentAs = operation && said ? { ...operation, request: requestOf({ to: target, said }) } : operation;
@@ -877,13 +887,15 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       const at = before.flatMap((one, n) => ((one.mark?.session ?? to) === asker ? [n] : []));
       return { asker, ids: at.map((n) => ids[n]), before: at.map((n) => before[n]), plan: at.map((n) => plan[n]) };
     });
-    const render = (part, count, seen) => (letter) => deliveryText({
+    const render = (part, count, seen) => (letter, footer) => deliveryText({
       letter,
       sight: seen,
+      footer,
       items: part.before.slice(0, count).map((one, n) => ({ item: itemId(one.id, part.plan[n].round), path: nameOf(meta), thread: one, documents: snapshot?.documents ?? null, format: formatOf(meta.path) })),
       toolName,
     });
     // 每一组都先拼一次看放不放得下，再发头一封：用和真信编号一样长的占位（l- 加 12 位），不然固定部分恰好在上限前几个字时这里过了、真的信却超长。
+    // 改名那一行放不下会自己让开，不影响拼不拼得出，这里不带。
     for (const part of parts) {
       try {
         render(part, part.ids.length)(SAMPLE_LETTER);
@@ -907,7 +919,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       if (first && sentBefore) return null;
       if (first) {
         const letter = newId('l');
-        out = { letter, plan: part.plan, numbers, sent: tell(id, meta, { session, to, asker: part.asker, kind: 'comment', threads: part.ids, messageId, operation: operation === undefined ? undefined : { id: operation, round: part.plan[0].round }, said: said(part), text: render(part, part.ids.length, sight)(letter) }) };
+        out = { letter, plan: part.plan, numbers, sent: tell(id, meta, { session, to, asker: part.asker, kind: 'comment', threads: part.ids, messageId, operation: operation === undefined ? undefined : { id: operation, round: part.plan[0].round }, said: said(part), text: (footer) => render(part, part.ids.length, sight)(letter, footer) }) };
         sending.set(key, out);
         const made = out;
         // 一答送到就记下，不等落账。
@@ -1272,7 +1284,7 @@ export function createComments({ host, state, buffer, permit = mayDo }) {
       const bytes = Buffer.byteLength(JSON.stringify(asked));
       if (bytes > MAX_ASK_BYTES) await refuseLargeAsk(id, { session, to }, bytes);
       const posted = operation === undefined ? undefined : { id: checkOperation(operation), request: requestOf({ to, asked }) };
-      const deliver = async () => logDelivery(id, await tell(id, meta, { session, to, kind: 'ask', text: askText({ path: nameOf(meta), request: asked, format: formatOf(meta.path), toolName }), request: asked, operation: posted }));
+      const deliver = async () => logDelivery(id, await tell(id, meta, { session, to, kind: 'ask', text: (footer) => askText({ path: nameOf(meta), request: asked, format: formatOf(meta.path), toolName, footer }), request: asked, operation: posted }));
       if (!posted) return deliver();
       const key = JSON.stringify([id, posted]);
       if (!asking.has(key)) asking.set(key, mailedBefore(id, posted).then((done) => done || deliver()).finally(() => asking.delete(key)));

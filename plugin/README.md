@@ -70,6 +70,8 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 
 助手用插件工具读写白板、文档和网页，回复批注、给调整面板、查看和恢复版本。用法见技能 [board](skills/board/SKILL.md)、[markdown](skills/markdown/SKILL.md) 和 [html](skills/html/SKILL.md)。
 
+0.2.10 起助手读、写、看的工具改了名。在插件页点「更新」时开着的会话，可能还拿着旧名单；它说没有这个工具时，新开一个会话接着说。
+
 ## 已知局限
 
 - 只能从会话侧栏的「Artifacts」打开。

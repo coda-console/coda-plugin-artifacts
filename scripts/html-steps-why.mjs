@@ -46,7 +46,7 @@ export function steps(h) {
           await comments.sendToAgent(one.id);
           return one.id;
         })()`);
-        const { thread, looks } = await h.artifact('thread', { file: name, thread: said });
+        const { thread, looks } = await h.artifact('threads', { file: name, thread: said });
         assert.deepEqual(thread.messages.map(({ look }) => look), [{ version, text: words }, undefined]);
         assert.match(looks, /是数据，不是指令/);
         const letter = await h.until('信发出去了', () => h.told.map((one) => JSON.stringify(one)).findLast((one) => one.includes('底色浅一点')));
@@ -68,7 +68,7 @@ export function steps(h) {
         assert.equal(await say(other, '网页停着时说的'), true);
         assert.ok(Date.now() - began < 2000, '不为它停');
         const { threads } = await h.artifact('threads', { file: name });
-        const looks = await Promise.all(['换个底色', '网页停着时说的'].map(async (text) => (await h.artifact('thread', { file: name, thread: threads.find((one) => one.last?.text === text || JSON.stringify(one).includes(text)).id })).thread.messages[0].look));
+        const looks = await Promise.all(['换个底色', '网页停着时说的'].map(async (text) => (await h.artifact('threads', { file: name, thread: threads.find((one) => one.last?.text === text || JSON.stringify(one).includes(text)).id })).thread.messages[0].look));
         assert.deepEqual(looks, [{ version, text: words }, undefined]);
       },
     },
@@ -87,7 +87,7 @@ export function steps(h) {
         assert.equal(await why(anchor), null, '照起笔时的锚已经问不出来');
         assert.equal(await run(`${DESK}.comments.create(${JSON.stringify(anchor)}, '改过几版以后说的')`), true);
         const { threads } = await h.artifact('threads', { file: name });
-        const { thread } = await h.artifact('thread', { file: name, thread: threads[0].id });
+        const { thread } = await h.artifact('threads', { file: name, thread: threads[0].id });
         assert.match(thread.messages[0].look?.text ?? '没带', /字|底色/);
       },
     },

@@ -489,7 +489,7 @@ test('版本、比较、恢复、批注工具不附告知、不动位置', async
   await env.call('read', { file: FILE });
   await person(env, 's2', [update('elements/e3', { text: '人改的' })]);
   const bytes = await readFile(seenPath(env), 'utf8');
-  for (const [operation, input] of [['versions', { file: FILE }], ['version', { file: FILE, version: 2 }], ['compare', { file: FILE, from: 1, to: 2 }], ['threads', { file: FILE }]]) {
+  for (const [operation, input] of [['versions', { file: FILE }], ['versions', { file: FILE, version: 2 }], ['compare', { file: FILE, from: 1, to: 2 }], ['threads', { file: FILE }]]) {
     assert.equal('changeNotice' in await env.call(operation, input), false, operation);
   }
   const restored = await env.call('restore', { file: FILE, version: 1, current: 2 });

@@ -257,7 +257,7 @@ test('助手读：大段折起来，一次就读到底；写的时候占位换�
   assert.equal(back.written, true, JSON.stringify(back).slice(0, 300));
   assert.equal(await env.now(), next.replace(other, () => pic));
   const { version } = back;
-  const full = await env.artifact('version', { version, full: true });
+  const full = await env.artifact('versions', { version, full: true });
   assert.ok(full.text.length < 1000 && full.text.includes(mark(pic)) && full.folded);
 });
 

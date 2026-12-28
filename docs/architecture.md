@@ -110,7 +110,7 @@ flowchart TB
 | `mergeIncoming(path, current, incoming, exists)` | 人写进来的文档与模块现在的合并（白板用它合并 `order`） |
 | `summarize(changes)` | 版本列表上一条的摘要：`changes` 是这一条的 `[{ path, op }]`（只含进文件的文档），回答的对象并进列表条目（白板：`{ elements: { count, ids }, meta }`） |
 | `normalize(documents, touched)` | 让内存与「写出再读回的文件」一致要一并改的文档 |
-| `versionForAgent(documents, { full })` | `artifact@1` 的 `version` 给 agent 的内容（并进 `{ file, version, … }`）：`full` 为真给原文，否则给摘要（白板：`{ meta, elements }` 或 `{ title, elements }`） |
+| `versionForAgent(documents, { full })` | `artifact@1` 的 `versions` 读一版给 agent 的内容（并进 `{ file, version, … }`）：`full` 为真给原文，否则给摘要（白板：`{ meta, elements }` 或 `{ title, elements }`） |
 | `compareForAgent(before, after)` | 两版比较的唯一入口（`artifact@1` 的 `compare` 用，并进 `{ file, from, to, … }`）：`before`、`after` 是两版（路径 → 文档，只含进文件的文档），形状由格式定（白板：`{ added, removed, changed, meta }`，在交给 agent 的样子上比，差异计算是适配器内部的函数） |
 | `describeAnchor(thread, documents)` | 批注知会里锚点指向哪里（「锚点：」后的第一段）；`documents` 是现在的全部文档 |
 | `annotate`、`decode`（可选） | 记版本时随行存一点附注给列表摘要用；文件字节怎么解成文字（Markdown 用） |
@@ -127,7 +127,7 @@ flowchart TB
 
 `labels.file` 还用在知会（「有人在<file>上…」）、版本恢复（「<file>已经和版本 N 一样」「<file>在版本 N 之后又变过」）和批注线程上限（「一块<file>最多…」）的文案里。
 
-- **白板适配器** `formats/board.mjs`：文件与文档的互转用 `board-format.mjs`（背后是 OA 的 `board-core.mjs`），元素摘要、绘制顺序、锚点描述、图片摘要等帮助函数在 `formats/board-elements.mjs`，只有白板适配器和 `board@1` 的工具直接用。实体是 `elements/<id>`，上限 800 个，一个文档最多 256 KiB。
+- **白板适配器** `formats/board.mjs`：文件与文档的互转用 `board-format.mjs`（背后是 OA 的 `board-core.mjs`），元素摘要、绘制顺序、锚点描述、图片摘要等帮助函数在 `formats/board-elements.mjs`，只有白板适配器和 `artifact@1` 读、写、看的实现直接用。实体是 `elements/<id>`，上限 800 个，一个文档最多 256 KiB。
   - **合并**：`board/meta` 两边都改时逐字段三方合并，`order` 单独算。
   - **规整**：
     - 写到的元素换成写出再读回的样子。
@@ -135,7 +135,7 @@ flowchart TB
     - `board/meta` 也走一遍文件往返，换成读回的样子。交给 OA 之前先规整 `order`：去掉不在的、去重，没列进去的按编号补在后面。这样不在的编号不会把后面的元素挤出顺序。
 - **整份文字的格式**（Markdown、网页）共用 `formats/text-file.mjs`：读字节、BOM、大小上限（Markdown 2 MB，网页 8 MB）、合并、存差异、按行的附注和比较、锚在一段文字上的批注。`formats/markdown.mjs`、`formats/html.mjs` 各自只写标题怎么认、锚比一段文字更细的部分和说法。
 - **网页适配器** `formats/html.mjs`：批注锚在元素上，或里面的几个字上（跟法同文档，`text/drift.mjs`），认元素的在 `lib/html/`（`page.mjs` 解析、给元素编号，`anchor.mjs` 建锚和认回来，`say.mjs` 说它叫什么，`stamp.mjs` 给给出去的那一份加编号，`beside.mjs` 读网页旁边的文件，`patch.mjs` 算两份网页之间能就地换的几处，`folds.mjs` 说哪几段不用给助手看，`why.mjs` 把框里答的「样子由谁决定」对回源码第几行、写成话，`look.mjs` 是那几句话的上限），见 [module-api.md](module-api.md) 第 10 节「网页的批注锚」。解析器是打包好的 parse5（第 8 节）。`page` 说整个文件就是网页，模块据此给隔离框内容（`pages.mjs`）。没有 `home`、`kit`：视图侧的打开方式还没登记。
-- **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`board@1` 只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
+- **版本**：`history.mjs` 不认识白板。`readHistory` 按文件登记的路径（`meta.json` 的 `path`）经 `formatOf` 找到适配器，放在 `history.format`；重放（`stateAt`、`compactStateAt`，缓冲层载入比对、崩溃恢复、恢复旧版本都用它们）和快照的校验问 `isPath`、`isPersisted`，列表条目的摘要问 `summarize`。`tools.mjs` 里 `artifact@1` 的 `version`、`compare` 经 `history.format` 的 `versionForAgent`、`compareForAgent`，`restore` 的文案取 `labels.file`；`artifact@1` 的读、写、看现在只收白板，别的格式的文件报 `not_board`（先按扩展名拒绝，不登记、不载入）。
 - **加一种格式**：写一个实现上表的适配器，加进 `FORMATS`；要给助手自己的读写工具，再加一个协议。缓冲层、`ops.jsonl`、批注、版本的存储不用改。视图侧加一份格式说明（`view/host/formats/`，成员见它的 `index.mjs` 文件头）和一个编辑器，外壳不用改。下面这些地方现在还只认白板：
 
 | 地方 | 现在只认白板的部分 |
@@ -149,13 +149,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 
 | 协议 | 管什么 | 记录（`target` 省略时用它） | 会话里的工具 |
 | --- | --- | --- | --- |
-| `coda-artifacts/board@1` | 白板读写 `read`、`write`，读的流 `image`（取图片原图） | 「白板」（`key: 'boards'`） | `coda-artifacts_board_*`，3 个 |
-| `coda-artifacts/artifact@1` | 批注 `threads`、`thread`、`reply`、`resolve`；版本 `versions`、`version`、`compare`、`restore`；给人调的方案 `propose`；焦点 `focus`（问人看着哪、选着什么）、`point`（在人的画面上指几处）。与格式无关，以后的格式也用它 | 「批注与版本」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，11 个 |
+| `coda-artifacts/artifact@1` | 读、写、看 `read`、`write`、流 `look`（现在只收白板）；批注 `threads`、`reply`、`resolve`；版本 `versions`、`compare`、`restore`；给人调的方案 `propose`；焦点 `focus`（问人看着哪、选着什么）、`point`（在人的画面上指几处）。批注和版本与格式无关 | 「Artifacts」（`key: 'artifacts'`） | `coda-artifacts_artifact_*`，12 个 |
 | `coda-artifacts/text@1` | `.md`、`.html`、`.htm` 读写 `read`、`write` | 「文档」（`key: 'texts'`） | `coda-artifacts_text_*`，2 个 |
 
 - **记录**：每个开放给会话的协议都要有资源声明（`resource`）和恰好一条记录，模块激活时经适配层登记（`host.tools.records`，Coda 实现里是 `coda.replace`）。会话不写 `target` 时，Coda 在这个协议里取本机这个插件持有的那一条，所以几个协议各用各的。
 - **会话的身份**：适配层从 `ctx.caller.parent`（`coda/thread@1`）取出调用的会话，作为处理函数的 `call.session` 交给内核；内核按它的工作目录核对文件，没有就报 `no_session`。
-- 几个协议共用整个插件的**会话工具预算**。16 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
+- 几个协议共用整个插件的**会话工具预算**。14 个工具直接写明中文用法和关键参数，完整示例见 `plugin/skills/` 下的技能。宿主会补充 `target` 等字段，项目用 `coda plugin check plugin` 按实际宿主计量，契约测试只核对工具、参数和读写属性。
 - **知会**：发给会话的批注和请求文字里写着用哪个工具回复（`comments.mjs` 的 `deliveryText`、`askText`）；锚点、怎么改文件和文件的叫法来自文件的格式适配器（`describeAnchor`、`editHint`、`labels.file`）。`test/skill.test.mjs` 从清单推出工具名，核对技能和知会里提到的都存在、每个工具都有技能讲到。
 
 ## 4. 状态目录与持久化
@@ -178,6 +177,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `removing/<编号>-<随机>/` | 没提交就归档的文件，满了日子要清掉的记录，先挪到这里再删（[module-api.md](module-api.md) 第 19 节） | 整个目录改名挪过来 |
 | `last/<散列>.json` | 每个会话上次打开的文件，只记一个，不分格式：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
 | `live.json` | 参数文件接画面：点过头的（文件编号、端口）、在等点头的、正接着哪一个（[module-api.md](module-api.md) 第 18 节） | 原子写 |
+| `renamed.json` | 0.2.10 改工具名之前就读过文件、还没收到过「旧名 → 新名」那一行的会话（[module-api.md](module-api.md) 第 10 节）；0.2.12 删 | 原子写；读不了就重新记 |
 | `diagnostics/` | 视图诊断结果 | |
 
 - **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。改了文字的行可以另带 `s`（写的人确切换了哪几处）。`actor` 是 `person`、`agent` 或 `external`。
@@ -237,12 +237,12 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 好处：文件自包含，能进 git，在别处（OA、别的机器）打开不缺图。
   - 代价：OA 在没有上传能力时把贴进来的图片压到 70 KB 以内（细节见 [issue 草稿 6](coda-issues/6-plugin-view-workers-and-secure-context.md) 的补充）；文件随图片变大。
 - **历史不重复存图**：`ops.jsonl` 和快照里的大字符串进 blobs，按内容哈希只存一份（第 4 节）。
-- **agent 只看摘要**：工具交回的元素内容里，图片元素（`type: "image"`）的 data URL 换成 `{ mime, bytes, sha256 }`。原图经读的流 `image` 取，会话把应答体写进自己临时目录的 `tool-results/`，交回路径。把摘要当 `src` 写回的以 `invalid` 拒绝。
+- **agent 只看摘要**：工具交回的元素内容里，图片元素（`type: "image"`）的 data URL 换成 `{ mime, bytes, sha256 }`。原图经读的流 `look` 取，会话把应答体写进自己临时目录的 `tool-results/`，交回路径。把摘要当 `src` 写回的以 `invalid` 拒绝。
 - **以后若改成外置资源**，要改：
   - 视图：能力里给编辑器一个 assets（上传、取回）实现，经新的服务存进状态目录或工作目录；
   - 格式适配器：白板的 `src` 改成资源引用，`parse`、`serialize`、`validate` 跟着改；
   - 文件自包含没了：要定资源跟着文件走的办法（旁边的目录，或 git 里怎么放）；
-  - 流 `image` 和摘要改成按资源取；
+  - 流 `look` 和摘要改成按资源取；
   - blobs 只剩给别的大字段用。
 
 ## 6. 跨插件怎么耦合
