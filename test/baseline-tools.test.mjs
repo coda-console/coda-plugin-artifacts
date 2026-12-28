@@ -53,6 +53,13 @@ test('board@1 write：成功（改、新建、删）、冲突（写的和读到�
   }, env.exact);
 });
 
+test('board@1 write：读过以后别人改过回 stale，整批不写，附改动告知', async (t) => {
+  const env = await baselineEnv(t);
+  const e3 = await hashOf(env, 'e3');
+  await env.buffer.write(env.id, [update('elements/e4', { text: '人接着改的' })], { actor: 'person', session: 's1' });
+  await golden.check('board.write.stale', await env.call('write', { file: FILE, writes: [update('elements/e3', { text: '照旧的依据改' }, e3)] }), env.exact);
+});
+
 test('board@1 流 image：取图片元素的原图（状态、类型、长度、字节）；不是图片、没有这个元素、没有内嵌图片时报错', async (t) => {
   const env = await baselineEnv(t);
   await env.call('write', { file: FILE, writes: [{ op: 'set', path: 'elements/n1', data: { type: 'image', x: 0, y: 0, w: 10, h: 10, src: PNG }, ifMatch: null }] });
@@ -116,6 +123,7 @@ test('artifact@1 批注：threads（open、resolved、all）、thread 全文、r
   const exact = { ...env.exact, ...ids };
   await golden.check('artifact.threads.open', await env.call('threads', { file: FILE }), exact);
   await golden.check('artifact.thread', await env.call('thread', { file: FILE, thread: first.id }), exact);
+  await golden.check('artifact.thread.round', await env.call('thread', { file: FILE, thread: `${first.id}#1` }), exact);
   await golden.check('artifact.reply', await env.call('reply', { file: FILE, thread: first.id, text: '改好了，颜色和边框都加上了' }), exact);
   await golden.check('artifact.resolve', await env.call('resolve', { file: FILE, thread: first.id }), exact);
   await golden.check('artifact.threads.resolved', await env.call('threads', { file: FILE, status: 'resolved' }), exact);
