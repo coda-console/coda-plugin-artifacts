@@ -1,4 +1,4 @@
-// 人在图片上的动作（plugin/lib/image/acts.mjs）：经真的路由、缓冲层、适配器走，撤销和重做也在这上面过一遍。IMAGE_STEPS_SEEDS=从-到 换一段种子跑。
+// 人在图片上的动作（plugin/lib/image/acts.mjs）：经真的路由、缓冲层、适配器走，撤销和重做也在这上面过一遍。IMAGE_STEPS_SEEDS=从-到 换一段种子跑；几千颗用 scripts/steps-many.mjs。
 import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import test from 'node:test';
@@ -10,7 +10,7 @@ import { layersOf } from '../plugin/lib/image/doc.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { fixture, pngOf } from './support/image-files.mjs';
-import { imageMoves, imageWorld, round } from './support/steps-rounds.mjs';
+import { everyKind, imageMoves, imageWorld, round } from './support/steps-rounds.mjs';
 import { random } from './support/random.mjs';
 
 const TEXT = { t: '周末', size: 20, weight: 500, color: '#ffffff', align: 'left', line: 1.3 };
@@ -204,7 +204,4 @@ for (let seed = from; seed <= to; seed += 1) {
     for (const [name, count] of Object.entries(await round(seed, imageWorld(env, more), imageMoves(pictures)))) total[name] = (total[name] ?? 0) + count;
   });
 }
-test('随机撤销（图片）：每一样都碰到了', (t) => {
-  t.diagnostic(JSON.stringify(total));
-  for (const name of ['undo', 'redo', 'partial', 'passed', 'again', 'kinds']) assert.ok(total[name] > 0, `一次都没有：${name}`);
-});
+test('随机撤销（图片）：每一样都碰到了', (t) => everyKind(t, total, ['undo', 'redo', 'partial', 'passed', 'again', 'kinds']));
