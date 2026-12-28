@@ -18,6 +18,7 @@ import { headOf } from '../plugin/lib/image/head.mjs';
 import { matterFor } from '../plugin/lib/matter.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { picture, png } from '../test/support/image-fake.mjs';
+import { P3, SRGB, convert } from '../plugin/lib/image/icc.mjs';
 import { exifOf, look as decode, webpOf, withParts } from '../test/support/image-files.mjs';
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
@@ -94,6 +95,41 @@ async function sips(bytes, to, ...how) {
 let sipped = 0;
 const heicOf = (bytes) => sips(bytes, '.heic', '-s', 'format', 'heic');
 const p3Of = (bytes) => sips(bytes, '.png', '-m', '/System/Library/ColorSync/Profiles/Display P3.icc');
+const adobeOf = (bytes) => sips(bytes, '.png', '-m', '/System/Library/ColorSync/Profiles/AdobeRGB1998.icc');
+/** 系统把它换成 sRGB 是什么样：转正以后的 { w, h, at(x, y) }。 */
+async function srgbOf(bytes) {
+  const { decodePng } = await import('../vendor/open-artifacts/packages/image-editor/src/png.ts');
+  const { w, h, data } = await decodePng(await sips(bytes, '.png', '--matchTo', '/System/Library/ColorSync/Profiles/sRGB Profile.icc', '-s', 'format', 'png'));
+  const { turn } = headOf(bytes);
+  if (![1, 6].includes(turn)) throw new Error(`这种方向没写：${turn}`);
+  const pick = turn === 6 ? (x, y) => (h - 1 - x) * w + y : (x, y) => y * w + x;
+  return { ...(turn === 6 ? { w: h, h: w } : { w, h }), at: (x, y) => data.subarray(pick(x, y) * 4, pick(x, y) * 4 + 3) };
+}
+/** 一张色块图：四十八块，都不怎么艳，换成 sRGB 也装得下。 */
+function patches() {
+  const [w, h] = [1200, 900], data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+    const n = Math.floor(y / 150) * 8 + Math.floor(x / 150);
+    data.set([60 + ((n * 53) % 140), 60 + ((n * 29) % 140), 60 + ((n * 97) % 140), 255], (y * w + x) * 4);
+  }
+  return { w, h, data };
+}
+/** 一块的平均色，和里面的数散得多开。边可以不在整点上：只盖着一点的一部分，就只算那一部分。 */
+function meanOf(at, x0, y0, x1, y1) {
+  const [sum, square] = [[0, 0, 0], [0, 0, 0]], count = (x1 - x0) * (y1 - y0);
+  for (let y = Math.floor(y0); y < y1; y += 1) for (let x = Math.floor(x0); x < x1; x += 1) {
+    const share = (Math.min(x + 1, x1) - Math.max(x, x0)) * (Math.min(y + 1, y1) - Math.max(y, y0));
+    at(x, y).forEach((v, c) => { sum[c] += v * share; square[c] += v * v * share; });
+  }
+  return { mean: sum.map((v) => v / count), spread: Math.max(...square.map((v, c) => Math.sqrt(Math.max(0, v / count - (sum[c] / count) ** 2)))) };
+}
+/** 截一张，数照截图自己的色彩配置换成 sRGB；`k` 是截图的几点合页面一点。 */
+async function screenNow() {
+  const { decodePng } = await import('../vendor/open-artifacts/packages/image-editor/src/png.ts');
+  const bytes = await page.shot(), { profile } = headOf(bytes), { w, h, data } = await decodePng(bytes);
+  const out = convert(data, profile, SRGB);
+  return { w, h, k: w / width, profile: profile.name, at: (x, y) => out.subarray((y * w + x) * 4, (y * w + x) * 4 + 3) };
+}
 const jpgOf = (bytes, quality = 92) => sips(bytes, '.jpg', '-s', 'format', 'jpeg', '-s', 'formatOptions', String(quality));
 /** 一个圆角小标，四角透明。 */
 const LOGO = (() => {
@@ -1374,6 +1410,59 @@ const STEPS = [
       assert.deepEqual([again.turn, again.space, again.w, again.h, again.icc.equals(first.icc)], [6, 'p3', h, w, true]);
       assert.ok(now.same(old, spot) && now.same(old, [900, 200]), '没碰的地方变了');
       await shot('竖着拍的');
+    },
+  },
+  {
+    id: 'color', title: '带 Adobe RGB 这类配置的图：屏幕上和系统自己换出来的一样，图层的小图也是；存的、量的还是文件自己的数',
+    async run() {
+      const own = option('photo') && headOf(PHOTO).space === 'other';
+      const name = `相机的${own ? EXT : '.png'}`, bytes = own ? PHOTO : await adobeOf(png(patches()));
+      await writeFile(at(name), bytes);
+      assert.equal(headOf(bytes).space, 'other');
+      await visit(name);
+      await run('document.fonts.ready.then(() => null)');
+      // 先验尺子：页面上直接写的两块 CSS 颜色，截图里读出来得是它。
+      await run(`(() => { for (const [i, color] of ['rgb(200 100 50)', 'color(display-p3 0.5 0.62 0.35)'].entries()) { const box = document.createElement('div'); box.className = 'ruler'; box.style.cssText = \`position:fixed;z-index:99999;left:\${100 + i * 60}px;top:300px;width:50px;height:50px;background:\${color}\`; document.body.append(box); } return null; })()`);
+      await sleep(200);
+      const ruler = await screenNow();
+      const cssOf = (i) => meanOf(ruler.at, ...[110 + i * 60, 310, 140 + i * 60, 340].map((v) => Math.round(v * ruler.k))).mean;
+      const p3 = [...convert(Uint8ClampedArray.of(...[0.5, 0.62, 0.35].map((v) => Math.round(v * 255)), 255), P3, SRGB).subarray(0, 3)];
+      [[200, 100, 50], p3].forEach((wanted, i) => assert.ok(cssOf(i).every((v, c) => Math.abs(v - wanted[c]) <= 1.5), `尺子不准：第 ${i + 1} 块读出 ${cssOf(i)}，该是 ${wanted}`));
+      await run("(document.querySelectorAll('.ruler').forEach((one) => one.remove()), null)");
+      await sleep(100);
+
+      const wanted = await srgbOf(bytes), seen = await screenNow();
+      await writeFile(join(SHOTS, '颜色.png'), await page.shot());
+      // 一半挑平的（里面的数差不多），一半挑艳的，颜色尽量各不一样；sRGB 装不下的、图被压着的地方不挑。
+      const { zoom } = await run(`${DESK}.camera.get()`), side = Math.round(Math.max(Math.min(wanted.w, wanted.h) / 28, 16 / zoom)), found = []; // 屏幕上至少 16 点见方：再小，缩放时边上混进来的就占得多了
+      for (let y = side; y + side * 2 < wanted.h; y += side) for (let x = side; x + side * 2 < wanted.w; x += side) {
+        const { mean, spread } = meanOf(wanted.at, x, y, x + side, y + side);
+        if (mean.every((v) => v > 6 && v < 249)) found.push({ x, y, mean, spread });
+      }
+      const spots = [];
+      const vivid = ({ mean }) => Math.max(...mean) - Math.min(...mean), flat = [...found].sort((a, b) => a.spread - b.spread), bright = [...found].sort((a, b) => vivid(b) - vivid(a));
+      for (const one of flat.slice(0, 120).flatMap((one, i) => (bright[i] ? [one, bright[i]] : [one]))) {
+        const [l, t] = await onPage([one.x, one.y]), [r, b] = await onPage([one.x + side, one.y + side]);
+        if (spots.length >= 12 || spots.some(({ mean }) => Math.hypot(...mean.map((v, c) => v - one.mean[c])) < 24)) continue;
+        if (!(await run(`[[${l}, ${t}], [${r}, ${b}]].every(([x, y]) => document.elementFromPoint(x, y)?.closest('.im-stage'))`))) continue;
+        // 截图上取整点，再倒回图上是哪一块：两边量的是同一片。
+        const cut = [l, t, r, b].map((v) => Math.round(v * seen.k)), scale = side / (r - l);
+        const back = cut.map((v, i) => (i % 2 ? one.y + (v / seen.k - t) * scale : one.x + (v / seen.k - l) * scale));
+        spots.push({ ...one, mean: meanOf(wanted.at, ...back).mean, got: meanOf(seen.at, ...cut).mean });
+      }
+      assert.ok(spots.length >= 6, `只挑出 ${spots.length} 处`);
+      const off = spots.map(({ mean, got }) => Math.max(...mean.map((v, c) => Math.abs(v - got[c]))));
+      const list = spots.map(({ x, y, mean, got }, i) => `(${x},${y}) 该是 ${mean.map((v) => v.toFixed(1))} 画的 ${got.map((v) => v.toFixed(1))} 差 ${off[i].toFixed(1)}`);
+      assert.ok(Math.max(...off) <= 2, `有几处差过 2：\n${list.join('\n')}`);
+      // 图层里照片的小图：中间一块正方的，平均色也得对。
+      if (!(await has('.im-layers'))) await bar('layers');
+      await until('小图画好了', () => has('.im-row[data-layer-id="photo"] .im-thumb canvas'));
+      const thumb = await run(`(() => { const node = document.querySelector('.im-row[data-layer-id="photo"] .im-thumb canvas'), { data } = node.getContext('2d').getImageData(0, 0, node.width, node.height); return [0, 1, 2].map((c) => data.reduce((sum, v, i) => sum + (i % 4 === c ? v : 0), 0) / (data.length / 4)); })()`);
+      const n = await run(`${DESK}.pieces.coarse()`), [cw, ch] = [Math.ceil(wanted.w / n), Math.ceil(wanted.h / n)], box = Math.floor(Math.min(cw, ch) / 72) * 72;
+      const [left, top] = [(cw - box) >> 1, Math.round((ch - box) * 0.42)].map((v) => v * n), whole = meanOf(wanted.at, left, top, Math.min(wanted.w, left + box * n), Math.min(wanted.h, top + box * n)).mean;
+      assert.ok(thumb.every((v, c) => Math.abs(v - whole[c]) <= 3), `小图平均 ${thumb.map((v) => v.toFixed(1))}，该是 ${whole.map((v) => v.toFixed(1))}`);
+      await shot('颜色-图层');
+      return `小图平均差 ${Math.max(...thumb.map((v, c) => Math.abs(v - whole[c]))).toFixed(1)}；截图是 ${seen.profile} 的，画布是 ${await run("document.querySelector('.im-canvas').getContext('2d').getContextAttributes().colorSpace")}；${spots.length} 处最多差 ${Math.max(...off).toFixed(1)}${option('photo') ? `\n    ${list.join('\n    ')}` : ''}`;
     },
   },
   {

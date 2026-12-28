@@ -2695,13 +2695,16 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, slot? }` | 写好的字：编号、大小、离对齐点多远、`missing` |
-| 同上 | `{ do: 'scale', n, px, size, slot? }` | 缩好、换好色彩的小图 |
+| `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, src?, slot? }` | 写好的字：编号、大小、离对齐点多远、`missing` |
+| 同上 | `{ do: 'scale', n, px, size, src?, slot? }` | 缩好、换好色彩的小图 |
 | 同上 | `{ do: 'tiles', n, src, tiles: [[列, 行]], slot? }` | 原图切的块，一块 1024，一次最多 64 块 |
+| 同上 | `{ do: 'screen', src, to: 'srgb' 或 'display-p3' }` | `{ tables: { light, m, back } }`：把那张图的数换成屏幕认得的要查的表；色彩配置认不得的是 `{ tables: null }`，照 sRGB 显示 |
 | `POST /files/<编号>/save-as` | `{ session }` | `{ path, w, h }`：现在的样子另存成 PNG，叫「原名 2」，有了就 3，不盖已有的 |
 | `GET /fonts/index.css`、`/fonts/files/<名字>.woff2` | | 改图上的字用的字体，和后台画字的同一套 |
 
 - 字节照编号从第 21 节的 `GET …/matter/<编号>` 取。`n` 是缩到几分之一：1、2、4、8。
+- `src` 是照哪张底图的色彩算：现在这张，或这份文件留着的一张旧图；字和小图不给就照现在这张。
+- 算出来的字节都是文件自己的数，页面合成也用它，只在画到屏幕那一下换：`light` 是三张 256 项的「数 → 光」，`m` 是三乘三的九个数，`back` 是「光 → 数」，照开方以后的光摆。
 - 同一个 `slot` 只做最新的一份，被顶掉的回 `unavailable`；请求断了就不做了，同一件还有别处在等的接着做。
 - 只能看、`saveAs` 又是 `false` 的，`save-as` 回 `read_only`。
 

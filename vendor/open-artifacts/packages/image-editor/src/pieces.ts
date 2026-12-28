@@ -5,9 +5,11 @@
  * - 分四档：每边缩 1、2、4、8 倍。最粗的一档整张都要，一直留着：细的没到之前先看它。
  * - 一档一次只问一趟，每趟几块，回来了再照那时最想要的问：画面挪得快，早先想要的多半不用了。
  * - 字的光晕合成时现算（`scene`），这里要的字都不带；光晕的颜色照这张图的色彩空间换过，跟字一起要来，换了颜色、新的没到之前不带。
+ * - 色彩配置既不是 sRGB 也不是 P3 的图，换给屏幕看要查的表也从这里要：没到之前什么都不画，免得先偏色再变回来；要不到就照 sRGB。
  * - 字和小图换了样，新的没到之前先用手上那份，大小不一样就照比例缩；换了档也先拿别档的缩一下。
  */
-import type { LayersCapability, MadeOne, PictureLayer, PixelBlock } from '@openartifactsai/runtime';
+import type { LayersCapability, MadeOne, PictureCanvas, PictureLayer, PixelBlock, ScreenTables } from '@openartifactsai/runtime';
+import { type Color, colorOf, known, widest } from './color.ts';
 import { decodePng, inflate } from './png.ts';
 
 export type Layer = PictureLayer & { id: string };
@@ -24,7 +26,9 @@ export interface Pieces {
   /** 哪一档算最粗：整张缩到一两块就装得下。 */
   coarse(): number;
   /** 换了一张底图。 */
-  picture(canvas: { src: string; w: number; h: number }): void;
+  picture(canvas: Pick<PictureCanvas, 'src' | 'w' | 'h' | 'space'>): void;
+  /** 这张图的数怎么给屏幕看；`undefined`：还没到。 */
+  color(): Color | undefined;
   /** 这一档想要这几块，最要紧的在前。 */
   want(n: number, tiles: Tile[]): void;
   has(n: number, tile: Tile): boolean;
@@ -43,8 +47,8 @@ export interface PiecesHost {
   layers: LayersCapability;
   /** 同时留在内存里的原图块最多多少点。 */
   budget: number;
-  /** 哪一档到了一块：原图的，或字、小图的。 */
-  arrived(n: number): void;
+  /** 到了一样：哪一档的原图、字或小图，或者颜色。 */
+  arrived(): void;
   /** 取不到、也不用再试了。 */
   failed(message: string): void;
 }
@@ -86,11 +90,12 @@ function rescale({ w, h, at, data, glow }: PixelBlock, k: number): PixelBlock {
 export function createPieces({ layers, budget, arrived, failed }: PiecesHost): Pieces {
   const halt = new AbortController();
   const { signal } = halt;
-  let picture = { src: '', w: 0, h: 0 };
+  let picture: { src: string; space: PictureCanvas['space'] } = { src: '', space: 'srgb' };
   let coarse = 1;
   /** 档 → 块。先取用的在前，丢的时候从头丢。 */
   let tiles = new Map<number, Map<string, PixelBlock>>();
   let wanted = new Map<number, Tile[]>();
+  const colors = new Map<string, Color>(); // 原图 → 问来的
   const lanes = new Set<string>();
   const waits = new Map<string, number>();
   const refused = new Set<string>();
@@ -112,6 +117,32 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   /** 等一等再要的；别的说一声就不要了。 */
   const passing = (error: unknown): boolean => ['unavailable', 'conflict'].includes((error as { code?: string }).code ?? '');
 
+  /* ---- 颜色 ---- */
+
+  const colorNow = (): Color | undefined => known(picture) ?? colors.get(picture.src);
+  async function fetchColor(): Promise<void> {
+    const { src } = picture;
+    const lane = `color-${src}`;
+    if (colorNow() || lanes.has(lane) || signal.aborted) return;
+    lanes.add(lane);
+    const to = widest();
+    let tables: ScreenTables | null = null;
+    try {
+      ({ tables } = await layers.made({ do: 'screen', src, to }, { signal }) as { tables: ScreenTables | null });
+    } catch (error) {
+      if (signal.aborted) return;
+      if (passing(error)) { // 这会儿已经在看别的图就算了，换回来会再问
+        lanes.delete(lane);
+        if (src === picture.src) again(lane, () => void fetchColor());
+        return;
+      }
+    }
+    lanes.delete(lane);
+    waits.delete(lane);
+    colors.set(src, colorOf(tables, to));
+    if (src === picture.src) arrived();
+  }
+
   /* ---- 原图 ---- */
 
   const missing = (n: number): Tile[] => (wanted.get(n) ?? []).filter((tile) => !tiles.get(n)?.has(tileKey(tile)) && !refused.has(`${n} ${tileKey(tile)}`));
@@ -129,7 +160,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
         if (!tiles.has(n)) tiles.set(n, new Map());
         tiles.get(n)!.set(tileKey(tile), { w, h, at: [tile[0] * TILE, tile[1] * TILE], data });
         trim();
-        arrived(n);
+        arrived();
       }));
       waits.delete(lane);
     } catch (error) {
@@ -167,7 +198,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
 
   /* ---- 字、小图 ---- */
 
-  const keyOf = (layer: Layer): string => JSON.stringify(isText(layer) ? [layer.text, lightOf(layer)] : [layer.px, layer.size]);
+  // 照底下那张图的色彩算出来的：sRGB 的都一样，别的换了图就得重来。
+  const keyOf = (layer: Layer): string => JSON.stringify([picture.space === 'srgb' ? null : picture.src, ...(isText(layer) ? [layer.text, lightOf(layer)] : [layer.px, layer.size])]);
   async function fetchLayer(n: number, id: string): Promise<void> {
     const lane = `${id}-${n}`;
     const layer = asking.get(lane);
@@ -178,10 +210,11 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       return;
     }
     lanes.add(lane);
+    const { src } = picture;
     const slot = `${layers.page}-${lane}`;
     let retry = false;
     try {
-      const made = await layers.made(isText(layer) ? { do: 'text', n, slot, text: layer.text!, glow: layer.glow ?? null } : { do: 'scale', n, slot, px: layer.px!, size: layer.size! }, { signal }) as MadeOne;
+      const made = await layers.made(isText(layer) ? { do: 'text', n, slot, src, text: layer.text!, glow: layer.glow ?? null } : { do: 'scale', n, slot, src, px: layer.px!, size: layer.size! }, { signal }) as MadeOne;
       const block: PixelBlock = { w: made.w, h: made.h, at: made.at ?? [0, 0], data: await inflate(await layers.bytes(made.key, { signal })), ...(made.glow ? { glow: made.glow } : {}) };
       if (!own.has(id)) own.set(id, new Map());
       const mine = own.get(id)!;
@@ -190,7 +223,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       if (now && keyOf(now) === key) for (const one of [...mine.values()]) if (one.key !== key) mine.delete(one.n);
       mine.set(n, { n, key, block, ink: inkOf(block), size: sizeOf(layer), light: lightOf(layer) });
       waits.delete(lane);
-      arrived(n);
+      arrived();
     } catch (error) {
       if (signal.aborted) return;
       retry = passing(error);
@@ -236,12 +269,14 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     coarse: () => coarse,
     picture(canvas) {
       if (canvas.src === picture.src) return;
-      picture = { src: canvas.src, w: canvas.w, h: canvas.h };
+      picture = { src: canvas.src, space: canvas.space };
+      void fetchColor();
       coarse = LEVELS.find((n) => Math.ceil(canvas.w / n) <= TILE && Math.ceil(canvas.h / n) <= TILE) ?? 8;
       tiles = new Map();
       wanted = new Map();
       refused.clear();
     },
+    color: colorNow,
     want(n, list) {
       wanted.set(n, list);
       const level = tiles.get(n);

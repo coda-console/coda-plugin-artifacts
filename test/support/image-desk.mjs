@@ -56,6 +56,8 @@ export async function imageWorld(t, files, fakes = fakeImages) {
 
 /* ---- 假画布 ---- */
 
+/** `wide`：这个浏览器的画布开得成 Display P3。 */
+export const screen = { wide: true };
 /** 只会贴图和清空，点对点地贴；一张图上的格子不重叠，所以照抄就是盖上去。 */
 function fakeCanvas(clientWidth = 0, clientHeight = 0) {
   let [w, h, data] = [0, 0, new Uint8ClampedArray(0)];
@@ -67,9 +69,13 @@ function fakeCanvas(clientWidth = 0, clientHeight = 0) {
     get height() { return h; }, set height(next) { h = next; clear(); },
     get data() { return data; },
     cloneNode: () => fakeCanvas(clientWidth, clientHeight), replaceWith(next) { canvas.now = next; },
-    getContext: () => ({
+    getContext: (_, { colorSpace = 'srgb' } = {}) => ((canvas.space ??= screen.wide ? colorSpace : 'srgb'), {
+      getContextAttributes: () => ({ colorSpace: canvas.space }),
       clearRect: clear,
-      putImageData(image) { data.set(image.data); },
+      putImageData(image) {
+        assert.equal(image.colorSpace, canvas.space, '贴的数和画布是两种颜色');
+        data.set(image.data);
+      },
       drawImage(from, ...at) {
         const [sx, sy, sw, sh, l, t, W, H] = at.length === 8 ? at : [0, 0, from.width, from.height, ...at];
         for (let y = Math.max(0, t); y < Math.min(h, t + H); y += 1) for (let x = Math.max(0, l); x < Math.min(w, l + W); x += 1) {
@@ -81,7 +87,9 @@ function fakeCanvas(clientWidth = 0, clientHeight = 0) {
   };
   return canvas;
 }
-globalThis.ImageData ??= class { constructor(data, width, height) { Object.assign(this, { data, width, height }); } };
+const latest = (canvas) => (canvas.now ? latest(canvas.now) : canvas);
+globalThis.ImageData ??= class { constructor(data, width, height, { colorSpace = 'srgb' } = {}) { Object.assign(this, { data, width, height, colorSpace }); } };
+globalThis.document ??= { createElement: () => fakeCanvas() };
 globalThis.requestAnimationFrame ??= (run) => setImmediate(run);
 globalThis.cancelAnimationFrame ??= (id) => globalThis.clearImmediate(id);
 
@@ -108,7 +116,9 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
     async settled() {
       for (const end = Date.now() + 20_000; !stage.settled(); await new Promise(setImmediate)) assert.ok(Date.now() < end, '画面一直没画完');
     },
-    pixels: () => Buffer.from((canvas.now ?? canvas).data),
+    pixels: () => Buffer.from(latest(canvas).data),
+    /** 屏幕上那张画布开的是哪一种颜色。 */
+    space: () => latest(canvas).space,
     stop() {
       desk.stop();
       stage.stop();

@@ -6,7 +6,7 @@
  *   整份文档照档缩了再合成（`scene`）；不缩的那一档和写进文件的一模一样。
  * - 格：256 见方。一格要的原图没到齐就先不画，用粗一档（或已经有的细一档）的那一片垫着，每格只从一处取，半透明的不会叠出两层。
  * - 内容、像素变了：比前后两份合成单子（{@link changedAt}），只重算动了的格；旧的照画，这一批都算好了一起换，不会一半新一半旧。手按着时隔点算，松手补成整的。
- * - 颜色：照文件自己的数贴上去。`p3` 的画布开成 display-p3；`other` 现在按普通颜色贴。合成的结果不从画布读回来。
+ * - 颜色：合成照文件自己的数，贴上去那一下才换成屏幕认得的（color.ts）；一格算好就换好，所以只换动了的那几格。怎么换还没问到就先不画。合成的结果不从画布读回来。
  */
 import type { LayersCode, PictureCanvas, PictureDocs, PictureScene } from '@openartifactsai/runtime';
 import type { Camera } from './camera.ts';
@@ -122,8 +122,9 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     if (!level.has(key)) level.set(key, { image: null, next: null, stale: true, rough: false, used: 0 });
     return level.get(key)!;
   };
-  /** 一格要的原图到了没有。原图藏着的不用等。 */
+  /** 一格要的到了没有：怎么换颜色，和原图。原图藏着的不用等。 */
   const fed = (n: number, x: number, y: number): boolean => {
+    if (!pieces.color()) return false;
     const tile: Tile = [Math.floor((x * CELL) / TILE), Math.floor((y * CELL) / TILE)];
     return pieces.has(n, tile) || Boolean((docs!.get('layers/photo') as { hidden?: true } | undefined)?.hidden);
   };
@@ -154,12 +155,13 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     const [cols, rows] = [Math.ceil(w / step), Math.ceil(h / step)];
     const [scene, get] = sceneAt(n);
     const began = performance.now();
-    const pixels = core.render(scene, get, x * CELL, y * CELL, cols, rows, step);
+    const color = pieces.color()!;
+    const pixels = color.paint(core.render(scene, get, x * CELL, y * CELL, cols, rows, step));
     cost = cost * 0.7 + (performance.now() - began) * step * step * 0.3;
     const image = canvas.ownerDocument.createElement('canvas');
     image.width = cols;
     image.height = rows;
-    image.getContext('2d', { colorSpace: space })!.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, cols, rows, { colorSpace: space }), 0, 0);
+    image.getContext('2d', { colorSpace: color.space })!.putImageData(new ImageData(pixels, cols, rows, { colorSpace: color.space }), 0, 0);
     cell.stale = false;
     cell.rough = step > 1;
     if (cell.image) cell.next = image;
@@ -302,6 +304,19 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     }
     soon();
   }
+  /** 照这张图的颜色开画布。开的时候定了就改不了：换颜色就换一张。还不知道的先不动，知道了再叫一次。 */
+  function open(): void {
+    const wanted = pieces.color()?.space ?? space;
+    if (brush && wanted === space) return;
+    space = wanted;
+    if (brush) {
+      const fresh = canvas.cloneNode(false) as HTMLCanvasElement;
+      canvas.replaceWith(fresh);
+      canvas = fresh;
+    }
+    brush = canvas.getContext('2d', { colorSpace: space });
+    resize();
+  }
   const offCamera = camera.subscribe(soon);
 
   return {
@@ -322,17 +337,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
         scenes.clear();
         parts.clear();
         pieces.picture(size);
-        const wanted: PredefinedColorSpace = size.space === 'p3' ? 'display-p3' : 'srgb';
-        if (!brush || wanted !== space) {
-          space = wanted;
-          // 开画布时定了就改不了：换颜色就换一张。
-          if (brush) {
-            const fresh = canvas.cloneNode(false) as HTMLCanvasElement;
-            canvas.replaceWith(fresh);
-            canvas = fresh;
-          }
-          brush = canvas.getContext('2d', { colorSpace: space });
-        }
+        open();
         resize();
       } else {
         picture = size;
@@ -342,6 +347,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     },
     arrived() {
       if (!docs) return;
+      open();
       scenes.clear();
       soon();
     },

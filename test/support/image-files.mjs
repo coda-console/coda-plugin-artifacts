@@ -20,6 +20,37 @@ export async function webpOf({ w, h, data }, quality, kind = 'webp') {
   return paper.encode(kind, quality);
 }
 
+/** 自己拼的一份色彩配置：三个基色、一条幂次的曲线。不给就是 Adobe RGB（1998）：基色照它的规格换到 D50，幂次 563/256。 */
+export function iccOf({ red = [0.60974, 0.31111, 0.01947], green = [0.20528, 0.62567, 0.06087], blue = [0.14919, 0.06322, 0.74457], power = 563 / 256, space = 'RGB ', more = [] } = {}) {
+  const xyz = (values) => {
+    const out = Buffer.alloc(20);
+    out.write('XYZ ', 'latin1');
+    values.forEach((v, i) => out.writeInt32BE(Math.round(v * 65536), 8 + i * 4));
+    return out;
+  };
+  const curve = Buffer.alloc(16);
+  curve.write('curv', 'latin1');
+  curve.writeUInt32BE(1, 8);
+  curve.writeUInt16BE(Math.round(power * 256), 12);
+  const tags = [['wtpt', xyz([0.9642, 1, 0.8249])], ['rXYZ', xyz(red)], ['gXYZ', xyz(green)], ['bXYZ', xyz(blue)], ['rTRC', curve], ['gTRC', curve], ['bTRC', curve], ...more];
+  const head = Buffer.alloc(132 + tags.length * 12);
+  head.write('mntr', 12, 'latin1');
+  head.write(space, 16, 'latin1');
+  head.write('XYZ ', 20, 'latin1');
+  head.write('acsp', 36, 'latin1');
+  head.writeUInt32BE(0x02100000, 8);
+  head.writeUInt32BE(tags.length, 128);
+  let at = head.length;
+  tags.forEach(([name, body], i) => {
+    head.write(name, 132 + i * 12, 'latin1');
+    head.writeUInt32BE(at, 136 + i * 12);
+    head.writeUInt32BE(body.length, 140 + i * 12);
+    at += body.length;
+  });
+  head.writeUInt32BE(at, 0);
+  return Buffer.concat([head, ...tags.map(([, body]) => body)]);
+}
+
 export const chunk = (kind, data) => {
   const body = Buffer.concat([Buffer.from(kind, 'latin1'), Buffer.from(data)]), out = Buffer.alloc(body.length + 8);
   out.writeUInt32BE(data.length, 0);

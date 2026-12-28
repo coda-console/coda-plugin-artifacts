@@ -1731,3 +1731,15 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `packages/image-editor/src/desk.ts` | 撤销、重做有几样没动时，说清是谁后来改过、哪几样（`stuck`）；不止一层、不认识的项照模块给的原因说。 |
 | `packages/runtime/src/capabilities.ts` | `LayerReceipt` 的 `undone.skipped` 每条加可选的 `touched`：整层没退成时，别人在上面改过哪几项。 |
 | `packages/editor-kit/src/chrome/mount.ts` | 底中一闪的那句不被手机上展开的 ＋ 盖住：在 ＋ 里按了一样、回的那句挪到它上面。 |
+
+## 2026-12-28：图片的颜色，画到屏幕那一下才换
+
+带 Adobe RGB 这类配置的图，原来把文件里的数当 sRGB 贴上去，看着偏色。现在合成照旧用文件自己的数，和写进文件的一样；贴上画布那一下换成 Display P3，画布不会就换成 sRGB。sRGB、P3 的图不换、不多问。
+
+| 文件 | 改动 |
+| --- | --- |
+| `packages/image-editor/src/color.ts` | 新增：一张图的数怎么给屏幕看。要查的表由模块照文件里的配置算好；认不得的当 sRGB。 |
+| `packages/image-editor/src/pieces.ts` | 表从这里要，没到之前什么都不画。要字、小图时说清照哪张底图的色彩，底图换了就重要。 |
+| `packages/image-editor/src/stage.ts` | 一格算好就换好；画布照换成的那一种开。 |
+| `packages/image-editor/src/thumbs.ts` | 图层的小图走同一条路。P3 的图，小图原来也当 sRGB 贴，一起对了。 |
+| `packages/runtime/src/capabilities.ts` | `made` 多一样 `screen`：换颜色要查的表；`text`、`scale` 带上 `src`。 |
