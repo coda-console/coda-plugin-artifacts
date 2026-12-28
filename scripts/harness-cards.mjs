@@ -1,0 +1,536 @@
+// 「白板放一份文件」的测试台：真的模块（plugin/main.mjs）、真的视图和编辑器、照客户端规矩的假隔离框，照检验白板（test/fixtures/formats/）一步步走。
+//   zsh browser.sh node scripts/harness-cards.mjs [--ios] [--webkit-limits]
+//   --only=打开      只跑名字以它开头的步骤
+//   --all            标着「等……」的步骤也跑（拿来试）
+//   --shots <目录>   打开以后、哪一步没过时各存一张图
+//   --fake           不起模块和编辑器，只拿一张假页面核对认记号的那几个助手（cards-hands.mjs）
+// 退出码：跑了的步骤有一步没过就是 1；标着「等……」没跑的照样列出来。
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { activate, buffer } from '../plugin/main.mjs';
+import { realFolderWatch } from '../test/support/folder-watch.mjs';
+import { kindOf, mockCoda, workspaceOf } from '../test/support/mock-coda.mjs';
+import { toolHands } from './board-hands.mjs';
+import { cardHands } from './cards-hands.mjs';
+import { launch } from './cdp.mjs';
+import { startEmbeds } from './harness-embeds.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
+
+const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
+const FIXTURES = fileURLToPath(new URL('../test/fixtures/formats/', import.meta.url));
+const has = (name) => process.argv.includes(name);
+const IOS = has('--ios');
+const LIMITS = has('--webkit-limits');
+const ALL = has('--all');
+const SHOTS = has('--shots') ? process.argv[process.argv.indexOf('--shots') + 1] : null;
+const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7) ?? '';
+const HOST = LIMITS ? 'coda-harness.test' : '127.0.0.1';
+const SESSION = 'cards';
+// 检验白板放在子文件夹里，名字带中文和空格。
+const DIR = '检验 夹';
+const BOARD = `${DIR}/检验.board.json`;
+// 一块板上同时真跑的文件大卡最多几张。
+const LIVE = IOS ? 2 : 4;
+/** 还跑不了的步骤在等什么。接上以后从这里删掉，那些步骤就算数了。 */
+const WAITING = { 卡: '等第 4、5 笔：大卡里面还没画', 产物: '等编辑器产物重建：选中条上还没有那两颗钮' };
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const q = JSON.stringify;
+async function until(what, probe, ms = 10_000) {
+  let left = ms;
+  for (let last = Date.now(); ;) {
+    const answer = await probe();
+    if (answer) return answer;
+    const now = Date.now();
+    left -= spent(now - last, 50);
+    last = now;
+    if (left <= 0) throw new Error(`没有等到：${what}`);
+    await sleep(50);
+  }
+}
+const browser = () => launch({
+  args: [...(process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader']), `--host-resolver-rules=MAP coda-harness.test 127.0.0.1`],
+  ...(IOS && { scale: 3 }),
+});
+
+/** 一张照接口第 8 节摆的假页面：助手认得出状态、点得到钮、等不到时说得清。 */
+async function fake() {
+  const PAGE = `<!doctype html><meta charset="utf-8"><style>.wb-el{display:inline-block;width:200px;height:120px;margin:8px;border:1px solid}</style>
+<div class="wb-el" data-wb-id="a" data-wb-card="a.md" data-wb-card-state="wait"><button data-wb-card-open>打开</button><div data-wb-card-in></div></div>
+<div class="wb-el" data-wb-id="b" data-wb-card="b.md" data-wb-card-state="none"><span data-wb-card-why>没有这个文件</span></div>
+<div class="wb-el" data-wb-id="c" data-wb-card="c.html" data-wb-card-state="still"><button data-wb-card-run>换它跑</button></div>
+<script>
+window.did = [];
+const [a, , c] = document.querySelectorAll('.wb-el');
+const inside = a.querySelector('[data-wb-card-in]').attachShadow({ mode: 'open' });
+setTimeout(() => { inside.textContent = '开头的记号'; a.dataset.wbCardRev = 'r1'; a.dataset.wbCardState = 'still'; }, 200);
+a.querySelector('button').onclick = () => did.push('open');
+c.querySelector('button').onclick = () => { did.push('run'); c.dataset.wbCardState = 'live'; };
+window.bump = () => setTimeout(() => { a.dataset.wbCardRev = 'r2'; }, 100);
+</script>`;
+  const server = createServer((req, res) => res.writeHead(200, { 'content-type': TYPES['.html'] }).end(PAGE));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const chrome = await browser();
+  try {
+    const tab = await chrome.page(IOS ? { width: 390, height: 844, mobile: true } : { width: 900, height: 600 });
+    await tab.goto(`http://127.0.0.1:${server.address().port}/`);
+    const cards = cardHands({ evaluate: tab.evaluate, until, click: ({ x, y }) => tab.click(x, y) });
+    const first = await cards.state('a', ['still']);
+    assert.deepEqual([first.href, first.rev, first.inside], ['a.md', 'r1', '开头的记号']);
+    assert.equal((await cards.card('b')).why, '没有这个文件');
+    await cards.press('a', 'open');
+    assert.equal((await cards.card('c')).run, '换它跑');
+    await cards.press('c', 'run');
+    await cards.state('c', ['live']);
+    assert.deepEqual(await tab.evaluate('did'), ['open', 'run']);
+    await tab.evaluate('bump()');
+    assert.equal((await cards.changed('a', 'r1')).rev, 'r2');
+    await assert.rejects(cards.state('b', ['live'], 300), /没有等到：b 到 live；现在：a a\.md still；b b\.md none（没有这个文件）；c c\.html live/);
+    assert.deepEqual(tab.problems, []);
+    console.log('✓ 认记号的助手在假页面上都对');
+  } finally {
+    await chrome.close();
+    server.close();
+  }
+}
+
+async function run() {
+  realFolderWatch(); // 跑的是真的模块，盯目录也照真的
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'harness-cards-')));
+  const state = join(root, 'state');
+  const workspace = join(root, 'workspace');
+  const at = (path) => join(workspace, DIR, path);
+  await mkdir(state);
+  await cp(FIXTURES, join(workspace, DIR), { recursive: true });
+  await mkdir(join(root, '外面'));
+  await writeFile(join(root, '外面/外面的.md'), '# 外面的文件\n');
+  await symlink(join(root, '外面/外面的.md'), at('指到外面.md'));
+  const stamps = async () => Object.fromEntries(await Promise.all(['说明.md', '小样.html', '另一块.board.json', '没人认.xyz'].map(async (name) => [name, (await stat(at(name))).mtimeMs])));
+  const untouched = await stamps();
+
+  const mock = mockCoda({ state, threads: { [SESSION]: workspaceOf(workspace) } });
+  await activate(mock.coda, { heartbeatMs: 2000 });
+
+  // ---- 外壳：宿主页、桥、服务、假隔离框 ----
+  const net = { blocked: false, streams: new Set(), held: null, opened: [] };
+  /** 扣住下一次要卡面的回答；回答 { taken（扣到了）, release() }。 */
+  net.holdFace = () => {
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    return (net.held = { gate, taken: false, release: () => release() });
+  };
+  let view = null; // 模块眼里的这一页
+  let kept = null;
+  let origin;
+  const open = { 'access-control-allow-origin': '*' };
+  const body = async (req) => Buffer.concat(await req.toArray());
+  async function service(req, res, url) {
+    const [, , id, ...rest] = url.pathname.split('/');
+    const handler = mock.services.get(id);
+    if (!handler) return res.writeHead(404, open).end();
+    const route = rest.join('/');
+    const events = id === 'files' && /^files\/[^/]+\/events$/.test(route);
+    if (events && net.blocked) return res.writeHead(503, open).end();
+    if (events) {
+      net.streams.add(res);
+      res.on('close', () => net.streams.delete(res));
+    }
+    const gone = new AbortController();
+    res.on('close', () => gone.abort());
+    const sent = req.method === 'GET' || req.method === 'HEAD' ? null : await body(req);
+    const response = await handler(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, body: sent }), { caller: { local: true }, signal: gone.signal });
+    const hold = net.held;
+    if (hold && !hold.taken && /\/face$/.test(route)) {
+      hold.taken = true;
+      await hold.gate;
+    }
+    res.writeHead(response.status, { ...Object.fromEntries(response.headers), ...open });
+    if (!response.body) return res.end();
+    await relay(response.body, res);
+  }
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, origin);
+    try {
+      if (url.pathname === '/') return res.writeHead(200, { 'content-type': TYPES['.html'] }).end(hostPage(origin));
+      if (url.pathname === '/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+        res.write(': open\n\n');
+        const handlers = {};
+        embeds.forget();
+        view = {
+          id: 'harness-view', view: 'board', context: { session: SESSION, args: null }, caller: { local: true }, handlers,
+          postMessage: (message) => res.write(`data: ${q(message)}\n\n`),
+          onMessage: (fn) => { handlers.message = fn; }, onContext: (fn) => { handlers.context = fn; }, onClose: (fn) => { handlers.close = fn; },
+        };
+        mock.views.get('board').open(view);
+        return void req.on('close', () => handlers.close?.());
+      }
+      if (url.pathname === '/bridge') {
+        const { method, params } = JSON.parse(await body(req));
+        let value = null;
+        if (method === 'open') net.opened.push(params?.url);
+        if (method === 'state') kept = params.value;
+        if (method === 'post') value = (await view?.handlers.message?.(params.message), {});
+        if (method === 'embed') value = embeds.embed(params?.url);
+        return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(q({ value }));
+      }
+      if (url.pathname === '/log') return res.writeHead(204).end();
+      if (url.pathname.startsWith('/service/')) return await service(req, res, url);
+      const file = normalize(decodeURIComponent(url.pathname.slice('/view/'.length)));
+      const content = url.pathname.startsWith('/view/') && !file.startsWith('..') ? await readFile(join(PLUGIN, file)).catch(() => null) : null;
+      if (!content) return res.writeHead(404, open).end();
+      const page = file === ENTRY ? entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: { path: BOARD }, limits: LIMITS, state: kept, embeds: embeds.origin }) : content;
+      res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open }).end(page);
+    } catch (error) {
+      console.error('测试台服务出错：', error);
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  origin = `http://${HOST}:${server.address().port}`;
+  const embeds = await startEmbeds({
+    host: HOST,
+    read(path) {
+      const [id, ...rest] = path.split('/');
+      return mock.services.get(id)(new Request(`http://service/${rest.join('/')}`), { caller: { local: true }, signal: new AbortController().signal });
+    },
+  });
+
+  // ---- 浏览器和手 ----
+  const chrome = await browser();
+  const tab = await chrome.page(IOS ? { width: 390, height: 844, mobile: true } : { width: 1200, height: 800 });
+  await tab.goto(`${origin}/`);
+  let inner = null;
+  await until('视图接上、启动完成', async () => {
+    inner ??= tab.frame();
+    return inner?.evaluate('Boolean(window.__codaArtifacts?.boot?.done)').catch(() => false);
+  }, 30_000);
+  const ev = (code) => inner.evaluate(code);
+  const click = ({ x, y }) => tab.click(x, y);
+  const cards = cardHands({ evaluate: ev, until, click });
+  const ui = toolHands({
+    evaluate: (_, code) => ev(code), view: () => null, until, mouseClick: click, IOS,
+    tool: (operation, input) => mock.invoke(kindOf(operation), operation, input, SESSION),
+    async key(key, code, keyCode) {
+      for (const type of ['rawKeyDown', 'keyUp']) await tab.call('Input.dispatchKeyEvent', { type, key, code, windowsVirtualKeyCode: keyCode });
+    },
+  });
+  const path = () => ev("document.querySelector('#ca-shell .ca-path')?.textContent ?? ''");
+  const drawn = () => ev("Boolean(document.querySelector('#root [data-wb-id]') && !document.querySelector('#root [data-wb-veil]'))");
+  const camera = () => ev("[...document.querySelectorAll('#root .wb-surface *')].find((node) => node.style?.transform?.includes('scale'))?.style.transform ?? ''");
+  const settled = async () => {
+    for (let last = await camera(), same = 0; ;) {
+      await sleep(60);
+      const now = await camera();
+      same = now === last ? same + 1 : 0;
+      if (same >= 5) return now;
+      last = now;
+    }
+  };
+  const zoom = async () => Number(/scale\(([\d.]+)\)/.exec(await camera())?.[1] ?? 1);
+  const rect = (id) => ev(`(() => { const box = document.querySelector('#root [data-wb-id=${q(id)}]')?.getBoundingClientRect(); return box && { x: box.x, y: box.y }; })()`);
+  /** iPhone 上划过（挪画布、拖手柄）以后四角藏着，停下也不自己回来；后面要点它们。 */
+  const corners = async () => {
+    if (IOS) await ev('window.__codaArtifacts?.chrome?.motion.tapped()');
+  };
+  /** 元素左上角往里 (dx, dy)（白板上的长度）那一点，不在眼前就先把画布挪过去。小卡、大卡左上角一样，所以两种都认。 */
+  async function inBox(id, dx, dy) {
+    for (let tries = 0; ; tries += 1) {
+      const [box, z, size] = [await until(`画出 ${id}`, () => rect(id)), await zoom(), await ev('({ w: innerWidth, h: innerHeight })')];
+      const point = { x: box.x + dx * z, y: box.y + dy * z };
+      if (point.x >= 24 && point.x <= size.w - 24 && point.y >= 80 && point.y <= size.h - 110) return point;
+      assert.ok(tries < 5, `${id} 挪不进眼前：${q(point)}`);
+      await tab.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 6, y: size.h / 2, deltaX: point.x - size.w / 2, deltaY: point.y - size.h / 2 });
+      await settled();
+      await corners();
+    }
+  }
+  // 左上写文件名的地方，小卡、大卡都有；靠下的地方只有大卡有。
+  const NAME = [100, 28];
+  const LOW = [240, 250];
+  const twice = async (point) => {
+    await click(point);
+    await click(point);
+  };
+  const double = async (id) => twice(await inBox(id, ...NAME));
+  /** 单击大卡里靠下的地方：只选中。 */
+  const select = async (id) => click(await inBox(id, ...LOW));
+  const nowAt = async (want) => {
+    await until(`换到 ${want}（现在 ${await path()}）`, async () => (await path()) === want, 20_000);
+  };
+  const onBoard = async (want = BOARD) => {
+    await nowAt(want);
+    await until('白板画出来', drawn, 20_000);
+    await settled();
+  };
+  /** 同一页里换一块白板。 */
+  const go = async (want) => {
+    await tab.evaluate(`document.getElementById('view').contentWindow.postMessage(${q({ codaView: 'event', name: 'context', value: { session: SESSION, args: { path: want } } })}, '*')`);
+    await onBoard(want);
+  };
+  /** 退回去：Mac 点名字前面那一颗，iPhone 是 Coda 自己的返回。 */
+  const back = () => (IOS
+    ? tab.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'back', value: { steps: 1 } }, '*')`)
+    : cards.tap('.ca-chrome [data-action="back"]'));
+  /** 进去再回来，白板的镜头一点没动。要点的那一处先挪到眼前，再记镜头。 */
+  async function thereAndBack(id, spot, enter, want) {
+    const point = await inBox(id, ...spot);
+    const before = await settled();
+    await enter(point);
+    await nowAt(want);
+    await back();
+    await onBoard();
+    assert.equal(await camera(), before, '返回以后镜头动了');
+  }
+  const toast = () => ev("[...document.querySelectorAll('[data-toast]')].map((node) => node.innerText).join(' | ')");
+  const fileId = (await buffer.open({ session: SESSION, path: BOARD })).id;
+  const element = async (id) => (await buffer.snapshot(fileId)).documents.find((one) => one.path === `elements/${id}`)?.data;
+  const sized = (id, what, test) => until(`${id} ${what}`, async () => {
+    const one = await element(id);
+    return test(one) && one;
+  });
+  /** 另摆一块板（给个别步骤用），回答它相对工作目录的路径。 */
+  const boardOf = async (name, items) => {
+    await writeFile(at(name), q({ format: 'open-artifacts-whiteboard', version: 1, title: name, items }));
+    return `${DIR}/${name}`;
+  };
+  const link = (id, x, y, href, size = { w: 480, h: 360 }) => ({ type: 'link', id, x, y, ...size, href });
+  async function drag(from, dx, dy) {
+    const points = Array.from({ length: 9 }, (_, n) => ({ x: from.x + (dx * n) / 8, y: from.y + (dy * n) / 8 }));
+    if (IOS) {
+      await tab.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [points[0]] });
+      for (const point of points.slice(1)) await tab.call('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [point] });
+      await tab.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      const mouse = (type, point, buttons) => tab.call('Input.dispatchMouseEvent', { type, ...point, button: 'left', buttons, clickCount: 1 });
+      await mouse('mousePressed', points[0], 1);
+      for (const point of points.slice(1)) await mouse('mouseMoved', point, 1);
+      await mouse('mouseReleased', points.at(-1), 0);
+    }
+    await corners();
+  }
+  const shot = async (name) => {
+    if (!SHOTS) return;
+    await mkdir(SHOTS, { recursive: true });
+    await writeFile(join(SHOTS, `${IOS ? 'ios' : 'mac'}-${name}.png`), await tab.screenshot());
+  };
+
+  // ---- 步骤 ----
+  const failed = [];
+  const waiting = [];
+  let passed = 0;
+  async function step(name, needs, work) {
+    if (!name.startsWith(ONLY)) return;
+    if (needs.length > 0 && !ALL) return void waiting.push(`${name}（${needs.map((one) => WAITING[one]).join('；')}）`);
+    const began = Date.now();
+    try {
+      // 上一步没过时可能停在别处：每一步都从检验白板开始。
+      if ((await path()) !== BOARD) await go(BOARD);
+      await chrome.during(work());
+      passed += 1;
+      console.log(`✓ ${name}（${Date.now() - began} 毫秒）`);
+    } catch (error) {
+      failed.push(name);
+      console.log(`✗ ${name}\n  ${error.message}`);
+      await shot(`没过-${failed.length}`);
+      if (chrome.lost) throw chrome.lost;
+    }
+  }
+
+  try {
+    await onBoard();
+    await step('打开：指着文件的六张卡都在', [], async () => {
+      const ids = await ev("[...document.querySelectorAll('#root [data-wb-id]')].map((node) => node.dataset.wbId)");
+      for (const id of ['c2', 'c4', 'c6', 'c8', 'c10', 'c12']) assert.ok(ids.includes(id), `少了 ${id}：${ids}`);
+      await shot('打开');
+    });
+
+    await step('里面：文档、网页、白板看得到，坏的三张各说一句', ['卡'], async () => {
+      await inBox('c2', 240, 180);
+      const doc = await cards.state('c2', ['still']);
+      assert.match(doc.inside, /开头的记号/);
+      assert.doesNotMatch(doc.inside, /末尾的记号/);
+      await inBox('c4', 240, 180);
+      await cards.state('c4', ['live'], 20_000);
+      await inBox('c6', 240, 180);
+      await cards.state('c6', ['still']);
+      assert.ok(await ev(`document.querySelector('[data-wb-id="c6"] [data-wb-card-in]').shadowRoot.querySelectorAll('svg *').length`) > 0, '白板卡里什么也没画');
+      for (const id of ['c8', 'c10', 'c12']) {
+        await inBox(id, 240, 180);
+        assert.ok((await cards.state(id, ['none'])).why, `${id} 没说为什么`);
+      }
+    });
+
+    await step('看了等于没打开：只登记了白板自己，几份文件没动过', ['卡'], async () => {
+      await inBox('c2', 240, 180);
+      await cards.state('c2', ['still']);
+      await inBox('c4', 240, 180);
+      await cards.state('c4', ['live'], 20_000);
+      // 挪远，网页收掉以后再核对。
+      await tab.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 6, y: 300, deltaX: 6000, deltaY: 0 });
+      await until('网页收掉', async () => (await cards.card('c4'))?.state !== 'live');
+      assert.deepEqual(await readdir(join(state, 'files')), [fileId]);
+      assert.deepEqual(await stamps(), untouched);
+    });
+
+    await step('改文档，卡片跟着变', ['卡'], async () => {
+      await inBox('c2', 240, 180);
+      const before = await cards.state('c2', ['still']);
+      const text = await readFile(at('说明.md'), 'utf8');
+      try {
+        await writeFile(at('说明.md'), text.replace('# 检验用的说明\n\n开头', '# 检验用的说明\n\n改过的记号。\n\n开头'));
+        assert.match((await cards.changed('c2', before.rev, 30_000)).inside, /改过的记号/);
+      } finally {
+        await writeFile(at('说明.md'), text);
+      }
+    });
+
+    await step('收成小卡、看里面、拉大，各是一步撤销', ['产物'], async () => {
+      const was = await sized('c2', '是大卡', (one) => one.w === 480 && one.h === 360);
+      await select('c2');
+      await ui.pop('shrink-card');
+      await sized('c2', '收成小卡', (one) => one.w === undefined && one.h === undefined);
+      await ui.pop('look-inside');
+      await sized('c2', '拉回 480×360', (one) => one.w === 480 && one.h === 360);
+      const z = await zoom();
+      await drag(await cards.spot('#root .wb-handle[data-handle="se"]'), 120 * z, 90 * z);
+      const bigger = await sized('c2', '拉大', (one) => one.w > 560 && one.h > 420);
+      await ui.pop('shrink-card');
+      await sized('c2', '再收', (one) => one.w === undefined);
+      for (const [what, want] of [['撤销收小', bigger], ['撤销拉大', was], ['撤销看里面', {}], ['撤销第一次收小', was]]) {
+        await ui.bar('undo');
+        await sized('c2', what, (one) => one.w === want.w && one.h === want.h);
+      }
+    });
+
+    await step('网页卡：双击进去，点一下变字', ['卡'], async () => {
+      await inBox('c4', 240, 180);
+      await cards.state('c4', ['live'], 20_000);
+      await ev("window.__samples = []; addEventListener('message', (event) => event.data?.sample && __samples.push(event.data.sample))");
+      await double('c4');
+      await cards.tap('[data-wb-id="c4"] [data-wb-card-in] iframe');
+      await until('网页里说点过了', () => ev("window.__samples.includes('点过了')"));
+      await ui.escape();
+    });
+
+    await step('双击进文档，返回后镜头没动', [], () => thereAndBack('c2', NAME, twice, `${DIR}/说明.md`));
+    await step('双击进白板，返回后镜头没动', [], () => thereAndBack('c6', NAME, twice, `${DIR}/另一块.board.json`));
+
+    await step('选中条的「打开」进网页，返回后镜头没动', ['产物'], () => thereAndBack('c4', LOW, async (point) => {
+      await click(point);
+      await ui.pop('open');
+    }, `${DIR}/小样.html`));
+
+    await step('卡上的「打开」进网页，返回后镜头没动', ['卡'], () => thereAndBack('c4', LOW, async (point) => {
+      await click(point);
+      await cards.press('c4', 'open');
+    }, `${DIR}/小样.html`));
+
+    await step('中文、空格编码的路径加 #标题，停在那一节', [], async () => {
+      const filler = Array.from({ length: 60 }, (_, n) => `铺开的第 ${n + 1} 段。`).join('\n\n');
+      await mkdir(at('资料'), { recursive: true });
+      await writeFile(at('资料/发布 说明.md'), `# 发布说明\n\n${filler}\n\n## 那一节\n\n到了。\n\n${filler}\n`);
+      const board = await boardOf('路径.board.json', [link('p1', 0, 0, ['资料', '发布 说明.md'].map(encodeURIComponent).join('/') + `#${encodeURIComponent('那一节')}`)]);
+      await go(board);
+      await double('p1');
+      await nowAt(`${DIR}/资料/发布 说明.md`);
+      await until('那一节在眼前', async () => {
+        const top = await ev(`[...document.querySelectorAll('h2, .cm-line')].find((node) => node.textContent.includes('那一节') && node.getClientRects().length)?.getBoundingClientRect().top ?? null`);
+        return top !== null && top >= 0 && top < 260;
+      });
+    });
+
+    let refused = null;
+    await step('指到外面的软链接打不开，停在原处', [], async () => {
+      await double('c10');
+      refused = await until('说了打不开', async () => (await toast()) || null);
+      assert.match(refused, /工作目录/);
+      assert.equal(await path(), BOARD);
+    });
+
+    await step('指到外面的软链接：卡上和打开时说同一句', ['卡'], async () => {
+      await inBox('c10', 240, 180);
+      const { why } = await cards.state('c10', ['none']);
+      assert.ok(refused?.includes(why), `卡上：${why}；打开时：${refused}`);
+    });
+
+    await step('晚到的旧结果不盖现在的，走了的卡不挂回来', ['卡'], async () => {
+      const original = await readFile(at('说明.md'), 'utf8');
+      const board = await boardOf('晚到.board.json', [link('t1', 0, 0, '说明.md'), link('t2', 520, 0, `说明.md#${encodeURIComponent('最后一节')}`)]);
+      const held = net.holdFace();
+      try {
+        await go(board);
+        await until('扣到第一份回答', () => held.taken);
+        const id = (await buffer.open({ session: SESSION, path: board })).id;
+        await buffer.write(id, [{ op: 'delete', path: 'elements/t2' }], { actor: 'agent', session: SESSION });
+        await rename(at('说明.md'), at('说明-旧.md'));
+        await writeFile(at('说明.md'), '# 新的一份\n\n重建的记号。\n');
+        await ui.look(1);
+        await ui.back();
+        held.release();
+        await until('画的是重建的那份', async () => (await cards.card('t1'))?.inside?.includes('重建的记号'), 30_000);
+        assert.equal(await cards.card('t2'), null, '移走的卡又挂上来了');
+      } finally {
+        held.release();
+        net.held = null;
+        await rm(at('说明-旧.md'), { force: true });
+        await writeFile(at('说明.md'), original);
+      }
+    });
+
+    await step(`同时最多跑 ${LIVE} 张网页，多出的那张点一下换它跑`, ['卡'], async () => {
+      const names = Array.from({ length: LIVE + 1 }, (_, n) => `网页${n + 1}.html`);
+      for (const name of names) await cp(at('小样.html'), at(name));
+      const columns = IOS ? 1 : 3;
+      const board = await boardOf('很多网页.board.json', names.map((name, n) => link(`w${n + 1}`, (n % columns) * 340, Math.floor(n / columns) * 260, name, { w: 320, h: 240 })));
+      await go(board);
+      const ids = names.map((_, n) => `w${n + 1}`);
+      const running = async () => (await cards.cards()).filter((one) => one.state === 'live').map((one) => one.id);
+      const left = await until(`${LIVE} 张在跑、一张静着`, async () => {
+        const all = await cards.cards();
+        const idle = all.filter((one) => one.state === 'still' && one.run);
+        return all.length === ids.length && (await running()).length === LIVE && idle.length === 1 && idle[0];
+      }, 30_000);
+      await cards.press(left.id, 'run');
+      await cards.state(left.id, ['live'], 20_000);
+      await until('同时跑的还是那么多', async () => (await running()).length === LIVE);
+    });
+
+    await step('断线时改了文件，连回来卡片是新的', ['卡'], async () => {
+      await inBox('c2', 240, 180);
+      const before = await cards.state('c2', ['still']);
+      const text = await readFile(at('说明.md'), 'utf8');
+      try {
+        net.blocked = true;
+        for (const stream of net.streams) stream.destroy();
+        await writeFile(at('说明.md'), text.replace('开头的记号', '断线时改的记号'));
+        net.blocked = false;
+        assert.match((await cards.changed('c2', before.rev, 30_000)).inside, /断线时改的记号/);
+      } finally {
+        net.blocked = false;
+        await writeFile(at('说明.md'), text);
+      }
+    });
+
+    await step('页面里没有报错', [], async () => {
+      assert.deepEqual(tab.problems.filter((one) => !/Failed to load resource|status of (404|503)/.test(one)), []);
+    });
+  } finally {
+    console.log(`过 ${passed} 步，没过 ${failed.length} 步${failed.length > 0 ? `（${failed.join('、')}）` : ''}；没跑 ${waiting.length} 步`);
+    for (const one of waiting) console.log(`  · ${one}`);
+    await chrome.close();
+    server.closeAllConnections();
+    server.close();
+    embeds.close();
+    await buffer.close();
+    await rm(root, { recursive: true, force: true, maxRetries: 5 });
+  }
+  return failed.length;
+}
+
+process.exit(has('--fake') ? (await fake(), 0) : (await run()) > 0 ? 1 : 0);

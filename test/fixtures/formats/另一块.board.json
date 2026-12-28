@@ -1,0 +1,13 @@
+{
+  "format": "open-artifacts-whiteboard",
+  "version": 1,
+  "title": "另一块白板",
+  "outline": "另一块白板\n甲\n乙\n从检验白板点进来的，返回应回到原处",
+  "items": [
+    {"type":"text","id":"c1","x":0,"y":0,"text":"另一块白板","size":"large","color":"ink"},
+    {"type":"shape","id":"c2","kind":"rounded","x":0,"y":80,"w":180,"h":100,"color":"blue","text":"甲"},
+    {"type":"shape","id":"c3","kind":"rounded","x":280,"y":80,"w":180,"h":100,"color":"green","text":"乙"},
+    {"type":"arrow","id":"c4","from":"c2","to":"c3","fromSide":"right","toSide":"left","head":"end","dash":false,"color":"ink"},
+    {"type":"note","id":"c5","x":0,"y":240,"w":460,"h":120,"color":"yellow","text":"从检验白板点进来的，返回应回到原处","tilt":0}
+  ]
+}
