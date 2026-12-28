@@ -4648,7 +4648,7 @@ check('polish-words', '采纳后那一行一眼读得懂', async () => {
     ...(inputs.tone === 'plain' ? [kit.replace('需要先在', '先到')] : []),
     ...(inputs.keep ? [] : [kit.drop('调整原因')]),
   )` });
-  await pressMark(thread);
+  await openPanel(thread, '收一收');
   await click('button', '收一收');
   await adoptable();
   await click('button', '采纳');
