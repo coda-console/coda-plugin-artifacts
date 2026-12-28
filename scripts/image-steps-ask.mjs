@@ -387,7 +387,7 @@ export function askSteps(h) {
       await open();
       const item = await given(() => click(`${CARD} [data-do=dials]`));
       await strip('带的就是那颗写出来的那句', 'waits', '它下一轮会读到：给我几颗旋钮', 'withdraw');
-      assert.match(await reads(name, item), /^插件附注（插件写的，不是人的原话）：这一条只摆旋钮，不许写作品。/);
+      assert.match(await reads(name, item), /^插件附注（插件写的，不是人的原话）：这一条只摆旋钮：画面一点都不许变，没有能调的层就先加一层全是 0 的。/);
       await strip('它读到了', 'doing', '在做：给我几颗旋钮');
       const { proposal } = await tool('propose', { file: name, thread: item, title: '标题的大小', controls: [{ id: 'size', kind: 'slider', label: '字号', min: 20, max: 400, step: 1, value: 80 }], compute: "(inputs, artifact, kit) => kit.set('title', { 'text.size': inputs.size })" });
       await tool('reply', { file: name, thread: item, result: 'done', text: '留了一颗：标题的字号。' });

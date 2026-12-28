@@ -72,7 +72,7 @@ test('两颗整的：只看、只摆旋钮', async (t) => {
   const see = await env.say('帮我看看哪里能更好。', whole('see'));
   const dials = await env.say('给我几颗旋钮。', whole('dials'), { wants: 'panel' });
   assert.equal((await env.readIt(see.id)).messages[0].pluginNote, '插件附注（插件写的，不是人的原话）：这一条只看，不许写作品。照技能 image「人要的是看法，不是改动」做；指一处时 item 填这条的条目编号。');
-  assert.equal((await env.readIt(dials.id)).messages[0].pluginNote, '插件附注（插件写的，不是人的原话）：这一条只摆旋钮，不许写作品。照技能 image「人想自己调」做，交面板时 thread 填这条的条目编号。');
+  assert.equal((await env.readIt(dials.id)).messages[0].pluginNote, '插件附注（插件写的，不是人的原话）：这一条只摆旋钮：画面一点都不许变，没有能调的层就先加一层全是 0 的。照技能 image「人想自己调」做，交面板时 thread 填这条的条目编号。');
   const skill = await readFile(new URL('../plugin/skills/image/SKILL.md', import.meta.url), 'utf8');
   for (const section of ['人要的是看法，不是改动', '人想自己调']) assert.match(skill, new RegExp(`^#+ .*${section}`, 'm'));
 });

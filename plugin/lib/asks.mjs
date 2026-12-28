@@ -27,7 +27,7 @@ export function askedOf(format, value) {
 const GIVES = { edit: '直接改好', dial: '改好，再留两到四颗旋钮', pick: '给两到四个差别明显的样子' };
 const ONLY = {
   see: (skill) => `这一条只看，不许写作品。照技能 ${skill}「人要的是看法，不是改动」做；指一处时 item 填这条的条目编号。`,
-  dials: (skill) => `这一条只摆旋钮，不许写作品。照技能 ${skill}「人想自己调」做，交面板时 thread 填这条的条目编号。`,
+  dials: (skill) => `这一条只摆旋钮：画面一点都不许变，没有能调的层就先加一层全是 0 的。照技能 ${skill}「人想自己调」做，交面板时 thread 填这条的条目编号。`,
 };
 
 /** 一句话的附注；没点词的（或点的词表里已经没有了）为 undefined。 */

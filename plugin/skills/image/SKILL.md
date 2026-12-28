@@ -31,10 +31,10 @@ description: Coda Artifacts 的图片（.jpg、.png、.webp、.heic）用法：�
 3. **默认只在上面加新的一层。** 人点名要改哪层才改那层；带 `locked: true` 的先问人，不自己解锁。
 4. 写。看回执的 `boxes`：带 `out` 的出画了（`part` 一部分，`all` 全部），**自己挪回来**，除非人就要出血的效果。
 5. **写完必须再 `look` 一次**，整张和那一块各看一眼。不对就接着改，对了再回话。
-6. 调过色的，**以前、以后用同一个 `area` 各 `read` 一次，两次的数写进回复**：「中间亮度 118 → 146」。
-7. 有批注的，`artifact_reply` 报 `done`。
+6. 调过色的，**以前、以后用同一个 `area` 各 `read` 一次，两次的数告诉人**：「中间亮度 118 → 146」。
+7. 有批注的，`artifact_reply` 报 `done`；交了面板的写进它的 `say`，不用再报。
 
-四件最常见的事从头到尾怎么做，在 [references/examples.md](references/examples.md)：写标题、只调亮一块、加角标、照带圈的批注改。**头一次做先看它。**
+四件最常见的事怎么做，在 [references/examples.md](references/examples.md)：写标题、只调亮一块、加角标、照带圈的批注改。**头一次做先看它。**
 
 ## 数字怎么看
 
@@ -120,7 +120,7 @@ description: Coda Artifacts 的图片（.jpg、.png、.webp、.heic）用法：�
 
 ## 人想自己调
 
-「给我几颗旋钮」「我自己试试」「说不准要多亮」，或批注带 `wants: "panel"`：用 `artifact_propose` 给三到五个最管用的控件，先读 [references/tweak-panel.md](references/tweak-panel.md)。数说得清楚的（「亮 20」）直接改。
+「给我几颗旋钮」「我自己试试」「说不准要多亮」，或批注带 `wants: "panel"`：`artifact_propose` 给两到四颗，先读 [references/tweak-panel.md](references/tweak-panel.md)。数说得清楚的（「亮 20」）直接改。
 
 ## 批注
 

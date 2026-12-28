@@ -11,12 +11,12 @@ function knobsOf(part) {
   const code = /`(kit\..+?)`/.exec(line)[1], run = new Function('kit', 'inputs', `const { ${inputs.map(({ id }) => id).join(', ')} } = inputs; return ${code};`);
   return { inputs, code, compute: (kit, values) => run(kit, values) };
 }
-/** 节名 → { title, words: 词名 → { json（文里那一段，原样）, knobs, part（这一段的原文） } }。 */
+/** 节名 → { title, words: 词名 → { json（文里那一段，原样）, more（后面还有的几段）, knobs, part（这一段的原文） } }。 */
 export const sections = new Map(text.split(/^## /m).slice(2).map((body) => {
   const [head, ...parts] = body.split(/^### /m), title = head.split('\n', 1)[0].trim();
   return [title, new Map(parts.map((part) => {
-    const json = /^```json\n([\s\S]*?)\n```$/m.exec(part)?.[1];
-    return [part.split('\n', 1)[0].trim(), { part, json: json && JSON.parse(json), knobs: knobsOf(part) }];
+    const jsons = [...part.matchAll(/^```json\n([\s\S]*?)\n```$/gm)].map(([, one]) => JSON.parse(one));
+    return [part.split('\n', 1)[0].trim(), { part, json: jsons[0], more: jsons.slice(1), knobs: knobsOf(part) }];
   }))];
 }));
 /** 开头那张表：附注里写的 → 哪一节。 */
@@ -30,10 +30,14 @@ export function recipeOf({ rowTitle, title }) {
 const clone = (value) => structuredClone(value);
 const whole = Math.round;
 /** 「椭圆」：绕着外框，半径是一半的 `more` 倍，32 点。 */
-export const oval = ([x, y, w, h], more) => Array.from({ length: 32 }, (_, i) => {
-  const turn = (i / 32) * 2 * Math.PI;
-  return [whole(x + w / 2 + (w / 2) * more * Math.cos(turn)), whole(y + h / 2 + (h / 2) * more * Math.sin(turn))];
+export const oval = ([x, y, w, h], more) => ovalOf([x + w / 2, y + h / 2], (w / 2) * more, (h / 2) * more, 32);
+const ovalOf = ([x, y], rx, ry, n) => Array.from({ length: n }, (_, i) => {
+  const turn = (i / n) * 2 * Math.PI;
+  return [whole(x + rx * Math.cos(turn)), whole(y + ry * Math.sin(turn))];
 });
+const rgbOf = (color) => [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
+/** 「融进去」里说的浓淡：平均色的（最大 − 最小）÷（最大 ＋ 最小）。 */
+export const deep = (color) => { const all = rgbOf(color), [high, low] = [Math.max(...all), Math.min(...all)]; return high + low === 0 ? 0 : (high - low) / (high + low); };
 /** 「椭圆外面」：画布四角走一圈，再走椭圆一圈。 */
 export const outside = (w, h, ring) => [[0, 0], [w, 0], [w, h], [0, h], [0, 0], ...ring, ring[0]];
 const shape = (area, points, feather) => ({ ...area, points, feather: Math.min(500, whole(feather)) });
@@ -49,9 +53,9 @@ const resized = (patch, now) => ({ ...patch, ...(patch.size === undefined ? {} :
 
 /**
  * 照文里的算法填数。`at`：{ w, h, star（主角外框）, mid（主角中间那一块的中间亮度）, area（圈的一块：{ points, short }）, light（量到的三个数）, logo（{ points（小图的形状）, size }）, ord（影子排在哪）,
- * colored（前面刚做过「颜色」）, ink（标题照底的深浅定的颜色）, now（要改的那行字现在的 text）, top（标题能用的那一条的高）, spot（算好的位置，{ at, size? }）, color（从画面里取的） }。回答 { 层的编号: 内容 }，和文里一样的形状；用不着填的原样。
+ * own、kin（小图、同类各自的 { light, mean }）, wrote（头一步写进去的明暗）, white（底图里该是白的那处的 mean）, paper（底图的三个数）, colored（前面刚做过「颜色」）, ink（标题照底的深浅定的颜色）, now（要改的那行字现在的 text）, top（标题能用的那一条的高）, spot（算好的位置，{ at, size? }）, color（从画面里取的） }。回答 { 层的编号: 内容 }，和文里一样的形状；用不着填的原样。
  */
-export function fill(json, { w, h, star, mid, area, light, logo, ord, now, top, spot, color, colored, ink }) {
+export function fill(json, { w, h, star, mid, area, light, logo, own, kin, wrote, white, paper, ord, now, top, spot, color, colored, ink }) {
   const made = clone(json), short = Math.min(w, h);
   for (const [id, data] of Object.entries(made)) {
     if (id === 'title' && data.kind === 'text') {
@@ -66,15 +70,28 @@ export function fill(json, { w, h, star, mid, area, light, logo, ord, now, top, 
     if (area) data.area = { type: 'polygon', points: area.points, feather: whole(area.short / (id === 'faded' ? 8 : 5)) };
     if (id === 'quieter' && colored) data.adjust.saturation = AFTER_COLOR;
     if (id === 'clear') {
-      const low = light[0] * 0.7, high = 255 - (255 - light[2]) * 0.7;
-      data.adjust.rgb = [[low, 0], [low + (high - low) / 4, 56], [low + ((high - low) * 3) / 4, 200], [high, 255]].map((point) => point.map(whole));
+      const low = light[0] * 0.7, high = 255 - (255 - light[2]) * 0.7, mid = light[1];
+      data.adjust.rgb = [[low, 0], [(low + mid) / 2, mid / 2 - 8], [mid, mid], [(mid + high) / 2, (mid + 255) / 2 + 8], [high, 255]].map((point) => point.map((v) => Math.min(255, Math.max(0, whole(v)))));
     }
     if (id === 'around') data.area = shape(data.area, outside(w, h, oval(star, 1.4)), Math.min(star[2], star[3]) * 0.45);
     if (id === 'star') data.area = shape(data.area, oval(star, 1.1), Math.min(star[2], star[3]) * 0.3);
     if (id === 'star' && mid < DIM[0]) Object.assign(data.adjust, { contrast: DIM[1], light: DIM[2] });
     if (id === 'corners') data.area = shape(data.area, outside(w, h, oval([0, 0, w, h], 1.04)), short * 0.22);
-    if (id === 'match') data.area = shape(data.area, logo.points, 0);
-    if (id === 'shadow') {
+    if (id === 'match' || id === 'ends') data.area = shape(data.area, logo.points, 0);
+    if (id === 'match' && kin) {
+      const off = deep(kin.mean) / deep(own.mean) - 1, light = (wrote ?? 0) + kin.light[1] - own.light[1];
+      Object.assign(data.adjust, { light: Math.min(60, Math.max(-60, light)), warm: 0, saturation: wrote === undefined ? 0 : whole(off < 0 ? Math.max(-30, off * 60) : Math.min(60, off * 80)) });
+    }
+    if (id === 'match' && white) Object.assign(data.adjust, { light: own.light[2] < paper[2] / 2 ? 30 : 0, warm: rgbOf(white)[0] - rgbOf(white)[2], saturation: 0 });
+    if (id === 'ends') {
+      const [black, , bright] = own.light, [low, , high] = paper;
+      Object.assign(data.adjust, { black, white: bright, outBlack: low - black >= 10 ? low : black, outWhite: bright - high >= 10 ? high : bright });
+    }
+    if (id === 'shadow' && logo.stands) {
+      const { box: [x, y, wide, high] } = logo, tall = wide * 0.24;
+      data.area = shape(data.area, ovalOf([x + wide / 2 + wide * 0.1, y + high], wide * 0.45, tall / 2, 24), Math.min(wide, high) * 0.1);
+      data.place.ord = ord;
+    } else if (id === 'shadow') {
       const edge = Math.min(...logo.size);
       data.area = shape(data.area, logo.points.map(([x, y]) => [whole(x + edge * 0.03), whole(y + edge * 0.05)]), edge * 0.05);
       data.place.ord = ord;
