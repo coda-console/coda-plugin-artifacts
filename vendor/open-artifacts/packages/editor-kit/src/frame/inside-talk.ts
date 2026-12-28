@@ -149,8 +149,11 @@ export type InsideHears =
   | { kind: 'ring'; at: Target; up: number }
   /** 另外要跟着报位置的几处，整份给。 */
   | { kind: 'follow'; places: { id: string; at: Target }[] }
-  /** 滚到看得见，回一句 `revealed`，编号照抄；`top`、`bottom` 是上下被外框盖住多少。只滚人自己也滚得动的几层。 */
-  | { kind: 'reveal'; id: number; at: Target; top?: number; bottom?: number }
+  /**
+   * 滚到看得见，回一句 `revealed`，编号照抄；`top`、`bottom` 是上下被外框盖住多少。只滚人自己也滚得动的几层。
+   * 给了 `y` 就不管看不看得见，摆到原来站着的地方（见 `seen` 的 `first`）；页面还没那么长、摆不到回 `ok: false`。
+   */
+  | { kind: 'reveal'; id: number; at: Target; top?: number; bottom?: number; y?: number }
   /** 试着换：整份给，上一次试的先还原；空的就是还原。 */
   | { kind: 'patch'; id: number; changes: Change[] }
   /** 试着换的就算数了，以后的 `patch` 从现在这样算起。 */
@@ -184,8 +187,11 @@ export type InsideSays =
    * 网页把这一下拦下来了）。不带的都不是空处：按钮、链接、输入框这些，惯性还没停时的一下，按住超过半秒，选中了字。`at`：按在视口的哪里。
    */
   | { kind: 'pressed'; at?: [x: number, y: number]; on?: 'empty' | 'unsure' }
-  /** 眼前露着哪几样，源文字里的编号，从上到下。人滚了、按了，停下来以后才看，和上回一样就不说；粘在屏幕上的导航不算。 */
-  | { kind: 'seen'; at: number[] }
+  /**
+   * 眼前露着哪几样，源文字里的编号，从上到下。人滚了、按了，停下来以后才看，和上回一样就不说；粘在屏幕上的导航不算。
+   * `first`：拿来认停在哪的一样（正中那一列里最矮的），和它站在哪：顶边还在画面里的，离画面顶上几成画面高；已经过去了的是负的，过去了它自己的几成。
+   */
+  | { kind: 'seen'; at: number[]; first?: { n: number; y: number } }
   /** 手指按下了。在指的时候也说。 */
   | { kind: 'down' }
   /**
@@ -283,7 +289,7 @@ export function readInside(data: unknown): InsideSays | undefined {
       case 'pressed':
         return maybe(it.at, isPair) && (it.on === undefined || it.on === 'empty' || it.on === 'unsure');
       case 'seen':
-        return listOf(it.at, isNumber);
+        return listOf(it.at, isNumber) && maybe(it.first, (first) => isNumber(about(first).n) && isNumber(about(first).y));
       case 'pointed':
         return isDescribed(it.at);
       case 'ring':

@@ -3,7 +3,7 @@
 //   前三种都说得出在哪，原样给；只有最后一种是空串。
 // - 换锚时别的键（将来别处记上去的）留着，说位置的那几个整套换掉。
 // 建锚、认锚的算法在 lib/html/，编辑器的源码在 vendor/、引不到，也从这里一并交出去（pageTools）。
-import { anchorFrom, findAnchor, followAnchor, keepAnchor, relationOf, samePlace, targetOf, wholePage } from '../../../lib/html/anchor.mjs';
+import { anchorFrom, anchorOf, findAnchor, followAnchor, keepAnchor, relationOf, samePlace, targetOf, wholePage } from '../../../lib/html/anchor.mjs';
 import { nearest } from '../../../lib/text/anchor.mjs';
 import { compare, partAt } from '../../../lib/html/compare.mjs';
 import { idOf, linesOf, pageOf } from '../../../lib/html/page.mjs';
@@ -70,6 +70,8 @@ export const pageTools = Object.freeze({
     const one = id === '' ? undefined : pageOf(text).elements.find((each) => idOf(each) === id);
     return one ? { n: one.n } : null;
   },
+  /** 第 `n` 个元素的锚（停在哪记的是它）；没有这个元素是 null。 */
+  mark: (text, n) => (pageOf(text).elements[n] ? JSON.stringify(anchorOf(text, n)) : null),
   /** 画面上的这几样写在源码第几行到第几行：{ from, to }，说不出来是 null。 */
   lines: linesOf,
   /** 看旧版本用的三样，见 lib/html/compare.mjs、put-back.mjs。编号都是旧的那一份里的。 */

@@ -14,6 +14,7 @@ import { boardToScreen } from '../lib/camera.ts';
 import { claimFrame } from './claim-frames.ts';
 import { contentBounds, glideToReveal } from '../services/navigation.ts';
 import { maybeSession } from '../services/session.ts';
+import { stayNow } from '../services/stay.ts';
 import { boardVersion } from '../services/sync.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -125,7 +126,7 @@ export function startFocus(): () => void {
   const surface = surfaceRef.current;
   if (!focus || !surface) return () => {};
 
-  const watching = focus.watch(sightNow);
+  const watching = focus.watch(sightNow, stayNow);
   const layer = document.createElement('div');
   layer.className = 'wb-pointed';
   // A press on what is drawn here is not a press on the board.

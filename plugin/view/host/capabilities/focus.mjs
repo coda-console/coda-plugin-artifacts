@@ -9,6 +9,7 @@
 // - 一次报不了太长：编号（ids）太多时只报前一截，另带 total 说一共几个；选中的先保，看得见的先丢。
 // - 页面藏起来、又露出来，当场报；重连以后重报一次（模块可能换过进程）。「多久没动」（idle）按这一页自己的钟量，这几种都不算动过。
 // - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
+// - 「停在哪、怎么看」（watch 的第二个函数）不报给模块的焦点：照同样的节奏、藏起来和换走的那一下（leave）各问一次，变了交给 `keepStay`，画面自己记着（screen.mjs）。这里不认识它写的是什么。
 // 报出去、取回来、把人收掉的告诉模块，各是一条「跟上」（keep-up.mjs）：没成自己再来，报的总是最新的，换了纪元路上的作废。
 // 晚到的旧的一次报告，模块按第几次（n）认出来，不算。
 //
@@ -48,9 +49,10 @@ const told = ({ seeing = null, selected = null, old = false, trying = null }, ve
 
 /**
  * `view`：这个画面的编号，和事件流带的是同一个；`link`：认纪元的那一处；`recipients`：会话叫什么从它的清单里找；`page`、`coda`、`limit`：测试注入。
- * 回答 { capability, take(event), close() }。
+ * `stayed()`：上次停在哪（只给编辑器一次）；`keepStay(stay)`：现在停在哪。
+ * 回答 { capability, take(event), leave(), close() }；`leave()` 要在编辑器卸下以前叫。
  */
-export function connectFocus({ id, view, session, link = createLink(), recipients, page = globalThis.document, coda = globalThis.window?.coda, limit = ATTEMPT_MS }) {
+export function connectFocus({ id, view, session, link = createLink(), recipients, stayed = () => undefined, keepStay = () => {}, page = globalThis.document, coda = globalThis.window?.coda, limit = ATTEMPT_MS }) {
   const base = `files/files/${id}/focus`;
   const controller = new AbortController();
   const { signal } = controller;
@@ -58,6 +60,8 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
 
   // ---- 报 ----
   let look = null;
+  let stay = null; // 停在哪、怎么看
+  let kept = null; // 上次交出去的
   let timer = null;
   let since = null; // 这一阵从什么时候开始动的
   let last = null; // 上次看到的 { seeing, selected, old, trying }，和它是什么时候变成这样的
@@ -131,10 +135,24 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
     },
     rests: missing,
   });
+  /** 停在哪变了就交出去。说不出（正文还没画出来、盖着效果）的不算，留着上次的。 */
+  const rest = () => {
+    let now = null;
+    try {
+      now = stay?.() ?? null;
+    } catch {
+      // 正文换了、画面还没重画：下一次停手再看。
+    }
+    const said = now && JSON.stringify(now);
+    if (!said || said === kept) return;
+    kept = said;
+    keepStay(now);
+  };
   const flush = () => {
     clearTimeout(timer);
     timer = null;
     since = null;
+    rest();
     push.nudge();
   };
   const moved = () => {
@@ -209,8 +227,9 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       return told(seen, seen.at);
     },
     capability: {
-      watch(provide) {
+      watch(provide, where) {
         look = provide;
+        stay = where ?? null;
         moved();
         pull.nudge();
         return {
@@ -218,11 +237,16 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
           pressed: () => act('pointerdown'),
           stop() {
             if (look !== provide) return;
-            look = null;
+            look = stay = null;
             clearTimeout(timer);
             timer = null;
           },
         };
+      },
+      stayed() {
+        const was = stayed();
+        stayed = () => undefined;
+        return was;
       },
       /** `from`：不是这个会话指的、或顶掉过别的会话指的，才说是谁。 */
       point() {
@@ -252,6 +276,7 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
         else if (SETTLES.has(type) && look) moved();
       }
     },
+    leave: rest,
     close() {
       if (signal.aborted) return;
       clearTimeout(timer);

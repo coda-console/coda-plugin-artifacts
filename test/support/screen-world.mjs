@@ -1,4 +1,4 @@
-// 一个会话几台设备，随机地点开、换、去掉、回首页、丢掉、关掉、重开 App：产品和模型走同一串动作，照同一套断言查（test/screens.test.mjs）。
+// 一个会话几台设备，随机地点开、换、滚到别处、去掉、回首页、丢掉、关掉、重开 App：产品和模型走同一串动作，照同一套断言查（test/screens.test.mjs）。
 // 照今天的宿主：一台设备上一个会话只有一个标签；打开的编号每台设备自己从 1 数起，从「打开…」进来的是 0；替视图存的一格按打开时带的文件分，App 重开就空。
 import { random } from './random.mjs';
 
@@ -64,6 +64,12 @@ export function model(how, { hasOpening = true, alone = false } = {}) {
           if (page.current === file) front(next);
           else save();
         },
+        look(place) {
+          const one = page.files.find((each) => each.file === page.current);
+          if (one) one.place = place;
+          save();
+        },
+        places: () => page.files.map((one) => `${one.file}${one.place ?? ''}`).sort(),
         list: () => (how !== 'spec' || page.files.length ? page.files : union()).map((one) => one.file).sort(),
         die: () => alive.delete(page),
       });
@@ -104,7 +110,7 @@ export async function walk(worlds, seed, { devices, hasOpening = true, alone = f
   const say = (n, what, more) => bad.push({ n, what, ...more });
   for (let step = 0; step < steps; step += 1) {
     const which = int(devices.length);
-    const act = pick(['chat', 'chat', 'in', 'in', 'off', 'home', 'drop', 'dropchat', 'close', 'pick', 'restart']);
+    const act = pick(['chat', 'chat', 'in', 'in', 'off', 'home', 'drop', 'dropchat', 'close', 'pick', 'restart', 'look', 'look']);
     const [file, luck, roll] = [pick(FILES), next(), next()];
     const seen = [];
     for (const [w, world] of worlds.entries()) {
@@ -113,6 +119,7 @@ export async function walk(worlds, seed, { devices, hasOpening = true, alone = f
       if (!d.tab && act !== 'chat') continue;
       const before = p?.list();
       const was = p?.current;
+      const places = p?.places();
       const chosen = act === 'pick' || act === 'off' ? before[Math.floor(roll * before.length)] : file;
       const load = async () => { d.page = await world.load(d); };
       const drop = async (then) => { // 原来那页拆掉：先拆完再开，或新的先开起来
@@ -137,6 +144,7 @@ export async function walk(worlds, seed, { devices, hasOpening = true, alone = f
       if (act === 'chat') await open(file);
       else if (act === 'in') await p.front(file);
       else if (act === 'home') await p.front(null);
+      else if (act === 'look') await p.look(step);
       else if (act === 'pick') {
         if (!chosen) continue;
         await p.front(chosen);
@@ -150,6 +158,7 @@ export async function walk(worlds, seed, { devices, hasOpening = true, alone = f
         const after = d.page.list();
         // 没有打开编号的旧客户端带着文件重来，分不出是不是人刚点的：照它带的。
         if ((hasOpening || d.tab.args === null) && (String(before) !== String(after) || was !== d.page.current)) say(step, '重来以后不是那几份、或不是眼前那份', { w, before, was, after, now: d.page.current });
+        else if (places.some((one) => !d.page.places().includes(one))) say(step, '重来以后不停在原处', { w, places, now: d.page.places() });
       } else if (act === 'dropchat') {
         d.page = null;
         await drop(() => open(file));
@@ -166,7 +175,7 @@ export async function walk(worlds, seed, { devices, hasOpening = true, alone = f
         }
       }
       if (new Set(d.page.list()).size !== d.page.list().length) say(step, '同一份列了两次', { w });
-      seen.push([w, JSON.stringify([d.page.list(), d.page.current])]);
+      seen.push([w, JSON.stringify([d.page.list(), d.page.current, d.page.places()])]);
     }
     for (const [w, one] of seen) if (one !== seen[0][1]) say(step, '和模型不一样', { w, act, model: seen[0][1], product: one });
     if (bad.length > 0) break;

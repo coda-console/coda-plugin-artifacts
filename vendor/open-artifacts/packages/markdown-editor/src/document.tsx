@@ -35,7 +35,7 @@ import { quoted, sourceSheet, type Sheet } from './sheet.ts';
 import { steady } from './steady.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
-import { arrive, createWhereabouts, depart } from './whereabouts.ts';
+import { arrive, comeBack, createWhereabouts, depart, stayOf, type Stay } from './whereabouts.ts';
 
 export type Mode = 'edit' | 'preview';
 
@@ -116,8 +116,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   });
   page.append(over);
 
+  /** 这个画面里上次停在哪、怎么看：{@link Stay} 加上预览还是编辑、看着第几版。头一次开、点着某一处进来的没有。 */
+  const stayed = focus?.stayed?.() as (Stay & { way?: unknown; old?: unknown }) | undefined;
   /** 打开默认看排好的，要改再点「编辑」；还没写的、人切过的见 opening.ts。 */
-  let mode: Mode = openingMode(scope, text.current());
+  let mode: Mode = stayed?.way === 'edit' || stayed?.way === 'preview' ? stayed.way : openingMode(scope, text.current());
   let redraw: ReturnType<typeof setTimeout> | undefined;
   let binding: TextBinding | null = null;
   let remarks: Remarks | null = null;
@@ -443,6 +445,14 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         return viewing === null ? null : { version: viewing.n, text: content ?? '', lines: old.lines(), picked: old.picked() };
       },
       trying: () => trying,
+      stay() {
+        const { viewing } = versions.viewer.store.getState();
+        const was = old.drawn();
+        // 旧版本还在读、换着看，效果盖着：眼前的不是正文，留着上次说的。
+        if (viewing ? !was : trying !== null) return null;
+        const at = viewing ? stayOf(was!.text, was!.sheet, null) : stayOf(now(), sheets[mode], borrow.home());
+        return at && { way: mode, ...(viewing ? { old: viewing.n } : {}), ...at };
+      },
       leaving: () => borrow.drop(),
     });
   }
@@ -511,7 +521,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     pointing.redraw();
   };
   showMode();
-  arrive(whereabouts, scope, now(), sheets[mode]);
+  if (!arrive(whereabouts, scope, now(), sheets[mode]) && stayed && stayed.old === undefined) comeBack(stayed, now(), sheets[mode]);
+  if (typeof stayed?.old === 'number') void lookAgain(stayed.old, stayed);
   // 点链接换过来、带着位置的：滚到那里（盖过上面记下的那一处），只这一次。没有那一处的话等提示层挂上再说。
   const wanted = links?.arrival();
   const found = wanted === undefined ? undefined : lineOfPlace(now(), wanted);
@@ -523,6 +534,15 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     goTo(place, sheets[mode], now());
   });
   if (offArrival) stops.push(offArrival);
+  /** 上次看着旧版本：还看那一版、停在那里。那一版已经没有了、读不出来，就是现在的。 */
+  async function lookAgain(n: number, place: Stay): Promise<void> {
+    await versions.viewer.show(n);
+    const { viewing, error } = versions.viewer.store.getState();
+    if (viewing?.n !== n) return;
+    const was = old.drawn();
+    if (error !== null || !was) versions.viewer.now();
+    else comeBack(place, was.text, was.sheet);
+  }
   function setMode(next: Mode): void {
     if (next === mode) return;
     const at = sheets[mode].reading();
@@ -532,6 +552,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     if (next === 'edit') takeCaret();
     finder.again();
     select();
+    pointing.moved();
     // 底边当场跟着换，不等下一帧：手机上换的是整条。
     onDesk('facts');
   }

@@ -113,6 +113,14 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
       }
       change(room, { opening, asked: asked || null, current: file?.id ?? null });
     },
+    /** 眼前这一份停在哪、怎么看（编辑器说的，这里不认识）。 */
+    stay(session, id, spot) {
+      const room = rooms.get(session);
+      if (!room?.files.some((one) => one.id === id)) return;
+      change(room, { files: room.files.map((one) => (one.id === id ? { ...one, spot } : one)) });
+    },
+    /** 上次停在哪；没记着为 undefined。 */
+    stayed: (session, id) => rooms.get(session)?.files.find((one) => one.id === id)?.spot,
     /** 人又点了一次眼前这一份：画面不动，只是换了一次打开。 */
     asked({ session, opening = null, asked = null }) {
       const room = rooms.get(session);

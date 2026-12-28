@@ -79,6 +79,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
   window.__codaArtifacts = trace;
   let shell;
   let unmount;
+  let leave; // 换走的那一下再记一次停在哪
   const boot = startup({
     trace,
     onSlow: (step) => current() && shell?.slow(step),
@@ -87,6 +88,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
     onDone: () => shell?.done(),
   });
   signal.addEventListener('abort', () => {
+    leave?.();
     unmount?.();
     editors.use(null);
     for (const name of Object.keys(runtime)) delete runtime[name];
@@ -127,6 +129,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
     if (session && !path && !again && !back?.failed) atHome();
     onAsked((now) => screen.asked({ session, ...now }));
     let format, own, ready; // 现在打开的（或正在试的）这一种
+    let arrival; // 这一次要到的那一处：有它就不管上次停在哪
     let remembered;
     const asked = path;
     const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
@@ -148,8 +151,10 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
           meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
           signal.throwIfAborted();
           unsent.opened(meta.id, session); // 上次没交上的改动按会话和文件编号找
+          const { id } = meta;
           connected = await boot.step('snapshot', () => connectFile({
             id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
+            stayed: () => (arrival === undefined ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));
           signal.throwIfAborted();
           unsent.arrived(meta.id); // 快照也取到了才算换过去：换文件时放一边的底这时定去留
@@ -175,7 +180,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
       return;
     }
     boot.chosen(); // 首页里还没回答的列出文件等不再等
-    const arrival = trail.arrived(meta.path, via, switched ? path : undefined) ?? spot;
+    arrival = trail.arrived(meta.path, via, switched ? path : undefined) ?? spot;
     declareBack();
     shell.setFile(meta.path, meta.id);
     if (parts.kept) shell.setKept(parts.kept.capability);
@@ -208,6 +213,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
     const editor = await boot.step('editor-load', own.load);
     if (!current()) return;
     await boot.step('editor', () => {
+      leave = parts.focus.leave;
       unmount = editor.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));
       return editorMounted(signal);
     });

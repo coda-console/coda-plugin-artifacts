@@ -96,6 +96,8 @@ export interface Page {
   ring(at: Target, up: number): Promise<{ at: Described; up: number; more: boolean; shown: PageShown } | null>;
   /** 滚到看得见，`top`、`bottom` 是没挪的时候上下被盖住多少。滚不过去是 `false`；说滚好了的时候，各处的位置已经是新的。 */
   reveal(at: Target, covered?: { top?: number; bottom?: number }): Promise<boolean>;
+  /** 摆到站在 `y` 的地方（框里的手说的 `seen.first`）；页面还没那么长、找不到是 `false`。 */
+  stand(at: Target, y: number): Promise<boolean>;
   /**
    * 这个锚说的那一处，现在的样子由哪条样式决定，和那是文件的第几版。照当时那一份文字答，问着的时候网页换了就重问。
    * 整页、找不到、只猜得出在哪的锚，网页没在跑、停着、等太久，都是 `null`；不报错。`props` 不给就是字色、底色、底图、字号。
@@ -254,6 +256,17 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
   };
   const live = view;
   const ask = (question: Extract<InsideHears, { kind: 'ring' | 'reveal' }>): boolean => live.hand.say(question);
+  const trip = (how: Omit<Extract<InsideHears, { kind: 'reveal' }>, 'kind' | 'id'>): Promise<boolean> => new Promise((done) => {
+    const id = ++trips;
+    const end = (ok: boolean): void => {
+      if (!reveals.delete(id)) return;
+      clearTimeout(timer);
+      done(ok);
+    };
+    const timer = setTimeout(() => end(false), REVEAL_MS);
+    reveals.set(id, end);
+    if (!ask({ kind: 'reveal', id, ...how })) end(false);
+  });
   return {
     place,
     box,
@@ -308,17 +321,8 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       rings.splice(rings.indexOf(done), 1);
       done(null);
     }),
-    reveal: (at, covered) => new Promise((done) => {
-      const id = ++trips;
-      const end = (ok: boolean): void => {
-        if (!reveals.delete(id)) return;
-        clearTimeout(timer);
-        done(ok);
-      };
-      const timer = setTimeout(() => end(false), REVEAL_MS);
-      reveals.set(id, end);
-      if (!ask({ kind: 'reveal', id, at, top: (covered?.top ?? 0) + lifted, bottom: Math.max(0, (covered?.bottom ?? 0) - lifted) })) end(false);
-    }),
+    reveal: (at, covered) => trip({ at, top: (covered?.top ?? 0) + lifted, bottom: Math.max(0, (covered?.bottom ?? 0) - lifted) }),
+    stand: (at, y) => trip({ at, y }),
     why: (anchor, props) => live.why((text) => {
       const { sure, at } = capability.tools.target(text, anchor);
       return sure === 'exact' || sure === 'likely' ? at : null;

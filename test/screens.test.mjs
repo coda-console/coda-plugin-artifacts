@@ -1,5 +1,5 @@
 // 「上次打开」：一个会话里几个画面，各自开着哪几份、眼前是哪一份（plugin/lib/screens.mjs 和页面里的 view/host/screen.mjs）。
-// 先是一条条的规矩，两种先后各摆死；再是随机的开、换、去掉、丢掉、关掉、重开 App，和模型对着走，路上还有丢的、晚到的、模块重启。
+// 先是一条条的规矩，两种先后各摆死；再是随机的开、换、滚到别处、去掉、丢掉、关掉、重开 App，和模型对着走，路上还有丢的、晚到的、模块重启。
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -428,6 +428,12 @@ async function product(seed, { hasOpening = true, alone = false, rough = false }
           if (current === file) await front(beside?.name ?? null);
           else await settled();
         },
+        async look(place) {
+          if (current === null) return;
+          screen.stay(S, env.ids[current], { place });
+          await settled();
+        },
+        places: () => screen.files(S).map((one) => `${one.name}${one.spot?.place ?? ''}`).sort(),
         list: () => names(screen).sort(),
         get current() { return current; },
         die() {},
@@ -463,7 +469,7 @@ test('这套断言认得出旧写法：一个会话只记最后一份的、照�
 
 for (const [name, shape] of Object.entries(SHAPES)) {
   for (const rough of [false, true]) {
-    test(`随机地开、换、去掉、丢掉、关掉、重开 App（${name}${rough ? '；路上有丢的、晚到的，模块会重启' : ''}）：每一步都和模型一样`, async () => {
+    test(`随机地开、换、滚到别处、去掉、丢掉、关掉、重开 App（${name}${rough ? '；路上有丢的、晚到的，模块会重启' : ''}）：每一步都和模型一样`, async () => {
       assert.deepEqual(await sweep(200, async (seed) => walk([model('mine', shape), await product(seed, { ...shape, rough })], seed, { ...shape, steps: 40 })), []);
     });
   }

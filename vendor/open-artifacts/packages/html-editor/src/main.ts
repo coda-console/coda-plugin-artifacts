@@ -15,6 +15,7 @@ import { mountOver } from './over.tsx';
 import { openPage } from './page.ts';
 import { createPointing } from './pointing.ts';
 import { createRemarks } from './remarks.ts';
+import { createStay } from './stay.ts';
 import { RemarksView } from './RemarksView.tsx';
 import { createVersions } from './versions.ts';
 import './styles.css';
@@ -39,10 +40,12 @@ function mount(container: HTMLElement, scope: string): () => void {
     const pointing = createPointing({ page, old: versions, notify });
     const panels = createPanels();
     const remarks = createRemarks({ page, old: versions, pointing, panels, caps, scope, notify, covered: chrome.covered });
-    const focus = createFocus({ focus: caps.focus, page, pointing, old: versions, panels, layer: spots, covered: chrome.covered });
+    const stay = createStay({ page, viewer: versions.viewer, stayed: caps.focus?.stayed?.() });
+    const focus = createFocus({ focus: caps.focus, page, pointing, old: versions, panels, layer: spots, covered: chrome.covered, stay: stay.now });
     chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, pointed: focus, eye: remarks.state, caps, notify, goto: remarks.goto }, { versions, remarks });
     remarks.start();
-    stops = [mountOver(over, createElement(RemarksView, { remarks, page, old: versions })), remarks.stop, focus.stop, pointing.stop, page.close];
+    stay.start();
+    stops = [mountOver(over, createElement(RemarksView, { remarks, page, old: versions })), remarks.stop, stay.stop, focus.stop, pointing.stop, page.close];
   });
   return () => {
     mounted = false;

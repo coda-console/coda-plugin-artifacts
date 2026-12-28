@@ -50,7 +50,7 @@ function readInside(data) {
       case "pressed":
         return maybe(it.at, isPair) && (it.on === void 0 || it.on === "empty" || it.on === "unsure");
       case "seen":
-        return listOf(it.at, isNumber);
+        return listOf(it.at, isNumber) && maybe(it.first, (first) => isNumber(about$1(first).n) && isNumber(about$1(first).y));
       case "pointed":
         return isDescribed(it.at);
       case "ring":
