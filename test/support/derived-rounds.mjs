@@ -1,5 +1,5 @@
 // 成品格式的随机测试：按种子排一串动作（人改、助手改、恢复、外面换图、换回以前的、删掉又放回、出图拖着、停在半路、失败，记录写不进，
-// 任何一次写盘之前进程没了或外面换了图，原料不见了、内容坏了，外面换上一份读不了的，关着的时候记录坏了一行），中途和收尾核对下面几条（docs/module-api.md 第 22 节）：
+// 任何一次写盘之前进程没了或外面换了图，原料不见了、内容坏了，外面换上一份读不了的，关着的时候记录坏了一行，写盘写到一半时关），中途和收尾核对下面几条（docs/module-api.md 第 22 节）：
 // 1. 回过「写进去了」的改动，一个不少地在记录说的那一版里；没有外面的改动时，内存等于记录里最新那一版。
 // 2. 磁盘上的字节，要么是外面写的，要么记录里认得出、而且那一版画出来就是它。看见过的一份读不了的，谁都不许拿成品盖掉，也不许说没毛病。
 // 3. 读到过的每一张外面的图，在版本里找得回原样。
@@ -7,6 +7,7 @@
 // 5. 只看不改时，没有哪个入口写得进去。
 // 6. 只要能改，内存里的版本号、记录里最后一版的号、记录里说到过的最大号是同一个。
 // 7. 刚打开、能改的，和刚收下的一笔里新写上的，用到的原料都在、字节对得上编号（磁盘上那张图自己就是的除外）。
+// 8. 说了关掉以后，工作目录、版本记录、欠账的标记都不再动。
 // 一半种子当磁盘能写时复制，一半当不能（原图先欠着，第一次改之前才留），和跑在什么磁盘上无关。
 // 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由 paint 笨算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
@@ -73,7 +74,13 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
   let spoiled = null;
   let serial = 0;
   // 关的时候一直等到手上那一次收完：真的进程没了就是没了，这里旧的和新的同在一个进程里，等不完就开新的，两个会一起算、一起写。
-  const options = { derived: { landMs: 3, closeMs: 600_000, retryMs: [600_000] } };
+  // 等手上那一次的钟由 `leaving` 管：平时不响，要试「等够了就走」时马上响。
+  const CLOSE = 599_999;
+  let leaving = false;
+  const options = {
+    derived: { landMs: 3, closeMs: CLOSE, retryMs: [600_000] },
+    clock: { setTimeout: (run, ms) => setTimeout(run, leaving && ms === CLOSE ? 0 : ms), clearTimeout: (timer) => clearTimeout(timer) },
+  };
 
   // 一次追加的几行缺了一行，整次不算。
   const lines = async () => {
@@ -331,7 +338,37 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
         await start();
       }
     }],
+    // 写盘写到一半、图算到一半的时候关：放开以后旧的那一个不许再动，再起一个新的。
+    leave: [2, async () => {
+      let open;
+      const gate = new Promise((resolve) => { open = resolve; });
+      const at = int(6);
+      if (chance(0.7)) faults.at = { skip: at, run: () => gate };
+      if (chance(0.5)) desk.go();
+      env.buffer.flush(id).catch(() => {});
+      await spin();
+      leaving = true;
+      let answered = false;
+      const closing = env.buffer.close().catch(() => {}).then(() => { answered = true; });
+      await spin();
+      if (!answered) open();
+      await closing;
+      const before = await everything();
+      faults.at = null;
+      open();
+      desk.go();
+      await spin();
+      leaving = false;
+      assert.deepEqual(await everything(), before, '说关了以后又动了');
+      waiting.clear();
+      say(`关掉再开（${answered ? '等够了' : '收完了'}）`);
+      if (!faults.dead) await start();
+    }],
   };
+  // 工作目录、版本记录、欠账的标记，现在的样子。
+  const everything = async () => [await readFile(env.log, 'utf8').catch(() => null), await readFile(file, 'utf8').catch(() => null), String((await stat(file, { bigint: true }).catch(() => null))?.ino), await readdir(env.checkout), await readdir(join(env.state, OWED_DIR)).catch(() => [])];
+  // 让别的先走一阵：该做完的都做完了，还停着的就是在等闸。
+  const spin = async () => { for (let i = 0; i < 25; i += 1) await everything(); };
   const mend = async () => {
     await rename(`${spoiled}.away`, spoiled);
     spoiled = null;

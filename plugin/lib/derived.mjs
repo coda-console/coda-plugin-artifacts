@@ -625,14 +625,20 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.rouse();
     }
 
-    /** 模块要关：手上这一次最多等 closeMs，回答写完没有。 */
+    /**
+     * 模块要关：手上这一次最多等 closeMs，回答写完没有。关也排在队里：队里正做着的那一段（收尾、收外面换上的）做完了才关，
+     * 所以回答以后工作目录、版本记录、欠账的标记都不会再动。队外还在算的那张图算完了也交不回来，临时文件它自己删。
+     */
     async shut() {
       let timer;
       await Promise.race([this.flush().catch(() => {}), new Promise((resolve) => { timer = clock.setTimeout(resolve, closeMs); })]);
       clock.clearTimeout(timer);
-      const done = this.dirty.size === 0 && this.arrivals.length === 0;
-      this.close();
-      return done;
+      const written = () => this.dirty.size === 0 && this.arrivals.length === 0;
+      return this.enqueue(() => {
+        const done = written();
+        this.close();
+        return done;
+      }).catch(written); // 排着的时候已经放掉了（空闲释放）
     }
   };
 }
