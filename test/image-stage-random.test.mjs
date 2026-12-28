@@ -15,23 +15,32 @@ for (const [agent, title] of [[null, '只有人：每一步补几格等于整张
   });
 }
 
-/** 换掉几个字的一份：相对的引用照原来的地方找。 */
-async function spoilt(file, from, to) {
+/** 换掉几处字的一份（`swaps`：一对对的原文和新文）：相对的引用照原来的地方找。 */
+async function spoilt(file, ...swaps) {
   const at = new URL(file, import.meta.url);
-  const code = await readFile(at, 'utf8');
-  assert.equal(code.split(from).length, 2, `${file} 里要正好有一处「${from}」`);
+  let code = await readFile(at, 'utf8');
+  for (const [from, to] of swaps) {
+    assert.equal(code.split(from).length, 2, `${file} 里要正好有一处「${from}」`);
+    code = code.replace(from, () => to);
+  }
   const path = join(await tempDir(), file.split('/').pop());
-  await writeFile(path, code.replace(from, () => to).replace(/(from ')(\.[^']+)(')/g, (_, a, link, z) => a + new URL(link, at).href + z));
+  await writeFile(path, code.replace(/(from ')(\.[^']+)(')/g, (_, a, link, z) => a + new URL(link, at).href + z));
   return import(pathToFileURL(path).href);
 }
 const SRC = '../vendor/open-artifacts/packages/image-editor/src';
-const stage = async (from, to) => ({ stage: (await spoilt(`${SRC}/stage.ts`, from, to)).createStage });
-const desk = async (from, to) => ({ desk: (await spoilt(`${SRC}/desk.ts`, from, to)).createDesk });
+const stage = async (...swaps) => ({ stage: (await spoilt(`${SRC}/stage.ts`, ...swaps)).createStage });
+const desk = async (from, to) => ({ desk: (await spoilt(`${SRC}/desk.ts`, [from, to])).createDesk });
+// 手按着时画多粗照刚才花的时间算，机器快慢一变就碰不上；要看「粗的补没补」就一律画粗。
+const COARSE = ['[1, 2, 4].find((one) => (cost / one ** 2) * list.length <= 24) ?? 4', '4'];
+test('手按着时一律画粗：松手以后都补回来', async (t) => {
+  const made = await stage(COARSE);
+  for (let seed = 1; seed <= 3; seed += 1) await rounds(t, { seed, steps: 16, made });
+});
 const BROKEN = {
-  '换了先后不重画': () => stage('look !== right[i]?.look', 'false'),
-  '拿走的那块不重画': () => stage('...before.filter(({ look }) => !now.has(look)), ...after', '...after'),
-  '光晕伸出去的不重画': () => stage('part.box = [left - more', 'if (more < 0) part.box = [left - more'),
-  '松手以后粗的不补': () => stage('(cell.rough && !held)', 'false'),
+  '换了先后不重画': () => stage(['look !== right[i]?.look', 'false']),
+  '拿走的那块不重画': () => stage(['...before.filter(({ look }) => !now.has(look)), ...after', '...after']),
+  '光晕伸出去的不重画': () => stage(['part.box = [left - more', 'if (more < 0) part.box = [left - more']),
+  '松手以后粗的不补': () => stage(COARSE, ['(cell.rough && !held)', 'false']),
   '手上不要了的还盖着': () => desk('const from = [old ?? layers.docs(), effect, trial, peeking];', 'if (last && !trial && last.from[2]) return last.out;\n    const from = [old ?? layers.docs(), effect, trial, peeking];'),
   '拖角只交了大小': () => desk("{ do: 'set', layer: was.id, set });", "{ do: 'set', layer: was.id, set: Object.fromEntries(Object.entries(set).slice(1)) });"),
 };
