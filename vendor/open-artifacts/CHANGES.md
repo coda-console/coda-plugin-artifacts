@@ -24,6 +24,8 @@
 | `markdown-editor/src/RemarksView.tsx` | 页边标记：没人答过的问题画问号。 |
 | `html-editor/src/{remarks,skin}.ts` | 网页的标记画在框里，是另一套：没人答过的问题同样画问号。 |
 
+「全部发给助手」里带记号的批注回给各自的会话，一次点击可能是几封信：`runtime/src/capabilities.ts` 的 `CommentsHandout.send()` 多回 `undelivered`（没送到的和原因）、`sessions`（分给了几个会话）；`editor-kit/src/collab/comments.ts` 照着如实提示（`splitNotice`）。
+
 ## 2026-12-28：助手标出正在改的那一片
 
 助手圈出它正弄着的地方，画面上是一圈虚框，左上一句话；整个框不在画面里时画面边上出一条，点它过去。画法不认识格式，白板、文档、网页的编辑器各交一份「框在哪」。和原来的指向一样不落盘。

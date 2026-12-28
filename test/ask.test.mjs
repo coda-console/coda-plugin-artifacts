@@ -363,6 +363,15 @@ test('全部发给助手：带记号的照样回给它自己的会话，别的�
   assert.deepEqual([rounds[marked][0].letters[0].to, rounds[others[0]][0].letters[0].to], ['s1', 's2']);
 });
 
+test('全部发给助手：回指示、回工作框写的那一条，也回给画记号的会话', async (t) => {
+  const env = await start(t);
+  const id = await env.open(BOARD);
+  const reply = await plain(env, id, '另一句', { mark: { id: 'm1', session: 's3', say: '在改这张' } });
+  const other = await plain(env, id, '第三句');
+  assert.equal((await sendAll(env, id, [reply, other])).status, 200);
+  assert.deepEqual(mail(env, WORDS), [['s2', ['第三句']], ['s3', ['另一句']]]);
+});
+
 test('全部发给助手：提问的会话归档了，它那一条改投选中的，记着原来该给谁', async (t) => {
   const { env, id, marked, others } = await mixed(t, { tell: (session) => ({ told: session !== 's1' }) });
   const sent = await sendAll(env, id, [marked, ...others]);

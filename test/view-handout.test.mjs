@@ -4,8 +4,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { connectComments, handoutFailure } from '../plugin/view/host/capabilities/comments.mjs';
 import { baselineEnv } from './support/baseline.mjs';
-import { report, writeText } from './support/items.mjs';
-import { draft, enqueue, handout, queueState } from './support/queue.mjs';
+import { editorSource } from './support/editor.mjs';
+import { onElement, report, writeText } from './support/items.mjs';
+import { draft, enqueue, handout, post, queueState } from './support/queue.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
 
@@ -160,4 +161,42 @@ test('全部发给助手：回答里的 handed 是实际交出的条目（线程
   assert.equal(answer.threads.some((one) => one.id === b.id), false);
   assert.deepEqual((await view.capability.handout.send()).handed, [], '没有可交的：handed 为空');
   view.close();
+});
+
+const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
+const { createComments } = await load('editor-kit/src/collab/comments');
+
+/** 一条回指示写下的批注（记号是会话 s3 画的）加一条普通的；页面选着 s2，接上编辑器的批注控制器，收下它弹的提示。 */
+async function twoWays(t, { tell, agentWakesIdle } = {}) {
+  const env = await baselineEnv(t, { tell });
+  viaModule(t, env);
+  const marked = (await post(env, 'comments/create', { ...onElement(['e3'], '这里再收一点'), session: 's2', mark: { id: 'm1', session: 's3' } })).body.thread;
+  const other = await personThread(env, 'e4');
+  const view = await page(env);
+  const notices = [];
+  const editor = createComments({ parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => anchor, canComment: () => true, canSendToAgent: () => true, notify: (one) => notices.push(one), ...(agentWakesIdle === undefined ? {} : { agentWakesIdle: () => agentWakesIdle }) });
+  t.after(() => { editor.stop(); view.close(); });
+  await editor.start(view.capability);
+  await waitFor(() => view.capability.handout.ready().length === 2, '两条都可交');
+  return { env, view, editor, notices, marked, other };
+}
+
+test('全部发给助手：有一个会话送不到：提示写明几条没送到和原因，不只说交给了；那一条还可交，再点只发它', async (t) => {
+  let down = true;
+  const { env, view, editor, notices, marked } = await twoWays(t, { tell: (session) => { if (session === 's3' && down) throw new Error('暂时不通'); return { told: true }; } });
+  await editor.sendAllToAgent();
+  assert.deepEqual(notices, [{ title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手。没送到的可以再点一次。' }]);
+  await waitFor(() => view.capability.handout.ready().join() === marked.id, '只剩没送到的那条');
+  down = false;
+  const before = env.mock.told.length;
+  await editor.sendAllToAgent();
+  assert.deepEqual(env.mock.told.slice(before).map((one) => one.session), ['s3']);
+  assert.deepEqual(notices[1], { title: '已发给助手' });
+});
+
+test('全部发给助手：几条去了不同会话：提示说分给了几个，不只让人去其中一个', async (t) => {
+  const { env, editor, notices } = await twoWays(t, { agentWakesIdle: false });
+  await editor.sendAllToAgent();
+  assert.deepEqual(env.mock.told.map((one) => one.session).sort(), ['s2', 's3']);
+  assert.deepEqual(notices, [{ title: '已发给助手', description: '分给了 2 个会话，到各个会话里说一句话，助手才会读到。' }]);
 });
