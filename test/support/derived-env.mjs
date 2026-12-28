@@ -58,6 +58,13 @@ export async function pictures({ first = photo('原图'), clones = true, flags, 
     },
     problem: async () => (await env.buffer.snapshot(id)).problem?.code ?? null,
     write: (writes, options) => env.buffer.write(id, writes, { actor: 'person', session: 's1', ...options }),
+    /** 人的一个动作。`tab`：{ stack, origin }。 */
+    async act(tab, action, more = {}) {
+      const { documents } = await env.buffer.snapshot(id);
+      const src = documents.find(({ path }) => path === 'layers/base')?.data.key;
+      return env.buffer.act(id, { session: 's1', writeId: `w-${serial += 1}`, src, ...tab, action, ...more });
+    },
+    steps: (stack) => env.buffer.steps(id, stack),
     disk: () => readFile(file),
     /** 外面整份换上一张。 */
     async put(bytes) {

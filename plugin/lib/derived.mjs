@@ -52,11 +52,12 @@ export function lastHeld(history, hash, file, sameFile) {
 
 // 记录里说到过的最大的版本号。那一版自己的几行坏了，写回标记、内容没变的写入、没产生版本的提交还提着它：编号不许再给别的版用。
 // 这几样只增不减，逐个比：攒到十几万条，一次摊成参数会抛错。
-function lastSaid({ head, prints, idle, notes }) {
+function lastSaid({ head, prints, idle, notes, passed }) {
   let last = head;
   for (const v of prints.values()) if (v > last) last = v;
   for (const { v } of idle) if (v > last) last = v;
   for (const { version } of notes) if (version > last) last = version;
+  for (const { version } of passed) if (version > last) last = version;
   return last;
 }
 

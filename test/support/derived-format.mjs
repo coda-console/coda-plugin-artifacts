@@ -1,11 +1,12 @@
 // 假的「成品」格式（只在测试里用）：工作目录里的 .fake.pic 是照图层算出来的，从文件读不回图层。
 // - 文件：外面的图是「PIC」开头、「END」结尾的随便什么字节；画出来的也是，中间写着一眼看得出的几行（paint）。平图再画一遍和原来的字节不一样。
-// - 文档：canvas { w, h }；layers/<id> 一层一份 { kind, at（先后，字符串，排得进中间）, group?, hidden?, color?, key? }；cursor 只在内存里。
+// - 文档：canvas { w, h }；layers/<id> 一层一份 { kind, at（先后，字符串，排得进中间）, group?, hidden?, color?, key?, spot?, text?, around? }；cursor 只在内存里。
 // - 藏起来的层不进画面：改它，画出来是同一份字节。
 // 出图由 desk 管：可以拖着（hold / go）、失败（fail）、停在半路（写了一半就不动了，由 hold 'half' 给）。
 import { createHash } from 'node:crypto';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { BufferError } from '../../plugin/lib/errors.mjs';
+import { stepMembers, tooBig } from './derived-steps.mjs';
 
 export const EXTENSION = '.fake.pic';
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -18,7 +19,7 @@ export function paint(documents) {
   const docs = documents instanceof Map ? documents : new Map(Object.entries(documents));
   const layers = [...docs].filter(([path, data]) => path.startsWith('layers/') && !data.hidden)
     .sort(([a, x], [b, y]) => (x.at < y.at ? -1 : x.at > y.at ? 1 : a < b ? -1 : 1))
-    .map(([, { kind, color = '', key = '', group = '' }]) => `${group}/${kind} ${color}${key}`);
+    .map(([, { kind, color = '', key = '', group = '', spot, text }]) => `${group}/${kind} ${color}${key}${spot ? ` ${spot}` : ''}${text ? ` ${JSON.stringify(text)}` : ''}`);
   const { w, h } = docs.get('canvas') ?? { w: 0, h: 0 };
   return Buffer.from(`PIC\npainted ${w}x${h}\n${layers.join('\n')}\nEND`);
 }
@@ -111,7 +112,8 @@ export function derivedFormat(desk = createDesk(), { flags = () => ({}), edition
     },
     pieces: (data) => (typeof data.key === 'string' ? [data.key] : []),
     render: desk.render,
-    validate: (path, data) => (path.startsWith('layers/') && (typeof data.kind !== 'string' || typeof data.at !== 'string') ? `${path}：要有 kind 和 at` : undefined),
+    validate: (path, data) => (path.startsWith('layers/') && (typeof data.kind !== 'string' || typeof data.at !== 'string') ? `${path}：要有 kind 和 at` : tooBig(data)),
+    ...stepMembers,
     merge: () => null,
     mergeIncoming: (path, current, incoming) => incoming,
     summarize: (changes) => ({ layers: changes.length }),
