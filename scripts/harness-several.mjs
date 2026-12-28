@@ -224,7 +224,7 @@ step('名单：窗口矮、那一层要滚，滚下去以后来了个小点，�
     await at(a, name);
   }
   await sleep(600);
-  await a.page.call('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1000, height: 300, deviceScaleFactor: 0, mobile: phone });
+  await a.page.call('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1000, height: phone ? 300 : 200, deviceScaleFactor: 0, mobile: phone });
   await layer(a);
   await sleep(600);
   const scrolled = () => a.ev(`document.querySelector('${LAYER}').scrollTop`);
