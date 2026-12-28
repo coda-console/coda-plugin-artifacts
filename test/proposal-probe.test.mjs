@@ -1,4 +1,4 @@
-// 换着试（lib/proposal/probe.mjs）：哪个控件管着哪几处、这会儿起不起作用、被谁压着、两个控件抢不抢同一处。
+// 换着试（lib/proposal/probe.mjs）：哪个控件管着哪几处、这会儿起不起作用、被谁挡着、两个控件抢不抢同一处。
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { contested, governs, overruled, reaching } from '../plugin/lib/proposal/probe.mjs';
@@ -34,13 +34,19 @@ const DENSE = { loose: 30, normal: null, tight: 4 };
 /** 「密度」和「间距」都写宽，密度后写、挑了「照原样」以外的就盖掉间距。 */
 const dense = () => panel([slider('gap', 0), choice('dense', 'normal', Object.keys(DENSE))], ({ gap, dense: at }) => ({ a: { w: DENSE[at] ?? 10 + gap } }));
 
-test('两个都拨过、后写的盖掉先写的：说出谁压着谁；放回压着的那个就没事', async () => {
+test('两个都拨过、后写的盖掉先写的：说出谁挡着谁；放回挡着的那个就没事', async () => {
   assert.deepEqual(await over(dense(), { gap: 3, dense: 'tight' }), { gap: 'dense' });
   assert.deepEqual(await over(dense(), { gap: 3 }), {}, '「密度」在原处');
   assert.deepEqual(await over(dense(), { gap: 0, dense: 'tight' }), {}, '拨过又拨回原值的不算拨着');
 });
 
-test('合起来算的（间距乘整体缩放）谁也没压着谁', async () => {
+test('被别的控件关掉的（没写 when，两个也不写同一处）：同样说出是谁挡着', async () => {
+  const shut = panel([toggle('a'), toggle('b')], ({ a, b }) => ({ a: { w: a && !b ? 20 : 10 }, b: { w: b ? 30 : 10 } }));
+  assert.deepEqual(await over(shut, { a: true, b: true }), { a: 'b' });
+  assert.deepEqual(await fights(shut), [], '没抢同一处');
+});
+
+test('合起来算的（间距乘整体缩放）谁也没挡着谁', async () => {
   const both = panel([slider('gap', 1), slider('zoom', 1)], ({ gap, zoom }) => ({ a: { x: gap * zoom + gap }, b: { x: 50 + gap * zoom } }));
   assert.deepEqual(await over(both, { gap: 3, zoom: 2 }), {});
   assert.deepEqual(await fights(both), []);
@@ -214,7 +220,7 @@ function randomPanel(seed) {
   return { ...panel(controls, write), inputs, rules };
 }
 
-test('随机 600 块面板：谁不起作用、被谁压着、抢不抢同一处，和笨办法一样', async () => {
+test('随机 600 块面板：谁不起作用、被谁挡着、抢不抢同一处，和笨办法一样', async () => {
   const seen = { off: 0, held: 0, alone: 0, fights: 0 };
   for (let seed = 1; seed <= 600; seed += 1) {
     const one = randomPanel(seed);
