@@ -164,7 +164,7 @@ test('全部发给助手：回答里的 handed 是实际交出的条目（线程
 });
 
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
-const { createComments } = await load('editor-kit/src/collab/comments');
+const { createComments, splitNotice } = await load('editor-kit/src/collab/comments');
 
 /** 一条回指示写下的批注（记号是会话 s3 画的）加一条普通的；页面选着 s2，接上编辑器的批注控制器，收下它弹的提示。 */
 async function twoWays(t, { tell, agentWakesIdle } = {}) {
@@ -200,3 +200,14 @@ test('全部发给助手：几条去了不同会话：提示说分给了几个�
   assert.deepEqual(env.mock.told.map((one) => one.session).sort(), ['s2', 's3']);
   assert.deepEqual(notices, [{ title: '已发给助手', description: '分给了 2 个会话，到各个会话里说一句话，助手才会读到。' }]);
 });
+
+test('全部发给助手的提示：有没送到的，送到的那些去了几个会话、要不要去说一句话照样说', () => {
+  const missed = [{ reason: '暂时不通' }];
+  const said = (wakesIdle, result) => splitNotice('助手', wakesIdle, result);
+  assert.deepEqual(said(false, { sent: 2, undelivered: missed, sessions: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，分给了 2 个会话，到各个会话里说一句话，助手才会读到。没送到的可以再点一次。' });
+  assert.deepEqual(said(undefined, { sent: 2, undelivered: missed, sessions: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，分给了 2 个会话。没送到的可以再点一次。' });
+  assert.deepEqual(said(false, { sent: 2, undelivered: missed }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 2 条已发给助手，到会话里说一句话，助手才会读到。没送到的可以再点一次。' });
+  assert.deepEqual(said(false, { sent: 0, undelivered: missed }), { title: '有 1 条没送到', description: '原因：暂时不通。没送到的可以再点一次。' });
+  assert.equal(said(false, { sent: 2 }), null, '一个会话、都送到了：用平常那句');
+});
+
