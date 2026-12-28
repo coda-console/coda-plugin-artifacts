@@ -93,9 +93,9 @@ const SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 /**
  * 一块像素存成一张新的 PNG，RGBA 一位不差；都不透明就不存透明。`icc` 是色彩配置的原字节，不给就不带。
- * `level` 是压得多狠：给页面看的块用 1，存成文件的用 6。
+ * `shot` 是拍摄信息（file.mjs 的 shotOf）；`level` 是压得多狠：给页面看的块用 1，存成文件的用 6。
  */
-export function make({ w, h, data }, { icc = null, level = 6 } = {}) {
+export function make({ w, h, data }, { icc = null, shot = null, level = 6 } = {}) {
   let clear = false;
   for (let i = 3; i < data.length && !clear; i += 4) clear = data[i] < 255;
   const count = clear ? 4 : 3, row = w * count, z = Buffer.allocUnsafe((row + 1) * h), head = Buffer.alloc(13);
@@ -109,8 +109,8 @@ export function make({ w, h, data }, { icc = null, level = 6 } = {}) {
   head.writeUInt32BE(h, 4);
   head[8] = 8;
   head[9] = clear ? 6 : 2;
-  const color = icc ? [part('iCCP', packProfile(icc))] : [];
-  return Buffer.concat([SIGNATURE, part('IHDR', head), ...color, part('IDAT', deflateSync(z, { level })), part('IEND', Buffer.alloc(0))]);
+  const color = icc ? [part('iCCP', packProfile(icc))] : [], said = shot ? [part('eXIf', shot)] : [];
+  return Buffer.concat([SIGNATURE, part('IHDR', head), ...color, ...said, part('IDAT', deflateSync(z, { level })), part('IEND', Buffer.alloc(0))]);
 }
 
 const DROPPED = new Set(['PLTE', 'tRNS', 'bKGD', 'sBIT', 'hIST']); // 换了存法就说不通的段

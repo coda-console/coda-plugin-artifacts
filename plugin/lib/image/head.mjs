@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto';
 import { isPath, known } from './doc.mjs';
 import { facing, turnOf } from './exif.mjs';
 import { P3, profileOf, profileOfCodes, profileOfGamma, unpackProfile } from './icc.mjs';
-import { boxes, cut, formatOf, isExif, isMpf, jpegIcc, jpegParts, pngParts, storesRgb, strange, webpParts } from './parts.mjs';
+import { othersIn, shelfOf } from './heic.mjs';
+import { cut, formatOf, isExif, isMpf, jpegIcc, jpegParts, pngParts, storesRgb, strange, webpParts } from './parts.mjs';
 
 /** 多少像素以上打不开、只能看；估出来多少 MB（2.3 GB）以上只能看。 */
 export const MOST = Object.freeze({ open: 150e6, edit: 50e6, megabytes: 2355 });
@@ -26,10 +27,11 @@ function readJpeg(bytes) {
   if (![0xc0, 0xc1, 0xc2, ...RARE].includes(mark) || bits !== 8 || ![1, 3, 4].includes(channels.length)) throw strange('这种 JPG 打不开');
   const icc = jpegIcc(parts), profile = profileOf(icc), [most, tall] = ['h', 'v'].map((k) => Math.max(...channels.map((c) => c[k])));
   const look = RARE.includes(mark) || !profile || channels.some((c) => !c.h || !c.v || most % c.h || tall % c.v);
-  const loses = tail > 0 && parts.some(isMpf) ? '这个文件里还带着一张副图（HDR 或连拍用的），改过再存就没有了' : undefined;
+  const more = tail > 0 && parts.some(isMpf);
   return {
     kind: channels.length === 4 ? 'cmyk' : 'jpeg', w, h, bits: 8, rgb: channels.length === 3 && storesRgb(parts, frame),
-    turn: turnOf(parts.find(isExif)?.data), icc, profile, look: look ? 'yet' : undefined, note: loses,
+    turn: turnOf(parts.find(isExif)?.data), icc, profile, look: look ? 'yet' : undefined,
+    note: more ? '这个文件里还带着一张副图（HDR 或连拍用的），改过再存就没有了' : undefined, others: more ? ['别的图'] : [],
   };
 }
 
@@ -58,32 +60,32 @@ function readWebp(bytes) {
 
 /** HEIC：主图的大小和朝向写在 meta 盒子的属性里。 */
 function readHeic(bytes) {
-  const of = (list, kind) => list.find((box) => box.kind === kind)?.data, top = boxes(bytes), meta = of(top, 'meta');
-  if (!meta || !top.some(({ kind }) => kind === 'mdat')) throw cut();
-  const inside = boxes(meta.subarray(4)), first = of(inside, 'pitm'), shelf = of(inside, 'iprp');
-  if (!first || !shelf) throw strange();
-  const main = first[0] ? first.readUInt32BE(4) : first.readUInt16BE(4), lists = boxes(shelf), all = boxes(of(lists, 'ipco')), table = of(lists, 'ipma');
-  const wide = table[0] > 0, long = table[3] & 1;
-  let at = 8, mine = [], every = [];
-  for (let i = table.readUInt32BE(4); i > 0; i--) {
-    const id = wide ? table.readUInt32BE(at) : table.readUInt16BE(at), n = table[at + (wide ? 4 : 2)];
-    at += wide ? 5 : 3;
-    const list = Array.from({ length: n }, (_, k) => all[(long ? table.readUInt16BE(at + k * 2) & 0x7fff : table[at + k] & 0x7f) - 1]);
-    at += n * (long ? 2 : 1);
-    if (id === main) mine = list.filter(Boolean);
-    every.push(...list.filter(Boolean));
-  }
-  const size = of(mine, 'ispe'), colored = (list) => list.filter(({ kind }) => kind === 'colr').map(({ data }) => data);
-  const own = colored(mine), colors = own.length ? own : colored(every); // 切成小块存的，色彩可以只写在小块上
+  const shelf = shelfOf(bytes), { main, props } = shelf, mine = props.get(main) ?? [], of = (kind) => mine.find((box) => box.kind === kind)?.data;
+  const size = of('ispe'), colored = (list) => list.filter(({ kind }) => kind === 'colr').map(({ data }) => data);
+  const own = colored(mine), colors = own.length ? own : colored([...props.values()].flat()); // 切成小块存的，色彩可以只写在小块上
   const icc = colors.find((data) => ['prof', 'rICC'].includes(data.toString('latin1', 0, 4)))?.subarray(4) ?? null, codes = colors.find((data) => data.toString('latin1', 0, 4) === 'nclx');
   if (!size) throw strange();
-  const quarter = (of(mine, 'irot')?.[0] ?? 0) & 1, [w, h] = [size.readUInt32BE(4), size.readUInt32BE(8)];
-  return { kind: 'heic', w: quarter ? h : w, h: quarter ? w : h, bits: 8, turn: 1, icc, profile: !icc && codes?.readUInt16BE(4) === 12 ? P3 : profileOf(icc) };
+  const quarter = (of('irot')?.[0] ?? 0) & 1, [w, h] = [size.readUInt32BE(4), size.readUInt32BE(8)];
+  let others = [];
+  try {
+    others = othersIn(shelf);
+  } catch {
+    // 别的几件写坏了：主图照样看
+  }
+  return { kind: 'heic', w: quarter ? h : w, h: quarter ? w : h, bits: 8, turn: 1, icc, profile: !icc && codes?.readUInt16BE(4) === 12 ? P3 : profileOf(icc), others };
+}
+
+/** 另存一份时带不过去的，接在那句后面；没有的不多说一个字。 */
+function without(others) {
+  if (!others?.length) return '';
+  const last = others.at(-1), list = others.length > 1 ? `${others.slice(0, -1).join('、')}和${last}` : last;
+  return `（里面还${list === '别的图' ? '带着' : '有'}${list}，带不过去）`.replace(/([有和])HDR/, '$1 HDR');
 }
 
 /**
  * 一张图的头：{ kind, w, h（转正以后的）, turn, bits, icc, profile, space, note?, viewOnly? }。`icc` 是色彩配置的原字节或 null；
- * `profile` 是 null 就是色彩配置认不得；`note` 是第一次改之前要说的一句；`viewOnly` 是 { message, saveAs }。
+ * `profile` 是 null 就是色彩配置认不得；`note` 是第一次改之前要说的一句；`viewOnly` 是 { message, saveAs }，
+ * 另存时有带不过去的（HEIC 里的副图），`message` 里一起说。
  * 读不了的抛 bad_file。
  */
 export function headOf(bytes, { platform = process.platform } = {}) {
@@ -101,7 +103,7 @@ export function headOf(bytes, { platform = process.platform } = {}) {
   const { w, h } = facing(head.turn, head.w, head.h), foreign = head.kind === 'cmyk' || head.kind === 'heic';
   if (foreign && platform !== 'darwin') throw strange('这台机器打不开这种图');
   const big = head.w * head.h > MOST.edit || megabytesOf(head) > MOST.megabytes;
-  const { look, ...rest } = head, viewOnly = big ? SAY.big : foreign ? SAY.other : look && SAY[look], named = head.profile?.name;
+  const { look, others, ...rest } = head, viewOnly = big ? SAY.big : foreign ? { ...SAY.other, message: SAY.other.message + without(others) } : look && SAY[look], named = head.profile?.name;
   return { ...rest, w, h, space: named === 'p3' ? 'p3' : named === 'srgb' ? 'srgb' : 'other', ...(viewOnly ? { viewOnly: { ...viewOnly }, note: undefined } : {}) };
 }
 

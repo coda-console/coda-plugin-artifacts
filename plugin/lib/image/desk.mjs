@@ -39,7 +39,7 @@ let version = null;
 function by() {
   if (version) return version;
   const hash = createHash('sha256');
-  for (const file of ['child', 'core', 'doc', 'exif', 'file', 'head', 'icc', 'jpg', 'parts', 'pixels', 'png', 'type', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
+  for (const file of ['child', 'core', 'doc', 'exif', 'file', 'head', 'heic', 'icc', 'jpg', 'parts', 'pixels', 'png', 'type', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
   hash.update(JSON.stringify(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).dependencies));
   return (version = hash.digest('hex').slice(0, 16));
 }
@@ -382,12 +382,12 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       return { hash, pixels, bytes };
     },
 
-    /** 看一眼：整张，或 `area` 那一块、`only` 那一层，最长边不超过 `max`。→ { key, w, h }；`numbers` 要数字：→ { numbers }。 */
-    async look({ documents, source, store, only, area, max, numbers = false, ...rest }) {
-      const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, numbers };
+    /** 看一眼：整张，或 `area` 那一块、`only` 那一层，最长边不超过 `max`。→ { key, w, h }；`shot` 带上原来那份文件的拍摄信息；`numbers` 要数字：→ { numbers }。 */
+    async look({ documents, source, store, only, area, max, shot = false, numbers = false, ...rest }) {
+      const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, shot, numbers };
       const ask = async (hand, to) => {
         const photo = await photoOf(canvas, source, store, hand), pieces = await piecesOf(documents, async (key) => (key === canvas.src ? photo.path : source(key)));
-        return hand.talk({ do: 'look', docs, pieces, free: photo.free, ...what, to }, max ? SHORT_MS : long(size(canvas))); // 不缩的要按原大小合一遍、存一遍
+        return hand.talk({ do: 'look', docs, pieces, free: photo.free, only, area, max, numbers, ...(shot ? { from: await source(canvas.src) } : {}), to }, max ? SHORT_MS : long(size(canvas))); // 不缩的要按原大小合一遍、存一遍
       };
       const recipe = { how: ['look', docs, what], from: [canvas.src] };
       if (numbers) {

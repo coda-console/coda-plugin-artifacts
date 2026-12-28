@@ -2635,7 +2635,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 `parse` 只看文件头，打开时就答得出：
 
 - 能改：什么都不带；存回去会丢东西的（有损的 WebP 存成无损的）带 `note`。
-- 只能看（`viewOnly: { message, saveAs }`）：四色 JPG、HEIC 的 `saveAs` 是 `true`，另存成 PNG 再改；动图、认不得的色彩配置、太大的是 `false`。
+- 只能看（`viewOnly: { message, saveAs }`）：四色 JPG、HEIC 的 `saveAs` 是 `true`，另存成 PNG 再改，拍摄信息带过去，里面别的图（立体照片的另一张、HDR 的增益图、连拍的别的几张）带不过去，有的话 `message` 里写明；动图、认不得的色彩配置、太大的是 `false`。
 - 版本记录里有一样这一版不认识：`newer` 答 `true`，整份只能看，不丢掉那一层。
 - `roomFor`：放进来的字和小图太多、估出来写回时要超过内存上限的，那一批不收。
 
