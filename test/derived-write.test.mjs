@@ -398,14 +398,22 @@ test('只看不改以后，已经在算的那一次不许写', async (t) => {
   assert.deepEqual(await env.disk(), two);
 });
 
+// 「等够了」的钟由测试拨：平时不响，磁盘再慢也不会先响；要试等不到的那一次，马上响。
 test('助手写完等写进文件；等不到、算不出来、被外面换掉了，照实说', async (t) => {
-  const env = await begin(t, { derived: { landMs: 400 } });
+  const LAND = 599_999;
+  let enough = false;
+  const env = await begin(t, {
+    derived: { landMs: LAND },
+    clock: { setTimeout: (run, ms) => setTimeout(run, enough && ms === LAND ? 0 : ms), clearTimeout: (timer) => clearTimeout(timer) },
+  });
   const say = (id, color) => env.write([layer(id, color)], { actor: 'agent', checkDisk: true });
   const good = await say('a', 'red');
   assert.equal(good.landed, true);
   await isPaintingOf(env, 2);
   env.desk.hold();
+  enough = true;
   const slow = await say('a', 'blue');
+  enough = false;
   assert.deepEqual([slow.landed, slow.note], [false, '改动记下了，还没写进文件']);
   env.desk.go();
   await flush(env);
