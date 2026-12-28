@@ -529,12 +529,13 @@ async function run() {
           return /^打开 /m.test(text) && text;
         });
         assert.equal(rows.includes('看里面'), want, `${id} 的右键：${rows}`);
-        await click(IOS ? { x: 90, y: 760 } : { x: 1000, y: 650 }); // 点空白处收起来
+        await click({ x: IOS ? 90 : 1000, y: want ? 760 : 690 }); // 点空白处收起来；两次点一处就成了双击，会加字
         await until('右键那一层收了', async () => !(await ui.has('.ca-chrome [data-layer]')));
         await corners();
       }
       await inBox('q2', 240, 180);
       assert.match((await cards.state('q2', ['none'])).why, /^看不到这种文件的里面：.*照片\.jpg$/);
+      assert.equal((await ev("document.querySelectorAll('#root [data-wb-id]').length")), 3, '板上多了东西');
       await shot('照片卡');
       const drawnPhoto = () => until('照片画出来', () => ev('window.__codaArtifacts?.desk?.stage?.settled?.() === true').catch(() => false), 20_000);
       await thereAndBack('q1', NAME, async (point) => {
