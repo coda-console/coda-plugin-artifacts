@@ -47,6 +47,7 @@ export function createCodaHost(coda) {
     async turns(listener) {
       await coda.watch('threads', ({ type, id, object }) => listener(id, type === 'DELETED' ? undefined : object?.turn ?? null));
     },
+    spawn: (command, args, options) => coda.spawn(command, args, options),
     toolName: toolNameOf,
     toolError: (code, message) => coda.error(code, message, { effects: 'none' }),
     tools: {
