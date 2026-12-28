@@ -9,7 +9,9 @@
  */
 import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
+import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import { drawPaper, type Block } from '@openartifactsai/editor-kit/paper';
+import { createFigures } from '@openartifactsai/editor-kit/paper/figures';
 import type { EffectMarks, ProposalEffectView, TextRange, TextTools } from '@openartifactsai/runtime';
 import { DELETED, EFFECT } from './choices.ts';
 import { look } from './editor.ts';
@@ -17,6 +19,7 @@ import { apart, createOutlines, governed, onto, type TextSpot } from './outlines
 import type { TextOutlined } from './panel.ts';
 import { cellsOf } from './paragraphs.ts';
 import { markPreview, type Say } from './preview-marks.ts';
+import { following } from './preview.ts';
 import type { Box } from './sheet.ts';
 
 export const setMarks = StateEffect.define<DecorationSet>();
@@ -202,6 +205,8 @@ export interface EffectViewOptions {
   view: EditorView;
   /** 预览里按源码位置找画出来的字用。 */
   tools: TextTools | null;
+  /** 画图之前记一笔的那几句。 */
+  starts(): Promise<FrameHost | null>;
   reading(): boolean;
   /** 真的正文里一段字的四边（视口坐标）：没盖着效果时描名字管着哪几样用。 */
   box(range: TextRange): Box | null;
@@ -212,12 +217,14 @@ export interface EffectViewOptions {
 /** 预览滚到哪：从最上面露着的那一块起，每块的字和它露出来的位置（空的：在开头）。上面几块可能换完就没了，往下认。 */
 type Spot = { tag: string; key: string; offset: number };
 const blocksOf = (scroller: HTMLElement): Element[] => [...(scroller.querySelector(':scope > .md-body')?.children ?? [])].filter((node) => !node.classList.contains('md-gone'));
+/** 画成图的认它的源码：两份不一定都画好了。 */
+const lettersOf = (node: Element): string => (node.matches('.md-figure') ? node.querySelector('pre') : node)?.textContent ?? '';
 function spotsIn(scroller: HTMLElement): Spot[] {
   if (scroller.scrollTop < 4) return [];
   const { top, bottom } = scroller.getBoundingClientRect();
   return blocksOf(scroller).flatMap((node) => {
     const box = node.getBoundingClientRect();
-    return box.bottom > top + 1 && box.top < bottom ? [{ tag: node.tagName, key: node.textContent ?? '', offset: box.top - top }] : [];
+    return box.bottom > top + 1 && box.top < bottom ? [{ tag: node.tagName, key: lettersOf(node), offset: box.top - top }] : [];
   });
 }
 /** 开头这么多个字一样，算改过几处的同一块。 */
@@ -227,14 +234,14 @@ function goTo(scroller: HTMLElement, spots: readonly Spot[], else_: number): voi
   scroller.scrollTop = else_;
   const blocks = blocksOf(scroller);
   for (const spot of spots) {
-    const same = blocks.find((one) => one.textContent === spot.key) ?? blocks.find((one) => one.tagName === spot.tag && one.textContent!.slice(0, ALIKE) === spot.key.slice(0, ALIKE));
+    const same = blocks.find((one) => lettersOf(one) === spot.key) ?? blocks.find((one) => one.tagName === spot.tag && lettersOf(one).slice(0, ALIKE) === spot.key.slice(0, ALIKE));
     if (!same) continue;
     scroller.scrollTop += same.getBoundingClientRect().top - scroller.getBoundingClientRect().top - spot.offset;
     return;
   }
 }
 
-export function createEffectView({ page, source, preview, view, tools, reading, box, onLeave }: EffectViewOptions): EffectView {
+export function createEffectView({ page, source, preview, view, tools, starts, reading, box, onLeave }: EffectViewOptions): EffectView {
   const overlay = document.createElement('div');
   overlay.className = 'md-effect';
   overlay.hidden = true;
@@ -266,6 +273,23 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
   /** 盖着的那份预览里每一块在原文的哪一段。 */
   let blocks: readonly Block[] = [];
   const outlines = createOutlines(page);
+  const follow = following(tools);
+  const figures = createFigures({
+    scroller: read,
+    body,
+    lead: () => 0,
+    busy: () => read.hidden,
+    follows: follow.same,
+    // 图画好了换上，停的地方跟着挪：不是人滚的。
+    reflow(change) {
+      const was = read.scrollTop;
+      change();
+      const by = read.scrollTop - was;
+      placed += by;
+      if (held) held = { ...held, at: held.at + by };
+    },
+    starts,
+  });
 
   /** 眼前没盖住的那一段（屏幕坐标）：浮着的左上右上、底边（界面外框写的 `--ca-covered-*`）和小窗盖着的都不算。 */
   const sight = (box: DOMRect): { top: number; bottom: number } => {
@@ -368,8 +392,11 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
     const now = drawPaper(effect.text);
     blocks = now.blocks;
     markPreview(body, drawPaper(view.state.doc.toString()).fragment, now, effect.text, marks, tools, DELETED);
+    follow.next(effect.text);
+    figures.show(blocks);
     const moved = !read.hidden && Math.abs(read.scrollTop - placed) > 2;
     read.hidden = false;
+    figures.laid();
     goTo(read, spots, top);
     held = { spots, at: read.scrollTop };
     placed = moved ? placed : read.scrollTop;
@@ -381,6 +408,7 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
     if (!preview.hidden && Math.abs(read.scrollTop - placed) > 2) goTo(preview, spotsIn(read), read.scrollTop);
     read.hidden = true;
     held = null;
+    figures.show([]);
     body.replaceChildren();
   };
   const dropSource = (): void => {
@@ -530,6 +558,7 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
     destroy() {
       hide();
       outlines.destroy();
+      figures.stop();
       read.remove();
       overlay.remove();
       chip.remove();

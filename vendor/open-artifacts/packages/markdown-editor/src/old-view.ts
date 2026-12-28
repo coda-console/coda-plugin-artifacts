@@ -8,6 +8,7 @@
  */
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
+import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import type { EffectMarks, TextRange, TextTools } from '@openartifactsai/runtime';
 import { OLD } from './choices.ts';
 import { look } from './editor.ts';
@@ -45,6 +46,8 @@ export interface OldViewOptions {
   openLink(href: string, sheet: Sheet, text: string): void;
   /** 文件所在的文件夹。 */
   dir: string;
+  /** 画图之前记一笔的那几句。 */
+  starts(): Promise<FrameHost | null>;
   /** 现在用的看法和它画的那一份。 */
   now(): { reading: boolean; sheet: Sheet; text: string };
   /** 选中的变了；`moved`：只是在屏幕上挪了地方。 */
@@ -108,7 +111,7 @@ const titleOf = (text: string): string => {
   return words.length > 24 ? `${words.slice(0, 24).join('')}…` : words.join('');
 };
 
-export function createOldView({ page, tools, openLink, dir, now, onPick }: OldViewOptions): OldView {
+export function createOldView({ page, tools, openLink, dir, starts, now, onPick }: OldViewOptions): OldView {
   /** 正开着的那一份；读不出来的没有 `sheet`。 */
   let open: { layer: HTMLElement; words: HTMLElement; reading: boolean; view: EditorView | null; preview: Preview | null; sheet: Sheet; text: string | null; stop(): void } | null = null;
   let picked: TextRange | null = null;
@@ -186,7 +189,7 @@ export function createOldView({ page, tools, openLink, dir, now, onPick }: OldVi
     let view: EditorView | null = null;
     let preview: Preview | null = null;
     if (reading) {
-      const made = createPreview(layer, tools, (href) => openLink(href, made, open?.text ?? ''), dir);
+      const made = createPreview(layer, tools, { open: (href) => openLink(href, made, open?.text ?? ''), dir, starts });
       preview = made;
     } else {
       const holder = layer.appendChild(document.createElement('div'));
@@ -205,6 +208,7 @@ export function createOldView({ page, tools, openLink, dir, now, onPick }: OldVi
     open.sheet.light(null);
     open.stop();
     open.view?.destroy();
+    open.preview?.stop();
     open.layer.remove();
     open = null;
   };

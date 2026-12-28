@@ -11,6 +11,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pageKey } from '../plugin/lib/oa/board-core.mjs';
 import { activate, buffer } from '../plugin/main.mjs';
 import { picture } from '../test/support/image-fake.mjs';
 import { look, webpOf } from '../test/support/image-files.mjs';
@@ -118,7 +119,7 @@ async function run() {
   await activate(mock.coda, { heartbeatMs: 2000 });
 
   // ---- 外壳：宿主页、桥、服务、假隔离框 ----
-  const net = { blocked: false, streams: new Set(), held: null, opened: [] };
+  const net = { starts: [], blocked: false, streams: new Set(), held: null, opened: [] };
   /** 扣住下一次要卡面的回答；回答 { taken（扣到了）, release() }。 */
   net.holdFace = () => {
     let release;
@@ -144,6 +145,7 @@ async function run() {
     const gone = new AbortController();
     res.on('close', () => gone.abort());
     const sent = req.method === 'GET' || req.method === 'HEAD' ? null : await body(req);
+    if (/(?:^|\/)frames\/start$/.test(route)) net.starts.push(JSON.parse(sent));
     const response = await handler(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, body: sent }), { caller: { local: true }, signal: gone.signal });
     const hold = net.held;
     if (hold && !hold.taken && /\/face$/.test(route)) {
@@ -669,6 +671,130 @@ async function run() {
         net.blocked = false;
         await writeFile(at('说明.md'), text);
       }
+    });
+
+    // ---- 文档卡里的图 ----
+    const FENCE = (code) => `\`\`\`mermaid\n${code}\n\`\`\`\n`;
+    const FLOW = (word) => `flowchart LR\n  a[${word}] --> b[后一步]`;
+    const WIDE = `flowchart LR\n${Array.from({ length: 24 }, (_, n) => `  n${n}[第 ${n} 步要做的事] --> n${n + 1}[第 ${n + 1} 步要做的事]`).join('\n')}`;
+    const HELD = '上次画到一半没画完，打开文档再画';
+    /** 一张卡里的图：每一段是画出来了还是源码，图超出卡片多宽、头一格露没露着。 */
+    const figures = (id) => ev(`(() => {
+      const root = document.querySelector('[data-wb-id=${q(id)}] [data-wb-card-in] > *')?.shadowRoot;
+      return root && [...root.querySelectorAll('.md-figure')].map((one) => {
+        const svg = one.querySelector('svg');
+        return { words: (svg?.querySelector('g.node') ?? one.querySelector('pre')).textContent.trim(), drawn: Boolean(svg), code: !one.querySelector('pre').hidden, said: one.querySelector('.md-figure-say')?.textContent ?? null,
+          over: svg ? svg.clientWidth - one.clientWidth : 0, head: svg ? (([a, b]) => a.left >= b.left - 1 && a.right <= b.right + 1)([svg.querySelector('g.node'), one].map((el) => el.getBoundingClientRect())) : null };
+      });
+    })()`);
+    const drew = (id, want, ms) => until(`${id} 的图：${want}`, async () => {
+      const now = (await figures(id))?.map((one) => (one.drawn ? '图' : '码')).join('') ?? '';
+      return now === want && figures(id);
+    }, ms);
+    const asked = () => tab.requests.filter((url) => /mermaid|\/figures-|\/shelf-/.test(url)).length;
+
+    await step('图：没有图的文档卡，画图的东西一样都不取，也不记账', ['卡'], async () => {
+      await writeFile(at('没图.md'), `# 没图\n\n\`\`\`js\nlet a = 1;\n\`\`\`\n`);
+      const board = await boardOf('没图.board.json', [link('n1', 0, 0, '没图.md'), link('n2', 520, 0, '说明.md')]);
+      const [before, noted] = [asked(), net.starts.filter((one) => one.each).length];
+      await go(board);
+      await cards.state('n1', ['still']);
+      await sleep(1500);
+      assert.deepEqual([asked(), net.starts.filter((one) => one.each).length], [before, noted]);
+    });
+
+    await step('图：画出来，放不下的先缩、露着头一格；画不出来的照样是源码，别的卡不受影响；点在格子上只选中卡片', ['卡'], async () => {
+      await writeFile(at('有图.md'), `# 有图\n\n${FENCE(FLOW('第一格'))}\n${FENCE(WIDE)}\n${FENCE('flowchart LR\n  a[没写完 -->')}\n后面的一段。\n`);
+      await writeFile(at('也有图.md'), `# 也有图\n\n${FENCE(FLOW('别的卡'))}`);
+      // 只有前一截的：截在图中间的那一段是源码。
+      const long = `# 很长\n\n${FENCE(FLOW('前面的'))}\n${'铺一段字。'.repeat(1500)}\n\n${FENCE(FLOW('截掉的'))}`;
+      await writeFile(at('很长.md'), long.replace('铺一段字。'.repeat(1500), '铺一段字。\n\n'.repeat(1130)).replace('截掉的]', `截掉的]\n${'  a --> c\n\n'.repeat(120)}`));
+      const board = await boardOf('有图.board.json', [link('f1', 0, 0, '有图.md'), link('f2', 520, 0, '也有图.md'), link('f3', 0, 400, '很长.md'), link('f4', 520, 400, '小样.html')]);
+      await go(board);
+      const [small, wide, bad] = await drew('f1', '图图码', 20_000);
+      assert.match(small.words, /第一格/);
+      assert.ok(!small.code && !wide.code && bad.code && bad.said === null, q([small, wide, bad]));
+      assert.ok(small.over <= 0 && small.head && wide.over > 0 && wide.head, `小的整张放得下，太宽的露着头一格：${q([small, wide])}`);
+      if (!IOS) await drew('f2', '图');
+      const third = await inBox('f3', 240, 180).then(() => until('很长的那份', async () => (await figures('f3'))?.[0]?.drawn && figures('f3'), 20_000));
+      assert.ok(third.slice(1).every((one) => !one.drawn), q(third));
+      await inBox('f4', 240, 180);
+      await cards.state('f4', ['live'], 20_000);
+      await inBox('f1', 240, 180);
+      await drew('f1', '图图码');
+      const spot = await ev(`(() => { const box = document.querySelector('[data-wb-id="f1"] [data-wb-card-in] > *').shadowRoot.querySelector('g.node').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
+      await click(spot);
+      await until('选中了卡片', () => ev(`document.querySelector('[data-wb-id="f1"]').hasAttribute('data-wb-picked')`));
+      assert.equal(await ev(`document.querySelector('[data-wb-id="f1"] [data-wb-card-in] > *').shadowRoot.querySelectorAll('.md-ring').length`), 0);
+      await shot('图');
+      await ui.escape();
+    });
+
+    await step('图：别处改了字，画好的还是那一张，不重画；移开再回来也是', ['卡'], async () => {
+      const board = `${DIR}/有图.board.json`;
+      await go(board);
+      await inBox('f1', 240, 180);
+      await drew('f1', '图图码', 20_000);
+      const node = (what) => ev(`(() => { const svg = document.querySelector('[data-wb-id="f1"] [data-wb-card-in] > *').shadowRoot.querySelector('svg'); ${what} })()`);
+      await node('window.__svg = svg;');
+      const { rev } = await cards.card('f1');
+      const before = net.starts.length;
+      await writeFile(at('有图.md'), (await readFile(at('有图.md'), 'utf8')).replace('后面的一段', '改过的一段'));
+      await cards.changed('f1', rev, 30_000);
+      await drew('f1', '图图码');
+      assert.equal(await node('return svg === window.__svg;'), true);
+      await tab.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 6, y: 300, deltaX: 6000, deltaY: 0 });
+      await until('收掉了', async () => !(await figures('f1')));
+      await inBox('f1', 240, 180);
+      await drew('f1', '图图码');
+      assert.equal(await node('return svg === window.__svg;'), true);
+      assert.equal(net.starts.slice(before).filter((one) => one.each).length, 0, '没再记账');
+    });
+
+    await step('图：按着的时候不画，松开才画', ['卡'], async () => {
+      await writeFile(at('等停.md'), '# 等停\n\n还没有图。\n');
+      const board = await boardOf('等停.board.json', [link('w1', 0, 0, '等停.md')]);
+      await go(board);
+      const { rev } = await cards.state('w1', ['still']);
+      // 按在空处不放，这时文件里多了一张图：卡片自己照换，图等着。
+      const size = await ev('({ w: innerWidth, h: innerHeight })');
+      const [x, y] = [size.w / 2, size.h - 150];
+      if (IOS) await tab.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      else await tab.call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 });
+      await writeFile(at('等停.md'), `# 等停\n\n${FENCE(FLOW('等停下来'))}`);
+      await cards.changed('w1', rev, 30_000);
+      await sleep(1200);
+      assert.equal((await figures('w1'))[0].drawn, false, '按着的时候画了');
+      if (IOS) await tab.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      else await tab.call('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 });
+      await drew('w1', '图', 20_000);
+    });
+
+    await step('图：卡死过的，卡片和打开的文档都先不画；在文档里点着画好了，卡片也画', ['卡'], async () => {
+      const [bad, good] = [FLOW('会卡死的'), FLOW('没事的')];
+      const key = pageKey(`${bad}\n`); // 围栏里的字连最后那个换行
+      await writeFile(at('卡过.md'), `# 卡过\n\n${FENCE(good)}\n${FENCE(bad)}`);
+      const board = await boardOf('卡过.board.json', [link('h1', 0, 0, '卡过.md'), link('h2', 520, 0, '也有图.md')]);
+      // 当成上次画到这一张、整页没了。
+      const ledger = join(state, 'cards.json');
+      const book = JSON.parse(await readFile(ledger, 'utf8').catch(() => '{"v":1,"runs":{},"stuck":{}}'));
+      await writeFile(ledger, q({ ...book, stuck: { ...book.stuck, [key]: Date.now() } }));
+      await go(board);
+      const [, held] = await until('先不画的说了一句', async () => { const all = await figures('h1'); return all?.[1]?.said && all[0].drawn && all; }, 20_000);
+      assert.deepEqual([held.drawn, held.code, held.said], [false, true, HELD]);
+      if (!IOS) await drew('h2', '图', 20_000);
+      await double('h1');
+      await nowAt(`${DIR}/卡过.md`);
+      const doc = () => ev(`[...document.querySelectorAll('.md-page > .md-preview .md-figure')].map((one) => ({ drawn: Boolean(one.querySelector('svg')), button: one.querySelector('.md-figure-say button')?.textContent ?? null }))`);
+      await until('文档里也先不画那一张，另一张照画', async () => { const all = await doc(); return all.length === 2 && all[0].drawn && !all[1].drawn && all[1].button; }, 20_000);
+      await cards.tap('.md-page > .md-preview .md-figure-say button');
+      await until('点了就画', async () => (await doc())[1]?.drawn, 20_000);
+      await sleep(900);
+      await back();
+      await onBoard(board);
+      await drew('h1', '图图', 20_000);
+      const mine = net.starts.filter((one) => one.each?.includes(key));
+      assert.ok(mine.some((one) => one.each.length > 1) && mine.some((one) => one.each.length === 1), '卡片、文档记的是同一个指纹');
     });
 
     await step('页面里没有报错', [], async () => {

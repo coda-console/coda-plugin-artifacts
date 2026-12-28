@@ -5,7 +5,8 @@
  */
 import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorView, keymap } from '@codemirror/view';
-import { LINK_PLACE_MISSING_MESSAGE, agentReplies, followHref, latestReplied, linkFolder, showMarksForComments } from '@openartifactsai/editor-kit';
+import { LINK_PLACE_MISSING_MESSAGE, agentReplies, followHref, latestReplied, linkFolder, showMarksForComments, writeClipboardText } from '@openartifactsai/editor-kit';
+import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
 import { StrictMode, useEffect, type ReactNode } from 'react';
@@ -46,6 +47,8 @@ export interface Capabilities {
   agent: AgentCapability | null;
   proposals: ProposalsCapability | null;
   focus: FocusCapability | null;
+  /** 画图之前记一笔的那几句（{@link createPreview}）。 */
+  starts(): Promise<FrameHost | null>;
 }
 
 export interface OpenDocument {
@@ -78,7 +81,7 @@ function hasMarks(remarks: Remarks, pins = remarks.layout.getState().pins): bool
   return pins.some((pin) => draft === null || pin.id !== draftSlot(draft));
 }
 
-export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals, focus }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
+export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals, focus, starts }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
   const page = document.createElement('div');
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
@@ -100,7 +103,17 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   /** 点了链接。`shown`：点的那一份不是眼前的正文时（旧版本），它画在哪、写着什么。 */
   const openLink = (href: string, shown?: { sheet: Pick<Sheet, 'read'>; text: string }): void =>
     followHref(href, { links, dir, say, here: (place) => goTo(place, shown?.sheet ?? sheets[mode], shown?.text ?? now()) });
-  const preview = createPreview(page, text.tools, openLink, dir);
+  const preview = createPreview(page, text.tools, {
+    open: openLink,
+    dir,
+    starts,
+    reflow(change) {
+      borrow.reflow(change);
+      remarks?.measure();
+      pointing.moved();
+    },
+    onPick: () => select(),
+  });
   page.append(over);
 
   /** 打开默认看排好的，要改再点「编辑」；还没写的、人切过的见 opening.ts。 */
@@ -264,6 +277,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     const busy = pressed || port.composing() || (mode === 'edit' && !view.hasFocus && !inChrome());
     const range = busy || away() ? null : sheets[mode].selected();
     remarks?.selected(range);
+    if (remarks?.busy()) preview.unpick();
     chosen = remarks?.busy() ? null : range;
     pointing.moved();
     tellDesk();
@@ -277,6 +291,12 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     return format;
   };
   const copy = (): string => {
+    const drawn = mode === 'preview' && chosen && (document.getSelection()?.isCollapsed ?? true);
+    // 点中的是图上的一格：没有选中的字，抄它在源码里的那几个字。
+    if (drawn) {
+      void writeClipboardText(view.state.sliceDoc(chosen!.from, chosen!.to)).catch(() => toast.add({ title: '没能复制，请用系统的复制' }));
+      return '已复制';
+    }
     const words = String(document.getSelection() ?? '');
     if (document.execCommand('copy')) return '已复制';
     void navigator.clipboard?.writeText(words);
@@ -353,6 +373,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     tools: text.tools,
     openLink: (href, sheet, words) => openLink(href, { sheet, text: words }),
     dir,
+    starts,
     now: () => ({ reading: mode === 'preview', sheet: sheets[mode], text: now() }),
     onPick(moved) {
       pointing.moved();
@@ -385,7 +406,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   // 面板挂在批注上：没有批注就没有面板。
   if (host && remarks && comments) {
     panels = createTunePanels({ ...proposals, text: host }, scope)({
-      page, view, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, capability: comments,
+      page, view, starts, preview: preview.element, text: binding, tools: text.tools, comments: remarks.comments, capability: comments,
       setAside(on, title) {
         remarks?.setAside(on);
         trying = on ? title ?? '' : null;
@@ -645,6 +666,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     },
     close() {
       stopRestore();
+      preview.stop();
       window.removeEventListener('keydown', escape);
       document.removeEventListener('pointerdown', down, true);
       for (const type of ['pointerup', 'pointercancel'] as const) document.removeEventListener(type, up, true);

@@ -1,6 +1,6 @@
 # 第三方许可
 
-几个编辑器的产物里带着下面这些第三方包的代码或资源（字体），包括 Vite 注入的代码和预编译 WASM 里的第三方代码。「在哪」是 `plugin/view/` 下的哪几个目录，`shared/` 是几个编辑器都用到的。原文就在本目录，由 `scripts/build-editor.mjs` 按构建时真正进了产物的包复制；文件名末尾是内容的散列。
+几个编辑器的产物里带着下面这些第三方包的代码或资源（字体），包括 Vite 注入的代码和预编译 WASM 里的第三方代码。「在哪」是 `plugin/view/` 下的哪几个目录，`shared/` 是几个编辑器都用到的，`mermaid/` 是画图用的 Mermaid 和它自己打包的那些（清单见仓库的 `vendor/mermaid/`）。原文就在本目录，由 `scripts/build-editor.mjs` 按构建时真正进了产物的包复制；文件名末尾是内容的散列。
 
 Open Artifacts 本身的许可、声明和改动见 `plugin/lib/oa/` 的 `LICENSE`、`NOTICE`、`CHANGES.md`。
 
@@ -11,7 +11,7 @@ Open Artifacts 本身的许可、声明和改动见 `plugin/lib/oa/` 的 `LICENS
 | `@codemirror/commands` | 6.11.2 | MIT | `editor-markdown/` | [codemirror__commands-05c6130c.txt](codemirror__commands-05c6130c.txt) |
 | `@codemirror/language` | 6.13.1 | MIT | `editor-markdown/` | [codemirror__language-05c6130c.txt](codemirror__language-05c6130c.txt) |
 | `@codemirror/state` | 6.7.6 | MIT | `editor-markdown/` | [codemirror__state-05c6130c.txt](codemirror__state-05c6130c.txt) |
-| `@codemirror/view` | 6.44.4 | MIT | `editor-markdown/` | [codemirror__view-05c6130c.txt](codemirror__view-05c6130c.txt) |
+| `@codemirror/view` | 6.44.5 | MIT | `editor-markdown/` | [codemirror__view-05c6130c.txt](codemirror__view-05c6130c.txt) |
 | `@floating-ui/core` | 1.8.0 | MIT | `shared/` | [floating-ui__core-0e4c9a9b.txt](floating-ui__core-0e4c9a9b.txt) |
 | `@floating-ui/dom` | 1.8.0 | MIT | `shared/` | [floating-ui__dom-0e4c9a9b.txt](floating-ui__dom-0e4c9a9b.txt) |
 | `@floating-ui/react-dom` | 2.1.9 | MIT | `shared/` | [floating-ui__react-dom-0e4c9a9b.txt](floating-ui__react-dom-0e4c9a9b.txt) |
@@ -36,7 +36,89 @@ Open Artifacts 本身的许可、声明和改动见 `plugin/lib/oa/` 的 `LICENS
 | `tailwindcss` | 4.3.3 | MIT | `editor/`、`editor-markdown/`、`editor-html/`、`editor-tune/`、`editor-image/`、`shared/` | [tailwindcss-60e0b68c.txt](tailwindcss-60e0b68c.txt) |
 | `uc.micro` | 3.0.0 | MIT | `shared/` | [uc.micro-483acb26.txt](uc.micro-483acb26.txt) |
 | `use-sync-external-store` | 1.7.0 | MIT | `shared/` | [use-sync-external-store-da6d3703.txt](use-sync-external-store-da6d3703.txt) |
-| `vite` | 7.3.8 | MIT（只留进了产物的几段，末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明） | `editor/`、`shared/` | [vite-b44cae5f.txt](vite-b44cae5f.txt) |
+| `vite` | 7.3.8 | MIT（只留进了产物的几段，末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明） | `shared/` | [vite-b44cae5f.txt](vite-b44cae5f.txt) |
 | `w3c-keyname` | 2.2.8 | MIT | `editor-markdown/` | [w3c-keyname-869c30f3.txt](w3c-keyname-869c30f3.txt) |
 | `zustand` | 5.0.10 | MIT | `editor/`、`shared/` | [zustand-c1e6e266.txt](zustand-c1e6e266.txt) |
 | `@openartifactsai/wasm-wb-geom` 里预编译的 WASM：Rust 标准库、wasm-bindgen 等 | 见原文 | MIT OR Apache-2.0 | `editor/` | [wasm-wb-geom__THIRD-PARTY-NOTICES-a3d7ed03.md](wasm-wb-geom__THIRD-PARTY-NOTICES-a3d7ed03.md) |
+| `@braintree/sanitize-url` | 7.1.2 | MIT | `mermaid/` | [braintree__sanitize-url-0984740e.txt](braintree__sanitize-url-0984740e.txt) |
+| `@chevrotain/cst-dts-gen` | 11.1.2 | Apache-2.0 | `mermaid/` | [chevrotain__cst-dts-gen-cfc7749b.txt](chevrotain__cst-dts-gen-cfc7749b.txt) |
+| `@chevrotain/gast` | 11.1.2 | Apache-2.0 | `mermaid/` | [chevrotain__cst-dts-gen-cfc7749b.txt](chevrotain__cst-dts-gen-cfc7749b.txt) |
+| `@chevrotain/regexp-to-ast` | 11.1.2 | Apache-2.0 | `mermaid/` | [chevrotain__cst-dts-gen-cfc7749b.txt](chevrotain__cst-dts-gen-cfc7749b.txt) |
+| `@chevrotain/types` | 11.1.2 | Apache-2.0 | `mermaid/` | [chevrotain__cst-dts-gen-cfc7749b.txt](chevrotain__cst-dts-gen-cfc7749b.txt) |
+| `@chevrotain/utils` | 11.1.2 | Apache-2.0 | `mermaid/` | [chevrotain__cst-dts-gen-cfc7749b.txt](chevrotain__cst-dts-gen-cfc7749b.txt) |
+| `@iconify/utils` | 3.0.2 | MIT | `mermaid/` | [iconify__utils-56fc930e.txt](iconify__utils-56fc930e.txt) |
+| `@mermaid-js/parser` | 1.2.1 | MIT | `mermaid/` | [mermaid-js__parser-d374061c.txt](mermaid-js__parser-d374061c.txt) |
+| `@upsetjs/venn.js` | 2.0.0 | MIT | `mermaid/` | [upsetjs__venn.js-6a3508fe.txt](upsetjs__venn.js-6a3508fe.txt) |
+| `chevrotain` | 11.1.2 | Apache-2.0 | `mermaid/` | [chevrotain__cst-dts-gen-cfc7749b.txt](chevrotain__cst-dts-gen-cfc7749b.txt) |
+| `chevrotain-allstar` | 0.3.1 | MIT | `mermaid/` | [chevrotain-allstar-61a510d0.txt](chevrotain-allstar-61a510d0.txt) |
+| `cose-base` | 1.0.3 | MIT | `mermaid/` | [cose-base-5fb3cf4a.txt](cose-base-5fb3cf4a.txt) |
+| `cose-base` | 2.2.0 | MIT | `mermaid/` | [cose-base-5fb3cf4a.txt](cose-base-5fb3cf4a.txt) |
+| `cytoscape` | 3.34.0 | MIT | `mermaid/` | [cytoscape-f7ebdc2a.txt](cytoscape-f7ebdc2a.txt) |
+| `cytoscape-cose-bilkent` | 4.1.0 | MIT | `mermaid/` | [cytoscape-cose-bilkent-cc11ae75.txt](cytoscape-cose-bilkent-cc11ae75.txt) |
+| `cytoscape-fcose` | 2.2.0 | MIT | `mermaid/` | [cytoscape-fcose-2837634f.txt](cytoscape-fcose-2837634f.txt) |
+| `d3` | 7.9.0 | ISC | `mermaid/` | [d3-3e684962.txt](d3-3e684962.txt) |
+| `d3-array` | 2.12.1 | BSD-3-Clause | `mermaid/` | [d3-array-0747bebe.txt](d3-array-0747bebe.txt) |
+| `d3-array` | 3.2.4 | ISC | `mermaid/` | [d3-3e684962.txt](d3-3e684962.txt) |
+| `d3-axis` | 3.0.0 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-brush` | 3.0.0 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-chord` | 3.0.1 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-color` | 3.1.0 | ISC | `mermaid/` | [d3-color-faa682e3.txt](d3-color-faa682e3.txt) |
+| `d3-contour` | 4.0.2 | ISC | `mermaid/` | [d3-contour-e51cba0e.txt](d3-contour-e51cba0e.txt) |
+| `d3-delaunay` | 6.0.4 | ISC | `mermaid/` | [d3-delaunay-582c3022.txt](d3-delaunay-582c3022.txt) |
+| `d3-dispatch` | 3.0.1 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-drag` | 3.0.0 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-dsv` | 3.0.1 | ISC | `mermaid/` | [d3-dsv-7842a820.txt](d3-dsv-7842a820.txt) |
+| `d3-ease` | 3.0.1 | BSD-3-Clause | `mermaid/` | [d3-ease-b989d908.txt](d3-ease-b989d908.txt) |
+| `d3-fetch` | 3.0.1 | ISC | `mermaid/` | [d3-fetch-ffdc17dc.txt](d3-fetch-ffdc17dc.txt) |
+| `d3-force` | 3.0.0 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-format` | 3.1.0 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-geo` | 3.1.1 | ISC | `mermaid/` | [d3-geo-3e3edc12.txt](d3-geo-3e3edc12.txt) |
+| `d3-hierarchy` | 3.1.2 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-interpolate` | 3.0.1 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-path` | 1.0.9 | BSD-3-Clause | `mermaid/` | [d3-path-b8265327.txt](d3-path-b8265327.txt) |
+| `d3-path` | 3.1.0 | ISC | `mermaid/` | [d3-path-a09b0d6d.txt](d3-path-a09b0d6d.txt) |
+| `d3-polygon` | 3.0.1 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-quadtree` | 3.0.1 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-random` | 3.0.1 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-sankey` | 0.12.3 | BSD-3-Clause | `mermaid/` | [d3-sankey-2bf785e7.txt](d3-sankey-2bf785e7.txt) |
+| `d3-scale` | 4.0.2 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-scale-chromatic` | 3.1.0 | ISC | `mermaid/` | [d3-scale-chromatic-0986d939.txt](d3-scale-chromatic-0986d939.txt) |
+| `d3-selection` | 3.0.0 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-shape` | 1.3.7 | BSD-3-Clause | `mermaid/` | [d3-shape-7eea8533.txt](d3-shape-7eea8533.txt) |
+| `d3-shape` | 3.2.0 | ISC | `mermaid/` | [d3-color-faa682e3.txt](d3-color-faa682e3.txt) |
+| `d3-time` | 3.1.0 | ISC | `mermaid/` | [d3-color-faa682e3.txt](d3-color-faa682e3.txt) |
+| `d3-time-format` | 4.1.0 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-timer` | 3.0.1 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-transition` | 3.0.1 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `d3-zoom` | 3.0.0 | ISC | `mermaid/` | [d3-axis-e008c5e2.txt](d3-axis-e008c5e2.txt) |
+| `dagre-d3-es` | 7.0.14 | MIT | `mermaid/` | [dagre-d3-es-d01eb84c.txt](dagre-d3-es-d01eb84c.txt) |
+| `dayjs` | 1.11.21 | MIT | `mermaid/` | [dayjs-5faab752.txt](dayjs-5faab752.txt) |
+| `dompurify` | 3.4.12 | (MPL-2.0 OR Apache-2.0) | `mermaid/` | [chevrotain__cst-dts-gen-cfc7749b.txt](chevrotain__cst-dts-gen-cfc7749b.txt) |
+| `es-toolkit` | 1.45.1 | MIT | `mermaid/` | [es-toolkit-ed68888a.txt](es-toolkit-ed68888a.txt) |
+| `fastdom` | 1.0.12 | MIT | `mermaid/` | [fastdom-50c0de64.txt](fastdom-50c0de64.txt) |
+| `fmin` | 0.0.4 | BSD-3-Clause | `mermaid/` | [fmin-e4503e78.txt](fmin-e4503e78.txt) |
+| `hachure-fill` | 0.5.2 | MIT | `mermaid/` | [hachure-fill-5e807b51.txt](hachure-fill-5e807b51.txt) |
+| `heap` | 0.2.7 | MIT | `mermaid/` | [heap-e78f2838.txt](heap-e78f2838.txt) |
+| `internmap` | 2.0.3 | ISC | `mermaid/` | [internmap-9ea89039.txt](internmap-9ea89039.txt) |
+| `js-yaml` | 4.3.0 | MIT | `mermaid/` | [js-yaml-a07bc244.txt](js-yaml-a07bc244.txt) |
+| `katex` | 0.16.47 | MIT | `mermaid/` | [katex-766ccc1f.txt](katex-766ccc1f.txt) |
+| `khroma` | 2.1.0 | MIT | `mermaid/` | [khroma-66b333b0.txt](khroma-66b333b0.txt) |
+| `langium` | 4.2.1 | MIT | `mermaid/` | [langium-599bf70b.txt](langium-599bf70b.txt) |
+| `layout-base` | 1.0.2 | MIT | `mermaid/` | [layout-base-eabb762d.txt](layout-base-eabb762d.txt) |
+| `layout-base` | 2.0.1 | MIT | `mermaid/` | [layout-base-eabb762d.txt](layout-base-eabb762d.txt) |
+| `lodash-es` | 4.17.23 | MIT | `mermaid/` | [lodash-es-f71e8ed1.txt](lodash-es-f71e8ed1.txt) |
+| `lodash-es` | 4.18.1 | MIT | `mermaid/` | [lodash-es-f71e8ed1.txt](lodash-es-f71e8ed1.txt) |
+| `marked` | 16.3.0 | MIT | `mermaid/` | [marked-8e3a3f82.txt](marked-8e3a3f82.txt) |
+| `mermaid` | 11.17.2 | MIT | `mermaid/` | [mermaid-ec9fb67d.txt](mermaid-ec9fb67d.txt) |
+| `path-data-parser` | 0.1.0 | MIT | `mermaid/` | [path-data-parser-e9754a00.txt](path-data-parser-e9754a00.txt) |
+| `points-on-curve` | 0.2.0 | MIT | `mermaid/` | [path-data-parser-e9754a00.txt](path-data-parser-e9754a00.txt) |
+| `points-on-path` | 0.2.1 | MIT | `mermaid/` | [points-on-path-b6fc1f7f.txt](points-on-path-b6fc1f7f.txt) |
+| `roughjs` | 4.6.6 | MIT | `mermaid/` | [roughjs-dca9a392.txt](roughjs-dca9a392.txt) |
+| `stylis` | 4.3.6 | MIT | `mermaid/` | [stylis-88c579c6.txt](stylis-88c579c6.txt) |
+| `ts-dedent` | 2.2.0 | MIT | `mermaid/` | [ts-dedent-eff13095.txt](ts-dedent-eff13095.txt) |
+| `uuid` | 14.0.0 | MIT | `mermaid/` | [uuid-beaa6b04.txt](uuid-beaa6b04.txt) |
+| `vscode-jsonrpc` | 8.2.0 | MIT | `mermaid/` | [vscode-jsonrpc-2f51d478.txt](vscode-jsonrpc-2f51d478.txt) |
+| `vscode-languageserver-protocol` | 3.17.5 | MIT | `mermaid/` | [vscode-languageserver-protocol-167b8bf6.txt](vscode-languageserver-protocol-167b8bf6.txt) |
+| `vscode-languageserver-textdocument` | 1.0.12 | MIT | `mermaid/` | [vscode-jsonrpc-2f51d478.txt](vscode-jsonrpc-2f51d478.txt) |
+| `vscode-languageserver-types` | 3.17.5 | MIT | `mermaid/` | [vscode-jsonrpc-2f51d478.txt](vscode-jsonrpc-2f51d478.txt) |
+| `vscode-uri` | 3.1.0 | MIT | `mermaid/` | [vscode-uri-5bf78228.txt](vscode-uri-5bf78228.txt) |

@@ -93,7 +93,7 @@ function wrap({ nodes }: Words, wraps: Wrap[]): void {
 export type Say = (title: string, lines: number) => string;
 
 /** 整块标的：表格、代码块里按字标会对不齐，也看不出哪一格。 */
-const WHOLE = 'table, pre';
+const WHOLE = 'table, pre, .md-figure';
 const isWhole = (element: Element): boolean => Boolean(element.closest(WHOLE) ?? element.querySelector(WHOLE));
 
 /**

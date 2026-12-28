@@ -10,6 +10,7 @@
 //    - 第三方许可原文在 plugin/view/licenses/，那里的 README.md 列出包、版本、许可、进了哪几个目录、原文在哪。按真正进了产物的 node_modules 包列
 //      （JS 模块有代码留下的，主线程和 Worker 都算；字体等资源按它的来源文件；Vite 注入的虚拟模块算在 vite 名下，只留进了产物的那几段，见 viteLicense），
 //      再加上 Tailwind 出的样式，用到 wasm-wb-geom 就带上它预编译 WASM 的第三方声明。有模块认不出许可来源、或找不到许可文件，就构建失败。
+//    - 画图用的 Mermaid 不打包：vendor/mermaid/ 里压过的那份核对过散列，原样抄到 plugin/view/mermaid/，它带着的第三方包列进同一份许可清单。
 // 4. 写 workers.json：产物里 `new Worker(new URL(...))` 起的 Worker 脚本。插件视图里只有 blob 地址的 Worker 起得来，
 //    宿主代码（view/host/shims.mjs）在编辑器加载前按这份清单取到脚本内容，改用 blob 地址起。
 //    所以每个脚本必须是不依赖其他文件的经典脚本（Vite 的 Worker 默认打成 IIFE，wasm 内联）；不是就构建失败。
@@ -20,6 +21,7 @@ import { createHash } from 'node:crypto';
 import { cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 
 const SOURCE_COMMIT = 'd1bcf6a9bbd1498fe7dfeeb567f11e59b1acb954';
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -34,7 +36,7 @@ const EDITORS = {
   'editor-image': { source: 'image-editor', what: '图片编辑器' },
 };
 /** plugin/view/ 下由这里出的目录，每次整套换掉。 */
-const DIRS = [...Object.keys(EDITORS), 'shared', 'fonts', 'licenses'];
+const DIRS = [...Object.keys(EDITORS), 'shared', 'mermaid', 'fonts', 'licenses'];
 
 // 单测不装依赖：撤销历史用的几个文件从同一份锁定的依赖里原样抄一份给它。
 const FIXTURES_DIR = 'test/support/codemirror';
@@ -100,6 +102,16 @@ function viteLicense(text) {
 
 /** 许可原文叫什么：包名加内容的散列。 */
 export const licenseName = (name, text, ext = 'txt') => `${name.replace(/^@/, '').replace('/', '__')}-${createHash('sha256').update(text).digest('hex').slice(0, 8)}.${ext}`;
+
+// 文档里画图用的 Mermaid（见 vendor/mermaid/README.md）：解开后的散列，和发布的那一份一样。
+const MERMAID_SHA256 = '581ed7d74bd9048d0e3a91363927d72ef22942d7722546b27f7cc29e35390eb8';
+const mermaid = join(root, 'vendor', 'mermaid');
+async function copyMermaid(stage) {
+  const packed = await readFile(join(mermaid, 'mermaid.js.gz'));
+  if (createHash('sha256').update(gunzipSync(packed)).digest('hex') !== MERMAID_SHA256) throw new Error('vendor/mermaid/mermaid.js.gz 解开后和记着的散列对不上');
+  await mkdir(join(stage, 'mermaid'), { recursive: true });
+  await writeFile(join(stage, 'mermaid', 'mermaid.js.gz'), packed);
+}
 
 /** 把 `from` 里的 `names` 几个目录换进 `to`，要么全换、要么一个都不换：中途哪个没换成，已经换了的退回去。 */
 export async function swap(from, to, names) {
@@ -167,9 +179,15 @@ async function writeLicenses(work, stage, { packages, oa, polyfill, unknown }) {
     const link = await keep('wasm-wb-geom__THIRD-PARTY-NOTICES', await readFile(join(vendor, WASM_NOTICES), 'utf8'), 'md');
     rows.push(`| \`@openartifactsai/wasm-wb-geom\` 里预编译的 WASM：Rust 标准库、wasm-bindgen 等 | 见原文 | MIT OR Apache-2.0 | ${places(oa['wasm-wb-geom'])} | ${link} |`);
   }
+  const copies = new Map(); // 原文 → 留的那一份：Mermaid 带着的几十个包里内容一样的很多
+  for (const { name, version, license, file } of JSON.parse(await readFile(join(mermaid, 'packages.json'), 'utf8'))) {
+    const text = await readFile(join(mermaid, 'licenses', file), 'utf8');
+    if (!copies.has(text)) copies.set(text, await keep(name, text));
+    rows.push(`| \`${name}\` | ${version} | ${license} | \`mermaid/\` | ${copies.get(text)} |`);
+  }
   await writeFile(join(dir, 'README.md'), `# 第三方许可
 
-几个编辑器的产物里带着下面这些第三方包的代码或资源（字体），包括 Vite 注入的代码和预编译 WASM 里的第三方代码。「在哪」是 \`plugin/view/\` 下的哪几个目录，\`shared/\` 是几个编辑器都用到的。原文就在本目录，由 \`scripts/build-editor.mjs\` 按构建时真正进了产物的包复制；文件名末尾是内容的散列。
+几个编辑器的产物里带着下面这些第三方包的代码或资源（字体），包括 Vite 注入的代码和预编译 WASM 里的第三方代码。「在哪」是 \`plugin/view/\` 下的哪几个目录，\`shared/\` 是几个编辑器都用到的，\`mermaid/\` 是画图用的 Mermaid 和它自己打包的那些（清单见仓库的 \`vendor/mermaid/\`）。原文就在本目录，由 \`scripts/build-editor.mjs\` 按构建时真正进了产物的包复制；文件名末尾是内容的散列。
 
 Open Artifacts 本身的许可、声明和改动见 \`plugin/lib/oa/\` 的 \`LICENSE\`、\`NOTICE\`、\`CHANGES.md\`。
 
@@ -246,6 +264,7 @@ async function main() {
     await writeFile(join(stage, view, 'SOURCE.md'), sourceText(what, view, source));
   }
   await writeFile(join(stage, 'shared', 'SOURCE.md'), sourceText('几个编辑器都用到的那部分代码', 'shared', null));
+  await copyMermaid(stage);
   await writeLicenses(work, stage, JSON.parse(await readFile(join(work, 'bundled.json'), 'utf8')));
   const workers = await writeWorkers(stage);
   const extra = (await readdir(stage)).filter((name) => !DIRS.includes(name));

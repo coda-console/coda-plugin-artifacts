@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：多一个 `boardPressed`：手按着白板没有。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Handles on the mounted board surface (`BoardSurface.tsx`) for code that
  * does not render it: its element, and a way to cancel the press gesture
@@ -10,6 +11,9 @@ export const surfaceRef: { current: HTMLDivElement | null } = { current: null };
 
 /** Cancels the gesture in progress on the mounted surface (set while a surface is mounted). */
 export const boardGestureCanceller: { current: (() => void) | null } = { current: null };
+
+/** Whether a press or a pinch is under way on the mounted surface. */
+export const boardPressed: { current: (() => boolean) | null } = { current: null };
 
 /**
  * Cancels the board gesture in progress, if any, as Escape would: for code

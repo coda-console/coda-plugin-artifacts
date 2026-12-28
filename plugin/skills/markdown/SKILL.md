@@ -35,6 +35,8 @@ Coda Artifacts 的工具改名了（旧名 → 新名，都带 coda-artifacts_ �
 
 **链接**能点开的：http(s)、`coda://…`、`mailto:…`、本篇的 `#标题`，和工作目录里的文件（相对这篇文档所在的文件夹，如 `docs/plan.md#L12`、`../a.board.json#element=e3`；不要以 `/` 开头）。别的写法只显示成字。
 
+**图**写成 ```` ```mermaid ```` 围栏，预览里直接画出来，人能点中一格对着它说。字里有括号要加英文引号，不放图片和链接；各种图要留意的见 `references/mermaid.md`。
+
 **整份重写**：`content`（整份新内容）加 `hash`（读到的那个）。只在大改结构时用：`content` 里没写的就没了。
 
 写成回 `written: true`，带 `version`、`hash`、`operation`。自己给 `operation`（字母、数字和 `. _ : -`，每批换一个）的话，结果丢了可以原样再交一次，不会写两遍。

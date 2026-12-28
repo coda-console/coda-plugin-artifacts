@@ -117,6 +117,28 @@ test('几块板同时开着互不相盖；别的页正在起跑同一张时先�
   assert.deepEqual(await cards.start({ run: A, key: Y }), GO);
 });
 
+test('一笔里起跑几样：卡死了几样都拦，碰到其中一样就先别跑；人点着跑了哪样就放哪样，稳了一起划掉', async () => {
+  const { clock, cards, saved, again } = await book();
+  const both = 'bothxxxx';
+  assert.deepEqual(await cards.start({ run: A, key: both, each: [X, Y] }), GO);
+  assert.deepEqual((await saved()).runs[A].each, [X, Y]);
+  assert.deepEqual(await cards.start({ run: B, key: 'bothyyyy', each: [Y, Z] }), { go: false, wait: GRACE_MS }, '别的页正在起跑其中一样：等');
+  assert.deepEqual(await cards.start({ run: B, key: Z }), GO, '一样都不沾的不用等');
+  await cards.watch({ run: B, watching: [] });
+  clock.now += GRACE_MS;
+  const next = again();
+  assert.deepEqual(await next.start({ run: B, key: 'bothyyyy', each: [Y, Z] }), HELD);
+  assert.deepEqual(await next.start({ run: B, key: X }), HELD, '单独来也认得');
+  assert.deepEqual(await next.start({ run: B, key: both }), GO, 'key 只是那一笔的名字，不怪它');
+  assert.deepEqual(await next.start({ run: B, key: both, each: [Y], force: true }), GO);
+  await next.watch({ run: B, watching: [] });
+  assert.deepEqual(Object.keys((await saved()).stuck), [X]);
+  assert.deepEqual(await next.start({ run: B, key: both, each: [Y, Z] }), GO);
+  await next.watch({ run: B, watching: [] });
+  assert.deepEqual((await saved()).runs, {});
+  for (const each of [[], 'cardxxxx', ['短'], Array(201).fill(X)]) await assert.rejects(next.start({ run: B, key: both, each }), { code: 'invalid' });
+});
+
 test('页面没了：刚报过到的是好好关掉的，早没声的是卡死的', async () => {
   const { clock, cards, saved } = await book();
   await cards.start({ run: A, key: X });

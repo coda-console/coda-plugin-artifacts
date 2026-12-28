@@ -5,6 +5,7 @@
  * 气泡、标记、锚归批注这一半；面板那一半实现 {@link CreatePanels}：它自己取方案、在界面外框的「调整」里画控件、看效果、采纳。
  * 没接上时用 {@link noPanels}，编辑器照样能跑。
  */
+import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import type { EditorView } from '@codemirror/view';
 import type { Borrow } from './borrow.ts';
 import type { CommentsController } from '@openartifactsai/editor-kit';
@@ -17,6 +18,8 @@ export interface PanelDesk {
   readonly page: HTMLElement;
   /** 正文。 */
   readonly view: EditorView;
+  /** 画图之前记一笔的那几句（宿主的 `starts` 能力）。 */
+  starts(): Promise<FrameHost | null>;
   /** 预览那一块；没在预览时带 `hidden`。 */
   readonly preview: HTMLElement;
   /** 正文和文件之间：模块收下正文（`settled`）、手里的字是不是最新一版（`caughtUp`）、还没处理的冲突。 */
