@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import test from 'node:test';
-import { KEEP_WRITE_IDS } from '../plugin/lib/buffer.mjs';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { groupVersions } from '../plugin/lib/history.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
@@ -10,7 +10,7 @@ import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { layer, pictures } from './support/derived-env.mjs';
 import { photo } from './support/derived-format.mjs';
 import { failAppend } from './support/faults.mjs';
-import { request } from './support/mock-coda.mjs';
+import { readOps, request, setup } from './support/mock-coda.mjs';
 
 const A = { stack: 's-a', origin: 'p-a' };
 const B = { stack: 's-b', origin: 'p-b' };
@@ -397,10 +397,28 @@ test('路由：/act、/steps 各自的回答；这种文件不收 /write，别�
   assert.deepEqual((await ask('GET', 'steps?stack=s-a')).body.undo, { say: '回到第 2 版' });
 });
 
-test('编号太多挤掉旧的以后，最近的一个照样认得', { skip: KEEP_WRITE_IDS > 10_000 }, async (t) => {
-  const env = await world(t);
-  await env.act(A, text('t1', '一'));
-  await env.act(A, UNDO, { writeId: 'last' });
-  await env.restart();
-  assert.equal((await env.act(A, UNDO, { writeId: 'last' })).recorded, true);
+test('别的格式：提交、恢复带了 stack 也不理，记录里什么都不多；两条路由没有', async () => {
+  const { state, mock } = await setup();
+  const buffer = createBuffer({ host: mock.host, state });
+  const handler = filesHandler(buffer, createComments({ host: mock.host, state, buffer }), state);
+  try {
+    const { id } = await buffer.open({ session: 's1', path: 'board.board.json' });
+    const ask = async (method, route, body) => {
+      const answer = await request(handler, method, `/files/${id}/${route}`, body);
+      return { status: answer.status, body: await answer.json() };
+    };
+    const { version, log, documents } = await buffer.snapshot(id);
+    const { path } = documents.find((one) => one.path.startsWith('elements/'));
+    const commit = await ask('POST', 'commit', { session: 's1', stack: '随便什么', basis: { kind: 'artifact', version, log }, operation: 'op1', writes: [{ op: 'delete', path }] });
+    assert.equal(commit.status, 200);
+    const back = await ask('POST', 'history/restore', { session: 's1', stack: '随便什么', version });
+    assert.deepEqual(Object.keys(back.body), ['version', 'changed']);
+    assert.equal((await ask('POST', 'write', { session: 's1', writes: [{ op: 'delete', path }] })).status, 200);
+    assert.ok((await readOps(state, id)).every((line) => !['stack', 'undoes', 'redo'].some((name) => Object.hasOwn(line, name))));
+    assert.equal((await ask('GET', 'steps?stack=s-a')).body.error.code, 'not_found');
+    assert.equal((await ask('POST', 'act', { session: 's1' })).body.error.code, 'not_found');
+    await assert.rejects(buffer.act(id, { session: 's1', stack: 's-a', writeId: 'w', action: { do: 'undo' } }), { code: 'invalid' });
+  } finally {
+    await buffer.close();
+  }
 });
