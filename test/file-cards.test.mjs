@@ -13,6 +13,7 @@ import { ticking } from './support/ticking.mjs';
 const load = editorSource();
 const { KEPT, RETRY_MS, SAME_TIME, STALE_MS, createDesk } = await load('editor-kit/src/face/desk');
 const { SLOW_MS, createLife } = await load('editor-kit/src/face/life');
+const { SPEND_MS, createPace } = await load('editor-kit/src/face/pace');
 const { LEAVE_MS, createNear } = await load('editor-kit/src/face/near');
 const { READY_MS, createSlots } = await load('whiteboard-editor/src/services/live-slots');
 const [from, to] = (process.env.FACE_SEEDS ?? '1-60').split('-').map(Number);
@@ -183,12 +184,13 @@ function lifeWith() {
   const board = stageWith();
   const said = [];
   const loads = [];
-  let held = false;
+  const jobs = [];
+  let held = false, queued = false;
   const life = createLife({
-    desk: env.desk, stage: board.stage, clock: env.clock, runs: new Set(['html']), tell: (look) => said.push(look),
+    desk: env.desk, stage: board.stage, clock: env.clock, pace: (job) => (queued ? jobs.push(job) : job()), runs: new Set(['html']), tell: (look) => said.push(look),
     draws: (format) => (format === 'markdown' ? (held ? new Promise((done) => loads.push(() => done(board.paint))) : Promise.resolve(board.paint)) : undefined),
   });
-  return { ...env, ...board, said, life, loads, hold: (on) => { held = on; }, on: () => board.layers.map(({ root }) => root.text) };
+  return { ...env, ...board, said, life, loads, jobs, hold: (on) => { held = on; }, queue: (on) => { queued = on; }, on: () => board.layers.map(({ root }) => root.text) };
 }
 
 test('新的画好才换掉旧的；画法还没载入好时又旧了，晚到的那一版不画', async () => {
@@ -213,6 +215,45 @@ test('新的画好才换掉旧的；画法还没载入好时又旧了，晚到�
   loads[0]();
   await settle();
   assert.deepEqual(on(), ['三']);
+});
+
+test('排着队等画时又旧了、走了：轮到它什么也不画', async () => {
+  const { life, asks, settle, stale, pass, on, queue, jobs, counts } = lifeWith();
+  queue(true);
+  life.set(given('a.md'));
+  await settle();
+  asks[0].answer(drawn('1'));
+  await settle();
+  assert.equal(jobs.length, 1);
+  stale(['a.md']);
+  await pass(STALE_MS);
+  asks[1].answer(drawn('2'));
+  await settle();
+  for (const job of jobs.splice(0)) job();
+  assert.deepEqual([on(), counts()], [['2'], { made: 1, open: 1 }]);
+  stale(['a.md']);
+  await pass(STALE_MS);
+  asks[2].answer(drawn('3'));
+  await settle();
+  life.close();
+  for (const job of jobs.splice(0)) job();
+  assert.deepEqual([on(), counts()], [[], { made: 1, open: 0 }]);
+});
+
+test(`几张一起要画：一帧只画到 ${SPEND_MS} 毫秒，剩下的下一帧接着；画错一张不挡别的`, (t) => {
+  t.mock.method(console, 'error', () => {});
+  let now = 0;
+  const frames = [], done = [];
+  const pace = createPace({ frame: (run) => frames.push(run), now: () => now });
+  const job = (name, ms) => pace(() => { now += ms; done.push(name); if (name === 'bad') throw new Error('画不了'); });
+  const frame = () => { assert.equal(frames.length, 1); done.length = 0; frames.shift()(); return done.join(); };
+  for (const [name, ms] of [['a', 3], ['bad', 3], ['c', 3], ['d', 20], ['e', 0], ['f', 0]]) job(name, ms);
+  assert.equal(frame(), 'a,bad,c');
+  assert.equal(frame(), 'd');
+  assert.equal(frame(), 'e,f');
+  assert.equal(frames.length, 0);
+  job('g', 1);
+  assert.equal(frame(), 'g');
 });
 
 test('走了、换了地址、太窄或看旧版本：画的收掉，晚到的不挂上来', async () => {
@@ -363,7 +404,7 @@ async function cardLives(seed) {
     const board = stageWith();
     const card = { ...board, look: { state: 'wait' }, at: { place: { path: pick(PATHS) }, near: false, plain: false, ...size() } };
     card.life = createLife({
-      desk, stage: board.stage, clock, runs: new Set(['html']), tell: (look) => { card.look = look; },
+      desk, stage: board.stage, clock, pace: (job) => soon(quiet ? 20 : 200, job), runs: new Set(['html']), tell: (look) => { card.look = look; },
       draws: () => new Promise((done) => soon(quiet ? 50 : 600, () => done(board.paint))),
     });
     card.set = (more) => { card.at = { ...card.at, ...more }; card.life.set(card.at); };

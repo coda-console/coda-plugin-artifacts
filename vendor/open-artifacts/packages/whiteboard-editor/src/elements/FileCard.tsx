@@ -66,7 +66,7 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
   useEffect(() => {
     const cards = fileCards();
     if (!cards) return setLook({ state: 'name' });
-    const mine = createLife({ desk: cards.desk, stage: stageIn(inside.current!), draws: cards.draws, runs: RUNS, clock: pageClock, tell: setLook });
+    const mine = createLife({ desk: cards.desk, stage: stageIn(inside.current!), draws: cards.draws, runs: RUNS, pace: cards.pace, clock: pageClock, tell: setLook });
     life.current = mine;
     const leave = cards.near.watch(root.current!, setNear);
     return () => {

@@ -2,7 +2,7 @@
 /**
  * 外面说它现在指着哪一处、看不看得见、画不画里面（{@link Life.set}）；这里去要（`desk.ts`）、画好、换上，再说现在是什么样子（{@link Look}）。
  *
- * - 新的画好才换掉旧的，中间不闪白。画法要现载入，所以画之前再核一次号：等的时候旧了、换了地址、收掉了，就不画。
+ * - 新的画好才换掉旧的，中间不闪白。画法要现载入、画要排队，所以画之前再核一次号：等的时候旧了、换了地址、收掉了，就不画。
  * - 看不见的、不画里面的（太窄、在看旧版本）什么都不留：松手、收掉画的，取回来的由 desk 留着。
  * - 能跑的格式（网页）自己不画，把手上的那一份交出去（`page`），由放网页的那个部件画静的、跑活的。
  *
@@ -49,13 +49,15 @@ export interface Life {
 /** 过了这么久还没取到才说正在载入，毫秒。 */
 export const SLOW_MS = 300;
 
-export function createLife({ desk, stage, draws, runs, clock, tell }: {
+export function createLife({ desk, stage, draws, runs, pace, clock, tell }: {
   desk: Desk;
   stage: Stage;
   /** 格式的画法；不认得的回答 undefined。 */
   draws: (format: string) => Promise<Draw> | undefined;
   /** 能跑的格式。 */
   runs: ReadonlySet<string>;
+  /** 画这一步什么时候做（`pace.ts`：几张一起要画时分到几帧里）。 */
+  pace: (job: () => void) => void;
   clock: StartClock;
   tell: (look: Look) => void;
 }): Life {
@@ -88,7 +90,7 @@ export function createLife({ desk, stage, draws, runs, clock, tell }: {
   };
   const is = (which: Which | null, rev: string, dark: boolean): boolean => which?.rev === rev && which.dark === dark;
 
-  async function draw(face: Held): Promise<void> {
+  function draw(face: Held): void {
     held = face;
     const { dark, width, height } = given!;
     const { rev, format, cut } = face;
@@ -108,29 +110,31 @@ export function createLife({ desk, stage, draws, runs, clock, tell }: {
     wanted = { rev, dark };
     if (is(on, rev, dark)) return; // 又变回画着的这一版：等着画的那一版不要了
     const how: How = { width, height, dark, cut };
-    let layer: ReturnType<Stage['add']> | undefined;
-    try {
-      const paint = await load;
+    const fail = (error: unknown): void => {
       if (mine !== turn) return;
-      layer = stage.add(how);
-      const drawn = paint(layer.root, (face as { data: unknown }).data, how);
-      const before = on;
-      const top = layer;
-      on = { rev, dark, close: () => { drawn.close(); top.remove(); } };
-      top.show();
-      before?.close();
-      say({ state: 'still', rev });
-    } catch (error) {
-      if (mine !== turn) return;
-      layer?.remove();
       console.error(error);
       clear();
       say({ state: 'name' });
-    }
+    };
+    load.then((paint) => pace(() => {
+      if (mine !== turn) return;
+      const layer = stage.add(how);
+      try {
+        const drawn = paint(layer.root, (face as { data: unknown }).data, how);
+        const before = on;
+        on = { rev, dark, close: () => { drawn.close(); layer.remove(); } };
+        layer.show();
+        before?.close();
+        say({ state: 'still', rev });
+      } catch (error) {
+        layer.remove();
+        fail(error);
+      }
+    }), fail);
   }
 
   const hear = ({ face, problem, lost }: Seen): void => {
-    if (face) return void draw(face);
+    if (face) return draw(face);
     if (problem) {
       clear();
       say({ state: 'none', why: problem.message });
@@ -147,7 +151,7 @@ export function createLife({ desk, stage, draws, runs, clock, tell }: {
       given = next;
       const sees = (one: Given | null): boolean => one !== null && one.near && !one.plain && one.place !== undefined;
       if (was && sees(was) === sees(next) && was.plain === next.plain && was.place?.path === next.place?.path && was.place?.at === next.place?.at) {
-        if (sees(next) && held && was.dark !== next.dark) void draw(held);
+        if (sees(next) && held && was.dark !== next.dark) draw(held);
         return;
       }
       leave?.();

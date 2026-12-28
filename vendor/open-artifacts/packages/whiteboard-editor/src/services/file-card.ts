@@ -8,7 +8,7 @@
  */
 import { followLink } from '@openartifactsai/protocol';
 import { linkFolder } from '@openartifactsai/editor-kit';
-import { createDesk, createNear, drawsOf, type Desk, type Near, type Place } from '@openartifactsai/editor-kit/face';
+import { createDesk, createNear, createPace, drawsOf, type Desk, type Near, type Place } from '@openartifactsai/editor-kit/face';
 import { pageClock } from '@openartifactsai/editor-kit/frame/start';
 import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
 import { surfaceRef } from '../canvas/surface.ts';
@@ -42,6 +42,7 @@ interface Board {
   desk: Desk;
   near: Near;
   draws: ReturnType<typeof drawsOf>;
+  pace: ReturnType<typeof createPace>;
   slots: Slots;
 }
 let board: Board | null = null;
@@ -64,6 +65,7 @@ export function fileCards(): Board | null {
     desk: createDesk({ host: faces, clock: pageClock }),
     near: createNear({ observer: (hear) => new IntersectionObserver(hear, { root: surfaceRef.current, rootMargin: `${margin}px` }), clock: pageClock }),
     draws: drawsOf(faces),
+    pace: createPace({ frame: (run) => requestAnimationFrame(run), now: () => performance.now() }),
     slots: createSlots({ most: pages, far: farOf, clock: pageClock, tell: (slots) => useSlots.setState({ slots }) }),
   };
   return board;
