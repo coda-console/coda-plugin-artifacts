@@ -129,10 +129,11 @@ function accept(path, only) {
 /**
  * 校验并登记一个文件，规矩见 {@link locateFile}。回答 { id, project, checkout, path（相对 checkout）, place?, hash }（hash 是登记过的上次内容哈希，没有为 null）。
  */
-export async function registerFile(host, state, where) {
+export async function registerFile(host, state, where, { keep } = {}) {
   const located = await locateFile(host, state, where);
   const { id, checkout } = located;
   return writeIn(fileDir(state, id), null, async () => {
+    if (keep && formatOf(located.path).newer && await keep(located)) return readMeta(state, id);
     await mkdir(join(fileDir(state, id), 'snapshots'), { recursive: true });
     // 以后认得出这个工作目录是不是真的收走了（gone.mjs）。每次打开整份重写，起算的日子（goneSince）跟着没了。上传目录不会收走，不记。
     const before = await readMeta(state, id).catch(absentOr(() => null));

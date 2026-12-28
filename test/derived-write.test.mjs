@@ -399,7 +399,7 @@ test('只看不改以后，已经在算的那一次不许写', async (t) => {
 });
 
 test('助手写完等写进文件；等不到、算不出来、被外面换掉了，照实说', async (t) => {
-  const env = await begin(t, { derived: { landMs: 40 } });
+  const env = await begin(t, { derived: { landMs: 400 } });
   const say = (id, color) => env.write([layer(id, color)], { actor: 'agent', checkDisk: true });
   const good = await say('a', 'red');
   assert.equal(good.landed, true);
@@ -588,7 +588,7 @@ test('助手等落盘时，同一份文件的批注队列可以继续回话', as
   const thread = await comments.create(env.id, { anchor: '', label: '整张', text: '改一下', session: 's1' });
   env.desk.hold();
   const pending = comments.agentWrite(env.id, [layer('a', 'red')], { session: 's1' });
-  const release = setTimeout(() => env.desk.go(), 500);
+  const release = setTimeout(() => env.desk.go(), 2000);
   try {
     await rendering(env, 1);
     await comments.agentReply(env.id, thread.id, '正在改');

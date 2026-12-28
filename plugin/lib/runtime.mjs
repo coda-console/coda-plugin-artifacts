@@ -306,6 +306,7 @@ export function createRuntime({ state, buffer }) {
       const finish = (record) => receiptFor(id, record);
       // 先认重交：受理过的提交带的是旧依据，方案也可能已经删了，文件也可能已经不在了（那就只看版本记录）。
       const prior = await buffer.operation(id, operation).catch(async (error) => {
+        if (error.code === 'read_only') throw error;
         const recorded = await readHistory(state, id).then((history) => receiptsOf(history).find((one) => one.operation === operation), () => undefined);
         if (!recorded) throw error;
         return recorded;

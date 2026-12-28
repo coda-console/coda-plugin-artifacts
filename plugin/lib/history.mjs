@@ -126,12 +126,12 @@ const isNote = (entry) => isName(entry.operation) && isCount(entry.version) && A
 //   prints：字节哈希 → 版本：写回标记和「打算写」说过的，几版写出来一样的取最新的。只答「这份字节是照哪一版写的」，
 //   写没写成过、那一版还读不读得出来都不管；
 //   vouched：成品的格式整份换上一版时，记录已经缺着几版的（写回标记带 lacking）：{ v, lacking }，按先后，见 gapsOf }。
-async function readBatches(state, id) {
+async function readBatches(state, id, withRaw) {
   const path = join(fileDir(state, id), 'ops.jsonl');
   const info = await stat(path).catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [], carried: [], prints: new Map(), vouched: [] };
+  if (info === null) return { versions: [], written: null, notes: [], disk: [], intent: null, idle: [], carried: [], prints: new Map(), vouched: [], raw: [] };
   const cached = logs.get(path);
-  if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs) return cached.result;
+  if (cached?.size === info.size && cached.mtimeMs === info.mtimeMs && (!withRaw || cached.result.raw)) return cached.result;
   const batches = new Map(); // 批编号 → { n, lines: Map<i, entry> }
   let written = null;
   const said = []; // 写回标记和「打算写」说过的 [哈希, 版本]
@@ -145,6 +145,9 @@ async function readBatches(state, id) {
   // jsonl.mjs 只交回以换行结尾、读得成 JSON 的行（追加时中断留下的半行、残行、「#」分隔都不算）。
   // 带 blobs: 1 的行解开引用，旧格式的行把大字符串换成带原文的 BlobRef：之后都在内存里的样子上比较（blobs.mjs）。
   const lines = (await readLines(path)).values;
+  // 适配器先看原始行。在批完整性、合法路径和快照筛选之前留下文档，不让这些步骤把新写法藏起来。
+  const raw = withRaw ? lines.filter((line) => line && typeof line.path === 'string'
+    && (Object.hasOwn(line, 'before') || Object.hasOwn(line, 'after'))) : undefined;
   const appended = new Map(); // 追加编号 → 读到了几行
   for (const line of lines) if (typeof line?.a === 'string') appended.set(line.a, (appended.get(line.a) ?? 0) + 1);
   for (const line of lines) {
@@ -205,7 +208,7 @@ async function readBatches(state, id) {
   }
   const prints = new Map();
   for (const [hash, v] of said) if (hash !== '' && v > (prints.get(hash) ?? 0)) prints.set(hash, v);
-  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded), carried, prints, vouched };
+  const result = { versions: [...versions.values()].sort((a, b) => a.v - b.v), written, notes, disk, intent, idle: idle.filter((one) => !one.superseded), carried, prints, vouched, raw };
   logs.delete(path);
   logs.set(path, { size: info.size, mtimeMs: info.mtimeMs, result });
   if (logs.size > KEEP_LOGS) logs.delete(logs.keys().next().value);
@@ -228,13 +231,37 @@ const listSnapshots = async (state, id) => (await readdir(snapshotsDir(state, id
  * `format` 是调用方已经持有的格式适配器（缓冲层）；不给时按文件登记的路径找，读不到 meta.json 抛 not_found。ops.jsonl 读不了抛出。
  */
 export async function readHistory(state, id, format) {
-  const [{ versions, written, notes, disk, intent, idle, carried, prints, vouched }, snapshots, adapter] = await Promise.all([
-    readBatches(state, id), listSnapshots(state, id), format ?? readMeta(state, id).then(({ path }) => formatOf(path)),
+  const adapter = format ?? formatOf((await readMeta(state, id)).path);
+  const [{ versions, written, notes, disk, intent, idle, carried, prints, vouched, raw }, snapshots] = await Promise.all([
+    readBatches(state, id, typeof adapter.newer === 'function'), listSnapshots(state, id),
   ]);
   const known = new Set(versions.map((version) => version.v));
   // 缺着几版时换上的那一版，差别是和逐行重放比的：它和更早的快照接不上，不用（同号的可能是没缺时存的）。
   const since = vouched.at(-1)?.v ?? 0;
-  return { versions, snapshots: snapshots.filter((v) => known.has(v) && v > since), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, prints, vouched, format: adapter };
+  return { versions, snapshots: snapshots.filter((v) => known.has(v) && v > since), head: versions.at(-1)?.v ?? 0, written, notes, disk, intent, idle, carried, prints, vouched, ...(raw ? { raw } : {}), format: adapter };
+}
+
+export const NEWER_PROBLEM = Object.freeze({
+  code: 'read_only',
+  message: '这张图是更新的版本改过的，更新插件以后才能接着改',
+  saveAs: false,
+});
+
+/** 浏览旧版本时只检查那一版用到的文档，同样从记录原文找。 */
+export function newerProblem(history, v) {
+  const { format, raw } = history;
+  if (!format.newer) return null;
+  if (v === undefined) return format.newer(raw) ? NEWER_PROBLEM : null;
+  const docs = new Map();
+  const here = [];
+  for (const entry of raw) {
+    if (entry.v === v && entry.after !== null) here.push({ path: entry.path, after: entry.after });
+    if (entry.v === v + 1 && entry.before != null) here.push({ path: entry.path, after: entry.before });
+    if (entry.v > v || !Number.isSafeInteger(entry.v) || !Object.hasOwn(entry, 'after')) continue;
+    if ((docs.get(entry.path)?.v ?? -1) <= entry.v) docs.set(entry.path, entry);
+  }
+  for (const { path, after } of docs.values()) if (after !== null) here.push({ path, after });
+  return format.newer(here) ? NEWER_PROBLEM : null;
 }
 
 /**
@@ -296,6 +323,8 @@ export async function compactStateAt(state, id, v, history) {
 // 重放到版本 v，再用 pick(内存里的样子, blob 仓库) 解开要用的部分；用到的 blob 不在或内容对不上时抛 bad_file（写明是哪个 blob）。
 async function resolvedAt(state, id, v, history, pick) {
   history ??= await readHistory(state, id);
+  const unknown = newerProblem(history, v);
+  if (unknown) throw new BufferError(unknown.code, unknown.message);
   const store = blobStore(state, id);
   for (;;) {
     const documents = await compactStateAt(state, id, v, history);

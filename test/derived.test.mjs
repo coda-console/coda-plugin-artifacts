@@ -47,7 +47,7 @@ test('和 Board 撞上的名字都是有意盖掉的', () => {
   const body = source.slice(source.indexOf('  class Board {'), source.indexOf('  const Derived = '));
   const taken = new Set([...body.matchAll(/^ {4}(?:async |get )?([a-zA-Z]+)\(/gm)].map(([, name]) => name));
   assert.ok(taken.size > 60);
-  assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['apply', 'close', 'ensureHistory', 'flush', 'logProblem', 'reconcile', 'recover', 'release', 'restore', 'scheduleWrite', 'setProblem', 'snapshot', 'syncDisk', 'syncFromDisk', 'verifyDisk', 'write', 'writeBack']);
+  assert.deepEqual(own.filter((name) => taken.has(name)).sort(), ['apply', 'close', 'ensureHistory', 'flush', 'logProblem', 'reconcile', 'recover', 'release', 'restore', 'retryLog', 'scheduleWrite', 'setProblem', 'snapshot', 'syncDisk', 'syncFromDisk', 'verifyDisk', 'write', 'writeBack']);
 });
 
 for (const clones of [true, false]) {

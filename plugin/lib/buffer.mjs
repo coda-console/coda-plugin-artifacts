@@ -33,7 +33,7 @@ import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
 import { mergePatch } from './merge-patch.mjs';
 import { changedPaths } from './changed-paths.mjs';
-import { CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
+import { NEWER_PROBLEM, CHECKPOINT_EVERY, DISK, EMPTY_LOG_SINCE, OPERATION, WRITTEN, WRITING, bookOf, checkVersion, compactStateAt, documentAt, itemFacts, newerProblem, readHistory, receiptOf, receiptsOf, stateAt, writeSnapshot } from './history.mjs';
 import { blobStore, compact } from './blobs.mjs';
 import { carryFrom, carryKept, findKept, findPredecessor } from './carry.mjs';
 import { activeTemps, derivedBoard, owedIds } from './derived.mjs';
@@ -254,7 +254,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     const one = new (format.derived ? Derived : Board)({ meta, format, absolute, dir, name, parsed, hash: sha256(text) });
     one.seenKey = key;
     if (await one.recover(text, parsed, owedOnly) === false) throw SKIP_OWED;
-    if (meta.hash !== one.diskHash) await writeMeta(state, { ...meta, hash: one.diskHash });
+    if (meta.hash !== one.diskHash && one.readOnly !== NEWER_PROBLEM) await writeMeta(state, { ...meta, hash: one.diskHash });
     one.watch();
     return one;
   }
@@ -1759,7 +1759,9 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
    * 视图启动是 /open 再 /snapshot，这样第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）。/snapshot 本身每次请求都要，不在每次读时核对。
    */
   const open = live(async ({ session, path, only, within }) => {
-    const meta = await registerFile(host, state, { session, path, only, within });
+    const meta = await registerFile(host, state, { session, path, only, within }, {
+      keep: ({ id, path }) => readHistory(state, id, formatOf(path)).then(newerProblem, () => true),
+    });
     const one = await board(meta.id);
     await one.settled(() => one.verifyDisk());
     const { seat: _seat, ...known } = one.meta; // 只给模块自己认目录用
@@ -1799,6 +1801,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
     operation: live(async (id, operationId) => {
       const one = await board(id);
       return one.enqueue(async () => {
+        one.assertKnownHistory?.();
         await one.requireHistory();
         return one.operations.get(operationId) ?? null;
       });

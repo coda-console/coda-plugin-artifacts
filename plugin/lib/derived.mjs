@@ -13,7 +13,7 @@ import { compact } from './blobs.mjs';
 import { changedPaths } from './changed-paths.mjs';
 import { BufferError } from './errors.mjs';
 import { confine, fileDir, nameOf, sha256, tempPathOf, writeMeta } from './files.mjs';
-import { DISK, WRITING, WRITTEN, compactStateAt, gapsOf, readHistory, stateAt } from './history.mjs';
+import { DISK, WRITING, WRITTEN, NEWER_PROBLEM, compactStateAt, gapsOf, newerProblem, readHistory, stateAt } from './history.mjs';
 import { settle } from './jsonl.mjs';
 import { inLine } from './turns.mjs';
 
@@ -124,8 +124,10 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       try {
         history = await readHistory(state, this.id, this.format);
       } catch (error) {
-        return this.lookOnly({ hash, documents: flat }, `版本记录读不了（${error.message}）`);
+        return this.lookOnly({ hash, documents: flat }, this.unreadable(`版本记录读不了（${error.message}）`));
       }
+      const unknown = newerProblem(history);
+      if (unknown) return this.lookOnly({ hash, documents: flat }, unknown);
       const held = lastHeld(history, hash, identityOf(await stat(this.absolute, { bigint: true }).catch(() => null)), sameFile);
       if (owedOnly && (held.hash !== hash || await this.statNow() !== this.seenKey)) return false;
       if (!this.ready) {
@@ -157,7 +159,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         latest = await this.whole(history, head, hash);
         base = v === head ? latest : await this.whole(history, v, hash);
       } catch (error) {
-        return this.lookOnly({ hash, documents: flat }, error.message);
+        return this.lookOnly({ hash, documents: flat }, this.unreadable(error.message));
       }
       this.onDisk = { hash, v };
       this.synced = this.onDisk;
@@ -182,9 +184,13 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       if (this.ready && Object.keys(changes).length > 0) this.emit({ type: 'change', actor: 'external', session: null, origin: null, changes, hashes, version: this.version });
     }
 
-    // 只看不改：给人看磁盘上那张平图。什么都不记：记成新的一版，以后就再也认不出它的图层了。
-    lookOnly({ hash, documents }, reason) {
-      this.readOnly = { code: 'read_only', message: `${this.format.labels.file}的图层读不出来，先只能看、不能改：${reason}` };
+    unreadable(reason) {
+      return { code: 'read_only', message: `${this.format.labels.file}的图层读不出来，先只能看、不能改：${reason}` };
+    }
+
+    // 显示磁盘上的平图，保留记录里的图层。
+    lookOnly({ hash, documents }, problem) {
+      this.readOnly = problem;
       this.gen += 1;
       this.ahead = null;
       this.diskHash = hash;
@@ -240,6 +246,10 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         if (!one.unreadable) last = one;
         if (this.arrivals.length === 0) await this.glance(one.hash);
       }
+      if (seen?.unreadable === NEWER_PROBLEM) {
+        this.arrivals = [];
+        return this.lookOnly(seen, NEWER_PROBLEM);
+      }
       if (last) await this.swap(last);
       if (seen?.unreadable) this.lookOnly(seen, seen.unreadable);
       this.setProblem(this.logProblem());
@@ -272,13 +282,15 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     // 外面换上来的一份记成一版。认得但读不出来的什么都不记，回答原因；记不上抛出。
     async keep(one) {
       const history = await readHistory(state, this.id, this.format);
+      const unknown = newerProblem(history);
+      if (unknown) return unknown;
       const from = history.prints.get(one.hash);
       let { documents } = one;
       if (from !== undefined) {
         try {
           documents = await this.whole(history, from, one.hash);
         } catch (error) {
-          return error.message;
+          return this.unreadable(error.message);
         }
       }
       if (this.piecesOf(documents).includes(one.hash)) {
@@ -364,6 +376,10 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
 
     // ---- 只看不改、外面换了还没记上：哪个入口都不收 ----
 
+    assertKnownHistory() {
+      if (this.readOnly === NEWER_PROBLEM) throw new BufferError(this.readOnly.code, this.readOnly.message);
+    }
+
     async admissible() {
       if (this.arrivals.length > 0) await this.takeArrivals();
       const readOnly = this.readOnly ?? this.viewOnly;
@@ -372,6 +388,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     async syncDisk() {
+      this.assertKnownHistory();
       try {
         const answer = await super.syncDisk();
         await this.admissible();
@@ -628,6 +645,10 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.rouse();
     }
 
+    async retryLog() {
+      if (this.readOnly !== NEWER_PROBLEM) await super.retryLog();
+    }
+
     // 版本号只有读得出记录时才有；读不出的已经是只看不改，不拿现在的样子补记一版。
     async ensureHistory() {
       if (this.version === null) throw new Error('版本记录读不了');
@@ -641,11 +662,13 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     async write(writes, options) {
+      this.assertKnownHistory();
       const receipt = await super.write(writes, options);
       return options?.actor === 'agent' && options.waitForLanding !== false ? this.told(receipt, receipt.version) : receipt;
     }
 
     async restore(options) {
+      this.assertKnownHistory();
       // 缺着一截的那几版拼出来是错的：不恢复。只看不改时由 admissible 说。
       const history = this.readOnly || this.viewOnly ? null : await readHistory(state, this.id, this.format).catch(() => null);
       if (history && options.version <= history.head && gapsOf(history, options.version).length > 0) throw new BufferError('bad_file', `版本记录缺了一截，第 ${options.version} 版拼不出来，没有恢复`);
@@ -664,7 +687,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       await this.writeBack();
       if (this.rendering || this.arrivals.length > 0) return this.touch();
       await super.release(use);
-      if (this.closed) await matter.clean(this.id, () => !isLoaded(this.id)).catch((error) => console.warn(`没清成（${nameOf(this.meta)}）：${error.message}`));
+      if (this.closed && this.readOnly !== NEWER_PROBLEM) await matter.clean(this.id, () => !isLoaded(this.id)).catch((error) => console.warn(`没清成（${nameOf(this.meta)}）：${error.message}`));
     }
 
     close() {

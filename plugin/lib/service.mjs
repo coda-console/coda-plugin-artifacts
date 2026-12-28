@@ -51,7 +51,7 @@ import { boardFormat } from './formats/board.mjs';
 import { formatNamed, formatOf } from './formats/index.mjs';
 import { createFrames } from './frames.mjs';
 import { changesSince, notesOf, withSummary } from './changes.mjs';
-import { checkVersion, documentAt, groupOf, groupVersions, readHistory, stateAt, withInputs } from './history.mjs';
+import { checkVersion, documentAt, groupOf, groupVersions, newerProblem, readHistory, stateAt, withInputs } from './history.mjs';
 import { keptFor } from './kept.mjs';
 import { MAX_PIECE, matterFor } from './matter.mjs';
 import { createPages } from './pages.mjs';
@@ -94,8 +94,13 @@ async function readBytes(request, max) {
 
 /** 大块内容的两条路由（matter.mjs）：`POST …/matter?upload=&at=&done=1` 交一片，`GET …/matter/<编号>` 取一块。只有成品的格式才有。 */
 async function matterRoute(state, matter, id, request, url, rest) {
-  if (!formatOf((await readMeta(state, id)).path).derived) throw new BufferError('not_found', '没有这个地址');
+  const format = formatOf((await readMeta(state, id)).path);
+  if (!format.derived) throw new BufferError('not_found', '没有这个地址');
   if (request.method === 'POST' && rest.length === 0) {
+    if (format.newer) {
+      const unknown = newerProblem(await readHistory(state, id, format));
+      if (unknown) throw new BufferError(unknown.code, unknown.message);
+    }
     const { searchParams: query } = url;
     const at = /^\d+$/.test(query.get('at') ?? '') ? Number(query.get('at')) : NaN;
     return json(await matter.piece(id, { upload: query.get('upload'), at, done: query.get('done') === '1' }, await readBytes(request, MAX_PIECE)));
