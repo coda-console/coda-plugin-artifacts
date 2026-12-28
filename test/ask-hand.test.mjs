@@ -171,3 +171,25 @@ test('改一句交过的话：带着词的重新认一遍；没带过的不带',
   await comments.edit('t', 'm2', '颜色偏冷。');
   assert.deepEqual(edits.map(([, , , options]) => options.asks), [{ on: 'photo', words: ['color.cool'] }, undefined]);
 });
+
+test('小条：留的面板采纳了就收；清单一时没到手不算采纳；上一轮采纳过的面板，不把这一轮的收掉', async () => {
+  const { createStrips } = await load('editor-kit/src/ask/strips');
+  const person = { author: { kind: 'person' }, text: '颜色偏暖。', asks: { on: 'whole', words: ['color.warm'] } };
+  const thread = { id: 't', status: 'open', messages: [person, { author: { kind: 'agent' }, text: '好了。' }], agent: { status: 'replied' } };
+  const heard = [];
+  const [state, now] = [{ threads: [thread], active: null, panels: [] }, { round: null, panel: null, taken: false }];
+  const round = (n, more) => ({ item: `t#${n}`, state: 'done', endedAt: `2026-01-0${n}T00:00:00.000Z`, before: 1, readAt: null, ...more });
+  const strips = createStrips(
+    { host: { comments: { store: { getState: () => state, subscribe: () => () => {} }, adapter: {}, capability: () => ({ rounds: { get: () => ({ t: now.round }), onChange: (again) => { heard.push(again); return () => {}; } } }) } } },
+    { panel: () => now.panel, taken: () => now.taken, openPanel() {}, back() {} },
+  );
+  const see = (change) => { Object.assign(now, change); for (const again of heard) again(); return strips.shown().map(({ says }) => says.acts.join()); };
+  now.round = round(1, { state: 'processing', endedAt: null });
+  strips.start();
+  assert.deepEqual(see({ round: round(1), panel: { id: 'p', kind: 'dials' } }), ['dials,back']);
+  assert.deepEqual(see({ panel: null }), ['back'], '清单一时没到手');
+  assert.deepEqual(see({ panel: { id: 'p', kind: 'dials' } }), ['dials,back'], '到手了还在');
+  assert.deepEqual(see({ panel: null, taken: true }), [], '采纳了');
+  see({ round: round(2, { state: 'processing', endedAt: null }) });
+  assert.deepEqual(see({ round: round(2) }), ['back'], '又做了一轮，没留面板');
+});

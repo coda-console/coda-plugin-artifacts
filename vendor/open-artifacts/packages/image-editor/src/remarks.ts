@@ -57,6 +57,8 @@ export interface Remarks {
   boxOf(anchor: string): Bounds | null;
   /** 挂在这条批注上、还没采纳的面板。 */
   panelOf(thread: string): { id: string; kind: 'pick' | 'dials' } | null;
+  /** 挂在这条批注上的面板都采纳了。 */
+  taken(thread: string): boolean;
   /** 去看第 `n` 版：助手做那件事之前。 */
   back(n: number): void;
   /** 这一处写了一半的话正在「请助手做」里开着：不算一颗草稿标记。`null` 是没有了。 */
@@ -317,6 +319,10 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
       const found = proposals?.shelf()?.panels.find((one) => one.thread === thread && !one.adopted);
       const [first] = proposals?.list().find(({ id }) => id === found?.id)?.controls ?? [];
       return found ? { id: found.id, kind: first?.kind === 'choice' ? 'pick' : 'dials' } : null;
+    },
+    taken(thread) {
+      const mine = proposals?.shelf()?.panels.filter((one) => one.thread === thread) ?? [];
+      return mine.length > 0 && mine.every((one) => one.adopted);
     },
     back: (n) => void restore.go(n),
     talking: () => parse(open())?.area?.points ?? null,

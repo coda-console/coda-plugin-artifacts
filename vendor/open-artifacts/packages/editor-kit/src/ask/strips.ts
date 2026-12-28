@@ -23,6 +23,8 @@ export interface Strip {
 export interface StripsHost {
   /** 挂在这条上、还没采纳的面板。 */
   panel(thread: string): { id: string; kind: 'pick' | 'dials' } | null;
+  /** 挂在这条上的面板都采纳了。清单还没到手不算。 */
+  taken(thread: string): boolean;
   openPanel(id: string): void;
   /** 去看第 `n` 版。 */
   back(n: number): void;
@@ -45,14 +47,14 @@ export interface Strips {
   stop(): void;
 }
 
-export function createStrips<A>(desk: AskDesk<A>, { panel, openPanel, back }: StripsHost): Strips {
+export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, back }: StripsHost): Strips {
   const { comments } = desk.host;
   const talk = comments.store;
   const store = create<{ n: number; withdrawing: string | null }>()(() => ({ n: 0, withdrawing: null }));
   /** 这一页看着它做的；收掉了的几轮。 */
   const watched = new Set<string>();
   const put = new Set<string>();
-  /** 留过面板的几轮：面板不在了就是采纳了，这一条到头了。 */
+  /** 留过面板的几轮：采纳了，这一条就到头了。以前那一轮采纳过的不算。 */
   const offered = new Set<string>();
   let strips: readonly Strip[] = [];
   const book = () => comments.capability()?.rounds;
@@ -78,7 +80,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, openPanel, back }: St
         continue;
       }
       if (offer) offered.add(round!.item);
-      if (active === thread.id || (spots.length > 0 && left === 0) || (!offer && offered.has(round!.item))) put.add(round!.item);
+      if (active === thread.id || (spots.length > 0 && left === 0) || (offered.has(round!.item) && taken(thread.id))) put.add(round!.item);
       // 指出来的一处开着：它带路的活干完了，先收着；关掉以后还有没处理的再出来。
       if (watched.has(thread.id) && !put.has(round!.item) && !spots.some(({ id }) => id === active)) all.push({ thread, round, says });
     }
