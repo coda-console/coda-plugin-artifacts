@@ -28,7 +28,7 @@ test('四个编辑器的样式都指着共用的七个字体，一个不多一�
   }
 });
 
-test('四个编辑器都用到的代码只有 shared/ 里一份：入口页预先载入的就是入口静态引的那几块，没有没人引的', async () => {
+test('四个编辑器都用到的代码只有 shared/ 里一份：入口页预先载入的就是入口静态引的那几块，没有没人引的；用到才载入的只有画图那一块', async () => {
   const chunks = (await list(join(VIEW, 'shared'))).filter((name) => name.endsWith('.js'));
   const importsOf = async (file) => [...(await readFile(join(VIEW, file), 'utf8')).matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[^"';()]*?from\s*)?["'](\.[^"']+)["']/g)].map(([, to]) => normalize(join(file, '..', to)));
   const used = new Set();
@@ -43,7 +43,14 @@ test('四个编辑器都用到的代码只有 shared/ 里一份：入口页预�
     assert.deepEqual([...ahead].sort(), [...needs].sort(), editor);
     for (const one of needs) used.add(one);
   }
-  assert.deepEqual([...used].sort(), chunks.map((name) => `shared/${name}`));
+  const later = new Set();
+  for (const file of [...used, ...await Promise.all(EDITORS.map(async (editor) => normalize(join(editor, /<script type="module"[^>]* src="([^"]+)"/.exec(await readFile(join(VIEW, editor, 'index.html'), 'utf8'))[1]))))]) {
+    for (const [, to] of (await readFile(join(VIEW, file), 'utf8')).matchAll(/\bimport\(\s*["'`](\.[^"'`]+)["'`]/g)) later.add(normalize(join(file, '..', to)));
+  }
+  assert.equal([...later].length, 1);
+  assert.match([...later][0], /^shared\/mermaid-/);
+  assert.equal(used.has([...later][0]), false, '没有图的文档不载入它');
+  assert.deepEqual([...used, ...later].sort(), chunks.map((name) => `shared/${name}`));
 });
 
 test('许可清单整个插件一份：指着的原文都在，文件名对得上内容，没有没人列的；每个包写着进了哪几个目录', async () => {

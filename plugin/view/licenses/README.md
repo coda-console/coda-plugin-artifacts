@@ -36,7 +36,7 @@ Open Artifacts 本身的许可、声明和改动见 `plugin/lib/oa/` 的 `LICENS
 | `tailwindcss` | 4.3.3 | MIT | `editor/`、`editor-markdown/`、`editor-html/`、`editor-tune/`、`shared/` | [tailwindcss-60e0b68c.txt](tailwindcss-60e0b68c.txt) |
 | `uc.micro` | 3.0.0 | MIT | `editor-markdown/` | [uc.micro-483acb26.txt](uc.micro-483acb26.txt) |
 | `use-sync-external-store` | 1.7.0 | MIT | `shared/` | [use-sync-external-store-da6d3703.txt](use-sync-external-store-da6d3703.txt) |
-| `vite` | 7.3.8 | MIT（只留进了产物的几段，末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明） | `editor/`、`shared/` | [vite-b44cae5f.txt](vite-b44cae5f.txt) |
+| `vite` | 7.3.8 | MIT（只留进了产物的几段，末尾补了 modulepreload polyfill 的上游 es-module-shims 的 MIT 声明） | `shared/` | [vite-b44cae5f.txt](vite-b44cae5f.txt) |
 | `w3c-keyname` | 2.2.8 | MIT | `editor-markdown/` | [w3c-keyname-869c30f3.txt](w3c-keyname-869c30f3.txt) |
 | `zustand` | 5.0.10 | MIT | `editor/`、`shared/` | [zustand-c1e6e266.txt](zustand-c1e6e266.txt) |
 | `@openartifactsai/wasm-wb-geom` 里预编译的 WASM：Rust 标准库、wasm-bindgen 等 | 见原文 | MIT OR Apache-2.0 | `editor/` | [wasm-wb-geom__THIRD-PARTY-NOTICES-a3d7ed03.md](wasm-wb-geom__THIRD-PARTY-NOTICES-a3d7ed03.md) |

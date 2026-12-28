@@ -8,6 +8,21 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：文档的预览直接画出 Mermaid 图
+
+正文里写成 ```` ```mermaid ```` 的几段，预览里画成图；点图上的一格等于选中它在源码里的那几个字，能对着它写批注。写错了留着源码，说第几行哪里不对。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/paper/figures.ts` | 新增：正文里的图：哪几段是、画好了换上、记着上一张、点一格、描一圈。 |
+| `editor-kit/src/paper/rounds.ts` | 新增：一轮一轮地画，先后、等人停手、画之前记一笔（用 `frame/start.ts` 的起跑）。 |
+| `editor-kit/src/paper/mermaid/{index,scan,cells,say}.ts` | 新增：载入 Mermaid、画前画后各拦一道；源码里每一格是哪几个字；和画出来的对上；写错了说哪一行。 |
+| `editor-kit/src/paper/index.ts`、`content.css` | 块多一个 `fence`：围栏的语言、内容、里面第几个字在文档的哪里；会画成图的外面包一层。图和描边的样子。 |
+| `editor-kit/package.json` | 导出 `./paper/figures`。 |
+| `markdown-editor/src/{preview,document,old-view,effect,tune,tuning,preview-marks,main}.ts(x)` | 预览、旧版本、看效果都画图；点一格新开批注、找字、滚到哪、复制都认图上的格子；接上视图的 `starts` 能力。 |
+
 ## 2026-12-28：文档的排版和净化拆出来
 
 白板上要放得下一份排好的文档，所以把预览里「Markdown 排成页面、按白名单净化」那一段挪到 editor-kit，文档编辑器改成用它，画出来的一字不变。
