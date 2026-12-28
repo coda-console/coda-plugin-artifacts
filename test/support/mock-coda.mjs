@@ -1,11 +1,9 @@
 // 测试用的假 coda：形状照官方插件仓库的 mock（test/helpers/mock-coda.mjs），只实现插件模块用到的接口：
 // plugin、views.register、serve（登记处理函数，经 request 当调用方去问）、query（coda/thread@1 的 workspace，回答由 threads 给）、
 // list（coda/thread@1 的记录，由 records 给：数组，或 Error 表示列不出）、
-// handle（登记操作，经 invoke 当会话去调）、stream（登记记录的流，经 openStream 当会话去读）、replace（记下登记的记录）、error、tell（记下发给会话的文字，回答由 tell 给）、
-// spawn（本机真起进程，把手的形状同平台：pid、stdin、stdout、stderr、exited、kill；起过什么记在 spawned）。
+// handle（登记操作，经 invoke 当会话去调）、stream（登记记录的流，经 openStream 当会话去读）、replace（记下登记的记录）、error、tell（记下发给会话的文字，回答由 tell 给）。
 // 另有 host：经「Coda 实现」（plugin/lib/host/coda.mjs）由这个假 coda 构造的适配对象，内核的测试把它传给缓冲层、批注、服务和工具；
 // 以及临时目录、按时限等条件、读事件流的小工具。引入它，macOS 上的「盯目录」就换成轻的（见 folder-watch.mjs）。
-import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { copyFile, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -47,7 +45,6 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
   const records = new Map(); // kind → 登记的记录
   const streams = new Map(); // `${kind} ${name}` → 流的处理函数
   const told = []; // { session, text }
-  const spawned = []; // { command, args, options }
   const running = new Map(); // 会话 → 正在跑的轮
   const watchers = new Set();
   const row = (id, turn) => ({ id, object: { id, turn, needsAction: false, title: `会话 ${id}` } });
@@ -73,15 +70,6 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
     async stream(kind, name, handler) {
       streams.set(`${kind} ${name}`, handler);
       return { dispose: () => streams.delete(`${kind} ${name}`) };
-    },
-    // 平台的把手：起不来就抛；退出（不论怎样）由 exited 给出退出码和信号。环境变量是在平台给的之上再加。
-    async spawn(command, args = [], options = {}) {
-      spawned.push({ command, args, options });
-      const child = spawn(command, args, { cwd: options.cwd ?? PLUGIN, env: { ...process.env, ...options.env }, stdio: 'pipe' });
-      const exited = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
-      await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject));
-      child.stdin.on('error', () => {}); // 进程先走了的话写不进，不当测试的错
-      return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
     },
     async replace(kind, entries) {
       records.set(kind, structuredClone(entries));
@@ -125,7 +113,7 @@ export function mockCoda({ state, threads = {}, tell = () => ({ told: true }), s
     const caller = { plugin: 'coda-artifacts', ...(session ? { parent: { kind: 'coda/thread@1', id: session } } : {}) };
     return handler(new Request(`http://stream/?${new URLSearchParams(input)}`), { input, caller, signal: new AbortController().signal });
   };
-  return { coda, host: createCodaHost(coda), services, views, queries, threads, operations, records, streams, told, spawned, invoke, openStream, turn };
+  return { coda, host: createCodaHost(coda), services, views, queries, threads, operations, records, streams, told, invoke, openStream, turn };
 }
 
 /** 当视图去问一个服务处理函数。 */

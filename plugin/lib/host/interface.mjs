@@ -32,12 +32,6 @@
 //   能力 turns。各会话正在跑哪一轮：先把现在知道的逐个说一遍，之后开始、结束各说一次。没在跑是 null；会话从名单里没了（归档等）是 undefined。
 //   装不上抛错，调用方当作一直不知道。
 //
-// host.spawn(command: string, args?: string[], options?: { cwd?: string, env?: object }): Promise<child>
-//   能力 spawn。起一个进程（平台的规矩是模块起进程一律走它）。起不来抛错。env 是在平台给进程的环境之上再加的几项；cwd 不给是插件目录。
-//   child：{ pid, stdin（可写流）, stdout、stderr（可读流，给的是 Buffer）, exited: Promise<{ code, signal }>, kill(signal = 'SIGTERM') }。
-//   常驻的进程照样用它：往 stdin 写、从 stdout 读，不要了 kill() 或 stdin.end()。两条输出流都要读走：不读，进程写满了会停住。
-//   没有中止信号、时限和输出上限这几个入参，要的话调用方自己做；插件宿主停了时 exited 改为抛错（code 为 interrupted）。
-//
 // host.toolName(protocol: string, operation: string): string
 //   会话里某个 agent 工具的名字：protocol 是协议名（protocols.mjs 的 ARTIFACT_KIND、TEXT_KIND），operation 是操作名或流名。发给 agent 的文字里写工具名都经它取，内核不自己拼。
 //   例如 (ARTIFACT_KIND, 'reply') → 'coda-artifacts_artifact_reply'。要是不依赖 this 的普通函数。
@@ -62,5 +56,5 @@
 // host.serve(name: string, handler: (request: Request, extra: { signal: AbortSignal }) => Response | Promise<Response>): Promise<disposable>
 //   登记一个服务：视图经它的地址 coda-view://service/<name>/… 请求。handler 回答 Response；extra.signal 在请求被取消时中止。
 
-/** `host.can` 认的能力名：workspace、sessions、tell、turns、spawn、tools、views、services。 */
-export const CAPABILITIES = Object.freeze(['workspace', 'sessions', 'tell', 'turns', 'spawn', 'tools', 'views', 'services']);
+/** `host.can` 认的能力名：workspace、sessions、tell、turns、tools、views、services。 */
+export const CAPABILITIES = Object.freeze(['workspace', 'sessions', 'tell', 'turns', 'tools', 'views', 'services']);
