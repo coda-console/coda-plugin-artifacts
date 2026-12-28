@@ -323,7 +323,8 @@ export function mermaidChecks(rig) {
     net.held = { part: '/view/mermaid/', gate: held.promise, release: () => ((net.held = null), held.resolve()) };
     await visit('anchor.md');
     await become('先显示源码', (all) => all.length === 2 && all.every((one) => one.code && !one.drawn));
-    await ev(`document.querySelector('${PAPER}').scrollTop = 900`);
+    // Chrome 自己会锚住滚动，WebKit 不会：关掉它，验的才是我们自己的。
+    await ev(`(() => { const paper = document.querySelector('${PAPER}'); paper.style.overflowAnchor = 'none'; paper.scrollTop = 900; })()`);
     await sleep(300);
     const top = await ev(`(() => { const pre = document.querySelector('${PAPER} pre').getBoundingClientRect(); return [pre.bottom < 0, document.querySelector('${PAPER}').scrollTop]; })()`);
     assert.equal(top[0], true, '图还在眼前，这一步是空的');
