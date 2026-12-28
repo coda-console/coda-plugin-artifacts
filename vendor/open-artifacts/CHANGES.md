@@ -8,6 +8,13 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：交给助手，照实写它什么时候开始
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts`、`editor-kit/src/{agent.ts,collab/comments.ts,collab/talk.ts}`、`whiteboard-editor/src/collab/{ideas.ts,CommentPins.tsx}` | 交给助手以后写什么照这一次的结果：`CommentAgentState` 多一个可选的 `how`，当场叫到了写「交给它了」，只留了话写「它下一轮会读到」；没说的才看 `wakesIdle`。没有线程的请求一律是它下一轮读到。 |
+| `editor-kit/src/collab/{CommentViews,TuneBlock}.tsx`、`tune/body.ts` | 现成答法底下那句、面板请重做和还没有面板时那一句，同样照当场叫不叫得到来写。 |
+
 ## 2026-12-28：文档的预览直接画出 Mermaid 图
 
 正文里写成 ```` ```mermaid ```` 的几段，预览里画成图；点图上的一格等于选中它在源码里的那几个字，能对着它写批注。写错了留着源码，说第几行哪里不对。

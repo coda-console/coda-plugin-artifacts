@@ -668,6 +668,11 @@ export interface CommentAgentState {
   status: 'pending' | 'delivered' | 'replied';
   /** With `delivered`: it was put in the agent's conversation for the person to send there. */
   drafted?: true;
+  /**
+   * Coda Artifacts: how the last hand-over reached it. `start`: it was set to work at once (behind what it is doing);
+   * `tell`: word was left, and it reads that on its next turn. Left out: not known.
+   */
+  how?: 'start' | 'tell';
 }
 
 /** A comment thread. */

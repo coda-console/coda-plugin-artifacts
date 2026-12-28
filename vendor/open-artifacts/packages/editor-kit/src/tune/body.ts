@@ -26,7 +26,8 @@ export interface PanelBody {
   /** 合起来出的毛病：一句话，和有没有地方可看。`hidden`：正先看着别的一档，说的不是眼前这个，位置留着。 */
   trouble: { text: string; go: boolean; hidden: boolean } | null;
   /** 内容变过了（这块是照旧样子做的）：控件照样能用。 */
-  stale: { redo: Redo } | null;
+  /** `started`：请过重做、当场叫到了它（不然是它下一轮读到）。 */
+  stale: { redo: Redo; started: boolean } | null;
   note: { text: string; tone?: 'problem' } | null;
   /** 停在已经采纳、也还立着的取值上：给「已采纳」，不给按钮。值是那一行取值的话（说不出来是空串）。 */
   adopted: string | null;
@@ -40,6 +41,8 @@ export interface PanelBody {
 export interface Wish {
   thread: string | null;
   state: 'sending' | 'sent' | 'unsent' | 'replied';
+  /** 发出去的那句当场叫到了它（不然是它下一轮读到）。 */
+  started?: boolean;
 }
 
 export type TuneBody = { kind: 'loading' } | { kind: 'empty'; wish: Wish | null; readOnly: boolean; text: string; failed: boolean } | PanelBody;
@@ -128,7 +131,7 @@ export function panelBody({ proposal, thread, state, asides, stands, restChanges
     enabled: (control) => enabled(control, state.inputs),
     idle,
     trouble,
-    stale: restChanges && movedSince(proposal, version) ? { redo } : null,
+    stale: restChanges && movedSince(proposal, version) ? { redo, started: thread?.agent?.how === 'start' } : null,
     note,
     adopted,
     canAdopt: canEdit && state.ready && !state.busy,
@@ -147,5 +150,5 @@ export function wishOf(threads: readonly CommentThread[], shelf: PanelShelf | nu
   const asked = threads.findLast((thread) => thread.status === 'open' && thread.wants === 'panel' && !made.has(thread.id));
   if (!asked) return null;
   const status = asked.agent?.status;
-  return { thread: asked.id, state: status === 'replied' ? 'replied' : status ? 'sent' : 'unsent' };
+  return { thread: asked.id, state: status === 'replied' ? 'replied' : status ? 'sent' : 'unsent', ...(asked.agent?.how === 'start' ? { started: true } : {}) };
 }

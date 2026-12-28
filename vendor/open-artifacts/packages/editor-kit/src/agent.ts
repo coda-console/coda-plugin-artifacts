@@ -5,6 +5,7 @@
  * Pure; the editor shows the message (a toast).
  */
 
+import { HANDED, LEFT } from './collab/talk.ts';
 import type { AgentCapability, AgentSendResult, AgentStatus, SelectionSnapshot } from '@openartifactsai/runtime';
 
 /** What {@link selectionSnapshotOf} takes: the selection as the request's `text` names it, taken when Send is pressed. */
@@ -57,25 +58,15 @@ export interface AgentResultMessage {
 }
 
 /**
- * How the host took a request, for a toast. `subject` names what the agent
- * checks next ("this design", "this deck", "this board"). `agent` is its
- * status: one that is not woken while it idles (`wakesIdle: false`) gets a
- * queued request on its next turn, which the person starts.
+ * How the host took a request, for a toast. `delivered`: the agent has it;
+ * `queued`: it reads it on its next turn.
  */
-export function agentResultMessage(
-  result: Pick<AgentSendResult, 'status' | 'reason' | 'drafted'>,
-  subject: string,
-  agent?: Pick<AgentStatus, 'name' | 'wakesIdle'>,
-): AgentResultMessage {
+export function agentResultMessage(result: Pick<AgentSendResult, 'status' | 'reason' | 'drafted'>, agent?: Pick<AgentStatus, 'name'>): AgentResultMessage {
   switch (result.status) {
     case 'delivered':
-      return result.drafted ? { title: draftedText(agent?.name).sent } : { title: '已发给助手' };
+      return { title: result.drafted ? draftedText(agent?.name).sent : HANDED };
     case 'queued':
-      if (agent?.wakesIdle === false) {
-        const name = agent.name || '助手';
-        return { title: `已为${name}排队`, description: `${name} 会在下一轮读到。若会话空闲，请到该会话发条消息。` };
-      }
-      return { title: '已加入助手的队列', description: `助手下次查看${subject}时会读到。` };
+      return { title: `已发给${agent?.name || '助手'}`, description: `${LEFT}。` };
     case 'staged':
       return { title: '请求已准备好', description: '助手会在操作前请你确认。' };
     default:

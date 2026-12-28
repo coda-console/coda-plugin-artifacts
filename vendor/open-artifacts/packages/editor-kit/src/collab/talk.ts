@@ -8,6 +8,11 @@ import type { CommentDelivery, CommentThread, Recipients } from '@openartifactsa
 
 const shown = (thread: CommentThread): boolean => thread.messages.length > 0;
 
+/** What a hand-over came to, as the person reads it: it was set to work at once, or word was left. */
+export const HANDED = '交给它了';
+export const LEFT = '它下一轮会读到';
+export const handedWords = (started: boolean): string => (started ? HANDED : LEFT);
+
 /** The number beside 批注: threads still open. */
 export function commentCount(threads: readonly CommentThread[]): number {
   return threads.filter((thread) => shown(thread) && thread.status === 'open').length;
@@ -52,7 +57,8 @@ export function threadLine(thread: CommentThread, { unsent, delivery, sendable, 
   const status = thread.agent?.status;
   if (status !== 'pending' && status !== 'delivered') return null;
   if (thread.agent?.drafted) return { text: drafted };
-  return { text: delivery?.text ?? (status === 'pending' ? queued : '处理中…') };
+  const how = thread.agent?.how;
+  return { text: delivery?.text ?? (how ? handedWords(how === 'start') : queued) };
 }
 
 /** Which row of "all comments" shows the thread's last message. */

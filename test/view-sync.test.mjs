@@ -127,7 +127,9 @@ test('全部发给助手：放进去时没有回答是没送，交出时没有�
   await assert.rejects(send(), { code: 'unavailable', message: /不确定送到没有/ });
   await waitFor(() => one.count('queue') === before + 2, '点的时候取一次，不确定了再取一次');
   one.all.handout = () => Response.json({ error: { code: 'unavailable', message: '没送到会话：会话已归档' } }, { status: 503 });
-  await assert.rejects(send(), { message: '没送到会话（会话已归档），可以再点一次。' });
+  await assert.rejects(send(), { message: '这个会话归档了，换一个。' });
+  one.all.handout = () => Response.json({ error: { code: 'unavailable', message: '没送到会话：连不上' } }, { status: 503 });
+  await assert.rejects(send(), { message: '没送到会话（连不上），可以再点一次。' });
   one.all.queue = () => 'hang';
   const handed = one.count('handout');
   await assert.rejects(send(), { message: /^没送到会话/ });

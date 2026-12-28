@@ -205,14 +205,14 @@ export function reachedBefore(was, now, records = []) {
  * state：closed（线程已关闭）、delivered / processing（有没结束的一轮）、queued（待交）、draft（草稿：开着、没有没结束的一轮、不在队列里、最后一句是人说的）、
  * idle（同样开着、没有没结束的一轮、不在队列里，但没有要发的：最后一句是助手的，或一句话都没有）；
  * 在队列里同时有没结束的一轮（追问、重发还没交出）时 state 取那一轮的状态，queued 另给 true：两件事都看得到。
- * round：没结束的一轮；last：最近一轮（可以是已处理、没做成、已撤回）。
+ * round：没结束的一轮；last：最近一轮（可以是已处理、没做成、已撤回）。都是 { item, state, readAt?（收信的会话读到了才有） }。
  */
 export function threadStage(thread, records, queued) {
   const open = records.findLast((one) => !isEnded(one)) ?? null;
   const last = records.at(-1) ?? null;
   const waiting = thread.messages.at(-1)?.author.kind === 'person'; // 有话等着发给助手
   const state = thread.status === 'resolved' ? 'closed' : open ? open.state : queued ? 'queued' : waiting ? 'draft' : 'idle';
-  const brief = (one) => (one ? { item: one.item, state: one.state } : null);
+  const brief = (one) => (one ? { item: one.item, state: one.state, ...(one.readAt ? { readAt: one.readAt } : {}) } : null);
   return { state, queued, round: brief(open), last: brief(last) };
 }
 

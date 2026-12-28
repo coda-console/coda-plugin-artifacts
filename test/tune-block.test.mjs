@@ -251,7 +251,9 @@ test('控件停的地方不是原处（效果收起来了）：还能还原', ()
 test('内容变过：还没算出来不说；说了以后控件照样能用，按钮跟着送没送到变', () => {
   assert.equal(body({}, { restChanges: null }).stale, null);
   assert.equal(body({}, { restChanges: false }).stale, null);
-  for (const redo of ['idle', 'sending', 'sent', 'failed']) assert.deepEqual(body({}, { restChanges: true, redo }).stale, { redo });
+  for (const redo of ['idle', 'sending', 'sent', 'failed']) assert.deepEqual(body({}, { restChanges: true, redo }).stale, { redo, started: false });
+  const asked = { ...thread('t1', []), agent: { status: 'delivered', how: 'start' } };
+  assert.equal(body({}, { restChanges: true, redo: 'sent', thread: asked }).stale.started, true);
   assert.equal(body({ dirty: true, ready: true }, { restChanges: true }).canAdopt, true);
 });
 

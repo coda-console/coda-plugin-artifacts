@@ -45,9 +45,8 @@ function pinObstacles(): (box: Box) => boolean {
 export function agentStateLabel(thread: CommentThread): string | undefined {
   switch (thread.agent?.status) {
     case 'pending':
-      return '已发给助手';
     case 'delivered':
-      return '助手已收到';
+      return '已发给助手';
     case 'replied':
       return '助手已回复';
     default:

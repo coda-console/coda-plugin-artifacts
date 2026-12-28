@@ -32,6 +32,7 @@ import { AGENT_KEY, MENTION_PEOPLE_LIMIT, mentionLimitText, peopleNamed, type Me
 import { newCommentOperation } from './operation.ts';
 import type { AnchorState } from './pins.ts';
 import type { SaidNote } from './said-note.ts';
+import { HANDED, LEFT, handedWords } from './talk.ts';
 
 /**
  * Longest comment, in UTF-8 bytes of the trimmed text: claude.ai's comment boxes take as much. The boxes also set it
@@ -89,7 +90,7 @@ export interface CommentsAdapter<A> {
   canSendToAgent(): boolean;
   /** The agent's name in toasts. */
   agentName?(): string;
-  /** false: the agent is not woken while it idles, so the toast tells the person to message it. */
+  /** false: the agent is not woken while it idles. Asked only where the host does not say how a hand-over went. */
   agentWakesIdle?(): boolean | undefined;
   /** The viewer's name (the new comment's pin shows their initials; default `You`). */
   viewerName?(): string;
@@ -453,26 +454,25 @@ export interface MessageOptions {
   choice?: boolean;
 }
 
-/** Under a thread sent to the agent that has not taken it yet; one that is not woken while it idles needs a message. */
-export function queuedNote(agent: { name: string; wakesIdle?: boolean }): string {
-  return agent.wakesIdle === false ? `${agent.name} 会在下一轮读到，发条消息即可开始` : '等待助手';
+/** Under a thread sent to the agent that has not taken it yet, when the host does not say how it went. */
+export function queuedNote(agent: { wakesIdle?: boolean }): string {
+  return handedWords(agent.wakesIdle !== false);
 }
 
-/** The toast after a thread goes to the agent; one that is not woken while it idles needs a message from the person. */
-export function sentNotice(name: string, wakesIdle: boolean | undefined): { title: string; description?: string } {
-  return wakesIdle === false
-    ? { title: `已发给${name}`, description: `到那个会话里说一句话，${name}才会读到。` }
-    : { title: `已发给${name}` };
+/** The toast after a thread goes to the agent. `started`: it was set to work at once; else it reads the thread on its next turn. */
+export function sentNotice(name: string, started: boolean): { title: string; description?: string } {
+  return started ? { title: HANDED } : { title: `已发给${name}`, description: `${LEFT}。` };
 }
 
 /** Coda Artifacts: the toast after "send all" when it did not all go to one session: some did not get there, some got there but could not be written down, or several got one. */
-export function splitNotice(name: string, wakesIdle: boolean | undefined, result: { sent: number; undelivered?: { reason: string }[]; unrecorded?: number; sessions?: number }): { title: string; description?: string } | null {
+export function splitNotice(name: string, left: number, result: { sent: number; undelivered?: { reason: string }[]; unrecorded?: number; sessions?: number }): { title: string; description?: string } | null {
   const { sent, undelivered: missed = [], unrecorded = 0, sessions = 1 } = result;
   if (!missed.length && !unrecorded && sessions < 2) return null;
   // What did not get there, and where the rest went, are each true on their own: say each.
   const went = [
     ...(sessions > 1 ? [`分给了 ${sessions} 个会话`] : []),
-    ...(wakesIdle === false ? [`到${sessions > 1 ? '各个' : ''}会话里说一句话，${name}才会读到`] : []),
+    // `left`: how many of them only had word left.
+    ...(left > 0 ? [left < sent ? `其中 ${left} 条${LEFT}` : sessions > 1 ? LEFT.replace('它', '各自') : LEFT] : []),
   ].join('，');
   if (!missed.length && !unrecorded) return { title: `已发给${name}`, description: `${went}。` };
   const rest = sent ? `其余 ${sent} 条已发给${name}${went ? `，${went}` : ''}。` : '';
@@ -506,7 +506,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   const handedNotice = (thread: CommentThread | undefined): { title: string; description?: string } =>
     thread?.agent?.status === 'delivered' && thread.agent.drafted === true
       ? { title: draftedText(adapter.agentName?.()).sent }
-      : sentNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.());
+      : sentNotice(adapter.agentName?.() || '助手', wokeFor(thread));
+  /** The host says how this one went; one that does not wakes the agent or never does. */
+  const wokeFor = (thread: CommentThread | undefined): boolean => (thread?.agent?.how ? thread.agent.how === 'start' : adapter.agentWakesIdle?.() !== false);
   let capability: CommentsCapability | null = null;
   let unfollow: (() => void) | undefined;
   let unhandout: (() => void) | undefined;
@@ -1110,7 +1112,8 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         try {
           const result = await writing('send', () => handing(send));
           if (started !== generation) return;
-          const split = splitNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.(), result);
+          const left = result.handed.filter(({ thread }) => !wokeFor(result.threads.find((t) => t.id === thread))).length;
+          const split = splitNotice(adapter.agentName?.() || '助手', left, result);
           if (split) notify(split);
           else if (result.sent > 0) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
         } catch (error) {

@@ -133,7 +133,7 @@ export async function makeIdeaOption(index: number): Promise<void> {
   });
   if (session !== maybeSession() || idea !== useIdea.getState().idea) return;
   if (result.status === 'failed') toast.add({ title: '无法连接助手', description: result.reason ?? '' });
-  else toast.add(agentResultMessage(result, '这块白板', recipient));
+  else toast.add(agentResultMessage(result, recipient));
   if (result.status !== 'failed') clearIdea();
 }
 

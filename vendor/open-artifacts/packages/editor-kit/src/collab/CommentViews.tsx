@@ -31,7 +31,7 @@ import { openMessageCount, queuedNote, type CommentsController, type Draft } fro
 import { CARD_WIDTH, commentListRoom } from './comment-layout.ts';
 import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
-import { sendingTo, threadLine, unsentThreads } from './talk.ts';
+import { LEFT, sendingTo, threadLine, unsentThreads } from './talk.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
 import { BESIDE_SIDES, choosePinSide, screenBox, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
 
@@ -1143,7 +1143,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
           {choice}
         </button>
       ))}
-      {answer === undefined && !handled && commenting && sendable ? <span className="cds-talk-choices-note">点一个或打字就交给提问的会话，它下一轮开始时读到。</span> : null}
+      {answer === undefined && !handled && commenting && sendable ? <span className="cds-talk-choices-note">{`点一个或打字就交给提问的会话${agent.wakesIdle === false ? `，${LEFT}` : ''}。`}</span> : null}
     </div>
   ) : null;
 

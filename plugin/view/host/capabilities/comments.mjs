@@ -5,17 +5,17 @@
 // - 每次交给 agent（单条、全部、重发）时，向 focus 能力现取一次「正看着哪里」随请求带去，模块写进那一封信，不存。编辑器没登记、取不出就不带。
 // - 批注、每条在哪一站、送达结果是三份清单，各是一条「跟上」（keep-up.mjs）：事件流里来了 comments、queue、deliveries 就重取，
 //   又取了快照、重新连上也重取。list 等到跟上才回答，不交已知过期的；和上次一样的不再交给 onChange。
-// - 每个操作最多等 ACT_LIMIT_MS。没听到准话的说「不确定」，同时把清单重取一遍，做没做成看清单。不自动再交：晚到的旧一次会盖掉人后点的。
+// - 每个操作最多等 ACT_LIMIT_MS，交给助手的等 HAND_LIMIT_MS（模块说不准时自己会再叫两次）。没听到准话的说「不确定」，同时把清单重取一遍，做没做成看清单。不自动再交：晚到的旧一次会盖掉人后点的。
 // - handout（OA 契约之外，我们加的可选成员）：「全部发给助手」。每个线程在流程的哪一站取自 GET /queue（草稿、待交、已交出、处理中、已关闭）；可交的是开着、最后一句是人说的、还在草稿或待交的线程（已交出、助手正在处理的不重复交；
 //   助手处理完一轮之后人又说了话的，是草稿，可以交）。send 先取最新的再放进待交、一次交出，交给外壳选定的会话；回答实际交出的条目，失败抛人能看懂的话。
 // - itemOutcomes（同样是我们加的）：交出去的那几个条目结束了没有（GET /outcomes：只读账，版本记录读不了也能答；不看线程的状态），请求列表里那一行据此收尾。
 // - onRestorePointsChange（同样是我们加的）：事件流里来了白板的改动（助手可能刚写过某个线程）就通知一次（停手 RESTORE_NOTIFY_MS 后，一阵改动只通知一次），
 //   卡片开着时据此重读 restorePoints，不靠定时器。
-// - delivery（同样是我们加的）：每条线程最近一次交出的结果，一句人话（送到了、没送到和原因、助手处理中）。取自 GET /deliveries 和上面的站点。
+// - delivery（同样是我们加的）：每条线程最近一次交出的结果，一句人话（交给它了、它下一轮会读到、在做、没交出去和原因）。取自 GET /deliveries 和上面的站点。
 //   批注卡片上那行小字用它。
 // - placedAt（同样是我们加的）：手里这份清单里，指着几个字的位置照的是文件第几版。
 // - restorePoints（同样是我们加的）：GET /items 里每个线程最近一轮的 before（助手第一次写入之前的版本号），没有、为 null、取不到（含 log_failed）都不算。
-import { sessionName } from '../delivery-state.mjs';
+import { NO_WORD, archived, handedTo, leftFor, sessionName } from '../delivery-state.mjs';
 import { ArtifactError, rewrap } from '../errors.mjs';
 import { keepUp } from '../keep-up.mjs';
 import { createLink } from '../link.mjs';
@@ -24,6 +24,8 @@ import { call, orUnsure, unheard } from '../service.mjs';
 
 /** 一次操作最多等模块这么久。 */
 export const ACT_LIMIT_MS = 10_000;
+/** 交给助手最多等多久：叫不出准话时模块隔 2 秒、5 秒再各叫一次。 */
+export const HAND_LIMIT_MS = 30_000;
 /** 送给助手没听到准话时说的。 */
 export const UNSURE_SENT = '没有回答，不确定送到没有。可以再点一次。';
 const UNSURE_WRITTEN = '没有回答，不确定记下没有。再点一次不会多出一条。';
@@ -37,26 +39,32 @@ const NOT_HANDED = new Set(['draft', 'queued']);
 const RESTORE_NOTIFY_MS = 300;
 
 /**
- * 一条线程的送达结果，给批注卡片上那行小字。`entry`：deliveries.jsonl 里它最近的一行（没有交出过是 undefined）；`station`：它在流程的哪一站；
+ * 一条线程的送达结果，给批注卡片上那行小字。`entry`：deliveries.jsonl 里它最近的一行（没有交出过是 undefined）；`station`：它在流程的哪一站，助手读过了是 'read'；
  * `session`：这一页的会话；`label(id)`：别的会话叫什么；`mark`：线程带的（回给说那句话的会话的那种，见 CommentThread.mark）。没什么可说的回答 null。
  */
 export function deliveryNote(entry, station, { session, label, mark }) {
-  if (station === 'processing') return { ok: true, text: '处理中…' };
+  if (station === 'processing' || station === 'read') return { ok: true, text: '在做' };
   if (!entry) return null;
   const elsewhere = entry.to === session ? '' : `「${label(entry.to)}」`;
-  // 回给某个会话的那种：如实说它什么时候读到（知会不叫醒会话）。
+  const started = entry.how === 'start';
+  // 回给某个会话的那种：说清是给了谁。
   if (mark && entry.result === 'told') {
     const whom = mark.choices ? '提问的会话' : '说这句话的会话';
     const to = entry.instead ? `${whom}收不到了，交给了${elsewhere || '这里的会话'}` : entry.to === mark.session ? `已交给${whom}${elsewhere}` : `交给了${elsewhere || '这里的会话'}`;
-    return { ok: true, text: `${to}：它不会被叫起来，下一轮开始时读到` };
+    return { ok: true, text: started ? to : `${to}，${leftFor()}` };
   }
-  if (entry.result === 'told') return { ok: true, text: `已送到${elsewhere}，你在${elsewhere ? '那边' : '聊天里'}说一句话，助手就会读到` };
-  const reason = entry.result === 'not_told' ? '会话已归档' : entry.message || '原因不明';
-  return { ok: false, text: `没送到${elsewhere}：${reason}` };
+  if (entry.result === 'told') return { ok: true, text: started ? handedTo(elsewhere) : leftFor(elsewhere) };
+  if (entry.result === 'unknown') return { ok: false, text: NO_WORD };
+  if (entry.result === 'not_told') return { ok: false, text: archived(elsewhere) };
+  return { ok: false, text: `没送到${elsewhere}：${entry.message || '原因不明'}` };
 }
 
-/** 模块说的「没送到会话：…」里给人看的那个原因。 */
-const notSentReason = (message) => /^没送到会话：(.+)$/.exec(message ?? '')?.[1];
+/** 模块说的「没送到会话：…」里给人看的那个原因；叫了没听到准话的也算一种。 */
+const notSentReason = (message) => (message === NO_WORD ? NO_ECHO : /^没送到会话：(.+)$/.exec(message ?? '')?.[1]);
+const NO_ECHO = '没有回音';
+const ARCHIVED = '会话已归档';
+/** 「没有交给助手」底下的一句。归档的换一个会话才交得成，说不准的已经记下、再点不会多一条。认不出的回答 null。 */
+const whyNot = (message) => (message === NO_WORD ? `${NO_ECHO}，先记下了，可以再试一次。` : notSentReason(message) === ARCHIVED ? `${archived()}。` : null);
 
 /** 交出失败时人看的话（模块的原话里有「队列、信、条目」这类内部用词，不直接给人看）。 */
 export function handoutFailure(error) {
@@ -66,6 +74,8 @@ export function handoutFailure(error) {
     case 'conflict':
       return '有的批注刚标成已处理了，请再点一次。';
     case 'unavailable': {
+      const known = whyNot(error.message);
+      if (known) return known;
       const why = notSentReason(error.message);
       return `没送到会话${why ? `（${why}）` : ''}，可以再点一次。`;
     }
@@ -77,12 +87,12 @@ export function handoutFailure(error) {
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话（记作发的一方）；`target()`：发给 agent 时发到的会话（外壳里选的，默认就是 session）；
  * 发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
- * `limit`：一次操作最多等多久。
+ * `limit`：一次操作最多等多久；`handLimit`：交给助手最多等多久。
  * `link`：认纪元的那一处（link.mjs）；`sight()`：这一刻正看着哪里（focus 能力的 now），没有为 null。
  * 回答 { capability, numbers, take(event), watchDeliveries(listener), refreshDeliveries(), close() }：numbers 是送给助手的编号，向助手提问也用它（index.mjs）；
  * watchDeliveries 把模块最近一次说的送达清单（{ threads, ask }，这一阵取不到是 null）当场和以后每次都告诉 listener，外壳的送达状态用；close 以后不再取。
  */
-export function connectComments({ id, session, link = createLink(), target = () => session, recipients, sight, limit = ACT_LIMIT_MS }) {
+export function connectComments({ id, session, link = createLink(), target = () => session, recipients, sight, limit = ACT_LIMIT_MS, handLimit = limit === ACT_LIMIT_MS ? HAND_LIMIT_MS : limit }) {
   const base = `files/files/${id}/comments`;
   const numbers = createNumbers();
   const listeners = new Set();
@@ -140,7 +150,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     noteDeliveries();
   });
   const queue = pull(queueBase, (answer) => {
-    stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.state]));
+    stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.state === 'delivered' && one.round?.readAt ? 'read' : one.state]));
     stationsChanged();
     noteDeliveries();
   });
@@ -183,9 +193,12 @@ export function connectComments({ id, session, link = createLink(), target = () 
   // 编号：写下那一句就发的用那一句的，单独点的由 numbers 给。
   const sendTo = (to, view) => (thread, options) => numbers.send(
     JSON.stringify([thread, to]),
-    (operation) => call(`${base}/send`, { thread, to, view, messageId: options?.messageId, operation, session }, { limit }),
+    (operation) => call(`${base}/send`, { thread, to, view, messageId: options?.messageId, operation, session }, { limit: handLimit }),
     options?.operation,
-  ).then((answer) => answer.thread, (error) => lookAgain(error, UNSURE_SENT));
+  ).then((answer) => answer.thread, (error) => {
+    const known = whyNot(error.message);
+    return known ? Promise.reject(new ArtifactError('unavailable', known)) : lookAgain(error, UNSURE_SENT);
+  });
   const capability = {
     async list() {
       await list.settled().catch(failed);
@@ -235,7 +248,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
           // 放进去和交出是两步：换了文件也做完，不停在一半。
           await call(`${queueBase}/add`, { threads: picked, session }, { limit });
           sending = true;
-          answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit });
+          answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit: handLimit });
         } catch (error) {
           fresh().catch(() => {});
           return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', sending && error.unknown && !error.said ? UNSURE_SENT : handoutFailure(error)));

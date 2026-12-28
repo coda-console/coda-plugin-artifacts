@@ -1312,11 +1312,12 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = sl
       return structuredClone({ rev, threads: threads.map(shownThread), ...(followed === undefined ? {} : { followed }) });
     },
     thread,
-    /** 给视图的线程：到过助手手里的批注带 `sent`（照账算出来的，不存）。 */
+    /** 给视图的线程，照账算出来的几样，不存：到过助手手里的批注带 `sent`；`agent` 带 `how`，最近一次是当场叫的（'start'）还是留的话（'tell'），旧账没记的不带。 */
     async forView(id, value) {
       if (!value?.messages) return value;
       const { rounds, reached } = await load(id);
-      return { ...value, messages: value.messages.map((said, at) => (arrived(value, rounds?.[value.id], reached?.[value.id], at) ? { ...said, sent: true } : said)) };
+      const how = value.agent && rounds?.[value.id]?.at(-1)?.letters.at(-1)?.how;
+      return { ...value, ...(how ? { agent: { ...value.agent, how } } : {}), messages: value.messages.map((said, at) => (arrived(value, rounds?.[value.id], reached?.[value.id], at) ? { ...said, sent: true } : said)) };
     },
     /** 这个文件的全部条目：{ rev, items }，一轮一条（items.mjs 的 listItems）。条目不在线程里，视图的线程列表看不到它们。 */
     items: (id) =>

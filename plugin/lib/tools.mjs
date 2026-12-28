@@ -439,7 +439,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         if (area) anchor = format.anchorForArea(area, new Map((await buffer.snapshot(meta.id, { checkDisk: true })).documents.map((doc) => [doc.path, doc.data])));
         else anchor ??= await anchorOf(meta.id, format, at);
         const { thread } = await comments.agentAsk(meta.id, { anchor: anchor.anchor, label: anchor.label, location: anchor.location, text: say, mark: { session, choices, at } });
-        return { file: nameOf(meta), thread: thread.id, message: `钉成了一条批注。人点答法或打字会当场交给你，下一轮开始时读到；这一轮里想知道答了没有，用 ${host.toolName(ARTIFACT_KIND, 'threads')} 给 thread 读这一条。` };
+        return { file: nameOf(meta), thread: thread.id, message: `钉成了一条批注。人点答法或打字会交给你；这一轮里想知道答了没有，用 ${host.toolName(ARTIFACT_KIND, 'threads')} 给 thread 读这一条。` };
       }
       if (!area && asked.length === 0) {
         if (work) return { file: nameOf(meta), cleared: focus.unwork(meta.id, session) === 'cleared' };

@@ -7,15 +7,21 @@ const now = new Date(2026, 11, 11, 15, 0);
 const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute).toISOString();
 const sessions = [{ id: 's1', title: '架构梳理', current: true }, { id: 's2', title: '另一个会话', current: false }];
 
-test('送到：写明送进了哪个会话、会话闲着时要到那里发一句话它才读到、时间；不能重发', () => {
+test('送到：写明送进了哪个会话、是当场叫到了还是等它下一轮读、时间；不能重发', () => {
   assert.deepEqual(deliveryState({ to: 's1', result: 'told', at: at(11, 9, 5) }, { sessions, now }), {
-    ok: true, retry: false, text: '已送到「架构梳理」：到那个会话里说一句话，助手才会读到 · 09:05',
+    ok: true, retry: false, text: '「架构梳理」下一轮会读到 · 09:05',
+  });
+  assert.deepEqual(deliveryState({ to: 's1', result: 'told', how: 'start', at: at(11, 9, 5) }, { sessions, now }), {
+    ok: true, retry: false, text: '交给「架构梳理」了 · 09:05',
   });
 });
 
 test('没送到：写明原因（会话已归档、出错的消息），可以重发；不在列表里的会话写编号开头；别的天带上月日', () => {
   assert.deepEqual(deliveryState({ to: 's2', result: 'not_told', at: at(11, 14, 30) }, { sessions, now }), {
-    ok: false, retry: true, text: '没送到「另一个会话」：会话已归档 · 14:30',
+    ok: false, retry: true, text: '「另一个会话」归档了，换一个 · 14:30',
+  });
+  assert.deepEqual(deliveryState({ to: 's1', result: 'unknown', message: '没有回音', at: at(11, 14, 30) }, { sessions, now }), {
+    ok: false, retry: true, text: '没交出去，先记下了 · 14:30',
   });
   assert.deepEqual(deliveryState({ to: 'abcdef1234567', result: 'failed', message: '插件在这个目录不生效', at: at(9, 8, 0) }, { sessions, now }), {
     ok: false, retry: true, text: '没送到「会话 abcdef12」：插件在这个目录不生效 · 12月9日 08:00',
