@@ -130,7 +130,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 ### `POST /files/<编号>/write`
 
-请求：`{ writes, session?, origin?, writeId? }`。操作者记为 `person`；采纳方案、按依据提交不走这里，走 `POST /files/<编号>/commit`（第 14 节）。agent 工具直接调模块函数，记为 `agent`（第 11 节）。
+请求：`{ writes, session?, origin?, writeId? }`。收动作的格式（图片）不收这条，回 `invalid`，走 `/act`（第 24 节）。操作者记为 `person`；采纳方案、按依据提交不走这里，走 `POST /files/<编号>/commit`（第 14 节）。agent 工具直接调模块函数，记为 `agent`（第 11 节）。
 
 `writes` 的写法与 OA 编辑器的 `DbWrite` 相同，可以原样转交：
 
@@ -245,13 +245,13 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `outside_workspace` | 403 | 是 | 文件（解开链接后）不在会话能打开的根之内（工作目录、上传目录，第 1 节） |
 | `not_found` | 404 | | 文件不存在、文件编号没登记过、地址不对；没有这个批注线程、版本或元素 |
 | `conflict` | 409 | | `ifMatch` 不符，整批没写。`paths: [{ path, expected, actual }]` 列出每个不符的文档，`actual` 是当前哈希（不存在为 null）；把已关闭的线程放进待交队列也报它（没有 `paths`）；接上一份的记录时这当口有变化、接不上也报它，`message` 说明原因（第 17 节） |
-| `missing_document` | 404 | | 不带 `ifMatch` 的 `update` 改的文档已经不在了（别人删了），整批没写。`paths: [{ path }]`。视图转成契约的 `not_found` |
+| `missing_document` | 404 | | 不带 `ifMatch` 的 `update` 改的文档已经不在了（别人删了），整批没写。`paths: [{ path }]`。视图转成契约的 `not_found` `/act` 要动的那层、要放在它上面的那层没了也是它（第 24 节） |
 | `no_workspace` | 409 | | 会话没有可用的工作目录（还在准备、已回收） |
 | `too_many_elements` | 409 | 是 | 这批写完白板会超过 800 个元素，整批没写；作为 problem 是文件里已经超过，暂停写回 |
 | `locked` | 409 | | agent 的写入要改、替换、删除当前锁着的元素（`locked: true`），整批没写；信息列出锁着的元素、说明要先单独解锁（第 11 节「软锁」）。只改 `locked` 的写入不在此列；人（视图）的写入不受限制，服务不会回这个码 |
 | `forbidden` | 403 | | 这个会话不能放进队列、移出队列、交出、撤回（`items.mjs` 的 `mayDo` 说了算，现在谁都可以；第 10 节） |
 | `withdrawn` | 409 | | agent 带着已被人撤回的条目编号写入，整批没写；信息写明这一条不要处理、继续下一条（第 10 节、第 11 节） |
-| `stale` | 409 | | 提交依据的版本和现在的不一样，整批没写；回答另带 `current`（现在的版本号）（第 14 节）。助手写入的整份依据不对时不报错，回答 `written: false, stale: true`（第 11 节） |
+| `stale` | 409 | | 提交依据的版本和现在的不一样，整批没写；回答另带 `current`（现在的版本号）（第 14 节）。助手写入的整份依据不对时不报错，回答 `written: false, stale: true`（第 11 节） `/act` 带的底图不是现在这张也是它：「图在外面换过，这一步没做」（第 24 节） |
 | `operation_reused` | 409 | | 同一个操作编号已经记过一次内容不同的提交（或另一个会话、另一种操作者的），整批没写（第 14 节） |
 | `already_started` | 409 | | 撤回被拒：助手已经开始处理这一条（有版本归属到它），或这一轮已经结束（第 10 节） |
 | `too_large` | 413 | | 要读的文件超过上限（粘贴图片的服务）；Ask 请求超过上限；一封多条的信放不下，信息写明按队列顺序最多能放几条（第 10 节） |
@@ -320,6 +320,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
   - 写回标记 `{"type":"written","at","hash","v"}`（成品的格式有时带 `lacking`，第 22 节）：改名成功后，以及合并外部改动后、载入时内存和文件一致而最后一个标记不是现在的样子时记。
   - 补记的标记：上面那个标记当时没记上的，跟着之后的下一次追加一起写进去，排在这次追加里在它之后发生的行前面。格式和平时的标记一样，读的一方不区分；所以标记可能出现在一批版本行或 `disk` 行的前面，而不是紧跟在某次写回之后。
   - 恢复时放弃的说明 `{"type":"recovery_skipped",…}`。
+  - 一项都没退成的撤销 `{"type":"undo_passed",…}`，见第 24 节；人的一步另在那一批第一行记 `stack`、`undoes`、`redo`。
   - 来历 `{"type":"carried",…}`：这一本是从别的检出里抄过来的，见第 17 节。
 - **一次追加要么整次算、要么整次不算**：一次追加了不止一行时，每行带 `a`（这次追加的编号）和 `an`（行数），读到的同一个 `a` 不够 `an` 行就全当没有。一次追加里可能同时有补记的标记、待补记的外部批和它的 `disk` 行、冲突行、`recovery_skipped`、这次写入的批或没产生版本那行提交；缺一样就会误导恢复（如外部那一版记上了、`disk` 行只写了半行，合并结果就被当成磁盘上的内容，没写回的改动无声丢掉），整次不算则等于停在那次追加之前，重启后文件里的外部改动再认一次、重新合。旧记录没有这两个字段，照旧逐行看。
 - 按格式规整一并改的、这一批没写到的文档（第 3 节），在同一批里补一行：`op` 为 `set` 或 `delete`，带 `normalized: true`，身份同这一批。写到的文档被合并或规整过的，那一行的 `after` 就是最终值。重放时这些行和别的行一样按 `after` 生效。
@@ -427,7 +428,9 @@ await buffer.submissions(id);                            // → 全部回执记�
 // 另可带 item、inferred（agent 的写归属到条目，记进操作记录）：agent 工具不直接调它，经 comments.agentWrite（第 10 节「条目」、第 11 节「写入归属」）
 await buffer.itemVersions(id);                         // → Map(条目编号 → { firstVersion, startedAt, lastVersion, before })：版本记录里归属到每个条目的版本；读不了版本记录抛 log_failed
 await buffer.version(id);                              // → 记进 ops.jsonl 的最新版本号（读不了版本记录为 null）；只读内存，改动告知（第 13 节）用它快速判断有没有新版本
-await buffer.restore(id, { version, current, paths, actor, session });            // → { version, changed, skippedLocked? }，见第 12 节
+await buffer.act(id, { session, origin, writeId, stack, src, action, ready });    // → 回执加 steps、undone；人的一个动作，见第 24 节
+await buffer.steps(id, stack);                          // → { undo: { say } | null, redo: { say } | null }
+await buffer.restore(id, { version, current, paths, actor, session, stack });     // → { version, changed, skippedLocked? }，见第 12 节
 buffer.publish(id, event);                             // 往这个文件的事件流推一条事件（批注用），没载入时什么也不做
 const stop = await buffer.connect(id, { since, epoch }, { send(event) {}, end() {} });
 await buffer.flush(id);                                // 现在就走一次写回；兑现不等于落盘（看快照的 saved、problem）
@@ -1499,6 +1502,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 | `item`、`inferred` | agent 的这一批归属的条目（第 10 节），推断的另带 `inferred: true`。没有归属的条目没有这两个字段；视图的版本路由不带它们 |
 | `operation` | 这一批的操作编号（第 14 节）；没有就没有这个键。带它的版本不和前后的合成一条 |
 | `proposal`、`inputs` | 这一版是人采纳方案：`{ id, title }` 和取值；不是就没有这两个键。取值的大字段丢了或坏了时这一条是 `inputs: null, inputsUnreadable: true`，别的条目照常 |
+| `say` | 撤销、重做的那一条：「撤了：…」「重做了：…」（第 24 节）；别的由格式的摘要给，没有就没有这个键 |
 | `changes` | `[{ path, op }]`：这一条前后不一样的文档，`op` 为 `added`、`edited`、`deleted`；改了又改回的不算 |
 | `elements` | `{ count, ids }`：改了的元素 |
 | `meta` | 改没改 `board/meta`（标题、顺序） |
@@ -2670,3 +2674,63 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 - 字节照编号从第 21 节的 `GET …/matter/<编号>` 取。`n` 是缩到几分之一：1、2、4、8。
 - 同一个 `slot` 只做最新的一份，被顶掉的回 `unavailable`；请求断了就不做了，同一件还有别处在等的接着做。
 - 只能看、`saveAs` 又是 `false` 的，`save-as` 回 `read_only`。
+
+## 24. 人的动作、撤销和重做
+
+给了 `act` 的格式（图片）：人的改动不交文档，交「做了什么」，模块照那一刻的文档算。撤销和重做由模块做，照版本记录算，所以刷新、重开都还退得回去。白板、文档、网页的撤销照旧是编辑器自己的，不走这里。
+
+代码：`plugin/lib/steps.mjs`（账，不认识图片）、`buffer.mjs` 的 `act` `step` `turnBack` `passStep`、`plugin/lib/image/acts.mjs`（图片的几种动作）。
+
+### `POST /files/<编号>/act`
+
+请求：`{ session, origin?, writeId, stack, src, do, … }`。
+
+- `stack` 是这一页的撤销栈叫什么，`origin` 是这一页的标记：各 1～64 个字母、数字、横线。`src` 是照着哪张底图做的。
+- 在这份文件的队里做，次序固定：先认 `writeId`，再比 `src`，再照现在的文档算。换过图以后重交一个早就写成了的，照样答写成了；没写成的回 `stale`。
+- 走和别的写入一样的校验、规整、记录。人的动作和撤销不受锁限。
+
+| `do` | 另带 |
+| --- | --- |
+| `move` | `layer`、`to` |
+| `order` | `layer`、`after`：放在哪一层的紧上面 |
+| `hide` | `layer`、`hidden` |
+| `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉 |
+| `add` | `layer`、`data`、`after?`。放图的 `px` 要先交上来（第 21 节）；要转的在排队之前转好，回执带 `shrunk` |
+| `remove` | `layer` |
+| `undo`、`redo` | |
+
+回答是 `/write` 那样的回执，多 `steps`；撤销、重做再多 `undone: { done, say, skipped: [{ layer, item, by, why }] }`。
+
+- `item` 为 `null` 是整层。整层没退成、因为别人在上面改过的，另带 `touched`：改过哪几项。
+- 一项都没退成、没有可退的，都是 200：`done: false`，`documents` 是空的，`version` 不变。没有可退的 `say` 是 `null`。
+- 模块重启以后认出来的重交带 `recorded: true`，有 `steps`，没有 `undone`。
+
+### `GET /files/<编号>/steps?stack=<栈>`
+
+`{ undo: { say } | null, redo: { say } | null }`。只能看的两个都是 `null`。
+
+### 退哪几项
+
+一份文档切成一项一项（适配器的 `itemsOf`）。整份的有无是一项，换了种类也算整份。
+
+- **看是谁写的，不看值**：这一项现在归退的那一步，才退。别人改走又改回来，是别人的。另一个标签页也算别人。
+- **退成了，归属也退回去**：归那一步之前的那一批，所以能接着往前退；别人撤回了自己的，露出来的又是你的。
+- **重做是把撤销那一批再倒过来**：只重放真退掉的那几项，同样看归谁。做了新的改动，重做清空。
+- **退「加一层」**：别人后来在上面写过、或别人圈着它，就不去掉。圈着它的那一层上有任何一项是别人写的，都算别人圈着。
+- **退「删一层」**：整层放回来，里面每一项还归原来的人；编号又用上了、后来又有人删过一回，就不放。
+- **退完不合格**（各退各的，凑到一起收不下）：整步不退。
+- 退不成的也往前走：下一次按退的是更早的一步。一时记不下来（`log_failed`、`conflict`）的报错，栈不动。
+
+进栈的有三种：`/act` 的动作、带 `stack` 的 `/commit`（采纳）和 `/history/restore`（恢复）。助手的都不进，助手给了 `stack` 也不算。别的格式带了 `stack` 不理。没产生版本的不进。
+
+### 记录里多的
+
+- 一批的第一行：`stack`；撤销、重做的另有 `undoes`（倒过来的是哪一批的 `b`），重做的再有 `redo: true`。
+- 没退成的单记一行，不是版本：`{ "type": "undo_passed", "at", "actor": "person", "session", "stack", "of", "redo", "writeId", "version" }`。`of` 是那一步的 `b`，没有可退的也记，`of` 是 `null`：重交时认得出已经答过，不会多退一步。
+- 旧版插件读得了，当没看见；旧记录没有这几样，栈是空的。
+
+打开时把记录过一遍建成一本账，以后每记上一批跟着记一笔，两处是同一段代码，退一步不重读记录。外面换过图、记录断了一截，从那里重新记起，所有的栈清空。
+
+### 版本列表
+
+撤销紧挨着它退的那一步，两步合成一条「撤了：…」；中间隔了别的就单独一条。重做单独一条「重做了：…」。
