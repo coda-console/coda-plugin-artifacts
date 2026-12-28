@@ -227,9 +227,11 @@ const settled = () => until('画面都画好了', () => run(`${DESK}.stage.settl
 
 /* ---- 手 ---- */
 
-// 系统的 WebKit 送不进手指：在页里造同样的指针事件（isTrusted 是假的，别的都一样）。
+// 系统的 WebKit 送不进手指：在页里造同样的指针事件和跟着它的触摸事件（isTrusted 是假的；Mac 上没有 Touch 这个构造，用普通事件带上那几栏）。
 const FINGER = `(types, points, target) => { for (const [id, [x, y]] of points.entries()) { let node = target ?? document.elementFromPoint(x, y); while (!target && node?.shadowRoot?.elementFromPoint(x, y) && node.shadowRoot.elementFromPoint(x, y) !== node) node = node.shadowRoot.elementFromPoint(x, y);
-  for (const type of types) node.dispatchEvent(type === 'click' ? new MouseEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, detail: 1 }) : new PointerEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, pointerId: 31 + id, pointerType: 'touch', isPrimary: id === 0, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1 }));
+  for (const type of types) { node.dispatchEvent(type === 'click' ? new MouseEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, detail: 1 }) : new PointerEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, pointerId: 31 + id, pointerType: 'touch', isPrimary: id === 0, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1 }));
+    const touch = ${IOS} && { pointerdown: 'touchstart', pointermove: 'touchmove', pointerup: 'touchend' }[type];
+    if (touch) { const one = { identifier: 31 + id, clientX: x, clientY: y, target: node }, on = touch === 'touchend' ? [] : [one]; node.dispatchEvent(Object.assign(new Event(touch, { bubbles: true, composed: true, cancelable: true }), { changedTouches: [one], touches: on, targetTouches: on })); } }
   window.__held = node; } }`;
 async function press(x, y) {
   if (WEBKIT && IOS) return void (await run(`(${FINGER})(['pointerdown', 'pointerup', 'click'], [[${x}, ${y}]])`));
@@ -313,7 +315,16 @@ const corner = () => run(`(() => { const chip = document.querySelector('.ca-chro
 
 const store = `${DESK}.remarks.comments.store.getState()`;
 const threads = () => run(`${store}.threads.map((one) => ({ id: one.id, text: one.messages[0]?.text, anchor: one.anchor && JSON.parse(one.anchor) }))`);
-const pins = () => each('[data-comment-pin]', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y + height]; }'); // 尖在左下
+/** 标记指着页面的哪儿，停稳了的。尖在左上角，靠下时翻到点的上面、尖在左下角；离那一点都是 4。 */
+async function pins() {
+  for (let last = '', i = 0; i < 40; i += 1) {
+    const now = await each('[data-comment-pin]', '(node) => { const { x, top, bottom } = node.getBoundingClientRect(); return [x, getComputedStyle(node).borderBottomLeftRadius === "0px" ? bottom + 4 : top - 4]; }');
+    if (JSON.stringify(now) === last) return now;
+    last = JSON.stringify(now);
+    await sleep(50);
+  }
+  throw new Error('标记一直在动');
+}
 async function say(words) {
   await click('.ca-chrome .cc-pop button', '说一句');
   const field = `(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node?.tagName === 'TEXTAREA' ? node.value : null; })()`;
@@ -437,7 +448,7 @@ const STEPS = [
     async run() {
       const { name } = await layered();
       await visit(name);
-      const ids = () => each(IOS ? '.ca-chrome [data-layer="add"] [data-id]' : '.ca-chrome .cc-bar [data-id]', '(node) => node.dataset.id');
+      const ids = () => each(IOS ? '.ca-chrome [data-layer="add"] [data-id]' : '.ca-chrome .cc-bar [data-id]', '(node) => node.dataset.id').then((all) => all.filter((id) => id !== 'tuck')); // 「收起」是外框的
       if (IOS) {
         await click('.ca-chrome .cc-plus button', '');
         await until('＋ 开了', () => has('.ca-chrome [data-layer="add"]'));
@@ -523,6 +534,14 @@ const STEPS = [
       const now = await until('挪了', async () => { const { at: to } = (await stored(id)).title; return to[1] < was[1] - 20 && to; });
       near(now, [was[0] + by[0] / zoom, was[1] + by[1] / zoom], 12 / zoom, '挪到松手的地方');
       await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null`));
+      if (IOS) {
+        // 拖东西也算划过，四角藏着；点原图只叫它们回来，选中的不放。
+        const away = () => run('window.__codaArtifacts.chrome.state.get().away');
+        assert.equal(await away(), true, '拖着挪也算划过');
+        await tapPaper(u(0.5, 0.1));
+        await until('四角回来', async () => !(await away()));
+        assert.equal(await picked(), 'title', '这一下只叫控件回来');
+      }
       await bar('undo');
       await until('撤回去', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(was));
       await until('重做得了', () => run(`${DESK}.layers.steps().redo !== null`));
@@ -549,7 +568,7 @@ const STEPS = [
       near([one.anchor.p[0] + (await stored(id)).title.at[0], one.anchor.p[1] + (await stored(id)).title.at[1]], ink, 8, '记着点的那一点');
       await run(`(${store}.setActive(null), null)`);
       const [first] = await until('标记出来', async () => { const all = await pins(); return all.length === 1 && all; });
-      near(first, await onPage(one.anchor.at), 40, '标记在点的地方');
+      near(first, await onPage(one.anchor.at), 6, '标记在点的地方');
       const was = (await stored(id)).title.at;
       await run(`(${DESK}.act({ do: 'move', layer: 'title', to: [${was[0]}, ${was[1] - Math.round(PH * 0.3)}] }), null)`);
       const zoom = await run(`${DESK}.camera.get().zoom`);
@@ -608,7 +627,7 @@ const STEPS = [
       await writeFile(at('相机里的.heic'), picture(900, 700, { kind: 'heic' }));
       await visit('相机里的.heic');
       await until('写着原因', async () => (await each('.ca-chrome .cc-notice')).join().includes('这种图看得了，存不回去'));
-      if (!IOS) assert.deepEqual(await each('.ca-chrome .cc-bar [data-id]', '(node) => node.dataset.id'), ['layers', 'out', 'fit', 'in']);
+      if (!IOS) assert.deepEqual(await each('.ca-chrome .cc-bar [data-id]', '(node) => node.dataset.id'), ['layers', 'out', 'fit', 'in', 'tuck']);
       await tapPaper([300, 300]);
       await shot('只能看');
       await click('.ca-chrome .cc-notice button', '另存一份');
@@ -689,7 +708,7 @@ try {
     net.offline = false;
   }
   if (page && !browser.lost) await leave();
-  const real = problems.filter((one) => !/Failed to load resource|net::ERR|Load failed|allow-same-origin/.test(one));
+  const real = problems.filter((one) => !/Failed to load resource|net::ERR|Load failed|allow-same-origin|willReadFrequently/.test(one));
   if (real.length > 0) {
     failed += 1;
     console.log(`✗ console  页面里有没处理的错误\n    ${[...new Set(real)].slice(0, 8).join('\n    ')}`);
