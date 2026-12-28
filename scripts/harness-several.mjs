@@ -5,7 +5,7 @@
 //   node scripts/harness-several.mjs --only=随机 --seeds=1-8 --rounds=60   随机混着来，换种子、换轮数
 // 截图在 .cache/harness-several/，没过的叫 fail-….png。
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { samplePage } from './html-sample.mjs';
 import { createRig, sleep, until } from './several-rig.mjs';
 
@@ -430,6 +430,15 @@ step('首页：打全了名字按回车，开的是一模一样的那一份，�
 step('网页：停在最底下，在更高的窗口里重来：滚轮一动就听人的，不再替他摆', async (rig, phone) => {
   const tall = `<!doctype html><meta charset=utf-8><title>丙</title><body>${Array.from({ length: 90 }, (_, i) => `<p>第 ${i} 段，说一点事情。</p>`).join('\n')}<script>addEventListener('message', ({ data, source }) => { if (data?.run) source.postMessage({ ran: data.run, value: eval(data.code) }, '*'); });</script></body>`;
   await rig.put('丙.html', tall);
+  // 编辑器最多替人摆 3 秒，机器忙时网页还没画出来就过了：放长，保证滚的时候它正在摆。
+  const at = 'view/editor-html/assets/';
+  let long = 0;
+  for (const name of await readdir(new URL(`../plugin/${at}`, import.meta.url))) {
+    const code = name.endsWith('.js') ? await readFile(new URL(`../plugin/${at}${name}`, import.meta.url), 'utf8') : '';
+    const next = code.replace(/(Date\.now\(\)-[\w$]+>)3e3/g, (_, head) => ((long += 1), `${head}20e3`));
+    if (next !== code) rig.instead.set(`${at}${name}`, next);
+  }
+  assert.equal(long, 1, '这一步没摆成：时限改了写法');
   const { ready } = KINDS.网页;
   const a = await rig.open('丙.html', { phone });
   await ready(a);
