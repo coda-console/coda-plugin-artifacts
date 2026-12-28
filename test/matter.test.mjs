@@ -194,3 +194,23 @@ test('路由：交、取；只有成品的格式有；不是编号的、太大�
   assert.equal(await status('POST', `/files/${board}/matter?upload=abcdefgh&at=0`, bytes(1)), 404);
   assert.equal(await stat(join(fileDir(env.state, board), 'matter')).catch(() => null), null);
 });
+
+test('清原料时保留批注原文里的编号，批注变过就停手', async () => {
+  const state = await tempDir();
+  const later = matterFor(state, { now: () => Date.now() + KEEP_MS + 1000 });
+  const [kept, spare, late] = await Promise.all([1, 2, 3].map((seed) => later.put(ID, bytes(100, seed))));
+  const comments = join(fileDir(state, ID), 'comments.json');
+  await writeFile(comments, `{"future":{"px":"${kept}"`);
+  const { writeFileSync } = await import('node:fs');
+  let asked = 0;
+  assert.equal(await later.clean(ID, () => {
+    if (++asked === 2) writeFileSync(comments, `{"future":["${kept}","${late}"]}`);
+    return true;
+  }), 0);
+  assert.deepEqual(await names(state, 'matter'), [kept, spare, late].sort());
+  assert.equal(await later.clean(ID, always), 1);
+  assert.deepEqual(await names(state, 'matter'), [kept, late].sort());
+  await writeFile(comments, `{"future":{"px":"${kept}"`);
+  assert.equal(await later.clean(ID, always), 1);
+  assert.deepEqual(await names(state, 'matter'), [kept]);
+});

@@ -58,8 +58,9 @@ export async function copyOriginal(from, to, { cheap = false } = {}) {
 // 文件的身份：动过内容、换过文件的一定不一样（改完把修改时间改回去的，状态改变时间也变了）。没有为 null。
 export async function stampOf(path) {
   const info = await stat(path, { bigint: true }).catch(absent);
-  return info && [info.size, info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(' ');
+  return info ? stampOfStats(info) : null;
 }
+const stampOfStats = (info) => [info.size, info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(' ');
 const sizeIn = (stamp) => Number(stamp.split(' ')[0]);
 
 export async function hashOf(path) {
@@ -206,35 +207,37 @@ export function matterFor(state, { now = Date.now } = {}) {
   }
 
   /**
-   * 清一遍，回答清了几块：算出来的全清；原料和没交完的，放了一天以上、版本记录里从没提过的才清。
-   * 用没用到看版本记录的原文里有没有这个编号，坏掉的行也算提过。`idle()`：这份文件没人开着、也没有在算；每删一个之前都问，中间没有等待。
+   * 没人开着时清理。原料放满一天，版本记录和批注的原文里都没提过，才删。末尾坏掉的行也算。
+   * madeBusy() 为真时只保留算出来的那一格，原料仍照规矩清。每删一个前再核对，直到 unlink 中间没有等待。
    */
-  async function clean(id, idle, { partsOnly = false, busy = () => false } = {}) {
-    const log = join(fileDir(state, id), 'ops.jsonl');
-    const stamp = () => {
-      const info = statSync(log, { throwIfNoEntry: false });
-      return info ? `${info.size} ${info.mtimeMs}` : '';
-    };
+  async function clean(id, idle, { partsOnly = false, busy = () => false, madeBusy = () => false } = {}) {
+    const books = ['ops.jsonl', 'comments.json'].map((name) => join(fileDir(state, id), name));
+    const stamp = () => books.map((path) => {
+      const info = statSync(path, { bigint: true, throwIfNoEntry: false });
+      return info ? stampOfStats(info) : '';
+    }).join('/');
     if (!idle()) return 0;
     const before = stamp();
-    const used = partsOnly ? null : new Set((await readFile(log, 'utf8').catch(absent) ?? '').match(KEYS));
+    const raw = partsOnly ? null : await Promise.all(books.map((path) => readFile(path, 'utf8').catch(absent)));
+    const used = raw && new Set(raw.flatMap((text) => text?.match(KEYS) ?? []));
     const spare = [];
     for (const kind of ['matter', 'made']) {
+      if (kind === 'made' && madeBusy()) continue;
       for (const name of await readdir(dirOf(id, kind)).catch(absent) ?? []) {
         const path = join(dirOf(id, kind), name);
         const old = (info) => now() - info.mtimeMs >= KEEP_MS;
-        if (name.endsWith(PART)) spare.push([path, old]);
+        if (name.endsWith(PART)) spare.push([path, old, kind]);
         else if (used && KEY.test(name)) {
-          if (kind === 'made') spare.push([path, () => true]);
-          else if (!used.has(name)) spare.push([path, old]);
+          if (kind === 'made') spare.push([path, () => true, kind]);
+          else if (!used.has(name)) spare.push([path, old, kind]);
         }
       }
     }
     let count = 0;
-    for (const [path, ripe] of spare) {
+    for (const [path, ripe, kind] of spare) {
       if (!idle() || stamp() !== before) break;
       const info = statSync(path, { throwIfNoEntry: false });
-      if (!info || busy(path) || !ripe(info)) continue;
+      if (!info || busy(path) || (kind === 'made' && madeBusy()) || !ripe(info)) continue;
       unlinkSync(path);
       sound.delete(path);
       count += 1;

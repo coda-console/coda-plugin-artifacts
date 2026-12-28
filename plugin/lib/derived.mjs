@@ -144,7 +144,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       if (owedOnly && (held.hash !== hash || await this.statNow() !== this.seenKey)) return false;
       if (!this.ready) {
         await cleanTemps(this.absolute, history.intent?.temp).catch(() => {});
-        await matter.clean(this.id, () => !this.ready, { partsOnly: true, busy: (path) => activeParts.has(path) }).catch(() => {});
+        await this.cleanMatter(() => !this.ready, true).catch(() => {});
       }
       this.adopt(history);
       this.edited = history.versions.some(({ actor }) => actor !== 'external');
@@ -707,12 +707,20 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       while (this.rendering) await this.rendering;
     }
 
+    cleanMatter(idle, partsOnly = false) {
+      return matter.clean(this.id, idle, {
+        partsOnly,
+        busy: (path) => activeParts.has(path),
+        madeBusy: () => this.format.busy?.(matter.made(this.id)),
+      });
+    }
+
     async release(use) {
       if (this.arrivals.length > 0) await this.takeArrivals();
       await this.writeBack();
       if (this.rendering || this.arrivals.length > 0) return this.touch();
       await super.release(use);
-      if (this.closed && this.readOnly !== NEWER_PROBLEM) await matter.clean(this.id, () => !isLoaded(this.id)).catch((error) => console.warn(`没清成（${nameOf(this.meta)}）：${error.message}`));
+      if (this.closed && this.readOnly !== NEWER_PROBLEM) await this.cleanMatter(() => !isLoaded(this.id)).catch((error) => console.warn(`没清成（${nameOf(this.meta)}）：${error.message}`));
     }
 
     close() {

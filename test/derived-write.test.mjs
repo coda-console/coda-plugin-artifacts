@@ -771,3 +771,28 @@ test('助手收下的改动在关停后仍能拿到回执', async (t) => {
   });
   assert.equal((await env.at(receipt.version))['layers/a'].color, 'red');
 });
+
+test('正在算的 made/ 先留着，原料照样清，空下来才清 made/', async (t) => {
+  let busy = true;
+  const stores = [];
+  const env = await pictures({ busy: (store) => { stores.push(store.dir); return busy; } });
+  t.after(async () => {
+    await env.buffer.close().catch(() => {});
+    env.unregister();
+  });
+  let ahead = 0;
+  const matter = matterFor(env.state, { now: () => Date.now() + ahead });
+  env.start({ matter, idleMs: 100 });
+  await env.open();
+  const recipe = { how: 'x', from: [], by: 1 };
+  const made = await matter.make(env.id, recipe, Buffer.from('算出来的'));
+  const spare = await matter.put(env.id, Buffer.from('没人用的原料'));
+  ahead = KEEP_MS + 1000;
+  await waitFor(async () => (await matter.missing(env.id, [spare])).length === 1, '清掉过期的原料');
+  const store = matter.made(env.id);
+  assert.ok(stores.includes(store.dir));
+  assert.equal(await store.has(made), true);
+  busy = false;
+  await env.open();
+  await waitFor(async () => !(await store.has(made)), '清掉算出来的');
+});
