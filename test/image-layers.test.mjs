@@ -16,8 +16,8 @@ import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError, failureOf } from '../plugin/view/host/service.mjs';
 import { decodePng, inflate } from '../vendor/open-artifacts/packages/image-editor/src/png.ts';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
-import { NOTE, VIEW_ONLY, fakeImages, picture } from './support/image-fake.mjs';
-import { mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
+import { NOTE, VIEW_ONLY, picture } from './support/image-fake.mjs';
+import { imageWorld as world } from './support/image-desk.mjs';
 
 const SRC = '9f2c'.padEnd(64, '0');
 const PX = '51ab'.padEnd(64, '0');
@@ -278,38 +278,6 @@ test('第一次改之前要说的那句：头一回改时说一次，人的、�
 });
 
 /* ---- 接上假模块 ---- */
-
-async function world(t, files) {
-  const root = await realpath(await tempDir());
-  const [state, work] = [join(root, 'state'), join(root, 'work')];
-  await Promise.all([mkdir(state), mkdir(work)]);
-  for (const [name, bytes] of Object.entries(files)) await writeFile(join(work, name), bytes);
-  const { host } = mockCoda({ state, threads: { s1: workspaceOf(work) } });
-  const buffer = createBuffer({ host, state, writeDelayMs: 60_000, watchDelayMs: 60_000, heartbeatMs: 60_000 });
-  const fake = fakeImages({ state, buffer: () => buffer });
-  const unregister = registerFormat(fake.format);
-  const handler = fake.wrap(filesHandler(buffer, createComments({ host, state, buffer }), state));
-  t.after(async () => {
-    await buffer.close();
-    unregister();
-  });
-  const raw = async (path, body) => {
-    const answer = await handler(new Request(`http://service/${path.replace(/^files\//, '')}`, body === undefined ? {} : { method: 'POST', body }), { caller: { local: true }, signal: new AbortController().signal });
-    if (!answer.ok) throw await failureOf(answer);
-    return answer;
-  };
-  const ask = (path, body) => raw(path, body === undefined ? undefined : JSON.stringify(body));
-  return {
-    ask, fake, buffer, disk: (name) => readFile(join(work, name)), put: (name, bytes) => writeFile(join(work, name), bytes),
-    async open(name) {
-      const { id } = await (await ask('files/open', { session: 's1', path: name, format: 'image' })).json();
-      const part = connectLayers({ id, session: 's1', link: createLink(), code: { doc, core }, unsent: createUnsent(), timing: { retryMs: [1], conflictMs: 1 }, ask: async (...args) => (await ask(...args)).json(), raw });
-      const again = async () => part.take({ type: 'snapshot', ...await (await ask(`files/files/${id}/snapshot`)).json() });
-      await again();
-      return { id, part, again, layers: part.capability, at: (one) => part.capability.docs().get(`layers/${one}`) };
-    },
-  };
-}
 const words = { t: '周末 AB', size: 40, weight: 700, color: '#4a2410', align: 'center', line: 1.2 };
 
 test('假模块：加字、挪、藏、换先后、撤销重做，写进文件的就是合成的那一张', async (t) => {

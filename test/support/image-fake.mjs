@@ -13,6 +13,7 @@ import { render } from '../../plugin/lib/image/core.mjs';
 import { LIMITS, between, isPath, layersOf, matrixOf, problemOf, sawOf, scene } from '../../plugin/lib/image/doc.mjs';
 import { heldBy, itemsOf, putItem, sayOf } from '../../plugin/lib/image/items.mjs';
 import { fontHome } from '../../plugin/lib/image/type.mjs';
+import { imageKit } from '../../plugin/lib/proposal/kits/image.mjs';
 import { failure, json, readBody } from '../../plugin/lib/service.mjs';
 import { decodePng } from '../../vendor/open-artifacts/packages/image-editor/src/png.ts';
 
@@ -209,11 +210,18 @@ export function fakeImages({ state, buffer, words = blocks }) {
     },
     merge: () => null,
     mergeIncoming: (path, current, incoming) => incoming,
-annotate: (path, before, after) => (before === undefined || after === undefined ? undefined : { say: sayOf(new Map([[path, before]]), new Map([[path, after]])) }),
+    annotate: (path, before, after) => (before === undefined || after === undefined ? undefined : { say: sayOf(new Map([[path, before]]), new Map([[path, after]])) }),
     summarize: (changes, notes = []) => ({ say: [...new Set(notes.map((one) => one.say).filter(Boolean))].slice(0, 3).join('，') }),
     normalize: () => new Map(),
     versionForAgent: (documents) => ({ layers: Object.fromEntries(documents) }),
     compareForAgent: (before, after) => ({ before: Object.fromEntries(before), after: Object.fromEntries(after) }),
+    kit: imageKit,
+    anchorFor(ids, documents) {
+      const missing = ids.filter((id) => !documents.has(LAYER + id));
+      return missing.length > 0 ? { missing } : { anchor: '', label: documents.get(LAYER + ids[0]).name, location: { layer: ids[0] } };
+    },
+    working: { ids: ({ location }) => [location.layer], join: () => false, empty: () => false },
+    focusForAgent: ({ seeing, selected }) => ({ ...(seeing ? { seeing } : {}), ...(selected ? { selected } : {}) }),
     anchorPaths: ({ location }) => (location?.layer ? [LAYER + location.layer] : []),
     anchorText: () => null,
     describeAnchor: ({ location }) => (location?.layer ? `图层 ${location.layer}` : '整张图'),
@@ -294,6 +302,15 @@ annotate: (path, before, after) => (before === undefined || after === undefined 
     if (body.do === 'set') return { [path]: Object.entries(body.set).reduce((now, [item, value]) => putItem(path, now, item, value ?? undefined), layer) };
     throw new BufferError('invalid', `不认识的动作：${body.do}`);
   }
+  /** 照头一行取的名字；字改了、名字原来就是照字取的，跟着改（撤销、重做也是）。 */
+  const nameOf = (t) => {
+    const all = [...t.trim().split('\n')[0].trim()];
+    return all.length > 9 ? `${all.slice(0, 8).join('')}…` : all.join('');
+  };
+  const renamed = (documents, after) => Object.fromEntries(Object.entries(after).map(([path, data]) => {
+    const was = documents.get(path);
+    return [path, data?.text && was?.text && was.text.t !== data.text.t && was.name === nameOf(was.text.t) ? { ...data, name: nameOf(data.text.t) } : data];
+  }));
   /** 一步记成一项一项：{ path, item, was, now }，undefined 是没有。 */
   function log(stack, documents, after, say) {
     const before = new Map(Object.keys(after).map((path) => [path, documents.get(path) ?? null]));
@@ -358,11 +375,11 @@ annotate: (path, before, after) => (before === undefined || after === undefined 
       const { epoch, seq } = await buffer().snapshot(id);
       const { changes, skipped } = step ? back(step, body.do === 'redo', documents) : { changes: {}, skipped: [] };
       const done = Object.keys(changes).length > 0;
-      receipt = done ? await write(changes) : { epoch, seq, documents: {}, hashes: {}, named: [], version };
+      receipt = done ? await write(renamed(documents, changes)) : { epoch, seq, documents: {}, hashes: {}, named: [], version };
       if (done) stack[body.do === 'undo' ? 'redo' : 'undo'].push(step);
       undone = { undone: { done, say: step?.say ?? null, skipped } };
     } else {
-      const after = await change(id, body, documents);
+      const after = renamed(documents, await change(id, body, documents));
       receipt = await write(after);
       log(stack, documents, after);
     }
