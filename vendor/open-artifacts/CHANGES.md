@@ -39,7 +39,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | 文件 | 改动 |
 | --- | --- |
 | `runtime/src/capabilities.ts` | 新增 `FacesCapability`：别的文件是什么样子。 |
-| `editor-kit/src/face/`（新增） | `desk.ts` 取样子（合用、排队、旧了重取、留最近 30 份）；`life.ts` 一张卡从看见到收掉；`near.ts` 谁快进画面了；`pace.ts` 几张一起要画时分到几帧里；`markdown.ts` 文档怎么画（白板的见下一节）。 |
+| `editor-kit/src/face/`（新增） | `desk.ts` 取样子（合用、排队、旧了重取、留最近 30 份）；`life.ts` 一张卡从看见到收掉（听说旧了，等画法、等画的都作废，画着的留着；核对说没变再排上）；`near.ts` 谁快进画面了；`pace.ts` 几张一起要画时分到几帧里；`markdown.ts` 文档怎么画（白板的见下一节）。 |
 | `editor-kit/package.json` | 导出 `./face`、`./frame/start`。 |
 | `whiteboard-editor/src/elements/FileCard.tsx`、`services/file-card.ts`（新增） | 大卡的样子；整块板共用的一套；`canLookInside`、`enterCard`、`runCard`。 |
 | `whiteboard-editor/src/elements/CardViews.tsx`、`elements.css` | 有宽高的链接卡交给 `FileCard`。 |
@@ -50,8 +50,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `whiteboard-editor/src/services/live-slots.ts`（新增） | 发名额，和格式、页面都无关。 |
-| `editor-kit/src/frame/PageFrame.tsx`、`index.ts` | 可选的 `pageKey`（指纹由外面给）、`wait`（先只画静的）、`force`、`onHow`；导出 `WHY`。 |
+| `whiteboard-editor/src/services/live-slots.ts`（新增） | 发名额，和格式、页面都无关。「仍要运行」的许可跟着哪一份内容记，起跑时用掉（`spend`），换了内容就作废。 |
+| `editor-kit/src/frame/PageFrame.tsx`、`index.ts` | 可选的 `pageKey`（指纹由外面给）、`wait`（先只画静的）、`forced`（起跑时问一次人点过「仍要运行」吗）、`onHow`；导出 `WHY`。 |
 | `editor-kit/src/frame/start.ts` | `want` 可带 `force`。起跑记下以后要地址那一步抛了错，马上重报一次，不会留着一笔「在起跑」怪到它头上。 |
 
 ## 2026-12-28：按着外框的按钮时换了里面的字，松手照样算点了
@@ -64,16 +64,19 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 ## 2026-12-28：链接卡能拉大（数据这一层）
 
-指着工作目录里文件的链接卡可以带 `w`、`h`，带上就是大卡（看得到里面的文件，里面怎么画另记）。两个要一起有，宽 240 到 1600、高 160 到 1600；大卡能缩放、不能转。撤销采纳时，宽或高后来被改过就两个都不退。
+指着工作目录里文件的链接卡可以带 `w`、`h`，带上就是大卡（看得到里面的文件，里面怎么画另记）。两个要一起有，宽 240 到 1600、高 160 到 1600；大卡能缩放、不能转。宽高是一对：撤销、重做（采纳方案的那一步也一样）时，有一个后来被改过，两个都留现在的。
+
+元素多大、转几度、能不能转和缩，存下来收成什么样，只有一份规则：保存、画、方案里的现成算法（打包成 `plugin/lib/oa/board-rules.mjs`，`scripts/build-board-core.mjs` 里的 `RULES` 是导出清单）都问它。
 
 路径相对 `packages/`。
 
 | 文件 | 改动 |
 | --- | --- |
-| `whiteboard-core/src/schema.ts` | `LinkElement` 加可选的 `w`、`h`；加 `BIG_LINK_LIMITS`、`isBigLink`、`linkSize`；`isRotatableElement` 改成看元素。 |
-| `whiteboard-core/src/normalize.ts` | `w`、`h` 两个一起收或一起不要，取整、夹进范围；不是文件链接的不收。 |
-| `whiteboard-core/src/{geometry,selection}.ts` | 框按 `linkSize`；加 `isResizableElement`，大卡能缩放、夹在范围里。 |
-| `whiteboard-core/src/history/board-diff.ts` | `withoutLaterChanges` 里链接卡的 `w`、`h` 当一对。 |
+| `whiteboard-core/src/element-frame.ts` | 新增：位置、大小、角度、字号、换行宽、笔宽、列宽怎么收（`keptFrame`、`keptSize` 等），不用量就知道多大的元素有多大（`frameSize`）。从 `normalize.ts` 挪来，数值没变。 |
+| `whiteboard-core/src/schema.ts` | `LinkElement` 加可选的 `w`、`h`；加 `BIG_LINK_LIMITS`、`isBigLink`、`linkSize`；`isRotatableElement` 改成看元素。能缩放的类型和 `isResizableElement`、计时器大小、分区标题带高也放这里。 |
+| `whiteboard-core/src/normalize.ts` | `w`、`h` 两个一起收或一起不要，取整、夹进范围；不是文件链接的不收。大小、角度都改问 `element-frame.ts`。 |
+| `whiteboard-core/src/{geometry,selection}.ts` | 框按 `linkSize`；大卡能缩放、夹在范围里。计时器大小、分区标题带高、能缩放的类型挪去了 `schema.ts`（`layout.ts` 跟着改引处）。 |
+| `whiteboard-core/src/history/board-diff.ts` | 加 `linkSizeChanged`：按字段合并时链接卡的 `w`、`h` 当一对，`mergeChangedFields`（普通撤销、重做）和 `withoutLaterChanges`（撤销采纳）都问它。 |
 | `whiteboard-core/src/reading-order.ts` | 类型跟上：链接卡的 `w`、`h` 可以没有。 |
 | `whiteboard-editor/src/selection/transform.ts` | 缩放手柄问 `isResizableElement`。 |
 | `whiteboard-editor/src/elements/describe.ts` | 大卡读作「看得到里面的文件」。 |
@@ -101,6 +104,14 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/paper/paper.css` | 新增：放进影子树里用的一份，自己带配色、字体、边距。 |
 | `editor-kit/package.json` | 导出上面四样；写明用到 markdown-it。 |
 | `markdown-editor/src/{preview,effect,preview-marks,opening}.ts`、`styles.css` | 改成引它们。 |
+
+开头的元数据块算到哪为止，只有 `editor-kit/src/paper/front-matter.ts` 一条规则：第一行 `---`，到后面头一个整行的 `---` 或 `...`；没有收尾的不是元数据。模块认标题、截卡面、方案里的现成算法也问它（打包成 `plugin/lib/oa/front-matter.mjs`）。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/paper/front-matter.ts` | 正则换成 `frontMatterEnd`、`frontMatterUnsure`，`\r\n` 也认。 |
+| `editor-kit/src/paper/index.ts`、`face/markdown.ts` | `drawPaper` 可以说正文从哪起；卡片拿到的已经是正文，不再认一遍。 |
+| `markdown-editor/src/opening.ts`、`paragraphs.ts` | 改问它；`paragraphs.ts` 自带的那条正则删了。 |
 
 ## 2026-12-28：四个编辑器一次打包
 

@@ -4,8 +4,8 @@
  *
  * - 同一份、同一处几张卡合用一次请求，最后一张走了才掐；整块板同时最多 SAME_TIME 个请求，多的排队。
  * - 每一份带一个号。旧了、没人看了，号就往上走，路上的回答回来时号对不上，扔掉。
- * - 宿主说旧了：有人看着的过 STALE_MS 重取，其间再说不往后推；没人看的只记着，回来看时再取。`null` 是全部（刚连上，漏听了什么说不准），马上带着手上的 `rev` 核对。
- * - 新的取到以前，手上的一直留着。没人看的最近 KEPT 份也留着。
+ * - 宿主说旧了：当场告诉看着的（`old`），核对过了才又算数。有人看着的过 STALE_MS 重取，其间再说不往后推；没人看的只记着，回来看时再取，不先给旧的。`null` 是全部（刚连上，漏听了什么说不准），马上带着手上的 `rev` 核对。
+ * - 新的取到以前，手上的一直留着（卡片画着的不撤，核对时也用得上）。没人看的最近 KEPT 份也留着。
  * - 眼下取不到的（目录还没好、模块在关、断线）隔 RETRY_MS 再要；这里没人答这个的（404）等下次连上再要。
  *
  * 按大小、深浅各出一张图的格式（交像素的）第一版不画，所以这里不按它们分；要画的时候，分的键在 `keyOf`。不碰页面，所以能单测。
@@ -25,15 +25,17 @@ export type Place = Pick<FaceAsk, 'path' | 'at'>;
 /** 眼下多大、深浅。 */
 export type Size = Pick<FaceAsk, 'width' | 'height' | 'dark'>;
 
-/** 一张卡现在该是什么：`face` 手上的样子；`problem` 看不到里面，为什么；`lost` 没有样子，这里也没人答。都没有就是还在等。 */
+/** 一张卡现在该是什么：`face` 手上的样子；`problem` 看不到里面，为什么；`lost` 没有算数的样子，这里也没人答。都没有就是还在等。 */
 export interface Seen {
   face: Held | null;
   problem: { code: string; message: string } | null;
   lost: boolean;
+  /** 手上的说是旧了，还没核对：画着的留着，还没画的别画。 */
+  old: boolean;
 }
 
 export interface Desk {
-  /** 要看 `place`；`size` 每次去取时现问。手上有的当场就告诉。回答松手的函数，之后不再告诉它。 */
+  /** 要看 `place`；`size` 每次去取时现问。手上有没旧的当场就告诉。回答松手的函数，之后不再告诉它。 */
   see(place: Place, size: () => Size, tell: (seen: Seen) => void): () => void;
   /** 现在有几个请求在路上、几个在排队、留着几份、几张卡看着（测试核对）。 */
   count(): { asking: number; waiting: number; kept: number; watched: number };
@@ -44,7 +46,7 @@ interface Eye {
   size: () => Size;
   tell: (seen: Seen) => void;
 }
-interface Entry extends Seen {
+interface Entry extends Omit<Seen, 'old'> {
   place: Place;
   /** 手上的是不是最新的。 */
   fresh: boolean;
@@ -65,9 +67,9 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
   let busy = 0;
   let closed = false;
 
+  const seen = ({ face, problem, lost, fresh }: Entry): Seen => ({ face, problem, lost, old: !fresh });
   const tell = (entry: Entry): void => {
-    const { face, problem, lost } = entry;
-    for (const eye of [...entry.eyes]) if (entry.eyes.has(eye)) eye.tell({ face, problem, lost });
+    for (const eye of [...entry.eyes]) if (entry.eyes.has(eye)) eye.tell(seen(entry));
   };
   const rest = (entry: Entry): void => {
     if (entry.timer) clock.clearTimeout(entry.timer.id);
@@ -125,9 +127,8 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
     stop();
     if (code !== undefined) {
       if (code !== 'not_found' && code !== 'invalid') return wait(entry, 'retry', nth(RETRY_MS, entry.tries++));
-      entry.lost = entry.face === null && entry.problem === null;
-      if (entry.lost) tell(entry);
-      return;
+      entry.lost = true;
+      return tell(entry);
     }
     Object.assign(entry, { fresh: true, tries: 0, lost: false });
     if (face!.kind === 'same') {
@@ -143,6 +144,7 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
       if (paths !== null && !paths.includes(entry.place.path)) continue;
       drop(entry);
       Object.assign(entry, { fresh: false, tries: 0 });
+      tell(entry);
       if (entry.eyes.size === 0) continue;
       if (paths === null) {
         rest(entry);
@@ -164,7 +166,7 @@ export function createDesk({ host, clock }: { host: Pick<FacesCapability, 'ask' 
       const first = mine.eyes.size === 0;
       mine.eyes.add(eye);
       if (first) mine.lost = false;
-      if (mine.face || mine.problem || mine.lost) told({ face: mine.face, problem: mine.problem, lost: mine.lost });
+      if (mine.fresh || mine.lost) told(seen(mine));
       if (first && !mine.fresh) need(mine);
       return () => {
         if (!mine.eyes.delete(eye) || mine.eyes.size > 0 || closed) return;

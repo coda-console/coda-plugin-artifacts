@@ -25,8 +25,8 @@ export interface PageFrameProps {
   pageKey?: string;
   /** 先别跑，只要静的样子。 */
   wait?: boolean;
-  /** 人已经点过「仍要运行」：上次跑死过也跑。只管这一次起跑。 */
-  force?: boolean;
+  /** 这一次起跑，人点过「仍要运行」吗（上次跑死过也跑）。每次起跑只问一次，问的人那头就算用掉。 */
+  forced?(): boolean;
   /** 跑起来了（`up`）、没在跑是为什么；`undefined` 是还在等。变了就说一声。 */
   onHow?: (how: 'up' | NotRunning | undefined) => void;
   title: string;
@@ -86,7 +86,7 @@ export function PageFrame(props: PageFrameProps) {
   useEffect(() => {
     if (off || wait) return undefined;
     const mine = starter();
-    mine.want(id, key, () => latest.current.at(), latest.current.force);
+    mine.want(id, key, () => latest.current.at(), latest.current.forced?.());
     return () => mine.drop(id);
   }, [id, key, off, wait]);
 

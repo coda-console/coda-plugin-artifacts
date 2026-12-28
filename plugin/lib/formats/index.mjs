@@ -11,7 +11,7 @@
 // - validate(path, data, before) → 不能收时的原因（字符串），能收为 undefined。`before` 是改之前的那一份（没有为 null）：大小上限只卡变大的改动，
 //   已经超了的（外部改动合进来超限）还能一步步删短；
 // - face（可选）：只读卡面（faces.mjs）。face({ id, real, text, at, width, height, dark, signal }) → Promise<{ data, cut } 或 { made, content, width, height, dark? }>。
-//   自己画的格式另给 faceBytes(at) → { limit, head? }（字节上限，head 为真只读开头）；交像素的自行读，text 为 null。
+//   自己画的格式另给 faceBytes(at) → { limit, head?, all?, unsure? }（字节上限；head 为真只读开头，unsure(读到的) 为真时这一截还说不准，改成最多读 all）；交像素的自行读，text 为 null。
 // - page（可选）：文件里有能放进客户端隔离框跑的网页时（pages.mjs）：{ path(处) → 文档路径或 null（处不给是整个文件就是一份网页）, text(文档) → 网页全文或 null, style（可选，排在网页自己的样式前面的一句）}；
 // - refusesProposal(path, before, after)（可选）→ 采纳面板的提交不收这个改动时的原因；别的写入不问它；
 // - merge(path, base, mine, theirs) → { value, conflict }，合不了为 null（外部改动与内存两边都改了时）；

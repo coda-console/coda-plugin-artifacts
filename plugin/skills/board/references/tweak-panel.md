@@ -63,7 +63,7 @@
 | `recolor(ids, 颜色)` `texts({ id: 文字 })` `set(id, 补丁)` | 改色（或 `#rrggbb`）、换字（箭头换标签）、改字段（`null` 删） |
 | `jitter(ids, { amount, seed, shift, turn })` | 随手感：`amount` 0 到 1；为 1 时每向最多偏 `shift` px（默认 10）、转 `turn` 度（默认 4） |
 | `random(seed)` `lerp(a, b, t)` `clamp(v, min, max)` `pick(t, 列表)` | `random` 回答一个出 0 到 1 的函数；`pick` 的 `t` 是 0 到 1 |
-| `merge(…)` `after(改动)` | 拼改动；`after(改动)` 是改完之后的 `kit`（先改大小再排布时用） |
+| `merge(…)` `after(改动)` | 拼改动；`after(改动)` 是改完之后的 `kit`（先改大小再排布时用，大小已收进白板允许的范围） |
 
 挪分区时里面的元素、贴纸跟着走；箭头两端跟着元素，不用写。换了排列方向，钉死的边要放开：`kit.set(箭头, { fromSide: null, toSide: null })`。
 

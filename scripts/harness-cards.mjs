@@ -413,8 +413,11 @@ async function run() {
       const before = await cards.state('c2', ['still']);
       const text = await readFile(at('说明.md'), 'utf8');
       try {
-        await writeFile(at('说明.md'), text.replace('# 检验用的说明\n\n开头', '# 检验用的说明\n\n改过的记号。\n\n开头'));
-        assert.match((await cards.changed('c2', before.rev, 30_000)).inside, /改过的记号/);
+        // 元数据后面紧跟着又是两条线夹着的字：那是正文，和打开时一样看得到。
+        await writeFile(at('说明.md'), `---\n作者: 甲\n---\n---\n改过的记号\n---\n\n${text}`);
+        const { inside } = await cards.changed('c2', before.rev, 30_000);
+        assert.match(inside, /改过的记号/);
+        assert.doesNotMatch(inside, /作者/);
       } finally {
         await writeFile(at('说明.md'), text);
       }
