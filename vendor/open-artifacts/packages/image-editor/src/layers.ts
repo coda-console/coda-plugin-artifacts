@@ -1,5 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 图层那一块：小图、名字、「助手加的」、打勾的小方块管显隐、拖着换先后。画进外框给的格子里（Mac 停右边，窄的和 iPhone 停下面）。 */
+/**
+ * 图层那一块：小图、名字、「助手加的」、打勾的小方块管显隐、拖着换先后。画进外框给的格子里（Mac 停右边，窄的和 iPhone 停下面）。
+ * 「这一层」也在里面：宽的时候接在列表底下，列表自己滚；窄的和 iPhone 上是第二页。
+ */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { PictureDocs } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
@@ -14,19 +17,23 @@ export interface LayersBlock {
   draw(): void;
   /** 底边那颗「图层」。 */
   toggle(): void;
+  /** 翻到「这一层」。 */
+  props(): void;
+  /** 「这一层」看得见。 */
+  propsShown(): boolean;
   stop(): void;
 }
 export interface LayersHost {
   chrome: Chrome;
   desk: Desk;
   thumb(docs: PictureDocs, layer: Layer): HTMLCanvasElement | null;
-  undo(): void;
-  redo(): void;
+  /** 把「这一层」画进去，回答收掉它的函数。 */
+  mount(host: HTMLElement, below: () => boolean): () => void;
 }
 
 interface Drag { row: HTMLElement; id: string; pointer: number; x: number; y: number; line: HTMLElement | null; may: boolean; /** 落在第几行前面；`null` 没换地方。 */ to: number | null }
 
-export function connectLayers({ chrome, desk, thumb, undo, redo }: LayersHost): LayersBlock {
+export function connectLayers({ chrome, desk, thumb, mount }: LayersHost): LayersBlock {
   const { touch } = desk;
   let box: HTMLElement | null = null;
   let foot: HTMLElement | null = null;
@@ -36,6 +43,10 @@ export function connectLayers({ chrome, desk, thumb, undo, redo }: LayersHost): 
   /** 人想让它开着：调整、全部批注关了以后它自己回来。 */
   let wanted = false;
   let opened = false;
+  let page: 'layers' | 'props' = 'layers';
+  let more: HTMLElement | null = null;
+  /** 两样摆在一起。 */
+  const both = (): boolean => !touch && chrome.layout.get().wide;
 
   const list = (): Layer[] => desk.sight.list(desk.docs());
 
@@ -70,7 +81,7 @@ export function connectLayers({ chrome, desk, thumb, undo, redo }: LayersHost): 
     eye.setAttribute('role', 'checkbox');
     eye.setAttribute('aria-checked', String(!layer.hidden));
     eye.setAttribute('aria-label', `显示：${layer.name}`);
-    eye.addEventListener('click', () => desk.act({ do: 'hide', layer: layer.id, hidden: !desk.layer(layer.id)?.hidden }));
+    eye.addEventListener('click', () => void desk.act({ do: 'hide', layer: layer.id, hidden: !desk.layer(layer.id)?.hidden }));
     const grip = document.createElement('span');
     row.append(small, name, eye);
     if (!may || list().length < 3) return row;
@@ -85,7 +96,10 @@ export function connectLayers({ chrome, desk, thumb, undo, redo }: LayersHost): 
   }
 
   function draw(): void {
+    feed();
     if (!box || drag) return;
+    box.hidden = !both() && page === 'props';
+    more!.hidden = both() ? !desk.mayEdit() || desk.hand.get().picked === null : page !== 'props';
     const [all, may, docs] = [list(), desk.mayEdit(), desk.docs()];
     const picked = desk.hand.get().picked?.id ?? null;
     const images = all.map((layer) => thumb(docs, layer));
@@ -166,10 +180,10 @@ export function connectLayers({ chrome, desk, thumb, undo, redo }: LayersHost): 
     delete row.dataset.drag;
     const done = event.type === 'pointerup';
     if (!line) {
-      if (done && Math.hypot(event.clientX - x, event.clientY - y) < 8) desk.hold(desk.hand.get().picked?.id === id ? {} : { picked: { id, p: null } });
+      if (done && Math.hypot(event.clientX - x, event.clientY - y) < 8 && !desk.viewing()) desk.hold(desk.hand.get().picked?.id === id ? {} : { picked: { id, p: null } });
     } else if (done && to !== null) {
       const after = list().slice(to).find((one) => one.id !== id);
-      if (after && desk.layer(id)) desk.act({ do: 'order', layer: id, after: after.id });
+      if (after && desk.layer(id)) void desk.act({ do: 'order', layer: id, after: after.id });
     }
     draw();
   }
@@ -185,11 +199,14 @@ export function connectLayers({ chrome, desk, thumb, undo, redo }: LayersHost): 
     box.addEventListener('pointermove', move);
     box.addEventListener('pointerup', up);
     box.addEventListener('pointercancel', up);
-    col.append(box);
+    more = document.createElement('div');
+    more.className = 'im-props';
+    col.append(box, more);
+    const off = mount(more, both);
     if (touch) {
       foot = document.createElement('div');
       foot.className = 'im-foot';
-      for (const [label, run] of [['撤销', undo], ['重做', redo]] as const) {
+      for (const [label, run] of [['撤销', desk.undo], ['重做', desk.redo]] as const) {
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = label;
@@ -201,14 +218,31 @@ export function connectLayers({ chrome, desk, thumb, undo, redo }: LayersHost): 
     host.append(col);
     draw();
     return () => {
+      off();
       col.remove();
-      box = foot = drag = null;
+      box = foot = drag = more = null;
     };
   }
 
   /* ---- 什么时候开着 ---- */
 
-  chrome.block('layers', { tabs: [{ id: 'layers', label: '图层' }], content, old: true });
+  let fed = '';
+  function feed(): void {
+    const two = !both() && desk.mayEdit();
+    if (!two) page = 'layers';
+    const now = `${two} ${page}`;
+    if (now === fed) return;
+    fed = now;
+    chrome.block('layers', {
+      tabs: [{ id: 'layers', label: '图层' }, ...(two ? [{ id: 'props', label: '这一层' }] : [])], current: page, content, old: true,
+      pick(id) {
+        desk.settle();
+        page = id as typeof page;
+        draw();
+      },
+    });
+  }
+  feed();
   let before = chrome.state.get().block;
   const off = chrome.state.subscribe(({ block, reviewing }) => {
     if (block === before) return;
@@ -233,6 +267,14 @@ export function connectLayers({ chrome, desk, thumb, undo, redo }: LayersHost): 
       if (chrome.state.get().block === 'layers') chrome.close();
       else chrome.open('layers');
     },
+    props() {
+      desk.settle();
+      page = 'props';
+      draw();
+      if (chrome.state.get().block !== 'layers') chrome.open('layers');
+      if (both()) more?.scrollIntoView({ block: 'nearest' });
+    },
+    propsShown: () => chrome.state.get().block === 'layers' && (both() || page === 'props'),
     stop() {
       off();
       chrome.block('layers', null);

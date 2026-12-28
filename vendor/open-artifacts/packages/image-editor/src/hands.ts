@@ -2,18 +2,23 @@
 /**
  * 手和键盘：点中谁、拖着挪、两指缩放、滚轮、圈一块。
  *
- * - 只有选中的那一层拖得动；没选中的、原图，拖的都是画面。
+ * - 只有选中的那一层拖得动；没选中的、原图，拖的都是画面。拖四个角是放大缩小，对面那个角钉住。
  * - 圈一块：直着拖是框，绕着走是圈，画的时候就显示会成哪种。
- * - 点两下看全部。认两下看手按下去的时刻，不看轮到这里办的时刻：机器忙时差得出一截。
+ * - 点两下字是改字，别处是看全部。认两下看手按下去的时刻，不看轮到这里办的时刻：机器忙时差得出一截。
  */
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { Desk } from './desk.ts';
+import { cornersOf } from './outline.ts';
 import { boundsOf, drawnArea, type Point } from './sight.ts';
+import type { Typing } from './typing.ts';
 
 const TWICE_MS = 400;
 const TWICE_PX = 24;
 /** 圈得比这还小（屏幕上）不算。 */
 const LEAST = 14;
+/** 拉小了也还剩这么多，画布上的：字的字号、小图的短边。 */
+const SMALLEST = { text: 12, picture: 8 };
+const LARGEST = { text: 2000, picture: 8192 };
 const typing = (event: Event): boolean => Boolean((event.composedPath()[0] as Element | undefined)?.matches?.('input:not([type=range], [type=radio], [type=checkbox]), textarea, [contenteditable]'));
 
 export interface HandsHost {
@@ -23,13 +28,14 @@ export interface HandsHost {
   content: HTMLElement;
   /** 接手指的那一层。 */
   stage: HTMLElement;
-  undo(): void;
-  redo(): void;
+  typing: Typing;
   /** 说着的那条收掉。没有可收的是 `false`。 */
   dismiss(): boolean;
+  /** 看着旧版本：回到现在。没在看是 `false`。 */
+  leave(): boolean;
 }
 
-export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss }: HandsHost): () => void {
+export function connectHands({ desk, chrome, content, stage, typing: words, dismiss, leave }: HandsHost): () => void {
   const { camera, hand, touch } = desk;
   const win = content.ownerDocument.defaultView!;
   const local = (event: { clientX: number; clientY: number }): Point => {
@@ -39,8 +45,11 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
   const toPaper = (event: { clientX: number; clientY: number }): Point => camera.toPaper(local(event));
 
   const fingers = new Map<number, Point>();
-  let press: { id: number; at: Point; view: { x: number; y: number }; layer: { id: string; from: Point } | null; moved: boolean } | null = null;
+  let press: { id: number; at: Point; view: { x: number; y: number }; layer: { id: string; from: Point } | null; pull: Pull | null; moved: boolean } | null = null;
+  let hinted = false;
   let pinch: { apart: number; zoom: number; middle: Point } | null = null;
+  /** 拉着一个角：对面那个角、从那儿到这儿有多远（画布上的），开始时多大。 */
+  interface Pull { id: string; fixed: Point; reach: Point; from: Point; at: Point; size: number | [number, number] }
   let ring: { id: number; at: Point; points: Point[] } | null = null;
   let tapped: { t: number; at: Point } | null = null;
 
@@ -52,13 +61,54 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
     const slack = (touch ? 14 : 6) / camera.get().zoom;
     return box !== null && p[0] >= box[0] - slack && p[0] <= box[2] + slack && p[1] >= box[1] - slack && p[1] <= box[3] + slack;
   }
+  /** 离选中那一层的哪个角够近。东西小的时候，里面多留给挪。 */
+  function gripAt([x, y]: Point): number {
+    const { picked } = hand.get();
+    const corners = picked && cornersOf(desk, picked.id);
+    if (!corners) return -1;
+    const [[l, t], , [r, b]] = corners;
+    const most = touch ? 24 : 10;
+    const near = x > l && x < r && y > t && y < b ? Math.min(most, Math.min(r - l, b - t) / 4) : most;
+    return corners.findIndex((corner) => Math.hypot(x - corner[0], y - corner[1]) <= near);
+  }
+  function pullFrom(grip: number, p: Point): Pull {
+    const { id } = hand.get().picked!;
+    const layer = desk.layer(id)!;
+    const [l, t, r, b] = desk.sight.box(desk.docs(), id)!;
+    const corners: Point[] = [[l, t], [r, t], [r, b], [l, b]];
+    const [here, fixed] = [corners[grip]!, corners[(grip + 2) % 4]!];
+    return { id, fixed, reach: [here[0] - fixed[0], here[1] - fixed[1]], from: p, at: layer.at!, size: layer.kind === 'text' ? layer.text!.size : layer.size! };
+  }
+  function pullTo({ id, fixed, reach, from, at, size }: Pull, p: Point): void {
+    let k = Math.max(0.02, 1 + ((p[0] - from[0]) * reach[0] + (p[1] - from[1]) * reach[1]) / Math.max(1, reach[0] ** 2 + reach[1] ** 2));
+    if (typeof size === 'number') {
+      const next = Math.round(Math.min(LARGEST.text, Math.max(Math.min(SMALLEST.text, size), size * k)));
+      k = next / size;
+      desk.attempt(id, { 'text.size': next, at: at.map((one, i) => Math.round(fixed[i]! + (one - fixed[i]!) * k)) }, true);
+      return;
+    }
+    k = Math.min(LARGEST.picture / Math.max(...size), Math.max(SMALLEST.picture / Math.min(...size), k));
+    const next = size.map((one) => Math.max(1, Math.round(one * k)));
+    desk.attempt(id, { size: next, at: next.map((one, i) => Math.round(reach[i]! < 0 ? fixed[i]! - one : fixed[i]!)) }, true);
+  }
   const middleOf = ([a, b]: Point[]): Point => [(a![0] + b![0]) / 2, (a![1] + b![1]) / 2];
   const apartOf = ([a, b]: Point[]): number => Math.max(1, Math.hypot(a![0] - b![0], a![1] - b![1]));
 
   function tap(event: PointerEvent): void {
     const at = local(event);
+    if (hand.get().tool === 'text') {
+      tapped = null;
+      chrome.hint(''); // 怎么放的那句
+      return words.add(toPaper(event));
+    }
     if (tapped && event.timeStamp - tapped.t < TWICE_MS && Math.hypot(at[0] - tapped.at[0], at[1] - tapped.at[1]) < TWICE_PX) {
       tapped = null;
+      const p = toPaper(event);
+      const [top] = desk.mayEdit() ? desk.under(p) : [];
+      if (top !== undefined && desk.layer(top)!.kind === 'text') {
+        chrome.hint(''); // 双击就能改字的那句
+        return words.begin(top, p);
+      }
       camera.fit();
       chrome.motion.tapped();
       return;
@@ -72,11 +122,20 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
     if (top === undefined || (away && desk.layer(top)?.kind === 'photo')) {
       if (!away) desk.hold({});
       chrome.motion.tapped();
-    } else desk.hold({ picked: { id: top, p } });
+      return;
+    }
+    if (desk.viewing()) return;
+    desk.hold({ picked: { id: top, p } });
+    if (hinted || !desk.mayEdit() || desk.layer(top)?.kind !== 'text') return;
+    hinted = true;
+    chrome.hint(touch ? '点两下就能改字' : '双击就能改字');
   }
 
   function down(event: PointerEvent): void {
     if (event.button !== 0) return;
+    const typed = words.on();
+    if (fingers.size > 0) desk.land(false); // 第二根手指下来：正拖着的不算
+    else desk.settle();
     content.focus({ preventScroll: true });
     fingers.set(event.pointerId, local(event));
     try {
@@ -84,10 +143,15 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
     } catch {
       // 测试台造的事件没有可抓的指针。
     }
+    if (typed) { // 点别处只是打完字，不顺手选别的
+      press = null;
+      tapped = null;
+      return;
+    }
     if (fingers.size > 1) {
       ring = null;
       press = null;
-      if (hand.get().path || hand.get().drag) desk.hold({ tool: hand.get().tool, picked: hand.get().picked });
+      if (hand.get().path) desk.hold({ tool: hand.get().tool, picked: hand.get().picked });
       const two = [...fingers.values()].slice(0, 2);
       pinch = { apart: apartOf(two), zoom: camera.get().zoom, middle: middleOf(two) };
       return;
@@ -99,12 +163,16 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
     }
     const { picked } = hand.get();
     const { x, y } = camera.get();
-    press = { id: event.pointerId, at: local(event), view: { x, y }, layer: picked && onPicked(toPaper(event)) ? { id: picked.id, from: desk.layer(picked.id)!.at! } : null, moved: false };
+    const grip = hand.get().tool ? -1 : gripAt(local(event));
+    const layer = grip < 0 && picked && onPicked(toPaper(event)) ? { id: picked.id, from: desk.layer(picked.id)!.at! } : null;
+    press = { id: event.pointerId, at: local(event), view: { x, y }, layer, pull: grip < 0 ? null : pullFrom(grip, toPaper(event)), moved: false };
   }
 
   function move(event: PointerEvent): void {
     if (!fingers.has(event.pointerId)) {
-      if (event.pointerType === 'mouse') stage.dataset.can = hand.get().tool ? '' : onPicked(toPaper(event)) ? 'move' : camera.loose() ? 'pan' : '';
+      const grip = event.pointerType !== 'mouse' || hand.get().tool ? -1 : gripAt(local(event));
+      if (grip >= 0) stage.dataset.can = grip % 2 ? 'nesw' : 'nwse';
+      else if (event.pointerType === 'mouse') stage.dataset.can = hand.get().tool ? '' : onPicked(toPaper(event)) ? 'move' : camera.loose() ? 'pan' : '';
       return;
     }
     const at = local(event);
@@ -129,11 +197,12 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
     const [dx, dy] = [at[0] - press.at[0], at[1] - press.at[1]];
     if (!press.moved && Math.hypot(dx, dy) < (touch ? 8 : 4)) return;
     press.moved = true;
-    if (press.layer) {
+    // 拖到一半别处把它删了：`attempt` 不收，这一下就空着走完。
+    if (press.pull) pullTo(press.pull, toPaper(event));
+    else if (press.layer) {
       const { zoom } = camera.get();
       const { id, from } = press.layer;
-      if (!desk.layer(id)) return; // 拖到一半别处把它删了
-      desk.hold({ picked: hand.get().picked, drag: { id, at: [Math.round(from[0] + dx / zoom), Math.round(from[1] + dy / zoom)] } });
+      desk.attempt(id, { at: [Math.round(from[0] + dx / zoom), Math.round(from[1] + dy / zoom)] }, true);
     } else if (camera.loose()) {
       stage.dataset.now = 'pan';
       camera.pan(press.view, dx, dy);
@@ -157,14 +226,18 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
       if (done) tap(event);
       return;
     }
-    const { drag, picked } = hand.get();
-    if (!was.layer || !drag) return;
-    const { from } = was.layer;
-    const moved = done && (drag.at[0] !== from[0] || drag.at[1] !== from[1]);
-    // 先交出去再放手：中间不闪回原处。
-    if (moved) desk.act({ do: 'move', layer: drag.id, to: drag.at });
-    const p = moved && picked?.p ? ([picked.p[0] + drag.at[0] - from[0], picked.p[1] + drag.at[1] - from[1]] as Point) : picked?.p ?? null;
-    desk.hold({ picked: picked && { id: picked.id, p } });
+    const { picked } = hand.get();
+    const trial = desk.trial();
+    if (!trial || !picked) return;
+    const to = trial.set['at'] as Point;
+    desk.land(done);
+    if (was.pull) {
+      desk.hold({ picked: { id: picked.id, p: null } });
+      showCorners();
+    } else if (done && picked.p) {
+      const { from } = was.layer!;
+      desk.hold({ picked: { id: picked.id, p: [picked.p[0] + to[0] - from[0], picked.p[1] + to[1] - from[1]] } });
+    }
   }
   function circled(done: boolean): void {
     const { points } = ring!;
@@ -180,7 +253,11 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
       return;
     }
     desk.hold({ area });
-    // 画圈那一下外框当成了滑动，把四角藏了：等它听完这一下松手，再叫回来。
+    chrome.hint(''); // 怎么圈的那句
+    showCorners();
+  }
+  /** 拉角、画圈那一下外框当成了滑动，把四角藏了：等它听完这一下松手，再叫回来。 */
+  function showCorners(): void {
     if (touch) setTimeout(() => chrome.motion.tapped(), 40);
   }
 
@@ -206,12 +283,15 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
     if (event.defaultPrevented || typing(event)) return;
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z') {
       event.preventDefault();
-      if (event.shiftKey) redo();
-      else undo();
+      if (event.shiftKey) desk.redo();
+      else desk.undo();
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && hand.get().picked && desk.mayEdit() && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      desk.remove(hand.get().picked!.id);
     } else if (event.key === 'Escape') {
       const { tool, picked, area } = hand.get();
       if (tool || picked || area) desk.hold({});
-      else if (!dismiss()) return;
+      else if (!leave() && !dismiss()) return;
       event.preventDefault();
     }
   }
@@ -226,6 +306,8 @@ export function connectHands({ desk, chrome, content, stage, undo, redo, dismiss
   listen(stage, ['pointerdown'], down);
   listen(stage, ['pointermove'], move);
   listen(stage, ['pointerup', 'pointercancel'], up);
+  // 手指点完，浏览器还补一套鼠标事件：别让它把光标从刚开的输入框里抢走。
+  listen(stage, ['mousedown'], (event: MouseEvent) => void (words.on() && event.preventDefault()));
   listen(content, ['wheel'], wheel, { passive: false });
   listen(content, ['gesturestart', 'gesturechange', 'gestureend'], gesture, { passive: false });
   listen(win, ['keydown'], key);
