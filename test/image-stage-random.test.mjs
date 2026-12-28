@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { rounds } from './support/image-desk.mjs';
+import { fakeImages } from './support/image-fake.mjs';
 import { tempDir } from './support/mock-coda.mjs';
 
 const SEEDS = Number(process.env.IMAGE_SEEDS ?? 3);
@@ -27,7 +28,10 @@ async function spoilt(file, from, to) {
 const SRC = '../vendor/open-artifacts/packages/image-editor/src';
 const stage = async (from, to) => ({ stage: (await spoilt(`${SRC}/stage.ts`, from, to)).createStage });
 const desk = async (from, to) => ({ desk: (await spoilt(`${SRC}/desk.ts`, from, to)).createDesk });
-const fake = async (from, to) => ({ fake: (await spoilt('./support/image-fake.mjs', from, to)).fakeImages });
+const steps = async (from, to) => {
+  const { stepsAside: aside } = await spoilt('./support/image-steps.mjs', from, to);
+  return { fake: (given) => fakeImages({ ...given, aside }) };
+};
 const BROKEN = {
   '换了先后不重画': () => stage('look !== right[i]?.look', 'false'),
   '拿走的那块不重画': () => stage('...before.filter(({ look }) => !now.has(look)), ...after', '...after'),
@@ -35,7 +39,7 @@ const BROKEN = {
   '松手以后粗的不补': () => stage('(cell.rough && !held)', 'false'),
   '手上不要了的还盖着': () => desk('const from = [old ?? layers.docs(), effect, trial, peeking];', 'if (last && !trial && last.from[2]) return last.out;\n    const from = [old ?? layers.docs(), effect, trial, peeking];'),
   '拖角只交了大小': () => desk("{ do: 'set', layer: was.id, set });", "{ do: 'set', layer: was.id, set: Object.fromEntries(Object.entries(set).slice(1)) });"),
-  '撤只退头一项': () => fake('for (const { path, item, was, now } of items) {', 'for (const { path, item, was, now } of items.slice(0, 1)) {'),
+  '撤只退头一项': () => steps('for (const { path, item, was, now } of items) {', 'for (const { path, item, was, now } of items.slice(0, 1)) {'),
 };
 for (const [name, make] of Object.entries(BROKEN)) {
   test(`写坏的一份会红：${name}`, async (t) => {
