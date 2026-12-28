@@ -13,6 +13,8 @@ import { markdownFormat } from '../plugin/lib/formats/markdown.mjs';
 import { allFormats } from '../plugin/lib/formats/index.mjs';
 import { withBoot, wholeKey } from '../plugin/lib/oa/board-core.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
+import { formatFor as viewFormatFor } from '../plugin/view/host/formats/index.mjs';
+import { withImages } from './support/image-listed.mjs';
 import { request, setup, tempDir } from './support/mock-coda.mjs';
 
 const defaults = { session: 's1', view: 'v-one', width: 256, height: 192, dark: false };
@@ -279,4 +281,16 @@ test('上传目录的绝对路径只认这块板的根，根最上层的网页�
   assert.deepEqual(await (await f.call('GET', base + '/index.html')).json(), GONE);
   const relative = await f.call('POST', `/files/${id}/face`, { ...defaults, path: 'run.html' });
   assert.equal(relative.status, 400);
+});
+
+test('图片打得开，卡面还没有：小卡不列「看里面」，写成大卡的照实说一句，不登记、不动文件', async (t) => {
+  t.after(withImages());
+  const f = await fixture(t);
+  const image = allFormats().find(({ name }) => name === 'image');
+  await f.put('照片.jpg', '不会去读它');
+  const before = await traces(f, '照片.jpg', image);
+  assert.deepEqual(await f.ask('照片.jpg'), { kind: 'none', problem: { code: 'not_board', message: '看不到这种文件的里面：照片.jpg' } });
+  assert.deepEqual(await traces(f, '照片.jpg', image), before);
+  assert.equal(viewFormatFor('照片.jpg').name, 'image');
+  for (const [path, inside] of [['照片.jpg', false], ['说明.md', true], ['a.html', true], ['a.board.json', true]]) assert.equal(viewFormatFor(path).face === true, inside, path);
 });

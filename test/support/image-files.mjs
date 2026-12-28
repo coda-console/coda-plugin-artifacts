@@ -12,12 +12,12 @@ export async function look(bytes) {
   pen.drawImage(image, 0, 0);
   return { w: image.width, h: image.height, data: pen.getImageData(0, 0, image.width, image.height).data };
 }
-/** 随便一张图存成 WebP：100 是无损。 */
-export async function webpOf({ w, h, data }, quality) {
+/** 随便一张图存成 WebP（100 是无损）或 JPG。 */
+export async function webpOf({ w, h, data }, quality, kind = 'webp') {
   const paper = createCanvas(w, h), pen = paper.getContext('2d'), sheet = pen.createImageData(w, h);
   sheet.data.set(data);
   pen.putImageData(sheet, 0, 0);
-  return paper.encode('webp', quality);
+  return paper.encode(kind, quality);
 }
 
 export const chunk = (kind, data) => {

@@ -12,6 +12,8 @@ import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { activate, buffer } from '../plugin/main.mjs';
+import { picture } from '../test/support/image-fake.mjs';
+import { look, webpOf } from '../test/support/image-files.mjs';
 import { realFolderWatch } from '../test/support/folder-watch.mjs';
 import { kindOf, mockCoda, workspaceOf } from '../test/support/mock-coda.mjs';
 import { toolHands } from './board-hands.mjs';
@@ -307,13 +309,13 @@ async function run() {
     ? tab.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'back', value: { steps: 1 } }, '*')`)
     : cards.tap('.ca-chrome [data-action="back"]'));
   /** 进去再回来，白板的镜头一点没动。要点的那一处先挪到眼前，再记镜头。 */
-  async function thereAndBack(id, spot, enter, want) {
+  async function thereAndBack(id, spot, enter, want, board = BOARD) {
     const point = await inBox(id, ...spot);
     const before = await settled();
     await enter(point);
     await nowAt(want);
     await back();
-    await onBoard();
+    await onBoard(board);
     assert.equal(await camera(), before, '返回以后镜头动了');
   }
   const toast = () => ev("[...document.querySelectorAll('[data-toast]')].map((node) => node.innerText).join(' | ')");
@@ -342,6 +344,14 @@ async function run() {
       await mouse('mouseReleased', points.at(-1), 0);
     }
     await corners();
+  }
+  /** 右键；iPhone 上是长按。 */
+  async function hold(point) {
+    if (IOS) {
+      await tab.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await sleep(900);
+      await tab.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else for (const type of ['mousePressed', 'mouseReleased']) await tab.call('Input.dispatchMouseEvent', { type, ...point, button: 'right', buttons: type === 'mousePressed' ? 2 : 0, clickCount: 1 });
   }
   const shot = async (name) => {
     if (!SHOTS) return;
@@ -505,6 +515,39 @@ async function run() {
       await click(point);
       await cards.press('c4', 'open');
     }, `${DIR}/小样.html`));
+
+    await step('照片：小卡没有「看里面」，点开进图片编辑器，返回后镜头没动；直接写成大卡的说一句，不空白', [], async () => {
+      await writeFile(at('照片.jpg'), await webpOf(await look(picture(1200, 900)), 90, 'jpeg'));
+      const board = await boardOf('照片.board.json', [link('q1', 0, 0, '照片.jpg', {}), link('q2', 0, 160, '照片.jpg'), link('q3', 0, 560, '说明.md', {})]);
+      const photo = `${DIR}/照片.jpg`;
+      await go(board);
+      // 右键（长按）小卡：都有「打开」；「看里面」文档的有，照片的没有。
+      for (const [id, want] of [['q3', true], ['q1', false]]) {
+        await hold(await inBox(id, ...NAME));
+        const rows = await until(`${id} 的右键那一层开了`, async () => {
+          const text = await ev(`document.querySelector('.ca-chrome [data-layer="menu"]')?.innerText ?? ''`);
+          return /^打开 /m.test(text) && text;
+        });
+        assert.equal(rows.includes('看里面'), want, `${id} 的右键：${rows}`);
+        await click(IOS ? { x: 90, y: 760 } : { x: 1000, y: 650 }); // 点空白处收起来
+        await until('右键那一层收了', async () => !(await ui.has('.ca-chrome [data-layer]')));
+        await corners();
+      }
+      await inBox('q2', 240, 180);
+      assert.match((await cards.state('q2', ['none'])).why, /^看不到这种文件的里面：.*照片\.jpg$/);
+      await shot('照片卡');
+      const drawnPhoto = () => until('照片画出来', () => ev('window.__codaArtifacts?.desk?.stage?.settled?.() === true').catch(() => false), 20_000);
+      await thereAndBack('q1', NAME, async (point) => {
+        await click(point); // 小卡点一下就是打开
+        await nowAt(photo);
+        await drawnPhoto();
+        await shot('照片编辑器');
+      }, photo, board);
+      await thereAndBack('q2', LOW, async (point) => {
+        await click(point);
+        await cards.press('q2', 'open');
+      }, photo, board);
+    });
 
     await step('中文、空格编码的路径加 #标题，停在那一节', [], async () => {
       const filler = Array.from({ length: 60 }, (_, n) => `铺开的第 ${n + 1} 段。`).join('\n\n');
