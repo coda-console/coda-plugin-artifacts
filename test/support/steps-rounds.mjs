@@ -96,6 +96,11 @@ class Naive {
     for (const event of entry.events) {
       const { path, item } = event;
       const at = this.log.indexOf(event);
+      // 那一层整个不在了：加它的人撤掉时，盖在底下的这一笔早就跟着划掉了，再划一遍什么也没退。
+      if (item !== '' && !before.has(path)) {
+        skip(event, null);
+        continue;
+      }
       if (!redo) {
         // 划掉它之前：这一项现在得正好是它写的。
         const later = this.log.slice(at + 1).filter((one) => !one.off && one.path === path && (item === '' || one.item === '' || one.item === item));
