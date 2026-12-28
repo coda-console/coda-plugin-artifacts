@@ -84,7 +84,7 @@ for (const cut of ['after', 'hang', 'gateway']) {
     world.cut = cut;
     await assert.rejects(page.send(thread), { code: 'unavailable', message: UNSURE });
     assert.equal(world.mail.letters.length, 1);
-    assert.deepEqual((await page.send(thread)).agent, { status: 'delivered' });
+    assert.deepEqual((await page.send(thread)).agent, { status: 'delivered', how: 'tell' });
     assert.equal(world.mail.letters.length, 1);
     await page.send(thread);
     assert.equal(world.mail.letters.length, 2);
@@ -93,7 +93,7 @@ for (const cut of ['after', 'hang', 'gateway']) {
     const lost = await page.ask('排整齐');
     assert.equal(lost.status, 'failed');
     assert.match(lost.reason, UNSURE);
-    assert.deepEqual(await page.ask('排整齐'), { status: 'delivered' });
+    assert.deepEqual(await page.ask('排整齐'), { status: 'queued' });
     assert.equal(world.mail.letters.length, 3);
     await page.ask('排整齐');
     assert.equal(world.mail.letters.length, 4);
@@ -136,14 +136,14 @@ test('送达清单先说送到了，那次的回答才断：说不确定，再�
   }
 });
 
-test('没送到的不算送过：同一个编号再来照送；模块说了没送到是准话，原话照说，换新编号', async (t) => {
+test('没送到的不算送过：同一个编号再来照送；模块说了没送到是准话，照实说，换新编号', async (t) => {
   const world = await setUp(t);
   const page = world.page();
   const thread = await world.thread();
   world.mail.result = false;
   world.cut = 'after';
   await assert.rejects(page.send(thread), { message: UNSURE });
-  await assert.rejects(page.send(thread), { message: '没送到会话：会话已归档' });
+  await assert.rejects(page.send(thread), { message: '这个会话归档了，换一个。' });
   const [first, second] = await world.rows();
   assert.equal(first.operation.id, second.operation.id);
   world.mail.result = true;
@@ -160,7 +160,7 @@ test('送到了、没能记进批注账：照模块的原话说；再点只补�
   t.after(undo);
   await assert.rejects(page.send(thread), { message: /已送达/ });
   undo();
-  assert.deepEqual((await page.send(thread)).agent, { status: 'delivered' });
+  assert.deepEqual((await page.send(thread)).agent, { status: 'delivered', how: 'tell' });
   assert.equal(world.mail.letters.length, 1);
 });
 
@@ -293,7 +293,7 @@ test('随机：断网、挂住、没送到、写不进记录、重启、撤回�
         const before = world.mail.letters.length;
         const twice = next() < 0.2; // 连点两下
         const go = () => (thing < 2 ? pages[at].send(threads[thing]).then(() => true, (error) => (UNSURE.test(error.message) ? null : false))
-          : pages[at].ask(`问 ${thing}`).then(({ status, reason }) => (status === 'delivered' ? true : UNSURE.test(reason) ? null : false)));
+          : pages[at].ask(`问 ${thing}`).then(({ status, reason }) => (status === 'queued' ? true : UNSURE.test(reason) ? null : false)));
         const look = !undo && next() < 0.3 ? pages[at].heard() : null; // 路上清单先到了
         const ends = await Promise.all(twice ? [go(), go()] : [go()]);
         await look;
