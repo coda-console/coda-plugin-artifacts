@@ -35,20 +35,23 @@ async function trouble(child) {
 /** 回答 { ok, detail }，不抛错。时限从叫平台起进程那一刻算起。`script`、`timeoutMs` 只给测试用。 */
 export async function checkImaging(host, { script = CHILD, timeoutMs = TIMEOUT_MS } = {}) {
   const started = performance.now();
-  const starting = host.spawn(process.execPath, [script]);
   let child, timer;
+  let over = false; // 到时限了
+  // 叫、等、收都在这一段里：平台当场抛错和过后才说不行，是同一条出路；到时限以后才起来的，也由它收掉。
   const check = async () => {
     try {
-      child = await starting;
+      child = await host.spawn(process.execPath, [script]);
     } catch (error) {
       return no(`起不了进程（${error?.code ?? error?.name ?? '原因不明'}）`);
     }
+    if (over) child.kill('SIGKILL');
     return (await trouble(child)) ?? { ok: true, detail: `能用（起进程、画中文字、存成 JPG 再读回来，共 ${Math.round(performance.now() - started)} 毫秒）` };
   };
   const late = new Promise((resolve) => {
     timer = setTimeout(() => {
+      over = true;
       resolve(no(child ? `进程 ${timeoutMs / 1000} 秒没有回答，已停掉` : `等了 ${timeoutMs / 1000} 秒，进程还没起来`));
-      starting.then((one) => one.kill('SIGKILL'), () => {}); // 还没起来的，一起来就收掉
+      child?.kill('SIGKILL');
     }, timeoutMs);
   });
   return Promise.race([check(), late]).finally(() => clearTimeout(timer));
