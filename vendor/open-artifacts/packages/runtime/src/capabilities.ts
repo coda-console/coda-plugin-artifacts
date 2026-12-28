@@ -1751,7 +1751,7 @@ export type LayerAction =
 /** What {@link LayersCapability.act} came to. `undone`: of an undo or redo, whether anything went back, and what could not. */
 export interface LayerReceipt {
   version: number;
-  undone?: { done: boolean; say: string | null; skipped: { layer: string; item: string | null; by: string; why: string }[] };
+  undone?: { done: boolean; say: string | null; skipped: { layer: string; item: string | null; by: string | null; why: string; /** Of a whole layer: what others changed on it since. */ touched?: string[] }[] };
 }
 
 /** A block of pixels as it is composed: four bytes each, transparency not multiplied in. */

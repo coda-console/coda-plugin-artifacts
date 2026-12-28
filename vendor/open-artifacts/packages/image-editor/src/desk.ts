@@ -108,6 +108,25 @@ export interface DeskHost {
   changed(): void;
 }
 
+/** 一项一项叫什么：和「这一层」、选中条上的字一样。 */
+const CALLED: Record<string, string> = {
+  at: '位置', size: '大小', place: '先后', name: '名字', opacity: '透明度', glow: '光晕', area: '圈的地方', hidden: '显示和隐藏',
+  'text.t': '字', 'text.size': '大小', 'text.weight': '粗细', 'text.color': '颜色', 'text.align': '对齐', 'text.line': '行距', adjust: '调色',
+};
+const AGAIN = '后来又改过';
+/** 撤销、重做时有几样没动，怎么跟人说。别人后来改过同一层的，说清是谁、哪几样；说不清的照模块给的原因说。 */
+export function stuck({ done, skipped }: NonNullable<LayerReceipt['undone']>, way: string, layerOf: (id: string) => Layer | null): string {
+  const [{ layer, by, why }] = skipped as [typeof skipped[number]];
+  const { name = null, kind = null } = layerOf(layer) ?? {};
+  const parts = [...new Set(skipped.flatMap(({ item, touched }) => (item === null ? touched ?? [] : [item]))
+    .map((item) => (item === 'opacity' && kind === 'adjust' ? '强弱' : CALLED[item] ?? CALLED[item.split('.')[0]!])))];
+  if (name === null || parts.length < 1 || parts.length > 3 || parts.some((one) => one === undefined) || skipped.some((one) => one.layer !== layer || one.by !== by || (one.why !== AGAIN && !one.touched))) {
+    return done ? `有 ${skipped.length} 处${why}，留着没动` : `${way}不了：${name === null ? '' : `「${name}」`}${why}`;
+  }
+  const what = `${by === 'agent' ? '助手' : ''}${AGAIN}「${name}」的${parts.join('、')}`;
+  return done ? `${what}，那里没动` : `${way}不了：${what}`;
+}
+
 export function createDesk({ layers, sight, camera, touch, say, changed }: DeskHost): Desk {
   const { doc } = layers.code;
   const hand = watched<Hand>(EMPTY);
@@ -149,10 +168,8 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     const answer = layers.act(action).then((receipt) => {
       if (!back) going -= 1;
       const undone = receipt?.undone;
-      if (undone && undone.skipped.length > 0) {
-        const [{ layer: id, why }] = undone.skipped as [typeof undone.skipped[number]];
-        say(undone.done ? `有 ${undone.skipped.length} 处${why}，留着没动` : `${action.do === 'undo' ? '撤' : '重做'}不了：「${still(id)?.name ?? '那一层'}」${why}`);
-      } else if (undone && !undone.done) say(action.do === 'undo' ? '没有可撤的了' : '没有可重做的了');
+      if (undone && undone.skipped.length > 0) say(stuck(undone, action.do === 'undo' ? '撤' : '重做', still));
+      else if (undone && !undone.done) say(action.do === 'undo' ? '没有可撤的了' : '没有可重做的了');
       tell();
       return receipt;
     });

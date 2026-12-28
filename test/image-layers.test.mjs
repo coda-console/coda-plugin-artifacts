@@ -14,6 +14,7 @@ import { filesHandler } from '../plugin/lib/service.mjs';
 import { ahead, connectLayers, places } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError, failureOf } from '../plugin/view/host/service.mjs';
+import { stuck } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { decodePng, inflate } from '../vendor/open-artifacts/packages/image-editor/src/png.ts';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
 import { NOTE, VIEW_ONLY, picture } from './support/image-fake.mjs';
@@ -185,6 +186,34 @@ test('下一步撤什么：载入、外面换了图时另问；问的时候又�
   await it.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
   await turns();
   assert.deepEqual(it.layers.steps().undo, { say: '挪了「标题」' });
+  // 同一份文件开在两处，用的是同一栈：那边做了一步也重问；自己做的不用。
+  it.take({ type: 'change', epoch: '9f2c', seq: 15, version: 10, actor: 'person', origin: it.layers.page, changes: {} });
+  assert.equal(asks(), 2);
+  it.take({ type: 'change', epoch: '9f2c', seq: 16, version: 11, actor: 'person', origin: 'p-else', changes: {} });
+  assert.equal(asks(), 3);
+});
+
+test('撤销有几样没动：说得清是谁、改了哪几样就说；说不清的照模块给的原因说', () => {
+  const layers = { title: { name: '标题', kind: 'text' }, warm: { name: '整张暖一点', kind: 'adjust' } };
+  const say = (skipped, done = false, way = '撤') => stuck({ done, say: null, skipped }, way, (id) => layers[id] ?? null);
+  const one = (item, more = {}) => ({ layer: 'title', item, by: 'agent', why: '后来又改过', ...more });
+  assert.equal(say([one('text.t')]), '撤不了：助手后来又改过「标题」的字');
+  assert.equal(say([one('text.t')], true), '助手后来又改过「标题」的字，那里没动');
+  assert.equal(say([one('at'), one('text.size')], true, '重做'), '助手后来又改过「标题」的位置、大小，那里没动');
+  assert.equal(say([one(null, { why: '后来在上面改过', touched: ['at', 'text.t'] })]), '撤不了：助手后来又改过「标题」的位置、字');
+  assert.equal(say([one('text.t', { by: 'person' })], false, '重做'), '重做不了：后来又改过「标题」的字');
+  assert.equal(say([one('opacity', { layer: 'warm' })]), '撤不了：助手后来又改过「整张暖一点」的强弱');
+  // 说不清的：不认识的项、整层没了、不止一层、太多样。
+  assert.equal(say([one('locked')]), '撤不了：「标题」后来又改过');
+  assert.equal(say([one(null, { why: '有一块圈着它' })]), '撤不了：「标题」有一块圈着它');
+  assert.equal(say([one('at', { layer: 'gone', why: '那一层已经不在了' })]), '撤不了：那一层已经不在了');
+  assert.equal(say([one('at'), one('at', { layer: 'warm' })], true), '有 2 处后来又改过，留着没动');
+});
+
+test('模块重启后认出来的重交：没有 undone 也照样算做成了', async () => {
+  const it = desk(() => receipt({ 'layers/title': TITLE }, 13, { version: 9, recorded: true }));
+  assert.deepEqual(await it.layers.act({ do: 'undo' }), { version: 9 });
+  assert.deepEqual([it.layers.steps().undo, it.said], [{ say: '挪了「标题」' }, []]);
 });
 
 test('批注的位置：三种样子都照原样来回；认不出的当整张图，记着是对哪一张说的', () => {
@@ -369,7 +398,7 @@ test('假模块：采纳、恢复带上那一栈，撤得回；旧的那张图�
   await it.ask(`files/files/${id}/history/restore`, { session: 's1', stack: part.stack, current, version: current - 1 });
   await again();
   assert.deepEqual(at('text-1').at, [150, 100]);
-  assert.equal((await layers.act({ do: 'undo' })).undone.say, '回到以前的一版');
+  assert.equal((await layers.act({ do: 'undo' })).undone.say, '回到第 2 版');
   assert.deepEqual(at('text-1').at, [10, 90]);
   const { src } = layers.docs().get('canvas');
   await it.put('a.webp', picture(300, 200, { seed: 9 }));

@@ -258,7 +258,8 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
         there = new Map(there);
         for (const [path, data] of Object.entries(event.changes)) data === null ? there.delete(path) : there.set(path, data);
         if (Number.isInteger(event.version)) version = event.version;
-        if (event.actor === 'external') void refreshSteps();
+        // 同一份文件开在两处，用的是同一栈：那边做一步，这边的下一步也变了。
+        if (event.actor === 'external' || (event.actor === 'person' && event.origin !== page)) void refreshSteps();
         if (event.actor === 'agent') Object.assign(more, once(), { agent: Object.keys(event.changes).filter((path) => event.changes[path] !== null) });
       } else if (event.type === 'status') {
         if (fresh(event)) problem = event.problem;

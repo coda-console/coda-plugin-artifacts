@@ -1,5 +1,4 @@
 // 图片界面的测试台：真的插件模块（算图的进程也是真的）、真的视图；本机无头 Chrome 或系统的 WebKit。
-// 只有撤销那三条是替身：`/act`、`/steps`，和采纳、恢复记进那一栈（test/support/image-steps.mjs），产品那份合进来就换掉。
 //   node scripts/harness-image.mjs              Mac 的尺寸（1000×760）
 //   node scripts/harness-image.mjs --ios        iPhone 的尺寸，用手指
 //   node scripts/harness-image.mjs --webkit     系统的 WebKit（只在 macOS 上）；再加 --ios 是 iPhone 的尺寸，手指是造的事件
@@ -15,17 +14,11 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import * as plugin from '../plugin/main.mjs';
-import { formatFor } from '../plugin/lib/formats/index.mjs';
-import { readMeta } from '../plugin/lib/files.mjs';
-import { failure, json, readBody } from '../plugin/lib/service.mjs';
-import { intakeHands } from '../plugin/lib/hands.mjs';
 import { headOf } from '../plugin/lib/image/head.mjs';
-import { fitPicture } from '../plugin/lib/image/serve.mjs';
 import { matterFor } from '../plugin/lib/matter.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { picture, png } from '../test/support/image-fake.mjs';
 import { exifOf, look as decode, webpOf, withParts } from '../test/support/image-files.mjs';
-import { stepsAside } from '../test/support/image-steps.mjs';
 import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 import { openTunePanel } from './chrome-steps.mjs';
@@ -63,38 +56,10 @@ const streamed = new Map(); // 助手读的流
 const told = []; // 发给会话的信
 const kids = []; // 起过的算图进程
 const matter = matterFor(STATE);
-/* 撤销那三条的替身，夹在真的服务外面；别的一律照真的走。 */
-const aside = stepsAside({
-  buffer: () => plugin.buffer,
-  async pictureOf(id, px) {
-    const { path } = (await matter.hold(id, px)) ?? (() => { throw new Error(`没交上来的图：${px}`); })();
-    const hands = intakeHands({ state: STATE, session: SESSION, matter, id, format: formatFor('x.png') });
-    try {
-      const got = await fitPicture(path, hands.convert);
-      return { px: got.path === path ? px : await hands.put(got.path), of: got.of };
-    } finally {
-      await hands.done();
-    }
-  },
-});
-const filesService = (real) => async (request, more) => {
-  const url = new URL(request.url);
-  const [, files, id, action, rest] = url.pathname.split('/');
-  const isImage = () => readMeta(STATE, id).then(({ path }) => formatFor(path)?.name === 'image', () => false);
-  if (files !== 'files' || !(action === 'act' || action === 'steps' || action === 'commit' || rest === 'restore') || !(await isImage())) return real(request, more);
-  if (action !== 'act' && action !== 'steps') return aside.counted(real, id, request, more, action);
-  try {
-    if (action === 'act') return json(await aside.act(id, await readBody(request)));
-    const { documents } = await plugin.buffer.snapshot(id);
-    return json(aside.of(id, url.searchParams.get('stack'), documents.find(({ path }) => path === 'canvas').data.src));
-  } catch (error) {
-    return failure(error);
-  }
-};
 await plugin.activate({
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: STATE },
   views: { register: (id, provider) => register(providers, id, provider) },
-  serve: async (id, handler) => register(services, id, id === 'files' ? filesService(handler) : handler),
+  serve: async (id, handler) => register(services, id, handler),
   query: async () => ({ state: 'ready', path: WORKSPACE, project: null }),
   list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '改图的会话', archived: false } }],
   handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler), stream: async (kind, name, handler) => register(streamed, name, handler), replace: async () => {},
@@ -427,9 +392,9 @@ async function pins() {
   }
   throw new Error('标记一直在动');
 }
-/** 选着的那处说一句：`send` 直接发给助手（回答连条目编号一起），不然先记下。 */
 /** 光标在哪个输入框里，里面写着什么；不在输入框里是 null。 */
 const field = `(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node?.tagName === 'TEXTAREA' ? node.value : null; })()`;
+/** 选着的那处说一句：`send` 直接发给助手（回答连条目编号一起），不然先记下。 */
 async function say(words, send = false) {
   await click('.ca-chrome .cc-pop button', '说一句');
   await until('留话框里有光标', async () => (await run(field)) === '');
@@ -441,6 +406,11 @@ async function say(words, send = false) {
   const saved = await until('存下了', async () => (await threads()).find((one) => one.text === words));
   return send ? { ...saved, item: /条目：(\S+)/.exec(told.at(-1))[1], letter: told.at(-1) } : saved;
 }
+const hint = async () => (await each('.ca-chrome .cc-hint')).join();
+/** 下一步撤什么、重做什么，页面上的。 */
+const tops = async () => { const { undo, redo } = await run(`${DESK}.layers.steps()`); return [undo?.say ?? null, redo?.say ?? null]; };
+/** 手上的都有了准话，画面也画好了。 */
+const landed = async () => { await until('手上的都写成了', () => run(`${DESK}.layers.caughtUp()`)); await settled(); };
 const near = (a, b, slack, what) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) <= slack, `${what}：${a.map(Math.round)} 离 ${b.map(Math.round)} 太远`);
 
 const STEPS = [
@@ -762,6 +732,95 @@ const STEPS = [
     },
   },
   {
+    id: 'steps', title: '按步撤销：连按三次退到头、再重做回来，画面和栈顶那句都对；助手后来改的不动，正撞上的说清楚、下一次退更早的；刷新以后还退得回去',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const press3 = async (way) => { for (let i = 0; i < 3; i += 1) { await until('按得动', () => run(`${DESK}.steps().${way}`)); await bar(way); } };
+      const at = async () => [await drawnNow(), await stored(id)];
+      const marks = [await at()];
+      for (const action of [{ do: 'move', layer: 'title', to: u(0.45, 0.6) }, { do: 'set', layer: 'title', set: { 'text.t': '周日领养日' } }, { do: 'remove', layer: 'logo' }]) {
+        await run(`(${DESK}.act(${JSON.stringify(action)}), null)`);
+        await landed();
+        marks.push(await at());
+      }
+      const SAYS = ['挪了「标题」', '改了「标题」的字', '删了「角标」'];
+      const is = async (n) => {
+        await until(`到第 ${n} 步`, async () => JSON.stringify(await tops()) === JSON.stringify([SAYS[n - 1] ?? null, SAYS[n] ?? null]));
+        await landed();
+        const [drawn, docs] = await at();
+        assert.deepEqual(docs, marks[n][1], `第 ${n} 步的图层`);
+        assert.equal(drawn, marks[n][0], `第 ${n} 步的画面`);
+      };
+      await is(3);
+      await press3('undo');
+      await is(0);
+      await press3('redo');
+      await is(3);
+      for (const n of [2, 1, 0]) { await bar('undo'); await is(n); }
+      for (const n of [1, 2, 3]) { await bar('redo'); await is(n); }
+      // 版本列表上，撤了又重做的说得出。
+      const says = (await tool('versions', { file: name })).versions.map((one) => one.say ?? '').join('｜');
+      assert.match(says, /重做了：删了「角标」/, says);
+
+      // 自己挪了，助手接着改了它的字：退回去的只有位置。
+      await bar('undo'); // 角标回来
+      await is(2);
+      const { at: where } = (await stored(id)).title;
+      await run(`(${DESK}.act({ do: 'move', layer: 'title', to: ${JSON.stringify(u(0.5, 0.4))} }), null)`);
+      await landed();
+      const words = (patch) => tool('write', { file: name, writes: [{ op: 'update', path: 'layers/title', patch }] });
+      await words({ text: { t: '助手改的字' } });
+      await until('助手改的到了', () => run(`${DESK}.layer('title').text.t === '助手改的字'`));
+      await landed();
+      assert.equal((await tops())[0], '挪了「标题」');
+      await bar('undo');
+      await until('位置回去', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(where));
+      assert.equal((await stored(id)).title.text.t, '助手改的字', '助手的字还在');
+      await landed();
+      // 再往前一步正是改字：助手改过了，说清楚没退成，文件不动；下一次按退更早的（挪标题）。
+      assert.equal((await tops())[0], '改了「标题」的字');
+      const before = await stored(id);
+      await bar('undo');
+      await until('说清楚没退成', async () => /撤不了：助手后来又改过「标题」的字/.test(await hint()));
+      await shot('撤不了');
+      await until('栈往前走', async () => (await tops())[0] === '挪了「标题」');
+      assert.deepEqual(await stored(id), before);
+      await bar('undo');
+      await until('退了更早的一步', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(marks[0][1].title.at));
+      assert.equal((await stored(id)).title.text.t, '助手改的字');
+      await until('没得撤了', async () => (await tops())[0] === null);
+      // 整层没退成的说得出是哪几样。
+      await landed();
+      await run(`(${DESK}.act({ do: 'add', layer: 'text-mine', data: { kind: 'text', name: '副标题', at: ${JSON.stringify(u(0.5, 0.2))}, text: { t: '副标题', size: ${Math.round(PW / 20)}, weight: 400, color: '#ffffff', align: 'center', line: 1.2 } } }), null)`);
+      await landed();
+      await tool('write', { file: name, writes: [{ op: 'update', path: 'layers/text-mine', patch: { at: u(0.4, 0.2), text: { color: '#c8322b' } } }] });
+      await until('助手改的到了', () => run(`${DESK}.layer('text-mine').text.color === '#c8322b'`));
+      await landed();
+      await bar('undo');
+      await until('说得出哪几样', async () => /撤不了：助手后来又改过「副标题」的(位置、颜色|颜色、位置)/.test(await hint()));
+      assert.ok((await stored(id))['text-mine'], '那一层还在');
+
+      // 刷新页面，还退得回去。
+      await landed();
+      await run(`(${DESK}.act({ do: 'hide', layer: 'logo', hidden: true }), ${DESK}.act({ do: 'move', layer: 'text-mine', to: ${JSON.stringify(u(0.3, 0.3))} }), null)`);
+      await landed();
+      const { kept } = view;
+      await leave();
+      view = { opening: { path: name }, kept };
+      page = await browser.open(`${origin}/`);
+      await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK}?.stage)`), 30_000);
+      await until('还记得上一步', async () => (await tops())[0] === '挪了「副标题」');
+      await landed();
+      await bar('undo');
+      await until('位置回去', async () => JSON.stringify((await stored(id))['text-mine'].at) === JSON.stringify(u(0.4, 0.2)));
+      await until('下一步是藏角标', async () => JSON.stringify(await tops()) === JSON.stringify(['藏了「角标」', '挪了「副标题」']));
+      await bar('undo');
+      await until('角标放出来', async () => !(await stored(id)).logo.hidden);
+      return says;
+    },
+  },
+  {
     id: 'pull', title: '拖角放大缩小：对面那个角钉住，松手一步；删一层、撤销；照片删不掉说一句',
     async run() {
       const { name, id } = await layered();
@@ -1023,7 +1082,7 @@ const STEPS = [
       await until('能采纳', async () => (await each('button', '(node) => node.textContent.trim() === "采纳" && !node.disabled')).includes(true));
       await click('button', '采纳');
       await until('写进去了', async () => (await stored(id)).title.text.size === big);
-      await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null`));
+      await until('采纳算一步', async () => (await tops())[0] === '采纳了「标题的大小」');
       await settled();
       assert.equal(await same(), shown, '采纳前后画面一样');
       const at = () => each('[data-tune-panel] [role="slider"], [data-tune-panel] input[type="range"]', '(node) => Number(node.getAttribute("aria-valuenow") ?? node.value)').then(([one]) => one);
@@ -1093,7 +1152,7 @@ const STEPS = [
       await review('restore');
       await until('标题回到原处', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(u(0.5, 0.86)));
       await until('回到现在', () => run(`!${DESK}.viewing()`));
-      await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null && ${DESK}.layers.caughtUp()`));
+      await until('恢复算一步', async () => /^回到第 \d+ 版$/.test((await tops())[0] ?? '') && run(`${DESK}.layers.caughtUp()`));
       await run(`(${DESK}.undo(), null)`);
       await until('撤回来', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(u(0.5, 0.5)));
       await until('再撤，角标回来', async () => { if (await run(`${DESK}.layers.steps().undo !== null && ${DESK}.layers.caughtUp()`)) await run(`(${DESK}.undo(), null)`); return 'logo' in await stored(id); });
@@ -1446,6 +1505,11 @@ const STEPS = [
     async run() {
       const { name, id } = await layered();
       await visit(name);
+      const dead = async (way) => { if (IOS && !(await has('.ca-chrome [data-layer="add"]'))) await click('.ca-chrome .cc-plus button', ''); return (await each(`.ca-chrome ${IOS ? '[data-layer="add"]' : '.cc-bar'} [data-id="${way}"]`, '(node) => node.disabled || node.getAttribute("aria-disabled") === "true"'))[0]; };
+      await run(`(${DESK}.act({ do: 'move', layer: 'title', to: ${JSON.stringify(u(0.5, 0.5))} }), null)`);
+      await landed();
+      assert.equal(await dead('undo'), false);
+      if (IOS) await tapPaper(u(0.5, 0.1));
       await tapPaper(await inkOf('title'));
       await plugin.buffer.flush(id);
       await writeFile(at(name), await p3Of(picture(800, 1000, { seed: 30 })));
@@ -1453,6 +1517,14 @@ const STEPS = [
       await settled();
       assert.deepEqual(await run(`[${DESK}.hand.get().picked, document.querySelector('.im-canvas').getContext('2d').getContextAttributes().colorSpace]`), [null, 'display-p3']);
       assert.equal((await run(`${DESK}.camera.get()`)).fitted, true);
+      // 撤销变灰、不报错；接着改，照样一步一步退。
+      assert.match(await hint(), /图在外面换过，之前的撤销用不上了/);
+      assert.deepEqual([await tops(), await dead('undo'), await dead('redo')], [[null, null], true, true]);
+      await run(`(${DESK}.undo(), ${DESK}.act({ do: 'hide', layer: 'photo', hidden: true }), null)`);
+      await until('又有得撤', async () => (await tops())[0] === '藏了「照片」');
+      await landed();
+      await run(`(${DESK}.undo(), null)`);
+      await until('照片回来', async () => !(await stored(id)).photo.hidden);
     },
   },
   {

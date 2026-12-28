@@ -1,5 +1,5 @@
-// 测试用的假图片模块：批注、版本、原料、事件流、写回文件都是真插件的（一个临时登记的成品格式）；只有图片自己的那几条请求在这里答：
-// made、save-as、字体，和快照上的 problem、note；act、steps，采纳和恢复另记进撤销那一栈，在 image-steps.mjs。答的样子照接口说明，画面用的合成代码也是真的（lib/image/）。
+// 测试用的假图片模块：批注、版本、原料、事件流、写回文件、人的动作和撤销都是真插件的（一个临时登记的成品格式）；只有要起算图进程的那几条请求在这里答：
+// made、save-as 和字体。答的样子照接口说明，画面用的合成代码也是真的（lib/image/）。
 // 只认一种图：自己编的 PNG（picture()），用不着三个图片库。字默认画成一个个方块；要看真的字，给 `words`（测试台用浏览器画）。
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -9,13 +9,13 @@ import { promisify } from 'node:util';
 import { crc32, deflate as deflating, deflateSync } from 'node:zlib';
 import { BufferError } from '../../plugin/lib/errors.mjs';
 import { readMeta } from '../../plugin/lib/files.mjs';
+import { act, baseOf, ready } from '../../plugin/lib/image/acts.mjs';
 import { render } from '../../plugin/lib/image/core.mjs';
 import { LIMITS, isPath, layersOf, problemOf, scene } from '../../plugin/lib/image/doc.mjs';
-import { sayOf } from '../../plugin/lib/image/items.mjs';
+import { heldBy, itemsOf, putItem, sayOf } from '../../plugin/lib/image/items.mjs';
 import { fontHome } from '../../plugin/lib/image/type.mjs';
 import { imageKit } from '../../plugin/lib/proposal/kits/image.mjs';
 import { failure, json, readBody } from '../../plugin/lib/service.mjs';
-import { stepsAside } from './image-steps.mjs';
 import { decodePng } from '../../vendor/open-artifacts/packages/image-editor/src/png.ts';
 
 const deflate = promisify(deflating);
@@ -132,14 +132,12 @@ export function blocks(text, n) {
 
 /**
  * `state`：插件的状态目录；`buffer()`：真插件的缓冲层；`words(文字, n)` → { w, h, at, data, missing }：画字。
- * `aside`：换一份写坏的撤销。
  * 回答 { format（交给 registerFormat）, wrap(处理函数) → 包好的 files 服务, asked（来问过的）, once（下一次 `路由` 改答这个错误） }。
  */
-export function fakeImages({ state, buffer, words = blocks, aside = stepsAside }) {
+export function fakeImages({ state, buffer, words = blocks }) {
   const images = new Map(); // 原料编号 → 像素
   const made = new Map(); // 算出来的编号 → 字节
   const drawn = new Map(); // 画好的字
-  const touched = new Set(); // 改过的文件：第一次改之前要说的那句不再给
   const levels = new Map();
   const asked = [];
   const faults = [];
@@ -189,7 +187,7 @@ export function fakeImages({ state, buffer, words = blocks, aside = stepsAside }
       return { documents: new Map([
         ['canvas', { v: 1, w: bytes.readUInt32BE(16), h: bytes.readUInt32BE(20), src, kind, space }],
         ['layers/photo', { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: src }],
-      ]), context: undefined };
+      ]), context: undefined, ...(['heic', 'cmyk'].includes(kind) ? { viewOnly: { message: VIEW_ONLY, saveAs: true } } : kind === 'webp' ? { note: NOTE } : {}) };
     },
     serialize() {
       throw new Error('成品不走这条');
@@ -213,6 +211,7 @@ export function fakeImages({ state, buffer, words = blocks, aside = stepsAside }
     normalize: () => new Map(),
     versionForAgent: (documents) => ({ layers: Object.fromEntries(documents) }),
     compareForAgent: (before, after) => ({ before: Object.fromEntries(before), after: Object.fromEntries(after) }),
+    act, baseOf, ready, itemsOf, putItem, heldBy, sayOf,
     kit: imageKit,
     anchorFor(ids, documents) {
       const missing = ids.filter((id) => !documents.has(LAYER + id));
@@ -256,14 +255,6 @@ export function fakeImages({ state, buffer, words = blocks, aside = stepsAside }
     return { key: keep(await deflate(block.data)), as: 'rgba-deflate', w: block.w, h: block.h, at: block.at, missing: block.missing, ...(body.glow ? { glow: block.glow ?? [1, 3, 5].map((i) => Number.parseInt(body.glow.color.slice(i, i + 2), 16)) } : {}) };
   }
 
-  const steps = aside({
-    buffer, changed: (id) => touched.add(id), refuse: (documents) => viewOnly(documents) && VIEW_ONLY,
-    pictureOf: async (id, px) => {
-      const { w, h } = await imageOf(px, () => bytesOf(id, px));
-      return { px, of: [w, h] };
-    },
-  });
-  const viewOnly = (documents) => ['heic', 'cmyk'].includes(documents.get('canvas').kind);
   async function saveAs(id, documents) {
     const { checkout, path } = await readMeta(state, id);
     const image = await flat(documents, (key) => bytesOf(id, key));
@@ -279,23 +270,17 @@ export function fakeImages({ state, buffer, words = blocks, aside = stepsAside }
       const url = new URL(request.url);
       const [, files, id, action, rest] = url.pathname.split('/');
       if (files === 'fonts') return readFile(join(fontHome(), url.pathname.slice('/fonts/'.length))).then((bytes) => new Response(bytes), () => new Response('{}', { status: 404 }));
-      if (files === 'files' && request.method === 'POST' && (action === 'commit' || (action === 'history' && rest === 'restore'))) return steps.counted(real, id, request, more, action);
-      if (files !== 'files' || !['snapshot', 'act', 'steps', 'made', 'save-as', 'matter'].includes(action)) return real(request, more);
+      if (files !== 'files' || !['act', 'steps', 'made', 'save-as', 'matter'].includes(action)) return real(request, more);
       if (action === 'matter') return request.method === 'GET' && made.has(rest) ? new Response(made.get(rest)) : real(request, more);
       if (!(await readMeta(state, id).then(({ path }) => format.extensions.includes(extname(path).toLowerCase()), () => false))) return real(request, more);
       try {
-        const snapshot = await buffer().snapshot(id);
-        const documents = new Map(snapshot.documents.map(({ path, data }) => [path, data]));
-        if (action === 'snapshot') {
-          const { kind } = documents.get('canvas');
-          return json(viewOnly(documents) ? { ...snapshot, problem: { code: 'read_only', message: VIEW_ONLY, saveAs: true } } : { ...snapshot, ...(kind === 'webp' && !touched.has(id) ? { note: NOTE } : {}) });
-        }
-        const body = request.method === 'POST' ? await readBody(request) : null;
+        const own = action === 'made' || action === 'save-as';
+        const body = request.method === 'POST' ? await readBody(own ? request : request.clone()) : null;
         asked.push({ action, body });
         const bad = faults.findIndex((one) => one.action === action);
         if (bad >= 0) throw faults.splice(bad, 1)[0].error;
-        if (action === 'act') return json(await steps.act(id, body));
-        if (action === 'steps') return json(steps.of(id, url.searchParams.get('stack'), documents.get('canvas').src));
+        if (!own) return await real(request, more);
+        const documents = new Map((await buffer().snapshot(id)).documents.map(({ path, data }) => [path, data]));
         if (action === 'made') return json(await make(id, body, documents));
         return json(await saveAs(id, documents));
       } catch (error) {
