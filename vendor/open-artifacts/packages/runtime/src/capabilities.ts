@@ -1818,6 +1818,10 @@ export interface LayersCapability {
   made(ask: MadeAsk, options?: { signal?: AbortSignal }): Promise<MadeAnswer>;
   /** The bytes of a block {@link made} named. */
   bytes(key: string, options?: { signal?: AbortSignal }): Promise<Uint8Array>;
+  /** Everything done here has gone in and come round. */
+  caughtUp(): boolean;
+  /** Resolves `true` once {@link caughtUp}, `false` when it cannot come to that (only to be looked at, closed). */
+  settled(): Promise<boolean>;
   saveAs(): Promise<{ path: string; w: number; h: number }>;
   /** Hands over a picture's bytes; `key` goes into a layer's `px`. */
   upload(blob: Blob): Promise<{ key: string; size: number }>;

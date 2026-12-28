@@ -34,6 +34,9 @@ export function ahead(action, docs, { between, layersOf }) {
     const all = layersOf(docs);
     const at = action.after === undefined ? all.length - 1 : all.findIndex(({ id }) => id === action.after);
     const { fit, ...data } = action.data;
+    const photo = docs.get(`${LAYER}photo`);
+    // 人圈的一块圈的是原图，和模块填的一样。
+    if (data.area && photo) data.area = { ...data.area, about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: photo.px } }] };
     // 放进哪个框要照原图的比例算，由模块定；位置没有的先不画。
     return fit ? null : { [path]: { ...data, by: 'person', place: { in: null, ord: between(all[at].place.ord, all[at + 1]?.place.ord ?? null) } } };
   }
@@ -330,6 +333,18 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     bytes: (key, { signal } = {}) => bytesAt(`${base}/matter/${key}`, signal),
     upload,
     font: (path) => bytesAt(`files/fonts/${path}`),
+    caughtUp: () => queue.length === 0 && landed.size === 0,
+    settled: () => new Promise((done) => {
+      let off = () => {};
+      const look = () => {
+        const over = stopped || capability.readOnly() !== null;
+        if (!over && !capability.caughtUp()) return;
+        off();
+        done(!over);
+      };
+      off = capability.onChange(look);
+      look();
+    }),
     saveAs: () => ask(`${base}/save-as`, { session }),
     onChange(listener) {
       listeners.add(listener);
