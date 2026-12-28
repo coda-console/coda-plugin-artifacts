@@ -47,6 +47,8 @@ export const CHROME_CSS = `
 .ca-chrome.cc-touch { --cc-h: 44px; font-size: 15px; }
 .ca-chrome *, .ca-chrome *::before, .ca-chrome *::after { box-sizing: border-box; }
 .ca-chrome [hidden] { display: none !important; }
+/* 按下、松手的目标总是按钮自己：正按着的时候换掉里面的字（条数变了），松手照样算点了一下。 */
+.ca-chrome button > * { pointer-events: none; }
 .cc-probe { position: absolute; width: 0; height: 0; visibility: hidden; padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
 
 .cc-float { position: absolute; display: flex; align-items: center; width: max-content; background: var(--cc-raised); box-shadow: var(--cc-shadow); border-radius: 12px; pointer-events: auto; }
@@ -170,6 +172,8 @@ export const CHROME_CSS = `
 .cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 64px); }
 .cc-problem .cc-text { max-width: 30vw; overflow: hidden; text-overflow: ellipsis; }
 .cc-problem .cc-b { color: var(--cc-fg); padding: 0 6px; }
+/* 手机窄，两样都摆不下时名字先缩（全名在点开的那一层里），不挤出事的那句和「再试一次」。 */
+.cc-touch .cc-name:has(~ .cc-problem:not([hidden])) { flex-shrink: 1000; min-width: 60px; }
 .cc-problem .cc-b.cc-what { flex: 0 1 auto; min-width: 0; padding: 0; color: inherit; }
 /* 最窄的手机：四个字排不下，折成两行（一行放得下两个字）。 */
 @media (max-width: 350px) {

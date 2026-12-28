@@ -446,6 +446,7 @@ function createStarter({ host: hostOf, tell, clock, run }) {
     const offline = () => {
       if (starting !== mine) return;
       starting = null;
+      unsaid = true;
       tell(id, { key, how: "offline" });
       later(id, want, nth(RETRY_MS, want.tries++));
       failed();
@@ -453,7 +454,6 @@ function createStarter({ host: hostOf, tell, clock, run }) {
     const ask = async (host) => over ? null : host.start({ ...want.at(), run, turn: ++turn, key, watching: keys(), ...want.force ? { force: true } : {} }, () => over);
     say(ask, () => {
       over = true;
-      if (starting === mine) unsaid = true;
       offline();
     }).then((answer) => {
       if (over) {
@@ -531,10 +531,10 @@ function createStarter({ host: hostOf, tell, clock, run }) {
     if (wait !== void 0) later(id, want, wait);
   }
   return {
-    want(id, key, at) {
+    want(id, key, at, force = false) {
       if (ended) return;
       gone(id);
-      const want = { key, at, force: false, held: false, tries: 0, changed: 0, empty: 0, late: false };
+      const want = { key, at, force, held: false, tries: 0, changed: 0, empty: 0, late: false };
       wants.set(id, want);
       hostOf().catch(() => null).then((host) => {
         if (ended || wants.get(id) !== want) return;

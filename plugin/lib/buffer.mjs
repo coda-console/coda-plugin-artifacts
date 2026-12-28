@@ -1865,6 +1865,11 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       const one = await loaded.get(id)?.catch(() => null);
       return one && one.version !== null ? (one.logSince ?? EMPTY_LOG_SINCE) : null;
     }),
+    /** 给只读卡面取已经载入的文字，不载入、不续命、不进队列。 */
+    peek: live(async (id) => {
+      const one = await loaded.get(id)?.catch(() => null);
+      return one?.format.serialize?.(one.documents, one.context) ?? null;
+    }),
     /** 会话 `session` 给的方案被采纳的回执，按先后。 */
     adoptions: live(async (id, session) => {
       const one = await board(id);

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。框、替身、起跑、心跳、键盘那一套搬进 editor-kit 的 frame/，这里只留白板的事。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。选中了才归它用、键盘还给白板、按钮不归白板这几样给文件大卡共用。框、替身、起跑、心跳、键盘那一套搬进 editor-kit 的 frame/，这里只留白板的事。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The view of an HTML embed: a small tab with the page's title above a
  * card that runs the HTML in the client's isolated frame (`PageFrame` of
@@ -34,7 +34,7 @@ import { rotationStyle, type ViewStyle } from './style.ts';
 import { TextEditor, useEditing, writeElementText } from './TextEditor.tsx';
 
 /** Whether an embed takes pointer events: selected alone, with the select tool. */
-function useIsLive(id: HtmlElement['id']): boolean {
+export function useIsLive(id: HtmlElement['id']): boolean {
   const alone = useSelection((state) => state.ids.length === 1 && state.ids[0] === id);
   const selecting = useTool((state) => effectiveTool(state) === 'select' && !state.commentMode);
   return alone && selecting;
@@ -46,7 +46,7 @@ const selectedAlone = (id: HtmlElement['id']): boolean => {
 };
 
 /** What an embed is to the board's keyboard. */
-const keyboardOf = (id: HtmlElement['id']): KeyboardHost => ({
+export const keyboardOf = (id: HtmlElement['id']): KeyboardHost => ({
   live() {
     const tool = useTool.getState();
     return selectedAlone(id) && effectiveTool(tool) === 'select' && !tool.commentMode;
@@ -58,8 +58,8 @@ const keyboardOf = (id: HtmlElement['id']): KeyboardHost => ({
   register: (use) => registerEmbedFrame(id, use),
 });
 
-/** Presses on the card's own buttons are not the board's. */
-const BUTTON = {
+/** Presses on a card's own buttons are not the board's. */
+export const BUTTON = {
   'data-no-pan': '',
   onPointerDown: (event: { stopPropagation(): void }) => event.stopPropagation(),
   onDoubleClick: (event: { stopPropagation(): void }) => event.stopPropagation(),

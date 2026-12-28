@@ -96,6 +96,7 @@ export { DRAWING_STYLES } from './${CORE}/schema.ts';
 export { arrowBoundsBox, elementBounds } from './${CORE}/geometry.ts';
 export { indexElementsById } from './${CORE}/arrows/layout.ts';
 export { OUTSIDE_CLAIM_JOIN_PX, claimItemsBounds, claimRectGap, unionClaimBoxes } from './${CORE}/claims.ts';
+export { fragmentLine, fragmentSlug, headingIds } from './packages/protocol/src/link-target.ts';
 `);
 
 const banner = `// 由 scripts/build-board-core.mjs 从 vendor/open-artifacts/ 打包，不要手改。源码起点是 Open Artifacts 0.26.3（提交 ${SOURCE_COMMIT}），

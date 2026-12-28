@@ -6,12 +6,12 @@
 import type {
   Act, Assistant, BarItem, Block, BlockId, Bottom, Chrome, ChromeState, Groups, Layout, MountChrome, Near, Opener, PhoneMode, Rect, Review, Rows, Selection, Versions, Watched,
 } from './index.ts';
-import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawn, type ItemHost } from './items.ts';
+import { attr, button, drawRows, dropItems, el, emptyDrawn, face, itemView, type Drawable, type Drawn, type ItemHost } from './items.ts';
 import {
   BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
-import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
+import { initialState, onAdd, step, type RuleEvent, type RuleState } from './state.ts';
 import { baseline, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
@@ -24,7 +24,7 @@ const TAP_MS = 350;
 /** 左下的撤销留多久。 */
 const UNDO_MS = 4000;
 const HINT_MS = 2000;
-const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注' };
+const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注', layers: '图层' };
 const TUCK_KEYS = '⌘\\';
 /** 点在这些上面不算点空白。 */
 const INTERACTIVE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"], [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep], [data-ca-own]';
@@ -212,15 +212,18 @@ export const mountChrome: MountChrome = (options) => {
       item.run();
     },
     open(item: Opener, from: HTMLElement) {
-      // 层里的按钮不会再开一层（类型上就写不出），这里只会是底边和贴着选中的那一条。
+      // 层里点出来的（`again`）：换成它那一层，还摆在原来那颗按钮上。
+      const inside = layer.contains(from);
+      const add = inside && state.layer === 'add';
       const open = items.isOpen(item, from);
       if (item.toggleOff || (open && !(item.press && item.on === false))) {
         apply({ type: 'drop-layer' });
         (item.toggleOff ?? item.dismiss)?.();
         return;
       }
-      anchor = { button: from, from: pop.contains(from) ? 'pop' : 'bar', away: item.away };
-      apply({ type: 'layer', layer: { tool: item.id } });
+      if (add) anchor = { button: plus, from: 'bar' };
+      else if (!inside || !anchor) anchor = { button: from, from: pop.contains(from) ? 'pop' : 'bar', away: item.away };
+      apply({ type: 'layer', layer: add ? { tool: item.id, add } : { tool: item.id } });
       item.press?.();
       render();
     },
@@ -299,8 +302,9 @@ export const mountChrome: MountChrome = (options) => {
 
   function openBlock(id: BlockId, toggle = false): void {
     if (!blocks.has(id)) return;
-    if (review) review.leave();
-    if (!review) apply({ type: toggle ? 'toggle' : 'open', block: id });
+    const old = blocks.get(id)!.old === true;
+    if (review && !old) review.leave();
+    if (!review || old) apply({ type: toggle ? 'toggle' : 'open', block: id });
   }
 
   const corner = (id: BlockId): HTMLButtonElement => {
@@ -486,19 +490,20 @@ export const mountChrome: MountChrome = (options) => {
     if (mode === 'plus') {
       const b = bottom!.phone;
       const opens = b === 'add' || b === 'more';
+      const added = onAdd(state.layer);
       const item: Act = opens
-        ? act('add', state.layer === 'add' ? '关闭' : b === 'add' ? '加东西' : '更多', () => {
-          apply(state.layer === 'add' ? { type: 'drop-layer' } : { type: 'layer', layer: 'add' });
-        }, { icon: state.layer === 'add' ? { svg: '<path d="M6 6l12 12M18 6L6 18"/>' } : b === 'add' ? { svg: '<path d="M12 4.5v15M4.5 12h15"/>' } : 'more' })
+        ? act('add', added ? '关闭' : b === 'add' ? '加东西' : '更多', () => {
+          apply(onAdd(state.layer) ? { type: 'drop-layer' } : { type: 'layer', layer: 'add' });
+        }, { icon: added ? { svg: '<path d="M6 6l12 12M18 6L6 18"/>' } : b === 'add' ? { svg: '<path d="M12 4.5v15M4.5 12h15"/>' } : 'more' })
         : b;
       drawRows(items, plus, plusDrawn, [[item]]);
       if (opens) {
         const node = plus.querySelector('button')!;
         node.setAttribute('data-opens', 'add');
-        node.setAttribute('aria-expanded', String(state.layer === 'add'));
+        node.setAttribute('aria-expanded', String(added));
       }
       // ＋ 那一层开着时那颗自己就是收层的叉，不再并排摆一个「收起」。
-      if (state.layer === 'add') tuckEnd.remove();
+      if (added) tuckEnd.remove();
       else if (plus.lastElementChild !== tuckEnd) plus.append(tuckEnd);
     } else if (plusDrawn.signature) clear(plus, plusDrawn);
   }
@@ -877,26 +882,27 @@ export const mountChrome: MountChrome = (options) => {
 
   // ---- 层 ----
   /** 收进一颗按钮的层里，或铺进 ＋ 里：摆不成按钮的开层按钮照它的 `press`、`unroll` 办。 */
-  function unfold(item: BarItem): { acts: (Act | BarItem)[]; rows: Rows } {
+  function unfold(item: BarItem): { acts: (Act | Opener)[]; rows: Rows } {
     if (item.kind === 'act') return { acts: [item], rows: [] };
     if (item.kind === 'choice') return { acts: [], rows: [[item]] };
     if (item.unroll) return { acts: [], rows: item.rows() };
+    if (item.again) return { acts: [item], rows: [] };
     if (!item.press) return { acts: [], rows: [] };
     const icon = typeof item.icon === 'object' && 'swatch' in item.icon ? undefined : item.icon;
     return { acts: [act(item.id, item.label, () => item.press?.(), { icon, on: item.on, goto: true })], rows: [] };
   }
-  function flatten(list: readonly BarItem[]): Rows {
-    const acts: Act[] = [];
-    const rows: Rows = [];
+  function flatten(list: readonly BarItem[]): Drawable[][] {
+    const acts: Drawable[] = [];
+    const rows: Drawable[][] = [];
     for (const item of list) {
       const out = unfold(item);
-      acts.push(...(out.acts as Act[]));
+      acts.push(...out.acts);
       rows.push(...out.rows);
     }
     return acts.length ? [acts, ...rows] : rows;
   }
 
-  function toolRows(id: string): Rows | null {
+  function toolRows(id: string): Drawable[][] | null {
     const groups = anchor?.from === 'pop' ? selection?.tools : barMode() === 'phone' ? phone?.groups : bottom?.groups;
     const all = groups?.flat() ?? [];
     const opener = all.find((i): i is BarItem & Opener => i.kind === 'open' && i.id === id);
@@ -1023,7 +1029,7 @@ export const mountChrome: MountChrome = (options) => {
       drawNameLayer();
       return;
     }
-    let rows: Rows | null = null;
+    let rows: Drawable[][] | null = null;
     let tile = false;
     if (typeof open === 'object') rows = toolRows(open.tool);
     else if (open === 'menu') rows = menu?.rows() ?? null;
@@ -1057,7 +1063,7 @@ export const mountChrome: MountChrome = (options) => {
 
   function placeSelection(): void {
     const s = selection;
-    const hide = !s || state.layer === 'near' || state.layer === 'menu' || state.layer === 'add';
+    const hide = !s || state.layer === 'near' || state.layer === 'menu' || onAdd(state.layer);
     const rect = hide ? null : s.rect();
     if (!s || !rect) {
       pop.hidden = true;
@@ -1102,7 +1108,7 @@ export const mountChrome: MountChrome = (options) => {
       else if (state.layer === 'name') {
         const host = rectOf(tl);
         at = { ...placeLayer({ from: host, host, size, view: view(), top: topStrip() }), x: host.x };
-      } else if (state.layer === 'add') {
+      } else if (onAdd(state.layer)) {
         const host = rectOf(plus.hidden ? bar : plus);
         at = placeLayer({ from: host, host, size, view: view(), top: topStrip() });
         at.x = Math.max(EDGE, host.x + host.w - size.width);
@@ -1128,7 +1134,7 @@ export const mountChrome: MountChrome = (options) => {
   function drawUndo(): void {
     const all = bottom?.groups.flat() ?? [];
     const pair = ['undo', 'redo'].map((id) => all.find((i): i is BarItem & Act => i.kind === 'act' && i.id === id && !i.disabled)).filter((i) => i !== undefined);
-    const visible = touch && now() < undoUntil && pair.length > 0 && !review && !phone && layout.dock !== 'bottom' && state.layer !== 'add';
+    const visible = touch && now() < undoUntil && pair.length > 0 && !review && !phone && layout.dock !== 'bottom' && !onAdd(state.layer);
     undo.hidden = !visible;
     if (!visible) return;
     drawRows(items, undo, undoDrawn, [pair.map((a) => ({ ...a, text: true }))]);
@@ -1438,7 +1444,8 @@ export const mountChrome: MountChrome = (options) => {
     review(next) {
       review = next;
       tucking = tuckStep(tucking, { type: 'old', on: next !== null });
-      if (!apply({ type: 'review', on: next !== null })) render();
+      const keep = state.block !== null && blocks.get(state.block)?.old ? state.block : undefined;
+      if (!apply({ type: 'review', on: next !== null, ...(keep ? { keep } : {}) })) render();
     },
     selection(next) {
       selection = next;
@@ -1507,7 +1514,7 @@ export const mountChrome: MountChrome = (options) => {
       const show = (on: boolean): void => { hint.hidden = !on; placeHint(); placeToasts(); };
       if (run) node.addEventListener('click', () => { show(false); run(); });
       hint.replaceChildren(node);
-      show(true);
+      show(text !== '');
       win.clearTimeout(timers.hint);
       timers.hint = win.setTimeout(() => { show(false); }, HINT_MS);
     },

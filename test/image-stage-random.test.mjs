@@ -1,0 +1,51 @@
+// 图片页面的随机测试：人的八样和助手的改动混着做，每一步补出来的画面等于整张重算，一路撤到头和刚打开的逐点一样。走法在 support/image-desk.mjs。
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+import { rounds } from './support/image-desk.mjs';
+import { tempDir } from './support/mock-coda.mjs';
+
+const SEEDS = Number(process.env.IMAGE_SEEDS ?? 3);
+const FROM = Number(process.env.IMAGE_FROM ?? 1);
+for (const [agent, title] of [[null, '只有人：每一步补几格等于整张重算；撤到头，图层和画面都和刚打开的一样'], ['own', '混着助手的：人一路撤到头，剩下的只有助手的那几层；助手的也拿掉就是刚打开的'], ['any', '助手连人加的也改：画面始终等于整张重算']]) {
+  test(title, async (t) => {
+    for (let seed = FROM; seed < FROM + SEEDS; seed += 1) await rounds(t, { seed, agent });
+  });
+}
+
+/** 换掉几个字的一份：相对的引用照原来的地方找。 */
+async function spoilt(file, from, to) {
+  const at = new URL(file, import.meta.url);
+  const code = await readFile(at, 'utf8');
+  assert.equal(code.split(from).length, 2, `${file} 里要正好有一处「${from}」`);
+  const path = join(await tempDir(), file.split('/').pop());
+  await writeFile(path, code.replace(from, () => to).replace(/(from ')(\.[^']+)(')/g, (_, a, link, z) => a + new URL(link, at).href + z));
+  return import(pathToFileURL(path).href);
+}
+const SRC = '../vendor/open-artifacts/packages/image-editor/src';
+const stage = async (from, to) => ({ stage: (await spoilt(`${SRC}/stage.ts`, from, to)).createStage });
+const desk = async (from, to) => ({ desk: (await spoilt(`${SRC}/desk.ts`, from, to)).createDesk });
+const fake = async (from, to) => ({ fake: (await spoilt('./support/image-fake.mjs', from, to)).fakeImages });
+const BROKEN = {
+  '换了先后不重画': () => stage('look !== right[i]?.look', 'false'),
+  '拿走的那块不重画': () => stage('...before.filter(({ look }) => !now.has(look)), ...after', '...after'),
+  '光晕伸出去的不重画': () => stage('part.box = [left - more', 'if (more < 0) part.box = [left - more'),
+  '松手以后粗的不补': () => stage('(cell.rough && !held)', 'false'),
+  '手上不要了的还盖着': () => desk('const from = [old ?? layers.docs(), effect, trial, peeking];', 'if (last && !trial && last.from[2]) return last.out;\n    const from = [old ?? layers.docs(), effect, trial, peeking];'),
+  '拖角只交了大小': () => desk("{ do: 'set', layer: was.id, set });", "{ do: 'set', layer: was.id, set: Object.fromEntries(Object.entries(set).slice(1)) });"),
+  '撤只退头一项': () => fake('for (const { path, item, was, now } of items) {', 'for (const { path, item, was, now } of items.slice(0, 1)) {'),
+};
+for (const [name, make] of Object.entries(BROKEN)) {
+  test(`写坏的一份会红：${name}`, async (t) => {
+    const made = await make();
+    for (let seed = 1; seed <= 12; seed += 1) {
+      const error = await rounds(t, { seed, steps: 16, made }).then(() => null, (one) => one);
+      if (!error) continue;
+      assert.match(error.message, /补出来的和整张算的|撤到头|放下再画的|松手以后/, error.stack);
+      return;
+    }
+    assert.fail('十二个种子都没看出来');
+  });
+}

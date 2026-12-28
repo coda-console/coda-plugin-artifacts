@@ -183,7 +183,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 ### `GET /files/<编号>/events?since=<序号>&epoch=<纪元>&view=<画面>`
 
-`view` 可以不带：它只说这条流是哪个画面的，给焦点用（第 16 节）。
+`view` 可以不带：它只说这条流是哪个画面的，给焦点（第 16 节）、参数页和白板文件卡用。
 
 事件流：`application/x-ndjson`，一行一个 JSON 对象。**事件流永远不带快照**，快照只经 `GET /snapshot` 取。
 
@@ -212,6 +212,25 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `deliveries` | `epoch, seq, rev` | 这个文件的投递记录多了一行（第 10 节），`rev` 是记完后 `deliveries.jsonl` 的长度。视图收到后重新取送达状态 |
 | `saved` | `epoch, seq, hash` | 内存与文件一致了：写回成功，或外部改动合并后没有留下没写回的改动（外部改动盖过了所有没写回的修改也算）。`hash` 是文件内容的 sha256。外壳据此显示「已保存」：这一条之前的改动都已在文件里 |
 | `ping` | `at`（只有连上时的第一条带） | 连上时的第一条；心跳，每 10 秒一条（服务的流 120 秒没有字节就会被平台断开）。每轮非 ping 的事件之后也紧跟一条，作冲刷块（另排 `setTimeout(0)`）。Mac 上流里一次大的写出，末尾一段要等这条流后面另有一次写出才交给页面：冲刷块让大的实时改动不必等心跳，但真机上它时灵时不灵，没起作用时由心跳放出，所以最多晚到约 10 秒（[issue 草稿 7](coda-issues/7-mac-stream-large-write-tail-held.md)） |
+
+白板文件卡另收 `{ "type": "face", "paths": ["docs/plan.md"] }`。只给要过这些路径的 `view`，路径是请求时的写法，没有 `seq`、`epoch`，断线期间不补发。页面每次连上都带 `have` 重新核对卡面。
+
+### `POST /files/<白板编号>/face`
+
+请求 `{ session, view, path, at?, width, height, dark, have? }`。`path` 是页面解过编码、从白板所在目录拼好的路径。上传目录里的白板要给绝对路径，只认它登记的那个上传目录，不收 `from`。`at` 是原样的片段，`have` 是已有卡面的 `rev`。尺寸是正整数像素，长边为 256、512、1024 或 2048，自己画的格式不看尺寸和深浅。
+
+| `kind` | 其余字段 |
+| --- | --- |
+| `drawn` | `rev, format, name, cut, data, run?`。文档的 `data` 是 `{ text }`，最多 8000 字；白板给 `boardThumb` 的几何（空白给 `{ blank: true }`）；网页给 `{ html }`（超过 256 KiB 时为 null）和 `run: { key, ticket }` |
+| `pixels` | `rev, format, name, cut, ticket, width, height`。本版只有格式适配器的接口和测试，像素和取图地址留到图片那一步 |
+| `same` | `rev, run?, ticket?`。手里的 `have` 相同，照样给网页或像素的票 |
+| `none` | `problem: { code, message }`，在大卡上给人看 |
+
+`name` 是解开链接后文件的对外路径。`rev` 只用于比较，是读到的那段内容的 SHA-256；像素加上档位，深色单独画时再加 `-dark`。未打开的无片段文档只读开头 64 KiB，其余整读，文档带片段限 2 MiB、白板限 4 MiB、网页限 8 MiB。打开了的文件用缓冲层只读的 `peek`。取卡面不会登记文件、建文件的状态目录、记版本或改文件。
+
+页面这边是白板才有的 `faces` 能力（`view/host/capabilities/faces.mjs`，类型是 `runtime` 里的 `FacesCapability`）：`sees(path)` 照格式说明的 `face` 答看不看得到里面，`ask` 发上面这个请求，`onStale` 说哪几份旧了，`boardPicture(data)` 画白板的缩略图（和首页同一份画法）。
+
+卡面读不到是 HTTP 200 的 `none`。请求本身的错误见第 4 节。模块对已提交的内存改动当场通知，对磁盘每 10 秒核对一次，只在有页面连着时核对。
 
 ### 传输测试：`transport` 服务
 
@@ -268,6 +287,8 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `unwritable` | — | 是 | 要写回的内容超过了这个格式能读回的上限（外部改动和没写回的改动合起来超了）：暂停写回，原文件不动，删短后自己写回 |
 
 `invalid`、`conflict`、`not_found` 与 OA 的 `ArtifactErrorCode` 同名，视图可以直接转成编辑器认识的 `ArtifactError`；别的码转成哪个由视图的各个能力（`view/host/capabilities/`）按自己的用途定。
+
+取卡面时，请求不合法是 `invalid`，白板没有是 `not_found`，工作目录未就绪是 `no_workspace`，模块在关是 `unavailable`。目标文件的问题放在 200 的 `problem` 里，码只用 `not_found`、`outside_workspace`、`read_failed`、`bad_file`、`too_large`、`not_board`。
 
 ## 5. 操作记录
 
@@ -574,7 +595,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
-| `POST /frames/start` | `{ file, card?, version?, run, turn, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页（不带 `card` 是整个文件），手里那份的指纹是 `key`（看旧版本时带 `version`）；`turn` 是这一页说到第几句，`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问；`{ go: false, late: true }` 这一句晚到了，后面的已经记下，什么也没动 |
+| `POST /frames/start` | `{ file, card?, face?, version?, run, turn, key, watching?, force? }`：页面 `run` 要跑文件 `file` 里元素 `card` 的网页（不带 `card` 是整个文件），手里那份的指纹是 `key`（看旧版本时带 `version`）；`turn` 是这一页说到第几句，`watching` 是它还在观察的几张，`force` 是人点了「仍要运行」 | `{ go: true, path }` 可以跑，`path` 是下面那条 GET 的地址；`{ go: false, changed: true }` 和文件里的不一样，等一等再问，不记也不算卡住；`{ go: false }` 上次没跑完；`{ go: false, wait }` 别的页正在起跑它，过 `wait` 毫秒再问；`{ go: false, late: true }` 这一句晚到了，后面的已经记下，什么也没动 |
 | `POST /frames/watch` | `{ run, turn, watching }`：现在在观察哪几张，空的就是划掉 | `{}`，晚到了也是，不写 |
 | `POST /frames/pulse` | `{ run }`：观察期间每 0.7 秒报一声到，只记在内存里 | `{}` |
 | `GET /frames/hold/<run>` | 起跑到稳定之间一直挂着 | 一直不结束的流。断开时 2 秒内报过到的算好好关掉，划掉；没有的算卡死 |
@@ -599,6 +620,14 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 - 框又响一次 `load` 不等于网页走了：WebKit 里滚到 `#…`、跳走被客户端拦下都会响。先经口子问一声，5 秒里没人答才当它走了、停掉。
 - 网页载入完又用 `document.open`、`document.write` 重写自己，浏览器会清掉引导脚本挂的监听（键盘、链接、表单、没加载到的上报、状态的通知、垫底色），它当场挂回来。补的 doctype 和去掉边距的那句样式不再补：重写成什么样照网页自己写的。
 - 已知限制：载入几秒后才卡死的，分不清是哪一张，同时在观察的几张下次都先不跑；载入约 5 秒以后才卡死的拦不住。观察期间连接自己断了、页面又没说一声就关掉，会多拦一次。
+
+### 文件卡里的网页
+
+`POST /frames/start` 带取卡面给的 `face: ticket` 和 `key`，此时 `file` 是白板编号，省略 `card` 和 `version`。指纹用被指向的文件编号和全文算 `wholeKey`，与整页打开共用起跑记录。票失效或内容已变就答 `{ go: false, changed: true }`，不记账。内容对不上会给用这张票的 `view` 推 `face` 事件。
+
+起跑给 `files/<白板编号>/faces/<票>/index.html`，框 GET 时再核对票和全文的指纹，给原文包上 `withBoot`。同一票下面的相对地址经 `readBeside` 给，重新核对票、根和所在文件夹；上传目录最上层的网页不给旁边的文件。不给时统一回 404 `{ "error": { "code": "not_found", "message": "没有这张卡面" } }`。
+
+票是 24 个随机字节的 base64url，只存内存。同一 `view`、文件和指纹（像素用 `rev`）重取用原票。这个 `view` 的流全断开满 60 秒，或第一次取卡面后 60 秒内一直没连过，就清掉票和订阅。每个 `view` 最多留 64 张像素票，按最近使用保留。
 
 ### 整页打开的网页
 

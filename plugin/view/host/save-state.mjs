@@ -71,7 +71,7 @@ export function saveState() {
   const reasons = new Map(); // 路径 → 模块拒收时说的原因，只用来写提示；有没有、几处看 parked
   let connected = true;
   const learn = (event) => {
-    if (inTime(event)) problem = event.problem;
+    if (inTime(event)) problem = event.problem?.code === 'read_only' ? null : event.problem; // 只能看不是没存上，由编辑器说
   };
   const take = (event) => {
     switch (event.type) {

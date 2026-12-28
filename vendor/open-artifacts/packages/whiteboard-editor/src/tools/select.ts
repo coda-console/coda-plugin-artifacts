@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处是平移，按住 ⇧ 拖才框选；⌘ 框出一片以后是「说一句」；长按已经选中的几样里的一样，几样都还选着。去掉点视频播放后忽略下一击。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处是平移，按住 ⇧ 拖才框选；⌘ 框出一片以后是「说一句」；长按已经选中的几样里的一样，几样都还选着。去掉点视频播放后忽略下一击。大链接卡双击先问卡片自己接不接。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
@@ -47,7 +47,7 @@ import type { Point, Rect } from '../lib/camera.ts';
 import { announce, duplicatedMessage, movedMessage, selectionCountMessage } from '../services/announce.ts';
 import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } from '../services/actions.ts';
 import { blankTapped, cornersAway } from '../services/blank-tap.ts';
-import { cancelPendingLinkOpen, clickBoardLink, openLink } from '../services/link-card.ts';
+import { cancelPendingLinkOpen, clickBoardLink, openCard } from '../services/link-card.ts';
 import { enterLayerAt, pressWhilePicked } from '../services/drawing-layers.ts';
 import { hintBoxSelect, knowsBoxSelect } from '../services/pan-hint.ts';
 import { shownMeasures } from '../state/measures.ts';
@@ -146,7 +146,7 @@ export function openElement(element: BoardElement, node: Element | null, at?: { 
     }
   }
   if (element.type === 'link') {
-    if (typeof window !== 'undefined') openLink(element.href);
+    if (typeof window !== 'undefined') openCard(element);
     return true;
   }
   if (!canEditBoard() || isElementLocked(element)) return false;

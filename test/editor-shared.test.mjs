@@ -3,16 +3,16 @@
 // 构建脚本把一套产物换进来的那一步：要么全换、要么一个都不换。
 import assert from 'node:assert/strict';
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises';
-import { join, normalize } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import test from 'node:test';
 import { licenseName, swap } from '../scripts/build-editor.mjs';
 import { PLUGIN, tempDir } from './support/mock-coda.mjs';
 
 const VIEW = join(PLUGIN, 'view');
-const EDITORS = ['editor', 'editor-markdown', 'editor-html', 'editor-tune'];
+const EDITORS = ['editor', 'editor-markdown', 'editor-html', 'editor-tune', 'editor-image'];
 const list = async (dir) => (await readdir(dir)).sort();
 
-test('四个编辑器的样式都指着共用的七个字体，一个不多一个不少；自己的目录里没有字体', async () => {
+test('五个编辑器的样式都指着共用的七个字体，一个不多一个不少；自己的目录里没有字体', async () => {
   const fonts = (await list(join(VIEW, 'fonts'))).map((name) => `fonts/${name}`);
   assert.equal(fonts.length, 7);
   for (const editor of EDITORS) {
@@ -26,7 +26,7 @@ test('四个编辑器的样式都指着共用的七个字体，一个不多一�
   }
 });
 
-test('四个编辑器都用到的代码只有 shared/ 里一份：入口页预先载入的就是入口静态引的那几块，没有没人引的', async () => {
+test('五个编辑器都用到的代码只有 shared/ 里一份：入口页预先载入的就是入口静态引的那几块，没有没人引的', async () => {
   const chunks = (await list(join(VIEW, 'shared'))).filter((name) => name.endsWith('.js'));
   const importsOf = async (file) => [...(await readFile(join(VIEW, file), 'utf8')).matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[^"';()]*?from\s*)?["'](\.[^"']+)["']/g)].map(([, to]) => normalize(join(file, '..', to)));
   const used = new Set();
@@ -41,7 +41,21 @@ test('四个编辑器都用到的代码只有 shared/ 里一份：入口页预�
     assert.deepEqual([...ahead].sort(), [...needs].sort(), editor);
     for (const one of needs) used.add(one);
   }
-  assert.deepEqual([...used].sort(), chunks.map((name) => `shared/${name}`));
+  // 用到才取的那几块（白板大卡里画文档的）：从上面这些里面 import() 过去的，它们自己引的也得在。
+  const later = new Set();
+  const follow = async (file) => {
+    for (const [, to] of (await readFile(join(VIEW, file), 'utf8')).matchAll(/\bimport\(["'`](\.[^"'`]+)["'`]\)/g)) {
+      const one = normalize(join(dirname(file), to));
+      if (used.has(one) || later.has(one)) continue;
+      later.add(one);
+      for (const need of await importsOf(one)) assert.ok(used.has(need), `${one} 引的 ${need} 编辑器自己也要用，不多取`);
+      await follow(one);
+    }
+  };
+  for (const one of [...used]) await follow(one);
+  for (const editor of EDITORS) for (const name of (await list(join(VIEW, editor, 'assets'))).filter((name) => name.endsWith('.js'))) await follow(join(editor, 'assets', name));
+  assert.deepEqual([...later].map((name) => name.replace(/-[\w-]{8}\.js$/, '')), ['shared/markdown']);
+  assert.deepEqual([...used, ...later].sort(), chunks.map((name) => `shared/${name}`));
 });
 
 test('许可清单整个插件一份：指着的原文都在，文件名对得上内容，没有没人列的；每个包写着进了哪几个目录', async () => {
@@ -60,7 +74,7 @@ test('许可清单整个插件一份：指着的原文都在，文件名对得�
     places.set(pack, dirs);
   }
   assert.deepEqual(files, [...used].sort());
-  assert.deepEqual(['react', 'markdown-it', '@fontsource-variable/inter', '@openartifactsai/wasm-wb-geom'].map((name) => places.get(name)), [['shared'], ['editor-markdown'], ['fonts'], ['editor']]);
+  assert.deepEqual(['react', 'markdown-it', '@fontsource-variable/inter', '@openartifactsai/wasm-wb-geom'].map((name) => places.get(name)), [['shared'], ['shared'], ['fonts'], ['editor']]);
   assert.deepEqual(places.get('tailwindcss'), [...EDITORS, 'shared'], '样式都是它出的');
   for (const editor of EDITORS) assert.deepEqual((await list(join(VIEW, editor))).filter((name) => name === 'licenses'), [], editor);
   for (const name of ['LICENSE', 'NOTICE', 'CHANGES.md']) await readFile(join(PLUGIN, 'lib', 'oa', name)); // 编辑器的说明和许可注释指着这三份

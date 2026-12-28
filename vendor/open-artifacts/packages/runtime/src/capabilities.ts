@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -1078,6 +1078,52 @@ export interface LinksCapability {
   onArrival?(listener: (fragment: string) => void): () => void;
 }
 
+/** Which look of a file is asked for. `path`: as resolved from the open file's folder; `at`: the `#…` of the link, as written. */
+export interface FaceAsk {
+  path: string;
+  at?: string;
+  /** Screen pixels; the longer side is 256, 512, 1024 or 2048. Only formats that hand over pixels go by it, and by `dark`. */
+  width: number;
+  height: number;
+  dark: boolean;
+  /** The `rev` of the look at hand: the same one is not sent again. */
+  have?: string;
+  signal: AbortSignal;
+}
+
+/** Leave to run a file: `key` tells its contents, `ticket` is what running it is asked with. */
+export interface FaceRun {
+  key: string;
+  ticket: string;
+}
+
+interface FaceKnown {
+  rev: string;
+  format: string;
+  name: string;
+  /** There is more in the file than this. */
+  cut: boolean;
+}
+
+/** How a file looks. `none`: it cannot be seen, and why, said to the person. */
+export type Face =
+  | (FaceKnown & { kind: 'drawn'; data: unknown; run?: FaceRun })
+  | (FaceKnown & { kind: 'pixels'; url: string; width: number; height: number })
+  | { kind: 'same'; rev: string; run?: FaceRun; url?: string }
+  | { kind: 'none'; problem: { code: string; message: string } };
+
+/** How the files beside the open one look, without opening them. */
+export interface FacesCapability {
+  /** Whether files called this can be looked into (by extension). */
+  sees(path: string): boolean;
+  /** Rejects with a `code`: `unavailable`, `no_workspace` pass; `not_found` is that nobody answers this here. */
+  ask(ask: FaceAsk): Promise<Face>;
+  /** Told that looks got old: the paths as they were asked for, or `null` for all of them. Returns a function that stops. */
+  onStale(run: (paths: readonly string[] | null) => void): () => void;
+  /** The small picture of a whiteboard, from the `data` of its look: the one the list of files draws. */
+  boardPicture(data: unknown): Element;
+}
+
 /** One of the places the agent points at, in the shape of a comment thread's own fields. */
 export interface PointedSpot {
   anchor: string;
@@ -1644,6 +1690,157 @@ export interface ParamsCapability {
   words: Record<string, string>;
 }
 
+/* Coda Artifacts: a picture kept as layers (docs/module-api.md, sections 21 and 22). Coordinates are the upright picture's pixels, whole numbers. */
+
+/** The picture's own paper: its size, what the file was when it came in, and whose colours its numbers are. */
+export interface PictureCanvas {
+  v: 1;
+  w: number;
+  h: number;
+  /** The original file's content, by its number. */
+  src: string;
+  kind: 'jpeg' | 'png' | 'webp' | 'cmyk' | 'heic';
+  space: 'srgb' | 'p3' | 'other';
+}
+
+/** An area somebody drew round, in the picture's coordinates. */
+export interface PictureArea {
+  type: 'polygon';
+  points: [number, number][];
+  feather?: number;
+  about?: { layer: string; was: number[]; saw: Record<string, unknown> }[];
+}
+
+/** One layer, bottom to top by `place.ord`. `photo` is the original and always lowest. */
+export interface PictureLayer {
+  kind: 'photo' | 'picture' | 'text' | 'adjust';
+  name: string;
+  by: 'file' | 'agent' | 'person';
+  place: { in: null; ord: string };
+  hidden?: true;
+  locked?: true;
+  opacity?: number;
+  blend?: string;
+  /** `photo`, `picture`: the pixels' number. */
+  px?: string;
+  /** `picture`: how large they are; how large it is drawn. */
+  of?: [number, number];
+  size?: [number, number];
+  /** `picture`: its top left; `text`: where the first line starts, by `align`. */
+  at?: [number, number];
+  text?: { t: string; size: number; weight: number; color: string; align: 'left' | 'center' | 'right'; line: number };
+  glow?: { color: string; blur: number; opacity: number; dx: number; dy: number };
+  adjust?: { type: string } & Record<string, unknown>;
+  area?: PictureArea;
+}
+
+/** `canvas` and `layers/<id>`. */
+export type PictureDocs = ReadonlyMap<string, PictureCanvas | PictureLayer>;
+
+/** What a person does to the layers. Each is one step to undo. */
+export type LayerAction =
+  | { do: 'move'; layer: string; to: [number, number] }
+  /** Just above `after`. */
+  | { do: 'order'; layer: string; after: string }
+  | { do: 'hide'; layer: string; hidden: boolean }
+  | { do: 'set'; layer: string; set: Record<string, unknown> }
+  | { do: 'add'; layer: string; data: Record<string, unknown>; after?: string }
+  | { do: 'remove'; layer: string }
+  | { do: 'undo' | 'redo' };
+
+/** What {@link LayersCapability.act} came to. `undone`: of an undo or redo, whether anything went back, and what could not. */
+export interface LayerReceipt {
+  version: number;
+  undone?: { done: boolean; say: string | null; skipped: { layer: string; item: string | null; by: string; why: string }[] };
+}
+
+/** A block of pixels as it is composed: four bytes each, transparency not multiplied in. */
+export interface PixelBlock {
+  w: number;
+  h: number;
+  /** From the layer's own `at` (of a slice of the original: from the picture's corner), in scaled pixels. */
+  at: [number, number];
+  data: Uint8Array | Uint8ClampedArray;
+  /** The colour of the light round it in the picture's own numbers; without it the layer's `#rrggbb` is taken as it is. */
+  glow?: [number, number, number];
+}
+
+/** Pixels the plugin works out: the original in slices, words, a picture at its drawn size. `n`: 1, 2, 4 or 8 times smaller. */
+export type MadeAsk = { n: number; slot: string } & (
+  | { do: 'tiles'; src: string; tiles: [number, number][] }
+  | { do: 'text'; text: NonNullable<PictureLayer['text']>; glow: PictureLayer['glow'] | null }
+  | { do: 'scale'; px: string; size: [number, number] }
+);
+/** `glow`: words asked for with one, its colour as the picture's own numbers. */
+export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h: number; at?: [number, number]; missing?: string[]; glow?: [number, number, number] }
+export type MadeAnswer = MadeOne | { tiles: (MadeOne & { tile: [number, number] })[] };
+
+/** What `scene` hands to `render`, without pixels: to be compared with an earlier one to see where to draw again. */
+export interface PictureScene {
+  w: number;
+  h: number;
+  layers: ({ id: string; opacity?: number } & (
+    | { kind: 'pixel'; at: [number, number]; w: number; h: number; px: string; blend: string; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
+    | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: { at: [number, number]; w: number; h: number; px: string } }
+    | { kind: 'fill'; color: number[] }
+  ))[];
+}
+
+/** The arithmetic of layers, the same the plugin writes the file with (`lib/image/`): fetched when a picture is opened. */
+export interface LayersCode {
+  doc: {
+    layersOf(docs: PictureDocs): (PictureLayer & { id: string })[];
+    /** Whether this version can draw a document whole, and what is wrong with one. */
+    known(path: string, data: unknown): boolean;
+    problemOf(path: string, data: unknown): string | undefined;
+    /** Six numbers `a b c d e f`: `[x, y]` goes to `[a*x + c*y + e, b*x + d*y + f]`. From the layer's own coordinates to the picture's. */
+    matrixOf(layer: PictureLayer): number[];
+    apply(map: readonly number[], point: readonly [number, number]): [number, number];
+    inverse(map: readonly number[]): number[];
+    aim(docs: PictureDocs, layer: PictureLayer): { ok: true; map: number[] } | { ok: false; why: string };
+    /** Opaque: only for `render`. */
+    scene(docs: PictureDocs, how: { n: number; pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null }): [scene: PictureScene, get: unknown];
+    boxOf(docs: PictureDocs, id: string, sizeOf: (layer: PictureLayer) => { w: number; h: number; at: [number, number] } | null): [x: number, y: number, w: number, h: number] | null;
+  };
+  core: {
+    CELL: number;
+    render(scene: PictureScene, get: unknown, x: number, y: number, w: number, h: number, step?: number): Uint8ClampedArray;
+  };
+}
+
+export interface LayersCapability {
+  /** Whether the picture has been read. */
+  ready(): boolean;
+  /** Every document, this page's own steps on their way included; the same object while nothing changed. */
+  docs(): PictureDocs;
+  version(): number | null;
+  /** Why it can only be looked at. `saveAs`: a copy that can be changed can be made. */
+  readOnly(): { message: string; saveAs: boolean } | null;
+  /** What undo and redo would take on next, in words; `null`: nothing. */
+  steps(): { undo: { say: string } | null; redo: { say: string } | null };
+  /** Shows at once, in the order asked; `null` when it was not done ({@link onChange} has said why). */
+  act(action: LayerAction): Promise<LayerReceipt | null>;
+  made(ask: MadeAsk, options?: { signal?: AbortSignal }): Promise<MadeAnswer>;
+  /** The bytes of a block {@link made} named. */
+  bytes(key: string, options?: { signal?: AbortSignal }): Promise<Uint8Array>;
+  /** Everything done here has gone in and come round. */
+  caughtUp(): boolean;
+  /** Resolves `true` once {@link caughtUp}, `false` when it cannot come to that (only to be looked at, closed). */
+  settled(): Promise<boolean>;
+  saveAs(): Promise<{ path: string; w: number; h: number }>;
+  /** Hands over a picture's bytes; `key` goes into a layer's `px`. */
+  upload(blob: Blob): Promise<{ key: string; size: number }>;
+  /** A file of the typeface words are drawn with: `index.css`, `files/<name>.woff2`. */
+  font(path: string): Promise<Uint8Array>;
+  /** `said`: words for the person (a step was refused). `agent`: the paths an agent just changed. */
+  onChange(listener: (event: { said?: string; agent?: string[] }) => void): () => void;
+  /** Names this page: whatever is asked for under a `slot` starts with it. */
+  page: string;
+  /** What a panel says about a picture (the text's {@link TextProposals.words}, where they apply). */
+  words: Record<string, string>;
+  code: LayersCode;
+}
+
 /** The running picture a parameter file drives (docs/module-api.md, section 16). */
 export interface LiveState {
   listening: boolean;
@@ -2112,6 +2309,8 @@ export interface CapabilityMap {
   params: ParamsCapability;
   /** Coda Artifacts: the running picture they drive. */
   live: LiveCapability;
+  /** Coda Artifacts: a picture's layers. */
+  layers: LayersCapability;
   /** Coda Artifacts: the artifact is a web page. */
   page: PageCapability;
   /** Coda Artifacts: the arithmetic of pointing at words, where the artifact is not one text (a board's elements). */
@@ -2120,6 +2319,8 @@ export interface CapabilityMap {
   links: LinksCapability;
   /** Coda Artifacts: what the person looks at, and what the agent points at. */
   focus: FocusCapability;
+  /** Coda Artifacts: how other files look, for cards that show what is in them. */
+  faces: FacesCapability;
   doc: DocCapability;
   mcp: McpCapability;
   sheet: SheetCapability;

@@ -2,6 +2,7 @@
 // 文件与 db 文档的互转在 board-format.mjs（用 OA 的 board-core）；这里另管路径、校验、限额、合并和规整。
 import { isDeepStrictEqual } from 'node:util';
 import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-format.mjs';
+import { BufferError } from '../errors.mjs';
 import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
@@ -167,6 +168,12 @@ export const boardFormat = Object.freeze({
   /** 「我在改这儿」的框归哪些东西（board-working.mjs）。 */
   working: boardWorking,
   name: 'board',
+  faceBytes: () => ({ limit: 4 * 1024 ** 2 }),
+  async face({ text }) {
+    const data = boardThumb(text);
+    if (!data) throw new BufferError('bad_file', '白板读不成');
+    return { data, cut: false };
+  },
   extensions: ['.board.json'],
   typed: BOARD_TYPED,
   home: {

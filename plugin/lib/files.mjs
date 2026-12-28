@@ -169,37 +169,45 @@ export async function locateFile(host, state, { session, path, only, within }) {
  * 页面上点了一个指向文件的链接。`path` 是页面拼好的路径（没有 `..`）：一般相对工作目录；从上传目录里的文档点的是绝对路径，
  * 另带 `from`（那份的文件编号），只认它那个上传目录里的。页面拼得对不对这里不信，解开链接后自己再判。
  * 回答 { path（对外的名字）, absolute（真实路径）, format（打得开的格式名，打不开为 null） }。
+ * 卡面另要 id、根和纳秒 stat；一轮轮询里同一个真实路径只查一次 stat。
  */
-export async function linkedFile(host, state, { session, path, from }) {
+export async function linkedFile(host, state, { session, path, from }, details) {
   if (typeof path !== 'string' || !path || path.split('/').includes('..')) throw new BufferError('invalid', '这个路径写得不对');
   const absolute = isAbsolute(path);
   if (absolute && from === undefined) throw new BufferError('invalid', '这个路径写得不对');
-  const roots = await rootsOf(host, session);
+  const roots = await (details?.roots ?? rootsOf(host, session));
   let [base] = roots;
   if (absolute) {
     const meta = await readMeta(state, from);
-    base = meta.place === 'uploads' ? roots.find((root) => root.checkout === meta.checkout) : undefined;
+    base = meta.place === 'uploads' ? roots.find((root) => root.checkout === meta.checkout && (!details || root.place === 'uploads')) : undefined;
     if (!base) throw outsideOf(roots);
   }
   let real;
   try {
     real = await realpath(absolute ? path : join(base.checkout, path));
-  } catch {
+  } catch (error) {
+    if (details && error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
     throw new BufferError('not_found', `没有这个文件：${path}`);
   }
   if (real === base.checkout || !inside(base.checkout, real)) throw new BufferError('outside_workspace', `不在${absolute ? '上传' : '工作'}目录里：${path}`);
-  const found = await stat(real);
+  const stats = details?.stats;
+  if (stats && !stats.has(real)) stats.set(real, stat(real, { bigint: true }));
+  const found = await (stats?.get(real) ?? stat(real, { bigint: Boolean(details) }));
   if (found.isDirectory()) throw new BufferError('not_found', `是文件夹：${path}`);
   if (!found.isFile()) throw new BufferError('not_found', `不是文件：${path}`);
   // 和登记一样：按写的路径和真实路径各认一次，都认得且是同一种才算打得开。
   const [written, actual] = [path, real].map((one) => {
+    if (details) return details.formatFor(one)?.name ?? null;
     try {
       return formatOf(one).name;
     } catch {
       return null;
     }
   });
-  return { path: nameOf(rootHolding(roots, real)), absolute: real, format: written === actual ? written : null };
+  const meta = rootHolding(roots, real);
+  const result = { path: nameOf(meta), absolute: real, format: written === actual ? written : null };
+  if (!details) return result;
+  return { ...result, id: fileIdOf(meta.checkout, meta.path, meta.place), root: base.checkout, place: base.place, stat: found };
 }
 
 /** 文件编号：`checkout` 是真实路径，`rel` 相对它；上传目录里的再加上 `place`。 */

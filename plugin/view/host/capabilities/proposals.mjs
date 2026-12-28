@@ -103,7 +103,7 @@ const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', w
 
 /**
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`spawn(source)`：起一个跑这段脚本的 Worker，`limits`：单次请求和整个提交的时限（都是测试里换掉）。
- * `link`：认纪元的那一处（link.mjs）。
+ * `link`：认纪元的那一处（link.mjs）。`more`：采纳另带的几项。
  * `comments`：这一页编辑器用的 comments 能力（list、onChange、reply、sendToAgent）；不给就没有 shelf，askRedo 回答没送到。
  * `format`：这种格式自己的东西——
  *   kit（Worker 里的现成算法）、apply（applyWrites 的 { isPath, isLocked?, settled? }：试算只认写得进文件的，看到的就是会写进去的）、
@@ -112,7 +112,7 @@ const unsure = (operation, words) => Object.assign(new ArtifactError('unsure', w
  * `outward`：{ drawn({ proposal, docs, changes, version }), cleared() }，效果往外发的去处；同样的效果、没画着时的收起不重复叫。
  * 回答 { capability, take(event), close() }：take 收 db.mjs 的 report（快照、事件、写入的回执）。
  */
-export function connectProposals({ id, session, link = createLink(), format, comments = null, outward = null, target = () => session, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
+export function connectProposals({ id, session, link = createLink(), format, comments = null, outward = null, target = () => session, more, spawn = spawnInPage, limits = { attempt: ATTEMPT_LIMIT_MS, commit: COMMIT_LIMIT_MS } }) {
   const base = `files/files/${id}`;
   const { words } = format;
   const controller = new AbortController();
@@ -476,7 +476,7 @@ export function connectProposals({ id, session, link = createLink(), format, com
       }
       // 不是安全上下文，没有 crypto.randomUUID。
       const operation = `view-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${++commits}`;
-      const body = { session, basis, operation, proposal: proposalId, inputs, writes: diffWrites(docs, to) };
+      const body = { session, ...more, basis, operation, proposal: proposalId, inputs, writes: diffWrites(docs, to) };
       const deadline = performance.now() + limits.commit;
       let receipt;
       let unclear = false; // 有一次尝试不知道写没写成

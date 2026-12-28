@@ -4,7 +4,7 @@
  * 只改上面的字和状态。
  */
 import { isComposingKey } from '@openartifactsai/ui/keys';
-import type { Act, Icon, Item, Mount, Opener, Rows } from './index.ts';
+import type { Act, Icon, Item, Mount, Opener } from './index.ts';
 import { iconElement, type OwnIcon } from './icons.ts';
 
 export interface ItemHost {
@@ -95,8 +95,9 @@ function view(host: ItemHost, item: Drawable, tile: boolean): View {
     node.addEventListener('click', () => host.open(current as Opener, node));
     return plain(node, (next) => {
       const o = next as Opener;
-      face(node, o.icon, tile ? o.label : null);
-      node.classList.toggle('cc-t', tile);
+      const text = tile || o.text === true;
+      face(node, o.icon, text ? o.label : null);
+      node.classList.toggle('cc-t', text);
       const open = host.isOpen(o, node);
       node.classList.toggle('cc-on', o.on === true || open);
       attr(node, 'data-id', o.id);
@@ -225,8 +226,8 @@ export function dropItems(drawn: Drawn, keep: ReadonlySet<string> = new Set()): 
   if (keep.size === 0) drawn.signature = '';
 }
 
-/** 一层里的各行。`tile`：图标底下带字（iPhone 的 ＋）。 */
-export function drawRows(host: ItemHost, container: HTMLElement, drawn: Drawn, rows: Rows, tile = false): void {
+/** 一层里的各行。`tile`：图标底下带字（iPhone 的 ＋）。开层的按钮只有收进来的那几颗（`again`）。 */
+export function drawRows(host: ItemHost, container: HTMLElement, drawn: Drawn, rows: readonly (readonly Drawable[])[], tile = false): void {
   const signature = rows.map((row) => row.map(keyOf).join(',')).join('|');
   const keep = new Set(rows.flatMap((row) => row.map(keyOf)));
   dropItems(drawn, keep);

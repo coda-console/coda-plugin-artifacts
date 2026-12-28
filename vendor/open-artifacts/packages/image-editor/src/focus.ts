@@ -1,0 +1,115 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * 焦点，两半都在这里接：人看着哪一块、哪几层，选着什么（助手来问时答）；助手指着的、正弄着的画在那一层现在的地方
+ * （圈、那句话、边上的指路、怎么收掉，是各编辑器共用的 `@openartifactsai/editor-kit/focus`）。
+ *
+ * 报的样子：`seeing` 是 `{ x, y, w, h, zoom, ids }`，都是画布的数，`ids` 从上到下；`selected` 和批注的 `location` 一个样子。
+ * 指着的一处也是批注的 `location`：一层，或这层里一点 `p`，或圈着的一块 `area`。
+ */
+import { createPointed, createWorking } from '@openartifactsai/editor-kit/focus';
+import type { Rect } from '@openartifactsai/editor-kit/chrome';
+import type { FocusCapability, JsonRecord, PointedSpot, Sight as Seen, WorkMark } from '@openartifactsai/runtime';
+import type { Desk } from './desk.ts';
+import { boundsOf, seen, type Bounds, type Point } from './sight.ts';
+
+/** 指着的是一点，不是一层：圈多大，屏幕上的。 */
+const AROUND = 22;
+
+export interface FocusHost {
+  desk: Desk;
+  focus: FocusCapability;
+  content: HTMLElement;
+  /** 圈和那句话画在哪。 */
+  layer: HTMLElement;
+  /** 说一句时写下的那种位置。 */
+  placeOf(about: { layer: string; p: Point | null } | { area: Point[] }): object | null;
+  /** 那一层自己的坐标 → 画布。 */
+  toPaper(layer: string, p: Point): Point | null;
+  /** 看着哪一个旧版本。 */
+  old(): number | null;
+  blank(): string | null;
+  /** 效果正画着的那块面板。 */
+  trying(): string | null;
+  typing(): Bounds | null;
+  onPage(box: Bounds): Rect;
+}
+export interface PageFocus {
+  /** 画面动了、选了别的、内容变了。每帧最多一回。 */
+  moved(): void;
+  dismiss(): boolean;
+  stop(): void;
+}
+
+export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, trying, typing, onPage }: FocusHost): PageFocus {
+  const { camera, sight, layers } = desk;
+  const spotBox = ({ location }: Pick<PointedSpot, 'location'>): Bounds | null => {
+    const { layer: id, p, area } = location as { layer?: string; p?: Point; area?: { points?: Point[] } };
+    if (typeof id !== 'string') return null;
+    if (area?.points) return boundsOf(area.points);
+    const found = desk.layer(id);
+    if (!found || !seen(found)) return null;
+    if (found.kind === 'photo' && p) {
+      const [x, y] = toPaper(id, p) ?? p;
+      const r = AROUND / camera.get().zoom;
+      return [x - r, y - r, x + r, y + r];
+    }
+    return sight.box(desk.docs(), id);
+  };
+  const workBox = ({ area, ids, spots }: WorkMark): Bounds | null => {
+    const boxes = [
+      ...(area ? [[area.x, area.y, area.x + area.w, area.y + area.h] as Bounds] : []),
+      ...(ids ?? []).map((id) => sight.box(desk.docs(), id)), ...spots.map(spotBox),
+    ].filter((one) => one !== null);
+    return boxes.length === 0 ? null : boundsOf(boxes.flatMap(([l, t, r, b]) => [[l, t], [r, b]] as Point[]));
+  };
+  const go = (box: Bounds | null): void => {
+    if (!box) return;
+    const view = camera.get();
+    const [mx, my] = camera.middle();
+    camera.pan(view, mx - (((box[0] + box[2]) / 2) * view.zoom + view.x), my - (((box[1] + box[3]) / 2) * view.zoom + view.y));
+  };
+  const hidden = (): boolean => old() !== null || trying() !== null;
+
+  const watching = focus.watch((): Seen | null => {
+    const paper = desk.paper();
+    if (!layers.ready() || !paper) return null;
+    const { zoom } = camera.get();
+    const [l, t] = camera.toPaper([0, 0]);
+    const [r, b] = camera.toPaper([content.clientWidth, content.clientHeight]);
+    const [x, y] = [Math.max(0, Math.round(l)), Math.max(0, Math.round(t))];
+    const [w, h] = [Math.min(paper.w, Math.round(r)) - x, Math.min(paper.h, Math.round(b)) - y];
+    const ids = sight.list(desk.docs()).filter((one) => {
+      const box = seen(one) ? sight.box(desk.docs(), one.id) : null;
+      return box !== null && box[0] < x + w && box[2] > x && box[1] < y + h && box[3] > y;
+    }).map(({ id }) => id);
+    const { picked, area } = desk.hand.get();
+    const place = area ? placeOf({ area }) : picked ? placeOf({ layer: picked.id, p: picked.p }) : null;
+    const now = { seeing: { x, y, w, h, zoom: Math.round(zoom * 100) / 100, ids }, selected: place as JsonRecord | null };
+    const was = old();
+    const wrong = blank();
+    if (was !== null) return { at: was, ...now, old: true, ...(wrong ? { blank: wrong } : {}) };
+    const title = trying();
+    if (title !== null) return { at: null, ...now, trying: title };
+    return { at: layers.caughtUp() && !desk.trial() ? layers.version() : null, ...now };
+  });
+  const paged = (box: Bounds | null): Rect | null => box && onPage(box);
+  const surface = { frame: () => content, layer: () => ({ near: layer, edge: layer }), hidden };
+  const pointed = createPointed(focus, { ...surface, box: (spot) => paged(spotBox(spot)), typing: () => paged(typing()), go: (spot) => go(spotBox(spot)) });
+  const working = createWorking(focus, { ...surface, box: (work) => paged(workBox(work)), go: (work) => go(workBox(work)) });
+  const tap = (event: PointerEvent): void => pointed.tap(event.clientX, event.clientY);
+  content.addEventListener('click', tap as (event: Event) => void);
+  return {
+    moved() {
+      watching.moved();
+      pointed.moved();
+      working.moved();
+    },
+    dismiss: pointed.dismiss,
+    stop() {
+      content.removeEventListener('click', tap as (event: Event) => void);
+      watching.stop();
+      pointed.stop();
+      working.stop();
+    },
+  };
+}

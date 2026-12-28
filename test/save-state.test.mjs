@@ -366,3 +366,11 @@ test('网页改得太大：说多大、最多多大，不说成文件读不了�
   state.take({ type: 'status', epoch: 'e', seq: 3, problem: null });
   assert.equal(state.text(), '已保存');
 });
+
+test('只能看的文件（read_only）不是没存上：不写原因，也不算有没存下的', () => {
+  const state = saveState();
+  state.take({ type: 'snapshot', seq: 0, saved: true, problem: { code: 'read_only', message: '这种图看得了，存不回去', saveAs: true } });
+  assert.deepEqual([state.text(), state.problem(), state.unsaved()], ['已保存', null, null]);
+  state.take({ type: 'status', seq: 1, problem: { code: 'missing' } });
+  assert.equal(state.problem().code, 'missing');
+});

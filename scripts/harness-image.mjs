@@ -1,0 +1,1287 @@
+// 图片界面的测试台：真的插件模块、真的视图，图片自己的那几条请求由假模块答（test/support/image-fake.mjs）；本机无头 Chrome 或系统的 WebKit。
+//   node scripts/harness-image.mjs              Mac 的尺寸（1000×760）
+//   node scripts/harness-image.mjs --ios        iPhone 的尺寸，用手指
+//   node scripts/harness-image.mjs --webkit     系统的 WebKit（只在 macOS 上）；再加 --ios 是 iPhone 的尺寸，手指是造的事件
+//   node scripts/harness-image.mjs --only=open,remark   只跑名字以这些开头的
+//   node scripts/harness-image.mjs --photo=/某处/一张.png   截图用这张当底图（8 位、不隔行的 PNG）
+// 图片的格式还没登记进插件：模块这边、页面那边都由这里临时登记。截图在 .cache/harness-image/<mac|phone|webkit…>/shots/。
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { extname, join, normalize } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as plugin from '../plugin/main.mjs';
+import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { draw as drawWords } from '../plugin/lib/image/type.mjs';
+import { matterFor } from '../plugin/lib/matter.mjs';
+import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
+import { fakeImages, picture, png } from '../test/support/image-fake.mjs';
+import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
+import { chrome, webkit } from './inside-browsers.mjs';
+import { openTunePanel } from './chrome-steps.mjs';
+import { mockTurns } from './turns-rig.mjs';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const PLUGIN = join(ROOT, 'plugin');
+const option = (name) => process.argv.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3);
+const IOS = process.argv.includes('--ios');
+const WEBKIT = process.argv.includes('--webkit');
+const ONLY = option('only')?.split(',') ?? null;
+const [width, height] = option('size')?.split('x').map(Number) ?? (IOS ? [390, 844] : [1000, 760]);
+const WORK = join(ROOT, '.cache', 'harness-image', option('as') ?? `${WEBKIT ? 'webkit' : ''}${IOS ? 'phone' : WEBKIT ? '' : 'mac'}`);
+const SHOTS = join(WORK, 'shots');
+const SESSION = 'harness-session';
+const HOST = 'coda-harness.test'; // 不是安全上下文，和真机一样；WebKit 没法改域名，用回环地址
+const TOTAL_MS = 900_000;
+const STEP_MS = 60_000;
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/* ---- 模块 ---- */
+
+await rm(WORK, { recursive: true, force: true });
+await mkdir(join(WORK, 'state'), { recursive: true });
+await mkdir(SHOTS, { recursive: true });
+const STATE = join(WORK, 'state');
+const WORKSPACE = await realpath(await mkdtemp(join(tmpdir(), 'coda-artifacts-image-')));
+const [services, providers, operations] = [new Map(), new Map(), new Map()];
+const register = (map, key, value) => {
+  map.set(key, value);
+  return { dispose: () => map.delete(key) };
+};
+const turns = mockTurns(SESSION);
+const fake = fakeImages({ state: STATE, buffer: () => plugin.buffer, words: async (text, n) => drawWords(text, { n }) }); // 字用正式的那份画：输入框里的和画上去的叠不叠得上，这样才验得出
+registerFormat(fake.format);
+await plugin.activate({
+  plugin: { id: 'coda-artifacts', path: PLUGIN, state: STATE },
+  views: { register: (id, provider) => register(providers, id, provider) },
+  serve: async (id, handler) => register(services, id, id === 'files' ? fake.wrap(handler) : handler),
+  query: async () => ({ state: 'ready', path: WORKSPACE, project: null }),
+  list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '改图的会话', archived: false } }],
+  handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler), stream: async () => ({ dispose() {} }), replace: async () => {},
+  error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
+  watch: turns.watch,
+  tell: async () => ({ told: true }),
+}, { heartbeatMs: 2000, livePort: 0 });
+
+const [W, H] = [1600, 1200];
+const PHOTO = option('photo') ? await readFile(option('photo')) : picture(W, H);
+const { w: PW, h: PH } = { w: PHOTO.readUInt32BE(16), h: PHOTO.readUInt32BE(20) };
+/** 一个圆角小标，四角透明。 */
+const LOGO = (() => {
+  const [w, h] = [480, 160];
+  const data = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+    const [dx, dy] = [Math.max(0, 40 - x, x - w + 41), Math.max(0, 40 - y, y - h + 41)];
+    if (Math.hypot(dx, dy) <= 40) data.set([232, 93, 47, 255], (y * w + x) * 4);
+    if (Math.hypot(x - 80, y - 80) < 34 || (y > 60 && y < 100 && x > 150 && x < 420)) data.set([255, 247, 236, 255], (y * w + x) * 4);
+  }
+  return png({ w, h, data });
+})();
+/** 助手的批注、版本、面板、指一指这些工具。 */
+const tool = (operation, input) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } });
+const at = (name) => join(WORKSPACE, name);
+let count = 0;
+const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
+/** 叠了几层的一份：照片、圈一块调亮、整张暖一点、一行标题、一个小标。回答 { name, id }。 */
+async function layered(name = `图-${count += 1}.png`) {
+  await writeFile(at(name), PHOTO);
+  const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+  const { data: { px } } = (await plugin.buffer.snapshot(id)).documents.find((one) => one.path === 'layers/photo');
+  const logo = await matterFor(STATE).put(id, LOGO);
+  const base = (kind, called, ord) => ({ kind, name: called, by: 'agent', place: { in: null, ord } });
+  await plugin.buffer.write(id, [
+    { op: 'set', path: 'layers/face', data: { ...base('adjust', '这一块亮一点', '3'), adjust: { type: 'curves', rgb: [[0, 0], [110, 150], [255, 255]] }, area: { type: 'polygon', points: [u(0.5, 0.25), u(0.74, 0.28), u(0.72, 0.6), u(0.48, 0.55)], feather: Math.round(PW / 40), about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px } }] } } },
+    { op: 'set', path: 'layers/warm', data: { ...base('adjust', '整张暖一点', '5'), adjust: { type: 'tone', light: 0, contrast: 0, warm: 30, saturation: 0 } } },
+    { op: 'set', path: 'layers/title', data: { ...base('text', '标题', '7'), at: u(0.5, 0.86), text: { t: '周末领养日', size: Math.round(PW / 10), weight: 700, color: '#4a2410', align: 'center', line: 1.2 }, glow: { color: '#fff4e4', blur: Math.round(PW / 90), opacity: 0.85, dx: 0, dy: 0 } } },
+    { op: 'set', path: 'layers/logo', data: { ...base('picture', '角标', '8'), px: logo, of: [480, 160], at: u(0.05, 0.06), size: [Math.round(PW * 0.2), Math.round((PW * 0.2) / 3)], opacity: 0.95 } },
+  ], { actor: 'agent', session: SESSION });
+  return { name, id };
+}
+/** 助手改几层：`null` 是删掉。 */
+const agent = (id, changes) => plugin.buffer.write(id, Object.entries(changes).map(([layer, data]) => (data ? { op: 'set', path: `layers/${layer}`, data } : { op: 'delete', path: `layers/${layer}` })), { actor: 'agent', session: SESSION });
+const stored = async (id) => Object.fromEntries((await plugin.buffer.snapshot(id)).documents.map(({ path, data }) => [path.replace('layers/', ''), data]));
+
+/* ---- HTTP ---- */
+
+const net = { offline: false };
+const streams = new Set();
+let origin;
+let view = {};
+// 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。
+const HOSTING = `<script>(() => {
+  const base = ORIGIN, rig = window.__rig = { errors: [] }, real = window.fetch.bind(window);
+  window.addEventListener('error', (event) => rig.errors.push(String(event.message)));
+  window.addEventListener('unhandledrejection', (event) => rig.errors.push(String(event.reason?.message ?? event.reason)));
+  window.addEventListener('message', async ({ data, source }) => {
+    if (source !== window || data?.codaView !== 'call') return;
+    let reply;
+    try { reply = await (await real(base + '/bridge', { method: 'POST', body: JSON.stringify({ method: data.method, params: data.params ?? null }) })).json(); } catch (error) { reply = { error: String(error?.message ?? error) }; }
+    window.postMessage({ codaView: 'reply', id: data.id, ...reply }, '*');
+  }, true);
+  new EventSource(base + '/events').addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
+  rig.go = (value) => window.postMessage({ codaView: 'event', name: 'context', value }, '*');
+})();</script><script type="module">import { FORMATS } from './host/formats/index.mjs'; import { image } from './host/formats/image.mjs'; FORMATS.push(image);</script>`;
+
+async function serve(req, res) {
+  const url = new URL(req.url, origin);
+  const open = { 'access-control-allow-origin': '*' };
+  const body = req.method === 'GET' ? null : Buffer.concat(await req.toArray());
+  if (url.pathname === '/events') {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', ...open });
+    res.write(': open\n\n');
+    let closed = () => {};
+    providers.get('board').open({ id: 'harness-view', view: 'board', context: { session: SESSION, args: null }, caller: { local: true }, postMessage: (message) => res.write(`data: ${JSON.stringify(message)}\n\n`), onMessage: (fn) => { view.hear = fn; }, onContext() {}, onClose: (fn) => { closed = fn; } });
+    return void req.on('close', () => closed());
+  }
+  if (url.pathname === '/bridge') {
+    const { method, params } = JSON.parse(body);
+    if (method === 'post') await view.hear?.(params.message);
+    if (method === 'state') view.kept = params.value;
+    return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end('{"value":null}');
+  }
+  if (url.pathname.startsWith('/service/')) {
+    if (net.offline) return res.destroy();
+    const [, , id, ...rest] = url.pathname.split('/');
+    const gone = new AbortController();
+    streams.add(res);
+    res.on('close', () => { gone.abort(); streams.delete(res); });
+    const answer = await services.get(id)(new Request(`http://service/${rest.join('/')}${url.search}`, { method: req.method, headers: req.headers, ...(body?.length ? { body } : {}) }), { caller: { local: true }, signal: gone.signal });
+    res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
+    return answer.body ? relay(answer.body, res) : res.end();
+  }
+  const file = url.pathname === '/' ? ENTRY : normalize(decodeURIComponent(url.pathname.slice('/view/'.length)));
+  const content = file === ENTRY || (url.pathname.startsWith('/view/') && !file.startsWith('..')) ? await readFile(join(PLUGIN, file)).catch(() => null) : null;
+  if (!content) return res.writeHead(404, open).end();
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
+  if (file !== ENTRY) return res.end(content);
+  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true, state: view.kept });
+  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
+}
+const server = createServer((req, res) => serve(req, res).catch((error) => {
+  if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
+  if (!net.offline) console.error('测试台服务出错：', error);
+}));
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+origin = `http://${WEBKIT ? '127.0.0.1' : HOST}:${server.address().port}`;
+
+/* ---- 浏览器 ---- */
+
+const DRAW = process.env.HARNESS_GPU ? ['--use-angle=metal', '--enable-gpu-rasterization', '--ignore-gpu-blocklist'] : ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'];
+const launch = (size) => (WEBKIT ? webkit(size) : chrome({ ...size, touch: IOS, launch: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW] } }));
+const browser = await launch({ width, height });
+const problems = [];
+const DESK = 'window.__codaArtifacts.desk';
+const DOCS = `Object.fromEntries([...${DESK}.docs()].map(([path, data]) => [path.replace('layers/', ''), data]))`;
+let page = null;
+let calls = 0;
+async function until(what, probe, ms = 8000) {
+  let left = ms;
+  let last;
+  for (let looked = Date.now(); ;) {
+    try {
+      last = await probe();
+      if (last) return last;
+    } catch (error) {
+      last = error.message;
+    }
+    const now = Date.now();
+    left -= spent(now - looked, 40);
+    looked = now;
+    if (left <= 0) throw new Error(`${ms / 1000} 秒内没有等到：${what}（最后是 ${JSON.stringify(last)?.slice(0, 1200)}）`);
+    await sleep(40);
+  }
+}
+/** 在视图里算一句，可以是异步的（WebKit 那边不会等，所以结果放在页里再来取）。 */
+async function run(code) {
+  const n = ++calls;
+  await page.evaluate(`void (async () => { try { window.__r${n} = JSON.stringify({ value: await (async () => (${code}))() }); } catch (error) { window.__r${n} = JSON.stringify({ error: String(error?.stack ?? error) }); } })()`);
+  for (const end = Date.now() + 15_000; Date.now() < end; await sleep(8)) {
+    const said = await page.evaluate(`window.__r${n} ?? ''`);
+    if (!said) continue;
+    await page.evaluate(`void delete window.__r${n}`);
+    const { value, error } = JSON.parse(said);
+    if (error) throw new Error(error);
+    return value;
+  }
+  throw new Error(`十五秒没答：${code.slice(0, 200)}`);
+}
+// 连影子树里的一起找（批注的卡片、标记画在里面）。
+const ALL = '((selector) => { const out = []; const walk = (root) => { out.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll("*")) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return out.filter((one) => one.getClientRects().length > 0); })';
+const each = (selector, look = '(node) => node.textContent') => run(`${ALL}(${JSON.stringify(selector)}).map(${look})`);
+const has = async (selector) => (await each(selector, '() => 1')).length > 0;
+const docs = () => run(DOCS);
+const settled = () => until('画面都画好了', () => run(`${DESK}.stage.settled()`), 15_000);
+
+/* ---- 手 ---- */
+
+// 系统的 WebKit 送不进手指：在页里造同样的指针事件和跟着它的触摸事件（isTrusted 是假的；Mac 上没有 Touch 这个构造，用普通事件带上那几栏）。
+const FINGER = `(types, points, target) => { for (const [id, [x, y]] of points.entries()) { let node = target ?? document.elementFromPoint(x, y); while (!target && node?.shadowRoot?.elementFromPoint(x, y) && node.shadowRoot.elementFromPoint(x, y) !== node) node = node.shadowRoot.elementFromPoint(x, y);
+  for (const type of types) { node.dispatchEvent(type === 'click' ? new MouseEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, detail: 1 }) : new PointerEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, pointerId: 31 + id, pointerType: 'touch', isPrimary: id === 0, button: type === 'pointermove' ? -1 : 0, buttons: type === 'pointerup' ? 0 : 1 }));
+    const touch = ${IOS} && { pointerdown: 'touchstart', pointermove: 'touchmove', pointerup: 'touchend' }[type];
+    if (touch) { const one = { identifier: 31 + id, clientX: x, clientY: y, target: node }, on = touch === 'touchend' ? [] : [one]; node.dispatchEvent(Object.assign(new Event(touch, { bubbles: true, composed: true, cancelable: true }), { changedTouches: [one], touches: on, targetTouches: on })); } }
+  window.__held = node; } }`;
+async function press(x, y) {
+  if (WEBKIT && IOS) return void (await run(`(${FINGER})(['pointerdown', 'pointerup', 'click'], [[${x}, ${y}]])`));
+  if (!IOS) await page.act({ type: 'move', x, y });
+  await page.act({ type: 'click', x, y });
+}
+/** 双击。两下是分两趟送进去的，机器忙时隔得太久、不算双击：只有这时才再来一遍。 */
+async function twice(x, y) {
+  for (let i = 0; ; i += 1) {
+    await run("(window.__ups = [], window.__upping ??= (addEventListener('pointerup', (event) => window.__ups.push(event.timeStamp), true), true), null)");
+    await press(x, y);
+    await press(x, y);
+    const [one, two] = await run('window.__ups');
+    if (two - one < (IOS ? 380 : 480) || i === 4) return;
+    slow.push(Math.round(two - one));
+    await sleep(600);
+  }
+}
+const slow = [];
+/** 沿着几个点划过去；`fingers` 是几根手指各自的一路。 */
+async function stroke(...fingers) {
+  const long = fingers[0].length;
+  const now = (i) => fingers.map((one) => one[i]);
+  if (!IOS) {
+    const [path] = fingers;
+    await page.act({ type: 'move', x: path[0][0], y: path[0][1] });
+    if (path.length === 2) return void (await page.act({ type: 'drag', x: path[0][0], y: path[0][1], toX: path[1][0], toY: path[1][1] }));
+    // 绕着走的一圈：真鼠标按下，路上的点造出来（两种浏览器的驱动都没有带按键的移动）。
+    return void (await run(`(async () => { const send = ${FINGER}; send(['pointerdown'], [${JSON.stringify(path[0])}]); const node = window.__held; for (const at of ${JSON.stringify(path.slice(1))}) { send(['pointermove'], [at], node); await new Promise(requestAnimationFrame); } send(['pointerup'], [${JSON.stringify(path.at(-1))}], node); })()`));
+  }
+  if (WEBKIT) return void (await run(`(async () => { const send = ${FINGER}, all = ${JSON.stringify(fingers)}; send(['pointerdown'], all.map((one) => one[0])); const node = window.__held; for (let i = 1; i < ${long}; i += 1) { send(['pointermove'], all.map((one) => one[i]), node); await new Promise(requestAnimationFrame); } send(['pointerup'], all.map((one) => one.at(-1)), node); })()`));
+  await page.act({ type: 'touch', how: 'touchStart', points: now(0) });
+  for (let i = 1; i < long; i += 1) {
+    await page.act({ type: 'touch', how: 'touchMove', points: now(i) });
+    await sleep(12);
+  }
+  await page.act({ type: 'touch', how: 'touchEnd', points: [] });
+}
+const line = ([x0, y0], [x1, y1], steps = 8) => Array.from({ length: steps + 1 }, (_, i) => [x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps]);
+/** 点一下 `selector`（文字或叫法含 `label` 的那个），先确认停稳了、没被盖住。 */
+async function click(selector, label = '') {
+  let last = '';
+  const spot = await until(`能点「${label || selector}」`, async () => {
+    const now = await run(`(() => {
+      const node = ${ALL}(${JSON.stringify(selector)}).find((one) => !one.disabled && (one.textContent.includes(${JSON.stringify(label)}) || one.getAttribute('aria-label')?.includes(${JSON.stringify(label)})));
+      if (!node) return null;
+      node.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const { x, y, width, height } = node.getBoundingClientRect(), spot = { x: x + width / 2, y: y + height / 2 };
+      let hit = document.elementFromPoint(spot.x, spot.y);
+      while (hit?.shadowRoot?.elementFromPoint(spot.x, spot.y) && hit.shadowRoot.elementFromPoint(spot.x, spot.y) !== hit) hit = hit.shadowRoot.elementFromPoint(spot.x, spot.y);
+      if (!node.contains(hit)) throw new Error('被盖住了：' + hit?.outerHTML.slice(0, 160));
+      return spot;
+    })()`);
+    const seen = JSON.stringify(now);
+    const same = now !== null && seen === last;
+    last = seen;
+    return same && now;
+  });
+  await press(spot.x, spot.y);
+}
+/** 画布上的一点此刻在页面的哪儿。 */
+const onPage = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(), view = ${DESK}.camera.get(); return [box.x + ${x} * view.zoom + view.x, box.y + ${y} * view.zoom + view.y]; })()`);
+const tapPaper = async (point) => press(...await onPage(point));
+/** 字里一处有笔画的地方，画布上的。 */
+const inkOf = (id) => run(`(() => { const layer = ${DESK}.layer(${JSON.stringify(id)}), { n, block: { w, h, at, data } } = ${DESK}.pieces.held(layer); let best = null, far = Infinity; for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (data[(y * w + x) * 4 + 3] > 200) { const d = Math.hypot(x - w / 2, y - h / 2); if (d < far) { far = d; best = [x, y]; } } return [layer.at[0] + (at[0] + best[0]) * n, layer.at[1] + (at[1] + best[1]) * n]; })()`);
+/** 底边的一颗；iPhone 在 ＋ 里。 */
+async function bar(id) {
+  if (!IOS) return click(`.ca-chrome .cc-bar [data-id="${id}"]`);
+  if (!(await has('.ca-chrome [data-layer="add"]'))) await click('.ca-chrome .cc-plus button', '');
+  await click(`.ca-chrome [data-layer="add"] [data-id="${id}"]`);
+}
+const type = (text) => page.act({ type: 'text', text });
+/** 不缩的那一档里 `[x, y]` 起 60 见方的一块。 */
+const patchOf = async ([x, y]) => {
+  await run(`(${DESK}.pieces.want(1, [[${Math.floor(x / 1024)}, ${Math.floor(y / 1024)}]]), null)`);
+  return until('那一块到了', () => run(`(() => { const data = ${DESK}.stage.look(1, ${x}, ${y}, 60, 60); return data && [...data].join(); })()`));
+};
+/** 屏幕上深棕色、米白色的字占着哪一块：左上右下，页面坐标。照整页的截图数。 */
+async function textBox() {
+  const { decodePng } = await import('../vendor/open-artifacts/packages/image-editor/src/png.ts');
+  const lines = (on) => run(`(document.querySelectorAll('.im-back').forEach((one) => { one.style.visibility = ${on} ? '' : 'hidden'; }), document.querySelectorAll('.im-edit').forEach((one) => { one.style.caretColor = ${on} ? '' : 'transparent'; }), null)`); // 描边的白底、插入点光标和米白的字一个颜色
+  await lines(false);
+  const { w, h, data } = await decodePng(await page.shot());
+  await lines(true);
+  const k = w / width;
+  const [px, py] = u(0.2, 0.4); // 那行字从这儿起，窗口只圈它，别的米白的东西不算
+  const [[x0, y0], [x1, y1]] = [await onPage([px - 40, py - 110]), await onPage([px + 440, py + 70])];
+  let [l, t, r, b] = [w, h, 0, 0];
+  for (let y = Math.max(0, Math.round(y0 * k)); y < Math.min(h, y1 * k); y += 1) for (let x = Math.max(0, Math.round(x0 * k)); x < Math.min(w, x1 * k); x += 1) {
+    const i = (y * w + x) * 4;
+    const [red, green, blue] = [data[i], data[i + 1], data[i + 2]];
+    if (Math.hypot(red - 0x4a, green - 0x24, blue - 0x10) > 40 && Math.hypot(red - 0xff, green - 0xf6, blue - 0xe6) > 12) continue;
+    [l, t, r, b] = [Math.min(l, x), Math.min(t, y), Math.max(r, x), Math.max(b, y)];
+  }
+  return [l / k, t / k, r / k, b / k];
+}
+
+/** 整页重新打开 `name`。 */
+async function visit(name, { image = true } = {}) {
+  if (page) await leave();
+  view = { opening: { path: name }, kept: null };
+  page = await browser.open(`${origin}/`);
+  await until('编辑器挂上了', () => page.evaluate(image ? `Boolean(${DESK}?.stage)` : 'Boolean(document.querySelector(".ca-chrome .cc-tr"))'), 30_000);
+  if (image) await settled();
+}
+async function leave() {
+  problems.push(...page.problems.splice(0), ...(await run('__rig.errors').catch(() => [])));
+  await page.close();
+  page = null;
+}
+const shot = async (name) => writeFile(join(SHOTS, `${name}.png`), await page.shot());
+/** 画布上画着的，交回一段编号：两次一样就是一个点都没差。 */
+const drawnNow = () => run(`(() => { const c = document.querySelector('.im-canvas'), g = c.getContext('2d'), { data } = g.getImageData(0, 0, c.width, c.height); let sum = 0; for (let i = 0; i < data.length; i += 1) sum = (Math.imul(sum, 31) + data[i]) | 0; return c.width + 'x' + c.height + ':' + sum; })()`);
+/** 右上角那几颗：叫什么、图形、相对右上角的位置和大小、圆角、底色。 */
+const corner = () => run(`(() => { const chip = document.querySelector('.ca-chrome .cc-tr'), box = chip.getBoundingClientRect(), look = getComputedStyle(chip); return { chip: [innerWidth - box.right, box.top, box.width, box.height, look.borderRadius, look.backgroundColor, look.boxShadow], buttons: [...chip.querySelectorAll('button')].filter((one) => one.getClientRects().length).map((one) => { const r = one.getBoundingClientRect(), s = getComputedStyle(one); return { id: one.dataset.id, label: one.getAttribute('aria-label') ?? one.title, words: one.textContent, icon: [...one.querySelectorAll('svg')].map((svg) => svg.outerHTML), at: [innerWidth - r.right, r.top, r.width, r.height], look: [s.padding, s.gap, s.font, s.color, s.borderRadius] }; }) }; })()`);
+
+/* ---- 步骤 ---- */
+
+const store = `${DESK}.remarks.comments.store.getState()`;
+const threads = () => run(`${store}.threads.map((one) => ({ id: one.id, text: one.messages[0]?.text, anchor: one.anchor && JSON.parse(one.anchor) }))`);
+/** 标记指着页面的哪儿，停稳了的。尖在左上角，靠下时翻到点的上面、尖在左下角；离那一点都是 4。 */
+async function pins() {
+  for (let last = '', i = 0; i < 40; i += 1) {
+    const now = await each('[data-comment-pin]', '(node) => { const { x, top, bottom } = node.getBoundingClientRect(); return [x, getComputedStyle(node).borderBottomLeftRadius === "0px" ? bottom + 4 : top - 4]; }');
+    if (JSON.stringify(now) === last) return now;
+    last = JSON.stringify(now);
+    await sleep(50);
+  }
+  throw new Error('标记一直在动');
+}
+async function say(words) {
+  await click('.ca-chrome .cc-pop button', '说一句');
+  const field = `(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node?.tagName === 'TEXTAREA' ? node.value : null; })()`;
+  await until('留话框里有光标', async () => (await run(field)) === '');
+  await type(words);
+  await until('字写进去了', async () => (await run(field)) === words);
+  await click('button', '先记下');
+  return until('存下了', async () => (await threads()).find((one) => one.text === words));
+}
+const near = (a, b, slack, what) => assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1]) <= slack, `${what}：${a.map(Math.round)} 离 ${b.map(Math.round)} 太远`);
+
+const STEPS = [
+  {
+    id: 'open', title: '打开：名字、图层都在，宽的时候图层停在右边；普通照片不开图层',
+    async run() {
+      const { name } = await layered('小猫.png');
+      await visit(name);
+      assert.equal((await each('.ca-chrome .cc-tl'))[0].trim().startsWith('小猫'), true);
+      assert.deepEqual(Object.keys(await docs()).sort(), ['canvas', 'face', 'logo', 'photo', 'title', 'warm']);
+      assert.equal(await has('.im-layers'), !IOS && width >= 900);
+      assert.ok((await run(`${DESK}.stage.facts()`)).drawn > 0);
+      await shot('打开');
+      await writeFile(at('普通.png'), PHOTO);
+      await visit('普通.png');
+      assert.equal(await has('.im-layers'), false);
+      await shot('一张普通照片');
+    },
+  },
+  {
+    id: 'same', title: '不缩的那一档，和写进文件的那一张逐点一样',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      await plugin.buffer.flush(id);
+      const { data } = await (await import('../vendor/open-artifacts/packages/image-editor/src/png.ts')).decodePng(await readFile(at(name)));
+      const [w, h] = [Math.min(PW, 700), Math.min(PH, 600)];
+      const [left, top] = [PW - w, PH - h];
+      await run(`(${DESK}.pieces.want(1, [[0, 0], [1, 0], [0, 1], [1, 1]].filter(([x, y]) => x * 1024 < ${PW} && y * 1024 < ${PH})), null)`);
+      const got = Buffer.from(await until('那一块的像素到齐', () => run(`(() => { const data = ${DESK}.stage.look(1, ${left}, ${top}, ${w}, ${h}); if (!data || !['title', 'logo'].every((id) => ${DESK}.pieces.held(${DESK}.layer(id))?.n === 1)) return null; let out = ''; for (let i = 0; i < data.length; i += 32768) out += String.fromCharCode(...data.subarray(i, i + 32768)); return btoa(out); })()`)), 'base64');
+      let off = 0;
+      for (let y = 0; y < h; y += 1) for (let x = 0; x < w * 4; x += 1) off += got[y * w * 4 + x] !== data[((top + y) * PW + left) * 4 + x];
+      assert.equal(off, 0, `有 ${off} 个数不一样`);
+      return `${w}×${h}，${got.length} 个数`;
+    },
+  },
+  {
+    id: 'patch', title: '藏、挪、换先后以后，一格格补出来的画面和重新打开整张算的一个点不差',
+    async run() {
+      const { name } = await layered();
+      await visit(name);
+      const act = (action) => run(`(${DESK}.act(${JSON.stringify(action)}), null)`);
+      for (const action of [{ do: 'hide', layer: 'warm', hidden: true }, { do: 'move', layer: 'title', to: u(0.42, 0.5) }, { do: 'order', layer: 'title', after: 'photo' }, { do: 'move', layer: 'logo', to: u(0.6, 0.3) }, { do: 'hide', layer: 'warm', hidden: false }]) {
+        await act(action);
+        await sleep(60);
+      }
+      await until('都记下了', () => run(`${DESK}.steps().undo && ${DESK}.layers.steps().undo !== null`));
+      await settled();
+      await sleep(80);
+      const patched = await drawnNow();
+      await visit(name);
+      await sleep(80);
+      assert.equal(patched, await drawnNow());
+    },
+  },
+  {
+    id: 'look', title: '放大、挪着看、看全部；越放越细，四边收得住',
+    async run() {
+      const { name } = await layered();
+      await visit(name);
+      const before = await run(`({ ...${DESK}.camera.get(), n: ${DESK}.stage.facts().n })`);
+      const middle = [width * (IOS ? 0.5 : 0.35), height * 0.45];
+      if (IOS) await stroke(line([middle[0] - 20, middle[1]], [middle[0] - 160, middle[1] - 60]), line([middle[0] + 20, middle[1]], [middle[0] + 160, middle[1] + 60]));
+      else for (let i = 0; i < 4; i += 1) await bar('in');
+      const now = await until('放大了', async () => { const one = await run(`${DESK}.camera.get()`); return one.zoom > before.zoom * 2 && one; });
+      await settled();
+      assert.ok((await run(`${DESK}.stage.facts().n`)) < before.n, '换到更细的一档');
+      await shot('放大');
+      if (IOS) await stroke(line(middle, [middle[0] + 60, middle[1] + 60]));
+      else await stroke([middle, [middle[0] + 60, middle[1] + 60]]);
+      await until('跟着挪', async () => { const one = await run(`${DESK}.camera.get()`); return Math.abs(one.x - now.x) > 30 && Math.abs(one.y - now.y) > 30; });
+      for (let i = 0; i < 6; i += 1) await stroke(IOS ? line(middle, [middle[0] + 150, middle[1] + 200]) : [middle, [middle[0] + 200, middle[1] + 200]]);
+      const end = await run(`${DESK}.camera.get()`);
+      assert.ok(end.x < width && end.y < height, '拖不出画面外面去');
+      await run(`(${DESK}.hold({}), null)`);
+      if (IOS) { // 点两下看全部
+        await twice(...middle);
+      } else await bar('fit');
+      await until('回到看全部', async () => { const one = await run(`${DESK}.camera.get()`); return one.fitted && Math.abs(one.zoom - before.zoom) < 0.01; });
+    },
+  },
+  {
+    id: 'corner', title: '右上角三颗和白板逐项比：图形、次序、大小、间距、字、颜色都一样',
+    async run() {
+      const { name } = await layered();
+      const say = async (id, location) => {
+        const answer = await services.get('files')(new Request(`http://service/files/${id}/comments/create`, { method: 'POST', body: JSON.stringify({ anchor: '', label: '一处', location, text: '看看这里', session: SESSION }) }), { caller: { local: true }, signal: new AbortController().signal });
+        assert.equal(answer.status, 200, await answer.clone().text());
+      };
+      const board = 'a.board.json';
+      await writeFile(at(board), await readFile(join(PLUGIN, 'fixtures', 'sample.board.json')));
+      await visit(board, { image: false });
+      await until('白板画好了', async () => (await corner()).buttons.length >= 2);
+      const bare = await corner();
+      await visit(name);
+      // 宽的时候图层停在右边，右上角跟着内容的边走：收起来再比。
+      if (await has('.im-layers')) await bar('layers');
+      await until('图层收了', async () => !(await has('.im-layers')));
+      await sleep(400);
+      assert.deepEqual(await corner(), bare);
+      const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+      await say(id, { layer: 'photo', p: [200, 200], at: [200, 200], src: 'x' });
+      const marked = await until('有了标记，眼睛出来', async () => { const now = await corner(); return now.buttons.length === 3 && now; });
+      assert.deepEqual(marked.buttons.map((one) => one.id), ['marks', 'tune', 'comments']);
+      await shot('右上角');
+      return `${bare.buttons.length} 颗；有标记时 ${marked.buttons.length} 颗：${marked.buttons.map((one) => one.label).join('、')}`;
+    },
+  },
+  {
+    id: 'bottom', title: '底边一排：次序，窄了怎么收，一颗都不少、不溢出；「请助手做」还没接，点了没有反应、不出错',
+    async run() {
+      const { name } = await layered();
+      await visit(name);
+      const ids = () => each(IOS ? '.ca-chrome [data-layer="add"] [data-id]' : '.ca-chrome .cc-bar [data-id]', '(node) => node.dataset.id').then((all) => all.filter((id) => id !== 'tuck')); // 「收起」是外框的
+      if (IOS) {
+        await click('.ca-chrome .cc-plus button', '');
+        await until('＋ 开了', () => has('.ca-chrome [data-layer="add"]'));
+        await shot('加号');
+        assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'layers', 'ask', 'undo', 'redo', 'fit']);
+      } else assert.deepEqual(await ids(), ['add-text', 'add-image', 'area', 'layers', 'ask', 'undo', 'redo', 'out', 'fit', 'in']);
+      const before = await docs();
+      await bar('ask');
+      assert.deepEqual(await docs(), before);
+      if (IOS || WEBKIT) return;
+      if (await has('.im-layers')) await bar('layers');
+      const seen = [];
+      for (const wide of [880, 599, 400, 320]) {
+        await page.act({ type: 'size', x: wide, y: height });
+        await sleep(350);
+        const { over, out } = await run("(() => { const bar = document.querySelector('.ca-chrome .cc-bar'), box = bar.getBoundingClientRect(); return { over: bar.scrollWidth - bar.clientWidth, out: box.left < 0 || box.right > innerWidth }; })()");
+        assert.ok(over <= 0 && !out, `${wide} 宽时底边溢出`);
+        const now = await ids();
+        assert.ok(now.includes('ask') && now.includes('area'), `${wide} 宽时少了：${now.join()}`);
+        if (!now.includes('layers') || !now.includes('fit')) {
+          await click('.ca-chrome .cc-bar [data-opens="more"]');
+          const more = await until('⋯ 开了', async () => { const all = await each('.ca-chrome [data-layer="more"] [data-id]', '(node) => node.dataset.id'); return all.length > 0 && all; });
+          assert.ok(['layers', 'fit'].every((id) => now.includes(id) || more.includes(id)), `${wide} 宽时哪儿都没有：${more.join()}`);
+          await page.act({ type: 'key', key: 'Escape' });
+        }
+        seen.push(`${wide}：${now.length} 颗`);
+        await shot(`宽 ${wide}`);
+      }
+      await page.act({ type: 'size', x: width, y: height });
+      return seen.join('，');
+    },
+  },
+  {
+    id: 'layers', title: '图层那一块：小图、名字、「助手加的」；打勾的小方块藏了又显；拖着换先后',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      if (!(await has('.im-layers'))) await bar('layers');
+      const rows = () => each('.im-row', '(row) => [row.dataset.layerId, row.querySelector("b").textContent, row.querySelector("small")?.textContent ?? null, row.querySelector(".im-check").getAttribute("aria-checked"), row.querySelector("svg") !== null]');
+      assert.deepEqual((await until('列出来了', async () => { const all = await rows(); return all.length === 5 && all; })).map((one) => one.slice(0, 4)), [
+        ['logo', '角标', '助手加的', 'true'], ['title', '标题', '助手加的', 'true'], ['warm', '整张暖一点', '助手加的', 'true'], ['face', '这一块亮一点', '助手加的', 'true'], ['photo', '照片', null, 'true'],
+      ]);
+      const blank = await each('.im-thumb canvas', '(node) => new Set(new Uint32Array(node.getContext("2d").getImageData(0, 0, node.width, node.height).data.buffer)).size > 1');
+      assert.deepEqual(blank, [true, true, true, true, true], '小图都画了');
+      await sleep(400);
+      await shot('图层');
+      const first = await drawnNow();
+      const check = '.im-row[data-layer-id="title"] .im-check';
+      await click(check);
+      await until('藏了', async () => (await stored(id)).title.hidden === true);
+      await settled();
+      assert.notEqual(await drawnNow(), first);
+      await click(check);
+      await until('又有了', async () => !('hidden' in (await stored(id)).title));
+      await settled();
+      await until('画面回到原样', async () => (await drawnNow()) === first);
+      // 角标拖到「整张暖一点」下面。
+      const spot = async (one) => (await each(`.im-row[data-layer-id="${one}"] .im-grip`, '(node) => { const r = node.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }'))[0];
+      const [from, to] = [await spot('logo'), await spot('warm')];
+      await stroke(IOS ? line(from, [to[0], to[1] + 12]) : [from, [to[0], to[1] + 12]]);
+      await until('换了先后', async () => (await rows()).map(([one]) => one).join() === 'title,warm,logo,face,photo');
+      await until('记进文件', async () => { const all = await stored(id); return all.logo.place.ord > all.face.place.ord && all.logo.place.ord < all.warm.place.ord; });
+      assert.equal((await each('.im-row[data-layer-id="photo"] .im-grip svg', '() => 1')).length, 0, '原图没有拖柄');
+    },
+  },
+  {
+    id: 'pick', title: '点中字：选中条写着是谁、下面是谁；拖着挪，松手记一步；撤销重做；点到下面那一层',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const ink = await inkOf('title');
+      await tapPaper(ink);
+      const picked = () => run(`${DESK}.hand.get().picked?.id ?? null`);
+      await until('选中标题', async () => (await picked()) === 'title');
+      const said = await until('选中条出来', async () => { const all = await each('.ca-chrome .cc-pop [data-id]', '(node) => node.textContent.trim() || node.getAttribute("aria-label")'); return all.length > 0 && all; });
+      assert.ok(said.some((one) => one.includes('照片')) && said.some((one) => one.includes('说一句')), said.join());
+      await shot('选中');
+      const was = (await stored(id)).title.at;
+      const [x, y] = await onPage(ink);
+      const by = IOS ? [-30, -90] : [-60, -120];
+      await stroke(IOS ? line([x, y], [x + by[0], y + by[1]]) : [[x, y], [x + by[0], y + by[1]]]);
+      const zoom = await run(`${DESK}.camera.get().zoom`);
+      const now = await until('挪了', async () => { const { at: to } = (await stored(id)).title; return to[1] < was[1] - 20 && to; });
+      near(now, [was[0] + by[0] / zoom, was[1] + by[1] / zoom], 12 / zoom, '挪到松手的地方');
+      await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null`));
+      if (IOS) {
+        // 拖东西也算划过，四角藏着；点原图只叫它们回来，选中的不放。
+        const away = () => run('window.__codaArtifacts.chrome.state.get().away');
+        assert.equal(await away(), true, '拖着挪也算划过');
+        await tapPaper(u(0.5, 0.1));
+        await until('四角回来', async () => !(await away()));
+        assert.equal(await picked(), 'title', '这一下只叫控件回来');
+      }
+      await bar('undo');
+      await until('撤回去', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(was));
+      await until('重做得了', () => run(`${DESK}.layers.steps().redo !== null`));
+      await bar('redo');
+      await until('又挪了', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(now));
+      await run(`(${DESK}.hold({}), null)`);
+      if (IOS && await has('.ca-chrome [data-layer="add"]')) await tapPaper(u(0.5, 0.1));
+      await until('放下了', async () => (await picked()) === null || run(`(${DESK}.hold({}), false)`));
+      await sleep(500);
+      await tapPaper([ink[0] + now[0] - was[0], ink[1] + now[1] - was[1]]);
+      await click('.ca-chrome .cc-pop [data-id="other"]');
+      await until('换到照片', async () => (await picked()) === 'photo');
+    },
+  },
+  {
+    id: 'type', title: '加字、改字：原处打，和画上去的叠得上；点别处、Esc 算完；输入法没定的不算；删空就是删掉；一样一步，撤得回',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const field = (code) => run(`(() => { const box = document.querySelector('.im-edit:not([data-done])'); return ${code}; })()`);
+      const opened = () => until('输入框开了，光标在里面', () => field('box !== null && document.activeElement === box'));
+      const closed = () => until('输入框收了', async () => !(await has('.im-edit')), 12_000);
+      const picked = () => run(`${DESK}.hand.get().picked?.id ?? null`);
+      // 加一行。
+      await bar('add-text');
+      await until('拿着字', () => run(`${DESK}.hand.get().tool === 'text'`));
+      await tapPaper(u(0.2, 0.4));
+      await opened();
+      const before = await run(`${DESK}.camera.get()`);
+      await type('你好小猫');
+      await until('宽了', () => field('box.offsetWidth > 100'));
+      if (IOS) {
+        const seen = await field('(() => { const { x, y, width, height } = box.getBoundingClientRect(); return { size: parseFloat(getComputedStyle(box).fontSize), top: y, bottom: y + height, x, right: x + width }; })()');
+        assert.ok(seen.size >= 16.9, `字只有 ${seen.size}`);
+        assert.ok(seen.top > 40 && seen.bottom < height * 0.5, `键盘上来会挡住：${JSON.stringify(seen)}`);
+      }
+      await sleep(500);
+      await shot('加字');
+      assert.equal((await run(`${DESK}.layers.steps()`)).undo, null, '还没打完，不算一步');
+      await tapPaper(IOS ? u(0.05, 0.9) : u(0.9, 0.1)); // 手机上正放大着，右边在屏幕外
+      await until('加上了', async () => Object.keys(await stored(id)).length === 7);
+      const [added, made] = Object.entries(await stored(id)).find(([key]) => key.startsWith('text-'));
+      assert.deepEqual([made.text.t, made.name, made.by], ['你好小猫', '你好小猫', 'person']);
+      assert.equal(await picked(), added, '点别处只是打完，选着的还是它');
+      await closed();
+      await until('镜头回到原来', async () => { const now = await run(`${DESK}.camera.get()`); return now.fitted && Math.abs(now.zoom - before.zoom) < (IOS ? 9 : 0.001); });
+      await settled();
+      // 双击改：输入框里的字和画上去的差不到一点。
+      const ink = await inkOf(added);
+      const [px, py] = await onPage(ink);
+      await run(`(${DESK}.hold({}), null)`); // 贴着的那一条也是黑字
+      await sleep(500);
+      const [ox, oy] = await onPage([0, 0]), { zoom: z0 } = await run(`${DESK}.camera.get()`);
+      const papered = (await textBox()).map((one, i) => (one - (i % 2 ? oy : ox)) / z0);
+      await twice(px, py);
+      await opened();
+      await sleep(400);
+      // 输入框里的字和画上去的叠得上：手机上打字时镜头挪了、放大了，打字前量的先换成画布上的数，再按现在的镜头放回来。
+      const typed = await textBox();
+      const [l, t] = await onPage(papered.slice(0, 2)), [r, b] = await onPage(papered.slice(2));
+      near(typed.slice(0, 2), [l, t], 1.5, '左上角叠得上');
+      near(typed.slice(2), [r, b], 1.5, '右下角叠得上');
+      await field('(box.setSelectionRange(box.value.length, box.value.length), null)');
+      await type('来了');
+      const key = (more) => field(`box.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...${JSON.stringify(more)} }))`);
+      assert.equal(await key({ key: 'Escape', isComposing: true }), true, '输入法里的 Esc 归输入法');
+      assert.equal(await key({ key: 'Enter', metaKey: true, isComposing: true }), true);
+      await opened();
+      await shot('改字');
+      await key({ key: 'Escape' });
+      await until('改了', async () => (await stored(id))[added].text.t === '你好小猫来了');
+      assert.equal((await stored(id))[added].name, '你好小猫来了', '名字跟着字走');
+      await closed();
+      // 没变的不算一步。
+      const { undo } = await run(`${DESK}.layers.steps()`);
+      await twice(px, py);
+      await opened();
+      await key({ key: 'Escape' });
+      await closed();
+      assert.deepEqual((await run(`${DESK}.layers.steps()`)).undo, undo);
+      // 删空就是删掉；撤回来，再撤是原来的字，再撤就没有这一层了。
+      await twice(px, py);
+      await opened();
+      await field('(box.select(), null)');
+      if (WEBKIT) await field("(box.value = '', box.dispatchEvent(new InputEvent('input', { bubbles: true })), null)");
+      else await page.act({ type: 'key', key: 'Backspace' });
+      await until('空了', () => field("box.value === ''"));
+      await key({ key: 'Escape' });
+      await until('删了', async () => !(added in await stored(id)));
+      const undoOnce = async (what, done) => {
+        await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null`));
+        await run(`(${DESK}.undo(), null)`);
+        await until(what, done);
+      };
+      await undoOnce('回来了', async () => (await stored(id))[added]?.text.t === '你好小猫来了');
+      await undoOnce('字也回来了', async () => (await stored(id))[added]?.text.t === '你好小猫');
+      await undoOnce('没加过', async () => !(added in await stored(id)));
+      // 新加的没写字，当没加。
+      await bar('add-text');
+      await tapPaper(u(0.3, 0.3));
+      await opened();
+      await key({ key: 'Escape' });
+      await closed();
+      assert.equal(Object.keys(await stored(id)).length, 6);
+    },
+  },
+  {
+    id: 'pull', title: '拖角放大缩小：对面那个角钉住，松手一步；删一层、撤销；照片删不掉说一句',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const pick = async (one) => { await run(`(${DESK}.hold({ picked: { id: '${one}', p: null } }), null)`); await sleep(500); };
+      const box = (one) => run(`${DESK}.sight.box(${DESK}.docs(), '${one}')`);
+      for (const [one, by] of [['logo', IOS ? 30 : 90], ['title', IOS ? -40 : -80]]) {
+        await pick(one);
+        const grabs = await run("[...document.querySelectorAll('.im-grab')].map((node) => { const { x, y, width } = node.getBoundingClientRect(); return [x + width / 2, y + width / 2]; })");
+        assert.equal(grabs.length, 4);
+        const [was, whole] = [await box(one), JSON.stringify((await stored(id))[one])];
+        const [x, y] = grabs[2];
+        await stroke(IOS ? line([x, y], [x + by, y + by / 3]) : [[x, y], [x + by, y + by / 3]]);
+        await until('大小变了', async () => { const now = (await stored(id))[one]; return one === 'title' ? now.text.size < Math.round(PW / 10) - 5 : now.size[0] > PW * 0.2 + 20; });
+        await settled();
+        const now = await box(one);
+        near(now.slice(0, 2), was.slice(0, 2), one === 'title' ? 4 : 1, `「${one}」左上角钉住`);
+        assert.ok(Math.abs((now[2] - now[0]) / (now[3] - now[1]) - (was[2] - was[0]) / (was[3] - was[1])) < 0.1, '不变形');
+        if (IOS) await until('四角又回来了', () => run('!window.__codaArtifacts.chrome.state.get().away'));
+        await shot(`拖角-${one}`);
+        await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null`));
+        await run(`(${DESK}.undo(), null)`);
+        await until('撤一次就回去', async () => JSON.stringify((await stored(id))[one]) === whole);
+        near((await box(one)).slice(0, 2), was.slice(0, 2), 3, '框也回去'); // 照手上最细的那一份量，差一两点
+      }
+      await pick('logo');
+      await click('.ca-chrome .cc-pop [data-id="remove"]');
+      await until('删了', async () => !('logo' in await stored(id)));
+      await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null`));
+      await run(`(${DESK}.undo(), null)`);
+      await until('回来了', async () => 'logo' in await stored(id));
+      await run(`(${DESK}.remove('photo'), null)`);
+      await until('说一句', async () => (await each('.ca-chrome .cc-hint')).join().includes('照片删不掉'));
+    },
+  },
+  {
+    id: 'props', title: '「这一层」：拨杆拨着只在画面上变，松手一步；颜色、整张调色、只调圈着的一块',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const panel = '[data-tune-panel]';
+      const SLIDER = '(node) => { node.scrollIntoView({ block: "nearest" }); const { x, y, width, height } = node.getBoundingClientRect(), thumb = node.querySelector(".cds-tune-slider-thumb").getBoundingClientRect(); return [node.closest(".cds-tune-field").textContent, x, y + height / 2, width, thumb.x + thumb.width / 2]; }';
+      const labels = () => each(`${panel} .cds-tune-label`).then((all) => all.map((one) => one.trim()));
+      const open = async () => { if (IOS || !(await has(panel))) await click('.ca-chrome .cc-pop [data-id="props"]'); await until('「这一层」出来了', () => has(panel)); };
+      /** 一根拨杆拖到几分之几。 */
+      const slide = async (label, to) => {
+        const [, x, y, w, thumb] = (await until(`有「${label}」`, async () => (await each(`${panel} .cds-tune-slider`, SLIDER)).find(([words]) => words.includes(label))));
+        const [from, end] = [[thumb, y], [x + w * to, y]];
+        await stroke(IOS ? line(from, end) : [from, end]);
+      };
+      await tapPaper(await inkOf('title'));
+      await sleep(500);
+      await open();
+      assert.deepEqual((await labels()).filter((one) => ['大小', '粗细', '颜色', '对齐', '行距'].some((name) => one.startsWith(name))).length, 5, (await labels()).join());
+      const rows = await each(`${panel} fieldset:has(.cds-tune-segments)`, '(node) => { const [a, b] = [node.querySelector("legend"), node.querySelector(".cds-tune-segments")].map((one) => one.getBoundingClientRect()); return [a.y + a.height / 2 - b.y - b.height / 2, b.x - a.right]; }');
+      assert.ok(rows.length === 2 && rows.every(([up, gap]) => Math.abs(up) < 2 && gap >= 0), `名字和选项在一行：${JSON.stringify(rows)}`);
+      await shot('这一层');
+      const was = (await stored(id)).title;
+      await slide('大小', 0.1);
+      await until('小了', async () => (await stored(id)).title.text.size < was.text.size);
+      const [, x, , w, thumb] = (await each(`${panel} .cds-tune-slider`, SLIDER))[0];
+      assert.ok(Math.abs((thumb - x) / w - 0.1) < 0.03, '一路跟到松手的地方');
+      await settled();
+      await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null`));
+      await run(`(${DESK}.undo(), null)`);
+      await until('一步就回去', async () => JSON.stringify((await stored(id)).title) === JSON.stringify(was));
+      await click(`${panel} .cds-tune-swatch[title="红"]`);
+      await until('换了颜色', async () => (await stored(id)).title.text.color === '#c8372d');
+      if (IOS) await run('(window.__codaArtifacts.chrome.close(), null)');
+      // 整张调色：点照片，加一层；再点一次还是那一层。
+      for (let i = 0; i < 2; i += 1) {
+        await run(`(${DESK}.hold({ picked: { id: 'photo', p: null } }), null)`);
+        await click('.ca-chrome .cc-pop [data-id="tone"]');
+        await until('有明暗', async () => (await labels()).some((one) => one.startsWith('明暗')));
+        if (IOS) { await sleep(300); await run('(window.__codaArtifacts.chrome.close(), null)'); }
+      }
+      const tones = await until('加了一层', async () => { const all = Object.entries(await stored(id)).filter(([key]) => key.startsWith('tone-')); return all.length > 0 && all; });
+      assert.equal(tones.length, 1);
+      assert.equal(tones[0][1].name, '照片调色');
+      // 圈一块，只调这一块。
+      if (IOS) await sleep(300);
+      await bar('area');
+      const [a, b] = [await onPage(u(0.55, 0.3)), await onPage(u(0.8, 0.5))];
+      await stroke(IOS ? line(a, b) : [a, b]);
+      await click('.ca-chrome .cc-pop [data-id="spot"]');
+      await until('有羽化', async () => (await labels()).some((one) => one.startsWith('羽化')));
+      const [spot, made] = await until('圈的一块加上了', async () => Object.entries(await stored(id)).find(([key]) => key.startsWith('spot-')));
+      assert.equal(made.area.about[0].layer, 'photo');
+      const outside = await patchOf(u(0.1, 0.6));
+      await slide('明暗', 0.85);
+      await until('亮了', async () => (await stored(id))[spot].adjust.light > 60);
+      await settled();
+      assert.deepEqual(await patchOf(u(0.1, 0.6)), outside, '圈外一个点都没动');
+      await shot('只调这一块');
+    },
+  },
+  {
+    id: 'place', title: '放图：粘贴一张，先垫着，画上来就换；选着它，拖得动；不是图的说一句',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const give = (type, how) => run(`(async () => { const data = new DataTransfer(), c = document.createElement('canvas'); c.width = 300; c.height = 200; const g = c.getContext('2d'); g.fillStyle = '#2f6d4f'; g.fillRect(0, 0, 300, 200); g.fillStyle = '#fff'; g.fillRect(30, 30, 120, 60);
+        const blob = await new Promise((done) => c.toBlob(done, 'image/png')); data.items.add(new File([${JSON.stringify(type)} === 'image/png' ? blob : 'x'], '小旗.png', { type: ${JSON.stringify(type)} }));
+        const at = document.querySelector('#root').getBoundingClientRect();
+        ${how === 'paste' ? "window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))" : "document.querySelector('.im-stage').dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true, clientX: at.x + at.width / 2, clientY: at.y + at.height / 2 }))"}; return null; })()`);
+      await give('image/png', WEBKIT ? 'drop' : 'paste');
+      const [pic, made] = await until('加上了', async () => Object.entries(await stored(id)).find(([key]) => key.startsWith('pic-')));
+      assert.deepEqual([made.name, made.of, made.by], ['小旗', [300, 200], 'person']);
+      assert.ok(Math.abs(made.size[0] / made.size[1] - 1.5) < 0.02);
+      await until('选着它', () => run(`${DESK}.hand.get().picked?.id === '${pic}'`));
+      await until('垫着的收了', async () => !(await has('.im-coming')));
+      await settled();
+      await shot('放图');
+      if (!WEBKIT) {
+        await give('text/plain', 'drop').catch(() => {});
+        await until('说一句', async () => (await each('.ca-chrome .cc-hint')).join().includes('只能放图片'));
+      }
+    },
+  },
+  {
+    id: 'remark', title: '批注：点着一处、圈着一块说一句；标记跟着层走；关掉重开还在',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const ink = await inkOf('title');
+      await tapPaper(ink);
+      const one = await say('字再大一点');
+      assert.equal(one.anchor.layer, 'title');
+      near([one.anchor.p[0] + (await stored(id)).title.at[0], one.anchor.p[1] + (await stored(id)).title.at[1]], ink, 8, '记着点的那一点');
+      await run(`(${store}.setActive(null), null)`);
+      const [first] = await until('标记出来', async () => { const all = await pins(); return all.length === 1 && all; });
+      near(first, await onPage(one.anchor.at), 6, '标记在点的地方');
+      const was = (await stored(id)).title.at;
+      await run(`(${DESK}.act({ do: 'move', layer: 'title', to: [${was[0]}, ${was[1] - Math.round(PH * 0.3)}] }), null)`);
+      const zoom = await run(`${DESK}.camera.get().zoom`);
+      await until('标记跟着走', async () => { const [now] = await pins(); return Math.abs(now[1] - (first[1] - PH * 0.3 * zoom)) < 3 && Math.abs(now[0] - first[0]) < 3; });
+
+      await bar('area');
+      await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
+      const [cx, cy] = await onPage(u(0.6, 0.42));
+      const r = IOS ? 40 : 60;
+      const loop = Array.from({ length: 25 }, (_, i) => [cx + Math.cos((i / 24) * Math.PI * 2) * r, cy + Math.sin((i / 24) * Math.PI * 2) * r * 0.8]);
+      await stroke(loop);
+      const area = await until('圈好了', () => run(`${DESK}.hand.get().area`));
+      assert.ok(area.length > 6 && area.length <= 120, `${area.length} 个点`);
+      if (IOS) await until('四角又回来了', () => run("!window.__codaArtifacts.chrome.state.get().away"));
+      await shot('圈一块');
+      const two = await say('这一块再暖一点');
+      assert.deepEqual([two.anchor.layer, two.anchor.area.type, two.anchor.area.points.length], ['photo', 'polygon', area.length]);
+      await sleep(300);
+      await shot('批注');
+      await run(`(${store}.setActive(null), null)`);
+      await until('两个标记', async () => (await pins()).length === 2);
+      const spots = await pins();
+      await visit(name);
+      const again = await until('重开还在', async () => { const all = await pins(); return all.length === 2 && all; });
+      again.forEach((spot, i) => near(spot, spots[i], 3, `第 ${i + 1} 个标记`));
+      assert.deepEqual((await threads()).map(({ text }) => text).sort(), ['字再大一点', '这一块再暖一点'].sort());
+      await run(`(${DESK}.act({ do: 'hide', layer: 'title', hidden: true }), null)`);
+      const [px, py] = await onPage([PW, 0]);
+      await until('那一层藏了，标记停到右上角里', async () => (await pins()).some(([x, y]) => Math.abs(x - px) < 60 && Math.abs(y - py) < 60));
+    },
+  },
+  {
+    id: 'agent', title: '助手那边来的：改了哪一层亮一下；指一处、「在改这儿」画在那一层现在的地方，拖着跟着走，指着的那处改了就收；人看着哪儿、选中了什么问得到',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const was = (await stored(id)).title;
+      await agent(id, { title: { ...was, at: [was.at[0], was.at[1] - 60] } });
+      await until('亮了一下', () => has('.im-fresh'));
+      await until('过一会儿收掉', async () => !(await has('.im-fresh')));
+      const box = async (layer) => { const [l, t, r, b] = await run(`${DESK}.sight.box(${DESK}.docs(), '${layer}')`); return [...await onPage([l, t]), ...await onPage([r, b])]; };
+      const ring = (kind) => each(`.ca-${kind}-ring`, '(node) => { const r = node.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }').then(([one]) => one);
+      const around = async (kind, layer) => {
+        const [now, at] = [await ring(kind), await box(layer)];
+        return now && at.every((one, i) => Math.abs(one - now[i]) < 24) && now;
+      };
+      await tool('point', { file: name, at: ['logo'], say: '这个角标太小了' });
+      await until('圈着角标', () => around('point', 'logo'));
+      assert.ok((await each('.ca-point-say')).join().includes('角标太小'));
+      await sleep(300);
+      await shot('助手指一处');
+      // 别的一层改了，圈着的不动；拖着它，圈跟着；松了手，指着的那处算是改过了，圈就收（哪种格式都这样）。
+      await run(`(${DESK}.act({ do: 'move', layer: 'title', to: [${u(0.5, 0.7)}] }), null)`);
+      await until('标题挪了', async () => (await stored(id)).title.at[1] === u(0.5, 0.7)[1]);
+      await settled();
+      assert.ok(await around('point', 'logo'), '别的层挪了，还圈着');
+      const from = await ring('point');
+      await run(`(${DESK}.attempt('logo', { at: [${u(0.4, 0.3)}] }, true), null)`);
+      await until('拖着也圈着', async () => { const now = await around('point', 'logo'); return now && Math.abs(now[0] - from[0]) > 60; });
+      await run(`(${DESK}.land(), null)`);
+      await until('松手就收了', async () => !(await ring('point')));
+      await tool('point', { file: name, at: ['title'], work: true, say: '在改标题' });
+      await until('标题上圈着「在改这儿」', () => around('work', 'title'));
+      await shot('在改这儿');
+      const was2 = await ring('work');
+      await run(`(${DESK}.act({ do: 'move', layer: 'title', to: [${u(0.5, 0.5)}] }), null)`);
+      await until('挪了还圈着', async () => { const now = await around('work', 'title'); return now && Math.abs(now[1] - was2[1]) > 40; });
+      await tool('point', { file: name, at: [], work: true });
+      await until('收了', async () => !(await ring('work')));
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), null)`);
+      const seen = await until('问得到', async () => { const { open: [one] } = await tool('focus', { file: name }); return one?.selected?.layer === 'title' && one; });
+      assert.deepEqual([seen.seeing.x, seen.seeing.y, seen.seeing.w, seen.seeing.h], [0, 0, PW, PH]);
+      assert.deepEqual(seen.seeing.ids, ['logo', 'title', 'warm', 'face', 'photo']);
+      if (IOS) return;
+      const [x, y] = await onPage(await run(`${DESK}.sight.box(${DESK}.docs(), 'title').slice(0, 2)`));
+      await press(x - 60, y - 30);
+      return `${JSON.stringify(seen.seeing)}`;
+    },
+  },
+  {
+    id: 'panel', title: '调整面板：试看只在画面上，盘上不动；采纳是一步，撤得回；人在「这一层」又拨了，面板跟着停过去',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const was = (await stored(id)).title;
+      const big = Math.round(PW / 6);
+      const { thread } = await tool('propose', {
+        file: name, at: 'title', say: '大小你自己挑', title: '标题的大小',
+        controls: [{ id: 'size', kind: 'slider', label: '字号', min: 20, max: 400, step: 1, value: was.text.size }, { id: 'warm', kind: 'toggle', label: '去掉暖色', value: false }],
+        presets: [{ label: '大一号', inputs: { size: big } }],
+        compute: "(inputs, artifact, kit) => [...kit.set('title', { 'text.size': inputs.size }), ...kit.set('warm', { hidden: inputs.warm ? true : null })]",
+      });
+      const first = await until('先记着原来的画面', () => drawnNow());
+      await openTunePanel({ press: (selector) => click(selector), has, until }, 'board', thread);
+      const grip = () => each('[data-tune-panel] .cds-tune-slider', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(), thumb = node.querySelector(".cds-tune-slider-thumb").getBoundingClientRect(); return [x, y + height / 2, width, thumb.x + thumb.width / 2]; }').then(([one]) => one);
+      const [x, y, w, thumb] = await grip();
+      await stroke(IOS ? line([thumb, y], [x + w * 0.9, y]) : [[thumb, y], [x + w * 0.9, y]]);
+      await until('一路跟到松手的地方', async () => { const [x2, , w2, thumb2] = await grip(); return Math.abs((thumb2 - x2) / w2 - 0.9) < 0.03; });
+      await click('button', '大一号');
+      const size = () => run(`${DESK}.layer('title').text.size`);
+      await until('画面上大了', async () => (await size()) === big);
+      await settled();
+      assert.notEqual(await drawnNow(), first);
+      assert.equal((await stored(id)).title.text.size, was.text.size, '还没采纳，文件里不动');
+      await until('看效果时标记让开', async () => (await each('[data-comment-pin]', '(node) => getComputedStyle(node).visibility')).join() === 'hidden');
+      await sleep(300);
+      await shot('试看');
+      // 手机上面板写完一行字高矮会变，画布跟着让：比画上的一块，不比整张画布。
+      const same = () => (IOS ? until('最细的那一档停稳了', async () => { const one = await patchOf(u(0.5, 0.7)); await sleep(400); return one === await patchOf(u(0.5, 0.7)) && one; }) : drawnNow());
+      const shown = await same();
+      await until('能采纳', async () => (await each('button', '(node) => node.textContent.trim() === "采纳" && !node.disabled')).includes(true));
+      await click('button', '采纳');
+      await until('写进去了', async () => (await stored(id)).title.text.size === big);
+      await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null`));
+      await settled();
+      assert.equal(await same(), shown, '采纳前后画面一样');
+      const at = () => each('[data-tune-panel] [role="slider"], [data-tune-panel] input[type="range"]', '(node) => Number(node.getAttribute("aria-valuenow") ?? node.value)').then(([one]) => one);
+      assert.equal(await at(), big);
+      await run(`(${DESK}.act({ do: 'set', layer: 'title', set: { 'text.size': 100 } }), null)`);
+      await until('面板停到现在的数', async () => (await at()) === 100);
+      assert.equal(await size(), 100, '画面不跳回面板的数');
+      for (const want of [big, was.text.size]) {
+        await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null && ${DESK}.layers.caughtUp()`));
+        await run(`(${DESK}.undo(), null)`);
+        await until(`撤回 ${want}`, async () => (await stored(id)).title.text.size === want);
+      }
+      assert.deepEqual((await stored(id)).title, was);
+    },
+  },
+  {
+    id: 'version', title: '旧版本：换成那一版的画面，图层开着看，不能改；和现在比；Esc 回来；回到那一版，撤得回；有不认识的内容说一句不画',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const first = await drawnNow();
+      await run(`(${DESK}.act({ do: 'remove', layer: 'logo' }), null)`);
+      await until('删了', async () => !('logo' in await stored(id)));
+      await agent(id, { title: { ...(await stored(id)).title, at: u(0.5, 0.5) } });
+      await until('助手挪了', () => run(`${DESK}.layers.caughtUp() && ${DESK}.layer('title').at[1] === ${u(0.5, 0.5)[1]}`));
+      await settled();
+      const now = await drawnNow();
+      const { versions } = await tool('versions', { file: name });
+      assert.ok(versions.length >= 3, JSON.stringify(versions).slice(0, 400));
+      const layeredAt = versions.map((one) => one.version ?? one.n).sort((a, b) => a - b);
+      const rows = '.ca-chrome [data-layer="name"] .cc-versions button';
+      const view = async (nth) => {
+        if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
+        await click('.ca-chrome .cc-tl [data-opens="name"]');
+        await until('版本列出来', async () => (await each(rows)).length >= 3);
+        const listed = await each(rows, '(node) => [node.dataset.id, node.textContent]');
+        await click(`${rows}[data-id="${listed.at(nth)[0]}"]`);
+        await until('看着旧版本', () => run(`${DESK}.viewing()`));
+        return listed;
+      };
+      // 第二行是助手挪之前：角标已经删了，标题在原处。
+      const listed = await view(1);
+      await settled();
+      assert.ok(listed.some(([, words]) => words.includes('删') && words.includes('角标')), `版本里说得出改了什么：${JSON.stringify(listed)}`);
+      assert.deepEqual(await run(`[${DESK}.layer('logo'), ${DESK}.layer('title').at]`), [null, u(0.5, 0.86)]);
+      await until('图层开着', () => has('.im-row[data-layer-id="title"]'));
+      assert.equal(await has('.im-row[data-layer-id="logo"]'), false);
+      if (!IOS) await tapPaper(await run(`${DESK}.layer('title').at`));
+      assert.equal(await run(`${DESK}.hand.get().picked`), null, '旧版本里选不中');
+      await sleep(300);
+      await shot('旧版本');
+      const review = (one) => click(`.ca-chrome .cc-bar[data-mode="review"] [data-id="${one}"]`);
+      await review('compare');
+      await until('不一样的描出来', () => has('.im-differs'));
+      assert.equal((await each('.im-differs')).length, 1, '只有标题不一样');
+      await shot('和现在比');
+      await review('compare');
+      await until('不描了', async () => !(await has('.im-differs')));
+      if (IOS) await review('leave');
+      else await page.act({ type: 'key', key: 'Escape' });
+      await until('回到现在', () => run(`!${DESK}.viewing()`));
+      if (IOS) await run('(window.__codaArtifacts.chrome.close(), window.__codaArtifacts.chrome.motion.tapped(), null)');
+      await settled();
+      await until('画面是现在的', async () => (await drawnNow()) === now);
+      // 回到那一版：算人的一步，撤得回。
+      await view(1);
+      await review('restore');
+      await until('标题回到原处', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(u(0.5, 0.86)));
+      await until('回到现在', () => run(`!${DESK}.viewing()`));
+      await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null && ${DESK}.layers.caughtUp()`));
+      await run(`(${DESK}.undo(), null)`);
+      await until('撤回来', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(u(0.5, 0.5)));
+      await until('再撤，角标回来', async () => { if (await run(`${DESK}.layers.steps().undo !== null && ${DESK}.layers.caughtUp()`)) await run(`(${DESK}.undo(), null)`); return 'logo' in await stored(id); });
+      return `${layeredAt.length} 版；第一版的画面 ${first === now ? '一样' : '不一样'}`;
+    },
+  },
+  {
+    id: 'lost', title: '断线时做的几步：画面当场就变，关掉重开还在；连上补交，一步不多一步不少',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const was = await stored(id);
+      net.offline = true;
+      for (const res of streams) res.destroy();
+      await run(`(${DESK}.act({ do: 'move', layer: 'title', to: [500, 500] }), ${DESK}.act({ do: 'hide', layer: 'logo', hidden: true }), null)`);
+      assert.deepEqual(await run(`[${DESK}.layer('title').at, ${DESK}.layer('logo').hidden]`), [[500, 500], true]);
+      await sleep(300);
+      assert.deepEqual(await stored(id), was);
+      const { kept } = view;
+      await leave();
+      net.offline = false;
+      view = { opening: { path: name }, kept };
+      page = await browser.open(`${origin}/`);
+      await until('补上了', async () => { const now = await stored(id); return now.logo.hidden === true && now.title.at[0] === 500; }, 20_000);
+      await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK}?.stage)`), 30_000);
+      await settled();
+      // 撤两次正好回到原样：没有做两遍。
+      for (let i = 0; i < 2; i += 1) {
+        await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null && ${DESK}.layers.caughtUp()`));
+        await run(`(${DESK}.undo(), null)`);
+      }
+      await until('回到原样', async () => JSON.stringify(await stored(id)) === JSON.stringify(was));
+      await until('没得撤了', () => run(`${DESK}.layers.steps().undo === null`));
+    },
+  },
+  {
+    id: 'story', title: '一件真事：助手写标题 → 人挪 → 说「这片太暗」→ 助手只亮那一块 → 撤销 → 重开 → 圈一块只调它 → 拖角、改字 → 看旧版本再回来',
+    async run() {
+      const name = '真事.png';
+      await writeFile(at(name), PHOTO);
+      await visit(name);
+      const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+      const { data: { px } } = (await plugin.buffer.snapshot(id)).documents.find((one) => one.path === 'layers/photo');
+      const made = u(0.5, 0.86);
+      await agent(id, { title: { kind: 'text', name: '周末领养日', by: 'agent', place: { in: null, ord: '5' }, at: made, text: { t: '周末领养日', size: Math.round(PW / 10), weight: 700, color: '#fff6e6', align: 'center', line: 1.2 } } });
+      await until('标题来了', () => run(`${DESK}.layer('title') !== null`));
+      await settled();
+      // 人挪标题。
+      const ink = await inkOf('title');
+      await tapPaper(ink);
+      await until('选中', () => run(`${DESK}.hand.get().picked?.id === 'title'`));
+      await sleep(500);
+      const [x, y] = await onPage(ink);
+      await stroke(IOS ? line([x, y], [x, y - 70]) : [[x, y], [x, y - 90]]);
+      await until('挪了', async () => (await stored(id)).title.at[1] < made[1] - 50);
+      if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
+      // 点着一处说一句。
+      const dark = u(0.25, 0.35);
+      await run(`(${DESK}.hold({}), null)`);
+      await sleep(500);
+      await tapPaper(dark);
+      const said = await say('这片太暗');
+      assert.equal(said.anchor.layer, 'photo');
+      near(said.anchor.p, dark, 8, '记着点的那一处');
+      await run(`(${store}.setActive(null), null)`);
+      const far = u(0.8, 0.15);
+      const [near0, far0] = [await patchOf(dark), await patchOf(far)];
+      const [l, t, r, b] = [...u(0.12, 0.2), ...u(0.38, 0.5)];
+      await agent(id, { lighter: { kind: 'adjust', name: '这一片亮一点', by: 'agent', place: { in: null, ord: '3' }, adjust: { type: 'tone', light: 45, contrast: 0, warm: 0, saturation: 0 }, area: { type: 'polygon', points: [[l, t], [r, t], [r, b], [l, b]], feather: 20, about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px } }] } } });
+      await until('亮了一块', () => run(`${DESK}.layer('lighter') !== null`));
+      const lit = await patchOf(dark);
+      assert.notEqual(lit, near0);
+      assert.equal(await patchOf(far), far0, '别处一个点没动');
+      // 人撤销：标题回原处，那一块还亮。
+      await bar('undo');
+      await until('标题回原处', async () => JSON.stringify((await stored(id)).title.at) === JSON.stringify(made));
+      await until('页面也回了', () => run(`${DESK}.layers.caughtUp() && ${DESK}.layer('title').at[1] === ${made[1]}`));
+      assert.equal(await patchOf(dark), lit);
+      // 关掉重开，批注还指着原来那处。
+      await visit(name);
+      const [again] = await until('标记还在', async () => { const all = await pins(); return all.length === 1 && all; });
+      near(again, await onPage(said.anchor.at), 6, '还指着原来那处');
+      // 圈一块，只调这一块。
+      await bar('area');
+      const [c, d] = [await onPage(u(0.6, 0.2)), await onPage(u(0.85, 0.45))];
+      await stroke(IOS ? line(c, d) : [c, d]);
+      assert.equal((await each('.ca-chrome .cc-hint')).join(), '', '圈成了，怎么圈的那句收掉');
+      const out = await patchOf(u(0.1, 0.7));
+      await click('.ca-chrome .cc-pop [data-id="spot"]');
+      const [spot] = await until('加上了', async () => Object.entries(await stored(id)).find(([one]) => one.startsWith('spot-')));
+      await run(`(${DESK}.attempt('${spot}', { 'adjust.warm': 60 }, false), ${DESK}.settle(), null)`);
+      await until('暖了', async () => (await stored(id))[spot].adjust.warm === 60);
+      assert.equal(await patchOf(u(0.1, 0.7)), out);
+      if (IOS) await run('(window.__codaArtifacts.chrome.close(), window.__codaArtifacts.chrome.motion.tapped(), null)');
+      // 拖角、改字。
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), null)`);
+      await sleep(500);
+      const grab = await run("(() => { const { x, y, width } = document.querySelectorAll('.im-grab')[2].getBoundingClientRect(); return [x + width / 2, y + width / 2]; })()");
+      await stroke(IOS ? line(grab, [grab[0] - 40, grab[1] - 14]) : [grab, [grab[0] - 80, grab[1] - 26]]);
+      await until('小了', async () => (await stored(id)).title.text.size < Math.round(PW / 10));
+      await settled();
+      await sleep(500);
+      const words = await onPage(await inkOf('title'));
+      await twice(...words);
+      await until('输入框开了', () => has('.im-edit'));
+      await run("(() => { const box = document.querySelector('.im-edit'); box.setSelectionRange(box.value.length, box.value.length); return null; })()");
+      await type('！');
+      await sleep(200);
+      await shot('真事：改字');
+      assert.equal((await each('.ca-chrome .cc-hint')).join().includes('改字'), false, '已经在改了，教怎么改的那句收掉');
+      if (IOS) await click('.ca-chrome button', '完成');
+      else await tapPaper(u(0.05, 0.05));
+      await until('改了', async () => (await stored(id)).title.text.t === '周末领养日！');
+      await until('输入框收了', async () => !(await has('.im-edit')), 12_000);
+      await settled();
+      const now = await drawnNow();
+      // 看旧版本再回来。
+      if (IOS) await run('(window.__codaArtifacts.chrome.motion.tapped(), null)');
+      await click('.ca-chrome .cc-tl [data-opens="name"]');
+      const rows = '.ca-chrome [data-layer="name"] .cc-versions button';
+      await until('版本列出来', async () => (await each(rows)).length >= 3);
+      const [oldest] = (await each(rows, '(node) => node.dataset.id')).slice(-1);
+      await click(`${rows}[data-id="${oldest}"]`);
+      await until('那一版还没有标题', () => run(`${DESK}.viewing() && ${DESK}.layer('title') === null`));
+      await settled();
+      await sleep(300);
+      await shot('真事：旧版本');
+      await click('.ca-chrome .cc-bar[data-mode="review"] [data-id="leave"]');
+      await until('回来了', () => run(`!${DESK}.viewing()`));
+      if (IOS) await run('(window.__codaArtifacts.chrome.close(), window.__codaArtifacts.chrome.motion.tapped(), null)');
+      await settled();
+      await until('和去看之前一样', async () => (await drawnNow()) === now);
+    },
+  },
+  {
+    id: 'keys', title: 'iPhone 改字：抬起手指的那一下就拿到光标；键盘占掉下半边，那行字和「完成」都露着；补的鼠标事件不抢光标；打完回到原来看着的地方', skip: !IOS,
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const KEYS = 336; // iPhone 竖着的中文键盘连候选那一排
+      const keyboard = (on) => run(`(() => { if (${on}) { Object.defineProperty(visualViewport, 'height', { configurable: true, get: () => innerHeight - ${KEYS} }); } else delete visualViewport.height; visualViewport.dispatchEvent(new Event('resize')); return null; })()`);
+      const caret = () => run("document.activeElement === document.querySelector('.im-edit:not([data-done])')");
+      const [x, y] = await onPage(await inkOf('title'));
+      const before = await run(`${DESK}.camera.get()`);
+      await press(x, y);
+      // 第二下的抬起自己造：同一段脚本里就看光标，晚一步 iPhone 就不出键盘。
+      const got = await run(`(() => { const send = ${FINGER}, at = [[${x}, ${y}]]; send(['pointerdown'], at); send(['pointerup'], at, window.__held); return document.activeElement === document.querySelector('.im-edit'); })()`);
+      assert.equal(got, true, '抬起的那一下就拿到光标');
+      // 手指点完系统补的那套鼠标事件：落在画面上的 mousedown 得拦下（不拦，真浏览器里焦点就从输入框走了）。造出来的事件本来就挪不动焦点，看的是拦没拦。
+      const kept = await run("(() => { const stage = document.querySelector('.im-stage'), { x, y } = stage.getBoundingClientRect(); const stopped = () => !stage.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, composed: true, cancelable: true, clientX: x + 5, clientY: y + 200, detail: 1 })); return stopped(); })()");
+      assert.equal(kept, true, '点在画面上的 mousedown 拦下了');
+      assert.equal(await caret(), true);
+      await keyboard(true);
+      const low = height - KEYS;
+      const seen = () => run("(() => { const box = document.querySelector('.im-edit').getBoundingClientRect(), done = [...document.querySelectorAll('.ca-chrome button')].find((one) => one.textContent === '完成').getBoundingClientRect(); return { box: [box.top, box.bottom], done: [done.top, done.bottom], size: parseFloat(getComputedStyle(document.querySelector('.im-edit')).fontSize) }; })()");
+      await until('那行字和「完成」都在键盘上面', async () => { const { box, done } = await seen(); return box[0] > 50 && box[1] < done[0] && done[1] <= low; });
+      assert.ok((await seen()).size >= 16.9, '小于 17 点系统会自己把整页放大');
+      // 输入法里的字：没选定时换行、Esc 都不算打完；WebKit 先说定了、再给那一下回车，键码是 229。
+      const field = (code) => run(`(() => { const box = document.querySelector('.im-edit'); ${code}; return null; })()`);
+      await field("box.setSelectionRange(box.value.length, box.value.length); box.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true })); box.setRangeText('kai xin', box.value.length, box.value.length, 'end'); box.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }))");
+      await field("box.value = box.value.replace('kai xin', '开心'); box.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true })); box.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '开心' })); box.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, key: 'Escape', keyCode: 229 }))");
+      assert.equal(await caret(), true, '选定的那一下键归输入法');
+      // 一直打到好几行，光标还露着。
+      await field("box.value += '\\n第二行\\n第三行\\n第四行'; box.setSelectionRange(box.value.length, box.value.length); box.dispatchEvent(new InputEvent('input', { bubbles: true }))");
+      await until('最后一行也露着', async () => { const { box, done } = await seen(); return box[1] <= done[0] + 1; });
+      await sleep(300);
+      await shot('键盘上来');
+      await click('.ca-chrome button', '完成');
+      await until('写进去了', async () => (await stored(id)).title.text.t === '周末领养日开心\n第二行\n第三行\n第四行');
+      await keyboard(false);
+      await until('回到原来看着的地方', async () => { const now = await run(`${DESK}.camera.get()`); return now.fitted === before.fitted && Math.abs(now.zoom - before.zoom) < 0.01; });
+    },
+  },
+  {
+    id: 'swipe', title: 'iPhone：手指一滑四角藏起来，点一下回来', skip: !IOS,
+    async run() {
+      const { name } = await layered();
+      await visit(name);
+      const away = () => run('window.__codaArtifacts.chrome.state.get().away');
+      const middle = [width / 2, height * 0.5];
+      await stroke(line([middle[0] - 20, middle[1]], [middle[0] - 150, middle[1] - 60]), line([middle[0] + 20, middle[1]], [middle[0] + 150, middle[1] + 60]));
+      await press(...middle);
+      await until('先都在', async () => (await away()) === false);
+      await sleep(500);
+      await stroke(line([middle[0], middle[1] + 100], [middle[0], middle[1] - 120], 12));
+      await until('藏了', away);
+      await sleep(400);
+      await shot('藏起四角');
+      const held = await run(`${DESK}.hand.get().picked`);
+      await press(...middle);
+      await until('回来了', async () => (await away()) === false);
+      assert.deepEqual(await run(`${DESK}.hand.get().picked`), held, '这一下只叫控件回来');
+    },
+  },
+  {
+    id: 'readonly', title: '只能看的图：写着为什么，能改的都收起来；另存一份就换过去，能改了',
+    async run() {
+      await writeFile(at('相机里的.heic'), picture(900, 700, { kind: 'heic' }));
+      await visit('相机里的.heic');
+      await until('写着原因', async () => (await each('.ca-chrome .cc-notice')).join().includes('这种图看得了，存不回去'));
+      if (!IOS) assert.deepEqual(await each('.ca-chrome .cc-bar [data-id]', '(node) => node.dataset.id'), ['layers', 'out', 'fit', 'in', 'tuck']);
+      assert.deepEqual(await each('.ca-chrome .cc-problem .cc-text'), ['只能看'], '名字旁只说只能看，不说没存上');
+      await tapPaper([300, 300]);
+      await shot('只能看');
+      await click('.ca-chrome .cc-notice button', '另存一份');
+      await until('换到新的那份', () => run(`${DESK}?.layers.readOnly() === null && ${DESK}.docs().get('canvas')?.w === 900`), 15_000);
+      assert.equal(await has('.ca-chrome .cc-notice'), false);
+    },
+  },
+  {
+    id: 'outside', title: '图在外面换过：换成新的那张，手上的放下；p3 的图画布跟着换颜色',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      await tapPaper(await inkOf('title'));
+      await plugin.buffer.flush(id);
+      await writeFile(at(name), picture(800, 1000, { seed: 30, space: 'p3' }));
+      await until('换了', () => run(`${DESK}.docs().get('canvas').w === 800`), 15_000);
+      await settled();
+      assert.deepEqual(await run(`[${DESK}.hand.get().picked, document.querySelector('.im-canvas').getContext('2d').getContextAttributes().colorSpace]`), [null, 'display-p3']);
+      assert.equal((await run(`${DESK}.camera.get()`)).fitted, true);
+    },
+  },
+  {
+    id: 'trouble', title: '断线：名字再长也不挤出事的那句，点开看得到整句；连上就好',
+    async run() {
+      const { name } = await layered('一张名字特别特别长的照片，手机上放不下这么多字.png');
+      await visit(name);
+      net.offline = true;
+      for (const res of streams) res.destroy();
+      const seen = await until('写着断线', async () => (await each('.ca-chrome .cc-problem', '(node) => { const said = node.querySelector(".cc-text"), box = said.getBoundingClientRect(); return [said.textContent, box.width >= Math.min(said.scrollWidth, innerWidth * 0.3) - 1, node.getBoundingClientRect().right <= innerWidth]; }'))[0], 20_000);
+      const [name2] = await each('.ca-chrome .cc-name', '(node) => node.getBoundingClientRect().width');
+      await shot('断线');
+      await click('.ca-chrome .cc-problem .cc-what');
+      await until('点开是整句', async () => (await each('.ca-chrome .cc-whole')).join() === seen[0]);
+      net.offline = false;
+      assert.deepEqual(seen.slice(1), [true, true], seen[0]);
+      assert.ok(name2 >= 40, `名字只剩 ${name2}`);
+      await until('连上了', async () => !(await has('.ca-chrome .cc-problem')), 20_000);
+      return `「${seen[0]}」，名字留 ${Math.round(name2)} 点`;
+    },
+  },
+];
+
+/* ---- 跑 ---- */
+
+let ended = false;
+async function finish(code) {
+  if (ended) return;
+  ended = true;
+  clearTimeout(watchdog);
+  await browser.close();
+  server.closeAllConnections?.();
+  server.close();
+  await plugin.buffer.close().catch((error) => console.error(`缓冲层关闭时出错：${error.message}`));
+  await rm(WORKSPACE, { recursive: true, force: true });
+  process.exit(code);
+}
+const watchdog = setTimeout(() => {
+  console.error(`测试台超过 ${TOTAL_MS / 1000} 秒，停止`);
+  void finish(1);
+}, TOTAL_MS);
+for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void finish(1));
+
+let failed = 0;
+try {
+  const wanted = STEPS.filter(({ id, skip }) => !skip && (!ONLY || ONLY.some((one) => id.startsWith(one))));
+  if (wanted.length === 0) throw new Error(`没有名字以 ${ONLY?.join('、')} 开头的步骤；有的是：${STEPS.map(({ id }) => id).join(' ')}`);
+  console.log(`${WEBKIT ? 'WebKit' : 'Chrome'}，${IOS ? 'iPhone' : 'Mac'} ${width}×${height}，${wanted.length} 步`);
+  for (const { id, title, run: walk } of wanted) {
+    const began = Date.now();
+    try {
+      let late;
+      const seen = await Promise.race([browser.during(walk()), new Promise((_, fail) => { late = setTimeout(() => fail(new Error(`${STEP_MS / 1000} 秒还没走完`)), STEP_MS); })]).finally(() => clearTimeout(late));
+      console.log(`✓ ${id}  ${title}（${((Date.now() - began) / 1000).toFixed(1)} 秒）${seen ? `\n    ${seen}` : ''}`);
+    } catch (error) {
+      failed += 1;
+      console.log(`✗ ${id}  ${title}\n    ${String(error.stack ?? error).split('\n').slice(0, 14).join('\n    ')}`);
+      if (browser.lost) break;
+      await shot(`failed-${id}`).catch(() => {});
+    }
+    net.offline = false;
+  }
+  if (page && !browser.lost) await leave();
+  const real = problems.filter((one) => !/Failed to load resource|net::ERR|Load failed|allow-same-origin|willReadFrequently/.test(one));
+  if (real.length > 0) {
+    failed += 1;
+    console.log(`✗ console  页面里有没处理的错误\n    ${[...new Set(real)].slice(0, 8).join('\n    ')}`);
+  } else if (!browser.lost) console.log('✓ console  页面里没有没处理的错误');
+  if (slow.length > 0) console.log(`双击重来了 ${slow.length} 回：两下隔了 ${slow.join('、')} 毫秒`);
+  console.log(`\n${failed ? `${failed} 项不通过` : '都通过'}；截图在 ${SHOTS}`);
+} catch (error) {
+  failed += 1;
+  console.error('测试台没跑完：', error);
+}
+await finish(failed ? 1 : 0);

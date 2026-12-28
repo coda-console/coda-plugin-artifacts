@@ -6,7 +6,7 @@ import test from 'node:test';
 import { assistantHalves } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/halves.ts';
 import { commentListRoom, setCommentListHosted } from '../vendor/open-artifacts/packages/editor-kit/src/collab/comment-layout.ts';
 import { BACK_MS, initialSwipe, swipe } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/swipe.ts';
-import { initialState, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
+import { initialState, onAdd, step } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/state.ts';
 import {
   BAR_STRIP, shorterLabels, stackedLabels, coveredOf, dockOf, EDGE, fitBar, placeAt, placeCard, placeClear, placeFloat, placeLayer, placeNear, RIGHT_WIDTH, SEPARATOR, WIDE, isWide, blockCap, yieldOf, toastOf, toastClear,
 } from '../vendor/open-artifacts/packages/editor-kit/src/chrome/place.ts';
@@ -65,6 +65,21 @@ test('开一块时 + 那一层收掉，别的层留着', () => {
   assert.deepEqual([name.layer, name.block], ['name', 'tune']);
 });
 
+test('＋ 里再点出来的一层：还算在 ＋ 上，开一块时一起收', () => {
+  const again = run([{ type: 'layer', layer: 'add' }, { type: 'layer', layer: { tool: 'ask', add: true } }], offered);
+  assert.deepEqual([again.layer, onAdd(again.layer)], [{ tool: 'ask', add: true }, true]);
+  assert.equal(step(again, { type: 'open', block: 'tune' }).layer, null);
+  assert.deepEqual([onAdd('add'), onAdd({ tool: 'ask' }), onAdd('name'), onAdd(null)], [true, false, false, false]);
+});
+
+test('进旧版本：说的就是眼前那一版的块留着，别的收掉', () => {
+  const open = run([{ type: 'offer', block: 'layers' }, { type: 'open', block: 'layers' }], offered);
+  assert.equal(step(open, { type: 'review', on: true, keep: 'layers' }).block, 'layers');
+  assert.equal(step(open, { type: 'review', on: true }).block, null);
+  const tune = run([{ type: 'open', block: 'tune' }], offered);
+  assert.equal(step(tune, { type: 'review', on: true, keep: 'layers' }).block, null);
+});
+
 test('去了内容上：收层，窄的连块也收', () => {
   const both = run([{ type: 'open', block: 'comments' }, { type: 'layer', layer: 'near' }], offered);
   assert.deepEqual([step(both, { type: 'went', wide: true }).layer, step(both, { type: 'went', wide: true }).block], [null, 'comments']);
@@ -85,8 +100,8 @@ test('正开着的块被撤走就关', () => {
 });
 
 test('随机开关各层各块、改宽窄、看版本：规矩始终成立，和笨办法一致', () => {
-  const layers = ['name', 'add', 'near', 'menu', { tool: 'shape' }, { tool: 'pen' }];
-  const blocks = ['tune', 'comments'];
+  const layers = ['name', 'add', 'near', 'menu', { tool: 'shape' }, { tool: 'pen' }, { tool: 'ask', add: true }];
+  const blocks = ['tune', 'comments', 'layers'];
   for (let seed = 1; seed <= 400; seed += 1) {
     const rnd = random(seed * 7919);
     let s = initialState;
@@ -99,15 +114,15 @@ test('随机开关各层各块、改宽窄、看版本：规矩始终成立，�
     const of = (kind) => stack.find((x) => x.kind === kind);
     const drop = (kind) => { stack = stack.filter((x) => x.kind !== kind); if (kind === 'block') popped = false; };
     const put = (kind, value) => {
-      if (kind === 'block') { drop('block'); if (of('layer')?.value === 'add') drop('layer'); stack.unshift({ kind, value }); } else { drop('layer'); stack.push({ kind, value }); }
+      if (kind === 'block') { drop('block'); if (of('layer')?.value === 'add' || of('layer')?.value?.add) drop('layer'); stack.unshift({ kind, value }); } else { drop('layer'); stack.push({ kind, value }); }
     };
     for (let i = 0; i < 60; i += 1) {
       if (rnd(8) === 0) wide = !wide;
-      const block = blocks[rnd(2)];
+      const block = blocks[rnd(3)];
       const e = [
         { type: 'layer', layer: layers[rnd(layers.length)] }, { type: 'drop-layer' }, { type: 'open', block }, { type: 'toggle', block },
         { type: 'offer', block }, { type: 'withdraw', block }, { type: 'pop', popped: rnd(2) === 0, wide }, { type: 'close' },
-        { type: 'outside' }, { type: 'went', wide }, { type: 'review', on: rnd(2) === 0 },
+        { type: 'outside' }, { type: 'went', wide }, { type: 'review', on: rnd(2) === 0, ...(rnd(2) ? { keep: 'layers' } : {}) },
       ][rnd(11)];
       s = step(s, e);
       if (e.type === 'layer') put('layer', e.layer);
@@ -122,7 +137,7 @@ test('随机开关各层各块、改宽窄、看版本：规矩始终成立，�
       if (e.type === 'pop') popped = e.popped && e.wide && of('block')?.value === 'tune';
       if (e.type === 'close') { if (stack.length) drop(stack.at(-1).kind); }
       if (e.type === 'went') { drop('layer'); if (!e.wide) drop('block'); }
-      if (e.type === 'review') { if (e.on && !reviewing) { drop('layer'); drop('block'); popped = false; } reviewing = e.on; }
+      if (e.type === 'review') { if (e.on && !reviewing) { drop('layer'); if (!e.keep || of('block')?.value !== e.keep) drop('block'); } reviewing = e.on; }
       const why = `种子 ${seed * 7919} 第 ${i} 步 ${JSON.stringify(e)}`;
       assert.deepEqual([s.layer, s.block, s.popped, s.reviewing], [of('layer')?.value ?? null, of('block')?.value ?? null, popped, reviewing], why);
       assert.ok(s.block === null || s.has.includes(s.block), why);
