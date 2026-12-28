@@ -48,6 +48,10 @@ export interface FiguresHost {
   follows(old: Block, next: Block): boolean;
   /** `change` 会让正文挪位置，不是人动的。 */
   reflow(change: () => void): void;
+  /** 源码露着时，文档里这一段画在哪（视口坐标）。描着圈的那几个字换成图以后照它放回原处；不给就只认块。 */
+  spot?(range: TextRange): DOMRect | null;
+  /** 这一块的源码马上要藏起来、换成图了：选在里面的字要换个样子留着。 */
+  swapping?(block: Block): void;
   /** 起跑记录那几句（宿主的 `starts` 能力）；没有就不记，照画。 */
   starts(): Promise<FrameHost | null>;
 }
@@ -71,7 +75,7 @@ export interface Figures {
   stop(): void;
 }
 
-export function createFigures({ scroller, body, lead, busy, follows, reflow, starts }: FiguresHost): Figures {
+export function createFigures({ scroller, body, lead, busy, follows, reflow, spot, swapping, starts }: FiguresHost): Figures {
   let slots: Slot[] = [];
   let blocks: readonly Block[] = [];
   const rings = new Map<Ring, readonly TextRange[]>();
@@ -88,6 +92,27 @@ export function createFigures({ scroller, body, lead, busy, follows, reflow, sta
     reflow(() => {
       change();
       if (seen && was !== undefined) scroller.scrollTop += seen.getBoundingClientRect().top - was;
+    });
+  };
+
+  /** 人正看着的那几个字在这一块里的话，是哪一段：点中的、找字停着的、引着的，先有哪样算哪样。 */
+  const aimIn = ({ block }: Slot): TextRange | undefined =>
+    (['picked', 'found-now', 'quoted'] as const).flatMap((kind) => rings.get(kind) ?? []).find(({ from, to }) => block.from <= from && to <= block.to);
+  /** 源码换成图：那几个字在眼前的话，图上那一格放回它原来的高度；不在眼前照 {@link keep}。 */
+  const swap = (slot: Slot, change: () => void): void => {
+    if (!slot.shown) swapping?.(slot.block);
+    const aim = aimIn(slot);
+    const was = aim && !slot.shown ? spot?.(aim) : null;
+    const frame = scroller.getBoundingClientRect();
+    const seen = was && was.bottom > frame.top + lead() && was.top < frame.bottom;
+    const settle = (): void => {
+      change();
+      if (aim) reveal(aim);
+    };
+    if (!seen) return keep(settle);
+    reflow(() => {
+      settle();
+      scroller.scrollTop += box(aim!)!.top - was.top;
     });
   };
 
@@ -146,20 +171,20 @@ export function createFigures({ scroller, body, lead, busy, follows, reflow, sta
         const made = await drawer().then((one) => one.draw(code, night.matches)).catch((): Trouble => ({ line: null, words: NOT_LOADED }));
         const shown = 'element' in made ? shownOf(made, slot.key) : null;
         if (!slots.includes(slot)) return void (shown && put(shown));
-        keep(() => {
-          if (shown) {
+        if (shown) {
+          swap(slot, () => {
             taken(slot);
             say(slot, null);
             wear(slot, shown);
             fit(slot);
-            return;
-          }
-          if ('words' in made) {
+          });
+        } else if ('words' in made) {
+          keep(() => {
             if (made.words !== NOT_LOADED) troubles.set(slot.key, made);
             if (troubles.size > TROUBLES) troubles.delete(troubles.keys().next().value!);
             complain(slot, made);
-          }
-        });
+          });
+        }
         paint();
       },
       held() {
@@ -203,6 +228,23 @@ export function createFigures({ scroller, body, lead, busy, follows, reflow, sta
         }
       }
     }
+  };
+
+  const box = (range: TextRange): DOMRect | null => {
+    const slot = slotAt(range);
+    if (!slot) return null;
+    const frame = slot.view.getBoundingClientRect();
+    const rect = cellsAt(slot, range)?.[0]?.element.getBoundingClientRect();
+    if (!rect) return frame;
+    const left = Math.min(Math.max(rect.left, frame.left), frame.right);
+    return new DOMRect(left, rect.top, Math.max(0, Math.min(rect.right, frame.right) - left), rect.height);
+  };
+  const reveal = (range: TextRange): void => {
+    const slot = slotAt(range);
+    const rect = slot && cellsAt(slot, range)?.[0]?.element.getBoundingClientRect();
+    if (!rect) return;
+    const frame = slot.view.getBoundingClientRect();
+    if (rect.left < frame.left || rect.right > frame.right) slot.view.scrollLeft += rect.left + rect.width / 2 - frame.left - frame.width / 2;
   };
 
   let { clientWidth: width } = scroller;
@@ -279,22 +321,8 @@ export function createFigures({ scroller, body, lead, busy, follows, reflow, sta
         ?? places.findLast(({ cell }) => cell.group && cell.element.contains(target));
       return hit?.at ?? { from: block.from, to: block.to };
     },
-    box(range) {
-      const slot = slotAt(range);
-      if (!slot) return null;
-      const frame = slot.view.getBoundingClientRect();
-      const rect = cellsAt(slot, range)?.[0]?.element.getBoundingClientRect();
-      if (!rect) return frame;
-      const left = Math.min(Math.max(rect.left, frame.left), frame.right);
-      return new DOMRect(left, rect.top, Math.max(0, Math.min(rect.right, frame.right) - left), rect.height);
-    },
-    reveal(range) {
-      const slot = slotAt(range);
-      const rect = slot && cellsAt(slot, range)?.[0]?.element.getBoundingClientRect();
-      if (!rect) return;
-      const frame = slot.view.getBoundingClientRect();
-      if (rect.left < frame.left || rect.right > frame.right) slot.view.scrollLeft += rect.left + rect.width / 2 - frame.left - frame.width / 2;
-    },
+    box,
+    reveal,
     ring(kind, ranges) {
       if (ranges.length === 0 && !rings.has(kind)) return;
       if (ranges.length === 0) rings.delete(kind);

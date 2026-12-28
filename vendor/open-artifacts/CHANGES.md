@@ -27,7 +27,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/paper/figures.ts` | 新增：正文里的图：哪几段是、画好了换上、记着上一张、点一格、描一圈。 |
+| `editor-kit/src/paper/figures.ts` | 新增：正文里的图：哪几段是、画好了换上、记着上一张、点一格、描一圈。源码换成图时，点中的、找字停着的、引着的那一格横着露出来，还在原来那个高度。 |
 | `editor-kit/src/paper/rounds.ts` | 新增：一轮一轮地画，先后、等人停手、画之前记一笔（用 `frame/start.ts` 的起跑）；有卡过的就一张一张分开问。 |
 | `editor-kit/src/paper/{drawers,shelf}.ts` | 新增：一种画法要给什么（只有类型）；画好的放在哪、按什么认。 |
 | `editor-kit/src/face/figures.ts` | 新增：白板的文档大卡里的图。先缩到字 6 像素，再放不下露着头一格。 |
@@ -37,7 +37,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/paper/mermaid/{index,scan,cells,say}.ts` | 新增：载入 Mermaid、画前画后各拦一道；源码里每一格是哪几个字；和画出来的对上；写错了说哪一行。 |
 | `editor-kit/src/paper/index.ts`、`content.css` | 块多一个 `fence`：围栏的语言、内容、里面第几个字在文档的哪里；会画成图的外面包一层。图和描边的样子。 |
 | `editor-kit/package.json` | 导出 `./paper/figures`。 |
-| `markdown-editor/src/{preview,document,old-view,effect,tune,tuning,preview-marks,main}.ts(x)` | 预览、旧版本、看效果都画图；点一格新开批注、找字、滚到哪、复制都认图上的格子；接上视图的 `starts` 能力。 |
+| `markdown-editor/src/{preview,document,old-view,effect,tune,tuning,preview-marks,main}.ts(x)` | 预览、旧版本、看效果都画图；点一格新开批注、找字、滚到哪、复制都认图上的格子；源码还露着时搜到的、选中的字，图换上以后圈在格子上；接上视图的 `starts` 能力。 |
 
 ## 2026-12-29：文档卡和整篇文档认同一份标题
 

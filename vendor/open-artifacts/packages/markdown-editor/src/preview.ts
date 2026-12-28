@@ -151,6 +151,15 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
     follows: follow.same,
     reflow,
     starts,
+    spot: (range) => toPage(range)?.getBoundingClientRect() ?? null,
+    swapping({ element }) {
+      const selection = document.getSelection();
+      const pre = element.querySelector('pre')!;
+      if (!onPick || !selection || selection.isCollapsed || !pre.contains(selection.anchorNode) || !pre.contains(selection.focusNode)) return;
+      const range = toSource(selection.getRangeAt(0));
+      selection.removeAllRanges();
+      pick(range);
+    },
   });
 
   const wordsOf = (block: Block): Words => {
@@ -246,10 +255,10 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
     return { text, nodes };
   };
   let places: Range[] = [];
-  /** 找到的这一处在图里的话，是源码的哪一段。 */
+  /** 找到的这一处在写成图的那一段里的话，是源码的哪一段。图还没画好也算：画好了才描得上圈。 */
   const inFigure = (place: Range): TextRange | null => {
     const block = drawnBlocks.find((one) => one.element.contains(place.startContainer));
-    if (!block || !figures.box(block)) return null;
+    if (!block) return null;
     const { nodes } = wordsOf(block);
     const at = (node: Node, offset: number): number => (nodes.find((one) => one.node === node)?.at ?? 0) + offset;
     return block.fence!.range(at(place.startContainer, place.startOffset), at(place.endContainer, place.endOffset)) ?? block;
@@ -472,8 +481,9 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
       const frame = holder.closest('.md-table, pre');
       const inside = frame?.getBoundingClientRect();
       const { left, right } = place.getBoundingClientRect();
-      if (!spot && frame && inside && (left < inside.left || right > inside.right)) frame.scrollLeft += left - inside.left - inside.width * FOUND_AT;
-      const { top, bottom } = (spot && figures.box(spot)) ?? place.getBoundingClientRect();
+      const inDrawn = spot && figures.box(spot);
+      if (!inDrawn && frame && inside && (left < inside.left || right > inside.right)) frame.scrollLeft += left - inside.left - inside.width * FOUND_AT;
+      const { top, bottom } = inDrawn ?? place.getBoundingClientRect();
       if (top < sight.top || bottom > sight.bottom) scroller.scrollTop += top - (sight.top + (sight.bottom - sight.top) * FOUND_AT);
     },
     sight(y) {
