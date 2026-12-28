@@ -127,7 +127,8 @@ test('信送到了、账没写进去：这几句照样算发过、不能改；�
 
 test('随机：建、回、改、发（送到、没送到、扣着）、攒着一起交、撤回、助手回话混着来，和看信的笨办法一致', async (t) => {
   let partly = 0; // 一起交时有的组送到、有的没送到的次数
-  let unbooked = 0; // 一起交时送到了、这一次账没写成的次数
+  let unbooked = 0; // 一起交时送到了、这一次一组都没记上的次数
+  let half = 0; // 一起交时有的组记上了、有的送到了没记上的次数
   const SEEDS = Number(process.env.SEEDS) || 40;
   for (let seed = 1; seed <= SEEDS; seed += 1) {
     const { env, mail, send, edit } = await world(t);
@@ -204,16 +205,25 @@ test('随机：建、回、改、发（送到、没送到、扣着）、攒着�
         mail.how = 'ok';
         mail.by = outcomes();
         let out;
-        // 有时这一次账写不成：扣住一组的收件会话，等别的组送到了，锁住目录再放开它。账和队列不动，马上再点只补记、不重送。
+        // 有时账写不成：扣住一组的收件会话，等别的组各自记完账，锁住目录再放开它。记上的照记，这一组账和队列不动，马上再点只补记、不重送。
         if (waiting.length && rand.int(2)) {
-          const held = rand.pick(waiting.map((id) => all.find((one) => one.id === id).mark?.session ?? to));
+          const askerOf = (thread) => all.find((one) => one.id === thread).mark?.session ?? to;
+          const held = rand.pick(waiting.map(askerOf));
           mail.by[held] = 'hold';
-          const before = await readFile(ledgerPath(env), 'utf8');
+          // 每一组最后落到哪一种：问话的会话再也收不到了（fail）就改给 `to`。
+          const fate = (thread) => mail.by[mail.by[askerOf(thread)] === 'fail' ? to : askerOf(thread)];
+          const landing = new Set(waiting.filter((thread) => fate(thread) === 'ok').map(askerOf)).size;
+          const stuck = waiting.filter((thread) => fate(thread) === 'hold');
+          const recorded = async () => {
+            const ledger = await readFile(ledgerPath(env), 'utf8');
+            return mail.delivered.slice(from).every((letter) => ledger.includes(/信：(l-[^，]+)，/.exec(letter)[1]));
+          };
           let answered = mail.pending.length;
           let over = false;
           const going = deliver().finally(() => { over = true; });
           await waitFor(() => mail.pending.length > answered || over, why());
-          await env.comments.queue(env.id);
+          await waitFor(async () => mail.delivered.length - from === landing && await recorded(), why());
+          const before = await readFile(ledgerPath(env), 'utf8');
           const dir = join(env.state, 'files', env.id);
           chmodSync(dir, 0o500);
           try {
@@ -221,18 +231,24 @@ test('随机：建、回、改、发（送到、没送到、扣着）、攒着�
               while (answered < mail.pending.length) mail.pending[answered++].answer(true);
               await new Promise((done) => setTimeout(done, 1));
             }
-            assert.equal(await going, 'internal', `${why()}\n写不成`);
+            out = await going;
           } finally {
             chmodSync(dir, 0o700);
           }
-          assert.equal(await readFile(ledgerPath(env), 'utf8'), before, `${why()}\n账和队列不动`);
-          unbooked += 1;
+          assert.equal(await readFile(ledgerPath(env), 'utf8'), before, `${why()}\n没记上的那组账和队列不动`);
+          if (landing) {
+            assert.deepEqual(out.unrecorded?.map((one) => one.thread).toSorted(), stuck.toSorted(), `${why()}\n送到了没记上的照实列`);
+            half += 1;
+          } else {
+            assert.equal(out, 'internal', `${why()}\n一组都没记上`);
+            unbooked += 1;
+          }
           const got = marksIn(mail.delivered.slice(from));
           const again = mail.delivered.length;
           mail.by = outcomes();
           out = await deliver();
           assert.deepEqual([...marksIn(mail.delivered.slice(again))].filter((mark) => got.has(mark)), [], `${why()}\n送到过的重送了`);
-          log.push(`${step} 一起交给 ${to}，账没写成（扣着 ${held}）`);
+          log.push(`${step} 一起交给 ${to}，账没写成（扣着 ${held}，先记上 ${landing} 组）`);
         } else {
           out = await deliver();
         }
@@ -287,7 +303,8 @@ test('随机：建、回、改、发（送到、没送到、扣着）、攒着�
     await env.buffer.close(); // 一颗一关：二百个都开着盯目录，机器吃不住
   }
   assert.ok(partly > SEEDS / 20, `有的送到、有的没送到只碰上 ${partly} 次`);
-  assert.ok(unbooked > SEEDS / 20, `只碰上 ${unbooked} 次账没写成`);
+  assert.ok(unbooked > SEEDS / 20, `只碰上 ${unbooked} 次一组都没记上`);
+  assert.ok(half > SEEDS / 20, `只碰上 ${half} 次记上一部分`);
 });
 
 test('「编辑」给谁：自己的、还没发的；不按显示的名字认', async () => {

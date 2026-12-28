@@ -8,6 +8,7 @@ import { createFocus } from '../plugin/lib/focus.mjs';
 import { fileDir } from '../plugin/lib/files.mjs';
 import { failure } from './support/baseline.mjs';
 import { loadLib, startEnv } from './support/env.mjs';
+import { lettersTold, sleep } from './support/items.mjs';
 import { setup, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 const lib = await loadLib();
@@ -155,6 +156,47 @@ test('两次叠在一起（第一次停在投提问的那个和改投之间）�
   assert.deepEqual([(await first).status, (await second).status], [200, 200]);
   assert.deepEqual(sessions(env), ['s1', 's2']);
   assert.deepEqual(await delivered(env, id, thread), { rows: 1, now: ['s2', 's1', 'told'] });
+});
+
+const pressTo = (env, id, thread, to) => env.post(id, 'send', { thread, session: 's2', to, operation: 'send-1' });
+
+for (const overlapping of [false, true]) {
+  test(`带记号的同一次发送换了备用的会话（${overlapping ? '叠着来' : '一前一后'}）：提问的那个只收一封`, async (t) => {
+    const gate = Promise.withResolvers();
+    if (!overlapping) gate.resolve();
+    let gone = false;
+    const env = await start(t, { tell: async (session) => { await gate.promise; return { told: !(session === 's1' && gone) }; } });
+    const { thread } = await env.ask();
+    const id = await env.open(BOARD);
+    await answered(env, id, thread);
+    const first = pressTo(env, id, thread, 's2');
+    if (overlapping) await waitFor(() => env.mock.told.length === 1, '第一封在送');
+    else await first;
+    const second = pressTo(env, id, thread, 's3');
+    if (overlapping) {
+      await env.svc('GET', `/files/${id}/queue`);
+      gate.resolve();
+    }
+    assert.deepEqual([(await first).status, (await second).status], [200, 200]);
+    assert.deepEqual(sessions(env), ['s1']);
+    assert.deepEqual(await delivered(env, id, thread), { rows: 1, now: ['s1', undefined, 'told'] });
+    // 它收到过了：后来归档了、换个备用的再来，也不再送。
+    gone = true;
+    assert.equal((await pressTo(env, id, thread, 's3')).status, 200);
+    assert.deepEqual(sessions(env), ['s1']);
+  });
+}
+
+test('提问的那个没了、改投过备用的：再选同一个不重送，换一个备用的照送', async (t) => {
+  const env = await start(t, { tell: (session) => ({ told: session !== 's1' }) });
+  const { thread } = await env.ask();
+  const id = await env.open(BOARD);
+  await answered(env, id, thread);
+  for (const [to, told] of [['s2', ['s1', 's2']], ['s2', ['s1', 's2']], ['s3', ['s1', 's2', 's1', 's3']], ['s3', ['s1', 's2', 's1', 's3']]]) {
+    assert.equal((await pressTo(env, id, thread, to)).status, 200);
+    assert.deepEqual(sessions(env), told, `再发给 ${to}`);
+  }
+  assert.deepEqual(await delivered(env, id, thread), { rows: 2, now: ['s3', 's1', 'told'] });
 });
 
 test('提问的和选中的都收不到：记一行没送到，写着原来该给谁；好了以后再点照发', async (t) => {
@@ -450,53 +492,161 @@ test('全部发给助手：连点两下，每组只有一封', async (t) => {
 const lettersOf = (told) => told.map(({ text }) => /信：(l-[^，]+)，/.exec(text)[1]).toSorted();
 const bookedLetters = async (env, id) => [...new Set(Object.values((await ledger(env, id)).rounds ?? {}).flat().flatMap((one) => one.letters.map(({ letter }) => letter)))].toSorted();
 
-/**
- * 全部放进待交、一次交出，让这一次的账写不成：s2 那一组扣在 `tell` 里，等别的组送到了，把批注账锁成写不进再放开它。
- * 锁之前读一次队列：读排在改动后面，别的组要是先各记各的，这时已经记上了。回答这一次的回答和账原来的字节。
- */
-async function sendUnbookable(t, env, id, threads, groups, hold) {
-  await env.svc('POST', `/files/${id}/queue/add`, { threads, session: 's2' });
+/** 批注账锁成写不进；回答解开它的那一下。 */
+function lockLedger(t, env, id) {
   const dir = fileDir(env.state, id);
-  const read = () => readFile(join(dir, 'comments.json'), 'utf8');
   t.after(() => chmodSync(dir, 0o700));
-  const before = await read();
-  const sent = sendAll(env, id);
-  await waitFor(() => env.mock.told.length === groups, '几组都在送');
-  await env.svc('GET', `/files/${id}/queue`);
   chmodSync(dir, 0o500);
+  return () => chmodSync(dir, 0o700);
+}
+/** 等这条线程记上账，最多十秒。等不到也往下走，让后面的断言说清差在哪。 */
+async function awaitBooked(env, id, thread) {
+  for (let n = 0; n < 1000 && !(await ledger(env, id)).rounds?.[thread]; n += 1) await sleep(10);
+}
+/** `held` 那几个会话的信扣在 `tell` 里，`down` 说收不到的抛错，别的照常送到。 */
+function holding(t, held, down = () => false) {
+  const hold = Promise.withResolvers();
+  t.after(() => hold.resolve());
+  const tell = async (session) => {
+    if (held.includes(session)) await hold.promise;
+    if (down(session)) throw new Error('暂时不通');
+    return { told: true };
+  };
+  return { hold, tell };
+}
+const items = (threads) => threads.map((one) => `${one}#1`);
+const lettersIn = (body) => body.letters.map(({ to, items: booked }) => [to, booked]);
+
+test('全部发给助手：一组的信还在路上，收到信的那一组已经能拿着编号写、报结果', async (t) => {
+  const { hold, tell } = holding(t, ['s2']);
+  const { env, id, marked, others } = await mixed(t, { tell });
+  const all = [marked, ...others];
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: all, session: 's2' });
+  const sent = sendAll(env, id);
+  await waitFor(() => env.mock.told.length === 2, '两组都在送');
+  await awaitBooked(env, id, marked);
+  const { item } = lettersTold(env).find((one) => one.to === 's1');
+  assert.equal(item, `${marked}#1`);
+  const { full: [doc] } = await env.call('read', { file: BOARD, ids: ['n1'] }, 's1');
+  await env.call('write', { file: BOARD, item, writes: [{ op: 'update', path: 'elements/n1', patch: { text: '留着' }, ifMatch: doc.hash }] }, 's1');
+  await env.call('reply', { file: BOARD, thread: item, text: '改好了', result: 'done' }, 's1');
+  assert.deepEqual(await queuedNow(env, id), others);
   hold.resolve();
   const answer = await sent;
-  chmodSync(dir, 0o700);
-  assert.equal(answer.body.error?.code, 'internal', JSON.stringify(answer.body));
-  assert.match(answer.body.error.message, /送达状态没能保存/);
-  assert.equal(await read(), before, '账和队列一个字节不变');
-  assert.deepEqual(await queuedNow(env, id), threads);
-}
+  assert.equal(answer.status, 200);
+  assert.deepEqual(lettersIn(answer.body), [['s1', items([marked])], ['s2', items(others)]]);
+  assert.deepEqual([answer.body.items, answer.body.queue], [items(all), []]);
+  assert.equal((await env.list(id)).find((one) => one.id === marked).agent.status, 'replied');
+});
 
-test('全部发给助手：两组都送到、这一次写账失败：账和队列一个字节不变，再点只补记、不重送', async (t) => {
-  const hold = Promise.withResolvers();
-  const { env, id, marked, others } = await mixed(t, { tell: async (session) => { if (session === 's2') await hold.promise; return { told: true }; } });
+test('全部发给助手：后排的那一组先记上，回答仍按组的次序拼，队列和 rev 取最后那一次改动的', async (t) => {
+  const { hold, tell } = holding(t, ['s1']);
+  const { env, id, marked, others } = await mixed(t, { tell });
   const all = [marked, ...others];
-  await sendUnbookable(t, env, id, all, 2, hold);
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: all, session: 's2' });
+  const sent = sendAll(env, id);
+  await waitFor(() => env.mock.told.length === 2, '两组都在送');
+  await awaitBooked(env, id, others[0]);
+  assert.deepEqual(await queuedNow(env, id), [marked], '送到的那组已经出队');
+  hold.resolve();
+  const answer = await sent;
+  assert.deepEqual(lettersIn(answer.body), [['s1', items([marked])], ['s2', items(others)]]);
+  assert.deepEqual([answer.body.items, answer.body.letter, answer.body.queue], [items(all), answer.body.letters[0].letter, []]);
+  assert.equal(answer.body.rev, (await env.svc('GET', `/files/${id}/queue`)).body.rev);
+});
+
+test('全部发给助手：一组记上了、一组还在路上时再点一下：在路上的那组不另发', async (t) => {
+  const { hold, tell } = holding(t, ['s2']);
+  const { env, id, marked, others } = await mixed(t, { tell });
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: [marked, ...others], session: 's2' });
+  const first = sendAll(env, id);
+  await waitFor(() => env.mock.told.length === 2, '两组都在送');
+  await awaitBooked(env, id, marked);
+  const second = sendAll(env, id);
+  await env.svc('GET', `/files/${id}/queue`);
+  hold.resolve();
+  const answers = await Promise.all([first, second]);
+  assert.deepEqual(answers.map((one) => one.status), [200, 200]);
+  assert.deepEqual(answers[1].body.items, items(others), '后一次读到的队列里只剩它们');
+  assert.equal(env.mock.told.length, 2);
+  assert.equal(Object.values((await ledger(env, id)).rounds).flat().flatMap((one) => one.letters).length, 3, '三条各记一封');
+});
+
+test('全部发给助手：两组都送到、第二组写账失败：照回第一组，第二组另列、原样排着；再点只补记，两边都没多收', async (t) => {
+  const { hold, tell } = holding(t, ['s2']);
+  const { env, id, marked, others } = await mixed(t, { tell });
+  const all = [marked, ...others];
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: all, session: 's2' });
+  const sent = sendAll(env, id);
+  await waitFor(() => env.mock.told.length === 2, '两组都在送');
+  await awaitBooked(env, id, marked);
+  const unlock = lockLedger(t, env, id);
+  hold.resolve();
+  const answer = await sent;
+  unlock();
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  assert.deepEqual([answer.body.items, lettersIn(answer.body)], [items([marked]), [['s1', items([marked])]]]);
+  assert.deepEqual(answer.body.unrecorded.map(({ thread, item }) => [thread, item]), others.map((one) => [one, `${one}#1`]));
+  assert.match(answer.body.unrecorded[0].message, /送达状态没能保存/);
+  assert.equal(answer.body.undelivered, undefined);
+  assert.deepEqual(await queuedNow(env, id), others);
+  assert.deepEqual(Object.keys((await ledger(env, id)).rounds), [marked]);
   const again = await sendAll(env, id);
-  assert.deepEqual([again.status, again.body.items, again.body.undelivered], [200, all.map((one) => `${one}#1`), undefined]);
-  assert.equal(env.mock.told.length, 2, '一封都没重送');
-  assert.deepEqual(await bookedLetters(env, id), lettersOf(env.mock.told), '记的是头一次那两封');
+  assert.deepEqual([again.status, again.body.items, again.body.unrecorded], [200, items(others), undefined]);
+  assert.equal(env.mock.told.length, 2, '两边都没多收一封');
+  assert.deepEqual(await bookedLetters(env, id), lettersOf(env.mock.told));
   assert.deepEqual(await queuedNow(env, id), []);
 });
 
-test('全部发给助手：三组里一组送不到、写账又失败：再点只重送没送到的那组', async (t) => {
-  const hold = Promise.withResolvers();
+test('全部发给助手：一组送不到、一组没记上、一组成了：三样各在各的地方；再点只重送没送到的', async (t) => {
   let down = true;
-  const { env, id, marked, others } = await mixed(t, { tell: async (session) => { if (session === 's2') await hold.promise; if (session === 's3' && down) throw new Error('暂时不通'); return { told: true }; } });
+  const { hold, tell } = holding(t, ['s2'], (session) => session === 's3' && down);
+  const { env, id, marked, others } = await mixed(t, { tell });
   const third = await plain(env, id, '第四句', { mark: { id: 'm3', session: 's3' } });
   const all = [marked, ...others, third];
-  await sendUnbookable(t, env, id, all, 3, hold);
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: all, session: 's2' });
+  const sent = sendAll(env, id);
+  await waitFor(() => env.mock.told.length === 3, '三组都在送');
+  await awaitBooked(env, id, marked);
+  const unlock = lockLedger(t, env, id);
+  hold.resolve();
+  const answer = await sent;
+  unlock();
+  assert.equal(answer.status, 200, JSON.stringify(answer.body));
+  assert.deepEqual(lettersIn(answer.body), [['s1', items([marked])]]);
+  assert.deepEqual(answer.body.unrecorded.map((one) => one.thread), others);
+  assert.deepEqual(answer.body.undelivered.map((one) => one.thread), [third]);
+  assert.match(answer.body.undelivered[0].message, /暂时不通/);
+  assert.deepEqual(await queuedNow(env, id), [...others, third]);
   down = false;
   const again = await sendAll(env, id);
-  assert.deepEqual([again.status, again.body.items.toSorted(), again.body.undelivered], [200, all.map((one) => `${one}#1`).toSorted(), undefined]);
+  assert.deepEqual([again.status, again.body.items.toSorted(), again.body.undelivered, again.body.unrecorded], [200, items([...others, third]).toSorted(), undefined, undefined]);
   assert.deepEqual(env.mock.told.slice(3).map((one) => one.session), ['s3']);
   const got = env.mock.told.filter((one, n) => n >= 3 || one.session !== 's3');
   assert.deepEqual(await bookedLetters(env, id), lettersOf(got));
 });
 
+test('全部发给助手：一组都没记上：报没保存，账和队列一个字节不变；再点只补记、只重送没送到的', async (t) => {
+  let down = true;
+  const { hold, tell } = holding(t, ['s1', 's2'], (session) => session === 's3' && down);
+  const { env, id, marked, others } = await mixed(t, { tell });
+  const third = await plain(env, id, '第四句', { mark: { id: 'm3', session: 's3' } });
+  const all = [marked, ...others, third];
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: all, session: 's2' });
+  const before = await readFile(join(fileDir(env.state, id), 'comments.json'), 'utf8');
+  const sent = sendAll(env, id);
+  await waitFor(() => env.mock.told.length === 3, '三组都在送');
+  const unlock = lockLedger(t, env, id);
+  hold.resolve();
+  const answer = await sent;
+  unlock();
+  assert.equal(answer.body.error?.code, 'internal', JSON.stringify(answer.body));
+  assert.match(answer.body.error.message, /送达状态没能保存/);
+  assert.equal(await readFile(join(fileDir(env.state, id), 'comments.json'), 'utf8'), before, '账和队列一个字节不变');
+  down = false;
+  const again = await sendAll(env, id);
+  assert.deepEqual([again.status, again.body.items.toSorted()], [200, items(all).toSorted()]);
+  assert.deepEqual(env.mock.told.slice(3).map((one) => one.session), ['s3']);
+  assert.deepEqual(await bookedLetters(env, id), lettersOf(env.mock.told.filter((one, n) => n >= 3 || one.session !== 's3')), '送到过的几封一封不丢');
+  assert.deepEqual(await queuedNow(env, id), []);
+});
