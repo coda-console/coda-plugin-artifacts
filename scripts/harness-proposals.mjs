@@ -1221,7 +1221,7 @@ export async function proposalChecks(h) {
     };
     await h.clickDeep('.cds-tune-segment', '拉开');
     await h.clickDeep('.cds-tune-segment', '紧凑');
-    const idle = '这会儿不起作用，「紧凑」在管同一处';
+    const idle = '这会儿不起作用，被「紧凑」挡着';
     const took = await says('间距底下写了', [idle]);
     equal('写在间距那一项底下，照样能拨', await evaluate(view(), `(() => { const one = ${h.DEEP}('.cds-tune-idle')[0].closest('.cds-tune-control'); return [one.textContent.includes('间距'), one.dataset.off ?? null]; })()`), [true, null]);
     if (!h.IOS) await h.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 }, h.viewInput());

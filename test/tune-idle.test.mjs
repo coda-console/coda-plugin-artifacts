@@ -1,4 +1,4 @@
-// 「这会儿不起作用，「紧凑」在管同一处」（editor-kit/src/proposals.ts 的 consider、tune/body.ts 的 idle）：两个控件都写同一处、
+// 「这会儿不起作用，被「紧凑」挡着」（editor-kit/src/proposals.ts 的 consider、tune/body.ts 的 idle）：两个控件都写同一处、
 // 后写的赢时，拨了却没用的那一个底下写一句；放回一个就没。算的是 plugin/lib/proposal/probe.mjs 那一份，它自己的用例在 proposal-probe.test.mjs。
 // 白板、文档、网页各从头接到尾（真的模块、视图能力、面板、沙盒）。
 import assert from 'node:assert/strict';
@@ -64,7 +64,7 @@ const onBoard = async (t, given) => {
   const calm = heeded(page.panel());
   return { ...env, page, calm, said: () => words(page.panel()), move: async (inputs) => (page.move(inputs), waitFor(() => page.idle() && (page.state().ready || !page.effect() || Object.keys(page.effect()).length === 0), '算完')) };
 };
-const TIGHT = '这会儿不起作用，「紧凑」在管同一处';
+const TIGHT = '这会儿不起作用，被「紧凑」挡着';
 
 test('白板：两个都拨过，被盖掉的那个写着听谁的；放回任一个就没；带 start 的一样', async (t) => {
   for (const start of [undefined, START]) {
@@ -193,6 +193,26 @@ test('白板：算的时候又拨了，那次的话不作数；先看不打断�
   assert.deepEqual(said(), { gap: TIGHT });
 });
 
+test('文档：被别的开关关掉的（两个不写同一处），说的是被谁挡着', async (t) => {
+  const flip = (id, label) => ({ id, kind: 'toggle', label, value: false });
+  const { open } = await tunePage(t, { content: '标题：短\n\n正文：松\n', anchor: '正文', controls: [flip('long', '长标题'), flip('tight', '紧凑')], compute: `(inputs, artifact) => {
+    const text = artifact.docs['text/body'].text;
+    let next = text;
+    if (inputs.long && !inputs.tight) next = next.replace('标题：短', '标题：长');
+    if (inputs.tight) next = next.replace('正文：松', '正文：紧');
+    return next === text ? [] : [{ op: 'update', path: 'text/body', patch: { text: next } }];
+  }` });
+  const page = await open();
+  const said = () => words({ proposal: page.panel.proposal(), state: page.panel.state(), asides: page.panel.asides() });
+  page.panel.set({ long: true });
+  await waitFor(() => page.panel.state().ready, '拨了');
+  page.panel.set({ tight: true });
+  await waitFor(() => said().long !== undefined, '写了');
+  assert.deepEqual(said(), { long: '这会儿不起作用，被「紧凑」挡着' });
+  page.panel.set({ tight: false });
+  await waitFor(() => Object.keys(said()).length === 0, '放回去就又起作用');
+});
+
 test('文档：后写的赢，那句对；别人改了文档照样在', async (t) => {
   const DOC = '# 题 🎈\n\n语气：平\n\n尾巴\n';
   const pick = (id, label, values) => ({ id, kind: 'choice', label, options: values.map((value) => ({ value, label: value })), value: values[0] });
@@ -209,11 +229,11 @@ test('文档：后写的赢，那句对；别人改了文档照样在', async (t
   page.panel.set({ tone: '热' });
   await waitFor(() => page.panel.state().ready, '拨了');
   page.panel.set({ mode: '正式' });
-  await waitFor(() => said().tone === '这会儿不起作用，「正式」在管同一处', '写了');
+  await waitFor(() => said().tone === '这会儿不起作用，被「正式」挡着', '写了');
   await person(DOC.replace('尾巴', '新尾巴'));
   await waitFor(() => page.effect()?.includes('新尾巴'), '照新的重画');
   await calm();
-  assert.deepEqual(said(), { tone: '这会儿不起作用，「正式」在管同一处' });
+  assert.deepEqual(said(), { tone: '这会儿不起作用，被「正式」挡着' });
   page.panel.set({ mode: '随意' });
   await waitFor(() => Object.keys(said()).length === 0, '放回去');
 });

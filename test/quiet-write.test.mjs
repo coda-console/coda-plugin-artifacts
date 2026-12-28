@@ -457,7 +457,8 @@ test('读出来次次在变：载入到了上限、重读够次数后照样打�
   await drive(async () => {
     const limit = await clock.fire(QUIET_LIMIT_MS);
     if (clock.pending(QUIET_MS)) appendFileSync(first.file, '又写\n'); // 一直在写：静默计时到点时文件又变了
-    return limit + (await clock.fire(QUIET_MS)) + (await clock.fire(QUIET_PROBE_MS));
+    await clock.fire(QUIET_MS); // 不算轮次：它一到点就重新起，到点几次看机器，读文件越慢越多。产品保证的是另外两种有上限
+    return limit + (await clock.fire(QUIET_PROBE_MS));
   }, () => done, 1000);
   assert.ok(done, '一直没打开');
   await opening;

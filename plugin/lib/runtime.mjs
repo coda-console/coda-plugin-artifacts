@@ -22,6 +22,16 @@ import { stable } from './stable.mjs';
 import { isReplaced, turnOf, writeIn } from './turns.mjs';
 
 export const RUNTIME_FILE = 'runtime.json';
+
+/** 这个文件的依据记过哪些会话；没有、读不了都算没有。 */
+export async function basisSessions(state, id) {
+  try {
+    const stored = parseJson(await readFile(join(fileDir(state, id), RUNTIME_FILE), 'utf8'));
+    return stored?.v === 1 && isObject(stored.sessions) ? Object.keys(stored.sessions) : [];
+  } catch {
+    return [];
+  }
+}
 const MAX_SESSIONS = 200;
 /** 操作编号：要能直接放进地址里。 */
 const OPERATION = /^[A-Za-z0-9._:-]{1,128}$/;

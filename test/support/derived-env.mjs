@@ -16,7 +16,16 @@ export const PATH = `a${EXTENSION}`;
 /** 写回、重试都推到很久以后：测试里只在 flush、明说的时候发生。 */
 export const OPTIONS = { writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 };
 
-export async function pictures({ first = photo('原图') } = {}) {
+/**
+ * 当磁盘能（`clones`）或不能写时复制的那一格大块内容：测试不看跑在什么磁盘上。能的，留底照样真抄一份，看起来一样。
+ */
+export function shelfOf(state, clones) {
+  const matter = matterFor(state);
+  return { ...matter, putFile: (id, path, { cheap = false } = {}) => (cheap && !clones ? Promise.resolve(null) : matter.putFile(id, path)) };
+}
+
+/** `clones`：当磁盘能不能写时复制。不能的，原图先欠着，第一次改之前才留。 */
+export async function pictures({ first = photo('原图'), clones = true } = {}) {
   const root = await tempDir();
   const state = join(root, 'state');
   const checkout = join(root, 'work');
@@ -30,10 +39,10 @@ export async function pictures({ first = photo('原图') } = {}) {
   const id = fileIdOf(await realpath(checkout), PATH);
   let serial = 0;
   const env = {
-    state, checkout, file, host, desk, format, id, unregister, log: join(state, 'files', id, 'ops.jsonl'), first,
+    state, checkout, file, host, clones, desk, format, id, unregister, log: join(state, 'files', id, 'ops.jsonl'), first,
     buffer: null,
     start(options = {}) {
-      env.buffer = createBuffer({ host, state, ...OPTIONS, ...options });
+      env.buffer = createBuffer({ host, state, matter: shelfOf(state, clones), ...OPTIONS, ...options });
       return env.buffer;
     },
     open: () => env.buffer.open({ session: 's1', path: PATH }),

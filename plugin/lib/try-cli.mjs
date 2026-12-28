@@ -19,11 +19,12 @@ import { readProposalFiles } from './proposal/file.mjs';
 import { tooTall } from './proposal/panel-height.mjs';
 import { createRunner } from './proposal/sandbox.mjs';
 import { contested } from './proposal/probe.mjs';
-import { checkProposal, coerceInputs, defaultInputs } from './proposal/schema.mjs';
-import { brief, effect, enable, gather, inputSets, json, presetProblems, same, valuesOf, whenFor } from './proposal/tryout.mjs';
+import { checkProposal, coerceInputs, defaultInputs, isEnabled } from './proposal/schema.mjs';
+import { allValuesOf, brief, effect, enable, gather, inputSets, json, presetProblems, same, valuesOf, whenFor } from './proposal/tryout.mjs';
 
 const TIME_BUDGET_MS = 8000;
 const WHEN_BUDGET_MS = 2000; // 找 when 要补算几组，过了就只提一句
+const SWAY_BUDGET_MS = 3000; // 说一个控件没有效果之前把它每一档都试一遍
 const CONTEST_BUDGET_MS = 3000; // 查两个控件抢不抢同一处，两两都要换着试
 const CONTESTS = 6; // 最多报这么多对
 
@@ -40,6 +41,31 @@ function contestWords(found) {
   if (found.length > CONTESTS) said.push(`同类的还有 ${found.length - CONTESTS} 对`);
   if (said.length > 0) said.push('抢同一处的这样改，照先后挑头一个说得通的：一个管整体、一个管细处的，管整体的写成预设（点一下把细处拨过去）；一个只在另一个取某些值时有用的，给它写 when；本来是一件事的，合成一个控件');
   return said;
+}
+
+/**
+ * 挑出来试的那些取值下都没动过东西的控件，到底动不动得了：它的每一档（allValuesOf）在 `bases` 每一组上试一遍，`bases` 头一个是只动它的那一组。
+ * 'alone' 只动它就动得了；'elsewhere' 只动它不行、别的控件换了才行；'dead' 每一档都试过、都一样；
+ * 'unsure' 说不准（列不全，或有一档算不出来）；'late' 到点了没试完。
+ */
+async function swayOf(proposal, control, { bases, attemptOf, expired }) {
+  const all = allValuesOf(control);
+  if (!all) return 'unsure';
+  let unsure = false;
+  for (const [index, base] of bases.entries()) {
+    const here = await attemptOf(base);
+    if (here.errors.length > 0) {
+      unsure = true;
+      continue;
+    }
+    for (const value of all) {
+      if (expired()) return 'late';
+      const tried = await attemptOf({ ...base, [control.id]: value });
+      if (tried.errors.length > 0) unsure = true;
+      else if (effect(tried.changed) !== effect(here.changed)) return index === 0 ? 'alone' : unsure ? 'unsure' : 'elsewhere';
+    }
+  }
+  return unsure ? 'unsure' : 'dead';
 }
 
 export async function tryProposal(args, format) {
@@ -161,6 +187,15 @@ export async function tryProposal(args, format) {
       const defaults = defaultInputs(proposal);
       const idle = []; // 只动它没效果的
       const gates = []; // 只动它就有效果的
+      const known = new Map(results.map(({ inputs, tried }) => [json(inputs), tried]));
+      const attemptOf = async (inputs) => {
+        const whole = coerceInputs(proposal, inputs);
+        const tried = known.get(json(whole)) ?? (await format.attempt(runner, opened, whole));
+        known.set(json(whole), tried);
+        return tried;
+      };
+      let swayEnd; // 头一次要试时才开始算
+      const expired = () => performance.now() > (swayEnd ??= performance.now() + SWAY_BUDGET_MS);
       for (const control of proposal.controls) {
         const alone = values(control).flatMap((value) => {
           const key = json(coerceInputs(proposal, enable(proposal, control, { ...defaults, [control.id]: value })));
@@ -179,14 +214,19 @@ export async function tryProposal(args, format) {
         const picked = ['choice', 'toggle', 'color'].includes(control.kind) ? alone.keys() : new Set([0, alone.length >> 1, alone.length - 1]);
         const shown = [...picked].map((index) => `${brief(alone[index].value)} 改 ${alone[index].count} ${format.unit}`);
         console.log(`  单独动「${control.label}」：${shown.join('，')}`);
-        if ([...groups.values()].every((group) => group.size === 1)) todo.push(`控件「${control.label}」（${control.id}）怎么调都没有效果`);
-        else if (new Set(alone.map((one) => one.effect)).size === 1) idle.push(control);
+        if ([...groups.values()].every((group) => group.size === 1)) {
+          // 挑的那几个点都没动过东西，还不能说它没有效果：每一档都试过才说。
+          const bases = [enable(proposal, control, defaults), ...results.filter(({ tried }) => tried.errors.length === 0).map(({ inputs }) => ({ ...inputs, [control.id]: defaults[control.id] }))];
+          const distinct = [...new Map(bases.filter((base) => isEnabled(proposal, control.id, base)).map((base) => [json(coerceInputs(proposal, base)), base])).values()];
+          const sway = await swayOf(proposal, control, { bases: distinct, attemptOf, expired });
+          if (sway === 'dead') todo.push(`控件「${control.label}」（${control.id}）怎么调都没有效果`);
+          else if (sway === 'elsewhere') idle.push(control);
+          else if (sway === 'late') notes.push(`「${control.label}」（${control.id}）看着没有效果，时间到了没试全`);
+        } else if (new Set(alone.map((one) => one.effect)).size === 1) idle.push(control);
         else gates.push(control);
       }
-      const known = new Map(results.map(({ inputs, tried }) => [json(inputs), tried]));
       const effectOf = async (inputs) => {
-        const tried = known.get(json(inputs)) ?? (await format.attempt(runner, opened, inputs));
-        known.set(json(inputs), tried);
+        const tried = await attemptOf(inputs);
         return tried.errors.length > 0 ? tried.errors.join('；') : effect(tried.changed);
       };
       const deadline = performance.now() + WHEN_BUDGET_MS;
@@ -198,8 +238,7 @@ export async function tryProposal(args, format) {
       }
       const until = performance.now() + CONTEST_BUDGET_MS;
       const ask = async (inputs) => {
-        const tried = known.get(json(inputs)) ?? (await format.attempt(runner, opened, inputs));
-        known.set(json(inputs), tried);
+        const tried = await attemptOf(inputs);
         if (tried.errors.length > 0) throw new Error(tried.errors.join('；'));
         return Object.fromEntries(tried.changed);
       };

@@ -816,8 +816,13 @@ export interface CommentsHandout {
    * Hands the ready threads over as one message, to the session the page sends to. Resolves every thread as it is
    * afterwards, how many went out and which ones (`handed`: what the host actually handed over, which can differ from
    * {@link CommentsHandout.ready} read a moment before); rejects with a message a person can read.
+   *
+   * Coda Artifacts: a thread that answers a session's mark goes back to that session, so one call can be several
+   * messages. `sessions`: how many sessions got one, when more than one. `undelivered`: threads that did not reach
+   * theirs while others did; they can be sent again. `unrecorded`: how many reached theirs but could not be written
+   * down as handed over; sending again writes them down without sending the message twice.
    */
-  send(): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[] }>;
+  send(): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[]; undelivered?: { thread: string; reason: string }[]; unrecorded?: number; sessions?: number }>;
 }
 
 /* -------------------------------------------------------------------------- */

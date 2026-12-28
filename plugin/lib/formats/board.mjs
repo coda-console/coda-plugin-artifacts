@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { adoptBoard, boardHeadTitle, boardText, parseBoardText } from '../board-format.mjs';
 import { BufferError } from '../errors.mjs';
 import { changedPaths } from '../changed-paths.mjs';
-import { ARTIFACT_KIND, BOARD_KIND } from '../protocols.mjs';
+import { ARTIFACT_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
 import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partCell, partText, textParts, toStoredElement, partLayer, drawingLayerName, elementLayers, layerDrawn, layerPart, areaAnchorFor, areaCommentLabel, commentAreaCover } from '../oa/board-core.mjs';
 import { boardWorking } from './board-working.mjs';
@@ -437,8 +437,8 @@ export const boardFormat = Object.freeze({
   proposalHint: (toolName) => `人说不准数值、想自己调时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板（写法见技能 board 的 references/tweak-panel.md）。`,
 
   /** 知会（批注、提问）的最后一行：建议 agent 用哪些工具改这类文件。改元素前先带上 ids 取完整内容（read 的摘要会截断文字），再带 ifMatch 写。 */
-  // 知会里按工具名教 agent 改白板（协议 BOARD_KIND，tools.mjs）；工具名由适配层给（host.toolName），见 formats/index.mjs 的 editHintOf。
-  editHint: (toolName) => `要改白板：改元素前先用 ${toolName(BOARD_KIND, 'read')} 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 ${toolName(BOARD_KIND, 'write')}，改、删已有元素时带 ifMatch。`,
+  // 知会里按工具名教 agent 改白板（协议 ARTIFACT_KIND，tools.mjs）；工具名由适配层给（host.toolName），见 formats/index.mjs 的 editHintOf。
+  editHint: (toolName) => `要改白板：改元素前先用 ${toolName(ARTIFACT_KIND, 'read')} 带上 ids 取完整内容和 hash（摘要里的文字是截断的），再 ${toolName(ARTIFACT_KIND, 'write')}，改、删已有元素时带 ifMatch。`,
 
   /**
    * 视图（人）的写不带 ifMatch，按字段合并、后写的赢；写 board/meta 时 order 和模块现在的合并（mergeOrder），

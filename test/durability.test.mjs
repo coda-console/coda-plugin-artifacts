@@ -543,7 +543,7 @@ test('一条采纳的取值读不了：这一条给 null 并标明，版本列�
   assert.deepEqual([adopted.inputs, adopted.inputsUnreadable], [null, true]);
   const agent = await after.call('versions', { file: FILE });
   assert.equal(agent.versions.find((one) => one.operation === 'lost').inputsUnreadable, true);
-  assert.equal((await after.call('version', { file: FILE, version: 2 })).inputs, null);
+  assert.equal((await after.call('versions', { file: FILE, version: 2 })).inputs, null);
   const receipt = await after.svc('GET', `/files/${env.id}/operations/lost`);
   assert.deepEqual([receipt.status, receipt.body.inputs, receipt.body.inputsUnreadable], [200, null, true]);
   assert.equal((await commit(after, lost)).status, 200);

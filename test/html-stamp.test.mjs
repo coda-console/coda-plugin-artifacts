@@ -6,6 +6,7 @@ import { pageOf } from '../plugin/lib/html/page.mjs';
 import { STAMP, stampPage } from '../plugin/lib/html/stamp.mjs';
 import { parse } from '../plugin/lib/parse5/parse5.mjs';
 import { CHANGES, change, modelOf, write } from './support/html-model.mjs';
+import { beats } from './support/pace.mjs';
 import { random } from './support/random.mjs';
 
 const ROUNDS = Number(process.env.ROUNDS ?? 250);
@@ -183,21 +184,12 @@ test('随机造的页面，改过几处：树不变，每个都有记号', () =>
   }
 });
 
-test('2 MB 的页面：已经解析好的，加记号不到 150 毫秒', () => {
+test('2 MB 的页面：已经解析好的，加记号不到 150 拍', () => {
   const card = '<div class="card wide"><h3>一张卡片的标题</h3>\n  <p>一段说明，写了几十个字，中间有一处 <b>加粗</b>，后面接着还有一些字，凑成平常的长短。</p>\n  <img src="pics/a.png" alt="图"></div>\n';
   const text = `<!doctype html><body>${card.repeat(2 ** 21 / card.length)}`;
   const deep = pageOf(`${'<b>'.repeat(3000)}${'<p><i>一'.repeat(3000)}`);
-  // 平常二十来毫秒，机器忙的时候慢好几倍：够快一次就算，一直不够快才是真的慢。
-  const quickest = (one) => {
-    let best = Infinity;
-    for (let n = 0; n < 60 && best >= 150; n += 1) {
-      const from = performance.now();
-      stampPage(one);
-      best = Math.min(best, performance.now() - from);
-    }
-    return best;
-  };
-  const [flat, nested] = [quickest(pageOf(text)), quickest(deep)];
-  assert.ok(flat < 150, `用了 ${flat} 毫秒`);
-  assert.ok(nested < 150, `一层套一层的用了 ${nested} 毫秒`);
+  for (const [name, page] of Object.entries({ 平铺的: pageOf(text), 一层套一层的: deep })) {
+    const took = beats(() => stampPage(page), 150);
+    assert.ok(took < 150, `${name}用了 ${took.toFixed(1)} 拍`);
+  }
 });

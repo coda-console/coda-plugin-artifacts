@@ -7,7 +7,7 @@ import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
-import { ARTIFACT_KIND, BOARD_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { locate, makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { failRename } from './support/faults.mjs';
@@ -218,7 +218,7 @@ test('批注列表：文字批注带引着的原话（长的截短），整份�
 
 // ---- 锚点提示认得文字 ----
 
-const notice = async (env, thread) => (await env.artifact('thread', { thread: `${thread}#1` })).anchorNotice;
+const notice = async (env, thread) => (await env.artifact('threads', { thread: `${thread}#1` })).anchorNotice;
 
 test('锚点提示：别人改了别处、在前面插行不提示；改了引着的那句才提示，带 item 写入时也有', async (t) => {
   const env = await start(t);
@@ -301,9 +301,9 @@ test('锚点提示：白板不变，账里的轮次也不多记东西', async (t
   await env.comments.send(board.id, thread.id, { session: 's1' });
   const book = JSON.parse(await readFile(join(env.state, 'files', board.id, 'comments.json'), 'utf8'));
   assert.deepEqual(Object.keys(book.rounds[thread.id][0]), ['round', 'base', 'letters', 'end']);
-  const read = await env.mock.invoke(BOARD_KIND, 'read', { file: 'board.board.json' }, 's1');
+  const read = await env.mock.invoke(ARTIFACT_KIND, 'read', { file: 'board.board.json' }, 's1');
   await env.buffer.write(board.id, [{ op: 'update', path: 'elements/e3', patch: { text: '人改了' } }], { actor: 'person', session: 's1' });
-  const told = await env.mock.invoke(ARTIFACT_KIND, 'thread', { file: 'board.board.json', thread: thread.id }, 's1');
+  const told = await env.mock.invoke(ARTIFACT_KIND, 'threads', { file: 'board.board.json', thread: thread.id }, 's1');
   assert.deepEqual(told.anchorNotice.changed, [{ path: 'elements/e3', version: read.version ?? 2, actor: 'person', op: 'edited' }]);
 });
 

@@ -1,16 +1,18 @@
 // 现宿主（Coda）的适配实现（plugin/lib/host/coda.mjs）：把假 coda 的形状翻成适配对象的形状。内核测试经它跑，这里单独核对每个成员。
 import assert from 'node:assert/strict';
+import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { text } from 'node:stream/consumers';
 import { createCodaHost } from '../plugin/lib/host/coda.mjs';
 import { CAPABILITIES } from '../plugin/lib/host/interface.mjs';
-import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/protocols.mjs';
-import { mockCoda, workspaceOf } from './support/mock-coda.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const STATE = '/state';
 
 test('能力查询只认登记过的能力；状态目录取 coda.plugin.state', () => {
   const { host } = mockCoda({ state: STATE });
-  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'turns', 'tools', 'views', 'services']);
+  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'turns', 'spawn', 'tools', 'views', 'services']);
   assert.equal(Object.isFrozen(CAPABILITIES), true);
   for (const name of CAPABILITIES) assert.equal(host.can(name), true, name);
   for (const name of ['', 'nope', undefined, null]) assert.equal(host.can(name), false, String(name));
@@ -20,7 +22,7 @@ test('能力查询只认登记过的能力；状态目录取 coda.plugin.state',
 test('工具名：协议名换成 <命名空间>_<协议短名>，加操作名；不依赖 this', () => {
   const { toolName } = mockCoda({ state: STATE }).host;
   assert.equal(toolName(ARTIFACT_KIND, 'reply'), 'coda-artifacts_artifact_reply');
-  assert.equal(toolName(BOARD_KIND, 'write'), 'coda-artifacts_board_write');
+  assert.equal(toolName(TEXT_KIND, 'write'), 'coda-artifacts_text_write');
 });
 
 test('workspace：就绪的给 { path, project }，没准备好或没有路径给 null，查询失败照抛', async () => {
@@ -71,19 +73,19 @@ test('登记工具：处理函数拿到调用者的会话（没有会话身份�
   const mock = mockCoda({ state: STATE });
   const seen = [];
   mock.host.tools.handle(ARTIFACT_KIND, 'ping', (input, call) => seen.push({ input, call }));
-  await mock.host.tools.stream(BOARD_KIND, 'image', (request, call) => { seen.push({ call }); return new Response('ok'); });
-  await mock.host.tools.records(BOARD_KIND, [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
+  await mock.host.tools.stream(ARTIFACT_KIND, 'look', (request, call) => { seen.push({ call }); return new Response('ok'); });
+  await mock.host.tools.records(ARTIFACT_KIND, [{ key: 'artifacts', spec: { name: 'Artifacts' }, status: {} }]);
   mock.invoke(ARTIFACT_KIND, 'ping', { a: 1 }, 's1');
   mock.invoke(ARTIFACT_KIND, 'ping', { a: 2 }, null);
   mock.invoke(ARTIFACT_KIND, 'ping', { a: 3 }, 's1', 't1');
-  await mock.openStream(BOARD_KIND, 'image', { file: 'x', id: 'e1' }, 's1');
+  await mock.openStream(ARTIFACT_KIND, 'look', { file: 'x', only: 'e1' }, 's1');
   assert.deepEqual(seen, [
     { input: { a: 1 }, call: { session: 's1', turn: null } },
     { input: { a: 2 }, call: { session: null, turn: null } },
     { input: { a: 3 }, call: { session: 's1', turn: 't1' } },
-    { call: { session: 's1', input: { file: 'x', id: 'e1' } } },
+    { call: { session: 's1', input: { file: 'x', only: 'e1' } } },
   ]);
-  assert.deepEqual(mock.records.get(BOARD_KIND), [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
+  assert.deepEqual(mock.records.get(ARTIFACT_KIND), [{ key: 'artifacts', spec: { name: 'Artifacts' }, status: {} }]);
 });
 
 test('turns：先说一遍现在知道的，之后开始、结束各说一次；从名单里没了是 undefined；装不上照抛', async () => {
@@ -115,4 +117,31 @@ test('views.register、serve：处理函数原样交给宿主，服务上下文�
   assert.equal(seen[0].signal, controller.signal);
   controller.abort();
   assert.equal(seen[0].signal.aborted, true);
+});
+
+test('spawn：命令、参数、选项原样交给宿主，交回的把手也原样；起一个常驻进程，一问一答以后停掉', async () => {
+  const mock = mockCoda({ state: STATE });
+  const echo = 'process.stdin.setEncoding("utf8"); let rest = ""; process.stdin.on("data", (text) => { const lines = (rest + text).split("\\n"); rest = lines.pop(); for (const line of lines) console.log(`${process.env.WHO} ${process.cwd() === process.argv[1]} ${line}`); });';
+  const cwd = await tempDir();
+  const options = { cwd, env: { WHO: '回' } };
+  const child = await mock.host.spawn(process.execPath, ['-e', echo, cwd], options);
+  assert.deepEqual(mock.spawned, [{ command: process.execPath, args: ['-e', echo, cwd], options }]);
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  for (const word of ['一', '二']) {
+    child.stdin.write(`${word}\n`);
+    assert.equal((await lines.next()).value, `回 true ${word}`);
+  }
+  child.kill();
+  assert.deepEqual(await child.exited, { code: null, signal: 'SIGTERM' });
+});
+
+test('spawn：关掉标准输入进程自己退出，退出码照给；起不来的命令抛错', async () => {
+  const { host } = mockCoda({ state: STATE });
+  const child = await host.spawn(process.execPath, ['-e', 'process.stdin.resume(); process.stdin.on("end", () => { process.stderr.write("完了"); process.exit(3); });']);
+  const said = text(child.stderr);
+  child.stdout.resume();
+  child.stdin.end();
+  assert.deepEqual(await child.exited, { code: 3, signal: null });
+  assert.equal(await said, '完了');
+  await assert.rejects(host.spawn('/nowhere/at-all', []));
 });

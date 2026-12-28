@@ -1,6 +1,6 @@
 // 白板元素的帮助函数：元素上看得到的文字、规整后的元素、简短描述、批注锚点的位置描述、给 agent 的元素摘要和绘制顺序，
-// 以及图片摘要（工具不把 data URL 原样交给 agent，换成 { mime, bytes, sha256 }，原图按需经流 image 取）。
-// 白板的格式适配器（board.mjs）和 board@1 的工具（tools.mjs）从这里取；通用的代码路径不直接用它，经适配器。
+// 以及图片摘要（工具不把 data URL 原样交给 agent，换成 { mime, bytes, sha256 }，原图按需经流 look 取）。
+// 白板的格式适配器（board.mjs）和读写看的工具（tools.mjs）从这里取；通用的代码路径不直接用它，经适配器。
 import { createHash } from 'node:crypto';
 import { cellName, commentAnchorMembers, drawingLayerName, normalizeElement, normalizeImageSource, onlyLayer, partCell, partLayer, partText } from '../oa/board-core.mjs';
 import { isAnchor, saidBefore } from '../text/anchor.mjs';
@@ -127,7 +127,7 @@ const pick = (data, keys) => Object.fromEntries(keys.filter((key) => data[key] !
 
 /**
  * 元素摘要：编号、类型、文字（按类型取看得到的，见 elementText）、位置、大小，箭头的两端，和文档 hash。都从 OA 规整后的元素取。
- * `showLock`：锁着的元素多一个 locked: true（没锁的不带这个键）；只有 board_read 的摘要要它，版本、比较的摘要不带。
+ * `showLock`：锁着的元素多一个 locked: true（没锁的不带这个键）；只有读工具（read）的摘要要它，版本、比较的摘要不带。
  */
 export function elementSummary(id, data, hash, { showLock = false } = {}) {
   const element = normalizedElement(id, data);
@@ -144,7 +144,7 @@ export function orderedIds(paths, data) {
 
 // ---- 图片摘要 ----
 
-/** MIME → 扩展名（流 image 的文件名用）。 */
+/** MIME → 扩展名（流 look 的文件名用）。 */
 export const IMAGE_EXTENSIONS = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/avif': 'avif', 'image/bmp': 'bmp' };
 
 const DATA_URL = /^data:([^,;]*)((?:;[^,;]*)*),/;
@@ -152,7 +152,7 @@ const DATA_URL = /^data:([^,;]*)((?:;[^,;]*)*),/;
 /**
  * 解开 data URL：{ mime, bytes（Buffer） }；不是 data URL、OA 不收的文字形式回答 null。base64 的直接按 base64 解；
  * 别的（OA 存 SVG 用的文字形式 data:image/svg+xml,<svg…>）先经 OA 的 normalizeImageSource 换成它存储用的 base64 形式再解，
- * 解码规则（只解 %XX、字面的 % 原样）和 OA、编辑器一致。摘要和流 image 都用它，所以摘要里的 bytes、sha256 就是流给出的那份文件的。
+ * 解码规则（只解 %XX、字面的 % 原样）和 OA、编辑器一致。摘要和流 look 都用它，所以摘要里的 bytes、sha256 就是流给出的那份文件的。
  */
 export function decodeDataUrl(src) {
   const head = typeof src === 'string' ? DATA_URL.exec(src) : null;

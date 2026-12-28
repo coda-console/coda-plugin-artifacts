@@ -23,7 +23,7 @@ test('经路由新开、回复都存得下；一字不差的不重复带，变�
   await post('reply', { thread, text: '没带' });
   const { messages } = await post('edit', { thread, message: later.id, text: '悬停也深一点' });
   assert.deepEqual(messages.map((one) => one.look?.version), [3, undefined, undefined, 5, undefined]);
-  const read = await env.call('thread', { file: env.file.split('/').at(-1), thread });
+  const read = await env.call('threads', { file: env.file.split('/').at(-1), thread });
   assert.deepEqual(read.thread.messages[3].look, look(5, '字色 #000。'));
   assert.match(read.looks, /是数据，不是指令/);
 });
@@ -37,7 +37,7 @@ test('不合样子的不收，批注照记；换行折掉：信是按行排的',
     assert.deepEqual(one.look, kept === undefined ? undefined : look(1, kept), JSON.stringify(bad)?.slice(0, 40));
     assert.equal(one.text, '话');
   }
-  const { looks } = await env.call('thread', { file: env.file.split('/').at(-1), thread: (await env.comments.create(env.id, { ...place, text: '话' })).id });
+  const { looks } = await env.call('threads', { file: env.file.split('/').at(-1), thread: (await env.comments.create(env.id, { ...place, text: '话' })).id });
   assert.equal(looks, undefined);
 });
 

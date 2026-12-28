@@ -1936,7 +1936,7 @@ const closeList = () => click('.ca-chrome [data-id="close-block"]');
 /** 右上「批注」上的数；没有数回答空串。 */
 const openCount = () => ev(`document.querySelector('.ca-chrome .cc-tr .cc-count')?.textContent ?? ''`);
 const threads = async (file) => (await artifact('threads', { file, status: 'all' })).threads;
-const threadOf = async (file, thread) => (await artifact('thread', { file, thread })).thread;
+const threadOf = async (file, thread) => (await artifact('threads', { file, thread })).thread;
 /** 存着的锚说的是哪几个字。 */
 const quoteOf = async (file, id) => (await threadOf(file, id)).location.text?.quote;
 /** 标记画在哪一行上：行的文字。 */

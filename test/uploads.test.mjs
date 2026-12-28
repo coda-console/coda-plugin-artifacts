@@ -14,7 +14,7 @@ import { fileIdOf, linkedFile, readMeta, writeMeta } from '../plugin/lib/files.m
 import { createLost } from '../plugin/lib/lost.mjs';
 import { proposalsFor } from '../plugin/lib/proposals.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { ARTIFACT_KIND, BOARD_KIND, registerTools, TEXT_KIND } from '../plugin/lib/tools.mjs';
+import { ARTIFACT_KIND, registerTools, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { createTuning } from '../plugin/lib/tuning.mjs';
 import { mockCoda, request, SAMPLE, sleep, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
@@ -62,7 +62,7 @@ async function world(t, { lay = (base) => ({ ws: join(base, 'ws'), up: join(base
   const call = (kind, operation, input, session = 's1') => mock.invoke(kind, operation, input, session);
   const text = (operation, input, session) => call(TEXT_KIND, operation, input, session);
   const artifact = (operation, input, session) => call(ARTIFACT_KIND, operation, input, session);
-  const board = (operation, input, session) => call(BOARD_KIND, operation, input, session);
+  const board = (operation, input, session) => call(ARTIFACT_KIND, operation, input, session);
   return { base, ws, up, ws2, state, mock, threads, buffer, comments, view, text, artifact, board };
 }
 
@@ -105,11 +105,11 @@ test('对外叫的名字原样喂回去还是那一份：/open、/last、/link�
 
   const thread = await w.comments.create(id, { anchor: '', label: '这里', location: {}, text: '看看这里', session: 's1' });
   assert.equal((await w.artifact('threads', { file: path })).file, file);
-  assert.equal((await w.artifact('thread', { file: path, thread: thread.id })).file, file);
+  assert.equal((await w.artifact('threads', { file: path, thread: thread.id })).file, file);
   assert.equal((await w.artifact('reply', { file: path, thread: thread.id, text: '好' })).file, file);
   const versions = await w.artifact('versions', { file: path });
   assert.equal(versions.file, file);
-  assert.equal((await w.artifact('version', { file: path, version: versions.current })).file, file);
+  assert.equal((await w.artifact('versions', { file: path, version: versions.current })).file, file);
   assert.equal((await w.artifact('compare', { file: path, from: 1, to: versions.current })).file, file);
   // 「我改过的全部文件」：两个根都算，叫法一样。
   await put(join(w.ws, 'own.md'), NOTE);
@@ -430,7 +430,7 @@ test('上传目录里的想问你：回答里的名字读得到那条、再问�
   const ask = { at: '先备份', say: '这句还要吗？', choices: ['要', '不要'] };
   const asked = await w.artifact('point', { file, ...ask });
   assert.equal(asked.file, file);
-  assert.equal((await w.artifact('thread', { file: asked.file, thread: asked.thread })).thread.id, asked.thread);
+  assert.equal((await w.artifact('threads', { file: asked.file, thread: asked.thread })).thread.id, asked.thread);
   assert.equal((await w.artifact('point', { file: asked.file, ...ask })).thread, asked.thread);
   // 页面这时选着的是另一个会话：答法照样回给提问的那个。
   const post = async (action, body) => (await request(handler, 'POST', `/files/${id}/comments/${action}`, body)).status;

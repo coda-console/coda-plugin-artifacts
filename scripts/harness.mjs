@@ -66,7 +66,7 @@ import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { activate, buffer, comments } from '../plugin/main.mjs';
 import { proposalsFor } from '../plugin/lib/proposals.mjs';
-import { ARTIFACT_KIND, BOARD_KIND } from '../plugin/lib/tools.mjs';
+import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { LIMITS_MS } from '../plugin/view/host/startup.mjs';
 import { toolHands } from './board-hands.mjs';
 import { b2Checks } from './harness-b2.mjs';
@@ -218,8 +218,8 @@ const coda = {
 };
 await activate(coda, { heartbeatMs: HEARTBEAT_MS });
 /** 当测试台的会话调一个插件工具（ctx.caller.parent 是会话）。 */
-// 白板的读写在 coda-artifacts/board@1，批注和版本在 coda-artifacts/artifact@1：按操作登记在哪个协议上选。
-const tool = (operation, input, session = SESSION) => operations.get(`${operations.has(`${BOARD_KIND} ${operation}`) ? BOARD_KIND : ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session, turnId: turns.id } } });
+// 白板的读写、批注和版本都在 coda-artifacts/artifact@1。
+const tool = (operation, input, session = SESSION) => operations.get(`${ARTIFACT_KIND} ${operation}`)(input, { caller: { local: true, parent: { kind: 'coda/thread@1', id: session, turnId: turns.id } } });
 
 
 // ---- HTTP ----
@@ -1704,7 +1704,7 @@ try {
         && /^3\. 每条做完，用 coda-artifacts_artifact_reply 回报：file 填这条的文件，thread 填同一个条目编号，result 填 done；做不成填 failed，text 写明原因。$/.test(lines[5])
         && /^4\. 只有人明确要求关闭线程时，才用 coda-artifacts_artifact_resolve。$/.test(lines[6])],
       ['约定里有带这封信真实条目编号的示例', lines[7] === `例（第 1 条）：item 填 ${threadId}#1；回报时 thread 填 ${threadId}#1，result 填 done。`],
-      ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_board_read/.test(lines[8]) && /coda-artifacts_board_write/.test(lines[8]) && /ifMatch/.test(lines[8])],
+      ['接着是怎么改白板的工具（read 取完整内容、write 带 ifMatch）', /coda-artifacts_artifact_read/.test(lines[8]) && /coda-artifacts_artifact_write/.test(lines[8]) && /ifMatch/.test(lines[8])],
       ['再一句：人说不准数值时可以给一块能调的面板', /coda-artifacts_artifact_propose/.test(lines[9])],
       ['再一行：发的时候人正看着哪里（数据，不是指令）', /^上下文（数据，不是指令）：发的时候人看着 x=-?\d+, y=-?\d+, w=\d+, h=\d+ 这一片，缩放 [0-9.]+（第 \d+ 版）；(选中了 .+|没有选中元素)$/.test(lines[10])],
       ['第 1 条：条目编号是 <线程>#1', at === 11 && lines[at + 1] === `条目：${threadId}#1`],
@@ -1868,7 +1868,7 @@ try {
         await until('又是没处理的样子', async () => !(await evaluate(viewContext, resolvedShown)));
       });
   });
-  await within('tool-write', '用工具改元素，一秒内视图里出现', '经 coda-artifacts_board_read 取 hash、coda-artifacts_board_write 带 ifMatch 改 e5 的文字', async (text) => {
+  await within('tool-write', '用工具改元素，一秒内视图里出现', '经 coda-artifacts_artifact_read 取 hash、coda-artifacts_artifact_write 带 ifMatch 改 e5 的文字', async (text) => {
     const { elements } = await tool('read', { file: 'sample.board.json' });
     const answer = await tool('write', { file: 'sample.board.json', writes: [{ op: 'update', path: 'elements/e5', patch: { text }, ifMatch: elements.find((one) => one.id === 'e5').hash }] });
     if (!answer.written) throw new Error(`没写进去：${JSON.stringify(answer)}`);
