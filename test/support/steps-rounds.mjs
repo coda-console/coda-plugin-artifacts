@@ -2,7 +2,7 @@
 // 对照的笨办法（world 里的 Naive）：把每一次改动都留着，退掉的划掉，现在的样子 = 从头把没划掉的重放一遍；一项归谁 = 没划掉的里面最后写它的那一次。
 // 不用产品的归属、步子、栈，每一步都从头算。核对：
 // 1. 内存里的文档和笨办法重放的一样；栈顶是哪一步、退了没退成、哪几项没退成、各是谁动过的，都和笨办法一样；
-// 2. 撤销变了的每一项，之前最后写它的是自己这条栈；重做变了的，退掉以后没有别人写过；
+// 2. 撤销变了的每一项，之前最后写它的是自己这条栈；重做变了的，现在归谁和刚退掉那一刻一样；
 // 3. 账从头重建一遍，和跟着记的那本算出来的一样；重启以后也一样；
 // 4. 同一个写入编号重交：文件不变，栈不变；
 // 5. 收尾：一路撤到头，全退成了的话，剩下的正好是只重放别人的改动。
@@ -23,8 +23,9 @@ class Naive {
 
   reset(documents) {
     this.start = new Map(documents);
-    this.log = []; // { step, path, item（'' 是整份）, value, off, since（什么时候算上的：写的时候，或重做的时候） }，按先后
+    this.log = []; // { step, path, item（'' 是整份）, value, off }，按先后
     this.stacks = new Map();
+    this.touches = []; // { path, stack, at }：哪条栈（助手的是 null）什么时候动到哪一份，退和重做也算
     this.clock = 0;
   }
 
@@ -71,9 +72,10 @@ class Naive {
     for (const path of new Set([...before.keys(), ...after.keys()])) {
       const [was, now] = [before.get(path) ?? null, after.get(path) ?? null];
       if (equal(was, now)) continue;
+      this.touches.push({ path, stack, at: step.at });
       const [a, b] = [this.items(path, was), this.items(path, now)];
-      if (was === null || now === null || was.kind !== now.kind || !equal(a.get(''), b.get(''))) this.log.push({ step, path, item: '', value: now, off: false, since: step.at });
-      else for (const item of new Set([...a.keys(), ...b.keys()])) if (!equal(a.get(item), b.get(item))) this.log.push({ step, path, item, value: b.get(item), off: false, since: step.at });
+      if (was === null || now === null || was.kind !== now.kind || !equal(a.get(''), b.get(''))) this.log.push({ step, path, item: '', value: now, off: false });
+      else for (const item of new Set([...a.keys(), ...b.keys()])) if (!equal(a.get(item), b.get(item))) this.log.push({ step, path, item, value: b.get(item), off: false });
     }
     if (stack === null || !this.log.some((one) => one.step === step)) return;
     const mine = this.stack(stack);
@@ -81,7 +83,7 @@ class Naive {
     mine.redo = [];
   }
 
-  /** 退（重做）一步：回答 { done, skipped: Map(「路径 项」 → 可能是谁动过的，说不准的为 null), at（重做的：什么时候退掉的） }，没有可退的为 null。 */
+  /** 退（重做）一步：回答 { done, skipped: Map(「路径 项」 → 可能是谁动过的，说不准的为 null), under（重做的：刚退掉那一刻，每一项归哪几次） }，没有可退的为 null。 */
   turn(name, redo) {
     const mine = this.stack(name);
     const entry = mine[redo ? 'redo' : 'undo'].pop();
@@ -108,9 +110,14 @@ class Naive {
         const removing = item === '' && event.value === null;
         const under = entry.under.get(event);
         const now = this.under(event);
-        const changed = [...now.filter((one) => !under.includes(one)), ...under.filter((one) => !now.includes(one))];
-        const blocking = removing && now[0] === under[0] ? changed.filter((one) => now.includes(one) && foreign(one)) : changed;
-        if (blocking.length > 0 || (removing && now[0] !== under[0])) skip(event, null);
+        // 要去掉整份的：换了手的几项，现在归别人的才算（别人退掉自己的、露出来的又是别人的，也算）；从头就有、没人写过的不归自己。
+        const whole = (list) => (list[0]?.item === '' ? list[0] : undefined);
+        const of = (list, one) => list.findLast(({ item: each }) => each === one) ?? whole(list);
+        const items = [...new Set([...now, ...under].map((one) => one.item))];
+        const blocked = removing
+          ? whole(now) !== whole(under) || items.some((one) => of(now, one) !== of(under, one) && of(now, one)?.step.stack !== name)
+          : now.some((one) => !under.includes(one)) || under.some((one) => !now.includes(one));
+        if (blocked) skip(event, null);
         else good.push(event);
       }
     }
@@ -125,7 +132,8 @@ class Naive {
       const after = this.documents();
       flip(good, redo);
       for (const event of good.filter(({ item, path }) => item === '' && before.has(path) && !after.has(path))) {
-        const holding = this.format.heldBy(after, event.path).flatMap((path) => this.holders(path)).filter((one) => foreign(one) && (!redo || one.since > entry.at));
+        const since = (path) => this.touches.some((one) => one.path === path && one.stack !== name && one.at > entry.at);
+        const holding = this.format.heldBy(after, event.path).filter((path) => !redo || since(path)).flatMap((path) => this.holders(path)).filter(foreign);
         if (holding.length === 0) continue;
         skip(event, holding);
         good.splice(good.indexOf(event), 1);
@@ -138,9 +146,9 @@ class Naive {
       flip(good, redo);
       for (const event of good.splice(0)) skip(event, null);
     }
-    if (redo) for (const one of good) one.since = at;
+    for (const path of new Set([...before.keys(), ...after.keys()])) if (good.length > 0 && !equal(before.get(path), after.get(path))) this.touches.push({ path, stack: name, at });
     if (good.length > 0) mine[redo ? 'undo' : 'redo'].push({ events: good, at, under: new Map(good.map((event) => [event, this.under(event)])) });
-    return { done: good.length > 0, skipped, at: entry.at };
+    return { done: good.length > 0, skipped, under: entry.under };
   }
 }
 
@@ -176,7 +184,7 @@ export async function round(seed, env, moves, { steps = 40 } = {}) {
     const before = await env.documents();
     const holders = new Map([...before.keys()].map((path) => [path, new Map(naive.items(path, before.get(path)).keys().map((item) => {
       const last = naive.last(path, item);
-      return [item, last && { stack: last.step.stack, since: last.since }];
+      return [item, last];
     }))]));
     const mine = naive.stack(tab.stack);
     const gone = new Set((redo ? mine.redo : mine.undo).at(-1)?.events.filter(({ item }) => item === '').map(({ path }) => path));
@@ -202,13 +210,14 @@ export async function round(seed, env, moves, { steps = 40 } = {}) {
     for (const [name, by] of told) assert.ok(want.skipped.get(name) === null || want.skipped.get(name).includes(by), `${what}：${name} 说是 ${by} 动的，笨办法说是 ${want.skipped.get(name)}`);
     if (done) assert.deepEqual(Object.keys(answer.documents).length > 0, true);
     else assert.deepEqual([answer.documents, answer.named], [{}, []]);
-    // 变了的每一项：撤销的，之前最后写它的是自己；重做的，退掉以后没有别人再写过。
+    // 变了的每一项：撤销的，之前最后写它的是自己；重做的，现在归谁和刚退掉那一刻一样。
+    const under = new Set([...(want.under ?? new Map()).values()].flat());
     const after = await env.documents();
     for (const [path, items] of holders) {
       const now = naive.items(path, after.get(path) ?? null);
       const was = naive.items(path, before.get(path));
       if (gone.has(path)) continue; // 整份放回、去掉的，靠和笨办法比
-      for (const [item, holder] of items) if (!equal(now.get(item), was.get(item))) assert.ok(holder?.stack === tab.stack || (redo && !(holder?.since > want.at)), `${what} 动了别人的：${path} ${item}`);
+      for (const [item, holder] of items) if (!equal(now.get(item), was.get(item))) assert.ok(redo ? under.has(holder) : holder?.step.stack === tab.stack, `${what} 动了别人的：${path} ${item}`);
     }
     return undefined;
   };
@@ -280,8 +289,9 @@ export async function round(seed, env, moves, { steps = 40 } = {}) {
         assert.deepEqual([...await env.documents()], [...was], '重交又做了一遍');
         assert.deepEqual(await env.steps(tab.stack), top, '重交动了栈');
         assert.equal((await env.log()).head, head);
-        if (!again.recorded) assert.deepEqual(plain(again), plain(answer));
-        else assert.deepEqual(again.steps, top);
+        if (again.epoch === answer.epoch) assert.deepEqual(plain(again), plain(answer)); // 同一次启动里答的是同一份
+        else assert.deepEqual([again.recorded, again.steps], [true, top]);
+        tab.last.answer = again;
       }
       await agree(`第 ${i + 1} 下`);
     }

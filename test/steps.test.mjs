@@ -174,6 +174,18 @@ test('删掉再放回来，里面每一项还归原来的人；重做删掉时�
   assert.equal((await env.layer('t1')).color, '绿');
 });
 
+test('重做删掉时，别人退了又重做回来的那一圈也挡着', async (t) => {
+  const env = await world(t);
+  await env.act(A, text('t1', '一'));
+  await env.act(B, { do: 'add', layer: 'ring', data: { kind: 'ring', at: 'o', around: ['t1'] } });
+  await env.act(B, UNDO);
+  await env.act(A, { do: 'remove', layer: 't1' });
+  await env.act(A, UNDO);
+  assert.equal((await env.act(B, REDO)).undone.done, true); // 归属回到最早加圈的那一批，动它却是刚才
+  assert.deepEqual(missed(await env.act(A, REDO)), [['t1', null, 'person']]);
+  assert.ok(await env.layer('t1'));
+});
+
 test('同一编号删了再加成别的种类：整份算一项，退了连归属一起回去', async (t) => {
   const env = await world(t);
   await env.act(A, text('x', '一'));

@@ -67,6 +67,7 @@ export function sayOfBatch(format, entries) {
 export function ledgerFor(format) {
   const stacks = new Map(); // 栈 → { undo: [步], redo: [步] }；一步是 { b, v, say, changes: [{ path, item, was, now, from, to }] }，from、to 是这一项前后归谁
   const owners = new Map(); // 路径 → { all（没单独记的几项归哪一批）, items: 项 → 哪一批 }，只换不改：步里留着的是当时的那一份
+  const touched = new Map(); // 路径 → 栈（助手的是 null）→ 它最近动到这一份是第几版：退回去、重做回来的也算动过，归属上看不出来
   let last = null; // 上一批是第几版
 
   const ofPath = (path) => owners.get(path) ?? BLANK;
@@ -81,6 +82,7 @@ export function ledgerFor(format) {
     if (actor === 'external' || (last !== null && v !== last + 1)) {
       stacks.clear();
       owners.clear();
+      touched.clear();
     }
     last = v;
     if (actor === 'external') return;
@@ -92,6 +94,8 @@ export function ledgerFor(format) {
     const turning = new Map(turned?.changes.map((change) => [keyOf(change), change]));
     const changes = netOf(entries, format).flatMap(([path, { before, after }]) => changesOf(format, path, before, after)).map((change) => {
       const { path, item } = change;
+      if (!touched.has(path)) touched.set(path, new Map());
+      touched.get(path).set(stack, v);
       const record = ofPath(path);
       const old = turning.get(keyOf(change));
       const returned = old !== undefined && same(change.now, old.was); // 真回到了那一步之前的样子：归属也回去。连带改的算这一批的
@@ -144,10 +148,11 @@ export function ledgerFor(format) {
       else if (later.length > 0 || !same(compact(now), change.now)) skip(change, later[0]?.[1], '后来又改过');
       else next.set(path, await resolve(change.was));
     }
-    // 别人有一层圈着它的，也不去掉。重做「删掉」时只看后来才圈的：删的那时就圈着的，本来就删成了。
+    // 别人有一层圈着它的，也不去掉。重做「删掉」时只看退掉以后别人又动过的（刚圈上的、退了又重做回来的）：删的那时就圈着的，本来就删成了。
     const result = new Map(documents);
     for (const [path, data] of next) if (data === null) result.delete(path); else result.set(path, data);
-    const holding = (path) => format.heldBy(result, path).flatMap((other) => [ofPath(other).all, ...ofPath(other).items.values()]).find((who) => !own(who) && (!redo || who.v > step.v));
+    const since = (path) => [...(touched.get(path) ?? [])].some(([other, v]) => other !== stack && v > step.v);
+    const holding = (path) => format.heldBy(result, path).filter((other) => !redo || since(other)).flatMap((other) => [ofPath(other).all, ...ofPath(other).items.values()]).find((who) => !own(who));
     for (let kept = true; kept;) { // 留下来的一层可能自己也圈着别的：再看一遍
       kept = false;
       for (const change of step.changes) {
