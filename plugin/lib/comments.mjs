@@ -986,6 +986,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     } finally {
       signal.stop?.();
       inFlight.delete(held);
+      // 不在交了（queue 的 handing）：账可能一样没动过，没有别的事件说这件事。
+      if (held.size > 0) load(id).then(({ rev }) => buffer.publish(id, { type: 'queue', rev })).catch(() => {});
     }
   }
   // ---- 一封信的几样 ----
@@ -1592,6 +1594,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     /**
      * 待交队列和每个线程所在的位置：{ rev, queue（queueView）, threads: { <线程>: { state, queued, position, writer, round, last } } }。
      * state 是 closed、delivered、processing、queued、draft、idle 之一（items.mjs 的 threadStage）；round 是没结束的一轮、last 是最近一轮（{ item, state }，没有为 null）。
+     * `handing`：最后那一句正在一封信里往外送、还没有下场（哪一页点的都算）：别的页面、换走又换回来的，据此写正在交。
      * 和 items 一样在队列任务里读账和版本事实：回答是某个真实时刻的状态。
      */
     queue: (id) =>
@@ -1604,7 +1607,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
           queue: queueView(live, ledger.writers),
           threads: Object.fromEntries(ledger.threads.map((one) => {
             const at = live.findIndex((entry) => entry.thread === one.id);
-            return [one.id, { ...threadStage(one, recordsOf(ledger.rounds ?? {}, one.id, facts), at >= 0), position: at >= 0 ? at + 1 : null, writer: ledger.writers?.[one.id] ?? null }];
+            const stage = threadStage(one, recordsOf(ledger.rounds ?? {}, one.id, facts), at >= 0);
+            const going = ['draft', 'queued', 'delivered'].includes(stage.state) && [...inFlight].some((held) => held.has(one.messages.at(-1)?.id));
+            return [one.id, { ...stage, ...(going ? { handing: true } : {}), position: at >= 0 ? at + 1 : null, writer: ledger.writers?.[one.id] ?? null }];
           })),
         });
       }),

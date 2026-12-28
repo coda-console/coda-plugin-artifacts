@@ -52,6 +52,7 @@ export const { sightNow } = await editorSource({
   [`${EDITOR}collab/comments`]: 'export const useComments = {};',
   [`${EDITOR}collab/say-words`]: 'export const typedPick = () => null;',
   [`${EDITOR}services/navigation`]: 'export const contentBounds = () => null, glideToReveal = () => {};',
+  [`${EDITOR}services/stay`]: 'export const stayNow = () => null;',
 })(`${EDITOR}collab/focus`);
 export { boardVersion, changeElements, useBoard };
 

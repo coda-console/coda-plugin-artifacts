@@ -5,7 +5,7 @@ import { readFile, mkdir, writeFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
-import { ALIVE_MS, FRAMES_FILE, GRACE_MS, createFrames } from '../plugin/lib/frames.mjs';
+import { AGAIN_MS, ALIVE_MS, FRAMES_FILE, GRACE_MS, createFrames } from '../plugin/lib/frames.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { editorSource } from './support/editor.mjs';
@@ -105,16 +105,36 @@ test('那一行划掉以后，更早的话才到也不算：说稳了划掉的�
   assert.deepEqual(await cards.start({ run: A, turn: 8, key: Y }), GO);
 });
 
-test('几块板同时开着互不相盖；别的页正在起跑同一张时先等，它稳了就能跑', async () => {
+test('几块板同时开着互不相盖；别的页正在起跑同一张时先等，隔半秒问一次，它稳了就能跑', async () => {
   const { clock, cards, saved } = await book();
   await Promise.all([cards.start({ run: A, key: X }), cards.start({ run: B, key: Y })]);
   assert.deepEqual(Object.entries((await saved()).runs).map(([run, one]) => [run, one.starting]).sort(), [[A, X], [B, Y]]);
   await cards.watch({ run: A, watching: [] });
   assert.deepEqual(Object.keys((await saved()).runs), [B], '一页划掉自己的，不动别页的');
   clock.now += 4000;
-  assert.deepEqual(await cards.start({ run: A, key: Y }), { go: false, wait: GRACE_MS - 4000 });
+  assert.deepEqual(await cards.start({ run: A, key: Y }), { go: false, wait: AGAIN_MS });
+  clock.now += GRACE_MS - 4000 - 100;
+  assert.deepEqual(await cards.start({ run: A, key: Y }), { go: false, wait: 100 }, '快到算它卡死的那一刻，不多等');
   await cards.watch({ run: B, watching: [] });
   assert.deepEqual(await cards.start({ run: A, key: Y }), GO);
+});
+
+test('别的页已经载入、只是还在观察：不用等，当场就能跑；它早没声了才等', async () => {
+  const { clock, cards, saved, again } = await book();
+  await cards.start({ run: A, key: X });
+  await cards.watch({ run: A, watching: [X] });
+  assert.deepEqual(await cards.start({ run: B, key: X }), GO, '头一页刚载入完');
+  assert.deepEqual(Object.keys((await saved()).runs).sort(), [A, B], '两页各记各的');
+  await cards.watch({ run: B, watching: [] });
+  // 头一页没声了，多半是起来以后才卡的：先等，到时候就拦。
+  clock.now += ALIVE_MS;
+  assert.deepEqual(await cards.start({ run: B, key: X }), { go: false, wait: AGAIN_MS });
+  await cards.pulse({ run: A });
+  assert.deepEqual(await cards.start({ run: B, key: X }), GO, '又报了到');
+  // 两页一起卡死：重启以后哪一页都先不跑。
+  clock.now += GRACE_MS;
+  const next = again();
+  assert.deepEqual([await next.start({ run: 'pagecccc', key: X }), await next.start({ run: 'pagedddd', key: X })], [HELD, HELD]);
 });
 
 test('一笔里起跑几样：卡死了几样都拦，碰到其中一样就先别跑；人点着跑了哪样就放哪样，稳了一起划掉', async () => {
@@ -122,7 +142,7 @@ test('一笔里起跑几样：卡死了几样都拦，碰到其中一样就先�
   const both = 'bothxxxx';
   assert.deepEqual(await cards.start({ run: A, key: both, each: [X, Y] }), GO);
   assert.deepEqual((await saved()).runs[A].each, [X, Y]);
-  assert.deepEqual(await cards.start({ run: B, key: 'bothyyyy', each: [Y, Z] }), { go: false, wait: GRACE_MS }, '别的页正在起跑其中一样：等');
+  assert.deepEqual(await cards.start({ run: B, key: 'bothyyyy', each: [Y, Z] }), { go: false, wait: AGAIN_MS }, '别的页正在起跑其中一样：等');
   assert.deepEqual(await cards.start({ run: B, key: Z }), GO, '一样都不沾的不用等');
   await cards.watch({ run: B, watching: [] });
   clock.now += GRACE_MS;
@@ -402,6 +422,23 @@ test('等过了头才答可以跑：没人跑的那一笔划掉', async () => {
   assert.deepEqual([told.at(-1), await cards.start({ run: B, turn: 1, key: X })], [`${Y} go`, GO], '答晚了的那一笔没留着');
 });
 
+test('两页同时开同一份：后一页在前一页载入完以后半秒内就跑，不等它观察完', async () => {
+  const { cards, clock, starter, want } = await realPage();
+  const other = [];
+  const host = { here: 'yes', watch: (body) => clock.during(cards.watch(body)), pulse: (body) => cards.pulse(body), hold: () => () => {}, start: async (body) => ({ ...(await clock.during(cards.start(body))), url: '框' }) };
+  const second = createStarter({ host: async () => host, run: B, clock, tell: (key, said) => said && other.push([said.how, clock.now()]) });
+  want(X);
+  await clock.pass(0);
+  second.want(X, X, () => ({}));
+  await clock.pass(700);
+  assert.deepEqual(other, [], '前一页还没载入完：等着');
+  starter.loaded(X);
+  const loaded = clock.now();
+  await clock.pass(AGAIN_MS + 100);
+  assert.equal(other[0]?.[0], 'go');
+  assert.ok(other[0][1] - loaded <= AGAIN_MS + 100, `等了 ${other[0][1] - loaded} 毫秒`);
+});
+
 test('起跑以后五秒内就被收掉的不算跑死过；别的页马上能跑同一份，不用等满十秒', async () => {
   for (const after of ['还没载入完', '在观察']) {
     const { cards, clock, starter, want, book } = await realPage();
@@ -409,10 +446,11 @@ test('起跑以后五秒内就被收掉的不算跑死过；别的页马上能�
     await clock.pass(100);
     if (after === '在观察') starter.loaded(X);
     await clock.pass(1000);
-    assert.deepEqual((await cards.start({ run: B, turn: 1, key: X })).go, false, `${after}：两页同时起跑同一份才要等`);
+    assert.equal((await cards.start({ run: B, turn: 1, key: X })).go, after === '在观察', `${after}：两页同时起跑同一份才要等`);
+    await cards.watch({ run: B, turn: 2, watching: [] });
     starter.drop(X);
     await clock.pass(0);
-    assert.deepEqual([await book(), await cards.start({ run: B, turn: 2, key: X })], [NOTHING, GO], after);
+    assert.deepEqual([await book(), await cards.start({ run: B, turn: 3, key: X })], [NOTHING, GO], after);
   }
 });
 

@@ -8,6 +8,33 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：开着的几份列在名字那一层，没在眼前的有要看的就亮个点
+
+一页里可以开着几份，来回换。哪几份、哪份该亮点都是宿主说的，这里只画；只开着一份时不列。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount,styles,icons}.ts` | `FileFacts` 多三样可选的：`opened`、`off`、`news`。名字那一层最上面列「开着的几份」，每行右边一颗 ×；名字旁、收起时的细条上亮小点。层里滚到一半时重画，不再跳回顶上。点一份时把编号一起交给宿主的 `open`：同一个名字可能已经是另一份。 |
+| `editor-kit/src/collab/{comments,talk}.ts`、`runtime/src/capabilities.ts` | 批注没记上、没交成而编辑器已经换到另一份上了：编辑器不说，由宿主带上是哪一份的说。送达结果多一个可选的 `handing`：正在交（别的页面、换走以前点的也算），那一行写「正在交给它…」。 |
+| `editor-kit/src/focus/pointed.ts`、`runtime/src/capabilities.ts` | 助手指着的那份没在眼前、人看见点才换过来的（`focus.brought`）：头一次画出来时看不见就带他过去。别的时候照旧不挪画面。 |
+
+## 2026-12-28：页面重来、换走再换回来，停在原来那里
+
+编辑器多交一样「停在哪、怎么看」：文档是第几行、预览还是编辑，白板是画面正中那一点和缩放，网页是画面正中那一列里最矮的一样，都带上正看着的旧版本。宿主按画面记着、不认识内容，打开时还回来。都不写像素：屏幕可能换了大小。点着某一处进来的不还，听那一处的。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `focus.watch` 多一个可选的 `stay`，多一个可选的 `stayed()`；`PageTools` 多 `mark`：第几个元素的锚。 |
+| `markdown-editor/src/{whereabouts,document,pointing,old-view}.ts(x)` | 眼前头一行有字的写成几成屏高记着；上次是预览还是编辑、看着哪一版照旧。 |
+| `markdown-editor/src/sheet.ts` | 编辑里滚到某一处以后核对一次：上面的标题离开眼前就不按大字量了，整个矮一截，编辑器不会补，每重来一次往上漂 10 像素。差了再滚一次。 |
+| `whiteboard-editor/src/services/stay.ts`（新增）、`services/{boot,opening-view}.ts`、`collab/focus.ts` | 先听宿主记着的，再听这个标签自己记的镜头（同一页里几个画面共用那一格）；还是打开时那一眼的不算停在哪。位置和缩放存到小数后八位：换走再回来，画出来的变换一字不差。 |
+| `html-editor/src/stay.ts`（新增）、`{main,focus,page}.ts` | 跑起来以后摆回去，三秒里一直试到稳，人一动手就不管了。 |
+| `editor-kit/src/frame/{inside,inside-talk}.ts` | `seen` 带上拿来认位置的那一样 `first`；`reveal` 给了 `y` 就摆到原来站着的地方。转滚轮、按键多说一句 `rolled`：往上滚的、滚不动的，外面也知道人动了手。 |
+
 ## 2026-12-28：交给助手，照实写它什么时候开始
 
 | 文件 | 改动 |

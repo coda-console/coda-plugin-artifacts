@@ -533,7 +533,8 @@ test('批注能力说得出每条交出去后送到没有：交了、没送到�
   const created = await view.capability.create({ anchor: '', label: '整块白板', text: '看看' });
   await view.capability.list();
   await view.capability.sendToAgent(created.id);
-  await waitFor(() => notes[created.id]?.ok === true, '送到了');
+  const settled = (ok) => notes[created.id]?.ok === ok && !notes[created.id].handing;
+  await waitFor(() => settled(true), '送到了');
   assert.match(notes[created.id].text, /下一轮会读到$/);
   mock.threads.s3 = new Error('查不到工作目录');
   target = 's3';
@@ -543,7 +544,7 @@ test('批注能力说得出每条交出去后送到没有：交了、没送到�
   assert.match(notes[created.id].text, /^没送到.*查不到工作目录/);
   target = 's2';
   await view.capability.sendToAgent(created.id);
-  await waitFor(() => notes[created.id]?.ok === true, '重试后送到');
+  await waitFor(() => settled(true), '重试后送到');
 });
 
 test('新建并发送时切文件，回执返回后仍向原助手发原文件的批注', async () => {

@@ -236,11 +236,11 @@ const tool = (operation, input, session = SESSION) => operations.get(`${ARTIFACT
 // flushIgnored 为真时压住的只由心跳放出（冲刷块没起作用，之后的事件也没放出它），swallowed 数这样接住过几块；
 // transportRequests 数传输测试的请求；refuseEdit 时改一句批注的请求回 503（不交给模块），是 Promise 就等它兑现了才回；loseComment 时下一次写批注、写回复照常存下、回答换成 503；refuseWrite 时下一个写请求以 too_many_elements 拒收（不交给模块）；
 // holdEntry 时入口地址回答 204（浏览器不换文档，页面留在原处，模拟 Coda 客户端取消了跳回入口），heldEntries 记下挡了几次；
-// refuseForget 时 boards/forget 回答 unavailable（不交给模块，「上次打开」不变）；
+// refuseKeep 时 boards/keep 回答 unavailable（不交给模块，记着的开着哪几份、眼前哪一份不变）；
 // holdWrite 时写请求先压住（writes 记每个写请求到测试台的时间），releaseWrites() 放开，releaseWrites(true) 改回答 503 丢掉；
 // holdOpen 时 files/open 先不回答（模拟模块请求慢），release() 之后才照常交给模块。
 const net = {
-  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, loseComment: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseForget: false,
+  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, loseComment: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseKeep: false, noPlaces: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
   // 再载入的视图里有没有 window.coda.embed：yes 有；update 是老客户端；no 是访客打开的视图、好友的界面（harness-host.mjs 的 entryHtml）。
@@ -281,6 +281,7 @@ const requests = [];
 const oaShellMessages = [];
 const bridgeCalls = {};
 let kept = null; // 视图最后存的那一格（window.coda.setState），重新载入再给它
+const hostArgs = new Map(); // 会话 → 宿主最近给的参数；重新载入照它给，和真的宿主一样
 const bridgeCopies = []; // 视图经桥的 window.coda.copy 交来的文字
 const bridgeOpens = []; // 视图经桥的 window.coda.open 交来的地址
 const posted = []; // 模块发给视图的消息（诊断存好了的回音等）
@@ -316,7 +317,7 @@ async function serveService(req, res, url) {
   if (id === 'boards' && rest.join('/') === 'files' && net.refuseList) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台无法读取目录' } }));
   }
-  if (id === 'boards' && rest.join('/') === 'forget' && net.refuseForget) {
+  if (id === 'boards' && rest.join('/') === 'keep' && net.refuseKeep) {
     return res.writeHead(503, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }).end(JSON.stringify({ error: { code: 'unavailable', message: '测试台拒绝了清除' } }));
   }
   if (id === 'files' && rest.join('/') === 'open' && net.holdOpen) await new Promise((go) => net.held.push(go));
@@ -362,6 +363,11 @@ async function serveService(req, res, url) {
     const copy = response.clone();
     net.restoreLog.push({ status: copy.status, body: await copy.json().catch(() => null) });
   }
+  // 这一次重来不说上次停在哪：画面从打开时的样子开始。
+  if (net.noPlaces && id === 'boards' && rest.join('/') === 'enter' && response.status === 200) {
+    const answer = await response.json();
+    response = new Response(JSON.stringify({ ...answer, files: answer.files.map(({ spot, ...one }) => one) }), { status: 200, headers: response.headers });
+  }
   if (itemsRoute && net.itemsBefore && response.status === 200) {
     const answer = await response.json();
     for (const [thread, rounds] of Object.entries(net.itemsBefore)) {
@@ -405,7 +411,7 @@ async function serveFile(res, origin, path) {
     net.heldEntries += 1;
     return res.writeHead(204, { 'access-control-allow-origin': '*' }).end();
   }
-  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
+  if (file === ENTRY) body = entryHtml(body, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', limits: LIMITS, args: hostArgs.get(SESSION) ?? null, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
   res.end(body);
 }
@@ -837,6 +843,7 @@ async function editorChecks(h) {
   // 照 Chrome 原样（能编 WebP）和模拟 WebKit（canvas 编不出 WebP，OA 退到 JPEG、PNG）各粘一次。
   const screenshot = (await h.cdp.send('Page.captureScreenshot', { format: 'png' }, h.page)).data;
   const sizes = [];
+  const images = new Set((await h.moduleElements()).map((doc) => doc.path));
   for (const webp of [true, false]) {
     const measured = await (async () => {
       const before = new Set((await h.moduleElements()).map((doc) => doc.path));
@@ -852,6 +859,11 @@ async function editorChecks(h) {
     });
     sizes.push(measured);
   }
+  // 贴进来的大图收走：它们落在画面正中，会盖住后面几步要点的元素。
+  await h.key('Escape', 'Escape', 27);
+  const pasted = (await h.moduleElements()).filter((doc) => !images.has(doc.path)).map((doc) => doc.path);
+  if (pasted.length > 0) await h.personWrite(pasted.map((path) => ({ op: 'delete', path })));
+  await h.until('贴进来的图收走了', async () => { const ids = await h.shownIds(); return !pasted.some((path) => ids.includes(path.slice('elements/'.length))); });
   h.results.push({
     id: 'paste-image', label: '粘贴图片文件，记录 OA 压成多大（没有上传时内联，上限 70 KB）', status: sizes.some((line) => line.startsWith('没跑完')) ? 'fail' : 'info',
     detail: sizes.join('\n'),
@@ -1199,12 +1211,15 @@ try {
   };
   const boardShot = await shot('board.png');
   // 启动不等事件流。重新载入视图（直接回到 sample.board.json），等启动完成，回答启动的各步。
-  const reloadView = async () => {
+  /** `fresh`：不停在原处，镜头回到打开时的样子。 */
+  const reloadView = async ({ fresh = false } = {}) => {
     const stale = viewContext;
+    if (fresh) await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
+    net.noPlaces = fresh;
     await evaluate(viewContext, 'setTimeout(() => location.reload(), 0)');
     viewContext = await findView(stale);
     await recordPointer(viewContext);
-    return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000);
+    return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000).finally(() => { net.noPlaces = false; });
   };
   /** 在界面外框上点东西用的。 */
   const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, tool, IOS });
@@ -1220,8 +1235,7 @@ try {
     return { reply: () => reply('又回了一句'), slow: (on) => (net.slowComments = on), undo: () => comments.remove(fileId, thread) };
   } });
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
-  await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
-  await reloadView();
+  await reloadView({ fresh: true });
   await until('白板可以交互', () => evaluate(viewContext, READY));
   await step('board-chrome', '名字在左上、写着白板标题，顶上没有整行的栏，内容顶到页面最上沿；工具在底边（iPhone 在 ＋ 里），中文、在视口内、点得到', async () => {
     // Mac 看底边那一条，iPhone 点开 ＋ 看那一层：每颗都有中文名字、整颗在视口里、中心点到的是它自己。
@@ -1423,6 +1437,7 @@ try {
   const leaveButtons = () => evaluate(viewContext, "[...document.querySelectorAll('#ca-leave button')].map((b) => b.textContent)");
   const openSwitch = async () => {
     await mouseClick(await center('.ca-chrome .cc-tl [data-opens="name"]'));
+    await until('名字那一层开了', () => evaluate(viewContext, "((node) => Boolean(node) && (node.scrollIntoView({ block: 'nearest' }), true))(document.querySelector('.ca-chrome [data-id=\"browse\"]'))")); // 开着的几份多了，那一层要滚
     await mouseClick(await center('.ca-chrome [data-id="browse"]'));
   };
   // 画面上点得到的一个形状（前面的检查可能留着选中的图片，它的裁剪层会盖住别的元素）。
@@ -2068,7 +2083,7 @@ try {
   const harness = () => ({
     evaluate, view: () => viewContext, step, until, sleep, key, shot, mouseClick, mouseDrag, settledRect, center, exposed, deepCenter, deepHas, deepText, DEEP, cdp, page,
     statusText, moduleDoc, moduleElements, agentWrite, tool, turns, starts, net, reload: () => reloadView(), embeds, contexts, results, WORKSPACE, STATE, bridgeCopies, bridgeOpens, shownText, personVersion: () => personVersion, viewInput,
-    hands, WORK, IOS, SESSION, OTHER, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
+    hands, WORK, IOS, SESSION, OTHER, hostArgs, told, comments, buffer, proposals: proposalsFor(buffer, STATE), fileId: () => fileId, setTell: (value) => { tellAnswer = value; }, personWrite: (writes) => buffer.write(fileId, writes, { actor: 'person', session: SESSION }), requests, shownIds, files: async (path, body) => (await services.get('files')(new Request(`http://service/${path}`, { method: body ? 'POST' : 'GET', ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal })).json(), visibleElement: (ids) => visibleElement(harness(), ids), clickDeep: (...args) => clickDeep(harness(), ...args),
   });
   // 左上名字那一层里的版本（真实的鼠标点击）：谁改的都列在一起，人是「你」，助手是「助手」，直接改文件的是「外部改动」。
   await step('history-panel', '左上名字那一层里列着各个版本：你、助手、别处改的都在，恢复的写着回到哪一版', async () => {
@@ -2507,9 +2522,11 @@ try {
   });
   await step('context-switch', '复用视图切会话，按各自的上次打开恢复白板、发送目标和写入归属', async () => {
     await evaluate(viewContext, `window.contextCount = 0; coda.on('context', () => ++window.contextCount)`);
-    const switchContext = async (session, args = null) => {
+    const switchContext = async (session, args = hostArgs.get(session) ?? null) => {
+      hostArgs.set(session, args);
       const count = await evaluate(viewContext, 'window.contextCount');
-      const event = { codaView: 'event', name: 'context', value: { session, args } };
+      const opening = session === SESSION ? 1 : args ? 2 : 0; // 切回来时照那个会话原来那一次给，和真的宿主一样
+      const event = { codaView: 'event', name: 'context', value: { session, args, opening } };
       await cdp.send('Runtime.evaluate', { expression: `document.getElementById('view').contentWindow.postMessage(${JSON.stringify(event)}, '*')` }, page);
       await until('原视图收到 context', () => evaluate(viewContext, `window.contextCount === ${count + 1}`));
     };
@@ -2734,11 +2751,11 @@ try {
     return `入口：「${reason}」，「上次打开」已清掉；从列表打开 sample.board.json，${await consistent()}`;
   });
 
-  // 清掉「上次打开」失败（模块出错）不挡路：照样到首页，记一份诊断。之后再打开 sample.board.json，后面的检查照常用这一页。
-  await step('reload-stuck', '「上次打开」清不掉时点「全部文件」：照样到首页、不整页载入，记一份诊断', async () => {
+  // 记不下「回了首页」（模块出错）不挡路：照样到首页，记一份诊断。之后再打开 sample.board.json，后面的检查照常用这一页。
+  await step('reload-stuck', '记不下时点「全部文件」：照样到首页、不整页载入，记一份诊断', async () => {
     await until('之前记着 sample.board.json', async () => (await lastOpened()) === 'sample.board.json');
     const from = viewPosts.length;
-    net.refuseForget = true;
+    net.refuseKeep = true;
     try {
       await evaluate(viewContext, 'window.__harnessStayed = true');
       await openSwitch();
@@ -2746,10 +2763,10 @@ try {
       if (!(await stayed())) throw new Error('页面重新载入了');
       await until('记了一份诊断', () => JSON.stringify(viewPosts.slice(from)).includes('forget'));
       const last = await lastOpened();
-      if (last !== 'sample.board.json') throw new Error(`清除失败后「上次打开」应不变：${last}`);
-      return `首页照常打开，页面没有重新载入；诊断里记了清不掉；「上次打开」仍是 ${last}`;
+      if (last !== 'sample.board.json') throw new Error(`没记下时「上次打开」应不变：${last}`);
+      return `首页照常打开，页面没有重新载入；诊断里记了没记下；「上次打开」仍是 ${last}`;
     } finally {
-      net.refuseForget = false;
+      net.refuseKeep = false;
       await backToBoard();
     }
   });

@@ -46,10 +46,10 @@ const kindOf = ({ home, words }) => home.label ?? words.file;
 const newest = (files) => files.sort((a, b) => (a.modifiedAt < b.modifiedAt ? 1 : a.modifiedAt > b.modifiedAt ? -1 : 0));
 
 /**
- * 不搜的时候怎么摆。`groups` 是 /files 的回答，`shown` 是选着的格式（null 是全部），`wide`：地方宽。
+ * 不搜的时候怎么摆。`groups` 是 /files 的回答，`opened` 是开着的几份的路径（上面已经列着，「最近」里不重复），`shown` 是选着的格式（null 是全部），`wide`：地方宽。
  * 回答 { kinds（切换那一排，只有一种时为空）, shown, recent（三种以上时最上面的三个）, sections: [{ format, total, files, cut }], aside: { total, why, files } }。
  */
-export function layoutOf(groups, { shown = null, wide = false, formats = FORMATS } = {}) {
+export function layoutOf(groups, { shown = null, wide = false, formats = FORMATS, opened = [] } = {}) {
   const known = formats.map((format) => ({ format, group: groups.find((one) => one.format === format.name) })).filter(({ format, group }) => format.home && group);
   const kinds = known.filter(({ group }) => group.total > 0).map(({ format }) => format);
   const only = kinds.find((format) => format.name === shown) ?? null;
@@ -59,7 +59,7 @@ export function layoutOf(groups, { shown = null, wide = false, formats = FORMATS
   return {
     kinds: kinds.length > 1 ? kinds : [],
     shown: only,
-    recent: many && !only ? newest(known.flatMap(({ group }) => group.files)).slice(0, 3) : [],
+    recent: many && !only ? newest(known.flatMap(({ group }) => group.files).filter((file) => !opened.includes(file.path))).slice(0, 3) : [],
     sections: mine.filter(({ group }) => group.total > 0).map(({ format, group: { total, files } }) => {
       const some = only ? files : files.slice(0, roomOf(format));
       return { format, total, files: some, cut: total > some.length };
@@ -126,12 +126,13 @@ const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : 
  * 在 `container` 里画这一页。调用方给：
  * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
  * - lost()、putBack({ id, rename })：问 /lost、/back，没有就不给；
+ * - opened：开着的几份 { rows(), taken()（下面不再列的路径）, off(id), onChange(run), watch(signal) }，列在搜索框下的头一段；不给就没有；
  * - open(path)：打开一个文件，打不开自己告诉人（可以用回答里的 complain）；diagnose()：打开诊断；
  * - failed(error, retry)：列不出来时调，怎么说由调用方定（可以用回答里的 say）；pathOf(text)：粘贴来的字 → 路径（引号、file://）；
  * - `signal`：中止就不再画；`phone`、`now` 不给就自己看。
  * 回答 { refresh(), say(text, action?), complain(text), close() }：say 在搜索框下面写现在怎样，action 是 { label, run }；complain 写刚才那一下为什么没成，再打字、再点就收起。text 为空收起。
  */
-export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
+export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, opened, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
   const known = formats.filter((format) => format.home);
   const creatable = known.filter((format) => format.home.create);
   const formatOf = (name) => known.find((format) => format.name === name);
@@ -154,7 +155,8 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const note = el('p', { class: 'ca-files-note', role: 'status', hidden: true });
   const bar = el('div', { class: 'ca-files-bar' }, el('div', { class: 'ca-files-line' }, el('label', { class: 'ca-files-find' }, icon('search'), input, clear), add), tabs);
   const body = el('div', { class: 'ca-files-body' });
-  const scroller = el('div', { class: 'ca-files-scroll' }, bar, fault, note, body);
+  const opens = el('section', { class: 'ca-files-opens', 'aria-label': '开着的几份', hidden: true });
+  const scroller = el('div', { class: 'ca-files-scroll' }, bar, fault, note, opens, body);
   const root = el('div', { class: `ca-files${phone ? ' ca-files-phone' : ''}` }, scroller);
 
   // 手指（或鼠标键）按着时，晚到的回答先不画：按着的那一行换掉或挪开了，这一下就点空，或者点到别的行上。松手、点按办完再补，先后照旧。
@@ -203,7 +205,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       state.busy = false;
     }
   }
-  const openFile = (path) => attempt(() => open(path));
+  const openFile = (path, id) => attempt(() => open(path, id));
 
   // —— 一个文件 ——
   const keyOf = ({ path, modifiedAt }) => `${modifiedAt} ${path}`;
@@ -250,6 +252,31 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       el('span', { class: 'ca-files-sub' }, folded(stem) !== folded(file.title) && el('span', { class: 'ca-files-path' }, el('span', { text: stem })), time(file)));
   }
   const many = (files) => files.filter((file) => formatOf(file.format));
+
+  // —— 开着的几份：不等列表，先画出来 ——
+  /** 名单里对得上正在搜的字的。 */
+  const openedNow = () => {
+    const words = folded(input.value.trim()).split(/\s+/).filter(Boolean);
+    return (opened?.rows() ?? []).filter(({ name, path }) => words.every((word) => folded(name).includes(word) || folded(path).includes(word)));
+  };
+  function openedLine({ id, name, path, icon: art, dot }) {
+    const query = input.value;
+    const go = el('button', { class: 'ca-files-row', title: path, data: { path, opened: id } }, el('span', { class: 'ca-files-small ca-files-icon' }, drawing(art, 24)),
+      el('span', { class: 'ca-files-two' }, el('span', { class: 'ca-files-called' }, marked('span', 'ca-files-name', name, query), dot && el('i', { class: 'ca-files-dot', role: 'img', 'aria-label': '有更新' })), el('span', { class: 'ca-files-sub' }, marked('span', 'ca-files-where', path, query))));
+    go.addEventListener('click', () => openFile(path, id));
+    const off = el('button', { class: 'ca-files-off', title: '从名单里去掉', 'aria-label': `从名单里去掉「${name}」`, data: { off: id } }, icon('close'));
+    off.addEventListener('click', () => opened.off(id));
+    return el('div', { class: 'ca-files-open' }, go, off);
+  }
+  function drawOpened() {
+    const rows = openedNow();
+    // 去掉一份以后，键盘焦点留在原来那个位置上。
+    const all = () => [...opens.querySelectorAll('button')];
+    const held = all().indexOf(document.activeElement);
+    opens.hidden = rows.length === 0;
+    opens.replaceChildren(...(rows.length === 0 ? [] : [el('h2', {}, document.createTextNode('开着的几份'), el('em', { text: String(rows.length) })), ...rows.map(openedLine)]));
+    if (held >= 0) (all()[Math.min(held, all().length - 1)] ?? input).focus({ preventScroll: true });
+  }
 
   /** 列表画好以后再要缩略图：一批一批，从上往下；要不到就留着占位。 */
   let asking = null;
@@ -390,10 +417,10 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
 
   function draw() {
     if (!state.groups) return;
-    const empty = state.groups.length === 0 && !state.notes.truncated && !state.notes.skipped;
+    const empty = state.groups.length === 0 && !state.notes.truncated && !state.notes.skipped && !opened?.rows().length;
     root.classList.toggle('ca-files-empty', empty);
     if (empty) return drawEmpty();
-    const { kinds, shown, recent, sections, aside } = layoutOf(state.groups, { shown: state.shown, wide: wide(), formats });
+    const { kinds, shown, recent, sections, aside } = layoutOf(state.groups, { shown: state.shown, wide: wide(), formats, opened: opened?.taken() ?? [] });
     state.shown = shown?.name ?? null;
     drawTabs(kinds, shown);
     const listOf = (format, files) => (format.home.look === 'cards' ? [el('div', { class: 'ca-files-grid' }, ...files.map(card))] : files.map((file) => row(file)));
@@ -470,9 +497,12 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   }
 
   async function drawFound(query, answer, asked) {
-    const [files, special] = [many(answer.files), await strange(query)];
+    const special = await strange(query);
+    const listed = openedNow();
+    const shown = opened ? opened.taken().filter((path) => listed.some((one) => one.path === path)) : [];
+    const files = many(answer.files).filter((file) => !shown.includes(file.path)); // 开着的几份在上面列着
     const exact = answer.exact ? [opening(answer.exact)] : []; // 打的正好是一个在的、没搜到的文件：模块说的，这里不猜
-    const rest = files.length > 0 || exact.length > 0 || special.settled ? [] : [el('p', { class: 'ca-files-no', text: `没有找到「${query}」` }), ...await offers(query)];
+    const rest = files.length > 0 || listed.length > 0 || exact.length > 0 || special.settled ? [] : [el('p', { class: 'ca-files-no', text: `没有找到「${query}」` }), ...await offers(query)];
     await settled();
     if (ended.aborted || wants() !== asked) return;
     root.classList.remove('ca-files-empty');
@@ -634,6 +664,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     clear.hidden = !input.value;
     complain('');
     say('');
+    drawOpened();
     clearTimeout(timer);
     if (input.value.trim()) return void (timer = setTimeout(look, SEARCH_DELAY_MS));
     drawn = null;
@@ -666,7 +697,12 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const seen = drawn === asked;
     if (!seen) await look();
     if (ended.aborted || inputRevision !== revision || wants() !== asked || drawn !== asked) return;
-    body.querySelector(seen ? '[data-path], [data-make], [data-adopt]' : '[data-path]')?.click();
+    // 名字、路径和打的一模一样的排最前，不然名单里沾边的会抢在前面。
+    const typed = folded(pathOf(input.value));
+    const rows = [...opens.querySelectorAll('[data-path]'), ...body.querySelectorAll('[data-path]')];
+    const exact = (names) => rows.find((node) => names(node).some((name) => folded(name ?? '') === typed));
+    (exact((node) => [node.dataset.path]) ?? exact((node) => [node.dataset.path.split('/').pop(), node.querySelector('.ca-files-name')?.textContent])
+      ?? opens.querySelector('[data-path]') ?? body.querySelector(seen ? '[data-path], [data-make], [data-adopt]' : '[data-path]'))?.click();
   });
   on(clear, 'click', () => {
     inputRevision += 1;
@@ -707,5 +743,17 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   ended.addEventListener('abort', close, { once: true });
 
   container.append(root);
+  if (opened) {
+    let ids = null; // 名单换了，「最近」里跟着增减；只是亮点、标题来了不重画下面
+    const changed = () => {
+      const now = JSON.stringify([opened.rows().map((one) => one.id), opened.taken()]);
+      drawOpened();
+      if (ids !== null && now !== ids && !input.value.trim()) draw();
+      ids = now;
+    };
+    ended.addEventListener('abort', opened.onChange(() => still(changed)), { once: true });
+    changed();
+    opened.watch(ended);
+  }
   return { refresh: look, say, complain, close: () => stop.abort() };
 }

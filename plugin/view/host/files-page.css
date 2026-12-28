@@ -107,6 +107,18 @@
 .ca-files-wide .ca-files-row time { min-width: 42px; text-align: right; }
 .ca-files mark { border-radius: 2px; background: light-dark(rgba(0, 122, 255, 0.16), rgba(10, 132, 255, 0.34)); color: inherit; }
 
+/* 开着的几份：一行右边一颗 ×，两样分得开 */
+.ca-files-opens { --tw: 24px; }
+.ca-files-phone .ca-files-opens { --tw: 30px; }
+.ca-files-open { display: flex; align-items: center; border-radius: var(--r); }
+.ca-files-open .ca-files-row { flex: 1; min-width: 0; }
+.ca-files-called { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ca-files-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--f-accent); }
+.ca-files .ca-files-off { display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin: 0 6px 0 2px; border-radius: 6px; color: var(--f-dim); }
+.ca-files-off svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; }
+.ca-files-phone .ca-files-off { width: 44px; height: 44px; margin: 0; }
+.ca-files-wide .ca-files-off { margin-right: 0; }
+
 /* 小图：用缩略图的横着，有字的竖着，别的用图标 */
 .ca-files-small { position: relative; display: grid; place-items: center; flex: none; width: var(--tw); height: var(--th); overflow: hidden; border-radius: 4px; }
 .ca-files-pic { background: light-dark(#fff, #191919); }
@@ -198,7 +210,7 @@
 .ca-files-phone .ca-files-foot .ca-files-solid::after { content: ""; position: absolute; inset: -6px 0; }
 
 @media (hover: hover) {
-  .ca-files :is(.ca-files-row, .ca-files-more, .ca-files-quiet, .ca-files-do, h2 button):hover { background: var(--f-fill); }
+  .ca-files :is(.ca-files-row, .ca-files-more, .ca-files-quiet, .ca-files-do, .ca-files-off, h2 button):hover { background: var(--f-fill); }
   .ca-files-card:hover .ca-files-pic::after { box-shadow: inset 0 0 0 1.5px light-dark(rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.36)); }
 }
 .ca-files :is(.ca-files-row, .ca-files-do):active { background: var(--f-fill); }

@@ -7,13 +7,15 @@ import { said } from './errors.mjs';
 import { filesPage } from './files-page.mjs';
 import { FORMATS, formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
+import { turnTo } from './turn-to.mjs';
 
 // 列出文件问了这么久还没回答，就写明已经等了多久。
 const SLOW_MS = 3000;
 // 点了一个文件过这么久还没开，才写「正在打开」：平时一下就开了，不闪一句话。
 const OPENING_MS = 300;
-// 上次的文件打开失败时，这些错误是暂时的（模块、会话工作目录一时不可用），不清掉「上次打开」，下次照样先试它。
-const TRANSIENT = new Set(['unavailable', 'no_workspace']);
+// 上次的文件打开失败时，这些错误不清掉「上次打开」，下次照样先试它：模块、会话工作目录一时不可用。
+// 在会话原来的目录里的也留着：换回去就又打得开，不要了人自己去掉。
+export const keepsListed = (code) => ['unavailable', 'no_workspace', 'elsewhere'].includes(code);
 
 /** 输入框里的文字 → 交给 /open 的路径：去掉两端空白和成对的引号；file:// 地址取出路径。 */
 export function pathOfInput(text) {
@@ -36,11 +38,13 @@ export const problemOfPath = (path) => (formatFor(path) ? null : `只能打开 $
 const wordsOf = (error) => error?.message ?? String(error);
 
 /**
- * 等用户选定并打开一个文件，回答 open(path) 的结果。`session`：当前会话，path 为 context 指定的文件；`last`：这个会话上次打开的文件（相对工作目录），没有为 null；
+ * 等用户选定并打开一个文件，回答 open(path, id) 的结果。`session`：当前会话，path 为 context 指定的文件；`last`：这个会话上次打开的文件（相对工作目录），没有为 null；
+ * `id`、`lastId`：知道是哪一份的带上编号（会话换过工作目录的，同一个名字可能是另一份，模块去比）；`fallback`：{ path, id }，打不开时退回的那一份；
  * `switched`：path 是从另一个文件换过来的，打开途中页面上只写正在打开什么；`diagnose()`：打开诊断；
+ * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在「全部文件」最上面；
  * `forget()`：清掉「上次打开」（上次的文件打不开、而且不是暂时的问题时调用）；`step(id, run)`：startup.mjs 的步骤（不给就直接跑）。
  */
-export function chooseFile({ session, open, path, signal, last = null, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, step = (_, run) => run() }) {
+export function chooseFile({ session, open, path, id, signal, last = null, lastId, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, opened, screen, step = (_, run) => run() }) {
   const entry = document.getElementById('ca-entry');
   const hint = entry.querySelector('.ca-entry-hint');
   if (!session) {
@@ -113,19 +117,31 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
         sample: () => step('sample', () => ask('sample', {})),
         lost: () => ask('lost', {}),
         putBack: (body) => ask('back', body),
-        open: openFile,
+        opened: opened && {
+          rows: () => opened.rows(session),
+          taken: () => opened.taken(session),
+          off: (id) => screen.remove(session, id),
+          onChange: (run) => opened.onChange((of) => of === session && run()),
+          /** 画上了：问标题，隔一会儿问一次哪几份该亮点。 */
+          watch(until) {
+            opened.watch(session, until);
+            const ids = opened.ids(session);
+            ask('recent', { opened: ids }, { signal: until }).then(({ opened: listed }) => until.aborted || opened.named(session, listed, ids)).catch(() => {});
+          },
+        },
+        open: (path, id) => turnTo({ path, id }, () => openFile(path, id)),
         failed: (failure, retry) => page?.say(`列不出文件：${wordsOf(failure)}`, { label: '再试一次', run: retry }),
       });
       if (fault) page.complain(fault);
       page.refresh();
     }
 
-    async function openFile(path) {
+    async function openFile(path, id) {
       const slow = setTimeout(() => page?.say(`正在打开 ${path}…`), OPENING_MS);
       try {
         const problem = problemOfPath(path);
         if (problem) throw said(problem);
-        const opened = await open(path);
+        const opened = await open(path, id);
         if (!signal?.aborted) done(opened);
       } catch (failure) {
         if (signal?.aborted) return;
@@ -142,19 +158,19 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
         entry.hidden = false;
       }
       if (!fallback) {
-        openFile(path);
+        openFile(path, id);
         return;
       }
       void (async () => {
         try {
-          const opened = await open(path);
+          const opened = await open(path, id);
           if (!signal?.aborted) done(opened);
         } catch (failure) {
           if (signal?.aborted) return;
           const fault = `没能换到 ${path}：${wordsOf(failure)}`;
           hint.textContent = fault;
           try {
-            const opened = await open(fallback);
+            const opened = await open(fallback.path, fallback.id);
             if (signal?.aborted) return;
             fallbackNotice(fault);
             done(opened);
@@ -172,10 +188,10 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
     // 直接打开上次的文件，打不开再显示首页并写明原因。
     (async () => {
       try {
-        done(await open(last));
+        done(await open(last, lastId));
       } catch (failure) {
         if (signal?.aborted) return;
-        if (!TRANSIENT.has(failure?.code)) forget().catch(() => {}); // 在后台清，首页不等它
+        if (!keepsListed(failure?.code)) forget().catch(() => {}); // 在后台清，首页不等它
         show(`上次打开的 ${last} 打不开：${wordsOf(failure)}`);
       }
     })();
@@ -184,11 +200,13 @@ export function chooseFile({ session, open, path, signal, last = null, switched 
 
 /**
  * 一页里一次只挂一个。桥只在创建时给初值，之后以 context 事件为准；页面自己换（回首页、换到另一个文件）经 start 拿到的 `go(target)`：
- * target 是 { home: true } 或 { path }。每次挂载独占一个 signal，换之前先中止上一个。
+ * target 是 { home: true } 或 { path, id? }（知道是哪一份的带编号）。每次挂载独占一个 signal，换之前先中止上一个。
  * setLeave 之后收到 context 也先交给离开检查；只有最后一个目标能经 go 生效。
  * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件；人又点了一次的除外：`opening` 是宿主给的编号，每点开一次换一个，
  * 别的原因重发时不变（正等着人答要不要离开的那一次也是，接着等）。画面上正是这一份（开着、正在开）就不动，不然当成新的一次。没有这个编号的旧宿主分不出是不是人点的，只在上次没打开成时再试。
  * start 拿到的 `at(real, absolute)`：开成了哪一份（模块认的名字和它的绝对路径），没开成给 null。
+ * `opening`、`asked`：现在听的是宿主的哪一次打开、它带的是哪个文件（没带是空的）；没有重新挂、只是又点了一次的，经 `onAsked(run)` 交来的 run({ opening, asked }) 说。
+ * `instead()`：这一次不开宿主带来的那一份（页面是重来的，开的是上次停着的那一份），要在 at 之前叫。不说的话，会把开成的那一份当成宿主要的，人再点宿主那一份就不动了。
  * 文件从 `args.file` 来：{ name, path, line?, writable }（清单的 fileActions 声明要了 path、write），`line` 是人点的那个链接带的行号。
  * 换着打开时它跟着这一次开的这一份；人点的正是画面上这一份、又带着行号的，不重新挂，经 `onJump(run)` 交来的 run(line) 跳过去（还没交来就先记着）。
  */
@@ -203,8 +221,9 @@ export function bindContexts(coda, start) {
   let failed = false; // 宿主要开的那一份没打开成
   let jump; // 画面上这一页跳到第几行
   let due; // 它还没挂好时又点的那一行
+  let heard; // 又点了一次、画面没动时说一声
   const mount = (target = null) => {
-    const { session, path, line } = active;
+    const { session, path, line, opening } = active;
     const mine = ++generation;
     controller?.abort();
     controller = new AbortController();
@@ -215,6 +234,7 @@ export function bindContexts(coda, start) {
     failed = false;
     jump = null;
     due = undefined;
+    heard = null;
     const go = (next) => {
       if (generation !== mine) return;
       if (next.context) {
@@ -234,14 +254,20 @@ export function bindContexts(coda, start) {
       shownAt = absolute;
       if (real === null) due = undefined;
     };
+    const instead = () => {
+      if (generation === mine) showing = null;
+    };
+    const onAsked = (run) => {
+      if (generation === mine) heard = run;
+    };
     const onJump = (run) => {
       if (generation !== mine) return;
       jump = run;
       if (due !== undefined) run(due);
       due = undefined;
     };
-    start({ session, path: target ? target.path : path, line: target ? undefined : line, home: Boolean(target?.home), switched: Boolean(target?.path),
-      fallback: target?.fallback, via: target?.via, go, at, onJump, generation: mine, signal: controller.signal, current: () => generation === mine,
+    start({ session, path: target ? target.path : path, id: target?.id, line: target ? undefined : line, home: Boolean(target?.home), switched: Boolean(target?.path),
+      fallback: target?.fallback, via: target?.via, go, at, instead, onJump, onAsked, opening, asked: path, generation: mine, signal: controller.signal, current: () => generation === mine,
       setLeave: (run) => { if (generation === mine) leave = run; } });
   };
   const bind = ({ session, args, opening }) => {
@@ -261,6 +287,7 @@ export function bindContexts(coda, start) {
       active.opening = opening;
       if (active.path !== path) Object.assign(active, { path, real: showing });
       const here = showing !== null && (onScreen() || showing === active.real);
+      if (here && clicked) heard?.({ opening, asked: path });
       if (here && clicked && line) {
         if (jump) jump(line);
         else due = line;

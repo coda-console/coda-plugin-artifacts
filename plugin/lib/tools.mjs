@@ -110,6 +110,16 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   const fileOf = async (input, session, within) => buffer.open({ session, path: input.file, within });
   // 「我在改这儿」的框靠这个知道一轮什么时候结束（focus.mjs）。装不上不耽误工具，框按时限收。
   if (host.can?.('turns')) host.turns((session, turn) => focus.turn(session, turn)).catch((error) => console.warn(`看不到各会话在跑哪一轮：${error.message}`));
+  /** 人在会话 `session` 里现在开着哪几份：「名字」，眼前的写明。 */
+  const openedNames = async (session) => {
+    const { stateDir: state } = host;
+    const roots = await rootsOf(host, session);
+    const names = await Promise.all(focus.opened(session).map(async ({ id, front }) => {
+      const meta = await readMeta(state, id).catch(() => null);
+      return meta && reaches(roots, meta) ? `「${nameOf(meta)}」${front ? '（在眼前）' : ''}` : null;
+    }));
+    return names.filter(Boolean);
+  };
   // read、write、look 只收由部件拼成的（格式有 agent 成员）：按给的路径和解开链接后的真实路径认格式，别的格式报 not_board，不登记、不载入，状态不动。
   // 拿文档、网页来的另说一句该用哪个（`operation`：text 协议里对应的那个）。
   const partsFileOf = async (input, session, operation) => buffer.open({ session, path: input.file, only: allFormats().filter((format) => format.agent) }).catch(async (error) => {
@@ -458,14 +468,20 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         const anchor = area ? format.anchorForArea(area, docs) : format.working?.area && asked.length > 1 ? format.anchorFor(asked, docs) : undefined;
         const views = focus.work(meta.id, { session, turn, at: area ?? asked, say, spots, anchor, area, ids: format.working ? spots.flatMap((spot) => format.working.ids(spot)) : null, only: meta.place === 'uploads' ? session : undefined });
         const framed = { file: nameOf(meta), framed: true };
+        if (views.length === 0 && focus.held(meta.id, meta.place === 'uploads' ? session : undefined)) return { ...framed, shown: false, message: '人开着它，但没在眼前。框记着了，换过去就看得到。' };
         if (views.length === 0) return { ...framed, shown: false, message: `没有画面开着这份文件。框记着了，人这时${meta.place === 'uploads' ? '在这个会话里' : ''}打开就看得到。` };
         if (format.workUnframed) return { ...framed, shown: false, message: `框记着了。${format.workUnframed}，要让人知道就在回复里说。` };
         const why = undrawable(views);
         return why === null ? { ...framed, shown: true } : { ...framed, shown: false, message: `框记着了。${why}，画得出来了人就看得到。` };
       }
       // 上传目录里的和 focus 一样收一层：只认本会话开着的画面，也只亮给它。
-      const views = focus.point(meta.id, { session, say, spots, only: meta.place === 'uploads' ? session : undefined });
-      if (views.length === 0) return { file: nameOf(meta), shown: false, message: '没有画面开着这份文件，没亮。在回复里用话说清是哪一处。' };
+      const only = meta.place === 'uploads' ? session : undefined;
+      const views = focus.point(meta.id, { session, say, spots, only });
+      if (views.length === 0 && focus.held(meta.id, only)) return { file: nameOf(meta), shown: false, message: '人开着它，但没在眼前，已经给它亮了个点：点过去就到你指的那一处。' };
+      if (views.length === 0) {
+        const open = await openedNames(session);
+        return { file: nameOf(meta), shown: false, message: `没有画面开着这份文件，没亮。${open.length === 0 ? '' : `人现在开着${open.join('、')}。`}在回复里用话说清是哪一处${open.length === 0 ? '' : '，给这份文件的链接'}。` };
+      }
       const told = views.map(({ session: from, away, old, trying, blank }) => ({ ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}), ...(blank ? { blank } : {}) }));
       // 哪个画面都画不出来的，不能说亮了。
       const why = undrawable(views);
