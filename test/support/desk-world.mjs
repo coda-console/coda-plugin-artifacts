@@ -1,5 +1,5 @@
 // 算图台面（plugin/lib/image/desk.mjs）的随机先后：假的进程、假的时钟，随便挑下一步是谁动。
-// 进程会答、会慢、会听或不听喊停、会答两遍、会说胡话、会半路死、会超内存、会在刚派活时走掉；要的人会要一样的、会不要、会换新的。
+// 平台会不给回音、会晚给；进程会答、会慢、会听或不听喊停、会答两遍、会说胡话、会半路死、会超内存、会在刚派活时走掉；要的人会要一样的、会不要、会换新的。
 // 每一步都核对：一条队只有一个进程、一件活；答的是问的；没人要了才喊停；先来先做；同一件不做两遍；死过两次不再试；怎么说、要不要再试。
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -8,11 +8,12 @@ import { random } from './random.mjs';
 
 const SRC = 'a'.repeat(64);
 const CANVAS = { v: 1, w: 3000, h: 2000, src: SRC, kind: 'jpeg', space: 'srgb' };
+const START = 12_000; // 起进程的时限
 const LIMIT = { out: 60_000, text: 20_000, tiles: 20_000, look: 20_000 };
 /** 一个词 → 该答的宽：答错了一眼看得出。 */
 const widthOf = (unit) => 1 + [...unit].reduce((sum, char) => (sum * 31 + char.codePointAt(0)) % 9973, 7);
 
-function clockOf() {
+export function clockOf() {
   const timers = new Map();
   let now = 0, serial = 0;
   return {
@@ -70,7 +71,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
   class Proc {
     constructor(kind) {
       Object.assign(this, { kind, job: null, old: [], exited: false, dying: false, held: Buffer.alloc(0) });
-      this.stdout = new EventEmitter();
+      this.stdout = Object.assign(new EventEmitter(), { resume() {} });
       this.done = new Promise((resolve) => (this.finish = resolve));
       this.handle = {
         pid: procs.length + 1, stdout: this.stdout, stderr: { resume() {} }, exited: this.done, kill: (signal) => this.kill(signal),
@@ -181,13 +182,31 @@ export async function deskRound(seed, deskFor, steps = 220) {
         throw Object.assign(new Error('起不了'), { code: 'EAGAIN' });
       }
       claim(alive(kind).length === 0, '旧的还没退就起新的');
-      const proc = new Proc(kind);
-      procs.push(proc);
-      say(`起 ${kind}`);
-      proc.say({ up: 1 });
-      return proc.handle;
+      claim(!held.some((one) => one.kind === kind && !one.given && !overdue(one)), '还在起就又起一个');
+      if (!calm && r.int(12) === 0) {
+        say(`叫了 ${kind}，没回音`);
+        return new Promise((give) => held.push({ kind, since: clock.now, given: false, give }));
+      }
+      return born(kind);
     },
   };
+  const held = [], overdue = (one) => clock.now - one.since >= START; // 叫了还没回音的
+  function born(kind) {
+    const proc = new Proc(kind);
+    procs.push(proc);
+    say(`起 ${kind}`);
+    proc.say({ up: 1 });
+    return proc.handle;
+  }
+  /** 平台这才给回音：没过时限的接着用，过了的一到就得收掉。 */
+  async function arrive(one) {
+    one.given = true;
+    const late = overdue(one);
+    one.give(born(one.kind));
+    const proc = procs.at(-1);
+    await flush();
+    if (late) assert.ok(proc.exited, '晚到的没收掉');
+  }
   const notes = [], desk = deskFor(host, { clock, note: (what) => notes.push(what) });
 
   // ---- 要的人 ----
@@ -248,6 +267,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
       assert.equal(error.code, 'unavailable');
       return assert.ok(ask.slot && asks.some((other) => other.n > ask.n && other.slot === ask.slot && other.kind === ask.kind), '没人顶它');
     }
+    if (/还没起来/.test(error.message)) return assert.ok(error.code === 'unavailable' && !error.final && held.some((one) => one.kind === ask.kind && overdue(one)), '没到时限就说没起来');
     if (/起不了/.test(error.message)) return assert.ok(ask.spawnless && error.code === 'unavailable' && !error.final);
     const blame = ask.what === 'tiles' ? null : ask.fate?.blame ?? ask.units.join(), { how, late } = ask.fate ?? fresh.findLast((one) => clock.now - one.at <= 1000 && wants(ask, one.units)) ?? {};
     if (how === undefined || (error.final && error.message === '没做成，原图没动')) return assert.ok(error.final && (blame === null || ask.what === 'out' || deaths.get(blame) >= 2), `没来由的错：${error.message}`);
@@ -299,6 +319,10 @@ export async function deskRound(seed, deskFor, steps = 220) {
       proc.say({ bye: 'idle' });
     },
     bury: () => r.pick(procs.filter(({ exited, dying }) => dying && !exited))?.exit(0),
+    arrive() {
+      const one = r.pick(held.filter(({ given }) => !given));
+      if (one) return arrive(one);
+    },
     clean: () => {
       const key = r.pick([...store.keys()]);
       if (key) store.delete(key);
@@ -320,7 +344,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
   const guard = (ask) => ask.settled.catch((error) => (ask.crash = error));
   try {
     for (let i = 0, seen = 0; i < steps; i++) {
-      await acts[r.pick(['want', 'wantMore', 'want', 'work', 'work', 'work', 'work', 'work', 'drop', 'noise', 'time', 'idle', 'bury', 'bury', 'clean'])]();
+      await acts[r.pick(['want', 'wantMore', 'want', 'work', 'work', 'work', 'work', 'work', 'drop', 'noise', 'time', 'idle', 'bury', 'bury', 'clean', 'arrive'])]();
       for (; seen < asks.length; seen++) guard(asks[seen]);
       await check();
     }
@@ -335,6 +359,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
     }
     assert.deepEqual(asks.filter((ask) => ask.outcome === null).map(({ n }) => n), [], '有人一直没等到');
     for (const proc of procs) if (proc.dying) proc.exit(0);
+    for (const one of held) if (!one.given) await arrive(one);
     await clock.advance(5000);
     assert.equal(clock.timers.size, 0, '还有计时没清');
     assert.equal(temps.size, [...temps.keys()].filter((path) => path.startsWith('/out/')).length, '留下了半截文件');
@@ -352,5 +377,5 @@ export async function deskRound(seed, deskFor, steps = 220) {
     error.message = `种子 ${seed}：${error.message}\n  ${trail.slice(-25).join('\n  ')}`;
     throw error;
   }
-  return { asks: asks.length, good: asks.filter(({ outcome }) => outcome.got).length, notes: notes.length, starts };
+  return { asks: asks.length, good: asks.filter(({ outcome }) => outcome.got).length, notes: notes.length, starts, held: held.length };
 }

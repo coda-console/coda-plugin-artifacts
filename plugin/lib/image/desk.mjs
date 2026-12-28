@@ -2,6 +2,7 @@
 // - 两条队，各有一个进程，用到才起：重的（写回、看一眼、原图切块、转存）和轻的（写字、缩小图）。一条队同时只有一件、只有一个进程：旧的退干净了才起新的。
 // - 先来先做；同一个 `slot` 只留最新的一份在排，接着原来的位置，所以别的不会被一直往后挤；`last` 的（白板的图片卡）别的都做完了才做。
 // - 同一件不做两遍：编号由做法、照着哪几块、算法版本定；几处在等同一件，最后一个不要了才算不要。放进哪一格也算在内：同一张图的两份文件各算各的。
+// - 起进程也有时限：到了这一件就算没做成（再试可能好），接着做下一件；晚到的进程一到就收掉，不接着用。
 // - 一件只结一次账。回话按哪个进程、第几件认，迟到的、认不得的丢掉。
 // - 错误用 errors.mjs 的码，话直接给人看；带 `final: true` 的再试也一样。不要了的抛名为 AbortError 的错。
 import { createHash } from 'node:crypto';
@@ -18,6 +19,8 @@ const SIPS = '/usr/bin/sips'; // macOS 自带的，四色 JPG、HEIC 靠它转�
 export const MEGABYTES = Object.freeze({ heavy: 2500, light: 1000 });
 const BIG = 24_000_000;
 const [LONG_MS, LONGER_MS, SHORT_MS] = [60_000, 120_000, 20_000];
+/** 起进程最多等多久，从叫平台那一刻算起，和诊断（check.mjs）一样长。 */
+const START_MS = 12_000;
 /** 喊停以后多久没停就 SIGTERM，再过这么久 SIGKILL。 */
 const PATIENCE_MS = 2000;
 const CLOSE_MS = 500; // 模块在关：宿主一共只给两秒
@@ -28,6 +31,7 @@ const SAY = {
   died: '没做成，原图没动',
   large: '这张图太大，没做成，原图没动',
   late: '算得太久，停了，原图没动',
+  slow: '没做成，原图没动（进程 12 秒还没起来）',
 };
 const FINAL = { final: true };
 const stopped = () => new DOMException('不要了', 'AbortError');
@@ -60,15 +64,49 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
   const deaths = new Map(); // 哪一件 → 做它的时候进程死过几次；做成了就忘掉
   let serial = 0, turns = 0, closed = false;
 
+  /** 叫平台起一个进程：`child` 等它起来，`drop(错误)` 不等了。到点也是不等了；不等以后才起来的，一到就收掉。 */
+  function raise(command, args) {
+    let waiting = true, drop;
+    const child = new Promise((resolve, reject) => {
+      const done = (settle) => (value) => {
+        waiting = false;
+        clock.clearTimeout(timer);
+        settle(value);
+      };
+      drop = done(reject);
+      const timer = clock.setTimeout(() => drop(new BufferError('unavailable', SAY.slow)), START_MS);
+      const settled = done(resolve);
+      host.spawn(command, args).then((one) => (waiting ? settled(one) : bury(one)), drop);
+    });
+    return { child, drop };
+  }
+  /** 没人要的进程：收掉，它说什么都不听。 */
+  function bury(child) {
+    child.exited.catch(() => {});
+    child.stdout.resume();
+    child.stderr.resume();
+    child.stdin.on('error', () => {});
+    child.kill('SIGKILL');
+  }
+
   function laneFor(kind) {
     const waiting = []; // 还没做的几件：{ key, work, waiters: [{ turn, slot, last, … }] }，先后写在等的人身上
     const newest = new Map(); // slot → 最新那一份的 turn
     let now = null; // 手上这件
     let proc = null; // 现在的进程；退干净了才是 null
+    let coming = null; // 正在起的那一个；要它的那件不要了，留给下一件
 
     // ---- 进程 ----
-    async function start() {
-      const child = await host.spawn(process.execPath, [script, kind, String(megabytes[kind]), String(idleMs)]);
+    /** 起一个，已经在起的就接着等它。 */
+    function start() {
+      if (!coming) {
+        const { child, drop } = raise(process.execPath, [script, kind, String(megabytes[kind]), String(idleMs)]);
+        coming = { drop, ready: child.then((one) => (proc = take(one))).finally(() => (coming = null)) };
+        coming.ready.catch(() => {}); // 可能已经没人在等
+      }
+      return coming.ready;
+    }
+    function take(child) {
       const it = { child, call: null, over: false, leaving: false, timers: new Set() };
       let rest = Buffer.alloc(0);
       const hear = (chunk) => {
@@ -87,7 +125,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
         proc = null;
         it.call?.done({ died: true });
       });
-      if (closed) quit(it);
+      if (closed) quit(it); // 正好和关撞在一起
       return it;
     }
     /** 模块在关：标准输入断了它自己走，忙着的停掉。 */
@@ -128,6 +166,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
 
     /** 派一件，等到有个了结：{ ok, … }、{ died } 或 { missed }。到点和不要了都先喊停，不听再停进程。 */
     const send = (it, job, message, ms) => new Promise((resolve) => {
+      if (proc !== it) return resolve({ died: true }); // 刚起来就没了
       const id = ++serial, cancels = [];
       let why = null;
       const stop = (reason) => {
@@ -167,13 +206,20 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       for (let again = 0; ; again++) {
         while (proc?.leaving) await proc.gone;
         if (job.unwanted) throw stopped();
+        let it = proc;
         try {
-          proc ??= await start();
+          it ??= await new Promise((resolve, reject) => {
+            job.stop = () => reject(stopped());
+            start().then(resolve, reject);
+          });
         } catch (error) {
+          if (job.unwanted) throw stopped();
+          if (error instanceof BufferError) throw error;
           throw new BufferError('unavailable', `${SAY.died}（起不了算图的进程：${error?.code ?? error?.name ?? '原因不明'}）`);
         }
+        job.stop = null;
         if (job.unwanted) throw stopped();
-        const it = proc, got = await send(it, job, message, ms);
+        const got = await send(it, job, message, ms);
         if (got.missed && again < 3) continue;
         if (got.ok) {
           deaths.delete(job.blame);
@@ -194,10 +240,15 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
     /** 起系统的一个程序，做完才回来。 */
     async function tool(job, command, args) {
       if (job.unwanted) throw stopped();
+      const coming = raise(command, args);
+      job.stop = () => coming.drop(stopped());
       let child;
       try {
-        child = await host.spawn(command, args);
-      } catch {
+        child = await coming.child;
+      } catch (error) {
+        job.stop = null;
+        if (job.unwanted) throw stopped();
+        if (error instanceof BufferError) throw error;
         throw new BufferError('bad_file', '这台机器打不开这种图', FINAL);
       }
       child.stdout.resume();
@@ -309,6 +360,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       for (const job of waiting.splice(0)) for (const one of job.waiters) one.reject(closing());
       if (now) now.unwanted = true;
       now?.stop?.();
+      coming?.drop(closing());
       if (!proc) return;
       quit(proc);
       await proc.gone;

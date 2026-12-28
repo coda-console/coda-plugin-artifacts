@@ -3,23 +3,24 @@
 import assert from 'node:assert/strict';
 import { copyFile, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
 import { setImmediate as flush } from 'node:timers/promises';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { shelfAt } from '../plugin/lib/matter.mjs';
 import { tempDir, waitFor } from './support/mock-coda.mjs';
 import { deskFor } from '../plugin/lib/image/desk.mjs';
-import { deskRound } from './support/desk-world.mjs';
+import { clockOf, deskRound } from './support/desk-world.mjs';
 import { another } from './support/image-world.mjs';
 
 test('随便什么先后：答的是问的，一次一件，每个人都等到一个说法', async () => {
-  const sum = { asks: 0, good: 0, starts: 0 };
+  const sum = { asks: 0, good: 0, starts: 0, held: 0 };
   for (let seed = 1; seed <= 300; seed++) {
     const round = await deskRound(seed, deskFor);
     for (const key of Object.keys(sum)) sum[key] += round[key];
   }
-  assert.ok(sum.good > sum.asks / 4 && sum.starts > 3000, JSON.stringify(sum)); // 真做了不少，不是都没做成
+  assert.ok(sum.good > sum.asks / 4 && sum.starts > 3000 && sum.held > 300, JSON.stringify(sum)); // 真做了不少，不是都没做成
 });
 
 /** 一步一步摆先后用的：进程听到什么记下来，叫它答才答。`sips(参数, 停)` 是系统那个程序怎么完的。 */
@@ -27,7 +28,7 @@ function byHand(make = deskFor, sips = async () => ({ code: 0 }), context = {}) 
   const heard = [], kept = new Set(), tools = [];
   const host = {
     async spawn(command, args) {
-      const stdout = new EventEmitter(), stderr = { resume() {} };
+      const stdout = Object.assign(new EventEmitter(), { resume() {} }), stderr = { resume() {} };
       let finish;
       const exited = new Promise((resolve) => (finish = resolve)), kill = () => (stdout.emit('end'), finish({ code: null }));
       if (command !== process.execPath) {
@@ -74,7 +75,7 @@ test('换了新的接它自己原来的位置；搭在别人那件上的，不�
   await assert.rejects(run((await another('desk.mjs', REPLACE)).deskFor), { name: 'AssertionError' });
 });
 
-async function foreign(sips) {
+async function foreign(sips, make = deskFor) {
   const dir = await tempDir();
   const file = join(dir, 'photo.heic'), original = Buffer.from('旧照片');
   await writeFile(file, original);
@@ -84,7 +85,7 @@ async function foreign(sips) {
     await Promise.all(paths.map((path) => writeFile(path, '')));
     return run(paths);
   }) };
-  const world = byHand(deskFor, sips ?? (async (args) => {
+  const world = byHand(make, sips ?? (async (args) => {
     await copyFile(args[3], args[5]);
     return { code: 0 };
   }), { canvas: { src: sha256(original) }, store, source: () => file });
@@ -196,6 +197,128 @@ test('系统在读原图时外面换掉，转换缓存和下次看图仍按旧�
   assert.ok((await readdir(store.dir)).every((name) => !name.endsWith('.part')));
 });
 
+/** 平台叫了不给回音的台面，`world(做台面的)` 是 byHand 还是 foreign。`calls` 每叫一次一个 { command, give(进程), let() }，`let` 是照平常给一个假的。 */
+async function silent(world = byHand) {
+  const calls = [], clock = clockOf();
+  const make = (host) => deskFor({ spawn: (command, args) => new Promise((give) => calls.push({ command, give, let: () => host.spawn(command, args).then(give) })) }, { clock });
+  return { ...await world(make), calls, clock };
+}
+const converting = (make) => foreign(undefined, make);
+/** 现在有了什么说法：还没有是 undefined。不等它，旧代码在这里会一直等下去。 */
+const said = (job) => {
+  const it = {};
+  job.then((value) => (it.value = value), (error) => (it.error = error));
+  return it;
+};
+/** 一个真的、自己不会走的进程，样子和平台给的一样。 */
+function real() {
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+  const exited = once(child, 'exit').then(([code, signal]) => ({ code, signal }));
+  return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal) => child.kill(signal) };
+}
+const SLOW = { code: 'unavailable', message: '没做成，原图没动（进程 12 秒还没起来）' };
+
+test('平台一直不给回音：从叫它算起 12 秒，这一件有说法，下一件照做；晚到的真进程一到就收掉', async (t) => {
+  const { calls, clock, heard, text, desk } = await silent();
+  const first = said(text('甲')), second = said(text('乙'));
+  await flush();
+  assert.equal(calls.length, 1);
+  await clock.advance(11_999);
+  assert.deepEqual([first, second], [{}, {}]);
+  await clock.advance(1);
+  await flush();
+  assert.deepEqual([first.error?.code, first.error?.message, first.error?.final], [SLOW.code, SLOW.message, undefined]);
+  assert.equal(calls.length, 2, '下一件重新叫');
+  await calls[1].let();
+  await flush();
+  assert.equal(heard.length, 1);
+
+  const late = real();
+  t.after(() => late.kill('SIGKILL'));
+  calls[0].give(late);
+  assert.deepEqual(await late.exited, { code: null, signal: 'SIGKILL' });
+  assert.equal(heard[0].text.t, '乙');
+  await heard[0].answer();
+  await flush();
+  assert.equal(second.value?.w, 1);
+  const third = text('丙');
+  await flush();
+  await heard[1].answer();
+  await third;
+  assert.equal(calls.length, 2, '后来的接着用起来的那个');
+  await desk.close();
+  assert.equal(clock.timers.size, 0);
+});
+
+test('等进程起来的时候不要了：当场就有说法；正在起的留给下一件，时限接着算', async () => {
+  for (const arrives of [true, false]) {
+    const { calls, clock, heard, text, desk, common } = await silent(), stop = new AbortController();
+    const first = said(text('甲', { signal: stop.signal }));
+    await flush();
+    await clock.advance(5000);
+    stop.abort();
+    await flush();
+    assert.equal(first.error?.name, 'AbortError');
+    assert.equal(desk.busy(common.store), false);
+    const second = said(text('乙'));
+    await flush();
+    assert.equal(calls.length, 1, '不另起一个');
+    if (arrives) {
+      await calls[0].let();
+      await flush();
+      await heard[0].answer();
+      await flush();
+      assert.equal(second.value?.w, 1);
+    } else {
+      await clock.advance(7000);
+      await flush();
+      assert.equal(second.error?.message, SLOW.message);
+    }
+    await desk.close();
+    assert.equal(clock.timers.size, 0);
+  }
+});
+
+test('等进程起来的时候模块在关：不等平台，当场关掉；晚到的收掉', async (t) => {
+  for (const world of [byHand, converting]) {
+    const { calls, clock, tile, desk } = await silent(world === byHand ? (make) => byHand(make, undefined, { canvas: { kind: 'png' } }) : world), job = said(tile()), closed = {};
+    await waitFor(() => calls.length === 1);
+    desk.close().then(() => (closed.yes = true));
+    await waitFor(() => closed.yes && job.error); // 转图的那件要先收掉副本
+    assert.equal(job.error.message, '插件正在关，没做成');
+    const late = real();
+    t.after(() => late.kill('SIGKILL'));
+    calls[0].give(late);
+    assert.deepEqual(await late.exited, { code: null, signal: 'SIGKILL' });
+    assert.equal(clock.timers.size, 0);
+  }
+});
+
+test('系统那个转图的程序起不来也一样：到点、不要了都有说法，再试也许就好；晚到的收掉', async (t) => {
+  for (const why of ['到点', '不要了']) {
+    const { calls, clock, heard, tile, desk } = await silent(converting), stop = new AbortController();
+    const first = said(tile({ signal: stop.signal })), second = said(tile({ n: 2 }));
+    await waitFor(() => calls.length === 1);
+    assert.notEqual(calls[0].command, process.execPath);
+    if (why === '到点') await clock.advance(12_000);
+    else stop.abort();
+    await waitFor(() => first.error && calls.length === 2);
+    assert.deepEqual(why === '到点' ? [first.error.message, first.error.final] : [first.error.name], why === '到点' ? [SLOW.message, undefined] : ['AbortError']);
+    const late = real();
+    t.after(() => late.kill('SIGKILL'));
+    calls[0].give(late);
+    assert.deepEqual(await late.exited, { code: null, signal: 'SIGKILL' });
+    await calls[1].let(); // 下一件重新转
+    await waitFor(() => calls.length === 3);
+    await calls[2].let();
+    await waitFor(() => heard.length === 1);
+    await heard[0].answer();
+    await waitFor(() => second.value);
+    await desk.close();
+    assert.equal(clock.timers.size, 0);
+  }
+});
+
 const BROKEN = {
   '回话不看是不是手上这件': [['said?.id === it.call.id', 'said?.id !== undefined']],
   '旧的没退就起新的': [['while (proc?.leaving) await proc.gone;', 'if (proc?.leaving) proc = null;']],
@@ -217,6 +340,9 @@ const BROKEN = {
   '喊停不听就算了': [["cancels.push(after(it, PATIENCE_MS, () => it.child.kill('SIGKILL')));", '']],
   '超内存没说不用再试': [["if ((got.died && it.over) || got.code === 'too_large') throw new BufferError('too_large', SAY.large, FINAL);", "if ((got.died && it.over) || got.code === 'too_large') throw new BufferError('too_large', SAY.large);"]],
   '一截一截地转成字': [['Buffer.concat([rest, chunk])', 'Buffer.concat([rest, Buffer.from(chunk.toString())])']],
+  '晚到的进程不收掉': [["    child.kill('SIGKILL');\n  }\n\n  function laneFor", '  }\n\n  function laneFor']],
+  '起进程没有时限': [['drop(new BufferError(\'unavailable\', SAY.slow)), START_MS', '{}, START_MS']],
+  '已经在起，又起一个': [['if (!coming) {', 'if (true) {']],
   '关的时候不停进程': [['      quit(proc);\n      await proc.gone;', '']],
 };
 for (const [name, changes] of Object.entries(BROKEN)) {
