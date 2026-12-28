@@ -12,6 +12,11 @@
   "files": ["main.mjs", "lib", "view", "skills", "icons/coda-artifacts.pdf", "fixtures/sample.board.json", "README.md"],
   "type": "module",
   "engines": { "coda": 106 },
+  "dependencies": { "@fontsource-variable/noto-sans-sc": "6.0.0", "@napi-rs/canvas": "1.2.1", "jpeg-js": "0.4.4" },
+  "scripts": {
+    "prepack": "node -e \"require('node:fs').copyFileSync('package-lock.json', 'npm-shrinkwrap.json')\"",
+    "postpack": "node -e \"require('node:fs').rmSync('npm-shrinkwrap.json', { force: true })\""
+  },
   "main": "main.mjs",
   "uses": { "coda/thread@1": ["read", "workspace"] },
   "contributes": {
