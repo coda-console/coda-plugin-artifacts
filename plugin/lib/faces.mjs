@@ -42,8 +42,8 @@ function problem(error, path) {
 }
 
 /** 未载入的从核过的句柄读；不把开头被截在半个字上的文档判成坏文件。 */
-async function readText(handle, info, format, at, memory, path, signal) {
-  const { limit, head } = format.faceBytes(at);
+async function readText(handle, info, format, at, memory, path, signal, ask = format.faceBytes(at)) {
+  const { limit, head, all, unsure } = ask;
   const size = memory === null ? info.size : BigInt(Buffer.byteLength(memory));
   const cut = size > BigInt(limit);
   if (cut && !head) throw new BufferError('too_large', `${format.labels.file}超过 ${limit / 1024 ** 2} MB：${path}`);
@@ -71,6 +71,7 @@ async function readText(handle, info, format, at, memory, path, signal) {
       try { utf8.decode(); } catch { /* 末尾是截断的 */ }
     }
   }
+  if (cut && unsure?.(text)) return readText(handle, info, format, at, memory, path, signal, { limit: all });
   return { text, rev: sha256(bytes), cut };
 }
 

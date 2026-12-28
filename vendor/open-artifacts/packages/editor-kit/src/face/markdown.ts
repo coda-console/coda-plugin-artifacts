@@ -7,7 +7,7 @@ import type { Draw } from './life.ts';
 
 let sheet: CSSStyleSheet | undefined;
 
-/** `data`：{ text }，模块截好的一段。 */
+/** `data`：{ text }，模块截好的一段正文：元数据已经去掉了，不再认一遍。 */
 export const draw: Draw = (root, data, { dark, cut }) => {
   if (!sheet) {
     sheet = new CSSStyleSheet();
@@ -20,7 +20,7 @@ export const draw: Draw = (root, data, { dark, cut }) => {
   paper.style.minHeight = '100%';
   const body = document.createElement('div');
   body.className = 'md-body';
-  body.append(drawPaper((data as { text: string }).text).fragment);
+  body.append(drawPaper((data as { text: string }).text, undefined, 0).fragment);
   if (cut) {
     const more = document.createElement('p');
     more.textContent = '……';

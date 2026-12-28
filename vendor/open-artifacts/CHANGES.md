@@ -80,6 +80,14 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/package.json` | 导出上面四样；写明用到 markdown-it。 |
 | `markdown-editor/src/{preview,effect,preview-marks,opening}.ts`、`styles.css` | 改成引它们。 |
 
+开头的元数据块算到哪为止，只有 `editor-kit/src/paper/front-matter.ts` 一条规则：第一行 `---`，到后面头一个整行的 `---` 或 `...`；没有收尾的不是元数据。模块认标题、截卡面、方案里的现成算法也问它（打包成 `plugin/lib/oa/front-matter.mjs`）。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/paper/front-matter.ts` | 正则换成 `frontMatterEnd`、`frontMatterUnsure`，`\r\n` 也认。 |
+| `editor-kit/src/paper/index.ts`、`face/markdown.ts` | `drawPaper` 可以说正文从哪起；卡片拿到的已经是正文，不再认一遍。 |
+| `markdown-editor/src/opening.ts`、`paragraphs.ts` | 改问它；`paragraphs.ts` 自带的那条正则删了。 |
+
 ## 2026-12-28：四个编辑器一次打包
 
 都用到的代码只出一份（`plugin/view/shared/`），插件小了约 1.9 MB，换到另一种格式时那几块不用再取。每份样式出来的字节和原来一样。
