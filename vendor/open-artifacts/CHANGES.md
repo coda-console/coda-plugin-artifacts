@@ -1732,6 +1732,15 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `packages/runtime/src/capabilities.ts` | `LayerReceipt` 的 `undone.skipped` 每条加可选的 `touched`：整层没退成时，别人在上面改过哪几项。 |
 | `packages/editor-kit/src/chrome/mount.ts` | 底中一闪的那句不被手机上展开的 ＋ 盖住：在 ＋ 里按了一样、回的那句挪到它上面。 |
 
+## 2026-12-28：「请助手做」的词表
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/ask/{index,table,image}.ts` | 新增：词表的样子和认词、加、拿掉、搜几个纯函数，和图片的那一张表。页面、模块、测试三处读同一张。 |
+| `editor-kit/package.json` | 导出 `ask`。 |
+
 ## 2026-12-28：图片的颜色，画到屏幕那一下才换
 
 带 Adobe RGB 这类配置的图，原来把文件里的数当 sRGB 贴上去，看着偏色。现在合成照旧用文件自己的数，和写进文件的一样；贴上画布那一下换成 Display P3，画布不会就换成 sRGB。sRGB、P3 的图不换、不多问。

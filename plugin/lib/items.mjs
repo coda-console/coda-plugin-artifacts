@@ -4,7 +4,7 @@
 // - 编号：`<线程编号>#<轮次>`，轮次从 1 起。同一线程被人追问后再次交给 agent 是新的一轮。
 // - 一封信：一次交出的若干条目，信有自己的编号（`l-` 加 12 位十六进制）。现在一封信只有一条，拼装的函数按 N 条写。
 // - 账（存在 comments.json 的 rounds）只记「交出」和「结束」这两类事实：每轮的基准版本、送达过的每一封信（编号、交给谁、谁交的、什么时候）、
-//   结束的标记（已处理 / 没做成、时间、原因、是不是模块替 agent 补记的）。
+//   结束的标记（已处理 / 没做成、时间、原因、是不是模块替 agent 补记的），另有收信的会话头一次读到它的时刻（read，markRead）：它不改状态。
 // - 「有没有开始」「最后一笔写入的版本」不另存：agent 带编号的写入落成版本时，操作记录和版本记录里已经带了条目编号（buffer.mjs 的 itemVersions 从中读出），
 //   所以开始时间是第一个归属到它的版本的时间，版本点是最后一个归属到它的版本的版本号，空写入（不产生版本）不算。账和写入不会各说各话。
 // - 状态：delivered（已交出）→ processing（处理中：有版本归属到它）→ done（已处理）或 failed（没做成）。
@@ -23,7 +23,7 @@ export const itemId = (thread, round) => `${thread}#${round}`;
 export const isEnded = (round) => (round.end !== undefined ? round.end !== null : round.state === STATES.done || round.state === STATES.failed || round.state === STATES.withdrawn);
 export const isWithdrawn = (round) => round.state === STATES.withdrawn;
 
-/** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at }], end: null | { state, at, reason, inferred } }。 */
+/** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at }], end: null | { state, at, reason, inferred }, read? }。 */
 export function newRound({ round, base, letter, location }) {
   return { round, base, letters: [letter], end: null, ...(location === undefined ? {} : { location }) };
 }
@@ -48,6 +48,7 @@ export function materialize(thread, stored, fact, { withBefore = false } = {}) {
     state,
     inferred: stored.end?.inferred === true,
     sentAt: last.at,
+    readAt: stored.read ?? null,
     startedAt: fact?.startedAt ?? null,
     endedAt: stored.end?.at ?? null,
     versionPoint: fact?.lastVersion ?? null,
@@ -142,6 +143,13 @@ export function endRound(stored, state, { at, reason = null, inferred = false })
 
 /** 这一轮收到过信的会话。 */
 export const recipients = (round) => new Set(round.letters.map((one) => one.to));
+
+/** 收过这一轮信的会话读到了它：记下头一次的时刻。别的会话读、已经撤回的不记。 */
+export function markRead(stored, session, at) {
+  if (stored.read !== undefined || stored.end?.state === STATES.withdrawn || !recipients(stored).has(session)) return false;
+  stored.read = at;
+  return true;
+}
 
 /** 带已撤回的条目编号写入时的拒绝：写在错误里，助手读到就知道该做什么（信收不回，这是它得知撤回的唯一时机）。 */
 export const withdrawnError = (item) => new BufferError('withdrawn', `条目 ${item} 已被人撤回，这一条不要处理，这批什么都没写。信里要是还有别的条目，继续处理下一条；之后收到这个线程的新信，按新信里的条目编号。`);

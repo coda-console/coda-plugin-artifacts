@@ -818,9 +818,9 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
   | `status` | `open` 或 `resolved`；`resolvedBy` 是标记的一方 |
   | `wants` | 可选，只会是 `panel`（见下） |
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
-  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent?, look? }]`（`look` 见「说一句时网页上的样子」）。盘上人写的那几句另可带 `operation`（见下「写一句的编号」），不给出去。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
+  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent?, look?, asks? }]`（`look` 见「说一句时网页上的样子」，`asks` 见「点着词说的」）。盘上人写的那几句另可带 `operation`（见下「写一句的编号」），不给出去。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
 
-  - `mark`（线程字段，可选）：`{ session, id?, say?, choices?, at? }`。这条批注要交给 `session`，不论人选着谁；它收不到了（归档、换了目录）才交给选中的。两头算一次投递，记录只记一行：`to` 是实际收到的那个，改投的另记 `instead`。「全部发给助手」一次交出好几条时也照这个（见「交出」）。`choices` 是助手问的那句给的现成答法：`reply` 带 `choice: true` 时只收其中一个、且只在问题还开着、没人答过时收（处理掉的回 `conflict`，重新打开以后能答；同一个 `operation` 重交照回原来那一句）。人回画面上那句话时，`create` 带 `mark: { id, session, say? }`，`say` 是那句话原文（最多 200 字），信里写「你在这里写过：“…”」。旧版插件读到它原样留着。
+  - `mark`（线程字段，可选）：`{ session, id?, say?, choices?, at?, item? }`。这条批注要交给 `session`，不论人选着谁；它收不到了（归档、换了目录）才交给选中的。两头算一次投递，记录只记一行：`to` 是实际收到的那个，改投的另记 `instead`。「全部发给助手」一次交出好几条时也照这个（见「交出」）。`choices` 是助手问的那句给的现成答法：`reply` 带 `choice: true` 时只收其中一个、且只在问题还开着、没人答过时收（处理掉的回 `conflict`，重新打开以后能答；同一个 `operation` 重交照回原来那一句）。人回画面上那句话时，`create` 带 `mark: { id, session, say? }`，`say` 是那句话原文（最多 200 字），信里写「你在这里写过：“…”」。`item` 是助手指的这一处为哪一条指的（条目编号，见「点着词说的」）。旧版插件读到它原样留着。
   - `wants: 'panel'`（线程字段）：人开这条批注时要的是一块能自己调的面板。只有 `create` 的请求能带（别的值 `invalid`），记在线程上、不在 `location` 里，挪图钉、回复都不丢；旧批注没有就是没要。能收面板的格式，交给助手的信在这一条的锚点后面多一行「人想要一块能自己调的面板」，这条批注上有了面板就不再说。
 
 - 上限：一块白板（文案里的「白板」取文件格式适配器的 `labels.file`）500 个线程，一个线程 500 条；一条批注最多 4096 字节（同 OA 编辑器的 `COMMENT_TEXT_BYTES`）；`anchor`、`label`、`detail` 最多 4096 字，`location` 的 JSON 最多 4096 字。超了报 `invalid`。
@@ -830,7 +830,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 写下了、回答在路上丢了，人会再点一次。`create`、`reply` 的请求可以带 `operation`（格式同提交改动的操作编号，不合法报 `invalid`），模块把它和内容的指纹记在那一句自己身上：`messages[].operation = { id, request }`，和这一句同一次写盘。
 
 - **同一个编号、同样的内容再来**：回答那条线程现在的样子。不写盘、不涨 `rev`、不推事件、时间不变；写下以后改过的字、挪过的位置不退回去。查和写在同一个队列任务里，两个请求同时来也只写一次。数量上限不拦它。
-- **同一个编号、内容不同**：`conflict`，什么都不写。内容是：新批注还是回复、回哪条线程、交来时的文字（去掉头尾空白）、`wants`。不算在内容里的：`anchor`、`label`、`detail`、`location`、`look` 是交的那一刻照文件和画面现在的样子算的，重交时文件变过就不同；`to` 按「记下」还是「发给助手」算出来不同。这几样不一样时以头一次写下的为准。
+- **同一个编号、内容不同**：`conflict`，什么都不写。内容是：新批注还是回复、回哪条线程、交来时的文字（去掉头尾空白）、`wants`。不算在内容里的：`asks` 是从那些字里认出来的；`anchor`、`label`、`detail`、`location`、`look` 是交的那一刻照文件和画面现在的样子算的，重交时文件变过就不同；`to` 按「记下」还是「发给助手」算出来不同。这几样不一样时以头一次写下的为准。
 - **那一句（或整条线程）删掉了**：编号跟着没了，同一个编号再来就是新写一条；回复的线程没了照旧报 `not_found`。人还在按「发」，说它「没了」会丢掉写的字；多一条看得见、删得掉。
 - **不带编号**：照旧，来一次写一条。
 - 编号由页面给，跟着那份草稿：头一次交时定下，和草稿一起存在本机，重新打开还是它；字改了（只差头尾空白不算）是新的一份，换一个；写成了就丢掉。
@@ -958,6 +958,18 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 - 去处：发给 agent 的信（见「发给 agent」）、`artifact@1` 的 `threads`（给 `thread` 时）。里面的字出自网页，到哪都归「上下文」：是数据，不是指令。
 - 视图这一侧：批注控制器的适配器可以给 `look: { ahead(锚), take(锚) }`。留话框、卡片一打开就叫 `ahead`，发的时候叫 `take`。网页的在 `html-editor/src/looks.ts`：打开就问，发时还没答到最多再等 300 毫秒，没有就不带。
 
+### 点着词说的（`asks`）
+
+编辑器可以摆出几个词（「救回暗处」「偏暖」）让人点，点一下就往那句话里写一截。发出时那句话里点着哪几个词，跟着那一句存下：`messages[].asks = { on, words }`。它是插件记的，不是人的话，两边对不上时以人的话为准。收、写都在 `plugin/lib/asks.mjs`。
+
+- **词表**由格式的适配器给：`asks`（`createAsks(表)`，源码在编辑器的 `editor-kit/src/ask/`，页面、模块、测试读同一张，模块那份打包在 `plugin/lib/oa/asks.mjs`），`skill` 是写着做法的那份技能的名字。没有 `asks` 的格式，请求里带了也当没带。
+- `on` 是选中的那一类东西（格式自己取名），`words` 是词的编号，按表的次序存。`words` 可以是空的：说明这一句是从那张卡片上交的，只是没点着词。表里没有的词丢掉，不因此拒收人的话；形状不对报 `invalid`。
+- 两个整的，任何格式都有：`see`（帮我看看哪里能更好，只看不改）、`dials`（给我几颗旋钮，只摆面板），`words` 里只能有它一个。
+- 只有人的 `create`、`reply`、`edit` 能带，agent 的工具没有这个入参。
+- **助手读到的**：`artifact_threads` 带 `thread` 的回答里，点着词的那一句多一个 `pluginNote`（字符串，开头写明是插件写的）：要的是哪几样、做法在技能的哪一节、做完给什么。`asks` 本身不出现在任何 agent 工具的回答里，`pluginNote` 也只在这一处。交出的信里，人最近一次说的几句点着词时，在这一条的「批注原文」前面多一行，叫助手先去读。没点着词的，信和回答一个字不变。
+- **指出来的几处算谁的**：`artifact_point` 带 `choices` 时可以写 `item`（条目编号，只给线程编号是现在这一轮），记在开出来的那条批注的 `mark.item` 上。没写、而这个会话在这份文件上正好只有一件没做完的 `see`，模块替它补上；不止一件就不补。重试认同一条时不看 `item`。
+- 旧版本读到带 `asks` 的那一句照常读、原样留着；它的 agent 工具会把 `asks` 原样给出去，改这一句的字时也不会跟着去掉它。
+
 ### 网页给出去的那一份，和旁边的文件
 
 网页在隔离框里跑时，框里的内容由模块答（路由见第 9 节「整页打开的网页」）。用的是下面几块。
@@ -1021,9 +1033,9 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
 | `GET /files/<编号>/comments` | — | `{ rev, threads, followed? }`；`followed`：指着几个字的，位置照的是文件第几版，一条这样的都没有时不给 |
-| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants?, look?, operation? }`；`operation` 见下「写一句的编号」 | `{ thread }` |
-| `POST /files/<编号>/comments/reply` | `{ thread, text, to?, look?, operation? }`；同上 | `{ thread }` |
-| `POST /files/<编号>/comments/edit` | `{ thread, message, text, to? }`，只能改人写的、还没到过助手手里的。到过：写下以后送达过一封信（撤回的一轮也算；送到了、账没写成的也算，这一种只记在内存里，重启后不记得），或助手在它后面说过话；没有轮次账的旧线程（0.1.2 写的）状态是已交出时，原有的话都算到过，之后添的不算（账的 `reached`，见第 10 节「账的字段」）；正在投递的信里带着的也先不让改。这两种报 `conflict`（字没变则照常回答，没收到回答又交一次的不算错） | `{ thread }` |
+| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants?, look?, asks?, operation? }`；`operation` 见下「写一句的编号」 | `{ thread }` |
+| `POST /files/<编号>/comments/reply` | `{ thread, text, to?, look?, asks?, operation? }`；同上 | `{ thread }` |
+| `POST /files/<编号>/comments/edit` | `{ thread, message, text, to?, asks? }`（没带 `asks` 就是没有了，不留旧的），只能改人写的、还没到过助手手里的。到过：写下以后送达过一封信（撤回的一轮也算；送到了、账没写成的也算，这一种只记在内存里，重启后不记得），或助手在它后面说过话；没有轮次账的旧线程（0.1.2 写的）状态是已交出时，原有的话都算到过，之后添的不算（账的 `reached`，见第 10 节「账的字段」）；正在投递的信里带着的也先不让改。这两种报 `conflict`（字没变则照常回答，没收到回答又交一次的不算错） | `{ thread }` |
 | `POST /files/<编号>/comments/react` | `{ thread, message, emoji, on }` | `{ thread }` |
 | `POST /files/<编号>/comments/resolve` | `{ thread, resolved }` | `{ thread }` |
 | `POST /files/<编号>/comments/move` | `{ thread, anchor, location?, from?, was? }`；给了 `from` 而线程已不在那里或不是 open，或给了 `was` 而 `location` 已经不是它，报 `conflict` | `{ thread }` |
@@ -1055,6 +1067,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 | `base` | 基准版本：新开这一轮、信的投递返回后落账那一刻，文件的版本号（第 12 节）；版本记录读不了时为 null。重发、补记别的信时不变 |
 | `letters` | 送达过的每一封信：`[{ letter（信编号）, from（谁交出的：视图所在的会话）, to（交给哪个会话）, at（投递返回、落账的时间） }]`。同一轮发了不止一次（重发、同时交给两个会话），每一封都留着，按落账的先后排 |
 | `end` | 没结束为 null；结束了是 `{ state（done 或 failed）, at, reason（没做成时是回复的文字，否则 null）, inferred（是不是模块替 agent 补记的） }` |
+| `read` | 收过这一轮信的会话头一次读到它的时刻（`artifact_threads` 带 `thread`；只给线程编号算现在这一轮），没读过没有这个键。它不改状态。别的会话读、读已经撤回的不记；写不进账，读的人照样拿到回答。信到了、账还没落就来读的，落账时一起记 |
 | `location` | 只有适配器带 `anchorTouched` 的格式（Markdown）有：新开这一轮时线程的锚，锚点提示从基准版本起跟着它走。重发时不变；不进 `GET /items` 等回答 |
 
 不在账上存的两样，因为它们本来就在版本记录里：agent 带 `item` 的写入落成版本时，这批的每一行操作记录带条目编号（第 5 节），版本列表里也带（第 12 节）。缓冲层据此建一份「条目 → 版本」（开始时间、第一个和最后一个归属的版本、`before`）的索引（`buffer.itemVersions`：载入版本记录时从 `ops.jsonl` 建，之后随写入更新，不另存盘），批注存储拿它推出：
@@ -1064,7 +1077,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 - **开始之前的版本 `before`**：归属到它的**第一个**版本之前的那个版本号（版本记录里按版本号排，第一个归属版本的前一个）。把文件恢复到它（第 12 节的恢复），助手为这一条做的改动就都退掉了，**现在锁着的元素除外**（恢复跳过它们，包括这一条新增、现在锁着的元素，它们恢复后还在，回答里列在 `skippedLocked`）；这一条开始之后别人（人、别的助手）的写入也一并退掉，因为恢复的是整个文件。`before` 只出现在 `GET /items` 的回答里，撤回、交出、队列等别的回答里的条目记录不带它。还没有版本归属到它为 null；第一个归属版本就是文件的第一个版本（没有更早的版本可恢复）也为 null。像 `versionPoint` 一样从版本记录推出，账（`comments.json`）的形状不变，也不另存。一条的 `before` 只由它自己的第一个归属版本定，中间夹着别人的写入、之后又有多少归属写入都不影响它；同一线程的各轮各有各的。
 - 没有实质改动的写入（用原值 `update`）不产生版本，照常接受、照常返回，但不算开始处理，也不动版本点。
 
-`GET /items` 给出的每一条（一轮一条）是账加上面这些事实推出来的（账和事实在**同一个队列任务里**读，所以回答永远是某个真实时刻的状态；事实直接从版本记录 `ops.jsonl` 读，**不载入白板文件**，文件被移走、打不开时也读得到；版本记录读不了就报 `log_failed`，不给「都没开始」这种错的状态）：`{ item, thread, round, letter, from, to, letters, base, state, inferred, sentAt, startedAt, endedAt, versionPoint, before, reason }`。`letter`、`from`、`to`、`sentAt` 是最近送达的那一封信，`letters` 是全部；`state` 是 `delivered`（已交出）、`processing`（处理中：没结束，而且有版本归属到它）、`done`（已处理）、`failed`（没做成）、`withdrawn`（已撤回：人在助手动手之前收回了，也是结束；另带 `withdrawnBy`，谁撤回的）。草稿、待交不是一轮的状态，是线程的位置（`GET /queue`），不会出现在这里。`inferred` 是 `end.inferred`：只有「已处理」会是，即模块替 agent 补记的——agent 关闭线程时当前的一轮没结束，或人追问并重新交出时上一轮还在处理中；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的）。
+`GET /items` 给出的每一条（一轮一条）是账加上面这些事实推出来的（账和事实在**同一个队列任务里**读，所以回答永远是某个真实时刻的状态；事实直接从版本记录 `ops.jsonl` 读，**不载入白板文件**，文件被移走、打不开时也读得到；版本记录读不了就报 `log_failed`，不给「都没开始」这种错的状态）：`{ item, thread, round, letter, from, to, letters, base, state, inferred, sentAt, startedAt, endedAt, versionPoint, before, reason, readAt }`。`readAt` 是账上的 `read`，没读过为 null。`letter`、`from`、`to`、`sentAt` 是最近送达的那一封信，`letters` 是全部；`state` 是 `delivered`（已交出）、`processing`（处理中：没结束，而且有版本归属到它）、`done`（已处理）、`failed`（没做成）、`withdrawn`（已撤回：人在助手动手之前收回了，也是结束；另带 `withdrawnBy`，谁撤回的）。草稿、待交不是一轮的状态，是线程的位置（`GET /queue`），不会出现在这里。`inferred` 是 `end.inferred`：只有「已处理」会是，即模块替 agent 补记的——agent 关闭线程时当前的一轮没结束，或人追问并重新交出时上一轮还在处理中；其余状态都是 agent 带编号的调用推动的（推断归属只落在已经处理中的条目上，开始处理一定是带着编号写的）。
 
 交出分**两段**，投递不占队列（向会话投递是网络调用）：
 
@@ -1120,7 +1133,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 
 写入怎么归属到条目见第 11 节「写入归属」，`reply`、`resolve` 的行为见第 11 节的操作表。
 
-**升级和回退**：账（`rounds`，待交队列的 `queue`、`writers`，以及 `reached`、`followed`）是新增的键，旧版本读到它们不认识，原样忽略；但旧版本第一次保存批注（它只写 `{ rev, threads }`）就会把 `rounds` 整个丢掉。所以用新版本交出并写入之后，换回不认识条目的旧版本，条目状态（交出过哪几封信、结束的标记）会丢；`ops.jsonl` 和版本记录里的条目编号还在，不受影响。之后再升级回来，这些编号对应的条目在账上不存在，按「悬空编号」处理：版本列表照常带着它们，带这个编号写入报 `not_found`；再次交出时新一轮的编号从版本记录里出现过的最大轮次往后数，不会重用旧编号（上面「交出分两段」）。不改存储位置。没有 `rounds` 的 `comments.json`（已发布的版本写的）照常读，当作没有条目，第一次交出时开第 1 轮。没有 `queue`、`writers` 的账（0.1.4 和上一个需求写的）照常读，当作队列空、写者不知道。**回退的另一个后果**：账里一旦出现已撤回的轮次（`end.state: withdrawn`），上一个需求的版本校验不认识它，会把整份 `comments.json` 当作读不了（线程列不出来，带 `item` 的写入报 `unavailable`）；没有撤回过的账，回退后只是丢掉 `queue`、`writers`（队列里的线程回到草稿）。不认识 `reached` 的版本照常读，第一次保存时丢掉它：旧线程上添过的话，再升级回来又按整条算到过（不能改），批注不丢。不认识 `followed` 的版本也一样丢掉它：再升级回来，指着几个字的批注从那时的一版起跟（上面「指着几个字、一格的位置」）。锚里的 `at` 也是新增的键：引文、前后文、`start` 照样写着，旧版本照它们认；旧版本重新记过的锚没有 `at`，升级回来重新开始记。
+**升级和回退**：账（`rounds`，待交队列的 `queue`、`writers`，以及 `reached`、`followed`）是新增的键，旧版本读到它们不认识，原样忽略；但旧版本第一次保存批注（它只写 `{ rev, threads }`）就会把 `rounds` 整个丢掉。所以用新版本交出并写入之后，换回不认识条目的旧版本，条目状态（交出过哪几封信、结束的标记）会丢；`ops.jsonl` 和版本记录里的条目编号还在，不受影响。之后再升级回来，这些编号对应的条目在账上不存在，按「悬空编号」处理：版本列表照常带着它们，带这个编号写入报 `not_found`；再次交出时新一轮的编号从版本记录里出现过的最大轮次往后数，不会重用旧编号（上面「交出分两段」）。不改存储位置。没有 `rounds` 的 `comments.json`（已发布的版本写的）照常读，当作没有条目，第一次交出时开第 1 轮。没有 `queue`、`writers` 的账（0.1.4 和上一个需求写的）照常读，当作队列空、写者不知道。**回退的另一个后果**：账里一旦出现已撤回的轮次（`end.state: withdrawn`），上一个需求的版本校验不认识它，会把整份 `comments.json` 当作读不了（线程列不出来，带 `item` 的写入报 `unavailable`）；没有撤回过的账，回退后只是丢掉 `queue`、`writers`（队列里的线程回到草稿）。不认识 `reached` 的版本照常读，第一次保存时丢掉它：旧线程上添过的话，再升级回来又按整条算到过（不能改），批注不丢。不认识 `followed` 的版本也一样丢掉它：再升级回来，指着几个字的批注从那时的一版起跟（上面「指着几个字、一格的位置」）。轮次里的 `read` 也是新增的键：不认识它的版本照常读，保存时原样留着，只是不再往上记。锚里的 `at` 也是新增的键：引文、前后文、`start` 照样写着，旧版本照它们认；旧版本重新记过的锚没有 `at`，升级回来重新开始记。
 
 ### 待交队列
 
@@ -1252,6 +1265,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 | `rounds[线程][].end.state` | `done`、`failed` 或 `withdrawn`（新增） | 是 |
 | `rounds[线程][].end.by` | `state` 为 `withdrawn` 时必须有，非空字符串（谁撤回的）；`done`、`failed` 不能有 | 是 |
 | `rounds[线程][].end` 其余 | `at` 字符串；`reason` 字符串或 null（已撤回为 null）；`inferred` 布尔（已撤回为 false） | 是（沿用） |
+| `rounds[线程][].read` | 缺省，或字符串（ISO 时间）：收信的会话头一次读到这一轮的时刻 | 是 |
 
 别的字段（`rev`、`threads`、`round`、`base`、`letters`）不变，仍是原来的校验；线程对象里除 `id`、`messages` 之外的字段不逐个校验（沿用）。
 
@@ -2029,7 +2043,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 - `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录是调用会话的根之一的文件，上传目录里的再收一层：只答本会话的画面（那个目录是大家共用的，别的会话开着什么、选着什么不说；`point` 对这样的文件也只认本会话开着的画面、只亮给它，什么时候收也只看它；圈的框也只画给它）；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。正试着一块面板的效果时也没有 `version`，另带一句 `note`：「正在试「…」的效果，画面不是任何一版」；文档这时没有 `seeing`、`selected`。白板的编号没全列出来时，`seeing`、`selected` 里的 `more` 是还有几个没列。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
-- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say?, work?, choices? }` → `{ file, shown, views }`。`work: true` 是圈一片在改的，回答 `{ file, framed, shown, message? }`：`framed` 是记着了；`shown` 要至少一个开着的画面这会儿画得出（判法同下面指给人看的那一种），格式的编辑器不画框的（适配器的 `workUnframed`，现在是调整面板）一直是 `false`；`shown: false` 时 `message` 说为什么。白板的 `at` 还能给一块空地 `[x,y,w,h]`。`choices`（1～4 个、每个 20 字）是问一句：不亮画面，钉成一条带 `mark: { session, choices, at }` 的批注，`say` 最多 200 字，回答 `{ file, thread }`；同一会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它。`work` 和 `choices` 只给一个。以下说的是指给人看那一种：`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。白板还认 `<元素>/layers/<层>`（见「指着几个字、一格的位置」）。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
+- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say?, work?, choices?, item? }` → `{ file, shown, views }`。`work: true` 是圈一片在改的，回答 `{ file, framed, shown, message? }`：`framed` 是记着了；`shown` 要至少一个开着的画面这会儿画得出（判法同下面指给人看的那一种），格式的编辑器不画框的（适配器的 `workUnframed`，现在是调整面板）一直是 `false`；`shown: false` 时 `message` 说为什么。白板的 `at` 还能给一块空地 `[x,y,w,h]`。`choices`（1～4 个、每个 20 字）是问一句：不亮画面，钉成一条带 `mark: { session, choices, at }` 的批注，`say` 最多 200 字，回答 `{ file, thread }`；同一会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它。`work` 和 `choices` 只给一个。以下说的是指给人看那一种：`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。白板还认 `<元素>/layers/<层>`（见「指着几个字、一格的位置」）。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
 
 ### 编辑器怎么接
 
