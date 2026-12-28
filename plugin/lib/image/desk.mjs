@@ -1,5 +1,5 @@
 // 算图这一侧的台面：排队、派活、收回话（进程是 child.mjs）。只在模块里跑，自己不引三个图片库。
-// - 两条队，各有一个进程，用到才起：重的（写回、看一眼、原图切块、转存）和轻的（写字、缩小图）。一条队同时只有一件、只有一个进程：旧的退干净了才起新的。
+// - 两条队，各有一个进程，用到才起：重的（写回、看一眼、原图切块、转存）和轻的（写字、缩小图、白板卡面）。一条队同时只有一件、只有一个进程：旧的退干净了才起新的。
 // - 先来先做；同一个 `slot` 只留最新的一份在排，接着原来的位置，所以别的不会被一直往后挤；`last` 的（白板的图片卡）别的都做完了才做。
 // - 同一件不做两遍：编号由做法、照着哪几块、算法版本定；几处在等同一件，最后一个不要了才算不要。放进哪一格也算在内：同一张图的两份文件各算各的。
 // - 一件只结一次账。回话按哪个进程、第几件认，迟到的、认不得的丢掉。
@@ -386,8 +386,8 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       return { hash, pixels, bytes };
     },
 
-    /** 看一眼：整张，或 `area` 那一块、`only` 那一层，最长边不超过 `max`。→ { key, w, h }；`shot` 带上原来那份文件的拍摄信息；`numbers` 要数字：→ { numbers }。 */
-    async look({ documents, source, store, only, area, max, shot = false, numbers = false, ...rest }) {
+    /** 看一眼：整张，或 `area` 那一块、`only` 那一层，最长边不超过 `max`。→ { key, w, h }；`shot` 带上原来那份文件的拍摄信息；`numbers` 要数字：→ { numbers }；`quick` 走轻的那条队（白板卡面）。 */
+    async look({ documents, source, store, only, area, max, shot = false, numbers = false, quick = false, ...rest }) {
       const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, shot, numbers };
       const ask = async (hand, to) => {
         const photo = await photoOf(canvas, source, store, hand), pieces = await piecesOf(documents, async (key) => (key === canvas.src ? photo.path : source(key)));
@@ -405,7 +405,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
           },
         }, rest);
       }
-      const [made] = await heavy.ask(kept(store, [recipe], async (_, [to], hand) => {
+      const [made] = await (quick ? light : heavy).ask(kept(store, [recipe], async (_, [to], hand) => {
         const { w, h } = await ask(hand, to);
         return [{ w, h }];
       }), rest);

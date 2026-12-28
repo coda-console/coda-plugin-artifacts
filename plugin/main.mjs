@@ -15,6 +15,7 @@ import { createCodaHost } from './lib/host/coda.mjs';
 import { imagingHandler } from './lib/image/check.mjs';
 import { deskFor } from './lib/image/desk.mjs';
 import { createLost } from './lib/lost.mjs';
+import { sharedMade } from './lib/matter.mjs';
 import { pasteHandler } from './lib/paste.mjs';
 import { proposalsFor } from './lib/proposals.mjs';
 import { filesHandler } from './lib/service.mjs';
@@ -88,7 +89,9 @@ export async function activate(coda, { heartbeatMs, livePort } = {}) {
 
 /** 登记图片格式，回答取消登记、停掉算图进程的函数。没有图片要算时不起进程。 */
 function withImages(host) {
-  const format = imageFormatOn(deskFor(host)), unregister = registerFormat(format);
+  const made = sharedMade(host.stateDir);
+  made.sweep().catch(() => {}); // 上回剩下的超了上限的，起来时清一次
+  const format = imageFormatOn(deskFor(host), { made }), unregister = registerFormat(format);
   return () => {
     unregister();
     return format.close();

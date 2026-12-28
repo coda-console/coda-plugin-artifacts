@@ -29,6 +29,7 @@ export const image = Object.freeze({
   typed: TYPED,
   editor: { page: './editor-image/index.html', workers: null, global: 'codaImage' },
   capabilities: ['layers', 'comments', 'history', 'proposals', 'focus'],
+  face: true,
   icon: 'M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2M4 16l4.500-4.500a2 2 0 0 1 2.800 0L19 19.200M14 9.500a1.500 1.500 0 1 0 3 0a1.500 1.500 0 1 0-3 0',
   words: { file: '图片', one: '这张图' },
   nameOf: (path) => stemOf({ typed: TYPED }, path.split('/').pop()) || '图片',

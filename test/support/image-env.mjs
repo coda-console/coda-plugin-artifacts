@@ -7,7 +7,7 @@ import { fileIdOf } from '../../plugin/lib/files.mjs';
 import { imageFormatOn } from '../../plugin/lib/formats/image.mjs';
 import { registerFormat } from '../../plugin/lib/formats/index.mjs';
 import { deskFor } from '../../plugin/lib/image/desk.mjs';
-import { matterFor } from '../../plugin/lib/matter.mjs';
+import { matterFor, sharedMade } from '../../plugin/lib/matter.mjs';
 import { filesHandler } from '../../plugin/lib/service.mjs';
 import { registerTools } from '../../plugin/lib/tools.mjs';
 import { shelfOf } from './derived-env.mjs';
@@ -24,7 +24,7 @@ export async function imageEnv(t, files, { desk: given, other, clones = true } =
   const mock = mockCoda({ state, threads: { s1: workspaceOf(checkout), s2: workspaceOf(checkout) } }), { host } = mock;
   const spawned = [], spawn = host.spawn;
   const desk = given ?? deskFor({ spawn: (...args) => (spawned.push(args), spawn(...args)) });
-  const format = imageFormatOn(desk), matter = clones ? matterFor(state) : shelfOf(state, false);
+  const format = imageFormatOn(desk, { made: sharedMade(state) }), matter = clones ? matterFor(state) : shelfOf(state, false);
   const unregister = registerFormat(format);
   const buffer = createBuffer({ host, state, matter, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 });
   const comments = createComments({ host, state, buffer }), handler = filesHandler(buffer, comments, state);

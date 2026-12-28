@@ -3,7 +3,7 @@
 // - 算出来的 files/<编号>/made/<madeKey>：编号由「做法、照着哪几块、算法版本」定，同样的算法算出来一样，随时能清、能重算。
 // 都是先写临时文件再改名：看得到的一定是完整的。名字后面带 .part 的是还没交完的。
 import { execFile } from 'node:child_process';
-import { constants, createReadStream, statSync, unlinkSync } from 'node:fs';
+import { constants, createReadStream, statSync, unlinkSync, utimesSync } from 'node:fs';
 import { appendFile, chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, statfs, utimes, writeFile } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
@@ -18,6 +18,11 @@ export const MAX_PIECE = 1_048_576;
 export const MAX_MATTER = 268_435_456;
 /** 没用到的原料、没交完的，放多久才清。 */
 export const KEEP_MS = 86_400_000;
+/** 所有文件共用的那一格最多占多少；超了从最久没用的删起，刚用过一分钟内的不删。 */
+export const SHARED_MOST = 200 * 1024 ** 2;
+const FRESH_MS = 60_000;
+/** 每存进这么多份清一次。 */
+const SWEEP_EVERY = 20;
 
 const KEY = /^[0-9a-f]{64}$/;
 const KEYS = /[0-9a-f]{64}/g;
@@ -98,6 +103,67 @@ export const shelfAt = (dir) => ({
     }
   },
 });
+
+/**
+ * 状态目录最上面共用的 `made/`：白板卡面要的图（faces.mjs、formats/image.mjs）。不属于哪一份文件，所以白板上看一眼不多出那个文件的状态目录；
+ * 随时能清，清掉了卡面自己画回来。文件的修改时间就是上回用到它的时候：问到在、要它的路径都算新。
+ */
+export function sharedMade(state, { most = SHARED_MOST, now = Date.now } = {}) {
+  const dir = join(state, 'made'), shelf = shelfAt(dir);
+  let stored = 0;
+  const touch = (path) => {
+    const at = new Date(now());
+    try {
+      utimesSync(path, at, at);
+    } catch {
+      // 刚被清掉了：用的那头会发现不在
+    }
+  };
+  /** 清一次：超了从最久没用的删起；半路停下留的临时文件放满一天才删。 */
+  async function sweep() {
+    const names = await readdir(dir).catch(absent) ?? [];
+    const found = [];
+    for (const name of names) {
+      const path = join(dir, name);
+      const info = await stat(path).catch(absent);
+      if (!info?.isFile()) continue;
+      if (KEY.test(name)) found.push({ path, size: info.size, used: info.mtimeMs });
+      else if (name.endsWith(PART) && now() - info.mtimeMs >= KEEP_MS) await rm(path, { force: true });
+    }
+    let total = found.reduce((sum, one) => sum + one.size, 0);
+    for (const one of found.sort((a, b) => a.used - b.used)) {
+      if (total <= most) return;
+      // 从看到删中间没有等待：刚被人要过的不会删掉。
+      const info = statSync(one.path, { throwIfNoEntry: false });
+      if (!info || now() - info.mtimeMs < FRESH_MS) continue;
+      unlinkSync(one.path);
+      total -= one.size;
+    }
+  }
+  return {
+    dir,
+    sweep,
+    path(key) {
+      const path = shelf.path(key);
+      touch(path);
+      return path;
+    },
+    async has(key) {
+      const there = await shelf.has(key);
+      if (there) touch(shelf.path(key));
+      return there;
+    },
+    async take(keys, write) {
+      const answer = await shelf.take(keys, write);
+      for (const key of keys) touch(shelf.path(key));
+      if ((stored += keys.length) >= SWEEP_EVERY) {
+        stored = 0;
+        await sweep().catch(() => {}); // 清不成不误画卡面
+      }
+      return answer;
+    },
+  };
+}
 
 export function matterFor(state, { now = Date.now } = {}) {
   const dirOf = (id, kind) => join(fileDir(state, id), kind);

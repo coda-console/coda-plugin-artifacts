@@ -2,4 +2,4 @@
 import { imageFormatOn } from '../../plugin/lib/formats/image.mjs';
 import { registerFormat } from '../../plugin/lib/formats/index.mjs';
 
-export const withImages = () => registerFormat(imageFormatOn({}));
+export const withImages = () => registerFormat(imageFormatOn({}, { made: {} }));
