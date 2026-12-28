@@ -240,3 +240,10 @@ test('助手放图重交：素材已删也回复原来的版本、哈希和缩�
   assert.deepEqual((await readdir(env.matter.made(env.id).dir)).filter((file) => file.endsWith('.part')), []);
   await assert.rejects(env.call('write', { ...input, writes: [set('layers/logo', { ...input.writes[0].data, src: '另一张.png' })] }), { code: 'operation_reused' });
 });
+
+test('助手放图的素材不是图片，按图片写入接口报 invalid', async (t) => {
+  const env = await imageEnv(t, { '底.png': png(), '说明.md': '# 不是图片' });
+  await assert.rejects(env.call('write', { writes: [set('layers/logo', {
+    kind: 'picture', name: '标', src: '说明.md', at: [0, 0], size: [10, 1],
+  })] }), { code: 'invalid' });
+});

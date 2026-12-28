@@ -9,6 +9,7 @@ import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { fileDir, sha256, tempPathOf } from '../plugin/lib/files.mjs';
 import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { WRITING } from '../plugin/lib/history.mjs';
+import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { KEEP_MS, matterFor } from '../plugin/lib/matter.mjs';
 import { OPTIONS, PATH, layer, pictures } from './support/derived-env.mjs';
 import { createDesk, derivedFormat, paint, photo, pixelsOf } from './support/derived-format.mjs';
@@ -795,4 +796,20 @@ test('正在算的 made/ 先留着，原料照样清，空下来才清 made/', a
   busy = false;
   await env.open();
   await waitFor(async () => !(await store.has(made)), '清掉算出来的');
+});
+
+test('已读过文件的助手写成后，关停时也不会丢掉回执', async (t) => {
+  const env = await begin(t);
+  await runtimeFor(env.buffer, env.state).snapshot(env.id, { session: 's1' });
+  const comments = createComments({ host: env.host, state: env.state, buffer: env.buffer });
+  const { version } = env.buffer;
+  env.buffer.version = async (...args) => {
+    await env.buffer.close().catch(() => {});
+    return version(...args);
+  };
+  env.desk.fail(1);
+  const { receipt } = await comments.agentWrite(env.id, [layer('a', 'red')], { session: 's1' });
+  assert.equal(receipt.landed, false);
+  assert.equal(receipt.note, '改动记下了，还没写进文件');
+  assert.equal((await env.at(receipt.version))['layers/a'].color, 'red');
 });

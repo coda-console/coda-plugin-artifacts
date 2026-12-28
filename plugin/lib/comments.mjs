@@ -1392,7 +1392,9 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
           throw error;
         }
         const versioned = receipt.record.changed.length > 0;
-        await runtime.wrote(id, session, since !== null && versioned ? receipt.version : null);
+        await runtime.wrote(id, session, since !== null && versioned ? receipt.version : null).catch(async (error) => {
+          if (error.code !== 'unavailable' || !(await formatIn(id).catch(() => null))?.derived) throw error;
+        });
         if (versioned) {
           await proposalsFor(buffer, state).authorWrote(id, session)
             .catch((error) => console.warn(`助手写成了，页面没得到面板更新通知：${error.message}`));

@@ -36,7 +36,10 @@ export function intakeHands({ host, state, session, matter, id, format, signal }
   const made = [];
   return {
     async locate(path) {
-      const { checkout, path: rel } = await locateFile(host, state, { session, path, only: format });
+      const { checkout, path: rel } = await locateFile(host, state, { session, path, only: format }).catch((error) => {
+        if (error.code === 'not_board') throw new BufferError('invalid', error.message);
+        throw error;
+      });
       return join(checkout, rel);
     },
     put: (path) => matter.putFile(id, path),
