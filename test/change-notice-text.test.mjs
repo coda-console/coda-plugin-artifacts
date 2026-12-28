@@ -77,14 +77,14 @@ test('锚点提示：适配器的 anchorPaths 说整份文本，别人改过之�
   await env.comments.send(env.id, whole.id, { session: 's1' });
   await env.comments.send(env.id, spot.id, { session: 's1' });
   await person(env, 's2', '人改了');
-  const seen = await env.call('thread', { file: NAME, thread: whole.id });
+  const seen = await env.call('threads', { file: NAME, thread: whole.id });
   assert.deepEqual(seen.anchorNotice.changed, [{ path: TEXT_PATH, version: 2, actor: 'person', op: 'edited' }]);
-  assert.deepEqual(Object.keys(await env.call('thread', { file: NAME, thread: spot.id })), ['file', 'thread']);
+  assert.deepEqual(Object.keys(await env.call('threads', { file: NAME, thread: spot.id })), ['file', 'thread']);
   // 助手自己改的文本（直接改文件那一类：这里用缓冲层写，记为 agent 和它的会话）：不提示。
   const mine = await env.comments.create(env.id, { anchor: '', label: 'Whole text', location: { whole: true }, text: '再来一条' });
   await env.comments.send(env.id, mine.id, { session: 's1' });
   await env.buffer.write(env.id, set('助手改'), { actor: 'agent', session: 's1' });
-  assert.equal('anchorNotice' in await env.call('thread', { file: NAME, thread: mine.id }), false);
+  assert.equal('anchorNotice' in await env.call('threads', { file: NAME, thread: mine.id }), false);
 });
 
 test('没有 anchorPaths 成员的适配器：没有锚点提示（可选成员）', async (t) => {
@@ -98,5 +98,5 @@ test('没有 anchorPaths 成员的适配器：没有锚点提示（可选成员�
   const thread = await env.comments.create(id, { anchor: '', label: 'Whole', location: { whole: true }, text: 'x' });
   await env.comments.send(id, thread.id, { session: 's1' });
   await env.buffer.write(id, set('人改'), { actor: 'person', session: 's2' });
-  assert.deepEqual(Object.keys(await env.call('thread', { file: 'x.bare.txt', thread: thread.id })), ['file', 'thread']);
+  assert.deepEqual(Object.keys(await env.call('threads', { file: 'x.bare.txt', thread: thread.id })), ['file', 'thread']);
 });

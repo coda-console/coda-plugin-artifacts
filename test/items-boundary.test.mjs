@@ -118,7 +118,7 @@ test('5. thread 入参只有整串严格形如 <线程编号>#<十进制数字> 
   const before = await env.comments.thread(env.id, thread.id);
   const bad = [' ', '  ', ` ${thread.id}`, `${thread.id} `, ` ${thread.id} `, `${thread.id}#1 `, ` ${thread.id}#1`, `${thread.id} #1`, `${thread.id}#`, `#1`, `${thread.id}#1#2`, `${thread.id}#٣`];
   for (const value of bad) {
-    for (const [operation, input] of [['thread', {}], ['reply', { text: '普通回复' }], ['reply', { text: '带结果', result: 'done' }], ['resolve', {}]]) {
+    for (const [operation, input] of [['threads', {}], ['reply', { text: '普通回复' }], ['reply', { text: '带结果', result: 'done' }], ['resolve', {}]]) {
       await assert.rejects(env.call(operation, { file: FILE, thread: value, ...input }), { code: 'not_found', message: `这条批注已经不在了（${value}）` }, `${operation} ${JSON.stringify(value)}`);
     }
   }
@@ -128,8 +128,8 @@ test('5. thread 入参只有整串严格形如 <线程编号>#<十进制数字> 
     await assert.rejects(writeText(env, 'x', { item }), { code: 'not_found', effects: 'none' }, JSON.stringify(item));
   }
   // 严格形状照常：完整编号、线程编号。
-  assert.equal((await env.call('thread', { file: FILE, thread: `${thread.id}#1` })).thread.id, thread.id);
-  assert.equal((await env.call('thread', { file: FILE, thread: thread.id })).thread.id, thread.id);
+  assert.equal((await env.call('threads', { file: FILE, thread: `${thread.id}#1` })).thread.id, thread.id);
+  assert.equal((await env.call('threads', { file: FILE, thread: thread.id })).thread.id, thread.id);
   // 解析函数：没匹配上的整串原样当线程编号，不去空格。
   assert.deepEqual(parseItem(` ${thread.id}#1`), { thread: ` ${thread.id}#1`, round: null });
   assert.deepEqual(parseItem('  '), { thread: '  ', round: null });

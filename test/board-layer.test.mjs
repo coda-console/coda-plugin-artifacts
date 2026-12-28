@@ -115,7 +115,7 @@ test('大插图上的一层批注走版本记录：改别的层不提示，改�
   const letter = env.mock.told.at(-1).text;
   assert.match(letter, /「天空」这一层（layers\/天空）/);
   const person = (data) => env.buffer.write(env.id, [{ op: 'set', path: 'elements/pic', data }], { actor: 'person', session: 's2' });
-  const notice = async () => (await env.call('thread', { file: FILE, thread: thread.id })).anchorNotice;
+  const notice = async () => (await env.call('threads', { file: FILE, thread: thread.id })).anchorNotice;
   await person(picture('#111', '#333'));
   assert.equal(await notice(), undefined);
   await person(picture('#444', '#333'));

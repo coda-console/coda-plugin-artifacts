@@ -70,6 +70,8 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 
 助手用插件工具读写白板、文档和网页，回复批注、给调整面板、查看和恢复版本。用法见技能 [board](skills/board/SKILL.md)、[markdown](skills/markdown/SKILL.md) 和 [html](skills/html/SKILL.md)。
 
+0.2.10 起助手读、写、看的工具改了名。在插件页点「更新」时开着的会话，可能还拿着旧名单；它说没有这个工具时，新开一个会话接着说。
+
 ## 已知局限
 
 - 只能从会话侧栏的「Artifacts」打开。
@@ -88,3 +90,5 @@ Coda 插件：在会话旁边打开工作目录里的文件，你和助手在同
 MIT，见 [LICENSE](LICENSE)。
 
 借用的 Open Artifacts 代码是 Apache-2.0：`view/editor/`、`view/editor-markdown/`、`view/editor-html/`、`view/editor-tune/`、`view/shared/`（编辑器的构建产物）和 `lib/oa/`（白板核心代码），源码在仓库的 `vendor/open-artifacts/`。原样的 `LICENSE`、`NOTICE` 和改动清单的摘要 `CHANGES.md` 在 `lib/oa/`，整个插件一份（改动清单的全文在仓库的 `vendor/open-artifacts/CHANGES.md`）；第三方包的许可原文在 `view/licenses/`（清单是那里的 `README.md`）和 `lib/oa/`；`lib/parse5/` 是 HTML 解析器 parse5（MIT，连带的 entities 是 BSD-2-Clause）。
+
+装插件时另从 npm 装三个库给图片用（多下约 25 MB，多占约 41 MB），许可原文在各包里：`@napi-rs/canvas`（MIT）、`jpeg-js`（BSD-3-Clause，解码部分 Apache-2.0）、`@fontsource-variable/noto-sans-sc`（中文字体 Noto Sans SC，OFL-1.1）。

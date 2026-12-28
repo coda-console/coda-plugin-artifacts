@@ -1892,7 +1892,7 @@
   "board.image.errors": {
     "notImage": {
       "code": "invalid",
-      "message": "元素 e3 不是图片",
+      "message": "白板还画不出来：元素 e3 不是图片，只能取图片元素的原图",
       "effects": "none"
     },
     "missing": {
@@ -1914,6 +1914,92 @@
       "code": "not_board",
       "message": "只能打开 .board.json 文件",
       "effects": "none"
+    }
+  },
+  "board.write.stale": {
+    "written": false,
+    "stale": true,
+    "message": "整批没写：从你依据的版本 1（最近一次读到或写成的）到现在的版本 2，这份文件别人改过，改了什么见 changeNotice（没有这个键是改了又改回）。重新读取，按现在的内容算好再写；只看告知不算读过。",
+    "basis": {
+      "kind": "artifact",
+      "version": 1
+    },
+    "version": 2,
+    "changeNotice": {
+      "message": "自版本 1（你上次被告知到的）到版本 2，文件有别人的改动，见 others；你自己这段时间的改动在 mine，方便对照。读、写之前先看 others 里改了哪些。",
+      "since": 1,
+      "version": 2,
+      "others": [
+        {
+          "actor": "person",
+          "from": 2,
+          "to": 2,
+          "versions": 1,
+          "paths": 1,
+          "elements": {
+            "count": 1,
+            "ids": [
+              "e4"
+            ]
+          },
+          "meta": false
+        }
+      ],
+      "mine": [],
+      "totals": {
+        "others": {
+          "entries": 1,
+          "versions": 1
+        },
+        "mine": {
+          "entries": 0,
+          "versions": 0
+        }
+      }
+    }
+  },
+  "artifact.thread.round": {
+    "file": "board.board.json",
+    "thread": {
+      "id": "<FIRST>",
+      "anchor": "#wb-e3",
+      "label": "Shape \"e3\"",
+      "detail": "数据库形状",
+      "location": {
+        "x": 40,
+        "y": 170,
+        "ids": [
+          "e3",
+          "e4"
+        ]
+      },
+      "status": "open",
+      "messages": [
+        {
+          "id": "<m#1>",
+          "author": {
+            "kind": "person",
+            "name": "我"
+          },
+          "text": "这个改成红色",
+          "at": "<AT>"
+        },
+        {
+          "id": "<m#2>",
+          "author": {
+            "kind": "person",
+            "name": "我"
+          },
+          "text": "再加个边框",
+          "at": "<AT>",
+          "to": [
+            "Agent"
+          ]
+        }
+      ],
+      "agent": {
+        "status": "delivered"
+      }
     }
   }
 }

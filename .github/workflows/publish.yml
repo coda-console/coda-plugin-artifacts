@@ -49,6 +49,10 @@ jobs:
             printf '%s\n' "$out" >&2
             exit 1
           fi
+      # The same command the backend uses to install the plugin's dependencies; some tests load the real libraries.
+      - if: steps.decide.outputs.publish == 'true'
+        run: npm ci --omit=dev --include=optional --ignore-scripts
+        working-directory: plugin
       - if: steps.decide.outputs.publish == 'true'
         # Per test, not per file; without the forced exit a test cut off this way keeps its process alive.
         run: node --test --test-timeout=180000 --test-force-exit 'test/*.test.mjs'

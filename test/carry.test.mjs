@@ -13,7 +13,7 @@ import { fileIdOf } from '../plugin/lib/files.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { seenFor } from '../plugin/lib/seen.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
-import { ARTIFACT_KIND, BOARD_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { registerTools } from '../plugin/lib/tools.mjs';
 import { swapIn, writeIn } from '../plugin/lib/turns.mjs';
 import { treeOf } from './support/carry-world.mjs';
@@ -686,7 +686,7 @@ for (const [name, kind] of [['plan.board.json', 'board'], ['notes.md', 'text']])
     const state = await treeOf(env.state);
     await registerTools(env.mock.host, { buffer: env.buffer, comments: env.comments });
     const [protocol, input] = kind === 'board'
-      ? [BOARD_KIND, { writes: [{ op: 'update', path: 'elements/e3', patch: { text: '改' } }] }]
+      ? [ARTIFACT_KIND, { writes: [{ op: 'update', path: 'elements/e3', patch: { text: '改' } }] }]
       : [TEXT_KIND, { edits: [{ old: '先备份', new: '先停机' }] }];
     await assert.rejects(env.mock.invoke(protocol, 'write', { file: name, item: 't-000000000000#1', ...input }, 's2'), { code: 'not_found', message: /没有这个条目/ });
     assert.deepEqual(await treeOf(env.state), state, '状态目录里什么都没多');
