@@ -405,6 +405,27 @@ test('最后一版自己的几行坏了，换回来的又和缺着的样子一�
   assert.deepEqual([(await env.buffer.snapshot(env.id)).version, await env.documents()], [5, await env.at(1)]);
 });
 
+// 回执、写回标记只增不减：同一份成品反复收到内容没变的提交，几年下来能攒到这么多。
+for (const [what, line] of [
+  ['没产生版本的提交', (i) => ({ type: 'operation', at: 'x', actor: 'agent', session: 's1', operation: `o${i}`, version: 2 })],
+  ['内容没变的写入', (i) => ({ b: `b${i}`, i: 0, n: 1, actor: 'agent', session: 's1', at: 'x', path: 'layers/a', writeId: `w${i}`, unversioned: 2, named: ['layers/a'] })],
+  ['写回标记', (i) => ({ type: 'writing', at: 'x', v: 2, hash: `h${i}` })],
+]) {
+  test(`记录里攒了十五万条「${what}」：照样打得开、改得了，版本号接着数`, async (t) => {
+    const env = await begin(t);
+    await env.write([layer('a', 'red')]);
+    await env.buffer.flush(env.id);
+    await env.buffer.close();
+    const mark = (await lines(env, 'written')).at(-1);
+    const many = Array.from({ length: 150_000 }, (_, i) => JSON.stringify(line(i)));
+    await appendFile(env.log, `${[...many, JSON.stringify(mark)].join('\n')}\n`);
+    env.start();
+    await env.open();
+    assert.deepEqual([await env.problem(), (await env.buffer.snapshot(env.id)).version], [null, 2]);
+    assert.equal((await env.write([layer('b', 'blue')])).version, 3);
+  });
+}
+
 for (const restart of [false, true]) {
   test(`被外面换掉的写入，编号不再认：再交一次照新的来，不拿旧回执冒充（${restart ? '重启以后' : '没重启'}）`, async (t) => {
     const env = await begin(t);
