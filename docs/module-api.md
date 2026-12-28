@@ -222,9 +222,11 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `kind` | 其余字段 |
 | --- | --- |
 | `drawn` | `rev, format, name, cut, data, run?`。文档的 `data` 是 `{ text }`，最多 8000 字；白板给 `boardThumb` 的几何（空白给 `{ blank: true }`）；网页给 `{ html }`（超过 256 KiB 时为 null）和 `run: { key, ticket }` |
-| `pixels` | `rev, format, name, cut, ticket, width, height`。本版只有格式适配器的接口和测试，像素和取图地址留到图片那一步 |
+| `pixels` | `rev, format, name, cut, ticket, width, height`。图片交这一种，图在 `GET /files/<白板编号>/faces/<ticket>/look.png`（`image/png`，不缓存；票不对、那一份没了回 404 `没有这张卡面`） |
 | `same` | `rev, run?, ticket?`。手里的 `have` 相同，照样给网页或像素的票 |
 | `none` | `problem: { code, message }`，在大卡上给人看 |
+
+图片卡面照磁盘上那个文件画，开没开着一样，最长边是要的那一档、不比原图大。画好的放在状态目录最上面共用的 `made/`（不进那个文件自己的目录，所以看一眼不多出它的状态目录）：问到在、取用都算新，起来时和每存进 20 份清一次，超过 200 MB 从最久没用的删起，一分钟内用过的不删。记着的答案用之前先看那一份还在不在，清掉了下次要卡面时重画。估出来不超过 1300 MB（约 3900 万像素）的走轻的那条队，更大的走重的那条；两条队上卡面都排在最后，做起来了不打断。超过 1.5 亿像素、坏的、这台机器打不开的回 `none`。
 
 `name` 是解开链接后文件的对外路径。`rev` 只用于比较，是读到的那段内容的 SHA-256；像素加上档位，深色单独画时再加 `-dark`。未打开的无片段文档只读开头 64 KiB，其余整读，文档带片段限 2 MiB、白板限 4 MiB、网页限 8 MiB。打开了的文件用缓冲层只读的 `peek`。取卡面不会登记文件、建文件的状态目录、记版本或改文件。
 
@@ -513,13 +515,13 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
 | `POST /sample` | `{ session }` | `{ path: "sample.board.json" }`：把示例白板（插件的 `fixtures/sample.board.json`）写到工作目录下；已经有这个文件就不覆盖 |
-| `POST /files` | `{ session, query?, format? }` | 「全部文件」这一页列的，见下 |
+| `POST /files` | `{ session, query?, format?, every? }` | 「全部文件」这一页列的，见下 |
 | `POST /thumbs` | `{ session, paths }` | `{ thumbs }`：和 `paths` 一一对应的缩略图，见下 |
 | `POST /new` | `{ session, name, format, dry? }` | 新建哪种格式都行，见下 |
 | `POST /adopt` | `{ session, path, dry? }` | 普通 `.json` 里是白板时另存一份，见下 |
 | `POST /lost` | `{ session }` | `{ files, total }`：没提交就归档的，见第 19 节 |
 | `POST /back` | `{ session, id, rename? }` | 把其中一份放回来：`{ path }`、`{ taken: true }` 或 `{ expired: true }`，见第 19 节 |
-| `POST /recent` | `{ session, id? }` | `{ files: [{ path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 3 个；`title` 和 `/files` 里的一样；不含 `id` 那个、已经不在的和打不开的格式 |
+| `POST /recent` | `{ session, id? }` | `{ files: [{ path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 6 个（左上名字那一层摆前三个，白板的「文件」那一层摆全部）；打开过的图片也在里面；`title` 和 `/files` 里的一样；不含 `id` 那个、已经不在的和打不开的格式 |
 | `POST /link` | `{ session, path, from? }` | `{ path, absolute, format }`：页面上点了指向文件的链接。`path` 是页面按出发的文件拼好的路径（带 `..` 的回 `invalid`）：一般相对工作目录；从上传目录里的文件点的是绝对路径，另带 `from`（那份的文件编号），只认它那个上传目录里的。回答里 `path` 是解开链接后那份文件的对外名字（第 1 节），`absolute` 是它的绝对路径，`format` 是打得开它的格式名（写的路径和真实路径都认得且相同才给），打不开为 null。不存在、是文件夹回 `not_found`，解开链接后不在出发的那个目录里回 `outside_workspace`；只读，不登记 |
 | `POST /last` | `{ session }` | `{ path }`：这个会话上次打开的文件（对外的名字），没有为 null；记录里没有检出目录、或会话现在照这个名字打开的不是记下的那一份，也是 null |
 | `POST /remember` | `{ session, id, order? }` | `{}`：记下这个会话上次打开的文件；`id` 是 `/open` 回答的文件编号，路径和检出目录取这个编号登记的（视图打开成功后调）。没给 `id` 回 `invalid`，没登记过回 `not_found`，都不写记录 |
@@ -532,7 +534,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 - **全部文件**（`lib/home.mjs`；页面是 `view/host/files-page.mjs`，样子见 [design.md](design.md)）：不认识哪一种格式，标题、缩略图、新文件的内容都问适配器的 `home`（成员见 `formats/index.mjs` 文件头），没有 `home` 的格式（参数文件，第 18 节）不列在这一页，没有 `home.blank` 的（网页）不能在这里新建。网页的标题只看文件开头 16 KB（`lib/html/title-head.mjs`），不解析整份；构建产物、覆盖率报告、文档站这几类工具写出来的目录里的网页收进「其他」（`lib/file-groups.mjs`）。
   - **`/files`**，不带 `query`：`{ groups: [{ format, total, files, aside: { total, why, files } }], truncated?, skipped? }`。每种格式一段，新的在前，`files` 最多 50 个，`total` 是真的个数；收起来的在 `aside`，另给 50 个，`why` 是有哪几类原因。一个文件是 `{ path, format, title, modifiedAt, aside? }`。一个文件都没有的格式不回答。
-  - 带 `query`：`{ files, total, truncated?, skipped? }`，最多 50 个。空格隔开的几个词都要在标题或路径里，不分大小写和重音的拆合写法；收起来的也搜得到，排在最后；标题或文件名里就全有的在前；打的正好是一个文件的路径（不分大小写，开头的 `./` 不算）时它排第一。打的正好是一个在的、打得开、却不在结果里的文件（不列的目录里的、首页不列的格式、经链接指到的），另带 `exact`：它的真实路径；没有就没有这一项。工作目录里的绝对路径按里面的相对路径搜。`format` 只搜一种。`query` 不是字符串报 `invalid`。文件多于 5000 个时，再多的只按路径搜。
+  - 带 `query`：`{ files, total, truncated?, skipped? }`，最多 50 个。空格隔开的几个词都要在标题或路径里，不分大小写和重音的拆合写法；收起来的也搜得到，排在最后；标题或文件名里就全有的在前；打的正好是一个文件的路径（不分大小写，开头的 `./` 不算）时它排第一。打的正好是一个在的、打得开、却不在结果里的文件（不列的目录里的、首页不列的格式、经链接指到的），另带 `exact`：它的真实路径；没有就没有这一项。工作目录里的绝对路径按里面的相对路径搜。`format` 只搜一种。`query` 不是字符串报 `invalid`。`every: true`（白板的「文件」那一层）：首页不列、但能挑的格式（适配器的 `pickable`，图片）也搜得到；它们没有标题，名字是带扩展名的文件名。只列不登记。文件多于 5000 个时，再多的只按路径搜。
   - **列哪些**（`find-files.mjs` 的 `listFiles`）：目录在 git 仓库里时问 git：跟踪着的，没跟踪也没被忽略的，加上忽略清单里单独写的文件（整个被忽略的目录不进去看），不限深度，套着的仓库和子模块各问各的；不在仓库里、或 git 用不了时一层一层扫，最深 6 层，最多看 2 万个目录项。两种办法都不进点开头的目录和装依赖的目录（`node_modules`、`vendor`、`bower_components`、`Pods`、`venv`、`__pycache__`），不跟随链接。没列全带 `truncated: true`；有子目录读不了时 `skipped` 给出数量。大于 2 MB 的 `.md` 照列，打开时报错。根目录读失败报 `unavailable`。
   - **时间**：没有未提交改动的文件是最后一次提交的时间，改了的、暂存了的、没进 git 的是文件时间。提交时间从开始列算起最多等 100 毫秒，到点、出错、没有提交过就整个仓库用文件时间；翻提交记录的那条命令在后面跑完，结果按 HEAD 记住，下一次列就有。往回看 2000 次碰过这些文件的提交，更早的按看到的最老一次算；套着很多仓库时只问先扫到的 20 个。
   - **收起来**（`file-groups.mjs`）：测试数据、许可证、改动清单、助手的技能，只看路径，几条都对得上按这个先后算。两条例外：在这里打开后改过的（版本记录里有人或助手写的一行，只打开看过不算）不收；一种格式里收走一半以上（含刚好一半）时，占得最多的那一类不收。

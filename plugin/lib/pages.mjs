@@ -10,7 +10,9 @@
 // 给出去的那一份多一段引导脚本（vendor/open-artifacts 的 editor-kit/src/frame/boot.ts，页面用同一份源码），文件不动；
 // 整页的另给每个开始标签加上编号（html/stamp.mjs），引导脚本多带一段「框里的手」。
 // 哪个文档里有网页、排在它前面的样式，由格式适配器的 page 说；不认识白板。
+import { createReadStream } from 'node:fs';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { BufferError } from './errors.mjs';
 import { readMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
@@ -84,6 +86,11 @@ export function createPages({ buffer, state, frames, faces }) {
         throw noFace();
       }
       if (!path.length) throw noFace();
+      // 图片卡面的那张图。网页旁边也可能有个叫 look.png 的文件：这张票不是图片的就往下走。
+      if (path.length === 1 && path[0] === 'look.png') {
+        const picture = await faces.pixels(file, ticket, signal);
+        if (picture) return assetWith({ body: Readable.toWeb(createReadStream(picture.path)), type: 'image/png', size: picture.size });
+      }
       return assetWith(await faces.beside(file, ticket, path.join('/'), signal));
     },
     /**

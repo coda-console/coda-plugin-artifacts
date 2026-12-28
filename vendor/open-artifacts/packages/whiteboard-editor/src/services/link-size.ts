@@ -4,7 +4,7 @@ import { isBigLink, isElementLocked, otherLink, type BoardElement, type ElementI
 import { patchElements } from './actions.ts';
 
 /** How big a card is when it is first made big; its top left corner stays. */
-const LOOK_SIZE = { w: 480, h: 360 } as const;
+export const LOOK_SIZE = { w: 480, h: 360 } as const;
 
 const resize = (id: ElementId, label: string, turn: (card: LinkElement) => LinkElement): void => {
   patchElements([id], (element: BoardElement) => (element.type === 'link' && !isElementLocked(element) ? turn(element) : element), { label });

@@ -168,6 +168,21 @@ test('超内存自己停，说图太大；估出来太大的不开工；闲够�
   assert.equal(roomy.spawned.length, 1, '没开工，进程还是那一个');
 });
 
+test('轻的那条队画完一张大的卡面就退，占过的内存不留着；小的不退', async () => {
+  const world = await setup(), { desk, dir, store, source, keep, children } = world;
+  const card = async (w, h) => {
+    const bytes = make({ w, h, data: new Uint8ClampedArray(w * h * 4).fill(200) }, { level: 1 });
+    await keep(bytes);
+    await desk.look({ documents: parse(bytes).documents, source, store, max: 256, quick: true });
+    return children.at(-1);
+  };
+  const small = await card(320, 200);
+  assert.equal(await card(330, 200), small, '小的接着用同一个');
+  const big = await card(6000, 4000);
+  assert.notEqual(await card(340, 200), big, '大的那个自己退了，下一张另起一个');
+  assert.equal((await big.exited).code, 0);
+});
+
 test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得的活不会把它弄死', async () => {
   const dir = await tempDir(), to = join(dir, 't.part');
   for (const [end, code] of [[(child) => child.stdin.end(), 0], [(child) => child.kill('SIGTERM'), 143]]) {

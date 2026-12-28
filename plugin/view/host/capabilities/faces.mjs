@@ -8,8 +8,8 @@ import { LIMIT_MS } from '../keep-up.mjs';
 import { createLink } from '../link.mjs';
 import { call, SERVICE } from '../service.mjs';
 
-/** `id`：白板的文件编号；`view`：这个画面的编号，和事件流带的是同一个；`sees(path)`：这种文件交不交得出样子；`limit`：一次请求的时限。 */
-export function connectFaces({ id, session, view, link = createLink(), sees, limit = LIMIT_MS }) {
+/** `id`：白板的文件编号；`view`：这个画面的编号，和事件流带的是同一个；`sees(path)`：这种文件交不交得出样子；`icon(path)`：它那种格式的图标；`limit`：一次请求的时限。 */
+export function connectFaces({ id, session, view, link = createLink(), sees, icon, limit = LIMIT_MS }) {
   const listeners = new Set();
   const closed = new AbortController();
   const tell = (paths) => {
@@ -18,6 +18,7 @@ export function connectFaces({ id, session, view, link = createLink(), sees, lim
   return {
     capability: {
       sees,
+      icon,
       async ask({ signal, ...ask }) {
         const both = AbortSignal.any([closed.signal, signal]);
         const { ticket, ...face } = await call(`files/files/${id}/face`, { session, view, ...ask }, { signal: both, limit }).catch((error) => {

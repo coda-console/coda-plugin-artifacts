@@ -14,6 +14,7 @@ import {
 import { initialState, onAdd, step, type RuleEvent, type RuleState } from './state.ts';
 import { baseline, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
+import { iconElement } from './icons.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { initialSwipe, swipe, type SwipeEvent } from './swipe.ts';
 
@@ -978,13 +979,15 @@ export const mountChrome: MountChrome = (options) => {
     }
     if (facts.recent.length) {
       parts.push(el(doc, 'h5', 'cc-section', '最近改过的'));
-      for (const one of facts.recent) {
+      for (const one of facts.recent.slice(0, 3)) {
         const node = button(doc, 'cc-b cc-t cc-recent');
         node.setAttribute('data-goto', '');
         node.setAttribute('data-path', one.path);
         attr(node, 'title', one.path);
         const folder = one.path.split('/').slice(0, -1).join('/');
-        node.append(el(doc, 'span', 'cc-text', one.name), el(doc, 'small', undefined, folder));
+        const kind = iconElement(doc, one.icon === undefined ? 'file' : { svg: '<path/>' });
+        if (one.icon !== undefined) kind.firstElementChild!.setAttribute('d', one.icon);
+        node.append(kind, el(doc, 'span', 'cc-text', one.name), el(doc, 'small', undefined, folder));
         node.addEventListener('click', () => {
           apply({ type: 'went', wide: layout.wide });
           file.get().open(one.path);
@@ -1149,6 +1152,16 @@ export const mountChrome: MountChrome = (options) => {
         const from = anchor?.button.isConnected && !anchor.button.hidden ? anchor.button : hostNode;
         const away = anchor?.from === 'pop' && anchor.away ? selection?.rect() ?? undefined : undefined;
         at = placeLayer({ from: rectOf(from), host: rectOf(hostNode), size, view: view(), top: topStrip(), away, area: away && open() });
+      }
+      // 打字时：整层留在键盘上面。
+      const covered = keyboardHeight();
+      if (covered) {
+        const floor = view().height - covered - 6;
+        const height = Math.min(size.height, at.maxHeight);
+        if (at.y + height > floor) {
+          const y = Math.max(topStrip(), floor - height);
+          at = { x: at.x, y, maxHeight: floor - y };
+        }
       }
       layer.style.maxHeight = `${Math.round(at.maxHeight)}px`;
       move(layer, at.x, at.y);

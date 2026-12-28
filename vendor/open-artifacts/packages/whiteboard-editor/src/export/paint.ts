@@ -159,6 +159,8 @@ export interface PaintOptions {
   icon?(name: string): Picture | undefined;
   /** The display name of a person id (face sticker initials). */
   faceName?(personId: string): string | undefined;
+  /** The icon of the format of the file a link points at (`FacesCapability.icon`); without it, a plain page. */
+  iconOf?(href: string): string | undefined;
 }
 
 /** The 2D context the painter draws with. */
@@ -635,6 +637,12 @@ function paintLine(scope: PaintScope, text: string, x: number, middle: number, w
   ctx.restore();
 }
 
+/** The icon of a linked file's format; a plain page when there is none to go by. */
+function paintFormat(scope: PaintScope, href: string, x: number, y: number, size: number, ink: string): void {
+  const icon = href === '' ? undefined : scope.options.iconOf?.(href);
+  paintGlyph(scope, icon === undefined ? FILE_GLYPH : [icon], x, y, size, ink);
+}
+
 /** A big link card: its frame and its file's name. What is in the file is not looked into from here. */
 function paintFileCard(scope: PaintScope, el: LinkElement): void {
   const { ctx, options } = scope;
@@ -643,7 +651,7 @@ function paintFileCard(scope: PaintScope, el: LinkElement): void {
   paintPaper(scope, { x: el.x, y: el.y, w, h }, FILE_RADIUS);
   ctx.fillStyle = ink.line;
   ctx.fillRect(el.x, el.y + FILE_BAR - 1, w, 1);
-  paintGlyph(scope, FILE_GLYPH, el.x + 12, el.y + (FILE_BAR - 14) / 2, 14, ink.muted);
+  paintFormat(scope, el.href, el.x + 12, el.y + (FILE_BAR - 14) / 2, 14, ink.muted);
   paintLine(scope, linkCardFace(el, new Map()).title, el.x + 32, el.y + FILE_BAR / 2, w - 44, 13, 500, ink.fg);
 }
 
@@ -657,7 +665,8 @@ function paintLinkCard(scope: PaintScope, el: LinkElement): void {
   scope.ctx.fillStyle = ink.tile;
   traceRoundedRect(scope.ctx, el.x + 10, el.y + (h - 34) / 2, 34, 34, 8);
   scope.ctx.fill();
-  paintGlyph(scope, /^https?:/i.test(el.href) ? GLOBE_GLYPH : FILE_GLYPH, el.x + 18, el.y + h / 2 - 9, 18, ink.fg);
+  if (/^https?:/i.test(el.href)) paintGlyph(scope, GLOBE_GLYPH, el.x + 18, el.y + h / 2 - 9, 18, ink.fg);
+  else paintFormat(scope, el.kind === undefined ? el.href : '', el.x + 18, el.y + h / 2 - 9, 18, ink.fg);
   paintLine(scope, face.title, el.x + 54, el.y + h / 2 - 8, w - 104, 14, 500, ink.fg);
   paintLine(scope, face.subtitle, el.x + 54, el.y + h / 2 + 9, w - 104, 12, 400, ink.muted);
   paintGlyph(scope, GO_GLYPH, el.x + w - 34, el.y + h / 2 - 8, 16, ink.muted);

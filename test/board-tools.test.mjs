@@ -203,14 +203,16 @@ test('几样一起选：两两配对，颜色只有都受得了的几排，对�
 
 // ---- 底边、＋、画笔 ----
 
-test('底边：窄了先收图片，表格和分区收进形状；没有选择和抓手', () => {
+test('底边：窄了先收文件、再收图片，表格和分区收进形状；没有选择和抓手', () => {
   const { groups, phone } = bottomTools(snapshot([], []), hands());
   checkGroups(groups, '底边');
   const face = (wide, drop) => laidOut(groups, wide, drop).face.map(({ id }) => id).join(' ');
-  assert.equal(face(true), 'note text shape pen image table frame undo redo zoom-out fit zoom-in');
-  assert.equal(face(false), 'note text shape pen image undo redo fit');
-  assert.equal(face(false, 1), 'note text shape pen undo redo fit');
-  assert.ok(['upload', 'stickers', 'table', 'frame'].every((id) => idsOf(laidOut(groups, false, 1).layers.get('shape')).includes(id)));
+  assert.equal(face(true), 'note text shape pen image files table frame undo redo zoom-out fit zoom-in');
+  assert.equal(face(false), 'note text shape pen image files undo redo fit');
+  assert.equal(face(false, 1), 'note text shape pen image undo redo fit', '最窄时第一个收的是文件');
+  assert.equal(face(false, 2), 'note text shape pen undo redo fit');
+  assert.ok(['files', 'table', 'frame'].every((id) => idsOf(laidOut(groups, false, 1).layers.get('shape')).includes(id)));
+  assert.ok(['files', 'upload', 'stickers', 'table', 'frame'].every((id) => idsOf(laidOut(groups, false, 2).layers.get('shape')).includes(id)));
   assert.equal(phone, 'add');
   assert.deepEqual(groups[1].map(({ disabled }) => disabled), [false, true], '没得重做就是灰的');
 });
@@ -250,6 +252,11 @@ test('iPhone 的 ＋ 里每一样都用得了；拿着笔时底下是颜色和�
   const puts = sent.filter((one) => one.do === 'put').map(({ pick }) => pick.kind ?? pick.tool);
   assert.deepEqual(new Set(puts), new Set(['note', 'text', 'arrow', 'table', 'container', ...core.SHAPE_KINDS]));
   assert.ok(sent.some((one) => one.block?.[0] === 'stickers') && sent.some((one) => one.do === 'fit'));
+  assert.ok(sent.some((one) => one.block?.[0] === 'files'), '＋ 里的「文件」点开是它自己那一层');
+  for (const touched of [false, true]) {
+    const looking = bottomTools(snapshot([], [], { touch: touched, editable: false }), hands()).groups.flat().map(({ id }) => id);
+    assert.ok(!looking.includes('files'), '只能看的板上没有「文件」');
+  }
   assert.equal(penTools(touch(), hand), null);
   const pen = penTools(touch({ tool: { tool: 'pen', ink: 'blue' } }), hand);
   assert.deepEqual(idsOf(checkGroups(pen.groups, '笔')), ['pen-ink', 'eraser', 'undo', 'redo']);

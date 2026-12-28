@@ -52,7 +52,8 @@ export function paths(where, touch) {
     else if (name === 'pen') bar(penTools(facts, hand).groups, ['拿着笔时底下'], 0);
     else
       for (const item of bottomTools(facts, hand).groups.flat()) {
-        if (item.kind === 'open' && !item.unroll) found.push({ says: ['＋', item.label], keys: [item.id], clicks: 2, what: (item.press(), hand.sent.at(-1)) });
+        if (item.kind === 'open' && !item.unroll && item.press) found.push({ says: ['＋', item.label], keys: [item.id], clicks: 2, what: (item.press(), hand.sent.at(-1)) });
+        else if (item.kind === 'open' && item.again) walk(item.rows(), ['＋', item.label], 3);
         else walk(item.kind === 'open' ? item.rows() : [[item]], ['＋'], 2);
       }
     return found;
@@ -70,7 +71,7 @@ export function paths(where, touch) {
   }
   return found;
 }
-const BLOCKS = { link: '贴链接', stickers: '贴纸', mix: '加一种颜色', layers: '图层列表' };
+const BLOCKS = { link: '贴链接', stickers: '贴纸', mix: '加一种颜色', layers: '图层列表', files: '文件清单' };
 
 const has = (what, want) => Object.entries(want).every(([key, value]) => JSON.stringify(what[key]) === JSON.stringify(value));
 /** 点得最少的那条路；够不着是 undefined。 */

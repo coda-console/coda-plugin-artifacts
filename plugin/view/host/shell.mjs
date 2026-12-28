@@ -150,7 +150,17 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     if (to) switchTo(to);
     return Boolean(to);
   };
-  let facts = { name: '', path: '', recent: [], open, browse };
+  /** 「最近改过的」和「文件」那一层的一行：图标和首页用的是同一套；`big`：放上白板直接是大卡。认不得的不列。 */
+  const rowsOf = (files) => files.flatMap(({ path, title }) => {
+    const kind = formatFor(path);
+    return kind ? [{ path, name: kind.home ? kind.nameOf(path, title) : title, icon: kind.icon, ...(kind.pixels && { big: true }) }] : [];
+  });
+  // 白板的「文件」那一层搜名字：只列，不打开也不登记。现在开着的这一份不列。
+  async function search(query) {
+    const { files } = await call('boards/files', { session, query, every: true }, { signal });
+    return rowsOf(files.filter(({ path }) => path !== filename)).slice(0, 20);
+  }
+  let facts = { name: '', path: '', recent: [], open, browse, search };
   let published = '';
   function publish() {
     const problem = problemNow();
@@ -162,7 +172,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     const key = JSON.stringify([next, problem?.text ?? null, Boolean(problem?.retry), recent, from?.name ?? null, waiting ?? null, kept ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), recent, open, browse };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), recent, open, browse, search };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
@@ -173,10 +183,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     try {
       const { files } = await call('boards/recent', { session, id: fileId }, { signal });
       if (mine !== asking || signal.aborted) return;
-      recent = files.flatMap(({ path, title }) => {
-        const kind = formatFor(path);
-        return kind?.home ? [{ path, name: kind.nameOf(path, title) }] : [];
-      });
+      recent = rowsOf(files);
       publish();
     } catch {
       // 列不出只是少几行，「全部文件」还在
@@ -188,6 +195,7 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
     if (!button) return;
     const what = button.getAttribute('data-opens') ?? button.getAttribute('data-id') ?? button.getAttribute('data-action') ?? button.getAttribute('data-goto');
     if (button.closest('.ca-chrome, #ca-bars')) act(`点 ${what}`);
+    if (button.getAttribute('data-opens') === 'files') loadRecent();
     if (button.getAttribute('data-opens') === 'name') {
       loadRecent();
       carry?.ask();

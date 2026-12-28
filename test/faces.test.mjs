@@ -283,14 +283,15 @@ test('上传目录的绝对路径只认这块板的根，根最上层的网页�
   assert.equal(relative.status, 400);
 });
 
-test('图片打得开，卡面还没有：小卡不列「看里面」，写成大卡的照实说一句，不登记、不动文件', async (t) => {
+test('白板认得图片的卡面：读不出的照实说一句，不登记、不动文件', async (t) => {
   t.after(withImages());
   const f = await fixture(t);
   const image = allFormats().find(({ name }) => name === 'image');
   await f.put('照片.jpg', '不会去读它');
   const before = await traces(f, '照片.jpg', image);
-  assert.deepEqual(await f.ask('照片.jpg'), { kind: 'none', problem: { code: 'not_board', message: '看不到这种文件的里面：照片.jpg' } });
+  const answer = await f.ask('照片.jpg');
+  assert.deepEqual([answer.kind, answer.problem.code], ['none', 'bad_file']);
   assert.deepEqual(await traces(f, '照片.jpg', image), before);
   assert.equal(viewFormatFor('照片.jpg').name, 'image');
-  for (const [path, inside] of [['照片.jpg', false], ['说明.md', true], ['a.html', true], ['a.board.json', true]]) assert.equal(viewFormatFor(path).face === true, inside, path);
+  for (const path of ['照片.jpg', '说明.md', 'a.html', 'a.board.json']) assert.equal(viewFormatFor(path).face === true, true, path);
 });

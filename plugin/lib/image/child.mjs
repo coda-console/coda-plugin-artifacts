@@ -20,7 +20,7 @@ import { make } from './png.mjs';
 import { draw } from './type.mjs';
 
 const [kind, limit, idle = '30000'] = process.argv.slice(2);
-/** 做完这么大的一件就退：占过的内存不会还给系统。 */
+/** 重的那条（和卡面）做完这么大的一件就退：占过的内存不会还给系统。 */
 const BIG = 24_000_000;
 const TILE = 1024;
 // 每件做完就收一次垃圾，不等引擎自己想起来：不收的话，连着做几张 2400 万像素的，轻的会顶到 1 GB。
@@ -251,7 +251,7 @@ async function next() {
   }
   const { big } = now;
   now = null;
-  if (kind === 'heavy' && big) {
+  if (big && (kind === 'heavy' || job.do === 'look')) { // 轻的那条上只有卡面会「看一眼」
     say(answer, { bye: 'big' }); // 连在一起写：模块不会夹在中间再派一件
     process.exit(0);
   }

@@ -1,6 +1,6 @@
 // 图片（.jpg .png .webp，.heic 只能看）：文件是照图层算出来的成品（derived），图层存在版本记录里。文档写成什么样见 image/doc.mjs，字段的意思见 image/README.md。
 // 算图在另起的进程里（image/desk.mjs）；没有图片要算时不起进程，这里也不载入那三个图片库。
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { act, baseOf, ready } from '../image/acts.mjs';
@@ -18,6 +18,17 @@ import { imagePlaces, listLayers } from './image-places.mjs';
 const LAYER = 'layers/';
 const EXTENSIONS = Object.freeze(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif']);
 const KEEP = 1000; // 记着多少张原图的位数
+/** 白板卡面：估出来要这么多 MB 以内的走轻的那条队（上限 1000 MB），再大的走重的那条、排在最后。大约 3900 万像素。 */
+const LIGHT_CARD = 1300;
+
+/** 卡上出事只写文件名和一句话：再试也一样的说成画不出来，还能再试的照原样抛。 */
+function unpaintable(error) {
+  if (error?.code === 'too_large') return new BufferError('too_large', '这张图太大，画不出小样');
+  if (error?.code === 'bad_file') return new BufferError('bad_file', error.message);
+  return error?.final ? new BufferError('bad_file', '这张图画不出小样') : error;
+}
+/** 画到一半文件换没换过：换过的话，刚才出的事不算数。 */
+const stampOf = (path) => stat(path, { bigint: true }).then((info) => `${info.ino} ${info.mtimeNs} ${info.size}`, () => null);
 
 /** 两份之间不一样的几项：{ 项: { before, after } }，没有的一边是 null。 */
 function differing(path, before, after) {
@@ -27,8 +38,8 @@ function differing(path, before, after) {
 /** 说不认得的那一份：只说它在，不说它是什么。 */
 const brief = (id, data, unknown) => (unknown ? { id, unknown: true } : { id, kind: data.kind, name: data.name, by: data.by });
 
-/** `desk`：image/desk.mjs 的 deskFor。登记在模块起来时，见 docs/module-api.md 第 23 节。 */
-export function imageFormatOn(desk) {
+/** `desk`：image/desk.mjs 的 deskFor；`made`：matter.mjs 的 sharedMade，给了才画得出白板卡面。登记在模块起来时，见 docs/module-api.md 第 23 节。 */
+export function imageFormatOn(desk, { made } = {}) {
   const serve = serveOn(desk), bits = new Map(); // 原图 → 每个通道几位，估内存用
   const note = (src, deep) => {
     bits.set(src, deep);
@@ -47,8 +58,29 @@ export function imageFormatOn(desk) {
     return bits.get(src);
   }
 
+  /**
+   * 白板卡面：照磁盘上那个文件画一张小样，开没开着一样（成品就在文件里）。只看不登记。
+   * → { made 图在 `made` 里的编号, content 文件内容的哈希, width, height }。图片不分深浅。
+   */
+  async function face({ real, width, height, signal }) {
+    const before = await stampOf(real);
+    try {
+      const bytes = await readFile(real);
+      const { documents } = parse(bytes), src = documents.get('canvas').src;
+      const quick = megabytesOf(headOf(bytes)) <= LIGHT_CARD;
+      // 原料就是那个文件本身：算图的进程按内容核对，半路换过的做不成，不会记错。
+      const shown = await desk.look({ documents, source: () => real, store: made, max: Math.max(width, height), signal, last: true, quick });
+      return { made: shown.key, content: src, width: shown.w, height: shown.h };
+    } catch (error) {
+      if (!signal?.aborted && await stampOf(real) !== before) throw new BufferError('unavailable', '文件刚换过，重取');
+      throw unpaintable(error);
+    }
+  }
+
   return Object.freeze({
     name: 'image',
+    ...(made ? { face } : {}),
+    pickable: true,
     extensions: EXTENSIONS,
     typed: EXTENSIONS,
     labels: Object.freeze({ file: '图片', entity: '图层', persistedPaths: 'canvas、layers/<编号>', at: '图层编号', atMany: '图层编号' }),

@@ -51,7 +51,10 @@ if(data.codaView==='reply'){const p=pending.get(data.id);if(!p)return;pending.de
 if(data.codaView==='event'){if(data.name==='message'){window.dispatchEvent(new MessageEvent('message',{data:data.value.message}));return;}for(const f of listeners.get(data.name)??[])f(data.value);}},true);
 document.addEventListener('DOMContentLoaded',()=>call('ready').catch(()=>{}),{once:true});
 const realFetch=window.fetch.bind(window),service='coda-view://service/';
-window.fetch=(input,init)=>realFetch(typeof input==='string'&&input.startsWith(service)?${JSON.stringify(origin + '/service/')}+input.slice(service.length):input,init);
+const local=url=>typeof url==='string'&&url.startsWith(service)?${JSON.stringify(origin + '/service/')}+url.slice(service.length):url;
+window.fetch=(input,init)=>realFetch(local(input),init);
+const source=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src');
+Object.defineProperty(HTMLImageElement.prototype,'src',{...source,set(url){source.set.call(this,local(url));}});
 window.coda=Object.freeze({machine:{id:'harness',name:'测试台'},plugin:'coda-artifacts',view:${JSON.stringify(view)},float:${float},args:${JSON.stringify(args)},session:${JSON.stringify(session)},project:null,platform:${JSON.stringify(platform)},context:Object.freeze({session:${JSON.stringify(session)},args:${JSON.stringify(args)},project:null,composer:true,opening:1}),
 postMessage:message=>call('post',{message:message??null,machine:null}),toolbar:items=>call('toolbar',{items}),header:value=>call('header',{value:value??null}),close:()=>call('close'),${embed}open:target=>call('open',target&&typeof target==='object'?{target}:{url:String(target)}),back:path=>call('back',{path:path??[]}),layout:value=>call('layout',value),place:rect=>call('place',{rect:rect??null}),screens:()=>call('screens'),copy:text=>window.__harnessBridgeCopyFails?Promise.reject(new Error('测试台让桥的 copy 失败')):call('copy',{text:String(text)}),
 getState:()=>state,setState:value=>{state=value;return call('state',{value:value??null});},on:(name,f)=>{listeners.set(name,[...(listeners.get(name)??[]),f]);}});})();`;

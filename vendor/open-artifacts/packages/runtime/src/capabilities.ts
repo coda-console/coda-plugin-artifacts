@@ -1162,6 +1162,8 @@ export type Face =
 export interface FacesCapability {
   /** Whether files called this can be looked into (by extension). */
   sees(path: string): boolean;
+  /** The icon of the format files called this are (by extension): one stroked SVG path on a 24×24 box, the home page's. */
+  icon?(path: string): string | undefined;
   /** Rejects with a `code`: `unavailable`, `no_workspace` pass; `not_found` is that nobody answers this here. */
   ask(ask: FaceAsk): Promise<Face>;
   /** Told that looks got old: the paths as they were asked for, or `null` for all of them. Returns a function that stops. */

@@ -10,13 +10,13 @@
  * `data-wb-card*` are what the test rigs go by.
  */
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ExternalLink, FileText } from 'lucide-react';
-import { createLife, RUNS, stageIn, type Life, type Look } from '@openartifactsai/editor-kit/face';
+import { ExternalLink } from 'lucide-react';
+import { createLife, loadPicture, RUNS, stageIn, type Life, type Look } from '@openartifactsai/editor-kit/face';
 import { PageFrame, WHY, type NotRunning, type StopReason } from '@openartifactsai/editor-kit/frame';
 import { pageClock } from '@openartifactsai/editor-kit/frame/start';
 import { linkCardFace, linkSize, type BoardElement, type ElementId, type LinkElement } from '@openartifactsai/whiteboard-core';
 import { announce } from '../services/announce.ts';
-import { fileCards, placeOf, runCard } from '../services/file-card.ts';
+import { fileCards, iconOf, placeOf, runCard } from '../services/file-card.ts';
 import { openInBrowser, openLink } from '../services/link-card.ts';
 import { useBoardRecovery } from '../services/load-recovery.ts';
 import { useSlots } from '../services/live-slots.ts';
@@ -25,6 +25,7 @@ import { useSelection } from '../state/selection.ts';
 import { shownVersion, useShownBoard } from '../state/shown-board.ts';
 import { useColorScheme } from '../state/theme.ts';
 import { embedKeyboardStopMessage, embedStopFor, runEmbedAgain, stopEmbed, useEmbedStops } from './embed-control.ts';
+import { FormatIcon } from '../ui/FormatIcon.tsx';
 import { BUTTON, keyboardOf, useIsLive } from './HtmlView.tsx';
 import { useItemProps } from './item.tsx';
 import type { ViewStyle } from './style.ts';
@@ -36,10 +37,13 @@ const CRAMPED = 200;
 const SIDES = [256, 512, 1024, 2048] as const;
 const NO_ELEMENTS: ReadonlyMap<ElementId, BoardElement> = new Map();
 
-/** How many screen pixels a card takes now, its longer side rounded up to one of {@link SIDES}. */
-function pixelsOf(w: number, h: number): { width: number; height: number } {
-  const long = Math.max(w, h) * useCamera.getState().camera.zoom * (globalThis.devicePixelRatio || 1);
-  const side = SIDES.find((one) => one >= long) ?? SIDES.at(-1)!;
+/** The longer side of a card on screen at this zoom, in screen pixels, rounded up to one of {@link SIDES}. */
+function sideOf(w: number, h: number, zoom: number): number {
+  const long = Math.max(w, h) * zoom * (globalThis.devicePixelRatio || 1);
+  return SIDES.find((one) => one >= long) ?? SIDES.at(-1)!;
+}
+/** How many screen pixels a card takes, its longer side `side`. */
+function pixelsOf(w: number, h: number, side: number): { width: number; height: number } {
   const part = (length: number): number => Math.max(1, Math.round((side * length) / Math.max(w, h)));
   return { width: part(w), height: part(h) };
 }
@@ -54,6 +58,8 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
   const live = useIsLive(id);
   const narrow = useCamera((state) => w * state.camera.zoom < NARROW);
   const cramped = useCamera((state) => w * state.camera.zoom < CRAMPED);
+  // The size a picture is asked at: a card renders again only when it crosses into another one, not at every zoom step.
+  const side = useCamera((state) => sideOf(w, h, state.camera.zoom));
   const old = useShownBoard(() => shownVersion() !== undefined);
   const paused = useBoardRecovery((state) => state.paused);
   const root = useRef<HTMLDivElement>(null);
@@ -69,7 +75,7 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
   useEffect(() => {
     const cards = fileCards();
     if (!cards) return setLook({ state: 'name' });
-    const mine = createLife({ desk: cards.desk, stage: stageIn(inside.current!), draws: cards.draws, runs: RUNS, pace: cards.pace, clock: pageClock, tell: setLook });
+    const mine = createLife({ desk: cards.desk, stage: stageIn(inside.current!), draws: cards.draws, picture: loadPicture, runs: RUNS, pace: cards.pace, clock: pageClock, tell: setLook });
     life.current = mine;
     const leave = cards.near.watch(root.current!, setNear);
     return () => {
@@ -78,7 +84,7 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
       mine.close();
     };
   }, []);
-  useEffect(() => life.current?.set({ place, near, plain, dark, ...pixelsOf(w, h) }));
+  useEffect(() => life.current?.set({ place, near, plain, dark, ...pixelsOf(w, h, side) }));
 
   const { page } = look;
   // The slot is the card's, not the picture's: a new version of the page keeps it.
@@ -106,7 +112,7 @@ export const FileCard = memo(function FileCard({ element }: { element: LinkEleme
       {...(live ? { 'data-wb-live': '' } : {})}
     >
       <div className="wb-file-bar">
-        <FileText size={14} aria-hidden="true" />
+        <FormatIcon d={iconOf(href)} size={14} />
         <span className="wb-file-name" title={place?.path ?? href}>
           {name}
         </span>
