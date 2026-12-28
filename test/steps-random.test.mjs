@@ -22,5 +22,5 @@ for (let seed = from; seed <= to; seed += 1) {
 }
 test('随机撤销：这些种子每一样都碰到了', (t) => {
   t.diagnostic(JSON.stringify(total));
-  for (const name of ['undo', 'redo', 'partial', 'passed', 'again', 'invalid', 'kinds', 'clean']) assert.ok(total[name] > 0, `一次都没有：${name}`);
+  for (const name of ['undo', 'redo', 'partial', 'passed', 'again', 'invalid', 'unfit', 'kinds', 'clean']) assert.ok(total[name] > 0, `一次都没有：${name}`);
 });

@@ -115,7 +115,9 @@ class Naive {
       }
     }
     // 去掉的层有别人的一块圈着。
-    const flip = (events, off) => { for (const one of events) one.off = off; };
+    // 整份划掉的，之后写在它上面的（到这里只剩自己的）跟着没了；重新算上的时候一起回来。
+    if (!redo) for (const event of good) if (event.item === '') event.along = this.log.slice(this.log.indexOf(event) + 1).filter((one) => !one.off && one.path === event.path);
+    const flip = (events, off) => { for (const one of events) for (const each of [one, ...(one.along ?? [])]) each.off = off; };
     const at = this.clock += 1;
     for (let again = true; again;) {
       again = false;
@@ -153,7 +155,7 @@ export async function round(seed, env, moves, { steps = 40 } = {}) {
   const tabs = ['a', 'b'].map((name) => ({ stack: `s-${name}`, origin: `p-${name}`, last: null }));
   const naive = new Naive(env.format, await env.documents());
   const trail = [];
-  const counts = { undo: 0, partial: 0, passed: 0, redo: 0, again: 0, invalid: 0, kinds: 0 };
+  const counts = { undo: 0, partial: 0, passed: 0, redo: 0, again: 0, invalid: 0, unfit: 0, kinds: 0 };
   let serial = 0;
   let clean = true; // 到现在为止没有哪一步没退成
 
@@ -189,9 +191,11 @@ export async function round(seed, env, moves, { steps = 40 } = {}) {
     assert.deepEqual(rebuilt.top(tab.stack)[what]?.say ?? null, saying);
     if (want === null) return assert.deepEqual([done, say, skipped], [false, null, []]);
     counts[what] += 1;
+    trail.push(`  产品：${JSON.stringify(answer.undone)}\n  笨办法：${JSON.stringify([want.done, ...want.skipped])}`);
     if (!done) counts.passed += 1;
     else if (skipped.length > 0) counts.partial += 1;
     if (skipped.length > 0) clean = false;
+    if (skipped.some(({ why }) => why.startsWith('退了就不合格'))) counts.unfit += 1;
     assert.equal(done, want.done, `${what}：退成没退成，和笨办法不一样`);
     const told = new Map(skipped.map(({ layer, item, by }) => [`${env.format.isPath(layer) ? layer : `layers/${layer}`} ${item ?? ''}`, by]));
     assert.deepEqual([...told.keys()].sort(), [...want.skipped.keys()].sort(), `${what}：没退成的几项，和笨办法不一样`);
@@ -313,13 +317,13 @@ export const pictureMoves = (() => {
   const COLORS = ['红', '绿', '蓝'];
   const layerIds = (documents) => [...documents.keys()].filter((path) => path.startsWith('layers/') && path !== 'layers/base').map((path) => path.slice(7));
   const fresh = ({ int, pick, next }, documents) => {
-    const kind = pick(['stroke', 'text', 'ring', 'pic']);
+    const kind = pick(['stroke', 'text', 'text', 'ring', 'pic']);
     const at = pick(['l', 'n', 'p', 'q']);
     const around = layerIds(documents).filter(() => next() < 0.5);
     return {
       kind, at,
       ...(kind === 'stroke' ? { color: pick(COLORS) } : {}),
-      ...(kind === 'text' ? { text: { t: '字'.repeat(1 + int(9)), size: 1 + int(9) } } : {}),
+      ...(kind === 'text' ? { text: pick([{ t: '字'.repeat(12), size: 2 + int(3) }, { t: '字'.repeat(2 + int(2)), size: 14 }, { t: '字'.repeat(5), size: 5 }]) } : {}),
       ...(kind === 'ring' ? { around: around.length > 0 ? around : ['base'], color: pick(COLORS) } : {}),
       ...(kind === 'pic' ? { px: pick(['p1', 'p2']), of: [1 + int(3), 2] } : {}),
     };
@@ -328,10 +332,10 @@ export const pictureMoves = (() => {
   const change = ({ int, pick, next }, { kind }) => {
     const ways = {
       color: () => (next() < 0.2 ? null : pick(COLORS)), spot: () => [int(3), int(3)], at: () => pick(['l', 'n', 'p', 'q']), opacity: () => (next() < 0.2 ? null : int(4)),
-      ...(kind === 'text' ? { 'text.t': () => '字'.repeat(1 + int(12)), 'text.size': () => 1 + int(9), 'text.weight': () => (next() < 0.3 ? null : int(3)) } : {}),
+      ...(kind === 'text' ? { 'text.t': () => '字'.repeat(pick([2, 3, 12, 14])), 'text.size': () => pick([2, 3, 4, 14, 18]), 'text.weight': () => (next() < 0.3 ? null : int(3)) } : {}),
       ...(kind === 'ring' ? { around: () => [pick([...IDS, 'base'])] } : {}),
     };
-    const names = Object.keys(ways).filter(() => next() < 0.35);
+    const names = kind === 'text' && next() < 0.4 ? [pick(['text.t', 'text.size'])] : Object.keys(ways).filter(() => next() < 0.35);
     return Object.fromEntries((names.length > 0 ? names : ['color']).map((name) => [name, ways[name]()]));
   };
   const patchOf = (set) => {
