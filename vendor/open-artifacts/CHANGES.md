@@ -25,6 +25,15 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/elements/describe.ts` | 大卡读作「看得到里面的文件」。 |
 | `whiteboard-editor/src/services/link-size.ts`（新增） | `lookInside`、`shrinkCard`，各是一步撤销。 |
 
+大卡单击只选中；双击、回车先问卡片自己接不接，不接才打开链接。小卡照旧单击就开。指着画得出里面的文件的小卡，选中条和右键多一颗「看里面」，大卡多一颗「收成小卡」；只读、看旧版本、锁着时没有这两颗。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts` | 加 `openCard`：大卡先问 `enterCard`，不接的走 `openLink`。 |
+| `whiteboard-editor/src/tools/select.ts`、`services/keyboard.ts` | 双击、回车打开链接卡改走 `openCard`。 |
+| `whiteboard-editor/src/chrome/{facts,read,menus,selection,act,icons}.ts` | 快照里加 `card`；两颗钮和它们发的 `look-inside`、`shrink-card`。 |
+| `whiteboard-editor/src/services/file-card.stand-in.ts` | 新增：画卡片里面的那个模块写好以前顶着的两样，接上以后删。 |
+
 ## 2026-12-28：助手钉一个问题在画面上
 
 助手开一条带现成答法的批注（「想问你」）：图钉里是问号，卡片里第一句是问的话，下面一排答法，点一下就答了；打字也行。回答当场交给提问的那个会话，不进待交队列，也没有「先记下」。

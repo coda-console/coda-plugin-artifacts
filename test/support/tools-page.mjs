@@ -16,7 +16,10 @@ const shells = Object.fromEntries(globSync('*/src/**/*.tsx', { cwd: PACKAGES }).
   return [file.replace(/\.tsx$/, ''), [...own, ...passed].map((name) => `export const ${name} = () => null;`).join('\n')];
 }));
 const page = (globalThis.__toolsPage = { session: null });
+// 卡片里面归别处：`看里面` 出不出现照顶着的那份答，`enterCard` 问了谁、接不接由测试定。
+const CARD = `${EDITOR}services/file-card.stand-in`;
 const load = editorSource({
+  [CARD]: `export { canLookInside } from '${new URL(`${PACKAGES}${CARD}.ts`, 'file:')}'; export const enterCard = (id) => globalThis.__toolsPage.enterCard?.(id) ?? false;`,
   ...shells,
   'ui/src/index': 'export const toast = { add() {} }, cn = () => "";',
   'export-kit/src/index': 'const none = async () => null; export const blobToDataUrl = none, drawScaled = none, edgeScale = () => 1, encodePreferringWebp = none;',
@@ -51,6 +54,7 @@ export const { undo, redo } = await load(`${EDITOR}services/commands`);
 export const { listenForMenu, openContextMenu, openContextMenuAt } = await load(`${EDITOR}services/context-menu`);
 export const { useComments } = await load(`${EDITOR}collab/comments`);
 export const { selectPress } = await load(`${EDITOR}tools/select`);
+export const { installKeyboard } = await load(`${EDITOR}services/keyboard`);
 export const { surfaceRef } = await load(`${EDITOR}canvas/surface`);
 export const { PAN_HINT, hintBoxSelect } = await load(`${EDITOR}services/pan-hint`);
 export const { hint, hintQuietly } = await load(`${EDITOR}services/hint`);
