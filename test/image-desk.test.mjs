@@ -39,7 +39,7 @@ function byHand(make = deskFor, sips = async () => ({ code: 0 }), context = {}) 
       const answer = (id, body = {}) => stdout.emit('data', Buffer.from(`${JSON.stringify({ id, ok: true, w: 1, h: 1, at: [0, 0], missing: [], tiles: [{ w: 1, h: 1 }], ...body })}\n`));
       const write = (text) => {
         const it = JSON.parse(text);
-        heard.push({ ...it, answer: async (body) => (answer(it.id, body), flush()) });
+        heard.push({ ...it, die: kill, answer: async (body) => (answer(it.id, body), flush()) });
       };
       return { stdout, stderr, stdin: { on() {}, end: kill, write }, exited, kill };
     },
@@ -90,6 +90,51 @@ async function foreign(sips) {
   }), { canvas: { src: sha256(original) }, store, source: () => file });
   return { ...world, file, original, store };
 }
+
+/** 两份文件各有一格。 */
+async function twoShelves() {
+  const root = await tempDir(), shelves = ['甲', '乙'].map((name) => shelfAt(join(root, name)));
+  return shelves.map((shelf) => ({ ...shelf, take: (keys, run) => shelf.take(keys, async (paths) => {
+    await Promise.all(paths.map((path) => writeFile(path, '')));
+    return run(paths);
+  }) }));
+}
+test('两份文件同时要一样的一块：各放进各的那一格；有没有在算也各答各的', async () => {
+  const world = byHand(deskFor, undefined, { canvas: { kind: 'png' } }), [one, two] = await twoShelves(), documents = new Map([['canvas', world.common.canvas]]);
+  for (const ask of [
+    (store) => world.text('一样', { store }),
+    (store) => world.desk.look({ ...world.common, canvas: undefined, n: undefined, documents, store }),
+    (store) => world.desk.look({ ...world.common, canvas: undefined, n: undefined, documents, store, numbers: true }),
+  ]) {
+    const from = world.heard.length, first = ask(one), second = ask(two), third = ask(two);
+    await waitFor(() => world.heard.length === from + 1);
+    assert.deepEqual([one, two].map(world.desk.busy), [true, true]);
+    await world.heard[from].answer({ numbers: {} });
+    const { key } = await first;
+    if (key) assert.equal(await one.has(key), true);
+    await waitFor(() => world.heard.length === from + 2);
+    assert.deepEqual([one, two].map(world.desk.busy), [false, true]);
+    await world.heard[from + 1].answer({ numbers: {} });
+    assert.deepEqual(await second, await third); // 同一份里一样的照旧只做一遍
+    if (key) assert.equal(await two.has((await second).key), true);
+    assert.equal(world.heard.length, from + 2);
+    assert.deepEqual([one, two].map(world.desk.busy), [false, false]);
+  }
+  await world.desk.close();
+});
+test('弄死进程的次数按那一块记，不分是哪一份文件要的', async () => {
+  const world = byHand(), [one, two] = await twoShelves();
+  for (const [i, store] of [one, two].entries()) {
+    const job = world.text('会死的', { store });
+    const failed = assert.rejects(job, { code: 'unavailable' });
+    await waitFor(() => world.heard.length === i + 1);
+    world.heard[i].die();
+    await failed;
+  }
+  for (const store of [one, two]) await assert.rejects(world.text('会死的', { store }), { code: 'unavailable', final: true });
+  assert.equal(world.heard.length, 2);
+  await world.desk.close();
+});
 
 test('四色 JPG、HEIC 先由系统转一次：转不成怎么说，不要了就停掉', async () => {
   const good = await foreign(), first = good.tile();
