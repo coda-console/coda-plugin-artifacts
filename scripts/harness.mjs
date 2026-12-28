@@ -240,7 +240,7 @@ const tool = (operation, input, session = SESSION) => operations.get(`${ARTIFACT
 // holdWrite 时写请求先压住（writes 记每个写请求到测试台的时间），releaseWrites() 放开，releaseWrites(true) 改回答 503 丢掉；
 // holdOpen 时 files/open 先不回答（模拟模块请求慢），release() 之后才照常交给模块。
 const net = {
-  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, loseComment: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseKeep: false,
+  streams: new Set(), blocked: false, otherEpoch: false, refuseWrite: false, refuseEdit: false, loseComment: false, holdEntry: false, heldEntries: 0, refuseList: false, refuseKeep: false, noPlaces: false,
   holdOpen: false, held: [], heldTails: 0, releasedTails: [], flushIgnored: false, swallowed: 0, transportRequests: 0,
   holdWrite: false, heldWrites: [], writes: [],
   // 再载入的视图里有没有 window.coda.embed：yes 有；update 是老客户端；no 是访客打开的视图、好友的界面（harness-host.mjs 的 entryHtml）。
@@ -362,6 +362,11 @@ async function serveService(req, res, url) {
   if (id === 'files' && /^files\/[^/]+\/history\/restore$/.test(rest.join('/'))) {
     const copy = response.clone();
     net.restoreLog.push({ status: copy.status, body: await copy.json().catch(() => null) });
+  }
+  // 这一次重来不说上次停在哪：画面从打开时的样子开始。
+  if (net.noPlaces && id === 'boards' && rest.join('/') === 'enter' && response.status === 200) {
+    const answer = await response.json();
+    response = new Response(JSON.stringify({ ...answer, files: answer.files.map(({ spot, ...one }) => one) }), { status: 200, headers: response.headers });
   }
   if (itemsRoute && net.itemsBefore && response.status === 200) {
     const answer = await response.json();
@@ -1206,12 +1211,15 @@ try {
   };
   const boardShot = await shot('board.png');
   // 启动不等事件流。重新载入视图（直接回到 sample.board.json），等启动完成，回答启动的各步。
-  const reloadView = async () => {
+  /** `fresh`：不停在原处，镜头回到打开时的样子。 */
+  const reloadView = async ({ fresh = false } = {}) => {
     const stale = viewContext;
+    if (fresh) await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
+    net.noPlaces = fresh;
     await evaluate(viewContext, 'setTimeout(() => location.reload(), 0)');
     viewContext = await findView(stale);
     await recordPointer(viewContext);
-    return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000);
+    return until('启动完成', () => evaluate(viewContext, 'window.__codaArtifacts.boot?.done && window.__codaArtifacts.steps'), 15_000).finally(() => { net.noPlaces = false; });
   };
   /** 在界面外框上点东西用的。 */
   const hands = toolHands({ evaluate, view: () => viewContext, until, mouseClick, key, tool, IOS });
@@ -1227,8 +1235,7 @@ try {
     return { reply: () => reply('又回了一句'), slow: (on) => (net.slowComments = on), undo: () => comments.remove(fileId, thread) };
   } });
   // 那几步点过看全部、划过画布：镜头还回打开时的样子，后面的步骤认位置照旧。
-  await evaluate(viewContext, `for (const key of Object.keys(sessionStorage)) if (key.startsWith('wb-camera:')) sessionStorage.removeItem(key)`);
-  await reloadView();
+  await reloadView({ fresh: true });
   await until('白板可以交互', () => evaluate(viewContext, READY));
   await step('board-chrome', '名字在左上、写着白板标题，顶上没有整行的栏，内容顶到页面最上沿；工具在底边（iPhone 在 ＋ 里），中文、在视口内、点得到', async () => {
     // Mac 看底边那一条，iPhone 点开 ＋ 看那一层：每颗都有中文名字、整颗在视口里、中心点到的是它自己。
