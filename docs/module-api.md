@@ -1348,7 +1348,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 
 | 协议 | 记录 | 管什么 | 会话里的工具 |
 | --- | --- | --- | --- |
-| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，现在只收白板（按白板格式，别的文件报 `not_board`）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
+| `coda-artifacts/artifact@1` | 「Artifacts」（`key: 'artifacts'`） | 读、写、看由部件拼成的文件：`read`、`write`，读的流 `look`，收白板和图片（格式有 `agent` 成员的，别的文件报 `not_board`；图片怎么读写见第 23 节）。与文件格式无关的批注线程（`threads`、`reply`、`resolve`）和版本（`versions`、`compare`、`restore`），白板、文档和网页都用；另有面板 `propose`、焦点 `focus` 和 `point` | `coda-artifacts_artifact_<操作或流>` |
 | `coda-artifacts/text@1` | 「文档」（`key: 'texts'`） | 按文字读写 `.md`、`.html`、`.htm`：`read`、`write`（实现在 `text-tools.mjs`，见下「读写文档」） | `coda-artifacts_text_<操作>` |
 
 读、写、看的工具名和文件格式无关，以后加一种格式不再加工具（0.2.10 起；此前白板另有一个协议和三个工具，旧名不再能叫）。
@@ -1363,7 +1363,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 - **错误**：缓冲层、批注的错误按第 4 节的错误码抛出（`coda.error`），都带 `effects: 'none'`：都在动手之前失败，什么也没写。
 - **图片摘要**：交给 agent 的元素内容里（`read` 的 `full`、`write` 冲突的 `current`、读一版的 `full`、`compare` 的字段前后值），图片元素（`type: "image"`）data URL 形式的 `src` 换成 `{ mime, bytes, sha256 }`（`bytes`、`sha256` 按解开后的图片字节算），其余字段不动；http(s) 地址、`_blob` 路径这类不是 data URL 的照原样，别的类型的元素多带的 `src` 也不动。文字形式的 SVG（`data:image/svg+xml,<svg…>`）先经 OA 的 `normalizeImageSource` 换成它存储用的 base64 形式再解，解码规则和 OA 一致（只解 `%XX`，字面的 `%` 原样）。帮助函数在 `plugin/lib/formats/board-elements.mjs`（`elementForAgent`、`imageDigest`、`decodeDataUrl`）。`compare` 在两版交给 agent 的样子上比，所以 `src` 的前后值也是摘要。
 - **防误写**：`write` 前把这批按顺序套到现在的文档上（`set` 整个换、`update` 按 RFC 7396 合并），合并后是图片元素（`type: "image"`）的，`src` 必须是 OA 收的图片（data URL 或 `_blob` 路径，按 OA 的规整判断，`isImageSource`）；摘要、摘要转成的文字都不是，整批以 `invalid` 拒绝，说明改用 `update`、只给要改的字段（位置、大小、裁剪都不用碰 `src`）。别的类型的元素不查，`{"src": null}` 清掉多余的 `src` 照常。
-- **取原图**：读的流 `look`（`{ file, only? }`，参数都是字符串）。白板现在只做得到一样：`only` 填一个图片元素的编号，应答体是原图的字节，`content-type` 是 data URL 里的 MIME，`content-length` 就是摘要的 `bytes`。会话调它时，平台把应答体写进会话临时目录的 `tool-results/<工具名>-<调用编号>`（没有扩展名），交回路径和字节数。错误在第一个字节之前用 `coda.error` 抛（会话看到错误码和说明）：没给 `only`（整张白板）、`only` 不是图片元素（`type` 不是 `image`，带了 `src` 也一样），都是 `invalid`、说明里写「白板还画不出来」；没有这个元素是 `not_found`；`src` 不是 data URL 是 `invalid`。流和操作一样以 `ctx.caller.parent` 认会话。
+- **取原图**：读的流 `look`（`{ file, only?, area? }`）。平台把流的入参拼成网址的查询串，到模块这里全是字符串，还要再照清单核对一遍：所以 `area` 在清单里写成数组和字符串都收，`"1,2,3,4"` 由模块拆开。白板现在只做得到一样：`only` 填一个图片元素的编号，应答体是原图的字节，`content-type` 是 data URL 里的 MIME，`content-length` 就是摘要的 `bytes`。会话调它时，平台把应答体写进会话临时目录的 `tool-results/<工具名>-<调用编号>`（没有扩展名），交回路径和字节数。错误在第一个字节之前用 `coda.error` 抛（会话看到错误码和说明）：没给 `only`（整张白板）、`only` 不是图片元素（`type` 不是 `image`，带了 `src` 也一样），都是 `invalid`、说明里写「白板还画不出来」；没有这个元素是 `not_found`；`src` 不是 data URL 是 `invalid`。流和操作一样以 `ctx.caller.parent` 认会话。
 
 | 操作 | 只读 | 输入 | 回答 |
 | --- | --- | --- | --- |
@@ -1375,7 +1375,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 | `versions` | 是 | `{ file?, mine?, version?, full? }`。给 `version` 是读那一版（`file` 要一起给，没给报 `invalid`），不给是列 | 见第 12 节 |
 | `compare` | 是 | `{ file, from, to }` | 见第 12 节 |
 | `restore` | 否 | `{ file, version, current }` | 见第 12 节 |
-| `look`（读的流） | 是 | `{ file, only? }` | 原图的字节，见上「取原图」 |
+| `look`（读的流） | 是 | `{ file, only?, area? }` | 白板：原图的字节，见上「取原图」。图片：第 23 节 |
 
 **读写文档**（`text@1`，`text-tools.mjs`）：
 
@@ -2541,7 +2541,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ## 22. 成品的格式
 
-图片这类文件：工作目录里那张图是照图层**算出来的**，从图读不回图层。图层照旧是文档，走同一套版本记录、同步、批注；换掉的只有「认文件、外面动了文件、写回」三件，在 `lib/derived.mjs`，格式标了 `derived` 才走。现在登记的四种格式都没标，一步都不经过。
+图片这类文件：工作目录里那张图是照图层**算出来的**，从图读不回图层。图层照旧是文档，走同一套版本记录、同步、批注；换掉的只有「认文件、外面动了文件、写回」三件，在 `lib/derived.mjs`，格式标了 `derived` 才走。现在登记的四种格式都没标，一步都不经过；图片（第 23 节）写好了，还没登记。
 
 ### 认得出自己写出去的
 
@@ -2611,3 +2611,54 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 - 不接上一份的记录（第 17 节），不进找回（第 19 节）。
 - 旧版插件不认识这样的格式，也就打不开这种文件；图片那种格式要在清单里写最低版本。
+
+## 23. 图片
+
+适配器在 `plugin/lib/formats/image.mjs`，是第 22 节说的成品格式：`.png` `.jpg` `.jpeg` `.webp` `.heic` `.heif`。文档的写法和合成的规则在 `plugin/lib/image/README.md`。**现在还没登记**：没登记之前，这一节的路由都答 `not_found`（字体除外），工具报 `not_board`。
+
+登记要给它一张「台面」（排队和算图的进程）：模块起来时 `registerFormat(imageFormatOn(deskFor(host)))`，模块关时叫它的 `close()`。没打开过图片，不起进程，也不载入三个图片库。
+
+### 能不能改
+
+`parse` 只看文件头，打开时就答得出：
+
+- 能改：什么都不带；存回去会丢东西的（有损的 WebP 存成无损的）带 `note`。
+- 只能看（`viewOnly: { message, saveAs }`）：四色 JPG、HEIC 的 `saveAs` 是 `true`，另存成 PNG 再改；动图、认不得的色彩配置、太大的是 `false`。
+- 版本记录里有一样这一版不认识：`newer` 答 `true`，整份只能看，不丢掉那一层。
+- `roomFor`：放进来的字和小图太多、估出来写回时要超过内存上限的，那一批不收。
+
+### 谁填哪几样
+
+助手写一层不用给 `by` `place` `of`，调色圈的一块不用给 `about`：`normalize` 填好（`image/fill.mjs`）。页面和恢复给的已经是全的，差一样就不收。层的种类不能换，要换就删了用另一个编号重加。
+
+### 三种位置
+
+批注的 `location` 三种：
+
+- `{ layer, p, at, src }`：一层上的一点。`p` 是那一层自己的坐标，`at` 是那时在画布哪里，`src` 是原图编号的前 16 位。助手开的可以只有 `{ layer, src }`。
+- 上面这样再加 `area: { type: 'polygon', points }`、`layer` 是 `photo`：圈着一块，点是画布坐标。
+- `{ whole: true, src }`：整张。
+
+前两种照那一层自己的坐标记，层挪了不用改。层删掉时把它最后在画布哪里记进 `at`。`src` 和现在的原图对不上，就说清「照的是以前那张」。
+
+### 工具
+
+- `read`：`{ canvas: { path, hash, w, h, kind }, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
+  - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
+- `write`：只写 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
+  - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画布外面）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）。这几样量不出来不算没写成。
+- `look`：`{ file, only?, area? }`，回一张 PNG，最长边不超过 2000。`only` 只看一层；调色层和藏着的层看不了，会说为什么。
+
+### 路由
+
+| 路由 | 请求 | 回答 |
+| --- | --- | --- |
+| `POST /files/<编号>/made` | `{ do: 'text', n, text, glow?, slot? }` | 写好的字：编号、大小、离对齐点多远、`missing` |
+| 同上 | `{ do: 'scale', n, px, size, slot? }` | 缩好、换好色彩的小图 |
+| 同上 | `{ do: 'tiles', n, src, tiles: [[列, 行]], slot? }` | 原图切的块，一块 1024，一次最多 64 块 |
+| `POST /files/<编号>/save-as` | `{ session }` | `{ path, w, h }`：现在的样子另存成 PNG，叫「原名 2」，有了就 3，不盖已有的 |
+| `GET /fonts/index.css`、`/fonts/files/<名字>.woff2` | | 改图上的字用的字体，和后台画字的同一套 |
+
+- 字节照编号从第 21 节的 `GET …/matter/<编号>` 取。`n` 是缩到几分之一：1、2、4、8。
+- 同一个 `slot` 只做最新的一份，被顶掉的回 `unavailable`；请求断了就不做了，同一件还有别处在等的接着做。
+- 只能看、`saveAs` 又是 `false` 的，`save-as` 回 `read_only`。
