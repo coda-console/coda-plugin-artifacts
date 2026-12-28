@@ -227,6 +227,15 @@ test('HEIC 的盒子写得再多，也只留主图和问到的几件：属性表
   assert.ok(Math.max(0, ...asked) < 1000, '放不下的，不先开那么大的数组');
   assert.equal(say(heic({ items: { 2: 'hvc1' }, links: [['auxl', 2, [1]]], aux: { 2: 'x'.repeat(300) + DEPTH } })), `${PLAIN}（里面还带着别的图，带不过去）`);
 });
+test('一份 HEIC 所有的表合着算，最多五万个盒子：只是别的几件太多，主图照样看得了；目录自己就超了的打不开', () => {
+  const items = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 2, 'hvc1'])), links = (n) => Array.from({ length: n }, () => ['thmb', 2, [1]]);
+  assert.equal(say(heic({ items: items(30_000) })), `${PLAIN}（里面还有另外 30000 张图，带不过去）`);
+  assert.equal(say(heic({ items: items(2), links: links(30_000) })), `${PLAIN}（里面还有第二张图，带不过去）`);
+  assert.equal(say(heic({ items: items(30_000), links: links(30_000) })), PLAIN);
+  const whole = heic();
+  assert.equal(say(Buffer.concat([whole, Buffer.alloc(8 * 40_000, box('free'))])), PLAIN);
+  assert.throws(() => say(Buffer.concat([whole, Buffer.alloc(8 * 50_000, box('free'))])), { code: 'bad_file', message: '这个文件里的小段太多，打不开' });
+});
 test('HEIC 的拍摄信息分几段，有一段起点写到文件外面：不算数，不拿它抵别的段的大小', () => {
   const far = (b) => { b.writeUInt32BE(0xffffffff, b.length - 16); b.writeUInt32BE(0, b.length - 12); return b; };
   assert.equal(shotIn(heic({ shot: shotWith(FULL), split: 2, loc: far })), null);

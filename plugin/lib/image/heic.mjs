@@ -16,15 +16,15 @@ const pick = (list, kind) => list.find((box) => box.kind === kind)?.data;
 const NAME = 256;
 
 /**
- * 打开目录：{ top, inside, main（主图的编号）, mine（主图的属性盒子）, used（各件用到过的盒子，一个只记一次）, firstOf }。
+ * 打开目录：{ open（再拆一层盒子，个数和前面的合着算）, top, inside, main（主图的编号）, mine（主图的属性盒子）, used（各件用到过的盒子，一个只记一次）, firstOf }。
  * `firstOf(编号的 Set, 种类)` → Map(编号 → 它头一个这种盒子的内容)。属性表可以有几百万行，所以不替每一行留东西，要谁的再走一遍。
  */
 export function shelfOf(bytes) {
-  const top = boxes(bytes), meta = pick(top, 'meta');
+  const count = { boxes: 0 }, open = (data) => boxes(data, count), top = open(bytes), meta = pick(top, 'meta');
   if (!meta || !pick(top, 'mdat')) throw cut();
-  const inside = boxes(meta.subarray(4)), first = pick(inside, 'pitm'), shelf = pick(inside, 'iprp');
+  const inside = open(meta.subarray(4)), first = pick(inside, 'pitm'), shelf = pick(inside, 'iprp');
   if (!first || !shelf) throw strange();
-  const lists = boxes(shelf), all = boxes(pick(lists, 'ipco')), table = pick(lists, 'ipma');
+  const lists = open(shelf), all = open(pick(lists, 'ipco')), table = pick(lists, 'ipma');
   const wide = table[0] > 0, long = table[3] & 1;
   /** 一行一行走：`row(编号)` 开一行，回一个收盒子的，不要这一行就回空。 */
   const walk = (row) => {
@@ -59,13 +59,13 @@ export function shelfOf(bytes) {
     });
     return found;
   };
-  return { top, inside, main, mine, used, firstOf };
+  return { open, top, inside, main, mine, used, firstOf };
 }
 
 /** 每一件是哪种：Map(编号 → 种类)。 */
-function kindsOf({ inside }) {
+function kindsOf({ open, inside }) {
   const list = pick(inside, 'iinf');
-  return new Map(boxes(list.subarray(list[0] ? 8 : 6)).filter(({ kind, data }) => kind === 'infe' && data[0] >= 2).map(({ data }) => {
+  return new Map(open(list.subarray(list[0] ? 8 : 6)).filter(({ kind, data }) => kind === 'infe' && data[0] >= 2).map(({ data }) => {
     const wide = data[0] > 2;
     return [wide ? data.readUInt32BE(4) : data.readUInt16BE(4), data.toString('latin1', wide ? 10 : 8, wide ? 14 : 12)];
   }));
@@ -75,10 +75,10 @@ function kindsOf({ inside }) {
 const idsIn = (data, at, count, size) => Array.from({ length: count }, (_, i) => data.readUIntBE(at + i * size, size));
 
 /** 件之间的关系：[{ kind, from, to: [编号] }]。一共提到多少个编号有上限。 */
-function linksOf({ inside }) {
+function linksOf({ open, inside }) {
   const list = pick(inside, 'iref'), size = list?.[0] ? 4 : 2;
   let total = 0;
-  return list ? boxes(list.subarray(4)).map(({ kind, data }) => {
+  return list ? open(list.subarray(4)).map(({ kind, data }) => {
     const count = data.readUInt16BE(size);
     total += count;
     if (total > MOST_PARTS) throw strange();
@@ -138,12 +138,12 @@ function useOf(data) {
  * 不算的：拼主图用的小块、缩略图、透明。
  */
 export function othersIn(shelf) {
-  const { top, inside, main, firstOf } = shelf, kinds = kindsOf(shelf), links = linksOf(shelf), of = (kind) => links.filter((one) => one.kind === kind);
+  const { open, top, inside, main, firstOf } = shelf, kinds = kindsOf(shelf), links = linksOf(shelf), of = (kind) => links.filter((one) => one.kind === kind);
   const pictures = [...kinds].filter(([, kind]) => !['Exif', 'mime', 'uri '].includes(kind)).map(([id]) => id);
   const spare = new Set([main, ...of('dimg').flatMap(({ to }) => to), ...of('thmb').map(({ from }) => from), ...of('auxl').map(({ from }) => from)]);
   const eyes = new Set();
   let total = 0;
-  for (const { kind, data } of boxes(pick(inside, 'grpl') ?? Buffer.alloc(0))) {
+  for (const { kind, data } of open(pick(inside, 'grpl') ?? Buffer.alloc(0))) {
     if (kind !== 'ster') continue;
     const count = data.readUInt32BE(8);
     total += count;
