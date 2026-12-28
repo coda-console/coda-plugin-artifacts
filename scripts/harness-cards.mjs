@@ -710,22 +710,18 @@ async function run() {
     await step('停下的网页划走再回来：不占名额，别的都跑着；点「重新运行」、按回车都跑得起来', ['卡'], async () => {
       const others = Array.from({ length: LIVE }, (_, n) => `别的${n + 1}`);
       const board = await pagesBoard('停下的', ['抢键盘', ...others]);
-      // 按过它、又出来以后，它自己反复把键盘要回去（没按过的网页，浏览器不让它抢）。
-      await writeFile(at('抢键盘.html'), `${keyed('抢键盘')}<input id="i"><script>addEventListener('pointerdown', () => { parent.postMessage({ sample: '按到了' }, '*'); setInterval(() => { window.focus(); i.focus(); }, 120); })</script>`);
+      // 在它里面按一下 g，它就开始反复把键盘要回去（人没动过手的网页，浏览器不让它抢）。
+      await writeFile(at('抢键盘.html'), `${keyed('抢键盘')}<input id="i"><script>addEventListener('keydown', (event) => event.key === 'g' && setInterval(() => { window.focus(); i.focus(); }, 120))</script>`);
       await go(board);
       const stopped = () => ev(`Boolean(document.querySelector('[data-wb-id="p1"] .pf-stopped'))`);
       const running = async () => (await cards.cards()).filter((one) => one.state === 'live').map((one) => one.id).sort();
       const allRun = () => until(`别的 ${LIVE} 张都在跑`, async () => q(await running()) === q(others.map((_, n) => `p${n + 2}`)), 30_000);
-      /** 点进去再出来，等它抢到被停。 */
+      /** 点进去再出来，等它抢到被停。在跑、在等名额都一样：双击就进（iPhone 上头一张和末一张离中间一样远，谁先跑不一定）。 */
       const provoke = async () => {
-        await cards.state('p1', ['live'], 20_000);
         await double('p1');
-        await until('键盘到了框里', inFrame, 15_000);
-        // 框刚刚才接鼠标：等它露出来再过两帧，不然这一下会落在白板上。
-        await ev('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))');
+        await until('键盘到了框里', inFrame, 20_000);
         await listen();
-        await cards.tap('[data-wb-id="p1"] [data-wb-card-in] iframe');
-        await until('网页里按到了', () => ev("window.__samples.includes('按到了')"), 15_000);
+        await typesInto('抢键盘', 'g');
         await ui.escape();
         await until('抢了几次被停下', stopped, 20_000);
       };
@@ -744,6 +740,17 @@ async function run() {
       await inBox('p1', 160, 120);
       await cards.tap('[data-wb-id="p1"] .pf-again');
       await provoke();
+      await allRun();
+      // 框在另一个进程里抢着键盘时被拆掉，Chrome 偶尔还把按键派给它，页面这边怎么点都收不到（二十来次里一次）；借别的框过一下才认回来。
+      // 客户端里框和页面在同一个进程，没有这回事。
+      await ev(`(async () => {
+        const turn = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+        document.querySelector('[data-wb-id="p2"] iframe').focus();
+        await turn();
+        document.querySelector('.wb-surface').focus();
+        await turn();
+        return true;
+      })()`);
       await click(await inBox('p1', 160, 225));
       await tab.call('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
       await tab.call('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
