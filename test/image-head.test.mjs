@@ -58,6 +58,9 @@ test('哪些能改、哪些只能看、哪些打不开', async () => {
   assert.deepEqual([headOf(lossy), headOf(clean)].map(({ w, h }) => [w, h]), [[4, 3], [4, 3]]);
   assert.deepEqual(say(riff([['VP8X', wide(30, 20, 2)], ['ANIM', Buffer.alloc(6)], ['ANMF', Buffer.alloc(16)]])), YET);
 
+  const framed = (mark, bits) => { const b = Buffer.from(fixture('plain-444.jpg')), at = b.indexOf(Buffer.from([0xff, 0xc0])); b[at + 1] = mark; b[at + 4] = bits; return b; };
+  for (const mark of [0xc3, 0xc9, 0xca]) assert.deepEqual(say(framed(mark, 8)), YET);
+  for (const [mark, bits] of [[0xc1, 12], [0xc5, 8], [0xcb, 8]]) assert.throws(() => say(framed(mark, bits)), bad('这种 JPG 打不开'));
   const cmyk = Buffer.from(fixture('plain-444.jpg')), at = cmyk.indexOf(Buffer.from([0xff, 0xc0]));
   const four = Buffer.concat([cmyk.subarray(0, at + 2), Buffer.from([0, 20]), cmyk.subarray(at + 4, at + 9), Buffer.from([4]), cmyk.subarray(at + 10, at + 19), Buffer.from([4, 0x11, 0]), cmyk.subarray(at + 19)]);
   assert.deepEqual(say(four), OTHER);
@@ -69,7 +72,8 @@ test('哪些能改、哪些只能看、哪些打不开', async () => {
   const sized = (w, h, bits, type) => { const b = Buffer.from(png([])), body = b.subarray(8, 33); body.writeUInt32BE(w, 8); body.writeUInt32BE(h, 12); body[16] = bits; body[17] = type; return b; };
   assert.equal(say(sized(8000, 6000, 8, 2)), undefined);
   assert.deepEqual(say(sized(8000, 6300, 8, 2)), BIG);
-  assert.deepEqual(say(sized(8000, 6000, 16, 6)), BIG); // 点数没超，估出来要 2.3 GB 以上
+  assert.equal(say(sized(8000, 6000, 16, 6)), undefined); // 估 2312 MB，正好还能改
+  assert.deepEqual(say(sized(8000, 6200, 16, 6)), BIG); // 点数没超，估出来要 2.3 GB 以上
   assert.throws(() => say(sized(20000, 8000, 8, 2)), bad('这张图太大，打不开'));
   assert.equal(Math.round(megabytesOf({ kind: 'jpeg', w: 4000, h: 3000 }, 2)), 632);
 });
@@ -121,6 +125,8 @@ test('色彩配置：认得 sRGB、P3、Adobe RGB 和灰度的；查表式的、
 });
 
 test('灰度的图加了彩色：灰度那份色彩配置换成彩色的，明暗曲线照旧，原来的灰看着不变，加的颜色也对', async () => {
+  const wide = iccOf({ m: ADOBE });
+  assert.equal(colored(wide), wide); // 灰度图带着彩色配置的，很常见
   const icc = iccOf({ space: 'GRAY', gamma: 1.5, more: [['cprt', Buffer.from('text\0\0\0\0abcde')]] }), gray = profileOf(icc), red = colorIn('#e04030', gray), same = profileOf(colored(icc));
   assert.equal(colored(icc).readUInt32BE(0), colored(icc).length);
   for (let v = 0; v <= 1; v += 0.05) for (const curve of same.curves) assert.equal(curve(v), gray.curves[0](v));
@@ -136,6 +142,12 @@ test('灰度的图加了彩色：灰度那份色彩配置换成彩色的，明�
     [224, 64, 48].forEach((v, q) => assert.ok(Math.abs(seen[(5 * it.w + 5) * 4 + q] - v) <= 3));
     for (let y = 16; y < it.h; y++) for (let x = 16; x < it.w; x++) for (let q = 0; q < 4; q++) assert.ok(Math.abs(seen[(y * it.w + x) * 4 + q] - before[(y * it.w + x) * 4 + q]) <= 1);
     if (it.head.kind === 'png') assert.equal(chunksOf(out)[1][0], 'iCCP');
+  }
+  const both = Buffer.concat([Buffer.from('ICC_PROFILE\0\x01\x01', 'latin1'), wide]), zip = Buffer.concat([Buffer.from('w\0\0', 'latin1'), deflateSync(wide)]);
+  for (const bytes of [pngOf({ w: 2, h: 1, bits: 8, type: 0, samples: [9, 200], extra: [['iCCP', zip]] }, random(2)), withParts(fixture('progressive-gray.jpg'), [[0xe2, both]])]) {
+    const it = await open(bytes), now = new Uint8ClampedArray(it.data);
+    now.set([200, 40, 60], 0);
+    assert.deepEqual((await open(await save(it, now))).head.icc, wide);
   }
 });
 

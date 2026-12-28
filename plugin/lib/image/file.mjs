@@ -69,10 +69,11 @@ export async function save(it, now) {
     jpg.restamp(inside, data, now, head.turn);
     return jpg.write(inside);
   }
-  const paper = kit().createCanvas(sw, sh), pen = paper.getContext('2d'), sheet = pen.createImageData(sw, sh), flat = stored(now, it);
-  sheet.data.set(flat);
-  pen.putImageData(sheet, 0, 0);
+  const { createCanvas, ImageData } = kit(), paper = createCanvas(sw, sh), flat = stored(now, it);
+  paper.getContext('2d').putImageData(new ImageData(flat, sw, sh), 0, 0); // 不经 createImageData：那样多占一整张
   let clear = false;
   for (let i = 3; i < flat.length && !clear; i += 4) clear = flat[i] < 255;
-  return webp.write(bytes, await paper.encode('webp', 100), { w: sw, h: sh, clear });
+  const made = await paper.encode('webp', 100);
+  paper.width = paper.height = 1;
+  return webp.write(bytes, made, { w: sw, h: sh, clear });
 }

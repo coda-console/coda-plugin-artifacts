@@ -51,9 +51,10 @@ function tagsOf(bytes) {
 
 /**
  * 灰度的色彩配置套不到彩色上：换成一份彩色的，明暗曲线照抄、基色用 sRGB 的，图里原来的灰看着不变。
- * 只收 profileOf 认得的灰度配置。
+ * 灰度图带的本来就是彩色配置的，原样还回去。只收 profileOf 认得的。
  */
 export function colored(gray) {
+  if (gray.toString('latin1', 16, 20) !== 'GRAY') return gray;
   const from = tagsOf(gray), xyz = (...values) => {
     const out = Buffer.alloc(20);
     out.write('XYZ ', 'latin1');

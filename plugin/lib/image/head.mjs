@@ -5,7 +5,8 @@ import { facing, turnOf } from './exif.mjs';
 import { P3, profileOf, profileOfCodes, profileOfGamma, unpackProfile } from './icc.mjs';
 import { boxes, cut, formatOf, isExif, isMpf, jpegIcc, jpegParts, pngParts, storesRgb, strange, webpParts } from './parts.mjs';
 
-const MOST = { open: 150e6, edit: 50e6, megabytes: 2300 }; // 多少像素以上打不开、只能看；估出来多少 MB 以上只能看
+/** 多少像素以上打不开、只能看；估出来多少 MB（2.3 GB）以上只能看。 */
+export const MOST = Object.freeze({ open: 150e6, edit: 50e6, megabytes: 2355 });
 
 /** 改这张图再写回去，大约要多少 MB。`layers` 是有几层整张大的像素，小的按面积折。 */
 export function megabytesOf({ kind, bits = 8, w, h }, layers = 0) {
@@ -19,15 +20,16 @@ const SAY = {
   yet: { message: '这种图还改不了，只能看', saveAs: false },
 };
 
+const RARE = [0xc3, 0xc9, 0xca]; // 无损的、算术编码的：画布解得开，系数我们读不了。12 位的画布解出来是花的，算打不开
 function readJpeg(bytes) {
   const { parts, frame, tail } = jpegParts(bytes), { mark, bits, w, h, channels } = frame;
-  if (mark > 0xc2 || bits !== 8 || ![1, 3, 4].includes(channels.length)) throw strange('这种 JPG 打不开');
+  if (![0xc0, 0xc1, 0xc2, ...RARE].includes(mark) || bits !== 8 || ![1, 3, 4].includes(channels.length)) throw strange('这种 JPG 打不开');
   const icc = jpegIcc(parts), profile = profileOf(icc), [most, tall] = ['h', 'v'].map((k) => Math.max(...channels.map((c) => c[k])));
-  const uneven = channels.some((c) => !c.h || !c.v || most % c.h || tall % c.v);
+  const look = RARE.includes(mark) || !profile || channels.some((c) => !c.h || !c.v || most % c.h || tall % c.v);
   const loses = tail > 0 && parts.some(isMpf) ? '这个文件里还带着一张副图（HDR 或连拍用的），改过再存就没有了' : undefined;
   return {
     kind: channels.length === 4 ? 'cmyk' : 'jpeg', w, h, bits: 8, rgb: channels.length === 3 && storesRgb(parts, frame),
-    turn: turnOf(parts.find(isExif)?.data), icc, profile, look: uneven || !profile ? 'yet' : undefined, note: loses,
+    turn: turnOf(parts.find(isExif)?.data), icc, profile, look: look ? 'yet' : undefined, note: loses,
   };
 }
 
