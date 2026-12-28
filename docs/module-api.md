@@ -1453,7 +1453,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
   - 这条在缓冲层的同一次核对里生效，没有「先查在不在、再写」的空档。
   - 对不上就整批不写，按 `written: false` 交回现在的版本。这是正常回答，不是错误：`coda.error` 带不了数据。
 - **实时**：改动经缓冲层，回复和标记经批注，都在同一个文件的事件流里推给打开的视图（`change`、`comments` 事件）。测试台里一秒内出现（第 9 节、`scripts/harness.mjs` 的 `tool-*` 检查）。
-- **给 agent 的说明**：插件带三个技能：`board`（`plugin/skills/board/SKILL.md`）讲白板的工具、批注和版本、投递文字的格式和 `ifMatch` 规则；`markdown`（`plugin/skills/markdown/SKILL.md`）讲文档的读写；`html`（`plugin/skills/html/SKILL.md`）讲网页的读写。各带一份面板写法 `references/tweak-panel.md`。参数文件的说明收在 `docs/tune/`，不随插件发（第 18 节）。
+- **给 agent 的说明**：插件带四个技能：`board`（`plugin/skills/board/SKILL.md`）讲白板的工具、批注和版本、投递文字的格式和 `ifMatch` 规则；`markdown`（`plugin/skills/markdown/SKILL.md`）讲文档的读写；`html`（`plugin/skills/html/SKILL.md`）讲网页的读写；`image`（`plugin/skills/image/SKILL.md`）讲改图，四件常见的事从头到尾写在 `references/examples.md`。各带一份面板写法 `references/tweak-panel.md`。参数文件的说明收在 `docs/tune/`，不随插件发（第 18 节）。
 
 ## 12. 版本
 
