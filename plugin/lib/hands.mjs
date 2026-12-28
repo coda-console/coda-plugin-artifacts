@@ -33,7 +33,6 @@ export function handFor({ buffer, matter, id, signal }) {
  * 转出来的临时放着，用完叫 `done()`。
  */
 export function intakeHands({ host, state, session, matter, id, format, signal }) {
-  const made = [];
   return {
     async locate(path) {
       const { checkout, path: rel } = await locateFile(host, state, { session, path, only: format }).catch((error) => {
@@ -42,6 +41,15 @@ export function intakeHands({ host, state, session, matter, id, format, signal }
       });
       return join(checkout, rel);
     },
+    ...stepHands({ matter, id, format, signal }),
+  };
+}
+
+/** 人的动作要的几样（格式适配器的 ready）：`held(原料编号)` → 路径，没交上来为 null；`put`、`convert`、`done` 同上。 */
+export function stepHands({ matter, id, format, signal }) {
+  const made = [];
+  return {
+    held: async (key) => (await matter.hold(id, key))?.path ?? null,
     put: (path) => matter.putFile(id, path),
     async convert(path, { max, side }) {
       const { dir } = matter.made(id), to = join(dir, `${randomBytes(12).toString('hex')}.part`);

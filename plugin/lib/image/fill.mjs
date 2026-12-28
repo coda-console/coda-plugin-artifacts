@@ -32,7 +32,7 @@ export function filled(documents, paths, before, by) {
   for (const path of layers) {
     const was = before.get(path), it = { ...documents.get(path), by: was?.by ?? by };
     if (was && was.kind !== it.kind) throw invalid(path, `已经是${KINDS[was.kind]}了，换不成别的。删掉它，另起一个编号加`);
-    if (it.kind === 'picture' && was?.px === it.px) it.of = was.of;
+    if (it.kind === 'picture' && was && was.px === it.px) it.of = was.of;
     if (was && (it.kind === 'photo' || it.place === undefined)) it.place = was.place;
     next.set(path, it);
   }
@@ -54,7 +54,7 @@ const WAS = [1, 0, 0, 1, 0, 0], SAW = { px: '0'.repeat(64) };
 export function problemOfWritten(path, data, before) {
   if (!isObject(data) || path === 'canvas') return problemOf(path, data);
   const it = { ...data, by: 'agent', place: data.place ?? before?.place ?? { in: null, ord: '1' } };
-  if (it.kind === 'picture' && before?.px === it.px) it.of = before.of;
+  if (it.kind === 'picture' && before && before.px === it.px) it.of = before.of;
   if (it.kind === 'adjust' && isObject(it.area)) {
     const about = it.area.about ?? PHOTO;
     it.area = { ...it.area, about: Array.isArray(about) ? about.map((one) => (isObject(one) ? { ...one, was: WAS, saw: SAW } : one)) : about };

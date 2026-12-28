@@ -2,6 +2,7 @@
 // 算图在另起的进程里（image/desk.mjs）；没有图片要算时不起进程，这里也不载入那三个图片库。
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
+import { act, baseOf, ready } from '../image/acts.mjs';
 import { LIMITS, idOf, isPath, known, layersIn, problemOf, problemOfBase } from '../image/doc.mjs';
 import { filled, problemOfWritten } from '../image/fill.mjs';
 import { MOST, megabytesOf, newer, parse } from '../image/head.mjs';
@@ -135,6 +136,9 @@ export function imageFormatOn(desk) {
       };
     },
     itemsOf, putItem, heldBy, sayOf,
+
+    // ---- 人的动作 ----
+    act, baseOf, ready,
 
     // ---- 位置、面板、助手 ----
     ...imagePlaces,

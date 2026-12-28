@@ -27,7 +27,7 @@
 //   POST /files/<编号>/history     { session, scope } → { current, versions }：版本列表（新的在前），scope 为 session 时只列这个会话的；current 是记录里最新的版本号
 //   GET  /files/<编号>/history/<版本>     { version, documents, hashes }：那一版的整块白板和每个文档的哈希
 //   POST /files/<编号>/history/diff       { version, path } → { path, op, before, after }：列表上包含这一版的那一条之前、这一版之后
-//   POST /files/<编号>/history/restore    { session, version, current, paths? } → { version, changed }：恢复，记为 person
+//   POST /files/<编号>/history/restore    { session, version, current, paths?, stack? } → { version, changed }：恢复，记为 person
 //   GET  /files/<编号>/carry       { found: { from, threads, versions } | null }：别的检出里有没有等人点的上一份记录，各有几条（第 17 节）
 //   POST /files/<编号>/carry       { from } → {}：接过来，页面随后自己重新连上；接不上 409 conflict，话是给人看的
 //   GET  /files/<编号>/changes?session=<会话>  { since, current, others, earlierGone? }：这个视图上次看到的版本之后，别人改了哪些（按谁分组）；只读，不动位置
@@ -41,6 +41,8 @@
 //   GET  /files/<编号>/live、POST /files/<编号>/live/<动作>   参数文件（.tune）接运行中的画面，见 docs/module-api.md 第 18 节和 LIVE_ACTIONS；
 //   这种文件的事件流另带 { type: 'live', live: 状态 }（认的是 events 带的画面编号 view）
 //   POST /files/<编号>/matter?upload=<名字>&at=<从哪>[&done=1]  交一片大块内容（请求体是字节）→ { at } 或 { key, size }；GET /files/<编号>/matter/<块的编号> 取，第 21 节
+//   POST /files/<编号>/act         { session, origin?, writeId, stack, src, do, … } → 回执加 steps（撤销、重做另有 undone）：人的一个动作（图片，第 24 节）
+//   GET  /files/<编号>/steps?stack=<栈>  { undo: { say } | null, redo: { say } | null }：这条栈现在能退什么、能重做什么
 //   POST /files/<编号>/made        { do: text | scale | tiles, n, slot?, … } → 编号和大小：请后台算一块（图片，第 23 节），字节从上面那条取
 //   POST /files/<编号>/save-as     { session } → { path, w, h }：现在的样子另存一份 PNG，放在原来那份旁边
 //   GET  /fonts/index.css、/fonts/files/<名字>.woff2   改图上的字用的字体，就是后台画字的那一套
@@ -56,7 +58,7 @@ import { createFrames } from './frames.mjs';
 import { changesSince, notesOf, withSummary } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, newerProblem, readHistory, stateAt, withInputs } from './history.mjs';
 import { keptFor } from './kept.mjs';
-import { handFor, placeBeside } from './hands.mjs';
+import { handFor, placeBeside, stepHands } from './hands.mjs';
 import { MAX_PIECE, matterFor } from './matter.mjs';
 import { createPages } from './pages.mjs';
 import { createTucked } from './tucked.mjs';
@@ -129,6 +131,23 @@ async function madeRoute(state, buffer, matter, id, request, signal, action) {
   } catch (error) {
     if (error.name === 'AbortError') throw new BufferError('unavailable', '不要了，没做');
     throw error;
+  }
+}
+
+/** 人的动作和栈的样子（第 24 节）：`POST …/act`、`GET …/steps?stack=`。只有收动作的格式才有。 */
+async function stepRoute(state, buffer, matter, id, request, url, signal, action) {
+  const format = formatOf((await readMeta(state, id)).path);
+  if (!format.act) throw new BufferError('not_found', '没有这个地址');
+  if (action === 'steps') return buffer.steps(id, url.searchParams.get('stack'));
+  const { session, origin, writeId, stack, src, ...given } = await readBody(request);
+  const hands = stepHands({ matter, id, format, signal });
+  try {
+    return await buffer.act(id, { session, origin, writeId, stack, src, action: given, ready: format.ready && ((one) => format.ready(one, hands)) });
+  } catch (error) {
+    if (error.name === 'AbortError') throw new BufferError('unavailable', '不要了，没做');
+    throw error;
+  } finally {
+    await hands.done();
   }
 }
 
@@ -270,8 +289,8 @@ const QUEUE_ACTIONS = {
 // 视图的版本路由（rest 是 history 之后的部分）。`state`：插件状态目录。
 async function history(buffer, state, id, request, rest) {
   if (request.method === 'POST' && rest.length === 1 && rest[0] === 'restore') {
-    const { session = null, version, current, paths } = await readBody(request);
-    return buffer.restore(id, { version, current, paths, actor: 'person', session });
+    const { session = null, stack = null, version, current, paths } = await readBody(request);
+    return buffer.restore(id, { version, current, paths, actor: 'person', session, stack });
   }
   await readMeta(state, id); // 核对编号
   const log = await readHistory(state, id);
@@ -392,6 +411,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         return new Response(bytes, { headers: { 'content-type': type, 'x-content-type-options': 'nosniff', 'content-length': String(bytes.length), 'cache-control': 'public, max-age=86400' } });
       }
       if (files === 'files' && rest.length === 0 && request.method === 'POST' && ['made', 'save-as'].includes(action)) return await madeRoute(state, buffer, matter, id, request, signal, action);
+      if (files === 'files' && rest.length === 0 && ((action === 'act' && request.method === 'POST') || (action === 'steps' && request.method === 'GET'))) return json(await stepRoute(state, buffer, matter, id, request, url, signal, action));
       if (files === 'files' && action === 'matter') return await matterRoute(state, matter, id, request, url, rest);
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'trouble' && request.method === 'POST') return json(await proposals.trouble(id, decodeURIComponent(rest[0]), await readBody(request)));
@@ -408,7 +428,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         }
         if (request.method === 'POST' && action === 'write') {
           const { writes, session = null, origin = null, writeId = null } = await readBody(request);
-          return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId }));
+          return json(await buffer.write(id, writes, { actor: 'person', session, origin, writeId, fromPage: true }));
         }
         if (action === 'focus' && ['GET', 'POST'].includes(request.method)) {
           await readMeta(state, id); // 核对编号：别给没有的文件记一份
