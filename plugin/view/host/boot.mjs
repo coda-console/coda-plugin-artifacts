@@ -150,6 +150,11 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
         ready.catch(() => {});
         let meta, connected;
         const tuckedAsked = tuckedOf.asking(format.name); // 等回答时人可能又收放过
+        /** 连上了：断着时没报成的（停在哪、开着哪几份）当场再报，不等它自己下一次再试，这几秒里页面可能就被收掉。 */
+        const arrived = (event) => {
+          if (event.type === 'connection' && event.connected) screen.settled(session).catch(() => {});
+          shell.report(event);
+        };
         try {
           meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
           signal.throwIfAborted();
@@ -157,7 +162,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
           const { id } = meta;
           const brought = opened.dotted(session, id); // 看见点才换过来的：带到助手指的那一处，不回上次停的地方
           connected = await boot.step('snapshot', () => connectFile({
-            id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: shell.report, signal: AbortSignal.any([boot.signal, signal]),
+            id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: arrived, signal: AbortSignal.any([boot.signal, signal]),
             opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids) => opened.lit(session, ids), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought,
             stayed: () => (arrival === undefined && !brought ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));
