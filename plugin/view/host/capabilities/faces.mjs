@@ -2,7 +2,7 @@
 // 形状见 runtime/src/capabilities.ts 的 FacesCapability，模块那一半是 plugin/lib/faces.mjs。
 // - 「旧了」跟着白板自己的事件流来（{ type: 'face', paths }），不补发；所以每次连上都说一遍「全部都旧了」，页面带着手上的 have 去核对。
 // - 交像素的格式：模块给的是票，这里换成地址。
-// - 白板的缩略图和首页画的是同一份（formats/board-thumb.mjs），这里交给编辑器，不另抄一份。
+// - 各格式怎么画不归这里：模块给什么就交什么，画法在编辑器里（editor-kit 的 face/；白板的在 whiteboard-editor/src/export/board-face.ts）。
 import { ArtifactError } from '../errors.mjs';
 import { LIMIT_MS } from '../keep-up.mjs';
 import { createLink } from '../link.mjs';

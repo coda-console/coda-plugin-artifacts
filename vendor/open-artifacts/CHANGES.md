@@ -22,6 +22,20 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `markdown-editor/src/preview.ts` | `lineOfPlace` 问 `placeOf`，不再为了找标题把整篇画一遍。写着行号、却没有那一行的，按标题找（`#2024`）。 |
 | `protocol/src/link-target.ts` | 重名标题编号记着数到几了，不每次从 1 找起；编出来的一样。 |
 
+## 2026-12-29：双击网页大卡，等它跑起来就进去；停着的不占名额
+
+双击（或选中按回车）一张网页大卡，早点晚点结果不一样：卡面还没回来会离开白板，还没跑的只起跑、没进去。停下的卡片划出画面再回来，会占掉一个名额却不跑。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/file-card.ts` | 卡片说自己到了哪一步（`cardInside`）；人要进的那一张记在这一处，能跑就起跑，露出来再把键盘交过去。人去做别的了、它跑不了，就作废，也不迟到地开链接。抢键盘停下的，双击、回车重新运行。 |
+| `whiteboard-editor/src/services/live-slots.ts` | `offer` 多一项：这一份停着的，来排也只等人点。 |
+| `whiteboard-editor/src/elements/FileCard.tsx` | 上面两样由它报；停着时不再另写「上次没跑完」。 |
+| `whiteboard-editor/src/elements/embed-control.ts`、`HtmlView.tsx` | 「现在用得了它」「键盘在白板手里」各抽成一个函数。 |
+| `runtime/src/capabilities.ts` | `faces` 能力加 `formatOf`：按名字是哪种格式。 |
+
 ## 2026-12-28：白板卡里画出那块白板
 
 指着白板文件的大卡，里面原来是首页那张缩略图，只有色块和灰条。现在按内容画到画布上，字、表格、记号、箭头、图片都在，和编辑器里同一套排版。首页缩略图不动。
