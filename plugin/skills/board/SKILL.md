@@ -125,11 +125,19 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 
 新建的贴纸放在哪个元素上面就贴着它，挪那个元素它跟着走。和那个元素同一批新建时，贴纸要画在它上面（`order` 里排在它后面）。
 
-链接卡（link，宽高固定不用写；`href` 写网页用 http(s) 地址并带 `kind`。下面几种不带 `kind`：本板元素 `"#element=<id>"`，工作目录里的文件（相对这块板所在的文件夹，可带 `#标题`、`#L12`、`#element=<id>`），`coda://…`，`mailto:…`。文字里的 `[字](地址)`、图片的链接同样）：
+链接卡（link，小卡不写宽高；`href` 写网页用 http(s) 地址并带 `kind`。下面几种不带 `kind`：本板元素 `"#element=<id>"`，工作目录里的文件（相对这块板所在的文件夹，可带 `#标题`、`#L12`、`#element=<id>`），`coda://…`，`mailto:…`。文字里的 `[字](地址)`、图片的链接同样）：
 
 ```json
 { "type": "link", "x": 0, "y": 520, "href": "https://example.com/", "title": "链接标题", "kind": "web" }
 ```
+
+指着工作目录里的文档（`.md`）、网页（`.html`、`.htm`）、白板（`.board.json`）的链接卡，带上 `w`、`h` 就是一张**看得到里面的大卡**：
+
+```json
+{ "type": "link", "x": 0, "y": 640, "w": 480, "h": 360, "href": "docs/plan.md#时间", "title": "发布计划" }
+```
+
+`w` 240 到 1600、`h` 160 到 1600，两个要一起写。去掉它们就变回小卡。内容总是文件现在的样子，不用抄进白板。文档带 `#标题` 就从那一节画起，只画约 8,000 字。网页会真的跑起来，一块板上同时最多 4 张（iPhone 2 张）。大卡不能转。
 
 网页卡片（html，在卡片里真的跑起来的一小份网页。`html` 写一整份网页的源码，最多 16,384 个字，多出来的写进去就被截掉；`<title>` 是卡片上沿的名字；`w`、`h` 是网页看到的窗口大小，内容更长时在卡片里滚）：
 
@@ -152,7 +160,7 @@ description: Coda Artifacts 白板（.board.json）的 agent 用法：收到「[
 | `size`（字号） | `text`（默认 `body`）、`note`、`shape` | `small` 14、`body` 16、`large` 28、`title` 48、`huge` 96（px），或 8 到 400 的数 |
 | `textAlign` | `text`、`note`、`shape` | `left`、`center`、`right` |
 | `wrap` | `text` | 换行宽度（px）；不写就只按换行符换行 |
-| `turn`（整个元素转） | `note`、`text`、`shape`、`image`、`stroke`、`sticker`、`link` | 整数度，正数顺时针，-180 到 180 |
+| `turn`（整个元素转） | `note`、`text`、`shape`、`image`、`stroke`、`sticker`、`link`（小卡） | 整数度，正数顺时针，-180 到 180 |
 | `tilt`（便签纸歪一点） | `note` | -2 到 2 度，和 `turn` 叠加 |
 | `ink`（字的颜色） | `note`、`shape` | 墨色（同文字的 `color`） |
 | `stroke`（边框颜色） | `shape` | 墨色，默认没有边框；加 `hollow: true` 只画边（要和 `stroke` 一起） |

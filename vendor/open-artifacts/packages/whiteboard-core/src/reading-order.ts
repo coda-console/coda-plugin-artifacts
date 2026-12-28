@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：链接卡的 w、h 可以没有。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Reading order: the order in which a screen reader (or the agent's view of
  * the board) walks the elements. Sections nest their contents; items read in
@@ -51,7 +52,7 @@ export function orderElementsForReading(elements: readonly BoardElement[], measu
   const boxOf = (id: ElementId): Box => boxById.get(id)!;
   const areaOf = (id: ElementId): number => {
     const element = byId.get(id);
-    return element !== undefined && 'w' in element && 'h' in element ? element.w * element.h : 0;
+    return element !== undefined && 'w' in element && 'h' in element ? (element.w ?? 0) * (element.h ?? 0) : 0;
   };
   const parentOf = new Map<ElementId, ElementId>();
   for (const section of kept) {

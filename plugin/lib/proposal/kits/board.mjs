@@ -22,6 +22,9 @@ export function boardKit(artifact) {
   const read = (store, key) => (store instanceof Map ? store.get(key) : own(store, key) ? store[key] : undefined);
   const num = (value, fallback) => (typeof value === 'number' && Number.isFinite(value) ? value : fallback);
   const clamp = (value, min, max) => Math.min(max, Math.max(min, num(value, min)));
+  // 带着 w、h 的链接卡是大卡（看得到里面的文件）：能缩放（宽 240 到 1600、高 160 到 1600），转不了。和白板的 isBigLink 一个意思。
+  const bigLink = (data) => data.type === 'link' && Number.isFinite(data.w) && Number.isFinite(data.h);
+  const turnable = (data) => TURNABLE.includes(data.type) && !bigLink(data);
   const lerp = (a, b, t) => a + (b - a) * t;
   // 末尾的 + 0 把 -0 变成 0：写进文件读回来是 0，不该算改动。
   const round = (value) => Math.round(value * 100) / 100 + 0;
@@ -110,7 +113,7 @@ export function boardKit(artifact) {
       case 'timer':
         return { ...at, w: 240, h: 132 };
       case 'link':
-        return { ...at, w: 320, h: 56 };
+        return bigLink(data) ? { ...at, w: data.w, h: data.h } : { ...at, w: 320, h: 56 };
       case 'table': {
         const columns = Object.values(data.cols ?? {});
         const w = columns.reduce((sum, column) => sum + num(column?.w, 160), 0);
@@ -158,7 +161,7 @@ export function boardKit(artifact) {
   // ---- 画出来占的地方 ----
 
   // 画出来转了几度：turn（能转的类型）加便签纸自己的 tilt。正数是顺时针。
-  const angleOf = (data) => (TURNABLE.includes(data.type) ? num(data.turn, 0) : 0) + (data.type === 'note' ? num(data.tilt, 0) : 0);
+  const angleOf = (data) => (turnable(data) ? num(data.turn, 0) : 0) + (data.type === 'note' ? num(data.tilt, 0) : 0);
   // 一个转过的矩形在方向 (nx, ny) 上的半长。
   const reach = (w, h, degrees, nx, ny) => {
     const radians = (degrees * Math.PI) / 180;
@@ -427,7 +430,7 @@ export function boardKit(artifact) {
       else if (slope <= -90) slope += 180;
       // 角度先定下来（和曲线放多大无关），再按转过之后的样子求放大多少。
       const data = unit.ids.length === 1 ? element(unit.ids[0]) : null;
-      const turned = data && TURNABLE.includes(data.type) ? Math.round(clamp(turn, 0, 1) * slope) : null;
+      const turned = data && turnable(data) ? Math.round(clamp(turn, 0, 1) * slope) : null;
       const angle = data ? (turned ?? 0) + (data.type === 'note' ? num(data.tilt, 0) : 0) : 0;
       return { ...at(distance), w: unit.w, h: unit.h, turned, angle };
     });
@@ -460,7 +463,7 @@ export function boardKit(artifact) {
 
   // ---- 大小、颜色、文字 ----
 
-  // 中心不动地缩放一个元素。文字元素改字号（和换行宽度）。改不了大小的类型（表格、链接、计时器、笔画、箭头）不动。
+  // 中心不动地缩放一个元素。文字元素改字号（和换行宽度）。改不了大小的（表格、小链接卡、计时器、笔画、箭头）不动。
   const resizeOne = (id, fx, fy) => {
     const data = need(id);
     if (data.type === 'text') {
@@ -478,12 +481,13 @@ export function boardKit(artifact) {
       if (data.wrap !== undefined) patch.wrap = Math.round(clamp(data.wrap * ratio, 8, 8000));
       return update(id, patch);
     }
-    if (!SIZABLE.includes(data.type)) return [];
+    if (!SIZABLE.includes(data.type) && !bigLink(data)) return [];
     const at = boxOf(data, id);
     const width = num(data.w, at.w);
     const height = num(data.h, at.h);
-    const w = Math.round(clamp(width * fx, 8, 8000));
-    const h = Math.round(clamp(height * fy, 8, 8000));
+    const [minW, minH, max] = bigLink(data) ? [240, 160, 1600] : [8, 8, 8000];
+    const w = Math.round(clamp(width * fx, minW, max));
+    const h = Math.round(clamp(height * fy, minH, max));
     const dw = Math.abs(w - width) < 0.5 ? 0 : w - width;
     const dh = Math.abs(h - height) < 0.5 ? 0 : h - height;
     if (!dw && !dh) return [];
@@ -549,7 +553,7 @@ export function boardKit(artifact) {
       for (const id of unit.ids) {
         moves.set(id, { dx, dy });
         const data = element(id);
-        if (!TURNABLE.includes(data.type)) continue;
+        if (!turnable(data)) continue;
         const rounded = Math.round(degrees);
         if (rounded === 0) continue;
         const wrapped = (((num(data.turn, 0) + rounded) % 360) + 360) % 360;
