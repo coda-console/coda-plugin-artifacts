@@ -197,9 +197,9 @@ export function fakeImages({ state, buffer, words = blocks }) {
       throw new Error('成品不走这条');
     },
     pieces: (data) => [data.px, data.src].filter(Boolean),
-    async render(documents, { to, piece }) {
+    async render(documents, { to, source }) {
       const { space } = documents.get('canvas');
-      const image = await flat(documents, piece);
+      const image = await flat(documents, async (key) => readFile(await source(key)));
       const bytes = await encode(image, space === 'srgb' ? undefined : { space });
       await writeFile(to, bytes);
       return { hash: sha(bytes), pixels: sha(image.data) };
