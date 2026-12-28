@@ -53,22 +53,20 @@ test('锁文件和 package.json 对得上：版本写死，都来自 npm 官方�
   }
 });
 
-test('发 npm 的包：打包时照锁文件生成 npm-shrinkwrap.json，打完删掉', async () => {
-  const { scripts } = await readJson('package.json');
+test('发 npm 的包：里面带着照锁文件生成的 npm-shrinkwrap.json，打完从目录里删掉', async (t) => {
   const dir = await tempDir();
-  try {
-    await copyFile(join(PLUGIN, 'package-lock.json'), join(dir, 'package-lock.json'));
-    const run = (line) => new Promise((resolve, reject) => {
-      const child = spawn(line, { cwd: dir, shell: true, stdio: 'inherit' });
-      child.once('error', reject).once('close', (code) => (code === 0 ? resolve() : reject(new Error(`${line} 退出码 ${code}`))));
-    });
-    await run(scripts.prepack);
-    assert.equal(await readFile(join(dir, 'npm-shrinkwrap.json'), 'utf8'), await readFile(join(dir, 'package-lock.json'), 'utf8'));
-    await run(scripts.postpack); // 留在目录里的话，之后的 npm ci 会认它、不认锁文件
-    assert.equal(existsSync(join(dir, 'npm-shrinkwrap.json')), false);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  // 只拷清单和锁文件真打一次包：带不带由 package.json 的 files、prepack 决定。
+  for (const name of ['package.json', 'package-lock.json']) await copyFile(join(PLUGIN, name), join(dir, name));
+  const child = spawn('npm', ['pack', '--json', '--ignore-scripts=false', '--cache', join(dir, '.cache'), '--pack-destination', dir], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+  const [said, errors, code] = await Promise.all([text(child.stdout), text(child.stderr), new Promise((resolve, reject) => child.once('error', reject).once('close', resolve))]);
+  assert.equal(code, 0, errors);
+  const answer = JSON.parse(said.slice(said.search(/^[[{]/m)));
+  const [packed] = Array.isArray(answer) ? answer : Object.values(answer);
+  const names = packed.files.map((file) => file.path);
+  assert.ok(names.includes('npm-shrinkwrap.json'), `包里只有 ${names.join('、')}`);
+  // 留在目录里的话，之后的 npm ci、npm install 会认它、不认锁文件。
+  assert.equal(existsSync(join(dir, 'npm-shrinkwrap.json')), false);
 });
 
 test('算图能用：起一个进程，画中文字、存成 JPG 再读回来都对得上', async () => {
