@@ -64,21 +64,25 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
   const deaths = new Map(); // 哪一件 → 做它的时候进程死过几次；做成了就忘掉
   let serial = 0, turns = 0, closed = false;
 
-  /** 叫平台起一个进程：`child` 等它起来，`drop(错误)` 不等了。到点也是不等了；不等以后才起来的，一到就收掉。 */
+  /**
+   * 叫平台起一个进程：`child` 等它起来，`drop(错误)` 不等了；到时限也是不等了。
+   * 叫、等、收都在 `call` 这一段里（和 check.mjs 一样）：平台当场抛错和过后才说不行是同一条出路；不等以后才起来的，也由它收掉。
+   */
   function raise(command, args) {
-    let waiting = true, drop;
-    const child = new Promise((resolve, reject) => {
-      const done = (settle) => (value) => {
-        waiting = false;
-        clock.clearTimeout(timer);
-        settle(value);
+    let over = false, drop, timer;
+    const call = async () => {
+      const child = await host.spawn(command, args);
+      if (over) bury(child);
+      return child;
+    };
+    const given = new Promise((_, reject) => {
+      drop = (error) => {
+        over = true;
+        reject(error);
       };
-      drop = done(reject);
-      const timer = clock.setTimeout(() => drop(new BufferError('unavailable', SAY.slow)), START_MS);
-      const settled = done(resolve);
-      host.spawn(command, args).then((one) => (waiting ? settled(one) : bury(one)), drop);
+      timer = clock.setTimeout(() => drop(new BufferError('unavailable', SAY.slow)), START_MS);
     });
-    return { child, drop };
+    return { child: Promise.race([call(), given]).finally(() => clock.clearTimeout(timer)), drop };
   }
   /** 没人要的进程：收掉，它说什么都不听。 */
   function bury(child) {
