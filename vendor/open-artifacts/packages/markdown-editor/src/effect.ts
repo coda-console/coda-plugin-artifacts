@@ -9,6 +9,7 @@
  */
 import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
+import { PRESSABLE } from '@openartifactsai/editor-kit/chrome/facts';
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import { drawPaper, type Block } from '@openartifactsai/editor-kit/paper';
 import { createFigures } from '@openartifactsai/editor-kit/paper/figures';
@@ -520,11 +521,11 @@ export function createEffectView({ page, source, preview, view, tools, starts, r
   for (const layer of [overlay, read]) layer.addEventListener('pointerdown', (event) => (pressed = { x: event.clientX, y: event.clientY }), true);
   const tapped = (event: MouseEvent): boolean => Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) <= TAP && (document.getSelection()?.isCollapsed ?? true);
 
-  // 效果里的链接点了不动（视图跳走就回不来了）；点别处回到真的预览。
+  // 效果里的链接点了不动（视图跳走就回不来了）；自己有事做的（折叠、没画完的图那颗钮）由它做；点别处回到真的预览。
   const still = (event: Event): void => {
     const target = event.target as Element;
     if (target.closest('a')) return event.preventDefault();
-    if (!target.closest('summary') && tapped(event as MouseEvent)) onLeave(null);
+    if (!target.closest(PRESSABLE) && tapped(event as MouseEvent)) onLeave(null);
   };
   read.addEventListener('click', still);
   read.addEventListener('auxclick', (event) => event.preventDefault());

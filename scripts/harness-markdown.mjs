@@ -5207,7 +5207,7 @@ checks.push(...startSteps({
 }).map(([id, title, run]) => ({ id, title, run })));
 
 // 图（harness-mermaid.mjs）。放在最后：前面的步骤留下的画面不受影响。
-checks.push(...mermaidChecks({ ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, page: () => page, agent, artifact, net, remark, say, write, ALL, click, each, onDisk, at, settled, frames, cards, markIds, pressMark, fold, threads, hold, visit, go, saved, corners, viewVersion, threadOf, PLUGIN, ROOT, WORK, POP }).map(([id, title, run]) => ({ id, title, run })));
+checks.push(...mermaidChecks({ ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, page: () => page, agent, artifact, net, remark, say, write, ALL, click, each, onDisk, at, settled, frames, cards, markIds, pressMark, fold, threads, hold, visit, go, saved, corners, viewVersion, threadOf, openPanel, effectShown, PLUGIN, ROOT, WORK, POP }).map(([id, title, run]) => ({ id, title, run })));
 
 // ---- 跑 ----
 

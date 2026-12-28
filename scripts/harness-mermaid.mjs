@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { pageKey } from '../vendor/open-artifacts/packages/editor-kit/src/frame/key.ts';
 import { BEFORE, KINDS, PLAIN, SAMPLES, WRONG, evil, maker } from './mermaid-samples.mjs';
 
 const FENCE = (code, lang = 'mermaid') => `\`\`\`${lang}\n${code}\n\`\`\`\n`;
@@ -11,6 +12,7 @@ const DOC = `# 说明\n\n先看这张图。\n\n${FENCE(FLOW)}\n图下面的一�
 const SMALL = (words) => `flowchart LR\n  a[${words}] --> b[后一步]`;
 const WIDE = `flowchart LR\n${Array.from({ length: 24 }, (_, n) => `  n${n}[第 ${n} 步要做的事] --> n${n + 1}[第 ${n + 1} 步要做的事]`).join('\n')}`;
 const FILLER = (from, count) => Array.from({ length: count }, (_, n) => `第 ${from + n} 段。${'正文写得长一点，好让页面滚得动。'.repeat(4)}`).join('\n\n');
+const HELD = '上次画到一半没画完，点一下再画';
 /** 随机样本跑多久。 */
 const RANDOM_MS = 15_000;
 /** 使坏的 138 种里，拦下来的、语法不收的以外，画得出来的至少这么多：少了就是什么也没画，这一步是空的。 */
@@ -61,7 +63,7 @@ const LAB = (file) => `(async () => {
 })()`;
 
 export function mermaidChecks(rig) {
-  const { ev, until, sleep, open, go, visit, mode, shot, click, agent, frame, IOS, page, at, onDisk, net, say, write, fold, pressMark, markIds, threads, threadOf, viewVersion, saved, corners, PLUGIN, ROOT, WORK } = rig;
+  const { ev, until, sleep, open, go, visit, mode, shot, click, agent, frame, IOS, page, at, onDisk, net, say, write, fold, pressMark, markIds, threads, threadOf, viewVersion, saved, corners, artifact, openPanel, effectShown, ALL, POP, PLUGIN, ROOT, WORK } = rig;
   const PAPER = '.md-page > .md-preview';
   const VIEW = `${PAPER} .md-figure-view`;
   const BOOK = join(WORK, 'state', 'cards.json');
@@ -551,7 +553,6 @@ export function mermaidChecks(rig) {
     await sleep(500);
     await writeFile(BOOK, JSON.stringify({ v: 1, runs: {}, stuck: Object.fromEntries(each.map((key) => [key, Date.now()])) }));
     await visit('starts.md');
-    const HELD = '上次画到一半没画完，点一下再画';
     await become('都先不画', (all) => all.length === 2 && all.every((one) => one.code && !one.drawn && one.said === HELD));
     await shot('mermaid-held');
     await click(`${PAPER} .md-figure:nth-of-type(2) .md-figure-say button`);
@@ -579,6 +580,101 @@ export function mermaidChecks(rig) {
     await visit('starts-3.md');
     await drawn(2);
     net.broken = null;
+  });
+
+  check('held-effect', '看效果、看旧版本里点「上次没画完」那颗钮：留在原处，图画出来；点图里的格子照旧回到原文', async () => {
+    const EFFECT = '.md-preview.md-effect';
+    const [before, after] = [SMALL('原来的'), SMALL('换过的')];
+    const stuck = async (code) => {
+      await until('都划掉了', async () => Object.keys((await book()).runs).length === 0, 15_000);
+      await writeFile(BOOK, JSON.stringify({ v: 1, runs: {}, stuck: { [pageKey(`${code}\n`)]: Date.now() } }));
+    };
+    const name = await show(`# 看效果\n\n先说一句。\n\n${FENCE(before)}`);
+    const thread = await rig.remark('先说一句', '图换个字', `${PAPER} .md-body`);
+    await artifact('propose', {
+      file: name, thread, say: '给你一块面板', title: '换个字', controls: [{ id: 'on', kind: 'slider', label: '换', min: 0, max: 1, step: 1, value: 0 }],
+      presets: [{ label: '换上', inputs: { on: 1 } }], compute: `(inputs, artifact, kit) => kit.merge(...(inputs.on ? [kit.replace('原来的', '换过的')] : []))`,
+    });
+    await openPanel(thread, '换上');
+    await stuck(after);
+    await click('button', '换上');
+    await become('效果里先不画', (all) => all.length === 1 && all[0].code && all[0].said === HELD, EFFECT);
+    await click(`${EFFECT} .md-figure-say button`);
+    await drawn(1, EFFECT);
+    assert.ok((await effectShown())?.includes('换过的'), '效果被收掉了');
+    await shot('mermaid-held-effect');
+    await click(`${EFFECT} .md-figure-view g.node`);
+    await until('回到原文', async () => (await effectShown()) === null);
+    await fold();
+    // 旧版本里：不当成选了这一段。
+    await saved();
+    await agent(name, '原来的', '后来的');
+    await until('换了', () => ev(`document.querySelector('${VIEW} svg')?.textContent.includes('后来的')`), 20_000);
+    await stuck(before);
+    await visit(name);
+    await drawn();
+    await viewVersion(-1);
+    const OLD = '.md-old .md-preview';
+    await become('旧版本里先不画', (all) => all.length === 1 && all[0].code && all[0].said === HELD, OLD);
+    await click(`${OLD} .md-figure-say button`);
+    await drawn(1, OLD);
+    assert.equal(await ev(`document.querySelectorAll('${OLD} .md-ring').length`), 0, '点那颗钮选中了这一段');
+    await viewVersion(0);
+  });
+
+  check('copy', '点中一格、选中字按「复制」：写完了才说，成、不成都只说一句；等着的时候又复制一次，各说各的', async () => {
+    await show(DOC);
+    // 底中闪的一句、弹的提示条，每出一句记一句（同样的话说两遍也算两句）。
+    await ev(`(() => {
+      const nodes = () => [...document.querySelectorAll('.ca-chrome .cc-hint > *'), ...${ALL}('[data-toast]')];
+      const had = new Set(nodes());
+      window.heard = [];
+      const look = () => {
+        for (const node of nodes()) if (!had.has(node)) { had.add(node); heard.push(node.textContent); }
+        requestAnimationFrame(look);
+      };
+      look();
+      window.wrote = [];
+      window.answer = () => Promise.resolve();
+      const refused = () => Promise.reject(new DOMException('不让写', 'NotAllowedError'));
+      window.coda = { ...(window.whole = window.coda), copy: (text) => { wrote.push(text); return answer(); } };
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: refused } });
+    })()`);
+    /** 做一下，停一会儿，回答说了哪几句。 */
+    const heard = async (run) => {
+      await ev(`void (heard.length = 0)`);
+      await run();
+      await until('说了一句', () => ev(`heard.length > 0`));
+      await sleep(500);
+      return ev(`heard`);
+    };
+    const copy = () => click(`${POP} [data-id="copy"]`);
+    const BAD = '没能复制，请用系统的复制';
+    await tap('改一改');
+    assert.deepEqual([await heard(copy), await ev('wrote')], [['已复制'], ['改一改']], '点中一格，写成了');
+    await ev(`void (document.execCommand = () => false, window.answer = () => Promise.reject(new Error('不让写')))`);
+    assert.deepEqual(await heard(copy), [BAD], '点中一格，没写成');
+    // 头一次还没回话，又点了别的一格复制。
+    await ev(`void (window.answer = () => new Promise((_, no) => { window.refuse = () => no(new Error('不让写')); }))`);
+    await ev(`void (heard.length = 0)`);
+    await copy();
+    await sleep(300);
+    assert.deepEqual(await ev('heard'), [], '还没写完就说了');
+    await ev(`void (window.answer = () => Promise.resolve())`);
+    await tap('收工');
+    assert.deepEqual(await heard(copy), ['已复制'], '后一次');
+    assert.deepEqual(await heard(() => ev('void refuse()')), [BAD], '前一次');
+    // 选中的字：先用浏览器自己的复制，不行才写剪贴板。
+    await rig.pick('图下面的一段', `${PAPER} .md-body`);
+    await ev(`void (window.answer = () => Promise.reject(new Error('不让写')))`);
+    assert.deepEqual(await heard(copy), [BAD], '选中的字，没写成');
+    assert.equal(await ev(`String(getSelection())`), '图下面的一段', '没写成，选着的字也没了');
+    await ev(`void Object.assign(window, { answer: () => Promise.resolve(), wrote: [] })`);
+    assert.deepEqual([await heard(copy), await ev('wrote')], [['已复制'], ['图下面的一段']], '选中的字，换一条路写成了');
+    await ev(`void (delete document.execCommand)`);
+    await ev(`void (window.wrote = [])`);
+    assert.deepEqual([await heard(copy), await ev('wrote')], [['已复制'], []], '选中的字，浏览器自己复制的');
+    await ev(`void (delete navigator.clipboard, window.coda = whole)`);
   });
 
   check('elsewhere', '看旧版本、看效果也是画出来的；深浅色换了跟着换；切到编辑再回来不重画', async () => {

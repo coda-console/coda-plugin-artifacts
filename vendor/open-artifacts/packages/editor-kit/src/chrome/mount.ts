@@ -11,6 +11,7 @@ import {
   BAR_HEIGHT_TOUCH, BAR_STRIP, blockCap, clampFloat, coveredOf, dockOf, EDGE, fitBar, isWide, placeAt, placeCard, placeClear, placeFloat, placeLayer, shorterLabels, stackedLabels, toastClear, toastOf, TOP_STRIP, TOP_STRIP_TOUCH, yieldOf,
   type Dock, type Lie,
 } from './place.ts';
+import { PRESSABLE } from './facts.ts';
 import { initialState, step, type RuleEvent, type RuleState } from './state.ts';
 import { baseline, topTucked, newsOf, newsWords, SAY_MS, tuckState, tuckStep, tuckView, type Counts, type News, type TuckEvent, type TuckView } from './tuck.ts';
 import { CHROME_CSS } from './styles.ts';
@@ -27,7 +28,7 @@ const HINT_MS = 2000;
 const BLOCK_TITLE: Record<BlockId, string> = { tune: '调整', comments: '全部批注' };
 const TUCK_KEYS = '⌘\\';
 /** 点在这些上面不算点空白。 */
-const INTERACTIVE = 'a, button, input, textarea, select, summary, label, [role="button"], [role="checkbox"], [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep], [data-ca-own]';
+const INTERACTIVE = `${PRESSABLE}, [data-opens], [data-goto], [data-wb-chrome], [data-ca-keep], [data-ca-own]`;
 
 function watched<T>(read: () => T): Watched<T> & { emit(): void } {
   const watchers = new Set<(value: T) => void>();
