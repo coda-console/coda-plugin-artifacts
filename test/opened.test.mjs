@@ -103,10 +103,12 @@ test('名单随报告走，报成了再取哪几份该亮点；为它换过来�
   await waitFor(() => posts.length === 2);
   assert.equal('beside' in posts[1], false);
   focus.take({ type: 'snapshot', epoch: 'e1', rev: 1 }); // 接上了
+  beside = ['d'];
   focus.close();
   assert.equal(lit.at(-1), '看过');
   await waitFor(() => posts.at(-1).gone);
   assert.equal(posts.at(-1).saw, 'p-2', '画出来过的，走的时候说一声');
+  assert.deepEqual(posts.at(-1).beside, ['a', 'd'], '走的时候的名单连刚离开的这份');
   assert.equal(change, null);
 });
 
