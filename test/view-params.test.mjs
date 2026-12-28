@@ -16,7 +16,7 @@ const docsOf = (values) => Object.fromEntries(Object.entries(values).map(([name,
  * batches 是各不相同的几批，tries 是一共交了几次；broke 记下不合约定的：不明的还没答复就发了别的，或再交时没说 again。
  * `landing({ batch, name, from, to })`：第几批里的一处写落下去之前叫。
  */
-function fake(values, { plan = () => 'ok', auto = true, clock, retryMs = [1, 2], landing = () => {}, unsent, link } = {}) {
+function fake(values, { plan = () => 'ok', auto = true, clock, retryMs = [1, 2], settleMs = 10_000, landing = () => {}, unsent, link } = {}) {
   const store = new Map(Object.entries(values));
   const events = [];
   const at = { epoch: 'e1', seq: 0, version: 1 };
@@ -28,7 +28,7 @@ function fake(values, { plan = () => 'ok', auto = true, clock, retryMs = [1, 2],
     const given = new Map(); // 交过的数组 → { batch（第几批）, receipt }
     let unclear = null; // 不明的那一批
     const self = connectParams({
-      unsent, ...(link && { link }), isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs, settleMs: 200, stepsMs: 60, ...(clock && { clock }) }, report: (event) => reports.push(event),
+      unsent, ...(link && { link }), isPath: tuneFormat.isPath, validate: tuneFormat.validate, timing: { retryMs, settleMs, stepsMs: 60, ...(clock && { clock }) }, report: (event) => reports.push(event),
     async write(writes, again) {
       mod.tries += 1;
       if (again !== given.has(writes) || (unclear && unclear !== writes)) mod.broke.push(`第 ${mod.tries} 次：${JSON.stringify(writes)}`);
@@ -174,7 +174,7 @@ test('一批里有一个被拒：拆开送，别的照样写进去；被拒的�
 });
 
 test('settled 等到事件也到了才算；等不到就说没有', async () => {
-  const mod = fake({ a: 1 }, { auto: false });
+  const mod = fake({ a: 1 }, { auto: false, settleMs: 200 });
   mod.page.capability.set({ a: 2 });
   assert.equal(await mod.page.capability.settled(), false);
   const waiting = mod.page.capability.settled();
@@ -631,7 +631,7 @@ test('随机：两页同时做、采纳、撤、重做，随便带来带去：�
     let late = 0; // 重做回来的上面还有别处做的
     const back = async (page, what) => {
       if (!page[what]()) return false;
-      await page.settled();
+      assert.equal(await page.settled(), true, `种子 ${seed}：没写完`);
       const [moved, ...rest] = await page.steps();
       const over = rest.filter((one) => !one.undone && one.at > moved.at);
       if (what === 'undo') assert.deepEqual([moved.undone, over], [true, []], `种子 ${seed}：退的不是最后做的`);
@@ -652,7 +652,7 @@ test('随机：两页同时做、采纳、撤、重做，随便带来带去：�
       } else if (what < 5) await back(page, 'undo');
       else if (what < 7) await back(page, 'redo');
       else await carry(page, pages[1 - at]);
-      await page.settled();
+      assert.equal(await page.settled(), true, `种子 ${seed}：没写完`);
     }
     await carry(pages[0], pages[1]);
     await carry(pages[1], pages[0]);
