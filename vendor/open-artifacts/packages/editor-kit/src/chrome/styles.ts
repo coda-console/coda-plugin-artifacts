@@ -190,7 +190,7 @@ export const CHROME_CSS = `
 .cc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .cc-layer .cc-row.cc-one > .cc-b { flex: 1; justify-content: flex-start; padding: 0 10px; }
 .cc-row > .cc-seg, .cc-row > .cc-field, .cc-row > .cc-custom { flex: 1; }
-.cc-layer[data-layer="add"] .cc-b.cc-t { flex-direction: column; gap: 0; min-width: 56px; font-size: 12px; }
+.cc-layer[data-layer="add"] .cc-b.cc-t { flex-direction: column; gap: 0; min-width: 50px; font-size: 12px; }
 .cc-switch { justify-content: space-between; gap: 12px; }
 .cc-track { position: relative; width: 26px; height: 16px; border-radius: 8px; background: var(--cc-line); flex: none; }
 .cc-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }

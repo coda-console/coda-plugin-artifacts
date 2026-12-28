@@ -70,11 +70,12 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
     ...(tool.tool === 'sticker' ? { toggleOff: release } : {}),
     rows: () => [[{ kind: 'act', id: 'upload', label: '上传图片', icon: 'image', text: true, run: () => send({ do: 'upload' }) }], [{ kind: 'custom', id: 'stickers', mount: draw.stickers() }]],
   };
+  const files: Opener = { kind: 'open', id: 'files', label: '文件', icon: 'file', again: true, rows: () => [[{ kind: 'custom', id: 'file-list', mount: draw.files() }]] };
   const into = (rank: number): Pick<BarItem, 'fold'> => ({ fold: { into: 'shape', rank } });
-  if (facts.touch) return { groups: phoneAdds(facts, hands, { add, pen, image, fit }), phone: 'add' };
+  if (facts.touch) return { groups: phoneAdds(facts, hands, { add, pen, image, files, fit }), phone: 'add' };
   const groups: Groups = [
     [
-      add('note', '便签', 'note', { tool: 'note' }), add('text', '文字', 'text', { tool: 'text' }), shapes, pen, { ...image, ...into(1) },
+      add('note', '便签', 'note', { tool: 'note' }), add('text', '文字', 'text', { tool: 'text' }), shapes, pen, { ...image, ...into(1) }, { ...files, ...into(0) },
       { ...add('table', '表格', 'table', { tool: 'table' }), wide: true, ...into(2) }, { ...add('frame', '分区', 'frame', { tool: 'container' }), wide: true, ...into(3) },
     ],
     historyActs(facts, hands),
@@ -87,7 +88,7 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
  * iPhone 的 ＋：最上一排是常用的，带字；形状两排只有图标；贴纸一行横着滑；最下面撤销、重做、看全部。
  * 一排五颗、一排七个，照那一层最宽 320、每颗至少 44 排的。
  */
-function phoneAdds(facts: Facts, hands: Hands, { add, pen, image, fit }: { add(id: string, label: string, icon: Act['icon'], pick: ToolPick): Act; pen: Opener; image: Opener; fit: Act }): Groups {
+function phoneAdds(facts: Facts, hands: Hands, { add, pen, image, files, fit }: { add(id: string, label: string, icon: Act['icon'], pick: ToolPick): Act; pen: Opener; image: Opener; files: Opener; fit: Act }): Groups {
   const { send } = hands;
   const kinds = [...BASIC_SHAPE_KINDS, ...MORE_SHAPE_KINDS];
   const shapes = kinds.map((kind) => ({ value: kind as string, label: SHAPE_KIND_LABELS[kind], icon: shapeIcon(kind), pick: { tool: 'shape', kind } as ToolPick }));
@@ -100,7 +101,7 @@ function phoneAdds(facts: Facts, hands: Hands, { add, pen, image, fit }: { add(i
   return [
     [
       add('note', '便签', 'note', { tool: 'note' }), add('text', '文字', 'text', { tool: 'text' }), pen,
-      { kind: 'act', id: 'upload', label: '图片', icon: 'image', run: () => send({ do: 'upload' }) }, add('table', '表格', 'table', { tool: 'table' }),
+      { kind: 'act', id: 'upload', label: '图片', icon: 'image', run: () => send({ do: 'upload' }) }, files, add('table', '表格', 'table', { tool: 'table' }),
       { kind: 'open', id: 'shape', label: '形状', icon: 'shape', unroll: true, rows: () => [[row('shapes', 0, 7)], [row('shapes-more', 7, all.length)]] },
       { ...image, rows: () => [[{ kind: 'custom', id: 'stickers', mount: hands.draw.stickers() }]] },
     ],

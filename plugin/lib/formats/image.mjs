@@ -79,6 +79,7 @@ export function imageFormatOn(desk, { made } = {}) {
   return Object.freeze({
     name: 'image',
     ...(made ? { face } : {}),
+    pickable: true,
     extensions: EXTENSIONS,
     typed: EXTENSIONS,
     labels: Object.freeze({ file: '图片', entity: '图层', persistedPaths: 'canvas、layers/<编号>', at: '图层编号', atMany: '图层编号' }),
