@@ -9,6 +9,8 @@ import { P3, SRGB, tablesOf } from './icc.mjs';
 
 /** 看一眼交回的图，最长边。 */
 const LOOK_SIDE = 2000;
+/** 只看一小块时，整数倍放大到长边这么长左右。 */
+const SPOT_SIDE = 800;
 const TILE = 1024;
 const MOST_TILES = 64;
 const SCREENS = { srgb: SRGB, 'display-p3': P3 };
@@ -103,16 +105,16 @@ export function serveOn(desk) {
       return { area: cut, ...numbers };
     },
 
-    /** 看一眼，存成 PNG → { path, mime }。`only`：只看一层；`area`：放大一块。 */
+    /** 看一眼，存成 PNG → { path, mime }。`only`：只看一层；`area`：放大一块。应答体就是图，写不了话：放大了几倍，拿图宽除以那块的宽。 */
     async look(documents, { only, area }, hand) {
-      const canvas = documents.get('canvas'), cut = area === undefined ? undefined : areaIn(area, canvas);
+      const canvas = documents.get('canvas'), cut = area === undefined ? undefined : areaIn(area, canvas), times = cut && Math.max(1, Math.round(SPOT_SIDE / Math.max(cut[2], cut[3])));
       if (only !== undefined) {
         const layer = documents.get(`layers/${only}`);
         if (!layer) throw new BufferError('not_found', `没有这一层：${only}`);
         if (layer.kind === 'adjust') throw invalid(`「${layer.name}」是调色，自己没有样子。看整张，或给 area 放大一块`);
         if (layer.hidden) throw invalid(`「${layer.name}」藏着，画不出来`);
       }
-      const { key } = await hand.from(canvas.src, (source) => desk.look({ documents, source, store: hand.store, only, area: cut, max: LOOK_SIDE, signal: hand.signal }));
+      const { key } = await hand.from(canvas.src, (source) => desk.look({ documents, source, store: hand.store, only, area: cut, max: LOOK_SIDE, times, signal: hand.signal }));
       return { path: hand.store.path(key), mime: 'image/png' };
     },
 

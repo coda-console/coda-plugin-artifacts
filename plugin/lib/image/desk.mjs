@@ -442,12 +442,12 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       return { hash, pixels, bytes };
     },
 
-    /** 看一眼：整张，或 `area` 那一块、`only` 那一层，最长边不超过 `max`。→ { key, w, h }；`shot` 带上原来那份文件的拍摄信息；`numbers` 要数字：→ { numbers }；`quick` 走轻的那条队（白板卡面），`as: 'webp'` 存成有损的 WebP（默认 PNG）。 */
-    async look({ documents, source, store, only, area, max, shot = false, numbers = false, quick = false, as, ...rest }) {
-      const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, shot, numbers, ...(as && { as }) };
+    /** 看一眼：整张，或 `area` 那一块、`only` 那一层，最长边不超过 `max`，`times` 放大几倍。→ { key, w, h }；`shot` 带上原来那份文件的拍摄信息；`numbers` 要数字：→ { numbers }；`quick` 走轻的那条队（白板卡面），`as: 'webp'` 存成有损的 WebP（默认 PNG）。 */
+    async look({ documents, source, store, only, area, max, times = 1, shot = false, numbers = false, quick = false, as, ...rest }) {
+      const docs = plain(documents), canvas = documents.get('canvas'), what = { only, area, max, shot, numbers, ...(as && { as }), ...(times > 1 && { times }) };
       const ask = async (hand, to) => {
         const photo = await photoOf(canvas, source, store, hand), pieces = await piecesOf(documents, async (key) => (key === canvas.src ? photo.path : source(key)));
-        return hand.talk({ do: 'look', docs, pieces, free: photo.free, only, area, max, numbers, as, ...(shot ? { from: await source(canvas.src) } : {}), to }, max ? SHORT_MS : long(size(canvas))); // 不缩的要按原大小合一遍、存一遍
+        return hand.talk({ do: 'look', docs, pieces, free: photo.free, only, area, max, times, numbers, as, ...(shot ? { from: await source(canvas.src) } : {}), to }, max ? SHORT_MS : long(size(canvas))); // 不缩的要按原大小合一遍、存一遍
       };
       const recipe = { how: ['look', docs, what], from: [canvas.src] };
       if (numbers) {

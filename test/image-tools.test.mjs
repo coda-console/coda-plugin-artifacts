@@ -106,7 +106,12 @@ test('加字、放小图、圈一块：回执说占了哪、出没出画、哪�
   // 看：入参经平台拼成了字符串。
   const stream = (input) => env.mock.openStream(ARTIFACT_KIND, 'look', Object.fromEntries(new URLSearchParams({ file: env.path, ...input })), 's1');
   const picture = async (input) => look(Buffer.from(await (await stream(input)).arrayBuffer()));
-  assert.deepEqual([(await picture({})).w, (await picture({ area: [50, 30, 20, 20] })).w, (await picture({ only: 'logo' })).h > 0], [60, 10, true]);
+  assert.deepEqual([(await picture({})).w, (await picture({ area: [50, 30, 20, 20] })).w, (await picture({ only: 'logo' })).h > 0], [60, 800, true]);
+  // 小块整数倍放大，长边到 800 左右；坐标照原图：图上的 ÷ 倍数 ＋ area 的左上角，还是那一点的颜色。
+  const [all, spot, thin] = [await picture({}), await picture({ area: [20, 10, 30, 14] }), await picture({ area: [0, 0, 60, 1] })], times = spot.w / 30;
+  assert.deepEqual([times, spot.h / 14, thin.w, thin.h], [27, 27, 780, 13]);
+  const color = ({ data, w }, x, y) => [...data.subarray((y * w + x) * 4, (y * w + x) * 4 + 4)];
+  for (const [x, y] of [[0, 0], [13, 5], [29, 13]]) assert.deepEqual(color(spot, x * times + 13, y * times + 13), color(all, 20 + x, 10 + y));
   await assert.rejects(stream({ only: 'gone' }), { code: 'not_found' });
   await assert.rejects(stream({ area: '1,2,x,4' }), { code: 'invalid' });
 

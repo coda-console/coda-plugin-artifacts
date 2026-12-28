@@ -4,7 +4,7 @@ import { random } from './random.mjs';
 
 export const W = 600, H = 450;
 /** 主角的外框、灰卡、圈的一块、小图的样子。 */
-export const STAR = [210, 140, 200, 230], CARD = [470, 250, 60, 60], SPOT = [40, 250, 120, 120];
+export const STAR = [210, 140, 200, 230], CARD = [470, 250, 60, 60], SPOT = [40, 250, 120, 120], KIN = [40, 50, 120, 80];
 const inside = ([x, y, w, h], px, py) => px >= x && px < x + w && py >= y && py < y + h;
 
 function scene(x, y, r) {
@@ -26,16 +26,19 @@ const LIGHTS = {
   bright: (c) => 255 - (255 - c) * 0.5,
   haze: (c) => 78 + c * 0.5,
 };
-/** `kind`：plain、dark（暗的）、bright（过曝的）、haze（灰蒙蒙的）。 */
-export function picture(kind, { w = W, h = H } = {}) {
+/** 小图的格子花。`dull`：同样的东西，在这张照片的光里暗一些、淡一些。 */
+const checks = (x, y, dull) => { const c = ((x >> 3) + (y >> 3)) & 1 ? [70, 190, 250] : [40, 220, 200], l = lumOf(c); return dull ? c.map((one) => (l + (one - l) * 0.72) * 0.8) : c; };
+const lumOf = ([r, g, b]) => 0.3 * r + 0.59 * g + 0.11 * b;
+/** `kind`：plain、dark（暗的）、bright（过曝的）、haze（灰蒙蒙的）。`kin`：照片里本来就有一块和小图一样的东西，照片里的是 vivid（鲜亮的）还是 dull（暗淡的）。 */
+export function picture(kind, { w = W, h = H, kin } = {}) {
   const r = random(7), samples = [];
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (const one of scene(x, y, r)) samples.push(Math.min(255, Math.max(0, Math.round(LIGHTS[kind](one)))));
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (const one of kin && inside(KIN, x, y) ? checks(x, y, kin === 'dull') : scene(x, y, r).map(LIGHTS[kind])) samples.push(Math.min(255, Math.max(0, Math.round(one))));
   return pngOf({ w, h, bits: 8, type: 2, samples }, r);
 }
-/** 小图：偏冷、偏亮、很鲜的一块，120×80，左上角缺一块是透明的。 */
-export function sticker() {
+/** 小图：偏冷、偏亮、很鲜的一块，120×80，左上角缺一块是透明的。`look`：vivid、dull（暗淡的）、ink（一格深、一格鲜）。 */
+export function sticker(look = 'vivid') {
   const samples = [];
-  for (let y = 0; y < 80; y++) for (let x = 0; x < 120; x++) samples.push(...((x >> 3) + (y >> 3) & 1 ? [70, 190, 250] : [40, 220, 200]), x < 30 && y < 30 ? 0 : 255);
+  for (let y = 0; y < 80; y++) for (let x = 0; x < 120; x++) samples.push(...(look === 'ink' && ((x >> 3) + (y >> 3)) & 1 ? [6, 10, 34] : checks(x, y, look === 'dull')).map(Math.round), x < 30 && y < 30 ? 0 : 255);
   return pngOf({ w: 120, h: 80, bits: 8, type: 6, samples }, random(3));
 }
 /** 小图的轮廓，画在 `[x, y, w, h]` 时。 */

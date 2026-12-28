@@ -2,14 +2,14 @@
 // 每把尺分两半，都回答一句句哪里不对：`did` 该变的变够了没有，`kept` 不该变的变了没有。两样一起考时，头一样只看 `did`：后一样本来就要动它的「不该变」。
 import { imageKit } from '../../plugin/lib/proposal/kits/image.mjs';
 import { ARTIFACT_KIND } from '../../plugin/lib/protocols.mjs';
-import { CARD, H, outline, picture, SPOT, STAR, sticker, W } from './ask-pictures.mjs';
-import { fill } from './asks.mjs';
+import { CARD, H, KIN, outline, picture, SPOT, STAR, sticker, W } from './ask-pictures.mjs';
+import { fill, follow } from './asks.mjs';
 import { imageEnv } from './image-env.mjs';
 import { look } from './image-files.mjs';
 
 const PHOTO = '样本.png', LOGO = 'logo.png';
 const FRAMES = new Map(); // 样本画一次就够
-const sample = (kind) => FRAMES.get(kind) ?? FRAMES.set(kind, picture(kind)).get(kind);
+const sample = (kind, kin) => { const key = `${kind} ${kin}`; return FRAMES.get(key) ?? FRAMES.set(key, picture(kind, { kin })).get(key); };
 
 // ---- 台子 ----
 const TEXTS = {
@@ -17,9 +17,9 @@ const TEXTS = {
   title: { kind: 'text', name: '标题', at: [300, 250], text: { t: '这个周末欢迎大家都来领养小动物', size: 26, weight: 500, color: '#ffffff', align: 'center', line: 1.2 } },
   note: { kind: 'text', name: '小字', at: [36, 300], text: { t: '周六上午十点', size: 20, weight: 400, color: '#ffffff', align: 'left', line: 1.2 } },
 };
-/** 开一张样本。`texts`：带上两行字；`logo`：小图摆在 [x, y]。 */
-export async function open(t, kind, { texts = false, logo } = {}) {
-  const env = await imageEnv(t, { [PHOTO]: sample(kind), ...(logo ? { [LOGO]: sticker() } : {}) });
+/** 开一张样本。`texts`：带上两行字；`logo`：小图摆在 [x, y]，`mark` 是哪一种小图，`kin` 是照片里那块同类的样子。 */
+export async function open(t, kind, { texts = false, logo, mark, kin } = {}) {
+  const env = await imageEnv(t, { [PHOTO]: sample(kind, kin), ...(logo ? { [LOGO]: sticker(mark) } : {}) });
   await env.open();
   const write = async (writes) => {
     const answer = await env.call('write', { writes });
@@ -268,16 +268,15 @@ export const EXAMS = {
     kept: (seen) => onlyChanged(seen, [], ['at'], 'logo'),
   },
   'blend.match': {
-    kind: 'plain', stage: { logo: [440, 60] }, at: logoShape,
-    // 和四周差的，补上三成到九成：少了看不出，满了小图就没了自己的颜色。
-    did: ({ a, b, boxes }) => { const [x, y, w, h] = boxes.get('logo'), core = [x + 40, y + 34, w - 44, h - 38], round = [x - 60, y + h + 10, w + 60, 60], gap = (shot) => { const [one, other] = [stats(shot, core), stats(a, round)]; return Math.abs(one.mean - other.mean) + Math.abs(one.warm - other.warm) + Math.abs(one.chroma - other.chroma); }, left = gap(b) / gap(a); return say([left <= 0.7, `还差着 ${f(left)}`], [left >= 0.1, '全成了底图的颜色']); },
+    kind: 'plain', stage: { logo: [440, 60], kin: 'dull' }, follows: true,
+    did: ({ a, b, boxes }) => nearer(a, b, onLogo(boxes)),
     // 透明的那一角底下是照片，也不许动。
     kept: ({ a, b, boxes }) => { const [x, y] = boxes.get('logo'), out = apart(a, b, { skip: boxes.get('logo') }).most, hole = apart(a, b, { box: [x, y, 28, 28] }).most; return say([out === 0, `小图外面变了 ${out}`], [hole === 0, `透明的地方变了 ${hole}`]); },
   },
   'blend.shadow': {
     kind: 'plain', stage: { logo: [440, 60] }, at: async (stage) => ({ ...await logoShape(stage), ord: '15' }),
-    // 紧挨着下沿的那一条：暗两成就看得出影子。
-    did: ({ a, b, boxes }) => { const [x, y, w, h] = boxes.get('logo'), under = [x + 20, y + h, w - 30, 3], down = stats(b, under).mean / stats(a, under).mean; return say([down <= 0.8, `影子太淡，还剩 ${f(down)}`], [down >= 0.25, '黑得像个洞']); },
+    // 紧挨着下沿的那一条，照技能里那把尺：剩五成到七成。
+    did: ({ a, b, boxes }) => { const [x, y, w, h] = boxes.get('logo'), under = [x + 20, y + h, w - 30, 3], down = stats(b, under).mean / stats(a, under).mean; return say([down <= 0.7, `影子太淡，还剩 ${f(down)}`], [down >= 0.5, `影子太重，只剩 ${f(down)}`]); },
     kept: ({ a, b, boxes }) => { const box = boxes.get('logo'), on = apart(a, b, { box: [box[0] + 34, box[1] + 2, box[2] - 38, box[3] - 6] }).most, far = apart(a, b, { skip: grown(box, 20) }).most; return say([on === 0, `小图自己变了 ${on}`], [far === 0, `远处变了 ${far}`]); },
   },
 };
@@ -309,7 +308,31 @@ export const kitOf = (layers) => imageKit({ docs: new Map([['canvas', { w: W, h:
 /** 暗处取来的颜色提到中等深浅，好往白里调。 */
 const vividOf = (color) => { const kit = kitOf(new Map()), { h, s } = kit.hsl(color); return kit.hex({ h, s: Math.max(s, 0.5), l: 0.5 }); };
 async function nowText(stage) { return { now: (await stage.layers()).get('title').text }; }
-async function logoShape(stage) { const { at, size } = (await stage.layers()).get('logo'); return { logo: { points: outline([...at, ...size]), size } }; }
+/** 小图身上不带透明那一角的一块。 */
+export const onLogo = (boxes) => { const [x, y, w, h] = boxes.get('logo'); return [x + 40, y + 34, w - 44, h - 38]; };
+export const deepOf = (s) => s.chroma / Math.max(1, s.mean);
+/**
+ * 小图和同类差几成，做完要小下去：范围两头各放了一成，只走到近的那一头，所以剩一成五以内就算到了（多出来的半成是中间那个数和平均数的差）。
+ * 原来差多少写在前头：本来就在一成五以内的，考不出东西。
+ */
+export function nearer(a, b, on) {
+  const [was, now, kin] = [stats(a, on), stats(b, on), stats(a, grown(KIN, -6))], off = (of) => [was, now].map((one) => Math.abs(of(one) / of(kin) - 1)), [light, color] = [off(({ mean }) => mean), off(deepOf)];
+  return say([light[0] > 0.15, `明暗本来就只差 ${f(light[0])}`], [light[1] <= 0.15, `明暗还差 ${f(light[1])}`], [color[0] > 0.15, `浓淡本来就只差 ${f(color[0])}`], [color[1] <= 0.15, `浓淡还差 ${f(color[1])}`]);
+}
+/** 照「光色跟上底图」有同类的那几步做：小图身上、同类身上各量三处，写一次量一次。 */
+async function matched(stage, json, change) {
+  const { logo } = await logoShape(stage), three = async ([x, y, w, h]) => { const all = []; for (let i = 0; i < 3; i++) all.push(await stage.numbers([x + Math.round((i * w) / 3), y, Math.floor(w / 3), h])); return all; };
+  let made = {};
+  const measure = async (tone) => {
+    const first = !made.match;
+    if (tone) made = change(fill(json, { ...base, logo, tone }));
+    if (tone) await (first ? stage.set(made) : stage.update({ match: { adjust: made.match.adjust } }));
+    return three(onLogo(await stage.boxes()));
+  };
+  await follow(measure, await three(grown(KIN, -6)));
+  return made;
+}
+export async function logoShape(stage) { const { at, size } = (await stage.layers()).get('logo'); return { logo: { points: outline([...at, ...size]), size } }; }
 /** 照「躲开主角」那三步找：四边各剩一条，放得下、底最干净的；放不下就缩小，不小于六成。 */
 async function roomFor(stage, id) {
   const layer = (await stage.layers()).get(id), box = (await stage.boxes()).get(id), edge = Math.ceil(H * 0.05), [sx, sy, sw, sh] = STAR;
@@ -340,6 +363,7 @@ export const AREA_TOO = {
 
 /** 做一样：照文里的那段填数、写进去，回答写了什么。`change` 用来故意写坏。 */
 export async function make(stage, exam, json, change = (one) => one) {
+  if (exam.follows) return matched(stage, json, change);
   const layers = await stage.layers(), more = await exam.at?.(stage) ?? {}, made = change(fill(json, { ...base, ...more, ...(exam.area ? { area: exam.area } : {}) }));
   const news = Object.fromEntries(Object.entries(made).filter(([, data]) => data.kind)), patches = Object.fromEntries(Object.entries(made).filter(([, data]) => !data.kind));
   // 图上有字的，调色放在字的下面、已有的调色上面。
@@ -354,4 +378,4 @@ export async function make(stage, exam, json, change = (one) => one) {
 /** 现在的样子：画面、各层、各层的框。 */
 export const seen = async (stage) => ({ shot: await stage.shot(), layers: await stage.layers(), boxes: await stage.boxes() });
 export const judge = async (rule, stage, from, to, where) => rule({ stage, a: from.shot, b: to.shot, was: from.layers, now: to.layers, boxes: to.boxes, where });
-export { apart, overlaps, stats, STAR_CORE, within };
+export { apart, CORE, outsideKept, overlaps, stats, STAR_CORE, within };
