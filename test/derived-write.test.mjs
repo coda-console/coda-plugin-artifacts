@@ -1,15 +1,18 @@
 // 成品的格式怎么写回（plugin/lib/derived.mjs）：起头、出图、收尾，算不出来再试，欠着的起来自己补，助手等写进文件。
 import assert from 'node:assert/strict';
-import fsp, { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import fsp, { mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import test from 'node:test';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { fileDir, sha256 } from '../plugin/lib/files.mjs';
+import { registerFormat } from '../plugin/lib/formats/index.mjs';
+import { WRITING } from '../plugin/lib/history.mjs';
 import { KEEP_MS, matterFor } from '../plugin/lib/matter.mjs';
-import { layer, pictures } from './support/derived-env.mjs';
-import { paint, photo, pixelsOf } from './support/derived-format.mjs';
+import { OPTIONS, PATH, layer, pictures } from './support/derived-env.mjs';
+import { createDesk, derivedFormat, paint, photo, pixelsOf } from './support/derived-format.mjs';
 import { failAppend, failRename, failSync, journal } from './support/faults.mjs';
-import { waitFor } from './support/mock-coda.mjs';
+import { mockCoda, sleep, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 async function begin(t, options) {
   const env = await pictures();
@@ -455,3 +458,69 @@ test('没人开着了：放掉以后把算出来的、从没用到的清掉，�
   await isPaintingOf(env, 2);
   assert.deepEqual(await readdir(join(fileDir(env.state, env.id), 'made')), []);
 });
+
+for (const [what, rootOf] of [['同一个目录的两种用法', ({ up }) => up], ['工作目录罩着上传目录', ({ base }) => base]]) {
+  test(`同一张图有两份登记（${what}），两边同时写进文件：后写的看得到先写的，不拿自己的盖掉`, async (t) => {
+    const base = await realpath(await tempDir());
+    const [ws, up, state] = [join(base, 'ws'), join(base, 'uploads'), await tempDir()];
+    await Promise.all([ws, up].map((dir) => mkdir(dir)));
+    const file = join(up, PATH);
+    await writeFile(file, photo('原图'));
+    const own = rootOf({ base, up });
+    const { host } = mockCoda({ state, threads: { s1: { ...workspaceOf(ws), uploadsPath: up }, own: workspaceOf(own) } });
+    const desk = createDesk();
+    const unregister = registerFormat(derivedFormat(desk));
+    const buffer = createBuffer({ host, state, ...OPTIONS });
+    const real = fsp.rename;
+    t.after(async () => {
+      fsp.rename = real;
+      syncBuiltinESMExports();
+      desk.go();
+      await buffer.close().catch(() => {});
+      unregister();
+    });
+    const sides = [];
+    for (const [session, path, color] of [['own', relative(own, file), 'red'], ['s1', file, 'blue']]) {
+      const { id } = await buffer.open({ session, path });
+      await buffer.write(id, [layer('mine', color)], { actor: 'person', session });
+      sides.push({ id, color });
+    }
+    assert.notEqual(sides[0].id, sides[1].id);
+    const logged = async (id, type) => (await readFile(join(fileDir(state, id), 'ops.jsonl'), 'utf8').catch(() => '')).split('\n')
+      .flatMap((line) => (line.startsWith('{') ? [JSON.parse(line)] : [])).filter((line) => line.type === type);
+
+    // 先到改名的停住，等两边都记了「打算写」、再让另一边有工夫走到改名：没排队时它看过磁盘就直接改名了。
+    let renames = 0;
+    const second = Promise.withResolvers();
+    fsp.rename = async (from, to) => {
+      if (to !== file) return real(from, to);
+      if ((renames += 1) > 1) second.resolve();
+      else {
+        await Promise.race([second.promise, (async () => {
+          await waitFor(async () => (await Promise.all(sides.map(({ id }) => logged(id, WRITING)))).every((found) => found.length > 0), '两边都记了打算写');
+          await sleep(1000);
+        })()]);
+      }
+      return real(from, to);
+    };
+    syncBuiltinESMExports();
+
+    desk.hold();
+    const flushed = Promise.all(sides.map(({ id }) => buffer.flush(id)));
+    await waitFor(() => desk.held.length === 2, '两边都在出图');
+    desk.go();
+    await flushed;
+
+    assert.equal(renames, 1, '只有先到的那一份改了名');
+    const disk = (await readFile(file)).toString();
+    const [winner, loser] = disk.includes(sides[0].color) ? sides : [sides[1], sides[0]];
+    const state_ = async (id) => Object.fromEntries((await buffer.snapshot(id)).documents.map(({ path, data }) => [path, data]));
+    assert.equal(disk, paint(await state_(winner.id)).toString(), '盘上是先写的那一份');
+    // 后写的把它当外面换了：收成一版，自己没写进去的那一版记一条冲突。
+    assert.equal((await state_(loser.id))['layers/base'].key, sha256(Buffer.from(disk)));
+    assert.equal((await state_(loser.id))['layers/mine'], undefined);
+    assert.equal((await logged(loser.id, 'conflict')).at(-1)?.actor, 'external');
+    assert.equal((await logged(winner.id, 'conflict')).length, 0);
+    assert.equal((await readFile(file)).toString(), disk);
+  });
+}

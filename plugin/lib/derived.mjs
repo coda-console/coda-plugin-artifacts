@@ -15,6 +15,7 @@ import { BufferError } from './errors.mjs';
 import { confine, fileDir, nameOf, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { DISK, WRITING, WRITTEN, compactStateAt, gapsOf, readHistory, stateAt } from './history.mjs';
 import { settle } from './jsonl.mjs';
+import { inLine } from './turns.mjs';
 
 /** 没做成的隔多久再试，一次比一次久。 */
 export const RETRY_MS = [5000, 30_000, 120_000];
@@ -458,9 +459,12 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
           ...(mine && was ? { temp: { ino: mine.ino }, was } : {}),
         }], { durable: true });
         announced = true;
-        // 记完到改名之间只有这一眼。
-        if (await this.statNow() !== this.heldKey) throw null;
-        await rename(temp, this.absolute);
+        // 记完到改名之间只有这一眼。磁盘上同一个文件可能有两份登记、两份缓冲（buffer.mjs 的 writeBack 同一处），
+        // 这一眼和改名按磁盘上的路径排队：后写的看得到先写的，不拿自己的盖掉。
+        await inLine(this.absolute, async () => {
+          if (await this.statNow() !== this.heldKey) throw null;
+          await rename(temp, this.absolute);
+        });
         this.seenKey = statKey(staged); // 改名不改 inode 和修改时间
       } catch (error) {
         await rm(temp, { force: true }).catch(() => {});
