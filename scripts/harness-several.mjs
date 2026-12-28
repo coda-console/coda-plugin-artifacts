@@ -424,6 +424,213 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
   assert.deepEqual((await a.errors()).filter((one) => !one.includes('status of 503')), []);
 });
 
+// ---- 图片手上的东西 ----
+
+const [PICTURE, STORE] = ['丁.png', `${DESK}.remarks.comments.store.getState()`];
+/** 画布上的一点此刻在页面的哪儿。 */
+const onPage = (p, [x, y]) => p.ev(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(), view = ${DESK}.camera.get(); return [box.x + ${x} * view.zoom + view.x, box.y + ${y} * view.zoom + view.y]; })()`);
+/** 标题里有笔画的一处。 */
+const onTitle = async (p) => onPage(p, await p.ev(`(() => { const layer = ${DESK}.layer('title'), { n, block: { w, h, at, data } } = ${DESK}.pieces.held(layer); let best = null, far = Infinity; for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (data[(y * w + x) * 4 + 3] > 200) { const d = Math.hypot(x - w / 2, y - h / 2); if (d < far) [best, far] = [[x, y], d]; } return [layer.at[0] + (at[0] + best[0]) * n, layer.at[1] + (at[1] + best[1]) * n]; })()`));
+const mouse = (p, type, [x, y], more = {}) => p.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1, ...more });
+/** 按下、挪过去；`up` 是假的就按着不放。 */
+const pull = async (p, from, to, up = true) => {
+  await mouse(p, 'mouseMoved', from, { button: 'none' });
+  await mouse(p, 'mousePressed', from);
+  for (let i = 1; i <= 6; i += 1) await mouse(p, 'mouseMoved', from.map((v, n) => v + ((to[n] - v) * i) / 6), { buttons: 1 });
+  if (up) await mouse(p, 'mouseReleased', to);
+};
+/** 底边的一颗；手机上在 ＋ 里。 */
+const bar = async (p, id) => {
+  if (!p.phone) return p.click(`.ca-chrome .cc-bar [data-id="${id}"]`);
+  if (!(await p.each('.ca-chrome [data-layer="add"]')).length) await p.click('.ca-chrome .cc-plus button');
+  await p.click(`.ca-chrome [data-layer="add"] [data-id="${id}"]`);
+};
+const titled = async (rig, phone) => {
+  await files(rig);
+  await KINDS.图片.edit(rig);
+  const a = await rig.open(PICTURE, { phone });
+  await at(a, PICTURE);
+  await until('标题在手上', () => a.ev(`Boolean(${DESK}.pieces.held(${DESK}.layer('title')))`));
+  return a;
+};
+const title = async (rig) => { const { id } = await rig.plugin.buffer.open({ session: rig.SESSION, path: PICTURE }); return (await rig.plugin.buffer.snapshot(id)).documents.find(({ path }) => path === 'layers/title').data.text; };
+const awayAndBack = async (p) => {
+  p.go('甲.md');
+  await at(p, '甲.md');
+  await turn(p, PICTURE);
+};
+const CARD = '.ask[data-size=full]';
+
+step('手上：图片里正打着的字、正拨着的，换走再回来都在，各是一步', async (rig, phone) => {
+  const a = await titled(rig, phone);
+  const spot = await onTitle(a);
+  for (let n = 0; n < 2; n += 1) await a.page.click(...spot);
+  await until('输入框开了', () => a.ev(`document.querySelector('.im-edit:not([data-done])') !== null`));
+  await a.page.insert('〔打着〕');
+  await awayAndBack(a);
+  assert.equal((await title(rig)).t.split('〔打着〕').length, 2, (await title(rig)).t);
+  const steps = () => a.ev(`${DESK}.layers.steps().undo?.say ?? null`);
+  const typed = await steps();
+  await a.page.click(...await onTitle(a));
+  await until('选中了', () => a.has('.ca-chrome .cc-pop:not([hidden]) button', ''));
+  if (phone || !(await a.each('[data-tune-panel]')).length) await a.click('.ca-chrome .cc-pop [data-id="props"]');
+  const [x, y, w, from] = await until('有「大小」', async () => (await a.each('[data-tune-panel] .cds-tune-slider', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(), one = node.querySelector(".cds-tune-slider-thumb").getBoundingClientRect(); return [x, y + height / 2, width, one.x + one.width / 2]; }'))[0]);
+  await sleep(400);
+  const was = (await title(rig)).size;
+  await pull(a, [from, y], [x + w * 0.4, y], false);
+  const held = await until('跟着变', async () => { const size = await a.ev(`${DESK}.docs().get('layers/title').text.size`); return size !== was && size; });
+  a.go('甲.md'); // 手还按着
+  await at(a, '甲.md');
+  await mouse(a, 'mouseReleased', [x + w * 0.4, y]);
+  await turn(a, PICTURE);
+  assert.equal((await title(rig)).size, held);
+  assert.deepEqual([typed, await steps()].map(Boolean), [true, true]);
+  await a.ev(`(${DESK}.undo(), null)`);
+  await until('退一步只退大小', async () => (await title(rig)).size === was && (await title(rig)).t.includes('〔打着〕'));
+  assert.deepEqual(await a.errors(), []);
+});
+
+step('手上：图片里圈了一块、话写到一半，「请助手做」写到一半，换走再回来都在', async (rig, phone) => {
+  const a = await titled(rig, phone);
+  await bar(a, 'area');
+  await until('拿着圈', () => a.ev(`${DESK}.hand.get().tool === 'area'`));
+  await sleep(300);
+  await pull(a, await onPage(a, [300, 120]), await onPage(a, [560, 300]));
+  await a.click('.ca-chrome .cc-pop button', '说一句');
+  const field = `(() => { let node = document.activeElement; while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement; return node?.tagName === 'TEXTAREA' ? node.value : null; })()`;
+  await until('光标在里面', async () => (await a.ev(field)) === '');
+  await a.page.insert('这一块太');
+  await until('写进去了', async () => (await a.ev(field)) === '这一块太');
+  const where = await a.ev(`${STORE}.draft`);
+  await awayAndBack(a);
+  assert.deepEqual(await a.ev(`${STORE}.drafts.map((one) => [one.anchor, one.text])`), [[where, '这一块太']]);
+  await until('没写完的那条在图上有标记', async () => (await a.each('[data-comment-parked]')).length === 1);
+  await a.shot(`手上-没写完的-${phone ? 'ios' : 'mac'}`);
+  await a.click('[data-comment-parked]');
+  await until('点开还是那几个字', async () => (await a.each('.ask textarea, [data-comment-card] textarea', '(node) => node.value')).includes('这一块太'));
+  await a.ev(`(${STORE}.setDraft(null), ${DESK}.hold({}), null)`);
+  await bar(a, 'ask');
+  await a.click(`${CARD} [data-word="light.lift"]`);
+  const words = await until('写进去了', async () => (await a.each(`${CARD} textarea`, '(node) => node.value'))[0]);
+  await awayAndBack(a);
+  await bar(a, 'ask');
+  await until('话还在', async () => (await a.each(`${CARD} textarea`, '(node) => node.value'))[0] === words);
+  assert.deepEqual(await a.errors(), []);
+});
+
+for (const heard of [false, true]) step(`换走：图片「请助手做」正在交就换到另一份，${heard ? '交成了：不多说，回来小条照实写，卡片里不留那句' : '没交成：在眼前那一份上说一次，写明是哪份；回来那条批注在，再交就到'}`, async (rig, phone) => {
+  const a = await titled(rig, phone);
+  a.go('乙.board.json');
+  await at(a, '乙.board.json');
+  await turn(a, PICTURE);
+  const gate = Promise.withResolvers();
+  rig.rig.tell = () => gate.promise;
+  // 说的是标题那一层：回来以后那条批注在图上有标记。
+  await a.page.click(...await onTitle(a));
+  await until('选中了', () => a.ev(`${DESK}.hand.get().picked?.id === 'title'`));
+  await bar(a, 'ask');
+  await until('说的是标题', async () => (await a.ev(`${DESK}.ask.store.getState().full?.kind`)) === 'text');
+  await a.click(`${CARD} textarea`);
+  await a.page.insert('这行字再大一点');
+  await a.click(`${CARD} [data-cds-part=send]`);
+  await until('在交了', () => rig.told.length === 1);
+  await a.ev(`(() => { window.__heard = []; new MutationObserver(() => { const text = document.querySelector('#ca-notice:not([hidden]) .ca-notice-text')?.textContent ?? ''; if (text !== window.__last && text) window.__heard.push(text); window.__last = text; }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true }); })()`);
+  await turn(a, '乙.board.json');
+  gate.resolve({ told: heard });
+  const heardOf = () => a.ev('window.__heard');
+  if (!heard) {
+    await until('在白板上说', async () => (await heardOf()).length > 0);
+    await a.shot(`换走-图片没交成-${phone ? 'ios' : 'mac'}`);
+  }
+  await sleep(700);
+  rig.rig.tell = () => ({ told: true });
+  await turn(a, PICTURE);
+  await sleep(500);
+  const all = await heardOf();
+  assert.equal(all.length, heard ? 0 : 1, JSON.stringify(all));
+  if (!heard) assert.match(all[0], /^「丁」里有话没交出去/);
+  assert.deepEqual(await a.ev(`[${STORE}.drafts.length, ${STORE}.threads.length]`), [0, 1], '那句话只有一份，在批注里');
+  const strip = () => a.has('.ask-strip', '它下一轮会读到');
+  if (!heard) {
+    assert.ok(!await strip());
+    await a.click('[data-comment-pin]');
+    await until('气泡照实写', () => a.has('[data-comment-status]', '再试一次'));
+    await a.shot(`换走-图片回来-${phone ? 'ios' : 'mac'}`);
+    await a.click('[data-comment-status] button', '再试一次');
+    await until('再交到了', () => rig.told.length === 2);
+    await a.ev(`(${STORE}.setActive(null), null)`);
+  }
+  await until('小条照实写', strip);
+  assert.deepEqual((await a.errors()).filter((one) => !one.includes('status of 503')), []);
+});
+
+step('位置：图片回来还没画好就又换走，停着的地方不丢；来回十几次一点不漂；整张放着的不算停在哪', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open(PICTURE, { phone });
+  await at(a, PICTURE);
+  const camera = () => a.ev(`(({ x, y, zoom, fitted }) => [x, y, zoom, fitted])(${DESK}.camera.get())`);
+  await awayAndBack(a);
+  assert.equal((await camera())[3], true, '没动过的，回来还是整张放着');
+  await KINDS.图片.move(a);
+  await still(a, '图片');
+  const was = await camera();
+  for (let n = 0; n < 8; n += 1) {
+    a.go('甲.md');
+    await at(a, '甲.md');
+    a.go(PICTURE);
+    await until('挂上了', () => a.ev(`Boolean(${DESK}?.camera)`)); // 图还没画好
+    a.go('乙.board.json');
+    await at(a, '乙.board.json');
+    await turn(a, PICTURE);
+  }
+  await still(a, '图片');
+  const now = await camera();
+  assert.ok(was.every((one, n) => near(Number(one), Number(now[n]), 1e-4)), JSON.stringify([was, now]));
+  // 回到整张放着：上次停的那一处不算数了
+  await bar(a, 'fit').catch(() => a.ev(`(${DESK}.camera.fit(), null)`));
+  await sleep(600);
+  await awayAndBack(a);
+  assert.equal((await camera())[3], true);
+});
+
+step('旧版本：图片那一版和现在的不一样大，还没读出来页面就又没了，再来还是那一版、那个位置；回到现在是整张放着', async (rig, phone) => {
+  await rig.put(PICTURE, PHOTO);
+  const a = await rig.open(PICTURE, { phone });
+  await at(a, PICTURE);
+  const old = async (p) => (await p.ev(`${DESK}.paper().w`)) === 900;
+  await KINDS.图片.edit(rig); // 改过一次才有旧版可看
+  await until('改的到了', async () => !await KINDS.图片.old(a));
+  await rig.put(PICTURE, picture(500, 800)); // 外面换了一张
+  await until('页面跟上', async () => !await old(a));
+  await lookBack(a);
+  await until('看着旧的', () => old(a));
+  await KINDS.图片.move(a);
+  const was = await still(a, '图片');
+  await sleep(1200);
+  const { args, device, opening } = a;
+  await a.close();
+  const b = await rig.open(null, { args, phone, device, opening, wait: false, hold: { part: /version/, gate: new Promise(() => {}) } }); // 旧的那一版一直读不到
+  await until('现在的先画着', () => b.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000);
+  await b.ev(`(${DESK}.stage.resize(), window.dispatchEvent(new Event('resize')), null)`);
+  await sleep(1200);
+  const c = await rig.again(b);
+  await until('还是那一版', () => old(c));
+  await stands(c, '图片', was, '还是那个位置');
+  await c.click('.ca-chrome .cc-bar button', '看现在的');
+  await until('现在的整张放着', async () => !await old(c) && c.ev(`${DESK}.camera.get().fitted`));
+});
+
+step('文件：开着的照片，在白板的「文件」里挑得到', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open(PICTURE, { phone });
+  await at(a, PICTURE);
+  a.go('乙.board.json');
+  await at(a, '乙.board.json');
+  if (phone) await a.click('.ca-chrome .cc-plus button');
+  await a.click('.ca-chrome [data-opens="files"]');
+  await until('列着照片', async () => (await a.each('.ca-chrome [data-layer="files"] .cc-recent[data-path]', '(node) => node.dataset.path')).includes(PICTURE));
+});
+
 step('首页：打全了名字按回车，开的是一模一样的那一份，不是名单里沾边的', async (rig, phone) => {
   await rig.put('data.md', long('data'));
   await rig.put('a.md', long('a'));
@@ -610,15 +817,24 @@ step('重来：宿主不说第几次打开的，带着文件就听它带的，�
 
 // ---- 随机混着来 ----
 
+/** 图上写着的字，从模块那边看。 */
+const words = async (rig) => {
+  const { id } = await rig.plugin.buffer.open({ session: rig.SESSION, path: PICTURE });
+  return (await rig.plugin.buffer.snapshot(id)).documents.map(({ data }) => data.text?.t ?? '').join('\n');
+};
+
 const [from, to] = (process.argv.find((arg) => arg.startsWith('--seeds='))?.slice(8) ?? '1-2').split('-').map(Number);
 const ROUNDS = Number(process.argv.find((arg) => arg.startsWith('--rounds='))?.slice(9) ?? 40);
 for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混着写、换、去掉、丢、藏、断网、撤重、模块重启（种子 ${seed}）`, async (rig, phone) => {
   let state = seed;
   const roll = (n) => (state = (state * 1103515245 + 12345) % 2147483648, Math.floor(state / 65536) % n);
-  const names = ['甲.md', '另一份.md', '第三份.md'];
-  for (const name of names) await rig.put(name, long(name.slice(0, -3)));
+  const texts = ['甲.md', '另一份.md', '第三份.md'];
+  const names = [...texts, PICTURE]; // 混一张小图：每回都要真的切块、合成，大的太慢
+  for (const name of texts) await rig.put(name, long(name.slice(0, -3)));
+  await rig.put(PICTURE, PHOTO);
+  const kindOf = (name) => (name === PICTURE ? '图片' : '文档');
   const pages = [];
-  for (const [i, name] of names.entries()) pages.push(await rig.open(name, { device: `mac-${i}` })); // 没交上的字按页分格：那是宿主管的
+  for (const [i, name] of texts.entries()) pages.push(await rig.open(name, { device: `mac-${i}` })); // 没交上的字按页分格：那是宿主管的
   // 后开的一页接手同一种设备上最近的画面；先开的那页动一下，就另领一个自己的（没动过就被丢，回来的是合起来的名单）。
   for (const p of pages) {
     await wheel(p, 300);
@@ -643,7 +859,18 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
       const what = ['写', '写', '写', '写', '换', '换', '去掉', '丢', '丢', '断', '连', '藏', '撤重', '重启'][roll(14)];
       const here = await p.path();
       log.push(`${k}${what}@${i}`);
-      if (what === '写') {
+      if (what === '写' && here === PICTURE) {
+        // 图上加一行字，再挪开一点看。
+        await p.page.call('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 400, y: 380, deltaX: 0, deltaY: -40, modifiers: 4 });
+        const word = `〔${k}〕`;
+        await p.ev(`(void ${DESK}.act({ do: 'add', layer: ${DESK}.newId('text'), data: { kind: 'text', name: '字', at: [${100 + roll(600)}, ${100 + roll(400)}], text: { t: ${JSON.stringify(word)}, size: 40, weight: 700, color: '#fff6e6', align: 'left', line: 1.2 } } }), null)`);
+        said.push([word, here]);
+        await sleep(roll(3) * 400);
+        if (cut.has(i)) {
+          await sleep(1500);
+          assert.ok(!/^已保存/.test(await p.status()), '断着网写的，说得出没存上');
+        }
+      } else if (what === '写') {
         await p.mode('编辑');
         await wheel(p, (roll(5) - 1) * 300);
         await still(p, '文档');
@@ -658,7 +885,7 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
         }
       } else if (what === '换' && !cut.has(i)) {
         await calm(p);
-        const next = names[roll(3)];
+        const next = names[roll(4)];
         const mine = await paths(p);
         if (next !== here && mine.includes(next) && roll(2)) await turn(p, next);
         else if (next !== here) p.go(next);
@@ -676,8 +903,9 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
         const mine = await paths(p);
         const reached = !cut.has(i) && live(p); // 网刚好、还没重新连上的，停在哪可能没报到
         await sleep(900);
-        const place = !reached ? null : await still(p, '文档');
-        const how = await KINDS.文档.how(p);
+        const kind = kindOf(here);
+        const place = !reached ? null : await still(p, kind);
+        const how = await KINDS[kind].how?.(p);
         const cell = (args) => JSON.stringify(rig.slots.get(`${p.device}|${JSON.stringify(args)}`) ?? null);
         if (cut.has(i) && p.key !== `${p.device}|${JSON.stringify(p.args)}`) for (const [word] of said) if (JSON.stringify(rig.slots.get(p.key) ?? null).includes(word) && !cell(p.args).includes(word)) stranded.add(word);
         pages[i] = await rig.again(p, { device: p.device });
@@ -686,8 +914,8 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
         await at(pages[i], here);
         assert.deepEqual(await paths(pages[i]), mine, '重来还是那几份');
         if (place) {
-          await stands(pages[i], '文档', place, '重来停在原处');
-          assert.equal(await KINDS.文档.how(pages[i]), how);
+          await stands(pages[i], kind, place, '重来停在原处');
+          assert.equal(await KINDS[kind].how?.(pages[i]), how);
         }
       } else if (what === '断') {
         p.cut(true);
@@ -708,8 +936,8 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
     for (const i of cut) pages[i].cut(false);
     for (const p of pages) await calm(p);
     await until('每句恰好一次', async () => {
-      const texts = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await rig.disk(name)])));
-      const wrong = said.map(([word, name]) => [word, name, ...names.map((one) => texts[one].split(word).length - 1)]).filter(([word, name, ...counts]) => counts.some((count, n) => count !== (names[n] === name ? 1 : 0) && !(count === 0 && stranded.has(word))));
+      const found = Object.fromEntries(await Promise.all(names.map(async (name) => [name, name === PICTURE ? await words(rig) : await rig.disk(name)])));
+      const wrong = said.map(([word, name]) => [word, name, ...names.map((one) => found[one].split(word).length - 1)]).filter(([word, name, ...counts]) => counts.some((count, n) => count !== (names[n] === name ? 1 : 0) && !(count === 0 && stranded.has(word))));
       if (wrong.length > 0) throw new Error(JSON.stringify(wrong));
       return true;
     }, 15_000);

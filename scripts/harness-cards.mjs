@@ -683,6 +683,13 @@ async function run() {
         await click(point);
         // 手机上这张卡画得窄，选中时卡角不画「打开」，走选中条那一颗。
         await (IOS ? ui.pop('open') : cards.press('q2', 'open'));
+        await nowAt(photo);
+        await drawnPhoto();
+        // 两份都开着：名单里都有，眼前这份标着。
+        await ui.click('.ca-chrome .cc-tl [data-opens="name"]');
+        const rows = await until('名单列出来', async () => { const all = await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id="opened"]')].map((row) => [row.dataset.path, row.hasAttribute('aria-current')])`); return all.length > 0 && all; });
+        assert.deepEqual([board, photo].map((path) => rows.find(([one]) => one === path)), [[board, false], [photo, true]]);
+        await ui.click('.ca-chrome .cc-tl [data-opens="name"]');
       }, photo, board);
     });
 
