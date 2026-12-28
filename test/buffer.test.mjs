@@ -604,7 +604,7 @@ test('服务：快照、写入（操作者记为 person）、读不了的文件�
   assert.equal(mock.queries.at(-1).resource.id, 's1');
 });
 
-test('activate 登记 files、boards、paste、transport 服务、白板工具和它的记录，导出缓冲层', async (t) => {
+test('activate 登记 files、boards、paste、transport 服务、agent 工具和它们的记录，导出缓冲层', async (t) => {
   const { mock } = await setup();
   const main = await import('../plugin/main.mjs');
   await main.activate(mock.coda);
@@ -612,9 +612,9 @@ test('activate 登记 files、boards、paste、transport 服务、白板工具�
   assert.deepEqual([...mock.services.keys()].sort(), ['boards', 'files', 'paste', 'transport']);
   const manifest = JSON.parse(await readFile(new URL('../plugin/package.json', import.meta.url), 'utf8'));
   const protocol = manifest.contributes.protocols[0];
-  // agent 工具分在两个协议上（白板读写、批注与版本），模块登记的是全部协议的操作。
+  // agent 工具分在两个协议上（读写看、批注和版本是一个，按文字读写是一个），模块登记的是全部协议的操作。
   assert.deepEqual([...mock.operations.keys()].sort(), manifest.contributes.protocols.flatMap(({ name, operations }) => Object.keys(operations).map((operation) => `${name} ${operation}`)).sort());
-  assert.deepEqual(mock.records.get(protocol.name), [{ key: 'boards', spec: { name: '白板' }, status: {} }]);
+  assert.deepEqual(mock.records.get(protocol.name), [{ key: 'artifacts', spec: { name: 'Artifacts' }, status: {} }]);
   assert.equal((await request(mock.services.get('files'), 'GET', '/files/000000000000000000000000/snapshot')).status, 404);
 });
 
