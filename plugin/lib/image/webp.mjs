@@ -1,0 +1,38 @@
+// WebP 的写回：只存无损的，色彩配置、拍摄信息和别的段照抄。编码借 @napi-rs/canvas，外壳自己拼。
+import { withoutThumb } from './exif.mjs';
+import { webpParts } from './parts.mjs';
+
+const part = (kind, data) => {
+  const head = Buffer.alloc(8);
+  head.write(kind, 0, 'latin1');
+  head.writeUInt32LE(data.length, 4);
+  return Buffer.concat([head, data, Buffer.alloc(data.length & 1)]);
+};
+const wrap = (parts) => {
+  const body = Buffer.concat([Buffer.from('WEBP'), ...parts.map(({ kind, data }) => part(kind, data))]), head = Buffer.from('RIFF\0\0\0\0', 'latin1');
+  head.writeUInt32LE(body.length, 4);
+  return Buffer.concat([head, body]);
+};
+const IMAGE = new Set(['VP8X', 'VP8 ', 'VP8L', 'ALPH']);
+
+/** 去掉色彩配置和拍摄信息：这样解出来的就是文件里原本的数、原本的方向。 */
+export const bare = (bytes) => wrap(webpParts(bytes).filter(({ kind }) => kind !== 'ICCP' && kind !== 'EXIF').map(({ kind, data }) => {
+  if (kind !== 'VP8X') return { kind, data };
+  const flags = Buffer.from(data);
+  flags[0] &= ~0x28;
+  return { kind, data: flags };
+}));
+
+/** `encoded`：画布编出来的无损 WebP；`bytes`：原来那个文件。回装好的一份。 */
+export function write(bytes, encoded, { w, h, clear }) {
+  const old = webpParts(bytes), image = webpParts(encoded).find(({ kind }) => kind === 'VP8L');
+  if (!image) throw new Error('编出来的不是无损的 WebP');
+  const of = (kind) => old.filter((one) => one.kind === kind), rest = old.filter(({ kind }) => !IMAGE.has(kind) && kind !== 'ICCP' && kind !== 'EXIF');
+  const exif = of('EXIF').map(({ kind, data }) => ({ kind, data: withoutThumb(data) }));
+  if (!of('ICCP').length && !exif.length && !rest.length) return wrap([image]);
+  const wide = Buffer.alloc(10);
+  wide[0] = (of('ICCP').length ? 0x20 : 0) | (clear ? 0x10 : 0) | (exif.length ? 0x08 : 0) | (rest.some(({ kind }) => kind === 'XMP ') ? 0x04 : 0);
+  wide.writeUIntLE(w - 1, 4, 3);
+  wide.writeUIntLE(h - 1, 7, 3);
+  return wrap([{ kind: 'VP8X', data: wide }, ...of('ICCP'), image, ...exif, ...rest]);
+}
