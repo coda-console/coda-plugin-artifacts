@@ -210,6 +210,12 @@ Messages that start with "${eT}" or "${tT}" carry what a person typed into an ar
   .cc-touch .cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 44px); }
   .cc-touch .cc-problem .cc-b:not(.cc-what) { width: 44px; white-space: normal; font-size: 12px; line-height: 14px; }
 }
+/* 不到 350 宽还差 8 点，「再试一次」会顶到右上那几颗下面：从名字和那句话之间的空白里省。再缩名字，就一个字都看不见了。 */
+@media (max-width: 349px) {
+  .cc-touch .cc-name:has(~ .cc-problem:not([hidden])) { min-width: 56px; padding-right: 3px; }
+  .cc-touch .cc-problem { padding-left: 0; }
+  .cc-touch .cc-problem:not(:has(> [hidden])) { min-width: calc(var(--cc-h) + 40px); }
+}
 .ca-chrome .cc-chip.cc-whole { top: calc(14px + var(--cc-h) + env(safe-area-inset-top, 0px)); left: calc(8px + env(safe-area-inset-left, 0px)); height: auto; max-width: min(360px, calc(100% - var(--cc-right) - 16px)); padding: 8px 10px; color: var(--cc-warn); white-space: normal; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .cc-recent { justify-content: flex-start; gap: 8px; padding: 0 10px; }
 .cc-recent .cc-text { overflow: hidden; text-overflow: ellipsis; }

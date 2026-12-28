@@ -716,7 +716,8 @@ export async function toolsChecks(h) {
       await h.setTell({ told: false });
       await h.comments.send(id, first.id, { session: h.SESSION }).catch(() => {});
       await until('名字旁写明没送到', () => ev(`Boolean(document.querySelector('.ca-chrome .cc-problem')?.getClientRects().length)`), 15_000);
-      for (const now of IOS ? [[390, 760], [320, 640]] : [[320, 640], [760, 640]]) {
+      const crowded = [];
+      for (const now of IOS ? [[390, 760], [350, 640], [320, 640]] : [[320, 640], [760, 640]]) {
         await size(now);
         await settled();
         await sleep(200);
@@ -725,10 +726,12 @@ export async function toolsChecks(h) {
         const seen = await ev(`(() => {
           const box = (selector) => document.querySelector(selector).getBoundingClientRect();
           const tl = box('.ca-chrome .cc-tl'), tr = box('.ca-chrome .cc-tr'), name = box('.ca-chrome .cc-name');
-          return { tl: [tl.left, tl.right], tr: [tr.left, tr.right], name: name.width, retry: box('.ca-chrome .cc-problem .cc-b:not(.cc-what)').right, three: [...document.querySelectorAll('.ca-chrome .cc-tr [data-id]')].filter((n) => n.getClientRects().length).map((n) => n.dataset.id).join(' '), inner: innerWidth };
+          return { tl: [tl.left, tl.right], tr: [tr.left, tr.right], name: name.width, word: box('.ca-chrome .cc-name .cc-text').width, retry: box('.ca-chrome .cc-problem .cc-b:not(.cc-what)').right, three: [...document.querySelectorAll('.ca-chrome .cc-tr [data-id]')].filter((n) => n.getClientRects().length).map((n) => n.dataset.id).join(' '), inner: innerWidth };
         })()`);
-        must(seen.three === 'marks tune comments' && seen.tl[1] <= seen.tr[0] && seen.tr[1] <= seen.inner && seen.retry <= seen.tl[1] + 0.5 && seen.name >= 28, `${now.join('x')}：左上和右上叠住了`, seen);
         await shot(`眼睛-挤-${now.join('x')}`);
+        crowded.push(`${now[0]} 宽：名字 ${Math.round(seen.name)}、看得见的字 ${Math.round(seen.word)}，离右上 ${Math.round(seen.tr[0] - seen.tl[1])}`);
+        must(seen.word >= 24, `${now.join('x')}：名字一个字都看不见了（${crowded.join('；')}）`, seen);
+        must(seen.three === 'marks tune comments' && seen.tl[1] <= seen.tr[0] && seen.tr[1] <= seen.inner && seen.retry <= seen.tl[1] + 0.5 && seen.name >= 28, `${now.join('x')}：左上和右上叠住了（${crowded.join('；')}）`, seen);
       }
 
       // 只改窗口大小、别的什么都没动：左上让出来的宽度跟着重算，宽回去也不留着窄时的限制。
@@ -769,7 +772,7 @@ export async function toolsChecks(h) {
       await until('滑杆形标记藏了', async () => (await pins()) === 0 && (await eye()) === '显示批注标记');
       await ui.click(EYE);
       await until('滑杆形标记回来', async () => (await sliders()) === 1 && (await eye()) === '隐藏批注标记');
-      return '没批注时没有；记下一条就出；藏、显、从列表点开回来；气泡和打字不受影响；看旧版本时收起；左上右上不叠';
+      return `没批注时没有；记下一条就出；藏、显、从列表点开回来；气泡和打字不受影响；看旧版本时收起；左上右上不叠（${crowded.join('；')}）`;
     } finally {
       h.setTell({ told: true });
       await ev(`localStorage.removeItem('open-artifacts-whiteboard-hide-comment-marks')`).catch(() => {});

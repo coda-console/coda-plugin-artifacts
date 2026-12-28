@@ -21,6 +21,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/chrome/index.ts` | `Near` 多 `stays`、`tall`、`avoid()`。 |
 | `editor-kit/src/chrome/{mount,place,styles}.ts` | 照上面的摆和收；提示条、底中那句话让开它。 |
 | `editor-kit/src/collab/NearCard.tsx` | 把这三样递给外框；`docked` 停在底边那条上面。 |
+| `editor-kit/src/chrome/styles.ts` | 手机上窗口不到 350 宽、名字旁写着出事的那句时，名字和那句话之间收紧 8 点：「再试一次」不再顶到右上那几颗下面，名字看得见的字不变。别的宽度不变。 |
 | `editor-kit/src/chrome/README.md` | 写明这三样。 |
 | `editor-kit/src/ask/{ask,AskCard,styles,react}`（新增） | 卡片背后和画出来的那一半，两种大小一个组件，不认识图片。从 `editor-kit/ask/react` 引，只有引它的编辑器多取。 |
 | `editor-kit/src/collab/CommentViews.tsx` | `CommentPins` 的 `composer`：编辑器自己画留话框，那张卡片点画面不收；`CommentComposer` 的 `card`：做成一张大卡片里的一块。不给就和以前一样。 |
