@@ -10,6 +10,7 @@ const PLACES = {
 // 编辑器自己的包按源码载（类型由 Node 剥掉）。
 const LINKS = {
   '@openartifactsai/protocol/link-target': new URL('../../vendor/open-artifacts/packages/protocol/src/link-target.ts', import.meta.url).href,
+  '@openartifactsai/editor-kit/paper/front-matter': new URL('../../vendor/open-artifacts/packages/editor-kit/src/paper/front-matter.ts', import.meta.url).href,
   '@openartifactsai/editor-kit/tune/outline': new URL('../../vendor/open-artifacts/packages/editor-kit/src/tune/outline.ts', import.meta.url).href,
 };
 // 撤销历史只在挂页面事件那一处用到 view，缩进那几条命令才用到 language：这里都走不到。

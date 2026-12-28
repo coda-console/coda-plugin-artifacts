@@ -30,9 +30,11 @@ test('五个编辑器都用到的代码只有 shared/ 里一份：入口页预�
   const chunks = (await list(join(VIEW, 'shared'))).filter((name) => name.endsWith('.js'));
   const importsOf = async (file) => [...(await readFile(join(VIEW, file), 'utf8')).matchAll(/(?:^|[;}\s])(?:import|export)\s*(?:[^"';()]*?from\s*)?["'](\.[^"']+)["']/g)].map(([, to]) => normalize(join(file, '..', to)));
   const used = new Set();
+  const entries = new Map();
   for (const editor of EDITORS) {
     const html = await readFile(join(VIEW, editor, 'index.html'), 'utf8');
     const [entry] = [...html.matchAll(/<script type="module"[^>]* src="([^"]+)"/g)].map(([, src]) => normalize(join(editor, src)));
+    entries.set(editor, entry);
     const ahead = [...html.matchAll(/<link rel="modulepreload"[^>]* href="([^"]+)"/g)].map(([, href]) => normalize(join(editor, href)));
     const needs = new Set();
     const walk = async (file) => { for (const one of await importsOf(file)) if (!needs.has(one)) { needs.add(one); await walk(one); } };
@@ -41,21 +43,22 @@ test('五个编辑器都用到的代码只有 shared/ 里一份：入口页预�
     assert.deepEqual([...ahead].sort(), [...needs].sort(), editor);
     for (const one of needs) used.add(one);
   }
-  // 用到才取的那几块（白板大卡里画文档的）：从上面这些里面 import() 过去的，它们自己引的也得在。
+  // 用到才取的那几块（白板大卡里画文档、画白板的）：从上面这些里面 import() 过去的，它们自己引的也得已经在了。
+  // 只有一个编辑器用的那块在它自己的目录里，可以引它自己的入口。
   const later = new Set();
   const follow = async (file) => {
     for (const [, to] of (await readFile(join(VIEW, file), 'utf8')).matchAll(/\bimport\(["'`](\.[^"'`]+)["'`]\)/g)) {
       const one = normalize(join(dirname(file), to));
       if (used.has(one) || later.has(one)) continue;
       later.add(one);
-      for (const need of await importsOf(one)) assert.ok(used.has(need), `${one} 引的 ${need} 编辑器自己也要用，不多取`);
+      for (const need of await importsOf(one)) assert.ok(used.has(need) || need === entries.get(one.split('/')[0]), `${one} 引的 ${need} 编辑器自己也要用，不多取`);
       await follow(one);
     }
   };
   for (const one of [...used]) await follow(one);
   for (const editor of EDITORS) for (const name of (await list(join(VIEW, editor, 'assets'))).filter((name) => name.endsWith('.js'))) await follow(join(editor, 'assets', name));
-  assert.deepEqual([...later].map((name) => name.replace(/-[\w-]{8}\.js$/, '')), ['shared/markdown']);
-  assert.deepEqual([...used, ...later].sort(), chunks.map((name) => `shared/${name}`));
+  assert.deepEqual([...later].map((name) => name.replace(/-[\w-]{8}\.js$/, '')).sort(), ['editor/assets/board-face', 'shared/markdown']);
+  assert.deepEqual([...used, ...later].filter((name) => name.startsWith('shared/')).sort(), chunks.map((name) => `shared/${name}`));
 });
 
 test('许可清单整个插件一份：指着的原文都在，文件名对得上内容，没有没人列的；每个包写着进了哪几个目录', async () => {
