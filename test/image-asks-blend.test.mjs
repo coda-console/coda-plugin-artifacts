@@ -1,4 +1,4 @@
-// 「请助手做」：同一段做法里还分几种情形的，各考一道。「光色跟上底图」有没有同类、小图是亮是暗；「加点影子」立着的东西；先提亮再更通透，亮不许被吃掉。
+// 「请助手做」：同一段做法里还分几种情形的，各考一道。「光色跟上底图」有没有同类、小图是亮是暗、本来就对得上；「加点影子」立着的东西；先提亮再更通透，亮不许被吃掉。
 // 台子和尺子同 image-asks.test.mjs，做法也从技能的 asks.md 里取。
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -13,6 +13,14 @@ test('光色跟上底图：小图比同类暗、淡，就往亮里、浓里调',
   await make(stage, EXAMS['blend.match'], MATCH.json);
   const { shot: b, boxes } = await seen(stage);
   assert.deepEqual(nearer(a, b, onLogo(boxes)), []);
+});
+
+test('光色跟上底图：两样本来就在同类的范围里，不加这一层，画面一点不变', async (t) => {
+  const stage = await open(t, 'plain', { logo: AT, mark: 'dull', kin: 'dull' }), a = (await seen(stage)).shot;
+  assert.deepEqual(await make(stage, EXAMS['blend.match'], MATCH.json), {});
+  const { shot: b, layers } = await seen(stage);
+  assert.equal(layers.has('match'), false);
+  assert.equal(apart(a, b).most, 0);
 });
 
 /** 没有同类：两头垫一层，冷暖跟着底图里该是白的那块。 */

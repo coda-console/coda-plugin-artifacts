@@ -3,7 +3,7 @@
 import { imageKit } from '../../plugin/lib/proposal/kits/image.mjs';
 import { ARTIFACT_KIND } from '../../plugin/lib/protocols.mjs';
 import { CARD, H, KIN, outline, picture, SPOT, STAR, sticker, W } from './ask-pictures.mjs';
-import { fill } from './asks.mjs';
+import { fill, follow } from './asks.mjs';
 import { imageEnv } from './image-env.mjs';
 import { look } from './image-files.mjs';
 
@@ -268,7 +268,7 @@ export const EXAMS = {
     kept: (seen) => onlyChanged(seen, [], ['at'], 'logo'),
   },
   'blend.match': {
-    kind: 'plain', stage: { logo: [440, 60], kin: 'dull' }, at: kinOf, twice: true,
+    kind: 'plain', stage: { logo: [440, 60], kin: 'dull' }, follows: true,
     did: ({ a, b, boxes }) => nearer(a, b, onLogo(boxes)),
     // 透明的那一角底下是照片，也不许动。
     kept: ({ a, b, boxes }) => { const [x, y] = boxes.get('logo'), out = apart(a, b, { skip: boxes.get('logo') }).most, hole = apart(a, b, { box: [x, y, 28, 28] }).most; return say([out === 0, `小图外面变了 ${out}`], [hole === 0, `透明的地方变了 ${hole}`]); },
@@ -312,17 +312,25 @@ async function nowText(stage) { return { now: (await stage.layers()).get('title'
 export const onLogo = (boxes) => { const [x, y, w, h] = boxes.get('logo'); return [x + 40, y + 34, w - 44, h - 38]; };
 export const deepOf = (s) => s.chroma / Math.max(1, s.mean);
 /**
- * 小图比同类亮（暗）、鲜（淡）多少，做完要小下去：明暗的差剩三成五以内，浓淡的差也得小下去，都不许走过头。
- * 浓淡那头放得松：压暗会让颜色变浓，量到的一块又总带着阴影和反光，技能里有意只走一半多。
+ * 小图和同类差几成，做完要小下去：范围两头各放了一成，只走到近的那一头，所以剩一成五以内就算到了（多出来的半成是中间那个数和平均数的差）。
+ * 原来差多少写在前头：本来就在一成五以内的，考不出东西。
  */
 export function nearer(a, b, on) {
-  const [was, now, kin] = [stats(a, on), stats(b, on), stats(a, grown(KIN, -6))], light = (now.mean - kin.mean) / (was.mean - kin.mean), color = (deepOf(now) - deepOf(kin)) / (deepOf(was) - deepOf(kin));
-  return say([light <= 0.35, `明暗还差着 ${f(light)}`], [light >= -0.2, `明暗走过了 ${f(light)}`], [color <= 0.95, `浓淡还差着 ${f(color)}`], [color >= -0.1, `浓淡走过了 ${f(color)}`]);
+  const [was, now, kin] = [stats(a, on), stats(b, on), stats(a, grown(KIN, -6))], off = (of) => [was, now].map((one) => Math.abs(of(one) / of(kin) - 1)), [light, color] = [off(({ mean }) => mean), off(deepOf)];
+  return say([light[0] > 0.15, `明暗本来就只差 ${f(light[0])}`], [light[1] <= 0.15, `明暗还差 ${f(light[1])}`], [color[0] > 0.15, `浓淡本来就只差 ${f(color[0])}`], [color[1] <= 0.15, `浓淡还差 ${f(color[1])}`]);
 }
-/** 照「光色跟上底图」量：小图身上一块、同类身上一块。 */
-export async function kinOf(stage) {
-  const [own, kin] = [await stage.numbers(onLogo(await stage.boxes())), await stage.numbers(grown(KIN, -6))];
-  return { ...await logoShape(stage), own, kin, wrote: (await stage.layers()).get('match')?.adjust.light };
+/** 照「光色跟上底图」有同类的那几步做：小图身上、同类身上各量三处，写一次量一次。 */
+async function matched(stage, json, change) {
+  const { logo } = await logoShape(stage), three = async ([x, y, w, h]) => { const all = []; for (let i = 0; i < 3; i++) all.push(await stage.numbers([x + Math.round((i * w) / 3), y, Math.floor(w / 3), h])); return all; };
+  let made = {};
+  const measure = async (tone) => {
+    const first = !made.match;
+    if (tone) made = change(fill(json, { ...base, logo, tone }));
+    if (tone) await (first ? stage.set(made) : stage.update({ match: { adjust: made.match.adjust } }));
+    return three(onLogo(await stage.boxes()));
+  };
+  await follow(measure, await three(grown(KIN, -6)));
+  return made;
 }
 export async function logoShape(stage) { const { at, size } = (await stage.layers()).get('logo'); return { logo: { points: outline([...at, ...size]), size } }; }
 /** 照「躲开主角」那三步找：四边各剩一条，放得下、底最干净的；放不下就缩小，不小于六成。 */
@@ -355,6 +363,7 @@ export const AREA_TOO = {
 
 /** 做一样：照文里的那段填数、写进去，回答写了什么。`change` 用来故意写坏。 */
 export async function make(stage, exam, json, change = (one) => one) {
+  if (exam.follows) return matched(stage, json, change);
   const layers = await stage.layers(), more = await exam.at?.(stage) ?? {}, made = change(fill(json, { ...base, ...more, ...(exam.area ? { area: exam.area } : {}) }));
   const news = Object.fromEntries(Object.entries(made).filter(([, data]) => data.kind)), patches = Object.fromEntries(Object.entries(made).filter(([, data]) => !data.kind));
   // 图上有字的，调色放在字的下面、已有的调色上面。
@@ -364,8 +373,6 @@ export async function make(stage, exam, json, change = (one) => one) {
     await stage.set(news);
   }
   if (Object.keys(patches).length > 0) await stage.update(patches);
-  // 文里写着分两步的：再量一次，照新的数改同一层。
-  if (exam.twice) await stage.update(Object.fromEntries(Object.entries(change(fill(json, { ...base, ...await exam.at(stage) }))).map(([id, { adjust }]) => [id, { adjust }])));
   return made;
 }
 /** 现在的样子：画面、各层、各层的框。 */
