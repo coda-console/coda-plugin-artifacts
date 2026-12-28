@@ -10,7 +10,7 @@ import { recentFiles } from '../plugin/lib/boards.mjs';
 import { createFaces } from '../plugin/lib/faces.mjs';
 import { fileIdOf, sha256 } from '../plugin/lib/files.mjs';
 import { imageFormatOn } from '../plugin/lib/formats/image.mjs';
-import { headOf } from '../plugin/lib/image/head.mjs';
+import { headOf, parse } from '../plugin/lib/image/head.mjs';
 import { packProfile } from '../plugin/lib/image/icc.mjs';
 import { webpParts } from '../plugin/lib/image/parts.mjs';
 import { BufferError } from '../plugin/lib/errors.mjs';
@@ -203,6 +203,18 @@ test('卡面是有损的 WebP：带透明的照样透明，卡底露得出来；
   assert.deepEqual(bands.map((_, i) => data[(32 * side + i * 16 + 8) * 4 + 3]), bands);
   const colored = webpParts(await faceOf('带色彩配置.png')).find(({ kind }) => kind === 'ICCP');
   assert.ok(colored.data.equals(icc), '色彩配置没带上原图那一份');
+});
+
+test('同一份存储里，卡面的 WebP 和看一眼的 PNG 是两个编号，问哪个给哪个', async (t) => {
+  const w = await world(t);
+  const real = join(w.checkout, '照片.png'), { documents } = parse(await readFile(real));
+  const seen = async (as) => {
+    const { key } = await w.desk.look({ documents, source: () => real, store: w.made, max: 64, as });
+    return { key, kind: headOf(await readFile(w.made.path(key))).kind };
+  };
+  const png = await seen(), webp = await seen('webp');
+  assert.notEqual(webp.key, png.key);
+  assert.deepEqual([png.kind, webp.kind], ['png', 'webp']);
 });
 
 test('票不对、文件没了：404；网页旁边也叫 look.webp 的照样给旁边那一个', async (t) => {
