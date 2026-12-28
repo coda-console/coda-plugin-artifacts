@@ -215,6 +215,29 @@ step('位置：断着网滚走，断久了再连上，马上被丢掉，回来�
 /** 各种格式里指哪一处：在人停着的地方看不见的。 */
 const SPOT = { 文档: '第 90 段', 白板: 'e8', 网页: '离城一个小时' };
 
+step('名单：窗口矮、那一层要滚，滚下去以后来了个小点，不跳回顶上', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open('乙.board.json', { phone });
+  await at(a, '乙.board.json');
+  for (const name of ['丙.html', '甲.md']) {
+    a.go(name);
+    await at(a, name);
+  }
+  await sleep(600);
+  await a.page.call('Emulation.setDeviceMetricsOverride', { width: phone ? 390 : 1000, height: 300, deviceScaleFactor: 0, mobile: phone });
+  await layer(a);
+  await sleep(600);
+  const scrolled = () => a.ev(`document.querySelector('${LAYER}').scrollTop`);
+  await a.ev(`document.querySelector('${LAYER} [data-id="browse"]').scrollIntoView({ block: 'nearest' })`);
+  const was = await scrolled();
+  assert.ok(was > 40, `这一步没摆成：只滚了 ${was}`);
+  await rig.artifact('point', { file: '乙.board.json', at: SPOT.白板, say: '看这里' });
+  await until('那一行亮了点', async () => (await a.each(`${LAYER} [data-path="乙.board.json"] .cc-dot`)).length > 0);
+  assert.equal(await scrolled(), was);
+  await a.click(`${LAYER} [data-id="browse"]`);
+  await until('到首页', a.home);
+});
+
 for (const kind of Object.keys(KINDS)) {
   const one = KINDS[kind];
   const others = Object.values(KINDS).filter((other) => other !== one).map((other) => other.file);
