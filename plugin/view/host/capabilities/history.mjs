@@ -29,7 +29,7 @@ const KEEP_VERSIONS = 4; // 缓存最近几版的内容
 const NOTIFY_MS = 250; // 停手多久后通知面板重新列出（模块每次列出都要读一遍 ops.jsonl）
 const LIMIT_MS = 10_000; // 列出、恢复、比较最多等模块这么久
 const READ_LIMIT_MS = 30_000; // 取一整版的内容，同 db.mjs 取快照
-const SUMMARY = ['elements', 'meta', 'changed', 'lines', 'headings', 'moreHeadings']; // 列表条目里格式适配器给的那几项
+const SUMMARY = ['say', 'elements', 'meta', 'changed', 'lines', 'headings', 'moreHeadings']; // 列表条目里格式适配器给的那几项
 
 const failed = (error) => Promise.reject(rewrap(CODES[error.code] ?? 'unavailable', error));
 const docOf = (path) => (path.startsWith(PREFIX) ? path.slice(PREFIX.length) : path);
@@ -46,7 +46,7 @@ export function authorOf({ actor, session: by }, session) {
  * `id`：/open 回答的文件编号；`session`：这一页的会话；`show(data)`：一个文档给人看、给编辑器读的样子（格式说明的 `versionText`，默认缩进的 JSON）。
  * `link`：认纪元的那一处。`limit`、`readLimit`：最多等多久，后一个是取一整版的内容。
  * 回答 { capability, take(event), scope(), setScope(scope), close() }：take 收 db.mjs 交来的事件流事件；
- * scope 为 'session'（默认，只列这个会话的版本）或 'all'；close 停掉排着的通知。
+ * scope 为 'session'（默认，只列这个会话的版本）或 'all'；close 停掉排着的通知。`more`：格式要恢复另带的几项，放上来就带。
  */
 export function connectHistory({ id, session, link = createLink(), limit = LIMIT_MS, readLimit = READ_LIMIT_MS, show = (data) => JSON.stringify(data, null, 2) }) {
   const text = (data) => (data === null ? null : show(data));
@@ -153,7 +153,7 @@ export function connectHistory({ id, session, link = createLink(), limit = LIMIT
         throw new ArtifactError('conflict', '请先刷新版本列表再恢复');
       }
       const { era } = link;
-      const answer = await request(`${base}/restore`, { session, current: basis, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }, { limit }).catch((error) => {
+      const answer = await request(`${base}/restore`, { session, ...part.more, current: basis, version: n, ...(paths ? { paths: paths.map(docOf) } : {}) }, { limit }).catch((error) => {
         if (error.code === 'conflict' || unheard(error)) notify();
         return failed(orUnsure(error, '没有回答，不确定恢复了没有。看更新后的版本列表。'));
       });
@@ -179,7 +179,7 @@ export function connectHistory({ id, session, link = createLink(), limit = LIMIT
     },
   };
 
-  return {
+  const part = {
     capability,
     take(event) {
       if (!link.take(event).some(({ type }) => type === 'change' || type === 'snapshot')) return;
@@ -197,4 +197,5 @@ export function connectHistory({ id, session, link = createLink(), limit = LIMIT
       clearTimeout(timer);
     },
   };
+  return part;
 }

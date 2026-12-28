@@ -1756,6 +1756,8 @@ export interface PixelBlock {
   /** From the layer's own `at` (of a slice of the original: from the picture's corner), in scaled pixels. */
   at: [number, number];
   data: Uint8Array | Uint8ClampedArray;
+  /** The colour of the light round it in the picture's own numbers; without it the layer's `#rrggbb` is taken as it is. */
+  glow?: [number, number, number];
 }
 
 /** Pixels the plugin works out: the original in slices, words, a picture at its drawn size. `n`: 1, 2, 4 or 8 times smaller. */
@@ -1764,7 +1766,8 @@ export type MadeAsk = { n: number; slot: string } & (
   | { do: 'text'; text: NonNullable<PictureLayer['text']>; glow: PictureLayer['glow'] | null }
   | { do: 'scale'; px: string; size: [number, number] }
 );
-export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h: number; at?: [number, number]; missing?: string[] }
+/** `glow`: words asked for with one, its colour as the picture's own numbers. */
+export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h: number; at?: [number, number]; missing?: string[]; glow?: [number, number, number] }
 export type MadeAnswer = MadeOne | { tiles: (MadeOne & { tile: [number, number] })[] };
 
 /** What `scene` hands to `render`, without pixels: to be compared with an earlier one to see where to draw again. */
@@ -1782,6 +1785,9 @@ export interface PictureScene {
 export interface LayersCode {
   doc: {
     layersOf(docs: PictureDocs): (PictureLayer & { id: string })[];
+    /** Whether this version can draw a document whole, and what is wrong with one. */
+    known(path: string, data: unknown): boolean;
+    problemOf(path: string, data: unknown): string | undefined;
     /** Six numbers `a b c d e f`: `[x, y]` goes to `[a*x + c*y + e, b*x + d*y + f]`. From the layer's own coordinates to the picture's. */
     matrixOf(layer: PictureLayer): number[];
     apply(map: readonly number[], point: readonly [number, number]): [number, number];
@@ -1813,10 +1819,16 @@ export interface LayersCapability {
   /** The bytes of a block {@link made} named. */
   bytes(key: string, options?: { signal?: AbortSignal }): Promise<Uint8Array>;
   saveAs(): Promise<{ path: string; w: number; h: number }>;
-  /** `said`: words for the person (a step was refused). */
-  onChange(listener: (event: { said?: string }) => void): () => void;
+  /** Hands over a picture's bytes; `key` goes into a layer's `px`. */
+  upload(blob: Blob): Promise<{ key: string; size: number }>;
+  /** A file of the typeface words are drawn with: `index.css`, `files/<name>.woff2`. */
+  font(path: string): Promise<Uint8Array>;
+  /** `said`: words for the person (a step was refused). `agent`: the paths an agent just changed. */
+  onChange(listener: (event: { said?: string; agent?: string[] }) => void): () => void;
   /** Names this page: whatever is asked for under a `slot` starts with it. */
   page: string;
+  /** What a panel says about a picture (the text's {@link TextProposals.words}, where they apply). */
+  words: Record<string, string>;
   code: LayersCode;
 }
 

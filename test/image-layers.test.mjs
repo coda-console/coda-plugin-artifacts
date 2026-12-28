@@ -15,7 +15,8 @@ import { ahead, connectLayers, places } from '../plugin/view/host/capabilities/l
 import { createLink } from '../plugin/view/host/link.mjs';
 import { ServiceError, failureOf } from '../plugin/view/host/service.mjs';
 import { decodePng, inflate } from '../vendor/open-artifacts/packages/image-editor/src/png.ts';
-import { VIEW_ONLY, fakeImages, picture } from './support/image-fake.mjs';
+import { createUnsent } from '../plugin/view/host/unsent.mjs';
+import { NOTE, VIEW_ONLY, fakeImages, picture } from './support/image-fake.mjs';
 import { mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const SRC = '9f2c'.padEnd(64, '0');
@@ -41,12 +42,19 @@ const turns = async (n = 5) => {
 };
 const refused = (code, message, more = {}) => Object.assign(new ServiceError(code, message), { said: true, unknown: code === 'unavailable' }, more);
 
+/** 客户端里留底的那一格：`cell` 是它现在存着什么，重开一页就是照它再建一份。 */
+function drawer(cell = {}) {
+  const unsent = createUnsent({ coda: () => ({ getState: () => cell.now ?? null, setState: (value) => { cell.now = structuredClone(value); } }) });
+  unsent.opened('f1', 's1');
+  return Object.assign(unsent, { cell });
+}
+
 /** 接上一份：`answer(路由, 请求体, 第几回)` 是模块的回答；抛出来的是错误。 */
-function desk(answer, { snapshot = SNAPSHOT, code = { doc, core } } = {}) {
+function desk(answer, { snapshot = SNAPSHOT, code = { doc, core }, unsent = drawer(), page = 'p-7k2m' } = {}) {
   const asked = [];
   const said = [];
   const part = connectLayers({
-    id: 'f1', session: 's1', link: createLink(), code, page: 'p-7k2m', timing: { retryMs: [1], conflictMs: 1 },
+    id: 'f1', session: 's1', link: createLink(), code, unsent, page, timing: { retryMs: [1], conflictMs: 1 },
     async ask(path, body) {
       const route = path.replace('files/files/f1/', '');
       asked.push([route, structuredClone(body)]);
@@ -55,6 +63,7 @@ function desk(answer, { snapshot = SNAPSHOT, code = { doc, core } } = {}) {
     },
   });
   part.capability.onChange((event) => event.said && said.push(event.said));
+  part.take({ type: 'connection', connected: true });
   part.take(snapshot);
   return { ...part, layers: part.capability, asked, said, acts: () => asked.filter(([route]) => route === 'act').map(([, body]) => body), at: (id) => part.capability.docs().get(`layers/${id}`) };
 }
@@ -142,7 +151,15 @@ test('图在外面换过、那一层没了：这一步和后面排着的都不�
     return receipt({ 'layers/title': { ...TITLE, hidden: true } });
   });
   const both = await Promise.all([it.layers.act({ do: 'set', layer: 'title', set: { nope: 1 } }), it.layers.act({ do: 'hide', layer: 'title', hidden: true })]);
-  assert.deepEqual([both, it.acts().length], [[null, { version: 8 }], 2]);
+  assert.deepEqual([both, it.acts().length, it.said], [[null, { version: 8 }], 2, ['这一步没做成']]);
+
+  for (const [code, message] of [['locked', '那一层锁着'], ['too_many_elements', '最多 100 层'], ['too_large', '再加就存不回去了'], ['bad_file', '这张图坏了']]) {
+    const one = desk(() => {
+      throw refused(code, message);
+    });
+    assert.equal(await one.layers.act({ do: 'move', layer: 'title', to: [1, 1] }), null);
+    assert.deepEqual([one.said, one.at('title').at, one.asked.some(([route]) => route === 'snapshot')], [[message], TITLE.at, false], code);
+  }
 });
 
 test('只能看的：照模块说的原因，能不能另存也照它；这一版不认识的只留画布和原图。都交不出动作', async () => {
@@ -182,6 +199,84 @@ test('批注的位置：三种样子都照原样来回；认不出的当整张�
   assert.deepEqual(how.stored('', { layer: 'title', p: [1, 2], at: [3, 4], src: 'x', kept: 1 }), { kept: 1, whole: true, src });
 });
 
+test('没送到的留底：重开一页原样再交，编号、画面、那一栈都不变；做成了就清掉，说补上了几处；栈的名字一直在', async () => {
+  const unsent = drawer();
+  const first = desk(() => new Promise(() => {}), { unsent });
+  void first.layers.act({ do: 'move', layer: 'title', to: [7, 7] });
+  void first.layers.act({ do: 'hide', layer: 'logo', hidden: true });
+  await turns();
+  const [sent] = first.acts();
+  unsent.leave();
+  assert.equal(unsent.cell.now.unsent[0].steps.length, 2);
+
+  const later = drawer(unsent.cell);
+  const told = [];
+  later.listen((result) => told.push(result));
+  const again = desk((route, body) => receipt({ [`layers/${body.layer}`]: again.at(body.layer) }, 13), { unsent: later, page: 'p-9999' });
+  assert.equal(again.stack, first.stack);
+  const mine = again.layers.act({ do: 'move', layer: 'logo', to: [3, 3] });
+  await mine;
+  later.leave();
+  assert.deepEqual(again.acts().map(({ writeId, origin }) => [writeId, origin]), [['p-7k2m-1', 'p-7k2m'], ['p-7k2m-2', 'p-7k2m'], ['p-9999-1', 'p-9999']]);
+  assert.deepEqual(again.acts()[0], sent, '一个字不差');
+  assert.deepEqual([told, unsent.cell.now.unsent], [[{ id: 'f1', restored: 2, lost: 0 }], []]);
+  assert.equal(desk(() => null, { unsent: drawer(unsent.cell) }).stack, first.stack, '什么都没欠着，栈的名字也还在');
+});
+
+test('上次留下的那一串没做成，不牵连这一页新做的；人说了不要的不再交', async () => {
+  const unsent = drawer();
+  const first = desk(() => new Promise(() => {}), { unsent });
+  void first.layers.act({ do: 'move', layer: 'logo', to: [7, 7] });
+  void first.layers.act({ do: 'hide', layer: 'logo', hidden: true });
+  unsent.leave();
+  const next = drawer(unsent.cell);
+  const again = desk((route, body) => {
+    if (route === 'snapshot') return SNAPSHOT;
+    if (body.origin === 'p-7k2m') throw refused('missing_document', '那一层已经不在了');
+    return receipt({ 'layers/title': { ...TITLE, at: [3, 3] } });
+  }, { unsent: next, page: 'p-9999' });
+  assert.deepEqual(await again.layers.act({ do: 'move', layer: 'title', to: [3, 3] }), { version: 8 });
+  next.leave();
+  assert.deepEqual([again.acts().length, again.said, unsent.cell.now.unsent], [2, ['那一层已经不在了'], []]);
+
+  const other = drawer();
+  const gone = desk(() => {
+    throw refused('unavailable', '连不上');
+  }, { unsent: other });
+  void gone.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
+  await turns();
+  other.discard('f1');
+  const before = gone.acts().length;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.ok(gone.acts().length <= before + 1);
+  assert.equal(drawer(other.cell).leftovers('f1', 'image').length, 0);
+});
+
+test('图在外面换过：原来撤得了的说一句，栈就空了；没得撤的不说', async () => {
+  const swapped = { type: 'change', epoch: '9f2c', seq: 14, version: 9, actor: 'external', changes: { canvas: { ...SNAPSHOT.documents[0].data, src: PX } } };
+  const quiet = desk(() => null);
+  await turns();
+  quiet.take(swapped);
+  assert.deepEqual(quiet.said, []);
+  const it = desk(() => receipt({ 'layers/title': TITLE }));
+  await it.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
+  it.take(swapped);
+  assert.deepEqual([it.said, it.layers.steps()], [['图在外面换过，之前的撤销用不上了，要回去看旧版本'], EMPTY]);
+});
+
+test('第一次改之前要说的那句：头一回改时说一次，人的、助手的都算；助手改了哪几层告诉画面', async () => {
+  const snapshot = { ...SNAPSHOT, note: NOTE };
+  const it = desk(() => receipt({ 'layers/title': TITLE }), { snapshot });
+  await it.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
+  await it.layers.act({ do: 'move', layer: 'title', to: [2, 1] });
+  assert.deepEqual(it.said, [NOTE]);
+  const by = desk(() => null, { snapshot });
+  const agents = [];
+  by.layers.onChange(({ agent }) => agent && agents.push(agent));
+  by.take({ type: 'change', epoch: '9f2c', seq: 13, version: 8, actor: 'agent', changes: { 'layers/title': TITLE, 'layers/logo': null } });
+  assert.deepEqual([by.said, agents], [[NOTE], [['layers/title']]]);
+});
+
 /* ---- 接上假模块 ---- */
 
 async function world(t, files) {
@@ -198,16 +293,17 @@ async function world(t, files) {
     await buffer.close();
     unregister();
   });
-  const ask = async (path, body) => {
-    const answer = await handler(new Request(`http://service/${path.replace(/^files\//, '')}`, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }), { caller: { local: true }, signal: new AbortController().signal });
+  const raw = async (path, body) => {
+    const answer = await handler(new Request(`http://service/${path.replace(/^files\//, '')}`, body === undefined ? {} : { method: 'POST', body }), { caller: { local: true }, signal: new AbortController().signal });
     if (!answer.ok) throw await failureOf(answer);
     return answer;
   };
+  const ask = (path, body) => raw(path, body === undefined ? undefined : JSON.stringify(body));
   return {
-    fake, buffer, disk: (name) => readFile(join(work, name)), put: (name, bytes) => writeFile(join(work, name), bytes),
+    ask, fake, buffer, disk: (name) => readFile(join(work, name)), put: (name, bytes) => writeFile(join(work, name), bytes),
     async open(name) {
       const { id } = await (await ask('files/open', { session: 's1', path: name, format: 'image' })).json();
-      const part = connectLayers({ id, session: 's1', link: createLink(), code: { doc, core }, timing: { retryMs: [1], conflictMs: 1 }, ask: async (...args) => (await ask(...args)).json(), fetchOf: async (key) => new Uint8Array(await (await ask(`files/files/${id}/matter/${key}`)).arrayBuffer()) });
+      const part = connectLayers({ id, session: 's1', link: createLink(), code: { doc, core }, unsent: createUnsent(), timing: { retryMs: [1], conflictMs: 1 }, ask: async (...args) => (await ask(...args)).json(), raw });
       const again = async () => part.take({ type: 'snapshot', ...await (await ask(`files/files/${id}/snapshot`)).json() });
       await again();
       return { id, part, again, layers: part.capability, at: (one) => part.capability.docs().get(`layers/${one}`) };
@@ -271,4 +367,48 @@ test('假模块：切块、缩小图、只能看、另存、图在外面换过',
   assert.equal(layers.docs().get('canvas').w, 500);
   it.fake.once('made', new BufferError('unavailable', '算图没做成'));
   await assert.rejects(layers.made({ do: 'tiles', n: 1, slot: 't', src: layers.docs().get('canvas').src, tiles: [[0, 0]] }), { code: 'unavailable' });
+});
+
+test('假模块：交一张图上去再放进框里；撤销只退自己的，助手后来改过的留着、说清是哪一项', async (t) => {
+  const it = await world(t, { 'a.png': picture(300, 200) });
+  const { id, layers, at, again } = await it.open('a.png');
+  const { key, size } = await layers.upload(new Blob([picture(1200, 700, { seed: 3 })]));
+  assert.ok(size > 0);
+  await layers.act({ do: 'add', layer: 'pic-1', data: { kind: 'picture', name: '小图', px: key, fit: [100, 50, 60, 60] } });
+  assert.deepEqual([at('pic-1').of, at('pic-1').size, at('pic-1').at], [[1200, 700], [60, 35], [100, 63]]);
+  await layers.act({ do: 'add', layer: 'text-1', data: { kind: 'text', name: '周末', at: [150, 100], text: words } });
+  await layers.act({ do: 'set', layer: 'text-1', set: { 'text.size': 60, at: [150, 120] } });
+  await it.buffer.write(id, [{ op: 'update', path: 'layers/text-1', patch: { text: { size: 50 } } }], { actor: 'agent', session: 's2' });
+  await again();
+  const { undone } = await layers.act({ do: 'undo' });
+  assert.deepEqual(undone, { done: true, say: '改了「周末」的大小', skipped: [{ layer: 'text-1', item: 'text.size', by: 'agent', why: '后来又改过' }] });
+  assert.deepEqual([at('text-1').text.size, at('text-1').at], [50, [150, 100]]);
+  assert.equal((await layers.act({ do: 'undo' })).undone.done, false, '助手改过的那一层不删');
+  await layers.act({ do: 'undo' });
+  assert.deepEqual([at('pic-1'), layers.steps().undo], [undefined, null]);
+});
+
+test('假模块：采纳、恢复带上那一栈，撤得回；旧的那张图还切得出块；字体要得到', async (t) => {
+  const it = await world(t, { 'a.webp': picture(300, 200, { kind: 'webp' }) });
+  const { id, part, layers, at, again } = await it.open('a.webp');
+  const said = [];
+  layers.onChange((event) => event.said && said.push(event.said));
+  await layers.act({ do: 'add', layer: 'text-1', data: { kind: 'text', name: '周末', at: [150, 100], text: words } });
+  assert.deepEqual(said, [NOTE]);
+  await layers.act({ do: 'move', layer: 'text-1', to: [10, 90] });
+  const { current, versions } = await (await it.ask(`files/files/${id}/history`, { session: 's1', scope: 'all' })).json();
+  assert.match(versions[0].say, /挪了「周末」/);
+  await it.ask(`files/files/${id}/history/restore`, { session: 's1', stack: part.stack, current, version: current - 1 });
+  await again();
+  assert.deepEqual(at('text-1').at, [150, 100]);
+  assert.equal((await layers.act({ do: 'undo' })).undone.say, '回到以前的一版');
+  assert.deepEqual(at('text-1').at, [10, 90]);
+  const { src } = layers.docs().get('canvas');
+  await it.put('a.webp', picture(300, 200, { seed: 9 }));
+  await it.buffer.snapshot(id, { checkDisk: true });
+  await again();
+  assert.notEqual(layers.docs().get('canvas').src, src);
+  assert.equal((await layers.made({ do: 'tiles', n: 1, slot: 't', src, tiles: [[0, 0]] })).tiles.length, 1);
+  assert.deepEqual((await layers.made({ do: 'text', n: 1, slot: 's', text: words, glow: { color: '#102030', blur: 3, opacity: 1, dx: 0, dy: 0 } })).glow, [16, 32, 48]);
+  assert.match(new TextDecoder().decode(await layers.font('index.css')), /unicode-range/);
 });

@@ -1,8 +1,8 @@
 // 测试用的假图片模块：批注、版本、原料、事件流、写回文件都是真插件的（一个临时登记的成品格式）；只有图片自己的那几条请求在这里答：
-// act、steps、made、save-as，和只能看的那句 problem。答的样子照接口说明，画面用的合成代码也是真的（lib/image/）。
+// act、steps、made、save-as、字体，采纳和恢复另记进撤销那一栈，和快照上的 problem、note。答的样子照接口说明，画面用的合成代码也是真的（lib/image/）。
 // 只认一种图：自己编的 PNG（picture()），用不着三个图片库。字默认画成一个个方块；要看真的字，给 `words`（测试台用浏览器画）。
 import { createHash } from 'node:crypto';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, extname, join } from 'node:path';
 import { setImmediate as turn } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -11,7 +11,8 @@ import { BufferError } from '../../plugin/lib/errors.mjs';
 import { readMeta } from '../../plugin/lib/files.mjs';
 import { render } from '../../plugin/lib/image/core.mjs';
 import { LIMITS, between, isPath, layersOf, matrixOf, problemOf, sawOf, scene } from '../../plugin/lib/image/doc.mjs';
-import { putItem, sayOf } from '../../plugin/lib/image/items.mjs';
+import { heldBy, itemsOf, putItem, sayOf } from '../../plugin/lib/image/items.mjs';
+import { fontHome } from '../../plugin/lib/image/type.mjs';
 import { failure, json, readBody } from '../../plugin/lib/service.mjs';
 import { decodePng } from '../../vendor/open-artifacts/packages/image-editor/src/png.ts';
 
@@ -20,6 +21,9 @@ const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const TILE = 1024;
 const LAYER = 'layers/';
 export const VIEW_ONLY = '这种图看得了，存不回去。要改就另存一份 PNG';
+export const NOTE = '存回去会变成无损的，文件可能大不少';
+const sorted = (value) => (Array.isArray(value) ? value.map(sorted) : value && typeof value === 'object' ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, sorted(value[key])])) : value);
+const equal = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 
 /* ---- 图 ---- */
 
@@ -135,6 +139,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
   const made = new Map(); // 算出来的编号 → 字节
   const drawn = new Map(); // 画好的字
   const stacks = new Map();
+  const touched = new Set(); // 改过的文件：第一次改之前要说的那句不再给
   const receipts = new Map();
   const levels = new Map();
   const asked = [];
@@ -204,7 +209,8 @@ export function fakeImages({ state, buffer, words = blocks }) {
     },
     merge: () => null,
     mergeIncoming: (path, current, incoming) => incoming,
-    summarize: (changes) => ({ layers: changes.length }),
+annotate: (path, before, after) => (before === undefined || after === undefined ? undefined : { say: sayOf(new Map([[path, before]]), new Map([[path, after]])) }),
+    summarize: (changes, notes = []) => ({ say: [...new Set(notes.map((one) => one.say).filter(Boolean))].slice(0, 3).join('，') }),
     normalize: () => new Map(),
     versionForAgent: (documents) => ({ layers: Object.fromEntries(documents) }),
     compareForAgent: (before, after) => ({ before: Object.fromEntries(before), after: Object.fromEntries(after) }),
@@ -233,7 +239,6 @@ export function fakeImages({ state, buffer, words = blocks }) {
     const { n } = body;
     if (![1, 2, 4, 8].includes(n)) throw new BufferError('invalid', 'n 应为 1、2、4、8');
     if (body.do === 'tiles') {
-      if (body.src !== documents.get('canvas').src) throw new BufferError('invalid', 'src 不是现在这张');
       const image = await pixelsAt(id, body.src, n);
       return { tiles: await Promise.all(body.tiles.map(async ([x, y]) => {
         const tile = crop(image, x * TILE, y * TILE);
@@ -242,7 +247,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
     }
     const block = body.do === 'text' ? await textOf(body.text, n)
       : { ...fitTo(await imageOf(body.px, () => bytesOf(id, body.px)), ...body.size.map((v) => Math.max(1, Math.round(v / n)))), at: [0, 0], missing: [] };
-    return { key: keep(await deflate(block.data)), as: 'rgba-deflate', w: block.w, h: block.h, at: block.at, missing: block.missing };
+    return { key: keep(await deflate(block.data)), as: 'rgba-deflate', w: block.w, h: block.h, at: block.at, missing: block.missing, ...(body.glow ? { glow: block.glow ?? [1, 3, 5].map((i) => Number.parseInt(body.glow.color.slice(i, i + 2), 16)) } : {}) };
   }
 
   /* ---- 人的动作 ---- */
@@ -255,7 +260,7 @@ export function fakeImages({ state, buffer, words = blocks }) {
   };
   const stepsOf = (stack) => ({ undo: sayStep(stack.undo.at(-1)), redo: sayStep(stack.redo.at(-1)) });
   /** 一个动作 → 几份文档的新样子。 */
-  function change(body, documents) {
+  async function change(id, body, documents) {
     const path = LAYER + body.layer;
     const layer = documents.get(path);
     const gone = (id) => new BufferError('missing_document', '那一层已经不在了，这一步没做', { paths: [{ path: LAYER + id }] });
@@ -268,6 +273,15 @@ export function fakeImages({ state, buffer, words = blocks }) {
     if (body.do === 'add') {
       if (layer) throw new BufferError('invalid', `已经有 ${body.layer} 了`);
       const { fit, ...data } = structuredClone(body.data);
+      if (data.px) {
+        const { w, h } = await imageOf(data.px, () => bytesOf(id, data.px));
+        data.of = [w, h];
+        if (fit) {
+          const k = Math.min(fit[2] / w, fit[3] / h);
+          data.size = [w, h].map((v) => Math.max(1, Math.round(v * k)));
+          data.at = [0, 1].map((i) => Math.round(fit[i] + (fit[i + 2] - data.size[i]) / 2));
+        }
+      }
       if (data.area) data.area.about = [{ layer: 'photo', was: matrixOf(documents.get('layers/photo')), saw: sawOf(documents.get('layers/photo')) }];
       return { [path]: { ...data, by: 'person', place: over(body.after) } };
     }
@@ -279,6 +293,54 @@ export function fakeImages({ state, buffer, words = blocks }) {
     if (body.do === 'remove') return { [path]: null };
     if (body.do === 'set') return { [path]: Object.entries(body.set).reduce((now, [item, value]) => putItem(path, now, item, value ?? undefined), layer) };
     throw new BufferError('invalid', `不认识的动作：${body.do}`);
+  }
+  /** 一步记成一项一项：{ path, item, was, now }，undefined 是没有。 */
+  function log(stack, documents, after, say) {
+    const before = new Map(Object.keys(after).map((path) => [path, documents.get(path) ?? null]));
+    const items = [];
+    for (const [path, data] of Object.entries(after)) {
+      const was = before.get(path);
+      if (!was || !data) {
+        if (was || data) items.push({ path, item: '', was: was ?? undefined, now: data ?? undefined });
+        continue;
+      }
+      const [a, b] = [itemsOf(path, was), itemsOf(path, data)];
+      for (const item of new Set([...a.keys(), ...b.keys()])) if (!equal(a.get(item), b.get(item))) items.push({ path, item, was: a.get(item), now: b.get(item) });
+    }
+    if (items.length === 0) return;
+    stack.undo.push({ items, say: say ?? sayOf(before, new Map(Object.entries(after))) });
+    stack.redo = [];
+  }
+  /** 退一步：只退还停在这一步留下的样子上的那几项。 */
+  function back({ items }, again, documents) {
+    const changes = {};
+    const skipped = [];
+    for (const { path, item, was, now } of items) {
+      const [from, to] = again ? [was, now] : [now, was];
+      const layer = path.startsWith(LAYER) ? path.slice(LAYER.length) : path;
+      const current = documents.get(path);
+      const skip = (why) => skipped.push({ layer, item: item === '' ? null : item, by: 'agent', why });
+      if (item === '') {
+        if (from === undefined ? current !== undefined : !equal(current, from)) skip('后来又改过');
+        else if (to === undefined && heldBy(documents, path).some((one) => documents.get(one).by === 'agent')) skip('有一块圈着它');
+        else changes[path] = to ?? null;
+      } else if (!current || !equal(itemsOf(path, current).get(item), from)) skip(current ? '后来又改过' : '这一层没了');
+      else changes[path] = putItem(path, changes[path] ?? current, item, to);
+    }
+    return { changes, skipped };
+  }
+  /** 采纳、恢复由真的模块做，这里只多记一步。 */
+  async function counted(id, request, more, say) {
+    const { stack } = await request.clone().json();
+    const now = async () => new Map((await buffer().snapshot(id)).documents.map(({ path, data }) => [path, data]));
+    const before = await now();
+    const answer = await real(request, more);
+    if (!answer.ok || !stack) return answer;
+    const after = await now();
+    const paths = [...new Set([...before.keys(), ...after.keys()])].filter((path) => !equal(before.get(path), after.get(path)));
+    log(stackOf(id, stack, after.get('canvas').src), before, Object.fromEntries(paths.map((path) => [path, after.get(path) ?? null])), say);
+    if (paths.length > 0) touched.add(id);
+    return answer;
   }
   async function act(id, body) {
     const key = `${id} ${body.writeId}`;
@@ -294,18 +356,19 @@ export function fakeImages({ state, buffer, words = blocks }) {
     if (body.do === 'undo' || body.do === 'redo') {
       const step = stack[body.do].pop();
       const { epoch, seq } = await buffer().snapshot(id);
-      receipt = step ? await write(body.do === 'undo' ? step.before : step.after) : { epoch, seq, documents: {}, hashes: {}, named: [], version };
-      if (step) stack[body.do === 'undo' ? 'redo' : 'undo'].push(step);
-      undone = { undone: { done: Boolean(step), say: step?.say ?? null, skipped: [] } };
+      const { changes, skipped } = step ? back(step, body.do === 'redo', documents) : { changes: {}, skipped: [] };
+      const done = Object.keys(changes).length > 0;
+      receipt = done ? await write(changes) : { epoch, seq, documents: {}, hashes: {}, named: [], version };
+      if (done) stack[body.do === 'undo' ? 'redo' : 'undo'].push(step);
+      undone = { undone: { done, say: step?.say ?? null, skipped } };
     } else {
-      const after = change(body, documents);
-      const before = Object.fromEntries(Object.keys(after).map((path) => [path, documents.get(path) ?? null]));
+      const after = await change(id, body, documents);
       receipt = await write(after);
-      stack.undo.push({ before, after, say: sayOf(new Map(Object.entries(before)), new Map(Object.entries(after))) });
-      stack.redo = [];
+      log(stack, documents, after);
     }
     const answer = { ...receipt, steps: stepsOf(stack), ...undone };
     receipts.set(key, answer);
+    if (receipt.named.length > 0) touched.add(id);
     return answer;
   }
   const viewOnly = (documents) => ['heic', 'cmyk'].includes(documents.get('canvas').kind);
@@ -323,13 +386,18 @@ export function fakeImages({ state, buffer, words = blocks }) {
     return async (request, more) => {
       const url = new URL(request.url);
       const [, files, id, action, rest] = url.pathname.split('/');
+      if (files === 'fonts') return readFile(join(fontHome(), url.pathname.slice('/fonts/'.length))).then((bytes) => new Response(bytes), () => new Response('{}', { status: 404 }));
+      if (files === 'files' && request.method === 'POST' && (action === 'commit' || (action === 'history' && rest === 'restore'))) return counted(id, request, more, action === 'commit' ? '采纳了一块面板' : '回到以前的一版');
       if (files !== 'files' || !['snapshot', 'act', 'steps', 'made', 'save-as', 'matter'].includes(action)) return real(request, more);
       if (action === 'matter') return request.method === 'GET' && made.has(rest) ? new Response(made.get(rest)) : real(request, more);
       if (!(await readMeta(state, id).then(({ path }) => format.extensions.includes(extname(path).toLowerCase()), () => false))) return real(request, more);
       try {
         const snapshot = await buffer().snapshot(id);
         const documents = new Map(snapshot.documents.map(({ path, data }) => [path, data]));
-        if (action === 'snapshot') return json(viewOnly(documents) ? { ...snapshot, problem: { code: 'read_only', message: VIEW_ONLY, saveAs: true } } : snapshot);
+        if (action === 'snapshot') {
+          const { kind } = documents.get('canvas');
+          return json(viewOnly(documents) ? { ...snapshot, problem: { code: 'read_only', message: VIEW_ONLY, saveAs: true } } : { ...snapshot, ...(kind === 'webp' && !touched.has(id) ? { note: NOTE } : {}) });
+        }
         const body = request.method === 'POST' ? await readBody(request) : null;
         asked.push({ action, body });
         const bad = faults.findIndex((one) => one.action === action);
