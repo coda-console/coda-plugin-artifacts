@@ -1,4 +1,4 @@
-// 「说一句」的留话框长什么样：有哪几样、次序、大小、位置，一样一样和记下的比。四种格式共用一张卡片，给一种格式加东西时别的不能跟着变。
+// 「说一句」的留话框长什么样：有哪几样、次序、大小、位置，一样一样和记下的比；整张停在哪不比（跟着画面挪到哪走，各格式自己那一步查它贴不贴着、盖没盖住）。四种格式共用一张卡片，给一种格式加东西时别的不能跟着变。
 // 记下的在 composer-shape.json，是「请助手做」那行词加进来以前的样子。真要改样子时：COMPOSER_RECORD=1 跑带这一项的步骤，重新记，再看差别对不对。
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -17,7 +17,7 @@ const LOOK = `(() => {
   const round = (all) => all.map((one) => Math.round(one * 2) / 2);
   const parts = [...card.querySelectorAll('*')].filter((node) => node.getClientRects().length > 0 && !node.closest('svg svg, svg > *')
     && (node.matches('button, textarea, input, svg, [data-cds-part], [role]') || [...node.childNodes].some((one) => one.nodeType === 3 && one.data.trim())));
-  return { card: round([at.x, at.y, at.width, at.height]), parts: parts.map((node) => {
+  return { place: round([at.x, at.y]), card: round([at.width, at.height]), parts: parts.map((node) => {
     const r = node.getBoundingClientRect(), own = [...node.childNodes].filter((one) => one.nodeType === 3).map((one) => one.data.trim()).join('');
     return { is: [node.localName, node.dataset.cdsPart, node.getAttribute('aria-label'), node.placeholder, own, node.disabled && '灰'].filter(Boolean).join(' '), at: round([r.x - at.x, r.y - at.y, r.width, r.height]) };
   }) };
@@ -33,9 +33,10 @@ export async function sameComposer(run, name) {
     await new Promise((done) => setTimeout(done, 50));
   }
   assert.ok(now, '没有留话框');
+  const { place: _, ...shape } = now; // 位置只用来看停稳没有
   const all = JSON.parse(await readFile(FILE, 'utf8').catch(() => '{}'));
   if (process.env.COMPOSER_RECORD) {
-    all[name] = now;
+    all[name] = shape;
     const lines = Object.keys(all).sort().map((key) => `  ${JSON.stringify(key)}: ${JSON.stringify(all[key])}`);
     return writeFile(FILE, `{\n${lines.join(',\n')}\n}\n`);
   }
