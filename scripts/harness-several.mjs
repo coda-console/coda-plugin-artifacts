@@ -2,6 +2,7 @@
 //   node scripts/harness-several.mjs                 全部
 //   node scripts/harness-several.mjs --only=位置      只跑名字以它开头的
 //   node scripts/harness-several.mjs --mac | --ios    只跑一种大小
+//   node scripts/harness-several.mjs --only=随机 --seeds=1-8 --rounds=60   随机混着来，换种子、换轮数
 // 截图在 .cache/harness-several/，没过的叫 fail-….png。
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -104,10 +105,18 @@ for (const kind of Object.keys(KINDS)) {
     assert.ok(!same(kind, first, was), '挪开了');
     await sleep(1200); // 停手 300 毫秒报，路上再走一会儿
     const how = await one.how?.(a);
-    const b = await rig.again(a);
+    let b = await rig.again(a);
     await one.ready(b);
     await stands(b, kind, was, '重来停在原处');
     assert.equal(await one.how?.(b), how);
+    if (kind === '文档' && !phone) {
+      // 再丢两回也不漂：上面有大字的标题。
+      for (let n = 0; n < 2; n += 1) {
+        b = await rig.again(b);
+        await stands(b, kind, was, `又重来 ${n + 1} 回`);
+        await sleep(1200);
+      }
+    }
     // 滚完当场就走，不等它停手
     await one.move(b);
     const next = await one.at(b);
@@ -152,10 +161,383 @@ for (const kind of Object.keys(KINDS)) {
   });
 }
 
+// ---- 开着的几份 ----
+
+const NAME = '.ca-chrome .cc-tl [data-opens="name"]';
+const LAYER = '.ca-chrome [data-layer="name"]';
+const files = (rig) => Promise.all(Object.values(KINDS).map((one) => rig.put(one.file, one.text)));
+const at = async (p, name) => {
+  await until(`到 ${name}`, async () => (await p.path()) === name && p.done());
+  for (const one of Object.values(KINDS)) if (one.file === name) await one.ready(p);
+};
+/** 名单那一层开着、关着。 */
+const layer = async (p, open = true) => {
+  if ((await p.each(LAYER)).length > 0 !== open) await p.click(NAME);
+  await until(open ? '名字那一层开了' : '名字那一层收了', async () => (await p.each(LAYER)).length > 0 === open);
+};
+const listed = async (p) => {
+  await layer(p);
+  await sleep(150);
+  return p.each(`${LAYER} [data-id="opened"]`, '(node) => node.dataset.path + (node.getAttribute("aria-current") ? " ←" : "") + (node.querySelector(".cc-dot") ? " ●" : "")');
+};
+const turn = async (p, name) => {
+  await layer(p);
+  await p.click(`${LAYER} [data-id="opened"][data-path="${name}"]`);
+  await at(p, name);
+};
+const takeOff = async (p, name) => {
+  await layer(p);
+  await p.click(`${LAYER} [data-id="off"][data-path="${name}"]`);
+};
+const nameDot = async (p) => (await p.each('.ca-chrome .cc-name .cc-dot')).length > 0;
+const lit = (p) => p.has('.ca-point-say', '看这里');
+const homeRows = (p) => p.each('.ca-files-opens button[data-opened]', '(node) => node.dataset.path + (node.querySelector(".ca-files-dot") ? " ●" : "")');
+/** 各种格式里指哪一处：在人停着的地方看不见的。 */
+const SPOT = { 文档: '第 90 段', 白板: 'e8', 网页: '离城一个小时' };
+
+for (const kind of Object.keys(KINDS)) {
+  const one = KINDS[kind];
+  const others = Object.values(KINDS).filter((other) => other !== one).map((other) => other.file);
+  step(`名单：${kind}和另外两份开着，来回换停在原处；助手指着没在眼前的亮小点，点过去看得到；去掉`, async (rig, phone) => {
+    await files(rig);
+    const tag = `${kind}-${phone ? 'ios' : 'mac'}`;
+    const a = await rig.open(one.file, { phone });
+    await at(a, one.file);
+    await layer(a);
+    assert.deepEqual(await listed(a), [], '只开着一份不列');
+    await layer(a, false);
+    await one.move(a);
+    const was = await still(a, kind);
+    for (const name of others) {
+      a.go(name);
+      await at(a, name);
+    }
+    assert.deepEqual(await listed(a), [one.file, others[0], `${others[1]} ←`]);
+    await a.shot(`名单-${tag}`);
+    assert.ok((await a.each(`${LAYER} .cc-opened button`, '(node) => { const r = node.getBoundingClientRect(); return [r.width, r.height]; }')).every(([w, h]) => w >= (phone ? 44 : 24) && h >= (phone ? 44 : 24)), '每颗都够大');
+    await turn(a, one.file);
+    if (kind === '网页') await stands(a, kind, was, '换回来停在原处');
+    else assert.ok(near((await still(a, kind))[0], was[0], kind === '文档' ? 1 : one.by), `换回来还在那儿：${JSON.stringify([was, await one.at(a)])}`);
+    assert.equal((await a.each(LAYER)).length, 0, '点过就收起');
+    // 指着没在眼前的
+    await turn(a, others[0]);
+    await sleep(800);
+    const answer = await rig.artifact('point', { file: one.file, at: SPOT[kind], say: '看这里' });
+    assert.deepEqual([answer.shown, answer.message], [false, '人开着它，但没在眼前，已经给它亮了个点：点过去就到你指的那一处。']);
+    await until('名字旁亮点', () => nameDot(a));
+    assert.deepEqual(await listed(a), [`${one.file} ●`, `${others[0]} ←`, others[1]]);
+    await a.shot(`小点-${tag}`);
+    await turn(a, one.file);
+    await until('亮着、看得见', () => lit(a), 15_000);
+    await a.shot(`点过去-${tag}`);
+    await until('点灭了', async () => !await nameDot(a));
+    assert.deepEqual(await listed(a), [`${one.file} ←`, ...others]);
+    await turn(a, others[1]);
+    await sleep(600);
+    assert.ok(!await nameDot(a), '看过的不再亮');
+    // 去掉：别的一份；眼前这份换到后一份、前一份；重来还是这几份
+    await takeOff(a, others[0]);
+    await until('少了一份', async () => (await listed(a)).length === 2);
+    assert.deepEqual(await listed(a), [one.file, `${others[1]} ←`]);
+    a.go(others[0]);
+    await at(a, others[0]);
+    await turn(a, others[1]);
+    await takeOff(a, others[1]);
+    await at(a, others[0]);
+    assert.deepEqual(await listed(a), [one.file, `${others[0]} ←`], '换到后一份');
+    await sleep(500);
+    const b = await rig.again(a);
+    await at(b, others[0]);
+    assert.deepEqual(await listed(b), [one.file, `${others[0]} ←`], '重来还是这几份');
+    await takeOff(b, others[0]);
+    await at(b, one.file);
+    assert.deepEqual(await listed(b), [], '后面没有就前一份；只剩一份不列');
+    assert.deepEqual(await b.errors(), []);
+  });
+}
+
+step('首页：第一段是开着的几份，带个数；搜索也过滤，不和下面重复列；小点、去掉；都去掉就停在首页', async (rig, phone) => {
+  await files(rig);
+  for (const n of [1, 2, 3, 4]) await rig.put(`闲${n}.md`, long(`闲${n}`));
+  const a = await rig.open('甲.md', { phone });
+  await at(a, '甲.md');
+  a.go('乙.board.json');
+  await at(a, '乙.board.json');
+  await layer(a);
+  assert.ok(!(await a.each(`${LAYER} [data-id="open"]`, '(node) => node.title')).some((path) => ['甲.md', '乙.board.json'].includes(path)), '「最近改过的」不重复列');
+  await layer(a, false);
+  await browse(a);
+  await until('两份', async () => (await homeRows(a)).length === 2);
+  assert.deepEqual(await a.each('.ca-files-opens h2'), ['开着的几份2']);
+  assert.deepEqual(await homeRows(a), ['甲.md', '乙.board.json']);
+  await until('列出来了', () => a.has('#ca-entry button[data-path]', '闲4'));
+  await a.shot(`首页-${phone ? 'ios' : 'mac'}`);
+  assert.ok((await a.each('.ca-files-open button', '(node) => node.getBoundingClientRect().height')).every((h) => h >= (phone ? 44 : 24)));
+  await a.click('.ca-files-search input, #ca-entry input');
+  await a.page.insert('甲');
+  await until('只剩一份', async () => (await homeRows(a)).length === 1);
+  assert.equal((await a.each('#ca-entry button[data-path]', '(node) => node.dataset.path')).filter((path) => path === '甲.md').length, 1, '不列两遍');
+  await a.shot(`首页-搜索-${phone ? 'ios' : 'mac'}`);
+  for (let n = 0; n < 3; n += 1) await a.page.key('Backspace');
+  await until('又是两份', async () => (await homeRows(a)).length === 2);
+  assert.match((await rig.artifact('point', { file: '甲.md', at: '第 90 段', say: '看这里' })).message, /亮了个点/);
+  await until('首页也亮', async () => (await homeRows(a)).includes('甲.md ●'), 8000);
+  await a.shot(`首页-小点-${phone ? 'ios' : 'mac'}`);
+  await a.click('.ca-files-opens button[data-opened][data-path="甲.md"]');
+  await at(a, '甲.md');
+  await until('亮着、看得见', () => lit(a), 15_000);
+  await browse(a);
+  await until('点灭了', async () => !(await homeRows(a)).some((row) => row.includes('●')));
+  for (const left of [1, 0]) {
+    await a.click('.ca-files-opens button[data-off]');
+    await until(`剩 ${left} 份`, async () => (await homeRows(a)).length === left);
+  }
+  await sleep(500);
+  const b = await rig.again(a);
+  assert.deepEqual([await b.home(), await homeRows(b)], [true, []], '重来还停在首页');
+  assert.deepEqual(await b.errors(), []);
+});
+
+step('去掉：眼前这份有没存上的改动，先问；取消了名单不变，放弃了才去掉', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open('乙.board.json', { phone });
+  await at(a, '乙.board.json');
+  a.go('甲.md');
+  await at(a, '甲.md');
+  await a.write('第 0 段，', '【存着】');
+  await until('存上', async () => (await rig.disk('甲.md')).includes('【存着】'));
+  a.block = /\/(write|commit|ops)$/;
+  await a.write('第 1 段，', '【存不上】');
+  await sleep(1500);
+  await takeOff(a, '甲.md');
+  await until('问一声', () => a.has('#ca-leave [data-action="stay"]'));
+  assert.equal(await a.path(), '甲.md');
+  await a.shot(`去掉-问一声-${phone ? 'ios' : 'mac'}`);
+  await a.click('#ca-leave [data-action="stay"]');
+  assert.deepEqual(await listed(a), ['乙.board.json', '甲.md ←'], '没走成，名单不变');
+  await takeOff(a, '甲.md');
+  await a.click('#ca-leave [data-action="discard"]');
+  await at(a, '乙.board.json');
+  assert.deepEqual(await listed(a), [], '走成了才去掉');
+  assert.ok(!(await rig.disk('甲.md')).includes('【存不上】'));
+});
+
+step('键盘：名单里的行、× 都能走到，去掉一份以后键盘还在那儿', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open('甲.md');
+  for (const name of ['乙.board.json', '丙.html']) {
+    a.go(name);
+    await at(a, name);
+  }
+  const on = () => a.ev(`(() => { let e = document.activeElement; while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement; return e && [e.dataset?.id ?? '', e.dataset?.path ?? '', e.getAttribute('aria-label') ?? '']; })()`);
+  await a.ev(`document.querySelector(${JSON.stringify(NAME)}).focus()`);
+  await a.page.key('Enter');
+  await until('开了', async () => (await a.each(LAYER)).length > 0);
+  for (let n = 0; n < 12 && (await on())?.[1] !== '乙.board.json'; n += 1) await a.page.key('Tab');
+  assert.deepEqual((await on()).slice(0, 2), ['opened', '乙.board.json']);
+  await a.page.key('Tab');
+  assert.deepEqual(await on(), ['off', '乙.board.json', '从名单里去掉「Coda Artifacts 示例白板」']);
+  await a.page.key('Enter');
+  await until('去掉了', async () => (await a.each(`${LAYER} [data-id="opened"]`)).length === 2);
+  assert.equal((await on())?.[0], 'off', `键盘还在名单上：${JSON.stringify(await on())}`);
+  await layer(a, false);
+  await browse(a);
+  await a.ev(`document.querySelector('.ca-files-opens button[data-off]').focus()`);
+  await a.page.key('Enter');
+  await until('首页也去掉了', async () => (await homeRows(a)).length === 1);
+  assert.equal(await a.ev(`Boolean(document.activeElement.closest('.ca-files-opens'))`), true);
+});
+
+step('口子：页面里换文件都经同一个函数', async (rig, phone) => {
+  await files(rig);
+  await rig.put('链.md', '# 链\n\n去看[甲](甲.md)。\n');
+  rig.instead.set('view/host/turn-to.mjs', 'export const oneFile = () => false;\nexport const turnTo = (target, here) => ((window.__turned ??= []).push(target.path), here(target));\n');
+  const a = await rig.open('链.md', { phone });
+  await at(a, '链.md');
+  await a.click('.md-preview a', '甲');
+  await at(a, '甲.md');
+  await browse(a);
+  await pickAtHome(a, '乙.board.json');
+  await takeOff(a, '乙.board.json');
+  await at(a, '甲.md');
+  await layer(a);
+  await a.click(`${LAYER} .cc-recent:not([data-id="opened"])`, 'Coda Artifacts 示例白板');
+  await at(a, '乙.board.json');
+  await turn(a, '链.md');
+  await browse(a);
+  await a.click('.ca-files-opens button[data-opened][data-path="甲.md"]');
+  await at(a, '甲.md');
+  assert.deepEqual(await a.ev('window.__turned'), ['甲.md', '乙.board.json', '甲.md', '乙.board.json', '链.md', '甲.md']);
+});
+
+// ---- 重来听谁的 ----
+
+for (const order of ['先甲后乙', '先乙后甲']) step(`重来：两页各开一份，${order}；丢掉再来各是各的，人点了别的听新的`, async (rig, phone) => {
+  await files(rig);
+  const names = order === '先甲后乙' ? ['甲.md', '乙.board.json'] : ['乙.board.json', '甲.md'];
+  const pages = [];
+  for (const name of names) {
+    const p = await rig.open(name, { phone });
+    await at(p, name);
+    p.go('丙.html');
+    await at(p, '丙.html');
+    pages.push(p);
+  }
+  await turn(pages[0], names[0]);
+  await sleep(600);
+  const [a, b] = [await rig.again(pages[0]), await rig.again(pages[1])];
+  await at(a, names[0]);
+  await at(b, '丙.html');
+  const list = async (p) => (await listed(p)).map((row) => row.split(' ')[0]);
+  assert.deepEqual([await list(a), await list(b)], [[names[0], '丙.html'], [names[0], '丙.html', names[1]]], '后开的那页头一次开，接着前一页的名单');
+  // 先开后丢：又开了一页，它接手的是最近用过的那个；甲那页丢了再来还是自己的
+  const c = await rig.open(names[1], { phone });
+  await at(c, names[1]);
+  const d = await rig.again(a);
+  await at(d, names[0]);
+  await sleep(300);
+  assert.equal(await b.path(), '丙.html', '被接手的那一页不动');
+  // 先换参数后丢：换了就算数
+  d.go(names[1]);
+  await at(d, names[1]);
+  await sleep(600);
+  const e = await rig.again(d);
+  await at(e, names[1]);
+  // 先丢后换参数：听新的
+  await e.close();
+  const f = await rig.open('丙.html', { phone });
+  await at(f, '丙.html');
+  assert.deepEqual((await Promise.all([b, c, f].map((p) => p.errors()))).flat(), []);
+});
+
+step('重来：宿主不说第几次打开的，带着文件就听它带的，名单还在；没带文件的到首页，名单也在', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open('甲.md', { phone, bare: true });
+  await at(a, '甲.md');
+  a.go('丙.html');
+  await at(a, '丙.html');
+  await turn(a, '甲.md');
+  await sleep(600);
+  const b = await rig.again(a);
+  await at(b, '丙.html');
+  assert.deepEqual(await listed(b), ['甲.md', '丙.html ←']);
+  await turn(b, '甲.md');
+  await sleep(600);
+  await b.close();
+  const c = await rig.open(null, { phone, bare: true });
+  assert.deepEqual([await c.home(), await homeRows(c)], [true, ['甲.md', '丙.html']]);
+  assert.deepEqual(await c.errors(), []);
+});
+
+// ---- 随机混着来 ----
+
+const [from, to] = (process.argv.find((arg) => arg.startsWith('--seeds='))?.slice(8) ?? '1-2').split('-').map(Number);
+const ROUNDS = Number(process.argv.find((arg) => arg.startsWith('--rounds='))?.slice(9) ?? 40);
+for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混着写、换、去掉、丢、藏、断网、撤重、模块重启（种子 ${seed}）`, async (rig, phone) => {
+  let state = seed;
+  const roll = (n) => (state = (state * 1103515245 + 12345) % 2147483648, Math.floor(state / 65536) % n);
+  const names = ['甲.md', '另一份.md', '第三份.md'];
+  for (const name of names) await rig.put(name, long(name.slice(0, -3)));
+  const pages = [];
+  for (const [i, name] of names.entries()) pages.push(await rig.open(name, { device: `mac-${i}` })); // 没交上的字按页分格：那是宿主管的
+  // 后开的一页接手同一种设备上最近的画面；先开的那页动一下，就另领一个自己的（没动过就被丢，回来的是合起来的名单）。
+  for (const p of pages) {
+    await wheel(p, 300);
+    await sleep(900);
+  }
+  const said = [];
+  const log = [];
+  const cut = new Set();
+  const hidden = new Set();
+  const paths = async (p) => {
+    const rows = (await listed(p)).map((row) => row.split(' ')[0]);
+    await layer(p, false);
+    return rows;
+  };
+  const calm = (p) => until('存上', async () => /^已保存/.test(await p.status()), 20_000);
+  try {
+    for (let k = 0; k < ROUNDS; k += 1) {
+      const i = roll(3);
+      const p = pages[i];
+      const what = ['写', '写', '写', '写', '换', '换', '去掉', '丢', '丢', '断', '连', '藏', '撤重', '重启'][roll(14)];
+      const here = await p.path();
+      log.push(`${k}${what}@${i}`);
+      if (what === '写') {
+        await p.mode('编辑');
+        await wheel(p, (roll(5) - 1) * 300);
+        await still(p, '文档');
+        const line = await p.ev(`[...document.querySelectorAll('.md-page > .md-source .cm-line')].map((one) => [one.textContent, one.getBoundingClientRect().top]).filter(([text, top]) => /^第 \\d+ 段，/.test(text) && top > 140 && top < 600).map(([text]) => /^第 \\d+ 段，/.exec(text)[0])[${roll(4)}]`);
+        const word = `〔${k}〕`;
+        await p.write(line, word);
+        said.push([word, here]);
+        await sleep(roll(3) * 400);
+        if (cut.has(i)) {
+          await sleep(1500);
+          assert.ok(!/^已保存/.test(await p.status()), '断着网写的，说得出没存上');
+        }
+      } else if (what === '换' && !cut.has(i)) {
+        await calm(p);
+        const next = names[roll(3)];
+        const mine = await paths(p);
+        if (next !== here && mine.includes(next) && roll(2)) await turn(p, next);
+        else if (next !== here) p.go(next);
+        await at(p, next);
+      } else if (what === '去掉' && !cut.has(i)) {
+        await calm(p);
+        const mine = await paths(p);
+        if (mine.length < 2) continue;
+        const gone = mine[roll(mine.length)];
+        const after = mine.filter((name) => name !== gone);
+        await takeOff(p, gone);
+        await at(p, gone === here ? mine[mine.indexOf(gone) + 1] ?? after.at(-1) : here);
+        assert.deepEqual(await paths(p), after.length > 1 ? after : []);
+      } else if (what === '丢') {
+        const mine = await paths(p);
+        await sleep(900);
+        const place = cut.has(i) ? null : await still(p, '文档');
+        const how = await KINDS.文档.how(p);
+        pages[i] = await rig.again(p, { device: p.device });
+        cut.delete(i);
+        hidden.delete(i);
+        await at(pages[i], here);
+        assert.deepEqual(await paths(pages[i]), mine, '重来还是那几份');
+        if (place) {
+          await stands(pages[i], '文档', place, '重来停在原处');
+          assert.equal(await KINDS.文档.how(pages[i]), how);
+        }
+      } else if (what === '断') {
+        p.cut(true);
+        cut.add(i);
+      } else if (what === '连' && cut.has(i)) {
+        p.cut(false);
+        cut.delete(i);
+      } else if (what === '藏') {
+        const yes = !hidden.has(i);
+        hidden[yes ? 'add' : 'delete'](i);
+        await p.ev(`(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => '${yes ? 'hidden' : 'visible'}' }); document.dispatchEvent(new Event('visibilitychange')); })()`);
+        await p.visible(!yes);
+      } else if (what === '撤重') {
+        await p.undo();
+        await p.redo();
+      } else if (what === '重启') await rig.restart(400);
+    }
+    for (const i of cut) pages[i].cut(false);
+    for (const p of pages) await calm(p);
+    await until('每句恰好一次', async () => {
+      const texts = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await rig.disk(name)])));
+      const wrong = said.map(([word, name]) => [word, name, ...names.map((one) => texts[one].split(word).length - 1)]).filter(([, name, ...counts]) => counts.some((count, n) => count !== (names[n] === name ? 1 : 0)));
+      if (wrong.length > 0) throw new Error(JSON.stringify(wrong));
+      return true;
+    }, 15_000);
+  } catch (error) {
+    throw new Error(`${error.message}\n经过：${log.join(' ')}`, { cause: error });
+  }
+});
+
 let bad = 0;
 let ran = 0;
 for (const phone of PHONES) for (const [name, run] of steps) {
-  if (!name.startsWith(ONLY)) continue;
+  if (!name.startsWith(ONLY) || (phone && /^(键盘|随机)/.test(name))) continue;
   ran += 1;
   const began = Date.now();
   const rig = await createRig();

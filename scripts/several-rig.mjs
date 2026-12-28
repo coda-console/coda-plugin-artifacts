@@ -56,6 +56,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   await activate();
 
   const net = { down: false, log: [] }; // down：模块停着
+  const instead = new Map(); // 插件目录里的文件 → 换成什么内容给页面
   const pages = new Map();
   const slots = new Map(); // `设备|打开参数` → 那一格
   const slotKey = (p) => p.key; // 建这一页时定死，之后换了参数也不变（和客户端一样）
@@ -127,13 +128,13 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
       return answer.body ? relay(answer.body, res) : res.end();
     }
     const file = url.pathname === '/' ? ENTRY : normalize(decodeURIComponent(url.pathname.slice('/view/'.length)));
-    const content = file === ENTRY || (url.pathname.startsWith('/view/') && !file.startsWith('..')) ? await readFile(join(PLUGIN, file)).catch(() => null) : null;
+    const content = instead.get(file) ?? (file === ENTRY || (url.pathname.startsWith('/view/') && !file.startsWith('..')) ? await readFile(join(PLUGIN, file)).catch(() => null) : null);
     if (!content) return res.writeHead(404, open).end();
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
     if (file !== ENTRY) return res.end(content);
     const origin = originOf(p.n);
     const page = entryHtml(content, { origin, session: SESSION, platform: p.phone ? 'ios' : 'mac', args: p.args, limits: true, state: slots.get(slotKey(p)) ?? null, embeds: embeds.origin })
-      .replaceAll(`${origin}/service/`, `${origin}/p/${p.n}/service/`).replace('opening:1', `opening:${p.opening}`);
+      .replaceAll(`${origin}/service/`, `${origin}/p/${p.n}/service/`).replace('opening:1', p.bare ? 'machine:null' : `opening:${p.opening}`);
     return res.end(page.replace('<head>', () => `<head><base href="${origin}/p/${p.n}/view/view/">${HOSTING(p.n)}`));
   }
   const server = createServer((req, res) => serve(req, res).catch((error) => { if (!res.destroyed && !res.headersSent) res.writeHead(500, { 'access-control-allow-origin': '*' }).end(); if (!net.down) console.error('台子出错', error.message); }));
@@ -144,10 +145,11 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   const browser = process.env.NO_BROWSER ? { close() {} } : await launch({ scale, args: [`--host-resolver-rules=MAP *.${BASE} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW] });
 
   let made = 0;
-  /** 开一页。`file`：打开参数里的那份，null 是没给参数。`device`：同一台设备的页共用存底的格子。`args` 直接给参数。 */
-  async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = 1 } = {}) {
+  let openings = 0; // 打开的编号：整台设备一起数，和客户端一样
+  /** 开一页。`file`：打开参数里的那份，null 是没给参数。`bare`：宿主不说是第几次打开（旧的客户端）。`device`：同一台设备的页共用存底的格子。`args` 直接给参数。 */
+  async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false } = {}) {
     const n = ++made;
-    const p = { n, key: `${device}|${JSON.stringify(args)}`, args, phone, device, opening, opens: 0, calls: [], streams: new Map(), offline: false, block: null, hold: null, hear: null };
+    const p = { n, key: `${device}|${JSON.stringify(args)}`, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), offline: false, block: null, hold: null, hear: null };
     pages.set(n, p);
     const page = await browser.page({ width: phone ? 390 : 1000, height: phone ? 780 : 760, mobile: phone, newWindow: true, guard: mayGo });
     p.page = page;
@@ -161,7 +163,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
     p.ready = (ms = 30_000) => until(`第 ${n} 页（${file}）打开`, async () => (await p.done()) || (await p.home()), ms);
     p.text = () => p.ev(`[...document.querySelectorAll('.cm-content .cm-line')].map((line) => line.textContent).join('\\n')`);
     /** 人在会话里又点了一次：客户端给这一页换打开参数，不重新载入。重来时照新的参数。 */
-    p.go = (name, more = {}) => ((p.args = name === null ? null : { path: name }), p.ev(`void __rig.event('context', ${JSON.stringify({ session: SESSION, args: name === null ? null : { path: name }, opening: (p.opening += 1), ...more })})`));
+    p.go = (name, more = {}) => ((p.args = name === null ? null : { path: name }), p.ev(`void __rig.event('context', ${JSON.stringify({ session: SESSION, args: name === null ? null : { path: name }, ...(p.bare ? {} : { opening: (p.opening = openings += 1) }), ...more })})`));
     p.visible = (yes) => p.ev(`void __rig.event('visibility', ${JSON.stringify({ visible: yes })})`);
     p.inside = (code) => p.ev(`__rig.inside(${JSON.stringify(code)})`);
     p.errors = async () => [...await p.ev('__rig.errors').catch(() => []), ...page.problems.filter((one) => !one.includes("status of 404"))];
@@ -230,7 +232,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   const op = (kind) => (operation, input) => operations.get(`${kind} ${operation}`)(input, asAgent);
   const text = op(TEXT_KIND), artifact = op(ARTIFACT_KIND);
   return {
-    SESSION, workspace, root, net, slots, told, turns, pages, browser, embeds, operations, open, text, artifact, plugin,
+    SESSION, workspace, root, net, instead, slots, told, turns, pages, browser, embeds, operations, open, text, artifact, plugin,
     at: (name) => join(workspace, name),
     put: (name, content) => writeFile(join(workspace, name), content),
     disk: (name) => readFile(join(workspace, name), 'utf8'),
@@ -244,7 +246,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
       }
     },
     /** 页面被丢掉再重来：同样的参数、同一格存底，别的都没有。 */
-    again: async (p, more) => { await p.close(); return open(null, { args: p.args, phone: p.phone, device: p.device, opening: p.opening, ...more }); },
+    again: async (p, more) => { await p.close(); return open(null, { args: p.args, phone: p.phone, device: p.device, opening: p.opening, bare: p.bare, ...more }); },
     /** 渲染进程各占多少内存（MB，RSS），从大到小。 */
     async memory() {
       const run = async (...args) => (await promisify(execFile)(...args)).stdout.trim().split('\n');
