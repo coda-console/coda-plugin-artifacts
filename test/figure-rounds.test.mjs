@@ -1,0 +1,300 @@
+// 一轮一轮地画图（editor-kit 的 paper/rounds.ts）：先后、等人停手、画之前记一笔。接的是真的起跑（frame/start.ts）和真的记录（plugin/lib/frames.mjs），钟是假的。
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { FRAMES_FILE, GRACE_MS, createFrames } from '../plugin/lib/frames.mjs';
+import { editorSource } from './support/editor.mjs';
+import { tempDir } from './support/mock-coda.mjs';
+import { random } from './support/random.mjs';
+
+const { createRounds } = await editorSource()('editor-kit/src/paper/rounds');
+const { ASK_MS, WATCH_MS } = await editorSource()('editor-kit/src/frame/start');
+
+/** 一台机器：一本记录、一个钟；`open()` 开一页。 */
+async function machine() {
+  const state = await tempDir('coda-artifacts-figures-');
+  let now = 1_000_000;
+  const timers = new Set();
+  let going = 0;
+  /** 问模块的都有了回答，才往前走钟：写盘是真的，要多久不一定。 */
+  const settle = async () => {
+    for (let quiet = 0; quiet < 3;) {
+      await new Promise((done) => setImmediate(done));
+      quiet = going === 0 ? quiet + 1 : 0;
+    }
+  };
+  const during = (asked) => { going += 1; return asked.finally(() => { going -= 1; }); };
+  const frames = createFrames({ state, now: () => now });
+  const pass = async (ms) => {
+    for (const end = now + ms; ; ) {
+      await settle();
+      const next = [...timers].filter(({ at }) => at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!next) return void (now = end);
+      timers.delete(next);
+      now = Math.max(now, next.at);
+      next.callback();
+    }
+  };
+  let count = 0;
+  const open = ({ offline = false, hosted = true, mute = false } = {}) => {
+    const run = `page${String((count += 1)).padStart(4, '0')}`;
+    const page = { log: [], asked: [], busy: false, offline, stuck: null, dead: false };
+    const mine = new Set();
+    const host = {
+      here: 'yes',
+      async start(body) {
+        page.asked.push(`${body.key.slice(0, 6)}${body.force ? '!' : ''}`);
+        if (mute) return new Promise(() => {});
+        if (page.offline) throw new Error('没有后台');
+        const answer = await during(frames.start(body));
+        return answer.go ? { ...answer, url: '' } : answer;
+      },
+      watch: (body) => (page.offline ? Promise.reject(new Error('没有后台')) : during(frames.watch(body))),
+      pulse: (body) => during(frames.pulse(body)),
+      hold: () => () => {},
+    };
+    const rounds = createRounds({
+      starts: async () => (hosted ? host : null), busy: () => page.busy, run,
+      clock: { now: () => now, clearTimeout: (timer) => timers.delete(timer), setTimeout(callback, ms) {
+        const timer = { at: now + ms, callback: () => { if (!page.dead) callback(); } };
+        timers.add(timer);
+        mine.add(timer);
+        return timer;
+      } },
+    });
+    /** `far`：离眼前多远。画到 `page.stuck` 那一张就再也不回来，整页停住。 */
+    const job = (code, far = 0) => ({
+      code, far: () => far, load: async () => { page.log.push(`取 ${code}`); await page.slow; }, held: () => page.log.push(`先不画 ${code}`),
+      draw: () => { page.log.push(`画 ${code}`); if (page.stuck !== code) return Promise.resolve(); page.dead = true; return new Promise(() => {}); },
+    });
+    const start = (jobs, all = jobs.map((one) => one.code)) => rounds.start(jobs, all);
+    return Object.assign(page, { rounds, job, start, take: () => page.log.splice(0), kill() { page.dead = true; for (const one of mine) timers.delete(one); } });
+  };
+  const saved = async () => JSON.parse(await readFile(join(state, FRAMES_FILE), 'utf8').catch(() => '{"runs":{},"stuck":{}}'));
+  return { open, pass, saved, frames };
+}
+
+test('看得见的先画；一轮只记一笔，稳住以后划掉；没有要画的不记', async () => {
+  const { open, pass, saved } = await machine();
+  const page = open();
+  page.start([page.job('甲', 900), page.job('乙'), page.job('丙', 300)]);
+  await pass(50);
+  assert.deepEqual(page.take(), ['取 甲', '取 乙', '取 丙', '画 乙', '画 丙', '画 甲']);
+  assert.equal(page.asked.length, 1);
+  assert.equal(Object.keys((await saved()).runs).length, 1);
+  await pass(WATCH_MS + 100);
+  assert.deepEqual(await saved(), { v: 1, runs: {}, stuck: {} });
+  page.start([]);
+  await pass(1000);
+  assert.equal(page.asked.length, 1);
+});
+
+test('人在滚、在拖：等停下来；字接连在变：停一停再画，中间几轮不记、不画', async () => {
+  const { open, pass } = await machine();
+  const page = open();
+  page.busy = true;
+  page.start([page.job('甲')]);
+  await pass(2000);
+  assert.deepEqual([page.take(), page.asked.length], [[], 0]);
+  page.busy = false;
+  // 脚本来得晚，等它的时候人又滚起来了：还是等停下来。
+  const slow = Promise.withResolvers();
+  page.slow = slow.promise;
+  await pass(200);
+  page.busy = true;
+  slow.resolve();
+  await pass(500);
+  assert.deepEqual(page.take(), ['取 甲']);
+  page.busy = false;
+  await pass(200);
+  assert.deepEqual(page.take(), ['画 甲']);
+  await pass(10_000);
+  for (const code of ['一', '一二', '一二三', '一二三四']) {
+    page.start([page.job(code)]);
+    await pass(60);
+  }
+  await pass(300);
+  assert.deepEqual(page.take().filter((one) => one.startsWith('画')), ['画 一', '画 一二三四']);
+  assert.equal(page.asked.length, 3);
+});
+
+test('画到一半没了：重开先都不画，点哪张画哪张；都画出来了，那一笔也划掉', async () => {
+  const { open, pass, saved } = await machine();
+  const first = open();
+  first.stuck = '乙';
+  first.start(['甲', '乙', '丙'].map((code) => first.job(code)));
+  await pass(50);
+  assert.equal(first.take().at(-1), '画 乙');
+  first.kill();
+  await pass(GRACE_MS + 100);
+  const next = open();
+  const jobs = ['甲', '乙', '丙'].map((code) => next.job(code));
+  next.start(jobs);
+  await pass(50);
+  assert.deepEqual(next.take(), ['取 甲', '取 乙', '取 丙', '先不画 甲', '先不画 乙', '先不画 丙']);
+  next.rounds.force(jobs[2]);
+  await pass(50);
+  assert.deepEqual(next.take(), ['取 丙', '画 丙']);
+  assert.equal(Object.keys((await saved()).stuck).length, 1, '还有没画的：这一轮照旧拦着');
+  next.rounds.force(jobs[0]);
+  await pass(50);
+  next.rounds.force(jobs[1]);
+  await pass(WATCH_MS * 3);
+  assert.deepEqual(next.take(), ['取 甲', '画 甲', '取 乙', '画 乙']);
+  assert.deepEqual(await saved(), { v: 1, runs: {}, stuck: {} });
+  const last = open();
+  last.start(['甲', '乙', '丙'].map((code) => last.job(code)));
+  await pass(50);
+  assert.equal(last.take().filter((one) => one.startsWith('画')).length, 3, '下次打开不再拦');
+});
+
+test('只有一张、点了又没画完：下次还拦；改过那一段就算新的，没改的照旧先不画', async () => {
+  const { open, pass } = await machine();
+  const first = open();
+  first.stuck = '甲';
+  first.start([first.job('甲')]);
+  await pass(50);
+  first.kill();
+  await pass(GRACE_MS + 100);
+  const next = open();
+  next.stuck = '甲';
+  const one = next.job('甲');
+  next.start([one]);
+  await pass(50);
+  assert.deepEqual(next.take(), ['取 甲', '先不画 甲']);
+  next.start([next.job('甲'), next.job('乙')]);
+  await pass(500);
+  assert.deepEqual(next.take(), ['先不画 甲', '取 乙', '画 乙'], '改了别的一段：甲还是不画，乙照画');
+  next.rounds.force(one);
+  await pass(50);
+  next.kill();
+  await pass(GRACE_MS + 100);
+  const last = open();
+  last.start([last.job('甲')]);
+  await pass(50);
+  assert.deepEqual(last.take(), ['取 甲', '先不画 甲']);
+});
+
+test('记不上照画：没有这个能力、后台报错、一直不回答；后来答了也不重画', async () => {
+  const { open, pass } = await machine();
+  const bare = open({ hosted: false });
+  bare.start([bare.job('甲')]);
+  await pass(50);
+  assert.deepEqual(bare.take(), ['取 甲', '画 甲']);
+  const off = open({ offline: true });
+  off.start([off.job('甲'), off.job('乙')]);
+  await pass(100);
+  assert.deepEqual(off.take(), ['取 甲', '取 乙', '画 甲', '画 乙']);
+  off.offline = false;
+  await pass(60_000);
+  assert.deepEqual(off.take(), []);
+  const mute = open({ mute: true });
+  mute.start([mute.job('甲')]);
+  await pass(ASK_MS - 100);
+  assert.deepEqual(mute.take(), ['取 甲']);
+  await pass(1000);
+  assert.deepEqual(mute.take(), ['画 甲']);
+});
+
+test('好好关掉的、画到一半换了一轮的：不拦下一次', async () => {
+  const { open, pass, saved } = await machine();
+  const page = open();
+  page.start([page.job('甲')]);
+  await pass(20);
+  page.rounds.end();
+  await pass(100);
+  assert.deepEqual((await saved()).runs, {});
+  const next = open();
+  next.start([next.job('甲')]);
+  await pass(20);
+  next.start([next.job('乙')]);
+  await pass(300);
+  next.rounds.leave();
+  await pass(100);
+  const last = open();
+  last.start([last.job('甲')]);
+  await pass(50);
+  assert.deepEqual(last.take(), ['取 甲', '画 甲']);
+});
+
+test('改了其中一张才卡死：重开时整份一起画，也拦得住', async () => {
+  const { open, pass } = await machine();
+  const page = open();
+  page.start([page.job('甲'), page.job('乙')]);
+  await pass(10_000);
+  page.stuck = '乙2';
+  page.start([page.job('乙2')], ['甲', '乙2']);
+  await pass(500);
+  assert.equal(page.take().at(-1), '画 乙2');
+  page.kill();
+  await pass(GRACE_MS + 100);
+  const next = open();
+  next.start([next.job('甲'), next.job('乙2')]);
+  await pass(50);
+  assert.deepEqual(next.take(), ['取 甲', '取 乙2', '先不画 甲', '先不画 乙2']);
+});
+
+test('随机：改字、滚、点、卡死、断线混着来。没卡死的最后不是画了就是说了先不画；卡死那一刻的那一份，重开一定先不画', async () => {
+  const seen = { died: 0, forced: 0, held: 0, drawn: 0 };
+  for (let seed = 1; seed <= 300; seed += 1) {
+    const { next: rand, int } = random(seed);
+    const { open, pass } = await machine();
+    let codes = ['甲', '乙', '丙'];
+    for (let visit = 0; visit < 3; visit += 1) {
+      const page = open({ offline: rand() < 0.15 });
+      const done = new Set();
+      const held = new Map();
+      let fatal = null;
+      const show = () => {
+        held.clear();
+        const all = [...codes];
+        page.start(all.filter((code) => !done.has(code)).map((code) => {
+          const job = page.job(code, int(500));
+          const { draw } = job;
+          return Object.assign(job, {
+            async draw() { fatal = job.forced ? [code] : all; await draw(); done.add(code); held.delete(code); seen.drawn += 1; },
+            held() { held.set(code, job); seen.held += 1; },
+          });
+        }), all);
+      };
+      if (rand() < 0.4) page.stuck = codes[int(3)];
+      show();
+      for (let step = 0; step < 8 && !page.dead; step += 1) {
+        await pass(int(400));
+        if (page.dead) break;
+        const roll = rand();
+        if (roll < 0.3) {
+          codes = codes.map((code) => (rand() < 0.4 ? `${code}${int(10)}` : code));
+          if (rand() < 0.3) page.stuck = codes[int(3)];
+          show();
+        } else if (roll < 0.45) page.busy = !page.busy;
+        else if (roll < 0.6 && held.size > 0) {
+          const job = [...held.values()][int(held.size)];
+          job.forced = true;
+          seen.forced += 1;
+          page.rounds.force(job);
+        }
+      }
+      page.busy = false;
+      await pass(30_000);
+      if (!page.dead) {
+        assert.deepEqual(codes.filter((code) => !done.has(code) && !held.has(code)), [], `种子 ${seed}：没画也没说先不画`);
+        page.rounds.end();
+        await pass(100);
+        continue;
+      }
+      page.kill();
+      await pass(GRACE_MS + 100);
+      if (page.offline) continue;
+      seen.died += 1;
+      const again = open();
+      again.start(fatal.map((code) => again.job(code)));
+      await pass(200);
+      assert.deepEqual(again.take().filter((one) => one.startsWith('画')), [], `种子 ${seed}：卡死过的又画了`);
+      again.rounds.end();
+      await pass(100);
+    }
+  }
+  assert.ok(Object.values(seen).every((count) => count > 60), JSON.stringify(seen));
+});

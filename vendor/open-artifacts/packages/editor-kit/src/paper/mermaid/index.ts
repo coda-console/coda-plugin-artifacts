@@ -10,7 +10,7 @@
 import DOMPurify from 'dompurify';
 import type { Drawer, Figure, Trouble } from '../figures.ts';
 import { cellsOf } from './cells.ts';
-import { REACHES_OUT, TOO_BIG, say } from './say.ts';
+import { FAILED, REACHES_OUT, TOO_BIG, say } from './say.ts';
 
 /** 线条：标准的。手绘是 `handDrawn`，只有一小半图种认它。 */
 const LOOK = 'classic';
@@ -259,20 +259,28 @@ async function render(mermaid: Mermaid, code: string, dark: boolean): Promise<{ 
 
 const kindOnly = (code: string): string => code.replace(/^\s*---[\s\S]*?\n\s*---[ \t]*\n/, '').replace(/%%\{[\s\S]*?\}%%/g, '').replace(/^\s*%%.*$/gm, '').trim();
 
+async function draw(code: string, dark: boolean): Promise<Figure | Trouble> {
+  if (tooBig(code)) return { line: null, words: TOO_BIG };
+  if (reachesOut(code)) return { line: null, words: REACHES_OUT };
+  const mermaid = await load();
+  const own = dark && !DARK.test(kindOnly(code)) ? 'light' : null;
+  try {
+    const { svg, diagramType } = await render(mermaid, code, dark && !own);
+    const element = wash(svg);
+    if (!element?.viewBox.baseVal?.width) return { line: null, words: FAILED };
+    return figure(element, cellsOf(code, diagramType, element), own, dark && !own);
+  } catch (error) {
+    return /no-image/.test(String((error as Error)?.message)) ? { line: null, words: REACHES_OUT } : say(error, code);
+  }
+}
+
+let last: Promise<unknown> = Promise.resolve();
 export const drawer: Drawer = {
   load,
-  async draw(code, dark): Promise<Figure | Trouble> {
-    if (tooBig(code)) return { line: null, words: TOO_BIG };
-    if (reachesOut(code)) return { line: null, words: REACHES_OUT };
-    const mermaid = await load();
-    const own = dark && !DARK.test(kindOnly(code)) ? 'light' : null;
-    try {
-      const { svg, diagramType } = await render(mermaid, code, dark && !own);
-      const element = wash(svg);
-      if (!element?.viewBox.baseVal?.width) return { line: null, words: '这张图画不出来。' };
-      return figure(element, cellsOf(code, diagramType, element), own, dark && !own);
-    } catch (error) {
-      return /no-image/.test(String((error as Error)?.message)) ? { line: null, words: REACHES_OUT } : say(error, code);
-    }
+  /** 一张画完再画下一张：设置是整个 Mermaid 共用的一份，两张同时画会串。脚本没取到就抛错。 */
+  draw(code, dark) {
+    const drawn = last.then(() => draw(code, dark));
+    last = drawn.catch(() => {});
+    return drawn;
   },
 };

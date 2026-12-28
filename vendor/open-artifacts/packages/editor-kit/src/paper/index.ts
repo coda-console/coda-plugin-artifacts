@@ -14,6 +14,7 @@ import DOMPurify, { type Config } from 'dompurify';
 import MarkdownIt from 'markdown-it';
 import { describeLink, followLink, parseLink } from '@openartifactsai/protocol/link-target';
 import type { TextRange } from '@openartifactsai/runtime';
+import { DRAWERS } from './figures.ts';
 import { FRONT_MATTER } from './front-matter.ts';
 
 const TAGS = [
@@ -32,7 +33,10 @@ renderer.validateLink = (url) => !/^\s*(?:javascript|vbscript|file):/i.test(url)
 const LINES = 'data-md-lines';
 const word = (): string => Array.from(crypto.getRandomValues(new Uint32Array(3)), (n) => n.toString(36)).join('');
 let password = '';
+/** 这一次的围栏：从第几行起 → 写的是什么。 */
+let fences = new Map<number, { lang: string; code: string }>();
 renderer.core.ruler.push('source-lines', ({ tokens }) => {
+  fences = new Map(tokens.flatMap(({ type, map, info, content }) => (type === 'fence' && map ? [[map[0], { lang: info.trim().split(/\s+/)[0]!.toLowerCase(), code: content }]] : [])));
   for (const token of tokens) if (token.map && token.nesting >= 0 && token.type !== 'inline' && !token.hidden) token.attrSet(LINES, `${password}:${token.map[0]}:${token.map[1]}`);
 });
 
@@ -100,6 +104,29 @@ function links(root: DocumentFragment, dir: string | undefined): void {
 /** 画出来的一块，和它在源码里的那一段。 */
 export interface Block extends TextRange {
   element: Element;
+  /** 围栏里写的。`range`：代码里的一段在文档的哪里；围栏缩进着、在引用里而跨了行的，两边字对不上，是 null。 */
+  fence?: { lang: string; code: string; range(from: number, to: number): TextRange | null };
+}
+
+/** `code` 是文档从第 `first` 行起的一段：每一行都是那一行的结尾。 */
+function rangeIn(text: string, starts: readonly number[], first: number, code: string): (from: number, to: number) => TextRange | null {
+  const rows = code.split('\n');
+  let at = 0;
+  const lines = rows.map((row, n) => {
+    const start = starts[first + n] ?? text.length;
+    const end = (starts[first + n + 1] ?? text.length + 1) - 1;
+    const line = { at, from: Math.max(start, end - row.length) };
+    at += row.length + 1;
+    return line;
+  });
+  const place = (n: number): number => {
+    const line = lines.findLast((one) => one.at <= n)!;
+    return line.from + n - line.at;
+  };
+  return (from, to) => {
+    const range = { from: place(from), to: place(to) };
+    return to > from && text.slice(range.from, range.to) === code.slice(from, to) ? range : null;
+  };
 }
 
 /** Markdown → 可以放进页面的片段，和里面每一块的出处（按文档里的先后）。`dir`：文件所在的文件夹；不给时链接只看写法。 */
@@ -116,7 +143,19 @@ export function drawPaper(text: string, dir?: string): { fragment: DocumentFragm
     const from = starts[first!];
     if (from === undefined) continue;
     const slice = text.slice(from, starts[last!] ?? text.length);
-    blocks.push({ element, from, to: from + slice.trimEnd().length });
+    const block: Block = { element, from, to: from + slice.trimEnd().length };
+    const fence = element.nodeName === 'CODE' ? fences.get(first!) : undefined;
+    if (fence) {
+      block.fence = { ...fence, range: rangeIn(text, starts, first! + 1, fence.code) };
+      // 会换成图的（figures.ts）外面多一层：源码藏起来以后，这一块还在，量得出来。
+      if (Object.hasOwn(DRAWERS, fence.lang)) {
+        block.element = document.createElement('div');
+        block.element.className = 'md-figure';
+        element.parentElement!.replaceWith(block.element);
+        block.element.append(element.parentElement!);
+      }
+    }
+    blocks.push(block);
   }
   // 地址在净化时（还没进页面）就去掉了，这里只是换成说明文字。
   for (const image of fragment.querySelectorAll('img:not([src])')) {

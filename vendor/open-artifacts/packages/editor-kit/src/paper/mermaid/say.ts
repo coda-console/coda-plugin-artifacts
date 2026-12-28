@@ -62,7 +62,7 @@ export function say(error: unknown, source: string): Trouble {
   const last = left.length;
   const told = hash.loc?.first_line ?? Number(/(?:error on line|on line) (\d+)/i.exec(message)?.[1] ?? NaN);
   // 不是语法的错：是 Mermaid 自己没画成，不说人写错了。
-  if (!Number.isFinite(told) && !hash.token && !/parse|syntax|lexical|invalid|expect/i.test(message)) return { line: null, words: '这张图画不出来。' };
+  if (!Number.isFinite(told) && !hash.token && !/parse|syntax|lexical|invalid|expect/i.test(message)) return { line: null, words: FAILED };
   const row = Number.isFinite(told) ? left[Math.min(Math.max(1, told), last) - 1] : undefined;
   const text = row?.[0].trim() ?? '';
   const at = (words: string): Trouble => ({ line: row?.[1] ?? null, words });
@@ -77,5 +77,6 @@ export function say(error: unknown, source: string): Trouble {
   return at('这里写得不对，画不出来。');
 }
 
+export const FAILED = '这张图画不出来。';
 export const TOO_BIG = '这张图太大，先不画。';
 export const REACHES_OUT = '图里引了外面的图片或样式，这里不去取，所以不画。';

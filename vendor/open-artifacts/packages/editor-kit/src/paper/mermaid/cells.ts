@@ -123,7 +123,7 @@ export function cellsOf(source: string, type: string, svg: SVGSVGElement): Cell[
   return drawn.flatMap((cell) => {
     if (NEEDS_ID.has(cell.kind) && cell.id == null) return [];
     const found = out.all.filter((piece) => ofSame(piece, cell) && sameWords(piece, cell));
-    let piece = found[0];
+    let piece: Piece | undefined = found[0];
     if (found.length > 1) {
       const same = (one: { kind: string; id?: string | null | undefined }): boolean => one.kind === cell.kind && (one.id ?? null) === (cell.id ?? null);
       const [written, shown] = [out.all.filter(same), drawn.filter(same)];
