@@ -456,7 +456,8 @@ async function run() {
     await step('指到外面的软链接：卡上和打开时说同一句', ['卡'], async () => {
       await inBox('c10', 240, 180);
       const { why } = await cards.state('c10', ['none']);
-      assert.ok(refused?.includes(why), `卡上：${why}；打开时：${refused}`);
+      assert.ok(refused, '打开时那一句还没有：先跑上一步（--only=指到外面）');
+      assert.ok(refused.includes(why), `卡上：${why}；打开时：${refused}`);
     });
 
     await step('晚到的旧结果不盖现在的，走了的卡不挂回来', ['卡'], async () => {
