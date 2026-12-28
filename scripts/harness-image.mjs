@@ -1106,6 +1106,7 @@ const STEPS = [
         compute: "(inputs, artifact, kit) => [...kit.set('title', { 'text.size': inputs.size }), ...kit.set('warm', { hidden: inputs.warm ? true : null })]",
       });
       const first = await until('先记着原来的画面', () => drawnNow());
+      await until('提议到了页面上', () => has(`[data-comment-pin="${thread}"][data-opens="tune"]`)); // 机器忙时会晚到：没等到就开，面板里还是空的
       await openTunePanel({ press: (selector) => click(selector), has, until }, 'board', thread);
       const grip = () => each('[data-tune-panel] .cds-tune-slider', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(), thumb = node.querySelector(".cds-tune-slider-thumb").getBoundingClientRect(); return [x, y + height / 2, width, thumb.x + thumb.width / 2]; }').then(([one]) => one);
       const [x, y, w, thumb] = await grip();
