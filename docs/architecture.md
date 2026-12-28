@@ -178,7 +178,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `removing/<编号>-<随机>/` | 没提交就归档的文件，满了日子要清掉的记录，先挪到这里再删（[module-api.md](module-api.md) 第 19 节） | 整个目录改名挪过来 |
 | `last/<散列>.json` | 每个会话上次打开的文件，只记一个，不分格式：路径和检出目录取自视图打开成功的那个文件的登记；读时检出目录和会话现在的不一致、或记录里没有检出目录就当没有 | 原子写 |
 | `live.json` | 参数文件接画面：点过头的（文件编号、端口）、在等点头的、正接着哪一个（[module-api.md](module-api.md) 第 18 节） | 原子写 |
-| `renamed.json` | 0.2.10 改工具名之前就读过文件、还没收到过「旧名 → 新名」那一行的会话（[module-api.md](module-api.md) 第 10 节）；0.2.12 删 | 原子写；读不了就重新记 |
+| `renamed.json` | 0.2.10 改工具名之前就读过文件、还没收到过「旧名 → 新名」那一行的会话（[module-api.md](module-api.md) 第 10 节）；0.2.10 发布满两个版本以后删 | 原子写；读不了就重新记 |
 | `diagnostics/` | 视图诊断结果 | |
 
 - **`ops.jsonl` 的一行**：`{ at, file, actor, session, op, path, id, before, after, v, b, i, n }`。改了文字的行可以另带 `s`（写的人确切换了哪几处）。`actor` 是 `person`、`agent` 或 `external`。
