@@ -42,7 +42,7 @@ import { effectiveTool, useTool } from '../state/tool.ts';
 import type { PointerSample } from '../tools/gesture.ts';
 import { pressKind } from '../tools/pen-input.ts';
 import { canEditBoard } from './actions.ts';
-import { enterCard } from './file-card.stand-in.ts';
+import { enterCard } from './file-card.ts';
 import { announce, notify } from './announce.ts';
 import { goToElement, MISSING_LINK_TARGET_MESSAGE } from './navigation.ts';
 import { maybeSession } from './session.ts';

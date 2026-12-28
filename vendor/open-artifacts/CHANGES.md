@@ -8,6 +8,30 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：白板上的大卡看得到文件的里面
+
+大卡上面一条写文件名和「打开」，下面画文件里的东西：文档照排版画，白板画缩略图，网页先是静的样子、轮到了真的跑。只画快进画面的，移开满一秒收掉；文件改了跟着换，新的画好才换掉旧的。屏幕上太窄、在看旧版本时只写文件名。取样子和一张卡的一生在 `editor-kit/src/face/`，不认识白板。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 新增 `FacesCapability`：别的文件是什么样子。 |
+| `editor-kit/src/face/`（新增） | `desk.ts` 取样子（合用、排队、旧了重取、留最近 30 份）；`life.ts` 一张卡从看见到收掉；`near.ts` 谁快进画面了；`markdown.ts`、`board.ts` 怎么画。 |
+| `editor-kit/package.json` | 导出 `./face`、`./frame/start`。 |
+| `whiteboard-editor/src/elements/FileCard.tsx`、`services/file-card.ts`（新增） | 大卡的样子；整块板共用的一套；`canLookInside`、`enterCard`、`runCard`。 |
+| `whiteboard-editor/src/elements/CardViews.tsx`、`elements.css` | 有宽高的链接卡交给 `FileCard`。 |
+| `whiteboard-editor/src/elements/HtmlView.tsx` | 导出三样给大卡共用，自己不变。 |
+| `whiteboard-editor/src/services/session.ts`、`state/reset.ts` | 多要一项 `faces`；卸载时收掉。 |
+
+网页同时最多真的跑 4 张（触屏 2 张）。看得见满 150 毫秒才起跑，离屏幕中间近的先；正在跑的不抢，点「换它跑」收回最久没点过的那张。上次跑死过的等人点「仍要运行」。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/live-slots.ts`（新增） | 发名额，和格式、页面都无关。 |
+| `editor-kit/src/frame/PageFrame.tsx`、`index.ts` | 可选的 `pageKey`（指纹由外面给）、`wait`（先只画静的）、`force`、`onHow`；导出 `WHY`。 |
+| `editor-kit/src/frame/start.ts` | `want` 可带 `force`。起跑记下以后要地址那一步抛了错，马上重报一次，不会留着一笔「在起跑」怪到它头上。 |
+
 ## 2026-12-28：按着外框的按钮时换了里面的字，松手照样算点了
 
 右上「批注」的条数一变，按钮里的字整个换掉。鼠标正按在那几个字上时，按下的那个节点没了，浏览器不发这一下点按。现在外框按钮里面的东西都不接鼠标，按下、松手的目标总是按钮自己。
@@ -40,7 +64,6 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/services/link-card.ts` | 加 `openCard`：大卡先问 `enterCard`，不接的走 `openLink`。 |
 | `whiteboard-editor/src/tools/select.ts`、`services/keyboard.ts` | 双击、回车打开链接卡改走 `openCard`。 |
 | `whiteboard-editor/src/chrome/{facts,read,menus,selection,act,icons}.ts` | 快照里加 `card`；两颗钮和它们发的 `look-inside`、`shrink-card`。 |
-| `whiteboard-editor/src/services/file-card.stand-in.ts` | 新增：画卡片里面的那个模块写好以前顶着的两样，接上以后删。 |
 
 ## 2026-12-28：文档的排版和净化拆出来
 

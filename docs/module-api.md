@@ -227,6 +227,8 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 `name` 是解开链接后文件的对外路径。`rev` 只用于比较，是读到的那段内容的 SHA-256；像素加上档位，深色单独画时再加 `-dark`。未打开的无片段文档只读开头 64 KiB，其余整读，文档带片段限 2 MiB、白板限 4 MiB、网页限 8 MiB。打开了的文件用缓冲层只读的 `peek`。取卡面不会登记文件、建文件的状态目录、记版本或改文件。
 
+页面这边是白板才有的 `faces` 能力（`view/host/capabilities/faces.mjs`，类型是 `runtime` 里的 `FacesCapability`）：`sees(path)` 照格式说明的 `face` 答看不看得到里面，`ask` 发上面这个请求，`onStale` 说哪几份旧了，`boardPicture(data)` 画白板的缩略图（和首页同一份画法）。
+
 卡面读不到是 HTTP 200 的 `none`。请求本身的错误见第 4 节。模块对已提交的内存改动当场通知，对磁盘每 10 秒核对一次，只在有页面连着时核对。
 
 ### 传输测试：`transport` 服务

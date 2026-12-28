@@ -1,0 +1,96 @@
+// 已修改（Coda Artifacts）：新增文件。文件大卡在这块板上的那一套：取样子的、看谁快进画面的、发名额的，各一个；和卡片对外的动作。见 vendor/open-artifacts/CHANGES.md。
+/**
+ * What is in the files big link cards point at: one desk that asks for it, one observer that tells which cards are near
+ * the view, and the slots of the pages that run, for the whole board. The card itself is `elements/FileCard.tsx`; how a
+ * file is drawn is editor-kit's `face/`.
+ *
+ * Nothing here touches the page until a card is shown.
+ */
+import { followLink } from '@openartifactsai/protocol';
+import { linkFolder } from '@openartifactsai/editor-kit';
+import { createDesk, createNear, drawsOf, type Desk, type Near, type Place } from '@openartifactsai/editor-kit/face';
+import { pageClock } from '@openartifactsai/editor-kit/frame/start';
+import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
+import { surfaceRef } from '../canvas/surface.ts';
+import { enterEmbed } from '../elements/embed-control.ts';
+import { useCamera } from '../state/camera.ts';
+import { useSelection } from '../state/selection.ts';
+import { useShownBoard } from '../state/shown-board.ts';
+import { createSlots, useSlots, type Slots } from './live-slots.ts';
+import { maybeSession } from './session.ts';
+
+/** How far outside the view cards are drawn, screen pixels; how many pages run at once. A phone has less room for both. */
+const ROOMY = { margin: 200, pages: 4 } as const;
+const TIGHT = { margin: 100, pages: 2 } as const;
+const room = (): typeof ROOMY | typeof TIGHT => (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches ? TIGHT : ROOMY);
+
+/** The place in the workspace a link card points at; `undefined` when it does not point at a file there. */
+export function placeOf(href: string): Place | undefined {
+  const target = followLink(href, linkFolder(maybeSession()?.links));
+  if (target?.kind !== 'file') return undefined;
+  return { path: target.path, ...(target.fragment === undefined ? {} : { at: target.fragment }) };
+}
+
+/** Whether what is in the card's file can be shown on the board. */
+export function canLookInside(element: BoardElement): boolean {
+  if (element.type !== 'link') return false;
+  const place = placeOf(element.href);
+  return place !== undefined && maybeSession()?.faces?.sees(place.path) === true;
+}
+
+interface Board {
+  desk: Desk;
+  near: Near;
+  draws: ReturnType<typeof drawsOf>;
+  slots: Slots;
+}
+let board: Board | null = null;
+
+/** How far the middle of an item is from the middle of the view, screen pixels. */
+function farOf(id: ElementId): number {
+  const element = useShownBoard.getState().byId.get(id);
+  if (element?.type !== 'link') return Infinity;
+  const { camera, width, height } = useCamera.getState();
+  return Math.hypot((element.x + (element.w ?? 0) / 2 - camera.x) * camera.zoom - width / 2, (element.y + (element.h ?? 0) / 2 - camera.y) * camera.zoom - height / 2);
+}
+
+/** This board's set; `null` when the host has nothing to show of files. Made when the first card asks. */
+export function fileCards(): Board | null {
+  if (board) return board;
+  const faces = maybeSession()?.faces;
+  if (!faces) return null;
+  const { margin, pages } = room();
+  board = {
+    desk: createDesk({ host: faces, clock: pageClock }),
+    near: createNear({ observer: (hear) => new IntersectionObserver(hear, { root: surfaceRef.current, rootMargin: `${margin}px` }), clock: pageClock }),
+    draws: drawsOf(faces),
+    slots: createSlots({ most: pages, far: farOf, clock: pageClock, tell: (slots) => useSlots.setState({ slots }) }),
+  };
+  return board;
+}
+
+/** The board is left: the next one starts over. */
+export function resetFileCards(): void {
+  board?.desk.close();
+  board?.near.close();
+  board?.slots.close();
+  board = null;
+  useSlots.setState({ slots: new Map() });
+}
+
+/** Runs the page of a card, in the place of the one longest left alone when no more may run. */
+export function runCard(id: ElementId): void {
+  board?.slots.run(id);
+}
+
+/**
+ * A double click or Enter on a big card: a page is gone into to use it (and set running first, if it was not). `false`
+ * when there is nothing here to go into (not a page, or one that hung last time): then its link opens.
+ */
+export function enterCard(id: ElementId): boolean {
+  if (enterEmbed(id)) return true;
+  if (!board?.slots.has(id) || board.slots.refused(id)) return false;
+  useSelection.getState().select([id]);
+  runCard(id);
+  return true;
+}

@@ -354,7 +354,7 @@ export function createFaces({ host, state, buffer, formats = allFormats() }) {
         const found = await locate(file, ask);
         Object.assign(entry, { id: found.id, mark: markOf(found) });
         const format = named.get(found.format);
-        if (!format?.face) throw new BufferError('not_board', `这种文件没有卡面：${ask.path}`);
+        if (!format?.face) throw new BufferError('not_board', `看不到这种文件的里面：${ask.path}`);
         const face = await draw(found, format, ask, signal);
         await verify(file, ask, found);
         signal.throwIfAborted();

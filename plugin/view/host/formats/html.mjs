@@ -32,6 +32,7 @@ async function proposal() {
 
 export const html = Object.freeze({
   name: 'html',
+  face: true,
   extensions: ['.html', '.htm'],
   typed: TYPED,
   editor: { page: './editor-html/index.html', workers: null, global: 'codaHtml' },

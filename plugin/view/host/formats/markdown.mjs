@@ -46,6 +46,7 @@ async function proposal() {
 
 export const markdown = Object.freeze({
   name: 'markdown',
+  face: true,
   extensions: ['.md'],
   typed: TYPED,
   editor: { page: './editor-markdown/index.html', workers: null, global: 'codaMarkdown' },

@@ -3,6 +3,7 @@
 import { globSync, readFileSync } from 'node:fs';
 import { setMaxListeners } from 'node:events';
 import { connectDb } from '../../plugin/view/host/capabilities/db.mjs';
+import { formatFor } from '../../plugin/view/host/formats/index.mjs';
 import { baselineEnv } from './baseline.mjs';
 import { editorSource } from './editor.mjs';
 import { waitFor } from './mock-coda.mjs';
@@ -16,8 +17,8 @@ const shells = Object.fromEntries(globSync('*/src/**/*.tsx', { cwd: PACKAGES }).
   return [file.replace(/\.tsx$/, ''), [...own, ...passed].map((name) => `export const ${name} = () => null;`).join('\n')];
 }));
 const page = (globalThis.__toolsPage = { session: null });
-// 卡片里面归别处：`看里面` 出不出现照顶着的那份答，`enterCard` 问了谁、接不接由测试定。
-const CARD = `${EDITOR}services/file-card.stand-in`;
+// `看里面` 出不出现照真的答；卡片里面没画出来，`enterCard` 问了谁、接不接由测试定。
+const CARD = `${EDITOR}services/file-card`;
 const load = editorSource({
   [CARD]: `export { canLookInside } from '${new URL(`${PACKAGES}${CARD}.ts`, 'file:')}'; export const enterCard = (id) => globalThis.__toolsPage.enterCard?.(id) ?? false;`,
   ...shells,
@@ -124,7 +125,7 @@ export async function toolsPage(t, elements, { platform = 'mac', canEdit = true 
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init = {}) => env.handler(new Request(`http://service/${String(input).slice('coda-view://service/files/'.length)}`, init), { caller: { local: true }, signal: init.signal ?? new AbortController().signal });
   const db = await connectDb({ id, session: 's1', report: () => {} });
-  page.session = { canEdit, viewer: { id: 'v', role: 'editor' }, db: db.capability };
+  page.session = { canEdit, viewer: { id: 'v', role: 'editor' }, db: db.capability, faces: { sees: (path) => formatFor(path)?.face === true } };
   setBoardSnapshot(EMPTY_BOARD); // 上一份的不留着
   const stopSync = withDocument(() => startSync());
   const chrome = fakeChrome();

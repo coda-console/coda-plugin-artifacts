@@ -255,7 +255,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
   - 视图之间不能共享文件或服务，各插件的页面只读自己插件目录、只调自己的服务；
   - 视图代码在构建时共享（比如同一份编辑器组件打进两边的产物），不在运行时共享。
 - **组合产物用文件引用**：一个产物引用另一个文件的路径，不把别的插件的数据嵌进来。
-- **不受信的网页跑在客户端的隔离框里**（`window.coda.embed`），隔离由客户端保证，我们不另做一套。现在用它的是白板里的网页卡片（第 8 节）；还有整页打开的网页：能力在 `view/host/capabilities/page.mjs`，界面在 `vendor/open-artifacts/packages/html-editor/`。
+- **不受信的网页跑在客户端的隔离框里**（`window.coda.embed`），隔离由客户端保证，我们不另做一套。现在用它的是白板里的网页卡片（第 8 节）、指着网页文件的大链接卡；还有整页打开的网页：能力在 `view/host/capabilities/page.mjs`，界面在 `vendor/open-artifacts/packages/html-editor/`。
 
 ## 7. 平台约束与对策
 
@@ -284,6 +284,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 - **网页的框**（`editor-kit/src/frame/`）：把一份网页从静态样子到跑起来的全部，起跑、引导脚本、口子、防护、键盘。不认识白板，别的编辑器用同一份；白板自己的事（选中、缩放、状态存到哪）在 `HtmlView.tsx`。
   - 引导脚本只有一份源码：模块经 `plugin/lib/oa` 用它加进给出去的网页，页面只听它说话。
   - 引导脚本可以另带一段（`frame/inside.ts`，由 `build-board-core.mjs` 打成一段脚本文字），和外面用同一个口子。现在没有这个文件，就不带。
+- **文件的样子**（`editor-kit/src/face/`）：白板的大链接卡里画别的文件。取样子、一张卡从看见到收掉、各格式怎么画，不认识白板；网页交给上面那个框去跑。同时跑几张由白板的 `services/live-slots.ts` 发名额。加一种自己画的格式：`face/index.ts` 加一行，宿主的格式说明写上 `face`，模块的适配器给 `face`（[module-api.md](module-api.md) 的「文件卡面」）。
 - **第三方许可**：
   - 四个编辑器共用两个目录：字体在 `plugin/view/fonts/`（各编辑器的样式用相对地址指过去），许可原文和清单在 `plugin/view/licenses/`。
   - 构建时记下真正进了产物的 node_modules 包（含 Inter 字体、Vite 注入的代码），把各自的许可原文放进 `plugin/view/licenses/`；那里的 `README.md` 列出包、版本、许可、进了哪几个目录、原文在哪。Vite 的许可文件只留进了产物的几段（它自己的、commonjs 插件的、polyfill 的），其余是它这个工具自己的依赖，代码不在产物里。认不出许可来源、或找不到许可文件，构建失败。白板和文档两个编辑器用同一版 DOMPurify（3.5.2，MPL-2.0 或 Apache-2.0）净化网页。

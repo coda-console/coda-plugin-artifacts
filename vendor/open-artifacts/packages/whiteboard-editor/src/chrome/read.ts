@@ -11,7 +11,7 @@ import { boardComments } from '../collab/comments.ts';
 import { linksInText, isRichTextItem, profileOf } from '../elements/mark-across.ts';
 import { useInteraction } from '../selection/store.ts';
 import { canEditBoard } from '../services/actions.ts';
-import { canLookInside } from '../services/file-card.stand-in.ts';
+import { canLookInside } from '../services/file-card.ts';
 import { menuPasteRefusal } from '../services/clipboard.ts';
 import { layerActionRefusals, layeredDrawing, pickedDrawingLayer } from '../services/drawing-layers.ts';
 import { titledSections } from '../services/navigation.ts';
