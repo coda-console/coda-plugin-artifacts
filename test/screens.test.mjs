@@ -452,10 +452,11 @@ const SHAPES = {
   'Mac 和 iPhone': { devices: [{ on: 'mac' }, { on: 'ios' }] },
   '没有打开编号的旧客户端': { devices: [{ on: 'mac' }, { on: 'ios' }], hasOpening: false },
 };
+const FROM = Number(process.env.SCREENS_FROM ?? 0), TIMES = Number(process.env.SCREENS_TIMES ?? 1); // 换一批种子、多跑几倍
 /** 几十颗一起跑，回答出错的几颗。 */
 async function sweep(count, run) {
   const bad = [];
-  const seeds = Array.from({ length: count }, (_, n) => n);
+  const seeds = Array.from({ length: count }, (_, n) => FROM + n);
   await Promise.all(Array.from({ length: 16 }, async () => {
     for (let seed = seeds.pop(); seed !== undefined; seed = seeds.pop()) {
       const found = await run(seed);
@@ -475,14 +476,14 @@ test('这套断言认得出旧写法：一个会话只记最后一份的、照�
 for (const [name, shape] of Object.entries(SHAPES)) {
   for (const rough of [false, true]) {
     test(`随机地开、换、滚到别处、去掉、丢掉、关掉、重开 App（${name}${rough ? '；路上有丢的、晚到的，模块会重启' : ''}）：每一步都和模型一样`, async () => {
-      assert.deepEqual(await sweep(200, async (seed) => walk([model('mine', shape), await product(seed, { ...shape, rough })], seed, { ...shape, steps: 40 })), []);
+      assert.deepEqual(await sweep(200 * TIMES, async (seed) => walk([model('mine', shape), await product(seed, { ...shape, rough })], seed, { ...shape, steps: 40 })), []);
     });
   }
 }
 
 for (const rough of [false, true]) {
   test(`一份文件一个标签以后，随机地开、从页面里换、丢掉、关掉、重开 App${rough ? '；路上有丢的、晚到的，模块会重启' : ''}：每个标签就那一份、停在原处，空的一页停在首页`, async () => {
-    assert.deepEqual(await sweep(200, async (seed) => walkTabs(await product(seed, { alone: true, rough }), seed, SHAPES['Mac 和 iPhone'])), []);
+    assert.deepEqual(await sweep(200 * TIMES, async (seed) => walkTabs(await product(seed, { alone: true, rough }), seed, SHAPES['Mac 和 iPhone'])), []);
   });
 }
 
