@@ -1,11 +1,15 @@
 // 视图侧的「全部发给助手」（plugin/view/host/capabilities/comments.mjs 的 handout），跑在真模块上：
 // 视图里 fetch 的 coda-view://service/files/… 换成直接调模块的服务处理函数，和视图经桥走的是同一批路由。
 import assert from 'node:assert/strict';
+import { chmodSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileDir } from '../plugin/lib/files.mjs';
 import { connectComments, handoutFailure } from '../plugin/view/host/capabilities/comments.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
-import { onElement, report, writeText } from './support/items.mjs';
+import { onElement, report, sleep, writeText } from './support/items.mjs';
 import { draft, enqueue, handout, post, queueState } from './support/queue.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { viaModule } from './support/view-host.mjs';
@@ -211,3 +215,32 @@ test('全部发给助手的提示：有没送到的，送到的那些去了几�
   assert.equal(said(false, { sent: 2 }), null, '一个会话、都送到了：用平常那句');
 });
 
+
+test('全部发给助手：有送到了没记上的：提示说再点只补记、不会重发；点了确实没重发', async (t) => {
+  let release;
+  const hold = new Promise((resolve) => { release = resolve; });
+  t.after(() => release());
+  const { env, view, editor, notices, marked, other } = await twoWays(t, { tell: async (session) => { if (session === 's3') await hold; return { told: true }; } });
+  const dir = fileDir(env.state, env.id);
+  const booked = async () => JSON.parse(await readFile(join(dir, 'comments.json'), 'utf8')).rounds?.[other.id];
+  const sending = editor.sendAllToAgent();
+  await waitFor(() => env.mock.told.length === 2, '两组都在送');
+  for (let n = 0; n < 1000 && !(await booked()); n += 1) await sleep(10);
+  t.after(() => chmodSync(dir, 0o700));
+  chmodSync(dir, 0o500);
+  release();
+  await sending;
+  chmodSync(dir, 0o700);
+  assert.deepEqual(notices, [{ title: '有 1 条没记上', description: '其余 1 条已发给助手。有 1 条送到了但没记上，再点一次只补记，不会重发。' }]);
+  await waitFor(() => view.capability.handout.ready().join() === marked.id, '只剩没记上的那条');
+  await editor.sendAllToAgent();
+  assert.equal(env.mock.told.length, 2);
+  assert.deepEqual(notices[1], { title: '已发给助手' });
+});
+
+test('全部发给助手的提示：没送到的、没记上的、发出去的各说各的', () => {
+  const missed = [{ reason: '暂时不通' }];
+  assert.deepEqual(splitNotice('助手', undefined, { sent: 1, undelivered: missed, unrecorded: 2 }), { title: '有 1 条没送到', description: '原因：暂时不通。其余 1 条已发给助手。没送到的可以再点一次。有 2 条送到了但没记上，再点一次只补记，不会重发。' });
+  assert.deepEqual(splitNotice('助手', false, { sent: 2, unrecorded: 1, sessions: 2 }), { title: '有 1 条没记上', description: '其余 2 条已发给助手，分给了 2 个会话，到各个会话里说一句话，助手才会读到。有 1 条送到了但没记上，再点一次只补记，不会重发。' });
+  assert.deepEqual(splitNotice('助手', undefined, { sent: 0, unrecorded: 1 }), { title: '有 1 条没记上', description: '有 1 条送到了但没记上，再点一次只补记，不会重发。' });
+});

@@ -24,7 +24,7 @@
 | `markdown-editor/src/RemarksView.tsx` | 页边标记：没人答过的问题画问号。 |
 | `html-editor/src/{remarks,skin}.ts` | 网页的标记画在框里，是另一套：没人答过的问题同样画问号。 |
 
-「全部发给助手」里带记号的批注回给各自的会话，一次点击可能是几封信：`runtime/src/capabilities.ts` 的 `CommentsHandout.send()` 多回 `undelivered`（没送到的和原因）、`sessions`（分给了几个会话）；`editor-kit/src/collab/comments.ts` 照着如实提示（`splitNotice`）。
+「全部发给助手」里带记号的批注回给各自的会话，一次点击可能是几封信：`runtime/src/capabilities.ts` 的 `CommentsHandout.send()` 多回 `undelivered`（没送到的和原因）、`unrecorded`（送到了但账没写成的条数，再点只补记、不重发）、`sessions`（分给了几个会话）；`editor-kit/src/collab/comments.ts` 照着如实提示（`splitNotice`）。
 
 调整面板上拨了不起作用的那一项，话改成只说查到的那一件：`editor-kit/src/tune/body.ts` 的「这会儿不起作用，被「X」挡着」（原来说「在管同一处」，X 只是把它关掉时这句不对）。
 
