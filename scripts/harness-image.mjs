@@ -769,8 +769,12 @@ const STEPS = [
       const { at: where } = (await stored(id)).title;
       await run(`(${DESK}.act({ do: 'move', layer: 'title', to: ${JSON.stringify(u(0.5, 0.4))} }), null)`);
       await landed();
-      const words = (patch) => tool('write', { file: name, writes: [{ op: 'update', path: 'layers/title', patch }] });
-      await words({ text: { t: '助手改的字' } });
+      const helps = async (layer, patch) => {
+        const ifMatch = (await tool('read', { file: name })).layers.find((one) => one.id === layer).hash;
+        const wrote = await tool('write', { file: name, writes: [{ op: 'update', path: `layers/${layer}`, ifMatch, patch }] });
+        assert.equal(wrote.written, true, JSON.stringify(wrote));
+      };
+      await helps('title', { text: { t: '助手改的字' } });
       await until('助手改的到了', () => run(`${DESK}.layer('title').text.t === '助手改的字'`));
       await landed();
       assert.equal((await tops())[0], '挪了「标题」');
@@ -794,7 +798,7 @@ const STEPS = [
       await landed();
       await run(`(${DESK}.act({ do: 'add', layer: 'text-mine', data: { kind: 'text', name: '副标题', at: ${JSON.stringify(u(0.5, 0.2))}, text: { t: '副标题', size: ${Math.round(PW / 20)}, weight: 400, color: '#ffffff', align: 'center', line: 1.2 } } }), null)`);
       await landed();
-      await tool('write', { file: name, writes: [{ op: 'update', path: 'layers/text-mine', patch: { at: u(0.4, 0.2), text: { color: '#c8322b' } } }] });
+      await helps('text-mine', { at: u(0.4, 0.2), text: { color: '#c8322b' } });
       await until('助手改的到了', () => run(`${DESK}.layer('text-mine').text.color === '#c8322b'`));
       await landed();
       await bar('undo');
