@@ -250,6 +250,24 @@ test('平台一直不给回音：从叫它算起 12 秒，这一件有说法，�
   assert.equal(clock.timers.size, 0);
 });
 
+test('叫平台起进程时当场就抛错：和过后才说不行一样，有说法、不留计时，下一件照做', async () => {
+  let broken = true;
+  const clock = clockOf();
+  const { heard, text, desk } = await byHand((host) => deskFor({ spawn(command, args) {
+    if (broken) throw new TypeError('没有这个口子');
+    return host.spawn(command, args);
+  } }, { clock }));
+  await assert.rejects(text('甲'), { code: 'unavailable', message: '没做成，原图没动（起不了算图的进程：TypeError）' });
+  assert.equal(clock.timers.size, 0);
+  broken = false;
+  const second = text('乙');
+  await flush();
+  await heard[0].answer();
+  assert.equal((await second).w, 1);
+  await desk.close();
+  assert.equal(clock.timers.size, 0);
+});
+
 test('等进程起来的时候不要了：当场就有说法；正在起的留给下一件，时限接着算', async () => {
   for (const arrives of [true, false]) {
     const { calls, clock, heard, text, desk, common } = await silent(), stop = new AbortController();
