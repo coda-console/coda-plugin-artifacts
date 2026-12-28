@@ -15,7 +15,6 @@ import {
   type CommentCreate,
   type CommentMessage,
   type CommentDelivery,
-  type CommentHandedItem,
   type CommentLook,
   type CommentSendOptions,
   type CommentsCapability,
@@ -464,6 +463,20 @@ export function sentNotice(name: string, wakesIdle: boolean | undefined): { titl
   return wakesIdle === false
     ? { title: `已发给${name}`, description: `到那个会话里说一句话，${name}才会读到。` }
     : { title: `已发给${name}` };
+}
+
+/** Coda Artifacts: the toast after "send all" when it did not all go to one session: some did not get there, or several got one. */
+export function splitNotice(name: string, wakesIdle: boolean | undefined, result: { sent: number; undelivered?: { reason: string }[]; sessions?: number }): { title: string; description?: string } | null {
+  const { sent, undelivered: missed = [], sessions = 1 } = result;
+  if (!missed.length && sessions < 2) return null;
+  // What did not get there, and where the rest went, are each true on their own: say each.
+  const went = [
+    ...(sessions > 1 ? [`分给了 ${sessions} 个会话`] : []),
+    ...(wakesIdle === false ? [`到${sessions > 1 ? '各个' : ''}会话里说一句话，${name}才会读到`] : []),
+  ].join('，');
+  if (!missed.length) return { title: `已发给${name}`, description: `${went}。` };
+  const rest = sent ? `其余 ${sent} 条已发给${name}${went ? `，${went}` : ''}。` : '';
+  return { title: `有 ${missed.length} 条没送到`, description: `原因：${[...new Set(missed.map((one) => one.reason))].join('；')}。${rest}没送到的可以再点一次。` };
 }
 
 export function openCount(threads: readonly CommentThread[]): number {
@@ -1084,7 +1097,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         const ready = new Set(handout.ready());
         const picked = store.getState().threads.filter((t) => ready.has(t.id));
         if (picked.length === 0) return;
-        const send = async (): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[] }> => {
+        const send = async () => {
           const result = await handout.send();
           if (started === generation) {
             keep(result.threads);
@@ -1094,7 +1107,10 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         };
         try {
           const result = await writing('send', () => handing(send));
-          if (result.sent > 0 && started === generation) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
+          if (started !== generation) return;
+          const split = splitNotice(adapter.agentName?.() || '助手', adapter.agentWakesIdle?.(), result);
+          if (split) notify(split);
+          else if (result.sent > 0) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
         } catch (error) {
           notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
         }

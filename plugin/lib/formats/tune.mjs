@@ -259,6 +259,7 @@ export const tuneFormat = Object.freeze({
     while (keys.length > 1 && JSON.stringify({ keys }).length > 4000) keys.pop();
     return { anchor: '', label, location: { keys } };
   },
+  workUnframed: '调整面板上不画框',
   // 面板挂在整份上，不挂在清单的行上。
   wholePanel: Object.freeze({ anchor: '', label: '整份参数', location: Object.freeze({}) }),
   proposalHint: (toolName) => `人说不准要调成什么样、想自己试时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：不用给 at，控件的 id 用参数名。`,

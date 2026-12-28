@@ -447,7 +447,7 @@ await comments.items(id);                                  // → { rev, items }
 await comments.queue(id);                                  // → { rev, queue, threads }：待交队列和每个线程在流程的哪一站
 await comments.enqueue(id, { session, threads });          // → { rev, queue }：放进待交队列（全有或全无）
 await comments.dequeue(id, { session, threads });          // → { rev, queue }：移出
-await comments.handout(id, { session, to?, threads? });    // → { letter, items, skipped, rev, queue }：把队列（或子集）合成一封信交出
+await comments.handout(id, { session, to?, threads? });    // → { letter, items, skipped, rev, queue, letters?, undelivered? }：把队列（或子集）交出，一个收件会话一封信
 await comments.withdraw(id, { session, item });            // → { item, rev, queue }：撤回已交出、助手还没动的条目
 ```
 
@@ -777,7 +777,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
   | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent?, look? }]`（`look` 见「说一句时网页上的样子」）。盘上人写的那几句另可带 `operation`（见下「写一句的编号」），不给出去。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
 
-  - `mark`（线程字段，可选）：`{ session, id?, say?, choices?, at? }`。这条批注要交给 `session`，不论人选着谁；它收不到了（归档、换了目录）才交给选中的，投递记录上另记 `instead`。`choices` 是助手问的那句给的现成答法：`reply` 带 `choice: true` 时只收其中一个、且只在问题还开着、没人答过时收（处理掉的回 `conflict`，重新打开以后能答；同一个 `operation` 重交照回原来那一句）。人回画面上那句话时，`create` 带 `mark: { id, session, say? }`，`say` 是那句话原文（最多 200 字），信里写「你在这里写过：“…”」。旧版插件读到它原样留着。
+  - `mark`（线程字段，可选）：`{ session, id?, say?, choices?, at? }`。这条批注要交给 `session`，不论人选着谁；它收不到了（归档、换了目录）才交给选中的。两头算一次投递，记录只记一行：`to` 是实际收到的那个，改投的另记 `instead`。「全部发给助手」一次交出好几条时也照这个（见「交出」）。`choices` 是助手问的那句给的现成答法：`reply` 带 `choice: true` 时只收其中一个、且只在问题还开着、没人答过时收（处理掉的回 `conflict`，重新打开以后能答；同一个 `operation` 重交照回原来那一句）。人回画面上那句话时，`create` 带 `mark: { id, session, say? }`，`say` 是那句话原文（最多 200 字），信里写「你在这里写过：“…”」。旧版插件读到它原样留着。
   - `wants: 'panel'`（线程字段）：人开这条批注时要的是一块能自己调的面板。只有 `create` 的请求能带（别的值 `invalid`），记在线程上、不在 `location` 里，挪图钉、回复都不丢；旧批注没有就是没要。能收面板的格式，交给助手的信在这一条的锚点后面多一行「人想要一块能自己调的面板」，这条批注上有了面板就不再说。
 
 - 上限：一块白板（文案里的「白板」取文件格式适配器的 `labels.file`）500 个线程，一个线程 500 条；一条批注最多 4096 字节（同 OA 编辑器的 `COMMENT_TEXT_BYTES`）；`anchor`、`label`、`detail` 最多 4096 字，`location` 的 JSON 最多 4096 字。超了报 `invalid`。
@@ -990,7 +990,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 | `GET /files/<编号>/queue` | — | `{ rev, queue, threads }`：待交队列（按顺序）和每个线程在流程的哪一站，见下「待交队列」 |
 | `POST /files/<编号>/queue/add` | `{ session, threads }`（也收单个 `thread`）：放进待交队列 | `{ rev, queue }` |
 | `POST /files/<编号>/queue/remove` | `{ session, threads }`：移出待交队列 | `{ rev, queue }` |
-| `POST /files/<编号>/queue/handout` | `{ session, to?, threads?, view? }`：把队列（或它的子集）交出，合成一封信交给 `to`（不给就是 `session`） | `{ letter, items, skipped, rev, queue }` |
+| `POST /files/<编号>/queue/handout` | `{ session, to?, threads?, view? }`：把队列（或它的子集）交出。每条先给谁由它自己定：带 `mark` 的给 `mark.session`，别的给 `to`（不给就是 `session`）；先给谁一样的合成一封 | `{ letter, items, skipped, rev, queue }`，不止一封时另带 `letters`、`undelivered`（见「交出」） |
 | `POST /files/<编号>/queue/withdraw` | `{ session, item }`：撤回已交出、助手还没动的条目（完整的条目编号） | `{ item, rev, queue }` |
 | `GET /files/<编号>/items` | — | `{ rev, items }`：这个文件的全部条目及状态，一轮一条（字段见下「条目」，另带 `item`、`thread`；已撤回的另带 `withdrawnBy`）。只读，视图用它判断批注卡片里有没有「回到这条之前」、（读版本记录，读不了报 `log_failed`） |
 | `GET /files/<编号>/outcomes` | — | `{ rev, items: [{ item, thread, end }] }`：每一轮结束了没有，`end` 为 `done`、`failed`、`withdrawn` 或 null（没结束）。只读批注账，版本记录读不了时照样能答；视图用它判断一次交出的那几条什么时候都结束了（人关着的线程不等；重新打开后仍算欠着） |
@@ -1041,7 +1041,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
    - 否则新开这一轮，`base` 取这一刻的文件版本，**同一步里**把上一轮没结束的（只可能是处理中）结束：记为 `done`、`inferred: true`，`at` 就是这一刻。理由：追问是新的一轮，要有自己的基准版本、状态和版本点；人在同一线程上追问并重新交出，说明上一轮的产出人已经看过，之后的写入都算新的一轮。不结束的话，上一轮会一直停在处理中，还会成为新一轮「已交出」期间无编号写入的唯一推断对象。
 
 - 没送到（`unavailable`）不落账，线程也不变。
-- 并发的同一次交出（连点）共用一次 `tell`、一个信编号，落账两次只记一封。认作同一次的是：同样几条里人说的同样几句话（内容也一样）、同一对发收会话，并且后一次在前一次做完（落账或没送到）之前就开始了——哪怕它读得慢、走到核对时前一次早做完了。前一次没送到，它得到同一个失败。两次之间助手照前一封开了工也还是同一次，账按信里印的轮次记。做完之后才开始的是重发。
+- 并发的同一次交出（连点）共用一次 `tell`、一个信编号，落账两次只记一封。认作同一次的是：同样几条里人说的同样几句话（内容也一样）、同一对发收会话（收的是人点的那个，改投不改它；分成几封时一组认一次），并且后一次在前一次做完（落账或没送到）之前就开始了——哪怕它读得慢、走到核对时前一次早做完了。前一次没送到，它得到同一个失败。两次之间助手照前一封开了工也还是同一次，账按信里印的轮次记。做完之后才开始的是重发。
 - **不变量**：每个线程任何时候最多只有一轮没结束（`delivered` 或 `processing`），而且就是最后一轮。
 - 「当前的一轮」：最近一个还没结束的；都结束了是最近一轮。按上面的不变量，就是最后一轮。
 
@@ -1081,7 +1081,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 
 ### 待交队列
 
-批注可以先**攒着**，人决定什么时候**一次交出若干条**，合成一封信交给**所选的会话**；已交出但助手还没动的条目可以**撤回**。实现在 `plugin/lib/comments.mjs`（存储和流程）、`plugin/lib/items.mjs`（纯函数：状态、判断谁可以做什么）、`plugin/lib/ledger.mjs`（账的结构和校验）。投递通道不变：仍是宿主的知会（`host.tell`），送出后收不回，也不能预览，不往用户输入框里放任何东西。
+批注可以先**攒着**，人决定什么时候**一次交出若干条**，合成一封信交给**所选的会话**（回记号的那几条另外给画记号的会话，见「交出」）；已交出但助手还没动的条目可以**撤回**。实现在 `plugin/lib/comments.mjs`（存储和流程）、`plugin/lib/items.mjs`（纯函数：状态、判断谁可以做什么）、`plugin/lib/ledger.mjs`（账的结构和校验）。投递通道不变：仍是宿主的知会（`host.tell`），送出后收不回，也不能预览，不往用户输入框里放任何东西。
 
 **草稿和队列是这个文件的，不归会话。** 对所有打开这个文件的人和助手可见；每条记下是谁写的、谁放进队列的；谁都可以放进、移出、交出、撤回。会话只是信的**收件人**：交出时指定交给哪个会话，不给就是发起请求的会话。
 
@@ -1134,15 +1134,17 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 
 #### 交出
 
-`handout`：`threads` 给了就是队列的这个子集（**按队列顺序**，不按请求里的顺序），不给是整个队列；点名的不在队列里（没放进来、已关闭）报 `invalid`，线程不存在报 `not_found`，队列是空的报 `invalid`，都什么都不发。和「发给助手」是**同一段实现**（`handOut`），也分两段，沿用上面「条目」的规则：
+`handout`：`threads` 给了就是队列的这个子集（**按队列顺序**，不按请求里的顺序），不给是整个队列；点名的不在队列里（没放进来、已关闭）报 `invalid`，线程不存在报 `not_found`，队列是空的报 `invalid`，都什么都不发。和「发给助手」是**同一段实现**（`handOut`，单条是只有一条的交出），也分两段，沿用上面「条目」的规则。
 
-1. 投递之前：每个线程按当时的账决定写哪一轮（`planRound`：没有轮次、上一轮已结束或已撤回开新的一轮；上一轮是已交出重发这一轮；上一轮是处理中开新的一轮），拼成一封信，一次 `tell` 交给 `to`（文件的检出目录要是 `to` 的根之一，同 `/open`）。
-2. 投递返回后：在批注队列里**一次改动**落账，每条各自按那一刻的账记（`bookLetter`），线程的 `agent` 状态是 `delivered`。**只移出出发时实际选中的那些队列项**（按队列项的 `id`，出发时记下）；投递期间新放进去的项——哪怕是同一个线程被移出再放回——是另一项，原样留在队列里。「发给助手」出发时线程不在队列里的，返回后不动队列。见下表。
-3. **投递失败**（`told: false`、`tell` 抛错、工作目录对不上）：抛 `unavailable` 或 `invalid`，**批注账（`comments.json`）和队列一个字节都不变，没有轮次**。送达日志（`deliveries.jsonl`）照旧追加：每个线程记一行没送到（`not_told` 或 `failed`），送达状态按线程取——这是原有的行为，「发给助手」失败时也一样；「什么都不落账」说的是批注账和队列。
+**交给谁**，每条批注只由它自己定：带 `mark` 的（回画面上那句话、答助手问的话）先给 `mark.session`，别的给人选的 `to`。先给谁一样的合成一组，一组一封信（没记号的和 `mark.session` 就是 `to` 的是一组）；一组的会话归档了、换了目录，这一组改给 `to`，投递记录记 `instead`。下面的 `letter`、`tell` 都是每组各一份，只有一组时和以前一样。
+
+1. 投递之前：每个线程按当时的账决定写哪一轮（`planRound`：没有轮次、上一轮已结束或已撤回开新的一轮；上一轮是已交出重发这一轮；上一轮是处理中开新的一轮），按组拼信。所有组都拼好、量过大小，才发第一封；每组一次 `tell`（文件的检出目录要是收件会话的根之一，同 `/open`）。
+2. 等每一组的投递都有了结果（几封信同时送，最慢的那封定了才记账）：送到的几组在批注队列里**同一次改动**里落账，每条各自按那一刻的账记（`bookLetter`），线程的 `agent` 状态是 `delivered`。**只移出出发时实际选中的那些队列项**（按队列项的 `id`，出发时记下）；投递期间新放进去的项——哪怕是同一个线程被移出再放回——是另一项，原样留在队列里。「发给助手」出发时线程不在队列里的，返回后不动队列。见下表。
+3. **投递失败**（`told: false`、`tell` 抛错、工作目录对不上）。分了几组时：送到的组照常在那一次改动里落账；没送到的组账和队列一个字节不变，投递记录照旧记没送到，回答仍是 200，由 `undelivered` 写明哪几条、为什么。**一组都没送到**（只有一组时就是它没送到）：抛 `unavailable` 或 `invalid`，**批注账（`comments.json`）和队列一个字节都不变，没有轮次**。送达日志（`deliveries.jsonl`）照旧追加：每个线程记一行没送到（`not_told` 或 `failed`），送达状态按线程取——这是原有的行为，「发给助手」失败时也一样；「什么都不落账」说的是批注账和队列。
 4. 送到了：每个线程记一行 `told`（一封信涉及几个线程就几行，`chars` 是整封信的长度；一个线程的信还是一行，和以前一样）。
-5. 回答 `{ letter, items（记上的条目编号，按信里的顺序）, skipped, rev, queue }`。`skipped` 是信已经送出、但没能记上的：`reason: 'gone'` 线程在投递期间被删了；`reason: 'withdrawn'` 信里写的那一轮在投递期间被人撤回了（撤回算数，线程已经回到队列，要交就再交一次，新开一轮；收件人带这个编号写入会被拒绝）。投递期间被关闭的线程照常记账、移出队列。落账失败（磁盘出错）抛 `internal`，队列保持原样：信已经送到，再交一次是重发同一轮，不会重复开轮次。
-6. 并发的同一次交出（连点）共用一次 `tell`、一个信编号，落账两次只记一封。
-7. **信太长**：`deliveryText` 先按现有规则截短每条的批注原文（几条平分剩下的字数，并提示用 `thread` 工具读全文）；固定部分（标记行、约定、每条的条目编号、文件、锚点）自己就超过 4000 字才放不下。多条的信放不下时抛 `too_large`（HTTP 413），**不发、不落账、队列原样、不拆成几封**，信息写明按队列顺序最前面的 K 条放得下，由人用 `threads` 分批交。一条的信放不下的错误和以前一样（`invalid`，原文不变）。注意：固定部分放得下就不拒绝，所以条数多时每条保留的批注原文可能很短（一个字都不剩，只留提示）。
+5. 回答 `{ letter, items（记上的条目编号，按信里的顺序）, skipped, rev, queue }`。`skipped` 是信已经送出、但没能记上的：`reason: 'gone'` 线程在投递期间被删了；`reason: 'withdrawn'` 信里写的那一轮在投递期间被人撤回了（撤回算数，线程已经回到队列，要交就再交一次，新开一轮；收件人带这个编号写入会被拒绝）。投递期间被关闭的线程照常记账、移出队列。不止一封时，`items`、`skipped` 是各组合起来的，`rev`、`queue` 是这一次改动之后的，`letter` 是头一封；另带 `letters: [{ letter, to（实际收到的会话）, items }]`，有没送到的再带 `undelivered: [{ thread, item, message }]`。落账失败（磁盘出错）抛 `internal`：送到的几组**都没记**，账和队列一个字节不变。信已经送到：模块还开着时再点，认得出是那几封，只补记、不重送，没送到的组照样重送（人又说了话或改了字，那一组另发新信）；模块重启过就认不出了，再交是重发同一轮，不会重复开轮次。
+6. 并发的同一次交出（连点）每组共用一次 `tell`、一个信编号，落账两次只记一封。分组和读队列是同一步，后一次点击不会读到清过一半的队列。
+7. **信太长**：`deliveryText` 先按现有规则截短每条的批注原文（几条平分剩下的字数，并提示用 `thread` 工具读全文）；固定部分（标记行、约定、每条的条目编号、文件、锚点）自己就超过 4000 字才放不下。多条的信放不下时抛 `too_large`（HTTP 413），**一封都不发、不落账、队列原样、不为了放得下而拆信**，信息写明按队列顺序最前面的 K 条放得下（分了几组时写明是发给同一个会话的那几条），由人用 `threads` 分批交。一条的信放不下的错误和以前一样（`invalid`，原文不变）。注意：固定部分放得下就不拒绝，所以条数多时每条保留的批注原文可能很短（一个字都不剩，只留提示）。
 
 **投递期间队列或线程被改**（交出出发时选中的队列项记为「那一项」；每一行都有测试，`test/queue-race.test.mjs`、`test/handout-edges.test.mjs`）：
 
@@ -1160,7 +1162,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 | 期间这一轮被撤回 | 线程已被撤回放回队列，原样 | 这封信不记（`skipped: withdrawn`） | 投递期间信里写的那一轮被撤回 |
 | 投递失败 | 期间怎么被改都原样保留（含期间新放进去的） | 批注账一个字节不变，没有轮次 | 投递失败：期间队列怎么被改 |
 
-「发给助手」（`POST /comments/send`）等价于「放进队列、立刻交出这一条」：回答、知会文字、投递记录、账里的每一项和以前**逐字节一致**（`test/baseline-*.test.mjs` 和 `test/handout-edges.test.mjs` 的场景 8）。区别只有实现上：不要求线程在队列里、不要求线程开着（和以前一样），所以不碰 `queue`、`writers`，不用过队列的校验；它交出的线程要是在队列里，同一次改动里移出。
+「发给助手」（`POST /comments/send`）等价于「放进队列、立刻交出这一条」（带 `mark` 的照样先给它的会话）：回答、知会文字、投递记录、账里的每一项和以前**逐字节一致**（`test/baseline-*.test.mjs` 和 `test/handout-edges.test.mjs` 的场景 8）。区别只有实现上：不要求线程在队列里、不要求线程开着（和以前一样），所以不碰 `queue`、`writers`，不用过队列的校验；它交出的线程要是在队列里，同一次改动里移出。
 
 #### 撤回
 
@@ -1904,7 +1906,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 面板的控件照现在的内容停（`docs/runtime.md` 4.2 节末、4.5 节），这个能力另给几样，编辑器共用的面板（`editor-kit/src/proposals.ts`）在用：
 
 - `measure(编号, artifact)` → `{ 控件编号: 取值 }`：这块面板的 `start` 照这份内容答什么（只有认下的那几个）。被顶掉、关掉了回 `null`；`start` 抛错或超时记成这块的问题、回 `{}`，到释放这块之前不再问。没有 `start` 的不要调。
-- `tries(编号)` → `{ reaching, governs, overruled }`：换着试这块面板的控件，哪个管着哪几处都从这里问（`lib/proposal/probe.mjs`）。每个都收 `ask(取值, { quiet })`，由编辑器回答那组取值会改成什么，算过的它自己记着；`ask` 以 `superseded`、`closed` 失败时整轮不算数。`reaching({ moved, inputs, rest }, ask)` 是下面 `only` 要的那几份试算；`governs(控件, { inputs, rest }, ask)` 是这个控件换成别的取值时和现在不一样的几份结果；`overruled({ inputs, rest }, ask)` → `{ 控件: 压着它的控件或 null }`，拨过却不起作用的。
+- `tries(编号)` → `{ reaching, governs, overruled }`：换着试这块面板的控件，哪个管着哪几处都从这里问（`lib/proposal/probe.mjs`）。每个都收 `ask(取值, { quiet })`，由编辑器回答那组取值会改成什么，算过的它自己记着；`ask` 以 `superseded`、`closed` 失败时整轮不算数。`reaching({ moved, inputs, rest }, ask)` 是下面 `only` 要的那几份试算；`governs(控件, { inputs, rest }, ask)` 是这个控件换成别的取值时和现在不一样的几份结果；`overruled({ inputs, rest }, ask)` → `{ 控件: 挡着它的控件或 null }`，拨过却不起作用的。
 - `troubles(artifact, changes, drawn)` → `[{ kind, at, by }]`：画着这份改动时比原来多出的毛病，厉害的在前；`drawn` 是画出来以后量的大小。格式说明的 `troubles` 答，没给就是空的。白板的 `kind` 是 `over`（两样压住了）、`out`（东西出了分区）。
 - `only(now, own, probes, pulled?)` → `{ changes, left, missed }`：只留下 `own` 里在某一组试算中和它不一样的那些处，`left` 是有没有落下的；`pulled` 是 `{ still, by }`（`still`：拨过的控件一起放回 `rest` 算出来的改动；`by`：这一次取值和 `rest` 不同的控件各自的那几份试算），给了就再保证这一次拨动了的写在 `changes` 里，`missed` 是实在没写进去的东西归哪几个控件，视图把它们记回原处、面板上列出名字（`lib/proposal/reach.mjs`：对象按字段、文字一行一行、元素先后两两认，认不准归谁的保持现状。网页的格式说明另给了切法 `pieces`（`lib/html/pieces.mjs`），一行里再按段认，归好以后另照样式结构补齐（`lib/html/pulled.mjs`）；文档照行认）。这几组取值没人选过，试算用 `compute` 的 `quiet` 选项：失败不记问题。拨过的控件一起放回 `rest` 的那一次不带：它算不出来，效果就画不出来。
 - `reverted(编号, docs, tidy)`：这块的采纳在这份内容上是不是都撤掉了；是的话 `shelf()` 里它按没采纳过算，回 `true`。
@@ -1983,7 +1985,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 - `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录是调用会话的根之一的文件，上传目录里的再收一层：只答本会话的画面（那个目录是大家共用的，别的会话开着什么、选着什么不说；`point` 对这样的文件也只认本会话开着的画面、只亮给它，什么时候收也只看它；圈的框也只画给它）；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。正试着一块面板的效果时也没有 `version`，另带一句 `note`：「正在试「…」的效果，画面不是任何一版」；文档这时没有 `seeing`、`selected`。白板的编号没全列出来时，`seeing`、`selected` 里的 `more` 是还有几个没列。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
-- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say?, work?, choices? }` → `{ file, shown, views }`。`work: true` 是圈一片在改的，回答 `{ file, framed, shown }`，白板的 `at` 还能给一块空地 `[x,y,w,h]`。`choices`（1～4 个、每个 20 字）是问一句：不亮画面，钉成一条带 `mark: { session, choices, at }` 的批注，`say` 最多 200 字，回答 `{ file, thread }`；同一会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它。`work` 和 `choices` 只给一个。以下说的是指给人看那一种：`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。白板还认 `<元素>/layers/<层>`（见「指着几个字、一格的位置」）。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
+- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say?, work?, choices? }` → `{ file, shown, views }`。`work: true` 是圈一片在改的，回答 `{ file, framed, shown, message? }`：`framed` 是记着了；`shown` 要至少一个开着的画面这会儿画得出（判法同下面指给人看的那一种），格式的编辑器不画框的（适配器的 `workUnframed`，现在是调整面板）一直是 `false`；`shown: false` 时 `message` 说为什么。白板的 `at` 还能给一块空地 `[x,y,w,h]`。`choices`（1～4 个、每个 20 字）是问一句：不亮画面，钉成一条带 `mark: { session, choices, at }` 的批注，`say` 最多 200 字，回答 `{ file, thread }`；同一会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它。`work` 和 `choices` 只给一个。以下说的是指给人看那一种：`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。白板还认 `<元素>/layers/<层>`（见「指着几个字、一格的位置」）。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
 
 ### 编辑器怎么接
 

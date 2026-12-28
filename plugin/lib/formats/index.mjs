@@ -57,6 +57,7 @@
 // - anchorSummary(thread)（可选）→ 批注列表（artifact@1 的 threads）里这一条锚着什么，几个简短的键并进摘要（白板：{ ids }，文档：{ quote }）；
 // - working（可选，白板）：「我在改这儿」的框能圈空地、归几样元素时（focus.mjs）：{ area, ids(spot), join(frame, changes, read), empty(frame, read) }，见 board-working.mjs。
 //   没有它的格式，框就是指着的那几处，靠 followAnchor 跟着改动走；
+// - workUnframed（可选）→ 这种格式的编辑器不画这个框时，说给助手的那一句：point 带 work 时照记，回 shown: false；
 // - focusForAgent({ seeing, selected }, documents)（可选）→ 人的焦点给助手看的样子（artifact@1 的 focus）：{ seeing?, selected? }。
 //   seeing、selected 是这种格式的编辑器报上来的（selected 和批注线程的 location 一个样子），形状不对的不带；documents 是画面报来的那一版的全部文档
 //   （位置就是在它上面量的，不一定是现在的）；不知道是哪一版、读不出为 null，这时不说标题和「在哪」。
