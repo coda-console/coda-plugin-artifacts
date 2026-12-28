@@ -1,12 +1,13 @@
 // 「想问你」（point 带 choices）：钉成一条批注；点答法、打字回给提问的会话，它收不到了才发给选中的会话。
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createFocus } from '../plugin/lib/focus.mjs';
+import { fileDir } from '../plugin/lib/files.mjs';
 import { failure } from './support/baseline.mjs';
 import { loadLib, startEnv } from './support/env.mjs';
-import { setup, workspaceOf } from './support/mock-coda.mjs';
+import { setup, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 const lib = await loadLib();
 const BOARD = 'ask.board.json';
@@ -105,6 +106,79 @@ test('提问的会话归档了：发给选中的那个，投递记录上写着�
   assert.deepEqual(env.mock.told.map((one) => one.session), ['s1', 's2']);
   const { threads } = (await env.svc('GET', `/files/${id}/deliveries`)).body;
   assert.deepEqual([threads[thread].to, threads[thread].instead, threads[thread].result], ['s2', 's1', 'told']);
+});
+
+/** 投递记录盘上的每一行，和清单里这个线程现在是哪一行。 */
+async function delivered(env, id, thread) {
+  const rows = (await readFile(join(fileDir(env.state, id), 'deliveries.jsonl'), 'utf8')).trim().split('\n').map((line) => JSON.parse(line));
+  const { threads } = (await env.svc('GET', `/files/${id}/deliveries`)).body;
+  const { to, instead, result } = threads[thread];
+  return { rows: rows.length, now: [to, instead, result] };
+}
+/** 写下答法以后单独点「发给助手」：这一下自己带编号，和写下的那一句不是一个（账上认不出「交过了」，只能靠投递记录认）。 */
+const press = (env, id, thread, operation = 'send-1') => env.post(id, 'send', { thread, session: 's2', to: 's2', operation });
+const answered = (env, id, thread) => env.post(id, 'reply', { thread, text: '保留', choice: true, operation: 'op-0' });
+const sessions = (env) => env.mock.told.map((one) => one.session);
+
+for (const [what, back] of [['提问的那个还是收不到', false], ['提问的那个又收得到了', true]]) {
+  test(`改投成功、回答丢了，拿同一个编号重试时${what}：不再发信，卡片还是改投成功`, async (t) => {
+    let gone = true;
+    const env = await start(t, { tell: (session) => ({ told: !(session === 's1' && gone) }) });
+    const { thread } = await env.ask();
+    const id = await env.open(BOARD);
+    await answered(env, id, thread);
+    assert.equal((await press(env, id, thread)).status, 200);
+    gone = !back;
+    assert.equal((await press(env, id, thread)).status, 200);
+    assert.deepEqual(sessions(env), ['s1', 's2']);
+    assert.deepEqual(await delivered(env, id, thread), { rows: 1, now: ['s2', 's1', 'told'] });
+  });
+}
+
+test('两次叠在一起（第一次停在投提问的那个和改投之间）：只有一封信，也只记一行', async (t) => {
+  let gone = true;
+  const gate = Promise.withResolvers();
+  const env = await start(t, { tell: async (session) => {
+    if (session === 's2') await gate.promise;
+    return { told: !(session === 's1' && gone) };
+  } });
+  const { thread } = await env.ask();
+  const id = await env.open(BOARD);
+  await answered(env, id, thread);
+  const first = press(env, id, thread);
+  await waitFor(() => env.mock.told.length === 2, '正在改投');
+  gone = false;
+  const second = press(env, id, thread);
+  await env.svc('GET', `/files/${id}/queue`);
+  gate.resolve();
+  assert.deepEqual([(await first).status, (await second).status], [200, 200]);
+  assert.deepEqual(sessions(env), ['s1', 's2']);
+  assert.deepEqual(await delivered(env, id, thread), { rows: 1, now: ['s2', 's1', 'told'] });
+});
+
+test('提问的和选中的都收不到：记一行没送到，写着原来该给谁；好了以后再点照发', async (t) => {
+  let gone = true;
+  const env = await start(t, { tell: () => ({ told: !gone }) });
+  const { thread } = await env.ask();
+  const id = await env.open(BOARD);
+  await answered(env, id, thread);
+  assert.equal((await press(env, id, thread)).status, 503);
+  assert.deepEqual(await delivered(env, id, thread), { rows: 1, now: ['s2', 's1', 'not_told'] });
+  gone = false;
+  assert.equal((await press(env, id, thread)).status, 200);
+  assert.deepEqual(sessions(env), ['s1', 's2', 's1']);
+  assert.deepEqual(await delivered(env, id, thread), { rows: 2, now: ['s1', undefined, 'told'] });
+});
+
+test('提问的会话换了工作目录：同样改投选中的那个，一行', async (t) => {
+  const env = await start(t);
+  const { thread } = await env.ask();
+  const id = await env.open(BOARD);
+  env.mock.threads.s1 = workspaceOf((await setup()).workspace);
+  await answered(env, id, thread);
+  assert.equal((await press(env, id, thread)).status, 200);
+  assert.deepEqual(sessions(env), ['s2']);
+  assert.deepEqual(await delivered(env, id, thread), { rows: 1, now: ['s2', 's1', 'told'] });
 });
 
 test('这一次没发成（不是收不到了）：不改发别人，再点一次还给提问的会话', async (t) => {

@@ -772,7 +772,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
   | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent?, look? }]`（`look` 见「说一句时网页上的样子」）。盘上人写的那几句另可带 `operation`（见下「写一句的编号」），不给出去。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
 
-  - `mark`（线程字段，可选）：`{ session, id?, say?, choices?, at? }`。这条批注要交给 `session`，不论人选着谁；它收不到了（归档、换了目录）才交给选中的，投递记录上另记 `instead`。`choices` 是助手问的那句给的现成答法：`reply` 带 `choice: true` 时只收其中一个、且只在问题还开着、没人答过时收（处理掉的回 `conflict`，重新打开以后能答；同一个 `operation` 重交照回原来那一句）。人回画面上那句话时，`create` 带 `mark: { id, session, say? }`，`say` 是那句话原文（最多 200 字），信里写「你在这里写过：“…”」。旧版插件读到它原样留着。
+  - `mark`（线程字段，可选）：`{ session, id?, say?, choices?, at? }`。这条批注要交给 `session`，不论人选着谁；它收不到了（归档、换了目录）才交给选中的。两头算一次投递，记录只记一行：`to` 是实际收到的那个，改投的另记 `instead`。`choices` 是助手问的那句给的现成答法：`reply` 带 `choice: true` 时只收其中一个、且只在问题还开着、没人答过时收（处理掉的回 `conflict`，重新打开以后能答；同一个 `operation` 重交照回原来那一句）。人回画面上那句话时，`create` 带 `mark: { id, session, say? }`，`say` 是那句话原文（最多 200 字），信里写「你在这里写过：“…”」。旧版插件读到它原样留着。
   - `wants: 'panel'`（线程字段）：人开这条批注时要的是一块能自己调的面板。只有 `create` 的请求能带（别的值 `invalid`），记在线程上、不在 `location` 里，挪图钉、回复都不丢；旧批注没有就是没要。能收面板的格式，交给助手的信在这一条的锚点后面多一行「人想要一块能自己调的面板」，这条批注上有了面板就不再说。
 
 - 上限：一块白板（文案里的「白板」取文件格式适配器的 `labels.file`）500 个线程，一个线程 500 条；一条批注最多 4096 字节（同 OA 编辑器的 `COMMENT_TEXT_BYTES`）；`anchor`、`label`、`detail` 最多 4096 字，`location` 的 JSON 最多 4096 字。超了报 `invalid`。
