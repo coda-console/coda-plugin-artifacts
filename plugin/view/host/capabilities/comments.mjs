@@ -26,8 +26,6 @@ import { call, orUnsure, unheard } from '../service.mjs';
 export const ACT_LIMIT_MS = 10_000;
 /** 交给助手最多等多久：叫不出准话时模块隔 2 秒、5 秒再各叫一次。 */
 export const HAND_LIMIT_MS = 30_000;
-/** 送给助手没听到准话时说的。 */
-export const UNSURE_SENT = '没有回答，不确定送到没有。可以再点一次。';
 const UNSURE_WRITTEN = '没有回答，不确定记下没有。再点一次不会多出一条。';
 const UNSURE_DONE = '没有回答，不确定做成没有。以更新后的样子为准。';
 
@@ -203,8 +201,9 @@ export function connectComments({ id, session, link = createLink(), target = () 
     (operation) => call(`${base}/send`, { thread, to, view, messageId: options?.messageId, operation, session }, { limit: handLimit }),
     options?.operation,
   ).then((answer) => answer.thread, (error) => {
-    const known = whyNot(error.message);
-    return known ? Promise.reject(notHandedOver('unavailable', known, error)) : lookAgain(error, UNSURE_SENT);
+    const known = whyNot(orUnsure(error, NO_WORD).message); // 模块一直没回答，和它说没听到准话是一回事
+    if (unheard(error)) fresh().catch(() => {});
+    return known ? Promise.reject(notHandedOver('unavailable', known, error)) : failed(error);
   });
   const capability = {
     async list() {
@@ -258,7 +257,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
           answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit: handLimit });
         } catch (error) {
           fresh().catch(() => {});
-          return Promise.reject(notHandedOver(CODES[error.code] ?? 'unavailable', sending && error.unknown && !error.said ? UNSURE_SENT : handoutFailure(error), error));
+          return Promise.reject(notHandedOver(CODES[error.code] ?? 'unavailable', handoutFailure(sending ? orUnsure(error, NO_WORD) : error), error));
         }
         // 交出后线程的状态由模块推来的 comments、queue 事件带来；这里先取一遍，让返回的就是交出之后的样子。
         await fresh().catch(() => {});

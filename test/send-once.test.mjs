@@ -13,7 +13,7 @@ import { readLines, request, waitFor, workspaceOf } from './support/mock-coda.mj
 import { random } from './support/random.mjs';
 
 const lib = await loadLib();
-const UNSURE = /不确定送到没有/;
+const UNSURE = /不确定送到没有|它可能已经收到了/; // 提问的，批注的
 
 async function setUp(t, { limit = 60 } = {}) {
   const mail = { letters: [], result: true, hold: null };

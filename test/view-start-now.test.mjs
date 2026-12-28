@@ -105,6 +105,33 @@ test('没听到准话：没听到回音，先记下了，点「再试一次」�
   assert.equal(new Set(env.world.calls.map((each) => each.id)).size, 1);
 });
 
+test('模块一直不回答、页面等满 30 秒：一样是没听到回音，标题和那句都一样；全部发给助手也是', async (t) => {
+  const desk = await page(t);
+  const { env, one, editor, notices } = desk;
+  const plain = globalThis.fetch;
+  t.after(() => { globalThis.fetch = plain; });
+  let held = 0;
+  globalThis.fetch = (url, init) => {
+    if (!/\/(comments\/send|queue\/handout)$/.test(String(url))) return plain(url, init);
+    held += 1;
+    return new Promise((_, stop) => { init.signal.addEventListener('abort', () => stop(init.signal.reason)); });
+  };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const turn = () => new Promise((resolve) => { setImmediate(resolve); });
+  for (const [n, go] of [() => editor.sendToAgent(one.id), () => editor.sendAllToAgent()].entries()) {
+    const done = go();
+    while (held === n) await turn();
+    t.mock.timers.tick(HAND_LIMIT_MS - 1);
+    for (let left = 20; left > 0; left -= 1) await turn();
+    assert.equal(notices.length, n, '还没到时限');
+    t.mock.timers.tick(1);
+    await done;
+  }
+  t.mock.timers.reset();
+  assert.deepEqual(notices, Array(2).fill({ title: '没听到回音', description: '它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。' }));
+  assert.equal(env.world.calls.length, 0);
+});
+
 test('归档了：说换一个，不叫；全部发给助手也是', async (t) => {
   const desk = await page(t, { sessions: archivedSessions('s1') });
   await desk.editor.sendToAgent(desk.one.id);
