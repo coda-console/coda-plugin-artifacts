@@ -55,6 +55,9 @@ export function deliveryNote(entry, station, { session, label, mark }) {
   return { ok: false, text: `没送到${elsewhere}：${reason}` };
 }
 
+/** 模块说的「没送到会话：…」里给人看的那个原因。 */
+const notSentReason = (message) => /^没送到会话：(.+)$/.exec(message ?? '')?.[1];
+
 /** 交出失败时人看的话（模块的原话里有「队列、信、条目」这类内部用词，不直接给人看）。 */
 export function handoutFailure(error) {
   switch (error?.code) {
@@ -63,7 +66,7 @@ export function handoutFailure(error) {
     case 'conflict':
       return '有的批注刚标成已处理了，请再点一次。';
     case 'unavailable': {
-      const why = /^没送到会话：(.+)$/.exec(error.message ?? '')?.[1];
+      const why = notSentReason(error.message);
       return `没送到会话${why ? `（${why}）` : ''}，可以再点一次。`;
     }
     default:
@@ -241,7 +244,11 @@ export function connectComments({ id, session, link = createLink(), target = () 
         await fresh().catch(() => {});
         // 实际交出的是模块记上的条目（<线程编号>#<轮次>）：点击到交出之间线程可能变了；信已送出但没能记上的（被删、被撤回）不在里面。
         const handed = answer.items.map((item) => ({ thread: item.slice(0, item.lastIndexOf('#')), item }));
-        return { threads: structuredClone(threads), sent: handed.length, handed };
+        // 带记号的批注各回各的会话，模块按会话分信：有没送到的、有送到了没记上的、分给了几个会话，都告诉画面。
+        const missed = answer.undelivered?.map(({ thread, message }) => ({ thread, reason: notSentReason(message) ?? '原因不明' }));
+        const unrecorded = answer.unrecorded?.length;
+        const sessions = new Set(answer.letters?.map((one) => one.to)).size;
+        return { threads: structuredClone(threads), sent: handed.length, handed, ...(missed && { undelivered: missed }), ...(unrecorded && { unrecorded }), ...(sessions > 1 && { sessions }) };
       },
     },
     delivery: {

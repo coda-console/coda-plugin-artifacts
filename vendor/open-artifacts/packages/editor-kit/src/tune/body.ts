@@ -94,7 +94,7 @@ export function panelBody({ proposal, thread, state, asides, stands, restChanges
   const idle = (id: string): string | null => {
     const by = asides?.idle[id];
     if (by === undefined || !enabled(id, state.inputs)) return null;
-    return by === null ? '这会儿不起作用' : `这会儿不起作用，「${named(by)}」在管同一处`;
+    return by === null ? '这会儿不起作用' : `这会儿不起作用，被「${named(by)}」挡着`;
   };
   const wrong = asides?.trouble;
   const trouble = wrong ? { text: `这样拨，${wrong.words}${wrong.more > 0 ? `，还有 ${wrong.more} 处` : ''}`, go: wrong.at.length > 0, hidden: asides!.looking } : null;

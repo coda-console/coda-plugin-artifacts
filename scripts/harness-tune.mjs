@@ -781,11 +781,13 @@ step('pick', '在画面里选：登记了才有这一颗；点中叠着的两样
   else assert.deepEqual((await live()).acts, ['取消']);
   await shot('等着点');
   await screen.evaluate('window.heard.length = 0');
+  // 那一圈在画面里只留 0.9 秒就自己收掉（lib/live/client.mjs 的 ring）：点之前挂上，数加进来过几个，不回头去找还在不在。
+  await screen.evaluate(`(window.ringed = 0, new MutationObserver((changes) => { for (const node of changes.flatMap((one) => [...one.addedNodes])) if (node.matches?.('[data-tune-ring]')) window.ringed += 1; }).observe(document.documentElement, { childList: true, subtree: true }))`);
   await screen.click(...SPOTS.both);
   await until('名字出来了', async () => (await names()).length === 2);
   assert.deepEqual(await names(), [['主角', 'true'], ['箱子', 'false']]);
   assert.deepEqual(await rowsWith('tn-picked'), ['gravity', 'jumpSpeed', 'coyote']);
-  assert.equal(await screen.evaluate(`document.querySelectorAll('[data-tune-ring]').length`), 1, '没有描一圈');
+  assert.equal(await screen.evaluate('window.ringed'), 1, '没有描一圈');
   await sleep(600);
   assert.deepEqual((await screen.evaluate('window.heard')).filter((one) => !/move/.test(one)), [], '游戏收到了那一下');
   await shot('点到了');

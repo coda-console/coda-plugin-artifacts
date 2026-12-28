@@ -111,10 +111,12 @@ async function upgraded(t, { before } = {}) {
   await writeFile(join(dir, 'runtime.json'), JSON.stringify(basis));
   await before?.({ state, dir });
 
-  const world = { told: [], reach: true, id: old.id };
+  // `gone`：再也收不到的会话（归档了）。
+  const world = { told: [], reach: true, gone: new Set(), id: old.id };
   const mock = mockCoda({ state, threads, tell: (session, text) => {
-    if (world.reach) world.told.push({ session, text });
-    return { told: world.reach };
+    const told = world.reach && !world.gone.has(session);
+    if (told) world.told.push({ session, text });
+    return { told };
   } });
   const post = (path, body) => request(mock.services.get('files'), 'POST', `/files/${old.id}/${path}`, body);
   world.start = async () => {
@@ -134,6 +136,22 @@ async function upgraded(t, { before } = {}) {
   world.ask = async (to, text = '帮个忙') => {
     await post('ask', { session: 'view', to, request: { text } });
     return world.told.at(-1);
+  };
+  /** 助手 `asker` 问一句，人点了答法：这条交出时先给它。 */
+  world.marked = async (asker) => {
+    const { thread } = await mock.invoke(ARTIFACT_KIND, 'point', { file: FILE, at: ['e3'], say: `${asker} 问：这个还要吗？`, choices: ['保留'] }, asker);
+    await post('comments/reply', { thread, text: '保留', choice: true, operation: `op-${asker}` });
+    return thread;
+  };
+  /** 「全部发给助手」：没带记号的另写一条（`plain` 为真时），和给的几条一起交给 `to`；回答这一下各会话收到的信。 */
+  world.handout = async (marked, to, { plain = false } = {}) => {
+    const others = plain ? [(await (await post('comments/create', { anchor: '', label: 'Whole board', text: '顺带看看' })).json()).thread.id] : [];
+    const threads = [...marked, ...others];
+    await post('queue/add', { threads, session: 'view' });
+    const from = world.told.length;
+    const answer = await post('queue/handout', { threads, session: 'view', to });
+    assert.equal(answer.status, 200, await answer.clone().text());
+    return world.told.slice(from);
   };
   await world.start();
   t.after(() => world.stop().catch(() => {}));
@@ -208,4 +226,34 @@ test('固定部分刚好放得下、再加那一行放不下的信：照发，�
   }
   assert.equal(letter(low, RENAMED_LINE), letter(low));
   assert.ok(letter(10, RENAMED_LINE).endsWith(`\n\n${RENAMED_LINE}`));
+});
+
+test('分成几封信交出：带不带那一行，按这一封先给的会话定；没收到信的不划掉', async (t) => {
+  const world = await upgraded(t);
+  // 两个老会话，各收一封、各带各的。
+  const both = await world.handout([await world.marked('read')], 'seen', { plain: true });
+  assert.deepEqual(both.map((letter) => [letter.session, tailed(letter)]).toSorted(), [['read', true], ['seen', true]]);
+  for (const session of ['read', 'seen']) assert.ok(!mentions(await world.comment(session)), session);
+  // 提问的是新会话、选中的是老会话：问话那一封不带，另一封带。
+  const mixed = await world.handout([await world.marked('fresh')], 'basis', { plain: true });
+  assert.deepEqual(mixed.map((letter) => [letter.session, mentions(letter)]).toSorted(), [['basis', true], ['fresh', false]]);
+});
+
+test('选中的会话这一次没收到信：它还欠着那一行', async (t) => {
+  const world = await upgraded(t);
+  // 全是带记号的：只有提问的那个收到信，选中的 `seen` 只是备用。
+  const letters = await world.handout([await world.marked('read')], 'seen');
+  assert.deepEqual(letters.map((letter) => [letter.session, tailed(letter)]), [['read', true]]);
+  assert.ok(tailed(await world.comment('seen')), '备用的那个没收到过，却被划掉了');
+});
+
+test('提问的会话归档了、改投选中的：划掉的是实际收到的那个', async (t) => {
+  const world = await upgraded(t);
+  const marked = await world.marked('read');
+  world.gone.add('read');
+  const letters = await world.handout([marked], 'seen');
+  assert.deepEqual(letters.map((letter) => [letter.session, tailed(letter)]), [['seen', true]]);
+  assert.ok(!mentions(await world.comment('seen')), '收到过的又带了');
+  world.gone.clear();
+  assert.ok(tailed(await world.comment('read')), '一封都没收到过的被划掉了');
 });

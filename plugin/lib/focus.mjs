@@ -103,7 +103,7 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
   const connected = (view) => view.streams > 0;
   /** 指着的一处、弄着的一片给不给会话 `session` 看：指、圈的时候给了 `only` 的，只给那一个。 */
   const meant = (mark, session) => mark?.only === undefined || mark.only === session;
-  const shows = (view) => connected(view) && view.visible && !view.old && !view.trying && !view.blank;
+  const shows = (view) => connected(view) && view.visible && !view.old && view.trying === null && !view.blank;
   const tell = (id) => {
     rev += 1;
     buffer.publish(id, { type: 'focus', rev });
