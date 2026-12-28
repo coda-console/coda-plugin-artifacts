@@ -357,7 +357,7 @@ export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
       faults.at = null;
       open();
       desk.go();
-      await spin();
+      do await spin(); while (desk.running > 0); // 旧的那一次真收完了才往下走：机器忙的时候，走一阵未必够
       leaving = false;
       assert.deepEqual(await everything(), before, '说关了以后又动了');
       waiting.clear();

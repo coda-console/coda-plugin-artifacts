@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）。新增 faces（别的文件是什么样子）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -1078,6 +1078,52 @@ export interface LinksCapability {
   onArrival?(listener: (fragment: string) => void): () => void;
 }
 
+/** Which look of a file is asked for. `path`: as resolved from the open file's folder; `at`: the `#…` of the link, as written. */
+export interface FaceAsk {
+  path: string;
+  at?: string;
+  /** Screen pixels; the longer side is 256, 512, 1024 or 2048. Only formats that hand over pixels go by it, and by `dark`. */
+  width: number;
+  height: number;
+  dark: boolean;
+  /** The `rev` of the look at hand: the same one is not sent again. */
+  have?: string;
+  signal: AbortSignal;
+}
+
+/** Leave to run a file: `key` tells its contents, `ticket` is what running it is asked with. */
+export interface FaceRun {
+  key: string;
+  ticket: string;
+}
+
+interface FaceKnown {
+  rev: string;
+  format: string;
+  name: string;
+  /** There is more in the file than this. */
+  cut: boolean;
+}
+
+/** How a file looks. `none`: it cannot be seen, and why, said to the person. */
+export type Face =
+  | (FaceKnown & { kind: 'drawn'; data: unknown; run?: FaceRun })
+  | (FaceKnown & { kind: 'pixels'; url: string; width: number; height: number })
+  | { kind: 'same'; rev: string; run?: FaceRun; url?: string }
+  | { kind: 'none'; problem: { code: string; message: string } };
+
+/** How the files beside the open one look, without opening them. */
+export interface FacesCapability {
+  /** Whether files called this can be looked into (by extension). */
+  sees(path: string): boolean;
+  /** Which format files called this are, by name (`html`, `markdown`, …); `undefined` for one nobody here knows. */
+  formatOf(path: string): string | undefined;
+  /** Rejects with a `code`: `unavailable`, `no_workspace` pass; `not_found` is that nobody answers this here. */
+  ask(ask: FaceAsk): Promise<Face>;
+  /** Told that looks got old: the paths as they were asked for, or `null` for all of them. Returns a function that stops. */
+  onStale(run: (paths: readonly string[] | null) => void): () => void;
+}
+
 /** One of the places the agent points at, in the shape of a comment thread's own fields. */
 export interface PointedSpot {
   anchor: string;
@@ -2120,6 +2166,8 @@ export interface CapabilityMap {
   links: LinksCapability;
   /** Coda Artifacts: what the person looks at, and what the agent points at. */
   focus: FocusCapability;
+  /** Coda Artifacts: how other files look, for cards that show what is in them. */
+  faces: FacesCapability;
   doc: DocCapability;
   mcp: McpCapability;
   sheet: SheetCapability;

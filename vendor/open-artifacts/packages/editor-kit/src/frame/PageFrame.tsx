@@ -19,8 +19,16 @@ import { starter, useStarts } from './starts.ts';
 import { drawStill, readPage, wireStill, type StaticPage } from './still.ts';
 
 export interface PageFrameProps {
-  /** 网页的全文。 */
+  /** 网页的全文；另给了 `pageKey` 的可以只有一截，静的样子按它画。 */
   text: string;
+  /** 这一份内容的指纹，外面给的（手上的全文是截过的，自己算对不上）。不给就照 `text` 算。 */
+  pageKey?: string;
+  /** 先别跑，只要静的样子。 */
+  wait?: boolean;
+  /** 这一次起跑，人点过「仍要运行」吗（上次跑死过也跑）。每次起跑只问一次，问的人那头就算用掉。 */
+  forced?(): boolean;
+  /** 跑起来了（`up`）、没在跑是为什么；`undefined` 是还在等。变了就说一声。 */
+  onHow?: (how: 'up' | NotRunning | undefined) => void;
   title: string;
   /** 画网页的那一块多大（不含外面的缩放），替身按它算。 */
   size: { width: number; height: number };
@@ -45,7 +53,7 @@ export interface PageFrameProps {
 }
 
 /** 没在跑的时候说的话。 */
-const WHY: Record<NotRunning, string> = {
+export const WHY: Record<NotRunning, string> = {
   held: '上次运行时卡住了，这次先没跑',
   offline: '插件没回应，先没跑',
   unsaved: '还没存上，先没跑',
@@ -62,10 +70,11 @@ const STOPPED: Record<StopReason, string> = {
 let ids = 0;
 
 export function PageFrame(props: PageFrameProps) {
-  const { text, title, size, style, scheme, stopped } = props;
+  const { text, title, size, style, scheme, stopped, wait = false } = props;
   const [id] = useState(() => `p${++ids}`);
   const page = useMemo(() => readPage(text), [text]);
-  const key = useMemo(() => pageKey(text), [text]);
+  const own = props.pageKey;
+  const key = useMemo(() => own ?? pageKey(text), [own, text]);
   const heard = useStarts((store) => store.starts.get(id));
   const latest = useRef(props);
   latest.current = props;
@@ -75,19 +84,23 @@ export function PageFrame(props: PageFrameProps) {
   const [empty, setEmpty] = useState(false);
   const off = stopped !== undefined;
   useEffect(() => {
-    if (off) return undefined;
+    if (off || wait) return undefined;
     const mine = starter();
-    mine.want(id, key, () => latest.current.at());
+    mine.want(id, key, () => latest.current.at(), latest.current.forced?.());
     return () => mine.drop(id);
-  }, [id, key, off]);
+  }, [id, key, off, wait]);
 
-  if (stopped !== undefined) return <Stopped reason={stopped} button={props.button} onAgain={props.onAgain} />;
   const said = heard?.key === key ? heard : undefined;
   const run = said?.how === 'go' ? said : undefined;
   const mine = run && seen?.n === run.n ? seen : undefined;
   const up = mine?.up === true;
   const how: NotRunning | undefined = said && said.how !== 'go' ? said.how : !up && (mine || run?.late) ? 'empty' : undefined;
-  const why = how && (page.scripted || how === 'held') ? WHY[how] : undefined;
+  const now = off ? undefined : up ? 'up' : how;
+  useEffect(() => latest.current.onHow?.(now), [now]);
+
+  if (stopped !== undefined) return <Stopped reason={stopped} button={props.button} onAgain={props.onAgain} />;
+  // 内容归外面取的（给了 `pageKey`）：对不上是文件刚变，外面会换新的来，不是「还没存上」。
+  const why = how && (page.scripted || how === 'held') && !(own !== undefined && how === 'unsaved') ? WHY[how] : undefined;
   const outside = up ? (missing === run!.n ? '有素材没载入' : undefined) : how && page.outside > 0 ? `有 ${page.outside} 样素材没载入` : undefined;
   const words = [why, outside].filter(Boolean).join('，') || undefined;
   return (

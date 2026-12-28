@@ -25,7 +25,7 @@ import { samplePage } from './html-sample.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { chrome, webkit } from './inside-browsers.mjs';
 
-const STEPS = ['page', 'point', 'together', 'why', 'tune', 'files', 'guard', 'focus', 'remember'];
+const STEPS = ['page', 'point', 'together', 'why', 'tune', 'files', 'guard', 'focus', 'remember', 'load'];
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const PLUGIN = join(ROOT, 'plugin');
@@ -74,7 +74,7 @@ await plugin.activate({
     told.push(said);
     return { told: true };
   },
-}, { heartbeatMs: 2000 });
+}, { heartbeatMs: 2000, livePort: 0 }); // 参数页的转发口用随机的：固定的那个这台机器上可能正被占着
 
 const at = (name) => join(WORKSPACE, name);
 const disk = (name) => readFile(at(name), 'utf8');
@@ -97,8 +97,8 @@ async function agent(name, old, next) {
 /* ---- HTTP ---- */
 
 // offline：视图连不上模块；frames：哪一种客户端（yes 有隔离框，update 老客户端，no 访客）；held：扣住路径里有 part 的请求，release() 放行，before 时先别交给模块；
-// lose：路径合这个正则的下一次请求，模块照做、回答丢掉；before(路径)：框来取内容时换一份（回答 Response 或 null）；paths：来过哪些请求；opened：交给系统浏览器的地址；backs：告诉客户端上面还有几层（iPhone 的返回由客户端画）。
-const net = { offline: false, frames: 'yes', held: null, lose: null, before: async () => null, paths: [], opened: [], backs: [] };
+// lose：路径合这个正则的下一次请求，模块照做、回答丢掉；broken：视图自己的文件里，路径合这个正则的都回 503，清掉为止（掐断连接的话浏览器会自己再取一遍）；before(路径)：框来取内容时换一份（回答 Response 或 null）；paths：来过哪些请求；opened：交给系统浏览器的地址；backs：告诉客户端上面还有几层（iPhone 的返回由客户端画）。
+const net = { offline: false, frames: 'yes', held: null, lose: null, broken: null, before: async () => null, paths: [], opened: [], backs: [] };
 const call = (method, path, body, signal = new AbortController().signal) => services.get('files')(new Request(`http://service/${path}`, { method, ...(body ? { body } : {}) }), { caller: { local: true }, signal });
 const base = WEBKIT ? '127.0.0.1' : HOST;
 const embeds = await startEmbeds({ host: base, read: (path) => call('GET', path.replace(/^files\//, '')), before: (path) => net.before(path) });
@@ -189,6 +189,7 @@ async function serve(req, res) {
     res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
     return answer.body ? relay(answer.body, res) : res.end();
   }
+  if (net.broken?.test(url.pathname)) return res.writeHead(503, open).end();
   const file = url.pathname === '/' ? ENTRY : normalize(decodeURIComponent(url.pathname.slice('/view/'.length)));
   const content = file === ENTRY || (url.pathname.startsWith('/view/') && !file.startsWith('..')) ? await readFile(join(PLUGIN, file)).catch(() => null) : null;
   if (!content) return res.writeHead(404, open).end();
@@ -357,15 +358,15 @@ function screen() {
     await until(`换到 ${name}`, () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(name)} && Boolean(${DESK})`), 20_000);
     if (wait) await running();
   }
-  /** 整页重新打开，直接打开 `name`。 */
-  async function visit(name, { wait = true } = {}) {
-    view.opening = { path: name };
+  /** 整页重新打开，直接打开 `name`（null：客户端没说开哪一份）。`ready`：等到这一句成立，默认等网页的编辑器。 */
+  async function visit(name, { wait = true, ready = `Boolean(${DESK})` } = {}) {
+    view.opening = name === null ? null : { path: name };
     if (page) spilled.push(...(await dropped().catch(() => [])));
     if (page) problems.push(...page.problems.splice(0), ...(await run('__rig.errors').catch(() => [])));
     await page?.close();
     page = await browser.open(`${origin}/?view=${id}`);
     within = false;
-    await until('编辑器挂上了', () => page.evaluate(`Boolean(${DESK})`), 60_000);
+    await until('编辑器挂上了', () => page.evaluate(ready), 60_000);
     if (wait) await running();
   }
   const shot = async (name) => {
@@ -456,7 +457,7 @@ try {
       await h.dropped().catch(() => {});
     }
     net.held?.release?.();
-    Object.assign(net, { offline: false, held: null, lose: null, frames: 'yes', before: async () => null });
+    Object.assign(net, { offline: false, held: null, lose: null, broken: null, frames: 'yes', before: async () => null });
   }
   if (!browser.lost) await h.close();
   // 断线、没有回答时浏览器自己会记一条载入失败，步骤故意放的网上的图（example.com、example.org）会记一条被拦，都不算；形状不对丢掉的话每一步自己核对过了。

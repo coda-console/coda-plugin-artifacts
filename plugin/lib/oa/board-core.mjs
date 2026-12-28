@@ -41,13 +41,13 @@ const TEXT_SIZE_STYLES = {
   huge: { label: "特大号", px: 96, weight: 500, bold: 600 }
 };
 const TEXT_SIZE_PIXEL_RANGE = { min: 8, max: 400 };
-function namedTextSize(size2) {
-  return typeof size2 === "string" ? size2 : TEXT_SIZES.findLast((name) => TEXT_SIZE_STYLES[name].px <= size2) ?? "small";
+function namedTextSize(size) {
+  return typeof size === "string" ? size : TEXT_SIZES.findLast((name) => TEXT_SIZE_STYLES[name].px <= size) ?? "small";
 }
-function textStyleForSize(size2) {
-  if (typeof size2 === "string") return TEXT_SIZE_STYLES[size2];
-  const { weight, bold } = TEXT_SIZE_STYLES[namedTextSize(size2)];
-  return { px: size2, weight, bold };
+function textStyleForSize(size) {
+  if (typeof size === "string") return TEXT_SIZE_STYLES[size];
+  const { weight, bold } = TEXT_SIZE_STYLES[namedTextSize(size)];
+  return { px: size, weight, bold };
 }
 function normalizeBoardTextSize(value) {
   if (typeof value !== "number") return TEXT_SIZES.find((name) => name === value);
@@ -84,7 +84,14 @@ const LINK_KINDS = ["whiteboard", "design", "design-system", "slides", "doc", "d
 const DRAWING_STYLES = ["watercolor", "comic", "draft", "paper", "blueprint", "marker", "plain"];
 const DRAWING_STYLE_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;
 const LINK_CARD_SIZE = { w: 320, h: 56 };
+const BIG_LINK_LIMITS = { minW: 240, maxW: 1600, minH: 160, maxH: 1600 };
 const ROTATABLE_ELEMENT_TYPES = ["note", "text", "shape", "image", "stroke", "sticker", "link"];
+const RESIZABLE_ELEMENT_TYPES = ["note", "shape", "text", "table", "container", "image", "sticker", "stroke", "html"];
+const TIMER_WIDTH = 240;
+const TIMER_HEIGHT = 132;
+const containerTitleFontPx = TEXT_SIZE_STYLES.body.px;
+const CONTAINER_TITLE_GAP = 6;
+const containerTitleBandHeight = Math.round(containerTitleFontPx * 1.375) + CONTAINER_TITLE_GAP;
 const FACE_STICKER_ART = "face";
 const ELEMENT_TYPES = [
   "note",
@@ -102,14 +109,27 @@ const ELEMENT_TYPES = [
 ];
 const BOX_TYPES = /* @__PURE__ */ new Set(["note", "shape", "image", "text", "container", "sticker", "html", "timer", "link", "table"]);
 const ROTATABLE = new Set(ROTATABLE_ELEMENT_TYPES);
+const RESIZABLE = new Set(RESIZABLE_ELEMENT_TYPES);
 function isBoxElement(element) {
   return BOX_TYPES.has(element.type);
 }
+function isBigLink(element) {
+  return element.type === "link" && Number.isFinite(element.w) && Number.isFinite(element.h);
+}
+function linkSize(element) {
+  return isBigLink(element) ? { w: element.w, h: element.h } : { ...LINK_CARD_SIZE };
+}
 function isRotatableElement(element) {
-  return ROTATABLE.has(element.type);
+  return ROTATABLE.has(element.type) && !isBigLink(element);
+}
+function isResizableElement(element) {
+  return RESIZABLE.has(element.type) || isBigLink(element);
 }
 function elementTurn(element) {
   return element !== void 0 && isRotatableElement(element) ? element.turn ?? 0 : 0;
+}
+function shownTurn(element) {
+  return elementTurn(element) + (element?.type === "note" ? element.tilt : 0);
 }
 function arrowHeads(arrow) {
   return arrow.heads ?? ARROW_HEADS_BY_MODE[arrow.head];
@@ -398,6 +418,10 @@ function parseLink(href) {
   if (/^coda:/i.test(text)) return /^coda:\/\/[a-z][a-z0-9-]*\/[^\s]+$/i.test(text) ? { kind: "coda", url: text } : void 0;
   if (/^mailto:/i.test(text)) return mailLink(text);
   return SCHEME.test(text) ? void 0 : fileLink(text);
+}
+function fragmentLine(fragment) {
+  const found = /^L?([1-9][0-9]*)(?:[C:,][0-9]+)?(?:-L?[0-9]+(?:[C:,][0-9]+)?)?$/.exec(fragment);
+  return found ? Number(found[1]) : void 0;
 }
 const ARTIFACT_ACTIONS = ["quickstart", "list", "publish", "read", "open", "call", "adopt", "import", "delete", "share"];
 const DATA_ACTIONS = ["get", "list", "query", "set", "update", "delete", "str_replace", "batch"];
@@ -1774,6 +1798,60 @@ function clampFiniteNumber(value, min, max) {
   if (typeof value !== "number" || !Number.isFinite(value)) return void 0;
   return Math.min(max, Math.max(min, value));
 }
+const FRESH_SIZES = {
+  note: { w: 180, h: 180 },
+  shape: { w: 240, h: 160 },
+  container: { w: 480, h: 320 },
+  image: { w: 240, h: 180 },
+  sticker: { w: DEFAULT_STICKER_SIZE, h: DEFAULT_STICKER_SIZE },
+  html: { w: 480, h: 320 }
+};
+const SIZED_WORDS = /* @__PURE__ */ new Set(["note", "shape", "text", "table"]);
+const keptCoordinate = (value) => clampFiniteNumber(value, -COORDINATE_LIMIT, COORDINATE_LIMIT);
+const keptTilt = (value) => clampFiniteNumber(value, -MAX_NOTE_TILT, MAX_NOTE_TILT) ?? 0;
+const keptWrap = (value) => clampFiniteNumber(value, MIN_ELEMENT_SIZE, MAX_ELEMENT_SIZE);
+const keptStrokeWidth = (value) => clampFiniteNumber(value, 1, 40) ?? 4;
+function keptSize(input) {
+  if (input.type === "link") {
+    const w = clampFiniteNumber(input.w, BIG_LINK_LIMITS.minW, BIG_LINK_LIMITS.maxW);
+    const h = clampFiniteNumber(input.h, BIG_LINK_LIMITS.minH, BIG_LINK_LIMITS.maxH);
+    return w === void 0 || h === void 0 || parseLink(input.href)?.kind !== "file" ? {} : { w: Math.round(w), h: Math.round(h) };
+  }
+  const fresh = Object.hasOwn(FRESH_SIZES, input.type) ? FRESH_SIZES[input.type] : void 0;
+  if (fresh === void 0) return {};
+  return { w: clampFiniteNumber(input.w, MIN_ELEMENT_SIZE, MAX_ELEMENT_SIZE) ?? fresh.w, h: clampFiniteNumber(input.h, MIN_ELEMENT_SIZE, MAX_ELEMENT_SIZE) ?? fresh.h };
+}
+function frameSize(input) {
+  if (input.type === "timer") return { w: TIMER_WIDTH, h: TIMER_HEIGHT };
+  const { w, h } = keptSize(input);
+  return w === void 0 ? input.type === "link" ? { ...LINK_CARD_SIZE } : void 0 : { w, h };
+}
+const keptTurn = (element) => isRotatableElement(element) ? normalizeTurnDegrees(element.turn) : 0;
+function keptFrame(raw) {
+  const next = { ...raw };
+  const put = (key, value) => {
+    if (value === void 0) delete next[key];
+    else next[key] = value;
+  };
+  put("x", raw.type === "arrow" ? void 0 : keptCoordinate(raw.x) ?? raw.x);
+  put("y", raw.type === "arrow" ? void 0 : keptCoordinate(raw.y) ?? raw.y);
+  const { w, h } = keptSize(raw);
+  put("w", w);
+  put("h", h);
+  put("turn", keptTurn(next) || void 0);
+  put("tilt", raw.type === "note" ? keptTilt(raw.tilt) : void 0);
+  put("width", raw.type === "stroke" ? keptStrokeWidth(raw.width) : void 0);
+  put("wrap", raw.type === "text" ? keptWrap(raw.wrap) : void 0);
+  put("size", SIZED_WORDS.has(raw.type) ? normalizeBoardTextSize(raw.size) ?? (raw.type === "text" ? "body" : void 0) : void 0);
+  if (raw.type === "table" && typeof raw.cols === "object" && raw.cols !== null) {
+    put("cols", Object.fromEntries(Object.entries(raw.cols).map(([key, column]) => {
+      const { w: _w, ...rest } = column ?? {};
+      const width = toFiniteNumber(column?.w);
+      return [key, width === void 0 ? rest : { ...rest, w: clampColumnWidth(width) }];
+    })));
+  }
+  return next;
+}
 function parseEnumValue(input, options, fallback) {
   return typeof input === "string" && options.includes(input) ? input : fallback;
 }
@@ -1806,9 +1884,9 @@ function pickTextAlign(input) {
   return textAlign !== void 0 ? { textAlign } : {};
 }
 function normalizeTextStyleFields(input) {
-  const size2 = normalizeBoardTextSize(input.size);
+  const size = normalizeBoardTextSize(input.size);
   return {
-    ...size2 !== void 0 ? { size: size2 } : {},
+    ...size !== void 0 ? { size } : {},
     ...typeof input.ink === "string" ? { ink: normalizePaletteColor(input.ink, INK_COLOR_NAMES, "ink") } : {},
     ...pickTextAlign(input)
   };
@@ -1877,15 +1955,13 @@ function derivedElementId(element, attempt) {
   }
   return `e-${hash.toString(36)}`;
 }
-const size = (value, fallback) => clampFiniteNumber(value, MIN_ELEMENT_SIZE, MAX_ELEMENT_SIZE) ?? fallback;
-const coordinate = (value) => clampFiniteNumber(value, -COORDINATE_LIMIT, COORDINATE_LIMIT);
 const elementText = (value) => clampElementText(sliceChars(value, Number.POSITIVE_INFINITY));
 const fill = (value, fallback) => normalizePaletteColor(value, NOTE_COLORS, fallback);
 const ink = (value) => normalizePaletteColor(value, INK_COLOR_NAMES, "ink");
 function normalizeStickerOn(on) {
   const parts = Array.isArray(on) && (on.length === 5 || on.length === 7) ? on : [];
   const [hostId, hostX, hostY, stickerX, stickerY, offX, offY] = parts;
-  const exact = (value) => coordinate(value) === value;
+  const exact = (value) => keptCoordinate(value) === value;
   if (!(typeof hostId === "string" && ELEMENT_ID_PATTERN.test(hostId) && exact(hostX) && exact(hostY) && exact(stickerX) && exact(stickerY))) return {};
   if (offX === void 0) return { on: [hostId, hostX, hostY, stickerX, stickerY] };
   return exact(offX) && exact(offY) ? { on: [hostId, hostX, hostY, stickerX, stickerY, offX, offY] } : {};
@@ -1924,8 +2000,8 @@ function normalizeElementFields(raw, takenIds) {
       ...pickAuthorshipFields(input)
     };
   }
-  const x = coordinate(input.x);
-  const y = coordinate(input.y);
+  const x = keptCoordinate(input.x);
+  const y = keptCoordinate(input.y);
   if (x === void 0 || y === void 0) return void 0;
   switch (input.type) {
     case "note": {
@@ -1936,12 +2012,11 @@ function normalizeElementFields(raw, takenIds) {
         id,
         x,
         y,
-        w: size(input.w, 180),
-        h: size(input.h, 180),
+        ...keptSize(input),
         color: fill(input.color, "yellow"),
         ...normalizeTextStyleFields(input),
         text: elementText(input.text),
-        tilt: clampFiniteNumber(input.tilt, -MAX_NOTE_TILT, MAX_NOTE_TILT) ?? 0,
+        tilt: keptTilt(input.tilt),
         ...author !== "" ? { author } : {},
         ...authorId !== "" ? { authorId } : {},
         ...pickAuthorshipFields(input)
@@ -1952,13 +2027,13 @@ function normalizeElementFields(raw, takenIds) {
       const points = [];
       const count = Math.min(input.points.length, MAX_STROKE_POINTS * 2) & -2;
       for (let index = 0; index < count; index++) {
-        const value = coordinate(input.points[index]);
+        const value = keptCoordinate(input.points[index]);
         if (value === void 0) return void 0;
         points.push(value);
       }
       if (points.length < 2) return void 0;
       const widths = normalizeStrokeWidths(input.widths, points.length / 2);
-      return { type: "stroke", id, x, y, points, color: ink(input.color), width: clampFiniteNumber(input.width, 1, 40) ?? 4, ...widths !== void 0 ? { widths } : {} };
+      return { type: "stroke", id, x, y, points, color: ink(input.color), width: keptStrokeWidth(input.width), ...widths !== void 0 ? { widths } : {} };
     }
     case "shape": {
       const stroke = typeof input.stroke === "string" ? ink(input.stroke) : void 0;
@@ -1969,8 +2044,7 @@ function normalizeElementFields(raw, takenIds) {
         kind: parseEnumValue(input.kind, SHAPE_KINDS, "rect"),
         x,
         y,
-        w: size(input.w, 240),
-        h: size(input.h, 160),
+        ...keptSize(input),
         color: fill(input.color, inkNamedAsFill ? "white" : "green"),
         ...stroke !== void 0 ? { stroke } : {},
         ...normalizeTextStyleFields(input),
@@ -1986,15 +2060,14 @@ function normalizeElementFields(raw, takenIds) {
         id,
         x,
         y,
-        w: size(input.w, 480),
-        h: size(input.h, 320),
+        ...keptSize(input),
         color: fill(input.color, "white"),
         text: elementText(input.text),
         ...input.lay === "rows" || input.lay === "columns" ? { lay: input.lay } : {},
         ...pickAuthorshipFields(input)
       };
     case "text": {
-      const wrap = clampFiniteNumber(input.wrap, MIN_ELEMENT_SIZE, MAX_ELEMENT_SIZE);
+      const wrap = keptWrap(input.wrap);
       const placeholder = normalizePlaceholder(input.placeholder);
       const text = elementText(input.text);
       return {
@@ -2023,8 +2096,7 @@ function normalizeElementFields(raw, takenIds) {
         id,
         x,
         y,
-        w: size(input.w, 240),
-        h: size(input.h, 180),
+        ...keptSize(input),
         src,
         ...crop !== void 0 ? { crop } : {},
         ...video !== void 0 ? { video } : {},
@@ -2043,8 +2115,7 @@ function normalizeElementFields(raw, takenIds) {
         id,
         x,
         y,
-        w: size(input.w, DEFAULT_STICKER_SIZE),
-        h: size(input.h, DEFAULT_STICKER_SIZE),
+        ...keptSize(input),
         glyph,
         ...art !== void 0 ? { art } : {},
         ...authorId !== "" ? { authorId } : {},
@@ -2058,8 +2129,7 @@ function normalizeElementFields(raw, takenIds) {
         id,
         x,
         y,
-        w: size(input.w, 480),
-        h: size(input.h, 320),
+        ...keptSize(input),
         html: sliceChars(input.html, MAX_HTML_CHARS),
         ...state !== void 0 ? { state } : {},
         ...pickBy(input)
@@ -2069,7 +2139,7 @@ function normalizeElementFields(raw, takenIds) {
       return { type: "timer", id, x, y, ...normalizeTimerFields(input) };
     case "link": {
       const link = normalizeLinkFields(input);
-      return link === void 0 ? void 0 : { type: "link", id, x, y, ...link };
+      return link === void 0 ? void 0 : { type: "link", id, x, y, ...keptSize({ type: "link", w: input.w, h: input.h, href: link.href }), ...link };
     }
     case "table":
       return {
@@ -2091,7 +2161,7 @@ function normalizeElement(raw, takenIds = /* @__PURE__ */ new Set()) {
   const element = normalizeElementFields(raw, takenIds);
   if (element === void 0) return void 0;
   const input = raw;
-  const turn = isRotatableElement(element) ? normalizeTurnDegrees(input.turn) : 0;
+  const turn = keptTurn({ ...element, turn: input.turn });
   const extras = {
     ...turn !== 0 ? { turn } : {},
     ...input.locked === true ? { locked: true } : {},
@@ -2961,11 +3031,11 @@ function hit_test_element(rec, x, y, tolerance) {
   const ret = wasm.hit_test_element(ptr0, len0, x, y, tolerance);
   return ret;
 }
-function ink_corner_blob(x, y, size2) {
+function ink_corner_blob(x, y, size) {
   let deferred1_0;
   let deferred1_1;
   try {
-    const ret = wasm.ink_corner_blob(x, y, size2);
+    const ret = wasm.ink_corner_blob(x, y, size);
     deferred1_0 = ret[0];
     deferred1_1 = ret[1];
     return getStringFromWasm0(ret[0], ret[1]);
@@ -4519,12 +4589,8 @@ function arrowBoundsBox(arrow, byId, measures) {
   const { x0, y0, x1, y1 } = arrowLineBounds(line);
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
-TEXT_SIZE_STYLES.body.px;
-const CONTAINER_TITLE_GAP = 6;
 const CONTAINER_TITLE_GAP_SCALED = 2;
 const MIN_TITLED_CONTAINER_SCREEN_WIDTH = 48;
-const TIMER_WIDTH = 240;
-const TIMER_HEIGHT = 132;
 const NOTE_AUTHOR_STYLE = { px: 9, line: 1.2, up: 14 };
 const noteAuthorBottomPadding = Math.ceil(NOTE_AUTHOR_STYLE.up + NOTE_AUTHOR_STYLE.px * NOTE_AUTHOR_STYLE.line + 5);
 function boxCenter(box) {
@@ -4539,8 +4605,8 @@ function encodeBox$1(box) {
 function decodeBox(values) {
   return { x: values[0], y: values[1], w: values[2], h: values[3] };
 }
-function estimateTextBlockSize(text, size2, wrapWidth) {
-  const px = textStyleForSize(size2).px;
+function estimateTextBlockSize(text, size, wrapWidth) {
+  const px = textStyleForSize(size).px;
   const lines = text.length === 0 ? [""] : text.split("\n");
   const lineWidth = (line) => line.length * px * 0.55;
   const longestLine = lines.reduce((longest, line) => Math.max(longest, line.length), 1);
@@ -4592,13 +4658,13 @@ function elementLayoutBox(element, measures) {
     case "timer":
       return { x: element.x, y: element.y, w: TIMER_WIDTH, h: TIMER_HEIGHT };
     case "link":
-      return { x: element.x, y: element.y, ...LINK_CARD_SIZE };
+      return { x: element.x, y: element.y, ...linkSize(element) };
     case "table":
       return { x: element.x, y: element.y, w: tableWidth(element), h: measures?.get(element.id)?.h ?? tableTotalHeight(element) };
     case "text": {
       const measured = measures?.get(element.id);
-      const size2 = measured?.w !== void 0 && measured.h !== void 0 ? { w: measured.w, h: measured.h } : estimateTextBlockSize(textOrPlaceholder(element), element.size, element.wrap);
-      return { x: element.x, y: element.y, w: element.wrap ?? size2.w, h: size2.h };
+      const size = measured?.w !== void 0 && measured.h !== void 0 ? { w: measured.w, h: measured.h } : estimateTextBlockSize(textOrPlaceholder(element), element.size, element.wrap);
+      return { x: element.x, y: element.y, w: element.wrap ?? size.w, h: size.h };
     }
     case "stroke": {
       let minX = Infinity;
@@ -4933,7 +4999,7 @@ function orderElementsForReading(elements, measures) {
   const boxOf = (id) => boxById.get(id);
   const areaOf = (id) => {
     const element = byId.get(id);
-    return element !== void 0 && "w" in element && "h" in element ? element.w * element.h : 0;
+    return element !== void 0 && "w" in element && "h" in element ? (element.w ?? 0) * (element.h ?? 0) : 0;
   };
   const parentOf = /* @__PURE__ */ new Map();
   for (const section of kept) {
@@ -5679,10 +5745,13 @@ export {
   ELEMENT_TYPES,
   FLUSH_STYLE,
   HAND_SCRIPT,
+  INK_COLOR_NAMES,
   MAX_ANCHOR_ITEMS,
   MAX_BOARD_ELEMENTS,
   MAX_SYNC_RECORD_BYTES,
+  NOTE_COLORS,
   OUTSIDE_CLAIM_JOIN_PX,
+  TEXT_SIZE_PIXEL_RANGE,
   areaAnchorFor,
   areaCommentLabel,
   arrowBoundsBox,
@@ -5695,6 +5764,7 @@ export {
   commentAnchorMembers,
   commentAreaCover,
   composeBoard,
+  containerTitleBandHeight,
   decomposeBoard,
   drawingLayerName,
   elementBounds,
@@ -5702,13 +5772,25 @@ export {
   encodeCommentAnchor,
   encodeItemsAnchor,
   followedStickers,
+  fragmentLine,
+  frameSize,
+  htmlTitleTagFor,
   indexElementsById,
   isBoxElement,
+  isResizableElement,
+  isRotatableElement,
+  keptCoordinate,
+  keptFrame,
+  keptSize,
+  keptStrokeWidth,
+  keptWrap,
   layerDrawn,
   layerPart,
+  normalizeBoardTextSize,
   normalizeCommentLabelText,
   normalizeElement,
   normalizeImageSource,
+  normalizeTurnDegrees,
   onlyLayer,
   orderElementsForReading,
   pageKey,
@@ -5717,7 +5799,12 @@ export {
   partCell,
   partLayer,
   partText,
+  shownTurn,
+  strokeWidestFactor,
+  tableTotalHeight,
+  tableWidth,
   textParts,
+  textStyleForSize,
   toStoredElement,
   unionClaimBoxes,
   wholeKey,

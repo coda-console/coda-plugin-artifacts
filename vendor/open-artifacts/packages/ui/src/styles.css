@@ -1,3 +1,4 @@
+/* 已修改（Coda Artifacts）：不让 Tailwind 自己找要扫的文件（source(none)），几个编辑器一起打包时才不会扫到别的编辑器的类名。见 vendor/open-artifacts/CHANGES.md。 */
 /*
  * Open Artifacts UI theme.
  *
@@ -7,7 +8,7 @@
  *
  * Apps import this file once: `@import "@openartifactsai/ui/styles.css";`.
  */
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @import "./theme.css";
 
 /* Scan the UI kit's own components for class names. */

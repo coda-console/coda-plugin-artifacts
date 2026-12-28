@@ -5,8 +5,152 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - Open Artifacts 以 Apache-2.0 许可发布（见同目录的 `LICENSE`、`NOTICE`，Copyright 2026 Jim Liu 宝玉）。
 - 改过的文件第一行都有一句 `// 已修改（Coda Artifacts）：…`，说明改了什么并指向 `vendor/open-artifacts/CHANGES.md`。
 - 新增的文件第一行写 `// 已修改（Coda Artifacts）：新增文件。…`。
-- 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
+- 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
+
+## 2026-12-29：文档卡和整篇文档认同一份标题
+
+白板上的文档卡和打开的整篇，原来各认各的标题：数字开头加下划线、两行合成的、HTML 写的，`#…` 指到的不是同一处。现在只有一份规则。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/paper/headings.ts` | 新增：`headingsOf` 说每个标题在第几行、几级、叫什么、在不在最外层，`placeOf` 说 `#…` 指哪一处、这一节到哪为止（至少有标题自己那一行）。HTML 标签照浏览器分属性的规矩读一遍。只认块，标题那几行才读里面的字。模块也问它（打包成 `plugin/lib/oa/md-headings.mjs`，指着标题时才载入）。 |
+| `editor-kit/src/paper/reader.ts` | 新增：markdown-it 照什么选项读，排版和找标题共用。 |
+| `editor-kit/src/paper/index.ts`、`package.json` | 改成引它；导出 `./paper/headings`。 |
+| `markdown-editor/src/preview.ts` | `lineOfPlace` 问 `placeOf`，不再为了找标题把整篇画一遍。写着行号、却没有那一行的，按标题找（`#2024`）。 |
+| `protocol/src/link-target.ts` | 重名标题编号记着数到几了，不每次从 1 找起；编出来的一样。 |
+
+## 2026-12-29：双击网页大卡，等它跑起来就进去；停着的不占名额
+
+双击（或选中按回车）一张网页大卡，早点晚点结果不一样：卡面还没回来会离开白板，还没跑的只起跑、没进去。停下的卡片划出画面再回来，会占掉一个名额却不跑。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/file-card.ts` | 卡片说自己到了哪一步（`cardInside`）；人要进的那一张记在这一处，能跑就起跑，露出来再把键盘交过去。人去做别的了、它跑不了，就作废，也不迟到地开链接。抢键盘停下的，双击、回车重新运行。 |
+| `whiteboard-editor/src/services/live-slots.ts` | `offer` 多一项：这一份停着的，来排也只等人点。 |
+| `whiteboard-editor/src/elements/FileCard.tsx` | 上面两样由它报；停着时不再另写「上次没跑完」。 |
+| `whiteboard-editor/src/elements/embed-control.ts`、`HtmlView.tsx` | 「现在用得了它」「键盘在白板手里」各抽成一个函数。 |
+| `runtime/src/capabilities.ts` | `faces` 能力加 `formatOf`：按名字是哪种格式。 |
+
+## 2026-12-28：白板卡里画出那块白板
+
+指着白板文件的大卡，里面原来是首页那张缩略图，只有色块和灰条。现在按内容画到画布上，字、表格、记号、箭头、图片都在，和编辑器里同一套排版。首页缩略图不动。
+
+画法是一个纯函数（`export/paint.ts`）：给元素、深浅色、框、比例和画布，字体和图片由外面给，不读页面上的状态。分区标题和板里别的字一个比例：编辑器缩小时把标题反着放大，卡里不放大，不然压住内容。板里的文件卡只画图标和文件名，网页只画灰框和名字，都不载入、不跑。模块交给卡片的是规整过的元素，网页卡的内容去掉只留标题，最多 512 KB，超了先去掉最大的图片。
+
+画布按卡在屏幕上的实际像素出，缩放或改大小停下 200 毫秒后重画；一张最多约 400 万像素，整页合起来约 2400 万。画法和排版单独一块，板上有白板卡才取。
+
+不画的：批注和查找的高亮、手绘质感、选中框和锁、图片上的链接角标、分区的锁。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/export/{paint,raster-text,text-layout}.ts` | 之前删掉的导图片画法拿回来，改成只往给它的画布上画；换行跟编辑器对齐。 |
+| `whiteboard-editor/src/export/{measure,pixel-budget,board-face}.ts`（新增） | 量尺寸；像素怎么分；接到页面上。 |
+| `whiteboard-editor/src/services/file-card.ts` | 白板卡的画法按需载入。 |
+| `whiteboard-editor/src/elements/FileCard.tsx` | 画出来窄于 200 像素又选中着的卡不画卡角的「打开」：缩放把手盖在上面，选中条上已经有。 |
+| `whiteboard-editor/src/lib/sticker-colors.ts`（新增）、`ui/StickerGlyph.tsx` | 图标贴纸的颜色挪出来共用。 |
+| `editor-kit/src/face/index.ts` | `drawsOf` 收外面给的画法；把框的大小记在画的那一层上。删掉 `board.ts`。 |
+| `runtime/src/capabilities.ts` | `FacesCapability` 去掉 `boardPicture`。 |
+
+## 2026-12-28：白板上的大卡看得到文件的里面
+
+大卡上面一条写文件名和「打开」，下面画文件里的东西：文档照排版画，白板画出里面的字、表格和箭头（下一节），网页先是静的样子、轮到了真的跑。只画快进画面的，移开满一秒收掉；文件改了跟着换，新的画好才换掉旧的。屏幕上太窄、在看旧版本时只写文件名。取样子和一张卡的一生在 `editor-kit/src/face/`，不认识白板。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | 新增 `FacesCapability`：别的文件是什么样子。 |
+| `editor-kit/src/face/`（新增） | `desk.ts` 取样子（合用、排队、旧了重取、留最近 30 份）；`life.ts` 一张卡从看见到收掉（听说旧了，等画法、等画的都作废，画着的留着；核对说没变再排上）；`near.ts` 谁快进画面了；`pace.ts` 几张一起要画时分到几帧里；`markdown.ts` 文档怎么画（白板的见下一节）。 |
+| `editor-kit/package.json` | 导出 `./face`、`./frame/start`。 |
+| `whiteboard-editor/src/elements/FileCard.tsx`、`services/file-card.ts`（新增） | 大卡的样子；整块板共用的一套；`canLookInside`、`enterCard`、`runCard`。 |
+| `whiteboard-editor/src/elements/CardViews.tsx`、`elements.css` | 有宽高的链接卡交给 `FileCard`。 |
+| `whiteboard-editor/src/elements/HtmlView.tsx` | 导出三样给大卡共用，自己不变。 |
+| `whiteboard-editor/src/services/session.ts`、`state/reset.ts` | 多要一项 `faces`；卸载时收掉。 |
+
+网页同时最多真的跑 4 张（触屏 2 张）。看得见满 150 毫秒才起跑，离屏幕中间近的先；正在跑的不抢，点「换它跑」收回最久没点过的那张。上次跑死过的等人点「仍要运行」。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/live-slots.ts`（新增） | 发名额，和格式、页面都无关。「仍要运行」的许可跟着哪一份内容记，起跑时用掉（`spend`），换了内容就作废。 |
+| `editor-kit/src/frame/PageFrame.tsx`、`index.ts` | 可选的 `pageKey`（指纹由外面给）、`wait`（先只画静的）、`forced`（起跑时问一次人点过「仍要运行」吗）、`onHow`；导出 `WHY`。 |
+| `editor-kit/src/frame/start.ts` | `want` 可带 `force`。起跑记下以后要地址那一步抛了错，马上重报一次，不会留着一笔「在起跑」怪到它头上。 |
+
+## 2026-12-28：按着外框的按钮时换了里面的字，松手照样算点了
+
+右上「批注」的条数一变，按钮里的字整个换掉。鼠标正按在那几个字上时，按下的那个节点没了，浏览器不发这一下点按。现在外框按钮里面的东西都不接鼠标，按下、松手的目标总是按钮自己。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/styles.ts` | `.ca-chrome button > *` 不接鼠标。 |
+
+## 2026-12-28：链接卡能拉大（数据这一层）
+
+指着工作目录里文件的链接卡可以带 `w`、`h`，带上就是大卡（看得到里面的文件，里面怎么画另记）。两个要一起有，宽 240 到 1600、高 160 到 1600；大卡能缩放、不能转。宽高是一对：撤销、重做（采纳方案的那一步也一样）时，有一个后来被改过，两个都留现在的。
+
+元素多大、转几度、能不能转和缩，存下来收成什么样，只有一份规则：保存、画、方案里的现成算法（打包成 `plugin/lib/oa/board-rules.mjs`，`scripts/build-board-core.mjs` 里的 `RULES` 是导出清单）都问它。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-core/src/element-frame.ts` | 新增：位置、大小、角度、字号、换行宽、笔宽、列宽怎么收（`keptFrame`、`keptSize` 等），不用量就知道多大的元素有多大（`frameSize`）。从 `normalize.ts` 挪来，数值没变。 |
+| `whiteboard-core/src/schema.ts` | `LinkElement` 加可选的 `w`、`h`；加 `BIG_LINK_LIMITS`、`isBigLink`、`linkSize`；`isRotatableElement` 改成看元素。能缩放的类型和 `isResizableElement`、计时器大小、分区标题带高也放这里。 |
+| `whiteboard-core/src/normalize.ts` | `w`、`h` 两个一起收或一起不要，取整、夹进范围；不是文件链接的不收。大小、角度都改问 `element-frame.ts`。 |
+| `whiteboard-core/src/{geometry,selection}.ts` | 框按 `linkSize`；大卡能缩放、夹在范围里。计时器大小、分区标题带高、能缩放的类型挪去了 `schema.ts`（`layout.ts` 跟着改引处）。 |
+| `whiteboard-core/src/history/board-diff.ts` | 加 `linkSizeChanged`：按字段合并时链接卡的 `w`、`h` 当一对，`mergeChangedFields`（普通撤销、重做）和 `withoutLaterChanges`（撤销采纳）都问它。 |
+| `whiteboard-core/src/reading-order.ts` | 类型跟上：链接卡的 `w`、`h` 可以没有。 |
+| `whiteboard-editor/src/selection/transform.ts` | 缩放手柄问 `isResizableElement`。 |
+| `whiteboard-editor/src/elements/describe.ts` | 大卡读作「看得到里面的文件」。 |
+| `whiteboard-editor/src/services/link-size.ts`（新增） | `lookInside`、`shrinkCard`，各是一步撤销。 |
+
+大卡单击只选中；双击、回车先问卡片自己接不接，不接才打开链接。小卡照旧单击就开。指着画得出里面的文件的小卡，选中条和右键多一颗「看里面」，大卡多一颗「收成小卡」；只读、看旧版本、锁着时没有这两颗。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts` | 加 `openCard`：大卡先问 `enterCard`，不接的走 `openLink`。 |
+| `whiteboard-editor/src/tools/select.ts`、`services/keyboard.ts` | 双击、回车打开链接卡改走 `openCard`。 |
+| `whiteboard-editor/src/chrome/{facts,read,menus,selection,act,icons}.ts` | 快照里加 `card`；两颗钮和它们发的 `look-inside`、`shrink-card`。 |
+
+## 2026-12-28：文档的排版和净化拆出来
+
+白板上要放得下一份排好的文档，所以把预览里「Markdown 排成页面、按白名单净化」那一段挪到 editor-kit，文档编辑器改成用它，画出来的一字不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/paper/index.ts` | 新增：`drawPaper(text, dir)`，从 `markdown-editor/src/preview.ts` 的 `renderMarkdown` 挪来。 |
+| `editor-kit/src/paper/front-matter.ts` | 新增：开头的元数据块怎么认，从 `markdown-editor/src/opening.ts` 挪来。 |
+| `editor-kit/src/paper/content.css` | 新增：各样东西怎么排，从 `markdown-editor/src/styles.css` 挪来。 |
+| `editor-kit/src/paper/paper.css` | 新增：放进影子树里用的一份，自己带配色、字体、边距。 |
+| `editor-kit/package.json` | 导出上面四样；写明用到 markdown-it。 |
+| `markdown-editor/src/{preview,effect,preview-marks,opening}.ts`、`styles.css` | 改成引它们。 |
+
+开头的元数据块算到哪为止，只有 `editor-kit/src/paper/front-matter.ts` 一条规则：第一行 `---`，到后面头一个整行的 `---` 或 `...`；没有收尾的不是元数据。模块认标题、截卡面、方案里的现成算法也问它（打包成 `plugin/lib/oa/front-matter.mjs`）。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/paper/front-matter.ts` | 正则换成 `frontMatterEnd`、`frontMatterUnsure`，`\r\n` 也认。 |
+| `editor-kit/src/paper/index.ts`、`face/markdown.ts` | `drawPaper` 可以说正文从哪起；卡片拿到的已经是正文，不再认一遍。 |
+| `markdown-editor/src/opening.ts`、`paragraphs.ts` | 改问它；`paragraphs.ts` 自带的那条正则删了。 |
+
+## 2026-12-28：四个编辑器一次打包
+
+都用到的代码只出一份（`plugin/view/shared/`），插件小了约 1.9 MB，换到另一种格式时那几块不用再取。每份样式出来的字节和原来一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `ui/src/styles.css` | `@import "tailwindcss" source(none)`：Tailwind 只看各编辑器自己写明的那几处，不自己到处找。不然一次打包时四份样式会混进彼此用的类名。 |
+| `{whiteboard,markdown,html,tune}-editor/vite.config.ts` | 删掉，设置并进仓库的 `build/bundle.mjs`。 |
 
 ## 2026-12-28：助手钉一个问题在画面上
 

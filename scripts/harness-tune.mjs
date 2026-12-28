@@ -501,7 +501,7 @@ step('open', '打开：清单照文件里的先后，画面那一行说还没有
   assert.equal(await blockOpen(), false, '没有面板也开着那一块');
   await shot('没有画面');
   const total = [...loaded.values()].reduce((sum, bytes) => sum + bytes, 0);
-  const own = files.filter((file) => file.startsWith('view/editor-tune/')).reduce((sum, file) => sum + loaded.get(file), 0);
+  const own = files.filter((file) => /^view\/(editor-tune|shared)\//.test(file)).reduce((sum, file) => sum + loaded.get(file), 0);
   return `编辑器 ${(own / 1000).toFixed(1)} KB，打开这一页一共 ${(total / 1000).toFixed(1)} KB、${files.length} 个文件（没压缩）`;
 });
 

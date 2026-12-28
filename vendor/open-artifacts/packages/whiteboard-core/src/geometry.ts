@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：链接卡的框按它自己的大小（linkSize）；计时器大小、分区标题带高挪去了 schema.ts。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board geometry: the camera (pan and zoom), element layout boxes and
  * bounds, rotation math, size estimates for text that has not been measured
@@ -20,10 +21,13 @@ import { arrowLabelBox, offLineArrowLabelBox, type ArrowLabelBox, type LabelMeas
 import { arrowGeometry, type ArrowGeometry, type ElementLayoutBoxResolver } from './arrows/layout.ts';
 import { edgeCode, encodePoints } from './geom-codec.ts';
 import {
-  LINK_CARD_SIZE,
+  CONTAINER_TITLE_GAP,
+  TIMER_HEIGHT,
+  TIMER_WIDTH,
+  containerTitleBandHeight,
+  linkSize,
   MAX_ELEMENT_SIZE,
   TEXT_LINE_HEIGHT,
-  TEXT_SIZE_STYLES,
   textStyleForSize,
   arrowEndIds,
   elementTurn,
@@ -198,12 +202,6 @@ export function arrowBoundsBox(arrow: ArrowElement, byId: ElementsById, measures
 /* Constants                                                                  */
 /* -------------------------------------------------------------------------- */
 
-/** Font size of section titles (board units at zoom 1). */
-export const containerTitleFontPx = TEXT_SIZE_STYLES.body.px;
-/** Gap between a section title and the section's top edge. */
-export const CONTAINER_TITLE_GAP = 6;
-/** Height of the band above a section that holds its title, gap included. */
-export const containerTitleBandHeight = Math.round(containerTitleFontPx * 1.375) + CONTAINER_TITLE_GAP;
 /** Horizontal padding of a section title (both sides together). */
 export const CONTAINER_TITLE_PADDING_X = 8;
 /** Narrowest title text box. */
@@ -220,9 +218,6 @@ export const CONTAINER_TITLE_GAP_SCALED = 2;
 export const MIN_TITLED_CONTAINER_SCREEN_WIDTH = 48;
 /** Width of the band along a section's edges that selects it. */
 export const CONTAINER_EDGE_HIT_WIDTH = 14;
-/** Timer card size. */
-export const TIMER_WIDTH = 240;
-export const TIMER_HEIGHT = 132;
 /** Zoom limits. */
 export const MIN_ZOOM = 0.05;
 export const MAX_ZOOM = 8;
@@ -418,7 +413,7 @@ export function elementLayoutBox(element: BoardElement, measures?: ElementMeasur
     case 'timer':
       return { x: element.x, y: element.y, w: TIMER_WIDTH, h: TIMER_HEIGHT };
     case 'link':
-      return { x: element.x, y: element.y, ...LINK_CARD_SIZE };
+      return { x: element.x, y: element.y, ...linkSize(element) };
     case 'table':
       return { x: element.x, y: element.y, w: tableWidth(element), h: measures?.get(element.id)?.h ?? tableTotalHeight(element) };
     case 'text': {

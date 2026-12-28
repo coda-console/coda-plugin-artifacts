@@ -6,10 +6,10 @@
 // → 外壳接上发给哪个会话、送达状态 → 装 window.openartifacts（capabilities/，给哪几项由格式说明定）→ 加载这种格式的编辑器。
 // 每一步（含入口的列出、新建示例、清掉上次打开）经 startup.mjs 记录、限时：某一步过了上限，外壳写明它已等多久、给「重新载入」「关掉视图」，
 // 自动存一份诊断，这一步照常等，回答到了就接着装完；启动出错才停下。
-// 每种格式的编辑器只载入一次，别的格式的一个字节都不取。每次打开调用它的 mount，切换前同步卸载；两种编辑器的样式表都管 html、body，只让正在用的那份生效；
+// 每种格式的编辑器只载入一次（editor-load.mjs），只有别的格式用的一个字节都不取。每次打开调用它的 mount，切换前同步卸载；两种编辑器的样式表都管 html、body，只让正在用的那份生效；
 // 样式表插进来时，只有它的格式正用着才开，换走、退回首页都关掉，迟到的不会盖到别的上面。
 import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
-import { loadEditor as loadPage } from './editor-load.mjs';
+import { editorStore, scriptsFailed } from './editor-load.mjs';
 import { tuckedStore } from './tucked.mjs';
 import { bindContexts, chooseFile } from './entry.mjs';
 import { said } from './errors.mjs';
@@ -20,8 +20,7 @@ import { installRuntime } from './runtime.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
-import { startup } from './startup.mjs';
-import { showStyle } from './stylesheet.mjs';
+import { deadline, startup } from './startup.mjs';
 import { createTrail } from './trail.mjs';
 import { showUnsent } from './unsent-bar.mjs';
 import { unsent, watchLeaving } from './unsent.mjs';
@@ -31,35 +30,8 @@ const platform = window.__codaArtifacts;
 /** 相对 view/ 的路径 → 地址。 */
 const resolve = (path) => new URL(path, new URL('../', import.meta.url)).href;
 
-/** 载入 `own` 这种编辑器（`own.page`：它的入口页，`editor`：格式说明的 editor）。样式表放进 `own.styles`。 */
-async function loadEditor(own, editor) {
-  await loadPage(resolve(editor.page), await own.page, (style) => {
-    showStyle(style, own === using); // 等入口页的时候可能已经换走了
-    style.addEventListener('load', () => showStyle(style, own === using)); // 载入途中换走、换回来的，这时对齐
-    own.styles.push(style);
-  });
-  return window[editor.global];
-}
-
-const editors = new Map(); // 格式名 → { page, workers, styles, loaded }，取过的留着
-let using = null; // 正用着的那一个；首页上、换文件的途中没有
-
-/** 这种格式的编辑器；第一次用到时开始取它的入口页。 */
-function editorOf(format) {
-  let own = editors.get(format.name);
-  if (!own) {
-    const page = fetch(resolve(format.editor.page)).then((response) => response.text());
-    page.catch(() => {});
-    editors.set(format.name, (own = { page, workers: null, styles: [], loaded: null }));
-  }
-  return own;
-}
-
-/** 只让 `own` 的样式表生效（null：都关掉），之后才插进来的也照这个。用 media 开关，不重新取。 */
-function useStyles(own) {
-  using = own;
-  for (const one of editors.values()) for (const style of one.styles) showStyle(style, one === using);
-}
+const editors = editorStore(resolve);
+const REMEMBER_MS = 3000; // 重新载入前，等「上次打开」记下最多这么久
 
 /** 编辑器挂上了：#root 里有了子元素。 */
 const editorMounted = (signal) => new Promise((done) => {
@@ -119,7 +91,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
   });
   signal.addEventListener('abort', () => {
     unmount?.();
-    useStyles(null);
+    editors.use(null);
     for (const name of Object.keys(runtime)) delete runtime[name];
     document.body.replaceChildren(...template.cloneNode(true).childNodes);
   }, { once: true });
@@ -146,6 +118,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
     const last = session && !path && !home ? (await boot.step('last', () => call('boards/last', { session }, { signal })).catch(() => null))?.path : null;
     if (!current()) return;
     let format, own, ready; // 现在打开的（或正在试的）这一种
+    let remembered;
     const asked = path;
     const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
       session, path, signal, last, switched, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
@@ -155,9 +128,9 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
         const order = nextOrder();
         trace.format = format = formatFor(path);
         shell.setFormat(format);
-        own = editorOf(format);
+        own = editors.of(format);
         ready = format.editor.workers ? boot.step('workers', async () => {
-          await (own.workers ??= installWorkers(platform, resolve(format.editor.workers)));
+          await own.workers(() => installWorkers(platform, resolve(format.editor.workers)));
           trace.workerScripts = platform.workerScripts;
         }) : Promise.resolve();
         ready.catch(() => {});
@@ -179,12 +152,19 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
           throw error;
         }
         // 记不下只是下次要从首页选，所以不等它。
-        boot.track('remember', rememberIntent('remember', { session, id: meta.id }, order));
+        remembered = rememberIntent('remember', { session, id: meta.id }, order);
+        boot.track('remember', remembered);
         return { meta, tuckedAsked, spot: line && path === asked ? format.spotOfLine?.(line) : undefined, ...connected };
       },
     });
     if (!current()) return;
     const { db, comments } = parts;
+    if (scriptsFailed()) {
+      // 这一页有脚本没取到过，编辑器载不进来了：重新载入。先等「上次打开」记下这一份，新的一页直接开它。
+      await deadline(remembered, REMEMBER_MS).catch(() => {});
+      if (current()) shell.reopen();
+      return;
+    }
     boot.chosen(); // 首页里还没回答的列出文件等不再等
     const arrival = trail.arrived(meta.path, via, switched ? path : undefined) ?? spot;
     declareBack();
@@ -215,8 +195,8 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
       });
     });
     trace.marks.editorLoading = performance.now();
-    useStyles(own);
-    const editor = await boot.step('editor-load', () => (own.loaded ??= loadEditor(own, format.editor)));
+    editors.use(own);
+    const editor = await boot.step('editor-load', own.load);
     if (!current()) return;
     await boot.step('editor', () => {
       unmount = editor.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));

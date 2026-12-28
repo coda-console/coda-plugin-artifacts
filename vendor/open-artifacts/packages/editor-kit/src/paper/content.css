@@ -1,0 +1,27 @@
+/* 已修改（Coda Artifacts）：新增文件。排好的文档里各样东西怎么排（paper/index.ts 出的）；颜色由外面给 --md-*，字体、字号随外面。见 vendor/open-artifacts/CHANGES.md。 */
+.md-body > :first-child { margin-top: 0; }
+.md-preview :is(h1, h2, h3, h4, h5, h6, th, strong, b) { font-weight: 700; }
+.md-preview h1 { margin: 0 0 12px; font-size: 1.45em; line-height: 1.4; }
+.md-preview h2 { margin: 20px 0 6px; font-size: 1.15em; }
+.md-preview :is(h3, h4, h5, h6) { margin: 16px 0 4px; font-size: 1em; }
+.md-preview :is(p, ul, ol, dl) { margin: 0 0 10px; }
+.md-preview :is(ul, ol) { padding-left: 22px; }
+.md-preview ul { list-style: disc; }
+.md-preview ul ul { list-style: circle; }
+.md-preview ol { list-style: decimal; }
+.md-preview :is(em, i, var) { font-style: italic; }
+.md-preview li > :is(ul, ol) { margin-bottom: 0; }
+.md-preview .md-task { list-style: none; }
+.md-preview .md-check { display: inline-block; width: 20px; margin-left: -20px; color: var(--md-dim); }
+.md-preview a { color: var(--md-accent); text-decoration: underline; text-underline-offset: 2px; }
+.md-preview blockquote { margin: 0 0 10px; padding-left: 12px; border-left: 3px solid var(--md-line); color: var(--md-dim); }
+.md-preview pre { overflow: auto; margin: 0 0 10px; padding: 10px 12px; border-radius: 8px; background: var(--md-soft); line-height: 1.55; overflow-wrap: normal; }
+.md-preview :is(code, kbd, samp) { font-family: ui-monospace, Menlo, monospace; font-size: 0.92em; }
+.md-preview :not(pre) > code { padding: 1px 4px; border-radius: 4px; background: var(--md-soft); }
+.md-preview .md-table { overflow-x: auto; margin: 0 0 10px; }
+.md-preview table { border-collapse: collapse; overflow-wrap: normal; }
+.md-preview :is(th, td) { padding: 4px 10px; border: 1px solid var(--md-line); }
+.md-preview th { background: var(--md-soft); text-align: left; }
+.md-preview img { display: inline; max-width: 100%; height: auto; }
+.md-preview .md-image { padding: 1px 6px; border: 1px dashed var(--md-line); border-radius: 4px; color: var(--md-dim); }
+.md-preview hr { margin: 18px 0; border: 0; border-top: 1px solid var(--md-line); }

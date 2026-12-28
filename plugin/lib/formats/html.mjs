@@ -94,6 +94,11 @@ export const htmlFormat = Object.freeze({
   },
   labels: { file: FILE, entity: '元素', persistedPaths: TEXT_PATH, at: '原文片段', atMany: '片段' },
   ...plain,
+  faceBytes: () => ({ limit: MAX_PAGE_BYTES }),
+  async face({ text }) {
+    const cut = Buffer.byteLength(text) > 256 * 1024;
+    return { data: { html: cut ? null : text.replace(/^\uFEFF+/, '') }, cut };
+  },
   kit: htmlKit,
   pointNote: '没打开的页签、折着的、被脚本拿掉的圈不出来，画面不会报回来；在回复里用话说清是哪一处。',
   panelGuide: '写法见技能 html 的 references/tweak-panel.md',

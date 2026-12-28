@@ -9,13 +9,13 @@
  */
 import { EditorState, StateEffect, StateField } from '@codemirror/state';
 import { Decoration, EditorView, WidgetType, type DecorationSet } from '@codemirror/view';
+import { drawPaper, type Block } from '@openartifactsai/editor-kit/paper';
 import type { EffectMarks, ProposalEffectView, TextRange, TextTools } from '@openartifactsai/runtime';
 import { DELETED, EFFECT } from './choices.ts';
 import { look } from './editor.ts';
 import { apart, createOutlines, governed, onto, type TextSpot } from './outlines.ts';
 import type { TextOutlined } from './panel.ts';
 import { cellsOf } from './paragraphs.ts';
-import { renderMarkdown, type Block } from './preview.ts';
 import { markPreview, type Say } from './preview-marks.ts';
 import type { Box } from './sheet.ts';
 
@@ -365,9 +365,9 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
     const from = read.hidden ? preview : read;
     const top = from.scrollTop;
     const spots = !read.hidden && held && Math.abs(top - held.at) <= 2 ? held.spots : spotsIn(from);
-    const now = renderMarkdown(effect.text);
+    const now = drawPaper(effect.text);
     blocks = now.blocks;
-    markPreview(body, renderMarkdown(view.state.doc.toString()).fragment, now, effect.text, marks, tools, DELETED);
+    markPreview(body, drawPaper(view.state.doc.toString()).fragment, now, effect.text, marks, tools, DELETED);
     const moved = !read.hidden && Math.abs(read.scrollTop - placed) > 2;
     read.hidden = false;
     goTo(read, spots, top);
@@ -405,7 +405,7 @@ export function createEffectView({ page, source, preview, view, tools, reading, 
   const cellAt = (spot: TextSpot): Element | undefined => {
     const text = effect?.text ?? view.state.doc.toString();
     if (!effect && own?.text !== text) {
-      const { fragment, blocks } = renderMarkdown(text);
+      const { fragment, blocks } = drawPaper(text);
       own = { text, blocks, tables: [...fragment.querySelectorAll('table')] };
     }
     const its = (effect ? blocks : own!.blocks).find((one) => one.element.localName === 'table' && one.from <= spot.from && spot.from < one.to);

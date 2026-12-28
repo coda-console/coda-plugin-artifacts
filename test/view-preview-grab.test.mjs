@@ -8,7 +8,7 @@ const load = editorSource({
   'whiteboard-editor/src/services/session': "export const maybeSession = () => ({ canEdit: true, viewer: { id: 'u1', name: '甲' } }); export const session = maybeSession; export const startSession = async () => {}; export const stopSession = () => {};",
   'editor-kit/src/collab/restore-points': 'export const useRestoreItems = () => []; export const forgetRestorePoints = () => {};',
   'whiteboard-editor/src/services/drawing-layers': 'export const enterLayerAt = () => false; export const pressWhilePicked = () => false; export const layeredDrawing = () => undefined, pickedDrawingLayer = layeredDrawing, topLayerAt = layeredDrawing;',
-  'whiteboard-editor/src/services/link-card': 'export const cancelPendingLinkOpen = () => {}; export const clickBoardLink = () => {}; export const openLink = () => {};',
+  'whiteboard-editor/src/services/link-card': 'export const cancelPendingLinkOpen = () => {}; export const clickBoardLink = () => {}; export const openLink = () => {}; export const openCard = () => {};',
   'whiteboard-editor/src/elements/video-playback': 'export const videoClickedRecently = () => false;',
   'whiteboard-editor/src/selection/next-offer': 'export const offerNextItem = () => {}; export const clearNextOffer = () => {};',
 });

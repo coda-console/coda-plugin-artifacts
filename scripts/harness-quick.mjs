@@ -90,6 +90,7 @@ export const QUICK_STEPS = {
       'files-held', // 上次卡住的先不跑，点「仍要运行」才跑
       'files-phone', // 看手机版
       'remember', // 网页自己记住的东西，关掉重开还在
+      'load-broken', // 编辑器的哪个文件头一次没取到，再点开一份就好
     ],
     ios: [
       'open', // 打开网页，真的跑起来

@@ -941,6 +941,195 @@
   pointer-events: auto;
 }
 
+/* ---- 文件大卡（FileCard） ---------------------------------------------------- */
+
+.wb-file {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--wbc-line);
+  border-radius: 12px;
+  background: var(--wbc-card);
+  box-shadow: var(--wbc-card-shadow);
+  color: var(--wbc-fg);
+  font: 400 13px/1.4 var(--wb-face);
+  --pf-fg: var(--wbc-fg);
+  --pf-dim: var(--wbc-muted);
+  --pf-line: var(--wbc-line);
+  --pf-ground: var(--wbc-card);
+  --pf-hover: var(--wbc-hover);
+  --pf-accent: var(--color-chrome-accent);
+  --pf-face: var(--wb-face);
+}
+
+.wb-file-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--wbc-line);
+}
+
+.wb-file-bar > svg {
+  flex: none;
+  color: var(--wbc-muted);
+}
+
+.wb-file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wb-file-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--wbc-line);
+  border-radius: 7px;
+  background: var(--wbc-card);
+  color: var(--wbc-fg);
+  font: 500 12px/1.4 var(--wb-face);
+  cursor: pointer;
+}
+
+.wb-file-button:hover {
+  background: linear-gradient(var(--wbc-hover), var(--wbc-hover)), var(--wbc-card);
+}
+
+.wb-file-button:focus-visible {
+  outline: 2px solid var(--color-chrome-accent);
+  outline-offset: 1px;
+}
+
+/* 平时只有名字；停在上面、选中了、键盘走到了才有「打开」。手指没有停这回事，常在。 */
+.wb-file-open {
+  opacity: 0;
+}
+
+.wb-file:hover .wb-file-open,
+.wb-file[data-wb-picked] .wb-file-open,
+.wb-file-open:focus-visible {
+  opacity: 1;
+}
+
+.wb-file-in {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.wb-file .pf-frame,
+.wb-file .pf-still {
+  pointer-events: none;
+}
+
+.wb-file[data-wb-live] .pf-frame,
+.wb-file[data-wb-live] .pf-still {
+  pointer-events: auto;
+}
+
+.wb-file-foot {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  left: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.wb-file-foot > span {
+  padding: 4px 9px;
+  border-radius: 7px;
+  background: var(--wbc-card);
+  box-shadow: var(--wbc-card-shadow);
+  color: var(--wbc-muted);
+  font-size: 12px;
+}
+
+.wb-file-foot > button {
+  box-shadow: var(--wbc-card-shadow);
+  pointer-events: auto;
+}
+
+.wb-file-why {
+  position: absolute;
+  inset: 36px 0 0;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  color: var(--wbc-muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+/* 屏幕上太窄、在看旧版本：只写文件名，写大一点，缩小了也认得出。 */
+.wb-file[data-wb-card-state="name"] .wb-file-bar {
+  flex: 1;
+  height: auto;
+  padding: 0 12px;
+  border-bottom: 0;
+}
+
+.wb-file[data-wb-card-state="name"] .wb-file-name {
+  display: -webkit-box;
+  font-size: 28px;
+  line-height: 1.3;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow-wrap: anywhere;
+  text-align: center;
+  white-space: normal;
+}
+
+.wb-file[data-wb-card-state="name"] :is(.wb-file-bar > svg, .wb-file-in) {
+  display: none;
+}
+
+/* 不占名字的地方，名字才居中。 */
+.wb-file[data-wb-card-state="name"] .wb-file-open {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+}
+
+@media (pointer: coarse) {
+  .wb-file-open {
+    opacity: 1;
+  }
+
+  .wb-file-bar {
+    height: 44px;
+  }
+
+  .wb-file-button {
+    min-height: 34px;
+    padding: 0 12px;
+    font-size: 14px;
+  }
+
+  .wb-file-why {
+    top: 44px;
+  }
+}
+
 /* ---- Dark scheme ------------------------------------------------------------ */
 
 @media (prefers-color-scheme: dark) {

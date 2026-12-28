@@ -51,13 +51,13 @@ test('跳转没发生：约 2 秒后写明没能重新载入、给「再试一�
   assert.equal(now(), null);
 });
 
-// 视图里不再有整页重载，OA 编辑器的构建产物（plugin/view/editor/）也算：OA 自带服务端（createLocalProvider）访问权变化时的
+// 视图里不再有整页重载，OA 编辑器的构建产物（plugin/view/editor/、几个编辑器共用的 plugin/view/shared/）也算：OA 自带服务端（createLocalProvider）访问权变化时的
 // location.reload() 已随那条走不到的路径从源码里删掉（vendor/open-artifacts/CHANGES.md 2026-12-12）。
 test('视图代码里没有 location.reload(', async () => {
   const view = fileURLToPath(new URL('../plugin/view/', import.meta.url));
   const files = (await readdir(view, { recursive: true })).filter((name) => /\.(mjs|js|html)$/.test(name));
   assert.ok(files.includes('host/shell.mjs'));
-  assert.ok(files.some((name) => name.startsWith('editor/assets/')), '编辑器产物也在检查之列');
+  for (const dir of ['editor/assets/', 'shared/']) assert.ok(files.some((name) => name.startsWith(dir)), '编辑器产物也在检查之列');
   for (const name of files) assert.ok(!(await readFile(join(view, name), 'utf8')).includes('location.reload('), name);
 });
 

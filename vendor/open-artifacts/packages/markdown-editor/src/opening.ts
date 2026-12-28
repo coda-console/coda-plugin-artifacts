@@ -3,14 +3,12 @@
  * 打开一份文档停在「预览」还是「编辑」：人在这份上切过的照人的来（和别的看法一样只记在这一页里）；没切过的看排好的，
  * 除了标题什么都没写的直接可以写。
  */
+import { frontMatterEnd } from '@openartifactsai/editor-kit/paper/front-matter';
 import type { Mode } from './document.tsx';
-
-/** 开头的元数据块（`---` 围起来的）不是正文。 */
-export const FRONT_MATTER = /^---\n(?:.*\n)*?(?:---|\.\.\.)(?:\n|$)/;
 
 /** 整份空白，或只有一个标题（`# 标题`，或字下面画一行 `=`、`-`）。 */
 export function unwritten(text: string): boolean {
-  const body = text.replaceAll('\r\n', '\n').replace(FRONT_MATTER, '').trim();
+  const body = text.slice(frontMatterEnd(text)).replaceAll('\r\n', '\n').trim();
   return body === '' || /^#{1,6}(?:[ \t][^\n]*)?$/.test(body) || /^(?!\s*(?:[-*+>|]|\d+[.)][ \t]))[^\n]+\n(?:=+|-+)[ \t]*$/.test(body);
 }
 

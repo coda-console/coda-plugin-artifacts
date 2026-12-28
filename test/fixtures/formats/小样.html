@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小样网页</title>
+<style>body{margin:0;padding:24px;font:16px system-ui;background:#fff;color:#222}button{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font:inherit;padding:24px 40px}</style>
+<h1>小样网页</h1>
+<p id="word">还没点过</p>
+<button id="go">点我变字</button>
+<script>
+  // 点一下变字，也告诉外面一声：测试台看不进隔离框，只听这一句。
+  document.getElementById('go').addEventListener('click', () => {
+    document.getElementById('word').textContent = '点过了';
+    parent.postMessage({ sample: '点过了' }, '*');
+  });
+</script>

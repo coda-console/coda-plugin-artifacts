@@ -1,19 +1,18 @@
 // 白板的现成算法（docs/runtime.md 第 4.2 节的 kit）。
-// boardKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面不能引用函数外的任何东西。
+// boardKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面只能引用 boardKit.uses 里写着的（跟着一起送进去）。
+// 元素多大、能不能转和缩、字号和颜色有哪些、存下来收成什么样，一律问白板自己的规则（boardRules），这里不另写一份。
 // 用法、每个方法的意思见 skills/board/references/tweak-panel.md。
 //
 // 每个排布方法回答一组 writes（和 write 工具的写法一样，不带 ifMatch），只含和现在不一样的字段：
 // 差不到半个单位的位置和大小当作没变，所以取值就是现状时回答 []。交出的值就是写进文件后的样子（取整、限幅照白板的规整）。
+import { boardRules } from '../../oa/board-rules.mjs';
+
 export function boardKit(artifact) {
+  const rules = artifact?.rules ?? boardRules();
   const PREFIX = 'elements/';
-  const NOTE_COLORS = ['yellow', 'peach', 'pink', 'green', 'blue', 'purple', 'white'];
-  const INK_COLORS = ['ink', 'terracotta', 'blue', 'green', 'purple'];
   const FILLED = ['note', 'shape', 'container', 'table'];
   const INKED = ['text', 'arrow', 'stroke'];
-  const SIZABLE = ['note', 'shape', 'container', 'image', 'sticker', 'html'];
-  const TURNABLE = ['note', 'text', 'shape', 'image', 'stroke', 'sticker', 'link'];
-  const TEXT_PX = { small: 14, body: 16, large: 28, title: 48, huge: 96 };
-  const TITLE_BAND = 28; // 分区的标题画在框的上方
+  const TITLE_BAND = rules.containerTitleBandHeight; // 分区的标题画在框的上方
   const WIDE = /[⺀-鿿가-힯豈-﫿＀-｠]/;
 
   const docs = artifact?.docs ?? {};
@@ -25,7 +24,7 @@ export function boardKit(artifact) {
   const lerp = (a, b, t) => a + (b - a) * t;
   // 末尾的 + 0 把 -0 变成 0：写进文件读回来是 0，不该算改动。
   const round = (value) => Math.round(value * 100) / 100 + 0;
-  const coordinate = (value) => clamp(round(value), -1e6, 1e6);
+  const coordinate = (value) => rules.keptCoordinate(round(value)) ?? 0;
   const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
   const same = (a, b) => {
     if (a === b) return true;
@@ -70,7 +69,7 @@ export function boardKit(artifact) {
 
   // ---- 大小和位置 ----
 
-  const textPx = (size) => (typeof size === 'number' ? size : TEXT_PX[size] ?? TEXT_PX.body);
+  const textPx = (size) => rules.textStyleForSize(rules.normalizeBoardTextSize(size) ?? 'body').px;
   const lineWidth = (line, px) => [...line].reduce((sum, char) => sum + (WIDE.test(char) ? px : px * 0.55), 0);
   const textSize = (data) => {
     const px = textPx(data.size);
@@ -87,6 +86,16 @@ export function boardKit(artifact) {
     const rows = lines.reduce((sum, line) => sum + Math.max(1, Math.ceil(lineWidth(line, px) / inner)), 0);
     return 16 + rows * px * 1.35 + (data.author ? 30 : 12);
   };
+  // 没量过的表格要一格一格估，格子多了很慢：同样的行、列宽、字号只估一次，改过之后的那些 kit 也接着用。
+  const tableSizes = artifact?.tableSizes ?? new WeakMap();
+  const tableSize = ({ cols = {}, rows = {}, size }) => {
+    const known = tableSizes.get(rows);
+    if (known && known.size === size && same(known.cols, cols)) return known;
+    const table = { cols, rows, size };
+    const found = { cols, size, w: rules.tableWidth(table), h: rules.tableTotalHeight(table) };
+    tableSizes.set(rows, found);
+    return found;
+  };
   const measured = (id) => read(boxes, id) ?? read(boxes, PREFIX + id);
   // 有外框的元素现在画出来的样子：量过的用量的宽高，没量过的用自带的、按类型的固定大小或估算。位置一律从文档算。
   const boxOf = (data, id) => {
@@ -94,39 +103,31 @@ export function boardKit(artifact) {
     const at = { x: num(data.x, 0), y: num(data.y, 0) };
     switch (data.type) {
       case 'note': {
-        const w = num(data.w, 180);
-        return { ...at, w, h: Math.max(num(data.h, 180), num(seen?.h, noteHeight(data, w))) };
+        const { w, h } = rules.frameSize(data);
+        return { ...at, w, h: Math.max(h, num(seen?.h, noteHeight(data, w))) };
       }
-      case 'shape':
-        return { ...at, w: num(data.w, 240), h: num(data.h, 160) };
-      case 'container':
-        return { ...at, w: num(data.w, 480), h: Math.max(num(data.h, 320), num(seen?.h, 0)) };
-      case 'image':
-        return { ...at, w: num(data.w, 240), h: num(data.h, 180) };
-      case 'sticker':
-        return { ...at, w: num(data.w, 48), h: num(data.h, 48) };
-      case 'html':
-        return { ...at, w: num(data.w, 480), h: num(data.h, 320) };
-      case 'timer':
-        return { ...at, w: 240, h: 132 };
-      case 'link':
-        return { ...at, w: 320, h: 56 };
+      case 'container': {
+        const { w, h } = rules.frameSize(data);
+        return { ...at, w, h: Math.max(h, num(seen?.h, 0)) };
+      }
       case 'table': {
-        const columns = Object.values(data.cols ?? {});
-        const w = columns.reduce((sum, column) => sum + num(column?.w, 160), 0);
-        return { ...at, w: num(seen?.w, w), h: num(seen?.h, Object.keys(data.rows ?? {}).length * 37) };
+        if (Number.isFinite(seen?.w) && Number.isFinite(seen?.h)) return { ...at, w: seen.w, h: seen.h };
+        const { w, h } = tableSize(data);
+        return { ...at, w: num(seen?.w, w), h: num(seen?.h, h) };
       }
       case 'stroke': {
         const points = Array.isArray(data.points) ? data.points : [];
         const xs = points.filter((_, index) => index % 2 === 0);
         const ys = points.filter((_, index) => index % 2 === 1);
-        const width = num(data.width, 4);
+        const width = rules.keptStrokeWidth(data.width) * rules.strokeWidestFactor({ ...data, points }); // 带笔压的按最粗的地方
         if (xs.length === 0 || ys.length === 0) return { ...at, w: width, h: width };
         const left = Math.min(...xs);
         const top = Math.min(...ys);
         return { x: at.x + left - width / 2, y: at.y + top - width / 2, w: Math.max(...xs) - left + width, h: Math.max(...ys) - top + width };
       }
       default: {
+        const framed = rules.frameSize(data);
+        if (framed) return { ...at, ...framed };
         const estimate = textSize(data);
         return { ...at, w: num(data.wrap, num(seen?.w, estimate.w)), h: num(seen?.h, estimate.h) };
       }
@@ -158,7 +159,7 @@ export function boardKit(artifact) {
   // ---- 画出来占的地方 ----
 
   // 画出来转了几度：turn（能转的类型）加便签纸自己的 tilt。正数是顺时针。
-  const angleOf = (data) => (TURNABLE.includes(data.type) ? num(data.turn, 0) : 0) + (data.type === 'note' ? num(data.tilt, 0) : 0);
+  const angleOf = (data) => rules.shownTurn({ tilt: 0, ...data });
   // 一个转过的矩形在方向 (nx, ny) 上的半长。
   const reach = (w, h, degrees, nx, ny) => {
     const radians = (degrees * Math.PI) / 180;
@@ -200,7 +201,7 @@ export function boardKit(artifact) {
     const one = boxOf(data, id);
     if (data.type === 'container') return one.x >= area.x && one.y >= area.y && one.x + one.w <= area.x + area.w && one.y + one.h <= area.y + area.h;
     const x = one.x + one.w / 2;
-    const y = one.y + (data.type === 'note' ? num(data.h, 180) : one.h) / 2;
+    const y = one.y + (data.type === 'note' ? rules.frameSize(data).h : one.h) / 2;
     return x >= area.x && x <= area.x + area.w && y >= area.y && y <= area.y + area.h;
   };
   /** 分区里现在有哪些元素。 */
@@ -427,8 +428,8 @@ export function boardKit(artifact) {
       else if (slope <= -90) slope += 180;
       // 角度先定下来（和曲线放多大无关），再按转过之后的样子求放大多少。
       const data = unit.ids.length === 1 ? element(unit.ids[0]) : null;
-      const turned = data && TURNABLE.includes(data.type) ? Math.round(clamp(turn, 0, 1) * slope) : null;
-      const angle = data ? (turned ?? 0) + (data.type === 'note' ? num(data.tilt, 0) : 0) : 0;
+      const turned = data && rules.isRotatableElement(data) ? Math.round(clamp(turn, 0, 1) * slope) : null;
+      const angle = data ? angleOf({ ...data, turn: turned ?? 0 }) : 0;
       return { ...at(distance), w: unit.w, h: unit.h, turned, angle };
     });
     let scale = 0;
@@ -460,30 +461,33 @@ export function boardKit(artifact) {
 
   // ---- 大小、颜色、文字 ----
 
-  // 中心不动地缩放一个元素。文字元素改字号（和换行宽度）。改不了大小的类型（表格、链接、计时器、笔画、箭头）不动。
+  // 这个元素要改成这么大时，存下来是多大（整数，边界照白板的规整）。
+  const sized = (data, w, h) => {
+    const kept = rules.keptSize({ ...data, w, h });
+    return { w: Math.round(kept.w), h: Math.round(kept.h) };
+  };
+  // 中心不动地缩放一个元素。文字元素改字号（和换行宽度）。改不了大小的（表格、小链接卡、计时器、笔画、箭头）不动。
   const resizeOne = (id, fx, fy) => {
     const data = need(id);
     if (data.type === 'text') {
       const factor = Math.sqrt(fx * fy);
       const before = textPx(data.size);
-      const px = Math.round(clamp(before * factor, 8, 400));
+      const px = Math.round(clamp(before * factor, rules.TEXT_SIZE_PIXEL_RANGE.min, rules.TEXT_SIZE_PIXEL_RANGE.max));
       if (px === before) return [];
       const ratio = px / before;
       const now = boxOf(data, id);
       const patch = {
-        size: Object.keys(TEXT_PX).find((name) => TEXT_PX[name] === px) ?? px,
+        size: rules.normalizeBoardTextSize(px),
         x: coordinate(data.x - (now.w * (ratio - 1)) / 2),
         y: coordinate(data.y - (now.h * (ratio - 1)) / 2),
       };
-      if (data.wrap !== undefined) patch.wrap = Math.round(clamp(data.wrap * ratio, 8, 8000));
+      if (data.wrap !== undefined) patch.wrap = Math.round(rules.keptWrap(data.wrap * ratio));
       return update(id, patch);
     }
-    if (!SIZABLE.includes(data.type)) return [];
-    const at = boxOf(data, id);
-    const width = num(data.w, at.w);
-    const height = num(data.h, at.h);
-    const w = Math.round(clamp(width * fx, 8, 8000));
-    const h = Math.round(clamp(height * fy, 8, 8000));
+    // 能缩放、自己又存着宽高的才改（表格、笔画的大小是从内容来的）。
+    const { w: width, h: height } = rules.keptSize(data);
+    if (width === undefined || !rules.isResizableElement(data)) return [];
+    const { w, h } = sized(data, width * fx, height * fy);
     const dw = Math.abs(w - width) < 0.5 ? 0 : w - width;
     const dh = Math.abs(h - height) < 0.5 ? 0 : h - height;
     if (!dw && !dh) return [];
@@ -509,7 +513,7 @@ export function boardKit(artifact) {
   const recolor = (list, color) =>
     flat(list).flatMap((id) => {
       const { type } = need(id);
-      const palette = FILLED.includes(type) ? NOTE_COLORS : INKED.includes(type) ? INK_COLORS : null;
+      const palette = FILLED.includes(type) ? rules.NOTE_COLORS : INKED.includes(type) ? rules.INK_COLOR_NAMES : null;
       if (!palette) return [];
       const hex = typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color);
       if (!hex && !palette.includes(color)) throw new Error(`${id}（${type}）没有 ${color} 这种颜色（可用：${palette.join('、')}）`);
@@ -549,12 +553,9 @@ export function boardKit(artifact) {
       for (const id of unit.ids) {
         moves.set(id, { dx, dy });
         const data = element(id);
-        if (!TURNABLE.includes(data.type)) continue;
         const rounded = Math.round(degrees);
-        if (rounded === 0) continue;
-        const wrapped = (((num(data.turn, 0) + rounded) % 360) + 360) % 360;
-        const value = wrapped > 180 ? wrapped - 360 : wrapped;
-        turns.push(...update(id, { turn: value || null }));
+        if (rounded === 0 || !rules.isRotatableElement(data)) continue;
+        turns.push(...update(id, { turn: rules.normalizeTurnDegrees(num(data.turn, 0) + rounded) || null }));
       }
     }
     return merge(shift(moves), turns);
@@ -581,7 +582,7 @@ export function boardKit(artifact) {
     });
   };
   /**
-   * 套上 writes 之后的样子上的 kit：先改大小再排布时用，例如
+   * 套上 writes 之后的样子上的 kit（位置、大小、角度已经照保存的规则收过，和写进文件后的一样）：先改大小再排布时用，例如
    * const sized = kit.resize(cards, 1.2); return kit.merge(sized, kit.after(sized).row(cards, { gap: 24 }));
    */
   const after = (writes, carries) => {
@@ -591,8 +592,8 @@ export function boardKit(artifact) {
       const old = next[write.path];
       if (write.op === 'delete') delete next[write.path];
       else next[write.path] = write.op === 'set' ? write.data : mergePatch(old, write.patch);
-      const now = next[write.path];
-      if (!write.path.startsWith(PREFIX) || !now) continue;
+      if (!write.path.startsWith(PREFIX) || !next[write.path]) continue;
+      const now = (next[write.path] = rules.keptFrame(next[write.path]));
       const id = write.path.slice(PREFIX.length);
       // 已经画出来量过了（面板查毛病时给，lib/formats/board-troubles.mjs）：照量的。
       if (artifact?.drawn?.[id]) {
@@ -610,7 +611,7 @@ export function boardKit(artifact) {
         sizes[id] = { ...seen, w: seen.w * ratio, h: seen.h * ratio };
       }
     }
-    return boardKit({ docs: next, boxes: sizes, carries });
+    return boardKit({ docs: next, boxes: sizes, carries, rules, tableSizes });
   };
   /**
    * 让分区跟着里面的元素变大变小：按现在四边和内容的距离，回答套上 writes 之后分区该有的位置和大小。
@@ -633,8 +634,9 @@ export function boardKit(artifact) {
     const differs = (a, b) => Math.abs(a - b) >= 0.5;
     if (differs(left, current.x)) patch.x = coordinate(left);
     if (differs(top, current.y)) patch.y = coordinate(top);
-    if (differs(right - left, current.w)) patch.w = Math.round(clamp(right - left, 8, 8000));
-    if (differs(bottom - top, current.h)) patch.h = Math.round(clamp(bottom - top, 8, 8000));
+    const { w, h } = sized(data, right - left, bottom - top);
+    if (differs(right - left, current.w)) patch.w = w;
+    if (differs(bottom - top, current.h)) patch.h = h;
     return next.set(containerId, patch);
   };
 
@@ -646,14 +648,13 @@ export function boardKit(artifact) {
     if (key === 'turn') {
       const start = num(from, 0);
       const step = ((((num(to, 0) - start + 180) % 360) + 360) % 360) - 180;
-      const value = ((((Math.round(start + step * t) % 360) + 360 + 179) % 360) - 179);
-      return value || undefined;
+      return rules.normalizeTurnDegrees(start + step * t) || undefined;
     }
     if (key === 'tilt') return round(lerp(num(from, 0), num(to, 0), t));
     if (key === 'size' && from !== undefined && to !== undefined) {
       const px = Math.round(lerp(textPx(from), textPx(to), t));
       if (px === textPx(from)) return from;
-      return Object.keys(TEXT_PX).find((name) => TEXT_PX[name] === px) ?? px;
+      return rules.normalizeBoardTextSize(px);
     }
     if (typeof from === 'number' && typeof to === 'number') return key === 'w' || key === 'h' || key === 'wrap' ? Math.round(lerp(from, to, t)) : round(lerp(from, to, t));
     if (Array.isArray(from) && Array.isArray(to) && from.length === to.length && from.every((one, index) => typeof one === 'number' || same(one, to[index]))) {
@@ -785,9 +786,10 @@ export function boardKit(artifact) {
         const [before, after] = [room(was[low] - frame[low]), room(frame[low] + frame[size] - was[low] - was[size])];
         const start = now[low] < current[low] - 0.5 ? now[low] - before : current[low];
         const end = now[low] + now[size] > current[low] + current[size] + 0.5 ? now[low] + now[size] + after : current[low] + current[size];
-        return { [low]: coordinate(start), [size]: Math.round(clamp(end - start, 8, 8000)) };
+        return { [low]: coordinate(start), [size]: end - start };
       };
-      return state.set(id, { ...side('x', 'w'), ...side('y', 'h') });
+      const [across, down] = [side('x', 'w'), side('y', 'h')];
+      return state.set(id, { ...across, ...down, ...sized(element(id), across.w, down.h) });
     };
     // 从最小的分区起，最后是最外层。
     for (const level of [...sections.map((section) => section.id), null]) {
@@ -886,3 +888,4 @@ export function boardKit(artifact) {
     toward,
   };
 }
+boardKit.uses = { boardRules };

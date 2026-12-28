@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：链接卡的 w、h 两个一起收，只认指着工作目录里文件的。位置、大小、角度怎么收挪去了 element-frame.ts。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Element normalization: the one gate every element passes through, whether
  * it comes from the document store, the clipboard, a board file or the
@@ -14,7 +15,6 @@ import {
   ARROW_HEAD_MODES,
   ARROW_SIDES,
   COORDINATE_LIMIT,
-  DEFAULT_STICKER_SIZE,
   DEFAULT_TIMER_MS,
   DRAWING_STYLE_PATTERN,
   ELEMENT_ID_PATTERN,
@@ -22,7 +22,6 @@ import {
   HEX_COLOR_PATTERN,
   INK_COLOR_NAMES,
   isBoxElement,
-  isRotatableElement,
   MAX_ARROW_BENDS,
   MAX_ARROW_JOG,
   MAX_AUTHOR_ID_CHARS,
@@ -32,16 +31,12 @@ import {
   MAX_CLAIM_IDS,
   MAX_CLAIMS_WITH_AREA,
   MAX_ELEMENT_GROUPS,
-  MAX_ELEMENT_SIZE,
   MAX_HTML_CHARS,
   MAX_HTML_STATE_CHARS,
   MAX_LABEL_CHARS,
-  MAX_NOTE_TILT,
   MAX_PLACEHOLDER_CHARS,
   MAX_STROKE_POINTS,
   MAX_TIMER_MS,
-  MIN_ELEMENT_SIZE,
-  normalizeTurnDegrees,
   NOTE_COLORS,
   sameArrowEnd,
   SHAPE_KINDS,
@@ -74,6 +69,8 @@ import { normalizeStrokeWidths } from './stroke-widths.ts';
 import { normalizeImageHref, normalizeLinkFields, sanitizeShortLabel } from './links.ts';
 import { isStickerArt, normalizeStickerGlyph, stickerGlyphForArt } from './stickers.ts';
 import { normalizeTable } from './table.ts';
+import { clampFiniteNumber, keptCoordinate as coordinate, keptSize, keptStrokeWidth, keptTilt, keptTurn, keptWrap } from './element-frame.ts';
+import type { Size } from './image-crop.ts';
 import { sliceChars, truncateAuthorName } from './text-limits.ts';
 
 /** Anything read from JSON. */
@@ -82,12 +79,6 @@ type Loose = Record<string, unknown>;
 /* -------------------------------------------------------------------------- */
 /* Field helpers                                                              */
 /* -------------------------------------------------------------------------- */
-
-/** `value` clamped to `[min, max]`, or `undefined` when it is not a finite number. */
-export function clampFiniteNumber(value: unknown, min: number, max: number): number | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  return Math.min(max, Math.max(min, value));
-}
 
 /** `input` when it is one of `options`, else `fallback`. */
 export function parseEnumValue<T extends string>(input: unknown, options: readonly T[], fallback: T): T {
@@ -242,8 +233,6 @@ export function derivedElementId(element: unknown, attempt: number): ElementId {
 /* Elements                                                                   */
 /* -------------------------------------------------------------------------- */
 
-const size = (value: unknown, fallback: number): number => clampFiniteNumber(value, MIN_ELEMENT_SIZE, MAX_ELEMENT_SIZE) ?? fallback;
-const coordinate = (value: unknown): number | undefined => clampFiniteNumber(value, -COORDINATE_LIMIT, COORDINATE_LIMIT);
 const elementText = (value: unknown): string => clampElementText(sliceChars(value, Number.POSITIVE_INFINITY));
 const fill = (value: unknown, fallback: (typeof NOTE_COLORS)[number]): FillColor => normalizePaletteColor(value, NOTE_COLORS, fallback);
 const ink = (value: unknown): InkColor => normalizePaletteColor(value, INK_COLOR_NAMES, 'ink');
@@ -308,12 +297,11 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         id,
         x,
         y,
-        w: size(input.w, 180),
-        h: size(input.h, 180),
+        ...(keptSize(input) as Size),
         color: fill(input.color, 'yellow'),
         ...normalizeTextStyleFields(input),
         text: elementText(input.text),
-        tilt: clampFiniteNumber(input.tilt, -MAX_NOTE_TILT, MAX_NOTE_TILT) ?? 0,
+        tilt: keptTilt(input.tilt),
         ...(author !== '' ? { author } : {}),
         ...(authorId !== '' ? { authorId } : {}),
         ...pickAuthorshipFields(input),
@@ -330,7 +318,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
       }
       if (points.length < 2) return undefined;
       const widths = normalizeStrokeWidths(input.widths, points.length / 2);
-      return { type: 'stroke', id, x, y, points, color: ink(input.color), width: clampFiniteNumber(input.width, 1, 40) ?? 4, ...(widths !== undefined ? { widths } : {}) };
+      return { type: 'stroke', id, x, y, points, color: ink(input.color), width: keptStrokeWidth(input.width), ...(widths !== undefined ? { widths } : {}) };
     }
     case 'shape': {
       const stroke = typeof input.stroke === 'string' ? ink(input.stroke) : undefined;
@@ -341,8 +329,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         kind: parseEnumValue(input.kind, SHAPE_KINDS, 'rect'),
         x,
         y,
-        w: size(input.w, 240),
-        h: size(input.h, 160),
+        ...(keptSize(input) as Size),
         color: fill(input.color, inkNamedAsFill ? 'white' : 'green'),
         ...(stroke !== undefined ? { stroke } : {}),
         ...normalizeTextStyleFields(input),
@@ -358,15 +345,14 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         id,
         x,
         y,
-        w: size(input.w, 480),
-        h: size(input.h, 320),
+        ...(keptSize(input) as Size),
         color: fill(input.color, 'white'),
         text: elementText(input.text),
         ...(input.lay === 'rows' || input.lay === 'columns' ? { lay: input.lay } : {}),
         ...pickAuthorshipFields(input),
       };
     case 'text': {
-      const wrap = clampFiniteNumber(input.wrap, MIN_ELEMENT_SIZE, MAX_ELEMENT_SIZE);
+      const wrap = keptWrap(input.wrap);
       const placeholder = normalizePlaceholder(input.placeholder);
       const text = elementText(input.text);
       return {
@@ -395,8 +381,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         id,
         x,
         y,
-        w: size(input.w, 240),
-        h: size(input.h, 180),
+        ...(keptSize(input) as Size),
         src,
         ...(crop !== undefined ? { crop } : {}),
         ...(video !== undefined ? { video } : {}),
@@ -415,8 +400,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         id,
         x,
         y,
-        w: size(input.w, DEFAULT_STICKER_SIZE),
-        h: size(input.h, DEFAULT_STICKER_SIZE),
+        ...(keptSize(input) as Size),
         glyph,
         ...(art !== undefined ? { art } : {}),
         ...(authorId !== '' ? { authorId } : {}),
@@ -430,8 +414,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
         id,
         x,
         y,
-        w: size(input.w, 480),
-        h: size(input.h, 320),
+        ...(keptSize(input) as Size),
         html: sliceChars(input.html, MAX_HTML_CHARS),
         ...(state !== undefined ? { state } : {}),
         ...pickBy(input),
@@ -441,7 +424,7 @@ function normalizeElementFields(raw: unknown, takenIds: ReadonlySet<ElementId>):
       return { type: 'timer', id, x, y, ...normalizeTimerFields(input) };
     case 'link': {
       const link = normalizeLinkFields(input);
-      return link === undefined ? undefined : { type: 'link', id, x, y, ...link };
+      return link === undefined ? undefined : { type: 'link', id, x, y, ...keptSize({ type: 'link', w: input.w, h: input.h, href: link.href }), ...link };
     }
     case 'table':
       return {
@@ -469,7 +452,7 @@ export function normalizeElement(raw: unknown, takenIds: ReadonlySet<ElementId> 
   const element = normalizeElementFields(raw, takenIds);
   if (element === undefined) return undefined;
   const input = raw as Loose;
-  const turn = isRotatableElement(element) ? normalizeTurnDegrees(input.turn) : 0;
+  const turn = keptTurn({ ...element, turn: input.turn });
   const extras = {
     ...(turn !== 0 ? { turn } : {}),
     ...(input.locked === true ? { locked: true as const } : {}),

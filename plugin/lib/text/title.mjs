@@ -1,6 +1,7 @@
 // Markdown 文档的标题。纯函数，不引 node: 模块：模块列文件、视图写左上角的名字用同一份，两边看到的名字才一样。
 import { cut } from '../text.mjs';
 import { tidyTitle } from '../names.mjs';
+import { frontMatterEnd, frontMatterUnsure } from '../oa/front-matter.mjs';
 import { bare, lines } from './diff.mjs';
 
 /** 只在开头这么长里找标题（UTF-16 单元）：列文件时每份只读开头，两边都在这里截，答案才一样。 */
@@ -17,10 +18,10 @@ export function headings(text) {
   const titles = [];
   const at = [];
   let fence = null;
-  let front = all[0] === '---';
+  const front = lines(text.slice(0, frontMatterEnd(text))).length; // 元数据块占几行
   all.forEach((row, n) => {
-    if (front) {
-      if (n > 0 && (row === '---' || row === '...')) front = false;
+    if (n < front) {
+      // 元数据，不看
     } else if (fence) {
       if (row.trimStart().startsWith(fence) && row.trim().replace(/^(`+|~+)/, '') === '') fence = null;
     } else {
@@ -61,7 +62,10 @@ export function plainOf(line) {
 /** 文档的标题：第一个一级标题；一个一级的都没有，取第一个标题。都没有（或去掉记号就空了）回答 null。 */
 export function titleOfText(text) {
   if (typeof text !== 'string') return null;
-  const found = headings(cut(text.replace(/^\uFEFF+/, ''), HEAD_CHARS)).titles.map(({ level, text: raw }) => ({ level, title: tidyTitle(plainOf(raw)) })).filter(({ title }) => title);
+  const whole = text.replace(/^\uFEFF+/, '');
+  const head = cut(whole, HEAD_CHARS);
+  if (head !== whole && frontMatterUnsure(head)) return null; // 元数据太长，看不到正文：不猜
+  const found = headings(head).titles.map(({ level, text: raw }) => ({ level, title: tidyTitle(plainOf(raw)) })).filter(({ title }) => title);
   return (found.find(({ level }) => level === 1) ?? found[0])?.title ?? null;
 }
 
