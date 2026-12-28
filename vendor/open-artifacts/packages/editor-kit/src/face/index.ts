@@ -1,8 +1,8 @@
 // 已修改（Coda Artifacts）：新增文件。文件卡面：取样子（desk.ts）、一张卡的一生（life.ts）、谁快进画面了（near.ts）、几张一起要画时分几帧（pace.ts）、文档里的图（figures.ts）、各格式怎么画。不认识白板。见 vendor/open-artifacts/CHANGES.md。
 import type { FacesCapability } from '@openartifactsai/runtime';
-import { joinStarts } from '../frame/starts.ts';
 import { boardDraw } from './board.ts';
 import type { CardFigures } from './figures.ts';
+import { joinStarts } from './ledger.ts';
 import type { Draw, Stage } from './life.ts';
 
 export type { CardFigures } from './figures.ts';
