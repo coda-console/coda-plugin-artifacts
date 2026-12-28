@@ -113,9 +113,8 @@ class Naive {
         // 要去掉整份的：换了手的几项，现在归别人的才算（别人退掉自己的、露出来的又是别人的，也算）；从头就有、没人写过的不归自己。
         const whole = (list) => (list[0]?.item === '' ? list[0] : undefined);
         const of = (list, one) => list.findLast(({ item: each }) => each === one) ?? whole(list);
-        const items = [...new Set([...now, ...under].map((one) => one.item))];
         const blocked = removing
-          ? whole(now) !== whole(under) || items.some((one) => of(now, one) !== of(under, one) && of(now, one)?.step.stack !== name)
+          ? whole(now) !== whole(under) || [...now, ...under].some(({ item: one }) => of(now, one) !== of(under, one) && of(now, one)?.step.stack !== name)
           : now.some((one) => !under.includes(one)) || under.some((one) => !now.includes(one));
         if (blocked) skip(event, null);
         else good.push(event);
