@@ -41,6 +41,9 @@
 //   GET  /files/<编号>/live、POST /files/<编号>/live/<动作>   参数文件（.tune）接运行中的画面，见 docs/module-api.md 第 18 节和 LIVE_ACTIONS；
 //   这种文件的事件流另带 { type: 'live', live: 状态 }（认的是 events 带的画面编号 view）
 //   POST /files/<编号>/matter?upload=<名字>&at=<从哪>[&done=1]  交一片大块内容（请求体是字节）→ { at } 或 { key, size }；GET /files/<编号>/matter/<块的编号> 取，第 21 节
+//   POST /files/<编号>/made        { do: text | scale | tiles, n, slot?, … } → 编号和大小：请后台算一块（图片，第 23 节），字节从上面那条取
+//   POST /files/<编号>/save-as     { session } → { path, w, h }：现在的样子另存一份 PNG，放在原来那份旁边
+//   GET  /fonts/index.css、/fonts/files/<名字>.woff2   改图上的字用的字体，就是后台画字的那一套
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { documentHash } from './buffer.mjs';
@@ -53,6 +56,7 @@ import { createFrames } from './frames.mjs';
 import { changesSince, notesOf, withSummary } from './changes.mjs';
 import { checkVersion, documentAt, groupOf, groupVersions, newerProblem, readHistory, stateAt, withInputs } from './history.mjs';
 import { keptFor } from './kept.mjs';
+import { handFor, placeBeside } from './hands.mjs';
 import { MAX_PIECE, matterFor } from './matter.mjs';
 import { createPages } from './pages.mjs';
 import { createTucked } from './tucked.mjs';
@@ -109,6 +113,23 @@ async function matterRoute(state, matter, id, request, url, rest) {
   if (found === null) throw new BufferError('not_found', '没有这一块内容');
   // 交上来的是什么字节都有可能：不让浏览器当网页、脚本认。
   return new Response(Readable.toWeb(createReadStream(found.path)), { headers: { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff', 'content-security-policy': 'sandbox', 'content-length': String(found.size), 'cache-control': 'no-store' } });
+}
+
+/** 请后台算的两条（格式有 made、copy 成员的才有）：`made` 算一块，回答编号；`save-as` 把现在的样子另存一份 PNG，放在原来那份旁边。 */
+async function madeRoute(state, buffer, matter, id, request, signal, action) {
+  const meta = await readMeta(state, id), format = formatOf(meta.path);
+  if (!format.made) throw new BufferError('not_found', '没有这个地址');
+  const body = await readBody(request), { documents: list, problem } = await buffer.snapshot(id);
+  const documents = new Map(list.map(({ path, data }) => [path, data])), hand = handFor({ buffer, matter, id, signal });
+  try {
+    if (action === 'made') return json(await format.made(body, documents, hand));
+    if (problem?.code === 'read_only' && !problem.saveAs) throw new BufferError('read_only', problem.message);
+    const { path, w, h } = await format.copy(documents, hand);
+    return json({ path: await placeBeside(meta, '.png', () => createReadStream(path)), w, h });
+  } catch (error) {
+    if (error.name === 'AbortError') throw new BufferError('unavailable', '不要了，没做');
+    throw error;
+  }
 }
 
 /**
@@ -358,6 +379,12 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
       }
       if (files === 'files' && action === 'focus' && rest.length === 1 && rest[0] === 'clear' && request.method === 'POST') return json(focus.clear(id, (await readBody(request)).point));
       if (files === 'files' && action === 'kept' && rest.length === 1 && ['clear', 'undo'].includes(rest[0]) && request.method === 'POST') return json(await kept[rest[0]](id, await readBody(request)));
+      if (files === 'fonts' && request.method === 'GET') {
+        const { fontFile } = await import('./image/fonts.mjs'); // 改图上的字才用得到
+        const { bytes, type } = await fontFile(url.pathname.slice('/fonts/'.length));
+        return new Response(bytes, { headers: { 'content-type': type, 'x-content-type-options': 'nosniff', 'content-length': String(bytes.length), 'cache-control': 'public, max-age=86400' } });
+      }
+      if (files === 'files' && rest.length === 0 && request.method === 'POST' && ['made', 'save-as'].includes(action)) return await madeRoute(state, buffer, matter, id, request, signal, action);
       if (files === 'files' && action === 'matter') return await matterRoute(state, matter, id, request, url, rest);
       if (files === 'files' && action === 'history') return json(await history(buffer, state, id, request, rest));
       if (files === 'files' && action === 'proposals' && rest.length === 2 && rest[1] === 'trouble' && request.method === 'POST') return json(await proposals.trouble(id, decodeURIComponent(rest[0]), await readBody(request)));

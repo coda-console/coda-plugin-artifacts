@@ -51,23 +51,30 @@ const VERBS = [ // 从上往下找第一样变了的
   [['name'], (n, after, before) => `把${named(before)}改名叫${n}`],
 ];
 
-/** 一批改了什么，一句话。`before`、`after` 是这批碰到的文档前后的样子：Map(路径 → 文档或 null)。 */
-export function sayOf(before, after) {
-  const says = [];
-  for (const [path, data] of after) {
-    const was = before.get(path) ?? null;
-    if (equal(was, data)) continue;
-    if (path === 'canvas') return '换了原图';
-    if (path === 'layers/photo' && was && data && was.px !== data.px) return '换了原图';
-    if (!was) says.push(`加了${named(data)}`);
-    else if (!data) says.push(`删了${named(was)}`);
-    else {
-      const [a, b] = [itemsOf(path, was), itemsOf(path, data)], changed = (item) => !equal(a.get(item), b.get(item));
-      if (changed('hidden')) says.push(`${data.hidden ? '藏了' : '显示了'}${named(data)}`);
-      else if (changed('locked')) says.push(`${data.locked ? '锁了' : '解锁了'}${named(data)}`);
-      else says.push(VERBS.find(([items]) => items.some(changed))?.[1](named(data), data, was) ?? `调了${named(data)}`);
-    }
+const SWAPPED = '换了原图';
+/** 一份文档改了什么，一句；没变、说不出的是空串。头一次打开时的画布和原图不算「加了一层」。 */
+export function sayOne(path, was, data) {
+  if (equal(was ?? null, data ?? null)) return '';
+  if (path === 'canvas' || path === 'layers/photo') {
+    if (!was || !data) return '';
+    if (path === 'canvas' || was.px !== data.px) return SWAPPED;
   }
-  if (says.length === 0) return '';
-  return says.length === 1 ? says[0] : `${says[0]}，还有 ${says.length - 1} 层`;
+  if (!was) return `加了${named(data)}`;
+  if (!data) return `删了${named(was)}`;
+  const [a, b] = [itemsOf(path, was), itemsOf(path, data)], changed = (item) => !equal(a.get(item), b.get(item));
+  if (changed('hidden')) return `${data.hidden ? '藏了' : '显示了'}${named(data)}`;
+  if (changed('locked')) return `${data.locked ? '锁了' : '解锁了'}${named(data)}`;
+  return VERBS.find(([items]) => items.some(changed))?.[1](named(data), data, was) ?? `调了${named(data)}`;
 }
+
+/** 几份各自的话合成一句。`says`：[{ path, say }]，按先后；同一层改了几回的都说，最多三样。 */
+export function joinSays(says) {
+  const said = says.filter(({ say }) => say);
+  if (said.length === 0) return '';
+  if (said.some(({ say }) => say === SWAPPED)) return SWAPPED;
+  const layers = new Set(said.map(({ path }) => path)).size;
+  return layers === 1 ? [...new Set(said.map(({ say }) => say))].slice(0, 3).join('，') : `${said[0].say}，还有 ${layers - 1} 层`;
+}
+
+/** 一批改了什么，一句话。`before`、`after` 是这批碰到的文档前后的样子：Map(路径 → 文档或 null)。 */
+export const sayOf = (before, after) => joinSays([...after].map(([path, data]) => ({ path, say: sayOne(path, before.get(path) ?? null, data) })));

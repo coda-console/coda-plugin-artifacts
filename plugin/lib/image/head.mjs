@@ -64,15 +64,17 @@ function readHeic(bytes) {
   if (!first || !shelf) throw strange();
   const main = first[0] ? first.readUInt32BE(4) : first.readUInt16BE(4), lists = boxes(shelf), all = boxes(of(lists, 'ipco')), table = of(lists, 'ipma');
   const wide = table[0] > 0, long = table[3] & 1;
-  let at = 8, mine = [];
+  let at = 8, mine = [], every = [];
   for (let i = table.readUInt32BE(4); i > 0; i--) {
     const id = wide ? table.readUInt32BE(at) : table.readUInt16BE(at), n = table[at + (wide ? 4 : 2)];
     at += wide ? 5 : 3;
     const list = Array.from({ length: n }, (_, k) => all[(long ? table.readUInt16BE(at + k * 2) & 0x7fff : table[at + k] & 0x7f) - 1]);
     at += n * (long ? 2 : 1);
     if (id === main) mine = list.filter(Boolean);
+    every.push(...list.filter(Boolean));
   }
-  const size = of(mine, 'ispe'), colors = mine.filter(({ kind }) => kind === 'colr').map(({ data }) => data);
+  const size = of(mine, 'ispe'), colored = (list) => list.filter(({ kind }) => kind === 'colr').map(({ data }) => data);
+  const own = colored(mine), colors = own.length ? own : colored(every); // 切成小块存的，色彩可以只写在小块上
   const icc = colors.find((data) => ['prof', 'rICC'].includes(data.toString('latin1', 0, 4)))?.subarray(4) ?? null, codes = colors.find((data) => data.toString('latin1', 0, 4) === 'nclx');
   if (!size) throw strange();
   const quarter = (of(mine, 'irot')?.[0] ?? 0) & 1, [w, h] = [size.readUInt32BE(4), size.readUInt32BE(8)];
@@ -103,14 +105,14 @@ export function headOf(bytes, { platform = process.platform } = {}) {
   return { ...rest, w, h, space: named === 'p3' ? 'p3' : named === 'srgb' ? 'srgb' : 'other', ...(viewOnly ? { viewOnly: { ...viewOnly }, note: undefined } : {}) };
 }
 
-/** 一张图 → 刚打开时的两份文档：{ documents, viewOnly?, note? }。坏的抛 bad_file。 */
+/** 一张图 → 刚打开时的两份文档：{ documents, bits, viewOnly?, note? }，`bits` 是每个通道几位。坏的抛 bad_file。 */
 export function parse(bytes, options) {
-  const { w, h, kind, space, viewOnly, note } = headOf(bytes, options), src = createHash('sha256').update(bytes).digest('hex');
+  const { w, h, kind, space, bits, viewOnly, note } = headOf(bytes, options), src = createHash('sha256').update(bytes).digest('hex');
   const documents = new Map([
     ['canvas', { v: 1, w, h, src, kind, space }],
     ['layers/photo', { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: src }],
   ]);
-  return { documents, ...(viewOnly ? { viewOnly } : {}), ...(note ? { note } : {}) };
+  return { documents, bits, ...(viewOnly ? { viewOnly } : {}), ...(note ? { note } : {}) };
 }
 
 /** 版本记录里有没有这一版不认识的。`entries` 是每一行的 { path, before, after }，没筛过的原文。 */

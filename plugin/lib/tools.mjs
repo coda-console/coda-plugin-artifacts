@@ -1,17 +1,17 @@
 // agent 工具：两个协议的操作和流（清单 contributes.protocols），会话里叫 <命名空间>_<协议短名>_<操作或流>。见 docs/module-api.md 第 11 节。
-// - coda-artifacts/artifact@1（coda-artifacts_artifact_*）：读、写、看由部件拼成的文件（read、write、流 look），现在只有白板：按白板格式，
-//   对别的文件（别的已登记格式，链接指到的真实文件也算）报 not_board，不登记、不载入。批注线程（threads、reply、resolve）和版本（versions、compare、restore）
+// - coda-artifacts/artifact@1（coda-artifacts_artifact_*）：读、写、看由部件拼成的文件（read、write、流 look）：格式有 agent 成员的（formats/index.mjs，白板和图片），
+//   和格式有关的都问它，对别的文件（别的已登记格式，链接指到的真实文件也算）报 not_board，不登记、不载入。批注线程（threads、reply、resolve）和版本（versions、compare、restore）
 //   对任何已登记的格式都能用：和格式有关的部分（版本列表上的摘要、读某一版、两版比较的内容、恢复的文案）由文件的格式适配器给。
 // - coda-artifacts/text@1（文档，coda-artifacts_text_*）：按文字读写 .md、.html（read、write），实现在 text-tools.mjs，这里只接线。
 //   focus 问人正看着哪、选着什么，point 在人的画面上指几处（focus.mjs，全在内存，不碰文件）；和格式有关的由适配器的 focusForAgent、anchorFor 给。
 //   propose 给人一块可调的面板（docs/runtime.md 第 4、5 节），只收有现成算法（适配器的 kit）的格式；compute、start 在模块里只核对、从不执行。
 // - 文件用相对「调用工具的会话」工作目录的路径指定（上传目录里的写绝对路径），经 buffer.open 按和 /open 相同的规则核对、登记、载入；回答里的 file 是同一种叫法（files.mjs 的 nameOf）。
 //   调用的会话取适配层给的 call.session（宿主填的直接调用方，host/interface.mjs 的 host.tools）；没有就拒绝（no_session），不接受参数里自报的会话。
-// - 改白板经缓冲层，记为 agent 和它的会话。每条写都带 ifMatch：没给的按 null（必须不存在）。所以改、删已有文档必须带读到的 hash，
+// - 改这些文件经缓冲层，记为 agent 和它的会话。每条写都带 ifMatch：没给的按 null（必须不存在）。所以改、删已有文档必须带读到的 hash，
 //   agent 盖不掉它没看过的改动；对不上时不写，把现在的版本交回去（written: false、conflicts）。
 // - 写之前另核对整份依据（runtime.mjs）：这个会话读到（read）或写成之后别人改过这个文件，整批不写（written: false、stale: true），
 //   附上从依据到现在的改动告知；连着几次都这样就要它停下来告诉人。读记依据；写带操作编号（operation），重交回答原来的结果。
-// - 图片：交给 agent 的元素内容里（read 的 full、write 冲突的 current、version 的 full、compare 在两版交给 agent 的样子上比），
+// - 白板里的图片（formats/board-agent.mjs）：交给 agent 的元素内容里（read 的 full、write 冲突的 current、version 的 full、compare 在两版交给 agent 的样子上比），
 //   data URL 形式的 src 换成摘要 { mime, bytes, sha256 }（formats/board-elements.mjs），一张图不会撑爆工具结果；
 //   原图经读的流 look 取（会话把应答体写进自己的临时目录，交回路径）。只认图片元素，别的类型多带的 src 不动。
 //   把摘要当 src 写回（这批套到现在的文档上之后是图片元素、src 不是 OA 收的图片）以 invalid 拒绝。
@@ -20,31 +20,31 @@
 //   恢复记为 agent 和它的会话，要带它看到的当前版本（current），白板之后又变过就不恢复（restored: false、conflict）。
 //   软锁：元素的 locked: true 对 write 和 restore 生效（缓冲层的 checkLocks 和 restore）：write 动锁着的元素整批以 locked 拒绝，restore 跳过它们并在回答里列出（skippedLocked）；read 的摘要里锁着的带 locked: true。
 // 工具需要一条记录作对象（target）：activate 时给每个协议登记恰好一条记录（「Artifacts」「文档」），会话调用时省略 target 就是本机这一条。
-import { readdir } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { mergePatch } from './buffer.mjs';
+import { Readable } from 'node:stream';
 import { BufferError } from './errors.mjs';
 import { locateFile, nameOf, reaches, readMeta, registeredFile, rootsOf, workspaceOf } from './files.mjs';
 import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
-import { boardFormat } from './formats/board.mjs';
-import { decodeDataUrl, elementForAgent, elementSummary as summary, isImageSource, isUploadSource, orderedIds, uploadSource } from './formats/board-elements.mjs';
-import { formatFor, formatOf } from './formats/index.mjs';
+import { allFormats, formatFor, formatOf } from './formats/index.mjs';
+import { handFor } from './hands.mjs';
 import { checkVersion, groupVersions, readHistory, shownAt, stateAt, submissionAt, withInputs } from './history.mjs';
 import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
+import { matterFor } from './matter.mjs';
 import { createNotices } from './notice.mjs';
 import { reverted } from './proposal/reach.mjs';
 import { checkProposal } from './proposal/schema.mjs';
 import { readProposal } from './proposal-files.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from './protocols.mjs';
-import { runtimeFor, staleMessage } from './runtime.mjs';
+import { requestOf, runtimeFor, staleMessage } from './runtime.mjs';
 import { createTextTools } from './text-tools.mjs';
 import { oneLine } from './text.mjs';
 
 export { ARTIFACT_KIND, TEXT_KIND };
 
-const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** 一块面板新开批注时最多指着几处。 */
 const MAX_AT = 50;
 // 「想问你」：问的那句最多 200 字，现成答法最多 4 个、每个 20 字。
@@ -54,36 +54,6 @@ const MAX_CHOICE = 20;
 /** propose 回答里链接旁边的话。 */
 const LINK_NOTE = '把 PORT 换成开发服务器的端口，写进给人的回复；页面不在根路径时另加 &to=/路径。人第一次打开要在参数页点「允许」，你不能替人点';
 /** 连着这么多次因为别人在改没写成，就要助手停下来告诉人。 */
-const IMAGE_HINT = '图片的 src 要是图片的 data URL，不能写 read 给的摘要。改位置、大小、裁剪用 update，只给要改的字段，不带 src；换图才在 src 写新图片的 data URL';
-/** 上游上传库的地址（/_blob/…）：这里没有上传库，画出来是裂图。 */
-const UPLOAD_HINT = '这是上传库的地址（/_blob/…），这里没有上传库，画出来是裂图。src 要写内嵌的图片数据：data:image/png;base64,…（也收 JPEG、WebP、SVG）';
-
-/**
- * 写之前拦下把图片摘要当 src 写回的：把这批按顺序套到现在的文档上（set 整个换，update 按 RFC 7396 合并，同缓冲层），
- * 合并后是图片元素的，src 要是 OA 收的图片（isImageSource）。别的类型的元素不查（{"src": null} 清掉多余的 src 照常）。
- * 上传库地址（isUploadSource）OA 也收，但这里画不出来：这一批新带上、或换成这种地址的拒收；文件里本来就是的，挪动、缩放、原样写回照常。
- */
-function checkImageWrites(writes, documents) {
-  const next = new Map();
-  for (const write of writes) {
-    const before = next.has(write.path) ? next.get(write.path) : (documents.get(write.path) ?? null);
-    const after = write.op === 'set' ? write.data : write.op === 'update' ? mergePatch(before, write.patch) : null;
-    next.set(write.path, after);
-    // 现在锁着的元素：这里不判，交给缓冲层按软锁报 locked（锁先于内容校验）。
-    if (documents.get(write.path)?.locked === true) continue;
-    const picture = String(write.path).startsWith('elements/') && isObject(after) && after.type === 'image';
-    if (picture && isUploadSource(after.src) && uploadSource(after.src) !== uploadSource(documents.get(write.path)?.src)) {
-      throw new BufferError('invalid', `${write.path}：${UPLOAD_HINT}`);
-    }
-    if (picture && !isImageSource(after.src)) {
-      if (typeof after.src === 'string' && after.src.startsWith('data:image/')) {
-        throw new BufferError('invalid', `${write.path}：图片 data URL 无效或过大。请使用 PNG、JPEG、WebP 或 SVG，含 Base64 的单元素 JSON 不得超过 ${boardFormat.limits.documentBytes} 字节`);
-      }
-      throw new BufferError('invalid', `${write.path}：${IMAGE_HINT}`);
-    }
-  }
-}
-
 /** 列表上的一条版本（history.mjs 的 groupVersions）给 agent 看的样子：通用的字段加格式适配器的摘要（summary，白板是 elements、meta），不带 changes。 */
 const versionLine = ({ version, from, first, at, actor, session: by, restoredFrom, item, inferred, changes, ...summary }, session) => ({
   version,
@@ -140,9 +110,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   const fileOf = async (input, session, within) => buffer.open({ session, path: input.file, within });
   // 「我在改这儿」的框靠这个知道一轮什么时候结束（focus.mjs）。装不上不耽误工具，框按时限收。
   if (host.can?.('turns')) host.turns((session, turn) => focus.turn(session, turn)).catch((error) => console.warn(`看不到各会话在跑哪一轮：${error.message}`));
-  // read、write、look 只收白板：按给的路径和解开链接后的真实路径认格式，别的格式报 not_board，不登记、不载入，状态不动。
+  // read、write、look 只收由部件拼成的（格式有 agent 成员）：按给的路径和解开链接后的真实路径认格式，别的格式报 not_board，不登记、不载入，状态不动。
   // 拿文档、网页来的另说一句该用哪个（`operation`：text 协议里对应的那个）。
-  const boardFileOf = async (input, session, operation) => buffer.open({ session, path: input.file, only: boardFormat }).catch(async (error) => {
+  const partsFileOf = async (input, session, operation) => buffer.open({ session, path: input.file, only: allFormats().filter((format) => format.agent) }).catch(async (error) => {
     if (error.code !== 'not_board') throw error;
     const textual = (path) => formatFor(path)?.wholeText; // 和 text_read、text_write 收哪些是同一把尺子
     const real = async () => (await locateFile(host, state, { session, path: input.file })).path;
@@ -153,6 +123,9 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   const recordedFile = (input, session) => buffer.recorded({ session, path: input.file });
   const state = host.stateDir;
   const runtime = runtimeFor(buffer, state);
+  const matter = matterFor(state);
+  const handOf = (id, signal) => handFor({ buffer, matter, id, signal });
+  const dataOf = ({ documents }) => new Map(documents.map((doc) => [doc.path, doc.data]));
   const kept = keptFor(buffer, state);
   // 改动告知和锚点提示（notice.mjs）：读取位置存在状态目录里，和视图的路由共用同一份存储（seen.mjs 的 seenFor）。
   const notices = createNotices({ state, buffer, comments, toolName: host.toolName });
@@ -191,28 +164,37 @@ export async function registerTools(host, { buffer, comments, proposals = propos
 
   const linesOf = async (id, groups, session) => (await withInputs(state, id, groups)).map((group) => versionLine(group, session));
 
-  // 白板的读写。
-  const board = {
+  // 写成以后回执里多的（只有图片有）。已经写成了：量不出来不能让它看着像没写。
+  const wroteOf = async (id, agent, writes, session) => {
+    if (!agent.wrote) return {};
+    try {
+      const [snapshot, history] = await Promise.all([buffer.snapshot(id), readHistory(state, id)]);
+      return await agent.wrote({ paths: writes.map(({ path }) => path), documents: dataOf(snapshot), history, session }, handOf(id));
+    } catch (error) {
+      console.warn(`写成了，回执里的框和字没量出来（${id}）：${error.message}`);
+      return {};
+    }
+  };
+
+  // 由部件拼成的文件的读写：哪些能写、写之前核对什么、交给助手什么样子都问格式的 agent 成员（formats/index.mjs）。
+  const parts = {
     async read(input, session) {
-      const meta = await boardFileOf(input, session, 'read');
+      const meta = await partsFileOf(input, session, 'read');
+      const { agent, labels } = formatOf(meta.path);
+      if (input.area !== undefined && !agent.numbers) throw new BufferError('invalid', `area 是数像素用的，${labels.file}没有`);
       // 先用 stat 核对一次文件：监听的通知万一丢了，agent 也不会读到旧内容。读到的版本记为这个会话的依据。
       const { documents, problem, version } = await runtime.snapshot(meta.id, { session });
-      const docs = new Map(documents.map((doc) => [doc.path, doc]));
-      const board = docs.get('board/meta');
-      const ids = orderedIds([...docs.keys()], (path) => docs.get(path)?.data);
-      const element = (id) => docs.get(`elements/${id}`);
-      // ids 的一项是元素 id，或 board/meta（完整的 meta，hash 可直接作写它的 ifMatch）。
-      const full = (id) => {
-        const path = id === 'board/meta' ? id : `elements/${id}`;
-        const doc = docs.get(path);
-        return { id, path, data: elementForAgent(doc?.data ?? null), hash: doc?.sha256 ?? null };
-      };
+      const data = dataOf({ documents });
+      const hand = handOf(meta.id);
+      const [boxes, numbers] = await Promise.all([
+        agent.measure?.(data, hand),
+        // 读到的这一版已经记成依据了：数不出来只在这一项里说，内容照给。
+        input.area && agent.numbers(data, input.area, hand).catch((error) => (error instanceof BufferError ? { error: error.message } : Promise.reject(error))),
+      ]);
       return {
         file: nameOf(meta),
-        title: board?.data.title ?? '',
-        meta: { path: 'board/meta', hash: board?.sha256 ?? null },
-        elements: ids.map((id) => summary(id, element(id).data, element(id).sha256, { showLock: true })),
-        ...(input.ids ? { full: input.ids.map(full) } : {}),
+        ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, boxes }),
+        ...(numbers ? { numbers } : {}),
         ...(problem ? { problem } : {}),
         // 读到的内容是版本 version：有别人自上次告知以来的改动才附告知（notice.mjs），告知到这一版为止。
         ...(await notices.afterCall(meta.id, { session, upTo: version })),
@@ -229,18 +211,20 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         // 受理过的编号是重交：条目后来怎样了都回答原来的结果。
         if (!(input.operation !== undefined && await buffer.operation(known.id, input.operation))) await comments.checkItem(known.id, input.item);
       }
-      const meta = await boardFileOf(input, session, 'write');
-      // 只让 agent 写进文件的文档（read 也只给这些的 hash）；board/inks、board/timer 等只在内存里的不开放。
-      const other = input.writes.find((write) => write.path !== 'board/meta' && !String(write.path).startsWith('elements/'));
-      if (other) throw new BufferError('invalid', `只能写 elements/<id> 和 board/meta：${other.path}`);
+      const meta = await partsFileOf(input, session, 'write');
+      const { agent } = formatOf(meta.path);
+      // 只让 agent 写进文件的文档（read 也只给这些的 hash）；白板的 board/inks、board/timer 等只在内存里的不开放。
+      const other = input.writes.find((write) => !agent.allows(String(write.path)));
+      if (other) throw new BufferError('invalid', `只能写 ${agent.writable}：${other.path}`);
+      const asked = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
+      let writes = asked;
       if (!(input.operation !== undefined && await buffer.operation(meta.id, input.operation))) {
-        const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
-        checkImageWrites(input.writes, new Map(documents.map((doc) => [doc.path, doc.data])));
+        const spot = async (item) => (await comments.thread(meta.id, parseItem(item).thread)).location;
+        writes = await agent.check(asked, dataOf(await buffer.snapshot(meta.id, { checkDisk: true })), { spot });
       }
-      const writes = input.writes.map((write) => ({ ...write, ifMatch: write.ifMatch ?? null }));
       try {
         // 写入和归属到条目（item、推断）在批注存储里做，与格式无关（comments.mjs 的 agentWrite）。
-        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation });
+        const { receipt, item, inferred, notice } = await comments.agentWrite(meta.id, writes, { session, item: input.item, operation: input.operation, request: requestOf({ actor: 'agent', session, writes: asked, item: input.item ?? null }) });
         return {
           written: true,
           seq: receipt.seq,
@@ -249,6 +233,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
           operation: receipt.record.operation,
           ...(item ? { item, ...(inferred ? { inferred: true } : {}) } : {}),
           ...(notice ? { notice } : {}),
+          ...(await wroteOf(meta.id, agent, asked, session)),
           // 写之后：别人自上次告知以来的改动（含写之前核对磁盘时合并进来的外部改动）和锚点提示。
           ...(await notices.afterCall(meta.id, { session, item })),
         };
@@ -270,7 +255,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         return {
           written: false,
           message: '有文档和你读到的不一样（或新建的已经存在），整批没写。conflicts 里是现在的版本，读过再改。',
-          conflicts: error.paths.map(({ path, expected }) => ({ path, expected, hash: docs.get(path)?.sha256 ?? null, current: elementForAgent(docs.get(path)?.data ?? null) })),
+          conflicts: error.paths.map(({ path, expected }) => ({ path, expected, hash: docs.get(path)?.sha256 ?? null, current: agent.shows(docs.get(path)?.data ?? null) })),
           // 被拒绝也附：对不上多半就是因为别人改了，一并说清改了哪些。
           ...(await notices.afterCall(meta.id, { session, item: input.item ?? null, upTo: snapshot.version })),
         };
@@ -536,21 +521,19 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   const handle = (protocol, operations) => Object.entries(operations).map(([name, run]) => host.tools.handle(protocol, name, (input, call) => guarded(call, (session) => run(input, session, call.turn))));
   // 文档的读、写在 text-tools.mjs，这里只接线。
   const text = createTextTools({ host, buffer, comments });
-  const disposables = [...handle(ARTIFACT_KIND, { ...board, ...artifact }), ...handle(TEXT_KIND, text)];
+  const disposables = [...handle(ARTIFACT_KIND, { ...parts, ...artifact }), ...handle(TEXT_KIND, text)];
 
-  // 读的流 look：看样子，存成图片。白板现在只取得到一个图片元素的原图。会话把应答体写进自己的临时目录（tool-results/），交回路径和字节数。
+  // 读的流 look：看样子，存成图片。会话把应答体写进自己的临时目录（tool-results/），交回路径和字节数。
   // 错误在第一个字节之前用 host.toolError 抛（会话看到错误码和说明）；回 4xx 的 Response 会话只看到「HTTP 状态」。
   disposables.push(await host.tools.stream(ARTIFACT_KIND, 'look', (request, call) => guarded(call, async (session) => {
-    const { file, only } = call.input;
-    const meta = await boardFileOf({ file }, session, 'read');
-    if (only === undefined) throw new BufferError('invalid', '白板还画不出来：只能给 only 取一个图片元素的原图');
-    const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
-    const data = documents.find((doc) => doc.path === `elements/${only}`)?.data;
-    if (!data) throw new BufferError('not_found', `没有这个元素：${only}`);
-    if (data.type !== 'image') throw new BufferError('invalid', `白板还画不出来：元素 ${only} 不是图片，只能取图片元素的原图`);
-    const image = decodeDataUrl(data.src);
-    if (!image) throw new BufferError('invalid', `元素 ${only} 的 src 不是内嵌的图片（${oneLine(data.src, 200)}），插件里没有它的原图`);
-    return new Response(image.bytes, { headers: { 'content-type': image.mime, 'content-length': String(image.bytes.length) } });
+    const { file, ...what } = call.input;
+    // 流的入参被平台拼进网址的查询串：数组到这里成了 "1,2,3,4"，清单里所以两种都收。
+    if (typeof what.area === 'string') what.area = what.area.split(',').map(Number);
+    const meta = await partsFileOf({ file }, session, 'read');
+    const documents = dataOf(await buffer.snapshot(meta.id, { checkDisk: true }));
+    const { bytes, path, mime } = await formatOf(meta.path).agent.look(documents, what, handOf(meta.id, request.signal));
+    const size = path ? (await stat(path)).size : bytes.length;
+    return new Response(path ? Readable.toWeb(createReadStream(path)) : bytes, { headers: { 'content-type': mime, 'content-length': String(size) } });
   })));
   await host.tools.records(ARTIFACT_KIND, [{ key: 'artifacts', spec: { name: 'Artifacts' }, status: {} }]);
   await host.tools.records(TEXT_KIND, [{ key: 'texts', spec: { name: '文档' }, status: {} }]);
