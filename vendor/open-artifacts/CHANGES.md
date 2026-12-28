@@ -29,6 +29,9 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/paper/index.ts`、`content.css` | 块多一个 `fence`：围栏的语言、内容、里面第几个字在文档的哪里；会画成图的外面包一层。图和描边的样子。 |
 | `editor-kit/package.json` | 导出 `./paper/figures`。 |
 | `markdown-editor/src/{preview,document,old-view,effect,tune,tuning,preview-marks,main}.ts(x)` | 预览、旧版本、看效果都画图；点一格新开批注、找字、滚到哪、复制都认图上的格子；源码还露着时搜到的、选中的字，图换上以后圈在格子上；接上视图的 `starts` 能力。 |
+| `editor-kit/src/chrome/{facts,mount}.ts`、`markdown-editor/src/{effect,old-view}.ts` | 「点下去自己有事做的」抽成一份名单 `PRESSABLE`：看效果时点「上次没画完」那颗钮不再退回原文，看旧版本时点它不算选中这一段。 |
+| `markdown-editor/src/document.tsx`、`chrome/{editor,tools}.ts` | 「复制」写完剪贴板才说话，成、不成都只说一句；选中的字也先走视图桥。 |
+| `editor-kit/src/clipboard.ts` | `copyWithCommand` 复制完把选着的字放回原处（原来只放回焦点）。 |
 
 ## 2026-12-29：文档卡和整篇文档认同一份标题
 
