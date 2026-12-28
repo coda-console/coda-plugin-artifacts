@@ -92,11 +92,12 @@ test('叫不动：它下一轮会读到', async (t) => {
   assert.equal(desk.line().action, undefined);
 });
 
-test('没听到准话：没听到回音，先记下了，点「再试一次」还是那一封', async (t) => {
-  const desk = await page(t, { answers: (n) => (n <= 3 ? 'gone' : 'ok') });
+test('没听到准话：没听到回音，先记下了，点「再试一次」还是那一封；全部发给助手也这样说', async (t) => {
+  const desk = await page(t, { answers: (n) => (n <= 6 ? 'gone' : 'ok') });
   const { env, one, editor, notices } = desk;
   await editor.sendToAgent(one.id);
-  assert.deepEqual(notices, [{ title: '没有交给助手', description: '没有回音，它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。' }]);
+  await editor.sendAllToAgent();
+  assert.deepEqual(notices, Array(2).fill({ title: '没听到回音', description: '它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。' }));
   await shows(desk, '没听到回音，先记下了');
   assert.equal(desk.line().action, 'retry');
   await editor.sendToAgent(one.id);

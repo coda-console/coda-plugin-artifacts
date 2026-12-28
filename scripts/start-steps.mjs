@@ -165,7 +165,7 @@ export function startSteps(a) {
       equal(counts(), { calls: 1, taken: 0, told: 2 }, '后端不收时应该叫一次、留一次话');
       await a.shot('后端不让');
     }),
-    step('start-silent', '一直没有回音：等着时写「正在交给它…」；同一个编号、一样的字再叫两次，还说不准就停，气泡和左上都写「没听到回音，先记下了」；关掉了左上不再数；点「再试一次」还是那一份', async (file, counts) => {
+    step('start-silent', '一直没有回音：等着时写「正在交给它…」；同一个编号、一样的字再叫两次，还说不准就停，气泡和左上都写「没听到回音，先记下了」，弹的标题是「没听到回音」；关掉了左上不再数；点「再试一次」还是那一份', async (file, counts) => {
       let answer;
       world.answers = () => new Promise((resolve) => { answer = () => resolve('lost'); });
       const id = await say(file, 0, '没回音时说的');
@@ -177,6 +177,8 @@ export function startSteps(a) {
       await line('没听到回音，先记下了', '再试一次');
       await topLeft('没听到回音，先记下了');
       equal(counts(), { calls: 3, taken: 1, told: 0 }, '应该叫三次、不留话');
+      const toast = await a.ev(TOAST);
+      must(toast.startsWith('没听到回音') && toast.includes('它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。') && !toast.includes('没有交给'), '弹的那句不对', toast);
       await a.shot('没有回音');
       await a.artifact('resolve', { file, thread: id });
       await topLeft('');

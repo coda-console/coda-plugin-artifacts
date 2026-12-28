@@ -14,7 +14,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `runtime/src/capabilities.ts`、`editor-kit/src/{agent.ts,collab/comments.ts,collab/talk.ts}`、`whiteboard-editor/src/collab/{ideas.ts,CommentPins.tsx}` | 交给助手以后写什么照这一次的结果：`CommentAgentState` 多一个可选的 `how`，当场叫到了写「交给它了」，只留了话写「它下一轮会读到」；没说的才看 `wakesIdle`。没有线程的请求一律是它下一轮读到。 |
 | `editor-kit/src/collab/{comments.ts,CommentViews.tsx}` | 当场叫到、那条的气泡又开着时，不再弹提示：气泡那一行已经写着「交给它了」。那一行标成 `role="status"`，先空着进来、下一帧再有字，读屏才念；没叫到的、几条一起交的照旧弹。 |
-| `editor-kit/src/collab/{talk.ts,comments.ts,CommentViews.tsx}` | 等着的时候写「正在交给它…」，不摆一颗灰的按钮：`writing` 里的 `send` 改成一条一个（`send:<线程>`），只有正在交的那一条这样写，别的照样能点。 |
+| `editor-kit/src/collab/{talk.ts,comments.ts,CommentViews.tsx}` | 等着的时候写「正在交给它…」，不摆一颗灰的按钮：`writing` 里的 `send` 改成一条一个（`send:<线程>`），只有正在交的那一条这样写，别的照样能点。没交成的提示：宿主的错带 `noEcho` 时标题写「没听到回音」，别的仍是「没有交给…」。 |
 | `editor-kit/src/collab/{CommentViews,TuneBlock}.tsx`、`tune/body.ts` | 现成答法底下那句、面板请重做和还没有面板时那一句，同样照当场叫不叫得到来写。 |
 
 ## 2026-12-28：文档的预览直接画出 Mermaid 图

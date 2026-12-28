@@ -735,6 +735,12 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
   let learning = false;
 
+  /** Coda Artifacts: the host marks a hand-over that was tried and got no word back (`noEcho`): the agent may well have it, so the title does not say it was not handed over. */
+  const notHandedNotice = (error: unknown) => ({
+    title: (error as { noEcho?: boolean } | null)?.noEcho ? '没听到回音' : `没有交给${adapter.agentName?.() || '助手'}`,
+    description: error instanceof Error ? error.message : String(error),
+  });
+
   const prepareSend = (parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>) => {
     const cap = capability;
     if (!cap || !canSendToAgent()) return null;
@@ -753,7 +759,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         }
         return true;
       } catch (error) {
-        if (started === generation) notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
+        if (started === generation) notify(notHandedNotice(error));
         return false;
       }
     };
@@ -1126,7 +1132,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           if (split) notify(split);
           else if (result.sent > 0) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
         } catch (error) {
-          notify({ title: `没有交给${adapter.agentName?.() || '助手'}`, description: error instanceof Error ? error.message : String(error) });
+          notify(notHandedNotice(error));
         }
         return;
       }

@@ -67,8 +67,11 @@ export function deliveryNote(entry, station, { session, label, mark }) {
 const notSentReason = (message) => (message === NO_WORD ? NO_ECHO : /^没送到会话：(.+)$/.exec(message ?? '')?.[1]);
 const NO_ECHO = '没有回音，它可能已经收到了';
 const ARCHIVED = '会话已归档';
-/** 「没有交给助手」底下的一句。归档的换一个会话才交得成；说不准的，再点还是那一封，换会话就是另一封。认不出的回答 null。 */
-const whyNot = (message) => (message === NO_WORD ? `${NO_ECHO}。再试一次不会多出一条；换一个会话再交，两边可能都会做。` : notSentReason(message) === ARCHIVED ? `${archived()}。` : null);
+/** 没交成时提示里的那一句。归档的换一个会话才交得成；说不准的（标题是「没听到回音」），再点还是那一封，换会话就是另一封。认不出的回答 null。 */
+const whyNot = (message) => (message === NO_WORD ? `它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。` : notSentReason(message) === ARCHIVED ? `${archived()}。` : null);
+
+/** 交给助手没成的错误，`words` 是给人看的话。叫了没听到准话的带 `noEcho: true`，编辑器据此换标题：它可能已经收到了，不说没交。 */
+const notHandedOver = (code, words, error) => Object.assign(new ArtifactError(code, words), error.message === NO_WORD ? { noEcho: true } : {});
 
 /** 交出失败时人看的话（模块的原话里有「队列、信、条目」这类内部用词，不直接给人看）。 */
 export function handoutFailure(error) {
@@ -201,7 +204,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     options?.operation,
   ).then((answer) => answer.thread, (error) => {
     const known = whyNot(error.message);
-    return known ? Promise.reject(new ArtifactError('unavailable', known)) : lookAgain(error, UNSURE_SENT);
+    return known ? Promise.reject(notHandedOver('unavailable', known, error)) : lookAgain(error, UNSURE_SENT);
   });
   const capability = {
     async list() {
@@ -255,7 +258,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
           answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit: handLimit });
         } catch (error) {
           fresh().catch(() => {});
-          return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', sending && error.unknown && !error.said ? UNSURE_SENT : handoutFailure(error)));
+          return Promise.reject(notHandedOver(CODES[error.code] ?? 'unavailable', sending && error.unknown && !error.said ? UNSURE_SENT : handoutFailure(error), error));
         }
         // 交出后线程的状态由模块推来的 comments、queue 事件带来；这里先取一遍，让返回的就是交出之后的样子。
         await fresh().catch(() => {});
