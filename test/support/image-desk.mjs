@@ -255,6 +255,7 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
     if (agent && r.int(3) === 0) {
       if (r.int(2)) await arrive(); // 有时候人的那一步还在路上
       await helps();
+      desk.settle(); // 人刚拨的那一下可能还等着算完：没写的不能拿来和写了的比
       await right('助手');
       continue;
     }
