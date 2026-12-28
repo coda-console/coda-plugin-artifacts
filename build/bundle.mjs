@@ -1,6 +1,6 @@
 // 几个编辑器一次打包。scripts/build-editor.mjs 把它抄进工作副本、在那里跑（vite、tailwind 都从那里的 node_modules 取），不单独用。
 // 用法：node bundle.mjs '<JSON>'，{ editors: { <plugin/view/ 下的目录名>: <packages/ 下的包名> }, out: 产物放哪 }。
-// 出来的 out/ 和 plugin/view/ 一个摆法：各编辑器自己的 JS、CSS 在 <目录名>/assets/，几个编辑器都用到的 JS 在 shared/，字体在 fonts/，入口页在 <包名>/index.html；
+// 出来的 out/ 和 plugin/view/ 一个摆法：各编辑器自己的 JS、CSS 在 <目录名>/assets/（用到才取、从它自己包里起头的那几块也在），几个编辑器都用到的 JS 在 shared/，字体在 fonts/，入口页在 <包名>/index.html；
 // Worker 是单文件经典脚本，留在白板自己的 editor/assets/。
 // 另写 bundled.json：packages：进了产物的 node_modules 包（名字 → { dir: 它在哪, into: 进了哪几个目录 }），Vite 注入的虚拟模块（\0vite/*.js，以及 Vite 内置的
 // @rollup/plugin-commonjs 的 \0commonjsHelpers.js，它的许可在 Vite 的 LICENSE.md 里）算在 vite 名下；oa：我们自己的包（packages/ 下的目录名 → 进了哪几个目录）；
@@ -50,6 +50,9 @@ const record = {
   },
 };
 
+/** 用到才取的一块：从哪个编辑器自己的包里起头，就是哪个编辑器的。 */
+const ownerOf = (chunk) => Object.entries(editors).find(([, name]) => chunk.facadeModuleId?.startsWith(join(packages, name, '/')))?.[0];
+
 const onwarn = (warning, warn) => {
   // Base UI 的模块写着 "use client"，在只有客户端的产物里没有意义。
   if (warning.code !== 'MODULE_LEVEL_DIRECTIVE') warn(warning);
@@ -69,7 +72,7 @@ await build({
       input: Object.fromEntries(Object.entries(editors).map(([view, name]) => [view, join(packages, name, 'index.html')])),
       output: {
         entryFileNames: '[name]/assets/index-[hash].js',
-        chunkFileNames: 'shared/[name]-[hash].js',
+        chunkFileNames: (chunk) => (ownerOf(chunk) ? `${ownerOf(chunk)}/assets/[name]-[hash].js` : 'shared/[name]-[hash].js'),
         assetFileNames({ names: [name] }) {
           if (isFont(name)) return 'fonts/[name]-[hash][extname]';
           const view = name.replace(/\.css$/, '');
