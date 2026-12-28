@@ -36,7 +36,9 @@ export function colorOf(tables: ScreenTables | null, space: PredefinedColorSpace
     paint(pixels) {
       for (let at = 0; at < pixels.length; at += 4) {
         if (pixels[at + 3] === 0) continue;
-        const [x, y, z] = [red[pixels[at]!]!, green[pixels[at + 1]!]!, blue[pixels[at + 2]!]!];
+        const x = red[pixels[at]!]!; // 一点一点地走，不在这儿拆数组：慢一倍
+        const y = green[pixels[at + 1]!]!;
+        const z = blue[pixels[at + 2]!]!;
         pixels[at] = number(a * x + b * y + c * z);
         pixels[at + 1] = number(d * x + e * y + f * z);
         pixels[at + 2] = number(g * x + h * y + i * z);
