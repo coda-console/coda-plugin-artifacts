@@ -47,7 +47,7 @@ export function deliveryNote(entry, station, { session, label, mark }) {
   // 回给某个会话的那种：如实说它什么时候读到（知会不叫醒会话）。
   if (mark && entry.result === 'told') {
     const whom = mark.choices ? '提问的会话' : '说这句话的会话';
-    const to = entry.instead ? `${whom}已归档，交给了${elsewhere || '这里的会话'}` : entry.to === mark.session ? `已交给${whom}${elsewhere}` : `交给了${elsewhere || '这里的会话'}`;
+    const to = entry.instead ? `${whom}收不到了，交给了${elsewhere || '这里的会话'}` : entry.to === mark.session ? `已交给${whom}${elsewhere}` : `交给了${elsewhere || '这里的会话'}`;
     return { ok: true, text: `${to}：它不会被叫起来，下一轮开始时读到` };
   }
   if (entry.result === 'told') return { ok: true, text: `已送到${elsewhere}，你在${elsewhere ? '那边' : '聊天里'}说一句话，助手就会读到` };

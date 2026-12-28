@@ -541,6 +541,10 @@ export class ProposalPanel<A extends AdoptionOf> {
   private fading: ReturnType<typeof setTimeout> | undefined;
   /** Which name the pointer is on: the latest. */
   private naming = 0;
+  /** The control whose name the pointer rests on. */
+  private pointed: string | null = null;
+  /** Shows again what was looked at when the window lost the focus ({@link windowLeft}); `null`: nothing to show. */
+  private back: (() => void) | null = null;
   /** Where the controls were before a finger picked something: what differs is shown for a moment once it is drawn. */
   private before: { inputs: ProposalInputs; touched: readonly string[] } | null = null;
   /** Which working out of what is to be said is the latest, and when it starts. */
@@ -581,6 +585,7 @@ export class ProposalPanel<A extends AdoptionOf> {
   /** The panel opened (again): the artifact shows what the controls say. */
   protected start(): void {
     this.deps.book.opened(this, true);
+    globalThis.window?.addEventListener?.('blur', this.windowLeft);
     this.patch({ ready: false });
     if (this.state.dirty && !this.state.hidden) void this.compute();
     else this.opening = this.settleRest().then(() => this.offer());
@@ -805,8 +810,33 @@ export class ProposalPanel<A extends AdoptionOf> {
     this.patch({ hidden: true, ...NO_EFFECT, news: this.missed() ?? news, problem: null });
   }
 
+  /**
+   * The window lost the focus (another app, another tab): as if the pointer had left, since a leave may never come.
+   * Not when the focus went into a frame of this page (a web page being edited). The mouse moving again where it was
+   * brings the look back.
+   */
+  private readonly windowLeft = (): void => {
+    if (typeof document !== 'undefined' && document.hasFocus?.()) return;
+    const { wished, pointed, back } = this;
+    if (!wished && pointed === null) return;
+    this.peek(null, true);
+    this.naming += 1;
+    this.pointed = null;
+    if (this.outlined === 'governed') this.outline(null);
+    this.back = wished ? () => this.peek(wished) : pointed === null ? back : () => this.name(pointed);
+    globalThis.window?.addEventListener?.('pointermove', this.mouseStirred, true);
+  };
+
+  private readonly mouseStirred = (event: Event): void => {
+    if ((event as PointerEvent).pointerType !== 'mouse') return;
+    globalThis.window?.removeEventListener?.('pointermove', this.mouseStirred, true);
+    this.back?.();
+  };
+
   close(): void {
     this.closed = true;
+    globalThis.window?.removeEventListener?.('blur', this.windowLeft);
+    globalThis.window?.removeEventListener?.('pointermove', this.mouseStirred, true);
     this.unwish();
     this.naming += 1;
     this.outline(null);
@@ -959,6 +989,8 @@ export class ProposalPanel<A extends AdoptionOf> {
 
   /** The pointer rests on a control's name: what that control has a say in is outlined. `null`: it left. `tap`: a finger's, for a moment. */
   name(control: string | null, tap = false): void {
+    this.back = null;
+    this.pointed = tap ? null : control;
     clearTimeout(this.leaving);
     const mine = ++this.naming;
     if (control === null) this.leaving = setTimeout(() => mine === this.naming && this.outline(null), LEAVE_MS);
@@ -989,6 +1021,7 @@ export class ProposalPanel<A extends AdoptionOf> {
    * nothing else changes. `null`: it left, and what is picked is drawn again, a moment later unless `now`.
    */
   peek(inputs: ProposalInputs | null, now = false): void {
+    this.back = null;
     clearTimeout(this.leaving);
     if (inputs) {
       this.naming += 1;

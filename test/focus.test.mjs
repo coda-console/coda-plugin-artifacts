@@ -406,6 +406,38 @@ test('亮满时限就收，页面不在眼前、看着旧版本、套着效果�
   assert.deepEqual(focus.list(), []);
 });
 
+test('只给一个会话的：别的会话看不见、收不掉；亮了多久、断开多久都只算这个会话的画面', () => {
+  const { focus, step } = clocked();
+  let n = 0;
+  const say = (view, session, more) => focus.report('f', { view, n: (n += 1), session, visible: true, ...more });
+  const leave = focus.connect('f', 'a');
+  focus.connect('f', 'b');
+  say('a', 's1', { visible: false });
+  say('b', 's2');
+  const point = () => focus.point('f', { session: 's1', only: 's1', say: null, spots: [spot('x')] });
+  assert.deepEqual(point().map((view) => view.session), ['s1']);
+  assert.deepEqual([focus.current('f', 's1').point.over, focus.current('f', 's2').point, focus.unpoint('f', 's2')], [false, null, 'none']);
+  step(500_000); // 露着的是别的会话的画面，这一处没人看见过
+  say('a', 's1');
+  step(29_999);
+  assert.ok(focus.current('f', 's1').point);
+  step(1);
+  assert.equal(focus.current('f', 's1').point, null);
+  point();
+  leave();
+  step(3000);
+  say('b', 's2'); // 别的会话的画面连着、还在报，都不算这边还开着
+  step(1999);
+  assert.ok(focus.current('f', 's1').point);
+  step(1);
+  assert.equal(focus.current('f', 's1').point, null);
+  // 一份文件还是只有一处，后指的顶掉先指的；顶掉的那一处这边从没见过，不用说「本会话」。
+  focus.connect('f', 'a');
+  point();
+  focus.point('f', { session: 's2', only: 's2', say: null, spots: [spot('y')] });
+  assert.deepEqual([focus.current('f', 's1').point, focus.current('f', 's2').point.over], [null, false]);
+});
+
 test('断线快满时来指：断开的时限从新指的那一刻重新算，原样再指一次也是', () => {
   const { focus, step } = clocked();
   focus.connect('f', 'a')();

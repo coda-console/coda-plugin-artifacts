@@ -1461,19 +1461,24 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         written = statKey(staged); // 改名不改 inode 和修改时间
         announced = await this.recordIntent(text, staged); // 在下面那一眼之前记，核对到改名之间不插别的
         // 改名前再看一眼（路径照样核对）：外部先改了就不覆盖，先合并（合并完还有没写回的改动会再排一次写回）。
-        const read = await this.readDisk();
-        const current = read.text;
-        const trusted = this.trusted(read);
-        if (current === null || !trusted || sha256(current) !== this.diskHash) {
+        // 磁盘上同一个文件可能有两份登记、两份缓冲（会话的根一个套着一个，或同一个目录的两种用法），对彼此都是外部：
+        // 这一眼到改名按磁盘上的路径排队，后存的看得到先存的。
+        const changed = await inLine(this.absolute, async () => {
+          const read = await this.readDisk();
+          const trusted = this.trusted(read);
+          if (read.text === null || !trusted || sha256(read.text) !== this.diskHash) return { ...read, trusted };
+          this.seenKey = read.key;
+          await rename(temp, this.absolute);
+          return null;
+        });
+        if (changed) {
           await rm(temp, { force: true }).catch(() => {}); // 清理失败不能挡住后面的恢复和合并
           for (const path of pending) this.dirty.add(path);
           if (announced) await this.cancelIntent();
-          if (!trusted) return this.hold(read.after); // 刚被动过、还没静过：这时合并可能合进半截，先等
-          this.seenKey = read.key;
-          return this.reconcile(current);
+          if (!changed.trusted) return this.hold(changed.after); // 刚被动过、还没静过：这时合并可能合进半截，先等
+          this.seenKey = changed.key;
+          return this.reconcile(changed.text);
         }
-        this.seenKey = read.key;
-        await rename(temp, this.absolute);
       } catch (error) {
         await rm(temp, { force: true }).catch(() => {}); // 清理失败不能盖掉原来的写回错误，也不能跳过下面的恢复和上报
         for (const path of pending) this.dirty.add(path);

@@ -7,7 +7,7 @@
 // `ask(取值, 选项)` 由调用的给：回答这组取值的结果（改动：路径 → 写后的文档），算过的记着，算不出来就抛。
 import { comparedPlaces } from './places.mjs';
 import { defaultInputs, isEnabled, otherValues } from './schema.mjs';
-import { enable, valuesOf } from './tryout.mjs';
+import { allValuesOf, enable, valuesOf } from './tryout.mjs';
 import { equal } from './values.mjs';
 
 /** 让给更新的一次、面板关了、时间到了：整轮不算数，往外抛。别的算不出来只是这一档不能取。 */
@@ -77,11 +77,22 @@ export async function governs(proposal, id, { inputs, rest }, ask) {
   return found;
 }
 
-/** 换成别的取值，结果变不变。有一档算不出来的不敢说不变。 */
+/**
+ * 换成别的取值，结果变不变：true 有一档不一样（找到就够）；false 每一档都试过、都一样；
+ * null 说不准（列不全，或有一档算不出来）。
+ */
 async function works(proposal, id, inputs, rest, ask) {
   const here = await ask(inputs, { quiet: true });
-  for await (const { result, failed } of swings(ask, inputs, id, around(proposal, id, inputs, rest))) if (failed || !equal(result, here)) return true;
-  return false;
+  const quick = around(proposal, id, inputs, rest);
+  const all = allValuesOf(controlOf(proposal, id));
+  let unsure = !all;
+  for (const values of [quick, without(all ?? [], inputs[id], ...quick)]) {
+    for await (const { result, failed } of swings(ask, inputs, id, values)) {
+      if (failed) unsure = true;
+      else if (!equal(result, here)) return true;
+    }
+  }
+  return unsure ? null : false;
 }
 
 /**
@@ -93,7 +104,7 @@ export async function overruled(proposal, { inputs, rest }, ask) {
   const found = {};
   if (moved.length < 2) return found;
   for (const id of moved) {
-    if (!isEnabled(proposal, id, inputs) || (await works(proposal, id, inputs, rest, ask))) continue;
+    if (!isEnabled(proposal, id, inputs) || (await works(proposal, id, inputs, rest, ask)) !== false) continue;
     found[id] = null;
     for (const other of moved) {
       if (other === id) continue;
@@ -106,7 +117,7 @@ export async function overruled(proposal, { inputs, rest }, ask) {
         if (givenUp(error)) throw error;
         continue; // 放回这一个就算不出来：说不准
       }
-      if (!again) continue;
+      if (again !== true) continue;
       found[id] = other;
       break;
     }
@@ -134,10 +145,12 @@ function spread(control, values) {
  * 那一档两个都写的几处里，多半还是两个都起作用的不算：摆成拱形时打头的那一张挪不动，不是谁压着谁。
  * 挑一个的有一档压住就算；连续的要拨离现在以后处处都压住才算：缩放拨到 0 时谁都不起作用，那不是抢。
  * `docs`：改之前的文档；`ask` 的结果是对它的改动；`units`：文字里怎么算一处（见 reach.mjs 的 asSeen）；`expired()` 真了就停，`left` 是没查完的几对。
+ * `values` 只用来粗看；说「怎么拨都动不了」之前 loser 的每一档都试（allValuesOf）。试不全、有算不出来的不进 `found`，在 `unsure` 里。
  */
 export async function contested(proposal, { docs, units, values = valuesOf, ask, expired = () => false }) {
   const defaults = defaultInputs(proposal);
   const found = [];
+  const unsure = [];
   let left = 0;
   const sweep = async (id, base, list) => {
     const got = [];
@@ -168,6 +181,7 @@ export async function contested(proposal, { docs, units, values = valuesOf, ask,
       if (shared([]).length === 0) continue;
       const base = enable(proposal, winner, apart);
       const pressed = []; // [拨到哪一档, 压住的几处]
+      const maybe = []; // 同样，可是 loser 没试全
       let free = 0; // 拨离了现在、loser 照样起作用的档数
       for (const value of without(spread(winner, values), base[winner.id])) {
         const at = { ...base, [winner.id]: value };
@@ -180,16 +194,29 @@ export async function contested(proposal, { docs, units, values = valuesOf, ask,
         };
         let places = still(await sweep(loser.id, at, spread(loser, values)));
         // 只取了几个点的，每一档都试过才算数。
-        if (places.length > 0) places = still(await sweep(loser.id, at, values(loser)));
-        if (places.length > 0) pressed.push([value, places.map(({ keys, was }) => ({ keys, was }))]);
+        let whole = true;
+        if (places.length > 0) {
+          const all = allValuesOf(loser);
+          const got = [];
+          for (const one of all ?? []) {
+            if (expired()) break;
+            got.push(...(await sweep(loser.id, at, [one])));
+          }
+          whole = all !== null && got.length === all.length;
+          // 到点打断、只拿到一个结果的比不出「变不变」：粗看那一遍说的留着。
+          if (whole || got.length > 1) places = still(got);
+        }
+        if (places.length > 0) (whole ? pressed : maybe).push([value, places.map(({ keys, was }) => ({ keys, was }))]);
         else free += 1;
         if (pressed.length > 0 && picks(winner)) break;
         if (free > 0 && !picks(winner)) break;
       }
-      if (pressed.length === 0 || (!picks(winner) && free > 0)) continue;
-      const [[value, places]] = pressed;
-      found.push({ loser, winner, value, places });
+      if (!picks(winner) && free > 0) continue;
+      // 连续的要处处压住才算：有一档没试全就还说不准。
+      const sure = pressed.length > 0 && (picks(winner) || maybe.length === 0);
+      const [first] = sure ? pressed : maybe;
+      if (first) (sure ? found : unsure).push({ loser, winner, value: first[0], places: first[1] });
     }
   }
-  return { found, left };
+  return { found, unsure, left };
 }

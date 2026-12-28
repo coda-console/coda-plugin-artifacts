@@ -27,7 +27,7 @@ import { useNearChrome } from './list-host.ts';
 import { NearCard, type NearSpot } from './NearCard.tsx';
 import { commentMarkdown } from './cds/markdown.tsx';
 import { commentTime } from './cds/time.ts';
-import { openMessageCount, queuedNote, type CommentsController } from './comments.ts';
+import { openMessageCount, queuedNote, type CommentsController, type Draft } from './comments.ts';
 import { CARD_WIDTH, commentListRoom } from './comment-layout.ts';
 import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
@@ -593,6 +593,8 @@ interface Anchored<A> {
   state: AnchorState;
   world: Point;
   beside?: PinPlace['beside'];
+  /** Coda Artifacts: of kept words, the sentence they reply to. */
+  mark?: Draft<A>['mark'];
 }
 
 
@@ -669,7 +671,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
     drafts.forEach((one, n) => {
       if (comments.isWholeAnchor(one.anchor) || (draft !== null && comments.draftIndex([one], draft) === 0)) return;
       const at = place(one.anchor, null);
-      if (at) out.push({ key: `kept:${n}`, thread: null, anchor: one.anchor, state: at.state, world: at.world, beside: at.beside });
+      if (at) out.push({ key: `kept:${n}`, thread: null, anchor: one.anchor, state: at.state, world: at.world, beside: at.beside, mark: one.mark });
     });
     return out;
   }, [available, threads, active, draft, drafts, showResolved, place, revision, comments, placementCamera]);
@@ -819,7 +821,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, highlight, d
             screenTransform={screenTransform}
             label="批注草稿"
             avatar={<Avatar name={comments.viewerName()} size="sm" />}
-            onClick={() => comments.store.getState().setDraft(one.anchor)}
+            onClick={() => comments.store.getState().setDraft(one.anchor, one.mark)}
           />
         ))}
         {lost && chrome ? (
@@ -1090,6 +1092,8 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
   /** 「想问你」的现成答法：人接过话就不能再点，点的那一个看得出来。 */
   const choices = thread.mark?.choices;
   const answer = choices ? thread.messages.find((m) => m.author.kind === 'person') : undefined;
+  /** 处理掉的不收现成答法，要答先重新打开。 */
+  const handled = thread.status !== 'open';
   const openPanel = comments.adapter.openPanel;
   const cards = openPanel ? panelCards.filter((panel) => panel.thread === thread.id) : [];
 
@@ -1130,7 +1134,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
           className="cds-talk-choice"
           data-comment-choice=""
           aria-pressed={answer?.text === choice}
-          disabled={!commenting || answer !== undefined || replying}
+          disabled={!commenting || handled || answer !== undefined || replying}
           onClick={() => {
             follow.start();
             void comments.reply(thread.id, choice, { send: sendable, choice: true });
@@ -1139,7 +1143,7 @@ function ThreadCardBody<A>({ comments, agent, thread, state, maxHeight, onClose 
           {choice}
         </button>
       ))}
-      {answer === undefined && commenting && sendable ? <span className="cds-talk-choices-note">点一个或打字就交给提问的会话，它下一轮开始时读到。</span> : null}
+      {answer === undefined && !handled && commenting && sendable ? <span className="cds-talk-choices-note">点一个或打字就交给提问的会话，它下一轮开始时读到。</span> : null}
     </div>
   ) : null;
 
@@ -1336,7 +1340,7 @@ export function CommentComposer<A>(props: CommentComposerProps<A>): ReactNode {
 }
 
 function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说一句', standing = false }: CommentComposerProps<A>): ReactNode {
-  const text = comments.store((s) => s.drafts[comments.draftIndex(s.drafts, anchor)]?.text ?? '');
+  const text = comments.store((s) => s.drafts[comments.wordsIndex(s, anchor)]?.text ?? '');
   const busy = comments.store((s) => s.writing.includes('new'));
   const recipients = comments.store((s) => s.recipients);
   const asked = comments.store((s) => s.draft !== null && comments.isWholeAnchor(s.draft));
@@ -1345,7 +1349,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
   const mentions = useMentionsSpec(comments, agent, sendable);
   const spot = comments.adapter.serialize(anchor);
   // Coda Artifacts: 这一句回的是画面上助手的话：那句话写在上面，只能交给说它的会话。
-  const mark = comments.store((s) => s.marks[spot]);
+  const mark = comments.store((s) => comments.markOf(s, anchor));
   useLayoutEffect(() => {
     if (!standing) return holdComposer(field.current);
   }, [standing]);
@@ -1355,13 +1359,13 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
     box.focus({ preventScroll: true });
     // 上次写到一半的接着写：光标在最后，不在最前面。
     box.setSelectionRange(box.value.length, box.value.length);
-  }, [spot, standing, asked]);
+  }, [spot, mark?.say, standing, asked]);
   const cancel = (): void => (onCancel ? onCancel() : comments.store.getState().setDraft(null));
   return (
     <CdsComposer
       textareaRef={field}
       context={mark?.say ? `「${mark.say}」` : standing || comments.isWholeAnchor(anchor) ? undefined : comments.labelOf(anchor)}
-      only={mark !== undefined}
+      only={mark !== null}
       placeholder={placeholder}
       label={placeholder === '说一句' ? '批注' : placeholder}
       quiet={standing}
@@ -1373,7 +1377,7 @@ function ComposerBody<A>({ comments, agent, anchor, onCancel, placeholder = '说
       busy={busy}
       onSubmit={(body, how) => {
         if (busy) return;
-        void comments.create(anchor, body, { send: sendable && (how.send || mark !== undefined), to: how.to, ...(standing ? { open: false } : {}) });
+        void comments.create(anchor, body, { send: sendable && (how.send || mark !== null), to: how.to, ...(standing ? { open: false } : {}) });
       }}
       onCancel={cancel}
     />

@@ -6,7 +6,7 @@
  * 锚在编辑器里就是宿主给的一个字符串，空串是整份文档；里面有什么只有宿主的算法知道。
  */
 import { toast } from '@openartifactsai/ui';
-import { createComments, createRestorePoints, localDrafts, MAYBE, saidNote, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
+import { createComments, createRestorePoints, localDrafts, MAYBE, saidNote, sameMark, watchAgentStatus, type CommentsController, type RestorePoints } from '@openartifactsai/editor-kit';
 import type { AgentCapability, CommentsCapability, CommentThread, HistoryCapability, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { MARK, WORDS } from './choices.ts';
@@ -266,9 +266,9 @@ export function createRemarks({ scope, page, tools, text, slice, settled, versio
 
   const light = (): void => {
     const id = openId();
-    const { draft, marks } = store.getState();
+    const { draft, draftMark } = store.getState();
     // Coda Artifacts: 回「我在改这儿」那一句时那一片已经框着，字不再上底色。
-    const framed = draft !== null && marks[draft]?.id.startsWith('w-');
+    const framed = draft !== null && draftMark?.id.startsWith('w-');
     sheet?.light(id && !framed && !layout.getState().aside ? tracker.at(id) : null);
   };
   let bringing = 0;
@@ -310,10 +310,10 @@ export function createRemarks({ scope, page, tools, text, slice, settled, versio
       settled,
       // 换文件时编辑器先停，草稿不算取消。
       draft() {
-        const { draft, drafts } = store.getState();
-        const written = drafts.some((one) => one.anchor === input.anchor);
+        const { draft, draftMark, drafts } = store.getState();
+        const written = drafts.some((one) => one.anchor === input.anchor && sameMark(one.mark, input.mark));
         // 整份的那个框长在列表上，列表收不收都不算收回。
-        if (stopped || draft === input.anchor || (input.anchor === '' && written)) return 'open';
+        if (stopped || (draft === input.anchor && sameMark(draftMark, input.mark)) || (input.anchor === '' && written)) return 'open';
         return written ? 'put away' : 'gone';
       },
       subscribe: (listener) => store.subscribe(listener),
@@ -327,7 +327,7 @@ export function createRemarks({ scope, page, tools, text, slice, settled, versio
   stops.push(store.subscribe((state, before) => {
     // 打字只改草稿里的字，不必重新认位置。
     const moved = state.draft !== before.draft || (state.drafts !== before.drafts && begun(state).join('\n') !== begun(before).join('\n'));
-    const held = state.threads !== before.threads || state.marks !== before.marks || moved;
+    const held = state.threads !== before.threads || state.draftMark !== before.draftMark || moved;
     if (held) hold();
     const [now, was] = [idOf(state), idOf(before)];
     if (now !== was) {

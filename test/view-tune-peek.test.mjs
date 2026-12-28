@@ -5,12 +5,16 @@ import test from 'node:test';
 import { adoptPage, core, useSelection } from './support/adopt-page.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
+import { opening } from './support/real-panel.mjs';
 import { tunePage } from './support/tune-page.mjs';
 import { CANNOT, webPage } from './support/tune-web.mjs';
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-/** 过了「挪到旁边那一项」的那一会儿，也够沙盒跑一次。 */
-const calm = () => new Promise((resolve) => setTimeout(resolve, 250));
+/** 看着的那一下算完、画完了（没在看也算）。 */
+const looked = (panel) => {
+  assert.ok('glancing' in panel, '没有 glancing：拿到的不是面板本身，这么等当场就过');
+  return waitFor(() => !panel.glancing, '看过了');
+};
 
 /* ---- 白板 ---- */
 const note = (x, text) => ({ type: 'note', x, y: 0, w: 160, h: 120, text, color: 'yellow' });
@@ -73,7 +77,7 @@ test('白板：停上去画面先变，移开一字节不差；取值、动过�
     assert.equal(held(page), kept);
     page.panel().peek(null);
     await waitFor(() => JSON.stringify(page.drawn()) === drawn, '回去');
-    await calm();
+    await settled(page);
     assert.deepEqual([held(page), await docs()], [kept, stored]);
   }
 });
@@ -148,8 +152,48 @@ test('白板：从一项挪到旁边那项，中间不弹回去；只认最后�
     panel().peek({ gap });
   }
   await waitFor(() => same(xs(page.drawn()), [0, 180, 360]), '最后停的那一项');
-  await calm();
+  await settled(page);
   assert.deepEqual([xs(page.drawn()), seen], [[0, 180, 360], ['show']]);
+});
+
+test('白板：停在一档上、停在名字上时切出窗口，当作移开；回来鼠标在原处动一下又看得见', async (t) => {
+  const { open, docs } = await adoptPage(t, BOARD);
+  const page = await open();
+  await settled(page);
+  page.move({ paint: 'blue' });
+  await waitFor(() => page.state().ready && page.idle(), '选中的一档画好');
+  const [picked, kept, stored] = [JSON.stringify(page.drawn()), held(page), await docs()];
+  const away = () => window.dispatchEvent(new Event('blur'));
+  const stir = (pointerType) => window.dispatchEvent(Object.assign(new Event('pointermove'), { pointerType }));
+  const looking = () => waitFor(() => same(xs(page.drawn()), [0, 400, 800]), '先看着');
+  const back = () => assert.equal(JSON.stringify(page.drawn()), picked);
+  page.panel().peek({ gap: 'far' });
+  await looking();
+  // 焦点进了这一页里网页那个框：窗口也报失焦，整页其实还有焦点。
+  globalThis.document = { hasFocus: () => true };
+  away();
+  delete globalThis.document;
+  assert.deepEqual(xs(page.drawn()), [0, 400, 800]);
+  away();
+  back();
+  assert.deepEqual([held(page), await docs()], [kept, stored]);
+  stir('touch');
+  back();
+  stir('mouse');
+  await looking();
+  // 回来之前鼠标已经挪开了：不再自己冒出来。
+  away();
+  page.panel().peek(null);
+  stir('mouse');
+  await settled(page);
+  back();
+  // 名字上的描边。
+  page.panel().name('gap');
+  await waitFor(() => page.panel().outlined === 'governed', '描上');
+  away();
+  assert.equal(page.panel().outlined, null);
+  stir('mouse');
+  await waitFor(() => page.panel().outlined === 'governed', '又描上');
 });
 
 test('白板：正在编辑文字时没有先看', async (t) => {
@@ -159,7 +203,7 @@ test('白板：正在编辑文字时没有先看', async (t) => {
   useSelection.setState({ editing: { id: 'a' } });
   t.after(() => useSelection.setState({ editing: null }));
   page.panel().peek({ gap: 'far' });
-  await calm();
+  await looked(page.panel());
   assert.deepEqual([xs(page.drawn()), page.panel().peeking], [[0, 200, 400], false]);
 });
 
@@ -180,7 +224,7 @@ test('白板：随便停、挪、点、移开，最后画着的总是最后点�
       if (kind === 'wait') await new Promise((resolve) => setTimeout(resolve, rand.int(60)));
     }
     page.panel().peek(null);
-    await calm();
+    await waitFor(() => !page.panel().peeking, '移开了');
     await settled(page);
     const spread = { near: 180, mid: 200, far: 400 }[picked.gap];
     assert.deepEqual(xs(page.drawn()), [0, spread, 2 * spread], `种子 ${seed}`);
@@ -260,7 +304,7 @@ const face = (panel) => JSON.stringify([panel.state(), panel.note?.() ?? null]);
 test('网页：先看、移开；停着点采纳写的是选着的；换不了现成画面的那一档什么都不变、不提示', async (t) => {
   const env = await webPage(t, { content: PAGE, panels: [WEB], frame: { patchMs: 30 } });
   const page = await env.open();
-  const panel = page.panel();
+  const [panel, inside] = opening(() => page.panel());
   const before = face(panel);
   panel.peek({ pad: '40' });
   await waitFor(() => page.seen() === padded(40), '先看');
@@ -269,7 +313,7 @@ test('网页：先看、移开；停着点采纳写的是选着的；换不了�
   await waitFor(() => page.seen() === PAGE, '回去');
   const { length } = page.drawn;
   panel.peek({ count: true });
-  await calm();
+  await looked(inside);
   assert.deepEqual([page.seen(), page.drawn.length, face(panel)], [PAGE, length, before], '动了脚本的那一档');
   // 从看得了的挪到看不了的：回到选着的。
   panel.peek({ pad: '40' });
@@ -291,12 +335,12 @@ test('网页：先看、移开；停着点采纳写的是选着的；换不了�
 test('网页：看着旧版本时没有先看', async (t) => {
   const env = await webPage(t, { content: PAGE, panels: [WEB] });
   const page = await env.open();
-  const panel = page.panel();
+  const [panel, inside] = opening(() => page.panel());
   await env.agent('内容', '新内容');
   await waitFor(() => page.seen()?.includes('新内容'), '换新');
   await page.old.look(1);
   await waitFor(() => page.seen() === PAGE, '看第一版');
   panel.peek({ pad: '40' });
-  await calm();
-  assert.equal(page.seen(), PAGE);
+  await looked(inside);
+  assert.deepEqual([page.seen(), inside.peeking], [PAGE, false]);
 });

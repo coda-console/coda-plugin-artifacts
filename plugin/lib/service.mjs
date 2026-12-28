@@ -372,7 +372,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         }
         if (action === 'focus' && ['GET', 'POST'].includes(request.method)) {
           await readMeta(state, id); // 核对编号：别给没有的文件记一份
-          return json(request.method === 'GET' ? focus.current(id) : focus.report(id, await readBody(request)));
+          return json(request.method === 'GET' ? focus.current(id, url.searchParams.get('session')) : focus.report(id, await readBody(request)));
         }
         if (action === 'kept' && ['GET', 'POST'].includes(request.method)) return json(await (request.method === 'GET' ? kept.read(id) : kept.save(id, await readBody(request))));
         if (request.method === 'GET' && action === 'comments') {

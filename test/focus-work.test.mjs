@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createFocus, UNTRACKED_MS } from '../plugin/lib/focus.mjs';
+import { createFocus, UNCONFIRMED_MS, UNTRACKED_MS } from '../plugin/lib/focus.mjs';
 import { failure } from './support/baseline.mjs';
 import { loadLib, startEnv } from './support/env.mjs';
 import { setup, waitFor, workspaceOf } from './support/mock-coda.mjs';
@@ -149,6 +149,50 @@ test('会话一直不在名单里：最后一次写入以后满时限才收', as
   await env.add('s2', 'b1', 0, 200, 'U1'); // 别人写的不续
   env.time.pass(2000);
   assert.equal((await env.work()).length, 0);
+});
+
+test('名单里有这个会话、却一直没说过这一轮：15 秒收；晚两秒说了就跟着它；一直在写不收', async (t) => {
+  const env = await start(t);
+  env.turnIs('s1', null);
+  const circle = (turn) => env.circle('s1', [0, 0, 100, 60], {}, turn);
+  const left = async () => (await env.work()).length;
+  // 名单晚两秒才说这一轮：框还在，之后跟着它收。
+  await circle('T1');
+  env.time.pass(2000);
+  env.turnIs('s1', 'T1');
+  env.time.pass(UNTRACKED_MS * 2);
+  assert.equal(await left(), 1);
+  env.turnIs('s1', null);
+  assert.equal(await left(), 0);
+  // 开始和结束并成了一步：名单从空闲直接到空闲。
+  await circle('T2');
+  env.turnIs('s1', null);
+  env.time.pass(UNCONFIRMED_MS - 100);
+  assert.equal(await left(), 1);
+  env.time.pass(200);
+  assert.equal(await left(), 0);
+  // 那一轮已经完了，这次调用才做完、圈上。
+  env.turnIs('s1', 'T3');
+  env.turnIs('s1', null);
+  await circle('T3');
+  env.time.pass(UNCONFIRMED_MS + 100);
+  assert.equal(await left(), 0);
+  // 助手一直在写：每写一次从那时起算。
+  await circle('T4');
+  for (let i = 0; i < 4; i += 1) {
+    env.time.pass(UNCONFIRMED_MS - 2000);
+    await env.add('s1', `k${i}`, 0, 100 + 100 * i, 'T4');
+  }
+  assert.equal(await left(), 1);
+  env.time.pass(UNCONFIRMED_MS + 100);
+  assert.equal(await left(), 0);
+  // 圈的时候名单里还没有它，后来才出现、没在跑：从出现起照这条算。
+  env.turnIs('s2', undefined);
+  await env.circle('s2', [0, 0, 100, 60], {}, 'U1');
+  env.time.pass(UNCONFIRMED_MS * 4);
+  assert.equal(await left(), 1, '不在名单里的照旧');
+  env.turnIs('s2', null);
+  assert.equal(await left(), 0, '最后一次写入早就超过 15 秒');
 });
 
 test('认得出是哪一轮的不受时限：干多久都在', async (t) => {

@@ -177,7 +177,7 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
   };
   const pull = keepUp({
     link, limit,
-    run: (to) => call(base, undefined, { signal: to }),
+    run: (to) => call(`${base}?session=${encodeURIComponent(session)}`, undefined, { signal: to }),
     landed({ point: now, work: going = [] }) {
       const off = now && cleared.has(now.id);
       untold = off ? now.id : null; // 已经不在了的，不用再说

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { copyFile, mkdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -16,7 +16,7 @@ import { proposalsFor } from '../plugin/lib/proposals.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { ARTIFACT_KIND, BOARD_KIND, registerTools, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { createTuning } from '../plugin/lib/tuning.mjs';
-import { mockCoda, request, SAMPLE, tempDir, workspaceOf } from './support/mock-coda.mjs';
+import { mockCoda, request, SAMPLE, sleep, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 const NOTE = '# 附件\n\n先备份，再发布。\n\n## 二\n\n完。\n';
 const PAGE = '<!doctype html>\n<html><body><p>页</p></body></html>\n';
@@ -78,7 +78,7 @@ test('上传目录里的文件：写绝对路径打开，对外叫绝对路径�
   const file = await put(join(w.up, 'a', 'note.md'), NOTE);
   const { status, body } = await w.view.open(file);
   assert.equal(status, 200, JSON.stringify(body));
-  assert.deepEqual([body.path, body.checkout, body.place, body.project, body.id], [file, w.up, 'uploads', null, fileIdOf(w.up, 'a/note.md')]);
+  assert.deepEqual([body.path, body.checkout, body.place, body.project, body.id], [file, w.up, 'uploads', null, fileIdOf(w.up, 'a/note.md', 'uploads')]);
   const meta = await readMeta(w.state, body.id);
   assert.deepEqual([meta.path, meta.checkout, meta.place, 'seat' in meta], ['a/note.md', w.up, 'uploads', false]);
   // 工作目录里的照旧：相对路径，不带 place。
@@ -185,7 +185,7 @@ test('跨过去的链接照解开后的真实路径算：上传目录里指进�
   const own = (await w.view.open(join(w.up, 'to-ws.md'))).body;
   assert.deepEqual([own.path, own.id], ['own.md', fileIdOf(w.ws, 'own.md')]);
   const att = (await w.view.open('to-up.md')).body;
-  assert.deepEqual([att.path, att.id], [join(w.up, 'att.md'), fileIdOf(w.up, 'att.md')]);
+  assert.deepEqual([att.path, att.id], [join(w.up, 'att.md'), fileIdOf(w.up, 'att.md', 'uploads')]);
 });
 
 test('大小写写得不一样的：解开成磁盘上的写法，还是同一个编号；带着大小写也走不出根', async (t) => {
@@ -195,7 +195,7 @@ test('大小写写得不一样的：解开成磁盘上的写法，还是同一�
   const insensitive = await stat(join(w.up, 'NOTE.MD')).then(() => true, () => false);
   if (!insensitive) return t.skip('这块盘分大小写');
   const { body } = await w.view.open(join(w.up, 'NOTE.md'));
-  assert.deepEqual([body.path, body.id], [join(w.up, 'Note.md'), fileIdOf(w.up, 'Note.md')]);
+  assert.deepEqual([body.path, body.id], [join(w.up, 'Note.md'), fileIdOf(w.up, 'Note.md', 'uploads')]);
   await refused(w, join(w.base, 'UPLOADS', '..', 'SECRET.md'));
 });
 
@@ -305,7 +305,7 @@ test('还在内存里时文件换成指到外面的链接：不往外面写，�
   w.buffer.close().catch(() => {}); // 改动写不回去，关闭以失败结束
 });
 
-test('指给人看：上传目录里的只亮本会话开着的画面，别的会话的不亮、不报', async (t) => {
+test('指给人看：上传目录里的只亮给本会话开着的画面，别的会话的不亮、不报、也收不掉', async (t) => {
   const w = await world(t);
   const file = await put(join(w.up, 'note.md'), NOTE);
   const { id } = (await w.view.open(file)).body;
@@ -316,13 +316,51 @@ test('指给人看：上传目录里的只亮本会话开着的画面，别的�
     await request(handler, 'GET', `/files/${id}/events?view=${view}`, undefined, { signal: controller.signal });
     await request(handler, 'POST', `/files/${id}/focus`, { view, n: 1, session, visible: true, idle: 0, version: 1 });
   };
-  const lit = async () => (await (await request(handler, 'GET', `/files/${id}/focus`)).json()).point;
+  const lit = async (session) => (await (await request(handler, 'GET', `/files/${id}/focus?session=${session}`)).json()).point?.spots.map((one) => one.label) ?? null;
   await show('v1', 's1');
   const theirs = await w.artifact('point', { file, at: '先备份' }, 's2');
-  assert.deepEqual([theirs.shown, theirs.views, await lit()], [false, undefined, null]);
+  assert.deepEqual([theirs.shown, theirs.views, await lit('s1'), await lit('s2')], [false, undefined, null, null]);
   await show('v2', 's2');
   const mine = await w.artifact('point', { file, at: '先备份' }, 's2');
   assert.deepEqual([mine.shown, mine.views], [true, [{ here: true }]]);
+  assert.deepEqual([await lit('s1'), (await lit('s2'))?.length], [null, 1]);
+  assert.deepEqual(await w.artifact('point', { file, at: [] }, 's1'), { file, cleared: false });
+  assert.equal((await lit('s2'))?.length, 1);
+  assert.deepEqual(await w.artifact('point', { file, at: [] }, 's2'), { file, cleared: true });
+  assert.equal(await lit('s2'), null);
+  // 工作目录里的照旧：开着的都亮，写着是谁指的。
+  await put(join(w.ws, 'own.md'), NOTE);
+  w.mock.threads.s2 = w.mock.threads.s1;
+  const own = (await w.view.open('own.md')).body.id;
+  for (const [view, session] of [['v3', 's1'], ['v4', 's2']]) {
+    await request(handler, 'GET', `/files/${own}/events?view=${view}`, undefined, { signal: controller.signal });
+    await request(handler, 'POST', `/files/${own}/focus`, { view, n: 1, session, visible: true, idle: 0, version: 1 });
+  }
+  assert.equal((await w.artifact('point', { file: 'own.md', at: '先备份' }, 's2')).views.length, 2);
+  for (const session of ['s1', 's2']) assert.equal((await (await request(handler, 'GET', `/files/${own}/focus?session=${session}`)).json()).point.session, 's2');
+});
+
+test('「上次打开」只接回同一份：工作目录换成罩着上传目录的、换成上传目录本身，都从首页开始', async (t) => {
+  const w = await world(t);
+  const file = await put(join(w.up, 'd', 'note.md'), NOTE);
+  const { id } = (await w.view.open(file)).body;
+  await w.view.boards('/remember', { session: 's1', id });
+  const last = async () => (await w.view.boards('/last', { session: 's1' })).body.path;
+  assert.equal(await last(), file);
+  // 上传根还在，可是照这个名字打开的已经是工作目录里的那一份登记：批注、版本都不是记下的那些。
+  for (const ws of [w.base, w.up]) {
+    w.mock.threads.s1 = { ...workspaceOf(ws), uploadsPath: w.up };
+    assert.notEqual((await w.view.open(file)).body.id, id);
+    assert.equal(await last(), null);
+  }
+  w.mock.threads.s1 = { ...workspaceOf(w.ws2), uploadsPath: w.up };
+  assert.equal(await last(), file, '换到不相干的工作目录：还是那一份');
+  // 反过来：记下的是工作目录里的，后来那个目录只当上传目录用。
+  w.mock.threads.s1 = workspaceOf(w.up);
+  await w.view.boards('/remember', { session: 's1', id: (await w.view.open(file)).body.id });
+  assert.equal(await last(), 'd/note.md');
+  w.mock.threads.s1 = { ...workspaceOf(w.ws), uploadsPath: w.up };
+  assert.equal(await last(), null);
 });
 
 /** 上传目录里打开着一篇文档。`show(view, session)`：那个会话的一块画面连上、报到；`drawn()`：画面取到的这一份的标记。 */
@@ -337,7 +375,7 @@ async function attached(t) {
     await request(handler, 'GET', `/files/${id}/events?view=${view}`, undefined, { signal: controller.signal });
     await request(handler, 'POST', `/files/${id}/focus`, { view, n: 1, session, visible: true, idle: 0, version: 1 });
   };
-  const drawn = async () => (await request(handler, 'GET', `/files/${id}/focus`)).json();
+  const drawn = async (session = 's1') => (await request(handler, 'GET', `/files/${id}/focus?session=${session}`)).json();
   return { w, file, id, handler, show, drawn };
 }
 
@@ -350,18 +388,41 @@ test('上传目录里的看这儿：回答里的名字原样喂回去，收得�
   assert.equal((await drawn()).point, null);
 });
 
-test('上传目录里的在改这儿：别的会话开着、本会话没开时说没有画面开着，框照记照画；名字原样喂回去收得掉', async (t) => {
+test('上传目录里的在改这儿：别的会话开着、本会话没开时说没有画面开着，框照记、不画给那一个；名字原样喂回去收得掉', async (t) => {
   const { w, file, show, drawn } = await attached(t);
   await show('v1', 's2');
   const unseen = await w.artifact('point', { file, at: '先备份', work: true, say: '在改这句' });
   assert.deepEqual([unseen.file, unseen.framed, unseen.shown], [file, true, false]);
   assert.match(unseen.message, /没有画面开着/);
-  assert.deepEqual((await drawn()).work.map((one) => one.session), ['s1']);
+  assert.deepEqual([(await drawn()).work.map((one) => one.session), (await drawn('s2')).work], [['s1'], []]);
   await show('v2', 's1');
   const seen = await w.artifact('point', { file: unseen.file, at: '先备份', work: true, say: '在改这句' });
   assert.deepEqual([seen.shown, seen.message], [true, undefined]);
   assert.deepEqual(await w.artifact('point', { file: seen.file, at: [], work: true }), { file, cleared: true });
   assert.deepEqual((await drawn()).work ?? [], []);
+});
+
+test('上传目录里的在改这儿：框只画给圈它的那个会话，各收各的；工作目录里的两边都画', async (t) => {
+  const { w, file, handler, show, drawn } = await attached(t);
+  await show('v1', 's1');
+  await show('v2', 's2');
+  const frames = async () => Promise.all(['s1', 's2'].map(async (session) => (await drawn(session)).work.map((one) => one.session)));
+  const circle = (session, more, path = file) => w.artifact('point', { file: path, at: '先备份', work: true, ...more }, session);
+  assert.equal((await circle('s2')).shown, true);
+  assert.deepEqual(await frames(), [[], ['s2']]);
+  assert.equal((await circle('s1')).shown, true);
+  assert.deepEqual(await frames(), [['s1'], ['s2']]);
+  // 同一轮里又圈同一处、换一句话：还是只给自己。
+  await circle('s2', { say: '换一句' });
+  assert.deepEqual(await frames(), [['s1'], ['s2']]);
+  await circle('s1', { at: [] });
+  assert.deepEqual(await frames(), [[], ['s2']]);
+
+  await put(join(w.ws, 'own.md'), NOTE);
+  const own = (await w.view.open('own.md')).body.id;
+  await circle('old', {}, 'own.md'); // 和 s1 同一个工作目录
+  const seen = await Promise.all(['s1', 'old'].map(async (session) => (await (await request(handler, 'GET', `/files/${own}/focus?session=${session}`)).json()).work.map((one) => one.session)));
+  assert.deepEqual(seen, [['old'], ['old']]);
 });
 
 test('上传目录里的想问你：回答里的名字读得到那条、再问不另开；点了答法交给提问的会话，信里写的也是这个名字', async (t) => {
@@ -430,6 +491,75 @@ test('上传目录里的批注只发给打开它的会话；收信的会话照�
   await w.comments.send(id, thread.id, { session: 's1', to: 's2' });
   assert.deepEqual(w.mock.told.map((one) => one.session), ['s2']);
 });
+
+test('同一个目录在这边是工作目录、在那边是上传目录：各登记各的，怎么交替打开都不改对方的叫法，信也不送错', async (t) => {
+  const w = await world(t);
+  const file = await put(join(w.up, 'note.md'), NOTE);
+  await put(join(w.ws, 'note.md'), '# 工作目录里同名的\n');
+  w.mock.threads.own = workspaceOf(w.up);
+  const own = (await w.view.open('note.md', 'own')).body;
+  const att = (await w.view.open(file)).body;
+  assert.notEqual(own.id, att.id);
+  assert.deepEqual([own.path, att.path], ['note.md', file]);
+  const talk = async (id, session) => (await w.comments.create(id, { anchor: '', label: '这里', location: {}, text: '看看', session })).id;
+  const [ours, theirs] = [await talk(own.id, 'own'), await talk(att.id, 's1')];
+  for (const [path, session, id] of [['note.md', 'own', own.id], [file, 's1', att.id], [file, 'own', own.id], [file, 's2', att.id], ['note.md', 'own', own.id]]) {
+    assert.equal((await w.view.open(path, session)).body.id, id, `${session} 打开 ${path}`);
+    assert.deepEqual([(await readMeta(w.state, own.id)).place, (await readMeta(w.state, att.id)).place], [undefined, 'uploads']);
+    // 那边照「note.md」找到的是它自己工作目录里的；这边照绝对路径找到的是这边那一份。
+    await assert.rejects(w.comments.send(own.id, ours, { session: 'own', to: 's1' }), { code: 'invalid' });
+    await assert.rejects(w.comments.send(att.id, theirs, { session: 's1', to: 'own' }), { code: 'invalid' });
+  }
+  assert.equal(w.mock.told.length, 0);
+  await w.comments.send(own.id, ours, { session: 'own', to: 'own' });
+  await w.comments.send(att.id, theirs, { session: 's1', to: 's2' });
+  assert.deepEqual(w.mock.told.map((one) => [one.session, /^文件：(.+)$/m.exec(one.text)[1]]), [['own', 'note.md'], ['s2', file]]);
+  // 各自改一笔：版本列表里叫的是自己那边的名字，「最近」只列一次。
+  for (const [session, words] of [['own', '这边改的。'], ['s1', '那边改的。']]) {
+    await w.text('read', { file }, session);
+    assert.equal((await w.text('write', { file, edits: [{ old: '## 二', new: `${words}\n\n## 二` }] }, session)).written, true);
+    await w.buffer.flush(session === 'own' ? own.id : att.id);
+  }
+  const listed = async (session) => (await w.artifact('versions', {}, session)).files.map((one) => one.file);
+  assert.deepEqual([await listed('own'), await listed('s1')], [['note.md'], [file]]);
+  assert.deepEqual((await w.view.boards('/recent', { session: 'own' })).body.files.map((one) => one.path), ['note.md']);
+  assert.match(await readFile(file, 'utf8'), /这边改的。[^]*那边改的。/);
+});
+
+for (const [what, rootOf] of [['同一个目录的两种用法', (w) => w.up], ['工作目录罩着上传目录', (w) => w.base]]) {
+  test(`同一个文件有两份登记（${what}），两边同时存：后存的先看到先存的，两处改动都在盘上`, async (t) => {
+    const w = await world(t);
+    const file = await put(join(w.up, 'note.md'), NOTE);
+    w.mock.threads.own = workspaceOf(rootOf(w));
+    const name = relative(rootOf(w), file);
+    const [own, att] = [(await w.view.open(name, 'own')).body.id, (await w.view.open(file)).body.id];
+    assert.notEqual(own, att);
+    for (const [path, session, old, words] of [[name, 'own', '先备份，再发布。', '这边改的。'], [file, 's1', '完。', '那边改的。']]) {
+      await w.text('read', { file: path }, session);
+      assert.equal((await w.text('write', { file: path, edits: [{ old, new: words }] }, session)).written, true);
+    }
+    // 头一个要改名的停住，等另一个也走到改名（没排队时两个都已经核对过了）；排着队的到不了，过一会儿就放行。
+    const { rename: real } = fs.promises;
+    const both = Promise.withResolvers();
+    let arrived = 0;
+    fs.promises.rename = async (from, to) => {
+      if (to === file && (arrived += 1) >= 2) both.resolve();
+      if (to === file) await Promise.race([both.promise, sleep(300)]);
+      return real(from, to);
+    };
+    syncBuiltinESMExports();
+    t.after(() => {
+      fs.promises.rename = real;
+      syncBuiltinESMExports();
+    });
+    const saved = async (id) => (await w.buffer.flush(id), (await w.buffer.snapshot(id)).saved);
+    await Promise.all([own, att].map((id) => waitFor(() => saved(id), '存下了')));
+    assert.match(await readFile(file, 'utf8'), /这边改的。[^]*那边改的。/);
+    // 先存的那一份随后也认出后存的，两边一样。
+    const textIn = async (id) => (await w.buffer.snapshot(id, { checkDisk: true })).documents.find((one) => one.path === 'text/body').data.text;
+    assert.deepEqual([await textIn(own), await textIn(att)], Array(2).fill(await readFile(file, 'utf8')));
+  });
+}
 
 test('上传目录里的不参加接着用，也不进找回', async (t) => {
   const w = await world(t);

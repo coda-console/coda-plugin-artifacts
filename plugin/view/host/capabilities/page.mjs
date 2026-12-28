@@ -516,8 +516,12 @@ export function connectPage({
     /** 等看得见的那一个画着 `wanted()`、没有在路上的，拿调整面板问的那一块去问。 */
     async function tuning(wanted, ask) {
       let late = false;
+      let expire;
+      // 问出去以后里层页面一直不答的，到点也算。
+      const overdue = new Promise((done) => { expire = done; });
       const timer = clock.setTimeout(() => {
         late = true;
+        expire(null);
         stir();
       }, TUNE_MS);
       try {
@@ -526,7 +530,7 @@ export function connectPage({
           if (ended || late || off) return null;
           if (one?.say && !back && !one.asked && !one.unsure && one.text === wanted()) {
             const { text } = one;
-            const found = await ask((one.tune ??= tuneAsker({ say: (message) => one.say?.(message) })));
+            const found = await Promise.race([ask((one.tune ??= tuneAsker({ say: (message) => one.say?.(message) }))), overdue]);
             return one === front && one.text === text ? found : null;
           }
           await new Promise((done) => { stirs.push(done); });

@@ -6,14 +6,24 @@ import test from 'node:test';
 import { adoptPage, panel as proposals } from './support/adopt-page.mjs';
 import { editorSource } from './support/editor.mjs';
 import { waitFor } from './support/mock-coda.mjs';
+import { opening } from './support/real-panel.mjs';
 import { tunePage } from './support/tune-page.mjs';
 import { webPage } from './support/tune-web.mjs';
 
 const { useProposals } = proposals;
 const { panelBody } = await editorSource()('editor-kit/src/tune/body');
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/** 停手以后等的那一会儿（PAUSE_MS）过了，也够算完。 */
-const calm = () => wait(600);
+/** 装在面板上，回答「停手以后该说的说完了」的等法：最后那一轮 `consider` 做完了，或者没有画着的、没什么可说。装好以后再拨。 */
+const heeded = (panel) => {
+  for (const field of ['consider', 'pondering', 'shown']) assert.ok(field in panel, `没有 ${field}：拿到的不是面板本身，这么等当场就过`);
+  let done = panel.pondering;
+  const { consider } = panel;
+  panel.consider = async (...given) => {
+    const mine = panel.pondering;
+    await consider.apply(panel, given);
+    done = mine;
+  };
+  return () => waitFor(() => !panel.shown || done === panel.pondering, '该说的说完了');
+};
 
 const GAP = { id: 'gap', kind: 'slider', label: '间距', min: 180, max: 400, step: 20, value: 200 };
 const DENSITY = { id: 'density', kind: 'choice', label: '密度', options: [{ value: 'free', label: '不管' }, { value: 'tight', label: '紧凑' }, { value: 'loose', label: '宽松' }], value: 'free' };
@@ -51,13 +61,14 @@ const onBoard = async (t, given) => {
   const env = await adoptPage(t, given);
   const page = await env.open();
   await waitFor(() => page.idle() && (!given.start || page.state().measured), '歇下来');
-  return { ...env, page, said: () => words(page.panel()), move: async (inputs) => (page.move(inputs), waitFor(() => page.idle() && (page.state().ready || !page.effect() || Object.keys(page.effect()).length === 0), '算完')) };
+  const calm = heeded(page.panel());
+  return { ...env, page, calm, said: () => words(page.panel()), move: async (inputs) => (page.move(inputs), waitFor(() => page.idle() && (page.state().ready || !page.effect() || Object.keys(page.effect()).length === 0), '算完')) };
 };
 const TIGHT = '这会儿不起作用，「紧凑」在管同一处';
 
 test('白板：两个都拨过，被盖掉的那个写着听谁的；放回任一个就没；带 start 的一样', async (t) => {
   for (const start of [undefined, START]) {
-    const { page, said, move } = await onBoard(t, { ...fighting, start });
+    const { page, said, move, calm } = await onBoard(t, { ...fighting, start });
     await move({ gap: 300 });
     await calm();
     assert.deepEqual(said(), {}, '只拨了一个');
@@ -88,7 +99,7 @@ test('白板：两个都拨过，被盖掉的那个写着听谁的；放回任�
 });
 
 test('白板：合起来算的不写；拨到同一个结果上的也不写', async (t) => {
-  const { said, move } = await onBoard(t, adding);
+  const { said, move, calm } = await onBoard(t, adding);
   await move({ gap: 300 });
   await move({ density: 'tight' });
   await calm();
@@ -101,7 +112,7 @@ test('白板：合起来算的不写；拨到同一个结果上的也不写', as
 
 test('白板：采纳过再拨也对', async (t) => {
   for (const start of [undefined, START]) {
-    const { page, said, move } = await onBoard(t, { ...fighting, start });
+    const { page, said, move, calm } = await onBoard(t, { ...fighting, start });
     await move({ paint: true });
     await page.adopt();
     await page.quiet();
@@ -133,12 +144,12 @@ test('白板：找不出是谁压着的只写半句；被 when 关着的不写',
   const gated = await onBoard(t, { ...fighting, controls: [{ ...GAP, when: { id: 'density', is: ['free'] } }, DENSITY, PAINT] });
   await gated.move({ gap: 300 });
   await gated.move({ density: 'tight' });
-  await calm();
+  await gated.calm();
   assert.deepEqual(gated.said(), {});
 });
 
 test('白板：算的时候又拨了，那次的话不作数；先看不打断也不改话', async (t) => {
-  const { page, said, move } = await onBoard(t, fighting);
+  const { page, said, move, calm } = await onBoard(t, fighting);
   await move({ gap: 300 });
   await move({ density: 'tight' });
   // 刚开始算就拨回去。
@@ -164,7 +175,6 @@ test('白板：算的时候又拨了，那次的话不作数；先看不打断�
   // （新的一次还没算好时，旧的那次答了。）
   const moved = move({ density: 'free' });
   gate.resolve();
-  await wait(0);
   await moved;
   await calm();
   stop();
@@ -194,6 +204,8 @@ test('文档：后写的赢，那句对；别人改了文档照样在', async (t
   }` });
   const page = await open();
   const said = () => words({ proposal: page.panel.proposal(), state: page.panel.state(), asides: page.panel.asides() });
+  const [, inside] = opening(() => page.reopen());
+  const calm = heeded(inside);
   page.panel.set({ tone: '热' });
   await waitFor(() => page.panel.state().ready, '拨了');
   page.panel.set({ mode: '正式' });

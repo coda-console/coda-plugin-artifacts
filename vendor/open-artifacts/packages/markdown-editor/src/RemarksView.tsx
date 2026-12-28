@@ -53,7 +53,7 @@ function Mark({ remarks, id, top, maybe }: { remarks: Remarks; id: string; top: 
     // 开着的气泡先收（标记带 `data-ca-keep`，外框不替它收）：和气泡里那张小卡片一样。
     if (panel) return state.setActive(null), panel.open();
     if (thread) state.setActive(open ? null : id);
-    else if (begun !== null && !open) state.setDraft(begun);
+    else if (begun !== null && !open) state.resumeDraft(begun);
   };
   return (
     <button
