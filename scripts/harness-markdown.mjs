@@ -1117,7 +1117,7 @@ async function openNames() {
   const before = net.recents.length;
   await click('.ca-chrome .cc-tl [data-opens="name"]');
   await until('这一次的单子摆出来', async () => net.recents.length > before
-    && (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).join() === net.recents.at(-1).join());
+    && (await each('.ca-chrome [data-layer="name"] .cc-recent', '(node) => node.dataset.path')).join() === net.recents.at(-1).slice(0, 3).join()); // 左上只摆前三个
 }
 /** 跳回入口之后视图的框换了一页。 */
 async function homeAgain() {
