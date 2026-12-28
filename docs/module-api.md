@@ -102,9 +102,11 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 ### `POST /open`
 
-请求：`{ session, path, format? }`。`path` 可以是绝对路径，也可以是相对会话工作目录的路径（上传目录里的文件只能写绝对路径）。`format` 是要打开的格式（`board`、`markdown`、`tune`），**不给就是 `board`**：白板视图不带它，拿到别的格式的路径照旧报 `not_board`。名字不认得报 `invalid`。
+请求：`{ session, path, format?, id? }`。`path` 可以是绝对路径，也可以是相对会话工作目录的路径（上传目录里的文件只能写绝对路径）。`format` 是要打开的格式（`board`、`markdown`、`tune`），**不给就是 `board`**：白板视图不带它，拿到别的格式的路径照旧报 `not_board`。名字不认得报 `invalid`。
 
 回答：`{ id, project, checkout, path, place?, hash }`，与 `meta.json` 相同，只是 `path` 是对外的名字（第 1 节：上传目录里的是绝对路径）；另有 `tucked`：这种格式的外框收着没有；`tuckHint`：「点空白处就回来」还没说过（见下面 `POST /tucked`）。
+
+`id` 是知道要开哪一份时带上的编号（名单里的、换走再换回来的）。名单按编号认、打开按名字找，会话换了工作目录以后同一个名字可能已经是新目录里的另一份：算出来的不是 `id` 那一份就报 `elsewhere`，什么都不登记，也不动「上次打开」。在会话原来的目录里的先报它，不报文件不存在。不带 `id` 的（会话里点的）照名字开。
 
 这个调用会登记并载入文件。同一份文件再打开，回答同一个编号。文件已经在内存里时，先用 stat 核对一次磁盘（监听的通知万一丢了，这里补上；指纹没变不读文件，变了按外部改动合并并记一个版本）。视图启动是 `/open` 再 `/snapshot`，所以第一份快照是核对并合并外部改动之后的内容（内存里没有冲突的改动还在）；`/snapshot` 本身每次请求不核对，连事件流时也核对一次（`connect`，合并出的改动作为 `change` 事件补发）。
 
@@ -263,6 +265,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `invalid` | 400 | | 请求体不是 JSON 对象、写法或路径不合法、文档太大、缺会话或路径；队列操作缺会话、没给线程、点名交出的线程不在队列里、队列是空的；元素不是 OA 认得的形状；agent 把图片摘要当 `src` 写回（第 11 节） |
 | `not_board` | 400 | | 扩展名没有登记，或不是要的那种格式：`/open` 按 `format`，`artifact@1` 的 `read`、`write`、`look` 只收 `.board.json`（拿 `.md`、`.html` 来的，话里指到 `text_read`、`text_write`），`text@1` 只收 `.md`、`.html`、`.htm` |
 | `outside_workspace` | 403 | 是 | 文件（解开链接后）不在会话能打开的根之内（工作目录、上传目录，第 1 节） |
+| `elsewhere` | 409 | | `/open` 带着编号，会话现在照这个名字开到的不是那一份（换了工作目录）；什么都没登记（第 3 节） |
 | `not_found` | 404 | | 文件不存在、文件编号没登记过、地址不对；没有这个批注线程、版本或元素 |
 | `conflict` | 409 | | `ifMatch` 不符，整批没写。`paths: [{ path, expected, actual }]` 列出每个不符的文档，`actual` 是当前哈希（不存在为 null）；把已关闭的线程放进待交队列也报它（没有 `paths`）；接上一份的记录时这当口有变化、接不上也报它，`message` 说明原因（第 17 节） |
 | `missing_document` | 404 | | 不带 `ifMatch` 的 `update` 改的文档已经不在了（别人删了），整批没写。`paths: [{ path }]`。视图转成契约的 `not_found` |
@@ -517,7 +520,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `POST /adopt` | `{ session, path, dry? }` | 普通 `.json` 里是白板时另存一份，见下 |
 | `POST /lost` | `{ session }` | `{ files, total }`：没提交就归档的，见第 19 节 |
 | `POST /back` | `{ session, id, rename? }` | 把其中一份放回来：`{ path }`、`{ taken: true }` 或 `{ expired: true }`，见第 19 节 |
-| `POST /recent` | `{ session, id?, opened? }` | `{ files: [{ path, title }], opened: [{ id, path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 3 个；`title` 和 `/files` 里的一样；不含 `id` 那个、`opened`（名单里的文件编号）里的、已经不在的和打不开的格式。回答的 `opened` 是名单里那几份现在的标题，不在了的不说 |
+| `POST /recent` | `{ session, id?, opened? }` | `{ files: [{ id, path, title }], opened: [{ id, path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 3 个；`title` 和 `/files` 里的一样；不含 `id` 那个、`opened`（名单里的文件编号）里的、已经不在的和打不开的格式。回答的 `opened` 是名单里那几份现在的标题，不在了的不说 |
 | `POST /link` | `{ session, path, from? }` | `{ path, absolute, format }`：页面上点了指向文件的链接。`path` 是页面按出发的文件拼好的路径（带 `..` 的回 `invalid`）：一般相对工作目录；从上传目录里的文件点的是绝对路径，另带 `from`（那份的文件编号），只认它那个上传目录里的。回答里 `path` 是解开链接后那份文件的对外名字（第 1 节），`absolute` 是它的绝对路径，`format` 是打得开它的格式名（写的路径和真实路径都认得且相同才给），打不开为 null。不存在、是文件夹回 `not_found`，解开链接后不在出发的那个目录里回 `outside_workspace`；只读，不登记 |
 | `POST /enter` | `{ session, by, on, opening, asked, page?, alone? }` | `{ page, again, files: [{ id, name, at, spot? }], current }`：刚载入的一页问自己是哪个画面，见下「开着的几份」 |
 | `POST /keep` | `{ session, by, on, opening, asked, page?, n, files: [{ id, at, spot? }], current }` | `{ page }`，这个画面归了别的页是 `{ taken: true }`：这一页现在开着哪几份、眼前是哪一份、各停在哪，整份报 |
@@ -561,7 +564,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 ### 首页和外壳
 
 - 视图收到新的 `context` 后先走同一个离开检查，最后收到的目标作数。能离开时卸载旧编辑器，终止原会话的请求和订阅，按新的会话和路径重新打开。切去别的会话又切回来，规矩和重来一样：`opening` 和文件都没变就回到离开时眼前那一份（在首页就还在首页），变了听这一次带的。相同会话、相同路径的重复通知不触发重挂，除非人又点了一次、而画面上不是这一份：上次没打开成，或者人已经回了首页、换到了别的文件，这时照新的一次打开。是不是又点了一次看宿主给的 `opening`：人每点开一次换一个，别的原因重发时不变；没有它的旧宿主分不出来，只在上次没打开成时再试。没有顶栏：文件叫什么、在哪、出没出事、最近改过的、换文件和去首页由外壳交给界面外框，画在左上的名字上。名字跟随 `board/meta.title` 更新，缺失时仅显示去掉后缀的文件名。
-- **打开**：先问 `/enter`。重来的开记着的那一份；不是重来的开宿主这次带的文件，没带就到首页。要开的直接 `/open`；打不开就显示首页，写明「上次打开的 X 打不开：原因」。原因不是暂时的（不是 `unavailable`、`no_workspace`）就从名单里去掉它。
+- **打开**：先问 `/enter`。重来的开记着的那一份；不是重来的开宿主这次带的文件，没带就到首页。要开的直接 `/open`；打不开就显示首页，写明「上次打开的 X 打不开：原因」。原因不是暂时的（不是 `unavailable`、`no_workspace`、`elsewhere`）就从名单里去掉它。
 - **首页**就是「全部文件」（`view/host/files-page.mjs`，样式在 `files-page.css`，由 `index.html` 挂好；样子见 [design.md](design.md)）：按格式分段的列表、搜索、新建。它只管画和点；怎么进来、怎么打开、后台不回应怎么说在 `view/host/entry.mjs`。先画列表，缩略图一批一批后补，要不到就留着占位。叫什么、一段里用缩略图还是文字行、小图怎么画从格式说明的 `home` 问（`view/host/formats/index.mjs` 文件头）。单独的测试台是 `scripts/harness-files.mjs`。
   - 打字停 150 毫秒就搜，同时只有一次在问，字又变了就按最新的再问。粘贴的路径先去掉两端空白和成对的引号，`file://` 地址取出路径。写明了目录、搜到的里头又没有它（装依赖的目录里的），最上面多一行「打开 <路径>」；在不在工作目录内、解开链接后是不是那种文件由 `/open` 核对，原因照样写出来。
   - 回车打开第一个文件，字还没搜完先等它；新建、另存要人看见了再按，刚搜出来的那一下不算。沙箱没有 `allow-forms`，所以不用 `<form>`。

@@ -146,7 +146,7 @@ test('第二次打开目标失败，回到原文件并保留失败原因', async
   const opened = [];
   let notice;
   const result = await chooseFile({
-    session: 'A', path: 'next.md', switched: true, fallback: 'old.md',
+    session: 'A', path: 'next.md', switched: true, fallback: { path: 'old.md' },
     fallbackNotice: (message) => { notice = message; },
     async open(path) {
       opened.push(path);
@@ -216,7 +216,7 @@ test('人回了首页、换了别的文件，再点一次回到这一份；不�
 test('页面里换走又换回这一份的，再点一次不重新挂；首页里别的文件没打开成，旧宿主重发也不动', () => {
   const { views, send, now } = page(at('/repo/a.md', 1));
   now().at('a.md');
-  now().go({ path: 'b.md', fallback: 'a.md' });
+  now().go({ path: 'b.md', fallback: { path: 'a.md' } });
   now().at(null);
   now().at('a.md');
   send(at('/repo/a.md', 2));

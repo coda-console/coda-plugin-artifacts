@@ -10,6 +10,7 @@ export const ASK_MS = 5000;
 export function createOpened({ screen, ask = call, page = globalThis.document, timers = globalThis }) {
   const titles = new Map(); // 文件编号 → 标题
   const dots = new Map(); // 会话 → 该亮点的几份
+  const away = new Set(); // 模块说会话现在照名字开不到的（换了工作目录、文件没了）
   const listeners = new Set();
   const changed = (session) => {
     for (const listener of [...listeners]) listener(session);
@@ -38,9 +39,15 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
     saw: (session, id) => lit(session, [...dots.get(session) ?? []].filter((one) => one !== id)),
     /** 这一份叫什么：编辑器说的，或模块的 /recent 连名单一起说的 [{ id, title }]。 */
     titled,
-    named(session, list) {
-      if ((list ?? []).map(({ id, title }) => titled(id, title)).some(Boolean)) changed(session);
+    /** `asked`：问的是哪几份；没说到的，会话现在照名字开不到。 */
+    named(session, list, asked = []) {
+      const known = new Set((list ?? []).map((one) => one.id));
+      const moved = list ? asked.filter((id) => away.has(id) === known.has(id)) : [];
+      for (const id of moved) if (!away.delete(id)) away.add(id);
+      if ((list ?? []).map(({ id, title }) => titled(id, title)).some(Boolean) || moved.length > 0) changed(session);
     },
+    /** 名单占着的名字，别处不再列；开不到的不占：同一个名字现在是另一份。 */
+    taken: (session) => screen.files(session).filter((one) => !away.has(one.id)).map((one) => one.name),
     /** 名单，照打开的先后：[{ id, path, name, icon, here?, dot? }]；`here`：眼前那一份的编号。 */
     rows: (session, here = null) => screen.files(session).map(({ id, name: path }) => {
       const kind = formatFor(path);

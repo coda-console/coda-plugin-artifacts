@@ -77,7 +77,7 @@ if (nativeBack) window.coda.on('back', (event) => {
 });
 
 let hung; // 上一次挂的是哪个会话
-bindContexts(window.coda, async ({ session, path, line, home, switched, fallback, via, go, at, onJump, generation, signal, current, setLeave, instead, onAsked, ...clicked }) => {
+bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switched, fallback, via, go, at, onJump, generation, signal, current, setLeave, instead, onAsked, ...clicked }) => {
   const moved = hung !== session; // 当场记：切得快的，这一次可能还没挂好就又被换走
   hung = session;
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
@@ -139,10 +139,10 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
     let remembered;
     const asked = path;
     const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
-      session, path, signal, last, switched, opened, screen, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
+      session, path, id: wanted, signal, last, lastId: back?.id ?? undefined, switched, opened, screen, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
       forget: async () => screen.remove(session, back.id),
-      async open(path) {
+      async open(path, known) {
         trace.format = format = formatFor(path);
         shell.setFormat(format);
         own = editors.of(format);
@@ -159,7 +159,7 @@ bindContexts(window.coda, async ({ session, path, line, home, switched, fallback
           shell.report(event);
         };
         try {
-          meta = await boot.step('open', () => call('files/open', { session, path, format: format.name }, { signal }));
+          meta = await boot.step('open', () => call('files/open', { session, path, format: format.name, ...(known ? { id: known } : {}) }, { signal }));
           signal.throwIfAborted();
           unsent.opened(meta.id, session); // 上次没交上的改动按会话和文件编号找
           const { id } = meta;

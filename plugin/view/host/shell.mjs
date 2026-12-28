@@ -140,22 +140,22 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     switchOrder++;
     if (!target) return switching.cancel();
     act(target.context ? '换会话或文件' : target.home ? '回首页' : `换到 ${target.path}`);
-    if (!target.context && !target.home && target.path === filename) return switching.cancel();
+    if (!target.context && !target.home && (target.id ? target.id === fileId : target.path === filename)) return switching.cancel(); // 会话换过目录的，同一个名字可能是另一份
     reload.cancel();
     switching.to(target);
   };
-  const open = (path) => turnTo({ path }, switchTo);
+  const open = (path, id) => turnTo({ path, id }, switchTo);
   /** 从名单里去掉一份。眼前这份的先换到它后面那份（没有就前面那份，都没有回首页），真换走了才去掉。 */
   const off = (id) => {
     if (id !== fileId) return screen.remove(session, id);
     const next = screen.beside(session, id);
     const drop = () => screen.remove(session, id, next?.id);
-    if (next) turnTo({ path: next.name, drop }, switchTo);
+    if (next) turnTo({ path: next.name, id: next.id, drop }, switchTo);
     else switchTo({ home: true, drop });
   };
   const browse = () => switchTo({ home: true });
   // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）。
-  const follow = (path, fragment) => turnTo({ path, via: { kind: 'follow', from: { path: filename, name: format?.nameOf(filename, title) ?? filename }, fragment } }, switchTo);
+  const follow = (path, fragment) => turnTo({ path, via: { kind: 'follow', from: { path: filename, id: fileId, name: format?.nameOf(filename, title) ?? filename }, fragment } }, switchTo);
   const back = (steps) => {
     const to = trail?.back(steps);
     if (to) switchTo(to);
@@ -183,15 +183,16 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
   let listed = ''; // 问的时候名单里是哪几份
   async function loadRecent() {
     if (!fileId) return;
-    listed = String(opened.ids(session));
+    const ids = opened.ids(session);
+    listed = String(ids);
     const mine = ++asking;
     try {
-      const { files, opened: known } = await call('boards/recent', { session, id: fileId, opened: opened.ids(session) }, { signal });
+      const { files, opened: known } = await call('boards/recent', { session, id: fileId, opened: ids }, { signal });
       if (mine !== asking || signal.aborted) return;
-      opened.named(session, known);
-      recent = files.flatMap(({ path, title }) => {
+      opened.named(session, known, ids);
+      recent = files.flatMap(({ id, path, title }) => {
         const kind = formatFor(path);
-        return kind?.home ? [{ path, name: kind.nameOf(path, title) }] : [];
+        return kind?.home ? [{ id, path, name: kind.nameOf(path, title) }] : [];
       });
       publish();
     } catch {
@@ -259,11 +260,11 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     ask: showLeave,
     unsaved: () => save.unsaved(),
     // 打得开、读得出才换。
-    async check(path, stop) {
+    async check(path, stop, id) {
       const kind = formatFor(path);
       if (!kind) throw said('这种文件打不开');
       const either = AbortSignal.any([stop, signal]);
-      const meta = await call('files/open', { session, path, format: kind.name }, { signal: either });
+      const meta = await call('files/open', { session, path, format: kind.name, ...(id ? { id } : {}) }, { signal: either });
       await call(`files/files/${meta.id}/snapshot`, undefined, { signal: either });
     },
     go(target, loses) {
@@ -271,7 +272,7 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
       const order = switchOrder;
       queueMicrotask(() => {
         if (order !== switchOrder || signal.aborted) return;
-        const back = target.path && filename; // 打不开退回现在这个文件
+        const back = target.path && filename && { path: filename, id: fileId }; // 打不开退回现在这个文件
         // 真要卸下了才放弃：这一下被新的选择取代、还留在原来的文件时，底要在。可能退回来的，底先放一边。
         if (loses) discard(fileId, { aside: Boolean(back) });
         target.drop?.();

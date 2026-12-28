@@ -328,7 +328,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         // 不给 format 只收白板：白板视图不带它，拿到别的格式的路径照旧被拒绝，不会把一份文字装进画布。
         const body = await readBody(request);
         const format = formatNamed(body.format ?? boardFormat.name);
-        const meta = await buffer.open({ session: body.session, path: body.path, only: format });
+        const meta = await buffer.open({ session: body.session, path: body.path, only: format, expected: body.id });
         // 顺便告诉它哪几块收着：编辑器画第一帧就照它摆。读不出当没收着。
         return json({ ...meta, path: nameOf(meta), tucked: await tucked.get(format.name), tuckHint: !(await tucked.hinted()) });
       }

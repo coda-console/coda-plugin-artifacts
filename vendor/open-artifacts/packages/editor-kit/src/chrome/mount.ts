@@ -937,7 +937,7 @@ export const mountChrome: MountChrome = (options) => {
         if (one.here) go.append(iconElement(doc, 'check'));
         go.addEventListener('click', () => {
           apply({ type: 'went', wide: layout.wide });
-          if (!one.here) file.get().open(one.path);
+          if (!one.here) file.get().open(one.path, one.id);
         });
         const off = button(doc, 'cc-b cc-off');
         off.setAttribute('data-id', 'off');
@@ -1006,7 +1006,7 @@ export const mountChrome: MountChrome = (options) => {
         node.append(el(doc, 'span', 'cc-text', one.name), el(doc, 'small', undefined, folder));
         node.addEventListener('click', () => {
           apply({ type: 'went', wide: layout.wide });
-          file.get().open(one.path);
+          file.get().open(one.path, one.id);
         });
         parts.push(node);
       }

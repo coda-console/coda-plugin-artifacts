@@ -204,7 +204,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
     const controller = (job.controller = new AbortController());
     const mine = job;
     opening();
-    Promise.resolve().then(() => check(mine.target.path, controller.signal)).then(() => {
+    Promise.resolve().then(() => check(mine.target.path, controller.signal, mine.target.id)).then(() => {
       if (job !== mine || controller.signal.aborted) return;
       job.checked = true;
       advance();

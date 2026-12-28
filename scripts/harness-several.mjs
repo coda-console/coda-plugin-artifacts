@@ -341,6 +341,45 @@ step('首页：第一段是开着的几份，带个数；搜索也过滤，不�
   assert.deepEqual(await b.errors(), []);
 });
 
+step('同名：会话换了工作目录，点名单里的一份不会开成新目录里的同名文件；留在名单里，换回去又打得开', async (rig, phone) => {
+  await rig.put('甲.md', '# 甲\n\n原目录的甲。\n');
+  await rig.put('乙.md', '# 乙\n\n原目录的乙。\n');
+  const a = await rig.open('甲.md', { phone });
+  await at(a, '甲.md');
+  a.go('乙.md');
+  await at(a, '乙.md');
+  await rig.moveTo('新目录', { '甲.md': '# 甲\n\n新目录的甲。\n' });
+  await layer(a);
+  await a.click(`${LAYER} [data-id="opened"][data-path="甲.md"]`);
+  const said = '它在会话原来的目录里，现在打不开';
+  await until('说清楚', () => a.has('#ca-leave', said));
+  await a.shot(`同名-${phone ? 'ios' : 'mac'}`);
+  await a.click('#ca-leave [data-action="stay"]');
+  assert.equal(await a.path(), '乙.md');
+  assert.deepEqual(await listed(a), ['甲.md', '乙.md ←'], '留在名单里');
+  await layer(a, false);
+  // 首页也一样；新目录里同名的那一份照样列着、打得开
+  await browse(a);
+  await a.click('.ca-files-opens button[data-opened][data-path="甲.md"]');
+  await until('首页上也说', () => a.has('#ca-entry .ca-files-fault', said));
+  assert.deepEqual(await homeRows(a), ['甲.md', '乙.md']);
+  await a.click('.ca-files-body button[data-path="甲.md"]');
+  await at(a, '甲.md');
+  await a.mode('编辑');
+  assert.match(await a.text(), /新目录的甲/);
+  // 眼前是新目录里的「甲」，点原来目录里的「甲」：同一个名字，不当成就是眼前这份
+  await layer(a);
+  assert.deepEqual(await listed(a), ['甲.md', '乙.md', '甲.md ←']);
+  await a.click(`${LAYER} [data-id="opened"][data-path="甲.md"]:not([aria-current])`);
+  await until('还是打不开', () => a.has('#ca-leave', said));
+  await a.click('#ca-leave [data-action="stay"]');
+  await rig.moveTo();
+  await layer(a);
+  await a.click(`${LAYER} [data-id="opened"][data-path="甲.md"]:not([aria-current])`);
+  await until('换回原来的目录就打得开', async () => (await a.text()).includes('原目录的甲'));
+  assert.deepEqual([await rig.disk('甲.md'), await a.errors()], ['# 甲\n\n原目录的甲。\n', []]);
+});
+
 step('去掉：眼前这份有没存上的改动，先问；取消了名单不变，放弃了才去掉', async (rig, phone) => {
   await files(rig);
   const a = await rig.open('乙.board.json', { phone });

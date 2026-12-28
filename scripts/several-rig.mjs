@@ -37,13 +37,14 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   await mkdir(join(root, 'state')); await mkdir(join(root, 'workspace')); await mkdir(SHOTS, { recursive: true });
   const workspace = await realpath(join(root, 'workspace'));
   const SESSION = 'multi-session';
+  let cwd = workspace; // 会话的工作目录，能中途换
   const turns = mockTurns(SESSION);
   const told = [];
   const coda = {
     plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(root, 'state') },
     views: { register: (id, provider) => register(providers, id, provider) },
     serve: async (id, handler) => register(services, id, handler),
-    query: async () => ({ state: 'ready', path: workspace, project: null }),
+    query: async () => ({ state: 'ready', path: cwd, project: null }),
     list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '开了几页的会话', archived: false } }],
     handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
     stream: async () => ({ dispose: () => {} }),
@@ -236,6 +237,14 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
     at: (name) => join(workspace, name),
     put: (name, content) => writeFile(join(workspace, name), content),
     disk: (name) => readFile(join(workspace, name), 'utf8'),
+    /** 会话换到另一个工作目录（没有就建一个），里面放这几个文件；不给 `name` 换回原来的。 */
+    async moveTo(name, files = {}) {
+      if (!name) return void (cwd = workspace);
+      const dir = join(root, name);
+      await mkdir(dir, { recursive: true });
+      for (const [file, content] of Object.entries(files)) await writeFile(join(dir, file), content);
+      cwd = await realpath(dir);
+    },
     /** 助手换几个字。 */
     async agent(name, old, next) {
       for (let tries = 0; tries < 10; tries += 1) {

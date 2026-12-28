@@ -194,7 +194,7 @@ test('换过去第二次打开失败，退回原来的文件：没补完的照�
   });
   await view.ready;
   assert.deepEqual([log.splice(0), shown.size], [['补 对不上的'], 1]);
-  view.go({ path: 'b.md', fallback: 'a.md' });
+  view.go({ path: 'b.md', fallback: { path: 'a.md' } });
   assert.equal(shown.size, 0);
   await view.ready;
   assert.deepEqual(log, ['补 对不上的', '没能换到 b.md：连接断了']);
@@ -267,7 +267,7 @@ async function pageOn(t, unsent, a) {
     page.control = switcher({
       ask: (state) => { page.bar = state; }, unsaved: () => page.unsaved, check: async () => {}, setTimer: () => 0, clearTimer: () => {},
       go(target, loses) {
-        const back = target.path && page.path;
+        const back = target.path && { path: page.path };
         if (loses) unsent.discard(paths[page.path].id, { aside: Boolean(back) });
         view.go(back ? { ...target, fallback: back } : target);
       },

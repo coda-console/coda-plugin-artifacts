@@ -126,7 +126,7 @@ const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : 
  * 在 `container` 里画这一页。调用方给：
  * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
  * - lost()、putBack({ id, rename })：问 /lost、/back，没有就不给；
- * - opened：开着的几份 { rows(), off(id), onChange(run), watch(signal) }，列在搜索框下的头一段；不给就没有；
+ * - opened：开着的几份 { rows(), taken()（下面不再列的路径）, off(id), onChange(run), watch(signal) }，列在搜索框下的头一段；不给就没有；
  * - open(path)：打开一个文件，打不开自己告诉人（可以用回答里的 complain）；diagnose()：打开诊断；
  * - failed(error, retry)：列不出来时调，怎么说由调用方定（可以用回答里的 say）；pathOf(text)：粘贴来的字 → 路径（引号、file://）；
  * - `signal`：中止就不再画；`phone`、`now` 不给就自己看。
@@ -205,7 +205,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       state.busy = false;
     }
   }
-  const openFile = (path) => attempt(() => open(path));
+  const openFile = (path, id) => attempt(() => open(path, id));
 
   // —— 一个文件 ——
   const keyOf = ({ path, modifiedAt }) => `${modifiedAt} ${path}`;
@@ -263,7 +263,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const query = input.value;
     const go = el('button', { class: 'ca-files-row', title: path, data: { path, opened: id } }, el('span', { class: 'ca-files-small ca-files-icon' }, drawing(art, 24)),
       el('span', { class: 'ca-files-two' }, el('span', { class: 'ca-files-called' }, marked('span', 'ca-files-name', name, query), dot && el('i', { class: 'ca-files-dot', role: 'img', 'aria-label': '有更新' })), el('span', { class: 'ca-files-sub' }, marked('span', 'ca-files-where', path, query))));
-    go.addEventListener('click', () => openFile(path));
+    go.addEventListener('click', () => openFile(path, id));
     const off = el('button', { class: 'ca-files-off', title: '从名单里去掉', 'aria-label': `从名单里去掉「${name}」`, data: { off: id } }, icon('close'));
     off.addEventListener('click', () => opened.off(id));
     return el('div', { class: 'ca-files-open' }, go, off);
@@ -420,7 +420,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const empty = state.groups.length === 0 && !state.notes.truncated && !state.notes.skipped && !opened?.rows().length;
     root.classList.toggle('ca-files-empty', empty);
     if (empty) return drawEmpty();
-    const { kinds, shown, recent, sections, aside } = layoutOf(state.groups, { shown: state.shown, wide: wide(), formats, opened: (opened?.rows() ?? []).map((one) => one.path) });
+    const { kinds, shown, recent, sections, aside } = layoutOf(state.groups, { shown: state.shown, wide: wide(), formats, opened: opened?.taken() ?? [] });
     state.shown = shown?.name ?? null;
     drawTabs(kinds, shown);
     const listOf = (format, files) => (format.home.look === 'cards' ? [el('div', { class: 'ca-files-grid' }, ...files.map(card))] : files.map((file) => row(file)));
@@ -498,8 +498,9 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
 
   async function drawFound(query, answer, asked) {
     const special = await strange(query);
-    const listed = openedNow().map((one) => one.path);
-    const files = many(answer.files).filter((file) => !listed.includes(file.path)); // 开着的几份在上面列着
+    const listed = openedNow();
+    const shown = opened ? opened.taken().filter((path) => listed.some((one) => one.path === path)) : [];
+    const files = many(answer.files).filter((file) => !shown.includes(file.path)); // 开着的几份在上面列着
     const exact = answer.exact ? [opening(answer.exact)] : []; // 打的正好是一个在的、没搜到的文件：模块说的，这里不猜
     const rest = files.length > 0 || listed.length > 0 || exact.length > 0 || special.settled ? [] : [el('p', { class: 'ca-files-no', text: `没有找到「${query}」` }), ...await offers(query)];
     await settled();
@@ -740,7 +741,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   if (opened) {
     let ids = null; // 名单换了，「最近」里跟着增减；只是亮点、标题来了不重画下面
     const changed = () => {
-      const now = String(opened.rows().map((one) => one.id));
+      const now = JSON.stringify([opened.rows().map((one) => one.id), opened.taken()]);
       drawOpened();
       if (ids !== null && now !== ids && !input.value.trim()) draw();
       ids = now;
