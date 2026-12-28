@@ -165,7 +165,7 @@ test('「全部文件」、最近改过的里有网页；白板的工具不收�
   await writeFile(join(env.workspace, 'a.md'), '# 一\n');
   assert.deepEqual((await listFiles(env.workspace)).files.map((one) => one.path), ['a.md', 'board.board.json', NAME]);
   assert.deepEqual((await recentFiles(env.state, await realpath(env.workspace))).map((one) => one.path), [NAME]);
-  await assert.rejects(env.mock.invoke(ARTIFACT_KIND, 'read', { file: NAME }, 's1'), { code: 'not_board', message: '文档和网页用 text_read' });
+  await assert.rejects(env.mock.invoke(ARTIFACT_KIND, 'read', { file: NAME }, 's1'), { code: 'not_board', message: '文档和网页用 coda-artifacts_text_read' });
   await assert.rejects(env.mock.invoke(TEXT_KIND, 'read', { file: 'a.txt' }, 's1'), (error) => error.code === 'not_board' && /只能打开 \.md、\.html、\.htm 文件/.test(error.message));
   assert.equal(await readFile(env.file, 'utf8'), PAGE);
 });

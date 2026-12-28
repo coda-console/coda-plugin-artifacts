@@ -45,3 +45,14 @@ test('两个协议向会话开放的 14 个工具都有中文用法，并说明�
   assert.match(tools.text_read.description, /行号和制表符不是原文/);
   assert.match(tools.text_write.description, /先把整份读过一遍.*old.*恰好出现一次.*content.*hash.*stale.*读全/);
 });
+
+test('清单里每个数组参数都写了 items：少了它有的模型拒收整组工具，会话第一句就失败', () => {
+  const bare = [];
+  const walk = (value, path) => {
+    if (value === null || typeof value !== 'object') return;
+    if (value.type === 'array' && !value.items) bare.push(path);
+    for (const [key, one] of Object.entries(value)) walk(one, `${path}/${key}`);
+  };
+  walk(manifest, '');
+  assert.deepEqual(bare, []);
+});

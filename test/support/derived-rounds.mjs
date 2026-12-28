@@ -24,7 +24,8 @@ const plain = (value) => JSON.parse(JSON.stringify(value));
 const readable = (bytes) => bytes.toString().startsWith('PIC\n') && bytes.toString().endsWith('\nEND');
 const same = (documents, want) => isDeepStrictEqual(plain(Object.fromEntries(documents)), want);
 
-export async function round(seed, { steps = 24 } = {}) {
+/** `tearMs`：记录写一半就停的那一刀，从开始到真停下隔多久。 */
+export async function round(seed, { steps = 24, tearMs = 0 } = {}) {
   const { int, pick, next } = random(seed);
   const chance = (p) => next() < p;
   const rough = seed % 2 === 0; // 双数的种子才有读不了的图、坏掉的记录：每一轮都有的话，别的先后就撞得少了
@@ -32,6 +33,7 @@ export async function round(seed, { steps = 24 } = {}) {
   const { desk, file, id } = env;
   const seenLog = journal(env.log, file);
   const faults = seenLog.state;
+  faults.tearMs = tearMs;
   // 真落盘在这里只是慢：试不出掉电。失败和停掉照样拦得到。
   const opened = fsp.open;
   fsp.open = async (path, flags, ...rest) => {
@@ -66,7 +68,8 @@ export async function round(seed, { steps = 24 } = {}) {
   const products = []; // 磁盘上出现过的字节
   let spoiled = null;
   let serial = 0;
-  const options = { derived: { landMs: 3, closeMs: 1000, retryMs: [600_000] } };
+  // 关的时候一直等到手上那一次收完：真的进程没了就是没了，这里旧的和新的同在一个进程里，等不完就开新的，两个会一起算、一起写。
+  const options = { derived: { landMs: 3, closeMs: 600_000, retryMs: [600_000] } };
 
   // 一次追加的几行缺了一行，整次不算。
   const lines = async () => {
@@ -115,6 +118,7 @@ export async function round(seed, { steps = 24 } = {}) {
     faults.at = null;
     desk.go();
     await env.buffer.close().catch(() => {});
+    await faults.tearing; // 晚到的那一刀不许落在新开的那个身上
     waiting.clear();
     if (chance(0.3)) await put(someBytes());
     Object.assign(faults, { dead: false, fail: null, tear: null });
@@ -295,6 +299,7 @@ export async function round(seed, { steps = 24 } = {}) {
 
     // 停手、不再出错。
     Object.assign(faults, { at: null, tear: null, fail: null });
+    await faults.tearing; // 正写到一半的那一下落了，才知道进程停没停
     desk.fail(0);
     desk.go();
     if (spoiled) await rename(`${spoiled}.away`, spoiled);
@@ -344,6 +349,7 @@ export async function round(seed, { steps = 24 } = {}) {
     }
     await honest();
     if (wrong) throw wrong;
+    assert.equal(faults.dead, false, '台子的毛病：进程停了没重开就在核对');
     const snapshot = await env.buffer.snapshot(id);
     assert.equal(snapshot.problem, null, '停手以后还有毛病');
     const history = await env.history();
