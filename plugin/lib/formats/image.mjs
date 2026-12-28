@@ -8,6 +8,7 @@ import { filled, problemOfWritten } from '../image/fill.mjs';
 import { MOST, megabytesOf, newer, parse } from '../image/head.mjs';
 import { heldBy, itemsOf, joinSays, putItem, sayOf, sayOne } from '../image/items.mjs';
 import { serveOn } from '../image/serve.mjs';
+import { IMAGE_ASKS, createAsks } from '../oa/asks.mjs';
 import { imageKit } from '../proposal/kits/image.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { imageAgentOn } from './image-agent.mjs';
@@ -147,6 +148,8 @@ export function imageFormatOn(desk) {
     panelGuide: '写法见技能 image 的 references/tweak-panel.md',
     proposalHint: (toolName) => `人说不准数值、想自己调时，可以用 ${toolName(ARTIFACT_KIND, 'propose')} 给一块能调的面板：只能调已有的层，没有就先加一层（写法见技能 image 的 references/tweak-panel.md）。`,
     agent: imageAgentOn(serve),
+    asks: createAsks(IMAGE_ASKS),
+    skill: 'image',
 
     // ---- 请后台算的 ----
     made: serve.made,

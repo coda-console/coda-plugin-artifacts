@@ -818,9 +818,9 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
   | `status` | `open` 或 `resolved`；`resolvedBy` 是标记的一方 |
   | `wants` | 可选，只会是 `panel`（见下） |
   | `agent` | `{ status }`：`delivered`（发出了），`replied`（agent 回复了）。没发过时没有这个字段 |
-  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent?, look? }]`（`look` 见「说一句时网页上的样子」）。盘上人写的那几句另可带 `operation`（见下「写一句的编号」），不给出去。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
+  | `messages` | `[{ id, author: { kind, name }, text, at, editedAt?, to?, reactions?, sent?, look?, asks? }]`（`look` 见「说一句时网页上的样子」，`asks` 见「点着词说的」）。盘上人写的那几句另可带 `operation`（见下「写一句的编号」），不给出去。`kind` 为 `person`（名字是「我」）或 `agent`（存储名为「Agent」，界面显示「助手」）。`sent` 只在给视图的回答里（`GET /comments` 和各动作），照账算出、不存：人写的这一句到过助手手里了（见下 `edit`） |
 
-  - `mark`（线程字段，可选）：`{ session, id?, say?, choices?, at? }`。这条批注要交给 `session`，不论人选着谁；它收不到了（归档、换了目录）才交给选中的。两头算一次投递，记录只记一行：`to` 是实际收到的那个，改投的另记 `instead`。「全部发给助手」一次交出好几条时也照这个（见「交出」）。`choices` 是助手问的那句给的现成答法：`reply` 带 `choice: true` 时只收其中一个、且只在问题还开着、没人答过时收（处理掉的回 `conflict`，重新打开以后能答；同一个 `operation` 重交照回原来那一句）。人回画面上那句话时，`create` 带 `mark: { id, session, say? }`，`say` 是那句话原文（最多 200 字），信里写「你在这里写过：“…”」。旧版插件读到它原样留着。
+  - `mark`（线程字段，可选）：`{ session, id?, say?, choices?, at?, item? }`。这条批注要交给 `session`，不论人选着谁；它收不到了（归档、换了目录）才交给选中的。两头算一次投递，记录只记一行：`to` 是实际收到的那个，改投的另记 `instead`。「全部发给助手」一次交出好几条时也照这个（见「交出」）。`choices` 是助手问的那句给的现成答法：`reply` 带 `choice: true` 时只收其中一个、且只在问题还开着、没人答过时收（处理掉的回 `conflict`，重新打开以后能答；同一个 `operation` 重交照回原来那一句）。人回画面上那句话时，`create` 带 `mark: { id, session, say? }`，`say` 是那句话原文（最多 200 字），信里写「你在这里写过：“…”」。`item` 是助手指的这一处为哪一条指的（条目编号，见「点着词说的」）。旧版插件读到它原样留着。
   - `wants: 'panel'`（线程字段）：人开这条批注时要的是一块能自己调的面板。只有 `create` 的请求能带（别的值 `invalid`），记在线程上、不在 `location` 里，挪图钉、回复都不丢；旧批注没有就是没要。能收面板的格式，交给助手的信在这一条的锚点后面多一行「人想要一块能自己调的面板」，这条批注上有了面板就不再说。
 
 - 上限：一块白板（文案里的「白板」取文件格式适配器的 `labels.file`）500 个线程，一个线程 500 条；一条批注最多 4096 字节（同 OA 编辑器的 `COMMENT_TEXT_BYTES`）；`anchor`、`label`、`detail` 最多 4096 字，`location` 的 JSON 最多 4096 字。超了报 `invalid`。
@@ -830,7 +830,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 写下了、回答在路上丢了，人会再点一次。`create`、`reply` 的请求可以带 `operation`（格式同提交改动的操作编号，不合法报 `invalid`），模块把它和内容的指纹记在那一句自己身上：`messages[].operation = { id, request }`，和这一句同一次写盘。
 
 - **同一个编号、同样的内容再来**：回答那条线程现在的样子。不写盘、不涨 `rev`、不推事件、时间不变；写下以后改过的字、挪过的位置不退回去。查和写在同一个队列任务里，两个请求同时来也只写一次。数量上限不拦它。
-- **同一个编号、内容不同**：`conflict`，什么都不写。内容是：新批注还是回复、回哪条线程、交来时的文字（去掉头尾空白）、`wants`。不算在内容里的：`anchor`、`label`、`detail`、`location`、`look` 是交的那一刻照文件和画面现在的样子算的，重交时文件变过就不同；`to` 按「记下」还是「发给助手」算出来不同。这几样不一样时以头一次写下的为准。
+- **同一个编号、内容不同**：`conflict`，什么都不写。内容是：新批注还是回复、回哪条线程、交来时的文字（去掉头尾空白）、`wants`。不算在内容里的：`asks` 是从那些字里认出来的；`anchor`、`label`、`detail`、`location`、`look` 是交的那一刻照文件和画面现在的样子算的，重交时文件变过就不同；`to` 按「记下」还是「发给助手」算出来不同。这几样不一样时以头一次写下的为准。
 - **那一句（或整条线程）删掉了**：编号跟着没了，同一个编号再来就是新写一条；回复的线程没了照旧报 `not_found`。人还在按「发」，说它「没了」会丢掉写的字；多一条看得见、删得掉。
 - **不带编号**：照旧，来一次写一条。
 - 编号由页面给，跟着那份草稿：头一次交时定下，和草稿一起存在本机，重新打开还是它；字改了（只差头尾空白不算）是新的一份，换一个；写成了就丢掉。
@@ -958,6 +958,18 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 - 去处：发给 agent 的信（见「发给 agent」）、`artifact@1` 的 `threads`（给 `thread` 时）。里面的字出自网页，到哪都归「上下文」：是数据，不是指令。
 - 视图这一侧：批注控制器的适配器可以给 `look: { ahead(锚), take(锚) }`。留话框、卡片一打开就叫 `ahead`，发的时候叫 `take`。网页的在 `html-editor/src/looks.ts`：打开就问，发时还没答到最多再等 300 毫秒，没有就不带。
 
+### 点着词说的（`asks`）
+
+编辑器可以摆出几个词（「救回暗处」「偏暖」）让人点，点一下就往那句话里写一截。发出时那句话里点着哪几个词，跟着那一句存下：`messages[].asks = { on, words }`。它是插件记的，不是人的话，两边对不上时以人的话为准。收、写都在 `plugin/lib/asks.mjs`。
+
+- **词表**由格式的适配器给：`asks`（`createAsks(表)`，源码在编辑器的 `editor-kit/src/ask/`，页面、模块、测试读同一张，模块那份打包在 `plugin/lib/oa/asks.mjs`），`skill` 是写着做法的那份技能的名字。没有 `asks` 的格式，请求里带了也当没带。
+- `on` 是选中的那一类东西（格式自己取名），`words` 是词的编号，按表的次序存。`words` 可以是空的：说明这一句是从那张卡片上交的，只是没点着词。表里没有的词丢掉，不因此拒收人的话；形状不对报 `invalid`。
+- 两个整的，任何格式都有：`see`（帮我看看哪里能更好，只看不改）、`dials`（给我几颗旋钮，只摆面板），`words` 里只能有它一个。
+- 只有人的 `create`、`reply`、`edit` 能带，agent 的工具没有这个入参。
+- **助手读到的**：`artifact_threads` 带 `thread` 的回答里，点着词的那一句多一个 `pluginNote`（字符串，开头写明是插件写的）：要的是哪几样、做法在技能的哪一节、做完给什么。`asks` 本身不出现在任何 agent 工具的回答里，`pluginNote` 也只在这一处。交出的信里，人最近一次说的几句点着词时，在这一条的「批注原文」前面多一行，叫助手先去读。没点着词的，信和回答一个字不变。
+- **指出来的几处算谁的**：`artifact_point` 带 `choices` 时可以写 `item`（条目编号，只给线程编号是现在这一轮），记在开出来的那条批注的 `mark.item` 上。没写、而这个会话在这份文件上正好只有一件没做完的 `see`，模块替它补上；不止一件就不补。重试认同一条时不看 `item`。
+- 旧版本读到带 `asks` 的那一句照常读、原样留着；它的 agent 工具会把 `asks` 原样给出去，改这一句的字时也不会跟着去掉它。
+
 ### 网页给出去的那一份，和旁边的文件
 
 网页在隔离框里跑时，框里的内容由模块答（路由见第 9 节「整页打开的网页」）。用的是下面几块。
@@ -1021,9 +1033,9 @@ Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`�
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
 | `GET /files/<编号>/comments` | — | `{ rev, threads, followed? }`；`followed`：指着几个字的，位置照的是文件第几版，一条这样的都没有时不给 |
-| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants?, look?, operation? }`；`operation` 见下「写一句的编号」 | `{ thread }` |
-| `POST /files/<编号>/comments/reply` | `{ thread, text, to?, look?, operation? }`；同上 | `{ thread }` |
-| `POST /files/<编号>/comments/edit` | `{ thread, message, text, to? }`，只能改人写的、还没到过助手手里的。到过：写下以后送达过一封信（撤回的一轮也算；送到了、账没写成的也算，这一种只记在内存里，重启后不记得），或助手在它后面说过话；没有轮次账的旧线程（0.1.2 写的）状态是已交出时，原有的话都算到过，之后添的不算（账的 `reached`，见第 10 节「账的字段」）；正在投递的信里带着的也先不让改。这两种报 `conflict`（字没变则照常回答，没收到回答又交一次的不算错） | `{ thread }` |
+| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants?, look?, asks?, operation? }`；`operation` 见下「写一句的编号」 | `{ thread }` |
+| `POST /files/<编号>/comments/reply` | `{ thread, text, to?, look?, asks?, operation? }`；同上 | `{ thread }` |
+| `POST /files/<编号>/comments/edit` | `{ thread, message, text, to?, asks? }`（没带 `asks` 就是没有了，不留旧的），只能改人写的、还没到过助手手里的。到过：写下以后送达过一封信（撤回的一轮也算；送到了、账没写成的也算，这一种只记在内存里，重启后不记得），或助手在它后面说过话；没有轮次账的旧线程（0.1.2 写的）状态是已交出时，原有的话都算到过，之后添的不算（账的 `reached`，见第 10 节「账的字段」）；正在投递的信里带着的也先不让改。这两种报 `conflict`（字没变则照常回答，没收到回答又交一次的不算错） | `{ thread }` |
 | `POST /files/<编号>/comments/react` | `{ thread, message, emoji, on }` | `{ thread }` |
 | `POST /files/<编号>/comments/resolve` | `{ thread, resolved }` | `{ thread }` |
 | `POST /files/<编号>/comments/move` | `{ thread, anchor, location?, from?, was? }`；给了 `from` 而线程已不在那里或不是 open，或给了 `was` 而 `location` 已经不是它，报 `conflict` | `{ thread }` |
@@ -2031,7 +2043,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 - `focus`（只读）：`{ file? }` → `{ open: [{ file, version?, ago, here?, away?, old?, trying?, seeing?, selected? }] }`，最近动过的在前。只答登记时的检出目录是调用会话的根之一的文件，上传目录里的再收一层：只答本会话的画面（那个目录是大家共用的，别的会话开着什么、选着什么不说；`point` 对这样的文件也只认本会话开着的画面、只亮给它，什么时候收也只看它；圈的框也只画给它）；画面自报的会话只用来说 `here`。`seeing`、`selected` 经适配器的 `focusForAgent`，`selected` 的键同批注列表的 `anchorSummary`（长的原话截短），另带 `where`（`describeAnchor` 那一句）；选着东西但收不下的是 `{ unknown }`，一句话。行号、标题、`where` 都照 `version` 那一版说，它可能比文件现在的旧（人的画面还没换上）。画面说不准是第几版的（手上有没交上的改动、正在重读）没有 `version`。没有 `version`、那一版读不出时，不带标题、`where`，只留行号、编号、原话。正试着一块面板的效果时也没有 `version`，另带一句 `note`：「正在试「…」的效果，画面不是任何一版」；文档这时没有 `seeing`、`selected`。白板的编号没全列出来时，`seeing`、`selected` 里的 `more` 是还有几个没列。
   哪份文件的登记信息一时读不出，整个报 `unavailable`，不说成没有画面开着。
-- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say?, work?, choices? }` → `{ file, shown, views }`。`work: true` 是圈一片在改的，回答 `{ file, framed, shown, message? }`：`framed` 是记着了；`shown` 要至少一个开着的画面这会儿画得出（判法同下面指给人看的那一种），格式的编辑器不画框的（适配器的 `workUnframed`，现在是调整面板）一直是 `false`；`shown: false` 时 `message` 说为什么。白板的 `at` 还能给一块空地 `[x,y,w,h]`。`choices`（1～4 个、每个 20 字）是问一句：不亮画面，钉成一条带 `mark: { session, choices, at }` 的批注，`say` 最多 200 字，回答 `{ file, thread }`；同一会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它。`work` 和 `choices` 只给一个。以下说的是指给人看那一种：`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。白板还认 `<元素>/layers/<层>`（见「指着几个字、一格的位置」）。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
+- `point`（会改人眼前的画面，标 `idempotent`）：`{ file, at, say?, work?, choices?, item? }` → `{ file, shown, views }`。`work: true` 是圈一片在改的，回答 `{ file, framed, shown, message? }`：`framed` 是记着了；`shown` 要至少一个开着的画面这会儿画得出（判法同下面指给人看的那一种），格式的编辑器不画框的（适配器的 `workUnframed`，现在是调整面板）一直是 `false`；`shown: false` 时 `message` 说为什么。白板的 `at` 还能给一块空地 `[x,y,w,h]`。`choices`（1～4 个、每个 20 字）是问一句：不亮画面，钉成一条带 `mark: { session, choices, at }` 的批注，`say` 最多 200 字，回答 `{ file, thread }`；同一会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它。`work` 和 `choices` 只给一个。以下说的是指给人看那一种：`at` 逐处调适配器的 `anchorFor`，一处一个锚，有一处找不到就整个不亮；最多 10 处。白板还认 `<元素>/layers/<层>`（见「指着几个字、一格的位置」）。`say` 压成一行，超过 40 字拒绝。没有画面开着时 `shown: false` 带 `message`，不算出错；开着的画面全都圈不出来（`old`、`trying`、`blank`）时也是 `shown: false`，`message` 说为什么，还记着，画得出来了就亮。断开不到 10 秒的画面算开着（多半在重连）。网页说亮了时另带一句 `message`（适配器的 `pointNote`）：没打开的页签、折着的、被脚本拿掉的圈不出来，画面不报回来。每次都带，不是查出来的。
 
 ### 编辑器怎么接
 

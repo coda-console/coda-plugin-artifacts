@@ -17,6 +17,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate as breathe } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
+import { askLines, askedOf, onlyLooks } from './asks.mjs';
 import { blobStore } from './blobs.mjs';
 import { BufferError } from './errors.mjs';
 import { MAX_LOOK } from './html/look.mjs';
@@ -135,6 +136,19 @@ function postedBefore(threads, { operation }) {
   }
   return undefined;
 }
+/** 助手指的这一处是为哪一条指的，回答条目编号；说不准为 undefined。入参见 agentAsk。 */
+function lookingFor(threads, rounds, session, item) {
+  if (item) {
+    find(threads, item.thread);
+    const round = item.round ?? currentRound(rounds[item.thread])?.round;
+    return round === undefined ? undefined : itemId(item.thread, round);
+  }
+  const doing = threads.filter((one) => one.status === 'open' && onlyLooks(one)).flatMap((one) => {
+    const now = currentRound(rounds[one.id]);
+    return now && !isEnded(now) && roundRecipients(now).has(session) ? [itemId(one.id, now.round)] : [];
+  });
+  return doing.length === 1 ? doing[0] : undefined;
+}
 // 「想问你」：人接过话就算答了，现成答法不再能点。
 const answered = (thread) => thread.messages.some((one) => one.author.kind === 'person');
 function addMessage(thread, added) {
@@ -195,6 +209,7 @@ export function deliveryText({ letter, items, toolName, sight, footer }) {
         // 问的那句和人的回答在下面的原文里，这里只补当时给了哪几个现成答法。
         ...(thread.mark?.say ? [`你在这里写过：“${oneLine(thread.mark.say, 200)}”`] : []),
         ...(thread.mark?.choices ? [`这条是助手提的问题，给过的答法：${thread.mark.choices.map((one) => `「${one}」`).join('')}`] : []),
+        ...askLines(thread, format, toolName),
       ].join('\n'),
       body: thread.messages.map((one) => `${one.author.kind === 'agent' ? 'agent' : '人'}：${one.text}`).join('\n'),
     };
@@ -450,6 +465,11 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
     const before = postedBefore((await load(id)).threads, posted);
     return before ? structuredClone(shownThread(before)) : mutate(id, fn);
   });
+  /** 页面交来的 `asks`（asks.mjs），展开进那一句里。没带的不去读登记信息。 */
+  const wordsOf = async (id, value) => {
+    const asks = value === undefined ? undefined : askedOf(formatOf((await readMeta(state, id)).path), value);
+    return asks ? { asks } : {};
+  };
   /** 排在这个文件已有的改动之后读（刚发出的、刚推动状态的改动都落了盘）。 */
   const settled = async (id) => {
     await (queues.get(id) ?? Promise.resolve());
@@ -1104,6 +1124,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
       return post(id, posted, async (threads, rounds, book) => {
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const detail = field(input.detail, 'detail', true);
+        const asks = await wordsOf(id, input.asks);
         await checkCommentPlace(id, input.location);
         const place = await landed(id, location(input.location)).catch((error) => {
           console.warn(`新批注的位置没有照刚才的改动挪（${id}）：${error.message}`);
@@ -1118,7 +1139,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
           status: 'open',
           ...wanting(input.wants),
           ...(mark ? { mark } : {}),
-          messages: [message(PERSON, input.text, { ...recipients(input.to), ...looked(input.look), ...posted })],
+          messages: [message(PERSON, input.text, { ...recipients(input.to), ...looked(input.look), ...asks, ...posted })],
         };
         threads.push(created);
         // 谁写下这个线程：请求自报的会话（视图的请求都带，直接调用的可以没有）。记在账的 writers 里，不进线程对象（线程的形状不变）。
@@ -1129,19 +1150,20 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
     // `choice`：这一句是点现成答法来的，只有问题还开着、没人答过才收（两台设备各点一个，只记先到的；处理掉的要先重新打开）。
     async reply(id, threadId, body, options = {}) {
       const posted = postedBy(options.operation, { kind: 'reply', thread: threadId, text: text(body) });
-      return post(id, posted, (threads) => {
+      return post(id, posted, async (threads) => {
         const one = find(threads, threadId);
         if (options.choice) {
           if (!one.mark?.choices?.includes(text(body))) throw invalid('没有这个答法');
           if (one.status !== 'open') throw new BufferError('conflict', '这个问题已经处理过了，要答先重新打开');
           if (answered(one)) throw new BufferError('conflict', '这个问题已经答过了');
         }
-        addMessage(one, message(PERSON, body, { ...recipients(options.to), ...looked(options.look, one), ...posted }));
+        addMessage(one, message(PERSON, body, { ...recipients(options.to), ...looked(options.look, one), ...await wordsOf(id, options.asks), ...posted }));
         return one;
       });
     },
+    // 改了字，点着的词也照这一次交来的；没带就是没有了。
     edit: (id, threadId, messageId, body, options = {}) =>
-      change(id, (threads, rounds, book) => {
+      change(id, async (threads, rounds, book) => {
         const one = find(threads, threadId);
         const target = findMessage(one, messageId);
         if (target.author.kind !== 'person') throw invalid('只能改人写的批注');
@@ -1152,11 +1174,14 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
           if (next === target.text) return one;
           throw new BufferError('conflict', reached ? '这一句已经发给助手了，要改就再说一句。' : '这一句正在发给助手，现在改不了。');
         }
+        const { asks } = await wordsOf(id, options.asks);
         target.text = next;
         target.editedAt = new Date().toISOString();
         const { to } = recipients(options.to);
         if (to) target.to = to;
         else delete target.to;
+        if (asks) target.asks = asks;
+        else delete target.asks;
         return one;
       }),
     react: (id, threadId, messageId, emoji, on) =>
@@ -1472,16 +1497,18 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
       }).then(({ result, attached }) => ({ thread: result, attached }));
     },
     /**
-     * 「想问你」：助手开一条问人的批注，带 `mark`：{ session 提问的会话, choices 现成答法, at 调用时给的地方 }。
+     * 「想问你」：助手开一条问人的批注，带 `mark`：{ session 提问的会话, choices 现成答法, at 调用时给的地方, item? 为哪一条指的 }。
+     * `item`：{ thread, round }，round 为 null 是现在这一轮；没给而这个会话手上正好只有一件没做完的「帮我看看」，算是为它指的（asks.mjs 的 onlyLooks）。
      * 同一个会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它，不多开一条（point 是会被重试的）。回答 { thread, rev }。
      */
-    agentAsk(id, { anchor, label, location: place, text: body, mark }) {
-      return change(id, async (threads) => {
+    agentAsk(id, { anchor, label, location: place, text: body, mark, item }) {
+      return change(id, async (threads, rounds) => {
         await checkCommentPlace(id, place);
         const asked = text(body);
-        const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked && isDeepStrictEqual(one.mark, mark));
+        const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked && isDeepStrictEqual({ ...one.mark, item: undefined }, { ...mark, item: undefined }));
         if (same) return { thread: shownThread(same) };
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
+        const about = lookingFor(threads, rounds, mark.session, item);
         const created = {
           id: newId('t'),
           anchor: field(anchor, 'anchor'),
@@ -1489,7 +1516,7 @@ export function createComments({ host, state, buffer, permit = mayDo, renamed = 
           location: location(place),
           status: 'open',
           agent: { status: 'replied' },
-          mark,
+          mark: { ...mark, ...(about === undefined ? {} : { item: about }) },
           messages: [message(AGENT, asked)],
         };
         threads.push(created);
