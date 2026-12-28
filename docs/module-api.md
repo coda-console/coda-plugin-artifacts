@@ -278,7 +278,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `log_failed` | 500 | 是 | 操作记录写不进 `ops.jsonl`，整批没写；作为 problem 是有改动还没记进去；`GET /items`、`GET /queue` 读不了版本记录（条目的开始和版本点读不出来）、撤回时读不了版本记录（不知道助手开始了没有，不撤）也报它 |
 | `read_only` | 409 | 是 | 成品的文件认得出是我们写的，那一版却读不出来（记录缺了、原料没了）：只看不改，什么都没写（第 22 节） |
 | `missing_pieces` | 409 | | 文档里新写上的大块内容还没交上来，整批没写（第 21 节） |
-| `unavailable` | 503 | | 查不到会话的工作目录；缓冲层已关闭；文件的登记信息（`meta.json`）一时读不出（打开的文件太多、没权限；不在或坏了的才是 `not_found`）；批注没送到会话（第 10 节）；视图连不上模块；条目账（`comments.json`）读不了（解析不了，或结构不对）时带 `item` 的写入（第 11 节） |
+| `unavailable` | 503 | | 查不到会话的工作目录；缓冲层已关闭；文件的登记信息（`meta.json`）一时读不出（打开的文件太多、没权限；不在或坏了的才是 `not_found`）；取卡面时文件一时读不了；批注没送到会话（第 10 节）；视图连不上模块；条目账（`comments.json`）读不了（解析不了，或结构不对）时带 `item` 的写入（第 11 节） |
 | `internal` | 500 | | 其他 |
 | `no_session` | — | | 只有 agent 工具用（第 11 节）：调用方不是会话 |
 | `missing` | — | 是 | 文件不在了，暂停写回 |
@@ -288,7 +288,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 `invalid`、`conflict`、`not_found` 与 OA 的 `ArtifactErrorCode` 同名，视图可以直接转成编辑器认识的 `ArtifactError`；别的码转成哪个由视图的各个能力（`view/host/capabilities/`）按自己的用途定。
 
-取卡面时，请求不合法是 `invalid`，白板没有是 `not_found`，工作目录未就绪是 `no_workspace`，模块在关是 `unavailable`。目标文件的问题放在 200 的 `problem` 里，码只用 `not_found`、`outside_workspace`、`read_failed`、`bad_file`、`too_large`、`not_board`。
+取卡面时，请求不合法是 `invalid`，白板没有是 `not_found`，工作目录未就绪是 `no_workspace`，模块在关、目标文件一时读不了（打开的文件太多、系统忙、内存不够、设备出错，或读到一半文件变了）是 `unavailable`：页面隔 1、3、10 秒再要。目标文件自己的问题放在 200 的 `problem` 里，要等文件变了才会好，码只用 `not_found`、`outside_workspace`、`read_failed`（没有权限、是目录、链接绕圈、名字太长，或画它的代码出错）、`bad_file`、`too_large`、`not_board`。
 
 ## 5. 操作记录
 
