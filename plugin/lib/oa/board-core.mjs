@@ -419,21 +419,6 @@ function parseLink(href) {
   if (/^mailto:/i.test(text)) return mailLink(text);
   return SCHEME.test(text) ? void 0 : fileLink(text);
 }
-function headingSlug(text) {
-  return text.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-").replace(/-+/g, "-").replace(/^-|-$/g, "");
-}
-function headingIds(titles) {
-  const taken = /* @__PURE__ */ new Set();
-  return titles.map((title) => {
-    const base = headingSlug(title);
-    if (base === "") return "";
-    let id = base;
-    for (let n = 1; taken.has(id); n++) id = `${base}-${n}`;
-    taken.add(id);
-    return id;
-  });
-}
-const fragmentSlug = (fragment) => headingSlug(decoded(fragment) ?? fragment);
 function fragmentLine(fragment) {
   const found = /^L?([1-9][0-9]*)(?:[C:,][0-9]+)?(?:-L?[0-9]+(?:[C:,][0-9]+)?)?$/.exec(fragment);
   return found ? Number(found[1]) : void 0;
@@ -5788,9 +5773,7 @@ export {
   encodeItemsAnchor,
   followedStickers,
   fragmentLine,
-  fragmentSlug,
   frameSize,
-  headingIds,
   htmlTitleTagFor,
   indexElementsById,
   isBoxElement,

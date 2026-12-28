@@ -85,7 +85,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 - 载入用 OA 的 `parseBoardFile`（会规整元素、去掉作者字段）和 `decomposeBoard`。
 - 写回用 `composeBoard` 和 `parseBoardContent`；文件头（format、version、title、url、outline）用 `buildBoardFile` 生成，大纲按 OA 的 `orderElementsForReading` 排序。
 - 元素用 `parseBoardContent` 规整后的原样，不用 `buildBoardFile` 的 items，也不经 `boardFileJsonReplacer`。那两个是给导出用的，会把网页嵌入删到只剩 `<title>`、改写文字里的分享链接、去掉作者字段，而这里的文件就是原件，写回不能丢内容。
-- 这些代码由 `scripts/build-board-core.mjs` 从 `vendor/` 打包成 `plugin/lib/oa/board-core.mjs`。
+- 这些代码由 `scripts/build-board-core.mjs` 从 `vendor/` 打包成 `plugin/lib/oa/board-core.mjs`。同一个脚本另出几份小的，用到才载入：Markdown 的标题在第几行、`#…` 指哪一处是 `md-headings.mjs`（内含 markdown-it 和它的几个小库，许可原文在旁边），文档卡从哪一行起和整篇文档停在哪一行都由它定。
 - 写出的文件不带 `preview`。它保留载入时的 `url`，每个元素占一行。
 - 手写的文件会在第一次写回时被规整成 OA 的标准形式：补默认值、SVG 改为 base64、重算大纲。只载入不改动不会写回。
 - 拒绝载入、也绝不覆盖的情况，都报 `bad_file` 并写明原因：
@@ -218,20 +218,20 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 ### `POST /files/<白板编号>/face`
 
-请求 `{ session, view, path, at?, width, height, dark, have? }`。`path` 是页面解过编码、从白板所在目录拼好的路径。上传目录里的白板要给绝对路径，只认它登记的那个上传目录，不收 `from`。`at` 是原样的片段，`have` 是已有卡面的 `rev`。尺寸是正整数像素，长边为 256、512、1024 或 2048，自己画的格式不看尺寸和深浅。
+请求 `{ session, view, path, at?, width, height, dark, have? }`。`path` 是页面解过编码、从白板所在目录拼好的路径。上传目录里的白板要给绝对路径，只认它登记的那个上传目录，不收 `from`。`view` 是这个画面的编号，和连事件流带的是同一个。`at` 是链接里原样的片段（`#` 之后），`have` 是已有卡面的 `rev`。尺寸是正整数像素，长边为 256、512、1024 或 2048；尺寸和深浅只有交像素的格式看，自己画的都不看。
 
 | `kind` | 其余字段 |
 | --- | --- |
-| `drawn` | `rev, format, name, cut, data, run?`。文档的 `data` 是 `{ text }`，最多 8000 字；白板给 `boardThumb` 的几何（空白给 `{ blank: true }`）；网页给 `{ html }`（超过 256 KiB 时为 null）和 `run: { key, ticket }` |
-| `pixels` | `rev, format, name, cut, ticket, width, height`。本版只有格式适配器的接口和测试，像素和取图地址留到图片那一步 |
-| `same` | `rev, run?, ticket?`。手里的 `have` 相同，照样给网页或像素的票 |
+| `drawn` | `rev, format, name, cut, data, run?`。文档的 `data` 是 `{ text }`，最多 8000 字，带片段时从那一处起（标题到这一节完）；白板给 `{ elements }`，规整过的元素，按先后，怎么画在编辑器里，JSON 最多 512 KiB，多了先把大图换成灰底框（空白的给 `{ blank: true }`）；网页给 `{ html }`（全文，超过 256 KiB 时为 null）和 `run: { key, ticket }`：`key` 是内容的指纹，`ticket` 拿去起跑（第 9 节「文件卡里的网页」） |
+| `pixels` | `rev, format, name, cut, ticket, width, height`。本版只有格式适配器的接口和测试，还没有格式交像素，取图的路由留到图片那一步 |
+| `same` | `rev, run?, ticket?`。手里的 `have` 相同，内容不再送，照样给网页的 `run` 或像素的 `ticket` |
 | `none` | `problem: { code, message }`，在大卡上给人看 |
 
-`name` 是解开链接后文件的对外路径。`rev` 只用于比较，是读到的那段内容的 SHA-256；像素加上档位，深色单独画时再加 `-dark`。未打开的无片段文档只读开头 64 KiB，其余整读，文档带片段限 2 MiB、白板限 4 MiB、网页限 8 MiB。打开了的文件用缓冲层只读的 `peek`。取卡面不会登记文件、建文件的状态目录、记版本或改文件。
+`name` 是解开链接后文件的对外路径，`cut` 说文件里还有没给出来的。`rev` 只用于比较，是读到的那段内容的 SHA-256；像素的是画出来的内容加档位，深色单独画时再加 `-dark`。文档不带片段时只读开头 64 KiB（开头的元数据到那里还没收尾，改成最多读 2 MiB），别的整读：文档带片段限 2 MiB、白板限 4 MiB、网页限 8 MiB，超了是 `too_large`。打开了的文件用缓冲层只读的 `peek`。取卡面不会登记文件、建文件的状态目录、记版本或改文件。
 
-页面这边是白板才有的 `faces` 能力（`view/host/capabilities/faces.mjs`，类型是 `runtime` 里的 `FacesCapability`）：`sees(path)` 照格式说明的 `face` 答看不看得到里面，`ask` 发上面这个请求，`onStale` 说哪几份旧了。白板卡里画什么由编辑器自己定（`whiteboard-editor/src/export/`）。
+页面这边是白板才有的 `faces` 能力（`view/host/capabilities/faces.mjs`，类型是 `runtime` 里的 `FacesCapability`）：`sees(path)` 照格式说明的 `face` 答看不看得到里面，`formatOf(path)` 按名字答是哪种格式；`ask` 发上面这个请求，像素的 `ticket` 换成取图的地址 `url`；`onStale` 说哪几份旧了，每次连上都说一遍全部旧了（`null`）。各格式怎么画在编辑器里（`editor-kit` 的 `face/`，白板的在 `whiteboard-editor/src/export/board-face.ts`），这个能力不管。
 
-卡面读不到是 HTTP 200 的 `none`。请求本身的错误见第 4 节。模块对已提交的内存改动当场通知，对磁盘每 10 秒核对一次，只在有页面连着时核对。
+卡面读不到是 HTTP 200 的 `none`。请求本身的错误见第 4 节。模块对已提交的内存改动当场通知，对磁盘每 10 秒核对一次，只在有页面连着时核对。模块最多留 32 份、共 4 MiB 画好的卡面，同一份内容再要不重画。
 
 ### 传输测试：`transport` 服务
 
@@ -250,7 +250,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | --- | --- |
 | `GET /check` | `{ ok, detail }`。`detail` 是给人看的一句话 |
 
-模块经 `host.spawn` 起一个进程（`lib/image/check-child.mjs`，用模块自己的 Node）：画一小块带中文字的图、存成 JPG 再读回来，对得上就算能用。库没装上、不支持这种系统或芯片、原生组件载不进来、中文字体登记不上、起不了进程、进程没给结果就退了、12 秒没回答，各说一句；`detail` 里不带路径和系统报错的原文。连着问几次只起一个进程，问完进程就退。三个库只在子进程里载入（[architecture.md](architecture.md) 第 1 节）。
+模块经 `host.spawn` 起一个进程（`lib/image/check-child.mjs`，用模块自己的 Node）：画一小块带中文字的图、存成 JPG 再读回来，对得上就算能用。库没装上、不支持这种系统或芯片、原生组件载不进来、中文字体登记不上、起不了进程、进程没给结果就退了、说了能用却没有正常退出、12 秒没等到结果，各说一句；`detail` 里不带路径和系统报错的原文。12 秒从叫平台起进程算起，到了这一次就结束，再问重新起；晚到的进程一到就收掉。连着问几次只起一个进程，问完进程就退。三个库只在子进程里载入（[architecture.md](architecture.md) 第 1 节）。
 
 ## 4. 错误
 
@@ -279,7 +279,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 | `log_failed` | 500 | 是 | 操作记录写不进 `ops.jsonl`，整批没写；作为 problem 是有改动还没记进去；`GET /items`、`GET /queue` 读不了版本记录（条目的开始和版本点读不出来）、撤回时读不了版本记录（不知道助手开始了没有，不撤）也报它 |
 | `read_only` | 409 | 是 | 成品的文件认得出是我们写的，那一版却读不出来（记录缺了、原料没了）：只看不改，什么都没写（第 22 节） |
 | `missing_pieces` | 409 | | 文档里新写上的大块内容还没交上来，整批没写（第 21 节） |
-| `unavailable` | 503 | | 查不到会话的工作目录；缓冲层已关闭；文件的登记信息（`meta.json`）一时读不出（打开的文件太多、没权限；不在或坏了的才是 `not_found`）；批注没送到会话（第 10 节）；视图连不上模块；条目账（`comments.json`）读不了（解析不了，或结构不对）时带 `item` 的写入（第 11 节） |
+| `unavailable` | 503 | | 查不到会话的工作目录；缓冲层已关闭；文件的登记信息（`meta.json`）一时读不出（打开的文件太多、没权限；不在或坏了的才是 `not_found`）；取卡面时文件一时读不了；批注没送到会话（第 10 节）；视图连不上模块；条目账（`comments.json`）读不了（解析不了，或结构不对）时带 `item` 的写入（第 11 节） |
 | `internal` | 500 | | 其他 |
 | `no_session` | — | | 只有 agent 工具用（第 11 节）：调用方不是会话 |
 | `missing` | — | 是 | 文件不在了，暂停写回 |
@@ -289,7 +289,7 @@ diagnostics/       视图诊断结果（首页「连接和诊断」手动存的�
 
 `invalid`、`conflict`、`not_found` 与 OA 的 `ArtifactErrorCode` 同名，视图可以直接转成编辑器认识的 `ArtifactError`；别的码转成哪个由视图的各个能力（`view/host/capabilities/`）按自己的用途定。
 
-取卡面时，请求不合法是 `invalid`，白板没有是 `not_found`，工作目录未就绪是 `no_workspace`，模块在关是 `unavailable`。目标文件的问题放在 200 的 `problem` 里，码只用 `not_found`、`outside_workspace`、`read_failed`、`bad_file`、`too_large`、`not_board`。
+取卡面时，请求不合法是 `invalid`，白板没有是 `not_found`，工作目录未就绪是 `no_workspace`，模块在关、目标文件一时读不了（打开的文件太多、系统忙、内存不够、设备出错，或读到一半文件变了）是 `unavailable`：页面隔 1、3、10 秒再要。目标文件自己的问题放在 200 的 `problem` 里，要等文件变了才会好，码只用 `not_found`、`outside_workspace`、`read_failed`（没有权限、是目录、链接绕圈、名字太长，或画它的代码出错）、`bad_file`、`too_large`、`not_board`。
 
 ## 5. 操作记录
 

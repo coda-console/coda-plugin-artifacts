@@ -23,6 +23,9 @@ const needDeps = () => {
 };
 
 const realSpawn = () => mockCoda({ state: '/state' }).host;
+const HANG = 'setInterval(() => {}, 1000);'; // 起来以后什么也不说、也不退
+/** 不考时限的用例用它：机器挤的时候，起一个进程、载入库就能过产品那 12 秒。 */
+const check = (host, options = {}) => checkImaging(host, { timeoutMs: 120_000, ...options });
 
 /** 把子进程脚本拷到一个空目录里跑：那里找得到什么库，由 `modules`（名字 → 从哪拷）决定。 */
 async function childBeside(t, modules = {}) {
@@ -71,25 +74,25 @@ test('发 npm 的包：里面带着照锁文件生成的 npm-shrinkwrap.json，�
 
 test('算图能用：起一个进程，画中文字、存成 JPG 再读回来都对得上', async () => {
   needDeps();
-  const got = await checkImaging(realSpawn());
+  const got = await check(realSpawn());
   assert.equal(got.ok, true, got.detail);
   assert.match(got.detail, /^能用（.+毫秒）$/);
 });
 
 test('算图不能用时说得出为什么：库没装上', async (t) => {
-  const got = await checkImaging(realSpawn(), { script: await childBeside(t) });
+  const got = await check(realSpawn(), { script: await childBeside(t) });
   assert.deepEqual(got, { ok: false, detail: '不能用：库没装上（@napi-rs/canvas）' });
 });
 
 test('算图不能用时说得出为什么：原生组件没装上，和不支持这种系统分开说', async (t) => {
   needDeps();
   const script = await childBeside(t, { '@napi-rs/canvas': join(PLUGIN, 'node_modules/@napi-rs/canvas') });
-  assert.deepEqual(await checkImaging(realSpawn(), { script }), { ok: false, detail: `不能用：这台机器（${process.platform}-${process.arch}）的原生组件没装上或载不进来` });
+  assert.deepEqual(await check(realSpawn(), { script }), { ok: false, detail: `不能用：这台机器（${process.platform}-${process.arch}）的原生组件没装上或载不进来` });
   // 让子进程以为自己在一个没有原生组件的系统上。
   const elsewhere = `data:text/javascript,Object.defineProperty(process, 'platform', { value: 'sunos' });`;
   const { spawn: start } = realSpawn();
   const moved = { spawn: (command, args) => start(command, ['--import', elsewhere, ...args]) };
-  assert.deepEqual(await checkImaging(moved, { script }), { ok: false, detail: `不能用：不支持这种系统或芯片（sunos-${process.arch}）` });
+  assert.deepEqual(await check(moved, { script }), { ok: false, detail: `不能用：不支持这种系统或芯片（sunos-${process.arch}）` });
 });
 
 test('算图不能用时说得出为什么：字体没装上，登记不上的不拿系统字顶替', async (t) => {
@@ -97,28 +100,52 @@ test('算图不能用时说得出为什么：字体没装上，登记不上的�
   const natives = (await readdir(join(PLUGIN, 'node_modules/@napi-rs'))).map((name) => `@napi-rs/${name}`); // 画布库和它的原生组件
   const modules = Object.fromEntries([...natives, 'jpeg-js'].map((name) => [name, join(PLUGIN, 'node_modules', name)]));
   const script = await childBeside(t, modules);
-  assert.deepEqual(await checkImaging(realSpawn(), { script }), { ok: false, detail: '不能用：库没装上（@fontsource-variable/noto-sans-sc）' });
+  assert.deepEqual(await check(realSpawn(), { script }), { ok: false, detail: '不能用：库没装上（@fontsource-variable/noto-sans-sc）' });
   // 字体包在，里面的字体文件是坏的。
   const font = join(script, '../node_modules/@fontsource-variable/noto-sans-sc');
   await cp(join(PLUGIN, 'node_modules/@fontsource-variable/noto-sans-sc'), font, { recursive: true });
   await rm(join(font, 'files'), { recursive: true });
-  const got = await checkImaging(realSpawn(), { script });
+  const got = await check(realSpawn(), { script });
   assert.deepEqual(got, { ok: false, detail: '不能用：中文字体装了但登记不上' });
 });
 
-test('算图不能用时说得出为什么：起不了进程、进程没给结果就退了、卡住了', async (t) => {
+test('算图不能用时说得出为什么：起不了进程、进程没给结果就退了、给了结果又没正常退出、卡住了', async (t) => {
   const refuse = { spawn: async () => { throw Object.assign(new Error('/不该写进报告的路径'), { code: 'spawn_failed' }); } };
-  assert.deepEqual(await checkImaging(refuse), { ok: false, detail: '不能用：起不了进程（spawn_failed）' });
+  assert.deepEqual(await check(refuse), { ok: false, detail: '不能用：起不了进程（spawn_failed）' });
+  // 没有起进程这个口子，当场就抛错：照样有一句话，不让请求失败。
+  const missing = await imagingHandler({})(new Request('http://service/check'), { signal: new AbortController().signal });
+  assert.equal(missing.status, 200);
+  assert.deepEqual(await missing.json(), { ok: false, detail: '不能用：起不了进程（TypeError）' });
   const script = await childBeside(t);
-  const run = async (body, options) => {
+  const run = async (body) => {
     await writeFile(script, body);
-    return checkImaging(realSpawn(), { script, ...options });
+    return check(realSpawn(), { script });
   };
   assert.deepEqual(await run('process.stderr.write("x".repeat(1 << 20)); process.exitCode = 7;'), { ok: false, detail: '不能用：进程没给结果就退了（退出码 7）' });
   assert.deepEqual(await run('process.kill(process.pid, "SIGKILL");'), { ok: false, detail: '不能用：进程没给结果就退了（信号 SIGKILL）' });
-  assert.deepEqual(await run('setInterval(() => {}, 1000);', { timeoutMs: 300 }), { ok: false, detail: '不能用：进程 0.3 秒没有回答，已停掉' });
+  const saysOk = `import { writeSync } from 'node:fs'; writeSync(1, '{"ok":true}\\n');`;
+  assert.deepEqual(await run(`${saysOk} process.kill(process.pid, 'SIGTERM');`), { ok: false, detail: '不能用：进程说能用，却没有正常退出（信号 SIGTERM）' });
+  assert.deepEqual(await run(`${saysOk} process.exitCode = 7;`), { ok: false, detail: '不能用：进程说能用，却没有正常退出（退出码 7）' });
+  assert.equal((await run(saysOk)).ok, true); // 同一段话，正常退出就算能用
+  const stuck = await realSpawn().spawn(process.execPath, ['-e', HANG]);
+  assert.deepEqual(await checkImaging({ spawn: async () => stuck }, { timeoutMs: 300 }), { ok: false, detail: '不能用：进程 0.3 秒没有回答，已停掉' });
+  assert.equal((await stuck.exited).signal, 'SIGKILL');
   const interrupted = { spawn: async (...args) => ({ ...(await realSpawn().spawn(...args)), exited: Promise.reject(new Error('插件宿主停了')) }) };
-  assert.deepEqual(await checkImaging(interrupted, { script: await childBeside(t) }), { ok: false, detail: '不能用：进程半路被收掉了' });
+  assert.deepEqual(await check(interrupted, { script: await childBeside(t) }), { ok: false, detail: '不能用：进程半路被收掉了' });
+});
+
+test('平台一直没说进程起来没有：到时限照样回答，再问重新起；晚到的进程一到就收掉', { timeout: 60_000 }, async (t) => {
+  const arrivals = []; // 每次起进程都先不给回音，后面由测试来给
+  const handler = imagingHandler({ spawn: () => new Promise((resolve) => arrivals.push(resolve)) }, { timeoutMs: 50 });
+  const ask = async () => (await handler(new Request('http://service/check'), { signal: new AbortController().signal })).json();
+  const slow = { ok: false, detail: '不能用：等了 0.05 秒，进程还没起来' };
+  assert.deepEqual(await ask(), slow);
+  assert.deepEqual(await ask(), slow);
+  assert.equal(arrivals.length, 2, '上一次到时限就结束了，再问重新起');
+  const child = await realSpawn().spawn(process.execPath, ['-e', HANG]);
+  t.after(() => child.kill('SIGKILL'));
+  arrivals[0](child);
+  assert.equal((await child.exited).signal, 'SIGKILL');
 });
 
 /** 新开一个进程：先挂上记录「载入过什么」的钩子，再载入模块、装配、平常用一下。回答载入过的那三个库和起过的进程。 */

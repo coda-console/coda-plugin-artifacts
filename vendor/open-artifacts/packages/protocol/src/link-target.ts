@@ -155,11 +155,17 @@ export function headingSlug(text: string): string {
 /** 按先后给一篇里的标题编号：重名的加 `-1`、`-2`；标点组成、编不出的是空串。 */
 export function headingIds(titles: readonly string[]): string[] {
   const taken = new Set<string>();
+  /** 重名的数到几了：用过的只多不少，不用每次从 1 找起。 */
+  const reached = new Map<string, number>();
   return titles.map((title) => {
     const base = headingSlug(title);
     if (base === '') return '';
     let id = base;
-    for (let n = 1; taken.has(id); n++) id = `${base}-${n}`;
+    if (taken.has(id)) {
+      let n = reached.get(base) ?? 1;
+      while (taken.has((id = `${base}-${n}`))) n += 1;
+      reached.set(base, n + 1);
+    }
     taken.add(id);
     return id;
   });
