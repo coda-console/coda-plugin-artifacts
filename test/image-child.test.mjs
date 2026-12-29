@@ -9,7 +9,7 @@ import test, { after } from 'node:test';
 import { promisify } from 'node:util';
 import { inflateSync } from 'node:zlib';
 import { render } from '../plugin/lib/image/core.mjs';
-import { deskFor } from '../plugin/lib/image/desk.mjs';
+import { deskFor, THRIFTY } from '../plugin/lib/image/desk.mjs';
 import { scene } from '../plugin/lib/image/doc.mjs';
 import { open } from '../plugin/lib/image/file.mjs';
 import { headOf, parse } from '../plugin/lib/image/head.mjs';
@@ -166,6 +166,19 @@ test('超内存自己停，说图太大；估出来太大的不开工；闲够�
   await assert.rejects(roomy.desk.out({ documents: big.documents, to: join(roomy.dir, 'x.part'), source: roomy.source }), { code: 'too_large', final: true });
   await roomy.desk.tiles({ canvas: big.canvas, source: roomy.source, store: roomy.store, n: 1, tiles: [[0, 0]] });
   assert.equal(roomy.spawned.length, 1, '没开工，进程还是那一个');
+});
+
+test('起进程带着分配器的开关：放掉的大块当场还给系统', { skip: process.platform !== 'darwin' }, async () => {
+  const world = await setup(), it = await picture(world);
+  await world.desk.tiles({ canvas: it.canvas, source: world.source, store: world.store, n: 1, tiles: [[0, 0]] });
+  assert.deepEqual(world.spawned.map(({ options }) => options), [THRIFTY]);
+  // 系统哪天不认这个开关了，这里会红：那时大图占得多，README「内存」那一段的数要重量。
+  const grow = `const from = process.memoryUsage.rss();
+    for (const size of [60e6, 90e6, 120e6]) (() => new Uint8Array(size).fill(1))(), gc();
+    setTimeout(() => console.log(Math.round((process.memoryUsage.rss() - from) / 1e6)), 50);`;
+  const left = async (env) => Number((await run(process.execPath, ['--expose-gc', '-e', grow], { env: { ...process.env, ...env } })).stdout);
+  const [thrifty, plain] = await Promise.all([left(THRIFTY.env), left({})]);
+  assert.ok(thrifty < 60 && plain > 100, `剩 ${thrifty} MB，不带开关剩 ${plain} MB`);
 });
 
 test('标准输入断了、收到 SIGTERM 就走；喊停的不写；认不得的活不会把它弄死', async () => {

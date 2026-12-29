@@ -15,6 +15,11 @@ import { headOf } from './head.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
 const SIPS = '/usr/bin/sips'; // macOS 自带的，四色 JPG、HEIC 靠它转成 PNG
+/**
+ * macOS 的分配器把放掉的大块攒着，下一块大小对不上就用不着、也不还，几步下来占的是加起来那么多。关掉这份缓存，放掉的当场就还。
+ * 苹果没把它写进文档，别的系统不认：哪天不灵了只是多占，步子拆开、超了换干净的、占得多就退这几道照样管着。
+ */
+export const THRIFTY = { env: { MallocLargeCache: '0' } };
 /** 内存上限，MB。 */
 export const MEGABYTES = Object.freeze({ heavy: 2500, light: 1000 });
 const BIG = 24_000_000;
@@ -68,10 +73,10 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
    * 叫平台起一个进程：`child` 等它起来，`drop(错误)` 不等了；到时限也是不等了。
    * 叫、等、收都在 `call` 这一段里（和 check.mjs 一样）：平台当场抛错和过后才说不行是同一条出路；不等以后才起来的，也由它收掉。
    */
-  function raise(command, args) {
+  function raise(command, args, options) {
     let over = false, drop, timer;
     const call = async () => {
-      const child = await host.spawn(command, args);
+      const child = await host.spawn(command, args, options);
       if (over) bury(child);
       return child;
     };
@@ -104,14 +109,14 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
     /** 起一个，已经在起的就接着等它。 */
     function start() {
       if (!coming) {
-        const { child, drop } = raise(process.execPath, [script, kind, String(megabytes[kind]), String(idleMs)]);
+        const { child, drop } = raise(process.execPath, [script, kind, String(megabytes[kind]), String(idleMs)], THRIFTY);
         coming = { drop, ready: child.then((one) => (proc = take(one))).finally(() => (coming = null)) };
         coming.ready.catch(() => {}); // 可能已经没人在等
       }
       return coming.ready;
     }
     function take(child) {
-      const it = { child, call: null, over: false, leaving: false, timers: new Set() };
+      const it = { child, call: null, over: false, used: false, leaving: false, timers: new Set() }; // used：派过活，手上可能还占着前面的
       let rest = Buffer.alloc(0);
       const hear = (chunk) => {
         rest = Buffer.concat([rest, chunk]);
@@ -194,6 +199,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       };
       job.stop = () => stop('unwanted');
       cancels.push(after(it, ms, () => stop('late')));
+      it.used = true;
       it.child.stdin.write(`${JSON.stringify({ id, ...message })}\n`);
     });
 
@@ -207,7 +213,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       return times;
     };
     async function talk(job, message, ms) {
-      for (let again = 0; ; again++) {
+      for (let missed = 0; ;) {
         while (proc?.leaving) await proc.gone;
         if (job.unwanted) throw stopped();
         let it = proc;
@@ -223,16 +229,18 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
         }
         job.stop = null;
         if (job.unwanted) throw stopped();
-        const got = await send(it, job, message, ms);
-        if (got.missed && again < 3) continue;
+        const { used } = it, got = await send(it, job, message, ms);
+        if (got.missed && ++missed <= 3) continue;
+        const over = got.died && it.over, stale = over && used; // 做过活的进程超了，怪前面占着的没还，不怪这一件
+        if (stale && got.why === null) continue; // 换一个干净的重做：那时再超才算这张图太大
         if (got.ok) {
           deaths.delete(job.blame);
           return got;
         }
         // 因为没人要了才停掉的，不算它弄死的。
-        const times = got.died && got.why !== 'unwanted' ? died(job) : 0;
+        const times = got.died && !stale && got.why !== 'unwanted' ? died(job) : 0;
         if (job.unwanted) throw stopped();
-        if ((got.died && it.over) || got.code === 'too_large') throw new BufferError('too_large', SAY.large, FINAL);
+        if ((over && !stale) || got.code === 'too_large') throw new BufferError('too_large', SAY.large, FINAL);
         if (got.why === 'late') throw new BufferError('unavailable', SAY.late, FINAL);
         if (got.code === 'bad_file') throw new BufferError('bad_file', got.said, FINAL);
         if (got.died) throw new BufferError('unavailable', SAY.died, times >= 2 ? FINAL : {});

@@ -6,13 +6,18 @@ import { P3, profileOf, profileOfCodes, profileOfGamma, unpackProfile } from './
 import { othersIn, shelfOf } from './heic.mjs';
 import { cut, formatOf, isExif, isMpf, jpegIcc, jpegParts, pngParts, storesRgb, strange, webpParts } from './parts.mjs';
 
-/** 多少像素以上打不开、只能看；估出来多少 MB（2.3 GB）以上只能看。 */
+/** 多少像素以上打不开、只能看；估出来多少 MB（2.3 GB）以上，这一层就不收。 */
 export const MOST = Object.freeze({ open: 150e6, edit: 50e6, megabytes: 2355 });
 
-/** 改这张图再写回去，大约要多少 MB。`layers` 是有几层整张大的像素，小的按面积折。 */
+/** 写回时每一百万像素要多少 MB，照噪点最重的图量的：[合成那一步（没算层）, 别的步子里最费的那一步]。 */
+const EACH = { jpeg: [13, 23], png: [18, 26], deep: [25, 33], webp: [11, 34] };
+/**
+ * 改这张图再写回去，最多大约要多少 MB。`layers` 是有几层整张大的像素，小的按面积折。
+ * 写回是一步一步接着做的（file.mjs 的 relay），看两步里高的那个：层只在合成时占着，编码时已经放掉了。
+ */
 export function megabytesOf({ kind, bits = 8, w, h }, layers = 0) {
-  const each = kind === 'webp' ? 38 : kind === 'png' && bits === 16 ? 44 : 28;
-  return 200 + ((w * h) / 1e6) * (each + 4 * layers);
+  const [stack, rest] = EACH[kind === 'png' && bits === 16 ? 'deep' : kind] ?? EACH.png;
+  return 230 + ((w * h) / 1e6) * Math.max(stack + 4 * layers, rest);
 }
 
 const SAY = {
@@ -102,7 +107,7 @@ export function headOf(bytes, { platform = process.platform } = {}) {
   if (head.w * head.h > MOST.open || Math.max(head.w, head.h) > LIMITS.canvas) throw strange('这张图太大，打不开');
   const { w, h } = facing(head.turn, head.w, head.h), foreign = head.kind === 'cmyk' || head.kind === 'heic';
   if (foreign && platform !== 'darwin') throw strange('这台机器打不开这种图');
-  const big = head.w * head.h > MOST.edit || megabytesOf(head) > MOST.megabytes;
+  const big = head.w * head.h > MOST.edit; // 这么大以内，不放层的都存得回去
   const { look, others, ...rest } = head, viewOnly = big ? SAY.big : foreign ? { ...SAY.other, message: SAY.other.message + without(others) } : look && SAY[look], named = head.profile?.name;
   return { ...rest, w, h, space: named === 'p3' ? 'p3' : named === 'srgb' ? 'srgb' : 'other', ...(viewOnly ? { viewOnly: { ...viewOnly }, note: undefined } : {}) };
 }

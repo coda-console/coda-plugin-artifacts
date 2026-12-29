@@ -27,8 +27,44 @@ function unfilter(z, from, row, rows, step) {
   return rows * (row + 1);
 }
 
+/** 不隔行、8 位以上的，就是平常的图：就地挤掉每行开头那个字节，高低字节就地对调，不另开一份。别的回 undefined。 */
+function plainly(z, passes, { bits, step, deep }) {
+  const [{ row, ph }] = passes, size = row * ph;
+  if (passes.length > 1 || bits < 8 || (deep && z.byteOffset % 2)) return undefined;
+  unfilter(z, 0, row, ph, step);
+  for (let y = 0; y < ph; y++) z.copyWithin(y * row, y * (row + 1) + 1, (y + 1) * (row + 1));
+  if (!deep) return new Uint8Array(z.buffer, z.byteOffset, size);
+  z.subarray(0, size).swap16();
+  return new Uint16Array(z.buffer, z.byteOffset, size / 2);
+}
+/** 隔行的、一个字节装几个点的：一个点一个点地摆。 */
+function woven(z, passes, { w, h, bits, count, step, deep }) {
+  const samples = deep ? new Uint16Array(w * h * count) : new Uint8Array(w * h * count), mask = (1 << bits) - 1;
+  let from = 0;
+  for (const { x0, y0, dx, dy, pw, ph, row } of passes) {
+    const used = unfilter(z, from, row, ph, step);
+    for (let y = 0; y < ph; y++) {
+      const at = from + y * (row + 1) + 1, start = (y0 + y * dy) * w + x0;
+      for (let x = 0; x < pw; x++) {
+        for (let c = 0; c < count; c++) {
+          const i = x * count + c;
+          samples[(start + x * dx) * count + c] = deep ? (z[at + i * 2] << 8) | z[at + i * 2 + 1] : bits === 8 ? z[at + i] : (z[at + ((i * bits) >> 3)] >> (8 - bits - ((i * bits) & 7))) & mask;
+        }
+      }
+    }
+    from += used;
+  }
+  return samples;
+}
+
 /** 像素解开以后最多多出来多少字节还照开：有的软件会多写几行、补几个字节，别的看图软件都照样显示。 */
 const TAIL = 1024 * 1024;
+
+/** 各段像素拼成一整块：只有一段的不用再抄一份。 */
+const packedIn = (parts) => {
+  const found = parts.filter(({ kind }) => kind === 'IDAT').map(({ data }) => data);
+  return found.length === 1 ? found[0] : Buffer.concat(found);
+};
 
 /**
  * 读：{ w, h, bits, type, samples, data, parts }。samples 是每个点存着的数，一个通道一个（查色表的是第几号），原来几位就是几位；
@@ -44,27 +80,12 @@ export function read(bytes) {
   const whole = passes.reduce((sum, { ph, row }) => sum + ph * (row + 1), 0); // 解开该有多少字节：少了是坏的，多一点的不看
   let z;
   try {
-    z = inflateSync(Buffer.concat(parts.filter(({ kind }) => kind === 'IDAT').map(({ data }) => data)), { maxOutputLength: whole + TAIL });
+    z = inflateSync(packedIn(parts), { maxOutputLength: whole + TAIL, chunkSize: whole + 64 }); // 一块装下：默认一小块一小块地解，拼起来要多占一整份
   } catch {
     throw cut();
   }
   if (z.length < whole) throw cut();
-  const samples = deep ? new Uint16Array(w * h * count) : new Uint8Array(w * h * count), step = Math.max(1, (count * bits) >> 3);
-  let from = 0;
-  for (const { x0, y0, dx, dy, pw, ph, row } of passes) {
-    const used = unfilter(z, from, row, ph, step), mask = (1 << bits) - 1;
-    for (let y = 0; y < ph; y++) {
-      const at = from + y * (row + 1) + 1, start = (y0 + y * dy) * w + x0;
-      if (dx === 1 && bits === 8) samples.set(z.subarray(at, at + row), start * count);
-      else for (let x = 0; x < pw; x++) {
-        for (let c = 0; c < count; c++) {
-          const i = x * count + c;
-          samples[(start + x * dx) * count + c] = deep ? (z[at + i * 2] << 8) | z[at + i * 2 + 1] : bits === 8 ? z[at + i] : (z[at + ((i * bits) >> 3)] >> (8 - bits - ((i * bits) & 7))) & mask;
-        }
-      }
-    }
-    from += used;
-  }
+  const step = Math.max(1, (count * bits) >> 3), samples = plainly(z, passes, { bits, step, deep }) ?? woven(z, passes, { w, h, bits, count, step, deep });
   const it = { w, h, bits, type, samples, parts, clear: type === 4 || type === 6 ? undefined : of('tRNS'), table: of('PLTE') };
   return { ...it, data: toBytes(it) };
 }
@@ -115,17 +136,17 @@ export function make({ w, h, data }, { icc = null, shot = null, level = 6 } = {}
   head.writeUInt32BE(h, 4);
   head[8] = 8;
   head[9] = clear ? 6 : 2;
-  const color = icc ? [part('iCCP', packProfile(icc))] : [], said = shot ? [part('eXIf', shot)] : [];
-  return Buffer.concat([SIGNATURE, part('IHDR', head), ...color, ...said, part('IDAT', deflateSync(z, { level })), part('IEND', Buffer.alloc(0))]);
+  const color = icc ? part('iCCP', packProfile(icc)) : [], said = shot ? part('eXIf', shot) : [];
+  return Buffer.concat([SIGNATURE, ...part('IHDR', head), ...color, ...said, ...part('IDAT', squeeze(z, level)), ...part('IEND', Buffer.alloc(0))]);
 }
 
 const DROPPED = new Set(['PLTE', 'tRNS', 'bKGD', 'sBIT', 'hIST']); // 换了存法就说不通的段
 
 /**
- * 写：`now` 是改过的样子，和 `it.data` 一样摆（还没转正回来的、8 位 RGBA）。一样的通道照原来的数写，不一样的照 `now`。
- * 原来全透明、现在也全透明的点算没动：底下藏着的颜色留着。
+ * 写的前一半：摆好要压的那些行，回 { z, head, parts, … } 给 pack。`now` 是改过的样子，和 `it.data` 一样摆（还没转正回来的、8 位 RGBA）。
+ * 一样的通道照原来的数写，不一样的照 `now`。原来全透明、现在也全透明的点算没动：底下藏着的颜色留着。
  */
-export function write(it, now) {
+export function rows(it, now) {
   const { w, h, bits, type, samples, clear, data, parts } = it, total = w * h;
   let color = type === 2 || type === 3 || type === 6, alpha = type === 4 || type === 6 || !!clear, moved = false;
   for (let i = 0; i < total * 4 && !(color && alpha && moved); i += 4) {
@@ -164,19 +185,25 @@ export function write(it, now) {
   head[8] = deep ? 16 : 8;
   head[9] = type2;
   head[12] = 0;
-  const grown = color && (type === 0 || type === 4);
+  return { z, head, parts, same, grown: color && (type === 0 || type === 4) };
+}
+
+/** 写的后一半：压好，和别的段装在一起。像素都在 `z` 里了，原图、改过的那份这时已经用不着。 */
+export function pack({ z, head, parts, same, grown }) {
   const out = [SIGNATURE];
   let packed = false;
   for (const { kind, data: body } of parts) {
-    if (kind === 'IHDR') out.push(part(kind, head));
+    if (kind === 'IHDR') out.push(...part(kind, head));
     else if (kind === 'IDAT') {
-      if (!packed) out.push(part(kind, deflateSync(z, { level: 6 })));
+      if (!packed) out.push(...part(kind, squeeze(z, 6)));
       packed = true;
-    } else if (grown && kind === 'iCCP') out.push(part(kind, packProfile(colored(unpackProfile(body)))));
-    else if (same || !DROPPED.has(kind)) out.push(part(kind, kind === 'eXIf' ? withoutThumb(body) : body));
+    } else if (grown && kind === 'iCCP') out.push(...part(kind, packProfile(colored(unpackProfile(body)))));
+    else if (same || !DROPPED.has(kind)) out.push(...part(kind, kind === 'eXIf' ? withoutThumb(body) : body));
   }
   return Buffer.concat(out);
 }
+
+export const write = (it, now) => pack(rows(it, now));
 
 /** 一行挑一种过滤：看哪种剩下的数最小。 */
 const tries = [];
@@ -199,11 +226,13 @@ function filter(z, at, line, before, step, first) {
   (best === 1 ? sub : best === 2 ? up : paeth).copy(z, at + 1);
 }
 
+const squeeze = (z, level) => deflateSync(z, { level, chunkSize: Math.min(z.length + 64, 1024 * 1024) });
+
+/** 一段的几截：长度和名字、内容、校验。先不拼，像素那段大，拼一次就多占一份。 */
 function part(kind, data) {
-  const out = Buffer.allocUnsafe(data.length + 12);
-  out.writeUInt32BE(data.length, 0);
-  out.write(kind, 4, 'latin1');
-  data.copy(out, 8);
-  out.writeUInt32BE(crc32(out.subarray(4, 8 + data.length)), 8 + data.length);
-  return out;
+  const head = Buffer.alloc(8), tail = Buffer.alloc(4);
+  head.writeUInt32BE(data.length, 0);
+  head.write(kind, 4, 'latin1');
+  tail.writeUInt32BE(crc32(data, crc32(head.subarray(4))), 0);
+  return [head, data, tail];
 }

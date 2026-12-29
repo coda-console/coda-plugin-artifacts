@@ -70,7 +70,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
   const wants = (ask, units) => units.every((unit) => ask.units.includes(unit));
   class Proc {
     constructor(kind) {
-      Object.assign(this, { kind, job: null, old: [], exited: false, dying: false, held: Buffer.alloc(0) });
+      Object.assign(this, { kind, job: null, old: [], turns: 0, exited: false, dying: false, held: Buffer.alloc(0) });
       this.stdout = Object.assign(new EventEmitter(), { resume() {} });
       this.done = new Promise((resolve) => (this.finish = resolve));
       this.handle = {
@@ -100,12 +100,15 @@ export async function deskRound(seed, deskFor, steps = 220) {
         return;
       }
       claim(this.job === null, '手上还有一件就又派了');
+      this.turns++;
       const units = unitsOf(it), waiting = asks.filter((ask) => live(ask) && ask.kind === this.kind && !ask.begun);
       claim(asks.some((ask) => live(ask) && wants(ask, units)), `没人要的也做：${units}`);
+      if (it.do !== 'tiles') claim(!asks.some((ask) => live(ask) && ask.fate?.how === 'over' && wants(ask, units)), `干净的进程里都超了，还重做：${units}`);
       for (const unit of units) claim(!(known.has(unit) && store.has(known.get(unit))), `做过的又做：${unit}`);
       const mine = waiting.filter((ask) => wants(ask, units));
       // 刚才派过、没收到的那件是重派，已经轮到了
-      if (missed[this.kind] === 0 && mine.length > 0 && mine.every((ask) => ask.last)) claim(!waiting.some((ask) => !ask.last && ask.n < freed[this.kind] && !wants(ask, units)), '卡片的抢在别的前面');
+      if (missed[this.kind] === 0 && !redo[this.kind] && mine.length > 0 && mine.every((ask) => ask.last)) claim(!waiting.some((ask) => !ask.last && ask.n < freed[this.kind] && !wants(ask, units)), '卡片的抢在别的前面');
+      redo[this.kind] = false;
       starts++;
       const count = ++ran[this.kind];
       for (const ask of mine) {
@@ -143,6 +146,13 @@ export async function deskRound(seed, deskFor, steps = 220) {
       freed[this.kind] = asks.length;
       this.old.push(job);
       job.how = how;
+      // 做过活的进程超了，怪前面占着的没还：谁都没有说法，换一个干净的重派
+      if (how === 'stale' && !job.cancelled) {
+        redo[this.kind] = true;
+        again[this.kind]++;
+        for (const ask of asks) if (live(ask) && wants(ask, job.units)) ask.begun = false;
+        return job;
+      }
       for (const ask of asks) if (ask.outcome === null && wants(ask, job.units) && !(job.cancelled && !job.late && live(ask))) ask.fate = { how, late: job.late, blame: job.blame };
       if (!job.cancelled || job.late) fresh.push({ units: job.units, how, late: job.late, blame: job.blame, at: clock.now });
       if ((how === 'died' || how === 'over') && (!job.cancelled || job.late)) deaths.set(job.blame, (deaths.get(job.blame) ?? 0) + 1);
@@ -153,7 +163,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
       if (this.exited) return;
       say(`${this.kind} 退了`);
       this.exited = true;
-      this.end(this.over ? 'over' : 'died');
+      this.end(!this.over ? 'died' : this.turns > 1 ? 'stale' : 'over');
       this.finish({ code, signal: code === null ? 'SIGKILL' : null });
       if (calm || r.int(3)) this.stdout.emit('end');
     }
@@ -173,7 +183,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
       this.say({ id, ok: false, code, why: '坏了' });
     }
   }
-  const ran = { heavy: 0, light: 0 }, again = { heavy: 0, light: 0 }, freed = { heavy: 0, light: 0 }, missed = { heavy: 0, light: 0 }, known = new Map();
+  const ran = { heavy: 0, light: 0 }, again = { heavy: 0, light: 0 }, freed = { heavy: 0, light: 0 }, missed = { heavy: 0, light: 0 }, redo = { heavy: false, light: false }, known = new Map();
   const fresh = []; // 刚完的几件：进程死了还在收尾时来的，接上去一起得那个说法
   const host = {
     async spawn(_, [, kind]) {
