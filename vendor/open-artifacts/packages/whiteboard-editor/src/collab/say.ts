@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。“对这些东西说一句”的一个入口，给选中条、右键、批注列表顶上用。超过 50 样又不是一整片的不开卡片，说一声。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。“对这些东西说一句”的一个入口，给选中条、右键、批注列表顶上用。超过 50 样又不是一整片的不开卡片，说一声。多选里按 ⌘K 等于底下那颗「说一句」「完成」。见 vendor/open-artifacts/CHANGES.md。
 /**
  * "Say something about these": one way in for one element, several, an area,
  * an empty spot or the whole board. It opens the composer there, or, with
@@ -8,6 +8,8 @@
 import { flushSync } from 'react-dom';
 import type { Box } from '@openartifactsai/whiteboard-core';
 import { focusComposer } from '@openartifactsai/editor-kit';
+import { pressPick } from '@openartifactsai/editor-kit/react';
+import { cancelBoardGesture } from '../canvas/surface.ts';
 import type { Point } from '../lib/camera.ts';
 import { isComposingKey } from '@openartifactsai/ui/keys';
 import { isTypingTarget } from '../services/keyboard.ts';
@@ -84,8 +86,6 @@ export async function sayAbout(target: SayTarget, message?: SayMessage): Promise
     toggleCommentList(true);
     boardComments.composeWhole();
   } else {
-    // 正在多选里（⌘K）：几样定了，开始说。
-    boardComments.picks?.done();
     // The box is drawn and takes the focus inside the press that asked for it: an iPhone keeps its keyboard only so.
     flushSync(() => useComments.getState().setDraft(anchor));
     focusComposer();
@@ -106,6 +106,11 @@ export function startSayKeys(): () => void {
     if (editing !== null || isTypingTarget(event.target)) return;
     if (!boardComments.canComment() || lookingBack()) return;
     event.preventDefault();
+    // 正在多选里，它就是底下那颗「说一句」「完成」。拖着的框还没定，不算。
+    if (useComments.getState().adding) {
+      cancelBoardGesture();
+      return pressPick(() => void boardComments.picks?.say());
+    }
     const ids = [...picked];
     const layer = pickedLayerPart();
     void sayAbout(layer ? { kind: 'part', ...layer, words: null } : ids.length > 0 ? { kind: 'elements', ids } : { kind: 'board' });

@@ -631,8 +631,13 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   const alike = (a: Spot<A>, b: Spot<A>): boolean => {
     if (!a.others?.length && !b.others?.length && sameAnchor(a.anchor, b.anchor)) return true;
     if (!many) return false;
-    const [left, right] = [spread(a), spread(b)];
-    return left.length > 1 && left.length === right.length && left.every((one) => right.some((other) => sameAnchor(one, other)));
+    const [left, right] = [spread(a), [...spread(b)]];
+    // One to one: two of them may stand at the same place by now, and one other place is not both.
+    return left.length > 1 && left.length === right.length && left.every((one) => {
+      const at = right.findIndex((other) => sameAnchor(one, other));
+      if (at >= 0) right.splice(at, 1);
+      return at >= 0;
+    });
   };
   /** Exactly these anchors first; else ones that name the same places. */
   const spotIndex = (spots: readonly Spot<A>[], spot: Spot<A>): number => {

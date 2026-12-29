@@ -56,3 +56,15 @@ let given = 0;
 export const pageId = (kind: 'draft' | 'place'): string => `${kind}-${(given += 1)}`;
 
 export const placeOf = <A>(anchor: A): Place<A> => ({ id: pageId('place'), anchor });
+
+/**
+ * 一条批注说着几处：标记钉在 `pin`，别的各画一颗小点在哪。没了的（`spare` 回答 `null`）不画，标记站着的那一处也不画。
+ * 照位置认标记站在哪一处，不照先后：头一处没了，标记在下一处上；写着的时候，列里的先后和存着的也不一样。
+ */
+export function sparePoints<A, P extends { x: number; y: number }>(places: readonly Place<A>[], pin: P, spare: (anchor: A) => P | null): { id: string; at: P }[] {
+  if (places.length < 2) return [];
+  return places.flatMap(({ id, anchor }) => {
+    const at = spare(anchor);
+    return at && (at.x !== pin.x || at.y !== pin.y) ? [{ id, at }] : [];
+  });
+}
