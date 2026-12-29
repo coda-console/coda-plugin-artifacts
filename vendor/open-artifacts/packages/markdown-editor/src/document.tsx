@@ -630,11 +630,11 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     if (mode === 'preview') select();
   };
   const press = (event: MouseEvent): void => {
-    const { target, detail, clientX, clientY } = event;
+    const { target, clientX, clientY } = event;
     if (!(target instanceof Node) || over.contains(target)) return;
     if (!remarks?.adding()) return void remarks?.dismiss();
-    // 边上的标记不算；连着点两下算一下。
-    if (hadWords || detail > 1 || sheets[mode].rail.contains(target) || sheets[mode].selected() !== null) return;
+    // 边上的标记不算。同一处快点两下是加上又去掉，每一下都算。
+    if (hadWords || sheets[mode].rail.contains(target) || sheets[mode].selected() !== null) return;
     remarks.pointAt(clientX, clientY);
   };
   /** 连着点两下别选中一个词。 */

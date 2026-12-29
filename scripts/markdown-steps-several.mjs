@@ -64,7 +64,7 @@ export function severalSteps(h) {
   /** 手机上是真的手指：按鼠标算的话，选字是「松手就算」那一套。 */
   const tap = async ({ x, y }) => {
     if (!IOS) return h.frame.click(x, y);
-    await sleep(350); // 同一个地方紧接着点两下，浏览器当成双击，只算一下
+    await sleep(350); // 隔开，免得浏览器当成双击；快点几下另有一步（several-quick）
     await h.frame.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await h.frame.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
   };
@@ -204,6 +204,52 @@ export function severalSteps(h) {
     }
     await until('满了说一声', async () => (await each('[data-toast]')).join().includes('一次最多 12 处'));
     await says(some(12, '完成'));
+  });
+
+  check('several-quick', '同一段快点两下：加上又去掉，不选中一个词；快点三下是加上；两下落在挨着的两段上，各算各的', async () => {
+    /** 紧接着点几下，中间不等：[[x, y]…]。 */
+    const quick = async (spots) => {
+      if (IOS) await sleep(350); // 和上一次隔开
+      for (const [n, { x, y }] of spots.entries()) {
+        if (IOS) {
+          await h.frame.call('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+          await h.frame.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+        } else for (const type of ['mousePressed', 'mouseReleased']) await h.frame.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: n + 1 });
+      }
+      await sleep(300); // 等迟到的
+    };
+    const clean = async (what) => assert.deepEqual([await ev('String(getSelection())'), await cards()], ['', []], `${what}：没有选中词，也没开卡片`);
+    for (const editing of [false, true]) {
+      const within = editing ? '.cm-content' : '.md-preview';
+      const on = editing ? '编辑' : '预览';
+      await open(PLAN, { editing, shown: null });
+      await pick('周六早上出发', within);
+      await again();
+      await says(ONE);
+      await ev(`(window.__details ? null : document.addEventListener('click', (event) => window.__details.push(event.detail), true), window.__details = [], null)`);
+      const same = await where('自己带水', within);
+      await quick([same, same]);
+      assert.deepEqual(await ev('window.__details'), [1, 2], `${on}：浏览器认作双击`);
+      await says(ONE);
+      assert.equal(await checks(), 1);
+      await clean(`${on}快点两下`);
+      await quick([same, same, same]);
+      await says(some(2));
+      await clean(`${on}快点三下`);
+      await quick([same, same]);
+      await says(some(2));
+      await clean(`${on}选着的那段快点两下`);
+      // 挨着的两行，两下离得很近，一下在上一行的底边，一下在下一行的顶边。
+      const [up, low] = [await where('防潮垫', within), await where('头灯', within)];
+      const edge = (up.y + low.y) / 2;
+      const border = [{ x: up.x, y: edge - 3 }, { x: up.x, y: edge + 3 }];
+      await quick(border);
+      await says(some(4));
+      await clean(`${on}快点在交界`);
+      await quick(border);
+      await says(some(2));
+      await clean(`${on}交界再快点两下`);
+    }
   });
 
   check('several-away', '多选到一半、没写字就再指一处、再指一处到一半，换走再回来：不在多选里、没有东西选着；写了一半的话还说着那几处', async () => {

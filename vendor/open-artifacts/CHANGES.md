@@ -2048,4 +2048,4 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `markdown-editor/src/tracker.ts`、`posting.ts`、`titles.ts` | 每处一个槽，头一处的槽还是批注的编号；交的那一刻几处一起按现在的字写锚；标题是头一处加「等 N 处」，图片、画出来的图不写源码；全没了才说原文没了。存草稿时，别处刚改过的那句照一路跟到的位置写（`keptOf`），重开不认到隔壁一样的话上；对上过、字没变的只平移，不再照旧锚的前后文找。 |
 | `markdown-editor/src/remarks.ts`、`RemarksView.tsx` | 选着的几处、没写完的话（认编号）、每处的标记和勾；卡片贴着看得见的里最后加上的那处，决定了就不换，换了也不滚，人点了哪一行才过去。预览改了字要等一会才重画：没画完之前不照旧画面量，画完再标底色、再量（只说一处的也是）。 |
 | `markdown-editor/src/{sheet,preview}.ts`、`styles.css` | 点一下落在哪一整样上（源码的一行，预览的一段、一项、一格、一张图）；一次标几段，卡片贴着的那段深一点；图描一圈。 |
-| `markdown-editor/src/document.tsx`、`pointing.ts`、`chrome/{bar,editor,mount}.ts`、`main.ts` | 选中条的 `再指一处`；加减时点一下是整样、拖过是那几个字，链接不打开，手机上不叫出键盘；iPhone 选着的字停住了，底下多一颗 `加上`，按下那一刻就记着；告诉助手选着哪几处。 |
+| `markdown-editor/src/document.tsx`、`pointing.ts`、`chrome/{bar,editor,mount}.ts`、`main.ts` | 选中条的 `再指一处`；加减时点一下是整样（快点两下是加上又去掉）、拖过是那几个字，链接不打开，手机上不叫出键盘；iPhone 选着的字停住了，底下多一颗 `加上`，按下那一刻就记着；告诉助手选着哪几处。 |
