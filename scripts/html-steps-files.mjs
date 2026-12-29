@@ -18,9 +18,8 @@ export function steps(h) {
   const enabled = (id) => until(`「${id}」能点`, () => run(`(() => { const node = document.querySelector(${JSON.stringify(review(id))}); return Boolean(node?.getClientRects().length) && !node.disabled; })()`));
 
   const second = () => inside("document.querySelectorAll('.card p')[1].textContent");
-  /** 能退几层；退一层：Mac 点名字前的 ‹，iPhone 是客户端自己的返回。 */
+  /** 能退几层：Mac 数名字前的 ‹，iPhone 看报给客户端的。一份文件一个标签，看完另一份点回自己的标签，一直是 0；这个台子照旧客户端办，点回去就是给这一页换打开参数。 */
   const above = async () => (IOS ? (h.net.backs.at(-1) ?? []).length : (await each('.ca-chrome [data-action="back"]')).length);
-  const goBack = () => (IOS ? run('void __rig.back()') : click('.ca-chrome [data-action="back"]'));
   /** 从名字那一层看最早的那一版。 */
   async function look() {
     await click('.ca-chrome [data-opens="name"]');
@@ -348,7 +347,7 @@ export function steps(h) {
       },
     },
     {
-      id: 'files-beside', title: '点到旁边的网页：在本页换过去，带着 #… 滚到那一处；‹ 退回来',
+      id: 'files-beside', title: '点到旁边的网页：请宿主开，带着 #… 滚到那一处；点回来，这一份照旧',
       async run() {
         const there = await h.open(h.samplePage({ title: '另一份', more: '<div style="height:1200px"></div><h2 id="far">远处</h2><div style="height:900px"></div>' }), { name: 'beside-there.html' });
         const here = await h.open(h.samplePage({ title: '这一份', more: `<p><a id="go" href="./${there}#far">去另一份</a> <a id="lost" href="./no-such.html">没有的</a></p>` }), { name: 'beside-here.html' });
@@ -359,10 +358,9 @@ export function steps(h) {
         await h.running();
         await until('滚到那一处', () => inside("(() => { const r = document.getElementById('far').getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; })()"));
         assert.equal((await run('document.body.innerText')).includes('没找到那一处'), false);
-        await until('退得回去', async () => (await above()) === 1);
-        await h.shot('从旁边的网页退回');
-        await goBack();
-        await until('退回来了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(here)}`));
+        assert.equal(await above(), 0, '没有 ‹');
+        await h.send(here);
+        await until('回来了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(here)}`));
         await h.running();
         assert.equal(await headline(), '这一份');
         await h.sleep(Math.max(0, 1100 - (Date.now() - clicked))); // 两次打开链接至少隔一秒（frame/guards.ts），这里走得比人快
@@ -379,7 +377,6 @@ export function steps(h) {
         await h.agent(there, '营地、晚餐和篝火', '营地和篝火');
         await h.open();
         await click('.ca-chrome [data-opens="name"]');
-        await click(`.ca-chrome [data-layer="name"] .cc-off[data-path="${there}"]`); // 开着的列在名单里，去掉了才到「最近改过的」
         await click(`.ca-chrome [data-layer="name"] .cc-recent:not([data-id="opened"])[data-path="${there}"]`);
         await until('换过去了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)}`));
         await h.running();
@@ -388,7 +385,7 @@ export function steps(h) {
       },
     },
     {
-      id: 'files-hurry', title: '点到 B，B 没跑起来就退回 A：A 照常在跑，没发出去的话还在，B 迟到的不碰它',
+      id: 'files-hurry', title: '点到 B，B 没跑起来就点回 A：A 照常在跑，没发出去的话还在，B 迟到的不碰它',
       async run() {
         const there = 'hurry-there.html';
         await h.write(there, h.samplePage({ title: '慢的一份' }));
@@ -409,8 +406,8 @@ export function steps(h) {
           await until('B 的框在路上', async () => held === 1 && (await run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(there)} && Boolean(${DESK})`)));
           assert.equal((await h.state()).how, 'starting');
           assert.deepEqual(await run(`${store}.drafts.map((one) => one.text)`), [], '那句话不跟到 B 上');
-          await goBack();
-          await until('退回来了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(here)} && Boolean(${DESK})`));
+          await h.send(here);
+          await until('回来了', () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(here)} && Boolean(${DESK})`));
           await h.running();
         } finally {
           release();

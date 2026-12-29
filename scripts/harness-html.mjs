@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import * as plugin from '../plugin/main.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { mayGo, startEmbeds } from './harness-embeds.mjs';
-import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, inPlace, relay, spent } from './harness-host.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { samplePage } from './html-sample.mjs';
 import { mockStart } from './start-rig.mjs';
@@ -134,6 +134,7 @@ const HOSTING = `<script>(() => {
     if (source !== window || data?.codaView !== 'call') return;
     let reply;
     try { reply = await (await real(base + '/bridge', { method: 'POST', body: JSON.stringify({ view, method: data.method, params: data.params ?? null }) })).json(); } catch (error) { reply = { error: String(error?.message ?? error) }; }
+    if (reply.context) rig.go(reply.context);
     window.postMessage({ codaView: 'reply', id: data.id, ...reply }, '*');
   }, true);
   new EventSource(base + '/events?view=' + view).addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
@@ -166,11 +167,13 @@ async function serve(req, res) {
     const view = views.get(which) ?? {};
     let value = null;
     if (method === 'post') await view.hear?.(params.message);
-    if (method === 'open') net.opened.push(params.url);
+    const context = method === 'open' ? inPlace(SESSION, params.target) : null;
+    if (context) view.opening = context.args;
+    else if (method === 'open') net.opened.push(params.url);
     if (method === 'back') net.backs.push(params.path);
     if (method === 'state') view.kept = params.value;
     if (method === 'embed') value = embeds.embed(params.url);
-    return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ value }));
+    return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ value, ...(context ? { context } : {}) }));
   }
   if (url.pathname.startsWith('/service/')) {
     if (net.offline) return res.destroy();

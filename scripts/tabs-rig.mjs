@@ -62,7 +62,7 @@ export function createSide(rig, { phone = false, old = false, keep = phone ? 3 :
       tab.hidden = false;
     } else {
       tab.hidden = false;
-      tab.page = await rig.open(null, { args: tab.args, phone, device, session: tab.session, opening: tab.opening, key: slotOf(tab), wait: false, opens: (target) => fromPage(tab, target) });
+      tab.page = await rig.open(null, { args: tab.args, phone, device, session: tab.session, opening: tab.opening, key: slotOf(tab), wait: false, frames: 'yes', opens: (target) => fromPage(tab, target) });
       log.push(['载入', tab.file]);
     }
     await trim();

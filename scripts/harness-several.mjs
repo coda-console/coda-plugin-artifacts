@@ -58,7 +58,12 @@ const KINDS = {
   },
   网页: {
     file: '丙.html', text: samplePage(), by: 4,
-    move: (p) => p.inside('void scrollTo({ top: 420, behavior: "instant" })'),
+    // 刚跑起来时还没排完、或者正滚回上次那儿，滚了不算：滚过去、过一会儿还在，才算挪开了。
+    move: (p) => until('网页滚过去了', async () => {
+      await p.inside('void scrollTo({ top: 420, behavior: "instant" })');
+      await sleep(200);
+      return await p.inside('scrollY') > 200;
+    }),
     at: async (p) => [await p.inside('scrollY')],
     ready: (p) => until('网页在跑', async () => (await p.ev('window.__codaArtifacts.desk?.page?.state?.()'))?.how === 'running', 25_000),
     edit: (rig) => rig.agent('丙.html', '离城一个小时', '离城半个小时'),
@@ -689,6 +694,7 @@ step('位置：图片的「图层」关掉了，换走再回来、重来都还�
   await awayAndBack(a);
   await sleep(500);
   assert.equal(await shown(a), false, '换走再回来还关着');
+  a.go(PICTURE); // 宿主那边换回这一份：重来听参数里的
   await sleep(800);
   a = await rig.again(a);
   await until('画好了', () => a.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000);
@@ -1313,10 +1319,10 @@ step('键盘：名单里的行、× 都能走到，去掉一份以后键盘还�
   assert.equal(await a.ev(`Boolean(document.activeElement.closest('.ca-files-opens'))`), true);
 });
 
-step('口子：页面里换文件都经同一个函数', async (rig, phone) => {
+step('口子：页面里看另一份文件都经同一个函数，去掉眼前这份、换到旁边那份的不算', async (rig, phone) => {
   await files(rig);
   await rig.put('链.md', '# 链\n\n去看[甲](甲.md)。\n');
-  rig.instead.set('view/host/turn-to.mjs', 'export const oneFile = () => false;\nexport const turnTo = (target, here) => ((window.__turned ??= []).push(target.path), here(target));\n');
+  rig.instead.set('view/host/turn-to.mjs', 'export const pageKind = () => ({ one: false, apart: false });\nexport const createTurn = () => ({ one: false, to: (target, here) => ((window.__turned ??= []).push(target.path), here(target)) });\n');
   const a = await rig.open('链.md', { phone });
   await at(a, '链.md');
   await a.click('.md-preview a', '甲');
@@ -1332,7 +1338,262 @@ step('口子：页面里换文件都经同一个函数', async (rig, phone) => {
   await browse(a);
   await a.click('.ca-files-opens button[data-opened][data-path="甲.md"]');
   await at(a, '甲.md');
-  assert.deepEqual(await a.ev('window.__turned'), ['甲.md', '乙.board.json', '甲.md', '乙.board.json', '链.md', '甲.md']);
+  assert.deepEqual(await a.ev('window.__turned'), ['甲.md', '乙.board.json', '乙.board.json', '链.md', '甲.md']);
+});
+
+// ---- 一份文件一个标签（tabs-rig.mjs 的假宿主） ----
+
+const WEEK = '周报.md', PLAN = '计划.md', BOOK = '账本.md';
+/** 三份文档：周报最上面有一个指到计划「第三季度」的链接，那一节在计划第 60 段后面。 */
+async function three(rig) {
+  const plan = long('计划').split('\n\n');
+  await rig.put(WEEK, long('周报').replace('\n\n', '\n\n[去看计划](计划.md#第三季度)\n\n'));
+  await rig.put(PLAN, [...plan.slice(0, 61), '## 第三季度', ...plan.slice(61)].join('\n\n'));
+  await rig.put(BOOK, long('账本'));
+}
+const tabsOf = (side) => side.tabs.map((file) => (file === null ? '空' : basename(file)));
+/** 等宿主做完，露着的那一页打开了 `name`（null 是停在首页）。回答这一页。 */
+async function front(side, name) {
+  await side.settled();
+  const p = side.page;
+  await p.ready();
+  if (name === null) await until('停在首页', p.home);
+  else await at(p, name);
+  return p;
+}
+const notice = (p) => p.ev(`(() => { const n = document.getElementById('ca-notice'); return n.hidden ? null : n.querySelector('.ca-notice-text').textContent; })()`);
+const link = (p) => p.click('.md-preview a', '去看计划');
+const inList = (p, name) => p.click(`#ca-entry button[data-path="${name}"]`);
+const opensOf = (p) => p.calls.filter(([method, params]) => method === 'open' && params.target?.args).length;
+const clean = async (rig) => { for (const p of rig.pages.values()) if (!p.gone) assert.deepEqual(await p.errors(), [], `第 ${p.n} 页`); };
+
+for (const [how, options] of [['', {}], ['，宿主先答话、后给参数', { answer: 'first' }], ['，没跟上的旧客户端：一个标签里换着看', { old: true }]]) {
+  step(`标签：首页挑周报，点链接到计划，聊天里点周报，各在各的标签${how}`, async (rig, phone) => {
+    await three(rig);
+    const side = rig.side({ phone, old: options.old });
+    side.answer = options.answer ?? null;
+    await side.blank();
+    await inList(await front(side, null), WEEK);
+    await until('周报开了', async () => (await side.page.path()) === WEEK);
+    const week = await front(side, WEEK);
+    await link(week);
+    await until('计划开了', async () => (await side.page.path()) === PLAN);
+    const plan = await front(side, PLAN);
+    const [line] = await still(plan, '文档');
+    assert.ok(near(line, 61, 2), `停在第三季度：第 ${line} 段`);
+    if (options.old) assert.deepEqual([tabsOf(side).length, plan === week], [1, true]);
+    else assert.deepEqual([tabsOf(side), await week.path(), await week.home()], [[WEEK, PLAN], WEEK, false], '周报那页没动');
+    await side.chat(WEEK);
+    const back = await front(side, WEEK);
+    assert.equal(back, week, '原来那一页');
+    if (!options.old) assert.deepEqual([tabsOf(side), await plan.path()], [[WEEK, PLAN], PLAN]);
+    await clean(rig);
+  });
+}
+
+step('标签：点链接到那个标题；滚开、收掉再回来不再跳；人又点了一次才跳', async (rig, phone) => {
+  await three(rig);
+  const side = rig.side({ phone });
+  await side.chat(WEEK);
+  const week = await front(side, WEEK);
+  await link(week);
+  await until('计划开了', async () => tabsOf(side).length === 2);
+  const plan = await front(side, PLAN);
+  const jumped = await still(plan, '文档');
+  await wheel(plan, 1500);
+  await until('滚开了', async () => (await KINDS.文档.at(plan))[0] > jumped[0] + 5);
+  const there = await still(plan, '文档');
+  await sleep(900);
+  await side.pick(WEEK);
+  await side.pressure();
+  await side.pick(PLAN);
+  const again = await front(side, PLAN);
+  assert.notEqual(again, plan);
+  await stands(again, '文档', there, '收掉再回来停在后来那里');
+  await side.pick(WEEK);
+  await link(await front(side, WEEK));
+  await until('又到计划', async () => side.page === again);
+  await until('跳到第三季度', async () => near((await KINDS.文档.at(again))[0], jumped[0], 2));
+  assert.deepEqual(tabsOf(side), [WEEK, PLAN]);
+  await clean(rig);
+});
+
+step('标签：先问在哪没有回音：写着正在打开，到点说连不上；放行以后也不再开出来', async (rig, phone) => {
+  await three(rig);
+  const source = await readFile(new URL('../plugin/view/host/turn-to.mjs', import.meta.url), 'utf8');
+  assert.match(source, /WHERE_MS = 8000;/);
+  rig.instead.set('view/host/turn-to.mjs', source.replace('WHERE_MS = 8000;', 'WHERE_MS = 1500;'));
+  const side = rig.side({ phone });
+  await side.chat(WEEK);
+  const week = await front(side, WEEK);
+  const { hold, open } = held(/^where$/);
+  week.hold = hold;
+  await link(week);
+  await until('写着正在打开', async () => (await notice(week)) === '正在打开 计划…');
+  await until('到点了', async () => (await notice(week)) === '没能打开「计划」：连不上');
+  week.hold = null;
+  open();
+  await sleep(800);
+  await side.settled();
+  assert.deepEqual([tabsOf(side), await week.path(), opensOf(week)], [[WEEK], WEEK, 0]);
+  await link(week);
+  await until('再点就开了', async () => tabsOf(side).length === 2);
+  await front(side, PLAN);
+  await clean(rig);
+});
+
+step('标签：同一下连点两次、开的途中又点了另一份：各开各的，没有多的；停在列表上的回到参数里那一份', async (rig, phone) => {
+  await three(rig);
+  const side = rig.side({ phone });
+  await side.chat(WEEK);
+  const week = await front(side, WEEK);
+  let gate = held(/^where$/);
+  week.hold = gate.hold;
+  await link(week);
+  await link(week);
+  await until('都问着', async () => [...week.streams.values()].filter((route) => route === 'where').length === 2);
+  gate.open();
+  await until('计划开了', async () => opensOf(week) === 2);
+  await front(side, PLAN);
+  assert.deepEqual([tabsOf(side), await week.path()], [[WEEK, PLAN], WEEK]);
+  await side.close(PLAN);
+  await front(side, WEEK);
+  await browse(week);
+  gate = held(/^where$/);
+  week.hold = gate.hold;
+  await inList(week, PLAN);
+  await inList(week, BOOK);
+  await until('都问着', async () => [...week.streams.values()].filter((route) => route === 'where').length === 2);
+  gate.open();
+  await until('都开了', async () => tabsOf(side).length === 3);
+  await at(week, WEEK);
+  await side.settled();
+  assert.deepEqual([tabsOf(side).toSorted(), opensOf(week)], [[BOOK, WEEK, PLAN].toSorted(), 4]);
+  await clean(rig);
+});
+
+step('标签：「全部文件」在这一页里换成列表，有一行回得去；停在列表上被收掉，回来是那一份、原来那里', async (rig, phone) => {
+  await three(rig);
+  const side = rig.side({ phone });
+  await side.chat(WEEK);
+  const week = await front(side, WEEK);
+  await wheel(week, 1500);
+  const there = await still(week, '文档');
+  await sleep(900);
+  await browse(week);
+  assert.deepEqual(await week.each('.ca-files-back'), ['‹ 回到「周报」']);
+  assert.deepEqual(await homeRows(week), [], '单份页没有「开着的几份」');
+  await week.shot(`back-${phone ? 'ios' : 'mac'}`);
+  await week.click('.ca-files-back');
+  await at(week, WEEK);
+  await stands(week, '文档', there, '回到原来那里');
+  await layer(week);
+  assert.deepEqual(await week.each(`${LAYER} [data-id="opened"], ${LAYER} [data-id="off"]`), []);
+  await layer(week, false);
+  await browse(week);
+  await sleep(600);
+  await side.crash();
+  await stands(await front(side, WEEK), '文档', there, '重来停在原来那里');
+  // 点的正是参数里那一份：回到它，不多开
+  const now = side.page;
+  await browse(now);
+  await inList(now, WEEK);
+  await front(side, WEEK);
+  assert.deepEqual([tabsOf(side), side.page === now], [[WEEK], true]);
+  // 没带文件的，没有那一行
+  await side.blank();
+  const blank = await front(side, null);
+  assert.deepEqual(await blank.each('.ca-files-back'), []);
+  await clean(rig);
+});
+
+step('标签：宿主不让开：在原处照它的话说，自己不换；新建的说清文件已经建好', async (rig, phone) => {
+  await three(rig);
+  const side = rig.side({ phone });
+  side.refuse = '主窗口已关闭';
+  await side.chat(WEEK);
+  const week = await front(side, WEEK);
+  await link(week);
+  await until('说了', async () => (await notice(week)) === '没能打开「计划」：主窗口已关闭');
+  assert.equal(await week.path(), WEEK);
+  await week.shot(`refuse-${phone ? 'ios' : 'mac'}`);
+  await browse(week);
+  await inList(week, PLAN);
+  await until('写在列表的提示行里', async () => (await week.each('.ca-files-fault'))[0] === '没能打开「计划」：主窗口已关闭');
+  assert.equal(await week.home(), true);
+  await week.click('.ca-files-find');
+  await week.page.insert('季度总结');
+  await until('给新建', () => week.has('.ca-files-do', '季度总结'));
+  await week.click('.ca-files-do', '新建文档');
+  await until('说建好了', async () => (await week.each('.ca-files-fault'))[0] === '没能打开「季度总结」：主窗口已关闭。文件已经建好，列表里有');
+  assert.equal(typeof await rig.disk('季度总结.md'), 'string');
+  await until('列表里有', () => week.has('#ca-entry button[data-path="季度总结.md"]'));
+  side.refuse = null;
+  await inList(week, '季度总结.md');
+  await until('开了', async () => tabsOf(side).length === 2);
+  await front(side, '季度总结.md');
+  assert.equal(await week.path(), WEEK);
+  await clean(rig);
+});
+
+step('标签：关了再开、退出 App 再开，都停在上次那儿；别的标签看着的不串', async (rig, phone) => {
+  await three(rig);
+  const side = rig.side({ phone });
+  await side.chat(PLAN);
+  const plan = await front(side, PLAN);
+  await wheel(plan, 900);
+  const other = await still(plan, '文档');
+  await side.chat(WEEK);
+  const week = await front(side, WEEK);
+  await wheel(week, 1800);
+  const there = await still(week, '文档');
+  await sleep(900);
+  await side.close(WEEK);
+  await side.chat(WEEK);
+  await stands(await front(side, WEEK), '文档', there, '关了再开');
+  await side.restart();
+  if (phone) assert.deepEqual(tabsOf(side), []);
+  await side.chat(PLAN);
+  await stands(await front(side, PLAN), '文档', other, '重开 App，计划');
+  await side.chat(WEEK);
+  await stands(await front(side, WEEK), '文档', there, '重开 App，周报');
+  await clean(rig);
+});
+
+step('标签：访客的页面还是一页里换着看，从不请宿主开文件，也看不到主人开过哪几份', async (rig, phone) => {
+  await three(rig);
+  const side = rig.side({ phone });
+  await side.chat(BOOK);
+  await front(side, BOOK);
+  await sleep(600);
+  const asked = [];
+  const guest = await rig.open(null, { phone, device: 'guest', frames: 'no', opens: (target) => void asked.push(target) });
+  assert.deepEqual(await homeRows(guest), []);
+  await inList(guest, WEEK);
+  await at(guest, WEEK);
+  await link(guest);
+  await at(guest, PLAN);
+  assert.deepEqual(await listed(guest), [WEEK, `${PLAN} ←`]);
+  await turn(guest, WEEK);
+  assert.deepEqual([asked, tabsOf(side)], [[], [BOOK]]);
+  await clean(rig);
+});
+
+step('标签：没跟上的旧客户端，连着网换来换去，写的字一个不丢', async (rig, phone) => {
+  await three(rig);
+  const side = rig.side({ phone, old: true });
+  await side.chat(WEEK);
+  const p = await front(side, WEEK);
+  await p.write('第 1 段，', '甲乙丙');
+  await p.mode('预览');
+  await link(p);
+  await front(side, PLAN);
+  assert.deepEqual([tabsOf(side).length, side.page === p], [1, true]);
+  await p.write('第 62 段，', '丁戊己');
+  await side.chat(WEEK);
+  await front(side, WEEK);
+  await until('都存上了', async () => (await rig.disk(WEEK)).includes('甲乙丙') && (await rig.disk(PLAN)).includes('丁戊己'));
+  await clean(rig);
 });
 
 // ---- 重来听谁的 ----

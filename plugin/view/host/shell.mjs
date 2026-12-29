@@ -28,7 +28,6 @@ import { roomUnder } from './room.mjs';
 import { inOrder } from './link.mjs';
 import { saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
-import { turnTo } from './turn-to.mjs';
 import { LIMITS_MS, slowText, stopText, waiting } from './startup.mjs';
 
 const MARKS = { pass: '✓', fail: '✗', info: 'ℹ', unverified: '?', skipped: '–' };
@@ -64,7 +63,7 @@ function renderChecks(list, checks) {
 
 /**
  * 装上外壳。`session`：这一页的会话；`go(target)`：当场换过去（boot.mjs 给的，见 entry.mjs 的 bindContexts）；
- * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在左上那一层最上面；
+ * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在左上那一层最上面；`turn`：点了另一份去哪开（turn-to.mjs）；
  * `trail`：点链接换过来的那一串（trail.mjs）；`nativeBack`：返回由客户端画。回答：
  * - follow(path, fragment)、back(steps)：点链接换到另一个文件、退回去（back 没得退回答 false）；
  * - setFormat(format)：定了打开哪个文件、开始打开时给它的格式说明（formats/），名字、叫法、标题、冲突提示都从它问；没打开成、退回首页时给 null；
@@ -79,7 +78,7 @@ function renderChecks(list, checks) {
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
-export function mountShell({ trace, opened, screen, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
+export function mountShell({ trace, opened, screen, turn, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
   const state = panel.querySelector('.ca-diag-state');
@@ -146,17 +145,21 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     reload.cancel();
     switching.to(target);
   };
-  const open = (path, id) => turnTo({ path, id }, switchTo);
+  const turnTo = (target) => {
+    if (turn.one) act(`开 ${target.path}`);
+    return turn.to({ session, ...target }, switchTo);
+  };
+  const open = (path, id) => turnTo({ path, id });
   /** 从名单里去掉一份。眼前这份的先换到它后面那份（没有就前面那份，都没有回首页），真换走了才去掉：`closes` 一路带到 screen.mjs 的 front，只在那里判。 */
   const off = (id) => {
     if (id !== fileId) return screen.remove(session, id);
     const next = screen.beside(session, id);
-    if (next) turnTo({ path: next.name, id: next.id, closes: id }, switchTo);
+    if (next) switchTo({ path: next.name, id: next.id, closes: id });
     else switchTo({ home: true, closes: id });
   };
   const browse = () => switchTo({ home: true });
-  // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）。
-  const follow = (path, fragment) => turnTo({ path, via: { kind: 'follow', from: { path: filename, id: fileId, name: format?.nameOf(filename, title) ?? filename }, fragment } }, switchTo);
+  // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）；另开标签的只带上要到的那一处。
+  const follow = (path, fragment) => turnTo({ path, fragment, via: { kind: 'follow', from: { path: filename, id: fileId, name: format?.nameOf(filename, title) ?? filename }, fragment } });
   const back = (steps) => {
     const to = trail?.back(steps);
     if (to) switchTo(to);
@@ -353,13 +356,17 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     } : null;
     notice.hidden = false;
   };
+  /** 还写着这一句就收起来。 */
+  const hideNotice = (text) => {
+    if (notice.querySelector('.ca-notice-text').textContent === text) notice.hidden = true;
+  };
   // 超过上限、没写进文件：人要知道删短就好。左上那一句放不全，所以另在提示条写全，能关掉；写回去了就收起。
   let told = null;
   const tellOverLimit = () => {
     const problem = save.problem();
     const over = problem?.code === 'unwritable' ? problem.message : null;
     if (over === told) return;
-    if (told !== null && notice.querySelector('.ca-notice-text').textContent === told) notice.hidden = true;
+    if (told !== null) hideNotice(told);
     told = over;
     if (over !== null && notice.hidden) showNotice(over);
   };
@@ -490,6 +497,7 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     follow,
     back,
     showNotice,
+    hideNotice,
     setFormat(next) {
       format = next;
       title = undefined; // 上一次没打开成的留下的

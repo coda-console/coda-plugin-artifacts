@@ -127,12 +127,13 @@ const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : 
  * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
  * - lost()、putBack({ id, rename })：问 /lost、/back，没有就不给；
  * - opened：开着的几份 { rows(), taken()（下面不再列的路径）, off(id), onChange(run), watch(signal) }，列在搜索框下的头一段；不给就没有；
- * - open(path)：打开一个文件，打不开自己告诉人（可以用回答里的 complain）；diagnose()：打开诊断；
+ * - back：{ name, run() }，从一份文件里来的，最上面给一行回去；
+ * - open(path, id?, made?)：打开一个文件，打不开自己告诉人（可以用回答里的 complain）；`made`：刚在这里建好的；diagnose()：打开诊断；
  * - failed(error, retry)：列不出来时调，怎么说由调用方定（可以用回答里的 say）；pathOf(text)：粘贴来的字 → 路径（引号、file://）；
  * - `signal`：中止就不再画；`phone`、`now` 不给就自己看。
  * 回答 { refresh(), say(text, action?), complain(text), close() }：say 在搜索框下面写现在怎样，action 是 { label, run }；complain 写刚才那一下为什么没成，再打字、再点就收起。text 为空收起。
  */
-export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, opened, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
+export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, opened, back, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
   const known = formats.filter((format) => format.home);
   const creatable = known.filter((format) => format.home.create);
   const formatOf = (name) => known.find((format) => format.name === name);
@@ -156,7 +157,9 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const bar = el('div', { class: 'ca-files-bar' }, el('div', { class: 'ca-files-line' }, el('label', { class: 'ca-files-find' }, icon('search'), input, clear), add), tabs);
   const body = el('div', { class: 'ca-files-body' });
   const opens = el('section', { class: 'ca-files-opens', 'aria-label': '开着的几份', hidden: true });
-  const scroller = el('div', { class: 'ca-files-scroll' }, bar, fault, note, opens, body);
+  const home = back && el('button', { class: 'ca-files-back', text: `‹ 回到「${back.name}」` });
+  if (home) on(home, 'click', () => back.run());
+  const scroller = el('div', { class: 'ca-files-scroll' }, home, bar, fault, note, opens, body);
   const root = el('div', { class: `ca-files${phone ? ' ca-files-phone' : ''}` }, scroller);
 
   // 手指（或鼠标键）按着时，晚到的回答先不画：按着的那一行换掉或挪开了，这一下就点空，或者点到别的行上。松手、点按办完再补，先后照旧。
@@ -408,7 +411,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     }));
     const samples = known.filter((format) => format.home.sample).map((format) => {
       const button = el('button', { class: 'ca-files-b ca-files-plain', text: format.home.sample, data: { sample: format.name } });
-      button.addEventListener('click', () => attempt(async () => open((await sample()).path)));
+      button.addEventListener('click', () => attempt(async () => open((await sample()).path, undefined, true)));
       return button;
     });
     body.replaceChildren(el('div', { class: 'ca-files-zero' }, el('p', { text: `这里还没有${known.map((format) => format.words.file).join('、').replace(/、([^、]*)$/, '和$1')}` }), start, ...samples, losts, diagnoseButton()));
@@ -492,7 +495,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const { words } = formatOf(found.format);
     const act = found.exists
       ? doing('打开它', `已经有 ${found.path}`, () => open(found.path), { path: found.path })
-      : doing(`存成${words.file}并打开`, `另存成 ${found.path}，原来的文件不动`, async () => open((await adopt({ path })).path), { adopt: found.path });
+      : doing(`存成${words.file}并打开`, `另存成 ${found.path}，原来的文件不动`, async () => open((await adopt({ path })).path, undefined, true), { adopt: found.path });
     return { parts: [el('p', { class: 'ca-files-no', text: `${path.split('/').pop()} 里是${words.file}「${found.title}」` }), act], settled: true };
   }
 
@@ -558,7 +561,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   // —— 新建 ——
   async function make(name, format) {
     const made = await create({ name, format });
-    if (!ended.aborted) await open(made.path);
+    if (!ended.aborted) await open(made.path, undefined, true);
   }
 
   function closeLayer(refocus = false) {
@@ -636,7 +639,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       // 刚好被别处建出来了：没有覆盖，改成打开它。
       if (made.exists) return show({ ...planned, ...made });
       closeLayer();
-      await open(made.path);
+      await open(made.path, undefined, true);
     });
     const local = { signal: mine.gone.signal };
     name.addEventListener('input', update, local);

@@ -3,9 +3,10 @@
 //   POST /lost      { session } → { files, total }；POST /back { session, id, rename? } → { path } 或 { taken } 或 { expired }  没提交就归档的，放回来（lost.mjs）
 //   POST /recent    { session, id?, opened? } → { files: [{ id, path, title }], opened: [{ id, path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个、名单里的几份（opened，编号）和已经不在的；标题和 /files 里的一样，名单里的也一并说
 //   POST /link      { session, path, from? } → { path, absolute, format }  页面上点了指向文件的链接：在不在、在不在能打开的目录里、有没有打得开它的格式（files.mjs 的 linkedFile）
+//   POST /where     { session, path?, id? } → { id, path, absolute }   请宿主开一份文件之前先问在哪、打不打得开，只查不登记（files.mjs 的 whereIs）；只给 id 的照它登记的名字找
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
-//   POST /enter     { session, by, page?, on, opening?, asked?, alone? } → { page, again, files: [{ id, name, at, spot? }], current }   一页问自己是哪个画面，怎么认见 screens.mjs；name 是对外的名字，会话现在照它打开的不是这一份为 null
-//   POST /keep      { session, by, page?, n, on, opening?, asked?, files: [{ id, at, spot? }], current } → { page } 或 { taken: true }   这个画面开着哪几份、眼前是哪一份，整份报；taken：画面归了别的页，不带 page 再报一次就另领一个
+//   POST /enter     { session, by, page?, on, opening?, asked?, alone?, apart? } → { page, again, files: [{ id, name, at, spot? }], current }   一页问自己是哪个画面，怎么认见 screens.mjs；name 是对外的名字，会话现在照它打开的不是这一份为 null
+//   POST /keep      { session, by, page?, n, on, opening?, asked?, alone?, apart?, files: [{ id, at, spot? }], current } → { page } 或 { taken: true }   这个画面开着哪几份、眼前是哪一份，整份报（alone 的只报自己这一份，别的留着）；taken：画面归了别的页，不带 page 再报一次就另领一个
 //   下面三条给旧版插件的页面，只管最后那一份；它们合起来当一个画面。
 //   POST /last      { session } → { path }                这个会话上次打开的文件（哪种格式都行；对外的名字，files.mjs 的 nameOf），没有为 null；会话现在照这个名字打开的不是记下的那一份、记录里没有根（0.1.2 之前的）也是 null
 //   POST /remember  { session, id } → {}                  记下这个会话上次打开的文件（只记一个）：id 是 /open 回答的文件编号，目录和路径取这个编号登记的，不再查会话现在的工作目录；没给或没登记过报错
@@ -16,10 +17,10 @@
 import { copyFile, constants, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { confine, fileDir, linkedFile, nameOf, reaches, readMeta, rootsOf, sha256, workspaceOf, writeAtomic } from './files.mjs';
+import { confine, fileDir, linkedFile, nameOf, reaches, readMeta, rootsOf, sha256, whereIs, workspaceOf, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { createHome } from './home.mjs';
-import { enter, keep, MOST, old, viewsOf, whoOf } from './screens.mjs';
+import { enter, keep, LISTED, namesFor, old, viewsOf, whoOf } from './screens.mjs';
 import { failure, json, readBody } from './service.mjs';
 
 const SAMPLE_NAME = 'sample.board.json';
@@ -156,8 +157,8 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
         const found = enter(views, who, now());
         const { path = null, checkout, place, at, order } = saved ?? {};
         await saveLast(session, { path, checkout, place, at, order, views: found.views });
-        const { page, files, current } = found.view;
-        return { page, again: found.again, current, files: files.map((one) => ({ id: one.id, name: reaches(roots, one) ? nameOf(one) : null, at: one.at, ...(one.spot ? { spot: one.spot } : {}) })) };
+        const { page, current } = found.view;
+        return { page, again: found.again, current, files: namesFor(found, who).map((one) => ({ id: one.id, name: reaches(roots, one) ? nameOf(one) : null, at: one.at, ...(one.spot ? { spot: one.spot } : {}) })) };
       });
     },
     '/keep': ({ session, ...ask }) => {
@@ -185,7 +186,7 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       return lost.putBack({ session, id, rename: rename === true });
     },
     async '/recent'({ id, opened, session }, checkout) {
-      const ids = (Array.isArray(opened) ? opened : []).filter((one) => typeof one === 'string').slice(0, MOST);
+      const ids = (Array.isArray(opened) ? opened : []).filter((one) => typeof one === 'string').slice(0, LISTED);
       const roots = await rootsOf(host, session);
       const listed = await Promise.all(ids.map(async (one) => {
         try {
@@ -241,6 +242,7 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
         return {};
       });
     },
+    '/where': (body) => whereIs(host, state, body),
     '/link': (body) => linkedFile(host, state, body),
     async '/sessions'({ session, id }) {
       return sessionsOf(host, { session, meta: await readMeta(state, id) });

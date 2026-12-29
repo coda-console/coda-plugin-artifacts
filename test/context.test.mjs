@@ -318,10 +318,10 @@ test('宿主按文件点开的（args.file）：照它给的路径开，行号�
 
 // 同一份已经开着、人又带着行号点了一次：跳过去，不重新挂。
 const lined = (path, opening, line) => ({ args: { file: { path, line } }, opening });
-/** 照 boot.mjs：挂好能力以后交出「跳到第几行」。 */
+/** 照 boot.mjs：挂好能力以后交出「跳到哪一处」。 */
 const jumps = (view) => {
   const got = [];
-  view.onJump((line) => got.push(line));
+  view.onJump(({ line, place }) => got.push(place ?? line));
   return got;
 };
 
@@ -346,6 +346,21 @@ test('还没挂好就又点了一行：挂好时给最后那一行；没打开�
   failed.send(lined('/repo/a.md', 2, 20));
   failed.now().at(null);
   assert.deepEqual(jumps(failed.now()), []);
+});
+
+test('从别的页点链接点过来的，要到的那一处在 at 里：头一次带着，开着时跳过去；写得不对的当没说', () => {
+  const spot = (opening, at, line) => ({ args: { file: { path: '/repo/a.md', ...(line ? { line } : {}) }, at }, opening });
+  const { views, send, now } = page(spot(1, '第三季度'));
+  assert.equal(now().place, '第三季度');
+  now().at('a.md', '/repo/a.md');
+  const got = jumps(now());
+  send(spot(2, 'L12'));
+  send(spot(2, 'L12'));
+  send(spot(3, '预算', 7));
+  for (const [n, at] of [['', 0], [7, 1], [null, 2]].entries()) send(spot(4 + n, at[0]));
+  assert.deepEqual([got, views.length], [['L12', '预算'], 1]);
+  now().go({ path: 'b.md' });
+  assert.equal(now().place, undefined, '页面里自己换的，和它无关');
 });
 
 test('页面里自己换走又换回来的：画面上是哪一份认模块的叫法和绝对路径，再点它还是跳，不重新挂', () => {

@@ -6,7 +6,7 @@ import { basename, join } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { fileDir, registerFile, sha256 } from '../plugin/lib/files.mjs';
-import { KEEP_MS, MOST } from '../plugin/lib/screens.mjs';
+import { KEEP_MS, LISTED as MOST } from '../plugin/lib/screens.mjs';
 import { pageOrder } from '../plugin/view/host/reload.mjs';
 import { createScreen } from '../plugin/view/host/screen.mjs';
 import { createUnsent } from '../plugin/view/host/unsent.mjs';
@@ -65,11 +65,11 @@ const within = (answer, { signal, limit } = {}) => new Promise((done, fail) => {
 /** 接上真模块的一页。`net(send)`：路上怎么走，默认直接到；`patience`：带着文件来的，问自己是谁最多等多久。
  * `slot`：替视图存的那一格 { state }；不给就照宿主的分法，按设备和载入时带的文件分，这一页里不再变。
  */
-function pageOn(env, { on = 'mac', slot, net = (send) => send(), alone = false, unsent = null, patience } = {}) {
+function pageOn(env, { on = 'mac', slot, net = (send) => send(), alone = false, apart = false, unsent = null, patience } = {}) {
   let given = slot?.state; // 载入时看到的，之后读不到别页存的
   const own = unsent ?? createUnsent({ coda: () => ({ getState: () => given, setState: (value) => { slot.state = value; } }), tick: () => 0 });
   const screen = createScreen({
-    on, alone, now: env.now, cell: own.page, order: pageOrder(env.now), waits: [1], ...(patience === undefined ? {} : { patience }),
+    on, alone, apart, now: env.now, cell: own.page, order: pageOrder(env.now), waits: [1], ...(patience === undefined ? {} : { patience }),
     ask: (path, body, how) => within(net(() => env.post(path.replace('boards', ''), structuredClone(body)), path, body), how),
   });
   const { enter } = screen;
@@ -521,7 +521,7 @@ test('问不到自己是谁：照常用，后来问到了并进来；这一页�
   assert.deepEqual((await env.saved()).views.map((one) => one.files.map((each) => each.path)), [['a.md', 'c.md', 'd.md']]);
 });
 
-test('数目和日子：每个画面最多 12 份，先去掉最久没到眼前的；最多 12 个画面；30 天没动静的清掉', async () => {
+test('数目和日子：每个画面最多 12 份，先去掉最久没到眼前的；最多 40 个画面；30 天没动静的清掉', async () => {
   const many = Array.from({ length: MOST + 2 }, (_, n) => `f${n}.md`);
   const env = await rig(many);
   const file = (path) => ({ id: env.ids[path], name: path });
@@ -533,11 +533,11 @@ test('数目和日子：每个画面最多 12 份，先去掉最久没到眼前�
   await one.settled();
   const left = many.filter((path) => !['f1.md', 'f2.md'].includes(path));
   assert.deepEqual([names(one.screen), (await env.saved()).views[0].files.map((each) => each.path)], [left, left]);
-  for (let n = 0; n < MOST + 1; n += 1) {
-    const other = pageOn(env, { on: `other${'abcdefghijklmnop'[n]}` });
+  for (let n = 0; n < 41; n += 1) {
+    const other = pageOn(env, { on: `other${String.fromCharCode(97 + Math.floor(n / 26), 97 + (n % 26))}` });
     await other.screen.enter(click(1, 'f3.md'));
   }
-  assert.equal((await env.saved()).views.length, MOST);
+  assert.equal((await env.saved()).views.length, 40);
   assert.equal((await env.saved()).views.some((view) => view.on === 'mac'), false, '最久没动静的先走');
   env.clock.at += KEEP_MS;
   await pageOn(env, { on: 'ios' }).screen.enter(click(1, 'f3.md'));
@@ -757,16 +757,18 @@ async function product(seed, { hasOpening = true, alone = false, rough = false, 
         await settled();
         await heal?.();
       };
+      const blank = alone && tab.args === null; // 没带文件的单份页：停在首页，不问也不记
       let back = null;
       try {
         back = await screen.enter(where);
       } catch {
         await settled().catch(() => {});
       }
-      if (rough && !back) { // 这一次没问到：产品里人会看到首页，模型没有这回事，重新载入一次
+      if (rough && !back && !blank) { // 这一次没问到：产品里人会看到首页，模型没有这回事，重新载入一次
         return this.load(d);
       }
-      if (back.again) current = back.name;
+      if (blank) assert.equal(back, null);
+      else if (back.again && !alone) current = back.name;
       else await front(tab.args);
       return {
         front,

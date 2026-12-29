@@ -172,6 +172,8 @@
 .ca-files .ca-files-quiet { display: block; height: 28px; margin-top: 4px; padding: 0 8px; border-radius: var(--r); color: var(--f-faint); font-size: var(--small); }
 .ca-files-phone .ca-files-quiet { height: 44px; }
 .ca-files-hint { padding: 8px; color: var(--f-dim); font-size: var(--small); overflow-wrap: anywhere; }
+.ca-files .ca-files-back { display: block; max-width: 100%; min-height: 28px; margin: 6px 0 -2px; padding: 0 8px; overflow: hidden; border-radius: var(--r); color: var(--f-accent); text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+.ca-files-phone .ca-files-back { min-height: 44px; }
 .ca-files-fault { color: var(--f-bad); white-space: pre-wrap; }
 .ca-files-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px 10px; color: var(--f-dim); overflow-wrap: anywhere; }
 .ca-files .ca-files-no { padding: 16px 8px 10px; color: var(--f-dim); line-height: 20px; overflow-wrap: anywhere; }
@@ -210,7 +212,7 @@
 .ca-files-phone .ca-files-foot .ca-files-solid::after { content: ""; position: absolute; inset: -6px 0; }
 
 @media (hover: hover) {
-  .ca-files :is(.ca-files-row, .ca-files-more, .ca-files-quiet, .ca-files-do, .ca-files-off, h2 button):hover { background: var(--f-fill); }
+  .ca-files :is(.ca-files-row, .ca-files-more, .ca-files-quiet, .ca-files-do, .ca-files-off, .ca-files-back, h2 button):hover { background: var(--f-fill); }
   .ca-files-card:hover .ca-files-pic::after { box-shadow: inset 0 0 0 1.5px light-dark(rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.36)); }
 }
 .ca-files :is(.ca-files-row, .ca-files-do):active { background: var(--f-fill); }

@@ -23,6 +23,7 @@ export const SHOTS = fileURLToPath(new URL('../.cache/harness-several/', import.
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 export const ALL = `((selector) => { const out = []; const walk = (root) => { out.push(...root.querySelectorAll(selector)); for (const node of root.querySelectorAll('*')) if (node.shadowRoot) walk(node.shadowRoot); }; walk(document); return out; })`;
 const BASE = 'coda-harness.test';
+const KIND = 'view/host/turn-to.mjs'; // 页面在这里认自己是哪一种
 
 export async function until(what, probe, ms = 12_000) {
   let last;
@@ -124,6 +125,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
       if (method === 'post') await p.hear?.(params.message);
       if (method === 'state') { slots.set(slotKey(p), params.value); }
       if (method === 'embed') value = embeds.embed(params.url);
+      if (method === 'open' && params.target && !p.onOpen) throw new Error(`第 ${p.n} 页叫了 coda.open，没有人接：${JSON.stringify(params.target)}`);
       if (method === 'open' && p.onOpen) {
         try { await p.onOpen(params.target ?? { url: params.url }); } catch (error) { return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ error: error.message })); }
       }
@@ -149,9 +151,10 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     const content = instead.get(file) ?? (file === ENTRY || (url.pathname.startsWith('/view/') && !file.startsWith('..')) ? await readFile(join(PLUGIN, file)).catch(() => null) : null);
     if (!content) return res.writeHead(404, open).end();
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
+    if (file === KIND && p.frames === 'both' && !instead.has(file)) return res.end(`${String(content).replace('export function pageKind(', 'function pageKindFor(')}\nexport const pageKind = () => ({ one: false, apart: false });\n`);
     if (file !== ENTRY) return res.end(content);
     const origin = originOf(p.n);
-    const page = entryHtml(content, { origin, session: p.session, platform: p.phone ? 'ios' : 'mac', args: p.args, limits: true, state: slots.get(slotKey(p)) ?? null, embeds: p.guest ? null : embeds.origin, frames: 'no' })
+    const page = entryHtml(content, { origin, session: p.session, platform: p.phone ? 'ios' : 'mac', args: p.args, limits: true, state: slots.get(slotKey(p)) ?? null, embeds: ['yes', 'both'].includes(p.frames) ? embeds.origin : null, frames: p.frames })
       .replaceAll(`${origin}/service/`, `${origin}/p/${p.n}/service/`).replace('opening:1', p.bare ? 'machine:null' : `opening:${p.opening}`);
     return res.end(page.replace('<head>', () => `<head><base href="${origin}/p/${p.n}/view/view/">${HOSTING(p.n)}`));
   }
@@ -164,11 +167,11 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
 
   let made = 0;
   let openings = 0; // 打开的编号：整台设备一起数，和客户端一样
-  /** 开一页。`file`：打开参数里的那份，null 是没给参数。`bare`：宿主不说是第几次打开（旧的客户端）。`device`：同一台设备的页共用存底的格子。`args` 直接给参数；`hold`：一开始就扣着哪几条请求的回答 { part, gate }。 */
-  async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false, hold = null, session = SESSION, key = `${device}|${JSON.stringify(args)}`, guest = false, opens = null } = {}) {
+  /** 开一页。`file`：打开参数里的那份，null 是没给参数。`bare`：宿主不说是第几次打开（旧的客户端）。`device`：同一台设备的页共用存底的格子。`args` 直接给参数；`frames`：放不放得了隔离框（harness-host.mjs 的 entryHtml），页面靠它认自己是哪一种：'yes' 是只管一份的，'update' 是没有隔离框的旧客户端，'no' 是访客，后两种都在一页里换着看；默认的 'both' 是照 'update' 认、框又放得了：考一页里换着看的时候，网页也跑得起来；`hold`：一开始就扣着哪几条请求的回答 { part, gate }。 */
+  async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false, hold = null, session = SESSION, key = `${device}|${JSON.stringify(args)}`, frames = 'both', opens = null } = {}) {
     sessions.add(session);
     const n = ++made;
-    const p = { n, key, session, guest, onOpen: opens, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), saws: new Set(), offline: false, block: null, hold, hear: null };
+    const p = { n, key, session, frames, onOpen: opens, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), saws: new Set(), offline: false, block: null, hold, hear: null };
     pages.set(n, p);
     const page = await browser.page({ width: phone ? 390 : 1000, height: phone ? 780 : 760, mobile: phone, newWindow: true, guard: mayGo });
     p.page = page;
