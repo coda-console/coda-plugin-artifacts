@@ -61,8 +61,8 @@ function lastSaid({ head, prints, idle, notes, passed }) {
   return last;
 }
 
-// 说到过的版本号到了这儿，就是记录坏了：读得回来的最大整数是它的两倍，再往上发号总有一版读不回来。载入时挡住就够了，一次加一走不完剩下的一半。
-const TOO_FAR = 2 ** 52;
+// 要发的下一个版本号读不回来：记录坏成说到过大得没边的号才会这样。读得回来的照常载入、补写，只是不再记新的一版。
+const NO_MORE = Object.freeze({ code: 'read_only', message: '版本记录坏了，里面有一个版本号大得没边，记不下新的一版：先只能看、不能改' });
 
 /**
  * `matter`：大块内容（matter.mjs）。`identityOf`、`sameFile`、`statKey`、`documentHash`：buffer.mjs 的。几个时长和 `clock` 测试可以换。`isLoaded(编号)`：这份文件现在开着没有。
@@ -144,8 +144,6 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       }
       const unknown = newerProblem(history);
       if (unknown) return this.lookOnly({ hash, documents: flat }, unknown);
-      const head = lastSaid(history);
-      if (head >= TOO_FAR) return this.lookOnly({ hash, documents: flat }, this.unreadable('版本记录坏了，里面有一个版本号大得没边'));
       const held = lastHeld(history, hash, identityOf(await stat(this.absolute, { bigint: true }).catch(() => null)), sameFile);
       if (owedOnly && (held.hash !== hash || await this.statNow() !== this.seenKey)) return false;
       if (!this.ready) {
@@ -155,6 +153,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.adopt(history);
       this.edited = history.versions.some(({ actor }) => actor !== 'external');
       this.lastMark = history.written;
+      const head = lastSaid(history);
       this.synced = held.v > 0 ? held : null;
       if (held.hash !== hash) {
         // 没开着的时候外面换过（头一次打开也是）：先回到最后那一版，再照外面换了办。那一版读不出来的，拿记录里的样子算差别。
@@ -296,7 +295,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       }
     }
 
-    // 外面换上来的一份记成一版。认得但读不出来的什么都不记，回答原因；记不上抛出。
+    // 外面换上来的一份记成一版。认得但读不出来的、没有版本号可发的什么都不记，回答原因；记不上抛出。
     async keep(one) {
       const history = await readHistory(state, this.id, this.format);
       const unknown = newerProblem(history);
@@ -323,6 +322,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       const at = new Date().toISOString();
       const paths = lacking.length > 0 ? [...new Set([...head.documents.keys(), ...after.keys()])].sort() : changedPaths(head.documents, after);
       const v = head.v + (paths.length > 0);
+      if (v > Number.MAX_SAFE_INTEGER) return NO_MORE;
       const b = randomBytes(6).toString('hex');
       const lines = paths.map((path, i) => ({
         at, actor: 'external', session: null, op: documents.has(path) ? 'set' : 'delete', path, id: this.format.entityId(path),
@@ -432,6 +432,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     async admit(next) {
       const changed = [...next].filter(([path, data]) => this.format.isPersisted(path) && documentHash(data) !== documentHash(this.documents.get(path)));
       if (changed.length === 0) return;
+      if (this.version >= Number.MAX_SAFE_INTEGER) throw new BufferError(NO_MORE.code, NO_MORE.message);
       // 只删、只变轻的不问：已经存不回去的，得让人一层层减下来。
       if (this.format.roomFor && !changed.every(([path, data]) => data === null || this.format.lighter?.(this.documents.get(path) ?? null, data))) {
         const documents = this.persisted(this.documents);
