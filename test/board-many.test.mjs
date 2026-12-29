@@ -132,6 +132,23 @@ test('从东西上起手拖照旧是挪；⇧ 点加减、⇧ 从东西上拖不
   assert.notEqual(w.here().c.y, 0);
 });
 
+test('⇧ 在同一样上快点两下是加上又去掉，不当双击：不打开、不进去打字；⇧ 点完紧接着平常点一下也不算', async (t) => {
+  const w = await many(t);
+  const soon = (at, more) => { clock -= 600; w.tap(at, more); }; // 离上一次松手 100 毫秒
+  const typing = () => useSelection.getState().editing?.id ?? null;
+  w.tap(A);
+  w.tap(C, { shiftKey: true });
+  assert.deepEqual(w.ids(), ['a', 'c']);
+  soon(C, { shiftKey: true });
+  assert.deepEqual([w.ids(), typing()], [['a'], null]);
+  soon(C, { shiftKey: true });
+  assert.deepEqual([w.ids(), typing()], [['a', 'c'], null]);
+  soon(C);
+  assert.deepEqual([w.ids(), typing()], [['c'], null], '前一下按着 ⇧');
+  soon(C);
+  assert.equal(typing(), 'c', '两下都没按 ⇧ 才是双击');
+});
+
 test('多选里：点一下加上、再点去掉，从哪儿拖都是框、只加不减，点空白什么也不做，什么也不挪', async (t) => {
   const w = await many(t);
   const before = JSON.stringify(w.here());

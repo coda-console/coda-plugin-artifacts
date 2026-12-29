@@ -105,9 +105,9 @@ export function tableCellAt(node: Element | null): { row: string; col: string } 
 /** The last completed tap, for double-tap detection. */
 let lastTap: { at: number; screen: Point; id: ElementId | null } | null = null;
 
-/** Remembers a completed tap (a press released without dragging). */
+/** Remembers a completed tap (a press released without dragging). A ⇧ click adds or takes away; two of them are never a double tap. */
 function rememberTap(sample: PointerSample, id: ElementId | null): void {
-  lastTap = { at: sample.event.timeStamp, screen: sample.screen, id };
+  lastTap = sample.event.shiftKey ? null : { at: sample.event.timeStamp, screen: sample.screen, id };
 }
 
 /** True when this press completes a double tap on the same target. */
@@ -628,7 +628,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
     return SWALLOW;
   }
 
-  if (isSecondTap(sample, hit?.id ?? null)) {
+  if (!event.shiftKey && isSecondTap(sample, hit?.id ?? null)) {
     lastTap = null;
     cancelPendingLinkOpen();
     if (hit) openElement(hit, sample.node, { point: sample.board, pointerType: event.pointerType });
