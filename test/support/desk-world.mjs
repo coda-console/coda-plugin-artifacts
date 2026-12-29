@@ -36,10 +36,10 @@ export function clockOf() {
   };
 }
 
-export async function deskRound(seed, deskFor, steps = 220) {
-  const r = random(seed), clock = clockOf(), trail = [], say = (what) => trail.push(`${clock.now}ms ${what}`);
+export async function deskRound(seed, deskFor, { steps = 220, repeats = true } = {}) {
+  const r = random(seed), dice = random(seed ^ 0x5eed), clock = clockOf(), trail = [], say = (what) => trail.push(`${clock.now}ms ${what}`);
   const store = new Map(), procs = [], asks = [], deaths = new Map();
-  let calm = false, papers = 0, starts = 0;
+  let calm = false, papers = 0, starts = 0, twice = 0;
 
   // 产品会接住它叫的东西抛的错：在进程这一侧核对出来的先记着，走完这一步再抛。
   let broken = null;
@@ -223,32 +223,38 @@ export async function deskRound(seed, deskFor, steps = 220) {
   // ---- 要的人 ----
   const source = async (key) => `/matter/${key}`;
   function want() {
-    const stop = new AbortController(), what = r.pick(['text', 'text', 'text', 'tiles', 'tiles', 'look', 'out']), slot = r.int(2) ? `s${r.int(3)}` : undefined, common = { source, store: shelf, signal: stop.signal };
-    const kind = what === 'text' ? 'light' : 'heavy';
+    const what = r.pick(['text', 'text', 'text', 'tiles', 'tiles', 'look', 'out']), slot = r.int(2) ? `s${r.int(3)}` : undefined;
     let units, run, last = false, to;
     if (what === 'text') {
       const t = `字${r.int(6)}`;
       units = [`text:${t}`];
-      run = () => desk.text({ ...common, slot, canvas: CANVAS, n: 1, text: { t } }).then((got) => [got]);
+      run = (common) => desk.text({ ...common, canvas: CANVAS, n: 1, text: { t } }).then((got) => [got]);
     } else if (what === 'tiles') {
       const tiles = [[[0, 0], [1, 0]], [[1, 0], [2, 0]], [[0, 0]], [[2, 1]]][r.int(4)];
       units = tiles.map((tile) => `tile:${tile}`);
-      run = () => desk.tiles({ ...common, slot, canvas: CANVAS, n: 1, tiles }).then((got) => got.tiles);
+      run = (common) => desk.tiles({ ...common, canvas: CANVAS, n: 1, tiles }).then((got) => got.tiles);
     } else {
       const documents = new Map([['canvas', CANVAS], ['layers/photo', { px: SRC, name: `第${what === 'out' ? r.int(2) : 0}份` }]]);
       if (what === 'look') {
         const max = 100 + r.int(4);
         last = r.int(3) > 0;
         units = [`look:${max}`];
-        run = () => desk.look({ ...common, slot, last, documents, max }).then((got) => [got]);
+        run = (common) => desk.look({ ...common, last, documents, max }).then((got) => [got]);
       } else {
         to = `/out/${++papers}`;
         units = [`out:${to}`];
-        run = () => desk.out({ ...common, documents, to }).then(({ hash }) => [{ w: Number(hash) }]);
+        run = ({ source, store, signal }) => desk.out({ source, store, signal, documents, to }).then(({ hash }) => [{ w: Number(hash) }]);
       }
     }
+    // 同一格里排着的，再要一份一模一样的。
+    const twins = repeats && dice.int(3) === 0 ? asks.filter((ask) => ask.slot && !ask.begun && live(ask)) : [];
+    if (twins.length > 0) return start(dice.pick(twins));
+    start({ what, kind: what === 'text' ? 'light' : 'heavy', units, slot: what === 'out' ? undefined : slot, last, to, run });
+  }
+  function start({ what, kind, units, slot, last, to, run }) {
+    const stop = new AbortController();
     const others = new Set(asks.filter((ask) => live(ask) && ask.kind === kind && (ask.units.join() !== units.join() || ask.slot)).map((ask) => `${ask.units} ${ask.slot}`)); // 搭在一起的，换了新的就分开了
-    const ask = { n: asks.length, what, kind, units, slot: what === 'out' ? undefined : slot, last, to, stop, outcome: null, begun: false, joined: false, fate: null, before: starts, ahead: others.size, ranBefore: ran[kind], againBefore: again[kind] };
+    const ask = { n: asks.length, what, kind, units, slot, last, to, run, stop, outcome: null, begun: false, joined: false, fate: null, before: starts, ahead: others.size, ranBefore: ran[kind], againBefore: again[kind] };
     // 正好在做的那件接上了，就算轮到了
     if (procs.some((proc) => proc.job && !proc.job.cancelled && proc.job.units.join() === units.join())) ask.begun = true;
     // 正在停的那件已经没人要了，这时来要一样的不接它、另开一件：那一件怎么完的不算这一个的说法。
@@ -256,7 +262,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
     if (left && !asks.some((other) => live(other) && other.apart !== left && wants(other, left.units))) ask.apart = left;
     asks.push(ask);
     say(`要 ${ask.n} ${units}${ask.slot ? ` 位置 ${ask.slot}` : ''}${last ? ' 排最后' : ''}`);
-    ask.settled = run().then((got) => settle(ask, { got }), (error) => settle(ask, { error }));
+    ask.settled = run({ source, store: shelf, signal: stop.signal, slot }).then((got) => settle(ask, { got }), (error) => settle(ask, { error }));
   }
   function settle(ask, { got, error }) {
     say(`${ask.n} ${got ? '好了' : `${error.name} ${error.code ?? ''} ${error.message}`}`);
@@ -266,7 +272,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
       assert.deepEqual(got.map(({ w }) => w), ask.units.map(widthOf), '答的不是问的');
       // 这一格更早的几份还排着的，不该再做：手上正做着别的，就一定还没轮到它们。
       const hand = procs.find((proc) => proc.kind === ask.kind && proc.job && !proc.exited)?.job;
-      if (ask.slot && hand) for (const old of asks) if (old.n < ask.n && old.slot === ask.slot && old.kind === ask.kind && !old.begun && live(old) && old.units.join() !== ask.units.join() && !wants(old, hand.units)) old.stale = true;
+      if (ask.slot && hand) for (const old of asks) if (old.n < ask.n && old.slot === ask.slot && old.kind === ask.kind && !old.begun && live(old) && !wants(old, hand.units)) old.stale = true;
       if (ask.what !== 'out') {
         got.forEach(({ key }, i) => {
           known.set(ask.units[i], key);
@@ -354,6 +360,14 @@ export async function deskRound(seed, deskFor, steps = 220) {
       if (!cancelled) assert.ok(asks.some((ask) => live(ask) && wants(ask, units)), '没人要了还不喊停');
       assert.ok(clock.now - since <= limit + 4000, '到点了还没停下');
     }
+    // 一格里排着的只留最新的一份，不管一样不一样。手上正做着别的，没轮到的就一定都在排。
+    for (const old of asks) {
+      const hand = procs.find((proc) => proc.kind === old.kind && proc.job && !proc.exited && !proc.dying)?.job;
+      if (!old.slot || old.begun || !live(old) || !hand || wants(old, hand.units)) continue;
+      const newer = asks.find((ask) => ask.n > old.n && ask.slot === old.slot && ask.kind === old.kind && live(ask));
+      if (newer) assert.fail(`同一格里来了 ${newer.n}，${old.n} 还排着`);
+      twice += asks.some((ask) => ask.n < old.n && ask.slot === old.slot && ask.kind === old.kind && ask.units.join() === old.units.join() && /更新的一份/.test(ask.outcome?.error?.message)) ? 1 : 0;
+    }
     for (const ask of asks) if (ask.outcome === null) ask.joined = true;
     const failed = asks.find((ask) => ask.crash);
     if (failed) throw failed.crash;
@@ -394,5 +408,5 @@ export async function deskRound(seed, deskFor, steps = 220) {
     error.message = `种子 ${seed}：${error.message}\n  ${trail.slice(-25).join('\n  ')}`;
     throw error;
   }
-  return { asks: asks.length, good: asks.filter(({ outcome }) => outcome.got).length, notes: notes.length, starts, held: held.length };
+  return { asks: asks.length, good: asks.filter(({ outcome }) => outcome.got).length, notes: notes.length, starts, held: held.length, twice: twice > 0 ? 1 : 0 };
 }

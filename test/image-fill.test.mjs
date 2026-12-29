@@ -115,7 +115,7 @@ test('故意写坏的几种，随机那条都红', async () => {
   const broken = {
     '认了自己写的 by': [['by: was?.by ?? by', 'by: documents.get(path).by ?? was?.by ?? by']],
     '照写之前的样子记圈': [['const it = documents.get(`layers/${layer}`);', 'const it = documents.get(`layers/${layer}`) && { ...documents.get(`layers/${layer}`), at: [0, 0] };']],
-    '都放在同一个先后': [['between(top?.place.ord ?? null, null)', "'9'"]],
+    '都放在同一个先后': [['next.set(one, { ...next.get(one), place });', "next.set(one, { ...next.get(one), place: { in: null, ord: '9' } });"]],
     '点换了也不重记': [['equal(old.points, area.points) && ', '']],
   };
   for (const [name, changes] of Object.entries(broken)) {

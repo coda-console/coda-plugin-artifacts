@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：图片复验看到的三处
+
+「不透明度」折成两行，用过「这一层」以后点「图层」看到的不是列表，点在字缝里选中的是照片。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/props.tsx` | 标签那一列放宽到 88 像素，「不透明度 100」一行放得下 |
+| `image-editor/src/layers.ts` | `toggle()` 打开的总是图层列表；选中条上的「这一层」照旧直接到那一页 |
+| `image-editor/src/sight.ts` | `under` 多认一种：没点到笔画、但落在字的框里（选中时描的那一块），排在真点到的后面、照片前面 |
+
 ## 2026-12-29：图片验收挑出来的几处
 
 选中条压住选中的那一样，小东西的下角抓成上角，字上的标记压着字，手机上写字时说的那一处被卡片和键盘挡住。能在共用的地方改的改共用的。

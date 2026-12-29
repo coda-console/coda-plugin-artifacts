@@ -15,7 +15,7 @@ const GRIP = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 4.5h10M2 9
 export interface LayersBlock {
   /** 图层、选中的、小图有什么变了。 */
   draw(): void;
-  /** 底边那颗「图层」。 */
+  /** 底边那颗「图层」：打开的总是列表；开着的收起来。 */
   toggle(): void;
   /** 翻到「这一层」。 */
   props(): void;
@@ -271,8 +271,10 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
       draw();
     },
     toggle() {
-      if (chrome.state.get().block === 'layers') chrome.close();
-      else chrome.open('layers');
+      if (chrome.state.get().block === 'layers') return chrome.close();
+      page = 'layers';
+      draw();
+      chrome.open('layers');
     },
     props() {
       desk.settle();

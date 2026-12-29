@@ -61,6 +61,9 @@ function lastSaid({ head, prints, idle, notes, passed }) {
   return last;
 }
 
+// 要发的下一个版本号读不回来：记录坏成说到过大得没边的号才会这样。读得回来的照常载入、补写，只是不再记新的一版。
+const NO_MORE = Object.freeze({ code: 'read_only', message: '版本记录坏了，里面有一个版本号大得没边，记不下新的一版：先只能看、不能改' });
+
 /**
  * `matter`：大块内容（matter.mjs）。`identityOf`、`sameFile`、`statKey`、`documentHash`：buffer.mjs 的。几个时长和 `clock` 测试可以换。`isLoaded(编号)`：这份文件现在开着没有。
  */
@@ -292,7 +295,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       }
     }
 
-    // 外面换上来的一份记成一版。认得但读不出来的什么都不记，回答原因；记不上抛出。
+    // 外面换上来的一份记成一版。认得但读不出来的、没有版本号可发的什么都不记，回答原因；记不上抛出。
     async keep(one) {
       const history = await readHistory(state, this.id, this.format);
       const unknown = newerProblem(history);
@@ -319,6 +322,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       const at = new Date().toISOString();
       const paths = lacking.length > 0 ? [...new Set([...head.documents.keys(), ...after.keys()])].sort() : changedPaths(head.documents, after);
       const v = head.v + (paths.length > 0);
+      if (v > Number.MAX_SAFE_INTEGER) return NO_MORE;
       const b = randomBytes(6).toString('hex');
       const lines = paths.map((path, i) => ({
         at, actor: 'external', session: null, op: documents.has(path) ? 'set' : 'delete', path, id: this.format.entityId(path),
@@ -428,6 +432,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     async admit(next) {
       const changed = [...next].filter(([path, data]) => this.format.isPersisted(path) && documentHash(data) !== documentHash(this.documents.get(path)));
       if (changed.length === 0) return;
+      if (this.version >= Number.MAX_SAFE_INTEGER) throw new BufferError(NO_MORE.code, NO_MORE.message);
       // 只删、只变轻的不问：已经存不回去的，得让人一层层减下来。
       if (this.format.roomFor && !changed.every(([path, data]) => data === null || this.format.lighter?.(this.documents.get(path) ?? null, data))) {
         const documents = this.persisted(this.documents);
@@ -597,12 +602,15 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     // 追上了：磁盘就是最新这一版，标记拿掉。在队里做，前面看过确实不欠。
+    // 改了又改回去的没有写，上一次「写回了」之后又有了新的几版：也说一声，不然开着的页一直等着。
     async caughtUp() {
+      const back = this.onDisk.v !== this.version;
       this.onDisk = { hash: this.diskHash, v: this.version };
       if (this.trouble) {
         this.trouble = null;
         this.setProblem(this.logProblem());
       }
+      if (back) this.emit({ type: 'saved', hash: this.diskHash });
       this.rouse();
       await this.markIfSynced();
       if (this.owed === false) return;

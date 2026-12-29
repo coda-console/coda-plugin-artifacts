@@ -1,6 +1,8 @@
 // 测试台共用的部分：照 Coda 客户端复刻的视图外框（策略、宿主页、桥、真机的限制）和事件流压末尾的规则。
 // 白板的（harness.mjs）和文档的（harness-markdown.mjs）都从这里取，保证两边跑的是同一个外框。复刻的依据见 harness.mjs 开头。
 
+import { spawn } from 'node:child_process';
+
 export const ENTRY = 'view/index.html';
 export const FLOAT_ENTRY = 'view/float.html';
 
@@ -212,4 +214,13 @@ export async function relay(body, res, { holdOver = null, flushIgnored = () => f
   }
   if (held && !res.destroyed) release('end');
   res.end();
+}
+
+/** 模块起进程（平台的 `coda.spawn`）：本机真起一个，把手的形状同平台。诊断里「算图能不能用」要它。 */
+export async function spawnHere(command, args = [], options = {}) {
+  const child = spawn(command, args, { cwd: options.cwd, env: { ...process.env, ...options.env }, stdio: 'pipe' });
+  const exited = new Promise((resolve) => child.once('close', (code, signal) => resolve({ code, signal })));
+  await new Promise((resolve, reject) => child.once('spawn', resolve).once('error', reject));
+  child.stdin.on('error', () => {});
+  return { pid: child.pid, stdin: child.stdin, stdout: child.stdout, stderr: child.stderr, exited, kill: (signal = 'SIGTERM') => void child.kill(signal) };
 }
