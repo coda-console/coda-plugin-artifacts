@@ -94,7 +94,7 @@ export async function docPicks(t, { text, side = moduleSide(), scope = `doc-${(s
     gather(quote, nth) { remarks.gather(range(quote, nth)); flush(); },
     more(quote, nth) { remarks.pickMore(range(quote, nth)); flush(); },
     /** 点第几行（从 0 起，照正文）。 */
-    tap(line) { remarks.pointAt(60, line * ROW - w.top + ROW / 2); flush(); },
+    tap(line) { remarks.pointAt(60, line * ROW - w.top + ROW / 2, false); flush(); },
     say() { w.picks.say(); flush(); },
     /** 正文换成 `next`。`byPerson`：人打的。`hold`：还没存下。`late`：预览还没重画，等 `redraw`。 */
     write(next, { byPerson = false, hold = false, late = false } = {}) {

@@ -2,6 +2,7 @@
 // 圈、勾、小点画在封闭的影子里，外面看不见：看交给框里的那一份和截图。
 import assert from 'node:assert/strict';
 import { talking } from './html-talking.mjs';
+import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 export function steps(h) {
   const { run, inside, until, click, sleep, DESK, IOS, WEBKIT } = h;
@@ -51,8 +52,20 @@ export function steps(h) {
       await until(`加上第 ${n + 2} 处`, async () => (await now()).length === n + 2);
     }
   }
-  const ONE = '已选 1 处，再点别处加上|大一圈|取消|说一句';
+  /** iPhone 上带着「大一圈」，长句放不下，换成短的。 */
+  const ONE = `已选 1 处${IOS ? '' : '，再点别处加上'}|大一圈|取消|说一句`;
   const H3 = (n) => ['.card h3', n, WORDS];
+  /** 卡片四周的留白：点它就是整张卡片。 */
+  const PAD = (n) => ['.card', n, { fx: 0.5, fy: 0.9 }];
+  const ART = '<svg class="art" width="72" height="40" viewBox="0 0 72 40"><rect width="72" height="40" fill="#cfe3d4"/></svg>';
+  const LONG = '溪边晨走沿着溪水走三公里，回来吃早饭，吃完去草地上晒太阳，再慢慢收拾帐篷。';
+  /** 卡片里有图、有折成几行的字。 */
+  const pictured = () => h.samplePage({ cards: [['两天一夜', `${LONG}</p>${ART}<p>营地`], ['只待一天', `午餐和一段步道</p>${ART}<p>步道`], ['带上孩子', `帐篷和手工</p>${ART}<p>星星`]] });
+  const count = (n, what) => until(what, async () => { const all = await now(); if (all.length !== n) throw new Error(all.join('｜')); return true; });
+  /** 一处右上角的蓝勾：圈在外面 3 像素，勾的中心在那个角上。 */
+  const tick = async (selector, n) => { await h.spotOf(selector, n); const at = await box(selector, n); return [at.right + 3, at.top - 3]; };
+  /** 指针旁边是加号还是减号：光标写在网页自己的样式表里。 */
+  const sign = () => inside("(([all]) => (/copy/.test(all) ? 'plus' : /default/.test(all) ? 'minus' : ''))([[...document.adoptedStyleSheets].map((one) => [...one.cssRules].map((rule) => rule.style.cursor).join()).join()])");
 
   return [
     {
@@ -65,7 +78,7 @@ export function steps(h) {
           await until('框了三样', async () => (await now()).length === 3);
           assert.equal((await picked()).picked, null);
           assert.deepEqual(await until('贴着的条', async () => { const all = await popup(); return all.length > 0 && all; }), ['say', 'again'], '几处选着，只有这两颗');
-          assert.deepEqual(await rings(), ['held', 'held'], '贴着的那一处由选中的那一圈描');
+          assert.deepEqual((await rings()).sort(), ['held', 'held', 'held near'], '贴着的那一处由选中的那一圈描，这里只交给框里认');
           assert.equal(await field(), null, '停在选中，不弹卡片');
           await h.shot('several-held');
           await adding('.ca-chrome [data-id="again"]');
@@ -237,6 +250,175 @@ export function steps(h) {
         await h.press(x + 40, y);
         await until('旁边再来一个', async () => (await now()).length === 6);
         await click('.ca-chrome [data-id="pick-cancel"]');
+      },
+    },
+    {
+      id: 'several-inside', title: '点到已经指着的一处里面（图、标题、说明、蓝勾）就是去掉它；几圈叠着的先去最里头的；折行的几个字只在字上算',
+      async run() {
+        await h.open(pictured());
+        if (MAC) {
+          await pointAt();
+          await sweep(0, 2);
+          await count(3, '框了三张');
+          await adding('.ca-chrome [data-id="again"]');
+        } else await gather(PAD(0), PAD(1), PAD(2));
+        const all = await now();
+        for (const [what, ...at] of [['图', '.card .art', 1], ['标题字', '.card h3', 1, WORDS], ['说明字', '.card p', 2, WORDS]]) {
+          if (MAC) {
+            const { x, y } = await h.spotOf('.card', 1);
+            await h.act({ type: 'move', x, y: y - 4 });
+            const spot = await h.spotOf(at[0], at[1]);
+            await h.act({ type: 'move', x: spot.left + spot.width * (at[2]?.fx ?? 0.5), y: spot.y });
+            await until(`停在${what}上是减号`, async () => (await sign()) === 'minus');
+          }
+          await h.touch(...at);
+          await count(2, `点${what}：去掉那一张`);
+          assert.deepEqual(await now(), [all[0], all[2]], what);
+          await h.touch(...PAD(1));
+          await count(3, '再加回来');
+          all.splice(0, 3, ...(await now())); // 加回来的排在最后
+          all.splice(1, 0, all.pop());
+        }
+        await h.shot('several-inside');
+        await h.press(...(await tick('.card', 1)));
+        await count(2, '点蓝勾：去掉那一张');
+        assert.deepEqual(await now(), [all[0], all[2]], '蓝勾');
+        await h.press(...(await tick('.card', 0)));
+        await h.press(...(await tick('.card', 2)));
+        await count(0, '三张都从蓝勾去掉了');
+        // 先指标题，再加整张卡片：点标题先去掉标题，再点才轮到卡片，再点又是加上标题。
+        await h.touch(...H3(0));
+        await h.touch(...PAD(0));
+        await count(2, '标题和它的卡片');
+        const [, card] = await now();
+        const at = await h.touch(...H3(0));
+        await count(1, '先去掉标题');
+        assert.deepEqual(await now(), [card]);
+        if (MAC) await until('手没动，底下还有一圈：还是减号', async () => (await sign()) === 'minus');
+        await h.press(at.x, at.y);
+        await count(0, '再点才是卡片');
+        if (MAC) await until('手没动，一圈也没有了：加号', async () => (await sign()) === 'plus');
+        await h.press(at.x, at.y);
+        await count(1, '又加上标题');
+        assert.match((await now())[0], /两天一夜/);
+        await click('.ca-chrome [data-id="pick-cancel"]');
+        if (!MAC) return;
+        // 折成几行的几个字：在字上才是它们，同一段别的地方是加上整段。
+        await choose('.card p', 0, WORDS);
+        const word = (from, to) => inside(`(() => { const range = document.createRange(), text = document.querySelector('.card p').firstChild; range.setStart(text, ${from}); range.setEnd(text, ${to}); return [...range.getClientRects()].map(({ left, top, right, bottom }) => ({ left, top, right, bottom })); })()`);
+        const page = await run("(({ x, y }) => ({ x, y }))(document.querySelector('.hp-page').getBoundingClientRect())");
+        const lines = (await word(5, 25)).filter((one) => one.right - one.left > 1);
+        assert.ok(lines.length >= 2, `要折行：${JSON.stringify(lines)}`);
+        const [first, last] = [lines[0], lines.at(-1)];
+        await h.act({ type: 'drag', x: page.x + first.left + 1, y: page.y + (first.top + first.bottom) / 2, toX: page.x + last.right - 1, toY: page.y + (last.top + last.bottom) / 2 });
+        await until('选着几个字', async () => (await picked()).picked?.words);
+        await adding('.ca-chrome [data-id="again"]');
+        await count(1, '几个字进了多选');
+        await until('画出来了', async () => (await rings()).length === 1);
+        await h.shot('several-words');
+        await h.press(page.x + first.left - 30, page.y + (first.top + first.bottom) / 2);
+        await count(2, '同一行、字的左边：加上整段');
+        await h.press(page.x + last.left + 8, page.y + (last.top + last.bottom) / 2);
+        await count(1, '点在字上：先去掉这几个字');
+        assert.doesNotMatch((await now())[0], /^「/, '留下的是整段');
+        await click('.ca-chrome [data-id="pick-cancel"]');
+      },
+    },
+    {
+      id: 'several-shift', title: '不进多选，按着 ⇧ 点进已经选着的一处里面也是去掉：手里几处、只有一处、几个字；开着的卡片贴着的那处不算',
+      async run() {
+        if (IOS) return '手指没有 ⇧';
+        const name = await h.open(pictured());
+        await pointAt();
+        await sweep(0, 2);
+        await count(3, '框了三张');
+        await shift('.card h3', 1, WORDS);
+        await count(2, '⇧ 点标题：去掉那一张');
+        assert.equal(await run(`${store}.adding`), false);
+        await shift('.card .art', 2);
+        await until('⇧ 点图：只剩一张，就是选中一处', async () => (await now()).length === 0 && (await picked()).picked !== null);
+        assert.match((await picked()).picked.label, /两天一夜/);
+        await shift('.card .art', 0);
+        await until('一处也去掉了', async () => (await now()).length === 0 && (await picked()).picked === null);
+        assert.deepEqual([(await picked()).on, await popup()], [true, []], '还在指，条没了');
+        // 最后贴着条的那一处也一样
+        await sweep(0, 1);
+        await count(2, '两张');
+        for (const n of [0, 1]) await shift('.card h3', n, WORDS);
+        await until('两张都去掉了', async () => (await now()).length === 0 && (await picked()).picked === null);
+        // 几个字：⇧ 点别处是加上，字还在；⇧ 点在字上是去掉
+        const words = async () => {
+          const { left, top, width, height } = await h.spotOf('.card h3', 0);
+          await choose(...H3(0));
+          await h.act({ type: 'drag', x: left + 2, y: top + height / 2, toX: left + Math.min(width, 34), toY: top + height / 2 });
+          await until('选着两个字', async () => (await picked()).picked?.words);
+          return [left + 14, top + height / 2];
+        };
+        const [x, y] = await words();
+        await h.act({ type: 'click', x, y, shift: true });
+        await until('⇧ 点在字上：去掉', async () => (await now()).length === 0 && (await picked()).picked === null);
+        await words();
+        await shift(...PAD(1));
+        await count(2, '⇧ 点别处：几个字还在，加上一张');
+        await h.key('Escape');
+        // 开着一条批注，手上没有选着的：⇧ 点它里面是选上点到的，不是把它的卡片收成「去掉」
+        await choose(...PAD(1));
+        await click('button', '说一句');
+        await until('留话框', async () => (await field()) === '');
+        await h.type('这张');
+        await click('button', '先记下');
+        const [one] = await saved(1);
+        await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
+        await until('卡片开着', async () => (await card()).length > 0);
+        await shift('.card h3', 1, WORDS);
+        await until('选上标题', async () => /只待一天/.test((await picked()).picked?.label ?? '') && /标题/.test((await picked()).picked.label));
+        await h.visit(name);
+      },
+    },
+    {
+      id: 'several-fit', title: '底下那一条在 320、375、390、430 宽都放得下：先换短句、再收紧，蓝的那颗和「取消」不用横着滑',
+      async run() {
+        if (MAC) return '只有手机有这么窄';
+        await h.open();
+        const seen = {};
+        const every = async (what, last) => {
+          for (const width of WIDTHS) {
+            await h.act({ type: 'size', x: width, y: h.height });
+            await sleep(250);
+            const now = await run(LOOK);
+            fits(now, last, `${what}，${width} 宽`);
+            (seen[what] ??= []).push(now.words[0]);
+            if (width === 320 || width === 390) await h.shot(`several-fit-${what}-${width}`);
+          }
+        };
+        try {
+          await gather(H3(0));
+          await every('一处', ['大一圈', '取消', '说一句']);
+          await click('.ca-chrome [data-id="bigger"]');
+          await until('两颗都在', async () => (await bar()).includes('大一圈|小一圈'));
+          await every('走过一圈', ['大一圈', '小一圈', '取消', '说一句']);
+          await h.act({ type: 'size', x: h.width, y: h.height });
+          await sleep(250);
+          await click('.ca-chrome [data-id="smaller"]');
+          await until('回来了', async () => !(await bar()).includes('小一圈'));
+          await h.touch(...H3(0));
+          await until('一处也没有', async () => (await bar()).startsWith('点一下'));
+          await every('没有选着的', ['取消', '说一句']);
+          // 最宽的：两位数，又走过一圈，两颗都在。
+          await h.act({ type: 'size', x: h.width, y: h.height });
+          await click('.ca-chrome [data-id="pick-cancel"]');
+          await h.open(h.samplePage({ cards: Array.from({ length: 11 }, (_, n) => [`第 ${n + 1} 天`, '走一段']) }));
+          await gather(H3(0));
+          for (let n = 1; n < 11; n += 1) await h.touch(...H3(n));
+          await until('十一处', async () => (await bar()).startsWith('已选 11 处'));
+          await click('.ca-chrome [data-id="bigger"]');
+          await until('两颗都在', async () => (await bar()).includes('大一圈|小一圈'));
+          await every('十一处', ['大一圈', '小一圈', '取消', '说一句']);
+          return JSON.stringify(seen);
+        } finally {
+          await h.act({ type: 'size', x: h.width, y: h.height });
+          await sleep(250);
+        }
       },
     },
     {

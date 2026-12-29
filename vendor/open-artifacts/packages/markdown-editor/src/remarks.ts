@@ -35,6 +35,9 @@ const HIDDEN_KEY = 'coda-artifacts-markdown-hide-marks';
 /** 正文边上的一个标记。`id`：那一处的槽名。`of`：哪一条批注，或 `draft:` 加哪一份草稿的编号。`maybe`：在哪是猜的，画成空心的。`spare`：说着几处的，多出来的那几处，只画一个小点。 */
 export interface Pin { id: string; of: string; top: number; maybe: boolean; spare: boolean }
 
+/** 蓝勾（`.md-picked-check`）的中心离量到的那一点多少，连白边半径多大；`near`：手指在空处点偏了一点，多近还算点着它。 */
+const CHECK = { x: 9, y: -5, r: 9, near: 22 };
+
 /** 要画的都在这里。位置是像素，从编辑器左上角算；标记的从正文左上角算（跟着滚）。 */
 export interface RemarksLayout {
   width: number;
@@ -84,7 +87,7 @@ export interface Remarks {
   /** 加上这一段。 */
   pickMore(range: TextRange): void;
   /** 点了一下：在选着的上面就去掉，不然加上这一整样（一段、一格、一张图）。 */
-  pointAt(x: number, y: number): void;
+  pointAt(x: number, y: number, touch: boolean): void;
   /** 点下去会怎样；不在正文上是 `null`。 */
   sign(x: number, y: number): 'plus' | 'minus' | null;
   /** 手指选着这几个字（没有是 `null`）：停住了，底下那一条多一颗 `加上`。 */
@@ -383,11 +386,29 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     letGo();
     drawPicking();
   }
-  /** 屏幕上这一点在选着的哪一处上，后加上的在前。 */
-  const chosenAt = (x: number, y: number): Place<string> | undefined => picks.places().findLast((one) => {
-    const range = tracker.at(slotOf(one.anchor));
-    return range && sheet?.onWords(range, x, y);
-  });
+  /** 离这一点最近、`within` 以内的蓝勾是哪一处的。 */
+  const checkAt = (x: number, y: number, within: number): Place<string> | undefined => {
+    const { rail, checks } = layout.getState();
+    if (!rail || checks.length === 0) return undefined;
+    const from = rail.getBoundingClientRect();
+    const [near] = checks.map((one) => ({ id: one.id, far: Math.hypot(from.left + one.left + CHECK.x - x, from.top + one.top + CHECK.y - y) })).sort((a, b) => a.far - b.far);
+    return near!.far <= within ? picks.places().find((one) => one.id === near!.id) : undefined;
+  };
+  /**
+   * 屏幕上这一点在已经指着的哪一处上，点下去、指针旁边的加减号都问它。先认画着的蓝勾；再认字：几处叠着的是最里头（最短）那一处，
+   * 一样长的后加上的在前；手指点在空处才把勾放宽。
+   */
+  const chosenAt = (x: number, y: number, touch = false): Place<string> | undefined => {
+    const checked = checkAt(x, y, CHECK.r);
+    if (checked) return checked;
+    let inner: Place<string> | undefined;
+    let least = Infinity;
+    for (const one of picks.places()) {
+      const range = tracker.at(slotOf(one.anchor));
+      if (range && range.to - range.from <= least && sheet?.onWords(range, x, y)) [inner, least] = [one, range.to - range.from];
+    }
+    return inner ?? (touch && !sheet?.piece(x, y) ? checkAt(x, y, CHECK.near) : undefined);
+  };
 
   /* ---- 量 ---- */
 
@@ -653,8 +674,8 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       picks.begin();
     },
     pickMore: addRange,
-    pointAt(x, y) {
-      const own = chosenAt(x, y);
+    pointAt(x, y, touch) {
+      const own = chosenAt(x, y, touch);
       if (own) return void picks.drop(own.id);
       const range = sheet?.piece(x, y);
       if (range) picks.toggle(tools.anchor(text(), range));

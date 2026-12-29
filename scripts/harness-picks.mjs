@@ -4,9 +4,10 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
+import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 const IPHONE = process.argv.includes('--ios');
-export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-inert', 'picks-tick', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-away', 'picks-handed', 'picks-sizes'];
+export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-inert', 'picks-tick', ...(IPHONE ? ['picks-fit'] : []), 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-away', 'picks-handed', 'picks-sizes'];
 
 const BOARD = 'picks.board.json';
 const NEXT = 'picks-next.board.json';
@@ -520,6 +521,27 @@ export async function picksChecks(h) {
     await picked(3);
     await press('pick-done');
     return '外面那一半、压着别的一半都去掉；旁边那样照加';
+  });
+
+  if (IOS) await step('picks-fit', '底下那一条在 320、375、390、430 宽都放得下', async () => {
+    const words = [];
+    for (const wide of WIDTHS) {
+      await size([wide, own[1]]);
+      await ui.bar('fit');
+      await ui.noLayer();
+      await settled();
+      await start();
+      await tap(await box('c0'));
+      await until('选着一处', async () => (await seen()).bar?.startsWith('已选 1 处'));
+      const now = await ev(LOOK);
+      fits(now, ['说一句', '完成'], `一处，${wide} 宽`);
+      words.push(now.words[0]);
+      await tap(await box('c0'));
+      await picked(0);
+      fits(await ev(LOOK), ['说一句', '完成'], `没有选着的，${wide} 宽`);
+      await press('pick-done');
+    }
+    return words.join('｜');
   });
 
   await step('picks-pan', IOS ? '一指拖空白处挪画面，按住再拖是框，松手就在多选里；多选里两指挪画面' : '挪画面的四条路；拖标题挪区域；⇧ 点、⇧ 从东西上拖、右键、双击、⌘A 照旧', async () => {

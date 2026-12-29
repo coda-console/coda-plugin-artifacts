@@ -111,9 +111,9 @@ export interface PhoneMode { groups: Groups; done(): void }
 export interface PickingAct { id: string; label: string; disabled: boolean; run(): void }
 /**
  * 正在一处一处加减时，底下整个换成的一条（两种设备都是），不随收起、滑动藏；选中条这时先收着。
- * `said` 左边一句现在几处；`go` 是蓝的那颗，永远在最右，意思是「点好了，往下走」。
+ * `said` 左边一句现在几处，放不下时换成 `short`，再放不下就收紧间距；`go` 是蓝的那颗，永远在最右，意思是「点好了，往下走」。
  */
-export interface Picking { said: string; acts: readonly PickingAct[]; go: PickingAct }
+export interface Picking { said: string; short: string; acts: readonly PickingAct[]; go: PickingAct }
 /** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。`restoring`：正在写，那一颗写「正在恢复…」、点不动。 */
 export interface Review {
   label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;

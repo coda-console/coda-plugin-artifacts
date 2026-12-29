@@ -541,6 +541,32 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     return `最多 ${many} 行`;
   };
 
+  all['点在圈里'] = async (fail) => {
+    // 指着的几处刚换了样子（刚加上的那处变成平常的）、又多了一处，一帧都还没画，手就抬起来了：照样认得出点的是最里头那一处
+    tell({ kind: 'skin', css: `${SKIN}.ring.few{outline:none}` });
+    tell({ kind: 'add', name: 'few', code: window.__few });
+    tell({ kind: 'point', on: true, many: true });
+    const p = $('phrase');
+    const few = { n: nOf(p), few: [15, [...p.textContent].filter((one) => one.trim()).slice(15, 35).join('')] };
+    const mark = (id, at, tone) => ({ id, at, look: 'ring', tone });
+    await show(p);
+    tell({ kind: 'marks', marks: [mark('few', few, 'multi fresh')] });
+    await frames(6);
+    const row = window.__root.querySelectorAll('.ring[data-id=few]>i')[1];
+    if (!row) return fail('几个字没有折行', window.__root.innerHTML.slice(-400));
+    const { x, y, width, height } = box(row);
+    for (const [want, next] of [['few', [mark('few', few, 'multi'), mark('whole', { n: nOf(p) }, 'multi fresh')]], ['whole', [mark('whole', { n: nOf(p) }, 'multi')]]]) {
+      says.length = 0;
+      window.__test.up = () => { window.__test.up = null; tell({ kind: 'marks', marks: next }); };
+      if (want === 'whole') { window.__test.up(); await frames(6); } // 几个字去掉以后，再点才是整段
+      await act({ type: 'click', x: x + width / 2, y: y + height / 2 });
+      await until(() => heardOf('mark')[0] ?? heardOf('pointed')[0], 1000);
+      if (heardOf('mark').map((one) => one.id).join() !== want || heardOf('pointed').length > 0) fail(`点在字上，该去掉的是 ${want}`, says);
+      await frames(4);
+    }
+    tell({ kind: 'marks', marks: [] }); tell({ kind: 'point', on: false });
+  };
+
   all['连着指'] = async (fail) => {
     tell({ kind: 'skin', css: SKIN });
     scrollTo(0, 0); await frames(2);

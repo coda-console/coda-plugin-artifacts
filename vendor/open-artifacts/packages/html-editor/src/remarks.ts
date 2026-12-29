@@ -378,22 +378,34 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     },
   });
   page.skin('talk', SKIN);
-  /** 几处的各描一圈；卡片、选中条贴着的那一处归 spot.ts。加减时右上角打勾，刚加上的粗一点：`大一圈` 管的是它。 */
+  /** 只选中一处的，在框里叫什么。 */
+  const ONE = 'one';
+  /**
+   * 几处的各描一圈；卡片、选中条贴着的那一处归 spot.ts 画。加减时右上角打勾，刚加上的粗一点：`大一圈` 管的是它。
+   * 没在加减时，按着 ⇧ 点进选着的一处里面也是去掉：贴着条的那一处、只选中一处的也交给框里认，只是不画（`near`）。
+   */
   const rings = page.marks('picks', {
     draw({ text }) {
       const on = hand();
       const { adding } = store.getState();
-      if (!on || old.get().n !== null) return [];
-      return on.places.flatMap(({ id, anchor }): Mark[] => {
-        if (!adding && (on.places.length < 2 || id === near?.id)) return [];
+      const { picked } = pointing.get();
+      const places = on?.places ?? (picked ? [{ id: ONE, anchor: picked.anchor }] : []);
+      if (old.get().n !== null) return [];
+      return places.flatMap(({ id, anchor }): Mark[] => {
+        const held = !on || on.of === CHOSEN;
+        const tucked = !on || id === near?.id; // 归 spot.ts 画
+        if (!adding && !held && (tucked || places.length < 2)) return [];
         const { sure, at } = look(text, nowOf(anchor));
-        const tone = adding ? `multi${id === fresh?.id ? ' fresh' : ''}` : on.of === CHOSEN ? 'held' : 'pick';
+        const tone = adding ? `multi${id === fresh?.id ? ' fresh' : ''}` : held ? `held${tucked ? ' near' : ''}` : 'pick';
         return at && sure !== 'gone' ? [{ id, at, look: 'ring', tone }] : [];
       });
     },
-    // 只有加减时空处的那个圆点报点按：再点就是去掉。
+    // 点到了指着的一处里面：去掉它。
     press(id) {
-      if (!store.getState().adding || picks.drop(id) !== 'dropped' || fresh?.id !== id) return;
+      if (id === ONE) return pointing.drop();
+      const dropped = picks.drop(id) === 'dropped';
+      if (!store.getState().adding) return alone();
+      if (!dropped || fresh?.id !== id) return;
       fresh = null;
       pointing.drop();
     },

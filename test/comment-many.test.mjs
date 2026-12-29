@@ -141,8 +141,10 @@ test('底下那一条：没有别的能做的是「取消」「说一句」，�
   one.picks.begin();
   assert.equal(one.bar(), '点一下加上，再点去掉 大一圈（灰） 取消 [说一句]（灰）');
   assert.equal(one.picks.say(), false);
+  assert.equal(pickingBar(one.picks, true).short, '点一下加上，再点去掉');
   one.picks.toggle('甲');
   assert.equal(one.bar(), '已选 1 处，再点别处加上 大一圈 取消 [说一句]');
+  assert.equal(pickingBar(one.picks, true).short, '已选 1 处', '放不下时换成它');
   one.picks.toggle('乙');
   assert.equal(one.bar(), '已选 2 处 大一圈 取消 [说一句]');
   one.press('大一圈');

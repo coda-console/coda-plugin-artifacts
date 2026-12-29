@@ -222,6 +222,8 @@ export function createPicks<A>(many: ManyPlaces<A>, desk: PicksDesk<A>): Picks<A
 /** 底下那一条：左边一句现在几处，中间格式自己的几颗，右边两颗，蓝的（`go`）永远在最右。 */
 export interface PickingBar {
   said: string;
+  /** 放不下时换成的短句；没有更短的就是 `said`。 */
+  short: string;
   acts: readonly { id: string; label: string; disabled: boolean; run(): void }[];
   go: { id: string; label: string; disabled: boolean; run(): void };
 }
@@ -238,8 +240,10 @@ export function pickingBar<A>(picks: Picks<A>, adding: boolean): PickingBar | nu
   const middle = (many.acts?.(places) ?? []).map(({ id, label, run, disabled = false }) => ({ id, label, run, disabled }));
   const say = act('pick-say', '说一句', () => void picks.say(), none);
   const done = act('pick-done', '完成', picks.done);
+  const short = none ? PICK_NONE : `已选 ${places.length} 处`;
   return {
-    said: none ? PICK_NONE : places.length === 1 ? '已选 1 处，再点别处加上' : `已选 ${places.length} 处`,
+    said: places.length === 1 ? `${short}，再点别处加上` : short,
+    short,
     ...(picks.fromCard() ? { acts: middle, go: done }
       : many.other ? { acts: [...middle, say], go: done }
         : { acts: [...middle, act('pick-cancel', '取消', picks.cancel)], go: say }),

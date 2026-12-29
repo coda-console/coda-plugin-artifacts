@@ -1,6 +1,7 @@
 // 一句话说着几处（vendor 的 markdown-editor：remarks.ts、document.tsx、preview.ts、sheet.ts）：再指一处、点整段、去掉、说一句不滚、留下以后。
 // 由 harness-markdown.mjs 跑，两种尺寸都走。
 import assert from 'node:assert/strict';
+import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 const PIXEL = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="220" height="120"><rect width="220" height="120" fill="#cfe3d4"/></svg>')}`;
 const FILL = Array.from({ length: 14 }, (_, n) => `补充第 ${n + 1} 条：现场有人带路，跟着走就行。`).join('\n\n');
@@ -252,6 +253,31 @@ export function severalSteps(h) {
     }
   });
 
+  check('several-nested', '同一段里先选几个字、再加整段：点在字上先去掉字，再点才是整段；点蓝勾也是去掉', async () => {
+    for (const editing of [false, true]) {
+      const within = editing ? '.cm-content' : '.md-preview';
+      const on = editing ? '编辑' : '预览';
+      await open(PLAN, { editing, shown: null });
+      await pick('周六早上出发', within);
+      await again();
+      await says(ONE);
+      await touch('两天一夜', within);
+      await says(some(2));
+      await until(`${on}：每处一个勾`, async () => (await checks()) === 2);
+      await touch('早上', within);
+      await says(ONE);
+      const left = async (want) => assert.equal(await ev(editing ? `[...document.querySelectorAll('.md-quoted')].map((node) => node.textContent).join('')` : `[...CSS.highlights.get('md-quoted') ?? []].map(String).join('')`), want, `${on}：留下的是整段`);
+      await left('两天一夜，周六早上出发，满了为止。');
+      await touch('早上', within);
+      await says(NONE);
+      await touch('自己带水', within);
+      await says(ONE);
+      const tick = await settled(`() => { const node = document.querySelector('[data-picked-check]'); if (!node) return null; const { x, y, width, height } = node.getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; }`);
+      await tap(tick);
+      await says(NONE);
+    }
+  });
+
   check('several-done', '说着几处的那条，助手做完、人还没关：标记和小点照画，重开也在，打开还是几行；关掉才都没有', async () => {
     const P = '.md-preview';
     const name = await open(PLAN, { editing: false, shown: null });
@@ -418,6 +444,33 @@ export function severalSteps(h) {
     await until('源码里也贴着第二处', async () => (await ev(`[...document.querySelectorAll('.md-quoted-main')].map((node) => node.textContent).join('')`)).startsWith(FAR));
     assert.equal(await top(true), from, '本来就看得见，不滚');
     assert.equal(await field(), '挪一挪');
+  });
+
+  if (IOS) check('several-fit', '底下那一条在 320、375、390、430 宽都放得下，带着「加上」也一样：先换短句、再收紧', async () => {
+    await open(PLAN, { editing: false, shown: null });
+    const P = '.md-preview';
+    const { width, height } = h.DEVICE;
+    const size = async (wide) => { await h.page.call('Emulation.setDeviceMetricsOverride', { width: wide, height, deviceScaleFactor: 0, mobile: false }); await sleep(300); };
+    const seen = [];
+    try {
+      for (const wide of WIDTHS) {
+        await size(wide);
+        await pick('周六早上出发', P);
+        await again();
+        fits(await ev(LOOK), ['取消', '说一句'], `一处，${wide} 宽`);
+        await pick('炉子大家公用', P);
+        await until('有加上', async () => (await bar()).includes('|加上|'));
+        const now = await ev(LOOK);
+        fits(now, ['加上', '取消', '说一句'], `带「加上」，${wide} 宽`);
+        seen.push(now.words[0]);
+        await shot(`several-fit-${wide}`);
+        await push('pick-cancel');
+        await until('退出来了', async () => (await bar()) === '');
+      }
+      return seen.join('｜');
+    } finally {
+      await size(width);
+    }
   });
 
   if (IOS) check('several-handles', 'iPhone：选着的停住才出「加上」；没点它直接点「说一句」「完成」也加上；点别处是不要了', async () => {

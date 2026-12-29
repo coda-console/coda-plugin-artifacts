@@ -60,7 +60,7 @@ export const CHROME_CSS = `
 .cc-tr { right: calc(8px + var(--cc-right) + env(safe-area-inset-right, 0px)); }
 .cc-bar { left: calc((100% - var(--cc-right)) / 2); transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom, 0px)); height: 40px; max-width: calc(100% - var(--cc-right) - 16px); padding: 0 6px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .cc-touch .cc-bar { height: 44px; padding: 0 4px; bottom: max(16px, env(safe-area-inset-bottom, 0px)); }
-/* 看旧版本而地方不够：间距收紧，「回到这一版」「看现在的」不用滑就看得到。 */
+/* 看旧版本、一处一处加减而地方不够：间距收紧，右边那几颗不用滑就看得到。 */
 .cc-bar.cc-tight { padding: 0 3px; }
 .cc-bar.cc-tight .cc-b.cc-t { padding: 0 5px; }
 .cc-bar.cc-tight .cc-sep { margin: 0 1px; }

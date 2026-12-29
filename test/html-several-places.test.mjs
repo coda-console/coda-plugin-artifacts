@@ -26,7 +26,7 @@ test('框一片：停在几处选着，条贴着离松手最近的那处；再�
   w.area([nth(w, 0), nth(w, 1), nth(w, 2)], 1);
   w.measure();
   assert.deepEqual([chosen(w), picked(w), near(w), w.now().open], [WORDS.slice(0, 3), null, WORDS[1], null]);
-  assert.deepEqual(w.marks('picks').map((one) => one.tone), ['held', 'held'], '贴着的那一处归 spot 描');
+  assert.deepEqual(w.marks('picks').map((one) => one.tone), ['held', 'held near', 'held'], '贴着的那一处归 spot 描，这里只交给框里认、不画');
   w.tap(nth(w, 4));
   assert.deepEqual([chosen(w), picked(w)], [[], WORDS[4]]);
   w.area([nth(w, 0), nth(w, 1)]);
@@ -44,6 +44,25 @@ test('贴着的那处滚出去了，换看得见的最后一处；都看不见�
   w.top = 600;
   w.measure();
   assert.equal(near(w), WORDS[7]);
+});
+
+test('没在加减时，框里说点到了选着的一处（按着 ⇧）：去掉它；剩一处就是平常选中，再去掉就没有了；写着的、开着的不归这里去', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 2)], 1);
+  w.measure();
+  const press = (words) => { const { anchor, id } = w.now().chosen.find((one) => at(w, [one.anchor])[0] === words); assert.ok(anchor); w.press('picks', id); w.measure(); };
+  press(WORDS[1]);
+  assert.deepEqual([chosen(w), picked(w), near(w)], [[WORDS[0], WORDS[2]], null, WORDS[2]], '贴着条的那一处也去得掉，条换到别处');
+  press(WORDS[0]);
+  assert.deepEqual([chosen(w), picked(w)], [[], WORDS[2]]);
+  const only = w.marks('picks');
+  assert.deepEqual(only.map((one) => [one.tone, one.at.n]), [['held near', nth(w, 2)]], '只选中一处的也交给框里认');
+  w.press('picks', only[0].id);
+  assert.deepEqual([picked(w), w.marks('picks'), w.pointing.get().on], [null, [], true]);
+  w.area([nth(w, 0), nth(w, 1)]);
+  w.picks.say();
+  w.measure();
+  assert.deepEqual(w.marks('picks').map((one) => one.tone), ['pick'], '说着的几处：贴着的那处照旧不交');
 });
 
 test('框到太多：手上不变，说一声', async (t) => {

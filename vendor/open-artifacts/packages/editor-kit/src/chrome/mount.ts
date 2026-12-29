@@ -494,12 +494,26 @@ export const mountChrome: MountChrome = (options) => {
   }
 
   /** 点的时候再看一眼现在交来的是什么：数在变，那几颗跟着换。 */
-  function pickGroups({ said, acts, go }: Picking): Groups {
+  function pickGroups({ acts, go }: Picking, said: string): Groups {
     const one = ({ id, label, disabled }: PickingAct): Act => act(id, label, () => {
       const now = picking && [...picking.acts, picking.go].find((each) => each.id === id);
       if (now && !now.disabled) now.run();
     }, { disabled });
     return [[act('picked', said, () => {}, { still: true })], ...(acts.length ? [acts.map(one)] : []), [one(go)]];
+  }
+
+  /** 点起来的几颗要不用滑就看得到：放不下时先换短句，再收紧间距。每次都从长句试起，地方够了就换回来。 */
+  function drawPicking(available: number): void {
+    const { said, short } = picking!;
+    const steps: [string, boolean][] = [...(said === short ? [] : [[said, false] as [string, boolean]]), [short, false], [short, true]];
+    for (const [words, tight] of steps) {
+      const groups = pickGroups(picking!, words);
+      const nodes = drawGroups(bar, barDrawn, groups);
+      bar.classList.toggle('cc-tight', tight);
+      nodes.forEach((node, n) => node.classList.toggle('cc-solid', n === nodes.length - 1));
+      fitInto(available, nodes, groups);
+      if (bar.scrollWidth <= bar.clientWidth) return;
+    }
   }
 
   function drawBottom(): void {
@@ -518,15 +532,16 @@ export const mountChrome: MountChrome = (options) => {
       if (ends && !bar.contains(tuckEnd)) bar.append(tuckEnd);
       const available = root.clientWidth - contentTaken().right - 16 - 14 - (ends ? tuckEnd.offsetWidth : 0);
       if (mode === 'review') drawReview(available);
+      else if (mode === 'pick') drawPicking(available);
       else {
         bar.classList.remove('cc-tight');
-        let groups: Groups = mode === 'pick' ? pickGroups(picking!) : mode === 'phone' ? phone!.groups : bottom!.groups;
+        let groups: Groups = mode === 'phone' ? phone!.groups : bottom!.groups;
         if (mode === 'phone') groups = [...groups, [act('done', '完成', () => phone?.done())]];
         if (!layout.wide) groups = groups.map((group) => group.map((item) => (item.kind === 'act' && item.short ? { ...item, text: false } : item)));
         const nodes = drawGroups(bar, barDrawn, groups);
         fitInto(available, nodes, groups);
         // 蓝的那颗永远在最右：点好了，往下走。
-        nodes.forEach((node, n) => node.classList.toggle('cc-solid', n === nodes.length - 1 && (mode === 'phone' || mode === 'pick')));
+        nodes.forEach((node, n) => node.classList.toggle('cc-solid', mode === 'phone' && n === nodes.length - 1));
       }
     } else if (bar.dataset.mode) clear(bar, barDrawn);
     // 重画一条会连末尾那一段一起清掉，放回最后；看旧版本、拿着笔那两条没有它。

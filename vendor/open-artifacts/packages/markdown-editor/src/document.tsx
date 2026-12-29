@@ -611,6 +611,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   // 选字：按着的时候先不露按钮。预览里的选区只能从页面上听。
   /** 按下去时选着字：点一下只是放下它，不算又指了一段。 */
   let hadWords = false;
+  let finger = false;
   const down = (event: PointerEvent): void => {
     if (!(event.target instanceof Element && event.target.closest('.cc-pop'))) cancelRestore();
     pressed = event.target instanceof Node && page.contains(event.target) && !over.contains(event.target);
@@ -621,6 +622,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     if (!pressed) return;
     pressed = false;
     byMouse = event.pointerType === 'mouse';
+    finger = event.pointerType === 'touch';
     setTimeout(() => {
       select();
       byMouse = false;
@@ -635,17 +637,22 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     if (!remarks?.adding()) return void remarks?.dismiss();
     // 边上的标记不算。同一处快点两下是加上又去掉，每一下都算。
     if (hadWords || sheets[mode].rail.contains(target) || sheets[mode].selected() !== null) return;
-    remarks.pointAt(clientX, clientY);
+    remarks.pointAt(clientX, clientY, finger);
+    if (page.dataset.sign) signAt(clientX, clientY); // 手没动，加了、去掉了一样，减号当场跟着换
   };
   /** 连着点两下别选中一个词。 */
   const twice = (event: MouseEvent): void => {
     if (event.detail > 1 && remarks?.adding()) event.preventDefault(), event.stopPropagation();
   };
+  const signAt = (x: number, y: number): void => {
+    const next = remarks?.sign(x, y);
+    if (next) page.dataset.sign = next;
+    else delete page.dataset.sign;
+  };
   /** 一处一处加减时指针旁边：停在没选的上面是加号，停在选了的上面是减号。 */
   const sign = (event: PointerEvent): void => {
     const on = event.pointerType === 'mouse' && remarks?.adding() === true && event.target instanceof Node && !over.contains(event.target) && !sheets[mode].rail.contains(event.target);
-    const next = on ? remarks!.sign(event.clientX, event.clientY) : null;
-    if (next) page.dataset.sign = next;
+    if (on) signAt(event.clientX, event.clientY);
     else delete page.dataset.sign;
   };
   page.addEventListener('pointermove', sign, { passive: true });

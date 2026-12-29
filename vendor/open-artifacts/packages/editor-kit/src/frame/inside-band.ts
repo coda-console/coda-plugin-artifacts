@@ -1,10 +1,11 @@
 // 已修改（Coda Artifacts）：新增文件。指的时候拖着圈一片：用到才送进框里的一段。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 手的脚本每份网页都带、大小有上限，这一段在开始指的时候单独送（`inside.ts` 的 `add`）：拖出来的框、框到的每样描一圈、
- * 判哪几样在框里，和多选时指针旁边的加减号。没送到、网页不许跑，就只能一处一处点。
+ * 判哪几样在框里，拖着选几个字，和认这一点落在指着的哪一处（点下去、指针旁边的加减号都问它）。没送到、网页不许跑，就只能一处一处点。
  * 认是什么、量看得见的一圈用手里现成的（{@link BandHand}）。送进来时网页可能已经改写过浏览器的方法，出错就当没圈到，不让手停下。
  */
-import { boxOf, cancelLater, drop, firstChild, isElement, later, matches, nextSibling, now, root, setAttr, shadowOf, visible } from './inside-dom.ts';
+import { boxOf, cancelLater, drop, firstChild, gapAt, isElement, isText, later, matches, nextSibling, now, outer, root, setAttr, shadowOf, visible } from './inside-dom.ts';
+import { TICK } from './inside-pins.ts';
 import type { InsideSays, Mark, Rect } from './inside-talk.ts';
 import type { Thing } from './inside-pick.ts';
 
@@ -20,36 +21,48 @@ export interface BandHand {
   thingOf(el: Element): Thing;
   prose(el: Element): boolean;
   /** 画着的几处。 */
-  marks: ReadonlyMap<string, { mark: Mark; place: { el: Element | null; spot: Rect | null | undefined } }>;
+  marks: ReadonlyMap<string, { mark: Mark; place: { el: Element | null; rect: Rect | null; spot: Rect | null | undefined; node: HTMLElement | null } }>;
+  /** 这一点最里面的那一层；从它往外挑，点下去指的是哪一样。 */
+  hit(x: number, y: number): Element | null;
+  pick(from: Element, x: number, y: number): { el: Element; empty: boolean };
+  /** 挡板：量字缝的时候先让开。 */
+  shield: HTMLElement;
   say(message: InsideSays): void;
 }
 
 export interface Band {
-  /** 多选的时候十字旁边多一个加号，停在选了的上面是减号：接在十字光标后面的样式。`dotted`：正停在一处空处的圆点上。 */
-  sign(dotted: boolean, over: Element | null | undefined): string;
-  /** 多选着的几处空处，这一点在哪一处的圆点上。 */
-  dotAt(x: number, y: number, touch?: boolean): Mark | null;
+  /** 多选的时候十字旁边多一个加号，停在指着的一处上面是减号：接在十字光标后面的样式。照鼠标最近一次问的 {@link own}。 */
+  sign(): string;
+  /**
+   * 这一点落在已经指着的哪一处：点下去就是去掉它。多选时、按着 ⇧ 时才有。先认画着的蓝勾、空处的圆点（看得见多大认多大）；
+   * 再从点中的那样往外找，几圈叠着的是最里头那一处，说几个字的只认那几行；手指在空处点偏了一点，也算点着勾和圆点。
+   */
+  own(x: number, y: number, touch?: boolean): Mark | null;
   /** 指的时候按着 ⇧ 没有：外面的选中条要让开。变了才说；在打字的不算。 */
   shift(on: boolean): void;
   key(event: KeyboardEvent): void;
   /** 这一点正好在字缝边上，不是离得最近的字：从这里拖起来是选字，不是圈一片。回答那道字缝。 */
-  onWords(gap: Range | null, x: number, y: number): Range | null;
+  onWords(x: number, y: number): Range | null;
+  /** 从那道字缝选到这里；这里没有字就是 `false`。自己来选，不靠浏览器：放行按下那一下，网页里正在填的框会失去焦点，链接会被拖起来。 */
+  sweep(from: Range, to: Point): boolean;
   stretch(from: Point, to: Point): void;
   clear(): void;
   /** 从 `x`、`y` 拖到这里松手了：框里是哪几样，离松手的地方最近的是第几样。 */
   caught(x: number, y: number, to: { clientX: number; clientY: number }): [at: Element[], near: number];
 }
 
-/** 空处的圆点多大一圈算点着它：半径，像素；手指的大一些。 */
-const [DOT, DOT_TOUCH] = [12, 22];
+/** 手指在空处点偏了一点，离勾、圆点多近还算点着它。 */
+const NEAR = 22;
 /** 一条最多指几处：拆开以后比这还多，就不拆。 */
 const MOST = 12;
 /** 九成以上在框里，就算整个在里面：手没那么准。 */
 const ENOUGH = 0.9;
 
-const SIGNS = {
-  plus: '*{cursor:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2232%22 height=%2232%22%3E%3Cpath d=%22M12 3v18M3 12h18%22 stroke=%22%23fff%22 stroke-width=%223.4%22/%3E%3Cpath d=%22M12 3v18M3 12h18%22 stroke=%22%23111%22 stroke-width=%221.4%22/%3E%3Ccircle cx=%2225.5%22 cy=%2221%22 r=%226%22 fill=%22%232563eb%22 stroke=%22%23fff%22/%3E%3Cpath d=%22M22 21h7M25.5 17.5v7%22 stroke=%22%23fff%22 stroke-width=%221.8%22/%3E%3C/svg%3E") 12 12,copy!important}',
-  minus: '*{cursor:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2232%22 height=%2232%22%3E%3Cpath d=%22M12 3v18M3 12h18%22 stroke=%22%23fff%22 stroke-width=%223.4%22/%3E%3Cpath d=%22M12 3v18M3 12h18%22 stroke=%22%23111%22 stroke-width=%221.4%22/%3E%3Ccircle cx=%2225.5%22 cy=%2221%22 r=%226%22 fill=%22%232563eb%22 stroke=%22%23fff%22/%3E%3Cpath d=%22M22 21h7%22 stroke=%22%23fff%22 stroke-width=%221.8%22/%3E%3C/svg%3E") 12 12,default!important}',
+/** 十字旁边一个蓝底的小圆，里面是加号、减号：两张图只差里面那几笔和认不出图时的样子。 */
+const signed = (strokes: string, look: string): string => {
+  const path = (d: string, color: string, width: number): string => `%3Cpath d=%22${d}%22 stroke=%22%23${color}%22 stroke-width=%22${width}%22/%3E`;
+  const cross = 'M12 3v18M3 12h18';
+  return `*{cursor:url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%2232%22 height=%2232%22%3E${path(cross, 'fff', 3.4)}${path(cross, '111', 1.4)}%3Ccircle cx=%2225.5%22 cy=%2221%22 r=%226%22 fill=%22%232563eb%22 stroke=%22%23fff%22/%3E${path(strokes, 'fff', 1.8)}%3C/svg%3E") 12 12,${look}!important}`;
 };
 
 const boxBetween = (a: Point, b: Point): Rect => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) });
@@ -62,7 +75,7 @@ function kids(el: Element): Element[] {
   return found;
 }
 
-export function band({ put, thingOf, prose, marks, say, ...hand }: BandHand): Band {
+export function band({ put, thingOf, prose, marks, hit, pick, shield, say, ...hand }: BandHand): Band {
   const seen = (el: Element, edges: Edges): Rect => hand.seen(el, edges) ?? boxOf(el);
   /** 拖出来的框；框到的每样描的一圈细线。 */
   let frame: HTMLElement | null = null;
@@ -135,23 +148,71 @@ export function band({ put, thingOf, prose, marks, say, ...hand }: BandHand): Ba
   const shift = (on: boolean): void => {
     if (shifted !== on) say({ kind: 'shift', on: (shifted = on) });
   };
-  const several = () => [...marks.values()].filter(({ mark }) => mark.tone?.includes('multi'));
+  /** 离这一点最近的字缝：挡板不算。 */
+  const gap = ({ x, y }: Point): Range | null => {
+    const { hidden } = shield;
+    shield.hidden = true;
+    const range = gapAt(x, y);
+    shield.hidden = hidden;
+    return range && isText(range.startContainer) ? range : null;
+  };
+  type One = typeof marks extends ReadonlyMap<string, infer V> ? V : never;
+  /** 勾、圆点的中心离这一点多远；没画着是无穷远。没在多选的那几处没有勾。 */
+  const off = (at: Point, { mark, place: { rect, spot } }: One): number => {
+    const pin = mark.at.empty ? spot : mark.tone!.includes('multi') && rect && { x: rect.x + rect.width + TICK.x, y: rect.y + TICK.y };
+    return pin ? Math.hypot(pin.x - at.x, pin.y - at.y) : Infinity;
+  };
+  const find = (at: Point, touch?: boolean): One | null => {
+    const all = [...marks.values()].filter(({ mark: { tone = '' } }) => tone.includes('multi') || (shifted && tone.includes('held')));
+    if (all.length === 0) return null;
+    const pin = all.reduce((a, b) => (off(at, b) < off(at, a) ? b : a));
+    if (off(at, pin) <= TICK.r) return pin;
+    const from = hit(at.x, at.y);
+    const to = from && pick(from, at.x, at.y);
+    for (let up = from; up; up = outer(up)) {
+      let whole: One | null = null;
+      for (const one of all) {
+        const { el, rect, node } = one.place;
+        if (el !== up || !rect || one.mark.at.empty) continue;
+        const rows = [...node?.children ?? []]; // 说几个字的，一行一个（inside-few.ts）
+        if (rows.some((row) => away(at, boxOf(row)) === 0)) return one;
+        if (rows.length === 0 && (away(at, rect) === 0 || (to!.el === up && !to!.empty))) whole = one;
+      }
+      if (whole) return whole;
+    }
+    return touch && (!to || to.empty) && off(at, pin) <= NEAR ? pin : null;
+  };
+  /** 鼠标停着的是哪一处。 */
+  let under: Mark | null = null;
   return {
-    sign: (dotted, over) => SIGNS[dotted || (over && several().some(({ mark, place }) => !mark.at.empty && place.el === over)) ? 'minus' : 'plus'],
-    dotAt: (x, y, touch) => several().findLast(({ mark, place: { spot } }) => mark.at.empty && spot && Math.hypot(spot.x - x, spot.y - y) <= (touch ? DOT_TOUCH : DOT))?.mark ?? null,
+    sign: () => (under && marks.has(under.id) ? signed('M22 21h7', 'default') : signed('M22 21h7M25.5 17.5v7', 'copy')),
+    own(x, y, touch) {
+      let found: Mark | null = null;
+      try {
+        found = find({ x, y }, touch)?.mark ?? null;
+      } catch { /* 认不出就当是没指过的 */ }
+      if (!touch) under = found;
+      return found;
+    },
+    sweep(from, to) {
+      const end = gap(to);
+      if (end) document.getSelection()?.setBaseAndExtent(from.startContainer, from.startOffset, end.startContainer, end.startOffset);
+      return end !== null;
+    },
     shift,
     key(event) {
       const at = event.composedPath()[0] as HTMLElement;
       shift(event.shiftKey && !(isElement(at) && (matches(at, 'input,textarea,select') || at.isContentEditable)));
     },
     clear,
-    onWords(gap, x, y) {
-      if (!gap) return null;
-      const [node, at] = [gap.startContainer as Text, gap.startOffset];
-      const about = gap.cloneRange();
+    onWords(x, y) {
+      const from = gap({ x, y });
+      if (!from) return null;
+      const [node, at] = [from.startContainer as Text, from.startOffset];
+      const about = from.cloneRange();
       about.setStart(node, Math.max(0, at - 1));
       about.setEnd(node, Math.min(node.length, at + 1));
-      return [...about.getClientRects()].some((box) => away({ x, y }, box) <= 2) ? gap : null;
+      return [...about.getClientRects()].some((box) => away({ x, y }, box) <= 2) ? from : null;
     },
     stretch(from, to) {
       // 在这里出错会让手整个停下：画不出就不画。

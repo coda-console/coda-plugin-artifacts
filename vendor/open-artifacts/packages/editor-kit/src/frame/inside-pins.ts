@@ -5,3 +5,5 @@ export const OUT = { x: 17, y: 1 };
 export const ABOVE = { x: 13, y: -14 };
 /** 摆到一起了，一个比一个低这么多。 */
 export const STACK = 30;
+/** 多选时打的勾，中心离那样东西右上角多少；连白边半径多大（空处的圆点也这么大）。画和认都照它。 */
+export const TICK = { x: 3, y: -3, r: 12 };

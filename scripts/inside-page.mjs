@@ -15,7 +15,7 @@ const BEFORE = `(() => {
   const native = Object.fromEntries([[HTMLElement, 'focus'], [SVGElement, 'focus'], [HTMLInputElement, 'select'], [HTMLTextAreaElement, 'select']].map(([of, name]) => [of.name, Object.getOwnPropertyDescriptor(of.prototype, name)]));
   native.window = Object.getOwnPropertyDescriptor(window, 'focus');
   let up = 0;
-  addEventListener('pointerup', () => { up = clock(); }, true);
+  addEventListener('pointerup', () => { up = clock(); window.__test.up?.(); }, true); // 比手先听到：要卡在抬起那一刻的事放在 up 里
   /** 和引导脚本一样：交给手的话一层层去掉原型。 */
   const plain = (one) => { if (typeof one === 'object' && one) { if (!Array.isArray(one)) Object.setPrototypeOf(one, null); for (const key of Object.keys(one)) plain(one[key]); } return one; };
   const line = { hear: null, say: (message) => { if (message.kind === 'pointed') took.push(clock() - up); const said = JSON.parse(JSON.stringify(message)); says.push(said); every.push(said); }, listen: (hear) => { line.hear = (message) => hear(plain(JSON.parse(JSON.stringify(message)))); }, lost: (back) => { line.back = back; }, stay: () => {} };

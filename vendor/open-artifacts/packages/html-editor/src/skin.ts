@@ -4,6 +4,7 @@
  * 颜色写死：网页的底色我们不知道，深浅都要看得见，所以边外面垫一圈浅色。
  */
 import { MAYBE_MARK } from '@openartifactsai/editor-kit';
+import { TICK } from '@openartifactsai/editor-kit/frame/pins';
 
 const ACCENT = '#2563eb';
 /** 机器人头，16×16。 */
@@ -11,8 +12,9 @@ const BOT = 'M7 1h2v2h3a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 
 
 export const SKIN = `
 .ring{outline:2px solid ${ACCENT};outline-offset:3px;border-radius:4px;box-shadow:0 0 0 6px rgba(255,255,255,.35)}
-.ring[data-tone~=multi]::after{content:"";position:absolute;right:-13px;top:-13px;width:20px;height:20px;border-radius:50%;background:${ACCENT} url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5.500 10.400 3 3 6-6.600' fill='none' stroke='%23fff' stroke-width='2.200' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/20px;box-shadow:0 0 0 2px #fff}
+.ring[data-tone~=multi]::after{content:"";position:absolute;right:${-10 - TICK.x}px;top:${TICK.y - 10}px;width:20px;height:20px;border-radius:50%;background:${ACCENT} url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5.500 10.400 3 3 6-6.600' fill='none' stroke='%23fff' stroke-width='2.200' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/20px;box-shadow:0 0 0 2px #fff}
 .ring[data-tone~=fresh]{outline-width:3.5px}
+.ring[data-tone~=near]{visibility:hidden}
 .ring.empty[data-tone~=multi]::after{display:none}
 .ring.few{outline:none;box-shadow:none}
 .ring.few>i{outline:1.5px solid ${ACCENT};outline-offset:.5px;border-radius:3px}
