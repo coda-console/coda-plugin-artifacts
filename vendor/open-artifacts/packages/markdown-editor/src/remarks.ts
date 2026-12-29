@@ -84,16 +84,16 @@ export interface Remarks {
   adding(): boolean;
   /** 带着选中的字开始一处一处加减。 */
   gather(range: TextRange): void;
-  /** 加上这一段。 */
+  /** 拖着选好了一段：没有的加上，一模一样的已经在了就去掉。 */
   pickMore(range: TextRange): void;
   /** 点了一下：在选着的上面就去掉，不然加上这一整样（一段、一格、一张图）。 */
   pointAt(x: number, y: number, touch: boolean): void;
   /** 点下去会怎样；不在正文上是 `null`。 */
   sign(x: number, y: number): 'plus' | 'minus' | null;
-  /** 手指选着这几个字（没有是 `null`）：停住了，底下那一条多一颗 `加上`。 */
+  /** 手指选着这几个字（没有是 `null`）：停住了，底下那一条多一颗 `加上`，已经在了的是 `去掉`。 */
   offer(range: TextRange | null): void;
-  /** 按下去了。`bar`：按在底下那一条上，系统可能先清掉选区，这一刻选着的先记下；按在别处是不要它了。 */
-  caught(bar: boolean): void;
+  /** 按下去了，回答这一刻手指选着字没有。`bar`：按在底下那一条上，系统可能先清掉选区，选着的照样算；按在别处，选区没了就是不要了。 */
+  caught(bar: boolean): boolean;
   /** 底下那一条中间的几颗变了就叫一声。回答不再听的函数。 */
   onActs(draw: () => void): () => void;
   /** 点了标记：卡片就开在这一处。 */
@@ -240,6 +240,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       // 开着的卡片里点了一行：过去。别的是要打开一条，等它开了再去。
       if (on && place && isOpen() && on.places.length > 1) {
         near = { of: on.of, id: place.id, still: false };
+        choose(); // 它在哪一段也记下：接着把话发出去，还贴着它
         light();
         return bring(true);
       }
@@ -259,8 +260,13 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
         return next;
       },
       gone: (anchor) => slots.has(anchor) && tracker.at(slotOf(anchor)) === null,
-      acts: () => (offered ? [{ id: 'add-words', label: '加上', run: addOffered }] : []),
-      settle: addOffered,
+      acts() {
+        if (!taken?.ready) return [];
+        const { range } = taken;
+        const own = picks.places().find((one) => sameRange(range, spanOf(one.anchor)));
+        return [{ id: 'add-words', label: own ? '去掉' : '加上', run: own ? () => settle(() => picks.drop(own.id)) : () => settle() }];
+      },
+      settle: () => settle(),
     },
   });
   const { store } = comments;
@@ -284,11 +290,11 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
   let card = 0;
   let typing = false;
   let choosing: TextRange | null = null;
-  /** 正加减时，手指选好、还没加上的那段；按在底下那一条上那一刻选着的。 */
-  let offered: TextRange | null = null;
-  let held: TextRange | null = null;
-  /** 选着、还没停够的那段。 */
-  let waiting: TextRange | null = null;
+  /**
+   * 正加减时手指选着、还没加上的那段，跟着正文挪。`ready`：停够了，底下出了那一颗。
+   * `kept`：选区没了不算不要：按在底下那一条上，或正文动了，都是浏览器自己收走的。
+   */
+  let taken: { range: TextRange; ready: boolean; kept: boolean } | null = null;
   let drawPicking = (): void => {};
   let resting: ReturnType<typeof setTimeout> | undefined;
 
@@ -355,7 +361,9 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     const [top, bottom] = [area.top + by('top'), Math.min(area.bottom - by('bottom'), seen, area.top + layout.getState().height - under)];
     return Math.min(box.bottom, bottom) - Math.max(box.top, top) >= Math.min((box.bottom - box.top) / 2, ENOUGH);
   }
-  /** 决定了就记着，到卡片收起为止：打字、去掉别的一行、换看法都不换；它自己没了才重挑。 */
+  /** 还在的第一处：完整的标记画在它那里。 */
+  const headOf = (names: readonly string[]): string | undefined => names.find((one) => tracker.at(one) !== null);
+  /** 决定了就记着，到卡片收起为止：打字、去掉别的一行、换看法、话留下了都不换；它自己没了才重挑，留下了的去还在的第一处，还写着的看眼前。 */
   function choose(): void {
     const on = hand();
     if (!on || store.getState().adding || on.places.length === 0) {
@@ -368,7 +376,8 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       if (behind()) return; // 挑的时候要看哪处在眼前
       const next = near && near.of !== on.of && nearAt ? on.places.find((one) => sameRange(nearAt!, tracker.at(one.slot))) : undefined;
       const asked = wanted === null ? undefined : on.places.find((one) => one.anchor === wanted && !lost(one)) ?? on.places.find((one) => !lost(one));
-      near = { of: on.of, id: (asked ?? next ?? (on.places.length > 1 ? nearest(on.places) : on.places[0]!)).id, still: near?.of === on.of };
+      const head = was && !store.getState().open ? headOf(on.places.map((one) => one.slot)) : undefined;
+      near = { of: on.of, id: (asked ?? next ?? on.places.find((one) => one.slot === head) ?? (on.places.length > 1 ? nearest(on.places) : on.places[0]!)).id, still: near?.of === on.of };
     }
     const spot = nearSpot();
     nearAt = spot && tracker.at(spot.slot);
@@ -376,13 +385,25 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
 
   /* ---- 一处一处加减 ---- */
 
-  const addRange = (range: TextRange): void => void picks.add([tools.anchor(text(), range)]);
-  /** 手指选好还没加上的那段加上。 */
-  function addOffered(): void {
-    const range = held ?? offered ?? (coarse.matches ? sheet?.selected() ?? null : null);
-    held = offered = null;
-    if (!range || !store.getState().adding) return;
-    addRange(range);
+  /** 手指选着的换成这段（没有是 `null`），从头等它停住。 */
+  function take(range: TextRange | null): void {
+    if (range && sameRange(range, taken && taken.range)) return void (taken!.kept = false);
+    clearTimeout(resting);
+    const shown = taken?.ready;
+    taken = range && { range, ready: false, kept: false };
+    if (shown) drawPicking();
+    if (range) resting = setTimeout(() => {
+      if (!taken) return;
+      taken.ready = true;
+      drawPicking();
+    }, REST_MS);
+  }
+  /** 手指选着的那段办了：不说怎么办就是加上，已经在了的不动。 */
+  function settle(act = (range: TextRange): unknown => picks.add([tools.anchor(text(), range)])): void {
+    if (!taken || !store.getState().adding) return;
+    const { range } = taken;
+    take(null);
+    act(range);
     letGo();
     drawPicking();
   }
@@ -443,8 +464,8 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     const shown: Omit<Pin, 'top' | 'maybe'>[] = [];
     /** 说着几处的：还在的第一处画完整的，别的各一个小点。 */
     const put = (of: string, names: readonly string[]): void => {
-      const there = names.filter((one) => tracker.at(one) !== null);
-      shown.push(...there.map((id, n) => ({ id, of, spare: n > 0 })));
+      const head = headOf(names);
+      shown.push(...names.filter((one) => tracker.at(one) !== null).map((id) => ({ id, of, spare: id !== head })));
     };
     for (const one of threads) if (one.anchor !== '' && one.messages.length > 0 && (one.status === 'open' || showResolved || one.id === active)) put(one.id, threadSlots(one));
     for (const one of begun(state)) {
@@ -572,7 +593,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     if (spots) hold();
     const [now, was] = [idOf(state), idOf(before)];
     if (state.adding !== before.adding) {
-      offered = held = null;
+      take(null);
       // 从别处退出来的（点开了列表里的一条）：选着的几处不留着。
       if (!state.adding && state.chosen.length > 0) queueMicrotask(() => { if (!store.getState().adding) store.setState({ chosen: [] }); });
     }
@@ -623,7 +644,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       choosing = null;
       sheet = next;
       sheet.scroller.addEventListener('scroll', measure, { passive: true });
-      offered = held = null;
+      take(null);
       choose();
       light();
       if (isOpen() && !store.getState().adding) bring();
@@ -633,8 +654,11 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       tracker.moved(hunks, byPerson, text, before);
       bump();
       choosing &&= tools.follow(choosing, hunks);
-      offered &&= tools.follow(offered, hunks);
-      held &&= tools.follow(held, hunks);
+      if (taken) {
+        const range = tools.follow(taken.range, hunks);
+        if (range) Object.assign(taken, { range, kept: true });
+        else take(null);
+      }
       choose();
       if (isOpen() || store.getState().adding) light();
       measure();
@@ -652,6 +676,8 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     },
     measure,
     redrawn() {
+      const range = taken && sheet?.selected();
+      if (range || !taken?.kept) take(range ?? null);
       choose();
       light();
       if (late) bring(late.going);
@@ -673,7 +699,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       picks.pick([tools.anchor(text(), range)]);
       picks.begin();
     },
-    pickMore: addRange,
+    pickMore: (range) => void picks.toggle(tools.anchor(text(), range)),
     pointAt(x, y, touch) {
       const own = chosenAt(x, y, touch);
       if (own) return void picks.drop(own.id);
@@ -682,23 +708,17 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     },
     sign: (x, y) => (chosenAt(x, y) ? 'minus' : sheet?.piece(x, y) ? 'plus' : null),
     offer(range) {
-      const now = waiting ?? offered;
-      if (range === now || (range && sameRange(range, now))) return;
-      clearTimeout(resting);
-      waiting = range;
-      if (offered) {
-        offered = null;
-        drawPicking();
-      }
-      if (range) resting = setTimeout(() => {
-        waiting = null;
-        if (stopped || !store.getState().adding) return;
-        offered = range;
-        drawPicking();
-      }, REST_MS);
+      // 预览还没重画，照旧画面量不准：画完再看（`redrawn`）。
+      if (range ? !behind() : !taken?.kept) take(range);
     },
     caught(bar) {
-      held = bar && store.getState().adding ? sheet?.selected() ?? null : null;
+      if (!store.getState().adding) return false;
+      const range = behind() ? null : sheet?.selected();
+      if (range) take(range); // 选区变了的那一声可能还没到
+      const had = taken !== null;
+      if (bar || range || behind()) taken && (taken.kept = bar);
+      else take(null);
+      return had;
     },
     onActs(draw) {
       drawPicking = draw;

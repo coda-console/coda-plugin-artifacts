@@ -282,9 +282,13 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     if (!on || on.places.length < 2) return void (near = on && on.places[0] ? { of: on.of, id: on.places[0].id } : null);
     const held = near?.of === on.of ? on.places.find((one) => one.id === near!.id) : undefined;
     if (held && on.of !== CHOSEN && !isLost(held.anchor)) return;
+    const { open, active } = store.getState();
     // 没了的不用等；别的要等框里都答过。没有框在跑就没人答。
     const to = on.of === CHOSEN ? undefined : on.places.find((one) => one.anchor === wanted);
     if (to) return void (near = { of: on.of, id: to.id });
+    // 留下了的，贴着的那处没了：去还在的第一处，和完整的标记同一处。
+    const head = held && !open && on.of === active ? headOf(on.places.map((one) => one.anchor)) : null;
+    if (head !== null) return void (near = { of: on.of, id: on.places.find((one) => one.anchor === head)!.id });
     const known = on.places.every((one) => seen.has(one.id) || isLost(one.anchor));
     if (known || !answers()) near = { of: on.of, id: nearest(on.places) };
     else if (!held) near = null;
@@ -437,6 +441,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     }
     const opened = now.open !== null && now.open.id !== before.open?.id;
     if (opened && before.chosen.length > 1) carry(before.chosen, now.open!);
+    else if (before.open && !now.open && now.active !== null && now.active !== before.active) kept(before.open, now.threads.find((one) => one.id === now.active));
     else if (before.adding && !now.adding) near = null; // 卡片刚才收着，回来重新看贴着谁
     if (now.adding !== before.adding) lend(now.adding);
     // 开了一条、起了笔：手上选中的放下，同时只有一处。
@@ -456,6 +461,12 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     const to = the(nearest(chosen));
     latest = the(latest ?? undefined) ?? null;
     if (to) near = { of: DRAFT + id, id: to };
+  }
+  /** 写着的那句留下了、卡片还开着：还贴着原来那一处。 */
+  function kept({ id, places }: Draft<string>, thread: CommentThread | undefined): void {
+    const was = near?.of === DRAFT + id && places.find((one) => one.id === near!.id);
+    const to = was && thread && comments.placesOf(thread).find((one) => tools.same(page.file().text, nowOf(one.anchor), was.anchor));
+    if (to) near = { of: thread!.id, id: to.id };
   }
   /** 为了加减才开的指，加减完关掉。 */
   let lent = false;

@@ -615,8 +615,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   const down = (event: PointerEvent): void => {
     if (!(event.target instanceof Element && event.target.closest('.cc-pop'))) cancelRestore();
     pressed = event.target instanceof Node && page.contains(event.target) && !over.contains(event.target);
-    hadWords = remarks?.adding() === true && sheets[mode].selected() !== null;
-    remarks?.caught(event.target instanceof Element && event.target.closest('.ca-chrome') !== null);
+    hadWords = remarks?.caught(event.target instanceof Element && event.target.closest('.ca-chrome') !== null) === true;
   };
   const up = (event: PointerEvent): void => {
     if (!pressed) return;

@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：文档选着还没加上的字，和卡片贴着哪一处
+
+手机上选好字、还没按「加上」时正文动了，会加到别的字上；一模一样的再选一次去不掉。卡片贴着的那处没了，和完整的标记去了两个地方；话发出去那一下，网页的卡片会换一处，文档的点过哪一行也会换回去。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/remarks.ts` | 选着还没加上的只存一份 `taken`（哪一段、停够了没有、选区没了算不算不要），原来三样各存各的，正文动了有一样没跟着挪。拖着选走 `toggle`；底下那一颗按会发生的事写 `加上`、`去掉`；按「说一句」「完成」时只加不减 |
+| `markdown-editor/src/remarks.ts`、`document.tsx` | `caught` 回答按下那一刻手上选着字没有：蓝的被重画收走了，点别处也只是放下它 |
+| `markdown-editor/src/remarks.ts`、`html-editor/src/remarks.ts` | 留下了的，贴着的那处没了就去还在的第一处（`headOf`，完整的标记也问它）；还写着的照旧挑眼前最后加上的。话留下那一下还贴着原来那处 |
+
 ## 2026-12-30：几处一起说，网页这边的三处
 
 框出来只剩一处、走过「大一圈」以后，从它的字上拖却是框选；按 Esc 放下以后反而还是选字。加减时拖着框按 Esc 退出来，松手把刚框的几样选上了。页面底色上的空白点被当成整个网页，加不上。

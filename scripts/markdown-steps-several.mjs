@@ -278,6 +278,45 @@ export function severalSteps(h) {
     }
   });
 
+  check('several-same', '一模一样的再选一次就是去掉：鼠标拖两次；iPhone 底下那颗写着「去掉」，直接点「说一句」不少一处，正文动了跟着挪', async () => {
+    const name = await open(PLAN, { editing: false, shown: null });
+    const P = '.md-preview';
+    await pick('周六早上出发', P);
+    await again();
+    if (!IOS) {
+      await pick('炉子大家公用', P);
+      await says(some(2));
+      await pick('炉子大家公用', P);
+      await says(ONE);
+      return;
+    }
+    const offers = (what) => until(`有「${what}」`, async () => (await bar()).includes(`|${what}|`));
+    await pick('炉子大家公用', P);
+    await offers('加上');
+    await push('add-words');
+    await says(some(2));
+    await pick('炉子大家公用', P);
+    await offers('去掉');
+    await shot('several-same');
+    await push('add-words');
+    await says(ONE);
+    await pick('满了为止', P);
+    await offers('加上');
+    await push('add-words');
+    await says(some(2));
+    await pick('满了为止', P);
+    await offers('去掉');
+    await push('pick-say');
+    await until('一处没少', async () => (await rows()).length === 2 && focused());
+    await adding('[data-place-add]');
+    await pick('防潮垫', P);
+    await writeFile(at(name), PLAN.replace('# 周末露营', '# 周末露营\n\n先看这一句，再看下面的。'));
+    await until('预览换了', () => ev(`document.querySelector('.md-preview').textContent.includes('先看这一句')`));
+    await push('pick-done');
+    await until('三处', async () => (await rows()).length === 3);
+    assert.match((await rows())[2], /防潮垫/);
+  });
+
   check('several-done', '说着几处的那条，助手做完、人还没关：标记和小点照画，重开也在，打开还是几行；关掉才都没有', async () => {
     const P = '.md-preview';
     const name = await open(PLAN, { editing: false, shown: null });

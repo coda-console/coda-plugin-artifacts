@@ -236,6 +236,38 @@ test('留下以后：头一处没了，完整的标记换到还在的第一处�
   assert.deepEqual([marks(), w.remarks.notes(w.remarks.placesOf(thread))], [[], ['原来那一处没了']]);
 });
 
+test('贴着的那一处没了：留下了的去还在的第一处，还写着的去眼前最后加上的', async (t) => {
+  for (const [keeps, to] of [[false, WORDS[2]], [true, WORDS[1]]]) {
+    const w = await started(t);
+    w.area([nth(w, 0), nth(w, 1), nth(w, 2)], 0);
+    w.measure();
+    w.remarks.begin();
+    w.now().writeWords(w.now().open.id, '看这里');
+    w.pointing.point(false); // 没在指：留下以后卡片还开着
+    if (keeps) await w.remarks.comments.create(w.now().draft, '看这里', { draft: w.now().open.id });
+    w.measure();
+    assert.equal(near(w), WORDS[0], '话留下了也不重挑');
+    w.write(cards(WORDS.slice(1)));
+    w.measure();
+    assert.equal(near(w), to, keeps ? '留下了' : '还写着');
+  }
+});
+
+test('话留下了那一下，贴着的那处滚出去了也不换', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 7)], 1);
+  w.measure();
+  w.remarks.begin();
+  w.now().writeWords(w.now().open.id, '看这里');
+  w.pointing.point(false);
+  w.top = 600;
+  w.measure();
+  assert.equal(near(w), WORDS[1]);
+  await w.remarks.comments.create(w.now().draft, '看这里', { draft: w.now().open.id });
+  w.measure();
+  assert.deepEqual([near(w), w.reveals], [WORDS[1], []]);
+});
+
 test('问那一处现在什么样：写着的那句、开着的那条，文件改过几版以后都照跟到的位置问', async (t) => {
   const w = await started(t);
   w.tap(nth(w, 1));
