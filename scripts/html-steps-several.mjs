@@ -28,8 +28,10 @@ export function steps(h) {
   /** 从空处拖，框住第 `from` 到第 `to` 张卡片。 */
   async function sweep(from, to, more = {}) {
     await h.spotOf('.card', from);
-    const [a, b] = [await box('.card', from), await box('.card', to)];
-    await h.act({ type: 'drag', x: a.left - 10, y: a.top - 10, toX: b.right + 10, toY: b.bottom + 10, ...more });
+    const all = [];
+    for (let n = from; n <= to; n += 1) all.push(await box('.card', n));
+    const edge = (side, pick) => pick(...all.map((one) => one[side])); // 窄了会折成两行：按这几张合起来的范围拉
+    await h.act({ type: 'drag', x: edge('left', Math.min) - 10, y: edge('top', Math.min) - 10, toX: edge('right', Math.max) + 10, toY: edge('bottom', Math.max) + 10, ...more });
   }
   const shift = async (selector, n, { fx = 0.5, fy = 0.5 } = {}) => {
     const at = await h.spotOf(selector, n);
