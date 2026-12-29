@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；预览旧版本时不画标记，「隐藏批注标记」时只让标记让开、开着的卡片留着；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素；批注标记躲开白板上的字（pin-room.ts）；指着几个字、一格的批注，标记站在元素边上、和那一行齐（row-spots.ts）。说着几样的标记钉在还在的头一样上，别的几样各有一颗小点。多选开着时标记、小点、页边的都让开，点得到底下的东西。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；预览旧版本时不画标记，「隐藏批注标记」时只让标记让开、开着的卡片留着；看方案的效果时标记跟着画出来的元素走，批注的标记都先让开；看方案的效果时按画面上的位置认元素；批注标记躲开白板上的字（pin-room.ts）；指着几个字、一格的批注，标记站在元素边上、和那一行齐（row-spots.ts）。说着几样的标记钉在还在的头一样上，别的几样各有一颗小点。多选开着时标记、小点、页边的都让开，点得到底下的东西。焦点在标记上时 Esc 和在画布上一样。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comment pins on the board (screen units), their cards and the composer of
  * a new comment: the editor kit's (`CommentPins`, CommentViews.tsx), the same
@@ -18,6 +18,8 @@ import { CommentPins as SharedPins, type AgentBadge } from '@openartifactsai/edi
 import { toWorldPoint, type Box, type Camera, type PinPlace } from '@openartifactsai/editor-kit';
 import { panBy } from '../lib/camera.ts';
 import { setCamera } from '../services/viewport.ts';
+import { escapeOnBoard } from '../services/keyboard.ts';
+import { focusBoardHome } from '../elements/embed-control.ts';
 import { useAgent } from '../services/agent.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -61,6 +63,13 @@ export function useAgentBadge(): AgentBadge {
   const name = useAgent((state) => state.name);
   const wakesIdle = useAgent((state) => state.wakesIdle);
   return useMemo(() => ({ available, name, wakesIdle }), [available, name, wakesIdle]);
+}
+
+/** 批注层里没人要的 Esc：先退多选，再是画布上的那几层。光标回画布；退回写着的卡片时归卡片。 */
+function escapeLeft(): boolean {
+  if (!boardComments.picks?.escape() && !escapeOnBoard()) return false;
+  if (useComments.getState().open === null) focusBoardHome();
+  return true;
 }
 
 /** Every comment pin in view, the open card and the composer. */
@@ -147,7 +156,7 @@ export function CommentPins() {
   if (previewing) return null;
   return (
     <div data-wb-chrome="" className="contents">
-      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} spare={spare} highlight={highlight} drawnArea={drawnArea} anchorAt={anchorAtBoard} onMove={drop} agent={agent} aside={tuning || hidden || adding} lift={liftCards} obstacles={pinObstacles} settled={revealed} />
+      <SharedPins<BoardAnchor> comments={boardComments} camera={camera} viewport={viewport} insets={insets} place={place} spare={spare} highlight={highlight} drawnArea={drawnArea} anchorAt={anchorAtBoard} onMove={drop} agent={agent} aside={tuning || hidden || adding} onEscapeLeft={escapeLeft} lift={liftCards} obstacles={pinObstacles} settled={revealed} />
     </div>
   );
 }

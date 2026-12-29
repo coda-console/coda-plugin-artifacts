@@ -367,11 +367,47 @@ export async function picksChecks(h) {
     await shot(`${IOS ? 'iPhone' : 'Mac-860'}-完成以后标记回来`);
     await tap(await h.deepCenter(pin));
     await until('点标记开卡', async () => (await h.deepHas('[data-comment-card]')) && (await h.deepText('[data-cds]')).includes('这儿先空着'));
-    // 光标停在标记上，Esc 收了卡片就到头，选着的放不掉：点空处放开，不留给下一步。
+    // 光标停在标记上，Esc 照样一下退一层：卡片、选着的几样，光标回到画布。
+    const focused = () => ev(`(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.matches('.wb-surface') ? '画布' : at?.dataset.commentPin ? '标记' : at?.dataset.commentSpare ? '小点' : at?.tagName; })()`);
+    const loose = async () => { const { lines, frame } = await seen(); return lines === 0 && frame === 0; };
+    const shut = async (where) => {
+      await ui.escape();
+      await until('卡片收了', async () => !(await h.deepHas('[data-comment-card]')));
+      same(await focused(), where, '光标停在哪');
+    };
+    await shut('标记');
+    same((await seen()).lines, 2, '只收了卡片');
     await ui.escape();
-    await until('卡片收了', async () => !(await h.deepHas('[data-comment-card]')));
-    await tap({ x: (await box('big')).r + 60, y: (await box('plain')).y });
-    await until('选着的也放开了', async () => { const { lines, frame } = await seen(); return lines === 0 && frame === 0; });
+    await until('再按一次 Esc，选着的放开了', loose);
+    same(await focused(), '画布', '放开以后光标在哪');
+    // 光标停在标记、小点上进多选：Esc 等于「完成」，几样都还选着。
+    for (const [where, mark] of [['标记', pin], ['小点', '[data-comment-spare]']]) {
+      await h.mouseClick(await h.deepCenter(mark));
+      await until(`点${where}开卡`, () => h.deepHas('[data-comment-card]'));
+      await shut(where);
+      await start();
+      for (const id of ['plain', 'c4']) await tap(await box(id));
+      await picked(2);
+      // 标记一藏，光标自己就离开了；小点只是看不见，光标还停得住。
+      if (where === '小点') await ev(`${DEEP}('${mark}')[0].focus()`);
+      same(await focused() === where, where === '小点', '按之前光标还在不在上面');
+      await ui.escape();
+      await until(`光标在${where}上按 Esc 退出多选，两样还选着`, async () => { const { bar, lines, phase } = await seen(); return bar === null && lines === 2 && phase === 'held'; });
+      await ui.escape();
+      await until('再按一次放开', loose);
+    }
+    // 从卡片进来的：回到卡片，字和光标都在。
+    await start();
+    await tap(await box('c4'));
+    await picked(1);
+    await press('pick-say');
+    await type('写一半');
+    await h.mouseClick(await h.deepCenter('[data-place-add]'));
+    await picked(1, '完成');
+    await ev(`${DEEP}('[data-comment-spare]')[0].focus()`);
+    same(await focused(), '小点', '按之前光标在哪');
+    await ui.escape();
+    await until('回到卡片，字和光标还在', async () => { const now = await words(); return now?.[0] === '写一半' && now[2]; });
   };
 
   await step('picks-inert', '多选里点网页卡、文件卡、文件大卡、带链接的字、区域和空白：只加减，不打开、不进去、不挪；⇧ 点（连箭头上）、框选碰到它们也一样', async () => {

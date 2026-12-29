@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）、各占一行的提示（useNotes）。正在写的那一框记在 composer-focus.ts。一句话说着几处的，卡片头上一处一行，写着时能再指；没写完的话的标记认草稿的编号。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）、各占一行的提示（useNotes）。正在写的那一框记在 composer-focus.ts。一句话说着几处的，卡片头上一处一行，写着时能再指；没写完的话的标记认草稿的编号。标记层里没人要的 Esc 可以交给格式（onEscapeLeft）。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -594,6 +594,8 @@ export interface CommentPinsProps<A> {
   composer?: { draw(anchor: A): ReactNode; tall: number; avoid(): readonly Rect[] };
   /** Coda Artifacts: something else on the canvas stands for this thread: no pin and no outline, its card opens all the same. */
   bare?(thread: CommentThread): boolean;
+  /** Coda Artifacts: an Escape in the layer that nothing here used, or pressed while places are picked: the page's own keys cannot hear it. `true` when used. */
+  onEscapeLeft?(): boolean;
 }
 
 
@@ -613,7 +615,7 @@ interface Anchored<A> {
 
 
 
-export function CommentPins<A>({ comments, camera, viewport, place, spare, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer, bare }: CommentPinsProps<A>): ReactNode {
+export function CommentPins<A>({ comments, camera, viewport, place, spare, highlight, drawnArea, anchorAt, movable, onMove, agent, revision, screenTransform = false, piles = true, insets, aside = false, lift, obstacles, settled = true, composer, bare, onEscapeLeft }: CommentPinsProps<A>): ReactNode {
   const canMove = movable !== false && Boolean(anchorAt || onMove);
   const movableThread = (thread: CommentThread): boolean => canMove && (typeof movable !== 'function' || movable(thread));
   const available = comments.store((s) => s.available);
@@ -777,12 +779,13 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
         mark="data-comment-layer"
         onEscape={() => {
           const state = comments.store.getState();
+          if (state.adding && onEscapeLeft?.()) return true;
           if (state.draft !== null || state.active || state.gone) {
             state.setDraft(null);
             state.setActive(null);
             return true;
           }
-          return false;
+          return onEscapeLeft?.() ?? false;
         }}
       >
         {spare ? [...shown.map((p) => ({ key: p.key, places: comments.placesOf(p.thread!), thread: p.thread })), ...(writing && focus && !focus.thread ? [{ key: 'draft', places: writing.places, thread: null }] : [])].flatMap(({ key, places, thread }) =>
