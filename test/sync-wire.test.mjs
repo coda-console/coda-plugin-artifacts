@@ -59,7 +59,7 @@ async function round(t, kind, seed) {
     const view = `v-${seed}-${(world.views = (world.views ?? 0) + 1)}`;
     const comments = connectComments({ id, session: 's1', link, limit: LIMIT });
     const proposals = connectProposals({ id, session: 's1', link, format: proposal, limits: { attempt: LIMIT, commit: LIMIT } });
-    const focus = connectFocus({ id, view, session: 's1', link, page: { visibilityState: 'visible', hasFocus: () => true }, coda: undefined, limit: LIMIT });
+    const focus = connectFocus({ id, view, session: 's1', link, page: { hasFocus: () => true }, limit: LIMIT });
     const history = connectHistory({ id, session: 's1', link, limit: LIMIT });
     const bar = saveState();
     const page = { view, history, bar, comments, focus, picked: int(9), shown: null, letters: null };

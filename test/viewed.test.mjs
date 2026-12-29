@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createOpened } from '../plugin/view/host/opened.mjs';
 import { createViewed } from '../plugin/view/host/viewed.mjs';
+import { hide } from './support/hide.mjs';
 import { slot } from './support/kept.mjs';
 
 const settle = async () => { for (let i = 0; i < 5; i += 1) await new Promise((done) => setImmediate(done)); };
@@ -11,13 +12,12 @@ const FILES = { a: { id: 'a', path: 'docs/周报.md', title: '第 30 周' }, b: 
 /** 没带文件的首页一次。`client` 是那一格，`open` 是现在有页开着的，`seen` 是模块记得的，近的在前。 */
 function home(client, { seen = ['a', 'b'], open = new Set(), fail = null, session = 's1' } = {}) {
   const asked = [], drawn = [], waiting = [];
-  const events = {};
-  const page = { visibilityState: 'visible', addEventListener: (type, run) => { events[type] = run; } };
+  const { shown, turns, says } = hide();
   const world = { seen, open, fail };
   const { unsent } = client.page();
   const stop = new AbortController();
   createViewed({
-    session, on: 'ios', cell: unsent.seen, page, coda: undefined,
+    session, on: 'ios', cell: unsent.seen, shown,
     timers: { setTimeout: (run, ms) => (waiting.push({ run, ms }), waiting.length), clearTimeout: (n) => { if (n) waiting[n - 1] = null; } },
     ask: async (path, body) => {
       asked.push([path, body]);
@@ -29,8 +29,9 @@ function home(client, { seen = ['a', 'b'], open = new Set(), fail = null, sessio
   return {
     world, asked, stop, waiting: () => waiting.filter(Boolean),
     rows: () => drawn.at(-1)?.map((one) => one.name),
-    show: async () => { events.visibilitychange(); await settle(); },
-    page,
+    /** 藏起来，又露出来。 */
+    show: async () => { turns('hidden'); turns('visible'); await settle(); },
+    says,
     tick: async () => { const [one] = waiting.filter(Boolean); waiting.fill(null); one.run(); await settle(); },
   };
 }
@@ -43,7 +44,7 @@ test('启动以后头一次进来问一声、记下；以后照记号问，开�
   one.world.open.add('a');
   await one.show();
   assert.deepEqual([one.asked.at(-1)[1], one.rows()], [{ session: 's1', on: 'ios', since: 100, ids: ['a', 'b', 'c'] }, ['计划']]);
-  one.page.visibilityState = 'hidden';
+  one.says(false);
   await one.show();
   assert.equal(one.asked.length, 2, '藏着不问');
   one.stop.abort();
