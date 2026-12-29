@@ -105,11 +105,10 @@ for (const way of Object.keys(WAYS)) test(`${way}：换走以后才知道送到�
   it.net.says = (path) => {
     if (!/comments\/send$|queue\/handout$/.test(path)) return undefined;
     it.leave(); // 请求在路上的时候换走
-    return { status: 500, body: { error: { code: 'internal', message: '批注已送达，但送达状态没能保存：磁盘满了' } } };
+    return { status: 500, body: { error: { code: 'internal', message: '批注已送达，但送达状态没能保存：磁盘满了', unrecorded: [{ thread: it.one.id, item: `${it.one.id}#1`, message: '' }] } } };
   };
   await WAYS[way](it);
-  assert.equal(it.away.length, 1, JSON.stringify(it.away));
-  assert.doesNotMatch(it.away[0], /没交出去|没听到回音/);
+  assert.deepEqual([it.said, it.away], [[], [{ 单条: '批注已送达，但送达状态没能保存：磁盘满了', 全部发: '有 1 条送到了但没记上，再点一次只补记，不会重发' }[way]]]);
 });
 
 test('写下一句，回答没回来就换走：没记上的也带着是哪一份说；关不上的也是', async (t) => {

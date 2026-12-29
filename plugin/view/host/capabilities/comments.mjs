@@ -287,7 +287,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
           sending = true;
           answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit: handLimit });
         } catch (error) {
-          // 几组都没成、原因不一样：和成了一部分的一样，一样样说。
+          // 几组都没成、原因不一样，或送到了没记上：和成了一部分的一样，一样样说。
           if (error.undelivered || error.unrecorded) answer = { items: [], undelivered: error.undelivered, unrecorded: error.unrecorded };
           else {
             fresh().catch(() => {});

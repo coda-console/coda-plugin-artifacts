@@ -970,7 +970,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
    * 没送到的那一封什么都不落账，它那几条队列原样。送到了而账写不成的也原样：再点认得出是同一封信，只补记、不重送。整批只是把几份结果合起来答，一组都没记上才抛错。
    * 回答：legacy 是线程；queue 是 { letter, items（记上的条目编号，按信里的顺序）, skipped（线程在投递期间被删、信里写的那一轮被撤回）, rev, queue（这几次改动里最后那一次之后的） }，
    * 不止一封时另带 letters（记上的每封 { letter, to, items }）；有没送到的带 undelivered，送到了但账没写成的带 unrecorded（都是 [{ thread, item, message }]；undelivered 里没听到回音的
-   * 那几条另带 noEcho: true）。一组都没记上而原因不是一样的，抛的错上带这两份。
+   * 那几条另带 noEcho: true）。一组都没记上而原因不是一样的，或有送到了没记上的，抛的错上带这两份。
    */
   async function handOut(id, options) {
     const born = (steps += 1); // 要在头一个 await 之前取：认的是点的那一刻，不是读完盘的那一刻
@@ -1365,9 +1365,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const failures = { ...(missed.length ? { undelivered: failedLines(missed, 'missed') } : {}), ...(unrecorded.length ? { unrecorded: failedLines(unrecorded, 'unrecorded') } : {}) };
     if (booked.length === 0) {
       const error = unrecorded[0]?.unrecorded ?? missed[0].missed;
-      // 几组都没成、又不是一回事的：一句话说不全，每条各是哪一样跟着错一起给。
+      // 几组都没成、又不是一回事的，一句话说不全；送到了、账没写成的，不能当没送到说：每条各是哪一样跟着错一起给。
       const kinds = new Set([...missed.map((one) => one.missed.noEcho === true), ...unrecorded.map(() => 'unrecorded')]);
-      throw kinds.size > 1 ? new BufferError(error.code ?? 'internal', error.message, failures) : error;
+      throw kinds.size > 1 || unrecorded.length > 0 ? new BufferError(error.code ?? 'internal', error.message, failures) : error;
     }
     if (legacy) return booked[0];
     const { rev, queue } = booked.reduce((latest, one) => (one.rev > latest.rev ? one : latest));

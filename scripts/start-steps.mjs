@@ -44,7 +44,7 @@ const WATCH = `(() => {
 })()`;
 const WATCHED = `(() => { const now = window.__startWatch; return { lines: [...now.nodes.values()], toasts: [...now.toasts] }; })()`;
 
-export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-parts', 'start-archived'];
+export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-parts', 'start-panel', 'start-archived'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -193,6 +193,28 @@ export function startSteps(a) {
       await line('交给它了');
       const same = new Set(world.calls.slice(-4).map(({ id: call, message }) => `${call} ${message}`));
       equal([counts(), same.size], [{ calls: 4, taken: 1, told: 0 }, 1], '再试一次应该还是那一份');
+    }),
+    step('start-panel', '「调整」里写一句要块能调的：正在交写「正在发…」；没有回音写「没听到回音，先记下了」，不写还没送到；再发一次还是那一份', async (file, counts) => {
+      let answer;
+      world.answers = () => new Promise((resolve) => { answer = () => resolve('lost'); });
+      const says = () => a.ev(`${DEEP}('.cds-tune-ask ~ .cds-tune-told, .cds-tune-block-scroll .cds-tune-told').map((node) => node.innerText.replace(/\\s+/g, ' ').trim()).at(-1) ?? ''`);
+      const said = (words) => until(`「调整」里写「${words}」`, async () => (await says()) === words).catch(async (error) => { throw new Error(`${error.message}；现在是「${await says()}」`); });
+      await a.click('.ca-chrome .cc-tr [data-id="tune"]');
+      await until('写一句的框', () => a.ev(`${DEEP}('.cds-tune-ask textarea').length === 1`));
+      await a.ev(`(() => { const box = ${DEEP}('.cds-tune-ask textarea')[0]; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(box, '给我一块能调疏密的'); box.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await a.click('.cds-tune-ask button', '发送');
+      await said('正在发…');
+      await until('叫了', () => answer);
+      world.answers = () => 'lost';
+      answer();
+      await said('没听到回音，先记下了 再发一次');
+      equal(counts(), { calls: 3, taken: 1, told: 0 }, '应该叫三次、不留话');
+      await a.shot('调整里没有回音');
+      world.answers = () => 'ok';
+      await a.click('.cds-tune-told button', '再发一次');
+      await said('交给它了');
+      equal([counts(), new Set(world.calls.slice(-4).map((one) => one.id)).size], [{ calls: 4, taken: 1, told: 0 }, 1], '再发一次应该还是那一份');
+      await a.shot('调整里交给它了');
     }),
     step('start-parts', '「全部发给助手」分给两个会话：一个归档、一个没有回音，提示和左上都各数各的；只剩没有回音的写「有 1 条没听到回音」，不写没送到；再点一次还是那一份', async (file, counts) => {
       world.answers = (n, { session }) => (session === a.OTHER ? 'lost' : 'ok');
