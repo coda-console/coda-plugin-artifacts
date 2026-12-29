@@ -382,6 +382,20 @@ test('存的、交的都是现在的位置；文件改了叫一声就重存，�
   assert.deepEqual(one.world.threads[0].places.map((each) => each.anchor), ['乙@7']);
 });
 
+test('问一处现在的写法时说清是存还是交：存给下次打开的可以写成另一样，交的不受影响', async (t) => {
+  const one = await paper(t);
+  const { many } = one.picks;
+  const asked = many.now;
+  many.now = (place, keeping) => (keeping ? `${place}（存）` : asked.call(many, place));
+  one.picks.pick(['甲', '乙']);
+  one.picks.say();
+  one.type('写了一半');
+  assert.deepEqual(one.kept(), [{ anchor: '甲（存）', places: [{ anchor: '乙（存）' }], text: '写了一半' }]);
+  assert.deepEqual(one.open(), ['甲+乙', '写了一半']);
+  await one.send();
+  assert.deepEqual([one.world.threads[0].anchor, one.world.threads[0].places.map((each) => each.anchor)], ['甲', ['乙']]);
+});
+
 test('旧版留下的一处一句读得回来，能接着再指；留下的几处读回来先后不变', async (t) => {
   const old = '{"drafts":[{"anchor":"甲","text":"旧版写的","operation":"c-1-2"},{"anchor":"乙","places":[{"anchor":"丙"},{"anchor":null},7,{"anchor":"丁"}],"text":"新版写的"}],"replies":{},"edits":{}}';
   const one = await paper(t, { kept: old });
