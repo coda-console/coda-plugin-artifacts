@@ -184,6 +184,12 @@ test('内容变过没有：没动过内容时不算；内容每变一次算一�
   await tick();
   assert.equal(source.asked, 1);
   assert.ok(dock.body().stale);
+  for (const [answer, how] of [[() => Promise.reject(Object.assign(new Error('随便什么话'), { noEcho: true })), 'unheard'], [async () => false, 'failed'], [async () => true, 'sent']]) {
+    source.redo = answer;
+    dock.redo();
+    await tick();
+    assert.equal(dock.body().stale.redo, how);
+  }
   source.changed();
   await tick();
   assert.equal(source.asked, 1);

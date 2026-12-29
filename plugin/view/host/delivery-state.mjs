@@ -42,7 +42,7 @@ export const archived = (whom = '') => `${whom || '这个会话'}归档了，换
 export const NO_RESEND = '不能重发：这次没存请求原文，在白板上重新向助手提问';
 
 /**
- * 模块的 { threads, ask } → 外壳的列表，新的在前：[{ thread（ask 为 null）, delivery（投递编号）, label, ok, retry, text }]。
+ * 模块的 { threads, ask } → 外壳的列表，新的在前：[{ thread（ask 为 null）, letter（批注那封信的编号，旧的行没有）, delivery（投递编号）, label, ok, retry, text }]。
  * 批注按线程重发，已经没有要交的（那条关了、那句删了，`owed` 是 false）不用重发，retry 为假；Ask 按投递编号重发，模块没存请求原文的（resendable 不为真）重发不了，retry 为假，text 后面写明不能重发和原因。
  */
 export function deliveryRows({ threads = {}, ask = null }, { sessions = [], now = new Date() } = {}) {
@@ -53,6 +53,7 @@ export function deliveryRows({ threads = {}, ask = null }, { sessions = [], now 
     const stuck = state.retry && ask && entry.resendable !== true;
     return {
       thread: ask ? null : entry.thread,
+      ...(entry.letter ? { letter: entry.letter } : {}),
       delivery: entry.id ?? null,
       label: ask ? '向助手提问' : `批注 ${entry.thread}`,
       ...state,
@@ -64,11 +65,13 @@ export function deliveryRows({ threads = {}, ask = null }, { sessions = [], now 
   });
 }
 
-/** 左上名字旁的一句：还要人再点一次的（`rows` 是 deliveryRows 的结果）。没有是 null；全是没听到回音的照实说，它们可能已经收到了。 */
+/** 左上名字旁的一句：还要人再点一次的（`rows` 是 deliveryRows 的结果）。没有是 null；没听到回音的可能已经收到了，和没送到的分开数（说法同「全部发给助手」的提示），全是它们时照气泡里的说；`rows` 是要重发的，两样都在里面。 */
 export function unsentLine(rows) {
   const unsent = rows.filter((row) => row.retry);
   if (unsent.length === 0) return null;
-  return { text: unsent.every((row) => row.unheard) ? NO_WORD : `没送到 ${unsent.length} 条`, rows: unsent };
+  const missed = unsent.filter((row) => !row.unheard).length;
+  const quiet = unsent.length - missed;
+  return { text: missed === 0 ? NO_WORD : `没送到 ${missed} 条${quiet > 0 ? `，${quiet} 条没听到回音` : ''}`, rows: unsent };
 }
 
 /** 外壳栏上的一行（看最新的一条，`rows` 是 deliveryRows 的结果）：{ state: ok | fail, text }；没有投递为 null。 */

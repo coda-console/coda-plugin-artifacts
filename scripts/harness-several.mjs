@@ -5,9 +5,10 @@
 //   node scripts/harness-several.mjs --only=随机 --seeds=1-8 --rounds=60   随机混着来，换种子、换轮数
 // 截图在 .cache/harness-several/，没过的叫 fail-….png。
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { appendFile, readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { samplePage } from './html-sample.mjs';
-import { createRig, sleep, until } from './several-rig.mjs';
+import { ALL, createRig, sleep, until } from './several-rig.mjs';
 
 const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7) ?? '';
 const PHONES = process.argv.includes('--mac') ? [false] : process.argv.includes('--ios') ? [true] : [false, true];
@@ -380,7 +381,7 @@ step('同名：会话换了工作目录，点名单里的一份不会开成新�
   assert.deepEqual([await rig.disk('甲.md'), (await a.errors()).filter((one) => !one.includes('status of 409'))], ['# 甲\n\n原目录的甲。\n', []]);
 });
 
-step('换走：交给助手的时候换到另一份，换回来写着正在交；没交成的在眼前这一页上说，带上是哪一份的', async (rig, phone) => {
+step('换走：交给助手的时候换到另一份，换回来写着正在交；没交成的在眼前这一页上说，带上是哪一份的，左上「再试一次」也是', async (rig, phone) => {
   await files(rig);
   const a = await rig.open('乙.board.json', { phone });
   await at(a, '乙.board.json');
@@ -404,7 +405,68 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
   await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「甲」里有话没交出去'));
   assert.equal(await a.path(), '乙.board.json');
   await a.shot(`换走-没交成-${phone ? 'ios' : 'mac'}`);
+  // 左上的「再试一次」也一样：按了就换走，回来的下场在白板上说
+  await turn(a, '甲.md');
+  await until('左上写着没送到', () => a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条'));
+  gate = Promise.withResolvers();
+  await a.click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
+  await until('又在交了', () => rig.told.length === 2);
+  await turn(a, '乙.board.json');
+  assert.ok(!await a.has('#ca-notice .ca-notice-text', '「甲」里有 1 条没交出去'), '还没有下场');
+  gate.resolve({ told: false });
+  await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「甲」里有 1 条没交出去：这个会话归档了，换一个'));
+  await a.shot(`换走-再试没交成-${phone ? 'ios' : 'mac'}`);
   assert.deepEqual((await a.errors()).filter((one) => !one.includes('status of 503')), []);
+});
+
+step('左上：返回、长名字、小点、「没送到 1 条，1 条没听到回音」都在时，窄的也不盖别的，各颗都点得到', async (rig, phone) => {
+  const LONG = '下半年各地门店改造的安排和预算（第三次修改稿）.md';
+  await files(rig);
+  await rig.put('甲.md', `# 甲\n\n[去看那份安排](<${LONG}>)\n`);
+  await rig.put(LONG, long(LONG.slice(0, -3)));
+  const a = await rig.open('乙.board.json', { phone });
+  await at(a, '乙.board.json');
+  a.go('甲.md');
+  await at(a, '甲.md');
+  await a.mode('预览');
+  await a.click('.md-preview a', '去看那份安排');
+  await at(a, LONG);
+  for (const nth of ['第 1 段', '第 2 段', '第 3 段']) {
+    // 前两句写下以后，账上补两行没交成的：一句没送到、一句没听到回音；第三句写下时页面重取。
+    if (nth === '第 3 段') {
+      const [home] = (await readdir(join(rig.root, 'state/files'), { recursive: true })).filter((one) => one.endsWith('comments.json'));
+      const dir = join(rig.root, 'state/files', dirname(home));
+      const { threads } = JSON.parse(await readFile(join(rig.root, 'state/files', home), 'utf8'));
+      assert.equal(threads.length, 2);
+      const row = (thread, more) => `${JSON.stringify({ at: new Date().toISOString(), file: basename(dir), id: `d-${thread}`, by: { actor: 'person', session: rig.SESSION }, to: rig.SESSION, kind: 'comment', thread, chars: 9, ...more })}\n`;
+      await appendFile(join(dir, 'deliveries.jsonl'), row(threads[0].id, { result: 'failed', message: '暂时不通' }) + row(threads[1].id, { result: 'unknown', message: '没有回音' }));
+    }
+    await a.remark(nth, '说清楚一点', { within: '.md-preview' });
+    await a.page.key('Escape');
+  }
+  await rig.artifact('point', { file: '乙.board.json', at: SPOT['白板'], say: '看这里' });
+  await until('小点和那句都在', async () => await nameDot(a) && await a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条，1 条没听到回音'));
+  const seen = [];
+  for (const width of phone ? [390, 320] : [1000, 640, 480]) {
+    await a.page.call('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
+    await sleep(500);
+    const now = await a.ev(`(() => {
+      const box = (node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return [left, top, right, bottom].map(Math.round); };
+      const one = (selector) => ${ALL}('.ca-chrome ' + selector).find((node) => node.getClientRects().length > 0);
+      const top = (node) => { const r = node.getBoundingClientRect(); const hit = one('.cc-tl').getRootNode().elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return node === hit || node.contains(hit); };
+      const parts = [...one('.cc-tl').querySelectorAll('button')].filter((node) => node.getClientRects().length > 0);
+      return { tl: box(one('.cc-tl')), tr: box(one('.cc-tr')), dot: box(one('.cc-name .cc-dot')), name: box(one('.cc-name')), parts: parts.map((node) => ({ says: node.textContent, box: box(node), free: top(node) })), right: [...one('.cc-tr').querySelectorAll('button')].filter((node) => node.getClientRects().length > 0).every(top) };
+    })()`);
+    seen.push({ width, ...now });
+    await a.shot(`左上-${phone ? 'ios' : 'mac'}-${width}`);
+  }
+  for (const { width, tl, tr, dot, name, parts, right } of seen) {
+    const why = JSON.stringify({ width, tl, tr, dot, name, parts });
+    assert.ok(tl[0] >= 0 && (tl[2] <= tr[0] || tl[3] <= tr[1]) && tr[2] <= width && right, `左上、右上各占各的：${why}`);
+    assert.ok(dot[0] >= name[0] && dot[2] <= name[2] && dot[2] > dot[0], `小点露在名字里：${why}`);
+    assert.equal(parts.length, phone ? 3 : 4, `返回（iPhone 走系统的，没有）、名字、那句、再试一次：${why}`);
+    parts.forEach((one, i) => assert.ok(one.free && one.box[2] - one.box[0] >= 20 && one.box[2] <= tl[2] + 1 && (i === 0 || one.box[0] >= parts[i - 1].box[2] - 1), `「${one.says}」点得到、不叠着：${why}`));
+  }
 });
 
 step('首页：打全了名字按回车，开的是一模一样的那一份，不是名单里沾边的', async (rig, phone) => {

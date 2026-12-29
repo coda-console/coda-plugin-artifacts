@@ -33,7 +33,7 @@
 // - shelf：这份文件的全部面板，按批注排好、带计数（lib/proposal/shelf.mjs）。要面板清单和批注清单两份，都到手了才有，之前是 null；
 //   批注那一份从 comments 能力来（格式换过锚的给换过的那一个），关了、重开了批注清单变了，清单也跟着变、通知 onChange。
 // - see：人看过一块面板了，记到模块里。没记上不打扰人，蓝点还在，下次打开再记。
-// - askRedo：在面板那条批注里替人发一句请助手重做，再发给助手（现成的回复和「发给助手」）。回答送没送到；进行中的再点是同一次，
+// - askRedo：在面板那条批注里替人发一句请助手重做，再发给助手（现成的回复和「发给助手」）。回答送没送到，没听到回音的带着 noEcho 失败；进行中的再点是同一次，
 //   按消息编号和收件人认送达；话记下了但没送给这次收件人的，再点只补送。
 // - drawn、cleared：编辑器把一块面板的效果画上了（每次变了）、收起了，各叫一次。接了 `outward` 的格式据此往外发（参数文件推给运行中的画面，live.mjs）；
 //   只有编辑器知道效果此刻在不在画面上（算出来又作废的、人放到一边的都不算），所以由它说。没接 `outward` 就什么也不做。
@@ -283,7 +283,8 @@ export function connectProposals({ id, session, link = createLink(), format, com
       }
       await send(thread, { to, messageId: last?.id });
       return true;
-    } catch {
+    } catch (error) {
+      if (error?.noEcho) throw error; // 说不准，不当没送到
       return false;
     }
   }

@@ -221,10 +221,18 @@ test('请助手照现在的重做：发一句、交给助手；连点只发一�
   assert.equal(await view.capability.askRedo(made.proposal), true);
   assert.deepEqual([await words(), letters()], [2, 4]);
 
+  // 没听到回音的不当没送到：带着记号失败，面板据此换一句。
+  await env.call('reply', { file: FILE, thread: made.thread, text: '又改了' });
+  let quiet = true;
+  viaModule(t, env, { override: (path) => (quiet && path.endsWith('/comments/send') ? { status: 503, body: { error: { code: 'unavailable', message: '随便什么话', noEcho: true } } } : undefined) });
+  await assert.rejects(view.capability.askRedo(made.proposal), { noEcho: true });
+  quiet = false;
+  assert.equal(await view.capability.askRedo(made.proposal), true);
+
   assert.equal(await view.capability.askRedo('p-000000000000'), false);
   await env.comments.setResolved(env.id, made.thread, true);
   assert.equal(await view.capability.askRedo(made.proposal), false);
-  assert.deepEqual([await words(), letters()], [2, 4]);
+  assert.deepEqual([await words(), letters()], [3, 5]);
 });
 
 test('想自己调的标记记在线程上：知会里多一句，挪了图钉还在；面板给了就不再说；不带标记的信一个字不变', async (t) => {
