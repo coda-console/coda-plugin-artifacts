@@ -448,7 +448,8 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       if (absent.length > 0) throw new BufferError('missing_pieces', `有 ${absent.length} 块内容还没交上来，或者坏了，整批没有写入：${absent.join('、')}`);
       const kept = !this.due || await this.keepOriginal(this.diskHash, false).catch((error) => {
         this.scheduleSync(true);
-        throw new BufferError('log_failed', `原来的图留不下来，整批没有写入：${reasonOf(error, '原来的图留不下来')}`);
+        const why = reasonOf(error, '原来的图留不下来');
+        throw new BufferError('log_failed', error.code === 'ENOENT' ? `${why}，整批没有写入` : `原来的图留不下来，整批没有写入：${why}`);
       });
       if (!kept) {
         this.due = true;

@@ -31,9 +31,8 @@ test('真的图片，随机：这些种子真的写进过文件，每种情形�
   assert.deepEqual(wanted.filter((what) => !met.has(what)), [], '有的情形一次也没碰到，等于没测');
 });
 
-// 随机里碰到的，产品还没改：不能写时复制的磁盘上，头一张原图要到第一次改之前才留底；这时文件正好不在，留底那一下的系统原文（带本机路径）直接给了人。
-// 什么都没写进去，也没丢；只是话不对。改好以后把 todo 去掉。
-test('原图还没留底、文件又不在了：不收这一笔，说人话', { todo: '留底时的系统错误没换成人话' }, async () => {
+// 不能写时复制的磁盘上，头一张原图要到第一次改之前才留底；这时文件正好不在，留底那一下的系统原文（带本机路径）不能直接给人。
+test('原图还没留底、文件又不在了：不收这一笔，说人话', async () => {
   const kind = realPicture(1), env = await kind.env({ first: kind.photo('首'), clones: false });
   try {
     env.start();
@@ -41,8 +40,8 @@ test('原图还没留底、文件又不在了：不收这一笔，说人话', { 
     await rename(env.file, `${env.file}.away`);
     await env.check();
     await assert.rejects(kind.act(env, { do: 'hide', layer: 'photo', hidden: true }), (error) => {
-      assert.ok(!error.message.includes(env.checkout), '话里带着本机路径');
-      assert.notEqual(error.code, 'ENOENT');
+      assert.equal(error.message, '文件不在了，整批没有写入');
+      assert.equal(error.code, 'log_failed');
       return true;
     });
     assert.equal((await env.history()).head, 1);
