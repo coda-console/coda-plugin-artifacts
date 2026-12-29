@@ -9,7 +9,7 @@ import { round } from './support/derived-rounds.mjs';
 import { realPicture } from './support/image-real.mjs';
 import { random } from './support/random.mjs';
 
-const [from, to] = (process.env.IMAGE_SEEDS ?? '1-60').split('-').map(Number);
+const [from, to] = (process.env.IMAGE_SEEDS ?? '1-80').split('-').map(Number);
 const met = new Map();
 let landings = 0;
 for (let seed = from; seed <= to; seed += 1) {

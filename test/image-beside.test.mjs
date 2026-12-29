@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { round } from './support/image-beside.mjs';
 
-const [from, to] = (process.env.BESIDE_SEEDS ?? '1-60').split('-').map(Number);
+const [from, to] = (process.env.BESIDE_SEEDS ?? '1-80').split('-').map(Number);
 const met = new Map();
 let landings = 0;
 for (let seed = from; seed <= to; seed += 1) {
