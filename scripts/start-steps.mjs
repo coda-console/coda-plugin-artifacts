@@ -226,7 +226,7 @@ export function startSteps(a) {
       if (await a.ev(`${DEEP}('[data-comments-panel]').length > 0`)) await a.closeList();
       return `${mixed}；${toast}`.replaceAll('\n', ' ⏎ ');
     }),
-    step('start-again', '两条一封没听到回音：弹的那句写明几条一起再交、单挑一条各会怎样；点左上的「再试一次」合成一次交出，只叫一次、还是原来那一份', async (file, counts) => {
+    step('start-again', '两条一封没听到回音：弹的那句写明几条一起再交、单挑一条各会怎样；点左上的「再试一次」照原来那封再交，只叫一次、还是原来那一份', async (file, counts) => {
       world.answers = () => 'lost';
       for (const text of ['一起交的头一条', '一起交的第二条']) await a.comment(file, { text });
       const button = '[data-comments-send-all]';

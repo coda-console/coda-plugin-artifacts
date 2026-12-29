@@ -97,7 +97,7 @@ export function handoutFailure(error) {
  * 发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
  * `limit`：一次操作最多等多久；`handLimit`：交给助手最多等多久。
  * `link`：认纪元的那一处（link.mjs）；`sight()`：这一刻正看着哪里（focus 能力的 now），没有为 null。
- * 回答 { capability, numbers, resend(threads), take(event), watchDeliveries(listener), refreshDeliveries(), close() }：resend 把没交成的这几条再交一次（外壳左上的「再试一次」）；numbers 是送给助手的编号，向助手提问也用它（index.mjs）；
+ * 回答 { capability, numbers, resend(threads), take(event), watchDeliveries(listener), refreshDeliveries(), close() }：resend 把没交成的这几行（deliveryRows 的）照原来那几封各再交一次（外壳左上的「再试一次」）；numbers 是送给助手的编号，向助手提问也用它（index.mjs）；
  * watchDeliveries 把模块最近一次说的送达清单（{ threads, ask }，这一阵取不到是 null）当场和以后每次都告诉 listener，外壳的送达状态用；close 以后不再取。
  */
 export function connectComments({ id, session, link = createLink(), target = () => session, recipients, sight, limit = ACT_LIMIT_MS, handLimit = limit === ACT_LIMIT_MS ? HAND_LIMIT_MS : limit }) {
@@ -199,27 +199,19 @@ export function connectComments({ id, session, link = createLink(), target = () 
   };
   const act = (action, body, { words = UNSURE_DONE, ...options } = {}) => call(`${base}/${action}`, { ...body, session }, { limit, ...options }).then(({ thread }) => thread, (error) => lookAgain(error, words));
   // 编号：写下那一句就发的用那一句的，单独点的由 numbers 给。
-  const sendTo = (to, view) => (thread, options) => numbers.send(
+  const post = (thread, to, view, options) => numbers.send(
     JSON.stringify([thread, to]),
     (operation) => call(`${base}/send`, { thread, to, view, messageId: options?.messageId, operation, session }, { limit: handLimit }),
     options?.operation,
-  ).then((answer) => answer.thread, (error) => {
+  );
+  const sendTo = (to, view) => (thread, options) => post(thread, to, view, options).then((answer) => answer.thread, (error) => {
     if (unheard(error)) fresh().catch(() => {});
     if (noWord(error)) return Promise.reject(maybeHanded());
     const known = whyNot(error.message);
     return known ? Promise.reject(new ArtifactError('unavailable', known)) : failed(error);
   });
-  /** 把 `pick()`（取到最新的以后再问）说的几条放进待交、一次交出。「全部发给助手」和左上的「再试一次」都走这里。 */
-  async function handOver(pick) {
-    const to = target();
-    const view = sightNow();
-    try {
-      await fresh();
-    } catch (error) {
-      return Promise.reject(new ArtifactError('unavailable', handoutFailure(error)));
-    }
-    const picked = pick();
-    if (picked.length === 0) return { threads: structuredClone(threads), sent: 0, handed: [] };
+  /** 把 `picked` 这几条放进待交、一次交出。「全部发给助手」和左上的「再试一次」都走这里。 */
+  async function handOver(picked, to, view) {
     let answer;
     let sending = false; // 只有交出那一步没听到准话才说不准：放进去的时候信一定没送
     try {
@@ -279,7 +271,17 @@ export function connectComments({ id, session, link = createLink(), target = () 
         handoutListeners.add(listener);
         return () => handoutListeners.delete(listener);
       },
-      send: () => handOver(ready),
+      async send() {
+        const to = target();
+        const view = sightNow();
+        try {
+          await fresh();
+        } catch (error) {
+          return Promise.reject(new ArtifactError('unavailable', handoutFailure(error)));
+        }
+        const picked = ready();
+        return picked.length === 0 ? { threads: structuredClone(threads), sent: 0, handed: [] } : handOver(picked, to, view);
+      },
     },
     delivery: {
       get: () => notes,
@@ -355,8 +357,26 @@ export function connectComments({ id, session, link = createLink(), target = () 
     letterListeners.add(listener);
     if (letters !== undefined) listener(letters);
   };
-  /** 不止一条的合成一次交出：分开发会把没听到回音的那一封拆成几封。不用 ready()：补了话、还在「已交出」那一站的也要交。 */
-  const resend = (some) => (some.length === 1 ? capability.sendToAgent(some[0])
-    : handOver(() => threads.filter((one) => one.status === 'open' && some.includes(one.id)).map((one) => one.id)));
+  /**
+   * 照原来那几封各再交一次（行上的 `letter`，没有的各算一条）：合成一封可能放不下，拆开又会把没听到回音的那封拆成几封。各走各的，一组没成不碍着别的。
+   * 不看 ready()：补了话、还在「已交出」那一站的也要交。回答没交成的原因，一样的只说一次；没听到回音的不算，那一行已经写着。
+   */
+  async function resend(rows) {
+    const to = target();
+    const view = sightNow();
+    try {
+      await fresh();
+    } catch (error) {
+      return [handoutFailure(error)];
+    }
+    const groups = new Map();
+    for (const { thread, letter = thread } of rows) {
+      if (threads.some((one) => one.id === thread && one.status === 'open')) groups.set(letter, [...(groups.get(letter) ?? []), thread]);
+    }
+    const reasons = await Promise.all([...groups.values()].map((some) => (some.length === 1
+      ? post(some[0], to, view).then(() => null, (error) => (noWord(error) ? null : handoutFailure(error)))
+      : handOver(some, to, view).then(() => null, (error) => (error.noEcho ? null : error.message)))));
+    return [...new Set(reasons.filter(Boolean))];
+  }
   return { capability, numbers, resend, take, watchDeliveries, refreshDeliveries: deliveries.nudge, close };
 }

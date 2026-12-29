@@ -72,7 +72,7 @@ function renderChecks(list, checks) {
  * - slow(step)、late(step)、stop(stopped)、done()：startup.mjs 的 onSlow、onLate、onStop、onDone：写明在等哪一步或停在哪、给按钮，自动留证据；
  * - note({ step, label, waitedMs?, error? })：启动之外的一件要留据的事（换文件慢了、失败了），存进同一份诊断；
  * - setDeliveries({ watch, refresh, resend, resendAsk })：送达状态。watch(listener) 每次给模块说的 { threads, ask }，取不到是 null（comments.mjs 的那一份，不另取）；
- *   refresh() 马上再取；resend(几条线程的编号) 把这几条批注合成一次再交；resendAsk(投递编号) 重发那一次「向助手提问」；
+ *   refresh() 马上再取；resend(几行) 把这几条批注照原来那几封各再交一次，回答没交成的原因；resendAsk(投递编号) 重发那一次「向助手提问」；
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
@@ -282,14 +282,16 @@ export function mountShell({ trace, session, signal, generation, go = () => {}, 
   // 还没回来的不再发一遍：那一句话在回来之前一直在，「重试」点得到。
   const resending = new Set();
   function resend(rows) {
-    const once = (keys, send) => {
-      const left = keys.filter((key) => !resending.has(key));
-      if (left.length === 0) return;
-      for (const key of left) resending.add(key);
-      send(left).catch(() => {}).finally(() => { for (const key of left) resending.delete(key); });
+    const keyOf = (row) => row.thread ?? row.delivery;
+    const left = rows.filter((row) => !resending.has(keyOf(row)));
+    const once = (some, sent) => {
+      for (const row of some) resending.add(keyOf(row));
+      sent.catch(() => {}).finally(() => { for (const row of some) resending.delete(keyOf(row)); });
     };
-    once(rows.flatMap((row) => row.thread ?? []), deliveries.resend);
-    for (const { thread, delivery } of rows) if (!thread) once([delivery], () => deliveries.resendAsk(delivery));
+    const notes = left.filter((row) => row.thread);
+    // 左上那一行只写几条没送到：为什么没成，在提示条里说。
+    if (notes.length > 0) once(notes, deliveries.resend(notes).then((reasons) => { if (reasons.length > 0) showNotice(`没有交给助手：${reasons.join('')}`); }));
+    for (const row of left) if (!row.thread) once([row], deliveries.resendAsk(row.delivery));
   }
   function takeDeliveries(answer) {
     const rows = answer ? deliveryRows(answer, { sessions: recipients.sessions() }) : [];
