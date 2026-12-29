@@ -67,7 +67,7 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
         timers.clearTimeout(timer);
         if (signal.aborted || page?.visibilityState === 'hidden') return;
         try {
-          const { beside } = await ask('files/home', { view, session, files: ids(session) }, { signal });
+          const { beside } = await ask('files/home', { view, session, files: ids(session) }, { signal, limit: ASK_MS });
           met = true;
           if (signal.aborted) return;
           lit(session, beside);

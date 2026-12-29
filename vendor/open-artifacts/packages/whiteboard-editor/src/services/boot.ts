@@ -25,11 +25,11 @@ import { installZoomTool } from './zoom-tool.ts';
 import { startFollowAgent } from './follow-agent.ts';
 import { installPenClicks } from './pen-clicks.ts';
 import { installRegions } from './regions.ts';
-import { restoreOwnView, startOpeningView } from './opening-view.ts';
-import { maybeSession, startSession, stopSession } from './session.ts';
+import { restoreOwnView } from './opening-view.ts';
+import { startSession, stopSession } from './session.ts';
 import { setShellReport, startShell } from './shell.ts';
 import { boardScope } from './storage-scope.ts';
-import { lookAgain, placeIn, startPlace } from './stay.ts';
+import { lookAgain, startFirstView } from './stay.ts';
 import { startSync } from './sync.ts';
 import { installTextEditHost } from './text-host.ts';
 import { startTextMetrics } from './text-metrics.ts';
@@ -110,18 +110,14 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(startShell());
   stops.push(watchAgent());
   stops.push(startSync({ announce }));
-  // Where this pane left the board, unless the page is opened at an element.
-  const stayed = openedAtElement() === undefined ? maybeSession()?.focus?.stayed?.() : undefined;
-  const place = placeIn(stayed);
-  if (place) stops.push(startPlace(place));
-  else if (stayed || !ownView) stops.push(startOpeningView(cameraKey));
+  const { stop, old } = startFirstView(cameraKey, ownView);
+  stops.push(stop);
   stops.push(startElementDeepLinks());
   stops.push(startCollab());
   stops.push(startDrawingLooks());
   stops.push(startDrawingLayers());
   stops.push(startVersionHistory());
-  const old = stayed?.['old'];
-  if (typeof old === 'number') {
+  if (old !== undefined) {
     stops.push(onceRevealed(() => {
       void lookAgain(old);
       return () => {};

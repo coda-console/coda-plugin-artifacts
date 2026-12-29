@@ -8,6 +8,19 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：停在哪只有宿主那一份
+
+同一页里换走再回来，文档先听自己在这一页里记着的，白板先听这个标签记着的镜头。于是从名单里去掉、再打开的，也回到老地方，整页重来以后却在开头。改成只听宿主的：去掉了的宿主就不说，两种时候一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/{whereabouts,document,main}.ts(x)` | 去掉这一页里的那份（`createWhereabouts`、`depart`、`arrive`、`leaving`），只留写给宿主的 `stayOf` 和摆回去的 `comeBack` |
+| `markdown-editor/src/sheet.ts` | 编辑里按行号滚过去（点链接到第几行、切回编辑）也核对一次，和按位置摆的一样。刚打开就滚的，顶上的留白还没量过，按 0 算，那一行滚到了左上那一块底下；原来同一页里再打开时，旧位置先摆的那一下正好把它量过了 |
+| `whiteboard-editor/src/services/{stay,boot}.ts` | 从哪看起收进 `startFirstView`：宿主有 `focus.stayed` 的只听它，没说就是打开时的样子；没有这一样的宿主、点着某个元素进来的，照旧用这个标签记着的镜头 |
+| `html-editor/src/stay.ts` | 重来以后还没摆稳，人就回到现在、去看别的版本，也算人自己动了：不再替他摆，从这里起照眼前的说。原来一直当还没摆好，停在哪再也不说，下次重来又回到旧的那一版 |
+
 ## 2026-12-29：调整面板里也分开没听到回音和没送到
 
 叫了助手、没听到回音的，它可能已经收到了。面板里的两句原来都当没送到说，改成照宿主的记号分。
