@@ -13,11 +13,11 @@ function weights(from, to) {
 /** 缩放到 W × H。每次都从原料算，来回拖不会越来越糊；颜色按透明加权，边上不会带出底下藏着的颜色。 */
 export function resize({ w, h, data }, W, H) {
   if (w === W && h === H) return { w, h, data: new Uint8ClampedArray(data) };
-  const across = weights(w, W), down = weights(h, H), rows = new Map(), out = new Uint8ClampedArray(W * H * 4), sum = new Float64Array(W * 4);
-  const rowOf = (y) => { // 横着缩好的一行，用过就放掉
+  const across = weights(w, W), down = weights(h, H), rows = new Map(), spare = [], out = new Uint8ClampedArray(W * H * 4), sum = new Float64Array(W * 4);
+  const rowOf = (y) => { // 横着缩好的一行，用过的留给后面的行接着写：一张大图几千行，每行新开一块会占着很多不还
     let row = rows.get(y);
     if (row) return row;
-    row = new Float32Array(W * 4);
+    row = spare.pop() ?? new Float32Array(W * 4);
     for (let x = 0; x < W; x++) {
       const { first, parts } = across[x], o = x * 4;
       let r = 0, g = 0, b = 0, a = 0;
@@ -38,7 +38,11 @@ export function resize({ w, h, data }, W, H) {
   };
   for (let y = 0; y < H; y++) {
     const { first, parts } = down[y];
-    for (const old of rows.keys()) if (old < first) rows.delete(old);
+    for (const [old, row] of rows) {
+      if (old >= first) continue;
+      rows.delete(old);
+      spare.push(row);
+    }
     sum.fill(0);
     for (let k = 0; k < parts.length; k++) {
       const row = rowOf(first + k), part = parts[k];

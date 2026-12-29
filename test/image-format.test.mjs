@@ -52,10 +52,11 @@ test('加完存不回去的提前说：照这张图的大小、位数和层数�
   const root = await tempDir(), file = join(root, '原图.png'), held = async (key) => (key === src ? file : key === KEY ? join(root, '没有') : null);
   await writeFile(file, deep);
   assert.equal(await format.roomFor(documents, { held }), undefined);
-  const cover = (more) => big(more).set('layers/p', { kind: 'picture', name: 'p', px: PX, of: [8000, 6000], at: [0, 0], size: [8000, 6000] });
+  const pile = (it, n) => { for (let i = 0; i < n; i++) it.set(`layers/p${i}`, { kind: 'picture', name: 'p', px: PX, of: [6000, 4000], at: [0, 0], size: [6000, 4000] }); return it; };
+  const cover = (more) => pile(big(more), 10); // 十张最大的小图，合起来五整层
   const plain = format.parse(fixture('basn2c08.png')).documents.get('canvas').src;
   assert.deepEqual([await format.roomFor(big({ src }), { held }), await format.roomFor(cover({ src: plain }), { held })], [undefined, undefined]);
-  assert.match(await format.roomFor(cover({ src }), { held }), /存不回去/); // 16 位的多占一半
+  assert.match(await format.roomFor(cover({ src }), { held }), /存不回去/); // 16 位的占得多
   // 重启以后没见过原图：读留着的那份的头；读不出、没留着的按 16 位估。不是 PNG 的不用问。
   const again = imageFormatOn({}), never = { held: () => assert.fail('不用读') };
   assert.match(await again.roomFor(cover({ src }), { held }), /存不回去/);
@@ -65,9 +66,8 @@ test('加完存不回去的提前说：照这张图的大小、位数和层数�
   assert.equal(await other.roomFor(cover({ src }), { held }), undefined);
   for (const lost of [cover(), cover({ src: PX })]) assert.match(await other.roomFor(lost, { held }), /存不回去/);
   assert.equal(await other.roomFor(cover({ src: PX, kind: 'jpeg' }), never), undefined);
-  const full = big({ kind: 'jpeg' });
-  for (let i = 0; i < 10; i++) full.set(`layers/p${i}`, { kind: 'picture', name: 'p', px: PX, of: [6000, 4000], at: [0, 0], size: [6000, 4000] });
-  assert.match(await format.roomFor(full, never), /存不回去/);
+  for (const kind of ['jpeg', 'webp', 'png']) assert.equal(await format.roomFor(pile(big({ kind, src }), 8), { held }), undefined, `${kind}：四整层放得下`);
+  assert.match(await format.roomFor(pile(big({ kind: 'jpeg' }), 17), never), /存不回去/);
 });
 
 test('只删、只藏、只变小的算变轻：别的都不算', () => {

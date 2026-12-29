@@ -12,7 +12,7 @@ import { deflateSync } from 'node:zlib';
 import { BufferError } from '../errors.mjs';
 import { CELL, render } from './core.mjs';
 import { LIMITS, layersIn, layersOf, scene, shown } from './doc.mjs';
-import { open, preview, save, shotOf } from './file.mjs';
+import { open, preview, relay, saving, shotOf } from './file.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, convert as recolor, SRGB } from './icc.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
@@ -20,8 +20,11 @@ import { make } from './png.mjs';
 import { draw } from './type.mjs';
 
 const [kind, limit, idle = '30000'] = process.argv.slice(2);
-/** 重的那条（和卡面）做完这么大的一件就退：占过的内存不会还给系统。 */
-const BIG = 24_000_000;
+/**
+ * 做完一件、收过垃圾，还占着这么多 MB 就退，下一件从干净的开始。
+ * 1200 万像素的照片反复切块、看一眼、写回以后占 250～550（后一个是分配器那个开关不灵时），门槛在它上面：平常看细处不用重起。
+ */
+const FULL = { heavy: 700, light: 600 }[kind];
 const TILE = 1024;
 // 每件做完就收一次垃圾，不等引擎自己想起来：不收的话，连着做几张 2400 万像素的，轻的会顶到 1 GB。
 setFlagsFromString('--expose-gc');
@@ -42,12 +45,17 @@ function say(...lines) {
 
 // ---- 喊停 ----
 class Stopped extends Error {}
-let now = null; // 手上这件：{ id, stopped, files, big }
+let now = null; // 手上这件：{ id, stopped, files }
 const queue = [];
 /** 让一下，看有没有喊停。 */
 async function pause() {
   await breathe();
   if (now.stopped) throw new Stopped();
+}
+/** 两步之间：上一步放掉的先收回来，再看有没有喊停。 */
+async function between() {
+  sweep();
+  await pause();
 }
 /** 算好的写到 `to`。半路没了的由 drop 收掉。 */
 function put(to, bytes) {
@@ -77,10 +85,8 @@ function fetch(path, key) {
   if (key && hashOf(bytes) !== key) throw new BufferError('bad_file', '原料和编号对不上');
   return bytes;
 }
-/** 打开一张：大的记一下，做完就退。 */
 async function load(bytes) {
   const it = await open(bytes);
-  if (it.w * it.h >= BIG) now.big = true;
   await pause();
   return it;
 }
@@ -90,11 +96,11 @@ const spaceOf = (head) => (head.space === 'srgb' ? SRGB : head.profile);
 
 /** 放进来的一张小图画成那么大：先缩，再换到底下那张图的色彩。轻的、重的都用它，页面看到的和文件里的才一样。 */
 async function pictureOf(bytes, size, n, to) {
-  const it = await load(bytes);
-  const small = resize(it, ...size.map((v) => Math.max(1, Math.round(v / n))));
-  await pause();
-  const from = spaceOf(it.head) ?? SRGB;
-  return { ...small, at: [0, 0], data: recolor(small.data, from, to) };
+  const { small, from } = await relay({ bytes }, [
+    async ({ bytes }) => ({ it: await load(bytes) }),
+    ({ it }) => ({ small: resize(it, ...size.map((v) => Math.max(1, Math.round(v / n)))), from: spaceOf(it.head) ?? SRGB }),
+  ], between);
+  return { ...small, at: [0, 0], data: from === to ? small.data : recolor(small.data, from, to) };
 }
 
 /** 每一层的像素先备好。`photo` 是原图那块，没给就是用不着。 */
@@ -105,7 +111,7 @@ async function sceneOf(documents, { n, only, photo, pieces, to }) {
     if (layer.kind === 'photo') made.set(layer.id, { ...photo, at: [0, 0] });
     if (layer.kind === 'picture') made.set(layer.id, await pictureOf(fetch(pieces[layer.px], layer.px), layer.size, n, to));
     if (layer.kind === 'text') made.set(layer.id, draw(layer.text, { n, to, glow: layer.glow }));
-    await pause();
+    await (layer.kind === 'picture' ? between : pause)();
   }
   return scene(documents, { n, only: wanted, pieceOf: (layer) => made.get(layer.id) });
 }
@@ -141,15 +147,21 @@ function original(documents, { pieces, free }) {
 const work = {
   /** 写回：照文档从原图算起，存成原来那种格式。 */
   async out({ id, docs, pieces, to: path }) {
-    const documents = new Map(Object.entries(docs)), { bytes, head, to } = original(documents, { pieces });
-    if (megabytesOf(head, layersIn(documents)) > MOST.megabytes) throw tooLarge();
-    const it = await load(bytes);
-    const picture = await sceneOf(documents, { n: 1, photo: it, pieces, to });
-    const { data } = await paint(picture, [0, 0, it.w, it.h], (at) => say({ id, at: Math.round(at * 90) / 100 }));
-    const made = await save(it, data);
-    await pause();
+    const documents = new Map(Object.entries(docs)), hand = original(documents, { pieces });
+    if (megabytesOf(hand.head, layersIn(documents)) > MOST.megabytes) throw tooLarge();
+    let pixels;
+    await relay(hand, [
+      async ({ bytes, to }) => ({ to, it: await load(bytes) }),
+      async ({ to, it }) => ({ it, picture: await sceneOf(documents, { n: 1, photo: it, pieces, to }) }),
+      async ({ it, picture }) => {
+        const { data } = await paint(picture, [0, 0, it.w, it.h], (at) => say({ id, at: Math.round(at * 90) / 100 }));
+        pixels = hashOf(data);
+        return { it, now: data };
+      },
+    ], between);
+    const made = await saving(hand, between);
     put(path, made);
-    return { hash: hashOf(made), pixels: hashOf(data), bytes: made.length };
+    return { hash: hashOf(made), pixels, bytes: made.length };
   },
 
   /** 看一眼：整张、一块、一层，或者只要数字。`from`：用户那份文件在哪，给了就把它的拍摄信息带上（另存用）。 */
@@ -181,7 +193,7 @@ const work = {
   /** 原图缩到 n 分之一，切成 1024 见方的几块。里面是文件自己的数，不带色彩配置。 */
   async tiles({ src, key, n, tiles }) {
     const it = await load(fetch(src, key));
-    const small = resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)), made = [];
+    const small = n > 1 ? resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)) : it, made = [];
     for (const { tile: [column, row], to } of tiles) {
       const x = column * TILE, y = row * TILE, w = Math.min(TILE, small.w - x), h = Math.min(TILE, small.h - y);
       if (w <= 0 || h <= 0) throw new Error('这一块在图外面');
@@ -241,7 +253,7 @@ async function next() {
   const job = queue.shift();
   if (!job) return rest();
   clearTimeout(timer);
-  now = { id: job.id, stopped: false, files: [], big: false };
+  now = { id: job.id, stopped: false, files: [] };
   let answer;
   try {
     if (!Object.hasOwn(work, job.do)) throw new Error(`不会做：${job.do}`);
@@ -252,14 +264,13 @@ async function next() {
     const code = error instanceof Stopped ? 'stopped' : ['bad_file', 'too_large'].includes(error.code) ? error.code : 'failed';
     answer = { id: job.id, ok: false, code, why: error instanceof Stopped ? '取消了' : String(error.message) };
   }
-  const { big } = now;
   now = null;
-  if (big && (kind === 'heavy' || job.do === 'look')) { // 轻的那条上只有卡面会「看一眼」
-    say(answer, { bye: 'big' }); // 连在一起写：模块不会夹在中间再派一件
+  sweep();
+  if (process.memoryUsage.rss() / 1e6 > FULL) {
+    say(answer, { bye: 'full' }); // 连在一起写：模块不会夹在中间再派一件
     process.exit(0);
   }
   say(answer);
-  sweep();
   next();
 }
 

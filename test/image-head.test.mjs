@@ -2,13 +2,17 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import { setImmediate as breathe } from 'node:timers/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { deflateSync } from 'node:zlib';
 import { known, problemOfAll } from '../plugin/lib/image/doc.mjs';
-import { open, save } from '../plugin/lib/image/file.mjs';
-import { headOf, megabytesOf, newer, parse } from '../plugin/lib/image/head.mjs';
+import { open, save, saving } from '../plugin/lib/image/file.mjs';
+import { headOf, megabytesOf, MOST, newer, parse } from '../plugin/lib/image/head.mjs';
 import { colored, colorIn, convert, MOST_PROFILE, P3, profileOf, SRGB, unpackProfile } from '../plugin/lib/image/icc.mjs';
 import { webpParts } from '../plugin/lib/image/parts.mjs';
 import { chunk, chunksOf, exifOf, fixture, look, pngOf, riff, webpOf, withParts } from './support/image-files.mjs';
+import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
 const YET = { message: '这种图还改不了，只能看', saveAs: false }, OTHER = { message: '这种图看得了，存不回去。要改就另存一份 PNG', saveAs: true }, BIG = { message: '这张图太大，只能看', saveAs: false };
@@ -75,10 +79,47 @@ test('哪些能改、哪些只能看、哪些打不开', async () => {
   const sized = (w, h, bits, type) => { const b = Buffer.from(png([])), body = b.subarray(8, 33); body.writeUInt32BE(w, 8); body.writeUInt32BE(h, 12); body[16] = bits; body[17] = type; return b; };
   assert.equal(say(sized(8000, 6000, 8, 2)), undefined);
   assert.deepEqual(say(sized(8000, 6300, 8, 2)), BIG);
-  assert.equal(say(sized(8000, 6000, 16, 6)), undefined); // 估 2312 MB，正好还能改
-  assert.deepEqual(say(sized(8000, 6200, 16, 6)), BIG); // 点数没超，估出来要 2.3 GB 以上
+  assert.equal(say(sized(8000, 6250, 16, 6)), undefined);
   assert.throws(() => say(sized(20000, 8000, 8, 2)), bad('这张图太大，打不开'));
-  assert.equal(Math.round(megabytesOf({ kind: 'jpeg', w: 4000, h: 3000 }, 2)), 632);
+});
+
+test('写回要多少内存：层只在合成时占着，看两步里高的那个；能改的最大那一档，哪种不放层都存得回去、放四张整的也行', () => {
+  const at = (kind, layers, more) => Math.round(megabytesOf({ kind, w: 4000, h: 3000, ...more }, layers));
+  assert.deepEqual([0, 1, 2, 3].map((n) => at('jpeg', n)), [506, 506, 506, 530]);
+  assert.deepEqual([at('webp', 0), at('webp', 5), at('webp', 6)], [638, 638, 650]); // 编码最费
+  for (const [kind, bits] of [['jpeg'], ['png', 8], ['png', 16], ['webp']]) assert.ok(at(kind, 4, { bits, w: 8000, h: 6250 }) <= MOST.megabytes, `${kind} ${bits}`);
+});
+
+test('写回的接力：上一步没交出来的，下一步开始时已经收掉了，谁都没攥着', async () => {
+  setFlagsFromString('--expose-gc');
+  const gc = runInNewContext('gc'), names = ['原图', '改过的'];
+  /** 每一步开始时原图、改过的还在不在。 */
+  const watch = async (bytes, save) => {
+    const seen = [], hand = await (async () => {
+      const it = await open(bytes), now = new Uint8ClampedArray(it.data);
+      now.set([9, 200, 40, 255], 0);
+      return { it, now };
+    })(), refs = [new WeakRef(hand.it.data.buffer), new WeakRef(hand.now.buffer)];
+    const made = await save(hand, async () => {
+      for (let i = 0; i < 3; i++) {
+        await breathe();
+        gc();
+      }
+      seen.push(names.filter((_, i) => refs[i].deref()).join('、'));
+    });
+    assert.deepEqual((await open(made)).data.slice(0, 4).map((v, i) => Math.abs(v - [9, 200, 40, 255][i]) < 80), Uint8ClampedArray.of(1, 1, 1, 1));
+    return seen;
+  };
+  const r = random(4), side = 64, samples = Array.from({ length: side * side * 3 }, () => r.int(256));
+  const shot = pngOf({ w: side, h: side, bits: 8, type: 2, samples }, r), photo = { w: side, h: side, data: new Uint8ClampedArray((await open(shot)).data) };
+  const want = [
+    [fixture('plain-444.jpg'), ['', '']],
+    [shot, ['原图、改过的', '', '']],
+    [await webpOf(photo, 100), ['改过的', '', '', '']],
+  ];
+  for (const [bytes, seen] of want) assert.deepEqual(await watch(bytes, saving), seen);
+  const { saving: greedy } = await another('file.mjs', [['    for (const name of Object.keys(hand)) delete hand[name];\n', '']]);
+  await reddens(async () => { for (const [bytes, seen] of want) assert.deepEqual(await watch(bytes, greedy), seen); }, '交出来的还攥着');
 });
 
 test('宽或高超过一百万的打不开；以前记进去过的不算新写法', () => {
