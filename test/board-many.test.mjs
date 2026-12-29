@@ -429,6 +429,19 @@ test('框着还没松手，加减停了（Esc、换工具、看旧版本、开�
   }
 });
 
+test('没进多选，从空白拖框拖到一半作废：选中退回原来的几样，拖着的时候被别人删了的不带回来', async (t) => {
+  const w = await many(t, ROW);
+  w.tap(A);
+  w.tap(D, { shiftKey: true });
+  const release = w.hold(...FRAME);
+  assert.deepEqual(w.ids(), ['b', 'c']);
+  await w.agent({ op: 'delete', id: 'd' });
+  await w.arrived();
+  boardGestureCanceller.current();
+  release();
+  assert.deepEqual([w.ids(), useSelection.getState().marquee], [['a'], null]);
+});
+
 test('框着的几样里有一样松手前被别人删了：那句话里看得见的几样和存下的是同一份', async (t) => {
   const w = await many(t, ROW);
   fromCard(w);
