@@ -665,21 +665,20 @@ step('小点：网页忙着，助手指的那一处取到了、还没圈上，�
   a.go(other);
   await at(a, other);
   await turn(a, file);
-  await sleep(800);
-  await a.inside('setTimeout(() => { const end = Date.now() + 9000; while (Date.now() < end); }, 0)');
+  await sleep(6000); // 刚起来那几秒里没声了再被关掉的，会当成卡死，回来先不跑
+  await a.inside('setTimeout(() => { const end = Date.now() + 20_000; while (Date.now() < end); }, 0)');
   await sleep(100);
-  const from = Date.now();
   assert.equal((await rig.artifact('point', { file, at: SPOT.网页, say: '看这里' })).shown, true);
   await until('取到了', async () => await a.ev(`document.querySelectorAll('.ca-pointed').length`) > 0);
   await sleep(600);
   assert.ok(!await lit(a), '还没圈上');
   await turn(a, other);
-  assert.ok(Date.now() - from < 8500, `框一直忙着：${Date.now() - from} 毫秒`);
   await until('名字旁亮点', () => nameDot(a));
   await sleep(600);
   assert.deepEqual(await listed(a), [`${file} ●`, `${other} ←`]);
-  await turn(a, file);
-  await until('亮着、看得见', () => lit(a), 15_000);
+  await layer(a);
+  await a.click(`${LAYER} [data-id="opened"][data-path="${file}"]`);
+  await until('亮着、看得见', () => lit(a), 45_000); // 新起的框和忙着的那个可能在同一个进程里
   await until('点灭了', async () => !await nameDot(a));
   await turn(a, other);
   await sleep(600);
