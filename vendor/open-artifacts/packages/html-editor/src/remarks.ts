@@ -141,11 +141,12 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
 
   const restore = createRestorePoints({ comments: () => caps.comments, history: () => caps.history, useHistoryAvailable: () => caps.history !== null, preview: (n) => old.show(n), notify });
 
-  /** 说一句时那一处什么样。几处的只问头一处。 */
+  /** 说一句时那一处什么样。几处的只问头一处。正写着的那句，锚已经是现在的；开着的那条要换成跟到的。 */
   const looks = createLooks(page);
+  const askedAt = (anchor: string): string => (store.getState().open?.anchor === anchor ? anchor : nowOf(anchor));
   const comments: CommentsController<string> = createComments<string>({
     notify,
-    look: looks,
+    look: { ahead: (anchor) => looks.ahead(askedAt(anchor)), take: (anchor) => looks.take(askedAt(anchor)) },
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
     marked: (spot) => JSON.stringify(spot.location),

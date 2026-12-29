@@ -182,6 +182,25 @@ test('留下以后：头一处没了，完整的标记换到还在的第一处�
   assert.deepEqual([marks(), w.remarks.notes(w.remarks.placesOf(thread))], [[], ['原来那一处没了']]);
 });
 
+test('问那一处现在什么样：写着的那句、开着的那条，文件改过几版以后都照跟到的位置问', async (t) => {
+  const w = await started(t);
+  w.tap(nth(w, 1));
+  w.remarks.begin();
+  const turn = (one) => w.write(cards(WORDS.with(1, one)));
+  for (const one of ['自己带水和饭', '自带水和饭', '自带饭菜']) turn(one);
+  await tick();
+  const asked = () => w.elements()[w.at(w.asked.at(-1))]?.words;
+  assert.deepEqual([w.asked.at(-1), asked()], [w.now().draft, '自带饭菜']);
+  await w.remarks.comments.create(w.now().draft, '改', { draft: w.now().open.id });
+  const [thread] = w.now().threads;
+  w.now().setActive(thread.id);
+  for (const one of ['自带饭菜和水', '带饭菜和水', '带饭和水']) turn(one);
+  await w.remarks.comments.reply(thread.id, '再改');
+  assert.equal(thread.messages.length, 2);
+  assert.notEqual(w.asked.at(-1), thread.anchor);
+  assert.equal(asked(), '带饭和水');
+});
+
 test('写着的时候有一处被删了：从那句话里去掉，说一声；只剩一处的不动它', async (t) => {
   const w = await started(t);
   w.area([nth(w, 0), nth(w, 1), nth(w, 2)]);

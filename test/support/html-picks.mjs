@@ -31,6 +31,11 @@ export function moduleSide() {
       if (side.deaf) throw new Error('没听到回音');
       return made;
     },
+    async reply(id, text, { look }) {
+      const one = side.threads.find((each) => each.id === id);
+      one.messages.push({ id: `m${one.messages.length}`, author: { kind: 'person', name: '我' }, text, at: '', look });
+      return one;
+    },
     sendToAgent: async (id) => side.threads.find((one) => one.id === id),
   };
   return side;
@@ -38,7 +43,7 @@ export function moduleSide() {
 
 let scopes = 0;
 export async function htmlPicks(t, { text, side = moduleSide(), scope = `picks-${(scopes += 1)}` }) {
-  const w = { file: text, top: 0, side, scope, said: [], reveals: [], hidden: new Set() };
+  const w = { file: text, top: 0, side, scope, said: [], reveals: [], asked: [], hidden: new Set() };
   const listeners = new Map();
   const tell = (kind, event) => { for (const one of [...(listeners.get(kind) ?? [])]) one(event); };
   const placed = new Map();
@@ -48,7 +53,7 @@ export async function htmlPicks(t, { text, side = moduleSide(), scope = `picks-$
   const shown = () => ({ text: w.file, trial: false });
   const page = {
     tools: pageTools, file: () => ({ text: w.file, version: 1 }), state: () => state, shown,
-    point() {}, onPage: (rect) => rect, select() {}, skin() {}, lift: () => 0, box: () => ({ left: 0, top: 0, right: 800, bottom: 600 }), why: async () => null,
+    point() {}, onPage: (rect) => rect, select() {}, skin() {}, lift: () => 0, box: () => ({ left: 0, top: 0, right: 800, bottom: 600 }), why: async (anchor) => (w.asked.push(anchor), null),
     async ring(at, up) {
       let one = pageOf(w.file).elements[at.n];
       let went = 0;
