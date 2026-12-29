@@ -276,6 +276,11 @@ test('还没有面板时那句话到哪了：从批注上看', () => {
   assert.equal(wishOf([thread('t1', [])], shelf), null);
   assert.deepEqual(wishOf([wish()], shelf), { thread: 't7', state: 'unsent' });
   assert.deepEqual(['pending', 'delivered', 'replied'].map((status) => wishOf([wish({ agent: { status } })], shelf).state), ['sent', 'sent', 'replied']);
+  // 最近一次没交成的，照批注底下那一行说、能再发：先前给过的会话认下了、改交的那次没听到回音，账上是已交出。助手在做着、回了话的不盖过。
+  const [quiet, doing] = [{ ok: false, text: '没听到回音，先记下了' }, { ok: true, text: '在做' }];
+  for (const status of [undefined, 'pending', 'delivered']) assert.deepEqual(wishOf([wish(status && { agent: { status } })], shelf, { t7: quiet }), { thread: 't7', state: 'unsent', why: quiet.text }, status);
+  assert.equal(wishOf([wish({ agent: { status: 'delivered' } })], shelf, { t7: doing }).state, 'sent');
+  assert.deepEqual(wishOf([wish({ agent: { status: 'replied' } })], shelf, { t7: quiet }), { thread: 't7', state: 'replied' });
   assert.equal(wishOf([wish({ status: 'resolved' })], shelf), null);
   // 面板给了就不再说；几条里说最后一条。
   assert.equal(wishOf([wish()], panelShelf([proposal('p1', 't7', 1)], [wish()])), null);
