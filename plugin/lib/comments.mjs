@@ -187,6 +187,8 @@ const isArea = ({ x, y, w, h } = {}) => [x, y, w, h].every(Number.isFinite) && w
 // 锚着什么是照现在算的（区域里现在有什么、选中的几样里现在还在哪些）：创建时记下的标签、详情会提到已经不在的元素，有快照就不带。
 const isLive = (location) => isArea(location) || location?.picked === true;
 
+/** 几处的标签末尾数着几处，那一行开头已经说过了。 */
+const COUNTED = / 等 \d+ 处$/;
 /** 一条批注指着哪里、人要什么：给助手看的几行。信里和附注里写的是同一份；点了哪几个词，信里另加一行叫它来读，附注里就挨着这几行。`documents` 同 deliveryText。
  * 说着几处的，位置写多细由 `level` 定（places.mjs 的 LEVELS），`read` 是读一条批注的工具名。 */
 function aboutThread(thread, documents, format, { level = 1, read } = {}) {
@@ -194,7 +196,7 @@ function aboutThread(thread, documents, format, { level = 1, read } = {}) {
   const where = thread.places ? '' : documents ? format.describeAnchor(thread, documents) : `上次记录的位置（${oneLine(JSON.stringify(thread.location), 400)}）`;
   const detail = thread.detail ? `；${oneLine(thread.detail, 300)}` : '';
   return [
-    thread.places ? `锚点：${aboutPlaces(format, thread, documents, { level, read, tail: `；标签 ${oneLine(thread.label, 80)}${detail}` })}`
+    thread.places ? `锚点：${aboutPlaces(format, thread, documents, { level, read, tail: `；标签 ${oneLine(thread.label, 80).replace(COUNTED, '')}${detail}` })}`
       : documents && isLive(thread.location) ? `锚点：${where}` : `锚点：${where}；标签 ${oneLine(thread.label, 80)}${detail}`,
     // 能收面板的格式才说；没要的批注，信的文字一个字不变。
     ...(format.kit && wantsPanel(thread) ? ['人想要一块能自己调的面板'] : []),

@@ -280,7 +280,7 @@ test('信里几处各占一行，次序和存的一样；没了的那一行写�
   await env.put(PAGE.replace(/<div class="card"><h3>只待一天.*\n/, ''));
   await env.comments.send(env.id, thread.id, { session: 's1' });
   const [{ text }] = env.mock.told;
-  assert.match(text, /^锚点：这句话说的是 3 处；标签 「两天一夜」 等 3 处$/m);
+  assert.match(text, /^锚点：这句话说的是 3 处；标签 「两天一夜」$/m);
   const rows = rowsIn(text);
   assert.equal(rows.length, 3);
   assert.match(rows[0], /^ {2}1\. (多半是)?第 4 行 `<div class="card">`「两天一夜营地和晚餐」/);
@@ -295,7 +295,7 @@ test('附注没有四千字的上限：前六处带原话，其余只写在哪',
   await env.comments.send(env.id, thread.id, { session: 's1' });
   assert.equal(env.mock.told.length, 0, '是当场叫的');
   const { thread: { messages: [{ pluginNote }] } } = await env.call('threads', { thread: `${thread.id}#1` });
-  assert.match(pluginNote, /锚点：这句话说的是 12 处；标签 「第 1 种走法」 等 12 处/);
+  assert.match(pluginNote, /锚点：这句话说的是 12 处；标签 「第 1 种走法」\n/);
   const rows = rowsIn(pluginNote);
   assert.deepEqual([rows.length, rows.filter((line) => line.includes('种走法')).length], [12, 6], pluginNote);
 });
