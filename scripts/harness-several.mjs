@@ -231,6 +231,12 @@ const nameDot = async (p) => (await p.each('.ca-chrome .cc-name .cc-dot')).lengt
 const lit = (p) => p.has('.ca-point-say', '看这里');
 /** 圈要画满一会儿才算看过：等模块听到这一页说看过了，再换走。 */
 const heard = (rig, p, name) => until('模块听到看过了', () => rig.heard(p, name));
+/** 从「全部文件」里换过去。要考重来的用它，不用 go：宿主就地换过参数的，重来认不出自己，开的是带来的那份。 */
+const into = async (p, name) => {
+  await browse(p);
+  await p.click(`#ca-entry button[data-path="${name}"]`);
+  await at(p, name);
+};
 const homeRows = (p) => p.each('.ca-files-opens button[data-opened]', '(node) => node.dataset.path + (node.querySelector(".ca-files-dot") ? " ●" : "")');
 /** 事件流接着。 */
 const live = (p) => [...p.streams.values()].some((route) => route.endsWith('/events'));
@@ -347,8 +353,7 @@ step('首页：第一段是开着的几份，带个数；搜索也过滤，不�
   for (const n of [1, 2, 3, 4]) await rig.put(`闲${n}.md`, long(`闲${n}`));
   const a = await rig.open('甲.md', { phone });
   await at(a, '甲.md');
-  a.go('乙.board.json');
-  await at(a, '乙.board.json');
+  await into(a, '乙.board.json');
   await layer(a);
   assert.ok(!(await a.each(`${LAYER} [data-id="open"]`, '(node) => node.title')).some((path) => ['甲.md', '乙.board.json'].includes(path)), '「最近改过的」不重复列');
   await layer(a, false);
@@ -871,9 +876,9 @@ for (const kind of Object.keys(KINDS)) {
     await files(rig);
     const a = await rig.open(one.file, { phone });
     await at(a, one.file);
-    a.go(other);
-    await at(a, other);
+    await into(a, other);
     await turn(a, one.file);
+    await one.ready(a);
     const first = await still(a, kind);
     await one.move(a);
     const was = await still(a, kind);
@@ -1184,11 +1189,9 @@ step('问自己：一直没有回答，带着文件的到点就开它，只开�
 step('问自己：到点了，带来的那一份又不在了，停在首页；放行以后开着的几份列出来，叫得出标题、点得开，重来不算回过首页', async (rig, phone) => {
   await files(rig);
   await rig.put('甲.md', long('甲乙丙丁'));
-  const a = await rig.open('甲.md', { phone });
-  await at(a, '甲.md');
-  a.go('乙.board.json');
+  const a = await rig.open('乙.board.json', { phone });
   await at(a, '乙.board.json');
-  await turn(a, '甲.md');
+  await into(a, '甲.md');
   await sleep(600);
   await rm(rig.at('乙.board.json'));
   const { hold, open } = held(ENTER);
@@ -1341,8 +1344,7 @@ for (const order of ['先甲后乙', '先乙后甲']) step(`重来：两页各�
   for (const name of names) {
     const p = await rig.open(name, { phone });
     await at(p, name);
-    p.go('丙.html');
-    await at(p, '丙.html');
+    await into(p, '丙.html');
     pages.push(p);
   }
   await turn(pages[0], names[0]);
@@ -1486,12 +1488,17 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
         const how = await KINDS[kind].how?.(p);
         const cell = (args) => JSON.stringify(rig.slots.get(`${p.device}|${JSON.stringify(args)}`) ?? null);
         if (cut.has(i) && p.key !== `${p.device}|${JSON.stringify(p.args)}`) for (const [word] of said) if (JSON.stringify(rig.slots.get(p.key) ?? null).includes(word) && !cell(p.args).includes(word)) stranded.add(word);
+        // 宿主原地换过参数的，按新参数分的那一格里没有它的编号：分不清是不是人又点的，开带来的那一份，名单还在。
+        const sure = JSON.parse(cell(p.args))?.page;
+        const next = sure ? here : p.args.path;
+        const rows = mine.length > 0 ? mine : [here];
+        const all = rows.includes(next) ? rows : [...rows, next];
         pages[i] = await rig.again(p, { device: p.device });
         cut.delete(i);
         hidden.delete(i);
-        await at(pages[i], here);
-        assert.deepEqual(await paths(pages[i]), mine, '重来还是那几份');
-        if (place) {
+        await at(pages[i], next);
+        assert.deepEqual(await paths(pages[i]), all.length > 1 ? all : [], '重来还是那几份');
+        if (place && next === here) {
           await stands(pages[i], kind, place, '重来停在原处');
           assert.equal(await KINDS[kind].how?.(pages[i]), how);
         }

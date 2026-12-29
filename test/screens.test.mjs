@@ -28,7 +28,7 @@ async function blinded(file) {
   return () => rename(`${file}.aside`, file);
 }
 
-/** 真的模块、一份工作目录；`restart()`：换一个进程，盘上的还在。 */
+/** 真的模块、一份工作目录；`restart()`：换一个进程，盘上的还在。`cells`：客户端替视图存的几格，App 重开就清掉。 */
 async function rig(files = FILES) {
   const workspace = await tempDir('coda-artifacts-ws-');
   const state = await tempDir('coda-artifacts-state-');
@@ -41,7 +41,7 @@ async function rig(files = FILES) {
   const clock = { at: 1_800_000_000_000 };
   const now = () => (clock.at += 1);
   const make = () => boardsHandler(host, SAMPLE, state, { now });
-  const one = { workspace, state, host, threads, ids, clock, now, handler: make() };
+  const one = { workspace, state, host, threads, ids, clock, now, cells: new Map(), handler: make() };
   one.restart = () => { one.handler = make(); };
   one.post = async (path, body) => {
     const response = await request(one.handler, 'POST', path, body);
@@ -62,14 +62,25 @@ const within = (answer, { signal, limit } = {}) => new Promise((done, fail) => {
   answer.then(done, fail).finally(() => clearTimeout(timer));
 });
 
-/** 接上真模块的一页。`net(send)`：路上怎么走，默认直接到；`patience`：带着文件来的，问自己是谁最多等多久。`slot`：替视图存的那一格 { state }。 */
-function pageOn(env, { on = 'mac', slot = { state: null }, net = (send) => send(), alone = false, unsent = null, patience } = {}) {
-  const given = slot.state; // 载入时看到的，之后读不到别页存的
+/** 接上真模块的一页。`net(send)`：路上怎么走，默认直接到；`patience`：带着文件来的，问自己是谁最多等多久。
+ * `slot`：替视图存的那一格 { state }；不给就照宿主的分法，按设备和载入时带的文件分，这一页里不再变。
+ */
+function pageOn(env, { on = 'mac', slot, net = (send) => send(), alone = false, unsent = null, patience } = {}) {
+  let given = slot?.state; // 载入时看到的，之后读不到别页存的
   const own = unsent ?? createUnsent({ coda: () => ({ getState: () => given, setState: (value) => { slot.state = value; } }), tick: () => 0 });
   const screen = createScreen({
     on, alone, now: env.now, cell: own.page, order: pageOrder(env.now), waits: [1], ...(patience === undefined ? {} : { patience }),
     ask: (path, body, how) => within(net(() => env.post(path.replace('boards', ''), structuredClone(body)), path, body), how),
   });
+  const { enter } = screen;
+  screen.enter = (who, signal) => {
+    if (!slot) {
+      const key = `${on}|${who.asked}`;
+      slot = { get state() { return env.cells.get(key) ?? null; }, set state(value) { env.cells.set(key, value); } };
+      given = slot.state;
+    }
+    return enter(who, signal);
+  };
   const settled = async () => {
     for (let tries = 0; tries < 200; tries += 1) {
       try {
@@ -80,7 +91,7 @@ function pageOn(env, { on = 'mac', slot = { state: null }, net = (send) => send(
     }
     throw new Error('一直没报成');
   };
-  return { screen, own, slot, settled };
+  return { screen, own, get slot() { return slot; }, settled };
 }
 
 const names = (screen) => screen.files(S).map((one) => one.name);
@@ -178,7 +189,8 @@ for (const order of ['先换参数后丢', '先丢后换参数']) {
     await first.settled();
     const second = pageOn(env);
     const back = await second.screen.enter(click(2, 'c.md'));
-    assert.deepEqual([back.again, back.name], order === '先换参数后丢' ? [true, 'c.md'] : [false, 'b.md']);
+    // 换了参数的那一页还存在旧参数那一格，重来读不到，认不出是重来：听带来的文件，正好也是眼前那份。
+    assert.deepEqual([back.again, back.name], [false, order === '先换参数后丢' ? 'c.md' : 'b.md']);
     second.screen.front(click(2, 'c.md'), file('c.md'));
     await second.settled();
     assert.deepEqual(names(second.screen), ['a.md', 'b.md', 'c.md']);
@@ -287,14 +299,20 @@ test('旧版模块不认自己是谁：带着文件来的不再问上次打开�
   }
 });
 
-test('又点了眼前这一份，画面没动：重来照样认得', async () => {
+test('又点了眼前这一份，画面没动：重来照样认得；点的是页面里换过来的那份，重来听带来的，还是它', async () => {
   const env = await rig();
   const first = pageOn(env);
   await first.screen.enter(click(1, 'a.md'));
   first.screen.front(click(1, 'a.md'), { id: env.ids['b.md'], name: 'b.md' });
   first.screen.asked(click(2, 'b.md'));
   await first.settled();
-  assert.deepEqual(await pageOn(env).screen.enter(click(2, 'b.md')), { again: true, id: env.ids['b.md'], name: 'b.md' });
+  const second = pageOn(env); // 上一页存在 a.md 那一格，b.md 这一格是空的
+  assert.deepEqual(await second.screen.enter(click(2, 'b.md')), { again: false, id: env.ids['b.md'], name: 'b.md' });
+  second.screen.front(click(2, 'b.md'), { id: env.ids['b.md'], name: 'b.md' });
+  second.screen.asked(click(3, 'b.md'));
+  second.screen.front(click(3, 'b.md'), { id: env.ids['c.md'], name: 'c.md' });
+  await second.settled();
+  assert.deepEqual(await pageOn(env).screen.enter(click(3, 'b.md')), { again: true, id: env.ids['c.md'], name: 'c.md' });
 });
 
 test('两台 Mac 的编号不一样：重来各认各的那几份，不管哪台后动', async () => {
@@ -341,7 +359,7 @@ test('接手的那一下，原来那页正有没交上的字、没发的批注�
   await first.screen.enter(click(1, 'a.md'));
   first.screen.front(click(1, 'a.md'), { id: env.ids['a.md'], name: 'a.md' });
   await first.settled();
-  assert.equal(slot.state, null, '编号不为自己单独存');
+  assert.deepEqual(slot.state, { unsent: [], page: { session: S, id: (await env.saved()).views[0].page } }, '编号当场存');
   first.own.opened(env.ids['a.md'], S);
   const steps = [{ key: 'text', after: 1, to: '断着网写的' }];
   const keep = first.own.keep(env.ids['a.md'], 'text', () => ({ prefix: 'w', last: 1, steps }));
@@ -352,8 +370,8 @@ test('接手的那一下，原来那页正有没交上的字、没发的批注�
   const before = structuredClone(slot.state);
   assert.deepEqual(mine(before), [[steps], ['写到一半的批注']]);
   const was = before.page.id;
-  // 后来的一页接手，又改了名单；它看得见原来那页存下的，照样不存。
-  const second = pageOn(env, { slot: { state: structuredClone(slot.state) } });
+  // 后来的一页接手，又改了名单；它存编号时，原来那页存下的原样带着。
+  const second = pageOn(env, { slot });
   assert.equal((await second.screen.enter(click(1, 'a.md'))).again, true);
   second.screen.front(click(1, 'a.md'), { id: env.ids['c.md'], name: 'c.md' });
   await second.settled();
@@ -369,13 +387,120 @@ test('接手的那一下，原来那页正有没交上的字、没发的批注�
   assert.deepEqual([names(first.screen), names(second.screen)], [['a.md', 'b.md'], ['a.md', 'c.md']]);
   const { views } = await env.saved();
   assert.deepEqual(views.map((one) => one.files.map((file) => file.path)).sort(), [['a.md', 'b.md'], ['a.md', 'c.md']]);
-  // 都交上、发出去了：那一格空出来，编号不单独占着。
+  // 都交上、发出去了：只剩编号，重来还认得。
   steps.length = 0;
   first.own.words.write('草稿', null);
   keep.changed();
   await new Promise((done) => setTimeout(done, 80));
-  assert.equal(slot.state, null);
+  assert.deepEqual(slot.state, { unsent: [], page: { session: S, id: views.find((one) => one.files.some((file) => file.path === 'b.md')).page } });
+  assert.deepEqual(await pageOn(env, { slot }).screen.enter(click(1, 'a.md')), { again: true, id: env.ids['b.md'], name: 'b.md' });
 });
+
+for (const on of ['mac', 'ios']) {
+  test(`App 重开以后又点了同一份，编号正好一样（${on}）：开的是点的那一份，不是上次停着的；名单还在，之后被收掉照样回到换看的那份`, async () => {
+    const env = await rig();
+    const file = (path) => ({ id: env.ids[path], name: path });
+    const first = pageOn(env, { on });
+    await first.screen.enter(click(1, 'a.md'));
+    for (const path of ['a.md', 'b.md']) first.screen.front(click(1, 'a.md'), file(path));
+    await first.settled();
+    env.cells.clear();
+    const second = pageOn(env, { on });
+    assert.equal((await second.screen.enter(click(1, 'a.md'))).again, false);
+    assert.deepEqual(names(second.screen), ['a.md', 'b.md']);
+    // 还没开出来、或一时打不开，页面就被收掉了：那一格里已经有编号，也不算重来。
+    const third = pageOn(env, { on });
+    assert.equal((await third.screen.enter(click(1, 'a.md'))).again, false);
+    for (const path of ['a.md', 'c.md']) third.screen.front(click(1, 'a.md'), file(path));
+    await third.settled();
+    assert.deepEqual(await pageOn(env, { on }).screen.enter(click(1, 'a.md')), { again: true, id: env.ids['c.md'], name: 'c.md' });
+    assert.equal((await env.saved()).views.length, 1);
+  });
+}
+
+test('App 重开以后头一问没听到回答，再问一遍：还不算重来', async () => {
+  const env = await rig();
+  const file = (path) => ({ id: env.ids[path], name: path });
+  const first = pageOn(env);
+  await first.screen.enter(click(1, 'a.md'));
+  for (const path of ['a.md', 'b.md']) first.screen.front(click(1, 'a.md'), file(path));
+  await first.settled();
+  env.cells.clear();
+  let deaf = true;
+  const second = pageOn(env, { net: async (send) => {
+    const answer = await send();
+    if (deaf) throw Object.assign(new Error('没听到'), { code: 'unavailable' });
+    return answer;
+  } });
+  await assert.rejects(second.screen.enter(click(1, 'a.md')));
+  deaf = false;
+  assert.equal((await second.screen.enter({ ...click(1, 'a.md'), moved: true })).again, false);
+});
+
+test('当场存编号：格子里没交上的字、没发的话原样带着；都清掉了编号还在。没带文件的一次都不多存', async () => {
+  const env = await rig();
+  const file = { id: env.ids['b.md'], name: 'b.md' };
+  const left = { id: 'x', session: S, file: env.ids['a.md'], kind: 'text', prefix: 'w', last: 1, at: 1, steps: [{ key: 'text', after: 1, to: '断着网写的' }] };
+  const said = { key: '草稿', text: '写到一半的批注', at: 1 };
+  for (const [asked, page] of [['a.md', true], [null, false]]) {
+    const slot = { state: { unsent: [left], words: [said] }, stored: 0 };
+    const cell = { get state() { return slot.state; }, set state(value) { slot.state = value; slot.stored += 1; } };
+    const one = pageOn(env, { slot: cell });
+    await one.screen.enter(click(1, asked));
+    one.screen.front(click(1, asked), file);
+    await one.settled();
+    assert.deepEqual([slot.state.unsent, slot.state.words, Boolean(slot.state.page), slot.stored], [[left], [said], page, page ? 1 : 0]);
+    one.own.settle(left);
+    one.own.words.write('草稿', null);
+    await new Promise((done) => setTimeout(done, 80));
+    assert.deepEqual(page ? [slot.state.unsent, Boolean(slot.state.page)] : slot.state, page ? [[], true] : null);
+    // 下一页一直没问到自己是谁，也有字存了又清：上一页留下的编号还在。
+    const two = pageOn(env, { slot: cell, net: () => Promise.reject(Object.assign(new Error('连不上'), { code: 'unavailable' })) });
+    await assert.rejects(two.screen.enter(click(1, asked)));
+    two.own.words.write('草稿', '又写');
+    two.own.words.write('草稿', null);
+    await new Promise((done) => setTimeout(done, 80));
+    assert.equal(Boolean(slot.state?.page), page);
+  }
+});
+
+test('切去别的会话以后，原来那个会话才问到编号：那一格里留的是现在这个会话的', async () => {
+  const env = await rig();
+  env.threads.s2 = env.threads[S];
+  let open;
+  const gate = new Promise((done) => { open = done; });
+  const one = pageOn(env, { net: async (send, path, body) => {
+    if (body.session === S) await gate;
+    return send();
+  } });
+  const late = one.screen.enter(click(1, 'a.md'));
+  await one.screen.enter({ ...click(2, 'b.md'), session: 's2', moved: true });
+  const { page } = one.slot.state;
+  open();
+  await late;
+  await new Promise((done) => setTimeout(done, 80));
+  assert.deepEqual([page.session, one.slot.state.page], ['s2', page]);
+});
+
+for (const asked of ['a.md', null]) {
+  test(`同一页里切去别的会话又切回来，再被收掉（${asked ? '带着文件' : '没带文件'}）：回到这个会话眼前那份`, async () => {
+    const env = await rig();
+    env.threads.s2 = env.threads[S];
+    const file = (path) => ({ id: env.ids[path], name: path });
+    const one = pageOn(env);
+    await one.screen.enter(click(1, asked));
+    for (const path of ['a.md', 'b.md']) one.screen.front(click(1, asked), file(path));
+    await one.settled();
+    const there = { ...click(1, asked), session: 's2' };
+    await one.screen.enter({ ...there, moved: true });
+    one.screen.front(there, file('c.md'));
+    await one.screen.settled('s2');
+    assert.deepEqual(await one.screen.enter({ ...click(1, asked), moved: true }), { again: true, id: env.ids['b.md'], name: 'b.md' });
+    assert.equal(await one.screen.enter(click(1, asked)), null);
+    await new Promise((done) => setTimeout(done, 80));
+    assert.deepEqual(await pageOn(env).screen.enter(click(1, asked)), { again: true, id: env.ids['b.md'], name: 'b.md' });
+  });
+}
 
 test('问不到自己是谁：照常用，后来问到了并进来；这一页自己去掉过的不再冒出来', async () => {
   const env = await rig();
@@ -617,7 +742,8 @@ async function product(seed, { hasOpening = true, alone = false, rough = false, 
     async load(d) {
       const { tab } = d;
       const key = String(tab.args);
-      const slot = { get state() { return d.slots.get(key) ?? null; }, set state(value) { d.slots.set(key, value); } };
+      let gone = false; // 页面没了，攒着没存的就不会再存进来
+      const slot = { get state() { return d.slots.get(key) ?? null; }, set state(value) { if (!gone) d.slots.set(key, value); } };
       const { screen, settled } = pageOn(env, { on: d.on, slot, net, alone });
       let where = { session: S, opening: hasOpening ? tab.opening : undefined, asked: tab.args };
       let current = null;
@@ -665,7 +791,7 @@ async function product(seed, { hasOpening = true, alone = false, rough = false, 
         places: () => screen.files(S).map((one) => `${one.name}${one.spot?.place ?? ''}`).sort(),
         list: () => names(screen).sort(),
         get current() { return current; },
-        die() {},
+        die() { gone = true; },
       };
     },
   };
@@ -700,9 +826,10 @@ for (const [name, shape] of Object.entries(SHAPES)) {
   for (const rough of [false, true]) {
     test(`随机地开、换、滚到别处、去掉、丢掉、关掉、重开 App（${name}${rough ? '；路上有丢的、晚到的，模块会重启' : ''}）：每一步都和模型一样`, async () => {
       const met = { blind: 0, stuck: 0 };
-      assert.deepEqual(await sweep(200 * TIMES, async (seed) => walk([model('mine', shape), await product(seed, { ...shape, rough, met })], seed, { ...shape, steps: 40 })), []);
+      assert.deepEqual(await sweep(200 * TIMES, async (seed) => walk([model('mine', shape), await product(seed, { ...shape, rough, met })], seed, { ...shape, steps: 40, met })), []);
       // 两种难得的都真碰到过：平均每颗种子半次以上
       assert.ok(met.blind > 100 * TIMES && met.stuck > 100 * TIMES, JSON.stringify(met));
+      if (shape.hasOpening !== false) assert.ok(met.same > 10 * TIMES, JSON.stringify(met));
       if (process.env.SCREENS_MET) console.log(name, rough, met);
     });
   }
