@@ -195,7 +195,7 @@ test('没欠着、只是没对准的：打开时每一处都在账照着的那�
   const env = await desk(t);
   const thread = await env.say([words(DOC, '待定', 2), words(DOC, '营地')]);
   const next = await env.again((one) => one.change((ledger) => (ledger.threads[0].places[0].text.start += 2)));
-  assert.deepEqual(await next.get(thread), await env.get(thread));
+  assert.deepEqual(await next.get(thread), thread);
 });
 
 test('补上的只是平移：页面手里的是没补的样子，也要告诉它（rev 往前走）', async (t) => {
