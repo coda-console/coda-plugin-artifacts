@@ -2754,7 +2754,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 谁填哪几样
 
-助手写一层不用给 `by` `place` `of`，调色圈的一块不用给 `about`：`normalize` 填好（`image/fill.mjs`）。页面和恢复给的已经是全的，差一样就不收。`of` 由模块读那块原料的头来量，写了什么都不认。层的种类不能换，要换就删了用另一个编号重加。
+助手写一层不用给 `by` `place` `of`，调色圈的一块不用给 `about`：`normalize` 填好（`image/fill.mjs`）。没给 `place` 的新层放最上面；最上面写不下更大的先后了，别的层跟着重排，算在同一批里，锁着的也只挪先后。页面和恢复给的已经是全的，差一样就不收。`of` 由模块读那块原料的头来量，写了什么都不认。层的种类不能换，要换就删了用另一个编号重加。
 
 ### 三种位置
 

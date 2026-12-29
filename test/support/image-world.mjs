@@ -105,7 +105,7 @@ export function world(seed) {
   const ords = () => [...documents.values()].filter((d) => d.place).map((d) => d.place.ord).sort();
   const place = () => {
     const all = ords(), i = r.int(all.length);
-    return { in: null, ord: between(all[i], all[i + 1]) };
+    return { in: null, ord: between(all[i], all[i + 1] > all[i] ? all[i + 1] : null)[0] };
   };
   const at = () => [r.int(w + 80) - 40, r.int(h + 80) - 40];
   const glow = () => ({ color: `#${hex(r, 6)}`, blur: r.int(20), opacity: r.int(101) / 100, dx: r.int(9) - 4, dy: r.int(9) - 4 });

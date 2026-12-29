@@ -153,6 +153,42 @@ test('挪走一层、别人在原处加一层、撤销挪走：两层先后一�
   }
 });
 
+test('先后写得太长，紧上面夹不进去了：挪和加照样放得下，让开的几层、整摞重新编号都算同一步，撤销回到原样', async (t) => {
+  const env = await world(t), NINES = '9'.repeat(400), near = (n) => `5${'0'.repeat(398)}${n}`;
+  for (const id of ['a', 'b', 'c', 'x']) await env.act(words(id));
+  for (const [ords, onto, moved] of [
+    [{ a: near(1), b: near(2), c: '7', x: '3' }, 'a', ['b']], // 只差最后一位的两层中间：b 让开
+    [{ a: near(1), b: near(2), c: near(3), x: '3' }, 'a', ['b', 'c']],
+    [{ a: '5', b: '6', c: NINES, x: '3' }, 'c', ['a', 'b', 'c']], // 顶到头了：整摞重新编号
+  ]) {
+    await env.buffer.write(env.id, Object.entries(ords).map(([id, ord]) => ({ op: 'update', path: `layers/${id}`, patch: { place: { ord } } })), { actor: 'agent', session: 's1', waitForLanding: false });
+    const before = await env.documents(), order = await env.order();
+    for (const action of [{ do: 'order', layer: 'x', after: onto }, words('new', { after: onto })]) {
+      const answer = await env.act(action), others = action.layer === 'x' || !moved.includes('a') ? moved : ['x', ...moved];
+      assert.equal(answer.status, 200, JSON.stringify(answer));
+      const left = order.filter((id) => id !== action.layer);
+      assert.deepEqual(await env.order(), left.toSpliced(left.indexOf(onto) + 1, 0, action.layer));
+      assert.deepEqual(answer.named.toSorted(), [action.layer, ...others].map((id) => `layers/${id}`).toSorted());
+      assert.deepEqual((await env.act({ do: 'undo' })).undone.skipped, []);
+      assert.deepEqual(await env.documents(), before);
+    }
+  }
+});
+
+test('助手加一层没给先后、最上面那层又顶到头了：照样放在最上面，让开的算在同一批里；锁着的也只挪先后，直接写它还是不收', async (t) => {
+  const env = await world(t), write = (writes) => env.buffer.write(env.id, writes, { actor: 'agent', session: 's1', waitForLanding: false });
+  await env.act(words('a'));
+  await env.act(words('b'));
+  await write([{ op: 'update', path: 'layers/b', patch: { place: { ord: '9'.repeat(400) }, locked: true } }]);
+  const { version } = await env.buffer.snapshot(env.id), was = await env.documents(), text = (name) => ({ kind: 'text', name, at: [9, 20], text: TEXT });
+  const receipt = await write([{ op: 'set', path: 'layers/c', data: text('三') }, { op: 'set', path: 'layers/d', data: text('四') }]);
+  assert.deepEqual([receipt.version, receipt.named], [version + 1, ['layers/c', 'layers/d']]);
+  assert.deepEqual(await env.order(), ['photo', 'a', 'b', 'c', 'd']);
+  const now = await env.documents();
+  for (const path of ['layers/a', 'layers/b']) assert.deepEqual({ ...now.get(path), place: null }, { ...was.get(path), place: null });
+  await assert.rejects(write([{ op: 'update', path: 'layers/b', patch: { place: { ord: '2' } } }]), { code: 'locked' });
+});
+
 test('放图：先交字节再放，照比例放进框的正中；没交上来的不收；要转的转好，回执说缩了', async (t) => {
   const env = await world(t);
   const px = await env.upload(png(20, 10, 5));
@@ -228,4 +264,4 @@ for (let seed = from; seed <= to; seed += 1) {
     for (const [name, count] of [...Object.entries(await round(seed, world, imageMoves(pictures))), ...Object.entries(world.placed)]) total[name] = (total[name] ?? 0) + count;
   });
 }
-test('随机撤销（图片）：每一样都碰到了', (t) => everyKind(t, total, ['undo', 'redo', 'partial', 'passed', 'again', 'kinds', 'over', 'aside', 'tiedByUndo']));
+test('随机撤销（图片）：每一样都碰到了', (t) => everyKind(t, total, ['undo', 'redo', 'partial', 'passed', 'again', 'kinds', 'over', 'aside', 'whole', 'topped', 'tiedByUndo']));
