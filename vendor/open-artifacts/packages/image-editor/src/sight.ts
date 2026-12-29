@@ -52,7 +52,7 @@ export interface Sight {
   ring(docs: PictureDocs, layer: Layer): Point[] | null;
   /** 圈着的停用了：为什么。 */
   idle(docs: PictureDocs, layer: Layer): string | null;
-  /** 那一点从上到下盖得住的层。字的笔画细，容 `slack`。调色没有自己的画面，点不中，只能从图层里选。 */
+  /** 那一点有哪几层：真点到的从上到下（字的笔画细，容 `slack`），再是没点到笔画、但落在它框里的字，照片垫底。调色没有自己的画面，点不中，只能从图层里选。 */
   under(docs: PictureDocs, p: Point, slack: number): string[];
 }
 
@@ -74,28 +74,27 @@ export function createSight({ doc }: LayersCode, pieces: Pieces): Sight {
     const now = doc.aim(docs, layer);
     return now.ok ? layer.area.points.map((point) => doc.apply(now.map, point)) : layer.area.points;
   };
+  const box = (docs: PictureDocs, id: string): Bounds | null => {
+    const layer = layerIn(docs, id);
+    if (!layer) return null;
+    const points = ring(docs, layer);
+    if (points) return boundsOf(points);
+    if (layer.kind === 'adjust' || layer.kind === 'photo') return paper(docs);
+    const at = doc.boxOf(docs, id, () => sizeOf(layer));
+    return at && [at[0], at[1], at[0] + at[2], at[1] + at[3]];
+  };
 
   return {
-    list, ring,
+    list, ring, box,
     idle(docs, layer) {
       const now = layer.area ? doc.aim(docs, layer) : null;
       return now && !now.ok ? now.why : null;
     },
-    box(docs, id) {
-      const layer = layerIn(docs, id);
-      if (!layer) return null;
-      const points = ring(docs, layer);
-      if (points) return boundsOf(points);
-      if (layer.kind === 'adjust' || layer.kind === 'photo') return paper(docs);
-      const at = doc.boxOf(docs, id, () => sizeOf(layer));
-      return at && [at[0], at[1], at[0] + at[2], at[1] + at[3]];
-    },
     under(docs, p, slack) {
       const [, , w, h] = paper(docs);
       if (p[0] < 0 || p[1] < 0 || p[0] >= w || p[1] >= h) return [];
-      return list(docs).filter((layer) => {
-        if (layer.kind === 'adjust' || !seen(layer)) return false;
-        if (layer.kind === 'photo') return true;
+      const shown = list(docs).filter((layer) => layer.kind !== 'adjust' && seen(layer));
+      const inked = (layer: Layer): boolean => {
         const held = pieces.held(layer);
         if (!held) return false;
         const { n, block } = held;
@@ -107,7 +106,15 @@ export function createSight({ doc }: LayersCode, pieces: Pieces): Sight {
           if (X >= 0 && Y >= 0 && X < block.w && Y < block.h && block.data[(Y * block.w + X) * 4 + 3]! >= SOLID) return true;
         }
         return false;
-      }).map(({ id }) => id);
+      };
+      const around = ({ kind, id }: Layer): boolean => {
+        const at = kind === 'text' ? box(docs, id) : null;
+        return at !== null && p[0] >= at[0] && p[1] >= at[1] && p[0] < at[2] && p[1] < at[3];
+      };
+      const things = shown.filter(({ kind }) => kind !== 'photo');
+      const hit = things.filter(inked);
+      // 真点到的在前；落在字缝里的随后；照片垫底。
+      return [...hit, ...things.filter((layer) => !hit.includes(layer) && around(layer)), ...shown.filter(({ kind }) => kind === 'photo')].map(({ id }) => id);
     },
   };
 }
