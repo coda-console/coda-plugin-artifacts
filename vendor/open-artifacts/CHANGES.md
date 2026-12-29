@@ -8,6 +8,24 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：图片验收挑出来的几处
+
+选中条压住选中的那一样，小东西的下角抓成上角，字上的标记压着字，手机上写字时说的那一处被卡片和键盘挡住。能在共用的地方改的改共用的。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/place.ts` | `placeClear` 把选中的那一样自己也算进要让开的，四边加把手那么宽：有不压它的地方就只在里面挑，它铺满了才照原来的摆。各编辑器的选中条、贴着它开的层都跟着 |
+| `editor-kit/src/collab/version-viewer.ts` | 编辑器可以给第一版起名（`origin`），写在「谁」的位置；不给照旧 |
+| `image-editor/src/hands.ts` | 抓角取最近的那个；手机上挪一层、拉角，松手以后四角都叫回来 |
+| `image-editor/src/knobs.ts` | 新增文件，从 `props.tsx` 搬出来的只算不画的那一半。「透明度」改叫「不透明度」；现在的颜色和哪一块看不出差别，就由它顶那一块 |
+| `image-editor/src/props.tsx` | 两端的字排在拨杆底下 |
+| `image-editor/src/{desk,selection,old-version}.ts` | 叫法跟着改；版本单子最底那条写「原图」 |
+| `image-editor/src/{remarks.ts,RemarksView.tsx}` | 说的是字，标记挂在字右上角的外面；别的标记压着字就换一边；正改着的那几个字上的先藏起来 |
+| `image-editor/src/ask.ts` | 卡片换了高矮、键盘上来下去，自己看着重新摆。键盘上来时照改字那样把画面挪上来，说的那一处露在卡片上面，不缩小；卡片收了放回去 |
+| `image-editor/src/{typing,main}.ts` | 光标那一行不钻到左上、右上那两块底下 |
+
 ## 2026-12-29：圈一直画着满一会儿，才算画上了
 
 人试着面板的效果，从名单里换走：面板先收，过一眨眼才真换走，这中间圈闪了一下，就算人看过了，那一份的小点也灭。改成一直画着满 250 毫秒才说。

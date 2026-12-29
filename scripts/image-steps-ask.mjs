@@ -300,11 +300,17 @@ export function askSteps(h) {
       await until('光标在里面', async () => (await caret()) === '');
       await keyboard(true);
       await shown('键盘上来');
-      assert.ok(Math.abs((await view()).zoom - was.zoom) < 1e-3, '放得下就不缩');
       await type('亮一点');
       await calm();
       await shown('打了字');
+      assert.ok(Math.abs((await view()).zoom - was.zoom) < 1e-3, `放得下就不缩：${(await view()).zoom}，原来 ${was.zoom}`);
       await shot('请助手做-圈一块-键盘');
+      // 光标离开，整张词表展开，卡片高了一截，键盘还没下去：照样露着。
+      await run(`(${h.ALL}('${CARD} textarea')[0].blur(), null)`);
+      await until('整张词表出来', () => has(`${CARD} .ask-list`));
+      await calm();
+      await shown('词表展开');
+      await shot('请助手做-圈一块-词表展开');
       await keyboard(false);
       await until('键盘下去，整张放回卡片上面', async () => { const [now, card, end] = [await view(), await box(CARD), await onPage(u(1, 1))]; return now.fitted && end[1] <= card[1]; });
       await keyboard(true);
