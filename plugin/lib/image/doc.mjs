@@ -279,7 +279,7 @@ export function scene(documents, { n = 1, pieceOf, only = () => true }) {
     if (layer.kind === 'adjust') {
       const { ok, map } = aim(documents, layer);
       if (!ok) continue;
-      const it = { id: layer.id, kind: 'adjust', adjust: layer.adjust, opacity };
+      const it = { id: layer.id, kind: 'adjust', adjust: layer.adjust, opacity, blend: layer.blend ?? 'normal' };
       if (layer.area) {
         const points = layer.area.points.map((point) => apply(map, point).map((v) => v / n)), feather = layer.area.feather / n;
         const name = JSON.stringify([points, feather, doc.w, doc.h]), { px, ...mask } = masks.take(name, () => polygon(points, feather, doc.w, doc.h));

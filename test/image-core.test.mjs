@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { adjuster, BLENDS, blur, CELL, polygon, render, shelf } from '../plugin/lib/image/core.mjs';
-import { fresh, reddens, world } from './support/image-world.mjs';
+import { blob, fresh, randomAdjust, reddens, world } from './support/image-world.mjs';
+import { random } from './support/random.mjs';
 
 const px = (...rgba) => new Uint8ClampedArray(rgba);
 
@@ -85,6 +86,59 @@ test('每种混合叠在不透明的底上，都在 0～255 里；普通的盖�
     if (blend === 'multiply') assert.deepEqual([...out], [24, 63, 20, 255]);
   }
   assert.throws(() => render({ w: 1, h: 1, layers: [{ kind: 'pixel', at: [0, 0], w: 1, h: 1, px: 'p', blend: '没有的' }] }, () => px(1, 1, 1, 255), 0, 0, 1, 1), /不认识的混合/);
+});
+
+const PLACE = { in: null, ord: '5' }, SRC = 'a'.repeat(64);
+const RING = { type: 'polygon', points: [[6, 4], [34, 8], [28, 26], [3, 20]], feather: 3, about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: SRC } }] };
+/** 一张底图，上面一层带混合的调色：经 scene 转、render 画。`alone`：只画底图。 */
+function tuned(made, data, w, h, { blend, opacity, area, adjust }) {
+  const documents = new Map([
+    ['canvas', { v: 1, w, h, src: SRC, kind: 'png', space: 'srgb' }], ['layers/photo', { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: SRC }],
+    ['layers/tone', { kind: 'adjust', name: '调', by: 'agent', place: PLACE, adjust, ...(blend ? { blend } : {}), ...(opacity === undefined ? {} : { opacity }), ...(area ? { area: RING } : {}) }],
+  ]);
+  const [doc, get] = made.scene(documents, { pieceOf: () => ({ w, h, at: [0, 0], data }) }), draw = (layers, more = get) => made.render({ w, h, layers }, more, 0, 0, w, h);
+  const mask = doc.layers.at(-1).mask, shape = mask && get(mask.px);
+  const maskAt = (x, y) => (!mask ? 255 : x < mask.at[0] || y < mask.at[1] || x >= mask.at[0] + mask.w || y >= mask.at[1] + mask.h ? 0 : shape[(y - mask.at[1]) * mask.w + x - mask.at[0]]);
+  return { got: draw(doc.layers), alone: draw(doc.layers.slice(0, 1)), base: doc.layers[0], draw, get, maskAt };
+}
+const LOOKS = [{}, { opacity: 0.37 }, { area: true }, { area: true, opacity: 0.6 }];
+
+test('调色层带混合：底是实的时候，等于把调好的整张做成小图、用同一种混合叠上去', async () => {
+  const made = await fresh(), w = 40, h = 30, r = random(11);
+  for (const blend of BLENDS) {
+    for (const look of LOOKS) {
+      const adjust = randomAdjust(r), data = blob(r, w, h, true), { got, alone, base, draw, get, maskAt } = tuned(made, data, w, h, { blend, adjust, ...look });
+      const tune = adjuster(adjust), out = [0, 0, 0], baked = new Uint8ClampedArray(alone.length);
+      for (let i = 0; i < baked.length; i += 4) {
+        tune(alone[i], alone[i + 1], alone[i + 2], out);
+        baked.set([...out, maskAt((i / 4) % w, Math.floor(i / 4 / w))], i);
+      }
+      const want = draw([base, { id: 'baked', kind: 'pixel', at: [0, 0], w, h, px: '调好的', opacity: look.opacity ?? 1, blend }], (code) => (code === '调好的' ? baked : get(code)));
+      const off = Math.max(...got.map((v, i) => Math.abs(v - want[i])));
+      assert.ok(off <= (look.area || look.opacity ? 1 : 0), `${blend} ${JSON.stringify(look)} ${adjust.type}：差 ${off}`);
+    }
+  }
+});
+
+test('调色层带混合：底是半透明的，透明度一点不变，全透明的点不动，浓淡和普通的一样混', async () => {
+  const made = await fresh(), w = 40, h = 30, r = random(12);
+  for (const blend of BLENDS) {
+    for (const look of LOOKS) {
+      const adjust = randomAdjust(r), data = blob(r, w, h), solid = data.map((v, i) => (i % 4 === 3 ? 255 : v));
+      const { got, alone, maskAt } = tuned(made, data, w, h, { blend, adjust, ...look }), { got: full } = tuned(made, solid, w, h, { blend, adjust });
+      for (let i = 0; i < got.length; i += 4) {
+        const share = (look.opacity ?? 1) * (data[i + 3] / 255) * (maskAt((i / 4) % w, Math.floor(i / 4 / w)) / 255), why = `${blend} ${JSON.stringify(look)} 第 ${i / 4} 点`;
+        assert.equal(got[i + 3], alone[i + 3], why);
+        for (let c = 0; c < 3; c++) {
+          if (data[i + 3] === 0) assert.equal(got[i + c], alone[i + c], why);
+          else assert.ok(Math.abs(got[i + c] - (alone[i + c] + (full[i + c] - alone[i + c]) * share)) <= 1.01, `${why}：${got[i + c]}`);
+        }
+      }
+    }
+  }
+  const plain = [undefined, 'normal'].map((blend) => tuned(made, blob(random(13), w, h), w, h, { blend, adjust: { type: 'invert' }, opacity: 0.4, area: true }).got);
+  assert.deepEqual(plain[0], plain[1]);
+  assert.throws(() => render({ w: 1, h: 1, layers: [{ kind: 'adjust', adjust: { type: 'invert' }, blend: '没有的' }] }, () => null, 0, 0, 1, 1), /不认识的混合/);
 });
 
 test('调色：四根杆都是零等于没动；不认识的种类当场说', () => {
