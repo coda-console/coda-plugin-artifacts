@@ -551,17 +551,21 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     await act({ type: 'key', key: 'Escape' }); await until(() => heardOf('point-end')[0]);
     await act({ type: 'click', x: box($('join')).x + 6, y: box($('join')).y + 6 }); await until(() => heardOf('pointed').length === 4, 600);
     if (heardOf('point-end').length !== 1 || heardOf('pointed').length !== 4) fail('Escape 只报一声，停不停外面定', says);
-    // 在字上拖过去是选字
+    // 没点中过的，在字上拖也是框一片；先点中那一段，再在它的字上拖才是选字
     tell({ kind: 'point', on: false }); await wait(60);
     await show($('sheet')); $('field').focus(); heard.length = 0; says.length = 0;
     tell({ kind: 'point', on: true });
     const span = (el, a, b) => { const range = document.createRange(); range.setStart(el.firstChild, a); range.setEnd(el.firstChild, b); return range.getBoundingClientRect(); };
     const sweep = (box) => act({ type: 'drag', x: box.left + 1, y: box.top + box.height / 2, toX: box.right - 1, toY: box.top + box.height / 2 });
+    const first = async (el) => { const { left, top, height } = span(el, 0, 1); await act({ type: 'click', x: left + 2, y: top + height / 2 }); await until(() => heardOf('pointed').at(-1)?.at?.n === nOf(el), 600); await wait(80); says.length = 0; };
+    await sweep(span($('words'), 3, 8)); await until(() => heardOf('area')[0], 600); await wait(80);
+    if (heardOf('area').length !== 1 || heardOf('words').length > 0 || !getSelection().isCollapsed) fail('没点中过就拖：框一片', says);
+    await first($('words'));
     await sweep(span($('words'), 3, 8)); await until(() => heardOf('words')[0], 600); await wait(300);
     const got = heardOf('words');
     if (got.length !== 1 || got[0].text !== $('words').firstChild.data.slice(3, 8) || got[0].at.n !== nOf($('words')) || heardOf('pointed').length > 0) fail('拖过字', says);
     if (heard.length > 0 || document.activeElement !== $('field')) fail('选字时网页收到了、焦点丢了', heard, document.activeElement.localName);
-    says.length = 0; await sweep(span($('inlink'), 0, 3)); await until(() => heardOf('words').at(-1)?.at, 600); await wait(80);
+    await first($('inlink')); await sweep(span($('inlink'), 0, 3)); await until(() => heardOf('words').at(-1)?.at, 600); await wait(80);
     if (heardOf('words').at(-1)?.text !== '一个链' || heardOf('pointed').length > 0 || heard.length > 0) fail('拖过链接里的字', says, heard);
     // 再点一样东西：选着的字先放下
     says.length = 0; const [x, y] = mid($('field')); await act({ type: 'click', x, y }); await until(() => heardOf('pointed')[0], 600); await wait(250);
