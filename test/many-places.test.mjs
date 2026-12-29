@@ -485,6 +485,15 @@ test('几处都不会跟着内容挪：和只说一处时一样，这一轮上�
   assert.deepEqual((await notice(env, many.id)).places.map(({ place, rough }) => [place, rough]), [[1, true], [2, true]]);
 });
 
+test('交出以后人把说整份的那一处拖到几个字上：这一轮照交出时的整份说说不准，别的照样逐处说', async (t) => {
+  const env = await desk(t, { text: LINES });
+  const thread = await env.say([{ whole: true }, ...fruit().slice(1)]);
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  await env.comments.move(env.id, thread.id, '', fruit()[0], undefined, undefined, 0);
+  await swap(env, '香蕉', '香小蕉');
+  assert.deepEqual((await notice(env, thread.id)).places.map(({ place, rough }) => [place, rough]), [[1, true], [2, undefined]]);
+});
+
 test('有一版的内容读不出来：几处都说说不准，不漏提醒，也不咬定是哪一处', async (t) => {
   const env = await desk(t, { text: `${LINES}\n${'别的话。'.repeat(1500)}\n` });
   const thread = await env.say(fruit(await env.now()));

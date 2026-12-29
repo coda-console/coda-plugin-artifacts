@@ -67,7 +67,7 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
   const main = join(root, 'main');
   await mkdir(join(main, '.git/worktrees'), { recursive: true });
   const threads = { now: workspaceOf(main) };
-  const counts = { 几处: 0, 比过: 0, 没了: 0, 旧版来回: 0, 旧版里改过: 0, 账没写成: 0, 没写完就停: 0, 接来: 0, 找回: 0, 助手写: 0, 外面改: 0, 照旧字写的: 0, 挪了后面的: 0, 交出: 0, 旧版里交出: 0, 提示比过: 0, 改到后面的: 0, 只改到后面的: 0 };
+  const counts = { 几处: 0, 比过: 0, 没了: 0, 旧版来回: 0, 旧版里改过: 0, 账没写成: 0, 没写完就停: 0, 接来: 0, 找回: 0, 助手写: 0, 外面改: 0, 照旧字写的: 0, 挪了后面的: 0, 交出: 0, 旧版里交出: 0, 提示比过: 0, 交出后从整份拖走的: 0, 改到后面的: 0, 只改到后面的: 0 };
   const trail = [];
   let session;
   let id;
@@ -223,11 +223,13 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
     /** 人把其中一处拖到了别处。 */
     async drag() {
       if (old || groups.length === 0) return;
-      const { many, singles, n } = r.pick(groups);
+      const group = r.pick(groups);
+      const { many, singles, n } = group;
       const nth = r.int(n);
       const to = spot(render(blocks));
       await comments.move(id, many, '', to, undefined, undefined, nth);
       await comments.move(id, singles[nth], '', to);
+      if (group.still?.includes(nth)) group.loose.add(nth);
       if (nth > 0) counts.挪了后面的 += 1;
     },
     async close() {
@@ -248,7 +250,13 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
       const rounds = async () => (await comments.items(id)).items.filter((one) => one.thread === group.many).length;
       const before = await rounds();
       for (const one of [group.many, ...group.singles]) await comments.send(id, one, { session });
-      if (await rounds() > before) group.head = old;
+      if (await rounds() > before) {
+        group.head = old;
+        // 对着整份说的不会挪，单开的那条这一轮不记位置；之后人把它拖到几个字上，单开的照拖过去的算，合成的照交出时的整份算，两边本来就不同。
+        const { location, places = [] } = await comments.thread(id, group.many); // 旧版不给后几处
+        group.still = [location, ...places].flatMap((one, n) => (one.whole ? [n] : []));
+        group.loose = new Set();
+      }
       group.handed = true;
       counts[old ? '旧版里交出' : '交出'] += 1;
     },
@@ -326,7 +334,7 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
       }
     }
     // 读这一条时的提示：第几处被别人改过，和单开的那几条各自的提示一一对得上。
-    for (const { many, singles, handed, head } of groups) {
+    for (const { many, singles, handed, head, loose } of groups) {
       if (!handed) continue;
       for (const reader of [session, '别的会话']) {
         const told = async (item) => (await notices.anchorNotice(id, { session: reader, item })).anchorNotice;
@@ -334,8 +342,11 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
         const last = (one) => one && [one.changed[0].version, one.changed[0].actor, one.changed[0].session];
         if (head) assert.deepEqual([last(all), all?.places], [last(each[0]), undefined], '旧版记的那一轮只看头一处');
         else {
-          const should = each.flatMap((one, n) => (one ? [[n + 1, ...last(one)]] : []));
-          assert.deepEqual((all?.places ?? []).map((one) => [one.place, one.version, one.actor, one.session]), should, '提示里说的第几处不对');
+          const same = ([n]) => !loose.has(n - 1);
+          const should = each.flatMap((one, n) => (one ? [[n + 1, ...last(one)]] : [])).filter(same);
+          assert.deepEqual((all?.places ?? []).map((one) => [one.place, one.version, one.actor, one.session]).filter(same), should, '提示里说的第几处不对');
+          for (const n of loose) if (all) assert.equal(all.places.find((one) => one.place === n + 1)?.rough, true, '交出时说的是整份，文件改过就该说说不准');
+          if (loose.size > 0) counts.交出后从整份拖走的 += 1;
           if (should.some(([n]) => n > 1)) counts.改到后面的 += 1;
           if (should.length > 0 && should[0][0] > 1) counts.只改到后面的 += 1;
         }
