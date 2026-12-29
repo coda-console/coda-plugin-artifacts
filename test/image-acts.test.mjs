@@ -132,13 +132,18 @@ test('退了就收不下的整步不退，说为什么；下一次退的是更�
 
 test('挪走一层、别人在原处加一层、撤销挪走：两层先后一样了，照样放得进它俩中间；让开的那几层算同一步', async (t) => {
   const env = await world(t), other = (action) => env.act(action, { stack: 's-2', origin: 'p-2' });
-  for (const action of [words('a'), words('z'), words('m', { after: 'a' })]) await env.act(action);
+  const tone = (id, after) => add(id, { kind: 'adjust', name: '调色', adjust: TONE }, { after });
+  for (const action of [words('a'), words('z'), words('m', { after: 'a' }), tone('tone', 'photo')]) await env.act(action);
   await env.act({ do: 'order', layer: 'm', after: 'z' });
   assert.equal((await other(words('n', { after: 'a' }))).status, 200);
   await env.act({ do: 'undo' });
   assert.equal((await env.layer('m')).place.ord, (await env.layer('n')).place.ord);
-  assert.deepEqual(await env.order(), ['photo', 'a', 'm', 'n', 'z']);
-  for (const [action, want] of [[{ do: 'order', layer: 'z', after: 'm' }, ['photo', 'a', 'm', 'z', 'n']], [words('new', { after: 'm' }), ['photo', 'a', 'm', 'new', 'n', 'z']]]) {
+  assert.deepEqual(await env.order(), ['photo', 'tone', 'a', 'm', 'n', 'z']);
+  // 调色层放错了，就接着作用在本该在它上面的那一层上：挪和加各一条。
+  for (const [action, want] of [
+    [{ do: 'order', layer: 'z', after: 'm' }, ['photo', 'tone', 'a', 'm', 'z', 'n']], [words('new', { after: 'm' }), ['photo', 'tone', 'a', 'm', 'new', 'n', 'z']],
+    [{ do: 'order', layer: 'tone', after: 'm' }, ['photo', 'a', 'm', 'tone', 'n', 'z']], [tone('tone-2', 'm'), ['photo', 'tone', 'a', 'm', 'tone-2', 'n', 'z']],
+  ]) {
     const before = await env.documents(), answer = await env.act(action);
     assert.equal(answer.status, 200, JSON.stringify(answer));
     assert.deepEqual(await env.order(), want);
