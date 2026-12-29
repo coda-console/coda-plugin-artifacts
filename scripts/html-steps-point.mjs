@@ -38,6 +38,9 @@ export function steps(h) {
         for (const on of IOS ? [false, true] : [false]) { // Mac 上在指的时候左上让开了
           await click('.ca-chrome [data-opens="name"]');
           await until('名字那一层开着', async () => (await layer()) === 1);
+          // 前面几步开过的都列在名单里，那一层就高了：只留眼前这份。
+          await run("document.querySelectorAll('.ca-chrome .cc-opened:not(:has([aria-current])) .cc-off').forEach((one) => one.click())");
+          await until('名单收起来了', async () => (await run("document.querySelectorAll('.ca-chrome .cc-opened').length")) === 0);
           await (on ? choose('.card p', 2, WORDS) : touch('.card p', 2, WORDS)); // 左上那一层盖不到的地方
           await until('收掉了', async () => (await layer()) === 0);
           if (IOS && !on) await pointAt();

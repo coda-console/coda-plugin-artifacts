@@ -354,9 +354,14 @@ function screen() {
     await go(name, { wait });
     return name;
   }
+  /** 宿主换参数，不等。重新载入照最近给的给，和真的宿主一样。 */
+  function send(name) {
+    view.opening = { path: name };
+    return run(`void __rig.go(${JSON.stringify({ session: SESSION, args: { path: name } })})`);
+  }
   /** 换到一份已经在的文件，和 Coda 客户端一样经桥的 context 事件。 */
   async function go(name, { wait = true } = {}) {
-    await run(`void __rig.go(${JSON.stringify({ session: SESSION, args: { path: name } })})`);
+    await send(name);
     await until(`换到 ${name}`, () => run(`window.__codaArtifacts?.page?.name === ${JSON.stringify(name)} && Boolean(${DESK})`), 20_000);
     if (wait) await running();
   }
@@ -385,7 +390,7 @@ function screen() {
   }
   return {
     front: () => page.front?.(),
-    run, inside, each, settled, press, click, spotOf, touch, state, running, showing, open, go, visit, shot, dropped, close, act,
+    run, inside, each, settled, press, click, spotOf, touch, state, running, showing, open, go, send, visit, shot, dropped, close, act,
     key: (key) => page.act({ type: 'key', key }), type: (text) => page.act({ type: 'text', text }),
   };
 }

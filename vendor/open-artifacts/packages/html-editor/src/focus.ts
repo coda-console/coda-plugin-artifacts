@@ -20,6 +20,8 @@ export interface FocusHost {
   /** 盖着网页的一整块，那句话和边上那几条放在里面。 */
   layer: HTMLElement;
   covered(): { top: number; bottom: number };
+  /** 停在哪、怎么看（`stay.ts`）。 */
+  stay(): JsonRecord | null;
 }
 export interface Focus { dismiss(): boolean; stop(): void }
 
@@ -29,7 +31,7 @@ const SKIN = `
 .ring.few[data-tone=pointed]{outline:none;box-shadow:none}
 .ring.few[data-tone=pointed]>i{outline:2px solid #9333ea;outline-offset:2px;border-radius:3px;box-shadow:0 0 0 7px rgba(147,51,234,.16)}`;
 
-export function createFocus({ focus, page, pointing, old, panels, layer, covered }: FocusHost): Focus {
+export function createFocus({ focus, page, pointing, old, panels, layer, covered, stay }: FocusHost): Focus {
   if (!focus) return { dismiss: () => false, stop: () => {} };
   const { tools } = page;
 
@@ -61,7 +63,7 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
       ...(title === null ? {} : { trying: title }),
       ...(running ? {} : { blank: '网页没在跑' }),
     };
-  });
+  }, stay);
 
   /* ---- 助手指着的 ---- */
 

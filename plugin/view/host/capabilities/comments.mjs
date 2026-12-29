@@ -27,6 +27,7 @@ export const ACT_LIMIT_MS = 10_000;
 /** 交给助手最多等多久：叫不出准话时模块隔 2 秒、5 秒再各叫一次。 */
 export const HAND_LIMIT_MS = 30_000;
 const UNSURE_WRITTEN = '没有回答，不确定记下没有。再点一次不会多出一条。';
+const UNWRITTEN = '有句话没记上';
 const UNSURE_DONE = '没有回答，不确定做成没有。以更新后的样子为准。';
 
 // 模块的错误码 → 编辑器认识的码；其余当 unavailable。
@@ -39,9 +40,10 @@ const RESTORE_NOTIFY_MS = 300;
 /**
  * 一条线程的送达结果，给批注卡片上那行小字。`entry`：deliveries.jsonl 里它最近的一行（没有交出过是 undefined）；`station`：它在流程的哪一站，助手读过了是 'read'；
  * `session`：这一页的会话；`label(id)`：别的会话叫什么；`mark`：线程带的（回给说那句话的会话的那种，见 CommentThread.mark）。没什么可说的回答 null。
- * 没交成、又真有没交出去的话（`owed`）时先说这个：前面交过的在做着，补的那句可没到。那句删了的，照前面交过的那次说。
+ * 正在交（'handing'）的先说正在交。没交成、又真有没交出去的话（`owed`）时先说这个：前面交过的在做着，补的那句可没到。那句删了的，照前面交过的那次说。
  */
 export function deliveryNote(entry, station, { session, label, mark }) {
+  if (station === 'handing') return { ok: true, handing: true, text: '正在交给它…' };
   const missed = Boolean(entry) && entry.result !== 'told';
   if (!(missed && entry.owed)) {
     if (station === 'processing' || station === 'read') return { ok: true, text: '在做' };
@@ -74,6 +76,19 @@ const maybe = (count) => `它可能已经收到了。${count > 1 ? '几条一起
 /** 说不准的错误：带 `noEcho: true`，编辑器据此换标题，不说没交。 */
 const maybeHanded = (count = 1) => Object.assign(new ArtifactError('unavailable', maybe(count)), { noEcho: true });
 
+/** 送到了没记上的几条。 */
+const unwritten = (count) => `有 ${count} 条送到了但没记上，再点一次只补记，不会重发`;
+/** 换走以后才知道几条没成：没送到的、没听到回音的、送到了没记上的，各说各的（说法同编辑器的 splitNotice）。 */
+const partly = (undelivered, unrecorded) => {
+  const missed = undelivered.filter((one) => !one.noEcho);
+  const quiet = undelivered.length - missed.length;
+  return [
+    missed.length && `有 ${missed.length} 条没交出去：${[...new Set(missed.map((one) => one.reason))].join('；')}`,
+    quiet && `有 ${quiet} 条没听到回音，它可能已经收到了${quiet > 1 ? '。几条一起再交一次不会多出一条，单挑一条再试可能会' : '，可以再点一次，不会多出一条'}`,
+    unrecorded && unwritten(unrecorded),
+  ].filter(Boolean).join('。');
+};
+
 /** 交出失败时人看的话（模块的原话里有「队列、信、条目」这类内部用词，不直接给人看）。 */
 export function handoutFailure(error) {
   switch (error?.code) {
@@ -92,11 +107,12 @@ export function handoutFailure(error) {
  * `id`：/open 回答的文件编号；`session`：这一页的会话（记作发的一方）；`target()`：发给 agent 时发到的会话（外壳里选的，默认就是 session）；
  * 发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
  * `limit`：一次操作最多等多久；`handLimit`：交给助手最多等多久。
+ * `away(text)`：人已经换到另一份了（close 以后），才知道没交成、没记上的：编辑器这时在说别的文件，由宿主在眼前那一页上说，带上是哪一份的。
  * `link`：认纪元的那一处（link.mjs）；`sight()`：这一刻正看着哪里（focus 能力的 now），没有为 null。
  * 回答 { capability, numbers, resend(threads), take(event), watchDeliveries(listener), refreshDeliveries(), close() }：resend 把没交成的这几行（deliveryRows 的）照原来那几封各再交一次（外壳左上的「再试一次」）；numbers 是送给助手的编号，向助手提问也用它（index.mjs）；
  * watchDeliveries 把模块最近一次说的送达清单（{ threads, ask }，这一阵取不到是 null）当场和以后每次都告诉 listener，外壳的送达状态用；close 以后不再取。
  */
-export function connectComments({ id, session, link = createLink(), target = () => session, recipients, sight, limit = ACT_LIMIT_MS, handLimit = limit === ACT_LIMIT_MS ? HAND_LIMIT_MS : limit }) {
+export function connectComments({ id, session, link = createLink(), target = () => session, recipients, sight, away = () => {}, limit = ACT_LIMIT_MS, handLimit = limit === ACT_LIMIT_MS ? HAND_LIMIT_MS : limit }) {
   const base = `files/files/${id}/comments`;
   const numbers = createNumbers();
   const listeners = new Set();
@@ -154,7 +170,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     noteDeliveries();
   });
   const queue = pull(queueBase, (answer) => {
-    stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.state === 'delivered' && one.round?.readAt ? 'read' : one.state]));
+    stations = new Map(Object.entries(answer.threads ?? {}).map(([thread, one]) => [thread, one.handing ? 'handing' : one.state === 'delivered' && one.round?.readAt ? 'read' : one.state]));
     stationsChanged();
     noteDeliveries();
   });
@@ -193,7 +209,20 @@ export function connectComments({ id, session, link = createLink(), target = () 
     if (unheard(error)) fresh().catch(() => {});
     return failed(orUnsure(error, words));
   };
-  const act = (action, body, { words = UNSURE_DONE, ...options } = {}) => call(`${base}/${action}`, { ...body, session }, { limit, ...options }).then(({ thread }) => thread, (error) => lookAgain(error, words));
+  /** `lost`：换走以后没做成时怎么开头；不给的（跟着页面一起停的）不说。 */
+  const act = (action, body, { words = UNSURE_DONE, lost, ...options } = {}) => call(`${base}/${action}`, { ...body, session }, { limit, ...options }).then(({ thread }) => thread, (error) => {
+    const unsure = unheard(error);
+    return lookAgain(error, words).catch((failure) => {
+      if (signal.aborted && lost) away(`${unsure && lost === UNWRITTEN ? '有句话没听到回音' : lost}：${failure.message}`);
+      throw failure;
+    });
+  });
+  /** `code`：模块回的错误码。它自己说 internal 的，多半是送到了、账没写成：照那句话说，不说没交出去。 */
+  const notHanded = (failure, code) => {
+    const how = failure.noEcho ? '有话没听到回音：' : code === 'internal' ? '' : '有话没交出去：';
+    if (signal.aborted) away(`${how}${notSentReason(failure.message) ?? failure.message}`);
+    return Promise.reject(failure);
+  };
   // 编号：写下那一句就发的用那一句的，单独点的由 numbers 给。
   const post = (thread, to, view, options) => numbers.send(
     JSON.stringify([thread, to]),
@@ -202,12 +231,12 @@ export function connectComments({ id, session, link = createLink(), target = () 
   );
   const sendTo = (to, view) => (thread, options) => post(thread, to, view, options).then((answer) => answer.thread, (error) => {
     if (unheard(error)) fresh().catch(() => {});
-    if (noWord(error)) return Promise.reject(maybeHanded());
+    if (noWord(error)) return notHanded(maybeHanded());
     const why = notSentReason(error.message);
-    return why === ARCHIVED ? Promise.reject(new ArtifactError('unavailable', notSent(why))) : failed(error);
+    return notHanded(why === ARCHIVED ? new ArtifactError('unavailable', notSent(why)) : rewrap(CODES[error.code] ?? 'unavailable', error), error.code);
   });
-  /** 把 `picked` 这几条放进待交、一次交出。「全部发给助手」和左上的「再试一次」都走这里。 */
-  async function handOver(picked, to, view) {
+  /** 把 `picked` 这几条放进待交、一次交出。「全部发给助手」和左上的「再试一次」都走这里。`late`：换走以后才知道没成的，由这里说；「再试一次」有好几组，等齐了自己合成一句。 */
+  async function handOver(picked, to, view, { late = true } = {}) {
     let answer;
     let sending = false; // 只有交出那一步没听到准话才说不准：放进去的时候信一定没送
     try {
@@ -216,12 +245,12 @@ export function connectComments({ id, session, link = createLink(), target = () 
       sending = true;
       answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit: handLimit });
     } catch (error) {
-      // 几组都没成、原因不一样：和成了一部分的一样，一样样说。
+      // 几组都没成、原因不一样，或送到了没记上：和成了一部分的一样，一样样说。
       if (error.undelivered || error.unrecorded) answer = { items: [], undelivered: error.undelivered, unrecorded: error.unrecorded };
       else {
         fresh().catch(() => {});
-        if (sending && noWord(error)) return Promise.reject(maybeHanded(picked.length));
-        return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', handoutFailure(error)));
+        const failure = sending && noWord(error) ? maybeHanded(picked.length) : new ArtifactError(CODES[error.code] ?? 'unavailable', handoutFailure(error));
+        return late ? notHanded(failure, error.code) : Promise.reject(failure);
       }
     }
     // 交出后线程的状态由模块推来的 comments、queue 事件带来；这里先取一遍，让返回的就是交出之后的样子。
@@ -231,6 +260,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     // 带记号的批注各回各的会话，模块按会话分信：有没送到的、没听到回音的（带 `noEcho`）、有送到了没记上的、分给了几个会话，都告诉画面。
     const missed = answer.undelivered?.map(({ thread, message, noEcho }) => (noEcho ? { thread, noEcho } : { thread, reason: notSentReason(message) ?? '原因不明' }));
     const unrecorded = answer.unrecorded?.length;
+    if (late && signal.aborted && (missed?.length || unrecorded)) away(partly(missed ?? [], unrecorded));
     const sessions = new Set(answer.letters?.map((one) => one.to)).size;
     return { threads: structuredClone(threads), sent: handed.length, handed, ...(missed && { undelivered: missed }), ...(unrecorded && { unrecorded }), ...(sessions > 1 && { sessions }) };
   }
@@ -241,11 +271,11 @@ export function connectComments({ id, session, link = createLink(), target = () 
     },
     // 写批注、回复带的 operation 是编辑器给这份草稿的编号：回答丢了再点一次，模块认得出是同一句，不多写一条。
     // 人已经交出去了：换了文件也做完（文档的要等正文收尾，这时才发得出来）。回复、改完就发的，后面还跟着一次发送，中途断掉就没送到。
-    create: (input) => act('create', input, { words: UNSURE_WRITTEN }),
-    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, operation: options.operation, choice: options.choice }, { words: UNSURE_WRITTEN }),
-    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }),
+    create: (input) => act('create', input, { words: UNSURE_WRITTEN, lost: UNWRITTEN }),
+    reply: (thread, text, options = {}) => act('reply', { thread, text, to: options.to, look: options.look, operation: options.operation, choice: options.choice }, { words: UNSURE_WRITTEN, lost: UNWRITTEN }),
+    edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to }, { lost: '有句话没改成' }),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }, { signal }),
-    setResolved: (thread, resolved) => act('resolve', { thread, resolved }),
+    setResolved: (thread, resolved) => act('resolve', { thread, resolved }, { lost: '有条批注没改成' }),
     move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }, { signal }),
     remove: async (thread, message) => {
       await act('remove', { thread, message }, { signal });
@@ -273,7 +303,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
         try {
           await fresh();
         } catch (error) {
-          return Promise.reject(new ArtifactError('unavailable', handoutFailure(error)));
+          return notHanded(new ArtifactError('unavailable', handoutFailure(error)));
         }
         const picked = ready();
         return picked.length === 0 ? { threads: structuredClone(threads), sent: 0, handed: [] } : handOver(picked, to, view);
@@ -357,23 +387,38 @@ export function connectComments({ id, session, link = createLink(), target = () 
    * 照原来那几封各再交一次（行上的 `letter`，没有的各算一条）：合成一封可能放不下，拆开又会把没听到回音的那封拆成几封。各走各的，一组没成不碍着别的。
    * 不看 ready()：补了话、还在「已交出」那一站的也要交。回答没交成的原因，一样的只说一次；没听到回音的不算，那一行已经写着。
    * 一组里也会只成一部分：换了会话再交，带记号的还回给说那句话的会话，就分成了两封。
+   * 结果回来时人已经换到另一份的，那一行看不见了：几组合成一句经 `away` 说，没听到回音的也算，不再回答原因。
    */
   async function resend(rows) {
     const to = target();
     const view = sightNow();
+    const all = (some, one) => ({ undelivered: some.map(() => one) });
+    /** 几组的下场：[{ undelivered: [{ reason（一整句） } 或 { noEcho }], unrecorded（几条） }]。 */
+    const told = (parts) => {
+      const undelivered = parts.flatMap((one) => one.undelivered ?? []);
+      const unrecorded = parts.reduce((sum, one) => sum + (one.unrecorded ?? 0), 0);
+      if (undelivered.length === 0 && unrecorded === 0) return [];
+      if (signal.aborted) {
+        away(partly(undelivered.map((one) => (one.noEcho ? one : { reason: one.reason.replace(/。$/, '') })), unrecorded));
+        return [];
+      }
+      return [...new Set([...undelivered.flatMap((one) => one.reason ?? []), ...(unrecorded ? [`${unwritten(unrecorded)}。`] : [])])];
+    };
     try {
       await fresh();
     } catch (error) {
-      return [handoutFailure(error)];
+      return told([all(rows, { reason: handoutFailure(error) })]);
     }
     const groups = new Map();
     for (const { thread, letter = thread } of rows) {
       if (threads.some((one) => one.id === thread && one.status === 'open')) groups.set(letter, [...(groups.get(letter) ?? []), thread]);
     }
-    const reasons = await Promise.all([...groups.values()].map((some) => (some.length === 1
-      ? post(some[0], to, view).then(() => [], (error) => (noWord(error) ? [] : [handoutFailure(error)]))
-      : handOver(some, to, view).then(({ undelivered = [] }) => undelivered.flatMap(({ reason }) => (reason ? [notSent(reason)] : [])), (error) => (error.noEcho ? [] : [error.message])))));
-    return [...new Set(reasons.flat())];
+    return told(await Promise.all([...groups.values()].map((some) => (some.length === 1
+      ? post(some[0], to, view).then(() => ({}), (error) => (error.unrecorded ? { unrecorded: 1 } : all(some, noWord(error) ? { noEcho: true } : { reason: handoutFailure(error) })))
+      : handOver(some, to, view, { late: false }).then(
+        ({ undelivered = [], unrecorded }) => ({ undelivered: undelivered.map((one) => (one.noEcho ? one : { reason: notSent(one.reason) })), unrecorded }),
+        (error) => all(some, error.noEcho ? { noEcho: true } : { reason: error.message }),
+      )))));
   }
   return { capability, numbers, resend, take, watchDeliveries, refreshDeliveries: deliveries.nudge, close };
 }

@@ -8,6 +8,79 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：停在哪只有宿主那一份
+
+同一页里换走再回来，文档先听自己在这一页里记着的，白板先听这个标签记着的镜头。于是从名单里去掉、再打开的，也回到老地方，整页重来以后却在开头。改成只听宿主的：去掉了的宿主就不说，两种时候一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/{whereabouts,document,main}.ts(x)` | 去掉这一页里的那份（`createWhereabouts`、`depart`、`arrive`、`leaving`），只留写给宿主的 `stayOf` 和摆回去的 `comeBack` |
+| `markdown-editor/src/sheet.ts` | 编辑里按行号滚过去（点链接到第几行、切回编辑）也核对一次，和按位置摆的一样。刚打开就滚的，顶上的留白还没量过，按 0 算，那一行滚到了左上那一块底下；原来同一页里再打开时，旧位置先摆的那一下正好把它量过了 |
+| `whiteboard-editor/src/services/{stay,boot}.ts` | 从哪看起收进 `startFirstView`：宿主有 `focus.stayed` 的只听它，没说就是打开时的样子；没有这一样的宿主、点着某个元素进来的，照旧用这个标签记着的镜头 |
+| `html-editor/src/stay.ts` | 重来以后还没摆稳，人就回到现在、去看别的版本，也算人自己动了：不再替他摆，从这里起照眼前的说。原来一直当还没摆好，停在哪再也不说，下次重来又回到旧的那一版 |
+
+## 2026-12-29：调整面板里也分开没听到回音和没送到
+
+叫了助手、没听到回音的，它可能已经收到了。面板里的两句原来都当没送到说，改成照宿主的记号分。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts`、`editor-kit/src/tune/{dock,body}.ts`、`editor-kit/src/collab/TuneBlock.tsx` | 请助手重做：`askRedo` 带着 `noEcho` 失败的写「没听到回音，可以再点一次」。还没有面板时那句话没交成，写它是哪一种（同批注底下那一行）；前一次交到了、后来那次没交成的也照它写、能再发；别的页面正在交的写「正在发…」 |
+| `{html-editor,markdown-editor}/src/tune.tsx`、`tune-editor/src/tune.ts`、`whiteboard-editor/src/chrome/tune.tsx` | 把每条批注的送达结果交给面板 |
+
+## 2026-12-29：几条一起没听到回音的，说清单挑一条会怎样
+
+几条一封没听到回音，几条一起再交还是原来那封，单挑一条再试就是另一封，聊天里可能多出一条。提示里原来一概写「不会多出一条」。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | `splitNotice`：没听到回音的不止一条时，写「几条一起再交一次不会多出一条，单挑一条再试可能会」；一条的照旧 |
+
+## 2026-12-29：点一下链接卡只是选中它
+
+链接卡整张脸都是链接，点一下过 250 毫秒就打开，想选中它、挪它都会被带走。改成和板上别的东西一样：点一下只是选中。打开走卡右边的箭头、双击、回车、选中条上的「打开」，⌘ 点照旧当场打开。指着本板一处的、指着网页的、手指点的、不能改的板，都是这一条。打不开的地址点一下照旧说明。字里的链接、图片角上的箭头不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts` | `clickBoardLink`：点在链接卡上、又不是箭头、也没按 ⌘，就到选中为止 |
+| `whiteboard-editor/src/elements/elements.css` | 链接卡上只有箭头是手指形状；触屏上箭头点得到的范围放大到卡的那一头（看着不变） |
+| `whiteboard-editor/src/{tools/select.ts,elements/PassiveLink.tsx}` | 只改开头的说明 |
+
+## 2026-12-28：开着的几份列在名字那一层，没在眼前的有要看的就亮个点
+
+一页里可以开着几份，来回换。哪几份、哪份该亮点都是宿主说的，这里只画；只开着一份时不列。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/{index,mount,styles,icons}.ts` | `FileFacts` 多三样可选的：`opened`、`off`、`news`。名字那一层最上面列「开着的几份」，每行右边一颗 ×；名字旁、收起时的细条上亮小点。层里滚到一半时重画，不再跳回顶上。点一份时把编号一起交给宿主的 `open`：同一个名字可能已经是另一份。 |
+| `editor-kit/src/collab/{comments,talk}.ts`、`runtime/src/capabilities.ts` | 批注没记上、没交成而编辑器已经换到另一份上了：编辑器不说，由宿主带上是哪一份的说。送达结果多一个可选的 `handing`：正在交（别的页面、换走以前点的也算），那一行写「正在交给它…」。 |
+| `editor-kit/src/focus/pointed.ts`、`runtime/src/capabilities.ts` | 助手指着的那份没在眼前、人看见点才换过来的（`focus.brought`）：头一次画出来时看不见就带他过去。别的时候照旧不挪画面。 |
+
+## 2026-12-28：页面重来、换走再换回来，停在原来那里
+
+编辑器多交一样「停在哪、怎么看」：文档是第几行、预览还是编辑，白板是画面正中那一点和缩放，网页是画面正中那一列里最矮的一样，都带上正看着的旧版本。宿主按画面记着、不认识内容，打开时还回来。都不写像素：屏幕可能换了大小。点着某一处进来的不还，听那一处的。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `focus.watch` 多一个可选的 `stay`，多一个可选的 `stayed()`；`PageTools` 多 `mark`：第几个元素的锚。 |
+| `markdown-editor/src/{whereabouts,document,pointing,old-view}.ts(x)` | 眼前头一行有字的写成几成屏高记着；上次是预览还是编辑、看着哪一版照旧。 |
+| `markdown-editor/src/sheet.ts` | 编辑里滚到某一处以后核对一次：上面的标题离开眼前就不按大字量了，整个矮一截，编辑器不会补，每重来一次往上漂 10 像素。差了再滚一次。 |
+| `whiteboard-editor/src/services/stay.ts`（新增）、`services/{boot,opening-view}.ts`、`collab/focus.ts` | 先听宿主记着的，再听这个标签自己记的镜头（同一页里几个画面共用那一格）；还是打开时那一眼的不算停在哪。位置和缩放存到小数后八位：换走再回来，画出来的变换一字不差。 |
+| `html-editor/src/stay.ts`（新增）、`{main,focus,page}.ts` | 跑起来以后摆回去，三秒里一直试到稳，人一动手就不管了。 |
+| `editor-kit/src/frame/{inside,inside-talk}.ts` | `seen` 带上拿来认位置的那一样 `first`；`reveal` 给了 `y` 就摆到原来站着的地方。转滚轮、按键多说一句 `rolled`：往上滚的、滚不动的，外面也知道人动了手。 |
+
 ## 2026-12-28：交给助手，照实写它什么时候开始
 
 | 文件 | 改动 |

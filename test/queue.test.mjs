@@ -118,7 +118,7 @@ test('交出时每个线程记一行投递（送达状态按线程取）；一�
   assert.ok(out.body.letter);
 });
 
-test('事件：只动队列的操作（放进、移出）只推 queue 事件，不推 comments；交出推 comments、deliveries、queue；「发给助手」不碰队列就不推 queue', async (t) => {
+test('事件：只动队列的操作（放进、移出）只推 queue 事件，不推 comments；交出推 comments、deliveries、queue；「发给助手」也推一次 queue：不在往外送了', async (t) => {
   const env = await baselineEnv(t);
   const controller = new AbortController();
   const stream = readEvents(await request(env.handler, 'GET', `/files/${env.id}/events`, undefined, { signal: controller.signal }), controller);
@@ -138,7 +138,7 @@ test('事件：只动队列的操作（放进、移出）只推 queue 事件，�
   const out = await types(() => handout(env));
   assert.deepEqual([...new Set(out)].sort(), ['comments', 'deliveries', 'queue']);
   const sent = await types(() => env.svc('POST', `/files/${env.id}/comments/send`, { thread: b.id, session: 's1' }));
-  assert.deepEqual([...new Set(sent)].sort(), ['comments', 'deliveries'], '没用过队列的路径，事件和以前一样');
+  assert.deepEqual([...new Set(sent)].sort(), ['comments', 'deliveries', 'queue']);
   const revs = stream.events.filter((event) => event.type === 'queue').map((event) => event.rev);
   assert.deepEqual(revs, [...revs].sort((x, y) => x - y));
 });

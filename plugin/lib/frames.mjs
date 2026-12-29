@@ -12,7 +12,9 @@
 //   晚到的早话不算，不然会盖掉正在起跑的那张，卡死了怪到没跑过的头上，真卡死的又放行一次。那一行划掉以后，说到第几句记在内存里。
 // - 页面关掉时来不及自己划：它的最后一句话到不了这里（客户端当场拆掉页面）。所以观察期间它隔一会儿报一声到（pulse，只记在内存里），
 //   另挂着一条连接（hold）；连接断开时刚报过到的，是好好关掉的，划掉；早就没声了的，是卡死以后被关掉的，当场转成 stuck。
-// - 连接没断、也没挂上的，一行超过 GRACE_MS 没动静就是那一页卡死了（或整个没了，没来得及划掉），转成 stuck。没到时间的别页的不下结论，让问的人等一会儿再问。
+// - 连接没断、也没挂上的，一行超过 GRACE_MS 没动静就是那一页卡死了（或整个没了，没来得及划掉），转成 stuck。没到时间的不下结论。
+// - 几页一起开同一张：别的页真在起跑，后来的隔 AGAIN_MS 问一次；它载入完了、只是还在观察，刚报过到的，后来的当场就跑。
+//   代价是起来以后才卡的那种，几页会一起卡死；每页各记各的，重开时照样都拦得住。
 // - 观察期间连接自己断了（模块重启、网络断了），页面随后又没来得及说一声就关掉，也会当成卡死：多拦一次，人点一下就过。
 // 文件坏了就当没有记录：宁可多跑一次，不挡着网页。写不进盘照实报错，页面拿到错误就先不跑。
 import { readFile } from 'node:fs/promises';
@@ -25,6 +27,8 @@ export const FRAMES_FILE = 'cards.json';
 export const GRACE_MS = 10_000;
 /** 连接断开时，这么久以内报过到就算没卡死。页面每 0.7 秒报一次（frame/start.ts 的 PULSE_MS）。 */
 export const ALIVE_MS = 2000;
+/** 别的页正在起跑同一张：隔这么久再问一次。 */
+export const AGAIN_MS = 500;
 const MOST = 200;
 const KEY = /^[0-9a-z]{8,32}$/;
 
@@ -108,7 +112,7 @@ export function createFrames({ state, now = () => Date.now() }) {
     /**
      * 页面 `run` 要跑指纹为 `key` 的网页，这是它说的第 `turn` 句，`watching` 是它还在观察的几张。`force`：人点了「仍要运行」。
      * `each`：这一次起跑的不止一样，它们各自的指纹（不给就是 `key` 自己）；有一样上次没跑完，就都先别跑。
-     * 回答 { go: true }（已经写进盘，可以跑）、{ go: false }（上次没跑完，先别跑）、{ go: false, wait }（别的页正在起跑它，过这么多毫秒再问），
+     * 回答 { go: true }（已经写进盘，可以跑）、{ go: false }（上次没跑完，先别跑）、{ go: false, wait }（别的页正在起跑它，或在观察它却早没声了，过这么多毫秒再问），
      * 或 { go: false, late: true }（晚到了，什么也没动）。
      */
     async start({ run, turn, key, each, watching = [], force = false }) {
@@ -121,8 +125,9 @@ export function createFrames({ state, now = () => Date.now() }) {
         if (late(book, run, turn)) return { value: { go: false, late: true } };
         if (!force) {
           if (mine.some((one) => stuck.has(one))) return { value: { go: false } };
-          const others = [...runs].filter(([id, one]) => id !== run && suspects(one).some((other) => mine.includes(other)));
-          if (others.length > 0) return { value: { go: false, wait: Math.max(...others.map(([id, one]) => heard(id, one) + GRACE_MS - now())) } };
+          const unsure = ([id, one]) => one.starting !== null || now() - heard(id, one) >= ALIVE_MS;
+          const others = [...runs].filter(([id, one]) => id !== run && suspects(one).some((other) => mine.includes(other)) && unsure([id, one]));
+          if (others.length > 0) return { value: { go: false, wait: Math.min(AGAIN_MS, ...others.map(([id, one]) => heard(id, one) + GRACE_MS - now())) } };
         }
         for (const one of mine) stuck.delete(one);
         runs.set(run, { at: now(), turn, starting: key, ...(each === undefined ? {} : { each }), watching });

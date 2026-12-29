@@ -53,6 +53,9 @@ export const roundNote = ({ item, path, reply, resolve, hints = [], about = [], 
   ...[...hints, ...about, ...context, ...(footer ? [footer] : [])].map((line) => `- ${line}`),
 ].join('\n');
 
+/** 几封里真到了一封、说不准是哪封时用的附注：只留每一封里都有的那几行。约定封封一样，当时看着什么多半不一样。 */
+export const sharedNote = ([first, ...rest]) => first?.split('\n').filter((line) => rest.every((note) => note.split('\n').includes(line))).join('\n');
+
 /** 已经有了下场的一轮。有结果的不说「不用做」：人在它做着的时候补的一句，带的也是这个编号。 */
 export const endedNote = (item, withdrawn) => (withdrawn
   ? `${HEAD}：条目 ${item} 已经被人收回了，不用做。`

@@ -1,5 +1,5 @@
 // 离开现在这个文件的两条路：
-// 一、页内换（switcher）：换到另一个文件、回首页。不跳转、不重新载入页面，也不等后台清「上次打开」——清和记由 boot.mjs 按先后在后台发。
+// 一、页内换（switcher）：换到另一个文件、回首页。不跳转、不重新载入页面，也不等后台记下开着哪几份（screen.mjs）。
 // 二、重新载入视图（reloader）：只留给「重新打开」和启动停住时的「重新载入」。
 // 两条路在编辑器里还有没保存的改动（save-state.mjs 的 unsaved()）时都先在页内确认，不用 confirm()：视图的框没有 allow-modals，弹窗会被直接拦掉。
 // 两条路用同一处确认，开始一条前先把另一条 cancel()。
@@ -204,7 +204,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
     const controller = (job.controller = new AbortController());
     const mine = job;
     opening();
-    Promise.resolve().then(() => check(mine.target.path, controller.signal)).then(() => {
+    Promise.resolve().then(() => check(mine.target.path, controller.signal, mine.target.id)).then(() => {
       if (job !== mine || controller.signal.aborted) return;
       job.checked = true;
       advance();
@@ -267,27 +267,7 @@ export function switcher({ ask, unsaved, check, go, note = () => {}, nameOf = (p
 }
 
 /**
- * 「上次打开」的记和清：页面里按先后一个个发（模块按到达的先后处理），不随某一次挂载中止，界面从不等它。
- * 前一个发出后过了 `limit` 还没回答就不再等它。回答 send(run)，run() 的结果照样交回。
- */
-export function inTurn({ limit = 3000, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-  let before = Promise.resolve();
-  return (run) => {
-    let advance;
-    const sent = before.then(() => {
-      const timer = setTimer(advance, limit);
-      return Promise.resolve().then(run).finally(() => {
-        clearTimer(timer);
-        advance();
-      });
-    });
-    before = new Promise((done) => { advance = done; });
-    return sent;
-  };
-}
-
-/**
- * 「上次打开」的先后：回答 next()，每次给 { at, page }，发起动作的那一刻取；模块按它挡住晚到的旧请求（lib/boards.mjs）。
+ * 「上次打开」的先后：回答 next()，每次给 { at, page }，发起动作的那一刻取；page 也是这一页的编号（screen.mjs）。模块还是旧版时按它挡住晚到的旧请求（lib/boards.mjs）。
  * 用墙上的钟：performance.now() 在电脑睡着时不走，开久了的页面会落在后面，它的新动作反被当成旧的。同一页严格递增，钟往回拨也不倒退。
  */
 export function pageOrder(now = () => Date.now()) {

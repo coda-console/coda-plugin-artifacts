@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）。新增 faces（别的文件是什么样子）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）。新增 faces（别的文件是什么样子）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -803,6 +803,8 @@ export interface CommentDelivery {
   ok: boolean;
   /** One line that says where it went, or why it did not. */
   text: string;
+  /** Coda Artifacts: it is on its way right now, from this page or from another one (one the person left meanwhile). */
+  handing?: true;
 }
 
 /** One thread as it was handed over: `item` names the round of it the host recorded. */
@@ -1178,10 +1180,16 @@ export interface WorkMark {
 export interface FocusCapability {
   /** `look` tells what is in view now (`null`: nothing yet). Call `moved` whenever it may have changed, as often as every frame.
    *  The host also asks it at the moment something is handed to the agent, and sends the answer along.
-   *  `pressed`: the person pressed inside a frame, where the host does not hear it. Call it before the `moved` for what the press changed. */
-  watch(look: () => Sight | null): { moved(): void; pressed(): void; stop(): void };
+   *  `pressed`: the person pressed inside a frame, where the host does not hear it. Call it before the `moved` for what the press changed.
+   *  `stay`: where to come back to and how it is looked at (an old version, reading or editing), in the editor's own terms and never
+   *  in pixels; `null` while it cannot be told. Asked when things come to rest and as the file closes. The host keeps it with this pane and does not read it. */
+  watch(look: () => Sight | null, stay?: () => JsonRecord | null): { moved(): void; pressed(): void; stop(): void };
+  /** What `stay` last said of this file in this pane, once; `undefined` when nothing is kept, or the file was opened at a place of its own. */
+  stayed?(): JsonRecord | undefined;
   /** The places pointed at now. `say`: a short line, plain text. `from`: which session, when that needs saying. */
   point(): { id: string; session: string; say: string | null; from: string | null; spots: readonly PointedSpot[] } | null;
+  /** Whether the person came to this file for the pointing `id` (its dot was on): take them to it. True once. */
+  brought?(id: string): boolean;
   /** Coda Artifacts: what agents are working on now; `onChange` also says when this changes. */
   work?(): readonly WorkMark[];
   onChange(listener: () => void): () => void;
@@ -1327,6 +1335,8 @@ export interface PageTools {
   partAt(old: string, n: number, parts: readonly number[]): number;
   /** The present text with the element numbered `n` of the old one put back; `was` is what it takes the place of. */
   putBack(old: string, now: string, n: number): { how: 'write'; text: string; was: string } | { how: 'same' | 'whole' | 'gone' | 'unsure' | 'tangled' };
+  /** The anchor of the element numbered `n` (where a page was left); `null` when the text has no such element. */
+  mark(text: string, n: number): string | null;
   /** The lines of `text` these elements (by the number of their start tag) are written on; `null` when none is there. */
   lines(text: string, numbers: readonly number[]): { from: number; to: number } | null;
   /** What it is called, in a few words. */
@@ -1527,7 +1537,7 @@ export interface ProposalsCapability {
   /**
    * Asks the agent to make the panel of proposal `id` again from how the artifact stands now: says so on its thread and
    * sends the thread to the agent. Resolves `true` once it is delivered (calls meanwhile are the same request),
-   * `false` when it could not be.
+   * `false` when it could not be. Rejects with `noEcho: true` on the error when no word came back: it may well be there.
    */
   askRedo(id: string): Promise<boolean>;
   /**

@@ -372,7 +372,7 @@ const parts = { 关着时又交: 0, 新收件人来认: 0, 几样都有: 0, 一�
  * 丁 关着的不叫；叫着的时候关掉的，隔一会儿自己再叫时也不带。
  * 戊 同样的几条、同一个收信的，接连按几次、中间没有别的动作：聊天里每一条最多多一份。
  * 己 最后网络好了，还在的每一句都到过。
- * 辛 最后一次交给的那个会话没回音（到没到都一样），之后人没再动它、那个会话也没拿编号来过：投递清单说的还是那一次；从待交里交的，待交里还有它。
+ * 辛 最后一次交给的那个会话没回音（到没到都一样），之后人没再动它、那个会话也没拿编号来过：投递清单说的还是那一次、还能再试；从待交里交的，待交里还有它。
  * 另外：每一条答的是成了、没听到回音还是没送到，都对，没听到回音靠记号认得出。
  */
 async function roundParts(t, seed) {
@@ -436,6 +436,7 @@ async function roundParts(t, seed) {
       if (!one.last) continue;
       assert.deepEqual([rows[one.id]?.to, rows[one.id]?.result], [one.last.to, 'unknown'], `辛 清单说的不是最后那一次（${name(one)}）\n${why()}`);
       assert.ok(!one.last.queued || waiting.includes(one.id), `辛 待交里没有它了（${name(one)}）\n${why()}`);
+      assert.ok(one.closed || rows[one.id].owed !== false, `辛 说不用再试（${name(one)}）\n${why()}`);
     }
     for (const one of threads) {
       const messages = said.get(one.id);

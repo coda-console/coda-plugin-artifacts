@@ -182,6 +182,15 @@ export const CHROME_CSS = `
 .cc-recent { justify-content: flex-start; gap: 8px; padding: 0 10px; }
 .cc-recent .cc-text { overflow: hidden; text-overflow: ellipsis; }
 .cc-recent small { color: var(--cc-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+/* 开着的几份：一行右边一颗 ×。 */
+.cc-opened { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.cc-opened .cc-recent { flex: 1 1 auto; min-width: 0; }
+.cc-opened .cc-recent > .cc-icon { width: 15px; height: 15px; color: var(--cc-dim); }
+.cc-opened .cc-recent > .cc-icon:last-child { margin-left: auto; color: var(--cc-accent); }
+.cc-off { color: var(--cc-dim); }
+.cc-off .cc-icon { width: 13px; height: 13px; }
+.cc-name .cc-dot, .cc-opened .cc-dot { width: 6px; height: 6px; }
+.cc-opened + .cc-head { margin-top: 4px; border-top: 1px solid var(--cc-line); }
 
 .cc-layer { flex-direction: column; align-items: stretch; gap: 2px; padding: 4px; min-width: 176px; max-width: min(320px, calc(100% - 16px)); overflow: auto; overscroll-behavior: contain; z-index: 2; }
 .cc-layer > * { flex: none; }
@@ -202,6 +211,7 @@ export const CHROME_CSS = `
 .cc-head small { display: block; font-size: 11px; color: var(--cc-dim); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .cc-touch .cc-head small { font-size: 12px; }
 .cc-section { margin: 0; padding: 6px 10px 2px; font-size: 11px; font-weight: 500; color: var(--cc-dim); border-top: 1px solid var(--cc-line); }
+.cc-layer > .cc-section:first-child { padding-top: 4px; border-top: 0; }
 .cc-versions { display: flex; flex-direction: column; max-height: calc(var(--cc-h) * 4.5); overflow: auto; overscroll-behavior: contain; }
 .cc-versions .cc-b { flex: none; justify-content: flex-start; gap: 8px; padding: 0 10px; }
 .cc-versions small { color: var(--cc-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }

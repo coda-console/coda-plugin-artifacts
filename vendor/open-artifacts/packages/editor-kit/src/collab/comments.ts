@@ -480,10 +480,12 @@ export function splitNotice(name: string, left: number, result: { sent: number; 
   const rest = sent ? `其余 ${sent} 条已发给${name}${went ? `，${went}` : ''}。` : '';
   const unwritten = unrecorded ? `有 ${unrecorded} 条送到了但没记上，再点一次只补记，不会重发。` : '';
   if (!undelivered.length) return { title: `有 ${unrecorded} 条没记上`, description: `${rest}${unwritten}` };
-  if (!missed.length) return { title: `有 ${quiet} 条没听到回音`, description: `它可能已经收到了，可以再点一次，不会多出一条。${rest}${unwritten}` };
+  // Several in one letter: sent together again it is the same letter, one picked out is another.
+  const again = quiet > 1 ? '几条一起再交一次不会多出一条，单挑一条再试可能会。' : '';
+  if (!missed.length) return { title: `有 ${quiet} 条没听到回音`, description: `${again ? `它可能已经收到了。${again}` : '它可能已经收到了，可以再点一次，不会多出一条。'}${rest}${unwritten}` };
   const why = `原因：${[...new Set(missed.map((one) => one.reason))].join('；')}。`;
   if (!quiet) return { title: `有 ${missed.length} 条没送到`, description: `${why}${rest}没送到的可以再点一次。${unwritten}` };
-  return { title: `有 ${missed.length} 条没送到，${quiet} 条没听到回音`, description: `没送到的${why}没听到回音的，它可能已经收到了。${rest}都可以再点一次，不会多出一条。${unwritten}` };
+  return { title: `有 ${missed.length} 条没送到，${quiet} 条没听到回音`, description: `没送到的${why}没听到回音的，它可能已经收到了。${again}${rest}都可以再点一次${again ? '' : '，不会多出一条'}。${unwritten}` };
 }
 
 export function openCount(threads: readonly CommentThread[]): number {
@@ -683,13 +685,14 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     store.setState({ ...also, threads: withStatusChange(threads, statusChange), ...(gone ? { editing: null } : {}) });
   };
 
-  const failed = (error: unknown): void => {
-    notify({ title: '无法保存批注', description: error instanceof Error ? error.message : String(error) });
+  /** Coda Artifacts: `started`: the generation the write began in. Left for another file since: the host says it, with the name of the file it is about. */
+  const failed = (error: unknown, started = generation): void => {
+    if (started === generation) notify({ title: '无法保存批注', description: error instanceof Error ? error.message : String(error) });
   };
   /** The number was used for other words: say so, and let the next press write these as new ones. */
-  const taken = (error: unknown): boolean => {
+  const taken = (error: unknown, started: number): boolean => {
     if ((error as { code?: string } | null)?.code !== 'conflict') return false;
-    notify({ title: '无法保存批注', description: '这句话之前按另一份内容记下过，这次没有写。字还在，再发一次会另记一条。' });
+    if (started === generation) notify({ title: '无法保存批注', description: '这句话之前按另一份内容记下过，这次没有写。字还在，再发一次会另记一条。' });
     return true;
   };
   /** The number of the new comment at `anchor`: its draft's, given (and kept with it) the first time it is sent. */
@@ -953,7 +956,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         await send?.(thread.id, operation);
         return true;
       } catch (error) {
-        if (!taken(error)) failed(error);
+        if (!taken(error, started)) failed(error, started);
         else if (started === generation) store.setState((state) => ({ drafts: state.drafts.map((one) => (one.operation === operation ? unnumbered(one) : one)) }));
         return false;
       }
@@ -987,7 +990,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         // Coda Artifacts: a ready answer is refused when the thread was handled meanwhile: show it as it is now.
         const conflicted = (error as { code?: string } | null)?.code === 'conflict';
         const stale = conflicted && Boolean(options?.choice);
-        if (stale || !taken(error)) failed(error);
+        if (stale || !taken(error, started)) failed(error, started);
         if (conflicted && started === generation) store.setState((state) => (state.replyOperations[id] === operation ? { replyOperations: without(state.replyOperations, id) } : {}));
         const listed = stale ? await cap.list().catch(() => null) : null;
         if (listed && started === generation) keep(listed);
@@ -1017,7 +1020,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         await send?.(id);
         return true;
       } catch (error) {
-        failed(error);
+        failed(error, started);
         return false;
       }
     },
@@ -1054,6 +1057,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const thread = state.threads.find((t) => t.id === id);
       if (!thread || state.statusChange || thread.status === status) return;
       const closes = resolved && state.active === id && !state.showResolved;
+      const started = generation;
       keep(stored, { statusChange: { id, status }, ...(closes ? { active: null } : {}) });
       try {
         const answer = await capability.setResolved(id, resolved);
@@ -1064,6 +1068,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         );
         adapter.heard?.([answer]);
       } catch (error) {
+        if (started !== generation) return;
         keep(stored, { statusChange: null });
         notify({
           title: resolved ? '没能标成「已处理」，请再试一次。' : '没能重新打开这条批注，请再试一次。',
@@ -1076,6 +1081,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     async remove(id, messageId) {
       if (!capability || (adapter.canRemove && !adapter.canRemove())) return;
       const cap = capability;
+      const started = generation;
       try {
         await writing(`delete:${messageId ?? id}`, () => cap.remove(id, messageId));
         if (!messageId) {
@@ -1090,7 +1096,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           });
         }
       } catch (error) {
-        failed(error);
+        failed(error, started);
       }
     },
     async move(id, anchor, options) {
@@ -1102,7 +1108,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       try {
         put(await cap.move(id, adapter.serialize(anchor), adapter.location?.(anchor), ...(from === undefined ? [] : [{ from }])));
       } catch (error) {
-        failed(error);
+        failed(error, started);
         // Coda Artifacts: the editor may be on another file by now; the old one's list is not its own.
         const listed = from === undefined ? null : await cap.list().catch(() => null);
         if (listed && started === generation) keep(listed);
@@ -1137,7 +1143,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           if (split) notify(split);
           else if (result.sent > 0) notify(handedNotice(result.threads.find((t) => t.id === result.handed[0]?.thread)));
         } catch (error) {
-          notify(notHandedNotice(error));
+          if (started === generation) notify(notHandedNotice(error));
         }
         return;
       }

@@ -1,8 +1,8 @@
-// 页内换文件（plugin/view/host/reload.mjs 的 switcher）和「上次打开」的先后（inTurn）：点了就有反应；有没保存的改动先存，存不下停在原地说清楚；
+// 页内换文件（plugin/view/host/reload.mjs 的 switcher）和「上次打开」的先后（pageOrder）：点了就有反应；有没保存的改动先存，存不下停在原地说清楚；
 // 换到另一个文件时先问打得开、再看有没有没存下的；打不开留在原来的文件；回首页不问后台；连点几次以最后一次为准；慢了写明等了几秒、过了上限记一份诊断。时间用假时钟。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { inTurn, pageOrder, SLOW_MS, STUCK_REPORT_MS, switcher } from '../plugin/view/host/reload.mjs';
+import { pageOrder, SLOW_MS, STUCK_REPORT_MS, switcher } from '../plugin/view/host/reload.mjs';
 
 /** 假时钟：tick(ms) 依次放到点的计时器。 */
 function clock() {
@@ -370,32 +370,6 @@ test('随机顺序：只换到最后一次点的、打得开才换、不换两�
     }
   }
   assert.ok(dropped > 0);
-});
-
-test('「上次打开」的记和清：按先后发；前一个没回答过了上限就不再等；失败不挡后面的', async () => {
-  const time = clock();
-  const send = inTurn({ limit: 3000, ...time });
-  const sent = [];
-  const gates = [];
-  const request = (name) => () => (sent.push(name), new Promise((ok, fail) => gates.push({ ok, fail })));
-  const first = send(request('记 A'));
-  const second = send(request('记 B'));
-  const third = send(request('清'));
-  await turn();
-  assert.deepEqual(sent, ['记 A']);
-  gates[0].fail(new Error('连不上'));
-  await assert.rejects(first);
-  await turn();
-  assert.deepEqual(sent, ['记 A', '记 B'], '前一个失败了照样发下一个');
-  time.tick(2999);
-  await turn();
-  assert.deepEqual(sent, ['记 A', '记 B']);
-  time.tick(1);
-  await turn();
-  assert.deepEqual(sent, ['记 A', '记 B', '清'], '过了上限不再等');
-  gates[1].ok('b');
-  gates[2].ok('c');
-  assert.deepEqual([await second, await third], ['b', 'c']);
 });
 
 test('「上次打开」的先后：同一页严格递增，钟往回拨也不倒退；电脑睡过一觉，照墙上的钟走', (t) => {

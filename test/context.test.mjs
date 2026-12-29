@@ -137,6 +137,15 @@ test('context 和页内换文件共用离开检查，等待中的目标以后到
   assert.equal(views[0].signal.aborted, true);
 });
 
+test('换过去是为了去掉哪一份，带到挂的那一次；退回来的也带着，别的几次没有', () => {
+  const views = [];
+  bindContexts({ session: 'A', args: { path: 'a.md' } }, (view) => views.push(view));
+  views.at(-1).go({ path: 'b.md', id: 'b', closes: 'a', fallback: { path: 'a.md', id: 'a' } });
+  views.at(-1).go({ home: true, closes: 'b' });
+  views.at(-1).go({ path: 'c.md' });
+  assert.deepEqual(views.map(({ closes }) => closes), [undefined, 'a', 'b', undefined]);
+});
+
 test('第二次打开目标失败，回到原文件并保留失败原因', async (t) => {
   const { chooseFile } = await import('../plugin/view/host/entry.mjs');
   const hint = {};
@@ -146,7 +155,7 @@ test('第二次打开目标失败，回到原文件并保留失败原因', async
   const opened = [];
   let notice;
   const result = await chooseFile({
-    session: 'A', path: 'next.md', switched: true, fallback: 'old.md',
+    session: 'A', path: 'next.md', switched: true, fallback: { path: 'old.md' },
     fallbackNotice: (message) => { notice = message; },
     async open(path) {
       opened.push(path);
@@ -159,8 +168,8 @@ test('第二次打开目标失败，回到原文件并保留失败原因', async
   assert.equal(notice, '没能换到 next.md：连接断了');
 });
 
-/** 一页视图：`views` 是挂过的几次，`send` 是宿主发来的 context。`leave: 'ask'` 时离开要等 `accept`。 */
-function page(first, { ask = false } = {}) {
+/** 一页视图：`views` 是挂过的几次，`send` 是宿主发来的 context。`ask`：离开要等 `accept`；`asking`：还没问完自己是谁，这一次开哪一份没定（问完了照 boot.mjs 登记 onAsked）。 */
+function page(first, { ask = false, asking = false } = {}) {
   const views = [];
   let receive, waiting;
   const mounted = (view) => {
@@ -169,6 +178,7 @@ function page(first, { ask = false } = {}) {
       waiting = target;
       if (target && !ask) view.go(target);
     });
+    if (!asking) view.onAsked(() => {});
   };
   // 和客户端给的一样：顶上只有会话和参数，编号在 context 里；旧的两样都没有编号。
   const { opening, ...top } = { session: 'A', ...first };
@@ -216,7 +226,7 @@ test('人回了首页、换了别的文件，再点一次回到这一份；不�
 test('页面里换走又换回这一份的，再点一次不重新挂；首页里别的文件没打开成，旧宿主重发也不动', () => {
   const { views, send, now } = page(at('/repo/a.md', 1));
   now().at('a.md');
-  now().go({ path: 'b.md', fallback: 'a.md' });
+  now().go({ path: 'b.md', fallback: { path: 'a.md' } });
   now().at(null);
   now().at('a.md');
   send(at('/repo/a.md', 2));
@@ -346,4 +356,52 @@ test('页面里自己换走又换回来的：画面上是哪一份认模块的�
   // 画面上是另一份时点它：照常换过去，带着那一行。
   send(lined('/repo/b.md', 3, 5));
   assert.deepEqual([views.length, now().path, now().line], [4, '/repo/b.md', 5]);
+});
+
+test('页面是重来的，开的是上次停着的那一份：宿主重发不动它；人再点宿主那一份，换过去；点的就是眼前这份，不动但记下是哪一次', () => {
+  for (const back of ['c.md', null]) { // null：上次停在首页
+    const { views, send, now, tried } = page(at('/repo/a.md', 5));
+    assert.deepEqual([now().opening, now().asked], [5, '/repo/a.md']);
+    now().instead();
+    const heard = [];
+    now().onAsked((one) => heard.push(one));
+    if (back) now().at(back, `/repo/${back}`);
+    send(at('/repo/a.md', 5));
+    assert.equal(views.length, 1, '重发的不动');
+    if (back) {
+      send(at(`/repo/${back}`, 6));
+      assert.deepEqual([views.length, heard], [1, [{ opening: 6, asked: `/repo/${back}` }]]);
+    }
+    send(at('/repo/a.md', 7));
+    assert.deepEqual([tried().length, now().path, now().opening], [2, '/repo/a.md', 7], '人点了宿主那一份');
+  }
+});
+
+test('还没问完自己是谁，人又点了带来的那一份：当成新的一次重新挂，行号照新的；重发的、没带文件的不动；问完了照旧不重新挂', () => {
+  const { views, send, now } = page(lined('/repo/a.md', 5, 3), { asking: true });
+  send(lined('/repo/a.md', 5, 3));
+  assert.equal(views.length, 1, '同一次点开又发一遍');
+  send(lined('/repo/a.md', 6, 9));
+  assert.deepEqual([views.length, now().path, now().line, now().opening, views[0].signal.aborted], [2, '/repo/a.md', 9, 6, true]);
+  views[0].instead(); // 作废的那一次晚到的回答：不算
+  views[0].onAsked(() => assert.fail('作废了'));
+  send(at('/repo/a.md', 7));
+  assert.deepEqual([views.length, now().line], [3, undefined], '还没定，再点还是新的一次');
+  const heard = [];
+  now().onAsked((one) => heard.push(one));
+  send(lined('/repo/a.md', 8, 12));
+  assert.deepEqual([views.length, heard, jumps(now())], [3, [{ opening: 8, asked: '/repo/a.md' }], [12]]);
+
+  const bare = page({ opening: 1 }, { asking: true });
+  bare.send({ opening: 2 });
+  assert.equal(bare.views.length, 1, '没带文件的，等着回上次那一份');
+});
+
+test('页面里换文件、回首页，记的还是宿主最后那一次打开', () => {
+  const { now } = page(at('/repo/a.md', 5));
+  now().at('a.md');
+  now().go({ path: 'b.md' });
+  assert.deepEqual([now().path, now().opening, now().asked], ['b.md', 5, '/repo/a.md']);
+  now().go({ home: true });
+  assert.deepEqual([now().home, now().opening, now().asked], [true, 5, '/repo/a.md']);
 });

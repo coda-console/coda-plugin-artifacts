@@ -338,6 +338,11 @@ test('调整面板那一句也照这一次的结果', () => {
   const asked = (agent) => wishOf([{ id: 't', status: 'open', wants: 'panel', messages: [], agent }], null);
   assert.deepEqual(asked({ status: 'delivered', how: 'start' }), { thread: 't', state: 'sent', started: true });
   assert.deepEqual(asked({ status: 'delivered', how: 'tell' }), { thread: 't', state: 'sent' });
+  // 没交成的照批注底下那一行说；别的页面、换走以前正在交的写正在发。
+  const last = (delivery) => wishOf([{ id: 't', status: 'open', wants: 'panel', messages: [] }], null, delivery);
+  assert.deepEqual(last({}), { thread: 't', state: 'unsent' });
+  assert.deepEqual(last({ t: { ok: false, text: '没听到回音，先记下了' } }), { thread: 't', state: 'unsent', why: '没听到回音，先记下了' });
+  assert.deepEqual(last({ t: { ok: true, handing: true, text: '正在交给它…' } }), { thread: 't', state: 'sending' });
 });
 
 test('等着的时候写「正在交给它…」，不带按钮，只有正在交的那一条这样；有了下场照实写', async (t) => {

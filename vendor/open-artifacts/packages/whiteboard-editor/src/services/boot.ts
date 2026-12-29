@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：不再启动整板导出（只能经 OA 外壳发起，已裁掉）和 OA 的基准测试钩子（bench）；启动和运行期间均可同步停止服务。画面只在打开那一下摆（opening-view.ts），之后不再自动铺满。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：不再启动整板导出（只能经 OA 外壳发起，已裁掉）和 OA 的基准测试钩子（bench）；启动和运行期间均可同步停止服务。画面只在打开那一下摆（opening-view.ts），之后不再自动铺满；宿主记着上次停在哪的，摆回那里（stay.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Boot: connects the session, follows the color scheme, restores this tab's
  * camera, connects the Shell and the agent, starts live sync, collaboration,
@@ -25,10 +25,11 @@ import { installZoomTool } from './zoom-tool.ts';
 import { startFollowAgent } from './follow-agent.ts';
 import { installPenClicks } from './pen-clicks.ts';
 import { installRegions } from './regions.ts';
-import { restoreOwnView, startOpeningView } from './opening-view.ts';
+import { restoreOwnView } from './opening-view.ts';
 import { startSession, stopSession } from './session.ts';
 import { setShellReport, startShell } from './shell.ts';
 import { boardScope } from './storage-scope.ts';
+import { lookAgain, startFirstView } from './stay.ts';
 import { startSync } from './sync.ts';
 import { installTextEditHost } from './text-host.ts';
 import { startTextMetrics } from './text-metrics.ts';
@@ -109,12 +110,19 @@ function startServices(stops: Array<() => void>, cameraKey: string, ownView: boo
   stops.push(startShell());
   stops.push(watchAgent());
   stops.push(startSync({ announce }));
-  if (!ownView) stops.push(startOpeningView(cameraKey));
+  const { stop, old } = startFirstView(cameraKey, ownView);
+  stops.push(stop);
   stops.push(startElementDeepLinks());
   stops.push(startCollab());
   stops.push(startDrawingLooks());
   stops.push(startDrawingLayers());
   stops.push(startVersionHistory());
+  if (old !== undefined) {
+    stops.push(onceRevealed(() => {
+      void lookAgain(old);
+      return () => {};
+    }));
+  }
   stops.push(installKeyboard());
   stops.push(installZoomTool());
   stops.push(installPenClicks());

@@ -38,6 +38,8 @@ export interface OldView {
   showing(): boolean;
   /** 露着的是旧文的第几行到第几行；还没读出来是 `null`。 */
   lines(): { from: number; to: number } | null;
+  /** 画着的那一份和它的滚动框；还没读出来是 `null`。 */
+  drawn(): Drawn | null;
 }
 
 export interface OldViewOptions {
@@ -56,7 +58,7 @@ export interface OldViewOptions {
 }
 
 /** 一份字和它画在哪。 */
-interface Drawn { sheet: Sheet; text: string }
+export interface Drawn { sheet: Sheet; text: string }
 
 /** 滚动框里看得见的那一截从哪里起：正文顶上留的白之下。 */
 function sight({ scroller }: Sheet): { top: number; bottom: number } {
@@ -292,5 +294,6 @@ export function createOldView({ page, tools, openLink, dir, starts, now, onPick 
       const { top, bottom } = sight(open.sheet);
       return open.sheet.lines(top, bottom);
     },
+    drawn: () => (open === null || open.text === null ? null : { sheet: open.sheet, text: open.text }),
   };
 }

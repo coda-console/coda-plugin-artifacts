@@ -103,7 +103,7 @@ export function offerPanels({ scope, host, panels, capability, comments, shelf, 
           host.onChange(listener),
           watch(listener),
           comments.store.subscribe((state, before) => {
-            if (state.threads !== before.threads || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) listener();
+            if (state.threads !== before.threads || state.delivery !== before.delivery || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) listener();
           }),
         ];
         return () => {
@@ -118,6 +118,7 @@ export function offerPanels({ scope, host, panels, capability, comments, shelf, 
       },
       proposal: proposalOf,
       threads,
+      delivery: () => comments.store.getState().delivery,
       canEdit: () => true,
       canComment: () => comments.canComment(),
       version: () => host.version(),

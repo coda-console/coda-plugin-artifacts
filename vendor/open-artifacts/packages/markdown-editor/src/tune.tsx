@@ -111,7 +111,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
         const stops = [
           host.onChange(watcher),
           comments.store.subscribe((state, before) => {
-            if (state.threads !== before.threads || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) watcher();
+            if (state.threads !== before.threads || state.delivery !== before.delivery || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) watcher();
           }),
         ];
         return () => {
@@ -131,6 +131,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       },
       proposal: proposalOf,
       threads,
+      delivery: () => comments.store.getState().delivery,
       canEdit: () => true,
       canComment: () => comments.canComment(),
       version: () => host.version(),

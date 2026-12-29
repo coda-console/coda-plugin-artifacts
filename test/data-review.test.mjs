@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { connectHistory } from '../plugin/view/host/capabilities/history.mjs';
 import { connectProposals } from '../plugin/view/host/capabilities/proposals.mjs';
-import { inTurn, reloader } from '../plugin/view/host/reload.mjs';
+import { reloader } from '../plugin/view/host/reload.mjs';
 import { REDO_WORDS } from '../plugin/lib/proposal/shelf.mjs';
 import { editorSource } from './support/editor.mjs';
 
@@ -70,22 +70,6 @@ test('重新打开失败后重试，核对新打的字', () => {
   shown.again();
   assert.equal(jumps, 1);
   assert.ok(ask.choices.some((x) => x.id === 'wait'));
-});
-
-test('上次打开的计时从请求发出开始', async () => {
-  const timers = [];
-  const send = inTurn({ setTimer: (run) => timers.push(run), clearTimer: () => {} });
-  let finish;
-  const order = [];
-  send(() => new Promise((resolve) => { finish = resolve; order.push('记 A'); }));
-  send(() => order.push('清'));
-  send(() => order.push('记 B'));
-  await tick();
-  assert.equal(timers.length, 1);
-  timers[0]();
-  await tick();
-  finish();
-  assert.deepEqual(order, ['记 A', '清', '记 B']);
 });
 
 test('上一次重做投递给别的助手，不算这次送达', async (t) => {

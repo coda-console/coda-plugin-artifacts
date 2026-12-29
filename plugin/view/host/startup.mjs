@@ -7,7 +7,7 @@
 // - 步骤被拒（如打开失败）照常抛给调用方：首页写明原因、可以换一个再试，不算启动停下。
 // - 首页选定了文件（chosen）：首页那几步（ENTRY_STEPS）还没回答的就不再等——计时作废、不告警，记为「不再等」，迟到的回答也不交给首页
 //   （回答一个永远不落定的 Promise）。启动完成（done）后，任何步骤都不再触发 onSlow。
-// - 记下上次打开（remember）用 track：只记录、不挡打开、不提示；过了上限就当它落定了（「换一个文件」等它落定再清上次打开，不会一直等）。
+// - 记下上次打开（remember）用 track：只记录、不挡打开、不提示；过了上限就当它落定了。
 // - 不属于启动的请求（外壳取会话列表）用 deadline() 限时：过了上限以失败落定，请求本身不中止。
 // 不碰页面，单元测试直接用（test/startup.test.mjs）。
 
@@ -18,7 +18,6 @@ export const STEPS = {
   list: '列出文件',
   create: '新建文件',
   sample: '新建示例白板',
-  forget: '清掉上次打开',
   open: '打开文件',
   snapshot: '取快照', // 经请求取 /snapshot（capabilities/db.mjs）；事件流不在启动链上
   remember: '记下上次打开',
@@ -39,12 +38,12 @@ import { said } from './errors.mjs';
 import { asError } from './report-words.mjs';
 
 export const LIMITS_MS = {
-  last: 10_000, list: 10_000, create: 10_000, sample: 10_000, forget: 10_000, open: 10_000, snapshot: 10_000, remember: 10_000,
+  last: 10_000, list: 10_000, create: 10_000, sample: 10_000, open: 10_000, snapshot: 10_000, remember: 10_000,
   workers: 15_000, 'editor-load': 30_000, editor: 30_000, sessions: 10_000, probes: 20_000,
 };
 
 /** 首页阶段的步骤：选定文件后还没回答的就不再等。 */
-const ENTRY_STEPS = new Set(['list', 'create', 'sample', 'forget']);
+const ENTRY_STEPS = new Set(['list', 'create', 'sample']);
 const DROPPED = '已选定文件，不再等';
 
 const never = () => new Promise(() => {});

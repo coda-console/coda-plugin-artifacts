@@ -3733,16 +3733,22 @@
       "seq": 4
     },
     {
+      "type": "queue",
+      "rev": 2,
+      "epoch": "<EPOCH>",
+      "seq": 5
+    },
+    {
       "type": "deliveries",
       "rev": 461,
       "epoch": "<EPOCH>",
-      "seq": 5
+      "seq": 6
     },
     {
       "type": "saved",
       "hash": "5cfbf5e777ef7b04fc6d3d6dcd429899822e9ce9dca8a3271b40b73f03dae8e5",
       "epoch": "<EPOCH>",
-      "seq": 6
+      "seq": 7
     },
     {
       "type": "change",
@@ -3766,7 +3772,7 @@
       },
       "version": 3,
       "epoch": "<EPOCH>",
-      "seq": 7
+      "seq": 8
     },
     {
       "type": "change",
@@ -3801,7 +3807,7 @@
       },
       "version": 4,
       "epoch": "<EPOCH>",
-      "seq": 8
+      "seq": 9
     },
     {
       "type": "conflict",
@@ -3828,13 +3834,13 @@
         "text": "外部的"
       },
       "epoch": "<EPOCH>",
-      "seq": 9
+      "seq": 10
     },
     {
       "type": "saved",
       "hash": "636180bdda8fe53f0cf7d18c188eacc493828d3c3ab3887df07277bdb0f1f63a",
       "epoch": "<EPOCH>",
-      "seq": 10
+      "seq": 11
     }
   ],
   "deliveries.resendable": {
@@ -3925,7 +3931,7 @@
     },
     "firstEvent": {
       "type": "ping",
-      "at": 10
+      "at": 11
     },
     "events": [
       {
@@ -3935,16 +3941,22 @@
         "seq": 4
       },
       {
+        "type": "queue",
+        "rev": 2,
+        "epoch": "<EPOCH>",
+        "seq": 5
+      },
+      {
         "type": "deliveries",
         "rev": 461,
         "epoch": "<EPOCH>",
-        "seq": 5
+        "seq": 6
       },
       {
         "type": "saved",
         "hash": "5cfbf5e777ef7b04fc6d3d6dcd429899822e9ce9dca8a3271b40b73f03dae8e5",
         "epoch": "<EPOCH>",
-        "seq": 6
+        "seq": 7
       },
       {
         "type": "change",
@@ -3968,7 +3980,7 @@
         },
         "version": 3,
         "epoch": "<EPOCH>",
-        "seq": 7
+        "seq": 8
       },
       {
         "type": "change",
@@ -4003,7 +4015,7 @@
         },
         "version": 4,
         "epoch": "<EPOCH>",
-        "seq": 8
+        "seq": 9
       },
       {
         "type": "conflict",
@@ -4030,13 +4042,13 @@
           "text": "外部的"
         },
         "epoch": "<EPOCH>",
-        "seq": 9
+        "seq": 10
       },
       {
         "type": "saved",
         "hash": "636180bdda8fe53f0cf7d18c188eacc493828d3c3ab3887df07277bdb0f1f63a",
         "epoch": "<EPOCH>",
-        "seq": 10
+        "seq": 11
       }
     ]
   },
@@ -4048,13 +4060,13 @@
     },
     "firstEvent": {
       "type": "ping",
-      "at": 10
+      "at": 11
     },
     "events": [
       {
         "type": "reset",
         "epoch": "<EPOCH>",
-        "seq": 10
+        "seq": 11
       }
     ]
   },

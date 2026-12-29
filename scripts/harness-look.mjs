@@ -63,6 +63,7 @@ export function boardPages(h) {
     return settled();
   };
   const go = async (path) => {
+    h.hostArgs.set(h.SESSION, { path });
     const event = { codaView: 'event', name: 'context', value: { session: h.SESSION, args: { path } } };
     await cdp.send('Runtime.evaluate', { expression: `document.getElementById('view').contentWindow.postMessage(${JSON.stringify(event)}, '*')` }, page);
     return opened(path);

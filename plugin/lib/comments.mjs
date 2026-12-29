@@ -28,7 +28,7 @@ import { append as appendLines, readTail } from './jsonl.mjs';
 import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, markRead, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
-import { chatWords, endedNote, roundNote, withNote } from './plugin-note.mjs';
+import { chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
@@ -968,7 +968,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
    * 没送到的那一封什么都不落账，它那几条队列原样。送到了而账写不成的也原样：再点认得出是同一封信，只补记、不重送。整批只是把几份结果合起来答，一组都没记上才抛错。
    * 回答：legacy 是线程；queue 是 { letter, items（记上的条目编号，按信里的顺序）, skipped（线程在投递期间被删、信里写的那一轮被撤回）, rev, queue（这几次改动里最后那一次之后的） }，
    * 不止一封时另带 letters（记上的每封 { letter, to, items }）；有没送到的带 undelivered，送到了但账没写成的带 unrecorded（都是 [{ thread, item, message }]；undelivered 里没听到回音的
-   * 那几条另带 noEcho: true）。一组都没记上而原因不是一样的，抛的错上带这两份。
+   * 那几条另带 noEcho: true）。一组都没记上而原因不是一样的，或有送到了没记上的，抛的错上带这两份。
    */
   async function handOut(id, options) {
     const born = (steps += 1); // 要在头一个 await 之前取：认的是点的那一刻，不是读完盘的那一刻
@@ -980,6 +980,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     } finally {
       signal.stop?.();
       inFlight.delete(held);
+      // 不在交了（queue 的 handing）：账可能一样没动过，没有别的事件说这件事。
+      if (held.size > 0) load(id).then(({ rev }) => buffer.publish(id, { type: 'queue', rev })).catch(() => {});
     }
   }
   // ---- 一封信的几样 ----
@@ -1362,9 +1364,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const failures = { ...(missed.length ? { undelivered: failedLines(missed, 'missed') } : {}), ...(unrecorded.length ? { unrecorded: failedLines(unrecorded, 'unrecorded') } : {}) };
     if (booked.length === 0) {
       const error = unrecorded[0]?.unrecorded ?? missed[0].missed;
-      // 几组都没成、又不是一回事的：一句话说不全，每条各是哪一样跟着错一起给。
+      // 几组都没成、又不是一回事的，一句话说不全；送到了、账没写成的，不能当没送到说：每条各是哪一样跟着错一起给。
       const kinds = new Set([...missed.map((one) => one.missed.noEcho === true), ...unrecorded.map(() => 'unrecorded')]);
-      throw kinds.size > 1 ? new BufferError(error.code ?? 'internal', error.message, failures) : error;
+      throw kinds.size > 1 || unrecorded.length > 0 ? new BufferError(error.code ?? 'internal', error.message, failures) : error;
     }
     if (legacy) return booked[0];
     const { rev, queue } = booked.reduce((latest, one) => (one.rev > latest.rev ? one : latest));
@@ -1452,11 +1454,11 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       if (last?.how !== 'start') return value;
       const item = itemId(value.id, one.round);
       if (one.end) return withNote(value, endedNote(item, one.end.state === STATES.withdrawn), last.at);
-      // 账上那封后来说一定没收、底删了：真到的是给它的另一封，用那封的。
+      // 账上那封后来说一定没收、底删了：真到的是给它的另一封；不止一封时说不准是哪封，只给几封里都有的。
       const holds = (card) => card.threads.find((each) => each.thread === value.id && each.round === one.round);
       const cards = [...(await letters.list(id)).values()].filter((card) => holds(card) && (card.letter === last.letter || card.to === session));
-      const card = cards.find((each) => each.letter === last.letter) ?? cards.at(-1);
-      return withNote(value, card && holds(card).note, last.at);
+      const card = cards.find((each) => each.letter === last.letter);
+      return withNote(value, sharedNote((card ? [card] : cards).map((each) => holds(each).note)), last.at);
     },
     /**
      * 会话 `session` 读了这一条（`round`：给的是条目编号时的轮次；只给线程编号是 null，算现在这一轮）：收过这一轮信的，头一次读的时刻记在账上（items.mjs 的 markRead）。
@@ -1608,6 +1610,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     /**
      * 待交队列和每个线程所在的位置：{ rev, queue（queueView）, threads: { <线程>: { state, queued, position, writer, round, last } } }。
      * state 是 closed、delivered、processing、queued、draft、idle 之一（items.mjs 的 threadStage）；round 是没结束的一轮、last 是最近一轮（{ item, state }，没有为 null）。
+     * `handing`：最后那一句正在一封信里往外送、还没有下场（哪一页点的都算）：别的页面、换走又换回来的，据此写正在交。
      * 和 items 一样在队列任务里读账和版本事实：回答是某个真实时刻的状态。
      */
     queue: (id) =>
@@ -1620,7 +1623,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
           queue: queueView(live, ledger.writers),
           threads: Object.fromEntries(ledger.threads.map((one) => {
             const at = live.findIndex((entry) => entry.thread === one.id);
-            return [one.id, { ...threadStage(one, recordsOf(ledger.rounds ?? {}, one.id, facts), at >= 0), position: at >= 0 ? at + 1 : null, writer: ledger.writers?.[one.id] ?? null }];
+            const stage = threadStage(one, recordsOf(ledger.rounds ?? {}, one.id, facts), at >= 0);
+            const going = ['draft', 'queued', 'delivered'].includes(stage.state) && [...inFlight].some((held) => held.has(one.messages.at(-1)?.id));
+            return [one.id, { ...stage, ...(going ? { handing: true } : {}), position: at >= 0 ? at + 1 : null, writer: ledger.writers?.[one.id] ?? null }];
           })),
         });
       }),
@@ -1717,6 +1722,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
      * 每个线程最近一次投递和最近一次「问 agent」（只看 deliveries.jsonl 的最近 RECENT_DELIVERIES 行）：{ threads: { 线程 → 记录 }, ask: 记录 | null }。
      * 记录不带请求原文；Ask 的记录存了请求的另带 resendable: true（按它的 id 重发）。没交成的批注带 `owed`：还开着，而且真有一句人的话没交出去；
      * 那句删了、线程关了或没了都是 false，这一行就不用再管。没有新话、把交过的又交一次没成的不带：没交成照说，可也不盖过「在做」。
+     * 说不准的这一次以后，先前给过的会话自己认下了同样的话，也是这一种。
      */
     async deliveries(id, { thread, to, messageId } = {}) {
       const latest = { threads: {}, ask: null };
@@ -1729,8 +1735,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
           again[said ? 'add' : 'delete'](entry.thread);
         }
       }
+      const loose = await hanging(id);
       // 叫了、还没有下场模块就停了的：没有那一行，照存着的信说「说不准」。
-      if (messageId === undefined) for (const { card, unsure } of await hanging(id)) {
+      if (messageId === undefined) for (const { card, unsure } of loose) {
         if (card.moved) continue; // 改交了，看改过的那封
         for (const { thread: one } of unsure) {
           if (latest.threads[one] && latest.threads[one].at >= card.at) continue;
@@ -1744,7 +1751,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         const one = threads.find((candidate) => candidate.id === thread);
         const open = one?.status === 'open';
         const left = open && notHanded(one, rounds?.[thread] ?? [], reached?.[thread]).length > 0;
-        if (left || !open || !again.has(thread)) latest.threads[thread] = { ...entry, owed: left };
+        // 没有欠着的话，可这一行说的那封还说不准、话也没变：先前给过的会话自己认下了。和又交一次没成一样办。
+        const unsure = loose.some(({ card, unsure: list }) => card.letter === entry.letter && card.to === entry.to && list.some((each) => each.thread === thread && unchanged(one, each, card.at)));
+        if (left || !open || !(again.has(thread) || unsure)) latest.threads[thread] = { ...entry, owed: left };
       }
       return latest;
     },

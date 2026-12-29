@@ -138,6 +138,7 @@ const gamePort = await listen(game);
 const loaded = new Map(); // 视图自己的文件：路径 → 字节数
 const read = async (req) => Buffer.concat(await Array.fromAsync(req));
 let view = null;
+let opening = 1; // 人第几次点开的；没变就是同一次打开的重来
 let kept = null; // 视图最后存的那一格（window.coda.setState），换一页再给它
 /** 视图请 Coda 开的浮窗：最近一次的（{ view, args, presentation }）；`refuse`：客户端开不出来。`down`：模块不应声。`fast`：浮窗里长的等待快这么多倍。`homes`：浮窗说要走的话，一条一条；`hold`：这句话先扣着；`away`：回说参数页没开着。 */
 const floats = { target: null, refuse: false, down: false, fast: 1, said: new Set(), homes: [], hold: null, away: false };
@@ -193,7 +194,7 @@ const server = createServer(async (req, res) => {
     loaded.set(file, body.length);
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
     if (file === FLOAT_ENTRY) return res.end(entryHtml(body, { origin: ORIGIN, session: null, platform: IOS ? 'ios' : 'mac', args: floats.target.args, view: 'float', float: true, limits: true, state: kept }).replace('<body>', () => `<body>${FASTER()}`));
-    res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: { path: FILE }, limits: true, state: kept }) : body);
+    res.end(file === ENTRY ? entryHtml(body, { origin: ORIGIN, session: SESSION, platform: IOS ? 'ios' : 'mac', args: { path: FILE }, limits: true, state: kept }).replace('opening:1', `opening:${opening}`) : body);
   } catch (error) {
     if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
     if (error.name !== 'AbortError') console.error('测试台服务出错：', error);
@@ -922,6 +923,7 @@ step('links-other', '批注里指着另一份参数文件的一个参数：换�
   await click('[data-comment-card] a[data-link]', '那一份');
   await until('换过去了，选中的是那边的重力', async () => (await rows()).map(([name]) => name).join() === 'speed,gravity' && JSON.stringify(await rowsWith('tn-picked')) === '["gravity"]');
   assert.deepEqual(await each('[data-toast]'), []);
+  opening += 1; // 人又点开了原来那一份：不加就是重来，停在那边
   await visit();
   await liveIs('on');
   await allResolved();

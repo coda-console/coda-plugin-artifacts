@@ -36,6 +36,7 @@ const PATHS = {
   unlock: '<rect x="3.5" y="7" width="9" height="6.5" rx="1.3"/><path d="M5.5 7V5a2.5 2.5 0 014.8-1"/>',
   // 外框自己用的。
   chev: '<path d="M5.6 7l2.4 2.4L10.4 7"/>',
+  check: '<path d="M3 8.4l3.2 3.2L13 4.8"/>',
   close: '<path d="M3.8 3.8l8.4 8.4M12.2 3.8l-8.4 8.4"/>',
   plus: '<path d="M8 2.8v10.4M2.8 8h10.4"/>',
   eye: '<path d="M1.7 8s2.3-4.3 6.3-4.3S14.3 8 14.3 8s-2.3 4.3-6.3 4.3S1.7 8 1.7 8z"/><circle cx="8" cy="8" r="1.9"/>',

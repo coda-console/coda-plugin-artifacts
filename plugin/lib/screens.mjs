@@ -1,0 +1,128 @@
+// 一个会话在这里开着几个画面，每个画面开着哪几份、眼前是哪一份（「上次打开」）。只管怎么认、怎么记；读写和路由在 boards.mjs（/enter、/keep，旧页面的 /last、/remember、/forget）。
+//
+// 一个画面：{ page, by, n, on, opening, asked, files: [{ id, path, checkout, place?, at, spot? }], current, at }
+// - page：画面编号。页面被宿主丢掉、重来以后还是它。by：现在哪一页拿着它（每一页载入时随机取的），n：那一页报到第几次。
+// - on：在哪种设备上（宿主说的 mac、ios）。opening、asked：那一页听的是哪一次打开：宿主给的编号，和它带的文件。两样都是这一页说的，没有为 null。
+// - files：照打开的先后；at 是最后一次到眼前。spot：停在哪、怎么看（编辑器说的，这里不认识）。current：眼前那一份的编号，在首页为 null。
+//
+// 一页重来时怎么认出自己（宿主不给标签编号）：一种设备上的那个标签就是一个画面。依次找：
+//   1. 这一页自己刚领过的（回答没听到，又来问）；
+//   2. 它那一格里记着的编号，而且打开的编号和文件都没变；
+//   3. 打开的编号和文件都一样的；
+//   4. 这种设备上最近用过的那个。
+// 找到的当场归它，不查原来那一页还在不在：停在首页的页面不连模块，查不准。原来那一页要是还在，下次来报时听到 taken，带着自己的名单另领一个。
+// 早就不在了的那一页，路上晚到的一报也只是听到 taken（没有人听），所以不会凭空多出一个画面。
+// 打开的编号和文件都和记着的一样，就是重来（again），听记着的；不一样是人刚点的，听这一次带的文件。
+// 从「打开…」进来的编号总是 0：分不出是人关掉再开，还是被系统收掉，都当重来，回到原来那一份。
+// 宿主按标签分格以后（alone），只认那一格里的编号，不找别的，也不抄名单；没带文件的就停在首页。
+// 都没有：头一次在这种设备上开，抄一份各个画面合起来的名单当自己的，之后各管各的。
+//
+// 旧版插件的页面当一个画面（编号 old，不知道在哪种设备上），一份文件里没有 views 的也是它：旧版写的。
+import { randomBytes } from 'node:crypto';
+import { BufferError } from './errors.mjs';
+import { fileIdOf } from './files.mjs';
+
+/** 最多几个画面、每个画面最多几份；这么久没动静的清掉。 */
+export const MOST = 12;
+export const KEEP_MS = 30 * 24 * 3600_000;
+const OLD = 'old';
+const SPOT = 4096; // 停在哪，JSON 最多这么长；更长的不记
+const AHEAD = 5000;
+const HOLDER = /^[a-z0-9]{1,32}$/;
+
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isOpening = (value) => Number.isSafeInteger(value) && value >= 0;
+const placed = ({ id, path, checkout, place }) => ({ id, path, checkout, ...(place ? { place } : {}) });
+const fileOk = (one) => isObject(one) && [one.id, one.path, one.checkout].every((value) => typeof value === 'string') && Number.isFinite(one.at);
+const viewOk = (one) => isObject(one) && typeof one.page === 'string' && Array.isArray(one.files) && one.files.every(fileOk) && Number.isFinite(one.at);
+
+/** 存着的那一份里有哪几个画面。旧版写的只有一份文件。 */
+export function viewsOf(saved) {
+  if (Array.isArray(saved?.views)) return saved.views.filter(viewOk);
+  if (typeof saved?.path !== 'string' || typeof saved.checkout !== 'string') return [];
+  const at = Date.parse(saved.at) || 0;
+  const id = fileIdOf(saved.checkout, saved.path, saved.place);
+  return [{ page: OLD, by: null, n: 0, on: null, opening: null, asked: null, files: [{ ...placed({ ...saved, id }), at }], current: id, at }];
+}
+
+/** 几个画面合起来的名单：同一份只列一次，近的在前。 */
+export function together(views) {
+  const last = new Map();
+  for (const one of views.flatMap((view) => view.files)) if (!last.has(one.id) || last.get(one.id).at < one.at) last.set(one.id, one);
+  return [...last.values()].sort((a, b) => b.at - a.at).slice(0, MOST);
+}
+
+/** 多了的先去掉最久没到眼前的，眼前那一份总留着。 */
+const fewer = (files, current) => {
+  const out = new Set(files.filter((one) => one.id !== current).sort((a, b) => a.at - b.at).slice(0, Math.max(0, files.length - MOST)));
+  return files.filter((one) => !out.has(one));
+};
+/** 放进 `view`（同编号的换掉），清掉太久、太多的。 */
+const put = (views, view, now) => [view, ...views.filter((one) => one.page !== view.page && now - one.at < KEEP_MS).sort((a, b) => b.at - a.at)].slice(0, MOST);
+
+const newPage = () => randomBytes(8).toString('hex');
+
+/** 请求里说的「我是谁」。 */
+export function whoOf({ page, by, on, opening, asked, alone }) {
+  if (typeof by !== 'string' || !HOLDER.test(by)) throw new BufferError('invalid', 'by 应为小写字母或数字');
+  return {
+    page: typeof page === 'string' ? page : null,
+    by,
+    on: typeof on === 'string' && /^[a-z]{1,16}$/.test(on) ? on : 'other',
+    opening: isOpening(opening) ? opening : null,
+    asked: typeof asked === 'string' && asked !== '' ? asked : null,
+    alone: alone === true,
+  };
+}
+
+/** 一页来问自己是哪个画面。回答 { views, view, again }：`again` 是重来，该听记着的。 */
+export function enter(views, who, now) {
+  const { by, on, opening, asked, alone } = who;
+  const match = (one) => (one.on === null ? asked === null : one.opening === opening && one.asked === asked);
+  const slot = views.find((one) => who.page !== null && one.page === who.page);
+  const here = views.filter((one) => one.on === on || one.on === null).sort((a, b) => b.at - a.at);
+  const found = views.find((one) => one.by === by)
+    ?? (slot && (alone || match(slot)) ? slot : undefined)
+    ?? (alone ? undefined : (opening ? here.find((one) => one.on !== null && match(one)) : undefined) ?? here[0]);
+  if (!found) {
+    const view = { page: newPage(), by, n: 0, on, opening: null, asked: null, files: alone ? [] : together(views), current: null, at: now };
+    return { views: put(views, view, now), view, again: false };
+  }
+  const view = { ...found, page: found.page === OLD ? newPage() : found.page, by, on, n: found.by === by ? found.n : 0, at: now };
+  // 没有打开编号的旧客户端：带着文件的分不出是不是人刚点的，听它带的。
+  const again = match(found) && (opening !== null || asked === null) && !(alone && asked === null);
+  return { views: put(views.filter((one) => one !== found), view, now), view, again };
+}
+
+/**
+ * 一页报自己现在的样子，整份：`body` 是 { n, files: [{ id, at, spot? }], current }；`metaOf(id)`：没见过的编号是哪一份（{ path, checkout, place? }，可以是 Promise），不认得回答 null；它抛错这一报就不成，什么都不动。
+ * 回答 { views, view }；这个画面归了别的页是 { taken: true }，它晚到的旧的一报是 { late: true }。没给编号的，是听到 taken 以后来另领的。
+ */
+export async function keep(views, who, body, now, metaOf) {
+  if (!Number.isSafeInteger(body.n) || body.n < 1 || !Array.isArray(body.files)) throw new BufferError('invalid', '要给出 n 和 files');
+  const mine = views.find((one) => one.by === who.by);
+  if (!mine && who.page !== null && views.some((one) => one.page === who.page)) return { taken: true };
+  if (mine && body.n <= mine.n) return { late: true };
+  const known = new Map(views.flatMap((one) => one.files).map((one) => [one.id, one]));
+  const files = new Map();
+  for (const one of body.files) {
+    if (!isObject(one) || typeof one.id !== 'string') throw new BufferError('invalid', 'files 里的每一份要有编号');
+    const meta = known.get(one.id) ?? await metaOf(one.id);
+    if (!meta) continue;
+    const spot = isObject(one.spot) && JSON.stringify(one.spot).length <= SPOT ? { spot: one.spot } : {};
+    files.set(one.id, { ...placed({ ...meta, id: one.id }), at: Number.isFinite(one.at) ? Math.min(one.at, now + AHEAD) : now, ...spot });
+  }
+  const current = files.has(body.current) ? body.current : null;
+  const { by, on, opening, asked } = who;
+  const view = { page: mine?.page ?? newPage(), by, n: body.n, on, opening, asked, files: fewer([...files.values()], current), current, at: now };
+  return { views: put(views, view, now), view };
+}
+
+/** 旧版插件的页面开了 `meta` 那一份；回了首页是 null。 */
+export function old(views, meta, now) {
+  const was = views.find((one) => one.page === OLD);
+  if (!meta && !was) return views;
+  const files = (was?.files ?? []).filter((one) => one.id !== meta?.id);
+  const next = meta ? [...files, { ...placed(meta), at: now }] : files;
+  return put(views, { page: OLD, by: null, n: 0, on: null, opening: null, asked: null, files: fewer(next, meta?.id ?? null), current: meta?.id ?? null, at: now }, now);
+}

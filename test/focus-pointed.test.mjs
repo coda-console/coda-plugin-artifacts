@@ -33,7 +33,7 @@ class Element {
 }
 
 /** 一块 800×600 的内容，助手指着 `spots` 几处；`at[n]` 是第 n 处的位置，没有就是认不出。 */
-function page(t, at, { paint } = {}) {
+function page(t, at, { paint, brought } = {}) {
   const listeners = {};
   const frames = [];
   const was = {};
@@ -54,14 +54,15 @@ function page(t, at, { paint } = {}) {
   let point = { id: 'p1', say: '是这个吗', from: null, spots: at.map((_, n) => ({ anchor: `#${n}`, label: '', location: {} })) };
   let told = () => {};
   const cleared = [];
-  const focus = { point: () => point, onChange: (run) => ((told = run), () => {}), clear: (id) => (cleared.push(id), (point = null), told()) };
-  const pointed = createPointed(focus, { frame: () => surface, layer: () => ({ near: surface, edge: surface }), box: (_, n) => at[n], go() {}, hidden: () => false, ...(paint ? { paint } : {}) });
+  const went = [];
+  const focus = { point: () => point, onChange: (run) => ((told = run), () => {}), clear: (id) => (cleared.push(id), (point = null), told()), ...(brought ? { brought } : {}) };
+  const pointed = createPointed(focus, { frame: () => surface, layer: () => ({ near: surface, edge: surface }), box: (_, n) => at[n], go: (_, n) => went.push(n), hidden: () => false, ...(paint ? { paint } : {}) });
   t.after(() => {
     pointed.stop();
     for (const [name, one] of Object.entries(was)) globalThis[name] = one;
   });
   return {
-    pointed, cleared, surface,
+    pointed, cleared, surface, went,
     move: () => {
       pointed.moved();
       for (const run of frames.splice(0)) run();
@@ -158,4 +159,36 @@ test('在内容自己的滚动框里滚出去的：框压在画面里也不当�
   one.move();
   one.tap(120, 120);
   assert.deepEqual(one.cleared, ['p1']);
+});
+
+test('人看见点、为它换过来的：头一次认出来时看不见就带过去，只带一次；露着的、别的时候指的都不挪', (t) => {
+  const due = (id) => {
+    let one = id;
+    return (now) => now === one && ((one = null), true);
+  };
+  const far = { ...BOX, y: 5000 };
+  const at = [null, far];
+  const one = page(t, at, { brought: due('p1') });
+  assert.deepEqual(one.went, [1]);
+  one.move();
+  one.replace('p2');
+  one.move();
+  assert.deepEqual(one.went, [1]);
+});
+
+for (const [name, first, then, want] of [
+  ['正文晚到的等认出来再带', [null], { ...BOX, y: 5000 }, [0]],
+  ['本来就露着的不挪', [BOX], BOX, []],
+]) test(`为它换过来的：${name}`, (t) => {
+  const one = page(t, first, { brought: ((left) => () => left-- > 0)(1) });
+  first[0] = then;
+  one.move();
+  one.move();
+  assert.deepEqual(one.went, want);
+});
+
+test('不是为它换过来的：在屏外也不挪画面', (t) => {
+  const one = page(t, [{ ...BOX, y: 5000 }], { brought: () => false });
+  one.move();
+  assert.deepEqual(one.went, []);
 });
