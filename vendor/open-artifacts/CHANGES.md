@@ -64,6 +64,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `image-editor/src/camera.ts` | `stays()`、`put()`：停在哪说的是内容那一块正中对着画布上的哪一点，和浮着的东西压住多少无关；停回去以后外框再摆、窗口再变都照它重摆，人动了画面才放开。 |
 | `image-editor/src/{focus,main,old-version}.ts` | 停在哪交给宿主记着（`focus.watch` 的第二个函数），再打开时用 `focus.stayed()`；旧版本先读出来再算到了，读不出来就留在现在。 |
+| `image-editor/src/{focus,main,stage}.ts` | 图还没画出来（画布大小先知道，像素后到）、指着的那一层还没画出来时照实报：助手指着的那一处不算人看过了，画出来再报一次。 |
 | `image-editor/src/desk.ts` | 撤销还在路上就按重做、重做还在路上就按撤销，都接着交，不再丢掉那一下。 |
 | `image-editor/src/layers.ts` | `turned()`：人关掉了、打开了「图层」那一块，跟着停在哪一起记，再打开照上次。 |
 | `image-editor/src/{stage,pieces,thumbs,fonts}.ts` | 停下时画布缩成零、像素当场放手、加的字体拿掉。 |

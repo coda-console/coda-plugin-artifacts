@@ -940,6 +940,7 @@ for (const kind of Object.keys(KINDS)) {
   const other = kind === '文档' ? KINDS.白板.file : KINDS.文档.file;
   step(`小点：助手指着眼前的${kind}，那一处还没取到人就换走了：名单里亮着，换回来看得到；画出来了再换走，不亮`, async (rig, phone) => {
     await files(rig);
+    if (kind === '图片') await one.edit(rig); // 指的是一层：先有这一层
     const a = await rig.open(one.file, { phone });
     await at(a, one.file);
     a.go(other);
@@ -969,6 +970,79 @@ for (const kind of Object.keys(KINDS)) {
     assert.deepEqual(await a.errors(), []);
   });
 }
+
+step('小点：图片换过来了，像素还没到就又走了，不算看过；助手来指也知道图还没画出来；画出来了才灭', async (rig, phone) => {
+  await files(rig);
+  await KINDS.图片.edit(rig);
+  const [PIC, DOC] = [KINDS.图片.file, KINDS.文档.file];
+  const a = await rig.open(PIC, { phone });
+  await at(a, PIC);
+  a.go(DOC);
+  await at(a, DOC);
+  await sleep(800);
+  const point = (say = '看这里') => rig.artifact('point', { file: PIC, at: 'photo', say }); // 照片多大先知道：没画出来也圈得出框
+  assert.equal((await point()).shown, false);
+  await until('名字旁亮点', () => nameDot(a));
+  const { hold, open } = held({ test: (route) => /^files\/[^/]+\/(?:pieces|made|tile|pixels)/.test(route) });
+  a.hold = hold;
+  await layer(a);
+  await a.click(`${LAYER} [data-id="opened"][data-path="${PIC}"]:not([aria-current])`);
+  const painted = () => a.ev(`${DESK}?.stage?.painted?.() ?? null`);
+  await until('图层到了，像素没到', async () => (await painted()) === false && await a.ev(`${DESK}.docs().has('layers/title')`));
+  await sleep(1500);
+  assert.equal(await painted(), false);
+  await a.shot(`小点-没画出来-${phone ? 'ios' : 'mac'}`);
+  const told = await point();
+  assert.deepEqual([told.shown, /图还没画出来/.test(told.message)], [false, true], JSON.stringify(told));
+  await until('取到了指的那一处', () => lit(a));
+  await sleep(800);
+  await layer(a);
+  await a.click(`${LAYER} [data-id="opened"][data-path="${DOC}"]:not([aria-current])`);
+  await at(a, DOC);
+  await sleep(800);
+  assert.ok(await nameDot(a), '没画出来就走了，点还在');
+  a.hold = null;
+  open();
+  await turn(a, PIC);
+  await until('亮着、看得见', () => lit(a), 15_000);
+  await until('点灭了', async () => !await nameDot(a));
+  assert.equal((await point('再看这里')).shown, true);
+  await turn(a, DOC);
+  await sleep(600);
+  assert.ok(!await nameDot(a), '看过的不再亮');
+  assert.deepEqual(await a.errors(), []);
+});
+
+step('小点：图片上刚加的字，像素还没到，助手就指着它，人走了：不算看过；换回来看得到才灭', async (rig, phone) => {
+  await files(rig);
+  const [PIC, DOC] = [KINDS.图片.file, KINDS.文档.file];
+  const a = await rig.open(PIC, { phone });
+  await at(a, PIC);
+  a.go(DOC);
+  await at(a, DOC);
+  await turn(a, PIC);
+  await sleep(800);
+  const { hold, open } = held({ test: (route) => /^files\/[^/]+\/made/.test(route) });
+  a.hold = hold;
+  await KINDS.图片.edit(rig);
+  await until('那一层到了', () => a.ev(`${DESK}.docs().has('layers/title')`));
+  await rig.artifact('point', { file: PIC, at: SPOT.图片, say: '看这里' });
+  await sleep(1200);
+  assert.deepEqual([await a.ev(`${DESK}.stage.painted()`), await lit(a)], [true, false], '照片画着，字圈不出来');
+  await turn(a, DOC);
+  await until('名字旁亮点', () => nameDot(a));
+  await sleep(800);
+  assert.ok(await nameDot(a), '没圈出来就走了，点还在');
+  a.hold = null;
+  open();
+  await turn(a, PIC);
+  await until('亮着、看得见', () => lit(a), 15_000);
+  await until('点灭了', async () => !await nameDot(a));
+  await turn(a, DOC);
+  await sleep(600);
+  assert.ok(!await nameDot(a), '看过的不再亮');
+  assert.deepEqual(await a.errors(), []);
+});
 
 step('问自己：一直没有回答，带着文件的到点就开它，只开一次；放行以后名单并进来，眼前不动', async (rig, phone) => {
   await files(rig);
