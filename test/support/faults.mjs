@@ -32,8 +32,11 @@ export function failAppend(path, type) {
 /** 写进 `path` 的真落盘失败（追加本身照常成）。 */
 export const failSync = (path) => patch('open', (file, flags) => file === path && flags === 'r+', 'EIO');
 
-/** 读 `path` 失败（默认是打开的文件太多）。 */
-export const failRead = (path, code = 'EMFILE') => patch('readFile', (file) => file === path, code);
+/** 读 `path` 失败（默认是打开的文件太多）；`nth`：只有第几次读失败（从 1 数），不给就次次失败。 */
+export const failRead = (path, code = 'EMFILE', nth) => {
+  let seen = 0;
+  return patch('readFile', (file) => file === path && ((seen += 1) === nth || nth === undefined), code);
+};
 
 /** 列 `path` 这个目录失败。 */
 export const failReaddir = (path, code = 'EMFILE') => patch('readdir', (dir) => dir === path, code);

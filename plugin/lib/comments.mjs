@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { setImmediate as breathe, setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { askLines, askedOf, onlyLooks } from './asks.mjs';
-import { blobStore } from './blobs.mjs';
+import { blobStore, isUnread } from './blobs.mjs';
 import { BufferError, reasonOf } from './errors.mjs';
 import { MAX_LOOK } from './html/look.mjs';
 import { fileDir, nameOf, reaches, readMeta, rootsOf, sha256, writeAtomic } from './files.mjs';
@@ -30,7 +30,7 @@ import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRou
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
 import { chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
-import { LEVELS, aboutPlaces, allPlaces, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, withPlaces } from './places.mjs';
+import { LEVELS, aboutPlaces, allPlaces, checkPlaced, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, withPlaces } from './places.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
@@ -586,19 +586,29 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     }
   }
 
-  /** 交来的第二处到最后一处（places.mjs 的 checkPlaces），每处各查：{ places }，没给是 {}。 */
-  async function placesIn(id, value) {
+  /** 交来的第二处到最后一处（places.mjs 的 checkPlaces），每处各查：{ places }，没给是 {}。给了的，头一处 `head` 也照它们的规矩查。 */
+  async function placesIn(id, value, head) {
     if (value === undefined) return {};
-    const checked = checkPlaces(value, formatOf((await readMeta(state, id)).path), location);
+    const format = formatOf((await readMeta(state, id)).path);
+    const checked = checkPlaces(value, format, location);
+    checkPlaced(format, head);
     for (const one of checked.places) await checkCommentPlace(id, one);
     return checked;
   }
 
+  // 要的正文读不出来怎么办，由叫的一方说（stepped、textsOf 的 `unread`）：平时跟着走，跳过那一份，指着它的不动，别的照走；
+  // 补账（repay）要每一份都真读到，才说得出「补齐了」：真没了、坏了的再等也没有，照样跳过；别的是这一次没读成，抛出去，整趟不算。
+  const passOver = () => {};
+  const mustRead = (error) => {
+    if (error.code !== 'bad_file' || isUnread(error)) throw error;
+  };
+
   /**
    * 走过一次改动之后的线程（`changes`：[{ path, before, after, s?, actor? }]）；没有要挪的回答原来那个数组。
    * `told`：有字变了、没了、回来了的，要告诉页面；只是前面多了几行、整段平移的不算，除非这句话不止一份（`live`：改动刚发生，才查）。已经关掉的也跟：打开时照锚找。
+   * `unread(error)`：有一份正文读不出来时叫；它不抛就跳过。
    */
-  async function stepped(id, format, threads, changes, live = false) {
+  async function stepped(id, format, threads, changes, { live = false, unread = passOver } = {}) {
     const paths = new Set(threads.filter((one) => moves(format, one)).flatMap((one) => pathsOf(format, one)));
     // 一次改动里同一个文档可能写了几回：从头一回的改前到最后一回的改后，写的人说的换了哪几处就对不上了。
     const net = new Map();
@@ -608,8 +618,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const known = [];
     for (const one of net.values()) {
       try {
-        known.push({ ...one, before: await store.resolve(one.before).catch(() => null), after: await store.resolve(one.after) });
+        known.push({ ...one, before: await store.resolve(one.before).catch((error) => (unread(error), null)), after: await store.resolve(one.after) });
       } catch (error) {
+        unread(error);
         console.warn(`批注跳过一处读不出来的改动（${id} ${one.path}）：${error.message}`);
       }
     }
@@ -638,7 +649,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
 
   /** `book` 里的位置走过一版（`version` 为 null：没产生版本、记录读不了，不知道是第几版，账上的版本不动）。`live` 见 {@link stepped}。 */
   async function walk(id, format, book, { version, changes, live }) {
-    const { threads, told } = await stepped(id, format, book.threads, changes, live);
+    const { threads, told } = await stepped(id, format, book.threads, changes, { live });
     if (version !== null) book.followed = version;
     book.threads = threads;
     if (told) Object.assign(book, { rev: book.rev + 1, unsaved: true });
@@ -646,19 +657,22 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
 
   /**
    * 照版本记录取文件第 `v` 版里 `path` 的内容：往后头一次改它之前的样子，没再改过就是那以前最后一次改完的样子，记录里没有它才看现在的（刚从外面改了、版本还没记上时，
-   * 现在的已经是下一版的了）。读不出来是 undefined，指着它的都不动。
+   * 现在的已经是下一版的了）。读不出来先叫 `unread(error)`，它不抛就是 undefined，指着它的都不动。
    */
-  function textsOf(id, versions) {
+  function textsOf(id, versions, unread = passOver) {
     const store = blobStore(state, id);
     const texts = new Map();
     const read = async (path, at) => {
       const own = versions.flatMap(({ v, entries }) => entries.filter((one) => one.path === path).map((one) => ({ v, ...one })));
       const [later, last] = [own.find((one) => one.v > at), own.findLast((one) => one.v <= at)];
-      return later || last ? store.resolve(later ? later.before : last.after) : (await snapshotOf(id)).documents.get(path);
+      if (later || last) return store.resolve(later ? later.before : last.after);
+      // 现在的内容读不出来，不论因为什么，都不是「那一版的正文没了」。
+      const { documents } = await snapshotOf(id).catch((error) => Promise.reject(new BufferError('unavailable', `现在的内容读不出来：${reasonOf(error, `补批注的位置（${id}）`)}`)));
+      return documents.get(path);
     };
     return (path, at) => {
       const key = `${at} ${path}`;
-      if (!texts.has(key)) texts.set(key, read(path, at).catch(() => undefined));
+      if (!texts.has(key)) texts.set(key, read(path, at).catch((error) => void unread(error)));
       return texts.get(key);
     };
   }
@@ -688,7 +702,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
   /**
    * 后几处还欠着的（places.mjs 的 placedAt：旧版本用过一阵，只挪了头一处），补到账照着的那一版。
    * 先在它们照的那一版里对一遍，再照记录一版一版走过来，和一直是新版本走的一样；没记照的是第几版、记的不像话、那几版的记录没有了，就在账照着的那一版里重新认，认不准的原样留着。
-   * 补不了（记录读不了）还欠着，头一处照走，下次改动来了再补。`book` 停在第几版不动。
+   * 补不了（记录、要的哪一份正文一时读不了）整趟不算，还欠着，头一处照走，下次改动来了、下次载入再补。`book` 停在第几版不动。
    */
   async function repay(id, book) {
     if (!book.threads.some(owes)) return;
@@ -701,7 +715,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       // 一直没有会挪的，账不记照的是第几版：照最新的算。
       const until = book.followed ?? history.head;
       const known = (at) => Number.isInteger(at) && at >= 0 && (at === until || (at < until && versions[0]?.v <= at + 1));
-      const textAt = textsOf(id, versions);
+      const textAt = textsOf(id, versions, mustRead);
       let list = [];
       for (const thread of book.threads.filter(owes)) {
         const from = known(thread.placedAt) ? thread.placedAt : until;
@@ -711,7 +725,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       for (const { v, entries } of versions) {
         const due = v > until ? [] : list.filter((one) => one.from < v);
         if (due.length === 0) continue;
-        const went = await stepped(id, format, due, entries);
+        const went = await stepped(id, format, due, entries, { unread: mustRead });
         const next = new Map(due.map((one, n) => [one, went.threads[n]]));
         list = list.map((one) => next.get(one) ?? one);
         told += went.told ? 1 : 0;
@@ -1607,7 +1621,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         const detail = field(input.detail, 'detail', true);
         const asks = await wordsOf(id, input.asks);
         await checkCommentPlace(id, input.location);
-        const more = await placesIn(id, input.places);
+        const more = await placesIn(id, input.places, input.location);
         const settle = (place) => landed(id, place).catch((error) => {
           console.warn(`新批注的位置没有照刚才的改动挪（${id}）：${error.message}`);
           return place;
@@ -1703,6 +1717,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         if (!Number.isInteger(nth) || nth < 0 || nth >= all.length) throw invalid(`这条批注说着 ${all.length} 处，没有第 ${nth} 处`);
         if (was !== undefined && !isDeepStrictEqual(all[nth], was)) throw new BufferError('conflict', '这条批注的位置在别处改过了，没有挪动');
         if (nth === 0) {
+          if (one.places && place !== undefined) checkPlaced(await formatIn(id), place);
           one.anchor = field(anchor, 'anchor');
           if (place !== undefined) one.location = location(place);
         } else {
@@ -2016,7 +2031,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     agentCreate(id, { anchor, label, location: place, places, text: body }, { attach } = {}) {
       return changeWithPanel(id, attach, async (threads, rounds, book, hang) => {
         await checkCommentPlace(id, place);
-        const more = await placesIn(id, places);
+        const more = await placesIn(id, places, place);
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
         const created = {
           id: newId('t'),
@@ -2051,7 +2066,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
           anchor: field(anchor, 'anchor'),
           label: field(label, 'label'),
           location: location(place),
-          ...await placesIn(id, places),
+          ...await placesIn(id, places, place),
           status: 'open',
           agent: { status: 'replied' },
           mark: { ...mark, ...(about === undefined ? {} : { item: about }) },

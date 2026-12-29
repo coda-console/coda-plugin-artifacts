@@ -8,7 +8,7 @@
 // - 内存里的样子（compact）：版本记录读出来后，大字符串换成 BlobRef（只认哈希；旧格式的行另带原文，不进比较）。
 //   列表、比较、算差异都在这种样子上做，不用读 blob；同样的内容哈希相同，比较结果和比原文一样。
 // - 要真正的内容时（读一版、恢复）用 resolve 解开：读 blob、核对哈希。blob 不在或内容对不上就抛 bad_file，写明是哪个 blob；
-//   只有用到它的那一版读不了，别的版本和列表照常。解开过的内容留在内存里，条数和总字节都有上限（单个就超过字节上限的不留）。
+//   只有用到它的那一版读不了，别的版本和列表照常。文件在、这一次没读成的（没权限、打开的文件太多）也是 bad_file，要分开的问 isUnread。解开过的内容留在内存里，条数和总字节都有上限（单个就超过字节上限的不留）。
 // - 不回收：不再被任何行、快照引用的 blob 留在盘上。
 // - 差异：文本格式给了 diffText 时，改过的大字符串不存全文，存它和改之前那一份的差异 blobs/<sha256>.delta
 //   （{ base: <改之前的 sha256>, depth, weight, splices }）。名字里的哈希永远是还原出来的全文的哈希，引用（$blob）和全文存的一样，
@@ -73,6 +73,9 @@ export function applySplices(base, splices) {
   }
   return out + base.slice(at);
 }
+
+/** resolve 抛的这个错，是不是读盘出了错、只是这一次没读成；不是的就是真没了、坏了，再读也一样。 */
+export const isUnread = (error) => error?.unread === true;
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof BlobRef);
 // 不是合法 UTF-16 的（含孤立代理码元）不进 blob：存成 UTF-8 文件会变样，留在行里由 JSON 转义原样保存。
@@ -156,7 +159,7 @@ export function blobStore(state, id, { durable = false } = {}) {
 
   const absent = (error) => (error.code === 'ENOENT' ? null : Promise.reject(error));
   const sizeOf = async (path) => (await stat(path).catch(absent))?.size ?? null;
-  const broken = (hash, why) => new BufferError('bad_file', `版本记录引用的大字段 blobs/${hash} ${why}`);
+  const broken = (hash, why, extra) => new BufferError('bad_file', `版本记录引用的大字段 blobs/${hash} ${why}`, extra);
 
   // 一份差异文件；不在回答 null，读不了、读不懂抛错。
   async function readDelta(hash) {
@@ -231,7 +234,7 @@ export function blobStore(state, id, { durable = false } = {}) {
         delta = await readDelta(at);
         if (delta) steps.push(await readSplices(delta.splices));
       } catch (error) {
-        throw broken(hash, `${through()}读不了：${error.message}`);
+        throw broken(hash, `${through()}读不了：${error.message}`, /^E[A-Z0-9]+$/.test(error.code ?? '') ? { unread: true } : {}); // 系统报的错；不在的（ENOENT）到不了这里
       }
       if (delta === null) throw broken(hash, `${through()}不在了`);
       if (seen.has(at)) throw broken(hash, '的差异链成了环');
