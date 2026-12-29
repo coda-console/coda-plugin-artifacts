@@ -364,33 +364,13 @@ export const unsent = createUnsent();
 /** 白板编辑器听它：页面要走了，马上把攒着的交出来（vendor/…/whiteboard-editor/src/services/sync.ts）。 */
 export const LEAVING = 'openartifacts:leaving';
 
-/** 图片编辑器听它：藏起来了、又露出来了。现在藏着没有写在 `<html data-ca-away>` 上，后挂上的也看得到。 */
-const AWAY = 'openartifacts:away';
-
-/**
- * 接上页面要走、要藏的几种信号。只接一次。
- * - 要走：关页面、换掉页面（pagehide），宿主停下、页面被收起来（客户端的 visibility 事件）：交出攒着的、存底。
- * - 藏着：客户端说的、页面自己知道的（visibilitychange），有一样就算；两样都说露着才算露着。
- */
+/** 接上页面要走的几种信号：关页面、换掉页面（pagehide），宿主停下、页面被收起来（客户端的 visibility 事件）。只接一次。 */
 export function watchLeaving(coda, page = window, own = unsent) {
-  const { document } = page;
-  let told = false; // 客户端说藏起来了
-  let away = false;
-  const look = () => {
-    if (away === (told || document?.visibilityState === 'hidden')) return;
-    away = !away;
-    document?.documentElement.toggleAttribute('data-ca-away', away);
-    page.dispatchEvent(new Event(AWAY));
-  };
   own.onLeave(() => page.dispatchEvent(new Event(LEAVING)));
   page.addEventListener('pagehide', () => own.leave());
   coda?.on?.('visibility', (visible) => {
-    told = visible === false || visible?.visible === false;
-    if (told) own.leave();
-    look();
+    if (visible === false || visible?.visible === false) own.leave();
   });
-  document?.addEventListener('visibilitychange', look);
-  look();
 }
 
 // ---- 补交时共用的 ----

@@ -10,6 +10,7 @@ import { connectFocus, fitted, PRESS_MS, REST_MS } from '../plugin/view/host/cap
 import { baselineEnv } from './support/baseline.mjs';
 import { FILE } from './support/env.mjs';
 import { failRead } from './support/faults.mjs';
+import { hide } from './support/hide.mjs';
 import { request, sleep, waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
@@ -46,13 +47,14 @@ async function page(t, env, { view = 'v-page', session = 's1', old = false, limi
   globalThis.fetch = fetch;
   const listeners = {};
   const document = {
-    visibilityState: 'visible', focused: true,
+    focused: true,
     hasFocus: () => document.focused,
     addEventListener: (type, listener) => (listeners[type] = listener),
     defaultView: { addEventListener: (type, listener) => (listeners[type] = listener) },
   };
+  const { shown, turns } = hide();
   const recipients = { get: () => ({ options: [{ id: 's1', label: '本会话' }, { id: 's2', label: '写周报' }] }) };
-  const focus = connectFocus({ id: env.id, view, session, recipients, page: document, coda: undefined, limit, ...(opened ? { opened } : {}), ...(alone ? { alone } : {}), ...(brought ? { brought } : {}) });
+  const focus = connectFocus({ id: env.id, view, session, recipients, page: document, shown, limit, ...(opened ? { opened } : {}), ...(alone ? { alone } : {}), ...(brought ? { brought } : {}) });
   const halt = new AbortController();
   const db = await connectDb({ id: env.id, session, view, signal: halt.signal, report: focus.take });
   const close = () => {
@@ -65,7 +67,7 @@ async function page(t, env, { view = 'v-page', session = 's1', old = false, limi
   });
   await waitFor(() => db.sync.connected);
   return Object.assign(one, {
-    focus, db, calls, document, close,
+    focus, db, calls, document, turns, close,
     fire: (type) => listeners[type]?.(),
     reports: () => calls.filter(({ method, path }) => method === 'POST' && path.endsWith('/focus')).map(({ body }) => body),
     down() {
@@ -86,11 +88,10 @@ function stays(t, stayed) {
   globalThis.fetch = async () => new Response(JSON.stringify({ error: { code: 'not_found', message: '没有' } }), { status: 404 });
   t.after(() => { globalThis.fetch = real; });
   const kept = [];
-  const listeners = {};
-  const page = { visibilityState: 'visible', hasFocus: () => true, addEventListener: (type, listener) => (listeners[type] = listener) };
-  const focus = connectFocus({ id: 'f', view: 'v-1', session: 's1', page, coda: undefined, stayed: () => stayed, keepStay: (one) => kept.push(one) });
+  const { shown, turns } = hide();
+  const focus = connectFocus({ id: 'f', view: 'v-1', session: 's1', page: { hasFocus: () => true }, shown, stayed: () => stayed, keepStay: (one) => kept.push(one) });
   t.after(() => focus.close());
-  return { focus, kept, hide: () => { page.visibilityState = 'hidden'; listeners.visibilitychange(); } };
+  return { focus, kept, hide: () => turns('hidden') };
 }
 
 test('停在哪：停手才交出去，说不出的留着上次的，没变不交；藏起来、换走的那一下当场再记一次', async (t) => {
@@ -161,11 +162,10 @@ test('页面没有焦点时的「没选」不算：问到的还是刚才选的�
   sight.moved();
   await sleep(500);
   assert.deepEqual((await open(env))[0].selected.ids, ['e4']);
-  one.document.visibilityState = 'hidden';
-  one.fire('visibilitychange');
+  one.turns('hidden');
   await waitFor(async () => (await open(env))[0].away === true);
   assert.deepEqual((await open(env))[0].selected.ids, ['e4'], '藏起来了也还是它');
-  one.document.visibilityState = 'visible';
+  one.turns('visible');
   one.document.focused = true;
   one.fire('focus');
   await waitFor(async () => (await open(env))[0].selected === undefined);
@@ -607,15 +607,13 @@ test('看过了只认编辑器说的「画上了」，而且那时页面露着�
 
   pointed('四');
   const hidden = await got('v-4', '四');
-  hidden.document.visibilityState = 'hidden';
+  hidden.turns('hidden');
   hidden.focus.capability.drew(hidden.focus.capability.point().id);
   await sleep(REST);
   assert.deepEqual([dotted(), saws(hidden).at(-1)], [true, null], '画的时候人看不见');
-  hidden.document.visibilityState = 'visible';
-  hidden.fire('visibilitychange');
+  hidden.turns('visible');
   await waitFor(() => !dotted());
-  hidden.document.visibilityState = 'hidden';
-  hidden.fire('visibilitychange');
+  hidden.turns('hidden');
   await waitFor(() => hidden.reports().at(-1).visible === false);
   assert.equal(hidden.reports().at(-1).saw, hidden.focus.capability.point().id, '看过了再藏起来，还算');
 });
@@ -706,7 +704,7 @@ test('换了纪元重报、没成再报，都等停手', async (t) => {
     t.mock.timers.tick(ms);
     await new Promise((done) => setImmediate(done));
   };
-  const focus = connectFocus({ id: 'doc', view: 'v1', session: 's1', page: { visibilityState: 'visible', hasFocus: () => true }, coda: undefined });
+  const focus = connectFocus({ id: 'doc', view: 'v1', session: 's1', page: { hasFocus: () => true } });
   t.after(() => focus.close());
   let picked = 'e1';
   const sight = focus.capability.watch(() => ({ at: 1, seeing: null, selected: { ids: [picked] } }));
@@ -742,7 +740,7 @@ test('指着的：换了纪元重取；收掉了、模块还没听到时取回�
     return Promise.resolve(clears.length === 1 ? new Response('{}', { status: 502 }) : Response.json({ rev: 1 }));
   });
   const settle = () => new Promise((done) => setTimeout(done, 5));
-  const { capability, take, close } = connectFocus({ id: 'doc', view: 'v1', session: 's1', page: { visibilityState: 'visible', hasFocus: () => true }, coda: undefined });
+  const { capability, take, close } = connectFocus({ id: 'doc', view: 'v1', session: 's1', page: { hasFocus: () => true } });
   t.after(close);
   take({ type: 'snapshot', epoch: 'a' });
   await settle();
@@ -933,8 +931,7 @@ test('开着时人又点了这一份：带他去还没看过的那一处，手�
   one.focus.capability.watch(() => ({ seeing: SEEING, selected: null }));
   await one.focus.pulled();
   const show = (yes) => {
-    one.document.visibilityState = yes ? 'visible' : 'hidden';
-    one.fire('visibilitychange');
+    one.turns(yes ? 'visible' : 'hidden');
   };
   const at = () => one.focus.capability.point();
   const gets = () => one.calls.filter(({ method, path }) => method === 'GET' && path.includes('/focus')).length;

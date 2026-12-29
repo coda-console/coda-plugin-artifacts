@@ -22,6 +22,7 @@ import { installRuntime } from './runtime.mjs';
 import { createScreen } from './screen.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
+import { createShown } from './shown.mjs';
 import { installShims, installWorkers } from './shims.mjs';
 import { deadline, startup } from './startup.mjs';
 import { createStrays } from './strays.mjs';
@@ -63,10 +64,11 @@ const template = document.body.cloneNode(true);
 const { one, apart } = pageKind(window.coda); // 单份页，还是一页里换着看几份：只在这里判，别处不再自己认
 const alone = one ? { on: window.coda?.platform, touched: window.coda?.platform === 'ios' ? createTouched() : null } : null;
 const screen = createScreen({ cell: unsent.page, on: window.coda?.platform, order: pageOrder(), alone: one, apart });
-const opened = createOpened({ screen, alone });
+watchLeaving(window.coda); // 排在下一行前面：客户端说藏起来了，先存底
+const visible = createShown(window.coda); // 这一页露着没有：只在这里认，别处都问它
+const opened = createOpened({ screen, alone, shown: visible });
 const late = lateNotice();
 const turn = createTurn({ one, coda: window.coda, tell: late.say, untell: late.unsay });
-watchLeaving(window.coda);
 
 // 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
 const trail = createTrail();
@@ -124,7 +126,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
       trail.clear();
       declareBack();
     }
-    shell = await boot.step('shell', () => mountShell({ trace, opened, screen, turn, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how), trail, nativeBack }));
+    shell = await boot.step('shell', () => mountShell({ trace, opened, screen, shown: visible, turn, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how), trail, nativeBack }));
     if (!current()) return;
     shown = shell;
     late.on(shell.showNotice, signal, shell.hideNotice);
@@ -166,7 +168,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
     let came = null; // 从列表上进了旧格子里留着字的一份：名字前面给一行回去
     let fileId = null;
     const strays = one ? createStrays({ session, except: () => [mine, fileId], signal }) : null;
-    const viewed = one && !clicked.asked && window.coda?.platform === 'ios' ? createViewed({ session, on: 'ios', cell: unsent.seen }) : null;
+    const viewed = one && !clicked.asked && window.coda?.platform === 'ios' ? createViewed({ session, on: 'ios', cell: unsent.seen, shown: visible }) : null;
     const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
       session, path, id: wanted, signal, last, lastId: back?.id ?? undefined, switched, opened, screen, turn, base, strays, viewed, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
@@ -196,7 +198,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
           const brought = opened.dotted(session, id) ? 'dot' : one && path === clicked.asked && (!again || rang) && !line && !place ? 'click' : null;
           connected = await boot.step('snapshot', () => connectFile({
             id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: arrived, signal: AbortSignal.any([boot.signal, signal]),
-            opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids, pointed) => opened.lit(session, ids, pointed), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought, alone,
+            opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids, pointed) => opened.lit(session, ids, pointed), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought, alone, shown: visible,
             away: (text) => late.say(`「${opened.called(id, meta.path)}」里${text}`),
             stayed: () => (arrival === undefined && brought !== 'dot' ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));

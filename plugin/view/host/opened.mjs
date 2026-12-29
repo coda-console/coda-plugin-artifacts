@@ -5,11 +5,12 @@
 // 左上那一层和首页各列几行（pointed）。名字、现在照名字打不打得开先问一声，打不开的不列。
 import { formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
+import { ALWAYS } from './shown.mjs';
 
 export const ASK_MS = 5000;
 
-/** `screen`：screen.mjs 的那一份；`alone`：一份文件一个标签的页，是 { on, touched }（同 focus.mjs 的）；`page`、`ask`、`timers`：测试给的。 */
-export function createOpened({ screen, alone = null, ask = call, page = globalThis.document, timers = globalThis }) {
+/** `screen`：screen.mjs 的那一份；`alone`：一份文件一个标签的页，是 { on, touched }（同 focus.mjs 的）；`shown`：这一页露着没有（shown.mjs）；`ask`、`timers`：测试给的。 */
+export function createOpened({ screen, alone = null, ask = call, shown = ALWAYS, timers = globalThis }) {
   const titles = new Map(); // 文件编号 → 标题
   const dots = new Map(); // 会话 → 该亮点的几份
   const away = new Set(); // 模块没说照名字开得到的（换了工作目录、文件没了、一时读不出）
@@ -105,7 +106,7 @@ export function createOpened({ screen, alone = null, ask = call, page = globalTh
       let met = false;
       const look = async () => {
         timers.clearTimeout(timer);
-        if (signal.aborted || page?.visibilityState === 'hidden') return;
+        if (signal.aborted || !shown.now()) return;
         name();
         try {
           const { beside, pointed } = await ask('files/home', { view, session, ...mine() }, { signal, limit: ASK_MS });
@@ -118,7 +119,7 @@ export function createOpened({ screen, alone = null, ask = call, page = globalTh
         timers.clearTimeout(timer);
         if (!signal.aborted) timer = timers.setTimeout(look, ASK_MS);
       };
-      page?.addEventListener?.('visibilitychange', look, { signal });
+      shown.onChange(look, signal);
       signal.addEventListener('abort', () => {
         timers.clearTimeout(timer);
         if (met) ask('files/home', { view, session, ...mine(), gone: true }, {}).catch(() => {});

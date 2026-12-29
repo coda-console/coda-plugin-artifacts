@@ -99,7 +99,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let versions: Versions | null = null;
   let tune: Tune | null = null;
   let focus: PageFocus | null = null;
-  /** 页面藏着没有，宿主说的（plugin/view/host/unsent.mjs 的 watchLeaving）。 */
+  /** 页面藏着没有，宿主说的（plugin/view/host/shown.mjs）。 */
   const away = (): boolean => document.documentElement.hasAttribute('data-ca-away');
   const pick = (id: string): void => {
     desk.hold({ picked: { id, p: null } });
