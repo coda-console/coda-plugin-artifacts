@@ -555,7 +555,7 @@ step('lost', '改了没写进去、页面就没了：再打开补上，左上说
   await until('左上说补上了', async () => (await ev(`document.querySelector('.ca-chrome .cc-tl').innerText`)).includes('刚写的补上了'));
   await until('写进文件', async () => (await onDisk()).jumpSpeed === 700);
   await wordIs('jumpSpeed', '700');
-  await until('底清了', () => !kept);
+  await until('底清了', () => !kept?.unsent?.length);
   asked();
 
   await jump(800);
@@ -569,7 +569,7 @@ step('lost', '改了没写进去、页面就没了：再打开补上，左上说
   await wordIs('jumpSpeed', '555');
   await shot('对不上的改动');
   await click('#ca-unsent [data-action="drop"]');
-  await until('收了、清了', async () => !kept && !(await ev(`Boolean(document.querySelector('#ca-unsent'))`)));
+  await until('收了、清了', async () => !kept?.unsent?.length && !(await ev(`Boolean(document.querySelector('#ca-unsent'))`)));
   assert.equal((await onDisk()).jumpSpeed, 555);
   asked();
   await writeFile(join(WORKSPACE, FILE), `${JSON.stringify(start, null, 2)}\n`);
@@ -881,7 +881,7 @@ step('say', '行上开不出批注；旧的行批注在全部批注里当作整�
   assert.deepEqual(done.location, location);
   await escape();
   await openTalk();
-  await sameComposer(ev, `参数 ${IOS ? 'iPhone' : 'Mac'} 空的`);
+  await sameComposer(ev, `参数 ${IOS ? 'iPhone' : WIDTH < 760 ? `Mac ${WIDTH}` : 'Mac'} 空的`);
   await sayWhole('整体再轻一点', '整体再轻一点');
   const made = await until('存下了', async () => (await agent('threads', { file: FILE })).threads.find((one) => JSON.stringify(one).includes('整体再轻一点')));
   assert.deepEqual((await agent('threads', { file: FILE, thread: made.id })).thread.location, {});

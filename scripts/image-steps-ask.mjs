@@ -430,7 +430,7 @@ export function askSteps(h) {
       await word('color.warm');
       const item = await send();
       await strip('交到了', 'waits', '它下一轮会读到：把暗的地方救回来，颜色偏暖。', 'withdraw');
-      assert.equal(await has(CARD), false);
+      await until('卡片收了', async () => !(await has(CARD))); // 小条随推送先出来，卡片等「发送」的回答到了才关
       const at = await steady('.ask-strip');
       assert.ok(apart(at, await box(IOS ? '.ca-chrome .cc-plus' : '.ca-chrome .cc-bar')) && at[1] > height / 2, `停在底边那条上面：${at}`);
       await shot('小条-交到了');

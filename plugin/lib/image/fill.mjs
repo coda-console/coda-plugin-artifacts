@@ -1,7 +1,7 @@
 // 写进来的一层，有几样由模块填、写了也不认：by（谁加的）、place（不给就放最上面）、of（原料多大）、about 里的 was 和 saw（圈的时候那几层在哪、什么样）。
 // 要在写入那一刻照整批写完的样子填，所以在缓冲层的队里跑（formats/image.mjs 的 normalize）；人的动作也用它。纯函数。
 import { BufferError } from '../errors.mjs';
-import { between, layersOf, matrixOf, problemOf, sawOf } from './doc.mjs';
+import { matrixOf, placesOver, problemOf, sawOf } from './doc.mjs';
 
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -25,9 +25,9 @@ function aboutOf(documents, path, area, old) {
 
 /**
  * `documents`：这一批写完、还没填的全部文档；`paths`：写到的（按先后，没给先后的依次往上放）；`before`：写之前的；`by`：谁在写，新的层记它。
- * 回答填好的 Map(路径 → 文档)，只有 `paths` 里的层。圈的那层不在、圈不了的抛 invalid。
+ * 回答填好的 Map(路径 → 文档)：`paths` 里的层，和放最上面放不下时让开的那几层（`follow: false` 时别的层不动：查锁只看这一批自己写的）。圈的那层不在、圈不了的抛 invalid。
  */
-export function filled(documents, paths, before, by) {
+export function filled(documents, paths, before, by, { follow = true } = {}) {
   const next = new Map(documents), layers = paths.filter((path) => path.startsWith('layers/') && isObject(documents.get(path)));
   for (const path of layers) {
     const was = before.get(path), it = { ...documents.get(path), by: was?.by ?? by };
@@ -36,17 +36,20 @@ export function filled(documents, paths, before, by) {
     if (was && (it.kind === 'photo' || it.place === undefined)) it.place = was.place;
     next.set(path, it);
   }
+  const written = new Set(layers);
   for (const path of layers) {
-    const it = next.get(path);
-    if (it.place !== undefined) continue;
-    const top = layersOf(new Map([...next].filter(([, data]) => data.place))).at(-1);
-    next.set(path, { ...it, place: { in: null, ord: between(top?.place.ord ?? null, null) } });
+    if (next.get(path).place !== undefined) continue;
+    for (const [one, place] of placesOver(new Map([...next].filter(([, data]) => data.place)), path.slice(7))) {
+      if (!follow && one !== path) continue;
+      next.set(one, { ...next.get(one), place });
+      written.add(one);
+    }
   }
   for (const path of layers) {
     const it = next.get(path);
     if (it.kind === 'adjust' && it.area) next.set(path, { ...it, area: { ...it.area, about: aboutOf(next, path, it.area, before.get(path)?.area) } });
   }
-  return new Map(layers.map((path) => [path, next.get(path)]));
+  return new Map([...written].map((path) => [path, next.get(path)]));
 }
 
 const WAS = [1, 0, 0, 1, 0, 0], SAW = { px: '0'.repeat(64) };

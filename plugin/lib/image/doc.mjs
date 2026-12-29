@@ -5,7 +5,7 @@
 import { BLENDS, polygon, serialOf, shelf } from './core.mjs';
 
 export const LIMITS = Object.freeze({
-  layers: 100, canvas: 1_000_000, side: 8192, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200,
+  layers: 100, canvas: 1_000_000, side: 8192, pixels: 24_000_000, textSide: 16_384, words: 500, lines: 20, points: 200, ord: 400,
 });
 const FAR = 200_000; // 坐标最远能写到哪：画外也收，但不收没边的数
 
@@ -106,7 +106,7 @@ const area = kinds('type', {
 
 const place = shape({
   in: (v) => (v === null ? undefined : '现在只收 null'),
-  ord: matching(/^\d{0,399}[1-9]$/, '应为一串数字，不超过 400 位，末一位不是 0'),
+  ord: matching(new RegExp(`^\\d{0,${LIMITS.ord - 1}}[1-9]$`), `应为一串数字，不超过 ${LIMITS.ord} 位，末一位不是 0`),
 });
 const common = {
   kind: any,
@@ -163,15 +163,19 @@ export function problemOfAll(documents) {
 export const known = (path, data) => problemOf(path, data) === undefined;
 
 // ---- 先后 ----
-/** 夹在中间的先后：只有数字，按字符串比。到头的一边给 null。两层的先后一样时夹不进去，给紧挨着上面的一个。 */
-export function between(low, high) {
-  if (low != null && high != null && low >= high) high = null;
-  let out = '';
-  for (let i = 0; ; i++) {
-    const a = Number(low?.[i] ?? 0), b = high == null ? 10 : Number(high[i] ?? 0);
-    if (b - a > 1) return out + Math.floor((a + b) / 2);
-    out += a;
-    if (a !== b) high = null;
+const END = BigInt(`1${'0'.repeat(LIMITS.ord)}`);
+const wide = (ord) => BigInt(ord.padEnd(LIMITS.ord, '0'));
+
+/**
+ * `low`、`high` 之间匀开的 `count` 个先后，从小到大，写得尽量短；到头的一边给 null。夹不出这么多个、不超过 `LIMITS.ord` 位的，回 null。
+ * 先后只有数字、末一位不是 0，按字符串比和补成一样长当整数比是一回事，所以放不放得下减一减就知道。
+ */
+export function between(low, high, count = 1) {
+  const from = low == null ? 0n : wide(low), to = high == null ? END : wide(high), n = BigInt(count);
+  if (to - from <= n) return null;
+  for (let digits = 1, unit = END / 10n; ; digits++, unit /= 10n) {
+    const a = from / unit, b = (to + unit - 1n) / unit; // 这么多位的，a 和 b 之间的都夹得进去
+    if (b - a > n) return Array.from({ length: count }, (_, i) => String(a + ((b - a) * BigInt(i + 1)) / (n + 1n)).padStart(digits, '0').replace(/0+$/, ''));
   }
 }
 
@@ -185,18 +189,21 @@ export function layersOf(documents) {
 
 /**
  * 把 `id` 那一层（还没有的也行）放到 `after` 的紧上面，不给 `after` 就是放最上面：哪几层的 place 要换成什么，Map(路径 → place)，它自己排第一。
- * 多半只有它自己。上面紧挨着的几层和 `after` 先后一样时中间没有空，它们依次往上让开，相互的先后不变。没有 `after` 那一层、放到自己上面的回 null。
+ * 夹得进去的只动它自己；夹不进去（两边先后一样、中间写不出不太长的）就让紧上面的跟着重排，一层不够再加一层；一直让到最上面还不行，是下面那层顶到头了，原图上面的整摞从头编号。
+ * 哪一种，别的层相互的先后都不变。没有 `after` 那一层、放到自己上面的回 null。
  */
 export function placesOver(documents, id, after) {
   const all = layersOf(documents).filter((layer) => layer.id !== id), at = after === undefined ? all.length - 1 : all.findIndex((layer) => layer.id === after);
   if (at < 0) return null;
-  const moving = [id];
-  let low = all[at].place.ord, k = at + 1;
-  // 原图不看先后、永远在最下面：上面那层的先后比它还小，照样夹得进去。
-  if (all[at].kind === 'photo' && all[k] && all[k].place.ord <= low) low = null;
-  while (low !== null && all[k]?.place.ord === low) moving.push(all[k++].id);
-  const high = all[k]?.place.ord ?? null;
-  return new Map(moving.map((one) => [`layers/${one}`, { in: null, ord: (low = between(low, high)) }]));
+  const above = all.slice(at + 1), low = all[at].kind === 'photo' ? null : all[at].place.ord; // 原图永远在最下面，它的先后不算数
+  const placed = (ids, ords) => new Map([[id, ords[ids.indexOf(id)]], ...ids.map((one, i) => [one, ords[i]])].map(([one, ord]) => [`layers/${one}`, { in: null, ord }]));
+  for (let k = 0; k <= above.length; k++) {
+    const ords = between(low, above[k]?.place.ord, k + 1);
+    if (ords) return placed([id, ...above.slice(0, k).map((layer) => layer.id)], ords);
+  }
+  const stack = all.filter((layer) => layer.kind !== 'photo').map((layer) => layer.id);
+  stack.splice(stack.indexOf(all[at].id) + 1, 0, id);
+  return placed(stack, between(null, null, stack.length));
 }
 
 // ---- 坐标 ----

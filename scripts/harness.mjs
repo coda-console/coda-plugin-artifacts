@@ -74,7 +74,7 @@ import { connect } from './cdp.mjs';
 import { sameComposer } from './composer-shape.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
-import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, relay, spent, spawnHere } from './harness-host.mjs';
 import { EMBED_CHECKS, embedChecks } from './harness-embed.mjs';
 import { startEmbeds } from './harness-embeds.mjs';
 import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
@@ -216,6 +216,7 @@ const coda = {
   },
   stream: async () => ({ dispose: () => {} }),
   replace: async () => {},
+  spawn: spawnHere,
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
   watch: turns.watch,
   // coda.tell 的替身：记下发给哪个会话、什么文字，回答 tellAnswer（默认送到了）。

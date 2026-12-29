@@ -130,13 +130,14 @@ export function imageFormatOn(desk, { made } = {}) {
     },
     /**
      * 写到的几层：助手的写和采纳（`place`）、查锁（`follow: false`）时填好 by、place、of、about（image/fill.mjs）；人的动作和恢复给的已经是填好的，差一样都不收。
+     * 新的层没给先后、最上面又放不下的，让开的那几层一起换（查锁时不换）。
      * 只有「底子不对」「填不了」「填完还是不对」会抛，都是 invalid。
      */
     normalize(documents, touched = [], before = new Map(), { place = false, follow = true } = {}) {
       const wrong = problemOfBase(documents);
       if (wrong) throw new BufferError('invalid', wrong === '缺画布或原图' ? '画布和原图删不掉' : wrong);
-      const next = place || !follow ? filled(documents, touched, before, 'agent') : new Map(), changes = new Map();
-      for (const path of touched) {
+      const next = place || !follow ? filled(documents, touched, before, 'agent', { follow }) : new Map(), changes = new Map();
+      for (const path of new Set([...touched, ...next.keys()])) {
         const data = next.get(path) ?? documents.get(path);
         if (data === undefined) continue; // 删掉的
         const why = problemOf(path, data);
@@ -149,6 +150,8 @@ export function imageFormatOn(desk, { made } = {}) {
     mergeIncoming: (path, current, incoming) => incoming,
     isLocked: (path, data) => data?.locked === true,
     withoutLock: ({ locked, ...rest }) => rest,
+    /** 只有先后变了的：给别的层让开，不算动了锁着的它。直接写它的另查，不放过。 */
+    followsOnly: (before, after) => isDeepStrictEqual({ ...before, place: after.place }, after),
     unlockHint: '用一次只改 locked 的写入解锁（update，patch 写 {"locked": null}，带读到的 ifMatch），下一次调用再改',
     /** 面板只调已有的层：预览那一刻没人替它填由模块填的几样，换进来的图也没法先看。 */
     refusesProposal(path, before, after) {

@@ -1,5 +1,6 @@
 // 一个会话几台设备，随机地点开、换、滚到别处、去掉、回首页、丢掉、关掉、重开 App：产品和模型走同一串动作，照同一套断言查（test/screens.test.mjs）。
-// 照今天的宿主：一台设备上一个会话只有一个标签；打开的编号每台设备自己从 1 数起，从「打开…」进来的是 0；替视图存的一格按打开时带的文件分，App 重开就空。
+// 照今天的宿主：一台设备上一个会话只有一个标签；打开的编号每台设备自己从 1 数起，从「打开…」进来的是 0；替视图存的一格按这一页载入时带的文件分，App 重开就空。
+// App 重开：iPhone 的标签没了，编号又从 1 数起；Mac 的标签还在，编号接着留下的数，先关掉过就也从 1 数起。
 import { random } from './random.mjs';
 
 export const FILES = ['a.md', 'b.md', 'c.md', 'd.md', 'e.md'];
@@ -27,7 +28,8 @@ export function model(how, { hasOpening = true } = {}) {
       const key = String(tab.args);
       const opening = hasOpening ? tab.opening : null;
       const all = [...views.values()];
-      const slot = views.get(d.slots.get(key));
+      const known = d.slots.get(key);
+      const slot = views.get(known);
       const page = { by: (holders += 1), opening, asked: tab.args, files: [], current: null };
       alive.add(page);
       const save = () => {
@@ -92,7 +94,8 @@ export function model(how, { hasOpening = true } = {}) {
       Object.assign(page, { id: was?.id ?? (ids += 1), files: was ? copy(was.files) : how === 'mine' ? union() : [], current: was?.current ?? null });
       d.slots.set(key, page.id);
       if (was) was.by = page.by;
-      const again = was && same(was) && (opening !== null || tab.args === null);
+      // 带着文件的，那一格里记着的要正是它：编号正好一样，也可能是 App 重开以后又点的。
+      const again = was && same(was) && (tab.args === null || (opening !== null && known === was.id));
       if (!again) front(tab.args);
       else if (how === 'mine') save();
       return page;
@@ -103,9 +106,9 @@ export function model(how, { hasOpening = true } = {}) {
 
 /**
  * 走一趟。`worlds`：几个一起走（头一个用来挑下一步，后面的每一步都要和它一样）；`devices`：[{ on }]；`late(world)`：丢掉的那一下，原来那页是不是还没拆完。
- * 回答不对的几处。
+ * `met.same`：App 重开以后点的那一份，编号和文件跟模块记着的正好都一样，眼前那份却不是它，碰到几次。回答不对的几处。
  */
-export async function walk(worlds, seed, { devices, hasOpening = true, steps = 60 }) {
+export async function walk(worlds, seed, { devices, hasOpening = true, steps = 60, met = {} }) {
   const { next, int, pick } = random(seed);
   const bad = [];
   const sets = worlds.map(() => devices.map((one) => ({ ...one, count: 0, slots: new Map(), tab: null, page: null })));
@@ -123,7 +126,10 @@ export async function walk(worlds, seed, { devices, hasOpening = true, steps = 6
       const was = p?.current;
       const places = p?.places();
       const chosen = act === 'pick' || act === 'off' ? before[Math.floor(roll * before.length)] : file;
-      const load = async () => { d.page = await world.load(d); };
+      const load = async () => {
+        d.built = d.tab.args;
+        d.page = await world.load(d);
+      };
       const drop = async (then) => { // 原来那页拆掉：先拆完再开，或新的先开起来
         if (luck < 0.3) {
           await then();
@@ -155,12 +161,29 @@ export async function walk(worlds, seed, { devices, hasOpening = true, steps = 6
         if (!chosen) continue;
         if (was !== null && before.length > 1 && luck < 0.45) await p.stuck(); // 去掉眼前这份，换过去没成又退回来
         else await p.off(chosen);
+      } else if (act === 'restart' && (d.on === 'ios' || roll < 0.5)) {
+        const last = d.tab;
+        await p.die();
+        Object.assign(d, { page: null, tab: null, count: 0 });
+        d.slots.clear();
+        const again = last.args !== null && luck < 0.6 ? last.args : file; // 多半又点刚才那一份
+        if (w === 0 && hasOpening && last.opening === 1 && last.args === again && was !== again) met.same = (met.same ?? 0) + 1;
+        await open(again);
+        kept('App 重开以后点了一份，原来那几份不见了');
+        if (d.page.current !== again) say(step, 'App 重开以后点的那份没到眼前', { w, file: again, now: d.page.current });
       } else if (act === 'drop' || act === 'restart') {
-        if (act === 'restart') d.slots.clear();
-        await drop(load);
-        const after = d.page.list();
-        // 没有打开编号的旧客户端带着文件重来，分不出是不是人刚点的：照它带的。
-        if ((hasOpening || d.tab.args === null) && (String(before) !== String(after) || was !== d.page.current)) say(step, '重来以后不是那几份、或不是眼前那份', { w, before, was, after, now: d.page.current });
+        const { args } = d.tab;
+        // 重来认不认得出：没带文件的都当重来；带着文件的，这一格要是它的（没重开过，载入以后宿主也没换过文件）。没有打开编号的旧客户端分不出是不是人刚点的，照它带的。
+        const sure = args === null || (hasOpening && act === 'drop' && d.built === args);
+        if (act === 'restart') {
+          await p.die();
+          d.slots.clear();
+          d.count = d.tab.opening;
+          await load();
+        } else await drop(load);
+        const [after, now] = [d.page.list(), d.page.current];
+        if (before.some((one) => !after.includes(one)) || (sure ? String(before) !== String(after) || now !== was : now !== was && now !== args)) say(step, '重来以后不是那几份、或不是眼前那份', { w, before, was, after, now });
+        else if (act === 'restart' && args !== null && now !== args) say(step, 'App 重开以后开的不是标签上那一份', { w, args, now });
         else if (places.some((one) => !d.page.places().includes(one))) say(step, '重来以后不停在原处', { w, places, now: d.page.places() });
       } else if (act === 'dropchat') {
         d.page = null;

@@ -491,6 +491,22 @@ const hintSeen = () => run("(() => { const node = document.querySelector('.ca-ch
 const tops = async () => { const { undo, redo } = await run(`${DESK}.layers.steps()`); return [undo?.say ?? null, redo?.say ?? null]; };
 /** 说过的，从 `clear` 以后算起。 */
 const said = (clear = false) => run(`(() => { const all = [...window.__rig.said]; if (${clear}) window.__rig.said.length = 0; return all; })()`);
+/** 「这一层」里每一行都一行排得下：名字、数、选项里的字不折，互不压着。 */
+async function oneLine(what) {
+  const rows = await each('[data-tune-panel] .cds-tune-field:not(:has(.cds-tune-swatches))', `(field) => {
+    // 只量字，不量包着它的框。
+    const words = (node) => { const all = [], walk = document.createTreeWalker(node, NodeFilter.SHOW_TEXT); while (walk.nextNode()) { const range = document.createRange(); range.selectNodeContents(walk.currentNode); all.push(...[...range.getClientRects()].filter((one) => one.width > 1)); } return all; };
+    const folded = (node) => { const tops = words(node).map((one) => one.top); return Math.max(...tops) - Math.min(...tops) > 8; };
+    const box = (one) => field.querySelector(one)?.getBoundingClientRect(), [value, track, segments] = ['.cds-tune-value', '.cds-tune-slider', '.cds-tune-segments'].map(box);
+    const name = Math.max(...words(field.querySelector('.cds-tune-label')).map((one) => one.right)), next = value ?? segments;
+    return [field.textContent, [
+      ...[...field.querySelectorAll('.cds-tune-label, .cds-tune-value, .cds-tune-segments > *')].filter(folded).map((one) => '折行：' + one.textContent),
+      ...(next && name + 4 > next.left ? ['挤着下一样'] : []),
+      ...(value && track && value.right > track.left ? ['数压着拨杆'] : []),
+    ]]; }`);
+  assert.ok(rows.length > 0, `${what}：一行都没有`);
+  assert.deepEqual(rows.filter(([, wrong]) => wrong.length > 0), [], what);
+}
 /** 正开着的输入框里写着什么；没开着是 `null`。 */
 const typed = () => run("document.querySelector('.im-edit:not([data-done])')?.value ?? null");
 /** 双击一行字，等输入框开了。 */
@@ -782,6 +798,69 @@ const STEPS = [
       await until('换了先后', async () => (await rows()).map(([one]) => one).join() === 'title,warm,logo,face,photo');
       await until('记进文件', async () => { const all = await stored(id); return all.logo.place.ord > all.face.place.ord && all.logo.place.ord < all.warm.place.ord; });
       assert.equal((await each('.im-row[data-layer-id="photo"] .im-grip svg', '() => 1')).length, 0, '原图没有拖柄');
+    },
+  },
+  {
+    id: 'over', title: '放到一层的紧上面：先后一样的、写到顶的，页面先画的次序就是文件里的，回来以后不跳',
+    async run() {
+      const NINES = '9'.repeat(400);
+      const orders = async (all) => Object.fromEntries(Object.entries(all).filter(([one, data]) => one !== 'photo' && data?.place).map(([one, { place }]) => [one, place.ord]));
+      /** 动一下手：模块的回答和事件都扣着，看页面先画成什么；放开以后还得是它。回答动手以后各层的先后。 */
+      const same = async (id, act) => {
+        const before = JSON.stringify(await orders(await stored(id)));
+        await run('(window.__orders = [], window.__rows?.disconnect(), window.__rows = new MutationObserver(() => { const now = [...document.querySelectorAll(".im-row")].map((row) => row.dataset.layerId).join(); if (now && now !== window.__orders.at(-1)) window.__orders.push(now); }), window.__rows.observe(document.body, { childList: true, subtree: true }), null)');
+        const frees = [hold('/act'), hold('/events')];
+        await act();
+        const wrote = await until('模块写了', async () => { const now = await orders(await stored(id)); return JSON.stringify(now) !== before && now; });
+        const drawn = await until('页面先画了', async () => { const now = await orders(await docs()); return JSON.stringify(now) !== before && now; });
+        assert.deepEqual(drawn, wrote, '页面先画的和文件里的');
+        const rows = async () => (await each('.im-row', '(row) => row.dataset.layerId')).join();
+        const first = [...Object.keys(wrote).sort((a, b) => (wrote[a] < wrote[b] ? 1 : wrote[a] > wrote[b] ? -1 : a < b ? 1 : -1)), 'photo'].join();
+        const open = await has('.im-row'); // 手机上图层那一层在画布上点一下就收了
+        if (open) await until('图层栏也先列好了', async () => (await rows()) === first);
+        await run('(window.__orders.length = 0, null)');
+        for (const free of frees) free();
+        await settled();
+        await sleep(400);
+        assert.deepEqual(await orders(await docs()), wrote, '回来以后还是它');
+        if (open) assert.equal(await rows(), first);
+        assert.ok((await run('window.__orders')).every((one) => one === first), '图层栏没有跳过');
+        return wrote;
+      };
+      const spot = async (one) => (await each(`.im-row[data-layer-id="${one}"] .im-grip`, '(node) => { const r = node.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }'))[0];
+      const drag = async (one, over) => {
+        await sleep(300);
+        const [from, to] = [await spot(one), await spot(over)];
+        await stroke(IOS ? line(from, [to[0], to[1] - 12]) : [from, [to[0], to[1] - 12]]);
+      };
+      const { name, id } = await layered();
+      const put = (ords) => plugin.buffer.write(id, Object.entries(ords).map(([one, ord]) => ({ op: 'update', path: `layers/${one}`, patch: { place: { ord } } })), { actor: 'agent', session: SESSION });
+      const listed = (order) => until('列成这样', async () => (await each('.im-row', '(row) => row.dataset.layerId')).join() === order);
+      await put({ face: '5', title: '5', warm: '5', logo: '8' });
+      await visit(name);
+      if (!(await has('.im-layers'))) await bar('layers');
+      await listed('logo,warm,title,face,photo');
+      // 夹在两层一样的中间：上面的跟着让开。
+      const tied = await same(id, () => drag('logo', 'face'));
+      await listed('warm,title,logo,face,photo');
+      assert.ok(tied.face < tied.logo && tied.logo < tied.title && tied.title < tied.warm, JSON.stringify(tied));
+      // 最上面的写到顶了：再加一层，整摞重新编号。
+      await put({ face: '3', logo: '4', title: '5', warm: NINES });
+      await listed('warm,title,logo,face,photo');
+      if (IOS) await click('.ca-chrome [data-id="close-block"]', '');
+      const full = await same(id, async () => {
+        await bar('add-text');
+        await until('拿着字', () => run(`${DESK}.hand.get().tool === 'text'`));
+        await tapPaper(u(0.2, 0.4));
+        await until('输入框开了', () => run("document.activeElement?.classList.contains('im-edit') ?? false"));
+        await type('最上面');
+        await tapPaper(u(0.05, 0.65));
+      });
+      assert.equal(Object.keys(full).length, 5);
+      assert.ok(Object.values(full).every((ord) => ord.length < 5), JSON.stringify(full).slice(0, 300));
+      const [added] = Object.keys(full).filter((one) => !['face', 'logo', 'title', 'warm'].includes(one));
+      assert.deepEqual(Object.keys(full).sort((a, b) => (full[a] < full[b] ? -1 : 1)), ['face', 'logo', 'title', 'warm', added]);
+      await shot('紧上面');
     },
   },
   {
@@ -1109,6 +1188,7 @@ const STEPS = [
       assert.deepEqual((await labels()).filter((one) => ['大小', '粗细', '颜色', '对齐', '行距'].some((name) => one.startsWith(name))).length, 5, (await labels()).join());
       const rows = await each(`${panel} fieldset:has(.cds-tune-segments)`, '(node) => { const [a, b] = [node.querySelector("legend"), node.querySelector(".cds-tune-segments")].map((one) => one.getBoundingClientRect()); return [a.y + a.height / 2 - b.y - b.height / 2, b.x - a.right]; }');
       assert.ok(rows.length === 2 && rows.every(([up, gap]) => Math.abs(up) < 2 && gap >= 0), `名字和选项在一行：${JSON.stringify(rows)}`);
+      await oneLine('字的那几行');
       await shot('这一层');
       const was = (await stored(id)).title;
       await slide('大小', 0.1);
@@ -1127,6 +1207,12 @@ const STEPS = [
       assert.equal((await each(`${panel} .cds-tune-swatch`)).length, 8);
       assert.equal(await has(`${panel} .cds-tune-swatch[title="现在的"]`), false);
       await shot('颜色只出一块');
+      // 小图的「不透明度 100」是最长的一行。
+      await agent(id, { logo: { ...(await stored(id)).logo, opacity: 1 } });
+      await run(`(${DESK}.hold({ picked: { id: 'logo', p: null } }), null)`);
+      await until('有不透明度', async () => (await each(`${panel} .cds-tune-field`)).some((one) => /^不透明度\s*100/.test(one)));
+      await oneLine('小图的那几行');
+      await shot('小图的这一层');
       if (IOS) await run('(window.__codaArtifacts.chrome.close(), null)');
       // 整张调色：点照片，加一层；再点一次还是那一层。
       for (let i = 0; i < 2; i += 1) {
@@ -1138,6 +1224,7 @@ const STEPS = [
           assert.deepEqual(ends.map(([words]) => words), ['冷暖', '淡浓']);
           // 手机上各格式的面板都一样：写在名字那一行的右头，拨杆在它下面，占满一行。
           for (const [words, left, right, down] of ends) assert.ok(IOS ? left > 40 && Math.abs(right) < 12 && down < 0 : Math.abs(left) < 12 && Math.abs(right) < 12 && down > 0, `「${words}」的摆法：${[left, right, down]}`);
+          await oneLine('调色的那几行');
           await shot('冷暖两端');
         }
         if (IOS) { await sleep(300); await run('(window.__codaArtifacts.chrome.close(), null)'); }
@@ -1160,6 +1247,81 @@ const STEPS = [
       await settled();
       assert.deepEqual(await patchOf(u(0.1, 0.6)), outside, '圈外一个点都没动');
       await shot('只调这一块');
+    },
+  },
+  {
+    id: 'list', title: '用过「这一层」以后点「图层」，看到的是列表；已经开着的照旧收起来；选中条上的「这一层」照旧直接到那一页',
+    skip: !IOS && WEBKIT, // 改不了窗口的大小
+    async run() {
+      const { name } = await layered();
+      await visit(name);
+      if (!IOS) { await page.act({ type: 'size', x: 480, y: height }); await sleep(400); }
+      const panel = '[data-tune-panel]';
+      const open = () => run("window.__codaArtifacts.chrome.state.get().block === 'layers'");
+      const props = async () => {
+        await sleep(600); // 刚收起来的，画面还在归位
+        await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), null)`);
+        await sleep(500);
+        await click('.ca-chrome .cc-pop [data-id="props"]');
+        await until('到了「这一层」那一页', async () => (await has(panel)) && !(await has('.im-row')));
+      };
+      const list = async () => {
+        if (!IOS && !(await has('.ca-chrome .cc-bar [data-id="layers"]'))) {
+          await click('.ca-chrome .cc-bar [data-opens="more"]');
+          return click('.ca-chrome [data-layer="more"] [data-id="layers"]');
+        }
+        return bar('layers');
+      };
+      if (await open()) await run('(window.__codaArtifacts.chrome.close(), null)');
+      for (const picked of [true, false]) {
+        await props();
+        await run('(window.__codaArtifacts.chrome.close(), null)');
+        await until('收了', async () => !(await open()));
+        if (!picked) await run(`(${DESK}.hold({}), null)`);
+        await sleep(300);
+        await list();
+        await until('开的是图层列表', async () => (await each('.im-row')).length === 5 && !(await has(panel)));
+        await shot(picked ? '用过这一层再点图层' : '放下以后点图层');
+        if (!IOS) {
+          await list();
+          await until('再点一次收起来', async () => !(await open()));
+        } else await run('(window.__codaArtifacts.chrome.close(), null)');
+      }
+      await props();
+      if (!IOS) await page.act({ type: 'size', x: width, y: height });
+    },
+  },
+  {
+    id: 'gap', title: '点在字缝里：小字正中间点一下选中它、拖得动，双击就是改字；字的框外还是照片',
+    async run() {
+      const { name, id } = await layered();
+      const { title } = await stored(id);
+      await agent(id, { title: { ...title, name: '小字', at: u(0.5, 0.62), text: { ...title.text, t: '报名　　从速', size: Math.round(PW * 0.06) } } });
+      await visit(name);
+      const middle = async () => { const [l, t, r, b] = await run(`${DESK}.sight.box(${DESK}.docs(), 'title')`); return [(l + r) / 2, (t + b) / 2]; };
+      const picked = () => run(`${DESK}.hand.get().picked?.id ?? null`);
+      const slack = (IOS ? 12 : 5) / (await run(`${DESK}.camera.get().zoom`));
+      const at = await middle();
+      const far = await run(`(() => { const layer = ${DESK}.layer('title'), { n, block: { w, h, at, data } } = ${DESK}.pieces.held(layer); let far = Infinity; for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (data[(y * w + x) * 4 + 3] >= 26) far = Math.min(far, Math.max(Math.abs(layer.at[0] + (at[0] + x) * n - ${at[0]}), Math.abs(layer.at[1] + (at[1] + y) * n - ${at[1]}))); return far; })()`);
+      assert.ok(far > slack, `正中间离笔画够远，不靠容差：${far}、${slack}`);
+      await twice(...await onPage(at));
+      await until('双击就是改字', async () => (await typed()) === '报名　　从速', 3000);
+      await run(`(${DESK}.typing.end(), null)`);
+      await run(`(${DESK}.hold({}), null)`);
+      await sleep(700); // 和下一下不凑成双击
+      await tapPaper(at);
+      await until('点一下选中它', async () => (await picked()) === 'title');
+      const said = await until('选中条出来', async () => { const all = await each('.ca-chrome .cc-pop [data-id]', '(node) => node.textContent.trim()'); return all.length > 0 && all; });
+      assert.ok(said.some((one) => one === '下面是照片'), said.join());
+      await shot('点在字缝里');
+      const was = (await stored(id)).title.at;
+      const [x, y] = await onPage(at);
+      await stroke(IOS ? line([x, y], [x, y - 60]) : [[x, y], [x, y - 60]]);
+      await until('从字缝里拖得动', async () => (await stored(id)).title.at[1] < was[1] - 20);
+      await sleep(700);
+      const [l, t, , b] = await run(`${DESK}.sight.box(${DESK}.docs(), 'title')`);
+      await tapPaper([l - 30 / (await run(`${DESK}.camera.get().zoom`)), (t + b) / 2]); // 上面是选中条，点左边
+      await until('框外是照片', async () => (await picked()) === 'photo');
     },
   },
   {
