@@ -229,6 +229,8 @@ const takeOff = async (p, name) => {
 };
 const nameDot = async (p) => (await p.each('.ca-chrome .cc-name .cc-dot')).length > 0;
 const lit = (p) => p.has('.ca-point-say', '看这里');
+/** 圈要画满一会儿才算看过：等模块听到这一页说看过了，再换走。 */
+const heard = (rig, p, name) => until('模块听到看过了', () => rig.heard(p, name));
 const homeRows = (p) => p.each('.ca-files-opens button[data-opened]', '(node) => node.dataset.path + (node.querySelector(".ca-files-dot") ? " ●" : "")');
 /** 事件流接着。 */
 const live = (p) => [...p.streams.values()].some((route) => route.endsWith('/events'));
@@ -314,7 +316,7 @@ for (const kind of Object.keys(KINDS)) {
     await until('亮着、看得见', () => lit(a), 15_000);
     if (kind === '图片') assert.ok(!same(kind, await still(a, kind), was), '到指着的那一处，不回上次停的地方');
     await a.shot(`点过去-${tag}`);
-    await until('点灭了', async () => !await nameDot(a));
+    await heard(rig, a, one.file);
     assert.deepEqual(await listed(a), [`${one.file} ←`, ...others]);
     await turn(a, others[1]);
     await sleep(600);
@@ -370,6 +372,7 @@ step('首页：第一段是开着的几份，带个数；搜索也过滤，不�
   await a.click('.ca-files-opens button[data-opened][data-path="甲.md"]');
   await at(a, '甲.md');
   await until('亮着、看得见', () => lit(a), 15_000);
+  await heard(rig, a, '甲.md');
   await browse(a);
   await until('点灭了', async () => !(await homeRows(a)).some((row) => row.includes('●')));
   for (const left of [1, 0]) {
@@ -967,7 +970,7 @@ for (const kind of Object.keys(KINDS)) {
     open();
     await turn(a, one.file);
     await until('亮着、看得见', () => lit(a), 15_000);
-    await until('点灭了', async () => !await nameDot(a));
+    await heard(rig, a, one.file);
     await turn(a, other);
     await sleep(600);
     assert.ok(!await nameDot(a), '看过的不再亮');
@@ -1010,8 +1013,9 @@ step('小点：图片换过来了，像素还没到就又走了，不算看过�
   open();
   await turn(a, PIC);
   await until('亮着、看得见', () => lit(a), 15_000);
-  await until('点灭了', async () => !await nameDot(a));
+  await heard(rig, a, PIC);
   assert.equal((await point('再看这里')).shown, true);
+  await heard(rig, a, PIC);
   await turn(a, DOC);
   await sleep(600);
   assert.ok(!await nameDot(a), '看过的不再亮');
@@ -1042,7 +1046,7 @@ for (const both of [false, true]) step(`小点：图片上刚加的字，像素�
   open();
   await turn(a, PIC);
   await until('亮着、看得见', () => lit(a), 15_000);
-  await until('点灭了', async () => !await nameDot(a));
+  await heard(rig, a, PIC);
   await turn(a, DOC);
   await sleep(600);
   assert.ok(!await nameDot(a), '看过的不再亮');
@@ -1084,7 +1088,7 @@ for (const how of ['看着旧的一版', '试着面板的效果']) step(`小点�
   assert.ok(await nameDot(a), '没画就走了，点还在');
   await turn(a, PIC);
   await until('亮着、看得见', () => lit(a), 15_000);
-  await until('点灭了', async () => !await nameDot(a));
+  await heard(rig, a, PIC);
   await turn(a, DOC);
   await sleep(600);
   assert.ok(!await nameDot(a), '看过的不再亮');
@@ -1116,7 +1120,7 @@ for (const kind of ['白板', '图片']) step(`小点：${kind}试着面板的�
   assert.ok(await nameDot(a), '点还在');
   await turn(a, file);
   await until('亮着、看得见', () => lit(a), 15_000);
-  await until('点灭了', async () => !await nameDot(a));
+  await heard(rig, a, file);
   await turn(a, DOC);
   await sleep(600);
   assert.ok(!await nameDot(a), '看过的不再亮');
@@ -1145,7 +1149,7 @@ step('小点：网页忙着，助手指的那一处取到了、还没圈上，�
   await layer(a);
   await a.click(`${LAYER} [data-id="opened"][data-path="${file}"]`);
   await until('亮着、看得见', () => lit(a), 45_000); // 新起的框和忙着的那个可能在同一个进程里
-  await until('点灭了', async () => !await nameDot(a));
+  await heard(rig, a, file);
   await turn(a, other);
   await sleep(600);
   assert.ok(!await nameDot(a), '看过的不再亮');
