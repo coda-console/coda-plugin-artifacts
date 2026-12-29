@@ -560,6 +560,24 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     const first = async (el) => { const { left, top, height } = span(el, 0, 1); await act({ type: 'click', x: left + 2, y: top + height / 2 }); await until(() => heardOf('pointed').at(-1)?.at?.n === nOf(el), 600); await wait(80); says.length = 0; };
     await sweep(span($('words'), 3, 8)); await until(() => heardOf('area')[0], 600); await wait(80);
     if (heardOf('area').length !== 1 || heardOf('words').length > 0 || !getSelection().isCollapsed) fail('没点中过就拖：框一片', says);
+    // 大网页上描圈慢：框照样跟手，手停下以后圈补到最后的框，松手就都收走
+    const rows = document.body.appendChild(document.createElement('table'));
+    rows.innerHTML = '<tr><td>甲</td><td>乙</td><td>丙</td></tr>'.repeat(1500); await frames(2);
+    const drawn = (kind) => [...window.__root.querySelectorAll(`.${kind}`)].map(box);
+    const at = box($('words')); const [left, top] = [Math.max(1, at.x - 8), at.y - 6];
+    says.length = 0; await act({ type: 'down', x: left, y: top });
+    for (const [toX, toY] of [[at.x + at.width - 4, at.y + at.height + 6], [left + 30, top + 10], [at.x + at.width + 6, at.y + at.height + 6]]) {
+      await act({ type: 'move', x: toX, y: toY }); await frames(1);
+      const [one, ...more] = drawn('band');
+      if (!one || more.length > 0 || !near(one.x + one.width, toX, 1) || !near(one.y + one.height, toY, 1)) fail('框没跟到手上', one, [toX, toY]);
+    }
+    await until(() => drawn('framed').length > 0, 3000);
+    if (!drawn('framed').some((one) => near(one.y, at.y - 4, 1.5) && near(one.height, at.height + 8, 2))) fail('停下以后没把圈补上', drawn('framed'), at);
+    await act({ type: 'move', x: left + 6, y: top + 5 }); await until(() => drawn('framed').length === 0, 3000);
+    if (drawn('framed').length > 0) fail('框缩回来，圈没去掉', drawn('framed'));
+    await act({ type: 'up', x: left + 6, y: top + 5 }); await until(() => heardOf('area')[0], 3000);
+    if (heardOf('area').length !== 1 || heardOf('area')[0].at.length > 0 || drawn('band').length > 0) fail('松手', says, drawn('band'));
+    rows.remove(); await frames(2);
     await first($('words'));
     await sweep(span($('words'), 3, 8)); await until(() => heardOf('words')[0], 600); await wait(300);
     const got = heardOf('words');

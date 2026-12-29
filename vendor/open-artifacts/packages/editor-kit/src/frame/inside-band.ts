@@ -4,7 +4,7 @@
  * 判哪几样在框里，和多选时指针旁边的加减号。没送到、网页不许跑，就只能一处一处点。
  * 认是什么、量看得见的一圈用手里现成的（{@link BandHand}）。送进来时网页可能已经改写过浏览器的方法，出错就当没圈到，不让手停下。
  */
-import { boxOf, drop, firstChild, isElement, matches, nextSibling, root, setAttr, shadowOf, visible } from './inside-dom.ts';
+import { boxOf, cancelLater, drop, firstChild, isElement, later, matches, nextSibling, now, root, setAttr, shadowOf, visible } from './inside-dom.ts';
 import type { InsideSays, Mark, Rect } from './inside-talk.ts';
 import type { Thing } from './inside-pick.ts';
 
@@ -64,12 +64,14 @@ function kids(el: Element): Element[] {
 
 export function band({ put, thingOf, prose, marks, say, ...hand }: BandHand): Band {
   const seen = (el: Element, edges: Edges): Rect => hand.seen(el, edges) ?? boxOf(el);
-  /** 框，和框到的每样描的一圈细线。 */
-  let drawn: HTMLElement[] = [];
-  const draw = (kind: string, box: Rect, look: string): void => {
-    const el = put(kind);
+  /** 拖出来的框；框到的每样描的一圈细线。 */
+  let frame: HTMLElement | null = null;
+  const framed: HTMLElement[] = [];
+  /** 等着再描一回；什么时候可以描。 */
+  let waiting = 0;
+  let due = 0;
+  const place = (el: HTMLElement, box: Rect, look: string): void => {
     setAttr(el, 'style', `position:fixed;left:${box.x}px;top:${box.y}px;width:${box.width}px;height:${box.height}px;box-sizing:border-box;pointer-events:none;${look}`);
-    drawn.push(el);
   };
   /** 落在框里、最外面的那几样。只管排版、没有自己样子又装着两样以上的几层拆开，不然圈三张卡片会算成一整排。 */
   function within(box: Rect, edges: Edges): Element[] {
@@ -103,8 +105,31 @@ export function band({ put, thingOf, prose, marks, say, ...hand }: BandHand): Ba
     const each = collect(true);
     return each.length <= MOST ? each : collect(false).slice(0, 200);
   }
+  const wipe = (): void => {
+    for (const one of framed.splice(0)) drop(one);
+  };
   const clear = (): void => {
-    for (const one of drawn.splice(0)) drop(one);
+    if (waiting) cancelLater(waiting);
+    waiting = due = 0;
+    drop(frame);
+    frame = null;
+    wipe();
+  };
+  /** 描框到的每样。要把整页走一遍，几千行的表格一回就要几十毫秒：这回算了多久，至少隔两倍那么久再算下一回，好让框一直跟手。 */
+  const outline = (box: Rect): void => {
+    waiting = 0;
+    const began = now();
+    try {
+      wipe();
+      const edges: Edges = new Map();
+      for (const el of within(box, edges)) {
+        const at = seen(el, edges);
+        framed.push(put('framed'));
+        // 离开那样东西 3px，和松手以后的圈（`.ring`）贴着同一条线。
+        place(framed.at(-1)!, { x: at.x - 4, y: at.y - 4, width: at.width + 8, height: at.height + 8 }, 'border:1px solid #2563eb;border-radius:4px');
+      }
+    } catch { /* 松手时再量 */ }
+    due = now() + 2 * (now() - began);
   };
   let shifted = false;
   const shift = (on: boolean): void => {
@@ -129,17 +154,16 @@ export function band({ put, thingOf, prose, marks, say, ...hand }: BandHand): Ba
       return [...about.getClientRects()].some((box) => away({ x, y }, box) <= 2) ? gap : null;
     },
     stretch(from, to) {
-      clear();
       // 在这里出错会让手整个停下：画不出就不画。
       try {
         const box = boxBetween(from, to);
-        draw('band', box, 'border:1px dashed #2563eb;background:rgba(37,99,235,.07)');
-        const edges: Edges = new Map();
-        for (const el of within(box, edges)) {
-          const at = seen(el, edges);
-          // 离开那样东西 3px，和松手以后的圈（`.ring`）贴着同一条线。
-          draw('framed', { x: at.x - 4, y: at.y - 4, width: at.width + 8, height: at.height + 8 }, 'border:1px solid #2563eb;border-radius:4px');
-        }
+        place((frame ??= put('band')), box, 'border:1px dashed #2563eb;background:rgba(37,99,235,.07)');
+        if (waiting) cancelLater(waiting);
+        waiting = 0;
+        const left = due - now();
+        // 还没到时候：先留着上一回描的；手停下了，到时候照最后的框补描。
+        if (left <= 0) outline(box);
+        else waiting = later(() => outline(box), left);
       } catch { /* 松手时再量 */ }
     },
     caught(x, y, { clientX, clientY }) {
