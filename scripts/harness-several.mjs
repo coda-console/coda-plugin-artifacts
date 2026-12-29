@@ -680,13 +680,16 @@ step('位置：图片的「图层」关掉了，换走再回来、重来都还�
   let a = await titled(rig, phone);
   const shown = (p) => p.ev(`document.querySelector('.im-row') !== null`);
   const home = !phone; // 手机上从不自己开
+  await into(a, '甲.md'); // 要考重来，不用 go 换
+  await turn(a, PICTURE);
+  const back = async () => { await turn(a, '甲.md'); await turn(a, PICTURE); };
   assert.equal(await shown(a), home, '叠了几层的一打开就开着');
-  await awayAndBack(a);
+  await back();
   assert.equal(await shown(a), home, '没动过的照旧');
   if (phone) return;
   await bar(a, 'layers');
   await until('关上了', async () => !await shown(a));
-  await awayAndBack(a);
+  await back();
   await sleep(500);
   assert.equal(await shown(a), false, '换走再回来还关着');
   await sleep(800);
@@ -696,7 +699,7 @@ step('位置：图片的「图层」关掉了，换走再回来、重来都还�
   assert.equal(await shown(a), false, '重来还关着');
   await bar(a, 'layers');
   await until('开了', () => shown(a));
-  await awayAndBack(a);
+  await back();
   assert.equal(await shown(a), true, '又开了就开着');
 });
 
