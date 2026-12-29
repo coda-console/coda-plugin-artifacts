@@ -449,7 +449,7 @@ test('外面换回一张缺原料的旧成品：只能看了，还没写进文�
     await rm(join(fileDir(env.state, env.id), 'matter', key));
     const { problem } = await env.check();
     assert.equal(problem.code, 'read_only');
-    assert.equal(heard(), '已保存', '画面换成文件里的样子了，没有还在等着写的');
+    assert.deepEqual([heard(), (await env.buffer.snapshot(env.id)).saved], [`没写进文件：${problem.message}`, false], '答助手的和答人的是一回事');
     const receipt = await wait;
     assert.deepEqual([receipt.landed, receipt.note], [false, problem.message]);
     env.desk.go();
@@ -458,9 +458,43 @@ test('外面换回一张缺原料的旧成品：只能看了，还没写进文�
     // 原料补回来，再换一张别的，接着能写：下一轮照样摆。
     await env.matter.put(env.id, Buffer.from('一笔'));
     await env.put(photo('外面的'));
-    assert.equal((await env.check()).problem, null);
+    assert.deepEqual([(await env.check()).problem, heard()], [null, '已保存'], '那一版被外面换掉了，另有一条冲突说');
     assert.equal((await say('c', 'red')).landed, true);
   }
+});
+
+test('只能看：都写进去过的说「已保存」；欠着一版的说没写进文件，原料回来了先是「保存中」，补写完才说', async (t) => {
+  const env = await begin(t);
+  const key = await env.matter.put(env.id, Buffer.from('一笔'));
+  const matter = join(fileDir(env.state, env.id), 'matter', key);
+  const again = async () => {
+    await rename(matter, `${matter}.away`);
+    await die(env);
+    await env.open();
+    assert.equal(await env.problem(), 'read_only');
+    return watching(env);
+  };
+  await env.write([layer('a', 'red', 'n', { key })]);
+  await flush(env);
+  const even = await again();
+  assert.equal(even.heard(), '已保存');
+  await rename(`${matter}.away`, matter);
+  await env.check();
+  await flush(env);
+  assert.equal(even.heard(), '已保存');
+
+  env.desk.hold();
+  await env.write([layer('b', 'blue')]);
+  const { heard } = await again();
+  assert.match(heard(), /^没写进文件：.*先只能看、不能改/);
+  env.desk.hold();
+  await rename(`${matter}.away`, matter);
+  await env.check();
+  assert.equal(heard(), '保存中');
+  env.desk.go();
+  await flush(env);
+  assert.equal(heard(), '已保存');
+  await isPaintingOf(env, 3);
 });
 
 test('写进去过的那一版，后来只能看了也还是写进去过', async (t) => {

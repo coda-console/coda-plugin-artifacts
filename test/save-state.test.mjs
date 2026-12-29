@@ -377,6 +377,21 @@ test('网页改得太大：说多大、最多多大，不说成文件读不了�
   assert.equal(state.text(), '已保存');
 });
 
+test('收着改动的时候变成只能看：说没写进文件，等保存的不再等；又能改了接着等「写回了」', () => {
+  const state = saveState();
+  const problem = { code: 'read_only', message: '图层读不出来，先只能看' };
+  state.take({ type: 'snapshot', seq: 1, saved: true, problem: null });
+  state.take({ type: 'change', seq: 2, actor: 'person' });
+  assert.deepEqual([state.text(), state.unsaved()], ['保存中', { settling: true, lost: 0, held: false }]);
+  state.take({ type: 'change', seq: 3, actor: 'external' });
+  state.take({ type: 'status', seq: 4, problem });
+  assert.deepEqual([state.text(), state.problem(), state.unsaved()], ['没写进文件：图层读不出来，先只能看', problem, { settling: false, lost: 0, held: true }]);
+  state.take({ type: 'status', seq: 5, problem: null });
+  assert.deepEqual([state.text(), state.unsaved()], ['保存中', { settling: true, lost: 0, held: false }]);
+  state.take({ type: 'saved', seq: 6 });
+  assert.deepEqual([state.text(), state.unsaved()], ['已保存', null]);
+});
+
 test('只能看的文件（read_only）不是没存上：不写原因，也不算有没存下的', () => {
   const state = saveState();
   state.take({ type: 'snapshot', seq: 0, saved: true, problem: { code: 'read_only', message: '这种图看得了，存不回去', saveAs: true } });
