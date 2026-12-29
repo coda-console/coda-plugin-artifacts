@@ -153,7 +153,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
         for (const ask of asks) if (live(ask) && wants(ask, job.units)) ask.begun = false;
         return job;
       }
-      for (const ask of asks) if (ask.outcome === null && wants(ask, job.units) && !(job.cancelled && !job.late && live(ask))) ask.fate = { how, late: job.late, blame: job.blame };
+      for (const ask of asks) if (ask.outcome === null && ask.apart !== job && wants(ask, job.units) && !(job.cancelled && !job.late && live(ask))) ask.fate = { how, late: job.late, blame: job.blame };
       if (!job.cancelled || job.late) fresh.push({ units: job.units, how, late: job.late, blame: job.blame, at: clock.now });
       if ((how === 'died' || how === 'over') && (!job.cancelled || job.late)) deaths.set(job.blame, (deaths.get(job.blame) ?? 0) + 1);
       if (how === 'ok') deaths.delete(job.blame);
@@ -250,6 +250,9 @@ export async function deskRound(seed, deskFor, steps = 220) {
     const ask = { n: asks.length, what, kind, units, slot: what === 'out' ? undefined : slot, last, to, stop, outcome: null, begun: false, joined: false, fate: null, before: starts, ahead: others.size, ranBefore: ran[kind], againBefore: again[kind] };
     // 正好在做的那件接上了，就算轮到了
     if (procs.some((proc) => proc.job && !proc.job.cancelled && proc.job.units.join() === units.join())) ask.begun = true;
+    // 正在停的那件已经没人要了，这时来要一样的不接它、另开一件：那一件怎么完的不算这一个的说法。
+    const left = procs.find(({ job, exited }) => job?.cancelled && !exited && job.units.join() === units.join())?.job;
+    if (left && !asks.some((other) => live(other) && other.apart !== left && wants(other, left.units))) ask.apart = left;
     asks.push(ask);
     say(`要 ${ask.n} ${units}${ask.slot ? ` 位置 ${ask.slot}` : ''}${last ? ' 排最后' : ''}`);
     ask.settled = run().then((got) => settle(ask, { got }), (error) => settle(ask, { error }));
