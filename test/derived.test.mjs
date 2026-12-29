@@ -281,6 +281,32 @@ test('记录中间缺过一版：外面换上新图就又能改，之后收的�
   assert.deepEqual(Object.keys(await env.documents()).sort(), ['canvas', 'layers/base', 'layers/c']);
 });
 
+test('缺着的几版是早几版一个一个数着记的：换版以后照样打得开、改得了、恢复得了', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.write([layer('b', 'blue')]);
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await damage(env, 2);
+  await damage(env, 3);
+  env.start();
+  await env.open();
+  const next = photo('新的');
+  await env.put(next); // 第 4 版：换上时缺着第 2、3 版
+  await env.check();
+  await env.buffer.close();
+  const text = await readFile(env.log, 'utf8');
+  assert.ok(text.includes('"lacking":[[2,3]]'));
+  await writeFile(env.log, text.replace('"lacking":[[2,3]]', '"lacking":[2,3]'));
+  env.start();
+  await env.open();
+  assert.equal(await env.problem(), null);
+  await env.write([layer('c', 'green')]);
+  await env.buffer.restore(env.id, { version: 4, actor: 'person' });
+  assert.deepEqual(await env.documents(), await env.at(4));
+  assert.equal((await env.documents())['layers/base'].key, sha256(next));
+});
+
 test('外面换上的那一版之后，更早的又坏了一行：照样算缺，不拿拼错的图层去改', async (t) => {
   const env = await begin(t);
   await env.write([layer('a', 'red')]);
