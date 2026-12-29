@@ -464,6 +464,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       if (wrong) throw wrong;
       if (calm()) await counted();
       const snapshot = await env.buffer.snapshot(id).catch(() => null);
+      assert.ok(!snapshot?.problem?.message?.includes('更新的版本'), '全是这一版写的，却说是更新的版本改过的');
       if (snapshot?.problem?.code === 'read_only' && !faults.at && !faults.tear && !faults.fail) {
         const now = await env.check();
         if (now.problem?.code === 'read_only') await refuses();

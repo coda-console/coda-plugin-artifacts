@@ -1,7 +1,7 @@
 // 真的图片适配器走成品格式那一套随机（test/support/derived-rounds.mjs，核对的几条写在那里）：真的 PNG、JPG，真的解码、合成、存回去，在本进程里算（image-real.mjs）。
 // IMAGE_SEEDS=从-到 换一段种子跑；换过的不查每种情形碰没碰到。IMAGE_MET=1 打出每种碰到几次。
 import assert from 'node:assert/strict';
-import { readdir } from 'node:fs/promises';
+import { readdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileDir } from '../plugin/lib/files.mjs';
@@ -29,6 +29,27 @@ test('真的图片，随机：这些种子真的写进过文件，每种情形�
     '照后来换上的底图写回', '写回的就是外面原样的字节', '盘上是打得开、画不了的', '底图画不了',
   ];
   assert.deepEqual(wanted.filter((what) => !met.has(what)), [], '有的情形一次也没碰到，等于没测');
+});
+
+// 随机里碰到的，产品还没改：不能写时复制的磁盘上，头一张原图要到第一次改之前才留底；这时文件正好不在，留底那一下的系统原文（带本机路径）直接给了人。
+// 什么都没写进去，也没丢；只是话不对。改好以后把 todo 去掉。
+test('原图还没留底、文件又不在了：不收这一笔，说人话', { todo: '留底时的系统错误没换成人话' }, async () => {
+  const kind = realPicture(1), env = await kind.env({ first: kind.photo('首'), clones: false });
+  try {
+    env.start();
+    await env.open();
+    await rename(env.file, `${env.file}.away`);
+    await env.check();
+    await assert.rejects(kind.act(env, { do: 'hide', layer: 'photo', hidden: true }), (error) => {
+      assert.ok(!error.message.includes(env.checkout), '话里带着本机路径');
+      assert.notEqual(error.code, 'ENOENT');
+      return true;
+    });
+    assert.equal((await env.history()).head, 1);
+  } finally {
+    await env.buffer.close();
+    env.unregister();
+  }
 });
 
 // 上面全靠笨办法说得准：它得和产品一样，换了样子又得认得出来。

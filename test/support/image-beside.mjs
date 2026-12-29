@@ -204,6 +204,7 @@ export async function round(seed, { steps = 26 } = {}) {
       await actions[what][1]();
       if (faults.dead) await crash();
       if (wrong) throw wrong;
+      for (const side of sides) assert.ok(!(await env.buffer.snapshot(side.id).catch(() => null))?.problem?.message?.includes('更新的版本'), '全是这一版写的，却说是更新的版本改过的');
     }
     // 停手、不再出错。
     Object.assign(faults, { at: null, tear: null, fail: null });
