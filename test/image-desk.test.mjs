@@ -20,6 +20,7 @@ test('随便什么先后：答的是问的，一次一件，每个人都等到�
     const round = await deskRound(seed, deskFor);
     for (const key of Object.keys(sum)) sum[key] += round[key];
   }
+  await deskRound(986789, deskFor); // 到点正在停、没人要了，这时来要一样的：另开一件，前面那件超没超不算它的
   assert.ok(sum.good > sum.asks / 4 && sum.starts > 3000 && sum.held > 300, JSON.stringify(sum)); // 真做了不少，不是都没做成
 });
 
