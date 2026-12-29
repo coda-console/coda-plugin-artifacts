@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）。写批注、回复、发给助手可带 operation（这一句的编号）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -703,6 +703,8 @@ export interface CommentThread {
    * an element and an offset). Opaque to the host.
    */
   anchor: string;
+  /** Coda Artifacts: a comment about several places: the second one to the last, as `anchor` and `location` are of the first. Absent when it is about one. */
+  places?: readonly { anchor: string; location?: JsonRecord }[];
   /** Short human label of what the thread is about (`Note "Q3 goals"`). */
   label: string;
   /** Longer description of the anchored content, for the agent. */
@@ -721,6 +723,8 @@ export interface CommentThread {
 /** What {@link CommentsCapability.create} takes. */
 export interface CommentCreate {
   anchor: string;
+  /** Coda Artifacts: the other places it is about ({@link CommentThread.places}), when there are any. */
+  places?: readonly { anchor: string }[];
   label: string;
   detail?: string;
   location?: JsonRecord;

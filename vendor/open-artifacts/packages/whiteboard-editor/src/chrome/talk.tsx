@@ -26,7 +26,7 @@ export function connectTalk(chrome: Chrome): () => void {
     return true;
   };
   const draw = (): void => {
-    const { available, listed, listOpen, threads, showResolved, drafts, draft } = useComments.getState();
+    const { available, listed, listOpen, threads, showResolved, drafts, open } = useComments.getState();
     const count = threads.filter((thread) => thread.status === 'open' && thread.messages.length > 0).length;
     chrome.assistant({ tune: null, comments: { count, ready: listed, replies: agentReplies(threads), latest } });
     if (available !== offered) {
@@ -43,7 +43,7 @@ export function connectTalk(chrome: Chrome): () => void {
     const hidden = usePreferences.getState().hideCommentMarks;
     // 画布上画着标记（图钉、搁着的草稿；正在写的那一条不算）或者正藏着，才摆眼睛。整块的批注没有标记。
     const marked = threads.some((thread) => thread.messages.length > 0 && (thread.status === 'open' || showResolved) && !boardComments.isWhole(thread))
-      || drafts.some((one) => !boardComments.isWholeAnchor(one.anchor) && !(draft !== null && boardComments.draftIndex([one], draft) === 0));
+      || drafts.some((one) => !boardComments.isWholeAnchor(one.anchor) && one.id !== open?.id);
     chrome.marks(available && (marked || hidden) ? { on: !hidden, toggle: () => setCommentMarksHidden(!usePreferences.getState().hideCommentMarks) } : null);
   };
   draw();

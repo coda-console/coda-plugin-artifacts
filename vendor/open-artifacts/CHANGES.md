@@ -1941,3 +1941,24 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `packages/image-editor/src/stage.ts` | 一格算好就换好；画布照换成的那一种开。 |
 | `packages/image-editor/src/thumbs.ts` | 图层的小图走同一条路。P3 的图，小图原来也当 sRGB 贴，一起对了。 |
 | `packages/runtime/src/capabilities.ts` | `made` 多一样 `screen`：换颜色要查的表；`text`、`scale` 带上 `src`。 |
+
+## 2026-12-29：一句话说着几处，共用的那部分
+
+没写完的话有了自己的编号，不再按「头一处在哪」认；说着的几处是一列，加、去、换只有一个入口。格式答了 `many` 才有这些，没答的（图片、参数文件，眼下白板、网页、文档也还没答）画面和存下的都不变。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/places.ts` | 新增：一列位置（`Place`）、存的样子（`Spot`）、格式要答的几样（`ManyPlaces`）。 |
+| `editor-kit/src/collab/picks.ts` | 新增：加、去、换、圈一片、数上限、没了的去掉（`Picks`），和底下那一条写什么（`pickingBar`）。 |
+| `editor-kit/src/collab/picking.ts` | 新增：把那一条交给外框，Esc 退一层，`说一句`、`完成` 以后光标当场回到框里。 |
+| `editor-kit/src/collab/PlaceLines.tsx` | 新增：卡片上一处一行，超过三行折起；`再指一处`。 |
+| `editor-kit/src/collab/told.ts` | 新增：头几次才说的提示，说过几次记在设备上。 |
+| `editor-kit/src/collab/comments.ts` | 草稿多 `id`、`places`、`others`；状态多 `open`（开着的那份，`draft`、`draftMark` 从它来）、`adding`、`chosen`；多 `openDraft`、`writeWords`、`placesOf`、`keepDrafts`、`picks`。交的编号跟着「字和人选的几处」走：人加一处、去一处就换，自己没了的、跟着文件挪的不换。留底、交出时几处的多一个 `places`，只有一处的和原来一字不差。 |
+| `editor-kit/src/collab/CommentViews.tsx`、`CommentList.tsx` | 卡片、标记、草稿那一行认编号；几处的头上列出来，别的几处画小点（`spare`）；加减时写着的那张卡片和标记先收着，回来时光标还在原处；几份草稿落在同一处时标记错开。 |
+| `editor-kit/src/collab/NearCard.tsx` | 可选的 `keep`：同一份话去掉一处，卡片留在原地。 |
+| `editor-kit/src/collab/cds/{comment-composer.tsx,comments.css}`（连同 `comments-css.ts`） | 上面那一行能放一块界面；几处那几行、小点的样子。 |
+| `editor-kit/src/chrome/{index,mount,styles}.ts` | `picking`：加减时底下换成的一条，刚换上来的 0.4 秒不接点按；`selectionAside`：选中条让开；选中条的 `again`（`再指一处`）；`Near` 的 `holds`；`Act` 的 `short`（窄了只剩图标）；展开 ＋、开始加减时底中那一句收掉；蓝的那颗悬停深一点。 |
+| `editor-kit/src/chrome/shift.ts` | 新增：正按着 ⇧ 加选没有。 |
+| `editor-kit/src/{index,react}.ts`、`package.json` | 导出上面几样。 |
+| `runtime/src/capabilities.ts` | `CommentThread`、`CommentCreate` 加可选的 `places`：第二处到最后一处。 |
+| `whiteboard-editor/src/collab/comments.ts`、`chrome/{tools.ts,talk.tsx}` | 不再直接改 `draft`；没写完的话的标记按草稿编号找。 |

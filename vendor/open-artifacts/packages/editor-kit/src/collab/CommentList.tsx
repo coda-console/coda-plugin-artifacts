@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）；列表可以画进界面外框给的地方。外框那一块里最上面的输入框上面留 4px，细线不被标题栏下沿裁掉。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：适配窄屏批注布局，统一中文提示；列表可以给底栏留位置（bottom），长列表不再盖住底栏；「全部发给助手」按宿主给的可交集合算条数、条数写在按钮上（没有可交的不可点）。整份内容叫什么、空的时候说什么、一条旁边另加一句由编辑器给（words、note），不给就是白板的话。批注界面换新：顶上常开一个「对整块说一句」，清单一条一行，已处理的收在最下面，「全部发给助手」有还没发的才出，最下面一排单选选发给谁；行上的菜单和筛选菜单去掉（做法都在线程卡片上）；列表可以画进界面外框给的地方。外框那一块里最上面的输入框上面留 4px，细线不被标题栏下沿裁掉。没了着落的草稿按编号打开。见 vendor/open-artifacts/CHANGES.md。
 
 /**
  * "All comments": on top a box that is always there for a word on the whole artifact; one row per thread, newest
@@ -240,8 +240,8 @@ function Row({ row, current, onClick }: { row: ListRow; current: boolean; onClic
 
 function StrandedRow<A>({ comments, draft }: { comments: CommentsController<A>; draft: Draft<A> }): ReactNode {
   return (
-    <button type="button" className="cds-talk-row" data-comment-draft="" data-goto="" data-ca-keep="" onClick={() => comments.store.getState().setDraft(draft.anchor, draft.mark)}>
-      <span className="cds-talk-row-where">草稿 · {comments.labelOf(draft.anchor)}</span>
+    <button type="button" className="cds-talk-row" data-comment-draft="" data-goto="" data-ca-keep="" onClick={() => comments.store.getState().openDraft(draft.id)}>
+      <span className="cds-talk-row-where">草稿 · {comments.labelOf(draft.anchor)}{draft.others?.length ? ` 等 ${draft.places.length} 处` : ''}</span>
       <span className="cds-talk-row-text">{draft.text}</span>
     </button>
   );

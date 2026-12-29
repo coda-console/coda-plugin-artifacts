@@ -1,0 +1,65 @@
+// 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
+/** 一句话说着哪几处：写话的卡片、留下的批注头上，一处一行。 */
+import { useState, type ReactNode } from 'react';
+import { Icon } from './cds/cds.tsx';
+import type { CommentsController, Draft } from './comments.ts';
+import type { Place } from './places.ts';
+
+/** 超过这么多行先折着。 */
+const LINES = 3;
+
+/** 按在这几颗上不抢走打字的焦点。 */
+const keepFocus = (event: { preventDefault(): void }): void => event.preventDefault();
+
+/** 点一行带人去那一处；`drop` 给了的，每行能去掉。 */
+export function PlaceLines<A>({ comments, places, drop }: { comments: CommentsController<A>; places: readonly Place<A>[]; drop?(id: string): void }): ReactNode {
+  const [all, setAll] = useState(false);
+  const shown = all ? places : places.slice(0, LINES);
+  const { gone } = comments.picks?.many ?? {};
+  return (
+    <div className="cds-places" data-place-lines="">
+      {shown.map(({ id, anchor }) => {
+        const label = comments.labelOf(anchor);
+        const lost = gone?.(anchor) === true;
+        return (
+          <div key={id} className="cds-place" data-place-line={id} data-place-lost={lost ? '' : undefined}>
+            <button type="button" className="cds-place-go" data-place-go="" title={label} disabled={lost} onClick={() => comments.adapter.reveal?.(anchor)}>
+              {label}
+            </button>
+            {lost ? <span className="cds-place-lost">已经没了</span> : null}
+            {drop ? (
+              <button type="button" className="cds-place-drop" aria-label={`去掉 ${label}`} data-place-drop="" onMouseDown={keepFocus} onClick={() => drop(id)}>
+                <Icon name="X" size="sm" />
+              </button>
+            ) : null}
+          </div>
+        );
+      })}
+      {places.length > LINES ? (
+        <button type="button" className="cds-talk-link cds-place-more" data-place-more="" aria-expanded={all} onMouseDown={keepFocus} onClick={() => setAll(!all)}>
+          {all ? '收起' : `还有 ${places.length - LINES} 处`}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** 写话的卡片最上面：说的是什么，和一颗 `再指一处`。 */
+export function PlacesHead<A>({ comments, draft }: { comments: CommentsController<A>; draft: Draft<A> }): ReactNode {
+  const { picks } = comments;
+  const { places } = draft;
+  const more = picks !== null && !draft.mark && picks.many.more(places.map((one) => one.anchor));
+  return (
+    <div className="cds-places-head">
+      <div className="cds-places-top">
+        <span className="cds-places-what">{places.length > 1 ? `说的是 ${places.length} 处` : comments.labelOf(draft.anchor)}</span>
+        {more ? (
+          <button type="button" className="cds-talk-link cds-place-add" data-place-add="" onMouseDown={keepFocus} onClick={() => picks.begin()}>
+            再指一处
+          </button>
+        ) : null}
+      </div>
+      {places.length > 1 ? <PlaceLines comments={comments} places={places} drop={(id) => picks?.drop(id)} /> : null}
+    </div>
+  );
+}

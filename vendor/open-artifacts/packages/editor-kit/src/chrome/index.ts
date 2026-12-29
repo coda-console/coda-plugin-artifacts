@@ -31,6 +31,8 @@ export interface Act {
   label: string;
   icon?: Icon;
   text?: boolean;
+  /** 页面窄（<640）时只剩图标。 */
+  short?: boolean;
   on?: boolean;
   /** 拿在手上的工具（形状、画笔、图片、指一处）：亮着就是正拿着，摆着它的那一条收起、滑动时都不走。光标所在的字是标题、粗体才亮的不是，不标。 */
   tool?: boolean;
@@ -106,6 +108,12 @@ export type Groups = BarItem[][];
 export interface Bottom { groups: Groups; phone: 'add' | 'more' | Act }
 /** 只在 iPhone：正在做一件事时底下换成的一条（拿着笔；打字时贴着键盘的一排）。不随滑动藏。 */
 export interface PhoneMode { groups: Groups; done(): void }
+export interface PickingAct { id: string; label: string; disabled: boolean; run(): void }
+/**
+ * 正在一处一处加减时，底下整个换成的一条（两种设备都是），不随收起、滑动藏；选中条这时先收着。
+ * `said` 左边一句现在几处；`go` 是蓝的那颗，永远在最右，意思是「点好了，往下走」。
+ */
+export interface Picking { said: string; acts: readonly PickingAct[]; go: PickingAct }
 /** 看旧版本：底边整个换成这一条，不随滑动藏。没给 `prev`、`next` 就是灰的。`restoring`：正在写，那一颗写「正在恢复…」、点不动。 */
 export interface Review {
   label: string; prev?(): void; next?(): void; compare: { on: boolean; disabled?: boolean; toggle(): void }; restore(): void; restoring?: boolean; leave(): void;
@@ -113,6 +121,8 @@ export interface Review {
 /** 贴着选中的那一条。`rect` 每次画时现问；画面动了调 `moved()`。`panel`：这样东西有面板，最前多一颗。`say`：最后的「说一句」。 */
 export interface Selection {
   rect(): Rect | null; tools: Groups; panel?(): void; say?(): void;
+  /** `说一句` 右边的 `再指一处`：带着选中的这几处接着加减。 */
+  again?(): void;
   /** 选中那样自己的批注标记（页面坐标，看得见的那一块）：贴身条不盖住它们。挪了要叫 `moved()`。 */
   marks?(): Rect[];
 }
@@ -127,6 +137,8 @@ export interface Near {
    * 它的 `anchor()` 回答 null 时停在底边那条的上面；东西挪到屏外也不跟着藏，停在边上。
    */
   stays?: true;
+  /** 现在别重新挑摆在哪一边，跟着那一处挪就行：卡片里刚去掉一行，接着还要点。 */
+  holds?(): boolean;
   /** 自己定高度上限（只管 Mac，iPhone 上还是页面的六成）。宽跟着内容。最多能多高写在 `--ca-near-room` 上，内容照它限高、自己滚。 */
   tall?: number;
   /** 不要压住的框，页面坐标，每次摆时现问。只有 `stays` 的看它；iPhone 上从底下升起，躲不开，由编辑器把画面往上让。 */
@@ -242,8 +254,12 @@ export interface Layout { wide: boolean; dock: 'none' | 'right' | 'bottom' | 'fl
 export interface Chrome {
   bottom(bar: Bottom | null): void;
   phoneMode(bar: PhoneMode | null): void;
+  /** 刚换上来的头 0.4 秒不接鼠标、手指的点按（键盘照算）：连点两下的第二下不会又退出来。 */
+  picking(bar: Picking | null): void;
   review(bar: Review | null): void;
   selection(bar: Selection | null): void;
+  /** 按着 ⇧ 加选时选中条变淡、点得穿过去（见 `chrome/shift.ts`）。 */
+  selectionAside(on: boolean): void;
   /** 选中条、贴着出的框所指的东西在画面上动了。可以每帧调。 */
   moved(): void;
   /** 贴着出一张；别人放着的先收掉，并叫它的 `closed()`。回答只收自己这一张的函数，已经换成别人的就不动。 */

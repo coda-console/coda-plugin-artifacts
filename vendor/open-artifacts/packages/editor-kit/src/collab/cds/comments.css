@@ -601,6 +601,33 @@
 /* 正文里的链接压在下面那行按钮往上借的地方之上：点链接是打开链接，不是「编辑」。 */
 .cds-talk-text a { position: relative; z-index: 2; }
 .cds-talk-item { align-self: flex-start; font-size: 12px; }
+/* 一条指着几处：写话卡片、线程卡片头上一处一行。 */
+.cds-places-top { display: flex; align-items: baseline; gap: 8px; }
+.cds-places-what { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cds-place-add { margin-inline-start: auto; white-space: nowrap; font-size: 12px; }
+.cds-places { display: flex; flex-direction: column; margin-top: 4px; max-height: 148px; overflow-y: auto; }
+.cds-places-card { flex: none; padding: 0 var(--cds-pad-lg) 6px; }
+.cds-places-card .cds-places { margin-top: 0; }
+.cds-place { display: flex; align-items: center; gap: 4px; flex: none; min-height: 24px; }
+.cds-place-go { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-align: start; border: 0; padding: 2px 6px; margin-inline-start: -6px; border-radius: 5px; background: none; font: inherit; font-size: 12px; color: var(--cds-text-primary, inherit); cursor: pointer; }
+.cds-place-go:hover { background: var(--cds-alpha-1); }
+.cds-place-drop { flex: none; display: grid; place-items: center; width: 24px; height: 24px; border: 0; padding: 0; border-radius: 5px; background: none; color: var(--cds-text-muted); cursor: pointer; }
+.cds-place-drop:hover { background: var(--cds-alpha-1); }
+.cds-place-go:disabled { color: var(--cds-text-muted); cursor: default; background: none; }
+.cds-place-lost { flex: none; font-size: 12px; color: var(--cds-text-muted); }
+.cds-place-more { align-self: flex-start; margin: 0; font-size: 12px; }
+@media (pointer: coarse) {
+  .cds-place, .cds-place-drop { min-height: 36px; }
+  .cds-place-drop { width: 40px; }
+  .cds-places { max-height: 196px; }
+  .cds-place-add { padding: 12px 0 12px 12px; margin-block: -12px; }
+}
+/* 同一条说的别的几处：和标记一个颜色的小点。 */
+.cds-spare-pin { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 0; padding: 0; border-radius: 50%; pointer-events: auto; cursor: pointer; background: radial-gradient(circle, #24241f 0 3px, #fff 3.6px); box-shadow: 0 0 0 1px rgb(0 0 0 / 14%), 0 1px 4px rgb(0 0 0 / 28%); }
+.cds-spare-pin[data-by-agent] { background: radial-gradient(circle, #c15f3c 0 3px, #fff 3.6px); }
+.cds-spare-pin[data-open] { outline: 2px solid var(--cds-text-accent); outline-offset: 1px; }
+.cds-spare-pin::after { content: ''; position: absolute; inset: -8px; }
+@media (pointer: coarse) { .cds-spare-pin::after { inset: -14px; } }
 /* 「想问你」的现成答法。 */
 .cds-talk-choices { display: flex; flex-wrap: wrap; gap: 6px; }
 .cds-talk-choice { min-height: 28px; max-width: 100%; border: 1px solid #9333ea; border-radius: 999px; padding: 2px 12px; background: none; font: inherit; font-size: 13px; overflow-wrap: anywhere; color: inherit; cursor: pointer; }

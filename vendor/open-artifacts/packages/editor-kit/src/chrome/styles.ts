@@ -82,6 +82,9 @@ export const CHROME_CSS = `
 .cc-undo { top: auto; left: calc(16px + env(safe-area-inset-left, 0px)); }
 .cc-pop { height: 40px; padding: 0 6px; max-width: calc(100% - 16px); overflow-x: auto; scrollbar-width: none; }
 .cc-pop > * { flex: none; }
+/* 按着 ⇧ 加选：条让开，点得到它压着的东西。 */
+.cc-pop { transition: opacity 0.1s; }
+.cc-pop.cc-aside { opacity: 0.22; pointer-events: none; }
 .cc-touch .cc-pop { height: 44px; padding: 0 4px; }
 /* 放不下时收紧间距（按钮不缩小）：打字那一条最后的「说一句」不用滑就看得到。 */
 .cc-pop.cc-tight { padding: 0 2px; }
@@ -146,6 +149,7 @@ export const CHROME_CSS = `
 .cc-b:disabled { opacity: 0.4; cursor: default; }
 .cc-b:focus-visible, .cc-field input:focus-visible { outline: 2px solid var(--cc-accent); outline-offset: -2px; }
 .cc-b.cc-solid { background: var(--cc-accent); color: #fff; padding: 0 12px; font-weight: 600; }
+@media (hover: hover) { .cc-b.cc-solid:hover:not(:disabled) { background: color-mix(in srgb, var(--cc-accent) 84%, #000); } }
 .cc-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.333; stroke-linecap: round; stroke-linejoin: round; }
 .cc-icon-24 { stroke-width: 1.8; }
 .cc-swatch { width: 18px; height: 18px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.5); }

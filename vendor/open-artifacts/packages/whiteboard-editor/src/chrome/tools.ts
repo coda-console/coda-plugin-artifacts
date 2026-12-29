@@ -97,10 +97,10 @@ function marks(): Rect[] {
     const at = anchorPlace(anchor, elements, measures, zoom);
     return at !== undefined && (at.ids ?? (at.id === undefined ? [] : [at.id])).some((id) => chosen.has(id));
   };
-  // 图钉的名字：线程是它自己的编号，没发出去的话是 `kept:` 加第几份。
+  // 图钉的名字：线程是它自己的编号，没发出去的话是 `kept:` 加它的编号。
   const own = new Set([
     ...threads.filter((thread) => on(boardComments.anchorOf(thread).anchor)).map((thread) => thread.id),
-    ...drafts.flatMap((draft, n) => (on(draft.anchor.anchor) ? [`kept:${n}`] : [])),
+    ...drafts.flatMap((draft) => (on(draft.anchor.anchor) ? [`kept:${draft.id}`] : [])),
   ]);
   if (own.size === 0) return [];
   return [...document.querySelectorAll('[data-comment-layer]')]
