@@ -252,6 +252,35 @@ export function severalSteps(h) {
     }
   });
 
+  check('several-done', '说着几处的那条，助手做完、人还没关：标记和小点照画，重开也在，打开还是几行；关掉才都没有', async () => {
+    const P = '.md-preview';
+    const name = await open(PLAN, { editing: false, shown: null });
+    await pick('周六早上出发', P);
+    await again();
+    await touch('自己带水', P);
+    await touch('防潮垫', P);
+    await push('pick-say');
+    await until('光标在留话框里', focused);
+    await write('这几处写短');
+    await click('[data-cds-part=send]');
+    const one = await until('交给了会话', async () => { const found = await thread(name, '这几处写短'); return found?.agent && found; });
+    const drawn = async (what) => { await until(`${what}：一个标记、两个小点`, async () => JSON.stringify([await markIds(), await dots()]) === JSON.stringify([[one.id], [one.id, one.id]])); };
+    await fold();
+    await drawn('交出去以后');
+    await artifact('reply', { file: name, thread: `${one.id}#1`, text: '都写短了。', result: 'done' });
+    await until('回话到了', async () => (await artifact('threads', { file: name, thread: one.id })).thread.agent?.status === 'replied');
+    await sleep(300); // 等迟到的
+    await drawn('做完以后');
+    await shot('several-done');
+    await visit(name);
+    await drawn('重开以后');
+    await click(`[data-mark="${one.id}"]`);
+    await until('打开还是三行，回话也在', async () => (await rows()).length === 3 && (await cards()).join().includes('都写短了'));
+    await artifact('resolve', { file: name, thread: one.id });
+    await fold(); // 处理完的，卡片开着时还画着它在哪
+    await until('关掉就都没有了', async () => (await markIds()).length + (await dots()).length === 0);
+  });
+
   check('several-away', '多选到一半、没写字就再指一处、再指一处到一半，换走再回来：不在多选里、没有东西选着；写了一半的话还说着那几处', async () => {
     const there = await open(PLAN, { editing: false, shown: null });
     const here = await open(PLAN, { editing: false, shown: null });

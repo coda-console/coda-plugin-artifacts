@@ -358,6 +358,41 @@ export function steps(h) {
       },
     },
     {
+      id: 'several-done', title: '说着几处的那条，助手做完、人还没关：标记和小点照画，重开也在，打开还是几行；关掉才都没有',
+      async run() {
+        const name = await h.open();
+        await gather(H3(0), H3(1), H3(2));
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('留话框', async () => (await field()) === '');
+        await h.type('三处写短');
+        const letters = h.told.length;
+        await click('button', '发给助手');
+        const [one] = await saved(1);
+        await until('助手收到了', () => h.told.length > letters);
+        const drawn = async (what) => {
+          await until(`${what}：一个标记、两个小点`, async () => {
+            const all = (await marks()).map(({ tone }) => tone.includes('spare'));
+            return JSON.stringify(all.sort()) === '[false,true,true]';
+          });
+        };
+        await drawn('交出去以后');
+        await h.artifact('reply', { file: name, thread: `${one.id}#1`, text: '都写短了。', result: 'done' });
+        await until('回话到了', () => run(`${store}.threads[0].agent?.status === 'replied'`));
+        await sleep(300); // 等迟到的
+        await drawn('做完以后');
+        await h.shot('several-done');
+        await h.visit(name);
+        await saved(1);
+        await pointAt(); // 平时标记藏着，指着的时候才画
+        await drawn('重开以后');
+        await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
+        await until('打开还是三行，回话也在', async () => (await rows()).length === 3 && (await card()).join().includes('都写短了'));
+        await h.artifact('resolve', { file: name, thread: one.id });
+        await run(`void ${store}.setActive(null)`); // 处理完的，卡片开着时还画着它在哪
+        await until('关掉就都没有了', async () => (await marks()).length === 0);
+      },
+    },
+    {
       id: 'several-lost', title: '助手删了一处：选着的、写着的少一处并说一声；留下的那条，那一行写「已经没了」，头一处没了标记跟到还在的',
       async run() {
         const name = await h.open();
