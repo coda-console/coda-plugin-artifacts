@@ -80,6 +80,49 @@ test('平时一改就存、最多隔 50 毫秒一次；没有改动就不碰那�
   assert.equal(client.entries()[0].steps[0].write.patch.text, '六');
 });
 
+/** 一页：`says` 是客户端说的，`turns` 是页面自己的 visibilitychange；听到的都按先后记在 `heard`。 */
+function hiding(state = 'visible') {
+  const page = new EventTarget(), root = { gone: false, toggleAttribute: (_, on) => void (root.gone = on) }, handlers = {}, heard = [];
+  page.document = Object.assign(new EventTarget(), { visibilityState: state, documentElement: root });
+  for (const name of ['finish', 'leaving']) page.addEventListener(`openartifacts:${name}`, () => heard.push(name));
+  page.addEventListener('openartifacts:away', () => heard.push(root.gone ? '藏' : '露'));
+  const own = { onLeave: (flush) => void (own.leave = () => (flush(), heard.push('存底'))) };
+  watchLeaving({ on: (name, run) => { handlers[name] = run; } }, page, own);
+  return {
+    root, heard: () => heard.splice(0), says: (value) => handlers.visibility(value), bye: () => page.dispatchEvent(new Event('pagehide')),
+    turns: (to) => { page.document.visibilityState = to; page.document.dispatchEvent(new Event('visibilitychange')); },
+  };
+}
+
+test('转后台、露回来：两种信号哪样先到、重复几遍，藏一回只说一声；两样都说露着才算露着；手上的不催着算完', () => {
+  const it = hiding();
+  it.turns('hidden');
+  assert.deepEqual(it.heard(), ['藏'], '页面自己知道的：只是藏着，不当成要走');
+  it.turns('hidden');
+  assert.deepEqual(it.heard(), []);
+  it.says(false);
+  assert.deepEqual(it.heard(), ['leaving', '存底'], '接着要卸掉它：交出攒着的、存底，和从前一样');
+  it.turns('visible');
+  assert.deepEqual([it.heard(), it.root.gone], [[], true], '客户端还说藏着');
+  it.says({ visible: true });
+  it.says(true);
+  assert.deepEqual([it.heard(), it.root.gone], [['露'], false]);
+  for (let i = 0; i < 10; i += 1) for (const to of ['hidden', 'visible']) it.turns(to);
+  assert.deepEqual(it.heard(), Array.from({ length: 10 }, () => ['藏', '露']).flat());
+
+  it.says({ visible: false });
+  assert.deepEqual(it.heard(), ['leaving', '存底', '藏'], '客户端先说');
+  it.turns('hidden');
+  it.says(true);
+  assert.deepEqual(it.heard(), [], '页面自己还藏着');
+  it.turns('visible');
+  assert.deepEqual(it.heard(), ['露']);
+  it.bye();
+  assert.deepEqual(it.heard(), ['leaving', '存底'], '关页面：和从前一样');
+
+  assert.equal(hiding('hidden').root.gone, true, '一载入就在后台');
+});
+
 test('存不进去（没有桥、平台不收）不影响别的', () => {
   const client = slot();
   const { unsent, coda } = client.page();
