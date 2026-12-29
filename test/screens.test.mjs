@@ -190,14 +190,16 @@ async function heldEnter(asked, more) {
   let open;
   const gate = new Promise((done) => { open = done; });
   let asks = 0;
+  let sent = 0;
   const page = pageOn(env, { net: async (send, path) => {
+    sent += 1;
     if (path === 'boards/enter') {
       asks += 1;
       await gate;
     }
     return send();
   }, ...more });
-  return { env, file, page, open, asks: () => asks };
+  return { env, file, page, open, asks: () => asks, sent: () => sent };
 }
 
 test('问自己是谁一直没有回答：带着文件来的到点就算没问到，照带来的开；之后问到了只并名单，不把人带走', async () => {
@@ -209,6 +211,39 @@ test('问自己是谁一直没有回答：带着文件来的到点就算没问�
   await page.settled();
   assert.deepEqual(names(page.screen).toSorted(), ['a.md', 'b.md']);
   assert.deepEqual(await pageOn(env).screen.enter(click(1, 'a.md')), { again: true, id: env.ids['a.md'], name: 'a.md' }, '眼前的还是人点的那一份');
+});
+
+test('到点没问成、带来的那一份又打不开，停在首页：首页自己接着问，名单补得回来；不算人回了首页，切走再切回来、重来都回上次那一份', async () => {
+  const { env, page, open, asks } = await heldEnter('a.md', { patience: 30 });
+  await assert.rejects(page.screen.enter(click(1, 'a.md')), { code: 'unavailable', timedOut: true });
+  assert.deepEqual(names(page.screen), []);
+  page.screen.catchUp('s1');
+  open();
+  await page.settled();
+  assert.deepEqual([names(page.screen).toSorted(), asks()], [['a.md', 'b.md'], 2]);
+  page.screen.catchUp('s1'); // 问到了的不再问
+  await page.settled();
+  assert.equal(asks(), 2);
+  assert.deepEqual(await page.screen.enter({ ...click(1, 'a.md'), moved: true }), { again: true, id: env.ids['b.md'], name: 'b.md' });
+  page.screen.remove('s1', env.ids['a.md']); // 首页上去掉一份：眼前那份还是原来的
+  await page.settled();
+  assert.deepEqual(await pageOn(env).screen.enter(click(1, 'a.md')), { again: true, id: env.ids['b.md'], name: 'b.md' });
+});
+
+test('首页接着问：人已经动过的、没挂过的会话，不多问；问到了的一句都不再说', async () => {
+  const { env, file, page, open, asks, sent } = await heldEnter('a.md', { patience: 30 });
+  page.screen.catchUp('别的');
+  await page.screen.enter(click(1, 'a.md')).catch(() => {});
+  page.screen.front(click(1, 'a.md'), file('a.md'));
+  page.screen.catchUp('s1');
+  open();
+  await page.settled();
+  assert.equal(asks(), 2, '报的时候自己会问');
+  const before = sent();
+  page.screen.catchUp('s1');
+  await page.settled();
+  assert.equal(sent(), before);
+  assert.deepEqual(await pageOn(env).screen.enter(click(1, 'a.md')), { again: true, id: env.ids['a.md'], name: 'a.md' });
 });
 
 test('没带文件的不受这个时限管：等到有回答，回上次那一份', async () => {

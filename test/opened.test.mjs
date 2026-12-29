@@ -12,18 +12,22 @@ import { failRead } from './support/faults.mjs';
 import { mockCoda, request, SAMPLE, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 /** 名单是 `files` 的一页。 */
-function pageOf(files, { answer = () => ({ beside: [] }) } = {}) {
+function pageOf(files, { answer = () => ({ beside: [] }), recent = () => ({ opened: [] }) } = {}) {
   const listeners = new Set();
   const asked = [];
+  const dots = () => asked.filter(([path]) => path === 'files/home');
   const waiting = [];
   const events = {};
   const page = { visibilityState: 'visible', addEventListener: (type, run) => { events[type] = run; } };
-  const screen = { files: () => files, onChange: (run) => listeners.add(run) };
+  const late = [];
+  const screen = { files: () => files, onChange: (run) => listeners.add(run), catchUp: (session) => late.push(session) };
   const opened = createOpened({
     screen, page, timers: { setTimeout: (run, ms) => (waiting.push({ run, ms }), waiting.length), clearTimeout: (n) => { if (n) waiting[n - 1] = null; } },
-    ask: async (path, body, how) => { asked.push([path, body, how]); return answer(body); },
+    ask: async (path, body, how) => { asked.push([path, body, how]); return path === 'boards/recent' ? recent(body) : answer(body); },
   });
-  return { opened, asked, page, fire: () => events.visibilitychange(), later: () => waiting.filter(Boolean), tick: () => { const [one] = waiting.filter(Boolean); waiting.fill(null); one.run(); } };
+  /** 名单上多了、少了几份。 */
+  const lists = (next) => { files = next; for (const run of listeners) run('s'); };
+  return { opened, lists, late, asked: { get length() { return dots().length; }, at: (n) => dots().at(n) }, titles: () => asked.filter(([path]) => path === 'boards/recent').map(([, body]) => body), page, fire: () => events.visibilitychange(), later: () => waiting.filter(Boolean), tick: () => { const [one] = waiting.filter(Boolean); waiting.fill(null); one.run(); } };
 }
 const settle = () => new Promise((done) => setImmediate(done));
 
@@ -49,8 +53,8 @@ test('停在首页：当场问，隔几秒再问；藏起来不问，露出来�
   const stop = new AbortController();
   one.opened.watch('s', stop.signal);
   await settle();
-  assert.deepEqual([one.asked.length, one.asked[0][1].files, one.opened.dotted('s', 'a'), one.later().map(({ ms }) => ms)], [1, ['a'], true, [ASK_MS]]);
-  assert.equal(one.asked[0][2].limit, ASK_MS, '一次没有回答，不能从此不问了');
+  assert.deepEqual([one.asked.length, one.asked.at(0)[1].files, one.opened.dotted('s', 'a'), one.later().map(({ ms }) => ms)], [1, ['a'], true, [ASK_MS]]);
+  assert.equal(one.asked.at(0)[2].limit, ASK_MS, '一次没有回答，不能从此不问了');
   one.tick();
   await settle();
   one.page.visibilityState = 'hidden';
@@ -62,12 +66,55 @@ test('停在首页：当场问，隔几秒再问；藏起来不问，露出来�
   await settle();
   assert.equal(one.asked.length, 3);
   stop.abort();
-  assert.deepEqual([one.asked.at(-1)[1].gone && one.asked.at(-1)[1].files.length === 1, one.asked.at(-1)[1].view === one.asked[0][1].view, one.later().length], [true, true, 0]);
+  assert.deepEqual([one.asked.at(-1)[1].gone && one.asked.at(-1)[1].files.length === 1, one.asked.at(-1)[1].view === one.asked.at(0)[1].view, one.later().length], [true, true, 0]);
 
   const old = pageOf([{ id: 'a', name: 'a.md' }], { answer: () => Promise.reject(Object.assign(new Error('没有'), { code: 'not_found' })) });
   old.opened.watch('s', new AbortController().signal);
   await settle();
   assert.deepEqual([old.asked.length, old.later().length], [1, 0]);
+});
+
+test('停在首页时名单还没问到：接着去问；后到的那几份也问标题、照名字开不开得到，问过的、去掉的不再问', async () => {
+  const [a, b] = [{ id: 'a', name: 'a.md' }, { id: 'b', name: 'b.md' }];
+  const one = pageOf([], { recent: ({ opened }) => ({ opened: opened.filter((id) => id !== 'a').map((id) => ({ id, title: `标题 ${id}` })) }) });
+  const stop = new AbortController();
+  one.opened.watch('s', stop.signal);
+  assert.deepEqual([one.late, one.titles()], [['s'], []]);
+  one.lists([a, b]);
+  await settle();
+  assert.deepEqual([one.titles(), one.opened.rows('s').map((row) => row.name), one.opened.taken('s')], [[{ session: 's', opened: ['a', 'b'] }], ['a', '标题 b'], ['b.md']]);
+  one.lists([b]);
+  one.lists([b, { id: 'c', name: 'c.md' }]);
+  await settle();
+  assert.deepEqual(one.titles().slice(1), [{ session: 's', opened: ['b', 'c'] }]);
+  stop.abort();
+  one.lists([b, { id: 'd', name: 'd.md' }]);
+  assert.equal(one.titles().length, 2, '不在首页了，不问');
+});
+
+test('停在首页，问标题没问成：跟着问小点的那一趟再问，藏起来不问；问成了就不再问，别人占着的名字也放开了', async () => {
+  let broken = true;
+  const one = pageOf([{ id: 'a', name: '甲.md' }, { id: 'b', name: '乙.md' }], { recent: () => (broken ? Promise.reject(Object.assign(new Error('一时连不上'), { code: 'unavailable' })) : { opened: [{ id: 'a', title: '发布安排' }] }) });
+  const stop = new AbortController();
+  one.opened.watch('s', stop.signal);
+  await settle();
+  assert.deepEqual([one.titles().length, one.later().map(({ ms }) => ms), one.opened.taken('s')], [1, [ASK_MS], ['甲.md', '乙.md']], '没问成的不当场再问，名字照旧占着');
+  one.tick();
+  await settle();
+  assert.equal(one.titles().length, 2);
+  one.page.visibilityState = 'hidden';
+  one.tick();
+  await settle();
+  assert.equal(one.titles().length, 2, '藏起来不问');
+  broken = false;
+  one.page.visibilityState = 'visible';
+  one.fire();
+  await settle();
+  assert.deepEqual([one.titles().at(-1), one.opened.rows('s')[0].name, one.opened.taken('s')], [{ session: 's', opened: ['a', 'b'] }, '发布安排', ['甲.md']]);
+  one.tick();
+  await settle();
+  assert.deepEqual([one.titles().length, one.asked.length], [3, 4], '问成了：小点照问，标题不再问');
+  stop.abort();
 });
 
 test('名单随报告走，报成了再取哪几份该亮点；为它换过来的只说一次', async (t) => {
@@ -99,6 +146,7 @@ test('名单随报告走，报成了再取哪几份该亮点；为它换过来�
   focus.take({ type: 'focus', rev: 2 });
   await waitFor(() => focus.capability.point()?.id === 'p-2');
   assert.equal(focus.capability.brought('p-2'), false, '后来指的不挪画面');
+  focus.capability.drew('p-2');
   change(); // 名单没变
   beside = [];
   change();
@@ -133,7 +181,7 @@ test('「最近改过的」不列名单里有的，名单里的一并说标题�
   assert.deepEqual((await ask({ id: ids['a.md'] })).opened, []);
   const undo = failRead(join(state, 'files', ids['docs/c.md'], 'meta.json'));
   t.after(undo);
-  assert.deepEqual((await ask({ id: ids['a.md'], opened })).opened, [{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }, { id: ids['docs/c.md'] }], '一时读不出的只说编号，不当不在了');
+  assert.deepEqual((await ask({ id: ids['a.md'], opened })).opened, [{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }], '一时读不出的也不说');
 });
 
 test('首页的「最近」不重复列上面有的，后面的补上来', () => {
