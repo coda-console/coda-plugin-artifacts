@@ -58,7 +58,15 @@ const KINDS = {
   },
   网页: {
     file: '丙.html', text: samplePage(), by: 4,
-    move: (p) => p.inside('void scrollTo({ top: 420, behavior: "instant" })'),
+    // 换回来头几秒编辑器还在替人摆回原处，只有人动了手才停：先真的滚一下，再滚到准的地方。滚的那一下可能正赶上路上的一次摆，所以看它站住了没有。
+    async move(p) {
+      await wheel(p, 60);
+      await until('滚过去了', async () => {
+        const to = await p.inside('scrollTo({ top: 420, behavior: "instant" }), scrollY'); // 窗口高的滚不到 420，到底为止
+        await sleep(250);
+        return to > 0 && near(await p.inside('scrollY'), to, 2);
+      });
+    },
     at: async (p) => [await p.inside('scrollY')],
     ready: (p) => until('网页在跑', async () => (await p.ev('window.__codaArtifacts.desk?.page?.state?.()'))?.how === 'running', 25_000),
     edit: (rig) => rig.agent('丙.html', '离城一个小时', '离城半个小时'),
