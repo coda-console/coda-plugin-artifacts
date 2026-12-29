@@ -1,0 +1,188 @@
+// 图片对外的几样算图的活：看一眼、要数字、量框、页面要的块（made）、另存、放图收进来。排队和进程在 desk.mjs，这里只核对入参、找原料。
+// `hand`：hands.mjs 的 handFor。文档都是 Map(路径 → 文档)。
+import { readFile } from 'node:fs/promises';
+import { BufferError } from '../errors.mjs';
+import { sha256 } from '../files.mjs';
+import { LIMITS, boxOf, outOf, problemOf } from './doc.mjs';
+import { headOf } from './head.mjs';
+
+/** 看一眼交回的图，最长边。 */
+const LOOK_SIDE = 2000;
+const TILE = 1024;
+const MOST_TILES = 64;
+const SLOT = /^[\w-]{1,64}$/;
+const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+const invalid = (message) => new BufferError('invalid', message);
+const whole = (value, low) => Number.isInteger(value) && value >= low;
+
+/** 随便一层里换上 `more`，借 doc.mjs 查：尺寸、字的规矩只写在那里。 */
+const check = (kind, more) => {
+  const wrong = problemOf('layers/x', { kind, name: 'x', place: { in: null, ord: '1' }, by: 'person', at: [0, 0], ...more });
+  if (wrong) throw invalid(wrong);
+};
+
+/** [x, y, 宽, 高] 落在画布里的那一块；写法不对、全在外面的抛 invalid。 */
+export function areaIn(area, { w, h }) {
+  if (!Array.isArray(area) || area.length !== 4 || !area.every(Number.isInteger) || area[2] < 1 || area[3] < 1) throw invalid('area 应为 [x, y, 宽, 高]，画布像素，整数，宽高至少 1');
+  const [x, y] = [Math.max(0, area[0]), Math.max(0, area[1])];
+  const cut = [x, y, Math.min(w, area[0] + area[2]) - x, Math.min(h, area[1] + area[3]) - y];
+  if (cut[2] < 1 || cut[3] < 1) throw invalid(`area 全在图外面：画布是 ${w}×${h}`);
+  return cut;
+}
+
+/**
+ * 一张要放进来的图：不能直接用的（太大、四色、HEIC、16 位）先转一份。`convert(路径, { max, side })` → { path, w, h, from }。
+ * 回答 { path（该留成原料的那一份）, of: [宽, 高], hash?（没转的：量的那份字节的编号）, from?（缩小过的，原来多大） }。
+ */
+export async function fitPicture(path, convert) {
+  const bytes = await readFile(path), { kind, w, h, bits } = headOf(bytes);
+  const small = w * h <= LIMITS.pixels && Math.max(w, h) <= LIMITS.side;
+  if (small && bits !== 16 && kind !== 'cmyk' && kind !== 'heic') return { path, of: [w, h], hash: sha256(bytes) };
+  const made = await convert(path, { max: LIMITS.pixels, side: LIMITS.side });
+  return { path: made.path, of: [made.w, made.h], ...(small ? {} : { from: made.from }) };
+}
+
+export function serveOn(desk) {
+  const heads = new Map(); // 旧的原图 → 它的画布；看旧版本时要
+  /** `src` 那张图的画布：现在这张，或这份文件留着的一张旧图。 */
+  async function canvasOf(src, documents, hand) {
+    const now = documents.get('canvas');
+    if (src === now.src) return now;
+    const path = typeof src === 'string' ? await hand.held(src) : null;
+    if (path === null) throw invalid('没有这张图');
+    if (!heads.has(src)) {
+      const { w, h, kind, space } = headOf(await readFile(path));
+      heads.set(src, { src, w, h, kind, space });
+      if (heads.size > 100) heads.delete(heads.keys().next().value);
+    }
+    return heads.get(src);
+  }
+  /** 用得到原图才去碰它：文件这会儿不在，不耽误写字。 */
+  const near = (needs, { src }, hand, run) => (needs ? hand.from(src, run) : run(hand.source));
+
+  /** 一层字多大、哪些字换成了系统的。放在内存和 made/ 里，一样的不重算。 */
+  const sizeOf = (layer, canvas, hand) => near(canvas.space !== 'srgb', canvas, hand, (source) => desk.text({ canvas, source, store: hand.store, n: 1, text: layer.text, signal: hand.signal }));
+
+  return {
+    /** 这几层在画布上的框，和字里换成系统字的那几个：{ boxes: Map(编号 → 框), missing: { 编号: [字] } }。量不出的不给，不算错。 */
+    async measure(documents, ids, hand) {
+      const canvas = documents.get('canvas'), boxes = new Map(), missing = {};
+      await Promise.all(ids.map(async (id) => {
+        const layer = documents.get(`layers/${id}`);
+        try {
+          const size = layer?.kind === 'text' ? await sizeOf(layer, canvas, hand) : null;
+          const box = layer && boxOf(documents, id, () => size);
+          if (box) boxes.set(id, box);
+          if (size?.missing.length > 0) missing[id] = size.missing;
+        } catch (error) {
+          if (!(error instanceof BufferError)) throw error;
+        }
+      }));
+      return { boxes, missing };
+    },
+
+    /** 合成以后那一块的数字。 */
+    async numbers(documents, area, hand) {
+      const canvas = documents.get('canvas'), cut = areaIn(area, canvas);
+      const { numbers } = await hand.from(canvas.src, (source) => desk.look({ documents, source, store: hand.store, area: cut, numbers: true, signal: hand.signal }));
+      return { area: cut, ...numbers };
+    },
+
+    /** 看一眼，存成 PNG → { path, mime }。`only`：只看一层；`area`：放大一块。 */
+    async look(documents, { only, area }, hand) {
+      const canvas = documents.get('canvas'), cut = area === undefined ? undefined : areaIn(area, canvas);
+      if (only !== undefined) {
+        const layer = documents.get(`layers/${only}`);
+        if (!layer) throw new BufferError('not_found', `没有这一层：${only}`);
+        if (layer.kind === 'adjust') throw invalid(`「${layer.name}」是调色，自己没有样子。看整张，或给 area 放大一块`);
+        if (layer.hidden) throw invalid(`「${layer.name}」藏着，画不出来`);
+      }
+      const { key } = await hand.from(canvas.src, (source) => desk.look({ documents, source, store: hand.store, only, area: cut, max: LOOK_SIDE, signal: hand.signal }));
+      return { path: hand.store.path(key), mime: 'image/png' };
+    },
+
+    /** 另存用的一份 PNG，原来多大就多大，拍摄信息带着 → { path, w, h }。带不过去的，打开时就在 `viewOnly` 里说了（head.mjs）。 */
+    async copy(documents, hand) {
+      const { key, w, h } = await hand.from(documents.get('canvas').src, (source) => desk.look({ documents, source, store: hand.store, shot: true, signal: hand.signal }));
+      return { path: hand.store.path(key), w, h };
+    },
+
+    /** 页面要的一块（POST /files/<编号>/made）：写字、缩小图、原图切块。 */
+    async made(body, documents, hand) {
+      const { n } = body, now = documents.get('canvas');
+      if (![1, 2, 4, 8].includes(n)) throw invalid('n 应为 1、2、4、8');
+      if (body.slot !== undefined && !(typeof body.slot === 'string' && SLOT.test(body.slot))) throw invalid('slot 应为 1～64 个字母、数字或横线');
+      const rest = { store: hand.store, n, signal: hand.signal, ...(body.slot === undefined ? {} : { slot: `${hand.id} ${body.slot}` }) }; // 各文件各排各的
+      if (body.do === 'text') {
+        const glow = body.glow ?? null;
+        check('text', { text: body.text, ...(glow === null ? {} : { glow }) });
+        return near(now.space !== 'srgb', now, hand, (source) => desk.text({ canvas: now, source, text: body.text, glow, ...rest }));
+      }
+      if (body.do === 'scale') {
+        const { px, size } = body;
+        if (px !== now.src && (typeof px !== 'string' || await hand.held(px) === null)) throw invalid('没有这张图');
+        check('picture', { px, of: size, size });
+        return near(px === now.src || now.space !== 'srgb', now, hand, (source) => desk.scale({ canvas: now, source, px, size, ...rest }));
+      }
+      if (body.do === 'tiles') {
+        const canvas = await canvasOf(body.src, documents, hand), { tiles } = body, [columns, rows] = [canvas.w, canvas.h].map((side) => Math.ceil(Math.ceil(side / n) / TILE));
+        const fits = (tile) => Array.isArray(tile) && tile.length === 2 && tile.every((v) => whole(v, 0)) && tile[0] < columns && tile[1] < rows;
+        if (!Array.isArray(tiles) || tiles.length < 1 || tiles.length > MOST_TILES || !tiles.every(fits)) throw invalid(`tiles 应为 1～${MOST_TILES} 块 [列, 行]，这一档一共 ${columns} 列、${rows} 行`);
+        if (new Set(tiles.map(String)).size < tiles.length) throw invalid('tiles 里同一块写了两次');
+        return near(canvas === now, now, hand, (source) => desk.tiles({ canvas, source, tiles, ...rest }));
+      }
+      throw invalid(`不会做：${String(body.do).slice(0, 20)}`);
+    },
+
+    /**
+     * 助手放图：写着 `src`（图片文件的路径）的，读进来留成原料，换成 `px`；直接写 `px`（交过的原料）的照用。`of` 都由这里量，写了什么都不认。
+     * 回答 { writes, shrunk: { 编号: { from, to } } }。`documents`：现在的文档；后面几样是 hands.mjs 的 intakeHands。
+     */
+    async intake(writes, documents, { locate, held, original, put, convert }) {
+      const next = [], shrunk = {};
+      for (const write of writes) {
+        const field = write.op === 'update' ? 'patch' : 'data', given = write[field];
+        if (!isObject(given) || write.path === 'layers/photo' || (given.src === undefined && given.px === undefined && given.of === undefined)) {
+          next.push(write);
+          continue;
+        }
+        const { src, of, ...layer } = given, now = documents.get(write.path)?.px;
+        // 没换图的不用量：原来多大还是多大（fill.mjs）。
+        if (src === undefined && (typeof layer.px !== 'string' || layer.px === now)) {
+          next.push({ ...write, [field]: layer });
+          continue;
+        }
+        const add = async (path) => {
+          const fit = await fitPicture(path, convert);
+          if (src === undefined && fit.path === path) return { fit, key: layer.px };
+          const key = await put(fit.path);
+          // 量的和留的得是同一份：正有人在写这个文件。
+          if (fit.hash !== undefined && fit.hash !== key) throw new BufferError('conflict', '这个文件正在变，再试一次');
+          return { fit, key };
+        };
+        const place = async () => {
+          if (src !== undefined) return add(await locate(src));
+          const path = await held(layer.px);
+          if (path !== null) return add(path);
+          if (layer.px === documents.get('canvas').src) return original(layer.px, add); // 原图可能还没留底
+          throw new BufferError('missing_pieces', '这张图还没交上来，或者坏了，整批没有写入');
+        };
+        let fit, key;
+        try {
+          ({ fit, key } = await place());
+        } catch (error) {
+          throw error instanceof BufferError ? new BufferError(error.code, `${src ?? write.path}：${error.message}`) : error;
+        }
+        next.push({ ...write, [field]: { ...layer, px: key, of: fit.of } });
+        if (fit.from) shrunk[write.path.slice('layers/'.length)] = { from: fit.from, to: fit.of };
+      }
+      return { writes: next, shrunk };
+    },
+  };
+}
+
+/** 这批写的几层的框，写成回执里的样子：{ 编号: { box, out? } }。 */
+export const boxesFor = (documents, boxes) => Object.fromEntries([...boxes].map(([id, box]) => {
+  const out = outOf(documents.get('canvas'), box);
+  return [id, { box, ...(out ? { out } : {}) }];
+}));

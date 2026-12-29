@@ -24,11 +24,16 @@ class FolderLook extends EventEmitter {
   constructor(path, listener) {
     super();
     if (listener) this.on('change', listener);
+    let last = null;
     const look = () => {
-      const stats = fs.statSync(path, { bigint: true, throwIfNoEntry: false });
-      return stats ? `${stats.ino}:${stats.mtimeNs}` : null;
+      try {
+        const stats = fs.statSync(path, { bigint: true, throwIfNoEntry: false });
+        return stats ? `${stats.ino}:${stats.mtimeNs}` : null;
+      } catch {
+        return last; // 上级目录一时进不去：真的盯也只是没有动静
+      }
     };
-    let last = look();
+    last = look();
     this.timer = setInterval(() => {
       const now = look();
       if (now === last) return;

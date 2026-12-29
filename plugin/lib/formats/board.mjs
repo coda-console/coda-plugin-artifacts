@@ -7,6 +7,7 @@ import { changedPaths } from '../changed-paths.mjs';
 import { ARTIFACT_KIND } from '../protocols.mjs';
 import { boardKit } from '../proposal/kits/board.mjs';
 import { ANCHOR_KIND_LABELS, ELEMENT_ID_PATTERN, FLUSH_STYLE, MAX_ANCHOR_ITEMS, MAX_BOARD_ELEMENTS, MAX_SYNC_RECORD_BYTES, encodeCommentAnchor, encodeItemsAnchor, followedStickers, isBoxElement, normalizeCommentLabelText, normalizeElement, partCell, partText, textParts, toStoredElement, partLayer, drawingLayerName, elementLayers, layerDrawn, layerPart, areaAnchorFor, areaCommentLabel, commentAreaCover } from '../oa/board-core.mjs';
+import { boardAgentOn } from './board-agent.mjs';
 import { boardWorking } from './board-working.mjs';
 import { fits, saidBefore } from '../text/anchor.mjs';
 import { anchorIn, changeOf, drift } from '../text/drift.mjs';
@@ -183,6 +184,8 @@ export const boardFormat = Object.freeze({
   },
   labels: { file: '白板', whole: '整块白板', entity: '元素', persistedPaths: 'board/meta、elements/<id>', at: '元素编号', atMany: '编号' },
   limits: { entities: MAX_BOARD_ELEMENTS, documentBytes: MAX_SYNC_RECORD_BYTES },
+  /** 助手的 read、write、look（board-agent.mjs）。 */
+  agent: boardAgentOn({ documentBytes: MAX_SYNC_RECORD_BYTES }),
   /** 给方案的现成算法（docs/runtime.md 第 4.2 节）：一个自成一体的函数，视图把它的源码送进跑方案的 Worker。 */
   kit: boardKit,
   /** 面板的写法在哪：propose 收到写错的面板时接在原因后面。 */

@@ -25,7 +25,7 @@ export function shelfOf(state, clones) {
 }
 
 /** `clones`：当磁盘能不能写时复制。不能的，原图先欠着，第一次改之前才留。 */
-export async function pictures({ first = photo('原图'), clones = true } = {}) {
+export async function pictures({ first = photo('原图'), clones = true, flags, edition, roomFor, lighter, busy } = {}) {
   const root = await tempDir();
   const state = join(root, 'state');
   const checkout = join(root, 'work');
@@ -34,13 +34,20 @@ export async function pictures({ first = photo('原图'), clones = true } = {}) 
   await writeFile(file, first);
   const { host } = mockCoda({ state, threads: { s1: workspaceOf(checkout) } });
   const desk = createDesk();
-  const format = derivedFormat(desk);
-  const unregister = registerFormat(format);
+  let format = derivedFormat(desk, { flags, edition, roomFor, lighter, busy });
+  let unregister = registerFormat(format);
   const id = fileIdOf(await realpath(checkout), PATH);
   let serial = 0;
   const env = {
-    state, checkout, file, host, clones, desk, format, id, unregister, log: join(state, 'files', id, 'ops.jsonl'), first,
+    state, checkout, file, host, clones, desk, id, log: join(state, 'files', id, 'ops.jsonl'), first,
     buffer: null,
+    get format() { return format; },
+    unregister: () => unregister(),
+    useEdition(next) {
+      unregister();
+      format = derivedFormat(desk, { flags, edition: next, roomFor, lighter, busy });
+      unregister = registerFormat(format);
+    },
     start(options = {}) {
       env.buffer = createBuffer({ host, state, matter: shelfOf(state, clones), ...OPTIONS, ...options });
       return env.buffer;
@@ -51,6 +58,13 @@ export async function pictures({ first = photo('原图'), clones = true } = {}) 
     },
     problem: async () => (await env.buffer.snapshot(id)).problem?.code ?? null,
     write: (writes, options) => env.buffer.write(id, writes, { actor: 'person', session: 's1', ...options }),
+    /** 人的一个动作。`tab`：{ stack, origin }。 */
+    async act(tab, action, more = {}) {
+      const { documents } = await env.buffer.snapshot(id);
+      const src = documents.find(({ path }) => path === 'layers/base')?.data.key;
+      return env.buffer.act(id, { session: 's1', writeId: `w-${serial += 1}`, src, ...tab, action, ...more });
+    },
+    steps: (stack) => env.buffer.steps(id, stack),
     disk: () => readFile(file),
     /** 外面整份换上一张。 */
     async put(bytes) {

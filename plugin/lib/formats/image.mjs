@@ -1,0 +1,179 @@
+// 图片（.jpg .png .webp，.heic 只能看）：文件是照图层算出来的成品（derived），图层存在版本记录里。文档写成什么样见 image/doc.mjs，字段的意思见 image/README.md。
+// 算图在另起的进程里（image/desk.mjs）；没有图片要算时不起进程，这里也不载入那三个图片库。
+import { readFile } from 'node:fs/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { BufferError } from '../errors.mjs';
+import { act, baseOf, ready } from '../image/acts.mjs';
+import { LIMITS, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBase } from '../image/doc.mjs';
+import { filled, problemOfWritten } from '../image/fill.mjs';
+import { headOf, MOST, megabytesOf, newer, parse } from '../image/head.mjs';
+import { heldBy, itemsOf, joinSays, putItem, sayOf, sayOne } from '../image/items.mjs';
+import { serveOn } from '../image/serve.mjs';
+import { imageKit } from '../proposal/kits/image.mjs';
+import { ARTIFACT_KIND } from '../protocols.mjs';
+import { imageAgentOn } from './image-agent.mjs';
+import { imagePlaces, listLayers } from './image-places.mjs';
+
+const LAYER = 'layers/';
+const EXTENSIONS = Object.freeze(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif']);
+const KEEP = 1000; // 记着多少张原图的位数
+
+/** 两份之间不一样的几项：{ 项: { before, after } }，没有的一边是 null。 */
+function differing(path, before, after) {
+  const [a, b] = [itemsOf(path, before), itemsOf(path, after)];
+  return Object.fromEntries([...new Set([...a.keys(), ...b.keys()])].filter((item) => !isDeepStrictEqual(a.get(item), b.get(item))).map((item) => [item, { before: a.get(item) ?? null, after: b.get(item) ?? null }]));
+}
+/** 说不认得的那一份：只说它在，不说它是什么。 */
+const brief = (id, data, unknown) => (unknown ? { id, unknown: true } : { id, kind: data.kind, name: data.name, by: data.by });
+
+/** `desk`：image/desk.mjs 的 deskFor。登记在模块起来时，见 docs/module-api.md 第 23 节。 */
+export function imageFormatOn(desk) {
+  const serve = serveOn(desk), bits = new Map(); // 原图 → 每个通道几位，估内存用
+  const note = (src, deep) => {
+    bits.set(src, deep);
+    if (bits.size > KEEP) bits.delete(bits.keys().next().value);
+  };
+  /** 重启以后磁盘上是写回的成品，原图几位没见过：读留着的那份。读不出按 16 位估，宁可估多。 */
+  async function bitsOf({ src, kind }, held) {
+    if (kind !== 'png') return 8; // 别的都只有 8 位
+    if (!bits.has(src)) {
+      try {
+        note(src, headOf(await readFile(await held(src))).bits);
+      } catch {
+        return 16;
+      }
+    }
+    return bits.get(src);
+  }
+
+  return Object.freeze({
+    name: 'image',
+    extensions: EXTENSIONS,
+    typed: EXTENSIONS,
+    labels: Object.freeze({ file: '图片', entity: '图层', persistedPaths: 'canvas、layers/<编号>', at: '图层编号', atMany: '图层编号' }),
+    limits: Object.freeze({ entities: LIMITS.layers, documentBytes: 32 * 1024 }),
+    derived: true,
+
+    isPath,
+    isPersisted: () => true,
+    entityId: idOf,
+    countEntities: (documents) => [...documents.keys()].filter((path) => path.startsWith(LAYER)).length,
+
+    // ---- 文件 ----
+    decode: (bytes) => bytes,
+    parse(bytes) {
+      const { bits: deep, ...found } = parse(bytes), { src } = found.documents.get('canvas');
+      note(src, deep);
+      return found;
+    },
+    newer,
+    serialize() {
+      throw new Error('图片是算出来的，不从文档直接写成文字');
+    },
+    pieces: (data) => [data.src, data.px].filter((key) => typeof key === 'string'),
+    render: async (documents, { to, source, signal }) => {
+      const { hash, pixels } = await desk.out({ documents, to, source, signal });
+      return { hash, pixels };
+    },
+    /** 加完这一批还存不存得回去：存不了回一句话。`held`：hands.mjs 里的那个。 */
+    async roomFor(documents, { held }) {
+      const canvas = documents.get('canvas'), { kind, w, h } = canvas;
+      return megabytesOf({ kind, bits: await bitsOf(canvas, held), w, h }, layersIn(documents)) > MOST.megabytes ? '加完就存不回去了：图太大，字和小图又太多。放小一点、少放几层，或者先把图缩小' : undefined;
+    },
+    lighter,
+
+    // ---- 收不收 ----
+    /** 三个入参都一样的是查记录里的一份：由模块填的几样也要在。写进来的先不管那几样，normalize 填。 */
+    validate(path, data, before) {
+      const wrong = before === data ? problemOf(path, data) : problemOfWritten(path, data, before);
+      return wrong && `${path}：${wrong}`;
+    },
+    /**
+     * 写到的几层：助手的写和采纳（`place`）、查锁（`follow: false`）时填好 by、place、of、about（image/fill.mjs）；人的动作和恢复给的已经是填好的，差一样都不收。
+     * 新的层没给先后、最上面又放不下的，让开的那几层一起换。
+     * 只有「底子不对」「填不了」「填完还是不对」会抛，都是 invalid。
+     */
+    normalize(documents, touched = [], before = new Map(), { place = false, follow = true } = {}) {
+      const wrong = problemOfBase(documents);
+      if (wrong) throw new BufferError('invalid', wrong === '缺画布或原图' ? '画布和原图删不掉' : wrong);
+      const next = place || !follow ? filled(documents, touched, before, 'agent') : new Map(), changes = new Map();
+      for (const path of new Set([...touched, ...next.keys()])) {
+        const data = next.get(path) ?? documents.get(path);
+        if (data === undefined) continue; // 删掉的
+        const why = problemOf(path, data);
+        if (why) throw new BufferError('invalid', `${path}：${why}`);
+        if (!isDeepStrictEqual(data, documents.get(path))) changes.set(path, data);
+      }
+      return changes;
+    },
+    merge: () => null,
+    mergeIncoming: (path, current, incoming) => incoming,
+    isLocked: (path, data) => data?.locked === true,
+    withoutLock: ({ locked, ...rest }) => rest,
+    /** 只有先后变了的：给别的层让开，不算动了锁着的它。直接写它的另查，不放过。 */
+    followsOnly: (before, after) => isDeepStrictEqual({ ...before, place: after.place }, after),
+    unlockHint: '用一次只改 locked 的写入解锁（update，patch 写 {"locked": null}，带读到的 ifMatch），下一次调用再改',
+    /** 面板只调已有的层：预览那一刻没人替它填由模块填的几样，换进来的图也没法先看。 */
+    refusesProposal(path, before, after) {
+      if (path === 'canvas') return '面板改不了画布';
+      if (after === null) return path === `${LAYER}photo` ? '原图删不掉' : undefined;
+      if (before === null) return `${path}：面板不能新加一层。先用 write 加好，再给面板调`;
+      return isDeepStrictEqual([before.px, before.of], [after.px, after.of]) ? undefined : `${path}：面板换不了图`;
+    },
+
+    // ---- 版本 ----
+    annotate(path, before, after) {
+      const strange = [before, after].some((data) => data === undefined || (data !== null && !known(path, data)));
+      const say = strange ? '' : sayOne(path, before, after);
+      return say ? { path, say } : undefined;
+    },
+    summarize(changes, notes = []) {
+      const paths = new Set(changes.map(({ path }) => path)), say = joinSays(notes.filter((note) => typeof note?.say === 'string' && paths.has(note.path)));
+      return say ? { say } : {};
+    },
+    versionForAgent(documents, { full }) {
+      const canvas = documents.get('canvas'), layers = listLayers(documents, known);
+      return {
+        canvas: known('canvas', canvas ?? null) ? (full ? canvas : { w: canvas.w, h: canvas.h, kind: canvas.kind }) : { unknown: true },
+        layers: layers.map(({ id, data, unknown }) => (full && !unknown ? { id, data } : brief(id, data, unknown))),
+      };
+    },
+    compareForAgent(before, after) {
+      const [old, now] = [before, after].map((documents) => new Map(listLayers(documents, known).map((one) => [one.id, one])));
+      const base = differing('canvas', before.get('canvas'), after.get('canvas'));
+      const told = ({ id, data, unknown }) => brief(id, data, unknown);
+      const changed = [...now.values()].filter(({ id }) => old.has(id)).flatMap((one) => {
+        const was = old.get(one.id), path = one.unknown && !before.has(`${LAYER}${one.id}`) ? one.id : `${LAYER}${one.id}`;
+        if (isDeepStrictEqual(before.get(path), after.get(path))) return [];
+        if (one.unknown || was.unknown) return [{ id: one.id, unknown: true }];
+        return [{ ...told(one), ...(was.data.kind === one.data.kind ? {} : { was: was.data.kind }), fields: differing(path, was.data, one.data) }];
+      });
+      return {
+        added: [...now.values()].filter(({ id }) => !old.has(id)).map(told),
+        removed: [...old.values()].filter(({ id }) => !now.has(id)).map(told),
+        changed,
+        ...(Object.keys(base).length > 0 ? { canvas: base[''] } : {}),
+      };
+    },
+    itemsOf, putItem, heldBy, sayOf,
+
+    // ---- 人的动作 ----
+    act, baseOf, ready,
+
+    // ---- 位置、面板、助手 ----
+    ...imagePlaces,
+    kit: imageKit,
+    editHint: (toolName) => `要改图片：先用 ${toolName(ARTIFACT_KIND, 'read')} 看有哪几层，改哪层就带上 ids 取完整内容和 hash，再 ${toolName(ARTIFACT_KIND, 'write')}（改、删带 ifMatch）；样子用 ${toolName(ARTIFACT_KIND, 'look')} 看。人圈的那块写 "area": { "item": "<条目>", "feather": 40 }，点会照批注填好。`,
+    agent: imageAgentOn(serve),
+
+    // ---- 请后台算的 ----
+    made: serve.made,
+    copy: serve.copy,
+    intake: serve.intake,
+    convert: desk.convert,
+    /** 有没有在算、要放进这一格的：清 made/ 之前问。 */
+    busy: desk.busy,
+    /** 模块在关：进程停掉。 */
+    close: desk.close,
+  });
+}

@@ -47,31 +47,62 @@ async function clone(from, to) {
   return true;
 }
 
-// 文件的身份：动过内容、换过文件的一定不一样（改完把修改时间改回去的，状态改变时间也变了）。没有为 null。
-async function stampOf(path) {
-  const info = await stat(path, { bigint: true }).catch(absent);
-  return info && [info.size, info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(' ');
+/** 先试写时复制。只许廉价留底时，复制不了就回答 false。 */
+export async function copyOriginal(from, to, { cheap = false } = {}) {
+  if (await clone(from, to)) return true;
+  if (cheap) return false;
+  await copyFile(from, to);
+  return true;
 }
+
+// 文件的身份：动过内容、换过文件的一定不一样（改完把修改时间改回去的，状态改变时间也变了）。没有为 null。
+export async function stampOf(path) {
+  const info = await stat(path, { bigint: true }).catch(absent);
+  return info ? stampOfStats(info) : null;
+}
+const stampOfStats = (info) => [info.size, info.dev, info.ino, info.mtimeNs, info.ctimeNs].join(' ');
 const sizeIn = (stamp) => Number(stamp.split(' ')[0]);
 
-async function hashOf(path) {
+export async function hashOf(path) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest('hex');
 }
 
+/** 临时文件就位：落盘、改名。同一个编号已经有了也换上，坏了的那份跟着修好。 */
+async function place(from, dir, key) {
+  await settle(from);
+  await rename(from, join(dir, key));
+  return key;
+}
+const temp = () => `${randomBytes(12).toString('hex')}${PART}`;
+
+/**
+ * 放算出来的一格，给算图的进程直接往里写（image/desk.mjs）：
+ * - `has(编号)`：在不在；`path(编号)`：在哪儿。
+ * - `take([编号…], 写)`：给 `写` 几个临时文件的路径，写完一起就位，回 `写` 的回答；没写成一个不留。
+ */
+export const shelfAt = (dir) => ({
+  dir,
+  path: (key) => join(dir, key),
+  has: (key) => stat(join(dir, key)).then(() => true, absent).then(Boolean),
+  async take(keys, write) {
+    await mkdir(dir, { recursive: true });
+    const paths = keys.map(() => join(dir, temp()));
+    try {
+      const answer = await write(paths);
+      await Promise.all(paths.map((path, i) => place(path, dir, keys[i])));
+      return answer;
+    } finally {
+      await Promise.all(paths.map((path) => rm(path, { force: true }).catch(() => {})));
+    }
+  },
+});
+
 export function matterFor(state, { now = Date.now } = {}) {
   const dirOf = (id, kind) => join(fileDir(state, id), kind);
   const lines = new Map(); // 还在交的：临时文件 → 排在最后的一下
   const sound = new Map(); // 核过、字节对得上编号的原料：路径 → 那时的文件身份
-  const temp = () => `${randomBytes(12).toString('hex')}${PART}`;
-
-  /** 临时文件就位：落盘、改名。同一个编号已经有了也换上，坏了的那份跟着修好。 */
-  async function place(from, dir, key) {
-    await settle(from);
-    await rename(from, join(dir, key));
-    return key;
-  }
 
   /** 把 `fill(临时文件)` 写出来的收下；`key` 不给就用内容的哈希。没收成不留临时文件。 */
   async function take(dir, fill, key) {
@@ -118,10 +149,7 @@ export function matterFor(state, { now = Date.now } = {}) {
   async function putFile(id, path, { cheap = false } = {}) {
     const no = new Error('不能写时复制');
     return take(dirOf(id, 'matter'), async (to) => {
-      if (!(await clone(path, to))) {
-        if (cheap) throw no;
-        await copyFile(path, to);
-      }
+      if (!(await copyOriginal(path, to, { cheap }))) throw no;
       // 复制会连只读、修改时间一起带过来：要能落盘、改名换上，日子从现在算。
       await chmod(to, 0o600);
       const at = new Date(now());
@@ -131,6 +159,9 @@ export function matterFor(state, { now = Date.now } = {}) {
 
   /** 收一块算出来的。 */
   const make = (id, recipe, bytes) => take(dirOf(id, 'made'), (path) => writeFile(path, bytes), madeKey(recipe));
+
+  /** 这份文件算出来的那一格。 */
+  const made = (id) => shelfAt(dirOf(id, 'made'));
 
   /**
    * 页面一片一片交：`upload` 是这一块的临时名字（页面起），`at` 是这一片从第几个字节起。回答 { at }（现在到哪了）；`done` 的那一片收完回答 { key, size }。
@@ -176,32 +207,37 @@ export function matterFor(state, { now = Date.now } = {}) {
   }
 
   /**
-   * 清一遍，回答清了几块：算出来的全清；原料和没交完的，放了一天以上、版本记录里从没提过的才清。
-   * 用没用到看版本记录的原文里有没有这个编号，坏掉的行也算提过。`idle()`：这份文件没人开着、也没有在算；每删一个之前都问，中间没有等待。
+   * 没人开着时清理。原料放满一天，版本记录和批注的原文里都没提过，才删。末尾坏掉的行也算。
+   * madeBusy() 为真时只保留算出来的那一格，原料仍照规矩清。每删一个前再核对，直到 unlink 中间没有等待。
    */
-  async function clean(id, idle) {
-    const log = join(fileDir(state, id), 'ops.jsonl');
-    const stamp = () => {
-      const info = statSync(log, { throwIfNoEntry: false });
-      return info ? `${info.size} ${info.mtimeMs}` : '';
-    };
+  async function clean(id, idle, { partsOnly = false, busy = () => false, madeBusy = () => false } = {}) {
+    const books = ['ops.jsonl', 'comments.json'].map((name) => join(fileDir(state, id), name));
+    const stamp = () => books.map((path) => {
+      const info = statSync(path, { bigint: true, throwIfNoEntry: false });
+      return info ? stampOfStats(info) : '';
+    }).join('/');
     if (!idle()) return 0;
     const before = stamp();
-    const used = new Set((await readFile(log, 'utf8').catch(absent) ?? '').match(KEYS));
+    const raw = partsOnly ? null : await Promise.all(books.map((path) => readFile(path, 'utf8').catch(absent)));
+    const used = raw && new Set(raw.flatMap((text) => text?.match(KEYS) ?? []));
     const spare = [];
     for (const kind of ['matter', 'made']) {
+      if (kind === 'made' && madeBusy()) continue;
       for (const name of await readdir(dirOf(id, kind)).catch(absent) ?? []) {
         const path = join(dirOf(id, kind), name);
         const old = (info) => now() - info.mtimeMs >= KEEP_MS;
-        if (kind === 'made' && KEY.test(name)) spare.push([path, () => true]);
-        else if (name.endsWith(PART) || (KEY.test(name) && !used.has(name))) spare.push([path, old]);
+        if (name.endsWith(PART)) spare.push([path, old, kind]);
+        else if (used && KEY.test(name)) {
+          if (kind === 'made') spare.push([path, () => true, kind]);
+          else if (!used.has(name)) spare.push([path, old, kind]);
+        }
       }
     }
     let count = 0;
-    for (const [path, ripe] of spare) {
+    for (const [path, ripe, kind] of spare) {
       if (!idle() || stamp() !== before) break;
       const info = statSync(path, { throwIfNoEntry: false });
-      if (!info || !ripe(info)) continue;
+      if (!info || busy(path) || (kind === 'made' && madeBusy()) || !ripe(info)) continue;
       unlinkSync(path);
       sound.delete(path);
       count += 1;
@@ -209,5 +245,5 @@ export function matterFor(state, { now = Date.now } = {}) {
     return count;
   }
 
-  return { put, putFile, make, piece, find, read, missing, clean };
+  return { put, putFile, make, made, piece, find, read, missing, clean, hold };
 }

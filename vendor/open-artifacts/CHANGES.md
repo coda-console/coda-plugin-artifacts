@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：指着的那一处画上了，由画那一圈的说
+
+宿主原来凭「取到了、页面露着、没说圈不出来」就当人看过了。网页的位置要等框里回话，这中间圈还没画，换走了那一份的小点也灭。改成画那一圈的一份（各编辑器共用的 `createPointed`）说一声画上了、收了，宿主只听它。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `FocusCapability` 多一个可选的 `drew`：画面上现在画着的是哪一处，收了是 `null` |
+| `editor-kit/src/focus/pointed.ts` | 摆完一遍说一次，收掉说没有；编辑器可以给 `ready`，位置还没问回来的先不说 |
+| `html-editor/src/focus.ts` | 给 `ready`：要问的每一处框里都回了话（回 `null` 也算）、画面上不是还没收回来的效果。问的编号带上第几回，换了一处指时，晚到的上一回的回话不再当成这一处的 |
+
 ## 2026-12-29：停在哪只有宿主那一份
 
 同一页里换走再回来，文档先听自己在这一页里记着的，白板先听这个标签记着的镜头。于是从名单里去掉、再打开的，也回到老地方，整页重来以后却在开头。改成只听宿主的：去掉了的宿主就不说，两种时候一样。

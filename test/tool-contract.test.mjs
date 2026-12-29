@@ -34,8 +34,9 @@ test('两个协议向会话开放的 14 个工具都有中文用法，并说明�
   assert.deepEqual(Object.keys(tools).sort(), Object.keys(required).sort());
   assert.match(tools.artifact_read.description, /hash.*ifMatch/);
   assert.match(tools.artifact_write.description, /set.*data.*update.*patch.*ifMatch.*conflicts/);
-  // 说明里只讲现在做得到的：以后图片才用得上的几个入参还没有。
+  // 说明里只讲现在做得到的：图片还没登记，它才用得上的几个入参还没有。
   assert.deepEqual(Object.keys(tools.artifact_look.input.properties), ['file', 'only']);
+  assert.deepEqual(Object.keys(tools.artifact_read.input.properties), ['file', 'ids']);
   assert.deepEqual(Object.keys(tools.artifact_write.input.properties.writes.items.properties), ['op', 'path', 'data', 'patch', 'ifMatch']);
   assert.match(tools.artifact_threads.description, /thread.*全文/);
   assert.match(tools.artifact_versions.description, /version.*file.*full/);
@@ -55,4 +56,13 @@ test('清单里每个数组参数都写了 items：少了它有的模型拒收�
   };
   walk(manifest, '');
   assert.deepEqual(bare, []);
+});
+
+// 平台把流的入参拼进网址的查询串，再照同一份 schema 核对一遍：数组到那时已经是 "1,2,3,4" 这样的字符串。
+test('流的入参都收得下字符串：只写 array、integer 的，会话一调就被平台拒掉', () => {
+  for (const protocol of manifest.contributes.protocols) {
+    for (const [name, stream] of Object.entries(protocol.streams ?? {})) {
+      for (const [key, { type }] of Object.entries(stream.input.properties)) assert.ok([type].flat().includes('string'), `${protocol.name} 的流 ${name}：${key}`);
+    }
+  }
 });

@@ -33,7 +33,7 @@ class Element {
 }
 
 /** 一块 800×600 的内容，助手指着 `spots` 几处；`at[n]` 是第 n 处的位置，没有就是认不出。 */
-function page(t, at, { paint, brought } = {}) {
+function page(t, at, { paint, brought, ready, hidden = () => false } = {}) {
   const listeners = {};
   const frames = [];
   const was = {};
@@ -54,15 +54,16 @@ function page(t, at, { paint, brought } = {}) {
   let point = { id: 'p1', say: '是这个吗', from: null, spots: at.map((_, n) => ({ anchor: `#${n}`, label: '', location: {} })) };
   let told = () => {};
   const cleared = [];
+  const drew = [];
   const went = [];
-  const focus = { point: () => point, onChange: (run) => ((told = run), () => {}), clear: (id) => (cleared.push(id), (point = null), told()), ...(brought ? { brought } : {}) };
-  const pointed = createPointed(focus, { frame: () => surface, layer: () => ({ near: surface, edge: surface }), box: (_, n) => at[n], go: (_, n) => went.push(n), hidden: () => false, ...(paint ? { paint } : {}) });
+  const focus = { point: () => point, onChange: (run) => ((told = run), () => {}), clear: (id) => (cleared.push(id), (point = null), told()), drew: (id) => drew.push(id), ...(brought ? { brought } : {}) };
+  const pointed = createPointed(focus, { frame: () => surface, layer: () => ({ near: surface, edge: surface }), box: (_, n) => at[n], go: (_, n) => went.push(n), hidden, ...(ready ? { ready } : {}), ...(paint ? { paint } : {}) });
   t.after(() => {
     pointed.stop();
     for (const [name, one] of Object.entries(was)) globalThis[name] = one;
   });
   return {
-    pointed, cleared, surface, went,
+    pointed, cleared, drew, surface, went,
     move: () => {
       pointed.moved();
       for (const run of frames.splice(0)) run();
@@ -191,4 +192,35 @@ test('不是为它换过来的：在屏外也不挪画面', (t) => {
   const one = page(t, [{ ...BOX, y: 5000 }], { brought: () => false });
   one.move();
   assert.deepEqual(one.went, []);
+});
+
+test('画上了说一次是哪一处，收了说没有；换一处再说；一处都认不出、露在边上的也算画上了', (t) => {
+  const one = page(t, [null]);
+  assert.deepEqual(one.drew, ['p1'], '认不出的画不了更多了');
+  one.move();
+  assert.deepEqual(one.drew, ['p1']);
+  one.replace('p2');
+  one.move();
+  assert.deepEqual(one.drew, ['p1', null, 'p2']);
+  one.pointed.stop();
+  assert.deepEqual(one.drew, ['p1', null, 'p2', null]);
+});
+
+test('位置还没问回来不说画上了，问回来了才说；别画的时候说没有', (t) => {
+  let [ready, hidden, asks] = [false, false, 0];
+  const one = page(t, [BOX], { ready: () => ((asks += 1), ready), hidden: () => hidden });
+  one.move();
+  assert.deepEqual(one.drew, []);
+  hidden = true;
+  one.move();
+  assert.deepEqual(one.drew, [], '没说过，不用收');
+  [hidden, ready] = [false, true];
+  one.move();
+  assert.deepEqual(one.drew, ['p1']);
+  const before = asks;
+  one.move();
+  assert.equal(asks, before, '说过了不再问');
+  hidden = true;
+  one.move();
+  assert.deepEqual(one.drew, ['p1', null]);
 });

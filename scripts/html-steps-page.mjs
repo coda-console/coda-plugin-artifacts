@@ -29,6 +29,8 @@ export function steps(h) {
         await h.showing(text.replace('周末去露营', '这个周末去露营'));
         assert.deepEqual(await inside("[document.querySelector('h1').textContent, window.mine, scrollY > 0]"), ['这个周末去露营', 1, true]);
         const more = h.samplePage({ title: '这个周末去露营', more: '<p id="new">新的一段</p>' });
+        // 模块攒一小会儿才把助手那次写进文件；等它写完再从外面改，两边写在同一瞬间谁盖谁不归这一步看。
+        await until('助手改的写进了文件', async () => (await h.disk(name)) === text.replace('周末去露营', '这个周末去露营'));
         await h.write(name, more);
         await h.showing(more);
         assert.deepEqual(await inside("[document.getElementById('new').textContent, window.mine ?? null]"), ['新的一段', null]);

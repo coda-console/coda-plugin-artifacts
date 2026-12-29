@@ -1,0 +1,274 @@
+// 图片面板的现成算法（docs/runtime.md 第 4.2 节的 kit）。坐标、项的写法照图层文档（lib/image/doc.mjs）。
+// imageKit 是一个自成一体的函数：它的源码原样送进 Worker（sandbox.mjs 的 workerSource），里面不能引用函数外的任何东西。
+export function imageKit(artifact) {
+  const docs = artifact?.docs ?? {};
+  const read = (id) => (docs instanceof Map ? docs.get(`layers/${id}`) : docs[`layers/${id}`]);
+  const layerOf = (id) => {
+    const layer = read(id);
+    if (!layer) throw new Error(`没有图层 ${id}`);
+    return layer;
+  };
+  /** 一层里的一项：`text.size`、`adjust.light`、`at`、`opacity` 这样写；没有是 undefined。 */
+  const get = (id, item) => item.split('.').reduce((one, key) => one?.[key], layerOf(id));
+  /** 改一层里的几项：和现在一样的不写，null 是去掉这一项。 */
+  const set = (id, items) => {
+    const patch = {};
+    for (const [item, value] of Object.entries(items)) {
+      if (JSON.stringify(get(id, item) ?? null) === JSON.stringify(value)) continue;
+      const keys = item.split('.');
+      const last = keys.pop();
+      keys.reduce((one, key) => (one[key] ??= {}), patch)[last] = value;
+    }
+    return Object.keys(patch).length > 0 ? [{ op: 'update', path: `layers/${id}`, patch }] : [];
+  };
+
+  // ---- 小工具 ----
+  const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+  const lerp = (from, to, t) => from + (to - from) * t;
+  const cents = (value) => Math.round(value * 100) / 100 + 0;
+  const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+  // 键的先后不算不一样。
+  const same = (a, b) => a === b || (typeof a === 'object' && typeof b === 'object' && a !== null && b !== null && Array.isArray(a) === Array.isArray(b)
+    && Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((key) => Object.hasOwn(b, key) && same(a[key], b[key])));
+  const number = (value, what) => {
+    if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error(`${what}要是一个数，现在是 ${JSON.stringify(value)}`);
+    return value;
+  };
+  const listOf = (list) => [...new Set(Array.isArray(list) ? list : [list])];
+  const entries = () => (docs instanceof Map ? [...docs] : Object.entries(docs));
+
+  // ---- 读 ----
+  /** 各层的编号，从下到上；给了种类就只要那几种：ids('text', 'picture')。 */
+  const ids = (...kinds) => {
+    const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+    return entries().filter(([path, data]) => path.startsWith('layers/') && data && (kinds.length === 0 || kinds.includes(data.kind)))
+      .sort(([p, a], [q, b]) => (b.kind === 'photo') - (a.kind === 'photo') || order(a.place.ord, b.place.ord) || order(p, q))
+      .map(([path]) => path.slice(7));
+  };
+  /** 圈了一块的调色层；给了编号就只要圈着那一层的。 */
+  const spots = (id) => ids('adjust').filter((one) => layerOf(one).area && (id === undefined || layerOf(one).area.about.some(({ layer }) => layer === id)));
+  const canvas = () => {
+    const { w, h } = (docs instanceof Map ? docs.get('canvas') : docs.canvas) ?? {};
+    return { x: 0, y: 0, w, h };
+  };
+  // 字没量过时估的框。全角算一个字宽；西文按宽窄分三档，和真画出来的差一成上下。
+  const widthOf = (char) => (char.codePointAt(0) > 0x2e7f ? 1 : char === ' ' ? 0.24 : /[MWmw%@]/.test(char) ? 0.88 : /[A-Z0-9]/.test(char) ? 0.62 : 0.5);
+  const guess = ({ at: [x, y], text: { t, size, align, line } }) => {
+    const rows = t.split('\n');
+    const w = Math.max(...rows.map((row) => [...row].reduce((sum, char) => sum + widthOf(char), 0))) * size;
+    return { x: x - (align === 'left' ? 0 : align === 'right' ? w : w / 2), y: y - size * 0.86, w, h: Math.round((rows.length - 1) * size * line) + size * 0.95 };
+  };
+  /** 一层占的框 { x, y, w, h }，画布像素。字用页面量过的（artifact.boxes），没有就估；不算光晕。 */
+  const box = (id) => {
+    const layer = layerOf(id);
+    if (layer.kind === 'picture') return { x: layer.at[0], y: layer.at[1], w: layer.size[0], h: layer.size[1] };
+    if (layer.kind === 'photo') return canvas();
+    if (layer.kind !== 'text') throw new Error(`「${layer.name}」是调色，没有自己的位置`);
+    const { boxes } = artifact;
+    return (boxes instanceof Map ? boxes.get(id) : boxes?.[id]) ?? guess(layer);
+  };
+  const union = (all) => {
+    const x = Math.min(...all.map((one) => one.x)), y = Math.min(...all.map((one) => one.y));
+    return { x, y, w: Math.max(...all.map((one) => one.x + one.w)) - x, h: Math.max(...all.map((one) => one.y + one.h)) - y };
+  };
+  // 挪得动的：小图和字。调色跳过，它圈着谁就跟着谁走。
+  const movable = (list) => listOf(list).filter((id) => {
+    const { kind } = layerOf(id);
+    if (kind === 'photo') throw new Error('原图挪不了');
+    return kind !== 'adjust';
+  });
+  /** 几层合起来的框；一样能量的都没有时回 null。 */
+  const bounds = (list) => {
+    const all = listOf(list).filter((id) => layerOf(id).kind !== 'adjust').map(box);
+    return all.length > 0 ? union(all) : null;
+  };
+
+  // ---- 颜色 ----
+  const rgb = (color) => {
+    if (!/^#[0-9a-f]{6}$/i.test(color)) throw new Error(`颜色要写成 #rrggbb，现在是 ${JSON.stringify(color)}`);
+    return [1, 3, 5].map((i) => Number.parseInt(color.slice(i, i + 2), 16));
+  };
+  const hexOf = (channels) => `#${channels.map((one) => clamp(Math.round(one), 0, 255).toString(16).padStart(2, '0')).join('')}`;
+  /** '#rrggbb' → { h: 0～360, s: 0～1, l: 0～1 }。 */
+  const hsl = (color) => {
+    const [r, g, b] = rgb(color).map((one) => one / 255), max = Math.max(r, g, b), d = max - Math.min(r, g, b), l = max - d / 2;
+    if (d === 0) return { h: 0, s: 0, l };
+    const h = max === r ? (g - b) / d : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return { h: (h * 60 + 360) % 360, s: d / (1 - Math.abs(2 * l - 1)), l };
+  };
+  /** { h, s, l } → '#rrggbb'；h 绕圈，s、l 夹在 0～1。 */
+  const hex = ({ h, s, l }) => {
+    const light = clamp(number(l, 'l '), 0, 1), reach = clamp(number(s, 's '), 0, 1) * Math.min(light, 1 - light), turn = ((number(h, 'h ') % 360) + 360) % 360;
+    return hexOf([0, 8, 4].map((n) => {
+      const k = (n + turn / 30) % 12;
+      return (light - reach * clamp(Math.min(k - 3, 9 - k), -1, 1)) * 255;
+    }));
+  };
+  /** 在一个颜色上加一点：shift('#336699', { h: 20, s: 0.1, l: -0.05 })。 */
+  const shift = (color, { h = 0, s = 0, l = 0 } = {}) => {
+    const was = hsl(color);
+    return hex({ h: was.h + h, s: was.s + s, l: was.l + l });
+  };
+  /** 从 from 走到 to 的 t 成。 */
+  const mix = (from, to, t) => {
+    const end = rgb(to);
+    return hexOf(rgb(from).map((one, i) => lerp(one, end[i], clamp(t, 0, 1))));
+  };
+  /** 两个颜色的对比度，1～21。 */
+  const contrast = (one, other) => {
+    const [a, b] = [one, other].map((color) => {
+      const [r, g, b] = rgb(color).map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+    });
+    return Math.max(a, b) / Math.min(a, b);
+  };
+
+  // ---- 改样子 ----
+  /** 换字色。to 是颜色，或 (现在的颜色, 编号) => 颜色；glow: true 连光晕一起换。 */
+  const recolor = (list, to, { glow = false } = {}) => listOf(list).flatMap((id) => {
+    const layer = layerOf(id);
+    if (layer.kind !== 'text') throw new Error(`「${layer.name}」不是字，换不了颜色`);
+    const next = (color) => hexOf(rgb(typeof to === 'function' ? to(color, id) : to));
+    return set(id, { 'text.color': next(layer.text.color), ...(glow && layer.glow ? { 'glow.color': next(layer.glow.color) } : {}) });
+  });
+  /** 不透明度，0～1。没写过的就是 1，拨在 1 上不算改。 */
+  const fade = (list, value) => listOf(list).flatMap((id) => {
+    if (layerOf(id).kind === 'photo') throw new Error('原图改不了透明度');
+    const next = cents(clamp(number(value, '不透明度'), 0, 1));
+    return next === (layerOf(id).opacity ?? 1) ? [] : set(id, { opacity: next });
+  });
+  /** 显示或藏起来。 */
+  const show = (list, on) => listOf(list).flatMap((id) => set(id, { hidden: on ? null : true }));
+  const PERCENT = [-100, 100];
+  const KNOBS = {
+    tone: { light: PERCENT, contrast: PERCENT, warm: PERCENT, saturation: PERCENT },
+    'brightness/contrast': { brightness: PERCENT, contrast: PERCENT },
+    'white balance': { warm: PERCENT, tint: PERCENT },
+    'hue/saturation': { hue: [-180, 180], saturation: PERCENT, lightness: PERCENT },
+    levels: { black: [0, 254], white: [1, 255], outBlack: [0, 255], outWhite: [0, 255] },
+    curves: { rgb: null, red: null, green: null, blue: null },
+  };
+  /**
+   * 拨一层已有的调色，整张的、圈了一块的都行：adjust('spot-1', { light: 20, warm: -5, feather: 60 })。
+   * 收这一种调色自己的几项，另收 feather（圈了一块的才有）；超出范围的夹进来。曲线给一串 [进, 出]。
+   */
+  const adjust = (id, values) => {
+    const layer = layerOf(id);
+    if (layer.kind !== 'adjust') throw new Error(`「${layer.name}」不是调色层`);
+    const now = layer.adjust, knobs = KNOBS[now.type] ?? {}, items = {};
+    for (const [key, value] of Object.entries(values)) {
+      if (key === 'feather' && layer.area) items['area.feather'] = Math.round(clamp(number(value, '羽化'), 0, 500));
+      else if (!Object.hasOwn(knobs, key)) throw new Error(`「${layer.name}」（${now.type}）没有 ${key} 这一项`);
+      else if (now.type === 'curves') {
+        const points = value.map((point) => point.map((v) => Math.round(clamp(number(v, '曲线的点'), 0, 255))));
+        if (points.length < 2 || points.length > 16 || points.some(([x], i) => i > 0 && x <= points[i - 1][0])) throw new Error('曲线要 2～16 个点，「进」一个比一个大');
+        items[`adjust.${key}`] = points;
+      } else {
+        const next = clamp(number(value, `${key} `), ...knobs[key]) + 0;
+        if (next !== (now[key] ?? 0)) items[`adjust.${key}`] = now.type === 'levels' ? Math.round(next) : next;
+      }
+    }
+    // 黑场要比白场小：拨过头了停在差一的地方，两样都拨了就让白场。
+    const black = items['adjust.black'] ?? now.black, white = items['adjust.white'] ?? now.white;
+    if (black >= white) {
+      if (values.black === undefined) items['adjust.white'] = black + 1;
+      else if (values.white === undefined) items['adjust.black'] = white - 1;
+      else Object.assign(items, { 'adjust.black': black, 'adjust.white': black + 1 });
+    }
+    return set(id, items);
+  };
+
+  // ---- 挪 ----
+  const nudge = (id, dx, dy) => set(id, { at: layerOf(id).at.map((v, i) => clamp(Math.round(v + [dx, dy][i]), -200_000, 200_000) + 0) });
+  /** 几层一起挪，彼此的距离不变。圈在它们身上的调色自己跟着，不用写进来。 */
+  const moveBy = (list, dx = 0, dy = 0) => movable(list).flatMap((id) => nudge(id, number(dx, 'dx '), number(dy, 'dy ')));
+  const EDGES = { left: ['x', 'w', 0], hcenter: ['x', 'w', 0.5], right: ['x', 'w', 1], top: ['y', 'h', 0], vcenter: ['y', 'h', 0.5], bottom: ['y', 'h', 1] };
+  const along = (axis, id, d) => (axis === 'x' ? nudge(id, d, 0) : nudge(id, 0, d));
+  /**
+   * 对齐：edge 是 left hcenter right top vcenter bottom。
+   * to 不给是对齐它们合起来的框，'canvas' 是画布，也可以是另一层的编号；margin 是离那条边多远；together: true 当成一整块挪。
+   */
+  const align = (list, edge, { to, margin = 0, together = false } = {}) => {
+    if (!Object.hasOwn(EDGES, edge)) throw new Error(`不认识的对齐：${edge}`);
+    const all = movable(list);
+    if (all.length === 0) return [];
+    const [axis, side, share] = EDGES[edge], whole = bounds(all), target = to === undefined ? whole : to === 'canvas' ? canvas() : box(to);
+    const line = target[axis] + target[side] * share + number(margin, 'margin ') * (1 - share * 2);
+    return all.flatMap((id) => {
+      const one = together ? whole : box(id);
+      return along(axis, id, line - one[axis] - one[side] * share);
+    });
+  };
+  /** 隔开：照现在的先后，第一样不动，后面的隔 gap 排过去。不给 gap 就两头不动、中间匀开。axis 是 'x' 或 'y'。 */
+  const spread = (list, { axis = 'y', gap } = {}) => {
+    if (axis !== 'x' && axis !== 'y') throw new Error(`axis 是 x 或 y，不是 ${axis}`);
+    const side = axis === 'x' ? 'w' : 'h', all = movable(list).map((id) => ({ id, ...box(id) })).sort((a, b) => a[axis] - b[axis]);
+    if (all.length < 2) return [];
+    const last = all.at(-1), room = last[axis] + last[side] - all[0][axis] - all.reduce((sum, one) => sum + one[side], 0);
+    const space = gap === undefined ? room / (all.length - 1) : number(gap, 'gap ');
+    let next = all[0][axis];
+    return all.flatMap((one) => {
+      const d = next - one[axis];
+      next += one[side] + space;
+      return along(axis, one.id, d);
+    });
+  };
+
+  // ---- 拼起来 ----
+  // 合并补丁（RFC 7396）。keep：留着 null，用来把两条补丁拼成一条。
+  const patched = (data, patch, keep = false) => {
+    if (!isObject(patch)) return patch;
+    const next = isObject(data) ? { ...data } : {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === null && !keep) delete next[key];
+      else next[key] = keep && !isObject(next[key]) ? value : patched(next[key], value, keep);
+    }
+    return next;
+  };
+  // 补丁里和现状一样的去掉。
+  const differing = (data, patch) => Object.fromEntries(Object.entries(patch).flatMap(([key, value]) => {
+    const old = data?.[key];
+    if (isObject(value) && isObject(old)) {
+      const inner = differing(old, value);
+      return Object.keys(inner).length > 0 ? [[key, inner]] : [];
+    }
+    return same(old ?? null, value) ? [] : [[key, value]];
+  }));
+  const readPath = (path) => (docs instanceof Map ? docs.get(path) : docs[path]);
+  /** 几组改动拼成一组：同一层合成一条，后面的盖过前面的，和现状一样的去掉。 */
+  const merge = (...groups) => {
+    const byPath = new Map();
+    for (const write of groups.flat()) {
+      const old = byPath.get(write.path);
+      if (!old || write.op !== 'update') byPath.set(write.path, write);
+      else if (old.op === 'set') byPath.set(write.path, { ...old, data: patched(old.data, write.patch) });
+      else if (old.op === 'update') byPath.set(write.path, { ...old, patch: patched(old.patch, write.patch, true) });
+    }
+    return [...byPath.values()].flatMap((write) => {
+      const data = readPath(write.path);
+      if (write.op !== 'update' || !data) return [write];
+      const patch = differing(data, write.patch);
+      return Object.keys(patch).length > 0 ? [{ ...write, patch }] : [];
+    });
+  };
+  /** compute 交回时过一遍（sandbox.mjs）：几组直接拼成一个数组的，同一层合成一条。 */
+  const settle = (writes) => (Array.isArray(writes) && writes.length > 1 && writes.every((one) => isObject(one) && (one.op !== 'update' || isObject(one.patch))) ? merge(writes) : writes);
+  /** 改完以后的样子上的 kit：先挪再对齐时用。const moved = kit.moveBy(…); return kit.merge(moved, kit.after(moved).align(…))。 */
+  const after = (writes) => {
+    const next = Object.fromEntries(entries()), sizes = Object.fromEntries(artifact.boxes instanceof Map ? artifact.boxes : Object.entries(artifact.boxes ?? {}));
+    for (const write of merge(writes)) {
+      const old = next[write.path], id = write.path.slice(7);
+      if (write.op === 'delete') delete next[write.path];
+      else next[write.path] = write.op === 'set' ? write.data : patched(old, write.patch);
+      const now = next[write.path], was = sizes[id];
+      if (!was) continue;
+      // 量过的字挪了就跟着挪；字变了的作废，照估的来。只换了颜色的不算变。
+      if (old?.kind === 'text' && now?.kind === 'text' && same({ ...old.text, color: '' }, { ...now.text, color: '' })) sizes[id] = { ...was, x: was.x + now.at[0] - old.at[0], y: was.y + now.at[1] - old.at[1] };
+      else delete sizes[id];
+    }
+    return imageKit({ docs: next, boxes: sizes });
+  };
+  return {
+    get, set, ids, spots, box, bounds, hsl, hex, shift, mix, contrast, recolor, fade, show, adjust, moveBy, align, spread, merge, after, clamp, lerp, settle,
+  };
+}

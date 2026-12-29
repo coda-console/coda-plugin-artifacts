@@ -122,12 +122,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
           taken: () => opened.taken(session),
           off: (id) => screen.remove(session, id),
           onChange: (run) => opened.onChange((of) => of === session && run()),
-          /** 画上了：问标题，隔一会儿问一次哪几份该亮点。 */
-          watch(until) {
-            opened.watch(session, until);
-            const ids = opened.ids(session);
-            ask('recent', { opened: ids }, { signal: until }).then(({ opened: listed }) => until.aborted || opened.named(session, listed, ids)).catch(() => {});
-          },
+          watch: (until) => opened.watch(session, until),
         },
         open: (path, id) => turnTo({ path, id }, () => openFile(path, id)),
         failed: (failure, retry) => page?.say(`列不出文件：${wordsOf(failure)}`, { label: '再试一次', run: retry }),

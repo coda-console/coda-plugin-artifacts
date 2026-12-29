@@ -290,13 +290,13 @@ export function createRuntime({ state, buffer }) {
     },
 
     /**
-     * 人（视图）的提交（docs/module-api.md 第 14 节）：{ session, basis, operation, proposal?, inputs?, writes }。记为 person；
+     * 人（视图）的提交（docs/module-api.md 第 14 节）：{ session, stack?, basis, operation, proposal?, inputs?, writes }。记为 person；
      * 依据要和现在的版本完全相等。`comments`：批注（方案归到某条交办时，写入和它的队列排在一起）；
      * `proposals`：方案的存储 { get(文件编号, 方案编号), adopted(文件编号, 方案编号)（写成了，通知它） }，没有注入时带方案的提交报 not_found。
      * 回答回执。
      */
     commit: tracked(async (id, body, { comments, proposals = null }) => {
-      const { session = null, basis, operation, proposal = null, inputs = null, writes } = body;
+      const { session = null, stack = null, basis, operation, proposal = null, inputs = null, writes } = body;
       if (session !== null && (typeof session !== 'string' || !session || session.length > 200)) throw new BufferError('invalid', 'session 应为视图所在的会话编号');
       checkOperation(operation);
       if (!isObject(basis) || basis.kind !== 'artifact' || !isVersion(basis.version) || (basis.log !== undefined && basis.log !== null && typeof basis.log !== 'string')) {
@@ -313,6 +313,7 @@ export function createRuntime({ state, buffer }) {
       const finish = (record) => receiptFor(id, record);
       // 先认重交：受理过的提交带的是旧依据，方案也可能已经删了，文件也可能已经不在了（那就只看版本记录）。
       const prior = await buffer.operation(id, operation).catch(async (error) => {
+        if (error.code === 'read_only') throw error;
         const recorded = await readHistory(state, id).then((history) => receiptsOf(history).find((one) => one.operation === operation), () => undefined);
         if (!recorded) throw error;
         return recorded;
@@ -336,6 +337,7 @@ export function createRuntime({ state, buffer }) {
       const write = () => buffer.write(id, writes, {
         actor: 'person',
         session,
+        stack,
         checkDisk: true,
         check,
         // 方案是助手写的：按助手写入的规则核对软锁和规整。
