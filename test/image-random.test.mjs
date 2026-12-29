@@ -1,4 +1,4 @@
-// 真的图片适配器走成品格式那一套随机（test/support/derived-rounds.mjs，八条核对写在那里）：真的 PNG、JPG，真的解码、合成、存回去，在本进程里算（image-real.mjs）。
+// 真的图片适配器走成品格式那一套随机（test/support/derived-rounds.mjs，核对的几条写在那里）：真的 PNG、JPG，真的解码、合成、存回去，在本进程里算（image-real.mjs）。
 // IMAGE_SEEDS=从-到 换一段种子跑；换过的不查每种情形碰没碰到。IMAGE_MET=1 打出每种碰到几次。
 import assert from 'node:assert/strict';
 import { readdir } from 'node:fs/promises';

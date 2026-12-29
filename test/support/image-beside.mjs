@@ -13,6 +13,7 @@ import { dirname, join } from 'node:path';
 import { OWED_DIR } from '../../plugin/lib/derived.mjs';
 import { fileDir, isTempOf, sha256 } from '../../plugin/lib/files.mjs';
 import { inLine } from '../../plugin/lib/turns.mjs';
+import { linesOf, unsaid } from './derived-rounds.mjs';
 import { WRITES, journal, lightSync } from './faults.mjs';
 import { realPicture } from './image-real.mjs';
 import { workspaceOf } from './mock-coda.mjs';
@@ -36,18 +37,11 @@ export async function round(seed, { steps = 26 } = {}) {
   const products = [];
   let wrong = null, landings = 0, crashed = false, serial = 0;
 
-  const linesOf = async (side) => (await readFile(side.log, 'utf8').catch(() => '')).split('\n').slice(0, -1).flatMap((line) => {
-    try {
-      return [JSON.parse(line)];
-    } catch {
-      return [];
-    }
-  });
   const shelf = async (side, hash) => {
     const bytes = await readFile(join(fileDir(env.state, side.id), 'matter', hash)).catch(() => null);
     return bytes !== null && sha256(bytes) === hash;
   };
-  const wrote = async (side, hash) => !genuine.has(hash) && (await linesOf(side)).some((line) => line.type === 'writing' && line.hash === hash);
+  const wrote = async (side, hash) => !genuine.has(hash) && (await linesOf(side.log)).some((line) => line.type === 'writing' && line.hash === hash);
   const landed = []; // { side, was（被换下的） }
 
   const renamed = fsp.rename;
@@ -57,7 +51,7 @@ export async function round(seed, { steps = 26 } = {}) {
     await renamed(from, to);
     landings += 1;
     try {
-      const plans = await Promise.all(sides.map(async (side) => [side, (await linesOf(side)).findLast((line) => line.type === 'writing')]));
+      const plans = await Promise.all(sides.map(async (side) => [side, (await linesOf(side.log)).findLast((line) => line.type === 'writing')]));
       const [side, plan] = plans.find(([, line]) => line?.temp?.ino === ino && line.hash === hash) ?? [];
       assert.ok(side, '换上去的一份，哪边都没记「打算写」');
       const other = sides.find((one) => one !== side);
@@ -249,7 +243,8 @@ export async function round(seed, { steps = 26 } = {}) {
         assert.ok(await shelf(side, hash), `${name}读到过的一份别人的图没留下`);
         assert.ok(versions.some(({ base }) => base === hash), `${name}读到过的一份别人的图，版本里找不到`);
       }
-      if ((await linesOf(side)).some(({ type }) => type === 'recovery_skipped')) meet('没写进去就被换掉，记了一笔');
+      assert.equal(unsaid(await linesOf(side.log))?.v, undefined, `${name}没写进文件就被换掉的，没说一声`);
+      if ((await linesOf(side.log)).some(({ type }) => type === 'recovery_skipped')) meet('没写进去就被换掉，记了一笔');
     }
     for (const { side, was } of landed) assert.ok(await shelf(side, was) || await wrote(side, was), `${side.name}换下过的一份后来没了`);
     assert.deepEqual(await readdir(join(env.state, OWED_DIR)).catch(() => []), [], '追上了标记还在');

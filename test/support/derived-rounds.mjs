@@ -8,7 +8,8 @@
 // 6. 只要能改，内存里的版本号、记录里最后一版的号、记录里说到过的最大号是同一个。
 // 7. 刚打开、能改的，和刚收下的一笔里新写上的，用到的原料都在、字节对得上编号（磁盘上那张图自己就是的除外）。
 // 8. 说了关掉以后，工作目录、版本记录、欠账的标记都不再动。
-// 9. 成品换上去的那一刻：写的那一版不比盘上的旧；被换下的那份要么是我们自己写的，要么已经留了底。测试放图、删图也排「改名前那一眼」的队（turns.mjs），所以这条没有例外。
+// 9. 没写进文件就被外面换掉的那几版，记录里跟着说一声。
+// 10. 成品换上去的那一刻：写的那一版不比盘上的旧；被换下的那份要么是我们自己写的，要么已经留了底。测试放图、删图也排「改名前那一眼」的队（turns.mjs），所以这条没有例外。
 // 一半种子当磁盘能写时复制，一半当不能（原图先欠着，第一次改之前才留），和跑在什么磁盘上无关。
 // 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由笨办法另算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
@@ -58,6 +59,29 @@ export const fakePicture = () => ({
     return { what: name, key: more.key, path: `layers/${name}`, send: (options) => env.write(writes, options) };
   },
 });
+
+/** 记录原文里算数的行：一次追加的几行缺了一行，整次不算。 */
+export async function linesOf(log) {
+  const all = (await readFile(log, 'utf8').catch(() => '')).split('\n').slice(0, -1).flatMap((line) => {
+    try {
+      return [JSON.parse(line)];
+    } catch {
+      return [];
+    }
+  });
+  return all.filter((line) => line.a === undefined || all.filter(({ a }) => a === line.a).length >= line.an);
+}
+
+/** 记录里外面换上来的一版，前面那一版要是从没写进过文件，后面得跟着说一声（人看到「你刚才的改动在第几版」靠它）。回头一处没说的，都说了是 undefined。 */
+export function unsaid(all) {
+  const isVersion = (line) => line.type === undefined && line.v !== undefined;
+  return all.find((line, i) => {
+    if (!isVersion(line) || line.actor !== 'external' || line.i !== 0) return false;
+    const before = all.slice(0, i), was = before.findLast(isVersion);
+    if (!was || was.actor === 'external' || before.some((one) => ['writing', 'written'].includes(one.type) && one.v >= was.v)) return false;
+    return !all.slice(i).some((one) => one.type === 'recovery_skipped' && one.head === was.v);
+  });
+}
 
 /** `tearMs`：记录写一半就停的那一刀，从开始到真停下隔多久。 */
 export async function round(seed, { steps = 24, tearMs = 0, picture = fakePicture } = {}) {
@@ -125,17 +149,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     clock: { setTimeout: (run, ms) => setTimeout(run, leaving && ms === CLOSE ? 0 : ms), clearTimeout: (timer) => clearTimeout(timer) },
   };
 
-  // 一次追加的几行缺了一行，整次不算。
-  const lines = async () => {
-    const all = (await readFile(env.log, 'utf8').catch(() => '')).split('\n').slice(0, -1).flatMap((line) => {
-      try {
-        return [JSON.parse(line)];
-      } catch {
-        return [];
-      }
-    });
-    return all.filter((line) => line.a === undefined || all.filter(({ a }) => a === line.a).length >= line.an);
-  };
+  const lines = () => linesOf(env.log);
   const isVersion = (line) => line.type === undefined && line.v !== undefined;
   // 每一版的头一行带不出底图的，按没换过底图算。
   const remember = (all) => {
@@ -564,6 +578,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     assert.deepEqual(plain(await env.documents()), want);
     // 情形照记录的原文数。
     const all = await lines();
+    if (damages.length === 0) assert.equal(unsaid(all)?.v, undefined, '没写进文件就被外面换掉的，没说一声');
     const bases = new Map();
     let base;
     for (const line of all) {
