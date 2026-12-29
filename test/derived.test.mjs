@@ -440,9 +440,10 @@ async function huge(t, spoil) {
   await appendFile(env.log, `${JSON.stringify(spoil)}\n`);
   const next = photo('新的');
   await env.put(next);
+  const before = await readFile(env.log);
   env.start();
   await env.open();
-  return { env, next };
+  return { env, next, before };
 }
 const TOP = 2 ** 52;
 for (const [what, spoil] of [
@@ -456,8 +457,7 @@ for (const [what, spoil] of [
   ['一版自己', { at: 'x', actor: 'person', session: null, op: 'set', path: 'layers/a', id: 'a', before: null, after: layer('a', 'blue').data, v: TOP, b: 'huge', i: 0, n: 1 }],
 ]) {
   test(`记录说到过的版本号大得没边（${what}）：只看不改，说得出为什么，记录一个字节不多；重开、再换图还是一样`, async (t) => {
-    const { env, next } = await huge(t, spoil);
-    const before = await readFile(env.log);
+    const { env, next, before } = await huge(t, spoil);
     const looks = async (bytes) => {
       const { problem } = await env.check();
       assert.equal(problem?.code, 'read_only');
@@ -479,7 +479,7 @@ for (const [what, spoil] of [
   });
 }
 
-test('记录说到过的版本号离一半还差一步：照常能改，关了再开版本都在', async (t) => {
+test('记录说到过的版本号还没到一半：照常能改，关了再开版本都在；自己再记就过了一半的，重开以后只看不改，图和版本都不少', async (t) => {
   for (const v of [TOP - 1, TOP - 9]) {
     const { env } = await huge(t, { type: 'written', at: 'x', hash: 'h', v });
     assert.equal(await env.problem(), null);
@@ -487,9 +487,11 @@ test('记录说到过的版本号离一半还差一步：照常能改，关了�
     await env.buffer.flush(env.id);
     const had = await env.documents(), list = [[1, 'external'], [2, 'person'], [v + 1, 'external'], [v + 2, 'person']];
     assert.deepEqual((await env.disk()).toString(), paint(had).toString());
+    const before = await readFile(env.log);
     await again(env);
     assert.deepEqual([await versions(env), await env.at(v + 2)], [list, had]);
     if (v + 2 < TOP) assert.deepEqual([await env.problem(), await env.documents()], [null, had]);
+    else assert.deepEqual([await env.problem(), await readFile(env.log), (await env.documents())['layers/base'].key], ['read_only', before, sha256(await env.disk())]);
   }
 });
 
