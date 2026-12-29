@@ -20,6 +20,8 @@ export interface RemarksViewProps {
   frames: Watched<{ n: number }>;
   /** 面板的效果正画着。 */
   trying(): boolean;
+  /** 正改着字的那一层。 */
+  typing(): string | null;
   chrome: Chrome;
   ask: PictureAsk;
   strips: Strips;
@@ -31,7 +33,7 @@ export interface RemarksViewProps {
   room(): { w: number; h: number; top: number; bottom: number };
 }
 
-export function RemarksView({ remarks, desk, frames, trying, chrome, ask, strips, rectOf, avoid, pins, room }: RemarksViewProps): ReactNode {
+export function RemarksView({ remarks, desk, frames, trying, typing, chrome, ask, strips, rectOf, avoid, pins, room }: RemarksViewProps): ReactNode {
   const { comments } = remarks;
   const { n } = useWatched(frames);
   const { hidden, agent } = useWatched(remarks.state);
@@ -41,6 +43,13 @@ export function RemarksView({ remarks, desk, frames, trying, chrome, ask, strips
   const { touch } = desk;
   /** 底边那张正说着它：写了一半的话在卡片里，不另画一颗。 */
   const writing = full?.anchor ?? away?.anchor;
+  /** 正改着的那几个字上的标记先藏起来。 */
+  const typed = typing();
+  const covered = (anchor: string): boolean => typed !== null && remarks.layerOf(anchor) === typed;
+  const words = (): ((box: { x: number; y: number; w: number; h: number }) => boolean) => {
+    const all = remarks.words().map(([l, t, r, b]) => [l * zoom + x, t * zoom + y, r * zoom + x, b * zoom + y] as const);
+    return (box) => all.some(([l, t, r, b]) => box.x < r && box.x + box.w > l && box.y < b && box.y + box.h > t);
+  };
   return (
     <>
       <CommentPins
@@ -48,7 +57,7 @@ export function RemarksView({ remarks, desk, frames, trying, chrome, ask, strips
         camera={{ x, y, zoom }}
         viewport={{ width: w, height: h }}
         insets={{ top, bottom }}
-        place={(anchor, thread) => (thread === null && anchor === writing ? null : remarks.spot(anchor))}
+        place={(anchor, thread) => (thread === null && (anchor === writing || covered(anchor)) ? null : remarks.spot(anchor))}
         highlight={(anchor) => {
           const box = remarks.about(anchor);
           return box && boxOf(box, 8 / zoom);
@@ -66,7 +75,8 @@ export function RemarksView({ remarks, desk, frames, trying, chrome, ask, strips
           draw: (anchor) => (desk.mayEdit() && comments.store.getState().draftMark === null ? <AskCard ask={ask} size="small" subject={ask.host.of(anchor)} agent={agent} touch={touch} onClose={() => comments.store.getState().setDraft(null)} /> : null),
         }}
         revision={n}
-        bare={strips.bare}
+        bare={(thread) => covered(thread.anchor) || strips.bare(thread)}
+        obstacles={words}
       />
       <StripsView ask={ask} strips={strips} chrome={chrome} touch={touch} rectOf={(thread) => rectOf(thread.anchor)} away={desk.viewing() || trying()} hidden={hidden} />
       <AskCorner ask={ask} chrome={chrome} agent={agent} touch={touch} avoid={avoid} />

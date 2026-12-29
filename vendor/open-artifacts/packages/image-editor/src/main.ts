@@ -271,7 +271,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       covered = now;
       later(true);
     }),
-    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, chrome, ask: asking, strips, rectOf, avoid, pins, trying: () => tune?.panels.trying() != null, room })),
+    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, chrome, ask: asking, strips, rectOf, avoid, pins, trying: () => tune?.panels.trying() != null, typing: typing.hidden, room })),
     layers.onChange(({ agent }) => {
       if (agent) flash(agent.filter((path) => path.startsWith('layers/')).map((path) => path.slice(7)));
     }),
