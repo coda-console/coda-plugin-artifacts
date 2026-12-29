@@ -8,6 +8,20 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：送到了没记上的、收回的时候又有人说话的，都不当没有
+
+交给助手，信送到了、送达状态没存下，「请助手做」却把那条批注收回去，再点一次就重发一封。撤回时等着模块回答，别处正好在那条上补了一句，整条删掉，那句也没了。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `sendToAgent` 的错误带 `noEcho` 或 `unsure` 的，都不能当没送到；`remove` 多一个可选的 `only`：只为收回那一句，条上有别的话就不删，报 `conflict` |
+| `editor-kit/src/collab/comments.ts` | 送到了没记上的，那条批注留着、同一个编号还能再交，提示的标题就是宿主那句话；收回刚写的那一条带 `only`，没删成的重取一份清单 |
+| `editor-kit/src/ask/strips.ts` | 撤回以后照现在的清单看：只有那一句才删；别处补过话的、没删成的，留着，打开它 |
+| `editor-kit/src/ask/ask.ts` | 输入框交来的去掉了头尾的空白：和卡片里那句比的时候也去掉，交成了照样清空 |
+| `editor-kit/src/face/life.ts` | 白板卡片上的照片取到了，就重新算「接着又没取到」：以后偶尔没取到一回，照样再取一次 |
+
 ## 2026-12-30：图片复验看到的三处
 
 「不透明度」折成两行，用过「这一层」以后点「图层」看到的不是列表，点在字缝里选中的是照片。

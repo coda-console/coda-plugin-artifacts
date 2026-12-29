@@ -502,6 +502,32 @@ test('图片：地址取不到的不带手上那一版再要一次，还不行�
   assert.deepEqual([on(), said.at(-1)], [['u2'], { state: 'still', rev: 'r2' }]);
 });
 
+test('图片：头一回取不到、补取到了；以后还是这一版又有一回取不到，照样再补取一次', async () => {
+  const { life, asks, pictures, settle, on, said } = lifeWith();
+  const near = (yes) => life.set(at('a.png', 512, { near: yes }));
+  near(true);
+  asks[0].answer(pixels('r1', 'u1'));
+  await settle();
+  pictures[0].fail();
+  await settle();
+  asks[1].answer(pixels('r1', 'u2'));
+  await settle();
+  pictures[1].done();
+  await settle();
+  assert.deepEqual([on(), said.at(-1)], [['u2'], { state: 'still', rev: 'r1' }]);
+  near(false); // 滑走，再滑回来：手上那一版还在，地址已经过期了
+  near(true);
+  await settle();
+  const asked = asks.length;
+  pictures[2].fail();
+  await settle();
+  asks.at(-1).answer(pixels('r1', 'u3'));
+  await settle();
+  pictures[3].done();
+  await settle();
+  assert.deepEqual([asks.length, on(), said.at(-1)], [asked + 1, ['u3'], { state: 'still', rev: 'r1' }]);
+});
+
 test('图片：新的一张取不到时旧的还画着；走了、看旧版本的什么都不取', async () => {
   const { life, asks, pictures, settle, pass, stale, on, said } = lifeWith();
   life.set(at('a.png', 512));

@@ -232,11 +232,8 @@ export function fakeImages({ state, buffer, words = blocks }) {
     if (!levels.has(at)) levels.set(at, imageOf(key, () => bytesOf(id, key)).then((image) => shrink(image, n)));
     return levels.get(at);
   };
-  async function bytesOf(id, key) {
-    const answer = await real(new Request(`http://service/files/${id}/matter/${key}`), { caller: { local: true }, signal: new AbortController().signal });
-    if (!answer.ok) throw new BufferError('invalid', '没有这张图');
-    return Buffer.from(await answer.arrayBuffer());
-  }
+  /** 和真模块从同一处取：原图不一定留了底（磁盘不能写时复制的，第一次改之前才留）。 */
+  const bytesOf = (id, key) => buffer().original(id, key, readFile);
   const keep = (bytes) => {
     const key = sha(bytes);
     made.set(key, bytes);

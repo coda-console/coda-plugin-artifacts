@@ -13,6 +13,7 @@ import * as doc from '../plugin/lib/image/doc.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { ahead, connectLayers, places } from '../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../plugin/view/host/link.mjs';
+import { saveState } from '../plugin/view/host/save-state.mjs';
 import { ServiceError, failureOf } from '../plugin/view/host/service.mjs';
 import { createDesk, stuck } from '../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { decodePng, inflate } from '../vendor/open-artifacts/packages/image-editor/src/png.ts';
@@ -52,12 +53,15 @@ function drawer(cell = {}) {
 }
 
 /** 接上一份：`answer(路由, 请求体, 第几回)` 是模块的回答；抛出来的是错误。 */
-function desk(answer, { snapshot = SNAPSHOT, code = { doc, core }, unsent = drawer(), page = 'p-7k2m', steps = () => EMPTY, settleMs } = {}) {
+function desk(answer, { snapshot = SNAPSHOT, code = { doc, core }, unsent = drawer(), page = 'p-7k2m', steps = () => EMPTY, settleMs, link = createLink(), heard = () => {} } = {}) {
   const asked = [];
   const [said, pending] = [[], []];
   const part = connectLayers({
-    id: 'f1', session: 's1', link: createLink(), code, unsent, page, timing: { retryMs: [1], conflictMs: 1, settleMs },
-    report: (event) => event.type === 'editor-sync' && pending.push(event.pending),
+    id: 'f1', session: 's1', link, code, unsent, page, timing: { retryMs: [1], conflictMs: 1, settleMs },
+    report(event) {
+      if (event.type === 'editor-sync') pending.push(event.pending);
+      heard(event);
+    },
     async ask(path, body) {
       const route = path.replace('files/files/f1/', '');
       asked.push([route, structuredClone(body)]);
@@ -196,6 +200,68 @@ test('一直连不上：等「都交上去了」有个头，到点回答没有�
   assert.deepEqual(await moved, { version: 8 });
   it.take({ type: 'change', epoch: '9f2c', seq: 13, version: 8, actor: 'person', origin: 'p-7k2m', changes: { 'layers/title': { ...TITLE, at: [1, 1] } } });
   assert.equal(await it.layers.settled(), true);
+});
+
+/** 外壳栏上那一句：事件流来的、图层报的都过同一个纪元（接法照 capabilities/index.mjs）。`lines` 是每来一件事之后写的。 */
+function bar() {
+  const [link, state, lines] = [createLink(), saveState(), []];
+  const heard = (event) => {
+    for (const one of link.take(event)) state.take(one);
+    lines.push(state.text());
+  };
+  heard(SNAPSHOT);
+  return { link, heard, lines };
+}
+const own = (seq, changes) => ({ type: 'change', epoch: '9f2c', seq, version: 8, actor: 'person', origin: 'p-7k2m', changes });
+
+test('收下了还没进文件：栏上一直是「保存中」，中间不闪一下「已保存」；写进文件了才说', async () => {
+  const shown = bar();
+  assert.deepEqual(shown.lines.splice(0), ['已保存']);
+  const moved = { 'layers/title': { ...TITLE, at: [1, 1] } };
+  const it = desk(() => receipt(moved), shown);
+  await it.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
+  shown.heard(own(13, moved));
+  assert.deepEqual([...new Set(shown.lines)], ['保存中']);
+  shown.heard({ type: 'saved', epoch: '9f2c', seq: 14, hash: PX });
+  assert.equal(shown.lines.at(-1), '已保存');
+});
+
+test('没成为一步的、模块重启后照记录认出来的：没有新东西要存，不停在「保存中」', async () => {
+  const same = { 'layers/logo': LOGO };
+  for (const [what, answer] of [
+    ['一样都没退成', receipt({}, 20, { idle: true, undone: { done: false, say: '挪了「标题」', skipped: [] } })],
+    ['什么都没变', receipt(same, 20, { idle: true })],
+    ['照记录认出来的', receipt(same, 20, { recorded: true })],
+  ]) {
+    const shown = bar();
+    await desk(() => answer, shown).layers.act({ do: 'undo' });
+    assert.equal(shown.lines.at(-1), '已保存', what);
+  }
+});
+
+test('回执的序号落在一条别的事件上（有人说话、写回了）：走到那里就算都交上去了', async () => {
+  const it = desk(() => receipt({ 'layers/title': TITLE }, 15, { recorded: true }), { settleMs: 2000 });
+  await it.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
+  it.take(own(13, { 'layers/title': TITLE }));
+  assert.equal(it.layers.caughtUp(), false);
+  const waiting = it.layers.settled();
+  it.take({ type: 'threads', epoch: '9f2c', seq: 15 });
+  assert.equal(await waiting, true);
+});
+
+test('没人回答的：算一块、取一块、取字、交一片、另存，到点都收，不一直等着', { timeout: 10_000 }, async (t) => {
+  const real = globalThis.fetch;
+  t.after(() => (globalThis.fetch = real));
+  globalThis.fetch = (url, { signal }) => new Promise((_, reject) => { signal?.addEventListener('abort', () => reject(signal.reason)); });
+  const part = connectLayers({ id: 'f1', session: 's1', link: createLink(), code: { doc, core }, unsent: drawer(), timing: { retryMs: [1], limits: { slice: 5, block: 5, copy: 5 } } });
+  const { capability: layers } = part;
+  const failed = (run) => run.then(() => assert.fail('应当失败'), (error) => error);
+  for (const run of [layers.made({}), layers.bytes('k'), layers.font('f'), layers.upload(new Blob(['x']))]) {
+    const error = await failed(run);
+    assert.deepEqual([error.code, error.unknown, error.timedOut], ['unavailable', true, true]);
+  }
+  assert.equal((await failed(layers.saveAs())).message, '没听到回音，存没存成说不准，到文件夹里看一眼');
+  part.close();
 });
 
 test('只能看的：照模块说的原因，能不能另存也照它；这一版不认识的只留画布和原图。都交不出动作', async () => {
@@ -358,6 +424,31 @@ test('放下一步：后面撤它的、重做它的、动它那一层的跟着�
   const got = await Promise.all(all);
   assert.deepEqual(it.acts().map((one) => one.do), ['move', 'add', 'undo', 'redo', 'hide'], '第三下撤的是挪标题，重做的也是它');
   assert.deepEqual([got.map(Boolean), it.said], [[true, false, false, false, false, true, true, true], ['这张图放不下更多了']]);
+});
+
+test('收下了、可是没成为一步：撤它的、重做它的跟着放下，不去退更早的那一步', async () => {
+  const steps = { undo: { say: '更早的一步' }, redo: null };
+  const run = async (first, answer) => {
+    let open;
+    const gate = new Promise((resolve) => { open = resolve; });
+    const it = desk(async (route, body, nth) => {
+      await gate;
+      return nth === 1 ? { ...answer, steps } : receipt({});
+    });
+    const { act } = it.layers;
+    const all = [...first, { do: 'move', layer: 'title', to: [1, 1] }, { do: 'undo' }].map(act);
+    open();
+    return [(await Promise.all(all)).map(Boolean), it.acts().map((one) => one.do), it.said];
+  };
+  assert.deepEqual(
+    await run([{ do: 'hide', layer: 'logo', hidden: true }, { do: 'undo' }, { do: 'redo' }], receipt({ 'layers/logo': { ...LOGO, hidden: true } }, 13, { idle: true })),
+    [[true, false, false, true, true], ['hide', 'move', 'undo'], ['别处已经改成这样了，这一步没有可撤的']],
+  );
+  // 撤不成的，为什么由画面照 undone 说，这里不多说。
+  assert.deepEqual(
+    await run([{ do: 'undo' }, { do: 'redo' }], receipt({}, 13, { idle: true, undone: { done: false, say: '更早的一步', skipped: [] } })),
+    [[true, false, true, true], ['undo', 'move', 'undo'], []],
+  );
 });
 
 /** 一步的名字：加的是哪一层，挪的是哪一层的第几下。 */

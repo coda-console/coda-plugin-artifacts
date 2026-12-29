@@ -1476,7 +1476,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     wakes: async (session) => host.can('start') && await host.wakes(session),
     /**
      * 助手读到的这一条，人的那一句上带着插件的附注（plugin-note.mjs）：只给收信的会话，只有当场叫的那种才有（留的话，信里已经写全了）。
-     * 已经撤回的，附注只说不用做，点着词的那几句的做法也不给；有结果了的，说没做过的照做。附注存在那封信上，读不出就没有。
+     * 已经撤回的，不分是怎么送的，附注都只说不用做，点着词的那几句的做法也不给；有结果了的，说没做过的照做。附注存在那封信上，读不出就没有。
      * 撤回了的，账上不再记谁后来才认出收到：没记着它收信、它却说得出这个编号的，也说一声不用做。
      */
     async withNote(id, value, round, session) {
@@ -1484,7 +1484,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const one = round === null ? currentRound(stored) : stored?.find((candidate) => candidate.round === round);
       const last = one?.letters.findLast((letter) => letter.to === session);
       const withdrawn = one?.end?.state === STATES.withdrawn;
-      if (last ? last.how !== 'start' : !withdrawn || round === null) return value;
+      if (withdrawn ? !last && round === null : last?.how !== 'start') return value;
       const item = itemId(value.id, one.round);
       if (withdrawn) return withNote({ ...value, messages: value.messages.map(({ pluginNote: _how, ...said }) => said) }, endedNote(item, true), (last ?? one.end).at);
       if (one.end) return withNote(value, endedNote(item, false), last.at);
@@ -1619,10 +1619,11 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         if (from === undefined && was === undefined) one.movedAt = new Date().toISOString();
         return one;
       }),
-    remove: (id, threadId, messageId) => enqueue(id, async () => {
+    remove: (id, threadId, messageId, { only } = {}) => enqueue(id, async () => {
       const removed = await mutate(id, (threads, rounds, book) => {
         const one = find(threads, threadId);
         if (messageId === undefined) {
+          if (only !== undefined && one.messages.some((each) => each.id !== only)) throw new BufferError('conflict', '这条批注上又有人说了话，留着');
           threads.splice(threads.indexOf(one), 1);
           delete rounds[threadId];
           delete book.writers[threadId];

@@ -23,6 +23,16 @@ function stepper() {
   };
 }
 
+test('没成为一步的、照记录认出来的：回执的序号再新也不算新改动；没写回的照旧等着写回', () => {
+  for (const flag of ['idle', 'recorded']) {
+    const step = stepper();
+    const done = (seq) => ({ type: 'write-end', receipt: { ...receipt(seq, 'layers/a').receipt, [flag]: true } });
+    assert.equal(step({ type: 'snapshot', seq: 3, saved: true, problem: null }, done(9)), '已保存', flag);
+    assert.equal(step({ type: 'change', seq: 10, actor: 'person' }, done(11)), '保存中', flag);
+    assert.equal(step({ type: 'saved', seq: 12 }), '已保存', flag);
+  }
+});
+
 test('拒收回执到达之后撤销：编辑器列出搁置时提示（用模块的原因），撤销后编辑器的列表变空，提示消失', () => {
   const step = stepper();
   assert.equal(step({ type: 'snapshot', seq: 0, saved: true, problem: null }), '已保存');

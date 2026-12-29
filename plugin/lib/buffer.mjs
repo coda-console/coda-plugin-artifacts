@@ -70,7 +70,7 @@ const LATER = Symbol('later'); // 文件还没静下来，这一步推迟了
 const ACTORS = new Set(['person', 'agent']);
 
 // 一个写入编号记成的东西：版本号、这一批记了哪些文档（重发时回它们现在的样子）、其中写的人点名的那些（规整顺带改的带 normalized，
-// 这些记了冲突不算顶掉这个编号，history.mjs 读记录时同样）。
+// 这些记了冲突不算顶掉这个编号，history.mjs 读记录时同样）。没成为一版的（内容没变、没退成）另带 idle。
 const writtenBy = (v, entries) => ({ v, paths: entries.map((entry) => entry.path), named: entries.filter((entry) => !entry.normalized).map((entry) => entry.path) });
 export const documentHash = (data) => (data === null || data === undefined ? null : sha256(JSON.stringify(data)));
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -451,14 +451,15 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       // 成版本的和内容没变的按版本号排在一起，只留最近的 KEEP_WRITE_IDS 个。
       this.writeIds = new Map([
         ...history.versions.filter((version) => version.writeId !== undefined).map((version) => [version.writeId, writtenBy(version.v, version.entries)]),
-        ...history.idle.map(({ writeId, v, named }) => [writeId, { v, paths: named, named }]),
-        ...history.passed.map(({ writeId, version }) => [writeId, { v: version, paths: [], named: [] }]),
+        ...history.idle.map(({ writeId, v, named }) => [writeId, { v, paths: named, named, idle: true }]),
+        ...history.passed.map(({ writeId, version }) => [writeId, { v: version, paths: [], named: [], idle: true }]),
       ].sort(([, a], [, b]) => a.v - b.v).slice(-KEEP_WRITE_IDS));
       this.ledger = this.format.itemsOf ? ledgerOf(history) : null;
     }
 
-    noteWrite(writeId, lines, v = lines[0].v) {
-      this.writeIds.set(writeId, writtenBy(v, lines));
+    // 没成为一版的给 `unversioned`：那时的版本号。
+    noteWrite(writeId, lines, unversioned = null) {
+      this.writeIds.set(writeId, unversioned === null ? writtenBy(lines[0].v, lines) : { ...writtenBy(unversioned, lines), idle: true });
       if (this.writeIds.size > KEEP_WRITE_IDS) this.writeIds.delete(this.writeIds.keys().next().value);
     }
 
@@ -1095,10 +1096,15 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       if (this.format.baseOf(this.documents) !== src) throw new BufferError('stale', '图在外面换过，这一步没做', { current: this.version });
     }
 
-    // 在队里做一个动作。次序：先认写入编号，再比底图，再照这一刻的文档算。
+    // 在队里做一个动作。次序：先认写入编号，再比底图，再照这一刻的文档算。没成为一步的（什么都没变、一项都没退成）回执带 idle。
     async step(action, { src, ...request }) {
-      const known = this.writeIds.get(request.writeId);
-      if (known) return this.replayWrite(known, []);
+      const { writeId } = request;
+      const known = this.writeIds.get(writeId);
+      const receipt = known ? this.replayWrite(known, []) : await this.perform(action, src, request);
+      return this.writeIds.get(writeId)?.idle ? Object.assign(receipt, { idle: true }) : receipt;
+    }
+
+    async perform(action, src, request) {
       await this.admissible?.();
       this.checkBase(src);
       if (action.do === 'undo' || action.do === 'redo') return this.turnBack(action.do === 'redo', request);

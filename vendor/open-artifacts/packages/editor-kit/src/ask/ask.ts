@@ -144,7 +144,9 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
     const { anchor, kind } = subject;
     const { body } = read(text, subject);
     if (body === '' || talk.getState().writing.includes('new')) return;
+    // 交的就是卡片里写着的那句（输入框交来的去掉了头尾的空白），交成了照原样清掉；别处交的不动它。
     const said = textAt(anchor);
+    const mine = text.trim() === said.trim() ? said : null;
     const asks = table.asksIn(body, kind);
     const more = { ...(to ? { to } : {}), asks, ...(asks.words[0] === 'dials' ? { wants: 'panel' as const } : {}) };
     const { wrong } = store.getState();
@@ -152,18 +154,18 @@ export function createAsk<A>(host: AskHost<A>): AskDesk<A> {
     if (!send) {
       if (!(await comments.create(anchor, body, { ...more, open: false }))) return;
       comments.adapter.notify?.({ title: '记下了，助手还没动', description: '攒好了在「批注」里一起发。' });
-      return finish(anchor, text === said ? said : null);
+      return finish(anchor, mine);
     }
     const again = wrong && wrong.key === keyOf(anchor) && wrong.body === body ? { operation: wrong.operation } : {};
     const how = await comments.hand(anchor, body, { ...more, ...again, written(going) {
-      sent = { anchor, said: text === said ? said : null };
+      sent = { anchor, said: mine };
       store.setState({ going });
     } });
     sent = null;
     store.setState({ going: null });
-    if (how.ok) return finish(anchor, text === said ? said : null);
+    if (how.ok) return finish(anchor, mine);
     if (!how.reason) return;
-    store.setState({ wrong: { at: anchor, key: keyOf(anchor), said, own: text === said, body, reason: how.unsure ? how.reason : `没交成。${how.reason}`, operation: how.operation, ...(how.thread ? { thread: how.thread } : {}) } });
+    store.setState({ wrong: { at: anchor, key: keyOf(anchor), said, own: mine !== null, body, reason: how.unsure ? how.reason : `没交成。${how.reason}`, operation: how.operation, ...(how.thread ? { thread: how.thread } : {}) } });
     arrived();
   }
 

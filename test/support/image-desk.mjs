@@ -36,20 +36,24 @@ export async function imageWorld(t, files, fakes = fakeImages) {
     await buffer.close();
     unregister();
   });
-  const raw = async (path, body) => {
+  const fetched = async (path, body) => {
     const answer = await handler(new Request(`http://service/${path.replace(/^files\//, '')}`, body === undefined ? {} : { method: 'POST', body }), { caller: { local: true }, signal: new AbortController().signal });
     if (!answer.ok) throw await failureOf(answer);
     return answer;
   };
-  const ask = (path, body) => raw(path, body === undefined ? undefined : JSON.stringify(body));
+  const ask = (path, body) => fetched(path, body === undefined ? undefined : JSON.stringify(body));
   return {
     ask, fake, buffer, disk: (name) => readFile(join(work, name)), put: (name, bytes) => writeFile(join(work, name), bytes),
     async open(name) {
       const { id } = await (await ask('files/open', { session: 's1', path: name, format: 'image' })).json();
-      const part = connectLayers({ id, session: 's1', link: createLink(), code: { doc, core }, unsent: createUnsent(), timing: { retryMs: [1], conflictMs: 1 }, ask: async (...args) => (await ask(...args)).json(), raw });
+      const part = connectLayers({ id, session: 's1', link: createLink(), code: { doc, core }, unsent: createUnsent(), timing: { retryMs: [1], conflictMs: 1 }, ask: async (...args) => (await ask(...args)).json(), raw: async (path, body, { read }) => read(await fetched(path, body)) });
       const again = async () => part.take({ type: 'snapshot', ...await (await ask(`files/files/${id}/snapshot`)).json() });
       await again();
-      return { id, part, again, layers: part.capability, at: (one) => part.capability.docs().get(`layers/${one}`) };
+      return {
+        id, part, again, layers: part.capability, at: (one) => part.capability.docs().get(`layers/${one}`),
+        /** 一份原料的字节，照模块自己的取法；页面拿不到没留底的原图。 */
+        matter: (key) => buffer.original(id, key, readFile),
+      };
     },
   };
 }
@@ -159,9 +163,8 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
   const r = random(seed);
   const [W, H] = [1040, 256];
   const it = await imageWorld(t, { 'a.png': picture(W, H, { seed: seed % 40, clear: seed % 3 === 0 }) }, made.fake);
-  const { id, again, layers } = await it.open('a.png');
-  const read = async (key) => Buffer.from(await layers.bytes(key));
-  const whole = async () => Buffer.from((await it.fake.flat(layers.docs(), read)).data);
+  const { id, again, layers, matter } = await it.open('a.png');
+  const whole = async () => Buffer.from((await it.fake.flat(layers.docs(), matter)).data);
   const page = openPage(layers, { made });
   const { desk } = page;
   const color = () => `#${[0, 0, 0].map(() => r.int(256).toString(16).padStart(2, '0')).join('')}`;

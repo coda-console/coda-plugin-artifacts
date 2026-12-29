@@ -79,6 +79,17 @@ test('当场叫的：聊天里只有人的话和编号；附注里先说指着�
   assert.doesNotMatch(gone, /做法见|偏暖/);
 });
 
+test('留的话也能收回：助手晚了一步、拿着编号来读，一样说不用做，怎么做也不给', async (t) => {
+  const env = await photo(t);
+  const thread = await env.say('颜色偏暖。', whole('color.warm'));
+  await env.send(thread);
+  assert.equal(env.mock.told.length, 1);
+  assert.equal((await env.ask('POST', `/files/${env.id}/queue/withdraw`, { item: `${thread.id}#1`, session: 's1' })).status, 200);
+  const [{ pluginNote }] = (await env.readIt(`${thread.id}#1`)).messages;
+  assert.match(pluginNote, /已经被人收回了，不用做/);
+  assert.doesNotMatch(pluginNote, /做法见|偏暖/);
+});
+
 test('没听到回音以后，字没动、只换了点着的词再交：是另一封，附注里是新的词，不管真到的是哪封', async (t) => {
   for (const [first, then] of [['lost', 'lost'], ['gone', 'lost'], ['lost', 'gone'], ['gone', 'ok']]) {
     const world = platform({ answers: () => first });

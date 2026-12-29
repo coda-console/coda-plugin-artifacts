@@ -101,16 +101,27 @@ test('全部发：换走以后才知道几条各是各的下场，没送到的�
   }
 });
 
-for (const way of Object.keys(WAYS)) test(`${way}：换走以后才知道送到了、账没写成，不说没交出去`, async (t) => {
-  const it = await world(t);
-  it.net.says = (path) => {
-    if (!/comments\/send$|queue\/handout$/.test(path)) return undefined;
-    it.leave(); // 请求在路上的时候换走
-    return { status: 500, body: { error: { code: 'internal', message: '批注已送达，但送达状态没能保存：磁盘满了', unrecorded: [{ thread: it.one.id, item: `${it.one.id}#1`, message: '' }] } } };
-  };
-  await WAYS[way](it);
-  assert.deepEqual([it.said, it.away], [[], [{ 单条: '批注已送达，但送达状态没能保存：磁盘满了', 全部发: '有 1 条送到了但没记上，再点一次只补记，不会重发' }[way]]]);
-});
+/** 送到了、账没写成。错误码看账是怎么没写成的，不一定是 internal；认的是 unrecorded。 */
+const UNBOOKED = '批注已送达，但送达状态没能保存：磁盘满了';
+const unbooked = (it, code) => ({ status: 500, body: { error: { code, message: UNBOOKED, unrecorded: [{ thread: it.one.id, item: `${it.one.id}#1`, message: '' }] } } });
+for (const code of ['internal', 'bad_file']) {
+  for (const way of Object.keys(WAYS)) test(`${way}：换走以后才知道送到了、账没写成（${code}），不说没交出去`, async (t) => {
+    const it = await world(t);
+    it.net.says = (path) => {
+      if (!/comments\/send$|queue\/handout$/.test(path)) return undefined;
+      it.leave(); // 请求在路上的时候换走
+      return unbooked(it, code);
+    };
+    await WAYS[way](it);
+    assert.deepEqual([it.said, it.away], [[], [{ 单条: UNBOOKED, 全部发: '有 1 条送到了但没记上，再点一次只补记，不会重发' }[way]]]);
+  });
+  test(`单条：没换走，送到了、账没写成（${code}）：标题就是那句话，不说没有交给助手`, async (t) => {
+    const it = await world(t);
+    it.net.says = (path) => (/comments\/send$/.test(path) ? unbooked(it, code) : undefined);
+    await WAYS.单条(it);
+    assert.deepEqual([it.said.map((one) => one.trim()), it.away], [[UNBOOKED], []]);
+  });
+}
 
 /** 三条没听到回音的：头两条一封，第三条单独一封。回答左上「再试一次」带的那几行。 */
 async function unheardRows(it) {
