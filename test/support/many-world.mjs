@@ -371,7 +371,7 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
       const known = groups.length;
       await acts[step]().catch((error) => {
         // 账写不成的时候，人说的话本来就记不下；没记成的一组不算。
-        if (error.code !== 'EACCES' && !/账写不成/.test(error.message)) throw error;
+        if (error.code !== 'EACCES' && !/：没有权限$/.test(error.message)) throw error;
         assert.equal(groups.length, known);
         trail.push('（没写成）');
       });
