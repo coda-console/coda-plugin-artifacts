@@ -653,7 +653,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 整页打开的网页
 
-一份 `.html` 在隔离框里跑，不管长相的那一层。接它的是网页编辑器（`vendor/open-artifacts/packages/html-editor/`，格式说明在 `view/host/formats/html.mjs`）。`.html` 列在「全部文件」和「最近改过的」里，不能在那里新建；还没登记打开方式。
+一份 `.html` 在隔离框里跑，不管长相的那一层。接它的是网页编辑器（`vendor/open-artifacts/packages/html-editor/`，格式说明在 `view/host/formats/html.mjs`）。`.html` 列在「全部文件」和「最近改过的」里，不能在那里新建；文件菜单里的「在 Artifacts 中打开」也收它。
 
 **模块给的**：文件里的原文，每个开始标签加上编号（`stampPage`），前面加引导脚本，带着框里那只手（第 10 节）；不加去边距的样式。文件不动。
 
@@ -693,7 +693,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 
 ### 格式说明和 text 能力
 
-外壳按打开的路径取一份格式说明（`view/host/formats/`，成员见 `index.mjs` 文件头），用哪个编辑器、给哪几项能力、怎么称呼都从它问；`/open` 总带 `format`。还没选文件时（首页）不认定是哪种格式，栏上写「Artifacts」，两种编辑器都不取。调用方给了路径（`args.path` 或 `args.file`）就直接打开它，打不开时到首页，写明原因。
+外壳按打开的路径取一份格式说明（`view/host/formats/`，成员见 `index.mjs` 文件头），用哪个编辑器、给哪几项能力、怎么称呼都从它问；`/open` 总带 `format`。还没选文件时（首页）不认定是哪种格式，栏上写「Artifacts」，哪个编辑器都不取。调用方给了路径（`args.path` 或 `args.file`）就直接打开它，打不开时到首页，写明原因。
 
 Coda 文件菜单里的「在 Artifacts 中打开」（清单的 `fileActions`，后缀是首页列的几种加上图片）走的也是这一条：`args.file` 是 `{ name, path, line?, writable }`，`path` 是绝对路径，要在会话的工作目录或上传目录里（聊天里的附件在后一个）；`line` 是人点的那个链接带的行号，格式说明有 `spotOfLine` 的（现在只有文档）停到那一行，白板、网页不理它。视图开着时再点一个，不重新载入，照换文件的规矩换过去（没存完的先收尾）。点的就是开着的这一份时也不重新载入，带着行号的跳过去，走页内 `#L12` 链接那一条（`links` 能力的 `onArrival`），正打着的字不动，看着旧版本的回到现在的。是不是这一份按名字比（相对工作目录的、绝对路径都算）；从指着它的符号链接点开的，页面比不出来，照换文件办：先收尾，重开的还是这一份，一样停到那一行。只认人新点的这一下（`coda.context` 的 `opening` 变了）；同一份 `opening` 重发不跳。
 
