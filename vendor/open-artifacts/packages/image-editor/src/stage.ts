@@ -94,9 +94,11 @@ export interface StageHost {
   most: number;
   /** 头一回画出来了（{@link Stage.painted}）。 */
   first(): void;
+  /** 有人问过 {@link Stage.shown}、答的是还没有：画完了说一声。 */
+  drew(): void;
 }
 
-export function createStage({ canvas, paper, code: { doc, core }, pieces, camera, most, first }: StageHost): Stage {
+export function createStage({ canvas, paper, code: { doc, core }, pieces, camera, most, first, drew }: StageHost): Stage {
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
   let held = false;
@@ -111,6 +113,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   let drawn = 0;
   let stopped = false;
   let painted = false;
+  let owed = false; // 答过「还没画完」，画完了要说一声
   /** 隔点算一格要多久，边算边量：手按着时照它定隔几点。 */
   let cost = 4;
 
@@ -303,6 +306,17 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
       painted = true;
       first();
     }
+    if (owed && whole()) {
+      owed = false;
+      drew();
+    }
+  }
+  function whole(): boolean {
+    if (frame !== 0 || docs === null || picture === null) return false;
+    const n = levelNow();
+    if (todo(n).some((one) => one.n === n)) return false;
+    // 这一档的原图还在路上：屏幕上是别的档、从前的样子。
+    return !around(n).some(([x, y]) => cellAt(n, x, y).stale && pieces.coming(n, tileOf(x, y)));
   }
   const soon = (): void => {
     if (frame === 0 && !stopped) frame = requestAnimationFrame(tick);
@@ -367,11 +381,9 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     },
     resize,
     shown() {
-      if (frame !== 0 || docs === null || picture === null) return false;
-      const n = levelNow();
-      if (todo(n).some((one) => one.n === n)) return false;
-      // 这一档的原图还在路上：屏幕上是别的档、从前的样子。
-      return !around(n).some(([x, y]) => cellAt(n, x, y).stale && pieces.coming(n, tileOf(x, y)));
+      const yes = whole();
+      owed = !yes;
+      return yes;
     },
     painted: () => painted,
     settled: () => frame === 0 && docs !== null && picture !== null && todo(levelNow()).length === 0 && pieces.settled(),

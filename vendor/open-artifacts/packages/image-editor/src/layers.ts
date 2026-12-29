@@ -35,7 +35,7 @@ export interface LayersHost {
   mount(host: HTMLElement, below: () => boolean): () => void;
 }
 
-interface Drag { row: HTMLElement; id: string; pointer: number; x: number; y: number; line: HTMLElement | null; may: boolean; /** 落在第几行前面；`null` 没换地方。 */ to: number | null }
+interface Drag { row: HTMLElement; id: string; pointer: number; x: number; y: number; line: HTMLElement | null; may: boolean; /** 落在哪一层上面：拖着时画着的那一行的，行号会随别处加、删错开。`null` 没换地方。 */ to: string | null }
 
 export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersHost): LayersBlock {
   const { touch } = desk;
@@ -172,7 +172,7 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     // 落在哪一行前面：照各行本来的位置数，正拖着的那行也按它原来的地方算。
     const y = event.clientY - around.top + box.scrollTop;
     const to = Math.min(rows.length - 1, rows.filter((row) => y > row.offsetTop + row.offsetHeight / 2).length); // 原图下面放不了
-    drag.to = to === from || to === from + 1 ? null : to;
+    drag.to = to === from || to === from + 1 ? null : rows[to]!.dataset.layerId!;
     drag.line.style.top = `${rows[to]!.offsetTop - 1}px`;
     drag.line.hidden = drag.to === null;
   }
@@ -187,9 +187,9 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     const done = event.type === 'pointerup';
     if (!line) {
       if (done && Math.hypot(event.clientX - x, event.clientY - y) < 8 && !desk.viewing()) desk.hold(desk.hand.get().picked?.id === id ? {} : { picked: { id, p: null } });
-    } else if (done && to !== null) {
-      const after = list().slice(to).find((one) => one.id !== id);
-      if (after && desk.layer(id)) void desk.act({ do: 'order', layer: id, after: after.id });
+    } else if (done && to !== null && desk.layer(id)) {
+      if (desk.layer(to)) void desk.act({ do: 'order', layer: id, after: to });
+      else desk.say('那一层刚被删了，再拖一次');
     }
     draw();
   }

@@ -152,7 +152,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   async function fetchTiles(n: number): Promise<void> {
     const lane = `tiles-${n}`;
     const next = missing(n).slice(0, EACH);
-    if (lanes.has(lane) || next.length === 0 || signal.aborted) return;
+    if (lanes.has(lane) || signal.aborted) return;
+    if (next.length === 0) return void waits.delete(lane); // 等着再试的那一趟到点了，已经没有要的：下回要就当场取
     lanes.add(lane);
     const { src } = picture;
     try {

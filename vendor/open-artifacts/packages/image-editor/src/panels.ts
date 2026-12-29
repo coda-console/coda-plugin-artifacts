@@ -82,15 +82,22 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
     else if (Object.keys(boxes).length > Object.keys(taken.artifact.boxes).length) taken = { from, whole, artifact: { ...taken.artifact, boxes } };
     return taken.artifact;
   };
-  /** 每一块最近一次采纳改了哪几处。 */
+  /** 每一块采纳改了哪几处：手上最晚的那一次。 */
   const learnt = new Map<string, PictureAdoption>();
-  async function learn(proposal: Proposal): Promise<void> {
-    const last = proposal.adopted.at(-1);
-    if (!last || learnt.has(proposal.id)) return;
+  /** 最近一次采纳的；手上的比清单里的旧，就当还不知道。这一页刚采纳的会比清单先到。 */
+  const latest = ({ id, adopted }: Proposal): PictureAdoption | undefined => {
+    const own = learnt.get(id);
+    return own && own.version >= (adopted.at(-1)?.version ?? 0) ? own : undefined;
+  };
+  async function learn(id: string): Promise<void> {
+    const proposal = listed(id);
+    const last = proposal?.adopted.at(-1);
+    if (!last || latest(proposal!)) return;
     const states = await host.statesOf(last.operation).catch(() => null);
-    if (!states || learnt.has(proposal.id)) return;
-    learnt.set(proposal.id, ownChange(last, states.before, states.after));
-    if (open?.proposal.id === proposal.id) open.sit();
+    const now = listed(id);
+    if (!states || !now || now.adopted.at(-1)?.operation !== last.operation || latest(now)) return; // 问着的时候又采纳了：那一次另问着，这一份不要
+    learnt.set(id, ownChange(last, states.before, states.after));
+    if (open?.proposal.id === id) open.sit();
   }
 
   let open: OpenPanel | null = null;
@@ -118,7 +125,7 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
   };
 
   const formatOf = (id: string): ProposalFormat<PictureAdoption> => {
-    const learn = <A extends PictureAdoption>(adoption: A): A => {
+    const keep = <A extends PictureAdoption>(adoption: A): A => {
       if (id !== '') learnt.set(id, adoption);
       return adoption;
     };
@@ -128,7 +135,10 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
       tidy: (docs) => docs,
       ownChange, adoptionOf, startOf,
       standing: (adoptions, docs) => adoptions.findLast((one) => stands(one, docs)),
-      follow: (proposal, { docs }) => (learnt.has(proposal.id) ? follow(proposal, learnt.get(proposal.id)!, docs) : {}),
+      follow(proposal, { docs }) {
+        const own = latest(proposal);
+        return own ? follow(proposal, own, docs) : {};
+      },
       overNow: (changes, { artifact }, at) => changesBetween(at.docs, writtenOver(artifact.docs, changes)),
       settle: (_docs, changes) => ({
         changes,
@@ -156,7 +166,7 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
       caughtUp: () => layers.caughtUp() && (layers.version() ?? undefined) === host.version(),
       theirs: () => theirs,
       begin: () => ({
-        adoption: (own, before, after, earlier) => learn(adoptionOf(own, before, after, earlier)),
+        adoption: (own, before, after, earlier) => keep(adoptionOf(own, before, after, earlier)),
         land: async () => {},
         drop() {},
       }),
@@ -186,18 +196,16 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
       book.forget(gone);
       for (const id of gone) states.delete(id);
       adoptedElsewhere(store, Object.fromEntries(states), before, proposals, (proposal) => {
-        learnt.delete(proposal.id);
-        void learn(proposal);
         if (open?.proposal.id === proposal.id) void open.settleRest();
       });
       before = proposals;
-      for (const proposal of proposals) void learn(proposal);
+      for (const { id } of proposals) void learn(id);
       overtake(book);
       revoke();
       tell();
     }),
   ];
-  for (const proposal of before) void learn(proposal);
+  for (const { id } of before) void learn(id);
   revoke();
 
   const shut = (): void => {
@@ -248,7 +256,10 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
     },
     trying: () => (shown === null ? null : listed(shown)?.title ?? ''),
     lit: () => lit,
-    about: (id) => [...new Set((learnt.get(id)?.pairs ?? []).map(({ path }) => idOf(path)))],
+    about(id) {
+      const proposal = listed(id);
+      return [...new Set(((proposal && latest(proposal))?.pairs ?? []).map(({ path }) => idOf(path)))];
+    },
     forget(ids) {
       for (const id of ids) states.delete(id);
     },

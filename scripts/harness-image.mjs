@@ -205,6 +205,7 @@ function hold(path) {
   return free;
 }
 const streams = new Set();
+const reports = []; // 这一页报来的「看着哪」，一条一条
 let origin;
 let view = {};
 // 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。
@@ -243,6 +244,7 @@ async function serve(req, res) {
   }
   if (url.pathname.startsWith('/service/')) {
     if (net.offline) return res.destroy();
+    if (req.method === 'POST' && url.pathname.endsWith('/focus') && body.length > 0) reports.push(JSON.parse(body));
     const [, , id, ...rest] = url.pathname.split('/');
     const gone = new AbortController();
     streams.add(res);
@@ -1486,6 +1488,45 @@ const STEPS = [
       const [x, y] = await onPage(await run(`${DESK}.sight.box(${DESK}.docs(), 'title').slice(0, 2)`));
       await press(x - 60, y - 30);
       return `${JSON.stringify(seen.seeing)}`;
+    },
+  },
+  {
+    id: 'seen', title: '看着第几版，照屏幕上真的画着的报：原图没到不报，画出来补报；助手改的字没到不报，换上了补报；看旧版本也一样',
+    async run() {
+      const { name, id } = await layered();
+      const now = async () => (await plugin.buffer.snapshot(id)).version;
+      const last = () => reports.at(-1);
+      let free = hold('/made');
+      reports.length = 0;
+      try {
+        await visit(name, { image: false });
+        await until('报了一条，说图还没画出来', () => last()?.blank === '图还没画出来');
+        await sleep(800);
+        assert.ok(reports.every((one) => one.version === undefined), `没画出来就说了第几版：${JSON.stringify(reports)}`);
+      } finally { free(); }
+      await settled();
+      await until('画出来以后补报了版本，没有别的动静', async () => last().version === await now() && last().blank === undefined);
+
+      const was = await now();
+      const { title } = await stored(id);
+      free = hold('/made');
+      try {
+        reports.length = 0;
+        await agent(id, { title: { ...title, text: { ...title.text, t: '助手改的字' } } });
+        await until('助手改的到了', () => run(`${DESK}.layer('title').text.t === '助手改的字'`));
+        await until('又报了一条', () => reports.length > 0);
+        await sleep(800);
+        assert.ok(reports.every((one) => one.version === undefined), `屏幕上还是旧字：${JSON.stringify(reports)}`);
+      } finally { free(); }
+      await until('换上新字以后补报', async () => last().version === was + 1);
+
+      await run(`(${DESK}.versions.open(1), null)`);
+      await until('看着第 1 版', () => last().old && last().version === 1);
+      await run(`(${DESK}.versions.leave(), null)`);
+      await until('回到现在', () => !last().old && last().version === was + 1);
+      reports.length = 0;
+      await sleep(1000);
+      assert.equal(reports.length, 0, '没人动，不再报');
     },
   },
   {
