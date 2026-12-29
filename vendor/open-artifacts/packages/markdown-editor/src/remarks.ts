@@ -708,7 +708,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
     },
     sign: (x, y) => (chosenAt(x, y) ? 'minus' : sheet?.piece(x, y) ? 'plus' : null),
     offer(range) {
-      // 预览还没重画，照旧画面量不准：画完再看（`redrawn`）。
+      // 预览还没重画，照旧画面量不准，不接。重画是整篇换掉，选区跟着没了，这一段要人再选一次。
       if (range ? !behind() : !taken?.kept) take(range);
     },
     caught(bar) {

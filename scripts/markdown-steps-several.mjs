@@ -278,18 +278,25 @@ export function severalSteps(h) {
     }
   });
 
-  check('several-same', '一模一样的再选一次就是去掉：鼠标拖两次；iPhone 底下那颗写着「去掉」，直接点「说一句」不少一处，正文动了跟着挪', async () => {
+  check('several-same', '一模一样的再选一次就是去掉：鼠标拖两次（预览、源码）；iPhone 底下那颗写着「去掉」，直接点「说一句」不少一处，正文动了跟着挪', async () => {
+    if (!IOS) {
+      // 源码那边编辑器自己也会报选区变了：拖一次只算一回。
+      for (const editing of [false, true]) {
+        const within = editing ? '.cm-content' : '.md-preview';
+        await open(PLAN, { editing, shown: null });
+        await pick('周六早上出发', within);
+        await again();
+        await pick('炉子大家公用', within);
+        await says(some(2));
+        await pick('炉子大家公用', within);
+        await says(ONE);
+      }
+      return;
+    }
     const name = await open(PLAN, { editing: false, shown: null });
     const P = '.md-preview';
     await pick('周六早上出发', P);
     await again();
-    if (!IOS) {
-      await pick('炉子大家公用', P);
-      await says(some(2));
-      await pick('炉子大家公用', P);
-      await says(ONE);
-      return;
-    }
     const offers = (what) => until(`有「${what}」`, async () => (await bar()).includes(`|${what}|`));
     await pick('炉子大家公用', P);
     await offers('加上');
