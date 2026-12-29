@@ -2030,5 +2030,5 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `services/sync.ts` | 别人删了选着的几样，说一声少了几处。 |
 | `selection/SelectionOverlay.tsx`、`selection/selection.css` | 三种样子：框着是虚线框、框到谁当场亮；多选是每样一圈、右上角打勾；说着几样是每样一圈。几样选着时，包住全部的大框退淡。 |
 | `selection/AreaMarquee.tsx`、`selection/area-marquee.ts` | 删除，没有别处用。 |
-| `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。 |
+| `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。多选开着时标记、小点、页边的「更多批注」都让开，点得到底下的东西，退出来回到原处。 |
 | `chrome/{act,bottom,facts,icons,read,tools,mount}.ts`、`chrome/talk.tsx` | 「多选」那一颗；框着的时候选中条收着；按着 ⇧ 时选中条让开；多选时底下换成那一条，不能批注的白板上没有「说一句」。 |

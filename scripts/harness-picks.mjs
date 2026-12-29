@@ -325,6 +325,55 @@ export async function picksChecks(h) {
     return '五层，一下一层';
   });
 
+  /** 一样东西正中盖着别的批注的标记：多选时点得到它，标记、小点、页边的「更多批注」都让开；`完成` 以后回到原处，几样还选着也点得开。 */
+  const under = async () => {
+    const MARKS = '[data-comment-pin], [data-comment-spare], [data-comment-edge-pile]';
+    /** 看得见的几颗各在哪。 */
+    const marks = () => ev(`${DEEP}('${MARKS}').filter((n) => { const s = getComputedStyle(n); return s.visibility !== 'hidden' && s.opacity !== '0' && s.pointerEvents !== 'none'; }).map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.commentPin ?? n.dataset.commentSpare ?? '更多', Math.round(r.left), Math.round(r.top)].join(); }).sort()`);
+    /** 这一点上最前面的是哪一条的标记。 */
+    const over = ({ x, y }) => ev(`(() => { let at = document.elementFromPoint(${x}, ${y}); while (at?.shadowRoot?.elementFromPoint(${x}, ${y})) at = at.shadowRoot.elementFromPoint(${x}, ${y}); return at?.closest('[data-comment-pin]')?.dataset.commentPin ?? null; })()`);
+    for (let i = 0; i < 3; i += 1) await ui.escape();
+    const write = (y, x = 0) => h.buffer.write(fileId, [{ op: 'set', path: 'elements/plain', data: { type: 'shape', kind: 'rounded', x, y, w: 130, h: 76, color: 'blue' } }], { actor: 'agent', session: h.SESSION });
+    await write(860);
+    await until('没字的那张画出来了', async () => (await h.shownIds()).includes('plain'));
+    await ui.bar('fit');
+    if (IOS) await ui.noLayer();
+    await settled();
+    const say = (anchor, location, text) => h.comments.create(fileId, { anchor, label: '白板', location, text, session: h.SESSION });
+    const mine = await say('wp0000006500000898:nth-of-type(1)', { x: 65, y: 898 }, '这儿先空着');
+    await say('#wb-c0 > wg:c0,c3:nth-of-type(1)', { ids: ['c0', 'c3'] }, '这两样挨着');
+    await say('wp0000900000000200:nth-of-type(1)', { x: 9000, y: 200 }, '远处的一句');
+    const pin = `[data-comment-pin="${mine.id}"]`;
+    await until('标记、小点、页边的都画出来了', async () => (await h.deepHas(pin)) && (await h.deepHas('[data-comment-spare]')) && (await h.deepHas('[data-comment-edge-pile]')));
+    await settled();
+    // 标记站在落点旁边：把那张挪到标记正底下。
+    const [at, mark] = [await box('plain'), await h.deepCenter(pin)];
+    const zoom = (at.r - at.l) / 130;
+    await write(860 + (mark.y - at.y) / zoom, (mark.x - at.x) / zoom);
+    await until('标记盖在正中', async () => { const now = await box('plain'); return Math.abs(now.x - mark.x) < 2 && Math.abs(now.y - mark.y) < 2 && (await over(now)) === mine.id; });
+    const before = await marks();
+    same(before.length, 4, '两颗标记、一颗小点、页边一颗');
+    await start();
+    same(await marks(), [], '多选时都让开了');
+    await tap(await box('plain'));
+    await picked(1);
+    must(!(await h.deepHas('[data-comment-card]')), '多选里打开了批注的卡片');
+    await tap(await box('c4'));
+    await picked(2);
+    await shot(`${IOS ? 'iPhone' : 'Mac-860'}-多选里标记让开`);
+    await press('pick-done');
+    await until('标记回到原处', async () => JSON.stringify(await marks()) === JSON.stringify(before)).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify([before, await marks()])}`); });
+    await until('完成以后两样还选着', async () => { const { lines, phase } = await seen(); return lines === 2 && phase === 'held'; });
+    await shot(`${IOS ? 'iPhone' : 'Mac-860'}-完成以后标记回来`);
+    await tap(await h.deepCenter(pin));
+    await until('点标记开卡', async () => (await h.deepHas('[data-comment-card]')) && (await h.deepText('[data-cds]')).includes('这儿先空着'));
+    // 光标停在标记上，Esc 收了卡片就到头，选着的放不掉：点空处放开，不留给下一步。
+    await ui.escape();
+    await until('卡片收了', async () => !(await h.deepHas('[data-comment-card]')));
+    await tap({ x: (await box('big')).r + 60, y: (await box('plain')).y });
+    await until('选着的也放开了', async () => { const { lines, frame } = await seen(); return lines === 0 && frame === 0; });
+  };
+
   await step('picks-inert', '多选里点网页卡、文件卡、文件大卡、带链接的字、区域和空白：只加减，不打开、不进去、不挪；⇧ 点（连箭头上）、框选碰到它们也一样', async () => {
     const opened = h.bridgeOpens.length;
     const path = await ev(`document.querySelector('#ca-shell .ca-path').textContent`);
@@ -398,7 +447,8 @@ export async function picksChecks(h) {
     }
     await sleep(700);
     same([h.bridgeOpens.length - opened, await ev(`document.querySelector('#ca-shell .ca-path').textContent`)], [0, path], '碰到链接卡、大卡也没有打开什么');
-    return `加了 ${n + 1} 样，大卡、⇧ 点、框选都试过，打开 0 个`;
+    await under();
+    return `加了 ${n + 1} 样，大卡、⇧ 点、框选都试过，打开 0 个；标记盖着的那样也加得上，完成以后标记回到原处`;
   });
 
   await step('picks-pan', IOS ? '一指拖空白处挪画面，按住再拖是框，松手就在多选里；多选里两指挪画面' : '挪画面的四条路；拖标题挪区域；⇧ 点、⇧ 从东西上拖、右键、双击、⌘A 照旧', async () => {
