@@ -194,7 +194,7 @@ const amid = Object.fromEntries(AMID.map((what) => [`途中${what}`, 0]));
 
 /**
  * 信正叫着的时候：补话、改话、删话、撤回、换一个会话再交、会话归档、关掉再开、移出待交、助手来读来写来报。判据不看实现：
- * ① 途中没有别的动作时：同一个会话里，话没变过的一段，聊天里最多多一条，也不会叫了又留话。两种放过：先留了话、网络好了又叫（那时页面上没有按钮）；人自己换了会话再换回来。
+ * ① 途中没有别的动作时：同一个会话里，话没变过的一段，聊天里最多多一条，也不会叫了又留话。说不准的一封里这次只点了几条的，那封里的几条从头算（apart）。另有两种放过：先留了话、网络好了又叫（那时页面上没有按钮）；人自己换了会话再换回来。
  * ② 答了「交出去了」的，那几句人的话真的都到过某个会话。
  * ③ 最后网络好了各点一次，还开着的批注，人说过的每一句都到过。
  */
@@ -288,11 +288,22 @@ async function roundAmid(t, seed) {
     }
   }
 
+  /** 说不准的一封里只点了几条的，点的另写一封（docs/module-api.md「再点一次」）：那封里的几条从头算。`picks`：这次按下的各是哪几条。 */
+  async function apart(picks) {
+    const booked = new Set((await itemsOf(env)).flatMap((item) => item.letters.map(({ letter, to: whom }) => callId(letter, whom))));
+    const loose = new Map(world.calls.filter(({ id }) => !booked.has(id)).map(({ id, message }) => [id, threads.filter((one) => mentions(message, one))]));
+    for (const list of loose.values()) {
+      if (picks.some((some) => list.some((one) => some.includes(one)) && !list.every((one) => some.includes(one)))) for (const one of list) one.since += 1;
+    }
+  }
+
   async function step() {
     if (live().length === 0) return;
     const to = pick(['s1', 's1', 's1', 's2']);
     const jobs = Array.from({ length: 1 + Math.floor(rand() * 3) }, (_, n) => (chance(0.35) ? { all: true } : { one: pick(live()), operation: `op-${trail.length}-${chance(0.4) ? 0 : n}` }));
     if (jobs.some((job) => job.all)) await enqueue(env, live().filter(() => chance(0.7)).map((one) => one.id).concat(live()[0].id));
+    const waiting = await queued(env);
+    await apart(jobs.map((job) => (job.all ? threads.filter(({ id }) => waiting.includes(id)) : [job.one])));
     const what = chance(0.6) ? pick(AMID) : null;
     if (what) {
       const one = pick(live());
@@ -350,7 +361,7 @@ async function roundAmid(t, seed) {
 
 // ---- 说不准的时候关掉、改投、几组一起交 ----
 
-const parts = { 关着时又交: 0, 新收件人来认: 0, 几样都有: 0, 一组都没成: 0, 途中关掉: 0, 接着又按: 0, '先读一条再读另一条，中间那条另写过、没到': 0, '到的是几条的一封，后来短的那封带着补的话、没到': 0, '没到的一封里只点了几条': 0 };
+const parts = { 关着时又交: 0, 新收件人来认: 0, 几样都有: 0, 一组都没成: 0, 途中关掉: 0, 接着又按: 0, '先读一条再读另一条，中间那条另写过、没到': 0, '到的是几条的一封，后来短的那封带着补的话、没到': 0, '没到的一封里只点了几条': 0, '改交的那次没回音，先前那个会话来认': 0 };
 
 /**
  * 四条批注分给两个会话，每封信通不通各是各的：单条点、换个会话点、挑几条、全部发给助手、说改删、关掉打开、移出待交、撤回、归档、重启，
@@ -361,6 +372,7 @@ const parts = { 关着时又交: 0, 新收件人来认: 0, 几样都有: 0, 一�
  * 丁 关着的不叫；叫着的时候关掉的，隔一会儿自己再叫时也不带。
  * 戊 同样的几条、同一个收信的，接连按几次、中间没有别的动作：聊天里每一条最多多一份。
  * 己 最后网络好了，还在的每一句都到过。
+ * 辛 最后一次交给的那个会话没回音（到没到都一样），之后人没再动它、那个会话也没拿编号来过：投递清单说的还是那一次；从待交里交的，待交里还有它。
  * 另外：每一条答的是成了、没听到回音还是没送到，都对，没听到回音靠记号认得出。
  */
 async function roundParts(t, seed) {
@@ -419,7 +431,12 @@ async function roundParts(t, seed) {
   async function truth() {
     assert.deepEqual(wrong, [], why());
     assert.equal(told().length, 0, why());
-    const [said, rows] = [await talk(), await rowsOf(env)];
+    const [said, rows, waiting] = [await talk(), await rowsOf(env), await queued(env)];
+    for (const one of threads) {
+      if (!one.last) continue;
+      assert.deepEqual([rows[one.id]?.to, rows[one.id]?.result], [one.last.to, 'unknown'], `辛 清单说的不是最后那一次（${name(one)}）\n${why()}`);
+      assert.ok(!one.last.queued || waiting.includes(one.id), `辛 待交里没有它了（${name(one)}）\n${why()}`);
+    }
     for (const one of threads) {
       const messages = said.get(one.id);
       messages.forEach((each, n) => {
@@ -433,6 +450,7 @@ async function roundParts(t, seed) {
   const turn = async (one, closed) => {
     assert.equal((await post(env, 'comments/resolve', { thread: one.id, resolved: closed, session: 's1' })).status, 200, why());
     one.closed = closed;
+    one.last = null;
   };
   const alive = (item) => itemOf(env, item).then((found) => found?.state !== 'withdrawn');
   /** 按一次 `list`：看叫了谁、每一条答得对不对。 */
@@ -453,6 +471,10 @@ async function roundParts(t, seed) {
     if (!single) assert.equal((await enqueue(env, list.map((one) => one.id))).status, 200, why());
     const { status, body } = await (single ? send(env, list[0], { to }) : handout(env, { threads: list.map((one) => one.id), to }));
     during = null;
+    for (const one of list) {
+      const call = world.calls.findLast(({ at, message }) => at === trail.length && inside(message).includes(one));
+      one.last = call && call.how !== 'ok' && !shut ? { to: call.session, queued: !single } : null;
+    }
     if (shut) {
       trail[trail.length - 1] += `（途中关[${name(shut)}]）`;
       return false; // 关掉的那条算哪一样都行
@@ -497,6 +519,8 @@ async function roundParts(t, seed) {
     trail.push(`${session} 拿 ${letter.id.slice(0, 4)} 的 [${name(one)}]${item.slice(item.indexOf('#'))} 来${what}`);
     const before = await itemOf(env, item);
     const known = before?.letters.some((each) => each.to === session);
+    if (!known && one.last && one.last.to !== session) parts['改交的那次没回音，先前那个会话来认'] += 1;
+    for (const each of threads) if (each.last?.to === session) each.last = null;
     if (before?.letters.length > 0 && !known) parts.新收件人来认 += 1;
     const start = world.taken.indexOf(letter);
     const missing = world.calls.filter((call) => call.session === session && call.at > letter.at && !world.taken.some(({ id }) => id === call.id));
@@ -544,6 +568,7 @@ async function roundParts(t, seed) {
       const one = pick(inside(last.message).filter((each) => !each.closed));
       const what = pick(['说', '说', '关', '都不动']);
       trail.push(`${what}[${name(one)}]`);
+      one.last = null;
       if (what === '说') await post(env, 'comments/reply', { thread: one.id, text: words(), session: 's1' });
       else if (what === '关') await turn(one, true);
       const mates = inside(last.message).filter((each) => !each.closed && each !== one).toSorted(() => rand() - 0.5);
@@ -568,6 +593,7 @@ async function roundParts(t, seed) {
       const last = messages.at(-1);
       const what = pick(['说', '说', '改', '改回', '删']);
       trail.push(`${what}[${name(one)}]`);
+      one.last = null;
       if (what === '说') await post(env, 'comments/reply', { thread: one.id, text: words(), session: 's1' });
       else if (what === '删' && messages.length > 1) await post(env, 'comments/remove', { thread: one.id, message: last.id, session: 's1' });
       else if (what === '改') await post(env, 'comments/edit', { thread: one.id, message: last.id, text: words(), session: 's1' });
@@ -588,11 +614,13 @@ async function roundParts(t, seed) {
       const item = pick([...(await itemsOf(env)), null]);
       if (item) {
         trail.push(`撤[${threads.findIndex(({ id }) => id === item.thread)}]`);
+        threads.find(({ id }) => id === item.thread).last = null;
         await withdraw(env, item.item);
       }
     } else if (dice < 0.95) {
       const one = pick(threads);
       trail.push(`移出[${name(one)}]`);
+      one.last = null;
       await dequeue(env, [one.id]);
     } else if (dice < 0.97) {
       const one = pick(sessions);
@@ -610,6 +638,7 @@ async function roundParts(t, seed) {
   for (const one of threads) if (one.closed) await turn(one, false);
   for (const one of threads) {
     [asked, closedFirst] = [[one], new Set()];
+    one.last = null;
     assert.equal((await send(env, one, { to: 's1' })).status, 200, why());
     await truth();
     for (const each of (await talk()).get(one.id)) if (each.author.kind === 'person') assert.ok(received(one, each.text), `己 到最后也没到（${name(one)} ${each.text}）\n${why()}`);

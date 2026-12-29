@@ -27,7 +27,7 @@ import { itemFacts, readHistory, shownAt } from './history.mjs';
 import { append as appendLines, readTail } from './jsonl.mjs';
 import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, markRead, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
-import { byPerson, callId, certain, covered, createLetters, pending, replays, saidPrint, unchanged } from './letters.mjs';
+import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
 import { chatWords, endedNote, roundNote, withNote } from './plugin-note.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
@@ -897,9 +897,10 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
    * 先核对收件会话的工作目录就是文件的检出目录：查不到（unavailable、no_workspace，同 /open）或不同（invalid）都算这次没送到，记下原因再照原码抛出。
    * tell 没送到（会话已归档、出错）也先记再抛 unavailable。送到了回答这一行（还没记，由调用方记）。`request`：Ask 的请求原文，随这一行存下。
    * `text(footer)`：拼出这封信。给一个会话就现拼一次：末尾带不带改名那一行，看这一次给的是谁（renamed.mjs）。
+   * `letter`：批注那封信的编号，记在每一行上，页面照它认得出哪几条是一起交的。
    * `out`（当场叫的才有，见 startAt，`compose` 也是给它的）：先叫，一定没收才留话。存着的信上次给的是谁就先给谁。
    */
-  async function tell(id, meta, { session, to = session, asker, kind, thread: threadId = null, threads: many, text, request, messageId, operation, said, again, out, compose: startWords }) {
+  async function tell(id, meta, { session, to = session, asker, kind, thread: threadId = null, threads: many, letter, text, request, messageId, operation, said, again, out, compose: startWords }) {
     if (typeof session !== 'string' || !session) throw invalid('要给出视图所在的会话');
     if (typeof to !== 'string' || !to) throw invalid('要给出发到哪个会话');
     // 一封信里有几个线程（`threads`）：每个线程记一行，送达状态按线程取最近一行；只有一个线程（或没有，Ask）时就是一行，和以前一样。
@@ -919,7 +920,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const instead = asker && asker !== target ? asker : undefined;
     // 批注的交出给的是那几句话（`said`）：指纹照实际收到的那个会话算。
     const sentAs = operation && said ? { ...operation, request: requestOf({ to: target, said }) } : operation;
-    const entry = { id: newId('d'), by: { actor: 'person', session }, to: target, kind, thread: lines[0], chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}), ...(sentAs ? { operation: sentAs } : {}), ...(instead ? { instead } : {}), ...(how ? { how } : {}), result, ...(message === undefined ? {} : { message }) };
+    const entry = { id: newId('d'), by: { actor: 'person', session }, to: target, kind, thread: lines[0], ...(letter ? { letter } : {}), chars: words.length, ...(request ? { request } : {}), ...(messageId ? { messageId } : {}), ...(sentAs ? { operation: sentAs } : {}), ...(instead ? { instead } : {}), ...(how ? { how } : {}), result, ...(message === undefined ? {} : { message }) };
     if (result !== 'told') {
       await logLines(id, entry, lines, again);
       throw error;
@@ -1022,6 +1023,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const items = [];
     const skipped = [];
     const clear = [];
+    const others = came ? [...[...(await letters.list(id)).values()].filter((each) => !calling.has(each.letter)), ...[...calling.values()].filter((out) => out.id === id).map((out) => out.card)] : [];
     const present = card.threads.filter((one) => threads.some((candidate) => candidate.id === one.thread));
     skipped.push(...card.threads.filter((one) => !present.includes(one)).map((one) => ({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'gone' })));
     for (const one of present) {
@@ -1045,8 +1047,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       if (!came) {
         // 只移出出发时选中的队列项；投递期间人又给这个线程写了新的批注（信里没有）：留在队列里，下次交出时带上（这一轮还没开始，会重发同一轮）。
         if (unchanged(target, one, card.at)) dequeueEntries(ledger, [...one.entries, ...departing.get(one.thread) ?? []]);
-      } else if (notHanded(target, list, ledger.reached[one.thread]).length === 0) {
-        // 没有欠着的话了，这一条在待交里的每一项都用不着，没听到回音以后又放进去的也是。
+      } else if (notHanded(target, list, ledger.reached[one.thread]).length === 0 && !elsewhere(others, one.thread, { to: entry.to, at: card.at }, { threads, rounds: ledgerRounds })) {
+        // 没有欠着的话了，后来也没有另交给别的会话、还说不准的（有的话那一次各算各的，人还能再交）：这一条在待交里的每一项都用不着，没听到回音以后又放进去的也是。
         ledger.queue = ledger.queue.filter((queued) => queued.thread !== one.thread);
         if (!list.some((round) => round.letters.some((sent) => sent.at > card.at))) clear.push(one.thread);
       }
@@ -1094,8 +1096,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const card = { ...first, threads: sure.filter((one) => unsure.includes(one)) };
       if (card.threads.length === 0) return; // 正叫着的时候撤回了、删了
       const { clear } = await bookSent(id, await readMeta(state, id), { letter: card.letter, card, reads: [] }, { to: session, how: 'start' }, { came: true });
-      // 还欠着话的、后来又收过一封的，不写这一行：送达状态看最近一行，会把后面那次的盖掉。
-      if (clear.length > 0) await logLines(id, { id: newId('d'), by: { actor: 'person', session: card.from }, to: session, kind: 'comment', thread: clear[0], chars: card.words.length, how: 'start', result: 'told' }, clear);
+      // 还欠着话的、后来又收过一封的、另交给了别的会话还说不准的，不写这一行：送达状态看最近一行，会把后面那次的盖掉。
+      if (clear.length > 0) await logLines(id, { id: newId('d'), by: { actor: 'person', session: card.from }, to: session, kind: 'comment', thread: clear[0], letter: card.letter, chars: card.words.length, how: 'start', result: 'told' }, clear);
     } catch (error) {
       console.warn(`会话拿着编号来了，没给它补记上（${id} ${threadId}#${round}）：${error.message}`);
     }
@@ -1240,7 +1242,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       out.was = new Map(part.before.map((one) => [one.id, standing(one)]));
       for (const one of part.before) for (const { id: message } of one.messages) held.add(message);
       out.sent = tell(id, meta, {
-        session, to, asker: part.asker, kind: 'comment', threads: part.ids, messageId, said: said(part), again, out, compose: composeFor(part),
+        session, to, asker: part.asker, kind: 'comment', threads: part.ids, letter: card.letter, messageId, said: said(part), again, out, compose: composeFor(part),
         operation: operation === undefined ? undefined : { id: operation, round: out.plan[0].round },
         text: (footer) => render(part, part.ids.length, sight)(card.letter, footer),
       });
@@ -1300,7 +1302,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const card = cardOf(part, { letter, session, at: composed, departing });
       if (first && awake.get(part.asker)) out = post(part, card, key);
       else if (first) {
-        out = { letter, card, plan: part.plan, numbers, reads: [], sent: tell(id, meta, { session, to, asker: part.asker, kind: 'comment', threads: part.ids, messageId, operation: operation === undefined ? undefined : { id: operation, round: part.plan[0].round }, said: said(part), again, text: (footer) => render(part, part.ids.length, sight)(letter, footer) }) };
+        out = { letter, card, plan: part.plan, numbers, reads: [], sent: tell(id, meta, { session, to, asker: part.asker, kind: 'comment', threads: part.ids, letter, messageId, operation: operation === undefined ? undefined : { id: operation, round: part.plan[0].round }, said: said(part), again, text: (footer) => render(part, part.ids.length, sight)(letter, footer) }) };
         sending.set(key, out);
         const made = out;
         // 一答送到就记下，不等落账。
@@ -1720,7 +1722,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         if (card.moved) continue; // 改交了，看改过的那封
         for (const { thread: one } of unsure) {
           if (latest.threads[one] && latest.threads[one].at >= card.at) continue;
-          latest.threads[one] = { at: card.at, file: id, id: `d-${card.letter.slice(2)}`, by: { actor: 'person', session: card.from }, to: card.to, kind: 'comment', thread: one, chars: card.words.length, result: 'unknown', message: '没有回音' };
+          latest.threads[one] = { at: card.at, file: id, id: `d-${card.letter.slice(2)}`, by: { actor: 'person', session: card.from }, to: card.to, kind: 'comment', thread: one, letter: card.letter, chars: card.words.length, result: 'unknown', message: '没有回音' };
           again.delete(one);
         }
       }

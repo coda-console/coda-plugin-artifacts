@@ -1312,3 +1312,45 @@ test('认在最早那封上，那封后来说一定没收、底删了：附注�
   assert.equal((await lettersIn(env)).length, 1);
   assert.match(noteOf(await read(env, `${a.id}#1`))[0], new RegExp(`${a.id}#1`));
 });
+
+for (const when of ['没回音以后', '正叫着的时候']) test(`先前那个会话其实收到了，人改交别的会话没回音；它${when}拿编号来：它自己照样认得，后来那一次还摆着，还能再交`, async (t) => {
+  const desk = await several(t, '甲');
+  const { env } = desk;
+  desk.outcome = 'lost';
+  await desk.all('甲', 's1');
+  const hold = defer();
+  env.world.answers = async (n, { session }) => { if (session === 's2') await hold.promise; return 'gone'; };
+  const calls = env.world.calls.length;
+  const second = desk.all('甲', 's2');
+  await called(env, calls + 1);
+  if (when === '没回音以后') {
+    hold.resolve();
+    await second;
+  }
+  const [note] = noteOf(await read(env, desk.item('甲')));
+  hold.resolve();
+  await second;
+  assert.match(note, /条目/);
+  assert.deepEqual(await desk.to('甲'), ['s1']);
+  assert.deepEqual([(await desk.row('甲')).to, (await desk.row('甲')).result], ['s2', 'unknown']);
+  assert.deepEqual(await queued(env), [desk.甲.id]);
+  await writeText(env, '改好了', { item: desk.item('甲') });
+  assert.equal((await itemOf(env, desk.item('甲'))).state, 'processing');
+  assert.deepEqual(await queued(env), [desk.甲.id]);
+});
+
+test('没回音的归档了、同一封改给这边也没回音：原来那个来认，改给这边的那次还摆着；这边来认，就都清了', async (t) => {
+  for (const who of ['s2', 's1']) {
+    const sessions = archivedSessions();
+    const env = await startable(t, { sessions, answers: () => 'lost' });
+    const one = await marked(env, '回给 s2');
+    await enqueue(env, [one.id]);
+    await handout(env);
+    sessions[1].status.archived = true;
+    await handout(env);
+    assert.deepEqual([...new Set(env.world.taken.map((each) => each.session))], ['s2', 's1']);
+    await read(env, `${one.id}#1`, who);
+    const row = (await rowsOf(env))[one.id];
+    assert.deepEqual([row.to, row.result, await queued(env)], who === 's2' ? ['s1', 'unknown', [one.id]] : ['s1', 'told', []], who);
+  }
+});
