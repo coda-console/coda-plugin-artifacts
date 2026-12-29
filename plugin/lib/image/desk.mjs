@@ -332,13 +332,12 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
         if (closed) throw closing();
         if (signal?.aborted) throw stopped();
         if (slot !== undefined && newest.get(slot) !== mine) throw replaced();
-        // 同一格里排着的旧的先请走，再说这一份是现成就有、不再试了，还是要排：不然旧的照样做完、照样交回去。
-        let job = [now, ...waiting].find((other) => other && !other.unwanted && other.key === spec.key);
+        // 同一格里排着的旧的先请走，一模一样的也是，再说这一份是现成就有、不再试了，还是要排：不然旧的照样做完、照样交回去。
         if (slot !== undefined) {
           for (const old of [...waiting]) {
             for (const one of old.waiters.filter((one) => one.slot === slot)) {
               turn = Math.min(turn, one.turn); // 接它自己的位置，不是那一件的：那一件可能是别处先要的
-              if (old !== job) leave(old, one, replaced());
+              leave(old, one, replaced());
             }
           }
         }
@@ -346,6 +345,7 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
         fit(spec.blame);
         return await new Promise((resolve, reject) => {
           const one = { slot, last, turn, resolve, reject };
+          let job = [now, ...waiting].find((other) => other && !other.unwanted && other.key === spec.key);
           if (job) job.waiters.push(one);
           else {
             job = { ...spec, waiters: [one], unwanted: false, stop: null, left: null };
