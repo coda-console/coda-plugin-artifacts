@@ -1,6 +1,6 @@
 // 多页台子：同一个模块、同一个会话，浏览器里真的开几页。每一页有自己的打开参数、视图实例、断网开关；
-// 「没交上的改动」那一格照客户端的键分（设备 + 打开参数），载入时给一份、之后整份盖。
-// 要照新客户端「一份文件一个标签」走的，用 `rig.side()`（tabs-rig.mjs）：标签、格子、藏几页、重启都由它管，这里只管页面和模块。
+// 「没交上的改动」那一格照设备和打开参数分，载入时给一份、之后整份盖。
+// 要照「一份文件一个标签」走的，用 `rig.side()`（tabs-rig.mjs）：标签、格子、藏几页、重启都由它管，这里只管页面和模块。
 // 视图直接当顶层页（沙箱来源，和 harness-html.mjs 一样），外面那一半在同一页里做。用它的是 harness-several.mjs。
 import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -74,7 +74,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
   const instead = new Map(); // 插件目录里的文件 → 换成什么内容给页面
   const pages = new Map();
   const slots = new Map(); // `设备|打开参数` → 那一格
-  const slotKey = (p) => p.key; // 建这一页时定死，之后换了参数也不变（和客户端一样）
+  const slotKey = (p) => p.key; // 建这一页时定死，之后换了参数也不变
   const asService = (method, path) => services.get('files')(new Request(`http://service/${path}`, { method }), { caller: { local: true }, signal: new AbortController().signal });
   const embeds = await startEmbeds({ host: `frames.${BASE}`, read: (path) => asService('GET', path.replace(/^files\//, '')) });
   let port;
@@ -89,7 +89,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
       if (data?.ran) { rig.waiting.get(data.ran)?.(data.value); rig.waiting.delete(data.ran); return; }
       if (source !== window || data?.codaView !== 'call') return;
       let reply;
-      // 存底当场就要到，和客户端一样：紧接着就重新载入的，新的一页读到的是这一份。
+      // 存底当场就要到：紧接着就重新载入的，新的一页读到的是这一份。
       if (data.method === 'state') { const now = new XMLHttpRequest(); now.open('POST', base + '/bridge', false); now.send(JSON.stringify({ method: data.method, params: data.params ?? null })); window.postMessage({ codaView: 'reply', id: data.id, value: null }, '*'); return; }
       try { reply = await (await real(base + '/bridge', { method: 'POST', body: JSON.stringify({ method: data.method, params: data.params ?? null }) })).json(); } catch (error) { reply = { error: String(error?.message ?? error) }; }
       window.postMessage({ codaView: 'reply', id: data.id, ...reply }, '*');
@@ -170,8 +170,8 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
   const browser = engine ?? (process.env.NO_BROWSER ? { close() {} } : await launch({ scale, args: [`--host-resolver-rules=MAP *.${BASE} 127.0.0.1`, '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding', ...DRAW] }));
 
   let made = 0;
-  let openings = 0; // 打开的编号：整台设备一起数，和客户端一样
-  /** 开一页。`file`：打开参数里的那份，null 是没给参数。`bare`：宿主不说是第几次打开（旧的客户端）。`device`：同一台设备的页共用存底的格子。`args` 直接给参数；`frames`：放不放得了隔离框（harness-host.mjs 的 entryHtml），页面靠它认自己是哪一种：'yes' 是只管一份的，'update' 是没有隔离框的旧客户端，'no' 是访客，后两种都在一页里换着看；默认的 'both' 是照 'update' 认、框又放得了：考一页里换着看的时候，网页也跑得起来；`hold`：一开始就扣着哪几条请求的回答 { part, gate }。 */
+  let openings = 0; // 打开的编号：整台设备一起数
+  /** 开一页。`file`：打开参数里的那份，null 是没给参数。`bare`：宿主不说是第几次打开。`device`：同一台设备的页共用存底的格子。`args` 直接给参数；`frames`：放不放得了隔离框（harness-host.mjs 的 entryHtml），页面靠它认自己是哪一种：'yes' 是只管一份的，'update' 是没有隔离框的旧客户端，'no' 是访客，后两种都在一页里换着看；默认的 'both' 是照 'update' 认、框又放得了：考一页里换着看的时候，网页也跑得起来；`hold`：一开始就扣着哪几条请求的回答 { part, gate }。 */
   async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false, hold = null, session = SESSION, key = `${device}|${JSON.stringify(args)}`, frames = 'both', opens = null } = {}) {
     sessions.add(session);
     const n = ++made;
@@ -188,12 +188,13 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     p.home = () => p.ev(`(() => { const e = document.getElementById('ca-entry'); return Boolean(e && !e.hidden); })()`);
     p.ready = (ms = 30_000) => until(`第 ${n} 页（${file}）打开`, async () => (await p.done()) || (await p.home()), ms);
     p.text = () => p.ev(`[...document.querySelectorAll('.cm-content .cm-line')].map((line) => line.textContent).join('\\n')`);
-    /** 人在会话里又点了一次：客户端给这一页换打开参数，不重新载入。重来时照新的参数。 */
+    /** 人在会话里又点了一次：给这一页换打开参数，不重新载入。重来时照新的参数。 */
     p.go = (name, more = {}) => ((p.args = name === null ? null : { path: name }), p.ev(`void __rig.event('context', ${JSON.stringify({ session: SESSION, args: name === null ? null : { path: name }, ...(p.bare ? {} : { opening: (p.opening = openings += 1) }), ...more })})`));
     /** 宿主把新的打开参数给这一页，不重新载入。 */
     p.tell = (next, number) => ((p.args = next), (p.opening = number), p.ev(`void __rig.event('context', ${JSON.stringify({ session: p.session, args: next, opening: number })})`));
-    /** 藏起来、露出来。`dom`：网页自己也知道（Mac 上那一层真的不画了；iPhone 上只是透明，网页不知道）。 */
-    p.shown = (yes, dom) => p.ev(`(() => { ${dom ? `Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => ${yes ? "'visible'" : "'hidden'"} }); Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${!yes} }); document.dispatchEvent(new Event('visibilitychange'));` : ''} __rig.event('visibility', { visible: ${yes} }); })()`);
+    /** 网页自己的 visibilityState 变了。 */
+    p.seen = (yes) => p.ev(`(() => { Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => ${yes ? "'visible'" : "'hidden'"} }); Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${!yes} }); document.dispatchEvent(new Event('visibilitychange')); })()`);
+    /** 宿主说这一页露着没有。 */
     p.visible = (yes) => p.ev(`void __rig.event('visibility', ${JSON.stringify({ visible: yes })})`);
     p.inside = (code) => p.ev(`__rig.inside(${JSON.stringify(code)})`);
     p.errors = async () => [...await p.ev('__rig.errors').catch(() => []), ...page.problems.filter((one) => !one.includes("status of 404"))];
@@ -294,11 +295,11 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     },
     ask: async (method, path, body) => { const r = await services.get(path.split('/')[0])(new Request(`http://service/${path.split('/').slice(1).join('/')}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal }); return r.headers.get('content-type')?.includes('json') ? r.json() : r; },
     last: async () => JSON.parse(await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }), { caller: { local: true }, signal: new AbortController().signal })).text()),
-    /** 模块记着的：最近报过的那个画面里，这份文件停在哪。 */
+    /** 模块记着的：最近报过、又有这份文件的那个画面里，它停在哪。 */
     async spotOf(name) {
       const dir = join(root, 'state', 'last');
       const { views } = JSON.parse(await readFile(join(dir, (await readdir(dir))[0]), 'utf8'));
-      return views.toSorted((a, b) => b.at - a.at)[0].files.find(({ path }) => path.endsWith(name))?.spot;
+      return views.toSorted((a, b) => b.at - a.at).map(({ files }) => files.find(({ path }) => path.endsWith(name))).find(Boolean)?.spot;
     },
     /** 模块听到了：助手此刻在 `name` 上指着的那一处，这一页报过「画出来过」。点灭不灭只看它；名字旁的点只说没在眼前的几份，换过去当场就没了。 */
     async heard(p, name) {

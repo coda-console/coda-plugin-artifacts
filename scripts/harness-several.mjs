@@ -1605,7 +1605,7 @@ step('标签：没跟上的旧客户端，连着网换来换去，写的字一�
 const kept = (p) => p.ev(`document.querySelector('#ca-strays .ca-unsent-text')?.textContent ?? null`);
 const keptRows = (p) => p.each('.ca-files-strays .ca-files-note');
 const only = (name) => `「${name}」有没交上的字，只在这一页里找得回来`;
-/** 照旧版那样，在 `args` 那一页里换着看：断网在计划里写一句，在账本里写一条批注不发，再被收掉。`key` 是客户端给它的那一格。 */
+/** 照旧版那样，在 `args` 那一页里换着看：断网在计划里写一句，在账本里写一条批注不发，再被收掉。`key` 是它的那一格。 */
 async function before(rig, phone, args, key) {
   const p = await rig.open(null, { args, key, phone });
   const go = (name) => (args ? into(p, name) : inList(p, name).then(() => at(p, name)));
@@ -1619,7 +1619,7 @@ async function before(rig, phone, args, key) {
   p.cut(true);
   await p.write('第 1 段，', '断网写的');
   await sleep(300);
-  await p.shown(false, !phone);
+  await p.visible(false);
   await sleep(300);
   await p.close();
 }
@@ -1660,7 +1660,7 @@ step('标签：旧格子里别的文件的字，开着周报就提；到列表�
   await again.click('[data-mark="parked"]');
   await until('批注的字回来了', async () => (await drafts(again)).includes('账本这里再核一遍'));
   assert.equal(await kept(again), null, '开着的这一份自己不提');
-  if (phone) await again.ev(`void __rig.event('back', { steps: 1 })`); // iPhone 上由客户端画返回
+  if (phone) await again.ev(`void __rig.event('back', { steps: 1 })`); // iPhone 上由宿主画返回
   else await again.click('.ca-chrome .cc-back');
   await at(again, WEEK);
   await until('没发出去就还提着', async () => (await kept(again)) === only('账本'));
