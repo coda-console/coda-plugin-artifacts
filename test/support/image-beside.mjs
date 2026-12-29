@@ -177,11 +177,11 @@ export async function round(seed, { steps = 26 } = {}) {
       await inLine(file, () => rename(`${file}.gone`, file));
       say('放回');
     }],
-    interrupt: [4, () => {
+    interrupt: [4, async () => {
       const what = pick(['进程没了', '外面换图']), bytes = someBytes(), only = chance(0.6) ? pick(WRITES) : undefined;
       faults.at = {
         only,
-        skip: int(only ? 2 : 8),
+        skip: int(only === 'copyFile' ? 1 : only ? 2 : 8), // 复制一次写回只有一回
         run: async (name, args) => {
           if (name === 'rename' && args[1] === file && what !== '进程没了') return; // 正排在队里：外面的要等它做完
           say(`${name} 之前${what}`);
@@ -190,6 +190,11 @@ export async function round(seed, { steps = 26 } = {}) {
           else await put(bytes);
         },
       };
+      if (only && chance(0.7)) { // 接着就改一笔、写一次：断的地方才常落在写回那几步上
+        const side = pick(sides);
+        await edit(side);
+        if (desk.mode === null) await flush(side);
+      }
     }],
     unloggable: [1, () => { faults.fail = faults.fail ? null : { type: pick([undefined, 'batch', 'writing', 'written']) }; say(`一边的记录${faults.fail ? `写不进 ${faults.fail.type ?? '全部'}` : '好了'}`); }],
     tear: [1, () => { faults.tear = { skip: int(3), cut: (bytes) => int(bytes.length + 1) }; say('一边的记录要写一半'); }],

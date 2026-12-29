@@ -332,7 +332,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       const only = kind.interrupt && chance(0.6) ? pick(WRITES) : undefined; // 哪一种都要碰得到
       faults.at = {
         only,
-        skip: int(only ? 2 : 8),
+        skip: int(only === 'copyFile' ? 1 : only ? 2 : 8), // 复制一次写回只有一回
         run: async (name, args) => {
           // 最后看的那一眼和改名之间只有这一处夹不得：那一份谁都没读到过，保证不了。
           if (name === 'rename' && args[1] === file && what !== '进程没了') return;
@@ -342,6 +342,11 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
           else await put(bytes);
         },
       };
+      // 接着就改一笔、写一次：断的地方才常落在写回那几步上。
+      if (only && chance(0.7)) {
+        await edit();
+        if (desk.mode === null) await attempt('写回', () => env.buffer.flush(id));
+      }
     }],
     tear: [1, () => { faults.tear = { skip: int(3), cut: (bytes) => int(bytes.length + 1) }; say('记录要写一半'); }],
     damage: [rough ? 1 : 0, async () => {
@@ -457,6 +462,10 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     desk.fail(0);
     desk.go();
     if (spoiled) await mend();
+    if (kind.rotten && rough && chance(0.25)) {
+      await put(note(genuine, note(rotten, kind.rotten(`外面 ${seed} 坏的`))));
+      say('外面换上打得开、画不了的');
+    }
     const cold = chance(0.5);
     if (faults.dead || cold) {
       await crash();
