@@ -3,7 +3,7 @@
 // - 列文件问了 SLOW_MS 还没回答，写明已经等了几秒，给「再试一次」。
 // - 在不在工作目录内、是不是那种文件（解开链接后）由模块的 /open 核对，它的原因照样写出来。open 失败就写在首页上，可以换一个再试。
 // 第一次列出、新建经调用方的 step（startup.mjs）跑：过了上限外壳会提示、留证据，这里照常等。打字时的搜索不算启动的步骤。
-import { said } from './errors.mjs';
+import { said, wordsOf } from './errors.mjs';
 import { filesPage } from './files-page.mjs';
 import { FORMATS, formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
@@ -34,7 +34,6 @@ export function pathOfInput(text) {
 /** 明显打不开的路径：回答原因；看不出问题回答 null（其余由模块核对）。 */
 export const problemOfPath = (path) => (formatFor(path) ? null : `只能打开 ${FORMATS.filter((one) => one.home).flatMap((one) => one.extensions).join('、')} 文件`);
 
-const wordsOf = (error) => error?.message ?? String(error);
 /** 人认得的名字：去掉文件夹和扩展名；认不得的格式留着扩展名。 */
 export const titleOf = (path) => formatFor(path)?.nameOf(path) ?? path.split('/').pop();
 

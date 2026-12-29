@@ -3,7 +3,7 @@
 // - 多份页：一页里换着看几份。访客、好友的页面开不了别的标签；很老的客户端没有隔离框，也分不出标签。
 // 单份页只有一处例外会在自己这里看另一份，要人点了才有：旧格子里留着的字（strays.mjs）。
 import { framesOf } from './capabilities/frames.mjs';
-import { said } from './errors.mjs';
+import { said, wordsOf } from './errors.mjs';
 import { formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
 
@@ -48,7 +48,7 @@ export function createTurn({ one, coda, ask = call, tell = () => {}, untell = ()
       const { absolute } = await whereIs({ session, path, ...(id ? { id } : {}) }, { ask, limit });
       await coda.open({ view: 'board', args: { file: { path: absolute, name: absolute.split('/').pop() }, ...(fragment === undefined ? {} : { at: fragment }) } });
     } catch (error) {
-      fault = error?.message ?? String(error);
+      fault = wordsOf(error);
     }
     clearTimeout(slow);
     over(opening);

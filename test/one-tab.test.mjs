@@ -59,7 +59,7 @@ test('没开成在原处说原因，不悄悄在自己这里换；刚建好的�
   const fail = (error) => async () => { throw error; };
   const coded = (message) => Object.assign(new Error(message), { code: 'not_found', said: true });
   const cases = [
-    [{ ask: fail(coded('文件不存在：计划.md')) }, '没能打开「计划」：文件不存在：计划.md'],
+    [{ ask: fail(coded('文件不存在：/w/计划.md')) }, '没能打开「计划」：文件不在了'],
     [{ ask: fail(coded('没有这个地址')) }, `没能打开「计划」：${STALE}`],
     [{ ask: fail(Object.assign(new Error('等了 8 秒'), { unknown: true, timedOut: true })) }, '没能打开「计划」：连不上'],
     [{ open: fail(new Error('主窗口已关闭')) }, '没能打开「计划」：主窗口已关闭'],
