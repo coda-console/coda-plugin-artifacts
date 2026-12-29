@@ -480,10 +480,12 @@ export function splitNotice(name: string, left: number, result: { sent: number; 
   const rest = sent ? `其余 ${sent} 条已发给${name}${went ? `，${went}` : ''}。` : '';
   const unwritten = unrecorded ? `有 ${unrecorded} 条送到了但没记上，再点一次只补记，不会重发。` : '';
   if (!undelivered.length) return { title: `有 ${unrecorded} 条没记上`, description: `${rest}${unwritten}` };
-  if (!missed.length) return { title: `有 ${quiet} 条没听到回音`, description: `它可能已经收到了，可以再点一次，不会多出一条。${rest}${unwritten}` };
+  // Several in one letter: sent together again it is the same letter, one picked out is another.
+  const again = quiet > 1 ? '几条一起再交一次不会多出一条，单挑一条再试可能会。' : '';
+  if (!missed.length) return { title: `有 ${quiet} 条没听到回音`, description: `${again ? `它可能已经收到了。${again}` : '它可能已经收到了，可以再点一次，不会多出一条。'}${rest}${unwritten}` };
   const why = `原因：${[...new Set(missed.map((one) => one.reason))].join('；')}。`;
   if (!quiet) return { title: `有 ${missed.length} 条没送到`, description: `${why}${rest}没送到的可以再点一次。${unwritten}` };
-  return { title: `有 ${missed.length} 条没送到，${quiet} 条没听到回音`, description: `没送到的${why}没听到回音的，它可能已经收到了。${rest}都可以再点一次，不会多出一条。${unwritten}` };
+  return { title: `有 ${missed.length} 条没送到，${quiet} 条没听到回音`, description: `没送到的${why}没听到回音的，它可能已经收到了。${again}${rest}都可以再点一次${again ? '' : '，不会多出一条'}。${unwritten}` };
 }
 
 export function openCount(threads: readonly CommentThread[]): number {

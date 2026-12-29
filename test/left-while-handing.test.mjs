@@ -2,12 +2,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
+import { deliveryRows, unsentLine } from '../plugin/view/host/delivery-state.mjs';
 import { lateNotice } from '../plugin/view/host/late-notice.mjs';
 import { editorSource } from './support/editor.mjs';
 import { defer } from './support/items.mjs';
 import { waitFor } from './support/mock-coda.mjs';
-import { draft, post } from './support/queue.mjs';
-import { archivedSessions, startable } from './support/start.mjs';
+import { draft, enqueue, handout, post } from './support/queue.mjs';
+import { archivedSessions, rowsOf, send, startable } from './support/start.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
@@ -109,6 +110,78 @@ for (const way of Object.keys(WAYS)) test(`${way}：换走以后才知道送到�
   };
   await WAYS[way](it);
   assert.deepEqual([it.said, it.away], [[], [{ 单条: '批注已送达，但送达状态没能保存：磁盘满了', 全部发: '有 1 条送到了但没记上，再点一次只补记，不会重发' }[way]]]);
+});
+
+/** 三条没听到回音的：头两条一封，第三条单独一封。回答左上「再试一次」带的那几行。 */
+async function unheardRows(it) {
+  const ids = [it.one.id, (await draft(it.env, 'e4')).id, (await draft(it.env, 'e5')).id];
+  await enqueue(it.env, ids.slice(0, 2));
+  await handout(it.env, { threads: ids.slice(0, 2) });
+  await send(it.env, ids[2]);
+  const { rows } = unsentLine(deliveryRows({ threads: await rowsOf(it.env) }, {}));
+  assert.deepEqual([rows.length, new Set(rows.map((row) => row.letter)).size], [3, 2]);
+  return rows;
+}
+
+test('左上「再试一次」：按了就换走，几封的下场合成一句、只说一遍；外壳那边没有原因可说', async (t) => {
+  for (const [answer, to, words] of [
+    ['gone', 's1', ['有 3 条没听到回音，它可能已经收到了。几条一起再交一次不会多出一条，单挑一条再试可能会']],
+    ['ok', 's1', []],
+    ['ok', 's2', ['有 3 条没交出去：这个会话归档了，换一个']],
+  ]) {
+    let how = 'gone';
+    const it = await world(t, { sessions: archivedSessions('s2'), answers: () => how });
+    const rows = await unheardRows(it);
+    how = answer;
+    const away = [];
+    const view = connectComments({ id: it.env.id, session: 's1', target: () => to, away: (text) => away.push(text) });
+    t.after(() => view.close());
+    view.take({ type: 'snapshot' });
+    const sent = [];
+    // 请求在路上的时候换走
+    it.net.says = (path) => { if (/comments\/send$|queue\/handout$/.test(path)) { sent.push(path); view.close(); } };
+    const reasons = await view.resend(rows);
+    assert.deepEqual([reasons, away, sent.length], [[], words, 2]);
+  }
+});
+
+test('左上「再试一次」：几封各是各的下场的，换走以后分开数；没换走的照旧由外壳说，不经宿主', async (t) => {
+  for (const left of [true, false]) {
+    const it = await world(t, { answers: () => 'gone' });
+    const rows = await unheardRows(it);
+    it.net.says = (path) => {
+      if (!/comments\/send$|queue\/handout$/.test(path)) return undefined;
+      if (left) it.view().close();
+      return /send$/.test(path)
+        ? { status: 500, body: { error: { code: 'internal', message: '批注已送达，但送达状态没能保存：磁盘满了', unrecorded: [{ thread: rows[2].thread, item: '', message: '' }] } } }
+        : { status: 413, body: { error: { code: 'too_large', message: '这封信放不下' } } };
+    };
+    const [full, note] = ['一次放不下这么多批注。先点开其中几条，用各自的「发给助手」分批交', '有 1 条送到了但没记上，再点一次只补记，不会重发'];
+    assert.deepEqual([await it.view().resend(rows), it.away], left ? [[], [`有 2 条没交出去：${full}。${note}`]] : [[`${full}。`, `${note}。`], []]);
+  }
+});
+
+test('左上「再试一次」：清单还没取到就换走，也说一句', async (t) => {
+  const it = await world(t, { answers: () => 'gone' });
+  const rows = await unheardRows(it);
+  it.view().take({ type: 'snapshot' });
+  const reasons = it.view().resend(rows);
+  it.view().close();
+  assert.deepEqual([await reasons, it.away], [[], ['有 3 条没交出去：没送到会话，可以再点一次']]);
+});
+
+test('全部发：几条一封，换走以后没听到回音的，说法照几条的', async (t) => {
+  const hold = defer();
+  const it = await world(t, { answers: async () => (await hold.promise, 'gone') });
+  await draft(it.env, 'e4');
+  it.view().take({ type: 'snapshot' });
+  await waitFor(() => it.view().capability.handout.ready().length === 2, '两条都可交');
+  const going = it.editor.sendAllToAgent();
+  await waitFor(() => it.env.world.calls.length > 0, '叫了');
+  it.leave();
+  hold.resolve();
+  await going;
+  assert.deepEqual([it.said, it.away], [[], ['有话没听到回音：它可能已经收到了。几条一起再交一次不会多出一条，单挑一条再试可能会；换一个会话再交，两边可能都会做。']]);
 });
 
 test('写下一句，回答没回来就换走：没记上的也带着是哪一份说；关不上的也是', async (t) => {

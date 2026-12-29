@@ -1,5 +1,5 @@
 // 「当场开始」的随机先后：按、连点、两处一起点、说话、撤回、助手读和写、回音丢了、叫的那一刻重启、账没写成，混着来。
-// 判据只看后端收下了什么：人说的一次话，聊天里最多多出一条，也不会又叫又留话；答了「交出去了」的，那边一定有。
+// 判据只看后端收下了什么：人说的一次话、同样那几条一起点，聊天里最多多出一条，也不会又叫又留话；答了「交出去了」的，那边一定有。
 // 后一半是叫的途中有别的动作的，判据写在 roundAmid 上；说不准的时候关掉、改投、几组一起交的，写在 roundParts 上。
 // START_SEEDS=从-到 换一段种子跑；START_TRACE=1 红了时把每一步叫了谁、账上怎样一起打出来。
 import assert from 'node:assert/strict';
@@ -8,7 +8,7 @@ import { callId } from '../plugin/lib/letters.mjs';
 import { random } from './support/random.mjs';
 import { failRename } from './support/faults.mjs';
 import { report, writeText } from './support/items.mjs';
-import { dequeue, draft, enqueue, handout, itemOf, itemsOf, ledgerPath, post, queueState, withdraw } from './support/queue.mjs';
+import { dequeue, draft, enqueue, handout, itemOf, itemsOf, ledgerPath, post, queueState, queued, withdraw } from './support/queue.mjs';
 import { FILE } from './support/env.mjs';
 import { archivedSessions, rowsOf, send, startable } from './support/start.mjs';
 
@@ -41,30 +41,29 @@ async function round(t, seed) {
   const trail = [];
   const trace = [];
   const why = () => `种子 ${seed}：${trail.join(' → ')}${trace.length ? `\n${trace.join('\n')}` : ''}`;
-  const stale = new Set();
   /** 账上记着的信，各是哪一次叫。 */
   const bookedCalls = async () => new Set((await itemsOf(env)).flatMap((item) => item.letters.map(({ letter, to: whom }) => callId(letter, whom))));
-  /**
-   * 这一条重新算起：人又说了话、撤回了，或者助手做了。和它在同一封、还说不准收没收的那几条也重新算：那封信有一条变了，整封都不再原样叫（docs/module-api.md 第 10 节）。
-   * 助手做的（`did`）是早先那一轮时，后来那封说不准的还在，收下了的仍然算一条；做的就是那一封里的，再点就是另一次了。
-   */
-  async function again(one, did) {
+  /** 叫过、账上没有的几封，各装着哪几条。 */
+  const loose = async () => {
     const booked = await bookedCalls();
-    const loose = world.taken.filter(({ message, id }) => mentions(message, one) && !booked.has(id) && !stale.has(id));
-    if (!did) for (const { id } of loose) stale.add(id);
-    for (const each of threads) if (each === one || (!did && loose.some(({ message }) => mentions(message, each)))) Object.assign(each, { taken: 0, told: 0 });
-    one.had = loose.length > 0;
-    if (did && loose.some(({ message }) => !message.includes(`批注 ${did}]`))) one.taken = 1;
+    return [...new Map(world.calls.filter(({ id }) => !booked.has(id)).map(({ id, message }) => [id, message])).values()].map((message) => threads.filter((one) => mentions(message, one)));
+  };
+  /** 这一条重新算起：人又说了话、撤回了，或者助手做了。和它在同一封、还说不准收没收的那几条也重新算：那封信不再原样叫（docs/module-api.md 第 10 节）。 */
+  async function again(one) {
+    for (const each of [one, ...(await loose()).filter((list) => list.includes(one)).flat()]) Object.assign(each, { taken: 0, told: 0, had: true });
+  }
+  /** 说不准的一封里只点了几条的，点的另写一封，整封的几条都重新算。`picks`：这次按下的各是哪几条。 */
+  async function apart(picks) {
+    for (const list of await loose()) {
+      if (picks.some((pick) => list.some((one) => pick.includes(one)) && !list.every((one) => pick.includes(one)))) for (const one of list) Object.assign(one, { taken: 0, told: 0, had: true });
+    }
   }
   const mentions = (text, one) => text.includes(`${one.id}#`);
 
-  /** 话都交到了（没有说不准的信在路上）、那一轮助手已经在做或报过结果：再点是催它、要它重做，另算一次。几条合着的一封，点其中一条就都交到了。 */
+  /** 那一轮助手已经在做或报过结果：再点是催它、要它重做，另算一次。 */
   async function settled() {
-    const [items, booked] = [await itemsOf(env), await bookedCalls()];
-    for (const one of threads) {
-      const loose = world.taken.some(({ message, id }) => mentions(message, one) && !booked.has(id) && !stale.has(id));
-      if (!loose && ['processing', 'done', 'failed'].includes(items.findLast((item) => item.thread === one.id)?.state)) Object.assign(one, { taken: 0, told: 0, had: true });
-    }
+    const items = await itemsOf(env);
+    for (const one of threads) if (['processing', 'done', 'failed'].includes(items.findLast((item) => item.thread === one.id)?.state)) Object.assign(one, { taken: 0, told: 0, had: true });
   }
 
   /** 按一次（或几处一起按），看后端那边多了什么。 */
@@ -79,6 +78,8 @@ async function round(t, seed) {
     const first = jobs[0].one;
     if (first && chance(0.6)) for (const job of jobs.slice(1)) if (job.one) job.one = first;
     if (jobs.some((job) => job.all)) await enqueue(env, threads.filter(() => chance(0.7)).map((one) => one.id).concat(threads[0].id));
+    const waiting = await queued(env);
+    await apart(jobs.map((job) => (job.all ? threads.filter(({ id }) => waiting.includes(id)) : [job.one])));
     trail.push(`${crash ? '停' : unwritten ? '账没写成' : '按'}[${jobs.map((job) => (job.all ? '全部' : threads.indexOf(job.one))).join()}]${world.listing === flows ? '' : '(叫不了)'}`);
     const calledBefore = world.calls.length;
     dying = crash;
@@ -154,17 +155,17 @@ async function round(t, seed) {
       const items = (await itemsOf(env)).filter((one) => one.state === 'delivered');
       // 收下了、账上还没有的，那边的助手也会拿着编号来。
       const booked = await bookedCalls();
-      const loose = world.taken.filter((each) => !booked.has(each.id) && !stale.has(each.id)).flatMap((each) => [...each.message.matchAll(/批注 (t-\S+#\d+)\]/g)].map(([, item]) => ({ item, to: each.session, thread: item.split('#')[0] })))
+      const came = world.taken.filter((each) => !booked.has(each.id)).flatMap((each) => [...each.message.matchAll(/批注 (t-\S+#\d+)\]/g)].map(([, item]) => ({ item, to: each.session, thread: item.split('#')[0] })))
         .filter(({ thread }) => threads.find((one) => one.id === thread).taken > 0);
-      const list = [...items, ...loose.slice(-1)];
+      const list = [...items, ...came.slice(-1)];
       if (list.length === 0) continue;
       const item = pick(list);
       const one = threads.find((each) => each.id === item.thread);
       const what = pick(['读', '写', '报', '撤']);
       trail.push(`${what}[${threads.indexOf(one)}]`);
       if (what === '读') await env.call('threads', { file: FILE, thread: item.item }, item.to);
-      else if (what === '写') await writeText(env, words(step), { item: item.item, session: item.to }).then(() => again(one, item.item), () => {});
-      else if (what === '报') await report(env, item.item, pick(['done', 'failed']), { session: item.to }).then(() => again(one, item.item), () => {});
+      else if (what === '写') await writeText(env, words(step), { item: item.item, session: item.to }).then(() => again(one), () => {});
+      else if (what === '报') await report(env, item.item, pick(['done', 'failed']), { session: item.to }).then(() => again(one), () => {});
       else if ((await withdraw(env, item.item)).status === 200) await again(one);
     }
   }
@@ -174,6 +175,7 @@ async function round(t, seed) {
   world.listing = flows;
   for (const one of threads) {
     await settled();
+    await apart([[one]]);
     const before = [world.taken.length, told().length];
     const { status } = await send(env, one);
     assert.equal(status, 200, why());
@@ -192,7 +194,7 @@ const amid = Object.fromEntries(AMID.map((what) => [`途中${what}`, 0]));
 
 /**
  * 信正叫着的时候：补话、改话、删话、撤回、换一个会话再交、会话归档、关掉再开、移出待交、助手来读来写来报。判据不看实现：
- * ① 途中没有别的动作时：同一个会话里，话没变过的一段，聊天里最多多一条，也不会叫了又留话。两种放过：先留了话、网络好了又叫（那时页面上没有按钮）；人自己换了会话再换回来。
+ * ① 途中没有别的动作时：同一个会话里，话没变过的一段，聊天里最多多一条，也不会叫了又留话。说不准的一封里这次只点了几条的，那封里的几条从头算（apart）。另有两种放过：先留了话、网络好了又叫（那时页面上没有按钮）；人自己换了会话再换回来。
  * ② 答了「交出去了」的，那几句人的话真的都到过某个会话。
  * ③ 最后网络好了各点一次，还开着的批注，人说过的每一句都到过。
  */
@@ -286,11 +288,22 @@ async function roundAmid(t, seed) {
     }
   }
 
+  /** 说不准的一封里只点了几条的，点的另写一封（docs/module-api.md「再点一次」）：那封里的几条从头算。`picks`：这次按下的各是哪几条。 */
+  async function apart(picks) {
+    const booked = new Set((await itemsOf(env)).flatMap((item) => item.letters.map(({ letter, to: whom }) => callId(letter, whom))));
+    const loose = new Map(world.calls.filter(({ id }) => !booked.has(id)).map(({ id, message }) => [id, threads.filter((one) => mentions(message, one))]));
+    for (const list of loose.values()) {
+      if (picks.some((some) => list.some((one) => some.includes(one)) && !list.every((one) => some.includes(one)))) for (const one of list) one.since += 1;
+    }
+  }
+
   async function step() {
     if (live().length === 0) return;
     const to = pick(['s1', 's1', 's1', 's2']);
     const jobs = Array.from({ length: 1 + Math.floor(rand() * 3) }, (_, n) => (chance(0.35) ? { all: true } : { one: pick(live()), operation: `op-${trail.length}-${chance(0.4) ? 0 : n}` }));
     if (jobs.some((job) => job.all)) await enqueue(env, live().filter(() => chance(0.7)).map((one) => one.id).concat(live()[0].id));
+    const waiting = await queued(env);
+    await apart(jobs.map((job) => (job.all ? threads.filter(({ id }) => waiting.includes(id)) : [job.one])));
     const what = chance(0.6) ? pick(AMID) : null;
     if (what) {
       const one = pick(live());
@@ -348,150 +361,289 @@ async function roundAmid(t, seed) {
 
 // ---- 说不准的时候关掉、改投、几组一起交 ----
 
-const parts = { 关着时又交: 0, 新收件人来认: 0, 几样都有: 0, 一组都没成: 0, 途中关掉: 0 };
+const parts = { 关着时又交: 0, 新收件人来认: 0, 几样都有: 0, 一组都没成: 0, 途中关掉: 0, 接着又按: 0, '先读一条再读另一条，中间那条另写过、没到': 0, '到的是几条的一封，后来短的那封带着补的话、没到': 0, '没到的一封里只点了几条': 0, '改交的那次没回音，先前那个会话来认': 0, '改回原来那个会话也没回音，中间那个来认': 0 };
 
 /**
- * 四条批注分给三个会话，每个会话通不通各是各的：单条点、换个会话点、全部发给助手、关掉、打开、收下了的那边拿编号来读。判据：
- * ① 关着的批注不会跟着别的一起叫出去；叫着的时候关掉的，隔一会儿自己再叫时也不带。
- * ② 收下了的会话拿着编号来过，账上就有它收的那一封，不管这一轮先前给过谁。
- * ③ 全部发给助手：成了的、没听到回音的、真没送到的，每一条都答对，没听到回音靠记号认得出。
- * ④ 话没变过，一个会话里不会多一条。放过一种：说不准的一封里关掉或又打开过一条，同一封的别的几条可能再到一遍（它们已经另发过，原来那封又原样叫了）。
+ * 四条批注分给两个会话，每封信通不通各是各的：单条点、换个会话点、挑几条、全部发给助手、说改删、关掉打开、移出待交、撤回、归档、重启，
+ * 会话拿着真收下的随便哪一封里的随便哪个编号来读、写、报。假后端知道哪几封真收下了，照真相对账：
+ * 甲 没到的不说到过：标着到过的、投递清单里说不用再试的，每一句都在哪个会话真收下的、带着这一条编号的一份里，而且是现在的字（助手在后面说过话的除外）。
+ * 乙 到过的都认得：收下了的会话拿着编号来过，账上那一轮就有给它的信；没结束的有附注，也写得进去。
+ * 丙 只交点到的：叫出去的每一封里都是这一次点的。
+ * 丁 关着的不叫；叫着的时候关掉的，隔一会儿自己再叫时也不带。
+ * 戊 同样的几条、同一个收信的，接连按几次、中间没有别的动作：聊天里每一条最多多一份。
+ * 己 最后网络好了，还在的每一句都到过。
+ * 辛 最后一次交给的那个会话没回音（到没到都一样），之后人没再动它、那个会话也没拿编号来过：投递清单说的还是那一次；从待交里交的，待交里还有它。
+ * 另外：每一条答的是成了、没听到回音还是没送到，都对，没听到回音靠记号认得出。
  */
 async function roundParts(t, seed) {
   const { next: rand, pick } = random(seed);
   const chance = (p) => rand() < p;
   const sessions = archivedSessions();
   const isArchived = (id) => sessions.find((one) => one.id === id).status.archived;
-  const mode = { s1: 'ok', s2: 'ok', s3: 'ok' };
+  let calm = false;
+  let cut = false; // 这一阵多半不通
   let during = null;
+  const fates = new Map(); // 这一次按下里的一封 → 通不通：隔几秒自己再叫的还是一样
   const trail = [];
   const why = () => `种子 ${seed}：${trail.join(' → ')}`;
   const wrong = []; // 叫的那一刻就看，不在假后端里抛
   let closedFirst = new Set(); // 这一次按下之前就关着的
+  let asked = [];
   const threads = [];
+  const name = (one) => threads.indexOf(one);
   const inside = (text) => threads.filter((one) => text.includes(`${one.id}#`));
   const env0 = await startable(t, {
     answerMs: 20,
     sessions,
-    answers: async (n, { session, message, id }) => {
-      const recalled = env0.world.calls.slice(0, -1).some((one) => one.id === id && one.at === trail.length);
-      for (const one of inside(message)) if (one.closed && (closedFirst.has(one) || recalled)) wrong.push(threads.indexOf(one));
-      env0.world.calls.at(-1).at = trail.length;
-      const how = mode[session];
+    answers: async (n, call) => {
+      const { message, id } = call;
+      const key = `${trail.length} ${id}`;
+      const recalled = fates.has(key);
+      for (const one of inside(message)) {
+        if (one.closed && (closedFirst.has(one) || recalled)) wrong.push(`丁 关着的又交出去了（${name(one)}）`);
+        if (!asked.includes(one)) wrong.push(`丙 没点到的跟着交出去了（${name(one)}）`);
+      }
+      if (!recalled) fates.set(key, calm ? 'ok' : cut && chance(0.85) ? 'gone' : pick(['ok', 'gone', 'gone', 'lost', 'lost']));
+      Object.assign(call, { at: trail.length, how: fates.get(key) });
       const job = during;
-      if (job && how !== 'ok') {
+      if (job && call.how !== 'ok') {
         during = null;
         await job(message);
       }
-      return how;
+      return call.how;
     },
   });
   const { world, told } = env0;
   let env = env0;
-  for (const [label, to] of [['e3'], ['e4'], ['e5', 's2'], ['e8', 's3']]) {
-    const text = `第 ${seed} 颗 ${label}`;
+  let count = 0;
+  const words = () => `话${seed}_${(count += 1)}。`;
+  for (const [label, to] of [['e3'], ['e4'], ['e5'], ['e8', 's2']]) {
+    const text = words();
     const made = to
       ? (await post(env, 'comments/create', { anchor: '', label, location: {}, text, session: 's1', mark: { id: `m-${label}`, session: to, say: '说一句' } })).body.thread
       : await draft(env, label, { text });
-    threads.push({ id: made.id, to: to ?? 's1', text, closed: false, since: 0, last: null });
+    threads.push({ id: made.id, closed: false });
   }
-  const landed = new Set();
-  let taken = 0;
-  const arrivals = () => {
-    for (const { message, session, id } of world.taken.slice(taken)) {
-      for (const one of inside(message)) {
-        if (split.has(id)) continue;
-        if (one.last && one.last !== session) one.since += 1;
-        one.last = session;
-        const key = `${one.id}|${one.since}|${session}`;
-        assert.ok(!landed.has(key), `④ 同样的话多了一条（${threads.indexOf(one)}）\n${why()}`);
-        landed.add(key);
-      }
-    }
-    taken = world.taken.length;
-    assert.deepEqual(wrong, [], `① 关着的又交出去了\n${why()}`);
+  const open = () => threads.filter((one) => !one.closed);
+  const talk = async () => new Map((await env.svc('GET', `/files/${env.id}/comments`)).body.threads.map((one) => [one.id, one.messages]));
+  const received = (one, text) => world.taken.some(({ message }) => message.includes(`${one.id}#`) && message.includes(text));
+
+  async function truth() {
+    assert.deepEqual(wrong, [], why());
     assert.equal(told().length, 0, why());
-  };
-  /** 关掉、打开：同一封里的别的几条，另发过的和原来那封都可能到，记下是哪几封。 */
-  const split = new Set();
-  const mates = (one) => {
-    for (const { message, id } of world.calls.filter((call) => inside(call.message).includes(one) && inside(call.message).length > 1)) {
-      split.add(id);
-      for (const other of inside(message)) if (other !== one) other.since += 1;
+    const [said, rows, waiting] = [await talk(), await rowsOf(env), await queued(env)];
+    for (const one of threads) {
+      if (!one.last) continue;
+      assert.deepEqual([rows[one.id]?.to, rows[one.id]?.result], [one.last.to, 'unknown'], `辛 清单说的不是最后那一次（${name(one)}）\n${why()}`);
+      assert.ok(!one.last.queued || waiting.includes(one.id), `辛 待交里没有它了（${name(one)}）\n${why()}`);
     }
-  };
+    for (const one of threads) {
+      const messages = said.get(one.id);
+      messages.forEach((each, n) => {
+        if (each.author.kind !== 'person' || received(one, each.text)) return;
+        if (messages.slice(n + 1).some(({ author }) => author.kind === 'agent')) return;
+        assert.ok(!each.sent, `甲 说到过，其实没到（${name(one)} ${each.text}）\n${why()}`);
+        assert.ok(one.closed || rows[one.id]?.owed !== false, `甲 说不用再试，其实没到（${name(one)} ${each.text}）\n${why()}`);
+      });
+    }
+  }
   const turn = async (one, closed) => {
     assert.equal((await post(env, 'comments/resolve', { thread: one.id, resolved: closed, session: 's1' })).status, 200, why());
     one.closed = closed;
-    mates(one);
+    one.last = null;
   };
-  const press = async (run) => {
+  const alive = (item) => itemOf(env, item).then((found) => found?.state !== 'withdrawn');
+  /** 按一次 `list`：看叫了谁、每一条答得对不对。 */
+  async function press(list, to, single) {
+    asked = list;
     closedFirst = new Set(threads.filter((one) => one.closed));
     if (closedFirst.size > 0) parts.关着时又交 += 1;
+    for (const call of world.calls) {
+      const mates = inside(call.message);
+      if (!world.taken.includes(call) && !world.taken.some(({ id }) => id === call.id) && mates.some((one) => list.includes(one)) && mates.some((one) => !one.closed && !list.includes(one))) { parts.没到的一封里只点了几条 += 1; break; }
+    }
     let shut = null;
-    during = chance(0.25) ? async (message) => {
+    during = chance(0.15) ? async (message) => {
       shut = pick(inside(message).filter((one) => !one.closed));
       parts.途中关掉 += 1;
       await turn(shut, true);
     } : null;
-    const answer = await run();
+    if (!single) assert.equal((await enqueue(env, list.map((one) => one.id))).status, 200, why());
+    const { status, body } = await (single ? send(env, list[0], { to }) : handout(env, { threads: list.map((one) => one.id), to }));
     during = null;
-    if (shut) trail[trail.length - 1] += `（途中关[${threads.indexOf(shut)}]）`;
-    arrivals();
-    return { ...answer, shut };
-  };
-
-  async function all() {
-    const stations = (await queueState(env)).threads;
-    const ready = threads.filter((one) => !one.closed && ['draft', 'queued'].includes(stations[one.id].state) && chance(0.8));
-    if (ready.length === 0) return;
-    trail.push(`全部[${ready.map((one) => threads.indexOf(one))}]`);
-    assert.equal((await enqueue(env, ready.map((one) => one.id))).status, 200, why());
-    const { status, body, shut } = await press(() => handout(env, { threads: ready.map((one) => one.id) }));
-    if (shut) return; // 关掉的那条算哪一样都行，只看 ①
-    const want = { ok: [], quiet: [], missed: [] };
-    for (const one of ready) {
-      // 说不准的那封还给上次那个会话，所以给了谁看叫的是谁；没叫的只能是归档了。
-      const to = world.calls.findLast((call) => call.at === trail.length && inside(call.message).includes(one))?.session;
-      if (!to) assert.ok(isArchived('s1'), why());
-      want[!to ? 'missed' : mode[to] === 'ok' ? 'ok' : 'quiet'].push(one.id);
+    for (const one of list) {
+      const call = world.calls.findLast(({ at, message }) => at === trail.length && inside(message).includes(one));
+      one.last = call && call.how !== 'ok' && !shut ? { to: call.session, queued: !single } : null;
     }
-    const kinds = Object.values(want).filter((list) => list.length > 0).length;
-    if (kinds > 1) parts.几样都有 += 1;
+    if (shut) {
+      trail[trail.length - 1] += `（途中关[${name(shut)}]）`;
+      return false; // 关掉的那条算哪一样都行
+    }
+    if (single) return true;
+    const good = new Set((body.items ?? []).map((item) => item.split('#')[0]));
+    const want = { ok: [], quiet: [], missed: [] };
+    for (const one of list) {
+      const how = world.calls.findLast((call) => call.at === trail.length && inside(call.message).includes(one))?.how;
+      if (!how && !good.has(one.id)) assert.ok(isArchived(to), `没叫、也没说成\n${why()}`);
+      if (!how && good.has(one.id)) assert.ok((await itemsOf(env)).findLast((item) => item.thread === one.id).letters.length > 0, why());
+      want[!how ? (good.has(one.id) ? 'ok' : 'missed') : how === 'ok' ? 'ok' : 'quiet'].push(one.id);
+    }
+    if (Object.values(want).filter((some) => some.length > 0).length > 1) parts.几样都有 += 1;
     if (status !== 200) parts.一组都没成 += 1;
     assert.equal(status === 200, want.ok.length > 0, why());
     const lost = status === 200 ? body.undelivered ?? [] : body.error.undelivered ?? (body.error.noEcho ? want.quiet : want.missed).map((thread) => ({ thread, noEcho: body.error.noEcho }));
-    // 说不准的那封原样再叫，同一封里这次没点到的也跟着答：不算在里面。
-    const asked = (list) => list.filter((thread) => ready.some((one) => one.id === thread));
-    const said = { ok: asked((body.items ?? []).map((item) => item.split('#')[0])), quiet: asked(lost.filter((one) => one.noEcho === true).map((one) => one.thread)), missed: asked(lost.filter((one) => one.noEcho === undefined).map((one) => one.thread)) };
-    for (const kind of Object.keys(want)) assert.deepEqual(said[kind].toSorted(), want[kind].toSorted(), `③ ${kind} 答得不对\n${why()}`);
+    const said = { ok: [...good], quiet: lost.filter((one) => one.noEcho === true).map((one) => one.thread), missed: lost.filter((one) => one.noEcho === undefined).map((one) => one.thread) };
+    for (const kind of Object.keys(want)) assert.deepEqual(said[kind].toSorted(), want[kind].toSorted(), `${kind} 答得不对\n${why()}`);
+    return true;
+  }
+  /** 按下，再照样按几次。 */
+  async function run(list, to, single) {
+    const before = world.taken.length;
+    for (let left = pick([1, 1, 2, 3]), first = true; left > 0; left -= 1, first = false) {
+      trail.push(`${first ? '' : '再'}${single ? '按' : '交'}[${list.map(name)}]给 ${to}`);
+      if (!first) parts.接着又按 += 1;
+      const steady = await press(list, to, single);
+      trail[trail.length - 1] += `：${world.calls.filter((call) => call.at === trail.length).map((call) => `${call.id.slice(0, 4)}[${inside(call.message).map(name)}]${call.how}`).join(' ') || '没叫'}`;
+      await truth();
+      if (!steady) break;
+    }
+    for (const one of list) for (const { id } of sessions) {
+      const copies = world.taken.slice(before).filter((each) => each.session === id && inside(each.message).includes(one)).length;
+      assert.ok(copies <= 1, `戊 接连按，多了 ${copies} 条（${name(one)}）\n${why()}`);
+    }
+  }
+  /** 收下了 `letter` 的会话拿着里头一条的编号来。 */
+  async function come(letter, item, what) {
+    const { session } = letter;
+    const one = threads.find(({ id }) => item.startsWith(`${id}#`));
+    trail.push(`${session} 拿 ${letter.id.slice(0, 4)} 的 [${name(one)}]${item.slice(item.indexOf('#'))} 来${what}`);
+    const before = await itemOf(env, item);
+    const known = before?.letters.some((each) => each.to === session);
+    if (!known && one.last && one.last.to !== session) {
+      parts['改交的那次没回音，先前那个会话来认'] += 1;
+      const newest = world.calls.findLast((call) => inside(call.message).includes(one));
+      if (world.calls.some((call) => call.id === newest.id && call.at < letter.at)) parts['改回原来那个会话也没回音，中间那个来认'] += 1;
+    }
+    for (const each of threads) if (each.last?.to === session) each.last = null;
+    if (before?.letters.length > 0 && !known) parts.新收件人来认 += 1;
+    const start = world.taken.indexOf(letter);
+    const missing = world.calls.filter((call) => call.session === session && call.at > letter.at && !world.taken.some(({ id }) => id === call.id));
+    if (!known && missing.length > 0) {
+      const mates = inside(letter.message);
+      if (letter.visited?.some((other) => other !== one && missing.some((call) => inside(call.message).includes(other)))) parts['先读一条再读另一条，中间那条另写过、没到'] += 1;
+      const more = new Map([...await talk()].map(([id, messages]) => [id, messages.some((each) => each.author.kind === 'person' && !letter.message.includes(each.text))]));
+      if (missing.some((call) => inside(call.message).length < mates.length && inside(call.message).includes(one) && inside(call.message).some((other) => other !== one && mates.includes(other) && more.get(other.id)))) parts['到的是几条的一封，后来短的那封带着补的话、没到'] += 1;
+    }
+    assert.ok(start >= 0);
+    (letter.visited ??= []).push(one);
+    const live = await alive(item);
+    const ended = before && !['delivered', 'processing'].includes(before.state);
+    if (what === '写') {
+      const wrote = await writeText(env, words(), { item, session }).then(() => null, (error) => error);
+      if (live && !ended) assert.equal(wrote, null, `乙 收下了，写不进去\n${why()}`);
+    } else if (what === '报') await report(env, item, pick(['done', 'failed']), { session }).catch((error) => assert.ok(!live || ended, `乙 收下了，报不了：${error.message}\n${why()}`));
+    else if (what === '回') await env.call('reply', { file: FILE, thread: item, text: words() }, session).catch((error) => assert.ok(!live, `乙 收下了，回不了：${error.message}\n${why()}`));
+    const answer = await env.call('threads', { file: FILE, thread: item }, session);
+    const now = await itemOf(env, item);
+    if (now?.state !== 'withdrawn') {
+      assert.ok(now?.letters.some((each) => each.to === session), `乙 收下了、也来过，账上没有它\n${why()}`);
+      if (['delivered', 'processing'].includes(now.state)) assert.ok(answer.thread.messages.some((each) => each.pluginNote), `乙 没有附注\n${why()}`);
+    }
+    await truth();
   }
 
-  for (let n = 0; n < 16; n += 1) {
-    for (const id of Object.keys(mode)) mode[id] = pick(['ok', 'gone', 'lost']);
+  /** 多半一条一条都来一遍，次序随便。 */
+  const visit = async (letter) => {
+    const items = [...letter.message.matchAll(/批注 (t-\S+#\d+)\]/g)].map(([, item]) => item);
+    for (const item of chance(0.6) ? items.toSorted(() => rand() - 0.5) : [pick(items)]) await come(letter, item, pick(['读', '读', '读', '写', '报', '回']));
+  };
+  /** 真收下了、里头还有哪一条账上没有的几封。 */
+  const loose = async () => {
+    const items = await itemsOf(env);
+    return world.taken.filter((each) => inside(each.message).some((one) => !items.some((item) => item.thread === one.id && each.message.includes(`${item.item}]`) && item.letters.some(({ to }) => to === each.session))));
+  };
+
+  for (let n = 0; n < 22; n += 1) {
     const dice = rand();
-    const open = threads.filter((one) => !one.closed);
-    if (dice < 0.3) await all();
-    else if (dice < 0.5 && open.length > 0) {
-      const [one, to] = [pick(open), pick(['s1', 's2', 's3'])];
-      trail.push(`按[${threads.indexOf(one)}]给 ${to}`);
-      await press(() => send(env, one, { to }));
-    } else if (dice < 0.68) {
+    const list = open();
+    // 收下了、没听到回音的那几条里，动一条再交其中几条：三条意见都从这里来。
+    const last = (await loose()).findLast((each) => inside(each.message).filter((one) => !one.closed).length > 1);
+    if (last && chance(0.45)) {
+      const all = inside(last.message).filter((each) => !each.closed);
+      const one = pick(all);
+      const short = all.length > 2 && chance(0.7); // 三条的一封：一条补了话，只再交其中两条
+      const what = short ? '说' : pick(['说', '说', '关', '都不动']);
+      trail.push(`${what}[${name(one)}]`);
+      one.last = null;
+      if (what === '说') await post(env, 'comments/reply', { thread: one.id, text: words(), session: 's1' });
+      else if (what === '关') await turn(one, true);
+      const mates = inside(last.message).filter((each) => !each.closed && each !== one).toSorted(() => rand() - 0.5);
+      const some = [...(one.closed ? [] : [one]), ...mates.slice(0, short ? 1 : pick([0, 1, 1, 2]))];
+      cut = true;
+      if (some.length > 0) await run(some, last.session, some.length === 1 && chance(0.5));
+      cut = false;
+      if (chance(0.75)) await visit(last);
+      continue;
+    }
+    // 收下了、没听到回音的，改交给别的会话、有时又改回来，还是没回音，先前的哪一个才来认：辛说的先后都从这里来。
+    const lone = (await loose()).findLast((each) => inside(each.message).some((one) => !one.closed));
+    if (lone && chance(0.3)) {
+      const other = pick(['s1', 's2', 's3'].filter((id) => id !== lone.session));
+      const path = pick([[other], [other, lone.session]]);
+      for (const [nth, to] of path.entries()) {
+        cut = nth === path.length - 1;
+        const some = inside(lone.message).filter((each) => !each.closed);
+        if (some.length > 0) await run(some, to, some.length === 1 && chance(0.5));
+      }
+      cut = false;
+      const early = (await loose()).filter((each) => each.session !== path.at(-1));
+      if (early.length > 0) await visit(early.at(-1));
+      continue;
+    }
+    if (dice < 0.12) {
+      const stations = (await queueState(env)).threads;
+      const ready = list.filter((one) => ['draft', 'queued'].includes(stations[one.id].state));
+      if (ready.length > 0) await run(ready, 's1');
+    } else if (dice < 0.34) {
+      const some = list.filter(() => chance(0.7));
+      if (some.length > 0) await run(some, chance(0.85) ? 's1' : 's3');
+    } else if (dice < 0.44 && list.length > 0) await run([pick(list)], pick(['s1', 's1', 's2', 's3']), true);
+    else if (dice < 0.6) {
       const one = pick(threads);
-      trail.push(`${one.closed ? '开' : '关'}[${threads.indexOf(one)}]`);
+      const messages = (await talk()).get(one.id).filter(({ author }) => author.kind === 'person');
+      const last = messages.at(-1);
+      const what = pick(['说', '说', '改', '改回', '删']);
+      trail.push(`${what}[${name(one)}]`);
+      one.last = null;
+      if (what === '说') await post(env, 'comments/reply', { thread: one.id, text: words(), session: 's1' });
+      else if (what === '删' && messages.length > 1) await post(env, 'comments/remove', { thread: one.id, message: last.id, session: 's1' });
+      else if (what === '改') await post(env, 'comments/edit', { thread: one.id, message: last.id, text: words(), session: 's1' });
+      else if (what === '改回') {
+        await post(env, 'comments/edit', { thread: one.id, message: last.id, text: words(), session: 's1' });
+        await post(env, 'comments/edit', { thread: one.id, message: last.id, text: last.text, session: 's1' });
+      }
+    } else if (dice < 0.7) {
+      const one = pick(threads);
+      trail.push(`${one.closed ? '开' : '关'}[${name(one)}]`);
       await turn(one, !one.closed);
     } else if (dice < 0.9 && world.taken.length > 0) {
-      const { message, session } = pick(world.taken.slice(-3));
-      const [, item] = pick([...message.matchAll(/批注 (t-\S+#\d+)\]/g)]);
-      const one = threads.find(({ id }) => item.startsWith(`${id}#`));
-      trail.push(`${session} 拿 [${threads.indexOf(one)}]${item.slice(item.indexOf('#'))} 来`);
-      const before = (await itemOf(env, item))?.letters ?? [];
-      if (before.length > 0 && !before.some((letter) => letter.to === session)) parts.新收件人来认 += 1;
-      await env.call('threads', { file: FILE, thread: item }, session);
-      const { letters } = await itemOf(env, item);
-      assert.ok(letters.some((letter) => letter.to === session), `② 收下了、也来过，账上没有它\n${why()}`);
-      one.since += 1; // 它在做了，再点是催它
+      // 多半挑还没听到回音的、装着几条的：要紧的都在那里。
+      const some = (await loose()).filter((each) => inside(each.message).length > 1);
+      const letter = pick(some.length > 0 && chance(0.7) ? some : world.taken);
+      await visit(letter);
+    } else if (dice < 0.93) {
+      const item = pick([...(await itemsOf(env)), null]);
+      if (item) {
+        trail.push(`撤[${threads.findIndex(({ id }) => id === item.thread)}]`);
+        threads.find(({ id }) => id === item.thread).last = null;
+        await withdraw(env, item.item);
+      }
     } else if (dice < 0.95) {
+      const one = pick(threads);
+      trail.push(`移出[${name(one)}]`);
+      one.last = null;
+      await dequeue(env, [one.id]);
+    } else if (dice < 0.97) {
       const one = pick(sessions);
       one.status.archived = !one.status.archived;
       trail.push(`${one.id} ${one.status.archived ? '归档' : '回来'}`);
@@ -499,18 +651,18 @@ async function roundParts(t, seed) {
       trail.push('重启');
       env = await env0.restart();
     }
+    await truth();
   }
   trail.push('都好了');
-  for (const id of Object.keys(mode)) mode[id] = 'ok';
+  calm = true;
   for (const one of sessions) one.status.archived = false;
-  closedFirst = new Set();
+  for (const one of threads) if (one.closed) await turn(one, false);
   for (const one of threads) {
-    if (one.closed) await turn(one, false);
-  }
-  for (const one of threads) {
+    [asked, closedFirst] = [[one], new Set()];
+    one.last = null;
     assert.equal((await send(env, one, { to: 's1' })).status, 200, why());
-    arrivals();
-    assert.ok(world.taken.some(({ message }) => message.includes(one.text)), `到最后也没到（${threads.indexOf(one)}）\n${why()}`);
+    await truth();
+    for (const each of (await talk()).get(one.id)) if (each.author.kind === 'person') assert.ok(received(one, each.text), `己 到最后也没到（${name(one)} ${each.text}）\n${why()}`);
   }
 }
 
@@ -518,8 +670,10 @@ async function roundParts(t, seed) {
 test('随机：叫的途中有别的动作', { concurrency: 6 }, async (t) => {
   await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundAmid(one, from + n))));
 });
+// 三条意见的摆法要凑得巧才碰到：没指定种子时多跑几倍，一颗几十毫秒。
+const PARTS = process.env.START_SEEDS ? 1 : 8;
 test('随机：说不准的时候关掉、改投、几组一起交', { concurrency: 6 }, async (t) => {
-  await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundParts(one, from + n))));
+  await Promise.all(Array.from({ length: (to - from + 1) * PARTS }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundParts(one, from + n))));
 });
 test('随机：这些种子真的走到了各种情形', () => {
   if (to - from >= 20) for (const [name, count] of Object.entries({ ...seen, ...amid, ...parts })) assert.ok(count > 0, `一次都没碰到：${name}`);

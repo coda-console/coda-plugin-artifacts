@@ -73,8 +73,8 @@ function renderChecks(list, checks) {
  * - file：给编辑器的 file 能力（{ get, subscribe }），回答 chrome/index.ts 的 FileFacts；
  * - slow(step)、late(step)、stop(stopped)、done()：startup.mjs 的 onSlow、onLate、onStop、onDone：写明在等哪一步或停在哪、给按钮，自动留证据；
  * - note({ step, label, waitedMs?, error? })：启动之外的一件要留据的事（换文件慢了、失败了），存进同一份诊断；
- * - setDeliveries({ watch, refresh, resend })：送达状态。watch(listener) 每次给模块说的 { threads, ask }，取不到是 null（comments.mjs 的那一份，不另取）；
- *   refresh() 马上再取；resend(row) 重发那一行（delivery-state.mjs 的 deliveryRows）；
+ * - setDeliveries({ watch, refresh, resend, resendAsk })：送达状态。watch(listener) 每次给模块说的 { threads, ask }，取不到是 null（comments.mjs 的那一份，不另取）；
+ *   refresh() 马上再取；resend(几行) 把这几条批注照原来那几封各再交一次，回答没交成的原因；resendAsk(投递编号) 重发那一次「向助手提问」；
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
@@ -107,7 +107,7 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
   notice.querySelector('[data-action="dismiss"]').addEventListener('click', () => { notice.hidden = true; });
   const save = saveState();
   let stopped = null; // 事件流不再重连的原因（db.mjs 的 gone）
-  let deliveries = null; // setDeliveries 给的 { watch, refresh, resend }
+  let deliveries = null; // setDeliveries 给的 { watch, refresh, resend, resendAsk }
   let fileId = null; // setFile 给的
   let recent = []; // 最近改过的几个：{ path, name }
   let forget = null; // 网页记住的东西清掉的那一行（forget.mjs），setKept 之后才有
@@ -306,17 +306,23 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
 
   // 还没回来的不再发一遍：那一句话在回来之前一直在，「重试」点得到。
   const resending = new Set();
-  function resend(row) {
-    const key = row.thread ?? row.delivery;
-    if (resending.has(key)) return;
-    resending.add(key);
-    deliveries.resend(row).catch(() => {}).finally(() => resending.delete(key));
+  function resend(rows) {
+    const keyOf = (row) => row.thread ?? row.delivery;
+    const left = rows.filter((row) => !resending.has(keyOf(row)));
+    const once = (some, sent) => {
+      for (const row of some) resending.add(keyOf(row));
+      sent.catch(() => {}).finally(() => { for (const row of some) resending.delete(keyOf(row)); });
+    };
+    const notes = left.filter((row) => row.thread);
+    // 左上那一行只写几条没送到：为什么没成，在提示条里说。
+    if (notes.length > 0) once(notes, deliveries.resend(notes).then((reasons) => { if (reasons.length > 0) showNotice(`再试一次没成：${reasons.join('')}`); }));
+    for (const row of left) if (!row.thread) once([row], deliveries.resendAsk(row.delivery));
   }
   function takeDeliveries(answer) {
     const rows = answer ? deliveryRows(answer, { sessions: recipients.sessions() }) : [];
     const unsent = unsentLine(rows);
     if (!answer) failed = { text: '送达状态取不到', retry: deliveries.refresh };
-    else failed = unsent && { text: unsent.text, retry: () => { for (const row of unsent.rows) resend(row); } };
+    else failed = unsent && { text: unsent.text, retry: () => resend(unsent.rows) };
     publish();
   }
   window.addEventListener('openartifacts:sync', (event) => {

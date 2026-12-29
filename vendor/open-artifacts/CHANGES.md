@@ -19,6 +19,16 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `runtime/src/capabilities.ts`、`editor-kit/src/tune/{dock,body}.ts`、`editor-kit/src/collab/TuneBlock.tsx` | 请助手重做：`askRedo` 带着 `noEcho` 失败的写「没听到回音，可以再点一次」。还没有面板时那句话没交成，写它是哪一种（同批注底下那一行）；别的页面正在交的写「正在发…」 |
 | `{html-editor,markdown-editor}/src/tune.tsx`、`tune-editor/src/tune.ts`、`whiteboard-editor/src/chrome/tune.tsx` | 把每条批注的送达结果交给面板 |
 
+## 2026-12-29：几条一起没听到回音的，说清单挑一条会怎样
+
+几条一封没听到回音，几条一起再交还是原来那封，单挑一条再试就是另一封，聊天里可能多出一条。提示里原来一概写「不会多出一条」。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | `splitNotice`：没听到回音的不止一条时，写「几条一起再交一次不会多出一条，单挑一条再试可能会」；一条的照旧 |
+
 ## 2026-12-29：点一下链接卡只是选中它
 
 链接卡整张脸都是链接，点一下过 250 毫秒就打开，想选中它、挪它都会被带走。改成和板上别的东西一样：点一下只是选中。打开走卡右边的箭头、双击、回车、选中条上的「打开」，⌘ 点照旧当场打开。指着本板一处的、指着网页的、手指点的、不能改的板，都是这一条。打不开的地址点一下照旧说明。字里的链接、图片角上的箭头不变。

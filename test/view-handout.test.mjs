@@ -243,8 +243,9 @@ test('全部发给助手的提示：没送到的、没记上的、发出去的�
   assert.deepEqual(splitNotice('助手', 2, { sent: 2, unrecorded: 1, sessions: 2 }), { title: '有 1 条没记上', description: '其余 2 条已发给助手，分给了 2 个会话，各自下一轮会读到。有 1 条送到了但没记上，再点一次只补记，不会重发。' });
   // 没听到回音的和没送到的分开数；没送到的那句一字不变。
   const quiet = { noEcho: true };
-  assert.deepEqual(splitNotice('助手', 0, { sent: 1, undelivered: [quiet, quiet] }), { title: '有 2 条没听到回音', description: '它可能已经收到了，可以再点一次，不会多出一条。其余 1 条已发给助手。' });
+  assert.deepEqual(splitNotice('助手', 0, { sent: 1, undelivered: [quiet, quiet] }), { title: '有 2 条没听到回音', description: '它可能已经收到了。几条一起再交一次不会多出一条，单挑一条再试可能会。其余 1 条已发给助手。' });
   assert.deepEqual(splitNotice('助手', 0, { sent: 1, undelivered: [quiet, ...missed], unrecorded: 1 }), { title: '有 1 条没送到，1 条没听到回音', description: '没送到的原因：暂时不通。没听到回音的，它可能已经收到了。其余 1 条已发给助手。都可以再点一次，不会多出一条。有 1 条送到了但没记上，再点一次只补记，不会重发。' });
+  assert.deepEqual(splitNotice('助手', 0, { sent: 0, undelivered: [quiet, quiet, ...missed] }), { title: '有 1 条没送到，2 条没听到回音', description: '没送到的原因：暂时不通。没听到回音的，它可能已经收到了。几条一起再交一次不会多出一条，单挑一条再试可能会。都可以再点一次。' });
   assert.deepEqual(splitNotice('助手', 0, { sent: 0, undelivered: [quiet], unrecorded: 1 }), { title: '有 1 条没听到回音', description: '它可能已经收到了，可以再点一次，不会多出一条。有 1 条送到了但没记上，再点一次只补记，不会重发。' });
   assert.deepEqual(splitNotice('助手', 0, { sent: 0, unrecorded: 1 }), { title: '有 1 条没记上', description: '有 1 条送到了但没记上，再点一次只补记，不会重发。' });
 });
