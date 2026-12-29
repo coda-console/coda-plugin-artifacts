@@ -1,6 +1,7 @@
 // 这一页是哪个画面、开着哪几份、眼前是哪一份、各停在哪（「上次打开」）。模块那边怎么认、怎么记见 lib/screens.mjs。
 // 一个会话一本，只有这一页写：变了就整份报，路上又变了、没报成的自己再来（keep-up.mjs），界面从不等它。
 // - 刚载入时问一次自己是谁（enter）。没问成也照常用：之后报的时候再问，问到了把那边记着的几份并进来，眼前的不动。
+//   什么都没报、停在首页要列名单的，由首页来催（catchUp）。
 //   带着文件来的最多等 ASK_MS，到点当没问成；没带文件的一直等：不知道该开哪一份，慢了外壳会说。
 // - 报的时候听到 taken：别的页接手了这个画面，这一页还在，带着自己的名单另领一个编号。没交上的字、没发的批注都不碰。
 // - 编号记在客户端替视图存的那一格里，和没交上的改动同一格（unsent.mjs）。那一格是整份盖的，几页可能共用，
@@ -43,7 +44,11 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
     return answer;
   }
   async function report(room, signal) {
-    if (!room.known) await enter(room, signal);
+    if (!room.known) {
+      const answer = await enter(room, signal);
+      // 开不成、停在首页的，不是人回了首页：眼前那份照模块记着的。
+      if (!room.touched && answer.again) room.current = answer.current;
+    }
     if (!room.touched) return;
     const body = () => ({
       session: room.session, by, on, opening: room.opening, asked: room.asked, n: (room.n += 1), current: room.current,
@@ -157,6 +162,11 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
       const list = this.files(session);
       const n = list.findIndex((one) => one.id === id);
       return list[n + 1] ?? list[n - 1] ?? null;
+    },
+    /** 要列名单了，还没问到就接着问；问到了走 onChange。 */
+    catchUp(session) {
+      const room = rooms.get(session);
+      if (room && !room.known) room.line.nudge();
     },
     /** 名单，照打开的先后：[{ id, name, at, spot? }]；这会儿照名字打不开的不列。 */
     files: (session) => (rooms.get(session)?.files ?? []).filter((one) => one.name !== null),

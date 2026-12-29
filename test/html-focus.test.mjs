@@ -7,7 +7,7 @@ import { fresh } from '../vendor/open-artifacts/packages/editor-kit/src/frame/in
 import { openPage } from '../vendor/open-artifacts/packages/html-editor/src/page.ts';
 import { editorSource } from './support/editor.mjs';
 
-const { createFocus } = await editorSource({ 'editor-kit/src/focus/index': 'export const cornersAway = () => false; export const createPointed = (focus, surface) => ({ moved() {}, tap(x, y, away, id = focus.point()?.id) { focus.taps += id === focus.point()?.id ? 1 : 0; }, surface: focus.surface = surface, dismiss: () => false, stop() {} }); export const createWorking = () => ({ moved() {}, stop() {} }); export const around = () => null; export const RING_GAP = 6;' })('html-editor/src/focus');
+const { createFocus } = await editorSource({ 'editor-kit/src/focus/index': 'export const cornersAway = () => false; export const createPointed = (focus, surface) => ({ moved() { focus.moves += 1; }, tap(x, y, away, id = focus.point()?.id) { focus.taps += id === focus.point()?.id ? 1 : 0; }, surface: focus.surface = surface, dismiss: () => false, stop() {} }); export const createWorking = () => ({ moved() {}, stop() {} }); export const around = () => null; export const RING_GAP = 6;' })('html-editor/src/focus');
 const TEXT = '<!doctype html><html><body><div style="position:fixed;inset:0"><p>第一段</p></div></body></html>';
 const still = (value) => ({ get: () => value, subscribe: () => () => {} });
 
@@ -19,10 +19,10 @@ function world({ was = null, title = null } = {}) {
   const place = { dataset: {}, style: {}, getBoundingClientRect: () => ({ left: 0, top: 0, right: 9, bottom: 9 }) };
   const page = openPage({ tools: pageTools, file: () => ({ text: TEXT, version: 5 }), onFile: () => () => {}, attach: (_, on) => ((bound = on), view) }, place, '题');
   createFocus({
-    focus: focus = { taps: 0, watch: (look) => ((sight = look), { moved() {}, pressed() {}, stop() {} }), point: () => point, onChange: () => () => {}, clear() {} },
+    focus: focus = { taps: 0, moves: 0, watch: (look) => ((sight = look), { moved() {}, pressed() {}, stop() {} }), point: () => point, onChange: () => () => {}, clear() {} },
     page, pointing: still({ on: false, picked: null }), chosen: still([]), old: still({ n: was?.version ?? null }), panels: still({ source: title && { title: () => title } }), layer: {}, covered: () => ({ top: 0, bottom: 0 }),
   });
-  return { point: (next) => (point = next), draws: (next, tried = false) => ([text, trial] = [next, tried]), hands, shown, taps: () => focus.taps, paint: (spots) => focus.surface.paint(spots), sight: () => sight(), says: (message) => bound.heard(message, shown()), state: (next) => bound.changed(state = { ...state, ...next }) };
+  return { point: (next) => (point = next), draws: (next, tried = false) => ([text, trial] = [next, tried]), hands, shown, taps: () => focus.taps, moves: () => focus.moves, ready: () => focus.surface.ready(), swapped: () => bound.shown(shown()), paint: (spots) => focus.surface.paint(spots), sight: () => sight(), says: (message) => bound.heard(message, shown()), state: (next) => bound.changed(state = { ...state, ...next }) };
 }
 
 test('头一次总说，空的也说；没变不再说', () => {
@@ -106,4 +106,41 @@ test('试着面板的效果：画面换上了才报正在试，那时不是任�
   w.says({ kind: 'seen', at: [] });
   w.state({ trial: 'none' });
   assert.deepEqual(now(), [5, undefined], '收起了');
+});
+
+test('要问的几处框里都回了话，才说得出画上了：回说不在画面上也算；没问的、画面上是套着效果的另说', async () => {
+  const w = world();
+  w.says({ kind: 'ready' });
+  const { n } = pageOf(TEXT).elements.find(({ tag }) => tag === 'p');
+  const p = { location: JSON.parse(pageTools.anchor(TEXT, { n, tag: 'p', words: '第一段', drawn: false, rect: { x: 0, y: 0, width: 90, height: 40 }, size: [90, 40], wide: 700 })) };
+  const asked = async () => { await new Promise((done) => setImmediate(done)); return w.hands.follow(w.shown()).places.map(({ id }) => id); };
+  const where = (ids, rect = null) => w.says({ kind: 'where', select: null, places: ids.map((id) => ({ id, rect })) });
+  w.paint([p, p]);
+  const first = await asked();
+  assert.deepEqual([first.length, w.ready()], [2, false], '还没回话');
+  where(first.slice(0, 1));
+  assert.equal(w.ready(), false, '只回了一处');
+  where(first);
+  assert.equal(w.ready(), true, '折着的、没打开的回 null，也算');
+  // 换了一处指：框里还没听到新的，这时说来的还是上一回问的。
+  w.paint(null);
+  w.paint([p]);
+  const second = await asked();
+  where(first, { x: 1, y: 2, width: 3, height: 4 });
+  assert.equal(w.ready(), false, '上一回的回话不算这一回的');
+  where(second);
+  assert.equal(w.ready(), true);
+  w.draws(TEXT, true);
+  assert.equal(w.ready(), false, '画面上还是套着效果的');
+  w.draws(TEXT);
+  const before = w.moves();
+  w.swapped();
+  assert.ok(w.moves() > before, '画面换了一份，再看一次');
+  assert.equal(w.ready(), true);
+  w.draws(undefined);
+  assert.equal(w.ready(), false, '画面上是哪一份还说不准');
+  w.draws(TEXT);
+  w.paint(null);
+  w.paint([{ location: { css: '没有这一处' } }]);
+  assert.deepEqual([await asked(), w.ready()], [[], true], '一处都认不出：没什么要问的');
 });

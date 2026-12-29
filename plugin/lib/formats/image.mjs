@@ -8,6 +8,7 @@ import { LIMITS, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBas
 import { filled, problemOfWritten } from '../image/fill.mjs';
 import { headOf, MOST, megabytesOf, newer, parse } from '../image/head.mjs';
 import { heldBy, itemsOf, joinSays, putItem, sayOf, sayOne } from '../image/items.mjs';
+import { panelLacks } from '../image/panel.mjs';
 import { serveOn } from '../image/serve.mjs';
 import { IMAGE_ASKS, createAsks } from '../oa/asks.mjs';
 import { imageKit } from '../proposal/kits/image.mjs';
@@ -156,6 +157,9 @@ export function imageFormatOn(desk, { made } = {}) {
       if (before === null) return `${path}：面板不能新加一层。先用 write 加好，再给面板调`;
       return isDeepStrictEqual([before.px, before.of], [after.px, after.of]) ? undefined : `${path}：面板换不了图`;
     },
+
+    /** 面板写明要动的层得在。 */
+    panelProblem: (panel, documents) => panelLacks(panel, documents.keys()),
 
     // ---- 版本 ----
     annotate(path, before, after) {

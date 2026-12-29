@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：DbCapability 加可选的 unsent（没确认的改动，宿主留底用）；DbChangeEvent 和 TextEditorPort.apply 加可选的 missed（没连上时错过、现在补来的）。HistoryCapability 加可选的 scope、setScope（版本面板列本会话还是全部的版本）、versionsAfter（某版本之后全部范围的版本）；HistoryRestoreResult 加可选的 skippedLocked；CommentsCapability 加可选的 handout（一次交出多条批注）、restorePoints（助手开始处理每条批注之前的版本）、placedAt（清单里的位置照的是文件第几版）；新增 proposals（助手的可调方案）、text（一份文字的同步）、page（一份网页，在隔离框里跑）；批注线程和新建批注加可选的 wants（人想要一块能自己调的面板）。新增 recipients（发给哪个会话）。能力表多一项 words（含落版时挪锚的那一步 step）、一项 focus（人看着哪、助手指着哪）。ProposalsCapability 加可选的 drawn、cleared（效果画上了、收起了）；新增 params（参数文件的值）、live（运行中的画面）、layers（一张图的图层）、faces（别的文件是什么样子）。写批注、回复、发给助手可带 operation（这一句的编号）。批注线程和新建批注加可选的 places（一句话说着几处时，第二处到最后一处）。TextBinding.edited 和 DbCapability.typed（可选）带上人换了哪几处字。askRedo 没听到回音时带着 noEcho 失败。focus 加可选的 drew（指着的那一处画上了没有）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Capability contracts of the Open Artifacts page runtime.
  *
@@ -1247,6 +1247,11 @@ export interface FocusCapability {
   onChange(listener: () => void): () => void;
   /** The person put the pointing `id` away; it goes in every page. */
   clear(id: string): void;
+  /** What is drawn on screen now: the pointing `id`, or `null` when it is taken off. Only the editor knows, and the host takes nothing else for
+   *  "the person saw it". A place that cannot be found counts as drawn (there is no more to draw); one still being looked for does not,
+   *  nor one on screen for only a moment.
+   *  Said by `createPointed` (editor-kit's `focus`), not by each editor. */
+  drew?(id: string | null): void;
 }
 
 /** Coda Artifacts: how the page of an HTML artifact stands (`docs/module-api.md`, section 9). */

@@ -329,11 +329,10 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
         if (closed) throw closing();
         if (signal?.aborted) throw stopped();
         const ready = await spec.ready?.();
-        if (ready) return ready;
         if (closed) throw closing();
         if (signal?.aborted) throw stopped();
         if (slot !== undefined && newest.get(slot) !== mine) throw replaced();
-        fit(spec.blame);
+        // 同一格里排着的旧的先请走，再说这一份是现成就有、不再试了，还是要排：不然旧的照样做完、照样交回去。
         let job = [now, ...waiting].find((other) => other && !other.unwanted && other.key === spec.key);
         if (slot !== undefined) {
           for (const old of [...waiting]) {
@@ -343,6 +342,8 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
             }
           }
         }
+        if (ready) return ready;
+        fit(spec.blame);
         return await new Promise((resolve, reject) => {
           const one = { slot, last, turn, resolve, reject };
           if (job) job.waiters.push(one);

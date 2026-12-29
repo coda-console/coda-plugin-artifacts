@@ -195,9 +195,10 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
           const { mtimeMs: mtime, size } = await stat(join(meta.checkout, meta.path));
           const [{ title }] = await home.named(meta.checkout, [{ path: meta.path, mtime, size }]);
           return { id: one, path: nameOf(meta), title };
-        } catch (error) {
-          // 不在了的不说，页面照名字列；一时读不出的只说编号：不说的，页面当它现在开不到。
-          return ['not_found', 'outside_workspace', 'ENOENT', 'ENOTDIR'].includes(error.code) ? null : { id: one };
+        } catch {
+          // 说了的，页面就当会话现在照这个名字打得开它，搜索、「最近」里不再列这个名字。一时读不出的也说不清是不是，不说：
+          // 同一份多列一遍没关系，不能把当前目录里真打得开的同名那份藏掉。它自己照样列在开着的几份里。
+          return null;
         }
       }));
       const recent = await recentFiles(state, checkout, { except: [id, ...ids] });

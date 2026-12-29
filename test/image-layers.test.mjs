@@ -640,6 +640,34 @@ test('假模块：加字、挪、藏、换先后、撤销重做，写进文件�
   assert.equal(at('text-1').name, '周末', '写回以后还是一层一层的');
 });
 
+/** 两层先后一样：挪走 `m`，别的画面在原处加了 `n`，再把那一下挪撤销。模块那边走一遍，页面照事件跟上。 */
+async function tied(t) {
+  const it = await world(t, { 'a.png': picture(300, 200) });
+  const { id, layers, again } = await it.open('a.png');
+  const text = (layer, more) => ({ do: 'add', layer, data: { kind: 'text', name: layer, at: [150, 100], text: words }, ...more });
+  for (const action of [text('a'), text('z'), text('m', { after: 'a' }), { do: 'order', layer: 'm', after: 'z' }]) assert.ok(await layers.act(action));
+  const src = layers.docs().get('canvas').src;
+  await it.ask(`files/files/${id}/act`, { session: 's1', origin: 'p-other', writeId: 'p-other-1', stack: 's-other', src, ...text('n', { after: 'a' }) });
+  await again();
+  assert.ok(await layers.act({ do: 'undo' }));
+  const order = () => doc.layersOf(layers.docs()).map((one) => one.id);
+  assert.equal(layers.docs().get('layers/m').place.ord, layers.docs().get('layers/n').place.ord);
+  assert.deepEqual(order(), ['photo', 'a', 'm', 'n', 'z']);
+  return { layers, again, order, text };
+}
+for (const [what, action, want] of [
+  ['加在那一层上面', (text) => text('new', { after: 'm' }), ['photo', 'a', 'm', 'new', 'n', 'z']],
+  ['换到那一层上面', () => ({ do: 'order', layer: 'z', after: 'm' }), ['photo', 'a', 'm', 'z', 'n']],
+]) test(`先后一样时，${what}：页面先画的次序和模块算完的一样，不跳`, async (t) => {
+  const { layers, again, order, text } = await tied(t);
+  const made = layers.act(action(text));
+  const [drawn, first] = [order(), layers.docs()];
+  assert.ok(await made);
+  await again();
+  assert.deepEqual([drawn, order()], [want, want]);
+  assert.deepEqual(new Map([...layers.docs()].sort()), new Map([...first].sort()), '每一层都和模块写下的一模一样');
+});
+
 test('假模块：切块、缩小图、只能看、另存、图在外面换过', async (t) => {
   const it = await world(t, { 'a.png': picture(1100, 300), 'b.heic': picture(40, 30, { kind: 'heic' }) });
   const { id, layers, again } = await it.open('a.png');

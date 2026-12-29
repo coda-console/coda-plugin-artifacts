@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。去掉选中视频按键播放。Esc 最后收掉助手指着的。大链接卡回车先问卡片自己接不接。多选时 Tab 只挪焦点，回车加减，⌘A 全加，会改白板的键先不管用。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时只留挪画面的键和 Esc。去掉选中视频按键播放。Esc 最后收掉助手指着的。大链接卡回车先问卡片自己接不接。多选时 Tab 只挪焦点，回车加减，⌘A 全加，会改白板的键先不管用。Esc 的那几层批注标记也能叫（escapeOnBoard）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board keyboard shortcuts. {@link installKeyboard} listens on the window
  * and maps keys to the shared commands:
@@ -515,6 +515,9 @@ function escapeStep(): boolean {
   }
   return dismissPointed();
 }
+
+/** Escape heard where the window does not (the comment pins' layer): what it does on the board. `true` when used. */
+export const escapeOnBoard = (): boolean => leaveLayer() || escapeStep();
 
 /** Presses the button the stickers are under: its own, or the one it was folded into. */
 function openStickers(): void {

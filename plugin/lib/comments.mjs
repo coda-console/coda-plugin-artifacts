@@ -19,7 +19,7 @@ import { setImmediate as breathe, setTimeout as sleep } from 'node:timers/promis
 import { isDeepStrictEqual } from 'node:util';
 import { askLines, askedOf, onlyLooks } from './asks.mjs';
 import { blobStore } from './blobs.mjs';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { MAX_LOOK } from './html/look.mjs';
 import { fileDir, nameOf, reaches, readMeta, rootsOf, sha256, writeAtomic } from './files.mjs';
 import { editHintOf, formatFor, formatOf } from './formats/index.mjs';
@@ -545,7 +545,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     try {
       return itemFacts(await readHistory(state, id));
     } catch (error) {
-      throw new BufferError('log_failed', `版本记录读不了，条目的开始和版本点读不出来：${error.message}`);
+      throw new BufferError('log_failed', `版本记录读不了，条目的开始和版本点读不出来：${reasonOf(error, '版本记录读不了')}`);
     }
   };
 
@@ -1464,7 +1464,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         return { out, part, booked: { ...booked, items: booked.items.filter((item) => !elsewhere(parseItem(item).thread)), skipped: booked.skipped.filter((one) => !elsewhere(one.thread)) } };
       } catch (error) {
         out.failed = (steps += 1);
-        return { out, part, unrecorded: error instanceof BufferError ? error : new BufferError('internal', `批注已送达，但送达状态没能保存：${error.message}`) };
+        return { out, part, unrecorded: error instanceof BufferError ? error : new BufferError('internal', `批注已送达，但送达状态没能保存：${reasonOf(error, '送达状态没能保存')}`) };
       } finally {
         if (first) await logLines(id, entry, out.plan.map((one) => one.thread));
         out.over?.();
@@ -1907,7 +1907,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       try {
         ledger = await settled(id);
       } catch (error) {
-        throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${error.message}`);
+        throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${reasonOf(error, '批注记录读不了')}`);
       }
       const threadIds = ledger.threads.map((one) => one.id);
       try {
@@ -1951,7 +1951,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         try {
           ledger = await load(id);
         } catch (error) {
-          if (item !== undefined) throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${error.message}`);
+          if (item !== undefined) throw new BufferError('unavailable', `批注记录（comments.json）读不了，没法确认条目 ${item}，什么都没写：${reasonOf(error, '批注记录读不了')}`);
         }
         let target = null;
         if (ledger) {

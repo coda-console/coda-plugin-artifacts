@@ -33,13 +33,17 @@ test('问模块一次；能用记通过', async () => {
   assert.deepEqual(got, { id: 'imaging', label: '算图能不能用', status: 'pass', detail: '能用（共 3 毫秒）' });
 });
 
-test('不能用、问不到，只记一笔，不算不通过', async () => {
-  const cannot = await withFetch(async () => Response.json({ ok: false, detail: '不能用：库没装上（jpeg-js）' }), imagingCheck);
-  assert.equal(cannot.got.status, 'info');
-  assert.equal(cannot.got.detail, '不能用：库没装上（jpeg-js）。现在还没有功能用到它，别的照常');
-  const lost = await withFetch(async () => { throw new TypeError('Load failed'); }, imagingCheck);
-  assert.equal(lost.got.status, 'info');
-  assert.match(lost.got.detail, /^没问到模块：连不上插件。/);
+test('不能用算不通过：图片打不开、也改不了', async () => {
+  const { got } = await withFetch(async () => Response.json({ ok: false, detail: '不能用：库没装上（jpeg-js）' }), imagingCheck);
+  assert.equal(got.status, 'fail');
+  assert.equal(got.detail, '不能用：库没装上（jpeg-js）。图片打不开、也改不了，别的照常');
+});
+
+test('没问到模块只记一笔，不说图片打不开', async () => {
+  const { got } = await withFetch(async () => { throw new TypeError('Load failed'); }, imagingCheck);
+  assert.equal(got.status, 'info');
+  assert.match(got.detail, /^没问到模块：连不上插件$/);
+  assert.doesNotMatch(got.detail, /图片/);
 });
 
 const trace = { ...globalThis.__codaArtifacts, format: null };

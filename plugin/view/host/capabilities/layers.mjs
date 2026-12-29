@@ -31,18 +31,21 @@ const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** 动手那一刻就看得出变成什么样的：路径 → 新的文档（null 是没了）；说不准的回答 null。`docs` 是现在画着的那一份。 */
-export function ahead(action, docs, { between, layersOf }) {
+export function ahead(action, docs, { placesOver }) {
   const path = LAYER + action.layer;
   const layer = docs.get(path);
+  /** 放到哪一层的紧上面，和模块同一个算法；让开的几层一起换。 */
+  const over = (data) => {
+    const places = placesOver(docs, action.layer, action.after);
+    return places && Object.fromEntries([...places].map(([one, place]) => [one, { ...(one === path ? data : docs.get(one)), place }]));
+  };
   if (action.do === 'add') {
-    const all = layersOf(docs);
-    const at = action.after === undefined ? all.length - 1 : all.findIndex(({ id }) => id === action.after);
     const { fit, ...data } = action.data;
     const photo = docs.get(`${LAYER}photo`);
     // 人圈的一块圈的是原图，和模块填的一样。
     if (data.area && photo) data.area = { ...data.area, about: [{ layer: 'photo', was: [1, 0, 0, 1, 0, 0], saw: { px: photo.px } }] };
     // 放进哪个框要照原图的比例算，由模块定；位置没有的先不画。
-    return fit ? null : { [path]: { ...data, by: 'person', place: { in: null, ord: between(all[at].place.ord, all[at + 1]?.place.ord ?? null) } } };
+    return fit ? null : over({ ...data, by: 'person' });
   }
   if (!layer) return null;
   if (action.do === 'move') return { [path]: { ...layer, at: action.to } };
@@ -51,11 +54,7 @@ export function ahead(action, docs, { between, layersOf }) {
     const { hidden, ...rest } = layer;
     return { [path]: action.hidden ? { ...rest, hidden: true } : rest };
   }
-  if (action.do === 'order') {
-    const all = layersOf(docs).filter(({ id }) => id !== action.layer);
-    const at = all.findIndex(({ id }) => id === action.after);
-    return at < 0 ? null : { [path]: { ...layer, place: { in: null, ord: between(all[at].place.ord, all[at + 1]?.place.ord ?? null) } } };
-  }
+  if (action.do === 'order') return over(layer);
   if (action.do === 'set') {
     const next = structuredClone(layer);
     for (const [item, value] of Object.entries(action.set)) {

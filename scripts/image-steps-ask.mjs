@@ -1,6 +1,38 @@
 // 图片测试台里「请助手做」那几步（harness-image.mjs 跑，名字都以 ask- 开头）：真的模块，助手那一头照工具接口自己调。
-// 点的词只用「明暗」「颜色」两行：这两行不会从词表里拿掉。
+// 点的词只用「明暗」「颜色」两行：这两行不会从词表里拿掉。每个词都点一遍的是 ask-words- 那五步，照下面这张表对。
 import assert from 'node:assert/strict';
+
+/**
+ * 词表定下来时的样子，照设计抄的，不从产品代码里取：两边对不上，这里就红。
+ * 每一行：编号、行名、悬停的专业叫法，再是一个个词 [编号, 写着什么, 填进那句话的]。
+ */
+const PICK = '给几个我挑';
+const LIGHT = ['light', '明暗', '曝光、高光、阴影、对比'], COLOR = ['color', '颜色', '白平衡、饱和度、色调'], FOCUS = ['focus', '突出', '视觉重心、主次、暗角'], PLACE = ['位置', '对齐、留白、避让'];
+const CLEAR = ['clear', '更通透', '画面更通透'], WARM = ['warm', '偏暖', '颜色偏暖'], COOL = ['cool', '偏冷', '颜色偏冷'], COLORS = ['pick', PICK, '颜色给几个我挑'];
+const WHOLE = [
+  [...LIGHT, [['lift', '救回暗处', '把暗的地方救回来'], ['hold', '压住过亮', '把太亮的地方压住'], CLEAR]],
+  [...COLOR, [WARM, COOL, ['vivid', '更鲜', '颜色更鲜'], ['mono', '黑白', '变成黑白'], COLORS]],
+  [...FOCUS, [['star', '托出主角', '把主角托出来'], ['corners', '四角压暗', '四角压暗']]],
+  ['title', '字', '标题、文案、排版', [['line', '配一行标题', '配一行标题'], ['pick', PICK, '标题给几个我挑']]],
+];
+const WORDS = {
+  whole: WHOLE,
+  photo: WHOLE,
+  text: [
+    ['words', '字句', '文案', [['short', '短一点', '字句短一点'], ['lively', '活泼一点', '字句活泼一点'], ['pick', PICK, '字句给几个我挑']]],
+    ['look', '样子', '字号、粗细、颜色、光晕', [['bold', '更显眼', '字更显眼'], ['calm', '更安静', '字更安静'], ['suit', '和画面更配', '字和画面更配'], ['pick', PICK, '字的样子给几个我挑']]],
+    ['spot', ...PLACE, [['dodge', '躲开主角', '躲开主角'], ['align', '和别的字对齐', '和别的字对齐']]],
+  ],
+  picture: [
+    ['place', ...PLACE, [['aside', '挪到不挡的地方', '挪到不挡的地方'], ['corner', '放角上', '放到角上']]],
+    ['blend', '融进去', '匹配颜色、投影', [['match', '光色跟上底图', '光色跟上底图'], ['shadow', '加点影子', '加点影子']]],
+  ],
+  area: [
+    [...LIGHT, [['up', '提亮', '这一块提亮'], ['down', '压暗', '这一块压暗'], CLEAR]],
+    [...COLOR, [WARM, COOL, ['fade', '褪成黑白', '褪成黑白'], COLORS]],
+    [...FOCUS, [['loud', '更抢眼', '让它更抢眼'], ['quiet', '别抢眼', '让它别抢眼']]],
+  ],
+};
 
 export function askSteps(h) {
   const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape } = h;
@@ -75,7 +107,71 @@ export function askSteps(h) {
   const POINTS = '人是点着词说的。';
   const HEARD = '插件附注（插件照人点的词写的，不是人的原话；对不上时听原话）：';
 
+  /** 选中的五种：叫什么、怎么选上。 */
+  const PICKS = {
+    whole: ['没选中', '整张图', async () => {}],
+    photo: ['照片', '照片', () => tapPaper(u(0.12, 0.6))],
+    text: ['一行字', '标题', async () => tapPaper(await inkOf('title'))],
+    picture: ['一张小图', '角标', () => tapPaper(u(0.12, 0.1))],
+    area: ['圈着一块', '圈的一块', async () => {
+      await bar('area');
+      await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
+      const [[x, y], [r, b]] = [await onPage(u(0.35, 0.2)), await onPage(u(0.7, 0.45))];
+      await stroke(IOS ? Array.from({ length: 9 }, (_, i) => [x + ((r - x) * i) / 8, y + ((b - y) * i) / 8]) : [[x, y], [r, b]]);
+      await until('圈好了', () => run(`${DESK}.hand.get().area !== null`));
+    }],
+  };
+  /** 那一类列出来的每个词各点一遍，再点拿掉；人先打了字的、交出去的、两颗整的各验一回。对不上的攒着，最后一起说。 */
+  const everyWord = (kind) => {
+    const [how, name, choose] = PICKS[kind];
+    const rows = WORDS[kind], words = rows.flatMap(([row, , , all]) => all.map(([id, title, say]) => ({ id: `${row}.${id}`, title, say })));
+    return step(`words-${kind}`, `每个词点一遍（${how}，${words.length} 个）：列得对、填得对、指得对；人先打的字不盖掉；交出去带的是它`, async () => {
+      const wrong = [];
+      const same = (what, got, want) => { if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${what}：是 ${JSON.stringify(got)}，该是 ${JSON.stringify(want)}`); };
+      const { name: file, id } = await layered();
+      await visit(file);
+      await choose();
+      await open();
+      same('卡片写的指着哪', await about(), name);
+      same('列出来的', await each(`${CARD} .ask-row`, '(node) => [node.dataset.row, node.firstChild.textContent, node.firstChild.title, [...node.querySelectorAll(".ask-word")].map((one) => [one.dataset.word, one.textContent])]'),
+        rows.map(([row, title, more, all]) => [row, title, more, all.map(([one, says]) => [`${row}.${one}`, says])]));
+      same('两颗整的', await each(`${CARD} .ask-big button`, '(node) => [node.dataset.do, node.textContent]'), [['see', '帮我看看哪里能更好'], ['dials', '给我几颗旋钮']]);
+      await shot(`每个词-${how}`);
+      const now = () => Promise.all([written(), lit(), about(), each(`${CARD} .ask-dim s`)]);
+      for (const { id: one, title, say } of words) {
+        await word(one);
+        same(`「${title}」点了`, await now(), [`${say}。`, [one], name, []]);
+        await word(one);
+        same(`「${title}」再点`, await now(), ['', [], name, []]);
+      }
+      // 人先打了几个字再点：接在后面。
+      const [{ id: first, title, say }] = words;
+      await intoWords();
+      await until('光标在里面', async () => (await caret()) === '');
+      await type('眼睛别动，');
+      await word(first);
+      same(`先打了字再点「${title}」`, await written(), `眼睛别动，${say}。`);
+      const pointed = await about(), item = await send();
+      await until('交了就收', async () => !(await has(CARD)));
+      const sent = await said(id);
+      same('交出去的', [pointed, sent], [name, { asks: { on: kind, words: [first] }, wants: undefined, text: `眼睛别动，${say}。` }]);
+      const { anchor } = (await threads()).find((one) => one.id === threadOf(item));
+      const [layer, ring] = { whole: [null, false], photo: ['photo', false], area: ['photo', true], text: ['title', false], picture: ['logo', false] }[kind];
+      same('批注记在哪', [anchor?.layer ?? null, Boolean(anchor?.area)], [layer, ring]);
+      for (const [which, text] of [['see', '帮我看看哪里能更好'], ['dials', '给我几颗旋钮']]) {
+        await open();
+        same(`点「${text}」以前`, await about(), name);
+        await given(() => click(`${CARD} [data-do=${which}]`));
+        await until('整颗的交了', async () => !(await has(CARD)));
+        same(`「${text}」交出去的`, await said(id), { asks: { on: kind, words: [which] }, wants: which === 'dials' ? 'panel' : undefined, text });
+      }
+      assert.deepEqual(wrong, [], `${wrong.length} 处对不上\n${wrong.join('\n')}`);
+      return `${words.length} 个词、两颗整的都对`;
+    });
+  };
+
   return [
+    ...Object.keys(PICKS).map(everyWord),
     step('card', '底边那张：点词写进那句话，互相矛盾的换掉，再点拿掉；点画面换选不收，话跟着走，用不上的标灰；关掉再开还在', async () => {
       const { name } = await layered();
       await visit(name);
@@ -182,6 +278,47 @@ export function askSteps(h) {
       if (!IOS) { const [a, b] = [await onPage(u(0.35, 0.2)), await onPage(u(0.7, 0.45))]; assert.ok(apart(at, [...a, b[0] - a[0], b[1] - a[1]]), `让开圈的那块：${at}`); }
       await shot('请助手做-圈一块');
     }),
+    ...(IOS ? [step('raise', 'iPhone 圈一块以后写字：键盘上来，圈的那块还露在卡片上面，不缩小；键盘下去、卡片收了，画面回到原来', async () => {
+      const { name } = await layered();
+      await visit(name);
+      const view = () => run(`${DESK}.camera.get()`);
+      const first = await view(), [from, to] = [u(0.3, 0.6), u(0.75, 0.95)]; // 圈在下半张：不挪的话整块在卡片底下
+      const [a, b] = [await onPage(from), await onPage(to)];
+      await bar('area');
+      await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
+      await stroke(Array.from({ length: 9 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8]));
+      await until('圈好了', () => run(`${DESK}.hand.get().area !== null`));
+      await open();
+      await calm();
+      const was = await view();
+      const shown = (what) => until(`${what}，圈的那块露着`, async () => {
+        const [low, high, card, corner] = [await onPage(from), await onPage(to), await box(CARD), await box('.ca-chrome .cc-tl')];
+        if (low[1] >= corner[1] + corner[3] && high[1] <= card[1] && low[0] >= 0 && high[0] <= width) return true;
+        throw new Error(JSON.stringify([low, high, card, corner]));
+      });
+      await intoWords();
+      await until('光标在里面', async () => (await caret()) === '');
+      await keyboard(true);
+      await shown('键盘上来');
+      await type('亮一点');
+      await calm();
+      await shown('打了字');
+      assert.ok(Math.abs((await view()).zoom - was.zoom) < 1e-3, `放得下就不缩：${(await view()).zoom}，原来 ${was.zoom}`);
+      await shot('请助手做-圈一块-键盘');
+      // 光标离开，整张词表展开，卡片高了一截，键盘还没下去：照样露着。
+      await run(`(${h.ALL}('${CARD} textarea')[0].blur(), null)`);
+      await until('整张词表出来', () => has(`${CARD} .ask-list`));
+      await calm();
+      await shown('词表展开');
+      await shot('请助手做-圈一块-词表展开');
+      await keyboard(false);
+      await until('键盘下去，整张放回卡片上面', async () => { const [now, card, end] = [await view(), await box(CARD), await onPage(u(1, 1))]; return now.fitted && end[1] <= card[1]; });
+      await keyboard(true);
+      await shown('键盘又上来');
+      await run(`(${DESK}.ask.close(), null)`);
+      await until('卡片收了，画面回到原来', async () => { const now = await view(); return now.fitted && Math.abs(now.zoom - first.zoom) < 1e-3 && Math.abs(now.y - first.y) < 1; });
+      await keyboard(false);
+    })] : []),
     step('small', '「说一句」是小号：光标在里面，上面一行四个词；点画面上另一样，说的换成它，话跟着走；底边那颗换成大的', async () => {
       const { name } = await layered();
       await visit(name);
@@ -319,7 +456,7 @@ export function askSteps(h) {
       await strip('回来还在', 'done', '暗处救回来了，整张暖了一点。', 'back');
       await run(`(${DESK}.act({ do: 'hide', layer: 'logo', hidden: true }), null)`);
       await until('人动了别的，收了', async () => (await strips()).length === 0);
-      assert.deepEqual(await pins(), [], '做完了的不留气泡');
+      assert.deepEqual(await pins(), [], '说的是整张，没有哪一处可以画标记');
       await visit(name);
       await sleep(600);
       assert.deepEqual(await strips(), []);

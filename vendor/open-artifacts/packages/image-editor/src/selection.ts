@@ -2,7 +2,7 @@
 /** 贴着选中的那一条：叫什么、那一点底下还有谁、换颜色、删掉、说一句。圈好一块以后是「只调这一块」和「说一句」。 */
 import type { Act, Chrome, Opener, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { Desk } from './desk.ts';
-import { swatches } from './props.tsx';
+import { swatches } from './knobs.ts';
 import { boundsOf, type Bounds, type Point } from './sight.ts';
 
 /** iPhone 上点中字：过了双击那一会儿再出，不然正好冒在手指底下，第二下就点到它上面。毫秒。 */

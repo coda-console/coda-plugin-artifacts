@@ -48,6 +48,8 @@ export interface Remarks {
   putAway(): void;
   /** 那一处写成批注的位置是什么。 */
   placeOf(about: { layer: string; p: Point | null } | { area: Point[] }): object | null;
+  /** 看得见的字各占画布上的哪儿：标记别压着。 */
+  words(): Bounds[];
   /** 位置说的是哪一层。 */
   layerOf(anchor: string): string | null;
   toPaper(layer: string, p: Point): Point | null;
@@ -126,6 +128,9 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
       return { world: { x: Math.min(paper.w * 0.92, Math.max(0, x)), y: Math.min(paper.h * 0.92, Math.max(0, y)) }, state: 'orphaned' };
     }
     if (!seen(layer)) return { world: corner(), state: 'detached' };
+    // 说的是字：挂在那几个字右上角的外面，不压着字。
+    const words = layer.kind === 'text' ? sight.box(desk.docs(), layer.id) : null;
+    if (words) return { world: { x: words[2], y: words[1] }, state: 'ok' };
     const [x, y] = place.p ? doc.apply(mapOf(layer), place.p) : place.area ? cornerOf(place.area.points) : aside(layer);
     return { world: { x, y }, state: 'ok' };
   }
@@ -283,6 +288,7 @@ export function createRemarks({ scope, desk, caps, openPanel, preview, notify }:
       setDraft(null);
       setActive(null);
     },
+    words: () => sight.list(desk.docs()).filter((one) => one.kind === 'text' && seen(one)).map((one) => sight.box(desk.docs(), one.id)).filter((box) => box !== null),
     layerOf: (anchor) => parse(anchor)?.layer ?? null,
     toPaper(id, p) {
       const layer = desk.layer(id);

@@ -31,6 +31,8 @@ export interface FocusHost {
   old(): number | null;
   /** 这会儿圈不出来的缘故：那一版读不出来、图还没画出来。 */
   blank(): string | null;
+  /** 图画出来过没有：没有的时候，指着的那一处圈上了也不算人看见了。 */
+  painted(): boolean;
   /** 效果正画着的那块面板。 */
   trying(): string | null;
   typing(): Bounds | null;
@@ -51,7 +53,7 @@ export function placeIn(stayed: JsonRecord | undefined): Place | null {
   return [x, y, zoom].every(Number.isFinite) ? { x, y, zoom } as Place : null;
 }
 
-export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, trying, typing, stay, onPage }: FocusHost): PageFocus {
+export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, painted, trying, typing, stay, onPage }: FocusHost): PageFocus {
   const { camera, sight, layers } = desk;
   const spotBox = ({ location }: Pick<PointedSpot, 'location'>): Bounds | null => {
     const { layer: id, p, area } = location as { layer?: string; p?: Point; area?: { points?: Point[] } };
@@ -66,14 +68,11 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
     }
     return sight.box(desk.docs(), id);
   };
-  /** 指着的那几层在，可像素还没到，一处都圈不出来。 */
-  const awaited = (): boolean => {
-    const spots = focus.point()?.spots ?? [];
-    return spots.length > 0 && spots.every((spot) => {
-      const layer = desk.layer(String((spot.location as { layer?: unknown }).layer));
-      return layer !== null && layer !== undefined && seen(layer) && spotBox(spot) === null;
-    });
-  };
+  /** 指着的层里有在、看得见，可像素还没到、圈不出来的。没有了的、藏着的画不了更多，不等。 */
+  const awaited = (): boolean => (focus.point()?.spots ?? []).some((spot) => {
+    const found = desk.layer(String((spot.location as { layer?: unknown }).layer));
+    return found !== null && seen(found) && spotBox(spot) === null;
+  });
   const workBox = ({ area, ids, spots }: WorkMark): Bounds | null => {
     const boxes = [
       ...(area ? [[area.x, area.y, area.x + area.w, area.y + area.h] as Bounds] : []),
@@ -105,7 +104,7 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
     const place = area ? placeOf({ area }) : picked ? placeOf({ layer: picked.id, p: picked.p }) : null;
     const now = { seeing: { x, y, w, h, zoom: Math.round(zoom * 100) / 100, ids }, selected: place as JsonRecord | null };
     const was = old();
-    const wrong = blank() ?? (awaited() ? '指着的那一层还没画出来' : null);
+    const wrong = blank();
     if (was !== null) return { at: was, ...now, old: true, ...(wrong ? { blank: wrong } : {}) };
     const title = trying();
     if (title !== null) return { at: null, ...now, trying: title };
@@ -113,7 +112,10 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
   }, stay);
   const paged = (box: Bounds | null): Rect | null => box && onPage(box);
   const surface = { frame: () => content, layer: () => ({ near: layer, edge: layer }), hidden };
-  const pointed = createPointed(focus, { ...surface, box: (spot) => paged(spotBox(spot)), typing: () => paged(typing()), go: (spot) => go(spotBox(spot)) });
+  const pointed = createPointed(focus, {
+    ...surface, box: (spot) => paged(spotBox(spot)), typing: () => paged(typing()), go: (spot) => go(spotBox(spot)),
+    ready: () => painted() && !awaited(), // 图画出来、像素到了，都会叫 moved()
+  });
   const working = createWorking(focus, { ...surface, box: (work) => paged(workBox(work)), go: (work) => go(workBox(work)) });
   const tap = (event: PointerEvent): void => pointed.tap(event.clientX, event.clientY);
   content.addEventListener('click', tap as (event: Event) => void);

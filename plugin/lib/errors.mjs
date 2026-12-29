@@ -48,5 +48,16 @@ export class BufferError extends Error {
   }
 }
 
+const SYSTEM = { EACCES: '没有权限', EPERM: '没有权限', ENOSPC: '磁盘满了', EROFS: '这个位置只能读', ENOENT: '文件不在了' };
+/**
+ * 给人、给助手看的原因：系统的报错（带着英文和本机路径）换成一句中文，原话写进日志，`what` 说明是在做什么；我们自己写的句子照原样。
+ */
+export function reasonOf(error, what) {
+  const code = String(error?.code ?? '');
+  if (error instanceof BufferError || !/^E[A-Z0-9_]+$/.test(code)) return String(error?.message ?? error);
+  console.warn(`${what}：${error.message}`);
+  return Object.hasOwn(SYSTEM, code) ? SYSTEM[code] : `系统报错（${code}）`;
+}
+
 /** 同一操作编号、不同内容：`prior` 是记下的回执。 */
 export const reusedOperation = (prior) => new BufferError('operation_reused', `操作编号 ${prior.operation} 已经用过（版本 ${prior.version}），这次的内容和那次不一样，什么都没写。新的改动换一个编号`);

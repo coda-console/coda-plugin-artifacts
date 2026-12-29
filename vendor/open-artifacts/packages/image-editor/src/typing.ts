@@ -82,9 +82,11 @@ export interface TypingHost {
   changed(): void;
   /** 再来一帧。 */
   again(): void;
+  /** 左上、右上那一排占掉多高。 */
+  top(): number;
 }
 
-export function createTyping({ desk, content, before, stage, pieces, fonts, changed, again }: TypingHost): Typing {
+export function createTyping({ desk, content, before, stage, pieces, fonts, changed, again, top: corners }: TypingHost): Typing {
   const { camera, touch, layers: { code: { doc } } } = desk;
   const ruler = document.createElement('canvas').getContext('2d')!;
   let now: Now | null = null;
@@ -147,7 +149,8 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     const seen = window.visualViewport;
     const low = Math.min(around.height, (seen ? seen.offsetTop + seen.height : window.innerHeight) - around.y) - (touch ? 64 : EDGE); // 手机上贴着键盘还有一排「完成」
     const dx = caret < EDGE ? EDGE - caret : caret > around.width - EDGE ? around.width - EDGE - caret : 0;
-    const dy = bottom > low ? low - bottom : top < EDGE ? Math.min(EDGE - top, low - bottom) : 0;
+    const high = Math.max(EDGE, corners()); // 别钻到左上、右上那两块底下
+    const dy = bottom > low ? low - bottom : top < high ? Math.min(high - top, low - bottom) : 0;
     if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) camera.follow(dx, dy);
   }
 

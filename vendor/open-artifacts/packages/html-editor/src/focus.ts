@@ -74,6 +74,9 @@ export function createFocus({ focus, page, pointing, chosen, old, panels, layer,
   /** 哪几处的锚，和它们跟着文件走到现在的样子。 */
   let anchors: { key: string; first: string[]; now: string[] } = { key: '', first: [], now: [] };
   let places: ReadonlyMap<string, Placed | null> = new Map();
+  /** 第几回问位置：换一处指，框里还没听到新的，这时说来的是上一回那几处的。 */
+  let turn = 0;
+  const idOf = (n: number): string => `${turn}:${n}`;
   /** 照这一份文字，第 `n` 处在哪；画面还停在上一份时，照原来的锚认。认不准的不圈。 */
   const targetOf = ({ text }: { text: string }, n: number): Target | null => {
     for (const anchor of [anchors.now[n], anchors.first[n]]) {
@@ -84,7 +87,7 @@ export function createFocus({ focus, page, pointing, chosen, old, panels, layer,
   };
   const targets = (shown: PageShown): { id: string; at: Target }[] => spots.flatMap((_, n) => {
     const at = targetOf(shown, n);
-    return at ? [{ id: String(n), at }] : [];
+    return at ? [{ id: idOf(n), at }] : [];
   });
   const rings = page.marks('pointed', { draw: (shown) => targets(shown).map((one) => ({ ...one, look: 'ring' as const, tone: 'pointed' })) });
   const placing = page.places('pointed', {
@@ -99,7 +102,7 @@ export function createFocus({ focus, page, pointing, chosen, old, panels, layer,
     frame: () => page.place,
     layer: () => ({ near: layer, edge: layer }),
     box(_spot, n) {
-      const at = places.get(String(n));
+      const at = places.get(idOf(n));
       return at ? { x: at.x, y: at.y, w: at.width, h: at.height, out: at.out } : null;
     },
     paint(next) {
@@ -109,7 +112,8 @@ export function createFocus({ focus, page, pointing, chosen, old, panels, layer,
         const first = next.map(({ location }) => JSON.stringify(location));
         anchors = { key, first, now: first };
       }
-      if (!next) places = new Map();
+      if (next) turn += 1;
+      else places = new Map();
       rings.again();
       placing.again();
     },
@@ -119,6 +123,11 @@ export function createFocus({ focus, page, pointing, chosen, old, panels, layer,
       if (at) void page.reveal(at, covered());
     },
     hidden: () => !page.state().running || page.state().trial === 'on' || old.get().n !== null,
+    ready() {
+      const shown = page.shown();
+      // 收起了效果、画面还没换回来的，也还没有。
+      return typeof shown?.text === 'string' && !shown.trial && targets(shown).every(({ id }) => places.has(id));
+    },
   });
 
   /* ---- 助手正弄着的几处 ---- */
@@ -198,7 +207,10 @@ export function createFocus({ focus, page, pointing, chosen, old, panels, layer,
       }
     }),
     // 当场换了几处的，框没说新的：编号照旧那份数，照新的这份再问一遍。
-    page.on('shown', () => page.attend()),
+    page.on('shown', () => {
+      page.attend();
+      pointed.moved();
+    }),
     page.on('state', () => {
       if (!page.state().running) words = null; // 画面换成了静态的，选着的字没了
       both();

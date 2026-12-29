@@ -91,9 +91,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   const frames = watched({ n: 0 });
   const fonts = createFonts(layers, () => later(false));
-  const typing = createTyping({ desk, content, before: over, stage: picture, pieces, fonts, changed: () => show(), again: () => later(false) });
+  const typing = createTyping({ desk, content, before: over, stage: picture, pieces, fonts, changed: () => show(), again: () => later(false), top: () => room().top });
   const remarks = createRemarks({ scope, desk, caps, openPanel: (id) => tune?.open(id), preview: (n) => versions?.open(n), notify: (message) => void toast.add(message) });
-  const asking = ask = createPictureAsk({ desk, chrome, content, remarks, typing: typing.on });
+  const asking = ask = createPictureAsk({ desk, chrome, content, remarks, typing: typing.on, top: () => room().top });
   const strips = createStrips(asking, { panel: remarks.panelOf, taken: remarks.taken, openPanel: (id) => tune?.open(id), back: remarks.back });
   const LEVEL = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
   let versions: Versions | null = null;
@@ -223,7 +223,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   if (caps.focus) focus = connectFocus({
     desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf, toPaper: remarks.toPaper,
-    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() ? null : '图还没画出来'), trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
+    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() ? null : '图还没画出来'), painted: picture.painted, trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
     stay() {
       if (size === '' || !(versions?.drawn() ?? true)) return null;
       const n = versions?.n() ?? null;
@@ -271,7 +271,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       covered = now;
       later(true);
     }),
-    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, chrome, ask: asking, strips, rectOf, avoid, pins, trying: () => tune?.panels.trying() != null, room })),
+    mountOver(marks, createElement(RemarksView, { remarks, desk, frames, chrome, ask: asking, strips, rectOf, avoid, pins, trying: () => tune?.panels.trying() != null, typing: typing.hidden, room })),
     layers.onChange(({ agent }) => {
       if (agent) flash(agent.filter((path) => path.startsWith('layers/')).map((path) => path.slice(7)));
     }),

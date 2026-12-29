@@ -353,6 +353,19 @@ test('恢复出来的那一版写着回到哪一版；那一版可能已经不�
   viewer.stop();
 });
 
+test('编辑器给第一版起了名字（图片的「原图」）：只换第一版的，后来别处换的照旧；没起名字的照旧', async () => {
+  for (const [origin, words] of [['原图', ['别处', '你', '原图']], [undefined, ['别处', '你', '别处']]]) {
+    const w = world({ first: 'external', origin });
+    w.commit('owner', { a: '1' });
+    w.commit('external', { a: '2' });
+    await w.open();
+    assert.deepEqual(w.state().versions.map(({ who }) => who), words);
+    await w.did(() => w.viewer.show(1));
+    assert.equal(w.state().viewing.who, words[2]);
+  }
+  assert.match(versionTitle({ n: 1, at: '2026-12-24T01:00:00.000Z', who: '原图' }), / 原图$/, '不写成「原图改的」');
+});
+
 test('话：几点、谁', () => {
   const today = new Date(2026, 11, 24, 12);
   const at = (...when) => new Date(...when).toISOString();

@@ -57,7 +57,7 @@
 | `ids(种类…)` `spots(层)` | 有哪些层，从下到上；圈着这层的调色 |
 | `box(层)` `bounds(几层)` | 占的框 `{ x, y, w, h }` |
 | `adjust(层, { light, contrast, warm, saturation, feather })` | 拨调色层，超范围的夹进来；别的种类用它自己的几项 |
-| `recolor(层, 颜色, { glow })` `fade(层, 0～1)` `show(层, 真假)` | 字色、透明度、藏起来 |
+| `recolor(层, 颜色, { glow })` `fade(层, 0～1)` `show(层, 真假)` | 字色、不透明度、藏起来 |
 | `moveBy(几层, dx, dy)` | 一起挪 |
 | `align(几层, 边, { to, margin, together })` | 边：`left` `hcenter` `right` `top` `vcenter` `bottom`；`to`：`'canvas'` 或另一层；`together: true` 当一整块 |
 | `spread(几层, { axis, gap })` | 隔开 |
@@ -136,6 +136,6 @@ function (artifact, kit) {
    ```
 
    它把每颗的两端、中间、预设都试一遍。「要改的地方」必须改完；「注意」看情况。看某一组改了什么，加 `--inputs '{"warm":30}'`。图变成什么样脚本看不到：两头会不会过头拿不准，就把范围收窄。
-4. 交：`artifact_propose`，`proposalFile`、`computeFile`、`startFile` 填这三个文件。回一条批注的给 `thread`（条目编号，等于报了「已处理」，不用再 `reply`）；没有批注的给 `at`：要调的那一层的编号。`say` 一句话，调过色的把前后两次量到的数写在里面。交完三个文件可以删。
+4. 交：`artifact_propose`，`proposalFile`、`computeFile`、`startFile` 填这三个文件。回一条批注的给 `thread`（条目编号，等于报了「已处理」，不用再 `reply`）；没有批注的给 `at`：要调的那一层的编号。要动的层不在，交的时候就退回来，说是哪一层。`say` 一句话，调过色的把前后两次量到的数写在里面。交完三个文件可以删。
 
 交了以后：同一件事接着在同一个 `thread` 上给，新的换掉旧的。人采纳了，你下次读写的回答里带 `adoptNotice`；算不出来的带 `troubleNotice`，照报错改好再交一次。

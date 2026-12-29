@@ -10,7 +10,7 @@
 // 里面是人在网页里填的，是明文；不进版本记录，不进诊断。
 import { copyFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { fileDir, readMeta, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { MAX_ITEMS, MAX_STATE, changesBetween, sizeOf, withChanges } from './html/kept.mjs';
@@ -40,7 +40,7 @@ export async function readKept(dir) {
     text = await readFile(join(dir, KEPT_FILE), 'utf8');
   } catch (error) {
     if (error.code === 'ENOENT') return { ...blank(), there: false };
-    throw new BufferError('unavailable', `网页记住的东西一时读不出：${error.message}`);
+    throw new BufferError('unavailable', `网页记住的东西一时读不出：${reasonOf(error, '网页记住的东西读不出')}`);
   }
   try {
     const { v, cleared, items, state = null, outs } = JSON.parse(text);

@@ -8,7 +8,7 @@ import test from 'node:test';
 import { promisify } from 'node:util';
 import { Worker } from 'node:worker_threads';
 import { gunzipSync } from 'node:zlib';
-import { carried, turnOf } from '../plugin/lib/image/exif.mjs';
+import { carried, dated, timed, turnOf } from '../plugin/lib/image/exif.mjs';
 import { open, save, shotOf } from '../plugin/lib/image/file.mjs';
 import { headOf } from '../plugin/lib/image/head.mjs';
 import { shotIn } from '../plugin/lib/image/heic.mjs';
@@ -257,6 +257,66 @@ test('手机和眼镜拍的真文件（只留盒子）：话说得对，拍摄�
   assert.deepEqual([all['10f'], all['110'], all['9003'], all['112'], all.a002, all.a003], ['Apple', 'iPhone 8 Plus', '2018:07:31 14:52:07', 1, 3024, 4032]);
 });
 
+/** 立体照片那份，主图的说明（XMP）、拍摄信息换成别的，长短不变。 */
+function stereo({ xmp, shot } = {}) {
+  const bytes = real('stereo.heic.gz'), at = bytes.indexOf('<x:xmpmeta'), end = bytes.indexOf('</x:xmpmeta>') + 12, from = bytes.indexOf('Exif\0\0MM') + 6;
+  if (xmp !== undefined) bytes.fill(' ', at, end).write(xmp, at);
+  if (shot) shot.copy(bytes.fill(0, from, from + 596), from);
+  return bytes;
+}
+const SIZED = { w: 2560, h: 2560 }, BOTH = '（里面还有立体照片的另一张和拍摄时间，带不过去）', EYE = '（里面还有立体照片的另一张，带不过去）';
+test('拍摄时间只写在说明（XMP）里的 HEIC：另存补进拍摄信息，别的不动；写法认不准的不补，打开时就说', () => {
+  const raw = stereo(), block = shotIn(raw), now = shotOf(raw, SIZED), was = carried(block, SIZED);
+  assert.deepEqual([said(block)['9003'], said(block)['110']], [undefined, 'Apple Vision Pro']);
+  assert.deepEqual(said(now), { ...said(was), 9003: '2024:04:22 14:38:09', 9011: '+02:00' });
+  const moved = [...was].flatMap((byte, i) => (byte === now[i] ? [] : [i]));
+  assert.ok(moved.length > 0 && moved.at(-1) - moved[0] < 4, '原来的只有指过去的那一下变了');
+  const at = (was.length + 1) & ~1, ids = Array.from({ length: now.readUInt16BE(at) }, (_, i) => now.readUInt16BE(at + 2 + i * 12));
+  assert.deepEqual(ids, [...ids].sort((one, two) => one - two), '照编号排着，有的软件只认排好的');
+  assert.equal(say(raw), PLAIN + EYE);
+
+  const tag = (text) => `<xmp:CreateDate>${text}</xmp:CreateDate>`;
+  for (const [xmp, day, zone] of [
+    [tag('2024-04-22T14:38:09Z'), '2024:04:22 14:38:09', '+00:00'],
+    [tag(' 2024-02-29T00:00:00.5-07:30\n'), '2024:02:29 00:00:00', '-07:30'],
+    [tag('2024-04-22T14:38:09'), '2024:04:22 14:38:09', undefined],
+    [`<a xmp:CreateDate="2024-04-22T14:38:09" exif:DateTimeOriginal = '2023-01-02T03:04:05+08:00'/>`, '2023:01:02 03:04:05', '+08:00'], // 拍的时间算数，不是做成文件的时间
+    [`${tag('2024-04-22T14:38:09')}<photoshop:DateCreated>2023-01-02</photoshop:DateCreated>`, '2024:04:22 14:38:09', undefined],
+  ]) {
+    const all = said(shotOf(stereo({ xmp }), SIZED));
+    assert.deepEqual([all['9003'], all['9011'], all['110'], say(stereo({ xmp }))], [day, zone, 'Apple Vision Pro', PLAIN + EYE], xmp);
+  }
+  for (const text of ['2023-02-29T14:38:09', '2024-04-22T24:38:09', '2024-04-22', '2024-04-22T14:38', '22/04/2024 14:38:09', '2024-04-22T14:38:09GMT+2', '2024-04-22T14:38:09+99:00']) {
+    const bytes = stereo({ xmp: tag(text) });
+    assert.deepEqual([said(shotOf(bytes, SIZED)), say(bytes)], [said(was), PLAIN + BOTH], text);
+  }
+  for (const xmp of ['', tag(''), '<x/>']) assert.deepEqual([said(shotOf(stereo({ xmp }), SIZED)), say(stereo({ xmp }))], [said(was), PLAIN + EYE]);
+});
+test('补拍摄时间：拍摄信息自己有时间的一个字节不动；没有那张目录、整段没有的也补得上', () => {
+  for (const little of [true, false]) {
+    for (const exif of [FULL.exif, [[0x9004, 2, '2018:07:31 14:52:07']]]) {
+      const shot = shotWith({ ...FULL, exif, little });
+      for (const xmp of [undefined, '<xmp:CreateDate>乱的</xmp:CreateDate>']) assert.deepEqual([shotOf(stereo({ shot, xmp }), SIZED).subarray(0, shot.length), say(stereo({ shot, xmp }))], [carried(shot, SIZED), PLAIN + EYE]);
+    }
+    const bare = shotWith({ first: FULL.first, gps: FULL.gps, little }), all = said(shotOf(stereo({ shot: bare }), SIZED));
+    assert.deepEqual(all, { ...said(carried(bare, SIZED)), 9003: '2024:04:22 14:38:09', 9011: '+02:00' });
+  }
+  assert.deepEqual(said(shotOf(stereo({ shot: Buffer.from('读不出') }), SIZED)), { 9003: '2024:04:22 14:38:09', 9011: '+02:00', more: false });
+  // 随便改坏的：带得过去的就补得上，方向还是正的。
+  const r = random(31), base = [true, false].map((little) => shotWith({ ...FULL, exif: FULL.exif.filter(([id]) => id !== 0x9003), little }));
+  let added = 0;
+  for (let i = 0; i < RANDOM; i++) {
+    const block = Buffer.from(r.pick(base));
+    for (let k = r.int(4); k > 0; k--) block[r.int(r.pick([12, 90, block.length]))] = r.int(256);
+    const it = carried(block, SIZED);
+    if (!it || dated(it)) continue;
+    const now = timed(it, [[0x9003, '2024:04:22 14:38:09'], [0x9011, '+02:00']]);
+    assert.ok(dated(now) && turnOf(now) === 1);
+    added++;
+  }
+  assert.ok(added > RANDOM / 4);
+});
+
 const SHELF = [...REAL.map(([name]) => {
   const bytes = real(name).subarray(0, 60_000), at = bytes.indexOf('mdat') - 4; // 后面全是 0，切短了好跑
   bytes.writeUInt32BE(bytes.length - at, at);
@@ -280,7 +340,7 @@ function boxRound(head, shot) {
 }
 test('盒子随便改坏：头只会抛 bad_file，拍摄信息不抛；只坏了别的件，主图照样看得了', async () => {
   boxRound(headOf, shotOf);
-  const file = await another('file.mjs', [['    return block ? carried(block, size) : null;\n  } catch {\n    return null;', '    return block ? carried(block, size) : null;\n  } catch (error) {\n    throw error;']]);
+  const file = await another('file.mjs', [['size), when) : now;\n  } catch {\n    return null;', 'size), when) : now;\n  } catch (error) {\n    throw error;']]);
   await reddens(async () => boxRound(headOf, file.shotOf), '取不到就抛');
   const head = await another('head.mjs', [['    // 别的几件写坏了：主图照样看', '    throw strange();']]);
   await reddens(async () => boxRound(head.headOf, shotOf), '别的几件写坏了就打不开');
@@ -377,13 +437,14 @@ const HOME = process.env.IMAGE_REAL_DIR ?? '';
 for (const [name, more, want] of [
   ['arrow.heic', '', { 110: 'iPhone 8 Plus', 9003: '2018:07:31 14:52:07', a002: 3024, a003: 4032 }],
   ['pug.heic', '（里面还有 HDR 的增益图和景深图，带不过去）', { a002: 4032, a003: 3024 }],
-  ['spatial.heic', '（里面还有立体照片的另一张，带不过去）', { a002: 2560, a003: 2560 }],
+  ['spatial.heic', '（里面还有立体照片的另一张，带不过去）', { a002: 2560, a003: 2560, 9003: '2024:04:22 14:38:09', 9011: '+02:00' }],
 ]) {
   test(`真文件另存：${name}`, { skip: !MAC || !HOME || !existsSync(join(HOME, name)) ? '没给 IMAGE_REAL_DIR，或那里没有这一份' : false }, async (t) => {
     const bytes = await readFile(join(HOME, name)), { png, message } = await copyOf(t, name, bytes), before = said(shotIn(bytes)), now = shotNow(png);
     assert.equal(message, PLAIN + more);
     for (const [id, value] of Object.entries(want)) assert.equal(now[id], value, id);
     assert.equal(now['112'] ?? 1, 1); // 立体照片那份本来就没写方向
-    for (const id of ['10f', '110', '132', '9003', '829a', 'a434', '1', '2', '3', '4']) assert.equal(now[id], before[id], id);
+    if (before['9003']) assert.equal(now['9003'], before['9003']); // 没写的，照说明（XMP）补
+    for (const id of ['10f', '110', '132', '829a', 'a434', '1', '2', '3', '4']) assert.equal(now[id], before[id], id);
   });
 }
