@@ -24,19 +24,21 @@ export function shelfOf(state, clones) {
   return { ...matter, putFile: (id, path, { cheap = false } = {}) => (cheap && !clones ? Promise.resolve(null) : matter.putFile(id, path)) };
 }
 
-/** `clones`：当磁盘能不能写时复制。不能的，原图先欠着，第一次改之前才留。 */
-export async function pictures({ first = photo('原图'), clones = true, flags, edition, roomFor, lighter, busy } = {}) {
+/**
+ * `clones`：当磁盘能不能写时复制。不能的，原图先欠着，第一次改之前才留。
+ * `path`、`desk`、`formatOf(台子, 哪一版)`：换成别的成品格式（真的图片适配器），不给就是假的那种。
+ */
+export async function pictures({ first = photo('原图'), clones = true, path = PATH, desk = createDesk(), flags, edition, roomFor, lighter, busy, formatOf = (on, which) => derivedFormat(on, { flags, edition: which, roomFor, lighter, busy }) } = {}) {
   const root = await tempDir();
   const state = join(root, 'state');
   const checkout = join(root, 'work');
   await Promise.all([mkdir(state), mkdir(checkout)]);
-  const file = join(checkout, PATH);
+  const file = join(checkout, path);
   await writeFile(file, first);
   const { host } = mockCoda({ state, threads: { s1: workspaceOf(checkout) } });
-  const desk = createDesk();
-  let format = derivedFormat(desk, { flags, edition, roomFor, lighter, busy });
+  let format = formatOf(desk, edition);
   let unregister = registerFormat(format);
-  const id = fileIdOf(await realpath(checkout), PATH);
+  const id = fileIdOf(await realpath(checkout), path);
   let serial = 0;
   const env = {
     state, checkout, file, host, clones, desk, id, log: join(state, 'files', id, 'ops.jsonl'), first,
@@ -45,23 +47,23 @@ export async function pictures({ first = photo('原图'), clones = true, flags, 
     unregister: () => unregister(),
     useEdition(next) {
       unregister();
-      format = derivedFormat(desk, { flags, edition: next, roomFor, lighter, busy });
+      format = formatOf(desk, next);
       unregister = registerFormat(format);
     },
     start(options = {}) {
       env.buffer = createBuffer({ host, state, matter: shelfOf(state, clones), ...OPTIONS, ...options });
       return env.buffer;
     },
-    open: () => env.buffer.open({ session: 's1', path: PATH }),
+    open: () => env.buffer.open({ session: 's1', path }),
     async documents() {
-      return Object.fromEntries((await env.buffer.snapshot(id)).documents.map(({ path, data }) => [path, data]));
+      return Object.fromEntries((await env.buffer.snapshot(id)).documents.map(({ path: at, data }) => [at, data]));
     },
     problem: async () => (await env.buffer.snapshot(id)).problem?.code ?? null,
     write: (writes, options) => env.buffer.write(id, writes, { actor: 'person', session: 's1', ...options }),
     /** 人的一个动作。`tab`：{ stack, origin }。 */
     async act(tab, action, more = {}) {
       const { documents } = await env.buffer.snapshot(id);
-      const src = documents.find(({ path }) => path === 'layers/base')?.data.key;
+      const src = format.baseOf(new Map(documents.map(({ path: at, data }) => [at, data])));
       return env.buffer.act(id, { session: 's1', writeId: `w-${serial += 1}`, src, ...tab, action, ...more });
     },
     steps: (stack) => env.buffer.steps(id, stack),

@@ -25,8 +25,15 @@ export function paint(documents) {
 }
 export const pixelsOf = (bytes) => sha(`pixels of ${bytes}`);
 
-/** 一张出图的台子。`calls`：每次出图开始时的文档；`held`：现在拖着的。 */
-export function createDesk() {
+/** 假格式怎么算出一张图：核对原料，再画。 */
+async function painted(documents, source) {
+  for (const { key } of documents.values()) if (key && sha(await readFile(await source(key))) !== key) throw new Error(`原料坏了：${key}`);
+  const bytes = paint(documents);
+  return { bytes, pixels: pixelsOf(bytes) };
+}
+
+/** 一张出图的台子。`calls`：每次出图开始时的文档；`held`：现在拖着的。`compute`：怎么从文档算出 { bytes, pixels }，不给就照假格式画。 */
+export function createDesk(compute = painted) {
   const desk = {
     calls: [], held: [], mode: null, failing: 0, running: 0, most: 0,
     /** 往后的出图拖着：'start' 一开始就停，'half' 写了一半停。 */
@@ -66,15 +73,14 @@ export function createDesk() {
         desk.failing -= 1;
         throw new Error('算不出来');
       }
-      for (const { key } of documents.values()) if (key && sha(await readFile(await source(key))) !== key) throw new Error(`原料坏了：${key}`);
-      const bytes = paint(documents);
+      const { bytes, pixels } = await compute(documents, source, signal);
       const half = bytes.length >> 1;
       await writeFile(to, bytes.subarray(0, half));
       if (desk.mode === 'half') await pause(signal);
       await appendFile(to, bytes.subarray(half));
       const back = await readFile(to);
       if (!back.equals(bytes)) throw new Error('写出去的和算出来的不一样');
-      return { hash: sha(back), pixels: pixelsOf(back) };
+      return { hash: sha(back), pixels };
     } finally {
       desk.running -= 1;
     }
