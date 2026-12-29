@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。说着几样时不出拖动那一片的把手。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The corner grip of an area drawn to comment about, in screen units: a
  * small dot marks the area's origin (its top-left corner), and the grip on
@@ -13,6 +13,7 @@ import { useCamera } from '../state/camera.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { AREA_MIN_PX, areaCornerPoint, areaFromCorners, oppositeCorner, type AreaCorner } from './area-corners.ts';
+import { wholeIds } from './board-places.ts';
 import { areaCommentDraft, isCommentDraft, useComments } from './comments.ts';
 
 /** The corner the dot marks; the grip sits across from it. */
@@ -70,7 +71,8 @@ function Grip({ box, label, resize }: { box: Box; label: string; resize: (rect: 
 export function AreaGrips() {
   const draft = useComments((state) => state.draft);
   const commentArea = draft && isCommentDraft(draft) && 'w' in draft.at ? draft.at : undefined;
-  if (!commentArea) return null;
+  // 说的是几样（一样描一圈），没有一片可拉的框。
+  if (!commentArea || wholeIds(draft!)) return null;
   return (
     <Grip
       box={commentArea}

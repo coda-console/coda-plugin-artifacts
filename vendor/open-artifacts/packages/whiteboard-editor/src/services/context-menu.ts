@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：从原来的菜单组件里拆出来，只留「在哪里、对着什么」打开；菜单里有什么在 chrome/menus.ts，由界面外框画。看旧版本时不出菜单；右键点在选中的边上也算点中它；长按打开以后，浏览器补来的那一下点击不算。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：从原来的菜单组件里拆出来，只留「在哪里、对着什么」打开；菜单里有什么在 chrome/menus.ts，由界面外框画。看旧版本时不出菜单；右键点在选中的边上也算点中它；长按打开以后，浏览器补来的那一下点击不算。多选时不出菜单。见 vendor/open-artifacts/CHANGES.md。
 /**
  * When the board's context menu opens and what it is about: a right-click,
  * a finger's or stylus's long press, the Menu key and ⇧F10. What it holds
@@ -16,6 +16,7 @@ import { useSelection } from '../state/selection.ts';
 import { useTool } from '../state/tool.ts';
 import { elementIdAt } from '../tools/gesture.ts';
 import { isTouchScreenPen } from '../tools/pen-input.ts';
+import { pickingMany } from '../tools/many.ts';
 import { isTypingTarget } from '../tools/select.ts';
 import { TOUCH_LONG_PRESS_MS, movedPastTouchSlop } from '../tools/touch.ts';
 import { boardElements } from './actions.ts';
@@ -137,14 +138,14 @@ export function listenForMenu(root: HTMLElement): () => void {
     if (!ownsTarget(event.target)) return;
     event.preventDefault();
     // A touch long-press opens it when the finger lifts (touch browsers also send `contextmenu`).
-    if (press !== null || performance.now() - longPressAt < 1000 || lookingBack()) return;
+    if (press !== null || performance.now() - longPressAt < 1000 || lookingBack() || pickingMany()) return;
     openContextMenuAt({ x: event.clientX, y: event.clientY }, event.target);
   };
   const onDown = (event: PointerEvent): void => {
     cancel();
     // A stylus on a touch screen holds like a finger, but only on empty board (where the select tool shows the hold ring).
     const pen = isTouchScreenPen(event);
-    if ((event.pointerType !== 'touch' && !pen) || !event.isPrimary || !ownsTarget(event.target) || lookingBack()) return;
+    if ((event.pointerType !== 'touch' && !pen) || !event.isPrimary || !ownsTarget(event.target) || lookingBack() || pickingMany()) return;
     if (useTool.getState().tool !== 'select' || useTool.getState().commentMode) return;
     const current = {
       id: event.pointerId,

@@ -9,7 +9,7 @@ import { SHAPE_KIND_LABELS, themedInkColor, type HexColor, type InkColor, type S
 import type { Act, BarItem, Bottom, Choice, Groups, Opener, Rows } from '@openartifactsai/editor-kit/chrome';
 import { BASIC_SHAPE_KINDS, MORE_SHAPE_KINDS, samePick, toolShortcutKey, type ToolPick } from '../lib/tools.ts';
 import type { Facts, Hands } from './facts.ts';
-import { ERASER, shapeIcon } from './icons.ts';
+import { ERASER, MANY, shapeIcon } from './icons.ts';
 import { inkOptions, keysLabel, rowsOf } from './rows.ts';
 
 const SELECT: ToolPick = { tool: 'select' };
@@ -39,8 +39,9 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
   const { send, draw } = hands;
   const view = (id: 'fit' | 'zoom-in' | 'zoom-out', label: string, keys: string): Act => ({ kind: 'act', id, label, icon: id, goto: id === 'fit', keys, run: () => send({ do: id }) });
   const fit = view('fit', '看全部', facts.letterKeys ? '⇧1' : keysLabel(facts, '0', { mod: true }));
+  const many: Act = { kind: 'act', id: 'many', label: '多选', icon: MANY, goto: true, ...(facts.touch ? {} : { text: true, short: true }), run: () => send({ do: 'many' }) };
   // 手指是捏着缩放，不摆缩小、放大。
-  const views: BarItem[] = facts.touch ? [fit] : [{ ...view('zoom-out', '缩小', keysLabel(facts, '−', { mod: true })), wide: true }, fit, { ...view('zoom-in', '放大', keysLabel(facts, '+', { mod: true })), wide: true }];
+  const views: BarItem[] = facts.touch ? [fit] : [...(facts.many ? [many] : []), { ...view('zoom-out', '缩小', keysLabel(facts, '−', { mod: true })), wide: true }, fit, { ...view('zoom-in', '放大', keysLabel(facts, '+', { mod: true })), wide: true }];
   if (!facts.editable) return { groups: [views], phone: fit };
 
   const { tool } = facts;
@@ -72,7 +73,7 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
   };
   const files: Opener = { kind: 'open', id: 'files', label: '文件', icon: 'file', again: true, rows: () => [[{ kind: 'custom', id: 'file-list', mount: draw.files() }]] };
   const into = (rank: number): Pick<BarItem, 'fold'> => ({ fold: { into: 'shape', rank } });
-  if (facts.touch) return { groups: phoneAdds(facts, hands, { add, pen, image, files, fit }), phone: 'add' };
+  if (facts.touch) return { groups: phoneAdds(facts, hands, { add, pen, image, files, fit, many }), phone: 'add' };
   const groups: Groups = [
     [
       add('note', '便签', 'note', { tool: 'note' }), add('text', '文字', 'text', { tool: 'text' }), shapes, pen, { ...image, ...into(1) }, { ...files, ...into(0) },
@@ -88,7 +89,7 @@ export function bottomTools(facts: Facts, hands: Hands): Bottom {
  * iPhone 的 ＋：最上一排是常用的，带字；形状两排只有图标；贴纸一行横着滑；最下面撤销、重做、看全部。
  * 最上一排六颗、形状一排七个，照那一层最宽 320、每颗至少 44 排的。
  */
-function phoneAdds(facts: Facts, hands: Hands, { add, pen, image, files, fit }: { add(id: string, label: string, icon: Act['icon'], pick: ToolPick): Act; pen: Opener; image: Opener; files: Opener; fit: Act }): Groups {
+function phoneAdds(facts: Facts, hands: Hands, { add, pen, image, files, fit, many }: { many: Act; add(id: string, label: string, icon: Act['icon'], pick: ToolPick): Act; pen: Opener; image: Opener; files: Opener; fit: Act }): Groups {
   const { send } = hands;
   const kinds = [...BASIC_SHAPE_KINDS, ...MORE_SHAPE_KINDS];
   const shapes = kinds.map((kind) => ({ value: kind as string, label: SHAPE_KIND_LABELS[kind], icon: shapeIcon(kind), pick: { tool: 'shape', kind } as ToolPick }));
@@ -105,7 +106,7 @@ function phoneAdds(facts: Facts, hands: Hands, { add, pen, image, files, fit }: 
       { kind: 'open', id: 'shape', label: '形状', icon: 'shape', unroll: true, rows: () => [[row('shapes', 0, 7)], [row('shapes-more', 7, all.length)]] },
       { ...image, rows: () => [[{ kind: 'custom', id: 'stickers', mount: hands.draw.stickers() }]] },
     ],
-    [...historyActs(facts, hands), fit],
+    [...historyActs(facts, hands), fit, many],
   ];
 }
 

@@ -45,6 +45,8 @@ export interface Facts {
   links: readonly LinkFact[];
   /** 有标题的分区，按读的先后。 */
   sections: readonly { id: ElementId; title: string }[];
+  /** 能不能进 `多选`：看旧版本时不能。 */
+  many: boolean;
   undo: boolean;
   redo: boolean;
   editable: boolean;
@@ -75,6 +77,7 @@ export type Do =
   | { do: 'pen-width'; width: number }
   | { do: 'erase'; on: boolean }
   | { do: 'upload' }
+  | { do: 'many' }
   | { do: 'undo' | 'redo' | 'fit' | 'zoom-in' | 'zoom-out' }
   // 颜色、线、文字
   | { do: 'fill'; color: FillColor | null }

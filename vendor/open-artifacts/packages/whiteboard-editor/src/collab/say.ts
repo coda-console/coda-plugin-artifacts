@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：新增文件。“对这些东西说一句”的一个入口，给选中条、右键、批注列表顶上用。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：新增文件。“对这些东西说一句”的一个入口，给选中条、右键、批注列表顶上用。超过 50 样又不是一整片的不开卡片，说一声。见 vendor/open-artifacts/CHANGES.md。
 /**
  * "Say something about these": one way in for one element, several, an area,
  * an empty spot or the whole board. It opens the composer there, or, with
@@ -18,7 +18,9 @@ import { lookingBack } from '../state/looking-back.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
 import { seenBoard } from '../state/shown-board.ts';
-import { areaCommentDraft, elementsCommentDraft, pointCommentDraft, type CommentDraft } from './comment-places.ts';
+import { toast } from '@openartifactsai/ui';
+import { anchorOn, TOO_MANY } from './board-places.ts';
+import { areaCommentDraft, pointCommentDraft, type BoardAnchor } from './comment-places.ts';
 import { boardComments, toggleCommentList, useComments } from './comments.ts';
 
 /** What the words are about. */
@@ -43,18 +45,18 @@ export interface SayMessage {
  * What came of it. `open`: the composer is up (with the words begun there
  * before, if any). `saved`: the comment is written (and handed over when
  * asked; a failed hand-over says so itself and leaves the comment). The rest:
- * nothing happened. `nothing`: none of the elements is there; `unavailable`:
+ * nothing happened. `nothing`: none of the elements is there, or there are too many to name (said on screen); `unavailable`:
  * no comments here now; `failed`: it was not saved (the reason is on screen).
  */
 export type SayOutcome = 'open' | 'saved' | 'nothing' | 'unavailable' | 'failed';
 
-function draftFor(target: Exclude<SayTarget, { kind: 'board' }>): CommentDraft | undefined {
+function draftFor(target: Exclude<SayTarget, { kind: 'board' }>): BoardAnchor | 'full' | undefined {
   const { elements } = seenBoard();
   const measures = shownMeasures();
   const { zoom } = useCamera.getState().camera;
   switch (target.kind) {
     case 'elements':
-      return elementsCommentDraft(target.ids, elements, measures, zoom);
+      return anchorOn(target.ids);
     case 'part':
       return partDraft(target.id, target.part, target.words);
     case 'area':
@@ -69,6 +71,10 @@ export async function sayAbout(target: SayTarget, message?: SayMessage): Promise
   if (!boardComments.canComment() || lookingBack()) return 'unavailable';
   const anchor = target.kind === 'board' ? boardComments.wholeArtifact() : draftFor(target);
   if (!anchor) return 'nothing';
+  if (anchor === 'full') {
+    toast.add({ title: TOO_MANY });
+    return 'nothing';
+  }
   if (message) {
     const saved = await boardComments.create(anchor, message.text, { send: message.send ?? true });
     return saved ? 'saved' : 'failed';
@@ -78,6 +84,8 @@ export async function sayAbout(target: SayTarget, message?: SayMessage): Promise
     toggleCommentList(true);
     boardComments.composeWhole();
   } else {
+    // 正在多选里（⌘K）：几样定了，开始说。
+    boardComments.picks?.done();
     // The box is drawn and takes the focus inside the press that asked for it: an iPhone keeps its keyboard only so.
     flushSync(() => useComments.getState().setDraft(anchor));
     focusComposer();

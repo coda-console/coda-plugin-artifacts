@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：宿主说页面要走了（openartifacts:leaving）就马上交攒着的改动。同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。看方案的效果（按「写进去之后的样子」算出一块白板给画的那一层，不动文档）和采纳后的那一步撤销。不替贴纸补写位置（模块写入时已经挪过去了）。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：宿主说页面要走了（openartifacts:leaving）就马上交攒着的改动。同步状态（含搁置的改动）经 host-sync.ts 交给宿主页面。看方案的效果（按「写进去之后的样子」算出一块白板给画的那一层，不动文档）和采纳后的那一步撤销。不替贴纸补写位置（模块写入时已经挪过去了）。将白板编辑器文案改为中文。别人删了选着的几样，说一声少了几处。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Live sync and undo: binds the board store to the live board document
  * over the session's `db` capability, and records this person's edits as
@@ -69,6 +69,7 @@ import { useHistory } from '../state/history.ts';
 import { redrawVersion, setPreviewComposer, setVersionComposer } from '../state/shown-board.ts';
 import { currentMeasures } from '../state/measures.ts';
 import { useSelection } from '../state/selection.ts';
+import { useMany } from '../tools/many.ts';
 import { isGestureKey } from '../tools/gesture.ts';
 import { askedRecently, useAgent } from './agent.ts';
 import { installUndoHandler, redo, undo } from './commands.ts';
@@ -548,7 +549,11 @@ export function startSync(options: SyncOptions = {}): () => void {
       publish();
       if (change.remote && change.valueChanged) {
         const { board, byId } = useBoard.getState();
-        useSelection.getState().prune((id) => byId.has(id));
+        const { ids, prune } = useSelection.getState();
+        prune((id) => byId.has(id));
+        const lost = ids.length - useSelection.getState().ids.length;
+        // 几样选着、还没说话：少了几样说一声。正写着的那句话由批注那边说。
+        if (ids.length > 1 && lost > 0 && useMany.getState().said === null) toast.add({ title: `有 ${lost} 处已经没了` });
         tellRemoteChange(board, previous);
       }
     }),

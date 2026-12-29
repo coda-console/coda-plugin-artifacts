@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { random } from './support/random.mjs';
-import { PAN_HINT, frame, hint, hintBoxSelect, hintQuietly, listenForMenu, mayEdit, openContextMenu, openContextMenuAt, pageStyle, redo, selectPress, setBoardSnapshot, surfaceRef, toolsPage, undo, useBoard, useCamera, useComments, useSelection, useTool } from './support/tools-page.mjs';
+import { frame, hint, hintMany, hintPan, hintQuietly, listenForMenu, mayEdit, openContextMenu, openContextMenuAt, pageStyle, redo, selectPress, setBoardSnapshot, surfaceRef, toolsPage, undo, useBoard, useCamera, useComments, useSelection, useTool } from './support/tools-page.mjs';
 
 const card = (x, y, more = {}) => ({ type: 'shape', kind: 'rounded', x, y, w: 200, h: 120, color: 'blue', text: '甲', ...more });
 const START = {
@@ -276,9 +276,9 @@ test('底中一闪：能点的那句还在时，缩放的百分比不顶掉它',
   assert.deepEqual(hints.map(({ text }) => text).slice(2), ['别的', '60%']);
 });
 
-test('只能看：底边只剩缩放和看全部，选中了也没有条，左上问得到；从只能看变成能改，跟着说', async (t) => {
+test('只能看：底边剩「多选」、缩放和看全部，选中了也没有条，左上问得到；从只能看变成能改，跟着说', async (t) => {
   const w = await toolsPage(t, START, { canEdit: false });
-  assert.deepEqual(w.chrome.now.bottom.groups.flat().map(({ id }) => id), ['zoom-out', 'fit', 'zoom-in']);
+  assert.deepEqual(w.chrome.now.bottom.groups.flat().map(({ id }) => id), ['many', 'zoom-out', 'fit', 'zoom-in']);
   w.select('a');
   await w.settle();
   assert.equal(w.popIds(), null);
@@ -292,14 +292,15 @@ test('只能看：底边只剩缩放和看全部，选中了也没有条，左�
   assert.ok(w.popIds().includes('delete') && w.bar('note'));
 });
 
-test('拖空白处平移：头两次说一句，以后不说；记在这台机器上', async (t) => {
+test('拖空白处是框选：头两次说一句怎么挪画面，以后不说；iPhone 选中一样也只说两次', async (t) => {
   const kept = new Map();
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value) } });
   t.after(() => delete globalThis.localStorage);
   const w = await toolsPage(t, START);
-  for (let i = 0; i < 4; i += 1) hintBoxSelect();
-  assert.deepEqual(w.chrome.hints.map(({ text }) => text), [PAN_HINT, PAN_HINT]);
-  assert.deepEqual([...kept.values()], ['2']);
+  for (let i = 0; i < 4; i += 1) hintPan();
+  assert.deepEqual(w.chrome.hints.map(({ text }) => text), Array(2).fill('挪画面：两指滑，或按住右键拖'));
+  for (let i = 0; i < 4; i += 1) hintMany();
+  assert.deepEqual(w.chrome.hints.slice(2).map(({ text }) => text), Array(2).fill('想一起选几样，点「＋」里的「多选」'));
 });
 
 test('随机：随手选、改、删、撤销，助手同时在改在删在锁，交出去的条始终和现算的一样，点了只动选中的', async (t) => {

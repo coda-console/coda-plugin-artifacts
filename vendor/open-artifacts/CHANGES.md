@@ -1116,7 +1116,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `chrome/read.ts`、`chrome/act.ts`、`chrome/draws.tsx`、`chrome/hints.ts`、`chrome/panel-of.ts`、`chrome/layer-thumb.tsx`（新增） | 从各处状态拼出快照；每一条命令对着现成的一个动作；要自己画的几块挂进外框；底中一闪的几句（助手加了东西、跳过去了可以回来、缩放到多少）；元素有没有面板由「调整」那一路接；图层的小图。 |
 | `chrome/bottom.ts`、`chrome/facts.ts`、`chrome/rows.ts` | 画笔加细、中、粗三档和一块橡皮（整笔擦）。iPhone 的 ＋：常用五样带字，形状两排只有图标，贴纸一行横着滑。 |
 | `chrome/versions.ts` | 看旧版本的列表和底边那一条用公用的；选中变过的几样时，贴着它的条上是「恢复这一样」。 |
-| `tools/select.ts`、`tools/touch.ts`、`services/pan-hint.ts`（新增） | Mac 拖空白处平移，⇧ 拖框选，头两次平移时说一句；iPhone 照旧。⌘ 拖出来的一片改成「说一句」。长按已经选中的几样里的一样，几样都还选着。 |
+| `tools/select.ts`、`tools/touch.ts` | Mac 拖空白处平移，⇧ 拖框选（2026-12-29 起拖空白处是框选，见那一天的「白板上选几样，再一起说」）；iPhone 照旧。⌘ 拖出来的一片改成「说一句」。长按已经选中的几样里的一样，几样都还选着。 |
 | `state/tool.ts`、`tools/pen.ts`、`tools/eraser.ts` | 记住笔的粗细和是不是在擦；换颜色、换粗细就回到画。 |
 | `services/context-menu.ts`、`services/hint.ts`、`services/text-format.ts`（新增） | 从删掉的组件里拆出来的：右键在哪里、对着什么（点在选中的箭头那条线上也算点中它；长按打开以后，浏览器补来的那一下点击吞掉，不然会按到菜单里正好在手指底下的那一颗）；底中一闪的那一句；正在打的字的粗斜体、列表和链接。 |
 | `services/text-marks.ts`、`services/actions.ts`、`services/version-history.ts`、`services/follow-agent.ts`、`services/viewport.ts` | 整段文字的粗斜体、列表；换类型；去掉旧版本面板的开关；跟随和缩放变了告诉外框。 |
@@ -1962,3 +1962,25 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/{index,react}.ts`、`package.json` | 导出上面几样。 |
 | `runtime/src/capabilities.ts` | `CommentThread`、`CommentCreate` 加可选的 `places`：第二处到最后一处。 |
 | `whiteboard-editor/src/collab/comments.ts`、`chrome/{tools.ts,talk.tsx}` | 不再直接改 `draft`；没写完的话的标记按草稿编号找。 |
+
+## 2026-12-29：白板上选几样，再一起说
+
+鼠标拖空白处改成框选，挪画面用两指滑、按住右键或空格拖。底边多一颗「多选」（iPhone 在 ＋ 里）：点一下加上、再点去掉，拖一个框只加，什么也不挪、不打开。选好了说一句，或者写到一半点「再指一处」接着加减。几样各描一圈，画面上看得出是正在框、正在加减，还是在说着。
+
+路径相对 `packages/whiteboard-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `tools/many.ts`（新增） | 正在加减没有、说着哪几样、框着哪几样、键盘走到哪一样。画布只看这一份，不认识批注。 |
+| `collab/many.ts`（新增） | 上面那一份接到批注的 `picks` 上：点到一组一起加减，至少留一样；换工具、进批注模式、看旧版本就不再加减；白板变了，把没了的去掉。 |
+| `collab/board-places.ts`（新增） | 几样怎么装进一个锚、怎么拆回来。存法没变，旧版读得了。超过 50 样时，这一片里的都选着就说这一片，夹着没选的不开卡片，说一声。没了的那一样还叫得出名字。 |
+| `tools/select.ts` | 鼠标拖空白处、区域里空着的地方是框选：碰到就算，区域要整个框进去，锁着的不算；什么也没框到就是没选，不再退回去选外面那块区域。⇧ 只加不减。手指按住空白再拖，框完就在多选里。 |
+| `tools/old-version.ts` | 看旧版本时鼠标拖是框选，几样能一起恢复；手指、空格照旧挪画面。 |
+| `tools/hover.ts`、`styles.css` | 多选时指针旁边带加号、减号；网页卡、计时器这时不接鼠标。 |
+| `services/select-hints.ts`（新增） | 头两次框选说一句怎么挪画面；iPhone 头两次只选中一样，说一句多选在哪；想从里面拖着挪区域的，说一句拖它的标题。代替 `services/pan-hint.ts`（删除）。 |
+| `services/keyboard.ts`、`services/context-menu.ts` | 多选时：Tab、⇧Tab、Home、End 逐样走，只挪焦点；回车加减；⌘A 全加；方向键挪画面；删除、复制、编组这些先不管用；不出右键和长按的菜单。 |
+| `services/sync.ts` | 别人删了选着的几样，说一声少了几处。 |
+| `selection/SelectionOverlay.tsx`、`selection/selection.css` | 三种样子：框着是虚线框、框到谁当场亮；多选是每样一圈、右上角打勾；说着几样是每样一圈。几样选着时，包住全部的大框退淡。 |
+| `selection/AreaMarquee.tsx`、`selection/area-marquee.ts` | 删除，没有别处用。 |
+| `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。 |
+| `chrome/{act,bottom,facts,icons,read,tools,mount}.ts`、`chrome/talk.tsx` | 「多选」那一颗；框着的时候选中条收着；按着 ⇧ 时选中条让开；多选时底下换成那一条，不能批注的白板上没有「说一句」。 |

@@ -1,9 +1,9 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处是平移，按住 ⇧ 拖才框选；⌘ 框出一片以后是「说一句」；长按已经选中的几样里的一样，几样都还选着。去掉点视频播放后忽略下一击。大链接卡双击先问卡片自己接不接。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处（区域里空着的地方也算）是框选，⇧ 只加不减，⌘ 框出一片以后是「说一句」；多选时点一下加上、去掉，拖一下只加；长按已经选中的几样里的一样，几样都还选着。去掉点视频播放后忽略下一击。大链接卡双击先问卡片自己接不接。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
  * on moving hosts and free arrow ends; ⌥ drags a copy, ⌘ moves freely),
- * pan from empty board, rubber-band select there with Shift (toggles) or ⌘
+ * rubber-band select from empty board (a section's blank inside counts as empty; Shift only adds) or with ⌘
  * (then says something about the area), and double-tap: into a group, into an item's words, into an
  * image's crop, open a link, or new text on empty board. A click on a link
  * opens it (see `services/link-card.ts`).
@@ -49,7 +49,7 @@ import { boardElements, canEditBoard, duplicateIds, editContent, selectedIds } f
 import { blankTapped, cornersAway } from '../services/blank-tap.ts';
 import { cancelPendingLinkOpen, clickBoardLink, openCard } from '../services/link-card.ts';
 import { enterLayerAt, pressWhilePicked } from '../services/drawing-layers.ts';
-import { hintBoxSelect, knowsBoxSelect } from '../services/pan-hint.ts';
+import { hintMany, hintPan, hintSection } from '../services/select-hints.ts';
 import { shownMeasures } from '../state/measures.ts';
 import { MOVED_FIELDS, seenBoard, seenPlaces } from '../state/shown-board.ts';
 import { useSelection } from '../state/selection.ts';
@@ -60,6 +60,7 @@ import { gestureKey, pastThreshold, type Gesture, type PointerSample } from './g
 import { panGesture } from './hand.ts';
 import { containerAtPoint, hitContext, hitElementAt, onSectionBlank, pressTargetAt, previewOnTop, type HitContext } from './hit.ts';
 import { LASSO, isGathering, lassoPick, setGathering } from './lasso.ts';
+import { addMany, manyIds, pickingMany, startMany, toggleMany, useMany } from './many.ts';
 import { PEN_DOUBLE_TAP, isTouchScreenPen, pressKind } from './pen-input.ts';
 import { penPressWhileTyping } from './pen-text.ts';
 import { DOUBLE_TAP, MARQUEE_START_SLOP_PX, createTextAt, placeElement } from './place.ts';
@@ -198,15 +199,20 @@ export function rectBetween(a: Point, b: Point): Rect {
 }
 
 /**
- * The selection a marquee gives: what it touches (grown to whole groups),
- * toggled against `base` with Shift, without locked items unless only
- * locked items are touched.
+ * 一个框选中哪几样：碰到就算（连同一组的），区域要整个框进去；能改的板上锁着的不算。`base` 是原来就选着、要留着的，
+ * 排在前面。什么也没框到就是什么也没有：核心那一份在底下没东西时会退回来选外面那块区域，这里去掉。
  */
-export function marqueePick(context: HitContext, rect: Rect, base: ReadonlySet<ElementId>, toggle: boolean, editable: boolean): ReadonlySet<ElementId> {
+export function marqueePick(context: HitContext, rect: Rect, base: ReadonlySet<ElementId>, editable: boolean): ReadonlySet<ElementId> {
   const candidates = editable ? context.elements.filter((element) => !isElementLocked(element)) : context.elements;
-  const hits = expandSelectionToGroups(context.elements, new Set(marqueeSelection(candidates, rect, context.measures, context.byId, context.zoom)), base);
-  const picked = new Set<ElementId>([...[...base].filter((id) => !hits.has(id) && context.byId.has(id)), ...[...hits].filter((id) => !toggle || !base.has(id))]);
-  return editable ? withoutLockedIdsUnlessAll(context.elements, picked) : picked;
+  const whole = (id: ElementId): boolean => {
+    const element = context.byId.get(id);
+    if (element?.type !== 'container') return true;
+    const box = elementBounds(element, context.measures);
+    return box !== undefined && box.x >= rect.x && box.y >= rect.y && box.x + box.w <= rect.x + rect.w && box.y + box.h <= rect.y + rect.h;
+  };
+  const touched = marqueeSelection(candidates, rect, context.measures, context.byId, context.zoom).filter(whole);
+  const hits = expandSelectionToGroups(context.elements, new Set(touched), base);
+  return new Set([...[...base].filter((id) => context.byId.has(id)), ...(editable ? withoutLockedIdsUnlessAll(context.elements, hits) : hits)]);
 }
 
 function sameSet(a: ReadonlySet<ElementId>, b: readonly ElementId[]): boolean {
@@ -223,8 +229,15 @@ export function onAreaFramed(listener: (rect: Rect) => void): () => void {
   };
 }
 
-/** The rubber band over empty board. */
-function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, toggle: boolean, asks: boolean): Gesture {
+interface Band {
+  /** 没拖起来就松手：放掉选中的。 */
+  clears?: boolean;
+  /** 框完对这一片说一句（⌘）。 */
+  asks?: boolean;
+}
+
+/** 拖一个框：框到谁当场就选上，`base` 是要留着的。 */
+function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, { clears = false, asks = false }: Band = {}): Gesture {
   const was = useSelection.getState().ids;
   const start = sample.board;
   const startScreen = sample.screen;
@@ -238,19 +251,23 @@ function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, tog
       armed = true;
       rect = rectBetween(start, next.board);
       useSelection.getState().setMarquee(rect);
-      const picked = marqueePick(hitContext(), rect, base, toggle, editable);
+      const picked = marqueePick(hitContext(), rect, base, editable);
       if (!sameSet(picked, useSelection.getState().ids)) useSelection.getState().select([...picked]);
     },
     up(end) {
       useSelection.getState().setMarquee(null);
       if (!armed) {
-        if (!toggle) useSelection.getState().clear();
+        if (clears) useSelection.getState().clear();
         rememberTap(end, null);
         return;
       }
-      knowsBoxSelect();
+      const { ids } = useSelection.getState();
       if (asks && rect && !end.event.altKey) areaFramed?.(rect);
-      if (end.event.pointerType !== 'mouse') setGathering(useSelection.getState().ids.length > 0);
+      if (end.event.pointerType === 'pen') setGathering(ids.length > 0);
+      if (end.event.pointerType !== 'mouse' || asks) return;
+      const { byId } = hitContext();
+      if (ids.length === 0 && was.length > 0 && was.every((id) => byId.get(id)?.type === 'container')) hintSection();
+      else hintPan();
     },
     cancel() {
       useSelection.getState().setMarquee(null);
@@ -259,21 +276,62 @@ function marqueeGesture(sample: PointerSample, base: ReadonlySet<ElementId>, tog
   };
 }
 
-/** A mouse on empty board: a drag moves the view, a click lets go of the selection. */
-function emptyPress(sample: PointerSample): Gesture {
-  const pan = panGesture(sample);
+/** 正在多选（手指、鼠标一样）：点一样加上、去掉，拖一个框只加，从哪儿起都行。点空白什么也不做。两指照旧挪画面。 */
+function manyPress(sample: PointerSample): Gesture {
+  const { event } = sample;
+  // 给选中的几样加：框到谁当场就亮；给一句话加：松手才算，框着的先描出来。
+  const said = useMany.getState().said !== null;
+  const was = useSelection.getState().ids;
+  const base = new Set(said ? [] : manyIds());
+  let framed: ElementId[] = [];
+  let moved = false;
+  const settle = (): void => {
+    useSelection.getState().setMarquee(null);
+    useMany.setState({ framed: [] });
+  };
+  return {
+    cursor: 'crosshair',
+    move(next) {
+      moved ||= event.pointerType === 'touch' ? movedPastTouchSlop(sample.screen, next.screen) : pastThreshold(sample.screen, next.screen, next.event);
+      if (!moved) return;
+      const rect = rectBetween(sample.board, next.board);
+      framed = [...marqueePick(hitContext(), rect, base, canEditBoard())];
+      useSelection.getState().setMarquee(rect);
+      if (said) useMany.setState({ framed });
+      else if (!sameSet(new Set(framed), useSelection.getState().ids)) useSelection.getState().select(framed);
+    },
+    up() {
+      settle();
+      if (moved) return said ? addMany(framed) : undefined;
+      const hit = pressTargetAt(hitContext(), sample.board, pressKind(event), false);
+      if (hit) toggleMany(hit.id);
+    },
+    cancel() {
+      settle();
+      if (moved && !said) useSelection.getState().select(was);
+    },
+  };
+}
+
+/** 区域里空着的地方：拖是框选，这块区域选没选中都一样；点一下照旧是选中它。按着 ⇧ 时点一下什么也不做。 */
+function sectionBlankPress(sample: PointerSample, section: BoardElement): Gesture {
+  const { shiftKey } = sample.event;
+  const band = marqueeGesture(sample, shiftKey ? selectedIds() : new Set());
   let moved = false;
   return {
-    ...pan,
+    cursor: 'default',
     move(next) {
       moved ||= pastThreshold(sample.screen, next.screen, next.event);
-      if (moved) pan.move?.(next);
+      if (moved) band.move?.(next);
     },
     up(end) {
-      pan.up?.(end);
-      if (moved) return hintBoxSelect();
-      useSelection.getState().clear();
-      rememberTap(end, null);
+      if (moved) return band.up?.(end);
+      if (shiftKey) return;
+      useSelection.getState().select([...expandSelectionToGroups(boardElements(), new Set([section.id]), selectedIds())]);
+      rememberTap(end, section.id);
+    },
+    cancel() {
+      if (moved) band.cancel?.();
     },
   };
 }
@@ -297,7 +355,16 @@ function emptyHold(sample: PointerSample): { armed(): boolean; marquee(): Gestur
     armed: () => armed,
     marquee() {
       stop();
-      return marqueeGesture(sample, new Set(), false, false);
+      const band = marqueeGesture(sample, new Set());
+      if (sample.event.pointerType !== 'touch') return band;
+      // 手指按住再框的，框完就在 `多选` 里：看得见，也知道怎么退出。
+      return {
+        ...band,
+        up(end) {
+          band.up?.(end);
+          if (useSelection.getState().ids.length > 0) startMany(true);
+        },
+      };
     },
     stop,
   };
@@ -540,6 +607,10 @@ export function selectPress(sample: PointerSample): Gesture | null {
   if (isTypingTarget(sample.node)) return null;
   // On something only a preview has: nothing under it is meant (a finger still pans).
   if (previewOnTop(sample.board, event.pointerType)) return event.pointerType === 'touch' ? touchGesture(sample, null, false, () => {}) : SWALLOW;
+  if (pickingMany()) {
+    useMany.setState({ focus: null });
+    return event.button === 0 ? manyPress(sample) : null;
+  }
   const editing = useSelection.getState().editing;
   const context = hitContext();
   const editable = canEditBoard();
@@ -574,11 +645,15 @@ export function selectPress(sample: PointerSample): Gesture | null {
       return lassoGesture(sample, hit);
   }
 
+  // 区域里空着的地方也算空白。
+  const blank = onSectionBlank(context, hit, sample.board, pressKind(event));
+  if (hit && blank && event.pointerType === 'mouse' && !mod && !event.altKey) return sectionBlankPress(sample, hit);
+
   // One finger on a touch screen pans first (see `tools/touch.ts`).
   if (event.pointerType === 'touch' && !event.shiftKey && !mod) {
     const pressed = hit ?? null;
-    return touchGesture(sample, pressed, editable && pressed !== null && !isElementLocked(pressed), (end) => {
-      const spare = cornersAway() && onSectionBlank(context, pressed ?? undefined, sample.board, pressKind(event));
+    return touchGesture(sample, blank ? null : pressed, editable && !blank && pressed !== null && !isElementLocked(pressed), (end) => {
+      const spare = cornersAway() && blank;
       if (pressed === null || spare) {
         if (useSelection.getState().ids.length > 0) touchClearedAt = end.event.timeStamp;
         useSelection.getState().clear();
@@ -592,7 +667,10 @@ export function selectPress(sample: PointerSample): Gesture | null {
         togglePicked(expandSelectionToGroups(boardElements(), new Set([pressed.id]), new Set()), selectedIds());
         rememberTap(end, pressed.id);
         return;
-      } else useSelection.getState().select([...expandSelectionToGroups(boardElements(), new Set([pressed.id]), useSelection.getState().ids)]);
+      } else {
+        useSelection.getState().select([...expandSelectionToGroups(boardElements(), new Set([pressed.id]), useSelection.getState().ids)]);
+        if (useSelection.getState().ids.length === 1) hintMany();
+      }
       rememberTap(end, pressed?.id ?? null);
       if (pressed !== null && isQuickTap(sample.screen, sample.event.timeStamp, end.screen, end.event.timeStamp) && clickStartsTyping(pressed)) {
         useSelection.getState().edit({ kind: 'element', id: pressed.id });
@@ -603,9 +681,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
   }
 
   if (!hit) {
-    if (!event.shiftKey && !mod) return emptyPress(sample);
-    const selection = useSelection.getState().ids;
-    return marqueeGesture(sample, event.shiftKey ? new Set(selection) : new Set(), event.shiftKey, mod);
+    return marqueeGesture(sample, event.shiftKey ? selectedIds() : new Set(), { clears: !event.shiftKey, asks: mod });
   }
 
   const elements = context.elements;
@@ -626,7 +702,7 @@ export function selectPress(sample: PointerSample): Gesture | null {
 
   if (boxSelect) {
     // A press on a locked item (or with ⌘) selects it on release; dragging draws a marquee instead.
-    const marquee = marqueeGesture(sample, event.shiftKey ? selection : new Set(), event.shiftKey, mod);
+    const marquee = marqueeGesture(sample, event.shiftKey ? selection : new Set(), { asks: mod });
     let dragging = false;
     return {
       cursor: 'default',

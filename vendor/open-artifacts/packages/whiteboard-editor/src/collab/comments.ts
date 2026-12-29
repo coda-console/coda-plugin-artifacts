@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片上的「回到这条之前」（useThreadItems）；有面板的批注，图钉和气泡里的小卡片直接打开面板（usePinPanel、openPanel）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。认几样一起说的锚点；发给助手时带上正看着哪里。看旧版本时不能点着批注，打开一条批注就回到现在的。接上指着几个字的底色和「原来说的是」那一行。批注模式点在一格上、图钉拖到一格上是对那一格说；照改动推的位置卡片上写明可能是（useNotes）；对几个字的批注等模块收下正文再建。离开批注时经 setDraft 收掉没写字的那句。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：每次打开独立的批注控制器和草稿；批注列表的开关（toggleCommentList）、隐藏批注标记（setCommentMarksHidden，标记在开始批注时自动回来）、批注列表和版本面板同在右侧、开一个关另一个；「全部发给助手」一次交出（sendAll）；卡片上的「回到这条之前」（useThreadItems）；有面板的批注，图钉和气泡里的小卡片直接打开面板（usePinPanel、openPanel）。将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素。认几样一起说的锚点；发给助手时带上正看着哪里。看旧版本时不能点着批注，打开一条批注就回到现在的。接上指着几个字的底色和「原来说的是」那一行。批注模式点在一格上、图钉拖到一格上是对那一格说；照改动推的位置卡片上写明可能是（useNotes）；对几个字的批注等模块收下正文再建。离开批注时经 setDraft 收掉没写字的那句。一句话能说几样（boardPlaces）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Comments on the board. The host stores the threads (the `comments`
  * capability); the board works out where each one sits.
@@ -36,6 +36,7 @@ import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { seenBoard } from '../state/shown-board.ts';
 import { useTool } from '../state/tool.ts';
+import { boardPlaces, wholeIds } from './board-places.ts';
 import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, threadAnchor, type BoardAnchor, type CommentDraft } from './comment-places.ts';
 import { droppedPart } from './layer-spot.ts';
 import { cellAtClient, partDraft, postingWords } from './say-words.ts';
@@ -120,7 +121,7 @@ const createBoardComments = () => createComments<BoardAnchor>({
   },
   read: threadAnchor,
   serialize: (anchor) => anchor.anchor,
-  label: (anchor) => anchor.label ?? '白板',
+  label: (anchor) => anchor.label ?? boardPlaces.now!(anchor).label ?? (wholeIds(anchor) ? '一样东西' : '白板'),
   detail: (anchor) => anchor.detail,
   location: (anchor) => anchor.location ?? {},
   canComment: () => maybeSession()?.canComment ?? false,
@@ -142,7 +143,8 @@ const createBoardComments = () => createComments<BoardAnchor>({
   maxThreads: MAX_THREADS,
   // The whole board: no pin; written from the "All comments" panel.
   wholeArtifact: () => ({ anchor: '', label: WHOLE_BOARD, location: {} }),
-  same: samePlace,
+  same: (a, b) => samePlace(a, b) || (wholeIds(a)?.length === 1 && String(wholeIds(a)) === String(wholeIds(b))),
+  many: boardPlaces,
   draftStore: () => localDrafts(boardScope()),
   // A row of the "All comments" panel: the thread's place comes into view.
   reveal: (anchor) => {
