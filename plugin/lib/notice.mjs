@@ -126,18 +126,23 @@ export function createNotices({ state, buffer, comments, toolName }) {
   }
 
   // 锚比整个文档细时（适配器有 anchorTouched）：从基准版本起一版一版地走，问这一版碰没碰到，同时把锚跟到这一版之后的样子
-  // （自己的改动也要走，锚才跟得上）。回答 (版本号, 路径) → 算不算碰到；按文档判断时为 undefined。
-  async function touchedBy(id, history, { base, paths, location }) {
+  // （自己的改动也要走，锚才跟得上）。说着几处的每处各走各的，有一处碰到就算；有一处要按整个文档判断的，整条都按文档。回答 (版本号, 路径) → 算不算碰到；按文档判断时为 undefined。
+  async function touchedBy(id, history, { base, paths, location, places }) {
     const { format } = history;
     if (!format.anchorTouched) return undefined;
     const store = blobStore(state, id);
-    const places = new Map(paths.map((path) => [path, location]));
+    const spots = places ? [location, ...places].map((one) => ({ paths: format.anchorPaths({ location: one }), location: one })) : [{ paths, location }];
+    const now = spots.map((spot) => new Map(spot.paths.map((path) => [path, spot.location])));
     const hit = new Set();
     for (const { version, path, before, after, ...by } of documentChanges(history, { since: base, paths })) {
-      const answer = format.anchorTouched(places.get(path), await store.resolve(before), await store.resolve(after), by);
-      if (answer === undefined) return undefined;
-      places.set(path, answer.location);
-      if (answer.touched) hit.add(`${version.v}\0${path}`);
+      const [was, next] = [await store.resolve(before), await store.resolve(after)];
+      for (const spot of now) {
+        if (!spot.has(path)) continue;
+        const answer = format.anchorTouched(spot.get(path), was, next, by);
+        if (answer === undefined) return undefined;
+        spot.set(path, answer.location);
+        if (answer.touched) hit.add(`${version.v}\0${path}`);
+      }
     }
     return (v, path) => hit.has(`${v}\0${path}`);
   }

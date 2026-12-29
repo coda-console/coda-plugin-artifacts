@@ -18,6 +18,7 @@ import { TEXT_PATH } from './formats/text-file.mjs';
 import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
 import { createNotices } from './notice.mjs';
+import { eachPlace } from './places.mjs';
 import { TEXT_KIND } from './protocols.mjs';
 import { checkOperation, requestOf, runtimeFor, staleMessage, unchangedSince } from './runtime.mjs';
 import { isAnchor } from './text/anchor.mjs';
@@ -218,45 +219,69 @@ export function createTextTools({ host, buffer, comments }) {
     const touched = [];
     const failures = [];
     let mine = null;
-    const say = (thread, { hit, quote, now }) => {
-      if (thread.id === own) mine = now ? { status: hit ? 'followed' : 'kept', ...now } : { status: 'detached', quote };
-      else if (hit) touched.push({ thread: thread.id, quote, ...(now ? { status: 'changed', line: now.line, ...(now.sure ? { sure: now.sure } : {}) } : { status: 'detached' }) });
-    };
+    const ours = ({ hit, quote, now }) => (now ? { status: hit ? 'followed' : 'kept', ...now } : { status: 'detached', quote });
+    const theirs = ({ quote, now }) => ({ quote, ...(now ? { status: 'changed', line: now.line, ...(now.sure ? { sure: now.sure } : {}) } : { status: 'detached' }) });
     // 锚不只是一段文字的（网页的元素）：到哪去了由格式答，存不存照它说的。
-    const moveOther = async (thread, { touched: hit, quote, now, location, renew }) => {
+    const moveOther = async (thread, nth, { quote, location, renew, now }, said) => {
       const isOwn = thread.id === own;
-      say(thread, { hit, quote, now });
       if (!location) return;
       // 账那边已经先跟过一步（凭两份文字认的）；这里知道换了哪几段，认得更准的盖过它。
       const followed = format.followAnchor?.(thread.location, [change]) ?? null;
       if (!(isOwn || renew || (followed && !now.sure)) || isDeepStrictEqual(location, followed ?? thread.location)) return;
       try {
-        await comments.move(id, thread.id, thread.anchor, location, undefined, followed ?? thread.location);
+        await comments.move(id, thread.id, thread.anchor, location, undefined, followed ?? thread.location, nth);
       } catch (error) {
         if (error.code === 'conflict') return; // 期间人挪过：不动
-        if (isOwn && renew) mine = { status: 'detached', quote }; // 没记上，旧的锚又认不准了：不能说跟过去了
+        if (isOwn && renew) Object.assign(said, { quote, now: null }); // 没记上，旧的锚又认不准了：不能说跟过去了
         throw error;
       }
     };
-    const move = async (thread) => {
-      // 已经关掉的批注不说：打开时照锚看。
-      if (!isAnchor(thread.location?.text) || (thread.id !== own && thread.status !== 'open')) return;
+    // 一条里的第 `nth` 处（`thread` 只说这一处）：说得出的放进 `out`，{ hit, quote, now }；整份的、改之前就认不出的不放。
+    const move = async (thread, nth, out) => {
+      if (!isAnchor(thread.location?.text)) return;
       // 这种格式自己答的，照文件的原文算（换的那几处的位置也是原文里的）。
       const other = format.moveAnchor?.(thread.location, before, next.text, next.pieces);
-      if (other !== undefined) return other === null ? undefined : moveOther(thread, other);
+      if (other === null) return;
+      if (other !== undefined) {
+        out[nth] = { hit: other.touched, quote: other.quote, now: other.now };
+        return moveOther(thread, nth, other, out[nth]);
+      }
       const said = format.placeOf(thread.location, before);
       const { touched: hit, location } = format.anchorTouched(thread.location, change.before, change.after, change);
       // 改之前就没了、只能凭相近的字猜的：自己这条照实说没了，和信里说的一样。
       const now = said ? format.placeOf(location, next.text) : null;
-      if (said || thread.id === own) say(thread, { hit, quote: said?.quote ?? oneLine(thread.location.text.quote, 80), now });
+      if (said || thread.id === own) out[nth] = { hit, quote: said?.quote ?? oneLine(thread.location.text.quote, 80), now };
+    };
+    // 说着几处的：一条还是只说一次，另带每处怎么样了，次序和批注里的一样。
+    const several = (thread, each, out) => {
+      const at = (n) => {
+        if (out[n]) return out[n];
+        const quote = format.anchorSummary?.(each[n]).quote ?? format.labels.whole;
+        // 整份的一直在；别的是改之前就认不出了。
+        return { hit: false, quote, now: each[n].location.whole === true ? { quote } : null };
+      };
+      const all = each.map((_, n) => at(n));
+      if (thread.id === own) mine = { ...ours(all.find(({ now }) => now) ?? all[0]), places: all.map(ours) };
+      else if (all.some(({ hit }) => hit)) touched.push({ thread: thread.id, ...theirs(all.find(({ hit }) => hit)), places: all.map((one) => (one.hit || !one.now ? theirs(one) : { ...theirs(one), status: 'kept' })) });
     };
     for (const thread of threads) {
-      try {
-        await move(thread);
-      } catch (error) {
-        console.warn(`正文写成了，批注 ${thread.id} 的锚没处理成：${error.stack ?? error.message}`);
-        failures.push({ thread: thread.id, message: error.message });
+      // 已经关掉的批注不说：打开时照锚看。
+      if (thread.id !== own && thread.status !== 'open') continue;
+      const each = eachPlace(thread);
+      const out = [];
+      let failed = null;
+      for (const [nth, one] of each.entries()) {
+        try {
+          await move(one, nth, out);
+        } catch (error) {
+          console.warn(`正文写成了，批注 ${thread.id} 的锚没处理成：${error.stack ?? error.message}`);
+          failed ??= { thread: thread.id, message: error.message };
+        }
       }
+      if (failed) failures.push(failed);
+      if (each.length > 1) several(thread, each, out);
+      else if (out[0] && thread.id === own) mine = ours(out[0]);
+      else if (out[0]?.hit) touched.push({ thread: thread.id, ...theirs(out[0]) });
     }
     return { ...(mine ? { anchor: mine } : {}), ...(touched.length > 0 ? { touchedAnchors: touched } : {}), ...(failures.length > 0 ? { anchorFailures: failures } : {}) };
   }

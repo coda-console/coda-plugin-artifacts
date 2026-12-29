@@ -35,6 +35,7 @@ import { parseItem } from './items.mjs';
 import { keptFor } from './kept.mjs';
 import { matterFor } from './matter.mjs';
 import { createNotices } from './notice.mjs';
+import { eachPlace, focusOf, isGone, placeLines } from './places.mjs';
 import { reverted } from './proposal/reach.mjs';
 import { checkProposal } from './proposal/schema.mjs';
 import { readProposal } from './proposal-files.mjs';
@@ -76,6 +77,7 @@ function threadSummary(thread, format) {
     id: thread.id,
     label: thread.label,
     ...format.anchorSummary?.(thread),
+    ...(thread.places ? { places: eachPlace(thread).map((one) => ({ ...format.anchorSummary(one), ...(isGone(one.location) ? { gone: true } : {}) })) } : {}),
     status: thread.status,
     agent: thread.agent?.status ?? null,
     messages: thread.messages.length,
@@ -166,6 +168,22 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const anchor = format.anchorFor(ids, new Map(documents.map((doc) => [doc.path, doc.data])));
     if (anchor.missing) throw new BufferError('not_found', `at 里的${format.labels.entity}不存在：${oneLine(anchor.missing.join('、'), 300)}。先读一下现在有哪些，什么都没记`);
     return anchor;
+  };
+
+  /** at 给的比一条批注能标的多：说清标了哪些，别让它以为都标了。 */
+  const marked = (format, at, { places }) => {
+    const given = new Set([at].flat()).size;
+    return places && given > format.manyPlaces ? `at 一共给了 ${given} 段，一条批注最多标 ${format.manyPlaces} 处：标出来的是前 ${format.manyPlaces} 处，后面的没标。` : undefined;
+  };
+
+  /** 交给助手的线程；说着几处的，`places` 换成写好的几行（头一处也在里面），不给原始的位置。`thread`：批注接口回答的。 */
+  const threadOut = async (id, format, thread, options) => {
+    const said = threadForAgent(thread, format, options);
+    if (!said.places) return said;
+    const documents = await buffer.snapshot(id).then((now) => new Map(now.documents.map((doc) => [doc.path, doc.data])), () => null);
+    // 取内容的时候可能刚认进一次外部的改动：位置照跟过去的说。
+    const { location, places } = await comments.thread(id, thread.id).catch(() => thread);
+    return { ...said, location, places: placeLines(format, { ...said, location, places }, documents) };
   };
 
   // 面板是读批注时附带的：方案记录读不了只是这次不带，不让读批注失败。
@@ -296,7 +314,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const { thread, round } = parseItem(input.thread);
     // 先记它来了：正在叫它的那一次还没落完账的，等落完再读。
     await comments.agentRead(meta.id, thread, round, { session }).catch((error) => console.warn(`助手读了批注，没记进账（${input.thread}）：${error.message}`));
-    const said = threadForAgent(await comments.byNumber(meta.id, input.thread, comments.thread(meta.id, thread)), formatOf(meta.path), { notes: true });
+    const said = await threadOut(meta.id, formatOf(meta.path), await comments.byNumber(meta.id, input.thread, comments.thread(meta.id, thread)), { notes: true });
     const found = await comments.withNote(meta.id, said, round, session);
     // 上面挂着面板的带上它：换了会话、或上下文没了的助手也能接着改。
     const panel = await panelRead(() => proposals.panelOf(meta.id, found.id));
@@ -329,17 +347,17 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     async reply(input, session) {
       const meta = await fileOf(input, session);
       const { thread: threadId, round } = parseItem(input.thread);
-      if (input.result === undefined) return { file: nameOf(meta), thread: threadForAgent(await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text)), formatOf(meta.path)) };
+      if (input.result === undefined) return { file: nameOf(meta), thread: await threadOut(meta.id, formatOf(meta.path), await comments.byNumber(meta.id, input.thread, comments.agentReply(meta.id, threadId, input.text))) };
       // 带结果：回复照记，结果登记到那一轮（批注存储，与格式无关）：完整编号指哪一轮就是哪一轮；只给线程编号时要调用者就是当前这一轮的收件会话。
       await comments.cameWith(meta.id, input.thread, session);
       const { thread, notice } = await comments.byNumber(meta.id, input.thread, comments.agentReport(meta.id, threadId, round, input.text, input.result, { session }));
-      return { file: nameOf(meta), thread: threadForAgent(thread, formatOf(meta.path)), ...(notice ? { notice } : {}) };
+      return { file: nameOf(meta), thread: await threadOut(meta.id, formatOf(meta.path), thread), ...(notice ? { notice } : {}) };
     },
     async resolve(input, session) {
       const meta = await fileOf(input, session);
       const { thread, round } = parseItem(input.thread);
       await comments.cameWith(meta.id, input.thread, session);
-      return { file: nameOf(meta), thread: threadForAgent(await comments.byNumber(meta.id, input.thread, comments.agentResolve(meta.id, thread, round)), formatOf(meta.path)) };
+      return { file: nameOf(meta), thread: await threadOut(meta.id, formatOf(meta.path), await comments.byNumber(meta.id, input.thread, comments.agentResolve(meta.id, thread, round))) };
     },
     // 交出一块面板。先把能查的都查完（格式收不收、二选一、面板写法），再动账；回复、交办结果和面板在批注队列的同一个任务里落下。
     // 不核对依据：读到的版本旧了也收，面板打开时按现在的样子算，别人改了什么由附带的告知说。
@@ -385,7 +403,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       } else {
         const anchor = whole ?? await anchorOf(meta.id, format, at);
         const { thread: created, attached } = await comments.agentCreate(meta.id, { ...anchor, text }, { attach: ({ thread: threadId }) => add({ thread: threadId, item: null }) });
-        result = { proposal: attached.id, thread: created.id, item: null };
+        const message = whole ? undefined : marked(format, at, anchor);
+        result = { proposal: attached.id, thread: created.id, item: null, ...(message ? { message } : {}) };
       }
       const { item, ...answer } = result;
       // 能接画面的文件：回答里带现成的链接，助手填上开发服务器端口就能给人（不为这个另写工具说明）。
@@ -415,7 +434,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
             file: nameOf(meta), ...(version === null ? {} : { version }), ago: Math.max(0, Math.round((Date.now() - at) / 1000)),
             ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}),
             ...(trying && version === null ? { note: `正在试「${trying}」的效果，画面不是任何一版` } : {}),
-            ...format.focusForAgent?.({ seeing, selected }, documents),
+            ...focusOf(format, { seeing, selected }, documents),
             ...(lost ? { selected: { unknown: '选着东西，但太多，没报上来' } } : {}),
           } });
         }
@@ -450,8 +469,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         let anchor = format.wholePanel;
         if (area) anchor = format.anchorForArea(area, new Map((await buffer.snapshot(meta.id, { checkDisk: true })).documents.map((doc) => [doc.path, doc.data])));
         else anchor ??= await anchorOf(meta.id, format, at);
-        const { thread } = await comments.agentAsk(meta.id, { anchor: anchor.anchor, label: anchor.label, location: anchor.location, text: say, mark: { session, choices, at }, item: input.item === undefined ? undefined : parseItem(input.item) });
-        return { file: nameOf(meta), thread: thread.id, message: `钉成了一条批注。人点答法或打字会交给你；这一轮里想知道答了没有，用 ${host.toolName(ARTIFACT_KIND, 'threads')} 给 thread 读这一条。` };
+        const { thread } = await comments.agentAsk(meta.id, { anchor: anchor.anchor, label: anchor.label, location: anchor.location, places: anchor.places, text: say, mark: { session, choices, at }, item: input.item === undefined ? undefined : parseItem(input.item) });
+        return { file: nameOf(meta), thread: thread.id, message: `钉成了一条批注。${area ? '' : marked(format, at, anchor) ?? ''}人点答法或打字会交给你；这一轮里想知道答了没有，用 ${host.toolName(ARTIFACT_KIND, 'threads')} 给 thread 读这一条。` };
       }
       if (!area && asked.length === 0) {
         if (work) return { file: nameOf(meta), cleared: focus.unwork(meta.id, session) === 'cleared' };
