@@ -71,7 +71,7 @@ export async function round(seed, { steps = 14 } = {}) {
   const trail = [], met = new Map(), outside = new Map([[sha256(env.first), env.first]]);
   const say = (what) => trail.push(what);
   const meet = (what) => met.set(what, (met.get(what) ?? 0) + 1);
-  let serial = 0, comments, handler;
+  let serial = 0, comments, handler, spare;
   const start = (options) => {
     env.start(options);
     comments = createComments({ host: env.host, buffer: env.buffer, state: env.state });
@@ -94,7 +94,7 @@ export async function round(seed, { steps = 14 } = {}) {
   };
   const edit = async () => {
     const actor = chance(0.25) ? 'agent' : 'person';
-    const one = await kind.edit({ dice, chance, count: () => (serial += 1), env, kept, actor });
+    const one = await kind.edit({ dice, chance, count: () => (serial += 1), env, kept: async () => (await kept()).filter((name) => name !== spare), actor }); // 要看它清没清的那块不许捡去用
     await one.send({ writeId: `w${serial += 1}`, ...(actor === 'agent' ? { actor, checkDisk: true, waitForLanding: false } : {}) });
     say(`新：${actor} ${one.what}`);
   };
@@ -140,7 +140,8 @@ export async function round(seed, { steps = 14 } = {}) {
     }
     if (chance(0.5)) await writeSnapshot(env.state, id, { v: (await env.history()).head, documents: Object.entries(await env.documents()) });
     // 两块够旧的原料：一块谁都没提过，一块只有批注提过。
-    const spare = await env.matter.put(id, kind.photo(`没人要 ${seed}`)), quoted = await env.matter.put(id, kind.photo(`批注里的 ${seed}`));
+    spare = await env.matter.put(id, kind.photo(`没人要 ${seed}`));
+    const quoted = await env.matter.put(id, kind.photo(`批注里的 ${seed}`));
     await comments.create(id, { anchor: 'photo', label: '圈的一块', location: { ...place, area: { type: 'polygon', points: [[1, 1], [5, 1], [5, 5]] }, look: quoted }, text: '照这张来', session: 's1' });
     if (chance(0.7)) {
       await env.buffer.flush(id);

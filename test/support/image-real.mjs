@@ -188,7 +188,8 @@ export function realPicture(seed, { formatOf = (format) => format, ...more } = {
     /** 图头好好的，里面的像素坏了。 */
     rotten(what) {
       const bytes = photo(what), [w, h] = known.get(sha256(bytes));
-      if (!jpg) return keep(Buffer.concat([bytes.subarray(0, 8), ...chunksOf(bytes).map(([name, data]) => chunk(name, name === 'IDAT' ? data.subarray(0, data.length >> 1) : data))]), w, h);
+      const same = (made) => (deep.has(sha256(bytes)) && deep.add(sha256(made)), made);
+      if (!jpg) return same(keep(Buffer.concat([bytes.subarray(0, 8), ...chunksOf(bytes).map(([name, data]) => chunk(name, name === 'IDAT' ? data.subarray(0, data.length >> 1) : data))]), w, h));
       // 去掉量化表：图头齐全，一解就错。
       const kept = [];
       let at = 2;
