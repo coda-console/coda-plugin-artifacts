@@ -92,6 +92,31 @@ test('停在首页时名单还没问到：接着去问；后到的那几份也�
   assert.equal(one.titles().length, 2, '不在首页了，不问');
 });
 
+test('停在首页，问标题没问成：跟着问小点的那一趟再问，藏起来不问；问成了就不再问，别人占着的名字也放开了', async () => {
+  let broken = true;
+  const one = pageOf([{ id: 'a', name: '甲.md' }, { id: 'b', name: '乙.md' }], { recent: () => (broken ? Promise.reject(Object.assign(new Error('一时连不上'), { code: 'unavailable' })) : { opened: [{ id: 'a', title: '发布安排' }] }) });
+  const stop = new AbortController();
+  one.opened.watch('s', stop.signal);
+  await settle();
+  assert.deepEqual([one.titles().length, one.later().map(({ ms }) => ms), one.opened.taken('s')], [1, [ASK_MS], ['甲.md', '乙.md']], '没问成的不当场再问，名字照旧占着');
+  one.tick();
+  await settle();
+  assert.equal(one.titles().length, 2);
+  one.page.visibilityState = 'hidden';
+  one.tick();
+  await settle();
+  assert.equal(one.titles().length, 2, '藏起来不问');
+  broken = false;
+  one.page.visibilityState = 'visible';
+  one.fire();
+  await settle();
+  assert.deepEqual([one.titles().at(-1), one.opened.rows('s')[0].name, one.opened.taken('s')], [{ session: 's', opened: ['a', 'b'] }, '发布安排', ['甲.md']]);
+  one.tick();
+  await settle();
+  assert.deepEqual([one.titles().length, one.asked.length], [3, 4], '问成了：小点照问，标题不再问');
+  stop.abort();
+});
+
 test('名单随报告走，报成了再取哪几份该亮点；为它换过来的只说一次', async (t) => {
   const real = globalThis.fetch;
   const posts = [];

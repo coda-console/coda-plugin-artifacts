@@ -59,15 +59,18 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
       return () => listeners.delete(listener);
     },
     /**
-     * 停在首页，`signal` 中止时说一声不在首页了：名单还没问到就接着问；名单上的（后到的也是）问标题、照名字开不开得到；露着的时候隔一会儿问一次哪几份该亮点。
+     * 停在首页，`signal` 中止时说一声不在首页了：名单还没问到就接着问；名单上的（后到的也是）问标题、照名字开不开得到，没问成的下一趟再问；
+     * 露着的时候隔一会儿问一趟哪几份该亮点。
      */
     watch(session, signal) {
-      let asked = new Set(); // 问过标题的
+      let asked = new Set(); // 问过标题的；没问成的不算
       const name = () => {
         const list = ids(session);
         const more = list.some((id) => !asked.has(id));
         asked = new Set(list);
-        if (more) ask('boards/recent', { session, opened: list }, { signal }).then(({ opened }) => signal.aborted || this.named(session, opened, list)).catch(() => {});
+        if (more) ask('boards/recent', { session, opened: list }, { signal }).then(({ opened }) => signal.aborted || this.named(session, opened, list)).catch(() => {
+          for (const id of list) asked.delete(id);
+        });
       };
       signal.addEventListener('abort', this.onChange((of) => of === session && name()), { once: true });
       name();
@@ -78,6 +81,7 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
       const look = async () => {
         timers.clearTimeout(timer);
         if (signal.aborted || page?.visibilityState === 'hidden') return;
+        name();
         try {
           const { beside } = await ask('files/home', { view, session, files: ids(session) }, { signal, limit: ASK_MS });
           met = true;

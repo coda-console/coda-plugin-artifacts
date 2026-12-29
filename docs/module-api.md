@@ -520,7 +520,7 @@ await comments.withdraw(id, { session, item });            // → { item, rev, q
 | `POST /adopt` | `{ session, path, dry? }` | 普通 `.json` 里是白板时另存一份，见下 |
 | `POST /lost` | `{ session }` | `{ files, total }`：没提交就归档的，见第 19 节 |
 | `POST /back` | `{ session, id, rename? }` | 把其中一份放回来：`{ path }`、`{ taken: true }` 或 `{ expired: true }`，见第 19 节 |
-| `POST /recent` | `{ session, id?, opened? }` | `{ files: [{ id, path, title }], opened: [{ id, path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 3 个；`title` 和 `/files` 里的一样；不含 `id` 那个、`opened`（名单里的文件编号）里的、已经不在的和打不开的格式。回答的 `opened` 是名单里那几份现在的标题，会话现在照名字打得开的才说：不在了、换过工作目录够不着、一时读不出的都不说，页面不拿它们的名字去藏同名的文件 |
+| `POST /recent` | `{ session, id?, opened? }` | `{ files: [{ id, path, title }], opened: [{ id, path, title }] }`：这个工作目录里在这里打开过、改过的文件（插件状态里登记过的，助手经工具打开、改过的也算），最后动过的在前，最多 3 个；`title` 和 `/files` 里的一样；不含 `id` 那个、`opened`（名单里的文件编号）里的、已经不在的和打不开的格式。回答的 `opened` 是名单里那几份现在的标题，会话现在照名字打得开的才说：不在了、换过工作目录够不着、一时读不出的都不说，页面不拿它们的名字去藏同名的文件。停在首页时没问成的，下一趟问小点时再问 |
 | `POST /link` | `{ session, path, from? }` | `{ path, absolute, format }`：页面上点了指向文件的链接。`path` 是页面按出发的文件拼好的路径（带 `..` 的回 `invalid`）：一般相对工作目录；从上传目录里的文件点的是绝对路径，另带 `from`（那份的文件编号），只认它那个上传目录里的。回答里 `path` 是解开链接后那份文件的对外名字（第 1 节），`absolute` 是它的绝对路径，`format` 是打得开它的格式名（写的路径和真实路径都认得且相同才给），打不开为 null。不存在、是文件夹回 `not_found`，解开链接后不在出发的那个目录里回 `outside_workspace`；只读，不登记 |
 | `POST /enter` | `{ session, by, on, opening, asked, page?, alone? }` | `{ page, again, files: [{ id, name, at, spot? }], current }`：刚载入的一页问自己是哪个画面，见下「开着的几份」 |
 | `POST /keep` | `{ session, by, on, opening, asked, page?, n, files: [{ id, at, spot? }], current }` | `{ page }`，这个画面归了别的页是 `{ taken: true }`：这一页现在开着哪几份、眼前是哪一份、各停在哪，整份报 |
