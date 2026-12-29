@@ -251,16 +251,14 @@ export async function rounds(t, { seed, steps = 14, agent = null, made = {} }) {
   async function helps() {
     const there = new Map((await it.buffer.snapshot(id)).documents.map(({ path, data }) => [path, data]));
     const own = [...there.keys()].filter((path) => (agent === 'any' ? path !== 'canvas' && path !== 'layers/photo' : path.startsWith('layers/a-')));
-    const place = () => {
-      const all = doc.layersOf(there);
-      const at = r.int(all.length);
-      return { in: null, ord: doc.between(all[at].place.ord, all[at + 1]?.place.ord ?? null) };
-    };
     const path = own.length > 0 && r.int(2) ? r.pick(own) : null;
     const was = path && there.get(path);
-    const data = !path ? { name: `助手 ${count}`, by: 'agent', place: place(), ...r.pick([{ kind: 'text', at: point(), text: text(), glow: glow() }, { kind: 'adjust', adjust: tone() }]) }
-      : r.pick([null, { ...was, place: place() }, was.at ? { ...was, at: point() } : { ...was, opacity: r.int(100) / 100 }, was.text ? { ...was, text: { ...was.text, t: '助手改的' } } : { ...was, hidden: true }]);
-    await it.buffer.write(id, [data ? { op: 'set', path: path ?? `layers/a-${count += 1}`, data } : { op: 'delete', path }], { actor: 'agent', session: 's1' });
+    const to = path ?? `layers/a-${count += 1}`;
+    /** 放到哪一层上面：算法是模块的，让开的几层一起写。 */
+    const [[, place], ...others] = doc.placesOver(there, to.slice(7), r.pick(doc.layersOf(there).filter(({ id: one }) => `layers/${one}` !== to)).id);
+    const data = !path ? { name: `助手 ${count}`, by: 'agent', place, ...r.pick([{ kind: 'text', at: point(), text: text(), glow: glow() }, { kind: 'adjust', adjust: tone() }]) }
+      : r.pick([null, { ...was, place }, was.at ? { ...was, at: point() } : { ...was, opacity: r.int(100) / 100 }, was.text ? { ...was, text: { ...was.text, t: '助手改的' } } : { ...was, hidden: true }]);
+    await it.buffer.write(id, [data ? { op: 'set', path: to, data } : { op: 'delete', path: to }, ...(data?.place === place ? others.map(([one, where]) => ({ op: 'set', path: one, data: { ...there.get(one), place: where } })) : [])], { actor: 'agent', session: 's1' });
     await again();
   }
 

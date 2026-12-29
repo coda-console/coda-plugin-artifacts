@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { BLENDS } from '../../plugin/lib/image/core.mjs';
-import { between, matrixOf, sawOf } from '../../plugin/lib/image/doc.mjs';
+import { layersOf, matrixOf, placesOver, sawOf } from '../../plugin/lib/image/doc.mjs';
 import { random } from './random.mjs';
 
 const HOME = new URL('../../plugin/lib/image/', import.meta.url);
@@ -106,10 +106,12 @@ export function world(seed) {
     return made(`${n} ${JSON.stringify(layer.text)}`, () => ({ w: tw, h: th, at: [-(tw >> 1), -th], data: blob(random(t.codePointAt(0) * 31 + size), tw, th) }));
   };
   const others = () => [...documents.keys()].filter((path) => /^layers\/(?!photo)/.test(path));
-  const ords = () => [...documents.values()].filter((d) => d.place).map((d) => d.place.ord).sort();
-  const place = () => {
-    const all = ords(), i = r.int(all.length);
-    return { in: null, ord: between(all[i], all[i + 1]) };
+  /** 放到随便哪一层上面：算法是模块的，让开的几层也换。 */
+  const over = (path) => {
+    const others = layersOf(documents).filter(({ id }) => `layers/${id}` !== path);
+    const [[, place], ...aside] = placesOver(documents, path.slice(7), r.pick(others).id);
+    for (const [one, where] of aside) documents.set(one, { ...documents.get(one), place: where });
+    return place;
   };
   const at = () => [r.int(w + 80) - 40, r.int(h + 80) - 40];
   const glow = () => ({ color: `#${hex(r, 6)}`, blur: r.int(20), opacity: r.int(101) / 100, dx: r.int(9) - 4, dy: r.int(9) - 4 });
@@ -125,7 +127,7 @@ export function world(seed) {
   };
   let count = 0;
   const add = () => {
-    const common = { name: `第 ${++count} 层`, by: 'agent', place: place(), ...looks() };
+    const common = { name: `第 ${++count} 层`, by: 'agent', place: over(`layers/l${count}`), ...looks() };
     documents.set(`layers/l${count}`, r.pick([
       () => ({ kind: 'text', ...common, at: at(), text: { t: '一二三四五'.slice(0, 1 + r.int(5)), size: 8 + r.int(40), weight: 500, color: '#112233', align: 'left', line: 1.2 }, ...(r.int(3) ? { glow: glow() } : {}) }),
       () => ({ kind: 'picture', ...common, px: hex(r, 64), of: [1 + r.int(300), 1 + r.int(300)], at: at(), size: [1 + r.int(150), 1 + r.int(150)] }),
@@ -145,7 +147,7 @@ export function world(seed) {
       () => (data.text ? (put({ glow: glow() }), '改光晕') : '没动'),
       () => (data.size ? (put({ size: [1 + r.int(150), 1 + r.int(150)] }), '改大小') : '没动'),
       () => (data.adjust ? (put({ adjust: randomAdjust(r) }), '改调色') : '没动'),
-      () => (put({ place: place() }), '换先后'),
+      () => (put({ place: over(path) }), '换先后'),
       () => { const { hidden, ...rest } = data; documents.set(path, hidden ? rest : { ...data, hidden: true }); return '藏或显示'; },
       () => (documents.delete(path), '删'),
       () => { const { hidden, ...rest } = documents.get('layers/photo'); documents.set('layers/photo', hidden || r.int(3) ? rest : { ...rest, hidden: true }); return '藏或显示原图'; },
