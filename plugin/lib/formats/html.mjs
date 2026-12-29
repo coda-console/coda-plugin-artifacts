@@ -13,7 +13,7 @@ import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
 import { makeAnchor } from '../text/anchor.mjs';
 import { FOLDED, folded, foldsOf } from '../folds.mjs';
 import { oneLine } from '../text.mjs';
-import { TEXT_PATH, body, placesLabel, placesOf, textMembers, textOf } from './text-file.mjs';
+import { GONE, MANY_PLACES, TEXT_PATH, body, placesLabel, placesOf, textMembers, textOf } from './text-file.mjs';
 
 const FILE = '网页';
 /** 网页常把图片、字体、脚本库整个写在里面，比文档大得多。 */
@@ -185,12 +185,23 @@ export const htmlFormat = Object.freeze({
     if (location?.whole === true && location.view) return wholePage(location);
     return isElementAnchor(location) ? where(body(documents) ?? '', location) : plain.describeAnchor(thread, documents);
   },
-  /** 助手在一处原文上新开批注时的锚点：`snippets` 是原文片段，每个都要恰好出现一次；锚在包住第一个的最里面那个元素上。 */
+  briefAnchor(thread, documents) {
+    const { location } = thread;
+    if (location?.whole === true && location.view) return { where: location.view.empty ? '整页的空白处' : '整页', gone: false };
+    if (!isElementAnchor(location)) return plain.briefAnchor(thread, documents);
+    const { sure, element: one, part } = findAnchor(body(documents) ?? '', location);
+    if (!one) return GONE;
+    const page = pageOf(body(documents));
+    const drawn = Boolean(location.element.seen?.trail); // 脚本画的，只知道在哪个元素里
+    const at = `${drawn ? `第 ${lineOf(page, one.start)} 行` : rowsOf(page, (part ?? one).start, (part ?? one).end)} <${one.tag}>${drawn ? ' 里脚本画的' : location.view?.empty ? ' 的空白处' : ''}`;
+    return { where: `${sure === 'exact' ? '' : sure === 'likely' ? '多半是' : '说不准，可能是'}${at}`, gone: false };
+  },
+  /** 助手在一处原文上新开批注时的锚点：`snippets` 是原文片段，每个都要恰好出现一次；一段一处，锚在包住它的最里面那个元素上，最多标前 MANY_PLACES 处。 */
   anchorFor(snippets, documents) {
     const text = body(documents) ?? '';
     const places = placesOf(text, snippets);
-    const [{ start, end }] = places;
-    return { anchor: '', label: placesLabel(text, places), location: anchorAround(text, start, end) ?? { text: makeAnchor(text, start, end) } };
+    const [location, ...more] = places.slice(0, MANY_PLACES).map(({ start, end }) => anchorAround(text, start, end) ?? { text: makeAnchor(text, start, end) });
+    return { anchor: '', label: placesLabel(text, places), location, ...(more.length > 0 ? { places: more } : {}) };
   },
   editHint: (toolName) => `要改网页：先用 ${toolName(TEXT_KIND, 'read')} 读，再用 ${toolName(TEXT_KIND, 'write')} 改要改的那几处，不要把整份重新排版；不要直接改文件，那样归不到条目上（见技能 html）。`,
 });

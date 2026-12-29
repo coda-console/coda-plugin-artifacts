@@ -275,7 +275,7 @@ const COMMENT_ACTIONS = {
   edit: (comments, id, { thread, message, text, to, asks }) => comments.edit(id, thread, message, text, { to, asks }),
   react: (comments, id, { thread, message, emoji, on }) => comments.react(id, thread, message, emoji, on === true),
   resolve: (comments, id, { thread, resolved }) => comments.setResolved(id, thread, resolved === true),
-  move: (comments, id, { thread, anchor, location, from, was }) => comments.move(id, thread, anchor, location, from, was),
+  move: (comments, id, { thread, anchor, location, from, was, nth }) => comments.move(id, thread, anchor, location, from, was, nth),
   remove: (comments, id, { thread, message }) => comments.remove(id, thread, message),
   send: (comments, id, { thread, session, to, view, messageId, operation }) => comments.send(id, thread, { session, to, view, messageId, operation }),
 };

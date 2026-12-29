@@ -114,6 +114,8 @@ flowchart TB
 | `versionForAgent(documents, { full })` | `artifact@1` 的 `versions` 读一版给 agent 的内容（并进 `{ file, version, … }`）：`full` 为真给原文，否则给摘要（白板：`{ meta, elements }` 或 `{ title, elements }`） |
 | `compareForAgent(before, after)` | 两版比较的唯一入口（`artifact@1` 的 `compare` 用，并进 `{ file, from, to, … }`）：`before`、`after` 是两版（路径 → 文档，只含进文件的文档），形状由格式定（白板：`{ added, removed, changed, meta }`，在交给 agent 的样子上比，差异计算是适配器内部的函数） |
 | `describeAnchor(thread, documents)` | 批注知会里锚点指向哪里（「锚点：」后的第一段）；`documents` 是现在的全部文档 |
+| `manyPlaces` | 可选：一条批注最多说几处；没有它的格式只收一处（白板的几样在它自己的锚里） |
+| `briefAnchor(thread, documents)` | 有 `manyPlaces` 的才要：`{ where, gone }`，只写在哪、不带原话；几处太多、信放不下时用 |
 | `annotate`、`decode`（可选） | 记版本时随行存一点附注给列表摘要用；文件字节怎么解成文字（Markdown 用） |
 | `isLocked`、`withoutLock`、`unlockHint`（可选） | 软锁：没有 `isLocked` 的格式没有锁 |
 | `anchorPaths`（可选） | 批注锚着哪些文档（改动告知里的锚点提示用） |

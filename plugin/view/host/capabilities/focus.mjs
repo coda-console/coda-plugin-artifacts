@@ -6,7 +6,7 @@
 // - 页面没有焦点时选中的变少了不算（没选了，或只剩整张、说不出是哪几个字）：人去聊天框里打「把这个改大」，选区可能被系统清掉，选的还是刚才那一样。
 //   没有焦点时人刚在这一页里点过（PRESS_MS 以内）的例外：手机上点画布，页面不一定拿到焦点，点空处取消选中就是没选了。按的时候有焦点的不算：没了焦点是人刚去了别处。
 //   反过来，系统可能先清掉选区、紧接着才说失焦（iPhone 上点聊天框，网页交出输入时是这个次序）：少掉之前人没在这一页按过、敲过，REST_MS 以内又失了焦，也不算。
-// - 一次报不了太长：编号（ids）太多时只报前一截，另带 total 说一共几个；选中的先保，看得见的先丢。
+// - 一次报不了太长：编号（ids）、选着的几处（places）太多时只报前一截，另带 total 说一共几个；选中的先保，看得见的先丢。
 // - 页面藏起来、又露出来，当场报；重连以后重报一次（模块可能换过进程）。「多久没动」（idle）按这一页自己的钟量，这几种都不算动过。
 // - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
 // - 「停在哪、怎么看」（watch 的第二个函数）不报给模块的焦点：照同样的节奏、藏起来和换走的那一下（leave）各问一次，变了交给 `keepStay`，画面自己记着（screen.mjs）。这里不认识它写的是什么。
@@ -28,19 +28,24 @@ const MAX_REPORT = 16_384; // 「看着哪、选着什么」的 JSON 上限，�
 const SETTLES = new Set(['change', 'read', 'write-end', 'checked', 'editor-sync']); // 这几样之后，画面上的可能是另一版了
 const missing = (error) => error.code === 'not_found';
 
-/** 太长的截短：两样里的 `ids` 只留放得下的前一截，另带 `total`。选中的放完还有地方才放看得见的。不长的原样还。 */
+/** 太长的截短：两样里的 `ids`、`places`（第二处起，所以 `total` 要多数一处）只留放得下的前一截，另带 `total`。选中的放完还有地方才放看得见的。不长的原样还。 */
 export function fitted(report) {
   if (JSON.stringify(report).length <= MAX_REPORT) return report;
-  const bare = (one) => (Array.isArray(one?.ids) ? { ...one, ids: [], total: one.ids.length } : one);
+  const listOf = (one) => ['ids', 'places'].find((name) => Array.isArray(one?.[name]));
+  const bare = (one) => {
+    const name = listOf(one);
+    return name ? { ...one, [name]: [], total: one[name].length + (name === 'places' ? 1 : 0) } : one;
+  };
   const cut = { ...report, seeing: bare(report.seeing), selected: bare(report.selected) };
   let room = MAX_REPORT - JSON.stringify(cut).length;
   for (const key of ['selected', 'seeing']) {
-    const all = report[key]?.ids;
-    if (!Array.isArray(all)) continue;
+    const name = listOf(report[key]);
+    if (!name) continue;
+    const all = report[key][name];
     let n = 0;
     while (n < all.length && (room -= JSON.stringify(all[n]).length + 1) >= 0) n += 1;
     if (n === all.length) cut[key] = report[key];
-    else cut[key].ids = all.slice(0, n);
+    else cut[key][name] = all.slice(0, n);
   }
   return cut;
 }
