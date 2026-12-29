@@ -27,7 +27,7 @@ import { open, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { BufferError, reusedOperation } from './errors.mjs';
+import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
 import { confine, fileDir, inside, isTempOf, locateFile, nameOf, readMeta, registerFile, registeredFile, sha256, tempPathOf, writeMeta } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { append as appendLines } from './jsonl.mjs';
@@ -112,7 +112,7 @@ async function readWithKey(path, decode, twice = false) {
     await handle.close();
   }
 }
-const problemOf = (error, fallback) => ({ code: error.code === 'not_found' ? 'missing' : error instanceof BufferError ? error.code : fallback, message: error.message, ...(error.tooLarge ? { tooLarge: error.tooLarge } : {}) });
+const problemOf = (error, fallback) => ({ code: error.code === 'not_found' ? 'missing' : error instanceof BufferError ? error.code : fallback, message: reasonOf(error, '文件读写出错'), ...(error.tooLarge ? { tooLarge: error.tooLarge } : {}) });
 
 function checkWrites(writes, format) {
   if (!Array.isArray(writes)) throw new BufferError('invalid', 'writes 应为数组');
@@ -390,7 +390,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         // 没补写的当没写进去。文件正是打算写出的那份字节时，那一版和之前的确实写进去了（哪怕那一版现在读不出来）。
         const landed = intent !== null && this.diskHash === intent.hash ? intent.v : mark.v;
         this.forgetWrites((one) => one.v > landed);
-        this.unlogged.push({ type: 'recovery_skipped', actor: null, session: null, head: history.head, written: landed, message: error.message });
+        this.unlogged.push({ type: 'recovery_skipped', actor: null, session: null, head: history.head, written: landed, message: reasonOf(error, '没补写') });
         await this.retryLog();
         return this.setProblem(this.logProblem());
       }
@@ -495,7 +495,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       try {
         await this.ensureHistory();
       } catch (error) {
-        throw new BufferError('log_failed', `版本记录读不了：${error.message}`);
+        throw new BufferError('log_failed', `版本记录读不了：${reasonOf(error, '版本记录读不了')}`);
       }
     }
 
@@ -1136,7 +1136,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
       try {
         await this.record(lines, { advance: false });
       } catch (error) {
-        throw new BufferError('log_failed', `版本记录写不进去，没有撤销：${error.message}`);
+        throw new BufferError('log_failed', `版本记录写不进去，没有撤销：${reasonOf(error, '版本记录写不进去')}`);
       }
       this.unlogged = [];
       this.advance(lines);
@@ -1193,7 +1193,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
             data = await documentAt(state, this.id, value.version, path, history);
           } catch (error) {
             const code = error.code === 'bad_file' ? 'bad_file' : 'unavailable';
-            throw new BufferError(code, `这批已经写进去了（版本 ${value.version}），但现在读不回来：${error.message}`);
+            throw new BufferError(code, `这批已经写进去了（版本 ${value.version}），但现在读不回来：${reasonOf(error, '写进去了读不回来')}`);
           }
           if (documentHash(data) !== value.hashes[path]) throw new BufferError('bad_file', `这批已经写进去了（版本 ${value.version}），但版本记录读出来的 ${path} 和当时的对不上`);
         }
@@ -1354,7 +1354,7 @@ export function createBuffer({ host, state, writeDelayMs = 300, idleMs = 10 * 60
         await this.record(recorded, { advance: false });
         this.unlogged = [];
       } catch (error) {
-        throw new BufferError('log_failed', `版本记录写不进去，整批没有写入：${error.message}`);
+        throw new BufferError('log_failed', `版本记录写不进去，整批没有写入：${reasonOf(error, '版本记录写不进去')}`);
       }
       this.advance(recorded);
       if (submitted) this.operations.set(submitted.operation, submitted);

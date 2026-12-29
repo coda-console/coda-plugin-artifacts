@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { ERRORS } from '../plugin/lib/errors.mjs';
+import { BufferError, ERRORS, reasonOf } from '../plugin/lib/errors.mjs';
 import * as view from '../plugin/view/host/errors.mjs';
 
 const LIB = new URL('../plugin/lib/', import.meta.url);
@@ -32,4 +32,22 @@ test('docs/module-api.md 第 4 节列出表里的每个码', async () => {
   const start = doc.indexOf('## 4. 错误');
   const section = doc.slice(start, doc.indexOf('\n## ', start + 1));
   for (const code of Object.keys(ERRORS)) assert.match(section, new RegExp(`\\| \`${code}\` \\|`), `第 4 节没有 ${code}`);
+});
+
+test('系统的报错给人看时是一句中文，不带英文和路径，原话进日志；我们自己写的句子照原样', (t) => {
+  const logged = [];
+  t.mock.method(console, 'warn', (line) => logged.push(line));
+  const system = (code) => Object.assign(new Error(`${code}: whatever, open '/somewhere/inside/图.png'`), { code });
+  const said = Object.fromEntries(['EACCES', 'EPERM', 'ENOSPC', 'EROFS', 'ENOENT', 'EIO', 'ERR_FS_FILE_TOO_LARGE'].map((code) => [code, reasonOf(system(code), '没写进文件')]));
+  assert.deepEqual(said, { EACCES: '没有权限', EPERM: '没有权限', ENOSPC: '磁盘满了', EROFS: '这个位置只能读', ENOENT: '文件不在了', EIO: '系统报错（EIO）', ERR_FS_FILE_TOO_LARGE: '系统报错（ERR_FS_FILE_TOO_LARGE）' });
+  assert.deepEqual([logged.length, logged[0]], [7, "没写进文件：EACCES: whatever, open '/somewhere/inside/图.png'"]);
+  for (const ours of [new BufferError('unavailable', '过一会儿再试'), new Error('待补写的内容收不了'), Object.assign(new Error('不要了'), { code: 20 })]) assert.equal(reasonOf(ours, '没办成'), ours.message);
+  assert.equal(reasonOf('只有一句话', '没办成'), '只有一句话');
+  assert.equal(logged.length, 7);
+});
+
+test('模块里给人看的话不直接带系统报错的原文', async () => {
+  // 自己拼的、已经换过的不在此列：JSON 解析（只说哪里不对）、图片文件的段（自己抛的）、宿主送信的结果。
+  const loose = [...(await source()).matchAll(/new BufferError\('(?:unavailable|log_failed|write_failed|read_only)', `[^`]*\$\{error\.message\}/g)].map(([text]) => text);
+  assert.deepEqual(loose, []);
 });

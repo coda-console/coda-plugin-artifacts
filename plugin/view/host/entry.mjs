@@ -36,6 +36,8 @@ export function pathOfInput(text) {
 export const problemOfPath = (path) => (formatFor(path) ? null : `只能打开 ${FORMATS.filter((one) => one.home).flatMap((one) => one.extensions).join('、')} 文件`);
 
 const wordsOf = (error) => error?.message ?? String(error);
+/** 人认得的名字：去掉文件夹和扩展名；认不得的格式留着扩展名。 */
+export const titleOf = (path) => formatFor(path)?.nameOf(path) ?? path.split('/').pop();
 
 /**
  * 等用户选定并打开一个文件，回答 open(path, id) 的结果。`session`：当前会话，path 为 context 指定的文件；`last`：这个会话上次打开的文件（相对工作目录），没有为 null；
@@ -141,7 +143,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
       } catch (failure) {
         if (signal?.aborted) return;
         page?.say('');
-        show(`打不开：${wordsOf(failure)}`);
+        show(`「${titleOf(path)}」打不开：${wordsOf(failure)}`);
       } finally {
         clearTimeout(slow);
       }

@@ -15,7 +15,7 @@ import { chunk, chunksOf, exifOf, fixture, look, pngOf, riff, webpOf, withParts 
 import { another, reddens } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
 
-const YET = { message: '这种图还改不了，只能看', saveAs: false }, OTHER = { message: '这种图看得了，存不回去。要改就另存一份 PNG', saveAs: true }, BIG = { message: '这张图太大，只能看', saveAs: false };
+const YET = { message: '这种图还改不了，只能看', saveAs: false }, OTHER = { message: '这种图看得了，存不回去。要改就另存一份 PNG', saveAs: true }, BIG = { message: '超过 5000 万像素，只能看；缩小以后能改', saveAs: false };
 const bad = (message) => ({ code: 'bad_file', message });
 const s15 = (v) => { const b = Buffer.alloc(4); b.writeInt32BE(Math.round(v * 65536)); return b; };
 /** 一份只有要紧几项的色彩配置。 */

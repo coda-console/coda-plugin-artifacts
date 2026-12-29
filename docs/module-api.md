@@ -2080,6 +2080,7 @@ await notices.anchorNotice(id, { session, item });        // → { anchorNotice?
 - `anchorFor(at, documents)` → `{ anchor, label, location }` 或 `{ missing }`，也可以直接抛 `BufferError` 说清哪里不对。白板：一个元素时图钉钉在它的右上角（箭头钉在中间），`location` 是 `{ x?, y?, ids }`；几个元素时和人选中几样说一句是同一个形状（见第 10 节「几样一起说的位置」），`location` 是 `{ x?, y?, ids, picked: true }`。文本：每个片段都要恰好出现一次，锚在第一个上，`anchor` 是 `''`，`location` 是 `{ text }`（引文锚）。
 - `labels.at`、`labels.atMany`：`at` 写错时提示里怎么称呼它（白板「元素编号」「编号」）。
 - `panelGuide`（可选）：面板写法在哪。
+- `panelProblem(panel, documents)`（可选）：面板对着现在的内容不能收的原因，`propose` 以 `not_found` 拒绝、什么都不记。图片用它查算法里照字面写明的层在不在；算法照旧不执行，拼出来的编号查不到，试看时才报。
 - `proposalHint(toolName)`（可选）：批注的来信在「怎么改文件」那一行之后多一句，说可以给面板、用哪个工具、写法在哪。没有 `kit` 的格式不加；「问 agent」的请求不加。
 
 ### 视图和模块共用的判断（`lib/formats/board-paths.mjs`）

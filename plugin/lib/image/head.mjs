@@ -22,7 +22,7 @@ export function megabytesOf({ kind, bits = 8, w, h }, layers = 0) {
 
 const SAY = {
   other: { message: '这种图看得了，存不回去。要改就另存一份 PNG', saveAs: true },
-  big: { message: '这张图太大，只能看', saveAs: false },
+  big: { message: '超过 5000 万像素，只能看；缩小以后能改', saveAs: false },
   yet: { message: '这种图还改不了，只能看', saveAs: false },
 };
 

@@ -5,7 +5,7 @@
 import { constants } from 'node:fs';
 import { link, lstat, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative } from 'node:path';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { asideOf, reasonsOf, setAside } from './file-groups.mjs';
 import { fileAt, fileDir, fileIdOf, inside, tempPathOf } from './files.mjs';
 import { listFiles } from './find-files.mjs';
@@ -245,7 +245,7 @@ export function createHome({ state, list = listFiles, now = () => performance.no
     } catch (error) {
       if (error.code === 'EEXIST') return { path, exists: true };
       if (error instanceof BufferError) throw error;
-      throw new BufferError('unavailable', `没有建成（${error.code ?? error.message}）`);
+      throw new BufferError('unavailable', `没有建成：${reasonOf(error, '没有建成')}`);
     }
   }
 

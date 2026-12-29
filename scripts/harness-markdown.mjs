@@ -5126,7 +5126,7 @@ check('file-action', '从文件菜单点开（args.file）：照给的绝对路�
   try {
     await writeFile(join(outside, '外面的.md'), '# 外面的\n');
     await act(join(outside, '外面的.md'));
-    await until('说清为什么打不开', () => ev(`document.querySelector('.ca-files-fault')?.textContent === '打不开：文件不在会话的工作目录之内'`));
+    await until('说清为什么打不开', () => ev(`document.querySelector('.ca-files-fault')?.textContent === '「外面的」打不开：文件不在会话的工作目录之内'`));
   } finally {
     await rm(outside, { recursive: true, force: true });
   }

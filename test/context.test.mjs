@@ -168,6 +168,11 @@ test('第二次打开目标失败，回到原文件并保留失败原因', async
   assert.equal(notice, '没能换到 next.md：连接断了');
 });
 
+test('打不开的写明是哪一份：名字照栏上的叫法，认不得的格式留着扩展名', async () => {
+  const { titleOf } = await import('../plugin/view/host/entry.mjs');
+  assert.deepEqual(['照片/截断.jpg', '/a/b/外面的.md', '计划.board.json', '说明.pdf'].map(titleOf), ['截断', '外面的', '计划', '说明.pdf']);
+});
+
 /** 一页视图：`views` 是挂过的几次，`send` 是宿主发来的 context。`ask`：离开要等 `accept`；`asking`：还没问完自己是谁，这一次开哪一份没定（问完了照 boot.mjs 登记 onAsked）。 */
 function page(first, { ask = false, asking = false } = {}) {
   const views = [];

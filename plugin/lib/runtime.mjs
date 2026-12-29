@@ -14,7 +14,7 @@ import { randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isMine } from './changes.mjs';
-import { BufferError, reusedOperation } from './errors.mjs';
+import { BufferError, reusedOperation, reasonOf } from './errors.mjs';
 import { fileDir, isAbsent, readMeta, sha256, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { inputsOf, readHistory, receiptsOf } from './history.mjs';
@@ -221,7 +221,7 @@ export function createRuntime({ state, buffer }) {
     try {
       return receiptsOf(await readHistory(state, id));
     } catch (error) {
-      throw new BufferError('log_failed', `版本记录读不了：${error.message}`);
+      throw new BufferError('log_failed', `版本记录读不了：${reasonOf(error, '版本记录读不了')}`);
     }
   };
 

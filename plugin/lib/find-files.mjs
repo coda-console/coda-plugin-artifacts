@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process';
 import { access, lstat, readdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { allFormats, formatFor } from './formats/index.mjs';
 
 const MAX_DEPTH = 6;
@@ -124,7 +124,7 @@ async function scan(checkout, { maxEntries, signal, git, every }) {
       try {
         entries = await readdir(join(checkout, rel), { withFileTypes: true });
       } catch (error) {
-        if (!rel) throw new BufferError('unavailable', `无法读取工作目录（${error.code ?? error.message}）`);
+        if (!rel) throw new BufferError('unavailable', `无法读取工作目录：${reasonOf(error, '无法读取工作目录')}`);
         skipped++;
         continue;
       }

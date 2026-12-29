@@ -478,7 +478,7 @@ const built = (path) => ({ status: 200, path, exists: false, error: undefined })
 const failed = (error) => ({ status: 503, path: undefined, exists: undefined, error });
 
 test('新建、另存写到一半失败，不留半份文件；再试一次是新建的、内容完整', (t) => both(async ({ ask, read, path, whole, others }) => {
-  assert.deepEqual(await faulty(t, { half: true }, ask), failed('没有建成（ENOSPC）'));
+  assert.deepEqual(await faulty(t, { half: true }, ask), failed('没有建成：磁盘满了'));
   assert.deepEqual(await others(), []);
   assert.deepEqual(await ask(), built(path));
   whole(await read(path));
@@ -486,7 +486,7 @@ test('新建、另存写到一半失败，不留半份文件；再试一次是�
 }));
 
 test('写到一半失败、那半份又删不掉：它不在要建的名字上，再试一次照样是新建的', (t) => both(async ({ ask, read, path, whole, others }) => {
-  assert.deepEqual(await faulty(t, { half: true, stuck: true }, ask), failed('没有建成（ENOSPC）'));
+  assert.deepEqual(await faulty(t, { half: true, stuck: true }, ask), failed('没有建成：磁盘满了'));
   const left = await others();
   assert.deepEqual(left.map((name) => isTempOf(name, path)), [true]);
   assert.deepEqual(await ask(), built(path));
@@ -519,7 +519,7 @@ test('临时文件碰巧和别的重名：不说成已经有了，也不动那�
 
 test('放不上去：不建，说清原因，什么都不留；本来就有的照样打开', (t) => both(async ({ ask, read, path, others, put: add }) => {
   const unsupported = '没有建成：这个文件夹所在的磁盘不支持硬链接，请建在别处';
-  for (const [refused, error] of [['ENOTSUP', unsupported], ['EPERM', unsupported], ['EIO', '没有建成（EIO）']]) {
+  for (const [refused, error] of [['ENOTSUP', unsupported], ['EPERM', unsupported], ['EIO', '没有建成：系统报错（EIO）']]) {
     assert.deepEqual(await faulty(t, { refused }, ask), failed(error));
     assert.deepEqual(await others(), []);
   }
