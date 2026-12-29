@@ -1,13 +1,13 @@
 // 刚写的字先兜住：没交上的改动在客户端里留一份底（window.coda.setState），下次打开同一个文件时补交（capabilities/unsent-board.mjs、unsent-text.mjs）。
 // 客户端的那一格在 App 的内存里，不经插件宿主：宿主停下、页面被换掉都还在，退出 App 就没有了。
 // - 一格是这台设备上同一个插件视图的所有页共用的，存是整份盖过去，页面又读不到别页后来存的。所以一格里按「会话 + 文件编号」分条，
-//   每次存都把载入时看到的别的条目原样带上。认编号不认路径：同一个会话会换工作目录，那边同名的是另一份文件，编号里有目录。
+//   每次存都把载入时看到的别的条目原样带上。所以没有自己的新东西就不存：什么都没写也存一遍，盖回去的是载入时的旧样子，别页后来存下的字就没了。认编号不认路径：同一个会话会换工作目录，那边同名的是另一份文件，编号里有目录。
 //   两页同时有没交上的字时只保得住后存的那页（docs/module-api.md 第 9 节「没交上的改动」）。
 //   原样带着的条目可能早就交上了：补交的一方先按写入编号问模块，写进去过的悄悄清掉。
 // - 只留改动，不留整份内容；内容不进诊断。
 // - 上限 SPACE：装不下时先保最近的，装不下的只记下「有几处没保住」（lost），下次打开说得出来。
 // - 平时一改就存，最多隔 GAP 毫秒一次；很长的文档、一次动几百个元素的白板存一次要几毫秒到十几毫秒，不在按键那一下里存，隔得更开（SLOW、SHARE）；
-//   页面要走时（离开、关掉、宿主停下）先让编辑器把攒着的发出去，再马上存一次。
+//   页面要走时（离开、关掉、宿主停下）先让编辑器把攒着的发出去，还有没存的马上存。
 // 一条 = { id, session, file, kind, prefix, last, at, steps, lost?, stuck?, … }：
 //   prefix、last：这一页的写入编号怎么拼、已经用到几号；steps：没确认的改动，从旧到新，每步带 key（改的是哪个文档）和 after（它的写入编号一定比这个大）；
 //   lost：没保住的 [{ key, after }]；stuck：补交时对不上，留给人看的原因。其余由各自的补交去认。
@@ -16,8 +16,6 @@
 //   一条太长就留它最后存得下的那一份，不截半句。
 // 再有一个 page：这一页是哪个画面（screen.mjs），{ session, id }。带着文件载入的一页（own）当场存，上面两样都清掉了也还留着：重来时要靠它认。
 //   没带文件的只搭车，有上面两样要存才带上它：那一格几个会话共用、又是整份盖的，为一个编号多存一次，就可能把别页刚存下的字盖掉。
-// 还有一个 seen：「上次看过的」的记号（viewed.mjs），{ session, at, ids }，只有手机上没带文件的首页存，格子里没有它时存一次：
-//   那一刻刚载入、别的条目都是最新的，盖不掉谁的。几个会话共用一格，后来的盖掉先前的，那个会话的那一行就重新来过。
 
 // 客户端按 JSON 的字符数限 128 KiB（含外面包的一层），超了抛错。
 export const SPACE = 128 * 1024 - 64;
@@ -114,12 +112,12 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
   const listeners = new Set();
   const untold = [];
   let timer = null;
+  let owing = false; // 有改了还没存下的：排着，或上回没存进去
   let savedAt = -Infinity;
   let took = 0; // 上次存花了几毫秒
   let blank = true; // 格子里现在是不是空的
   let screen = null; // 这一页是哪个画面：{ session, id }
   let held = false; // 只剩编号时，这一格也留着
-  let seen = null; // 「上次看过的」的记号：{ session, at, ids }
   const watchers = new Set(); // 别的文件留着的字变了
   const stirred = () => {
     for (const watcher of [...watchers]) watcher();
@@ -132,7 +130,6 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     others = list(state?.unsent, wellFormed);
     for (const { key, text, at } of list(state?.words, isWords)) words.set(key, { key, text, at, kept: { text, at } });
     if (typeof state?.page?.session === 'string' && typeof state.page.id === 'string') screen = { session: state.page.session, id: state.page.id };
-    if (typeof state?.seen?.session === 'string' && Number.isFinite(state.seen.at) && Array.isArray(state.seen.ids)) seen = { session: state.seen.session, at: state.seen.at, ids: state.seen.ids };
     blank = others.length === 0 && words.size === 0;
   };
   function save() {
@@ -140,22 +137,24 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     if (timer !== null) clock.clearTimeout(timer);
     timer = null;
     const started = tick();
-    const { unsent, room } = pack([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])], SPACE - (screen ? size({ page: screen }) : 0) - (seen ? size({ seen }) : 0));
+    const { unsent, room } = pack([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])], SPACE - (screen ? size({ page: screen }) : 0));
     const said = fitWords([...words.values()], room - size({ words: [] }));
-    const empty = unsent.length === 0 && said.length === 0 && !(held && screen) && !seen;
+    const empty = unsent.length === 0 && said.length === 0 && !(held && screen);
+    owing = false;
     if (!empty || !blank) {
       try {
-        coda()?.setState?.(empty ? null : { unsent, ...(said.length > 0 ? { words: said } : {}), ...(screen ? { page: screen } : {}), ...(seen ? { seen } : {}) });
+        coda()?.setState?.(empty ? null : { unsent, ...(said.length > 0 ? { words: said } : {}), ...(screen ? { page: screen } : {}) });
         blank = empty;
         for (const { key, text, at } of said) words.get(key).kept = { text, at };
       } catch {
-        // 存不进去只是少了这份底，写照常进行
+        owing = true; // 存不进去只是少了这份底，写照常进行；下回再存
       }
     }
     savedAt = clock.now();
     took = tick() - started;
   }
   function touch() {
+    owing = true;
     if (timer !== null) return;
     const slow = took > SLOW;
     const wait = savedAt + Math.max(GAP, slow ? took * SHARE : 0) - clock.now();
@@ -179,7 +178,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
       const session = sessions.get(id);
       if (session === undefined) return { changed() {}, release() {}, releaseAfter() {}, dropped: () => false };
       const own = `${clock.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-      let last = '';
+      let last = ''; // 上回存的时候这一份是什么样，没有是空的
       let at = 0;
       const record = {
         id: own,
@@ -190,7 +189,10 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
         again,
         entry() {
           const now = record.dropped && !record.stays ? null : body();
-          if (!now || now.steps.length === 0) return null;
+          if (!now || now.steps.length === 0) {
+            last = '';
+            return null;
+          }
           const key = JSON.stringify(now.steps);
           if (key !== last) {
             last = key;
@@ -198,13 +200,20 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
           }
           return { id: own, session, file: id, kind, at, ...now };
         },
+        /** 和上回存的不一样了。 */
+        moved() {
+          const was = last;
+          record.entry();
+          return last !== was;
+        },
       };
       mine.set(own, record);
       const release = () => {
+        const moved = record.moved();
         const left = mine.has(own) && record.entry();
         mine.delete(own);
         if (left) others.push(left);
-        save();
+        if (owing || moved) save();
         if (left) stirred();
       };
       const releaseAfter = (done) => {
@@ -318,18 +327,6 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
         if (own) touch();
       },
     },
-    /** 「上次看过的」的记号，按会话。 */
-    seen: {
-      read(session) {
-        load();
-        return seen?.session === session ? { at: seen.at, ids: seen.ids } : null;
-      },
-      write(session, { at, ids }) {
-        load();
-        seen = { session, at, ids };
-        touch();
-      },
-    },
     /** 补交的结果：{ id（文件编号）, restored（补上几处）, lost（几处太大没保住）, stuck（对不上的那条，带 shown：给人看的字） }。 */
     tell(result) {
       if (listeners.size === 0) untold.push(result); // 界面还没好：攒着，接上再说
@@ -340,7 +337,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
       for (const result of untold.splice(0)) listener(result);
       signal?.addEventListener('abort', () => listeners.delete(listener), { once: true });
     },
-    /** 页面要走时先调 `flush`（让攒着的马上发出去），再存底。 */
+    /** 页面要走时先调 `flush`（让攒着的马上发出去），再把还没存的存下。 */
     onLeave(flush) {
       leaving.add(flush);
       return () => leaving.delete(flush);
@@ -353,7 +350,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
           console.error(error);
         }
       }
-      save();
+      if (owing || [...mine.values()].some((one) => one.moved())) save();
     },
   };
 }

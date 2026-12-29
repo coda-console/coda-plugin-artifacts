@@ -7,6 +7,7 @@ import test from 'node:test';
 import { createFocus, focusFor } from '../plugin/lib/focus.mjs';
 import { viewsOf } from '../plugin/lib/screens.mjs';
 import { loadLib, startEnv } from './support/env.mjs';
+import { failStat } from './support/faults.mjs';
 import { clocked, spot } from './support/focus-clock.mjs';
 import { setup, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
@@ -103,6 +104,32 @@ test('手机上切走的页也说自己露着：几页都这么说时只认人�
   assert.deepEqual([g.dots(), f.look().point.seen, real.focus.opened('s1')[0].id], [[], true, 'f'], '点过去了');
   // 反过来：现在 g 是藏着的那一页。
   assert.deepEqual([point(real, 'g'), f.dots()], [[], ['g']]);
+});
+
+test('手机上整个收起来，几页一起交底：在后台画过的不当看过，谁先说藏了都一样；真在眼前画出来的照旧算；电脑上照旧', () => {
+  for (const first of ['f', 'g']) {
+    const real = clocked();
+    record(real, 's1', ['f', 'g']);
+    const f = tab(real, 'f', { on: 'ios' });
+    real.step(1000);
+    const g = tab(real, 'g', { on: 'ios' }); // 眼前是它
+    point(real, 'f');
+    f.draw();
+    for (const one of first === 'g' ? [g, f] : [f, g]) one.show(false);
+    assert.equal(f.look().point.seen, false, `${first} 先说藏了`);
+    // 又回来，还是 g 在眼前：点还亮着；点过去看到了才灭。
+    for (const one of [f, g]) one.show(true);
+    assert.deepEqual([g.dots(), f.look().point.seen], [['f'], false]);
+    f.touch();
+    assert.deepEqual([g.dots(), f.look().point.seen], [[], true]);
+  }
+  const real = clocked();
+  record(real, 's1', ['f']);
+  const f = tab(real, 'f');
+  point(real, 'f');
+  f.got = f.look().point.id; // 露着时画出来了，还没报就藏了：电脑上的页自己说得准
+  f.show(false);
+  assert.equal(f.look().point.seen, true);
 });
 
 test('只在手机上、同一个会话、都说自己露着的几页之间比：别的设备并排两页都算；说了藏着的、断开久了的不参加；停在首页的也算一页', () => {
@@ -256,6 +283,26 @@ test('重启后头一次从盘上补：只读一次；读着的时候又存了�
   assert.deepEqual(real.focus.opened('s2'), [{ id: 'g' }]);
 });
 
+test('重启以后头一次没读成：什么都不记，单份页再来问就再读；中间页报到了，名单照样是全的，指着的那份亮得出来', async () => {
+  const views = { views: ['f', 'g'].map((id) => ({ page: id, alone: true, files: [{ id, path: `${id}.md`, checkout: '/w', at: 1_000_000 }], at: 1_000_000 })) };
+  let reads = 0;
+  const real = clocked({ read: async () => { if ((reads += 1) === 1) throw new Error('一时读不出'); return views; } });
+  await real.focus.recall('s1', true);
+  const g = tab(real, 'g');
+  assert.deepEqual([point(real, 'f'), g.dots()], [[], []], '还不知道开过它');
+  await real.focus.recall('s1', true);
+  await real.focus.recall('s1', true);
+  assert.deepEqual([reads, point(real, 'f'), real.focus.held('f'), g.dots()], [2, [], true, ['f']]);
+  assert.deepEqual(real.focus.opened('s1'), [{ id: 'g', front: true }, { id: 'f' }]);
+  // 没读成以后，别处存了新的：那是读过、存好的整份，不用再读。
+  let tries = 0;
+  const other = clocked({ read: async () => { tries += 1; throw new Error('一时读不出'); } });
+  await other.focus.recall('s1', true);
+  record(other, 's1', ['f', 'g']);
+  await other.focus.recall('s1', true);
+  assert.deepEqual([tries, other.focus.opened('s1')], [1, [{ id: 'f' }, { id: 'g' }]]);
+});
+
 test('重启以后助手指一份关掉了的：回没在眼前、亮了个点；没开过的说人开过哪几份', async (t) => {
   const { workspace, state } = await setup();
   const lib = await loadLib();
@@ -312,6 +359,14 @@ test('「上次看过的」：近的在前，最多六份；之后又看过的�
   await env.svc('POST', `/files/${ids['f4.md']}/focus`, { view: 'v', n: 1, session: 's1', alone: true, on: 'ios', visible: false });
   await env.svc('POST', `/files/${ids['f3.md']}/focus`, { view: 'w', n: 1, session: 's1', alone: true, on: 'mac', visible: false });
   assert.deepEqual(await left(), ['f8.md', 'f3.md', 'f2.md', 'f1.md'], '开着的不列；开在 Mac 上的照列');
+  // 一时读不出的不当成没有：这回不列，还记在里头，读得出了就又列着。
+  const undo = failStat(join(workspace, 'f2.md'));
+  const doubt = await viewed({ since: first.at, ids: first.ids });
+  undo();
+  assert.deepEqual([doubt.files.map((one) => one.path), doubt.ids.includes(ids['f2.md'])], [['f8.md', 'f3.md', 'f1.md'], true]);
+  assert.deepEqual((await viewed({ since: first.at, ids: doubt.ids })).files.map((one) => one.path), ['f8.md', 'f3.md', 'f2.md', 'f1.md']);
+  await rm(join(workspace, 'f1.md'));
+  assert.ok(!(await viewed({ since: first.at, ids: doubt.ids })).ids.includes(ids['f1.md']), '真没有了的不再问');
   const again = await viewed();
   assert.ok(again.ids.includes(ids['f4.md']), '头一次问时开着的（App 刚被收掉、连着还没断）记在里头，断了就列');
 });
@@ -323,8 +378,8 @@ test('记录里标着用过一份文件一个标签；旧版的照认', () => {
 
 test('先后随机：两个会话开标签、切来切去、关掉、断开，助手到处指，电脑上、手机上各一半：亮点和笨办法一样', () => {
   const FILES = ['f', 'g', 'h', 'k'];
-  const met = { dots: 0, seen: 0, relit: 0, closed: 0, none: 0, later: 0 };
-  for (let seed = 1; seed <= 600; seed += 1) {
+  const met = { dots: 0, seen: 0, relit: 0, closed: 0, none: 0, later: 0, fold: 0 };
+  for (let seed = 1; seed <= 1000; seed += 1) {
     const { pick, next } = random(seed);
     const real = clocked();
     const sides = ['s1', 's2'].map((session) => ({ session, tabs: new Map(), front: null, opened: [] }));
@@ -347,7 +402,7 @@ test('先后随机：两个会话开标签、切来切去、关掉、断开，�
     };
     for (let i = 0; i < 40; i += 1) {
       const side = pick(sides);
-      const kind = pick(['open', 'open', 'close', 'point', 'point', 'point', 'again', 'again', 'draw', 'draw', 'report']);
+      const kind = pick(['open', 'open', 'close', 'point', 'point', 'point', 'again', 'again', 'draw', 'draw', 'report', 'fold']);
       const looked = [...points].filter(([, point]) => point.seen).map(([file]) => file);
       const id = pick(kind === 'again' && looked.length > 0 ? looked : FILES);
       const front = side.tabs.get(side.front);
@@ -381,8 +436,14 @@ test('先后随机：两个会话开标签、切来切去、关掉、断开，�
         front.draw();
         const point = points.get(side.front);
         if (point && !point.seen && (!point.only || point.only === side.session)) { point.seen = true; met.seen += 1; }
-      } else if (kind === 'draw' && on === 'ios') for (const one of side.tabs.values()) if (one.id !== side.front) one.draw(); // 藏着的都画上
+      } else if (kind === 'draw' && on === 'ios') {
+        for (const one of side.tabs.values()) if (one.id !== side.front) one.draw(); // 藏着的都画上
+      }
       else if (kind === 'report') for (const one of side.tabs.values()) one.say();
+      else if (kind === 'fold' && on === 'ios') { // 整个收起来、又回来：各页一个接一个地说，先后不定；没碰谁，谁也不多看过一处
+        for (const visible of [false, true]) for (const [, one] of [...side.tabs.values()].map((one) => [next(), one]).sort(([a], [b]) => a - b)) one.show(visible);
+        met.fold += 1;
+      }
       for (const [file, point] of points) if (point.seen && !sides.some((one) => one.tabs.has(file))) point.may = true; // 看过、都关了的：过一会儿收，收没收都不亮点
       for (const one of sides) {
         const want = one.opened.filter((file) => file !== one.front && points.has(file) && !points.get(file).seen && (!points.get(file).only || points.get(file).only === one.session));
@@ -394,5 +455,5 @@ test('先后随机：两个会话开标签、切来切去、关掉、断开，�
     }
     real.focus.close();
   }
-  assert.ok(met.dots > 3000 && met.seen > 300 && met.relit > 100 && met.later > 30 && met.closed > 100 && met.none > 100, JSON.stringify(met));
+  assert.ok(met.dots > 3000 && met.seen > 300 && met.relit > 100 && met.later > 30 && met.closed > 100 && met.none > 100 && met.fold > 100, JSON.stringify(met));
 });

@@ -174,10 +174,11 @@ test('「最近改过的」不列名单里有的，名单里的一并说标题�
   const answer = await ask({ id: ids['a.md'], opened });
   assert.deepEqual(answer.files.map((one) => one.path).sort(), ['b.md', 'd.md', 'f.md'], '去掉名单里的再取头几个');
   assert.deepEqual(answer.opened, [{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }, { id: ids['docs/c.md'], path: 'docs/c.md', title: '标题 docs/c.md' }]);
-  assert.deepEqual((await ask({ id: ids['a.md'] })).opened, []);
+  assert.deepEqual([(await ask({ id: ids['a.md'] })).opened, answer.unsure], [[], []], '没登记过的、文件不在了的都确认开不到');
   const undo = failRead(join(state, 'files', ids['docs/c.md'], 'meta.json'));
   t.after(undo);
-  assert.deepEqual((await ask({ id: ids['a.md'], opened })).opened, [{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }], '一时读不出的也不说');
+  const doubt = await ask({ id: ids['a.md'], opened });
+  assert.deepEqual([doubt.opened, doubt.unsure], [[{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }], [ids['docs/c.md']]], '登记信息一时读不出的不说开得到，另说说不清');
 });
 
 test('首页的「最近」不重复列上面有的，后面的补上来', () => {

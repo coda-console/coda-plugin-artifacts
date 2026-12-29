@@ -24,7 +24,7 @@ import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { createShown } from './shown.mjs';
 import { installShims, installWorkers } from './shims.mjs';
-import { deadline, startup } from './startup.mjs';
+import { deadline, startup, unlessStopped } from './startup.mjs';
 import { createStrays } from './strays.mjs';
 import { createTrail } from './trail.mjs';
 import { createTouched } from './touched.mjs';
@@ -158,9 +158,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
       alone?.touched?.mark(false);
       if (one && !going) bring();
     });
-    let format, own, ready; // 现在打开的（或正在试的）这一种
     let arrival; // 这一次要到的那一处：有它就不管上次停在哪
-    let remembered;
     const asked = path;
     if (!home && !switched) mine = null;
     const [front] = one ? screen.files(session) : [];
@@ -168,16 +166,18 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
     let came = null; // 从列表上进了旧格子里留着字的一份：名字前面给一行回去
     let fileId = null;
     const strays = one ? createStrays({ session, except: () => [mine, fileId], signal }) : null;
-    const viewed = one && !clicked.asked && window.coda?.platform === 'ios' ? createViewed({ session, on: 'ios', cell: unsent.seen, shown: visible }) : null;
-    const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
+    const viewed = one && !clicked.asked && window.coda?.platform === 'ios' ? createViewed({ session, on: 'ios', touched: alone.touched, shown: visible }) : null;
+    const { meta, format, own, ready, remembered, tuckedAsked, spot, ...parts } = await chooseFile({
       session, path, id: wanted, signal, last, lastId: back?.id ?? undefined, switched, opened, screen, turn, base, strays, viewed, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
       forget: async () => screen.remove(session, back.id),
-      async open(path, known) {
-        trace.format = format = formatFor(path);
-        shell.setFormat(format);
-        own = editors.of(format);
-        ready = format.editor.workers ? boot.step('workers', async () => {
+      // `stop`：这一趟的中止。中止以后栏上写着哪一种、开着的是哪一份都是后一趟的了，这一趟成没成都不再动。
+      async open(path, known, stop) {
+        const format = formatFor(path);
+        const step = (id, run) => boot.step(id, () => unlessStopped(run(), stop));
+        shell.setFormat(trace.format = format);
+        const own = editors.of(format);
+        const ready = format.editor.workers ? step('workers', async () => {
           await own.workers(() => installWorkers(platform, resolve(format.editor.workers)));
           trace.workerScripts = platform.workerScripts;
         }) : Promise.resolve();
@@ -190,37 +190,35 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
           shell.report(event);
         };
         try {
-          meta = await boot.step('open', () => call('files/open', { session, path, format: format.name, ...(known ? { id: known } : {}) }, { signal }));
-          signal.throwIfAborted();
+          meta = await step('open', () => call('files/open', { session, path, format: format.name, ...(known ? { id: known } : {}) }, { signal: stop }));
           unsent.opened(meta.id, session); // 上次没交上的改动按会话和文件编号找
           const { id } = meta;
           // 看见点才换过来的：带到助手指的那一处，不回上次停的地方。单份页看不到来的那一页亮没亮点：人点着打开的、没说去哪一处，那一处又没看过，就带；重来的不带。
           const brought = opened.dotted(session, id) ? 'dot' : one && path === clicked.asked && (!again || rang) && !line && !place ? 'click' : null;
-          connected = await boot.step('snapshot', () => connectFile({
-            id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: arrived, signal: AbortSignal.any([boot.signal, signal]),
+          connected = await step('snapshot', () => connectFile({
+            id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: arrived, signal: AbortSignal.any([boot.signal, stop]),
             opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids, pointed) => opened.lit(session, ids, pointed), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought, alone, shown: visible,
             away: (text) => late.say(`「${opened.called(id, meta.path)}」里${text}`),
             stayed: () => (arrival === undefined && brought !== 'dot' ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));
-          signal.throwIfAborted();
+          stop.throwIfAborted();
           fileId = meta.id;
           if (path === clicked.asked) mine = meta.id;
           else if (base && meta.id !== mine) came = { via: { kind: 'follow', from: base }, to: meta.path };
           unsent.arrived(meta.id); // 快照也取到了才算换过去：换文件时放一边的底这时定去留
         } catch (error) {
-          // 退回首页：栏上不留这个文件的叫法。
-          if (current()) {
-            shell.setFormat(trace.format = null);
+          if (!stop.aborted) {
+            shell.setFormat(trace.format = null); // 退回首页：栏上不留这个文件的叫法
             if (path === clicked.asked) mine = null; // 自己这一份也打不开：它的字照样要提
+            at(null);
           }
-          at(null);
           throw error;
         }
         // 记不下只是下次要从首页选，所以不等它。
         if (!one || meta.id === mine) screen.front(where, { id: meta.id, name: meta.path });
-        remembered = screen.settled(session);
+        const remembered = screen.settled(session);
         boot.track('remember', remembered);
-        return { meta, tuckedAsked, spot: path === asked ? spotOf(format, { line, place }) : undefined, ...connected };
+        return { ...connected, meta, format, own, ready, remembered, tuckedAsked, spot: path === asked ? spotOf(format, { line, place }) : undefined };
       },
     });
     if (!current()) return;

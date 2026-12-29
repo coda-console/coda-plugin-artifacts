@@ -12,7 +12,7 @@ export function connectStatus(chrome: Chrome, layers: LayersCapability, links: L
     saving = true;
     draw();
     layers.saveAs()
-      .then(({ path }) => links?.open({ kind: 'file', path }))
+      .then(({ path }) => links?.open({ kind: 'made', path }))
       .catch((error: unknown) => chrome.hint(error instanceof Error ? error.message : String(error)))
       .finally(() => {
         saving = false;

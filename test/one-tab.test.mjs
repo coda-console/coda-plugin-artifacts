@@ -6,11 +6,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { registerFile, sha256 } from '../plugin/lib/files.mjs';
+import { createLinks } from '../plugin/view/host/capabilities/links.mjs';
 import { said } from '../plugin/view/host/errors.mjs';
 import { pageOrder } from '../plugin/view/host/reload.mjs';
 import { createScreen } from '../plugin/view/host/screen.mjs';
 import { createStrays, strayText } from '../plugin/view/host/strays.mjs';
 import { createTurn, pageKind, STALE } from '../plugin/view/host/turn-to.mjs';
+import { connectStatus } from '../vendor/open-artifacts/packages/image-editor/src/status.ts';
 import { mockCoda, readJson, request, SAMPLE, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const S = 's1';
@@ -67,8 +69,22 @@ test('没开成在原处说原因，不悄悄在自己这里换；刚建好的�
   for (const [how, words] of cases) for (const made of [false, true]) {
     const { turn, opened, told } = turning(how);
     assert.equal(await turn.to({ session: S, path: '计划.md', made }, () => assert.fail('换了')), false);
-    assert.deepEqual([told, opened.length], [[made ? `${words}。文件已经建好，列表里有` : words], how.open ? 1 : 0]);
+    assert.deepEqual([told, opened.length], [[made ? words.replace('没能打开「计划」', '「计划」已经建好，没能打开') : words], how.open ? 1 : 0]);
   }
+});
+
+test('图片「另存一份」：存好了宿主不让开，说的是已经建好；不另外问一遍这个文件在不在', async () => {
+  const { turn, told, asked } = turning({ open: async () => { throw new Error('主窗口已关闭'); } });
+  const links = createLinks({ session: S, path: '照片.heic', id: 'p', follow: (path, fragment, made) => void turn.to({ session: S, path, fragment, made }) });
+  let act;
+  connectStatus(
+    { notice: (item) => { act = item.act; }, hint: (text) => assert.fail(text) },
+    { ready: () => true, readOnly: () => ({ message: '只读', saveAs: true }), saveAs: async () => ({ path: '照片.png' }) },
+    links,
+  )();
+  act.run();
+  await settle();
+  assert.deepEqual([told, asked.map(([path]) => path)], [['「照片」已经建好，没能打开：主窗口已关闭'], ['boards/where']]);
 });
 
 test('到点没有回音就算了：晚到的回答不再把标签开出来', async () => {
@@ -140,6 +156,24 @@ test('旧格子里的字：先问最近的，不回的再单独问在哪；真�
   await until(() => !drawn.at(-1).some((one) => one.id === 'c'));
   stop.abort();
   assert.ok(recents.every((ids) => ids.length <= 12));
+});
+
+test('旧格子里的字：问「最近的」一直没有回音，到点照样单独问，入口出得来；页面走了，单独问的也跟着停', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const stop = new AbortController();
+  const asked = [], stops = [];
+  let rows = null;
+  createStrays({ session: S, except: () => [], unsent: { strays: () => ['b'], watch() {} }, signal: stop.signal, ask: (path, _, { limit, signal }) => {
+    asked.push(path);
+    stops.push(signal);
+    if (path === 'boards/where') return Promise.resolve({ id: 'b', path: 'B.md' });
+    return new Promise((_, fail) => setTimeout(() => fail(new Error('到点了')), limit));
+  } }).watch((now) => { rows = now; }, stop.signal);
+  t.mock.timers.tick(8000);
+  for (let n = 0; n < 5; n += 1) await new Promise((done) => setImmediate(done));
+  assert.deepEqual([asked, rows], [['boards/recent', 'boards/where'], [{ id: 'b', path: 'B.md', name: 'B' }]]);
+  stop.abort();
+  assert.deepEqual(stops.map((one) => one.aborted), [true, true]);
 });
 
 test('一次最多问 12 份；连「最近的」都问不到时照样一份份问；没有就一次也不问', async () => {

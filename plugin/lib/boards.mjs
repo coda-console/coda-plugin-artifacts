@@ -1,12 +1,12 @@
 // 视图入口和外壳用的服务（host.serve 的 boards 服务，视图里是 coda-view://service/boards/…），见 docs/module-api.md 第 9 节：
 //   POST /files、/thumbs、/new、/adopt                     「全部文件」这一页的四条：分段列、搜索、缩略图、新建、另存（home.mjs）
 //   POST /lost      { session } → { files, total }；POST /back { session, id, rename? } → { path } 或 { taken } 或 { expired }  没提交就归档的，放回来（lost.mjs）
-//   POST /recent    { session, id?, opened? } → { files: [{ id, path, title }], opened: [{ id, path, title }] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个、名单里的几份（opened，编号）和已经不在的；标题和 /files 里的一样，名单里的也一并说
+//   POST /recent    { session, id?, opened? } → { files: [{ id, path, title }], opened: [{ id, path, title }], unsure: [id] }  这个工作目录里在这里打开过、改过的几个文件，最后动过的在前；不含 id 那个、名单里的几份（opened，编号）和已经不在的；标题和 /files 里的一样，名单里的也一并说，一时说不清开不开得到的在 unsure 里
 //   POST /link      { session, path, from? } → { path, absolute, format }  页面上点了指向文件的链接：在不在、在不在能打开的目录里、有没有打得开它的格式（files.mjs 的 linkedFile）
 //   POST /where     { session, path?, id? } → { id, path, absolute }   请宿主开一份文件之前先问在哪、打不打得开，只查不登记（files.mjs 的 whereIs）；只给 id 的照它登记的名字找
 //   POST /sample    { session } → { path }                在工作目录下写一份示例白板 sample.board.json（已有就不覆盖）
 //   POST /enter     { session, by, page?, on, opening?, asked?, alone?, apart? } → { page, again, files: [{ id, name, at, spot? }], current }   一页问自己是哪个画面，怎么认见 screens.mjs；name 是对外的名字，会话现在照它打开的不是这一份为 null
-//   POST /viewed    { session, on, since?, ids? } → { at, ids, files: [{ id, path, title }] }   「上次看过的」：这种设备上看过的几份，近的在前；带着上回的 at（since）和 ids 再来问，之后又看过的不再列
+//   POST /viewed    { session, on, since?, ids? } → { at, ids, files: [{ id, path, title }] }   「上次看过的」：这种设备上看过的几份，近的在前；带着头一回的 at（since）和上回的 ids 再来问，之后又看过的不再列；ids 是还有可能列出来的
 //   POST /keep      { session, by, page?, n, on, opening?, asked?, alone?, apart?, files: [{ id, at, spot? }], current } → { page } 或 { taken: true }   这个画面开着哪几份、眼前是哪一份，整份报（alone 的只报自己这一份，别的留着）；taken：画面归了别的页，不带 page 再报一次就另领一个
 //   下面三条给旧版插件的页面，只管最后那一份；它们合起来当一个画面。
 //   POST /last      { session } → { path }                这个会话上次打开的文件（哪种格式都行；对外的名字，files.mjs 的 nameOf），没有为 null；会话现在照这个名字打开的不是记下的那一份、记录里没有根（0.1.2 之前的）也是 null
@@ -18,7 +18,7 @@
 import { copyFile, constants, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BufferError } from './errors.mjs';
-import { confine, fileDir, linkedFile, nameOf, reaches, readMeta, rootsOf, whereIs, workspaceOf, writeAtomic } from './files.mjs';
+import { confine, fileDir, isGone, linkedFile, nameOf, reaches, readMeta, rootsOf, whereIs, workspaceOf, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { createHome } from './home.mjs';
 import { lastPath, readLast, readViews } from './last.mjs';
@@ -140,16 +140,22 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
     });
   };
   const home = createHome({ state });
-  /** 记着的一份 `meta`（带编号）会话现在照它的名字打得开的：{ id, path, title }；开不到、一时说不清的为 null。 */
-  const named = async (roots, id, meta) => {
+  /** 确实没有、够不着，不是这一次没读成。 */
+  const isOut = (error) => isGone(error) || error.code === 'not_found' || error.code === 'outside_workspace';
+  /**
+   * 编号 `id` 那一份，会话现在照它的名字打不打得开：{ id, path, title } 开得到；null 确认开不到（没登记过、名字现在指的是另一份、文件不在了、出了那几个根）；
+   * undefined 说不清（登记信息、文件一时读不出），下回再问。`meta`：它的登记信息，画面记录里的也行；不给就去读。
+   */
+  const named = async (roots, id, known) => {
     try {
+      const meta = known ?? await readMeta(state, id);
       if (!reaches(roots, meta)) return null;
       await confine(meta);
       const { mtimeMs: mtime, size } = await stat(join(meta.checkout, meta.path));
       const [{ title }] = await home.named(meta.checkout, [{ path: meta.path, mtime, size }]);
       return { id, path: nameOf(meta), title };
-    } catch {
-      return null;
+    } catch (error) {
+      return isOut(error) ? null : undefined;
     }
   };
   const routes = {
@@ -196,21 +202,22 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
     async '/recent'({ id, opened, session }, checkout) {
       const ids = (Array.isArray(opened) ? opened : []).filter((one) => typeof one === 'string').slice(0, LISTED);
       const roots = await rootsOf(host, session);
-      // 说了的，页面就当会话现在照这个名字打得开它，搜索、「最近」里不再列这个名字。一时读不出的也说不清是不是，不说：
+      // opened 里说了的，页面就当会话现在照这个名字打得开它，搜索、「最近」里不再列这个名字。说不清的另在 unsure 里：
       // 同一份多列一遍没关系，不能把当前目录里真打得开的同名那份藏掉。它自己照样列在开着的几份里。
-      const listed = await Promise.all(ids.map(async (one) => named(roots, one, await readMeta(state, one).catch(() => null))));
+      const listed = await Promise.all(ids.map((one) => named(roots, one)));
       const recent = await recentFiles(state, checkout, { except: [id, ...ids] });
-      return { files: (await home.named(checkout, recent)).map((one, n) => ({ id: recent[n].id, ...one })), opened: listed.filter(Boolean) };
+      return { files: (await home.named(checkout, recent)).map((one, n) => ({ id: recent[n].id, ...one })), opened: listed.filter(Boolean), unsure: ids.filter((_, n) => listed[n] === undefined) };
     },
-    // 「上次看过的」：第一次来问（没带 since）回答最近看过的几份，连同模块这会儿的时刻 at；以后带着那一刻和那几份来问，之后又看过的不再列。这会儿有页开着的都不列。
+    // 「上次看过的」：第一次来问（没带 since）回答最近看过的几份，连同模块这会儿的时刻 at；以后带着那一刻和那几份来问，之后又看过的不再列。
+    // ids 是还有可能列出来的：这会儿说不清的、有页开着的也在里头，下回再问；files 是这会儿能列的。
     async '/viewed'({ session, on, since, ids }) {
       const [{ views }, roots] = await Promise.all([inOrder(session, () => readViews(state, session)), rootsOf(host, session)]);
       const at = now();
       const again = Number.isFinite(since) && Array.isArray(ids);
       const seen = lastSeen(views, on).filter((one) => (again ? ids.includes(one.id) && one.at <= since : at - one.at < KEEP_MS));
-      const files = (await Promise.all(seen.slice(0, 2 * VIEWED).map((one) => named(roots, one.id, one)))).filter(Boolean).slice(0, VIEWED);
+      const left = (await Promise.all(seen.slice(0, 2 * VIEWED).map(async (one) => ({ id: one.id, now: await named(roots, one.id, one) })))).filter((one) => one.now !== null).slice(0, VIEWED);
       const open = focus?.openOn(session, on) ?? new Set();
-      return { at, ids: files.map((one) => one.id), files: files.filter((one) => !open.has(one.id)) };
+      return { at, ids: left.map((one) => one.id), files: left.flatMap((one) => (one.now && !open.has(one.id) ? [one.now] : [])) };
     },
     async '/sample'(_, checkout) {
       try {

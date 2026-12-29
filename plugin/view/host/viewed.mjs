@@ -1,37 +1,57 @@
 // 「上次看过的」：手机上重新进来，原来那几个标签不一定还在，从首页这一行找回来。只有没带文件的那个首页有。
-// 页面不知道哪份关了、什么时候重新进来的，只看时刻：那一格（unsent.mjs 的 seen）里没有这个会话的记号，就当是重新进来头一次，
-// 问模块要最近看过的几份，连同模块那边的时刻一起记下；以后露出来就带着记号再问，记下以后又看过的、现在有页开着的不列，都没有了这一行就没了。
+// 载入时问模块要最近看过的几份，连同模块那边的时刻一起记着；以后带着记号再问，记下以后又看过的、现在有页开着的不列，都没有了就不再问。
+// - 记号只记在这一页里，不存进客户端替视图留的那一格：那一格几个会话共用、存是整份盖，为它存一次就可能盖掉别的会话刚存下的字。
+//   代价：首页这一页被收掉再来，这一行从头问一遍，标签还在、页面被收掉的那几份会又列出来，点了照样切过去。
+// - 什么时候再问：露出来时；人碰到这一页、离上回问过了 LATER_MS；碰过以后 FRESH_MS 里还有没了结的，每隔 LATER_MS。
+//   久没碰就停：手机上被盖住的首页说不准自己藏没藏着，剩下的又常常空不了，不停就会一直问到页面被收掉。
 import { formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
 import { ALWAYS } from './shown.mjs';
 
-/** 刚退出又进来的，模块还当原来那几页开着：过这么久再问一次（比 lib/focus.mjs 的 GRACE_MS 长）。 */
+/** 隔这么久再问。刚退出又进来的，模块还当原来那几页开着，要比 lib/focus.mjs 的 GRACE_MS 长。一次也最多等这么久。 */
 const LATER_MS = 12_000;
+/** 人碰过这一页以后，接着问这么久。 */
+const FRESH_MS = 60_000;
 
-/** `cell`：那一格里的记号 { read(session), write(session, { at, ids }) }；`shown`：这一页露着没有（shown.mjs）；`ask`、`timers`：测试给的。回答 { watch(draw, signal) }：draw 每次给全部的行 [{ id, path, name, icon }]。 */
-export function createViewed({ session, on, cell, ask = call, shown = ALWAYS, timers = globalThis }) {
+/**
+ * `touched`：人最后碰这一页是什么时候（touched.mjs，不给就当一直在碰）；`shown`：这一页露着没有（shown.mjs）；`ask`、`timers`、`now`：测试给的。
+ * 回答 { watch(draw, signal) }：draw 每次给全部的行 [{ id, path, name, icon }]。
+ */
+export function createViewed({ session, on, touched = { ago: () => 0, onMark: () => () => {} }, shown = ALWAYS, ask = call, timers = globalThis, now = () => performance.now() }) {
   return {
     watch(draw, signal) {
+      let mark = null; // { at（头一回答的时刻）, ids（还有可能列出来的） }
+      let over = false; // 都了结了，或模块没有这条路由：不再问
+      let last = -Infinity; // 上回问是什么时候
       let turn = 0;
       let timer = null;
-      const look = async (later = true) => {
+      const rest = () => {
         timers.clearTimeout(timer);
-        if (signal.aborted || !shown.now()) return;
-        const mine = (turn += 1);
-        const mark = cell.read(session);
-        if (mark?.ids.length === 0) return draw([]);
-        try {
-          const { at, ids, files } = await ask('boards/viewed', { session, on, ...(mark ? { since: mark.at, ids: mark.ids } : {}) }, { signal });
-          if (signal.aborted || mine !== turn) return;
-          if (!mark) cell.write(session, { at, ids });
-          draw(files.flatMap(({ id, path, title }) => (formatFor(path) ? [{ id, path, name: formatFor(path).nameOf(path, title), icon: formatFor(path).icon }] : [])));
-          if (later && files.length < ids.length) timer = timers.setTimeout(() => look(false), LATER_MS);
-        } catch {
-          // 问不到就先没有这一行：旧版模块没有这条路由，一时连不上的下次露出来再问。
-        }
+        timer = null;
       };
-      shown.onChange(() => look(), signal);
-      signal.addEventListener('abort', () => timers.clearTimeout(timer), { once: true });
+      const later = () => {
+        if (timer === null && !over && !signal.aborted && touched.ago() + LATER_MS <= FRESH_MS) timer = timers.setTimeout(look, LATER_MS);
+      };
+      async function look() {
+        rest();
+        if (over || signal.aborted || !shown.now()) return;
+        const mine = (turn += 1);
+        last = now();
+        try {
+          const { at, ids, files } = await ask('boards/viewed', { session, on, ...(mark ? { since: mark.at, ids: mark.ids } : {}) }, { signal, limit: LATER_MS });
+          if (signal.aborted || mine !== turn) return;
+          mark = { at: mark?.at ?? at, ids };
+          over = ids.length === 0;
+          draw(files.flatMap(({ id, path, title }) => (formatFor(path) ? [{ id, path, name: formatFor(path).nameOf(path, title), icon: formatFor(path).icon }] : [])));
+        } catch (error) {
+          if (mine !== turn) return;
+          over = error?.code === 'not_found';
+        }
+        later();
+      }
+      shown.onChange(look, signal);
+      signal.addEventListener('abort', rest, { once: true });
+      signal.addEventListener('abort', touched.onMark(() => (now() - last > LATER_MS ? void look() : later())), { once: true });
       void look();
     },
   };

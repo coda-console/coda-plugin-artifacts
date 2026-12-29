@@ -82,11 +82,12 @@ export async function connectFile({ id, path, session, target, recipients, signa
       for (const part of Object.values(own)) part.take?.(event);
       tell(event);
     },
-  }).catch((error) => {
+  }).then((value) => (signal.throwIfAborted(), value)).catch((error) => {
     closeOwn();
+    comments.close();
+    history.close();
     throw error;
   });
-  signal.throwIfAborted();
   signal.addEventListener('abort', comments.close, { once: true });
   signal.addEventListener('abort', history.close, { once: true });
   return { comments, history, focus, db, ...own };

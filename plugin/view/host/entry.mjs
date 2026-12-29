@@ -2,11 +2,13 @@
 // - 这个会话上次打开过文件（last）就直接打开它；打不开（文件不在了等）再显示首页，写明原因。
 // - 列文件问了 SLOW_MS 还没回答，写明已经等了几秒，给「再试一次」。
 // - 在不在工作目录内、是不是那种文件（解开链接后）由模块的 /open 核对，它的原因照样写出来。open 失败就写在首页上，可以换一个再试。
+// - 在这一页里开哪一份，只有 take 一个口子，同时只有一趟：新的一趟把正在走的中止掉。人点的都顶得掉；请宿主开成了以后自己回来的，遇到正在走的就让位。
 // 第一次列出、新建经调用方的 step（startup.mjs）跑：过了上限外壳会提示、留证据，这里照常等。打字时的搜索不算启动的步骤。
 import { said, wordsOf } from './errors.mjs';
 import { filesPage } from './files-page.mjs';
 import { FORMATS, formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
+import { unlessStopped } from './startup.mjs';
 import { OPENING_MS } from './turn-to.mjs';
 
 // 列出文件问了这么久还没回答，就写明已经等了多久。
@@ -37,11 +39,11 @@ export const problemOfPath = (path) => (formatFor(path) ? null : `只能打开 $
 export const titleOf = (path) => formatFor(path)?.nameOf(path) ?? path.split('/').pop();
 
 /**
- * 等用户选定并打开一个文件，回答 open(path, id) 的结果。`session`：当前会话，path 为 context 指定的文件；`last`：这个会话上次打开的文件（相对工作目录），没有为 null；
+ * 等用户选定并打开一个文件，回答 open(path, id, stop) 的结果；`stop` 是这一趟的中止：换走了，或被后一趟顶掉了，那以后它成没成都不算，也不许再动别的。`session`：当前会话，path 为 context 指定的文件；`last`：这个会话上次打开的文件（相对工作目录），没有为 null；
  * `id`、`lastId`：知道是哪一份的带上编号（会话换过工作目录的，同一个名字可能是另一份，模块去比）；`fallback`：{ path, id }，打不开时退回的那一份；
  * `switched`：path 是从另一个文件换过来的，打开途中页面上只写正在打开什么；`diagnose()`：打开诊断；
  * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在「全部文件」最上面，单份页没有；
- * `turn`：点了一份去哪开（turn-to.mjs）；`strays`：旧格子里留着的字（strays.mjs），没有就不给；`viewed`：「上次看过的」（viewed.mjs），iPhone 的首页才有；`base`：单份页从一份文件里来列表的，{ path, name } 是那一份：顶上给一行回去，开成了别的也自己回去；
+ * `turn`：点了一份去哪开（turn-to.mjs）；`strays`：旧格子里留着的字（strays.mjs），没有就不给；`viewed`：「上次看过的」（viewed.mjs），iPhone 的首页才有；`base`：单份页从一份文件里来列表的，{ path, id?, name } 是那一份：顶上给一行回去，开成了别的也自己回去；
  * `forget()`：清掉「上次打开」（上次的文件打不开、而且不是暂时的问题时调用）；`step(id, run)`：startup.mjs 的步骤（不给就直接跑）。
  */
 export function chooseFile({ session, open, path, id, signal, last = null, lastId, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, opened, screen, turn = { one: false, to: (target, here) => here(target) }, base = null, strays = null, viewed = null, step = (_, run) => run() }) {
@@ -64,6 +66,23 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
       entry.hidden = true;
       resolve(opened);
     };
+    let going = null; // 正在走的那一趟的中止；交出去了、没开成就没有了，谁也中止不了它
+    /** 在这一页开一份。开成了交出去（`first` 在那之前叫）；没开成抛出原因；被顶掉、换走了，什么都不做。 */
+    async function take(path, id, first = () => {}) {
+      going?.abort();
+      const mine = (going = new AbortController());
+      const stop = signal ? AbortSignal.any([signal, mine.signal]) : mine.signal;
+      try {
+        const opened = await unlessStopped(open(path, id, stop), stop);
+        if (stop.aborted) return;
+        first();
+        done(opened);
+      } catch (failure) {
+        if (!stop.aborted) throw failure;
+      } finally {
+        if (going === mine) going = null;
+      }
+    }
     const ask = (route, body, options = { signal }) => call(`boards/${route}`, { session, ...body }, options);
 
     // 问了 SLOW_MS 还没回答：写明等了几秒，给「再试一次」（放掉这一次重新问）。
@@ -118,7 +137,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
         lost: () => ask('lost', {}),
         putBack: (body) => ask('back', body),
         ...(strays ? { strays: { ...strays, open: (path, id) => openFile(path, id) } } : {}),
-        ...(base ? { back: { ...base, run: goBack } } : {}),
+        ...(base ? { back: { ...base, run: () => openFile(base.path, base.id) } } : {}),
         ...(opened && !turn.one ? { opened: {
           rows: () => opened.rows(session),
           taken: () => opened.taken(session),
@@ -157,13 +176,9 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
         },
       };
     };
-    let returning = false;
-    /** 回到打开参数里那一份；不是从它那里来的，留在列表上。 */
-    async function goBack() {
-      if (!base || !page || returning || signal?.aborted) return;
-      returning = true;
-      await openFile(base.path);
-      returning = false;
+    /** 请宿主开成了别的，自己回到打开参数里那一份；不是从它那里来的，留在列表上；正在开另一份的，听那一趟的。 */
+    function goBack() {
+      if (base && page && !going && !signal?.aborted) void openFile(base.path, base.id);
     }
 
     async function openFile(path, id) {
@@ -172,10 +187,8 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
       try {
         const problem = problemOfPath(path);
         if (problem) throw said(problem);
-        const opened = await open(path, id);
-        if (!signal?.aborted) done(opened);
+        await take(path, id);
       } catch (failure) {
-        if (signal?.aborted) return;
         show(`「${titleOf(path)}」打不开：${wordsOf(failure)}`);
       } finally {
         clearTimeout(slow);
@@ -194,19 +207,14 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
       }
       void (async () => {
         try {
-          const opened = await open(path, id);
-          if (!signal?.aborted) done(opened);
+          await take(path, id);
         } catch (failure) {
-          if (signal?.aborted) return;
           const fault = `没能换到 ${path}：${wordsOf(failure)}`;
           hint.textContent = fault;
           try {
-            const opened = await open(fallback.path, fallback.id);
-            if (signal?.aborted) return;
-            fallbackNotice(fault);
-            done(opened);
+            await take(fallback.path, fallback.id, () => fallbackNotice(fault));
           } catch (error) {
-            if (!signal?.aborted) show(`${fault}。原文件也打不开：${wordsOf(error)}`);
+            show(`${fault}。原文件也打不开：${wordsOf(error)}`);
           }
         }
       })();
@@ -219,9 +227,8 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
     // 直接打开上次的文件，打不开再显示首页并写明原因。
     (async () => {
       try {
-        done(await open(last, lastId));
+        await take(last, lastId);
       } catch (failure) {
-        if (signal?.aborted) return;
         if (!keepsListed(failure?.code)) forget().catch(() => {}); // 在后台清，首页不等它
         show(`上次打开的 ${last} 打不开：${wordsOf(failure)}`);
       }

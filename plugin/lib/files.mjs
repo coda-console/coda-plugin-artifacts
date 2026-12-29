@@ -100,7 +100,7 @@ export const reaches = (roots, meta) => {
 };
 
 /** 照这个路径确实没有东西。别的（打开的文件太多、没权限）是一时读不出，不能说成没有。 */
-const isGone = (error) => ['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG', 'ERR_INVALID_ARG_VALUE'].includes(error.code);
+export const isGone = (error) => ['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG', 'ERR_INVALID_ARG_VALUE'].includes(error.code);
 
 /** `path` 现在打开的是哪个根里的哪个文件。不在、出了这几个根、不是普通文件的抛错。`check`：认出真实路径以后还要核对的。 */
 async function locate(roots, path, check) {

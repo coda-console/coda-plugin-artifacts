@@ -1125,11 +1125,13 @@ export interface LinksCapability {
   /** The open file, relative to the workspace: relative links written in it start from its folder. */
   readonly path: string;
   /**
-   * A web or `coda://` address, a mail address or a file (`path` relative to the workspace, already resolved).
+   * A web or `coda://` address, a mail address or a file (`path` relative to the workspace, already resolved);
+   * `made`: a file the page has just written, by the name the host gave it — known to exist, so not looked up first, and
+   * when it does not open the person is told that it is there.
    * Resolves with a line to tell the person, or with the place in the open file when the link leads there;
    * rejects with why it does not open.
    */
-  open(target: ResolvedLink): Promise<{ notice?: string; here?: string }>;
+  open(target: ResolvedLink | { kind: 'made'; path: string }): Promise<{ notice?: string; here?: string }>;
   /** The `#…` this page was opened at (a link led here), once; `undefined` otherwise. */
   arrival(): string | undefined;
   /** The open file was pointed at a place again (`#…`), from outside the page. Resolves nothing; returns a function that stops. */

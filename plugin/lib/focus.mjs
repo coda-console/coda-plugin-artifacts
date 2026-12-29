@@ -9,7 +9,8 @@
 // - 一份文件一个标签的页（报的时候带 alone）不报名单：它那个会话开过哪几份，照存着的画面记录说（screens.mjs 的 rosterOf，关掉了的也在里面），
 //   变了由 boards.mjs 告诉这里，模块重启后头一次自己读一遍。这种页藏到后台时事件流还连着：连着只说明页面还在，「在眼前」要看它露没露。
 // - 手机上这种页说不准自己有没有被盖住：盖住了可能还说露着，照样画圈、报看过。手机上一个会话同时只露得出一页：几页都说露着时，
-//   只认人最后碰过的那一页（touched：载入、又点开、按下、敲键；助手改它不算），别的当没在眼前，报来的「看过了」也不算，碰了它以后再报的才算。
+//   只认人最后碰过的那一页（touched：载入、又点开、按下、敲键；助手改它不算），别的当没在眼前。报来的「看过了」更严：要自己露着、
+//   人又没有后碰过别的页（那一页说藏了也不行），碰了它以后再报的才算。
 // - 别的画面另报它的名单里还有哪几份（beside）：开着、没在眼前的。停在首页的没有事件流，隔一会儿来问一次（home），GRACE_MS 没来就算走了。
 //   换文件时旧画面先走，新画面要过一会儿才报得来：走的那一下带着名单，TURN_MS 以内助手来指的照样认它开着；断线的（多半在重连）认 GRACE_MS。
 // - 报得太长（画面自己会先截短，这里兜底）：丢掉看着的，照收选中的；选中的也收不下就记成「不知道选着什么」。不能拒掉了事：上一次报的还在，助手会拿到更早选的另一个。
@@ -124,10 +125,18 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
   const connected = (view) => view.streams > 0;
   /** 指着的一处、弄着的一片给不给会话 `session` 看：指、圈的时候给了 `only` 的，只给那一个。 */
   const meant = (mark, session) => mark?.only === undefined || mark.only === session;
+  const onPhone = (view) => view.alone && view.on === 'ios';
+  /** 手机上同一个会话里，人后来碰的别的页。 */
+  const touchedAfter = (view) => (onPhone(view) ? [...[...files.values()].flatMap(openViews), ...homes.values()]
+    .filter((one) => onPhone(one) && !one.gone && one.session === view.session && one.touched > view.touched) : []);
   /** 手机上一份文件一个标签的页，同一个会话里别的页也说自己露着、人又后碰的它：这一页其实被盖着。别处判「在不在眼前」都经 facing。 */
-  const covered = (view) => view.alone && view.on === 'ios' && [...[...files.values()].flatMap(openViews), ...homes.values()]
-    .some((one) => one.alone && one.on === 'ios' && one.visible && !one.gone && one.session === view.session && one.touched > view.touched);
+  const covered = (view) => touchedAfter(view).some((one) => one.visible);
   const facing = (view) => view.visible && !covered(view);
+  /**
+   * 这个画面说看过了，算不算。电脑上的页知道自己露没露着，它说的作数。手机上要这会儿真在眼前，而且人没有后碰过别的页：
+   * 几页一起收起来、一起回来时，各页一个接一个地报，中间总有一会儿只剩后面那一页说自己露着，它在后台画过的不能当成人看过。
+   */
+  const looking = (view) => !onPhone(view) || (view.visible && touchedAfter(view).length === 0);
   const shows = (view) => connected(view) && facing(view) && !view.old && view.trying === null && !view.blank;
   const tell = (id) => {
     rev += 1;
@@ -306,7 +315,7 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
     /** 会话 `session` 的画面记录变了（boards.mjs 存好以后叫）。 */
     viewed: (session, views) => enroll(session, rosterOf(views, now())),
     /**
-     * 模块刚起来，还不知道会话 `session` 开过哪几份：从盘上补一次，读过、听说过就不读。读不出的当没听说，下回再读。
+     * 模块刚起来，还不知道会话 `session` 开过哪几份：从盘上补一次，读过、听说过就不读。没读成的什么都不记，下回再读：记一份空的，以后就当读过了。
      * `alone`：来问的就是一份文件一个标签的页；不给照记录里说的。
      */
     async recall(session, alone = false) {
@@ -316,7 +325,7 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
         await reading.get(session);
       }
       const roster = rosters.get(session);
-      if (alone && !roster?.alone) enroll(session, { alone: true, files: [...roster?.files.values() ?? []] });
+      if (alone && roster && !roster.alone) enroll(session, { alone: true, files: [...roster.files.values()] });
     },
     /** 会话 `session` 在设备 `on` 上这会儿有页开着的几份（一份文件一个标签的）。 */
     openOn: (session, on) => new Set([...files].filter(([, file]) => openViews(file).some((view) => view.alone && view.session === session && view.on === on)).map(([id]) => id)),
@@ -375,7 +384,7 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
           view.report = report;
           view.at = now() - (Number.isFinite(body.idle) && body.idle > 0 ? body.idle : 0);
         }
-        if (file.point && !file.point.seen && body.saw === file.point.id && !covered(view)) {
+        if (file.point && !file.point.seen && body.saw === file.point.id && looking(view)) {
           file.point.seen = true;
           ripple(id);
         }

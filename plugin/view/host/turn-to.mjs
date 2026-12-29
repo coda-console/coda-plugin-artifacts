@@ -22,9 +22,9 @@ export function pageKind(coda) {
 const nameOf = (path) => formatFor(path)?.nameOf(path) ?? path.split('/').pop();
 
 /** 一份文件在哪：{ id, path（对外的名字）, absolute（交给宿主的绝对路径，一份文件只有这一种写法） }。打不开就抛，话能直接给人看。 */
-export async function whereIs(which, { ask = call, limit = WHERE_MS } = {}) {
+export async function whereIs(which, { ask = call, limit = WHERE_MS, signal } = {}) {
   try {
-    return await ask('boards/where', which, { limit });
+    return await ask('boards/where', which, { limit, ...(signal ? { signal } : {}) });
   } catch (error) {
     if (error.code === 'not_found' && error.message === '没有这个地址') throw said(STALE);
     if (error.unknown && !error.said) throw said('连不上');
@@ -53,7 +53,7 @@ export function createTurn({ one, coda, ask = call, tell = () => {}, untell = ()
     clearTimeout(slow);
     over(opening);
     if (fault === null) return true;
-    const words = `没能打开「${name}」：${fault}${made ? '。文件已经建好，列表里有' : ''}`;
+    const words = `${made ? `「${name}」已经建好，没能打开` : `没能打开「${name}」`}：${fault}`;
     if (!failed(words)) tell(words);
     return false;
   }

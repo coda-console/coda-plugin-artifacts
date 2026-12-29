@@ -489,6 +489,65 @@ test('存一次要几毫秒的长文档：不在按键那一下里存，隔开�
   assert.equal(client.entries()[0].steps[0].write.patch.text, '四');
 });
 
+test('几个会话共用的一格：自己没有新东西的那一页先收、后收，都不把别的会话刚存下的字盖掉；自己有没存的照样存', () => {
+  const page = (client, session) => {
+    const { unsent } = client.page();
+    unsent.opened('f', session);
+    let steps = [];
+    const draft = unsent.keep('f', 'text', () => body(steps));
+    return { unsent, draft, write: (words) => { steps = [step('t', words)]; draft.changed(); }, land: () => { steps = []; draft.changed(); } };
+  };
+  const words = (client) => client.entries().map((one) => one.steps[0].write.patch.text);
+  for (const order of ['先收', '后收']) for (const how of ['leave', 'release', '两样']) {
+    const client = slot();
+    page(client, 's0').write('早先留下的');
+    const idle = page(client, 's1'); // 载入时看得到早先那一条
+    const busy = page(client, 's2');
+    const leave = () => {
+      if (how !== 'leave') idle.draft.release();
+      if (how !== 'release') idle.unsent.leave();
+    };
+    if (order === '先收') leave();
+    busy.write('乙写的');
+    busy.unsent.leave();
+    if (order === '后收') leave();
+    assert.deepEqual(words(client), ['早先留下的', '乙写的'], `${order} ${how}`);
+  }
+  // 写过、都交上了，格子里早没有它了：收的时候也没有新东西。
+  const client = slot();
+  const done = page(client, 's1');
+  done.write('交上了的');
+  done.land();
+  done.unsent.leave();
+  page(client, 's2').write('乙写的');
+  done.draft.release();
+  done.unsent.leave();
+  assert.deepEqual(words(client), ['乙写的']);
+  // 自己有没存的：排着的、没人来说一声的，都当场存。
+  const own = page(slot(), 's1');
+  own.write('一');
+  own.write('二');
+  own.unsent.leave();
+  assert.deepEqual(own.unsent.strays('s1'), []);
+  const late = slot();
+  const { unsent } = late.page();
+  unsent.opened('f', 's1');
+  let steps = [];
+  unsent.keep('f', 'text', () => body(steps));
+  steps = [step('t', '没来得及说')];
+  unsent.leave();
+  assert.deepEqual(words(late), ['没来得及说']);
+  // 上回没存进去的，走的时候再试一次。
+  const full = slot();
+  const held = full.page();
+  const real = held.coda.setState;
+  held.coda.setState = () => { throw new Error('一时存不了'); };
+  held.unsent.words.write('ca-drafts:["s1","f"]', '一句');
+  held.coda.setState = real;
+  held.unsent.leave();
+  assert.equal(full.kept.words[0].text, '一句');
+});
+
 // ---- 没发出去的话：写到一半的批注、「想怎么调」，和没交上的改动存在同一格 ----
 
 const { localDrafts } = await editorSource()('editor-kit/src/collab/comments');

@@ -65,7 +65,7 @@ function renderChecks(list, checks) {
  * 装上外壳。`session`：这一页的会话；`go(target)`：当场换过去（boot.mjs 给的，见 entry.mjs 的 bindContexts）；
  * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在左上那一层最上面；`turn`：点了另一份去哪开（turn-to.mjs）；
  * `trail`：点链接换过来的那一串（trail.mjs）；`nativeBack`：返回由客户端画。回答：
- * - follow(path, fragment)、back(steps)：点链接换到另一个文件、退回去（back 没得退回答 false）；
+ * - follow(path, fragment, made)、back(steps)：点链接、刚另存了一份，换到另一个文件、退回去（back 没得退回答 false）；
  * - setFormat(format)：定了打开哪个文件、开始打开时给它的格式说明（formats/），名字、叫法、标题、冲突提示都从它问；没打开成、退回首页时给 null；
  * - setFile(path, id)：打开文件后记下路径和编号，经 file 能力交给外框，顺便问一次最近改过的几个；
  * - setSessions(load)：load() 取 /sessions 的回答 { sessions, listed, reason }，现在取一次，之后视图重新可见时再取；
@@ -160,7 +160,7 @@ export function mountShell({ trace, opened, screen, shown, turn, session, signal
   const browse = () => switchTo({ home: true });
   // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）；另开标签的只带上要到的那一处。
   const from = () => ({ path: filename, id: fileId, name: format?.nameOf(filename, title) ?? filename });
-  const follow = (path, fragment) => turnTo({ path, fragment, via: { kind: 'follow', from: from(), fragment } });
+  const follow = (path, fragment, made = false) => turnTo({ path, fragment, made, via: { kind: 'follow', from: from(), fragment } });
   /** 就在这一页里看另一份：只给旧格子里留着字的那几份用（strays.mjs），单份页别处都走 turnTo。 */
   const visit = (path, id) => switchTo({ path, id, via: { kind: 'follow', from: from() } });
   const back = (steps) => {
