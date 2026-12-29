@@ -17,11 +17,12 @@ const FINGER = new Set(['手指', '划和空处']); // 只用手指跑
 
 const hand = await handScript();
 const few = await handScript('inside-few.ts', 'few');
+const band = await handScript('inside-band.ts', 'band');
 // 客户端给隔离框的规矩：只有内联的能跑，不连别的地方。
 const POLICY = "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; frame-src 'none'; base-uri 'none'; form-action 'none'";
 const server = createServer((request, response) => {
   response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': POLICY });
-  response.end(pageOf(hand, { few, hostile: request.url.includes('hostile'), fineOne: request.url.includes('fine'), bare: request.url.includes('half') ? 'half' : request.url.includes('bare') }));
+  response.end(pageOf(hand, { few, band, hostile: request.url.includes('hostile'), fineOne: request.url.includes('fine'), bare: request.url.includes('half') ? 'half' : request.url.includes('bare') }));
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const HOST = flags.has('--insecure') ? 'coda-harness.test' : '127.0.0.1';

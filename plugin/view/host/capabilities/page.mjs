@@ -13,6 +13,7 @@
 //
 // 起跑和白板的网页卡片用同一套（lib/oa/page-frame.mjs，记录在模块的 frames.mjs）；指纹连文件编号一起算，内容一变就重新能跑。
 // 跑不起来、停掉以后画静态样子（lib/oa/page-still.mjs，用到才载入）。
+import { BAND_SCRIPT } from '../../../lib/oa/page-band.mjs';
 import { FEW_SCRIPT } from '../../../lib/oa/page-few.mjs';
 import { MAX_ITEMS, MAX_STATE, changesBetween, withChanges } from '../../../lib/html/kept.mjs';
 import { patchOf } from '../../../lib/html/patch.mjs';
@@ -195,11 +196,15 @@ export function connectPage({
       one.sent.set(name, said);
       speak(one, message, said);
     }
-    /** 说到里面几个字的，先送描它们的那一段，一个框一回。 */
+    /** 说到里面几个字的，先送描它们的那一段；要开始指了，先送拖着圈一片的那一段。一个框各一回。 */
     function speak(one, message, said = JSON.stringify(message)) {
       if (one.say && !one.few && said?.includes('"few":[')) {
         one.few = true;
         one.say({ kind: 'add', name: 'few', code: FEW_SCRIPT });
+      }
+      if (one.say && !one.band && message?.kind === 'point' && message.on) {
+        one.band = true;
+        one.say({ kind: 'add', name: 'band', code: BAND_SCRIPT });
       }
       one.say?.(message);
     }
@@ -211,7 +216,7 @@ export function connectPage({
         return;
       }
       if (message.kind === 'patched') return answered(one, message);
-      if (message.kind === 'added' && message.name === 'few') return;
+      if (message.kind === 'added' && (message.name === 'few' || message.name === 'band')) return;
       if (message.kind === 'tune' || (message.kind === 'added' && message.name === 'tune')) return one.tune?.hear(message);
       if (message.kind === 'added' || message.kind === 'why') return one.why?.hear(message);
       if (one === front) {
@@ -240,7 +245,7 @@ export function connectPage({
     }
     async function begin() {
       const { text, version } = file();
-      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [], turns: 0, told: 0, unsure: false, why: null, tune: null, few: false, odd: 0, held: null, wrote: { items: new Map(), state: undefined }, strayed: false };
+      const mine = { id: `page${++count}`, text, base: text, version, trial: false, how: null, frame: null, say: null, sent: new Map(), waiting: [], missing: 0, silent: false, asked: null, asks: [], turns: 0, told: 0, unsure: false, why: null, tune: null, few: false, band: false, odd: 0, held: null, wrote: { items: new Map(), state: undefined }, strayed: false };
       back = mine;
       await Promise.all([whereabouts(), known]);
       if (back === mine) starter.want(mine.id, wholeKey(id, text), () => (version === undefined ? {} : { version }));

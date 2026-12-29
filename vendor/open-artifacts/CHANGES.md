@@ -1970,6 +1970,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | 文件 | 改动 |
 | --- | --- |
 | `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | 指的时候鼠标拖一下是框选：按看得见的范围算，九成以上算整个，只管排版的外层拆开，拆开超过 12 样就不拆；从刚指过的那样的字上拖才是选字。多选（`point` 的 `many`）时一律框选，指针旁边画加号、减号，点中空处的圆点就是去掉。报 `area`、`shift`，`pointed` 带 `add`。 |
+| `editor-kit/src/frame/inside-band.ts`（新增） | 上面这些里只在指的时候用得着的，开始指才送进框（`add` 的 `band`）：拖出来的框和描圈、判哪几样在框里、加减号、圆点、⇧。手每份网页都带，不超过 35 KB，装不下它。没送到就不能框选和拖着选字，点着指照旧。 |
 | `html-editor/src/{pointing,desk,page}.ts` | 指的状态多 `area`（框到的、⇧ 点的）、`many`、`hold`；选中的一处带 `root`：走圈走出来的还是同一个。多选时大一圈走不到整页。 |
 | `html-editor/src/remarks.ts`、`spot.ts`、`RemarksView.tsx` | 几处选着、多选、几处的卡片和标记；没写完的话认编号，文件一变就当场换成现在的位置，不再另记一张表；卡片贴着看得见的里最后加上的那处，决定了就不换。 |
 | `html-editor/src/chrome/{mount,point,talk}`、`skin.ts`、`focus.ts` | 选中条的 `再指一处`，几处选着时只剩两颗；Esc 先退多选；头两次按 `指一处` 说能拖；勾、粗圈、小点的样子；告诉助手选着哪几处。 |

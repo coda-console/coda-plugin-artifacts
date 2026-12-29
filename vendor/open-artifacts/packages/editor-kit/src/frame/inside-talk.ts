@@ -165,7 +165,7 @@ export type InsideHears =
   /** 人正在外框的输入框里写：网页这时叫 `focus()`、`select()` 不起作用，不然后面的字会打进网页。写完了说一声 `on: false`（`writing.ts`）。 */
   | { kind: 'writing'; on: boolean }
   /** 送进来一段问到才用的，一次运行送一回，回一句 `added`。 */
-  | { kind: 'add'; name: 'why' | 'few' | 'tune'; code: string }
+  | { kind: 'add'; name: 'why' | 'few' | 'tune' | 'band'; code: string }
   /** 这几个属性现在的样子由谁决定。`raw`：浏览器读不出原文的几条（简写里有变量、又被盖掉一半），照源码补：拆开后的哪个属性，源码里写的是哪个、什么值。先要送过 `why`。 */
   | { kind: 'why'; id: number; at: Target; props: string[]; raw: [at: RuleAt, long: string, prop: string, value: string][] }
   /** 调整面板问的。先要送过 `tune`。 */
