@@ -70,6 +70,7 @@ export function readFacts(touch: boolean): Facts {
     get noPaste() {
       return menuPasteRefusal();
     },
+    many: !lookingBack(),
     undo: canUndo, redo: canRedo, editable: canEditBoard() && !lookingBack(),
     touch, apple: isApplePlatform(), scheme: useTheme.getState().scheme,
     letterKeys, wheelZooms: wheelZooms(), animateLines,

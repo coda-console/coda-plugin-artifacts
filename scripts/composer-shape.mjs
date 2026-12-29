@@ -45,6 +45,8 @@ export async function sameComposer(run, name) {
   assert.ok(was, `没有记过「${name}」`);
   assert.deepEqual(now.parts.map(({ is }) => is), was.parts.map(({ is }) => is), `${name}：有哪几样、次序`);
   const off = (a, b) => a.some((one, i) => Math.abs(one - b[i]) > NEAR);
-  const moved = [...(off(now.card, was.card) ? [`整张 ${was.card} → ${now.card}`] : []), ...now.parts.flatMap(({ is, at }, i) => (off(at, was.parts[i].at) ? [`${is} ${was.parts[i].at} → ${at}`] : []))];
+  // 说的那样东西叫什么不比，它又只占自己那么宽：宽也不比。
+  const fixed = (is, at) => (/^span .*…$/.test(is) ? [at[0], at[1], at[3]] : at);
+  const moved = [...(off(now.card, was.card) ? [`整张 ${was.card} → ${now.card}`] : []), ...now.parts.flatMap(({ is, at }, i) => (off(fixed(is, at), fixed(is, was.parts[i].at)) ? [`${is} ${was.parts[i].at} → ${at}`] : []))];
   assert.deepEqual(moved, [], `${name}：大小、位置`);
 }

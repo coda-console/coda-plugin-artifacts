@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：看旧版本时不描现在的元素。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：看旧版本时不描现在的元素。多选时标出指着的那一样会加上还是去掉。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Hover: which element the pointer is over while nothing is pressed, for
  * the hover outline and the hovered item's side dots (Select tool only).
@@ -24,7 +24,8 @@ import { lookingBack } from '../state/looking-back.ts';
 import { useSelection } from '../state/selection.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { useInteraction } from '../selection/store.ts';
-import { containerAtPoint, hitContext, pressTargetAt } from './hit.ts';
+import { manyIds, pickingMany, useMany } from './many.ts';
+import { containerAtPoint, hitContext, pickTargetAt, pressTargetAt } from './hit.ts';
 import { HOVER_KEEP_SLOP_PX, SIDE_DOT_OFFSET_PX } from './place.ts';
 
 /** True when `x, y` is within `band` of the box's edge (inside or out). */
@@ -44,10 +45,17 @@ function setSectionHover(id: ElementId | null): void {
 export function installHover(surface: HTMLElement): () => void {
   let frame = 0;
   let last: { x: number; y: number; type: string } | null = null;
+  /** 多选时指针旁边：停在没选的上面是加号，停在选了的上面是减号。 */
+  const point = (sign: 'plus' | 'minus' | 'none' | null): void => {
+    if (sign === null) delete surface.dataset.wbMany;
+    else if (surface.dataset.wbMany !== sign) surface.dataset.wbMany = sign;
+  };
   const update = (): void => {
     frame = 0;
     const at = last;
     const selection = useSelection.getState();
+    const picking = pickingMany();
+    if (!picking || !at) point(picking ? 'none' : null);
     if (!at || lookingBack() || effectiveTool() !== 'select' || useTool.getState().commentMode || useInteraction.getState().transform !== null) {
       selection.setHover(null);
       setSectionHover(null);
@@ -56,8 +64,13 @@ export function installHover(surface: HTMLElement): () => void {
     const camera = useCamera.getState().camera;
     const board = screenToBoard(camera, at);
     const context = hitContext();
-    const target = pressTargetAt(context, board, at.type, false);
+    const target = picking ? pickTargetAt(context, board, at.type) : pressTargetAt(context, board, at.type, false);
     const hit = target?.id ?? null;
+    if (picking) {
+      selection.setHover(hit);
+      setSectionHover(null);
+      return point(hit === null ? 'none' : manyIds().includes(hit) ? 'minus' : 'plus');
+    }
     if (target === undefined && canEditBoard()) {
       const sections = context.elements.filter((element) => element.type === 'container' && !isElementLocked(element));
       setSectionHover(containerAtPoint(sections, board, hitSlop(at.type, context.zoom), context.measures, context.zoom)?.id ?? null);
@@ -90,9 +103,18 @@ export function installHover(surface: HTMLElement): () => void {
     last = null;
     if (useSelection.getState().hover !== null) useSelection.getState().setHover(null);
   });
+  // 进、退多选，加了、去掉了一样：不等指针再动就换。
+  const again = (): void => {
+    if (frame === 0) frame = requestAnimationFrame(update);
+  };
+  const stopSaid = useMany.subscribe((state, before) => { if (state.on !== before.on || (state.on && state.said !== before.said)) again(); });
+  const stopPicked = useSelection.subscribe((state, before) => { if (state.ids !== before.ids && pickingMany()) again(); });
   surface.addEventListener('pointermove', onMove, { passive: true });
   surface.addEventListener('pointerleave', onLeave);
   return () => {
+    stopSaid();
+    stopPicked();
+    point(null);
     stopCamera();
     onLeave();
     surface.removeEventListener('pointermove', onMove);

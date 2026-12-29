@@ -37,7 +37,7 @@ import { quoted, sourceSheet, type Sheet } from './sheet.ts';
 import { steady } from './steady.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
-import { arrive, comeBack, createWhereabouts, depart, stayOf, type Stay } from './whereabouts.ts';
+import { comeBack, stayOf, type Stay } from './whereabouts.ts';
 
 export type Mode = 'edit' | 'preview';
 
@@ -64,8 +64,6 @@ export interface OpenDocument {
   desk: Omit<Desk, 'subscribe'>;
   /** 一处一处加减时，底下换成的那一条。回答拆掉它的函数。 */
   picking(chrome: Chrome): () => void;
-  /** 要关了：趁外框还在（它占着顶上的留白）记下读到哪，下次打开停在那里。 */
-  leaving(): void;
   close(): void;
 }
 
@@ -75,8 +73,6 @@ const REDRAW_MS = 150;
 const LEAVE_MS = 800;
 /** 找字那一层有多高，连同上下的空（像素）。 */
 const FIND_ROOM = 56;
-/** 各份文档离开时读到哪。 */
-const whereabouts = createWhereabouts();
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** 正文边上画着标记没有（正在写的那一条不算）。 */
@@ -575,7 +571,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     pointing.redraw();
   };
   showMode();
-  if (!arrive(whereabouts, scope, now(), sheets[mode]) && stayed && stayed.old === undefined) comeBack(stayed, now(), sheets[mode]);
+  if (stayed && stayed.old === undefined) comeBack(stayed, now(), sheets[mode]);
   if (typeof stayed?.old === 'number') void lookAgain(stayed.old, stayed);
   // 点链接换过来、带着位置的：滚到那里（盖过上面记下的那一处），只这一次。没有那一处的话等提示层挂上再说。
   const wanted = links?.arrival();
@@ -770,9 +766,6 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         unhear();
         stop();
       };
-    },
-    leaving() {
-      depart(whereabouts, scope, now(), sheets[mode], borrow.home());
     },
     close() {
       stopRestore();

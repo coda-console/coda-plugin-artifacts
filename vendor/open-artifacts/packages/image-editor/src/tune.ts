@@ -77,7 +77,7 @@ export function connectTune({ scope, chrome, desk, host, capability, comments, l
           listener();
         }),
         comments.store.subscribe((state, before) => {
-          if (state.threads !== before.threads || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) listener();
+          if (state.threads !== before.threads || state.delivery !== before.delivery || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) listener();
         }),
       ];
       changed.add(listener);
@@ -90,6 +90,7 @@ export function connectTune({ scope, chrome, desk, host, capability, comments, l
     selected: () => new Set(picked === null ? [] : (host.shelf()?.panels ?? []).filter((panel) => targets(panel.thread).includes(picked!)).map((panel) => panel.thread)),
     proposal: (id) => host.list().find((one) => one.id === id),
     threads,
+    delivery: () => comments.store.getState().delivery,
     canEdit: () => layers.ready() && layers.readOnly() === null,
     canComment: () => comments.canComment(),
     version: () => host.version(),

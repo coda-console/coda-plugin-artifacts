@@ -556,7 +556,7 @@ test('按着 ⇧：松开、换窗就回来；拖着的时候不变；正在打�
   assert.deepEqual(heard, [true, false]);
 });
 
-test('头两次才说的：记在设备上，换一页接着数；存不下就这一页里数', (t) => {
+test('头两次才说的：记在 localStorage 里，那里还在就接着数，没了（Coda 里关一次页面）从头数；读写不了也只说两次', (t) => {
   const store = new Map();
   const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', { value: { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) }, configurable: true });

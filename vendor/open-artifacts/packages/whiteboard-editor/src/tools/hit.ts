@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：看方案的效果时按画面上的位置认元素。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：看方案的效果时按画面上的位置认元素。多选时区域只认标题（pickTargetAt）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Hit testing for presses: the element under a point (with the section
  * fallback a press on empty space inside a section gets), where an arrow end
@@ -176,6 +176,12 @@ export function hitPressTargetOrLine(context: HitContext, point: Point, pointerT
  */
 export function pressTargetAt(context: HitContext, point: Point, pointerType: string, sectionFallback: boolean): BoardElement | undefined {
   return hitElementAt(context, point, pointerType) ?? (sectionFallback ? hitPressTargetOrLine(context, point, pointerType) : undefined);
+}
+
+/** 多选时点下去算点中哪一样。区域只认标题：里面空着的、挨着边框的，人眼里都是空白。 */
+export function pickTargetAt(context: HitContext, point: Point, pointerType: string): BoardElement | undefined {
+  const hit = hitElementAt(context, point, pointerType);
+  return onSectionBlank(context, hit, point, pointerType) ? undefined : hit;
 }
 
 /* ------------------------------------------------------------------------ */

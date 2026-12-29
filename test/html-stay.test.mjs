@@ -14,12 +14,32 @@ const nOf = (text, words) => pageOf(text).elements.find((one) => one.tag === 'p'
 function world({ stayed, text = NOW, versions = { 2: WAS }, gone = false, reach = () => true } = {}) {
   const listeners = {};
   const stood = [];
-  const state = { viewing: null, error: null };
+  let state = { viewing: null, error: null };
+  const watching = new Set();
+  const set = (more) => {
+    state = { ...state, ...more };
+    for (const run of watching) run(state);
+  };
   const one = { shown: null, old: null, file: text, running: true };
   const tell = (kind, event) => listeners[kind]?.(event);
   const draw = (next, trial = false) => {
     one.shown = { text: next, trial };
     tell('shown', one.shown);
+  };
+  const viewer = {
+    store: { getState: () => state, subscribe: (run) => (watching.add(run), () => watching.delete(run)) },
+    async show(n) {
+      set({ viewing: { n } });
+      await null;
+      if (gone) return set({ error: '这一版已经没有了' });
+      one.old = { version: n, text: versions[n] };
+      draw(versions[n]);
+    },
+    now() {
+      set({ viewing: null, error: null });
+      one.old = null;
+      draw(one.file);
+    },
   };
   const stay = createStay({
     stayed,
@@ -28,20 +48,10 @@ function world({ stayed, text = NOW, versions = { 2: WAS }, gone = false, reach 
       shown: () => one.shown, old: () => one.old, file: () => ({ text: one.file, version: 5 }), state: () => ({ running: one.running }),
       stand: async (at, y) => (stood.push([one.shown.text.slice(pageOf(one.shown.text).elements[at.n].start).split('</p>')[0].slice(3), y]), reach(stood.length)),
     },
-    viewer: {
-      store: { getState: () => state },
-      async show(n) {
-        state.viewing = { n };
-        await null;
-        if (gone) return void (state.error = '这一版已经没有了');
-        one.old = { version: n, text: versions[n] };
-        draw(versions[n]);
-      },
-      now: () => ((state.viewing = null), (state.error = null), (one.old = null), draw(one.file)),
-    },
+    viewer,
   });
   const seen = (words, y) => tell('heard', { message: { kind: 'seen', at: [], first: { n: nOf(one.shown.text, words), y } }, shown: one.shown });
-  return { stay, one, state, stood, draw, seen, heard: (kind) => tell('heard', { message: { kind }, shown: one.shown }) };
+  return { stay, one, set, state: () => state, viewer, watching, stood, draw, seen, heard: (kind) => tell('heard', { message: { kind }, shown: one.shown }) };
 }
 /** 等几回 100 毫秒的重试。 */
 const later = async (until) => { for (let i = 0; i < 100 && !until(); i += 1) await new Promise((done) => setTimeout(done, 50)); assert.ok(until()); };
@@ -91,7 +101,7 @@ test('看着旧版本：重来还是那一版、那一处；那一版没有了�
   const a = world();
   a.draw(NOW);
   await a.stay.start();
-  a.state.viewing = { n: 2 };
+  a.set({ viewing: { n: 2 } });
   a.seen('第二段', 0.1);
   assert.equal(a.stay.now(), null, '正换着：画面还是前一份');
   a.one.old = { version: 2, text: WAS };
@@ -106,10 +116,41 @@ test('看着旧版本：重来还是那一版、那一处；那一版没有了�
   assert.deepEqual(b.stood[0], ['旧的第二段', 0.1]);
   const c = world({ stayed: kept, gone: true });
   c.stay.start();
-  await later(() => c.state.viewing === null);
+  await later(() => c.state().viewing === null);
   assert.deepEqual([c.one.shown.text === NOW, c.stood], [true, []]);
   c.seen('第一段', 0);
   assert.equal(c.stay.now().old, undefined);
+});
+
+test('要回到旧的一版、还没摆稳人就回到现在：不再替他摆，照眼前的说', async () => {
+  const place = JSON.parse(pageTools.mark(WAS, nOf(WAS, '旧的第二段')));
+  const old = world({ stayed: { old: 2, place, y: 0.1 }, reach: () => false });
+  old.stay.start();
+  await later(() => old.stood.length > 0);
+  old.seen('旧的第二段', 0.4);
+  assert.equal(old.stay.now(), null, '还没摆好');
+  old.viewer.now();
+  old.seen('第三段', 0.25);
+  const now = old.stay.now();
+  const times = old.stood.length;
+  assert.deepEqual([now?.old, now?.y], [undefined, 0.25]);
+  await new Promise((done) => setTimeout(done, 250));
+  assert.equal(old.stood.length, times, '不再摆');
+});
+
+test('本来就在现在、还没摆稳人就去看旧的一版，再回来：都照眼前的说', async () => {
+  const here = world({ stayed: { place: JSON.parse(pageTools.mark(NOW, nOf(NOW, '第三段'))), y: 0.1 }, reach: () => false });
+  here.stay.start();
+  here.draw(NOW);
+  await later(() => here.stood.length > 0);
+  await here.viewer.show(2);
+  here.seen('旧的第二段', 0.3);
+  assert.deepEqual([here.stay.now()?.old, here.stay.now()?.y], [2, 0.3]);
+  here.viewer.now();
+  here.seen('第一段', 0);
+  assert.deepEqual([here.stay.now()?.old, here.stay.now()?.y], [undefined, 0]);
+  here.stay.stop();
+  assert.equal(here.watching.size, 0);
 });
 
 test('试着面板的效果、网页停着：说不出，留着上次的', () => {

@@ -1,5 +1,5 @@
 // 图片测试台里按 ↑、助手当场开始的几步（harness-image.mjs 跑，名字都以 start- 开头）。
-// 气泡里的和另外几种格式同一套（start-steps.mjs）；没听到回音、会话归档时图片写在卡片底下，另走两步。
+// 气泡里的和另外几种格式同一套（start-steps.mjs）；没听到回音、会话归档时图片写在卡片底下，另走几步。
 import assert from 'node:assert/strict';
 import { startSteps } from './start-steps.mjs';
 
@@ -7,8 +7,10 @@ export function imageStartSteps(h) {
   const { IOS, WEBKIT, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins } = h;
   const { world } = starts;
   const CARD = '.ask[data-size=full]';
+  const OTHER = 'harness-sibling';
   let id = null;
   const open = async () => {
+    starts.others = [{ id: OTHER, spec: { project: 'harness', parent: null }, status: { title: '另一个会话', archived: false } }];
     const one = await layered();
     id = one.id;
     await visit(one.name);
@@ -41,6 +43,8 @@ export function imageStartSteps(h) {
     ask: (file) => tool('point', { file, at: ['title'], say: '这行字还要留着吗？', choices: ['留着', '删掉'] }),
     write: (file, item) => tool('write', { file, item, writes: [{ op: 'set', path: 'layers/up', data: { kind: 'adjust', name: '不该写进去的', adjust: { type: 'tone', light: 30, contrast: 0, warm: 0, saturation: 0 } } }] }),
     queue: (_file, action, body) => service('POST', `/files/${id}/queue/${action}`, body),
+    comment: (_file, body) => service('POST', `/files/${id}/comments/create`, { anchor: '', label: '整张图', location: {}, session: h.SESSION, ...body }),
+    OTHER, closeList: () => click('.ca-chrome [data-id="close-block"]'),
   };
 
   const line = () => each(`${CARD} [data-cds-part=sending-to]`).then(([one]) => one);
@@ -70,7 +74,7 @@ export function imageStartSteps(h) {
   } });
 
   return [
-    // 没听到回音、归档：别的格式写在气泡里，图片写在卡片底下，见下面两步。
+    // 没听到回音、归档：别的格式写在气泡里，图片写在卡片底下，见下面几步。
     ...startSteps(a).filter(([name]) => name !== 'start-silent' && name !== 'start-archived').map(([name, title, walk]) => ({ id: name, title, run: walk })),
     step('start-card', '卡片：等着时写「正在交给它…」、不摆「先记下」；没听到回音，卡片不收、写明再试一次不会多出一条，那条留着；再点一次还是那一份，小条写「交给它了」；在气泡里补的那句没听到回音，小条让给气泡说', async (file, counts) => {
       let answer;
@@ -116,6 +120,30 @@ export function imageStartSteps(h) {
       world.answers = () => 'ok';
       await click('[data-comment-card] [data-comment-status] button');
       await until('又交到了', async () => (await top()) === '' && (await each('[data-comment-card] [data-comment-status] button')).length === 0);
+    }),
+    step('start-card-top', '卡片没听到回音，点左上的「再试一次」：照原来那封再交，还是没有回音就还写着；交到了卡片自己收、框里的话清掉，小条写「交给它了」，从头到尾一条批注、一封信', async (file, counts) => {
+      world.answers = () => 'lost';
+      await card('light.lift');
+      await press();
+      await until('写明没听到回音', async () => (await wrong())?.startsWith('没听到回音。'));
+      await until('左上也写着', async () => (await top()) === '没听到回音，先记下了');
+      const [only] = await threads(file);
+      const again = () => click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
+      await again();
+      await until('又叫过了', () => counts().calls === 6);
+      await until('左上还写着', async () => (await top()) === '没听到回音，先记下了');
+      assert.deepEqual([await has(CARD), await each(`${CARD} textarea`, '(node) => node.value'), (await threads(file)).map((one) => one.id)], [true, ['把暗的地方救回来。'], [only.id]]);
+      await shot('当场-左上再试还没回音');
+      world.answers = () => 'ok';
+      await again();
+      await until('左上那句没了', async () => (await top()) === '');
+      await until('卡片自己收了', async () => !(await has(CARD)));
+      await strip('waits', '交给它了：把暗的地方救回来。');
+      const calls = world.calls.slice(-counts().calls);
+      assert.deepEqual([counts(), new Set(calls.map(({ id: call, message }) => `${call} ${message}`)).size, (await threads(file)).map((one) => one.id)], [{ calls: 7, told: 0 }, 1, [only.id]]);
+      await shot('当场-左上再试交到了');
+      await bar('ask');
+      await until('再开是空的', async () => (await each(`${CARD} textarea`, '(node) => node.value')).join() === '');
     }),
     step('start-gone', '会话归档了：不叫，不留话，那条收回来，卡片底下写「没交成。这个会话归档了，换一个。」，话还在；能交了再点就好', async (file, counts) => {
       starts.archived.add(h.SESSION);

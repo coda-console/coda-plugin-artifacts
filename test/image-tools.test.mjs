@@ -1,7 +1,7 @@
 // 图片从头走到尾：真的样本、真的算图进程，经缓冲层、助手的三个工具和路由。
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { chmod, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -9,6 +9,7 @@ import { readHistory, receiptsOf } from '../plugin/lib/history.mjs';
 import { ARTIFACT_KIND } from '../plugin/lib/tools.mjs';
 import { imageEnv } from './support/image-env.mjs';
 import { COUNT, exifOf, fixture, look, pngOf, samplesOf, webpOf, withParts } from './support/image-files.mjs';
+import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
 
 const TITLE = { kind: 'text', name: '标题', at: [4, 24], text: { t: '好', size: 20, weight: 700, color: '#ff0000', align: 'left', line: 1.2 } };
@@ -280,6 +281,45 @@ test('另存一份：存成 PNG 放在旁边，有了就往后排，不盖；只
   assert.deepEqual(await ask(), { status: 409, error: { code: 'read_only', message: problem.message } });
   problem.saveAs = true;
   assert.equal((await ask()).status, 200);
+});
+
+test('一时进不去那个文件夹：打开、写回、放图、另存都不说成文件没了；进得去了接着写，真没了才说没了', async (t) => {
+  let home, parts;
+  t.after(() => Promise.all([home, parts].map((dir) => chmod(dir, 0o700).catch(() => {})))); // 先放开，再关、再删
+  const env = await imageEnv(t, { '照片/里面/猫.png': png(), '素材/里面/标.png': png(30, 10) }, { derived: { retryMs: [20] } });
+  [home, parts] = ['照片', '素材'].map((name) => join(env.checkout, name));
+  const failed = (doing) => doing.then(() => assert.fail('没有报错'), ({ code, message }) => (assert.doesNotMatch(message, /不在了|不存在/), code));
+  const logo = () => env.call('write', { writes: [set('layers/logo', { kind: 'picture', name: '标', src: '素材/里面/标.png', at: [0, 0], size: [30, 10] })] });
+  await chmod(home, 0);
+  assert.equal(await failed(env.open()), 'unavailable');
+  await chmod(home, 0o700);
+  await env.open();
+  const first = await env.disk();
+
+  await chmod(parts, 0);
+  assert.equal(await failed(logo()), 'unavailable');
+  await chmod(parts, 0o700);
+  await env.buffer.write(env.id, [set('layers/title', { ...TITLE, by: 'person', place: { in: null, ord: '5' } })], { actor: 'person', session: 's1' });
+  await chmod(home, 0);
+  await env.buffer.flush(env.id);
+  const { problem } = await env.buffer.snapshot(env.id);
+  assert.equal(problem.code, 'read_failed'); // 不是 missing：那样要等文件有动静才再写
+  assert.doesNotMatch(problem.message, /不在了|不存在/);
+  assert.equal(await failed(logo()), 'unavailable');
+  const other = await (await env.ask('POST', `/files/${env.id}/save-as`, { session: 's1' })).json();
+  assert.doesNotMatch(other.error.message, /不在了|不存在/);
+  await chmod(home, 0o700);
+  assert.deepEqual(await env.disk(), first);
+  await waitFor(async () => (await env.buffer.snapshot(env.id)).problem === null, '没人碰它，自己再读');
+  await env.buffer.flush(env.id);
+  assert.notDeepEqual(await env.disk(), first);
+  await logo();
+
+  await rename(parts, join(env.checkout, '挪走了'));
+  await assert.rejects(logo(), { code: 'not_found' });
+  await rename(home, join(env.checkout, '也挪走了'));
+  await env.buffer.snapshot(env.id, { checkDisk: true });
+  assert.equal((await env.buffer.snapshot(env.id)).problem.code, 'missing');
 });
 
 test('改字用的字体：名单里的取得到，别的一律没有', async (t) => {

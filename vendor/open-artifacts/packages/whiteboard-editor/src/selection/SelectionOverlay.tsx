@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画；看方案效果时画得太小的不出把手。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：改按「画出来的白板」（state/shown-board.ts）画；看方案效果时画得太小的不出把手。将白板编辑器文案改为中文。框选、多选、说着几样各有各的画法：虚线框、每样一圈打勾、每样一圈。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The selection overlay, drawn over the board in screen units: the
  * selection's outline (a turned frame for one item; the union plus a
@@ -23,6 +23,7 @@ import { Check, RotateCcw, RotateCw, Type } from 'lucide-react';
 import {
   ARROW_STROKE,
   ELEMENT_KIND_AFFORDANCES,
+  arrowBoundsBox,
   arrowLegHandles,
   blockColorHex,
   cachedStrokePath,
@@ -81,7 +82,7 @@ import { lassoPath } from '../tools/lasso.ts';
 import { useLastInput } from '../tools/pen-input.ts';
 import { usePickedLayer, type PickedDrawingLayer } from '../services/drawing-layers.ts';
 import { layerFrameBox } from '../lib/layer-picking.ts';
-import { AreaMarquee } from './AreaMarquee.tsx';
+import { useMany } from '../tools/many.ts';
 import { CROP_IMAGE_CHANGED_ELSEWHERE, cropTargetChanged } from './crop-guard.ts';
 import { driveFromHandle, surfaceOf } from './drive.ts';
 import { registerInkPath, useInteraction, type ArrowDraft, type GuideLine, type InkLook } from './store.ts';
@@ -249,6 +250,10 @@ interface MarksProps {
   section: { box: Box; turn: number } | undefined;
   connect: { box: Box; turn: number; dot?: Point } | undefined;
   hairlines: readonly { id: ElementId; box: Box; turn: number }[];
+  /** 几样各描的那一圈：`framing` 正在框，`picking` 正在多选，`held` 几处选着。 */
+  phase: Phase;
+  /** 键盘走到的那一样。 */
+  focus: { box: Box; turn: number } | undefined;
   groups: readonly Box[];
   arrowLines: readonly { id: ElementId; d: string }[];
   draft: ArrowDraft | null;
@@ -260,13 +265,15 @@ interface MarksProps {
   holdRing: Point | null;
 }
 
+type Phase = 'framing' | 'picking' | 'held';
+
 /** What a click on the hovered side dot would add: the faint item. */
 interface DotOffer {
   next: NextItem;
 }
 
 /** The passive marks: guides, rubber band, outlines, the pen stroke and the arrow being drawn. */
-function Marks({ camera, scheme, marquee, guides, hover, section, connect, hairlines, groups, arrowLines, draft, ink, offer, lasso, holdRing }: MarksProps): ReactNode {
+function Marks({ camera, scheme, marquee, guides, hover, section, connect, hairlines, phase, focus, groups, arrowLines, draft, ink, offer, lasso, holdRing }: MarksProps): ReactNode {
   const zoom = camera.zoom;
   return (
     <svg className="wb-sel-marks" aria-hidden="true">
@@ -275,7 +282,7 @@ function Marks({ camera, scheme, marquee, guides, hover, section, connect, hairl
           <path key={line.id} className="wb-sel-arrow-halo" d={line.d} vectorEffect="non-scaling-stroke" />
         ))}
         {hairlines.map((line) => (
-          <rect key={line.id} className="wb-sel-hairline" x={line.box.x} y={line.box.y} width={line.box.w} height={line.box.h} transform={turnTransform(line.box, line.turn)} vectorEffect="non-scaling-stroke" />
+          <rect key={line.id} className="wb-sel-hairline" data-phase={phase} rx={4 / zoom} x={line.box.x} y={line.box.y} width={line.box.w} height={line.box.h} transform={turnTransform(line.box, line.turn)} vectorEffect="non-scaling-stroke" />
         ))}
         {groups.map((box, index) => (
           <rect key={index} className="wb-sel-group" x={box.x} y={box.y} width={box.w} height={box.h} vectorEffect="non-scaling-stroke" />
@@ -307,7 +314,8 @@ function Marks({ camera, scheme, marquee, guides, hover, section, connect, hairl
             <line key={index} className="wb-sel-guide" data-kind={guide.kind} x1={guide.from} x2={guide.to} y1={guide.pos} y2={guide.pos} vectorEffect="non-scaling-stroke" />
           ),
         )}
-        {marquee ? <AreaMarquee className="wb-sel-marquee" box={marquee} zoom={zoom} /> : null}
+        {focus ? <rect className="wb-sel-focus" x={focus.box.x - 5 / zoom} y={focus.box.y - 5 / zoom} width={focus.box.w + 10 / zoom} height={focus.box.h + 10 / zoom} rx={7 / zoom} transform={turnTransform(focus.box, focus.turn)} vectorEffect="non-scaling-stroke" /> : null}
+        {marquee ? <rect className="wb-sel-marquee" x={marquee.x} y={marquee.y} width={marquee.w} height={marquee.h} vectorEffect="non-scaling-stroke" /> : null}
         {lasso ? <path className="wb-sel-lasso" d={lassoPath(lasso)} strokeWidth={2 / zoom} strokeDasharray={`${6 / zoom} ${6 / zoom}`} /> : null}
         {holdRing ? <circle className="wb-sel-hold-ring" cx={holdRing.x} cy={holdRing.y} r={HOLD_RING_PX / 2 / zoom} vectorEffect="non-scaling-stroke" /> : null}
         {draft ? (
@@ -725,6 +733,8 @@ function HoverDots({ element, dots, camera, measures }: { element: BoardElement;
   );
 }
 
+const NONE_PICKED: readonly ElementId[] = [];
+
 /** The selection overlay (the board surface's `overlay`). */
 export function SelectionOverlay(): ReactNode {
   const camera = useCamera((state) => state.camera);
@@ -732,10 +742,20 @@ export function SelectionOverlay(): ReactNode {
   const elements = useShownBoard((state) => state.board.content.elements);
   const byId = useShownBoard((state) => state.byId);
   const measures = useMeasures((state) => state.measures);
-  const ids = useSelection((state) => state.ids);
+  const chosen = useSelection((state) => state.ids);
+  // 正写着的那句话说的几样。写着的时候每样描一圈（CollabBoardLayer），包住全部的框和把手先收着，卡片收了就回来；
+  // 给它 `再指一处` 的时候，这里圈的是它说的，连同正框着的。
+  const { on: adding, said, framed, focus: focusId } = useMany();
+  const ids = useMemo(() => {
+    if (said && adding) return [...new Set([...said, ...framed])];
+    return said && said.length > 1 ? NONE_PICKED : chosen;
+  }, [said, adding, framed, chosen]);
   const editing = useSelection((state) => state.editing);
   const hoverId = useSelection((state) => state.hover);
   const marquee = useSelection((state) => state.marquee);
+  const phase: Phase = marquee !== null ? 'framing' : adding ? 'picking' : 'held';
+  /** 框着、多选着：只有每样一圈，没有包住全部的框，没有把手、侧点。 */
+  const bare = phase !== 'held';
   const cropping = useSelection((state) => state.cropping);
   const tool = useTool((state) => effectiveTool(state));
   const transform = useInteraction((state) => state.transform);
@@ -769,7 +789,7 @@ export function SelectionOverlay(): ReactNode {
           })
         : [];
     const hairlines =
-      boxes.length > 1
+      boxes.length > 1 || bare
         ? boxes.flatMap((element) => {
             const box = elementLayoutBox(element, measures);
             return box ? [{ id: element.id, box, turn: elementTurn(element) }] : [];
@@ -780,7 +800,7 @@ export function SelectionOverlay(): ReactNode {
       return line ? [{ arrow, line }] : [];
     });
     return { selected, boxes, arrows, frame, groups, hairlines, lines, locked: selected.some(isElementLocked) };
-  }, [ids, byId, elements, measures]);
+  }, [ids, byId, elements, measures, bare]);
 
   const editable = canEditBoard();
   const selecting = tool === 'select';
@@ -809,13 +829,14 @@ export function SelectionOverlay(): ReactNode {
   const pickedLayer = usePickedLayer();
   // While an effect is looked at, a card seen smaller than this is all handles: they would take the drag that moves it.
   const tight = useTuning() && boxes.some((box) => (elementBounds(box, measures)?.w ?? Infinity) * camera.zoom < 80);
-  const active = editable && selecting && !locked && !typing && croppingImage === undefined && pickedLayer === undefined && !tight;
+  const active = editable && !bare && selecting && !locked && !typing && croppingImage === undefined && pickedLayer === undefined && !tight;
   const handles = active ? resizeHandlesFor(boxes) : [];
   const turnable = active && boxes.length > 0 && canTurnSelection(elements, new Set(ids));
   const lastInput = useLastInput((state) => state.kind);
   const view = useCamera(useShallow((state) => ({ width: state.width, height: state.height, bottom: state.insets.bottom })));
   const dotsFor =
     !tight &&
+    !bare &&
     editable &&
     selecting &&
     !locked &&
@@ -835,14 +856,14 @@ export function SelectionOverlay(): ReactNode {
   const hovered = hoverId !== null && selecting && transform === null && !ids.includes(hoverId) ? byId.get(hoverId) : undefined;
   const commenting = useTool((state) => state.commentMode);
   // Its outline shows only while nothing else is going on (no lasso or hold under way either).
-  const idle = !typing && cropping === null && !commenting && lasso === null && holdRing === null;
+  const idle = marquee === null && !typing && cropping === null && !commenting && lasso === null && holdRing === null;
   const hover = hovered && idle ? hoverOutline(elements, hovered, ids, measures, byId, camera.zoom) : undefined;
 
   // Side dots of the hovered item (the selected item's own dots win). While
   // a gesture runs they stay as they were when it started (hidden), so the
   // dot that started it keeps its pointer capture.
   const hoverDotsNow =
-    editable && !typing && dotsFor === undefined && croppingImage === undefined && hovered && hasDots(hovered) && !isElementLocked(hovered) && dotsFit(hovered, measures, camera.zoom)
+    editable && !bare && !typing && dotsFor === undefined && croppingImage === undefined && hovered && hasDots(hovered) && !isElementLocked(hovered) && dotsFit(hovered, measures, camera.zoom)
       ? hovered
       : undefined;
   const hoverDotsHeld = useRef(hoverDotsNow);
@@ -880,12 +901,14 @@ export function SelectionOverlay(): ReactNode {
   const glowId = sectionHoverId ?? (hovered?.type === 'container' ? hovered.id : null);
   const glowing = glowId !== null ? byId.get(glowId) : undefined;
   const glow =
-    editable && selecting && !commenting && transform === null && glowing?.type === 'container' && !isElementLocked(glowing) && !ids.includes(glowing.id) && editing?.id !== glowing.id
+    editable && !bare && selecting && !commenting && transform === null && glowing?.type === 'container' && !isElementLocked(glowing) && !ids.includes(glowing.id) && editing?.id !== glowing.id
       ? glowing
       : undefined;
   const glowBox = glow ? elementLayoutBox(glow, measures) : undefined;
   const section = glow && glowBox ? { box: glowBox, turn: elementTurn(glow) } : undefined;
 
+  const focused = adding && focusId !== null ? byId.get(focusId) : undefined;
+  const focusBox = focused && (focused.type === 'arrow' ? arrowBoundsBox(focused, byId, measures) : elementLayoutBox(focused, measures));
   const arrowLines = lines.map(({ arrow, line }) => ({ id: arrow.id, d: polylinePath(arrowPoints(line)) }));
   // A lone note's ring leans with its tilt.
   const ringTurn = frame ? frame.turn + (lone?.type === 'note' ? lone.tilt : 0) : 0;
@@ -902,7 +925,9 @@ export function SelectionOverlay(): ReactNode {
         section={section}
         connect={connect}
         hairlines={hairlines}
-        groups={groups}
+        phase={phase}
+        focus={focused && focusBox ? { box: focusBox, turn: focused.type === 'arrow' ? 0 : elementTurn(focused) } : undefined}
+        groups={bare ? [] : groups}
         arrowLines={typing ? [] : arrowLines}
         draft={draft}
         ink={ink}
@@ -910,12 +935,21 @@ export function SelectionOverlay(): ReactNode {
         lasso={lasso}
         holdRing={holdRing}
       />
-      {screen && croppingImage === undefined && !titling ? (
-        <div className="wb-sel-frame" data-locked={locked || undefined} data-thin={typing || pickedLayer !== undefined || undefined} data-sides={handles.length === 2 || undefined} data-bare={opened || undefined} style={frameStyle(screen)}>
+      {phase === 'picking' ? (
+        <>
+          {boxes.map((element) => {
+            const box = elementBounds(element, measures);
+            return box ? <PickedCheck key={element.id} at={{ x: box.x + box.w, y: box.y }} camera={camera} /> : null;
+          })}
+          {lines.map(({ arrow, line }) => <PickedCheck key={arrow.id} at={polylineMidpoint(arrowPoints(line))} camera={camera} />)}
+        </>
+      ) : null}
+      {screen && !bare && croppingImage === undefined && !titling ? (
+        <div className="wb-sel-frame" data-locked={locked || undefined} data-many={hairlines.length > 1 || undefined} data-thin={typing || pickedLayer !== undefined || undefined} data-sides={handles.length === 2 || undefined} data-bare={opened || undefined} style={frameStyle(screen)}>
           <FrameHandles handles={handles} turnable={turnable} turn={screen.turn} dots={dotChoices} dotsFor={dotsFor} turning={turning} />
         </div>
       ) : null}
-      {loneArrow && !typing ? (
+      {loneArrow && !bare && !typing ? (
         <ArrowHandles
           arrow={loneArrow.arrow}
           camera={camera}
@@ -930,6 +964,15 @@ export function SelectionOverlay(): ReactNode {
       {croppingImage ? <CropFrame image={croppingImage} camera={camera} /> : null}
       {pickedLayer ? <PickedLayerFrame picked={pickedLayer} camera={camera} /> : null}
     </div>
+  );
+}
+
+/** 多选时每样右上角（箭头在线的中间）那个打了勾的小圆。 */
+function PickedCheck({ at, camera }: { at: Point; camera: Camera }): ReactNode {
+  return (
+    <span className="wb-sel-check" aria-hidden="true" data-wb-check="" style={{ left: (at.x - camera.x) * camera.zoom, top: (at.y - camera.y) * camera.zoom }}>
+      <Check size={12} strokeWidth={3} />
+    </span>
   );
 }
 

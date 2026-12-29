@@ -7,7 +7,7 @@
  *
  * 不碰页面，里头画什么在 `collab/TuneDock.tsx`。
  */
-import type { CommentThread, PanelShelf, Proposal, ProposalInputs } from '@openartifactsai/runtime';
+import type { CommentDelivery, CommentThread, PanelShelf, Proposal, ProposalInputs } from '@openartifactsai/runtime';
 import type { Block, Chrome, Mount, Rect } from '../chrome/index.ts';
 import type { DraftStore } from '../collab/comments.ts';
 import { newCommentOperation } from '../collab/operation.ts';
@@ -52,6 +52,8 @@ export interface DockSource {
   selected(): ReadonlySet<string>;
   proposal(id: string): Proposal | undefined;
   threads(): readonly CommentThread[];
+  /** 每条批注最近一次交出的下场（没有就不分是没送到还是没听到回音）。 */
+  delivery?(): Readonly<Record<string, CommentDelivery>>;
   canEdit(): boolean;
   canComment(): boolean;
   /** 内容现在是第几版。 */
@@ -273,7 +275,7 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
       const shelf = source.shelf();
       if (!shelf) return { kind: 'loading' };
       if (shelf.panels.length === 0) {
-        return { kind: 'empty', wish: sending ? { thread: null, state: 'sending' } : wishOf(source.threads(), shelf), readOnly: !source.canComment(), text: wishText, failed: wishFailed };
+        return { kind: 'empty', wish: sending ? { thread: null, state: 'sending' } : wishOf(source.threads(), shelf, source.delivery?.()), readOnly: !source.canComment(), text: wishText, failed: wishFailed };
       }
       const proposal = opened && source.proposal(opened.id);
       if (!opened || !proposal) return { kind: 'loading' };
@@ -319,8 +321,8 @@ export function tuneDock(chrome: Pick<Chrome, 'assistant' | 'block' | 'open' | '
       if (redos.get(key) === 'sending') return;
       redos.set(key, 'sending');
       notify();
-      void source.redo(id).catch(() => false).then((sent) => {
-        redos.set(key, sent ? 'sent' : 'failed');
+      void source.redo(id).then((sent): Redo => (sent ? 'sent' : 'failed'), (error: { noEcho?: boolean } | null): Redo => (error?.noEcho ? 'unheard' : 'failed')).then((how) => {
+        redos.set(key, how);
         notify();
       });
     },

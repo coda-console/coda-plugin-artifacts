@@ -247,7 +247,7 @@ function press(x, y, keys = {}, to = null) {
   return looking.useLookingBack.getState().picked;
 }
 
-test('点中旧版本上的东西，现在没有的也点得中；先整组再单个，⇧ 加减，点空白放开，拖是平移', async (t) => {
+test('点中旧版本上的东西，现在没有的也点得中；先整组再单个，⇧ 加减，点空白放开，鼠标拖是框选、手指拖是平移', async (t) => {
   const w = await oldVersionPage(t, { ...START, g1: card(0, 600, { groups: ['g'] }), g2: card(240, 600, { groups: ['g'] }) });
   const from = await w.head();
   await w.agent({ op: 'delete', id: 'b' }, { op: 'update', id: 'a', patch: { x: 3000 } });
@@ -259,9 +259,13 @@ test('点中旧版本上的东西，现在没有的也点得中；先整组再�
   assert.deepEqual(press(100, 60, { metaKey: true }), ['b']);
   assert.deepEqual(press(100, 660), ['g1', 'g2']);
   assert.deepEqual(press(100, 660), ['g1']);
-  const { x } = useCamera.getState().camera;
-  assert.deepEqual(press(100, 60, {}, { x: 160, y: 60 }), ['g1'], '拖了一下，不是点');
-  assert.notEqual(useCamera.getState().camera.x, x);
+  const { camera } = useCamera.getState();
+  assert.deepEqual(press(-40, -40, {}, { x: 460, y: 130 }), ['a', 'b'], '鼠标拖是框选');
+  assert.deepEqual(press(700, -40, { shiftKey: true }, { x: 760, y: 130 }), ['a', 'b', 'd'], '按着 ⇧ 接着加');
+  assert.deepEqual(press(100, 60, {}, { x: 460, y: 130 }), ['a', 'b'], '从东西上起也是框');
+  assert.equal(useCamera.getState().camera, camera, '画面没动');
+  assert.deepEqual(press(100, 60, { pointerType: 'touch' }, { x: 160, y: 60 }), ['a', 'b'], '手指拖是平移，不是点');
+  assert.notEqual(useCamera.getState().camera.x, camera.x);
   assert.deepEqual(press(-500, -500), []);
 });
 

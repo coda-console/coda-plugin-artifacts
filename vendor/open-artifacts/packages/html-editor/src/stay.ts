@@ -34,6 +34,8 @@ export function createStay({ page, viewer, stayed }: StayHost): { now(): JsonRec
   let since: number | null = null;
   let calm = 0;
   let trying = false;
+  /** 看的已经是要回到的那一版。 */
+  let arrived = old === null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const settled = (): void => {
     coming = false;
@@ -68,6 +70,12 @@ export function createStay({ page, viewer, stayed }: StayHost): { now(): JsonRec
       else if (TOUCHED.test(message.kind)) settled();
     }),
     page.on('shown', () => void put()),
+    // 还没摆稳人就去看别的版本、回到现在：不用回去了，从这里起照眼前的说。
+    viewer.store.subscribe(({ viewing }) => {
+      const n = viewing?.n ?? null;
+      if (n === old) arrived = true;
+      else if (arrived) settled();
+    }),
   ];
   return {
     now() {

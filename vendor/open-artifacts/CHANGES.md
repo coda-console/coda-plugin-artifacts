@@ -8,6 +8,52 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：停在哪只有宿主那一份
+
+同一页里换走再回来，文档先听自己在这一页里记着的，白板先听这个标签记着的镜头。于是从名单里去掉、再打开的，也回到老地方，整页重来以后却在开头。改成只听宿主的：去掉了的宿主就不说，两种时候一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/{whereabouts,document,main}.ts(x)` | 去掉这一页里的那份（`createWhereabouts`、`depart`、`arrive`、`leaving`），只留写给宿主的 `stayOf` 和摆回去的 `comeBack` |
+| `markdown-editor/src/sheet.ts` | 编辑里按行号滚过去（点链接到第几行、切回编辑）也核对一次，和按位置摆的一样。刚打开就滚的，顶上的留白还没量过，按 0 算，那一行滚到了左上那一块底下；原来同一页里再打开时，旧位置先摆的那一下正好把它量过了 |
+| `whiteboard-editor/src/services/{stay,boot}.ts` | 从哪看起收进 `startFirstView`：宿主有 `focus.stayed` 的只听它，没说就是打开时的样子；没有这一样的宿主、点着某个元素进来的，照旧用这个标签记着的镜头 |
+| `html-editor/src/stay.ts` | 重来以后还没摆稳，人就回到现在、去看别的版本，也算人自己动了：不再替他摆，从这里起照眼前的说。原来一直当还没摆好，停在哪再也不说，下次重来又回到旧的那一版 |
+
+## 2026-12-29：调整面板里也分开没听到回音和没送到
+
+叫了助手、没听到回音的，它可能已经收到了。面板里的两句原来都当没送到说，改成照宿主的记号分。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts`、`editor-kit/src/tune/{dock,body}.ts`、`editor-kit/src/collab/TuneBlock.tsx` | 请助手重做：`askRedo` 带着 `noEcho` 失败的写「没听到回音，可以再点一次」。还没有面板时那句话没交成，写它是哪一种（同批注底下那一行）；前一次交到了、后来那次没交成的也照它写、能再发；别的页面正在交的写「正在发…」 |
+| `{html-editor,markdown-editor}/src/tune.tsx`、`{tune-editor,image-editor}/src/tune.ts`、`whiteboard-editor/src/chrome/tune.tsx` | 把每条批注的送达结果交给面板 |
+
+## 2026-12-29：几条一起没听到回音的，说清单挑一条会怎样
+
+几条一封没听到回音，几条一起再交还是原来那封，单挑一条再试就是另一封，聊天里可能多出一条。提示里原来一概写「不会多出一条」。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | `splitNotice`：没听到回音的不止一条时，写「几条一起再交一次不会多出一条，单挑一条再试可能会」；一条的照旧 |
+
+## 2026-12-29：点一下链接卡只是选中它
+
+链接卡整张脸都是链接，点一下过 250 毫秒就打开，想选中它、挪它都会被带走。改成和板上别的东西一样：点一下只是选中。打开走卡右边的箭头、双击、回车、选中条上的「打开」，⌘ 点照旧当场打开。指着本板一处的、指着网页的、手指点的、不能改的板，都是这一条。打不开的地址点一下照旧说明。字里的链接、图片角上的箭头不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts` | `clickBoardLink`：点在链接卡上、又不是箭头、也没按 ⌘，就到选中为止 |
+| `whiteboard-editor/src/elements/elements.css` | 链接卡上只有箭头是手指形状；触屏上箭头点得到的范围放大到卡的那一头（看着不变） |
+| `whiteboard-editor/src/{tools/select.ts,elements/PassiveLink.tsx}` | 只改开头的说明 |
+
 ## 2026-12-29：图片也能同时开着几份
 
 换到别的文件再回来、页面被丢掉重来，图片还是那个位置、那么大，看着旧版本的还是那一版；只是整张放着的不算停在哪。换走时把画布、解好的像素、加给页面的字体都放掉，来回换几张大图不越攒越多。
@@ -18,6 +64,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `image-editor/src/camera.ts` | `stays()`、`put()`：停在哪说的是内容那一块正中对着画布上的哪一点，和浮着的东西压住多少无关；停回去以后外框再摆、窗口再变都照它重摆，人动了画面才放开。 |
 | `image-editor/src/{focus,main,old-version}.ts` | 停在哪交给宿主记着（`focus.watch` 的第二个函数），再打开时用 `focus.stayed()`；旧版本先读出来再算到了，读不出来就留在现在。 |
+| `image-editor/src/{focus,main,stage}.ts` | 图还没画出来（画布大小先知道，像素后到）、指着的那一层还没画出来时照实报：助手指着的那一处不算人看过了，画出来再报一次。 |
 | `image-editor/src/desk.ts` | 撤销还在路上就按重做、重做还在路上就按撤销，都接着交，不再丢掉那一下。 |
 | `image-editor/src/layers.ts` | `turned()`：人关掉了、打开了「图层」那一块，跟着停在哪一起记，再打开照上次。 |
 | `image-editor/src/{stage,pieces,thumbs,fonts}.ts` | 停下时画布缩成零、像素当场放手、加的字体拿掉。 |
@@ -115,6 +162,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `runtime/src/capabilities.ts`、`editor-kit/src/{agent.ts,collab/comments.ts,collab/talk.ts}`、`whiteboard-editor/src/collab/{ideas.ts,CommentPins.tsx}` | 交给助手以后写什么照这一次的结果：`CommentAgentState` 多一个可选的 `how`，当场叫到了写「交给它了」，只留了话写「它下一轮会读到」；没说的才看 `wakesIdle`。没有线程的请求一律是它下一轮读到。 |
 | `editor-kit/src/collab/{comments.ts,CommentViews.tsx}` | 当场叫到、那条的气泡又开着时，不再弹提示：气泡那一行已经写着「交给它了」。那一行标成 `role="status"`，先空着进来、下一帧再有字，读屏才念；没叫到的、几条一起交的照旧弹。 |
 | `editor-kit/src/collab/{talk.ts,comments.ts,CommentViews.tsx}` | 等着的时候写「正在交给它…」，不摆一颗灰的按钮：`writing` 里的 `send` 改成一条一个（`send:<线程>`），只有正在交的那一条这样写，别的照样能点。没交成的提示：宿主的错带 `noEcho` 时标题写「没听到回音」，别的仍是「没有交给…」。 |
+| `runtime/src/capabilities.ts`、`editor-kit/src/collab/comments.ts` | 「全部发给助手」有没成的：`undelivered` 的每一条多一个可选的 `noEcho`（叫了、没听到回音）。提示把没听到回音的和真没送到的分开数，标题各写各的。 |
 | `editor-kit/src/collab/{CommentViews,TuneBlock}.tsx`、`tune/body.ts` | 现成答法底下那句、面板请重做和还没有面板时那一句，同样照当场叫不叫得到来写。 |
 
 ## 2026-12-28：文档的预览直接画出 Mermaid 图
@@ -1116,7 +1164,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `chrome/read.ts`、`chrome/act.ts`、`chrome/draws.tsx`、`chrome/hints.ts`、`chrome/panel-of.ts`、`chrome/layer-thumb.tsx`（新增） | 从各处状态拼出快照；每一条命令对着现成的一个动作；要自己画的几块挂进外框；底中一闪的几句（助手加了东西、跳过去了可以回来、缩放到多少）；元素有没有面板由「调整」那一路接；图层的小图。 |
 | `chrome/bottom.ts`、`chrome/facts.ts`、`chrome/rows.ts` | 画笔加细、中、粗三档和一块橡皮（整笔擦）。iPhone 的 ＋：常用五样带字，形状两排只有图标，贴纸一行横着滑。 |
 | `chrome/versions.ts` | 看旧版本的列表和底边那一条用公用的；选中变过的几样时，贴着它的条上是「恢复这一样」。 |
-| `tools/select.ts`、`tools/touch.ts`、`services/pan-hint.ts`（新增） | Mac 拖空白处平移，⇧ 拖框选，头两次平移时说一句；iPhone 照旧。⌘ 拖出来的一片改成「说一句」。长按已经选中的几样里的一样，几样都还选着。 |
+| `tools/select.ts`、`tools/touch.ts` | Mac 拖空白处平移，⇧ 拖框选（2026-12-29 起拖空白处是框选，见那一天的「白板上选几样，再一起说」）；iPhone 照旧。⌘ 拖出来的一片改成「说一句」。长按已经选中的几样里的一样，几样都还选着。 |
 | `state/tool.ts`、`tools/pen.ts`、`tools/eraser.ts` | 记住笔的粗细和是不是在擦；换颜色、换粗细就回到画。 |
 | `services/context-menu.ts`、`services/hint.ts`、`services/text-format.ts`（新增） | 从删掉的组件里拆出来的：右键在哪里、对着什么（点在选中的箭头那条线上也算点中它；长按打开以后，浏览器补来的那一下点击吞掉，不然会按到菜单里正好在手指底下的那一颗）；底中一闪的那一句；正在打的字的粗斜体、列表和链接。 |
 | `services/text-marks.ts`、`services/actions.ts`、`services/version-history.ts`、`services/follow-agent.ts`、`services/viewport.ts` | 整段文字的粗斜体、列表；换类型；去掉旧版本面板的开关；跟随和缩放变了告诉外框。 |
@@ -1952,7 +2000,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/collab/picks.ts` | 新增：加、去、换、圈一片、数上限、没了的去掉（`Picks`），和底下那一条写什么（`pickingBar`）。 |
 | `editor-kit/src/collab/picking.ts` | 新增：把那一条交给外框，Esc 退一层，`说一句`、`完成` 以后光标当场回到框里。 |
 | `editor-kit/src/collab/PlaceLines.tsx` | 新增：卡片上一处一行，超过三行折起；`再指一处`。 |
-| `editor-kit/src/collab/told.ts` | 新增：头几次才说的提示，说过几次记在设备上。 |
+| `editor-kit/src/collab/told.ts` | 新增：头几次才说的提示，次数记在这一页的 `localStorage`（Coda 里只活到页面关掉，每次打开从头数）。 |
 | `editor-kit/src/collab/comments.ts` | 草稿多 `id`、`places`、`others`；状态多 `open`（开着的那份，`draft`、`draftMark` 从它来）、`adding`、`chosen`；多 `openDraft`、`writeWords`、`placesOf`、`keepDrafts`、`picks`。交的编号跟着「字和人选的几处」走：人加一处、去一处就换，自己没了的、跟着文件挪的不换。留底、交出时几处的多一个 `places`，只有一处的和原来一字不差。问一处现在的写法时说明是不是存给下次打开的（`now` 的第二个参数）。 |
 | `editor-kit/src/collab/CommentViews.tsx`、`CommentList.tsx` | 卡片、标记、草稿那一行认编号；几处的头上列出来，别的几处画小点（`spare`）；加减时写着的那张卡片和标记先收着，回来时光标还在原处；几份草稿落在同一处时标记错开。 |
 | `editor-kit/src/collab/NearCard.tsx` | 可选的 `keep`：同一份话去掉一处，卡片留在原地。 |
@@ -1962,6 +2010,28 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/{index,react}.ts`、`package.json` | 导出上面几样。 |
 | `runtime/src/capabilities.ts` | `CommentThread`、`CommentCreate` 加可选的 `places`：第二处到最后一处。 |
 | `whiteboard-editor/src/collab/comments.ts`、`chrome/{tools.ts,talk.tsx}` | 不再直接改 `draft`；没写完的话的标记按草稿编号找。 |
+
+## 2026-12-29：白板上选几样，再一起说
+
+鼠标拖空白处改成框选，挪画面用两指滑、按住右键或空格拖。底边多一颗「多选」（iPhone 在 ＋ 里）：点一下加上、再点去掉，拖一个框只加，什么也不挪、不打开。选好了说一句，或者写到一半点「再指一处」接着加减。几样各描一圈，画面上看得出是正在框、正在加减，还是在说着。
+
+路径相对 `packages/whiteboard-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `tools/many.ts`（新增） | 正在加减没有、说着哪几样、框着哪几样、键盘走到哪一样。画布只看这一份，不认识批注。 |
+| `collab/many.ts`（新增） | 上面那一份接到批注的 `picks` 上：点到一组一起加减，至少留一样；换工具、进批注模式、看旧版本就不再加减；白板变了，把没了的去掉。 |
+| `collab/board-places.ts`（新增） | 几样怎么装进一个锚、怎么拆回来。存法没变，旧版读得了。超过 50 样时，这一片里的都选着就说这一片，夹着没选的不开卡片，说一声。没了的那一样还叫得出名字。 |
+| `tools/select.ts` | 鼠标拖空白处、区域里空着的地方是框选：碰到就算，区域要整个框进去，锁着的不算；什么也没框到就是没选，不再退回去选外面那块区域。⇧ 只加不减。⇧ 在同一样上快点两下是加上又去掉，不当双击（原来会把链接卡打开、进去打字）。手指按住空白再拖，框完就在多选里。 |
+| `tools/old-version.ts` | 看旧版本时鼠标拖是框选，几样能一起恢复；手指、空格照旧挪画面。 |
+| `tools/hit.ts`、`tools/hover.ts`、`styles.css` | 多选时区域只认标题，里面空着的、挨着边框的都算空白；指针旁边带加号、减号；网页卡、计时器这时不接鼠标。 |
+| `services/select-hints.ts`（新增） | 头两次框选说一句怎么挪画面；iPhone 头两次只选中一样，说一句多选在哪；想从里面拖着挪区域的，说一句拖它的标题。代替 `services/pan-hint.ts`（删除）。 |
+| `services/keyboard.ts`、`services/context-menu.ts` | 多选时：Tab、⇧Tab、Home、End 逐样走，只挪焦点；回车加减；⌘A 全加；方向键挪画面；删除、复制、编组这些先不管用；不出右键和长按的菜单。 |
+| `services/sync.ts` | 别人删了选着的几样，说一声少了几处。 |
+| `selection/SelectionOverlay.tsx`、`selection/selection.css` | 三种样子：框着是虚线框、框到谁当场亮；多选是每样一圈、右上角打勾；说着几样是每样一圈。几样选着时，包住全部的大框退淡。 |
+| `selection/AreaMarquee.tsx`、`selection/area-marquee.ts` | 删除，没有别处用。 |
+| `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。 |
+| `chrome/{act,bottom,facts,icons,read,tools,mount}.ts`、`chrome/talk.tsx` | 「多选」那一颗；框着的时候选中条收着；按着 ⇧ 时选中条让开；多选时底下换成那一条，不能批注的白板上没有「说一句」。 |
 
 ## 2026-12-29：一句话说着几处，网页和文档
 
@@ -1979,4 +2049,3 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `markdown-editor/src/remarks.ts`、`RemarksView.tsx` | 选着的几处、没写完的话（认编号）、每处的标记和勾；卡片贴着看得见的里最后加上的那处，决定了就不换，换了也不滚，人点了哪一行才过去。预览改了字要等一会才重画：没画完之前不照旧画面量，画完再标底色、再量（只说一处的也是）。 |
 | `markdown-editor/src/{sheet,preview}.ts`、`styles.css` | 点一下落在哪一整样上（源码的一行，预览的一段、一项、一格、一张图）；一次标几段，卡片贴着的那段深一点；图描一圈。 |
 | `markdown-editor/src/document.tsx`、`pointing.ts`、`chrome/{bar,editor,mount}.ts`、`main.ts` | 选中条的 `再指一处`；加减时点一下是整样、拖过是那几个字，链接不打开，手机上不叫出键盘；iPhone 选着的字停住了，底下多一颗 `加上`，按下那一刻就记着；告诉助手选着哪几处。 |
-

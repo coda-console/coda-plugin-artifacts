@@ -16,7 +16,7 @@ for (const [agent, title] of [[null, '只有人：每一步补几格等于整张
   });
 }
 
-test('这一档的原图还在路上：不算画好了；到了才算，问不到的不等', async (t) => {
+test('这一档的原图还在路上：不算画好了、也没画出来过；到了才算，问不到的不等，但也没画出来', async (t) => {
   const it = await imageWorld(t, { 'a.png': picture(600, 300) });
   const { layers } = await it.open('a.png');
   for (const refused of [false, true]) {
@@ -29,9 +29,10 @@ test('这一档的原图还在路上：不算画好了；到了才算，问不�
     } };
     const page = openPage(slow);
     for (let i = 0; i < 30; i += 1) await frame();
-    assert.equal(page.stage.shown(), false, '一块都没到');
+    assert.deepEqual([page.stage.shown(), page.stage.painted(), page.firsts()], [false, false, 0], '一块都没到');
     open();
     await until(() => page.stage.shown(), '到了也不算');
+    assert.deepEqual([page.stage.painted(), page.firsts()], refused ? [false, 0] : [true, 1]);
     page.stop();
   }
 });

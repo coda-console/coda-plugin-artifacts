@@ -34,13 +34,18 @@ window.attack = async (id, session, base) => {
 export function steps(h) {
   const { run, inside, until, sleep, IOS } = h;
   const { store, POINT, WORDS, picked, pointAt, choose, say } = talking(h);
-  const SESSION = 'harness-session';
+  const [SESSION, OTHER] = ['harness-session', 'harness-sibling'];
   const SPOTS = [['#cta', 0], ['.card h3', 1, WORDS]];
   const idOf = async (name) => (await h.buffer.open({ session: SESSION, path: name })).id;
   const a = {
     staysClosed: true, ev: run, until, sleep, starts: h.starts, SESSION, artifact: h.artifact, click: h.click,
     shot: (name) => h.shot(`网页-${IOS ? 'iPhone' : 'Mac'}-${name}`),
-    open: () => h.open(),
+    open: () => {
+      h.starts.others = [{ id: OTHER, spec: { project: 'harness', parent: null }, status: { title: '另一个会话', archived: false } }];
+      return h.open();
+    },
+    OTHER, closeList: () => h.click('.ca-chrome [data-id="close-block"]'),
+    comment: async (file, body) => h.service('POST', `files/${await idOf(file)}/comments/create`, { anchor: '', label: '整页', location: {}, session: SESSION, ...body }),
     async compose(n, words) {
       if (!(await picked()).on) await pointAt();
       await choose(...SPOTS[n]);

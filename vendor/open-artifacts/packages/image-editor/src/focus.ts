@@ -29,6 +29,7 @@ export interface FocusHost {
   toPaper(layer: string, p: Point): Point | null;
   /** 看着哪一个旧版本。 */
   old(): number | null;
+  /** 这会儿圈不出来的缘故：那一版读不出来、图还没画出来。 */
   blank(): string | null;
   /** 效果正画着的那块面板。 */
   trying(): string | null;
@@ -65,6 +66,14 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
     }
     return sight.box(desk.docs(), id);
   };
+  /** 指着的那几层在，可像素还没到，一处都圈不出来。 */
+  const awaited = (): boolean => {
+    const spots = focus.point()?.spots ?? [];
+    return spots.length > 0 && spots.every((spot) => {
+      const layer = desk.layer(String((spot.location as { layer?: unknown }).layer));
+      return layer !== null && layer !== undefined && seen(layer) && spotBox(spot) === null;
+    });
+  };
   const workBox = ({ area, ids, spots }: WorkMark): Bounds | null => {
     const boxes = [
       ...(area ? [[area.x, area.y, area.x + area.w, area.y + area.h] as Bounds] : []),
@@ -96,11 +105,11 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
     const place = area ? placeOf({ area }) : picked ? placeOf({ layer: picked.id, p: picked.p }) : null;
     const now = { seeing: { x, y, w, h, zoom: Math.round(zoom * 100) / 100, ids }, selected: place as JsonRecord | null };
     const was = old();
-    const wrong = blank();
+    const wrong = blank() ?? (awaited() ? '指着的那一层还没画出来' : null);
     if (was !== null) return { at: was, ...now, old: true, ...(wrong ? { blank: wrong } : {}) };
     const title = trying();
     if (title !== null) return { at: null, ...now, trying: title };
-    return { at: layers.caughtUp() && !desk.trial() ? layers.version() : null, ...now };
+    return { at: layers.caughtUp() && !desk.trial() ? layers.version() : null, ...now, ...(wrong ? { blank: wrong } : {}) };
   }, stay);
   const paged = (box: Bounds | null): Rect | null => box && onPage(box);
   const surface = { frame: () => content, layer: () => ({ near: layer, edge: layer }), hidden };

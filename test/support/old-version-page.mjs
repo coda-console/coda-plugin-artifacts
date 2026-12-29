@@ -20,7 +20,7 @@ export const load = editorSource({
   [`${EDITOR}services/table-edits`]: 'export const setTableEditor = () => {}, flushTableCell = () => {}, tableEditor = () => null;',
   [`${EDITOR}services/host-sync`]: 'export const reportHostSync = () => {};',
   [`${EDITOR}services/storage-scope`]: 'export const boardScope = () => String(Math.random());',
-  [`${EDITOR}services/link-card`]: 'export const cancelPendingLinkOpen = () => {}, clickBoardLink = () => {}, openLink = () => {};',
+  [`${EDITOR}services/link-card`]: 'export const cancelPendingLinkOpen = () => {}, clickBoardLink = () => {}, openLink = () => {}, openCard = () => {};',
   [`${EDITOR}elements/video-playback`]: 'export const videoClickedRecently = () => false;',
   [`${EDITOR}selection/next-offer`]: 'export const offerNextItem = () => {}, clearNextOffer = () => {};',
   [`${EDITOR}lib/fonts`]: 'export const onBoardFontsLoaded = (run) => ((globalThis.__oldVersionPage.fonts = run), () => {});',

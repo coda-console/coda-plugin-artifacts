@@ -15,7 +15,8 @@
 // - 哪一处的内容被改了，哪一处就收掉（spotAfter：谁改的都算），一处不剩就整个没；没碰到的跟着挪；
 // - 人在任一个画面收掉、助手自己收掉；
 // - 最后一个画面断开满 GRACE_MS（平常的重连不到这么久；断着时又来指，从那一刻重新算）；
-//   指的时候没在谁眼前、只在名单里的（那些画面亮一个点），名单里有它的画面也算画面，到人看过它为止；看过了点就灭，不再亮；
+//   人还没看过的，名单里有它的画面（亮一个点）也算画面，到人看过为止；看过了点就灭，不再亮。
+//   看没看过只认画面自己说的（saw：它画出来过的那一处的编号）：画面露着不算，那一处可能还没取到，人就换走了；
 // - 在人眼前亮满 LIT_MS：页面不在眼前、在看旧版本、正套着面板的效果时没画出来，不算。
 //
 //
@@ -143,10 +144,6 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     file.timer = null;
     const at = now();
     const views = [...file.views.values()].filter((view) => meant(file.point, view.session));
-    if (file.point && !file.point.seen && views.some(shows)) {
-      file.point.seen = true;
-      ripple(id);
-    }
     if (views.some(connected) || (file.point && !file.point.seen && holders(id, file.point.only).length > 0)) file.emptyAt = null;
     else file.emptyAt ??= at;
     if (file.point && file.litSince !== null) file.point.lit += at - file.litSince;
@@ -285,7 +282,8 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
       };
     },
     /**
-     * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected?, beside? }，或 { view, n, gone: true, beside?, saw? }（人关掉、换文件；`saw`：这个画面画出来过的那一处的编号，刚开就走的来不及报自己露着；`beside` 是走的时候的名单，刚离开的这份还在里面也算）。
+     * 画面报：{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected?, beside?, saw? }，或 { view, n, gone: true, beside?, saw? }（人关掉、换文件；`beside` 是走的时候的名单，刚离开的这份还在里面也算）。
+     * `saw`：这个画面画出来过的那一处的编号，和现在指着的是同一处才算人看过了。
      * `n` 是这个画面的第几次报，晚到的旧的一次不算；`version`：位置照的是第几版，说不准不带；`idle`：看的、选的有多少毫秒没变了；`beside`：名单里别的几份。seeing、selected 的样子由格式的编辑器和适配器说好，这里只看长短。
      */
     report(id, body) {
@@ -304,10 +302,6 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
           view.visible = false;
           view.goneAt = forgotten();
           view.listed = now() + limits.turn;
-          if (file.point && !file.point.seen && body.saw === file.point.id) {
-            file.point.seen = true;
-            ripple(id);
-          }
         } else {
           // 流没连着也报得来，说明画面还在（正在重连、从后台整个恢复）：断开的时间从这时重新算。
           if (!connected(view)) view.goneAt = now();
@@ -318,6 +312,10 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
           view.blank = typeof body.blank === 'string' && body.blank !== '' ? body.blank.slice(0, 40) : null;
           view.report = report;
           view.at = now() - (Number.isFinite(body.idle) && body.idle > 0 ? body.idle : 0);
+        }
+        if (file.point && !file.point.seen && body.saw === file.point.id) {
+          file.point.seen = true;
+          ripple(id);
         }
         const was = view.beside;
         view.beside = listOf(body.beside);

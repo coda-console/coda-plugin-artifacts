@@ -18,7 +18,8 @@ const ITEMS = [
   { type: 'table', id: 'b1', x: 0, y: 340, w: 300, h: 120, color: 'blue', head: true, cols: { c1: { at: 1 }, c2: { at: 2 } }, rows: { r1: { at: 1, c1: '甲', c2: '乙' }, r2: { at: 2, c1: '1', c2: '2' } } },
 ];
 const MOD = process.platform === 'darwin' ? 4 : 2;
-const SHIFT = 8;
+/** 挪画面：手指照旧一指拖，鼠标按住右键拖（左键拖空白处是框选）。 */
+const PAN = { right: !process.argv.includes('--ios') };
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -36,21 +37,22 @@ export async function toolsChecks(h) {
   const finger = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }, input());
   const mouse = (type, x, y, more = {}) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, ...more }, input());
   /** 从 `from` 拖过去；`during` 在半路上叫。 */
-  const drag = async (from, dx, dy, { modifiers = 0, during = null, touch = IOS, hold = 0 } = {}) => {
+  const drag = async (from, dx, dy, { modifiers = 0, during = null, touch = IOS, hold = 0, right: secondary = false } = {}) => {
+    const by = secondary ? { button: 'right', buttons: 2 } : { button: 'left', buttons: 1 };
     if (touch) await finger('touchStart', from.x, from.y);
     else {
       await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x, y: from.y, modifiers }, input());
-      await mouse('mousePressed', from.x, from.y, { modifiers });
+      await mouse('mousePressed', from.x, from.y, { modifiers, ...by });
     }
     if (hold) await sleep(hold);
     for (let n = 1; n <= 10; n += 1) {
       const [x, y] = [from.x + (dx * n) / 10, from.y + (dy * n) / 10];
       if (touch) await finger('touchMove', x, y);
-      else await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1, modifiers }, input());
+      else await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, ...by, modifiers }, input());
       if (n % 5 === 0) await during?.();
     }
     if (touch) await finger('touchEnd');
-    else await mouse('mouseReleased', from.x + dx, from.y + dy, { modifiers });
+    else await mouse('mouseReleased', from.x + dx, from.y + dy, { modifiers, button: by.button });
   };
   const right = async ({ x, y }) => {
     if (IOS) {
@@ -493,31 +495,32 @@ export async function toolsChecks(h) {
     return `东西上：${items}；空白处：${blank}`;
   });
 
-  await step('tools-drag', IOS ? '一指拖空白处平移，按住再拖是框选' : '拖空白处平移（头两次说一句怎么框选），⇧ 拖框选', async () => {
+  await step('tools-drag', IOS ? '一指拖空白处平移，按住再拖是框选' : '按住右键拖空白处平移，左键拖是框选', async () => {
     const empty = await ev(`(() => {
       const root = document.getElementById('root').getBoundingClientRect(), it = document.querySelector('#root .wb-surface [data-wb-id="n1"]').getBoundingClientRect();
       return { x: it.left - 12, y: it.top - 12, root: root.left };
     })()`);
     const before = await settled();
-    const said = [];
-    if (!IOS) await ev(`localStorage.removeItem('open-artifacts-whiteboard-pan-hints')`);
     const start = { x: Math.max(6, empty.x), y: empty.y };
-    await drag(start, 60, 40);
+    await drag(start, 60, 40, PAN);
     const moved = await settled();
     must(moved !== before, '拖空白处没有平移', moved);
     must((await ui.popIds()) === null, '拖空白处选中了东西');
-    if (!IOS) {
-      said.push(await until('说了一句', ui.hint, 1500));
-      await shot('框选提示-电脑');
-    }
-    await drag({ x: start.x + 60, y: start.y + 40 }, -60, -40);
+    must(!(await ui.has(ui.layer('menu'))), '右键拖完弹出了菜单');
+    await drag({ x: start.x + 60, y: start.y + 40 }, -60, -40, PAN);
     must((await settled()) === before, '拖回来没回到原处', await settled());
     // 框住 n1。
     const it = await ev(`(({ width, height }) => ({ width, height }))(document.querySelector('#root .wb-surface [data-wb-id="n1"]').getBoundingClientRect())`);
-    await drag(start, it.width + 14, it.height + 14, IOS ? { hold: 700 } : { modifiers: SHIFT });
+    await drag(start, it.width + 14, it.height + 14, IOS ? { hold: 700 } : {});
+    if (IOS) {
+      // 手指按住再框的，框完就在 `多选` 里：条收着，底下说选了几处。
+      await until('框选中了，底下换成多选那一条', () => ev(`document.querySelector('.ca-chrome .cc-bar[data-mode="pick"]')?.textContent.includes('已选 1 处') ?? false`));
+      await sleep(450); // 刚换上来的那一条先不接点按，免得连点两下按到它
+      await ui.click('.ca-chrome .cc-bar[data-mode="pick"] [data-id="pick-done"]');
+    }
     await until('框选中了', async () => (await ui.popIds()) !== null);
     must((await settled()) === before, '框选时画面动了');
-    return `平移后又拖回原处；框选中了；提示：${said.join('、') || '手机上不提示'}`;
+    return '平移后又拖回原处；框选中了';
   });
 
   await step('tools-pen', '画笔：画一笔，换粗细，橡皮整笔擦掉；撤销一步一笔', async () => {

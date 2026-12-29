@@ -11,6 +11,7 @@
 // - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
 // - 「停在哪、怎么看」（watch 的第二个函数）不报给模块的焦点：照同样的节奏、藏起来和换走的那一下（leave）各问一次，变了交给 `keepStay`，画面自己记着（screen.mjs）。这里不认识它写的是什么。
 // - 名单里别的几份（beside）跟着一起报：助手指着其中一份时，模块说得出「开着、没在眼前」。哪几份该亮点随指着的一起取，报成了再取才作数。
+// - 指着的那一处画出来过，也跟着一起报（saw）：模块只凭它认人看过了，别的页名单里的点才灭。取到新的一处照平常的节奏报一次。
 // 报出去、取回来、把人收掉的告诉模块，各是一条「跟上」（keep-up.mjs）：没成自己再来，报的总是最新的，换了纪元路上的作废。
 // 晚到的旧的一次报告，模块按第几次（n）认出来，不算。
 //
@@ -120,9 +121,15 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
     });
   };
   let listed = null; // 模块知道的名单
+  let drawn = null; // 画出来过的那一处
+  /** 现在指着的这一处画出来过没有：是就带上它的编号。看不见、在看旧版本、套着效果、圈不出来的时候没画。 */
+  const saw = () => {
+    if (point && last && visible() && !last.old && last.trying === null && blank === null) drawn = point.id;
+    return point && drawn === point.id ? { saw: drawn } : {};
+  };
   const report = () => {
     const beside = opened.others();
-    return { visible: visible(), ...told(last, at), ...(blank === null ? {} : { blank }), ...(beside.length > 0 ? { beside } : {}) };
+    return { visible: visible(), ...told(last, at), ...(blank === null ? {} : { blank }), ...(beside.length > 0 ? { beside } : {}), ...saw() };
   };
   // 重连、换了纪元重报一次：模块可能换过进程。要在 push 听见之前排上，由它等停手。
   link.on(() => {
@@ -219,8 +226,10 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       if (brought) due = now?.id ?? null;
       brought = false;
       const off = now && cleared.has(now.id);
+      const fresh = now && !off && now.id !== point?.id;
       untold = off ? now.id : null; // 已经不在了的，不用再说
       show(off ? null : now, going);
+      if (fresh) moved(); // 画出来了，告诉模块
       if (off) tell.nudge();
     },
     rests: missing,
@@ -313,10 +322,10 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       offShown?.dispose?.();
       if (typeof offShown === 'function') offShown();
       listeners.clear();
-      const saw = point && last && visible() && !last.old && last.trying === null && blank === null ? point.id : null; // 画出来过
-      if (saw) opened.saw(); // 不等下一个画面取回来
+      const seen = saw();
+      if (seen.saw) opened.saw(); // 不等下一个画面取回来
       // 还没接上就作废的，模块没见过这个画面，不用说。
-      if (met) void call(base, { view, n: (count += 1), gone: true, beside: opened.all(), ...(saw ? { saw } : {}) }, { limit }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
+      if (met) void call(base, { view, n: (count += 1), gone: true, beside: opened.all(), ...seen }, { limit }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
     },
   };
 }

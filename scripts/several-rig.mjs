@@ -130,7 +130,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
       res.on('close', () => gone.abort());
       p.streams.set(res, route);
       res.on('close', () => p.streams.delete(res));
-      if (p.hold?.part.test(route)) await p.hold.gate;
+      if (p.hold?.part.test(route, url.search)) await p.hold.gate;
       const began = Date.now();
       const answer = await services.get(id)(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, ...(body?.length ? { body } : {}) }), { caller: { local: true }, signal: gone.signal });
       if (net.watch?.test(route)) { const said = await answer.clone().json().catch(() => null); net.log.push({ page: p.n, route, at: began, body: body?.length ? JSON.parse(body) : null, status: answer.status, said }); }

@@ -665,12 +665,15 @@ async function run() {
       assert.ok((await readdir(join(state, 'made'))).length > 0);
     });
 
-    await step('照片：小卡点开、大卡双击、卡上的「打开」都进图片编辑器，返回后镜头没动', ['卡'], async () => {
+    await step('照片：小卡点一下只是选中、双击才进图片编辑器；大卡双击、卡上的「打开」也进，返回后镜头没动', ['卡'], async () => {
       const board = `${DIR}/照片.board.json`;
       await go(board);
       const drawnPhoto = () => until('照片画出来', () => ev('window.__codaArtifacts?.desk?.stage?.settled?.() === true').catch(() => false), 20_000);
       await thereAndBack('q1', NAME, async (point) => {
-        await click(point); // 小卡点一下就是打开
+        await click(point); // 小卡点一下只是选中
+        await sleep(700);
+        assert.equal(await path(), board, '点一下就离开了白板');
+        await twice(point);
         await nowAt(photo);
         await drawnPhoto();
       }, photo, board);

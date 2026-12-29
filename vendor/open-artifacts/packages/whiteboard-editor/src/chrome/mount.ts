@@ -5,6 +5,7 @@
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
+import { hearShift } from '@openartifactsai/editor-kit/chrome/shift';
 import { mayEdit } from './read.ts';
 import { connectTalk } from './talk.tsx';
 import { connectTools } from './tools.ts';
@@ -18,7 +19,13 @@ export function mountBoardChrome(content: HTMLElement): () => void {
   const trace = (content.ownerDocument.defaultView as { __codaArtifacts?: { chrome?: unknown } } | null)?.__codaArtifacts;
   if (trace) trace.chrome = chrome;
   const halves = assistantHalves(chrome);
+  // 按着 ⇧ 加选：选中条让开，大框角外那一圈也不管转（selection.css）。
+  const shift = hearShift(content.ownerDocument.defaultView!, (on) => {
+    chrome.selectionAside(on);
+    content.toggleAttribute('data-wb-shift', on);
+  });
   const stops = [
+    shift.stop,
     connectTools(chrome),
     connectTalk(halves.talk),
     connectTune(halves.tune),

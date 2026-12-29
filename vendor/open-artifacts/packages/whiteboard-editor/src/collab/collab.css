@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：去掉多人协作的样式（别人的光标、选中框、笔画、光标聊天、边缘标记、跟随横幅、别人的上传占位、认领框上的人名）和只给 OA 外壳录帧用的 data-frame-capture。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：去掉多人协作的样式（别人的光标、选中框、笔画、光标聊天、边缘标记、跟随横幅、别人的上传占位、认领框上的人名）和只给 OA 外壳录帧用的 data-frame-capture。将白板编辑器文案改为中文。一句话说着几样时每样一圈的样子。见 vendor/open-artifacts/CHANGES.md。 */
 /* collab/collab.css: styles of this area (see docs/whiteboard-port.md, Editor architecture). */
 
 /*
@@ -221,6 +221,13 @@
 .wb-comment-area {
   fill: var(--color-warning);
   fill-opacity: 0.08;
+  stroke: var(--color-warning);
+  stroke-width: 2;
+}
+
+/* 一句话说着几样：一样一圈。 */
+.wb-comment-pick {
+  fill: none;
   stroke: var(--color-warning);
   stroke-width: 2;
 }

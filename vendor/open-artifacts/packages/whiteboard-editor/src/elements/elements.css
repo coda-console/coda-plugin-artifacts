@@ -1,4 +1,4 @@
-/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）；批注指着的字和格的底色；网页卡片的框、静态样子的样式在 editor-kit 的 frame.css。视频放不了的那一句；去掉播放器样式。见 vendor/open-artifacts/CHANGES.md。 */
+/* 已修改（Coda Artifacts）：加锁着的元素的锁形标记（.wb-lock-mark）；批注指着的字和格的底色；网页卡片的框、静态样子的样式在 editor-kit 的 frame.css。视频放不了的那一句；去掉播放器样式。链接卡上只有箭头是手指形状，触屏上箭头点得到的范围放大。见 vendor/open-artifacts/CHANGES.md。 */
 /*
  * elements/elements.css: styles of the element views.
  *
@@ -666,6 +666,8 @@
   box-shadow: var(--wbc-card-shadow);
   color: var(--wbc-fg);
   text-decoration: none;
+  /* A click only picks the card: the arrow alone looks clickable. */
+  cursor: inherit;
 }
 
 .al-icon {
@@ -702,6 +704,7 @@
 }
 
 .al-go {
+  position: relative;
   display: grid;
   flex: none;
   place-items: center;
@@ -715,6 +718,18 @@
 .al-go:hover {
   background: var(--wbc-hover);
   color: var(--wbc-fg);
+}
+
+/* A finger hits the card's whole end: from the arrow to the edges, at least 40px wide on screen (the arrow looks the same). */
+@media (pointer: coarse) {
+  .al-go::before {
+    position: absolute;
+    top: -14px;
+    right: -12px;
+    bottom: -14px;
+    width: clamp(40px, calc(40px / var(--wb-zoom, 1)), 100px);
+    content: '';
+  }
 }
 
 /* A card to an element of this board that is no longer on it. */

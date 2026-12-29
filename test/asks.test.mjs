@@ -79,6 +79,38 @@ test('当场叫的：聊天里只有人的话和编号；附注里先说指着�
   assert.doesNotMatch(gone, /做法见|偏暖/);
 });
 
+test('没听到回音以后，字没动、只换了点着的词再交：是另一封，附注里是新的词，不管真到的是哪封', async (t) => {
+  for (const [first, then] of [['lost', 'lost'], ['gone', 'lost'], ['lost', 'gone'], ['gone', 'ok']]) {
+    const world = platform({ answers: () => first });
+    const env = await photo(t, { platform: world, pause: async () => {} });
+    const thread = await env.say('这张再好看一点。', whole('light.lift'));
+    await assert.rejects(env.send(thread), { noEcho: true });
+    const { status } = await env.post('edit', { thread: thread.id, message: thread.messages[0].id, text: '这张再好看一点。', asks: whole('color.warm') });
+    assert.equal(status, 200);
+    world.answers = () => then;
+    await env.send(thread).catch((error) => assert.equal(error.noEcho, true));
+    assert.equal(new Set(world.calls.map(({ id }) => id)).size, 2, `${first}、${then}：另一封`);
+    const [{ pluginNote }, ...more] = (await env.readIt(`${thread.id}#1`)).messages;
+    assert.equal(more.length, 0);
+    assert.match(pluginNote, /做法见技能 image 的 references\/asks\.md「颜色」/);
+    assert.match(pluginNote, /颜色·偏暖/);
+    assert.doesNotMatch(pluginNote, /明暗/, `${first}、${then}`);
+  }
+});
+
+test('改投没听到回音、之后撤回了：那边拿编号来读，点着的词怎么做也不给', async (t) => {
+  const world = platform();
+  const env = await photo(t, { platform: world, pause: async () => {} });
+  const thread = await env.say('颜色偏暖。', whole('color.warm'));
+  await env.send(thread);
+  world.answers = () => 'lost';
+  await assert.rejects(env.send(thread, 's2'), { noEcho: true });
+  assert.equal((await env.ask('POST', `/files/${env.id}/queue/withdraw`, { item: `${thread.id}#1`, session: 's1' })).status, 200);
+  const [{ pluginNote }] = (await env.readIt(`${thread.id}#1`, 's2')).messages;
+  assert.match(pluginNote, /已经被人收回了，不用做/);
+  assert.doesNotMatch(pluginNote, /做法见|偏暖/);
+});
+
 test('只有一样时不说次序；直接改好的不说旋钮', async (t) => {
   const env = await photo(t);
   const thread = await env.say('变成黑白。', whole('color.mono'));

@@ -124,7 +124,8 @@ export function bookLetter(list, planned, { letter, from, to, at, how, base, flo
   if (existing) {
     // 信里写的那一轮在投递期间被人撤回了：撤回算数，这封信不记（线程已经回到待交队列，要交就重新交出，新开一轮）。信已经送到会话，收件人带这个编号写入会被拒绝（attribute）。
     if (existing.end?.state === STATES.withdrawn) return WITHDRAWN;
-    if (!existing.letters.some((one) => one.letter === letter)) existing.letters.push(sent);
+    // 同一封可能先给一个会话认了，后来又改投给另一个：两个会话各记一行。
+    if (!existing.letters.some((one) => one.letter === letter && one.to === to)) existing.letters.push(sent);
     return true;
   }
   if (planned.round !== Math.max(0, ...list.map((one) => one.round), floor) + 1) return false;
@@ -168,7 +169,7 @@ export function mayDo(_action, _who, _target) {
 }
 
 /** 这一句现在的字是什么时候写下的：改过的照改的那一刻。没回音的那封后来认了收到，带的是改之前的字，现在的字不算交过。 */
-const saidAt = (said) => said.editedAt ?? said.at;
+export const saidAt = (said) => said.editedAt ?? said.at;
 /**
  * 人写的一句到过助手手里没有：写下以后送达过一封信（撤回的那一轮，信还在会话里，也算），或助手在它后面说过话。到过的不能再改。
  * `records`：这个线程账上存的各轮，没有给空数组。`at`：这一句在 `thread.messages` 里的下标。`earlier`：账的 reached 里记着的那几句（reachedBefore）。

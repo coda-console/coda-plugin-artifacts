@@ -4,13 +4,17 @@
  */
 import { agentReplies, latestReplied } from '@openartifactsai/editor-kit';
 import type { Block, Chrome } from '@openartifactsai/editor-kit/chrome';
-import { hostCommentList, hostNear } from '@openartifactsai/editor-kit/react';
+import { hostCommentList, hostNear, hostPicking } from '@openartifactsai/editor-kit/react';
 import { boardComments, setCommentMarksHidden, useComments } from '../collab/comments.ts';
 import { usePreferences } from '../state/preferences.ts';
+import { useSelection } from '../state/selection.ts';
+import { connectMany } from '../collab/many.ts';
 
 export function connectTalk(chrome: Chrome): () => void {
   hostCommentList({ hosted: true, host: null });
   hostNear(chrome);
+  // 不能批注的板上也能多选，只是没有 `说一句`。
+  const hosted = hostPicking({ ...chrome, picking: (bar) => chrome.picking(bar && { ...bar, acts: bar.acts.filter((one) => one.id !== 'pick-say' || boardComments.canComment()) }) }, boardComments);
   const block: Block = {
     tabs: [{ id: 'all', label: '全部批注' }],
     content: (host) => {
@@ -50,6 +54,9 @@ export function connectTalk(chrome: Chrome): () => void {
   draw();
   let last = chrome.state.get().block;
   const stops = [
+    hosted.stop,
+    connectMany(),
+    useSelection.subscribe((state, before) => { if (state.ids !== before.ids) hosted.draw(); }),
     useComments.subscribe((state, before) => {
       if (state.available !== before.available || state.listed !== before.listed || state.listOpen !== before.listOpen || state.threads !== before.threads
         || state.showResolved !== before.showResolved || state.drafts !== before.drafts || state.draft !== before.draft) draw();

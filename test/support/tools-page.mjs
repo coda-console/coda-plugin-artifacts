@@ -16,13 +16,13 @@ const shells = Object.fromEntries(globSync('*/src/**/*.tsx', { cwd: PACKAGES }).
   const passed = [...source.matchAll(/^export \{([^}]*)\}/gm)].flatMap(([, list]) => list.split(',')).map((one) => one.trim().split(' as ').pop()).filter((name) => /^\w+$/.test(name));
   return [file.replace(/\.tsx$/, ''), [...own, ...passed].map((name) => `export const ${name} = () => null;`).join('\n')];
 }));
-const page = (globalThis.__toolsPage = { session: null });
+const page = (globalThis.__toolsPage = { session: null, toasts: [] });
 // `看里面` 出不出现照真的答；卡片里面没画出来，`enterCard` 问了谁、接不接由测试定。
 const CARD = `${EDITOR}services/file-card`;
 const load = editorSource({
   [CARD]: `export { canLookInside } from '${new URL(`${PACKAGES}${CARD}.ts`, 'file:')}'; export const enterCard = (id) => globalThis.__toolsPage.enterCard?.(id) ?? false;`,
   ...shells,
-  'ui/src/index': 'export const toast = { add() {} }, cn = () => "";',
+  'ui/src/index': 'export const toast = { add: ({ title, description }) => globalThis.__toolsPage.toasts.push(description ? `${title}｜${description}` : title) }, cn = () => "";',
   'export-kit/src/index': 'const none = async () => null; export const blobToDataUrl = none, drawScaled = none, edgeScale = () => 1, encodePreferringWebp = none;',
   [`${EDITOR}services/session`]: 'export const session = () => globalThis.__toolsPage.session, maybeSession = session, startSession = async () => {}, stopSession = () => {};',
   [`${EDITOR}services/storage-scope`]: 'export const boardScope = () => String(Math.random());',
@@ -56,12 +56,20 @@ export const { useCamera } = await load(`${EDITOR}state/camera`);
 export const { useHistory } = await load(`${EDITOR}state/history`);
 export const { undo, redo } = await load(`${EDITOR}services/commands`);
 export const { listenForMenu, openContextMenu, openContextMenuAt } = await load(`${EDITOR}services/context-menu`);
-export const { useComments } = await load(`${EDITOR}collab/comments`);
+export const { useComments, boardComments } = await load(`${EDITOR}collab/comments`);
+export const { connectMany } = await load(`${EDITOR}collab/many`);
+export const { boardPlaces, wholeIds, anchorOn, placeOn, TOO_MANY } = await load(`${EDITOR}collab/board-places`);
+export const { useMany, manyIds, startMany } = await load(`${EDITOR}tools/many`);
+export const { useLookingBack, pickOld } = await load(`${EDITOR}state/looking-back`);
+export const { useInteraction } = await load(`${EDITOR}selection/store`);
+export const { pickingBar } = await load('editor-kit/src/collab/picks');
 export const { selectPress } = await load(`${EDITOR}tools/select`);
 export const { installKeyboard } = await load(`${EDITOR}services/keyboard`);
 export const { surfaceRef } = await load(`${EDITOR}canvas/surface`);
-export const { PAN_HINT, hintBoxSelect } = await load(`${EDITOR}services/pan-hint`);
+export const { hintPan, hintMany } = await load(`${EDITOR}services/select-hints`);
 export const { hint, hintQuietly } = await load(`${EDITOR}services/hint`);
+export const { useLinkCard } = await load(`${EDITOR}state/link-card`);
+export const { isApplePlatform } = await load(`${EDITOR}lib/tools`);
 const { liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
 
 const node = () => Object.assign(new EventTarget(), { style: {}, setAttribute() {}, append() {}, remove() {}, click() {} });
@@ -116,7 +124,7 @@ const find = (groups, id, layer) => {
 };
 
 /** 打开一份白板（编号 → 文档，照这个先后），底边和选中条接上假外框。`platform`：mac、ios；`canEdit`：能不能改。 */
-export async function toolsPage(t, elements, { platform = 'mac', canEdit = true, board = 'a.board.json' } = {}) {
+export async function toolsPage(t, elements, { platform = 'mac', canEdit = true, canComment = false, board = 'a.board.json' } = {}) {
   globalThis.window.coda.platform = platform;
   const env = await baselineEnv(t);
   const { id } = env;
@@ -128,9 +136,10 @@ export async function toolsPage(t, elements, { platform = 'mac', canEdit = true,
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init = {}) => env.handler(new Request(`http://service/${String(input).slice('coda-view://service/files/'.length)}`, init), { caller: { local: true }, signal: init.signal ?? new AbortController().signal });
   const db = await connectDb({ id, session: 's1', report: () => {} });
-  page.session = { canEdit, viewer: { id: 'v', role: 'editor' }, db: db.capability, faces: { sees: (path) => formatFor(path)?.face === true, formatOf: (path) => formatFor(path)?.name }, links: { path: board } };
+  page.session = { canEdit, canComment, canAsk: canComment, viewer: { id: 'v', role: 'editor' }, db: db.capability, faces: { sees: (path) => formatFor(path)?.face === true, formatOf: (path) => formatFor(path)?.name }, links: { path: board } };
   setBoardSnapshot(EMPTY_BOARD); // 上一份的不留着
   const stopSync = withDocument(() => startSync());
+  page.toasts = [];
   const chrome = fakeChrome();
   useSelection.getState().select([]);
   useTool.getState().pick({ tool: 'select' });
@@ -145,7 +154,7 @@ export async function toolsPage(t, elements, { platform = 'mac', canEdit = true,
   await waitFor(() => liveBoard().getSnapshot().loadState === 'live' && useBoard.getState().board.content.elements.length === Object.keys(elements).length, '编辑器载入');
   const here = () => Object.fromEntries(useBoard.getState().board.content.elements.map((one) => [one.id, one]));
   return {
-    chrome, file, agent, here,
+    chrome, file, agent, here, toasts: () => page.toasts,
     /** 人从「文件」那一层点了一份（外壳给的那一行）。 */
     put: (row) => withDocument(() => putFile(row)),
     select: (...ids) => useSelection.getState().select(ids),

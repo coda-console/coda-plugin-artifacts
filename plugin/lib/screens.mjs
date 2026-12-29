@@ -95,10 +95,10 @@ export function enter(views, who, now) {
 }
 
 /**
- * 一页报自己现在的样子，整份：`body` 是 { n, files: [{ id, at, spot? }], current }；`metaOf(id)`：没见过的编号是哪一份（{ path, checkout, place? }），不认得回答 null。
+ * 一页报自己现在的样子，整份：`body` 是 { n, files: [{ id, at, spot? }], current }；`metaOf(id)`：没见过的编号是哪一份（{ path, checkout, place? }，可以是 Promise），不认得回答 null；它抛错这一报就不成，什么都不动。
  * 回答 { views, view }；这个画面归了别的页是 { taken: true }，它晚到的旧的一报是 { late: true }。没给编号的，是听到 taken 以后来另领的。
  */
-export function keep(views, who, body, now, metaOf) {
+export async function keep(views, who, body, now, metaOf) {
   if (!Number.isSafeInteger(body.n) || body.n < 1 || !Array.isArray(body.files)) throw new BufferError('invalid', '要给出 n 和 files');
   const mine = views.find((one) => one.by === who.by);
   if (!mine && who.page !== null && views.some((one) => one.page === who.page)) return { taken: true };
@@ -107,7 +107,7 @@ export function keep(views, who, body, now, metaOf) {
   const files = new Map();
   for (const one of body.files) {
     if (!isObject(one) || typeof one.id !== 'string') throw new BufferError('invalid', 'files 里的每一份要有编号');
-    const meta = known.get(one.id) ?? metaOf(one.id);
+    const meta = known.get(one.id) ?? await metaOf(one.id);
     if (!meta) continue;
     const spot = isObject(one.spot) && JSON.stringify(one.spot).length <= SPOT ? { spot: one.spot } : {};
     files.set(one.id, { ...placed({ ...meta, id: one.id }), at: Number.isFinite(one.at) ? Math.min(one.at, now + AHEAD) : now, ...spot });

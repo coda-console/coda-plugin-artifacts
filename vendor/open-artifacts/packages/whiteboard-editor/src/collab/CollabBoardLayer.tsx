@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：去掉多人协作：别人的选中框、别人正在画的笔画和箭头、别人共享的请求标记；「向助手提问」去掉后，它的范围框和请求标记一并去掉；看方案的效果时，开着的那条批注的范围框先收起；加上面板停上去时描的那几圈。几样一起说的批注，范围框按还在的几样画。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：去掉多人协作：别人的选中框、别人正在画的笔画和箭头、别人共享的请求标记；「向助手提问」去掉后，它的范围框和请求标记一并去掉；看方案的效果时，开着的那条批注的范围框先收起；加上面板停上去时描的那几圈。几样一起说的批注，范围框按还在的几样画。一句话说着几样，每样描一圈。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Collaboration drawings in board units, inside the camera layer: the
  * agent's claim frames, outlines previewing an idea's option and the areas
@@ -9,10 +9,11 @@
  */
 
 import { useMemo } from 'react';
-import { CLAIM_FADE_MS, elementBounds, type BoardElement, type Box } from '@openartifactsai/whiteboard-core';
+import { CLAIM_FADE_MS, elementBounds, itemsTarget, type BoardElement, type Box } from '@openartifactsai/whiteboard-core';
 import { useBoard } from '../state/board.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useShownBoard } from '../state/shown-board.ts';
+import { wholeIds } from './board-places.ts';
 import { anchorPlace, isCommentDraft, threadAnchor, useCommentDrag, useComments } from './comments.ts';
 import { useClaimViews, useFading } from './hooks.ts';
 import { useTuning } from './proposal-panel.ts';
@@ -95,10 +96,16 @@ function CommentAreas() {
   const rect = dragging ?? draftRect ?? (tuning ? undefined : activeRect);
   // Nothing outlined under the pointer while a card or the composer is open (a click there only closes it).
   const outline = !dragging && draft === null && !active ? hover : null;
+  const adding = useComments((state) => state.adding);
+  // 正在 `再指一处`：每样那一圈和勾由选中那一层画。
+  if (adding) return null;
+  // 说的是几样：一样描一圈，不画包住全部的大框。
+  const ids = dragging ? null : draft ? wholeIds(draft) : thread && !tuning ? wholeIds({ anchor: threadAnchor(thread) }) : null;
+  const each = ids && ids.length > 1 ? ids.flatMap((id) => itemsTarget([id], elements, measures)?.rect ?? []) : null;
   return (
     <>
       {outline ? <Rect box={outline} className="wb-comment-hover" radius={2} /> : null}
-      {rect ? <Rect box={rect} className="wb-comment-area" radius={4} /> : null}
+      {each ? each.map((box, n) => <Rect key={n} box={box} className="wb-comment-pick" pad={3} radius={6} />) : rect ? <Rect box={rect} className="wb-comment-area" radius={4} /> : null}
     </>
   );
 }

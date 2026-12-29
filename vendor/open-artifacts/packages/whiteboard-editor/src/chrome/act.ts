@@ -43,6 +43,7 @@ import { useSelection } from '../state/selection.ts';
 import { useTool, type StickerChoice } from '../state/tool.ts';
 import { DEFAULT_PLACE_SIZE, NOTE_TEMPLATE_SIZE, createContainer, createNoteAt, createShapeAt, createTableAt, createTextAt, placeElement } from '../tools/place.ts';
 import { placeSticker } from '../tools/sticker.ts';
+import { startMany } from '../tools/many.ts';
 import type { Do } from './facts.ts';
 import { panelOf } from './panel-of.ts';
 import { kindLabel } from './rows.ts';
@@ -204,6 +205,7 @@ export function createSend(chrome: Chrome, upload: () => void): (what: Do) => vo
         return upload();
       case 'undo': return undo();
       case 'redo': return redo();
+      case 'many': return startMany();
       case 'fit': return fitBoard();
       case 'zoom-in': return zoomStep(1);
       case 'zoom-out': return zoomStep(-1);
