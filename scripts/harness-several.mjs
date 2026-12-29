@@ -159,6 +159,28 @@ for (const kind of Object.keys(KINDS)) {
     await sleep(600);
     assert.ok(!await one.old(c), '还是现在的');
     assert.deepEqual(await c.errors(), []);
+    if (kind !== '网页') return;
+    // 重来以后旧的一版一出来就点「看现在的」，不等它摆稳：之后照样记着停在哪。
+    await lookBack(c);
+    await until('又看着旧的', () => one.old(c));
+    await one.ready(c);
+    await one.move(c);
+    await still(c, kind);
+    await sleep(1200);
+    const d = await rig.again(c, { wait: false });
+    await until('旧的一版出来了', () => d.has('.ca-chrome .cc-bar button', '看现在的'), 25_000);
+    await d.click('.ca-chrome .cc-bar button', '看现在的');
+    await until('回到现在', async () => !await one.old(d));
+    await one.ready(d);
+    await d.inside('void scrollTo({ top: 300, behavior: "instant" })');
+    const there = await still(d, kind);
+    await sleep(1200);
+    const e = await rig.again(d);
+    await one.ready(e);
+    await sleep(600);
+    assert.ok(!await one.old(e), '没摆稳就回到现在，重来也是现在的');
+    await stands(e, kind, there, '重来停在后来那里');
+    assert.deepEqual([...await d.errors(), ...await e.errors()], []);
   });
 }
 
