@@ -59,6 +59,8 @@ const dueOf = (signal) => new Promise((resolve) => {
   else signal.addEventListener('abort', () => resolve(), { once: true });
 });
 const NOT_HANDED = '没听到回音，先记下了';
+/** 叫了、没听到准话：`noEcho` 是记号，它可能已经收到了；一路带到页面，谁都不靠那句话来认。 */
+const noEcho = () => new BufferError('unavailable', NOT_HANDED, { noEcho: true });
 const CLOSED = '这条已经处理完了，要交给助手先重新打开';
 const SETTLE_MS = 3000; // 助手没说编号、只说是哪一条：正在叫的那一次最多等这么久
 const LOOKS = 3; // 附注里那时网页上的样子最多带最近几次
@@ -851,7 +853,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const again = card.to === target; // 以前叫过
     /** 到点了还没答的，抛。 */
     const soon = (asking) => Promise.race([asking, out.due.then(() => { throw new Error('没有回音'); })]);
-    const late = (error) => (again ? { result: 'unknown', message: error.message, error: new BufferError('unavailable', NOT_HANDED) } : null);
+    const late = (error) => (again ? { result: 'unknown', message: error.message, error: noEcho() } : null);
     if (!again && target !== card.asker && !(await soon(host.wakes(target)).catch(() => false))) return null;
     let missed;
     try {
@@ -887,7 +889,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       return said.result === 'started' ? { result: 'told', how: 'start' } : said;
     });
     if (sent.result === 'refused') return null;
-    return { words: out.card.words, ...sent, ...(sent.result === 'unknown' ? { error: new BufferError('unavailable', NOT_HANDED) } : {}) };
+    return { words: out.card.words, ...sent, ...(sent.result === 'unknown' ? { error: noEcho() } : {}) };
   }
   /**
    * 把一段文字 tell 给会话 `to`（不给就是 `session`），记下这次投递。`session` 是视图所在的会话，记作发的一方。
@@ -965,7 +967,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
    * 第二段一封一封各走各的，不等别的：送到了就在批注队列里落账（每条各自按那一刻的账记，bookLetter），线程移出待交队列，再记投递记录。
    * 没送到的那一封什么都不落账，它那几条队列原样。送到了而账写不成的也原样：再点认得出是同一封信，只补记、不重送。整批只是把几份结果合起来答，一组都没记上才抛错。
    * 回答：legacy 是线程；queue 是 { letter, items（记上的条目编号，按信里的顺序）, skipped（线程在投递期间被删、信里写的那一轮被撤回）, rev, queue（这几次改动里最后那一次之后的） }，
-   * 不止一封时另带 letters（记上的每封 { letter, to, items }）；有没送到的带 undelivered，送到了但账没写成的带 unrecorded（都是 [{ thread, item, message }]）。
+   * 不止一封时另带 letters（记上的每封 { letter, to, items }）；有没送到的带 undelivered，送到了但账没写成的带 unrecorded（都是 [{ thread, item, message }]；undelivered 里没听到回音的
+   * 那几条另带 noEcho: true）。一组都没记上而原因不是一样的，抛的错上带这两份。
    */
   async function handOut(id, options) {
     const born = (steps += 1); // 要在头一个 await 之前取：认的是点的那一刻，不是读完盘的那一刻
@@ -1345,9 +1348,15 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const booked = sends.flatMap((one) => one.booked ?? []);
     const missed = sends.filter((one) => one.missed);
     const unrecorded = sends.filter((one) => one.unrecorded);
-    if (booked.length === 0) throw unrecorded[0]?.unrecorded ?? missed[0].missed;
+    const failedLines = (list, why) => list.flatMap((one) => one.out.plan.filter(({ thread }) => !others(one.part)(thread)).map(({ thread, round }) => ({ thread, item: itemId(thread, round), message: one[why].message, ...(one[why].noEcho ? { noEcho: true } : {}) })));
+    const failures = { ...(missed.length ? { undelivered: failedLines(missed, 'missed') } : {}), ...(unrecorded.length ? { unrecorded: failedLines(unrecorded, 'unrecorded') } : {}) };
+    if (booked.length === 0) {
+      const error = unrecorded[0]?.unrecorded ?? missed[0].missed;
+      // 几组都没成、又不是一回事的：一句话说不全，每条各是哪一样跟着错一起给。
+      const kinds = new Set([...missed.map((one) => one.missed.noEcho === true), ...unrecorded.map(() => 'unrecorded')]);
+      throw kinds.size > 1 ? new BufferError(error.code ?? 'internal', error.message, failures) : error;
+    }
     if (legacy) return booked[0];
-    const failedLines = (list, why) => list.flatMap((one) => one.out.plan.filter(({ thread }) => !others(one.part)(thread)).map(({ thread, round }) => ({ thread, item: itemId(thread, round), message: one[why].message })));
     const { rev, queue } = booked.reduce((latest, one) => (one.rev > latest.rev ? one : latest));
     return {
       letter: booked[0].letter,
@@ -1356,8 +1365,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       rev,
       queue,
       ...(going.length > 1 ? { letters: booked.map(({ letter, to: whom, items }) => ({ letter, to: whom, items })) } : {}),
-      ...(missed.length ? { undelivered: failedLines(missed, 'missed') } : {}),
-      ...(unrecorded.length ? { unrecorded: failedLines(unrecorded, 'unrecorded') } : {}),
+      ...failures,
     };
   }
   const liveQueueOf = (threads, queue) => queue.filter((entry) => threads.some((one) => one.id === entry.thread && one.status === 'open'));

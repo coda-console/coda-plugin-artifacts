@@ -1003,3 +1003,22 @@ test('改投没听到回音，之后这一轮撤回了：那个会话拿编号�
   assert.equal((await withdraw(env, `${a.id}#1`)).status, 200);
   assert.match(noteOf(await read(env, `${a.id}#1`, 's2'))[0] ?? '', /已经被人收回了，不用做/);
 });
+
+test('没听到回音是一个记号，不靠那句话：单条的、几组里的一组都带；真没送到的不带；全没成而原因不一样，一样样都说', async (t) => {
+  const answers = { s1: 'ok', s2: 'gone' };
+  const sessions = archivedSessions();
+  const env = await startable(t, { sessions, answers: (n, { session }) => answers[session] });
+  const [a, c] = [await draft(env, 'e3', { text: '甲' }), await marked(env, '丙')];
+  await enqueue(env, [a.id, c.id]);
+  const some = await handout(env);
+  assert.deepEqual([some.status, some.body.items, some.body.undelivered.map(({ thread, noEcho }) => [thread, noEcho])], [200, [`${a.id}#1`], [[c.id, true]]]);
+  assert.equal((await send(env, c)).body.error.noEcho, true);
+  // 一组归档、一组没听到：一组都没成。
+  const b = await draft(env, 'e4', { text: '乙' });
+  sessions[0].status.archived = true;
+  await enqueue(env, [b.id]);
+  const none = await handout(env);
+  assert.equal(none.status, 503);
+  assert.deepEqual(none.body.error.undelivered.map(({ thread, noEcho }) => [thread, noEcho]).toSorted(), [[b.id, undefined], [c.id, true]].toSorted());
+  assert.equal((await send(env, b)).body.error.noEcho, undefined);
+});

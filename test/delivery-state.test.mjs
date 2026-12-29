@@ -49,13 +49,14 @@ test('列表：每个线程最近一次和最近一次 Ask，新的在前；Ask 
   assert.deepEqual(deliveryRows({ threads: {}, ask: null }), []);
 });
 
-test('左上那一句：还要再点一次的才数；全是没听到回音的照实说；关了的、那句删了的不数', () => {
+test('左上那一句：还要再点一次的才数；全是没听到回音的照实说，混着时各数各的、重发两样都带；关了的、那句删了的不数', () => {
   const row = (thread, result, more) => [thread, { to: 's1', kind: 'comment', thread, result, at: at(11, 14, 30), ...more }];
   const line = (...rows) => unsentLine(deliveryRows({ threads: Object.fromEntries(rows) }, { sessions, now }));
   assert.equal(line(row('t-1', 'told')), null);
   assert.equal(line(row('t-1', 'unknown', { owed: true }), row('t-2', 'unknown', { owed: true })).text, '没听到回音，先记下了');
   const mixed = line(row('t-1', 'unknown', { owed: true }), row('t-2', 'not_told', { owed: true }), row('t-3', 'failed', { owed: false }));
-  assert.equal(mixed.text, '没送到 2 条');
+  assert.equal(mixed.text, '没送到 1 条，1 条没听到回音');
+  assert.equal(line(row('t-1', 'not_told', { owed: true }), row('t-2', 'failed', { owed: true })).text, '没送到 2 条');
   assert.deepEqual(mixed.rows.map((one) => one.thread).toSorted(), ['t-1', 't-2']);
   assert.equal(line(row('t-1', 'unknown', { owed: false })), null);
 });

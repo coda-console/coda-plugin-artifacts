@@ -5204,6 +5204,8 @@ checks.push(...startSteps({
   },
   queue: (file, action, body) => startPost(file, `queue/${action}`, body),
   reopen: (file, id) => startPost(file, 'comments/resolve', { thread: id, resolved: false, session: SESSION }),
+  comment: (file, body) => startPost(file, 'comments/create', { anchor: '', label: '整份文档', location: {}, session: SESSION, ...body }),
+  OTHER: SIBLING, closeList,
 }).map(([id, title, run]) => ({ id, title, run })));
 
 // 图（harness-mermaid.mjs）。放在最后：前面的步骤留下的画面不受影响。
