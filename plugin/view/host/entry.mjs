@@ -13,9 +13,9 @@ import { turnTo } from './turn-to.mjs';
 const SLOW_MS = 3000;
 // 点了一个文件过这么久还没开，才写「正在打开」：平时一下就开了，不闪一句话。
 const OPENING_MS = 300;
-// 上次的文件打开失败时，这些错误不清掉「上次打开」，下次照样先试它：模块、会话工作目录一时不可用。
+// 上次的文件打开失败时，这些错误不清掉「上次打开」，下次照样先试它：模块、会话工作目录一时不可用，文件一时读不出（没归到哪一种的错误也算）。
 // 在会话原来的目录里的也留着：换回去就又打得开，不要了人自己去掉。
-export const keepsListed = (code) => ['unavailable', 'no_workspace', 'elsewhere'].includes(code);
+export const keepsListed = (code) => ['unavailable', 'no_workspace', 'elsewhere', 'internal'].includes(code);
 
 /** 输入框里的文字 → 交给 /open 的路径：去掉两端空白和成对的引号；file:// 地址取出路径。 */
 export function pathOfInput(text) {
