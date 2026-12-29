@@ -5,7 +5,7 @@ import { createBorrow } from '../vendor/open-artifacts/packages/markdown-editor/
 import { editorSource } from './support/editor.mjs';
 import { blockMark } from '../vendor/open-artifacts/packages/markdown-editor/src/block-mark.ts';
 import { topSpot } from '../vendor/open-artifacts/packages/markdown-editor/src/steady.ts';
-import { arrive, createWhereabouts, depart } from '../vendor/open-artifacts/packages/markdown-editor/src/whereabouts.ts';
+import { comeBack, stayOf } from '../vendor/open-artifacts/packages/markdown-editor/src/whereabouts.ts';
 
 const { createVisit } = await editorSource()('markdown-editor/src/visit');
 const HIGH = 20;
@@ -88,21 +88,21 @@ function world({ at = 400, body = BODY } = {}) {
     borrow.map({ shift: (pos) => pos + added.length });
     if (scroller.scrollTop > 0) scroller.scrollTop += count * HIGH;
   };
-  const places = createWhereabouts();
-  /** 换到别的文件。离开这一下不许滚。 */
+  let kept; // 宿主替它记着的
+  /** 换到别的文件：宿主问一声停在哪，说不出的留着上次的。离开这一下不许滚。 */
   const leave = () => {
     const before = scroller.scrollTop;
-    depart(places, '甲', text, sheet, borrow.home());
+    kept = stayOf(text, sheet, borrow.home()) ?? kept;
     settle();
     assert.equal(scroller.scrollTop, before, '离开时不滚');
   };
-  /** 换回来：新开的正文从头上起，照记下的摆。回答停在哪。 */
+  /** 换回来：新开的正文从头上起，照记下的摆。回答停在哪：高低按几成屏高记，差不到一像素。 */
   const back = () => {
     scroller.scrollTop = 0;
-    arrive(places, '甲', text, sheet);
-    return scroller.scrollTop;
+    comeBack(kept, text, sheet);
+    return Math.round(scroller.scrollTop);
   };
-  return { scroller, state, sheet, visit, borrow, places, frame, settle, panel, bubble, close, scroll, insert, leave, back, text: () => text };
+  return { scroller, state, sheet, visit, borrow, frame, settle, panel, bubble, close, scroll, insert, leave, back, text: () => text };
 }
 
 /** 离开再回来停在哪。 */
@@ -323,13 +323,6 @@ test('收着的（没有高）不记，也不冲掉原来记的', () => {
   it.leave();
   it.scroller.clientHeight = 300;
   assert.equal(it.back(), 400);
-});
-
-test('没记过就不挪', () => {
-  const it = world();
-  it.scroll(0);
-  arrive(createWhereabouts(), '甲', it.text(), it.sheet);
-  assert.equal(it.scroller.scrollTop, 0);
 });
 
 test('气泡自己收起：人没动过回原处，动过停在原地', () => {

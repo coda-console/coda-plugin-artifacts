@@ -520,6 +520,75 @@ step('网页：停在最底下，在更高的窗口里重来：滚轮一动就�
   assert.ok(seen.every((y, n) => n === 0 || y < seen[n - 1] - 20), `又被摆回去了：从 ${from} 起 ${seen}`);
 });
 
+for (const kind of Object.keys(KINDS)) {
+  const one = KINDS[kind];
+  const other = kind === '文档' ? KINDS.白板.file : KINDS.文档.file;
+  /** 文档在这一页里切过编辑就还是编辑，两种看法头一行差几个像素：只比第几段。 */
+  const alike = (a, b) => (kind === '文档' ? near(a[0], b[0], 1) : same(kind, a, b));
+  step(`去掉：${kind}看到一半点 ×，换过去第二次没打开，退回来：名单里还是那几份、停在原处，重来也是；再点一次才真去掉`, async (rig, phone) => {
+    await files(rig);
+    const a = await rig.open(one.file, { phone });
+    await at(a, one.file);
+    a.go(other);
+    await at(a, other);
+    await turn(a, one.file);
+    const first = await still(a, kind);
+    await one.move(a);
+    const was = await still(a, kind);
+    assert.ok(!same(kind, first, was), '挪开了');
+    await sleep(900);
+    // 先问打不打得开的那一次放行，真换过去时取不到
+    let asked = null, times = 0;
+    a.block = { test: (route) => {
+      const id = /^files\/([^/]+)\/snapshot/.exec(route)?.[1];
+      return Boolean(id) && id === (asked ??= id) && (times += 1) > 1;
+    } };
+    await takeOff(a, one.file);
+    await until('说没换成', () => a.has('#ca-notice', `没能换到 ${other}`), 15_000);
+    assert.ok(times > 1, '头一次放行了，第二次才拦');
+    a.block = null;
+    await at(a, one.file);
+    await stands(a, kind, was, '退回来停在原处');
+    assert.deepEqual(await listed(a), [`${one.file} ←`, other], '名单里还是那几份');
+    await a.shot(`没换成-${kind}-${phone ? 'ios' : 'mac'}`);
+    await sleep(900);
+    const b = await rig.again(a);
+    await at(b, one.file);
+    await stands(b, kind, was, '重来也停在原处');
+    assert.deepEqual(await listed(b), [`${one.file} ←`, other]);
+    await takeOff(b, one.file);
+    await at(b, other);
+    assert.deepEqual(await listed(b), [], '真换走了才去掉');
+  });
+  step(`位置：${kind}看到一半，换走、从名单去掉、再打开：停在开头，和整页重来以后再打开一样`, async (rig, phone) => {
+    await files(rig);
+    const a = await rig.open(one.file, { phone });
+    await at(a, one.file);
+    const first = await still(a, kind);
+    const leave = async (p) => {
+      await one.move(p);
+      assert.ok(!alike(await still(p, kind), first), '挪开了');
+      p.go(other);
+      await at(p, other);
+      await takeOff(p, one.file);
+      await until('去掉了', async () => (await listed(p)).length === 0);
+      await sleep(600);
+    };
+    await leave(a);
+    a.go(one.file);
+    await at(a, one.file);
+    const here = await still(a, kind);
+    assert.ok(alike(here, first), `同一页里再打开：${JSON.stringify([first, here])}`);
+    await leave(a);
+    const b = await rig.again(a);
+    await at(b, other);
+    b.go(one.file);
+    await at(b, one.file);
+    const there = await still(b, kind);
+    assert.ok(alike(there, first), `整页重来以后再打开：${JSON.stringify([first, there])}`);
+  });
+}
+
 step('去掉：眼前这份有没存上的改动，先问；取消了名单不变，放弃了才去掉', async (rig, phone) => {
   await files(rig);
   const a = await rig.open('乙.board.json', { phone });
