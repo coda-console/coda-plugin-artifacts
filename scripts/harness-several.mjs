@@ -5,7 +5,7 @@
 //   node scripts/harness-several.mjs --only=随机 --seeds=1-8 --rounds=60   随机混着来，换种子、换轮数
 // 截图在 .cache/harness-several/，没过的叫 fail-….png。
 import assert from 'node:assert/strict';
-import { appendFile, readdir, readFile } from 'node:fs/promises';
+import { appendFile, readdir, readFile, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { picture } from '../test/support/image-fake.mjs';
 import { samplePage } from './html-sample.mjs';
@@ -1013,7 +1013,7 @@ step('小点：图片换过来了，像素还没到就又走了，不算看过�
   assert.deepEqual(await a.errors(), []);
 });
 
-step('小点：图片上刚加的字，像素还没到，助手就指着它，人走了：不算看过；换回来看得到才灭', async (rig, phone) => {
+for (const both of [false, true]) step(`小点：图片上刚加的字，像素还没到，助手就指着它${both ? '和照片' : ''}，人走了：不算看过；换回来看得到才灭`, async (rig, phone) => {
   await files(rig);
   const [PIC, DOC] = [KINDS.图片.file, KINDS.文档.file];
   const a = await rig.open(PIC, { phone });
@@ -1026,19 +1026,48 @@ step('小点：图片上刚加的字，像素还没到，助手就指着它，�
   a.hold = hold;
   await KINDS.图片.edit(rig);
   await until('那一层到了', () => a.ev(`${DESK}.docs().has('layers/title')`));
-  await rig.artifact('point', { file: PIC, at: SPOT.图片, say: '看这里' });
+  await rig.artifact('point', { file: PIC, at: both ? ['photo', SPOT.图片] : SPOT.图片, say: '看这里' });
   await sleep(1200);
-  assert.deepEqual([await a.ev(`${DESK}.stage.painted()`), await lit(a)], [true, false], '照片画着，字圈不出来');
+  assert.deepEqual([await a.ev(`${DESK}.stage.painted()`), await lit(a)], [true, both], '照片画着，字圈不出来');
   await turn(a, DOC);
   await until('名字旁亮点', () => nameDot(a));
   await sleep(800);
-  assert.ok(await nameDot(a), '没圈出来就走了，点还在');
+  assert.ok(await nameDot(a), '没圈全就走了，点还在');
   a.hold = null;
   open();
   await turn(a, PIC);
   await until('亮着、看得见', () => lit(a), 15_000);
   await until('点灭了', async () => !await nameDot(a));
   await turn(a, DOC);
+  await sleep(600);
+  assert.ok(!await nameDot(a), '看过的不再亮');
+  assert.deepEqual(await a.errors(), []);
+});
+
+step('小点：网页忙着，助手指的那一处取到了、还没圈上，人就换走了：名单里照旧亮着；换回来圈上了才灭', async (rig, phone) => {
+  await files(rig);
+  const [{ file }, other] = [KINDS.网页, KINDS.文档.file];
+  const a = await rig.open(file, { phone });
+  await at(a, file);
+  a.go(other);
+  await at(a, other);
+  await turn(a, file);
+  await sleep(6000); // 刚起来那几秒里没声了再被关掉的，会当成卡死，回来先不跑
+  await a.inside('setTimeout(() => { const end = Date.now() + 20_000; while (Date.now() < end); }, 0)');
+  await sleep(100);
+  assert.equal((await rig.artifact('point', { file, at: SPOT.网页, say: '看这里' })).shown, true);
+  await until('取到了', async () => await a.ev(`document.querySelectorAll('.ca-pointed').length`) > 0);
+  await sleep(600);
+  assert.ok(!await lit(a), '还没圈上');
+  await turn(a, other);
+  await until('名字旁亮点', () => nameDot(a));
+  await sleep(600);
+  assert.deepEqual(await listed(a), [`${file} ●`, `${other} ←`]);
+  await layer(a);
+  await a.click(`${LAYER} [data-id="opened"][data-path="${file}"]`);
+  await until('亮着、看得见', () => lit(a), 45_000); // 新起的框和忙着的那个可能在同一个进程里
+  await until('点灭了', async () => !await nameDot(a));
+  await turn(a, other);
   await sleep(600);
   assert.ok(!await nameDot(a), '看过的不再亮');
   assert.deepEqual(await a.errors(), []);
@@ -1067,6 +1096,37 @@ step('问自己：一直没有回答，带着文件的到点就开它，只开�
   await sleep(600);
   assert.deepEqual([await b.path(), tried(rig, b)], ['乙.board.json', 1]);
   assert.deepEqual(await b.errors(), []);
+});
+
+step('问自己：到点了，带来的那一份又不在了，停在首页；放行以后开着的几份列出来，叫得出标题、点得开，重来不算回过首页', async (rig, phone) => {
+  await files(rig);
+  await rig.put('甲.md', long('甲乙丙丁'));
+  const a = await rig.open('甲.md', { phone });
+  await at(a, '甲.md');
+  a.go('乙.board.json');
+  await at(a, '乙.board.json');
+  await turn(a, '甲.md');
+  await sleep(600);
+  await rm(rig.at('乙.board.json'));
+  const { hold, open } = held(ENTER);
+  const b = await rig.again(a, { hold, wait: false });
+  await asking(b);
+  await until('停在首页', b.home, 15_000);
+  await sleep(600);
+  assert.deepEqual(await homeRows(b), []);
+  open();
+  await until('名单出来了', async () => (await homeRows(b)).includes('甲.md'));
+  await until('有标题', () => b.has('.ca-files-opens button[data-opened]', '甲乙丙丁'));
+  await sleep(600);
+  assert.ok(await b.home(), '眼前不动');
+  await b.shot(`问自己-首页-${phone ? 'ios' : 'mac'}`);
+  const c = await rig.again(b);
+  await at(c, '甲.md');
+  c.go('丁.md');
+  await until('打不开，在首页', c.home);
+  await c.click('.ca-files-opens button[data-opened]', '甲乙丙丁');
+  await at(c, '甲.md');
+  assert.deepEqual([...await b.errors(), ...await c.errors()], []);
 });
 
 step('问自己：没带文件的一直等，人又点一次也等着，放行以后回上次那一份', async (rig, phone) => {

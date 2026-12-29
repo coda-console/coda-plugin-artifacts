@@ -198,6 +198,7 @@ export async function linkedFile(host, state, { session, path, from }, details) 
     real = await realpath(absolute ? path : join(base.checkout, path));
   } catch (error) {
     if (details && error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    if (!details && !isGone(error)) throw new BufferError('unavailable', `${path} 一时读不出，过一会儿再试：${error.message}`);
     throw new BufferError('not_found', `没有这个文件：${path}`);
   }
   if (real === base.checkout || !inside(base.checkout, real)) throw new BufferError('outside_workspace', `不在${absolute ? '上传' : '工作'}目录里：${path}`);

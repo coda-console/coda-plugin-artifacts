@@ -223,7 +223,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   if (caps.focus) focus = connectFocus({
     desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf, toPaper: remarks.toPaper,
-    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() ? null : '图还没画出来'), trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
+    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() ? null : '图还没画出来'), painted: picture.painted, trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
     stay() {
       if (size === '' || !(versions?.drawn() ?? true)) return null;
       const n = versions?.n() ?? null;

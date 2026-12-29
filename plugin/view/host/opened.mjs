@@ -10,7 +10,7 @@ export const ASK_MS = 5000;
 export function createOpened({ screen, ask = call, page = globalThis.document, timers = globalThis }) {
   const titles = new Map(); // 文件编号 → 标题
   const dots = new Map(); // 会话 → 该亮点的几份
-  const away = new Set(); // 模块说会话现在照名字开不到的（换了工作目录、文件没了）
+  const away = new Set(); // 模块没说照名字开得到的（换了工作目录、文件没了、一时读不出）
   const listeners = new Set();
   const changed = (session) => {
     for (const listener of [...listeners]) listener(session);
@@ -41,7 +41,7 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
     /** 这一份叫什么：编辑器说的，或模块的 /recent 连名单一起说的 [{ id, title }]。 */
     titled,
     called,
-    /** `asked`：问的是哪几份；没说到的，会话现在照名字开不到。 */
+    /** `asked`：问的是哪几份；没说到的，会话现在照名字开不到，或一时说不清：都不占名字。 */
     named(session, list, asked = []) {
       const known = new Set((list ?? []).map((one) => one.id));
       const moved = list ? asked.filter((id) => away.has(id) === known.has(id)) : [];
@@ -58,14 +58,30 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    /** 停在首页：露着的时候隔一会儿问一次哪几份该亮点，`signal` 中止时说一声不在首页了。 */
+    /**
+     * 停在首页，`signal` 中止时说一声不在首页了：名单还没问到就接着问；名单上的（后到的也是）问标题、照名字开不开得到，没问成的下一趟再问；
+     * 露着的时候隔一会儿问一趟哪几份该亮点。
+     */
     watch(session, signal) {
+      let asked = new Set(); // 问过标题的；没问成的不算
+      const name = () => {
+        const list = ids(session);
+        const more = list.some((id) => !asked.has(id));
+        asked = new Set(list);
+        if (more) ask('boards/recent', { session, opened: list }, { signal }).then(({ opened }) => signal.aborted || this.named(session, opened, list)).catch(() => {
+          for (const id of list) asked.delete(id);
+        });
+      };
+      signal.addEventListener('abort', this.onChange((of) => of === session && name()), { once: true });
+      name();
+      screen.catchUp(session);
       const view = `h-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       let timer = null;
       let met = false;
       const look = async () => {
         timers.clearTimeout(timer);
         if (signal.aborted || page?.visibilityState === 'hidden') return;
+        name();
         try {
           const { beside } = await ask('files/home', { view, session, files: ids(session) }, { signal, limit: ASK_MS });
           met = true;

@@ -12,6 +12,7 @@ import { createOpened } from '../plugin/view/host/opened.mjs';
 import { pageOrder, switcher } from '../plugin/view/host/reload.mjs';
 import { createScreen } from '../plugin/view/host/screen.mjs';
 import { createTrail } from '../plugin/view/host/trail.mjs';
+import { failRead } from './support/faults.mjs';
 import { mockCoda, request, SAMPLE, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const ELSEWHERE = '它在会话原来的目录里，现在打不开';
@@ -63,7 +64,7 @@ test('/open 带着编号：新目录里没有同名的也说在原来的目录�
   await assert.rejects(it.open('甲.md', 'f'.repeat(24)), { code: 'elsewhere' }, '没登记过的编号也对不上');
 });
 
-test('一时进不去那个文件夹，不说成文件不存在：打开时留在名单里，首页也不当它开不到；真没了照旧说没了', async (t) => {
+test('一时进不去那个文件夹，不说成文件不存在：打开时留在名单里；真没了照旧说没了', async (t) => {
   const it = await setup(t);
   const dir = join(it.one, '资料');
   const path = '资料/里面/丙.md';
@@ -74,7 +75,7 @@ test('一时进不去那个文件夹，不说成文件不存在：打开时留�
   const code = () => it.open(path, id).then(() => 'opened', (error) => error.code);
   t.after(() => chmod(dir, 0o700).catch(() => {}));
   await chmod(dir, 0);
-  assert.deepEqual([await code(), keepsListed('unavailable'), await listed()], ['unavailable', true, [{ id }]]);
+  assert.deepEqual([await code(), keepsListed('unavailable'), await listed()], ['unavailable', true, []]);
   await chmod(dir, 0o700);
   assert.deepEqual([await code(), (await listed()).map((one) => one.path)], ['opened', [path]]);
   await rename(dir, join(it.one, '挪走了'));
@@ -137,4 +138,20 @@ test('首页：在原来目录里的那一份还列在开着的几份里，但�
   it.move();
   await recent();
   assert.deepEqual([opened.rows('s1').map((one) => one.path), opened.taken('s1')], [['甲.md', '乙.md'], []]);
+});
+
+test('首页：在原来目录里的那一份登记一时读不出，也不占着名字；它还列在开着的几份里', async (t) => {
+  const it = await setup(t);
+  const screen = createScreen({ on: 'mac', order: pageOrder(), ask: it.post });
+  const opened = createOpened({ screen, ask: it.post });
+  const where = { session: 's1', opening: 1, asked: '甲.md' };
+  await screen.enter(where);
+  const { id } = await it.open('甲.md');
+  screen.front(where, { id, name: '甲.md' });
+  await screen.settled('s1');
+  it.move();
+  const undo = failRead(join(it.state, 'files', id, 'meta.json'));
+  t.after(undo);
+  opened.named('s1', (await it.post('boards/recent', { session: 's1', opened: [id] })).opened, [id]);
+  assert.deepEqual([opened.rows('s1').map((one) => one.path), opened.taken('s1')], [['甲.md'], []], '搜索里要看得见新目录的那一份');
 });
