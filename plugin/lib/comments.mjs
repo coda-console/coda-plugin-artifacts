@@ -1057,13 +1057,13 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     return legacy !== undefined ? find(threads, legacy) : { letter, to: entry.to, items, skipped, rev, queue: queueView(liveQueueOf(threads, ledger.queue), ledger.writers), ...(came ? { clear } : {}) };
   });
 
-  /** 存着的信各是什么时候叫的，按先后；正叫着的排最后：[{ card, to }]。叫了没来得及记的照写下的时刻。 */
+  /** 存着的信各是什么时候叫的，按先后；正叫着的排最后：[{ card, to }]。叫了没来得及记的照写下的时刻；会话来认收到时补的行（`came`）不是又叫了一次。 */
   async function callsOf(id) {
     const now = [...calling.values()].filter((out) => out.id === id).map(({ card }) => ({ card, to: card.to ?? card.asker }));
     const cards = [...(await letters.list(id)).values()];
     const rows = (await readDeliveries(id)).filter((row) => row.kind === 'comment');
     const past = cards.map((card) => {
-      const n = rows.findLastIndex((row) => row.letter === card.letter && row.to === card.to);
+      const n = rows.findLastIndex((row) => row.letter === card.letter && row.to === card.to && !row.came);
       return { card, to: card.to, n, at: rows[n]?.at ?? card.at };
     }).sort((a, b) => (a.at === b.at ? a.n - b.n : a.at < b.at ? -1 : 1));
     return [...past, ...now];
@@ -1109,7 +1109,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       if (card.threads.length === 0) return; // 正叫着的时候撤回了、删了
       const { clear } = await bookSent(id, await readMeta(state, id), { letter: card.letter, card, reads: [] }, { to: session, how: 'start' }, { came: true });
       // 还欠着话的、后来又收过一封的、最后一次交给了别的会话还说不准的，不写这一行：送达状态看最近一行，会把后面那次的盖掉。
-      if (clear.length > 0) await logLines(id, { id: newId('d'), by: { actor: 'person', session: card.from }, to: session, kind: 'comment', thread: clear[0], letter: card.letter, chars: card.words.length, how: 'start', result: 'told' }, clear);
+      if (clear.length > 0) await logLines(id, { id: newId('d'), by: { actor: 'person', session: card.from }, to: session, kind: 'comment', thread: clear[0], letter: card.letter, chars: card.words.length, how: 'start', result: 'told', came: true }, clear);
     } catch (error) {
       console.warn(`会话拿着编号来了，没给它补记上（${id} ${threadId}#${round}）：${error.message}`);
     }
@@ -1721,7 +1721,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     async deliveries(id, { thread, to, messageId } = {}) {
       const latest = { threads: {}, ask: null };
       const again = new Set(); // 最近一次是把交过的又说一遍的
-      for (const { request, again: said, ...entry } of await readDeliveries(id)) {
+      for (const { request, again: said, came: _came, ...entry } of await readDeliveries(id)) {
         if (messageId !== undefined && (entry.thread !== thread || entry.to !== to || entry.messageId !== messageId)) continue;
         if (entry.kind === 'ask') latest.ask = { ...entry, ...(request && entry.id ? { resendable: true } : {}) };
         else if (entry.kind === 'comment' && typeof entry.thread === 'string') {

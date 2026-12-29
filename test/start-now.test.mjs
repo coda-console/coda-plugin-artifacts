@@ -1365,3 +1365,18 @@ test('没回音以后改交别人、又改回来原样再叫，都没回音；�
   assert.deepEqual([(await desk.row('甲')).to, (await desk.row('甲')).result], ['s1', 'unknown']);
   assert.deepEqual(await queued(env), [desk.甲.id]);
 });
+
+test('同一封里的两条，一条后来改交了别人没回音；原来那个会话先认另一条、再来认这一条：认收到补的那一行不算又交了一次，说的还是改交的那次', async (t) => {
+  const desk = await several(t, '甲', '乙');
+  const { env } = desk;
+  desk.outcome = 'lost';
+  await desk.all('甲乙', 's1');
+  desk.outcome = 'gone';
+  await desk.all('乙', 's2');
+  await desk.all('甲', 's1');
+  for (const name of ['甲', '乙']) await read(env, desk.item(name), 's1');
+  assert.deepEqual([await desk.to('甲'), await desk.to('乙')], [['s1'], ['s1']]);
+  assert.deepEqual([(await desk.row('甲')).to, (await desk.row('甲')).result], ['s1', 'told']);
+  assert.deepEqual([(await desk.row('乙')).to, (await desk.row('乙')).result], ['s2', 'unknown']);
+  assert.deepEqual(await queued(env), [desk.乙.id]);
+});
