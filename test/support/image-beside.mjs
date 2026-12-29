@@ -132,15 +132,21 @@ export async function round(seed, { steps = 26 } = {}) {
     person: [7, () => edit(pick(sides))],
     agent: [2, () => edit(pick(sides), { actor: 'agent', checkDisk: true })],
     together: [6, async () => {
-      desk.hold(pick(['start', 'half']));
+      desk.hold(pick(['start', 'half', 'whole']));
       for (const side of sides) await edit(side);
       const both = sides.map((side) => env.buffer.flush(side.id).catch(() => {}));
       await spin();
       if (desk.held.length === 2) meet('两边都在出图，一起放');
-      if (chance(0.25)) {
+      if (chance(0.4)) {
         await put(someBytes());
         say('外面也换图');
         meet('两边出图时外面换图');
+        for (const side of sides) { // 有时出图途中就收下了：手上这张是照旧底画的，不许写
+          if (!chance(0.6)) continue;
+          const version = async () => (await env.buffer.snapshot(side.id).catch(() => null))?.version, before = await version(), drawing = desk.held.length > 0;
+          await look(side);
+          if (drawing && await version() > before) meet('出图途中换了底，也收下了');
+        }
       }
       say('两边一起写');
       desk.go();

@@ -26,7 +26,7 @@ test('真的图片，随机：这些种子真的写进过文件，每种情形�
   const stops = ['appendFile', 'copyFile', 'open', 'rename', 'rm', 'writeFile'].map((name) => `${name} 之前进程没了`), swaps = ['appendFile', 'open', 'rename', 'writeFile'].map((name) => `${name} 之前外面换图`);
   const wanted = [
     ...stops, ...swaps, 'person', 'agent', 'restore', 'replace', 'same', 'vanish', 'odd', 'leave', 'tear', 'damage', 'crash', 'spoil', 'broken', '撤销重做', '恢复到换图以前', '外面换回我们写过的', '换图时手上有没写进去的',
-    '照后来换上的底图写回', '写回的就是外面原样的字节', '盘上是打得开、画不了的', '底图画不了',
+    '照后来换上的底图写回', '出图途中换了底，也收下了', '写回的就是外面原样的字节', '盘上是打得开、画不了的', '底图画不了',
   ];
   assert.deepEqual(wanted.filter((what) => !met.has(what)), [], '有的情形一次也没碰到，等于没测');
 });

@@ -36,7 +36,7 @@ async function painted(documents, source) {
 export function createDesk(compute = painted) {
   const desk = {
     calls: [], held: [], mode: null, failing: 0, running: 0, most: 0,
-    /** 往后的出图拖着：'start' 一开始就停，'half' 写了一半停。 */
+    /** 往后的出图拖着：'start' 一开始就停，'half' 写了一半停，'whole' 写全了才停（这时叫停已经晚了，照样交得出图）。 */
     hold(mode = 'start', { deferAbort = false } = {}) {
       Object.assign(desk, { mode, deferAbort });
     },
@@ -80,6 +80,7 @@ export function createDesk(compute = painted) {
       await appendFile(to, bytes.subarray(half));
       const back = await readFile(to);
       if (!back.equals(bytes)) throw new Error('写出去的和算出来的不一样');
+      if (desk.mode === 'whole') await pause();
       return { hash: sha(back), pixels };
     } finally {
       desk.running -= 1;

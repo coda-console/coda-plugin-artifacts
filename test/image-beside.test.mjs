@@ -18,7 +18,7 @@ test('两份登记一起写：真的写进过文件，每种情形都碰到过',
   if (process.env.IMAGE_MET) console.log(Object.fromEntries([...met].sort()));
   if (process.env.BESIDE_SEEDS) return;
   const wanted = [
-    '两边都在出图，一起放', '两边出图时外面换图', '换下的是外面的', '换下的是对方写的', '换下的是自己写的', '没写进去就被换掉，记了一笔', '头一张还欠着就被换掉',
+    '两边都在出图，一起放', '两边出图时外面换图', '出图途中换了底，也收下了', '换下的是外面的', '换下的是对方写的', '换下的是自己写的', '没写进去就被换掉，记了一笔', '头一张还欠着就被换掉',
     'person', 'agent', 'restore', 'replace', 'same', 'vanish', 'tear', 'crash', 'unloggable', ...['appendFile', 'open', 'rename', 'writeFile'].flatMap((name) => [`${name} 之前进程没了`, `${name} 之前外面换图`]),
   ];
   assert.deepEqual(wanted.filter((what) => !met.has(what)), [], '有的情形一次也没碰到，等于没测');

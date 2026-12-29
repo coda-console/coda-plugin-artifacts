@@ -338,6 +338,21 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     kick: [3, async () => { const slow = desk.mode; attempt('起头', () => env.buffer.flush(id)); await new Promise(setImmediate); say(`出图 ${slow ?? '照常'}`); }],
     hold: [2, () => { desk.hold(pick(['start', 'half'])); say('拖着'); }],
     go: [3, async () => { desk.go(chance(0.2) ? new Error('算不出来') : undefined); say('放掉'); await new Promise(setImmediate); }],
+    // 图正在算、或者已经算好还没收，外面换了图、我们也收下了：手上这张是照旧底画的，不许写。
+    midway: [kind.interrupt ? 3 : 0, async () => {
+      desk.hold(pick(['start', 'half', 'whole']));
+      await edit();
+      const writing = env.buffer.flush(id).catch(() => {});
+      await spin();
+      const version = async () => (await env.buffer.snapshot(id).catch(() => null))?.version;
+      const drawing = desk.held.length > 0, before = await version();
+      await put(someBytes());
+      say('出图途中外面换图');
+      await observe();
+      if (drawing && await version() > before) meet('出图途中换了底，也收下了');
+      desk.go();
+      await writing;
+    }],
     broken: [1, () => { desk.fail(1 + int(2)); say('出图要失败'); }],
     unloggable: [1, () => { faults.fail = faults.fail ? null : { type: pick([undefined, 'batch', 'writing', 'written']) }; say(`记录 ${faults.fail ? `写不进 ${faults.fail.type ?? '全部'}` : '好了'}`); }],
     interrupt: [kind.interrupt ?? 2, async () => {
