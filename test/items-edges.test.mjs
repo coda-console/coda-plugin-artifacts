@@ -64,7 +64,7 @@ test('投递记录的 chars 是知会文字的长度、deliveries 事件的 rev 
   const entries = Object.values(threads);
   assert.equal(entries.length, 3);
   assert.deepEqual(entries.map((entry) => entry.chars), sizes);
-  for (const entry of entries) assert.deepEqual(Object.keys(entry), ['at', 'file', 'id', 'by', 'to', 'kind', 'thread', 'chars', 'result']);
+  for (const entry of entries) assert.deepEqual(Object.keys(entry), ['at', 'file', 'id', 'by', 'to', 'kind', 'thread', 'letter', 'chars', 'result']);
   const revs = events.filter((event) => event.type === 'deliveries').map((event) => event.rev);
   assert.equal(revs.length, 3);
   assert.equal(revs.at(-1), Buffer.byteLength(await readFile(join(env.state, 'files', env.id, 'deliveries.jsonl'), 'utf8')), 'rev 是文件长度');

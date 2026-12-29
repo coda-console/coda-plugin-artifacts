@@ -8,6 +8,52 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：停在哪只有宿主那一份
+
+同一页里换走再回来，文档先听自己在这一页里记着的，白板先听这个标签记着的镜头。于是从名单里去掉、再打开的，也回到老地方，整页重来以后却在开头。改成只听宿主的：去掉了的宿主就不说，两种时候一样。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `markdown-editor/src/{whereabouts,document,main}.ts(x)` | 去掉这一页里的那份（`createWhereabouts`、`depart`、`arrive`、`leaving`），只留写给宿主的 `stayOf` 和摆回去的 `comeBack` |
+| `markdown-editor/src/sheet.ts` | 编辑里按行号滚过去（点链接到第几行、切回编辑）也核对一次，和按位置摆的一样。刚打开就滚的，顶上的留白还没量过，按 0 算，那一行滚到了左上那一块底下；原来同一页里再打开时，旧位置先摆的那一下正好把它量过了 |
+| `whiteboard-editor/src/services/{stay,boot}.ts` | 从哪看起收进 `startFirstView`：宿主有 `focus.stayed` 的只听它，没说就是打开时的样子；没有这一样的宿主、点着某个元素进来的，照旧用这个标签记着的镜头 |
+| `html-editor/src/stay.ts` | 重来以后还没摆稳，人就回到现在、去看别的版本，也算人自己动了：不再替他摆，从这里起照眼前的说。原来一直当还没摆好，停在哪再也不说，下次重来又回到旧的那一版 |
+
+## 2026-12-29：调整面板里也分开没听到回音和没送到
+
+叫了助手、没听到回音的，它可能已经收到了。面板里的两句原来都当没送到说，改成照宿主的记号分。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts`、`editor-kit/src/tune/{dock,body}.ts`、`editor-kit/src/collab/TuneBlock.tsx` | 请助手重做：`askRedo` 带着 `noEcho` 失败的写「没听到回音，可以再点一次」。还没有面板时那句话没交成，写它是哪一种（同批注底下那一行）；前一次交到了、后来那次没交成的也照它写、能再发；别的页面正在交的写「正在发…」 |
+| `{html-editor,markdown-editor}/src/tune.tsx`、`{tune-editor,image-editor}/src/tune.ts`、`whiteboard-editor/src/chrome/tune.tsx` | 把每条批注的送达结果交给面板 |
+
+## 2026-12-29：几条一起没听到回音的，说清单挑一条会怎样
+
+几条一封没听到回音，几条一起再交还是原来那封，单挑一条再试就是另一封，聊天里可能多出一条。提示里原来一概写「不会多出一条」。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | `splitNotice`：没听到回音的不止一条时，写「几条一起再交一次不会多出一条，单挑一条再试可能会」；一条的照旧 |
+
+## 2026-12-29：点一下链接卡只是选中它
+
+链接卡整张脸都是链接，点一下过 250 毫秒就打开，想选中它、挪它都会被带走。改成和板上别的东西一样：点一下只是选中。打开走卡右边的箭头、双击、回车、选中条上的「打开」，⌘ 点照旧当场打开。指着本板一处的、指着网页的、手指点的、不能改的板，都是这一条。打不开的地址点一下照旧说明。字里的链接、图片角上的箭头不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts` | `clickBoardLink`：点在链接卡上、又不是箭头、也没按 ⌘，就到选中为止 |
+| `whiteboard-editor/src/elements/elements.css` | 链接卡上只有箭头是手指形状；触屏上箭头点得到的范围放大到卡的那一头（看着不变） |
+| `whiteboard-editor/src/{tools/select.ts,elements/PassiveLink.tsx}` | 只改开头的说明 |
+
 ## 2026-12-29：图片也能同时开着几份
 
 换到别的文件再回来、页面被丢掉重来，图片还是那个位置、那么大，看着旧版本的还是那一版；只是整张放着的不算停在哪。换走时把画布、解好的像素、加给页面的字体都放掉，来回换几张大图不越攒越多。
@@ -18,6 +64,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `image-editor/src/camera.ts` | `stays()`、`put()`：停在哪说的是内容那一块正中对着画布上的哪一点，和浮着的东西压住多少无关；停回去以后外框再摆、窗口再变都照它重摆，人动了画面才放开。 |
 | `image-editor/src/{focus,main,old-version}.ts` | 停在哪交给宿主记着（`focus.watch` 的第二个函数），再打开时用 `focus.stayed()`；旧版本先读出来再算到了，读不出来就留在现在。 |
+| `image-editor/src/{focus,main,stage}.ts` | 图还没画出来（画布大小先知道，像素后到）、指着的那一层还没画出来时照实报：助手指着的那一处不算人看过了，画出来再报一次。 |
 | `image-editor/src/desk.ts` | 撤销还在路上就按重做、重做还在路上就按撤销，都接着交，不再丢掉那一下。 |
 | `image-editor/src/layers.ts` | `turned()`：人关掉了、打开了「图层」那一块，跟着停在哪一起记，再打开照上次。 |
 | `image-editor/src/{stage,pieces,thumbs,fonts}.ts` | 停下时画布缩成零、像素当场放手、加的字体拿掉。 |
@@ -115,6 +162,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `runtime/src/capabilities.ts`、`editor-kit/src/{agent.ts,collab/comments.ts,collab/talk.ts}`、`whiteboard-editor/src/collab/{ideas.ts,CommentPins.tsx}` | 交给助手以后写什么照这一次的结果：`CommentAgentState` 多一个可选的 `how`，当场叫到了写「交给它了」，只留了话写「它下一轮会读到」；没说的才看 `wakesIdle`。没有线程的请求一律是它下一轮读到。 |
 | `editor-kit/src/collab/{comments.ts,CommentViews.tsx}` | 当场叫到、那条的气泡又开着时，不再弹提示：气泡那一行已经写着「交给它了」。那一行标成 `role="status"`，先空着进来、下一帧再有字，读屏才念；没叫到的、几条一起交的照旧弹。 |
 | `editor-kit/src/collab/{talk.ts,comments.ts,CommentViews.tsx}` | 等着的时候写「正在交给它…」，不摆一颗灰的按钮：`writing` 里的 `send` 改成一条一个（`send:<线程>`），只有正在交的那一条这样写，别的照样能点。没交成的提示：宿主的错带 `noEcho` 时标题写「没听到回音」，别的仍是「没有交给…」。 |
+| `runtime/src/capabilities.ts`、`editor-kit/src/collab/comments.ts` | 「全部发给助手」有没成的：`undelivered` 的每一条多一个可选的 `noEcho`（叫了、没听到回音）。提示把没听到回音的和真没送到的分开数，标题各写各的。 |
 | `editor-kit/src/collab/{CommentViews,TuneBlock}.tsx`、`tune/body.ts` | 现成答法底下那句、面板请重做和还没有面板时那一句，同样照当场叫不叫得到来写。 |
 
 ## 2026-12-28：文档的预览直接画出 Mermaid 图

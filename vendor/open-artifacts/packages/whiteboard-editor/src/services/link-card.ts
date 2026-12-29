@@ -1,14 +1,17 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。网页链接经宿主的 links 能力交给系统浏览器，打不开时说明；复制元素链接只拷 #element=。大链接卡双击先问卡片自己接不接。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。网页链接经宿主的 links 能力交给系统浏览器，打不开时说明；复制元素链接只拷 #element=。大链接卡双击先问卡片自己接不接。点一下链接卡只是选中它，点它的箭头才打开。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board links: opening them and their hover card.
  *
- * - A click on a link (`[data-wb-link]`: a link in text, a link card, a
- *   linked picture's corner) opens it after {@link LINK_OPEN_DELAY_MS}
+ * - A click on a link card only picks it, like any other item; its arrow
+ *   (`[data-wb-opens]`), a Mod-click, a double click, Enter and the
+ *   selection bar open it.
+ * - A click on any other link (`[data-wb-link]`: a link in text, a linked
+ *   picture's corner) opens it after {@link LINK_OPEN_DELAY_MS}
  *   (a link to an element of this board takes the view there; a web link
  *   opens in the system's browser)
  *   unless a double click follows; Mod-click, a click on an open arrow
  *   (`[data-wb-opens]`) and a viewer's click open at once. A link the
- *   board does not open shows its card instead.
+ *   board does not open shows its card instead (a link card's too).
  * - Resting the pointer on a link shows its card ({@link useLinkCard});
  *   it stays while the pointer is on the link or the card, and hides when
  *   the link moves, on scroll, wheel or resize.
@@ -228,7 +231,9 @@ export function clickBoardLink(down: PointerSample, up: PointerSample): void {
     showLinkCard(link, 'board');
     return;
   }
-  if (action === 'now' || !canEditBoard() || down.node?.closest('[data-wb-opens]')) {
+  const onArrow = Boolean(down.node?.closest('[data-wb-opens]'));
+  if (link.matches('.al-face') && action !== 'now' && !onArrow) return;
+  if (action === 'now' || !canEditBoard() || onArrow) {
     openLink(href);
     return;
   }

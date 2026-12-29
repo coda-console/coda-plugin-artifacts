@@ -1,7 +1,7 @@
 // 会话换了工作目录、页面还开着：名单里那一份还在原来的目录，新目录里有同名的一份。照名字打开会开成另一份，接着写的就进了那一份。
 // 所以页面把编号一起交来，模块在登记之前比（files.mjs 的 locateFile）。
 import assert from 'node:assert/strict';
-import { readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
@@ -63,6 +63,24 @@ test('/open 带着编号：新目录里没有同名的也说在原来的目录�
   await assert.rejects(it.open('甲.md', 'f'.repeat(24)), { code: 'elsewhere' }, '没登记过的编号也对不上');
 });
 
+test('一时进不去那个文件夹，不说成文件不存在：打开时留在名单里，首页也不当它开不到；真没了照旧说没了', async (t) => {
+  const it = await setup(t);
+  const dir = join(it.one, '资料');
+  const path = '资料/里面/丙.md';
+  await mkdir(join(dir, '里面'), { recursive: true });
+  await writeFile(join(it.one, path), '丙');
+  const { id } = await it.open(path);
+  const listed = async () => (await it.post('boards/recent', { session: 's1', opened: [id] })).opened;
+  const code = () => it.open(path, id).then(() => 'opened', (error) => error.code);
+  t.after(() => chmod(dir, 0o700).catch(() => {}));
+  await chmod(dir, 0);
+  assert.deepEqual([await code(), keepsListed('unavailable'), await listed()], ['unavailable', true, [{ id }]]);
+  await chmod(dir, 0o700);
+  assert.deepEqual([await code(), (await listed()).map((one) => one.path)], ['opened', [path]]);
+  await rename(dir, join(it.one, '挪走了'));
+  assert.deepEqual([await code(), keepsListed('not_found'), await listed()], ['not_found', false, []]);
+});
+
 test('换过去、退回来、点链接退回：编号一路跟到打开', async (t) => {
   const entry = { querySelector: () => ({}) };
   globalThis.document = { getElementById: () => entry, createElement() { assert.fail('意外退回首页'); } };
@@ -99,7 +117,7 @@ test('切会话再切回来，上次那一份在原来的目录里：带着编�
   const calls = [];
   await chooseFile({ session: 's1', last: '甲.md', lastId: 'a', open: async (path, id) => (calls.push([path, id]), path) });
   assert.deepEqual(calls, [['甲.md', 'a']]);
-  assert.deepEqual(['elsewhere', 'unavailable', 'not_found'].map(keepsListed), [true, true, false]);
+  assert.deepEqual(['elsewhere', 'unavailable', 'internal', 'not_found', 'bad_file'].map(keepsListed), [true, true, true, false, false]);
 });
 
 test('首页：在原来目录里的那一份还列在开着的几份里，但不占着名字，新目录里同名的照样找得到', async (t) => {

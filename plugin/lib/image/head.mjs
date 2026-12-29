@@ -6,8 +6,8 @@ import { P3, profileOf, profileOfCodes, profileOfGamma, unpackProfile } from './
 import { othersIn, shelfOf } from './heic.mjs';
 import { cut, formatOf, isExif, isMpf, jpegIcc, jpegParts, pngParts, storesRgb, strange, webpParts } from './parts.mjs';
 
-/** 多少像素以上打不开、只能看；估出来多少 MB（2.3 GB）以上，这一层就不收。 */
-export const MOST = Object.freeze({ open: 150e6, edit: 50e6, megabytes: 2355 });
+/** 多少像素以上打不开（16 位带透明的 PNG 一个点最占地方，照 `deep`）、只能看；估出来多少 MB（2.3 GB）以上，这一层就不收。 */
+export const MOST = Object.freeze({ open: 150e6, deep: 135e6, edit: 50e6, megabytes: 2355 });
 
 /** 写回时每一百万像素要多少 MB，照噪点最重的图量的：[合成那一步（没算层）, 别的步子里最费的那一步]。 */
 const EACH = { jpeg: [13, 23], png: [18, 26], deep: [25, 33], webp: [11, 34] };
@@ -46,7 +46,7 @@ function readPng(bytes) {
   if (!allowed?.includes(bits) || head[12] > 1 || !of('IDAT') || (type === 3 && !of('PLTE'))) throw strange('这种 PNG 打不开');
   const packed = of('iCCP'), codes = of('cICP'), icc = packed ? unpackProfile(packed) : null, gamma = of('gAMA');
   const profile = icc?.length === 0 ? null : codes ? profileOfCodes(codes) : icc || of('sRGB') || !gamma ? profileOf(icc) : profileOfGamma(gamma.readUInt32BE(0));
-  return { kind: 'png', w: head.readUInt32BE(0), h: head.readUInt32BE(4), bits, turn: turnOf(of('eXIf')), icc, profile, look: of('acTL') || !profile ? 'yet' : undefined };
+  return { kind: 'png', w: head.readUInt32BE(0), h: head.readUInt32BE(4), bits, open: bits === 16 && type === 6 ? MOST.deep : MOST.open, turn: turnOf(of('eXIf')), icc, profile, look: of('acTL') || !profile ? 'yet' : undefined };
 }
 
 function readWebp(bytes) {
@@ -104,11 +104,11 @@ export function headOf(bytes, { platform = process.platform } = {}) {
     throw cut(); // 往下读读出了界
   }
   if (!(head.w > 0 && head.h > 0)) throw strange();
-  if (head.w * head.h > MOST.open || Math.max(head.w, head.h) > LIMITS.canvas) throw strange('这张图太大，打不开');
+  if (head.w * head.h > (head.open ?? MOST.open) || Math.max(head.w, head.h) > LIMITS.canvas) throw strange('这张图太大，打不开');
   const { w, h } = facing(head.turn, head.w, head.h), foreign = head.kind === 'cmyk' || head.kind === 'heic';
   if (foreign && platform !== 'darwin') throw strange('这台机器打不开这种图');
   const big = head.w * head.h > MOST.edit; // 这么大以内，不放层的都存得回去
-  const { look, others, ...rest } = head, viewOnly = big ? SAY.big : foreign ? { ...SAY.other, message: SAY.other.message + without(others) } : look && SAY[look], named = head.profile?.name;
+  const { look, others, open: _open, ...rest } = head, viewOnly = big ? SAY.big : foreign ? { ...SAY.other, message: SAY.other.message + without(others) } : look && SAY[look], named = head.profile?.name;
   return { ...rest, w, h, space: named === 'p3' ? 'p3' : named === 'srgb' ? 'srgb' : 'other', ...(viewOnly ? { viewOnly: { ...viewOnly }, note: undefined } : {}) };
 }
 

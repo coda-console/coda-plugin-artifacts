@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处（区域里空着的地方也算）是框选，⇧ 只加不减，⌘ 框出一片以后是「说一句」；多选时点一下加上、去掉，拖一下只加；长按已经选中的几样里的一样，几样都还选着。去掉点视频播放后忽略下一击。大链接卡双击先问卡片自己接不接。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处（区域里空着的地方也算）是框选，⇧ 只加不减，⌘ 框出一片以后是「说一句」；多选时点一下加上、去掉，拖一下只加；长按已经选中的几样里的一样，几样都还选着。去掉点视频播放后忽略下一击。大链接卡双击先问卡片自己接不接。点一下链接卡只是选中它。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
@@ -6,7 +6,8 @@
  * rubber-band select from empty board (a section's blank inside counts as empty; Shift only adds) or with ⌘
  * (then says something about the area), and double-tap: into a group, into an item's words, into an
  * image's crop, open a link, or new text on empty board. A click on a link
- * opens it (see `services/link-card.ts`).
+ * in text opens it; one on a link card only picks the card, unless it is on
+ * the card's arrow (see `services/link-card.ts`).
  *
  * A stylus on a touch screen draws a lasso over empty board (see
  * `tools/lasso.ts`); a finger or such a stylus held still on empty board

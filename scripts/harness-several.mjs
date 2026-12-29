@@ -5,10 +5,11 @@
 //   node scripts/harness-several.mjs --only=随机 --seeds=1-8 --rounds=60   随机混着来，换种子、换轮数
 // 截图在 .cache/harness-several/，没过的叫 fail-….png。
 import assert from 'node:assert/strict';
-import { readdir, readFile } from 'node:fs/promises';
+import { appendFile, readdir, readFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { picture } from '../test/support/image-fake.mjs';
 import { samplePage } from './html-sample.mjs';
-import { createRig, sleep, until } from './several-rig.mjs';
+import { ALL, createRig, sleep, until } from './several-rig.mjs';
 
 const ONLY = process.argv.find((arg) => arg.startsWith('--only='))?.slice(7) ?? '';
 const PHONES = process.argv.includes('--mac') ? [false] : process.argv.includes('--ios') ? [true] : [false, true];
@@ -173,6 +174,28 @@ for (const kind of Object.keys(KINDS)) {
     await sleep(600);
     assert.ok(!await one.old(c), '还是现在的');
     assert.deepEqual(await c.errors(), []);
+    if (kind !== '网页') return;
+    // 重来以后旧的一版一出来就点「看现在的」，不等它摆稳：之后照样记着停在哪。
+    await lookBack(c);
+    await until('又看着旧的', () => one.old(c));
+    await one.ready(c);
+    await one.move(c);
+    await still(c, kind);
+    await sleep(1200);
+    const d = await rig.again(c, { wait: false });
+    await until('旧的一版出来了', () => d.has('.ca-chrome .cc-bar button', '看现在的'), 25_000);
+    await d.click('.ca-chrome .cc-bar button', '看现在的');
+    await until('回到现在', async () => !await one.old(d));
+    await one.ready(d);
+    await d.inside('void scrollTo({ top: 300, behavior: "instant" })');
+    const there = await still(d, kind);
+    await sleep(1200);
+    const e = await rig.again(d);
+    await one.ready(e);
+    await sleep(600);
+    assert.ok(!await one.old(e), '没摆稳就回到现在，重来也是现在的');
+    await stands(e, kind, there, '重来停在后来那里');
+    assert.deepEqual([...await d.errors(), ...await e.errors()], []);
   });
 }
 
@@ -398,7 +421,7 @@ step('同名：会话换了工作目录，点名单里的一份不会开成新�
   assert.deepEqual([await rig.disk('甲.md'), (await a.errors()).filter((one) => !one.includes('status of 409'))], ['# 甲\n\n原目录的甲。\n', []]);
 });
 
-step('换走：交给助手的时候换到另一份，换回来写着正在交；没交成的在眼前这一页上说，带上是哪一份的', async (rig, phone) => {
+step('换走：交给助手的时候换到另一份，换回来写着正在交；没交成的在眼前这一页上说，带上是哪一份的，左上「再试一次」也是', async (rig, phone) => {
   await files(rig);
   const a = await rig.open('乙.board.json', { phone });
   await at(a, '乙.board.json');
@@ -422,6 +445,17 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
   await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「甲」里有话没交出去'));
   assert.equal(await a.path(), '乙.board.json');
   await a.shot(`换走-没交成-${phone ? 'ios' : 'mac'}`);
+  // 左上的「再试一次」也一样：按了就换走，回来的下场在白板上说
+  await turn(a, '甲.md');
+  await until('左上写着没送到', () => a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条'));
+  gate = Promise.withResolvers();
+  await a.click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
+  await until('又在交了', () => rig.told.length === 2);
+  await turn(a, '乙.board.json');
+  assert.ok(!await a.has('#ca-notice .ca-notice-text', '「甲」里有 1 条没交出去'), '还没有下场');
+  gate.resolve({ told: false });
+  await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「甲」里有 1 条没交出去：这个会话归档了，换一个'));
+  await a.shot(`换走-再试没交成-${phone ? 'ios' : 'mac'}`);
   assert.deepEqual((await a.errors()).filter((one) => !one.includes('status of 503')), []);
 });
 
@@ -540,7 +574,7 @@ step('手上：图片里圈了一块、话写到一半，「请助手做」写�
   assert.deepEqual(await a.errors(), []);
 });
 
-for (const heard of [false, true]) step(`换走：图片「请助手做」正在交就换到另一份，${heard ? '交成了：不多说，回来小条照实写，卡片里不留那句' : '没交成：在眼前那一份上说一次，写明是哪份；回来那条批注在，再交就到'}`, async (rig, phone) => {
+for (const heard of [false, true]) step(`换走：图片「请助手做」正在交就换到另一份，${heard ? '交成了：不多说，回来小条照实写，卡片里不留那句' : '没交成：在眼前那一份上说一次，写明是哪份；回来那条批注在，点左上「再试一次」就换走也一样，再交就到'}`, async (rig, phone) => {
   const a = await titled(rig, phone);
   a.go('乙.board.json');
   await at(a, '乙.board.json');
@@ -578,8 +612,27 @@ for (const heard of [false, true]) step(`换走：图片「请助手做」正在
     await a.click('[data-comment-pin]');
     await until('气泡照实写', () => a.has('[data-comment-status]', '再试一次'));
     await a.shot(`换走-图片回来-${phone ? 'ios' : 'mac'}`);
+    await a.ev(`(${STORE}.setActive(null), null)`);
+    // 左上的「再试一次」也一样：按了就换走，回来的下场在白板上说，那条还是那一条
+    await until('左上写着没送到', () => a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条'));
+    const again = Promise.withResolvers();
+    rig.rig.tell = () => again.promise;
+    await a.click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
+    await until('又在交了', () => rig.told.length === 2);
+    await turn(a, '乙.board.json');
+    assert.ok(!await a.has('#ca-notice .ca-notice-text', '「丁」里有 1 条没交出去'), '还没有下场');
+    again.resolve({ told: false });
+    await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「丁」里有 1 条没交出去：这个会话归档了，换一个'));
+    await a.shot(`换走-图片再试没交成-${phone ? 'ios' : 'mac'}`);
+    rig.rig.tell = () => ({ told: true });
+    await turn(a, PICTURE);
+    await until('左上还写着没送到', () => a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条'));
+    assert.equal(new Set(rig.told.map(([, letter]) => /^条目：(.+)$/m.exec(letter)[1])).size, 1, '两次说的是同一条');
+    assert.deepEqual(await a.ev(`[${STORE}.drafts.length, ${STORE}.threads.length]`), [0, 1], '没有多出一条');
+    await a.click('[data-comment-pin]');
+    await until('气泡里也能再试', () => a.has('[data-comment-status]', '再试一次'));
     await a.click('[data-comment-status] button', '再试一次');
-    await until('再交到了', () => rig.told.length === 2);
+    await until('再交到了', () => rig.told.length === 3);
     await a.ev(`(${STORE}.setActive(null), null)`);
   }
   await until('小条照实写', strip);
@@ -701,6 +754,56 @@ step('文件：开着的照片，在白板的「文件」里挑得到，首页�
   await a.shot(`首页-图片-${phone ? 'ios' : 'mac'}`);
 });
 
+step('左上：返回、长名字、小点、「没送到 1 条，1 条没听到回音」都在时，窄的也不盖别的，各颗都点得到', async (rig, phone) => {
+  const LONG = '下半年各地门店改造的安排和预算（第三次修改稿）.md';
+  await files(rig);
+  await rig.put('甲.md', `# 甲\n\n[去看那份安排](<${LONG}>)\n`);
+  await rig.put(LONG, long(LONG.slice(0, -3)));
+  const a = await rig.open('乙.board.json', { phone });
+  await at(a, '乙.board.json');
+  a.go('甲.md');
+  await at(a, '甲.md');
+  await a.mode('预览');
+  await a.click('.md-preview a', '去看那份安排');
+  await at(a, LONG);
+  for (const nth of ['第 1 段', '第 2 段', '第 3 段']) {
+    // 前两句写下以后，账上补两行没交成的：一句没送到、一句没听到回音；第三句写下时页面重取。
+    if (nth === '第 3 段') {
+      const [home] = (await readdir(join(rig.root, 'state/files'), { recursive: true })).filter((one) => one.endsWith('comments.json'));
+      const dir = join(rig.root, 'state/files', dirname(home));
+      const { threads } = JSON.parse(await readFile(join(rig.root, 'state/files', home), 'utf8'));
+      assert.equal(threads.length, 2);
+      const row = (thread, more) => `${JSON.stringify({ at: new Date().toISOString(), file: basename(dir), id: `d-${thread}`, by: { actor: 'person', session: rig.SESSION }, to: rig.SESSION, kind: 'comment', thread, chars: 9, ...more })}\n`;
+      await appendFile(join(dir, 'deliveries.jsonl'), row(threads[0].id, { result: 'failed', message: '暂时不通' }) + row(threads[1].id, { result: 'unknown', message: '没有回音' }));
+    }
+    await a.remark(nth, '说清楚一点', { within: '.md-preview' });
+    await a.page.key('Escape');
+  }
+  await rig.artifact('point', { file: '乙.board.json', at: SPOT['白板'], say: '看这里' });
+  await until('小点和那句都在', async () => await nameDot(a) && await a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条，1 条没听到回音'));
+  const seen = [];
+  for (const width of phone ? [390, 320] : [1000, 640, 480]) {
+    await a.page.call('Emulation.setDeviceMetricsOverride', { width, height: 760, deviceScaleFactor: phone ? 2 : 1, mobile: phone });
+    await sleep(500);
+    const now = await a.ev(`(() => {
+      const box = (node) => { const { left, top, right, bottom } = node.getBoundingClientRect(); return [left, top, right, bottom].map(Math.round); };
+      const one = (selector) => ${ALL}('.ca-chrome ' + selector).find((node) => node.getClientRects().length > 0);
+      const top = (node) => { const r = node.getBoundingClientRect(); const hit = one('.cc-tl').getRootNode().elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return node === hit || node.contains(hit); };
+      const parts = [...one('.cc-tl').querySelectorAll('button')].filter((node) => node.getClientRects().length > 0);
+      return { tl: box(one('.cc-tl')), tr: box(one('.cc-tr')), dot: box(one('.cc-name .cc-dot')), name: box(one('.cc-name')), parts: parts.map((node) => ({ says: node.textContent, box: box(node), free: top(node) })), right: [...one('.cc-tr').querySelectorAll('button')].filter((node) => node.getClientRects().length > 0).every(top) };
+    })()`);
+    seen.push({ width, ...now });
+    await a.shot(`左上-${phone ? 'ios' : 'mac'}-${width}`);
+  }
+  for (const { width, tl, tr, dot, name, parts, right } of seen) {
+    const why = JSON.stringify({ width, tl, tr, dot, name, parts });
+    assert.ok(tl[0] >= 0 && (tl[2] <= tr[0] || tl[3] <= tr[1]) && tr[2] <= width && right, `左上、右上各占各的：${why}`);
+    assert.ok(dot[0] >= name[0] && dot[2] <= name[2] && dot[2] > dot[0], `小点露在名字里：${why}`);
+    assert.equal(parts.length, phone ? 3 : 4, `返回（iPhone 走系统的，没有）、名字、那句、再试一次：${why}`);
+    parts.forEach((one, i) => assert.ok(one.free && one.box[2] - one.box[0] >= 20 && one.box[2] <= tl[2] + 1 && (i === 0 || one.box[0] >= parts[i - 1].box[2] - 1), `「${one.says}」点得到、不叠着：${why}`));
+  }
+});
+
 step('首页：打全了名字按回车，开的是一模一样的那一份，不是名单里沾边的', async (rig, phone) => {
   await rig.put('data.md', long('data'));
   await rig.put('a.md', long('a'));
@@ -750,6 +853,268 @@ step('网页：停在最底下，在更高的窗口里重来：滚轮一动就�
     seen.push(await b.inside('scrollY'));
   }
   assert.ok(seen.every((y, n) => n === 0 || y < seen[n - 1] - 20), `又被摆回去了：从 ${from} 起 ${seen}`);
+});
+
+for (const kind of Object.keys(KINDS)) {
+  const one = KINDS[kind];
+  const other = kind === '文档' ? KINDS.白板.file : KINDS.文档.file;
+  /** 文档在这一页里切过编辑就还是编辑，两种看法头一行差几个像素：只比第几段。 */
+  const alike = (a, b) => (kind === '文档' ? near(a[0], b[0], 1) : same(kind, a, b));
+  step(`去掉：${kind}看到一半点 ×，换过去第二次没打开，退回来：名单里还是那几份、停在原处，重来也是；再点一次才真去掉`, async (rig, phone) => {
+    await files(rig);
+    const a = await rig.open(one.file, { phone });
+    await at(a, one.file);
+    a.go(other);
+    await at(a, other);
+    await turn(a, one.file);
+    const first = await still(a, kind);
+    await one.move(a);
+    const was = await still(a, kind);
+    assert.ok(!same(kind, first, was), '挪开了');
+    await sleep(900);
+    // 先问打不打得开的那一次放行，真换过去时取不到
+    let asked = null, times = 0;
+    a.block = { test: (route) => {
+      const id = /^files\/([^/]+)\/snapshot/.exec(route)?.[1];
+      return Boolean(id) && id === (asked ??= id) && (times += 1) > 1;
+    } };
+    await takeOff(a, one.file);
+    await until('说没换成', () => a.has('#ca-notice', `没能换到 ${other}`), 15_000);
+    assert.ok(times > 1, '头一次放行了，第二次才拦');
+    a.block = null;
+    await at(a, one.file);
+    await stands(a, kind, was, '退回来停在原处');
+    assert.deepEqual(await listed(a), [`${one.file} ←`, other], '名单里还是那几份');
+    await a.shot(`没换成-${kind}-${phone ? 'ios' : 'mac'}`);
+    await sleep(900);
+    const b = await rig.again(a);
+    await at(b, one.file);
+    await stands(b, kind, was, '重来也停在原处');
+    assert.deepEqual(await listed(b), [`${one.file} ←`, other]);
+    await takeOff(b, one.file);
+    await at(b, other);
+    assert.deepEqual(await listed(b), [], '真换走了才去掉');
+  });
+  step(`位置：${kind}看到一半，换走、从名单去掉、再打开：停在开头，和整页重来以后再打开一样`, async (rig, phone) => {
+    await files(rig);
+    const a = await rig.open(one.file, { phone });
+    await at(a, one.file);
+    const first = await still(a, kind);
+    const leave = async (p) => {
+      await one.move(p);
+      assert.ok(!alike(await still(p, kind), first), '挪开了');
+      p.go(other);
+      await at(p, other);
+      await takeOff(p, one.file);
+      await until('去掉了', async () => (await listed(p)).length === 0);
+      await sleep(600);
+    };
+    await leave(a);
+    a.go(one.file);
+    await at(a, one.file);
+    const here = await still(a, kind);
+    assert.ok(alike(here, first), `同一页里再打开：${JSON.stringify([first, here])}`);
+    await leave(a);
+    const b = await rig.again(a);
+    await at(b, other);
+    b.go(one.file);
+    await at(b, one.file);
+    const there = await still(b, kind);
+    assert.ok(alike(there, first), `整页重来以后再打开：${JSON.stringify([first, there])}`);
+  });
+}
+
+/** 扣住路上的请求：`part.test(route, search)` 的都等着，`open()` 放行。 */
+const held = (part) => {
+  let open;
+  const gate = new Promise((done) => { open = done; });
+  return { hold: { part, gate }, open };
+};
+const ENTER = /^enter$/;
+const asking = (p) => until('正问着自己是谁', () => [...p.streams.values()].includes('enter'));
+/** 这一页请模块打开过几次文件。 */
+const tried = (rig, p) => rig.net.log.filter((one) => one.page === p.n && one.route === 'open').length;
+
+for (const kind of Object.keys(KINDS)) {
+  const one = KINDS[kind];
+  const other = kind === '文档' ? KINDS.白板.file : KINDS.文档.file;
+  step(`小点：助手指着眼前的${kind}，那一处还没取到人就换走了：名单里亮着，换回来看得到；画出来了再换走，不亮`, async (rig, phone) => {
+    await files(rig);
+    if (kind === '图片') await one.edit(rig); // 指的是一层：先有这一层
+    const a = await rig.open(one.file, { phone });
+    await at(a, one.file);
+    a.go(other);
+    await at(a, other);
+    await turn(a, one.file);
+    await sleep(800);
+    let id = null;
+    const { hold, open } = held({ test: (route, search) => {
+      const asked = search && /^files\/([^/]+)\/focus$/.exec(route)?.[1];
+      return Boolean(asked) && asked === (id ??= asked);
+    } });
+    a.hold = hold;
+    assert.equal((await rig.artifact('point', { file: one.file, at: SPOT[kind], say: '看这里' })).shown, true);
+    await until('去取了', () => id !== null);
+    await turn(a, other);
+    await until('名字旁亮点', () => nameDot(a));
+    await sleep(600);
+    assert.deepEqual(await listed(a), [`${one.file} ●`, `${other} ←`]);
+    a.hold = null;
+    open();
+    await turn(a, one.file);
+    await until('亮着、看得见', () => lit(a), 15_000);
+    await until('点灭了', async () => !await nameDot(a));
+    await turn(a, other);
+    await sleep(600);
+    assert.ok(!await nameDot(a), '看过的不再亮');
+    assert.deepEqual(await a.errors(), []);
+  });
+}
+
+step('小点：图片换过来了，像素还没到就又走了，不算看过；助手来指也知道图还没画出来；画出来了才灭', async (rig, phone) => {
+  await files(rig);
+  await KINDS.图片.edit(rig);
+  const [PIC, DOC] = [KINDS.图片.file, KINDS.文档.file];
+  const a = await rig.open(PIC, { phone });
+  await at(a, PIC);
+  a.go(DOC);
+  await at(a, DOC);
+  await sleep(800);
+  const point = (say = '看这里') => rig.artifact('point', { file: PIC, at: 'photo', say }); // 照片多大先知道：没画出来也圈得出框
+  assert.equal((await point()).shown, false);
+  await until('名字旁亮点', () => nameDot(a));
+  const { hold, open } = held({ test: (route) => /^files\/[^/]+\/(?:pieces|made|tile|pixels)/.test(route) });
+  a.hold = hold;
+  await layer(a);
+  await a.click(`${LAYER} [data-id="opened"][data-path="${PIC}"]:not([aria-current])`);
+  const painted = () => a.ev(`${DESK}?.stage?.painted?.() ?? null`);
+  await until('图层到了，像素没到', async () => (await painted()) === false && await a.ev(`${DESK}.docs().has('layers/title')`));
+  await sleep(1500);
+  assert.equal(await painted(), false);
+  await a.shot(`小点-没画出来-${phone ? 'ios' : 'mac'}`);
+  const told = await point();
+  assert.deepEqual([told.shown, /图还没画出来/.test(told.message)], [false, true], JSON.stringify(told));
+  await until('取到了指的那一处', () => lit(a));
+  await sleep(800);
+  await layer(a);
+  await a.click(`${LAYER} [data-id="opened"][data-path="${DOC}"]:not([aria-current])`);
+  await at(a, DOC);
+  await sleep(800);
+  assert.ok(await nameDot(a), '没画出来就走了，点还在');
+  a.hold = null;
+  open();
+  await turn(a, PIC);
+  await until('亮着、看得见', () => lit(a), 15_000);
+  await until('点灭了', async () => !await nameDot(a));
+  assert.equal((await point('再看这里')).shown, true);
+  await turn(a, DOC);
+  await sleep(600);
+  assert.ok(!await nameDot(a), '看过的不再亮');
+  assert.deepEqual(await a.errors(), []);
+});
+
+step('小点：图片上刚加的字，像素还没到，助手就指着它，人走了：不算看过；换回来看得到才灭', async (rig, phone) => {
+  await files(rig);
+  const [PIC, DOC] = [KINDS.图片.file, KINDS.文档.file];
+  const a = await rig.open(PIC, { phone });
+  await at(a, PIC);
+  a.go(DOC);
+  await at(a, DOC);
+  await turn(a, PIC);
+  await sleep(800);
+  const { hold, open } = held({ test: (route) => /^files\/[^/]+\/made/.test(route) });
+  a.hold = hold;
+  await KINDS.图片.edit(rig);
+  await until('那一层到了', () => a.ev(`${DESK}.docs().has('layers/title')`));
+  await rig.artifact('point', { file: PIC, at: SPOT.图片, say: '看这里' });
+  await sleep(1200);
+  assert.deepEqual([await a.ev(`${DESK}.stage.painted()`), await lit(a)], [true, false], '照片画着，字圈不出来');
+  await turn(a, DOC);
+  await until('名字旁亮点', () => nameDot(a));
+  await sleep(800);
+  assert.ok(await nameDot(a), '没圈出来就走了，点还在');
+  a.hold = null;
+  open();
+  await turn(a, PIC);
+  await until('亮着、看得见', () => lit(a), 15_000);
+  await until('点灭了', async () => !await nameDot(a));
+  await turn(a, DOC);
+  await sleep(600);
+  assert.ok(!await nameDot(a), '看过的不再亮');
+  assert.deepEqual(await a.errors(), []);
+});
+
+step('问自己：一直没有回答，带着文件的到点就开它，只开一次；放行以后名单并进来，眼前不动', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open('甲.md', { phone });
+  await at(a, '甲.md');
+  a.go('乙.board.json');
+  await at(a, '乙.board.json');
+  await turn(a, '甲.md');
+  await sleep(600);
+  const { hold, open } = held(ENTER);
+  rig.net.watch = /^open$/;
+  const b = await rig.again(a, { hold, wait: false });
+  await asking(b);
+  const from = Date.now();
+  await until('到点开了带来的那一份', async () => (await b.path()) === '乙.board.json' && b.done(), 15_000);
+  assert.ok(Date.now() - from > 5000, `等过了：${Date.now() - from} 毫秒`);
+  await sleep(600);
+  assert.deepEqual(await listed(b), []);
+  open();
+  await until('名单并进来了', async () => (await listed(b)).length === 2);
+  assert.deepEqual((await listed(b)).toSorted(), ['乙.board.json ←', '甲.md']);
+  await sleep(600);
+  assert.deepEqual([await b.path(), tried(rig, b)], ['乙.board.json', 1]);
+  assert.deepEqual(await b.errors(), []);
+});
+
+step('问自己：没带文件的一直等，人又点一次也等着，放行以后回上次那一份', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open(null, { phone });
+  await until('首页', a.home);
+  await pickAtHome(a, '甲.md');
+  await sleep(600);
+  const { hold, open } = held(ENTER);
+  rig.net.watch = /^open$/;
+  const b = await rig.again(a, { hold, wait: false });
+  await asking(b);
+  await sleep(9000);
+  b.go(null);
+  await sleep(600);
+  assert.deepEqual([await b.path() || null, await b.home()], [null, false], '还在等');
+  open();
+  await at(b, '甲.md');
+  assert.deepEqual(await b.errors(), []);
+});
+
+step('重来：还没问完自己是谁，人又点了宿主带着的那一份：开的是它、到那一行，放行以后也不去上次那份', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open('乙.board.json', { phone });
+  await at(a, '乙.board.json');
+  a.go('甲.md');
+  await at(a, '甲.md');
+  await turn(a, '乙.board.json');
+  await sleep(600);
+  const { hold, open } = held(ENTER);
+  rig.net.watch = /^open$/;
+  const b = await rig.again(a, { hold, wait: false });
+  await asking(b);
+  b.go('甲.md', { opening: b.opening }); // 宿主把同一次点开又发一遍：不算
+  await sleep(600);
+  assert.equal(tried(rig, b), 0);
+  b.go('甲.md', { args: { file: { path: '甲.md', line: 83 } } }); // 第 40 段
+  await at(b, '甲.md');
+  const [line] = await still(b, '文档');
+  assert.ok(near(line, 40, 3), `到那一行：第 ${line} 段`);
+  open();
+  await until('名单并进来了', async () => (await listed(b)).length === 2);
+  assert.deepEqual((await listed(b)).toSorted(), ['乙.board.json', '甲.md ←']);
+  await sleep(600);
+  assert.deepEqual([await b.path(), tried(rig, b)], ['甲.md', 1]);
+  const c = await rig.again(b);
+  await at(c, '甲.md');
+  assert.deepEqual([...await b.errors(), ...await c.errors()], []);
 });
 
 step('去掉：眼前这份有没存上的改动，先问；取消了名单不变，放弃了才去掉', async (rig, phone) => {

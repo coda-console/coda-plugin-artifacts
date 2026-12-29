@@ -87,7 +87,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     chrome.changed();
     strips.touched();
   } });
-  const picture = createStage({ canvas, paper, code: layers.code, pieces, camera, most: keeps.cells });
+  const picture = createStage({ canvas, paper, code: layers.code, pieces, camera, most: keeps.cells, first: () => later(false) });
 
   const frames = watched({ n: 0 });
   const fonts = createFonts(layers, () => later(false));
@@ -223,7 +223,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   if (caps.focus) focus = connectFocus({
     desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf, toPaper: remarks.toPaper,
-    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? null, trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
+    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() ? null : '图还没画出来'), trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
     stay() {
       if (size === '' || !(versions?.drawn() ?? true)) return null;
       const n = versions?.n() ?? null;

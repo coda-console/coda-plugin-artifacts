@@ -14,7 +14,7 @@
 // 这一栏总有「关闭」：关掉后，下面「连不上…了」的按钮照常能点。
 // 发给哪个会话：只列检出目录和这个文件一样的会话（boards 服务的 /sessions），默认是这一页的会话。清单和选中的在 recipients.mjs，
 // 由编辑器里的批注界面来画；视图重新可见时重新取一次。没刷新（请求失败、模块回答 listed: false、过了上限）时留着上一次的，提示条写明原因。
-// 送达状态：没送到的在左上名字旁写「没送到 N 条」（全是没听到回音的写「没听到回音，先记下了」），能重试；逐条的情况在批注里。
+// 送达状态：没送到的在左上名字旁写「没送到 N 条」，没听到回音的另数（全是它们时写「没听到回音，先记下了」），能重试；逐条的情况在批注里。
 // 文件不在了（status 的 missing）、或模块不认这个文件了、事件流不再重连（db.mjs 的 gone）：栏下写明原因，给「重新打开」和「换一个文件」。
 import { createCarry } from './carry.mjs';
 import { createForget } from './forget.mjs';
@@ -74,8 +74,8 @@ function renderChecks(list, checks) {
  * - file：给编辑器的 file 能力（{ get, subscribe }），回答 chrome/index.ts 的 FileFacts；
  * - slow(step)、late(step)、stop(stopped)、done()：startup.mjs 的 onSlow、onLate、onStop、onDone：写明在等哪一步或停在哪、给按钮，自动留证据；
  * - note({ step, label, waitedMs?, error? })：启动之外的一件要留据的事（换文件慢了、失败了），存进同一份诊断；
- * - setDeliveries({ watch, refresh, resend })：送达状态。watch(listener) 每次给模块说的 { threads, ask }，取不到是 null（comments.mjs 的那一份，不另取）；
- *   refresh() 马上再取；resend(row) 重发那一行（delivery-state.mjs 的 deliveryRows）；
+ * - setDeliveries({ watch, refresh, resend, resendAsk })：送达状态。watch(listener) 每次给模块说的 { threads, ask }，取不到是 null（comments.mjs 的那一份，不另取）；
+ *   refresh() 马上再取；resend(几行) 把这几条批注照原来那几封各再交一次，回答没交成的原因；resendAsk(投递编号) 重发那一次「向助手提问」；
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
@@ -108,7 +108,7 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
   notice.querySelector('[data-action="dismiss"]').addEventListener('click', () => { notice.hidden = true; });
   const save = saveState();
   let stopped = null; // 事件流不再重连的原因（db.mjs 的 gone）
-  let deliveries = null; // setDeliveries 给的 { watch, refresh, resend }
+  let deliveries = null; // setDeliveries 给的 { watch, refresh, resend, resendAsk }
   let fileId = null; // setFile 给的
   let recent = []; // 最近改过的几个：{ id, path, name }
   let handy = []; // 能放上白板的几个
@@ -147,13 +147,12 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     switching.to(target);
   };
   const open = (path, id) => turnTo({ path, id }, switchTo);
-  /** 从名单里去掉一份。眼前这份的先换到它后面那份（没有就前面那份，都没有回首页），真换走了才去掉。 */
+  /** 从名单里去掉一份。眼前这份的先换到它后面那份（没有就前面那份，都没有回首页），真换走了才去掉：`closes` 一路带到 screen.mjs 的 front，只在那里判。 */
   const off = (id) => {
     if (id !== fileId) return screen.remove(session, id);
     const next = screen.beside(session, id);
-    const drop = () => screen.remove(session, id, next?.id);
-    if (next) turnTo({ path: next.name, id: next.id, drop }, switchTo);
-    else switchTo({ home: true, drop });
+    if (next) turnTo({ path: next.name, id: next.id, closes: id }, switchTo);
+    else switchTo({ home: true, closes: id });
   };
   const browse = () => switchTo({ home: true });
   // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）。
@@ -294,7 +293,6 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
         const back = target.path && filename && { path: filename, id: fileId }; // 打不开退回现在这个文件
         // 真要卸下了才放弃：这一下被新的选择取代、还留在原来的文件时，底要在。可能退回来的，底先放一边。
         if (loses) discard(fileId, { aside: Boolean(back) });
-        target.drop?.();
         go(back ? { ...target, fallback: back } : target);
       });
     },
@@ -319,17 +317,23 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
 
   // 还没回来的不再发一遍：那一句话在回来之前一直在，「重试」点得到。
   const resending = new Set();
-  function resend(row) {
-    const key = row.thread ?? row.delivery;
-    if (resending.has(key)) return;
-    resending.add(key);
-    deliveries.resend(row).catch(() => {}).finally(() => resending.delete(key));
+  function resend(rows) {
+    const keyOf = (row) => row.thread ?? row.delivery;
+    const left = rows.filter((row) => !resending.has(keyOf(row)));
+    const once = (some, sent) => {
+      for (const row of some) resending.add(keyOf(row));
+      sent.catch(() => {}).finally(() => { for (const row of some) resending.delete(keyOf(row)); });
+    };
+    const notes = left.filter((row) => row.thread);
+    // 左上那一行只写几条没送到：为什么没成，在提示条里说。
+    if (notes.length > 0) once(notes, deliveries.resend(notes).then((reasons) => { if (reasons.length > 0) showNotice(`再试一次没成：${reasons.join('')}`); }));
+    for (const row of left) if (!row.thread) once([row], deliveries.resendAsk(row.delivery));
   }
   function takeDeliveries(answer) {
     const rows = answer ? deliveryRows(answer, { sessions: recipients.sessions() }) : [];
     const unsent = unsentLine(rows);
     if (!answer) failed = { text: '送达状态取不到', retry: deliveries.refresh };
-    else failed = unsent && { text: unsent.text, retry: () => { for (const row of unsent.rows) resend(row); } };
+    else failed = unsent && { text: unsent.text, retry: () => resend(unsent.rows) };
     publish();
   }
   window.addEventListener('openartifacts:sync', (event) => {

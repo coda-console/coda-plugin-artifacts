@@ -164,8 +164,11 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       const who = whoOf(ask);
       return inOrder(session, async () => {
         const { views } = await readViews(session);
-        const metas = new Map(await Promise.all((Array.isArray(ask.files) ? ask.files : []).filter((one) => typeof one?.id === 'string').map(async ({ id }) => [id, await readMeta(state, id).catch(() => null)])));
-        const kept = keep(views, who, ask, now(), (id) => metas.get(id));
+        // 没登记过、登记坏了的跳过；一时读不出的让这一报不成：当成没有就悄悄漏了刚打开的那一份，页面还以为记下了。
+        const kept = await keep(views, who, ask, now(), (id) => readMeta(state, id).catch((error) => {
+          if (error.code !== 'not_found') throw error;
+          return null;
+        }));
         if (kept.taken) return { taken: true };
         if (kept.view) await saveScreens(session, kept);
         return { page: kept.view?.page ?? views.find((one) => one.by === who.by).page };
@@ -192,8 +195,9 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
           const { mtimeMs: mtime, size } = await stat(join(meta.checkout, meta.path));
           const [{ title }] = await home.named(meta.checkout, [{ path: meta.path, mtime, size }]);
           return { id: one, path: nameOf(meta), title };
-        } catch {
-          return null; // 不在了、读不出：页面照名字列
+        } catch (error) {
+          // 不在了的不说，页面照名字列；一时读不出的只说编号：不说的，页面当它现在开不到。
+          return ['not_found', 'outside_workspace', 'ENOENT', 'ENOTDIR'].includes(error.code) ? null : { id: one };
         }
       }));
       const recent = await recentFiles(state, checkout, { except: [id, ...ids] });

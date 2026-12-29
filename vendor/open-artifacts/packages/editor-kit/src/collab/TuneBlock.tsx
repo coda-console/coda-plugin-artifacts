@@ -80,7 +80,7 @@ function Stale({ stale: { redo, started }, readOnly, onRedo }: { stale: NonNulla
         <span className="cds-tune-told">{handedWords(started)}</span>
       ) : (
         <>
-          {redo === 'failed' ? <span className="cds-tune-problem">没送到，再点一次</span> : null}
+          {redo === 'failed' || redo === 'unheard' ? <span className="cds-tune-problem">{redo === 'failed' ? '没送到，再点一次' : '没听到回音，可以再点一次'}</span> : null}
           {readOnly ? null : <Button className="cds-tune-button" busy={redo === 'sending'} disabled={redo === 'sending'} onClick={onRedo}>请助手照现在的重做</Button>}
         </>
       )}
@@ -168,7 +168,7 @@ function Empty({ wish, readOnly, text, failed, onWishText, onWish, onResend, onT
         {failed ? <span className="cds-tune-problem">没发出去，再试一次</span> : wish?.state === 'sent' ? handedWords(wish.started === true) : wish?.state === 'sending' ? '正在发…' : null}
         {!failed && wish?.state === 'unsent' && wish.thread ? (
           <>
-            <span className="cds-tune-problem">写下了，还没送到</span>
+            <span className="cds-tune-problem">{wish.why ?? '写下了，还没送到'}</span>
             <button type="button" className="cds-tune-link" onClick={() => onResend(wish.thread!)}>再发一次</button>
           </>
         ) : null}

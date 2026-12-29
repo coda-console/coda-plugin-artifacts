@@ -64,6 +64,8 @@ export function model(how, { hasOpening = true } = {}) {
           if (page.current === file) front(next);
           else save();
         },
+        /** 去掉眼前这份，换过去没成又退回来：还是它。 */
+        stuck: () => front(page.current),
         look(place) {
           const one = page.files.find((each) => each.file === page.current);
           if (one) one.place = place;
@@ -142,7 +144,7 @@ export async function walk(worlds, seed, { devices, hasOpening = true, steps = 6
         return after;
       };
       if (act === 'chat') await open(file);
-      else if (act === 'in') await p.front(file);
+      else if (act === 'in') await p.front(file, { blind: luck < 0.5 }); // 一半是刚打开时登记一时读不出
       else if (act === 'home') await p.front(null);
       else if (act === 'look') await p.look(step);
       else if (act === 'pick') {
@@ -151,7 +153,8 @@ export async function walk(worlds, seed, { devices, hasOpening = true, steps = 6
         kept('点了一份，别的不见了');
       } else if (act === 'off') {
         if (!chosen) continue;
-        await p.off(chosen);
+        if (was !== null && before.length > 1 && luck < 0.45) await p.stuck(); // 去掉眼前这份，换过去没成又退回来
+        else await p.off(chosen);
       } else if (act === 'drop' || act === 'restart') {
         if (act === 'restart') d.slots.clear();
         await drop(load);

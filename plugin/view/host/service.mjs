@@ -11,6 +11,7 @@ export const SERVICE = 'coda-view://service/';
  * 5xx 而不是模块的回答（正文里没有模块的错误码：桥接层、平台可能拿自己的错误换掉了模块的回答），或模块自己回答 unavailable。
  * 别的失败为假：模块带着别的错误码回答的；4xx 而不是模块的回答（平台拒收，没到模块）。
  * said 为真：是模块自己回答的（带着它的错误码）。
+ * noEcho 为真：模块叫了助手、没听到回音（它可能已经收到了）；undelivered、unrecorded：几组一起交、都没成而原因不一样时，每条各是哪一样。
  */
 export class ServiceError extends Error {
   constructor(code, message, paths) {
@@ -25,7 +26,7 @@ export class ServiceError extends Error {
 export async function failureOf(response) {
   const error = (await response.json().catch(() => null))?.error;
   const unknown = typeof error?.code === 'string' ? error.code === 'unavailable' : response.status >= 500;
-  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件出错了（HTTP ${response.status}）`, error?.paths), { unknown, status: response.status, said: typeof error?.code === 'string' }, error?.unexpected ? { unexpected: true } : {});
+  return Object.assign(new ServiceError(error?.code ?? 'unavailable', error?.message ?? `插件出错了（HTTP ${response.status}）`, error?.paths), { unknown, status: response.status, said: typeof error?.code === 'string' }, error?.unexpected ? { unexpected: true } : {}, error?.noEcho === true ? { noEcho: true } : {}, error?.undelivered ? { undelivered: error.undelivered } : {}, error?.unrecorded ? { unrecorded: error.unrecorded } : {});
 }
 
 /** 给人看的那句：没听到准话时是 `words`；模块自己说了什么（包括 internal：「已送达，但没能记下」），照它的原话。 */

@@ -13,9 +13,9 @@ import { turnTo } from './turn-to.mjs';
 const SLOW_MS = 3000;
 // 点了一个文件过这么久还没开，才写「正在打开」：平时一下就开了，不闪一句话。
 const OPENING_MS = 300;
-// 上次的文件打开失败时，这些错误不清掉「上次打开」，下次照样先试它：模块、会话工作目录一时不可用。
+// 上次的文件打开失败时，这些错误不清掉「上次打开」，下次照样先试它：模块、会话工作目录一时不可用，文件一时读不出（没归到哪一种的错误也算）。
 // 在会话原来的目录里的也留着：换回去就又打得开，不要了人自己去掉。
-export const keepsListed = (code) => ['unavailable', 'no_workspace', 'elsewhere'].includes(code);
+export const keepsListed = (code) => ['unavailable', 'no_workspace', 'elsewhere', 'internal'].includes(code);
 
 /** 输入框里的文字 → 交给 /open 的路径：去掉两端空白和成对的引号；file:// 地址取出路径。 */
 export function pathOfInput(text) {
@@ -200,7 +200,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
 
 /**
  * 一页里一次只挂一个。桥只在创建时给初值，之后以 context 事件为准；页面自己换（回首页、换到另一个文件）经 start 拿到的 `go(target)`：
- * target 是 { home: true } 或 { path, id? }（知道是哪一份的带编号）。每次挂载独占一个 signal，换之前先中止上一个。
+ * target 是 { home: true } 或 { path, id? }（知道是哪一份的带编号），可以带 `closes`：换过去是为了从名单里去掉哪一份（screen.mjs 的 front）。每次挂载独占一个 signal，换之前先中止上一个。
  * setLeave 之后收到 context 也先交给离开检查；只有最后一个目标能经 go 生效。
  * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件；人又点了一次的除外：`opening` 是宿主给的编号，每点开一次换一个，
  * 别的原因重发时不变（正等着人答要不要离开的那一次也是，接着等）。画面上正是这一份（开着、正在开）就不动，不然当成新的一次。没有这个编号的旧宿主分不出是不是人点的，只在上次没打开成时再试。
@@ -221,7 +221,7 @@ export function bindContexts(coda, start) {
   let failed = false; // 宿主要开的那一份没打开成
   let jump; // 画面上这一页跳到第几行
   let due; // 它还没挂好时又点的那一行
-  let heard; // 又点了一次、画面没动时说一声
+  let heard; // 又点了一次、画面没动时说一声；还没人登记是 null：正问着自己是谁，这一次开哪一份没定
   const mount = (target = null) => {
     const { session, path, line, opening } = active;
     const mine = ++generation;
@@ -267,7 +267,7 @@ export function bindContexts(coda, start) {
       due = undefined;
     };
     start({ session, path: target ? target.path : path, id: target?.id, line: target ? undefined : line, home: Boolean(target?.home), switched: Boolean(target?.path),
-      fallback: target?.fallback, via: target?.via, go, at, instead, onJump, onAsked, opening, asked: path, generation: mine, signal: controller.signal, current: () => generation === mine,
+      fallback: target?.fallback, via: target?.via, closes: target?.closes, go, at, instead, onJump, onAsked, opening, asked: path, generation: mine, signal: controller.signal, current: () => generation === mine,
       setLeave: (run) => { if (generation === mine) leave = run; } });
   };
   const bind = ({ session, args, opening }) => {
@@ -286,8 +286,9 @@ export function bindContexts(coda, start) {
       }
       active.opening = opening;
       if (active.path !== path) Object.assign(active, { path, real: showing });
-      const here = showing !== null && (onScreen() || showing === active.real);
-      if (here && clicked) heard?.({ opening, asked: path });
+      // 还没定就又点了：画面上什么都没有，问回来的多半是上次停着的那一份。当成新的一次，重新挂。
+      const here = heard !== null && showing !== null && (onScreen() || showing === active.real);
+      if (here && clicked) heard({ opening, asked: path });
       if (here && clicked && line) {
         if (jump) jump(line);
         else due = line;

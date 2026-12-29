@@ -2,9 +2,9 @@
 /**
  * Where this pane left the board: the board point in the middle of the
  * surface, the zoom, and the old version looked at. The host keeps it, so the
- * page comes back there after it was thrown away and opened again; it goes
- * before the camera this tab remembers, which every pane of the same page
- * shares. A view that is still the one the board opened with is not a place:
+ * page comes back there after it was thrown away and opened again. The camera
+ * this tab remembers is for hosts that keep no place: it would bring back a
+ * view the host has let go of. A view that is still the one the board opened with is not a place:
  * such a board opens as it always does.
  */
 
@@ -14,7 +14,9 @@ import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { lookingBack } from '../state/looking-back.ts';
 import { shownVersion, useShownBoard } from '../state/shown-board.ts';
-import { openedKey } from './opening-view.ts';
+import { openedAtElement } from './deep-links.ts';
+import { openedKey, startOpeningView } from './opening-view.ts';
+import { maybeSession } from './session.ts';
 import { boardScope } from './storage-scope.ts';
 import { boardVersions } from './version-history.ts';
 import { setCamera } from './viewport.ts';
@@ -64,6 +66,21 @@ export function startPlace({ x, y, zoom }: BoardPlace): () => void {
   };
   put();
   return stop;
+}
+
+/**
+ * Shows the view the board opens with. A host that keeps where this pane left it is the only one asked: there, or as
+ * every board opens when it says nothing. With any other host, and on a page opened at an element, `ownView` (the
+ * camera this tab remembers is back, or that element) stands. Answers how to stop, and the old version that was
+ * looked at.
+ */
+export function startFirstView(key: string, ownView: boolean): { stop: () => void; old?: number } {
+  const focus = openedAtElement() === undefined ? maybeSession()?.focus : undefined;
+  const stayed = focus?.stayed?.();
+  const place = placeIn(stayed);
+  const old = stayed?.['old'];
+  const stop = place ? startPlace(place) : focus?.stayed || !ownView ? startOpeningView(key) : (): void => {};
+  return { stop, ...(typeof old === 'number' ? { old } : {}) };
 }
 
 /** Looks at version `n` again; one that is gone or cannot be read leaves the board as it is now. */

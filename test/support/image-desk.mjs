@@ -100,19 +100,21 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
   const watchers = new Set();
   const camera = { get: () => ({ x: 0, y: 0, zoom, fitted: true }), subscribe: (one) => { watchers.add(one); return () => watchers.delete(one); } };
   const said = [];
-  let stage;
+  let stage, firsts = 0;
   const pieces = createPieces({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });
   const desk = deskOf({ layers, sight: createSight(layers.code, pieces), camera, touch: false, say: (text) => said.push(text), changed() {} });
   let canvas = fakeCanvas(w * zoom, h * zoom);
   stage = createStageFor();
   function createStageFor() {
-    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, camera, most: 80 });
+    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, camera, most: 80, first: () => { firsts += 1; } });
   }
   const show = () => stage.show(desk.docs(), desk.trial()?.held ?? false);
   desk.onChange(show);
   show();
   return {
     desk, stage, pieces, said,
+    /** 说过几回「头一回画出来了」。 */
+    firsts: () => firsts,
     async settled() {
       await until(() => stage.settled(), '画面一直没画完');
     },

@@ -73,6 +73,8 @@ export interface Stage {
   resize(): void;
   /** 眼前的都是最细的、整的了。 */
   settled(): boolean;
+  /** 这张图画出来过：眼前每一格都有东西可画，粗一点的也算。换了一张重新算。 */
+  painted(): boolean;
   /** 眼前没有等着重算、等着原图的格子：交来的样子已经在屏幕上了。 */
   shown(): boolean;
   /** 照这一档合成出来的一块（左上、宽高都照那一档数）：测试拿去和别处算的逐点比。像素没到齐是 `null`。 */
@@ -90,9 +92,11 @@ export interface StageHost {
   camera: Camera;
   /** 最多留几格。 */
   most: number;
+  /** 头一回画出来了（{@link Stage.painted}）。 */
+  first(): void;
 }
 
-export function createStage({ canvas, paper, code: { doc, core }, pieces, camera, most }: StageHost): Stage {
+export function createStage({ canvas, paper, code: { doc, core }, pieces, camera, most, first }: StageHost): Stage {
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
   let held = false;
@@ -106,6 +110,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   let clock = 0;
   let drawn = 0;
   let stopped = false;
+  let painted = false;
   /** 隔点算一格要多久，边算边量：手按着时照它定隔几点。 */
   let cost = 4;
 
@@ -241,6 +246,9 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     canvas.dataset.imageDrawn = String(drawn);
   }
 
+  /** 眼前每一格都有自己的，或粗一档的。 */
+  const full = (n: number): boolean => around(n).every(([x, y]) => LEVELS.some((up) => up >= n && levels.get(up)?.get(`${Math.floor((x * n) / up)},${Math.floor((y * n) / up)}`)?.image));
+
   /* ---- 一帧 ---- */
 
   function ask(n: number): void {
@@ -291,6 +299,10 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     present(n);
     trim(n);
     if (done < list.length) soon();
+    if (!painted && full(n)) {
+      painted = true;
+      first();
+    }
   }
   const soon = (): void => {
     if (frame === 0 && !stopped) frame = requestAnimationFrame(tick);
@@ -334,6 +346,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
       const size = next.get('canvas') as PictureCanvas;
       if (picture?.src !== size.src) {
         picture = size;
+        painted = false;
         levels.clear();
         scenes.clear();
         parts.clear();
@@ -360,6 +373,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
       // 这一档的原图还在路上：屏幕上是别的档、从前的样子。
       return !around(n).some(([x, y]) => cellAt(n, x, y).stale && pieces.coming(n, tileOf(x, y)));
     },
+    painted: () => painted,
     settled: () => frame === 0 && docs !== null && picture !== null && todo(levelNow()).length === 0 && pieces.settled(),
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;
