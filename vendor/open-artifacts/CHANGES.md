@@ -8,6 +8,15 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：回答晚到的两处，等着它的都跟着换
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/panels.ts`、`tune.ts`、`main.ts` | 面板动的是哪几层是问来的：问到了叫一声，选中条上的「调整」、右上那一排都再看一遍，不等下一次重画 |
+| `whiteboard-editor/src/chrome/file-list.tsx` | 换了词、新的还没搜到：摆着的几行先不接手，点、按 ↓ 都落不到上面，按回车照样等新的头一个 |
+
 ## 2026-12-30：送到了没记上的、收回的时候又有人说话的，都不当没有
 
 交给助手，信送到了、送达状态没存下，「请助手做」却把那条批注收回去，再点一次就重发一封。撤回时等着模块回答，别处正好在那条上补了一句，整条删掉，那句也没了。
