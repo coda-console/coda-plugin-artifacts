@@ -223,7 +223,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const [mx, my] = camera.middle();
       camera.pan({ x, y }, mx - (((l + r) / 2) * zoom + x), my - (((t + b) / 2) * zoom + y));
     },
-    redraw: () => later(false),
+    redraw: later,
     leave: () => void versions?.leave(),
   });
   if (caps.focus) focus = connectFocus({

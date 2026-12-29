@@ -196,7 +196,7 @@ test('底图没换过的，照常放进来', async (t) => {
 
 /* ---- 面板 ---- */
 
-test('面板照最近一次采纳算：先问的后答、后问的先答都一样；没打开过的面板也跟着换', async (t) => {
+test('面板照最近一次采纳算：先问的后答、后问的先答都一样；没打开过的面板也跟着换，问到了叫一声', async (t) => {
   const { createPanels } = await editorSource()('image-editor/src/panels');
   for (const order of [['一', '二'], ['二', '一']]) {
     const made = (name, version) => ({ operation: name, version, inputs: {} });
@@ -204,7 +204,8 @@ test('面板照最近一次采纳算：先问的后答、后问的先答都一�
     const answers = new Map();
     const host = { list: () => [proposal], onChange(run) { changed = run; return () => {}; }, statesOf: (name) => new Promise((done) => answers.set(name, () => done({ before: {}, after: { [`layers/第${name}层`]: TEXT } }))) };
     const docs = new Map();
-    const panels = createPanels(host, { layers: { docs: () => docs, code: { doc: {} }, ready: () => false, onChange: () => () => {} } }, () => {});
+    const heard = []; // 每叫一声时说的是哪几层
+    const panels = createPanels(host, { layers: { docs: () => docs, code: { doc: {} }, ready: () => false, onChange: () => () => {} } }, () => {}, () => heard.push(panels.about('panel').join()));
     t.after(() => panels.stop());
     proposal = { ...proposal, adopted: [...proposal.adopted, made('二', 2)] };
     changed();
@@ -213,14 +214,14 @@ test('面板照最近一次采纳算：先问的后答、后问的先答都一�
       await turns();
       if (name === '一' && order[0] === '一') assert.deepEqual(panels.about('panel'), [], '前一次的回答不算');
     }
-    assert.deepEqual(panels.about('panel'), ['第二层'], order.join());
+    assert.deepEqual([panels.about('panel'), heard], [['第二层'], ['第二层']], order.join());
     // 已经记着第二次的，又采纳了第三次。
     proposal = { ...proposal, adopted: [...proposal.adopted, made('三', 3)] };
     changed();
     assert.deepEqual(panels.about('panel'), [], '还没问到就是不知道，不照旧的说');
     answers.get('三')();
     await turns();
-    assert.deepEqual(panels.about('panel'), ['第三层']);
+    assert.deepEqual([panels.about('panel'), heard], [['第三层'], ['第二层', '第三层']]);
   }
 });
 

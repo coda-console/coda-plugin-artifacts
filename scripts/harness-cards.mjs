@@ -1198,6 +1198,29 @@ async function run() {
       assert.equal(new Set(Object.values(iconOf)).size, 4, `四种格式的图标该各不一样：${q(iconOf)}`);
       await shot('放文件-层');
 
+      // 换了词、新的还没到：摆着的还是上一回搜到的，按 ↓ 再回车、点它，都放不下它；到了放新搜到的头一个。
+      await ui.click(`${layer} input`);
+      await inner.insert('价格');
+      await until('只剩价格页', async () => (await rows()).map((row) => row.path).join() === made.html);
+      const old = await ev(`(() => { const { x, y, width, height } = document.querySelector(${q(`${layer} .cc-recent[data-path]`)}).getBoundingClientRect(); return { x: x + width / 2, y: y + height / 2 }; })()`);
+      const late = net.hold(/^files$/);
+      await ev(`document.querySelector(${q(`${layer} input`)}).select()`);
+      await inner.insert('发布');
+      await until('新的那次问出去了', () => late.taken);
+      for (const [name, code] of [['ArrowDown', 40], ['Enter', 13]]) for (const type of ['rawKeyDown', 'keyUp']) await tab.call('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code });
+      await click(old);
+      await settled();
+      assert.deepEqual([await links(), await ui.has(layer)], [[], true], '上一回搜到的放下去了');
+      late.release();
+      const [first] = await until('到了放新搜到的头一个', async () => { const all = await links(); return all.length > 0 && all; });
+      assert.equal(first.href, `../${made.board}`);
+      await until('放下以后那一层收了', async () => !(await ui.has(layer)));
+      await ui.noLayer();
+      await ui.bar('undo');
+      await until('撤掉它', async () => (await links()).length === 0);
+      await ui.noLayer();
+      await openFiles();
+
       // 搜名字找到照片，放下是看得见画面的大卡。
       await ui.click(`${layer} input`);
       await inner.insert('风景');

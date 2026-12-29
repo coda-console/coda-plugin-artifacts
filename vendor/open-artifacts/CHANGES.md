@@ -21,6 +21,15 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/main.ts` | 听宿主的 `openartifacts:away`，藏着没有看 `<html data-ca-away>` |
 | `image-editor/src/focus.ts` | 藏着时圈收掉，露回来重新画满一会儿才算人看过 |
 
+## 2026-12-30：回答晚到的两处，等着它的都跟着换
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/panels.ts`、`tune.ts`、`main.ts` | 面板动的是哪几层是问来的：问到了叫一声，选中条上的「调整」、右上那一排都再看一遍，不等下一次重画 |
+| `whiteboard-editor/src/chrome/file-list.tsx` | 换了词、新的还没搜到：摆着的几行先不接手，点、按 ↓ 都落不到上面，按回车照样等新的头一个 |
+
 ## 2026-12-30：送到了没记上的、收回的时候又有人说话的，都不当没有
 
 交给助手，信送到了、送达状态没存下，「请助手做」却把那条批注收回去，再点一次就重发一封。撤回时等着模块回答，别处正好在那条上补了一句，整条删掉，那句也没了。

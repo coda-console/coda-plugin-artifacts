@@ -20,9 +20,10 @@ const PROMPTS = {
   not_found: '插件里找不到这个文件',
   missing_document: '改的元素已被别处删掉',
   unavailable: '连不上插件',
+  read_only: '没写进文件',
 };
-// 这些问题在时，改动只在模块内存里，没进文件。
-const UNSAVED = new Set(['write_failed', 'bad_file', 'missing', 'outside_workspace', 'too_many_elements', 'unwritable']);
+// 这些问题在时，改动只在模块里，没进文件。
+const UNSAVED = new Set(['write_failed', 'bad_file', 'missing', 'outside_workspace', 'too_many_elements', 'unwritable', 'read_only']);
 // 原因里已经说了同样的话就不说两遍；unwritable 的原因是一句完整的话。
 const promptOf = (code, message) => (message && (code === 'unwritable' || message.startsWith(PROMPTS[code])) ? message : `${PROMPTS[code] ?? code}${message ? `：${message}` : ''}`);
 
@@ -41,7 +42,7 @@ const promptOf = (code, message) => (message && (code === 'unwritable' || messag
  * - 有改动没存上，不再重试：改的文档已被别处删掉（write-failed 带 dropped），编辑器丢掉了这处改动；保留到离开这一页。
  * - 刚写的还没存上：文字（capabilities/text.mjs，搁置的那一条带 again）没被收下，如超过大小上限。只有一份文档，不说几处；人接着改、
  *   别处把它删短了都会再交，所以不说不再重试。写在第一段，不和「已保存」同时出现。
- * - 已保存：都写回了；没写进文件等：模块报的问题（status）还在。
+ * - 已保存：都写回了；没写进文件等：模块报的问题（status）还在。只能看（read_only）的，收下的都写进去过就不算问题，由编辑器说。
  * - 改动没被收下：编辑器报的搁置列表不空就提示，几处、原因以编辑器为准；原因优先用模块拒收那批时说的（write-failed 带 parked），
  *   编辑器自己挡下的（refused，如超长）用编辑器的说法。
  * 序号：快照、事件、写回执都带 seq，这里判断「谁新谁旧」。收到的都是现在这个纪元的（link.mjs 筛过）。快照可能比已知的旧（对账、事件流续不上后的重取，回答晚到，
@@ -71,8 +72,10 @@ export function saveState() {
   const reasons = new Map(); // 路径 → 模块拒收时说的原因，只用来写提示；有没有、几处看 parked
   let connected = true;
   const learn = (event) => {
-    if (inTime(event)) problem = event.problem?.code === 'read_only' ? null : event.problem; // 只能看不是没存上，由编辑器说
+    if (inTime(event)) problem = event.problem;
   };
+  /** 只能看（read_only）本身不是没存上，由编辑器说；收下的改动还有没写进文件的才算。 */
+  const trouble = () => (problem?.code === 'read_only' && changed <= saved ? null : problem);
   const take = (event) => {
     switch (event.type) {
       case 'snapshot':
@@ -131,6 +134,7 @@ export function saveState() {
   };
   const again = () => parked.some((one) => one.again);
   const text = () => {
+    const problem = trouble();
     const parts = [];
     const retrying = (checking && `正在核对：还不知道改动送到没有（${promptOf(checking.code, checking.message)}）`)
       || (refused && `还没存上，正在重试（${promptOf(refused.code, refused.message)}）`);
@@ -150,11 +154,11 @@ export function saveState() {
     return parts.join(' · ');
   };
   const unsaved = () => {
-    const stuck = problem && UNSAVED.has(problem.code);
+    const stuck = UNSAVED.has(trouble()?.code);
     const settling = !gone && Boolean(checking || refused || writing > 0 || unsent || (!stuck && changed > saved));
     const lost = (gone ? waiting : parked.length) + (dropped ? 1 : 0);
-    const held = Boolean(stuck && changed > saved);
+    const held = stuck && changed > saved;
     return settling || lost > 0 || held ? { settling, lost, held, ...(again() && !gone ? { again: true } : {}) } : null;
   };
-  return { take, text, unsaved, problem: () => problem };
+  return { take, text, unsaved, problem: trouble };
 }

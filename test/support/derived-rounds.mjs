@@ -10,8 +10,7 @@
 // 8. 说了关掉以后，工作目录、版本记录、欠账的标记都不再动。
 // 9. 没写进文件就被外面换掉的那几版，记录里跟着说一声。
 // 10. 成品换上去的那一刻：写的那一版不比盘上的旧；被换下的那份要么是我们自己写的，要么已经留了底。测试放图、删图也排「改名前那一眼」的队（turns.mjs），所以这条没有例外。
-// 11. 开着的一页照事件流说的「已保存」，和快照的 saved 是同一件事：没都写进文件，页面不许说，每一步都看；写回做完了，页面不许还在等，刚写回过的那一步和停手以后看。
-//     例外只有一处：只能看了一阵，图层又读得出来了，画面换回记录里最后那一版（推的是 external 的 change，栏上不算待存），那一版还没写进文件。碰到就记一笔。
+// 11. 开着的一页照事件流说的「已保存」，和快照的 saved 是同一件事：没都写进文件，页面不许说，只能看的时候也一样，每一步都看；写回做完了，页面不许还在等，刚写回过的那一步和停手以后看。
 // 一半种子当磁盘能写时复制，一半当不能（原图先欠着，第一次改之前才留），和跑在什么磁盘上无关。
 // 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由笨办法另算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
@@ -282,14 +281,9 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     const first = await buffer.snapshot(id);
     const state = saveState();
     state.take({ type: 'snapshot', ...first });
-    let outside = false; // 最后一次动静是 external 的
     return { buffer, heard() {
-      for (const event of sent.splice(0)) {
-        if (event.seq <= first.seq) continue;
-        if (['change', 'saved'].includes(event.type)) outside = event.actor === 'external';
-        state.take(event);
-      }
-      return { text: state.text(), outside };
+      for (const event of sent.splice(0)) if (event.seq > first.seq) state.take(event);
+      return state.text();
     } };
   };
   const told = async (landed) => {
@@ -299,9 +293,9 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     const { saved, problem } = await env.buffer.snapshot(id);
     const after = tab.heard();
     if (problem !== null && problem.code !== 'read_only') return;
-    if (!saved && before.outside && before.text === '已保存') return meet('图层又读得出来了，补写那一会儿栏上已经说了');
-    assert.ok(saved || before.text !== '已保存', '还没都写进文件，页面却说已保存');
-    assert.ok(!landed || !saved || after.text === '已保存', `都写进文件了，页面还说「${after.text}」`);
+    if (problem !== null && !saved) meet('只能看，还有没写进文件的');
+    assert.ok(saved || before !== '已保存', '还没都写进文件，页面却说已保存');
+    assert.ok(!landed || !saved || after === '已保存', `都写进文件了，页面还说「${after}」`);
   };
   // 第 5 条。
   const refuses = async () => {

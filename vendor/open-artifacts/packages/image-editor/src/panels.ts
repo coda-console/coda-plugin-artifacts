@@ -48,7 +48,8 @@ class OpenPanel extends ProposalPanel<PictureAdoption> {
 
 const idOf = (path: string): string => path.slice('layers/'.length);
 
-export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () => void): PicturePanels {
+/** `learned`：{@link PicturePanels.about} 的回答是问来的，问到了叫一声：选着那一层的几处要再看一遍。 */
+export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () => void, learned: () => void): PicturePanels {
   const { layers } = desk;
   const { doc } = layers.code;
   const listed = (id: string): Proposal | undefined => host.list().find((one) => one.id === id);
@@ -98,6 +99,7 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
     if (!states || !now || now.adopted.at(-1)?.operation !== last.operation || latest(now)) return; // 问着的时候又采纳了：那一次另问着，这一份不要
     learnt.set(id, ownChange(last, states.before, states.after));
     if (open?.proposal.id === id) open.sit();
+    learned();
   }
 
   let open: OpenPanel | null = null;

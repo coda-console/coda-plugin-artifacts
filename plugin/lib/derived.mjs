@@ -176,6 +176,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         return this.takeArrivals();
       }
       const v = history.prints.get(hash) ?? held.v;
+      this.onDisk = { hash, v };
       let latest;
       let base;
       try {
@@ -184,7 +185,6 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       } catch (error) {
         return this.lookOnly({ hash, documents: flat }, this.unreadable(reasonOf(error, '图层读不出来')));
       }
-      this.onDisk = { hash, v };
       this.synced = this.onDisk;
       this.diskHash = hash;
       this.readOnly = null;
@@ -211,7 +211,12 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       return { code: 'read_only', message: `${this.format.labels.file}的图层读不出来，先只能看、不能改：${reason}` };
     }
 
-    // 显示磁盘上的平图，保留记录里的图层。
+    /** 收下的改动有没有还没写进文件的。能改的时候比内容，改了又改回去的不算；只能看的时候内存是文件里的样子，比不出来，照版本号。 */
+    behind() {
+      return this.readOnly ? this.version > this.onDisk.v : this.dirty.size > 0;
+    }
+
+    // 显示磁盘上的平图，保留记录里的图层。收下的还有没写进文件的，不说「写回了」：等着的页由只能看的原因答，图层又读得出来了接着补写。
     lookOnly({ hash, documents }, problem) {
       this.readOnly = problem;
       this.newBase();
@@ -220,7 +225,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.show(documents);
       this.base = new Map(documents);
       this.dirty = new Set();
-      if (this.unsaid) this.emit({ type: 'saved', hash });
+      if (this.unsaid && !this.behind()) this.emit({ type: 'saved', hash });
       this.setProblem(this.logProblem());
     }
 
@@ -395,7 +400,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     snapshot() {
-      const snapshot = super.snapshot();
+      const snapshot = { ...super.snapshot(), saved: !this.behind() };
       return this.note && !this.edited && !this.readOnly ? { ...snapshot, note: this.note } : snapshot;
     }
 

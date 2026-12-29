@@ -82,6 +82,8 @@ export function FileList({ touch, onPick }: { touch: boolean; onPick(file: FileR
   // 头一个回答到以前照旧摆最近的几个，不闪一下空白。
   const searching = asked !== '' && found !== undefined;
   const rows = searching ? found.files ?? [] : recent;
+  /** 摆着的不是现在这个词搜到的：先不接手，点、↓ 都落不到上面，按回车照样等新的。 */
+  const behind = asked !== '' && found?.query !== asked;
   const field = { value: query, onKeyDown, role: 'searchbox', placeholder: '搜名字', 'aria-label': '搜名字', autoComplete: 'off', maxLength: 200 } as const;
 
   return (
@@ -95,7 +97,7 @@ export function FileList({ touch, onPick }: { touch: boolean; onPick(file: FileR
           <input {...field} className="min-w-0 flex-1 bg-transparent text-[14px] text-chrome-fg outline-none placeholder:text-chrome-muted" onChange={(event) => change(event.target.value)} />
         </label>
       )}
-      <div ref={list} style={{ display: 'flex', flexDirection: 'column', gap: 2, height: 'calc(var(--cc-h) * 6 + 36px)', overflowY: 'auto', overscrollBehavior: 'contain' }}>
+      <div ref={list} inert={behind} style={{ display: 'flex', flexDirection: 'column', gap: 2, height: 'calc(var(--cc-h) * 6 + 36px)', overflowY: 'auto', overscrollBehavior: 'contain' }}>
         {searching ? null : <h5 className="cc-section" style={{ borderTop: 0, flex: 'none' }}>最近的文件</h5>}
         {!searching && recent.length === 0 ? <div style={note}>打开过的文件会列在这里，也可以搜名字</div> : null}
         {searching && found.files === null ? (
