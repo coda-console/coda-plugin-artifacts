@@ -4,7 +4,7 @@
 // - 编号：`<线程编号>#<轮次>`，轮次从 1 起。同一线程被人追问后再次交给 agent 是新的一轮。
 // - 一封信：一次交出的若干条目，信有自己的编号（`l-` 加 12 位十六进制）。现在一封信只有一条，拼装的函数按 N 条写。
 // - 账（存在 comments.json 的 rounds）只记「交出」和「结束」这两类事实：每轮的基准版本、送达过的每一封信（编号、交给谁、谁交的、什么时候）、
-//   结束的标记（已处理 / 没做成、时间、原因、是不是模块替 agent 补记的）。
+//   结束的标记（已处理 / 没做成、时间、原因、是不是模块替 agent 补记的），另有收信的会话头一次读到它的时刻（read，markRead）：它不改状态。
 // - 「有没有开始」「最后一笔写入的版本」不另存：agent 带编号的写入落成版本时，操作记录和版本记录里已经带了条目编号（buffer.mjs 的 itemVersions 从中读出），
 //   所以开始时间是第一个归属到它的版本的时间，版本点是最后一个归属到它的版本的版本号，空写入（不产生版本）不算。账和写入不会各说各话。
 // - 状态：delivered（已交出）→ processing（处理中：有版本归属到它）→ done（已处理）或 failed（没做成）。
@@ -23,7 +23,7 @@ export const itemId = (thread, round) => `${thread}#${round}`;
 export const isEnded = (round) => (round.end !== undefined ? round.end !== null : round.state === STATES.done || round.state === STATES.failed || round.state === STATES.withdrawn);
 export const isWithdrawn = (round) => round.state === STATES.withdrawn;
 
-/** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at }], end: null | { state, at, reason, inferred } }。 */
+/** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at, how? }], end: null | { state, at, reason, inferred }, read? }。 */
 export function newRound({ round, base, letter, location }) {
   return { round, base, letters: [letter], end: null, ...(location === undefined ? {} : { location }) };
 }
@@ -31,7 +31,7 @@ export function newRound({ round, base, letter, location }) {
 /**
  * 一轮带上版本记录里的事实之后的完整记录（给 `/items` 和各判定用）。`fact`：{ startedAt, lastVersion, before }，没有归属到它的版本为 undefined。
  * `withBefore`：记录里带 before（开始之前的版本）。只有 `GET /items`（listItems）要，别的用到条目记录的地方（撤回的回答、交出、队列、判定）都不带，回答和以前逐字节相同。
- * letter、from、to、sentAt 是最近送达的一封信；letters 是送达过的每一封。
+ * letter、from、to、sentAt、how 是最近送达的一封信；letters 是送达过的每一封。how：'start' 当场叫的，'tell' 留的话、它下一轮读到，旧账没记是 null。
  */
 export function materialize(thread, stored, fact, { withBefore = false } = {}) {
   const last = stored.letters.at(-1);
@@ -48,6 +48,8 @@ export function materialize(thread, stored, fact, { withBefore = false } = {}) {
     state,
     inferred: stored.end?.inferred === true,
     sentAt: last.at,
+    how: last.how ?? null,
+    readAt: stored.read ?? null,
     startedAt: fact?.startedAt ?? null,
     endedAt: stored.end?.at ?? null,
     versionPoint: fact?.lastVersion ?? null,
@@ -116,17 +118,19 @@ export function planRound(records = [], floor = 0) {
  * 回答：true（记上了）、false（落账时账上的轮次已经对不上，比如线程被删又重建，不记）、WITHDRAWN（信里写的那一轮已被撤回，不记）。`list`：这个线程在账上的数组（会被改）。
  */
 export const WITHDRAWN = 'withdrawn';
-export function bookLetter(list, planned, { letter, from, to, at, base, floor = 0, location }) {
+export function bookLetter(list, planned, { letter, from, to, at, how, base, floor = 0, location }) {
+  const sent = { letter, from, to, at, ...(how === undefined ? {} : { how }) };
   const existing = list.find((one) => one.round === planned.round);
   if (existing) {
     // 信里写的那一轮在投递期间被人撤回了：撤回算数，这封信不记（线程已经回到待交队列，要交就重新交出，新开一轮）。信已经送到会话，收件人带这个编号写入会被拒绝（attribute）。
     if (existing.end?.state === STATES.withdrawn) return WITHDRAWN;
-    if (!existing.letters.some((one) => one.letter === letter)) existing.letters.push({ letter, from, to, at });
+    // 同一封可能先给一个会话认了，后来又改投给另一个：两个会话各记一行。
+    if (!existing.letters.some((one) => one.letter === letter && one.to === to)) existing.letters.push(sent);
     return true;
   }
   if (planned.round !== Math.max(0, ...list.map((one) => one.round), floor) + 1) return false;
   for (const open of list.filter((one) => !isEnded(one))) endRound(open, STATES.done, { at, reason: null, inferred: true });
-  list.push(newRound({ round: planned.round, base, location, letter: { letter, from, to, at } }));
+  list.push(newRound({ round: planned.round, base, location, letter: sent }));
   return true;
 }
 
@@ -143,6 +147,13 @@ export function endRound(stored, state, { at, reason = null, inferred = false })
 /** 这一轮收到过信的会话。 */
 export const recipients = (round) => new Set(round.letters.map((one) => one.to));
 
+/** 收过这一轮信的会话读到了它：记下头一次的时刻。别的会话读、已经撤回的不记。 */
+export function markRead(stored, session, at) {
+  if (stored.read !== undefined || stored.end?.state === STATES.withdrawn || !recipients(stored).has(session)) return false;
+  stored.read = at;
+  return true;
+}
+
 /** 带已撤回的条目编号写入时的拒绝：写在错误里，助手读到就知道该做什么（信收不回，这是它得知撤回的唯一时机）。 */
 export const withdrawnError = (item) => new BufferError('withdrawn', `条目 ${item} 已被人撤回，这一条不要处理，这批什么都没写。信里要是还有别的条目，继续处理下一条；之后收到这个线程的新信，按新信里的条目编号。`);
 /** 带已撤回的条目编号回报结果时，回复照记、结果不记，说明里写明该怎么做。 */
@@ -157,6 +168,8 @@ export function mayDo(_action, _who, _target) {
   return true;
 }
 
+/** 这一句现在的字是什么时候写下的：改过的照改的那一刻。没回音的那封后来认了收到，带的是改之前的字，现在的字不算交过。 */
+export const saidAt = (said) => said.editedAt ?? said.at;
 /**
  * 人写的一句到过助手手里没有：写下以后送达过一封信（撤回的那一轮，信还在会话里，也算），或助手在它后面说过话。到过的不能再改。
  * `records`：这个线程账上存的各轮，没有给空数组。`at`：这一句在 `thread.messages` 里的下标。`earlier`：账的 reached 里记着的那几句（reachedBefore）。
@@ -168,7 +181,7 @@ export function reachedAgent(thread, records, at, earlier) {
   if (thread.messages.slice(at + 1).some((one) => one.author.kind === 'agent')) return true;
   if (earlier?.includes(said.id)) return true;
   if (records.length === 0) return earlier === undefined && thread.agent?.status === 'delivered';
-  return records.some((round) => round.letters.some((letter) => letter.at >= said.at));
+  return records.some((round) => round.letters.some((letter) => letter.at >= saidAt(said)));
 }
 
 /**
@@ -176,7 +189,7 @@ export function reachedAgent(thread, records, at, earlier) {
  * 和 reachedAgent 问的不一样：那边问的是助手见没见过（撤回了也见过，不能再改字）。助手在它后面说过话也不算交过：可能是在答上一封信。
  */
 export function handedOver(said, records) {
-  return records.some((round) => round.end?.state !== STATES.withdrawn && round.letters.some((letter) => letter.at >= said.at));
+  return records.some((round) => round.end?.state !== STATES.withdrawn && round.letters.some((letter) => letter.at >= saidAt(said)));
 }
 
 /**
@@ -195,14 +208,14 @@ export function reachedBefore(was, now, records = []) {
  * state：closed（线程已关闭）、delivered / processing（有没结束的一轮）、queued（待交）、draft（草稿：开着、没有没结束的一轮、不在队列里、最后一句是人说的）、
  * idle（同样开着、没有没结束的一轮、不在队列里，但没有要发的：最后一句是助手的，或一句话都没有）；
  * 在队列里同时有没结束的一轮（追问、重发还没交出）时 state 取那一轮的状态，queued 另给 true：两件事都看得到。
- * round：没结束的一轮；last：最近一轮（可以是已处理、没做成、已撤回）。
+ * round：没结束的一轮；last：最近一轮（可以是已处理、没做成、已撤回）。都是 { item, state, readAt?（收信的会话读到了才有） }。
  */
 export function threadStage(thread, records, queued) {
   const open = records.findLast((one) => !isEnded(one)) ?? null;
   const last = records.at(-1) ?? null;
   const waiting = thread.messages.at(-1)?.author.kind === 'person'; // 有话等着发给助手
   const state = thread.status === 'resolved' ? 'closed' : open ? open.state : queued ? 'queued' : waiting ? 'draft' : 'idle';
-  const brief = (one) => (one ? { item: one.item, state: one.state } : null);
+  const brief = (one) => (one ? { item: one.item, state: one.state, ...(one.readAt ? { readAt: one.readAt } : {}) } : null);
   return { state, queued, round: brief(open), last: brief(last) };
 }
 

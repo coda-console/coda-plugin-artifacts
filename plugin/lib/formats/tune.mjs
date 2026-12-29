@@ -172,7 +172,7 @@ export const tuneFormat = Object.freeze({
   // 能把值推到运行中的画面上（lib/tuning.mjs）：propose 的回答带链接，服务多几条 live 路由。
   live: true,
   // 没有 home：先收起来，首页、最近、找回都不列（docs/module-api.md 第 18 节）。留在格式表里：按路径打得开，旧的批注、版本读得到。
-  labels: { file: '参数文件', entity: '参数', persistedPaths: 'keys/<键名>', at: '参数名', atMany: '参数名' },
+  labels: { file: '参数文件', whole: '整份参数', entity: '参数', persistedPaths: 'keys/<键名>', at: '参数名', atMany: '参数名' },
   limits: { entities: TUNE_KEYS, documentBytes: TUNE_BYTES },
   unwritable: `参数文件超过 ${TUNE_BYTES / 1024} KB`,
 

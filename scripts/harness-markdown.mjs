@@ -23,6 +23,8 @@ import { editorSource } from '../test/support/editor.mjs';
 import { HEADING_WAYS, pieced } from '../test/support/heading-ways.mjs';
 import { docChromeChecks, openTunePanel } from './chrome-steps.mjs';
 import { focusTextChecks } from './harness-focus.mjs';
+import { mockStart } from './start-rig.mjs';
+import { startSteps } from './start-steps.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
@@ -77,7 +79,8 @@ const coda = {
   tell: async () => ({ told: true }),
   watch: turns.watch,
 };
-const start = () => plugin.activate(coda, { heartbeatMs: 2000 });
+const starts = mockStart();
+const start = () => plugin.activate(starts.wrap(coda), { heartbeatMs: 2000 });
 await start();
 const restart = async () => {
   await plugin.buffer.close();
@@ -5171,8 +5174,42 @@ checks.push(...focusTextChecks({
   pointed: async (id) => (await (await services.get('files')(new Request(`http://service/files/${id}/focus`), { caller: { local: true }, signal: new AbortController().signal })).json()).point,
 }).map(([id, title, run]) => ({ id, title, run })));
 
+// 按 ↑ 当场开始（start-steps.mjs，三种格式一套）。
+const STARTED = ['发布前先跑一遍清单，每一项都要有人签字。', '第二段先放着，等数字出来。'];
+const startPost = async (file, path, body) => {
+  const { id } = await plugin.buffer.open({ session: SESSION, path: file });
+  return (await services.get('files')(new Request(`http://service/files/${id}/${path}`, { method: 'POST', body: JSON.stringify(body) }), { caller: { local: true }, signal: new AbortController().signal })).json();
+};
+checks.push(...startSteps({
+  ev, until, sleep, click, artifact, starts, SESSION,
+  shot: (name) => shot(`文档-${IOS ? 'iPhone' : 'Mac'}-${name}`),
+  open: () => open(`# 当场开始\n\n${STARTED.join('\n\n')}\n`, { shown: null }),
+  compose: async (n, words) => {
+    await pick(['先跑一遍清单', '等数字出来'][n]);
+    await say();
+    await write(words);
+  },
+  card: async (id) => {
+    const opened = async () => (await cards()).length > 0;
+    const own = await until('气泡自己开了', opened, 3000).then(() => true, () => false);
+    if (!own) await pressMark(id);
+    await until('气泡开了', opened);
+    return own;
+  },
+  away: () => fold(),
+  ask: (file) => artifact('point', { file, at: '先跑一遍清单', say: '这一句还要留着吗？', choices: ['留着', '删掉'] }),
+  write: async (file, item) => {
+    await tool('read', { file });
+    return tool('write', { file, item, edits: [{ old: '第二段先放着', new: '不该写进去的' }] });
+  },
+  queue: (file, action, body) => startPost(file, `queue/${action}`, body),
+  reopen: (file, id) => startPost(file, 'comments/resolve', { thread: id, resolved: false, session: SESSION }),
+  comment: (file, body) => startPost(file, 'comments/create', { anchor: '', label: '整份文档', location: {}, session: SESSION, ...body }),
+  OTHER: SIBLING, closeList,
+}).map(([id, title, run]) => ({ id, title, run })));
+
 // 图（harness-mermaid.mjs）。放在最后：前面的步骤留下的画面不受影响。
-checks.push(...mermaidChecks({ ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, page: () => page, agent, artifact, net, remark, say, write, ALL, click, each, onDisk, at, settled, frames, cards, markIds, pressMark, fold, threads, hold, visit, go, saved, corners, viewVersion, threadOf, PLUGIN, ROOT, WORK, POP }).map(([id, title, run]) => ({ id, title, run })));
+checks.push(...mermaidChecks({ ev, until, sleep, IOS, open, mode, caret, pick, shot, frame: () => frame, page: () => page, agent, artifact, net, remark, say, write, ALL, click, each, onDisk, at, settled, frames, cards, markIds, pressMark, fold, threads, hold, visit, go, saved, corners, viewVersion, threadOf, openPanel, effectShown, PLUGIN, ROOT, WORK, POP }).map(([id, title, run]) => ({ id, title, run })));
 
 // ---- 跑 ----
 

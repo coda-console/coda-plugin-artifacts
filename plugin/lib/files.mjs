@@ -24,6 +24,8 @@ export const inside = (root, path) => {
 
 export const sha256 = (text) => createHash('sha256').update(text).digest('hex');
 export const fileDir = (state, id) => join(state, 'files', id);
+/** 读的时候那里真的没有（不是这一次没读成）。 */
+export const isAbsent = (error) => error.code === 'ENOENT' || error.code === 'ENOTDIR';
 
 /** `path` 的临时文件：同目录、`<文件名>.<12 位十六进制>.tmp`。进程意外退出留下的，下次载入时按 isTempOf 认出删掉。 */
 export const tempPathOf = (path) => `${path}.${randomBytes(6).toString('hex')}.tmp`;

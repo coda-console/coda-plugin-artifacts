@@ -8,6 +8,13 @@ import type { CommentDelivery, CommentThread, Recipients } from '@openartifactsa
 
 const shown = (thread: CommentThread): boolean => thread.messages.length > 0;
 
+/** What a hand-over came to, as the person reads it: it was set to work at once, or word was left. */
+export const HANDED = '交给它了';
+export const LEFT = '它下一轮会读到';
+/** While the hand-over is on its way, on the page that asked for it. */
+export const HANDING = '正在交给它…';
+export const handedWords = (started: boolean): string => (started ? HANDED : LEFT);
+
 /** The number beside 批注: threads still open. */
 export function commentCount(threads: readonly CommentThread[]): number {
   return threads.filter((thread) => shown(thread) && thread.status === 'open').length;
@@ -29,6 +36,8 @@ export interface ThreadLine {
 }
 
 export interface LineFacts {
+  /** This page is handing it over right now. */
+  handing?: boolean;
   /** The thread is among {@link unsentThreads}. */
   unsent: boolean;
   /** The host's word on the last hand-over. */
@@ -45,14 +54,16 @@ export interface LineFacts {
  * Where a thread stands, from the person's side; `null` when there is nothing to say (resolved, or the agent had the
  * last word).
  */
-export function threadLine(thread: CommentThread, { unsent, delivery, sendable, queued, drafted }: LineFacts): ThreadLine | null {
+export function threadLine(thread: CommentThread, { handing, unsent, delivery, sendable, queued, drafted }: LineFacts): ThreadLine | null {
   if (thread.status !== 'open' || thread.messages.at(-1)?.author.kind !== 'person') return null;
+  if (handing) return { text: HANDING };
   if (delivery && !delivery.ok) return { text: delivery.text, ...(sendable ? { action: 'retry' as const } : {}) };
   if (unsent) return sendable ? { text: '先记下了，还没发给助手', action: 'send' } : null;
   const status = thread.agent?.status;
   if (status !== 'pending' && status !== 'delivered') return null;
   if (thread.agent?.drafted) return { text: drafted };
-  return { text: delivery?.text ?? (status === 'pending' ? queued : '处理中…') };
+  const how = thread.agent?.how;
+  return { text: delivery?.text ?? (how ? handedWords(how === 'start') : queued) };
 }
 
 /** Which row of "all comments" shows the thread's last message. */

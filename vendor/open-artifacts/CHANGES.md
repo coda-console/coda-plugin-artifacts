@@ -8,6 +8,16 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-28：交给助手，照实写它什么时候开始
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts`、`editor-kit/src/{agent.ts,collab/comments.ts,collab/talk.ts}`、`whiteboard-editor/src/collab/{ideas.ts,CommentPins.tsx}` | 交给助手以后写什么照这一次的结果：`CommentAgentState` 多一个可选的 `how`，当场叫到了写「交给它了」，只留了话写「它下一轮会读到」；没说的才看 `wakesIdle`。没有线程的请求一律是它下一轮读到。 |
+| `editor-kit/src/collab/{comments.ts,CommentViews.tsx}` | 当场叫到、那条的气泡又开着时，不再弹提示：气泡那一行已经写着「交给它了」。那一行标成 `role="status"`，先空着进来、下一帧再有字，读屏才念；没叫到的、几条一起交的照旧弹。 |
+| `editor-kit/src/collab/{talk.ts,comments.ts,CommentViews.tsx}` | 等着的时候写「正在交给它…」，不摆一颗灰的按钮：`writing` 里的 `send` 改成一条一个（`send:<线程>`），只有正在交的那一条这样写，别的照样能点。没交成的提示：宿主的错带 `noEcho` 时标题写「没听到回音」，别的仍是「没有交给…」。 |
+| `runtime/src/capabilities.ts`、`editor-kit/src/collab/comments.ts` | 「全部发给助手」有没成的：`undelivered` 的每一条多一个可选的 `noEcho`（叫了、没听到回音）。提示把没听到回音的和真没送到的分开数，标题各写各的。 |
+| `editor-kit/src/collab/{CommentViews,TuneBlock}.tsx`、`tune/body.ts` | 现成答法底下那句、面板请重做和还没有面板时那一句，同样照当场叫不叫得到来写。 |
+
 ## 2026-12-28：文档的预览直接画出 Mermaid 图
 
 正文里写成 ```` ```mermaid ```` 的几段，预览里画成图；点图上的一格等于选中它在源码里的那几个字，能对着它写批注。写错了留着源码，说第几行哪里不对。
@@ -29,6 +39,9 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/paper/index.ts`、`content.css` | 块多一个 `fence`：围栏的语言、内容、里面第几个字在文档的哪里；会画成图的外面包一层。图和描边的样子。 |
 | `editor-kit/package.json` | 导出 `./paper/figures`。 |
 | `markdown-editor/src/{preview,document,old-view,effect,tune,tuning,preview-marks,main}.ts(x)` | 预览、旧版本、看效果都画图；点一格新开批注、找字、滚到哪、复制都认图上的格子；源码还露着时搜到的、选中的字，图换上以后圈在格子上；接上视图的 `starts` 能力。 |
+| `editor-kit/src/chrome/{facts,mount}.ts`、`markdown-editor/src/{effect,old-view}.ts` | 「点下去自己有事做的」抽成一份名单 `PRESSABLE`：看效果时点「上次没画完」那颗钮不再退回原文，看旧版本时点它不算选中这一段。 |
+| `markdown-editor/src/document.tsx`、`chrome/{editor,tools}.ts` | 「复制」写完剪贴板才说话，成、不成都只说一句；选中的字也先走视图桥。 |
+| `editor-kit/src/clipboard.ts` | `copyWithCommand` 复制完把选着的字放回原处（原来只放回焦点）。 |
 
 ## 2026-12-29：文档卡和整篇文档认同一份标题
 

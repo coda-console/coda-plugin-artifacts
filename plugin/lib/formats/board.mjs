@@ -181,7 +181,7 @@ export const boardFormat = Object.freeze({
     blank: (title) => boardText(new Map([[META, { v: 1, title, order: [] }]])),
     adopt: { extensions: ['.json'], read: adoptBoard },
   },
-  labels: { file: '白板', entity: '元素', persistedPaths: 'board/meta、elements/<id>', at: '元素编号', atMany: '编号' },
+  labels: { file: '白板', whole: '整块白板', entity: '元素', persistedPaths: 'board/meta、elements/<id>', at: '元素编号', atMany: '编号' },
   limits: { entities: MAX_BOARD_ELEMENTS, documentBytes: MAX_SYNC_RECORD_BYTES },
   /** 给方案的现成算法（docs/runtime.md 第 4.2 节）：一个自成一体的函数，视图把它的源码送进跑方案的 Worker。 */
   kit: boardKit,

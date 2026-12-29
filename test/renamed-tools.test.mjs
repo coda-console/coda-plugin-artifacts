@@ -1,16 +1,17 @@
 // 读、写、看是哪种文件都用的一套（0.2.10 改的名）：发给助手的每一处拼出来的工具名都在清单里，插件里不再提旧名，新的几种回答。
 import assert from 'node:assert/strict';
-import { readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { TELL_LIMIT, askText, deliveryText } from '../plugin/lib/comments.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
-import { RENAMED_LINE } from '../plugin/lib/renamed.mjs';
+import { RENAMED_FILE, RENAMED_LINE, createRenamed } from '../plugin/lib/renamed.mjs';
 import * as main from '../plugin/main.mjs';
 import { baselineEnv } from './support/baseline.mjs';
+import { failRead, failReaddir } from './support/faults.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
-import { PLUGIN, mockCoda, request, setup, workspaceOf } from './support/mock-coda.mjs';
+import { PLUGIN, mockCoda, request, setup, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
 const manifest = JSON.parse(await readFile(join(PLUGIN, 'package.json'), 'utf8'));
 // 自己写的部分：view、lib/oa、lib/parse5 是构建出来的和第三方的。
@@ -298,6 +299,81 @@ test('改投给另一个会话：带不带那一行看实际收到的那个，�
   assert.deepEqual(toTold.map((letter) => [letter.session, mentions(letter)]), [['seen', false]]);
   world.gone.clear();
   assert.ok(tailed(await world.comment('read')), '一封都没收到过的被划掉了');
+});
+
+test('同时发给一个会话的两封，大的放不下那一行：小的带；大的不占这个名额', async () => {
+  const state = await tempDir();
+  await writeFile(join(state, RENAMED_FILE), JSON.stringify({ v: 1, pending: ['old'] }));
+  const renamed = await createRenamed(state);
+  const sent = [];
+  /** 发一封：`fits` 是那一行放不放得下。回音扣着，两封都发出去了才一起给。 */
+  let release;
+  const both = new Promise((resolve) => { release = resolve; });
+  const letter = (name, fits) => renamed.carry('old', (line) => {
+    const words = line && fits ? `${name}\n\n${line}` : name;
+    return { words, carries: words !== name };
+  }, async ({ words }) => {
+    if (sent.push(words) === 2) release();
+    await both;
+    return { result: 'told', words };
+  });
+  await Promise.all([letter('大信', false), letter('小信', true)]);
+  assert.deepEqual(sent, ['大信', `小信\n\n${RENAMED_LINE}`]);
+  await letter('下一封', true);
+  assert.equal(sent.at(-1), '下一封', '收到过的又带了');
+});
+
+/** 一个状态目录：两份文件，各有一个读过的会话。 */
+async function scanned() {
+  const state = await tempDir();
+  const at = new Date().toISOString();
+  for (const [id, file, stored] of [['a'.repeat(24), 'seen.json', { v: 1, agents: { seen: { version: 1, at } }, views: {} }], ['b'.repeat(24), 'runtime.json', { v: 1, sessions: { basis: {} } }]]) {
+    await mkdir(join(state, 'files', id), { recursive: true });
+    await writeFile(join(state, 'files', id, file), JSON.stringify(stored));
+  }
+  const owes = async (renamed, session) => {
+    let line;
+    await renamed.carry(session, (given) => ({ carries: (line = given) !== undefined }), async () => ({ result: 'told' }));
+    return line !== undefined;
+  };
+  const stored = () => readFile(join(state, RENAMED_FILE), 'utf8').then(JSON.parse, () => null);
+  return { state, owes, stored };
+}
+for (const [what, broken, still] of [
+  ['一份读取位置', (state) => failRead(join(state, 'files', 'a'.repeat(24), 'seen.json')), ['basis']],
+  ['一份写入依据', (state) => failRead(join(state, 'files', 'b'.repeat(24), 'runtime.json'), 'EIO'), ['seen']],
+  ['文件的目录', (state) => failReaddir(join(state, 'files')), []],
+]) {
+  test(`头一次扫老会话时${what}没读成：这一次照扫到的来，名单不落盘；下次起模块再扫，一个不少`, async () => {
+    const { state, owes, stored } = await scanned();
+    const restore = broken(state);
+    let first;
+    try {
+      first = await createRenamed(state);
+    } finally {
+      restore();
+    }
+    assert.equal(await stored(), null, '名单不全就写死了');
+    for (const session of ['seen', 'basis']) assert.equal(await owes(first, session), still.includes(session), session);
+    assert.equal(await stored(), null, '划掉一个的时候把不全的名单写下了');
+    const next = await createRenamed(state);
+    assert.deepEqual((await stored()).pending.toSorted(), ['basis', 'seen']);
+    for (const session of ['seen', 'basis']) assert.ok(await owes(next, session), session);
+  });
+}
+
+test('记着的名单这一次没读成：不拿新扫的盖掉它', async () => {
+  const { state, owes, stored } = await scanned();
+  await writeFile(join(state, RENAMED_FILE), JSON.stringify({ v: 1, pending: ['seen'] }));
+  const restore = failRead(join(state, RENAMED_FILE));
+  let renamed;
+  try {
+    renamed = await createRenamed(state);
+  } finally {
+    restore();
+  }
+  assert.ok(await owes(renamed, 'seen'));
+  assert.deepEqual((await stored()).pending, ['seen']);
 });
 
 test('几封信同时发给一个会话（一封直投、一封改投）、回执都还没到：只有一封带；带着的那封没送到，下一封再带', async (t) => {

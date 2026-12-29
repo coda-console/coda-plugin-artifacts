@@ -23,6 +23,7 @@
 //   POST /files/<编号>/ask         { session, to?, request, operation? } → {}：把白板上的「问 agent」发给会话 to（不给就是 session）
 //   GET  /files/<编号>/items       { rev, items }：这个文件的全部条目（线程的一轮交办）及状态，只读
 //   GET  /files/<编号>/outcomes    { rev, items: [{ item, thread, end }] }：每一轮结束了没有，只读账，版本记录读不了时照样能答
+//   GET  /files/<编号>/wakes?session=<会话>  { wakes }：现在当场叫得动这个会话吗（外壳打开时问一次）
 //   GET  /files/<编号>/deliveries  { threads, ask }：每个线程最近一次投递和最近一次「问 agent」（外壳的送达状态）
 //   POST /files/<编号>/history     { session, scope } → { current, versions }：版本列表（新的在前），scope 为 session 时只列这个会话的；current 是记录里最新的版本号
 //   GET  /files/<编号>/history/<版本>     { version, documents, hashes }：那一版的整块白板和每个文档的哈希
@@ -65,9 +66,9 @@ export const json = (value, status = 200) => new Response(JSON.stringify(value),
 export function failure(error) {
   // unexpected：不是我们拼的句子，页面不把它写进诊断报告（屏幕上照旧显示）。
   if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: String(error?.message ?? error), unexpected: true } }, 500);
-  const { code, message, paths, current, tooLarge } = error;
+  const { code, message, paths, current, tooLarge, noEcho, undelivered, unrecorded } = error;
   // HTTP 状态取错误码表（errors.mjs 的 ERRORS）；表里没有、或不经服务回答的码（http 为 null）答 500。
-  return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}), ...(tooLarge ? { tooLarge } : {}) } }, ERRORS[code]?.http ?? 500);
+  return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}), ...(tooLarge ? { tooLarge } : {}), ...(noEcho ? { noEcho } : {}), ...(undelivered ? { undelivered } : {}), ...(unrecorded ? { unrecorded } : {}) } }, ERRORS[code]?.http ?? 500);
 }
 
 export async function readBody(request) {
@@ -400,6 +401,7 @@ export function filesHandler(buffer, comments, state, { proposals = proposalsFor
         if (request.method === 'GET' && action === 'items') return json(await comments.items(id));
         if (request.method === 'GET' && action === 'outcomes') return json(await comments.outcomes(id));
         if (request.method === 'GET' && action === 'queue') return json(await comments.queue(id));
+        if (request.method === 'GET' && action === 'wakes') return json({ wakes: await comments.wakes(url.searchParams.get('session')) });
         if (request.method === 'GET' && action === 'deliveries') return json(await comments.deliveries(id, url.searchParams.has('messageId') ? Object.fromEntries(url.searchParams) : undefined));
         if (request.method === 'POST' && action === 'ask') {
           await comments.ask(id, await readBody(request));

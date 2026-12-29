@@ -15,7 +15,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isMine } from './changes.mjs';
 import { BufferError, reusedOperation } from './errors.mjs';
-import { fileDir, readMeta, sha256, writeAtomic } from './files.mjs';
+import { fileDir, isAbsent, readMeta, sha256, writeAtomic } from './files.mjs';
 import { formatOf } from './formats/index.mjs';
 import { inputsOf, readHistory, receiptsOf } from './history.mjs';
 import { stable } from './stable.mjs';
@@ -23,10 +23,17 @@ import { isReplaced, turnOf, writeIn } from './turns.mjs';
 
 export const RUNTIME_FILE = 'runtime.json';
 
-/** 这个文件的依据记过哪些会话；没有、读不了都算没有。 */
-export async function basisSessions(state, id) {
+/** 这个文件的依据记过哪些会话；没有、读不了都算没有。`strict`：这一次读失败了（不是没有，也不是内容坏了）就抛。 */
+export async function basisSessions(state, id, { strict = false } = {}) {
+  let text;
   try {
-    const stored = parseJson(await readFile(join(fileDir(state, id), RUNTIME_FILE), 'utf8'));
+    text = await readFile(join(fileDir(state, id), RUNTIME_FILE), 'utf8');
+  } catch (error) {
+    if (strict && !isAbsent(error)) throw error;
+    return [];
+  }
+  try {
+    const stored = parseJson(text);
     return stored?.v === 1 && isObject(stored.sessions) ? Object.keys(stored.sessions) : [];
   } catch {
     return [];

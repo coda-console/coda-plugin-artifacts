@@ -175,7 +175,7 @@ export function steps(h) {
         await until('交出去了', () => h.told.length === before + 1);
         const [, letter] = h.told.at(-1);
         assert.ok(letter.includes('人：删掉') && letter.includes('给过的答法：「留着」「删掉」'), letter);
-        await until('卡片说了什么时候读到', async () => (await h.each('[data-comment-status]')).join().includes('下一轮开始时读到'));
+        await until('卡片说了什么时候读到', async () => (await h.each('[data-comment-status]')).join().includes('它下一轮会读到'));
         assert.deepEqual(await h.each('[data-comment-choice]', '(node) => node.disabled'), [true, true], '答过以后答法还能点');
         await h.key('Escape');
         await until('收起气泡', async () => (await card()).length === 0);

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 一步空转：只读一下会话的状态，没有检出、没有卡片、没有人工任务。画布上按 ↑ 时由插件带着人的那句话发起，话进了会话，助手就开始；
+     手动发起什么也不做。插件只起这一条（plugin/lib/host/coda.mjs）。 -->
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:coda="https://coda.pub/schema/bpmn/1.0"
+  id="coda-artifacts-hand-over-definitions" targetNamespace="https://coda.pub/plugins/coda-artifacts">
+  <process id="coda-artifacts-hand-over" name="画布上交给助手" isExecutable="true">
+    <documentation>画布上按 ↑ 时用的，手动发起什么也不做</documentation>
+    <startEvent id="start" />
+    <sequenceFlow id="to-look" sourceRef="start" targetRef="look" />
+    <serviceTask id="look" name="交给助手" coda:action="session-state" />
+    <sequenceFlow id="to-end" sourceRef="look" targetRef="end" />
+    <endEvent id="end" />
+  </process>
+</definitions>

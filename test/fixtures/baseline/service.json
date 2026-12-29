@@ -1279,7 +1279,8 @@
           }
         ],
         "agent": {
-          "status": "delivered"
+          "status": "delivered",
+          "how": "tell"
         }
       }
     }
@@ -1335,7 +1336,8 @@
             }
           ],
           "agent": {
-            "status": "delivered"
+            "status": "delivered",
+            "how": "tell"
           }
         }
       ]
@@ -1689,6 +1691,7 @@
           "to": "s3",
           "kind": "comment",
           "thread": "<THREAD>",
+          "letter": "<l#1>",
           "chars": 663,
           "result": "not_told"
         }
@@ -3725,13 +3728,13 @@
     },
     {
       "type": "deliveries",
-      "rev": 210,
+      "rev": 236,
       "epoch": "<EPOCH>",
       "seq": 4
     },
     {
       "type": "deliveries",
-      "rev": 435,
+      "rev": 461,
       "epoch": "<EPOCH>",
       "seq": 5
     },
@@ -3879,6 +3882,7 @@
           "to": "s3",
           "kind": "comment",
           "thread": "<THREAD>",
+          "letter": "<l#1>",
           "chars": 663,
           "result": "not_told"
         }
@@ -3926,13 +3930,13 @@
     "events": [
       {
         "type": "deliveries",
-        "rev": 210,
+        "rev": 236,
         "epoch": "<EPOCH>",
         "seq": 4
       },
       {
         "type": "deliveries",
-        "rev": 435,
+        "rev": 461,
         "epoch": "<EPOCH>",
         "seq": 5
       },

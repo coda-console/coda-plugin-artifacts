@@ -15,7 +15,7 @@ import { ARTIFACT_KIND } from '../plugin/lib/protocols.mjs';
 
 const SAMPLE = fileURLToPath(new URL('../plugin/fixtures/sample.board.json', import.meta.url));
 
-/** 只给这三条路径真正读到的成员：会话的工作目录、投递、工具名。别的成员（状态目录、能力查询、登记工具、视图、服务、列会话）一概不给，读到就抛错。 */
+/** 只给这三条路径真正读到的成员：会话的工作目录、投递、有没有某种能力、工具名。别的成员（状态目录、登记工具、视图、服务、列会话）一概不给，读到就抛错。 */
 function fakeHost({ workspace }) {
   const told = [];
   const queried = [];
@@ -28,6 +28,7 @@ function fakeHost({ workspace }) {
       told.push({ session, text });
       return { told: true };
     },
+    can: () => false,
     toolName: (protocol, operation) => `fake:${protocol}:${operation}`,
   };
   // 内核要是去够没给的成员（比如宿主对象上的 query、tell、plugin），立刻抛错，不是悄悄得到 undefined。

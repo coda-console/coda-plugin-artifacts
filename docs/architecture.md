@@ -170,6 +170,7 @@ agent 经协议的操作和流使用插件，会话里的工具名是 `<命名�
 | `files/<编号>/blobs/<sha256>` | 记录和快照里不小于 4 KiB 的字符串 | 原子写，先落盘再引用 |
 | `files/<编号>/comments.json` | 批注线程 `{ rev, threads }` | 原子写 |
 | `files/<编号>/deliveries.jsonl` | 投递记录，一次投递一行 | JSONL 追加 |
+| `files/<编号>/letters/<信的编号>.json` | 当场叫会话的信：聊天里那条的字、调用编号、附注（[module-api.md](module-api.md) 第 10 节「当场开始」） | 原子写，落了盘才叫；读不出来当没有 |
 | `files/<编号>/runtime.json` | 每个会话的依据（最近读全、或核对过依据后写成的版本）和听到过的最后一次采纳 | 原子写；写不进只留警告；不存在、坏了、读不出来都当没有记录（改已有内容要先重读） |
 | `files/<编号>/proposals.json` | 可调面板 `{ v, rev, proposals }`，挂在批注上，批注删了跟着删；采纳不在这里，读的时候从版本记录推（[module-api.md](module-api.md) 第 15 节） | 原子写 |
 | `files/<编号>/seen.json` | 读取位置：每个读者（助手会话、视图）上次被告知到哪个版本，读到结构不对的当没有（[module-api.md](module-api.md) 第 13 节） | 原子写，同一文件的读改写串行；读不因它写盘 |

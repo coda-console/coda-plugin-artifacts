@@ -70,6 +70,8 @@ const CASES = [
   ['没有信', ledger({ rounds: { 't-a': [round({ letters: [] })] } }), false],
   ['base 是 null', ledger({ rounds: { 't-a': [round({ base: null })] } }), true],
   ['base 是字符串', ledger({ rounds: { 't-a': [round({ base: '1' })] } }), false],
+  ['读到的时刻', ledger({ rounds: { 't-a': [round({ read: at })] } }), true],
+  ['读到的时刻不是字符串', ledger({ rounds: { 't-a': [round({ read: 5 })] } }), false],
   ['rounds 是数组', ledger({ rounds: [] }), false],
   ['rev 为负', ledger({ rev: -1 }), false],
   ['threads 的项没有 messages', ledger({ threads: [{ id: 't-a' }] }), false],

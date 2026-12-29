@@ -18,7 +18,7 @@
 // 内存里只留还没写盘的（和磁盘一样的随用随丢）和还没被确认的告知，所以长期运行不会越积越多。
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileDir, writeAtomic } from './files.mjs';
+import { fileDir, isAbsent, writeAtomic } from './files.mjs';
 import { isReplaced, turnOf, writeIn } from './turns.mjs';
 
 export const SEEN_FILE = 'seen.json';
@@ -60,13 +60,13 @@ export function buildSeen(entry) {
   return { v: 1, ...Object.fromEntries(ROLES.map((role) => [role, trimmed(entry[role])])) };
 }
 
-/** 读一个文件的位置文件：{ ok: true, agents, views（Map: 会话 → { version, at, seq, hold: null }） }，没有文件或读不了、结构不对时 ok: false（damaged：文件在但不能用）。测试和诊断用。 */
+/** 读一个文件的位置文件：{ ok: true, agents, views（Map: 会话 → { version, at, seq, hold: null }） }，没有文件或读不了、结构不对时 ok: false（damaged：文件在但不能用；unreadable：这一次读失败了，再读也许读得到）。 */
 export async function readSeen(state, id) {
   let text;
   try {
     text = await readFile(join(fileDir(state, id), SEEN_FILE), 'utf8');
   } catch (error) {
-    return { ok: false, damaged: error.code !== 'ENOENT' };
+    return isAbsent(error) ? { ok: false, damaged: false } : { ok: false, damaged: true, unreadable: true };
   }
   try {
     const entry = fromStored(checkSeen(JSON.parse(text)));

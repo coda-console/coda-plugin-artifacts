@@ -46,9 +46,9 @@ function contestWords(found) {
 /**
  * 挑出来试的那些取值下都没动过东西的控件，到底动不动得了：它的每一档（allValuesOf）在 `bases` 每一组上试一遍，`bases` 头一个是只动它的那一组。
  * 'alone' 只动它就动得了；'elsewhere' 只动它不行、别的控件换了才行；'dead' 每一档都试过、都一样；
- * 'unsure' 说不准（列不全，或有一档算不出来）；'late' 到点了没试完。
+ * 'unsure' 说不准（列不全，或有一档算不出来）；'late' 到点了没试完（`expired` 每试一档之前问一次）。
  */
-async function swayOf(proposal, control, { bases, attemptOf, expired }) {
+export async function swayOf(proposal, control, { bases, attemptOf, expired }) {
   const all = allValuesOf(control);
   if (!all) return 'unsure';
   let unsure = false;

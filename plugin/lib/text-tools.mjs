@@ -297,7 +297,7 @@ export function createTextTools({ host, buffer, comments }) {
           throw new BufferError('not_found', `没有这个条目：${input.item}（${input.file} 还没有任何条目）`);
         });
         // 受理过的编号是重交：条目后来怎样了都回答原来的结果。
-        if (!(input.operation !== undefined && await buffer.operation(known.id, checkOperation(input.operation)))) await comments.checkItem(known.id, input.item);
+        if (!(input.operation !== undefined && await buffer.operation(known.id, checkOperation(input.operation)))) await comments.checkItem(known.id, input.item, session);
       }
       if (input.operation !== undefined) checkOperation(input.operation);
       const meta = await open(input, session);
