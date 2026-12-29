@@ -20,6 +20,68 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `tools/hover.ts`、`tools/select.ts` | 加减号、点下去都问它 |
 | `selection/SelectionOverlay.tsx` | 勾照 `checkPoint` 画，算箭头中点的两个小函数挪到 `tools/hit.ts` |
 
+## 2026-12-30：图片另存好的一份，没能打开时说清它已经建好了
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LinksCapability.open` 多收一种去处 `{ kind: 'made', path }`：这一页刚写成的文件，不先问在不在，没能打开时要说清已经建好 |
+| `image-editor/src/status.ts` | 「另存一份」存成以后走 `made`，不再当成点了一个链接 |
+
+## 2026-12-30：图片页转到后台时放掉画布
+
+一份文件一个标签以后，看另一份不再卸下这一页，它藏在后台还活着，几张大图各占一两百兆。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/stage.ts` | 新增 `rest()`：藏起来时画布、画好的格子都放掉，只备着最粗的一档，换了样的字和小图也先取来；露回来当场用它画，再取细的。藏着时量大小、换图都不会把画布撑回来 |
+| `image-editor/src/pieces.ts` | 新增 `rest()`：原图只留最粗的一档，在路上的细的到了也不要。等着再试的那一趟到点时已经没有要的，就不再占着：原来放大看别处、断网再回来，那一档可能一直不来 |
+| `image-editor/src/main.ts` | 听宿主的 `openartifacts:away`，藏着没有看 `<html data-ca-away>` |
+| `image-editor/src/focus.ts` | 藏着时圈收掉，露回来重新画满一会儿才算人看过 |
+
+## 2026-12-30：回答晚到的两处，等着它的都跟着换
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/panels.ts`、`tune.ts`、`main.ts` | 面板动的是哪几层是问来的：问到了叫一声，选中条上的「调整」、右上那一排都再看一遍，不等下一次重画 |
+| `whiteboard-editor/src/chrome/file-list.tsx` | 换了词、新的还没搜到：摆着的几行先不接手，点、按 ↓ 都落不到上面，按回车照样等新的头一个 |
+
+## 2026-12-30：送到了没记上的、收回的时候又有人说话的，都不当没有
+
+交给助手，信送到了、送达状态没存下，「请助手做」却把那条批注收回去，再点一次就重发一封。撤回时等着模块回答，别处正好在那条上补了一句，整条删掉，那句也没了。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `sendToAgent` 的错误带 `noEcho` 或 `unsure` 的，都不能当没送到；`remove` 多一个可选的 `only`：只为收回那一句，条上有别的话就不删，报 `conflict` |
+| `editor-kit/src/collab/comments.ts` | 送到了没记上的，那条批注留着、同一个编号还能再交，提示的标题就是宿主那句话；收回刚写的那一条带 `only`，没删成的重取一份清单 |
+| `editor-kit/src/ask/strips.ts` | 撤回以后照现在的清单看：只有那一句才删；别处补过话的、没删成的，留着，打开它 |
+| `editor-kit/src/ask/ask.ts` | 输入框交来的去掉了头尾的空白：和卡片里那句比的时候也去掉，交成了照样清空 |
+| `editor-kit/src/face/life.ts` | 白板卡片上的照片取到了，就重新算「接着又没取到」：以后偶尔没取到一回，照样再取一次 |
+
+## 2026-12-30：图片页说的、交的，照人看着的那一份
+
+中间隔了一会儿的几件事，做完时照的不是开始时看着的那一份：图在外面换过还按旧坐标放图，拖图层时别处加了一层就落错地方，面板记着的是早一次的采纳，画面还没换就说看着的是新的一版。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/typing.ts` | 有的字删空了就是删掉这一层，打完和没打完就关了页面走同一步；没改过、新加的没写字，都不算一步 |
+| `image-editor/src/place.ts` | 放图的框和它照着的底图一起记下、一起交；传着的时候图在外面换了，不放进新图，占位的小框收掉 |
+| `runtime/src/capabilities.ts` | `LayerAction` 的 `add` 多一个可选的 `src`：照着哪张底图算的 |
+| `image-editor/src/panels.ts` | 每一块面板只认最近一次采纳：手上的比清单里的旧，就当还不知道，再问；没打开过的面板也一样 |
+| `image-editor/src/layers.ts` | 拖图层记的是落在哪一层上面，不是第几行；那一层没了就不放，说一句；自己没了当没拖 |
+| `image-editor/src/pieces.ts` | 等着再试的那一趟到点时已经没有要取的，就不再占着；下回要当场去取 |
+| `image-editor/src/stage.ts` | 答过「还没画完」的，画完了说一声（`drew`），只说一回 |
+| `image-editor/src/focus.ts`、`main.ts` | 看着第几版，要那一版真的都画到屏幕上了才说：原图、改了的字和小图都算；看旧版本也一样；画完补报一回 |
+
 ## 2026-12-30：图片复验看到的三处
 
 「不透明度」折成两行，用过「这一层」以后点「图层」看到的不是列表，点在字缝里选中的是照片。
@@ -31,6 +93,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/props.tsx` | 标签那一列放宽到 88 像素，「不透明度 100」一行放得下 |
 | `image-editor/src/layers.ts` | `toggle()` 打开的总是图层列表；选中条上的「这一层」照旧直接到那一页 |
 | `image-editor/src/sight.ts` | `under` 多认一种：没点到笔画、但落在字的框里（选中时描的那一块），排在真点到的后面、照片前面 |
+| `image-editor/src/selection.ts` | 「上面是…／下面是…」照图层的先后说，不照 `under` 里排第几 |
 
 ## 2026-12-29：图片验收挑出来的几处
 
@@ -2116,3 +2179,16 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `whiteboard-editor/src/collab/many.ts` | 不再加减的那一下，把画布上正拖着的框取消掉。原来按着拖时按 Esc、换工具、看旧版本，松手那一下会记到另一列上。 |
 | `whiteboard-editor/src/collab/say.ts` | 多选里按 ⌘K 等于「说一句」「完成」，一样没选时什么也不做。原来写到一半再指一处时按它，会另开一张说整块白板的卡片。 |
 | `whiteboard-editor/src/tools/select.ts` | 框作废、选中退回去时，拖着的时候被别人删了的不带回来。 |
+
+## 2026-12-30：一份文件一个标签，助手在别的几份里指着哪儿
+
+页面一份文件一个标签时，外框里没有「开着的几份」可亮点：助手指着别的几份时，名字那一层最上面直接写出来。已经开着的白板、网页又被带位置的链接点到，也滚过去（文档原来就会）。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/index.ts` | `FileFacts` 多一项 `pointed`：别的几份里助手指着、人还没看过的 |
+| `editor-kit/src/chrome/{mount,styles}.ts` | 名字那一层最上面，一份一行「助手在「…」指着：…」，点了走 `open`。没给就和原来一样 |
+| `whiteboard-editor/src/services/deep-links.ts` | 听 `links.onArrival`：先回到现在的，再照板上的链接那样过去，能返回；板上没有那一处照样说 |
+| `html-editor/src/links.ts` | 同上；画面正重来的，等它好了再滚 |

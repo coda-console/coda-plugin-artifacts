@@ -28,7 +28,6 @@ import { roomUnder } from './room.mjs';
 import { inOrder } from './link.mjs';
 import { saveState } from './save-state.mjs';
 import { autoEvidence, reportMeta } from './evidence.mjs';
-import { turnTo } from './turn-to.mjs';
 import { LIMITS_MS, slowText, stopText, waiting } from './startup.mjs';
 
 const MARKS = { pass: '✓', fail: '✗', info: 'ℹ', unverified: '?', skipped: '–' };
@@ -64,9 +63,9 @@ function renderChecks(list, checks) {
 
 /**
  * 装上外壳。`session`：这一页的会话；`go(target)`：当场换过去（boot.mjs 给的，见 entry.mjs 的 bindContexts）；
- * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在左上那一层最上面；
+ * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在左上那一层最上面；`turn`：点了另一份去哪开（turn-to.mjs）；
  * `trail`：点链接换过来的那一串（trail.mjs）；`nativeBack`：返回由客户端画。回答：
- * - follow(path, fragment)、back(steps)：点链接换到另一个文件、退回去（back 没得退回答 false）；
+ * - follow(path, fragment, made)、back(steps)：点链接、刚另存了一份，换到另一个文件、退回去（back 没得退回答 false）；
  * - setFormat(format)：定了打开哪个文件、开始打开时给它的格式说明（formats/），名字、叫法、标题、冲突提示都从它问；没打开成、退回首页时给 null；
  * - setFile(path, id)：打开文件后记下路径和编号，经 file 能力交给外框，顺便问一次最近改过的几个；
  * - setSessions(load)：load() 取 /sessions 的回答 { sessions, listed, reason }，现在取一次，之后视图重新可见时再取；
@@ -79,7 +78,7 @@ function renderChecks(list, checks) {
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
-export function mountShell({ trace, opened, screen, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
+export function mountShell({ trace, opened, screen, shown, turn, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
   const state = panel.querySelector('.ca-diag-state');
@@ -146,17 +145,24 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     reload.cancel();
     switching.to(target);
   };
-  const open = (path, id) => turnTo({ path, id }, switchTo);
+  const turnTo = (target) => {
+    if (turn.one) act(`开 ${target.path}`);
+    return turn.to({ session, ...target }, switchTo);
+  };
+  const open = (path, id) => turnTo({ path, id });
   /** 从名单里去掉一份。眼前这份的先换到它后面那份（没有就前面那份，都没有回首页），真换走了才去掉：`closes` 一路带到 screen.mjs 的 front，只在那里判。 */
   const off = (id) => {
     if (id !== fileId) return screen.remove(session, id);
     const next = screen.beside(session, id);
-    if (next) turnTo({ path: next.name, id: next.id, closes: id }, switchTo);
+    if (next) switchTo({ path: next.name, id: next.id, closes: id });
     else switchTo({ home: true, closes: id });
   };
   const browse = () => switchTo({ home: true });
-  // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）。
-  const follow = (path, fragment) => turnTo({ path, via: { kind: 'follow', from: { path: filename, id: fileId, name: format?.nameOf(filename, title) ?? filename }, fragment } }, switchTo);
+  // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）；另开标签的只带上要到的那一处。
+  const from = () => ({ path: filename, id: fileId, name: format?.nameOf(filename, title) ?? filename });
+  const follow = (path, fragment, made = false) => turnTo({ path, fragment, made, via: { kind: 'follow', from: from(), fragment } });
+  /** 就在这一页里看另一份：只给旧格子里留着字的那几份用（strays.mjs），单份页别处都走 turnTo。 */
+  const visit = (path, id) => switchTo({ path, id, via: { kind: 'follow', from: from() } });
   const back = (steps) => {
     const to = trail?.back(steps);
     if (to) switchTo(to);
@@ -182,11 +188,12 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     const waiting = carry?.row();
     const kept = forget?.row();
     const rows = filename ? opened.rows(session, fileId) : [];
-    const news = rows.some((one) => one.dot);
-    const key = JSON.stringify([rows, next, problem?.text ?? null, Boolean(problem?.retry), recent, handy, from?.name ?? null, waiting ?? null, kept ?? null]);
+    const pointed = filename ? opened.pointed(session) : [];
+    const news = pointed.length > 0 || rows.some((one) => one.dot);
+    const key = JSON.stringify([rows, pointed, next, problem?.text ?? null, Boolean(problem?.retry), recent, handy, from?.name ?? null, waiting ?? null, kept ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), ...(rows.length > 1 ? { opened: rows, off } : {}), ...(news ? { news } : {}), recent, handy, open, browse, search };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), ...(rows.length > 1 ? { opened: rows, off } : {}), ...(pointed.length > 0 ? { pointed } : {}), ...(news ? { news } : {}), recent, handy, open, browse, search };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
@@ -353,13 +360,17 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     } : null;
     notice.hidden = false;
   };
+  /** 还写着这一句就收起来。 */
+  const hideNotice = (text) => {
+    if (notice.querySelector('.ca-notice-text').textContent === text) notice.hidden = true;
+  };
   // 超过上限、没写进文件：人要知道删短就好。左上那一句放不全，所以另在提示条写全，能关掉；写回去了就收起。
   let told = null;
   const tellOverLimit = () => {
     const problem = save.problem();
     const over = problem?.code === 'unwritable' ? problem.message : null;
     if (over === told) return;
-    if (told !== null && notice.querySelector('.ca-notice-text').textContent === told) notice.hidden = true;
+    if (told !== null) hideNotice(told);
     told = over;
     if (over !== null && notice.hidden) showNotice(over);
   };
@@ -373,11 +384,11 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
       if (kept) showNotice(`会话列表没刷新：${reason}。先用之前列出的会话。`);
     },
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
+  shown.onChange((on) => {
+    if (!on) return;
     recipients.capability.refresh();
     loadRecent();
-  }, { signal });
+  }, signal);
 
   // 启动慢了、出错了自动留证据（同一次启动一个文件）；没有 Coda 桥就存不了。不打开面板。
   const evidence = autoEvidence({
@@ -490,6 +501,7 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     follow,
     back,
     showNotice,
+    hideNotice,
     setFormat(next) {
       format = next;
       title = undefined; // 上一次没打开成的留下的
@@ -535,6 +547,8 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     note,
     /** 重新载入：跳回入口。 */
     reopen: reloadAgain,
+    visit,
+    browse,
     stop(stopped) {
       // 编辑器可能已经载入一半（出错在编辑器那两步时），事件流也断了：画布收起来，免得在上面改了却同步不出去。
       document.getElementById('root').hidden = true;

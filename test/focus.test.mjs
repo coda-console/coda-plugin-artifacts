@@ -9,6 +9,7 @@ import { htmlFormat } from '../plugin/lib/formats/html.mjs';
 import { makeAnchor } from '../plugin/lib/text/anchor.mjs';
 import { failure } from './support/baseline.mjs';
 import { FILE, loadLib, startEnv } from './support/env.mjs';
+import { clocked, spot } from './support/focus-clock.mjs';
 import { failRead } from './support/faults.mjs';
 import { readEvents, request, setup, waitFor, workspaceOf } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
@@ -338,38 +339,6 @@ test('指着的哪一处被改了就收掉哪一处，人改、助手改、外�
 
 // ---- 时间：假的钟，一步一步走 ----
 
-/** 假的缓冲层和钟。`step(ms)` 往前走，到点的计时器照先后跑。 */
-function clocked() {
-  let at = 1_000_000;
-  let serial = 0;
-  const waiting = new Map();
-  let commit = null;
-  const told = [];
-  const focus = createFocus({
-    buffer: { publish: (id, event) => told.push([id, event]), onCommit: (listener) => ((commit = listener), () => {}) },
-    now: () => at,
-    timers: { setTimeout: (run, ms) => (waiting.set((serial += 1), { at: at + ms, run }), serial), clearTimeout: (key) => waiting.delete(key) },
-    limits: { away: 20_000, grace: 5000, lit: 30_000 },
-  });
-  const format = { anchorPaths: ({ location }) => location.ids.map((id) => `elements/${id}`) };
-  return {
-    focus, told, waiting,
-    now: () => at,
-    change: (id, ids) => commit({ id, format, changes: ids.map((one) => ({ path: `elements/${one}`, before: { v: 0 }, after: { v: 1 } })) }),
-    step(ms) {
-      const until = at + ms;
-      for (;;) {
-        const [next] = [...waiting].filter(([, one]) => one.at <= until).sort(([a, x], [b, y]) => x.at - y.at || a - b);
-        if (!next) break;
-        waiting.delete(next[0]);
-        at = Math.max(at, next[1].at);
-        next[1].run();
-      }
-      at = until;
-    },
-  };
-}
-const spot = (id) => ({ anchor: `#${id}`, label: id, location: { ids: [id] } });
 
 test('亮满时限就收，页面不在眼前、看着旧版本、套着效果的时间都不算；最后一个画面断开满时限也收', () => {
   const { focus, step } = clocked();
@@ -887,25 +856,25 @@ test('先后随机：两个会话几页各自换、回首页、藏起来、断�
   assert.ok(met.seen > 300 && met.unseen > 300, JSON.stringify(met));
 });
 
-test('给助手的回答：开着、没在眼前的说亮了个点；都没开着的说人现在开着哪几份', async (t) => {
+test('给助手的回答：开着、没在眼前的说亮了个点；都没开着的说人开过哪几份', async (t) => {
   const env = await start(t);
   const board = await env.page(env.id, 'v-1');
   await board.say({ beside: [env.doc] });
   const { rev, beside } = (await env.svc('GET', `/files/${env.id}/focus?session=s1&view=v-1`)).body;
   assert.deepEqual([Number.isInteger(rev), beside], [true, []]);
   const answer = await env.call('point', { file: 'plan.md', at: '先发给一成的人' });
-  assert.deepEqual(answer, { file: 'plan.md', shown: false, message: '人开着它，但没在眼前，已经给它亮了个点：点过去就到你指的那一处。' });
+  assert.deepEqual(answer, { file: 'plan.md', shown: false, message: '人开过它，这会儿没在眼前，已经给它亮了个点：点过去就到你指的那一处。' });
   await waitFor(() => board.events.length === 1);
   assert.deepEqual((await env.svc('GET', `/files/${env.id}/focus?session=s1&view=v-1`)).body.beside, [env.doc]);
-  assert.match((await env.call('point', { file: 'plan.md', at: '先发给一成的人', work: true })).message, /^人开着它，但没在眼前。框记着了/);
+  assert.match((await env.call('point', { file: 'plan.md', at: '先发给一成的人', work: true })).message, /^人开过它，这会儿没在眼前。框记着了/);
   await writeFile(join(env.workspace, 'other.md'), '# 别的\n\n没开着。\n');
   assert.deepEqual(await env.call('point', { file: 'other.md', at: '没开着' }), {
-    file: 'other.md', shown: false, message: `没有画面开着这份文件，没亮。人现在开着「${FILE}」（在眼前）、「plan.md」。在回复里用话说清是哪一处，给这份文件的链接。`,
+    file: 'other.md', shown: false, message: `没有画面开着这份文件，没亮。人开过「${FILE}」（在眼前）、「plan.md」。在回复里用话说清是哪一处，给这份文件的链接。`,
   });
   assert.equal((await env.call('point', { file: 'other.md', at: '没开着' }, 's3')).message, '没有画面开着这份文件，没亮。在回复里用话说清是哪一处。');
   const undo = failRead(join(env.state, 'files', env.doc, 'meta.json'));
   t.after(undo);
-  assert.match((await env.call('point', { file: 'other.md', at: '没开着' })).message, /人现在开着「[^」]+」（在眼前）、名字一时读不出的一份。/, '读不出名字的也算开着');
+  assert.match((await env.call('point', { file: 'other.md', at: '没开着' })).message, /人开过「[^」]+」（在眼前）、名字一时读不出的一份。/, '读不出名字的也算开着');
   undo();
   // 停在首页的走 /home。
   assert.deepEqual((await env.svc('POST', '/home', { view: 'h-1', session: 's1', files: [env.doc] })).body, { beside: [env.doc] });

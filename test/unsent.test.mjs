@@ -489,6 +489,65 @@ test('存一次要几毫秒的长文档：不在按键那一下里存，隔开�
   assert.equal(client.entries()[0].steps[0].write.patch.text, '四');
 });
 
+test('几个会话共用的一格：自己没有新东西的那一页先收、后收，都不把别的会话刚存下的字盖掉；自己有没存的照样存', () => {
+  const page = (client, session) => {
+    const { unsent } = client.page();
+    unsent.opened('f', session);
+    let steps = [];
+    const draft = unsent.keep('f', 'text', () => body(steps));
+    return { unsent, draft, write: (words) => { steps = [step('t', words)]; draft.changed(); }, land: () => { steps = []; draft.changed(); } };
+  };
+  const words = (client) => client.entries().map((one) => one.steps[0].write.patch.text);
+  for (const order of ['先收', '后收']) for (const how of ['leave', 'release', '两样']) {
+    const client = slot();
+    page(client, 's0').write('早先留下的');
+    const idle = page(client, 's1'); // 载入时看得到早先那一条
+    const busy = page(client, 's2');
+    const leave = () => {
+      if (how !== 'leave') idle.draft.release();
+      if (how !== 'release') idle.unsent.leave();
+    };
+    if (order === '先收') leave();
+    busy.write('乙写的');
+    busy.unsent.leave();
+    if (order === '后收') leave();
+    assert.deepEqual(words(client), ['早先留下的', '乙写的'], `${order} ${how}`);
+  }
+  // 写过、都交上了，格子里早没有它了：收的时候也没有新东西。
+  const client = slot();
+  const done = page(client, 's1');
+  done.write('交上了的');
+  done.land();
+  done.unsent.leave();
+  page(client, 's2').write('乙写的');
+  done.draft.release();
+  done.unsent.leave();
+  assert.deepEqual(words(client), ['乙写的']);
+  // 自己有没存的：排着的、没人来说一声的，都当场存。
+  const own = page(slot(), 's1');
+  own.write('一');
+  own.write('二');
+  own.unsent.leave();
+  assert.deepEqual(own.unsent.strays('s1'), []);
+  const late = slot();
+  const { unsent } = late.page();
+  unsent.opened('f', 's1');
+  let steps = [];
+  unsent.keep('f', 'text', () => body(steps));
+  steps = [step('t', '没来得及说')];
+  unsent.leave();
+  assert.deepEqual(words(late), ['没来得及说']);
+  // 上回没存进去的，走的时候再试一次。
+  const full = slot();
+  const held = full.page();
+  const real = held.coda.setState;
+  held.coda.setState = () => { throw new Error('一时存不了'); };
+  held.unsent.words.write('ca-drafts:["s1","f"]', '一句');
+  held.coda.setState = real;
+  held.unsent.leave();
+  assert.equal(full.kept.words[0].text, '一句');
+});
+
 // ---- 没发出去的话：写到一半的批注、「想怎么调」，和没交上的改动存在同一格 ----
 
 const { localDrafts } = await editorSource()('editor-kit/src/collab/comments');
@@ -665,4 +724,68 @@ test('随机：留底、放弃、放一边、交底、换到哪一份、重新�
     }
   }
   assert.ok(seen.gone > 100 && seen.stayed > 50, `清掉 ${seen.gone} 份，留下 ${seen.stayed} 份`);
+});
+
+test('格子里别的文件的字：没交上的不分种类、没发的批注都算；只列这个会话的，不列这一页自己的', () => {
+  const client = slot();
+  const old = client.page().unsent; // 从前一页里换着看留下的
+  for (const [file, session, kind] of [['甲', 's', 'text'], ['乙', 's', 'image'], ['丙', 's', 'board'], ['别的', 't', 'text']]) {
+    old.opened(file, session);
+    old.keep(file, kind, () => body([step('t', file)])).changed();
+  }
+  old.words.write('ca-drafts:["s","丁"]', '写到一半');
+  old.words.write('ca-drafts:tune:["s","戊"]', '想怎么调');
+  old.words.write('ca-drafts:tune-number:["s","己"]', '3');
+  old.words.write('ca-drafts:["t","庚"]', '别的会话的');
+  old.words.write('ca-drafts:没有编号', '认不得');
+  old.leave();
+  const { unsent, coda } = client.page();
+  assert.deepEqual(unsent.strays('s', ['丙']).sort(), ['丁', '乙', '己', '戊', '甲']);
+  assert.deepEqual(unsent.strays('u'), []);
+  // 太大只剩「没保住」几个字的、对不上留着的，也算。
+  const [left] = client.entries();
+  unsent.settle(left, { ...left, steps: [], lost: [{ key: 't', after: 0 }], stuck: { count: 1, words: ['甲'] } });
+  assert.ok(unsent.strays('s').includes('甲'));
+  let heard = 0;
+  unsent.watch(() => { heard += 1; });
+  unsent.settle(client.entries()[0]);
+  assert.deepEqual([heard, unsent.strays('s').includes('甲')], [1, false], '补交完就没了');
+  unsent.words.write('ca-drafts:["s","丁"]', null);
+  unsent.forsake('s', '戊');
+  unsent.forsake('s', '乙');
+  assert.deepEqual([heard, unsent.strays('s').sort()], [4, ['丙', '己']]);
+  assert.deepEqual([client.entries().map((one) => one.file), coda.getState().words.map((one) => one.key)], [['丙', '别的'], ['ca-drafts:tune-number:["s","己"]', 'ca-drafts:["t","庚"]', 'ca-drafts:没有编号']], '不要了的真清掉，别人的一个不动');
+});
+
+test('留着的字里写了什么：打进去的、便签和图上最后写成的、没发的批注都给出来；对不上的给当时说过的那几句；没有写下字的是空的', () => {
+  const client = slot();
+  const { unsent } = client.page();
+  const put = (file, kind, steps) => {
+    unsent.opened(file, 's');
+    const draft = unsent.keep(file, kind, () => body(steps));
+    draft.release();
+  };
+  put('文', 'text', [{ after: 0, changes: [{ from: 0, to: 0, insert: '第一句' }, { from: 9, to: 9, insert: '第二句' }] }, { after: 1, changes: [{ from: 3, to: 5, insert: '' }] }]);
+  put('板', 'board', [{ key: 'elements/a', after: 0, write: { patch: { text: '便' } } }, { key: 'elements/a', after: 1, write: { patch: { text: '便签' } } }, { key: 'elements/b', after: 1, write: { data: { title: '链接' } } }, { key: 'elements/c', after: 1, write: { patch: { x: 1 } } }]);
+  put('图', 'image', [{ key: '1', after: 0, body: { layer: 'l1', data: { text: { t: '图上' } } } }, { key: '2', after: 1, body: { layer: 'l1', set: { 'text.t': '图上的字' } } }]);
+  put('动', 'board', [{ key: 'elements/c', after: 1, write: { patch: { x: 1 } } }]);
+  unsent.words.write('ca-drafts:["s","文"]', JSON.stringify({ drafts: [{ anchor: '{"quote":"原文"}', text: '批注' }], replies: { t1: '回复' }, edits: { m1: { thread: 't1', text: '改过的' } } }));
+  unsent.words.write('ca-drafts:["t","文"]', JSON.stringify({ drafts: [{ anchor: 1, text: '别的会话' }] }));
+  unsent.words.write('ca-drafts:["s","板"]', '不是 JSON');
+  assert.deepEqual(['文', '板', '图', '动', '没有'].map((id) => unsent.said('s', id)), [['第一句\n第二句', '批注', '改过的', '回复'], ['便签', '链接', '不是 JSON'], ['图上的字'], [], []]);
+  const old = client.entries()[0];
+  unsent.settle(old, { ...old, stuck: { count: 1, words: ['整行的原话'] } });
+  assert.equal(unsent.said('s', '文')[0], '整行的原话');
+});
+
+test('这一页还拿着、换走以后才交底的，交底那一下才列出来', async () => {
+  const { unsent } = slot().page();
+  unsent.opened('甲', 's');
+  const draft = unsent.keep('甲', 'text', () => body([step('t', '字')]));
+  let heard = 0;
+  unsent.watch(() => { heard += 1; });
+  draft.changed();
+  assert.deepEqual(unsent.strays('s'), []);
+  draft.release();
+  assert.deepEqual([unsent.strays('s'), heard > 0], [['甲'], true]);
 });

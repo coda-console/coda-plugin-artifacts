@@ -79,6 +79,20 @@ export function deadline(promise, ms, { setTimer = setTimeout, clearTimer = clea
   return Promise.race([promise, timeout]).finally(() => clearTimer(timer));
 }
 
+/** `promise` 落定就照它；`signal` 先中止就以它的原因失败，promise 以后怎样都没人听。 */
+export function unlessStopped(promise, signal) {
+  if (signal.aborted) {
+    promise.catch(() => {});
+    return Promise.reject(signal.reason);
+  }
+  let stop;
+  const stopped = new Promise((_, fail) => {
+    stop = () => fail(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  return Promise.race([promise, stopped]).finally(() => signal.removeEventListener('abort', stop));
+}
+
 /**
  * 开始一次启动。回调（都可省）：
  * - onSlow(step)：某一步过了上限（每步至多一次）；

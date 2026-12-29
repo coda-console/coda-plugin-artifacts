@@ -192,11 +192,14 @@ const stored = async (id) => Object.fromEntries((await plugin.buffer.snapshot(id
 
 /** `mail`：信卡在路上，等它；`deaf`：会话收不到；`lose`：模块照做，回答丢了（路径里含这几个字的下一次）；`how`：账上写着这一轮是怎么交的（模块还不记这一项）。 */
 const net = { offline: false, mail: null, deaf: false, lose: null, how: null };
-/** 扣着不给的回答：路径的结尾 → 等什么。`hold('/act')` 起，模块照做，回答等到叫它回答的那个函数才给；`/events` 是事件流。 */
+/**
+ * 扣着不给的回答：路径的结尾 → 等什么。`hold('/act')` 起，模块照做，回答等到叫它回答的那个函数才给；`/events` 是事件流。
+ * `only`：请求里有这几个字的才扣。同一处最多六条连接，两条长的一直开着，再扣满四条，别的请求就都发不出去了。
+ */
 const held = new Map();
-function hold(path) {
+function hold(path, only = '') {
   let go;
-  held.set(path, new Promise((done) => { go = done; }));
+  held.set(path, Object.assign(new Promise((done) => { go = done; }), { only }));
   const free = () => {
     if (held.get(path)?.free === free) held.delete(path);
     go();
@@ -205,6 +208,8 @@ function hold(path) {
   return free;
 }
 const streams = new Set();
+const saws = []; // 页面报过「人看过了」的那几处
+const reports = []; // 这一页报来的「看着哪」，一条一条
 let origin;
 let view = {};
 // 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。
@@ -243,6 +248,8 @@ async function serve(req, res) {
   }
   if (url.pathname.startsWith('/service/')) {
     if (net.offline) return res.destroy();
+    if (url.pathname.endsWith('/focus') && body?.length) saws.push(...[JSON.parse(body).saw].filter(Boolean));
+    if (req.method === 'POST' && url.pathname.endsWith('/focus') && body.length > 0) reports.push(JSON.parse(body));
     const [, , id, ...rest] = url.pathname.split('/');
     const gone = new AbortController();
     streams.add(res);
@@ -252,7 +259,7 @@ async function serve(req, res) {
       res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
       return relay(answer.body.pipeThrough(new TransformStream({ async transform(chunk, to) { await held.get('/events'); to.enqueue(chunk); } })), res);
     }
-    for (const [path, gate] of held) if (url.pathname.endsWith(path)) await gate;
+    for (const [path, gate] of held) if (url.pathname.endsWith(path) && String(body).includes(gate.only)) await gate;
     if (net.lose && url.pathname.includes(net.lose)) {
       net.lose = null;
       await answer.text();
@@ -271,7 +278,7 @@ async function serve(req, res) {
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
   if (file !== ENTRY) return res.end(content);
   const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true, state: view.kept });
-  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
+  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${view.behind ? "<script>Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });</script>" : ''}${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
   if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
@@ -521,9 +528,19 @@ async function leaving() {
   await sleep(200);
   return view.kept;
 }
-/** 页面没了，过后带着留的底重开。`between`：中间这段时间别处做了什么。 */
-async function reborn(name, between = async () => {}) {
-  const kept = await leaving();
+/**
+ * 藏起来、露出来。`page`：页面自己知道；`client`：页面自己不知道，宿主说一声。
+ */
+const TURN = `(yes, how) => { const gone = () => document.documentElement.hasAttribute('data-ca-away');
+  if (how === 'client') return new Promise((done) => { addEventListener('openartifacts:away', () => done(gone()), { once: true }); window.postMessage({ codaView: 'event', name: 'visibility', value: yes }, '*'); });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (yes ? 'visible' : 'hidden') });
+  document.dispatchEvent(new Event('visibilitychange'));
+  return gone(); }`;
+const TAB = IOS ? 'client' : 'page';
+const show = (yes, how = TAB) => run(`(${TURN})(${yes}, '${how}')`);
+/** 页面没了，过后带着留的底重开。`between`：中间这段时间别处做了什么；`bye`：怎么没的，回答留的底。 */
+async function reborn(name, between = async () => {}, bye = leaving) {
+  const kept = await bye();
   await leave();
   if (WEBKIT) await browser.open(`${origin}/none`); // 那边关不掉一页，只能换成空的：不然旧的那页还在接着交
   net.offline = false;
@@ -1322,6 +1339,22 @@ const STEPS = [
       const [l, t, , b] = await run(`${DESK}.sight.box(${DESK}.docs(), 'title')`);
       await tapPaper([l - 30 / (await run(`${DESK}.camera.get().zoom`)), (t + b) / 2]); // 上面是选中条，点左边
       await until('框外是照片', async () => (await picked()) === 'photo');
+      // 字底下垫一张小图、盖一张小图：从字缝里点到的都是小图，那段字在它上面还是下面要说对。
+      const other = async (words) => until(`选中条写着「${words}」`, async () => (await each('.ca-chrome .cc-pop [data-id="other"]')).join().trim() === words, 4000);
+      const [cx, cy] = await middle();
+      const size = [Math.round(PW * 0.04), Math.round(PW * 0.02)];
+      for (const [ord, words] of [['6', '上面是小字'], ['9', '下面是小字']]) {
+        await run(`(${DESK}.hold({}), null)`);
+        const { logo } = await stored(id);
+        await agent(id, { logo: { ...logo, at: [Math.round(cx - size[0] / 2), Math.round(cy - size[1] / 2)], size, place: { in: null, ord } } });
+        await until('小图到了', () => run(`${DESK}.layer('logo').place.ord === '${ord}'`));
+        await settled();
+        await sleep(700);
+        await tapPaper([cx, cy]);
+        await until('选中的是小图', async () => (await picked()) === 'logo');
+        await other(words);
+        await shot(words);
+      }
     },
   },
   {
@@ -1470,6 +1503,46 @@ const STEPS = [
       const [x, y] = await onPage(await run(`${DESK}.sight.box(${DESK}.docs(), 'title').slice(0, 2)`));
       await press(x - 60, y - 30);
       return `${JSON.stringify(seen.seeing)}`;
+    },
+  },
+  {
+    id: 'seen', title: '看着第几版，照屏幕上真的画着的报：原图没到不报，画出来补报；助手改的字没到不报，换上了补报；看旧版本也一样',
+    async run() {
+      const { name, id } = await layered();
+      const now = async () => (await plugin.buffer.snapshot(id)).version;
+      const last = () => reports.at(-1);
+      const mine = () => reports.filter(({ view: by }) => by === last()?.view); // 上一页关掉前还会报一条，不算
+      let free = hold('/made', '"do":"tiles"');
+      reports.length = 0;
+      try {
+        await visit(name, { image: false });
+        await until('报了一条，说图还没画出来', () => last()?.blank === '图还没画出来');
+        await sleep(800);
+        assert.ok(mine().every((one) => one.version === undefined), `没画出来就说了第几版：${JSON.stringify(mine())}`);
+      } finally { free(); }
+      await settled();
+      await until('画出来以后补报了版本，没有别的动静', async () => last().version === await now() && last().blank === undefined);
+
+      const was = await now();
+      const { title } = await stored(id);
+      free = hold('/made', '"do":"text"');
+      try {
+        reports.length = 0;
+        await agent(id, { title: { ...title, text: { ...title.text, t: '助手改的字' } } });
+        await until('助手改的到了', () => run(`${DESK}.layer('title').text.t === '助手改的字'`));
+        await until('又报了一条', () => reports.length > 0);
+        await sleep(800);
+        assert.ok(reports.every((one) => one.version === undefined), `屏幕上还是旧字：${JSON.stringify(reports)}`);
+      } finally { free(); }
+      await until('换上新字以后补报', async () => last().version === was + 1);
+
+      await run(`(${DESK}.versions.open(1), null)`);
+      await until('看着第 1 版', () => last().old && last().version === 1);
+      await run(`(${DESK}.versions.leave(), null)`);
+      await until('回到现在', () => !last().old && last().version === was + 1);
+      reports.length = 0;
+      await sleep(1000);
+      assert.equal(reports.length, 0, '没人动，不再报');
     },
   },
   {
@@ -1701,6 +1774,114 @@ const STEPS = [
       await until('到首页了', () => page.evaluate("!document.getElementById('ca-entry').hidden && !document.querySelector('.im-canvas')"), 12_000);
       assert.ok((await title()).text.t.includes('走之前'));
       assert.deepEqual(await run('__rig.errors'), []);
+    },
+  },
+  {
+    id: 'away', title: '转到后台：画布放掉，框、写到一半的都留着；露回来先粗后细，一个点不差，停在哪、选着什么都不动；断网停在粗的；写到一半、拨到一半被卸掉，再开都还在',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const title = async () => (await stored(id)).title;
+      const empty = async (what) => assert.deepEqual(await run(`(() => { const { width, height } = document.querySelector('.im-canvas'), { stage, pieces } = ${DESK}; return [width, height, stage.facts().cells, stage.painted(), pieces.has(1, [0, 0]), pieces.has(2, [0, 0])]; })()`), [0, 0, 0, false, false, true], what);
+      const wide = (to) => run(`(document.querySelector('#root').style.width = '${to}', null)`);
+      await retype('title');
+      await type('刚写的');
+      await until('写进去了', async () => (await typed()).includes('刚写的'));
+      const words = await typed();
+      for (const how of ['page', 'client']) {
+        assert.equal(await show(false, how), true);
+        await empty('藏起来');
+        await wide('99%'); // 只是变透明的，地方变了照样听得到
+        await sleep(300);
+        await empty('藏着过了一会儿');
+        await wide('');
+        assert.equal(await show(true, how), false);
+        assert.equal(await typed(), words, '框还在');
+      }
+      await type('这句');
+      await until('接着打', async () => (await typed()) === words.replace('刚写的', '刚写的这句'));
+      assert.equal((await title()).text.t, '周末领养日', '还没打完，不算一步');
+
+      // 藏着，接着被卸掉：重开补上。
+      const unloaded = (half) => async () => {
+        await show(false);
+        if (TAB !== 'client') await run("(window.postMessage({ codaView: 'event', name: 'visibility', value: false }, '*'), null)");
+        await until('留了底', () => JSON.stringify(view.kept).includes(half));
+        return view.kept;
+      };
+      await reborn(name, undefined, unloaded('刚写的这句'));
+      await until('写到一半的补上了', async () => (await title()).text.t === words.replace('刚写的', '刚写的这句'));
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), ${DESK}.attempt('title', { 'text.size': 120 }, false), null)`);
+      await reborn(name, undefined, unloaded('"text.size":120'));
+      await until('拨到一半的也在', async () => (await title()).text.size === 120);
+      await landed();
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), null)`);
+
+      // 放大看着一处、选着标题、一句话写到一半：来回十趟，什么都没动。
+      await click('.ca-chrome .cc-pop button', '说一句');
+      await until('留话框里有光标', async () => (await run(field)) === '');
+      await type('写到一半');
+      await until('字写进去了', async () => (await run(field)) === '写到一半');
+      await run(`(${DESK}.camera.put({ zoom: 1 / devicePixelRatio, x: ${Math.round(PW * 0.45)}, y: ${Math.round(PH * 0.6)} }), null)`);
+      await landed();
+      await sleep(400);
+      await settled();
+      const how = () => run(`[${DESK}.camera.get(), ${DESK}.hand.get(), ${DESK}.layers.steps(), ${DESK}.stage.facts().n, document.querySelector('.ca-chrome .cc-block')?.getBoundingClientRect().toJSON() ?? null, (${field})]`);
+      const [was, stood] = [await drawnNow(), await how()];
+      assert.equal(stood[3], 1, '眼前是不缩的那一档');
+      await said(true);
+      await run(`(async () => { const turn = ${TURN}; for (let i = 0; i < 10; i += 1) { await turn(false, '${TAB}'); if (i % 2) await new Promise((done) => setTimeout(done, 30)); await turn(true, '${TAB}'); if (i % 3) await new Promise((done) => setTimeout(done, 30)); } return null; })()`);
+      await settled();
+      const quiet = async () => (await said()).filter((one) => one !== '刚写的补上了'); // 那是上面重开时说的，还摆着
+      assert.deepEqual([await drawnNow(), await how(), await quiet()], [was, stood, []]);
+
+      // 断着网露回来：停在粗的，不催人；连上再变细。
+      net.offline = true;
+      await show(false);
+      await show(true);
+      await until('粗的画满了', () => run(`${DESK}.stage.painted()`));
+      await sleep(600);
+      assert.deepEqual([await run(`[${DESK}.stage.shown(), ${DESK}.pieces.has(1, [0, 0])]`), await quiet()], [[false, false], []]);
+      await shot('断着网露回来');
+      net.offline = false;
+      await until('变细了', () => run(`${DESK}.stage.settled()`), 20_000);
+      assert.deepEqual([await drawnNow(), await how()], [was, stood]);
+
+      // 那句话收了、镜头不再让着它：下面要和重新打开的比。
+      await run(`(${DESK}.remarks.putAway(), null)`);
+      await sleep(400);
+      await run(`(${DESK}.camera.put(${DESK}.camera.stays()), null)`);
+      const spot = await run(`${DESK}.camera.get()`);
+
+      // 藏着时助手改了图、又指了一处：露回来是新的；重新画满一会儿才算人看过。
+      await show(false);
+      saws.length = 0;
+      await agent(id, { title: { ...await title(), text: { ...(await title()).text, t: '助手改过', size: 160 } } });
+      await tool('point', { file: name, at: ['title'], say: '换了一句' });
+      await until('新的字先取来了', () => run(`${DESK}.layer('title').text.t === '助手改过' && ${DESK}.pieces.fresh(${DESK}.pieces.coarse(), ${DESK}.layer('title'))`));
+      await empty('助手改过');
+      await sleep(600);
+      const rings = () => each('.ca-point-ring', '() => 1');
+      assert.deepEqual([await rings(), saws], [[], []], '藏着不算看过');
+      await show(true);
+      await until('圈出来了', async () => (await rings()).length === 1);
+      assert.deepEqual(await run(`(async () => { const turn = ${TURN}, count = () => document.querySelectorAll('.ca-point-ring').length; await turn(false, '${TAB}'); const gone = count(); await turn(true, '${TAB}'); return [gone, count()]; })()`), [0, 1], '圈跟着收、跟着来：先前画着的那一会儿不算');
+      await until('看过了', () => saws.length > 0);
+      await settled();
+      const [now, place] = [await drawnNow(), await run(`${DESK}.camera.stays()`)];
+      await visit(name);
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), ${DESK}.camera.put(${JSON.stringify(place)}), null)`);
+      await settled();
+      assert.deepEqual([await run(`${DESK}.camera.get()`), await drawnNow()], [spot, now], '和重新打开的一样');
+
+      // 一打开就在后台：不开画布，露出来才画。
+      await leave();
+      view = { opening: { path: name }, kept: null, behind: true };
+      page = await browser.open(`${origin}/`);
+      await until('粗的取来了', () => run(`${DESK}?.pieces?.has(2, [0, 0]) === true`), 30_000);
+      await empty('一打开就在后台');
+      await show(true, 'page');
+      await settled();
     },
   },
   {

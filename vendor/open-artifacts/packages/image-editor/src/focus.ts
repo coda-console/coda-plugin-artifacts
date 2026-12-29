@@ -12,6 +12,7 @@ import type { Rect } from '@openartifactsai/editor-kit/chrome';
 import type { FocusCapability, JsonRecord, PointedSpot, Sight as Seen, WorkMark } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
 import type { Place } from './camera.ts';
+import type { Layer } from './pieces.ts';
 import { boundsOf, seen, type Bounds, type Point } from './sight.ts';
 
 /** 指着的是一点，不是一层：圈多大，屏幕上的。 */
@@ -33,6 +34,12 @@ export interface FocusHost {
   blank(): string | null;
   /** 图画出来过没有：没有的时候，指着的那一处圈上了也不算人看见了。 */
   painted(): boolean;
+  /** 页面藏着：圈先收掉，露回来重新画。 */
+  away(): boolean;
+  /** 手上这一份（看着旧版本的是那一份）都画到屏幕上了。没画完就说不出看着的是第几版；画完、像素到了，都会叫 moved()。 */
+  shown(): boolean;
+  /** 这一层画着的就是现在的样子，不是先垫着的旧字、旧图。 */
+  fresh(layer: Layer): boolean;
   /** 效果正画着的那块面板。 */
   trying(): string | null;
   typing(): Bounds | null;
@@ -53,7 +60,7 @@ export function placeIn(stayed: JsonRecord | undefined): Place | null {
   return [x, y, zoom].every(Number.isFinite) ? { x, y, zoom } as Place : null;
 }
 
-export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, painted, trying, typing, stay, onPage }: FocusHost): PageFocus {
+export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, painted, away, shown, fresh, trying, typing, stay, onPage }: FocusHost): PageFocus {
   const { camera, sight, layers } = desk;
   const spotBox = ({ location }: Pick<PointedSpot, 'location'>): Bounds | null => {
     const { layer: id, p, area } = location as { layer?: string; p?: Point; area?: { points?: Point[] } };
@@ -86,7 +93,8 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
     const [mx, my] = camera.middle();
     camera.pan(view, mx - (((box[0] + box[2]) / 2) * view.zoom + view.x), my - (((box[1] + box[3]) / 2) * view.zoom + view.y));
   };
-  const hidden = (): boolean => old() !== null || trying() !== null;
+  const drawn = (): boolean => shown() && sight.list(desk.docs()).every((one) => !seen(one) || (one.kind !== 'text' && one.kind !== 'picture') || fresh(one));
+  const hidden = (): boolean => old() !== null || trying() !== null || away();
 
   const watching = focus.watch((): Seen | null => {
     const paper = desk.paper();
@@ -105,10 +113,10 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
     const now = { seeing: { x, y, w, h, zoom: Math.round(zoom * 100) / 100, ids }, selected: place as JsonRecord | null };
     const was = old();
     const wrong = blank();
-    if (was !== null) return { at: was, ...now, old: true, ...(wrong ? { blank: wrong } : {}) };
+    if (was !== null) return { at: drawn() ? was : null, ...now, old: true, ...(wrong ? { blank: wrong } : {}) };
     const title = trying();
     if (title !== null) return { at: null, ...now, trying: title };
-    return { at: layers.caughtUp() && !desk.trial() ? layers.version() : null, ...now, ...(wrong ? { blank: wrong } : {}) };
+    return { at: layers.caughtUp() && !desk.trial() && drawn() ? layers.version() : null, ...now, ...(wrong ? { blank: wrong } : {}) };
   }, stay);
   const paged = (box: Bounds | null): Rect | null => box && onPage(box);
   const surface = { frame: () => content, layer: () => ({ near: layer, edge: layer }), hidden };

@@ -23,6 +23,16 @@ function stepper() {
   };
 }
 
+test('没成为一步的、照记录认出来的：回执的序号再新也不算新改动；没写回的照旧等着写回', () => {
+  for (const flag of ['idle', 'recorded']) {
+    const step = stepper();
+    const done = (seq) => ({ type: 'write-end', receipt: { ...receipt(seq, 'layers/a').receipt, [flag]: true } });
+    assert.equal(step({ type: 'snapshot', seq: 3, saved: true, problem: null }, done(9)), '已保存', flag);
+    assert.equal(step({ type: 'change', seq: 10, actor: 'person' }, done(11)), '保存中', flag);
+    assert.equal(step({ type: 'saved', seq: 12 }), '已保存', flag);
+  }
+});
+
 test('拒收回执到达之后撤销：编辑器列出搁置时提示（用模块的原因），撤销后编辑器的列表变空，提示消失', () => {
   const step = stepper();
   assert.equal(step({ type: 'snapshot', seq: 0, saved: true, problem: null }), '已保存');
@@ -365,6 +375,21 @@ test('网页改得太大：说多大、最多多大，不说成文件读不了�
   assert.equal(state.text(), '这个网页有 9.1 MB，最大 8 MB，画面还是原来那份');
   state.take({ type: 'status', epoch: 'e', seq: 3, problem: null });
   assert.equal(state.text(), '已保存');
+});
+
+test('收着改动的时候变成只能看：说没写进文件，等保存的不再等；又能改了接着等「写回了」', () => {
+  const state = saveState();
+  const problem = { code: 'read_only', message: '图层读不出来，先只能看' };
+  state.take({ type: 'snapshot', seq: 1, saved: true, problem: null });
+  state.take({ type: 'change', seq: 2, actor: 'person' });
+  assert.deepEqual([state.text(), state.unsaved()], ['保存中', { settling: true, lost: 0, held: false }]);
+  state.take({ type: 'change', seq: 3, actor: 'external' });
+  state.take({ type: 'status', seq: 4, problem });
+  assert.deepEqual([state.text(), state.problem(), state.unsaved()], ['没写进文件：图层读不出来，先只能看', problem, { settling: false, lost: 0, held: true }]);
+  state.take({ type: 'status', seq: 5, problem: null });
+  assert.deepEqual([state.text(), state.unsaved()], ['保存中', { settling: true, lost: 0, held: false }]);
+  state.take({ type: 'saved', seq: 6 });
+  assert.deepEqual([state.text(), state.unsaved()], ['已保存', null]);
 });
 
 test('只能看的文件（read_only）不是没存上：不写原因，也不算有没存下的', () => {

@@ -16,7 +16,7 @@ const MOST = 2;
 /** 垫着的最多留多久，毫秒：从加上那一层算起。 */
 const KEEP_MS = 10_000;
 
-interface Coming { node: HTMLElement; box: [x: number, y: number, w: number, h: number]; /** 已经加上的那一层。 */ id: string | null; until: number }
+interface Coming { node: HTMLElement; /** 框照着哪一张底图算的。 */ src: string; box: [x: number, y: number, w: number, h: number]; /** 已经加上的那一层。 */ id: string | null; until: number }
 
 export interface Placing {
   pick(): void;
@@ -49,13 +49,13 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, fr
     if (!desk.mayEdit()) return desk.say(desk.viewing() ? '正在看旧版本，回到现在再放' : '这张图只能看，先另存一份');
     desk.hold({});
     if (touch) chrome.close();
-    const { w, h } = desk.paper()!;
+    const { src, w, h } = desk.paper()!;
     const [cx, cy] = at ?? camera.toPaper(camera.middle());
     const [x, y] = [Math.min(w, Math.max(0, cx)), Math.min(h, Math.max(0, cy))];
     const boxed = (width: number, height: number): Coming['box'] => [Math.round(x - width / 2), Math.round(y - height / 2), Math.max(1, Math.round(width)), Math.max(1, Math.round(height))];
     const node = document.createElement('div');
     node.className = 'im-coming';
-    const one: Coming = { node, box: boxed(w * SHARE, h * SHARE), id: null, until: Infinity };
+    const one: Coming = { node, src, box: boxed(w * SHARE, h * SHARE), id: null, until: Infinity };
     const url = URL.createObjectURL(file);
     const image = new Image();
     image.alt = '';
@@ -74,7 +74,7 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, fr
       if (stopped) return;
       again();
       const id = desk.newId('pic');
-      const added = desk.arrive({ do: 'add', layer: id, data: { kind: 'picture', name: desk.named(name), px: key, fit: one.box } });
+      const added = desk.arrive({ do: 'add', src, layer: id, data: { kind: 'picture', name: desk.named(name), px: key, fit: one.box } });
       here();
       if (!(await added) || stopped) return drop(one);
       one.id = id;
@@ -129,7 +129,7 @@ export function createPlacing({ desk, content, before, chrome, pieces, stage, fr
     tick() {
       const { x, y, zoom } = camera.get();
       for (const one of coming) {
-        one.node.hidden = desk.viewing(); // 旧版本里没有它
+        one.node.hidden = desk.viewing() || desk.paper()?.src !== one.src; // 旧版本里没有它；底图换过，它也放不进来了
         const layer = one.id === null ? null : desk.layer(one.id);
         if (one.id !== null && (!layer || performance.now() > one.until || (pieces.fresh(stage.facts().n, layer) && stage.shown()))) {
           drop(one);

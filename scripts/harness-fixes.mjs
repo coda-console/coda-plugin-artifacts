@@ -168,7 +168,7 @@ export async function fixesChecks(h) {
 
   const KINDS = 'kinds.board.json';
   const THREAD = 'coda://threads/00000000-0000-4000-8000-000000000001';
-  await step('fix-link-kinds', '各类链接：Coda 地址交给客户端、邮箱复制、文件在本页换过去或交给打开方式，能退回；走出工作目录的说打不开', async () => {
+  await step('fix-link-kinds', '各类链接：Coda 地址交给客户端、邮箱复制、文件请宿主开或交给打开方式，回来停在原处；走出工作目录的说打不开', async () => {
     const link = (id, y, href, title) => ({ type: 'link', id, x: 0, y, href, title });
     const board = (items) => JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '各类链接', items });
     await writeFile(join(h.WORKSPACE, KINDS), board([
@@ -214,11 +214,8 @@ export async function fixesChecks(h) {
       await move(5, 400);
       await sleep(600);
     }
-    // 换过去、退回来。
-    const goBack = async () => {
-      if (IOS) await cdp.send('Runtime.evaluate', { expression: `document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'back', value: { steps: 1 } }, '*')` }, h.page);
-      else await ui.click('.ca-chrome [data-action="back"]');
-    };
+    // 换过去、点回自己的标签（这个台子照旧客户端办：给这一页换打开参数）。
+    const goBack = () => go(KINDS);
     const camera0 = await camera();
     await sleep(800);
     await tap(await arrow('K3'));
@@ -229,7 +226,7 @@ export async function fixesChecks(h) {
     await nowAt(KINDS);
     await boardUp();
     await settled();
-    must((await camera()) === camera0, '退回来停在离开时那一处', [camera0, await camera()]);
+    must((await camera()) === camera0, '回来停在离开时那一处', [camera0, await camera()]);
     await sleep(800);
     await tap(await spot(`${node('N1')} a.wb-text-link`));
     await nowAt('docs/plan.md');
@@ -246,7 +243,7 @@ export async function fixesChecks(h) {
     await until('远处那张在画面中间', () => ev(`(() => { const one = document.querySelector('#root [data-wb-id="far"]'); if (!one) return false; const box = one.getBoundingClientRect(); const x = box.left + box.width / 2, y = box.top + box.height / 2; return x > 0 && x < innerWidth && y > 0 && y < innerHeight; })()`), 6000);
     await goBack();
     await nowAt(KINDS);
-    return '会话地址、pdf 交给宿主，邮箱只复制，走出工作目录的打不开；计划、另一块板换过去再退回，停在原处';
+    return '会话地址、pdf 交给宿主，邮箱只复制，走出工作目录的打不开；计划、另一块板换过去再回来，停在原处';
   });
 
   const PICKS = 'picks.board.json';

@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import * as plugin from '../plugin/main.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import { mayGo, startEmbeds } from './harness-embeds.mjs';
-import { ENTRY, TYPES, entryHtml, relay, spent } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, inPlace, relay, spent } from './harness-host.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { samplePage } from './html-sample.mjs';
 import { mockStart } from './start-rig.mjs';
@@ -107,6 +107,7 @@ const embeds = await startEmbeds({ host: base, read: (path) => call('GET', path.
 const streams = new Set();
 let origin;
 const views = new Map(); // 开着的窗口：编号 → { opening 先打开哪一份, kept 视图最后存的那一格, hear }
+let afresh = false; // 载入时不给上次存的那一格
 /** 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。另有 `rig.inside`：在网页里算一句；`rig.sent`：说给框里的话；
  *  `rig.forge(话)`：冒充框里说一句（网页拿到了口子就能这样）；`rig.raw(话)`：同上，连引导脚本的话也能冒充；`rig.first = { kind, say }`：下一次对框里说 `kind` 时抢在它前面答，只抢一次；`rig.dropped`：形状不对、被框外丢掉的话；`rig.kept`：框里最后说的「存储改了哪几项」。 */
 const HOSTING = `<script>(() => {
@@ -134,6 +135,7 @@ const HOSTING = `<script>(() => {
     if (source !== window || data?.codaView !== 'call') return;
     let reply;
     try { reply = await (await real(base + '/bridge', { method: 'POST', body: JSON.stringify({ view, method: data.method, params: data.params ?? null }) })).json(); } catch (error) { reply = { error: String(error?.message ?? error) }; }
+    if (reply.context) rig.go(reply.context);
     window.postMessage({ codaView: 'reply', id: data.id, ...reply }, '*');
   }, true);
   new EventSource(base + '/events?view=' + view).addEventListener('message', (event) => window.postMessage({ codaView: 'event', name: 'message', value: { message: JSON.parse(event.data), machine: 'harness' } }, '*'));
@@ -166,11 +168,13 @@ async function serve(req, res) {
     const view = views.get(which) ?? {};
     let value = null;
     if (method === 'post') await view.hear?.(params.message);
-    if (method === 'open') net.opened.push(params.url);
+    const context = method === 'open' ? inPlace(SESSION, params.target) : null;
+    if (context) view.opening = context.args;
+    else if (method === 'open') net.opened.push(params.url);
     if (method === 'back') net.backs.push(params.path);
     if (method === 'state') view.kept = params.value;
     if (method === 'embed') value = embeds.embed(params.url);
-    return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ value }));
+    return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ value, ...(context ? { context } : {}) }));
   }
   if (url.pathname.startsWith('/service/')) {
     if (net.offline) return res.destroy();
@@ -199,7 +203,7 @@ async function serve(req, res) {
   if (file !== ENTRY) return res.end(content);
   const which = url.searchParams.get('view');
   const { opening = null, kept = null } = views.get(which) ?? {};
-  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
+  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true, state: afresh ? null : kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
   return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin)).replace('VIEW', JSON.stringify(which)).replaceAll('LATE', JSON.stringify(LATE ?? '')).replaceAll('LAG', LAG)}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
@@ -442,8 +446,11 @@ try {
   if (wanted.length === 0) throw new Error(`没有名字以 ${ONLY?.join('、')} 开头的步骤；有的是：${all.map(({ id }) => id).join(' ')}`);
   console.log(`${WEBKIT ? 'WebKit' : 'Chrome'}，${IOS ? 'iPhone' : 'Mac'} ${width}×${height}，${wanted.length} 步`);
   await write('first.html', samplePage());
-  await h.visit('first.html');
   for (const [index, { id, title, run: walk }] of wanted.entries()) {
+    // 上一步留着没交的话，换到别的文件时顶上会一直挂着一条说这件事：清掉，每一步都从什么也没留着开始。
+    afresh = true;
+    await h.visit('first.html');
+    afresh = false;
     const began = Date.now();
     try {
       // 浏览器哪一下没回话就停在那里：说出是哪一步，别让整轮挂着。

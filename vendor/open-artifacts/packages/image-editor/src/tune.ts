@@ -22,7 +22,8 @@ export interface TuneHost {
   content: HTMLElement;
   /** 这几层有在外面的，就挪到眼前。 */
   reveal(layers: readonly string[]): void;
-  redraw(): void;
+  /** `all`：不只描边，外框里的也再看一遍。 */
+  redraw(all: boolean): void;
   /** 回到现在的（看着旧版本时）。 */
   leave(): void;
 }
@@ -36,7 +37,10 @@ export interface Tune {
 
 export function connectTune({ scope, chrome, desk, host, capability, comments, layerOf, rectOf, content, reveal, redraw, leave }: TuneHost): Tune {
   const { layers } = desk;
-  const panels = createPanels(host, desk, redraw);
+  const panels = createPanels(host, desk, () => redraw(false), () => {
+    tell();
+    redraw(true);
+  });
   const threads = (): readonly CommentThread[] => comments.store.getState().threads;
   const targets = (id: string | undefined): string[] => {
     const said = layerOf(threads().find((one) => one.id === id)?.anchor ?? '');

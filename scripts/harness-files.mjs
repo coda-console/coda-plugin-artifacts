@@ -1,7 +1,7 @@
 // 「全部文件」这一页单独的测试台：真的模块（boards 服务）、真的页面（view/host/files-page.mjs）、和插件视图一样的内容安全策略。
 //   node scripts/harness-files.mjs                    全部步骤（自己造一个工作目录，跑完删掉）
 //   node scripts/harness-files.mjs --only=找回       只跑名字以它开头的
-//   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读；再带 --lost 只截「找回」
+//   node scripts/harness-files.mjs --shots <目录> [--dir <工作目录>]   只截图；--dir 指一个现成的目录，只读；再带 --lost 只截「找回」，带 --opening 只截正在打开
 // 首页怎么进来、打开以后怎样，在 harness.mjs、harness-markdown.mjs 里。
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -130,7 +130,8 @@ import { filesPage } from './host/files-page.mjs';
 import { FORMATS } from './host/formats/index.mjs';
 import { pathOfInput } from './host/entry.mjs';
 const three = location.hash.includes('three');
-window.did = { opened: [], failed: [], asked: [], answered: [] };
+window.icons = FORMATS.map((one) => one.icon);
+window.did = { opened: [], failed: [], asked: [], answered: [], strays: [] };
 const ask = async (route, body) => {
   did.asked.push([route, body]);
   const response = await fetch('/service/boards/' + route, { method: 'POST', body: JSON.stringify({ session: 's', ...body }) });
@@ -145,6 +146,11 @@ window.page = filesPage({
   load: (body) => ask('files', body), thumbs: (paths) => ask('thumbs', { paths }), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
   adopt: (body) => ask('adopt', body), sample: () => ask('sample', {}), lost: () => ask('lost', {}), putBack: (body) => ask('back', body), pathOf: pathOfInput,
   open: async (path) => (path === did.bad ? page.complain('打不开：坏了') : did.opened.push(path)), diagnose: () => did.opened.push('诊断'),
+  viewed: { watch: (draw) => { window.saw = draw; } },
+  pointed: { rows: () => window.leading ?? [], onChange: (run) => { window.lead = (rows) => { window.leading = rows; run(); }; return () => {}; }, watch: () => {} },
+  ...(location.hash.includes('back') && { back: { path: 'docs/说明.md', name: '说明', run: () => {} } }),
+  ...(location.hash.includes('several') && { opened: { rows: () => [{ id: 'm', name: '十二月的计划', path: 'docs/计划.md', icon: '' }], taken: () => [], off: () => {}, onChange: () => () => {}, watch: () => {} } }),
+  strays: { watch: (draw) => { window.stray = draw; }, drop: (id) => did.strays.push(['不要了', id]), open: async (path, id) => did.strays.push([path, id]) },
   failed: (error, retry) => { did.failed.push(error.message); page.say('列不出文件：' + error.message, { label: '再试一次', run: retry }); },
 });
 await page.refresh();
@@ -155,11 +161,14 @@ const HOME = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><met
 <meta http-equiv="Content-Security-Policy" content="POLICY"><title>Coda Artifacts</title><link rel="icon" href="data:,">LINKS<style>html,body{height:100%}</style></head><body>BODY<script type="module">
 import { chooseFile } from './host/entry.mjs';
 import { SERVICE } from './host/service.mjs';
+import { createTurn } from './host/turn-to.mjs';
 const real = window.fetch.bind(window);
 window.fetch = (input, init) => real(String(input).replace(SERVICE, '/service/'), init);
-window.did = { opened: [] };
-// 打开一直不回答：首页留在原地，点过的看得出点过。
-chooseFile({ session: location.hash.includes('nosession') ? null : 's', open: (path) => (did.opened.push(path), new Promise(() => {})), diagnose: () => did.opened.push('诊断') });
+window.did = { opened: [], answer: {} };
+// 打开一直不回答，等 did.answer[路径](没开成的原因) 放行：首页留在原地，点过的看得出点过。single 是一份文件一个标签的页。
+const open = (path) => (did.opened.push(path), new Promise((done, fail) => { did.answer[path] = (why) => (why ? fail(Object.assign(new Error(why), { said: true })) : done(path)); }));
+const turn = location.hash.includes('single') ? { turn: createTurn({ one: true, coda: { open: async () => {} }, ask: async (_, { path }) => ({ absolute: '/w/' + await open(path) }) }) } : {};
+chooseFile({ ...turn, session: location.hash.includes('nosession') ? null : 's', open, diagnose: () => did.opened.push('诊断') });
 window.ready = true;
 </script></body></html>`;
 const server = createServer(async (req, res) => {
@@ -447,6 +456,28 @@ async function steps() {
     assert.equal(await tab.overflow(), 0);
     await tab.close();
   });
+  for (const phone of [false, true]) await step(`旧格子里的字，${phone ? '手机' : 'Mac'}：搜索框下一份一行，在这一页里打开；读不出的只说原因，没有了的才能不要；名字只是字；没了就收起来`, async () => {
+    tab = await start(phone ? { width: 390, height: 780, mobile: true, hash: 'phone' } : { width: 320, height: 680 });
+    assert.deepEqual(await tab.all('.ca-files-strays'), []);
+    await tab.evaluate(`stray(${JSON.stringify([{ id: 'a', path: 'docs/计划.md', name: `${EVIL} ${'很长的名字'.repeat(12)}` }, { id: 'b', why: '一时读不出' }, { id: 'c', gone: true, words: ['第一句', EVIL, '第二句'.repeat(400)] }])})`);
+    const rows = await tab.all('.ca-files-strays .ca-files-note');
+    assert.equal(rows.length, 3);
+    assert.ok(rows[0].includes(EVIL) && rows[0].includes('只在这一页里找得回来') && rows[0].trim().endsWith('打开'), rows[0]);
+    assert.equal(rows[1], '一份文件有没交上的字，现在打不开：一时读不出');
+    assert.ok(rows[2].startsWith('一份打不开的文件有没交上的字：\n第一句\n') && rows[2].includes(EVIL) && rows[2].includes('第二句第二句') && rows[2].trim().endsWith('不要了'), rows[2].slice(0, 200));
+    assert.ok(await tab.evaluate(`(() => { const one = document.querySelector('[data-stray="c"] span'); return one.scrollHeight > one.clientHeight && one.clientHeight <= innerHeight * 0.31 && getComputedStyle(one).webkitUserSelect === 'text'; })()`), '太长的在那一条里滚，能选能拷');
+    assert.equal(await tab.overflow(), 0);
+    const [box, find] = await tab.evaluate(`['.ca-files-strays', '.ca-files-find'].map((one) => document.querySelector(one).getBoundingClientRect().top)`);
+    assert.ok(box > find, '在搜索框下面');
+    if (phone) assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('.ca-files-strays button')].map((one) => { const after = getComputedStyle(one, '::after'); return one.getBoundingClientRect().height + (after.content === 'none' || after.position !== 'absolute' ? 0 : -2 * Math.min(0, parseFloat(after.top) || 0)); }).filter((height) => height < 44)`), []);
+    await tab.tap('[data-stray="a"] button');
+    await tab.tap('[data-stray="c"] button');
+    await until('都办了', () => tab.evaluate('did.strays.length === 2'));
+    assert.deepEqual(await tab.evaluate('did.strays'), [['docs/计划.md', 'a'], ['不要了', 'c']]);
+    await tab.evaluate('stray([])');
+    await until('收起来了', async () => (await tab.all('.ca-files-strays')).length === 0);
+    await tab.close();
+  });
   await step('多登记一种格式：不改这一页就有它的段、小图和新建；三种以上最上面有「最近」', async () => {
     const off = registerFormat({ name: 'plain', extensions: ['.note'], typed: ['.note'], labels: { file: '便笺' }, home: { headBytes: 100, titleOf: (text) => text.split('\n')[0] || null, blank: (title) => `${title}\n` } });
     try {
@@ -547,6 +578,75 @@ async function steps() {
       }
     }
   });
+  /** 每一样东西在哪、多大；藏着的、「正在打开…」那几个字和它换下来的不算。 */
+  const places = (tab) => tab.evaluate(`[...document.querySelectorAll('.ca-files button, .ca-files h2, .ca-files-note, .ca-files-name, .ca-files-pic, .ca-files-losts, .ca-files-lost')].filter((one) => one.getClientRects().length).map((one) => { const box = one.getBoundingClientRect(); return [one.className + ' ' + (one.dataset.goes ?? one.closest('[data-goes]')?.dataset.goes ?? ''), box.x, box.y, box.width, box.height].join('|'); })`);
+  const busy = (tab) => tab.evaluate(`[...document.querySelectorAll('[aria-busy="true"]')].map((one) => [one.dataset.goes, one.querySelector('.ca-files-going').innerText].join('|'))`);
+  for (const [size, view] of [['320', { width: 320, height: 680 }], ['760', { width: 760, height: 680 }], ['iPhone', { width: 390, height: 780, mobile: true }]]) {
+    await step(`正在打开，${size}：写在点的那一行上，紧接着点第二份也点得准，各写各的，别的一个点都不动；开成了、没开成都换回来`, async () => {
+      await fill(FILES);
+      const home = await start({ ...view, at: `${origin}/view/home.html`, hash: 'single' });
+      await until('列出来', () => home.evaluate(`Boolean(document.querySelector('#ca-entry [data-path="docs/计划.md"]'))`));
+      await home.pictures();
+      const [plan, card] = ['docs/计划.md', '项目/路线图.board.json'];
+      await home.evaluate(`document.querySelector('[data-path="${plan}"]').scrollIntoView({ block: 'center' })`);
+      const before = await places(home);
+      const at = await home.evaluate(`['${plan}', '${card}'].map((path) => { const box = document.querySelector('[data-path="' + path + '"]').getBoundingClientRect(); return [box.x + box.width / 2, box.y + box.height / 2]; })`);
+      await home.click(...at[0]);
+      await until('写着正在打开', async () => (await busy(home)).join() === `${plan}|正在打开…`);
+      assert.deepEqual(await places(home), before);
+      await home.click(...at[1]);
+      await until('两份各写各的', async () => (await busy(home)).sort().join() === [`${plan}|正在打开…`, `${card}|正在打开…`].sort().join());
+      assert.deepEqual([await places(home), await home.evaluate('did.opened')], [before, [plan, card]]);
+      assert.match(await home.evaluate(`document.querySelector('.ca-files-heard[role="status"]').textContent`), /^正在打开 .+、.+…$/);
+      await home.evaluate(`did.answer['${card}']()`);
+      await until('开成的换回来', async () => (await busy(home)).join() === `${plan}|正在打开…`);
+      assert.deepEqual(await places(home), before);
+      await home.evaluate(`did.answer['${plan}']('坏了')`);
+      await until('没开成的换回来，原因写在搜索框下面', async () => (await busy(home)).length === 0 && (await home.all('.ca-files-fault')).join() === '没能打开「计划」：坏了');
+      assert.deepEqual([await home.all('.ca-files-going'), home.problems], [[], []]);
+      await home.close();
+      // 一页里换着看的：同一种写法
+      const many = await start({ ...view, at: `${origin}/view/home.html` });
+      await until('列出来', () => many.evaluate(`Boolean(document.querySelector('#ca-entry [data-path="${plan}"]'))`));
+      await many.tap(`[data-path="${plan}"]`);
+      await until('写着正在打开', async () => (await busy(many)).join() === `${plan}|正在打开…`);
+      assert.deepEqual(await many.all('.ca-files-note'), []);
+      await many.evaluate(`did.answer['${plan}']('坏了')`);
+      await until('没开成的换回来', async () => (await busy(many)).length === 0 && (await many.all('.ca-files-fault')).join() === '「计划」打不开：坏了');
+      await many.close();
+    });
+    await step(`正在打开，${size}：指着的、上次看过的、开着的几份、旧格子里的、回去那一行、搜到的，高和宽都不变，话不出格`, async () => {
+      await fill(FILES);
+      tab = await start({ ...view, hash: `${view.mobile ? 'phone ' : ''}back several` });
+      await tab.evaluate(`(() => {
+        lead([{ id: 'a', path: 'docs/计划.md', name: '十二月的计划', say: '好' }, { id: 'b', path: 'README.md', name: '总览', say: '这一段说得很长，要折成好几行才写得下，'.repeat(4) }]);
+        saw([{ id: 'c', path: 'docs/说明.md', name: '周', icon: '' }, { id: 'd', path: 'docs/计划.md', name: '计划', icon: '' }, { id: 'e', path: 'README.md', name: '一个很长很长的名字'.repeat(6), icon: '' }]);
+        stray([{ id: 'f', path: 'docs/计划.md', name: '很长的名字'.repeat(12) }, { id: 'g', why: '一时读不出' }]);
+      })()`);
+      await tab.pictures();
+      for (const query of ['', '计划']) {
+        await tab.fill(FIND, query || ' ');
+        if (query) await until('搜到了', async () => (await tab.all('.ca-files-body mark')).length > 0);
+        else await tab.evaluate(`document.querySelector('.ca-files-clear').click()`);
+        await until('都画完了', () => tab.evaluate('did.asked.length === did.answered.length'));
+        const before = await places(tab);
+        const goes = await tab.evaluate(`[...document.querySelectorAll('[data-goes]')].map((one) => one.dataset.goes)`);
+        assert.ok(goes.length >= (query ? 3 : 14), goes.join());
+        await tab.evaluate(`window.offs = ${JSON.stringify([...new Set(goes)])}.map((path) => page.opening(path))`);
+        assert.equal((await busy(tab)).length, goes.length);
+        assert.deepEqual([await places(tab), await tab.overflow()], [before, 0]);
+        assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('.ca-files-going')].filter((one) => {
+          const [word, box] = [one.getBoundingClientRect(), one.closest('[data-goes]').getBoundingClientRect()];
+          const beside = [...one.closest('[data-goes]').querySelectorAll('*')].filter((other) => other !== one && !other.closest('.ca-files-pic') && !other.children.length && other.getClientRects().length && getComputedStyle(other).visibility === 'visible').map((other) => other.getBoundingClientRect());
+          return beside.some((other) => other.left < word.right - 0.5 && other.right > word.left + 0.5 && other.top < word.bottom - 0.5 && other.bottom > word.top + 0.5) || word.left < box.left || word.right > box.right || word.top < box.top || word.bottom > box.bottom || one.scrollWidth > one.clientWidth + 1 || parseFloat(getComputedStyle(one).fontSize) < 11;
+        }).map((one) => one.closest('[data-goes]').className)`), [], '字要整个写在那一行里，不压着别的');
+        await tab.evaluate('offs.forEach((off) => off())');
+        assert.deepEqual([await busy(tab), await places(tab)], [[], before]);
+      }
+      assert.deepEqual(tab.problems, []);
+      await tab.close();
+    });
+  }
   const LOST = '.ca-files-losts .ca-files-more';
   const rows = (tab) => tab.evaluate(`[...document.querySelectorAll('.ca-files-lost')].map((one) => [one.querySelector('.ca-files-name').textContent, ...[...one.querySelectorAll('.ca-files-sub > :not(time)')].map((part) => part.textContent), one.querySelector('button')?.textContent ?? ''].join('|'))`);
   const usual = handler;
@@ -571,6 +671,10 @@ async function steps() {
       await until('上面也列出来', () => tab.evaluate(`Boolean(document.querySelector('.ca-files-row[data-path="旧/计划.md"]'))`));
       assert.ok(Math.abs(await tab.evaluate(next) - top) < 1, '上面多了一行，别的几行不该挪地方');
       assert.equal(await has('旧/计划.md'), '# 发布计划\n\n先备份。\n');
+      const still = await places(tab);
+      await tab.evaluate(`window.off = page.opening('旧/计划.md')`);
+      assert.deepEqual([(await busy(tab)).sort(), await row('发布计划'), await places(tab)], [['旧/计划.md|正在打开…', '旧/计划.md|正在打开…'], '发布计划|旧/计划.md|放回来了|正在打开…|打开', still], '上面的列表和放回来的那一行都写');
+      await tab.evaluate('off()');
       await act('发布计划');
       assert.equal(await tab.opened(1), '旧/计划.md');
       await act('会议记录');
@@ -659,12 +763,30 @@ async function lostShots(views, save) {
   handler = usual;
 }
 
+/** 正在打开的几张：平时的样子，和两份正开着、另有一份页面上没有它那一行的样子。 */
+async function openingShots(views, save) {
+  await fill({ '产品/路线图.board.json': FILES['项目/路线图.board.json'], '产品/登录流程.board.json': board('登录流程', [note('a', 0, 0, 'green'), note('b', 260, 60, 'pink')]), 'README.md': '# 总览\n', 'docs/计划.md': '# 季度计划\n', 'docs/周报.md': '# 周报\n', 'docs/会议记录.md': '# 会议记录\n' });
+  for (const [size, view] of Object.entries(views)) for (const dark of [false, true]) {
+    const tab = await start({ ...view, dark });
+    if (view.mobile) await tab.evaluate(`(lead([{ id: 'a', path: 'README.md', name: '总览', say: '第三季度的目标，先看这一段再改' }]), saw([{ id: 'c', path: 'docs/计划.md', name: '季度计划', icon: icons[1] }, { id: 'd', path: '产品/登录流程.board.json', name: '登录流程', icon: icons[0] }]))`);
+    await tab.pictures();
+    const name = `正在打开-${size}${dark ? '-深色' : ''}`;
+    await save(tab, `${name}-之前`);
+    await tab.evaluate(`['docs/计划.md', '产品/路线图.board.json', 'README.md'].forEach((path) => page.opening(path))`);
+    await save(tab, name);
+    await tab.evaluate(`page.opening('../别处/季度复盘.md', '季度复盘')`);
+    await save(tab, `${name}-没有它那一行`);
+    await tab.close();
+  }
+}
+
 async function shots() {
   await mkdir(SHOTS, { recursive: true });
   if (!DIR) await fill(FILES);
   const full = workspace;
   const views = { 320: { width: 320, height: 680 }, 760: { width: 760, height: 680 }, iPhone: { width: 390, height: 720, mobile: true, hash: 'phone' } };
   const save = async (tab, name) => writeFile(join(SHOTS, `${name}.png`), await tab.screenshot());
+  if (process.argv.includes('--opening')) return openingShots(views, save);
   if (process.argv.includes('--lost')) return lostShots({ Mac: { width: 760, height: 620 }, iPhone: views.iPhone }, save);
   for (const [size, view] of Object.entries(views)) {
     for (const dark of [false, true]) {

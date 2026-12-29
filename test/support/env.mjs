@@ -25,6 +25,7 @@ export function acceptsHost(plugin) {
 export async function loadLib(plugin = PLUGIN) {
   const load = (name) => import(pathToFileURL(join(plugin, 'lib', name)).href);
   const [buffer, comments, tools, service, boards] = await Promise.all(['buffer', 'comments', 'tools', 'service', 'boards'].map((name) => load(`${name}.mjs`)));
+  const focus = await load('focus.mjs').catch(() => ({})); // 很早的版本没有
   return {
     // 内核已经迁到宿主适配层的版本认适配对象 host；更早的版本（生成状态目录样本时的那个提交，或只加了适配层文件的中间版本）认宿主对象 coda。
     hosted: acceptsHost(plugin),
@@ -33,6 +34,7 @@ export async function loadLib(plugin = PLUGIN) {
     registerTools: tools.registerTools,
     filesHandler: service.filesHandler,
     boardsHandler: boards.boardsHandler,
+    focusFor: focus.focusFor,
   };
 }
 
@@ -59,7 +61,7 @@ export async function startEnv({ lib, workspace, state, threads, tell, open = tr
   const store = focus?.(buffer);
   await lib.registerTools(target, { buffer, comments, ...(store ? { focus: store } : {}) });
   const handler = lib.filesHandler(buffer, comments, state, store ? { focus: store } : undefined);
-  const boards = lib.boardsHandler(target, SAMPLE, state);
+  const boards = lib.boardsHandler(target, SAMPLE, state, { focus: store ?? lib.focusFor?.(buffer, state) });
   const id = open ? (await buffer.open({ session: 's1', path: FILE })).id : null;
   return {
     mock, buffer, comments, handler, boards, id, state, workspace,

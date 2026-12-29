@@ -41,15 +41,27 @@ test('扩展名不分大小写：页面和模块认的是同一种（Coda 的菜
   assert.equal(formatFor('BOARD.JSON'), undefined, '前面没有名字的不算白板');
 });
 
-test('清单里「在 Artifacts 中打开」的后缀：首页列的那几种格式的扩展名，再加上图片这几种；指着侧栏那个视图，要路径', async () => {
+test('清单里「在 Artifacts 中打开」：一种格式一条、各有各的图标，合起来正好是首页列的几种和图片的扩展名', async () => {
   const { contributes, engines } = JSON.parse(await readFile(join(PLUGIN, 'package.json'), 'utf8'));
-  const [action, ...more] = contributes.fileActions;
-  assert.deepEqual(more, []);
-  assert.deepEqual(action.suffixes.toSorted(), FORMATS.filter((format) => format.home || format.name === 'image').flatMap((format) => format.extensions.map((extension) => extension.slice(1))).toSorted());
+  const actions = contributes.fileActions;
+  const takes = FORMATS.filter((format) => format.home || format.name === 'image');
+  const suffixesOf = (format) => format.extensions.map((extension) => extension.slice(1)).toSorted();
+  // 不去重：一个后缀写进两条，菜单里就有两项
+  assert.deepEqual(actions.flatMap((action) => action.suffixes).toSorted(), takes.flatMap(suffixesOf).toSorted());
+  // 标签前面的图标跟着后缀走，所以一条只管一种格式
+  const formatOf = (action) => formatFor(`x.${action.suffixes[0]}`);
+  for (const action of actions) assert.deepEqual(action.suffixes.toSorted(), suffixesOf(formatOf(action)), action.id);
+  assert.deepEqual(Object.fromEntries(actions.map((action) => [formatOf(action).name, [action.id, action.icon]])), {
+    board: ['open-artifact', 'rectangle.on.rectangle'],
+    markdown: ['open-document', 'doc.text'],
+    html: ['open-web', 'macwindow'],
+    image: ['open-image', 'photo'],
+  });
+  // 四条的名字、视图、要的东西都一样：人看到的是同一个动作
+  for (const { title, view, needs } of actions) assert.deepEqual({ title, view, needs }, { title: '在 Artifacts 中打开', view: 'board', needs: ['path', 'write'] });
+  assert.deepEqual(contributes.views.find((view) => view.id === 'board')?.in, ['side']);
   assert.equal(formatFor('猫.JPG').home, undefined, '首页不列图片');
-  assert.deepEqual(contributes.views.find((view) => view.id === action.view)?.in, ['side']);
-  assert.deepEqual(action.needs, ['path', 'write']);
-  assert.ok(engines.coda >= 106, '这一项从 API Level 106 起才有');
+  assert.ok(engines.coda >= 106, '这一项（连同 icon）从 API Level 106 起才有');
 });
 
 test('点开时带的行号：只有文档说得出那一处，别的格式不管', () => {
