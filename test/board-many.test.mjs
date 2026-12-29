@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
-import { anchorOn, boardComments, boardPlaces, connectMany, installKeyboard, manyIds, pickingBar, placeOn, selectPress, startMany, toolsPage, TOO_MANY, useBoard, useCamera, useComments, useInteraction, useLookingBack, useMany, useSelection, useTool, wholeIds } from './support/tools-page.mjs';
+import { anchorOn, boardComments, boardPlaces, connectMany, hitContext, installKeyboard, manyIds, manyTargetAt, pickingBar, placeOn, selectPress, startMany, toolsPage, TOO_MANY, useBoard, useCamera, useComments, useInteraction, useLookingBack, useMany, useSelection, useTool, wholeIds } from './support/tools-page.mjs';
 
 const card = (x, y, more = {}) => ({ type: 'shape', kind: 'rounded', x, y, w: 100, h: 60, color: 'blue', text: '', ...more });
 /** 一行四张卡片；下面一块区域，里面一张；一条直线、一条连着两张的箭头；锁着的一张。 */
@@ -190,6 +190,52 @@ test('整组一起加、一起去', async (t) => {
   assert.deepEqual(w.open(), ['g1+g2', '']);
   w.tap([50, 730]);
   assert.deepEqual([w.open(), w.toasts()], [['g1+g2', ''], ['至少留一处']], '去掉整组就一处也不剩了');
+});
+
+test('多选里点蓝勾就是去掉：伸在外面的一半、压着旁边那样的一半都算；勾外面是旁边那样；手指在空处点偏一点也算', async (t) => {
+  const w = await many(t, { ...START, side: card(104, -100, { w: 30, h: 160 }) });
+  const at = (x, y, pointer = 'mouse') => manyTargetAt(hitContext(), { x, y }, pointer, manyIds());
+  startMany();
+  w.tap(A);
+  w.tap(D);
+  assert.deepEqual([at(528, -8), at(538, -12), at(538, -12, 'touch')], [{ id: 'd', on: true }, undefined, { id: 'd', on: true }], '勾在右上角，中心在角上');
+  w.tap([528, -8]);
+  assert.deepEqual(w.ids(), ['a']);
+  assert.deepEqual([at(107, -5), at(114, -12), at(114, -12, 'touch')], [{ id: 'a', on: true }, { id: 'side', on: false }, { id: 'side', on: false }], '勾压着旁边那样；离开勾一点就是旁边那样，手指也一样');
+  w.tap([114, -12], { pointer: 'touch' });
+  w.tap([107, -5]);
+  assert.deepEqual(w.ids(), ['side']);
+  w.tap([100, 520]);
+  assert.deepEqual(at(108, 512), { id: 'line', on: true }, '箭头的勾在线的中间');
+});
+
+test('加号、减号说的就是点下去会怎样：一组里先去掉过一个，留下的那个上是加号；随机点两百下都对得上', async (t) => {
+  const w = await many(t, { ...START, g1: card(0, 700, { groups: ['g'] }), g2: card(140, 700, { groups: ['g'] }) });
+  const at = (point, pointer) => manyTargetAt(hitContext(), { x: point[0], y: point[1] }, pointer, manyIds());
+  startMany();
+  w.tap([50, 730]);
+  assert.deepEqual(at([50, 730], 'mouse'), { id: 'g1', on: true });
+  w.picks.drop(w.picks.places()[1].id);
+  assert.deepEqual([w.ids(), at([50, 730], 'mouse')], [['g1'], { id: 'g1', on: false }]);
+  w.tap([50, 730]);
+  assert.deepEqual(w.ids(), ['g1', 'g2'], '把缺的加回来');
+  const { next: r } = random(7), count = { on: 0, off: 0, none: 0, half: 0 };
+  for (let n = 0; n < 200; n += 1) {
+    const loose = r() < 0.5 ? 'g1' : 'g2';
+    if (w.ids().includes('g1') && w.ids().includes('g2') && r() < 0.3) w.picks.drop(w.picks.places().find((one) => wholeIds(one.anchor)[0] === loose).id);
+    const pointer = r() < 0.5 ? 'mouse' : 'touch';
+    const [id] = [...w.ids(), 'g1'].sort(() => r() - 0.5);
+    const box = useBoard.getState().byId.get(id);
+    const point = r() < 0.5 && box.w ? [box.x + box.w + r() * 40 - 20, box.y + r() * 40 - 20] : [r() * 700 - 50, r() < 0.4 ? 690 + r() * 80 : r() * 600 - 30];
+    const before = w.ids(), said = at(point, pointer);
+    if (before.some((one) => /^g/.test(one)) && !(before.includes('g1') && before.includes('g2')) && /^g/.test(said?.id)) count.half += 1;
+    w.tap(point, { pointer });
+    const after = w.ids();
+    if (!said) assert.deepEqual(after, before, `${point}`);
+    else assert.deepEqual([after.includes(said.id), after.length < before.length], [!said.on, said.on], `${point}：${JSON.stringify(said)}`);
+    count[said ? (said.on ? 'on' : 'off') : 'none'] += 1;
+  }
+  assert.ok(Object.values(count).every((one) => one >= 5), JSON.stringify(count));
 });
 
 test('写到一半再指一处：加、去掉头一样，字还在；交出去是一条，几样都点得出名', async (t) => {

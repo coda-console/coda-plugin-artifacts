@@ -64,6 +64,7 @@ export const { useLookingBack, pickOld } = await load(`${EDITOR}state/looking-ba
 export const { useInteraction } = await load(`${EDITOR}selection/store`);
 export const { pickingBar } = await load('editor-kit/src/collab/picks');
 export const { selectPress } = await load(`${EDITOR}tools/select`);
+export const { hitContext, manyTargetAt } = await load(`${EDITOR}tools/hit`);
 export const { installKeyboard } = await load(`${EDITOR}services/keyboard`);
 export const { surfaceRef } = await load(`${EDITOR}canvas/surface`);
 export const { hintPan, hintMany } = await load(`${EDITOR}services/select-hints`);

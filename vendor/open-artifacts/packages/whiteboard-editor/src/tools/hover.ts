@@ -25,7 +25,7 @@ import { useSelection } from '../state/selection.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { useInteraction } from '../selection/store.ts';
 import { manyIds, pickingMany, useMany } from './many.ts';
-import { containerAtPoint, hitContext, pickTargetAt, pressTargetAt } from './hit.ts';
+import { containerAtPoint, hitContext, manyTargetAt, pressTargetAt } from './hit.ts';
 import { HOVER_KEEP_SLOP_PX, SIDE_DOT_OFFSET_PX } from './place.ts';
 
 /** True when `x, y` is within `band` of the box's edge (inside or out). */
@@ -64,13 +64,14 @@ export function installHover(surface: HTMLElement): () => void {
     const camera = useCamera.getState().camera;
     const board = screenToBoard(camera, at);
     const context = hitContext();
-    const target = picking ? pickTargetAt(context, board, at.type) : pressTargetAt(context, board, at.type, false);
-    const hit = target?.id ?? null;
     if (picking) {
-      selection.setHover(hit);
+      const pick = manyTargetAt(context, board, at.type, manyIds());
+      selection.setHover(pick?.id ?? null);
       setSectionHover(null);
-      return point(hit === null ? 'none' : manyIds().includes(hit) ? 'minus' : 'plus');
+      return point(!pick ? 'none' : pick.on ? 'minus' : 'plus');
     }
+    const target = pressTargetAt(context, board, at.type, false);
+    const hit = target?.id ?? null;
     if (target === undefined && canEditBoard()) {
       const sections = context.elements.filter((element) => element.type === 'container' && !isElementLocked(element));
       setSectionHover(containerAtPoint(sections, board, hitSlop(at.type, context.zoom), context.measures, context.zoom)?.id ?? null);

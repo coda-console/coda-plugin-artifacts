@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：看方案的效果时按画面上的位置认元素。多选时区域只认标题（pickTargetAt）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：看方案的效果时按画面上的位置认元素。多选时区域只认标题、画着的蓝勾也算它那一样（pickTargetAt、manyTargetAt）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Hit testing for presses: the element under a point (with the section
  * fallback a press on empty space inside a section gets), where an arrow end
@@ -18,14 +18,17 @@ import {
   containerTitleScaleForZoom,
   elementBounds,
   elementLayoutBox,
+  expandSelectionToGroups,
   findArrowEndTarget,
   hasRoomForContainerTitle,
   hitSlop,
   isElementLocked,
   isFramedBoxElement,
+  measuredArrowGeometry,
   pointToBoxDistance,
   topElementAt,
   type ArrowEndChoice,
+  type ArrowGeometry,
   type ArrowSide,
   type BoardElement,
   type Box,
@@ -182,6 +185,59 @@ export function pressTargetAt(context: HitContext, point: Point, pointerType: st
 export function pickTargetAt(context: HitContext, point: Point, pointerType: string): BoardElement | undefined {
   const hit = hitElementAt(context, point, pointerType);
   return onSectionBlank(context, hit, point, pointerType) ? undefined : hit;
+}
+
+/* 多选时打的勾 */
+
+/** The points of an arrow's line (its route, or its two ends). */
+export function arrowPoints(line: ArrowGeometry): readonly (readonly [number, number])[] {
+  return line.elbow && line.elbow.length >= 2 ? line.elbow : [[line.x1, line.y1], [line.x2, line.y2]];
+}
+
+/** The point halfway along a polyline. */
+export function polylineMidpoint(points: readonly (readonly [number, number])[]): Point {
+  let total = 0;
+  for (let index = 1; index < points.length; index += 1) total += Math.hypot(points[index]![0] - points[index - 1]![0], points[index]![1] - points[index - 1]![1]);
+  let left = total / 2;
+  for (let index = 1; index < points.length; index += 1) {
+    const [ax, ay] = points[index - 1]!;
+    const [bx, by] = points[index]!;
+    const length = Math.hypot(bx - ax, by - ay);
+    if (length >= left && length > 0) return { x: ax + ((bx - ax) * left) / length, y: ay + ((by - ay) * left) / length };
+    left -= length;
+  }
+  const [x, y] = points[0] ?? [0, 0];
+  return { x, y };
+}
+
+/** 多选时那个勾的中心：每样的右上角，箭头在线的中间。画和认都照它。 */
+export function checkPoint(element: BoardElement, byId: ElementsById, measures: ElementMeasures): Point | undefined {
+  if (element.type === 'arrow') {
+    const line = measuredArrowGeometry(element, byId, measures);
+    return line && polylineMidpoint(arrowPoints(line));
+  }
+  const box = elementBounds(element, measures);
+  return box && { x: box.x + box.w, y: box.y };
+}
+
+/** 勾连白边的半径；手指在空处点偏了一点，离勾多近还算点着它。屏幕上的像素。 */
+const [CHECK, CHECK_NEAR] = [12, 22];
+
+/**
+ * 多选时这一点是哪一样，点下去、指针旁边的加减号都问它。`ids`：选着的。`on`：点下去是去掉；编在一组的整组一起加减，都在才算。先认画着的蓝勾（伸在外面的一半、压着别的一半都算，
+ * 看得见多大认多大）；再是 {@link pickTargetAt}；都没有、又是手指，才把勾放宽。
+ */
+export function manyTargetAt(context: HitContext, point: Point, pointerType: string, ids: readonly ElementId[]): { id: ElementId; on: boolean } | undefined {
+  let near: BoardElement | undefined;
+  let least = Infinity;
+  for (const id of ids) {
+    const element = context.byId.get(id);
+    const at = element && checkPoint(element, context.byId, context.measures);
+    const far = at ? Math.hypot(at.x - point.x, at.y - point.y) * context.zoom : Infinity;
+    if (far <= least) [near, least] = [element, far];
+  }
+  const hit = (least <= CHECK ? near : undefined) ?? pickTargetAt(context, point, pointerType) ?? (pointerType === 'touch' && least <= CHECK_NEAR ? near : undefined);
+  return hit && { id: hit.id, on: [...expandSelectionToGroups(context.elements, new Set([hit.id]))].every((one) => ids.includes(one)) };
 }
 
 /* ------------------------------------------------------------------------ */
