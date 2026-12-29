@@ -1675,7 +1675,7 @@ step('标签：空标签的格子里留着的字，停在首页就提；补交�
   await side.blank();
   const home = await front(side, null);
   await until('两行', async () => (await keptRows(home)).length === 2);
-  assert.deepEqual(await keptRows(home), [`${only('计划')}打开`, '一份打不开的文件有没交上的字不要了']);
+  assert.deepEqual(await keptRows(home), [`${only('计划')}打开`, '一份打不开的文件有没交上的字：\n账本这里再核一遍不要了']);
   await home.click('.ca-files-strays button', '不要了');
   await until('只剩计划', async () => (await keptRows(home)).length === 1);
   await home.click('.ca-files-strays button', '打开');

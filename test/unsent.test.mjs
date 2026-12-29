@@ -698,6 +698,27 @@ test('格子里别的文件的字：没交上的不分种类、没发的批注�
   assert.deepEqual([client.entries().map((one) => one.file), coda.getState().words.map((one) => one.key)], [['丙', '别的'], ['ca-drafts:tune-number:["s","己"]', 'ca-drafts:["t","庚"]', 'ca-drafts:没有编号']], '不要了的真清掉，别人的一个不动');
 });
 
+test('留着的字里写了什么：打进去的、便签和图上最后写成的、没发的批注都给出来；对不上的给当时说过的那几句；没有写下字的是空的', () => {
+  const client = slot();
+  const { unsent } = client.page();
+  const put = (file, kind, steps) => {
+    unsent.opened(file, 's');
+    const draft = unsent.keep(file, kind, () => body(steps));
+    draft.release();
+  };
+  put('文', 'text', [{ after: 0, changes: [{ from: 0, to: 0, insert: '第一句' }, { from: 9, to: 9, insert: '第二句' }] }, { after: 1, changes: [{ from: 3, to: 5, insert: '' }] }]);
+  put('板', 'board', [{ key: 'elements/a', after: 0, write: { patch: { text: '便' } } }, { key: 'elements/a', after: 1, write: { patch: { text: '便签' } } }, { key: 'elements/b', after: 1, write: { data: { title: '链接' } } }, { key: 'elements/c', after: 1, write: { patch: { x: 1 } } }]);
+  put('图', 'image', [{ key: '1', after: 0, body: { layer: 'l1', data: { text: { t: '图上' } } } }, { key: '2', after: 1, body: { layer: 'l1', set: { 'text.t': '图上的字' } } }]);
+  put('动', 'board', [{ key: 'elements/c', after: 1, write: { patch: { x: 1 } } }]);
+  unsent.words.write('ca-drafts:["s","文"]', JSON.stringify({ drafts: [{ anchor: '{"quote":"原文"}', text: '批注' }], replies: { t1: '回复' }, edits: { m1: { thread: 't1', text: '改过的' } } }));
+  unsent.words.write('ca-drafts:["t","文"]', JSON.stringify({ drafts: [{ anchor: 1, text: '别的会话' }] }));
+  unsent.words.write('ca-drafts:["s","板"]', '不是 JSON');
+  assert.deepEqual(['文', '板', '图', '动', '没有'].map((id) => unsent.said('s', id)), [['第一句\n第二句', '批注', '改过的', '回复'], ['便签', '链接', '不是 JSON'], ['图上的字'], [], []]);
+  const old = client.entries()[0];
+  unsent.settle(old, { ...old, stuck: { count: 1, words: ['整行的原话'] } });
+  assert.equal(unsent.said('s', '文')[0], '整行的原话');
+});
+
 test('这一页还拿着、换走以后才交底的，交底那一下才列出来', async () => {
   const { unsent } = slot().page();
   unsent.opened('甲', 's');

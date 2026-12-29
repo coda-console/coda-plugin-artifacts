@@ -320,6 +320,15 @@ html body #root {
   color: var(--ca-fg);
 }
 
+/* 文件真没有了的，写的字全在这一条里，能滚、能选能拷。 */
+#ca-strays .ca-unsent-text {
+  max-height: 7.8em;
+  overflow: auto;
+  white-space: pre-wrap;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* 名字旁边那一格平时是出错的颜色；「刚写的补上了」是好消息，用平常的（unsent-bar.mjs 说话时标上）。 */
 html[data-ca-restored] .ca-chrome .cc-problem {
   color: var(--ca-secondary);

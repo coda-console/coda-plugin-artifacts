@@ -115,7 +115,7 @@ test('旧格子里的字：先问最近的，不回的再单独问在哪；真�
   const answers = { a: '季度计划', b: { path: '/w2/账本.md' }, c: gone, d: Object.assign(new Error('一时读不出'), { code: 'unavailable' }), e: Object.assign(new Error('没有这个地址'), { code: 'not_found' }), f: Object.assign(new Error('在原来的目录里'), { code: 'elsewhere' }) };
   let kept = Object.keys(answers);
   const listeners = [], drawn = [], recents = [];
-  const unsent = { strays: (session, except) => (assert.equal(session, S), kept.filter((id) => !except.includes(id))), watch: (run) => void listeners.push(run), forsake: (session, id) => { kept = kept.filter((one) => one !== id); for (const run of listeners) run(); } };
+  const unsent = { strays: (session, except) => (assert.equal(session, S), kept.filter((id) => !except.includes(id))), watch: (run) => void listeners.push(run), said: (session, id) => (id === 'c' ? ['第一句', '第二句'] : assert.fail('只问没有了的')), forsake: (session, id) => { kept = kept.filter((one) => one !== id); for (const run of listeners) run(); } };
   const stop = new AbortController();
   const strays = createStrays({
     session: S, except: () => ['f'], unsent, signal: stop.signal, waits: [1],
@@ -130,9 +130,10 @@ test('旧格子里的字：先问最近的，不回的再单独问在哪；真�
   await until(() => drawn.at(-1)?.length === 5);
   assert.deepEqual(drawn.at(-1), [
     { id: 'a', path: '季度计划.md', name: '季度计划' }, { id: 'b', path: '/w2/账本.md', name: '账本' },
-    { id: 'd', why: '一时读不出' }, { id: 'e', why: STALE }, { id: 'c', gone: true },
+    { id: 'd', why: '一时读不出' }, { id: 'e', why: STALE }, { id: 'c', gone: true, words: ['第一句', '第二句'] },
   ]);
-  assert.deepEqual(drawn.at(-1).map(strayText), ['「季度计划」有没交上的字，只在这一页里找得回来', '「账本」有没交上的字，只在这一页里找得回来', `一份文件有没交上的字，现在打不开：一时读不出`, `一份文件有没交上的字，现在打不开：${STALE}`, '一份打不开的文件有没交上的字']);
+  assert.deepEqual(drawn.at(-1).map(strayText), ['「季度计划」有没交上的字，只在这一页里找得回来', '「账本」有没交上的字，只在这一页里找得回来', `一份文件有没交上的字，现在打不开：一时读不出`, `一份文件有没交上的字，现在打不开：${STALE}`, '一份打不开的文件有没交上的字：\n第一句\n第二句']);
+  assert.equal(strayText({ id: 'c', gone: true, words: [] }), '一份打不开的文件有没交上的改动');
   answers.d = '读出来了';
   await until(() => drawn.at(-1).find((one) => one.id === 'd').name === '读出来了');
   strays.drop('c');

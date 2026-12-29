@@ -451,11 +451,13 @@ async function steps() {
   for (const phone of [false, true]) await step(`旧格子里的字，${phone ? '手机' : 'Mac'}：搜索框下一份一行，在这一页里打开；读不出的只说原因，没有了的才能不要；名字只是字；没了就收起来`, async () => {
     tab = await start(phone ? { width: 390, height: 780, mobile: true, hash: 'phone' } : { width: 320, height: 680 });
     assert.deepEqual(await tab.all('.ca-files-strays'), []);
-    await tab.evaluate(`stray(${JSON.stringify([{ id: 'a', path: 'docs/计划.md', name: `${EVIL} ${'很长的名字'.repeat(12)}` }, { id: 'b', why: '一时读不出' }, { id: 'c', gone: true }])})`);
+    await tab.evaluate(`stray(${JSON.stringify([{ id: 'a', path: 'docs/计划.md', name: `${EVIL} ${'很长的名字'.repeat(12)}` }, { id: 'b', why: '一时读不出' }, { id: 'c', gone: true, words: ['第一句', EVIL, '第二句'.repeat(400)] }])})`);
     const rows = await tab.all('.ca-files-strays .ca-files-note');
     assert.equal(rows.length, 3);
     assert.ok(rows[0].includes(EVIL) && rows[0].includes('只在这一页里找得回来') && rows[0].trim().endsWith('打开'), rows[0]);
-    assert.deepEqual([rows[1], rows[2].replace(/\s+/g, ' ')], ['一份文件有没交上的字，现在打不开：一时读不出', '一份打不开的文件有没交上的字 不要了']);
+    assert.equal(rows[1], '一份文件有没交上的字，现在打不开：一时读不出');
+    assert.ok(rows[2].startsWith('一份打不开的文件有没交上的字：\n第一句\n') && rows[2].includes(EVIL) && rows[2].includes('第二句第二句') && rows[2].trim().endsWith('不要了'), rows[2].slice(0, 200));
+    assert.ok(await tab.evaluate(`(() => { const one = document.querySelector('[data-stray="c"] span'); return one.scrollHeight > one.clientHeight && one.clientHeight <= innerHeight * 0.31 && getComputedStyle(one).webkitUserSelect === 'text'; })()`), '太长的在那一条里滚，能选能拷');
     assert.equal(await tab.overflow(), 0);
     const [box, find] = await tab.evaluate(`['.ca-files-strays', '.ca-files-find'].map((one) => document.querySelector(one).getBoundingClientRect().top)`);
     assert.ok(box > find, '在搜索框下面');

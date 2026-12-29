@@ -84,6 +84,19 @@ const scopeOf = (key) => {
     return [];
   }
 };
+/** 一条里写了什么，给人看：打进去的，便签、标题、图上的字（同一处只留最后的）；对不上的给当时说过的那几句。 */
+const saidIn = ({ stuck, steps }) => stuck?.words ?? [...steps.reduce((last, { key, changes, write, body }, n) => {
+  const { text, title } = write?.data ?? write?.patch ?? {};
+  return changes ? last.set(n, changes.map((one) => one.insert).join('\n')) : last.set(body?.layer ?? key, text ?? title ?? body?.data?.text?.t ?? body?.set?.['text.t'] ?? last.get(body?.layer ?? key));
+}, new Map()).values()];
+/** 一份草稿里写了什么：批注、改过的、回复；不是批注那种的就是那句话本身。 */
+const draftedIn = (text) => {
+  try {
+    const { drafts, edits, replies } = JSON.parse(text);
+    if (drafts) return [...[...drafts, ...Object.values(edits ?? {})].map((one) => one?.text), ...Object.values(replies ?? {})];
+  } catch { /* 就是一句话 */ }
+  return [text];
+};
 const wellFormed = (entry) => typeof entry?.id === 'string' && typeof entry.file === 'string' && typeof entry.prefix === 'string'
   && Number.isInteger(entry.last) && Array.isArray(entry.steps) && Number.isFinite(entry.at);
 const isWords = (one) => typeof one?.key === 'string' && typeof one.text === 'string' && Number.isFinite(one.at);
@@ -251,6 +264,12 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
       load();
       const ids = [...others.filter((one) => one.session === session).map((one) => one.file), ...[...words.keys()].map(scopeOf).filter(([of]) => of === session).map(([, id]) => id)];
       return [...new Set(ids)].filter((id) => typeof id === 'string' && !except.includes(id));
+    },
+    /** 文件 `id` 留着的字里写了什么，一处一句；只动过位置、样式的没有。 */
+    said(session, id) {
+      load();
+      const drafted = [...words].filter(([key]) => scopeOf(key)[0] === session && scopeOf(key)[1] === id).flatMap(([, { text }]) => draftedIn(text));
+      return [...others.filter((one) => one.session === session && one.file === id).flatMap(saidIn), ...drafted].filter((one) => typeof one === 'string' && one.trim());
     },
     /** 文件 `id` 留着的字不要了：没交上的改动、没发的批注都清掉。 */
     forsake(session, id) {

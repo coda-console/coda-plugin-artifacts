@@ -10,11 +10,11 @@ const AT_ONCE = 12; // 模块一次最多答这么多份（lib/screens.mjs 的 L
 const WAITS = [5000, 15_000, 60_000];
 
 /** 一行怎么说。 */
-export const strayText = ({ name, why, gone }) => (gone ? '一份打不开的文件有没交上的字' : why ? `一份文件有没交上的字，现在打不开：${why}` : `「${name}」有没交上的字，只在这一页里找得回来`);
+export const strayText = ({ name, why, gone, words = [] }) => (gone ? `一份打不开的文件有没交上的${words.length > 0 ? `字：\n${words.join('\n')}` : '改动'}` : why ? `一份文件有没交上的字，现在打不开：${why}` : `「${name}」有没交上的字，只在这一页里找得回来`);
 
 /**
  * `except()`：现在开着的、参数里那一份的编号，不列。回答 { watch(draw, signal), drop(id) }。
- * draw 每次给全部的行，有名字的在前：{ id, path, name } 打得开；{ id, why } 一时读不出；{ id, gone } 真没有了。还没问到的先不给。
+ * draw 每次给全部的行，有名字的在前：{ id, path, name } 打得开；{ id, why } 一时读不出；{ id, gone, words } 真没有了，扔之前看得到写的是什么。还没问到的先不给。
  */
 export function createStrays({ session, except, signal, unsent = pageUnsent, ask = call, waits = WAITS }) {
   const known = new Map(); // 编号 → 问到的那一行；why 的下一次再问
@@ -39,7 +39,7 @@ export function createStrays({ session, except, signal, unsent = pageUnsent, ask
         clearTimeout(timer);
         const mine = (turn += 1);
         const ids = unsent.strays(session, except());
-        const show = () => draw(ids.flatMap((id) => known.get(id) ?? []).toSorted((a, b) => rank(a) - rank(b)));
+        const show = () => draw(ids.flatMap((id) => known.get(id) ?? []).map((one) => (one.gone ? { ...one, words: unsent.said(session, one.id) } : one)).toSorted((a, b) => rank(a) - rank(b)));
         show();
         const left = ids.filter((id) => !known.has(id) || known.get(id).why);
         for (let n = 0; n < left.length; n += AT_ONCE) await named(left.slice(n, n + AT_ONCE)).catch(() => {});
