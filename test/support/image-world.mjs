@@ -10,11 +10,15 @@ let copies = 0;
 
 /**
  * 载入 `file` 的另一份：`changes` 是 [[原句, 换成]…]，每句要正好有一处；不给就是照原样，只是缓存从头开始。
- * `using`：它引的别的文件换成哪一份（{ './core.mjs': 地址 }）。回 { 模块…, url }。
+ * `using`：它引的别的文件换成哪一份（{ './core.mjs': 地址 }）。`until`：只要这一句（正好一处）之前的；`more`：后面再接几句。回 { 模块…, url }。
  */
-export async function another(file, changes = [], using = {}) {
+export async function another(file, changes = [], using = {}, { until, more = '' } = {}) {
   const home = new URL(file, HOME);
   let code = readFileSync(home, 'utf8');
+  if (until !== undefined) {
+    if (code.split(until).length !== 2) throw new Error(`${file} 里这一句不是正好一处：${until}`);
+    code = `${code.split(until)[0]}\n${more}`;
+  }
   for (const [from, to] of changes) {
     if (code.split(from).length !== 2) throw new Error(`${file} 里这一句不是正好一处：${from}`);
     code = code.replace(from, () => to);
