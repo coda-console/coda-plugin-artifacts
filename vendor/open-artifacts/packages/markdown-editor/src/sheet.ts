@@ -123,6 +123,17 @@ export function sourceSheet(view: EditorView): Sheet {
   const lead = (): number => view.documentPadding.top;
   const edge = (): number => scroller.getBoundingClientRect().top + lead();
   let places: readonly [number, number][] = [];
+  /** 滚到第 `position` 个字的顶离滚动框顶上 `down()` 像素。 */
+  const aim = (position: number, down: () => number): void => {
+    const go = (): number | undefined => {
+      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: down() }) });
+      // 问一声位置，编辑器就当场量好、滚过去，不等下一帧。
+      return view.coordsAtPos(position)?.top;
+    };
+    // 差了再滚一次。滚过去以后，上面的标题离开眼前就不再按大字量，整个矮一截，编辑器不会补；刚打开的，这时才量过顶上留多少白。
+    const top = go();
+    if (top !== undefined && Math.abs(top - scroller.getBoundingClientRect().top - down()) > 1) go();
+  };
   return {
     scroller,
     rail: railIn(scroller),
@@ -152,19 +163,9 @@ export function sourceSheet(view: EditorView): Sheet {
       }
       const line = view.state.doc.line(Math.min(view.state.doc.lines, Math.floor(at)));
       const position = line.from + Math.floor(line.length * (at % 1));
-      view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: lead() }) });
+      aim(position, lead);
     },
-    put(at, y) {
-      const position = Math.max(0, Math.min(at, view.state.doc.length));
-      const go = (): number | undefined => {
-        view.dispatch({ effects: EditorView.scrollIntoView(position, { y: 'start', yMargin: y - scroller.getBoundingClientRect().top }) });
-        // 问一声位置，编辑器就当场量好、滚过去，不等下一帧。
-        return view.coordsAtPos(position)?.top;
-      };
-      // 滚过去以后，上面的标题离开眼前就不再按大字量，整个矮一截，编辑器不会补：差了再滚一次。
-      const top = go();
-      if (top !== undefined && Math.abs(top - y) > 1) go();
-    },
+    put: (at, y) => aim(Math.max(0, Math.min(at, view.state.doc.length)), () => y - scroller.getBoundingClientRect().top),
     under(x, y) {
       // 行尾空着的地方也算那一行，正文下面空着的不算。
       if (y > view.documentTop + view.lineBlockAt(view.state.doc.length).bottom) return null;
