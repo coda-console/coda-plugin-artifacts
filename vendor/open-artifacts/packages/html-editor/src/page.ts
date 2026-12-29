@@ -89,7 +89,7 @@ export interface Page {
   /** 各路画着的标记说的那几样现在在哪，页面坐标（标记占着哪一块见 pins.ts）；`few`：说的是几个字。要的时候才跟着量；挪了、多了少了叫 `moved`。 */
   pins(moved: () => void): { placed(): { few: boolean; rect: Placed }[]; stop(): void };
   /** 点按归我们、还给网页。 */
-  point(on: boolean): void;
+  point(on: boolean, many?: boolean): void;
   /** 没在指的时候也报：选中了哪几个字（`words`），眼前露着哪几样（`seen`）。 */
   attend(): void;
   /** 从 `at` 往外第 `up` 圈是什么；`shown` 是照哪一份文字答的。没有在跑的框、认不出、框撤下了是 `null`。 */
@@ -313,7 +313,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       });
       return { placed: () => at, stop: placing.stop };
     },
-    point: (on) => set('point', { kind: 'point', on }),
+    point: (on, many = false) => set('point', { kind: 'point', on, ...(many ? { many } : {}) }),
     attend: () => set('listen', { kind: 'listen', words: true, press: true, seen: true }),
     ring: (at, up) => new Promise((done) => {
       rings.push(done);

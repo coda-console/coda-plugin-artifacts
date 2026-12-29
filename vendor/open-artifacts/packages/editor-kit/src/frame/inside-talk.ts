@@ -140,7 +140,7 @@ export type TuneAsk = { picks: { s: string; m?: string[]; in?: string[] }[] } | 
 /** 外面 → 框里。 */
 export type InsideHears =
   /** 开始、停止指一处。指中了、按了 Escape 都不会自己停。 */
-  | { kind: 'point'; on: boolean }
+  | { kind: 'point'; on: boolean; /** 正在多选：指针旁边画加号、减号，从字上拖也是框选。 */ many?: boolean }
   /** 要画的几处，整份给。 */
   | { kind: 'marks'; marks: Mark[] }
   /** 描着边的那一处。 */
@@ -175,11 +175,13 @@ export type InsideHears =
 export type InsideSays =
   /** 可以说话了（网页自己的脚本还没跑）。 */
   | { kind: 'ready' }
-  | { kind: 'pointed'; at: Described }
+  | { kind: 'pointed'; at: Described; /** 按着 ⇧。 */ add?: boolean }
   /** 往外第 `up` 圈。`up` 是真走到的那一圈，到了整页就不再多；`more` 是外面还有没有。原来那一处找不到了 `at` 是 `null`。 */
   | { kind: 'ring'; at: Described | null; up: number; more: boolean }
   /** 指的时候按了 Escape；停不停外面定。 */
   | { kind: 'point-end' }
+  /** 指的时候按着 ⇧ 没有：变了才说。 */
+  | { kind: 'shift'; on: boolean }
   /** 用网页的时候（没在指）按了 Escape，网页自己没用掉（`preventDefault`）。 */
   | { kind: 'escape' }
   /**
@@ -211,6 +213,8 @@ export type InsideSays =
   | { kind: 'where'; select: Placed | null; places: { id: string; rect: Placed | null }[] }
   /** 人选中了几个字（在指的时候不用要也会说）：在哪一样东西里、前后各几十个字；取消了是 `at: null`。 */
   | { kind: 'words'; at: Described | null; text: string; before: string; after: string }
+  /** 在指的时候拖着圈了一片：完全落在框里、最外面的那几样；`near` 是离松手的地方最近的第几样；`add`：按着 ⇧。什么也没圈到也说。 */
+  | { kind: 'area'; at: Described[]; near: number; add?: boolean }
   /** 换上了没有。没换上时网页是没试过的样子，外面整页重来。 */
   | { kind: 'patched'; id: number; ok: boolean }
   /** 滚过去了没有：现在看不见的（没打开的页签里、轮播图没翻到的一张）滚不过去。 */
@@ -291,10 +295,14 @@ export function readInside(data: unknown): InsideSays | undefined {
         return true;
       case 'pressed':
         return maybe(it.at, isPair) && (it.on === undefined || it.on === 'empty' || it.on === 'unsure');
+      case 'shift':
+        return typeof it.on === 'boolean';
       case 'seen':
         return listOf(it.at, isNumber) && maybe(it.first, (first) => isNumber(about(first).n) && isNumber(about(first).y));
       case 'pointed':
-        return isDescribed(it.at);
+        return isDescribed(it.at) && maybe(it.add, (add) => typeof add === 'boolean');
+      case 'area':
+        return listOf(it.at, isDescribed) && isNumber(it.near) && maybe(it.add, (add) => typeof add === 'boolean');
       case 'ring':
         return (it.at === null || isDescribed(it.at)) && isNumber(it.up) && typeof it.more === 'boolean';
       case 'mark':

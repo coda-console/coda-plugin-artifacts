@@ -1962,3 +1962,15 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/{index,react}.ts`、`package.json` | 导出上面几样。 |
 | `runtime/src/capabilities.ts` | `CommentThread`、`CommentCreate` 加可选的 `places`：第二处到最后一处。 |
 | `whiteboard-editor/src/collab/comments.ts`、`chrome/{tools.ts,talk.tsx}` | 不再直接改 `draft`；没写完的话的标记按草稿编号找。 |
+
+## 2026-12-29：一句话说着几处，网页和文档
+
+网页、文档答了 `many`：一条最多 12 处；底下那条是 `取消` `[说一句]`，从卡片进来只有 `[完成]`。只说一处的照旧。路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | 指的时候鼠标拖一下是框选：按看得见的范围算，九成以上算整个，只管排版的外层拆开，拆开超过 12 样就不拆；从刚指过的那样的字上拖才是选字。多选（`point` 的 `many`）时一律框选，指针旁边画加号、减号，点中空处的圆点就是去掉。报 `area`、`shift`，`pointed` 带 `add`。 |
+| `html-editor/src/{pointing,desk,page}.ts` | 指的状态多 `area`（框到的、⇧ 点的）、`many`、`hold`；选中的一处带 `root`：走圈走出来的还是同一个。多选时大一圈走不到整页。 |
+| `html-editor/src/remarks.ts`、`spot.ts`、`RemarksView.tsx` | 几处选着、多选、几处的卡片和标记；没写完的话认编号，文件一变就当场换成现在的位置，不再另记一张表；卡片贴着看得见的里最后加上的那处，决定了就不换。 |
+| `html-editor/src/chrome/{mount,point,talk}`、`skin.ts`、`focus.ts` | 选中条的 `再指一处`，几处选着时只剩两颗；Esc 先退多选；头两次按 `指一处` 说能拖；勾、粗圈、小点的样子；告诉助手选着哪几处。 |
+

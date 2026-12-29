@@ -8,7 +8,7 @@
  * - 存下的锚都跟着文件走；画面上可能还是上一份，框里说的先照那一份建锚，再跟到现在。
  */
 import type { Described, InsideSays, Target } from '@openartifactsai/editor-kit/frame/inside';
-import { watched, type Desk, type Old, type Picked, type Pointing } from './desk.ts';
+import { watched, type Desk, type Old, type Picked, type Pointing, type Swept } from './desk.ts';
 import type { Page } from './page.ts';
 
 export interface PointingHost {
@@ -24,12 +24,14 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
   const { tools } = page;
   /** 旧版本上不留新话；没有框在跑（静态的样子）就没有手。 */
   const able = (): boolean => old.get().n === null && (page.state().running || page.state().how === 'starting');
-  const state = watched<{ on: boolean; able: boolean; picked: Picked | null }>({ on: false, able: able(), picked: null });
+  const state = watched<{ on: boolean; able: boolean; picked: Picked | null; area?: Swept | null }>({ on: false, able: able(), picked: null });
   /** 最初指的那一处；`base` 是走圈从哪里数起：几个字的是它们所在的那一样，不然就是它自己。 */
   let origin: { picked: Picked; base: string } | null = null;
   let steps: (1 | -1)[] = [];
   let asking = false;
   let count = 0;
+  /** 正在多选。 */
+  let more = false;
 
   /** 没了，或只剩长得像的：手上选着的不挪到另一样上。 */
   const isLost = (anchor: string): boolean => /^(?:guess|gone)$/.test(tools.target(page.file().text, anchor).sure);
@@ -51,7 +53,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
     steps = [];
     const few = words ? settle(tools.words(text, at, words), text) : null; // 说不清是哪几个字的，指它们所在的那一样
     const whole = /^(?:html|body)$/.test(at.tag) && !at.trail && !at.empty;
-    const picked: Picked = few && words ? { id: ++count, anchor: few, up: 0, more: true, words: words.text, box: page.onPage(at.rect) } : { id: ++count, anchor: base, up: 0, more: !whole };
+    const picked: Picked = few && words ? { id: ++count, root: count, anchor: few, up: 0, more: true, words: words.text, box: page.onPage(at.rect) } : { id: ++count, root: count, anchor: base, up: 0, more: !whole };
     origin = { picked, base };
     state.set({ picked });
   }
@@ -73,7 +75,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
         if (up === 0) state.set({ picked: { ...from.picked, id: ++count, more: by < 0 ? from.picked.more : false } });
         else {
           const anchor = settle(tools.anchor(answer.shown.text, answer.at), answer.shown.text);
-          if (anchor) state.set({ picked: { id: ++count, anchor, up, more: answer.more } });
+          if (anchor) state.set({ picked: { id: ++count, root: from.picked.root, anchor, up, more: answer.more } });
         }
       }
     } finally { // 一步出了错，后面的照样走得动
@@ -85,7 +87,16 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
   const stops = [
     page.on('heard', ({ message, shown }) => {
       if (!state.get().on) return;
-      if (message.kind === 'pointed') pick(shown.text, message.at);
+      if (message.kind === 'area') {
+        const of = (at: Described): string | null => settle(tools.anchor(shown.text, at), shown.text);
+        const anchors = [...new Set(message.at.flatMap((at) => of(at) ?? []))];
+        const near = message.at[message.near];
+        state.set({ area: { anchors, last: (near && of(near)) ?? anchors.at(-1) ?? '', how: message.add ? 'add' : 'new' } });
+      } else if (message.kind === 'pointed') {
+        const anchor = message.add && !more ? settle(tools.anchor(shown.text, message.at), shown.text) : null;
+        if (anchor) state.set({ area: { anchors: [anchor], last: anchor, how: 'toggle' } });
+        else pick(shown.text, message.at);
+      }
       else if (message.kind === 'words') {
         if (message.at) pick(shown.text, message.at, message);
         else if (state.get().picked?.words !== undefined) drop();
@@ -118,6 +129,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
   }
   function point(on: boolean): void {
     if (on === state.get().on || (on && !able())) return;
+    more = false;
     page.point(on);
     origin = null;
     steps = [];
@@ -129,6 +141,17 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
     subscribe: state.subscribe,
     point,
     drop,
+    many(on) {
+      if (on === more || !state.get().on) return;
+      more = on;
+      page.point(true, on);
+    },
+    hold(anchor) {
+      steps = [];
+      const picked: Picked = { id: ++count, root: count, anchor, up: 0, more: true };
+      origin = { picked, base: anchor };
+      state.set({ picked });
+    },
     step(by) {
       if (!state.get().picked) return;
       steps.push(by);

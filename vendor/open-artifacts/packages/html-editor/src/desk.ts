@@ -6,8 +6,19 @@ import type { Page, Rect } from './page.ts';
 
 export interface Watched<S> { get(): S; subscribe(watcher: (state: S) => void): () => void }
 
+/** 一次框到、⇧ 点到的。 */
+export interface Swept {
+  anchors: string[];
+  /** 离松手的地方最近的那一处。 */
+  last: string;
+  /** `new` 换掉手上的；`add` 加上；`toggle` 加上或去掉。 */
+  how: 'new' | 'add' | 'toggle';
+}
+
 /** 选中的一处。`anchor` 就是说一句时存下来的那个字符串。 */
 export interface Picked {
+  /** 最初指的那一处是第几次选中的：走圈走出来的还是同一个。 */
+  root: number;
   /** 第几次选中：文件变了锚会换，还是这一样的不变。 */
   id: number;
   anchor: string;
@@ -22,10 +33,14 @@ export interface Picked {
 }
 
 /** 指的状态：点按归我们还是归网页，选中了哪一处。看旧版本、开着面板都不是另一种状态。 */
-export interface Pointing extends Watched<{ on: boolean; /** 现在能不能指：看旧版本、网页没在跑时不能。 */ able: boolean; picked: Picked | null }> {
+export interface Pointing extends Watched<{ on: boolean; /** 现在能不能指：看旧版本、网页没在跑时不能。 */ able: boolean; picked: Picked | null; /** 刚框到的一片、⇧ 点的一样：每次换一份。 */ area?: Swept | null }> {
   point(on: boolean): void;
   /** 放下选中的那一处，还在指。 */
   drop(): void;
+  /** 正在多选：框里的指针旁边画加号、减号，拖一律是框选。 */
+  many(on: boolean): void;
+  /** 手上只剩这一处了：和刚点了它一样。 */
+  hold(anchor: string): void;
   /** 大一圈（1）、小一圈（-1）。 */
   step(by: 1 | -1): void;
   /** Esc 一下放一样：先放下选中的，再不指了。回答放了没有。 */

@@ -11,11 +11,15 @@ const BOT = 'M7 1h2v2h3a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 
 
 export const SKIN = `
 .ring{outline:2px solid ${ACCENT};outline-offset:3px;border-radius:4px;box-shadow:0 0 0 6px rgba(255,255,255,.35)}
+.ring[data-tone~=multi]::after{content:"";position:absolute;right:-13px;top:-13px;width:20px;height:20px;border-radius:50%;background:${ACCENT} url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5.500 10.400 3 3 6-6.600' fill='none' stroke='%23fff' stroke-width='2.200' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/20px;box-shadow:0 0 0 2px #fff}
+.ring[data-tone~=fresh]{outline-width:3.5px}
+.ring.empty[data-tone~=multi]::after{display:none}
 .ring.few{outline:none;box-shadow:none}
 .ring.few>i{outline:1.5px solid ${ACCENT};outline-offset:.5px;border-radius:3px}
 .ring.hover{outline:1.5px solid ${ACCENT};opacity:.6;box-shadow:none}
 .ring.empty{outline:1.5px dashed ${ACCENT};outline-offset:-4px;box-shadow:none}
 .ring .spot::after{content:"";position:absolute;left:-6px;top:-6px;width:12px;height:12px;border-radius:50%;background:${ACCENT};box-shadow:0 0 0 2px #fff}
+.ring[data-tone~=multi] .spot::after{left:-10px;top:-10px;width:20px;height:20px;border-radius:50%;background:${ACCENT} url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5.500 10.400 3 3 6-6.600' fill='none' stroke='%23fff' stroke-width='2.200' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/20px;box-shadow:0 0 0 2px #fff}
 .ring.taken .spot::after{background:#fff;box-shadow:inset 0 0 0 2px ${ACCENT}}
 .ring[data-tone=flash]{animation:flash 1.3s ease-out forwards}
 .ring.few[data-tone=flash]{animation:none}
@@ -29,6 +33,9 @@ export const SKIN = `
 .mark[data-tone~=resolved]>.dot{opacity:.6}
 .mark[data-tone~=unsure]>.dot,.mark.taken>.dot{background:${MAYBE_MARK.background};color:transparent;box-shadow:${MAYBE_MARK.boxShadow}}
 .mark[data-tone~=unsure]>.dot::before,.mark.taken>.dot::before{visibility:hidden}
+.mark[data-tone~=spare]>.dot{width:12px;height:12px;margin:6px;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.14),0 1px 4px rgba(0,0,0,.28)}
+.mark[data-tone~=spare]>.dot::before{content:"";width:6px;height:6px;border-radius:50%;clip-path:none;background:#24241f}
+.mark[data-tone~=spare][data-tone~=agent]>.dot::before{background:#c15f3c}
 .mark[data-tone~=open]>.dot{outline:2px solid ${ACCENT};outline-offset:1px}
 @media(pointer:coarse){.mark>.dot{width:26px;height:26px}}
 @media(prefers-reduced-motion:reduce){.ring[data-tone=flash],.ring.few[data-tone=flash]>i{animation-timing-function:steps(1)}}
