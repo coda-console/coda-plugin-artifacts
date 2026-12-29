@@ -69,10 +69,10 @@ const whyNot = (message) => (notSentReason(message) === ARCHIVED ? `${archived()
 
 /** 交给助手没听到准话：模块叫了没有回音（它带的记号），或模块自己一直没回答。照记号认，不比那句话。 */
 const noWord = (error) => error.noEcho === true || (unheard(error) && !error.said);
-/** 上面那种给人看的话（标题是「没听到回音」）：再点还是那一封，换会话就是另一封。 */
-const MAYBE = '它可能已经收到了。再试一次不会多出一条；换一个会话再交，两边可能都会做。';
+/** 上面那种给人看的话（标题是「没听到回音」）：同样几条再点还是那一封，单挑一条、换会话就是另一封。`count`：这一次交了几条。 */
+const maybe = (count) => `它可能已经收到了。${count > 1 ? '几条一起再交一次不会多出一条，单挑一条再试可能会' : '再试一次不会多出一条'}；换一个会话再交，两边可能都会做。`;
 /** 说不准的错误：带 `noEcho: true`，编辑器据此换标题，不说没交。 */
-const maybeHanded = () => Object.assign(new ArtifactError('unavailable', MAYBE), { noEcho: true });
+const maybeHanded = (count = 1) => Object.assign(new ArtifactError('unavailable', maybe(count)), { noEcho: true });
 
 /** 交出失败时人看的话（模块的原话里有「队列、信、条目」这类内部用词，不直接给人看）。 */
 export function handoutFailure(error) {
@@ -97,7 +97,7 @@ export function handoutFailure(error) {
  * 发完的送达结果由模块的 deliveries 事件推给所有页面（外壳据此刷新），这里不另外通知。
  * `limit`：一次操作最多等多久；`handLimit`：交给助手最多等多久。
  * `link`：认纪元的那一处（link.mjs）；`sight()`：这一刻正看着哪里（focus 能力的 now），没有为 null。
- * 回答 { capability, numbers, take(event), watchDeliveries(listener), refreshDeliveries(), close() }：numbers 是送给助手的编号，向助手提问也用它（index.mjs）；
+ * 回答 { capability, numbers, resend(threads), take(event), watchDeliveries(listener), refreshDeliveries(), close() }：resend 把没交成的这几条再交一次（外壳左上的「再试一次」）；numbers 是送给助手的编号，向助手提问也用它（index.mjs）；
  * watchDeliveries 把模块最近一次说的送达清单（{ threads, ask }，这一阵取不到是 null）当场和以后每次都告诉 listener，外壳的送达状态用；close 以后不再取。
  */
 export function connectComments({ id, session, link = createLink(), target = () => session, recipients, sight, limit = ACT_LIMIT_MS, handLimit = limit === ACT_LIMIT_MS ? HAND_LIMIT_MS : limit }) {
@@ -209,6 +209,43 @@ export function connectComments({ id, session, link = createLink(), target = () 
     const known = whyNot(error.message);
     return known ? Promise.reject(new ArtifactError('unavailable', known)) : failed(error);
   });
+  /** 把 `pick()`（取到最新的以后再问）说的几条放进待交、一次交出。「全部发给助手」和左上的「再试一次」都走这里。 */
+  async function handOver(pick) {
+    const to = target();
+    const view = sightNow();
+    try {
+      await fresh();
+    } catch (error) {
+      return Promise.reject(new ArtifactError('unavailable', handoutFailure(error)));
+    }
+    const picked = pick();
+    if (picked.length === 0) return { threads: structuredClone(threads), sent: 0, handed: [] };
+    let answer;
+    let sending = false; // 只有交出那一步没听到准话才说不准：放进去的时候信一定没送
+    try {
+      // 放进去和交出是两步：换了文件也做完，不停在一半。
+      await call(`${queueBase}/add`, { threads: picked, session }, { limit });
+      sending = true;
+      answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit: handLimit });
+    } catch (error) {
+      // 几组都没成、原因不一样：和成了一部分的一样，一样样说。
+      if (error.undelivered || error.unrecorded) answer = { items: [], undelivered: error.undelivered, unrecorded: error.unrecorded };
+      else {
+        fresh().catch(() => {});
+        if (sending && noWord(error)) return Promise.reject(maybeHanded(picked.length));
+        return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', handoutFailure(error)));
+      }
+    }
+    // 交出后线程的状态由模块推来的 comments、queue 事件带来；这里先取一遍，让返回的就是交出之后的样子。
+    await fresh().catch(() => {});
+    // 实际交出的是模块记上的条目（<线程编号>#<轮次>）：点击到交出之间线程可能变了；信已送出但没能记上的（被删、被撤回）不在里面。
+    const handed = answer.items.map((item) => ({ thread: item.slice(0, item.lastIndexOf('#')), item }));
+    // 带记号的批注各回各的会话，模块按会话分信：有没送到的、没听到回音的（带 `noEcho`）、有送到了没记上的、分给了几个会话，都告诉画面。
+    const missed = answer.undelivered?.map(({ thread, message, noEcho }) => (noEcho ? { thread, noEcho } : { thread, reason: notSentReason(message) ?? '原因不明' }));
+    const unrecorded = answer.unrecorded?.length;
+    const sessions = new Set(answer.letters?.map((one) => one.to)).size;
+    return { threads: structuredClone(threads), sent: handed.length, handed, ...(missed && { undelivered: missed }), ...(unrecorded && { unrecorded }), ...(sessions > 1 && { sessions }) };
+  }
   const capability = {
     async list() {
       await list.settled().catch(failed);
@@ -242,42 +279,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
         handoutListeners.add(listener);
         return () => handoutListeners.delete(listener);
       },
-      async send() {
-        const to = target();
-        const view = sightNow();
-        try {
-          await fresh();
-        } catch (error) {
-          return Promise.reject(new ArtifactError('unavailable', handoutFailure(error)));
-        }
-        const picked = ready();
-        if (picked.length === 0) return { threads: structuredClone(threads), sent: 0, handed: [] };
-        let answer;
-        let sending = false; // 只有交出那一步没听到准话才说不准：放进去的时候信一定没送
-        try {
-          // 放进去和交出是两步：换了文件也做完，不停在一半。
-          await call(`${queueBase}/add`, { threads: picked, session }, { limit });
-          sending = true;
-          answer = await call(`${queueBase}/handout`, { threads: picked, session, to, view }, { limit: handLimit });
-        } catch (error) {
-          // 几组都没成、原因不一样：和成了一部分的一样，一样样说。
-          if (error.undelivered || error.unrecorded) answer = { items: [], undelivered: error.undelivered, unrecorded: error.unrecorded };
-          else {
-            fresh().catch(() => {});
-            if (sending && noWord(error)) return Promise.reject(maybeHanded());
-            return Promise.reject(new ArtifactError(CODES[error.code] ?? 'unavailable', handoutFailure(error)));
-          }
-        }
-        // 交出后线程的状态由模块推来的 comments、queue 事件带来；这里先取一遍，让返回的就是交出之后的样子。
-        await fresh().catch(() => {});
-        // 实际交出的是模块记上的条目（<线程编号>#<轮次>）：点击到交出之间线程可能变了；信已送出但没能记上的（被删、被撤回）不在里面。
-        const handed = answer.items.map((item) => ({ thread: item.slice(0, item.lastIndexOf('#')), item }));
-        // 带记号的批注各回各的会话，模块按会话分信：有没送到的、没听到回音的（带 `noEcho`）、有送到了没记上的、分给了几个会话，都告诉画面。
-        const missed = answer.undelivered?.map(({ thread, message, noEcho }) => (noEcho ? { thread, noEcho } : { thread, reason: notSentReason(message) ?? '原因不明' }));
-        const unrecorded = answer.unrecorded?.length;
-        const sessions = new Set(answer.letters?.map((one) => one.to)).size;
-        return { threads: structuredClone(threads), sent: handed.length, handed, ...(missed && { undelivered: missed }), ...(unrecorded && { unrecorded }), ...(sessions > 1 && { sessions }) };
-      },
+      send: () => handOver(ready),
     },
     delivery: {
       get: () => notes,
@@ -353,5 +355,8 @@ export function connectComments({ id, session, link = createLink(), target = () 
     letterListeners.add(listener);
     if (letters !== undefined) listener(letters);
   };
-  return { capability, numbers, take, watchDeliveries, refreshDeliveries: deliveries.nudge, close };
+  /** 不止一条的合成一次交出：分开发会把没听到回音的那一封拆成几封。不用 ready()：补了话、还在「已交出」那一站的也要交。 */
+  const resend = (some) => (some.length === 1 ? capability.sendToAgent(some[0])
+    : handOver(() => threads.filter((one) => one.status === 'open' && some.includes(one.id)).map((one) => one.id)));
+  return { capability, numbers, resend, take, watchDeliveries, refreshDeliveries: deliveries.nudge, close };
 }

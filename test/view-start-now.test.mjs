@@ -10,7 +10,7 @@ import { FILE } from './support/env.mjs';
 import { defer, writeText } from './support/items.mjs';
 import { waitFor } from './support/mock-coda.mjs';
 import { draft, post } from './support/queue.mjs';
-import { archivedSessions, rowsOf, startable } from './support/start.mjs';
+import { archivedSessions, rowsOf, send, startable } from './support/start.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
@@ -183,6 +183,46 @@ test('全部发给助手，一条都没成而原因不一样：没送到的、�
   const rows = deliveryRows({ threads: await rowsOf(desk.env) }, {});
   assert.equal(unsentLine(rows).text, '没送到 1 条，1 条没听到回音', '左上和提示一个说法');
   assert.equal(unsentLine(rows).rows.length, 2, '再试一次两样都带上');
+});
+
+test('几条一封没听到回音：弹的那句说几条一起再交、单挑一条各会怎样；左上「再试一次」合成一次交出，只叫一次、还是原来那个编号', async (t) => {
+  let how = 'gone';
+  const desk = await page(t, { answers: () => how });
+  const { env, one, view } = desk;
+  const other = await draft(env, 'e4');
+  desk.fresh();
+  await waitFor(() => view.capability.handout.ready().length === 2, '两条都可交');
+  await desk.editor.sendAllToAgent();
+  assert.deepEqual(desk.notices, [{ title: '没听到回音', description: '它可能已经收到了。几条一起再交一次不会多出一条，单挑一条再试可能会；换一个会话再交，两边可能都会做。' }]);
+  const before = env.world.calls.length;
+  how = 'ok';
+  const { rows } = unsentLine(deliveryRows({ threads: await rowsOf(env) }, {}));
+  assert.deepEqual(rows.map((row) => row.thread).toSorted(), [one.id, other.id].toSorted());
+  await view.resend(rows.map((row) => row.thread));
+  assert.equal(env.world.calls.length, before + 1);
+  assert.equal(new Set(env.world.calls.map((each) => each.id)).size, 1);
+  assert.deepEqual(Object.values(await rowsOf(env)).map((row) => row.result), ['told', 'told']);
+});
+
+test('左上「再试一次」：补了话、在「已交出」那一站的也一起交；关掉了的不带；只剩一条的走单条', async (t) => {
+  let how = 'ok';
+  const desk = await page(t, { answers: () => how });
+  const { env, one, view } = desk;
+  const other = await draft(env, 'e4');
+  const third = await draft(env, 'e5');
+  await send(env, one);
+  how = 'gone';
+  await post(env, 'comments/reply', { thread: one.id, text: '再补一句', session: 's1' });
+  for (const each of [one, other, third]) await send(env, each);
+  await post(env, 'comments/resolve', { thread: third.id, resolved: true, session: 's1' });
+  how = 'ok';
+  const before = env.world.taken.length;
+  await view.resend([one.id, other.id, third.id]);
+  const got = env.world.taken.slice(before).map((each) => each.message).join();
+  assert.deepEqual([got.includes('再补一句'), got.includes(`${other.id}#`), got.includes(`${third.id}#`)], [true, true, false]);
+  await post(env, 'comments/reply', { thread: other.id, text: '又一句', session: 's1' });
+  await view.resend([other.id]);
+  assert.ok(env.world.taken.at(-1).message.includes('又一句'));
 });
 
 test('wakesIdle 照实：打开时问一次；问到之前、叫不动、问不出来都是 false；没有线程的请求照旧留话', async (t) => {

@@ -44,7 +44,7 @@ const WATCH = `(() => {
 })()`;
 const WATCHED = `(() => { const now = window.__startWatch; return { lines: [...now.nodes.values()], toasts: [...now.toasts] }; })()`;
 
-export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-parts', 'start-archived'];
+export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-parts', 'start-again', 'start-archived'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -225,6 +225,26 @@ export function startSteps(a) {
       must([mine, other].every(Boolean) && mine.id !== other.id, '两条没写成', [mine, other]);
       if (await a.ev(`${DEEP}('[data-comments-panel]').length > 0`)) await a.closeList();
       return `${mixed}；${toast}`.replaceAll('\n', ' ⏎ ');
+    }),
+    step('start-again', '两条一封没听到回音：弹的那句写明几条一起再交、单挑一条各会怎样；点左上的「再试一次」合成一次交出，只叫一次、还是原来那一份', async (file, counts) => {
+      world.answers = () => 'lost';
+      for (const text of ['一起交的头一条', '一起交的第二条']) await a.comment(file, { text });
+      const button = '[data-comments-send-all]';
+      await a.click('.ca-chrome .cc-tr [data-id="comments"]');
+      await until('按钮上写着两条', async () => (await a.ev(`${DEEP}('${button}')[0]?.innerText ?? ''`)).includes('（2）'));
+      await a.click(button);
+      await topLeft('没听到回音，先记下了');
+      const toast = await until('弹了提示', () => a.ev(TOAST));
+      must(toast.startsWith('没听到回音') && toast.includes('几条一起再交一次不会多出一条，单挑一条再试可能会；换一个会话再交，两边可能都会做。'), '弹的那句不对', toast);
+      equal(counts(), { calls: 3, taken: 1, told: 0 }, '两条应该是一封，叫三次');
+      await a.shot('两条一封没有回音');
+      if (await a.ev(`${DEEP}('[data-comments-panel]').length > 0`)) await a.closeList();
+      world.answers = () => 'ok';
+      await a.click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
+      await topLeft('');
+      const same = new Set(world.calls.slice(-4).map(({ id, message }) => `${id} ${message}`));
+      equal([counts(), same.size], [{ calls: 4, taken: 1, told: 0 }, 1], '左上再试一次应该只叫一次、还是那一份');
+      return toast.replaceAll('\n', ' ⏎ ');
     }),
     step('start-archived', '会话归档了：不叫，也不留话，写「这个会话归档了，换一个」', async (file, counts) => {
       starts.archived.add(a.SESSION);
