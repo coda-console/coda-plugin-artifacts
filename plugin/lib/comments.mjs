@@ -28,7 +28,7 @@ import { append as appendLines, readTail } from './jsonl.mjs';
 import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRound, handedOver, highestRound, isEnded, itemId, listItems, markRead, mayDo, parseItem, planRound, reachedAgent, reachedBefore, recipients as roundRecipients, recordsOf, threadStage, withdrawRound, withdrawnNotice } from './items.mjs';
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
-import { chatWords, endedNote, roundNote, withNote } from './plugin-note.mjs';
+import { chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
@@ -1454,11 +1454,11 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       if (last?.how !== 'start') return value;
       const item = itemId(value.id, one.round);
       if (one.end) return withNote(value, endedNote(item, one.end.state === STATES.withdrawn), last.at);
-      // 账上那封后来说一定没收、底删了：真到的是给它的另一封，用那封的。
+      // 账上那封后来说一定没收、底删了：真到的是给它的另一封；不止一封时说不准是哪封，只给几封里都有的。
       const holds = (card) => card.threads.find((each) => each.thread === value.id && each.round === one.round);
       const cards = [...(await letters.list(id)).values()].filter((card) => holds(card) && (card.letter === last.letter || card.to === session));
-      const card = cards.find((each) => each.letter === last.letter) ?? cards.at(-1);
-      return withNote(value, card && holds(card).note, last.at);
+      const card = cards.find((each) => each.letter === last.letter);
+      return withNote(value, sharedNote((card ? [card] : cards).map((each) => holds(each).note)), last.at);
     },
     /**
      * 会话 `session` 读了这一条（`round`：给的是条目编号时的轮次；只给线程编号是 null，算现在这一轮）：收过这一轮信的，头一次读的时刻记在账上（items.mjs 的 markRead）。
@@ -1722,6 +1722,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
      * 每个线程最近一次投递和最近一次「问 agent」（只看 deliveries.jsonl 的最近 RECENT_DELIVERIES 行）：{ threads: { 线程 → 记录 }, ask: 记录 | null }。
      * 记录不带请求原文；Ask 的记录存了请求的另带 resendable: true（按它的 id 重发）。没交成的批注带 `owed`：还开着，而且真有一句人的话没交出去；
      * 那句删了、线程关了或没了都是 false，这一行就不用再管。没有新话、把交过的又交一次没成的不带：没交成照说，可也不盖过「在做」。
+     * 说不准的这一次以后，先前给过的会话自己认下了同样的话，也是这一种。
      */
     async deliveries(id, { thread, to, messageId } = {}) {
       const latest = { threads: {}, ask: null };
@@ -1734,8 +1735,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
           again[said ? 'add' : 'delete'](entry.thread);
         }
       }
+      const loose = await hanging(id);
       // 叫了、还没有下场模块就停了的：没有那一行，照存着的信说「说不准」。
-      if (messageId === undefined) for (const { card, unsure } of await hanging(id)) {
+      if (messageId === undefined) for (const { card, unsure } of loose) {
         if (card.moved) continue; // 改交了，看改过的那封
         for (const { thread: one } of unsure) {
           if (latest.threads[one] && latest.threads[one].at >= card.at) continue;
@@ -1749,7 +1751,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         const one = threads.find((candidate) => candidate.id === thread);
         const open = one?.status === 'open';
         const left = open && notHanded(one, rounds?.[thread] ?? [], reached?.[thread]).length > 0;
-        if (left || !open || !again.has(thread)) latest.threads[thread] = { ...entry, owed: left };
+        // 没有欠着的话，可这一行说的那封还说不准、话也没变：先前给过的会话自己认下了。和又交一次没成一样办。
+        const unsure = loose.some(({ card, unsure: list }) => card.letter === entry.letter && card.to === entry.to && list.some((each) => each.thread === thread && unchanged(one, each, card.at)));
+        if (left || !open || !(again.has(thread) || unsure)) latest.threads[thread] = { ...entry, owed: left };
       }
       return latest;
     },
