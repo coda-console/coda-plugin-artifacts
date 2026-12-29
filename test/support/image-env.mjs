@@ -14,7 +14,7 @@ import { shelfOf } from './derived-env.mjs';
 import { kindOf, mockCoda, request, tempDir, workspaceOf } from './mock-coda.mjs';
 
 /** `files`：{ 工作目录里的名字: 字节 }；头一个是图。`desk`：不给就是真的（会起进程）。`clones`：当磁盘能不能写时复制；`platform`：当场叫会话的那一半（platform.mjs），不给就叫不动；`pause`：再叫之前怎么等，不给就真等。 */
-export async function imageEnv(t, files, { desk: given, other, clones = true, platform, pause } = {}) {
+export async function imageEnv(t, files, { desk: given, other, clones = true, platform, pause, derived } = {}) {
   const root = await tempDir(), state = join(root, 'state'), checkout = join(root, 'work');
   await Promise.all([mkdir(state), mkdir(checkout)]);
   for (const [name, bytes] of Object.entries(files)) {
@@ -26,7 +26,7 @@ export async function imageEnv(t, files, { desk: given, other, clones = true, pl
   const desk = given ?? deskFor({ spawn: (...args) => (spawned.push(args), spawn(...args)) });
   const format = imageFormatOn(desk, { made: sharedMade(state) }), matter = clones ? matterFor(state) : shelfOf(state, false);
   const unregister = registerFormat(format);
-  const buffer = createBuffer({ host, state, matter, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000 });
+  const buffer = createBuffer({ host, state, matter, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000, derived });
   const comments = createComments({ host, state, buffer, pause }), handler = filesHandler(buffer, comments, state);
   await registerTools(host, { buffer, comments });
   t.after(async () => {
