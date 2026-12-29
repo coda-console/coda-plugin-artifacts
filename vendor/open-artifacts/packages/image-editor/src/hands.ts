@@ -3,6 +3,7 @@
  * 手和键盘：点中谁、拖着挪、两指缩放、滚轮、圈一块。
  *
  * - 只有选中的那一层拖得动；没选中的、原图，拖的都是画面。拖四个角是放大缩小，对面那个角钉住。
+ * - iPhone 上划动画面才把四角藏起来；动的是一层东西，松手就叫回来：接着多半要撤销、换一样。
  * - 圈一块：直着拖是框，绕着走是圈，画的时候就显示会成哪种。
  * - 点两下字是改字，别处是看全部。认两下看手按下去的时刻，不看轮到这里办的时刻：机器忙时差得出一截。
  */
@@ -64,7 +65,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     const slack = (touch ? 14 : 6) / camera.get().zoom;
     return box !== null && p[0] >= box[0] - slack && p[0] <= box[2] + slack && p[1] >= box[1] - slack && p[1] <= box[3] + slack;
   }
-  /** 离选中那一层的哪个角够近。东西小的时候，里面多留给挪。 */
+  /** 离选中那一层的哪个角最近，又够近。东西小的时候，里面多留给挪。 */
   function gripAt([x, y]: Point): number {
     const { picked } = hand.get();
     const corners = picked && cornersOf(desk, picked.id);
@@ -72,7 +73,9 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     const [[l, t], , [r, b]] = corners;
     const most = touch ? 24 : 10;
     const near = x > l && x < r && y > t && y < b ? Math.min(most, Math.min(r - l, b - t) / 4) : most;
-    return corners.findIndex((corner) => Math.hypot(x - corner[0], y - corner[1]) <= near);
+    const far = corners.map((corner) => Math.hypot(x - corner[0], y - corner[1]));
+    const least = Math.min(...far);
+    return least <= near ? far.indexOf(least) : -1;
   }
   function pullFrom(grip: number, p: Point): Pull {
     const { id } = hand.get().picked!;
@@ -237,9 +240,9 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     if (!trial || !picked) return;
     const to = trial.set['at'] as Point;
     desk.land(done);
+    showCorners();
     if (was.pull) {
       desk.hold({ picked: { id: picked.id, p: null } });
-      showCorners();
     } else if (done && picked.p) {
       const { from } = was.layer!;
       desk.hold({ picked: { id: picked.id, p: [picked.p[0] + to[0] - from[0], picked.p[1] + to[1] - from[1]] } });
@@ -262,7 +265,7 @@ export function connectHands({ desk, chrome, content, stage, typing: words, turn
     chrome.hint(''); // 怎么圈的那句
     showCorners();
   }
-  /** 拉角、画圈那一下外框当成了滑动，把四角藏了：等它听完这一下松手，再叫回来。 */
+  /** 挪一层、拉角、画圈那一下外框当成了滑动，把四角藏了：等它听完这一下松手，再叫回来。 */
   function showCorners(): void {
     if (touch) setTimeout(() => chrome.motion.tapped(), 40);
   }

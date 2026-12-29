@@ -805,9 +805,12 @@ const STEPS = [
       near(now, [was[0] + by[0] / zoom, was[1] + by[1] / zoom], 12 / zoom, '挪到松手的地方');
       await until('撤得了', () => run(`${DESK}.layers.steps().undo !== null`));
       if (IOS) {
-        // 拖东西也算划过，四角藏着；点原图只叫它们回来，选中的不放。
+        // 拖一层松手四角就回来，划动画面才一直藏着；藏着时点原图只叫它们回来，选中的不放。
         const away = () => run('window.__codaArtifacts.chrome.state.get().away');
-        assert.equal(await away(), true, '拖着挪也算划过');
+        await until('拖完四角在', async () => !(await away()));
+        assert.equal(await picked(), 'title');
+        await stroke(line(await onPage(u(0.5, 0.12)), await onPage(u(0.5, 0.2))));
+        await until('划动画面，四角藏了', away);
         await tapPaper(u(0.5, 0.1));
         await until('四角回来', async () => !(await away()));
         assert.equal(await picked(), 'title', '这一下只叫控件回来');
