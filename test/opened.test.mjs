@@ -155,7 +155,7 @@ test('「最近改过的」不列名单里有的，名单里的一并说标题�
   assert.deepEqual((await ask({ id: ids['a.md'] })).opened, []);
   const undo = failRead(join(state, 'files', ids['docs/c.md'], 'meta.json'));
   t.after(undo);
-  assert.deepEqual((await ask({ id: ids['a.md'], opened })).opened, [{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }, { id: ids['docs/c.md'] }], '一时读不出的只说编号，不当不在了');
+  assert.deepEqual((await ask({ id: ids['a.md'], opened })).opened, [{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }], '一时读不出的也不说');
 });
 
 test('首页的「最近」不重复列上面有的，后面的补上来', () => {

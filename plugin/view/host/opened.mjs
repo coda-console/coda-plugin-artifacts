@@ -10,7 +10,7 @@ export const ASK_MS = 5000;
 export function createOpened({ screen, ask = call, page = globalThis.document, timers = globalThis }) {
   const titles = new Map(); // 文件编号 → 标题
   const dots = new Map(); // 会话 → 该亮点的几份
-  const away = new Set(); // 模块说会话现在照名字开不到的（换了工作目录、文件没了）
+  const away = new Set(); // 模块没说照名字开得到的（换了工作目录、文件没了、一时读不出）
   const listeners = new Set();
   const changed = (session) => {
     for (const listener of [...listeners]) listener(session);
@@ -41,7 +41,7 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
     /** 这一份叫什么：编辑器说的，或模块的 /recent 连名单一起说的 [{ id, title }]。 */
     titled,
     called,
-    /** `asked`：问的是哪几份；没说到的，会话现在照名字开不到。 */
+    /** `asked`：问的是哪几份；没说到的，会话现在照名字开不到，或一时说不清：都不占名字。 */
     named(session, list, asked = []) {
       const known = new Set((list ?? []).map((one) => one.id));
       const moved = list ? asked.filter((id) => away.has(id) === known.has(id)) : [];
