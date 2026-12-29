@@ -189,9 +189,11 @@ export function realPicture(seed, { formatOf = (format) => format, ...more } = {
     rotten(what) {
       const bytes = photo(what), [w, h] = known.get(sha256(bytes));
       if (!jpg) return keep(Buffer.concat([bytes.subarray(0, 8), ...chunksOf(bytes).map(([name, data]) => chunk(name, name === 'IDAT' ? data.subarray(0, data.length >> 1) : data))]), w, h);
-      const bad = Buffer.from(bytes), r = random(parseInt(sha256(what).slice(8, 16), 16));
-      for (let i = bad.indexOf(Buffer.from([255, 0xda])) + 20; i < bad.length - 2; i += 1) bad[i] = r.int(250);
-      return keep(bad, w, h);
+      // 去掉量化表：图头齐全，一解就错。
+      const kept = [];
+      let at = 2;
+      for (; bytes[at + 1] !== 0xda; at += 2 + bytes.readUInt16BE(at + 2)) if (bytes[at + 1] !== 0xdb) kept.push(bytes.subarray(at, at + 2 + bytes.readUInt16BE(at + 2)));
+      return keep(Buffer.concat([bytes.subarray(0, 2), ...kept, bytes.subarray(at)]), w, h);
     },
     base: 'layers/photo',
     keyOf: (data) => data?.px,

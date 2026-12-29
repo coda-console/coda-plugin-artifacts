@@ -8,7 +8,7 @@
 // 6. 只要能改，内存里的版本号、记录里最后一版的号、记录里说到过的最大号是同一个。
 // 7. 刚打开、能改的，和刚收下的一笔里新写上的，用到的原料都在、字节对得上编号（磁盘上那张图自己就是的除外）。
 // 8. 说了关掉以后，工作目录、版本记录、欠账的标记都不再动。
-// 9. 成品换上去的那一刻，被换下的那份要么是我们自己写的，要么已经留了底。测试放图、删图也排「改名前那一眼」的队（turns.mjs），所以这条没有例外。
+// 9. 成品换上去的那一刻：写的那一版不比盘上的旧；被换下的那份要么是我们自己写的，要么已经留了底。测试放图、删图也排「改名前那一眼」的队（turns.mjs），所以这条没有例外。
 // 一半种子当磁盘能写时复制，一半当不能（原图先欠着，第一次改之前才留），和跑在什么磁盘上无关。
 // 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由笨办法另算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
@@ -23,7 +23,7 @@ import { fileDir, isTempOf, sha256 } from '../../plugin/lib/files.mjs';
 import { inLine } from '../../plugin/lib/turns.mjs';
 import { layer, pictures } from './derived-env.mjs';
 import { paint, photo } from './derived-format.mjs';
-import { journal, lightSync } from './faults.mjs';
+import { WRITES, journal, lightSync } from './faults.mjs';
 import { random } from './random.mjs';
 
 const { readFile, rename, readdir, stat, writeFile } = { ...fsp };
@@ -80,6 +80,8 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     if (to === file) {
       const hash = sha256(await readFile(file).catch(() => ''));
       if (odd.has(hash)) wrong ??= new Error('看见过的一份读不了的，被成品盖掉了');
+      const plan = (await lines()).findLast((line) => line.type === 'writing');
+      if (plan && plan.v < plan.from.v) wrong ??= new Error(`盘上已经是第 ${plan.from.v} 版，又写回了第 ${plan.v} 版`);
       if (outside.has(hash) && !(await saved(hash))) wrong ??= new Error('一张外面的图没留底，就被成品盖掉了');
     }
     await renamed(from, to);
@@ -327,8 +329,10 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     interrupt: [kind.interrupt ?? 2, async () => {
       const what = pick(['进程没了', '外面换图']);
       const bytes = someBytes();
+      const only = kind.interrupt && chance(0.6) ? pick(WRITES) : undefined; // 哪一种都要碰得到
       faults.at = {
-        skip: int(8),
+        only,
+        skip: int(only ? 2 : 8),
         run: async (name, args) => {
           // 最后看的那一眼和改名之间只有这一处夹不得：那一份谁都没读到过，保证不了。
           if (name === 'rename' && args[1] === file && what !== '进程没了') return;
@@ -355,7 +359,8 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       const gone = before.filter((line) => isVersion(line) && !kept.has(line.v));
       const lost = [...new Set(gone.map((line) => line.v))];
       damages.push({ lost, after: Math.max(0, ...before.map((line) => line.v ?? 0)) });
-      acked = acked.filter(({ v }) => !lost.includes(v));
+      // 内容没变的那几笔不另记一版，算在别的版本头上：那一版坏了也跟着没了，没自己一行的都不再核对。
+      acked = acked.filter(({ v, path }) => left.some((line) => isVersion(line) && line.v === v && line.path === path));
       for (const line of gone) if (line.actor === 'external') for (const key of kind.keysOf(line.after)) read.delete(key);
       // 说它是照哪一版写的那几行没了，就没人认得出它，和外面来的一样。
       const bytes = await readFile(file).catch(() => null);
@@ -487,6 +492,16 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       say('换上一张好的');
       await settleDown();
     }
+    // 记录坏了，读不出来：只能看。外面换上一张新的就又能改了，之后收的重开还在（下面照样核对）。
+    if ((await env.buffer.snapshot(id)).problem?.code === 'read_only') {
+      assert.ok(damages.length > 0, '记录没坏过，却读不出来');
+      await refuses();
+      await put(good(`外面 ${seed} 新的`));
+      say('只能看，换上一张新的');
+      await settleDown();
+      await edit();
+      await settleDown();
+    }
     // 底图打得开、画不了的：改了也写不进去，文件一个字节不动，说得出没写进去。
     if (rotten.has(kind.keyOf((await env.documents())[kind.base]))) {
       meet('底图画不了');
@@ -497,16 +512,6 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       assert.equal(await env.problem(), 'write_failed', '没写进去，却没说');
       await put(good(`外面 ${seed} 画得了的`));
       say('换上一张画得了的');
-      await settleDown();
-    }
-    // 记录坏了，读不出来：只能看。外面换上一张新的就又能改了，之后收的重开还在（下面照样核对）。
-    if ((await env.buffer.snapshot(id)).problem?.code === 'read_only') {
-      assert.ok(damages.length > 0, '记录没坏过，却读不出来');
-      await refuses();
-      await put(good(`外面 ${seed} 新的`));
-      say('只能看，换上一张新的');
-      await settleDown();
-      await edit();
       await settleDown();
     }
     await honest();

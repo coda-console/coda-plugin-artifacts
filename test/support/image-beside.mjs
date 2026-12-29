@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import { OWED_DIR } from '../../plugin/lib/derived.mjs';
 import { fileDir, isTempOf, sha256 } from '../../plugin/lib/files.mjs';
 import { inLine } from '../../plugin/lib/turns.mjs';
-import { journal, lightSync } from './faults.mjs';
+import { WRITES, journal, lightSync } from './faults.mjs';
 import { realPicture } from './image-real.mjs';
 import { workspaceOf } from './mock-coda.mjs';
 import { random } from './random.mjs';
@@ -63,6 +63,7 @@ export async function round(seed, { steps = 26 } = {}) {
       const other = sides.find((one) => one !== side);
       assert.ok(!broken.has(was), '读不了的一份被盖掉了');
       assert.equal(was, plan.from.hash, `${side.name}换下的那份，不是它记着的底`);
+      assert.ok(plan.v >= plan.from.v, `盘上已经是第 ${plan.from.v} 版，又写回了第 ${plan.v} 版`);
       assert.ok(await shelf(side, was) || await wrote(side, was), `${side.name}换下的那份没留底`);
       meet(genuine.has(was) ? '换下的是外面的' : await wrote(side, was) ? '换下的是自己写的' : '换下的是对方写的');
       if (genuine.has(was) && await wrote(other, was)) meet('换下的是对方写回的原样');
@@ -177,9 +178,10 @@ export async function round(seed, { steps = 26 } = {}) {
       say('放回');
     }],
     interrupt: [4, () => {
-      const what = pick(['进程没了', '外面换图']), bytes = someBytes();
+      const what = pick(['进程没了', '外面换图']), bytes = someBytes(), only = chance(0.6) ? pick(WRITES) : undefined;
       faults.at = {
-        skip: int(8),
+        only,
+        skip: int(only ? 2 : 8),
         run: async (name, args) => {
           if (name === 'rename' && args[1] === file && what !== '进程没了') return; // 正排在队里：外面的要等它做完
           say(`${name} 之前${what}`);
@@ -231,12 +233,12 @@ export async function round(seed, { steps = 26 } = {}) {
       assert.ok(await kind.shows(documents, bytes, find), `停手以后，${name}看到的不是盘上那份`);
       for (const { v, path, data } of side.acked) assert.deepEqual(plain(await side.at(v))[path] ?? null, data, `${name}第 ${v} 版里 ${path} 不是收下的那样`);
       const versions = await Promise.all(history.versions.map(async ({ v, actor }) => ({ actor, base: kind.keyOf((await side.at(v))[kind.base]) })));
-      // 磁盘不能写时复制时，头一张先欠着：没人改过它就被换掉的，留不住。
-      const unlucky = (hash) => !clones && versions[0].base === hash && versions[1]?.actor === 'external' && !versions.slice(1).some(({ base }) => base === hash);
+      // 磁盘不能写时复制时，头一张先欠着，头一次改之前才留：没人改过它就被换掉的，留不住；还没人改的，它就在盘上。
+      const unlucky = (hash) => !clones && versions[0].base === hash && (versions.length > 1 ? versions[1].actor === 'external' : sha256(bytes) === hash) && !versions.slice(1).some(({ base }) => base === hash);
       for (const hash of side.read) {
         if (await wrote(side, hash)) continue;
         if (unlucky(hash) && !(await shelf(side, hash))) {
-          meet('头一张还欠着就被换掉');
+          if (versions.length > 1) meet('头一张还欠着就被换掉');
           continue;
         }
         assert.ok(await shelf(side, hash), `${name}读到过的一份别人的图没留下`);
