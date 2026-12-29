@@ -67,7 +67,7 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
   const main = join(root, 'main');
   await mkdir(join(main, '.git/worktrees'), { recursive: true });
   const threads = { now: workspaceOf(main) };
-  const counts = { 几处: 0, 比过: 0, 没了: 0, 旧版来回: 0, 旧版里改过: 0, 账没写成: 0, 没写完就停: 0, 接来: 0, 找回: 0, 助手写: 0, 外面改: 0, 照旧字写的: 0, 挪了后面的: 0, 交出: 0, 旧版里交出: 0, 提示比过: 0, 交出后从整份拖走的: 0, 改到后面的: 0, 只改到后面的: 0 };
+  const counts = { 几处: 0, 比过: 0, 没了: 0, 旧版来回: 0, 旧版里改过: 0, 账没写成: 0, 没写完就停: 0, 接来: 0, 找回: 0, 助手写: 0, 外面改: 0, 照旧字写的: 0, 挪了后面的: 0, 交出: 0, 旧版里交出: 0, 提示比过: 0, 交出后从空白拖走的: 0, 改到后面的: 0, 只改到后面的: 0 };
   const trail = [];
   let session;
   let id;
@@ -212,7 +212,7 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
       const text = render(stale ? past.at(-1 - r.int(Math.min(3, past.length))) : blocks);
       if (stale) counts.照旧字写的 += 1;
       const list = Array.from({ length: r.pick([2, 2, 3, 3, 5, 12]) }, () => spot(text));
-      if (r.int(5) === 0) list[0] = { whole: true };
+      if (r.int(5) === 0) list[0] = { whole: true, view: { empty: true, at: [0.5, 0.5], of: [800, 600], wide: 800 } }; // 空白处的一个点，不跟着内容挪
       const [location, ...places] = list;
       const { id: many } = await comments.create(id, { anchor: '', label: '几处', location, places, text: '一起改' });
       const singles = [];
@@ -252,7 +252,7 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
       for (const one of [group.many, ...group.singles]) await comments.send(id, one, { session });
       if (await rounds() > before) {
         group.head = old;
-        // 对着整份说的不会挪，单开的那条这一轮不记位置；之后人把它拖到几个字上，单开的照拖过去的算，合成的照交出时的整份算，两边本来就不同。
+        // 指着空白的不会挪，单开的那条这一轮不记位置；之后人把它拖到几个字上，单开的照拖过去的算，合成的照交出时的算，两边本来就不同。
         const { location, places = [] } = await comments.thread(id, group.many); // 旧版不给后几处
         group.still = [location, ...places].flatMap((one, n) => (one.whole ? [n] : []));
         group.loose = new Set();
@@ -345,8 +345,8 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
           const same = ([n]) => !loose.has(n - 1);
           const should = each.flatMap((one, n) => (one ? [[n + 1, ...last(one)]] : [])).filter(same);
           assert.deepEqual((all?.places ?? []).map((one) => [one.place, one.version, one.actor, one.session]).filter(same), should, '提示里说的第几处不对');
-          for (const n of loose) if (all) assert.equal(all.places.find((one) => one.place === n + 1)?.rough, true, '交出时说的是整份，文件改过就该说说不准');
-          if (loose.size > 0) counts.交出后从整份拖走的 += 1;
+          for (const n of loose) if (all) assert.equal(all.places.find((one) => one.place === n + 1)?.rough, true, '交出时指的是空白，文件改过就该说说不准');
+          if (loose.size > 0) counts.交出后从空白拖走的 += 1;
           if (should.some(([n]) => n > 1)) counts.改到后面的 += 1;
           if (should.length > 0 && should[0][0] > 1) counts.只改到后面的 += 1;
         }

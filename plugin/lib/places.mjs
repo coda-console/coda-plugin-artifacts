@@ -26,6 +26,14 @@ export function withPlaces(thread, list) {
   return { ...thread, location, ...(thread.places ? { places } : {}) };
 }
 
+/**
+ * 说着几处的，每一处都得说得出在哪，头一处也一样：指着内容的，或空白处的一个点（`whole` 带着 `view`）。整份、认不出的锚只能单独说。
+ * 只拦收进来的（comments.mjs 的 placesIn、move）；盘上已经有的照样读、照样跟着走、照样写回去。
+ */
+export function checkPlaced(format, location) {
+  if (isObject(location) && (location.whole === true ? isObject(location.view) : format.anchorPaths({ location }).length > 0)) return;
+  throw new BufferError('invalid', '一条批注说着几处时，每一处都得说得出在哪，整份的要单独说');
+}
 /** 交来的第二处到最后一处：{ places }，没给是 {}。`check`：查一处的那个函数（comments.mjs 的 location）。 */
 export function checkPlaces(value, format, check) {
   if (value === undefined) return {};
@@ -34,8 +42,7 @@ export function checkPlaces(value, format, check) {
   if (!most) throw invalid(`${format.labels.file}的批注一条只说一处`);
   if (!Array.isArray(value) || value.length === 0) throw invalid('places 应为第二处到最后一处的位置，不空的数组；只说一处就不带');
   if (value.length >= most) throw invalid(`一条批注最多说 ${most} 处`);
-  // 说不出在哪的（认不出的锚、整份）只能当头一处。
-  if (!value.every((one) => isObject(one) && (one.whole === true ? isObject(one.view) : format.anchorPaths({ location: one }).length > 0))) throw invalid('places 里有一处说不出在哪');
+  for (const one of value) checkPlaced(format, one);
   return { places: value.map(check) };
 }
 
