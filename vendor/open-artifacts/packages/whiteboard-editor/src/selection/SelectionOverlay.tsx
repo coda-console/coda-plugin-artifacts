@@ -63,6 +63,7 @@ import {
 import { elementInkColor, paperTextColor } from '../export/look.ts';
 import type { Camera, Point } from '../lib/camera.ts';
 import { screenToBoard } from '../lib/camera.ts';
+import { arrowPoints, checkPoint, polylineMidpoint } from '../tools/hit.ts';
 import { useSectionHover } from '../tools/hover.ts';
 import { canEditBoard } from '../services/actions.ts';
 import { announce, notify } from '../services/announce.ts';
@@ -138,27 +139,6 @@ function frameStyle(frame: ScreenFrame): CSSProperties {
     height: frame.height,
     transform: frame.turn !== 0 ? `rotate(${frame.turn}deg)` : undefined,
   };
-}
-
-/** The points of an arrow's line (its route, or its two ends). */
-function arrowPoints(line: ArrowGeometry): readonly (readonly [number, number])[] {
-  return line.elbow && line.elbow.length >= 2 ? line.elbow : [[line.x1, line.y1], [line.x2, line.y2]];
-}
-
-/** The point halfway along a polyline. */
-function polylineMidpoint(points: readonly (readonly [number, number])[]): Point {
-  let total = 0;
-  for (let index = 1; index < points.length; index += 1) total += Math.hypot(points[index]![0] - points[index - 1]![0], points[index]![1] - points[index - 1]![1]);
-  let left = total / 2;
-  for (let index = 1; index < points.length; index += 1) {
-    const [ax, ay] = points[index - 1]!;
-    const [bx, by] = points[index]!;
-    const length = Math.hypot(bx - ax, by - ay);
-    if (length >= left && length > 0) return { x: ax + ((bx - ax) * left) / length, y: ay + ((by - ay) * left) / length };
-    left -= length;
-  }
-  const [x, y] = points[0] ?? [0, 0];
-  return { x, y };
 }
 
 /** SVG `d` of a polyline. */
@@ -937,11 +917,10 @@ export function SelectionOverlay(): ReactNode {
       />
       {phase === 'picking' ? (
         <>
-          {boxes.map((element) => {
-            const box = elementBounds(element, measures);
-            return box ? <PickedCheck key={element.id} at={{ x: box.x + box.w, y: box.y }} camera={camera} /> : null;
+          {selected.map((element) => {
+            const at = checkPoint(element, byId, measures);
+            return at ? <PickedCheck key={element.id} at={at} camera={camera} /> : null;
           })}
-          {lines.map(({ arrow, line }) => <PickedCheck key={arrow.id} at={polylineMidpoint(arrowPoints(line))} camera={camera} />)}
         </>
       ) : null}
       {screen && !bare && croppingImage === undefined && !titling ? (

@@ -59,7 +59,7 @@ import { useInteraction } from '../selection/store.ts';
 import { setLiftedElements } from '../elements/view-state.ts';
 import { gestureKey, pastThreshold, type Gesture, type PointerSample } from './gesture.ts';
 import { panGesture } from './hand.ts';
-import { containerAtPoint, hitContext, hitElementAt, onSectionBlank, pickTargetAt, pressTargetAt, previewOnTop, type HitContext } from './hit.ts';
+import { containerAtPoint, hitContext, hitElementAt, manyTargetAt, onSectionBlank, pressTargetAt, previewOnTop, type HitContext } from './hit.ts';
 import { LASSO, isGathering, lassoPick, setGathering } from './lasso.ts';
 import { addMany, manyIds, pickingMany, startMany, toggleMany, useMany } from './many.ts';
 import { PEN_DOUBLE_TAP, isTouchScreenPen, pressKind } from './pen-input.ts';
@@ -307,7 +307,7 @@ function manyPress(sample: PointerSample): Gesture {
     up() {
       settle();
       if (moved) return said ? addMany(framed) : undefined;
-      const hit = pickTargetAt(hitContext(), sample.board, pressKind(event));
+      const hit = manyTargetAt(hitContext(), sample.board, pressKind(event), manyIds());
       if (hit) toggleMany(hit.id);
     },
     cancel() {

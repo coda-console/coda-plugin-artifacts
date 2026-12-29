@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
 const IPHONE = process.argv.includes('--ios');
-export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-inert', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-away', 'picks-handed', 'picks-sizes'];
+export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-inert', 'picks-tick', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-away', 'picks-handed', 'picks-sizes'];
 
 const BOARD = 'picks.board.json';
 const NEXT = 'picks-next.board.json';
@@ -509,6 +509,41 @@ export async function picksChecks(h) {
     same([h.bridgeOpens.length - opened, await ev(`document.querySelector('#ca-shell .ca-path').textContent`)], [0, path], '碰到链接卡、大卡也没有打开什么');
     await under();
     return `加了 ${n + 1} 样，大卡、⇧ 点、框选都试过，打开 0 个；标记盖着的那样也加得上，完成以后标记回到原处`;
+  });
+
+  await step('picks-tick', '点那颗蓝勾就是去掉（伸在外面的一半也算）；勾压着旁边另一样时，点旁边那样是加上那一样', async () => {
+    const side = { ...origin.c0, id: 'side', x: 136, y: -70, w: 100, h: 110, text: '' };
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/side', data: side }], { actor: 'agent', session: h.SESSION });
+    await until('旁边那样出来了', async () => (await h.shownIds()).includes('side'));
+    await ui.bar('fit');
+    if (IOS) await ui.noLayer();
+    await settled();
+    await start();
+    for (const id of ['c0', 'c3', 'c5']) await tap(await box(id));
+    await picked(3);
+    const corner = async (id, dx, dy) => { const { r, t } = await box(id); return { x: r + dx, y: t + dy }; };
+    /** 停在这一点上，指针旁边是什么。 */
+    const over = async (at, want) => { if (IOS) return; await move(at.x, at.y); await until(`停着是 ${want}`, async () => (await ev(`document.querySelector('#root .wb-surface').dataset.wbMany`)) === want); };
+    const outer = await corner('c5', 6, -6);
+    await over(outer, 'minus');
+    await shot(`${IOS ? 'iPhone' : 'Mac'}-蓝勾`);
+    await tap(outer);
+    await picked(2);
+    const at = await corner('c0', 5, -5);
+    await over(at, 'minus');
+    await tap(at);
+    await picked(1);
+    await tap(await box('c0'));
+    await picked(2);
+    // 离勾 17 像素、在旁边那样上：手指放宽了也还是旁边那样。
+    const near = await corner('c0', 13, -11);
+    const its = await box('side');
+    must(near.x > its.l && near.x < its.r && near.y > its.t && near.y < its.b, '这一点该在旁边那样上', [near, its]);
+    await over(near, 'plus');
+    await tap(near);
+    await picked(3);
+    await press('pick-done');
+    return '外面那一半、压着别的一半都去掉；旁边那样照加';
   });
 
   await step('picks-pan', IOS ? '一指拖空白处挪画面，按住再拖是框，松手就在多选里；多选里两指挪画面' : '挪画面的四条路；拖标题挪区域；⇧ 点、⇧ 从东西上拖、右键、双击、⌘A 照旧', async () => {

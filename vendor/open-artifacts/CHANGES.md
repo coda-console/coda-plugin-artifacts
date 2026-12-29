@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：白板多选时，点蓝勾就是去掉
+
+多选时每样右上角那颗蓝勾，伸在外面的一半点了没反应，压着旁边那样的一半点下去加的是旁边那样。编在一组的几样，先去掉过一个以后，停在留下的那个上写着减号，点下去却把缺的加回来。指针旁边的加减号和点下去改成问同一个函数。
+
+路径相对 `packages/whiteboard-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `tools/hit.ts` | `manyTargetAt` 说多选时这一点是哪一样、点下去是加上还是去掉：先认画着的蓝勾（看得见多大认多大），再认底下那样，手指在空处点偏一点才放宽；编在一组的整组都在才是去掉。勾的位置由 `checkPoint` 算 |
+| `tools/hover.ts`、`tools/select.ts` | 加减号、点下去都问它 |
+| `selection/SelectionOverlay.tsx` | 勾照 `checkPoint` 画，算箭头中点的两个小函数挪到 `tools/hit.ts` |
+
 ## 2026-12-30：图片复验看到的三处
 
 「不透明度」折成两行，用过「这一层」以后点「图层」看到的不是列表，点在字缝里选中的是照片。
