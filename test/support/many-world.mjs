@@ -12,6 +12,7 @@ import { fileIdOf } from '../../plugin/lib/files.mjs';
 import { anchorOf } from '../../plugin/lib/html/anchor.mjs';
 import { pageOf } from '../../plugin/lib/html/page.mjs';
 import { createLost } from '../../plugin/lib/lost.mjs';
+import { createNotices } from '../../plugin/lib/notice.mjs';
 import { makeAnchor, saying } from '../../plugin/lib/text/anchor.mjs';
 import { createTextTools } from '../../plugin/lib/text-tools.mjs';
 import { mockCoda, tempDir, workspaceOf } from './mock-coda.mjs';
@@ -54,7 +55,7 @@ const WORLDS = {
     },
   },
 };
-const WEIGHTS = { add: 9, drop: 7, back: 6, edit: 8, move: 5, undo: 3, say: 4, drag: 3, close: 2, reply: 2, fail: 5, crash: 4, reopen: 3, old: 7, carry: 2, found: 1 };
+const WEIGHTS = { add: 9, drop: 7, back: 6, edit: 8, move: 5, undo: 3, say: 4, drag: 3, close: 2, reply: 2, fail: 5, crash: 4, reopen: 3, old: 7, carry: 2, found: 1, hand: 9, done: 2 };
 const KINDS = Object.entries(WEIGHTS).flatMap(([kind, n]) => Array(n).fill(kind));
 const OLD = { places: '旧版不认识的 places', placedAt: '旧版不认识的 placedAt' };
 
@@ -66,7 +67,7 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
   const main = join(root, 'main');
   await mkdir(join(main, '.git/worktrees'), { recursive: true });
   const threads = { now: workspaceOf(main) };
-  const counts = { 几处: 0, 比过: 0, 没了: 0, 旧版来回: 0, 旧版里改过: 0, 账没写成: 0, 没写完就停: 0, 接来: 0, 找回: 0, 助手写: 0, 外面改: 0, 照旧字写的: 0, 挪了后面的: 0 };
+  const counts = { 几处: 0, 比过: 0, 没了: 0, 旧版来回: 0, 旧版里改过: 0, 账没写成: 0, 没写完就停: 0, 接来: 0, 找回: 0, 助手写: 0, 外面改: 0, 照旧字写的: 0, 挪了后面的: 0, 交出: 0, 旧版里交出: 0, 提示比过: 0, 改到后面的: 0, 只改到后面的: 0 };
   const trail = [];
   let session;
   let id;
@@ -75,12 +76,13 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
   let comments;
   let texts;
   let lost;
+  let notices;
   let old = false; // 现在跑的是旧版
   let changedInOld = false;
   let blocks = [...START];
   let bin = [];
   let past = [];
-  let groups = []; // { many, singles: [编号], n（几处） }
+  let groups = []; // { many, singles: [编号], n（几处）, closed, handed（交出过）, head（最近一轮是旧版记的，只记着头一处） }
   let rev = 0; // 这个进程里页面见过的
   let opened = ''; // 这个进程起来时盘上的账
   let tag = 0;
@@ -90,6 +92,7 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
     buffer = createBuffer({ host, state, writeDelayMs: 60_000, watchDelayMs: 60_000, idleMs: 60_000, quietMs: 1, quietLimitMs: 40 });
     comments = createComments({ host, state, buffer });
     texts = createTextTools({ host, buffer, comments });
+    notices = createNotices({ state, buffer, comments, toolName: () => 'compare' });
     lost = createLost({ host, state, buffer, now: () => Date.now(), git: async () => ({ out: '\n' }) });
   };
   const disk = () => readFile(book, 'utf8').catch(() => '');
@@ -229,12 +232,31 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
     },
     async close() {
       if (groups.length === 0) return;
-      const { many, singles } = r.pick(groups);
+      const group = r.pick(groups);
+      const { many, singles } = group;
       const done = r.int(2) === 0;
+      group.closed = done;
       for (const one of [many, ...singles]) await comments.setResolved(id, one, done);
     },
     async reply() {
       if (groups.length > 0) await comments.reply(id, r.pick(groups).many, `再说一句 ${tag += 1}`);
+    },
+    /** 合成的那条、单开的那几条，在同一版上各自交出。 */
+    async hand() {
+      const group = r.pick(groups.filter((one) => !one.closed).concat(null));
+      if (!group) return;
+      const rounds = async () => (await comments.items(id)).items.filter((one) => one.thread === group.many).length;
+      const before = await rounds();
+      for (const one of [group.many, ...group.singles]) await comments.send(id, one, { session });
+      if (await rounds() > before) group.head = old;
+      group.handed = true;
+      counts[old ? '旧版里交出' : '交出'] += 1;
+    },
+    /** 助手报做完了：下次交出是新的一轮。 */
+    async done() {
+      const group = groups.find((one) => one.handed && !one.closed);
+      if (!group) return;
+      for (const one of [group.many, ...group.singles]) if (await comments.anchorOf(id, one)) await comments.agentReport(id, one, null, `好了 ${tag += 1}`, 'done', { session });
     },
     /** 往后几步账写不成，直到下一次说「写得成了」或停掉。 */
     async fail() {
@@ -301,6 +323,23 @@ export async function manyRound(kind, seed, { steps = 30 } = {}) {
         assert.deepEqual(location, byId.get(singles[nth]).location, `第 ${nth} 处和单开的那条不一样`);
         if (location.element ? location.element.gone : location.text?.lost) counts.没了 += 1;
         counts.比过 += 1;
+      }
+    }
+    // 读这一条时的提示：第几处被别人改过，和单开的那几条各自的提示一一对得上。
+    for (const { many, singles, handed, head } of groups) {
+      if (!handed) continue;
+      for (const reader of [session, '别的会话']) {
+        const told = async (item) => (await notices.anchorNotice(id, { session: reader, item })).anchorNotice;
+        const [all, ...each] = await Promise.all([many, ...singles].map(told));
+        const last = (one) => one && [one.changed[0].version, one.changed[0].actor, one.changed[0].session];
+        if (head) assert.deepEqual([last(all), all?.places], [last(each[0]), undefined], '旧版记的那一轮只看头一处');
+        else {
+          const should = each.flatMap((one, n) => (one ? [[n + 1, ...last(one)]] : []));
+          assert.deepEqual((all?.places ?? []).map((one) => [one.place, one.version, one.actor, one.session]), should, '提示里说的第几处不对');
+          if (should.some(([n]) => n > 1)) counts.改到后面的 += 1;
+          if (should.length > 0 && should[0][0] > 1) counts.只改到后面的 += 1;
+        }
+        counts.提示比过 += 1;
       }
     }
     const now = await disk();

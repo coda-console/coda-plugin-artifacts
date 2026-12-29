@@ -44,6 +44,22 @@ export const pathsOf = (format, thread) => [...new Set(eachPlace(thread).flatMap
 /** 有没有哪一处会跟着内容挪。 */
 export const movesAny = (format, thread) => allPlaces(thread).some((location) => format.tracksAnchor?.(location) !== false);
 
+// ---- 一轮上记着的 ----
+
+/**
+ * 交出时记在这一轮上的（items.mjs 的 newRound）：{ location, places? }，这一刻的全部位置。之后锚会挪，从基准版本往后跟要用当时的。
+ * 有一处会挪就全记，「第几处」才对得上；一处都不会挪的、格式不跟锚的不记，线程现在的就是当时的。
+ */
+export function placesThen(format, { location, places }) {
+  if (!format.anchorTouched || !movesAny(format, { location, places })) return {};
+  return structuredClone({ location, ...(places ? { places } : {}) });
+}
+/** 这一轮交出时说着的几处，同上的形状。旧版本记的轮次没有 `places`：只知道头一处当时在哪，照只有一处的办，不拿现在的位置充当时的。 */
+export function placesAt(format, thread, round) {
+  if (round.location !== undefined) return { location: round.location, ...(round.places ? { places: round.places } : {}) };
+  return { location: thread.location, ...(thread.places && !movesAny(format, thread) ? { places: thread.places } : {}) };
+}
+
 // ---- 照的是第几版 ----
 
 /** 后几处还欠着没跟。 */

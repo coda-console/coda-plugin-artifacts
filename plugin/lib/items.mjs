@@ -23,9 +23,9 @@ export const itemId = (thread, round) => `${thread}#${round}`;
 export const isEnded = (round) => (round.end !== undefined ? round.end !== null : round.state === STATES.done || round.state === STATES.failed || round.state === STATES.withdrawn);
 export const isWithdrawn = (round) => round.state === STATES.withdrawn;
 
-/** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at, how? }], end: null | { state, at, reason, inferred }, read? }。 */
-export function newRound({ round, base, letter, location }) {
-  return { round, base, letters: [letter], end: null, ...(location === undefined ? {} : { location }) };
+/** 账上一轮的样子：{ round, base, letters: [{ letter, from, to, at, how? }], end: null | { state, at, reason, inferred }, read?, location?, places? }；最后两样是交出时指着哪几处（places.mjs 的 placesThen）。 */
+export function newRound({ round, base, letter, location, places }) {
+  return { round, base, letters: [letter], end: null, ...(location === undefined ? {} : { location }), ...(places === undefined ? {} : { places }) };
 }
 
 /**
@@ -113,12 +113,12 @@ export function planRound(records = [], floor = 0) {
  * - 那一轮已经在账上（重发；或同一线程同时交给两个会话，别的交出先落了账；原收件人已经报了结果）：把这封信记在它的信里，别的都不动——
  *   信里写的就是这个编号，agent 会按它写入、回报，账上要查得到每一封送达的信；
  * - 否则新开这一轮（编号要正好是账上最大轮次和 `floor`——版本记录里出现过的最大轮次——里较大的加一，对不上就不记）：基准版本取这一刻的文件版本 `base`
- *   （`location` 给了就一起记：这一刻锚在哪，锚点提示从基准版本起跟着它走），同一步里把上一轮没结束的（只可能是处理中）结束，记为已处理、状态标为推断，结束时间是这一刻。
+ *   （`location`、`places` 给了就一起记：这一刻锚在哪几处，锚点提示从基准版本起跟着它们走），同一步里把上一轮没结束的（只可能是处理中）结束，记为已处理、状态标为推断，结束时间是这一刻。
  *   这样每个线程任何时候最多只有一轮没结束，而且就是最后一轮。
  * 回答：true（记上了）、false（落账时账上的轮次已经对不上，比如线程被删又重建，不记）、WITHDRAWN（信里写的那一轮已被撤回，不记）。`list`：这个线程在账上的数组（会被改）。
  */
 export const WITHDRAWN = 'withdrawn';
-export function bookLetter(list, planned, { letter, from, to, at, how, base, floor = 0, location }) {
+export function bookLetter(list, planned, { letter, from, to, at, how, base, floor = 0, location, places }) {
   const sent = { letter, from, to, at, ...(how === undefined ? {} : { how }) };
   const existing = list.find((one) => one.round === planned.round);
   if (existing) {
@@ -130,7 +130,7 @@ export function bookLetter(list, planned, { letter, from, to, at, how, base, flo
   }
   if (planned.round !== Math.max(0, ...list.map((one) => one.round), floor) + 1) return false;
   for (const open of list.filter((one) => !isEnded(one))) endRound(open, STATES.done, { at, reason: null, inferred: true });
-  list.push(newRound({ round: planned.round, base, location, letter: sent }));
+  list.push(newRound({ round: planned.round, base, location, places, letter: sent }));
   return true;
 }
 

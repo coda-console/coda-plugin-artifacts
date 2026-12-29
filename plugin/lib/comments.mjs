@@ -30,7 +30,7 @@ import { RESULTS, STATES, WITHDRAWN, attribute, bookLetter, currentRound, endRou
 import { buildLedger, checkLedger } from './ledger.mjs';
 import { byPerson, callId, certain, covered, createLetters, elsewhere, pending, replays, saidPrint, unchanged } from './letters.mjs';
 import { chatWords, endedNote, roundNote, sharedNote, withNote } from './plugin-note.mjs';
-import { LEVELS, aboutPlaces, allPlaces, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, withPlaces } from './places.mjs';
+import { LEVELS, aboutPlaces, allPlaces, checkPlaces, dated, movesAny, opened, owes, paid, pathsOf, placesAt, placesThen, withPlaces } from './places.mjs';
 import { proposalsFor } from './proposals.mjs';
 import { ARTIFACT_KIND } from './protocols.mjs';
 import { checkOperation, newOperation, requestOf, runtimeFor, unchangedSince } from './runtime.mjs';
@@ -1147,10 +1147,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     for (const one of present) {
       const target = find(threads, one.thread);
       const list = (ledgerRounds[one.thread] ??= []);
-      // 适配器能跟着锚走的格式（anchorTouched），把这一刻的锚记在这一轮上：之后的锚会挪，从基准版本起算要用当时的。
-      // 适配器说这一条没什么可跟的（白板上指着整样元素的）就不记。
-      const location = format.anchorTouched && format.tracksAnchor?.(target.location) !== false ? structuredClone(target.location) : undefined;
-      const written = bookLetter(list, one, { letter, from: card.from, to: entry.to, at: card.at, how: entry.how ?? 'tell', base, location, floor: highestRound(versions, one.thread) });
+      const written = bookLetter(list, one, { letter, from: card.from, to: entry.to, at: card.at, how: entry.how ?? 'tell', base, ...placesThen(format, target), floor: highestRound(versions, one.thread) });
       if (list.length === 0) delete ledgerRounds[one.thread];
       if (written === WITHDRAWN) {
         skipped.push({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'withdrawn' });
@@ -1996,7 +1993,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     },
     /**
      * 一个条目的锚点：回答 { item（条目编号）, base（这一轮的基准版本，没有为 null）, paths（批注锚着的文档路径，格式适配器的 anchorPaths；锚点没有指到具体文档为 []）,
-     * location（这一轮交出时的锚；账里没记的取线程现在的）, places（说着几处的才有：第二处到最后一处，同样先取这一轮记的） }。
+     * location（这一轮交出时的锚；账里没记的取线程现在的）, places（说着几处的才有：第二处到最后一处；这一轮只记着头一处的没有，places.mjs 的 placesAt） }。
      * `item`：条目编号，或只给线程编号（线程当前的一轮）。线程、轮次不存在、线程还没有轮次，或账读不了回答 null。只读账，不动缓冲层；改动告知（notice.mjs）用它。
      */
     async anchorOf(id, item) {
@@ -2009,9 +2006,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       if (!found) return null;
       const format = formatOf((await readMeta(state, id)).path);
       const stored = ledger.rounds[threadId].find((each) => each.round === found.round);
-      const location = stored.location ?? one.location;
-      const places = stored.places ?? one.places;
-      return { item: found.item, base: found.base, paths: pathsOf(format, { ...one, location, places }), location, ...(places ? { places } : {}) };
+      const then = placesAt(format, one, stored);
+      return { item: found.item, base: found.base, paths: pathsOf(format, { ...one, places: undefined, ...then }), ...then };
     },
     /**
      * 助手自己开一条批注（给一块面板时锚在元素上）：{ anchor, label, location, places?, text }，锚点由格式适配器给。线程是开着的、状态是已回复；

@@ -1,7 +1,7 @@
 // 一条批注说着几处（plugin/lib/places.mjs，docs/module-api.md 第 10 节「一句话说几处」）：收什么、账上怎么记、信里怎么写、助手写了以后怎么答、
 // 旧版用过一阵再换回来。每一处跟没跟对，随机走的在 many-places-random.test.mjs。
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
@@ -36,14 +36,14 @@ const element = (text, tag, nth = 1, how = {}) => anchorOf(text, pageOf(text).by
 async function desk(t, { name = 'notes.md', text = DOC, from, world } = {}) {
   const env = from ?? await setup();
   if (!from) await writeFile(join(env.workspace, name), text);
-  const mock = mockCoda({ state: env.state, threads: { s1: workspaceOf(env.workspace) }, ...(world ? { platform: world } : {}) });
+  const mock = mockCoda({ state: env.state, threads: { s1: workspaceOf(env.workspace), s2: workspaceOf(env.workspace) }, ...(world ? { platform: world } : {}) });
   const buffer = createBuffer({ host: mock.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, watchDelayMs: 60_000 });
   t.after(() => buffer.close().catch(() => {}));
-  const comments = createComments({ host: mock.host, state: env.state, buffer });
+  const comments = createComments({ host: mock.host, state: env.state, buffer, pause: async () => {} });
   await registerTools(mock.host, { buffer, comments });
   const { id } = await buffer.open({ session: 's1', path: name });
   const book = join(env.state, 'files', id, 'comments.json');
-  const call = (operation, input = {}, kind = ARTIFACT_KIND) => mock.invoke(kind, operation, { file: name, ...input }, 's1');
+  const call = (operation, input = {}, kind = ARTIFACT_KIND, session = 's1') => mock.invoke(kind, operation, { file: name, ...input }, session);
   const one = {
     ...env, name, mock, buffer, comments, id, book, call, handler: filesHandler(buffer, comments, env.state),
     log: join(env.state, 'files', id, 'ops.jsonl'),
@@ -354,12 +354,12 @@ for (const [name, text, places, [old, next], line] of [
   const before = await desk(t, { name, text });
   const [own, other] = [await before.say(places), await before.say(places)];
   await before.comments.send(before.id, own.id, { session: 's1' });
-  // 交出时那一轮上记着当时的几处（记的那一头是 items.mjs 的 newRound）：这里照它该写的样子摆好。
-  const env = await before.again((one) => one.change((ledger) => (ledger.rounds[own.id][0].places = own.places)));
+  const env = await before.again();
   const theirs = old.replace('餐', '后餐');
   await env.put(text.replace(old, theirs)); // 别人先碰了第二处
   const seen = await env.call('threads', { thread: own.id });
   assert.equal(seen.anchorNotice.total, 1, '第二处被别人改过');
+  assert.deepEqual(seen.anchorNotice.places, [{ place: 2, path: 'text/body', version: 2, actor: 'person', op: 'edited' }]);
   await env.call('read', {}, TEXT_KIND);
   const answer = await env.call('write', { item: own.id, edits: [{ old: theirs, new: next }] }, TEXT_KIND);
   assert.equal(answer.anchor.status, 'kept', '头一处没动');
@@ -374,6 +374,115 @@ for (const [name, text, places, [old, next], line] of [
   assert.equal(after.anchor.status, 'kept');
   assert.deepEqual(after.anchor.places.map(({ status }) => status), ['detached', 'kept']);
   assert.deepEqual(after.touchedAnchors.map(({ thread, status }) => [thread, status]), [[other.id, 'detached']]);
+});
+
+// ---- 交出以后别人改了哪一处 ----
+
+const LINES = '# 清单\n\n第一样：苹果。\n\n第二样：香蕉。\n\n第三样：樱桃。\n';
+const FRUIT = ['苹果', '香蕉', '樱桃'];
+const fruit = (text = LINES) => FRUIT.map((one) => words(text, one));
+/** 会话 `session` 读这一条时的提示；没有是 undefined。 */
+const notice = async (env, thread, session = 's1') => (await env.call('threads', { thread }, ARTIFACT_KIND, session)).anchorNotice;
+const nths = (told) => told?.places?.map(({ place, version, session }) => [place, version, ...(session ? [session] : [])]);
+const swap = async (env, old, next, actor) => env.put((await env.now()).replace(old, next), actor);
+
+test('直接交出：这一刻的几处都记在这一轮上，之后挪了也照当时的往后跟；别人改了第几处就说第几处，自己改的不算', async (t) => {
+  const env = await desk(t, { text: LINES });
+  const thread = await env.say(fruit());
+  await swap(env, '# 清单\n', '# 清单\n\n前面多一行。\n'); // 交出之前挪过
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  const [round] = (await env.saved()).rounds[thread.id];
+  const now = await env.get(thread);
+  assert.deepEqual([round.base, round.location, round.places], [2, now.location, now.places]);
+  assert.equal(await notice(env, thread.id), undefined);
+  await swap(env, '前面多一行', '前面多了很长很长的一行');
+  assert.equal(await notice(env, thread.id), undefined, '只是平移');
+  await swap(env, '樱桃', '樱小桃');
+  const told = await notice(env, `${thread.id}#1`);
+  assert.deepEqual(nths(told), [[3, 4]]);
+  assert.equal(told.message, `条目 ${thread.id}#1 的批注说着 3 处。自这一条交出时的版本 2 以来，第 3 处被别人改过（最近一次的版本和是谁见 places）。改之前先读最新的内容；要看改了什么，用 coda-artifacts_artifact_compare 比较版本 2 和现在。`);
+  await env.edit(['香蕉', '芭蕉']); // 这个会话自己改的
+  assert.deepEqual(nths(await notice(env, thread.id)), [[3, 4]]);
+  assert.deepEqual(nths(await notice(env, thread.id, 's2')), [[2, 5, 's1'], [3, 4]], '别的会话看，它改的也是别人改的');
+  const { read: _read, ...kept } = (await env.saved()).rounds[thread.id][0];
+  assert.deepEqual(kept, round, '一轮上记的不跟着改');
+});
+
+test('会话拿着编号来认收到：几处记的是认下的那一刻，之后别人改了第二处照样说', async (t) => {
+  const world = platform({ answers: () => 'lost' });
+  const env = await desk(t, { text: LINES, world });
+  const thread = await env.say(fruit());
+  await assert.rejects(env.comments.send(env.id, thread.id, { session: 's1' }), { noEcho: true });
+  assert.equal((await env.saved()).rounds, undefined, '没听到回音的不记');
+  await swap(env, '# 清单\n', '# 清单\n\n前面多一行。\n');
+  assert.equal(await notice(env, `${thread.id}#1`), undefined);
+  const [round] = (await env.saved()).rounds[thread.id];
+  const now = await env.get(thread);
+  assert.deepEqual([round.base, round.letters.map(({ to }) => to), round.location, round.places], [2, ['s1'], now.location, now.places]);
+  await swap(env, '香蕉', '香小蕉');
+  assert.deepEqual(nths(await notice(env, `${thread.id}#1`)), [[2, 3]]);
+});
+
+for (const between of [false, true]) test(`交给甲没听到回音、改交了乙，其实两边都收到：各自看到的第二处被改过都对${between ? '（两次交出之间文件变过）' : ''}`, async (t) => {
+  const world = platform({ answers: (_, { session }) => (session === 's1' ? 'lost' : 'ok') });
+  const env = await desk(t, { text: LINES, world });
+  const thread = await env.say(fruit());
+  const item = `${thread.id}#1`;
+  await assert.rejects(env.comments.send(env.id, thread.id, { session: 's1', to: 's1' }), { noEcho: true });
+  if (between) await swap(env, '# 清单\n', '# 清单\n\n前面多一行。\n');
+  const base = between ? 2 : 1;
+  await env.comments.send(env.id, thread.id, { session: 's1', to: 's2' });
+  const [round] = (await env.saved()).rounds[thread.id];
+  assert.deepEqual([round.base, round.places], [base, (await env.get(thread)).places]);
+  await swap(env, '香蕉', '香小蕉'); // 人改了第二处，甲这时才来
+  assert.deepEqual(nths(await notice(env, item, 's1')), [[2, base + 1]]);
+  assert.deepEqual(nths(await notice(env, item, 's2')), [[2, base + 1]]);
+  const [after, ...more] = (await env.saved()).rounds[thread.id];
+  assert.deepEqual([more.length, after.letters.map(({ to }) => to)], [0, ['s2', 's1']], '还是同一轮，多记一封');
+  assert.deepEqual([after.base, after.location, after.places], [round.base, round.location, round.places], '后来认下的不改这一轮记着的');
+  await env.edit(['樱桃', '樱小桃']); // 甲改了第三处
+  assert.deepEqual(nths(await notice(env, item, 's1')), [[2, base + 1]]);
+  assert.deepEqual(nths(await notice(env, item, 's2')), [[2, base + 1], [3, base + 2, 's1']]);
+});
+
+test('旧版本记的轮次没有后几处：照只有头一处的办，不报错、不补；只说一处的，账上和提示一字不变', async (t) => {
+  const before = await desk(t, { text: LINES });
+  const [many, one] = [await before.say(fruit()), await before.say(fruit().slice(0, 1))];
+  for (const { id } of [many, one]) await before.comments.send(before.id, id, { session: 's1' });
+  assert.deepEqual(Object.keys((await before.saved()).rounds[one.id][0]), ['round', 'base', 'letters', 'end', 'location']);
+  const env = await before.again((it) => it.change((ledger) => delete ledger.rounds[many.id][0].places));
+  await swap(env, '香蕉', '香小蕉');
+  assert.equal(await notice(env, many.id), undefined);
+  await swap(env, '苹果', '苹小果');
+  const told = await notice(env, one.id);
+  assert.deepEqual({ ...told, message: undefined }, { message: undefined, item: `${one.id}#1`, base: 1, changed: [{ path: 'text/body', version: 3, actor: 'person', op: 'edited' }], total: 1 });
+  assert.equal(told.message, `条目 ${one.id}#1 的批注锚着的内容，自这一条交出时的版本 1 以来被别人改过（1 处，最近一次的版本和是谁见 changed）。改之前先读最新的内容；要看改了什么，用 coda-artifacts_artifact_compare 比较版本 1 和现在。`);
+  assert.deepEqual(await notice(env, many.id), { ...told, item: `${many.id}#1`, message: told.message.replace(one.id, many.id) });
+  assert.equal('places' in (await env.saved()).rounds[many.id][0], false);
+});
+
+test('有一处不知道出自哪段源码：那一处说说不准，别的照样逐处说；头一处不会挪也一样都记', async (t) => {
+  const env = await desk(t, { name: 'a.html', text: PAGE });
+  const drawn = element(PAGE, 'div', 3, { seen: { words: '脚本画的一行', trail: [['li', 0, 1]] } });
+  const whole = { whole: true, view: { empty: true, at: [0.5, 0.5], of: [800, 600], wide: 800 } };
+  const thread = await env.say([whole, element(PAGE, 'div', 1), element(PAGE, 'div', 2), drawn]);
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.equal((await env.saved()).rounds[thread.id][0].places.length, 3);
+  await swap(env, '午餐', '晚饭');
+  const told = await notice(env, thread.id);
+  assert.deepEqual(told.places.map(({ place, rough }) => [place, rough]), [[1, true], [3, undefined], [4, true]]);
+  assert.match(told.message, /第 3 处被别人改过；第 1、4 处说不准，只知道所在的文件被别人改过（/);
+});
+
+test('有一版的内容读不出来：几处都说说不准，不漏提醒，也不咬定是哪一处', async (t) => {
+  const env = await desk(t, { text: `${LINES}\n${'别的话。'.repeat(1500)}\n` });
+  const thread = await env.say(fruit(await env.now()));
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  await swap(env, '香蕉', '香小蕉');
+  await rm(join(env.state, 'files', env.id, 'blobs'), { recursive: true });
+  const told = await notice(env, thread.id);
+  assert.deepEqual(told.places.map(({ place, rough }) => [place, rough]), [[1, true], [2, true], [3, true]]);
+  assert.match(told.message, /以来，第 1、2、3 处说不准，只知道所在的文件被别人改过（/);
 });
 
 test('列表和读一条：几处都说得出来，没了的标出来；读一条给写好的几行，不给原始的位置；回复、关掉的回答也一样', async (t) => {
