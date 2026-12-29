@@ -1,8 +1,8 @@
 // 「上次打开」：一个会话里几个画面，各自开着哪几份、眼前是哪一份（plugin/lib/screens.mjs 和页面里的 view/host/screen.mjs）。
 // 先是一条条的规矩，两种先后各摆死；再是随机的开、换、滚到别处、去掉、丢掉、关掉、重开 App，和模型对着走，路上还有丢的、晚到的、模块重启。
 import assert from 'node:assert/strict';
-import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { link, readFile, rename, symlink, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
 import { fileDir, registerFile, sha256 } from '../plugin/lib/files.mjs';
@@ -16,6 +16,17 @@ import { FILES, model, walk, walkTabs } from './support/screen-world.mjs';
 
 const S = 's1';
 const lastFile = (state) => join(state, 'last', `${sha256(S).slice(0, 24)}.json`);
+
+/**
+ * `file` 一时读不出：换成指着自己的链接，读它报的不是「没有」。回答怎么放回来。
+ * 换上、放回都是一步改名，中间没有「文件不在」的一瞬：页面正隔 1 毫秒重报，撞上那一瞬会被当成真没有了。
+ */
+async function blinded(file) {
+  await link(file, `${file}.aside`);
+  await symlink(basename(file), `${file}.loop`);
+  await rename(`${file}.loop`, file);
+  return () => rename(`${file}.aside`, file);
+}
 
 /** 真的模块、一份工作目录；`restart()`：换一个进程，盘上的还在。 */
 async function rig(files = FILES) {
@@ -40,12 +51,7 @@ async function rig(files = FILES) {
   };
   one.saved = () => readJson(lastFile(state));
   /** `path` 的登记一时读不出（读它报的不是「没有」）；回答怎么放回来。 */
-  one.blind = async (path) => {
-    const meta = join(fileDir(state, ids[path]), 'meta.json');
-    await rename(meta, `${meta}.aside`);
-    await mkdir(meta);
-    return async () => { await rmdir(meta); await rename(`${meta}.aside`, meta); };
-  };
+  one.blind = (path) => blinded(join(fileDir(state, ids[path]), 'meta.json'));
   return one;
 }
 
@@ -719,14 +725,12 @@ test('记着的那份文件一时读不出：不当成没有，不盖掉；读�
   await it.post('/enter', { session: S, by: 'p1', on: 'mac', opening: 1, asked: null });
   await it.post('/keep', { session: S, by: 'p1', on: 'mac', opening: 1, asked: null, n: 1, files: [{ id: one, at: 1 }, { id: two, at: 2 }], current: two });
   const file = lastFile(it.state);
-  await rename(file, `${file}.aside`);
-  await mkdir(file); // 读它报的不是「没有」
+  const back = await blinded(file);
   const come = (by) => it.post('/enter', { session: S, by, on: 'mac', opening: 1, asked: null });
   await assert.rejects(come('p2'), { code: 'unavailable' });
   await assert.rejects(it.post('/keep', { session: S, by: 'p1', on: 'mac', opening: 1, asked: null, n: 2, files: [], current: null }), { code: 'unavailable' });
   await assert.rejects(it.post('/last', { session: S }), { code: 'unavailable' });
-  await rmdir(file);
-  await rename(`${file}.aside`, file);
+  await back();
   assert.deepEqual((await come('p2')).files.map((each) => each.id), [one, two]);
   await writeFile(file, '{ 坏的');
   assert.deepEqual((await come('p3')).files, []);
