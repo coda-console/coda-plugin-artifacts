@@ -643,6 +643,8 @@ async function editorChecks(h) {
       for (const type of ['mousePressed', 'mouseReleased']) await h.cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1, modifiers }, h.viewInput());
     };
     for (const [index, id] of shapes.entries()) await press(await h.center(`#root [data-wb-id="${id}"]`), index === 0 ? 0 : 8);
+    // 按着 ⇧ 时选中条让开（淡下去、点不到）：松开它，条才回来。
+    await h.cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, modifiers: 0 }, h.viewInput());
     const start = await h.moduleElements();
     const startFields = withoutText(start);
     await ui.open('color', '.cc-pop').catch(async (error) => {
