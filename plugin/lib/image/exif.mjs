@@ -82,6 +82,44 @@ export function carried(block, { w, h }) {
   }
 }
 
+/** 自己写着拍摄时间没有（拍的、数字化的都算）；读不出当没有。 */
+export function dated(block) {
+  try {
+    const it = reader(block), more = directory(it, it.r32(4)).entries.get(0x8769), all = more && directory(it, it.r32(more)).entries;
+    return Boolean(all && (all.has(0x9003) || all.has(0x9004)));
+  } catch {
+    return false;
+  }
+}
+
+/** 一段空的，往里补东西用。 */
+export const EMPTY = Buffer.from('II*\0\b\0\0\0\0\0\0\0\0\0');
+
+/** 补上拍摄时间：`said` 是 [[编号, 字]]，`block` 是 {@link carried} 回的。那张目录添上这几行，另写一份接在最后，指它的那一下改过来；别的一个字节不动。 */
+export function timed(block, said) {
+  let it = reader(block);
+  const first = directory(it, it.r32(4)), link = first.entries.get(0x8769);
+  const add = (old, more) => {
+    const kept = [...(old?.entries ?? [])].map(([id, o]) => [id, it.t.subarray(o - 8, o + 4)]), rows = [...kept, ...more].sort(([a], [b]) => a - b);
+    const at = (it.t.length + 1) & ~1, texts = at + 6 + rows.length * 12, out = reader(Buffer.concat([it.t, Buffer.alloc(texts + rows.length * 20 - it.t.length)]));
+    rows.forEach(([id, value], i) => {
+      const o = at + 2 + i * 12, text = typeof value === 'string';
+      if (value.length === 12 && !text) return void out.t.set(value, o); // 原来的一行
+      out.w16(id, o);
+      out.w16(text ? 2 : 4, o + 2);
+      out.w32(text ? value.length + 1 : 1, o + 4);
+      out.w32(text ? texts + i * 20 : value, o + 8);
+      if (text) out.t.write(value, texts + i * 20);
+    });
+    out.w16(rows.length, at);
+    it = out;
+    return at;
+  };
+  const at = add(link && directory(it, it.r32(link)), said), top = link ? at : add(first, [[0x8769, at]]); // `it` 换过了，再写
+  it.w32(top, link ?? 4);
+  return it.t;
+}
+
 /**
  * 八种方向：看的样子有多大，和存的 (u, v) 那一点在看的样子里排第几（at + u × du + v × dv）。
  * 都是直线，所以两边的数组不用先转过来就能对着比。

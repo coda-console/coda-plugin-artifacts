@@ -1,6 +1,7 @@
-// HEIC 的盒子：主图是哪一张、它的属性、它的拍摄信息在哪，和另存成 PNG 带不过去的别的图。只读，不解像素。
+// HEIC 的盒子：主图是哪一张、它的属性、它的拍摄信息在哪、只写在说明（XMP）里的拍摄时间，和另存成 PNG 带不过去的别的图。只读，不解像素。
 //
 // 一份 HEIC 是若干「件」：主图、拼主图的小块、缩略图、副图、拍摄信息各是一件，写在 meta 盒子里；件之间的关系写在 iref，内容在哪写在 iloc。
+import { dated } from './exif.mjs';
 import { boxes, cut, MOST_PARTS, strange } from './parts.mjs';
 
 /** 拍摄信息最多收多大：写坏了的长度不照着去拿。 */
@@ -62,12 +63,12 @@ export function shelfOf(bytes) {
   return { open, top, inside, main, mine, used, firstOf };
 }
 
-/** 每一件是哪种：Map(编号 → 种类)。 */
+/** 每一件是哪种：Map(编号 → 种类)；说明（XMP）是 `xmp`。 */
 function kindsOf({ open, inside }) {
   const list = pick(inside, 'iinf');
   return new Map(open(list.subarray(list[0] ? 8 : 6)).filter(({ kind, data }) => kind === 'infe' && data[0] >= 2).map(({ data }) => {
-    const wide = data[0] > 2;
-    return [wide ? data.readUInt32BE(4) : data.readUInt16BE(4), data.toString('latin1', wide ? 10 : 8, wide ? 14 : 12)];
+    const wide = data[0] > 2, kind = data.toString('latin1', wide ? 10 : 8, wide ? 14 : 12);
+    return [wide ? data.readUInt32BE(4) : data.readUInt16BE(4), kind === 'mime' && data.includes('application/rdf+xml') ? 'xmp' : kind];
   }));
 }
 
@@ -115,13 +116,36 @@ function contentOf(bytes, { inside }, wanted) {
   return null;
 }
 
-/** 主图的拍摄信息那一段，原样；没有回 null。写坏了的会抛。 */
-export function shotIn(bytes) {
-  const shelf = shelfOf(bytes), links = linksOf(shelf).filter(({ kind }) => kind === 'cdsc'), all = [...kindsOf(shelf)].flatMap(([id, kind]) => (kind === 'Exif' ? [id] : []));
+/** 说主图的那一件（`wanted` 是哪种）的内容；没有回 null。写坏了的会抛。 */
+function saidOf(bytes, shelf, wanted) {
+  const links = linksOf(shelf).filter(({ kind }) => kind === 'cdsc'), all = [...kindsOf(shelf)].flatMap(([id, kind]) => (kind === wanted ? [id] : []));
   const told = new Set(links.map(({ from }) => from)), ours = new Set(links.filter(({ to }) => to.includes(shelf.main)).map(({ from }) => from));
   const id = all.find((one) => ours.has(one)) ?? all.find((one) => !told.has(one)); // 没写说的是谁的，就是主图的
-  const data = id === undefined ? null : contentOf(bytes, shelf, id);
+  return id === undefined ? null : contentOf(bytes, shelf, id);
+}
+
+/** 主图的拍摄信息那一段，原样；没有回 null。写坏了的会抛。 */
+export function shotIn(bytes, shelf = shelfOf(bytes)) {
+  const data = saidOf(bytes, shelf, 'Exif');
   return data && data.subarray(4 + data.readUInt32BE(0)); // 开头四个字节说正文前面还垫了多少
+}
+
+const WHEN = ['exif:DateTimeOriginal', 'photoshop:DateCreated', 'xmp:CreateDate'].map((name) => new RegExp(`${name}\\s*(?:>|=\\s*["'])([^<"']*)`));
+/** 主图的说明（XMP）里写的拍摄时间，照拍摄信息的写法：[[编号, 字]]，日期时间、时区；没写是空的，写着、认不准是 null。 */
+export function whenIn(bytes, shelf = shelfOf(bytes)) {
+  let all = [];
+  try {
+    const text = saidOf(bytes, shelf, 'xmp')?.toString('latin1') ?? '';
+    all = WHEN.flatMap((name) => name.exec(text)?.[1].trim() || []);
+  } catch {
+    // 说明写坏了：当没有
+  }
+  for (const said of all) {
+    const [, day, time, zone] = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d:\d\d)(?:\.\d+)?(Z|(?:GMT)?[+-](?:0\d|1[0-4]):[0-5]\d)?$/.exec(said) ?? [], at = new Date(`${day}T${time}Z`);
+    if (Number.isNaN(+at) || !at.toISOString().startsWith(`${day}T${time}`)) continue; // 没有这一天的不算
+    return [[0x9003, `${day.replaceAll('-', ':')} ${time}`], ...(zone ? [[0x9011, zone === 'Z' ? '+00:00' : zone.slice(-6)]] : [])];
+  }
+  return all.length ? null : [];
 }
 
 const OTHER = '别的图';
@@ -134,12 +158,12 @@ function useOf(data) {
 }
 
 /**
- * 除了看得见的那一张，里面还有哪些图：['立体照片的另一张', …]，说不清的是「别的图」。没有就是空的。
+ * 另存时带不过去的：除了看得见的那一张，里面还有哪些图，['立体照片的另一张', …]，说不清的是「别的图」；认不准的「拍摄时间」。没有就是空的。
  * 不算的：拼主图用的小块、缩略图、透明。
  */
-export function othersIn(shelf) {
+export function othersIn(bytes, shelf) {
   const { open, top, inside, main, firstOf } = shelf, kinds = kindsOf(shelf), links = linksOf(shelf), of = (kind) => links.filter((one) => one.kind === kind);
-  const pictures = [...kinds].filter(([, kind]) => !['Exif', 'mime', 'uri '].includes(kind)).map(([id]) => id);
+  const pictures = [...kinds].filter(([, kind]) => !['Exif', 'xmp', 'mime', 'uri '].includes(kind)).map(([id]) => id);
   const spare = new Set([main, ...of('dimg').flatMap(({ to }) => to), ...of('thmb').map(({ from }) => from), ...of('auxl').map(({ from }) => from)]);
   const eyes = new Set();
   let total = 0;
@@ -158,6 +182,7 @@ export function othersIn(shelf) {
   if (left.some((id) => kinds.get(id) === 'tmap')) found.push('HDR 的增益图'); // 照标准写的 HDR：主图和增益图合成的那一件
   const extra = new Set(of('auxl').filter(({ to }) => to.includes(main)).map(({ from }) => from)), names = firstOf(extra, 'auxC');
   found.push(...[...new Set([...extra].map((id) => useOf(names.get(id))))].filter(Boolean));
+  if (whenIn(bytes, shelf) === null && !dated(shotIn(bytes, shelf))) found.push('拍摄时间');
   if (pick(top, 'moov')) found.push(OTHER); // 一串会动的
   return [...new Set(found)].sort((a, b) => (a === OTHER) - (b === OTHER));
 }

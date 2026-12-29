@@ -73,7 +73,7 @@ function readHeic(bytes) {
   const quarter = (of('irot')?.[0] ?? 0) & 1, [w, h] = [size.readUInt32BE(4), size.readUInt32BE(8)];
   let others = [];
   try {
-    others = othersIn(shelf);
+    others = othersIn(bytes, shelf);
   } catch {
     // 别的几件写坏了：主图照样看
   }
@@ -90,7 +90,7 @@ function without(others) {
 /**
  * 一张图的头：{ kind, w, h（转正以后的）, turn, bits, icc, profile, space, note?, viewOnly? }。`icc` 是色彩配置的原字节或 null；
  * `profile` 是 null 就是色彩配置认不得；`note` 是第一次改之前要说的一句；`viewOnly` 是 { message, saveAs }，
- * 另存时有带不过去的（HEIC 里的副图），`message` 里一起说。
+ * 另存时有带不过去的（HEIC 里的副图、认不准的拍摄时间），`message` 里一起说。
  * 读不了的抛 bad_file。
  */
 export function headOf(bytes, { platform = process.platform } = {}) {
