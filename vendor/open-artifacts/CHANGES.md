@@ -16,7 +16,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `runtime/src/capabilities.ts`、`editor-kit/src/tune/{dock,body}.ts`、`editor-kit/src/collab/TuneBlock.tsx` | 请助手重做：`askRedo` 带着 `noEcho` 失败的写「没听到回音，可以再点一次」。还没有面板时那句话没交成，写它是哪一种（同批注底下那一行）；别的页面正在交的写「正在发…」 |
+| `runtime/src/capabilities.ts`、`editor-kit/src/tune/{dock,body}.ts`、`editor-kit/src/collab/TuneBlock.tsx` | 请助手重做：`askRedo` 带着 `noEcho` 失败的写「没听到回音，可以再点一次」。还没有面板时那句话没交成，写它是哪一种（同批注底下那一行）；前一次交到了、后来那次没交成的也照它写、能再发；别的页面正在交的写「正在发…」 |
 | `{html-editor,markdown-editor}/src/tune.tsx`、`tune-editor/src/tune.ts`、`whiteboard-editor/src/chrome/tune.tsx` | 把每条批注的送达结果交给面板 |
 
 ## 2026-12-29：几条一起没听到回音的，说清单挑一条会怎样
