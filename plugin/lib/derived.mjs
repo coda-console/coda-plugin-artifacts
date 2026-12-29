@@ -602,12 +602,15 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     // 追上了：磁盘就是最新这一版，标记拿掉。在队里做，前面看过确实不欠。
+    // 改了又改回去的没有写，上一次「写回了」之后又有了新的几版：也说一声，不然开着的页一直等着。
     async caughtUp() {
+      const back = this.onDisk.v !== this.version;
       this.onDisk = { hash: this.diskHash, v: this.version };
       if (this.trouble) {
         this.trouble = null;
         this.setProblem(this.logProblem());
       }
+      if (back) this.emit({ type: 'saved', hash: this.diskHash });
       this.rouse();
       await this.markIfSynced();
       if (this.owed === false) return;
