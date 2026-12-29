@@ -474,6 +474,17 @@ test('有一处不知道出自哪段源码：那一处说说不准，别的照�
   assert.match(told.message, /第 3 处被别人改过；第 1、4 处说不准，只知道所在的文件被别人改过（/);
 });
 
+test('几处都不会跟着内容挪：和只说一处时一样，这一轮上不记位置；提醒照样说着几处', async (t) => {
+  const env = await desk(t, { name: 'a.html', text: PAGE });
+  const blank = (y) => ({ whole: true, view: { empty: true, at: [0.5, y], of: [800, 600], wide: 800 } }); // 点着页面上的空白
+  const [many, one] = [await env.say([blank(0.5), blank(0.8)]), await env.say([blank(0.5)])];
+  for (const { id } of [many, one]) await env.comments.send(env.id, id, { session: 's1' });
+  const { rounds } = await env.saved();
+  for (const { id } of [many, one]) assert.deepEqual(Object.keys(rounds[id][0]), ['round', 'base', 'letters', 'end']);
+  await swap(env, '午餐', '晚饭');
+  assert.deepEqual((await notice(env, many.id)).places.map(({ place, rough }) => [place, rough]), [[1, true], [2, true]]);
+});
+
 test('有一版的内容读不出来：几处都说说不准，不漏提醒，也不咬定是哪一处', async (t) => {
   const env = await desk(t, { text: `${LINES}\n${'别的话。'.repeat(1500)}\n` });
   const thread = await env.say(fruit(await env.now()));
