@@ -18,6 +18,7 @@ import { registerTools } from '../plugin/lib/tools.mjs';
 import { fitted } from '../plugin/view/host/capabilities/focus.mjs';
 import { textComments } from '../plugin/view/host/capabilities/text-comments.mjs';
 import { failRead, failRename } from './support/faults.mjs';
+import { platform } from './support/platform.mjs';
 import { SAMPLE, mockCoda, request, setup, toolName, workspaceOf } from './support/mock-coda.mjs';
 
 const DOC = '# 清单\n\n- 验收：待定\n- 验收：待定\n- 验收：待定\n\n营地、晚餐和篝火。\n\n午餐和一段步道。\n';
@@ -32,10 +33,10 @@ const words = (text, wanted, nth = 1) => {
 };
 const element = (text, tag, nth = 1, how = {}) => anchorOf(text, pageOf(text).byTag.get(tag)[nth - 1].n, how);
 
-async function desk(t, { name = 'notes.md', text = DOC, from } = {}) {
+async function desk(t, { name = 'notes.md', text = DOC, from, world } = {}) {
   const env = from ?? await setup();
   if (!from) await writeFile(join(env.workspace, name), text);
-  const mock = mockCoda({ state: env.state, threads: { s1: workspaceOf(env.workspace) } });
+  const mock = mockCoda({ state: env.state, threads: { s1: workspaceOf(env.workspace) }, ...(world ? { platform: world } : {}) });
   const buffer = createBuffer({ host: mock.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, watchDelayMs: 60_000 });
   t.after(() => buffer.close().catch(() => {}));
   const comments = createComments({ host: mock.host, state: env.state, buffer });
@@ -190,6 +191,24 @@ test('照的那一版里就没对准的：先在那一版里认一次，再往�
   assert.deepEqual(starts(await fresh.get(thread)), right);
 });
 
+test('没欠着、只是没对准的：打开时每一处都在账照着的那一版里认一次', async (t) => {
+  const env = await desk(t);
+  const thread = await env.say([words(DOC, '待定', 2), words(DOC, '营地')]);
+  const next = await env.again((one) => one.change((ledger) => (ledger.threads[0].places[0].text.start += 2)));
+  assert.deepEqual(await next.get(thread), await env.get(thread));
+});
+
+test('补上的只是平移：页面手里的是没补的样子，也要告诉它（rev 往前走）', async (t) => {
+  const env = await desk(t);
+  const thread = await env.say([words(DOC, '午餐'), words(DOC, '营地')]);
+  const was = await env.saved();
+  await env.put(`先看这一行。\n${DOC}`);
+  await env.comments.reply(env.id, thread.id, '好了吗'); // 平移不写账，说一句才写
+  const { rev } = await env.saved();
+  const next = await env.again((one) => one.change(leftBehind(was, was.followed)));
+  assert.equal((await next.comments.list(next.id)).rev, rev + 1);
+});
+
 test('版本记录一时读不了：头一处照旧，后几处接着欠着、写账也不往前推、挪不了；读得了了补上，只补一遍', async (t) => {
   const { env: warm, thread, was, right, final } = await behind(t);
   const warned = t.mock.method(console, 'warn', () => {});
@@ -267,6 +286,18 @@ test('信里几处各占一行，次序和存的一样；没了的那一行写�
   assert.match(rows[0], /^ {2}1\. (多半是)?第 4 行 `<div class="card">`「两天一夜营地和晚餐」/);
   assert.match(rows[1], /^ {2}2\. 已经没了：原来的 .*只待一天/);
   assert.match(rows[2], /^ {2}3\. 脚本画出来的「还剩 3 个名额」/);
+});
+
+test('附注没有四千字的上限：前六处带原话，其余只写在哪', async (t) => {
+  const { page, places } = guesses();
+  const env = await desk(t, { name: 'a.html', text: page, world: platform() });
+  const thread = await env.say(places, { label: '「第 1 种走法」 等 12 处' });
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  assert.equal(env.mock.told.length, 0, '是当场叫的');
+  const { thread: { messages: [{ pluginNote }] } } = await env.call('threads', { thread: `${thread.id}#1` });
+  assert.match(pluginNote, /锚点：这句话说的是 12 处；标签 「第 1 种走法」 等 12 处/);
+  const rows = rowsIn(pluginNote);
+  assert.deepEqual([rows.length, rows.filter((line) => line.includes('种走法')).length], [12, 6], pluginNote);
 });
 
 test('放不下时先把位置写短，再截人写的话：四级各一条；说着一处的信不受影响', () => {
