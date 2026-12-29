@@ -3,12 +3,12 @@
  * 调整面板里头显示什么：控件停在哪、下面那一行怎么说、按钮能不能点、内容变没变、还没有面板时发出去的那句话到哪了。
  * 不碰页面，画法在 `collab/TuneBlock.tsx`。
  */
-import type { CommentThread, PanelShelf, Proposal, ProposalControl, ProposalInputs } from '@openartifactsai/runtime';
+import type { CommentDelivery, CommentThread, PanelShelf, Proposal, ProposalControl, ProposalInputs } from '@openartifactsai/runtime';
 import { adoptedWords } from '../collab/tune-words.ts';
 import { defaultsOf, movedSince, restOf, sameJson, type Asides, type PanelState } from '../proposals.ts';
 
 /** 「请助手照现在的重做」走到哪了。 */
-export type Redo = 'idle' | 'sending' | 'sent' | 'failed';
+export type Redo = 'idle' | 'sending' | 'sent' | 'unheard' | 'failed';
 
 export interface PanelBody {
   kind: 'panel';
@@ -43,6 +43,8 @@ export interface Wish {
   state: 'sending' | 'sent' | 'unsent' | 'replied';
   /** 发出去的那句当场叫到了它（不然是它下一轮读到）。 */
   started?: boolean;
+  /** `unsent` 时是哪一种：没听到回音，还是没送到、为什么（同批注底下那一行）。 */
+  why?: string;
 }
 
 export type TuneBody = { kind: 'loading' } | { kind: 'empty'; wish: Wish | null; readOnly: boolean; text: string; failed: boolean } | PanelBody;
@@ -145,10 +147,13 @@ export function panelBody({ proposal, thread, state, asides, stands, restChanges
  * 还没有面板时那句话到哪了，从批注本身看（换一页、换设备也看得出）：开着的、带 `wants: 'panel'`、清单里还没有它的面板的
  * 最后一条。没有这样的批注回 `null`。
  */
-export function wishOf(threads: readonly CommentThread[], shelf: PanelShelf | null): Wish | null {
+export function wishOf(threads: readonly CommentThread[], shelf: PanelShelf | null, delivery: Readonly<Record<string, CommentDelivery>> = {}): Wish | null {
   const made = new Set(shelf?.panels.map((panel) => panel.thread));
   const asked = threads.findLast((thread) => thread.status === 'open' && thread.wants === 'panel' && !made.has(thread.id));
   if (!asked) return null;
   const status = asked.agent?.status;
-  return { thread: asked.id, state: status === 'replied' ? 'replied' : status ? 'sent' : 'unsent', ...(asked.agent?.how === 'start' ? { started: true } : {}) };
+  const last = delivery[asked.id];
+  // 别的页面、换走以前的这一页正在交。
+  if (last?.handing) return { thread: asked.id, state: 'sending' };
+  return { thread: asked.id, state: status === 'replied' ? 'replied' : status ? 'sent' : 'unsent', ...(!status && last?.ok === false ? { why: last.text } : {}), ...(asked.agent?.how === 'start' ? { started: true } : {}) };
 }

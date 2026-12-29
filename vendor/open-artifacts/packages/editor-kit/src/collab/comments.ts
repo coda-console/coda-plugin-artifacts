@@ -492,21 +492,28 @@ export function sentNotice(name: string, started: boolean): { title: string; des
   return started ? { title: HANDED } : { title: `已发给${name}`, description: `${LEFT}。` };
 }
 
-/** Coda Artifacts: the toast after "send all" when it did not all go to one session: some did not get there, some got there but could not be written down, or several got one. */
-export function splitNotice(name: string, left: number, result: { sent: number; undelivered?: { reason: string }[]; unrecorded?: number; sessions?: number }): { title: string; description?: string } | null {
-  const { sent, undelivered: missed = [], unrecorded = 0, sessions = 1 } = result;
-  if (!missed.length && !unrecorded && sessions < 2) return null;
+/** Coda Artifacts: the toast after "send all" when it did not all go to one session: some did not get there, some got no word back (`noEcho`: they may well be there), some got there but could not be written down, or several got one. */
+export function splitNotice(name: string, left: number, result: { sent: number; undelivered?: { reason?: string; noEcho?: boolean }[]; unrecorded?: number; sessions?: number }): { title: string; description?: string } | null {
+  const { sent, undelivered = [], unrecorded = 0, sessions = 1 } = result;
+  const missed = undelivered.filter((one) => !one.noEcho);
+  const quiet = undelivered.length - missed.length;
+  if (!undelivered.length && !unrecorded && sessions < 2) return null;
   // What did not get there, and where the rest went, are each true on their own: say each.
   const went = [
     ...(sessions > 1 ? [`分给了 ${sessions} 个会话`] : []),
     // `left`: how many of them only had word left.
     ...(left > 0 ? [left < sent ? `其中 ${left} 条${LEFT}` : sessions > 1 ? LEFT.replace('它', '各自') : LEFT] : []),
   ].join('，');
-  if (!missed.length && !unrecorded) return { title: `已发给${name}`, description: `${went}。` };
+  if (!undelivered.length && !unrecorded) return { title: `已发给${name}`, description: `${went}。` };
   const rest = sent ? `其余 ${sent} 条已发给${name}${went ? `，${went}` : ''}。` : '';
   const unwritten = unrecorded ? `有 ${unrecorded} 条送到了但没记上，再点一次只补记，不会重发。` : '';
-  if (!missed.length) return { title: `有 ${unrecorded} 条没记上`, description: `${rest}${unwritten}` };
-  return { title: `有 ${missed.length} 条没送到`, description: `原因：${[...new Set(missed.map((one) => one.reason))].join('；')}。${rest}没送到的可以再点一次。${unwritten}` };
+  if (!undelivered.length) return { title: `有 ${unrecorded} 条没记上`, description: `${rest}${unwritten}` };
+  // Several in one letter: sent together again it is the same letter, one picked out is another.
+  const again = quiet > 1 ? '几条一起再交一次不会多出一条，单挑一条再试可能会。' : '';
+  if (!missed.length) return { title: `有 ${quiet} 条没听到回音`, description: `${again ? `它可能已经收到了。${again}` : '它可能已经收到了，可以再点一次，不会多出一条。'}${rest}${unwritten}` };
+  const why = `原因：${[...new Set(missed.map((one) => one.reason))].join('；')}。`;
+  if (!quiet) return { title: `有 ${missed.length} 条没送到`, description: `${why}${rest}没送到的可以再点一次。${unwritten}` };
+  return { title: `有 ${missed.length} 条没送到，${quiet} 条没听到回音`, description: `没送到的${why}没听到回音的，它可能已经收到了。${again}${rest}都可以再点一次${again ? '' : '，不会多出一条'}。${unwritten}` };
 }
 
 export function openCount(threads: readonly CommentThread[]): number {

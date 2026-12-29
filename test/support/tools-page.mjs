@@ -62,6 +62,8 @@ export const { installKeyboard } = await load(`${EDITOR}services/keyboard`);
 export const { surfaceRef } = await load(`${EDITOR}canvas/surface`);
 export const { PAN_HINT, hintBoxSelect } = await load(`${EDITOR}services/pan-hint`);
 export const { hint, hintQuietly } = await load(`${EDITOR}services/hint`);
+export const { useLinkCard } = await load(`${EDITOR}state/link-card`);
+export const { isApplePlatform } = await load(`${EDITOR}lib/tools`);
 const { liveBoard, startSync, syncForProposals } = await load(`${EDITOR}services/sync`);
 
 const node = () => Object.assign(new EventTarget(), { style: {}, setAttribute() {}, append() {}, remove() {}, click() {} });

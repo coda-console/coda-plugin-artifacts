@@ -214,7 +214,8 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
       shell.setDeliveries({
         watch: comments.watchDeliveries,
         refresh: comments.refreshDeliveries,
-        resend: (row) => (row.thread ? comments.capability.sendToAgent(row.thread) : resendAsk({ id: meta.id, session, signal, numbers: comments.numbers, to: shell.target(), delivery: row.delivery })),
+        resend: comments.resend,
+        resendAsk: (delivery) => resendAsk({ id: meta.id, session, signal, numbers: comments.numbers, to: shell.target(), delivery }),
       });
       // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。上次没交上的补没补上，也在这里说。
       Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }), tucked: tuckedOf(format.name, meta.tucked, meta.tuckHint, tuckedAsked) });

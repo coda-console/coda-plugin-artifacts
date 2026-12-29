@@ -626,6 +626,21 @@ test('全部发给助手：一组送不到、一组没记上、一组成了：�
   assert.deepEqual(await bookedLetters(env, id), lettersOf(got));
 });
 
+test('全部发给助手：只有一组、送到了没记上：错误上写明是哪几条，不让页面当没送到说；再点只补记', async (t) => {
+  const { hold, tell } = holding(t, ['s2']);
+  const { env, id, others } = await mixed(t, { tell });
+  await env.svc('POST', `/files/${id}/queue/add`, { threads: others, session: 's2' });
+  const go = () => env.svc('POST', `/files/${id}/queue/handout`, { threads: others, session: 's2', to: 's2' });
+  const sent = go();
+  await waitFor(() => env.mock.told.length === 1, '在送');
+  const unlock = lockLedger(t, env, id);
+  hold.resolve();
+  const { body: { error } } = await sent;
+  unlock();
+  assert.deepEqual([error?.code, error?.undelivered, error?.unrecorded?.map((one) => one.thread)], ['internal', undefined, others]);
+  assert.deepEqual([(await go()).body.items, env.mock.told.length], [items(others), 1]);
+});
+
 test('全部发给助手：一组都没记上：报没保存，账和队列一个字节不变；再点只补记、只重送没送到的', async (t) => {
   let down = true;
   const { hold, tell } = holding(t, ['s1', 's2'], (session) => session === 's3' && down);
