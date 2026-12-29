@@ -589,6 +589,90 @@ for (const kind of Object.keys(KINDS)) {
   });
 }
 
+/** 扣住路上的请求：`part.test(route, search)` 的都等着，`open()` 放行。 */
+const held = (part) => {
+  let open;
+  const gate = new Promise((done) => { open = done; });
+  return { hold: { part, gate }, open };
+};
+const ENTER = /^enter$/;
+const asking = (p) => until('正问着自己是谁', () => [...p.streams.values()].includes('enter'));
+/** 这一页请模块打开过几次文件。 */
+const tried = (rig, p) => rig.net.log.filter((one) => one.page === p.n && one.route === 'open').length;
+
+step('问自己：一直没有回答，带着文件的到点就开它，只开一次；放行以后名单并进来，眼前不动', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open('甲.md', { phone });
+  await at(a, '甲.md');
+  a.go('乙.board.json');
+  await at(a, '乙.board.json');
+  await turn(a, '甲.md');
+  await sleep(600);
+  const { hold, open } = held(ENTER);
+  rig.net.watch = /^open$/;
+  const b = await rig.again(a, { hold, wait: false });
+  await asking(b);
+  const from = Date.now();
+  await until('到点开了带来的那一份', async () => (await b.path()) === '乙.board.json' && b.done(), 15_000);
+  assert.ok(Date.now() - from > 5000, `等过了：${Date.now() - from} 毫秒`);
+  await sleep(600);
+  assert.deepEqual(await listed(b), []);
+  open();
+  await until('名单并进来了', async () => (await listed(b)).length === 2);
+  assert.deepEqual((await listed(b)).toSorted(), ['乙.board.json ←', '甲.md']);
+  await sleep(600);
+  assert.deepEqual([await b.path(), tried(rig, b)], ['乙.board.json', 1]);
+  assert.deepEqual(await b.errors(), []);
+});
+
+step('问自己：没带文件的一直等，人又点一次也等着，放行以后回上次那一份', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open(null, { phone });
+  await until('首页', a.home);
+  await pickAtHome(a, '甲.md');
+  await sleep(600);
+  const { hold, open } = held(ENTER);
+  rig.net.watch = /^open$/;
+  const b = await rig.again(a, { hold, wait: false });
+  await asking(b);
+  await sleep(9000);
+  b.go(null);
+  await sleep(600);
+  assert.deepEqual([await b.path() || null, await b.home()], [null, false], '还在等');
+  open();
+  await at(b, '甲.md');
+  assert.deepEqual(await b.errors(), []);
+});
+
+step('重来：还没问完自己是谁，人又点了宿主带着的那一份：开的是它、到那一行，放行以后也不去上次那份', async (rig, phone) => {
+  await files(rig);
+  const a = await rig.open('乙.board.json', { phone });
+  await at(a, '乙.board.json');
+  a.go('甲.md');
+  await at(a, '甲.md');
+  await turn(a, '乙.board.json');
+  await sleep(600);
+  const { hold, open } = held(ENTER);
+  rig.net.watch = /^open$/;
+  const b = await rig.again(a, { hold, wait: false });
+  await asking(b);
+  b.go('甲.md', { opening: b.opening }); // 宿主把同一次点开又发一遍：不算
+  await sleep(600);
+  assert.equal(tried(rig, b), 0);
+  b.go('甲.md', { args: { file: { path: '甲.md', line: 83 } } }); // 第 40 段
+  await at(b, '甲.md');
+  const [line] = await still(b, '文档');
+  assert.ok(near(line, 40, 3), `到那一行：第 ${line} 段`);
+  open();
+  await until('名单并进来了', async () => (await listed(b)).length === 2);
+  assert.deepEqual((await listed(b)).toSorted(), ['乙.board.json', '甲.md ←']);
+  await sleep(600);
+  assert.deepEqual([await b.path(), tried(rig, b)], ['甲.md', 1]);
+  const c = await rig.again(b);
+  await at(c, '甲.md');
+  assert.deepEqual([...await b.errors(), ...await c.errors()], []);
+});
+
 step('去掉：眼前这份有没存上的改动，先问；取消了名单不变，放弃了才去掉', async (rig, phone) => {
   await files(rig);
   const a = await rig.open('乙.board.json', { phone });

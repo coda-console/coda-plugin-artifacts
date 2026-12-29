@@ -221,7 +221,7 @@ export function bindContexts(coda, start) {
   let failed = false; // 宿主要开的那一份没打开成
   let jump; // 画面上这一页跳到第几行
   let due; // 它还没挂好时又点的那一行
-  let heard; // 又点了一次、画面没动时说一声
+  let heard; // 又点了一次、画面没动时说一声；还没人登记是 null：正问着自己是谁，这一次开哪一份没定
   const mount = (target = null) => {
     const { session, path, line, opening } = active;
     const mine = ++generation;
@@ -286,8 +286,9 @@ export function bindContexts(coda, start) {
       }
       active.opening = opening;
       if (active.path !== path) Object.assign(active, { path, real: showing });
-      const here = showing !== null && (onScreen() || showing === active.real);
-      if (here && clicked) heard?.({ opening, asked: path });
+      // 还没定就又点了：画面上什么都没有，问回来的多半是上次停着的那一份。当成新的一次，重新挂。
+      const here = heard !== null && showing !== null && (onScreen() || showing === active.real);
+      if (here && clicked) heard({ opening, asked: path });
       if (here && clicked && line) {
         if (jump) jump(line);
         else due = line;

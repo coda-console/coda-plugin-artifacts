@@ -126,6 +126,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
       screen.settled(session).catch((error) => current() && shell.note({ step: 'forget', label: '记下回了首页', error: asError(error) }));
     };
     // 这一页刚载入：问自己是哪个画面。重来的回到上次停着的那一份，人刚点的听它带的文件。页面里换文件的不用问。
+    // 带着文件的问不到（到点了也算）就照它开；问完了，这一次开哪一份才定下，那时登记 onAsked（entry.mjs）。
     const back = session ? await boot.step('last', () => screen.enter(where, signal)).catch(() => ({ failed: true })) : null;
     if (!current()) return;
     const again = back?.again && !home && !switched;

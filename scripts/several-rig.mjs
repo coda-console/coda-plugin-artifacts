@@ -122,7 +122,7 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
       res.on('close', () => gone.abort());
       p.streams.set(res, route);
       res.on('close', () => p.streams.delete(res));
-      if (p.hold?.part.test(route)) await p.hold.gate;
+      if (p.hold?.part.test(route, url.search)) await p.hold.gate;
       const began = Date.now();
       const answer = await services.get(id)(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, ...(body?.length ? { body } : {}) }), { caller: { local: true }, signal: gone.signal });
       if (net.watch?.test(route)) { const said = await answer.clone().json().catch(() => null); net.log.push({ page: p.n, route, at: began, body: body?.length ? JSON.parse(body) : null, status: answer.status, said }); }
@@ -149,9 +149,9 @@ export async function createRig({ sameHost = false, scale = null } = {}) {
   let made = 0;
   let openings = 0; // 打开的编号：整台设备一起数，和客户端一样
   /** 开一页。`file`：打开参数里的那份，null 是没给参数。`bare`：宿主不说是第几次打开（旧的客户端）。`device`：同一台设备的页共用存底的格子。`args` 直接给参数。 */
-  async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false } = {}) {
+  async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false, hold = null } = {}) {
     const n = ++made;
-    const p = { n, key: `${device}|${JSON.stringify(args)}`, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), offline: false, block: null, hold: null, hear: null };
+    const p = { n, key: `${device}|${JSON.stringify(args)}`, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), offline: false, block: null, hold, hear: null };
     pages.set(n, p);
     const page = await browser.page({ width: phone ? 390 : 1000, height: phone ? 780 : 760, mobile: phone, newWindow: true, guard: mayGo });
     p.page = page;

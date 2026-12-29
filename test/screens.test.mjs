@@ -49,13 +49,20 @@ async function rig(files = FILES) {
   return one;
 }
 
-/** 接上真模块的一页。`net(send)`：路上怎么走，默认直接到。`slot`：替视图存的那一格 { state }。 */
-function pageOn(env, { on = 'mac', slot = { state: null }, net = (send) => send(), alone = false, unsent = null } = {}) {
+/** 照 service.mjs 的 call：到了 `limit`、或 `signal` 中止了就不等。 */
+const within = (answer, { signal, limit } = {}) => new Promise((done, fail) => {
+  const timer = limit === undefined ? null : setTimeout(() => fail(Object.assign(new Error('没有回答'), { code: 'unavailable', timedOut: true })), limit);
+  signal?.addEventListener('abort', () => fail(Object.assign(new Error('中止了'), { code: 'unavailable' })), { once: true });
+  answer.then(done, fail).finally(() => clearTimeout(timer));
+});
+
+/** 接上真模块的一页。`net(send)`：路上怎么走，默认直接到；`patience`：带着文件来的，问自己是谁最多等多久。`slot`：替视图存的那一格 { state }。 */
+function pageOn(env, { on = 'mac', slot = { state: null }, net = (send) => send(), alone = false, unsent = null, patience } = {}) {
   const given = slot.state; // 载入时看到的，之后读不到别页存的
   const own = unsent ?? createUnsent({ coda: () => ({ getState: () => given, setState: (value) => { slot.state = value; } }), tick: () => 0 });
   const screen = createScreen({
-    on, alone, now: env.now, cell: own.page, order: pageOrder(env.now), waits: [1],
-    ask: (path, body) => net(() => env.post(path.replace('boards', ''), structuredClone(body)), path, body),
+    on, alone, now: env.now, cell: own.page, order: pageOrder(env.now), waits: [1], ...(patience === undefined ? {} : { patience }),
+    ask: (path, body, how) => within(net(() => env.post(path.replace('boards', ''), structuredClone(body)), path, body), how),
   });
   const settled = async () => {
     for (let tries = 0; tries < 200; tries += 1) {
@@ -171,6 +178,73 @@ for (const order of ['先换参数后丢', '先丢后换参数']) {
     assert.deepEqual(names(second.screen), ['a.md', 'b.md', 'c.md']);
   });
 }
+
+/** 上次停在 b.md，a.md 也开着；重来的一页，问自己是谁的都扣着，`open()` 放行。 */
+async function heldEnter(asked, more) {
+  const env = await rig();
+  const file = (path) => ({ id: env.ids[path], name: path });
+  const first = pageOn(env);
+  await first.screen.enter(click(1, asked));
+  for (const path of ['a.md', 'b.md']) first.screen.front(click(1, asked), file(path));
+  await first.settled();
+  let open;
+  const gate = new Promise((done) => { open = done; });
+  let asks = 0;
+  const page = pageOn(env, { net: async (send, path) => {
+    if (path === 'boards/enter') {
+      asks += 1;
+      await gate;
+    }
+    return send();
+  }, ...more });
+  return { env, file, page, open, asks: () => asks };
+}
+
+test('问自己是谁一直没有回答：带着文件来的到点就算没问到，照带来的开；之后问到了只并名单，不把人带走', async () => {
+  const { env, file, page, open } = await heldEnter('a.md', { patience: 30 });
+  await assert.rejects(page.screen.enter(click(1, 'a.md')), { code: 'unavailable', timedOut: true });
+  page.screen.front(click(1, 'a.md'), file('a.md'));
+  assert.deepEqual(names(page.screen), ['a.md']);
+  open();
+  await page.settled();
+  assert.deepEqual(names(page.screen).toSorted(), ['a.md', 'b.md']);
+  assert.deepEqual(await pageOn(env).screen.enter(click(1, 'a.md')), { again: true, id: env.ids['a.md'], name: 'a.md' }, '眼前的还是人点的那一份');
+});
+
+test('没带文件的不受这个时限管：等到有回答，回上次那一份', async () => {
+  const { env, page, open } = await heldEnter(null, { patience: 5 });
+  const asked = page.screen.enter(click(1)).then((back) => back, (error) => error);
+  assert.equal(await Promise.race([asked, new Promise((done) => setTimeout(done, 60, '还在等'))]), '还在等');
+  open();
+  assert.deepEqual(await asked, { again: true, id: env.ids['b.md'], name: 'b.md' });
+});
+
+test('还没问完人又点了带来的那一份：先前那一问作废，这一次不用再等；放行以后也不回上次那份，名单里两份都在', async () => {
+  const { env, file, page, open, asks } = await heldEnter('a.md');
+  const stop = new AbortController();
+  const old = page.screen.enter(click(1, 'a.md'), stop.signal).then((back) => back, (error) => error);
+  stop.abort();
+  assert.equal(await page.screen.enter(click(2, 'a.md')), null);
+  assert.equal((await old).code, 'unavailable');
+  page.screen.front(click(2, 'a.md'), file('a.md'));
+  open();
+  await page.settled();
+  assert.deepEqual([names(page.screen).toSorted(), asks()], [['a.md', 'b.md'], 2]);
+  assert.deepEqual(await pageOn(env).screen.enter(click(2, 'a.md')), { again: true, id: env.ids['a.md'], name: 'a.md' });
+});
+
+test('旧版模块不认自己是谁：带着文件来的不再问上次打开的是哪一份，没带的照旧问', async () => {
+  for (const [asked, name] of [['a.md', null], [null, 'b.md']]) {
+    const paths = [];
+    const screen = createScreen({ order: pageOrder(), ask: async (path) => {
+      paths.push(path);
+      if (path === 'boards/last') return { path: 'b.md' };
+      throw Object.assign(new Error('没有'), { code: 'not_found' });
+    } });
+    assert.deepEqual(await screen.enter(click(1, asked)), { again: !asked, id: null, name });
+    assert.deepEqual(paths, asked ? ['boards/enter'] : ['boards/enter', 'boards/last']);
+  }
+});
 
 test('又点了眼前这一份，画面没动：重来照样认得', async () => {
   const env = await rig();

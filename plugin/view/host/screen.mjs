@@ -1,6 +1,7 @@
 // 这一页是哪个画面、开着哪几份、眼前是哪一份、各停在哪（「上次打开」）。模块那边怎么认、怎么记见 lib/screens.mjs。
 // 一个会话一本，只有这一页写：变了就整份报，路上又变了、没报成的自己再来（keep-up.mjs），界面从不等它。
-// - 刚载入时问一次自己是谁（enter）。没问成也照常用：之后报的时候再问，问到了把那边记着的几份并进来。
+// - 刚载入时问一次自己是谁（enter）。没问成也照常用：之后报的时候再问，问到了把那边记着的几份并进来，眼前的不动。
+//   带着文件来的最多等 ASK_MS，到点当没问成；没带文件的一直等：不知道该开哪一份，慢了外壳会说。
 // - 报的时候听到 taken：别的页接手了这个画面，这一页还在，带着自己的名单另领一个编号。没交上的字、没发的批注都不碰。
 // - 编号记在客户端替视图存的那一格里，和没交上的改动同一格（unsent.mjs）。那一格是整份盖的，几页可能共用，
 //   所以平时只搭车：有别的要存才带上它，不为它单独存一次。宿主按标签分格以后（alone）才单独存。
@@ -9,13 +10,15 @@ import { keepUp } from './keep-up.mjs';
 import { call } from './service.mjs';
 
 export const MOST = 12; // 和模块的 lib/screens.mjs 一样
+/** 带着文件来的，问自己是谁最多等这么久。平常 50～100 毫秒，机器忙时见过 4.8 秒；太短了，系统收掉、回来接着看的那一页会开成带来的那一份。 */
+export const ASK_MS = 8000;
 const missing = (error) => error?.code === 'not_found';
 
 /**
- * `ask(path, body, { signal })`：问模块；`cell`：那一格里的编号 { read(session), write(session, page, own) }；`on`：哪种设备；`order`：旧版那三条用的先后（reload.mjs 的 pageOrder）；
- * `alone`：宿主按标签分了格；`now`、`limit`、`waits`：测试给的。
+ * `ask(path, body, { signal, limit })`：问模块；`cell`：那一格里的编号 { read(session), write(session, page, own) }；`on`：哪种设备；`order`：旧版那三条用的先后（reload.mjs 的 pageOrder）；
+ * `alone`：宿主按标签分了格；`now`、`limit`、`waits`、`patience`（代替 ASK_MS）：测试给的。
  */
-export function createScreen({ ask = call, cell = { read: () => null, write() {} }, on = 'other', order, alone = false, now = () => Date.now(), limit, waits }) {
+export function createScreen({ ask = call, cell = { read: () => null, write() {} }, on = 'other', order, alone = false, now = () => Date.now(), limit, waits, patience = ASK_MS }) {
   const by = order().page;
   const rooms = new Map(); // 会话 → 那一本
   const listeners = new Set();
@@ -24,10 +27,10 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
   };
 
   /** 问自己是谁，把模块记着的几份并进来：这一页自己已经动过的照这一页的。 */
-  async function enter(room, signal) {
+  async function enter(room, signal, wait) {
     const page = cell.read(room.session);
     const { opening, asked } = room;
-    const answer = await ask('boards/enter', { session: room.session, by, on, opening, asked, ...(page ? { page } : {}), ...(alone ? { alone } : {}) }, { signal });
+    const answer = await ask('boards/enter', { session: room.session, by, on, opening, asked, ...(page ? { page } : {}), ...(alone ? { alone } : {}) }, { signal, ...(wait === undefined ? {} : { limit: wait }) });
     if (room.known) return answer;
     room.known = true;
     room.page = answer.page;
@@ -90,7 +93,7 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
   return {
     /**
      * 会话 `session` 第一次在这一页里挂上时问一次：回答 { again, name, id }。`again`：是重来，该开 `name` 那一份（没有为 null，停在首页）；不是就听这一次带的文件。
-     * 早就问过的（页面里换文件、又点了一次）回答 null；`moved`：这一页刚从别的会话切回来，规矩和重来一样，自己记着就不用问模块。问不到抛错。
+     * 早就问过的（页面里换文件、又点了一次）回答 null；`moved`：这一页刚从别的会话切回来，规矩和重来一样，自己记着就不用问模块。问不到、带着文件的到点了还没回答，抛错。
      */
     async enter({ session, opening = null, asked = null, moved = false }, signal) {
       const was = rooms.get(session);
@@ -103,11 +106,12 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
       const room = was ? Object.assign(was, { opening, asked: asked || null }) : make(session, opening, asked || null);
       let answer;
       try {
-        answer = await enter(room, signal);
+        answer = await enter(room, signal, room.asked ? patience : undefined);
       } catch (error) {
         if (!missing(error)) throw error;
+        if (room.asked) return { again: false, id: null, name: null };
         const { path } = await ask('boards/last', { session }, { signal });
-        return { again: !room.asked, id: null, name: room.asked ? null : path };
+        return { again: true, id: null, name: path };
       }
       const front = answer.files.find((one) => one.id === answer.current);
       if (answer.again) room.current = front?.id ?? null;
