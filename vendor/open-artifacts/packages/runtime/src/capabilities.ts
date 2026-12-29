@@ -1817,7 +1817,8 @@ export type LayerAction =
   | { do: 'order'; layer: string; after: string }
   | { do: 'hide'; layer: string; hidden: boolean }
   | { do: 'set'; layer: string; set: Record<string, unknown> }
-  | { do: 'add'; layer: string; data: Record<string, unknown>; after?: string }
+  /** `src`: the base picture `data` was worked out on; not given, the one drawn when this is handed over. */
+  | { do: 'add'; src?: string; layer: string; data: Record<string, unknown>; after?: string }
   | { do: 'remove'; layer: string }
   | { do: 'undo' | 'redo' };
 

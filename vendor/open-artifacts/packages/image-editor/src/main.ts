@@ -79,7 +79,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       picture.arrived();
       later(true);
     },
-    failed: (message) => chrome.hint(message),
+    failed(message) {
+      chrome.hint(message);
+      later(false); // 不会来了的也不用再等：画面就是这样了
+    },
   });
   const sight = createSight(layers.code, pieces);
   const camera = createCamera({ paper: () => desk.paper(), room });
@@ -87,7 +90,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     chrome.changed();
     strips.touched();
   } });
-  const picture = createStage({ canvas, paper, code: layers.code, pieces, camera, most: keeps.cells, first: () => later(false) });
+  const picture = createStage({ canvas, paper, code: layers.code, pieces, camera, most: keeps.cells, first: () => later(false), drew: () => later(false) });
 
   const frames = watched({ n: 0 });
   const fonts = createFonts(layers, () => later(false));
@@ -223,7 +226,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   if (caps.focus) focus = connectFocus({
     desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf, toPaper: remarks.toPaper,
-    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() ? null : '图还没画出来'), painted: picture.painted, trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
+    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() ? null : '图还没画出来'), painted: picture.painted,
+    shown: () => (versions?.drawn() ?? true) && picture.shown(), fresh: (one) => pieces.fresh(picture.facts().n, one), trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
     stay() {
       if (size === '' || !(versions?.drawn() ?? true)) return null;
       const n = versions?.n() ?? null;

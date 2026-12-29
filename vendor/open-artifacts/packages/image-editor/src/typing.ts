@@ -229,11 +229,12 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     desk.say([...value].length > 500 ? '一层最多 500 个字' : value.split('\n').length > 20 ? '一层最多 20 行' : '太长了：字小一点，或者分几层写');
   }
 
-  /** 停在 `t` 会是哪一步；没改什么、删空了是 `null`。 */
+  /** 停在 `t` 会是哪一步：有的删空了就是删掉这一层；没改什么、新加的没写字是 `null`。打完和留底都从这里取。 */
   function stepOf(it: Now, t: string): LayerAction | null {
-    if (t.trim() === '') return null;
     const here = desk.still(it.id);
-    if (here) return t !== here.text!.t && t !== it.was ? { do: 'set', layer: it.id, set: { 'text.t': t } } : null;
+    if (here && t === cleaned(it.was)) return null;
+    if (t.trim() === '') return here ? { do: 'remove', layer: it.id } : null;
+    if (here) return t !== here.text!.t ? { do: 'set', layer: it.id, set: { 'text.t': t } } : null;
     if (!it.fresh) return null;
     const { id, place: _, by: __, hidden: ___, ...data } = it.layer;
     return { do: 'add', layer: id, ...(it.after === undefined ? {} : { after: it.after }), data: { ...data, name: desk.named(nameOf(t)), text: { ...data.text!, t } } };
@@ -282,13 +283,9 @@ export function createTyping({ desk, content, before, stage, pieces, fonts, chan
     it.box.dataset.done = '';
     camera.release();
     const step = stepOf(it, t);
-    if (step) {
-      void desk.act(step);
-      if (step.do === 'add') desk.hold({ picked: { id: it.id, p: null } });
-    } else {
-      drop();
-      if (t.trim() === '' && desk.still(it.id)) desk.remove(it.id);
-    }
+    if (!step || step.do === 'remove') drop(); // 没有新的字要等，影子不留
+    if (step) void desk.act(step);
+    if (step?.do === 'add') desk.hold({ picked: { id: it.id, p: null } });
     changed();
   }
   desk.onTyping({
