@@ -70,9 +70,12 @@ export function imageFormatOn(desk, { made } = {}) {
     try {
       const bytes = await readFile(real);
       const { documents } = parse(bytes), src = documents.get('canvas').src;
-      const quick = megabytesOf(headOf(bytes)) <= LIGHT_CARD;
       // 原料就是那个文件本身：算图的进程按内容核对，半路换过的做不成，不会记错。
-      const shown = await desk.look({ documents, source: () => real, store: made, max: Math.max(width, height), as: 'webp', signal, last: true, quick });
+      const draw = (quick) => desk.look({ documents, source: () => real, store: made, max: Math.max(width, height), as: 'webp', signal, last: true, quick });
+      const shown = megabytesOf(headOf(bytes)) > LIGHT_CARD ? await draw(false) : await draw(true).catch((error) => {
+        if (error?.code !== 'too_large') throw error;
+        return draw(false); // 是估的，也有装不下的：重的那条上限高得多
+      });
       return { made: shown.key, content: src, width: shown.w, height: shown.h };
     } catch (error) {
       if (!signal?.aborted && await stampOf(real) !== before) throw new BufferError('unavailable', '文件刚换过，重取');

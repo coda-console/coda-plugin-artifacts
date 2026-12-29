@@ -149,6 +149,24 @@ test('超过约 3900 万像素的走重的那条队、排在最后；以内的�
   assert.deepEqual(asked, [[true, true, 2048], [false, true, 2048], [true, true, 2048]]);
 });
 
+test('轻的那条队装不下，换重的画；重的也装不下才说画不出', async (t) => {
+  const file = join(await tempDir(), 'a.png');
+  await writeFile(file, picture(40, 30));
+  const faceWith = async (fits) => {
+    const asked = [];
+    const look = async ({ quick }) => {
+      asked.push(quick);
+      if (!fits(quick)) throw new BufferError('too_large', '原话', { final: true });
+      return { key: 'a'.repeat(64), w: 4, h: 3 };
+    };
+    const said = await imageFormatOn({ look }, { made: {} }).face({ real: file, width: 256, height: 256 }).then(() => 'ok', (error) => error.code);
+    return [said, asked];
+  };
+  assert.deepEqual(await faceWith(() => true), ['ok', [true]]);
+  assert.deepEqual(await faceWith((quick) => !quick), ['ok', [true, false]]);
+  assert.deepEqual(await faceWith(() => false), ['too_large', [true, false]]);
+});
+
 test('画不了的说一句、还能再试的回 503、半路换过的重取', async (t) => {
   const dir = await tempDir();
   const file = join(dir, 'a.png');
