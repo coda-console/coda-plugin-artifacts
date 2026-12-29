@@ -300,6 +300,22 @@ test('左上「再试一次」没成的说原因：放不下、归档、模块�
   assert.deepEqual(await view.resend(rows), ['没送到会话，可以再点一次。']);
 });
 
+test('左上「再试一次」：原来一封里的，换了会话会分成两封；只成了一部分的，没成的那条也说原因', async (t) => {
+  let how = 'gone';
+  const { env, one } = await page(t, { answers: () => how, sessions: archivedSessions('s3') });
+  const { body } = await post(env, 'comments/create', { ...onElement(['e4'], '回给 s1'), session: 's1', mark: { id: 'm1', session: 's1', say: '我在改这儿' } });
+  await enqueue(env, [one.id, body.thread.id]);
+  await handout(env);
+  const rows = await unsentOf(env);
+  assert.deepEqual([rows.length, new Set(rows.map((row) => row.letter)).size], [2, 1]);
+  const other = connectComments({ id: env.id, session: 's1', target: () => 's3' });
+  t.after(() => other.close());
+  other.take({ type: 'snapshot' });
+  how = 'ok';
+  assert.deepEqual(await other.resend(rows), ['这个会话归档了，换一个。']);
+  assert.deepEqual((await unsentOf(env)).map((row) => row.thread), [one.id]);
+});
+
 test('wakesIdle 照实：打开时问一次；问到之前、叫不动、问不出来都是 false；没有线程的请求照旧留话', async (t) => {
   for (const [listing, wakes] of [[undefined, true], [{ workflows: [] }, false], [new Error('查不了'), false]]) {
     const env = await startable(t, { listing });

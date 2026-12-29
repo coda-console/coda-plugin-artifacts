@@ -64,8 +64,8 @@ export function deliveryNote(entry, station, { session, label, mark }) {
 /** 模块说的「没送到会话：…」里给人看的那个原因。 */
 const notSentReason = (message) => /^没送到会话：(.+)$/.exec(message ?? '')?.[1];
 const ARCHIVED = '会话已归档';
-/** 归档的换一个会话才交得成。别的原因回答 null。 */
-const whyNot = (message) => (notSentReason(message) === ARCHIVED ? `${archived()}。` : null);
+/** 没送到的那一句：归档的换一个会话才交得成，别的写出原因。 */
+const notSent = (why) => (why === ARCHIVED ? `${archived()}。` : `没送到会话${why ? `（${why}）` : ''}，可以再点一次。`);
 
 /** 交给助手没听到准话：模块叫了没有回音（它带的记号），或模块自己一直没回答。照记号认，不比那句话。 */
 const noWord = (error) => error.noEcho === true || (unheard(error) && !error.said);
@@ -81,12 +81,8 @@ export function handoutFailure(error) {
       return '一次放不下这么多批注。先点开其中几条，用各自的「发给助手」分批交。';
     case 'conflict':
       return '有的批注刚标成已处理了，请再点一次。';
-    case 'unavailable': {
-      const known = whyNot(error.message);
-      if (known) return known;
-      const why = notSentReason(error.message);
-      return `没送到会话${why ? `（${why}）` : ''}，可以再点一次。`;
-    }
+    case 'unavailable':
+      return notSent(notSentReason(error.message));
     default:
       return '没能交给助手，请稍后再点一次。';
   }
@@ -207,8 +203,8 @@ export function connectComments({ id, session, link = createLink(), target = () 
   const sendTo = (to, view) => (thread, options) => post(thread, to, view, options).then((answer) => answer.thread, (error) => {
     if (unheard(error)) fresh().catch(() => {});
     if (noWord(error)) return Promise.reject(maybeHanded());
-    const known = whyNot(error.message);
-    return known ? Promise.reject(new ArtifactError('unavailable', known)) : failed(error);
+    const why = notSentReason(error.message);
+    return why === ARCHIVED ? Promise.reject(new ArtifactError('unavailable', notSent(why))) : failed(error);
   });
   /** 把 `picked` 这几条放进待交、一次交出。「全部发给助手」和左上的「再试一次」都走这里。 */
   async function handOver(picked, to, view) {
@@ -360,6 +356,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
   /**
    * 照原来那几封各再交一次（行上的 `letter`，没有的各算一条）：合成一封可能放不下，拆开又会把没听到回音的那封拆成几封。各走各的，一组没成不碍着别的。
    * 不看 ready()：补了话、还在「已交出」那一站的也要交。回答没交成的原因，一样的只说一次；没听到回音的不算，那一行已经写着。
+   * 一组里也会只成一部分：换了会话再交，带记号的还回给说那句话的会话，就分成了两封。
    */
   async function resend(rows) {
     const to = target();
@@ -374,9 +371,9 @@ export function connectComments({ id, session, link = createLink(), target = () 
       if (threads.some((one) => one.id === thread && one.status === 'open')) groups.set(letter, [...(groups.get(letter) ?? []), thread]);
     }
     const reasons = await Promise.all([...groups.values()].map((some) => (some.length === 1
-      ? post(some[0], to, view).then(() => null, (error) => (noWord(error) ? null : handoutFailure(error)))
-      : handOver(some, to, view).then(() => null, (error) => (error.noEcho ? null : error.message)))));
-    return [...new Set(reasons.filter(Boolean))];
+      ? post(some[0], to, view).then(() => [], (error) => (noWord(error) ? [] : [handoutFailure(error)]))
+      : handOver(some, to, view).then(({ undelivered = [] }) => undelivered.flatMap(({ reason }) => (reason ? [notSent(reason)] : [])), (error) => (error.noEcho ? [] : [error.message])))));
+    return [...new Set(reasons.flat())];
   }
   return { capability, numbers, resend, take, watchDeliveries, refreshDeliveries: deliveries.nudge, close };
 }
