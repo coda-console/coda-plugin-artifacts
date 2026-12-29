@@ -543,15 +543,25 @@ test('指着的：来了就给，换成人话说是谁；人收掉当场没，�
   await waitFor(() => capability.point() === null);
 });
 
-test('看过了只认画面自己说的：取到了、画出来了，照平常的节奏说一声；还没取到就换走的，名单里亮个点', async (t) => {
+test('看过了只认编辑器说的「画上了」，而且那时页面露着；还没取到、没说就换走的，名单里还亮着', async (t) => {
   const env = await baselineEnv(t);
   const focus = focusFor(env.buffer);
-  const opened = { others: () => [], all: () => [env.id], lit() {}, saw() {}, onChange: () => () => {} };
+  let off = 0;
+  const opened = { others: () => [], all: () => [env.id], lit() {}, saw: () => (off += 1), onChange: () => () => {} };
   const pointed = (say) => focus.point(env.id, { session: 's1', say, spots: [{ anchor: '#x', label: 'x', location: { ids: ['e3'] } }] });
   /** 名单里有这一份、停在首页的另一页：亮点没有。 */
   const dotted = () => focus.home({ view: 'v-home', session: 's1', files: [env.id] }).beside.length === 1;
   const saws = (one) => one.reports().map((body) => body.saw ?? null);
   const at = { seeing: SEEING, selected: null };
+  /** 开一页，取到了 `say` 那一处；编辑器还没说画没画。 */
+  const got = async (view, say) => {
+    const one = await page(t, env, { view, opened });
+    one.focus.capability.watch(() => at);
+    await waitFor(() => one.focus.capability.point()?.say === say);
+    return one;
+  };
+  /** 走的那一声说了，模块也处理完了。 */
+  const gone = (one) => waitFor(() => one.reports().at(-1).gone && (focus.list()[0]?.views.length ?? 0) === 0);
 
   const quick = await page(t, env, { view: 'v-1', opened });
   quick.focus.capability.watch(() => at);
@@ -561,46 +571,53 @@ test('看过了只认画面自己说的：取到了、画出来了，照平常�
   await waitFor(() => quick.calls.filter(({ method, path }) => method === 'GET' && path.includes('/focus')).length === 2);
   assert.equal(dotted(), true, '露着，没取到');
   quick.close();
-  await waitFor(() => quick.reports().at(-1).gone);
+  await gone(quick);
   assert.equal(dotted(), true, '换走了，还亮着');
   assert.deepEqual(saws(quick), [null, null]);
 
-  const slow = await page(t, env, { view: 'v-2', opened });
-  slow.focus.capability.watch(() => at);
-  await waitFor(() => slow.focus.capability.point()?.say === '一');
+  const busy = await got('v-2', '一');
+  await waitFor(() => busy.reports().length === 1);
+  busy.focus.capability.drew('别的一处');
+  busy.close();
+  await gone(busy);
+  assert.deepEqual([saws(busy), dotted(), off], [[null, null], true, 0], '取到了，编辑器没说画上这一处');
+
+  const slow = await got('v-3', '一');
+  slow.focus.capability.drew(slow.focus.capability.point().id);
   await waitFor(() => !dotted());
   const [first] = slow.reports();
   assert.deepEqual([first.saw, slow.reports().length], [slow.focus.capability.point().id, 1], '换回来：头一次报就带上');
   pointed('二');
   await waitFor(() => slow.focus.capability.point()?.say === '二');
+  await sleep(REST);
+  assert.deepEqual([slow.reports().length, dotted()], [1, true], '说的是上一处');
+  slow.focus.capability.drew(slow.focus.capability.point().id);
   await waitFor(() => slow.reports().length === 2);
   const [, second] = slow.reports();
   assert.equal(second.saw, slow.focus.capability.point().id);
   assert.ok(second.idle >= first.idle + 200, '不算人动过');
   await waitFor(() => !dotted());
-
-  // 圈不出来的几样都不算看过；圈得出来了才算。圈出来过、再藏起来，还算。
-  let now;
-  const odd = await page(t, env, { view: 'v-3', opened });
+  pointed('三');
+  await waitFor(() => slow.focus.capability.point()?.say === '三');
+  slow.focus.capability.drew(slow.focus.capability.point().id);
+  slow.focus.capability.drew(null); // 编辑器先收圈，宿主后关
   slow.close();
-  const watching = odd.focus.capability.watch(() => now);
-  for (const [name, more, hidden] of [['看不见', {}, true], ['看旧版本', { old: true }], ['套着效果', { trying: '松紧' }], ['圈不出来', { blank: '网页还没好' }]]) {
-    now = { ...at, ...more };
-    odd.document.visibilityState = hidden ? 'hidden' : 'visible';
-    watching.moved();
-    pointed(name);
-    await waitFor(() => odd.focus.capability.point()?.say === name);
-    await sleep(REST);
-    assert.equal(dotted(), true, name);
-    odd.document.visibilityState = 'visible';
-    now = at;
-    odd.fire('visibilitychange');
-    await waitFor(() => !dotted());
-    odd.document.visibilityState = 'hidden';
-    odd.fire('visibilitychange');
-    await waitFor(() => odd.reports().at(-1).visible === false);
-    assert.equal(odd.reports().at(-1).saw, odd.focus.capability.point().id, `${name}：圈出来过`);
-  }
+  await gone(slow);
+  assert.deepEqual([saws(slow).at(-1) !== null, dotted(), off], [true, false, 1], '画出来过的，收了照样算；不等停手');
+
+  pointed('四');
+  const hidden = await got('v-4', '四');
+  hidden.document.visibilityState = 'hidden';
+  hidden.focus.capability.drew(hidden.focus.capability.point().id);
+  await sleep(REST);
+  assert.deepEqual([dotted(), saws(hidden).at(-1)], [true, null], '画的时候人看不见');
+  hidden.document.visibilityState = 'visible';
+  hidden.fire('visibilitychange');
+  await waitFor(() => !dotted());
+  hidden.document.visibilityState = 'hidden';
+  hidden.fire('visibilitychange');
+  await waitFor(() => hidden.reports().at(-1).visible === false);
+  assert.equal(hidden.reports().at(-1).saw, hidden.focus.capability.point().id, '看过了再藏起来，还算');
 });
 
 test('指着的只给一个会话时：页面取的时候说自己是哪个会话，不是给它的一下都不亮', async (t) => {

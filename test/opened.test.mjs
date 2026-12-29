@@ -121,6 +121,7 @@ test('名单随报告走，报成了再取哪几份该亮点；为它换过来�
   focus.take({ type: 'focus', rev: 2 });
   await waitFor(() => focus.capability.point()?.id === 'p-2');
   assert.equal(focus.capability.brought('p-2'), false, '后来指的不挪画面');
+  focus.capability.drew('p-2');
   change(); // 名单没变
   beside = [];
   change();

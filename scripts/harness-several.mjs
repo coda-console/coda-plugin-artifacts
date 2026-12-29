@@ -657,6 +657,36 @@ for (const kind of Object.keys(KINDS)) {
   });
 }
 
+step('小点：网页忙着，助手指的那一处取到了、还没圈上，人就换走了：名单里照旧亮着；换回来圈上了才灭', async (rig, phone) => {
+  await files(rig);
+  const [{ file }, other] = [KINDS.网页, KINDS.文档.file];
+  const a = await rig.open(file, { phone });
+  await at(a, file);
+  a.go(other);
+  await at(a, other);
+  await turn(a, file);
+  await sleep(800);
+  await a.inside('setTimeout(() => { const end = Date.now() + 9000; while (Date.now() < end); }, 0)');
+  await sleep(100);
+  const from = Date.now();
+  assert.equal((await rig.artifact('point', { file, at: SPOT.网页, say: '看这里' })).shown, true);
+  await until('取到了', async () => await a.ev(`document.querySelectorAll('.ca-pointed').length`) > 0);
+  await sleep(600);
+  assert.ok(!await lit(a), '还没圈上');
+  await turn(a, other);
+  assert.ok(Date.now() - from < 8500, `框一直忙着：${Date.now() - from} 毫秒`);
+  await until('名字旁亮点', () => nameDot(a));
+  await sleep(600);
+  assert.deepEqual(await listed(a), [`${file} ●`, `${other} ←`]);
+  await turn(a, file);
+  await until('亮着、看得见', () => lit(a), 15_000);
+  await until('点灭了', async () => !await nameDot(a));
+  await turn(a, other);
+  await sleep(600);
+  assert.ok(!await nameDot(a), '看过的不再亮');
+  assert.deepEqual(await a.errors(), []);
+});
+
 step('问自己：一直没有回答，带着文件的到点就开它，只开一次；放行以后名单并进来，眼前不动', async (rig, phone) => {
   await files(rig);
   const a = await rig.open('甲.md', { phone });

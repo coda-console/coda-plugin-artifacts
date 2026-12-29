@@ -2079,7 +2079,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | 路由 | 请求体 | 回答 |
 | --- | --- | --- |
 | `GET /files/<编号>/events?…&view=<画面>` | — | 事件流照旧。`view` 是画面自己起的编号（字母、数字、`_`、`-`，最长 64），在回答之前就登记。同一个画面可以同时有几条流，全断了才算断开。不带它的（旧版插件留下的页面）照常收事件，只是焦点不认识它 |
-| `POST /files/<编号>/focus` | `{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected?, beside?, saw? }` | `{ rev }`。`beside` 是这一页的名单里别的几份的编号，最多认 24 个。`n` 是这个画面第几次报，比记着的小的不算；`idle` 是看的、选的有多少毫秒没变；`visible` 是页面在不在眼前；`version`：看着的、选着的照的是第几版，说不准不带；`old`：正看着旧版本；`trying`：正套着哪块面板的效果；`blank`：这会儿圈不出来的缘故（网页没在跑）；`saw`：这个画面画出来过的那一处的编号，和现在指着的是同一处才算人看过了，只露着不算（那一处可能还没取到）。`seeing`、`selected` 的样子由格式定，合计不超过 16384 字：宿主先截短（见「编辑器怎么接」）；还是超了的不拒绝，丢掉 `seeing`，选中的也收不下就记成不知道选着什么，不留着上一次的 |
+| `POST /files/<编号>/focus` | `{ view, n, session, visible, idle, version?, old?, trying?, blank?, seeing?, selected?, beside?, saw? }` | `{ rev }`。`beside` 是这一页的名单里别的几份的编号，最多认 24 个。`n` 是这个画面第几次报，比记着的小的不算；`idle` 是看的、选的有多少毫秒没变；`visible` 是页面在不在眼前；`version`：看着的、选着的照的是第几版，说不准不带；`old`：正看着旧版本；`trying`：正套着哪块面板的效果；`blank`：这会儿圈不出来的缘故（网页没在跑）；`saw`：这个画面画出来过的那一处的编号，和现在指着的是同一处才算人看过了，只露着不算（那一处可能还没取到、还没画上）；画没画上只由画那一圈的说（见「编辑器怎么接」的 `drew`）。`seeing`、`selected` 的样子由格式定，合计不超过 16384 字：宿主先截短（见「编辑器怎么接」）；还是超了的不拒绝，丢掉 `seeing`，选中的也收不下就记成不知道选着什么，不留着上一次的 |
 | 同上 | `{ view, n, gone: true, beside?, saw? }` | 人关掉、换文件：当场不算了。`saw` 同上，刚画出来就走的来不及另报。`beside` 是走的时候的名单（连刚离开的这份），再认 3 秒：下一个画面要过一会儿才报得来 |
 | `POST /home` | `{ view, session, files, gone? }` | `{ beside }`：停在首页的一页没有事件流，露着的时候每 5 秒问一次名单 `files` 里哪几份该亮点；模块靠它知道这一页还开着，10 秒没来问就算走了 |
 | `GET /files/<编号>/focus?session=<会话>&view=<画面>` | — | `{ rev, point, work, beside }`。`beside`：这个画面报来的名单里，助手指着、人还没看过的几份，画面给它们亮小点。`point`：`{ id, session, over, say, spots: [{ anchor, label, location }] }`，没有为 null；上传目录里的文件，别的会话指的也是 null；`over` 表示顶掉过别的会话指的；一处的三个键照批注线程。`work`：手上正弄着的几片 `[{ id, session, say, spots, anchor?, area?, ids? }]`，`anchor` 是回这一句时批注落的地方（和一处同形，只在它不是第一处时给）；上传目录里的只给本会话的画面 |
@@ -2137,6 +2137,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `box(spot, n)` | 第 `n` 处现在画在页面哪里，滚出去的也说；认不出回答 `null`，那一处就不画。在内容自己的滚动框里滚出去的另带 `out`（`up`、`down`、`left`、`right`，往哪边滚就出来）：不圈，写在边上 |
 | `go(spot, n)` | 点了边上那条，带人去那一处 |
 | `hidden()` | 现在别画：看着旧版本、正套着效果、还没露出来 |
+| `ready()` 可选 | 位置要去别处问的（网页在框里）：要问的几处都回了话没有，说认不出的也算回了。没问回来不说画上了；问回来了叫 `moved()`。不给就是当场就有 |
 | `paint(spots)` 可选 | 自己标（文档给字加底色），这里就不画圈；`null` 收起 |
 | `tail(spot, n)` 可选 | 那一段末尾空着的地方，放得下就把那句话放那里 |
 | `typing()` 可选 | 正打字的那一行、那一格，那句话不压它 |
@@ -2145,6 +2146,8 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 那句话是一颗按钮：点它发一个 `ca-reply-mark`（`document` 上，`{ mark: { id, session, say? }, spot }`），批注的控制器接着：回过同一句的开原来那条，没回过的在 `spot` 那里起一句草稿（适配器的 `marked(spot, framed)`，没给就用 `parse(spot.anchor)`）。手上正弄着的画法是 `createWorking(focus, surface)`，`surface` 少几样（`frame`、`layer`、`box`、`go`、`vertical?`、`hidden`），宿主的 `focus.work()` 给要画的几片。
 
 人看见小点才换过来的那一次，头一次认得出指着的那几处、又一处都看不见时，`createPointed` 自己叫 `go` 带人到第一处；`focus.brought(id)` 说是不是这一次，只说一次「是」。别的时候不挪画面。
+
+**画上了**由 `createPointed` 告诉宿主：摆完一遍叫一次 `focus.drew(id)`，收掉、别画了叫 `focus.drew(null)`；编辑器自己不用管，位置要等的给 `ready()` 就行。宿主只凭它认人看过了，页面那时露着才算；画出来过的，收了也还算。看不见、写在边上的，认不出、折着的（没有更多可画），都算画上了。
 
 内容动了、`hidden()` 变了都叫 `moved()`。Esc 由编辑器自己的次序决定，轮到没有别的可退时叫 `dismiss()`，回答收掉了没有（一处都认不出、什么也没画时不收，回答没有）。被改到的那一处由模块收，编辑器不判断。
 
