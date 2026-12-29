@@ -1426,6 +1426,8 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
   const said = [];
   // 已知局限：宿主原地换过参数、断着网写、这时页面被收掉，字留在按旧参数分的那一格里，新开的一页看不到。只有这一种许它没有。
   const stranded = new Set();
+  // 断着网写的，回来补交时和别处改的撞在同一处：不硬写，原话留在这一页的格子里给人看。
+  const kept = (key, word) => (rig.slots.get(key)?.unsent ?? []).some(({ stuck }) => stuck?.words.some((one) => one.includes(word)));
   const log = [];
   const cut = new Set();
   const hidden = new Set();
@@ -1490,7 +1492,7 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
         const place = !reached ? null : await still(p, kind);
         const how = await KINDS[kind].how?.(p);
         const cell = (args) => JSON.stringify(rig.slots.get(`${p.device}|${JSON.stringify(args)}`) ?? null);
-        if (cut.has(i) && p.key !== `${p.device}|${JSON.stringify(p.args)}`) for (const [word] of said) if (JSON.stringify(rig.slots.get(p.key) ?? null).includes(word) && !cell(p.args).includes(word)) stranded.add(word);
+        if (p.key !== `${p.device}|${JSON.stringify(p.args)}`) for (const [word] of said) if ((cut.has(i) || kept(p.key, word)) && JSON.stringify(rig.slots.get(p.key) ?? null).includes(word) && !cell(p.args).includes(word)) stranded.add(word);
         // 宿主原地换过参数的，按新参数分的那一格里没有它的编号：分不清是不是人又点的，开带来的那一份，名单还在。
         const sure = JSON.parse(cell(p.args))?.page;
         const next = sure ? here : p.args.path;
@@ -1525,10 +1527,17 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`随机：三页混�
     for (const p of pages) await calm(p);
     await until('每句恰好一次', async () => {
       const found = Object.fromEntries(await Promise.all(names.map(async (name) => [name, name === PICTURE ? await words(rig) : await rig.disk(name)])));
-      const wrong = said.map(([word, name]) => [word, name, ...names.map((one) => found[one].split(word).length - 1)]).filter(([word, name, ...counts]) => counts.some((count, n) => count !== (names[n] === name ? 1 : 0) && !(count === 0 && stranded.has(word))));
+      const wrong = said.map(([word, name]) => [word, name, ...names.map((one) => found[one].split(word).length - 1)]).filter(([word, name, ...counts]) => counts.some((count, n) => count !== (names[n] === name ? 1 : 0) && !(count === 0 && (stranded.has(word) || pages.some((p) => kept(p.key, word))))));
       if (wrong.length > 0) throw new Error(JSON.stringify(wrong));
       return true;
     }, 15_000);
+    // 没进文件的那几句，打开那一份就看得到。
+    for (const p of pages) for (const [word, name] of said) {
+      if (!kept(p.key, word)) continue;
+      if (await p.path() !== name) p.go(name);
+      await at(p, name);
+      await until(`顶上摆着没合进去的${word}`, () => p.ev(`[...document.querySelectorAll('#ca-unsent')].some((bar) => bar.getClientRects().length > 0 && bar.querySelector('.ca-unsent-words').textContent.includes(${JSON.stringify(word)}))`));
+    }
   } catch (error) {
     throw new Error(`${error.message}\n经过：${log.join(' ')}`, { cause: error });
   }
