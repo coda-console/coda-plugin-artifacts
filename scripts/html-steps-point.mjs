@@ -158,13 +158,14 @@ export function steps(h) {
       },
     },
     {
-      id: 'words', title: '几个字：拖着选（手指长按），贴着它们说一句；叫那几个字，中间隔着标签也不露出来',
+      id: 'words', title: '几个字：先点中那一段再在它的字上拖着选（手指长按），贴着它们说一句；叫那几个字，中间隔着标签也不露出来',
       async run() {
         await h.open();
         await pointAt();
         const at = await h.spotOf('header p b');
         if (IOS) await h.act({ type: 'hold', x: at.x, y: at.y });
-        else await h.act({ type: 'drag', x: at.left - 30, y: at.y, toX: at.left + at.width + 14, toY: at.y });
+        else await choose('header p', 0, WORDS); // 没点中过的，拖一下是框选
+        if (!IOS) await h.act({ type: 'drag', x: at.left - 30, y: at.y, toX: at.left + at.width + 14, toY: at.y });
         await until('选上了几个字', async () => (await picked()).picked?.words, 5000).catch((error) => { if (!IOS) throw error; });
         const { picked: few } = await picked();
         if (IOS && !few) return '无头的 Chrome 长按不出系统的选字，只在真机上看得到';
@@ -178,6 +179,9 @@ export function steps(h) {
         assert.equal(one.where, few.label);
         await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
         await until('开着那一条', async () => (await card()).length === 1);
+        await choose('h1', 0, WORDS);
+        await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
+        await until('又开着那一条', async () => (await card()).length === 1);
         const head = await h.spotOf('h1');
         await h.act({ type: 'drag', x: head.left + 4, y: head.y, toX: head.left + 90, toY: head.y });
         await until('又选了几个字，气泡收起来', async () => (await picked()).picked?.words && (await openId()) === null);
