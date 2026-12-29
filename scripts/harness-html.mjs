@@ -107,6 +107,7 @@ const embeds = await startEmbeds({ host: base, read: (path) => call('GET', path.
 const streams = new Set();
 let origin;
 const views = new Map(); // 开着的窗口：编号 → { opening 先打开哪一份, kept 视图最后存的那一格, hear }
+let afresh = false; // 载入时不给上次存的那一格
 /** 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。另有 `rig.inside`：在网页里算一句；`rig.sent`：说给框里的话；
  *  `rig.forge(话)`：冒充框里说一句（网页拿到了口子就能这样）；`rig.raw(话)`：同上，连引导脚本的话也能冒充；`rig.first = { kind, say }`：下一次对框里说 `kind` 时抢在它前面答，只抢一次；`rig.dropped`：形状不对、被框外丢掉的话；`rig.kept`：框里最后说的「存储改了哪几项」。 */
 const HOSTING = `<script>(() => {
@@ -202,7 +203,7 @@ async function serve(req, res) {
   if (file !== ENTRY) return res.end(content);
   const which = url.searchParams.get('view');
   const { opening = null, kept = null } = views.get(which) ?? {};
-  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true, state: kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
+  const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: opening, limits: true, state: afresh ? null : kept, embeds: net.frames === 'yes' ? embeds.origin : null, frames: net.frames });
   return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin)).replace('VIEW', JSON.stringify(which)).replaceAll('LATE', JSON.stringify(LATE ?? '')).replaceAll('LAG', LAG)}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
@@ -445,8 +446,11 @@ try {
   if (wanted.length === 0) throw new Error(`没有名字以 ${ONLY?.join('、')} 开头的步骤；有的是：${all.map(({ id }) => id).join(' ')}`);
   console.log(`${WEBKIT ? 'WebKit' : 'Chrome'}，${IOS ? 'iPhone' : 'Mac'} ${width}×${height}，${wanted.length} 步`);
   await write('first.html', samplePage());
-  await h.visit('first.html');
   for (const [index, { id, title, run: walk }] of wanted.entries()) {
+    // 上一步留着没交的话，换到别的文件时顶上会一直挂着一条说这件事：清掉，每一步都从什么也没留着开始。
+    afresh = true;
+    await h.visit('first.html');
+    afresh = false;
     const began = Date.now();
     try {
       // 浏览器哪一下没回话就停在那里：说出是哪一步，别让整轮挂着。
