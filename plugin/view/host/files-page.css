@@ -131,6 +131,17 @@
 .ca-files-phone .ca-files-off { width: 44px; height: 44px; margin: 0; }
 .ca-files-wide .ca-files-off { margin-right: 0; }
 
+/* 正在开的那一行：时间、路径换成「正在打开…」；折行的、按字定宽的几种原来的字还占着地方，话盖在上面，高和宽都不变 */
+.ca-files [aria-busy="true"] .ca-files-spot { display: none; }
+.ca-files-going { flex: none; white-space: nowrap; }
+.ca-files :is(.ca-files-lead, .ca-files-seen .ca-files-b, .ca-files-back, .ca-files-strays .ca-files-note)[aria-busy="true"] { position: relative; }
+.ca-files :is(.ca-files-lead, .ca-files-seen .ca-files-b, .ca-files-back, .ca-files-strays .ca-files-note)[aria-busy="true"] > :is(.ca-files-spot, svg) { display: inline; visibility: hidden; }
+.ca-files :is(.ca-files-lead, .ca-files-back, .ca-files-strays .ca-files-note) > .ca-files-going { position: absolute; }
+.ca-files-back > .ca-files-going { left: 8px; }
+.ca-files-lead > .ca-files-going { margin-left: 14px; } /* 让开小点 */
+.ca-files .ca-files-seen .ca-files-going { position: absolute; inset: 0; display: grid; place-items: center; color: var(--f-dim); font-size: 12px; }
+.ca-files-heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* 小图：用缩略图的横着，有字的竖着，别的用图标 */
 .ca-files-small { position: relative; display: grid; place-items: center; flex: none; width: var(--tw); height: var(--th); overflow: hidden; border-radius: 4px; }
 .ca-files-pic { background: light-dark(#fff, #191919); }

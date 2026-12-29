@@ -1467,10 +1467,9 @@ step('标签：同一下连点两次、开的途中又点了另一份：各开�
   gate = held(/^where$/);
   week.hold = gate.hold;
   await inList(week, PLAN);
-  // 0.3 秒没回音，搜索框下面多出一行，几行文件都往下让：等它出来，不然算好位置再点的那一下可能点在别处
-  await until('写着正在打开', () => week.ev(`document.querySelector('#ca-entry').innerText.includes('正在打开 计划…')`));
   await inList(week, BOOK);
   await until('都问着', async () => [...week.streams.values()].filter((route) => route === 'where').length === 2);
+  await until('各写在各的那一行上', async () => (await week.each('#ca-entry .ca-files-body [aria-busy="true"]')).filter((text) => text.includes('正在打开…')).length === 2);
   gate.open();
   await until('都开了', async () => tabsOf(side).length === 3);
   await at(week, WEEK);

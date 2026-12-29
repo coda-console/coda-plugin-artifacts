@@ -10,7 +10,7 @@ import { call } from './service.mjs';
 /** 先问一声在哪、打不打得开，最多等这么久。 */
 export const WHERE_MS = 8000;
 /** 点了这么久还没开，才写「正在打开」：平时一下就开了，不闪一句话。 */
-const OPENING_MS = 300;
+export const OPENING_MS = 300;
 export const STALE = '插件刚更新，跑着的还是旧版，等一会儿再试';
 
 /** 这一页是哪一种，只在载入时判一次：`one` 是单份页；`apart` 是访客、好友的多份页，不认别处记着的名单（screen.mjs）。 */

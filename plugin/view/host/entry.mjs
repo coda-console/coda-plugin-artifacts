@@ -7,11 +7,10 @@ import { said, wordsOf } from './errors.mjs';
 import { filesPage } from './files-page.mjs';
 import { FORMATS, formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
+import { OPENING_MS } from './turn-to.mjs';
 
 // 列出文件问了这么久还没回答，就写明已经等了多久。
 const SLOW_MS = 3000;
-// 点了一个文件过这么久还没开，才写「正在打开」：平时一下就开了，不闪一句话。
-const OPENING_MS = 300;
 // 上次的文件打开失败时，这些错误不清掉「上次打开」，下次照样先试它：模块、会话工作目录一时不可用，文件一时读不出（没归到哪一种的错误也算）。
 // 在会话原来的目录里的也留着：换回去就又打得开，不要了人自己去掉。
 export const keepsListed = (code) => ['unavailable', 'no_workspace', 'elsewhere', 'internal'].includes(code);
@@ -119,7 +118,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
         lost: () => ask('lost', {}),
         putBack: (body) => ask('back', body),
         ...(strays ? { strays: { ...strays, open: (path, id) => openFile(path, id) } } : {}),
-        ...(base ? { back: { name: base.name, run: goBack } } : {}),
+        ...(base ? { back: { ...base, run: goBack } } : {}),
         ...(opened && !turn.one ? { opened: {
           rows: () => opened.rows(session),
           taken: () => opened.taken(session),
@@ -134,7 +133,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
         } } : {}),
         ...(viewed ? { viewed } : {}),
         open(path, id, made) {
-          const went = turn.to({ session, path, id, made }, () => openFile(path, id), here);
+          const went = turn.to({ session, path, id, made }, () => openFile(path, id), telling(path));
           if (!turn.one) return went;
           // 另有标签，这一页接着用：不等它，途中再点别的也照样开。
           void went.then((opened) => (opened ? goBack() : made && page?.refresh()));
@@ -146,14 +145,17 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
       page.refresh();
     }
 
-    let opening = ''; // 提示行里写着正在打开哪一份
-    const here = {
-      waiting: (text) => page?.say(opening = text),
-      over: (text) => opening === text && page?.say(opening = ''),
-      failed(text) {
-        page?.complain(text);
-        return Boolean(page);
-      },
+    /** 开 `path` 这一次的话写在首页哪里：正在打开的写在它那一行上，没开成的写在搜索框下面。 */
+    const telling = (path) => {
+      let off;
+      return {
+        waiting() { off = page?.opening(path, titleOf(path)); },
+        over: () => off?.(),
+        failed(text) {
+          page?.complain(text);
+          return Boolean(page);
+        },
+      };
     };
     let returning = false;
     /** 回到打开参数里那一份；不是从它那里来的，留在列表上。 */
@@ -165,7 +167,8 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
     }
 
     async function openFile(path, id) {
-      const slow = setTimeout(() => page?.say(`正在打开 ${path}…`), OPENING_MS);
+      const { waiting, over } = telling(path);
+      const slow = setTimeout(waiting, OPENING_MS);
       try {
         const problem = problemOfPath(path);
         if (problem) throw said(problem);
@@ -173,10 +176,10 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
         if (!signal?.aborted) done(opened);
       } catch (failure) {
         if (signal?.aborted) return;
-        page?.say('');
         show(`「${titleOf(path)}」打不开：${wordsOf(failure)}`);
       } finally {
         clearTimeout(slow);
+        over();
       }
     }
 
