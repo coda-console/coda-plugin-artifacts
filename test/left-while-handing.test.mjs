@@ -6,8 +6,8 @@ import { lateNotice } from '../plugin/view/host/late-notice.mjs';
 import { editorSource } from './support/editor.mjs';
 import { defer } from './support/items.mjs';
 import { waitFor } from './support/mock-coda.mjs';
-import { draft } from './support/queue.mjs';
-import { startable } from './support/start.mjs';
+import { draft, post } from './support/queue.mjs';
+import { archivedSessions, startable } from './support/start.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
@@ -17,8 +17,8 @@ const { threadLine } = await load('editor-kit/src/collab/talk');
 /** 一份文件里写了一条批注。`open()` 开一页：编辑器的批注控制器接着宿主的能力；几页共用一处提示，和真的一样。 */
 async function world(t, options) {
   const env = await startable(t, options);
-  const net = { lost: null };
-  viaModule(t, env, { override(path) { if (net.lost?.test(path)) throw new TypeError('Failed to fetch'); } });
+  const net = { lost: null, says: () => undefined };
+  viaModule(t, env, { override(path) { if (net.lost?.test(path)) throw new TypeError('Failed to fetch'); return net.says(path); } });
   const one = await draft(env, 'e3');
   const said = []; // 编辑器弹的
   const away = []; // 换走以后宿主说的
@@ -53,7 +53,7 @@ for (const [way, send] of Object.entries(WAYS)) {
   });
   test(`${way}：换走以后没听到回音、没送到，都说一句；编辑器不再说`, async (t) => {
     for (const [options, words] of [
-      [{ answers: () => 'gone' }, /^那句没听到回音：它可能已经收到了。再试一次不会多出一条/],
+      [{ answers: () => 'gone' }, /^有话没听到回音：它可能已经收到了。再试一次不会多出一条/],
       [{ tell: () => ({ told: false }), listing: { workflows: [] } }, /^有话没交出去：.*归档/],
     ]) {
       const hold = defer();
@@ -80,6 +80,37 @@ for (const [way, send] of Object.entries(WAYS)) {
     assert.deepEqual([it.said, it.away], [[], []]);
   });
 }
+
+test('全部发：换走以后才知道几条各是各的下场，没送到的、没听到回音的分开说；都没成、成了一部分都一样', async (t) => {
+  for (const [sessions, words] of [
+    [archivedSessions('s1'), '有 1 条没交出去：会话已归档。有 1 条没听到回音，它可能已经收到了，可以再点一次，不会多出一条'],
+    [undefined, '有 1 条没听到回音，它可能已经收到了，可以再点一次，不会多出一条'],
+  ]) {
+    const hold = defer();
+    const it = await world(t, { sessions, answers: async (n, { session }) => (await hold.promise, session === 's2' ? 'gone' : 'ok') });
+    await post(it.env, 'comments/create', { anchor: '', label: 'Whole board', location: {}, text: '回给 s2', session: 's1', mark: { id: 'm1', session: 's2', say: '我在改这儿' } });
+    it.view().take({ type: 'snapshot' });
+    await waitFor(() => it.view().capability.handout.ready().length === 2, '两条都可交');
+    const going = it.editor.sendAllToAgent();
+    await waitFor(() => it.env.world.calls.length > 0, '叫了');
+    it.leave();
+    hold.resolve();
+    await going;
+    assert.deepEqual([it.said, it.away], [[], [words]]);
+  }
+});
+
+for (const way of Object.keys(WAYS)) test(`${way}：换走以后才知道送到了、账没写成，不说没交出去`, async (t) => {
+  const it = await world(t);
+  it.net.says = (path) => {
+    if (!/comments\/send$|queue\/handout$/.test(path)) return undefined;
+    it.leave(); // 请求在路上的时候换走
+    return { status: 500, body: { error: { code: 'internal', message: '批注已送达，但送达状态没能保存：磁盘满了' } } };
+  };
+  await WAYS[way](it);
+  assert.equal(it.away.length, 1, JSON.stringify(it.away));
+  assert.doesNotMatch(it.away[0], /没交出去|没听到回音/);
+});
 
 test('写下一句，回答没回来就换走：没记上的也带着是哪一份说；关不上的也是', async (t) => {
   const it = await world(t);

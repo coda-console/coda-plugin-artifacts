@@ -1,6 +1,6 @@
 // 「当场开始」的随机先后：按、连点、两处一起点、说话、撤回、助手读和写、回音丢了、叫的那一刻重启、账没写成，混着来。
 // 判据只看后端收下了什么：人说的一次话，聊天里最多多出一条，也不会又叫又留话；答了「交出去了」的，那边一定有。
-// 后一半是叫的途中有别的动作的，判据写在 roundAmid 上。
+// 后一半是叫的途中有别的动作的，判据写在 roundAmid 上；说不准的时候关掉、改投、几组一起交的，写在 roundParts 上。
 // START_SEEDS=从-到 换一段种子跑；START_TRACE=1 红了时把每一步叫了谁、账上怎样一起打出来。
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -8,7 +8,7 @@ import { callId } from '../plugin/lib/letters.mjs';
 import { random } from './support/random.mjs';
 import { failRename } from './support/faults.mjs';
 import { report, writeText } from './support/items.mjs';
-import { dequeue, draft, enqueue, handout, itemsOf, ledgerPath, post, withdraw } from './support/queue.mjs';
+import { dequeue, draft, enqueue, handout, itemOf, itemsOf, ledgerPath, post, queueState, withdraw } from './support/queue.mjs';
 import { FILE } from './support/env.mjs';
 import { archivedSessions, rowsOf, send, startable } from './support/start.mjs';
 
@@ -346,10 +346,181 @@ async function roundAmid(t, seed) {
   }
 }
 
+// ---- 说不准的时候关掉、改投、几组一起交 ----
+
+const parts = { 关着时又交: 0, 新收件人来认: 0, 几样都有: 0, 一组都没成: 0, 途中关掉: 0 };
+
+/**
+ * 四条批注分给三个会话，每个会话通不通各是各的：单条点、换个会话点、全部发给助手、关掉、打开、收下了的那边拿编号来读。判据：
+ * ① 关着的批注不会跟着别的一起叫出去；叫着的时候关掉的，隔一会儿自己再叫时也不带。
+ * ② 收下了的会话拿着编号来过，账上就有它收的那一封，不管这一轮先前给过谁。
+ * ③ 全部发给助手：成了的、没听到回音的、真没送到的，每一条都答对，没听到回音靠记号认得出。
+ * ④ 话没变过，一个会话里不会多一条。放过一种：说不准的一封里关掉或又打开过一条，同一封的别的几条可能再到一遍（它们已经另发过，原来那封又原样叫了）。
+ */
+async function roundParts(t, seed) {
+  const { next: rand, pick } = random(seed);
+  const chance = (p) => rand() < p;
+  const sessions = archivedSessions();
+  const isArchived = (id) => sessions.find((one) => one.id === id).status.archived;
+  const mode = { s1: 'ok', s2: 'ok', s3: 'ok' };
+  let during = null;
+  const trail = [];
+  const why = () => `种子 ${seed}：${trail.join(' → ')}`;
+  const wrong = []; // 叫的那一刻就看，不在假后端里抛
+  let closedFirst = new Set(); // 这一次按下之前就关着的
+  const threads = [];
+  const inside = (text) => threads.filter((one) => text.includes(`${one.id}#`));
+  const env0 = await startable(t, {
+    answerMs: 20,
+    sessions,
+    answers: async (n, { session, message, id }) => {
+      const recalled = env0.world.calls.slice(0, -1).some((one) => one.id === id && one.at === trail.length);
+      for (const one of inside(message)) if (one.closed && (closedFirst.has(one) || recalled)) wrong.push(threads.indexOf(one));
+      env0.world.calls.at(-1).at = trail.length;
+      const how = mode[session];
+      const job = during;
+      if (job && how !== 'ok') {
+        during = null;
+        await job(message);
+      }
+      return how;
+    },
+  });
+  const { world, told } = env0;
+  let env = env0;
+  for (const [label, to] of [['e3'], ['e4'], ['e5', 's2'], ['e8', 's3']]) {
+    const text = `第 ${seed} 颗 ${label}`;
+    const made = to
+      ? (await post(env, 'comments/create', { anchor: '', label, location: {}, text, session: 's1', mark: { id: `m-${label}`, session: to, say: '说一句' } })).body.thread
+      : await draft(env, label, { text });
+    threads.push({ id: made.id, to: to ?? 's1', text, closed: false, since: 0, last: null });
+  }
+  const landed = new Set();
+  let taken = 0;
+  const arrivals = () => {
+    for (const { message, session, id } of world.taken.slice(taken)) {
+      for (const one of inside(message)) {
+        if (split.has(id)) continue;
+        if (one.last && one.last !== session) one.since += 1;
+        one.last = session;
+        const key = `${one.id}|${one.since}|${session}`;
+        assert.ok(!landed.has(key), `④ 同样的话多了一条（${threads.indexOf(one)}）\n${why()}`);
+        landed.add(key);
+      }
+    }
+    taken = world.taken.length;
+    assert.deepEqual(wrong, [], `① 关着的又交出去了\n${why()}`);
+    assert.equal(told().length, 0, why());
+  };
+  /** 关掉、打开：同一封里的别的几条，另发过的和原来那封都可能到，记下是哪几封。 */
+  const split = new Set();
+  const mates = (one) => {
+    for (const { message, id } of world.calls.filter((call) => inside(call.message).includes(one) && inside(call.message).length > 1)) {
+      split.add(id);
+      for (const other of inside(message)) if (other !== one) other.since += 1;
+    }
+  };
+  const turn = async (one, closed) => {
+    assert.equal((await post(env, 'comments/resolve', { thread: one.id, resolved: closed, session: 's1' })).status, 200, why());
+    one.closed = closed;
+    mates(one);
+  };
+  const press = async (run) => {
+    closedFirst = new Set(threads.filter((one) => one.closed));
+    if (closedFirst.size > 0) parts.关着时又交 += 1;
+    let shut = null;
+    during = chance(0.25) ? async (message) => {
+      shut = pick(inside(message).filter((one) => !one.closed));
+      parts.途中关掉 += 1;
+      await turn(shut, true);
+    } : null;
+    const answer = await run();
+    during = null;
+    if (shut) trail[trail.length - 1] += `（途中关[${threads.indexOf(shut)}]）`;
+    arrivals();
+    return { ...answer, shut };
+  };
+
+  async function all() {
+    const stations = (await queueState(env)).threads;
+    const ready = threads.filter((one) => !one.closed && ['draft', 'queued'].includes(stations[one.id].state) && chance(0.8));
+    if (ready.length === 0) return;
+    trail.push(`全部[${ready.map((one) => threads.indexOf(one))}]`);
+    assert.equal((await enqueue(env, ready.map((one) => one.id))).status, 200, why());
+    const { status, body, shut } = await press(() => handout(env, { threads: ready.map((one) => one.id) }));
+    if (shut) return; // 关掉的那条算哪一样都行，只看 ①
+    const want = { ok: [], quiet: [], missed: [] };
+    for (const one of ready) {
+      // 说不准的那封还给上次那个会话，所以给了谁看叫的是谁；没叫的只能是归档了。
+      const to = world.calls.findLast((call) => call.at === trail.length && inside(call.message).includes(one))?.session;
+      if (!to) assert.ok(isArchived('s1'), why());
+      want[!to ? 'missed' : mode[to] === 'ok' ? 'ok' : 'quiet'].push(one.id);
+    }
+    const kinds = Object.values(want).filter((list) => list.length > 0).length;
+    if (kinds > 1) parts.几样都有 += 1;
+    if (status !== 200) parts.一组都没成 += 1;
+    assert.equal(status === 200, want.ok.length > 0, why());
+    const lost = status === 200 ? body.undelivered ?? [] : body.error.undelivered ?? (body.error.noEcho ? want.quiet : want.missed).map((thread) => ({ thread, noEcho: body.error.noEcho }));
+    // 说不准的那封原样再叫，同一封里这次没点到的也跟着答：不算在里面。
+    const asked = (list) => list.filter((thread) => ready.some((one) => one.id === thread));
+    const said = { ok: asked((body.items ?? []).map((item) => item.split('#')[0])), quiet: asked(lost.filter((one) => one.noEcho === true).map((one) => one.thread)), missed: asked(lost.filter((one) => one.noEcho === undefined).map((one) => one.thread)) };
+    for (const kind of Object.keys(want)) assert.deepEqual(said[kind].toSorted(), want[kind].toSorted(), `③ ${kind} 答得不对\n${why()}`);
+  }
+
+  for (let n = 0; n < 16; n += 1) {
+    for (const id of Object.keys(mode)) mode[id] = pick(['ok', 'gone', 'lost']);
+    const dice = rand();
+    const open = threads.filter((one) => !one.closed);
+    if (dice < 0.3) await all();
+    else if (dice < 0.5 && open.length > 0) {
+      const [one, to] = [pick(open), pick(['s1', 's2', 's3'])];
+      trail.push(`按[${threads.indexOf(one)}]给 ${to}`);
+      await press(() => send(env, one, { to }));
+    } else if (dice < 0.68) {
+      const one = pick(threads);
+      trail.push(`${one.closed ? '开' : '关'}[${threads.indexOf(one)}]`);
+      await turn(one, !one.closed);
+    } else if (dice < 0.9 && world.taken.length > 0) {
+      const { message, session } = pick(world.taken.slice(-3));
+      const [, item] = pick([...message.matchAll(/批注 (t-\S+#\d+)\]/g)]);
+      const one = threads.find(({ id }) => item.startsWith(`${id}#`));
+      trail.push(`${session} 拿 [${threads.indexOf(one)}]${item.slice(item.indexOf('#'))} 来`);
+      const before = (await itemOf(env, item))?.letters ?? [];
+      if (before.length > 0 && !before.some((letter) => letter.to === session)) parts.新收件人来认 += 1;
+      await env.call('threads', { file: FILE, thread: item }, session);
+      const { letters } = await itemOf(env, item);
+      assert.ok(letters.some((letter) => letter.to === session), `② 收下了、也来过，账上没有它\n${why()}`);
+      one.since += 1; // 它在做了，再点是催它
+    } else if (dice < 0.95) {
+      const one = pick(sessions);
+      one.status.archived = !one.status.archived;
+      trail.push(`${one.id} ${one.status.archived ? '归档' : '回来'}`);
+    } else {
+      trail.push('重启');
+      env = await env0.restart();
+    }
+  }
+  trail.push('都好了');
+  for (const id of Object.keys(mode)) mode[id] = 'ok';
+  for (const one of sessions) one.status.archived = false;
+  closedFirst = new Set();
+  for (const one of threads) {
+    if (one.closed) await turn(one, false);
+  }
+  for (const one of threads) {
+    assert.equal((await send(env, one, { to: 's1' })).status, 200, why());
+    arrivals();
+    assert.ok(world.taken.some(({ message }) => message.includes(one.text)), `到最后也没到（${threads.indexOf(one)}）\n${why()}`);
+  }
+}
+
 // 多半时间在等，几颗一起跑。
 test('随机：叫的途中有别的动作', { concurrency: 6 }, async (t) => {
   await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundAmid(one, from + n))));
 });
+test('随机：说不准的时候关掉、改投、几组一起交', { concurrency: 6 }, async (t) => {
+  await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundParts(one, from + n))));
+});
 test('随机：这些种子真的走到了各种情形', () => {
-  if (to - from >= 20) for (const [name, count] of Object.entries({ ...seen, ...amid })) assert.ok(count > 0, `一次都没碰到：${name}`);
+  if (to - from >= 20) for (const [name, count] of Object.entries({ ...seen, ...amid, ...parts })) assert.ok(count > 0, `一次都没碰到：${name}`);
 });

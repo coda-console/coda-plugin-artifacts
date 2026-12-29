@@ -64,11 +64,13 @@ export function deliveryRows({ threads = {}, ask = null }, { sessions = [], now 
   });
 }
 
-/** 左上名字旁的一句：还要人再点一次的（`rows` 是 deliveryRows 的结果）。没有是 null；全是没听到回音的照实说，它们可能已经收到了。 */
+/** 左上名字旁的一句：还要人再点一次的（`rows` 是 deliveryRows 的结果）。没有是 null；没听到回音的可能已经收到了，和没送到的分开数（说法同「全部发给助手」的提示），全是它们时照气泡里的说；`rows` 是要重发的，两样都在里面。 */
 export function unsentLine(rows) {
   const unsent = rows.filter((row) => row.retry);
   if (unsent.length === 0) return null;
-  return { text: unsent.every((row) => row.unheard) ? NO_WORD : `没送到 ${unsent.length} 条`, rows: unsent };
+  const missed = unsent.filter((row) => !row.unheard).length;
+  const quiet = unsent.length - missed;
+  return { text: missed === 0 ? NO_WORD : `没送到 ${missed} 条${quiet > 0 ? `，${quiet} 条没听到回音` : ''}`, rows: unsent };
 }
 
 /** 外壳栏上的一行（看最新的一条，`rows` 是 deliveryRows 的结果）：{ state: ok | fail, text }；没有投递为 null。 */

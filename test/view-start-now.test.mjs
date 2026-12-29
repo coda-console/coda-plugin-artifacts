@@ -9,8 +9,8 @@ import { editorSource } from './support/editor.mjs';
 import { FILE } from './support/env.mjs';
 import { defer, writeText } from './support/items.mjs';
 import { waitFor } from './support/mock-coda.mjs';
-import { draft } from './support/queue.mjs';
-import { archivedSessions, startable } from './support/start.mjs';
+import { draft, post } from './support/queue.mjs';
+import { archivedSessions, rowsOf, startable } from './support/start.mjs';
 import { viaModule } from './support/view-host.mjs';
 
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
@@ -153,6 +153,38 @@ test('全部发给助手：当场叫到了，说交给它了；页面等得比�
   assert.ok(HAND_LIMIT_MS > AGAIN_MS.reduce((sum, ms) => sum + ms, 0) + 3 * 5500);
 });
 
+/** 再写一条回给 s2 的（带记号），等它也可交。 */
+const markedToo = async (desk) => {
+  const { thread } = (await post(desk.env, 'comments/create', { anchor: '', label: 'Whole board', location: {}, text: '回给 s2', session: 's1', mark: { id: 'm1', session: 's2', say: '我在改这儿' } })).body;
+  desk.fresh();
+  await waitFor(() => desk.view.capability.handout.ready().length === 2, '两条都可交');
+  return thread;
+};
+
+test('全部发给助手，分给两个会话、一个没听到回音：说有几条没听到回音，不说没送到；再点一次还是那一封', async (t) => {
+  const answers = { s1: 'ok', s2: 'gone' };
+  const desk = await page(t, { answers: (n, { session }) => answers[session] });
+  const other = await markedToo(desk);
+  await desk.editor.sendAllToAgent();
+  assert.deepEqual(desk.notices, [{ title: '有 1 条没听到回音', description: '它可能已经收到了，可以再点一次，不会多出一条。其余 1 条已发给助手。' }]);
+  answers.s2 = 'ok';
+  desk.fresh();
+  await waitFor(() => desk.view.capability.handout.ready().join() === other.id, '只剩那一条可交');
+  await desk.editor.sendAllToAgent();
+  assert.deepEqual(desk.notices.at(-1), { title: '交给它了' });
+  assert.equal(new Set(desk.env.world.calls.filter((each) => each.session === 's2').map((each) => each.id)).size, 1);
+});
+
+test('全部发给助手，一条都没成而原因不一样：没送到的、没听到回音的分开说', async (t) => {
+  const desk = await page(t, { answers: () => 'gone', sessions: archivedSessions('s1') });
+  await markedToo(desk);
+  await desk.editor.sendAllToAgent();
+  assert.deepEqual(desk.notices, [{ title: '有 1 条没送到，1 条没听到回音', description: '没送到的原因：会话已归档。没听到回音的，它可能已经收到了。都可以再点一次，不会多出一条。' }]);
+  const rows = deliveryRows({ threads: await rowsOf(desk.env) }, {});
+  assert.equal(unsentLine(rows).text, '没送到 1 条，1 条没听到回音', '左上和提示一个说法');
+  assert.equal(unsentLine(rows).rows.length, 2, '再试一次两样都带上');
+});
+
 test('wakesIdle 照实：打开时问一次；问到之前、叫不动、问不出来都是 false；没有线程的请求照旧留话', async (t) => {
   for (const [listing, wakes] of [[undefined, true], [{ workflows: [] }, false], [new Error('查不了'), false]]) {
     const env = await startable(t, { listing });
@@ -175,6 +207,11 @@ test('调整面板那一句也照这一次的结果', () => {
   const asked = (agent) => wishOf([{ id: 't', status: 'open', wants: 'panel', messages: [], agent }], null);
   assert.deepEqual(asked({ status: 'delivered', how: 'start' }), { thread: 't', state: 'sent', started: true });
   assert.deepEqual(asked({ status: 'delivered', how: 'tell' }), { thread: 't', state: 'sent' });
+  // 没交成的照批注底下那一行说；别的页面、换走以前正在交的写正在发。
+  const last = (delivery) => wishOf([{ id: 't', status: 'open', wants: 'panel', messages: [] }], null, delivery);
+  assert.deepEqual(last({}), { thread: 't', state: 'unsent' });
+  assert.deepEqual(last({ t: { ok: false, text: '没听到回音，先记下了' } }), { thread: 't', state: 'unsent', why: '没听到回音，先记下了' });
+  assert.deepEqual(last({ t: { ok: true, handing: true, text: '正在交给它…' } }), { thread: 't', state: 'sending' });
 });
 
 test('等着的时候写「正在交给它…」，不带按钮，只有正在交的那一条这样；有了下场照实写', async (t) => {

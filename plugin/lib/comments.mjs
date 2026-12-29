@@ -59,6 +59,8 @@ const dueOf = (signal) => new Promise((resolve) => {
   else signal.addEventListener('abort', () => resolve(), { once: true });
 });
 const NOT_HANDED = '没听到回音，先记下了';
+/** 叫了、没听到准话：`noEcho` 是记号，它可能已经收到了；一路带到页面，谁都不靠那句话来认。 */
+const noEcho = () => new BufferError('unavailable', NOT_HANDED, { noEcho: true });
 const CLOSED = '这条已经处理完了，要交给助手先重新打开';
 const SETTLE_MS = 3000; // 助手没说编号、只说是哪一条：正在叫的那一次最多等这么久
 const LOOKS = 3; // 附注里那时网页上的样子最多带最近几次
@@ -818,10 +820,13 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
 
   // ---- 当场叫会话（docs/module-api.md 第 10 节「当场开始」）----
 
+  const isOpen = (threads, thread) => threads.find((one) => one.id === thread)?.status === 'open';
+  /** 这封信里的每一条现在都还开着。 */
+  const allOpen = async (id, card) => load(id).then(({ threads }) => card.threads.every(({ thread }) => isOpen(threads, thread)), () => true);
   /**
    * 拿这封信的字和编号去叫 `target`：回答 { result: 'started' | 'refused' | 'unknown', message? }。`doubt`：以前叫过、说不准收没收。
    * 说不准就原样再叫，隔 AGAIN_MS 各一次；有过一次说不准，后来说「没收」的也不当没收：先前那次可能收了。
-   * 到点了就停：叫出去过的是说不准，还没叫的是没收。
+   * 到点了就停：叫出去过的是说不准，还没叫的是没收。信里有一条已经关掉、删掉的也不再叫，停在说不准：再叫一次，可能正好把它带到。
    */
   async function call(target, out, doubt) {
     const { words, call: number } = out.card;
@@ -829,6 +834,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     for (const wait of [0, ...AGAIN_MS]) {
       if (wait > 0) await Promise.race([pause(wait), out.proven, out.due]);
       if (out.got || out.signal.aborted) break;
+      if (doubt && !(await allOpen(out.id, out.card))) break;
       out.called = true;
       said = await Promise.race([host.start(target, words, { id: number, signal: out.signal }), out.proven]);
       if (said.result === 'started' || (said.result === 'refused' && !doubt)) return said;
@@ -847,7 +853,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const again = card.to === target; // 以前叫过
     /** 到点了还没答的，抛。 */
     const soon = (asking) => Promise.race([asking, out.due.then(() => { throw new Error('没有回音'); })]);
-    const late = (error) => (again ? { result: 'unknown', message: error.message, error: new BufferError('unavailable', NOT_HANDED) } : null);
+    const late = (error) => (again ? { result: 'unknown', message: error.message, error: noEcho() } : null);
     if (!again && target !== card.asker && !(await soon(host.wakes(target)).catch(() => false))) return null;
     let missed;
     try {
@@ -872,6 +878,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         const { renamed: _renamed, ...rest } = card;
         out.card = { ...rest, to: target, call: callId(card.letter, target), words, threads, ...(carries ? { renamed: true } : {}) };
         try {
+          // 以前叫过别的会话、说不准收没收：照原样另留一份，那个会话拿着编号来时靠它认；再点叫的是改过的这一封。
+          if (card.to !== undefined) await letters.put(id, { ...card, letter: newId('l'), moved: true });
           await letters.put(id, out.card);
         } catch (error) {
           console.warn(`信没存下，不当场叫（${id} ${card.letter}）：${error.message}`);
@@ -883,7 +891,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       return said.result === 'started' ? { result: 'told', how: 'start' } : said;
     });
     if (sent.result === 'refused') return null;
-    return { words: out.card.words, ...sent, ...(sent.result === 'unknown' ? { error: new BufferError('unavailable', NOT_HANDED) } : {}) };
+    return { words: out.card.words, ...sent, ...(sent.result === 'unknown' ? { error: noEcho() } : {}) };
   }
   /**
    * 把一段文字 tell 给会话 `to`（不给就是 `session`），记下这次投递。`session` 是视图所在的会话，记作发的一方。
@@ -961,7 +969,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
    * 第二段一封一封各走各的，不等别的：送到了就在批注队列里落账（每条各自按那一刻的账记，bookLetter），线程移出待交队列，再记投递记录。
    * 没送到的那一封什么都不落账，它那几条队列原样。送到了而账写不成的也原样：再点认得出是同一封信，只补记、不重送。整批只是把几份结果合起来答，一组都没记上才抛错。
    * 回答：legacy 是线程；queue 是 { letter, items（记上的条目编号，按信里的顺序）, skipped（线程在投递期间被删、信里写的那一轮被撤回）, rev, queue（这几次改动里最后那一次之后的） }，
-   * 不止一封时另带 letters（记上的每封 { letter, to, items }）；有没送到的带 undelivered，送到了但账没写成的带 unrecorded（都是 [{ thread, item, message }]）。
+   * 不止一封时另带 letters（记上的每封 { letter, to, items }）；有没送到的带 undelivered，送到了但账没写成的带 unrecorded（都是 [{ thread, item, message }]；undelivered 里没听到回音的
+   * 那几条另带 noEcho: true）。一组都没记上而原因不是一样的，抛的错上带这两份。
    */
   async function handOut(id, options) {
     const born = (steps += 1); // 要在头一个 await 之前取：认的是点的那一刻，不是读完盘的那一刻
@@ -1053,46 +1062,57 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
   }
   /**
    * 会话 `session` 拿着这一条来了（读、写、回报之前叫一次）。它可能来得比落账还快：正叫着它的那一次先落完账。
-   * 账上还没有这一轮，而它说得出编号，就是收到了（编号只写在那封信里）：不用再等回音，说不准的那封也照收到记上。
-   * 同一个编号有几封没落账的（人中间又说了话），只认最早的那封：后面的收没收到，它说得出编号也说明不了。
+   * 账上这一轮没记过它收信，而有一封给它的信说不准，它又说得出编号，就是收到了（编号只写在信里）：不用再等回音，那封照收到记上。
+   * 「收到了」问的是哪一轮、谁收的：这一轮别的会话收过，不等于它也收过。
+   * 总规矩：只记「不管到的是哪一封都成立」的那几条；说不准的留着能再试。宁可人多点一次、聊天里多一条，不能悄悄丢。
+   * 给它的、同一个编号的可能有几封没落账的（人中间又说了话，或关掉了同一封里的另一条、另写过一封），它说得出编号，只说明收过其中一封。照上面那句：
+   * 这一条自己，记最早的那种说法，后来补的话留着；说法一样的几封，记带着别条最少的。信里别的几条，每一封里都有的才跟着记，不然留着。
    * 不抛错：记不上时，接下来照账上的样子办。不能在批注队列的任务里叫。
    */
   async function cameWith(id, threadId, round, session) {
     if (session == null) return;
     const holds = (card) => card.threads.some((one) => one.thread === threadId && (round === null || one.round === round));
     const flying = () => [...calling.values()].filter((out) => out.id === id && out.called && out.card.to === session && holds(out.card));
-    const known = async () => (await load(id)).rounds?.[threadId]?.some((one) => one.round === round);
+    const known = async () => (await load(id)).rounds?.[threadId]?.some((one) => one.round === round && roundRecipients(one).has(session));
     try {
       if (flying().length === 0 && (round === null || !(await letters.list(id)).size)) return;
       if (round === null || await known()) {
         for (const out of flying()) await Promise.race([out.finished, sleep(SETTLE_MS)]);
         return;
       }
-      const [first] = [...flying().map((out) => out.card), ...(await hanging(id)).filter((card) => card.to === session && holds(card))].sort((a, b) => (a.at < b.at ? -1 : 1));
-      if (!first) return;
+      const mine = [...flying().map((out) => out.card), ...(await hanging(id)).filter((card) => card.to === session && holds(card))].sort((a, b) => (a.at < b.at ? -1 : 1));
+      if (mine.length === 0) return;
+      const saidIn = (card) => card.threads.find((one) => one.thread === threadId).said;
+      const [first] = mine.filter((card) => saidIn(card) === saidIn(mine[0])).sort((a, b) => a.threads.length - b.threads.length);
+      const sure = first.threads.filter((one) => mine.every((card) => card.threads.some(({ thread, round: at }) => thread === one.thread && at === one.round)));
       const out = calling.get(first.letter);
-      if (out) {
+      if (out && sure.length < first.threads.length) await Promise.race([out.finished, sleep(SETTLE_MS)]); // 别的几条说不准：不替它作证，等它自己的下场
+      else if (out) {
         out.prove();
         await out.finished;
         if (await known()) return;
       }
       const loose = await hanging(id);
-      const card = loose.find((one) => one.letter === first.letter);
-      if (!card) return;
+      const whole = loose.find((one) => one.letter === first.letter);
+      if (!whole) return;
+      const card = { ...whole, threads: sure };
       await bookSent(id, await readMeta(state, id), { letter: card.letter, card, reads: [] }, { to: session, how: 'start' });
-      // 后面还有一封没有下场的、人又改了话的那几条不写这一行：送达状态看最近一行，会把「说不准」盖掉。
-      const { threads } = await load(id);
+      // 后面还有一封（没有下场的，或已经交成了的）、人又改了话的那几条不写这一行：送达状态看最近一行，会把后面那次的盖掉。
+      const { threads, rounds = {} } = await load(id);
       const later = [...loose, ...[...calling.values()].filter((one) => one.id === id).map((one) => one.card)].filter((one) => one.at > card.at);
       const lines = card.threads.filter((one) => saidPrint(threads.find(({ id: each }) => each === one.thread)) === one.said).map((one) => one.thread)
-        .filter((one) => !later.some((next) => next.threads.some(({ thread }) => thread === one)));
+        .filter((one) => !later.some((next) => next.threads.some(({ thread }) => thread === one)) && !rounds[one]?.some(({ letters: sent }) => sent.some(({ at }) => at > card.at)));
       await logLines(id, { id: newId('d'), by: { actor: 'person', session: card.from }, to: session, kind: 'comment', thread: lines[0], chars: card.words.length, how: 'start', result: 'told' }, lines);
     } catch (error) {
       console.warn(`会话拿着编号来了，没给它补记上（${id} ${threadId}#${round}）：${error.message}`);
     }
   }
   /**
-   * 改完账以后清掉用不着的信：每一条都没了、那一轮有了下场。说不准的那种，要撤回了、或后来又交成了别的一封才清：
-   * 那一轮报完的可能是同一个编号的前一封，关掉的可能又重新打开，它收没收到都还不知道，再点要拿它原样去叫。
+   * 改完账以后清掉用不着的信：每一条都没了、那一轮有了下场。说不准的那种，要撤回了、或后来又给同一个会话交成了别的一封才清：
+   * 那一轮报完的可能是同一个编号的前一封，关掉的可能又重新打开，它收没收到都还不知道，再点要拿它原样去叫。后来交成的是给别的会话的也留着：
+   * 这一封的那个会话拿着编号来时，靠它认。
+   * 所以没落账的一封留到这几样里的一样：批注删了、那一轮撤回了、同一个会话后来又收到过别的一封，或它自己拿着编号来了（落上账，报完就清）。
+   * 改交时另留的那份（`moved`）也一样。同一个会话、同样的话再点还是原来那封，不会越点越多。
    */
   async function tidy(id, { threads, rounds = {} }) {
     for (const card of [...(await letters.list(id)).values()]) {
@@ -1103,7 +1123,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         const list = rounds[thread] ?? [];
         const end = list.find((candidate) => candidate.round === round)?.end;
         if (!one || (end && (booked || end.state === STATES.withdrawn))) return true;
-        return !booked && list.some((candidate) => candidate.letters.some((letter) => letter.at > card.at));
+        return !booked && list.some((candidate) => candidate.letters.some((letter) => letter.to === card.to && letter.at > card.at));
       });
       if (over) await letters.drop(id, card.letter);
     }
@@ -1247,6 +1267,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     /**
      * 当场叫的：这一组里哪几条已经有信了。正在叫的，话没变的几条等它的结果；叫过、说不准收没收的，原样再叫，不另写一封；收了、助手还没动、人也没再说话的，不再叫。
      * 不看是谁按的、从哪一页按的：两台设备一起点，聊天里也只该多一条。回答 { takes, left（还没有信的几条） }。
+     * 原样再叫，信里别的几条也跟着走：它们和点的这条是聊天里的同一句，人按过，拆开另发反而可能让助手收到两遍，所以没点到的也带上。
+     * 但每一条都要还开着：有一条关了，这封就不拿来叫，点的另写一封。信留着：关了的可能又打开，它收没收到也仍旧说不准。
      */
     const claimed = (part) => {
       const takes = [];
@@ -1254,7 +1276,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const ours = (card) => card.asker === part.asker && [undefined, part.asker, to].includes(card.to);
       const same = ({ thread, said: then }) => then === saidPrint(now.threads.find((one) => one.id === thread));
       const claim = (card, out, first) => {
-        takes.push({ part: only(part, card.threads.map((one) => one.thread)), out, first });
+        // 另写过一封的那几条，已经归了那封。
+        takes.push({ part: only(part, card.threads.map((one) => one.thread).filter((one) => left.includes(one))), out, first });
         left = left.filter((one) => !card.threads.some(({ thread }) => thread === one));
       };
       for (const out of calling.values()) {
@@ -1262,12 +1285,12 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         if (mine.length > 0) claim({ ...out.card, threads: mine }, out, false); // 话变了的那几条不等它，另发一封
       }
       for (const card of [...kept.values()].reverse()) {
-        if (calling.has(card.letter) || !ours(card) || !card.threads.some((one) => left.includes(one.thread))) continue;
+        if (card.moved || calling.has(card.letter) || !ours(card) || !card.threads.some((one) => left.includes(one.thread))) continue;
         const roundOf = ({ thread, round }) => now.rounds?.[thread]?.find((one) => one.round === round);
         if (!isBooked(card, now.rounds)) {
-          if (!card.threads.every((one) => same(one) && roundOf(one)?.end?.state !== STATES.withdrawn)) continue;
+          if (!card.threads.every((one) => isOpen(now.threads, one.thread) && same(one) && roundOf(one)?.end?.state !== STATES.withdrawn)) continue;
           const whole = { asker: part.asker, ids: planOf(card).map((one) => one.thread), before: card.threads.map((one) => structuredClone(find(now.threads, one.thread))), plan: planOf(card) };
-          claim(card, post(whole, card, `again ${card.letter}`, only(part, whole.ids)), true);
+          claim(card, post(whole, card, `again ${card.letter}`, only(part, whole.ids.filter((one) => left.includes(one)))), true);
           continue;
         }
         // 记在哪一轮照账：送到时助手已经动了手的，落在了下一轮。
@@ -1338,9 +1361,15 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const booked = sends.flatMap((one) => one.booked ?? []);
     const missed = sends.filter((one) => one.missed);
     const unrecorded = sends.filter((one) => one.unrecorded);
-    if (booked.length === 0) throw unrecorded[0]?.unrecorded ?? missed[0].missed;
+    const failedLines = (list, why) => list.flatMap((one) => one.out.plan.filter(({ thread }) => !others(one.part)(thread)).map(({ thread, round }) => ({ thread, item: itemId(thread, round), message: one[why].message, ...(one[why].noEcho ? { noEcho: true } : {}) })));
+    const failures = { ...(missed.length ? { undelivered: failedLines(missed, 'missed') } : {}), ...(unrecorded.length ? { unrecorded: failedLines(unrecorded, 'unrecorded') } : {}) };
+    if (booked.length === 0) {
+      const error = unrecorded[0]?.unrecorded ?? missed[0].missed;
+      // 几组都没成、又不是一回事的：一句话说不全，每条各是哪一样跟着错一起给。
+      const kinds = new Set([...missed.map((one) => one.missed.noEcho === true), ...unrecorded.map(() => 'unrecorded')]);
+      throw kinds.size > 1 ? new BufferError(error.code ?? 'internal', error.message, failures) : error;
+    }
     if (legacy) return booked[0];
-    const failedLines = (list, why) => list.flatMap((one) => one.out.plan.filter(({ thread }) => !others(one.part)(thread)).map(({ thread, round }) => ({ thread, item: itemId(thread, round), message: one[why].message })));
     const { rev, queue } = booked.reduce((latest, one) => (one.rev > latest.rev ? one : latest));
     return {
       letter: booked[0].letter,
@@ -1349,8 +1378,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       rev,
       queue,
       ...(going.length > 1 ? { letters: booked.map(({ letter, to: whom, items }) => ({ letter, to: whom, items })) } : {}),
-      ...(missed.length ? { undelivered: failedLines(missed, 'missed') } : {}),
-      ...(unrecorded.length ? { unrecorded: failedLines(unrecorded, 'unrecorded') } : {}),
+      ...failures,
     };
   }
   const liveQueueOf = (threads, queue) => queue.filter((entry) => threads.some((one) => one.id === entry.thread && one.status === 'open'));
@@ -1417,11 +1445,13 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     /**
      * 助手读到的这一条，人的那一句上带着插件的附注（plugin-note.mjs）：只给收信的会话，只有当场叫的那种才有（留的话，信里已经写全了）。
      * 已经撤回的，附注只说不用做；有结果了的，说没做过的照做。附注存在那封信上，读不出就没有。
+     * 撤回了的，账上不再记谁后来才认出收到：没记着它收信、它却说得出这个编号的，也说一声不用做。
      */
     async withNote(id, value, round, session) {
       const stored = (await load(id)).rounds?.[value.id];
       const one = round === null ? currentRound(stored) : stored?.find((candidate) => candidate.round === round);
       const last = one?.letters.findLast((letter) => letter.to === session);
+      if (!last && round !== null && one?.end?.state === STATES.withdrawn) return withNote(value, endedNote(itemId(value.id, round), true), one.end.at);
       if (last?.how !== 'start') return value;
       const item = itemId(value.id, one.round);
       if (one.end) return withNote(value, endedNote(item, one.end.state === STATES.withdrawn), last.at);
@@ -1704,6 +1734,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       }
       // 叫了、还没有下场模块就停了的：没有那一行，照存着的信说「说不准」。
       if (messageId === undefined) for (const card of await hanging(id)) {
+        if (card.moved) continue; // 改交了，看改过的那封
         for (const { thread: one } of card.threads) {
           if (latest.threads[one] && latest.threads[one].at >= card.at) continue;
           latest.threads[one] = { at: card.at, file: id, id: `d-${card.letter.slice(2)}`, by: { actor: 'person', session: card.from }, to: card.to, kind: 'comment', thread: one, chars: card.words.length, result: 'unknown', message: '没有回音' };

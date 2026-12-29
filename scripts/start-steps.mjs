@@ -8,6 +8,7 @@
 //   ask(file)          助手在第 0 处问一句、给两个现成答法，回答 point 工具的回答
 //   write(file, item)  助手带着条目编号改第 1 处
 //   reopen(file, id)   人把关掉的这一条重新打开
+//   comment(file, body) 照这个写一条，不发（回给别的会话的，画面上没有现成的写法）；OTHER 是另一个会话
 //   ev、click(选择器, 字)、shot、until、sleep、artifact(操作, 入参)、queue(文件, 动作, 入参)、starts（start-rig.mjs）、SESSION
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -43,7 +44,7 @@ const WATCH = `(() => {
 })()`;
 const WATCHED = `(() => { const now = window.__startWatch; return { lines: [...now.nodes.values()], toasts: [...now.toasts] }; })()`;
 
-export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-archived'];
+export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-parts', 'start-archived'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -193,6 +194,38 @@ export function startSteps(a) {
       const same = new Set(world.calls.slice(-4).map(({ id: call, message }) => `${call} ${message}`));
       equal([counts(), same.size], [{ calls: 4, taken: 1, told: 0 }, 1], '再试一次应该还是那一份');
     }),
+    step('start-parts', '「全部发给助手」分给两个会话：一个归档、一个没有回音，提示和左上都各数各的；只剩没有回音的写「有 1 条没听到回音」，不写没送到；再点一次还是那一份', async (file, counts) => {
+      world.answers = (n, { session }) => (session === a.OTHER ? 'lost' : 'ok');
+      const { thread: mine } = await a.comment(file, { text: '这条给自己的会话' });
+      const { thread: other } = await a.comment(file, { text: '这条回给另一个会话', mark: { id: 'm-parts', session: a.OTHER, say: '我在改这儿' } });
+      const button = '[data-comments-send-all]';
+      const label = () => a.ev(`${DEEP}('${button}')[0]?.innerText ?? ''`);
+      await a.click('.ca-chrome .cc-tr [data-id="comments"]');
+      await until('按钮上写着两条', async () => (await label()).includes('（2）'));
+      starts.archived.add(a.SESSION);
+      await a.click(button);
+      const mixed = await until('弹了提示', () => a.ev(TOAST));
+      must(mixed.startsWith('有 1 条没送到，1 条没听到回音') && mixed.includes('没送到的原因：会话已归档。没听到回音的，它可能已经收到了。'), '两样都有时弹的那句不对', mixed);
+      await topLeft('没送到 1 条，1 条没听到回音');
+      equal(counts(), { calls: 3, taken: 1, told: 0 }, '归档的不叫，没回音的叫三次');
+      await a.shot('两样都有');
+      starts.archived.clear();
+      await a.click(button);
+      const toast = await until('换了一条提示', async () => { const now = await a.ev(TOAST); return now.includes('有 1 条没听到回音') && now; });
+      must(toast.includes('它可能已经收到了，可以再点一次，不会多出一条。') && toast.includes('其余 1 条已发给'), '弹的那句不对', toast);
+      equal(counts(), { calls: 7, taken: 2, told: 0 }, '一个会话叫一次，没回音的叫三次，不留话');
+      await topLeft('没听到回音，先记下了');
+      await a.shot('有一条没听到回音');
+      world.answers = () => 'ok';
+      await until('按钮上只剩一条', async () => (await label()).includes('（1）'));
+      await a.click(button);
+      await topLeft('');
+      const same = new Set(world.calls.filter(({ session }) => session === a.OTHER).slice(-7).map(({ id, message }) => `${id} ${message}`));
+      equal([counts(), same.size], [{ calls: 8, taken: 2, told: 0 }, 1], '再点一次应该还是那一份');
+      must([mine, other].every(Boolean) && mine.id !== other.id, '两条没写成', [mine, other]);
+      if (await a.ev(`${DEEP}('[data-comments-panel]').length > 0`)) await a.closeList();
+      return `${mixed}；${toast}`.replaceAll('\n', ' ⏎ ');
+    }),
     step('start-archived', '会话归档了：不叫，也不留话，写「这个会话归档了，换一个」', async (file, counts) => {
       starts.archived.add(a.SESSION);
       const id = await say(file, 1, '归档以后说的');
@@ -252,6 +285,8 @@ export async function startBoardChecks(h) {
     write: (file, item) => h.tool('write', { file, item, writes: [{ op: 'update', path: 'elements/n1', patch: { text: '不该写进去的' } }] }),
     queue: (_file, action, body) => h.files(`files/${fileId}/queue/${action}`, body),
     reopen: (_file, id) => h.files(`files/${fileId}/comments/resolve`, { thread: id, resolved: false, session: h.SESSION }),
+    comment: (_file, body) => h.files(`files/${fileId}/comments/create`, { anchor: '', label: 'Whole board', location: {}, session: h.SESSION, ...body }),
+    OTHER: h.OTHER, closeList: () => ui.comments(),
   };
   for (const [id, title, run] of startSteps(a)) await h.step(id, title, run);
   // 后面的步骤接着用示例白板。

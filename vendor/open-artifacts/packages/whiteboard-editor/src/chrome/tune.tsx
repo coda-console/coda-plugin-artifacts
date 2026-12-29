@@ -123,7 +123,7 @@ export function connectTune(chrome: Chrome): () => void {
       const stops = [
         useProposals.subscribe(changed),
         useComments.subscribe((state, before) => {
-          if (state.threads !== before.threads || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) changed();
+          if (state.threads !== before.threads || state.delivery !== before.delivery || state.available !== before.available || state.recipients?.chosen !== before.recipients?.chosen) changed();
         }),
         useSelection.subscribe((state, before) => {
           if (state.ids !== before.ids) changed();
@@ -142,6 +142,7 @@ export function connectTune(chrome: Chrome): () => void {
     },
     proposal: proposalOf,
     threads: () => useComments.getState().threads,
+    delivery: () => useComments.getState().delivery,
     canEdit: () => maybeSession()?.canEdit ?? false,
     canComment: () => boardComments.canComment(),
     version: () => useProposals.getState().version,

@@ -826,10 +826,11 @@ export interface CommentsHandout {
    *
    * Coda Artifacts: a thread that answers a session's mark goes back to that session, so one call can be several
    * messages. `sessions`: how many sessions got one, when more than one. `undelivered`: threads that did not reach
-   * theirs while others did; they can be sent again. `unrecorded`: how many reached theirs but could not be written
-   * down as handed over; sending again writes them down without sending the message twice.
+   * theirs while others did; they can be sent again. Of those, `noEcho` marks the ones that were tried and got no
+   * word back (the agent may well have them; no `reason`): go by it, not by a message. `unrecorded`: how many reached
+   * theirs but could not be written down as handed over; sending again writes them down without sending twice.
    */
-  send(): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[]; undelivered?: { thread: string; reason: string }[]; unrecorded?: number; sessions?: number }>;
+  send(): Promise<{ threads: CommentThread[]; sent: number; handed: CommentHandedItem[]; undelivered?: { thread: string; reason?: string; noEcho?: boolean }[]; unrecorded?: number; sessions?: number }>;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1536,7 +1537,7 @@ export interface ProposalsCapability {
   /**
    * Asks the agent to make the panel of proposal `id` again from how the artifact stands now: says so on its thread and
    * sends the thread to the agent. Resolves `true` once it is delivered (calls meanwhile are the same request),
-   * `false` when it could not be.
+   * `false` when it could not be. Rejects with `noEcho: true` on the error when no word came back: it may well be there.
    */
   askRedo(id: string): Promise<boolean>;
   /**
