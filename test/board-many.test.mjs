@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { waitFor } from './support/mock-coda.mjs';
 import { random } from './support/random.mjs';
-import { anchorOn, boardComments, boardPlaces, connectMany, installKeyboard, manyIds, pickingBar, placeOn, selectPress, startMany, toolsPage, TOO_MANY, useBoard, useCamera, useComments, useInteraction, useLookingBack, useMany, useSelection, useTool, wholeIds } from './support/tools-page.mjs';
+import { anchorOn, boardComments, boardGestureCanceller, boardPlaces, connectMany, installKeyboard, manyIds, pickingBar, placeOn, selectPress, startMany, startSayKeys, toolsPage, TOO_MANY, useBoard, useCamera, useComments, useInteraction, useLookingBack, useMany, useSelection, useTool, wholeIds } from './support/tools-page.mjs';
 
 const card = (x, y, more = {}) => ({ type: 'shape', kind: 'rounded', x, y, w: 100, h: 60, color: 'blue', text: '', ...more });
 /** 一行四张卡片；下面一块区域，里面一张；一条直线、一条连着两张的箭头；锁着的一张。 */
@@ -56,9 +56,17 @@ async function many(t, elements = START, options = {}) {
     gesture?.move?.(sample('pointermove', to, more));
     gesture?.up?.(sample('pointerup', to, more));
   };
+  /** 按住拖到这儿、还没松手，和画布一样：谁叫一声取消，松手就送不到了。 */
+  const hold = (from, to, more) => {
+    let active = selectPress(sample('pointerdown', from, more));
+    active.move(sample('pointermove', to, more));
+    boardGestureCanceller.current = () => { const gone = active; active = null; gone?.cancel?.(); };
+    return () => { const left = active; active = null; left?.up?.(sample('pointerup', to, more)); };
+  };
+  t.after(() => { boardGestureCanceller.current = null; });
   const bar = () => pickingBar(picks, useComments.getState().adding);
   return {
-    ...w, world, picks, drag, sample,
+    ...w, world, picks, drag, hold, sample,
     tap: (at, more) => selectPress(sample('pointerdown', at, more))?.up?.(sample('pointerup', at, more)),
     ids: () => [...useSelection.getState().ids],
     column: () => [...manyIds()],
@@ -373,11 +381,116 @@ test('看得见、点得中的每一样都收：线、连着的箭头、贴着�
   assert.deepEqual(w.toasts(), []);
 });
 
+/** 从卡片进来的：给说着 a 的那句话加。 */
+const fromCard = (w) => {
+  w.picks.pick([placeOn('a')]);
+  w.picks.say();
+  w.type('先写半句');
+  startMany();
+  assert.deepEqual([w.picks.fromCard(), w.ids(), w.open()], [true, [], ['a', '先写半句']]);
+};
+/** 从底边进来的：给选着的 a 加。 */
+const fromBar = (w) => {
+  w.tap(A);
+  startMany();
+  assert.deepEqual([w.picks.fromCard(), w.ids()], [false, ['a']]);
+};
+/** 只有一行四张；`FRAME` 框到 b、c。 */
+const ROW = Object.fromEntries(['a', 'b', 'c', 'd'].map((id) => [id, START[id]]));
+const FRAME = [[122, -15], [400, 80]];
+
+test('框着还没松手，加减停了（Esc、换工具、看旧版本、开了别的批注）：那个框作废，松手后两列都不变', async (t) => {
+  const outs = {
+    Esc: (w) => assert.equal(w.picks.escape(), true),
+    拿起别的工具: () => useTool.getState().pick({ tool: 'hand' }),
+    看旧版本: () => useLookingBack.setState({ on: true }),
+    开了别的批注: () => useComments.getState().setActive('t1'),
+  };
+  for (const [out, leave] of Object.entries(outs)) {
+    await t.test(`${out}，从卡片进来的`, async (t) => {
+      const w = await many(t, ROW);
+      fromCard(w);
+      const release = w.hold(...FRAME);
+      assert.deepEqual(useMany.getState().framed, ['b', 'c']);
+      leave(w);
+      assert.deepEqual([useMany.getState().on, useMany.getState().framed, useSelection.getState().marquee], [false, [], null]);
+      release();
+      assert.deepEqual([w.ids(), useComments.getState().drafts.map((one) => [wholeIds(one.anchor), one.text])], [[], [[['a'], '先写半句']]]);
+    });
+    await t.test(`${out}，从底边进来的`, async (t) => {
+      const w = await many(t, ROW);
+      fromBar(w);
+      const release = w.hold(...FRAME);
+      assert.deepEqual(w.ids(), ['a', 'b', 'c'], '当场就亮');
+      leave(w);
+      release();
+      assert.deepEqual([useMany.getState().on, w.ids(), useSelection.getState().marquee, w.open()], [false, ['a'], null, null]);
+    });
+  }
+});
+
+test('框着的几样里有一样松手前被别人删了：那句话里看得见的几样和存下的是同一份', async (t) => {
+  const w = await many(t, ROW);
+  fromCard(w);
+  const release = w.hold(...FRAME);
+  await w.agent({ op: 'delete', id: 'b' });
+  await w.arrived();
+  release();
+  const { open } = useComments.getState();
+  assert.deepEqual([open.places.flatMap((one) => wholeIds(one.anchor)), wholeIds(open.anchor)], [['a', 'c'], ['a', 'c']]);
+  assert.deepEqual(w.bar(), '已选 2 处 [完成]');
+  // 从底边进来的：没了的不留在选中里，接着拖、作废都不再带出来。
+  w.press('完成');
+  useComments.getState().setDraft(null);
+  w.tap(A);
+  w.tap(C, { shiftKey: true });
+  startMany();
+  const stopped = w.hold([400, -15], [480, 80]);
+  await w.agent({ op: 'delete', id: 'c' });
+  await w.arrived();
+  assert.deepEqual(w.ids(), ['a', 'd']);
+  boardGestureCanceller.current();
+  stopped();
+  assert.deepEqual(w.ids(), ['a']);
+});
+
+test('多选里按 ⌘K 就是按底下那颗「说一句」「完成」：从卡片进来回到卡片，从底边进来说选着的几样，一样没选什么也不做', async (t) => {
+  const w = await many(t, ROW);
+  t.after(startSayKeys());
+  const command = () => {
+    const key = Object.assign(new Event('keydown', { cancelable: true }), { key: 'k', metaKey: true, ctrlKey: false, altKey: false, shiftKey: false });
+    globalThis.window.dispatchEvent(key);
+    return key.defaultPrevented;
+  };
+  const now = () => [useComments.getState().adding, useComments.getState().listOpen, w.open()];
+  fromCard(w);
+  const { id } = useComments.getState().open;
+  w.tap(B);
+  assert.equal(command(), true);
+  assert.deepEqual([...now(), useComments.getState().open.id === id], [false, false, ['a+b', '先写半句'], true]);
+  useComments.getState().setDraft(null);
+  startMany();
+  assert.equal(command(), true);
+  assert.deepEqual(now(), [true, false, null], '那颗是灰的');
+  w.tap(C);
+  w.tap(D);
+  command();
+  assert.deepEqual([...now(), w.ids()], [false, false, ['c+d', ''], ['c', 'd']]);
+  // 正拖着框的时候按：框作废，说的是框以前选着的。
+  useComments.getState().setDraft(null);
+  startMany();
+  const release = w.hold([-15, -15], [80, 80]);
+  command();
+  release();
+  assert.deepEqual([w.open(), w.ids()], [['c+d', ''], ['c', 'd']]);
+});
+
 test('随机对照：人看到的那一列和写的字，等于最后存下、交出去的', async (t) => {
   const count = {};
+  const first = Number(process.env.MANY_SEED ?? 1);
   const rounds = Number(process.env.MANY_ROUNDS ?? 600);
   const w = await many(t);
-  for (let seed = 1; seed <= rounds; seed += 1) {
+  for (let seed = first; seed < first + rounds; seed += 1) {
     const r = random(seed);
     // 每轮从头来：画面上几样都在，没选、没写着的。
     useComments.setState({ adding: false, open: null, drafts: [] });
@@ -394,6 +507,8 @@ test('随机对照：人看到的那一列和写的字，等于最后存下、�
     // 存的、交的是还在的那几样；一样也不在了，留着打头的。
     const saved = (ids) => { const left = ids.filter((id) => there().includes(id)); return (left.length > 0 ? left : ids.slice(0, 1)).sort(); };
     const column = () => (mine.adding && mine.open ? mine.open.ids : mine.hand);
+    /** 加上新的几样：列里原来那样已经没了（全没了留着打头的），这时让开。 */
+    const joined = (own, more) => (more.length > 0 ? [...own.filter((id) => there().includes(id)), ...more] : own);
     const setColumn = (ids) => { if (mine.adding && mine.open) mine.open.ids = ids; else mine.hand = ids; };
     const spots = { a: A, b: B, c: C, d: D, in: [90, 310] };
     let serial = 0;
@@ -405,7 +520,7 @@ test('随机对照：人看到的那一列和写的字，等于最后存下、�
         if (!id) return false;
         const own = column();
         if (mine.adding) {
-          if (own.includes(id)) { if (!(mine.open && own.length === 1)) setColumn(own.filter((one) => one !== id)); } else setColumn([...own, id]);
+          if (own.includes(id)) { if (!(mine.open && own.length === 1)) setColumn(own.filter((one) => one !== id)); } else setColumn(joined(own, [id]));
         } else mine.hand = [id];
         w.tap(spots[id]);
       },
@@ -422,7 +537,7 @@ test('随机对照：人看到的那一列和写的字，等于最后存下、�
         if (['tie', 'a', 'b'].every((id) => there().includes(id)) && from <= 1) hit.push('tie');
         const shiftKey = !mine.adding && r.int(2) === 0;
         const keep = mine.adding ? column() : shiftKey ? mine.hand : [];
-        const next = [...keep, ...hit.filter((id) => !keep.includes(id))];
+        const next = joined(keep, hit.filter((id) => !keep.includes(id)));
         w.drag([from * 140 - 15, 90], [to * 140 + 115, -30], { shiftKey });
         setColumn(next);
       },

@@ -4,6 +4,7 @@ import { toast } from '@openartifactsai/ui';
 import { LEAST_WORDS } from '@openartifactsai/editor-kit';
 import { expandSelectionToGroups, type ElementId } from '@openartifactsai/whiteboard-core';
 import { boardElements } from '../services/actions.ts';
+import { cancelBoardGesture } from '../canvas/surface.ts';
 import { announce } from '../services/announce.ts';
 import { useBoard } from '../state/board.ts';
 import { lookingBack, useLookingBack } from '../state/looking-back.ts';
@@ -55,6 +56,8 @@ export function connectMany(): () => void {
     const ids = open?.places.flatMap((one) => wholeIds(one.anchor) ?? []) ?? [];
     const next = ids.length === 0 ? null : said && String(said) === String(ids) ? said : ids;
     if (on === adding && next === said) return;
+    // 正拖着的框是给那一列加的：不再加减了，它当场作废，松手什么也不做。Esc 先归 `hostPicking`，画布自己听不到。
+    if (on && !adding) cancelBoardGesture();
     useMany.setState({ on: adding, said: next, ...(on === adding ? {} : { framed: [], focus: null }) });
     if (on || !adding) return;
     const { edit, setCropping, pickLayer, clear } = useSelection.getState();

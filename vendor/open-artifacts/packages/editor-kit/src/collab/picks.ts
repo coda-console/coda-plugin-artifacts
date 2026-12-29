@@ -89,10 +89,15 @@ export function createPicks<A>(many: ManyPlaces<A>, desk: PicksDesk<A>): Picks<A
     desk.notify({ title });
     return 'full';
   };
-  /** 接在 `had` 后面的整一片。选着的几处归格式自己存的，多少由它管，到说一句时再看。 */
-  const put = (draft: Draft<A> | null, had: readonly Place<A>[], anchors: readonly A[]): Picked => {
+  const isGone = (anchor: A): boolean => many.gone?.(anchor) ?? false;
+  /**
+   * 接在 `held` 后面的整一片。选着的几处归格式自己存的，多少由它管，到说一句时再看。
+   * 已经没了的一处也不进列（框着的时候别人删了），列里原来的也一样：存的那份里本来就没有它们，留着就成了两份。
+   */
+  const put = (draft: Draft<A> | null, held: readonly Place<A>[], anchors: readonly A[]): Picked => {
+    const had = held.filter((one) => !isGone(one.anchor));
     const fresh: A[] = [];
-    for (const one of anchors) if (![...anchorsOf(had), ...fresh].some((other) => same(other, one))) fresh.push(one);
+    for (const one of anchors) if (!isGone(one) && ![...anchorsOf(had), ...fresh].some((other) => same(other, one))) fresh.push(one);
     if (fresh.length === 0) return 'same';
     if (fresh.some((one, n) => !many.takes(one, [...anchorsOf(had), ...fresh.slice(0, n)]))) return 'refused';
     if (had.length + fresh.length > many.most && (draft || !many.hand)) return tooMany(fresh.length, had.length);
@@ -138,7 +143,7 @@ export function createPicks<A>(many: ManyPlaces<A>, desk: PicksDesk<A>): Picks<A
       const held = holder(id);
       if (!held) return 'same';
       const others = anchorsOf(held.places.filter((one) => one.id !== id));
-      if (held.places.some((one) => same(one.anchor, anchor))) return 'same';
+      if (isGone(anchor) || held.places.some((one) => same(one.anchor, anchor))) return 'same';
       if (!many.takes(anchor, others)) return 'refused';
       return write(held.draft, held.places.map((one) => (one.id === id ? { id, anchor } : one))) ? 'added' : 'refused';
     },
@@ -191,20 +196,19 @@ export function createPicks<A>(many: ManyPlaces<A>, desk: PicksDesk<A>): Picks<A
       return true;
     },
     check() {
-      const { gone } = many;
-      if (!gone) return;
+      if (!many.gone) return;
       let here = 0;
       let away = 0;
       if (!many.hand) {
         const places = hand.read();
-        const left = places.filter((one) => !gone.call(many, one.anchor));
+        const left = places.filter((one) => !isGone(one.anchor));
         here += places.length - left.length;
         if (left.length < places.length) hand.write(left);
       }
       const { open, drafts } = store.getState();
       for (const draft of [...(open ? [open] : []), ...drafts.filter((one) => one.id !== open?.id)]) {
         if (draft.places.length < 2) continue;
-        const there = draft.places.filter((one) => !gone.call(many, one.anchor));
+        const there = draft.places.filter((one) => !isGone(one.anchor));
         // 全没了也留着头一处：那句话还在，那一行写着没了。
         const left = there.length > 0 ? there : draft.places.slice(0, 1);
         if (left.length === draft.places.length || !rewrite(draft, left, false)) continue;

@@ -7,6 +7,7 @@ import { random } from './support/random.mjs';
 
 const load = editorSource({ 'runtime/src/index': 'export const useCapability = async () => null;' });
 const { createComments } = await load('editor-kit/src/collab/comments');
+const { placeOf, sparePoints } = await load('editor-kit/src/collab/places');
 const { pickingBar } = await load('editor-kit/src/collab/picks');
 const { hostPicking } = await load('editor-kit/src/collab/picking');
 const { hearShift } = await load('editor-kit/src/chrome/shift');
@@ -63,9 +64,9 @@ async function page(t, format, { world = moduleSide(), kept = null } = {}) {
   };
 }
 
-/** 一处一个锚：段落。`外>内` 是换大一圈以前以后；`@3` 是现在挪到了第几行。 */
+/** 一处一个锚：段落。`外>内` 是换大一圈以前以后；`@3` 是现在挪到了第几行；`into`：文件一改，这一处并到了哪一处。 */
 function paragraphs() {
-  const world = { gone: new Set(), at: new Map(), selected: null, went: [] };
+  const world = { gone: new Set(), at: new Map(), into: new Map(), selected: null, went: [] };
   const base = (anchor) => anchor.split('@')[0];
   const adapter = {
     parse: (anchor) => anchor, serialize: (anchor) => anchor, label: (anchor) => `「${base(anchor)}」`, wholeArtifact: () => '',
@@ -74,7 +75,7 @@ function paragraphs() {
       most: 3, other: false,
       more: (places) => places.every((one) => one !== ''),
       takes: (place) => place !== '' && !place.startsWith('字:'),
-      now: (place) => (world.at.has(base(place)) ? `${base(place)}@${world.at.get(base(place))}` : place),
+      now: (place) => world.into.get(place) ?? (world.at.has(base(place)) ? `${base(place)}@${world.at.get(base(place))}` : place),
       gone: (place) => world.gone.has(base(place)),
       acts: (places) => [{ id: 'bigger', label: '大一圈', disabled: places.length === 0, run: () => { const last = world.page.picks.places().at(-1); world.page.picks.swap(last.id, `外${last.anchor}`); } }],
       settle: () => { if (world.selected) world.page.picks.add([world.selected]); world.selected = null; },
@@ -170,6 +171,70 @@ test('底下那一条：没有别的能做的是「取消」「说一句」，�
   assert.deepEqual(two.open(), ['#a+#b', '']);
   two.picks.begin();
   assert.equal(two.bar(), '已选 2 处 [完成]');
+});
+
+test('认同一句话要一处对一处：两处并到了一处的那份，不会被另外两处接着写；先后不同还是同一句', async (t) => {
+  const one = await paper(t);
+  one.picks.pick(['甲', '乙']);
+  one.picks.say();
+  one.type('旧的');
+  const { id } = one.state().open;
+  one.paper.into.set('乙', '甲');
+  // 列一动，几处就照现在的位置重写。
+  one.picks.begin();
+  one.picks.toggle('丙');
+  one.picks.toggle('丙');
+  one.picks.done();
+  assert.deepEqual(one.open(), ['甲+甲', '旧的']);
+  one.state().setDraft(null);
+  one.paper.into.clear();
+  one.picks.pick(['甲', '丁']);
+  one.picks.say();
+  assert.deepEqual([one.open(), one.state().open.id === id], [['甲+丁', ''], false]);
+  one.type('新的');
+  one.state().setDraft(null);
+  one.picks.pick(['丁', '甲']);
+  one.picks.say();
+  assert.equal(one.open()[1], '新的', '先后不同也认得出');
+  assert.deepEqual(one.drafts().map(([, text]) => text).sort(), ['新的', '旧的']);
+});
+
+test('加的时候已经没了的不算：不占数、不留在列里；原来那处没了再加，列和存的也是同一份', async (t) => {
+  const one = await paper(t);
+  const said = () => [one.open()[0], [one.state().open.draft ?? one.state().open.anchor, ...(one.state().open.others ?? [])].join('+')];
+  one.paper.gone.add('乙').add('戊');
+  assert.equal(one.picks.pick(['乙']), 'same');
+  assert.deepEqual(one.state().chosen, []);
+  assert.equal(one.picks.pick(['乙', '甲']), 'added');
+  assert.equal(one.picks.say(), true);
+  one.type('写着');
+  one.picks.begin();
+  assert.equal(one.picks.add(['乙', '戊']), 'same');
+  assert.deepEqual(said(), ['甲', '甲']);
+  assert.equal(one.picks.add(['乙', '丙', '戊', '丁']), 'added', '没了的不占那三处');
+  assert.deepEqual([...said(), one.said], ['甲+丙+丁', '甲+丙+丁', []]);
+  assert.equal(one.picks.swap(one.state().open.places[1].id, '乙'), 'same');
+  assert.deepEqual(said(), ['甲+丙+丁', '甲+丙+丁']);
+  // 说着的全没了：留着头一处，再加的顶上来。
+  for (const name of ['甲', '丙', '丁']) one.paper.gone.add(name);
+  one.picks.check();
+  assert.equal(one.open()[0], '甲');
+  one.paper.gone.delete('乙');
+  assert.equal(one.picks.toggle('乙'), 'added');
+  assert.deepEqual([...said(), one.open()[1]], ['乙', '乙', '写着']);
+});
+
+test('说着几处的小点：标记站着的那处不叠一颗，没了的不画，别的各一颗；标记站在哪一处照位置认，不照先后；只说一处的没有', () => {
+  const at = { 甲: { x: 100, y: 0 }, 乙: { x: 240, y: 0 }, 丙: { x: 380, y: 0 }, 没了: null };
+  const dots = (names, pin) => {
+    const places = names.map(placeOf);
+    return sparePoints(places, pin, (name) => at[name]).map(({ id, at: { x } }) => `${places.find((one) => one.id === id).anchor}${x}`).join();
+  };
+  assert.equal(dots(['甲', '乙', '丙'], { x: 100, y: 0 }), '乙240,丙380');
+  assert.equal(dots(['没了', '乙', '丙'], { x: 240, y: 0 }), '丙380', '头一处没了，标记在下一处上');
+  assert.equal(dots(['丙', '甲', '乙'], { x: 100, y: 0 }), '丙380,乙240', '列里的先后和存着的不一样');
+  assert.equal(dots(['甲', '没了'], { x: 100, y: 0 }), '');
+  assert.equal(dots(['甲'], { x: 60, y: 20 }), '', '标记挪开了一点，也只有它自己');
 });
 
 test('点「说一句」「完成」以前，眼前还没加上的先加上', async (t) => {
@@ -558,7 +623,9 @@ test('头两次才说的：记在 localStorage 里，那里还在就接着数，
 /** 随机走，另记一份人看到的（几处、字）：每一步比开着的、搁着的，交成的就是人最后看到的。 */
 test('随机：写几份、加减换、有的没了、断了再交、重开，存下的就是人最后看到的，字一个不丢', async (t) => {
   const NAMES = ['甲', '乙', '丙', '丁', '戊'];
-  for (let seed = 1; seed <= 300; seed += 1) {
+  const first = Number(process.env.MANY_SEED ?? 1);
+  const rounds = Number(process.env.MANY_ROUNDS ?? 300);
+  for (let seed = first; seed < first + rounds; seed += 1) {
     const { next, pick } = random(seed);
     let one = await paper(t);
     const people = []; // { id, places, text }

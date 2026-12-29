@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
 const IPHONE = process.argv.includes('--ios');
-export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-inert', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-away', 'picks-handed', 'picks-sizes'];
+export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-inert', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-away', 'picks-handed', 'picks-sizes'];
 
 const BOARD = 'picks.board.json';
 const NEXT = 'picks-next.board.json';
@@ -288,7 +288,15 @@ export async function picksChecks(h) {
     await press('pick-say');
     await until('一样一行', async () => (await rows()).length > 0);
     await type('都看看');
-    return 'Tab、回车、⌘A 都对';
+    // ⌘K 就是底下那颗：从卡片进来回到卡片，不另开一张说整块白板。
+    await h.mouseClick(await h.deepCenter('[data-place-add]'));
+    await picked(ITEMS.length, '完成');
+    await sleep(450);
+    await tap(await box('c0'));
+    await picked(ITEMS.length - 1, '完成');
+    await h.key('k', 'KeyK', 75, MOD);
+    await until('⌘K 回到卡片，少一行，字和光标还在', async () => { const now = await words(); return now?.[0] === '都看看' && now[2] && (await rows()).length === ITEMS.length - 1 && (await seen()).bar === null; });
+    return 'Tab、回车、⌘A、⌘K 都对';
   });
 
   await step('picks-escape', 'Esc 一下只退一层：层、再指一处、卡片、多选、选中', async () => {
@@ -311,8 +319,24 @@ export async function picksChecks(h) {
     await ui.escape();
     await until('回到卡片，字还在', async () => (await words())?.[0] === '写一半' && (await rows()).length === 3 && (await seen()).bar === null);
     must((await words())[2], '光标没回到框里');
+    // 按住拖着框的时候按 Esc：回到卡片，框作废，松手后那句话和选中都没动。
+    await h.mouseClick(await h.deepCenter('[data-place-add]'));
+    await picked(3, '完成');
+    await sleep(450);
+    await drag(...await across('c3', 'c4'), { during: async () => {
+      await until('框着', async () => (await seen()).band === 1);
+      await ui.escape();
+      await until('框没了，回到卡片', async () => { const now = await seen(); return now.band === 0 && now.bar === null; });
+    } });
+    await sleep(300);
+    same([(await seen()).lines, await ui.popIds(), (await rows()).length, (await words())?.[0]], [0, null, 3, '写一半'], '松手后选着的、说着的都没动');
     await ui.escape();
     await until('卡片收了', async () => (await words()) === null);
+    // iPhone 上手指划过，四角就藏着：点一下空处叫回来。
+    if (IOS) {
+      await tap(await outside());
+      await until('四角回来了', () => ev(`!document.querySelector('.cc-away')`));
+    }
     // 写了一半的留着：点选几样进多选，再退。
     await start();
     await tap(await box('c4'));
@@ -662,6 +686,48 @@ export async function picksChecks(h) {
     same(await ev('window.__goneHeard.n'), 2, '没选着、没在说时删了一样，不用说');
     await ev('window.__goneHeard.stop()');
     return `少一行、字还在，记下的那条写着没了；说着的时候删两次说了两声，记下以后再删不说`;
+  });
+
+  /** 一条批注说着头一样和 c3、c5，回答它的标记怎么找。 */
+  const three = async (first) => {
+    const { id } = await h.comments.create(fileId, { anchor: `#wb-${first} > wg:${first},c3,c5:nth-of-type(1)`, label: '三样', location: { ids: [first, 'c3', 'c5'] }, text: '这三样一起看', session: h.SESSION });
+    return `[data-comment-pin="${id}"]`;
+  };
+  /** 等小点恰好落在这几样的右上角。 */
+  const spares = async (wanted, what) => {
+    const now = async () => {
+      const at = await ev(`${DEEP}('[data-comment-spare]').map((n) => { const r = n.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })`);
+      const corners = await Promise.all((await h.shownIds()).map(async (id) => ({ id, ...(await box(id)) })));
+      return at.map(([x, y]) => corners.find((one) => Math.hypot(one.r - x, one.t - y) < 12)?.id ?? '别处').sort().join();
+    };
+    await until(what, async () => (await now()) === wanted, 4000).catch(async (error) => { throw new Error(`${error.message}（要 ${wanted}）：${await now()}`); });
+  };
+  await step('picks-spare-gone', '说着三样，头一样没了：标记挪到下一样上，那儿不再叠一颗小点', async () => {
+    const pin = await three('c0');
+    await until('标记在', () => h.deepHas(pin));
+    await spares('c3,c5', '别的两样各一颗');
+    await h.buffer.write(fileId, [{ op: 'delete', path: 'elements/c0' }], { actor: 'agent', session: h.SESSION });
+    await until('头一样没了', async () => !(await h.shownIds()).includes('c0'));
+    await spares('c5', '标记挪到 c3 上，那儿没有小点');
+    must(await h.deepHas(pin), '标记没了');
+    await shot(`${IOS ? 'iPhone' : 'Mac-860'}-头一样没了`);
+    return '标记在 c3，小点只剩 c5 一颗';
+  });
+  await step('picks-spare-away', '说着三样，头一样在屏外：眼前的两样小点照样在，点得开', async () => {
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/far', data: { ...origin.c0, x: -4000 } }], { actor: 'agent', session: h.SESSION });
+    const pin = await three('far');
+    await until('标记收在页边', () => h.deepHas('[data-comment-edge-pile]'));
+    must(!(await h.deepHas(pin)), '标记还在画面上');
+    await spares('c3,c5', '眼前的两样各一颗');
+    await shot(`${IOS ? 'iPhone' : 'Mac-860'}-头一样在屏外`);
+    const spot = await box('c5');
+    await tap({ x: spot.r, y: spot.t });
+    await until('点小点开得了卡，说着三样', async () => (await h.deepHas('[data-comment-card]')) && (await rows()).length === 3);
+    await settled();
+    const card = await ev(`(() => { const r = ${DEEP}('[data-comment-card]')[0].getBoundingClientRect(); return [r.left, r.top, innerWidth - r.right, innerHeight - r.bottom].map(Math.round); })()`);
+    await shot(`${IOS ? 'iPhone' : 'Mac-860'}-头一样在屏外-点开`);
+    must(card.every((gap) => gap >= -1), '卡片没有整张在画面里（左、上、右、下各离边多远）', card);
+    return `c3、c5 都在，点开的卡离四边 ${card.join('、')}`;
   });
 
   await step('picks-away', '多选到一半、几处选着、再指一处到一半，换走再回来：不在多选里、没有东西选着，写了一半的话还说着那几处；助手中途来指，不打断', async () => {

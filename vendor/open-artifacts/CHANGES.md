@@ -2088,3 +2088,19 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。多选开着时标记、小点、页边的「更多批注」都让开，点得到底下的东西，退出来回到原处。 |
 | `packages/editor-kit/src/collab/CommentViews.tsx`、`services/keyboard.ts`、`collab/CommentPins.tsx` | 焦点停在批注标记上时，Esc 和按在画布上一样一层一层退，光标回画布：标记层里没人要的那一下经可选的 `onEscapeLeft` 交给白板。原来收了卡片就到头，选着的放不掉。 |
 | `chrome/{act,bottom,facts,icons,read,tools,mount}.ts`、`chrome/talk.tsx` | 「多选」那一颗；框着的时候选中条收着；按着 ⇧ 时选中条让开；多选时底下换成那一条，不能批注的白板上没有「说一句」。 |
+
+## 2026-12-30：几处一起说，手上是哪一列只由 `picks` 说了算
+
+画布的手势、快捷键不再自己判断「现在加减的是哪一列」。加减停了，拖到一半的框当场作废；多选里按 ⌘K 就是按底下那一颗；已经没了的加不进去。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/collab/comments.ts` | 认「说的是同一句」一处对一处：两处跟着文件并到了同一处的那份草稿，不会再被另外两处接着写。先后不同还是同一句。 |
+| `editor-kit/src/collab/picks.ts` | 加一片、换一处时，已经没了的不算，也不占数；列里原来那处没了（几处全没了时留着的头一处），加上新的就让开。看得见的几行和存下的一直是同一份。 |
+| `editor-kit/src/collab/picking.ts`、`react.ts` | 按底下那几颗的那一段拿出来叫 `pressPick`，快捷键也走它。 |
+| `editor-kit/src/collab/places.ts`、`CommentViews.tsx` | `sparePoints`：别的几处各画一颗小点，标记站着的那一处不画，照位置认、不照先后。标记自己收到边上去了，还在眼前的几处照样有小点。 |
+| `whiteboard-editor/src/collab/many.ts` | 不再加减的那一下，把画布上正拖着的框取消掉。原来按着拖时按 Esc、换工具、看旧版本，松手那一下会记到另一列上。 |
+| `whiteboard-editor/src/collab/say.ts` | 多选里按 ⌘K 等于「说一句」「完成」，一样没选时什么也不做。原来写到一半再指一处时按它，会另开一张说整块白板的卡片。 |
+| `whiteboard-editor/src/tools/select.ts` | 框作废、选中退回去时，拖着的时候被别人删了的不带回来。 |
