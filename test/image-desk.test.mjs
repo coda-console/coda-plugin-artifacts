@@ -15,13 +15,13 @@ import { clockOf, deskRound } from './support/desk-world.mjs';
 import { another } from './support/image-world.mjs';
 
 test('随便什么先后：答的是问的，一次一件，每个人都等到一个说法', async () => {
-  const sum = { asks: 0, good: 0, starts: 0, held: 0 };
+  const sum = { asks: 0, good: 0, starts: 0, held: 0, twice: 0 };
   for (let seed = 1; seed <= 300; seed++) {
     const round = await deskRound(seed, deskFor);
     for (const key of Object.keys(sum)) sum[key] += round[key];
   }
-  await deskRound(986789, deskFor); // 到点正在停、没人要了，这时来要一样的：另开一件，前面那件超没超不算它的
-  assert.ok(sum.good > sum.asks / 4 && sum.starts > 3000 && sum.held > 300, JSON.stringify(sum)); // 真做了不少，不是都没做成
+  await deskRound(986789, deskFor, { repeats: false }); // 到点正在停、没人要了，这时来要一样的：另开一件，前面那件超没超不算它的
+  assert.ok(sum.good > sum.asks / 4 && sum.starts > 3000 && sum.held > 300 && sum.twice > 100, JSON.stringify(sum)); // 真做了不少，不是都没做成
 });
 
 /** 一步一步摆先后用的：进程听到什么记下来，叫它答才答。`sips(参数, 停)` 是系统那个程序怎么完的。 */
@@ -98,6 +98,42 @@ test('同一格里新的一份现成就有：排着的旧的被顶掉，不再�
     assert.deepEqual(await Promise.all(jobs), ['unavailable', '好了', 'unavailable']);
     assert.deepEqual(heard.map((it) => it.text.t), ['现成的', '手上', '旧的']);
     await desk.close();
+  };
+  await run(deskFor);
+});
+
+test('同一格里来了一模一样的：旧的也被顶掉，新的接它的位置；两块的先填好了、新的那一块有现成，排着的旧的不再做', async () => {
+  const run = async (make) => {
+    const said = (job) => job.then(() => '好了', ({ code }) => code);
+    const { desk, heard, text } = byHand(make), busy = text('手上');
+    await flush();
+    const jobs = [text('字', { slot: 's' }), text('别的')].map(said);
+    await flush();
+    jobs.push(said(text('字', { slot: 's' })));
+    await flush();
+    for (let i = 0; i < 3; i++) {
+      await heard[i]?.answer();
+      await flush();
+    }
+    await busy;
+    assert.deepEqual(await Promise.all(jobs), ['unavailable', '好了', '好了']);
+    assert.deepEqual(heard.map((it) => it.text.t), ['手上', '字', '别的']);
+    await desk.close();
+
+    const one = byHand(make, undefined, { canvas: { kind: 'png' } }), first = one.tile({ tiles: [[0, 0], [1, 0]] });
+    await flush();
+    const other = one.tile({ tiles: [[5, 5]] }), old = said(one.tile({ slot: 's' }));
+    await flush();
+    const blocks = [{ w: 1, h: 1 }, { w: 1, h: 1 }];
+    await one.heard[0].answer({ tiles: blocks }); // 两块都填好了，进程转去做别的；排着的旧的那一块
+    await first;
+    await flush();
+    const quick = said(one.tile({ slot: 's' }));
+    assert.deepEqual([await quick, await old], ['好了', 'unavailable']);
+    await one.heard[1].answer();
+    await other;
+    assert.equal(one.heard.length, 2);
+    await one.desk.close();
   };
   await run(deskFor);
 });
@@ -409,7 +445,8 @@ const BROKEN = {
   '回话不看是不是手上这件': [['said?.id === it.call.id', 'said?.id !== undefined']],
   '旧的没退就起新的': [['while (proc?.leaving) await proc.gone;', 'if (proc?.leaving) proc = null;']],
   '刚派就走了的，当它弄死过一次': [['if (got.missed && ++missed <= 3) continue;', "if (got.missed) throw new BufferError('unavailable', SAY.died);"]],
-  '换了新的，旧的还排着': [['if (old !== job) leave(old, one, replaced());', '']],
+  '换了新的，旧的还排着': [['leave(old, one, replaced());', '']],
+  '一模一样的旧的不请走': [['leave(old, one, replaced());', 'if (old.key !== spec.key) leave(old, one, replaced());']],
   '后来的先做': [['Math.min(...waiters.map((one) => one.turn))', '-Math.min(...waiters.map((one) => one.turn))']],
   '卡片的不排最后': [['waiters.every((one) => one.last) ? 1 : 0', '0']],
   '还有人等就喊停': [['if (job.waiters.length > 0) return one.reject(error);', 'if (job.waiters.length > 0) { one.reject(error); if (job === now) job.stop?.(); return; }']],

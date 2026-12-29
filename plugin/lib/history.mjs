@@ -108,7 +108,17 @@ export const DISK = 'disk';
 export const CARRIED = 'carried';
 
 const ACTORS = new Set(['person', 'agent', 'external']);
-const isSpan = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger);
+// 写回标记说缺着的版本：一个数是一版（早几版一个一个数着记），[从, 到] 是一段。归成按先后、不挨着也不叠着的几段；别的东西丢掉。
+function spansOf(lacking) {
+  const spans = lacking.map((one) => (Array.isArray(one) ? one : [one, one])).filter((one) => one.length === 2 && one.every(isCount) && one[0] <= one[1]).sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [from, to] of spans) {
+    const last = merged.at(-1);
+    if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);
+    else merged.push([from, to]);
+  }
+  return merged;
+}
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof BlobRef);
 const isDocument = (value) => value === null || isRecord(value);
 const isName = (value) => typeof value === 'string' && value !== '';
@@ -165,7 +175,7 @@ async function readBatches(state, id, withRaw) {
     if (entry.type === WRITTEN && typeof entry.hash === 'string' && Number.isInteger(entry.v)) {
       written = { hash: entry.hash, v: entry.v };
       said.push([entry.hash, entry.v]);
-      if (Array.isArray(entry.lacking)) vouched.push({ v: entry.v, lacking: entry.lacking.filter(isSpan) });
+      if (Array.isArray(entry.lacking)) vouched.push({ v: entry.v, lacking: spansOf(entry.lacking) });
       disk = [];
       // 标记只结清它那一版和之前的批：补记的标记（buffer.mjs 的 record）排得再靠后，也不说明比它新的批写进去了。
       for (const [id, batch] of unsettled) if (batch.lines.get(0).v <= entry.v) unsettled.delete(id);

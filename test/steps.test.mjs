@@ -1,18 +1,19 @@
 // 撤销和重做（plugin/lib/steps.mjs、缓冲层的 act，docs/module-api.md 第 24 节）：只退自己的，别人后来改的一样不动。
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { appendFile, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
-import { gapsOf, groupVersions } from '../plugin/lib/history.mjs';
+import { gapsOf, groupVersions, readHistory } from '../plugin/lib/history.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { layer, pictures } from './support/derived-env.mjs';
 import { photo } from './support/derived-format.mjs';
 import { failAppend } from './support/faults.mjs';
-import { readOps, request, setup } from './support/mock-coda.mjs';
+import { readOps, request, setup, tempDir } from './support/mock-coda.mjs';
 
 const A = { stack: 's-a', origin: 'p-a' };
 const B = { stack: 's-b', origin: 'p-b' };
@@ -423,6 +424,26 @@ test('记录里有一版的号大得没边：缺着哪几版说得清，不一�
   assert.deepEqual(gapsOf(of([1, 4, 5], [{ v: 5, lacking: [[2, 3]] }]), 5), []);
   assert.deepEqual(gapsOf(of([1, 5], [{ v: 5, lacking: [[2, 3]] }]), 5), [[2, 4]]);
   assert.deepEqual(gapsOf(of([1, 4, 5], [{ v: 5, lacking: [[2, 3]] }]), 4), [[2, 3]]);
+});
+
+test('写回标记说缺着哪几版：一个一个数的、几段的、混着的、乱着的，读出来是同一种', async () => {
+  const state = await tempDir(), at = '2026-12-29T00:00:00.000Z';
+  const line = (v) => ({ at, actor: 'external', session: null, op: 'set', path: 'canvas', id: null, before: null, after: { w: 1, h: 1 }, v, b: `b${v}`, i: 0, n: 1 });
+  const read = async (id, lacking, versions = [1, 4]) => {
+    await mkdir(join(state, 'files', id), { recursive: true });
+    await writeFile(join(state, 'files', id, 'ops.jsonl'), `${[...versions.map(line), { type: 'written', at, hash: 'h', v: versions.at(-1), lacking }].map((one) => JSON.stringify(one)).join('\n')}\n`);
+    const history = await readHistory(state, id, { isPersisted: () => true });
+    return [gapsOf(history, versions.at(-1)), history.vouched[0].lacking];
+  };
+  const wrote = [
+    [[2, 3], [[2, 3]]], [[[2, 3]], [[2, 3]]], [[3, 2], [[2, 3]]], [[3, [2, 2]], [[2, 3]]], [[[2, 3], 2, [3, 3]], [[2, 3]]],
+    [[null, 'x', 2.5, [3, 2], [2], [1, 2, 3], {}, 3, 2], [[2, 3]]], // 不像话的丢掉
+  ];
+  for (const [i, [lacking, spans]] of wrote.entries()) assert.deepEqual(await read(`a${i}`, lacking), [[], spans], JSON.stringify(lacking));
+  assert.deepEqual(await read('b', [9, [2, 4], 6, 5, 3], [1, 7, 8, 10]), [[], [[2, 6], [9, 9]]]);
+  // 没说到的照算缺。
+  assert.deepEqual(await read('c', [2]), [[[2, 3]], [[2, 2]]]);
+  assert.deepEqual(await read('d', [2, 4], [1, 5]), [[[2, 4]], [[2, 2], [4, 4]]]);
 });
 
 test('没退成的那一行说到的版本号，也不再给别的版用', async (t) => {

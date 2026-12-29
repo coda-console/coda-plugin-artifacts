@@ -281,6 +281,32 @@ test('记录中间缺过一版：外面换上新图就又能改，之后收的�
   assert.deepEqual(Object.keys(await env.documents()).sort(), ['canvas', 'layers/base', 'layers/c']);
 });
 
+test('缺着的几版是早几版一个一个数着记的：换版以后照样打得开、改得了、恢复得了', async (t) => {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.write([layer('b', 'blue')]);
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await damage(env, 2);
+  await damage(env, 3);
+  env.start();
+  await env.open();
+  const next = photo('新的');
+  await env.put(next); // 第 4 版：换上时缺着第 2、3 版
+  await env.check();
+  await env.buffer.close();
+  const text = await readFile(env.log, 'utf8');
+  assert.ok(text.includes('"lacking":[[2,3]]'));
+  await writeFile(env.log, text.replace('"lacking":[[2,3]]', '"lacking":[2,3]'));
+  env.start();
+  await env.open();
+  assert.equal(await env.problem(), null);
+  await env.write([layer('c', 'green')]);
+  await env.buffer.restore(env.id, { version: 4, actor: 'person' });
+  assert.deepEqual(await env.documents(), await env.at(4));
+  assert.equal((await env.documents())['layers/base'].key, sha256(next));
+});
+
 test('外面换上的那一版之后，更早的又坏了一行：照样算缺，不拿拼错的图层去改', async (t) => {
   const env = await begin(t);
   await env.write([layer('a', 'red')]);
@@ -403,6 +429,70 @@ test('最后一版自己的几行坏了，换回来的又和缺着的样子一�
   await again(env);
   assert.equal(await env.problem(), null);
   assert.deepEqual([(await env.buffer.snapshot(env.id)).version, await env.documents()], [5, await env.at(1)]);
+});
+
+// 记录坏成说到过一个大得没边的版本号。关着的时候外面又换上一张新图，再打开。
+async function huge(t, spoil) {
+  const env = await begin(t);
+  await env.write([layer('a', 'red')]);
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  await appendFile(env.log, `${JSON.stringify(spoil)}\n`);
+  const next = photo('新的');
+  await env.put(next);
+  const before = await readFile(env.log);
+  env.start();
+  await env.open();
+  return { env, next, before };
+}
+const TOP = 2 ** 52;
+for (const [what, spoil] of [
+  ['写回标记，到头了', { type: 'written', at: 'x', hash: 'h', v: Number.MAX_SAFE_INTEGER }],
+  ['写回标记，超过读得回来的', { type: 'written', at: 'x', hash: 'h', v: 1e300 }],
+  ['写回标记，刚到一半', { type: 'written', at: 'x', hash: 'h', v: TOP }],
+  ['打算写', { type: 'writing', at: 'x', hash: 'h', v: TOP }],
+  ['没产生版本的提交', { type: 'operation', at: 'x', actor: 'agent', session: 's1', operation: 'o', version: TOP }],
+  ['内容没变的写入', { b: 'b', i: 0, n: 1, actor: 'agent', session: 's1', at: 'x', path: 'layers/a', writeId: 'w', unversioned: TOP, named: ['layers/a'] }],
+  ['没退成的撤销', { type: 'undo_passed', at: 'x', stack: 's', of: null, writeId: 'w', version: TOP }],
+  ['一版自己', { at: 'x', actor: 'person', session: null, op: 'set', path: 'layers/a', id: 'a', before: null, after: layer('a', 'blue').data, v: TOP, b: 'huge', i: 0, n: 1 }],
+]) {
+  test(`记录说到过的版本号大得没边（${what}）：只看不改，说得出为什么，记录一个字节不多；重开、再换图还是一样`, async (t) => {
+    const { env, next, before } = await huge(t, spoil);
+    const looks = async (bytes) => {
+      const { problem } = await env.check();
+      assert.equal(problem?.code, 'read_only');
+      assert.match(problem.message, /版本号/);
+      assert.equal((await env.documents())['layers/base'].key, sha256(bytes));
+      await assert.rejects(env.write([layer('b', 'blue')]), { code: 'read_only' });
+      await assert.rejects(env.buffer.restore(env.id, { version: 1, actor: 'person' }), { code: 'read_only' });
+      await env.buffer.flush(env.id);
+      assert.deepEqual([await env.disk(), await readFile(env.log)], [bytes, before]);
+    };
+    await looks(next);
+    const other = photo('又一张');
+    await env.put(other);
+    await looks(other);
+    await again(env);
+    await looks(other);
+    await env.buffer.close();
+    assert.deepEqual(await readFile(env.log), before);
+  });
+}
+
+test('记录说到过的版本号还没到一半：照常能改，关了再开版本都在；自己再记就过了一半的，重开以后只看不改，图和版本都不少', async (t) => {
+  for (const v of [TOP - 1, TOP - 9]) {
+    const { env } = await huge(t, { type: 'written', at: 'x', hash: 'h', v });
+    assert.equal(await env.problem(), null);
+    assert.equal((await env.write([layer('b', 'blue')])).version, v + 2);
+    await env.buffer.flush(env.id);
+    const had = await env.documents(), list = [[1, 'external'], [2, 'person'], [v + 1, 'external'], [v + 2, 'person']];
+    assert.deepEqual((await env.disk()).toString(), paint(had).toString());
+    const before = await readFile(env.log);
+    await again(env);
+    assert.deepEqual([await versions(env), await env.at(v + 2)], [list, had]);
+    if (v + 2 < TOP) assert.deepEqual([await env.problem(), await env.documents()], [null, had]);
+    else assert.deepEqual([await env.problem(), await readFile(env.log), (await env.documents())['layers/base'].key], ['read_only', before, sha256(await env.disk())]);
+  }
 });
 
 // 回执、写回标记只增不减：同一份成品反复收到内容没变的提交，几年下来能攒到这么多。

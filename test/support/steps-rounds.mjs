@@ -445,7 +445,7 @@ export function pictureWorld(env, { runtimeFor, photo }) {
 export function imageWorld(env, { createBuffer, runtimeFor, readHistory: read, stateAt, outside }) {
   let serial = 0;
   const now = async () => new Map((await env.buffer.snapshot(env.id)).documents.map(({ path, data }) => [path, data]));
-  const placed = { over: 0, aside: 0, tiedByUndo: 0 }; // 放到哪一层的紧上面几次；其中有几层让开的；一次撤销、重做以后有两层先后一样的
+  const placed = { over: 0, aside: 0, whole: 0, topped: 0, tiedByUndo: 0 }; // 放到哪一层的紧上面几次；其中有几层让开的、整摞重新编号的；助手新加的没给先后、别的层让开的；一次撤销、重做以后有两层先后一样的
   const sent = new Set(); // 重交的不再核对
   const ordsOf = (documents) => [...documents.values()].filter((data) => data.kind && data.kind !== 'photo' && data.place).map(({ place }) => place.ord);
   const ties = (documents) => ordsOf(documents).length - new Set(ordsOf(documents)).size;
@@ -459,7 +459,9 @@ export function imageWorld(env, { createBuffer, runtimeFor, readHistory: read, s
     assert.deepEqual(layersOf(after).map(({ id }) => id), left, `${JSON.stringify(action)}：没放到指定的地方`);
     if (action.after === undefined) return;
     placed.over += 1;
-    if ([...before].some(([path, data]) => path !== `layers/${action.layer}` && !equal(data, after.get(path)))) placed.aside += 1;
+    const moved = left.filter((id) => id !== action.layer && !equal(before.get(`layers/${id}`), after.get(`layers/${id}`)));
+    if (moved.length > 0) placed.aside += 1;
+    if (moved.some((id) => left.indexOf(id) < left.indexOf(action.layer))) placed.whole += 1;
   };
   return {
     placed,
@@ -475,7 +477,16 @@ export function imageWorld(env, { createBuffer, runtimeFor, readHistory: read, s
     steps: (stack) => env.buffer.steps(env.id, stack),
     log: () => read(env.state, env.id, env.format),
     at: async (v) => stateAt(env.state, env.id, v, await read(env.state, env.id, env.format)),
-    agent: (writes) => env.buffer.write(env.id, writes, { actor: 'agent', session: 's1', waitForLanding: false }),
+    async agent(writes) {
+      const before = await now(), receipt = await env.buffer.write(env.id, writes, { actor: 'agent', session: 's1', waitForLanding: false }), after = await now();
+      // 新加的没给先后：照写的先后在最上面。没写到的层顶多挪了先后。
+      const loose = writes.filter(({ op, path, data }) => op === 'set' && !before.has(path) && !data.place).map(({ path }) => path.slice(7)), order = layersOf(after).map(({ id }) => id);
+      assert.deepEqual(order.slice(order.length - loose.length), loose, '没给先后的不在最上面');
+      const moved = [...before].filter(([path, data]) => !writes.some((one) => one.path === path) && !equal(data, after.get(path)));
+      for (const [path, data] of moved) assert.deepEqual({ ...after.get(path), place: data.place }, data, `${path} 没写到却变了`);
+      if (moved.length > 0) placed.topped += 1;
+      return receipt;
+    },
     async adopt({ stack }, writes) {
       const { version, log } = await env.buffer.snapshot(env.id);
       const operation = `op-${serial += 1}`;
@@ -503,8 +514,8 @@ export function imageMoves(pictures) {
   const POINTS = [[[1, 1], [9, 1], [9, 9]], [[2, 2], [20, 2], [20, 30]]];
   const OF = [[6, 4], [3, 9]];
   const layerIds = (documents) => [...documents.keys()].filter((path) => path.startsWith('layers/') && path !== 'layers/photo').map((path) => path.slice(7));
-  /** 放到哪一层上面：有先后一样的，多半挑它俩里下面的那一层。 */
-  const tiedOf = (documents) => layersOf(documents).filter(({ kind, place }, i, all) => kind !== 'photo' && all[i + 1]?.place.ord === place.ord);
+  /** 放到哪一层上面：有先后一样的，多半挑它俩里下面的那一层；先后写到头的也是。 */
+  const tiedOf = (documents) => layersOf(documents).filter(({ kind, place }, i, all) => kind !== 'photo' && (all[i + 1]?.place.ord === place.ord || place.ord.length === 400));
   const onto = ({ next, pick }, documents) => {
     const tied = tiedOf(documents);
     return pick(tied.length > 0 && next() < 0.7 ? tied : layersOf(documents)).id;
@@ -565,11 +576,14 @@ export function imageMoves(pictures) {
       for (const id of IDS.filter(() => next() < 0.35)) {
         const now = documents.get(`layers/${id}`);
         const path = `layers/${id}`;
-        const others = layerIds(documents).filter((one) => one !== id), alike = () => ({ in: null, ord: documents.get(`layers/${pick(others)}`).place.ord }); // 先后写成和别的层一样
-        if (!now) writes.push({ op: 'set', path, data: { ...fresh(dice, false, documents), ...(others.length > 0 && next() < 0.4 ? { place: alike() } : {}) } });
+        const others = layerIds(documents).filter((one) => one !== id), alike = () => { // 先后写成和别的层一样、只差最后一位、顶到头、小得前面全是 0
+          const { ord } = documents.get(`layers/${pick(others)}`).place;
+          return pick([ord, ord, ord, `${ord.padEnd(399, '0').slice(0, 399)}${1 + dice.int(9)}`, '9'.repeat(400), '9'.repeat(400), `${'0'.repeat(399)}1`]);
+        };
+        if (!now) writes.push({ op: 'set', path, data: { ...fresh(dice, false, documents), ...(others.length > 0 && next() < 0.4 ? { place: { in: null, ord: alike() } } : {}) } });
         else if (next() < 0.25) writes.push({ op: 'delete', path });
         else if (next() < 0.1) writes.push({ op: 'update', path, patch: { locked: now.locked ? null : true } });
-        else if (others.length > 0 && next() < 0.3) writes.push({ op: 'update', path, patch: { place: alike() } });
+        else if (others.length > 0 && next() < 0.3) writes.push({ op: 'update', path, patch: { place: { ord: alike() } } });
         else writes.push({ op: 'update', path, patch: patchOf(change(dice, now)) });
       }
       return writes;

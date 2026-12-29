@@ -61,6 +61,9 @@ function lastSaid({ head, prints, idle, notes, passed }) {
   return last;
 }
 
+// 说到过的版本号到了这儿，就是记录坏了：读得回来的最大整数是它的两倍，再往上发号总有一版读不回来。载入时挡住就够了，一次加一走不完剩下的一半。
+const TOO_FAR = 2 ** 52;
+
 /**
  * `matter`：大块内容（matter.mjs）。`identityOf`、`sameFile`、`statKey`、`documentHash`：buffer.mjs 的。几个时长和 `clock` 测试可以换。`isLoaded(编号)`：这份文件现在开着没有。
  */
@@ -141,6 +144,8 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       }
       const unknown = newerProblem(history);
       if (unknown) return this.lookOnly({ hash, documents: flat }, unknown);
+      const head = lastSaid(history);
+      if (head >= TOO_FAR) return this.lookOnly({ hash, documents: flat }, this.unreadable('版本记录坏了，里面有一个版本号大得没边'));
       const held = lastHeld(history, hash, identityOf(await stat(this.absolute, { bigint: true }).catch(() => null)), sameFile);
       if (owedOnly && (held.hash !== hash || await this.statNow() !== this.seenKey)) return false;
       if (!this.ready) {
@@ -150,7 +155,6 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.adopt(history);
       this.edited = history.versions.some(({ actor }) => actor !== 'external');
       this.lastMark = history.written;
-      const head = lastSaid(history);
       this.synced = held.v > 0 ? held : null;
       if (held.hash !== hash) {
         // 没开着的时候外面换过（头一次打开也是）：先回到最后那一版，再照外面换了办。那一版读不出来的，拿记录里的样子算差别。

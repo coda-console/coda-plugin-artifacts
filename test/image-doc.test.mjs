@@ -109,17 +109,17 @@ test('上限和范围：说得清是哪一项', () => {
 });
 
 test('先后：随便往哪儿插，总落在中间，写法总收得下', () => {
-  assert.deepEqual([between(null, null), between('1', null), between('49', '5'), between('5', '6'), between(null, '1')], ['5', '5', '495', '55', '05']);
-  assert.ok(between('5', '5') > '5'); // 撞了的放在紧上面，不会停不下来
+  assert.deepEqual([between(null, null), between('1', null), between('49', '5'), between('5', '6'), between(null, '1')], [['5'], ['5'], ['495'], ['55'], ['05']]);
+  assert.deepEqual([between(null, null, 4), between('5', '52', 2), between('5', '5'), between('6', '5'), between(NINES, null), between(TINY, `${'0'.repeat(399)}2`)], [['2', '4', '6', '8'], ['506', '513'], null, null, null, null]);
   const r = random(7), ords = ['1'];
   for (let i = 0; i < 3000; i++) {
-    const k = 1 + r.int(ords.length), ord = between(ords[k - 1], ords[k]);
+    const k = 1 + r.int(ords.length), [ord] = between(ords[k - 1], ords[k] ?? null);
     assert.ok(ords[k - 1] < ord && (ords[k] === undefined || ord < ords[k]), `${ords[k - 1]} < ${ord} < ${ords[k]}`);
     assert.match(ord, /^\d{0,399}[1-9]$/);
     ords.splice(k, 0, ord);
   }
   let top = '1';
-  for (let i = 0; i < 1000; i++) top = between(top, null);
+  for (let i = 0; i < 1000; i++) [top] = between(top, null);
   assert.ok(top.length < 400);
 });
 
@@ -144,30 +144,61 @@ test('放到哪一层的紧上面：多半只动它自己；上面几层和那�
   assert.deepEqual([placesOver(stack({ a: '5' }), 'a', '没有'), placesOver(stack({ a: '5' }), 'a', 'a')], [null, null]);
 });
 
-/** 随便一叠：先后常常一样。每次放完，和「从名单里拿出来、插到那一层后面」比。 */
+const NINES = '9'.repeat(400), TINY = `${'0'.repeat(399)}1`;
+/** `low`、`high` 之间写得出几个不超过 400 位的先后（null 是到头）：当成一样长的整数减一减。 */
+const room = (low, high) => (high === null ? 10n ** 400n : BigInt(high.padEnd(400, '0'))) - (low === null ? 0n : BigInt(low.padEnd(400, '0'))) - 1n;
+
+/**
+ * 随便一叠，1～100 层，先后随便给：一样的、只差最后一位的、小得前面全是 0 的、顶到头的。每次放完，和「从名单里拿出来、插到那一层后面」比；
+ * 动到的正好是放得下的最少几层：紧上面连着的一段，一直让到最上面也不行才是整摞。
+ */
 function stacks(placesOver) {
-  const seen = { tied: 0, moved: 0 };
+  const seen = { alone: 0, tied: 0, long: 0, whole: 0, most: 0 };
   for (let seed = 1; seed <= 400; seed++) {
-    const r = random(seed), text = examples()['layers/title'], documents = new Map([['layers/photo', { ...examples()['layers/photo'], place: place(r.pick(['1', '1', '4', '05'])) }]]);
-    const ids = 'abcdefg'.split('');
-    for (const id of ids.slice(0, r.int(7))) documents.set(`layers/${id}`, { ...text, place: place(r.pick(['1', '3', '3', '35', '4', '05', '001'])) });
-    for (let i = 0; i < 12; i++) {
-      const id = r.pick(ids), before = layersOf(documents).map((layer) => layer.id), left = before.filter((one) => one !== id), onto = r.int(5) ? r.pick(left) : undefined;
-      const tied = onto !== undefined && onto !== 'photo' && left.filter((one) => documents.get(`layers/${one}`).place.ord === documents.get(`layers/${onto}`).place.ord).at(-1) !== onto;
-      const moved = placesOver(documents, id, onto), want = left.toSpliced(onto === undefined ? left.length : left.indexOf(onto) + 1, 0, id);
-      for (const [path, where] of moved) documents.set(path, { ...(documents.get(path) ?? text), place: where });
-      assert.deepEqual(layersOf(documents).map((layer) => layer.id), want, `种子 ${seed}：把 ${id} 放到 ${onto} 上面`);
-      assert.equal([...moved.keys()][0], `layers/${id}`);
-      if (!tied) assert.equal(moved.size, 1, `种子 ${seed}：用不着让开的也动了`);
-      for (const { ord } of moved.values()) assert.match(ord, /^\d{0,399}[1-9]$/);
-      seen.tied += tied;
-      seen.moved += moved.size > 1;
-      if (!r.int(3)) documents.set(`layers/${r.pick(ids)}`, { ...text, place: place(r.pick(['3', '35', '4'])) }); // 助手写的，不管和谁一样
+    const r = random(seed), text = examples()['layers/title'], size = r.pick([1, 3, 7, 7, 30, 100]), ids = Array.from({ length: size }, (_, i) => `l${i}`);
+    const documents = new Map([['layers/photo', { ...examples()['layers/photo'], place: place(r.pick(['1', '1', '4', '05', NINES])) }]]);
+    const near = (ord) => { // 差一个尾数的
+      const next = String(BigInt(ord.padEnd(400, '0')) + BigInt(1 + r.int(2))).padStart(400, '0');
+      return next.length > 400 || next.endsWith('0') ? ord : next;
+    };
+    const any = () => {
+      const had = [...documents.values()].map((data) => data.place.ord);
+      return r.pick([() => r.pick(['1', '3', '35', '4', '05', '001']), () => r.pick(had), () => r.pick(had), () => near(r.pick(had)), () => near(r.pick(had)), () => TINY, () => `${'0'.repeat(398)}1`, () => `${'0'.repeat(398)}${1 + r.int(9)}`, () => NINES, () => `${NINES.slice(1)}8`])();
+    };
+    for (const id of ids.slice(0, size - r.int(3))) documents.set(`layers/${id}`, { ...text, place: place(any()) });
+    for (let i = 0; i < 8; i++) {
+      const all = layersOf(documents), id = r.pick(ids), left = all.filter((one) => one.id !== id);
+      const tight = left.filter((one, k) => one.kind !== 'photo' && room(one.place.ord, left[k + 1]?.place.ord ?? null) < 1n); // 紧上面夹不进去的，多挑它们
+      const onto = r.int(5) === 0 ? undefined : r.pick(tight.length > 0 && r.int(2) ? tight : left).id;
+      const at = onto === undefined ? left.length - 1 : left.findIndex((one) => one.id === onto), above = left.slice(at + 1).map((one) => one.place.ord), said = `种子 ${seed} 第 ${i} 次：把 ${id} 放到 ${onto} 上面`;
+      const low = left[at].kind === 'photo' ? null : left[at].place.ord, fits = (k) => room(low, above[k] ?? null) >= BigInt(k + 1);
+      const least = Array.from({ length: above.length + 1 }, (_, k) => k).find(fits), moved = placesOver(documents, id, onto), want = left.map((one) => one.id).toSpliced(at + 1, 0, id);
+      assert.equal([...moved.keys()][0], `layers/${id}`, said);
+      assert.deepEqual([...moved.keys()].sort(), (least === undefined ? want.slice(1) : want.slice(at + 1, at + 2 + least)).map((one) => `layers/${one}`).sort(), `${said}：动的不是该动的那几层`);
+      for (const [path, where] of moved) {
+        assert.equal(problemOf(path, { ...(documents.get(path) ?? text), place: where }), undefined, said);
+        documents.set(path, { ...(documents.get(path) ?? text), place: where });
+      }
+      assert.deepEqual(layersOf(documents).map((one) => one.id), want, said);
+      seen[least === undefined ? 'whole' : least === 0 ? 'alone' : low === above[0] ? 'tied' : 'long']++;
+      seen.most = Math.max(seen.most, moved.size);
+      if (r.int(2)) documents.set(`layers/${r.pick(ids)}`, { ...text, place: place(any()) }); // 助手写的，不管和谁一样
     }
   }
-  assert.ok(seen.tied > 150 && seen.moved === seen.tied, JSON.stringify(seen));
+  assert.ok(seen.alone > 800 && seen.tied > 150 && seen.long > 100 && seen.whole > 150 && seen.most === 100, JSON.stringify(seen));
+  return seen;
 }
-test('随便一叠、先后常常一样：放完总在那一层的紧上面，别的相互的先后不变', () => stacks(placesOver));
+test('随便一叠、先后一样或长到头：放完总在那一层的紧上面，别的相互的先后不变，动的层最少', (t) => t.diagnostic(JSON.stringify(stacks(placesOver))));
+
+test('夹不进去的让开，让到顶还不行的整摞重新编号', () => {
+  const text = examples()['layers/title'], stack = (ords) => new Map([['layers/photo', examples()['layers/photo']], ...Object.entries(ords).map(([id, ord]) => [`layers/${id}`, { ...text, place: place(ord) }])]);
+  const moved = (ords, id, onto) => Object.fromEntries([...placesOver(stack(ords), id, onto)].map(([path, { ord }]) => [path.slice(7), ord]));
+  assert.deepEqual(moved({ a: `5${'0'.repeat(398)}1`, b: `5${'0'.repeat(398)}2`, c: '7' }, '新的', 'a'), { 新的: '56', b: '63' });
+  assert.deepEqual(moved({ a: '5', b: NINES }, '新的', 'b'), { 新的: '7', a: '2', b: '5' });
+  assert.deepEqual(moved({ a: '5', b: NINES }, '新的'), { 新的: '7', a: '2', b: '5' });
+  assert.deepEqual(moved({ a: TINY }, '新的', 'photo'), { 新的: '3', a: '6' });
+  assert.deepEqual(moved({ a: `5${'9'.repeat(399)}`, b: '61' }, '新的', 'a'), { 新的: '6' }); // 短的就夹得进去，不用让
+});
 
 test('从下到上：原图永远第一，先后一样的按编号', () => {
   const documents = docs().set('layers/under', { ...examples()['layers/logo'], place: place('05') }).set('layers/logo-2', examples()['layers/logo']);
