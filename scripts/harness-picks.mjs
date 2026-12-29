@@ -6,7 +6,7 @@ import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
 const IPHONE = process.argv.includes('--ios');
-export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-inert', 'picks-pan', 'picks-old', 'picks-others', 'picks-sizes'];
+export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-inert', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-sizes'];
 
 const BOARD = 'picks.board.json';
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGNoOPD/PzJmIF0AANZ+M+E/zPHJAAAAAElFTkSuQmCC';
@@ -429,6 +429,38 @@ export async function picksChecks(h) {
     return '四条路平时、多选里都行；标题挪区域；⇧ 点、⇧ 挪直线、⌘A、双击照旧';
   });
 
+  // 触控笔（iPad 一类）：从空白处圈几样照旧；多选里笔和手指一样，点一下加减、拖是框。
+  if (IOS) await step('picks-pencil', '笔：从空白处圈两样，接着点一样加上；多选里点一下加减、拖一下只加', async () => {
+    const pen = (type, { x, y }) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: type === 'mouseMoved' ? 0 : 1, pointerType: 'pen' }, input());
+    const draw = async (points) => {
+      await pen('mousePressed', points[0]);
+      for (let n = 1; n < points.length; n += 1) for (let i = 1; i <= 6; i += 1) await pen('mouseMoved', { x: points[n - 1].x + ((points[n].x - points[n - 1].x) * i) / 6, y: points[n - 1].y + ((points[n].y - points[n - 1].y) * i) / 6 });
+      await pen('mouseReleased', points.at(-1));
+    };
+    // 带触屏的才当触控笔：页面要认得出有触屏（手写板那种照鼠标算）。
+    await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 5 }, input());
+    await until('页面认得出触屏', () => ev('navigator.maxTouchPoints > 0'));
+    const before = await settled();
+    const [a, b] = [await box('c0'), await box('c1')];
+    const [l, t, r, d] = [a.l - 8, a.t - 8, b.r + 8, a.b + 8];
+    await draw([{ x: l, y: t }, { x: r, y: t }, { x: r, y: d }, { x: l, y: d }, { x: l, y: t + 4 }]);
+    await until('圈中两样', async () => (await seen()).lines === 2 && (await ui.popIds()) !== null);
+    same([await settled(), (await seen()).bar], [before, null], '圈的时候画面没动，也没进多选');
+    await sleep(600);
+    await draw([await box('c2'), await box('c2')]);
+    await until('圈完接着点一样，加上', async () => (await seen()).lines === 3);
+    await start();
+    await picked(3);
+    await draw([await box('c1'), await box('c1')]);
+    await picked(2);
+    await draw(await across('c3', 'c4'));
+    await picked(4);
+    same(await settled(), before, '画面没动');
+    await press('pick-done');
+    await until('退出来，四样还选着', async () => { const { bar, lines } = await seen(); return bar === null && lines === 4; });
+    return '圈两样、加一样；多选里减一样、框两样';
+  });
+
   await step('picks-old', IOS ? '看旧版本：一指照旧挪画面，点一样恢复一样' : '看旧版本：拖框选三样，一起恢复', async () => {
     const { rev, version } = await h.tool('versions', { file: BOARD }).then(({ current }) => ({ version: current }));
     await h.buffer.write(fileId, ['c0', 'c1', 'c2'].map((id) => ({ op: 'update', path: `elements/${id}`, patch: { text: `改过的 ${id}` } })), { actor: 'agent', session: h.SESSION });
@@ -459,6 +491,9 @@ export async function picksChecks(h) {
   });
 
   await step('picks-others', '别人删了正说着的一样：少一行、说一声、字还在；助手在改别的，不打断', async () => {
+    // 数每删一样说了几声：提示会自己收，所以数它冒出来几次，不数现在还剩几条。
+    await ev(`(() => { const heard = window.__goneHeard = { n: 0, stop: () => watch.disconnect() }; const watch = new MutationObserver((all) => { for (const { addedNodes } of all) for (const one of addedNodes) if (one.nodeType === 1) heard.n += (one.textContent.match(/有 \\d+ 处已经没了/g) ?? []).length; }); watch.observe(document.body, { childList: true, subtree: true }); })()`);
+    const heard = async (n, what) => { await until(`${what}：说了 ${n} 声`, async () => (await ev('window.__goneHeard.n')) >= n); await sleep(300); same(await ev('window.__goneHeard.n'), n, `${what}：一共说了几声`); };
     await start();
     for (const id of ['c0', 'c1', 'c2']) await tap(await box(id));
     await picked(3);
@@ -466,6 +501,7 @@ export async function picksChecks(h) {
     await picked(2);
     const say = (text) => until(`弹出「${text}」`, async () => (await h.deepText('body')).includes(text) || ev(`document.body.innerText.includes(${JSON.stringify(text)})`), 4000);
     await say('有 1 处已经没了');
+    await heard(1, '多选时删了一样');
     await press('pick-say');
     await type('助手一边在改');
     for (let i = 0; i < 4; i += 1) await h.buffer.write(fileId, [{ op: 'update', path: 'elements/c4', patch: { text: `头灯 ${i}` } }, { op: 'update', path: 'elements/c2', patch: { x: 340 + i * 4 } }], { actor: 'agent', session: h.SESSION });
@@ -478,16 +514,29 @@ export async function picksChecks(h) {
     await picked(3, '完成');
     await h.buffer.write(fileId, [{ op: 'delete', path: 'elements/c0' }], { actor: 'agent', session: h.SESSION });
     await picked(2, '完成');
+    await heard(2, '再指一处时又删了一样');
     await press('pick-done');
     await until('回到卡片', async () => (await rows()).length === 2);
     const thread = await save();
     same([named(thread), thread.messages[0].text], [['c2', 'c5'], '助手一边在改'], '记下的');
-    // 已经记下的那条：说的几样没了一样，那一行写着没了。
+    // 已经记下的那条：说的几样没了一样，那一行写着没了，不再弹提示。等页面上也存完了再删：还在存的时候它仍算正说着，会说一声。
+    await until('页面上也存完了', async () => (await words()) === null || !(await ev(`${DEEP}('[data-place-add]').length`)));
     await h.buffer.write(fileId, [{ op: 'delete', path: 'elements/c2' }], { actor: 'agent', session: h.SESSION });
     if (!(await rows()).length) await h.mouseClick(await h.deepCenter(`[data-comment-pin="${thread.id}"]`));
     await until('没了的那一行写着没了', () => ev(`${DEEP}('[data-place-lost]').length === 1`));
     await shot(`${IOS ? 'iPhone' : 'Mac-860'}-9-没了一样`);
-    return '少一行、字还在，记下的那条写着没了';
+    await sleep(300);
+    same(await ev('window.__goneHeard.n'), 2, '记下以后再删，一共还是两声');
+    // 卡片收了、也没有东西选着：再删一样，不说。
+    for (let i = 0; i < 4 && (await rows()).length; i += 1) await ui.escape();
+    await ui.escape();
+    await until('都收了', async () => !(await rows()).length && (await ui.popIds()) === null);
+    await h.buffer.write(fileId, [{ op: 'delete', path: 'elements/c5' }], { actor: 'agent', session: h.SESSION });
+    await until('删的那样不见了', async () => !(await h.shownIds()).includes('c5'));
+    await sleep(300);
+    same(await ev('window.__goneHeard.n'), 2, '没选着、没在说时删了一样，不用说');
+    await ev('window.__goneHeard.stop()');
+    return `少一行、字还在，记下的那条写着没了；说着的时候删两次说了两声，记下以后再删不说`;
   });
 
   await step('picks-sizes', '换过大小以后标记点得到、开得对；同一样东西上搁着两条，各开各的', async () => {
