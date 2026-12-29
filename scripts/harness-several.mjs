@@ -716,8 +716,12 @@ step('旧版本：图片那一版和现在的不一样大，还没读出来页�
   const c = await rig.again(b);
   await until('还是那一版', () => old(c));
   await stands(c, '图片', was, '还是那个位置');
+  assert.equal(typeof (await rig.spotOf(PICTURE))?.old, 'number', '记着的是旧版本');
   await c.click('.ca-chrome .cc-bar button', '看现在的');
   await until('现在的整张放着', async () => !await old(c) && c.ev(`${DESK}.camera.get().fitted`));
+  // 等模块记下已经回到现在，再关。关页面时会当场补报一次停在哪；可上一次报要是还在路上，补的那次排在它后面，页面一没就发不出去，记着的还是旧版本。
+  // 证实过：把上一次报扣住，不等就关每次都红，等了就绿。
+  await until('记下了回到现在', async () => (await rig.spotOf(PICTURE))?.old === undefined);
   // 点了旧版本、还没读出来页面就没了：没看到过那一版，再来还是现在的
   const d = await rig.again(c);
   await until('画好了', () => d.ev(`Boolean(${DESK}?.stage?.settled())`), 25_000);

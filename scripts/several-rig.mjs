@@ -1,7 +1,7 @@
 // 多页台子：同一个模块、同一个会话，浏览器里真的开几页。每一页有自己的打开参数、视图实例、断网开关；
 // 「没交上的改动」那一格照客户端的键分（设备 + 打开参数），载入时给一份、之后整份盖。
 // 视图直接当顶层页（沙箱来源，和 harness-html.mjs 一样），外面那一半在同一页里做。用它的是 harness-several.mjs。
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, normalize } from 'node:path';
@@ -274,6 +274,12 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     },
     ask: async (method, path, body) => { const r = await services.get(path.split('/')[0])(new Request(`http://service/${path.split('/').slice(1).join('/')}`, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), { caller: { local: true }, signal: new AbortController().signal }); return r.headers.get('content-type')?.includes('json') ? r.json() : r; },
     last: async () => JSON.parse(await (await services.get('boards')(new Request('http://service/last', { method: 'POST', body: JSON.stringify({ session: SESSION }) }), { caller: { local: true }, signal: new AbortController().signal })).text()),
+    /** 模块记着的：最近报过的那个画面里，这份文件停在哪。 */
+    async spotOf(name) {
+      const dir = join(root, 'state', 'last');
+      const { views } = JSON.parse(await readFile(join(dir, (await readdir(dir))[0]), 'utf8'));
+      return views.toSorted((a, b) => b.at - a.at)[0].files.find(({ path }) => path.endsWith(name))?.spot;
+    },
     /** 模块停下、过 `ms` 再起来，状态目录不动。 */
     async restart(ms = 0) {
       net.down = true;
