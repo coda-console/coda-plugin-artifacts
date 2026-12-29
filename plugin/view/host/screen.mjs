@@ -75,6 +75,10 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
     const out = files.filter((one) => one.id !== current).toSorted((a, b) => a.at - b.at).slice(0, Math.max(0, files.length - MOST));
     return files.filter((one) => !out.includes(one));
   };
+  const take = (room, id) => {
+    room.gone.add(id);
+    room.files = room.files.filter((one) => one.id !== id);
+  };
   /** 动了：记下是哪一次打开的结果，报出去。 */
   const change = (room, more = {}) => {
     Object.assign(room, more, { touched: true });
@@ -109,8 +113,11 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
       if (answer.again) room.current = front?.id ?? null;
       return { again: answer.again, id: front?.id ?? null, name: front?.name ?? null };
     },
-    /** 眼前换成了 `file`（{ id, name }，在首页是 null）；这是听的哪一次打开。 */
-    front({ session, opening = null, asked = null }, file) {
+    /**
+     * 眼前换成了 `file`（{ id, name }，在首页是 null）；这是听的哪一次打开。`closes`：换过来是为了从名单里去掉哪一份（编号）。
+     * 真换成了别的、到了首页才去掉，和换过来是同一次改动；打不开又退回来的就是它自己，照样留着，停在哪也在。
+     */
+    front({ session, opening = null, asked = null, closes = null }, file) {
       const room = rooms.get(session) ?? make(session, null, null);
       if (file) {
         const was = room.files.find((one) => one.id === file.id);
@@ -118,6 +125,7 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
         room.files = was ? room.files.map((one) => (one === was ? next : one)) : [...room.files, next];
         room.gone.delete(file.id);
       }
+      if (closes && closes !== file?.id) take(room, closes);
       change(room, { opening, asked: asked || null, current: file?.id ?? null });
     },
     /** 眼前这一份停在哪、怎么看（编辑器说的，这里不认识）。 */
@@ -133,12 +141,12 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
       const room = rooms.get(session);
       if (room?.touched || room?.known) change(room, { opening, asked: asked || null });
     },
-    /** 从名单里去掉一份。去掉的是眼前那份时，`next` 是要换到的那一份（编号），没有就回首页。 */
-    remove(session, id, next = null) {
+    /** 从名单里去掉一份。眼前这份要先换到别的，见 front 的 `closes`；这里去掉的正是它（上次停着的那一份打不开了），就没有眼前那份了。 */
+    remove(session, id) {
       const room = rooms.get(session);
       if (!room) return;
-      room.gone.add(id);
-      change(room, { files: room.files.filter((one) => one.id !== id), ...(room.current === id ? { current: next } : {}) });
+      take(room, id);
+      change(room, room.current === id ? { current: null } : {});
     },
     /** 去掉 `id` 以后该换到哪一份：它后面那份，没有就前面那份，都没有为 null。 */
     beside(session, id) {

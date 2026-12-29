@@ -200,7 +200,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
 
 /**
  * 一页里一次只挂一个。桥只在创建时给初值，之后以 context 事件为准；页面自己换（回首页、换到另一个文件）经 start 拿到的 `go(target)`：
- * target 是 { home: true } 或 { path, id? }（知道是哪一份的带编号）。每次挂载独占一个 signal，换之前先中止上一个。
+ * target 是 { home: true } 或 { path, id? }（知道是哪一份的带编号），可以带 `closes`：换过去是为了从名单里去掉哪一份（screen.mjs 的 front）。每次挂载独占一个 signal，换之前先中止上一个。
  * setLeave 之后收到 context 也先交给离开检查；只有最后一个目标能经 go 生效。
  * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件；人又点了一次的除外：`opening` 是宿主给的编号，每点开一次换一个，
  * 别的原因重发时不变（正等着人答要不要离开的那一次也是，接着等）。画面上正是这一份（开着、正在开）就不动，不然当成新的一次。没有这个编号的旧宿主分不出是不是人点的，只在上次没打开成时再试。
@@ -267,7 +267,7 @@ export function bindContexts(coda, start) {
       due = undefined;
     };
     start({ session, path: target ? target.path : path, id: target?.id, line: target ? undefined : line, home: Boolean(target?.home), switched: Boolean(target?.path),
-      fallback: target?.fallback, via: target?.via, go, at, instead, onJump, onAsked, opening, asked: path, generation: mine, signal: controller.signal, current: () => generation === mine,
+      fallback: target?.fallback, via: target?.via, closes: target?.closes, go, at, instead, onJump, onAsked, opening, asked: path, generation: mine, signal: controller.signal, current: () => generation === mine,
       setLeave: (run) => { if (generation === mine) leave = run; } });
   };
   const bind = ({ session, args, opening }) => {

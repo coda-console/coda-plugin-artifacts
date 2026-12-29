@@ -137,6 +137,15 @@ test('context 和页内换文件共用离开检查，等待中的目标以后到
   assert.equal(views[0].signal.aborted, true);
 });
 
+test('换过去是为了去掉哪一份，带到挂的那一次；退回来的也带着，别的几次没有', () => {
+  const views = [];
+  bindContexts({ session: 'A', args: { path: 'a.md' } }, (view) => views.push(view));
+  views.at(-1).go({ path: 'b.md', id: 'b', closes: 'a', fallback: { path: 'a.md', id: 'a' } });
+  views.at(-1).go({ home: true, closes: 'b' });
+  views.at(-1).go({ path: 'c.md' });
+  assert.deepEqual(views.map(({ closes }) => closes), [undefined, 'a', 'b', undefined]);
+});
+
 test('第二次打开目标失败，回到原文件并保留失败原因', async (t) => {
   const { chooseFile } = await import('../plugin/view/host/entry.mjs');
   const hint = {};

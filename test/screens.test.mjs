@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
-import { registerFile, sha256 } from '../plugin/lib/files.mjs';
+import { fileDir, registerFile, sha256 } from '../plugin/lib/files.mjs';
 import { KEEP_MS, MOST } from '../plugin/lib/screens.mjs';
 import { pageOrder } from '../plugin/view/host/reload.mjs';
 import { createScreen } from '../plugin/view/host/screen.mjs';
@@ -39,6 +39,13 @@ async function rig(files = FILES) {
     return answer;
   };
   one.saved = () => readJson(lastFile(state));
+  /** `path` 的登记一时读不出（读它报的不是「没有」）；回答怎么放回来。 */
+  one.blind = async (path) => {
+    const meta = join(fileDir(state, ids[path]), 'meta.json');
+    await rename(meta, `${meta}.aside`);
+    await mkdir(meta);
+    return async () => { await rmdir(meta); await rename(`${meta}.aside`, meta); };
+  };
   return one;
 }
 
@@ -379,22 +386,115 @@ test('请求不对的不收；坏掉的记录当没有', async () => {
   assert.ok((await readFile(lastFile(env.state), 'utf8')).endsWith('\n'));
 });
 
+test('刚打开的一份，登记一时读不出：这一报不算，什么都不写；读得出了再报，它和停在哪都在。早就在名单里的读不出不碍事', async () => {
+  const it = await rig();
+  const { 'a.md': a, 'b.md': b, 'c.md': c } = it.ids;
+  const who = { session: S, by: 'p1', on: 'mac', opening: 1, asked: null };
+  const put = (n, ids, current) => it.post('/keep', { ...who, n, files: ids.map((id, at) => ({ id, at: at + 1, spot: { y: at } })), current });
+  await it.post('/enter', who);
+  await put(1, [a], a);
+  const was = await readFile(lastFile(it.state), 'utf8');
+  const back = await it.blind('b.md');
+  await assert.rejects(put(2, [a, b], b), { code: 'unavailable' });
+  assert.equal(await readFile(lastFile(it.state), 'utf8'), was, '一个字节没变');
+  await back();
+  await put(3, [a, b], b);
+  const come = async (by) => (({ current, files }) => [current, files.map(({ id, spot }) => [id, spot?.y])])(await it.post('/enter', { ...who, by }));
+  assert.deepEqual(await come('p2'), [b, [[a, 0], [b, 1]]]);
+  // 名单里已经有的：不去读它们的登记
+  const backs = [await it.blind('a.md'), await it.blind('b.md')];
+  await it.post('/keep', { ...who, by: 'p2', n: 1, files: [{ id: b, at: 1 }, { id: a, at: 2 }], current: a });
+  assert.deepEqual(await come('p3'), [a, [[b, undefined], [a, undefined]]]);
+  for (const one of backs) await one();
+  // 没有了、坏了的照旧跳过
+  await writeFile(join(fileDir(it.state, c), 'meta.json'), '{ 坏的');
+  await it.post('/keep', { ...who, by: 'p3', n: 1, files: [a, c, '0'.repeat(24)].map((id) => ({ id, at: 1 })), current: c });
+  assert.deepEqual(await come('p4'), [null, [[a, undefined]]]);
+});
+
+test('页面那边：头一次报时登记读不出，自己会再报；丢掉重来，刚打开的那份和停在哪都在', async () => {
+  const env = await rig();
+  const back = await env.blind('b.md');
+  const one = pageOn(env);
+  await one.screen.enter(click(1, 'b.md'));
+  one.screen.front(click(1, 'b.md'), { id: env.ids['b.md'], name: 'b.md' });
+  one.screen.stay(S, env.ids['b.md'], { y: 3 });
+  await assert.rejects(one.screen.settled(S), { code: 'unavailable' });
+  await back();
+  await one.settled();
+  const two = pageOn(env, { slot: one.slot });
+  assert.deepEqual(await two.screen.enter(click(1, 'b.md')), { again: true, id: env.ids['b.md'], name: 'b.md' });
+  assert.deepEqual(two.screen.stayed(S, env.ids['b.md']), { y: 3 });
+});
+
+test('去掉眼前这一份：真换成了别的、到了首页才去掉，和换过去是同一次；退回来的就是它自己，名单里还在、停在哪也在', async () => {
+  const env = await rig();
+  const file = (name) => ({ id: env.ids[name], name });
+  const { 'a.md': a, 'b.md': b, 'c.md': c } = env.ids;
+  const one = pageOn(env);
+  await one.screen.enter(click(1, 'a.md'));
+  for (const name of ['a.md', 'b.md', 'c.md']) one.screen.front(click(1, 'a.md'), file(name));
+  one.screen.stay(S, c, { y: 9 });
+  await one.settled();
+  const kept = async () => { await one.settled(); const { views: [view] } = await env.saved(); return [view.current, view.files.map((each) => each.id)]; };
+  const closing = { ...click(1, 'a.md'), closes: c };
+  // 换过去没成，退回来的是它自己
+  one.screen.front(closing, file('c.md'));
+  assert.deepEqual([names(one.screen), one.screen.stayed(S, c)], [['a.md', 'b.md', 'c.md'], { y: 9 }]);
+  assert.deepEqual(await kept(), [c, [a, b, c]]);
+  // 途中又点了别的：那一次没带要去掉谁
+  one.screen.front(click(1, 'a.md'), file('b.md'));
+  assert.deepEqual(await kept(), [b, [a, b, c]]);
+  one.screen.front(click(1, 'a.md'), file('c.md'));
+  await one.settled();
+  let changes = 0;
+  const off = one.screen.onChange(() => { changes += 1; });
+  one.screen.front(closing, file('b.md'));
+  off();
+  assert.equal(changes, 1, '一次改完');
+  assert.deepEqual([names(one.screen), one.screen.stayed(S, c)], [['a.md', 'b.md'], undefined]);
+  assert.deepEqual(await kept(), [b, [a, b]]);
+  one.screen.front({ ...click(1, 'a.md'), closes: b }, null);
+  assert.deepEqual(await kept(), [null, [a]]);
+  // 去掉过的，后来才问到自己是谁也不再冒出来
+  const two = pageOn(env, { slot: one.slot });
+  let bad = true;
+  const late = pageOn(env, { slot: two.slot, net: (send, path) => { if (bad && /enter/.test(path)) throw Object.assign(new Error('没听到'), { code: 'unavailable' }); return send(); } });
+  await assert.rejects(late.screen.enter(click(1, 'a.md')));
+  late.screen.front(click(1, 'a.md'), file('d.md'));
+  late.screen.front({ ...click(1, 'a.md'), closes: a }, file('d.md'));
+  bad = false;
+  await late.settled();
+  assert.deepEqual(names(late.screen), ['d.md']);
+});
+
 /* ---- 随机 ---- */
 
 /** 产品：真的页面侧接真的模块。`rough`：路上丢的（没到、到了没听见回答）、晚到的旧请求、模块重启。 */
-async function product(seed, { hasOpening = true, alone = false, rough = false } = {}) {
+async function product(seed, { hasOpening = true, alone = false, rough = false, met = { blind: 0, stuck: 0 } } = {}) {
   const env = await rig();
+  let heal = null; // 有一份的登记正读不出：报到模块一次就好了
+  const arrive = async (send, path) => {
+    try {
+      return await send();
+    } catch (error) {
+      if (heal && /keep/.test(path) && error.code === 'unavailable') met.blind += 1;
+      throw error;
+    } finally {
+      if (/keep/.test(path)) await heal?.();
+    }
+  };
   const { next, pick } = random(seed ^ 0x5eed);
   const past = [];
   const net = async (send, path) => {
-    if (!rough) return send();
+    if (!rough) return arrive(send, path);
     if (next() < 0.1) env.restart();
     if (past.length > 0 && next() < 0.15) await pick(past)().catch(() => {}); // 早先的一句这会儿才到（或又到一次）
     const gone = Object.assign(new Error('没听到'), { code: 'unavailable' });
     const luck = next();
     if (luck < 0.1) throw gone;
     if (/keep/.test(path)) past.push(send);
-    const answer = await send();
+    const answer = await arrive(send, path);
     if (luck < 0.2) throw gone;
     return answer;
   };
@@ -406,10 +506,15 @@ async function product(seed, { hasOpening = true, alone = false, rough = false }
       const { screen, settled } = pageOn(env, { on: d.on, slot, net, alone });
       let where = { session: S, opening: hasOpening ? tab.opening : undefined, asked: tab.args };
       let current = null;
-      const front = async (file) => {
+      const front = async (file, { blind = false, closes } = {}) => {
         current = file;
-        screen.front(where, file === null ? null : { id: env.ids[file], name: file });
+        if (blind) {
+          const back = await env.blind(file);
+          heal = async () => { heal = null; await back(); };
+        }
+        screen.front({ ...where, ...(closes ? { closes: env.ids[closes] } : {}) }, file === null ? null : { id: env.ids[file], name: file });
         await settled();
+        await heal?.();
       };
       let back = null;
       try {
@@ -429,10 +534,13 @@ async function product(seed, { hasOpening = true, alone = false, rough = false }
           await front(asked);
         },
         async off(file) {
-          const beside = screen.beside(S, env.ids[file]);
+          if (current === file) return front(screen.beside(S, env.ids[file])?.name ?? null, { closes: file });
           screen.remove(S, env.ids[file]);
-          if (current === file) await front(beside?.name ?? null);
-          else await settled();
+          return settled();
+        },
+        stuck() {
+          met.stuck += 1;
+          return front(current, { closes: current });
         },
         async look(place) {
           if (current === null) return;
@@ -476,7 +584,11 @@ test('这套断言认得出旧写法：一个会话只记最后一份的、照�
 for (const [name, shape] of Object.entries(SHAPES)) {
   for (const rough of [false, true]) {
     test(`随机地开、换、滚到别处、去掉、丢掉、关掉、重开 App（${name}${rough ? '；路上有丢的、晚到的，模块会重启' : ''}）：每一步都和模型一样`, async () => {
-      assert.deepEqual(await sweep(200 * TIMES, async (seed) => walk([model('mine', shape), await product(seed, { ...shape, rough })], seed, { ...shape, steps: 40 })), []);
+      const met = { blind: 0, stuck: 0 };
+      assert.deepEqual(await sweep(200 * TIMES, async (seed) => walk([model('mine', shape), await product(seed, { ...shape, rough, met })], seed, { ...shape, steps: 40 })), []);
+      // 两种难得的都真碰到过：平均每颗种子半次以上
+      assert.ok(met.blind > 100 * TIMES && met.stuck > 100 * TIMES, JSON.stringify(met));
+      if (process.env.SCREENS_MET) console.log(name, rough, met);
     });
   }
 }
