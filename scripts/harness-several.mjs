@@ -1688,12 +1688,14 @@ step('标签：退出 App 再进来，iPhone 首页有「上次看过的」，�
   await home.shot('上次看过的-ios');
   await home.click('.ca-files-seen button', '周报');
   await goes(side, WEEK);
+  await sleep(500); // 新开的首页一来就问：刚打开的那一页先报到，不然头一回还列着它，要过一会儿再问才少
   await side.blank();
   let page = await front(side, null);
-  await until('少一颗', async () => (await seenRows(page)).join() === '账本,计划');
+  await until('少一颗', async () => (await seenRows(page)).join() === '账本,计划', 20_000);
   for (const [name, left] of [['账本', '计划'], ['计划', '']]) {
     await page.click('.ca-files-seen button', name);
     await goes(side, `${name}.md`);
+    await sleep(500);
     await side.blank();
     page = await front(side, null);
     await until('列表出来了', async () => (await page.each('.ca-files-body button[data-path]')).length > 0);
