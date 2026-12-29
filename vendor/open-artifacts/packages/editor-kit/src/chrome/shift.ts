@@ -43,7 +43,7 @@ export function hearShift(win: Window, say: (on: boolean) => void): { hear(on: b
   for (const type of ['pointerdown', 'pointermove', 'pointerup']) listen(type, pointer);
   listen('blur', blur);
   return {
-    hear,
+    hear: (next) => hear(next && !typing(win.document)),
     stop() {
       for (const stop of stops) stop();
       if (on) say(false);
