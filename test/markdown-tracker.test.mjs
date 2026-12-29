@@ -42,6 +42,24 @@ test('前面加了字：还是原来那几个字', () => {
   assert.equal(one.says(), '备份大约要十分钟');
 });
 
+test('一样的话有几句：别人在前面又插了一句，照平移的走，不照旧锚的前后文认到隔壁', () => {
+  const [say, bag, water, own] = ['报名要早。', '带上睡袋。', '有热水。', '自己带水。'];
+  const textOf = (lines) => lines.map((one) => `${one}\n`).join('\n');
+  const head = [say, bag, say, say, water, bag];
+  const one = start(`${say}\n`, textOf([...head, ...Array(6).fill(say)]));
+  const last = (text) => text.lastIndexOf(say);
+  const anchor = tools.anchor(one.text, { from: last(one.text), to: last(one.text) + say.length });
+  one.tracker.hold([{ id: 'a', anchor, fixed: true }], one.text);
+  for (const lines of [
+    [...head, ...Array(5).fill(say), own, say],
+    [...head, own, ...Array(5).fill(say), own, say],
+    [...head, own, ...Array(6).fill(say), own, say],
+  ]) {
+    one.become(textOf(lines), false);
+    assert.equal(one.tracker.at('a').from, last(one.text));
+  }
+});
+
 test('人打字没碰到批注：只换算坐标，不去拼整篇正文（大文档上每键拼一遍，打字就慢了）', () => {
   const one = start('备份大约要十分钟');
   const [before, at] = [one.text, one.tracker.at('a')];

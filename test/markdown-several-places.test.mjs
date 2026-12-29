@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { ROW, docPicks, moduleSide, tick } from './support/doc-picks.mjs';
 import { random } from './support/random.mjs';
+import { textTools as tools } from '../plugin/view/host/capabilities/text-comments.mjs';
 
 const LINES = ['第一段说两天一夜。', '第二段说自己带水。', '第三段说周六出发。', '第四段说有热水。', '第五段说满了为止。'];
 const FAR = 40;
@@ -173,6 +174,37 @@ test('别人改了字：选着的、写着的都跟着；被删的那处存下�
   assert.deepEqual([w.openWords(), w.said, w.near()], [['两天一夜', '第二段说自己带水和杯子。'], ['有 1 处已经没了'], '第二段说自己带水和杯子。']);
 });
 
+test('一样的话有几句，说着的那句被别人改了：重开以后还是那一句，不认到隔壁；重开时才找来的不写死，再开一次照原来的锚找', async (t) => {
+  const lines = ['有热水。', '自己带水。', ...Array(4).fill('报名要早。'), '自己带水。', '报名要早。', '带上睡袋。', '报名要早。', '自己带水。', '报名要早。', '有热水。'];
+  const textOf = (all) => `${all.join('\n\n')}\n`;
+  const at = 7;
+  const changed = textOf(lines.with(at, '报名要早，改过。'));
+  const begin = async () => {
+    const w = await docPicks(t, { text: textOf(lines) });
+    w.gather('报名要早。', 4);
+    w.tap(16);
+    w.say();
+    w.now().writeWords(w.now().open.id, '写了一半');
+    return w;
+  };
+  const again = (w, text) => (w.stop(), docPicks(t, { text, scope: w.scope }));
+  const said = (w) => w.now().drafts[0].places.map((one) => w.words(one.anchor));
+  const w = await begin();
+  w.write(changed);
+  assert.deepEqual(said(w), ['报名要早，改过。', '带上睡袋。']);
+  const next = await again(w, w.file);
+  assert.deepEqual(said(next), ['报名要早，改过。', '带上睡袋。']);
+  assert.equal(next.pins()[0].top, at * 2 * ROW, '标记在原来那一行');
+
+  // 关着的时候改的：这一页没跟过，存着的锚不动。
+  const other = await begin();
+  const kept = other.now().drafts[0].anchor;
+  const found = await again(other, changed);
+  found.write(`开头。\n\n${changed}`);
+  found.now().writeWords(found.now().drafts[0].id, '接着写');
+  assert.equal((await again(found, found.file)).now().drafts[0].anchor, kept);
+});
+
 test('预览还没重画时不照旧画面量：卡片、标记留在原处，画完才一起跟过去、底色重新标', async (t) => {
   const w = await started(t);
   w.gather('两天一夜');
@@ -319,22 +351,31 @@ async function walk(t, seed, steps = 60) {
   /** 每一处说的是哪一行（按 `Place.id`）。 */
   const book = new Map();
   let texts = new Map();
-  const seen = { file: 0, several: 0, sent: 0, sentSeveral: 0, twoDrafts: 0, dropped: 0, reload: 0, gone: 0, stay: 0, placed: 0, late: 0 };
+  const seen = { file: 0, several: 0, sent: 0, sentSeveral: 0, twoDrafts: 0, dropped: 0, reload: 0, gone: 0, stay: 0, placed: 0, shelved: 0, late: 0, back: 0 };
   const rowOf = (key) => lines.findIndex((one) => one.key === key) * 2;
   const keyAt = (row) => lines[row / 2].key;
   const held = () => { const { drafts, open, chosen } = w.now(); return [...chosen, ...[...drafts, ...(open ? [open] : [])].flatMap((one) => one.places)]; };
   /** 人加上的：这一刻在哪一行就记哪一行。 */
   const learn = () => { for (const [id, row] of w.rows()) if (!book.has(id)) book.set(id, keyAt(row)); };
+  /** 编辑器说过没了的几处。 */
+  const lost = new Set();
+  /** 这一处的原话，连锚里记着的前后文，正好在这一行。 */
+  const exact = (id, row) => { const { anchor } = held().find((one) => one.id === id); const from = w.file.split('\n').slice(0, row).join('\n').length + (row ? 1 : 0); return tools.near(w.file, anchor, from)?.from === from; };
   const check = (what) => {
     const label = `种子 ${seed}：${what}`;
     const now = w.now();
     const rows = w.rows();
-    for (const [id, row] of rows) if (book.has(id) && rowOf(book.get(id)) >= 0) {
+    for (const one of held()) if (w.picks.many.gone(one.anchor)) lost.add(one.id);
+    // 搁着的那几份画面上没有，照它现在的锚认；字刚被别人换掉的说不出在哪，跳过。
+    const shelved = held().filter((one) => !rows.has(one.id)).map((one) => [one.id, w.row(w.picks.many.now(one.anchor))]).filter(([, row]) => row !== null);
+    for (const [id, row] of [...rows, ...shelved]) if (book.has(id) && rowOf(book.get(id)) >= 0) {
       const [a, b] = [row, rowOf(book.get(id))].sort((one, other) => one - other);
       // 挨着的几行一模一样，添掉、删掉的是哪一行，谁也看不出来：认到哪一行都算对，照它的记。
       if (a !== b && lines.slice(a / 2, b / 2 + 1).every((one) => one.words === lines[a / 2].words)) book.set(id, keyAt(row));
+      // 那一行已经被改了，或几行一样的删掉一行、当成是它没了；别处又有一句连前后文都一字不差的原话：当它就是原话，认过去。
+      else if ((lost.has(id) || lines[rowOf(book.get(id)) / 2].words.endsWith('，改过。')) && exact(id, row)) { book.set(id, keyAt(row)); seen.back += 1; }
       else assert.equal(row, rowOf(book.get(id)), `${label}：跟到的位置`);
-      seen.placed += 1;
+      seen[rows.has(id) ? 'placed' : 'shelved'] += 1;
     }
     for (const draft of now.drafts) assert.equal(draft.text, texts.get(draft.id), `${label}：写的字`);
     assert.equal(now.drafts.length, [...texts.values()].filter(Boolean).length, `${label}：话没有少`);
@@ -429,6 +470,6 @@ async function walk(t, seed, steps = 60) {
 test('随机：加、减、去掉头一处、别人改字、两份话来回、交出没听到回音、重开', { timeout: 60_000 }, async (t) => {
   const total = {};
   for (let seed = 1; seed <= Number(process.env.ROUNDS ?? 150); seed += 1) for (const [key, count] of Object.entries(await walk(t, seed))) total[key] = (total[key] ?? 0) + count;
-  for (const [key, count] of Object.entries(total)) assert.ok(count > 10, `${key} 只碰到 ${count} 次`);
+  for (const [key, count] of Object.entries(total)) assert.ok(count > 10 || key === 'back', `${key} 只碰到 ${count} 次`);
   if (process.env.SHOW) console.log(total);
 });

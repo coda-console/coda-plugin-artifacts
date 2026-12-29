@@ -171,7 +171,7 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
   /** 眼前这几条、几份草稿、选着的，各处的锚叫什么槽。 */
   let slots: ReadonlyMap<string, string> = new Map();
   const slotOf = (anchor: string): string => slots.get(anchor) ?? draftSlot(anchor);
-  /** 各处的锚按现在的字写成什么：每打一个字都要存一遍草稿，正文没变就不重算。 */
+  /** 存草稿时各处的锚按现在的字写成什么：每打一个字都要存一遍草稿，正文没变就不重算。 */
   const rewritten = new Map<string, string>();
   /** 标题里「 等 N 处」前面那一截：说的是头一处。 */
   const headLabel = ({ label }: CommentThread): string => label.replace(/ 等 \d+ 处$/, '');
@@ -248,10 +248,11 @@ export function createRemarks({ scope, page, tools, text, slice, behind, settled
       other: false,
       more: (places) => !places.includes(''),
       takes: (place) => place !== '',
-      now(anchor) {
+      now(anchor, keeping) {
         if (anchor === '') return anchor;
+        if (!keeping) return tracker.anchorOf(slotOf(anchor), text()) ?? anchor;
         let next = rewritten.get(anchor);
-        if (next === undefined) rewritten.set(anchor, (next = tracker.anchorOf(slotOf(anchor), text()) ?? anchor));
+        if (next === undefined) rewritten.set(anchor, (next = tracker.keptOf(slotOf(anchor), text()) ?? anchor));
         return next;
       },
       gone: (anchor) => slots.has(anchor) && tracker.at(slotOf(anchor)) === null,

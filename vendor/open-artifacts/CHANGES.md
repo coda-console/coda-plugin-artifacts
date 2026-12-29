@@ -1953,7 +1953,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/collab/picking.ts` | 新增：把那一条交给外框，Esc 退一层，`说一句`、`完成` 以后光标当场回到框里。 |
 | `editor-kit/src/collab/PlaceLines.tsx` | 新增：卡片上一处一行，超过三行折起；`再指一处`。 |
 | `editor-kit/src/collab/told.ts` | 新增：头几次才说的提示，说过几次记在设备上。 |
-| `editor-kit/src/collab/comments.ts` | 草稿多 `id`、`places`、`others`；状态多 `open`（开着的那份，`draft`、`draftMark` 从它来）、`adding`、`chosen`；多 `openDraft`、`writeWords`、`placesOf`、`keepDrafts`、`picks`。交的编号跟着「字和人选的几处」走：人加一处、去一处就换，自己没了的、跟着文件挪的不换。留底、交出时几处的多一个 `places`，只有一处的和原来一字不差。 |
+| `editor-kit/src/collab/comments.ts` | 草稿多 `id`、`places`、`others`；状态多 `open`（开着的那份，`draft`、`draftMark` 从它来）、`adding`、`chosen`；多 `openDraft`、`writeWords`、`placesOf`、`keepDrafts`、`picks`。交的编号跟着「字和人选的几处」走：人加一处、去一处就换，自己没了的、跟着文件挪的不换。留底、交出时几处的多一个 `places`，只有一处的和原来一字不差。问一处现在的写法时说明是不是存给下次打开的（`now` 的第二个参数）。 |
 | `editor-kit/src/collab/CommentViews.tsx`、`CommentList.tsx` | 卡片、标记、草稿那一行认编号；几处的头上列出来，别的几处画小点（`spare`）；加减时写着的那张卡片和标记先收着，回来时光标还在原处；几份草稿落在同一处时标记错开。 |
 | `editor-kit/src/collab/NearCard.tsx` | 可选的 `keep`：同一份话去掉一处，卡片留在原地。 |
 | `editor-kit/src/collab/cds/{comment-composer.tsx,comments.css}`（连同 `comments-css.ts`） | 上面那一行能放一块界面；几处那几行、小点的样子。 |
@@ -1974,7 +1974,7 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `html-editor/src/remarks.ts`、`spot.ts`、`RemarksView.tsx` | 几处选着、多选、几处的卡片和标记；没写完的话认编号，文件一变就当场换成现在的位置，不再另记一张表；卡片贴着看得见的里最后加上的那处，决定了就不换。 |
 | `html-editor/src/chrome/{mount,point,talk}`、`skin.ts`、`focus.ts` | 选中条的 `再指一处`，几处选着时只剩两颗；Esc 先退多选；头两次按 `指一处` 说能拖；勾、粗圈、小点的样子；告诉助手选着哪几处。 |
 | `editor-kit/src/chrome/shift.ts` | 网页的框里报来「按着 ⇧」时，外面正在打字的不算。 |
-| `markdown-editor/src/tracker.ts`、`posting.ts`、`titles.ts` | 每处一个槽，头一处的槽还是批注的编号；交的那一刻几处一起按现在的字写锚；标题是头一处加「等 N 处」，图片、画出来的图不写源码；全没了才说原文没了。 |
+| `markdown-editor/src/tracker.ts`、`posting.ts`、`titles.ts` | 每处一个槽，头一处的槽还是批注的编号；交的那一刻几处一起按现在的字写锚；标题是头一处加「等 N 处」，图片、画出来的图不写源码；全没了才说原文没了。存草稿时，别处刚改过的那句照一路跟到的位置写（`keptOf`），重开不认到隔壁一样的话上；对上过、字没变的只平移，不再照旧锚的前后文找。 |
 | `markdown-editor/src/remarks.ts`、`RemarksView.tsx` | 选着的几处、没写完的话（认编号）、每处的标记和勾；卡片贴着看得见的里最后加上的那处，决定了就不换，换了也不滚，人点了哪一行才过去。预览改了字要等一会才重画：没画完之前不照旧画面量，画完再标底色、再量（只说一处的也是）。 |
 | `markdown-editor/src/{sheet,preview}.ts`、`styles.css` | 点一下落在哪一整样上（源码的一行，预览的一段、一项、一格、一张图）；一次标几段，卡片贴着的那段深一点；图描一圈。 |
 | `markdown-editor/src/document.tsx`、`pointing.ts`、`chrome/{bar,editor,mount}.ts`、`main.ts` | 选中条的 `再指一处`；加减时点一下是整样、拖过是那几个字，链接不打开，手机上不叫出键盘；iPhone 选着的字停住了，底下多一颗 `加上`，按下那一刻就记着；告诉助手选着哪几处。 |
