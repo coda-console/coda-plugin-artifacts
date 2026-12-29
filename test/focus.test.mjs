@@ -887,6 +887,10 @@ test('给助手的回答：开着、没在眼前的说亮了个点；都没开�
     file: 'other.md', shown: false, message: `没有画面开着这份文件，没亮。人现在开着「${FILE}」（在眼前）、「plan.md」。在回复里用话说清是哪一处，给这份文件的链接。`,
   });
   assert.equal((await env.call('point', { file: 'other.md', at: '没开着' }, 's3')).message, '没有画面开着这份文件，没亮。在回复里用话说清是哪一处。');
+  const undo = failRead(join(env.state, 'files', env.doc, 'meta.json'));
+  t.after(undo);
+  assert.match((await env.call('point', { file: 'other.md', at: '没开着' })).message, /人现在开着「[^」]+」（在眼前）、名字一时读不出的一份。/, '读不出名字的也算开着');
+  undo();
   // 停在首页的走 /home。
   assert.deepEqual((await env.svc('POST', '/home', { view: 'h-1', session: 's1', files: [env.doc] })).body, { beside: [env.doc] });
   await env.svc('POST', '/home', { view: 'h-1', gone: true });

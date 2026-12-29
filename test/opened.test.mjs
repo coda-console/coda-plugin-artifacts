@@ -8,6 +8,7 @@ import { registerFile } from '../plugin/lib/files.mjs';
 import { connectFocus } from '../plugin/view/host/capabilities/focus.mjs';
 import { ASK_MS, createOpened } from '../plugin/view/host/opened.mjs';
 import { layoutOf } from '../plugin/view/host/files-page.mjs';
+import { failRead } from './support/faults.mjs';
 import { mockCoda, request, SAMPLE, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 /** 名单是 `files` 的一页。 */
@@ -20,7 +21,7 @@ function pageOf(files, { answer = () => ({ beside: [] }) } = {}) {
   const screen = { files: () => files, onChange: (run) => listeners.add(run) };
   const opened = createOpened({
     screen, page, timers: { setTimeout: (run, ms) => (waiting.push({ run, ms }), waiting.length), clearTimeout: (n) => { if (n) waiting[n - 1] = null; } },
-    ask: async (path, body) => { asked.push([path, body]); return answer(body); },
+    ask: async (path, body, how) => { asked.push([path, body, how]); return answer(body); },
   });
   return { opened, asked, page, fire: () => events.visibilitychange(), later: () => waiting.filter(Boolean), tick: () => { const [one] = waiting.filter(Boolean); waiting.fill(null); one.run(); } };
 }
@@ -49,6 +50,7 @@ test('停在首页：当场问，隔几秒再问；藏起来不问，露出来�
   one.opened.watch('s', stop.signal);
   await settle();
   assert.deepEqual([one.asked.length, one.asked[0][1].files, one.opened.dotted('s', 'a'), one.later().map(({ ms }) => ms)], [1, ['a'], true, [ASK_MS]]);
+  assert.equal(one.asked[0][2].limit, ASK_MS, '一次没有回答，不能从此不问了');
   one.tick();
   await settle();
   one.page.visibilityState = 'hidden';
@@ -112,7 +114,7 @@ test('名单随报告走，报成了再取哪几份该亮点；为它换过来�
   assert.equal(change, null);
 });
 
-test('「最近改过的」不列名单里有的，名单里的一并说标题；不在了的不说', async () => {
+test('「最近改过的」不列名单里有的，名单里的一并说标题；不在了的不说', async (t) => {
   const workspace = await tempDir('coda-artifacts-ws-');
   const state = await tempDir('coda-artifacts-state-');
   await mkdir(join(workspace, 'docs'));
@@ -129,6 +131,9 @@ test('「最近改过的」不列名单里有的，名单里的一并说标题�
   assert.deepEqual(answer.files.map((one) => one.path).sort(), ['b.md', 'd.md', 'f.md'], '去掉名单里的再取头几个');
   assert.deepEqual(answer.opened, [{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }, { id: ids['docs/c.md'], path: 'docs/c.md', title: '标题 docs/c.md' }]);
   assert.deepEqual((await ask({ id: ids['a.md'] })).opened, []);
+  const undo = failRead(join(state, 'files', ids['docs/c.md'], 'meta.json'));
+  t.after(undo);
+  assert.deepEqual((await ask({ id: ids['a.md'], opened })).opened, [{ id: ids['a.md'], path: 'a.md', title: '标题 a.md' }, { id: ids['docs/c.md'] }], '一时读不出的只说编号，不当不在了');
 });
 
 test('首页的「最近」不重复列上面有的，后面的补上来', () => {

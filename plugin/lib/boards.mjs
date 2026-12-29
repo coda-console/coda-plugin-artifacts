@@ -195,8 +195,9 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
           const { mtimeMs: mtime, size } = await stat(join(meta.checkout, meta.path));
           const [{ title }] = await home.named(meta.checkout, [{ path: meta.path, mtime, size }]);
           return { id: one, path: nameOf(meta), title };
-        } catch {
-          return null; // 不在了、读不出：页面照名字列
+        } catch (error) {
+          // 不在了的不说，页面照名字列；一时读不出的只说编号：不说的，页面当它现在开不到。
+          return ['not_found', 'outside_workspace', 'ENOENT', 'ENOTDIR'].includes(error.code) ? null : { id: one };
         }
       }));
       const recent = await recentFiles(state, checkout, { except: [id, ...ids] });
