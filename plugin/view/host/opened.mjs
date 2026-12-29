@@ -58,8 +58,20 @@ export function createOpened({ screen, ask = call, page = globalThis.document, t
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    /** 停在首页：露着的时候隔一会儿问一次哪几份该亮点，`signal` 中止时说一声不在首页了。 */
+    /**
+     * 停在首页，`signal` 中止时说一声不在首页了：名单还没问到就接着问；名单上的（后到的也是）问标题、照名字开不开得到；露着的时候隔一会儿问一次哪几份该亮点。
+     */
     watch(session, signal) {
+      let asked = new Set(); // 问过标题的
+      const name = () => {
+        const list = ids(session);
+        const more = list.some((id) => !asked.has(id));
+        asked = new Set(list);
+        if (more) ask('boards/recent', { session, opened: list }, { signal }).then(({ opened }) => signal.aborted || this.named(session, opened, list)).catch(() => {});
+      };
+      signal.addEventListener('abort', this.onChange((of) => of === session && name()), { once: true });
+      name();
+      screen.catchUp(session);
       const view = `h-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       let timer = null;
       let met = false;

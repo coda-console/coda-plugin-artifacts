@@ -12,18 +12,22 @@ import { failRead } from './support/faults.mjs';
 import { mockCoda, request, SAMPLE, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 /** 名单是 `files` 的一页。 */
-function pageOf(files, { answer = () => ({ beside: [] }) } = {}) {
+function pageOf(files, { answer = () => ({ beside: [] }), recent = () => ({ opened: [] }) } = {}) {
   const listeners = new Set();
   const asked = [];
+  const dots = () => asked.filter(([path]) => path === 'files/home');
   const waiting = [];
   const events = {};
   const page = { visibilityState: 'visible', addEventListener: (type, run) => { events[type] = run; } };
-  const screen = { files: () => files, onChange: (run) => listeners.add(run) };
+  const late = [];
+  const screen = { files: () => files, onChange: (run) => listeners.add(run), catchUp: (session) => late.push(session) };
   const opened = createOpened({
     screen, page, timers: { setTimeout: (run, ms) => (waiting.push({ run, ms }), waiting.length), clearTimeout: (n) => { if (n) waiting[n - 1] = null; } },
-    ask: async (path, body, how) => { asked.push([path, body, how]); return answer(body); },
+    ask: async (path, body, how) => { asked.push([path, body, how]); return path === 'boards/recent' ? recent(body) : answer(body); },
   });
-  return { opened, asked, page, fire: () => events.visibilitychange(), later: () => waiting.filter(Boolean), tick: () => { const [one] = waiting.filter(Boolean); waiting.fill(null); one.run(); } };
+  /** 名单上多了、少了几份。 */
+  const lists = (next) => { files = next; for (const run of listeners) run('s'); };
+  return { opened, lists, late, asked: { get length() { return dots().length; }, at: (n) => dots().at(n) }, titles: () => asked.filter(([path]) => path === 'boards/recent').map(([, body]) => body), page, fire: () => events.visibilitychange(), later: () => waiting.filter(Boolean), tick: () => { const [one] = waiting.filter(Boolean); waiting.fill(null); one.run(); } };
 }
 const settle = () => new Promise((done) => setImmediate(done));
 
@@ -49,8 +53,8 @@ test('停在首页：当场问，隔几秒再问；藏起来不问，露出来�
   const stop = new AbortController();
   one.opened.watch('s', stop.signal);
   await settle();
-  assert.deepEqual([one.asked.length, one.asked[0][1].files, one.opened.dotted('s', 'a'), one.later().map(({ ms }) => ms)], [1, ['a'], true, [ASK_MS]]);
-  assert.equal(one.asked[0][2].limit, ASK_MS, '一次没有回答，不能从此不问了');
+  assert.deepEqual([one.asked.length, one.asked.at(0)[1].files, one.opened.dotted('s', 'a'), one.later().map(({ ms }) => ms)], [1, ['a'], true, [ASK_MS]]);
+  assert.equal(one.asked.at(0)[2].limit, ASK_MS, '一次没有回答，不能从此不问了');
   one.tick();
   await settle();
   one.page.visibilityState = 'hidden';
@@ -62,12 +66,30 @@ test('停在首页：当场问，隔几秒再问；藏起来不问，露出来�
   await settle();
   assert.equal(one.asked.length, 3);
   stop.abort();
-  assert.deepEqual([one.asked.at(-1)[1].gone && one.asked.at(-1)[1].files.length === 1, one.asked.at(-1)[1].view === one.asked[0][1].view, one.later().length], [true, true, 0]);
+  assert.deepEqual([one.asked.at(-1)[1].gone && one.asked.at(-1)[1].files.length === 1, one.asked.at(-1)[1].view === one.asked.at(0)[1].view, one.later().length], [true, true, 0]);
 
   const old = pageOf([{ id: 'a', name: 'a.md' }], { answer: () => Promise.reject(Object.assign(new Error('没有'), { code: 'not_found' })) });
   old.opened.watch('s', new AbortController().signal);
   await settle();
   assert.deepEqual([old.asked.length, old.later().length], [1, 0]);
+});
+
+test('停在首页时名单还没问到：接着去问；后到的那几份也问标题、照名字开不开得到，问过的、去掉的不再问', async () => {
+  const [a, b] = [{ id: 'a', name: 'a.md' }, { id: 'b', name: 'b.md' }];
+  const one = pageOf([], { recent: ({ opened }) => ({ opened: opened.filter((id) => id !== 'a').map((id) => ({ id, title: `标题 ${id}` })) }) });
+  const stop = new AbortController();
+  one.opened.watch('s', stop.signal);
+  assert.deepEqual([one.late, one.titles()], [['s'], []]);
+  one.lists([a, b]);
+  await settle();
+  assert.deepEqual([one.titles(), one.opened.rows('s').map((row) => row.name), one.opened.taken('s')], [[{ session: 's', opened: ['a', 'b'] }], ['a', '标题 b'], ['b.md']]);
+  one.lists([b]);
+  one.lists([b, { id: 'c', name: 'c.md' }]);
+  await settle();
+  assert.deepEqual(one.titles().slice(1), [{ session: 's', opened: ['b', 'c'] }]);
+  stop.abort();
+  one.lists([b, { id: 'd', name: 'd.md' }]);
+  assert.equal(one.titles().length, 2, '不在首页了，不问');
 });
 
 test('名单随报告走，报成了再取哪几份该亮点；为它换过来的只说一次', async (t) => {
