@@ -552,7 +552,7 @@ step('手上：图片里圈了一块、话写到一半，「请助手做」写�
   assert.deepEqual(await a.errors(), []);
 });
 
-for (const heard of [false, true]) step(`换走：图片「请助手做」正在交就换到另一份，${heard ? '交成了：不多说，回来小条照实写，卡片里不留那句' : '没交成：在眼前那一份上说一次，写明是哪份；回来那条批注在，再交就到'}`, async (rig, phone) => {
+for (const heard of [false, true]) step(`换走：图片「请助手做」正在交就换到另一份，${heard ? '交成了：不多说，回来小条照实写，卡片里不留那句' : '没交成：在眼前那一份上说一次，写明是哪份；回来那条批注在，点左上「再试一次」就换走也一样，再交就到'}`, async (rig, phone) => {
   const a = await titled(rig, phone);
   a.go('乙.board.json');
   await at(a, '乙.board.json');
@@ -590,8 +590,27 @@ for (const heard of [false, true]) step(`换走：图片「请助手做」正在
     await a.click('[data-comment-pin]');
     await until('气泡照实写', () => a.has('[data-comment-status]', '再试一次'));
     await a.shot(`换走-图片回来-${phone ? 'ios' : 'mac'}`);
+    await a.ev(`(${STORE}.setActive(null), null)`);
+    // 左上的「再试一次」也一样：按了就换走，回来的下场在白板上说，那条还是那一条
+    await until('左上写着没送到', () => a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条'));
+    const again = Promise.withResolvers();
+    rig.rig.tell = () => again.promise;
+    await a.click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
+    await until('又在交了', () => rig.told.length === 2);
+    await turn(a, '乙.board.json');
+    assert.ok(!await a.has('#ca-notice .ca-notice-text', '「丁」里有 1 条没交出去'), '还没有下场');
+    again.resolve({ told: false });
+    await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「丁」里有 1 条没交出去：这个会话归档了，换一个'));
+    await a.shot(`换走-图片再试没交成-${phone ? 'ios' : 'mac'}`);
+    rig.rig.tell = () => ({ told: true });
+    await turn(a, PICTURE);
+    await until('左上还写着没送到', () => a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条'));
+    assert.equal(new Set(rig.told.map(([, letter]) => /^条目：(.+)$/m.exec(letter)[1])).size, 1, '两次说的是同一条');
+    assert.deepEqual(await a.ev(`[${STORE}.drafts.length, ${STORE}.threads.length]`), [0, 1], '没有多出一条');
+    await a.click('[data-comment-pin]');
+    await until('气泡里也能再试', () => a.has('[data-comment-status]', '再试一次'));
     await a.click('[data-comment-status] button', '再试一次');
-    await until('再交到了', () => rig.told.length === 2);
+    await until('再交到了', () => rig.told.length === 3);
     await a.ev(`(${STORE}.setActive(null), null)`);
   }
   await until('小条照实写', strip);
