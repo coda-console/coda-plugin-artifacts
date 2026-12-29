@@ -37,7 +37,7 @@ export interface ManyPlaces<A> {
   now?(place: A): A;
   /** 这一处已经没了。文件改了以后由格式叫一声 {@link Picks.check}。 */
   gone?(place: A): boolean;
-  /** 底下那一条中间放什么。 */
+  /** 底下那一条中间放什么。编号别用 `pick-` 开头。 */
   acts?(places: readonly Place<A>[]): readonly PickAct[];
   /** 点 `说一句`、`完成` 之前叫：还有没加上的（手机上正选着的字），这时加上。 */
   settle?(): void;
@@ -47,7 +47,7 @@ export interface ManyPlaces<A> {
   whole?(places: readonly A[]): A | undefined;
   /** 加不下时说什么。不给：`框到 20 处，一次最多 12 处`。`count` 是新来的几处。 */
   full?(count: number): string;
-  /** 还没说话时选着的几处归格式自己存（白板的选中）。不给：共用的存着（`store` 的 `chosen`）。 */
+  /** 还没说话时选着的几处归格式自己存（白板的选中）。不给：共用的存着（`store` 的 `chosen`）。它变了要叫 `hostPicking` 的 `draw`。 */
   readonly hand?: { read(): readonly Place<A>[]; write(places: readonly Place<A>[]): void };
 }
 

@@ -15,12 +15,11 @@ const keepFocus = (event: { preventDefault(): void }): void => event.preventDefa
 export function PlaceLines<A>({ comments, places, drop }: { comments: CommentsController<A>; places: readonly Place<A>[]; drop?(id: string): void }): ReactNode {
   const [all, setAll] = useState(false);
   const shown = all ? places : places.slice(0, LINES);
-  const { gone } = comments.picks?.many ?? {};
   return (
     <div className="cds-places" data-place-lines="">
       {shown.map(({ id, anchor }) => {
         const label = comments.labelOf(anchor);
-        const lost = gone?.(anchor) === true;
+        const lost = comments.picks?.many.gone?.(anchor) === true;
         return (
           <div key={id} className="cds-place" data-place-line={id} data-place-lost={lost ? '' : undefined}>
             <button type="button" className="cds-place-go" data-place-go="" title={label} disabled={lost} onClick={() => comments.adapter.reveal?.(anchor)}>

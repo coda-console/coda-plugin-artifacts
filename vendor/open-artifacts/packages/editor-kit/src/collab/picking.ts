@@ -4,28 +4,36 @@ import { flushSync } from 'react-dom';
 import type { Chrome } from '../chrome/index.ts';
 import type { CommentsController } from './comments.ts';
 import { focusComposer } from './composer-focus.ts';
-import { pickingBar, type PickingBar } from './picks.ts';
+import type { ManyPlaces } from './places.ts';
+import { pickingBar } from './picks.ts';
 
 /**
- * `draw`：格式中间那几颗变了（批注这边没动静）时叫一声。`escaped`：Esc 在别处听到的（网页的框里）转给它，回答用掉没有。
+ * `draw`：批注这边没动静、那一条却该变时叫一声：格式自己存着的几处（{@link ManyPlaces.hand}）变了，中间那几颗变了。`escaped`：Esc 在别处听到的（网页的框里）转给它，回答用掉没有。
  * 一处一句的格式，叫了也什么都不做。
  */
 export function hostPicking<A>(chrome: Chrome, comments: CommentsController<A>): { draw(): void; escaped(): boolean; stop(): void } {
   const { picks, store } = comments;
   if (!picks) return { draw() {}, escaped: () => false, stop() {} };
   let face = '';
-  /** 卡片当场画出来，还在这一下点按里时把光标放回去：晚了 iPhone 不出键盘。 */
-  const then = (run: () => void) => (): void => {
-    flushSync(run);
+  const now = () => pickingBar(picks, store.getState().adding);
+  /**
+   * 样子没变就不重交，所以点的时候再问一遍现在的是哪一颗：几处可能已经换过了。
+   * 卡片当场画出来，还在这一下点按里时把光标放回去：晚了 iPhone 不出键盘。
+   */
+  const press = (id: string) => (): void => {
+    const bar = now();
+    const one = bar && [...bar.acts, bar.go].find((each) => each.id === id);
+    if (!one || one.disabled) return;
+    if (!id.startsWith('pick-')) return one.run();
+    flushSync(one.run);
     focusComposer();
   };
-  const facing = (bar: PickingBar | null): string => (bar === null ? '' : JSON.stringify(bar));
   const draw = (): void => {
-    const bar = pickingBar(picks, store.getState().adding);
-    const next = facing(bar);
+    const bar = now();
+    const next = bar === null ? '' : JSON.stringify(bar);
     if (next === face) return;
     face = next;
-    chrome.picking(bar && { ...bar, acts: bar.acts.map((one) => (one.id.startsWith('pick-') ? { ...one, run: then(one.run) } : one)), go: { ...bar.go, run: then(bar.go.run) } });
+    chrome.picking(bar && { ...bar, acts: bar.acts.map((one) => ({ ...one, run: press(one.id) })), go: { ...bar.go, run: press(bar.go.id) } });
   };
   const escaped = (): boolean => {
     let used = false;

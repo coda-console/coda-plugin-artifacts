@@ -500,6 +500,22 @@ test('底下那一条跟着换；Esc 一下只退一层：开着层先归外框�
   assert.equal(win.fire('keydown', { key: 'Escape' }), false);
 });
 
+test('底下那几颗点的时候照现在的几处办：换大一圈以后数和字都没变，再点还能再大一圈', async (t) => {
+  pane(t);
+  const format = paragraphs();
+  // 格式就用交给它的那一列，不自己再问一遍。
+  format.adapter.many.acts = (places) => [{ id: 'bigger', label: '大一圈', run: () => one.picks.swap(places.at(-1).id, `外${places.at(-1).anchor}`) }];
+  const one = await page(t, format);
+  let bar = null;
+  const hosted = hostPicking({ picking: (next) => { bar = next; }, state: { get: () => ({ layer: null }) } }, one.comments);
+  one.picks.pick(['甲', '乙']);
+  one.picks.begin();
+  bar.acts[0].run();
+  bar.acts[0].run();
+  assert.deepEqual(one.picks.places().map((each) => each.anchor), ['甲', '外外乙']);
+  hosted.stop();
+});
+
 test('按着 ⇧：松开、换窗就回来；拖着的时候不变；正在打字的不算，鼠标动了也不算', (t) => {
   const win = pane(t);
   const heard = [];

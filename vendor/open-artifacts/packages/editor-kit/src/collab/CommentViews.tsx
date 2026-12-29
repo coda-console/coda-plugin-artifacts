@@ -684,6 +684,8 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
     // Words begun elsewhere and not sent wait where they were written.
     drafts.forEach((one) => {
       if (comments.isWholeAnchor(one.anchor) || one.id === writing?.id) return;
+      // One place, one box: others kept there wait unseen. Several places may meet, and each stays in reach.
+      if (!comments.picks && draft !== null && comments.draftIndex([one], draft) === 0) return;
       const at = place(one.anchor, null);
       if (at) out.push({ key: `kept:${one.id}`, thread: null, anchor: one.anchor, state: at.state, world: at.world, beside: at.beside, draft: one.id });
     });
