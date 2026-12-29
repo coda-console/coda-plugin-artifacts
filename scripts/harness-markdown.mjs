@@ -27,6 +27,7 @@ import { focusTextChecks } from './harness-focus.mjs';
 import { mockStart } from './start-rig.mjs';
 import { startSteps } from './start-steps.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
+import { severalSteps } from './markdown-steps-several.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
@@ -2084,6 +2085,7 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
   await until('列表', async () => (await each('[data-comments-panel]')).length === 1);
   assert.ok((await each('[data-comments-panel]'))[0].includes('已处理 1'));
 });
+severalSteps({ check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, until, sleep, click, pick, write, cards, each, shot, open, visit, mode, frames, artifact, markIds, IOS, settled, fold, onDisk, writeFile, at });
 check('eye', '右上的眼睛：没有批注时没有；发一条就出来；藏掉再从列表点开那一条，标记和眼睛都回来；按它不收气泡、不抢打字的焦点', async () => {
   const name = await open(SAMPLE);
   await corners();
