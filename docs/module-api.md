@@ -2807,7 +2807,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `do` | 另带 |
 | --- | --- |
 | `move` | `layer`、`to` |
-| `order` | `layer`、`after`：放在哪一层的紧上面 |
+| `order` | `layer`、`after`：放在哪一层的紧上面。中间写不下更细的先后时，别的层跟着重排（`add` 也一样），算在同一步里 |
 | `hide` | `layer`、`hidden` |
 | `set` | `layer`、`set: { 哪一项: 新值 }`，最多 8 项，`null` 是去掉 |
 | `add` | `layer`、`data`、`after?`。放图的 `px` 要先交上来（第 21 节）；要转的在排队之前转好，回执带 `shrunk` |
