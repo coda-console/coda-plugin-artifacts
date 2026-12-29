@@ -202,7 +202,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   const picks = comments.picks!;
   type State = ReturnType<typeof store.getState>;
   function isWhole(anchor: string): boolean {
-    return tools.wholePage(page.file().text, nowOf(anchor));
+    // 底色上的一个点不是整个网页（`pointing.ts` 的 `isWhole` 也这么判）。
+    return tools.wholePage(page.file().text, nowOf(anchor)) && !here(anchor).at?.empty;
   }
 
   /** 写着的、写了一半搁着的。整份的不指着哪一处。 */
@@ -383,6 +384,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   /**
    * 几处的各描一圈；卡片、选中条贴着的那一处归 spot.ts 画。加减时右上角打勾，刚加上的粗一点：`大一圈` 管的是它。
    * 没在加减时，按着 ⇧ 点进选着的一处里面也是去掉：贴着条的那一处、只选中一处的也交给框里认，只是不画（`near`）。
+   * 只选中一处的（`only`），从它的字上拖是选字，别的都是框选：框里不另记一份，只听这里的。
    */
   const rings = page.marks('picks', {
     draw({ text }) {
@@ -396,7 +398,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
         const tucked = !on || id === near?.id; // 归 spot.ts 画
         if (!adding && !held && (tucked || places.length < 2)) return [];
         const { sure, at } = look(text, nowOf(anchor));
-        const tone = adding ? `multi${id === fresh?.id ? ' fresh' : ''}` : held ? `held${tucked ? ' near' : ''}` : 'pick';
+        const tone = adding ? `multi${id === fresh?.id ? ' fresh' : ''}` : held ? `held${tucked ? ' near' : ''}${on ? '' : ' only'}` : 'pick';
         return at && sure !== 'gone' ? [{ id, at, look: 'ring', tone }] : [];
       });
     },

@@ -6,7 +6,7 @@ import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 export function steps(h) {
   const { run, inside, until, click, sleep, DESK, IOS, WEBKIT } = h;
-  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, openId } = talking(h);
+  const { store, WORDS, POINT, picked, pointAt, choose, field, saved, card, marks, openId, heard } = talking(h);
   const MAC = !IOS;
   const labels = (list) => run(`${list}.map(({ anchor }) => ${DESK}.page.tools.label(${DESK}.page.file().text, anchor))`);
   /** 管着的那一列：写着的那句话的，不然是选着的几处。 */
@@ -35,6 +35,7 @@ export function steps(h) {
     await h.act({ type: 'drag', x: edge('left', Math.min) - 10, y: edge('top', Math.min) - 10, toX: edge('right', Math.max) + 10, toY: edge('bottom', Math.max) + 10, ...more });
   }
   const shift = async (selector, n, { fx = 0.5, fy = 0.5 } = {}) => {
+    await heard();
     const at = await h.spotOf(selector, n);
     const [x, y] = [at.left + at.width * fx, at.top + at.height * fy];
     await h.act({ type: 'move', x, y, shift: true });
@@ -352,6 +353,7 @@ export function steps(h) {
           await choose(...H3(0));
           await h.act({ type: 'drag', x: left + 2, y: top + height / 2, toX: left + Math.min(width, 34), toY: top + height / 2 });
           await until('选着两个字', async () => (await picked()).picked?.words);
+          await heard();
           return [left + 14, top + height / 2];
         };
         const [x, y] = await words();
@@ -373,6 +375,104 @@ export function steps(h) {
         await shift('.card h3', 1, WORDS);
         await until('选上标题', async () => /只待一天/.test((await picked()).picked?.label ?? '') && /标题/.test((await picked()).picked.label));
         await h.visit(name);
+      },
+    },
+    {
+      id: 'several-text', title: '从哪拖是选字，只看手上是不是只选着那一处：框出来只剩一处、走过大一圈、正选着它里面几个字都算；放下了、选着空处一点，都是框选',
+      async run() {
+        if (IOS) return '手指没有框选';
+        await h.open();
+        await pointAt();
+        const few = async () => (await picked()).picked?.words ?? null;
+        /** 在一段字上横着拖一小截。 */
+        const over = async (selector, n, from = 4, by = 60) => {
+          const { left, y } = await h.spotOf(selector, n);
+          await h.act({ type: 'drag', x: left + from, y, toX: left + from + by, toY: y });
+        };
+        await sweep(0, 0);
+        await until('框出来只有一张', async () => (await picked()).picked !== null);
+        await over('.card h3', 0);
+        await until('框出来的那一处：拖着是选字', async () => /两天/.test(await few() ?? ''));
+        await choose(...H3(1));
+        await click('.ca-chrome [data-id="bigger"]');
+        await until('走了一圈', async () => (await picked()).picked?.up === 1);
+        await over('.card p', 1);
+        await until('走过大一圈：外面那一圈的字上也是选字', few);
+        const first = await few();
+        await over('.card p', 1, 40);
+        await until('正选着几个字：改选另外几个', async () => { const now = await few(); return now !== null && now !== first; });
+        // 放下以后：同一段字上起手，又是框选。
+        await choose('header p', 0, WORDS);
+        await h.key('Escape');
+        await until('放下了', async () => (await picked()).picked === null);
+        const wide = async () => {
+          const head = await h.spotOf('header p');
+          const to = await box('.card', 0);
+          await h.act({ type: 'drag', x: head.left + 4, y: head.top + 4, toX: Math.max(to.right, head.left + head.width) + 8, toY: to.bottom + 8 });
+          await until('是框选', async () => (await now()).length > 0);
+          assert.equal(await few(), null);
+          await h.key('Escape');
+          await until('又放下了', async () => (await now()).length === 0);
+        };
+        await wide();
+        // 空处的一个点：装着它的那一块没有选着。
+        const join = await h.spotOf('#join');
+        const [x, y] = [join.left + join.width * 0.7, join.top + join.height * 0.75];
+        await h.press(x, y);
+        await until('选着空处一点', async () => /空白处/.test((await picked()).picked?.label ?? ''));
+        const title = await h.spotOf('#join h2');
+        await h.act({ type: 'drag', x: title.left + 4, y: title.y, toX: title.left + 24, toY: title.y });
+        await until('框到了空的，那一点放下了', async () => (await picked()).picked === null);
+        assert.equal(await few(), null, '空处一点：拖着是框选');
+      },
+    },
+    {
+      id: 'several-quit', title: '加减时拖着框按 Esc 退出来，松手什么都不加、不换',
+      async run() {
+        if (IOS) return '手指没有框选';
+        await h.open();
+        await gather(H3(0));
+        const [from, to] = [await box('.card', 1), await box('.card', 2)];
+        const path = [[from.left - 10, from.top - 10], [from.left + 60, from.top + 60], [to.right + 10, to.bottom + 10]];
+        await h.act({ type: 'move', x: path[0][0], y: path[0][1] });
+        await h.act({ type: 'down', x: path[0][0], y: path[0][1] });
+        for (const [x, y] of path.slice(1)) await h.act({ type: 'move', x, y, how: 'down' });
+        await sleep(200);
+        await h.shot('several-quit');
+        await h.key('Escape');
+        await until('退出来了', async () => (await bar()) === '');
+        await h.act({ type: 'up', x: path[2][0], y: path[2][1] });
+        await sleep(400);
+        assert.deepEqual([await now(), await picked()], [[], { on: true, picked: null }], '松手什么都没选上');
+        // 手还好使：接着框一片。
+        await sweep(1, 2);
+        await until('再框照样行', async () => (await now()).length === 2);
+      },
+    },
+    {
+      id: 'several-ground', title: '页面底色上的空白点也算一处：能接着加、能当头一处，留得下来',
+      async run() {
+        await h.open(h.samplePage({ head: '<style>body { padding: 0 28px }</style>' })); // 两边各露出一条底色
+        await gather(H3(0));
+        const ground = await inside("(() => { for (let y = 60; y < innerHeight - 90; y += 6) for (const x of [12, innerWidth - 14]) if (/^(BODY|HTML)$/.test(document.elementsFromPoint(x, y).find((one) => one.contains(document.body) || document.body.contains(one))?.tagName)) return { x, y }; return null; })()");
+        assert.ok(ground, '样子页上有露着底色的地方');
+        const at = await run("(({ x, y }) => ({ x, y }))(document.querySelector('.hp-page').getBoundingClientRect())");
+        await h.press(at.x + ground.x, at.y + ground.y);
+        await count(2, '底色上的一点加上了');
+        assert.match((await now())[1], /空白处/);
+        await h.shot('several-ground');
+        await click('.ca-chrome [data-id="pick-cancel"]');
+        await h.press(at.x + ground.x, at.y + ground.y);
+        await until('只选着这一点', async () => /空白处/.test((await picked()).picked?.label ?? ''));
+        await adding('.ca-chrome [data-id="again"]');
+        await h.touch(...H3(1));
+        await count(2, '从它接着加');
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('光标在留话框里', async () => (await field()) === '');
+        await h.type('这里空着');
+        await click('button', '先记下');
+        const [one] = await saved(1);
+        assert.match(one.label, /空白处.* 等 2 处/);
       },
     },
     {

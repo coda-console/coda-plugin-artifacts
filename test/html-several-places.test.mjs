@@ -56,7 +56,7 @@ test('没在加减时，框里说点到了选着的一处（按着 ⇧）：去�
   press(WORDS[0]);
   assert.deepEqual([chosen(w), picked(w)], [[], WORDS[2]]);
   const only = w.marks('picks');
-  assert.deepEqual(only.map((one) => [one.tone, one.at.n]), [['held near', nth(w, 2)]], '只选中一处的也交给框里认');
+  assert.deepEqual(only.map((one) => [one.tone, one.at.n]), [['held near only', nth(w, 2)]], '只选中一处的也交给框里认，从它的字上拖是选字');
   w.press('picks', only[0].id);
   assert.deepEqual([picked(w), w.marks('picks'), w.pointing.get().on], [null, [], true]);
   w.area([nth(w, 0), nth(w, 1)]);
@@ -131,6 +131,41 @@ test('整个网页不和别的一起说', async (t) => {
   await w.pointing.step(1);
   assert.equal(w.elements()[w.at(w.pointing.get().picked.anchor)].tag, 'body');
   assert.equal(w.remarks.more(), false);
+});
+
+test('页面底色上的一个点不是整个网页：能接着加，也能从它接着加', async (t) => {
+  const w = await started(t);
+  const { n } = w.elements().find((one) => one.tag === 'body');
+  const ground = (at) => ({ at: { n, tag: 'body', words: '', empty: true, spot: [at, 0.5], size: [800, 600], wide: 800, rect: { x: 0, y: 0, width: 800, height: 600 } } });
+  w.tap(nth(w, 0));
+  w.remarks.gather();
+  w.tap(n, ground(0.1));
+  assert.deepEqual([w.now().chosen.length, w.said], [2, []]);
+  w.picks.cancel();
+  w.tap(n, ground(0.1));
+  assert.equal(w.remarks.more(), true);
+  assert.deepEqual(w.marks('picks').map((one) => one.at.empty), [true], '框里认得出它是空处的一点');
+  w.remarks.gather();
+  w.tap(nth(w, 1));
+  assert.equal(w.now().chosen.length, 2);
+  w.tap(n);
+  assert.deepEqual([w.now().chosen.length, w.said], [2, ['整个网页要单独说']], '真是整个网页的照旧不收');
+});
+
+test('只选着一处才从它的字上拖着选字：几处的、开着的都不是', async (t) => {
+  const w = await started(t);
+  const only = () => w.marks('picks').filter((one) => / only$/.test(one.tone)).map((one) => one.at.n);
+  w.area([nth(w, 0)]);
+  assert.deepEqual(only(), [nth(w, 0)], '框出来只剩一处');
+  await w.pointing.step(1);
+  assert.deepEqual(only(), [w.elements()[nth(w, 0)].parent.n], '走过大一圈');
+  w.pointing.escape();
+  assert.deepEqual(only(), [], '放下了');
+  w.area([nth(w, 0), nth(w, 1)]);
+  assert.deepEqual(only(), []);
+  w.tap(nth(w, 2));
+  w.remarks.begin();
+  assert.deepEqual(only(), [], '在写着的不算');
 });
 
 test('说一句：几处都带上，卡片贴着刚才那处；去掉头一处还是同一份话；回去接着指再完成，字都在', async (t) => {

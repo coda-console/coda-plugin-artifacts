@@ -502,14 +502,15 @@ export const mountChrome: MountChrome = (options) => {
     return [[act('picked', said, () => {}, { still: true })], ...(acts.length ? [acts.map(one)] : []), [one(go)]];
   }
 
-  /** 点起来的几颗要不用滑就看得到：放不下时先换短句，再收紧间距。每次都从长句试起，地方够了就换回来。 */
+  /** 点起来的几颗要不用滑就看得到：放不下时先换短句，再收紧间距，还不下就把那句叠成两行。每次都从长句试起，地方够了就换回来。 */
   function drawPicking(available: number): void {
     const { said, short } = picking!;
-    const steps: [string, boolean][] = [...(said === short ? [] : [[said, false] as [string, boolean]]), [short, false], [short, true]];
+    const steps: [string, boolean][] = [...(said === short ? [] : [[said, false] as [string, boolean]]), [short, false], [short, true], [short.replace('，', '，\n'), true]];
     for (const [words, tight] of steps) {
       const groups = pickGroups(picking!, words);
       const nodes = drawGroups(bar, barDrawn, groups);
       bar.classList.toggle('cc-tight', tight);
+      nodes[0]!.classList.toggle('cc-two', words.includes('\n'));
       nodes.forEach((node, n) => node.classList.toggle('cc-solid', n === nodes.length - 1));
       fitInto(available, nodes, groups);
       if (bar.scrollWidth <= bar.clientWidth) return;

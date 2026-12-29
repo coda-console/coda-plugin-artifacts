@@ -577,13 +577,14 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     await act({ type: 'key', key: 'Escape' }); await until(() => heardOf('point-end')[0]);
     await act({ type: 'click', x: box($('join')).x + 6, y: box($('join')).y + 6 }); await until(() => heardOf('pointed').length === 4, 600);
     if (heardOf('point-end').length !== 1 || heardOf('pointed').length !== 4) fail('Escape 只报一声，停不停外面定', says);
-    // 没点中过的，在字上拖也是框一片；先点中那一段，再在它的字上拖才是选字
+    // 外面说手上只选着哪一处，才从它的字上拖着选字；别的都是框一片
+    const only = (el) => tell({ kind: 'marks', marks: el ? [{ id: 'one', at: { n: nOf(el) }, look: 'ring', tone: 'held near only' }] : [] });
     tell({ kind: 'point', on: false }); await wait(60);
     await show($('sheet')); $('field').focus(); heard.length = 0; says.length = 0;
     tell({ kind: 'point', on: true });
     const span = (el, a, b) => { const range = document.createRange(); range.setStart(el.firstChild, a); range.setEnd(el.firstChild, b); return range.getBoundingClientRect(); };
     const sweep = (box) => act({ type: 'drag', x: box.left + 1, y: box.top + box.height / 2, toX: box.right - 1, toY: box.top + box.height / 2 });
-    const first = async (el) => { const { left, top, height } = span(el, 0, 1); await act({ type: 'click', x: left + 2, y: top + height / 2 }); await until(() => heardOf('pointed').at(-1)?.at?.n === nOf(el), 600); await wait(80); says.length = 0; };
+    const first = async (el) => { const { left, top, height } = span(el, 0, 1); await act({ type: 'click', x: left + 2, y: top + height / 2 }); await until(() => heardOf('pointed').at(-1)?.at?.n === nOf(el), 600); await wait(80); only(el); says.length = 0; };
     await sweep(span($('words'), 3, 8)); await until(() => heardOf('area')[0], 600); await wait(80);
     if (heardOf('area').length !== 1 || heardOf('words').length > 0 || !getSelection().isCollapsed) fail('没点中过就拖：框一片', says);
     // 大网页上描圈慢：框照样跟手，手停下以后圈补到最后的框，松手就都收走
@@ -611,6 +612,21 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
     if (heard.length > 0 || document.activeElement !== $('field')) fail('选字时网页收到了、焦点丢了', heard, document.activeElement.localName);
     await first($('inlink')); await sweep(span($('inlink'), 0, 3)); await until(() => heardOf('words').at(-1)?.at, 600); await wait(80);
     if (heardOf('words').at(-1)?.text !== '一个链' || heardOf('pointed').length > 0 || heard.length > 0) fail('拖过链接里的字', says, heard);
+    // 放下了：同一段字上又是框一片
+    only(null); getSelection().removeAllRanges(); await wait(300); says.length = 0;
+    await sweep(span($('words'), 3, 8)); await until(() => heardOf('area')[0], 600); await wait(80);
+    if (heardOf('area').length !== 1 || heardOf('words').length > 0) fail('放下以后再拖：框一片', says);
+    // 拖着框的时候开始、退出多选：这一下作废，框收掉，松手什么都不报
+    for (const many of [true, false]) {
+      const { left: x1, top: y1 } = span($('words'), 3, 4);
+      says.length = 0; await act({ type: 'down', x: x1, y: y1 }); await act({ type: 'move', x: x1 + 200, y: y1 + 60 }); await frames(2);
+      if (drawn('band').length !== 1) fail('先拖出一个框', drawn('band'));
+      tell({ kind: 'point', on: true, many });
+      if (drawn('band').length > 0) fail('框没收掉', many);
+      await act({ type: 'move', x: x1 + 210, y: y1 + 66 }); await act({ type: 'up', x: x1 + 210, y: y1 + 66 }); await wait(80);
+      if (heardOf('area').length + heardOf('pointed').length + heardOf('words').length > 0) fail('多选换了，松手还报', many, says);
+    }
+    await first($('words')); await sweep(span($('words'), 3, 8)); await until(() => heardOf('words')[0]?.at, 600);
     // 再点一样东西：选着的字先放下
     says.length = 0; const [x, y] = mid($('field')); await act({ type: 'click', x, y }); await until(() => heardOf('pointed')[0], 600); await wait(250);
     if (says.map(({ kind, at }) => `${kind}${at ? '' : '-'}`).filter((one) => one !== 'where-').join() !== 'words-,pointed' || !getSelection().isCollapsed) fail('选着字再点', says);

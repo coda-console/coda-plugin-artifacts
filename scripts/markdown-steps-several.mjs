@@ -463,6 +463,16 @@ export function severalSteps(h) {
         const now = await ev(LOOK);
         fits(now, ['加上', '取消', '说一句'], `带「加上」，${wide} 宽`);
         seen.push(now.words[0]);
+        // 最宽的一种：一处没选、手上又选着几个字，那一句没有更短的可换。
+        await touch('周六早上出发', P); // 头一下只是放开选着的字
+        await until('放开了', async () => !(await bar()).includes('|加上|'));
+        await touch('周六早上出发', P);
+        await until('一处没选', async () => (await bar()).startsWith('点一下'));
+        await pick('炉子大家公用', P);
+        await until('有加上', async () => (await bar()).includes('|加上|'));
+        const none = await ev(LOOK);
+        fits(none, ['加上', '取消', '说一句'], `一处没选、带「加上」，${wide} 宽`);
+        assert.match(none.words[0], /^点一下/);
         await shot(`several-fit-${wide}`);
         await push('pick-cancel');
         await until('退出来了', async () => (await bar()) === '');

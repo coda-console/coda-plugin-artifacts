@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：几处一起说，网页这边的三处
+
+框出来只剩一处、走过「大一圈」以后，从它的字上拖却是框选；按 Esc 放下以后反而还是选字。加减时拖着框按 Esc 退出来，松手把刚框的几样选上了。页面底色上的空白点被当成整个网页，加不上。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside.ts`、`html-editor/src/remarks.ts` | 从哪拖是选字，只听外面交来的那一处（圈上带 `only`），框里不再自己记刚点过什么。开始、退出多选时，正按着的那一下作废，框收掉 |
+| `html-editor/src/remarks.ts` | `isWhole`：底色上的一个点不算整个网页 |
+| `editor-kit/src/chrome/mount.ts` | 底下那一条收紧了还放不下（320 宽、一处没选、带着「加上」），把左边那句叠成两行 |
+
 ## 2026-12-30：点到已经指着的一处，就是去掉它
 
 选几处一起说：点到指着的一处里面（圈里的字、图、按钮）或它右上角的蓝勾，都是去掉那一处；原来网页里点到圈里的字是又加上一处，文档在手机上点蓝勾没反应。几圈叠着的先去最里头那一圈，手指也一样。指针旁边的减号和点下去问的是同一个函数。手机窄的时候，底下那一条先换短句、再收紧，蓝的那颗和「取消」不用滑就看得到。
@@ -18,6 +30,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `editor-kit/src/frame/inside-band.ts` | `own` 说一个点落在指着的哪一处（先画着的蓝勾和空处的圆点，再从点中的那样往外找，说几个字的只认那几行；手指在空处点偏一点才放宽），代替 `dotAt`；`sign` 照它说加还是减。拖着选几个字也搬到这一段里，给手腾地方 |
 | `editor-kit/src/frame/inside.ts` | 点下去先问 `own`，按编号报那一处。画着的几处换了，不等鼠标再动就重看一眼。同一处的圈只换样子时不拆了重画，不然下一帧量好以前点进去认不出是它。按着 ⇧ 点、拖的时候，选着的几个字等报完再放，原来先放掉就没加上 |
+| `editor-kit/src/frame/inside-dom.ts` | 几个取方法的常量标上 `#__PURE__`，用不到的那一段打包时去得掉 |
 | `editor-kit/src/frame/inside-pins.ts`、`html-editor/src/skin.ts` | 蓝勾摆在哪、多大只写一处，画和认都照它 |
 | `html-editor/src/remarks.ts` | 没在加减时，贴着条的那一处、只选中一处的也交给框里认（不画），按着 ⇧ 点进里面也是去掉；剩一处就是平常选中一处的样子 |
 | `markdown-editor/src/{remarks.ts,document.tsx,styles.css}` | `chosenAt` 先认画着的蓝勾（原来不认，手机上点它没反应），几处叠着时取最里头（最短）的一处，原来取后加上的；点完手没动，加减号当场跟着换 |

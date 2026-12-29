@@ -182,9 +182,10 @@ export function steps(h) {
         await choose('h1', 0, WORDS);
         await run(`void ${store}.setActive(${JSON.stringify(one.id)})`);
         await until('又开着那一条', async () => (await card()).length === 1);
+        await choose('h1', 0, WORDS); // 开了那一条，手上选着的就放下了：重新点中，才从它的字上拖着选
         const head = await h.spotOf('h1');
         await h.act({ type: 'drag', x: head.left + 4, y: head.y, toX: head.left + 90, toY: head.y });
-        await until('又选了几个字，气泡收起来', async () => (await picked()).picked?.words && (await openId()) === null);
+        await until('又选了几个字，气泡收着', async () => (await picked()).picked?.words && (await openId()) === null);
       },
     },
     {

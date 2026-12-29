@@ -801,8 +801,6 @@ export function inside(line: InsideLine): void {
   let freeing = 0;
   /** 按下的这一下。`mark`：按在自己画的标记上。`from`：按在字上的哪个字缝，拖起来就是选字；`words`：已经选着了。 */
   let press: { id: number; x: number; y: number; at: number; el: Element; mark: Mark | null; from: Range | null; words: boolean; band: boolean } | null = null;
-  /** 刚指过的那样：只有从它的字上拖才是选字，从别处拖是圈一片。 */
-  let last: Element | null = null;
   /** 正在多选。 */
   let many = false;
   /** 拖着圈一片的那一段，开始指的时候送进来（{@link Band}）；没送到就圈不了，别的照旧。 */
@@ -825,13 +823,14 @@ export function inside(line: InsideLine): void {
     if (next !== sign) crosshair?.replaceSync(POINTING + (sign = next));
   }
   function point(on: boolean, more = false): void {
-    many = on && more;
+    if (pointing === on && many === more) return;
+    // 正拖着的那一下是照刚才的规矩起的手：指不指、是不是多选一变就作废，松手时什么都不报。
+    press = null;
+    band?.clear();
+    many = more;
     if (!on) band?.shift(false);
     if (pointing === on) return signs();
     pointing = on;
-    press = null;
-    last = null;
-    band?.clear();
     hands.clear();
     if (on) {
       band ??= (added.get('band') as unknown as typeof bandOf | undefined)?.({
@@ -872,6 +871,11 @@ export function inside(line: InsideLine): void {
     signs();
   }
 
+  /** 按在手上只选着的那一处里面（外面说的，空处一点的不算）：从它的字上拖是选字，从别处拖是圈一片。 */
+  const alone = (el: Element): boolean => [...marks.values()].some(({ mark: { at, tone } }) => {
+    const its = tone?.includes('only') && !at.empty && finder.find(at); // 当场认，不等下一帧量好
+    return its && contains(its, el);
+  });
   const picked = (): boolean => document.getSelection()?.isCollapsed === false;
   function unpick(): void {
     if (words === '' && !picked()) return;
@@ -911,7 +915,7 @@ export function inside(line: InsideLine): void {
     if (pressed && (pointer.pointerType !== 'mouse' || !onBar(pressed, pointer.clientX, pointer.clientY))) {
       const [x, y, mouse] = [pointer.clientX, pointer.clientY, pointer.pointerType !== 'touch'];
       if (mouse && !pointer.shiftKey) unpick(); // 按着 ⇧ 是接着加：选着的几个字等报完再放
-      press = { id: pointer.pointerId, x, y, at: now(), el: pressed, mark: markAt(x, y), from: mouse && !many && last && isConnected(last) && contains(last, pressed) && band?.onWords(x, y) || null, words: false, band: false };
+      press = { id: pointer.pointerId, x, y, at: now(), el: pressed, mark: markAt(x, y), from: mouse && alone(pressed) && band?.onWords(x, y) || null, words: false, band: false };
       if (mouse) band?.clear();
       // 后面的点击落在这一层上：引导脚本先听到，看见的是链接就会报给外面。手指的不用，抬起时那一下已经拦了；拦早了手指滚不动。
       if (pointer.pointerType !== 'touch') {
@@ -948,7 +952,6 @@ export function inside(line: InsideLine): void {
       apart(event);
       if (swept && picked()) return sayWords();
       if (banded) {
-        last = null;
         const [all, near] = band!.caught(x, y, pointer);
         line.say({ kind: 'area', at: all.map((one) => describe(one)), near, add: pointer.shiftKey });
         return unpick();
@@ -956,14 +959,12 @@ export function inside(line: InsideLine): void {
       if (system || Math.hypot(pointer.clientX - x, pointer.clientY - y) > TAP) return;
       const own = band?.own(x, y, touch) ?? mark;
       if (own) {
-        last = null;
         sayMark(own);
         return unpick();
       }
       const under = isConnected(el) ? el : hit(x, y); // 按着的时候网页重画了
       if (!under) return;
       const { el: found, empty } = pick(under, x, y);
-      last = found;
       line.say({ kind: 'pointed', at: describe(found, { x, y, empty }), add: pointer.shiftKey });
       return unpick();
     }
