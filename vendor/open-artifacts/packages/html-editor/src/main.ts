@@ -41,7 +41,7 @@ function mount(container: HTMLElement, scope: string): () => void {
     const panels = createPanels();
     const remarks = createRemarks({ page, old: versions, pointing, panels, caps, scope, notify, covered: chrome.covered });
     const stay = createStay({ page, viewer: versions.viewer, stayed: caps.focus?.stayed?.() });
-    const focus = createFocus({ focus: caps.focus, page, pointing, old: versions, panels, layer: spots, covered: chrome.covered, stay: stay.now });
+    const focus = createFocus({ focus: caps.focus, page, pointing, chosen: { get: remarks.chosen, subscribe: remarks.comments.store.subscribe }, old: versions, panels, layer: spots, covered: chrome.covered, stay: stay.now });
     chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, pointed: focus, eye: remarks.state, caps, notify, goto: remarks.goto }, { versions, remarks });
     remarks.start();
     stay.start();

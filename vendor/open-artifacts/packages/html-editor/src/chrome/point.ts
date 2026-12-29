@@ -1,6 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 指一处：外框上那一颗、页面四周的边、贴着选中的那一条，和 Esc、上下键。 */
 import type { Act, Chrome } from '@openartifactsai/editor-kit/chrome';
+import { tellFirst } from '@openartifactsai/editor-kit';
 import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import { isComposingKey } from '@openartifactsai/ui';
 import type { Desk } from '../desk.ts';
@@ -15,8 +16,10 @@ const TYPING = 'input, textarea, select, [contenteditable="true"], [role="slider
 /** 离选中的那一处这么近的标记，条才可能压到。 */
 const NEAR = 120;
 
-export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, old, panels, pointed }: Desk, remarks: Remarks): () => void {
+/** `leave`：正在一处一处加减就退出来，回答用掉了没有。 */
+export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, old, panels, pointed }: Desk, remarks: Remarks, leave: () => boolean): () => void {
   const view = page.place.ownerDocument.defaultView!;
+  const { store } = remarks.comments;
   let shown = '';
   /** 条上现在是我们放的：看旧版本时那个位置归 `versions.ts`，不去清它的。 */
   let ours = false;
@@ -27,7 +30,9 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
     const now = JSON.stringify([on, able]);
     if (now !== shown) bar.point(able ? { on, toggle: () => pointing.point(!pointing.get().on) } : null);
     shown = now;
-    if (!picked) {
+    const { adding, chosen } = store.getState();
+    const several = chosen.length > 1;
+    if (adding || (!picked && !several)) {
       pins?.stop();
       pins = null;
       if (ours) chrome.selection(null);
@@ -37,14 +42,16 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
     ours = true;
     pins ??= page.pins(() => chrome.moved());
     const step = (id: string, label: string, by: 1 | -1): Act => ({ kind: 'act', id, label, run: () => pointing.step(by) });
-    const steps = [...(picked.more ? [step('bigger', '大一圈', 1)] : []), ...(picked.up > 0 ? [step('smaller', '小一圈', -1)] : [])];
+    // 几处选着：`大一圈`、`调整` 都是对一处说的，收起来。
+    const steps = !picked || several ? [] : [...(picked.more ? [step('bigger', '大一圈', 1)] : []), ...(picked.up > 0 ? [step('smaller', '小一圈', -1)] : [])];
     const { source } = panels.get();
-    const panel = source?.of(picked.anchor) ?? null;
+    const panel = !picked || several ? null : source?.of(picked.anchor) ?? null;
     chrome.selection({
       rect: seen,
       tools: steps.length > 0 ? [steps] : [],
       ...(source && panel !== null ? { panel: () => source.open(panel) } : {}),
       say: remarks.begin,
+      ...(remarks.more() ? { again: remarks.gather } : {}),
       // 附近的标记都让开：这一样自己的、里面几个字的、调整的滑杆。
       marks() {
         const box = seen();
@@ -57,7 +64,7 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
   const seen = () => inView(page, remarks.spot.get().at);
 
   /** Esc 一下放一样：外框开着的层、气泡，选中的，不指了；看着旧版本就接着放它的，最后回到现在。三个来处都到这里：网页里按的、外面按的、批注的卡片转告的。 */
-  const escape = (): boolean => (chrome.state.get().layer !== null ? chrome.close() : remarks.dismiss() || pointing.escape() || old.escape() || pointed.dismiss());
+  const escape = (): boolean => leave() || (chrome.state.get().layer !== null ? chrome.close() : remarks.dismiss() || pointing.escape() || old.escape() || pointed.dismiss());
   const onEscape = (event: Event): void => {
     if (!event.defaultPrevented && escape()) event.preventDefault();
   };
@@ -73,20 +80,23 @@ export function connectPoint(chrome: Chrome, bar: BottomBar, { page, pointing, o
   view.addEventListener('ca-escape', onEscape);
 
   let last = pointing.get().picked?.id;
+  let wasOn = pointing.get().on;
   let aside = false;
   /** 在指的时候左上、右上让开；放下回到之前的样子。 */
   const yields = (on: boolean): void => {
     if (on !== aside) chrome.motion.aside((aside = on));
   };
   let away = chrome.state.get().tucked;
-  const { store } = remarks.comments;
   const stops = [
     pointing.subscribe(({ on, picked }) => {
+      if (on && !wasOn && !touchLayout() && !store.getState().adding) tellFirst('html-point', () => chrome.hint('点一下选一处，拖一下框选'));
+      wasOn = on;
       yields(on);
       draw();
       if (picked && picked.id !== last && !touchLayout()) grab();
       last = picked?.id;
     }),
+    store.subscribe((now, before) => { if (now.chosen !== before.chosen || now.adding !== before.adding) draw(); }),
     store.subscribe(({ active }, before) => { if (active !== null && active !== before.active && !touchLayout()) grab(); }), // 点的是网页里的标记
     // 指着的时候整套收起，就是回去用网页：把指的也放下。
     chrome.state.subscribe(({ tucked }) => {

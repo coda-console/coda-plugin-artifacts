@@ -42,6 +42,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
     return isLost(now) ? null : now;
   }
 
+  const isWhole = (at: Described): boolean => /^(?:html|body)$/.test(at.tag) && !at.trail && !at.empty;
   function drop(): void {
     origin = null;
     steps = [];
@@ -52,7 +53,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
     if (!base) return notify({ title: '网页刚变了，再指一次' }); // 原来选中的还在
     steps = [];
     const few = words ? settle(tools.words(text, at, words), text) : null; // 说不清是哪几个字的，指它们所在的那一样
-    const whole = /^(?:html|body)$/.test(at.tag) && !at.trail && !at.empty;
+    const whole = isWhole(at);
     const picked: Picked = few && words ? { id: ++count, root: count, anchor: few, up: 0, more: true, words: words.text, box: page.onPage(at.rect) } : { id: ++count, root: count, anchor: base, up: 0, more: !whole };
     origin = { picked, base };
     state.set({ picked });
@@ -71,6 +72,10 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
         const inner = from.picked.words === undefined ? 0 : 1; // 几个字外面的第一圈是它们所在的那一样
         const answer = at && (await page.ring(at, Math.max(0, picked.up + by - inner)));
         if (!answer || origin !== from) continue;
+        if (more && by > 0 && isWhole(answer.at)) { // 整页不能和别的一起说：走到它里面那一圈为止
+          state.set({ picked: { ...picked, more: false } });
+          continue;
+        }
         const up = by < 0 && picked.up === 1 ? 0 : answer.up + inner;
         if (up === 0) state.set({ picked: { ...from.picked, id: ++count, more: by < 0 ? from.picked.more : false } });
         else {
@@ -96,8 +101,8 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
         const anchor = message.add && !more ? settle(tools.anchor(shown.text, message.at), shown.text) : null;
         if (anchor) state.set({ area: { anchors: [anchor], last: anchor, how: 'toggle' } });
         else pick(shown.text, message.at);
-      }
-      else if (message.kind === 'words') {
+      } else if (message.kind === 'words') {
+        if (more) return; // 多选里加的都是一整样（手机上长按字也会报来）
         if (message.at) pick(shown.text, message.at, message);
         else if (state.get().picked?.words !== undefined) drop();
       }

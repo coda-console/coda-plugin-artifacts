@@ -1,0 +1,322 @@
+// 网页的一句话说着几处（html-editor 的 remarks.ts、pointing.ts）：框一片、⇧ 点、加减、走圈、卡片贴着谁、文件变了跟着走。
+// 共用的加减规矩在 comment-many.test.mjs；这里管网页接得对不对。
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { pageTools } from '../plugin/view/host/capabilities/page-comments.mjs';
+import { htmlPicks, moduleSide, tick } from './support/html-picks.mjs';
+import { random } from './support/random.mjs';
+
+/** 两层：每张卡片一个 section，里面一行字。`dup` 张卡片的字一模一样。 */
+const cards = (words) => `<!doctype html><html><body>${words.map((one) => `<section><p>${one}</p></section>`).join('')}</body></html>`;
+const WORDS = ['两天一夜', '自己带水', '周六出发', '有热水', '满了为止', '下雨改期', '炉子公用', '带上睡袋'];
+const nth = (w, k) => w.elements().filter((one) => one.tag === 'p')[k].n;
+const at = (w, anchors) => anchors.map((anchor) => w.elements()[w.at(anchor)]?.words ?? null);
+const chosen = (w) => at(w, w.now().chosen.map((one) => one.anchor));
+const open = (w) => w.now().open && at(w, w.now().open.places.map((one) => one.anchor));
+const picked = (w) => { const { picked: one } = w.pointing.get(); return one && at(w, [one.anchor])[0]; };
+const near = (w) => { const { place } = w.remarks.spot.get(); const all = [...w.now().chosen, ...(w.now().open?.places ?? []), ...w.now().threads.flatMap((one) => w.remarks.comments.placesOf(one))]; return at(w, all.filter((one) => one.id === place).map((one) => one.anchor))[0] ?? null; };
+async function started(t, own = {}) {
+  const w = await htmlPicks(t, { text: cards(WORDS), ...own });
+  w.pointing.point(true);
+  return w;
+}
+
+test('框一片：停在几处选着，条贴着离松手最近的那处；再点一样换成它，框到空的全放掉', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 2)], 1);
+  w.measure();
+  assert.deepEqual([chosen(w), picked(w), near(w), w.now().open], [WORDS.slice(0, 3), null, WORDS[1], null]);
+  assert.deepEqual(w.marks('picks').map((one) => one.tone), ['held', 'held'], '贴着的那一处归 spot 描');
+  w.tap(nth(w, 4));
+  assert.deepEqual([chosen(w), picked(w)], [[], WORDS[4]]);
+  w.area([nth(w, 0), nth(w, 1)]);
+  w.area([]);
+  assert.deepEqual([chosen(w), picked(w)], [[], null]);
+  w.area([nth(w, 3)]);
+  assert.deepEqual([chosen(w), picked(w)], [[], WORDS[3]], '只框到一样，就是选中一处');
+});
+
+test('贴着的那处滚出去了，换看得见的最后一处；都看不见就收着', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 7)], 2);
+  w.measure();
+  assert.equal(near(w), WORDS[1], '最后一处在画面外面');
+  w.top = 600;
+  w.measure();
+  assert.equal(near(w), WORDS[7]);
+});
+
+test('框到太多：手上不变，说一声', async (t) => {
+  const many = Array.from({ length: 20 }, (_, n) => `第 ${n + 1} 条`);
+  const w = await started(t, { text: cards(many) });
+  w.area([nth(w, 0), nth(w, 1)]);
+  w.area(many.map((_, n) => nth(w, n)));
+  assert.deepEqual([chosen(w), w.said], [many.slice(0, 2), ['框到 20 处，一次最多 12 处']]);
+  w.tap(nth(w, 5));
+  w.area(many.map((_, n) => nth(w, n)), 0, { add: true });
+  assert.deepEqual([chosen(w), picked(w)], [[], many[5]], '平常选着的一处也还在');
+});
+
+test('按着 ⇧：点是加上或去掉，拖是只加不减；剩一处回到平常选着', async (t) => {
+  const w = await started(t);
+  w.tap(nth(w, 0));
+  w.tap(nth(w, 1), { add: true });
+  assert.deepEqual([chosen(w), picked(w)], [WORDS.slice(0, 2), null]);
+  w.area([nth(w, 1), nth(w, 2)], 0, { add: true });
+  assert.deepEqual(chosen(w), WORDS.slice(0, 3));
+  w.tap(nth(w, 0), { add: true });
+  w.tap(nth(w, 1), { add: true });
+  assert.deepEqual([chosen(w), picked(w)], [[], WORDS[2]]);
+});
+
+test('再指一处：从选着的那处接着加；大一圈管刚加上的；取消全放掉', async (t) => {
+  const w = await started(t);
+  w.tap(nth(w, 0));
+  assert.equal(w.remarks.more(), true);
+  w.remarks.gather();
+  assert.deepEqual([w.now().adding, chosen(w)], [true, [WORDS[0]]]);
+  w.tap(nth(w, 1));
+  assert.deepEqual(chosen(w), WORDS.slice(0, 2));
+  assert.deepEqual(w.marks('picks').map((one) => one.tone), ['multi', 'multi fresh']);
+  w.pointing.step(1);
+  await tick();
+  assert.deepEqual(w.now().chosen.map((one) => w.elements()[w.at(one.anchor)].tag), ['p', 'section'], '只有刚加上的换了');
+  await w.pointing.step(1);
+  assert.deepEqual(w.now().chosen.map((one) => w.elements()[w.at(one.anchor)].tag), ['p', 'section'], '走不到整页');
+  assert.deepEqual(w.picks.many.acts([]).map((one) => one.label), ['小一圈']);
+  await w.pointing.step(-1);
+  assert.deepEqual(chosen(w), WORDS.slice(0, 2));
+  w.tap(nth(w, 1));
+  assert.deepEqual([chosen(w), w.picks.many.acts([])], [[WORDS[0]], []]);
+  w.picks.cancel();
+  assert.deepEqual([w.now().adding, chosen(w), picked(w), w.pointing.get().on], [false, [], null, true]);
+});
+
+test('走到的那一圈已经在列里：接着往外走，不会按了没反应', async (t) => {
+  const text = '<!doctype html><html><body><main><section><p>两天一夜</p></section></main></body></html>';
+  const w = await started(t, { text });
+  const [section, p] = ['section', 'p'].map((tag) => w.elements().find((one) => one.tag === tag).n);
+  w.tap(section);
+  w.remarks.gather();
+  w.tap(p);
+  await w.pointing.step(1);
+  await tick();
+  await tick();
+  assert.deepEqual(w.now().chosen.map((one) => w.elements()[w.at(one.anchor)].tag), ['section', 'main']);
+});
+
+test('整个网页不和别的一起说', async (t) => {
+  const w = await started(t);
+  w.tap(nth(w, 0));
+  await w.pointing.step(1);
+  await w.pointing.step(1);
+  assert.equal(w.elements()[w.at(w.pointing.get().picked.anchor)].tag, 'body');
+  assert.equal(w.remarks.more(), false);
+});
+
+test('说一句：几处都带上，卡片贴着刚才那处；去掉头一处还是同一份话；回去接着指再完成，字都在', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 2)], 2);
+  w.measure();
+  w.remarks.begin();
+  w.measure();
+  assert.deepEqual([open(w), chosen(w), near(w)], [WORDS.slice(0, 3), [], WORDS[2]]);
+  const { id } = w.now().open;
+  w.now().writeWords(id, '这几处改一改');
+  w.picks.drop(w.now().open.places[0].id);
+  w.measure();
+  assert.deepEqual([w.now().open.id, open(w), w.now().open.text, near(w)], [id, WORDS.slice(1, 3), '这几处改一改', WORDS[2]]);
+  w.pointing.point(false);
+  w.picks.begin();
+  assert.equal(w.pointing.get().on, true, '为了接着指开的');
+  w.tap(nth(w, 3));
+  w.tap(nth(w, 1));
+  w.picks.done();
+  w.measure();
+  assert.deepEqual([w.pointing.get().on, w.now().open.id, open(w), w.now().open.text, near(w)], [false, id, [WORDS[2], WORDS[3]], '这几处改一改', WORDS[3]]);
+  await w.remarks.comments.create(w.now().draft, w.now().open.text, { draft: id });
+  assert.deepEqual(w.side.threads.map((one) => [at(w, [one.anchor, ...one.places.map((each) => each.anchor)]), one.messages[0].text]), [[[WORDS[2], WORDS[3]], '这几处改一改']]);
+  assert.deepEqual(w.now().drafts, []);
+});
+
+test('卡片贴着谁：决定了就不换，自己被去掉才换；点卡片里一行才过去', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 7)], 1);
+  w.measure();
+  w.remarks.begin();
+  w.measure();
+  assert.equal(near(w), WORDS[1]);
+  w.top = 500;
+  w.measure();
+  w.now().writeWords(w.now().open.id, '写着');
+  w.picks.drop(w.now().open.places[0].id);
+  w.measure();
+  assert.deepEqual([near(w), w.reveals], [WORDS[1], []]);
+  w.picks.drop(w.now().open.places[0].id);
+  w.measure();
+  assert.deepEqual([near(w), w.reveals], [WORDS[7], []]);
+  w.remarks.comments.adapter.reveal(w.now().open.places[0].anchor);
+  await tick();
+  assert.equal(w.reveals.length, 1);
+});
+
+test('留下以后：头一处没了，完整的标记换到还在的第一处；点小点开同一条，卡片贴着点的那处；全没了才说没了', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 2)]);
+  w.remarks.begin();
+  await w.remarks.comments.create(w.now().draft, '看这里', { draft: w.now().open.id });
+  w.pointing.point(false);
+  w.now().setActive(null);
+  const [thread] = w.now().threads;
+  w.remarks.hide(false);
+  const marks = () => w.marks('talk').map((one) => [w.elements()[one.at.n].words, one.tone.replace(' unsure', '')]);
+  assert.deepEqual(marks(), [[WORDS[0], 'person'], [WORDS[1], 'spare person'], [WORDS[2], 'spare person']]);
+  w.press('talk', w.marks('talk')[2].id);
+  w.measure();
+  assert.deepEqual([w.now().active, near(w)], [thread.id, WORDS[2]]);
+  w.now().setActive(null);
+  w.write(cards(WORDS.slice(1)));
+  assert.deepEqual(marks(), [[WORDS[1], 'person'], [WORDS[2], 'spare person']]);
+  assert.equal(w.remarks.notes(w.remarks.placesOf(thread)).includes('原来那一处没了'), false);
+  w.write(cards(WORDS.slice(3)));
+  assert.deepEqual([marks(), w.remarks.notes(w.remarks.placesOf(thread))], [[], ['原来那一处没了']]);
+});
+
+test('写着的时候有一处被删了：从那句话里去掉，说一声；只剩一处的不动它', async (t) => {
+  const w = await started(t);
+  w.area([nth(w, 0), nth(w, 1), nth(w, 2)]);
+  w.remarks.begin();
+  w.now().writeWords(w.now().open.id, '写着');
+  w.write(cards(WORDS.slice(1)));
+  assert.deepEqual([open(w), w.said], [WORDS.slice(1, 3), ['有 1 处已经没了']]);
+  w.write(cards(WORDS.slice(3)));
+  assert.equal(w.now().open.places.length, 1);
+  assert.deepEqual([w.now().open.text, w.remarks.notes(w.now().open.places.map((one) => one.anchor))], ['写着', ['原来那一处没了']]);
+});
+
+test('正在加减时网页停了：从卡片进来的回到卡片，不是的全放掉', async (t) => {
+  const w = await started(t);
+  w.tap(nth(w, 0));
+  w.remarks.gather();
+  w.pointing.point(false);
+  assert.deepEqual([w.now().adding, chosen(w)], [false, []]);
+  w.pointing.point(true);
+  w.tap(nth(w, 0));
+  w.remarks.begin();
+  w.picks.begin();
+  w.tap(nth(w, 1));
+  w.pointing.point(false);
+  assert.deepEqual([w.now().adding, open(w)], [false, WORDS.slice(0, 2)]);
+});
+
+/** 随机：有几句一模一样的字。每一处另外单独跟着文件走一遍，要一字不差；写的字一个不丢；交出去的就是眼前的几处。 */
+async function walk(t, seed, steps = 60) {
+  const { int, pick } = random(seed);
+  let words = Array.from({ length: 9 }, () => pick(['报名', '报名', '自带水', '热水', '睡袋']));
+  let side = moduleSide();
+  let w = await started(t, { text: cards(words), side });
+  /** 每一处自己单独跟到哪了。 */
+  const alone = new Map();
+  /** 每份话写到哪了，按编号。 */
+  let texts = new Map();
+  let merged = false;
+  const seen = { file: 0, several: 0, sent: 0, sentSeveral: 0, twoDrafts: 0, dropped: 0, reload: 0, gone: 0 };
+  const held = () => { const { drafts, open: one, chosen: loose } = w.now(); return [...loose, ...[...drafts, ...(one ? [one] : [])].flatMap((draft) => draft.places)]; };
+  const learn = () => { for (const { id, anchor } of held()) alone.set(id, anchor); };
+  const check = (what) => {
+    const label = `种子 ${seed}：${what}`;
+    const now = w.now();
+    for (const { id, anchor } of held()) if (alone.has(id)) assert.ok(what === 'file' ? anchor === alone.get(id) : what === 'ring' || pageTools.same(w.file, anchor, alone.get(id)), `${label}：跟到的位置`);
+    for (const draft of now.drafts) assert.equal(draft.text, texts.get(draft.id), `${label}：写的字`);
+    assert.equal(now.drafts.length, [...texts.values()].filter(Boolean).length, `${label}：话没有少`);
+    if (now.adding) assert.equal(w.pointing.get().on, true, `${label}：加减时在指`);
+    else assert.notEqual(now.chosen.length, 1, `${label}：一处的归平常选中`);
+    if (now.open) assert.equal(now.chosen.length, 0, `${label}：开着卡片，手上没有选着的`);
+    if (now.chosen.length > 1 && !now.adding) assert.equal(w.pointing.get().picked, null, `${label}：同时只有一样`);
+    const places = now.open?.places ?? now.chosen;
+    // 文件变了，一模一样的两句删掉一句，两处可能认到同一句上（单开两条也这样）；人加的不会加出两处一样的。
+    const twins = (list) => list.some((one, n) => list.slice(n + 1).some((other) => pageTools.same(w.file, one.anchor, other.anchor)));
+    if (what !== 'file' && !merged) assert.equal(twins(places), false, `${label}：没有两处一样的`);
+    merged ||= [places, ...now.drafts.map((one) => one.places)].some(twins);
+    assert.ok(places.length <= 12);
+    const { place } = w.remarks.spot.get();
+    if (!now.adding && places.length > 1) assert.ok(places.some((one) => one.id === place), `${label}：条、卡片贴着其中一处`);
+    const kept = JSON.parse(localStorage.getItem([...Object.keys(localStorage)].find((key) => key.includes(w.scope)) ?? '') ?? 'null');
+    if (kept) assert.deepEqual(kept.drafts.map((one) => [one.anchor, ...(one.places ?? []).map((each) => each.anchor)]), now.drafts.map((one) => one.places.map((each) => each.anchor)), `${label}：留底`);
+    if (places.length > 1) seen.several += 1;
+    if (now.drafts.length > 1) seen.twoDrafts += 1;
+  };
+  const spots = () => w.elements().filter((one) => /^(?:p|section)$/.test(one.tag)).map((one) => one.n);
+  for (let n = 0; n < steps; n += 1) {
+    const now = w.now();
+    const what = pick(['tap', 'tap', 'tap', 'shift', 'area', 'area+', 'gather', 'say', 'done', 'cancel', 'type', 'type', 'drop', 'card', 'esc', 'file', 'file', 'file', 'ring', 'mark', 'mark', 'send', 'send', 'send', 'reload', 'on']);
+    if (now.open && !now.adding && !now.open.text && int(2)) { texts.set(now.open.id, `第 ${n} 句`); now.writeWords(now.open.id, `第 ${n} 句`); }
+    if (what === 'tap') w.tap(pick(spots()));
+    if (what === 'shift') w.tap(pick(spots()), { add: true });
+    if (what.startsWith('area')) w.area([...new Set(Array.from({ length: int(5) }, () => pick(spots())))], 0, what === 'area+' ? { add: true } : {});
+    if (what === 'gather' && !now.open && !now.adding && (w.pointing.get().picked || now.chosen.length > 1) && w.remarks.more()) w.remarks.gather();
+    if (what === 'say') now.adding ? w.picks.say() : w.remarks.begin();
+    if (what === 'done' && now.adding && now.open) w.picks.done();
+    if (what === 'cancel' && now.adding) w.picks.cancel();
+    if (what === 'type' && now.open && !now.adding) { const text = `第 ${n} 句`; texts.set(now.open.id, text); now.writeWords(now.open.id, text); }
+    if (what === 'drop' && now.open?.places.length > 1) { w.picks.drop(pick(now.open.places).id); seen.dropped += 1; }
+    if (what === 'card' && now.open && !now.adding) w.picks.begin();
+    if (what === 'esc') w.picks.escape() || w.remarks.dismiss() || w.pointing.escape();
+    if (what === 'on') w.pointing.point(true);
+    if (what === 'ring' && w.pointing.get().picked) { void w.pointing.step(pick([1, 1, -1])); await tick(); await tick(); }
+    if (what === 'mark') { const [one] = w.marks('talk').filter((each) => each.id.startsWith('draft:')); if (one) w.press('talk', one.id); }
+    if (what === 'file') {
+      learn();
+      const before = w.file;
+      const at = int(words.length);
+      const turn = int(5);
+      if (turn < 2 && words.length > 4) words = words.toSpliced(at, 1);
+      else if (turn === 2) words = words.with(at, pick(['报名', '热水', '新的一句']));
+      else words = words.toSpliced(at, 0, pick(['报名', '睡袋']));
+      const had = held().length;
+      w.write(cards(words));
+      for (const [id, anchor] of alone) alone.set(id, pageTools.follow(anchor, before, w.file));
+      if (held().length < had) seen.gone += 1;
+      seen.file += 1;
+    }
+    if (what === 'send' && now.open?.text && !now.adding) {
+      const { id, places, text, anchor } = now.open;
+      side.deaf = int(4) === 0;
+      const had = side.threads.length;
+      await w.remarks.comments.create(anchor, text, { draft: id });
+      const got = side.threads[had]; // 没有：上一回其实到了，认成同一句
+      if (side.deaf) side.deaf = false;
+      else {
+        if (got) assert.deepEqual([got.anchor, ...(got.places ?? []).map((one) => one.anchor), got.messages[0].text], [...places.map((one) => one.anchor), text], `种子 ${seed}：交出去的几处`);
+        else assert.ok(side.threads.some((one) => one.messages[0].text === text), `种子 ${seed}：上一回到了的那条在`);
+        texts.delete(id);
+        seen.sent += 1;
+        if (places.length > 1) seen.sentSeveral += 1;
+      }
+    }
+    if (what === 'reload' && int(4) === 0) {
+      const said = w.now().drafts.map((one) => one.text);
+      w.stop();
+      side = Object.assign(moduleSide(), { threads: side.threads });
+      w = await htmlPicks(t, { text: w.file, side, scope: w.scope });
+      w.pointing.point(true);
+      assert.deepEqual(w.now().drafts.map((one) => one.text), said, `种子 ${seed}：重开以后写的字`);
+      texts = new Map(w.now().drafts.map((one) => [one.id, one.text]));
+      alone.clear();
+      seen.reload += 1;
+    }
+    for (const id of [...texts.keys()]) if (!w.now().drafts.some((one) => one.id === id)) assert.equal(texts.get(id), '', `种子 ${seed}：${what} 以后少了一份话`);
+    w.measure();
+    check(what);
+    learn();
+  }
+  w.stop();
+  return seen;
+}
+
+test('随机：加、减、框、去掉头一处、走圈、文件被别人改、两份话来回、交出没听到回音、重开', { timeout: 60_000 }, async (t) => {
+  const total = {};
+  for (let seed = 1; seed <= Number(process.env.ROUNDS ?? 200); seed += 1) for (const [key, count] of Object.entries(await walk(t, seed))) total[key] = (total[key] ?? 0) + count;
+  for (const [key, count] of Object.entries(total)) assert.ok(count > 10, `${key} 只碰到 ${count} 次`);
+  if (process.env.SHOW) console.log(total);
+});
