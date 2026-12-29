@@ -210,17 +210,17 @@ export async function walk(worlds, seed, { devices, hasOpening = true, steps = 6
  * 宿主一份文件给一个标签以后：替视图存的一格按会话加文件分，没带文件的另一格；开另一份是新载入的一页，开着的那份再点一次是原来那页收到新参数；
  * 空的一页正在眼前时，新开的文件占它的位置（也是新载入的）。App 重开，标签和格子都没了。
  * `world.load(d)` 同上，`d` 是一个标签 { on, tab, slots }。每一步都查：每个标签就那一份、停在原处，空的一页停在首页，谁也不带进别人的。
- * 停在哪：格子还在的是自己上次停的那儿；格子空了（重开过 App，或头一次在这台设备上开）的，是各处最近到过眼前的那一次停的。
+ * 停在哪：格子还在的是自己上次停的那儿；格子空了（重开过 App，或头一次在这台设备上开）的，是同一种设备上最近到过眼前的那一次停的，没有才看别的设备。
  */
 export async function walkTabs(world, seed, { devices, steps = 40 }) {
   const { next, int, pick } = random(seed);
   const sets = devices.map(({ on }) => ({ on, count: 0, slots: new Map(), seen: new Map(), tabs: [], front: null }));
-  const views = []; // 模块记着的：[{ file, at, place }]，和重开 App 无关
+  const views = []; // 模块记着的：[{ on, file, at, place }]，和重开 App 无关
   let clock = 0;
   const recall = (d, file) => {
     if (!d.seen.has(file)) {
-      const last = views.filter((one) => one.file === file).sort((a, b) => b.at - a.at)[0];
-      views.push({ file, place: last?.place });
+      const last = views.filter((one) => one.file === file).sort((a, b) => (b.on === d.on) - (a.on === d.on) || b.at - a.at)[0];
+      views.push({ on: d.on, file, place: last?.place });
       d.seen.set(file, views.at(-1));
     }
     return Object.assign(d.seen.get(file), { at: (clock += 1) });

@@ -352,6 +352,26 @@ test('按标签分了格的：问了没听到回答、又问一遍，还是同�
   assert.deepEqual([(await other.screen.enter(click(1, 'a.md'))).again, names(other.screen)], [false, []]);
 });
 
+test('新开的一页停在哪：先取同一种设备最近停的，没有才取别的设备的；自己那一格记着的最先', async () => {
+  const env = await rig();
+  const at = async (on, name, place, slot) => {
+    const one = pageOn(env, { on, alone: true, slot: slot ?? { state: null } });
+    await one.screen.enter(click(1, name));
+    one.screen.front(click(1, name), { id: env.ids[name], name });
+    const found = one.screen.stayed(S, env.ids[name]);
+    if (place) one.screen.stay(S, env.ids[name], { place });
+    await one.settled();
+    return found?.place;
+  };
+  const cell = { state: null };
+  await at('mac', 'a.md', 'Mac 早先', cell);
+  await at('mac', 'a.md', 'Mac 后来');
+  await at('ios', 'a.md', '手机刚看的');
+  await at('ios', 'b.md', '只有手机看过');
+  assert.deepEqual([await at('mac', 'a.md'), await at('mac', 'b.md')], ['Mac 后来', '只有手机看过']);
+  assert.equal(await at('mac', 'a.md', null, cell), 'Mac 早先');
+});
+
 test('接手的那一下，原来那页正有没交上的字、没发的批注：一样都不动，只换编号，名单还是它自己的', async () => {
   const env = await rig();
   const slot = { state: null };

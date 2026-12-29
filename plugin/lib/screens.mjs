@@ -20,7 +20,7 @@
 //
 // 上面是一页里换着看几份、又没说自己是哪种页的（旧页面，没有隔离框的旧客户端）。另外两种只认第 1 步，和那一格里记着的编号，不找别的，也不抄名单：
 // - alone：一份文件一个标签，这一页只管它带来的那一份。眼前永远是那一份，不带文件的停在首页；报的时候只报自己这一份，画面里别的几份留着。
-//   那一格会空（App 重启、关了再开），所以停在哪靠合起来的名单：回答里带上，页面只取自己那份，不算它的名单。
+//   那一格会空（App 重启、关了再开），所以停在哪靠合起来的名单（先同一种设备的）：回答里带上，页面只取自己那份，不算它的名单。
 // - apart：访客，和点过「在这一页打开」的。访客不能看到主人开过哪几份。
 //
 // 旧版插件的页面当一个画面（编号 old，不知道在哪种设备上），一份文件里没有 views 的也是它：旧版写的。
@@ -106,11 +106,15 @@ export function enter(views, who, now) {
   return { views: put(views.filter((one) => one !== found), view, now), view, again };
 }
 
-/** 来问的那一页该听到哪几份：自己的画面记着的；alone 的后面再接上别的画面的，给它取停在哪，不裁。 */
-export function namesFor({ views, view }, { alone }) {
+/**
+ * 来问的那一页该听到哪几份：自己的画面记着的；alone 的后面再接上别的画面的，给它取停在哪，不裁。
+ * 同一份好几个画面都有的，先取同一种设备上最近的：缩放、停的地方跟屏幕大小有关，手机上看过一眼不把 Mac 的带歪。
+ */
+export function namesFor({ views, view }, { alone, on }) {
   if (!alone) return view.files;
-  const own = new Set(view.files.map((one) => one.id));
-  return [...view.files, ...together(views).filter((one) => !own.has(one.id))];
+  const found = new Map();
+  for (const one of [...view.files, ...together(views.filter((each) => each.on === on)), ...together(views)]) if (!found.has(one.id)) found.set(one.id, one);
+  return [...found.values()];
 }
 
 /**
