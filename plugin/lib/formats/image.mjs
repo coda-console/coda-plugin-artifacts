@@ -90,13 +90,13 @@ export function imageFormatOn(desk) {
     },
     /**
      * 写到的几层：助手的写和采纳（`place`）、查锁（`follow: false`）时填好 by、place、of、about（image/fill.mjs）；人的动作和恢复给的已经是填好的，差一样都不收。
-     * 新的层没给先后、最上面又放不下的，让开的那几层一起换。
+     * 新的层没给先后、最上面又放不下的，让开的那几层一起换（查锁时不换）。
      * 只有「底子不对」「填不了」「填完还是不对」会抛，都是 invalid。
      */
     normalize(documents, touched = [], before = new Map(), { place = false, follow = true } = {}) {
       const wrong = problemOfBase(documents);
       if (wrong) throw new BufferError('invalid', wrong === '缺画布或原图' ? '画布和原图删不掉' : wrong);
-      const next = place || !follow ? filled(documents, touched, before, 'agent') : new Map(), changes = new Map();
+      const next = place || !follow ? filled(documents, touched, before, 'agent', { follow }) : new Map(), changes = new Map();
       for (const path of new Set([...touched, ...next.keys()])) {
         const data = next.get(path) ?? documents.get(path);
         if (data === undefined) continue; // 删掉的
