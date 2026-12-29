@@ -4,8 +4,10 @@
 //   什么都没报、停在首页要列名单的，由首页来催（catchUp）。
 //   带着文件来的最多等 ASK_MS，到点当没问成；没带文件的一直等：不知道该开哪一份，慢了外壳会说。
 // - 报的时候听到 taken：别的页接手了这个画面，这一页还在，带着自己的名单另领一个编号。没交上的字、没发的批注都不碰。
-// - 编号记在客户端替视图存的那一格里，和没交上的改动同一格（unsent.mjs）。那一格是整份盖的，几页可能共用，
-//   所以平时只搭车：有别的要存才带上它，不为它单独存一次。宿主按标签分格以后（alone）才单独存。
+// - 编号记在客户端替视图存的那一格里，和没交上的改动同一格（unsent.mjs）。那一格按这一页载入时带的文件分，是整份盖的：
+//   载入时带着文件的，一问到编号就当场存（own），重来时模块要靠它才认得出这不是人又点了一次；
+//   没带文件的几个会话共用一格，只搭车：有别的要存才带上它，多存一次可能盖掉别页刚存下的字。
+//   一格只记得下一个会话的编号：切去别的会话再切回来，回来时再存一次。
 // - 模块还是旧版、没有这两条路由时，照旧版的三条问和记，只管最后那一份。
 import { keepUp } from './keep-up.mjs';
 import { call } from './service.mjs';
@@ -16,26 +18,35 @@ export const ASK_MS = 8000;
 const missing = (error) => error?.code === 'not_found';
 
 /**
- * `ask(path, body, { signal, limit })`：问模块；`cell`：那一格里的编号 { read(session), write(session, page, own) }；`on`：哪种设备；`order`：旧版那三条用的先后（reload.mjs 的 pageOrder）；
+ * `ask(path, body, { signal, limit })`：问模块；`cell`：那一格里的编号 { read(session, own), write(session, page, own) }；`on`：哪种设备；`order`：旧版那三条用的先后（reload.mjs 的 pageOrder）；
  * `alone`：宿主按标签分了格；`now`、`limit`、`waits`、`patience`（代替 ASK_MS）：测试给的。
  */
 export function createScreen({ ask = call, cell = { read: () => null, write() {} }, on = 'other', order, alone = false, now = () => Date.now(), limit, waits, patience = ASK_MS }) {
   const by = order().page;
   const rooms = new Map(); // 会话 → 那一本
   const listeners = new Set();
+  let own; // 编号当场存，还是只搭车：看这一页载入时带没带文件
+  let here = null; // 现在是哪个会话
   const told = (room) => {
     for (const listener of [...listeners]) listener(room.session);
+  };
+  const come = (session, asked) => {
+    own ??= alone || Boolean(asked);
+    here = session;
+  };
+  const mark = (room) => {
+    if (room.session === here && room.page) cell.write(room.session, room.page, own);
   };
 
   /** 问自己是谁，把模块记着的几份并进来：这一页自己已经动过的照这一页的。 */
   async function enter(room, signal, wait) {
-    const page = cell.read(room.session);
+    const page = cell.read(room.session, own);
     const { opening, asked } = room;
     const answer = await ask('boards/enter', { session: room.session, by, on, opening, asked, ...(page ? { page } : {}), ...(alone ? { alone } : {}) }, { signal, ...(wait === undefined ? {} : { limit: wait }) });
     if (room.known) return answer;
     room.known = true;
     room.page = answer.page;
-    cell.write(room.session, answer.page, alone);
+    mark(room);
     const mine = new Map(room.files.map((one) => [one.id, one]));
     // 自己动过的照自己的；没说过停在哪的，带上记着的。
     const theirs = answer.files.filter((one) => !room.gone.has(one.id)).map((one) => (mine.has(one.id) ? { ...(one.spot ? { spot: one.spot } : {}), ...mine.get(one.id) } : one));
@@ -61,7 +72,7 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
     }
     if (!answer.page || answer.page === room.page) return;
     room.page = answer.page;
-    cell.write(room.session, answer.page, alone);
+    mark(room);
   }
   /** 旧版模块：只记眼前那一份。 */
   const legacy = (room, signal) => {
@@ -103,7 +114,9 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
     async enter({ session, opening = null, asked = null, moved = false }, signal) {
       const was = rooms.get(session);
       if (was && !moved) return null;
+      come(session, asked);
       if (was?.known || was?.touched) {
+        mark(was);
         const front = was.files.find((one) => one.id === was.current);
         const same = was.opening === opening && was.asked === (asked || null) && (opening !== null || !asked);
         return { again: same, id: front?.id ?? null, name: front?.name ?? null };
@@ -127,6 +140,7 @@ export function createScreen({ ask = call, cell = { read: () => null, write() {}
      * 真换成了别的、到了首页才去掉，和换过来是同一次改动；打不开又退回来的就是它自己，照样留着，停在哪也在。
      */
     front({ session, opening = null, asked = null, closes = null }, file) {
+      come(session, asked);
       const room = rooms.get(session) ?? make(session, null, null);
       if (file) {
         const was = room.files.find((one) => one.id === file.id);

@@ -831,14 +831,14 @@ const STEPS = [
       // 最上面的写到顶了：再加一层，整摞重新编号。
       await put({ face: '3', logo: '4', title: '5', warm: NINES });
       await listed('warm,title,logo,face,photo');
-      if (IOS) await click('.im-layers button', '关').catch(() => {});
+      if (IOS) await click('.ca-chrome [data-id="close-block"]', '');
       const full = await same(id, async () => {
         await bar('add-text');
         await until('拿着字', () => run(`${DESK}.hand.get().tool === 'text'`));
         await tapPaper(u(0.2, 0.4));
         await until('输入框开了', () => run("document.activeElement?.classList.contains('im-edit') ?? false"));
         await type('最上面');
-        await tapPaper(u(0.9, 0.2));
+        await tapPaper(u(0.05, 0.65));
       });
       assert.equal(Object.keys(full).length, 5);
       assert.ok(Object.values(full).every((ord) => ord.length < 5), JSON.stringify(full).slice(0, 300));

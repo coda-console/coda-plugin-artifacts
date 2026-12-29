@@ -9,6 +9,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { focusFor } from '../plugin/lib/focus.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/tools.mjs';
 import * as plugin from '../plugin/main.mjs';
 import { launch } from './cdp.mjs';
@@ -139,6 +140,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
       if (p.hold?.part.test(route, url.search)) await p.hold.gate;
       const began = Date.now();
       const answer = await services.get(id)(new Request(`http://service/${route}${url.search}`, { method: req.method, headers: req.headers, ...(body?.length ? { body } : {}) }), { caller: { local: true }, signal: gone.signal });
+      if (req.method === 'POST' && answer.ok && /^files\/[^/]+\/focus$/.test(route)) p.saws.add(JSON.parse(body).saw);
       if (net.watch?.test(route)) { const said = await answer.clone().json().catch(() => null); net.log.push({ page: p.n, route, at: began, body: body?.length ? JSON.parse(body) : null, status: answer.status, said }); }
       res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
       return answer.body ? relay(answer.body, res) : res.end();
@@ -166,7 +168,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
   async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false, hold = null, session = SESSION, key = `${device}|${JSON.stringify(args)}`, guest = false, opens = null } = {}) {
     sessions.add(session);
     const n = ++made;
-    const p = { n, key, session, guest, onOpen: opens, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), offline: false, block: null, hold, hear: null };
+    const p = { n, key, session, guest, onOpen: opens, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), saws: new Set(), offline: false, block: null, hold, hear: null };
     pages.set(n, p);
     const page = await browser.page({ width: phone ? 390 : 1000, height: phone ? 780 : 760, mobile: phone, newWindow: true, guard: mayGo });
     p.page = page;
@@ -290,6 +292,12 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
       const dir = join(root, 'state', 'last');
       const { views } = JSON.parse(await readFile(join(dir, (await readdir(dir))[0]), 'utf8'));
       return views.toSorted((a, b) => b.at - a.at)[0].files.find(({ path }) => path.endsWith(name))?.spot;
+    },
+    /** 模块听到了：助手此刻在 `name` 上指着的那一处，这一页报过「画出来过」。点灭不灭只看它；名字旁的点只说没在眼前的几份，换过去当场就没了。 */
+    async heard(p, name) {
+      const { id } = await plugin.buffer.open({ session: SESSION, path: name });
+      const { point } = focusFor(plugin.buffer).current(id, SESSION);
+      return point !== null && p.saws.has(point.id);
     },
     /** 模块停下、过 `ms` 再起来，状态目录不动。 */
     async restart(ms = 0) {

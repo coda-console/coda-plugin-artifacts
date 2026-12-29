@@ -25,9 +25,9 @@ function aboutOf(documents, path, area, old) {
 
 /**
  * `documents`：这一批写完、还没填的全部文档；`paths`：写到的（按先后，没给先后的依次往上放）；`before`：写之前的；`by`：谁在写，新的层记它。
- * 回答填好的 Map(路径 → 文档)：`paths` 里的层，和放最上面放不下时让开的那几层。圈的那层不在、圈不了的抛 invalid。
+ * 回答填好的 Map(路径 → 文档)：`paths` 里的层，和放最上面放不下时让开的那几层（`follow: false` 时别的层不动：查锁只看这一批自己写的）。圈的那层不在、圈不了的抛 invalid。
  */
-export function filled(documents, paths, before, by) {
+export function filled(documents, paths, before, by, { follow = true } = {}) {
   const next = new Map(documents), layers = paths.filter((path) => path.startsWith('layers/') && isObject(documents.get(path)));
   for (const path of layers) {
     const was = before.get(path), it = { ...documents.get(path), by: was?.by ?? by };
@@ -40,6 +40,7 @@ export function filled(documents, paths, before, by) {
   for (const path of layers) {
     if (next.get(path).place !== undefined) continue;
     for (const [one, place] of placesOver(new Map([...next].filter(([, data]) => data.place)), path.slice(7))) {
+      if (!follow && one !== path) continue;
       next.set(one, { ...next.get(one), place });
       written.add(one);
     }
