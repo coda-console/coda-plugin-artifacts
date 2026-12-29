@@ -84,11 +84,13 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
     // 上下是谁照此刻的画面算：藏了、换了先后都跟着变。
     const all = p ? desk.under(p) : [];
     const at = all.indexOf(id);
-    const below = at < 0 ? undefined : all[at + 1];
-    const other = below ?? (at > 0 ? all[0] : undefined);
+    const other = at < 0 ? undefined : all[at + 1] ?? (at > 0 ? all[0] : undefined);
+    // 字缝里的字排在真点到的后面，不一定就在下面：上下照图层的先后说。
+    const order = sight.list(desk.docs()).map((one) => one.id);
+    const below = other !== undefined && order.indexOf(other) > order.indexOf(id);
     const wide = !touch && chrome.layout.get().wide;
     const [may, open, mine] = [desk.mayEdit(), propsShown(), panel(id)];
-    const now = JSON.stringify([id, p, layer!.name, layer!.text?.color, below, other && desk.layer(other)!.name, wide, may, open, mine]);
+    const now = JSON.stringify([id, p, layer!.name, layer!.text?.color, below, other, other && desk.layer(other)!.name, wide, may, open, mine]);
     if (now === given) return chrome.moved();
     given = now;
     const name = act('what', layer!.name, () => {}, { still: true });

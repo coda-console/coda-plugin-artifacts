@@ -19,6 +19,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/props.tsx` | 标签那一列放宽到 88 像素，「不透明度 100」一行放得下 |
 | `image-editor/src/layers.ts` | `toggle()` 打开的总是图层列表；选中条上的「这一层」照旧直接到那一页 |
 | `image-editor/src/sight.ts` | `under` 多认一种：没点到笔画、但落在字的框里（选中时描的那一块），排在真点到的后面、照片前面 |
+| `image-editor/src/selection.ts` | 「上面是…／下面是…」照图层的先后说，不照 `under` 里排第几 |
 
 ## 2026-12-29：图片验收挑出来的几处
 
