@@ -768,11 +768,15 @@ export interface CommentsCapability {
    * artifact.
    */
   move(threadId: string, anchor: string, location?: JsonRecord, options?: CommentMoveOptions): Promise<CommentThread>;
-  /** Deletes one message, or the whole thread when `messageId` is omitted. */
-  remove(threadId: string, messageId?: string): Promise<void>;
   /**
-   * Hands the thread to the agent (status `pending` until it reads it; `unasked` keeps the status). Coda Artifacts: when
-   * no answer came, so nobody knows whether it went, the error carries `unsure: true`.
+   * Deletes one message, or the whole thread when `messageId` is omitted. Coda Artifacts: `options.only` takes back the
+   * one message the thread was started with: refused (`conflict`), and nothing deleted, when it holds any other by now.
+   */
+  remove(threadId: string, messageId?: string, options?: { only?: string }): Promise<void>;
+  /**
+   * Hands the thread to the agent (status `pending` until it reads it; `unasked` keeps the status). Coda Artifacts: an
+   * error that does not mean it stayed here says so: `noEcho: true`, no answer came; `unsure: true`, it went and could
+   * not be written down, or the host cannot tell how far it got (its message says which).
    */
   sendToAgent(threadId: string, options?: CommentSendOptions): Promise<CommentThread>;
   /** Coda Artifacts: capture this file, the recipient and view before an action awaits another request. */
@@ -1813,7 +1817,8 @@ export type LayerAction =
   | { do: 'order'; layer: string; after: string }
   | { do: 'hide'; layer: string; hidden: boolean }
   | { do: 'set'; layer: string; set: Record<string, unknown> }
-  | { do: 'add'; layer: string; data: Record<string, unknown>; after?: string }
+  /** `src`: the base picture `data` was worked out on; not given, the one drawn when this is handed over. */
+  | { do: 'add'; src?: string; layer: string; data: Record<string, unknown>; after?: string }
   | { do: 'remove'; layer: string }
   | { do: 'undo' | 'redo' };
 
@@ -1904,7 +1909,7 @@ export interface LayersCapability {
   bytes(key: string, options?: { signal?: AbortSignal }): Promise<Uint8Array>;
   /** Everything done here has gone in and come round. */
   caughtUp(): boolean;
-  /** Resolves `true` once {@link caughtUp}, `false` when it cannot come to that (only to be looked at, closed). */
+  /** Resolves `true` once {@link caughtUp}, `false` when it cannot come to that (only to be looked at, closed) or takes too long. */
   settled(): Promise<boolean>;
   saveAs(): Promise<{ path: string; w: number; h: number }>;
   /** Hands over a picture's bytes; `key` goes into a layer's `px`. */

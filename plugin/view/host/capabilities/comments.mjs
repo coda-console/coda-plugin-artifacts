@@ -239,7 +239,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
   });
   /** `code`：模块回的错误码。它自己说 internal 的，多半是送到了、账没写成：照那句话说，不说没交出去。 */
   const notHanded = (failure, code) => {
-    const how = failure.noEcho ? '有话没听到回音：' : code === 'internal' ? '' : '有话没交出去：';
+    const how = failure.noEcho ? '有话没听到回音：' : failure.unsure || code === 'internal' ? '' : '有话没交出去：';
     if (signal.aborted) away(`${how}${notSentReason(failure.message) ?? failure.message}`);
     return Promise.reject(failure);
   };
@@ -253,7 +253,10 @@ export function connectComments({ id, session, link = createLink(), target = () 
     if (unheard(error)) fresh().catch(() => {});
     if (noWord(error)) return notHanded(maybeHanded());
     const why = notSentReason(error.message);
-    return notHanded(why === ARCHIVED ? new ArtifactError('unavailable', notSent(why)) : rewrap(CODES[error.code] ?? 'unavailable', error), error.code);
+    if (why === ARCHIVED) return notHanded(new ArtifactError('unavailable', notSent(why)));
+    // 送到了、没记上（unrecorded），或模块自己也不知道做到了哪一步：不能当没送到，那条批注得留着。
+    const unsure = Boolean(error.unrecorded) || error.code === 'internal';
+    return notHanded(Object.assign(rewrap(CODES[error.code] ?? 'unavailable', error), unsure ? { unsure } : {}));
   });
   /** 把 `picked` 这几条放进待交、一次交出。「全部发给助手」和左上的「再试一次」都走这里。`late`：换走以后才知道没成的，由这里说；「再试一次」有好几组，等齐了自己合成一句。 */
   async function handOver(picked, to, view, { late = true } = {}) {
@@ -297,8 +300,8 @@ export function connectComments({ id, session, link = createLink(), target = () 
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }, { signal }),
     setResolved: (thread, resolved) => act('resolve', { thread, resolved }, { lost: '有条批注没改成' }),
     move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }, { signal }),
-    remove: async (thread, message) => {
-      await act('remove', { thread, message }, { signal });
+    remove: async (thread, message, { only } = {}) => {
+      await act('remove', { thread, message, only }, { signal });
     },
     // 按了发送才走到这里：同样换了文件也做完（批注常常是刚建好、紧接着发）。
     sendToAgent: (thread, options) => sendTo(options?.to ?? target(), sightNow())(thread, options),

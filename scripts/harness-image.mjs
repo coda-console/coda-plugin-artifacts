@@ -192,11 +192,14 @@ const stored = async (id) => Object.fromEntries((await plugin.buffer.snapshot(id
 
 /** `mail`：信卡在路上，等它；`deaf`：会话收不到；`lose`：模块照做，回答丢了（路径里含这几个字的下一次）；`how`：账上写着这一轮是怎么交的（模块还不记这一项）。 */
 const net = { offline: false, mail: null, deaf: false, lose: null, how: null };
-/** 扣着不给的回答：路径的结尾 → 等什么。`hold('/act')` 起，模块照做，回答等到叫它回答的那个函数才给；`/events` 是事件流。 */
+/**
+ * 扣着不给的回答：路径的结尾 → 等什么。`hold('/act')` 起，模块照做，回答等到叫它回答的那个函数才给；`/events` 是事件流。
+ * `only`：请求里有这几个字的才扣。同一处最多六条连接，两条长的一直开着，再扣满四条，别的请求就都发不出去了。
+ */
 const held = new Map();
-function hold(path) {
+function hold(path, only = '') {
   let go;
-  held.set(path, new Promise((done) => { go = done; }));
+  held.set(path, Object.assign(new Promise((done) => { go = done; }), { only }));
   const free = () => {
     if (held.get(path)?.free === free) held.delete(path);
     go();
@@ -206,6 +209,7 @@ function hold(path) {
 }
 const streams = new Set();
 const saws = []; // 页面报过「人看过了」的那几处
+const reports = []; // 这一页报来的「看着哪」，一条一条
 let origin;
 let view = {};
 // 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。
@@ -245,6 +249,7 @@ async function serve(req, res) {
   if (url.pathname.startsWith('/service/')) {
     if (net.offline) return res.destroy();
     if (url.pathname.endsWith('/focus') && body?.length) saws.push(...[JSON.parse(body).saw].filter(Boolean));
+    if (req.method === 'POST' && url.pathname.endsWith('/focus') && body.length > 0) reports.push(JSON.parse(body));
     const [, , id, ...rest] = url.pathname.split('/');
     const gone = new AbortController();
     streams.add(res);
@@ -254,7 +259,7 @@ async function serve(req, res) {
       res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
       return relay(answer.body.pipeThrough(new TransformStream({ async transform(chunk, to) { await held.get('/events'); to.enqueue(chunk); } })), res);
     }
-    for (const [path, gate] of held) if (url.pathname.endsWith(path)) await gate;
+    for (const [path, gate] of held) if (url.pathname.endsWith(path) && String(body).includes(gate.only)) await gate;
     if (net.lose && url.pathname.includes(net.lose)) {
       net.lose = null;
       await answer.text();
@@ -1498,6 +1503,46 @@ const STEPS = [
       const [x, y] = await onPage(await run(`${DESK}.sight.box(${DESK}.docs(), 'title').slice(0, 2)`));
       await press(x - 60, y - 30);
       return `${JSON.stringify(seen.seeing)}`;
+    },
+  },
+  {
+    id: 'seen', title: '看着第几版，照屏幕上真的画着的报：原图没到不报，画出来补报；助手改的字没到不报，换上了补报；看旧版本也一样',
+    async run() {
+      const { name, id } = await layered();
+      const now = async () => (await plugin.buffer.snapshot(id)).version;
+      const last = () => reports.at(-1);
+      const mine = () => reports.filter(({ view: by }) => by === last()?.view); // 上一页关掉前还会报一条，不算
+      let free = hold('/made', '"do":"tiles"');
+      reports.length = 0;
+      try {
+        await visit(name, { image: false });
+        await until('报了一条，说图还没画出来', () => last()?.blank === '图还没画出来');
+        await sleep(800);
+        assert.ok(mine().every((one) => one.version === undefined), `没画出来就说了第几版：${JSON.stringify(mine())}`);
+      } finally { free(); }
+      await settled();
+      await until('画出来以后补报了版本，没有别的动静', async () => last().version === await now() && last().blank === undefined);
+
+      const was = await now();
+      const { title } = await stored(id);
+      free = hold('/made', '"do":"text"');
+      try {
+        reports.length = 0;
+        await agent(id, { title: { ...title, text: { ...title.text, t: '助手改的字' } } });
+        await until('助手改的到了', () => run(`${DESK}.layer('title').text.t === '助手改的字'`));
+        await until('又报了一条', () => reports.length > 0);
+        await sleep(800);
+        assert.ok(reports.every((one) => one.version === undefined), `屏幕上还是旧字：${JSON.stringify(reports)}`);
+      } finally { free(); }
+      await until('换上新字以后补报', async () => last().version === was + 1);
+
+      await run(`(${DESK}.versions.open(1), null)`);
+      await until('看着第 1 版', () => last().old && last().version === 1);
+      await run(`(${DESK}.versions.leave(), null)`);
+      await until('回到现在', () => !last().old && last().version === was + 1);
+      reports.length = 0;
+      await sleep(1000);
+      assert.equal(reports.length, 0, '没人动，不再报');
     },
   },
   {

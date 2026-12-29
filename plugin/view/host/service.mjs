@@ -44,11 +44,20 @@ const unknown = (said, error) => Object.assign(new ServiceError('unavailable', `
  * `limit`：连回答的正文一起，最多等这么久（毫秒）。到点就中止，按结果不明失败，错误另带 timedOut；外面 `signal` 中止的不带。
  */
 export function call(path, body, { signal, limit } = {}) {
-  // 不带时限的原样还，不多包一层：成了、没成都不晚到。
-  return limit === undefined ? ask(path, body, signal) : within(limit, path, body, signal);
+  return exchange(path, body === undefined ? undefined : JSON.stringify(body), { signal, limit, read: asJson });
 }
 
-async function within(limit, path, body, signal) {
+/** 回答怎么读：JSON、一串字节。 */
+export const asJson = (response) => response.json();
+export const asBytes = async (response) => new Uint8Array(await response.arrayBuffer());
+
+/** 和 `call` 一样，只是请求体原样发（字节），回答照 `read(response)` 读。读不出也是结果不明。 */
+export function exchange(path, body, { signal, limit, read }) {
+  // 不带时限的原样还，不多包一层：成了、没成都不晚到。
+  return limit === undefined ? ask(path, body, signal, read) : within(limit, path, body, signal, read);
+}
+
+async function within(limit, path, body, signal, read) {
   const own = new AbortController();
   let timedOut = false;
   const stop = () => own.abort(signal.reason);
@@ -59,7 +68,7 @@ async function within(limit, path, body, signal) {
   signal?.addEventListener('abort', stop);
   if (signal?.aborted) stop();
   try {
-    return await ask(path, body, own.signal);
+    return await ask(path, body, own.signal, read);
   } catch (error) {
     throw timedOut && error.unknown && !signal?.aborted ? Object.assign(error, { timedOut }) : error;
   } finally {
@@ -68,16 +77,16 @@ async function within(limit, path, body, signal) {
   }
 }
 
-async function ask(path, body, signal) {
+async function ask(path, body, signal, read) {
   let response;
   try {
-    response = await fetch(SERVICE + path, { ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }), signal });
+    response = await fetch(SERVICE + path, { ...(body === undefined ? {} : { method: 'POST', body }), signal });
   } catch (error) {
     throw unknown('连不上插件', error);
   }
   if (!response.ok) throw await failureOf(response);
   try {
-    return await response.json();
+    return await read(response);
   } catch (error) {
     throw unknown('读不出插件的回答', error);
   }

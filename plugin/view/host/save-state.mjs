@@ -100,7 +100,9 @@ export function saveState() {
         if (event.old) break;
         refused = null;
         for (const path of Object.keys(event.receipt.documents)) reasons.delete(path);
-        changed = Math.max(changed, event.receipt.seq);
+        // 序号后面不一定等得来「存上了」的不算：没成为一步的（idle）没有新东西要存；模块重启后照记录认出来的重交（recorded），
+        // 序号是现在的，不是那次改动的，存没存上那份快照说了。
+        if (!event.receipt.idle && !event.receipt.recorded) changed = Math.max(changed, event.receipt.seq);
         break;
       case 'write-failed':
         if (writing) writing -= 1;

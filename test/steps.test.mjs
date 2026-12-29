@@ -234,21 +234,35 @@ test('同一个写入编号只退一步：断线重交、重启以后重交、�
   assert.deepEqual(again, one);
   assert.equal((await env.layer('t1')).color, '蓝');
   await env.restart();
-  const { recorded, steps, undone, documents } = await env.act(A, UNDO, { writeId: 'u1' });
-  assert.deepEqual([recorded, undone, says(steps)], [true, undefined, ['调 t1', '调 t1']]);
+  const { recorded, steps, undone, documents, idle } = await env.act(A, UNDO, { writeId: 'u1' });
+  assert.deepEqual([recorded, undone, says(steps), one.idle, idle], [true, undefined, ['调 t1', '调 t1'], undefined, undefined]);
   assert.equal(documents['layers/t1'].color, '蓝');
   // 没退成的、没有可退的，重启以后也认得。
   await env.agent('t1', { color: '紫' });
-  assert.equal((await env.act(A, UNDO, { writeId: 'u2' })).undone.done, false);
+  const none = await env.act(A, UNDO, { writeId: 'u2' });
+  assert.deepEqual([none.undone.done, none.idle], [false, true]);
   assert.equal((await env.act(B, UNDO, { writeId: 'u3' })).undone.say, null);
   await env.act(B, set('t1', { 'text.t': '乙' }));
   await env.restart();
   for (const [tab, id] of [[A, 'u2'], [B, 'u3']]) {
     const before = await env.steps(tab.stack);
     const answer = await env.act(tab, UNDO, { writeId: id });
-    assert.deepEqual([answer.recorded, answer.documents, answer.steps], [true, {}, before]);
+    assert.deepEqual([answer.recorded, answer.documents, answer.steps, answer.idle], [true, {}, before, true]);
   }
   assert.equal((await env.layer('t1')).text.t, '乙');
+});
+
+test('什么都没变的一步：回执说没成为一步，不进撤销栈；重交、重启以后重交都一样说', async (t) => {
+  const env = await world(t);
+  await env.act(A, text('t1', '一'));
+  const before = await env.steps('s-a');
+  const first = await env.act(A, set('t1', { 'text.t': '一' }), { writeId: 'w1' });
+  assert.deepEqual([first.idle, first.steps], [true, before]);
+  assert.equal((await env.act(A, set('t1', { 'text.t': '一' }), { writeId: 'w1' })).idle, true);
+  await env.restart();
+  const again = await env.act(A, set('t1', { 'text.t': '一' }), { writeId: 'w1' });
+  assert.deepEqual([again.recorded, again.idle, again.steps], [true, true, before]);
+  assert.equal((await env.act(A, set('t1', { 'text.t': '二' }))).idle, undefined);
 });
 
 test('先认编号，再比底图：写成了的动作，换图以后重交照样答写成了', async (t) => {

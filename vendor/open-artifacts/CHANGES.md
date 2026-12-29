@@ -21,6 +21,37 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `image-editor/src/main.ts` | 听宿主的 `openartifacts:away`，藏着没有看 `<html data-ca-away>` |
 | `image-editor/src/focus.ts` | 藏着时圈收掉，露回来重新画满一会儿才算人看过 |
 
+## 2026-12-30：送到了没记上的、收回的时候又有人说话的，都不当没有
+
+交给助手，信送到了、送达状态没存下，「请助手做」却把那条批注收回去，再点一次就重发一封。撤回时等着模块回答，别处正好在那条上补了一句，整条删掉，那句也没了。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `sendToAgent` 的错误带 `noEcho` 或 `unsure` 的，都不能当没送到；`remove` 多一个可选的 `only`：只为收回那一句，条上有别的话就不删，报 `conflict` |
+| `editor-kit/src/collab/comments.ts` | 送到了没记上的，那条批注留着、同一个编号还能再交，提示的标题就是宿主那句话；收回刚写的那一条带 `only`，没删成的重取一份清单 |
+| `editor-kit/src/ask/strips.ts` | 撤回以后照现在的清单看：只有那一句才删；别处补过话的、没删成的，留着，打开它 |
+| `editor-kit/src/ask/ask.ts` | 输入框交来的去掉了头尾的空白：和卡片里那句比的时候也去掉，交成了照样清空 |
+| `editor-kit/src/face/life.ts` | 白板卡片上的照片取到了，就重新算「接着又没取到」：以后偶尔没取到一回，照样再取一次 |
+
+## 2026-12-30：图片页说的、交的，照人看着的那一份
+
+中间隔了一会儿的几件事，做完时照的不是开始时看着的那一份：图在外面换过还按旧坐标放图，拖图层时别处加了一层就落错地方，面板记着的是早一次的采纳，画面还没换就说看着的是新的一版。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/typing.ts` | 有的字删空了就是删掉这一层，打完和没打完就关了页面走同一步；没改过、新加的没写字，都不算一步 |
+| `image-editor/src/place.ts` | 放图的框和它照着的底图一起记下、一起交；传着的时候图在外面换了，不放进新图，占位的小框收掉 |
+| `runtime/src/capabilities.ts` | `LayerAction` 的 `add` 多一个可选的 `src`：照着哪张底图算的 |
+| `image-editor/src/panels.ts` | 每一块面板只认最近一次采纳：手上的比清单里的旧，就当还不知道，再问；没打开过的面板也一样 |
+| `image-editor/src/layers.ts` | 拖图层记的是落在哪一层上面，不是第几行；那一层没了就不放，说一句；自己没了当没拖 |
+| `image-editor/src/pieces.ts` | 等着再试的那一趟到点时已经没有要取的，就不再占着；下回要当场去取 |
+| `image-editor/src/stage.ts` | 答过「还没画完」的，画完了说一声（`drew`），只说一回 |
+| `image-editor/src/focus.ts`、`main.ts` | 看着第几版，要那一版真的都画到屏幕上了才说：原图、改了的字和小图都算；看旧版本也一样；画完补报一回 |
+
 ## 2026-12-30：图片复验看到的三处
 
 「不透明度」折成两行，用过「这一层」以后点「图层」看到的不是列表，点在字缝里选中的是照片。

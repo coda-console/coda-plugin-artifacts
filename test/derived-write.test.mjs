@@ -439,14 +439,17 @@ test('外面换回一张缺原料的旧成品：只能看了，还没写进文�
   const say = (id, color, more) => env.write([layer(id, color, 'n', more)], { actor: 'agent', checkDisk: true });
   assert.deepEqual([await say('a', 'red', { key }), await say('a', 'blue')].map(({ version, landed, note }) => [version, landed, note]), [[2, true, undefined], [3, true, undefined]]);
   const two = paint(await env.at(2));
+  const { heard } = await watching(env);
   for (const write of [() => say('b', 'green'), () => env.buffer.restore(env.id, { version: 1, actor: 'agent' })]) {
     env.desk.hold();
     const wait = write();
     await rendering(env, 1);
+    assert.equal(heard(), '保存中');
     await env.put(two);
     await rm(join(fileDir(env.state, env.id), 'matter', key));
     const { problem } = await env.check();
     assert.equal(problem.code, 'read_only');
+    assert.equal(heard(), '已保存', '画面换成文件里的样子了，没有还在等着写的');
     const receipt = await wait;
     assert.deepEqual([receipt.landed, receipt.note], [false, problem.message]);
     env.desk.go();
@@ -817,29 +820,77 @@ test('等落盘时人把改动改回磁盘上的样子，助手的那版也算�
   assert.equal((await env.at(4))['layers/a'].color, 'red');
 });
 
-test('撤销再重做，又和文件里一样了：不用再写，照样说一声写回了', async (t) => {
-  const env = await begin(t);
-  const red = [layer('a', 'red')];
-  await env.write(red);
-  await flush(env);
+// 开着的一页：`heard()` 是到现在为止栏上写的那一句，`sent` 是还没听的事件。
+async function watching(env) {
   const sent = [];
   await env.buffer.connect(env.id, {}, { send: (event) => sent.push(event), end() {} });
-  const step = saveState();
+  const state = saveState();
+  state.take({ type: 'snapshot', ...(await env.buffer.snapshot(env.id)) });
   const heard = () => {
-    for (const event of sent.splice(0)) step.take(event);
-    return step.text();
+    for (const event of sent.splice(0)) state.take(event);
+    return state.text();
   };
-  step.take({ type: 'snapshot', ...(await env.buffer.snapshot(env.id)) });
-  assert.equal(heard(), '已保存');
-  const was = await env.disk();
-  await env.write([{ op: 'delete', path: 'layers/a' }]);
-  await env.write(red);
+  return { sent, heard };
+}
+
+for (const [name, change] of [
+  ['撤销再重做，又和文件里一样了', (red) => [[{ op: 'delete', path: 'layers/a' }], red]],
+  ['写的和现在一样，什么都没变', (red) => [red]],
+]) {
+  test(`${name}：不用再写，照样说一声写回了`, async (t) => {
+    const env = await begin(t);
+    const red = [layer('a', 'red')];
+    await env.write(red);
+    await flush(env);
+    const { sent, heard } = await watching(env);
+    assert.equal(heard(), '已保存');
+    const was = await env.disk();
+    for (const writes of change(red)) await env.write(writes);
+    assert.equal(heard(), '保存中');
+    await flush(env);
+    assert.deepEqual([(await env.buffer.snapshot(env.id)).saved, (await env.disk()).equals(was)], [true, true]);
+    assert.equal(heard(), '已保存');
+    await flush(env);
+    assert.deepEqual(sent.filter(({ type }) => type === 'saved'), [], '没有新改动，不重复说');
+  });
+}
+
+test('算的时候又改了一处：头一次写进去时还差一处，都写进去了才说写回了', async (t) => {
+  const env = await begin(t);
+  const { sent, heard } = await watching(env);
+  env.desk.hold();
+  await env.write([layer('a', 'red')]);
+  const done = flush(env);
+  await rendering(env, 1);
+  await env.write([layer('b', 'blue')]);
+  env.desk.go();
+  env.desk.hold();
+  await waitFor(async () => (await lines(env, 'written')).at(-1)?.v === 2, '头一版写进去了');
+  await rendering(env, 1);
   assert.equal(heard(), '保存中');
-  await flush(env);
-  assert.deepEqual([(await env.buffer.snapshot(env.id)).saved, (await env.disk()).equals(was)], [true, true]);
+  assert.equal((await env.buffer.snapshot(env.id)).saved, false, '快照说的是同一件事');
+  env.desk.go();
+  await done;
+  await waitFor(() => sent.some(({ type }) => type === 'saved'), '说写回了');
+  await isPaintingOf(env, 3);
   assert.equal(heard(), '已保存');
+});
+
+test('起来的时候还欠着一版：打开的那一页先看到「保存中」，补写完了听得到写回了', async (t) => {
+  const env = await begin(t);
+  env.desk.hold('half');
+  await env.write([layer('a', 'red')]);
+  flush(env).catch(() => {});
+  await rendering(env, 1);
+  await die(env);
+  env.desk.hold();
+  await env.open();
+  const { heard } = await watching(env);
+  assert.equal(heard(), '保存中');
+  env.desk.go();
   await flush(env);
-  assert.deepEqual(sent.filter(({ type }) => type === 'saved'), [], '没有新改动，不重复说');
+  await isPaintingOf(env, 2);
+  assert.equal(heard(), '已保存');
 });
 
 test('外面换完图就取消手上的出图，不报写回失败', async (t) => {

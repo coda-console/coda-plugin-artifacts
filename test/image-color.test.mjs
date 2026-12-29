@@ -84,7 +84,7 @@ test('模块给的表：照文件里的色彩配置；认不得的回 null，写
 /** 打开一张，`hold(请求)` 说这一样要等到什么时候。 */
 async function pageOf(t, note, hold = () => null) {
   const it = await imageWorld(t, { 'a.png': picture(600, 300, { seed: 3, ...note }) });
-  const { layers, id, again } = await it.open('a.png');
+  const { layers, id, again, matter } = await it.open('a.png');
   const asked = [];
   const page = openPage({ ...layers, async made(body, more) {
     asked.push(body);
@@ -92,7 +92,7 @@ async function pageOf(t, note, hold = () => null) {
     return layers.made(body, more);
   } });
   t.after(page.stop);
-  const flat = async (docs = layers.docs()) => (await it.fake.flat(docs, async (key) => Buffer.from(await layers.bytes(key)))).data;
+  const flat = async (docs = layers.docs()) => (await it.fake.flat(docs, matter)).data;
   /** 手上的都写成、也都回来了（这里没接事件流）。 */
   const arrive = () => until(() => layers.caughtUp(), '那几步一直没写成', again);
   return { it, id, again, layers, page, asked, flat, arrive };

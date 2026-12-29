@@ -1,8 +1,9 @@
 // layers 能力（OA 契约之外，我们加的）：一张图的图层。形状见 runtime/src/capabilities.ts 的 LayersCapability。
 // - 编辑器看到的 = 模块那边的（快照、事件流）盖上这一页做了、还没从事件流回来的。撤销、重做算不出会变成什么样，等回执。
 // - 动作走 /act，不走 /write：一次送一个，照做的先后。没做成（unavailable、没听到准话）用同一个写入编号再送，直到有准话；外面正在换图的（conflict）隔一秒再来，最多三次。
-//   图在外面换过、要动的那层没了：这一步不做，后面排着的也都是照旧样子做的，一起放下，取一份快照，说一句。别的不收只放下这一个。
+//   图在外面换过：照着旧的那张做的都不算数，一起放下，取一份快照，说一句。别的不收（要动的那一层没了也是）只放下这一个，后面的收不收由模块一步一步说。
 //   放下一步，后面靠着它的跟着放下（fallen）：撤的、重做的就是它，动的是它加的那一层。不然那一下「撤销」会退掉更早的一步。
+//   收下了、可是没成为一步的（回执带 idle：别处已经是这个样子了；撤的那一步一样都没退成）也一样：撤它的、重做它的跟着放下。
 // - 没有准话的动作一直在留底里（../unsent.mjs，连交出去的那一份原样记着）：页面没了、宿主停了，下次打开时排在最前接着交，编号不变，做过的模块认得出。
 //   上次留下的没做成，只放下它自己那一串，不牵连这一页新做的；留在格子里，顶上说一条、看得到原话，人点了「不要了」才清，不再自己重交。
 // - 手上还没算一步的（正打着的字、正拨着的、等着加的图，inHand）也一起留底、也算没存的；页面还在的话照常由人做完。补交时它们各有各的编号，不占这一页的号。
@@ -12,7 +13,7 @@
 // - 第一次改之前要说的那句（快照的 note）：这张图头一回改（人的、助手的都算）时说一次。以后还要不要说由模块定：改过的快照里就没有了。
 // - 这一版不认识的文档（更新的插件写的）：只留画布和原图给人看，不能改。
 import { inOrder } from '../link.mjs';
-import { SERVICE, call, failureOf } from '../service.mjs';
+import { asBytes, asJson, call, exchange, orUnsure } from '../service.mjs';
 import { unsent as pageUnsent } from '../unsent.mjs';
 import { placedComments } from './text-comments.mjs';
 
@@ -20,12 +21,18 @@ const RETRY_MS = [250, 500, 1000, 2000, 5000];
 const CONFLICT_MS = 1000;
 const CONFLICTS = 3;
 const ACT_MS = 10_000;
+// settled 最多等这么久。
+const SETTLE_MS = 10_000;
+// 别的来回最多等多久：交一片、算一块或取一块、另存整张。都比模块自己的时限长（lib/image/desk.mjs），超时由它说；这里管的是没人回答的，到点按没听到准话算。
+const LIMITS = { slice: 60_000, block: 120_000, copy: 300_000 };
 const LAYER = 'layers/';
 const SLICE = 1024 * 1024;
 const TRIES = 6;
 const SWAPPED = '图在外面换过，之前的撤销用不上了，要回去看旧版本';
 const STOPPED = '这张图已经停止同步，这一步没做';
 const NEWER = '这张图是更新的版本改过的，更新插件以后才能接着改';
+const ALREADY = '别处已经改成这样了，这一步没有可撤的';
+const UNSURE_COPY = '没听到回音，存没存成说不准，到文件夹里看一眼';
 
 const random = () => Math.random().toString(36).slice(2, 8).padEnd(4, '0');
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -69,23 +76,12 @@ export function ahead(action, docs, { placesOver }) {
   return null;
 }
 
-async function fetchRaw(path, body, signal) {
-  let response;
-  try {
-    response = await fetch(SERVICE + path, { ...(body === undefined ? {} : { method: 'POST', body }), signal });
-  } catch (error) {
-    throw Object.assign(new Error('连不上插件', { cause: error }), { code: 'unavailable', unknown: true });
-  }
-  if (!response.ok) throw await failureOf(response);
-  return response;
-}
-
 /**
- * `code`：{ doc, core }（lib/image/ 那两份，调的一方动态载入）；`report(event)`：报给外壳（editor-sync、快照）；`raw(路径, 请求体, signal)`：一次不是 JSON 的来回，回答 Response（测试换掉它）；
- * `unsent`：留底的那一格；`timing`：重送的等待（测试给短的）。
+ * `code`：{ doc, core }（lib/image/ 那两份，调的一方动态载入）；`report(event)`：报给外壳（editor-sync、write-end、快照）；`ask`、`raw`：service.mjs 的 call、exchange（测试换掉它们）；
+ * `unsent`：留底的那一格；`timing`：重送的等待、各种时限（测试给短的）。
  * 回答 { capability, take(event), close(), comments(能力), stack, again() }：`stack` 给采纳、恢复的请求带上，做成了叫 `again` 重问下一步撤什么。
  */
-export function connectLayers({ id, session, link, code, report = () => {}, ask = call, raw = fetchRaw, unsent = pageUnsent, page = `p-${random()}`, timing: { retryMs = RETRY_MS, conflictMs = CONFLICT_MS, actMs = ACT_MS } = {} }) {
+export function connectLayers({ id, session, link, code, report = () => {}, ask = call, raw = exchange, unsent = pageUnsent, page = `p-${random()}`, timing: { retryMs = RETRY_MS, conflictMs = CONFLICT_MS, actMs = ACT_MS, settleMs = SETTLE_MS, limits = LIMITS } = {} }) {
   const base = `files/files/${id}`;
   const named = `ca-image-stack:${JSON.stringify([session, id])}`;
   const kept = unsent.words.all().find(([key]) => key === named)?.[1];
@@ -276,6 +272,7 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     for (let failures = 0, conflicts = 0; queue.length > 0 && !stopped;) {
       const [one] = queue;
       if (draft.dropped() && !one.left) break; // 人说了不要了
+      const left = link.era; // 出发时的纪元
       let receipt;
       try {
         receipt = await ask(`${base}/act`, one.body, { signal: halt.signal, limit: actMs });
@@ -287,12 +284,12 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
           wake = null;
           continue;
         }
-        const swapped = error.code === 'stale' || error.code === 'missing_document';
-        // 后面照着同一份旧样子做的也放下；上次留下的和这一页做的各算各的。
+        const swapped = error.code === 'stale';
+        // 照着同一张旧图做的，模块一步也不会收，一起放下；上次留下的和这一页做的各算各的。
         const { off, still } = fallen(swapped ? queue.filter(({ body }) => body.src === one.body.src && body.origin === one.body.origin) : [one]);
         for (const each of off) queue.splice(queue.indexOf(each), 1);
         failures = conflicts = 0;
-        if (swapped || error.code === 'read_only') void refresh();
+        if (['stale', 'missing_document', 'read_only'].includes(error.code)) void refresh();
         synced();
         const odd = error.code === 'invalid' || error.code === 'missing_pieces'; // 不该发生的
         if (odd) console.error(`图片的一步没收：${one.body.do} ${one.body.layer ?? ''}：${error.message}`);
@@ -302,15 +299,21 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
         continue;
       }
       failures = conflicts = 0;
-      queue.shift();
+      const off = receipt.idle ? fallen([one]).off : new Set([one]);
+      for (const each of off) queue.splice(queue.indexOf(each), 1);
       for (const [path, data] of Object.entries(receipt.documents)) landed.set(path, { data, epoch: receipt.epoch, seq: receipt.seq });
+      // 收下了、还没进文件，栏上仍是「保存中」；赶在下面说「没有要交的了」之前，中间不闪一下「已保存」。
+      report({ type: 'write-end', left, receipt });
       asked += 1; // 这之前问的不算了
       const more = receipt.steps && learn(receipt.steps);
       settle();
       synced();
-      tell(Object.keys(receipt.documents).length > 0 ? once() : {});
+      tell(receipt.idle ? {} : once());
       if (more) tell(more);
       finish(one, { version: receipt.version, ...(receipt.undone ? { undone: receipt.undone } : {}) });
+      off.delete(one);
+      if (off.size > 0 && !receipt.undone) tell({ said: ALREADY }); // 撤不成的，为什么已经在 undone 里
+      for (const each of off) finish(each, null);
     }
     pumping = false;
   }
@@ -337,20 +340,21 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
         // 同一份文件开在两处，用的是同一栈：那边做一步，这边的下一步也变了。
         look = outside || (event.actor === 'person' && event.origin !== page);
         if (event.actor === 'agent') Object.assign(more, once(), { agent: Object.keys(event.changes).filter((path) => event.changes[path] !== null) });
-      } else if (event.type === 'status') {
-        if (fresh(event)) problem = event.problem;
-        tell();
-        continue;
       } else {
+        const held = landed.size;
+        // 图层没变，只是事件流又走了一步（存上了、有人说话）。
+        if (event.seq > position?.seq) {
+          position = { epoch: event.epoch, seq: event.seq };
+          settle();
+        }
+        if (event.type === 'status' && fresh(event)) problem = event.problem;
         if (event.type === 'connection' && event.connected) {
           wake?.();
           if (ready) void refreshSteps();
           void pump();
         }
-        if (event.type === 'gone') {
-          stop();
-          tell();
-        }
+        if (event.type === 'gone') stop();
+        if (event.type === 'status' || event.type === 'gone' || landed.size !== held) tell();
         continue;
       }
       position = { epoch: event.epoch, seq: event.seq };
@@ -378,14 +382,14 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     for (const one of queue.splice(0)) if (!one.left) one.done(null);
   }
 
-  const bytesAt = async (path, signal = halt.signal) => new Uint8Array(await (await raw(path, undefined, signal)).arrayBuffer());
+  const bytesAt = (path, signal = halt.signal) => raw(path, undefined, { signal, limit: limits.block, read: asBytes });
   /** 一片片交上去；没听到回答的那一片照模块说的「现在到哪了」接着来。 */
   async function upload(blob) {
     const name = `${random()}${random()}`;
     for (let at = 0, tries = 0; ;) {
       const end = Math.min(blob.size, at + SLICE);
       try {
-        const answer = await (await raw(`${base}/matter?upload=${name}&at=${at}${end === blob.size ? '&done=1' : ''}`, blob.slice(at, end), halt.signal)).json();
+        const answer = await raw(`${base}/matter?upload=${name}&at=${at}${end === blob.size ? '&done=1' : ''}`, blob.slice(at, end), { signal: halt.signal, limit: limits.slice, read: asJson });
         if (answer.key) return answer;
         if (answer.at === at && ++tries >= TRIES) throw Object.assign(new Error('这张图没传上去，再放一次试试'), { code: 'unavailable' });
         if (answer.at !== at) tries = 0;
@@ -429,23 +433,29 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
         else if (last > 0) draft.changed();
       };
     },
-    made: (body, { signal } = {}) => ask(`${base}/made`, body, { signal: signal ?? halt.signal }),
+    made: (body, { signal = halt.signal } = {}) => ask(`${base}/made`, body, { signal, limit: limits.block }),
     bytes: (key, { signal } = {}) => bytesAt(`${base}/matter/${key}`, signal),
     upload,
     font: (path) => bytesAt(`files/fonts/${path}`),
     caughtUp: () => queue.length === 0 && landed.size === 0,
-    settled: () => new Promise((done) => {
+    settled: () => new Promise((resolve) => {
       let off = () => {};
-      const look = () => {
-        const over = stopped || capability.readOnly() !== null;
-        if (!over && !capability.caughtUp()) return;
+      const done = (ok) => {
+        clearTimeout(late);
         off();
-        done(!over);
+        resolve(ok);
       };
+      const look = () => {
+        if (stopped || capability.readOnly() !== null) done(false);
+        else if (capability.caughtUp()) done(true);
+      };
+      const late = setTimeout(done, settleMs, false);
       off = capability.onChange(look);
       look();
     }),
-    saveAs: () => ask(`${base}/save-as`, { session }),
+    saveAs: () => ask(`${base}/save-as`, { session }, { limit: limits.copy }).catch((error) => {
+      throw orUnsure(error, UNSURE_COPY);
+    }),
     onChange(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

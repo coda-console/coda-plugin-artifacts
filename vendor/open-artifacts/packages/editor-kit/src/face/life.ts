@@ -75,7 +75,7 @@ export function createLife({ desk, stage, draws, picture, runs, pace, clock, tel
   let wanted: Which | null = null;
   let on: (Which & { close(): void }) | null = null;
   let held: Held | null = null;
-  /** 哪一版的图取不到过一回。 */
+  /** 哪一版的图刚有一回没取到：接着又没取到才算取不到。 */
   let broke: string | null = null;
 
   const say = (next: Look): void => {
@@ -169,6 +169,7 @@ export function createLife({ desk, stage, draws, picture, runs, pace, clock, tel
       try {
         layer.root.append(image);
         put({ rev, dark: false }, layer, () => {});
+        broke = null;
       } catch (error) {
         layer.remove();
         fail(error);

@@ -108,11 +108,13 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
     } finally {
       store.setState({ withdrawing: null });
     }
-    // 只有这一句的，整条收回，话回到卡片里；还聊过别的，留着，打开它。
-    if (thread.messages.length > 1) return desk.host.calm?.() === false ? undefined : comments.show(thread);
+    // 只有这一句的，整条收回，话回到卡片里；又聊过别的（别处刚补上的也算，删之前由模块再核一遍），留着，打开它。
+    const now = (): CommentThread | undefined => talk.getState().threads.find(({ id }) => id === thread.id);
+    if (now()?.messages.length === 1) await comments.remove(thread.id, undefined, { only: thread.messages[0]!.id });
+    const kept = now();
+    if (kept) return desk.host.calm?.() === false ? undefined : comments.show(kept);
     const { text, asks } = askedIn(thread)!;
-    await comments.remove(thread.id);
-    if (!talk.getState().threads.some(({ id }) => id === thread.id)) desk.restore(comments.anchorOf(thread), text, asks!.words);
+    desk.restore(comments.anchorOf(thread), text, asks!.words);
   }
 
   const stops: (() => void)[] = [];
