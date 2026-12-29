@@ -281,6 +281,41 @@ test('画面一直在动，画着满了时候照样说画上了，只说一次�
   assert.deepEqual(one.drew, ['p1']);
 });
 
+/** 三处：看得见的、滚出画面的、认不出的。 */
+const spread = () => [BOX, { ...BOX, y: 5000 }, null];
+
+for (const leave of ['关掉', '换走']) {
+  test(`一次指几处，没停满就${leave}：一处都不算看过`, (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let hidden = false;
+    const one = page(t, spread(), { hidden: () => hidden });
+    t.mock.timers.tick(STOOD_MS - 1);
+    if (leave === '关掉') one.pointed.dismiss();
+    else {
+      hidden = true;
+      one.move();
+    }
+    t.mock.timers.tick(STOOD_MS * 2);
+    assert.deepEqual(one.drew, []);
+  });
+}
+
+test('一次指几处，中途滚走、滚来：还是同一次指，接着数，满了只说一次；看不见、认不出的几处不耽误', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const at = spread();
+  const one = page(t, at);
+  t.mock.timers.tick(STOOD_MS / 2);
+  [at[0], at[1]] = [{ ...BOX, y: -5000 }, BOX];
+  one.move();
+  t.mock.timers.tick(STOOD_MS / 2 - 1);
+  assert.deepEqual(one.drew, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(one.drew, ['p1']);
+  one.move();
+  t.mock.timers.tick(STOOD_MS * 2);
+  assert.deepEqual(one.drew, ['p1']);
+});
+
 test('还没停满就换了一处指：新的那处重新算，原来那处不说', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const one = page(t, [BOX]);
