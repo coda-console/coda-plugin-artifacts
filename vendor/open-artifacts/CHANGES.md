@@ -18,6 +18,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | --- | --- |
 | `editor-kit/src/chrome/place.ts` | `placeClear` 把选中的那一样自己也算进要让开的，四边加把手那么宽：有不压它的地方就只在里面挑，它铺满了才照原来的摆。各编辑器的选中条、贴着它开的层都跟着 |
 | `editor-kit/src/collab/version-viewer.ts` | 编辑器可以给第一版起名（`origin`），写在「谁」的位置；不给照旧 |
+| `editor-kit/src/ask/strips.ts` | 从「请助手做」、「说一句」交出去做完的那条：小条还在由小条说，小条收了、重开以后标记照画，人关了才没有。原来一做完就不画，和别的批注不一样 |
 | `image-editor/src/hands.ts` | 抓角取最近的那个；手机上挪一层、拉角，松手以后四角都叫回来 |
 | `image-editor/src/knobs.ts` | 新增文件，从 `props.tsx` 搬出来的只算不画的那一半。「透明度」改叫「不透明度」；现在的颜色和哪一块看不出差别，就由它顶那一块 |
 | `image-editor/src/props.tsx` | 两端的字排在拨杆底下 |

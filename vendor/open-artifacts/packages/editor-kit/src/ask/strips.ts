@@ -36,7 +36,7 @@ export interface Strips {
   shown(): readonly Strip[];
   /** 助手为交出去的那几条指出来、还没处理的。 */
   sees(): readonly CommentThread[];
-  /** 这条批注不画气泡：小条、紫框已经说着它，或者从卡片交出去做完了。点开着的照画。 */
+  /** 这条批注不画标记：小条、紫框已经说着它。小条收了、重开以后，人还没关的照画，和别的批注一样；点开着的也照画。 */
   bare(thread: CommentThread): boolean;
   /** 点那一小条：打开那条批注。 */
   open(strip: Strip): void;
@@ -125,7 +125,7 @@ export function createStrips<A>(desk: AskDesk<A>, { panel, taken, openPanel, bac
       if (desk.store.getState().going === thread.id) return true;
       if (missed(thread.id)) return false;
       if (thread.status !== 'open' || talk.getState().active === thread.id || !askedIn(thread)) return false;
-      return strips.some((one) => one.thread.id === thread.id) || (thread.agent?.status === 'replied' && roundOf(thread.id)?.state !== 'failed');
+      return strips.some((one) => one.thread.id === thread.id);
     },
     open({ thread }) {
       desk.close();

@@ -456,7 +456,7 @@ export function askSteps(h) {
       await strip('回来还在', 'done', '暗处救回来了，整张暖了一点。', 'back');
       await run(`(${DESK}.act({ do: 'hide', layer: 'logo', hidden: true }), null)`);
       await until('人动了别的，收了', async () => (await strips()).length === 0);
-      assert.deepEqual(await pins(), [], '做完了的不留气泡');
+      assert.deepEqual(await pins(), [], '说的是整张，没有哪一处可以画标记');
       await visit(name);
       await sleep(600);
       assert.deepEqual(await strips(), []);

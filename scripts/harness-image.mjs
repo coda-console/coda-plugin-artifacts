@@ -1237,6 +1237,10 @@ const STEPS = [
       const again = await until('重开还在', async () => { const all = await pins(); return all.length === 2 && all; });
       again.forEach((spot, i) => near(spot, spots[i], 3, `第 ${i + 1} 个标记`));
       assert.deepEqual((await threads()).map(({ text }) => text).sort(), ['字再大一点', '这一块再暖一点'].sort());
+      // 助手回过、人还没关的，重开照样画标记（各格式都一样）。
+      await tool('reply', { file: name, thread: two.id, text: '暖了一点' });
+      await visit(name);
+      await until('回过的重开还画着', async () => (await pins()).length === 2);
       await run(`(${DESK}.act({ do: 'hide', layer: 'title', hidden: true }), null)`);
       const [px, py] = await onPage([PW, 0]);
       await until('那一层藏了，标记停到右上角里', async () => (await pins()).some(([x, y]) => Math.abs(x - px) < 60 && Math.abs(y - py) < 60));
@@ -1760,14 +1764,11 @@ const STEPS = [
       assert.equal(await patchOf(dark), lit);
       const disk4 = await onDisk(id, name);
       assert.ok(disk4.same(disk3, dark), '文件里那一块不亮了');
-      // 关掉重开：做完的不留气泡，从「批注」里点开，还指着原来那处。
+      // 关掉重开：做完了、人还没关的，标记还在原来那处。
       await visit(name);
       await until('批注到了页面', () => run(`${store}.threads.length === 1`));
-      assert.deepEqual(await pins(), []);
-      await run(`(${store}.setActive(${store}.threads[0].id), null)`);
       const [again] = await until('标记还在', async () => { const all = await pins(); return all.length === 1 && all; });
       near(again, await onPage(said.anchor.at), 6, '还指着原来那处');
-      await run(`(${store}.setActive(null), null)`);
       // 圈一块说一句，助手照那一条的条目只调它：点由模块照批注填。
       await bar('area');
       const [c, d] = [await onPage(u(0.6, 0.2)), await onPage(u(0.85, 0.45))];
