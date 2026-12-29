@@ -1,0 +1,425 @@
+// 一条批注说着几处（plugin/lib/places.mjs，docs/module-api.md 第 10 节「一句话说几处」）：收什么、账上怎么记、信里怎么写、助手写了以后怎么答、
+// 旧版用过一阵再换回来。每一处跟没跟对，随机走的在 many-places-random.test.mjs。
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { createBuffer } from '../plugin/lib/buffer.mjs';
+import { printOf } from '../plugin/lib/carry.mjs';
+import { TELL_LIMIT, createComments, deliveryText } from '../plugin/lib/comments.mjs';
+import { formatOf } from '../plugin/lib/formats/index.mjs';
+import { forgetHistory } from '../plugin/lib/history.mjs';
+import { anchorOf } from '../plugin/lib/html/anchor.mjs';
+import { pageOf } from '../plugin/lib/html/page.mjs';
+import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
+import { filesHandler } from '../plugin/lib/service.mjs';
+import { makeAnchor, saying } from '../plugin/lib/text/anchor.mjs';
+import { registerTools } from '../plugin/lib/tools.mjs';
+import { fitted } from '../plugin/view/host/capabilities/focus.mjs';
+import { textComments } from '../plugin/view/host/capabilities/text-comments.mjs';
+import { failRead, failRename } from './support/faults.mjs';
+import { SAMPLE, mockCoda, request, setup, toolName, workspaceOf } from './support/mock-coda.mjs';
+
+const DOC = '# 清单\n\n- 验收：待定\n- 验收：待定\n- 验收：待定\n\n营地、晚餐和篝火。\n\n午餐和一段步道。\n';
+const PAGE = '<!doctype html>\n<html><body>\n<h1>周末去露营</h1>\n<div class="card"><h3>两天一夜</h3><p>营地和晚餐</p></div>\n<div class="card"><h3>只待一天</h3><p>午餐和步道</p></div>\n<div id="list"></div>\n</body></html>\n';
+
+/** 第 `nth` 个 `words`（从 1 数）。 */
+const words = (text, wanted, nth = 1) => {
+  let at = -1;
+  for (let n = 0; n < nth; n += 1) at = text.indexOf(wanted, at + 1);
+  assert.ok(at >= 0, wanted);
+  return { text: saying(makeAnchor(text, at, at + wanted.length), wanted) };
+};
+const element = (text, tag, nth = 1, how = {}) => anchorOf(text, pageOf(text).byTag.get(tag)[nth - 1].n, how);
+
+async function desk(t, { name = 'notes.md', text = DOC, from } = {}) {
+  const env = from ?? await setup();
+  if (!from) await writeFile(join(env.workspace, name), text);
+  const mock = mockCoda({ state: env.state, threads: { s1: workspaceOf(env.workspace) } });
+  const buffer = createBuffer({ host: mock.host, state: env.state, writeDelayMs: 60_000, idleMs: 60_000, watchDelayMs: 60_000 });
+  t.after(() => buffer.close().catch(() => {}));
+  const comments = createComments({ host: mock.host, state: env.state, buffer });
+  await registerTools(mock.host, { buffer, comments });
+  const { id } = await buffer.open({ session: 's1', path: name });
+  const book = join(env.state, 'files', id, 'comments.json');
+  const call = (operation, input = {}, kind = ARTIFACT_KIND) => mock.invoke(kind, operation, { file: name, ...input }, 's1');
+  const one = {
+    ...env, name, mock, buffer, comments, id, book, call, handler: filesHandler(buffer, comments, env.state),
+    log: join(env.state, 'files', id, 'ops.jsonl'),
+    now: async () => (await buffer.snapshot(id)).documents[0].data.text,
+    put: (next, actor = 'person') => buffer.write(id, [{ op: 'set', path: 'text/body', data: { text: next } }], { actor, session: 's2' }),
+    /** 助手改几处。 */
+    async edit(...edits) {
+      await call('read', {}, TEXT_KIND);
+      return call('write', { edits: edits.map(([old, next]) => ({ old, new: next })) }, TEXT_KIND);
+    },
+    say: ([location, ...places], more = {}) => comments.create(id, { anchor: '', label: '几处', location, ...(places.length > 0 ? { places } : {}), text: '一起改', ...more }),
+    get: async (thread) => comments.thread(id, thread.id),
+    saved: async () => JSON.parse(await readFile(book, 'utf8')),
+    async change(fn) {
+      const ledger = await one.saved();
+      fn(ledger);
+      await writeFile(book, JSON.stringify(ledger));
+    },
+    /** 关掉，盘上改两下，再打开。 */
+    async again(between = () => {}) {
+      await comments.list(id);
+      await buffer.flush(id);
+      await buffer.close();
+      await between(one);
+      return desk(t, { name, from: env });
+    },
+  };
+  return one;
+}
+const starts = ({ location, places = [] }) => [location, ...places].map((one) => one.text.start);
+/** 全文里每个 `wanted` 在哪。 */
+const all = (text, wanted) => [...text.matchAll(new RegExp(wanted, 'g'))].map(({ index }) => index);
+
+test('账上：头一处照旧在 location，后几处在 places，另记照的是第几版；交出去的不带 placedAt；只有一处的一个键也不多', async (t) => {
+  const env = await desk(t);
+  const many = await env.say([words(DOC, '待定'), words(DOC, '待定', 3)]);
+  const one = await env.say([words(DOC, '营地')]);
+  const { threads, followed } = await env.saved();
+  assert.deepEqual([threads[0].places.length, threads[0].placedAt], [1, followed]);
+  assert.deepEqual(Object.keys(threads[1]), ['id', 'anchor', 'label', 'location', 'status', 'messages']);
+  for (const shown of [many, await env.get(many), (await env.comments.list(env.id)).threads[0]]) {
+    assert.equal('placedAt' in shown, false);
+    assert.equal(shown.places.length, 1);
+  }
+  assert.equal('places' in one, false);
+});
+
+test('不收的：13 处、空的、不是数组、哪一项说不出在哪；白板给了也不收。整条都不记', async (t) => {
+  const env = await desk(t);
+  const at = words(DOC, '待定');
+  const bad = [Array(12).fill(at), [], at, [at, null], [at, {}], [{ whole: true }], [{ text: { quote: '' } }], [{ text: { ...at.text, prefix: '长'.repeat(5000) } }]];
+  for (const places of bad) await assert.rejects(env.comments.create(env.id, { anchor: '', label: '几处', location: at, places, text: '改' }), { code: 'invalid' }, JSON.stringify(places).slice(0, 80));
+  assert.deepEqual((await env.comments.list(env.id)).threads, []);
+  assert.equal((await env.say(Array(12).fill(at))).places.length, 11, '12 处收');
+  const board = await desk(t, { name: 'a.board.json', text: await readFile(SAMPLE, 'utf8') });
+  await assert.rejects(board.comments.create(board.id, { anchor: '#wb-e3', label: 'e3', location: { ids: ['e3'] }, places: [{ ids: ['e4'] }], text: '改' }), { code: 'invalid' });
+});
+
+test('挪其中一处：只和那一处比，锚不动，别处不动；没有的那一处不收', async (t) => {
+  const env = await desk(t);
+  const thread = await env.say([words(DOC, '待定'), words(DOC, '待定', 2), words(DOC, '待定', 3)]);
+  const to = words(DOC, '营地');
+  const post = (body) => request(env.handler, 'POST', `/files/${env.id}/comments/move`, { session: 's1', thread: thread.id, anchor: 'x', ...body });
+  assert.equal((await post({ location: to, was: thread.places[0], nth: 1 })).status, 200);
+  const now = await env.get(thread);
+  assert.deepEqual([now.anchor, now.location, ...now.places], ['', thread.location, to, thread.places[1]]);
+  await assert.rejects(env.comments.move(env.id, thread.id, '', to, undefined, thread.places[0], 1), { code: 'conflict' }, '那一处已经不是它了');
+  for (const nth of [3, -1, 0.5, '1']) await assert.rejects(env.comments.move(env.id, thread.id, '', to, undefined, undefined, nth), { code: 'invalid' });
+  await assert.rejects(env.comments.move(env.id, thread.id, '', undefined, undefined, undefined, 1), { code: 'invalid' });
+  // 页面那一头的换算：每处的锚换成编辑器认的字符串，收回来时拆开。
+  const calls = [];
+  const inner = { list: async () => [now], create: async (input) => (calls.push(input), now), move: async (...args) => (calls.push(args), now) };
+  const outer = textComments(inner);
+  const [shown] = await outer.list();
+  assert.deepEqual(shown.places, now.places.map((location) => ({ anchor: JSON.stringify(location.text), location })));
+  await outer.create({ anchor: shown.anchor, places: shown.places, text: '再说' });
+  await outer.move(shown.id, JSON.stringify(to.text), shown.places[1].location, { from: shown.places[1].anchor, nth: 2 });
+  assert.deepEqual(calls, [{ text: '再说', anchor: '', location: { text: now.location.text }, places: now.places }, [now.id, '', to, { was: now.places[1], nth: 2 }]]);
+  calls.length = 0;
+  await outer.create({ anchor: shown.anchor, text: '一处' });
+  await outer.move(shown.id, shown.anchor, now.location);
+  assert.deepEqual(calls, [{ text: '一处', anchor: '', location: { text: now.location.text } }, [now.id, '', now.location, {}]], '一处的不多带');
+});
+
+// ---- 旧版用过一阵 ----
+
+/** 旧版本写过的账：头一处跟到了现在，后几处停在 `was` 里的样子，followed 往前推了。 */
+const leftBehind = (was, placedAt) => (ledger) => {
+  ledger.threads[0].places = was.threads[0].places;
+  if (placedAt === undefined) delete ledger.threads[0].placedAt;
+  else ledger.threads[0].placedAt = placedAt;
+};
+// 十四行一模一样：中间的几行，前后文也一字不差。
+const ROWS = `# 清单\n\n${'- 验收：待定\n'.repeat(14)}\n营地、晚餐和篝火。\n`;
+/** 说着头一行和第八行，再往前面加两回一样长的一行：第八行原来的地方，这时正好是第六行。只凭字认会认到它。 */
+async function behind(t, placedAt = (was) => was.followed) {
+  const env = await desk(t, { text: ROWS });
+  const thread = await env.say([words(ROWS, '待定', 1), words(ROWS, '待定', 8)]);
+  const was = await env.saved();
+  const first = ROWS.replace('- 验收', '- 营地：定了\n- 验收');
+  const final = first.replace('- 营地', '- 带队：有人\n- 营地');
+  await env.put(first);
+  await env.put(final);
+  await env.comments.list(env.id);
+  const next = await env.again((one) => one.change(leftBehind(was, placedAt(was))));
+  return { env: next, thread, was, final, right: [all(final, '待定')[0], all(final, '待定')[7]] };
+}
+
+test('旧版用过一阵再换回来：后几处照记录补上，一模一样的几句不认到隔壁；去掉 placedAt 只靠重认，就认错', async (t) => {
+  const { env, thread, right, final } = await behind(t);
+  assert.deepEqual(starts(await env.get(thread)), right);
+  await env.put(`先看这一行。\n${final}`);
+  assert.deepEqual(starts(await env.get(thread)), right.map((at) => at + 7), '补过的不再补一遍');
+  await env.comments.reply(env.id, thread.id, '好了吗');
+  const { threads: [saved], followed } = await env.saved();
+  assert.equal(saved.placedAt, followed);
+  const lost = await behind(t, () => undefined);
+  assert.deepEqual(starts(await lost.env.get(lost.thread)), [lost.right[0], all(final, '待定')[5]], '没记照的是第几版的，只能照字认，认到了前面第二行');
+});
+
+test('placedAt 比账新、不是数、记录里已经没有那几版：在账照着的那一版里重新认，认得准的认上，不抛错', async (t) => {
+  for (const placedAt of [99, 'x', -1, null, 1.5]) {
+    const env = await desk(t);
+    const thread = await env.say([words(DOC, '待定'), words(DOC, '营地')]);
+    const was = await env.saved();
+    const final = `先看这一行。\n${DOC}`;
+    await env.put(final);
+    await env.comments.list(env.id);
+    const next = await env.again((one) => one.change(leftBehind(was, placedAt)));
+    assert.deepEqual(starts(await next.get(thread)), [final.indexOf('待定'), final.indexOf('营地')], String(placedAt));
+    await next.comments.reply(next.id, thread.id, '好了吗');
+    const { threads: [saved], followed } = await next.saved();
+    assert.equal(saved.placedAt, followed);
+  }
+});
+
+test('照的那一版里就没对准的：先在那一版里认一次，再往后走', async (t) => {
+  const { env, thread, right } = await behind(t);
+  const fresh = await env.again((one) => one.change((ledger) => {
+    // 停在头一版，又差着两个字。
+    ledger.threads[0].places = [words(ROWS, '待定', 8)];
+    ledger.threads[0].places[0].text.start += 2;
+    ledger.threads[0].placedAt = 1;
+  }));
+  assert.deepEqual(starts(await fresh.get(thread)), right);
+});
+
+test('版本记录一时读不了：头一处照旧，后几处接着欠着、写账也不往前推、挪不了；读得了了补上，只补一遍', async (t) => {
+  const { env: warm, thread, was, right, final } = await behind(t);
+  const warned = t.mock.method(console, 'warn', () => {});
+  const listeners = [];
+  // 缓冲层照常，只有批注另起一套：它读记录的时候读不了。
+  const buffer = Object.assign(Object.create(warm.buffer), { onCommit: (fn) => listeners.push(fn), onRelease() {}, onReplace() {}, publish() {} });
+  for (const name of ['version', 'snapshot', 'itemVersions']) buffer[name] = (...args) => warm.buffer[name](...args);
+  const env = { ...warm, comments: createComments({ host: warm.mock.host, state: warm.state, buffer }) };
+  forgetHistory(env.state, env.id);
+  const unread = failRead(env.log, 'EACCES');
+  try {
+    const { threads: [now] } = await env.comments.list(env.id);
+    assert.deepEqual(starts(now), [right[0], was.threads[0].places[0].text.start]);
+    assert.equal('placedAt' in now, false);
+    await env.comments.reply(env.id, thread.id, '先记一句');
+    const { threads: [saved], followed } = await env.saved();
+    assert.deepEqual([saved.placedAt, followed > saved.placedAt], [was.followed, true], '欠着的原样写回去');
+    await assert.rejects(env.comments.move(env.id, thread.id, '', words(final, '营地'), undefined, undefined, 1), { code: 'conflict' });
+    assert.match(warned.mock.calls.map(({ arguments: [line] }) => line).join('\n'), /后几处没补上/);
+  } finally {
+    unread();
+  }
+  const { rev } = await env.comments.list(env.id);
+  const next = `先看这一行。\n${final}`;
+  const format = formatOf(env.name);
+  const version = (await warm.buffer.snapshot(env.id)).version;
+  listeners[0]({ id: env.id, format, version: version + 1, changes: [{ path: 'text/body', before: { text: final }, after: { text: next } }] });
+  const list = await env.comments.list(env.id);
+  assert.deepEqual(starts(list.threads[0]), right.map((at) => at + 7));
+  assert.ok(list.rev > rev, '页面手里的是没补的，要告诉它');
+  await env.comments.reply(env.id, thread.id, '再记一句');
+  const { threads: [saved], followed } = await env.saved();
+  assert.deepEqual([saved.placedAt, starts(saved)], [followed, right.map((at) => at + 7)]);
+});
+
+test('补上了、账却写不成，进程没了：下次照盘上那一份再补，结果一样', async (t) => {
+  const { env, thread, right, final } = await behind(t);
+  t.mock.method(console, 'warn', () => {});
+  const broken = failRename(env.book);
+  const next = `先看这一行。\n${final}`;
+  await env.put(next);
+  assert.deepEqual(starts(await env.get(thread)), right.map((at) => at + 7));
+  await env.buffer.flush(env.id);
+  await env.buffer.close();
+  broken();
+  const cold = await desk(t, { from: env });
+  assert.deepEqual(starts(await cold.get(thread)), right.map((at) => at + 7));
+});
+
+// ---- 写给助手看的 ----
+
+const CLASSES = 'card rounded-2xl border border-slate-200 bg-white/80 p-6 shadow-lg shadow-slate-900/5';
+/** 十二张卡片，字各不一样；标签写得长。 */
+const longPage = (extra = '') => `<!doctype html>\n<html><body>\n${Array.from({ length: 12 }, (_, n) => `<div class="${CLASSES}${extra}"><h3>第 ${n + 1} 种走法</h3><p>${'营地、晚餐、篝火和一段沿着溪谷走的步道，带孩子也走得动，'.repeat(3)}</p></div>\n`).join('')}</body></html>\n`;
+/** 位置都只能猜（最长的那种说法）的十二处。 */
+function guesses() {
+  const page = longPage();
+  const places = Array.from({ length: 12 }, (_, n) => element(page, 'div', n + 1));
+  const changed = page.replaceAll('营地、晚餐', '帐篷、早饭').replaceAll('种走法', '条路线').replaceAll('rounded-2xl', 'rounded-3xl');
+  return { page, places: places.map((one) => formatOf('a.html').followAnchor(one, [{ path: 'text/body', before: { text: page }, after: { text: changed } }]) ?? one), documents: new Map([['text/body', { text: changed }]]) };
+}
+const threadOf = ([location, ...places], body = '一起改') => ({ id: 't-000000000000', anchor: '', label: '「两天一夜」 等几处', location, places, status: 'open', messages: [{ id: 'm-1', author: { kind: 'person' }, text: body }] });
+const letterOf = (threads, documents, { name = 'a.html', sight } = {}) => deliveryText({ letter: 'l-000000000000', toolName, sight, items: threads.map((thread, n) => ({ item: `t-00000000000${n}#1`, path: name, thread, documents, format: formatOf(name) })) });
+const rowsIn = (letter) => letter.split('\n').filter((line) => /^ {2}\d+\. /.test(line));
+
+test('信里几处各占一行，次序和存的一样；没了的那一行写「已经没了」；附注里写的一样', async (t) => {
+  const env = await desk(t, { name: 'a.html', text: PAGE });
+  const thread = await env.say([element(PAGE, 'div', 1), element(PAGE, 'div', 2), { ...element(PAGE, 'div', 3, { seen: { words: '还剩 3 个名额', trail: [['p', 0, 1]] } }) }], { label: '「两天一夜」 等 3 处' });
+  await env.put(PAGE.replace(/<div class="card"><h3>只待一天.*\n/, ''));
+  await env.comments.send(env.id, thread.id, { session: 's1' });
+  const [{ text }] = env.mock.told;
+  assert.match(text, /^锚点：这句话说的是 3 处；标签 「两天一夜」 等 3 处$/m);
+  const rows = rowsIn(text);
+  assert.equal(rows.length, 3);
+  assert.match(rows[0], /^ {2}1\. (多半是)?第 4 行 `<div class="card">`「两天一夜营地和晚餐」/);
+  assert.match(rows[1], /^ {2}2\. 已经没了：原来的 .*只待一天/);
+  assert.match(rows[2], /^ {2}3\. 脚本画出来的「还剩 3 个名额」/);
+});
+
+test('放不下时先把位置写短，再截人写的话：四级各一条；说着一处的信不受影响', () => {
+  const { places, documents } = guesses();
+  const three = rowsIn(letterOf([threadOf(places.slice(0, 3))], documents));
+  assert.ok(three.every((line) => /第 \d+ 种走法|第 \d+ 条路线/.test(line)), '每处都带原话');
+  const body = '这句话很要紧，一个字也不能少。';
+  const two = letterOf([threadOf(places, body)], documents);
+  const [first, rest] = [rowsIn(two).slice(0, 6), rowsIn(two).slice(6)];
+  assert.ok(first.every((line) => /路线/.test(line)) && rest.length === 6 && rest.every((line) => /第 \d+ 行 <div>$/.test(line)), two);
+  const short = letterOf([1, 2, 3].map(() => threadOf(places, body)), documents);
+  assert.ok(rowsIn(short).length === 36 && rowsIn(short).every((line) => /第 \d+ 行 <div>$/.test(line)), short);
+  const least = letterOf(Array(9).fill(threadOf(places, body)), documents);
+  assert.equal(rowsIn(least).length, 0);
+  assert.equal(least.split('这句话说的是 12 处，在哪用 coda-artifacts_artifact_threads 给 thread 读').length, 10);
+  for (const letter of [two, short, least]) {
+    assert.ok(letter.length <= TELL_LIMIT, String(letter.length));
+    assert.ok(letter.includes(body) && !letter.includes('截断'), '人写的话没先被截');
+  }
+  const long = letterOf([threadOf(places, '长'.repeat(5000))], documents);
+  assert.ok(long.length <= TELL_LIMIT && long.includes('截断') && long.includes('在哪用'));
+  // 先省「正看着哪里」，再写短位置。
+  const sight = `正看着${'这里'.repeat(900)}`;
+  const seen = letterOf([threadOf(places.slice(0, 6))], documents, { sight });
+  assert.ok(!seen.includes(sight) && rowsIn(seen).every((line) => /路线/.test(line)));
+  assert.match(letterOf([threadOf(places.slice(0, 2))], null), /1\. 上次记录的是「/);
+});
+
+test('头一处是整份、没了、脚本画的，后面是一段字：后面的照样跟、照样说', async (t) => {
+  const env = await desk(t);
+  const whole = await env.say([{ whole: true }, words(DOC, '营地')]);
+  const gone = await env.say([words(DOC, '营地'), words(DOC, '午餐')]);
+  const next = `先看这一行。\n${DOC.replace('营地、晚餐和篝火。\n\n', '')}`;
+  await env.put(next);
+  assert.equal((await env.get(whole)).places[0].text.lost, true);
+  const now = await env.get(gone);
+  assert.deepEqual([now.location.text.lost, now.places[0].text.start], [true, next.indexOf('午餐')]);
+  const answer = await env.edit(['午餐', '晚餐']);
+  assert.deepEqual(answer.touchedAnchors.map(({ thread, status, line, places }) => [thread, status, line, places.map((one) => one.status)]), [[gone.id, 'changed', 8, ['detached', 'changed']]]);
+  // 全没了，才算这条指着的没了。
+  await env.put('# 清单\n');
+  await env.comments.send(env.id, gone.id, { session: 's1' });
+  const { anchor } = await env.edit(['清单', '单子']).then(async () => {
+    await env.call('read', {}, TEXT_KIND);
+    return env.call('write', { item: gone.id, edits: [{ old: '单子', new: '清单' }] }, TEXT_KIND);
+  });
+  assert.deepEqual([anchor.status, anchor.places.map(({ status }) => status)], ['detached', ['detached', 'detached']]);
+});
+
+for (const [name, text, places, [old, next], line] of [
+  ['notes.md', DOC, [words(DOC, '营地'), words(DOC, '午餐')], ['午餐', '晚饭'], 9],
+  ['a.html', PAGE, [element(PAGE, 'div', 1), element(PAGE, 'div', 2)], ['午餐和步道', '晚饭和步道'], 5],
+]) test(`助手写到了第二处：自己这条、别的一条都说得对；读这一条时的提示也认第二处（${name}）`, async (t) => {
+  const before = await desk(t, { name, text });
+  const [own, other] = [await before.say(places), await before.say(places)];
+  await before.comments.send(before.id, own.id, { session: 's1' });
+  // 交出时那一轮上记着当时的几处（记的那一头是 items.mjs 的 newRound）：这里照它该写的样子摆好。
+  const env = await before.again((one) => one.change((ledger) => (ledger.rounds[own.id][0].places = own.places)));
+  const theirs = old.replace('餐', '后餐');
+  await env.put(text.replace(old, theirs)); // 别人先碰了第二处
+  const seen = await env.call('threads', { thread: own.id });
+  assert.equal(seen.anchorNotice.total, 1, '第二处被别人改过');
+  await env.call('read', {}, TEXT_KIND);
+  const answer = await env.call('write', { item: own.id, edits: [{ old: theirs, new: next }] }, TEXT_KIND);
+  assert.equal(answer.anchor.status, 'kept', '头一处没动');
+  assert.deepEqual(answer.anchor.places.map(({ status, line: at }) => [status, at]), [['kept', answer.anchor.line], ['followed', line]]);
+  const [touched, ...more] = answer.touchedAnchors;
+  assert.deepEqual([more.length, touched.thread, touched.status, touched.line], [0, other.id, 'changed', line], '一条批注只列一次');
+  assert.deepEqual(touched.places.map(({ status }) => status), ['kept', 'changed']);
+  // 头一处删了、第二处还在：不说这条没了。
+  await env.call('read', {}, TEXT_KIND);
+  const cut = name === 'notes.md' ? '营地、晚餐和篝火。\n\n' : text.split('\n')[3] + '\n';
+  const after = await env.call('write', { item: own.id, edits: [{ old: cut, new: '' }] }, TEXT_KIND);
+  assert.equal(after.anchor.status, 'kept');
+  assert.deepEqual(after.anchor.places.map(({ status }) => status), ['detached', 'kept']);
+  assert.deepEqual(after.touchedAnchors.map(({ thread, status }) => [thread, status]), [[other.id, 'detached']]);
+});
+
+test('列表和读一条：几处都说得出来，没了的标出来；读一条给写好的几行，不给原始的位置；回复、关掉的回答也一样', async (t) => {
+  const env = await desk(t);
+  const thread = await env.say([words(DOC, '待定', 2), words(DOC, '营地'), words(DOC, '午餐')]);
+  await env.say([words(DOC, '篝火')]);
+  await env.put(DOC.replace('营地、晚餐和篝火。\n\n', ''));
+  const { threads: [many, one] } = await env.call('threads');
+  assert.deepEqual(many.places, [{ quote: '待定' }, { quote: '营地', gone: true }, { quote: '午餐' }]);
+  assert.equal(many.quote, '待定');
+  assert.equal('places' in one, false);
+  const lines = ['第 4 行「待定」', /^已经没了：/, '第 7 行「午餐」'];
+  const fine = ({ thread: said }) => {
+    assert.equal(said.places.length, 3);
+    said.places.forEach((line, n) => (typeof lines[n] === 'string' ? assert.equal(line, lines[n]) : assert.match(line, lines[n])));
+    assert.equal('placedAt' in said, false);
+  };
+  fine(await env.call('threads', { thread: thread.id }));
+  fine(await env.call('reply', { thread: thread.id, text: '在改' }));
+  fine(await env.call('reply', { thread: thread.id, text: '改好了', result: 'done' }));
+  fine(await env.call('resolve', { thread: thread.id }));
+});
+
+test('助手一次给几段：一段一处；给 30 段标前 12 处，回答里说清', async (t) => {
+  const rows = Array.from({ length: 30 }, (_, n) => `第 ${n + 1} 件事要定`);
+  for (const [name, text] of [['notes.md', `# 清单\n\n${rows.join('\n\n')}\n`], ['a.html', `<!doctype html>\n<html><body>\n${rows.map((row) => `<p>${row}</p>\n`).join('')}</body></html>\n`]]) {
+    const env = await desk(t, { name, text });
+    const panel = { title: '调一调', controls: [{ id: 'n', kind: 'slider', label: '数', min: 0, max: 1, step: 0.1, value: 0 }], compute: '() => []' };
+    const few = await env.call('propose', { at: rows.slice(0, 3), ...panel });
+    assert.equal('message' in few, false);
+    const many = await env.call('propose', { at: rows, ...panel });
+    assert.match(many.message, /一共给了 30 段.*前 12 处/);
+    const asked = await env.call('point', { at: rows, say: '这样行吗', choices: ['行', '不行'] });
+    assert.match(asked.message, /一共给了 30 段.*前 12 处/);
+    assert.doesNotMatch((await env.call('point', { at: rows.slice(0, 2), say: '那这样呢', choices: ['行', '不行'] })).message, /一共给了/);
+    const list = (await env.comments.list(env.id)).threads;
+    assert.deepEqual(list.map(({ places = [] }) => places.length + 1), [3, 12, 12, 2]);
+    assert.match(list[1].label, /等 30 处/);
+    const one = await env.call('propose', { at: rows[0], ...panel });
+    assert.equal('places' in await env.comments.thread(env.id, one.thread), false);
+  }
+});
+
+test('焦点：选着几处的逐处说；十二处太长时从后面截短、带上一共几处，不会变成「不知道选着什么」', async (t) => {
+  const page = `<!doctype html>\n<html><body>\n${Array.from({ length: 12 }, (_, n) => `<p>${n}${'营地、晚餐、篝火和一段沿着溪谷走的步道，带孩子也走得动，'.repeat(40)}</p>\n`).join('')}</body></html>\n`;
+  const env = await desk(t, { name: 'a.html', text: page });
+  const [head, ...places] = Array.from({ length: 12 }, (_, n) => element(page, 'p', n + 1));
+  const report = async (selected) => {
+    const response = await request(env.handler, 'POST', `/files/${env.id}/focus`, { view: 'v-1', n: (report.n = (report.n ?? 0) + 1), session: 's1', visible: true, idle: 0, version: 1, seeing: { from: 1, to: 3 }, selected });
+    assert.equal(response.status, 200);
+    return (await env.call('focus')).open[0].selected;
+  };
+  const two = await report({ ...head, places: places.slice(0, 1) });
+  assert.deepEqual([two.places.length, 'total' in two, two.places[0].where, two.places[1].from], [2, false, two.where, 4]);
+  assert.equal('places' in await report(head), false);
+  const raw = { seeing: { from: 1, to: 3 }, selected: { ...head, places } };
+  assert.ok(JSON.stringify(raw).length > 16_384, '真的超了');
+  const { selected } = fitted(raw);
+  assert.ok(JSON.stringify(fitted(raw)).length <= 16_384);
+  const cut = await report(selected);
+  assert.equal(cut.total, 12);
+  assert.ok(cut.places.length > 1 && cut.places.length < 12);
+  assert.equal(cut.unknown, undefined);
+  const small = { seeing: null, selected: { ...head, places: places.slice(0, 2) } };
+  assert.equal(fitted(small), small);
+});
+
+test('接着用要认的指纹：几处跟着内容挪了不算有人动过，人拖了其中一处算', async (t) => {
+  const env = await desk(t);
+  const thread = await env.say([{ whole: true }, words(DOC, '待定', 2)]);
+  const format = formatOf(env.name);
+  const before = printOf(await env.saved(), format);
+  await env.put(`先看这一行。\n${DOC.replace('待定', '已定')}`);
+  await env.comments.list(env.id);
+  const moved = await env.saved();
+  assert.equal(printOf(moved, format), before);
+  assert.notDeepEqual(moved.threads[0].places, thread.places);
+  await env.comments.move(env.id, thread.id, '', words(await env.now(), '营地'), undefined, undefined, 1);
+  assert.notEqual(printOf(await env.saved(), format), before);
+});
