@@ -74,7 +74,7 @@ import { connect } from './cdp.mjs';
 import { sameComposer } from './composer-shape.mjs';
 import { boardChromeSteps } from './chrome-steps.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
-import { ENTRY, TYPES, entryHtml, hostPage, relay, spent, spawnHere } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, inPlace, relay, spent, spawnHere } from './harness-host.mjs';
 import { EMBED_CHECKS, embedChecks } from './harness-embed.mjs';
 import { startEmbeds } from './harness-embeds.mjs';
 import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
@@ -287,6 +287,8 @@ const oaShellMessages = [];
 const bridgeCalls = {};
 let kept = null; // 视图最后存的那一格（window.coda.setState），重新载入再给它
 const hostArgs = new Map(); // 会话 → 宿主最近给的参数；重新载入照它给，和真的宿主一样
+const hostOpenings = new Map(); // 会话 → 那一次打开的编号
+let hostSession = SESSION; // 页面现在在哪个会话里
 const bridgeCopies = []; // 视图经桥的 window.coda.copy 交来的文字
 const bridgeOpens = []; // 视图经桥的 window.coda.open 交来的地址
 const posted = []; // 模块发给视图的消息（诊断存好了的回音等）
@@ -448,14 +450,16 @@ const server = createServer(async (req, res) => {
       const { method, params } = JSON.parse(await readBody(req));
       bridgeCalls[method] = (bridgeCalls[method] ?? 0) + 1;
       if (method === 'copy') bridgeCopies.push(params?.text ?? null);
-      if (method === 'open') bridgeOpens.push(params?.url ?? null);
+      const context = method === 'open' ? inPlace(hostSession, params?.target) : null;
+      if (context) { hostArgs.set(hostSession, context.args); hostOpenings.set(hostSession, context.opening); }
+      else if (method === 'open') bridgeOpens.push(params?.url ?? null);
       if (method === 'state') kept = params.value;
       if (method === 'post') {
         viewPosts.push(params.message);
         await view?.handlers.message?.(params.message);
       }
       if (method === 'embed') return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: embeds.embed(params?.url) }));
-      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: method === 'post' ? {} : null }));
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ value: method === 'post' ? {} : null, ...(context ? { context } : {}) }));
     }
     if (url.pathname === '/log') {
       const entry = JSON.parse(await readBody(req));
@@ -1492,6 +1496,11 @@ try {
     return width > 0 && document.elementFromPoint(x + width / 2, y + height / 2) === button;
   })`);
   const stayed = () => evaluate(viewContext, 'window.__harnessStayed === true').catch(() => false);
+  /** 单份页停在列表上只是挑下一份：「上次打开」还是它自己那份。 */
+  const stillLast = async (path) => {
+    await sleep(300);
+    if ((await lastOpened()) !== path) throw new Error(`「上次打开」应还是 ${path}：${await lastOpened()}`);
+  };
   /** 同一页里换到首页：首页列出了文件。 */
   const atHome = () => until('首页列出 sample.board.json', () => evaluate(viewContext, `!document.getElementById('ca-entry').hidden && Boolean(document.querySelector('#ca-entry [data-path="sample.board.json"]'))`))
     .catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
@@ -1532,7 +1541,7 @@ try {
       // 换走的时候文件里已经有这处改动。
       const items = await fileItems();
       if (!textOf(items[leaveId].text).includes('离开前的改动')) throw new Error(`换走之后文件里没有这处改动：${leaveId} ${textOf(items[leaveId].text)}`);
-      await until('清掉了上次打开', async () => (await lastOpened()) === null);
+      await stillLast('sample.board.json');
       return `${proof}；栏下「${asked.replace(/\s+/g, ' ')}」，按钮都点得到；「留在这里」后什么都没变；写请求放开后自己到首页、页面没有重新载入，文件里 ${leaveId} 是 ${textOf(items[leaveId].text)}`;
     } finally {
       net.holdWrite = false;
@@ -1552,8 +1561,8 @@ try {
       net.releaseWrites(true); // 收起的那一次挂载压着的写丢掉
       const items = await fileItems();
       if (textOf(items[leaveId].text).includes('放弃的改动')) throw new Error(`放弃的改动不该进文件：${leaveId} ${textOf(items[leaveId].text)}`);
-      await until('清掉了上次打开', async () => (await lastOpened()) === null);
-      return `${proof}；点「放弃改动，照样换」后写请求还压着就到了首页，文件里 ${leaveId} 仍是 ${textOf(items[leaveId].text)}，「上次打开」已清掉`;
+      await stillLast('sample.board.json');
+      return `${proof}；点「放弃改动，照样换」后写请求还压着就到了首页，文件里 ${leaveId} 仍是 ${textOf(items[leaveId].text)}，「上次打开」还是它`;
     } finally {
       net.holdWrite = false;
       net.releaseWrites(true);
@@ -2489,15 +2498,16 @@ try {
     }
   });
 
-  // 全部文件：名字那一层里点它，同一页里到首页（列出 sample.board.json），清掉这个会话的「上次打开」。
-  await step('switch-board', '名字里的「全部文件」：同一页里到首页，清掉上次打开', async () => {
+  // 全部文件：名字那一层里点它，同一页里到首页（列出 sample.board.json），有一行回得去。
+  await step('switch-board', '名字里的「全部文件」：同一页里到首页，有一行回得去；「上次打开」还是这一份', async () => {
     await until('换之前记着 sample.board.json', async () => (await lastOpened()) === 'sample.board.json');
     await evaluate(viewContext, 'window.__harnessStayed = true');
     await openSwitch();
     await atHome();
     if (!(await stayed())) throw new Error('页面重新载入了');
-    await until('清掉了上次打开', async () => (await lastOpened()) === null);
-    return `首页：${(await entryText()).replace(/\s+/g, ' ')}；页面没有重新载入，模块里这个会话的「上次打开」已清掉`;
+    if ((await evaluate(viewContext, "document.querySelector('.ca-files-back')?.textContent")) !== '‹ 回到「Coda Artifacts 示例白板」') throw new Error('没有回去的那一行');
+    await stillLast('sample.board.json');
+    return `首页：${(await entryText()).replace(/\s+/g, ' ')}；页面没有重新载入，有一行回得去，「上次打开」还是它`;
   });
   // 按路径打开：先输入工作目录外的、不是白板的，一个写明原因、一个说没有找到；再粘贴带引号的绝对路径，打开 notes/second.board.json。
   const SECOND = join(WORKSPACE, 'notes', 'second.board.json');
@@ -2537,8 +2547,9 @@ try {
     await evaluate(viewContext, `window.contextCount = 0; coda.on('context', () => ++window.contextCount)`);
     const switchContext = async (session, args = hostArgs.get(session) ?? null) => {
       hostArgs.set(session, args);
+      hostSession = session;
       const count = await evaluate(viewContext, 'window.contextCount');
-      const opening = session === SESSION ? 1 : args ? 2 : 0; // 切回来时照那个会话原来那一次给，和真的宿主一样
+      const opening = session === SESSION ? hostOpenings.get(session) ?? 1 : args ? 2 : 0; // 切回来时照那个会话原来那一次给，和真的宿主一样
       const event = { codaView: 'event', name: 'context', value: { session, args, opening } };
       await cdp.send('Runtime.evaluate', { expression: `document.getElementById('view').contentWindow.postMessage(${JSON.stringify(event)}, '*')` }, page);
       await until('原视图收到 context', () => evaluate(viewContext, `window.contextCount === ${count + 1}`));
@@ -2747,37 +2758,33 @@ try {
       net.holdEntry = false;
     }
   });
-  // 点栏下的「重新打开」：上次的白板（notes/second.board.json）不在了，回到入口并写明原因，清掉「上次打开」；再从列表里打开 sample.board.json，后面的诊断照常。
-  await step('reopen-missing', '「重新打开」时上次的白板不在了：回到入口并写明原因，换一个照常打开', async () => {
+  // 点栏下的「重新打开」：上次的白板（notes/second.board.json）不在了，停在入口并写明原因；再从列表里打开 sample.board.json，后面的诊断照常。
+  await step('reopen-missing', '「重新打开」时那块白板不在了：回到入口并写明原因，换一个照常打开', async () => {
     const stale = viewContext;
     await evaluate(viewContext, "document.querySelector('#ca-gone [data-action=\"reopen\"]').click()");
     viewContext = await findView(stale);
     await recordPointer(viewContext);
     const reason = await until('入口写明上次的白板打不开', async () => {
       const seen = await evaluate(viewContext, "({ entry: !document.getElementById('ca-entry').hidden, reason: document.querySelector('#ca-entry .ca-files-fault')?.textContent ?? '', listed: Boolean(document.querySelector('#ca-entry [data-path=\"sample.board.json\"]')) })");
-      return seen.entry && seen.listed && seen.reason.includes('上次打开的 notes/second.board.json 打不开') && seen.reason;
+      return seen.entry && seen.listed && seen.reason.includes('「second」打不开') && seen.reason;
     }).catch(async (error) => { throw new Error(`${error.message}；入口：${await entryText()}`); });
-    await until('清掉了上次打开', async () => (await lastOpened()) === null);
     await mouseClick(await center('#ca-entry [data-path="sample.board.json"]'));
     await waitRendered();
     await until('事件流连上了', async () => (await sync()).connected);
-    return `入口：「${reason}」，「上次打开」已清掉；从列表打开 sample.board.json，${await consistent()}`;
+    return `入口：「${reason}」，从列表打开 sample.board.json，${await consistent()}`;
   });
 
-  // 记不下「回了首页」（模块出错）不挡路：照样到首页，记一份诊断。之后再打开 sample.board.json，后面的检查照常用这一页。
-  await step('reload-stuck', '记不下时点「全部文件」：照样到首页、不整页载入，记一份诊断', async () => {
+  // 模块这会儿记不下东西（出错）不挡路：照样到首页；单份页停在列表上本来就不用记。之后再打开 sample.board.json，后面的检查照常用这一页。
+  await step('reload-stuck', '模块记不下东西时点「全部文件」：照样到首页、不整页载入', async () => {
     await until('之前记着 sample.board.json', async () => (await lastOpened()) === 'sample.board.json');
-    const from = viewPosts.length;
     net.refuseKeep = true;
     try {
       await evaluate(viewContext, 'window.__harnessStayed = true');
       await openSwitch();
       await atHome();
       if (!(await stayed())) throw new Error('页面重新载入了');
-      await until('记了一份诊断', () => JSON.stringify(viewPosts.slice(from)).includes('forget'));
-      const last = await lastOpened();
-      if (last !== 'sample.board.json') throw new Error(`没记下时「上次打开」应不变：${last}`);
-      return `首页照常打开，页面没有重新载入；诊断里记了没记下；「上次打开」仍是 ${last}`;
+      await stillLast('sample.board.json');
+      return '首页照常打开，页面没有重新载入；「上次打开」还是 sample.board.json';
     } finally {
       net.refuseKeep = false;
       await backToBoard();

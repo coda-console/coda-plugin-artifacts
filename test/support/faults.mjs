@@ -38,6 +38,9 @@ export const failRead = (path, code = 'EMFILE', nth) => {
   return patch('readFile', (file) => file === path && ((seen += 1) === nth || nth === undefined), code);
 };
 
+/** 看 `path` 有多大、什么时候改的失败。 */
+export const failStat = (path, code = 'EMFILE') => patch('stat', (file) => file === path, code);
+
 /** 列 `path` 这个目录失败。 */
 export const failReaddir = (path, code = 'EMFILE') => patch('readdir', (dir) => dir === path, code);
 

@@ -21,9 +21,15 @@ function world(t, files = {}) {
       ? new Response(JSON.stringify(found), { status: 200 })
       : new Response(JSON.stringify({ error: { code: 'not_found', message: `没有这个文件：${path}` } }), { status: 404 });
   };
-  const links = createLinks({ session: 's1', id: 'f1', path: 'docs/a.md', follow: (path, fragment) => void calls.follow.push([path, fragment]), arrival: '二' });
+  const links = createLinks({ session: 's1', id: 'f1', path: 'docs/a.md', follow: (path, fragment, made) => void calls.follow.push([path, fragment, ...(made ? ['刚建好的'] : [])]), arrival: '二' });
   return { calls, links };
 }
+
+test('自己刚建好的一份：不先问在不在，直接去看，说明它是刚建好的', async (t) => {
+  const { calls, links } = world(t);
+  assert.deepEqual(await links.open({ kind: 'made', path: '照片 2.png' }), {});
+  assert.deepEqual([calls.asked, calls.follow], [[], [['照片 2.png', undefined, '刚建好的']]]);
+});
 
 test('网页、Coda 地址交给桥，邮箱只复制', async (t) => {
   const { calls, links } = world(t);

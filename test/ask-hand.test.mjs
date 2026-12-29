@@ -6,6 +6,8 @@ import { connectComments } from '../plugin/view/host/capabilities/comments.mjs';
 import { baselineEnv } from './support/baseline.mjs';
 import { editorSource } from './support/editor.mjs';
 import { FILE } from './support/env.mjs';
+import { failRename } from './support/faults.mjs';
+import { ledgerPath } from './support/queue.mjs';
 import { archivedSessions, startable } from './support/start.mjs';
 import { defer } from './support/items.mjs';
 import { request, waitFor } from './support/mock-coda.mjs';
@@ -26,6 +28,7 @@ async function setUp(t, start) {
   const tell = (session, letter) => {
     if (mail.deaf) return { told: false };
     mail.letters.push(letter);
+    mail.heard?.();
     return { told: true };
   };
   const env = start ? await startable(t, { tell, ...start }) : await baselineEnv(t, { tell });
@@ -122,6 +125,63 @@ test('记下了、回答丢了：再点一次是同一条，不多写', async (t
   assert.equal(world.isOpen(), true);
   await world.send();
   assert.deepEqual([(await world.threads()).length, world.mail.letters.length, world.isOpen()], [1, 1, false]);
+});
+
+test('送到了、可是没记上：那条留着，卡片照写模块那句话，不说没交成；再点一次只补记，还是一条一封', async (t) => {
+  const world = await setUp(t);
+  let mend = null;
+  world.mail.heard = () => { mend ??= failRename(ledgerPath(world.env)); };
+  world.open('颜色偏暖。');
+  await world.send();
+  mend();
+  assert.match(world.desk.wrongAt('a'), /^批注已送达，但送达状态没能保存/);
+  assert.deepEqual([(await world.threads()).length, world.mail.letters.length, world.text(), world.acts().includes('remove')], [1, 1, '颜色偏暖。', false]);
+  await world.send();
+  assert.deepEqual([(await world.threads()).length, world.mail.letters.length, world.text(), world.isOpen()], [1, 1, '', false]);
+});
+
+const wordsIn = async (world) => (await world.threads()).map(({ messages }) => messages.map(({ text }) => text));
+test('没送到、正要把那条收回来，别处已经在下面说了话：那条留着，卡片里的话也还在', async (t) => {
+  const world = await setUp(t);
+  world.mail.deaf = true;
+  world.open('颜色偏暖。');
+  const gate = defer();
+  world.hold.remove = gate.promise;
+  const sent = world.send();
+  await waitFor(() => world.acts().includes('remove'));
+  await world.env.comments.reply(world.env.id, (await world.threads())[0].id, '标题别改');
+  gate.resolve();
+  await sent;
+  assert.deepEqual([await wordsIn(world), world.text()], [[['颜色偏暖。', '标题别改']], '颜色偏暖。']);
+  assert.match(world.desk.wrongAt('a'), /^没交成。/);
+});
+
+for (const added of [false, true]) test(`撤回小条：${added ? '等回答的时候别处又补了一句，整条留着、打开它' : '只有这一句的，整条收回，话回到卡片里'}`, async (t) => {
+  const { createStrips } = await load('editor-kit/src/ask/strips');
+  const world = await setUp(t);
+  world.open('颜色偏暖。');
+  await world.send();
+  const { rounds } = world.view.capability;
+  rounds.onChange(() => {});
+  const [thread] = world.state().threads;
+  world.view.take({ type: 'comments' });
+  await waitFor(() => rounds.get()?.[thread.id]);
+  const gate = defer();
+  world.hold.remove = gate.promise;
+  const said = { ...thread.messages[0], asks: { on: 'photo', words: ['color.warm'] } }; // 这里开的是白板，模块不存它
+  createStrips(world.desk, { panel: () => null, taken: () => false, openPanel() {}, back() {} }).act({ thread: { ...thread, messages: [said] }, round: rounds.get()[thread.id] }, 'withdraw');
+  await waitFor(() => world.acts().includes('remove'));
+  if (added) await world.env.comments.reply(world.env.id, thread.id, '标题别改');
+  gate.resolve();
+  await waitFor(() => (added ? world.state().active === thread.id : world.isOpen()));
+  assert.deepEqual([await wordsIn(world), world.text(), world.said], added ? [[['颜色偏暖。', '标题别改']], '', []] : [[], '颜色偏暖。', []]);
+});
+
+test('卡片里的字头尾有空行，输入框交来的去掉了：交成了照样清掉，不留在那儿等着再交一次', async (t) => {
+  const world = await setUp(t);
+  world.open('颜色偏暖。\n');
+  await world.desk.submit(HERE, world.text().trim(), { send: true });
+  assert.deepEqual([world.text(), world.isOpen(), world.mail.letters.length], ['', false, 1]);
 });
 
 for (const [cut, when] of [['after', '清单后到'], ['late', '清单先到']]) {

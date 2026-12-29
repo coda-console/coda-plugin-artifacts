@@ -985,6 +985,19 @@ export const mountChrome: MountChrome = (options) => {
     const head = el(doc, 'div', 'cc-head');
     head.append(el(doc, 'b', undefined, facts.name), el(doc, 'small', undefined, facts.path));
     const parts: HTMLElement[] = [];
+    for (const one of facts.pointed ?? []) {
+      const go = button(doc, 'cc-b cc-t cc-lead');
+      go.setAttribute('data-goto', '');
+      go.setAttribute('data-id', 'pointed');
+      go.setAttribute('data-path', one.path);
+      attr(go, 'title', one.path);
+      go.append(dot(), el(doc, 'span', 'cc-text', `助手在「${one.name}」指着：${one.say}`));
+      go.addEventListener('click', () => {
+        apply({ type: 'went', wide: layout.wide });
+        file.get().open(one.path, one.id);
+      });
+      parts.push(go);
+    }
     if (facts.opened?.length) {
       parts.push(el(doc, 'h5', 'cc-section', '开着的几份'));
       for (const one of facts.opened) {

@@ -463,12 +463,15 @@ async function wishDraft(h, reload) {
   await h.click('.ca-chrome .cc-tr [data-id="tune"]');
   const field = "document.querySelector('[data-tune-layer]')?.shadowRoot?.querySelector('.cds-tune-wish')";
   await h.until('调整草稿框', () => h.ev(`Boolean(${field})`));
-  await h.ev(`(() => {
+  const put = (text) => `(() => {
     const field = ${field};
     field.focus();
-    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set;
-    set.call(field, '留着的调整草稿');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(text)});
     field.dispatchEvent(new InputEvent('input', {bubbles:true, composed:true}));
+    return field;
+  })()`;
+  await h.ev(`(() => {
+    const field = ${put('留着的调整草稿')};
     field.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', keyCode:229, bubbles:true, composed:true, cancelable:true}));
     field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', isComposing:true, bubbles:true, composed:true, cancelable:true}));
   })()`);
@@ -483,6 +486,9 @@ async function wishDraft(h, reload) {
   await h.until('重载后的调整按钮点得到', () => h.ev(`(() => { const n = document.querySelector('.ca-chrome .cc-tr [data-id="tune"]'), r = n?.getBoundingClientRect(); return Boolean(r?.width) && n.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`));
   await h.click('.ca-chrome .cc-tr [data-id="tune"]');
   await h.until('重载后仍有调整草稿', () => h.ev(`(${field})?.value === '留着的调整草稿'`), 3500);
+  // 清掉：留着的话，后面的步骤换到别的文件时顶上一直挂着「有没交上的字」那一条，占一截高度。
+  await h.ev(`void ${put('')}`);
+  await h.until('清掉了', () => h.ev(`(${field})?.value === ''`));
   await h.click('.ca-chrome [data-id="close-block"]');
   return '组字键留给输入法，切去批注和重载后草稿都还在';
 }

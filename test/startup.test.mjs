@@ -3,7 +3,7 @@
 // remember 只记录、过了上限当它落定；deadline 限时；诊断用的 whereNow、reached、waiting。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { LIMITS_MS, deadline, reached, slowText, startup, stopText, waiting, whereNow } from '../plugin/view/host/startup.mjs';
+import { LIMITS_MS, deadline, reached, slowText, startup, stopText, unlessStopped, waiting, whereNow } from '../plugin/view/host/startup.mjs';
 
 /** 一次启动：时钟是测试的假时钟（t.mock.timers 的 Date.now）。calls 是各回调收到的每一次。 */
 const begin = () => {
@@ -163,6 +163,19 @@ test('完成之后不再停', async (t) => {
   boot.done();
   boot.fail(new Error('之后出的错'));
   assert.deepEqual(calls, [['done']]);
+});
+
+test('unlessStopped：落定了照它；先中止就以中止的原因失败，晚到的结果、报错都没人听', async () => {
+  const stop = new AbortController();
+  assert.equal(await unlessStopped(Promise.resolve(1), stop.signal), 1);
+  await assert.rejects(unlessStopped(Promise.reject(new Error('没成')), stop.signal), /没成/);
+  const late = Promise.withResolvers();
+  const waited = unlessStopped(late.promise, stop.signal);
+  stop.abort(new Error('不等了'));
+  await assert.rejects(waited, /不等了/);
+  late.reject(new Error('晚到的'));
+  await assert.rejects(unlessStopped(Promise.reject(new Error('早就中止了')), stop.signal), /不等了/);
+  await new Promise((done) => setImmediate(done));
 });
 
 test('deadline：上限内落定照它，过了上限以「等了 N 秒没有回答」失败', async (t) => {

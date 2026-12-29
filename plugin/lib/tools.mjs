@@ -105,7 +105,7 @@ function undrawable(views) {
   const why = views.map(({ old, trying, blank }) => (old ? '人在看旧版本' : trying === null ? blank : trying ? `正套着「${trying}」的效果` : '正套着一个效果'));
   return why.every(Boolean) ? [...new Set(why)].join('；') : null;
 }
-export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir), focus = focusFor(buffer), tuning }) {
+export async function registerTools(host, { buffer, comments, proposals = proposalsFor(buffer, host.stateDir), focus = focusFor(buffer, host.stateDir), tuning }) {
   const sessionOf = (call) => {
     if (!call.session) throw host.toolError('no_session', 'Coda Artifacts 的工具只能由会话调用：文件按调用会话的工作目录核对');
     return call.session;
@@ -113,7 +113,7 @@ export async function registerTools(host, { buffer, comments, proposals = propos
   const fileOf = async (input, session, within) => buffer.open({ session, path: input.file, within });
   // 「我在改这儿」的框靠这个知道一轮什么时候结束（focus.mjs）。装不上不耽误工具，框按时限收。
   if (host.can?.('turns')) host.turns((session, turn) => focus.turn(session, turn)).catch((error) => console.warn(`看不到各会话在跑哪一轮：${error.message}`));
-  /** 人在会话 `session` 里现在开着哪几份：「名字」，眼前的写明。 */
+  /** 人在会话 `session` 里开过哪几份：「名字」，眼前的写明。 */
   const openedNames = async (session) => {
     const { stateDir: state } = host;
     const roots = await rootsOf(host, session);
@@ -490,12 +490,13 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const spots = asked.map((one) => format.anchorFor([one], docs));
       const missing = spots.flatMap((spot) => spot.missing ?? []);
       if (missing.length > 0) throw new BufferError('not_found', `at 里的${format.labels.entity}不存在：${oneLine(missing.join('、'), 300)}。先读一下现在有哪些，一处都没亮`);
+      await focus.recall(session); // 模块刚重启过：人开过哪几份先想起来
       if (work) {
         // 人回这一句时批注落在哪：圈的空地，或圈的那几样合起来；只圈一样的就是它自己。
         const anchor = area ? format.anchorForArea(area, docs) : format.working?.area && asked.length > 1 ? format.anchorFor(asked, docs) : undefined;
         const views = focus.work(meta.id, { session, turn, at: area ?? asked, say, spots, anchor, area, ids: format.working ? spots.flatMap((spot) => format.working.ids(spot)) : null, only: meta.place === 'uploads' ? session : undefined });
         const framed = { file: nameOf(meta), framed: true };
-        if (views.length === 0 && focus.held(meta.id, meta.place === 'uploads' ? session : undefined)) return { ...framed, shown: false, message: '人开着它，但没在眼前。框记着了，换过去就看得到。' };
+        if (views.length === 0 && focus.held(meta.id, meta.place === 'uploads' ? session : undefined)) return { ...framed, shown: false, message: '人开过它，这会儿没在眼前。框记着了，换过去就看得到。' };
         if (views.length === 0) return { ...framed, shown: false, message: `没有画面开着这份文件。框记着了，人这时${meta.place === 'uploads' ? '在这个会话里' : ''}打开就看得到。` };
         if (format.workUnframed) return { ...framed, shown: false, message: `框记着了。${format.workUnframed}，要让人知道就在回复里说。` };
         const why = undrawable(views);
@@ -504,10 +505,10 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       // 上传目录里的和 focus 一样收一层：只认本会话开着的画面，也只亮给它。
       const only = meta.place === 'uploads' ? session : undefined;
       const views = focus.point(meta.id, { session, say, spots, only });
-      if (views.length === 0 && focus.held(meta.id, only)) return { file: nameOf(meta), shown: false, message: '人开着它，但没在眼前，已经给它亮了个点：点过去就到你指的那一处。' };
+      if (views.length === 0 && focus.held(meta.id, only)) return { file: nameOf(meta), shown: false, message: '人开过它，这会儿没在眼前，已经给它亮了个点：点过去就到你指的那一处。' };
       if (views.length === 0) {
         const open = await openedNames(session);
-        return { file: nameOf(meta), shown: false, message: `没有画面开着这份文件，没亮。${open.length === 0 ? '' : `人现在开着${open.join('、')}。`}在回复里用话说清是哪一处${open.length === 0 ? '' : '，给这份文件的链接'}。` };
+        return { file: nameOf(meta), shown: false, message: `没有画面开着这份文件，没亮。${open.length === 0 ? '' : `人开过${open.join('、')}。`}在回复里用话说清是哪一处${open.length === 0 ? '' : '，给这份文件的链接'}。` };
       }
       const told = views.map(({ session: from, away, old, trying, blank }) => ({ ...(from === session ? { here: true } : {}), ...(away ? { away } : {}), ...(old ? { old } : {}), ...(trying ? { trying } : {}), ...(blank ? { blank } : {}) }));
       // 哪个画面都画不出来的，不能说亮了。

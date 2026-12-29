@@ -45,7 +45,7 @@ export async function writeAtomic(path, text, { durable = false } = {}) {
 }
 
 /**
- * 这个会话能打开文件的几个根，工作目录在前：[{ checkout（真实路径）, project, place? }]。没有可用的工作目录时抛 no_workspace。
+ * 这个会话能打开文件的几个根，工作目录在前：[{ checkout（真实路径）, given（宿主给的原样，链接没解开）, project, place? }]。没有可用的工作目录时抛 no_workspace。
  * 宿主给了上传目录（绝对路径、解得开）就多一个 { place: 'uploads', project: null }；没给、写得不对、目录不在，就只有工作目录。
  */
 export async function rootsOf(host, session) {
@@ -62,10 +62,10 @@ export async function rootsOf(host, session) {
   } catch {
     throw new BufferError('no_workspace', '会话的工作目录已不在');
   }
-  const roots = [{ checkout, project: detail.project }];
+  const roots = [{ checkout, given: detail.path, project: detail.project }];
   const { uploadsPath } = detail;
   const uploads = typeof uploadsPath === 'string' && isAbsolute(uploadsPath) ? await realpath(uploadsPath).catch(() => null) : null;
-  if (uploads !== null && uploads !== checkout) roots.push({ checkout: uploads, project: null, place: 'uploads' });
+  if (uploads !== null && uploads !== checkout) roots.push({ checkout: uploads, given: uploadsPath, project: null, place: 'uploads' });
   return roots;
 }
 
@@ -100,7 +100,7 @@ export const reaches = (roots, meta) => {
 };
 
 /** 照这个路径确实没有东西。别的（打开的文件太多、没权限）是一时读不出，不能说成没有。 */
-const isGone = (error) => ['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG', 'ERR_INVALID_ARG_VALUE'].includes(error.code);
+export const isGone = (error) => ['ENOENT', 'ENOTDIR', 'ELOOP', 'ENAMETOOLONG', 'ERR_INVALID_ARG_VALUE'].includes(error.code);
 
 /** `path` 现在打开的是哪个根里的哪个文件。不在、出了这几个根、不是普通文件的抛错。`check`：认出真实路径以后还要核对的。 */
 async function locate(roots, path, check) {
@@ -157,12 +157,13 @@ export const fileAt = async (checkout, path, check = () => {}) => (await locate(
  * `only`：只收这个格式的文件（格式适配器，或几个的数组）；按给的路径和解开链接后的真实路径各认一次，不是它的抛 not_board，这时还没有登记任何东西。
  * `within`：先前认出的根，会话已经换到别的的抛 outside_workspace：换到上一层的，绝对路径还在里面，别的核对拦不住。
  * `expected`：要开的是哪一份（编号）。会话换了目录，同一个名字已经是另一份的，抛 elsewhere。
+ * `known`：刚问来的根，不再问一遍。
  */
-export async function locateFile(host, state, { session, path, only, within, expected }) {
+export async function locateFile(host, state, { session, path, only, within, expected, known }) {
   if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
   if (typeof path !== 'string' || !path) throw new BufferError('invalid', '要给出文件路径');
   accept(path, only);
-  const roots = await rootsOf(host, session);
+  const roots = known ?? await rootsOf(host, session);
   const moved = () => new BufferError('outside_workspace', '会话的工作目录刚换过，这个文件不在原来认出的那个里。再试一次');
   if (within !== undefined && !roots.some((root) => root.checkout === within)) throw moved();
   const elsewhere = () => new BufferError('elsewhere', '它在会话原来的目录里，现在打不开');
@@ -174,6 +175,19 @@ export async function locateFile(host, state, { session, path, only, within, exp
   if (expected !== undefined && id !== expected) throw elsewhere();
   const previous = await readMeta(state, id).catch(absentOr(() => null)); // 读不出的不当没登记过：下面会整份写掉
   return { id, project, checkout, path: rel, ...(place ? { place } : {}), hash: previous?.hash ?? null };
+}
+
+/**
+ * 请宿主开一份文件之前先问：在不在、打不打得开、是不是原来那一份（规矩见 {@link locateFile}），不登记。只给编号的，照它登记的名字找。
+ * 回答 { id, path（对外的名字）, absolute }。`absolute` 是宿主给的目录原样接上解开链接后的相对路径：宿主照绝对路径认标签、自己也是这样补全的，
+ * 一份文件只能有这一种写法，不然会开成两个标签。
+ */
+export async function whereIs(host, state, { session, path, id }) {
+  if (typeof session !== 'string' || !session) throw new BufferError('invalid', '要给出会话');
+  const known = await rootsOf(host, session);
+  const found = await locateFile(host, state, { session, path: path ?? nameOf(await readMeta(state, id)), expected: id, known });
+  const { given } = known.find((root) => root.checkout === found.checkout && root.place === found.place);
+  return { id: found.id, path: nameOf(found), absolute: join(given, found.path) };
 }
 
 /**

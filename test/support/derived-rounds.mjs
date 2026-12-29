@@ -10,6 +10,7 @@
 // 8. 说了关掉以后，工作目录、版本记录、欠账的标记都不再动。
 // 9. 没写进文件就被外面换掉的那几版，记录里跟着说一声。
 // 10. 成品换上去的那一刻：写的那一版不比盘上的旧；被换下的那份要么是我们自己写的，要么已经留了底。测试放图、删图也排「改名前那一眼」的队（turns.mjs），所以这条没有例外。
+// 11. 开着的一页照事件流说的「已保存」，和快照的 saved 是同一件事：没都写进文件，页面不许说，只能看的时候也一样，每一步都看；写回做完了，页面不许还在等，刚写回过的那一步和停手以后看。
 // 一半种子当磁盘能写时复制，一半当不能（原图先欠着，第一次改之前才留），和跑在什么磁盘上无关。
 // 记录坏了一行的：丢了哪几版自己记着账。那几版不再要求找得到；缺口之后、外面又整份换上之前的那几版读不出来是应当的，换上以后收的一样都不许再读不出来。
 // 「画出来是什么」由笨办法另算；认字节照 ops.jsonl 的原文逐行看，不用产品的索引。
@@ -22,6 +23,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { OWED_DIR } from '../../plugin/lib/derived.mjs';
 import { fileDir, isTempOf, sha256 } from '../../plugin/lib/files.mjs';
 import { inLine } from '../../plugin/lib/turns.mjs';
+import { saveState } from '../../plugin/view/host/save-state.mjs';
 import { layer, pictures } from './derived-env.mjs';
 import { paint, photo } from './derived-format.mjs';
 import { WRITES, journal, lightSync } from './faults.mjs';
@@ -270,6 +272,31 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       return assert.deepEqual(got, [most, most], '内存、记录里最后一版、记录里说到过的最大号，对不上');
     }
   };
+  // 第 11 条。模块每起一次，这一页就重新连一次；没打开成的没有页面可看。
+  let tab = null;
+  const connected = async () => {
+    const { buffer } = env;
+    const sent = [];
+    await buffer.connect(id, {}, { send: (event) => sent.push(event), end() {} });
+    const first = await buffer.snapshot(id);
+    const state = saveState();
+    state.take({ type: 'snapshot', ...first });
+    return { buffer, heard() {
+      for (const event of sent.splice(0)) if (event.seq > first.seq) state.take(event);
+      return state.text();
+    } };
+  };
+  const told = async (landed) => {
+    if (tab?.buffer !== env.buffer) tab = await connected().catch(() => null);
+    if (tab === null) return;
+    const before = tab.heard();
+    const { saved, problem } = await env.buffer.snapshot(id);
+    const after = tab.heard();
+    if (problem !== null && problem.code !== 'read_only') return;
+    if (problem !== null && !saved) meet('只能看，还有没写进文件的');
+    assert.ok(saved || before !== '已保存', '还没都写进文件，页面却说已保存');
+    assert.ok(!landed || !saved || after === '已保存', `都写进文件了，页面还说「${after}」`);
+  };
   // 第 5 条。
   const refuses = async () => {
     const before = [await readFile(env.log), await readFile(file)];
@@ -478,6 +505,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
       await honest();
       if (wrong) throw wrong;
       if (calm()) await counted();
+      if (calm()) await told(what === 'flush' && desk.mode === null);
       const snapshot = await env.buffer.snapshot(id).catch(() => null);
       assert.ok(!snapshot?.problem?.message?.includes('更新的版本'), '全是这一版写的，却说是更新的版本改过的');
       if (snapshot?.problem?.code === 'read_only' && !faults.at && !faults.tear && !faults.fail) {
@@ -559,6 +587,8 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     const snapshot = await env.buffer.snapshot(id);
     assert.equal(snapshot.problem, null, '停手以后还有毛病');
     await counted();
+    assert.equal(snapshot.saved, true, '停手以后还没都写进文件');
+    await told(true);
     const history = await env.history();
     const want = plain(await env.at());
     assert.deepEqual(plain(await env.documents()), want, '内存和记录里最新那一版不一样');

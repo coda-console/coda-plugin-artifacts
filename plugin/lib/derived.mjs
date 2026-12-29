@@ -90,6 +90,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.finalVersion = null;
       this.rendering = null; // 正在算的那一次：从起头到收尾的 Promise，一份文件同时只有一次
       this.owed = null; // 欠账标记放着没有；载入时不知道，为 null
+      this.unsaid = false; // 推过改动、或者欠着没写，还没说过「写回了」
       this.failures = 0; // 一共没写成几次
       this.lost = { was: 0, to: 0 }; // 最近一次被外面换掉、没写进过文件的是哪几版：(was, to]
       this.watchers = new Set(); // 等着看写没写进文件的
@@ -98,6 +99,12 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     newBase() {
       this.gen += 1;
       this.renderAbort?.abort();
+    }
+
+    emit(event) {
+      if (event.type === 'change') this.unsaid = true;
+      else if (event.type === 'saved') this.unsaid = false;
+      super.emit(event);
     }
 
     // ---- 认 ----
@@ -169,6 +176,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
         return this.takeArrivals();
       }
       const v = history.prints.get(hash) ?? held.v;
+      this.onDisk = { hash, v };
       let latest;
       let base;
       try {
@@ -177,7 +185,6 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       } catch (error) {
         return this.lookOnly({ hash, documents: flat }, this.unreadable(reasonOf(error, '图层读不出来')));
       }
-      this.onDisk = { hash, v };
       this.synced = this.onDisk;
       this.diskHash = hash;
       this.readOnly = null;
@@ -204,7 +211,12 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       return { code: 'read_only', message: `${this.format.labels.file}的图层读不出来，先只能看、不能改：${reason}` };
     }
 
-    // 显示磁盘上的平图，保留记录里的图层。
+    /** 收下的改动有没有还没写进文件的。能改的时候比内容，改了又改回去的不算；只能看的时候内存是文件里的样子，比不出来，照版本号。 */
+    behind() {
+      return this.readOnly ? this.version > this.onDisk.v : this.dirty.size > 0;
+    }
+
+    // 显示磁盘上的平图，保留记录里的图层。收下的还有没写进文件的，不说「写回了」：等着的页由只能看的原因答，图层又读得出来了接着补写。
     lookOnly({ hash, documents }, problem) {
       this.readOnly = problem;
       this.newBase();
@@ -213,6 +225,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.show(documents);
       this.base = new Map(documents);
       this.dirty = new Set();
+      if (this.unsaid && !this.behind()) this.emit({ type: 'saved', hash });
       this.setProblem(this.logProblem());
     }
 
@@ -387,7 +400,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     snapshot() {
-      const snapshot = super.snapshot();
+      const snapshot = { ...super.snapshot(), saved: !this.behind() };
       return this.note && !this.edited && !this.readOnly ? { ...snapshot, note: this.note } : snapshot;
     }
 
@@ -478,6 +491,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     // 欠不欠按文档比，不按改过没有：改了又改回去就不欠。手上那一次在算就不用排，它收尾时会再看。
     scheduleWrite() {
       this.dirty = new Set(changedPaths(this.base, this.persisted(this.documents)));
+      if (this.dirty.size > 0) this.unsaid = true; // 载入时就欠着的没推过改动，可快照里说的是没存上，也有页在等
       this.tries = 0;
       if (this.closed || this.rendering) return;
       this.writeTimer ??= setTimeout(() => {
@@ -587,9 +601,8 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.synced = this.onDisk;
       await this.record([]).catch(() => {}); // 写回标记；没记上的跟着下一次追加
       this.setProblem(this.logProblem());
-      this.emit({ type: 'saved', hash: this.diskHash });
       await writeMeta(state, { ...this.meta, hash: this.diskHash }).catch(() => {});
-      return this.writeBack();
+      return this.writeBack(); // 算的时候又有改动就接着写；都写进去了，由它说「写回了」
     }
 
     // 旧文件不动，隔一会儿再试；试完几次就等下一次改动。
@@ -602,15 +615,14 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     }
 
     // 追上了：磁盘就是最新这一版，标记拿掉。在队里做，前面看过确实不欠。
-    // 改了又改回去的没有写，上一次「写回了」之后又有了新的几版：也说一声，不然开着的页一直等着。
+    // 推过改动的都要说一声「写回了」，不管这一次写没写（改了又改回去的、什么都没变的一批不用写）：不然开着的页一直等着。
     async caughtUp() {
-      const back = this.onDisk.v !== this.version;
       this.onDisk = { hash: this.diskHash, v: this.version };
       if (this.trouble) {
         this.trouble = null;
         this.setProblem(this.logProblem());
       }
-      if (back) this.emit({ type: 'saved', hash: this.diskHash });
+      if (this.unsaid) this.emit({ type: 'saved', hash: this.diskHash });
       this.rouse();
       await this.markIfSynced();
       if (this.owed === false) return;

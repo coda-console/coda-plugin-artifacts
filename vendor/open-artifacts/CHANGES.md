@@ -76,6 +76,68 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/collab/say.ts` | 多选里按 ⌘K 等于「说一句」「完成」，一样没选时什么也不做。原来写到一半再指一处时按它，会另开一张说整块白板的卡片。 |
 | `whiteboard-editor/src/tools/select.ts` | 框作废、选中退回去时，拖着的时候被别人删了的不带回来。 |
 
+## 2026-12-30：图片另存好的一份，没能打开时说清它已经建好了
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LinksCapability.open` 多收一种去处 `{ kind: 'made', path }`：这一页刚写成的文件，不先问在不在，没能打开时要说清已经建好 |
+| `image-editor/src/status.ts` | 「另存一份」存成以后走 `made`，不再当成点了一个链接 |
+
+## 2026-12-30：图片页转到后台时放掉画布
+
+一份文件一个标签以后，看另一份不再卸下这一页，它藏在后台还活着，几张大图各占一两百兆。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/stage.ts` | 新增 `rest()`：藏起来时画布、画好的格子都放掉，只备着最粗的一档，换了样的字和小图也先取来；露回来当场用它画，再取细的。藏着时量大小、换图都不会把画布撑回来 |
+| `image-editor/src/pieces.ts` | 新增 `rest()`：原图只留最粗的一档，在路上的细的到了也不要。等着再试的那一趟到点时已经没有要的，就不再占着：原来放大看别处、断网再回来，那一档可能一直不来 |
+| `image-editor/src/main.ts` | 听宿主的 `openartifacts:away`，藏着没有看 `<html data-ca-away>` |
+| `image-editor/src/focus.ts` | 藏着时圈收掉，露回来重新画满一会儿才算人看过 |
+
+## 2026-12-30：回答晚到的两处，等着它的都跟着换
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/panels.ts`、`tune.ts`、`main.ts` | 面板动的是哪几层是问来的：问到了叫一声，选中条上的「调整」、右上那一排都再看一遍，不等下一次重画 |
+| `whiteboard-editor/src/chrome/file-list.tsx` | 换了词、新的还没搜到：摆着的几行先不接手，点、按 ↓ 都落不到上面，按回车照样等新的头一个 |
+
+## 2026-12-30：送到了没记上的、收回的时候又有人说话的，都不当没有
+
+交给助手，信送到了、送达状态没存下，「请助手做」却把那条批注收回去，再点一次就重发一封。撤回时等着模块回答，别处正好在那条上补了一句，整条删掉，那句也没了。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `sendToAgent` 的错误带 `noEcho` 或 `unsure` 的，都不能当没送到；`remove` 多一个可选的 `only`：只为收回那一句，条上有别的话就不删，报 `conflict` |
+| `editor-kit/src/collab/comments.ts` | 送到了没记上的，那条批注留着、同一个编号还能再交，提示的标题就是宿主那句话；收回刚写的那一条带 `only`，没删成的重取一份清单 |
+| `editor-kit/src/ask/strips.ts` | 撤回以后照现在的清单看：只有那一句才删；别处补过话的、没删成的，留着，打开它 |
+| `editor-kit/src/ask/ask.ts` | 输入框交来的去掉了头尾的空白：和卡片里那句比的时候也去掉，交成了照样清空 |
+| `editor-kit/src/face/life.ts` | 白板卡片上的照片取到了，就重新算「接着又没取到」：以后偶尔没取到一回，照样再取一次 |
+
+## 2026-12-30：图片页说的、交的，照人看着的那一份
+
+中间隔了一会儿的几件事，做完时照的不是开始时看着的那一份：图在外面换过还按旧坐标放图，拖图层时别处加了一层就落错地方，面板记着的是早一次的采纳，画面还没换就说看着的是新的一版。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/typing.ts` | 有的字删空了就是删掉这一层，打完和没打完就关了页面走同一步；没改过、新加的没写字，都不算一步 |
+| `image-editor/src/place.ts` | 放图的框和它照着的底图一起记下、一起交；传着的时候图在外面换了，不放进新图，占位的小框收掉 |
+| `runtime/src/capabilities.ts` | `LayerAction` 的 `add` 多一个可选的 `src`：照着哪张底图算的 |
+| `image-editor/src/panels.ts` | 每一块面板只认最近一次采纳：手上的比清单里的旧，就当还不知道，再问；没打开过的面板也一样 |
+| `image-editor/src/layers.ts` | 拖图层记的是落在哪一层上面，不是第几行；那一层没了就不放，说一句；自己没了当没拖 |
+| `image-editor/src/pieces.ts` | 等着再试的那一趟到点时已经没有要取的，就不再占着；下回要当场去取 |
+| `image-editor/src/stage.ts` | 答过「还没画完」的，画完了说一声（`drew`），只说一回 |
+| `image-editor/src/focus.ts`、`main.ts` | 看着第几版，要那一版真的都画到屏幕上了才说：原图、改了的字和小图都算；看旧版本也一样；画完补报一回 |
+
 ## 2026-12-30：图片复验看到的三处
 
 「不透明度」折成两行，用过「这一层」以后点「图层」看到的不是列表，点在字缝里选中的是照片。
@@ -1055,6 +1117,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/chrome/halves.ts` | 右上两颗的数没变就不再交给外框。原来每打一个字、每挪一下光标都重交一次，外框（名字、右上、底边）跟着整个重画、重量一遍尺寸。 |
 
 ## 2026-12-25：藏了批注标记以后，程序自己打开的卡片不把它们放出来
+
 ## 2026-12-25：打开批注时一次滚到引着的字
 
 路径相对 `packages/`。
@@ -1066,6 +1129,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `markdown-editor/src/remarks.ts` | 把引着的字带到眼前时一次量准、滚到位（`sheet.put`），不再隔几帧反复量、反复滚：机器慢时这中间人已经滚走了，会被拉回来，收起时还跳回打开前的地方。 |
 
 ## 2026-12-25：换上效果当场滚到位
+
 ## 2026-12-25：点一下以后程序滚的不藏四角；压在底边下面的批注气泡照样看得见；旧版本那条的时间不再像按钮
 
 路径相对 `packages/`。
@@ -1176,6 +1240,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/collab/arranged.ts`（新增）、`proposal-panel.ts` | 看着效果时拖过东西，拖前拖后画着的样子经 `artifact.arranged` 交给算法；拖的那几样挪开、撤销了就不带，还原、面板没了就忘掉。窗口里控件失焦不再当成按下结束。 |
 | `whiteboard-editor/src/selection/SelectionOverlay.tsx` | 看着效果时，画得窄于 80 像素的不出改大小、旋转的把手和连线点。 |
 | `editor-kit/src/collab/cds/tune-block.css` | 窄屏上滚动条不占点按区；紧凑排法里预设上面留出点按区。 |
+
 ## 2026-12-24：没确认的改动交给宿主留底
 
 路径相对 `packages/`。
@@ -1278,6 +1343,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `whiteboard-editor/src/collab/proposal-panel.ts` | 估「要让开哪儿」的那几次试算排在打开时的试算后面（沙盒一次只算一个）。打开时的试算画出来后视角跟过去；气泡这时才量好的，先停住自己还在走的滑动，关掉仍回到打开前。 |
 | `editor-kit/src/tune/body.ts` | 「内容变过」要停着的取值算得出改动、并且内容比给面板时新。 |
 | `editor-kit/src/tune/fit.ts`（新增）、`collab/TuneBlock.tsx`、`collab/cds/tune-block.css` | 紧凑排法不再看页面高度：先按完整的排，放不下才收紧（`data-compact`）。触屏或很窄时最后一根滑杆的点按区留在内容区里，不算进「放不下」。 |
+
 ## 2026-12-24：白板的底边、选中条、右键、旧版本接到界面外框上
 
 规矩见仓库的 `docs/design.md`。路径相对 `packages/whiteboard-editor/src/`。旧的底栏、缩放条、选中条、右键菜单、版本面板都删了，每样东西只在外框的一处。
@@ -1350,6 +1416,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/collab/TunePanel.tsx` | 那组控件单独导出成 `TuneControls`，气泡里的面板和新的一块画同一组。 |
 | `editor-kit/src/collab/cds/comments.css`（连同生成的 `comments-css.ts`）、`scripts/build-comments-css.mjs` | 引进 `tune-block.css`；藏单选圆点的那条规则对新的一块也算；生成脚本多扫 `TuneBlock.tsx`。 |
 | `editor-kit/src/react.ts`、`editor-kit/package.json` | 导出 `TuneBlock` 和 `./tune`。 |
+
 ## 2026-12-24：看旧版本时，画布就是那一版
 
 规矩见仓库的 `docs/design.md`「看旧版本」。路径相对 `packages/whiteboard-editor/src/`。原来是盖一张大图，现在画布自己换成那一版：位置和缩放不变，能平移缩放，不能改；底边那一条和名字里的列表等外框接上，旧的版本面板先留着。
@@ -1384,6 +1451,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/index.ts` | 导出这两个。 |
 
 怎么接，写在两个文件的开头。
+
 ## 2026-12-24：白板的底边、选中条、右键各有什么
 
 规矩见仓库的 `docs/design.md`。路径相对 `packages/whiteboard-editor/src/`。这里只算出「有什么」和画好要自己画的几块，接到外框见上一节。
@@ -1405,6 +1473,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/chrome/index.ts`（新增） | 编辑器和宿主往外框交什么：底边、选中条、贴着出的框、临时的一块、看旧版本、名字那一层、让位后的尺寸。 |
 | `editor-kit/src/chrome/examples.ts`（新增） | 各项最短用法，只做类型检查。 |
 | `editor-kit/package.json` | 导出 `./chrome`。 |
+
 ## 2026-12-24：白板打开就读得到，之后画面不自己动
 
 规矩见仓库的 `docs/design.md`「打开时的大小」。路径相对 `packages/`。
@@ -2174,3 +2243,16 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `markdown-editor/src/remarks.ts`、`RemarksView.tsx` | 选着的几处、没写完的话（认编号）、每处的标记和勾；卡片贴着看得见的里最后加上的那处，决定了就不换，换了也不滚，人点了哪一行才过去。预览改了字要等一会才重画：没画完之前不照旧画面量，画完再标底色、再量（只说一处的也是）。 |
 | `markdown-editor/src/{sheet,preview}.ts`、`styles.css` | 点一下落在哪一整样上（源码的一行，预览的一段、一项、一格、一张图）；一次标几段，卡片贴着的那段深一点；图描一圈。 |
 | `markdown-editor/src/document.tsx`、`pointing.ts`、`chrome/{bar,editor,mount}.ts`、`main.ts` | 选中条的 `再指一处`；加减时点一下是整样（快点两下是加上又去掉）、拖过是那几个字，链接不打开，手机上不叫出键盘；iPhone 选着的字停住了，底下多一颗 `加上`，按下那一刻就记着；告诉助手选着哪几处。 |
+
+## 2026-12-30：一份文件一个标签，助手在别的几份里指着哪儿
+
+页面一份文件一个标签时，外框里没有「开着的几份」可亮点：助手指着别的几份时，名字那一层最上面直接写出来。已经开着的白板、网页又被带位置的链接点到，也滚过去（文档原来就会）。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/index.ts` | `FileFacts` 多一项 `pointed`：别的几份里助手指着、人还没看过的 |
+| `editor-kit/src/chrome/{mount,styles}.ts` | 名字那一层最上面，一份一行「助手在「…」指着：…」，点了走 `open`。没给就和原来一样 |
+| `whiteboard-editor/src/services/deep-links.ts` | 听 `links.onArrival`：先回到现在的，再照板上的链接那样过去，能返回；板上没有那一处照样说 |
+| `html-editor/src/links.ts` | 同上；画面正重来的，等它好了再滚 |

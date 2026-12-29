@@ -79,6 +79,17 @@ test('当场叫的：聊天里只有人的话和编号；附注里先说指着�
   assert.doesNotMatch(gone, /做法见|偏暖/);
 });
 
+test('留的话也能收回：助手晚了一步、拿着编号来读，一样说不用做，怎么做也不给', async (t) => {
+  const env = await photo(t);
+  const thread = await env.say('颜色偏暖。', whole('color.warm'));
+  await env.send(thread);
+  assert.equal(env.mock.told.length, 1);
+  assert.equal((await env.ask('POST', `/files/${env.id}/queue/withdraw`, { item: `${thread.id}#1`, session: 's1' })).status, 200);
+  const [{ pluginNote }] = (await env.readIt(`${thread.id}#1`)).messages;
+  assert.match(pluginNote, /已经被人收回了，不用做/);
+  assert.doesNotMatch(pluginNote, /做法见|偏暖/);
+});
+
 test('没听到回音以后，字没动、只换了点着的词再交：是另一封，附注里是新的词，不管真到的是哪封', async (t) => {
   for (const [first, then] of [['lost', 'lost'], ['gone', 'lost'], ['lost', 'gone'], ['gone', 'ok']]) {
     const world = platform({ answers: () => first });
@@ -217,6 +228,18 @@ test('指出来的一处算谁的：写了 item 的照写；没写而手上正�
   assert.ok(again.thread);
   await env.post('remove', { thread: other.id });
   assert.ok(!('item' in await point()), '剩下的一件做完了')
+});
+
+test('同一句话为两条各问一遍：是两条，各归各的；重试的还是原来那一条；没说为哪一条的照旧不另开', async (t) => {
+  const env = await photo(t);
+  const sees = [await env.say('帮我看看哪里能更好。', whole('see')), await env.say('帮我看看哪里能更好。', whole('see'))];
+  for (const see of sees) await env.send(see);
+  const ask = async (item) => (await env.call('point', { at: 'photo', say: '这里要不要亮一点？', choices: ['好', '不用'], ...(item === undefined ? {} : { item }) }, 's1')).thread;
+  const asked = [await ask(`${sees[0].id}#1`), await ask(`${sees[1].id}#1`)];
+  assert.notEqual(asked[0], asked[1]);
+  assert.deepEqual([(await env.kept({ id: asked[0] })).mark.item, (await env.kept({ id: asked[1] })).mark.item], sees.map(({ id }) => `${id}#1`));
+  assert.deepEqual([await ask(sees[0].id), await ask(`${sees[1].id}#1`)], asked);
+  assert.ok(asked.includes(await ask()));
 });
 
 test('存着 asks 的账重开读得回来', async (t) => {

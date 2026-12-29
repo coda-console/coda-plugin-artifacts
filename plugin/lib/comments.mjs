@@ -1570,7 +1570,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     wakes: async (session) => host.can('start') && await host.wakes(session),
     /**
      * 助手读到的这一条，人的那一句上带着插件的附注（plugin-note.mjs）：只给收信的会话，只有当场叫的那种才有（留的话，信里已经写全了）。
-     * 已经撤回的，附注只说不用做，点着词的那几句的做法也不给；有结果了的，说没做过的照做。附注存在那封信上，读不出就没有。
+     * 已经撤回的，不分是怎么送的，附注都只说不用做，点着词的那几句的做法也不给；有结果了的，说没做过的照做。附注存在那封信上，读不出就没有。
      * 撤回了的，账上不再记谁后来才认出收到：没记着它收信、它却说得出这个编号的，也说一声不用做。
      */
     async withNote(id, value, round, session) {
@@ -1578,7 +1578,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const one = round === null ? currentRound(stored) : stored?.find((candidate) => candidate.round === round);
       const last = one?.letters.findLast((letter) => letter.to === session);
       const withdrawn = one?.end?.state === STATES.withdrawn;
-      if (last ? last.how !== 'start' : !withdrawn || round === null) return value;
+      if (withdrawn ? !last && round === null : last?.how !== 'start') return value;
       const item = itemId(value.id, one.round);
       if (withdrawn) return withNote({ ...value, messages: value.messages.map(({ pluginNote: _how, ...said }) => said) }, endedNote(item, true), (last ?? one.end).at);
       if (one.end) return withNote(value, endedNote(item, false), last.at);
@@ -1727,10 +1727,11 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         if (from === undefined && was === undefined) one.movedAt = new Date().toISOString();
         return one;
       }),
-    remove: (id, threadId, messageId) => enqueue(id, async () => {
+    remove: (id, threadId, messageId, { only } = {}) => enqueue(id, async () => {
       const removed = await mutate(id, (threads, rounds, book) => {
         const one = find(threads, threadId);
         if (messageId === undefined) {
+          if (only !== undefined && one.messages.some((each) => each.id !== only)) throw new BufferError('conflict', '这条批注上又有人说了话，留着');
           threads.splice(threads.indexOf(one), 1);
           delete rounds[threadId];
           delete book.writers[threadId];
@@ -2051,16 +2052,18 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     /**
      * 「想问你」：助手开一条问人的批注，带 `mark`：{ session 提问的会话, choices 现成答法, at 调用时给的地方, item? 为哪一条指的 }。
      * `item`：{ thread, round }，round 为 null 是现在这一轮；没给而这个会话手上正好只有一件没做完的「帮我看看」，算是为它指的（asks.mjs 的 onlyLooks）。
-     * 同一个会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它，不多开一条（point 是会被重试的）。回答 { thread, rev }。
+     * 同一个会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它，不多开一条（point 是会被重试的）。
+     * 给了 `item` 的，为哪一条指的也要一样；没给的，补不补得上前后两次可能不同，不比。回答 { thread, rev }。
      */
     agentAsk(id, { anchor, label, location: place, places, text: body, mark, item }) {
       return change(id, async (threads, rounds) => {
         await checkCommentPlace(id, place);
         const asked = text(body);
-        const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked && isDeepStrictEqual({ ...one.mark, item: undefined }, { ...mark, item: undefined }));
+        const about = lookingFor(threads, rounds, mark.session, item);
+        const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked
+          && isDeepStrictEqual({ ...one.mark, item: undefined }, { ...mark, item: undefined }) && (item === undefined || one.mark.item === about));
         if (same) return { thread: shownThread(same) };
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
-        const about = lookingFor(threads, rounds, mark.session, item);
         const created = {
           id: newId('t'),
           anchor: field(anchor, 'anchor'),

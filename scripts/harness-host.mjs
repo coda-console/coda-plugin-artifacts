@@ -32,6 +32,7 @@ window.addEventListener('message', async (event) => {
   try {
     if (JSON.stringify(data.params ?? null).length > 128 * 1024) throw new Error('调用的内容过大');
     const answer = await (await fetch('/bridge', { method: 'POST', body: JSON.stringify({ method: data.method, params: data.params ?? null }) })).json();
+    if (answer.context) frame.contentWindow.postMessage({ codaView: 'event', name: 'context', value: answer.context }, '*');
     reply = 'error' in answer ? { codaView: 'reply', id: data.id, error: answer.error } : { codaView: 'reply', id: data.id, value: answer.value };
   } catch (error) {
     reply = { codaView: 'reply', id: data.id, error: String(error && error.message || error) };
@@ -70,6 +71,13 @@ function Worker(url,options){if(String(url).startsWith('blob:'))return new Nativ
 Worker.prototype=Native.prototype;window.Worker=Worker;
 const proto=Object.getPrototypeOf(crypto);for(const key of ['randomUUID','subtle'])if(key in crypto)delete proto[key];
 if(window.isSecureContext)Object.defineProperty(window,'isSecureContext',{value:false});})();`;
+
+/**
+ * 页面请宿主开另一份文件时，这几个台子照没有「一份文件一个标签」的旧客户端办：还是这一页，给它换打开参数、编号加一。回答要给它的 context，请的不是文件为 null。
+ * 真的多出一个标签的在 tabs-rig.mjs。
+ */
+let openings = 1;
+export const inPlace = (session, target) => (target?.args?.file ? { session, args: target.args, opening: (openings += 1) } : null);
 
 /**
  * 入口 HTML：在 <head> 最前注入策略、桥（和 `limits` 为真时真机的限制）。`args` 是视图的打开参数（{ path } 等）。

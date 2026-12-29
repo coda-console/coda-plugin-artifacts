@@ -477,7 +477,8 @@ export interface CommentsController<A> {
    * goes back and its card reopens. One at a time: ignored while another change is waiting for the host.
    */
   resolve(id: string, resolved: boolean): Promise<void>;
-  remove(id: string, messageId?: string): Promise<void>;
+  /** Coda Artifacts: `only`, see `CommentsCapability.remove`; what others added meanwhile stays, the thread is read again. */
+  remove(id: string, messageId?: string, options?: { only: string }): Promise<void>;
   /**
    * Re-anchors a thread. `checked` (a pin the person dragged): the host refuses the move when someone else moved,
    * resolved or removed the thread first, or when the viewer neither started it nor owns the artifact; the thread is
@@ -514,7 +515,7 @@ export interface HandOptions {
 /** How {@link CommentsController.hand} went. */
 export type Handed =
   | { ok: true; thread: string }
-  /** `reason`: one line for the person. `unsure`: no answer came, it may have gone; `thread` is still there then. */
+  /** `reason`: one line for the person. `unsure`: it may have gone (no answer came), or went and was not written down; `thread` is still there then. */
   | { ok: false; reason: string; unsure: boolean; operation: string; thread?: string };
 
 /** How a message is sent: `send` hands its thread to the agent; `to` is whom it names (`agent` for the agent). */
@@ -925,11 +926,12 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
   };
   let learning = false;
 
-  /** Coda Artifacts: the host marks a hand-over that was tried and got no word back (`noEcho`): the agent may well have it, so the title does not say it was not handed over. */
-  const notHandedNotice = (error: unknown) => ({
-    title: (error as { noEcho?: boolean } | null)?.noEcho ? '没听到回音' : `没有交给${adapter.agentName?.() || '助手'}`,
-    description: error instanceof Error ? error.message : String(error),
-  });
+  /** Coda Artifacts: the agent may well have it (`noEcho`, `unsure`, see `CommentsCapability.sendToAgent`): the title does not say it was not handed over. */
+  const notHandedNotice = (error: unknown): { title: string; description?: string } => {
+    const { noEcho, unsure } = (error ?? {}) as { noEcho?: boolean; unsure?: boolean };
+    const words = error instanceof Error ? error.message : String(error);
+    return unsure ? { title: words } : { title: noEcho ? '没听到回音' : `没有交给${adapter.agentName?.() || '助手'}`, description: words };
+  };
 
   const prepareSend = (parts?: Pick<CommentSendOptions, 'userText' | 'selectionSnapshot'>) => {
     const cap = capability;
@@ -1175,25 +1177,25 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       const here = (): boolean => started === generation;
       const send = cap.prepareSend?.().send ?? ((id: string, more?: CommentSendOptions) => cap.sendToAgent(id, more));
       return writing('new', async () => {
-        let thread: string | undefined;
+        let saved: CommentThread | undefined;
         try {
-          const saved = await written(cap, { anchor }, { text: body, operation, ...named, ...(asks ? { asks } : {}), ...(wants ? { wants } : {}) });
-          const id = (thread = saved.id);
+          const thread = (saved = await written(cap, { anchor }, { text: body, operation, ...named, ...(asks ? { asks } : {}), ...(wants ? { wants } : {}) }));
+          const { id } = thread;
           options.written?.(id);
-          if (here()) keep(stored.some((one) => one.id === id) ? stored : [...stored, saved]);
+          if (here()) keep(stored.some((one) => one.id === id) ? stored : [...stored, thread]);
           const sent = await writing(sendingKey(id), () => handing(() => send(id, { operation })));
           if (here()) put(sent);
           return { ok: true, thread: id };
         } catch (error) {
-          const id = thread;
-          // 叫了没听到准话的（`noEcho`），它可能已经收到了：和「不知道记下没有」一样，那条留着，原样还能再交。
+          // 叫了没听到准话的（`noEcho`），它可能已经收到了；送到了没记上的，它一定收到了。和「不知道记下没有」一样，那条留着，原样还能再交。
           const { unsure: asked, noEcho } = (error ?? {}) as { unsure?: boolean; noEcho?: boolean };
           const unsure = asked === true || noEcho === true;
           const words = error instanceof Error ? error.message : String(error);
           const reason = noEcho ? `没听到回音。${words}` : words;
-          if (id === undefined || unsure) return lost(reason, { unsure, ...(id === undefined ? {} : { thread: id }) });
+          if (saved === undefined || unsure) return lost(reason, { unsure, ...(saved && { thread: saved.id }) });
+          const { id, messages } = saved;
           if (!here()) return lost(reason, { thread: id }); // 人已经换走，卡片没了：话留在那条批注里，回来在气泡里再交
-          await cap.remove(id).then(() => {
+          await cap.remove(id, undefined, { only: messages[0]!.id }).then(() => {
             if (here()) keep(stored.filter((one) => one.id !== id));
           }, () => {}); // 没收回来的留在那儿，是一条还没发的批注：同样的字再交，认得出是它
           return lost(reason);
@@ -1319,12 +1321,12 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         if (closes && now.active === null && now.draft === null && stored.some((t) => t.id === id)) store.setState({ active: id, activeByItself: true });
       }
     },
-    async remove(id, messageId) {
+    async remove(id, messageId, options) {
       if (!capability || (adapter.canRemove && !adapter.canRemove())) return;
       const cap = capability;
       const started = generation;
       try {
-        await writing(`delete:${messageId ?? id}`, () => cap.remove(id, messageId));
+        await writing(`delete:${messageId ?? id}`, () => cap.remove(id, messageId, ...(options ? [options] : [])));
         if (!messageId) {
           // Deleted by the person: its half-written words go with it.
           const state = store.getState();
@@ -1337,7 +1339,9 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
           });
         }
       } catch (error) {
-        failed(error, started);
+        if (options === undefined || (error as { code?: string } | null)?.code !== 'conflict') return failed(error, started);
+        const listed = await cap.list().catch(() => null);
+        if (listed && started === generation) keep(listed);
       }
     },
     async move(id, anchor, options) {
