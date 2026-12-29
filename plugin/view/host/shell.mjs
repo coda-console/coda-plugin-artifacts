@@ -147,13 +147,12 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
     switching.to(target);
   };
   const open = (path, id) => turnTo({ path, id }, switchTo);
-  /** 从名单里去掉一份。眼前这份的先换到它后面那份（没有就前面那份，都没有回首页），真换走了才去掉。 */
+  /** 从名单里去掉一份。眼前这份的先换到它后面那份（没有就前面那份，都没有回首页），真换走了才去掉：`closes` 一路带到 screen.mjs 的 front，只在那里判。 */
   const off = (id) => {
     if (id !== fileId) return screen.remove(session, id);
     const next = screen.beside(session, id);
-    const drop = () => screen.remove(session, id, next?.id);
-    if (next) turnTo({ path: next.name, id: next.id, drop }, switchTo);
-    else switchTo({ home: true, drop });
+    if (next) turnTo({ path: next.name, id: next.id, closes: id }, switchTo);
+    else switchTo({ home: true, closes: id });
   };
   const browse = () => switchTo({ home: true });
   // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）。
@@ -294,7 +293,6 @@ export function mountShell({ trace, opened, screen, session, signal, generation,
         const back = target.path && filename && { path: filename, id: fileId }; // 打不开退回现在这个文件
         // 真要卸下了才放弃：这一下被新的选择取代、还留在原来的文件时，底要在。可能退回来的，底先放一边。
         if (loses) discard(fileId, { aside: Boolean(back) });
-        target.drop?.();
         go(back ? { ...target, fallback: back } : target);
       });
     },

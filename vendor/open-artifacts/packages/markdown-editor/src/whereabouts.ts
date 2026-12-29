@@ -1,8 +1,9 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 换到别的文件再回来，停在原来读到的地方：记住眼前头一个有字的行，和它在屏幕上多高。
+ * 换到别的文件再回来、整页重来，都停在原来读到的地方：眼前头一个有字的行，和它在屏幕上多高。
+ * 只写给宿主（{@link Stay}），这里不另记一份：从名单里去掉了再打开，就该从头看起，那只有宿主知道。
  * 换文件等于收起：程序把正文带过去了的，记人自己停的那一处（`borrow.ts`）。
- * 同一处也写成 {@link Stay} 交给宿主：整页重来以后还停在那里。那时屏幕可能换了大小，多高按几成屏高记，不写像素。
+ * 再打开时屏幕可能换了大小，多高按几成屏高记，不写像素。
  */
 import type { Sheet, Spot } from './sheet.ts';
 
@@ -11,13 +12,6 @@ interface Place {
   row: number;
   words: string;
   y: number;
-}
-
-export interface Whereabouts {
-  /** 离开 `scope`：正文是 `text`，读到第 `line` 行（从 1 起，同 `Sheet.reading()`，1 是最顶上）；`heightOf` 回答第几个字那里有多高。 */
-  leave(scope: string, text: string, line: number, heightOf: (at: number) => number | undefined): void;
-  /** 回到 `scope`：把现在的正文 `text` 里第 `at` 个字摆到 `y` 那么高。没来过、那时在最顶上回答 `null`。 */
-  back(scope: string, text: string): { at: number; y: number } | null;
 }
 
 /** 停在哪：第几行（从 0 起）、写着什么（开头一截）、离顶上几成屏高。在最顶上的都没有。 */
@@ -48,21 +42,6 @@ function rowNow(text: string, row: number, same: (one: string) => boolean): numb
   const rows = text.split('\n');
   const found = rows.reduce((best, one, n) => (same(one) && (best < 0 || Math.abs(n - row) < Math.abs(best - row)) ? n : best), -1);
   return startOf(rows, found < 0 ? Math.min(row, rows.length - 1) : found);
-}
-
-export function createWhereabouts(): Whereabouts {
-  const places = new Map<string, Place>();
-  return {
-    leave(scope, text, line, heightOf) {
-      const place = placeAt(text, line, heightOf);
-      if (place) places.set(scope, place);
-      else places.delete(scope);
-    },
-    back(scope, text) {
-      const place = places.get(scope);
-      return place ? { at: rowNow(text, place.row, (one) => one === place.words), y: place.y } : null;
-    },
-  };
 }
 
 type Read = Pick<Sheet, 'scroller' | 'reading' | 'box'>;
@@ -96,17 +75,4 @@ export function stayOf(text: string, sheet: Read, home: Spot | null): Stay | nul
 export function comeBack({ row, words, y }: Stay, text: string, sheet: Pick<Sheet, 'scroller' | 'put'>): void {
   if (!Number.isSafeInteger(row) || row! < 0 || !Number.isFinite(y)) return;
   sheet.put(rowNow(text, row!, (one) => one.slice(0, WORDS) === words), sheet.scroller.getBoundingClientRect().top + y! * sheet.scroller.clientHeight);
-}
-
-/** 离开 `scope`：记下全收起以后眼前的那一处。 */
-export function depart(places: Whereabouts, scope: string, text: string, sheet: Read, home: Spot | null): void {
-  const now = readingNow(text, sheet, home);
-  if (now) places.leave(scope, text, now.line, now.heightOf);
-}
-
-/** 回到 `scope`：把记下的那一处摆回原来那么高。没记着回答 false。 */
-export function arrive(places: Whereabouts, scope: string, text: string, sheet: Pick<Sheet, 'scroller' | 'put'>): boolean {
-  const was = places.back(scope, text);
-  if (was) sheet.put(was.at, sheet.scroller.getBoundingClientRect().top + was.y);
-  return was !== null;
 }

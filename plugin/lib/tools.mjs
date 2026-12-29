@@ -116,7 +116,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
     const { stateDir: state } = host;
     const roots = await rootsOf(host, session);
     const names = await Promise.all(focus.opened(session).map(async ({ id, front }) => {
-      const meta = await readMeta(state, id).catch(() => null);
+      const meta = await readMeta(state, id).catch((error) => (error.code === 'not_found' ? null : error));
+      if (meta instanceof Error) return '名字一时读不出的一份';
       return meta && reaches(roots, meta) ? `「${nameOf(meta)}」${front ? '（在眼前）' : ''}` : null;
     }));
     return names.filter(Boolean);

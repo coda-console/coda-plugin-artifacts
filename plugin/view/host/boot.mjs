@@ -79,7 +79,7 @@ if (nativeBack) window.coda.on('back', (event) => {
 });
 
 let hung; // 上一次挂的是哪个会话
-bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switched, fallback, via, go, at, onJump, generation, signal, current, setLeave, instead, onAsked, ...clicked }) => {
+bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switched, fallback, via, closes, go, at, onJump, generation, signal, current, setLeave, instead, onAsked, ...clicked }) => {
   const moved = hung !== session; // 当场记：切得快的，这一次可能还没挂好就又被换走
   hung = session;
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
@@ -119,13 +119,14 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
     shown = shell;
     late.on(shell.showNotice, signal);
     setLeave(shell.switchTo);
-    const where = { session, opening: clicked.opening, asked: clicked.asked, moved };
+    const where = { session, opening: clicked.opening, asked: clicked.asked, moved, closes };
     // 停在首页：放到后台记，记不下也照样到首页（记进诊断）。
     const atHome = () => {
       screen.front(where, null);
       screen.settled(session).catch((error) => current() && shell.note({ step: 'forget', label: '记下回了首页', error: asError(error) }));
     };
     // 这一页刚载入：问自己是哪个画面。重来的回到上次停着的那一份，人刚点的听它带的文件。页面里换文件的不用问。
+    // 带着文件的问不到（到点了也算）就照它开；问完了，这一次开哪一份才定下，那时登记 onAsked（entry.mjs）。
     const back = session ? await boot.step('last', () => screen.enter(where, signal)).catch(() => ({ failed: true })) : null;
     if (!current()) return;
     const again = back?.again && !home && !switched;
