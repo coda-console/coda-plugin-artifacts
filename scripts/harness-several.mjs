@@ -381,7 +381,7 @@ step('同名：会话换了工作目录，点名单里的一份不会开成新�
   assert.deepEqual([await rig.disk('甲.md'), (await a.errors()).filter((one) => !one.includes('status of 409'))], ['# 甲\n\n原目录的甲。\n', []]);
 });
 
-step('换走：交给助手的时候换到另一份，换回来写着正在交；没交成的在眼前这一页上说，带上是哪一份的', async (rig, phone) => {
+step('换走：交给助手的时候换到另一份，换回来写着正在交；没交成的在眼前这一页上说，带上是哪一份的，左上「再试一次」也是', async (rig, phone) => {
   await files(rig);
   const a = await rig.open('乙.board.json', { phone });
   await at(a, '乙.board.json');
@@ -405,6 +405,17 @@ step('换走：交给助手的时候换到另一份，换回来写着正在交�
   await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「甲」里有话没交出去'));
   assert.equal(await a.path(), '乙.board.json');
   await a.shot(`换走-没交成-${phone ? 'ios' : 'mac'}`);
+  // 左上的「再试一次」也一样：按了就换走，回来的下场在白板上说
+  await turn(a, '甲.md');
+  await until('左上写着没送到', () => a.has('.ca-chrome .cc-problem .cc-text', '没送到 1 条'));
+  gate = Promise.withResolvers();
+  await a.click('.ca-chrome .cc-problem .cc-b:not(.cc-what)');
+  await until('又在交了', () => rig.told.length === 2);
+  await turn(a, '乙.board.json');
+  assert.ok(!await a.has('#ca-notice .ca-notice-text', '「甲」里有 1 条没交出去'), '还没有下场');
+  gate.resolve({ told: false });
+  await until('在白板上说', () => a.has('#ca-notice .ca-notice-text', '「甲」里有 1 条没交出去：这个会话归档了，换一个'));
+  await a.shot(`换走-再试没交成-${phone ? 'ios' : 'mac'}`);
   assert.deepEqual((await a.errors()).filter((one) => !one.includes('status of 503')), []);
 });
 
