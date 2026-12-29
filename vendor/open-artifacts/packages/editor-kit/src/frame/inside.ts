@@ -866,7 +866,7 @@ export function inside(line: InsideLine): void {
     looking = false;
     if (!over || !pointing || press?.words || press?.band) return;
     const { x, y } = over;
-    const from = band?.own(x, y) || markAt(x, y) ? null : hit(x, y);
+    const from = band?.own(x, y)[0] || markAt(x, y) ? null : hit(x, y);
     hover(from && pick(from, x, y));
     signs();
   }
@@ -957,8 +957,8 @@ export function inside(line: InsideLine): void {
         return unpick();
       }
       if (system || Math.hypot(pointer.clientX - x, pointer.clientY - y) > TAP) return;
-      const on = band?.own(x, y, touch)?.id;
-      if (!on && mark) {
+      const on = band?.own(x, y, touch) ?? [];
+      if (!on[0] && mark) {
         sayMark(mark);
         return unpick();
       }

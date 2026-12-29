@@ -34,10 +34,10 @@ export interface Band {
   /** 多选的时候十字旁边多一个加号，停在指着的一处上面是减号：接在十字光标后面的样式。照鼠标最近一次问的 {@link own}。 */
   sign(): string;
   /**
-   * 这一点落在画着圈的哪一处：还在手上的，点下去就是去掉它。多选时、按着 ⇧ 时才有。先认画着的蓝勾、空处的圆点（看得见多大认多大）；
+   * 这一点落在画着圈的哪几处，点下去先去掉的在前（去掉了它，就轮到下一处）。圈会晚一拍才撤，所以都说，由外面认。多选时、按着 ⇧ 时才有。先认画着的蓝勾、空处的圆点（看得见多大认多大）；
    * 再从点中的那样往外找，几圈叠着的是最里头那一处，说几个字的只认那几行；手指在空处点偏了一点，也算点着勾和圆点。
    */
-  own(x: number, y: number, touch?: boolean): Mark | null;
+  own(x: number, y: number, touch?: boolean): string[];
   /** 指的时候按着 ⇧ 没有：外面的选中条要让开。变了才说；在打字的不算。 */
   shift(on: boolean): void;
   key(event: KeyboardEvent): void;
@@ -162,8 +162,8 @@ export function band({ put, thingOf, prose, marks, hit, pick, shield, say, ...ha
     const pin = mark.at.empty ? spot : mark.tone!.includes('multi') && rect && { x: rect.x + rect.width + TICK.x, y: rect.y + TICK.y };
     return pin ? Math.hypot(pin.x - at.x, pin.y - at.y) : Infinity;
   };
-  const find = (at: Point, touch?: boolean): One | null => {
-    const all = [...marks.values()].filter(({ mark: { tone = '' } }) => tone.includes('multi') || (shifted && tone.includes('held')));
+  const find = (at: Point, not: string[], touch?: boolean): One | null => {
+    const all = [...marks.values()].filter(({ mark: { id, tone = '' } }) => !not.includes(id) && (tone.includes('multi') || (shifted && tone.includes('held'))));
     if (all.length === 0) return null;
     const pin = all.reduce((a, b) => (off(at, b) < off(at, a) ? b : a));
     if (off(at, pin) <= TICK.r) return pin;
@@ -183,15 +183,15 @@ export function band({ put, thingOf, prose, marks, hit, pick, shield, say, ...ha
     return touch && (!to || to.empty) && off(at, pin) <= NEAR ? pin : null;
   };
   /** 鼠标停着的是哪一处。 */
-  let under: Mark | null = null;
+  let under: string | undefined;
   return {
-    sign: () => (under && marks.has(under.id) ? signed('M22 21h7', 'default') : signed('M22 21h7M25.5 17.5v7', 'copy')),
+    sign: () => (under && marks.has(under) ? signed('M22 21h7', 'default') : signed('M22 21h7M25.5 17.5v7', 'copy')),
     own(x, y, touch) {
-      let found: Mark | null = null;
+      const found: string[] = [];
       try {
-        found = find({ x, y }, touch)?.mark ?? null;
+        for (let one; (one = find({ x, y }, found, touch)); ) found.push(one.mark.id);
       } catch { /* 认不出就当是没指过的 */ }
-      if (!touch) under = found;
+      if (!touch) under = found[0];
       return found;
     },
     sweep(from, to) {

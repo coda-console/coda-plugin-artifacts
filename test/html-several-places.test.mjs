@@ -50,14 +50,14 @@ test('没在加减时，框里说点到了选着的一处（按着 ⇧）：去�
   const w = await started(t);
   w.area([nth(w, 0), nth(w, 1), nth(w, 2)], 1);
   w.measure();
-  const press = (words) => { const { anchor, id } = w.now().chosen.find((one) => at(w, [one.anchor])[0] === words); assert.ok(anchor); w.tap(nth(w, WORDS.indexOf(words)), { add: true, on: id }); w.measure(); };
+  const press = (words) => { const { anchor, id } = w.now().chosen.find((one) => at(w, [one.anchor])[0] === words); assert.ok(anchor); w.tap(nth(w, WORDS.indexOf(words)), { add: true, on: [id] }); w.measure(); };
   press(WORDS[1]);
   assert.deepEqual([chosen(w), picked(w), near(w)], [[WORDS[0], WORDS[2]], null, WORDS[2]], '贴着条的那一处也去得掉，条换到别处');
   press(WORDS[0]);
   assert.deepEqual([chosen(w), picked(w)], [[], WORDS[2]]);
   const only = w.marks('picks');
   assert.deepEqual(only.map((one) => [one.tone, one.at.n]), [['held near only', nth(w, 2)]], '只选中一处的也交给框里认，从它的字上拖是选字');
-  w.tap(nth(w, 2), { add: true, on: only[0].id });
+  w.tap(nth(w, 2), { add: true, on: [only[0].id] });
   assert.deepEqual([picked(w), w.marks('picks'), w.pointing.get().on], [null, [], true]);
   w.area([nth(w, 0), nth(w, 1)]);
   w.picks.say();
@@ -71,28 +71,39 @@ test('框里的圈撤得晚一拍：点到的那一号已经不在手上了，�
   // 按着 ⇧
   w.area([nth(w, 0), nth(w, 1), nth(w, 2)]);
   const old = id(WORDS[1]);
-  w.tap(nth(w, 1), { add: true, on: old });
+  w.tap(nth(w, 1), { add: true, on: [old] });
   assert.deepEqual(chosen(w), [WORDS[0], WORDS[2]]);
-  w.tap(nth(w, 1), { add: true, on: old });
+  w.tap(nth(w, 1), { add: true, on: [old] });
   assert.deepEqual(chosen(w), [WORDS[0], WORDS[2], WORDS[1]], '马上再点原处：加回来');
-  w.tap(nth(w, 1), { add: true, on: old });
+  w.tap(nth(w, 1), { add: true, on: [old] });
   assert.deepEqual(chosen(w), [WORDS[0], WORDS[2]], '圈还是老的那一号：照旧去得掉');
   // 只选中一处
   w.tap(nth(w, 3));
   const [{ id: only }] = w.marks('picks');
-  w.tap(nth(w, 3), { add: true, on: only });
+  w.tap(nth(w, 3), { add: true, on: [only] });
   assert.equal(picked(w), null);
-  w.tap(nth(w, 3), { add: true, on: only });
+  w.tap(nth(w, 3), { add: true, on: [only] });
   assert.equal(picked(w), WORDS[3]);
   w.tap(nth(w, 4));
-  w.tap(nth(w, 3), { add: true, on: only });
+  w.tap(nth(w, 3), { add: true, on: [only] });
   assert.deepEqual(chosen(w), [WORDS[4], WORDS[3]], '换了一处以后，点在旧的那一圈里不会去掉新的');
   // 多选
   w.remarks.gather();
   const gone = id(WORDS[4]);
-  w.tap(nth(w, 4), { on: gone });
-  w.tap(nth(w, 4), { on: gone });
+  w.tap(nth(w, 4), { on: [gone] });
+  w.tap(nth(w, 4), { on: [gone] });
   assert.deepEqual(chosen(w), [WORDS[3], WORDS[4]]);
+  // 叠着的两圈：里头那一处不在手上了，轮到外面那一处；都不在了才是点了这一处
+  const outer = nth(w, 5) - 1;
+  w.tap(nth(w, 5));
+  w.tap(outer);
+  const both = w.picks.places().slice(-2).map((one) => one.id);
+  assert.equal(chosen(w).length, 4);
+  for (const left of [3, 2, 3]) {
+    w.tap(nth(w, 5), { on: both });
+    assert.equal(chosen(w).length, left);
+  }
+  assert.equal(chosen(w).at(-1), WORDS[5]);
 });
 
 test('框到太多：手上不变，说一声', async (t) => {
@@ -356,7 +367,7 @@ async function walk(t, seed, steps = 60) {
   let texts = new Map();
   let merged = false;
   let drawn = [];
-  const seen = { file: 0, several: 0, sent: 0, sentSeveral: 0, twoDrafts: 0, dropped: 0, reload: 0, gone: 0, lateRing: 0 };
+  const seen = { file: 0, several: 0, sent: 0, sentSeveral: 0, twoDrafts: 0, dropped: 0, reload: 0, gone: 0, lateRing: 0, twoRings: 0 };
   const held = () => { const { drafts, open: one, chosen: loose } = w.now(); return [...loose, ...[...drafts, ...(one ? [one] : [])].flatMap((draft) => draft.places)]; };
   const learn = () => { for (const { id, anchor } of held()) alone.set(id, anchor); };
   const check = (what) => {
@@ -391,13 +402,20 @@ async function walk(t, seed, steps = 60) {
     if (int(3) === 0) drawn = w.marks('picks').map((one) => [one.id, one.at.n]);
     if (what === 'tap' || what === 'shift') {
       const add = what === 'shift';
-      const n = drawn.length > 0 && int(3) ? pick(drawn)[1] : pick(spots());
-      const on = now.adding || add ? drawn.find((one) => one[1] === n)?.[0] : undefined;
-      if (on !== undefined && !w.marks('picks').some((one) => one.id === on)) seen.lateRing += 1;
+      let n = drawn.length > 0 && int(3) ? pick(drawn)[1] : pick(spots());
+      if (int(3) === 0) n += w.elements()[n].tag === 'p' ? -1 : 1; // 字和装着它的卡片挨着，好让两圈叠起来
+      // 从里到外：点中的那样，再是装着它的那张卡片。
+      const card = w.elements()[n].tag === 'p' ? n - 1 : undefined;
+      const on = now.adding || add ? [n, card].flatMap((each) => drawn.filter((one) => one[1] === each).map((one) => one[0])) : [];
+      if (on.length > 0 && !w.marks('picks').some((one) => one.id === on[0])) seen.lateRing += 1;
+      if (on.length > 1) seen.twoRings += 1;
       const inHand = () => JSON.stringify([w.picks.places().map((one) => one.id), w.now().adding ? null : w.pointing.get().picked?.root ?? null, w.said.length]);
       const before = inHand();
       const live = w.pointing.get().on;
-      w.tap(n, { ...(add ? { add } : {}), ...(on === undefined ? {} : { on }) });
+      const ids = () => w.picks.places().map((one) => one.id);
+      const [had, gone] = [ids(), on.find((one) => ids().includes(one))];
+      w.tap(n, { ...(add ? { add } : {}), ...(on.length === 0 ? {} : { on }) });
+      if (live && now.adding && gone) assert.deepEqual(ids(), had.length === 1 && now.open ? had : had.filter((one) => one !== gone), `种子 ${seed} 第 ${n} 样：去掉头一个还在手上的（写着的话留着最后一处）`);
       // 手上变了，或者说了一声为什么不行。
       if (live && (now.adding || add)) assert.notEqual(inHand(), before, `种子 ${seed} 第 ${n} 样：点一下总有反应`);
     }
@@ -466,7 +484,7 @@ async function walk(t, seed, steps = 60) {
 
 test('随机：加、减、框、去掉头一处、走圈、文件被别人改、两份话来回、交出没听到回音、重开', { timeout: 180_000 }, async (t) => {
   const total = {};
-  const [first, rounds] = [Number(process.env.SEED ?? 1), Number(process.env.ROUNDS ?? 200)];
+  const [first, rounds] = [Number(process.env.SEED ?? 1), Number(process.env.ROUNDS ?? 400)];
   for (let seed = first; seed < first + rounds; seed += 1) for (const [key, count] of Object.entries(await walk(t, seed))) total[key] = (total[key] ?? 0) + count;
   for (const [key, count] of Object.entries(total)) assert.ok(count > 10, `${key} 只碰到 ${count} 次`);
   if (process.env.SHOW) console.log(total);

@@ -16,8 +16,8 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 
 | 文件 | 改动 |
 | --- | --- |
-| `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | 点在圈里照样说点到了哪一样（`pointed`），多带一个落在几号圈里（`on`）。批注气泡那种标记照旧说 `mark` |
-| `html-editor/src/{pointing,desk,page}.ts` | `onto`：带着 `on` 的先问那一处还在不在手上，在就去掉，不在就当点了这一处 |
+| `editor-kit/src/frame/inside.ts`、`inside-band.ts`、`inside-talk.ts` | 点在圈里照样说点到了哪一样（`pointed`），多带落在哪几圈里、先去掉的在前（`on`）。批注气泡那种标记照旧说 `mark` |
+| `html-editor/src/{pointing,desk,page}.ts` | `onto`：带着 `on` 的挨个问还在不在手上，去掉头一个在的；都不在就当点了这一处 |
 | `html-editor/src/remarks.ts` | 在不在手上只问 `picks`。只选中一处的圈，编号带着第几次指的，换了一处就认不到新的头上 |
 
 ## 2026-12-30：文档选着还没加上的字，和卡片贴着哪一处

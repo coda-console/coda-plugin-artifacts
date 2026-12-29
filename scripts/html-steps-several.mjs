@@ -354,6 +354,21 @@ export function steps(h) {
         await heard();
         await h.press(x, y);
         await count(3, '圈跟上以后照旧');
+        // 标题和它的卡片都指着：里头那一圈还没撤，再点也轮到外面那一圈。
+        for (const [at, n, what] of [[PAD(1), 2, '先去掉这张卡片'], [H3(1), 3, '指它的标题'], [PAD(1), 4, '再加整张卡片']]) {
+          await heard();
+          await h.touch(...at);
+          await count(n, what);
+        }
+        await heard();
+        const inner = await late();
+        const title = await h.touch(...H3(1));
+        await count(3, '先去掉标题');
+        await h.press(title.x, title.y);
+        await count(2, '标题那一圈还没撤，马上再点：轮到卡片');
+        await h.press(title.x, title.y);
+        await count(3, '两圈都还没撤，再点：都不在手上了，加上标题');
+        await inner();
         await click('.ca-chrome [data-id="pick-cancel"]');
         if (!MAC) return;
         await sweep(0, 2);

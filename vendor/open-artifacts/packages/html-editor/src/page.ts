@@ -218,7 +218,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     if (message.kind === 'ring') return rings.shift()?.(message.at && { at: message.at, up: message.up, more: message.more, shown });
     if (message.kind === 'revealed') return reveals.get(message.id)?.(message.ok);
     // 圈的编号说给外面时带着哪一路的名字，这里去掉。
-    tell('heard', { message: message.kind === 'pointed' && message.on ? { ...message, on: split(message.on)[1] } : message, shown });
+    tell('heard', { message: message.kind === 'pointed' && message.on ? { ...message, on: message.on.map((id) => split(id)[1]) } : message, shown });
   }
 
   view = capability.attach(place, {

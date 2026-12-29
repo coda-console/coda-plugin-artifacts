@@ -99,7 +99,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
         const near = message.at[message.near];
         state.set({ area: { anchors, last: (near && of(near)) ?? anchors.at(-1) ?? '', how: message.add ? 'add' : 'new' } });
       } else if (message.kind === 'pointed') {
-        if (message.on !== undefined && held(message.on)) return;
+        if (message.on?.some((id) => held(id))) return; // 几圈叠着，去掉头一个还在手上的
         const anchor = message.add && !more ? settle(tools.anchor(shown.text, message.at), shown.text) : null;
         if (anchor) state.set({ area: { anchors: [anchor], last: anchor, how: 'toggle' } });
         else pick(shown.text, message.at);

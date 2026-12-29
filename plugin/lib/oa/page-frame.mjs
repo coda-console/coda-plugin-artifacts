@@ -55,7 +55,7 @@ function readInside(data) {
       case "seen":
         return listOf(it.at, isNumber) && maybe(it.first, (first) => isNumber(about$1(first).n) && isNumber(about$1(first).y));
       case "pointed":
-        return isDescribed(it.at) && maybe(it.add, (add) => typeof add === "boolean") && maybe(it.on, isText$1);
+        return isDescribed(it.at) && maybe(it.add, (add) => typeof add === "boolean") && maybe(it.on, (on) => listOf(on, isText$1));
       case "area":
         return listOf(it.at, isDescribed) && isNumber(it.near) && maybe(it.add, (add) => typeof add === "boolean");
       case "ring":
