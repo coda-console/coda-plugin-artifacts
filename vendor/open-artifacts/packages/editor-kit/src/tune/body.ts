@@ -155,5 +155,7 @@ export function wishOf(threads: readonly CommentThread[], shelf: PanelShelf | nu
   const last = delivery[asked.id];
   // 别的页面、换走以前的这一页正在交。
   if (last?.handing) return { thread: asked.id, state: 'sending' };
-  return { thread: asked.id, state: status === 'replied' ? 'replied' : status ? 'sent' : 'unsent', ...(!status && last?.ok === false ? { why: last.text } : {}), ...(asked.agent?.how === 'start' ? { started: true } : {}) };
+  // 最近一次没交成的，账上是已交出也照它说、能再发：前一次交到了，后来又交、改交的那次没有。
+  if (status !== 'replied' && last?.ok === false) return { thread: asked.id, state: 'unsent', why: last.text };
+  return { thread: asked.id, state: status === 'replied' ? 'replied' : status ? 'sent' : 'unsent', ...(asked.agent?.how === 'start' ? { started: true } : {}) };
 }
