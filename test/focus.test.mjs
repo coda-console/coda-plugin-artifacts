@@ -654,24 +654,34 @@ test('网页：看着哪说成源码的行和哪一节，选着的和批注列�
 
 // ---- 开着、没在眼前的 ----
 
-/** 一页：眼前是 `front`，名单里还有 `beside`。`turn(file)`：换到名单里另一份；`dots()`：该亮点的几份。 */
+/** 一页：眼前是 `front`，名单里还有 `beside`。`turn(file)`：换到名单里另一份；`fetch()`：取到了指着的那一处，露着就画出来、随这一次报说一声；`dots()`：该亮点的几份。 */
 function paged(real, key, session, list, front) {
   let n = 0;
   let turns = 0;
   let leave = null;
+  let visible = true;
+  let got = null; // 取到了的那一处
+  const saw = () => (got !== null && visible ? { saw: got } : {});
   const one = {
     front: null, list: [...list],
     left: [], // 走的那几次：{ list, until }
     say(more = {}) {
-      real.focus.report(one.front, { view: `${key}${turns}`, n: (n += 1), session, visible: true, beside: one.list.filter((id) => id !== one.front), ...more });
+      visible = more.visible ?? true;
+      real.focus.report(one.front, { view: `${key}${turns}`, n: (n += 1), session, visible, beside: one.list.filter((id) => id !== one.front), ...saw(), ...more });
+    },
+    fetch() {
+      got = real.focus.current(one.front, session, `${key}${turns}`).point?.id ?? null;
+      one.say({ visible });
+      return got;
     },
     turn(file, more) {
       if (turns > 0) one.left.push({ list: [...one.list], until: real.now() + 3000 });
       if (one.front !== null) {
-        real.focus.report(one.front, { view: `${key}${turns}`, n: (n += 1), gone: true, beside: one.list });
+        real.focus.report(one.front, { view: `${key}${turns}`, n: (n += 1), gone: true, beside: one.list, ...saw() });
         leave();
       } else if (turns > 0) real.focus.home({ view: `${key}-h`, session, files: one.list, gone: true });
       turns += 1;
+      got = null;
       one.front = file;
       if (file === null) return one.dots();
       if (!one.list.includes(file)) one.list.push(file);
@@ -699,7 +709,7 @@ test('指着开着、没在眼前的：存着，名单里有它的画面亮点�
   real.step(600_000); // 一直没点过去：页面开着就留着
   assert.deepEqual(a.dots(), ['g', 'h']);
   assert.deepEqual(a.turn('g'), ['h']);
-  assert.ok(real.focus.current('g').point, '到了还亮着');
+  assert.ok(a.fetch(), '到了还亮着');
   assert.deepEqual(a.turn('f'), ['h'], '看过了，不再亮');
   real.step(5000);
   assert.equal(real.focus.current('g').point, null, '看过的照现在的规矩收');
@@ -709,16 +719,17 @@ test('指着开着、没在眼前的：存着，名单里有它的画面亮点�
 });
 
 for (const order of ['先指后换走', '先换走后指']) {
-  for (const visible of [true, false]) {
-    test(`${order}，那一刻页面${visible ? '露着' : '没露着'}：没看到过的才亮点`, () => {
+  for (const [visible, got] of [[true, true], [true, false], [false, true]]) {
+    test(`${order}，那一刻页面${visible ? '露着' : '没露着'}，那一处${got ? '取到了' : '还没取到'}：没看到过的才亮点`, () => {
       const real = clocked();
       const a = paged(real, 'a', 's1', ['f', 'g'], 'f');
       a.turn('g', { visible });
       const point = () => real.focus.point('g', { session: 's1', say: null, spots: lone('x') });
       if (order === '先指后换走') assert.equal(point().length, 1);
+      if (got) a.fetch();
       a.turn('f');
       if (order === '先换走后指') assert.equal(point().length, 0);
-      const seen = order === '先指后换走' && visible;
+      const seen = order === '先指后换走' && visible && got;
       assert.deepEqual(a.dots(), seen ? [] : ['g']);
       real.step(5000);
       assert.equal(real.focus.current('g').point === null, seen);
@@ -744,7 +755,7 @@ test('页面都走了、从名单里去掉了，过一会儿收；人收掉、�
   point();
   assert.deepEqual(heard(() => {
     const leave = real.focus.connect('g', 'c1');
-    real.focus.report('g', { view: 'c1', n: 1, session: 's3', visible: true });
+    real.focus.report('g', { view: 'c1', n: 1, session: 's3', visible: true, saw: real.focus.current('g', 's3', 'c1').point.id });
     real.focus.report('g', { view: 'c1', n: 2, gone: true });
     leave();
   }).filter((id) => id !== 'g'), ['f', 'h'], '别的页看到了，也来取一次把点灭了');
@@ -795,27 +806,35 @@ test('停在首页的隔几秒来问一次，也算开着；不来问了、说�
 
 test('先后随机：两个会话几页各自换、回首页、藏起来、断开、去掉，助手到处指：亮点和笨办法一样', () => {
   let dots = 0;
+  const met = { seen: 0, unseen: 0 }; // 看过的几处；露着、没取到就换走的几次
   for (let seed = 1; seed <= 300; seed += 1) {
     const { pick, next } = random(seed);
     const real = clocked();
     const FILES = ['f', 'g', 'h', 'k'];
-    const pages = [['a', 's1'], ['b', 's1'], ['c', 's2']].map(([key, session]) => ({ session, visible: true, page: paged(real, key, session, [pick(FILES), pick(FILES)].filter((one, n, all) => all.indexOf(one) === n), null) }));
+    const pages = [['a', 's1'], ['b', 's1'], ['c', 's2']].map(([key, session]) => ({ session, visible: true, got: null, page: paged(real, key, session, [pick(FILES), pick(FILES)].filter((one, n, all) => all.indexOf(one) === n), null) }));
     for (const { page } of pages) page.turn(page.list[0]);
     const points = new Map(); // 文件 → { only, seen, empty }
-    /** 笨办法：在眼前露着的就是看过；名单里有它（没看过时）或眼前是它的画面都没有，满五秒收。 */
+    /** 笨办法：在眼前露着、那一处也取到了才是看过；名单里有它（没看过时）或眼前是它的画面都没有，满五秒收。 */
     const held = (id, point) => pages.some(({ session, page }) => (!point.only || session === point.only) && (page.front === id || (!point.seen && page.list.includes(id))));
     const settle = () => {
       for (const [id, point] of points) {
-        if (pages.some((one) => one.page.front === id && one.visible && (!point.only || one.session === point.only))) point.seen = true;
+        if (!point.seen && pages.some((one) => one.page.front === id && one.visible && one.got === point.id)) { point.seen = true; met.seen += 1; }
         if (held(id, point)) point.empty = 0;
       }
     };
     for (let i = 0; i < 40; i += 1) {
       const one = pick(pages);
       const file = pick(FILES);
-      const kind = pick(['turn', 'turn', 'turn', 'home', 'hide', 'point', 'point', 'point', 'off', 'wait']);
-      if (kind === 'turn' && one.page.front !== file) one.page.turn(file, { visible: one.visible });
-      else if (kind === 'home' && one.page.front !== null) one.page.turn(null);
+      const kind = pick(['turn', 'turn', 'turn', 'home', 'hide', 'point', 'point', 'point', 'fetch', 'fetch', 'fetch', 'off', 'wait']);
+      const waiting = points.get(one.page.front);
+      if (['turn', 'home'].includes(kind) && one.visible && waiting && !waiting.seen && kind + one.page.front !== `turn${file}`) met.unseen += 1;
+      if (kind === 'turn' && one.page.front !== file) {
+        one.page.turn(file, { visible: one.visible });
+        one.got = null;
+      } else if (kind === 'home' && one.page.front !== null) {
+        one.page.turn(null);
+        one.got = null;
+      } else if (kind === 'fetch' && one.page.front !== null) one.got = one.page.fetch();
       else if (kind === 'hide' && one.page.front !== null) {
         one.visible = !one.visible;
         one.page.say({ visible: one.visible });
@@ -826,7 +845,7 @@ test('先后随机：两个会话几页各自换、回首页、藏起来、断�
       } else if (kind === 'point') {
         const only = next() < 0.3 ? 's1' : undefined;
         real.focus.point(file, { session: 's1', only, say: String(i), spots: lone('x') });
-        if (pages.some(({ session, page }) => (!only || session === only) && (page.list.includes(file) || page.left.some((was) => real.now() < was.until && was.list.includes(file))))) points.set(file, { only, seen: false, empty: 0 });
+        if (pages.some(({ session, page }) => (!only || session === only) && (page.list.includes(file) || page.left.some((was) => real.now() < was.until && was.list.includes(file))))) points.set(file, { id: real.focus.current(file, 's1').point.id, only, seen: false, empty: 0 });
       } else if (kind === 'wait') {
         for (let s = 0; s < pick([1, 3, 7]); s += 1) {
           real.step(1000);
@@ -849,6 +868,7 @@ test('先后随机：两个会话几页各自换、回首页、藏起来、断�
     real.step(60_000);
   }
   assert.ok(dots > 3000, `亮过 ${dots} 次`);
+  assert.ok(met.seen > 300 && met.unseen > 300, JSON.stringify(met));
 });
 
 test('给助手的回答：开着、没在眼前的说亮了个点；都没开着的说人现在开着哪几份', async (t) => {
@@ -908,7 +928,7 @@ test('刚换走、新画面还没报名单的那一会儿来指：认它开着�
 test('看过、换走以后，又原样指了同一处：说亮了就真的亮；还在眼前的不重来一遍', () => {
   const spots = [{ anchor: 'x', label: '第一段', location: {} }];
   const focus = createFocus({ buffer: { publish() {}, onCommit: () => () => {} }, now: () => 1e6, timers: { setTimeout: () => ({}), clearTimeout() {} } });
-  const show = (id, view, beside) => focus.report(id, { view, n: 1, session: 's', visible: true, idle: 0, beside });
+  const show = (id, view, beside, more) => focus.report(id, { view, n: 1, session: 's', visible: true, idle: 0, beside, ...more });
   const point = () => focus.point('A', { session: 's', say: '看这里', spots });
   const leave = focus.connect('A', 'va');
   show('A', 'va', ['B']);
@@ -916,7 +936,8 @@ test('看过、换走以后，又原样指了同一处：说亮了就真的亮�
   const id = focus.current('A', 's', 'va').point.id;
   assert.equal(point().length, 1);
   assert.equal(focus.current('A', 's', 'va').point.id, id, '还是那一处');
-  focus.report('A', { view: 'va', n: 2, gone: true, beside: ['A', 'B'] });
+  focus.report('A', { view: 'va', n: 2, session: 's', visible: true, beside: ['B'], saw: id });
+  focus.report('A', { view: 'va', n: 3, gone: true, beside: ['A', 'B'] });
   leave();
   focus.connect('B', 'vb');
   show('B', 'vb', ['A']);

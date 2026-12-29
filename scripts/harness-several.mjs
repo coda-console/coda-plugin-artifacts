@@ -600,6 +600,41 @@ const asking = (p) => until('正问着自己是谁', () => [...p.streams.values(
 /** 这一页请模块打开过几次文件。 */
 const tried = (rig, p) => rig.net.log.filter((one) => one.page === p.n && one.route === 'open').length;
 
+for (const kind of Object.keys(KINDS)) {
+  const one = KINDS[kind];
+  const other = kind === '文档' ? KINDS.白板.file : KINDS.文档.file;
+  step(`小点：助手指着眼前的${kind}，那一处还没取到人就换走了：名单里亮着，换回来看得到；画出来了再换走，不亮`, async (rig, phone) => {
+    await files(rig);
+    const a = await rig.open(one.file, { phone });
+    await at(a, one.file);
+    a.go(other);
+    await at(a, other);
+    await turn(a, one.file);
+    await sleep(800);
+    let id = null;
+    const { hold, open } = held({ test: (route, search) => {
+      const asked = search && /^files\/([^/]+)\/focus$/.exec(route)?.[1];
+      return Boolean(asked) && asked === (id ??= asked);
+    } });
+    a.hold = hold;
+    assert.equal((await rig.artifact('point', { file: one.file, at: SPOT[kind], say: '看这里' })).shown, true);
+    await until('去取了', () => id !== null);
+    await turn(a, other);
+    await until('名字旁亮点', () => nameDot(a));
+    await sleep(600);
+    assert.deepEqual(await listed(a), [`${one.file} ●`, `${other} ←`]);
+    a.hold = null;
+    open();
+    await turn(a, one.file);
+    await until('亮着、看得见', () => lit(a), 15_000);
+    await until('点灭了', async () => !await nameDot(a));
+    await turn(a, other);
+    await sleep(600);
+    assert.ok(!await nameDot(a), '看过的不再亮');
+    assert.deepEqual(await a.errors(), []);
+  });
+}
+
 step('问自己：一直没有回答，带着文件的到点就开它，只开一次；放行以后名单并进来，眼前不动', async (rig, phone) => {
   await files(rig);
   const a = await rig.open('甲.md', { phone });
