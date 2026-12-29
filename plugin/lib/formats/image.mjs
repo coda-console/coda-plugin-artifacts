@@ -19,10 +19,10 @@ const LAYER = 'layers/';
 const EXTENSIONS = Object.freeze(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif']);
 const KEEP = 1000; // 记着多少张原图的位数
 /**
- * 白板卡面：照写回估出来这么多 MB 以内的走轻的那条队，再大的走重的那条、排在最后。
- * 卡面只解开、缩小，比写回省得多：量到最费的 4800 万像素 JPG 也只占 925 MB，轻的上限是 1000。
+ * 白板卡面：照写回估出来这么多 MB 以内的走轻的那条队（上限 1000 MB），再大的走重的那条、排在最后。
+ * 分在 JPG 约 4000 万、PNG 约 3600 万（16 位的 2800 万）、WebP 约 2700 万像素。
  */
-const LIGHT_CARD = 1300;
+const LIGHT_CARD = 1170;
 
 /** 卡上出事只写文件名和一句话：再试也一样的说成画不出来，还能再试的照原样抛。 */
 function unpaintable(error) {
