@@ -81,6 +81,10 @@ test('哪些能改、哪些只能看、哪些打不开', async () => {
   assert.deepEqual(say(sized(8000, 6300, 8, 2)), BIG);
   assert.equal(say(sized(8000, 6250, 16, 6)), undefined);
   assert.throws(() => say(sized(20000, 8000, 8, 2)), bad('这张图太大，打不开'));
+  // 16 位带透明的线低一些：1.35 亿像素。别的都照 1.5 亿
+  assert.deepEqual(say(sized(13500, 10000, 16, 6)), BIG);
+  assert.throws(() => say(sized(13501, 10000, 16, 6)), bad('这张图太大，打不开'));
+  for (const [bits, type] of [[8, 6], [16, 2], [16, 4]]) assert.deepEqual(say(sized(15000, 10000, bits, type)), BIG, `${bits} 位、第 ${type} 种`);
 });
 
 test('写回要多少内存：层只在合成时占着，看两步里高的那个；能改的最大那一档，哪种不放层都存得回去、放四张整的也行', () => {
