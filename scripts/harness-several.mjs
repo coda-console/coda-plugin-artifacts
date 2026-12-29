@@ -999,6 +999,7 @@ step('小点：图片换过来了，像素还没到就又走了，不算看过�
   await layer(a);
   await a.click(`${LAYER} [data-id="opened"][data-path="${DOC}"]:not([aria-current])`);
   await at(a, DOC);
+  await until('名字旁还亮着', () => nameDot(a));
   await sleep(800);
   assert.ok(await nameDot(a), '没画出来就走了，点还在');
   a.hold = null;
