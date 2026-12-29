@@ -148,7 +148,8 @@ test('多选里：点一下加上、再点去掉，从哪儿拖都是框、只�
   assert.ok(w.ids().includes('lock'), '锁着的点得上，能对它说');
   w.tap([100, 520]);
   w.tap(INSIDE);
-  assert.equal(w.ids().includes('f'), false, '区域里空着的地方也是空白');
+  w.tap([300, 428]);
+  assert.equal(w.ids().includes('f'), false, '区域里空着的地方也是空白，挨着边框也一样');
   w.tap(TITLE);
   assert.deepEqual([w.ids().includes('line'), w.ids().includes('f')], [true, true], '线加得上；区域点标题');
   assert.deepEqual(w.toasts(), []);

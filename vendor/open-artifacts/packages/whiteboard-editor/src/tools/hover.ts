@@ -25,7 +25,7 @@ import { useSelection } from '../state/selection.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import { useInteraction } from '../selection/store.ts';
 import { manyIds, pickingMany, useMany } from './many.ts';
-import { containerAtPoint, hitContext, pressTargetAt } from './hit.ts';
+import { containerAtPoint, hitContext, pickTargetAt, pressTargetAt } from './hit.ts';
 import { HOVER_KEEP_SLOP_PX, SIDE_DOT_OFFSET_PX } from './place.ts';
 
 /** True when `x, y` is within `band` of the box's edge (inside or out). */
@@ -64,7 +64,7 @@ export function installHover(surface: HTMLElement): () => void {
     const camera = useCamera.getState().camera;
     const board = screenToBoard(camera, at);
     const context = hitContext();
-    const target = pressTargetAt(context, board, at.type, false);
+    const target = picking ? pickTargetAt(context, board, at.type) : pressTargetAt(context, board, at.type, false);
     const hit = target?.id ?? null;
     if (picking) {
       selection.setHover(hit);

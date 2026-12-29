@@ -240,17 +240,28 @@ export async function lookChecks(h) {
       await until('点中 k2', async () => (await marks('picked')) === 'k2');
       await shot(`看旧版本-${kind}`);
 
-      // 按删除、撤销、双击、拖：文件一个字不变，拖是挪画面。
+      // 按删除、撤销、双击、拖：文件一个字不变。iPhone 上手指拖是挪画面；Mac 上左键拖是框选（harness-picks.mjs 的 picks-old 走细的），按住右键拖才挪。
       const before = await head();
       await h.key('Delete', 'Delete', 46);
       await h.key('z', 'KeyZ', 90, process.platform === 'darwin' ? 4 : 2, ['undo']);
       const middle = await h.center('#root [data-wb-id="k3"]');
       await h.mouseClick(middle);
       await h.mouseClick(middle);
-      await h.mouseDrag(middle, 0, 40, 4);
+      const pan = async (from, dy) => {
+        if (!h.IOS) return h.mouseDrag(from, 0, dy, 4, 'right');
+        const finger = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: from.x, y }] }, h.viewInput());
+        await finger('touchStart', from.y);
+        for (let n = 1; n <= 4; n += 1) await finger('touchMove', from.y + (dy * n) / 4);
+        await finger('touchEnd');
+      };
+      if (!h.IOS) {
+        await h.mouseDrag(middle, 0, 40, 4);
+        same('左键拖了一下，画面', await settled(), at);
+      }
+      await pan(middle, 40);
       const moved = await settled();
       if (moved === at) throw new Error('拖了一下，画面没有平移');
-      await h.mouseDrag({ x: middle.x, y: middle.y + 40 }, 0, -40, 4);
+      await pan({ x: middle.x, y: middle.y + 40 }, -40);
       same('拖回来', await settled(), at);
       await sleep(500);
       same('看着旧版本时按了删除、撤销，拖了 k3，文件的版本', await head(), before);

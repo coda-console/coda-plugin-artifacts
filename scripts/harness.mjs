@@ -81,6 +81,7 @@ import { LOOK_CHECKS, READY, lookChecks } from './harness-look.mjs';
 import { TOOLS_CHECKS, toolsChecks } from './harness-tools.mjs';
 import { FIXES_CHECKS, fixesChecks } from './harness-fixes.mjs';
 import { PROPOSAL_CHECKS, proposalChecks } from './harness-proposals.mjs';
+import { PICKS_CHECKS, picksChecks } from './harness-picks.mjs';
 import { WORDS_CHECKS, wordsChecks } from './harness-words.mjs';
 import { FOCUS_CHECKS, focusBoardChecks } from './harness-focus.mjs';
 import { mockStart } from './start-rig.mjs';
@@ -143,6 +144,8 @@ const E2E = ['entry-empty', 'board-chrome', 'entry-retry', 'entry-create', 'edit
   // 白板里的网页卡片（harness-embed.mjs）
   ...EMBED_CHECKS,
   ...FIXES_CHECKS,
+  // 选几样、一起说一句（harness-picks.mjs）
+  ...PICKS_CHECKS,
   // 对几个字、对一格说一句（harness-words.mjs）
   ...WORDS_CHECKS,
   // 焦点（harness-focus.mjs）
@@ -1057,8 +1060,8 @@ try {
     }
   };
   /** 用真实的鼠标事件按住 `from` 拖过 (dx, dy)。路上别经过接鼠标的跨进程框（选中了的网页卡片）：这里的鼠标不认指针捕获，会被框接走。 */
-  const mouseDrag = async (from, dx, dy, steps = 8) => {
-    const mouse = (type, x, y) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 }, viewInput());
+  const mouseDrag = async (from, dx, dy, steps = 8, button = 'left') => {
+    const mouse = (type, x, y) => cdp.send('Input.dispatchMouseEvent', { type, x, y, button, buttons: type === 'mouseReleased' ? 0 : button === 'right' ? 2 : 1, clickCount: 1 }, viewInput());
     await mouse('mouseMoved', from.x, from.y);
     await mouse('mousePressed', from.x, from.y);
     for (let n = 1; n <= steps; n++) await mouse('mouseMoved', from.x + (dx * n) / steps, from.y + (dy * n) / steps);
@@ -2108,6 +2111,7 @@ try {
   if (!ONLY || ONLY.some((one) => one.startsWith('tools'))) await toolsChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('embed'))) await embedChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('fix'))) await fixesChecks(harness());
+  if (!ONLY || ONLY.some((one) => one.startsWith('picks'))) await picksChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('words'))) await wordsChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('focus'))) await focusBoardChecks(harness());
   if (!ONLY || ONLY.some((one) => one.startsWith('start-'))) await startBoardChecks(harness());
