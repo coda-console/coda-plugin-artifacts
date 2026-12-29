@@ -226,7 +226,7 @@ test('点到旁边别的文件：按开着的网页所在的文件夹拼好交�
   w.page.reveal = async (at) => (revealed.push(at.n), at.n !== 99);
   let here;
   const links = { path: 'site/a.html', arrival: () => undefined, open: async (target) => { opened.push(target); if (target.path?.endsWith('坏.html')) throw new Error('文件不在'); return here === undefined ? {} : { here }; } };
-  const stop = connectLinks({ page: w.page, caps: { links }, notify: (message) => told.push(message) });
+  const stop = connectLinks({ page: w.page, old: {}, caps: { links }, notify: (message) => told.push(message) });
   w.write('<h1 id="甲">题</h1><p id="p">字</p>');
   w.link('b.html#x');
   w.link('../doc/c.md');
@@ -256,12 +256,50 @@ test('换过来时带着 `#…`：跑起来的第一下滚过去，以后重来�
   w.page.shown = () => (running ? shown() : null);
   const revealed = [];
   w.page.reveal = async (at) => (revealed.push(at.n), true);
-  connectLinks({ page: w.page, caps: { links: { path: 'a.html', arrival: () => 'x', open: async () => ({}) } }, notify() {} });
+  connectLinks({ page: w.page, old: {}, caps: { links: { path: 'a.html', arrival: () => 'x', open: async () => ({}) } }, notify() {} });
   assert.deepEqual(revealed, []);
   running = true;
   w.showing();
   w.showing();
   assert.deepEqual(revealed, [0]);
+});
+
+test('开着时又被点到某一处：当场滚过去；正重来的等它好了再滚，后点的顶掉先点的；看着旧版本的先回到现在；没有那一处说一声', async () => {
+  const w = world();
+  w.write('<h1 id="甲">题</h1><p id="乙">字</p>');
+  const [revealed, told] = [[], []];
+  w.page.reveal = async (at) => (revealed.push(at.n), true);
+  let arrive, off = 0, running = true, past = false, nowed = 0;
+  const { shown } = w.page;
+  w.page.shown = () => (running ? shown() : null);
+  w.page.old = () => past;
+  const links = { path: 'a.html', arrival: () => undefined, open: async () => ({}), onArrival: (run) => { arrive = run; return () => { off += 1; }; } };
+  const stop = connectLinks({ page: w.page, old: { now: () => { nowed += 1; } }, caps: { links }, notify: (one) => told.push(one.title) });
+  arrive('甲');
+  await tick();
+  w.showing();
+  await tick();
+  assert.deepEqual(revealed.splice(0), [0], '滚一次，以后重来不再滚');
+  running = false;
+  arrive('甲');
+  arrive('乙');
+  assert.deepEqual(revealed, []);
+  running = true;
+  w.showing();
+  await tick();
+  assert.deepEqual(revealed.splice(0), [1]);
+  past = true;
+  arrive('甲');
+  assert.deepEqual([nowed, revealed.length], [1, 0]);
+  past = false;
+  w.showing();
+  await tick();
+  assert.deepEqual(revealed.splice(0), [0]);
+  arrive('没有');
+  await tick();
+  assert.deepEqual([told, revealed], [['没找到那一处'], []]);
+  stop();
+  assert.equal(off, 1);
 });
 
 test('在网页自己的滚动框里滚出去的：框落在画面里也算看不见，贴着的条、气泡、批注的标记都不拿它的位置', async () => {

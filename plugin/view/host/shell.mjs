@@ -78,7 +78,7 @@ function renderChecks(list, checks) {
  * - report(event)：收 db.mjs 的事件，更新保存状态、提示条、送达状态和「连不上…了」的提示。
  * 编辑器的 openartifacts:sync 事件自己监听（没写完的文档数、搁置的改动交给 saveState）。
  */
-export function mountShell({ trace, opened, screen, turn, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
+export function mountShell({ trace, opened, screen, shown, turn, session, signal, generation, go = () => {}, discard = () => () => {}, trail = null, nativeBack = false }) {
   const shell = document.getElementById('ca-shell');
   const panel = document.getElementById('ca-diagnostics');
   const state = panel.querySelector('.ca-diag-state');
@@ -188,11 +188,12 @@ export function mountShell({ trace, opened, screen, turn, session, signal, gener
     const waiting = carry?.row();
     const kept = forget?.row();
     const rows = filename ? opened.rows(session, fileId) : [];
-    const news = rows.some((one) => one.dot);
-    const key = JSON.stringify([rows, next, problem?.text ?? null, Boolean(problem?.retry), recent, handy, from?.name ?? null, waiting ?? null, kept ?? null]);
+    const pointed = filename ? opened.pointed(session) : [];
+    const news = pointed.length > 0 || rows.some((one) => one.dot);
+    const key = JSON.stringify([rows, pointed, next, problem?.text ?? null, Boolean(problem?.retry), recent, handy, from?.name ?? null, waiting ?? null, kept ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), ...(rows.length > 1 ? { opened: rows, off } : {}), ...(news ? { news } : {}), recent, handy, open, browse, search };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), ...(rows.length > 1 ? { opened: rows, off } : {}), ...(pointed.length > 0 ? { pointed } : {}), ...(news ? { news } : {}), recent, handy, open, browse, search };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
@@ -383,11 +384,11 @@ export function mountShell({ trace, opened, screen, turn, session, signal, gener
       if (kept) showNotice(`会话列表没刷新：${reason}。先用之前列出的会话。`);
     },
   });
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return;
+  shown.onChange((on) => {
+    if (!on) return;
     recipients.capability.refresh();
     loadRecent();
-  }, { signal });
+  }, signal);
 
   // 启动慢了、出错了自动留证据（同一次启动一个文件）；没有 Coda 桥就存不了。不打开面板。
   const evidence = autoEvidence({

@@ -1,12 +1,12 @@
-// 会管标签的假宿主：照新客户端的规矩，一份文件一个标签。页面和模块是多页台子的（several-rig.mjs），这里只管开、换、藏、卸、关。
-// 照的规矩：
+// 会管标签的台子：一份文件一个标签。页面和模块是多页台子的（several-rig.mjs），这里只管开、换、藏、卸、关。这个台子这么做：
 // - 标签照参数里 `file.path` 那个绝对路径找（只去掉多余的 `/` 和 `.`，不解符号链接）。没有就新开；有就切过去，给它新参数、编号加一，不重新载入。
 // - 没带文件的是空标签，一个会话一个。它正选着、又是空着手开的，新开的文件就占它的位置，它那一页卸掉。
 // - 存底的格子：文件页按会话和文件，和行号无关；空标签按打开参数，同一台设备上各会话共用一格。
-// - 藏着的页，Mac 上各会话合起来留 `keep` 页，iPhone 每个会话留 `keep` 页，多了先卸最久没看的；内存紧时全卸。标签都还在，切回来重新载入。
-// - 卸之前先说看不见了，等它把要存的交出来（最多一秒）。`crash` 是网页进程自己没了，没有这一声。
-// - App 重启：格子都空。Mac 的标签和它们的参数、编号留着；iPhone 的标签不留，编号从头数。
-// - `old`：旧客户端。一个会话只有一个标签，开哪一份都是给它换参数；格子照这一页载入时的参数分。
+// - 切走、切回：`phone` 的什么都不说，页面自己看不出来；不是的，只有网页自己的 visibilityState 变。`tells`：另外各说一声。
+// - 藏着的页留 `keep` 页（`phone` 的每个会话各留这么多，不是的各会话合起来），多了先卸最久没看的；`pressure` 全卸。标签都还在，切回来重新载入。
+// - 卸之前说一声看不见了，等它把要存的交出来（最多一秒）；从来不说「看得见了」。`crash` 是页面自己没了，没有这一声。
+// - `restart`：格子都空。`phone` 的标签不留，编号从头数；不是的，标签和它们的参数、编号留着。
+// - `old`：一个会话只有一个标签，开哪一份都是给它换参数；格子照这一页载入时的参数分。
 import { isAbsolute } from 'node:path';
 
 const until = async (probe, ms) => {
@@ -16,8 +16,8 @@ const until = async (probe, ms) => {
 const isEmpty = (args) => args === null || Object.keys(args).length === 0;
 export const pageFile = (args) => (typeof args?.file?.path === 'string' && isAbsolute(args.file.path) ? `/${args.file.path.split('/').filter((part) => part && part !== '.').join('/')}` : null);
 
-/** `rig`：several-rig.mjs 的；`refuse`：给一句话，页面叫 open 就照它拒绝；`answer`：'first' 是先答 open 再给新参数，不给是反过来。 */
-export function createSide(rig, { phone = false, old = false, keep = phone ? 3 : 10, device = phone ? 'phone' : 'mac', session = rig.SESSION } = {}) {
+/** `rig`：several-rig.mjs 的；`tells`：切走、切回各说一声，见开头；`refuse`：给一句话，页面叫 open 就照它拒绝；`answer`：'first' 是先答 open 再给新参数，不给是反过来。 */
+export function createSide(rig, { phone = false, old = false, tells = false, keep = phone ? 3 : 10, device = phone ? 'phone' : 'mac', session = rig.SESSION } = {}) {
   let tabs = []; // { session, file, args, opening, page, key, used }，照标签的先后
   let chosen = new Map(); // 会话 → 选着的那个标签
   let here = session;
@@ -27,18 +27,18 @@ export function createSide(rig, { phone = false, old = false, keep = phone ? 3 :
   const slotOf = (tab) => (tab.file && !old ? `${device}|${tab.session}|${tab.file}` : `${device}|${JSON.stringify(tab.args)}`);
   const inOrder = (run) => (line = line.then(run, run));
 
-  /** 这一页看不见了：说一声，等它手上的交完。 */
-  async function hide(tab) {
-    if (!tab.page || tab.hidden) return;
-    tab.hidden = true;
-    await tab.page.shown(false, !phone);
+  /** 切走、切回，见开头。 */
+  async function turn(tab, yes) {
+    tab.hidden = !yes;
+    if (!phone) await tab.page.seen(yes);
+    if (tells) await tab.page.visible(yes);
   }
   async function drop(tab, why) {
     const { page } = tab;
     if (!page) return;
-    // 早就藏着的也再说一遍，和客户端一样：几页共用一格时，最后卸的那一页最后存。
+    // 几页共用一格时，最后卸的那一页最后存。
     tab.hidden = true;
-    await page.shown(false, !phone);
+    await page.visible(false);
     // 存底是它听到看不见以后自己交的：两眼之间没有新的调用就是交完了。
     let calls = -1;
     await until(() => { const same = page.calls.length === calls; calls = page.calls.length; return same; }, 1000);
@@ -55,11 +55,10 @@ export function createSide(rig, { phone = false, old = false, keep = phone ? 3 :
   async function show(tab) {
     chosen.set(tab.session, tab);
     if (tab.session !== here) return;
-    for (const other of tabs) if (other !== tab) await hide(other);
+    for (const other of tabs) if (other !== tab && other.page && !other.hidden) await turn(other, false);
     tab.used = (uses += 1);
     if (tab.page) {
-      if (tab.hidden) await tab.page.shown(true, !phone);
-      tab.hidden = false;
+      if (tab.hidden) await turn(tab, true);
     } else {
       tab.hidden = false;
       tab.page = await rig.open(null, { args: tab.args, phone, device, session: tab.session, opening: tab.opening, key: slotOf(tab), wait: false, frames: 'yes', opens: (target) => fromPage(tab, target) });
@@ -104,8 +103,8 @@ export function createSide(rig, { phone = false, old = false, keep = phone ? 3 :
     return side.answer === 'first' ? undefined : done;
   }
   async function go(to) {
-    // iPhone 上换会话要先退回列表，那边的页都没了。
-    for (const tab of tabs.filter((one) => one.session === here)) await (phone ? drop(tab, '卸') : hide(tab));
+    // `phone` 的换会话，那边的页都卸掉。
+    for (const tab of tabs.filter((one) => one.session === here)) if (phone) await drop(tab, '卸'); else if (tab.page && !tab.hidden) await turn(tab, false);
     here = to;
     if (chosen.has(to)) await show(chosen.get(to));
   }
@@ -130,7 +129,7 @@ export function createSide(rig, { phone = false, old = false, keep = phone ? 3 :
     blank: () => inOrder(() => open(null, here)),
     /** 点标签。 */
     pick: (name) => inOrder(() => show(tabs.find((tab) => tab.session === here && tab.file === (name === null ? null : rig.at(name))))),
-    /** 关标签：Mac 接着露出同一个位置上的，iPhone 露出最后打开的那份文件。 */
+    /** 关标签：接着露出同一个位置上的，`phone` 的露出最后打开的那份文件。 */
     close: (name) => inOrder(async () => {
       const mine = tabs.filter((tab) => tab.session === here);
       const at = mine.findIndex((tab) => tab.file === (name === null ? null : rig.at(name)));
@@ -145,16 +144,16 @@ export function createSide(rig, { phone = false, old = false, keep = phone ? 3 :
     }),
     /** 换到另一个会话。 */
     go: (to) => inOrder(() => go(to)),
-    /** 系统说内存紧：藏着的全卸。 */
+    /** 藏着的全卸。 */
     pressure: () => inOrder(async () => { for (const tab of tabs) if (tab !== chosen.get(here)) await drop(tab, '卸'); }),
-    /** 眼前这一页的网页进程没了：没有「看不见了」那一声，当场重来。 */
+    /** 眼前这一页自己没了：没有「看不见了」那一声，当场重来。 */
     crash: () => inOrder(async () => {
       const tab = chosen.get(here), { page } = tab;
       tab.page = null;
       await page.close();
       await show(tab);
     }),
-    /** 退出 App 再进来。没有「看不见了」那一声；`then`：格子空了以后、页面载入以前做的事。 */
+    /** 整个重来。没有「看不见了」那一声；`then`：格子空了以后、页面载入以前做的事。 */
     restart: () => inOrder(async () => {
       for (const tab of tabs) {
         await tab.page?.close();

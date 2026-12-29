@@ -33,6 +33,8 @@ export interface FocusHost {
   blank(): string | null;
   /** 图画出来过没有：没有的时候，指着的那一处圈上了也不算人看见了。 */
   painted(): boolean;
+  /** 页面藏着：圈先收掉，露回来重新画。 */
+  away(): boolean;
   /** 效果正画着的那块面板。 */
   trying(): string | null;
   typing(): Bounds | null;
@@ -53,7 +55,7 @@ export function placeIn(stayed: JsonRecord | undefined): Place | null {
   return [x, y, zoom].every(Number.isFinite) ? { x, y, zoom } as Place : null;
 }
 
-export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, painted, trying, typing, stay, onPage }: FocusHost): PageFocus {
+export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, painted, away, trying, typing, stay, onPage }: FocusHost): PageFocus {
   const { camera, sight, layers } = desk;
   const spotBox = ({ location }: Pick<PointedSpot, 'location'>): Bounds | null => {
     const { layer: id, p, area } = location as { layer?: string; p?: Point; area?: { points?: Point[] } };
@@ -86,7 +88,7 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
     const [mx, my] = camera.middle();
     camera.pan(view, mx - (((box[0] + box[2]) / 2) * view.zoom + view.x), my - (((box[1] + box[3]) / 2) * view.zoom + view.y));
   };
-  const hidden = (): boolean => old() !== null || trying() !== null;
+  const hidden = (): boolean => old() !== null || trying() !== null || away();
 
   const watching = focus.watch((): Seen | null => {
     const paper = desk.paper();

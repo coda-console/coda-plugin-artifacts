@@ -11,6 +11,8 @@
  * A link from another file may name a place on this board (the host's
  * `links.arrival()`, told once): the view goes there once the board is shown,
  * from wherever it would have opened; a place the board lacks leaves it there.
+ * Pointed at a place again while the board is open (`links.onArrival`), it goes
+ * there the same way a link on the board does: Back returns.
  */
 
 import { elementAnchorId, type ElementId } from '@openartifactsai/whiteboard-core';
@@ -43,7 +45,8 @@ export function startElementDeepLinks(): () => void {
   const opened = openedAtElement();
   if (opened !== undefined) pending = { id: opened, first: true };
 
-  let arrival = maybeSession()?.links?.arrival();
+  const links = maybeSession()?.links;
+  let arrival = links?.arrival();
   const arrive = (): void => {
     if (arrival === undefined || !useBoard.getState().revealed) return;
     const id = elementAnchorId(`#${arrival}`);
@@ -68,6 +71,12 @@ export function startElementDeepLinks(): () => void {
     show();
   };
 
+  const stopArrivals = links?.onArrival?.((place) => {
+    const id = elementAnchorId(`#${place}`);
+    if (id !== undefined) return go(id);
+    announce(LINK_PLACE_MISSING_MESSAGE);
+    notify(LINK_PLACE_MISSING_MESSAGE);
+  });
   const stopBoard = useBoard.subscribe((state, previous) => {
     if (state.revealed !== previous.revealed) show();
   });
@@ -83,6 +92,7 @@ export function startElementDeepLinks(): () => void {
   return () => {
     stopBoard();
     stopShell();
+    stopArrivals?.();
     window.removeEventListener('hashchange', onHashChange);
   };
 }

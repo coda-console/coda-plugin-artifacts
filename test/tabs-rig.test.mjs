@@ -1,16 +1,17 @@
-// 会管标签的假宿主自己对不对（scripts/tabs-rig.mjs）：不开浏览器，页面是假的。产品照它走之前，先看它照客户端的规矩办事。
+// 会管标签的台子自己对不对（scripts/tabs-rig.mjs）：不开浏览器，页面是假的。产品照它走之前，先看它照自己开头写的办事。
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createSide, pageFile } from '../scripts/tabs-rig.mjs';
 
-/** 假的多页台子：一页载入时拿走那一格，听到看不见了把 `words` 存回去。 */
+/** 假的多页台子：一页载入时拿走那一格，宿主说看不见了就把 `words` 存回去。 */
 function fake(options) {
   const slots = new Map(), pages = [];
   const rig = {
     SESSION: 's1', slots, at: (name) => `/w/${name}`,
     async open(_, { args, session, opening, key, opens }) {
       const page = { args, session, opening, key, words: slots.get(key) ?? '', calls: [], told: [], opens };
-      page.shown = async (yes) => { page.told.push(yes ? '露' : '藏'); if (!yes && page.words) { slots.set(key, page.words); page.calls.push(['state']); } };
+      page.seen = async (yes) => { page.told.push(yes ? '露' : '藏'); };
+      page.visible = async (yes) => { page.told.push(yes ? '说露着' : '说藏着'); if (!yes && page.words) { slots.set(key, page.words); page.calls.push(['state']); } };
       page.tell = async (next, number) => { Object.assign(page, { args: next, opening: number }); page.told.push(next?.file?.name ?? '空'); };
       page.close = async () => { page.gone = true; };
       pages.push(page);
@@ -36,6 +37,18 @@ test('没开过的多一个标签；开着的切过去、换参数、编号加�
   assert.equal(side.page, pages[0]);
   assert.deepEqual([pages[0].args.file.line, pages[0].opening], [9, 3]);
   assert.deepEqual([pages[0].told, pages[1].told], [['藏', '甲.md', '露'], ['藏']]);
+});
+
+test('切走、切回：手机的什么都不说，别的只有网页自己知道；`tells` 另外各说一声；卸掉以前都说一声看不见了', async () => {
+  for (const [options, went] of [[{}, ['藏', '露']], [{ phone: true }, []], [{ tells: true }, ['藏', '说藏着', '露', '说露着']], [{ phone: true, tells: true }, ['说藏着', '说露着']]]) {
+    const { side, pages } = fake(options);
+    await side.chat('甲.md');
+    await side.chat('乙.md');
+    await side.pick('甲.md');
+    assert.deepEqual(pages[0].told, went);
+    await side.close('甲.md');
+    assert.deepEqual(pages[0].told, [...went, '说藏着']);
+  }
 });
 
 test('空标签正选着才让位，它那一页卸掉、格子留着；没选着就不动它', async () => {
@@ -69,7 +82,7 @@ test('格子：文件页按会话和文件，和行号无关；空标签各会�
   assert.equal(pages[4].key, pages[2].key);
 });
 
-test('藏着的页留几页：Mac 各会话合起来 10 页，iPhone 每个会话 3 页；先卸最久没看的，标签都在', async () => {
+test('藏着的页留几页：各会话合起来 10 页，手机的每个会话 3 页；先卸最久没看的，标签都在', async () => {
   const mac = fake(), phone = fake({ phone: true });
   for (let i = 0; i < 12; i += 1) await mac.side.chat(`${i}.md`);
   await mac.side.go('s2');
@@ -84,12 +97,12 @@ test('藏着的页留几页：Mac 各会话合起来 10 页，iPhone 每个会�
   await phone.side.pressure();
   assert.deepEqual(phone.side.mounted, ['/w/1.md']);
   await phone.side.go('s2');
-  assert.deepEqual(phone.side.mounted, [], '退回列表就都没了');
+  assert.deepEqual(phone.side.mounted, [], '换会话就都卸了');
   await phone.side.go('s1');
   assert.deepEqual([phone.side.tabs.length, phone.side.mounted], [5, ['/w/1.md']]);
 });
 
-test('App 重启：格子都空；Mac 标签和编号留着，iPhone 从头来', async () => {
+test('整个重来：格子都空；标签和编号留着，手机的从头来', async () => {
   for (const phone of [false, true]) {
     const { side, pages, slots } = fake({ phone });
     await side.chat('甲.md');
@@ -115,7 +128,7 @@ test('页面自己开：带文件的开在它那个会话旁边，不带的开�
   assert.throws(() => pages[0].opens({ view: 'board' }), /主窗口已关闭/);
 });
 
-test('关一个：Mac 露出同一个位置上的，iPhone 露出最后打开的那份', async () => {
+test('关一个：露出同一个位置上的，手机的露出最后打开的那份', async () => {
   for (const [phone, next] of [[false, '/w/3.md'], [true, '/w/1.md']]) {
     const { side } = fake({ phone });
     for (const name of ['1.md', '2.md', '3.md', '1.md', '2.md']) await side.chat(name);
@@ -124,7 +137,7 @@ test('关一个：Mac 露出同一个位置上的，iPhone 露出最后打开的
   }
 });
 
-test('旧客户端：只有一个标签，换谁都是给它换参数；格子照载入时的参数，重来才换', async () => {
+test('`old`：只有一个标签，换谁都是给它换参数；格子照载入时的参数，重来才换', async () => {
   const { side, pages } = fake({ old: true });
   await side.chat('甲.md');
   await side.chat('乙.md');

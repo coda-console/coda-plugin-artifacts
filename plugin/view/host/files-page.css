@@ -37,7 +37,7 @@
 .ca-files input::placeholder { color: var(--f-faint); }
 .ca-files button:focus-visible { outline: 2px solid var(--f-accent); outline-offset: -2px; }
 .ca-files svg { display: block; }
-.ca-files :is(.ca-files-line, .ca-files-more, .ca-files-do, .ca-files-wait, .ca-files-icon) > svg, .ca-files :is(.ca-files-find, .ca-files-clear, .ca-files-new) svg {
+.ca-files :is(.ca-files-line, .ca-files-more, .ca-files-do, .ca-files-wait, .ca-files-icon) > svg, .ca-files :is(.ca-files-find, .ca-files-clear, .ca-files-new, .ca-files-seen) svg {
   fill: none; stroke: currentColor; stroke-width: 1.333; stroke-linecap: round; stroke-linejoin: round;
 }
 
@@ -108,6 +108,18 @@
 .ca-files mark { border-radius: 2px; background: light-dark(rgba(0, 122, 255, 0.16), rgba(10, 132, 255, 0.34)); color: inherit; }
 
 /* 开着的几份：一行右边一颗 ×，两样分得开 */
+/* 助手指着的别的几份：一份一行，话长就折行 */
+.ca-files .ca-files-lead { display: flex; align-items: flex-start; gap: 8px; width: 100%; margin-bottom: 4px; padding: 7px 8px; border-radius: var(--r); background: var(--f-tint); line-height: 20px; text-align: left; white-space: normal; }
+.ca-files-lead span { min-width: 0; overflow-wrap: anywhere; }
+.ca-files-lead .ca-files-dot { margin-top: 7px; }
+.ca-files-phone .ca-files-lead { min-height: 44px; padding: 12px 10px; }
+/* 上次看过的（只在 iPhone 上有） */
+.ca-files-seen:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 8px 6px; }
+.ca-files .ca-files-seen h2 { flex-basis: 100%; margin: 0; padding: 0; color: var(--f-dim); font-size: 13px; font-weight: 400; }
+.ca-files .ca-files-seen .ca-files-b { display: flex; align-items: center; gap: 5px; max-width: 100%; height: 40px; padding: 0 13px 0 10px; border-radius: 10px; background: var(--f-fill); font-size: 15px; font-weight: 500; }
+.ca-files-seen svg { flex: none; width: 17px; height: 17px; color: var(--f-dim); }
+.ca-files-seen .ca-files-b span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .ca-files-opens { --tw: 24px; }
 .ca-files-phone .ca-files-opens { --tw: 30px; }
 .ca-files-open { display: flex; align-items: center; border-radius: var(--r); }
@@ -214,9 +226,9 @@
 .ca-files-phone .ca-files-foot .ca-files-solid::after { content: ""; position: absolute; inset: -6px 0; }
 
 @media (hover: hover) {
-  .ca-files :is(.ca-files-row, .ca-files-more, .ca-files-quiet, .ca-files-do, .ca-files-off, .ca-files-back, h2 button):hover { background: var(--f-fill); }
+  .ca-files :is(.ca-files-row, .ca-files-more, .ca-files-quiet, .ca-files-do, .ca-files-off, .ca-files-back, .ca-files-lead, h2 button):hover { background: var(--f-fill); }
   .ca-files-card:hover .ca-files-pic::after { box-shadow: inset 0 0 0 1.5px light-dark(rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.36)); }
 }
-.ca-files :is(.ca-files-row, .ca-files-do):active { background: var(--f-fill); }
+.ca-files :is(.ca-files-row, .ca-files-do, .ca-files-lead):active { background: var(--f-fill); }
 .ca-files-card:active { opacity: 0.75; }
 @media (prefers-reduced-motion: reduce) { .ca-files-more svg { transition: none; } }

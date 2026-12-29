@@ -9,6 +9,7 @@ import { connectFocus } from '../plugin/view/host/capabilities/focus.mjs';
 import { ASK_MS, createOpened } from '../plugin/view/host/opened.mjs';
 import { layoutOf } from '../plugin/view/host/files-page.mjs';
 import { failRead } from './support/faults.mjs';
+import { hide } from './support/hide.mjs';
 import { mockCoda, request, SAMPLE, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
 /** 名单是 `files` 的一页。 */
@@ -17,17 +18,16 @@ function pageOf(files, { answer = () => ({ beside: [] }), recent = () => ({ open
   const asked = [];
   const dots = () => asked.filter(([path]) => path === 'files/home');
   const waiting = [];
-  const events = {};
-  const page = { visibilityState: 'visible', addEventListener: (type, run) => { events[type] = run; } };
+  const { shown, turns, says } = hide();
   const late = [];
   const screen = { files: () => files, onChange: (run) => listeners.add(run), catchUp: (session) => late.push(session) };
   const opened = createOpened({
-    screen, page, timers: { setTimeout: (run, ms) => (waiting.push({ run, ms }), waiting.length), clearTimeout: (n) => { if (n) waiting[n - 1] = null; } },
+    screen, shown, timers: { setTimeout: (run, ms) => (waiting.push({ run, ms }), waiting.length), clearTimeout: (n) => { if (n) waiting[n - 1] = null; } },
     ask: async (path, body, how) => { asked.push([path, body, how]); return path === 'boards/recent' ? recent(body) : answer(body); },
   });
   /** 名单上多了、少了几份。 */
   const lists = (next) => { files = next; for (const run of listeners) run('s'); };
-  return { opened, lists, late, asked: { get length() { return dots().length; }, at: (n) => dots().at(n) }, titles: () => asked.filter(([path]) => path === 'boards/recent').map(([, body]) => body), page, fire: () => events.visibilitychange(), later: () => waiting.filter(Boolean), tick: () => { const [one] = waiting.filter(Boolean); waiting.fill(null); one.run(); } };
+  return { opened, lists, late, asked: { get length() { return dots().length; }, at: (n) => dots().at(n) }, titles: () => asked.filter(([path]) => path === 'boards/recent').map(([, body]) => body), turns, says, later: () => waiting.filter(Boolean), tick: () => { const [one] = waiting.filter(Boolean); waiting.fill(null); one.run(); } };
 }
 const settle = () => new Promise((done) => setImmediate(done));
 
@@ -57,12 +57,10 @@ test('停在首页：当场问，隔几秒再问；藏起来不问，露出来�
   assert.equal(one.asked.at(0)[2].limit, ASK_MS, '一次没有回答，不能从此不问了');
   one.tick();
   await settle();
-  one.page.visibilityState = 'hidden';
-  one.fire();
+  one.turns('hidden');
   await settle();
   assert.deepEqual([one.asked.length, one.later().length], [2, 0]);
-  one.page.visibilityState = 'visible';
-  one.fire();
+  one.turns('visible');
   await settle();
   assert.equal(one.asked.length, 3);
   stop.abort();
@@ -102,13 +100,11 @@ test('停在首页，问标题没问成：跟着问小点的那一趟再问，�
   one.tick();
   await settle();
   assert.equal(one.titles().length, 2);
-  one.page.visibilityState = 'hidden';
-  one.tick();
+  one.says(false);
   await settle();
-  assert.equal(one.titles().length, 2, '藏起来不问');
+  assert.deepEqual([one.titles().length, one.later()], [2, []], '只有客户端说藏起来了：也不问，不留着等');
   broken = false;
-  one.page.visibilityState = 'visible';
-  one.fire();
+  one.says(true);
   await settle();
   assert.deepEqual([one.titles().at(-1), one.opened.rows('s')[0].name, one.opened.taken('s')], [{ session: 's', opened: ['a', 'b'] }, '发布安排', ['甲.md']]);
   one.tick();
@@ -134,7 +130,7 @@ test('名单随报告走，报成了再取哪几份该亮点；为它换过来�
   const lit = [];
   let change;
   const focus = connectFocus({
-    id: 'a', view: 'v-1', session: 's1', page: { visibilityState: 'visible', addEventListener() {} }, coda: undefined, brought: true,
+    id: 'a', view: 'v-1', session: 's1', page: { hasFocus: () => true, addEventListener() {} }, brought: 'dot',
     opened: { others: () => beside, all: () => ['a', ...beside], lit: (ids) => lit.push(ids), saw: () => lit.push('看过'), onChange: (run) => { change = run; return () => { change = null; }; } },
   });
   t.after(() => { globalThis.fetch = real; });
