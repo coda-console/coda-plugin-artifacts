@@ -192,11 +192,14 @@ const stored = async (id) => Object.fromEntries((await plugin.buffer.snapshot(id
 
 /** `mail`：信卡在路上，等它；`deaf`：会话收不到；`lose`：模块照做，回答丢了（路径里含这几个字的下一次）；`how`：账上写着这一轮是怎么交的（模块还不记这一项）。 */
 const net = { offline: false, mail: null, deaf: false, lose: null, how: null };
-/** 扣着不给的回答：路径的结尾 → 等什么。`hold('/act')` 起，模块照做，回答等到叫它回答的那个函数才给；`/events` 是事件流。 */
+/**
+ * 扣着不给的回答：路径的结尾 → 等什么。`hold('/act')` 起，模块照做，回答等到叫它回答的那个函数才给；`/events` 是事件流。
+ * `only`：请求里有这几个字的才扣。同一处最多六条连接，两条长的一直开着，再扣满四条，别的请求就都发不出去了。
+ */
 const held = new Map();
-function hold(path) {
+function hold(path, only = '') {
   let go;
-  held.set(path, new Promise((done) => { go = done; }));
+  held.set(path, Object.assign(new Promise((done) => { go = done; }), { only }));
   const free = () => {
     if (held.get(path)?.free === free) held.delete(path);
     go();
@@ -254,7 +257,7 @@ async function serve(req, res) {
       res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
       return relay(answer.body.pipeThrough(new TransformStream({ async transform(chunk, to) { await held.get('/events'); to.enqueue(chunk); } })), res);
     }
-    for (const [path, gate] of held) if (url.pathname.endsWith(path)) await gate;
+    for (const [path, gate] of held) if (url.pathname.endsWith(path) && String(body).includes(gate.only)) await gate;
     if (net.lose && url.pathname.includes(net.lose)) {
       net.lose = null;
       await answer.text();
@@ -1496,7 +1499,7 @@ const STEPS = [
       const { name, id } = await layered();
       const now = async () => (await plugin.buffer.snapshot(id)).version;
       const last = () => reports.at(-1);
-      let free = hold('/made');
+      let free = hold('/made', '"do":"tiles"');
       reports.length = 0;
       try {
         await visit(name, { image: false });
@@ -1509,7 +1512,7 @@ const STEPS = [
 
       const was = await now();
       const { title } = await stored(id);
-      free = hold('/made');
+      free = hold('/made', '"do":"text"');
       try {
         reports.length = 0;
         await agent(id, { title: { ...title, text: { ...title.text, t: '助手改的字' } } });
