@@ -20,12 +20,12 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
       const page = await browser.page({ width, height, mobile: touch, dark, newWindow: true, guard });
       await page.goto(address);
       const mouse = (type, x, y, more = {}) => page.call('Input.dispatchMouseEvent', { type, x, y, ...more });
-      const act = async ({ type, x, y, key, meta, by, toX, toY, text, how, points, shift }) => {
+      const act = async ({ type, x, y, key, meta, by, toX, toY, text, how, points, shift, count = 1 }) => {
         const held = shift ? { modifiers: 8 } : {};
         if (type === 'click' && touch) { // 按下、抬起一起发：等按下那一趟回来再抬，机器忙时会超过半秒，轻点就成了长按
           await Promise.all([['touchStart', [{ x, y }]], ['touchEnd', []]].map(([kind, touchPoints]) => page.call('Input.dispatchTouchEvent', { type: kind, touchPoints })));
         } else if (type === 'click' && !shift) await page.click(x, y);
-        else if (type === 'click') for (const kind of ['mousePressed', 'mouseReleased']) await mouse(kind, x, y, { button: 'left', clickCount: 1, ...held });
+        else if (type === 'click') for (const kind of ['mousePressed', 'mouseReleased']) await mouse(kind, x, y, { button: 'left', clickCount: count, ...held }); // `count`：紧接着的第几下
         else if (type === 'shift') await page.call('Input.dispatchKeyEvent', { type: how === 'down' ? 'rawKeyDown' : 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, ...(how === 'down' ? { modifiers: 8 } : {}) }); // 只按着、只松开 ⇧
         else if (type === 'down' || type === 'up') await mouse(type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, { button: 'left', clickCount: 1 });
         else if (type === 'move') await mouse('mouseMoved', x, y);

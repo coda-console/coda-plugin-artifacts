@@ -29,7 +29,7 @@ ${FILL}
 `;
 
 export function severalSteps(h) {
-  const { check, ev, until, sleep, click, pick, write, cards, each, shot, open, visit, mode, frames, artifact, markIds, IOS, settled, fold, onDisk, writeFile, at } = h;
+  const { check, ev, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, IOS, settled, fold, onDisk, writeFile, at } = h;
   const POP = '.ca-chrome .cc-pop:not([hidden])';
   const bar = async () => (await each('.ca-chrome [data-id="picked"], .ca-chrome [data-id="add-words"], .ca-chrome [data-id^="pick-"]')).join('|');
   const says = (words) => until(`底下写着「${words}」`, async () => { const got = await bar(); if (got !== words) throw new Error(got); return true; });
@@ -204,6 +204,62 @@ export function severalSteps(h) {
     }
     await until('满了说一声', async () => (await each('[data-toast]')).join().includes('一次最多 12 处'));
     await says(some(12, '完成'));
+  });
+
+  check('several-away', '多选到一半、没写字就再指一处、再指一处到一半，换走再回来：不在多选里、没有东西选着；写了一半的话还说着那几处', async () => {
+    const there = await open(PLAN, { editing: false, shown: null });
+    const here = await open(PLAN, { editing: false, shown: null });
+    const P = '.md-preview';
+    const parked = () => each('[data-mark="parked"]');
+    const clean = async (what, left) => {
+      await sleep(300); // 等迟到的
+      assert.deepEqual([await bar(), await each(`${POP} [data-id]`), await checks(), await cards(), await quoted(), await ev(`String(getSelection())`)], ['', [], 0, [], '｜', ''], `${what}：没有东西选着，也不在多选里`);
+      assert.equal(await ev(`document.querySelectorAll('[data-choosing], .md-image-lit').length`), 0, what);
+      assert.equal((await parked()).length, left, `${what}：留着没写完的几份`);
+    };
+    const to = async (name) => {
+      await go(name);
+      await until(`换到 ${name}`, () => ev(`document.querySelector('.ca-path').textContent === ${JSON.stringify(name)} && Boolean(document.querySelector('.cm-content')) && Boolean(document.querySelector('.md-preview p'))`));
+      await frames(4);
+    };
+    const away = async (what, left = 0) => {
+      await to(there);
+      await clean(`${what}，换走`, 0);
+      await to(here);
+      await clean(`${what}，换回来`, left);
+    };
+    const two = async () => {
+      await pick('周六早上出发', P);
+      await again();
+      await touch('自己带水', P);
+      await says(some(2));
+    };
+    await two();
+    await away('多选到一半');
+    await two();
+    await push('pick-say');
+    await until('光标在留话框里', focused);
+    await adding('[data-place-add]');
+    await away('没写字就再指一处');
+    await two();
+    await push('pick-say');
+    await until('光标在留话框里', focused);
+    await write('这几处一起');
+    await adding('[data-place-add]');
+    await touch('防潮垫', P);
+    await says(some(3, '完成'));
+    await away('再指一处到一半', 1);
+    const kept = async (what) => {
+      await click('[data-mark="parked"]');
+      await until(`${what}：打开还是三处`, async () => (await rows()).length === 3);
+      assert.deepEqual([await field(), await bar()], ['这几处一起', ''], `${what}：字还在，不在多选里`);
+      assert.match((await rows())[2], /防潮垫/);
+    };
+    await kept('换回来');
+    await visit(here);
+    await until('重开', async () => (await parked()).length + (await cards()).length > 0);
+    await clean('整页重开', 1);
+    await kept('整页重开');
   });
 
   check('several-moved', '写着的时候别处改了字：几处都跟着；有一处被删了就去掉，说一声', async () => {

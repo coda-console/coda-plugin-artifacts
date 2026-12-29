@@ -204,6 +204,13 @@ export function steps(h) {
         await shift('#cta', 0);
         await until('⇧ 再点去掉', async () => (await now()).length === 3);
         assert.equal(await inside("document.getElementById('cta').textContent"), '立即报名', '按钮没被按下');
+        if (!WEBKIT) { // 同一样上快点两下：加上又去掉，不当双击；再快点一下又加上
+          const { x, y } = await h.spotOf('#cta', 0);
+          for (const [count, n] of [[1, 4], [2, 3], [3, 4], [4, 3]]) {
+            await h.act({ type: 'click', x, y, shift: true, count });
+            await until(`⇧ 紧接着的第 ${count} 下`, async () => (await now()).length === n);
+          }
+        }
         await sweep(2, 2, { shift: true });
         await until('⇧ 拖加上', async () => (await now()).length === 4);
         await h.act({ type: 'move', x: 300, y: 60 }); // 松开 ⇧：系统 WebKit 的台子没有抬键那一下
@@ -230,6 +237,62 @@ export function steps(h) {
         await h.press(x + 40, y);
         await until('旁边再来一个', async () => (await now()).length === 6);
         await click('.ca-chrome [data-id="pick-cancel"]');
+      },
+    },
+    {
+      id: 'several-away', title: '多选到一半、几处选着、再指一处到一半，换走再回来：不在多选里、没有东西选着；写了一半的话还说着那几处，光标不抢',
+      async run() {
+        const there = await h.open();
+        const here = await h.open();
+        const clean = async (what) => {
+          await sleep(300); // 等迟到的
+          assert.deepEqual([await now(), await bar(), await popup(), await rings(), (await picked()).picked, await field()], [[], '', [], [], null, null], `${what}：没有东西选着，也不在多选里`);
+          assert.equal(await run(`${store}.adding`), false, what);
+        };
+        const away = async (what) => {
+          await h.go(there);
+          await clean(`${what}，换走`);
+          assert.equal(await run(`${store}.drafts.length`), 0, '话没落到另一份头上');
+          await h.go(here);
+          await clean(`${what}，换回来`);
+        };
+        const drafts = () => run(`${store}.drafts.length`);
+        await gather(H3(0), H3(1));
+        await away('多选到一半');
+        assert.equal(await drafts(), 0, '没写字的不留');
+        if (MAC) {
+          await pointAt();
+          await sweep(0, 2);
+          await until('三样选着', async () => (await now()).length === 3);
+          await away('几处选着');
+          assert.equal(await drafts(), 0);
+        }
+        await gather(H3(0), H3(1));
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('光标在留话框里', async () => (await field()) === '');
+        await adding('[data-place-add]');
+        await away('没写字就再指一处');
+        assert.equal(await drafts(), 0);
+        await gather(H3(0), H3(1));
+        await click('.ca-chrome [data-id="pick-say"]');
+        await until('光标在留话框里', async () => (await field()) === '');
+        await h.type('这几处一起');
+        await adding('[data-place-add]');
+        await h.touch(...H3(2));
+        await until('三处', async () => (await draft()).length === 3);
+        const said = await draft();
+        await away('再指一处到一半');
+        const kept = async (what) => {
+          assert.equal(await drafts(), 1, `${what}：写了一半的留着`);
+          await run(`void ${store}.openDraft(${store}.drafts[0].id)`);
+          await until(`${what}：打开还是那几处`, async () => JSON.stringify(await rows()) === JSON.stringify(said));
+          assert.deepEqual([await draft(), await bar()], [said, ''], `${what}：打开时不在多选里`);
+          assert.equal((await h.each('textarea', '(n) => n.value')).includes('这几处一起'), true, `${what}：字还在`);
+        };
+        await kept('换回来');
+        await h.visit(here);
+        await clean('整页重开');
+        await kept('整页重开');
       },
     },
     {
