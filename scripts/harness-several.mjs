@@ -2298,6 +2298,15 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`标签随机：开�
     };
     // 旁边的字后来也改过、对不上的：没写进去，留着给人看原话，也算找得回来。
     const stuck = () => JSON.stringify([...rig.slots.values()].flatMap((one) => one?.unsent ?? []).filter((one) => one.stuck));
+    // 对不上的记号只认最后存的那一份：两个会话的空标签共用一格，后台那一页被收掉时会把它手上较早的盖回去。字还在、再打开照样提，
+    // 所以顶上摆出过原话、这会儿格子里还有的，也算找得回来。
+    const told = new Set();
+    const look = async (p) => {
+      if (await p.home()) return;
+      const text = await p.ev(`[...document.querySelectorAll('#ca-unsent')].filter((bar) => bar.getClientRects().length > 0).map((bar) => bar.querySelector('.ca-unsent-words').textContent).join('')`);
+      for (const [word] of said) if (text.includes(word)) told.add(word);
+    };
+    const held = (word) => stuck().includes(word) || (told.has(word) && cells().includes(word));
     met.补回 += (await left()).length;
     for (const name of [null, ...names]) {
       if (name === null) await side.blank();
@@ -2308,9 +2317,10 @@ for (let seed = from; seed <= (to ?? from); seed += 1) step(`标签随机：开�
         await sleep(600);
         if (!await openRow(side.page)) break;
         await until('补交停了', async () => /^已保存/.test(await side.page.status()));
+        await look(side.page);
       }
     }
-    await until('都到了文件里', async () => { const held = stuck(), wrong = (await left()).filter((word) => !held.includes(word)); if (wrong.length > 0) throw new Error(JSON.stringify(wrong)); return true; });
+    await until('都到了文件里', async () => { const wrong = (await left()).filter((word) => !held(word)); if (wrong.length > 0) throw new Error(JSON.stringify(wrong)); return true; });
     met.对不上 += (await left()).length;
     const texts = await Promise.all(names.map(rig.disk));
     for (const [word, name] of said) assert.ok(texts.every((text, n) => text.split(word).length - 1 <= (names[n] === name ? 1 : 0)), `「${word}」写了两遍，或写进了别的文件`);

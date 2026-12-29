@@ -287,6 +287,8 @@ export function mermaidChecks(rig) {
     const { requests } = page();
     const strange = () => requests.filter((url) => !/\/service\/|\/bridge$|\/events$|^data:|^blob:/.test(url));
     const had = strange().length;
+    const usual = await ev('getComputedStyle(document.body).display'); // 图里的样式漏到外面，先动的就是它
+    assert.notEqual(usual, 'none');
     const bad = [];
     let drawnCount = 0;
     for (const [name, code] of all) {
@@ -308,7 +310,7 @@ export function mermaidChecks(rig) {
       })()`);
       if (seen.drawn) drawnCount += 1;
       const went = strange().slice(before);
-      if (went.length > 0 || seen.left?.length > 0 || seen.pwn || (seen.body && seen.body !== 'block' && seen.body !== 'flex')) bad.push([name, went, seen]);
+      if (went.length > 0 || seen.left?.length > 0 || seen.pwn || (seen.drawn && seen.body !== usual)) bad.push([name, went, seen]);
     }
     await sleep(500);
     assert.deepEqual([bad, strange().slice(had), all.length], [[], [], 138]);
