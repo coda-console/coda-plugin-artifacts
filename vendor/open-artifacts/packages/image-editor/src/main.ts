@@ -91,9 +91,9 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
 
   const frames = watched({ n: 0 });
   const fonts = createFonts(layers, () => later(false));
-  const typing = createTyping({ desk, content, before: over, stage: picture, pieces, fonts, changed: () => show(), again: () => later(false) });
+  const typing = createTyping({ desk, content, before: over, stage: picture, pieces, fonts, changed: () => show(), again: () => later(false), top: () => room().top });
   const remarks = createRemarks({ scope, desk, caps, openPanel: (id) => tune?.open(id), preview: (n) => versions?.open(n), notify: (message) => void toast.add(message) });
-  const asking = ask = createPictureAsk({ desk, chrome, content, remarks, typing: typing.on });
+  const asking = ask = createPictureAsk({ desk, chrome, content, remarks, typing: typing.on, top: () => room().top });
   const strips = createStrips(asking, { panel: remarks.panelOf, taken: remarks.taken, openPanel: (id) => tune?.open(id), back: remarks.back });
   const LEVEL = { type: 'tone', light: 0, contrast: 0, warm: 0, saturation: 0 };
   let versions: Versions | null = null;

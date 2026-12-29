@@ -5,7 +5,7 @@ import { createAsk, type AskDesk, type AskSubject } from '@openartifactsai/edito
 import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { Desk, Hand } from './desk.ts';
 import { ASKS, WHOLE, type Remarks } from './remarks.ts';
-import type { Point } from './sight.ts';
+import type { Bounds, Point } from './sight.ts';
 
 export interface PictureAsk extends AskDesk<string> {
   /** 底下那张卡片盖住内容多高：画面在它上面重新摆。 */
@@ -23,12 +23,17 @@ export interface PictureAskHost {
   remarks: Remarks;
   /** 正打着字。 */
   typing(): boolean;
+  /** 左上、右上那一排占掉多高。 */
+  top(): number;
 }
 
 /** 盖住的变了这么多才重新摆一次画面：写字时卡片一行一行地长，画面别跟着抖。 */
 const SHIFT = 20;
+/** 底下被盖掉这么多算键盘上来了。 */
+const KEYS = 80;
+const GAP = 8;
 
-export function createPictureAsk({ desk, chrome, content, remarks, typing }: PictureAskHost): PictureAsk {
+export function createPictureAsk({ desk, chrome, content, remarks, typing, top }: PictureAskHost): PictureAsk {
   const { comments } = remarks;
   /** 去圈以前手上拿着什么。 */
   let before: Pick<Hand, 'picked' | 'area'> | null = null;
@@ -61,14 +66,46 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing }: Pic
     },
   });
 
+  /** 键盘上来，说的是哪一处：画面挪上去露着它。 */
+  let raised: string | null = null;
+  let zoom = 1;
+  const vv = window.visualViewport;
   function cover(): void {
-    const card = ask.store.getState().full && (desk.touch || !chrome.layout.get().wide) ? content.ownerDocument.querySelector('.ca-chrome .cc-near:not([hidden])') : null;
-    const now = card ? Math.max(0, content.getBoundingClientRect().bottom - card.getBoundingClientRect().top) : 0;
-    if (Math.abs(now - covered) < SHIFT && now !== 0) return;
-    if (now === covered) return;
+    const { full } = ask.store.getState();
+    const card = full && (desk.touch || !chrome.layout.get().wide) ? near() : null;
+    const { top: high, bottom: low, width } = content.getBoundingClientRect();
+    const now = card ? Math.max(0, low - card.getBoundingClientRect().top) : 0;
+    const box = card && desk.touch && vv && window.innerHeight - vv.height - vv.offsetTop > KEYS && !typing() ? remarks.boxOf(full!.anchor) : null;
+    const about = box && JSON.stringify([full!.anchor, box]);
+    if (about === raised && Math.abs(now - covered) < SHIFT && now !== 0) return;
+    if (about === raised && now === covered) return;
     covered = now;
-    desk.camera.again();
+    if (box) raise(box, width, low - high - now);
+    else {
+      if (raised !== null && !typing()) desk.camera.release(); // 改字自己占着画面的不碰
+      desk.camera.again();
+    }
+    raised = about;
   }
+  /** 和改字一样把画面挪上来：说的那一处放到卡片上面那一条的正中，原来多大还多大，放不下才小一点。 */
+  function raise([left, up, right, down]: Bounds, wide: number, bottom: number): void {
+    const [w, h] = [Math.max(1, right - left), Math.max(1, down - up)];
+    const [from, to] = [top() + GAP, bottom - GAP];
+    if (raised === null) zoom = desk.camera.get().zoom;
+    desk.camera.take([(left + right) / 2, (up + down) / 2], [wide / 2, (from + to) / 2], Math.min(zoom, (wide - 2 * GAP) / w, Math.max(40, to - from) / h));
+  }
+  // 卡片换了高矮、键盘上来下去，外框不另说：自己看着。
+  const near = (): HTMLElement | null => content.ownerDocument.querySelector('.ca-chrome .cc-near:not([hidden])');
+  const later = (): void => void requestAnimationFrame(() => requestAnimationFrame(cover)); // 等外框摆好
+  const sizes = new ResizeObserver(later);
+  let eyed: HTMLElement | null = null;
+  const watch = (): void => {
+    const card = near();
+    if (!card || card === eyed) return;
+    if (eyed) sizes.unobserve(eyed);
+    sizes.observe((eyed = card));
+  };
+  vv?.addEventListener('resize', later);
   return {
     ...ask,
     covers: () => covered,
@@ -86,7 +123,13 @@ export function createPictureAsk({ desk, chrome, content, remarks, typing }: Pic
       } else ask.follow();
       const { full: said, away: gone } = ask.store.getState();
       remarks.hold(said?.anchor ?? gone?.anchor ?? null);
+      watch();
       cover();
+    },
+    stop() {
+      vv?.removeEventListener('resize', later);
+      sizes.disconnect();
+      ask.stop();
     },
   };
 }

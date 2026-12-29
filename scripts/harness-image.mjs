@@ -1954,6 +1954,10 @@ const STEPS = [
       await until('最后一行也露着', async () => { const { box, done } = await seen(); return box[1] <= done[0] + 1; });
       await sleep(300);
       await shot('键盘上来');
+      // 光标挪回头一行：不能钻到左上、右上那两块底下。
+      await field("box.setSelectionRange(0, 0); box.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowUp' }))");
+      await until('头一行在左上、右上那两块下面', () => run("document.querySelector('.im-edit').getBoundingClientRect().top >= Math.max(...['.cc-tl', '.cc-tr'].map((one) => document.querySelector(`.ca-chrome ${one}`).getBoundingClientRect().bottom))"));
+      await shot('光标回到头一行');
       await click('.ca-chrome button', '完成');
       await until('写进去了', async () => (await stored(id)).title.text.t === '周末领养日开心\n第二行\n第三行\n第四行');
       await keyboard(false);

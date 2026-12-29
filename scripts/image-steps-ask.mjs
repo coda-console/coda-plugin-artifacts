@@ -278,6 +278,41 @@ export function askSteps(h) {
       if (!IOS) { const [a, b] = [await onPage(u(0.35, 0.2)), await onPage(u(0.7, 0.45))]; assert.ok(apart(at, [...a, b[0] - a[0], b[1] - a[1]]), `让开圈的那块：${at}`); }
       await shot('请助手做-圈一块');
     }),
+    ...(IOS ? [step('raise', 'iPhone 圈一块以后写字：键盘上来，圈的那块还露在卡片上面，不缩小；键盘下去、卡片收了，画面回到原来', async () => {
+      const { name } = await layered();
+      await visit(name);
+      const view = () => run(`${DESK}.camera.get()`);
+      const first = await view(), [from, to] = [u(0.3, 0.6), u(0.75, 0.95)]; // 圈在下半张：不挪的话整块在卡片底下
+      const [a, b] = [await onPage(from), await onPage(to)];
+      await bar('area');
+      await until('拿着圈', () => run(`${DESK}.hand.get().tool === 'area'`));
+      await stroke(Array.from({ length: 9 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / 8, a[1] + ((b[1] - a[1]) * i) / 8]));
+      await until('圈好了', () => run(`${DESK}.hand.get().area !== null`));
+      await open();
+      await calm();
+      const was = await view();
+      const shown = (what) => until(`${what}，圈的那块露着`, async () => {
+        const [low, high, card, corner] = [await onPage(from), await onPage(to), await box(CARD), await box('.ca-chrome .cc-tl')];
+        if (low[1] >= corner[1] + corner[3] && high[1] <= card[1] && low[0] >= 0 && high[0] <= width) return true;
+        throw new Error(JSON.stringify([low, high, card, corner]));
+      });
+      await intoWords();
+      await until('光标在里面', async () => (await caret()) === '');
+      await keyboard(true);
+      await shown('键盘上来');
+      assert.ok(Math.abs((await view()).zoom - was.zoom) < 1e-3, '放得下就不缩');
+      await type('亮一点');
+      await calm();
+      await shown('打了字');
+      await shot('请助手做-圈一块-键盘');
+      await keyboard(false);
+      await until('键盘下去，整张放回卡片上面', async () => { const [now, card, end] = [await view(), await box(CARD), await onPage(u(1, 1))]; return now.fitted && end[1] <= card[1]; });
+      await keyboard(true);
+      await shown('键盘又上来');
+      await run(`(${DESK}.ask.close(), null)`);
+      await until('卡片收了，画面回到原来', async () => { const now = await view(); return now.fitted && Math.abs(now.zoom - first.zoom) < 1e-3 && Math.abs(now.y - first.y) < 1; });
+      await keyboard(false);
+    })] : []),
     step('small', '「说一句」是小号：光标在里面，上面一行四个词；点画面上另一样，说的换成它，话跟着走；底边那颗换成大的', async () => {
       const { name } = await layered();
       await visit(name);
