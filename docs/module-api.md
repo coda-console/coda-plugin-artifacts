@@ -2786,7 +2786,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 | `GET /fonts/index.css`、`/fonts/files/<名字>.woff2` | | 改图上的字用的字体，和后台画字的同一套 |
 
 - 字节照编号从第 21 节的 `GET …/matter/<编号>` 取。`n` 是缩到几分之一：1、2、4、8。
-- 同一个 `slot` 只做最新的一份，被顶掉的回 `unavailable`；请求断了就不做了，同一件还有别处在等的接着做。
+- 同一个 `slot` 只做最新的一份，被顶掉的回 `unavailable`：新的那一份现成就有、不用排，排着的旧的也一样顶掉。已经在做的那一件不打断，做完照样回；请求断了就不做了，同一件还有别处在等的接着做。
 - 只能看、`saveAs` 又是 `false` 的，`save-as` 回 `read_only`。
 
 ## 24. 人的动作、撤销和重做
