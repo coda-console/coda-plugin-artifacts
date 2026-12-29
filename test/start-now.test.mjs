@@ -1354,3 +1354,14 @@ test('没回音的归档了、同一封改给这边也没回音：原来那个�
     assert.deepEqual([row.to, row.result, await queued(env)], who === 's2' ? ['s1', 'unknown', [one.id]] : ['s1', 'told', []], who);
   }
 });
+
+test('没回音以后改交别人、又改回来原样再叫，都没回音；中间那个会话来认：说的还是最后那一次，还能再交', async (t) => {
+  const desk = await several(t, '甲');
+  const { env } = desk;
+  desk.outcome = 'lost';
+  for (const to of ['s1', 's2', 's1']) await desk.all('甲', to);
+  assert.equal(new Set(env.world.calls.map(({ id }) => id)).size, 2);
+  await read(env, desk.item('甲'), 's2');
+  assert.deepEqual([(await desk.row('甲')).to, (await desk.row('甲')).result], ['s1', 'unknown']);
+  assert.deepEqual(await queued(env), [desk.甲.id]);
+});

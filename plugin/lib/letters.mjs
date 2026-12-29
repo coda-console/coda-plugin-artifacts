@@ -38,11 +38,11 @@ export function pending(card, { threads, rounds = {} }) {
   });
 }
 
-/** 会话 `to` 认下了 `at` 那封里的 `id` 这一条；后来有没有另交给别的会话、还说不准的一封。`moved` 的不算，那是给原来那个会话留的。 */
-export const elsewhere = (cards, id, { to, at }, book) => cards.some((card) => {
-  const whom = card.to ?? card.asker; // 正叫着还没定的，看先给谁
-  return !card.moved && whom !== to && card.at >= at && pending({ ...card, to: whom }, book).some(({ thread }) => thread === id);
-});
+/** 这一条最后一次是不是交给了 `to` 以外的会话、还说不准。`calls`：叫过的几次，按先后 [{ card, to }]，同一封再叫也算一次。 */
+export const elsewhere = (calls, id, to, book) => {
+  const last = calls.findLast(({ card }) => card.threads.some((one) => one.thread === id));
+  return last !== undefined && last.to !== to && pending({ ...last.card, to: last.to }, book).some(({ thread }) => thread === id);
+};
 
 /** `cards`（按先后）里至少到了一封，不知道是哪封：不管是哪封都到了的几条，也就是每一封里都有的；话到最早那封为止。 */
 export const certain = ([first, ...rest]) => first.threads.filter((one) => rest.every((card) => card.threads.some(({ thread, round }) => thread === one.thread && round === one.round)));

@@ -361,7 +361,7 @@ async function roundAmid(t, seed) {
 
 // ---- 说不准的时候关掉、改投、几组一起交 ----
 
-const parts = { 关着时又交: 0, 新收件人来认: 0, 几样都有: 0, 一组都没成: 0, 途中关掉: 0, 接着又按: 0, '先读一条再读另一条，中间那条另写过、没到': 0, '到的是几条的一封，后来短的那封带着补的话、没到': 0, '没到的一封里只点了几条': 0, '改交的那次没回音，先前那个会话来认': 0 };
+const parts = { 关着时又交: 0, 新收件人来认: 0, 几样都有: 0, 一组都没成: 0, 途中关掉: 0, 接着又按: 0, '先读一条再读另一条，中间那条另写过、没到': 0, '到的是几条的一封，后来短的那封带着补的话、没到': 0, '没到的一封里只点了几条': 0, '改交的那次没回音，先前那个会话来认': 0, '改回原来那个会话也没回音，中间那个来认': 0 };
 
 /**
  * 四条批注分给两个会话，每封信通不通各是各的：单条点、换个会话点、挑几条、全部发给助手、说改删、关掉打开、移出待交、撤回、归档、重启，
@@ -519,7 +519,11 @@ async function roundParts(t, seed) {
     trail.push(`${session} 拿 ${letter.id.slice(0, 4)} 的 [${name(one)}]${item.slice(item.indexOf('#'))} 来${what}`);
     const before = await itemOf(env, item);
     const known = before?.letters.some((each) => each.to === session);
-    if (!known && one.last && one.last.to !== session) parts['改交的那次没回音，先前那个会话来认'] += 1;
+    if (!known && one.last && one.last.to !== session) {
+      parts['改交的那次没回音，先前那个会话来认'] += 1;
+      const newest = world.calls.findLast((call) => inside(call.message).includes(one));
+      if (world.calls.some((call) => call.id === newest.id && call.at < letter.at)) parts['改回原来那个会话也没回音，中间那个来认'] += 1;
+    }
     for (const each of threads) if (each.last?.to === session) each.last = null;
     if (before?.letters.length > 0 && !known) parts.新收件人来认 += 1;
     const start = world.taken.indexOf(letter);
@@ -565,18 +569,35 @@ async function roundParts(t, seed) {
     // 收下了、没听到回音的那几条里，动一条再交其中几条：三条意见都从这里来。
     const last = (await loose()).findLast((each) => inside(each.message).filter((one) => !one.closed).length > 1);
     if (last && chance(0.45)) {
-      const one = pick(inside(last.message).filter((each) => !each.closed));
-      const what = pick(['说', '说', '关', '都不动']);
+      const all = inside(last.message).filter((each) => !each.closed);
+      const one = pick(all);
+      const short = all.length > 2 && chance(0.7); // 三条的一封：一条补了话，只再交其中两条
+      const what = short ? '说' : pick(['说', '说', '关', '都不动']);
       trail.push(`${what}[${name(one)}]`);
       one.last = null;
       if (what === '说') await post(env, 'comments/reply', { thread: one.id, text: words(), session: 's1' });
       else if (what === '关') await turn(one, true);
       const mates = inside(last.message).filter((each) => !each.closed && each !== one).toSorted(() => rand() - 0.5);
-      const some = [...(one.closed ? [] : [one]), ...mates.slice(0, pick([0, 1, 1, 2]))];
+      const some = [...(one.closed ? [] : [one]), ...mates.slice(0, short ? 1 : pick([0, 1, 1, 2]))];
       cut = true;
       if (some.length > 0) await run(some, last.session, some.length === 1 && chance(0.5));
       cut = false;
       if (chance(0.75)) await visit(last);
+      continue;
+    }
+    // 收下了、没听到回音的，改交给别的会话、有时又改回来，还是没回音，先前的哪一个才来认：辛说的先后都从这里来。
+    const lone = (await loose()).findLast((each) => inside(each.message).some((one) => !one.closed));
+    if (lone && chance(0.3)) {
+      const other = pick(['s1', 's2', 's3'].filter((id) => id !== lone.session));
+      const path = pick([[other], [other, lone.session]]);
+      for (const [nth, to] of path.entries()) {
+        cut = nth === path.length - 1;
+        const some = inside(lone.message).filter((each) => !each.closed);
+        if (some.length > 0) await run(some, to, some.length === 1 && chance(0.5));
+      }
+      cut = false;
+      const early = (await loose()).filter((each) => each.session !== path.at(-1));
+      if (early.length > 0) await visit(early.at(-1));
       continue;
     }
     if (dice < 0.12) {
@@ -650,7 +671,7 @@ test('随机：叫的途中有别的动作', { concurrency: 6 }, async (t) => {
   await Promise.all(Array.from({ length: to - from + 1 }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundAmid(one, from + n))));
 });
 // 三条意见的摆法要凑得巧才碰到：没指定种子时多跑几倍，一颗几十毫秒。
-const PARTS = process.env.START_SEEDS ? 1 : 5;
+const PARTS = process.env.START_SEEDS ? 1 : 8;
 test('随机：说不准的时候关掉、改投、几组一起交', { concurrency: 6 }, async (t) => {
   await Promise.all(Array.from({ length: (to - from + 1) * PARTS }, (_, n) => t.test(`种子 ${from + n}`, (one) => roundParts(one, from + n))));
 });

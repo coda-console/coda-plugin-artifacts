@@ -1023,7 +1023,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     const items = [];
     const skipped = [];
     const clear = [];
-    const others = came ? [...[...(await letters.list(id)).values()].filter((each) => !calling.has(each.letter)), ...[...calling.values()].filter((out) => out.id === id).map((out) => out.card)] : [];
+    const calls = came ? await callsOf(id) : [];
     const present = card.threads.filter((one) => threads.some((candidate) => candidate.id === one.thread));
     skipped.push(...card.threads.filter((one) => !present.includes(one)).map((one) => ({ thread: one.thread, item: itemId(one.thread, one.round), reason: 'gone' })));
     for (const one of present) {
@@ -1047,8 +1047,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       if (!came) {
         // 只移出出发时选中的队列项；投递期间人又给这个线程写了新的批注（信里没有）：留在队列里，下次交出时带上（这一轮还没开始，会重发同一轮）。
         if (unchanged(target, one, card.at)) dequeueEntries(ledger, [...one.entries, ...departing.get(one.thread) ?? []]);
-      } else if (notHanded(target, list, ledger.reached[one.thread]).length === 0 && !elsewhere(others, one.thread, { to: entry.to, at: card.at }, { threads, rounds: ledgerRounds })) {
-        // 没有欠着的话了，后来也没有另交给别的会话、还说不准的（有的话那一次各算各的，人还能再交）：这一条在待交里的每一项都用不着，没听到回音以后又放进去的也是。
+      } else if (notHanded(target, list, ledger.reached[one.thread]).length === 0 && !elsewhere(calls, one.thread, entry.to, { threads, rounds: ledgerRounds })) {
+        // 没有欠着的话了，最后一次也不是交给别的会话、还说不准的（是的话那一次各算各的，人还能再交）：这一条在待交里的每一项都用不着，没听到回音以后又放进去的也是。
         ledger.queue = ledger.queue.filter((queued) => queued.thread !== one.thread);
         if (!list.some((round) => round.letters.some((sent) => sent.at > card.at))) clear.push(one.thread);
       }
@@ -1056,6 +1056,18 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     }
     return legacy !== undefined ? find(threads, legacy) : { letter, to: entry.to, items, skipped, rev, queue: queueView(liveQueueOf(threads, ledger.queue), ledger.writers), ...(came ? { clear } : {}) };
   });
+
+  /** 存着的信各是什么时候叫的，按先后；正叫着的排最后：[{ card, to }]。叫了没来得及记的照写下的时刻。 */
+  async function callsOf(id) {
+    const now = [...calling.values()].filter((out) => out.id === id).map(({ card }) => ({ card, to: card.to ?? card.asker }));
+    const cards = [...(await letters.list(id)).values()];
+    const rows = (await readDeliveries(id)).filter((row) => row.kind === 'comment');
+    const past = cards.map((card) => {
+      const n = rows.findLastIndex((row) => row.letter === card.letter && row.to === card.to);
+      return { card, to: card.to, n, at: rows[n]?.at ?? card.at };
+    }).sort((a, b) => (a.at === b.at ? a.n - b.n : a.at < b.at ? -1 : 1));
+    return [...past, ...now];
+  }
 
   /** 存着的、里头还有说不准的几条的信（正在叫的不算），按先后：[{ card, unsure（说不准的几条） }]。账读不了当没有。 */
   async function hanging(id) {
@@ -1096,7 +1108,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const card = { ...first, threads: sure.filter((one) => unsure.includes(one)) };
       if (card.threads.length === 0) return; // 正叫着的时候撤回了、删了
       const { clear } = await bookSent(id, await readMeta(state, id), { letter: card.letter, card, reads: [] }, { to: session, how: 'start' }, { came: true });
-      // 还欠着话的、后来又收过一封的、另交给了别的会话还说不准的，不写这一行：送达状态看最近一行，会把后面那次的盖掉。
+      // 还欠着话的、后来又收过一封的、最后一次交给了别的会话还说不准的，不写这一行：送达状态看最近一行，会把后面那次的盖掉。
       if (clear.length > 0) await logLines(id, { id: newId('d'), by: { actor: 'person', session: card.from }, to: session, kind: 'comment', thread: clear[0], letter: card.letter, chars: card.words.length, how: 'start', result: 'told' }, clear);
     } catch (error) {
       console.warn(`会话拿着编号来了，没给它补记上（${id} ${threadId}#${round}）：${error.message}`);
