@@ -1,5 +1,6 @@
 // 多页台子：同一个模块、同一个会话，浏览器里真的开几页。每一页有自己的打开参数、视图实例、断网开关；
 // 「没交上的改动」那一格照客户端的键分（设备 + 打开参数），载入时给一份、之后整份盖。
+// 要照新客户端「一份文件一个标签」走的，用 `rig.side()`（tabs-rig.mjs）：标签、格子、藏几页、重启都由它管，这里只管页面和模块。
 // 视图直接当顶层页（沙箱来源，和 harness-html.mjs 一样），外面那一半在同一页里做。用它的是 harness-several.mjs。
 import { mkdir, mkdtemp, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -13,6 +14,7 @@ import * as plugin from '../plugin/main.mjs';
 import { launch } from './cdp.mjs';
 import { mayGo, startEmbeds } from './harness-embeds.mjs';
 import { ENTRY, TYPES, entryHtml, relay } from './harness-host.mjs';
+import { createSide } from './tabs-rig.mjs';
 import { mockTurns } from './turns-rig.mjs';
 
 const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
@@ -37,6 +39,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
   await mkdir(join(root, 'state')); await mkdir(join(root, 'workspace')); await mkdir(SHOTS, { recursive: true });
   const workspace = await realpath(join(root, 'workspace'));
   const SESSION = 'multi-session';
+  const sessions = new Set([SESSION]);
   let cwd = workspace; // 会话的工作目录，能中途换
   const turns = mockTurns(SESSION);
   const told = [];
@@ -46,7 +49,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     views: { register: (id, provider) => register(providers, id, provider) },
     serve: async (id, handler) => register(services, id, handler),
     query: async () => ({ state: 'ready', path: cwd, project: null }),
-    list: async () => [{ id: SESSION, spec: { project: 'harness', parent: null }, status: { title: '开了几页的会话', archived: false } }],
+    list: async () => [...sessions].map((id) => ({ id, spec: { project: 'harness', parent: null }, status: { title: '开了几页的会话', archived: false } })),
     handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
     stream: async () => ({ dispose: () => {} }),
     // 图片的算图进程是真的。
@@ -110,7 +113,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
       res.write(': open\n\n');
       let closed = () => {};
       p.told = (message) => res.write(`data: ${JSON.stringify(message)}\n\n`);
-      providers.get('board')?.open({ id: `view-${p.n}-${++p.opens}`, view: 'board', context: { session: SESSION, args: p.args }, caller: { local: true }, postMessage: p.told, onMessage: (fn) => { p.hear = fn; }, onContext() {}, onClose: (fn) => { closed = fn; } });
+      providers.get('board')?.open({ id: `view-${p.n}-${++p.opens}`, view: 'board', context: { session: p.session, args: p.args }, caller: { local: true }, postMessage: p.told, onMessage: (fn) => { p.hear = fn; }, onContext() {}, onClose: (fn) => { closed = fn; } });
       return void req.on('close', () => closed());
     }
     if (url.pathname === '/bridge') {
@@ -120,6 +123,9 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
       if (method === 'post') await p.hear?.(params.message);
       if (method === 'state') { slots.set(slotKey(p), params.value); }
       if (method === 'embed') value = embeds.embed(params.url);
+      if (method === 'open' && p.onOpen) {
+        try { await p.onOpen(params.target ?? { url: params.url }); } catch (error) { return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ error: error.message })); }
+      }
       return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ value }));
     }
     if (url.pathname.startsWith('/service/')) {
@@ -143,7 +149,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
     if (file !== ENTRY) return res.end(content);
     const origin = originOf(p.n);
-    const page = entryHtml(content, { origin, session: SESSION, platform: p.phone ? 'ios' : 'mac', args: p.args, limits: true, state: slots.get(slotKey(p)) ?? null, embeds: embeds.origin })
+    const page = entryHtml(content, { origin, session: p.session, platform: p.phone ? 'ios' : 'mac', args: p.args, limits: true, state: slots.get(slotKey(p)) ?? null, embeds: p.guest ? null : embeds.origin, frames: 'no' })
       .replaceAll(`${origin}/service/`, `${origin}/p/${p.n}/service/`).replace('opening:1', p.bare ? 'machine:null' : `opening:${p.opening}`);
     return res.end(page.replace('<head>', () => `<head><base href="${origin}/p/${p.n}/view/view/">${HOSTING(p.n)}`));
   }
@@ -157,9 +163,10 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
   let made = 0;
   let openings = 0; // 打开的编号：整台设备一起数，和客户端一样
   /** 开一页。`file`：打开参数里的那份，null 是没给参数。`bare`：宿主不说是第几次打开（旧的客户端）。`device`：同一台设备的页共用存底的格子。`args` 直接给参数；`hold`：一开始就扣着哪几条请求的回答 { part, gate }。 */
-  async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false, hold = null } = {}) {
+  async function open(file, { phone = false, device = phone ? 'phone' : 'mac', args = file === null ? null : { path: file }, wait = true, opening = (openings += 1), bare = false, hold = null, session = SESSION, key = `${device}|${JSON.stringify(args)}`, guest = false, opens = null } = {}) {
+    sessions.add(session);
     const n = ++made;
-    const p = { n, key: `${device}|${JSON.stringify(args)}`, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), offline: false, block: null, hold, hear: null };
+    const p = { n, key, session, guest, onOpen: opens, args, phone, device, opening, bare, opens: 0, calls: [], streams: new Map(), offline: false, block: null, hold, hear: null };
     pages.set(n, p);
     const page = await browser.page({ width: phone ? 390 : 1000, height: phone ? 780 : 760, mobile: phone, newWindow: true, guard: mayGo });
     p.page = page;
@@ -174,6 +181,10 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     p.text = () => p.ev(`[...document.querySelectorAll('.cm-content .cm-line')].map((line) => line.textContent).join('\\n')`);
     /** 人在会话里又点了一次：客户端给这一页换打开参数，不重新载入。重来时照新的参数。 */
     p.go = (name, more = {}) => ((p.args = name === null ? null : { path: name }), p.ev(`void __rig.event('context', ${JSON.stringify({ session: SESSION, args: name === null ? null : { path: name }, ...(p.bare ? {} : { opening: (p.opening = openings += 1) }), ...more })})`));
+    /** 宿主把新的打开参数给这一页，不重新载入。 */
+    p.tell = (next, number) => ((p.args = next), (p.opening = number), p.ev(`void __rig.event('context', ${JSON.stringify({ session: p.session, args: next, opening: number })})`));
+    /** 藏起来、露出来。`dom`：网页自己也知道（Mac 上那一层真的不画了；iPhone 上只是透明，网页不知道）。 */
+    p.shown = (yes, dom) => p.ev(`(() => { ${dom ? `Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => ${yes ? "'visible'" : "'hidden'"} }); Object.defineProperty(document, 'hidden', { configurable: true, get: () => ${!yes} }); document.dispatchEvent(new Event('visibilitychange'));` : ''} __rig.event('visibility', { visible: ${yes} }); })()`);
     p.visible = (yes) => p.ev(`void __rig.event('visibility', ${JSON.stringify({ visible: yes })})`);
     p.inside = (code) => p.ev(`__rig.inside(${JSON.stringify(code)})`);
     p.errors = async () => [...await p.ev('__rig.errors').catch(() => []), ...page.problems.filter((one) => !one.includes("status of 404"))];
@@ -241,7 +252,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
   const asAgent = { caller: { local: true, parent: { kind: 'coda/thread@1', id: SESSION, get turnId() { return turns.id; } } } };
   const op = (kind) => (operation, input) => operations.get(`${kind} ${operation}`)(input, asAgent);
   const text = op(TEXT_KIND), artifact = op(ARTIFACT_KIND);
-  return {
+  const all = {
     rig, SESSION, workspace, root, net, instead, slots, told, turns, pages, browser, embeds, operations, open, text, artifact, plugin,
     at: (name) => join(workspace, name),
     put: (name, content) => writeFile(join(workspace, name), content),
@@ -295,4 +306,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
       await plugin.buffer.close().catch(() => {});
     },
   };
+  /** 一台设备上会管标签的侧栏，见 tabs-rig.mjs。 */
+  all.side = (options) => createSide(all, options);
+  return all;
 }
