@@ -1325,7 +1325,14 @@ step('键盘：名单里的行、× 都能走到，去掉一份以后键盘还�
 step('口子：页面里看另一份文件都经同一个函数，去掉眼前这份、换到旁边那份的不算', async (rig, phone) => {
   await files(rig);
   await rig.put('链.md', '# 链\n\n去看[甲](甲.md)。\n');
-  rig.instead.set('view/host/turn-to.mjs', 'export const pageKind = () => ({ one: false, apart: false });\nexport const createTurn = () => ({ one: false, to: (target, here) => ((window.__turned ??= []).push(target.path), here(target)) });\nexport const STALE = \'\';\nexport const whereIs = async () => ({ why: \'\' });\n');
+  // 只顶替这两个，别的照真的来：页面从这份里还取了别的，少给一样就起不来
+  const source = await readFile(new URL('../plugin/view/host/turn-to.mjs', import.meta.url), 'utf8');
+  const others = source.replace('export function pageKind(', 'function pageKindFor(').replace('export function createTurn(', 'function createTurnFor(');
+  assert.ok(!/export function (pageKind|createTurn)\(/.test(others));
+  rig.instead.set('view/host/turn-to.mjs', `${others}
+export const pageKind = () => ({ one: false, apart: false });
+export const createTurn = () => ({ one: false, to: (target, here) => ((window.__turned ??= []).push(target.path), here(target)) });
+`);
   const a = await rig.open('链.md', { phone });
   await at(a, '链.md');
   await a.click('.md-preview a', '甲');
