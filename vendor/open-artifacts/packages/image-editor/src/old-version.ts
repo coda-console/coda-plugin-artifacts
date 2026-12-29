@@ -41,6 +41,7 @@ export function connectVersions({ chrome, desk, history, entered, redraw }: Vers
   let shown = false;
   const viewer = createVersionViewer<PictureDocs, string, never>({
     noun: '图片',
+    origin: '原图',
     async load(from, n) {
       const paths = Object.keys(await from.files(n)).filter((path) => path.startsWith(PREFIX));
       const docs = new Map(await Promise.all(paths.map(async (path) => [path.slice(PREFIX.length), JSON.parse(await from.read(n, path))] as const)));

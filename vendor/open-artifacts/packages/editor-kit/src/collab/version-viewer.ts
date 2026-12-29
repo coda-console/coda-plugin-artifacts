@@ -57,6 +57,8 @@ export interface VersionEditor<P, D, Part> {
   notify?(message: { title: string; description?: string }): void;
   /** 话里怎么叫它，默认「内容」。 */
   noun?: string;
+  /** 文件交到这里时本来的样子（第一版）叫什么，写在「谁」的位置；不给就照谁改的写。 */
+  origin?: string;
 }
 
 export interface VersionViewerState<P, D> {
@@ -127,7 +129,7 @@ export function versionTime(at: string, today: Date = new Date()): string {
 
 /** 「10:31 你改的」；还不知道是什么时候的，写第几版。 */
 export function versionTitle({ n, at, who }: Pick<VersionEntry, 'n' | 'at' | 'who'>, today?: Date): string {
-  return at === '' ? `第 ${n} 版` : `${versionTime(at, today)} ${who}${/改动$|版本$/.test(who) ? '' : '改的'}`;
+  return at === '' ? `第 ${n} 版` : `${versionTime(at, today)} ${who}${/改动$|版本$|^原图$/.test(who) ? '' : '改的'}`;
 }
 
 const NOTHING = {
@@ -181,7 +183,7 @@ export function createVersionViewer<P, D = unknown, Part = unknown>(editor: Vers
       // 夹在一条中间的，时间用那一条的，和看它时写着的一样。比最老的一条还早的，可能已经不在历史里了，不说几点。
       const old = restoredFrom === undefined ? undefined : found.findLast((other) => other.n >= restoredFrom);
       const back = !old ? '' : old === found.at(-1) && old.n !== restoredFrom ? '回到以前的一版' : `回到 ${versionTime(old.at)} 那一版`;
-      return { n, first, at, who: whoOf(version), what: editor.describe?.(version) || back };
+      return { n, first, at, who: editor.origin !== undefined && n === 1 && version.author.id === 'external' ? editor.origin : whoOf(version), what: editor.describe?.(version) || back };
     });
     store.setState({ versions });
     const { viewing } = get();
