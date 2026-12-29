@@ -108,6 +108,7 @@ export const DISK = 'disk';
 export const CARRIED = 'carried';
 
 const ACTORS = new Set(['person', 'agent', 'external']);
+const isSpan = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger);
 const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value) && !(value instanceof BlobRef);
 const isDocument = (value) => value === null || isRecord(value);
 const isName = (value) => typeof value === 'string' && value !== '';
@@ -164,7 +165,7 @@ async function readBatches(state, id, withRaw) {
     if (entry.type === WRITTEN && typeof entry.hash === 'string' && Number.isInteger(entry.v)) {
       written = { hash: entry.hash, v: entry.v };
       said.push([entry.hash, entry.v]);
-      if (Array.isArray(entry.lacking)) vouched.push({ v: entry.v, lacking: entry.lacking });
+      if (Array.isArray(entry.lacking)) vouched.push({ v: entry.v, lacking: entry.lacking.filter(isSpan) });
       disk = [];
       // 标记只结清它那一版和之前的批：补记的标记（buffer.mjs 的 record）排得再靠后，也不说明比它新的批写进去了。
       for (const [id, batch] of unsettled) if (batch.lines.get(0).v <= entry.v) unsettled.delete(id);
@@ -281,14 +282,17 @@ export function newerProblem(history, v) {
 }
 
 /**
- * 成品的格式：要拼出第 `v` 版，记录里缺着哪几版（没缺为 []）。外面整份换上一版时已经缺着的不算：那一版照缺着的样子把整份说全了。
+ * 成品的格式：要拼出第 `v` 版，记录里缺着哪几段 [从, 到]（没缺为 []）。版本号是从磁盘上读来的，可能大得没边，所以只记两头，不一个一个数。外面整份换上一版时已经缺着的不算：那一版照缺着的样子把整份说全了。
  * 只免当时就缺着的那几版：换上以后更早的又坏了一行，那一版说的就不全了，照算缺。
  */
 export function gapsOf({ versions, vouched }, v) {
-  const known = new Set(versions.map((version) => version.v));
   const lacking = [];
-  for (let one = 1; one <= v; one += 1) if (!known.has(one)) lacking.push(one);
-  return vouched.some((vouch) => vouch.v <= v && lacking.every((one) => vouch.lacking.includes(one))) ? [] : lacking;
+  let next = 1;
+  for (const one of [...versions.map((version) => version.v).filter((known) => known <= v), v + 1]) {
+    if (one > next) lacking.push([next, one - 1]);
+    next = one + 1;
+  }
+  return vouched.some((vouch) => vouch.v <= v && lacking.every(([from, to]) => vouch.lacking.some((span) => span[0] <= from && to <= span[1]))) ? [] : lacking;
 }
 
 /** 这是哪一本：最近一次接来时起的编号（docs/module-api.md 第 17 节），没接过就是第一版那一批的编号，一版都没有为 null。 */
@@ -399,8 +403,9 @@ export function groupVersions(history) {
       const undone = last?.members.at(-1);
       const beside = !version.redo && undone?.entries[0].b === version.undoes;
       if (beside && last.members.pop() && last.members.length === 0) groups.pop();
+      // 往回找最早倒过来的是哪一步。记录在磁盘上，可能坏成指着自己、互相指着：只往更早的版本走，走不下去就停在那一步。
       let step = version;
-      while (step.undoes && batches.has(step.undoes)) step = batches.get(step.undoes);
+      for (let from = batches.get(step.undoes); from && from.v < step.v; from = batches.get(step.undoes)) step = from;
       groups.push({ actor: version.actor, session: version.session, turned: `${version.redo ? '重做' : '撤'}了：${sayOfBatch(history.format, step.entries)}`, members: beside ? [undone, version] : [version] });
       continue;
     }

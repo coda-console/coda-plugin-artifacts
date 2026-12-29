@@ -1,6 +1,6 @@
 // 成品的格式怎么写回（plugin/lib/derived.mjs）：起头、出图、收尾，算不出来再试，欠着的起来自己补，助手等写进文件。
 import assert from 'node:assert/strict';
-import fsp, { mkdir, readFile, readdir, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import fsp, { appendFile, mkdir, readFile, readdir, realpath, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { join, relative } from 'node:path';
 import test from 'node:test';
@@ -16,8 +16,8 @@ import { createDesk, derivedFormat, paint, photo, pixelsOf } from './support/der
 import { failAppend, failRename, failSync, journal } from './support/faults.mjs';
 import { mockCoda, sleep, tempDir, waitFor, workspaceOf } from './support/mock-coda.mjs';
 
-async function begin(t, options) {
-  const env = await pictures();
+async function begin(t, options, given) {
+  const env = await pictures(given);
   t.after(async () => {
     env.desk.fail(0);
     env.desk.go();
@@ -430,6 +430,65 @@ test('助手写完等写进文件；等不到、算不出来、被外面换掉�
   await env.put(photo('外面的'));
   await env.check();
   assert.match((await wait).note, new RegExp(`文件被外面换了，你刚才的改动在第 ${back.version + 1} 版`));
+});
+
+test('外面换回一张缺原料的旧成品：只能看了，还没写进文件的那一版照实说没写进去、为什么', async (t) => {
+  const env = await begin(t);
+  const key = await env.matter.put(env.id, Buffer.from('一笔'));
+  const say = (id, color, more) => env.write([layer(id, color, 'n', more)], { actor: 'agent', checkDisk: true });
+  assert.deepEqual([await say('a', 'red', { key }), await say('a', 'blue')].map(({ version, landed, note }) => [version, landed, note]), [[2, true, undefined], [3, true, undefined]]);
+  const two = paint(await env.at(2));
+  for (const write of [() => say('b', 'green'), () => env.buffer.restore(env.id, { version: 1, actor: 'agent' })]) {
+    env.desk.hold();
+    const wait = write();
+    await rendering(env, 1);
+    await env.put(two);
+    await rm(join(fileDir(env.state, env.id), 'matter', key));
+    const { problem } = await env.check();
+    assert.equal(problem.code, 'read_only');
+    const receipt = await wait;
+    assert.deepEqual([receipt.landed, receipt.note], [false, problem.message]);
+    env.desk.go();
+    await flush(env);
+    assert.deepEqual(await env.disk(), two);
+    // 原料补回来，再换一张别的，接着能写：下一轮照样摆。
+    await env.matter.put(env.id, Buffer.from('一笔'));
+    await env.put(photo('外面的'));
+    assert.equal((await env.check()).problem, null);
+    assert.equal((await say('c', 'red')).landed, true);
+  }
+});
+
+test('写进去过的那一版，后来只能看了也还是写进去过', async (t) => {
+  const env = await begin(t);
+  const key = await env.matter.put(env.id, Buffer.from('一笔'));
+  await env.write([layer('a', 'red', 'n', { key })]);
+  await flush(env);
+  const two = await env.disk();
+  const receipt = await env.write([layer('a', 'blue')], { actor: 'agent', waitForLanding: false });
+  await flush(env);
+  await isPaintingOf(env, 3);
+  await env.put(two);
+  await rm(join(fileDir(env.state, env.id), 'matter', key));
+  assert.equal((await env.check()).problem.code, 'read_only');
+  assert.deepEqual(await env.buffer.waitForLanding(env.id, receipt), { ...receipt, landed: true });
+});
+
+test('等着写进文件时，版本记录里有了更新的版本写的东西：照实说没写进去、为什么', async (t) => {
+  const env = await begin(t, undefined, { edition: 'old' });
+  env.desk.hold();
+  const wait = env.write([layer('a', 'red')], { actor: 'agent', checkDisk: true });
+  await rendering(env, 1);
+  await appendFile(env.log, `${JSON.stringify({ at: new Date().toISOString(), actor: 'person', session: null, op: 'set', path: 'future/extra', id: 'extra', before: null, after: {}, v: 3, b: 'newer', i: 0, n: 1 })}\n`);
+  const outside = photo('外面的');
+  await env.put(outside);
+  const { problem } = await env.check();
+  assert.match(problem.message, /更新插件以后才能接着改/);
+  const receipt = await wait;
+  assert.deepEqual([receipt.landed, receipt.note], [false, problem.message]);
+  env.desk.go();
+  await flush(env);
+  assert.deepEqual(await env.disk(), outside);
 });
 
 test('关的时候等一下手上这次；写不完的说出来，下次起来补', async (t) => {

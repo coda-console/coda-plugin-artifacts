@@ -1,10 +1,12 @@
 // 撤销和重做（plugin/lib/steps.mjs、缓冲层的 act，docs/module-api.md 第 24 节）：只退自己的，别人后来改的一样不动。
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import test from 'node:test';
+import { Worker } from 'node:worker_threads';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { createComments } from '../plugin/lib/comments.mjs';
-import { groupVersions } from '../plugin/lib/history.mjs';
+import { gapsOf, groupVersions } from '../plugin/lib/history.mjs';
 import { filesHandler } from '../plugin/lib/service.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { layer, pictures } from './support/derived-env.mjs';
@@ -368,6 +370,59 @@ test('记录里这几样写坏了：当没有，版本一样不少', async (t) =
   assert.equal((await env.history()).head, 4);
   assert.equal((await env.act(A, UNDO)).undone.done, true);
   assert.equal((await env.layer('t1')).color, '蓝');
+});
+
+test('记录里「倒过来的是哪一批」指着自己、互相指着：版本列表照样列得出，一版不少', async (t) => {
+  const env = await world(t);
+  await env.act(A, text('t1', '一'));
+  for (const action of [UNDO, REDO]) await env.act(A, action);
+  await env.act(B, text('t2', '二'));
+  await env.act(A, UNDO);
+  await env.buffer.close();
+  const log = await readFile(env.log, 'utf8');
+  const all = groupVersions(await env.history());
+  const turned = log.split('\n').filter((line) => line.includes('"undoes"')).map((line) => JSON.parse(line));
+  assert.equal(turned.length, 3);
+  /** 第 i 个倒过来的那一批改成指着 to(i)。 */
+  const listed = async (to) => {
+    let i = 0;
+    await writeFile(env.log, log.split('\n').map((line) => (line.includes('"undoes"') ? line.replace(/"undoes":"[^"]+"/, `"undoes":"${to(i++)}"`) : line)).join('\n'));
+    const history = await env.history();
+    // 转不出来的话，同一批的 undoes 会被读上没完：数着，超了就当场红，不用等超时。
+    let reads = 0;
+    for (const version of history.versions.filter(({ undoes }) => undoes)) {
+      const { undoes } = version;
+      Object.defineProperty(version, 'undoes', { get: () => (assert.ok((reads += 1) < 200, '一直在往回找，转不出来'), undoes) });
+    }
+    const groups = groupVersions(history);
+    assert.equal(groups.reduce((sum, { from, version }) => sum + version - from + 1, 0), history.versions.length);
+    return groups.map(({ say }) => say ?? null);
+  };
+  // 好好的记录：重做、再撤，一路找回最早的那一步，说的都是它（不是倒过来以后的「删 t1」）。
+  assert.deepEqual(all.map(({ say }) => say ?? null).filter(Boolean), ['撤了：加 t1', '重做了：加 t1', '撤了：加 t1']);
+  assert.deepEqual(await listed((i) => turned[i].undoes), all.map(({ say }) => say ?? null));
+  for (const to of [(i) => turned[i].b, (i) => turned[(i + 1) % 3].b, (i) => turned[2 - i].b]) {
+    const says = await listed(to);
+    assert.equal(says.filter((say) => /^(撤|重做)了：./.test(say)).length, 3, JSON.stringify(says));
+  }
+});
+
+test('记录里有一版的号大得没边：缺着哪几版说得清，不一个一个数过去', async () => {
+  // 一个一个数的话会一直攒着，直到这条线程的内存用完：照它有没有用完看，不看花了多久。
+  const code = `const { gapsOf } = await import(${JSON.stringify(new URL('../plugin/lib/history.mjs', import.meta.url).href)});
+    const { parentPort } = await import('node:worker_threads');
+    const of = (list, vouched = []) => ({ versions: list.map((v) => ({ v })), vouched });
+    parentPort.postMessage(gapsOf(of([1, 2, 5, Number.MAX_SAFE_INTEGER - 1]), Number.MAX_SAFE_INTEGER - 1).length);`;
+  const worker = new Worker(`import(${JSON.stringify(`data:text/javascript,${encodeURIComponent(code)}`)})`, { eval: true, resourceLimits: { maxOldGenerationSizeMb: 64 } });
+  const [gaps] = await once(worker, 'message');
+  await worker.terminate();
+  assert.equal(gaps, 2);
+  const of = (list, vouched = []) => ({ versions: list.map((v) => ({ v })), vouched });
+  assert.deepEqual([gapsOf(of([1, 2, 3]), 3), gapsOf(of([1, 4, 5]), 5), gapsOf(of([2, 5]), 6), gapsOf(of([1, 4]), 2)], [[], [[2, 3]], [[1, 1], [3, 4], [6, 6]], [[2, 2]]]);
+  // 换上那一版时就缺着的不算；那以后又缺的照算。
+  assert.deepEqual(gapsOf(of([1, 4, 5], [{ v: 5, lacking: [[2, 3]] }]), 5), []);
+  assert.deepEqual(gapsOf(of([1, 5], [{ v: 5, lacking: [[2, 3]] }]), 5), [[2, 4]]);
+  assert.deepEqual(gapsOf(of([1, 4, 5], [{ v: 5, lacking: [[2, 3]] }]), 4), [[2, 3]]);
 });
 
 test('没退成的那一行说到的版本号，也不再给别的版用', async (t) => {

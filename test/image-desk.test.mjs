@@ -76,6 +76,73 @@ test('换了新的接它自己原来的位置；搭在别人那件上的，不�
   await assert.rejects(run((await another('desk.mjs', REPLACE)).deskFor), { name: 'AssertionError' });
 });
 
+test('同一格里新的一份现成就有：排着的旧的被顶掉，不再做；搭在同一件上、不在这一格的照做', async () => {
+  const run = async (make) => {
+    const { desk, heard, text } = byHand(make), said = (job) => job.then(() => '好了', ({ code }) => code);
+    const first = text('现成的');
+    await flush();
+    await heard[0].answer();
+    await first;
+    const busy = text('手上');
+    await flush();
+    const jobs = [text('旧的', { slot: 's' }), text('旧的'), text('只有它', { slot: 's2' })].map(said);
+    await flush();
+    const quick = [text('现成的', { slot: 's' }), text('现成的', { slot: 's2' })].map(said);
+    assert.deepEqual(await Promise.all(quick), ['好了', '好了']);
+    await flush();
+    for (let i = 1; i < heard.length; i++) {
+      await heard[i].answer();
+      await flush();
+    }
+    await busy;
+    assert.deepEqual(await Promise.all(jobs), ['unavailable', '好了', 'unavailable']);
+    assert.deepEqual(heard.map((it) => it.text.t), ['现成的', '手上', '旧的']);
+    await desk.close();
+  };
+  await run(deskFor);
+});
+
+test('同一格里新的一份问着有没有现成的，又来了一个更新的：先问的那个被顶掉，哪怕它有现成的', async () => {
+  const { desk, heard, text, common } = byHand();
+  const first = text('现成的');
+  await flush();
+  await heard[0].answer();
+  await first;
+  const { has } = common.store, asked = Promise.withResolvers();
+  common.store.has = async (key) => (await asked.promise, has(key));
+  const middle = text('现成的', { slot: 's' }).catch(({ code }) => code);
+  await flush();
+  common.store.has = has;
+  const last = text('最新的', { slot: 's' });
+  asked.resolve();
+  assert.equal(await middle, 'unavailable');
+  await flush();
+  await heard[1].answer();
+  await last;
+  assert.deepEqual(heard.map((it) => it.text.t), ['现成的', '最新的']);
+  await desk.close();
+});
+
+test('同一格里新的一份不再试了（弄死过两次进程）：排着的旧的一样被顶掉', async () => {
+  const { desk, heard, text } = byHand(), said = (job) => job.then(() => '好了', ({ code, final }) => `${code}${final ? '，不再试' : ''}`);
+  for (let i = 0; i < 2; i++) {
+    const bad = said(text('要命的'));
+    await flush();
+    await heard[i].die();
+    assert.equal(await bad, i ? 'unavailable，不再试' : 'unavailable');
+  }
+  const busy = text('手上');
+  await flush();
+  const old = said(text('旧的', { slot: 's' }));
+  await flush();
+  assert.equal(await said(text('要命的', { slot: 's' })), 'unavailable，不再试');
+  assert.equal(await old, 'unavailable');
+  await heard[2].answer();
+  await busy;
+  await desk.close();
+  assert.equal(heard.length, 3);
+});
+
 async function foreign(sips, make = deskFor) {
   const dir = await tempDir();
   const file = join(dir, 'photo.heic'), original = Buffer.from('旧照片');

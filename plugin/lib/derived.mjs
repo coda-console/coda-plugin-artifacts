@@ -620,7 +620,9 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       const { failures } = this;
       const answer = () => {
         if (v > this.lost.was && v <= this.lost.to) return false;
-        if (this.onDisk.v >= v || this.dirty.size === 0) return true;
+        if (this.onDisk.v >= v) return true;
+        if (this.readOnly) return false; // 只能看了，dirty 空着是不管了，不是都写进去了
+        if (this.dirty.size === 0) return true;
         return this.closed || this.finalVersion === this.version || this.failures > failures || this.diskProblem ? false : undefined;
       };
       this.enqueue(() => this.writeBack()).catch(() => {});
@@ -641,10 +643,10 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       }
     }
 
-    // 助手写完等写进文件再回答，回执带 landed；没等到的多一句 note。
+    // 助手写完等写进文件再回答，回执带 landed；没等到的多一句 note：只能看了的说为什么写不进去。
     async told(receipt, v, closing = false) {
       if (!closing && !this.closed && await this.landed(v)) return { ...receipt, landed: true };
-      return { ...receipt, landed: false, note: v <= this.lost.to ? replacedNote(v) : NOT_YET };
+      return { ...receipt, landed: false, note: this.readOnly?.message ?? (v <= this.lost.to ? replacedNote(v) : NOT_YET) };
     }
 
     // ---- 盖掉 Board 的几处 ----

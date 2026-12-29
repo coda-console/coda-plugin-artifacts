@@ -130,6 +130,29 @@ test('退了就收不下的整步不退，说为什么；下一次退的是更�
   assert.deepEqual([full.status, full.undone.done, full.undone.skipped.length, await env.layer('b')], [200, false, 1, undefined]);
 });
 
+test('挪走一层、别人在原处加一层、撤销挪走：两层先后一样了，照样放得进它俩中间；让开的那几层算同一步', async (t) => {
+  const env = await world(t), other = (action) => env.act(action, { stack: 's-2', origin: 'p-2' });
+  const tone = (id, after) => add(id, { kind: 'adjust', name: '调色', adjust: TONE }, { after });
+  for (const action of [words('a'), words('z'), words('m', { after: 'a' }), tone('tone', 'photo')]) await env.act(action);
+  await env.act({ do: 'order', layer: 'm', after: 'z' });
+  assert.equal((await other(words('n', { after: 'a' }))).status, 200);
+  await env.act({ do: 'undo' });
+  assert.equal((await env.layer('m')).place.ord, (await env.layer('n')).place.ord);
+  assert.deepEqual(await env.order(), ['photo', 'tone', 'a', 'm', 'n', 'z']);
+  // 调色层放错了，就接着作用在本该在它上面的那一层上：挪和加各一条。
+  for (const [action, want] of [
+    [{ do: 'order', layer: 'z', after: 'm' }, ['photo', 'tone', 'a', 'm', 'z', 'n']], [words('new', { after: 'm' }), ['photo', 'tone', 'a', 'm', 'new', 'n', 'z']],
+    [{ do: 'order', layer: 'tone', after: 'm' }, ['photo', 'a', 'm', 'tone', 'n', 'z']], [tone('tone-2', 'm'), ['photo', 'tone', 'a', 'm', 'tone-2', 'n', 'z']],
+  ]) {
+    const before = await env.documents(), answer = await env.act(action);
+    assert.equal(answer.status, 200, JSON.stringify(answer));
+    assert.deepEqual(await env.order(), want);
+    assert.deepEqual(answer.named.toSorted(), [`layers/${action.layer}`, 'layers/n'].toSorted());
+    assert.deepEqual((await env.act({ do: 'undo' })).undone.skipped, []);
+    assert.deepEqual(await env.documents(), before);
+  }
+});
+
 test('放图：先交字节再放，照比例放进框的正中；没交上来的不收；要转的转好，回执说缩了', async (t) => {
   const env = await world(t);
   const px = await env.upload(png(20, 10, 5));
@@ -201,7 +224,8 @@ for (let seed = from; seed <= to; seed += 1) {
     t.after(() => env.buffer !== first && env.buffer.close().catch(() => {}));
     const pictures = await Promise.all([png(6, 4, 1), png(3, 9, 2)].map((bytes) => env.matter.put(env.id, bytes)));
     const more = { createBuffer, runtimeFor, readHistory, stateAt, outside: (n) => writeFile(env.file, png(50, 30, seed * 1000 + n)) };
-    for (const [name, count] of Object.entries(await round(seed, imageWorld(env, more), imageMoves(pictures)))) total[name] = (total[name] ?? 0) + count;
+    const world = imageWorld(env, more);
+    for (const [name, count] of [...Object.entries(await round(seed, world, imageMoves(pictures))), ...Object.entries(world.placed)]) total[name] = (total[name] ?? 0) + count;
   });
 }
-test('随机撤销（图片）：每一样都碰到了', (t) => everyKind(t, total, ['undo', 'redo', 'partial', 'passed', 'again', 'kinds']));
+test('随机撤销（图片）：每一样都碰到了', (t) => everyKind(t, total, ['undo', 'redo', 'partial', 'passed', 'again', 'kinds', 'over', 'aside', 'tiedByUndo']));
