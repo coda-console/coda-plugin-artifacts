@@ -148,6 +148,7 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
   let chips = new Map<Side, HTMLButtonElement>();
   let frame = 0;
   let settle: ReturnType<typeof setTimeout> | undefined;
+  let stood: ReturnType<typeof setTimeout> | undefined; // 一直画着，数到时候就说画上了
   /** 那句话贴着的是第几处、离它多远：画面一动先照这个跟着。 */
   let held: { n: number; dx: number; dy: number } | null = null;
 
@@ -171,9 +172,14 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
     if (held && box) put(say, { x: box.x + held.dx, y: box.y + held.dy }, origin);
   };
 
+  const unstood = (): void => {
+    clearTimeout(stood);
+    stood = undefined;
+  };
   const erase = (): void => {
     cancelAnimationFrame(frame);
     clearTimeout(settle);
+    unstood();
     frame = 0;
     if (!drawn) return;
     drawn = false;
@@ -265,7 +271,13 @@ export function createPointed(focus: FocusCapability, surface: PointSurface): Po
       put(chip, edgeAt({ side, size: { w, h }, clear, avoid, at: { x: nearest.box.x + nearest.box.w / 2, y: nearest.box.y + nearest.box.h / 2 } }), ground);
     }
     // 画上了：看不见的写在边上了，认不出的没有更多可画。人看没看过由宿主照这一句定。
-    if (told !== point.id && surface.ready?.() !== false) focus.drew?.((told = point.id));
+    // 一直画着满一会儿才说：人正换走时效果先收，圈会闪一下，那不算。画面一直在动也照数，所以不跟 `settle` 用一个。
+    if (told === point.id) return;
+    if (surface.ready?.() === false) unstood();
+    else stood ??= setTimeout(() => {
+      stood = undefined;
+      if (point && drawn && !surface.hidden() && surface.ready?.() !== false) focus.drew?.((told = point.id));
+    }, SETTLE_MS);
   };
   const later = (): void => {
     if (!drawn) return;

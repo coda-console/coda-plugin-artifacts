@@ -1087,6 +1087,38 @@ for (const how of ['看着旧的一版', '试着面板的效果']) step(`小点�
   assert.deepEqual(await a.errors(), []);
 });
 
+for (const kind of ['白板', '图片']) step(`小点：${kind}试着面板的效果，助手来指，人从名单里换走：圈只闪一下，不算看过，点还亮着；换回来停住了才灭`, async (rig, phone) => {
+  await files(rig);
+  const [{ file, edit }, DOC] = [KINDS[kind], KINDS.文档.file];
+  if (kind === '图片') await edit(rig);
+  const a = await rig.open(file, { phone });
+  await at(a, file);
+  a.go(DOC);
+  await at(a, DOC);
+  await turn(a, file);
+  const compute = kind === '图片' ? "(inputs, artifact, kit) => kit.set('title', { 'text.size': inputs.size })" : "(inputs) => [{ op: 'update', path: 'elements/e8', patch: { w: inputs.size } }]";
+  await rig.artifact('propose', { file, at: SPOT[kind], say: '大小你自己挑', title: '大小', controls: [{ id: 'size', kind: 'slider', label: '多大', min: 60, max: 320, step: 1, value: 160 }], presets: [{ label: '小一号', inputs: { size: 90 } }], compute });
+  const button = '.ca-chrome .cc-tr [data-id="tune"]';
+  await until('面板到了', () => a.has(button, '1'));
+  await a.click(button);
+  await until('面板开了', async () => (await a.each('[data-tune-panel]')).length > 0);
+  await a.click('button', '小一号');
+  await until('套着效果，助手知道', async () => (await rig.artifact('point', { file, at: SPOT[kind], say: '看这里' })).views.some((one) => one.trying));
+  await sleep(1200); // 指的那一处取到了
+  assert.ok(!await lit(a), '套着效果不画');
+  await turn(a, DOC);
+  await until('名字旁亮点', () => nameDot(a));
+  await sleep(800);
+  assert.ok(await nameDot(a), '点还在');
+  await turn(a, file);
+  await until('亮着、看得见', () => lit(a), 15_000);
+  await until('点灭了', async () => !await nameDot(a));
+  await turn(a, DOC);
+  await sleep(600);
+  assert.ok(!await nameDot(a), '看过的不再亮');
+  assert.deepEqual(await a.errors(), []);
+});
+
 step('小点：网页忙着，助手指的那一处取到了、还没圈上，人就换走了：名单里照旧亮着；换回来圈上了才灭', async (rig, phone) => {
   await files(rig);
   const [{ file }, other] = [KINDS.网页, KINDS.文档.file];

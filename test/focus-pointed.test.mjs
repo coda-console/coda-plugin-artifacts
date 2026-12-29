@@ -194,33 +194,100 @@ test('不是为它换过来的：在屏外也不挪画面', (t) => {
   assert.deepEqual(one.went, []);
 });
 
+/** 一直画着满多久才说画上了。 */
+const STOOD_MS = 250;
 test('画上了说一次是哪一处，收了说没有；换一处再说；一处都认不出、露在边上的也算画上了', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const one = page(t, [null]);
+  t.mock.timers.tick(STOOD_MS);
   assert.deepEqual(one.drew, ['p1'], '认不出的画不了更多了');
   one.move();
+  t.mock.timers.tick(STOOD_MS);
   assert.deepEqual(one.drew, ['p1']);
   one.replace('p2');
-  one.move();
+  t.mock.timers.tick(STOOD_MS);
   assert.deepEqual(one.drew, ['p1', null, 'p2']);
   one.pointed.stop();
   assert.deepEqual(one.drew, ['p1', null, 'p2', null]);
 });
 
 test('位置还没问回来不说画上了，问回来了才说；别画的时候说没有', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let [ready, hidden, asks] = [false, false, 0];
   const one = page(t, [BOX], { ready: () => ((asks += 1), ready), hidden: () => hidden });
   one.move();
+  t.mock.timers.tick(STOOD_MS * 2);
   assert.deepEqual(one.drew, []);
   hidden = true;
   one.move();
   assert.deepEqual(one.drew, [], '没说过，不用收');
   [hidden, ready] = [false, true];
   one.move();
+  t.mock.timers.tick(STOOD_MS);
   assert.deepEqual(one.drew, ['p1']);
   const before = asks;
   one.move();
   assert.equal(asks, before, '说过了不再问');
   hidden = true;
   one.move();
-  assert.deepEqual(one.drew, ['p1', null]);
+  assert.deepEqual(one.drew, ['p1', null], '收了当场说');
+});
+
+test('画了没停满就收了、别画了的不说画上了；再画出来从头算', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let hidden = false;
+  const one = page(t, [BOX], { hidden: () => hidden });
+  t.mock.timers.tick(STOOD_MS - 1);
+  hidden = true;
+  one.move();
+  t.mock.timers.tick(STOOD_MS * 2);
+  assert.deepEqual(one.drew, []);
+  hidden = false;
+  one.move();
+  t.mock.timers.tick(STOOD_MS - 1);
+  assert.deepEqual(one.drew, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(one.drew, ['p1']);
+});
+
+test('画了没停满人就换走了（编辑器卸下）：不说画上了', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const one = page(t, [BOX]);
+  t.mock.timers.tick(STOOD_MS - 1);
+  one.pointed.stop();
+  t.mock.timers.tick(STOOD_MS * 2);
+  assert.deepEqual(one.drew, []);
+});
+
+test('画面一直在动，画着满了时候照样说画上了，只说一次；中途位置又没了的从头算', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let ready = true;
+  const one = page(t, [BOX], { ready: () => ready });
+  const roll = (ms) => {
+    for (let n = 0; n < ms; n += 10) {
+      one.move();
+      t.mock.timers.tick(10);
+    }
+  };
+  roll(STOOD_MS - 20);
+  ready = false;
+  roll(20);
+  ready = true;
+  roll(STOOD_MS - 20);
+  assert.deepEqual(one.drew, []);
+  roll(40);
+  assert.deepEqual(one.drew, ['p1']);
+  roll(STOOD_MS * 3);
+  assert.deepEqual(one.drew, ['p1']);
+});
+
+test('还没停满就换了一处指：新的那处重新算，原来那处不说', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const one = page(t, [BOX]);
+  t.mock.timers.tick(STOOD_MS - 1);
+  one.replace('p2');
+  t.mock.timers.tick(STOOD_MS - 1);
+  assert.deepEqual(one.drew, []);
+  t.mock.timers.tick(1);
+  assert.deepEqual(one.drew, ['p2']);
 });

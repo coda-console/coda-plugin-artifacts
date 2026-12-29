@@ -1244,7 +1244,8 @@ export interface FocusCapability {
   /** The person put the pointing `id` away; it goes in every page. */
   clear(id: string): void;
   /** What is drawn on screen now: the pointing `id`, or `null` when it is taken off. Only the editor knows, and the host takes nothing else for
-   *  "the person saw it". A place that cannot be found counts as drawn (there is no more to draw); one still being looked for does not.
+   *  "the person saw it". A place that cannot be found counts as drawn (there is no more to draw); one still being looked for does not,
+   *  nor one on screen for only a moment.
    *  Said by `createPointed` (editor-kit's `focus`), not by each editor. */
   drew?(id: string | null): void;
 }
