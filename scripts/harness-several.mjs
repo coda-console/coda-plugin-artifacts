@@ -1798,6 +1798,8 @@ step('标签：旧格子里别的文件的字，开着周报就提；到列表�
   const week = await front(side, WEEK);
   await until('提了两份', async () => (await kept(week)) === '还有 2 份别的文件有没交上的字，只在这一页里找得回来');
   await week.shot(`strays-bar-${phone ? 'ios' : 'mac'}`);
+  // 内容让到这一条下面，整页照旧正好一屏：多出一截的话，网页里滚到某处会带着外层一起滚走，顶上被盖住
+  assert.deepEqual(await week.ev(`(() => { const page = document.scrollingElement; page.scrollTo(0, 500); const at = page.scrollTop; page.scrollTo(0, 0); return { over: page.scrollHeight - page.clientHeight, at }; })()`), { over: 0, at: 0 }, '挂着一条时整页不能滚');
   // 这一条一直挂着：别的提示排在它下面，看得到、点得到
   side.refuse = '主窗口已关闭';
   await link(week);
