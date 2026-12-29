@@ -1045,6 +1045,48 @@ for (const both of [false, true]) step(`小点：图片上刚加的字，像素�
   assert.deepEqual(await a.errors(), []);
 });
 
+for (const how of ['看着旧的一版', '试着面板的效果']) step(`小点：图片${how}，助手来指，人走了：没画出来，不算看过；换回来圈上了才灭`, async (rig, phone) => {
+  await files(rig);
+  const [PIC, DOC] = [KINDS.图片.file, KINDS.文档.file];
+  const a = await rig.open(PIC, { phone });
+  await at(a, PIC);
+  a.go(DOC);
+  await at(a, DOC);
+  await turn(a, PIC);
+  await KINDS.图片.edit(rig);
+  await until('那一层到了', async () => !await KINDS.图片.old(a));
+  await KINDS.图片.ready(a);
+  if (how === '看着旧的一版') {
+    await lookBack(a);
+    await until('看着旧的', () => KINDS.图片.old(a));
+  } else {
+    const { proposal } = await rig.artifact('propose', {
+      file: PIC, at: 'title', say: '大小你自己挑', title: '标题的大小', controls: [{ id: 'size', kind: 'slider', label: '字号', min: 20, max: 200, step: 1, value: 60 }],
+      presets: [{ label: '大一号', inputs: { size: 90 } }], compute: "(inputs, artifact, kit) => kit.set('title', { 'text.size': inputs.size })",
+    });
+    await until('面板到了', () => a.ev(`${DESK}.tune.about('title') === ${JSON.stringify(proposal)}`));
+    await a.ev(`(${DESK}.tune.open(${JSON.stringify(proposal)}), null)`);
+    await a.click('button', '大一号');
+    await until('效果画上了', () => a.ev(`${DESK}.tune.panels.trying() !== null && ${DESK}.layer('title').text.size === 90`));
+  }
+  await KINDS.图片.ready(a);
+  await until('这会儿画不出来，助手知道', async () => (await rig.artifact('point', { file: PIC, at: 'photo', say: '看这里' })).shown === false);
+  await sleep(1200);
+  assert.ok(!await lit(a), '现在别画');
+  a.go(DOC); // 从外面换走：在名单里点，面板会先收起，圈跟着闪一下
+  await at(a, DOC);
+  await until('名字旁亮点', () => nameDot(a));
+  await sleep(800);
+  assert.ok(await nameDot(a), '没画就走了，点还在');
+  await turn(a, PIC);
+  await until('亮着、看得见', () => lit(a), 15_000);
+  await until('点灭了', async () => !await nameDot(a));
+  await turn(a, DOC);
+  await sleep(600);
+  assert.ok(!await nameDot(a), '看过的不再亮');
+  assert.deepEqual(await a.errors(), []);
+});
+
 step('小点：网页忙着，助手指的那一处取到了、还没圈上，人就换走了：名单里照旧亮着；换回来圈上了才灭', async (rig, phone) => {
   await files(rig);
   const [{ file }, other] = [KINDS.网页, KINDS.文档.file];
