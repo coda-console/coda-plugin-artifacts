@@ -247,11 +247,11 @@ export async function lookChecks(h) {
       const middle = await h.center('#root [data-wb-id="k3"]');
       await h.mouseClick(middle);
       await h.mouseClick(middle);
+      const finger = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }, h.viewInput());
       const pan = async (from, dy) => {
         if (!h.IOS) return h.mouseDrag(from, 0, dy, 4, 'right');
-        const finger = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: from.x, y }] }, h.viewInput());
-        await finger('touchStart', from.y);
-        for (let n = 1; n <= 4; n += 1) await finger('touchMove', from.y + (dy * n) / 4);
+        await finger('touchStart', from.x, from.y);
+        for (let n = 1; n <= 4; n += 1) await finger('touchMove', from.x, from.y + (dy * n) / 4);
         await finger('touchEnd');
       };
       if (!h.IOS) {
@@ -263,6 +263,13 @@ export async function lookChecks(h) {
       if (moved === at) throw new Error('拖了一下，画面没有平移');
       await pan({ x: middle.x, y: middle.y + 40 }, -40);
       same('拖回来', await settled(), at);
+      if (h.IOS) {
+        // 手指一拖四角就让开：点一下空处叫回来。
+        await until('四角让开了', () => evaluate(view(), "Boolean(document.querySelector('.cc-away'))"));
+        const empty = await evaluate(view(), `(() => { const r = document.getElementById('root').getBoundingClientRect(); for (let y = r.bottom - 160; y > r.top + 100; y -= 24) for (let x = r.right - 24; x > r.left + 20; x -= 24) { const at = document.elementFromPoint(x, y); if (at?.closest('#root') && !at.closest('[data-wb-id]')) return { x, y }; } return null; })()`);
+        await Promise.all([finger('touchStart', empty.x, empty.y), finger('touchEnd')]);
+        await until('四角回来了', () => evaluate(view(), "!document.querySelector('.cc-away')"));
+      }
       await sleep(500);
       same('看着旧版本时按了删除、撤销，拖了 k3，文件的版本', await head(), before);
 

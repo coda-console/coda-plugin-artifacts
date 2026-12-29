@@ -2035,7 +2035,7 @@ try {
   });
 
   // 几样一起说（test/comment-group.test.mjs 是规则本身）：点选三个形状，经编辑器的入口（codaBoard.say）开留话框、直接发；助手读到这三样和发的时候看着哪里。
-  // 打开那条批注，画布上的范围框是这几样现在围成的区域：删掉一样缩小，一起挪走跟着走，两份编号对不上时以 location.ids 为准。
+  // 打开那条批注，说的几样每样一圈：删掉一样少一圈，一起挪走跟着走，两份编号对不上时以 location.ids 为准。
   // 「发给」经 recipients 能力换，外壳的下拉框跟着变。做完收拾干净：元素放回原样、批注删掉。
   // 版本：人在视图里拖一个元素（新建的便签等里第一个中心露在外面的），agent 用工具改 e4 的文字；工具列出的最新两条是 agent（这一会话）和 person（这一会话）。
   let personVersion = null;
@@ -2205,7 +2205,7 @@ try {
     });
   }
   // 几样一起说。放在这里：前面的检查靠彼此留下的画面接着做，这一步会收卡片、换选中；后面一项本来就重新载入。
-  await step('comment-group', '选中三样说一句：助手读到三样和正看着哪里；删一样、一起挪走，范围跟着剩下的走；编辑器里换「发给」', async () => {
+  await step('comment-group', '选中三样说一句：助手读到三样和正看着哪里；删一样、一起挪走，圈跟着剩下的走；编辑器里换「发给」', async () => {
     const made = new Map([['say1', '甲'], ['say2', '乙'], ['say3', '丙']].map(([one, text], n) => [one, { type: 'shape', kind: 'rect', x: n * 800, y: -2400, w: 400, h: 260, text, color: 'blue' }]));
     await buffer.write(fileId, [...made].map(([one, data]) => ({ op: 'set', path: `elements/${one}`, data })), { actor: 'agent', session: SESSION });
     await reloadView();
@@ -2279,37 +2279,39 @@ try {
       await key('Escape', 'Escape', 27);
       if (await deepHas('[data-comment-card]')) await evaluate(viewContext, `${DEEP}('[data-comment-card] [data-cds-part="close"]')[0].click()`);
 
-      // 打开它：范围框就是这几样现在围成的区域（和 DOM 里这几个元素的外接框比）。
+      // 打开它：说的几样每样一圈，圈贴着各自那一样（和 DOM 里那个元素的外接框比）。
       await mouseClick(await deepCenter(`[data-comment-pin="${thread.id}"]`));
       const framed = async (members, what) => {
         const read = () => inView(`(() => {
-          const box = document.querySelector('.wb-comment-area')?.getBoundingClientRect();
+          const sides = ({ left, top, right, bottom }) => [left, top, right, bottom];
+          const around = (all) => [Math.min(...all.map((r) => r[0])), Math.min(...all.map((r) => r[1])), Math.max(...all.map((r) => r[2])), Math.max(...all.map((r) => r[3]))];
+          const each = [...document.querySelectorAll('.wb-comment-pick')], rings = (each.length ? each : [...document.querySelectorAll('.wb-comment-area')]).map((one) => sides(one.getBoundingClientRect()));
           const rects = ${JSON.stringify(members)}.map((id) => document.querySelector('#root [data-wb-id="' + id + '"]')?.getBoundingClientRect());
-          if (!box || rects.some((one) => !one)) return null;
-          const union = [Math.min(...rects.map((r) => r.left)), Math.min(...rects.map((r) => r.top)), Math.max(...rects.map((r) => r.right)), Math.max(...rects.map((r) => r.bottom))];
-          return { area: [box.left, box.top, box.right, box.bottom], union };
+          if (!rings.length || rects.some((one) => !one)) return null;
+          const loose = rects.map(sides).filter((r) => !rings.some((ring) => ring.every((value, n) => Math.abs(value - r[n]) <= 4)));
+          return { area: around(rings), rings: rings.length, loose: loose.length };
         })()`);
         return until(what, async () => {
           const seen = await read();
-          return seen && seen.area.every((value, n) => Math.abs(value - seen.union[n]) <= 4) && seen;
+          return seen && seen.rings === members.length && seen.loose === 0 && seen;
         }).catch(async (error) => { throw new Error(`${error.message}：${JSON.stringify(await read())}`); });
       };
-      const three = await framed(ids, '范围框是三样围成的区域');
+      const three = await framed(ids, '三样每样一圈');
 
       await buffer.write(fileId, [{ op: 'delete', path: 'elements/say3' }], { actor: 'agent', session: SESSION });
-      const two = await framed(['say1', 'say2'], '删掉一样后范围框收到剩下两样');
+      const two = await framed(['say1', 'say2'], '删掉一样后只圈剩下两样');
       await comments.send(fileId, thread.id, { session: SESSION });
       const gone = `锚点：元素 ${named('say1')}、${named('say2')}、say3（已删除）\n`;
       if (!told.at(-1).text.includes(gone)) throw new Error(`删掉一样后应读到「${gone.trim()}」：\n${told.at(-1).text}`);
 
       for (const one of ['say1', 'say2']) await agentWrite(`elements/${one}`, { x: made.get(one).x + 200, y: made.get(one).y + 150 });
-      const moved = await until('一起挪走后范围框跟着走', async () => {
-        const seen = await framed(['say1', 'say2'], '挪走后的范围框');
+      const moved = await until('一起挪走后圈跟着走', async () => {
+        const seen = await framed(['say1', 'say2'], '挪走后的两圈');
         return seen.area[0] > two.area[0] + 5 && seen.area[1] > two.area[1] + 3 && seen;
       });
 
       await comments.move(fileId, thread.id, thread.anchor, { ...thread.location, ids: ['say2'] });
-      await framed(['say2'], 'location.ids 只剩 say2（锚点串还写着三样）时范围框只围 say2');
+      await framed(['say2'], 'location.ids 只剩 say2（锚点串还写着三样）时只圈 say2');
 
       // 「发给」：编辑器经 recipients 能力看清单、换一个，之后发给换过的那个。
       const choice = () => inView(`openartifacts.use('recipients').then((one) => one.get())`);
@@ -2323,7 +2325,7 @@ try {
       if (told.at(-1).session !== OTHER) throw new Error(`应发给选中的 ${OTHER}：${told.at(-1).session}`);
       await inView(`openartifacts.use('recipients').then((one) => one.choose(${JSON.stringify(SESSION)}))`);
 
-      return `入口开出留话框：${opened.join('、')}；点选 ${ids.join('、')} 直接发，来信「${wanted.trim()}」，「${sight}」；范围框三样 ${three.area.map(Math.round).join(',')} → 删 say3 ${two.area.map(Math.round).join(',')} → 挪走 ${moved.area.map(Math.round).join(',')}；改「发给」到 ${OTHER} 后发到了那里`;
+      return `入口开出留话框：${opened.join('、')}；点选 ${ids.join('、')} 直接发，来信「${wanted.trim()}」，「${sight}」；三样每样一圈，合起来 ${three.area.map(Math.round).join(',')} → 删 say3 ${two.area.map(Math.round).join(',')} → 挪走 ${moved.area.map(Math.round).join(',')}；改「发给」到 ${OTHER} 后发到了那里`;
     } finally {
       for (const one of (await comments.list(fileId)).threads.filter((each) => each.messages[0]?.text === '这三个对齐一下')) await comments.remove(fileId, one.id);
       await buffer.write(fileId, ids.map((one) => ({ op: 'delete', path: `elements/${one}` })), { actor: 'agent', session: SESSION });

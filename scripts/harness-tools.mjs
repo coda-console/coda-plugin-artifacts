@@ -515,6 +515,7 @@ export async function toolsChecks(h) {
     if (IOS) {
       // 手指按住再框的，框完就在 `多选` 里：条收着，底下说选了几处。
       await until('框选中了，底下换成多选那一条', () => ev(`document.querySelector('.ca-chrome .cc-bar[data-mode="pick"]')?.textContent.includes('已选 1 处') ?? false`));
+      await sleep(450); // 刚换上来的那一条先不接点按，免得连点两下按到它
       await ui.click('.ca-chrome .cc-bar[data-mode="pick"] [data-id="pick-done"]');
     }
     await until('框选中了', async () => (await ui.popIds()) !== null);
