@@ -65,6 +65,15 @@ export function steps(h) {
   const count = (n, what) => until(what, async () => { const all = await now(); if (all.length !== n) throw new Error(all.join('｜')); return true; });
   /** 一处右上角的蓝勾：圈在外面 3 像素，勾的中心在那个角上。 */
   const tick = async (selector, n) => { await h.spotOf(selector, n); const at = await box(selector, n); return [at.right + 3, at.top - 3]; };
+  /** 扣住说给框里的「画哪几圈」，像它还没忙到那里；回答放行的办法。 */
+  const late = async () => {
+    await run(`(() => {
+      const tell = MessagePort.prototype.postMessage, held = [];
+      MessagePort.prototype.postMessage = function (message, ...rest) { message?.inside?.kind === 'marks' ? held.push([this, message, ...rest]) : tell.call(this, message, ...rest); };
+      window.__letGo = () => { MessagePort.prototype.postMessage = tell; for (const [port, ...rest] of held) port.postMessage(...rest); };
+    })()`);
+    return () => run('window.__letGo()');
+  };
   /** 指针旁边是加号还是减号：光标写在网页自己的样式表里。 */
   const sign = () => inside("(([all]) => (/copy/.test(all) ? 'plus' : /default/.test(all) ? 'minus' : ''))([[...document.adoptedStyleSheets].map((one) => [...one.cssRules].map((rule) => rule.style.cursor).join()).join()])");
 
@@ -323,6 +332,46 @@ export function steps(h) {
         await count(1, '点在字上：先去掉这几个字');
         assert.doesNotMatch((await now())[0], /^「/, '留下的是整段');
         await click('.ca-chrome [data-id="pick-cancel"]');
+      },
+    },
+    {
+      id: 'several-late', title: '框里的圈晚一拍才撤：去掉一处马上再点原处，加得回来；多选里、按着 ⇧ 都是',
+      async run() {
+        await h.open();
+        await gather(PAD(0), PAD(1), PAD(2));
+        const all = await now();
+        await until('三圈都画着', async () => (await rings()).length === 3);
+        await heard();
+        const back = await late();
+        const { x, y } = await h.touch(...PAD(1));
+        await count(2, '去掉一张');
+        await h.press(x, y);
+        await count(3, '圈还没撤，再点原处：加回来');
+        assert.deepEqual(await now(), [all[0], all[2], all[1]]);
+        await h.press(x, y);
+        await count(2, '圈还是老的那一号，再点又去掉');
+        await back();
+        await heard();
+        await h.press(x, y);
+        await count(3, '圈跟上以后照旧');
+        await click('.ca-chrome [data-id="pick-cancel"]');
+        if (!MAC) return;
+        await sweep(0, 2);
+        await count(3, '框了三张');
+        await heard();
+        const again = await late();
+        for (const [n, what] of [[2, '⇧ 点去掉'], [3, '⇧ 马上再点：加回来']]) {
+          await h.act({ type: 'click', x, y, shift: true });
+          await count(n, what);
+        }
+        await again();
+        await choose(...PAD(1));
+        const last = await late();
+        await h.act({ type: 'click', x, y, shift: true });
+        await until('只选中一处的也去掉', async () => (await picked()).picked === null);
+        await h.act({ type: 'click', x, y, shift: true });
+        await until('马上再点又选中', async () => /只待一天/.test((await picked()).picked?.label ?? ''));
+        await last();
       },
     },
     {

@@ -561,7 +561,7 @@ export function fine({ all, $, tell, wait, frames, box, act, heardOf, until, nOf
       if (want === 'whole') { window.__test.up(); await frames(6); } // 几个字去掉以后，再点才是整段
       await act({ type: 'click', x: x + width / 2, y: y + height / 2 });
       await until(() => heardOf('mark')[0] ?? heardOf('pointed')[0], 1000);
-      if (heardOf('mark').map((one) => one.id).join() !== want || heardOf('pointed').length > 0) fail(`点在字上，该去掉的是 ${want}`, says);
+      if (heardOf('pointed').map(({ on, at }) => `${on} ${at.n}`).join() !== `${want} ${nOf(p)}` || heardOf('mark').length > 0) fail(`点在字上，该去掉的是 ${want}`, says);
       await frames(4);
     }
     tell({ kind: 'marks', marks: [] }); tell({ kind: 'point', on: false });

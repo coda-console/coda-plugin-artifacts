@@ -42,7 +42,7 @@ async function desk(t, { shown } = {}) {
   t.after(open.onShown(told));
   const remarks = createRemarks({
     scope: 'x', page, old: { ...still({ n: null }), now() {}, show() {} },
-    pointing: { ...still({ on: false, picked: null }), drop() {} }, panels: still({ source: null }), caps: { comments: null, history: null, links: null, agent: null },
+    pointing: { ...still({ on: false, picked: null }), drop() {}, onto() {} }, panels: still({ source: null }), caps: { comments: null, history: null, links: null, agent: null },
     notify() {}, covered: () => ({ top: 0, bottom: 0 }),
   });
   t.after(() => remarks.stop());

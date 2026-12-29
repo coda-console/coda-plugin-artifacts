@@ -175,7 +175,8 @@ export type InsideHears =
 export type InsideSays =
   /** 可以说话了（网页自己的脚本还没跑）。 */
   | { kind: 'ready' }
-  | { kind: 'pointed'; at: Described; /** 按着 ⇧。 */ add?: boolean }
+  /** 点了一样。`add`：按着 ⇧。`on`：多选时、按着 ⇧ 时，这一点落在画着的哪一圈里；圈可能是旧的，那一处还在不在手上由外面认。 */
+  | { kind: 'pointed'; at: Described; add?: boolean; on?: string }
   /** 往外第 `up` 圈。`up` 是真走到的那一圈，到了整页就不再多；`more` 是外面还有没有。原来那一处找不到了 `at` 是 `null`。 */
   | { kind: 'ring'; at: Described | null; up: number; more: boolean }
   /** 指的时候按了 Escape；停不停外面定。 */
@@ -300,7 +301,7 @@ export function readInside(data: unknown): InsideSays | undefined {
       case 'seen':
         return listOf(it.at, isNumber) && maybe(it.first, (first) => isNumber(about(first).n) && isNumber(about(first).y));
       case 'pointed':
-        return isDescribed(it.at) && maybe(it.add, (add) => typeof add === 'boolean');
+        return isDescribed(it.at) && maybe(it.add, (add) => typeof add === 'boolean') && maybe(it.on, isText);
       case 'area':
         return listOf(it.at, isDescribed) && isNumber(it.near) && maybe(it.add, (add) => typeof add === 'boolean');
       case 'ring':

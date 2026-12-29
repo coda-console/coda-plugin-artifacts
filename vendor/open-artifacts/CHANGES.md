@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：网页去掉一处以后马上再点原处，加得回来
+
+外面已经去掉了，框里的圈还没撤，框里就替外面判成「点到了几号标记」，外面找不到这一号，点了没反应。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/frame/inside.ts`、`inside-talk.ts` | 点在圈里照样说点到了哪一样（`pointed`），多带一个落在几号圈里（`on`）。批注气泡那种标记照旧说 `mark` |
+| `html-editor/src/{pointing,desk,page}.ts` | `onto`：带着 `on` 的先问那一处还在不在手上，在就去掉，不在就当点了这一处 |
+| `html-editor/src/remarks.ts` | 在不在手上只问 `picks`。只选中一处的圈，编号带着第几次指的，换了一处就认不到新的头上 |
+
 ## 2026-12-30：文档选着还没加上的字，和卡片贴着哪一处
 
 手机上选好字、还没按「加上」时正文动了，会加到别的字上；一模一样的再选一次去不掉。卡片贴着的那处没了，和完整的标记去了两个地方；话发出去那一下，网页的卡片会换一处，文档的点过哪一行也会换回去。

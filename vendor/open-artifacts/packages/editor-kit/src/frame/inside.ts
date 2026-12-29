@@ -957,15 +957,15 @@ export function inside(line: InsideLine): void {
         return unpick();
       }
       if (system || Math.hypot(pointer.clientX - x, pointer.clientY - y) > TAP) return;
-      const own = band?.own(x, y, touch) ?? mark;
-      if (own) {
-        sayMark(own);
+      const on = band?.own(x, y, touch)?.id;
+      if (!on && mark) {
+        sayMark(mark);
         return unpick();
       }
       const under = isConnected(el) ? el : hit(x, y); // 按着的时候网页重画了
       if (!under) return;
       const { el: found, empty } = pick(under, x, y);
-      line.say({ kind: 'pointed', at: describe(found, { x, y, empty }), add: pointer.shiftKey });
+      line.say({ kind: 'pointed', at: describe(found, { x, y, empty }), add: pointer.shiftKey, on });
       return unpick();
     }
     apart(event);

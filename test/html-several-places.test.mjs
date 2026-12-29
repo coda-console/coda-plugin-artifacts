@@ -50,19 +50,49 @@ test('没在加减时，框里说点到了选着的一处（按着 ⇧）：去�
   const w = await started(t);
   w.area([nth(w, 0), nth(w, 1), nth(w, 2)], 1);
   w.measure();
-  const press = (words) => { const { anchor, id } = w.now().chosen.find((one) => at(w, [one.anchor])[0] === words); assert.ok(anchor); w.press('picks', id); w.measure(); };
+  const press = (words) => { const { anchor, id } = w.now().chosen.find((one) => at(w, [one.anchor])[0] === words); assert.ok(anchor); w.tap(nth(w, WORDS.indexOf(words)), { add: true, on: id }); w.measure(); };
   press(WORDS[1]);
   assert.deepEqual([chosen(w), picked(w), near(w)], [[WORDS[0], WORDS[2]], null, WORDS[2]], '贴着条的那一处也去得掉，条换到别处');
   press(WORDS[0]);
   assert.deepEqual([chosen(w), picked(w)], [[], WORDS[2]]);
   const only = w.marks('picks');
   assert.deepEqual(only.map((one) => [one.tone, one.at.n]), [['held near only', nth(w, 2)]], '只选中一处的也交给框里认，从它的字上拖是选字');
-  w.press('picks', only[0].id);
+  w.tap(nth(w, 2), { add: true, on: only[0].id });
   assert.deepEqual([picked(w), w.marks('picks'), w.pointing.get().on], [null, [], true]);
   w.area([nth(w, 0), nth(w, 1)]);
   w.picks.say();
   w.measure();
   assert.deepEqual(w.marks('picks').map((one) => one.tone), ['pick'], '说着的几处：贴着的那处照旧不交');
+});
+
+test('框里的圈撤得晚一拍：点到的那一号已经不在手上了，就是点了这一处；认不到别的一处头上', async (t) => {
+  const w = await started(t);
+  const id = (words) => w.picks.places().find(({ anchor }) => at(w, [anchor])[0] === words)?.id;
+  // 按着 ⇧
+  w.area([nth(w, 0), nth(w, 1), nth(w, 2)]);
+  const old = id(WORDS[1]);
+  w.tap(nth(w, 1), { add: true, on: old });
+  assert.deepEqual(chosen(w), [WORDS[0], WORDS[2]]);
+  w.tap(nth(w, 1), { add: true, on: old });
+  assert.deepEqual(chosen(w), [WORDS[0], WORDS[2], WORDS[1]], '马上再点原处：加回来');
+  w.tap(nth(w, 1), { add: true, on: old });
+  assert.deepEqual(chosen(w), [WORDS[0], WORDS[2]], '圈还是老的那一号：照旧去得掉');
+  // 只选中一处
+  w.tap(nth(w, 3));
+  const [{ id: only }] = w.marks('picks');
+  w.tap(nth(w, 3), { add: true, on: only });
+  assert.equal(picked(w), null);
+  w.tap(nth(w, 3), { add: true, on: only });
+  assert.equal(picked(w), WORDS[3]);
+  w.tap(nth(w, 4));
+  w.tap(nth(w, 3), { add: true, on: only });
+  assert.deepEqual(chosen(w), [WORDS[4], WORDS[3]], '换了一处以后，点在旧的那一圈里不会去掉新的');
+  // 多选
+  w.remarks.gather();
+  const gone = id(WORDS[4]);
+  w.tap(nth(w, 4), { on: gone });
+  w.tap(nth(w, 4), { on: gone });
+  assert.deepEqual(chosen(w), [WORDS[3], WORDS[4]]);
 });
 
 test('框到太多：手上不变，说一声', async (t) => {
@@ -325,7 +355,8 @@ async function walk(t, seed, steps = 60) {
   /** 每份话写到哪了，按编号。 */
   let texts = new Map();
   let merged = false;
-  const seen = { file: 0, several: 0, sent: 0, sentSeveral: 0, twoDrafts: 0, dropped: 0, reload: 0, gone: 0 };
+  let drawn = [];
+  const seen = { file: 0, several: 0, sent: 0, sentSeveral: 0, twoDrafts: 0, dropped: 0, reload: 0, gone: 0, lateRing: 0 };
   const held = () => { const { drafts, open: one, chosen: loose } = w.now(); return [...loose, ...[...drafts, ...(one ? [one] : [])].flatMap((draft) => draft.places)]; };
   const learn = () => { for (const { id, anchor } of held()) alone.set(id, anchor); };
   const check = (what) => {
@@ -356,8 +387,20 @@ async function walk(t, seed, steps = 60) {
     const now = w.now();
     const what = pick(['tap', 'tap', 'tap', 'shift', 'area', 'area+', 'gather', 'say', 'done', 'cancel', 'type', 'type', 'drop', 'card', 'esc', 'file', 'file', 'file', 'ring', 'mark', 'mark', 'send', 'send', 'send', 'reload', 'on']);
     if (now.open && !now.adding && !now.open.text && int(2)) { texts.set(now.open.id, `第 ${n} 句`); now.writeWords(now.open.id, `第 ${n} 句`); }
-    if (what === 'tap') w.tap(pick(spots()));
-    if (what === 'shift') w.tap(pick(spots()), { add: true });
+    // 框里照画着的圈说落在几号里；圈可能是前几步的。
+    if (int(3) === 0) drawn = w.marks('picks').map((one) => [one.id, one.at.n]);
+    if (what === 'tap' || what === 'shift') {
+      const add = what === 'shift';
+      const n = drawn.length > 0 && int(3) ? pick(drawn)[1] : pick(spots());
+      const on = now.adding || add ? drawn.find((one) => one[1] === n)?.[0] : undefined;
+      if (on !== undefined && !w.marks('picks').some((one) => one.id === on)) seen.lateRing += 1;
+      const inHand = () => JSON.stringify([w.picks.places().map((one) => one.id), w.now().adding ? null : w.pointing.get().picked?.root ?? null, w.said.length]);
+      const before = inHand();
+      const live = w.pointing.get().on;
+      w.tap(n, { ...(add ? { add } : {}), ...(on === undefined ? {} : { on }) });
+      // 手上变了，或者说了一声为什么不行。
+      if (live && (now.adding || add)) assert.notEqual(inHand(), before, `种子 ${seed} 第 ${n} 样：点一下总有反应`);
+    }
     if (what.startsWith('area')) w.area([...new Set(Array.from({ length: int(5) }, () => pick(spots())))], 0, what === 'area+' ? { add: true } : {});
     if (what === 'gather' && !now.open && !now.adding && (w.pointing.get().picked || now.chosen.length > 1) && w.remarks.more()) w.remarks.gather();
     if (what === 'say') now.adding ? w.picks.say() : w.remarks.begin();
@@ -380,6 +423,7 @@ async function walk(t, seed, steps = 60) {
       else words = words.toSpliced(at, 0, pick(['报名', '睡袋']));
       const had = held().length;
       w.write(cards(words));
+      drawn = w.marks('picks').map((one) => [one.id, one.at.n]); // 编号变了，圈照新的重画
       for (const [id, anchor] of alone) alone.set(id, pageTools.follow(anchor, before, w.file));
       if (held().length < had) seen.gone += 1;
       seen.file += 1;
@@ -408,6 +452,7 @@ async function walk(t, seed, steps = 60) {
       assert.deepEqual(w.now().drafts.map((one) => one.text), said, `种子 ${seed}：重开以后写的字`);
       texts = new Map(w.now().drafts.map((one) => [one.id, one.text]));
       alone.clear();
+      drawn = []; // 框也是新的
       seen.reload += 1;
     }
     for (const id of [...texts.keys()]) if (!w.now().drafts.some((one) => one.id === id)) assert.equal(texts.get(id), '', `种子 ${seed}：${what} 以后少了一份话`);

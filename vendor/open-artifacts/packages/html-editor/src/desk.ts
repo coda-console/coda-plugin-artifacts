@@ -39,6 +39,8 @@ export interface Pointing extends Watched<{ on: boolean; /** 现在能不能指�
   drop(): void;
   /** 正在多选：框里的指针旁边画加号、减号，拖一律是框选。 */
   many(on: boolean): void;
+  /** 点在画着的一圈里时先问 `held`：那一处还在手上就由它去掉，回答 `true`；已经不在了是 `false`，就当点了这一处。 */
+  onto(held: (id: string) => boolean): void;
   /** 手上只剩这一处了：和刚点了它一样。 */
   hold(anchor: string): void;
   /** 大一圈（1）、小一圈（-1）。 */

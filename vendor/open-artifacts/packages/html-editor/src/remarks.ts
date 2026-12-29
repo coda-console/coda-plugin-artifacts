@@ -383,8 +383,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     },
   });
   page.skin('talk', SKIN);
-  /** 只选中一处的，在框里叫什么。 */
-  const ONE = 'one';
+  /** 只选中一处的，在框里叫什么。带着是第几次指的：换了一处，旧的那一圈就认不到新的头上。 */
+  const soleId = ({ root }: Picked): string => `one-${root}`;
   /**
    * 几处的各描一圈；卡片、选中条贴着的那一处归 spot.ts 画。加减时右上角打勾，刚加上的粗一点：`大一圈` 管的是它。
    * 没在加减时，按着 ⇧ 点进选着的一处里面也是去掉：贴着条的那一处、只选中一处的也交给框里认，只是不画（`near`）。
@@ -395,7 +395,7 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       const on = hand();
       const { adding } = store.getState();
       const { picked } = pointing.get();
-      const places = on?.places ?? (picked ? [{ id: ONE, anchor: picked.anchor }] : []);
+      const places = on?.places ?? (picked ? [{ id: soleId(picked), anchor: picked.anchor }] : []);
       if (old.get().n !== null) return [];
       return places.flatMap(({ id, anchor }): Mark[] => {
         const held = !on || on.of === CHOSEN;
@@ -406,15 +406,22 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
         return at && sure !== 'gone' ? [{ id, at, look: 'ring', tone }] : [];
       });
     },
-    // 点到了指着的一处里面：去掉它。
-    press(id) {
-      if (id === ONE) return pointing.drop();
-      const dropped = picks.drop(id) === 'dropped';
-      if (!store.getState().adding) return alone();
-      if (!dropped || fresh?.id !== id) return;
+  });
+  // 点到了画着的一圈里面：那一处还在手上，就是去掉它。圈撤得晚一拍，在不在手上只问这里。
+  pointing.onto((id) => {
+    const { picked } = pointing.get();
+    if (!hand() && picked && id === soleId(picked)) {
+      pointing.drop();
+      return true;
+    }
+    if (!picks.places().some((each) => each.id === id)) return false;
+    const dropped = picks.drop(id) === 'dropped';
+    if (!store.getState().adding) alone();
+    else if (dropped && fresh?.id === id) {
       fresh = null;
       pointing.drop();
-    },
+    }
+    return true;
   });
   /** 加减时刚加上、还能走圈的那一处：`root` 是 `pointing` 那边的，`id` 是列里的。 */
   let fresh: { root: number; id: string } | null = null;

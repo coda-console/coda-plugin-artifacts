@@ -32,6 +32,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
   let count = 0;
   /** 正在多选。 */
   let more = false;
+  let held: (id: string) => boolean = () => false;
 
   /** 没了，或只剩长得像的：手上选着的不挪到另一样上。 */
   const isLost = (anchor: string): boolean => /^(?:guess|gone)$/.test(tools.target(page.file().text, anchor).sure);
@@ -98,6 +99,7 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
         const near = message.at[message.near];
         state.set({ area: { anchors, last: (near && of(near)) ?? anchors.at(-1) ?? '', how: message.add ? 'add' : 'new' } });
       } else if (message.kind === 'pointed') {
+        if (message.on !== undefined && held(message.on)) return;
         const anchor = message.add && !more ? settle(tools.anchor(shown.text, message.at), shown.text) : null;
         if (anchor) state.set({ area: { anchors: [anchor], last: anchor, how: 'toggle' } });
         else pick(shown.text, message.at);
@@ -146,6 +148,9 @@ export function createPointing({ page, old, notify }: PointingHost): PointingCon
     subscribe: state.subscribe,
     point,
     drop,
+    onto(run) {
+      held = run;
+    },
     many(on) {
       if (on === more || !state.get().on) return;
       more = on;
