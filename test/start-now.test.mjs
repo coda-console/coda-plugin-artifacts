@@ -1313,6 +1313,28 @@ test('认在最早那封上，那封后来说一定没收、底删了：附注�
   assert.match(noteOf(await read(env, `${a.id}#1`))[0], new RegExp(`${a.id}#1`));
 });
 
+test('认在最早那封上，那封后来说一定没收，另外还有两封说不准真到的是哪封：附注只留两封里都有的，当时看着什么不说', async (t) => {
+  const hold = defer();
+  let how = async () => { await hold.promise; return 'refuse'; };
+  const env = await startable(t, { answerMs: 60_000, answers: () => (typeof how === 'string' ? how : how()) });
+  const [a] = await both(env);
+  const first = handout(env);
+  await called(env, 1);
+  for (const [text, outcome, x] of [['甲二', 'lost', 20], ['甲三', 'gone', 30]]) {
+    how = outcome;
+    await say(env, a, text);
+    assert.equal((await send(env, a, { view: { version: 1, old: false, trying: null, seeing: { x, y: 0, w: 100, h: 100, zoom: 1 }, selected: [] } })).status, 503);
+  }
+  await read(env, `${a.id}#1`);
+  hold.resolve();
+  await first;
+  const notes = await Promise.all((await lettersIn(env)).map(async (name) => JSON.parse(await readFile(join(env.state, 'files', env.id, 'letters', name), 'utf8')).threads[0].note));
+  assert.deepEqual(notes.map((one) => /看着 x=(\d+)/.exec(one)?.[1]).toSorted(), ['20', '30']);
+  const [note] = noteOf(await read(env, `${a.id}#1`));
+  for (const part of [`条目编号是 ${a.id}#1`, 'result 填 done', '锚点：元素 e3']) assert.ok(note.includes(part), `附注里没有「${part}」：${note}`);
+  assert.doesNotMatch(note, /上下文/);
+});
+
 for (const when of ['没回音以后', '正叫着的时候']) test(`先前那个会话其实收到了，人改交别的会话没回音；它${when}拿编号来：它自己照样认得，后来那一次还摆着，还能再交`, async (t) => {
   const desk = await several(t, '甲');
   const { env } = desk;
@@ -1337,6 +1359,33 @@ for (const when of ['没回音以后', '正叫着的时候']) test(`先前那个
   await writeText(env, '改好了', { item: desk.item('甲') });
   assert.equal((await itemOf(env, desk.item('甲'))).state, 'processing');
   assert.deepEqual(await queued(env), [desk.甲.id]);
+});
+
+for (const way of ['待交', '单条']) test(`先前那个会话认下了，改交的那次还没听到回音：不算欠着话，可还能再试，也不盖过「在做」；后来补的那句删了、关了的不用再试（${way}）`, async (t) => {
+  const desk = await several(t, '甲', '乙');
+  const { env } = desk;
+  const hand = () => (way === '待交' ? desk.all('乙', 's2') : send(env, desk.乙, { to: 's2' }));
+  const at = (entry, station) => deliveryNote(entry, station, { session: 's1', label: (id) => id });
+  desk.outcome = 'lost';
+  await desk.all('甲乙', 's1');
+  desk.outcome = 'gone';
+  await hand();
+  await desk.say('甲', '甲二');
+  await send(env, desk.甲);
+  for (const name of ['甲', '乙']) await read(env, desk.item(name), 's1');
+  const row = await desk.row('乙');
+  assert.deepEqual([row.to, row.result, 'owed' in row], ['s2', 'unknown', false]);
+  assert.deepEqual([deliveryRows({ threads: { [desk.乙.id]: row } })[0].retry, at(row, 'delivered').ok, at(row, 'processing').text], [true, false, '在做']);
+  await resolve(env, desk.乙, true);
+  assert.equal((await desk.row('乙')).owed, false);
+  await resolve(env, desk.乙, false);
+  assert.equal('owed' in await desk.row('乙'), false, '重新打开，又能再试');
+  // 补一句再改交、又把那句删了：说不准的那封带着删掉的话，没有要再交的了。
+  const more = (await post(env, 'comments/reply', { thread: desk.乙.id, text: '乙二', session: 's1' })).body.thread.messages.at(-1);
+  await hand();
+  assert.equal((await desk.row('乙')).owed, true);
+  await post(env, 'comments/remove', { thread: desk.乙.id, message: more.id, session: 's1' });
+  assert.equal((await desk.row('乙')).owed, false);
 });
 
 test('没回音的归档了、同一封改给这边也没回音：原来那个来认，改给这边的那次还摆着；这边来认，就都清了', async (t) => {
