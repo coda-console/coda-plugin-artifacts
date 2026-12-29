@@ -7,14 +7,18 @@
  * - 不是时（有没存的、没合进来的；只是平移的模块也不说）两边的位置不是一回事，自己跟：照换掉的几处平移，引文和前后文一字不差的就近那一处是它；整段没了就是没了，撤销、贴回来时再认上。
  * - 是不是推的、是不是没了，听锚的；锚说没了的，字回来了也等模块说。
  */
-import type { TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
+import type { CommentThread, TextHunk, TextRange, TextTools } from '@openartifactsai/runtime';
 
 export type Tools = Pick<TextTools, 'follow' | 'slide' | 'pieces' | 'here' | 'near' | 'locate' | 'anchor' | 'standing'>;
 
-/** 没发出去的草稿在标记和这里的名字（按它起笔时的锚）；线程用自己的编号。 */
+/** 没发出去的一处（写着的、写了一半的、还没说话时选着的）在这里的名字：按它的锚。 */
 export const draftSlot = (anchor: string): string => `draft:${anchor}`;
-/** 名字是草稿的：它的锚；是线程的回答 `null`。 */
-export const draftOf = (id: string): string | null => (id.startsWith('draft:') ? id.slice('draft:'.length) : null);
+/** 一条批注说着的几处各叫什么：头一处就是它的编号。 */
+export const threadSlots = ({ id, places = [] }: Pick<CommentThread, 'id' | 'places'>): string[] => [id, ...places.map((_, n) => `${id}:${n + 1}`)];
+
+/** 一段、几段、没有，都当几段说。 */
+export const rangesOf = (range: TextRange | readonly TextRange[] | null): readonly TextRange[] => (range === null ? [] : 'from' in range ? [range] : range);
+export const sameRange = (a: TextRange, b: TextRange | null | undefined): boolean => a.from === b?.from && a.to === b.to;
 
 interface Spot {
   anchor: string;

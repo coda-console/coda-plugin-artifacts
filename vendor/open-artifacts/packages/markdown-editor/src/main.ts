@@ -5,6 +5,7 @@
  * 只认宿主给的能力（`window.openartifacts`），不认模块的路由。文字怎么存、别人同时改怎么合，都在宿主的 `text` 能力里。
  * 对宿主的约定和白板编辑器一样：`mount(容器, 作用域)` 回答同步卸载的函数。按钮都在界面外框里（chrome/），保存没存上也由它说。
  */
+import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import type { Desk, DeskEvent, Watched } from './chrome/editor.ts';
@@ -60,6 +61,18 @@ const desk = {
   },
 } satisfies Desk;
 
+/** 外框比文档先挂上：先记着，打开了再接。 */
+let bar: Chrome | null = null;
+let unpick = (): void => {};
+const picking = (chrome: Chrome): (() => void) => {
+  bar = chrome;
+  return () => {
+    unpick();
+    unpick = () => {};
+    bar = null;
+  };
+};
+
 const tell = (): void => {
   comments.tell();
   tellDesk('facts');
@@ -69,11 +82,12 @@ function mount(container: HTMLElement, scope: string): () => void {
   let mounted = true;
   const versions = createDocVersions();
   // 外框在编辑器之前挂上：它要先听到 Esc。
-  const removeChrome = mountDocChrome(container, { comments, versions: versions.viewer, desk });
+  const removeChrome = mountDocChrome(container, { comments, versions: versions.viewer, desk, picking });
   void connectHost(['text', 'comments', 'history', 'links', 'agent', 'proposals', 'focus'], null).then(({ caps }) => {
     if (!mounted) return;
     if (!caps.text) throw new Error('宿主没有给这份文档。');
     current = openDocument(container, { ...caps, text: caps.text, starts }, scope, versions, tell, tellDesk);
+    if (bar) unpick = current.picking(bar);
     tell();
   });
   return () => {

@@ -6,6 +6,7 @@
 import { StateEffect, StateField, type ChangeDesc, type Extension } from '@codemirror/state';
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import type { TextRange } from '@openartifactsai/runtime';
+import { rangesOf, sameRange } from './tracker.ts';
 import { placesOf } from './find.ts';
 
 export interface Box {
@@ -30,8 +31,12 @@ export interface Sheet {
   put(at: number, y: number): void;
   /** 屏幕上这一点是源码的哪里：编辑里是那一行，预览里是画出来的那一块的开头。不在正文上回答 `null`。 */
   under(x: number, y: number): TextRange | null;
-  /** 引着的那段字轻轻标出来；`null` 收起。 */
-  light(range: TextRange | null): void;
+  /** 屏幕上这一点落在哪一整样：编辑里是那一行（记号不算），预览里是一段、列表的一项、表格的一格、一张图。不在正文上回答 `null`。 */
+  piece(x: number, y: number): TextRange | null;
+  /** 屏幕上这一点是不是正在这几个字（这张图）上。 */
+  onWords(range: TextRange, x: number, y: number): boolean;
+  /** 引着的字轻轻标出来，可以是几段；`null`、空的收起。`main`：几段里卡片贴着的那一段，深一点。 */
+  light(range: TextRange | readonly TextRange[] | null, main?: TextRange | null): void;
   /** 助手指着的几处，紫底加下划线；空的收起。 */
   point(ranges: readonly TextRange[]): void;
   /** 一段字所在那一行（那一块）的末尾到右边空着的地方；没画出来、没有空处回答 `null`。 */
@@ -73,15 +78,16 @@ export function railIn(scroller: HTMLElement): HTMLElement {
   return rail;
 }
 
-const setLit = StateEffect.define<TextRange | null>();
+const setLit = StateEffect.define<{ all: readonly TextRange[]; main: TextRange | null }>();
+const LIT = [Decoration.mark({ class: 'md-quoted' }), Decoration.mark({ class: 'md-quoted md-quoted-main' })] as const;
 const lit = StateField.define<DecorationSet>({
   create: () => Decoration.none,
   update(value, tr) {
     let next = value.map(tr.changes);
     for (const effect of tr.effects) {
       if (!effect.is(setLit)) continue;
-      const range = effect.value;
-      next = range && range.to > range.from && range.to <= tr.state.doc.length ? Decoration.set(Decoration.mark({ class: 'md-quoted' }).range(range.from, range.to)) : Decoration.none;
+      const { all, main } = effect.value;
+      next = Decoration.set(all.filter(({ from, to }) => to > from && to <= tr.state.doc.length).map((one) => LIT[sameRange(one, main) ? 1 : 0].range(one.from, one.to)), true);
     }
     return next;
   },
@@ -116,6 +122,9 @@ const pointedField = StateField.define<DecorationSet>({
 export const quoted: Extension = [lit, foundField, pointedField];
 /** 找到的那一处不在眼前时，滚到露着的这一截里多高（从上往下的几分之几）。 */
 export const FOUND_AT = 0.3;
+
+/** 行首的记号：引用、列表、清单的方框、标题。 */
+const MARKERS = /^(?:\s*>)*\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?(?:#{1,6}\s+)?/;
 
 export function sourceSheet(view: EditorView): Sheet {
   const scroller = view.scrollDOM;
@@ -171,7 +180,18 @@ export function sourceSheet(view: EditorView): Sheet {
       const { from, to } = view.state.doc.lineAt(view.posAtCoords({ x, y }, false));
       return { from, to };
     },
-    light: (range) => view.dispatch({ effects: setLit.of(range) }),
+    piece(x, y) {
+      const row = this.under(x, y);
+      if (!row) return null;
+      const words = view.state.doc.sliceString(row.from, row.to);
+      const head = MARKERS.exec(words)![0].length;
+      return trim(words.slice(head), row.from + head);
+    },
+    onWords(range, x, y) {
+      const at = view.posAtCoords({ x, y });
+      return at !== null && at >= range.from && at <= range.to;
+    },
+    light: (range, main = null) => view.dispatch({ effects: setLit.of({ all: rangesOf(range), main }) }),
     point: (ranges) => view.dispatch({ effects: setPointed.of(ranges) }),
     tail({ to }) {
       if (to > view.state.doc.length) return null;

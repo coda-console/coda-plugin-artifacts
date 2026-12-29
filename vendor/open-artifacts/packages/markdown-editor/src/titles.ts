@@ -4,22 +4,31 @@
 import { MAYBE } from '@openartifactsai/editor-kit';
 import type { CommentThread } from '@openartifactsai/runtime';
 import { WORDS } from './choices.ts';
-import type { Tracker } from './tracker.ts';
+import { threadSlots, type Tracker } from './tracker.ts';
 
 export const oneLine = (text: string, size: number): string => {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > size ? `${flat.slice(0, size)}…` : flat;
 };
 
-export const remarkQuoted = (words: string): string => `「${oneLine(words, 60)}」`;
-
-/** `now`: the words the comment points at as they stand, `null` when they are gone. */
-export function remarkTitle(thread: CommentThread, now: string | null): string {
-  return thread.anchor === '' || now === null ? thread.label : remarkQuoted(now);
+/** A whole picture, a whole drawn figure is named, not spelled out in its source. */
+export function remarkQuoted(words: string): string {
+  const image = /^!\[((?:[^\]\\]|\\.)*)\]\([^]*\)$/.exec(words);
+  if (image) return image[1] ? `图片「${oneLine(image[1], 60)}」` : '图片';
+  const drawn = /^(`{3,}|~{3,})\s*mermaid\s*\n\s*(\w+)[^]*\n\s*\1\s*$/i.exec(words);
+  if (drawn) return /^(?:flowchart|graph)$/i.test(drawn[2]!) ? '流程图' : '画出来的图';
+  return `「${oneLine(words, 60)}」`;
 }
 
-/** What a list row adds after the title: its words are gone, or where it points is only a guess. */
-export function remarkNote(places: Pick<Tracker, 'at' | 'guessed'>, thread: Pick<CommentThread, 'id' | 'anchor'>): string | null {
+/** `now`: the words the comment points at as they stand, `null` when they are gone. One about several places says how many. */
+export function remarkTitle(thread: CommentThread, now: string | null): string {
+  if (thread.anchor === '' || now === null) return thread.label;
+  return `${remarkQuoted(now)}${thread.places?.length ? ` 等 ${thread.places.length + 1} 处` : ''}`;
+}
+
+/** What a list row adds after the title: its words (all of its places) are gone, or where it points (one of them) is only a guess. */
+export function remarkNote(places: Pick<Tracker, 'at' | 'guessed'>, thread: Pick<CommentThread, 'id' | 'anchor' | 'places'>): string | null {
   if (thread.anchor === '') return null;
-  return places.at(thread.id) === null ? WORDS.detached : places.guessed(thread.id) ? MAYBE : null;
+  const slots = threadSlots(thread);
+  return slots.every((one) => places.at(one) === null) ? WORDS.detached : slots.some((one) => places.guessed(one)) ? MAYBE : null;
 }

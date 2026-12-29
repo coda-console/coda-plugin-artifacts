@@ -6,8 +6,7 @@ import { AllComments, AskMark, Avatar, CommentComposer, CommentPopover, Comments
 import { MAYBE, MAYBE_MARK } from '@openartifactsai/editor-kit';
 import { followHeight } from './card-height.ts';
 import { MARK, WORDS } from './choices.ts';
-import { draftOf } from './tracker.ts';
-import type { Remarks, RemarksLayout } from './remarks.ts';
+import type { Pin, Remarks, RemarksLayout } from './remarks.ts';
 import type { Box } from './sheet.ts';
 
 const CARD_WIDTH = 330;
@@ -34,12 +33,13 @@ function near(quote: Box, { width, height }: RemarksLayout): NonNullable<Comment
 /** 热区比看得见的标记每边多出多少。 */
 const SPARE = (MARK.touch - MARK.size) / 2;
 
-function Mark({ remarks, id, top, maybe }: { remarks: Remarks; id: string; top: number; /** 在哪是猜的。 */ maybe: boolean }): ReactNode {
+function Mark({ remarks, pin }: { remarks: Remarks; pin: Pin }): ReactNode {
   const { comments } = remarks;
+  const { of: id, top, maybe } = pin;
   const thread = comments.store((s) => s.threads.find((one) => one.id === id));
-  /** 是一条没发出去的草稿：它的锚。 */
-  const begun = draftOf(id);
-  const open = comments.store((s) => (begun === null ? s.active === id : s.draft === begun));
+  /** 是一条没发出去的草稿。 */
+  const begun = id.startsWith('draft:');
+  const open = comments.store((s) => (begun ? s.open !== null && id === `draft:${s.open.id}` : s.active === id));
   const agent = remarks.layout((s) => s.agent);
   const panel = comments.adapter.usePinPanel?.(id) ?? null;
   const first = thread?.messages[0];
@@ -49,23 +49,21 @@ function Mark({ remarks, id, top, maybe }: { remarks: Remarks; id: string; top: 
   const asking = thread?.status === 'open' && thread.mark?.choices !== undefined && !thread.messages.some((m) => m.author.kind === 'person');
   const own = !thread;
   const press = (): void => {
-    const state = comments.store.getState();
     // 开着的气泡先收（标记带 `data-ca-keep`，外框不替它收）：和气泡里那张小卡片一样。
-    if (panel) return state.setActive(null), panel.open();
-    if (thread) state.setActive(open ? null : id);
-    else if (begun !== null && !open) state.resumeDraft(begun);
+    if (panel && !remarks.adding()) return comments.store.getState().setActive(null), panel.open();
+    remarks.press(pin);
   };
   return (
     <button
       type="button"
-      data-mark={begun === null ? id : open ? 'draft' : 'parked'}
+      data-mark={!begun ? id : open ? 'draft' : 'parked'}
       data-maybe={maybe ? '' : undefined}
       data-ca-keep=""
       data-opens={panel ? 'tune' : undefined}
       aria-label={panel ? `调整 · ${panel.title}` : asking ? `助手想问你 · ${first!.text}` : thread ? `批注 · ${titles?.(thread) ?? thread.label}${thread.status === 'resolved' ? '（已处理）' : ''}` : open ? '新批注' : '批注草稿'}
       aria-expanded={panel ? false : open}
       className={`cds-reset absolute flex items-center justify-center rounded-full rounded-tl-none border-0 p-0 cursor-[var(--cds-cursor-interactive)] outline-none focus-visible:outline-hidden focus-visible:shadow-focus ${maybe ? '' : own ? 'bg-fill-accent' : 'bg-surface-2 shadow-panel-sm'}`}
-      style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: begun !== null && open ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1, ...(maybe ? { background: MAYBE_MARK.background } : {}) }}
+      style={{ top, right: 'var(--md-mark-right)', width: MARK.size, height: MARK.size, pointerEvents: begun && open ? 'none' : 'auto', opacity: thread?.status === 'resolved' ? 0.6 : 1, ...(maybe ? { background: MAYBE_MARK.background } : {}) }}
       onClick={press}
     >
       {/* 点得到的范围比看到的大。标记离页边近（窄屏）时往左挪，不让页边切掉一截。 */}
@@ -76,6 +74,26 @@ function Mark({ remarks, id, top, maybe }: { remarks: Remarks; id: string; top: 
         {panel ? <TuneMark fresh={panel.fresh} /> : asking ? <AskMark /> : <Avatar name={byAgent ? agent.name : first?.author.name || comments.viewerName()} variant={byAgent ? 'agent' : 'default'} size="sm" />}
       </span>
     </button>
+  );
+}
+
+/** 说着几处的，多出来的那几处边上各一个同色的小点，点了开同一条。 */
+function Spare({ remarks, pin }: { remarks: Remarks; pin: Pin }): ReactNode {
+  const { comments } = remarks;
+  const thread = comments.store((s) => s.threads.find((one) => one.id === pin.of));
+  const open = comments.store((s) => s.active === pin.of || (s.open !== null && pin.of === `draft:${s.open.id}`));
+  return (
+    <button
+      type="button"
+      className="cds-spare-pin"
+      data-comment-spare={pin.of}
+      data-ca-keep=""
+      data-by-agent={thread?.messages[0]?.author.kind === 'agent' ? '' : undefined}
+      data-open={open ? '' : undefined}
+      aria-label={thread ? '同一条批注说的另一处' : '批注草稿说的另一处'}
+      style={{ top: pin.top + MARK.size / 2, right: `calc(var(--md-mark-right) + ${MARK.size / 2 - 6}px)`, margin: '-6px 0 0', opacity: thread?.status === 'resolved' ? 0.6 : 1 }}
+      onClick={() => remarks.press(pin)}
+    />
   );
 }
 
@@ -101,6 +119,8 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
   const { comments } = remarks;
   const layout = remarks.layout();
   const draft = comments.store((s) => s.draft);
+  const words = comments.store((s) => s.open);
+  const adding = comments.store((s) => s.adding);
   const thread = comments.store((s) => (s.draft === null && s.active ? s.threads.find((one) => one.id === s.active) : undefined));
   // 整份的批注由列表那边画。
   const writing = draft !== null && draft !== '';
@@ -114,10 +134,10 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
   const viewport = { width: layout.width, height: layout.height };
   /** 气泡左边还排得下的宽度。 */
   const free = layout.width - room;
-  if (!open) return null;
+  if (!open || adding) return null;
   const { store } = comments;
   const close = (): void => (writing ? store.getState().setDraft(null) : gone ? store.getState().dismissGone() : store.getState().setActive(null));
-  const key = thread?.id ?? (gone ? gone.id : 'draft');
+  const key = thread?.id ?? (gone ? gone.id : words!.id);
   const card = (maxHeight: number): ReactNode => (
     <Measured remarks={remarks}>
       {gone ? (
@@ -127,7 +147,7 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
       ) : (
         <>
           <CommentComposer comments={comments} agent={layout.agent} anchor={draft!} />
-          {remarks.maybe(draft!) ? <div className="cds-talk-said" data-comment-note="">{MAYBE}</div> : null}
+          {remarks.maybe(words!) ? <div className="cds-talk-said" data-comment-note="">{MAYBE}</div> : null}
         </>
       )}
     </Measured>
@@ -137,7 +157,14 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
     const quote = layout.quote;
     const at = quote ? { left: quote.left, top: shown(quote, layout.height).top, width: quote.right - quote.left, height: shown(quote, layout.height).bottom - shown(quote, layout.height).top } : null;
     return (
-      <NearCard key={key} chrome={chrome} at={at} about={key === 'draft' ? draft! : key} onClose={close}>
+      <NearCard
+        key={key}
+        chrome={chrome}
+        at={at}
+        about={`${key} ${layout.place ?? ''}`} // 说着几处的，换了一处要重新看盖没盖住
+        {...(writing ? { keep: { of: key, list: [layout.place, ...words!.places.map((one) => one.id)].join() } } : {})}
+        onClose={close}
+      >
         {card}
       </NearCard>
     );
@@ -152,7 +179,7 @@ function OpenCard({ remarks }: { remarks: Remarks }): ReactNode {
 
 export function RemarksView({ remarks, away }: { remarks: Remarks; /** 正在看旧版本：标记和气泡说的是现在的字，收起来；列表留着，点一条就回到现在的。 */ away: boolean }): ReactNode {
   const { comments } = remarks;
-  const { rail, pins, hidden, aside, agent, top } = remarks.layout();
+  const { rail, pins, checks, hidden, aside, agent, top } = remarks.layout();
   const known = comments.store((s) => s.threads);
   return (
     <>
@@ -160,14 +187,14 @@ export function RemarksView({ remarks, away }: { remarks: Remarks; /** 正在看
         ? createPortal(
             <CommentsLayer className="md-marks" mark="data-md-marks" onEscape={() => remarks.dismiss()}>
               <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: hidden || aside ? 0 : 1, visibility: hidden || aside ? 'hidden' : 'visible', transition: 'opacity 160ms, visibility 160ms' }}>
-                {pins.map(({ id, top: at, maybe }) => (
-                  <Mark key={id} remarks={remarks} id={id} top={at} maybe={maybe} />
-                ))}
+                {pins.map((pin) => (pin.spare ? <Spare key={`${pin.of} ${pin.id}`} remarks={remarks} pin={pin} /> : <Mark key={pin.of} remarks={remarks} pin={pin} />))}
               </div>
             </CommentsLayer>,
             rail,
           )
         : null}
+      {/* 勾画在正文那一层上，不进批注的层：样子归 styles.css。 */}
+      {rail && !away && checks.length > 0 ? createPortal(checks.map(({ id, left, top: at }) => <span key={id} className="md-picked-check" aria-hidden="true" data-picked-check="" style={{ left, top: at }} />), rail) : null}
       {away ? null : (
         <CommentsLayer className="md-cards" mark="data-md-cards" onEscape={() => remarks.dismiss()}>
           <OpenCard remarks={remarks} />

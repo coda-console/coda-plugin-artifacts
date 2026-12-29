@@ -25,6 +25,7 @@
   --md-effect: rgba(234, 179, 8, 0.26);
   --md-effect-line: #ca8a04;
   --md-quoted: rgba(174, 115, 3, 0.16);
+  --md-quoted-main: rgba(174, 115, 3, 0.34);
   --md-found: rgba(234, 179, 8, 0.28);
   --md-found-now: rgba(249, 115, 22, 0.55);
   --md-float: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 8px 24px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.08);
@@ -43,11 +44,23 @@
     --md-theirs-line: #c084fc;
     --md-fresh: rgba(192, 132, 252, 0.26);
     --md-quoted: rgba(234, 170, 40, 0.22);
+    --md-quoted-main: rgba(234, 170, 40, 0.42);
     --md-found: rgba(234, 179, 8, 0.32);
     --md-found-now: rgba(249, 115, 22, 0.7);
     --md-float: 0 0 0 1px rgba(255, 255, 255, 0.1), 0 8px 24px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35);
   }
 }
+
+/* 正在一处一处加减：选中的颜色，不是批注的颜色。 */
+[data-choosing] { --md-quoted: color-mix(in srgb, #2563eb 17%, transparent); }
+[data-choosing] .md-ring-quoted { border-color: #2563eb; }
+/* 图上不好垫底色：描一圈。 */
+.md-image-lit { outline: 2px solid #ae7303; outline-offset: 2px; border-radius: 4px; }
+[data-choosing] .md-image-lit { outline-color: #2563eb; }
+[data-sign='plus'], [data-sign='plus'] * { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Cpath d='M5 3v17l4.4-4.2 3 6.6 2.9-1.3-3-6.4H18z' fill='%23111' stroke='%23fff' stroke-width='1.4'/%3E%3Ccircle cx='25.500' cy='21' r='6' fill='%232563eb' stroke='%23fff'/%3E%3Cpath d='M22 21h7M25.5 17.5v7' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E") 5 3, copy !important; }
+[data-sign='minus'], [data-sign='minus'] * { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32'%3E%3Cpath d='M5 3v17l4.4-4.2 3 6.6 2.9-1.3-3-6.4H18z' fill='%23111' stroke='%23fff' stroke-width='1.4'/%3E%3Ccircle cx='25.500' cy='21' r='6' fill='%232563eb' stroke='%23fff'/%3E%3Cpath d='M22 21h7' stroke='%23fff' stroke-width='1.8'/%3E%3C/svg%3E") 5 3, default !important; }
+/* 勾贴着右上角往外挪，不压字。 */
+.md-picked-check { position: absolute; z-index: 3; box-sizing: border-box; width: 14px; height: 14px; margin: -12px 0 0 2px; border-radius: 50%; pointer-events: none; box-shadow: 0 0 0 1.5px var(--md-page); background: #2563eb url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m5.500 10.400 3 3 6-6.600' fill='none' stroke='%23fff' stroke-width='2.200' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 14px no-repeat; }
 
 html, body { height: 100%; margin: 0; }
 body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 100%; }
@@ -114,6 +127,9 @@ body { overflow: hidden; background: var(--md-page); -webkit-text-size-adjust: 1
 .md-over > .md-cards { pointer-events: none; }
 .md-quoted { background: var(--md-quoted); border-radius: 2px; }
 ::highlight(md-quoted) { background-color: var(--md-quoted); }
+/* 说着几处的，卡片贴着的那一段。 */
+.md-quoted-main { background: var(--md-quoted-main); }
+::highlight(md-quoted-main) { background-color: var(--md-quoted-main); }
 .md-pointed { background: var(--md-fresh); border-radius: 2px; box-shadow: 0 2px 0 var(--md-theirs-line); }
 ::highlight(md-pointed) { background-color: var(--md-fresh); text-decoration: underline 2px var(--md-theirs-line); }
 .md-found { background: var(--md-found); border-radius: 2px; }

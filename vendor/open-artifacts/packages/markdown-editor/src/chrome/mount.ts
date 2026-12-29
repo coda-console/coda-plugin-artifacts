@@ -20,6 +20,7 @@ export function mountDocChrome(content: HTMLElement, editor: DocEditor): () => v
   const halves = assistantHalves(chrome);
   const stops = [
     connectTools(chrome, editor),
+    editor.picking(chrome),
     connectTalk(halves.talk, editor.comments),
     connectTune(halves.tune),
     connectVersions(chrome, editor),

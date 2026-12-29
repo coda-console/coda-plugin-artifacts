@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 接线要读、要调的那几项（入口 main.ts 挂外框时交来）。文档还没打开时外框已经挂着，所以都是「现问」。 */
-import type { Rect } from '@openartifactsai/editor-kit/chrome';
+import type { Chrome, Rect } from '@openartifactsai/editor-kit/chrome';
 import type { DocViewer } from '../old-version.ts';
 import type { RestoreChoice } from '../paragraphs.ts';
 import type { Finder } from '../find.ts';
@@ -34,4 +34,6 @@ export interface DocEditor {
   comments: Watched<{ available: boolean; ready: boolean; open: boolean; count: number; replies: number; hidden: boolean; marked: boolean }> & { toggle(open?: boolean): void; latest(): boolean; hide(hidden: boolean): void };
   versions: DocViewer;
   desk: Desk;
+  /** 一处一处加减时底下换成的那一条：文档打开了就接上。回答拆掉它的函数。 */
+  picking(chrome: Chrome): () => void;
 }
