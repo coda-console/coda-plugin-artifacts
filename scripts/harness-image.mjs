@@ -1322,6 +1322,22 @@ const STEPS = [
       const [l, t, , b] = await run(`${DESK}.sight.box(${DESK}.docs(), 'title')`);
       await tapPaper([l - 30 / (await run(`${DESK}.camera.get().zoom`)), (t + b) / 2]); // 上面是选中条，点左边
       await until('框外是照片', async () => (await picked()) === 'photo');
+      // 字底下垫一张小图、盖一张小图：从字缝里点到的都是小图，那段字在它上面还是下面要说对。
+      const other = async (words) => until(`选中条写着「${words}」`, async () => (await each('.ca-chrome .cc-pop [data-id="other"]')).join().trim() === words, 4000);
+      const [cx, cy] = await middle();
+      const size = [Math.round(PW * 0.04), Math.round(PW * 0.02)];
+      for (const [ord, words] of [['6', '上面是小字'], ['9', '下面是小字']]) {
+        await run(`(${DESK}.hold({}), null)`);
+        const { logo } = await stored(id);
+        await agent(id, { logo: { ...logo, at: [Math.round(cx - size[0] / 2), Math.round(cy - size[1] / 2)], size, place: { in: null, ord } } });
+        await until('小图到了', () => run(`${DESK}.layer('logo').place.ord === '${ord}'`));
+        await settled();
+        await sleep(700);
+        await tapPaper([cx, cy]);
+        await until('选中的是小图', async () => (await picked()) === 'logo');
+        await other(words);
+        await shot(words);
+      }
     },
   },
   {
