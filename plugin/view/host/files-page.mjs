@@ -5,6 +5,7 @@
 // 标题、路径是别人能写的：只经 textContent 放。
 import { folded, planName, stemOf } from '../../lib/names.mjs';
 import { FORMATS } from './formats/index.mjs';
+import { strayText } from './strays.mjs';
 
 const SEARCH_DELAY_MS = 150; // 停手这么久才搜
 const PLAN_DELAY_MS = 120; // 停手这么久才问模块这个名字有没有
@@ -127,13 +128,14 @@ const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : 
  * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
  * - lost()、putBack({ id, rename })：问 /lost、/back，没有就不给；
  * - opened：开着的几份 { rows(), taken()（下面不再列的路径）, off(id), onChange(run), watch(signal) }，列在搜索框下的头一段；不给就没有；
+ * - strays：旧格子里还留着别的文件的字（strays.mjs）{ watch(draw, signal), drop(id), open(path, id)（就在这一页里开） }，一份一行列在搜索框下；
  * - back：{ name, run() }，从一份文件里来的，最上面给一行回去；
  * - open(path, id?, made?)：打开一个文件，打不开自己告诉人（可以用回答里的 complain）；`made`：刚在这里建好的；diagnose()：打开诊断；
  * - failed(error, retry)：列不出来时调，怎么说由调用方定（可以用回答里的 say）；pathOf(text)：粘贴来的字 → 路径（引号、file://）；
  * - `signal`：中止就不再画；`phone`、`now` 不给就自己看。
  * 回答 { refresh(), say(text, action?), complain(text), close() }：say 在搜索框下面写现在怎样，action 是 { label, run }；complain 写刚才那一下为什么没成，再打字、再点就收起。text 为空收起。
  */
-export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, opened, back, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
+export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, opened, strays, back, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
   const known = formats.filter((format) => format.home);
   const creatable = known.filter((format) => format.home.create);
   const formatOf = (name) => known.find((format) => format.name === name);
@@ -155,11 +157,12 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const fault = el('p', { class: 'ca-files-note ca-files-fault', role: 'alert', hidden: true });
   const note = el('p', { class: 'ca-files-note', role: 'status', hidden: true });
   const bar = el('div', { class: 'ca-files-bar' }, el('div', { class: 'ca-files-line' }, el('label', { class: 'ca-files-find' }, icon('search'), input, clear), add), tabs);
+  const kept = el('div', { class: 'ca-files-strays', hidden: true });
   const body = el('div', { class: 'ca-files-body' });
   const opens = el('section', { class: 'ca-files-opens', 'aria-label': '开着的几份', hidden: true });
   const home = back && el('button', { class: 'ca-files-back', text: `‹ 回到「${back.name}」` });
   if (home) on(home, 'click', () => back.run());
-  const scroller = el('div', { class: 'ca-files-scroll' }, home, bar, fault, note, opens, body);
+  const scroller = el('div', { class: 'ca-files-scroll' }, home, bar, fault, note, kept, opens, body);
   const root = el('div', { class: `ca-files${phone ? ' ca-files-phone' : ''}` }, scroller);
 
   // 手指（或鼠标键）按着时，晚到的回答先不画：按着的那一行换掉或挪开了，这一下就点空，或者点到别的行上。松手、点按办完再补，先后照旧。
@@ -177,6 +180,11 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   on(root, 'pointerdown', () => press(HELD_MS), { capture: true });
   for (const [type, wait] of [['pointerup', TAP_MS], ['pointercancel', 0], ['contextmenu', 0], ['click', 0]]) on(document, type, () => pressing !== null && press(wait), { capture: true });
 
+  const doer = ({ label, run }) => {
+    const button = el('button', { class: 'ca-files-b ca-files-soft', text: label });
+    button.addEventListener('click', run);
+    return button;
+  };
   const complain = (text) => still(() => {
     fault.hidden = !text;
     fault.textContent = text ?? '';
@@ -209,6 +217,15 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     }
   }
   const openFile = (path, id) => attempt(() => open(path, id));
+  strays?.watch((rows) => still(() => {
+    kept.hidden = rows.length === 0;
+    kept.replaceChildren(...rows.map((one) => {
+      const line = el('p', { class: 'ca-files-note', data: { stray: one.id } }, el('span', { text: strayText(one) }));
+      if (one.path) line.append(doer({ label: '打开', run: () => attempt(() => strays.open(one.path, one.id)) }));
+      if (one.gone) line.append(doer({ label: '不要了', run: () => strays.drop(one.id) }));
+      return line;
+    }));
+  }), ended);
 
   // —— 一个文件 ——
   const keyOf = ({ path, modifiedAt }) => `${modifiedAt} ${path}`;

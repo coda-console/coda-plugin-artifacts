@@ -89,6 +89,8 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
       if (data?.ran) { rig.waiting.get(data.ran)?.(data.value); rig.waiting.delete(data.ran); return; }
       if (source !== window || data?.codaView !== 'call') return;
       let reply;
+      // 存底当场就要到，和客户端一样：紧接着就重新载入的，新的一页读到的是这一份。
+      if (data.method === 'state') { const now = new XMLHttpRequest(); now.open('POST', base + '/bridge', false); now.send(JSON.stringify({ method: data.method, params: data.params ?? null })); window.postMessage({ codaView: 'reply', id: data.id, value: null }, '*'); return; }
       try { reply = await (await real(base + '/bridge', { method: 'POST', body: JSON.stringify({ method: data.method, params: data.params ?? null }) })).json(); } catch (error) { reply = { error: String(error?.message ?? error) }; }
       window.postMessage({ codaView: 'reply', id: data.id, ...reply }, '*');
     }, true);
@@ -151,6 +153,8 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     const content = instead.get(file) ?? (file === ENTRY || (url.pathname.startsWith('/view/') && !file.startsWith('..')) ? await readFile(join(PLUGIN, file)).catch(() => null) : null);
     if (!content) return res.writeHead(404, open).end();
     res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
+    if (file === ENTRY && p.served) await sleep(100); // 重新载入的：路上的存底先到
+    if (file === ENTRY) p.served = true;
     if (file === KIND && p.frames === 'both' && !instead.has(file)) return res.end(`${String(content).replace('export function pageKind(', 'function pageKindFor(')}\nexport const pageKind = () => ({ one: false, apart: false });\n`);
     if (file !== ENTRY) return res.end(content);
     const origin = originOf(p.n);

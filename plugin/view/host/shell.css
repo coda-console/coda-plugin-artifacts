@@ -24,8 +24,8 @@ html body #root[hidden] {
   display: none;
 }
 
-/* 要一直挂着的两条开着时各自的下沿（收着是 0），内容让到更低的那个下面：
-   --ca-gone-bottom「连不上…了」；--ca-unsent-bottom「有没存上的改动，对不上」。 */
+/* 要一直挂着的几条开着时各自的下沿（收着是 0），内容让到更低的那个下面：
+   --ca-gone-bottom「连不上…了」；--ca-unsent-bottom「有没存上的改动，对不上」「别的文件有没交上的字」。 */
 html body #root {
   --ca-stay-bottom: max(var(--ca-gone-bottom, 0px), var(--ca-unsent-bottom, 0px));
   height: calc(100% - var(--ca-header-height) - var(--ca-stay-bottom));
@@ -40,6 +40,7 @@ html body #root {
 #ca-gone button,
 #ca-leave button,
 #ca-unsent button,
+#ca-strays button,
 #ca-reload button {
   border: 0;
   border-radius: 6px;
@@ -55,6 +56,7 @@ html body #root {
   #ca-gone button:hover,
   #ca-leave button:hover,
   #ca-unsent button:hover,
+  #ca-strays button:hover,
   #ca-reload button:hover {
     background: var(--ca-hover);
   }
@@ -195,11 +197,11 @@ html body #root {
   display: none;
 }
 
-/* 提示条（外部改动覆盖了修改等）：盖在画布顶上，不挤占编辑器的高度。 */
+/* 提示条（外部改动覆盖了修改等）：盖在画布顶上，不挤占编辑器的高度。要一直挂着的那几条（见 #root）开着时排在它们下面。 */
 #ca-notice {
   position: fixed;
   z-index: 998;
-  top: var(--ca-below-chrome);
+  top: max(var(--ca-below-chrome), var(--ca-gone-bottom, 0px), var(--ca-unsent-bottom, 0px));
   right: 0;
   left: 0;
   display: flex;
@@ -260,7 +262,7 @@ html body #root {
 
 /* 栏下的几条提示盖在画布顶上，同时出现时自上而下排开，谁都不盖谁（#ca-bars）：
    连不上这块白板（#ca-gone：文件不在了、模块不认这个文件）写明原因，给两个出路；
-   换文件、重新打开时的话和确认（#ca-leave）；上次有改动没存上、又对不上了（#ca-unsent，unsent-bar.mjs 加在 #ca-gone 后面）；启动慢了、停住了，跳回入口被挡（#ca-reload）。
+   换文件、重新打开时的话和确认（#ca-leave）；上次有改动没存上、又对不上了（#ca-unsent）、这一页还留着别的文件的字（#ca-strays），都由 unsent-bar.mjs 加在 #ca-gone 后面；启动慢了、停住了，跳回入口被挡（#ca-reload）。
    只占内容那一半：右边停着面板时到它的左沿为止（--ca-toast-right 是外框写的：右边让出去多宽，提示条也照它）。 */
 #ca-bars {
   position: fixed;
@@ -273,6 +275,7 @@ html body #root {
 #ca-gone,
 #ca-leave,
 #ca-unsent,
+#ca-strays,
 #ca-reload {
   display: flex;
   flex-wrap: wrap;
@@ -287,7 +290,8 @@ html body #root {
 
 /* 换文件、重新打开时的话，上次没存上的：不是出错，文字用平常的颜色。 */
 #ca-leave,
-#ca-unsent {
+#ca-unsent,
+#ca-strays {
   color: var(--ca-fg);
 }
 
@@ -300,6 +304,7 @@ html body #root {
 #ca-gone .ca-gone-text,
 #ca-leave .ca-leave-text,
 #ca-unsent .ca-unsent-text,
+#ca-strays .ca-unsent-text,
 #ca-reload .ca-reload-text {
   flex: 1 1 200px;
   overflow-wrap: anywhere;
@@ -308,6 +313,7 @@ html body #root {
 #ca-gone button,
 #ca-leave button,
 #ca-unsent button,
+#ca-strays button,
 #ca-reload button {
   padding: 4px 10px;
   border: 1px solid var(--ca-line);

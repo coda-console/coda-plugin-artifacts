@@ -130,7 +130,7 @@ import { filesPage } from './host/files-page.mjs';
 import { FORMATS } from './host/formats/index.mjs';
 import { pathOfInput } from './host/entry.mjs';
 const three = location.hash.includes('three');
-window.did = { opened: [], failed: [], asked: [], answered: [] };
+window.did = { opened: [], failed: [], asked: [], answered: [], strays: [] };
 const ask = async (route, body) => {
   did.asked.push([route, body]);
   const response = await fetch('/service/boards/' + route, { method: 'POST', body: JSON.stringify({ session: 's', ...body }) });
@@ -145,6 +145,7 @@ window.page = filesPage({
   load: (body) => ask('files', body), thumbs: (paths) => ask('thumbs', { paths }), plan: (body) => ask('new', { ...body, dry: true }), create: (body) => ask('new', body),
   adopt: (body) => ask('adopt', body), sample: () => ask('sample', {}), lost: () => ask('lost', {}), putBack: (body) => ask('back', body), pathOf: pathOfInput,
   open: async (path) => (path === did.bad ? page.complain('打不开：坏了') : did.opened.push(path)), diagnose: () => did.opened.push('诊断'),
+  strays: { watch: (draw) => { window.stray = draw; }, drop: (id) => did.strays.push(['不要了', id]), open: async (path, id) => did.strays.push([path, id]) },
   failed: (error, retry) => { did.failed.push(error.message); page.say('列不出文件：' + error.message, { label: '再试一次', run: retry }); },
 });
 await page.refresh();
@@ -445,6 +446,26 @@ async function steps() {
     for (const [type, points] of [['touchStart', [{ x: 200, y: 500 }]], ['touchMove', [{ x: 200, y: 440 }]], ['touchMove', [{ x: 200, y: 380 }]], ['touchEnd', []]]) await tab.call('Input.dispatchTouchEvent', { type, touchPoints: points });
     assert.equal(await tab.evaluate(`document.activeElement === document.querySelector('${FIND}')`), false);
     assert.equal(await tab.overflow(), 0);
+    await tab.close();
+  });
+  for (const phone of [false, true]) await step(`旧格子里的字，${phone ? '手机' : 'Mac'}：搜索框下一份一行，在这一页里打开；读不出的只说原因，没有了的才能不要；名字只是字；没了就收起来`, async () => {
+    tab = await start(phone ? { width: 390, height: 780, mobile: true, hash: 'phone' } : { width: 320, height: 680 });
+    assert.deepEqual(await tab.all('.ca-files-strays'), []);
+    await tab.evaluate(`stray(${JSON.stringify([{ id: 'a', path: 'docs/计划.md', name: `${EVIL} ${'很长的名字'.repeat(12)}` }, { id: 'b', why: '一时读不出' }, { id: 'c', gone: true }])})`);
+    const rows = await tab.all('.ca-files-strays .ca-files-note');
+    assert.equal(rows.length, 3);
+    assert.ok(rows[0].includes(EVIL) && rows[0].includes('只在这一页里找得回来') && rows[0].trim().endsWith('打开'), rows[0]);
+    assert.deepEqual([rows[1], rows[2].replace(/\s+/g, ' ')], ['一份文件有没交上的字，现在打不开：一时读不出', '一份打不开的文件有没交上的字 不要了']);
+    assert.equal(await tab.overflow(), 0);
+    const [box, find] = await tab.evaluate(`['.ca-files-strays', '.ca-files-find'].map((one) => document.querySelector(one).getBoundingClientRect().top)`);
+    assert.ok(box > find, '在搜索框下面');
+    if (phone) assert.deepEqual(await tab.evaluate(`[...document.querySelectorAll('.ca-files-strays button')].map((one) => { const after = getComputedStyle(one, '::after'); return one.getBoundingClientRect().height + (after.content === 'none' || after.position !== 'absolute' ? 0 : -2 * Math.min(0, parseFloat(after.top) || 0)); }).filter((height) => height < 44)`), []);
+    await tab.tap('[data-stray="a"] button');
+    await tab.tap('[data-stray="c"] button');
+    await until('都办了', () => tab.evaluate('did.strays.length === 2'));
+    assert.deepEqual(await tab.evaluate('did.strays'), [['docs/计划.md', 'a'], ['不要了', 'c']]);
+    await tab.evaluate('stray([])');
+    await until('收起来了', async () => (await tab.all('.ca-files-strays')).length === 0);
     await tab.close();
   });
   await step('多登记一种格式：不改这一页就有它的段、小图和新建；三种以上最上面有「最近」', async () => {

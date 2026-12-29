@@ -159,7 +159,10 @@ export function mountShell({ trace, opened, screen, turn, session, signal, gener
   };
   const browse = () => switchTo({ home: true });
   // 点链接换过去：记下从哪来的（真换成了才算数，见 trail.mjs）；另开标签的只带上要到的那一处。
-  const follow = (path, fragment) => turnTo({ path, fragment, via: { kind: 'follow', from: { path: filename, id: fileId, name: format?.nameOf(filename, title) ?? filename }, fragment } });
+  const from = () => ({ path: filename, id: fileId, name: format?.nameOf(filename, title) ?? filename });
+  const follow = (path, fragment) => turnTo({ path, fragment, via: { kind: 'follow', from: from(), fragment } });
+  /** 就在这一页里看另一份：只给旧格子里留着字的那几份用（strays.mjs），单份页别处都走 turnTo。 */
+  const visit = (path, id) => switchTo({ path, id, via: { kind: 'follow', from: from() } });
   const back = (steps) => {
     const to = trail?.back(steps);
     if (to) switchTo(to);
@@ -543,6 +546,8 @@ export function mountShell({ trace, opened, screen, turn, session, signal, gener
     note,
     /** 重新载入：跳回入口。 */
     reopen: reloadAgain,
+    visit,
+    browse,
     stop(stopped) {
       // 编辑器可能已经载入一半（出错在编辑器那两步时），事件流也断了：画布收起来，免得在上面改了却同步不出去。
       document.getElementById('root').hidden = true;

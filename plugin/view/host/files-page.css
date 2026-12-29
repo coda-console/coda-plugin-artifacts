@@ -176,6 +176,8 @@
 .ca-files-phone .ca-files-back { min-height: 44px; }
 .ca-files-fault { color: var(--f-bad); white-space: pre-wrap; }
 .ca-files-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px 10px; color: var(--f-dim); overflow-wrap: anywhere; }
+.ca-files-strays .ca-files-note { flex-wrap: nowrap; color: var(--f-text); }
+.ca-files-strays .ca-files-note span { min-width: 0; }
 .ca-files .ca-files-no { padding: 16px 8px 10px; color: var(--f-dim); line-height: 20px; overflow-wrap: anywhere; }
 .ca-files .ca-files-do { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 4px 8px; border-radius: var(--r); }
 .ca-files-phone .ca-files-do { min-height: 56px; }

@@ -75,6 +75,15 @@ export function fitWords(words, room) {
   return words.flatMap((one) => chosen.get(one) ?? []);
 }
 
+/** 草稿的键 → [会话, 文件编号]；认不得的为 []。 */
+const scopeOf = (key) => {
+  try {
+    const scope = JSON.parse(key.slice(key.indexOf('[')));
+    return key.startsWith('ca-drafts:') && Array.isArray(scope) ? scope : [];
+  } catch {
+    return [];
+  }
+};
 const wellFormed = (entry) => typeof entry?.id === 'string' && typeof entry.file === 'string' && typeof entry.prefix === 'string'
   && Number.isInteger(entry.last) && Array.isArray(entry.steps) && Number.isFinite(entry.at);
 const isWords = (one) => typeof one?.key === 'string' && typeof one.text === 'string' && Number.isFinite(one.at);
@@ -95,6 +104,10 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
   let blank = true; // 格子里现在是不是空的
   let screen = null; // 这一页是哪个画面：{ session, id }
   let held = false; // 只剩编号时，这一格也留着
+  const watchers = new Set(); // 别的文件留着的字变了
+  const stirred = () => {
+    for (const watcher of [...watchers]) watcher();
+  };
 
   const load = () => {
     if (others) return;
@@ -175,6 +188,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
         mine.delete(own);
         if (left) others.push(left);
         save();
+        if (left) stirred();
       };
       const releaseAfter = (done) => {
         record.closing = done.then(release);
@@ -230,6 +244,26 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
       load();
       others = others.flatMap((one) => (one.id !== entry.id ? [one] : rest ? [rest] : []));
       save();
+      stirred();
+    },
+    /** 会话 `session` 在这一格里还留着哪几份文件的字（没交上的改动、没发的批注），回答文件编号；`except`：不用说的几份。空标签那一格几个会话共用，所以认会话。 */
+    strays(session, except = []) {
+      load();
+      const ids = [...others.filter((one) => one.session === session).map((one) => one.file), ...[...words.keys()].map(scopeOf).filter(([of]) => of === session).map(([, id]) => id)];
+      return [...new Set(ids)].filter((id) => typeof id === 'string' && !except.includes(id));
+    },
+    /** 文件 `id` 留着的字不要了：没交上的改动、没发的批注都清掉。 */
+    forsake(session, id) {
+      load();
+      others = others.filter((one) => one.session !== session || one.file !== id);
+      for (const key of [...words.keys()]) if (scopeOf(key)[0] === session && scopeOf(key)[1] === id) words.delete(key);
+      save();
+      stirred();
+    },
+    /** strays 的回答可能变了就叫。 */
+    watch(watcher, signal) {
+      watchers.add(watcher);
+      signal?.addEventListener('abort', () => watchers.delete(watcher), { once: true });
     },
     /** 没发出去的话。`all()`：上次留下的和这一页写的，[键, 文字]；`write(key, text)`：这个键现在写着什么，null 是清空了、发出去了。 */
     words: {
@@ -244,6 +278,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
         words.delete(key); // 重新放到最后：同一毫秒里写的，后写的算新
         if (text !== null) words.set(key, { key, text, at: clock.now(), kept: before?.kept });
         touch();
+        if (!before || text === null) stirred();
       },
     },
     /** 这一页是哪个画面。`own`：编号当场存，别的都清掉了也留着；不然等有别的要存时搭车。 */

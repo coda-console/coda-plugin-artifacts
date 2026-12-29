@@ -43,10 +43,10 @@ export const titleOf = (path) => formatFor(path)?.nameOf(path) ?? path.split('/'
  * `id`、`lastId`：知道是哪一份的带上编号（会话换过工作目录的，同一个名字可能是另一份，模块去比）；`fallback`：{ path, id }，打不开时退回的那一份；
  * `switched`：path 是从另一个文件换过来的，打开途中页面上只写正在打开什么；`diagnose()`：打开诊断；
  * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在「全部文件」最上面，单份页没有；
- * `turn`：点了一份去哪开（turn-to.mjs）；`base`：单份页从一份文件里来列表的，{ path, name } 是那一份：顶上给一行回去，开成了别的也自己回去；
+ * `turn`：点了一份去哪开（turn-to.mjs）；`strays`：旧格子里留着的字（strays.mjs），没有就不给；`base`：单份页从一份文件里来列表的，{ path, name } 是那一份：顶上给一行回去，开成了别的也自己回去；
  * `forget()`：清掉「上次打开」（上次的文件打不开、而且不是暂时的问题时调用）；`step(id, run)`：startup.mjs 的步骤（不给就直接跑）。
  */
-export function chooseFile({ session, open, path, id, signal, last = null, lastId, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, opened, screen, turn = { one: false, to: (target, here) => here(target) }, base = null, step = (_, run) => run() }) {
+export function chooseFile({ session, open, path, id, signal, last = null, lastId, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, opened, screen, turn = { one: false, to: (target, here) => here(target) }, base = null, strays = null, step = (_, run) => run() }) {
   const entry = document.getElementById('ca-entry');
   const hint = entry.querySelector('.ca-entry-hint');
   if (!session) {
@@ -119,6 +119,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
         sample: () => step('sample', () => ask('sample', {})),
         lost: () => ask('lost', {}),
         putBack: (body) => ask('back', body),
+        ...(strays ? { strays: { ...strays, open: (path, id) => openFile(path, id) } } : {}),
         ...(base ? { back: { name: base.name, run: goBack } } : {}),
         ...(opened && !turn.one ? { opened: {
           rows: () => opened.rows(session),

@@ -24,6 +24,7 @@ import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
 import { installShims, installWorkers } from './shims.mjs';
 import { deadline, startup } from './startup.mjs';
+import { createStrays } from './strays.mjs';
 import { createTrail } from './trail.mjs';
 import { createTurn, pageKind } from './turn-to.mjs';
 import { showUnsent } from './unsent-bar.mjs';
@@ -83,6 +84,7 @@ if (nativeBack) window.coda.on('back', (event) => {
 });
 
 let hung; // 上一次挂的是哪个会话
+let mine = null; // 单份页：打开参数里那一份的编号。这一页也会看别的（旧格子里留着字的），那几份不记进停在哪
 bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home, switched, fallback, via, closes, go, at, onJump, generation, signal, current, setLeave, instead, onAsked, ...clicked }) => {
   const moved = hung !== session; // 当场记：切得快的，这一次可能还没挂好就又被换走
   hung = session;
@@ -148,10 +150,14 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
     let arrival; // 这一次要到的那一处：有它就不管上次停在哪
     let remembered;
     const asked = path;
-    const [mine] = one ? screen.files(session) : [];
-    const base = one && home && clicked.asked ? { path: clicked.asked, name: mine ? opened.called(mine.id, mine.name) : titleOf(clicked.asked) } : null;
+    if (!home && !switched) mine = null;
+    const [front] = one ? screen.files(session) : [];
+    const base = one && home && clicked.asked ? { path: clicked.asked, id: mine ?? undefined, name: front ? opened.called(front.id, front.name) : titleOf(clicked.asked) } : null;
+    let came = null; // 从列表上进了旧格子里留着字的一份：名字前面给一行回去
+    let fileId = null;
+    const strays = one ? createStrays({ session, except: () => [mine, fileId], signal }) : null;
     const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
-      session, path, id: wanted, signal, last, lastId: back?.id ?? undefined, switched, opened, screen, turn, base, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
+      session, path, id: wanted, signal, last, lastId: back?.id ?? undefined, switched, opened, screen, turn, base, strays, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
       forget: async () => screen.remove(session, back.id),
       async open(path, known) {
@@ -183,15 +189,21 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
             stayed: () => (arrival === undefined && !brought ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));
           signal.throwIfAborted();
+          fileId = meta.id;
+          if (path === clicked.asked) mine = meta.id;
+          else if (base && meta.id !== mine) came = { via: { kind: 'follow', from: base }, to: meta.path };
           unsent.arrived(meta.id); // 快照也取到了才算换过去：换文件时放一边的底这时定去留
         } catch (error) {
           // 退回首页：栏上不留这个文件的叫法。
-          if (current()) shell.setFormat(trace.format = null);
+          if (current()) {
+            shell.setFormat(trace.format = null);
+            if (path === clicked.asked) mine = null; // 自己这一份也打不开：它的字照样要提
+          }
           at(null);
           throw error;
         }
         // 记不下只是下次要从首页选，所以不等它。
-        screen.front(where, { id: meta.id, name: meta.path });
+        if (!one || meta.id === mine) screen.front(where, { id: meta.id, name: meta.path });
         remembered = screen.settled(session);
         boot.track('remember', remembered);
         return { meta, tuckedAsked, spot: path === asked ? spotOf(format, { line, place }) : undefined, ...connected };
@@ -206,7 +218,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
       return;
     }
     boot.chosen(); // 首页里还没回答的列出文件等不再等
-    arrival = trail.arrived(meta.path, via, switched ? path : undefined) ?? spot;
+    arrival = trail.arrived(meta.path, came?.via ?? via, came?.to ?? (switched ? path : undefined)) ?? spot;
     declareBack();
     shell.setFile(meta.path, meta.id);
     if (parts.kept) shell.setKept(parts.kept.capability);
@@ -227,7 +239,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
         resendAsk: (delivery) => resendAsk({ id: meta.id, session, signal, numbers: comments.numbers, to: shell.target(), delivery }),
       });
       // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。上次没交上的补没补上，也在这里说。
-      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }), tucked: tuckedOf(format.name, meta.tucked, meta.tuckHint, tuckedAsked) });
+      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal, strays: strays && { ...strays, open: shell.visit, all: shell.browse } }), tucked: tuckedOf(format.name, meta.tucked, meta.tuckHint, tuckedAsked) });
       if (!window.openartifacts) installRuntime(runtime);
       // 开着时又点到某一处：和页内链接 `#L12` 走同一条路。
       onJump((to) => {

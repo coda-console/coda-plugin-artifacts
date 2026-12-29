@@ -9,6 +9,7 @@ import { registerFile, sha256 } from '../plugin/lib/files.mjs';
 import { said } from '../plugin/view/host/errors.mjs';
 import { pageOrder } from '../plugin/view/host/reload.mjs';
 import { createScreen } from '../plugin/view/host/screen.mjs';
+import { createStrays, strayText } from '../plugin/view/host/strays.mjs';
 import { createTurn, pageKind, STALE } from '../plugin/view/host/turn-to.mjs';
 import { mockCoda, readJson, request, SAMPLE, tempDir, workspaceOf } from './support/mock-coda.mjs';
 
@@ -105,6 +106,60 @@ test('话另有地方写的写在那里；那里已经不在了，照旧说', as
   there = false;
   await turn.to({ session: S, path: '计划.md' }, null, show);
   assert.deepEqual(told, ['没能打开「计划」：主窗口已关闭']);
+});
+
+/* ---- 旧格子里的字，一行怎么写 ---- */
+
+test('旧格子里的字：先问最近的，不回的再单独问在哪；真没有了才给「不要了」，一时读不出的过会儿再问', async () => {
+  const gone = Object.assign(new Error('文件不存在'), { code: 'not_found' });
+  const answers = { a: '季度计划', b: { path: '/w2/账本.md' }, c: gone, d: Object.assign(new Error('一时读不出'), { code: 'unavailable' }), e: Object.assign(new Error('没有这个地址'), { code: 'not_found' }), f: Object.assign(new Error('在原来的目录里'), { code: 'elsewhere' }) };
+  let kept = Object.keys(answers);
+  const listeners = [], drawn = [], recents = [];
+  const unsent = { strays: (session, except) => (assert.equal(session, S), kept.filter((id) => !except.includes(id))), watch: (run) => void listeners.push(run), forsake: (session, id) => { kept = kept.filter((one) => one !== id); for (const run of listeners) run(); } };
+  const stop = new AbortController();
+  const strays = createStrays({
+    session: S, except: () => ['f'], unsent, signal: stop.signal, waits: [1],
+    async ask(path, { opened, id }) {
+      if (path === 'boards/recent') return recents.push(opened), { files: [], opened: opened.filter((one) => typeof answers[one] === 'string').map((one) => ({ id: one, path: `${answers[one]}.md`, title: answers[one] })) };
+      if (answers[id] instanceof Error) throw answers[id];
+      return { id, ...answers[id], absolute: '/x' };
+    },
+  });
+  strays.watch((rows) => drawn.push(rows), stop.signal);
+  const until = async (probe) => { for (let n = 0; n < 200 && !probe(); n += 1) await settle(); assert.ok(probe(), JSON.stringify(drawn.at(-1))); };
+  await until(() => drawn.at(-1)?.length === 5);
+  assert.deepEqual(drawn.at(-1), [
+    { id: 'a', path: '季度计划.md', name: '季度计划' }, { id: 'b', path: '/w2/账本.md', name: '账本' },
+    { id: 'd', why: '一时读不出' }, { id: 'e', why: STALE }, { id: 'c', gone: true },
+  ]);
+  assert.deepEqual(drawn.at(-1).map(strayText), ['「季度计划」有没交上的字，只在这一页里找得回来', '「账本」有没交上的字，只在这一页里找得回来', `一份文件有没交上的字，现在打不开：一时读不出`, `一份文件有没交上的字，现在打不开：${STALE}`, '一份打不开的文件有没交上的字']);
+  answers.d = '读出来了';
+  await until(() => drawn.at(-1).find((one) => one.id === 'd').name === '读出来了');
+  strays.drop('c');
+  await until(() => !drawn.at(-1).some((one) => one.id === 'c'));
+  stop.abort();
+  assert.ok(recents.every((ids) => ids.length <= 12));
+});
+
+test('一次最多问 12 份；连「最近的」都问不到时照样一份份问；没有就一次也不问', async () => {
+  const kept = Array.from({ length: 14 }, (_, n) => `f${n}`);
+  const run = async (strays, recent) => {
+    const asked = [];
+    let rows = null;
+    const stop = new AbortController();
+    createStrays({ session: S, except: () => [], unsent: { strays: () => strays, watch() {} }, signal: stop.signal, waits: [1e6], ask: async (path, { opened, id }) => {
+      asked.push(path === 'boards/recent' ? opened.length : id);
+      if (path !== 'boards/recent') return { id, path: `${id}.md` };
+      if (!recent) throw said('连不上');
+      return { files: [], opened: opened.map((one) => ({ id: one, path: `${one}.md`, title: one })) };
+    } }).watch((now) => { rows = now; }, stop.signal);
+    for (let n = 0; n < 5; n += 1) await settle();
+    stop.abort();
+    return [asked, rows.map((one) => one.name)];
+  };
+  assert.deepEqual(await run(kept, true), [[12, 2], kept]);
+  assert.deepEqual(await run(['f1'], false), [[1, 'f1'], ['f1']]);
+  assert.deepEqual(await run([], true), [[], []]);
 });
 
 /* ---- 在哪 ---- */

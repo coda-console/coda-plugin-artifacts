@@ -666,3 +666,46 @@ test('随机：留底、放弃、放一边、交底、换到哪一份、重新�
   }
   assert.ok(seen.gone > 100 && seen.stayed > 50, `清掉 ${seen.gone} 份，留下 ${seen.stayed} 份`);
 });
+
+test('格子里别的文件的字：没交上的不分种类、没发的批注都算；只列这个会话的，不列这一页自己的', () => {
+  const client = slot();
+  const old = client.page().unsent; // 从前一页里换着看留下的
+  for (const [file, session, kind] of [['甲', 's', 'text'], ['乙', 's', 'image'], ['丙', 's', 'board'], ['别的', 't', 'text']]) {
+    old.opened(file, session);
+    old.keep(file, kind, () => body([step('t', file)])).changed();
+  }
+  old.words.write('ca-drafts:["s","丁"]', '写到一半');
+  old.words.write('ca-drafts:tune:["s","戊"]', '想怎么调');
+  old.words.write('ca-drafts:tune-number:["s","己"]', '3');
+  old.words.write('ca-drafts:["t","庚"]', '别的会话的');
+  old.words.write('ca-drafts:没有编号', '认不得');
+  old.leave();
+  const { unsent, coda } = client.page();
+  assert.deepEqual(unsent.strays('s', ['丙']).sort(), ['丁', '乙', '己', '戊', '甲']);
+  assert.deepEqual(unsent.strays('u'), []);
+  // 太大只剩「没保住」几个字的、对不上留着的，也算。
+  const [left] = client.entries();
+  unsent.settle(left, { ...left, steps: [], lost: [{ key: 't', after: 0 }], stuck: { count: 1, words: ['甲'] } });
+  assert.ok(unsent.strays('s').includes('甲'));
+  let heard = 0;
+  unsent.watch(() => { heard += 1; });
+  unsent.settle(client.entries()[0]);
+  assert.deepEqual([heard, unsent.strays('s').includes('甲')], [1, false], '补交完就没了');
+  unsent.words.write('ca-drafts:["s","丁"]', null);
+  unsent.forsake('s', '戊');
+  unsent.forsake('s', '乙');
+  assert.deepEqual([heard, unsent.strays('s').sort()], [4, ['丙', '己']]);
+  assert.deepEqual([client.entries().map((one) => one.file), coda.getState().words.map((one) => one.key)], [['丙', '别的'], ['ca-drafts:tune-number:["s","己"]', 'ca-drafts:["t","庚"]', 'ca-drafts:没有编号']], '不要了的真清掉，别人的一个不动');
+});
+
+test('这一页还拿着、换走以后才交底的，交底那一下才列出来', async () => {
+  const { unsent } = slot().page();
+  unsent.opened('甲', 's');
+  const draft = unsent.keep('甲', 'text', () => body([step('t', '字')]));
+  let heard = 0;
+  unsent.watch(() => { heard += 1; });
+  draft.changed();
+  assert.deepEqual(unsent.strays('s'), []);
+  draft.release();
+  assert.deepEqual([unsent.strays('s'), heard > 0], [['甲'], true]);
+});
