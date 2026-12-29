@@ -2915,7 +2915,7 @@ check('tools', '动手的地方：编辑时标题、粗体、列表、链接改�
   await pick('第二段');
   await until('贴着选中的', () => ev(`Boolean(document.querySelector('${POP}'))`));
   const over = await ev(`[...document.querySelectorAll('${POP} button')].map((one) => one.dataset.id)`);
-  assert.deepEqual(over, IOS ? ['say'] : ['bold', 'link', 'say']);
+  assert.deepEqual(over, IOS ? ['say', 'again'] : ['bold', 'link', 'say', 'again']);
   await sleep(150);
   await shot('selected');
   if (!IOS) {
@@ -2939,7 +2939,7 @@ check('tools', '动手的地方：编辑时标题、粗体、列表、链接改�
   await mode('预览');
   await pick('第一段', '.md-preview .md-body');
   await until('预览里也有', () => ev(`Boolean(document.querySelector('${POP}'))`));
-  assert.deepEqual(await ev(`[...document.querySelectorAll('${POP} button')].map((one) => one.dataset.id)`), ['copy', 'say']);
+  assert.deepEqual(await ev(`[...document.querySelectorAll('${POP} button')].map((one) => one.dataset.id)`), ['copy', 'say', 'again']);
   await ev(`document.addEventListener('copy', () => { window.copied = String(getSelection()); }, { once: true })`);
   await click(`${POP} [data-id="copy"]`);
   await until('复制了', () => ev(`window.copied === '第一段'`));
