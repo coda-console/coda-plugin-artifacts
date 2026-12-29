@@ -130,7 +130,7 @@ test('两块板放着同一张照片，只画一次', async (t) => {
   assert.equal(looks, 1);
 });
 
-test('超过约 3900 万像素的走重的那条队、排在最后；以内的走轻的', async (t) => {
+test('太大的走重的那条队、排在最后；4000 万像素的还走轻的', async (t) => {
   const asked = [];
   const desk = { look: async (input) => (asked.push([input.quick, input.last, input.max]), { key: 'a'.repeat(64), w: 4, h: 3 }) };
   const format = imageFormatOn(desk, { made: {} }), dir = await tempDir();
@@ -142,7 +142,7 @@ test('超过约 3900 万像素的走重的那条队、排在最后；以内的�
     head[9] = 2;
     return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', Buffer.alloc(8)), chunk('IEND', Buffer.alloc(0))]);
   };
-  for (const [name, w, h] of [['a.png', 6000, 4000], ['b.png', 8000, 5000], ['c.png', 6000, 6000]]) {
+  for (const [name, w, h] of [['a.png', 6000, 4000], ['b.png', 8000, 6000], ['c.png', 8000, 5000]]) {
     await writeFile(join(dir, name), big(w, h));
     await format.face({ real: join(dir, name), width: 2048, height: 1024 });
   }
