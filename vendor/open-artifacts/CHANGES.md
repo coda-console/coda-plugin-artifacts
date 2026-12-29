@@ -2058,3 +2058,16 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `packages/image-editor/src/stage.ts` | 一格算好就换好；画布照换成的那一种开。 |
 | `packages/image-editor/src/thumbs.ts` | 图层的小图走同一条路。P3 的图，小图原来也当 sRGB 贴，一起对了。 |
 | `packages/runtime/src/capabilities.ts` | `made` 多一样 `screen`：换颜色要查的表；`text`、`scale` 带上 `src`。 |
+
+## 2026-12-30：一份文件一个标签，助手在别的几份里指着哪儿
+
+页面一份文件一个标签时，外框里没有「开着的几份」可亮点：助手指着别的几份时，名字那一层最上面直接写出来。已经开着的白板、网页又被带位置的链接点到，也滚过去（文档原来就会）。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/index.ts` | `FileFacts` 多一项 `pointed`：别的几份里助手指着、人还没看过的 |
+| `editor-kit/src/chrome/{mount,styles}.ts` | 名字那一层最上面，一份一行「助手在「…」指着：…」，点了走 `open`。没给就和原来一样 |
+| `whiteboard-editor/src/services/deep-links.ts` | 听 `links.onArrival`：先回到现在的，再照板上的链接那样过去，能返回；板上没有那一处照样说 |
+| `html-editor/src/links.ts` | 同上；画面正重来的，等它好了再滚 |

@@ -26,7 +26,9 @@ import { installShims, installWorkers } from './shims.mjs';
 import { deadline, startup } from './startup.mjs';
 import { createStrays } from './strays.mjs';
 import { createTrail } from './trail.mjs';
+import { createTouched } from './touched.mjs';
 import { createTurn, pageKind } from './turn-to.mjs';
+import { createViewed } from './viewed.mjs';
 import { showUnsent } from './unsent-bar.mjs';
 import { unsent, watchLeaving } from './unsent.mjs';
 
@@ -38,6 +40,7 @@ const resolve = (path) => new URL(path, new URL('../', import.meta.url)).href;
 const editors = editorStore(resolve);
 /** 人点的那一处，写成链接里 `#` 之后那样。没说为 undefined。 */
 const spotOf = (format, { line, place }) => place ?? (line ? format.spotOfLine?.(line) : undefined);
+const POINTED_MS = 3000; // 编辑器挂上前，等「助手指着哪」取到最多这么久：平常早到了，到了才知道该停在哪
 const REMEMBER_MS = 3000; // 重新载入前，等「上次打开」记下最多这么久
 
 /** 编辑器挂上了：#root 里有了子元素。 */
@@ -58,8 +61,9 @@ const editorMounted = (signal) => new Promise((done) => {
 const runtime = {};
 const template = document.body.cloneNode(true);
 const { one, apart } = pageKind(window.coda); // 单份页，还是一页里换着看几份：只在这里判，别处不再自己认
+const alone = one ? { on: window.coda?.platform, touched: window.coda?.platform === 'ios' ? createTouched() : null } : null;
 const screen = createScreen({ cell: unsent.page, on: window.coda?.platform, order: pageOrder(), alone: one, apart });
-const opened = createOpened({ screen });
+const opened = createOpened({ screen, alone });
 const late = lateNotice();
 const turn = createTurn({ one, coda: window.coda, tell: late.say, untell: late.unsay });
 watchLeaving(window.coda);
@@ -145,7 +149,13 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
     const last = again && !one ? back.name : null;
     // 问不到自己是谁时停在首页，不是人要回的，不记。单份页只是在这儿挑下一份，参数里那一份还是它的：也不记。
     if (session && !path && !again && !back?.failed && !one) atHome();
-    onAsked((now) => screen.asked({ session, ...now }));
+    let rang = false; // 还在打开就又点了一次
+    let bring = () => { rang = true; };
+    onAsked(({ going, ...now }) => {
+      screen.asked({ session, ...now });
+      alone?.touched?.mark(false);
+      if (one && !going) bring();
+    });
     let format, own, ready; // 现在打开的（或正在试的）这一种
     let arrival; // 这一次要到的那一处：有它就不管上次停在哪
     let remembered;
@@ -156,8 +166,9 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
     let came = null; // 从列表上进了旧格子里留着字的一份：名字前面给一行回去
     let fileId = null;
     const strays = one ? createStrays({ session, except: () => [mine, fileId], signal }) : null;
+    const viewed = one && !clicked.asked && window.coda?.platform === 'ios' ? createViewed({ session, on: 'ios', cell: unsent.seen }) : null;
     const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
-      session, path, id: wanted, signal, last, lastId: back?.id ?? undefined, switched, opened, screen, turn, base, strays, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
+      session, path, id: wanted, signal, last, lastId: back?.id ?? undefined, switched, opened, screen, turn, base, strays, viewed, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
       forget: async () => screen.remove(session, back.id),
       async open(path, known) {
@@ -181,12 +192,13 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
           signal.throwIfAborted();
           unsent.opened(meta.id, session); // 上次没交上的改动按会话和文件编号找
           const { id } = meta;
-          const brought = opened.dotted(session, id); // 看见点才换过来的：带到助手指的那一处，不回上次停的地方
+          // 看见点才换过来的：带到助手指的那一处，不回上次停的地方。单份页看不到来的那一页亮没亮点：人点着打开的、没说去哪一处，那一处又没看过，就带；重来的不带。
+          const brought = opened.dotted(session, id) ? 'dot' : one && path === clicked.asked && (!again || rang) && !line && !place ? 'click' : null;
           connected = await boot.step('snapshot', () => connectFile({
             id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: arrived, signal: AbortSignal.any([boot.signal, signal]),
-            opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids) => opened.lit(session, ids), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought,
+            opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids, pointed) => opened.lit(session, ids, pointed), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought, alone,
             away: (text) => late.say(`「${opened.called(id, meta.path)}」里${text}`),
-            stayed: () => (arrival === undefined && !brought ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
+            stayed: () => (arrival === undefined && brought !== 'dot' ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));
           signal.throwIfAborted();
           fileId = meta.id;
@@ -250,7 +262,10 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home,
     trace.marks.editorLoading = performance.now();
     editors.use(own);
     const editor = await boot.step('editor-load', own.load);
+    if (one) await deadline(parts.focus.pulled(), POINTED_MS).catch(() => {});
     if (!current()) return;
+    bring = parts.focus.bring;
+    if (rang) bring();
     await boot.step('editor', () => {
       leave = parts.focus.leave;
       unmount = editor.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));

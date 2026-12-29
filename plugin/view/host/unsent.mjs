@@ -16,6 +16,8 @@
 //   一条太长就留它最后存得下的那一份，不截半句。
 // 再有一个 page：这一页是哪个画面（screen.mjs），{ session, id }。带着文件载入的一页（own）当场存，上面两样都清掉了也还留着：重来时要靠它认。
 //   没带文件的只搭车，有上面两样要存才带上它：那一格几个会话共用、又是整份盖的，为一个编号多存一次，就可能把别页刚存下的字盖掉。
+// 还有一个 seen：「上次看过的」的记号（viewed.mjs），{ session, at, ids }，只有手机上没带文件的首页存，格子里没有它时存一次：
+//   那一刻刚载入、别的条目都是最新的，盖不掉谁的。几个会话共用一格，后来的盖掉先前的，那个会话的那一行就重新来过。
 
 // 客户端按 JSON 的字符数限 128 KiB（含外面包的一层），超了抛错。
 export const SPACE = 128 * 1024 - 64;
@@ -117,6 +119,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
   let blank = true; // 格子里现在是不是空的
   let screen = null; // 这一页是哪个画面：{ session, id }
   let held = false; // 只剩编号时，这一格也留着
+  let seen = null; // 「上次看过的」的记号：{ session, at, ids }
   const watchers = new Set(); // 别的文件留着的字变了
   const stirred = () => {
     for (const watcher of [...watchers]) watcher();
@@ -129,6 +132,7 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     others = list(state?.unsent, wellFormed);
     for (const { key, text, at } of list(state?.words, isWords)) words.set(key, { key, text, at, kept: { text, at } });
     if (typeof state?.page?.session === 'string' && typeof state.page.id === 'string') screen = { session: state.page.session, id: state.page.id };
+    if (typeof state?.seen?.session === 'string' && Number.isFinite(state.seen.at) && Array.isArray(state.seen.ids)) seen = { session: state.seen.session, at: state.seen.at, ids: state.seen.ids };
     blank = others.length === 0 && words.size === 0;
   };
   function save() {
@@ -136,12 +140,12 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
     if (timer !== null) clock.clearTimeout(timer);
     timer = null;
     const started = tick();
-    const { unsent, room } = pack([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])], SPACE - (screen ? size({ page: screen }) : 0));
+    const { unsent, room } = pack([...others, ...[...mine.values()].flatMap((one) => one.entry() ?? [])], SPACE - (screen ? size({ page: screen }) : 0) - (seen ? size({ seen }) : 0));
     const said = fitWords([...words.values()], room - size({ words: [] }));
-    const empty = unsent.length === 0 && said.length === 0 && !(held && screen);
+    const empty = unsent.length === 0 && said.length === 0 && !(held && screen) && !seen;
     if (!empty || !blank) {
       try {
-        coda()?.setState?.(empty ? null : { unsent, ...(said.length > 0 ? { words: said } : {}), ...(screen ? { page: screen } : {}) });
+        coda()?.setState?.(empty ? null : { unsent, ...(said.length > 0 ? { words: said } : {}), ...(screen ? { page: screen } : {}), ...(seen ? { seen } : {}) });
         blank = empty;
         for (const { key, text, at } of said) words.get(key).kept = { text, at };
       } catch {
@@ -312,6 +316,18 @@ export function createUnsent({ coda = () => globalThis.window?.coda, clock = { n
         screen = { session, id };
         held = own;
         if (own) touch();
+      },
+    },
+    /** 「上次看过的」的记号，按会话。 */
+    seen: {
+      read(session) {
+        load();
+        return seen?.session === session ? { at: seen.at, ids: seen.ids } : null;
+      },
+      write(session, { at, ids }) {
+        load();
+        seen = { session, at, ids };
+        touch();
       },
     },
     /** 补交的结果：{ id（文件编号）, restored（补上几处）, lost（几处太大没保住）, stuck（对不上的那条，带 shown：给人看的字） }。 */

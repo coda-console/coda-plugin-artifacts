@@ -21,7 +21,7 @@ const missing = (error) => error?.code === 'not_found';
 
 /**
  * `ask(path, body, { signal, limit })`：问模块；`cell`：那一格里的编号 { read(session, own), write(session, page, own) }；`on`：哪种设备；`order`：旧版那三条用的先后（reload.mjs 的 pageOrder）；
- * `alone`：单份页；`apart`：访客的、点过「在这一页打开」的，只认自己那一格里的画面；`now`、`limit`、`waits`、`patience`（代替 ASK_MS）：测试给的。
+ * `alone`：单份页；`apart`：访客的，只认自己那一格里的画面；`now`、`limit`、`waits`、`patience`（代替 ASK_MS）：测试给的。
  */
 export function createScreen({ ask = call, cell = { read: () => null, write() {} }, on = 'other', order, alone = false, apart = false, now = () => Date.now(), limit, waits, patience = ASK_MS }) {
   const by = order().page;

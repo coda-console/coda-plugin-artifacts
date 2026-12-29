@@ -42,18 +42,18 @@ const AGENT_STATUS = Object.freeze({ available: true, busy: false, name: '助手
  * `ctx.write(writes, again)`：经缓冲层写（db 能力的 write，保存状态、重发、对账都在它那里）；接好之后才能用。
  * `ctx.unsent(changes)`：没确认的改动交去留底（db 能力的 unsent）；`unsent` 参数是留底的那一格，不给就是这一页的。`limits`：写、读的时限（connectDb 的同名参数，测试给短的）。
  * `stayed`、`keepStay`：这份在这个画面里上次停在哪、现在停在哪，给 focus.mjs。
- * `opened`、`brought`：开着的几份、是不是看见点才换过来的，也给 focus.mjs。`away(text)`：换走以后才知道没交成的，给 comments.mjs。
+ * `opened`、`brought`、`alone`：开着的几份、是不是看见点（人点着）过来的、是不是一份文件一个标签的页，也给 focus.mjs。`away(text)`：换走以后才知道没交成的，给 comments.mjs。
  * `ctx.view`：这个画面的编号，事件流带的也是它。格式的一项可以带 `recovery`（补交上次留下的改动时自己的 { probe, words }）。
  * 一项能力报给外壳的（写有了结果等），别的几项也听得到：可调面板要等文字写完才有依据。
  * 一次打开只接一条流。启动失败或上下文失效时一起断开，旧写入的回执也不再通知外壳。回答各项 { capability, … }，按能力名放。
  */
-export async function connectFile({ id, path, session, target, recipients, signal, report, connect, versionText, unsent, stayed, keepStay, opened, brought, away, limits = {} }) {
+export async function connectFile({ id, path, session, target, recipients, signal, report, connect, versionText, unsent, stayed, keepStay, opened, brought, alone, away, limits = {} }) {
   const link = createLink(); // 事件原样交给各项，各自问它要哪几条
   const comments = connectComments({ id, session, link, target, recipients, away, sight: () => focus.now() });
   const history = connectHistory({ id, session, link, show: versionText });
   // 这个画面的编号：事件流带着它，模块才知道画面还在不在。视图不是安全上下文，没有 crypto.randomUUID。
   const view = `v-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-  const focus = connectFocus({ id, view, session, link, recipients, stayed, keepStay, opened, brought });
+  const focus = connectFocus({ id, view, session, link, recipients, stayed, keepStay, opened, brought, alone });
   signal.addEventListener('abort', focus.close, { once: true });
   const tell = (event) => {
     if (!signal.aborted) link.take(event).forEach(report);

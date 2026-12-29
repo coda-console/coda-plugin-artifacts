@@ -17,7 +17,7 @@ import { random } from './support/random.mjs';
  * 一页：真的 db、focus 两样接到模块上。`old`：模块是旧版，没有 /focus，也不认 view。`down()`、`up()`：断网、连上。
  * `one.rule(method, path)` 回答 'fail'（马上失败）、'hang'（一直没有回答，中止才结束）、'lost'（模块收下了，回答丢了）或别的（照常）。
  */
-async function page(t, env, { view = 'v-page', session = 's1', old = false, limit, opened } = {}) {
+async function page(t, env, { view = 'v-page', session = 's1', old = false, limit, opened, alone, brought } = {}) {
   const real = globalThis.fetch;
   const calls = [];
   let down = false;
@@ -52,7 +52,7 @@ async function page(t, env, { view = 'v-page', session = 's1', old = false, limi
     defaultView: { addEventListener: (type, listener) => (listeners[type] = listener) },
   };
   const recipients = { get: () => ({ options: [{ id: 's1', label: '本会话' }, { id: 's2', label: '写周报' }] }) };
-  const focus = connectFocus({ id: env.id, view, session, recipients, page: document, coda: undefined, limit, ...(opened ? { opened } : {}) });
+  const focus = connectFocus({ id: env.id, view, session, recipients, page: document, coda: undefined, limit, ...(opened ? { opened } : {}), ...(alone ? { alone } : {}), ...(brought ? { brought } : {}) });
   const halt = new AbortController();
   const db = await connectDb({ id: env.id, session, view, signal: halt.signal, report: focus.take });
   const close = () => {
@@ -870,4 +870,155 @@ test('模块说过没有这几条路由：换了纪元、重新给了快照，�
   meta();
   one.focus.take({ type: 'snapshot', epoch: 'e-2', version: 1 });
   await waitFor(async () => (await one.picked()) === 'e4');
+});
+
+/* ---- 一份文件一个标签的页 ---- */
+
+test('一份文件一个标签：报的是「就这一份、在哪种设备上」，不带名单；助手指着的别的几份随取来的一起说', async (t) => {
+  const env = await baselineEnv(t);
+  const lit = [];
+  const opened = { others: () => ['别的'], all: () => [env.id, '别的'], lit: (...all) => lit.push(all), saw() {}, onChange: () => () => {} };
+  const one = await page(t, env, { opened, alone: { on: 'mac' } });
+  one.focus.capability.watch(() => ({ seeing: SEEING, selected: null }));
+  await waitFor(() => one.reports().length === 1 && lit.length > 0);
+  const [{ alone, on, beside }] = one.reports();
+  assert.deepEqual([alone, on, beside, lit.at(-1)[1]], [true, 'mac', undefined, []]);
+  const env2 = await baselineEnv(t);
+  const many = await page(t, env2, { opened });
+  many.focus.capability.watch(() => ({ seeing: SEEING, selected: null }));
+  await waitFor(() => many.reports().length === 1);
+  assert.deepEqual([many.reports()[0].alone, many.reports()[0].beside], [undefined, ['别的']], '一页里换着看几份的照旧');
+});
+
+test('人点着打开的，带他去还没看过的那一处；看过的不带，后来指的不带', async (t) => {
+  const env = await baselineEnv(t);
+  const focus = focusFor(env.buffer);
+  const pointed = (say) => focus.point(env.id, { session: 's1', say, spots: [{ anchor: '#x', label: 'x', location: { ids: ['e3'] } }] });
+  const enter = async (view, how = {}) => {
+    const one = await page(t, env, { view, alone: { on: 'mac' }, brought: 'click', ...how });
+    one.focus.capability.watch(() => ({ seeing: SEEING, selected: null }));
+    await one.focus.pulled();
+    return one;
+  };
+  focus.viewed('s1', [{ id: 'v-0', alone: true, on: 'mac', at: Date.now(), files: [{ id: env.id, name: FILE, at: Date.now() }] }]);
+  pointed('一');
+  const first = await enter('v-1');
+  const { id } = first.focus.capability.point();
+  assert.deepEqual([first.focus.capability.stayed(), first.focus.capability.brought(id), first.focus.capability.brought(id)], [undefined, true, false]);
+  first.focus.capability.drew(id);
+  await waitFor(() => first.reports().some((body) => body.saw === id));
+  pointed('二');
+  await waitFor(() => first.focus.capability.point()?.say === '二');
+  assert.equal(first.focus.capability.brought(first.focus.capability.point().id), false, '开着时来的只画出来，不挪画面');
+  first.focus.capability.drew(first.focus.capability.point().id);
+  await waitFor(() => first.reports().some((body) => body.saw === first.focus.capability.point().id));
+  first.close();
+
+  const again = await enter('v-2');
+  assert.equal(again.focus.capability.brought(again.focus.capability.point().id), false, '看过了：回上次停的地方');
+  again.close();
+  const dot = await enter('v-3', { brought: 'dot' });
+  assert.equal(dot.focus.capability.brought(dot.focus.capability.point().id), true, '看见点才换过来的照旧带');
+  dot.close();
+  pointed('三');
+  const back = await enter('v-4', { brought: undefined });
+  assert.equal(back.focus.capability.brought(back.focus.capability.point().id), false, '重来的不带');
+});
+
+test('开着时人又点了这一份：带他去还没看过的那一处，手上的、藏着时新指的都算；编辑器晚一步画也带得到；看过的不挪', async (t) => {
+  const env = await baselineEnv(t);
+  const focus = focusFor(env.buffer);
+  const pointed = (say) => focus.point(env.id, { session: 's1', say, spots: [{ anchor: '#x', label: 'x', location: { ids: ['e3'] } }] });
+  const one = await page(t, env, { alone: { on: 'mac' } });
+  one.focus.capability.watch(() => ({ seeing: SEEING, selected: null }));
+  await one.focus.pulled();
+  const show = (yes) => {
+    one.document.visibilityState = yes ? 'visible' : 'hidden';
+    one.fire('visibilitychange');
+  };
+  const at = () => one.focus.capability.point();
+  const gets = () => one.calls.filter(({ method, path }) => method === 'GET' && path.includes('/focus')).length;
+  const bring = async () => {
+    const was = gets();
+    one.focus.bring();
+    await waitFor(() => gets() > was);
+    await one.focus.pulled();
+    return one.focus.capability.brought(at()?.id);
+  };
+  assert.equal(await bring(), false, '什么都没指');
+
+  // 藏着的时候指的，画也画了：人没看见。
+  show(false);
+  pointed('一');
+  await waitFor(() => at()?.say === '一');
+  one.focus.capability.drew(at().id);
+  show(true);
+  assert.equal(await bring(), true, '切过来');
+  one.focus.capability.drew(at().id);
+  assert.equal(await bring(), false, '带过了，再点不挪');
+  show(false);
+  show(true);
+  assert.equal(await bring(), false, '看过了再切走切回，也不挪');
+
+  // 藏着时指的，还没取到人就点了。
+  show(false);
+  one.rule = (method, path) => (method === 'GET' && path.includes('/focus') ? 'fail' : null);
+  pointed('二');
+  await sleep(50);
+  assert.equal(at().say, '一');
+  one.focus.bring();
+  show(true);
+  one.rule = () => null;
+  await waitFor(() => at()?.say === '二');
+  assert.equal(one.focus.capability.brought(at().id), true, '取到的是新的一处，照样带');
+});
+
+test('手机上一份文件一个标签：画出来不等于人看过，点过来照样带他去；带过、或画着时碰了这一页才算；光是碰了也报，几秒里合成一次，不碰不报', async (t) => {
+  const env = await baselineEnv(t);
+  const focus = focusFor(env.buffer);
+  const marks = new Set();
+  let at = performance.now();
+  const touched = { at: () => at, ago: () => Math.round(performance.now() - at), onMark: (run) => (marks.add(run), () => marks.delete(run)), mark(pressed) { at = performance.now(); for (const run of [...marks]) run(pressed); } };
+  const one = await page(t, env, { alone: { on: 'ios', touched } });
+  const sight = one.focus.capability.watch(() => ({ seeing: SEEING, selected: null }));
+  await waitFor(() => one.reports().length === 1);
+  await sleep(REST);
+  const [first] = one.reports();
+  assert.deepEqual([one.reports().length, first.on, Number.isInteger(first.touched)], [1, 'ios', true]);
+
+  sight.pressed(); // 按在隔离框里的
+  await waitFor(() => one.reports().length === 2);
+  assert.ok(one.reports()[1].touched < first.idle + 300, '刚碰的');
+  for (let i = 0; i < 5; i += 1) touched.mark(true);
+  await sleep(REST);
+  assert.equal(one.reports().length, 2, '几秒里合成一次');
+  await waitFor(() => one.reports().length === 3);
+  await sleep(REST);
+  assert.equal(one.reports().length, 3);
+
+  focus.point(env.id, { session: 's1', say: '一', spots: [{ anchor: '#x', label: 'x', location: { ids: ['e3'] } }] });
+  await waitFor(() => one.focus.capability.point()?.say === '一');
+  const { id } = one.focus.capability.point();
+  one.focus.capability.drew(id); // 也许在看不见的地方画的
+  touched.mark(false); // 又点开了：先记下，再带他去
+  one.focus.bring();
+  assert.equal(one.focus.capability.brought(id), true);
+  await one.focus.pulled();
+  one.focus.bring();
+  assert.equal(one.focus.capability.brought(id), false, '带过了');
+  await one.focus.pulled();
+
+  focus.point(env.id, { session: 's1', say: '二', spots: [{ anchor: '#x', label: 'x', location: { ids: ['e3'] } }] });
+  await waitFor(() => one.focus.capability.point()?.say === '二');
+  const two = one.focus.capability.point().id;
+  touched.mark(true); // 还没画出来就碰的，不算
+  one.focus.capability.drew(two);
+  one.focus.capability.drew(null);
+  one.focus.capability.drew(two);
+  touched.mark(true);
+  await one.focus.pulled();
+  one.focus.bring();
+  assert.equal(one.focus.capability.brought(two), false, '画着时碰过：人看见了');
+  one.close();
+  assert.equal(marks.size, 0);
 });

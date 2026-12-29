@@ -390,7 +390,7 @@ test('页面是重来的，开的是上次停着的那一份：宿主重发不�
     assert.equal(views.length, 1, '重发的不动');
     if (back) {
       send(at(`/repo/${back}`, 6));
-      assert.deepEqual([views.length, heard], [1, [{ opening: 6, asked: `/repo/${back}` }]]);
+      assert.deepEqual([views.length, heard], [1, [{ opening: 6, asked: `/repo/${back}`, going: false }]]);
     }
     send(at('/repo/a.md', 7));
     assert.deepEqual([tried().length, now().path, now().opening], [2, '/repo/a.md', 7], '人点了宿主那一份');
@@ -410,7 +410,7 @@ test('还没问完自己是谁，人又点了带来的那一份：当成新的�
   const heard = [];
   now().onAsked((one) => heard.push(one));
   send(lined('/repo/a.md', 8, 12));
-  assert.deepEqual([views.length, heard, jumps(now())], [3, [{ opening: 8, asked: '/repo/a.md' }], [12]]);
+  assert.deepEqual([views.length, heard, jumps(now())], [3, [{ opening: 8, asked: '/repo/a.md', going: true }], [12]]);
 
   const bare = page({ opening: 1 }, { asking: true });
   bare.send({ opening: 2 });

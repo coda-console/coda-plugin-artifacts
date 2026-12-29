@@ -271,6 +271,29 @@ test('打开时指着的元素：在就去看它；不在了照平时打开的�
   }
 });
 
+test('开着的白板又被带 `#…` 的链接点到：滚过去；没有那一处的说一声，不动；卸下以后不再听', (t) => {
+  t.after(() => { delete globalThis.hosted; delete globalThis.location; });
+  session.clear();
+  fresh();
+  globalThis.notified = undefined;
+  globalThis.location = { hash: '', pathname: '/' };
+  let arrive, off = 0;
+  globalThis.hosted = { links: { arrival: () => undefined, onArrival: (run) => { arrive = run; return () => { off += 1; }; } } };
+  setBoardScope('k');
+  show([shape('a', 0, 0), shape('b', 9000, 9000)]);
+  const stop = startElementDeepLinks();
+  useBoard.setState({ revealed: true });
+  const seen = () => { const at = onScreen(camera(), { x: 9000, y: 9000, w: 200, h: 100 }); return at.left > 0 && at.right < 1200 && at.top > 0 && at.bottom < 760; };
+  assert.equal(seen(), false);
+  arrive('element=b');
+  assert.equal(seen(), true);
+  const was = camera();
+  arrive('第三季度');
+  assert.deepEqual([camera(), globalThis.notified], [was, '没找到那一处']);
+  stop();
+  assert.equal(off, 1);
+});
+
 test('打开时从哪看起：宿主替它记着停在哪的只听宿主的，没说就是打开时的样子；没有这一样的照这一页记着的镜头；点着某个元素进来的照旧', (t) => {
   t.after(() => { delete globalThis.hosted; delete globalThis.location; });
   const mine = { x: 700, y: 800, zoom: 2 };

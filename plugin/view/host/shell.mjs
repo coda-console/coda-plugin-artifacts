@@ -188,11 +188,12 @@ export function mountShell({ trace, opened, screen, turn, session, signal, gener
     const waiting = carry?.row();
     const kept = forget?.row();
     const rows = filename ? opened.rows(session, fileId) : [];
-    const news = rows.some((one) => one.dot);
-    const key = JSON.stringify([rows, next, problem?.text ?? null, Boolean(problem?.retry), recent, handy, from?.name ?? null, waiting ?? null, kept ?? null]);
+    const pointed = filename ? opened.pointed(session) : [];
+    const news = pointed.length > 0 || rows.some((one) => one.dot);
+    const key = JSON.stringify([rows, pointed, next, problem?.text ?? null, Boolean(problem?.retry), recent, handy, from?.name ?? null, waiting ?? null, kept ?? null]);
     if (key === published) return;
     published = key;
-    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), ...(rows.length > 1 ? { opened: rows, off } : {}), ...(news ? { news } : {}), recent, handy, open, browse, search };
+    facts = { ...next, ...(problem ? { problem } : {}), ...(from ? { back: { name: from.name, go: () => back(1) } } : {}), ...(waiting ? { carry: waiting } : {}), ...(kept ? { kept } : {}), ...(rows.length > 1 ? { opened: rows, off } : {}), ...(pointed.length > 0 ? { pointed } : {}), ...(news ? { news } : {}), recent, handy, open, browse, search };
     for (const watcher of [...watchers]) watcher(facts);
   }
   // 最近改过的：问不到就留着上一次的。
