@@ -8,6 +8,18 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-29：点一下链接卡只是选中它
+
+链接卡整张脸都是链接，点一下过 250 毫秒就打开，想选中它、挪它都会被带走。改成和板上别的东西一样：点一下只是选中。打开走卡右边的箭头、双击、回车、选中条上的「打开」，⌘ 点照旧当场打开。指着本板一处的、指着网页的、手指点的、不能改的板，都是这一条。打不开的地址点一下照旧说明。字里的链接、图片角上的箭头不变。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `whiteboard-editor/src/services/link-card.ts` | `clickBoardLink`：点在链接卡上、又不是箭头、也没按 ⌘，就到选中为止 |
+| `whiteboard-editor/src/elements/elements.css` | 链接卡上只有箭头是手指形状；触屏上箭头点得到的范围放大到卡的那一头（看着不变） |
+| `whiteboard-editor/src/{tools/select.ts,elements/PassiveLink.tsx}` | 只改开头的说明 |
+
 ## 2026-12-28：开着的几份列在名字那一层，没在眼前的有要看的就亮个点
 
 一页里可以开着几份，来回换。哪几份、哪份该亮点都是宿主说的，这里只画；只开着一份时不列。

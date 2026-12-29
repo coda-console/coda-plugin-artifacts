@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
 
-export const FIXES_CHECKS = ['fix-link', 'fix-link-kinds', 'fix-copy', 'fix-video'];
+export const FIXES_CHECKS = ['fix-link', 'fix-link-kinds', 'fix-card-pick', 'fix-copy', 'fix-video'];
 
 const BOARD = 'fixes.board.json';
 const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAEklEQVR4nGNoOPD/PzJmIF0AANZ+M+E/zPHJAAAAAElFTkSuQmCC';
@@ -84,6 +84,7 @@ export async function fixesChecks(h) {
       await shot(`没过-${id}-${kind}`);
       throw error;
     } finally {
+      if (IOS) await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: false, maxTouchPoints: 1 }, input()).catch(() => {});
       await ev('window.__open && (window.coda = window.__open)');
       await ui.noLayer().catch(() => {});
       for (let i = 0; i < 3; i += 1) await ui.escape().catch(() => {});
@@ -114,11 +115,10 @@ export async function fixesChecks(h) {
     const words = `${node('N1')} a.wb-text-link`;
     const corner = `${node('I1')} .wb-image-go`;
     await shot(`链接-平时-${kind}`);
-    await opens('点链接卡', URLS.card, async () => tap(await spot(card, 0.4)));
     await opens('点链接卡右边的箭头', URLS.card, async () => tap(await spot(`${node('L1')} .al-go`)));
     await opens('点字里的链接', URLS.words, async () => tap(await spot(words)));
     await opens('点图片角上的链接', URLS.picture, async () => tap(await spot(corner)));
-    said.push(IOS ? '点' : '点、点箭头');
+    said.push('点（链接卡点的是箭头）');
     if (!IOS) {
       await opens('⌘ 点字里的链接', URLS.words, async () => tap(await spot(words), MOD));
       await opens('⌘ 点链接卡', URLS.card, async () => tap(await spot(card, 0.4), MOD));
@@ -152,7 +152,7 @@ export async function fixesChecks(h) {
     const from = await settled();
     const count = bridgeOpens.length;
     await sleep(800);
-    await tap(await spot(`${node('L2')} .al-face`, 0.4));
+    await tap(await spot(`${node('L2')} .al-go`));
     await until('视角到那张上了', async () => (await camera()) !== from, 4000);
     must(bridgeOpens.length === count, '板内链接不该交给宿主', bridgeOpens.slice(count));
     // 打不开：宿主拒绝时说它给的原因。
@@ -160,7 +160,7 @@ export async function fixesChecks(h) {
     await settled();
     await sleep(800);
     await ev(`(() => { window.__open ??= window.coda; window.coda = { ...window.__open, open: () => Promise.reject(new Error('系统没有接这个地址')) }; })()`);
-    await tap(await spot(card, 0.4));
+    await tap(await spot(`${node('L1')} .al-go`));
     await until('说打不开', async () => (await titleSays('打不开这个链接')) && titleSays('系统没有接这个地址'), 4000);
     await shot(`链接-打不开-${kind}`);
     return `${said.join('、')}都交给了宿主；板内链接跳过去；打不开时有提示`;
@@ -185,13 +185,14 @@ export async function fixesChecks(h) {
     const home = async () => { await go(KINDS); await nowAt(KINDS); await boardUp(); await h.key('0', 'Digit0', 48, MOD); await settled(); };
     await home();
     const card = (id) => `${node(id)} .al-face`;
-    await opens('点会话卡', THREAD, async () => tap(await spot(card('K1'), 0.4)));
+    const arrow = (id) => spot(`${node(id)} .al-go`);
+    await opens('点会话卡的箭头', THREAD, async () => tap(await arrow('K1')));
     const pdf = `${pathToFileURL(await realpath(join(h.WORKSPACE, 'docs', 'x.pdf'))).href}#L3`;
-    await opens('点别的文件卡', pdf, async () => tap(await spot(card('K4'), 0.4)));
+    await opens('点别的文件卡的箭头', pdf, async () => tap(await arrow('K4')));
     const copies = bridgeCopies.length;
     const count = bridgeOpens.length;
     await sleep(800);
-    await tap(await spot(card('K2'), 0.4));
+    await tap(await arrow('K2'));
     await until('复制了邮箱', async () => bridgeCopies.length > copies && titleSays('已复制邮箱'), 4000);
     must(bridgeCopies.at(-1) === 'someone@example.com' && bridgeOpens.length === count, '邮箱只复制', [bridgeCopies.at(-1), bridgeOpens.slice(count)]);
     // 走出工作目录的：不交给宿主，出来的卡写着打不开。
@@ -220,7 +221,7 @@ export async function fixesChecks(h) {
     };
     const camera0 = await camera();
     await sleep(800);
-    await tap(await spot(card('K3'), 0.4));
+    await tap(await arrow('K3'));
     await nowAt('docs/plan.md');
     await until('滚到结论', () => ev(`(() => { const box = document.querySelector('.md-preview:not([hidden])'); const one = box && [...box.querySelectorAll('h2')][0]; if (!one) return false; const y = one.getBoundingClientRect().top - box.getBoundingClientRect().top; return y > -4 && y < 140; })()`), 10_000);
     await shot('链接-换过去');
@@ -239,13 +240,97 @@ export async function fixesChecks(h) {
     await settled();
     // 别的板上的一个元素：换过去以后视角到它上面。
     await sleep(800);
-    await tap(await spot(card('K5'), 0.4));
+    await tap(await arrow('K5'));
     await nowAt('other.board.json');
     await boardUp();
     await until('远处那张在画面中间', () => ev(`(() => { const one = document.querySelector('#root [data-wb-id="far"]'); if (!one) return false; const box = one.getBoundingClientRect(); const x = box.left + box.width / 2, y = box.top + box.height / 2; return x > 0 && x < innerWidth && y > 0 && y < innerHeight; })()`), 6000);
     await goBack();
     await nowAt(KINDS);
     return '会话地址、pdf 交给宿主，邮箱只复制，走出工作目录的打不开；计划、另一块板换过去再退回，停在原处';
+  });
+
+  const PICKS = 'picks.board.json';
+  await step('fix-card-pick', '点一下链接卡只是选中它（网页、本板一处、文件），等过了双击也不打开；箭头、双击、选中条、回车打开；手指形状只在箭头上', async () => {
+    const link = (id, y, href, title) => ({ type: 'link', id, x: 0, y, href, title });
+    const kinds = { P1: '网页卡', P2: '指着本板一处的卡', P3: '文件卡', P4: '交给别处开的文件卡' };
+    await mkdir(join(h.WORKSPACE, 'docs'), { recursive: true });
+    await writeFile(join(h.WORKSPACE, 'docs', 'pick.md'), '# 点开的\n\n一段。\n');
+    await writeFile(join(h.WORKSPACE, 'docs', 'pick.pdf'), 'x');
+    await writeFile(join(h.WORKSPACE, PICKS), JSON.stringify({ format: 'open-artifacts-whiteboard', version: 1, title: '点一下链接卡', items: [
+      link('P1', 0, 'https://example.com/pick', kinds.P1), link('P2', 100, '#element=there', kinds.P2), link('P3', 200, 'docs/pick.md', kinds.P3), link('P4', 300, 'docs/pick.pdf', kinds.P4),
+      note('there', 80, 420, '那张'),
+    ] }));
+    const path = () => ev(`document.querySelector('.ca-path').textContent`);
+    const up = async (name) => {
+      await until(`换到 ${name}`, async () => (await path()) === name, 20_000);
+      await until('白板画出来', () => ev(`document.querySelectorAll('#root [data-wb-id]').length > 0 && !document.querySelector('#root [data-wb-veil]')`), 20_000);
+      await h.key('0', 'Digit0', 48, MOD);
+      return settled();
+    };
+    await go(PICKS);
+    const from = await up(PICKS);
+    const face = (id) => spot(`${node(id)} .al-face`, 0.4);
+    /** 选中框正好圈着这张卡。 */
+    const picked = (id) => ev(`(() => {
+      const frames = ${h.DEEP}('.wb-sel-frame'), card = document.querySelector('${node(id)}').getBoundingClientRect();
+      if (frames.length !== 1) return false;
+      const box = frames[0].getBoundingClientRect();
+      return ['left', 'top', 'right', 'bottom'].every((side) => Math.abs(box[side] - card[side]) < 8);
+    })()`);
+    for (const [id, name] of Object.entries(kinds)) {
+      const count = bridgeOpens.length;
+      await tap(await face(id));
+      await sleep(900); // 等双击是 250 毫秒，留够
+      must(bridgeOpens.length === count, `点一下${name}不该打开`, bridgeOpens.slice(count));
+      must((await path()) === PICKS && (await camera()) === from, `点一下${name}，画面不该动`, [await path(), from, await camera()]);
+      must(await picked(id), `点一下${name}，它该选着`);
+      const row = (await ui.popIds()) ?? '';
+      must(row.split(' ').includes('open'), `选中${name}，条上该有「打开」`, row);
+      if (id === 'P1') await shot(`点一下链接卡-${kind}`);
+    }
+    // 手指形状、点得到的范围：照屏幕上那一点落在谁身上量。这个台子的手机模式只改视口，按手指的尺寸量时另开触屏，量完关掉。
+    const fingers = async (on) => {
+      if (!IOS) return;
+      await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: on, maxTouchPoints: on ? 5 : 1 }, input());
+      await until('指针换了', async () => (await ev(`matchMedia('(pointer: coarse)').matches`)) === on);
+    };
+    await fingers(true);
+    const seen = await ev(`(() => {
+      const card = document.querySelector('${node('P1')}').getBoundingClientRect(), go = document.querySelector('${node('P1')} .al-go').getBoundingClientRect();
+      const at = (x, y) => document.elementFromPoint(x, y);
+      const look = (x, y) => getComputedStyle(at(x, y)).cursor;
+      const hits = [];
+      for (let y = card.top + 0.5; y < card.bottom; y += 1) for (let x = card.left + 0.5; x < card.right; x += 1) if (at(x, y)?.closest('[data-wb-opens]')) hits.push([x, y]);
+      const span = (axis) => Math.round(Math.max(...hits.map((one) => one[axis])) - Math.min(...hits.map((one) => one[axis])) + 1);
+      return { face: look(card.left + card.width * 0.4, card.top + card.height / 2), icon: look(card.left + card.height / 2, card.top + card.height / 2), arrow: look(go.left + go.width / 2, go.top + go.height / 2),
+        size: [Math.round(go.width), Math.round(go.height)], reach: [span(0), span(1)], card: [Math.round(card.width), Math.round(card.height)], left: Math.min(...hits.map((one) => one[0])), right: card.right, middle: card.top + card.height / 2, top: card.top };
+    })()`);
+    must(seen.face !== 'pointer' && seen.icon !== 'pointer' && seen.arrow === 'pointer', '只有箭头该是手指形状', seen);
+    if (IOS) must(seen.reach[0] >= 40 && seen.reach[1] >= Math.min(40, seen.card[1]), '手机上箭头点得到的范围不够 40×40', seen);
+    for (let i = 0; i < 3; i += 1) await ui.escape();
+    await opens('点箭头', 'https://example.com/pick', async () => tap(await spot(`${node('P1')} .al-go`)));
+    if (IOS) await opens('点箭头那一块的角上', 'https://example.com/pick', async () => {
+      const [x, y] = await h.settledRect(`document.querySelector('${node('P1')}')`);
+      const box = await ev(`(() => { const box = document.querySelector('${node('P1')}').getBoundingClientRect(); return [box.width, box.height]; })()`);
+      await tap({ x: x + box[0] - 38, y: y + box[1] / 2 - Math.min(18, box[1] / 2 - 2) });
+    });
+    await fingers(false);
+    await opens('双击', 'https://example.com/pick', async () => {
+      const at = await face('P1');
+      await tap(at);
+      await tap(at);
+    });
+    await opens('选中条上的「打开」', 'https://example.com/pick', async () => {
+      await tap(await face('P1'));
+      await until('条出来了', async () => (await ui.popIds()) !== null);
+      await ui.pop('open');
+    });
+    await opens('回车', 'https://example.com/pick', async () => {
+      await tap(await face('P1'));
+      await until('它选着', () => picked('P1'));
+      await h.key('Enter', 'Enter', 13);
+    });
+    return `四种卡点一下都只选中；箭头、双击、条上、回车都打开；箭头看着 ${seen.size.join('×')}、点得到 ${seen.reach.join('×')}（卡 ${seen.card.join('×')}），卡脸的指针是 ${seen.face}`;
   });
 
   /** 点 `selector` 上的板内链接：视角过去，不交给宿主。 */
@@ -289,7 +374,7 @@ export async function fixesChecks(h) {
     const from = await settled();
     await sleep(800);
     const opened = bridgeOpens.length;
-    await tap(await spot(`${node(id)} .al-face`, 0.4));
+    await tap(await spot(`${node(id)} .al-go`));
     await until('视角跳过去了', async () => (await camera()) !== from, 4000);
     must(bridgeOpens.length === opened, '不该交给宿主', bridgeOpens.slice(opened));
     await h.buffer.write(await file(), [{ op: 'delete', path: `elements/${id}` }], { actor: 'agent', session: h.SESSION });

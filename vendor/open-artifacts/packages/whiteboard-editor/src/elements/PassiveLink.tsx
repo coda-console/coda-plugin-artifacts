@@ -1,10 +1,11 @@
-// 已修改（Coda Artifacts）：只有网页和本页的地址写进 href。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：只有网页和本页的地址写进 href；点一下链接卡只是选中它。见 vendor/open-artifacts/CHANGES.md。
 /**
  * A link on the board: a link in text, a link card or a linked picture's
  * corner. Pointer clicks never follow the anchor itself; the Select tool
  * opens the link (`services/link-card.ts`: after a short delay unless a
- * double click follows, at once on a Mod-click), and resting on it shows
- * its card. Enter on a focused link opens it.
+ * double click follows, at once on a Mod-click; a link card only from its
+ * arrow or a Mod-click), and resting on it shows its card. Enter on a
+ * focused link opens it.
  *
  * `data-wb-link` holds the stored address, which the card and the
  * opening read.
