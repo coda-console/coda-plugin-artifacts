@@ -173,7 +173,7 @@ export function realPicture(seed, { formatOf = (format) => format, ...more } = {
   const top = (documents, over = {}) => ({ in: null, ord: `${Math.max(0, ...Object.entries({ ...documents, ...over }).filter(([path, data]) => data?.place && path.length === 8).map(([, { place }]) => Number(place.ord[0]))) + 1}`.slice(0, 1).replace('0', '1') });
   const act = async (env, action, writeId = `act-${known.size}-${Math.random()}`) => {
     const src = (await env.documents()).canvas?.src;
-    return env.buffer.act(env.id, { session: 's1', origin: 'p1', stack: 's1', src, writeId, action, ready: (one) => env.format.ready(one, { held: async (key) => (await env.matter.hold(env.id, key))?.path ?? null }) });
+    return env.buffer.act(env.id, { session: env.session, origin: 'p1', stack: 's1', src, writeId, action, ready: (one) => env.format.ready(one, { held: async (key) => (await env.matter.hold(env.id, key))?.path ?? null }) });
   };
   const kind = {
     name: jpg ? 'jpg' : 'png',

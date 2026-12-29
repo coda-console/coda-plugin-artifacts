@@ -23,7 +23,7 @@ import { fileDir, isTempOf, sha256 } from '../../plugin/lib/files.mjs';
 import { inLine } from '../../plugin/lib/turns.mjs';
 import { layer, pictures } from './derived-env.mjs';
 import { paint, photo } from './derived-format.mjs';
-import { journal } from './faults.mjs';
+import { journal, lightSync } from './faults.mjs';
 import { random } from './random.mjs';
 
 const { readFile, rename, readdir, stat, writeFile } = { ...fsp };
@@ -71,13 +71,7 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
   const seenLog = journal(env.log, file);
   const faults = seenLog.state;
   faults.tearMs = tearMs;
-  // 真落盘在这里只是慢：试不出掉电。失败和停掉照样拦得到。
-  const opened = fsp.open;
-  fsp.open = async (path, flags, ...rest) => {
-    const handle = await opened(path, flags, ...rest);
-    if (flags !== 'r+') return handle;
-    return { sync: async () => {}, close: () => handle.close() };
-  };
+  const heavy = lightSync();
   // 第 2 条在每次改名换上工作目录那份的那一刻就看：晚一步，后面一次写回可能已经把它盖掉了。
   const renamed = fsp.rename;
   let landings = 0;
@@ -580,8 +574,9 @@ export async function round(seed, { steps = 24, tearMs = 0, picture = fakePictur
     faults.at = null;
     desk.go();
     await env.buffer?.close().catch(() => {});
-    fsp.open = opened;
+    heavy();
     fsp.rename = renamed;
+    syncBuiltinESMExports();
     seenLog.restore();
     env.unregister();
   }

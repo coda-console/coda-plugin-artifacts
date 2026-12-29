@@ -71,6 +71,20 @@ export const failRename = (target, skip = 0) => {
 /** 硬链接到 `hits(目标)` 说中的地方失败。 */
 export const failLink = (hits, code) => patch('link', (_from, to) => hits(to), code);
 
+/** 真落盘在随机测试里只是慢，试不出掉电：装作落了。失败和停掉（journal）照样拦得到，所以要装在它外面。 */
+export function lightSync() {
+  const { open } = fs;
+  fs.open = async (path, flags, ...rest) => {
+    const handle = await open(path, flags, ...rest);
+    return flags === 'r+' ? { sync: async () => {}, close: () => handle.close() } : handle;
+  };
+  syncBuiltinESMExports();
+  return () => {
+    fs.open = open;
+    syncBuiltinESMExports();
+  };
+}
+
 /**
  * 从头到尾看着一个进程写盘（随机测试用）。记下往 `log` 追加成了什么（accepted）、没成什么（rejected）、把临时文件改名到
  * `target` 做成了几次（renamed）。可以让某类行追加失败（state.fail = { type }，规则同 failAppend），或把往后第几次追加按任意字节
