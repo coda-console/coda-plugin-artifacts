@@ -1055,15 +1055,16 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
   }
   /**
    * 会话 `session` 拿着这一条来了（读、写、回报之前叫一次）。它可能来得比落账还快：正叫着它的那一次先落完账。
-   * 账上还没有这一轮，而它说得出编号，就是收到了（编号只写在那封信里）：不用再等回音，说不准的那封也照收到记上。
-   * 同一个编号有几封没落账的（人中间又说了话），只认最早的那封：后面的收没收到，它说得出编号也说明不了。
+   * 账上这一轮没记过它收信，而有一封给它的信说不准，它又说得出编号，就是收到了（编号只写在信里）：不用再等回音，那封照收到记上。
+   * 「收到了」问的是哪一轮、谁收的：这一轮别的会话收过，不等于它也收过。
+   * 给它的、同一个编号的有几封没落账的（人中间又说了话），只认最早的那封：后面的收没收到，它说得出编号也说明不了。
    * 不抛错：记不上时，接下来照账上的样子办。不能在批注队列的任务里叫。
    */
   async function cameWith(id, threadId, round, session) {
     if (session == null) return;
     const holds = (card) => card.threads.some((one) => one.thread === threadId && (round === null || one.round === round));
     const flying = () => [...calling.values()].filter((out) => out.id === id && out.called && out.card.to === session && holds(out.card));
-    const known = async () => (await load(id)).rounds?.[threadId]?.some((one) => one.round === round);
+    const known = async () => (await load(id)).rounds?.[threadId]?.some((one) => one.round === round && roundRecipients(one).has(session));
     try {
       if (flying().length === 0 && (round === null || !(await letters.list(id)).size)) return;
       if (round === null || await known()) {
@@ -1082,19 +1083,20 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const card = loose.find((one) => one.letter === first.letter);
       if (!card) return;
       await bookSent(id, await readMeta(state, id), { letter: card.letter, card, reads: [] }, { to: session, how: 'start' });
-      // 后面还有一封没有下场的、人又改了话的那几条不写这一行：送达状态看最近一行，会把「说不准」盖掉。
-      const { threads } = await load(id);
+      // 后面还有一封（没有下场的，或已经交成了的）、人又改了话的那几条不写这一行：送达状态看最近一行，会把后面那次的盖掉。
+      const { threads, rounds = {} } = await load(id);
       const later = [...loose, ...[...calling.values()].filter((one) => one.id === id).map((one) => one.card)].filter((one) => one.at > card.at);
       const lines = card.threads.filter((one) => saidPrint(threads.find(({ id: each }) => each === one.thread)) === one.said).map((one) => one.thread)
-        .filter((one) => !later.some((next) => next.threads.some(({ thread }) => thread === one)));
+        .filter((one) => !later.some((next) => next.threads.some(({ thread }) => thread === one)) && !rounds[one]?.some(({ letters: sent }) => sent.some(({ at }) => at > card.at)));
       await logLines(id, { id: newId('d'), by: { actor: 'person', session: card.from }, to: session, kind: 'comment', thread: lines[0], chars: card.words.length, how: 'start', result: 'told' }, lines);
     } catch (error) {
       console.warn(`会话拿着编号来了，没给它补记上（${id} ${threadId}#${round}）：${error.message}`);
     }
   }
   /**
-   * 改完账以后清掉用不着的信：每一条都没了、那一轮有了下场。说不准的那种，要撤回了、或后来又交成了别的一封才清：
-   * 那一轮报完的可能是同一个编号的前一封，关掉的可能又重新打开，它收没收到都还不知道，再点要拿它原样去叫。
+   * 改完账以后清掉用不着的信：每一条都没了、那一轮有了下场。说不准的那种，要撤回了、或后来又给同一个会话交成了别的一封才清：
+   * 那一轮报完的可能是同一个编号的前一封，关掉的可能又重新打开，它收没收到都还不知道，再点要拿它原样去叫。后来交成的是给别的会话的也留着：
+   * 这一封的那个会话拿着编号来时，靠它认。
    */
   async function tidy(id, { threads, rounds = {} }) {
     for (const card of [...(await letters.list(id)).values()]) {
@@ -1105,7 +1107,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         const list = rounds[thread] ?? [];
         const end = list.find((candidate) => candidate.round === round)?.end;
         if (!one || (end && (booked || end.state === STATES.withdrawn))) return true;
-        return !booked && list.some((candidate) => candidate.letters.some((letter) => letter.at > card.at));
+        return !booked && list.some((candidate) => candidate.letters.some((letter) => letter.to === card.to && letter.at > card.at));
       });
       if (over) await letters.drop(id, card.letter);
     }
@@ -1422,11 +1424,13 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     /**
      * 助手读到的这一条，人的那一句上带着插件的附注（plugin-note.mjs）：只给收信的会话，只有当场叫的那种才有（留的话，信里已经写全了）。
      * 已经撤回的，附注只说不用做；有结果了的，说没做过的照做。附注存在那封信上，读不出就没有。
+     * 撤回了的，账上不再记谁后来才认出收到：没记着它收信、它却说得出这个编号的，也说一声不用做。
      */
     async withNote(id, value, round, session) {
       const stored = (await load(id)).rounds?.[value.id];
       const one = round === null ? currentRound(stored) : stored?.find((candidate) => candidate.round === round);
       const last = one?.letters.findLast((letter) => letter.to === session);
+      if (!last && round !== null && one?.end?.state === STATES.withdrawn) return withNote(value, endedNote(itemId(value.id, round), true), one.end.at);
       if (last?.how !== 'start') return value;
       const item = itemId(value.id, one.round);
       if (one.end) return withNote(value, endedNote(item, one.end.state === STATES.withdrawn), last.at);

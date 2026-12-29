@@ -350,7 +350,11 @@ test('说不准的那封其实收了、交给别的会话的留话落在了同�
   env.world.listing = { workflows: [] };
   assert.equal((await send(env, a, { to: 's2' })).status, 200);
   assert.deepEqual((await itemsOf(env)).map((one) => [one.item, one.to, one.how]), [[`${a.id}#1`, 's2', 'tell']]);
-  assert.deepEqual(await lettersIn(env), []);
+  // 给 s1 的那封还说不准：留着。s1 拿着编号来，才算它也收到了，附注也有。
+  const [note] = noteOf(await read(env, `${a.id}#1`));
+  assert.ok(note?.includes(`${a.id}#1`));
+  assert.deepEqual((await itemOf(env, `${a.id}#1`)).letters.map((one) => [one.to, one.how]), [['s2', 'tell'], ['s1', 'start']]);
+  assert.equal((await rowsOf(env))[a.id].to, 's2', '最近交成的是后面那次');
 });
 
 test('读到了、写了东西、撤回：账和以前一样走；旧版插件认得带 how 的账', async (t) => {
@@ -897,7 +901,7 @@ test('说不准的撤不回来（账上还没有这一轮）：再点还是原�
   assert.equal(env.world.taken.length, 1);
 });
 
-// ---- 说不准的那封：关掉了的不再带上 ----
+// ---- 说不准的那封：关掉了的不再带上、改投以后各认各的、几组各说各的 ----
 
 const resolve = (env, one, resolved) => post(env, 'comments/resolve', { thread: one.id, resolved, session: 's1' });
 const both = async (env) => {
@@ -952,4 +956,50 @@ test('正叫着、隔一会儿要自己再叫的时候关掉了一条：不再�
   assert.deepEqual([env.world.calls.length, env.world.taken.length], [1, 0]);
   assert.equal((await send(env, a)).status, 200);
   assert.deepEqual(env.world.taken.map((one) => one.message.includes(`${b.id}#`)), [false]);
+});
+
+test('同一轮改投了别的会话、没听到回音：新的那个拿着编号来就算收到，读到的时刻、附注都有；从没给过的会话不算', async (t) => {
+  for (const act of ['读', '写', '报']) {
+    let how = 'ok';
+    const env = await startable(t, { answers: () => how });
+    const a = await draft(env, 'e3', { text: '压短一点' });
+    const item = `${a.id}#1`;
+    await send(env, a);
+    how = 'lost';
+    assert.equal((await send(env, a, { to: 's2' })).status, 503);
+    assert.deepEqual(noteOf(await read(env, item, 's3')), []);
+    if (act === '写') await writeText(env, '改好了', { item, session: 's2' });
+    if (act === '报') await report(env, item, 'done', { session: 's2' });
+    const seen = await read(env, item, 's2');
+    assert.match(noteOf(seen)[0] ?? '', new RegExp(`条目(编号是)? ${item}`), act);
+    const record = await itemOf(env, item);
+    assert.deepEqual(record.letters.map((one) => one.to), ['s1', 's2'], act);
+    if (act === '读') assert.notEqual(record.readAt, null);
+    const row = (await rowsOf(env))[a.id];
+    assert.deepEqual([row.result, row.to], ['told', 's2'], act);
+  }
+});
+
+test('改投的那封正叫着：新的会话拿编号来，当场给它作证，不等回音', async (t) => {
+  const hold = defer();
+  const env = await startable(t, { answerMs: 60_000, answers: async (n) => { if (n > 1) await hold.promise; return n > 1 ? 'gone' : 'ok'; } });
+  const a = await draft(env, 'e3');
+  await send(env, a);
+  const second = send(env, a, { to: 's2' });
+  await called(env, 2);
+  await read(env, `${a.id}#1`, 's2');
+  assert.equal((await second).status, 200);
+  hold.resolve();
+  assert.deepEqual((await itemOf(env, `${a.id}#1`)).letters.map((one) => one.to), ['s1', 's2']);
+});
+
+test('改投没听到回音，之后这一轮撤回了：那个会话拿编号来读，附注说不用做', async (t) => {
+  let how = 'ok';
+  const env = await startable(t, { answers: () => how });
+  const a = await draft(env, 'e3');
+  await send(env, a);
+  how = 'lost';
+  await send(env, a, { to: 's2' });
+  assert.equal((await withdraw(env, `${a.id}#1`)).status, 200);
+  assert.match(noteOf(await read(env, `${a.id}#1`, 's2'))[0] ?? '', /已经被人收回了，不用做/);
 });
