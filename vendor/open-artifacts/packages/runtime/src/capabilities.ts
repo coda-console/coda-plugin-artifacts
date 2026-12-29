@@ -1904,7 +1904,7 @@ export interface LayersCapability {
   bytes(key: string, options?: { signal?: AbortSignal }): Promise<Uint8Array>;
   /** Everything done here has gone in and come round. */
   caughtUp(): boolean;
-  /** Resolves `true` once {@link caughtUp}, `false` when it cannot come to that (only to be looked at, closed). */
+  /** Resolves `true` once {@link caughtUp}, `false` when it cannot come to that (only to be looked at, closed) or takes too long. */
   settled(): Promise<boolean>;
   saveAs(): Promise<{ path: string; w: number; h: number }>;
   /** Hands over a picture's bytes; `key` goes into a layer's `px`. */

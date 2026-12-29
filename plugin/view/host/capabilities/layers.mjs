@@ -1,7 +1,7 @@
 // layers 能力（OA 契约之外，我们加的）：一张图的图层。形状见 runtime/src/capabilities.ts 的 LayersCapability。
 // - 编辑器看到的 = 模块那边的（快照、事件流）盖上这一页做了、还没从事件流回来的。撤销、重做算不出会变成什么样，等回执。
 // - 动作走 /act，不走 /write：一次送一个，照做的先后。没做成（unavailable、没听到准话）用同一个写入编号再送，直到有准话；外面正在换图的（conflict）隔一秒再来，最多三次。
-//   图在外面换过、要动的那层没了：这一步不做，后面排着的也都是照旧样子做的，一起放下，取一份快照，说一句。别的不收只放下这一个。
+//   图在外面换过：照着旧的那张做的都不算数，一起放下，取一份快照，说一句。别的不收（要动的那一层没了也是）只放下这一个，后面的收不收由模块一步一步说。
 //   放下一步，后面靠着它的跟着放下（fallen）：撤的、重做的就是它，动的是它加的那一层。不然那一下「撤销」会退掉更早的一步。
 // - 没有准话的动作一直在留底里（../unsent.mjs，连交出去的那一份原样记着）：页面没了、宿主停了，下次打开时排在最前接着交，编号不变，做过的模块认得出。
 //   上次留下的没做成，只放下它自己那一串，不牵连这一页新做的；留在格子里，顶上说一条、看得到原话，人点了「不要了」才清，不再自己重交。
@@ -20,6 +20,8 @@ const RETRY_MS = [250, 500, 1000, 2000, 5000];
 const CONFLICT_MS = 1000;
 const CONFLICTS = 3;
 const ACT_MS = 10_000;
+// settled 最多等这么久。
+const SETTLE_MS = 10_000;
 const LAYER = 'layers/';
 const SLICE = 1024 * 1024;
 const TRIES = 6;
@@ -82,10 +84,10 @@ async function fetchRaw(path, body, signal) {
 
 /**
  * `code`：{ doc, core }（lib/image/ 那两份，调的一方动态载入）；`report(event)`：报给外壳（editor-sync、快照）；`raw(路径, 请求体, signal)`：一次不是 JSON 的来回，回答 Response（测试换掉它）；
- * `unsent`：留底的那一格；`timing`：重送的等待（测试给短的）。
+ * `unsent`：留底的那一格；`timing`：重送的等待、settled 的时限（测试给短的）。
  * 回答 { capability, take(event), close(), comments(能力), stack, again() }：`stack` 给采纳、恢复的请求带上，做成了叫 `again` 重问下一步撤什么。
  */
-export function connectLayers({ id, session, link, code, report = () => {}, ask = call, raw = fetchRaw, unsent = pageUnsent, page = `p-${random()}`, timing: { retryMs = RETRY_MS, conflictMs = CONFLICT_MS, actMs = ACT_MS } = {} }) {
+export function connectLayers({ id, session, link, code, report = () => {}, ask = call, raw = fetchRaw, unsent = pageUnsent, page = `p-${random()}`, timing: { retryMs = RETRY_MS, conflictMs = CONFLICT_MS, actMs = ACT_MS, settleMs = SETTLE_MS } = {} }) {
   const base = `files/files/${id}`;
   const named = `ca-image-stack:${JSON.stringify([session, id])}`;
   const kept = unsent.words.all().find(([key]) => key === named)?.[1];
@@ -287,12 +289,12 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
           wake = null;
           continue;
         }
-        const swapped = error.code === 'stale' || error.code === 'missing_document';
-        // 后面照着同一份旧样子做的也放下；上次留下的和这一页做的各算各的。
+        const swapped = error.code === 'stale';
+        // 照着同一张旧图做的，模块一步也不会收，一起放下；上次留下的和这一页做的各算各的。
         const { off, still } = fallen(swapped ? queue.filter(({ body }) => body.src === one.body.src && body.origin === one.body.origin) : [one]);
         for (const each of off) queue.splice(queue.indexOf(each), 1);
         failures = conflicts = 0;
-        if (swapped || error.code === 'read_only') void refresh();
+        if (['stale', 'missing_document', 'read_only'].includes(error.code)) void refresh();
         synced();
         const odd = error.code === 'invalid' || error.code === 'missing_pieces'; // 不该发生的
         if (odd) console.error(`图片的一步没收：${one.body.do} ${one.body.layer ?? ''}：${error.message}`);
@@ -434,14 +436,18 @@ export function connectLayers({ id, session, link, code, report = () => {}, ask 
     upload,
     font: (path) => bytesAt(`files/fonts/${path}`),
     caughtUp: () => queue.length === 0 && landed.size === 0,
-    settled: () => new Promise((done) => {
+    settled: () => new Promise((resolve) => {
       let off = () => {};
-      const look = () => {
-        const over = stopped || capability.readOnly() !== null;
-        if (!over && !capability.caughtUp()) return;
+      const done = (ok) => {
+        clearTimeout(late);
         off();
-        done(!over);
+        resolve(ok);
       };
+      const look = () => {
+        if (stopped || capability.readOnly() !== null) done(false);
+        else if (capability.caughtUp()) done(true);
+      };
+      const late = setTimeout(done, settleMs, false);
       off = capability.onChange(look);
       look();
     }),

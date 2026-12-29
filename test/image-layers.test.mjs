@@ -52,11 +52,11 @@ function drawer(cell = {}) {
 }
 
 /** 接上一份：`answer(路由, 请求体, 第几回)` 是模块的回答；抛出来的是错误。 */
-function desk(answer, { snapshot = SNAPSHOT, code = { doc, core }, unsent = drawer(), page = 'p-7k2m', steps = () => EMPTY } = {}) {
+function desk(answer, { snapshot = SNAPSHOT, code = { doc, core }, unsent = drawer(), page = 'p-7k2m', steps = () => EMPTY, settleMs } = {}) {
   const asked = [];
   const [said, pending] = [[], []];
   const part = connectLayers({
-    id: 'f1', session: 's1', link: createLink(), code, unsent, page, timing: { retryMs: [1], conflictMs: 1 },
+    id: 'f1', session: 's1', link: createLink(), code, unsent, page, timing: { retryMs: [1], conflictMs: 1, settleMs },
     report: (event) => event.type === 'editor-sync' && pending.push(event.pending),
     async ask(path, body) {
       const route = path.replace('files/files/f1/', '');
@@ -137,8 +137,8 @@ test('一次交一个，照做的先后；没听到准话用同一个编号再�
   assert.deepEqual([busy.said, busy.at('title').at], [['外面正在换图，这一次没接住'], TITLE.at]);
 });
 
-test('图在外面换过、那一层没了：这一步和后面排着的都不做，照模块现在的重来，说一句；别的不收只放下那一个', async () => {
-  for (const [code, message] of [['stale', '图在外面换过，这一步没做'], ['missing_document', '那一层已经不在了']]) {
+test('图在外面换过：这一步和后面排着的都不做，照模块现在的重来，说一句；那一层没了也重来，别的不收只放下那一个', async () => {
+  for (const [code, message, sent] of [['stale', '图在外面换过，这一步没做', 1], ['missing_document', '那一层已经不在了', 2]]) {
     const fresh = { ...SNAPSHOT, seq: 20, version: 14, documents: SNAPSHOT.documents.filter(({ path }) => path !== 'layers/logo') };
     const it = desk((route) => {
       if (route === 'snapshot') return fresh;
@@ -146,7 +146,7 @@ test('图在外面换过、那一层没了：这一步和后面排着的都不�
     });
     const both = await Promise.all([it.layers.act({ do: 'move', layer: 'title', to: [1, 1] }), it.layers.act({ do: 'hide', layer: 'title', hidden: true })]);
     await turns();
-    assert.deepEqual([both, it.acts().length, it.said], [[null, null], 1, [message]], code);
+    assert.deepEqual([both, it.acts().length, it.said], [[null, null], sent, Array(sent).fill(message)], code);
     assert.deepEqual([it.at('title'), it.at('logo'), it.layers.version()], [TITLE, undefined, 14]);
   }
   const it = desk((route, body, nth) => {
@@ -163,6 +163,39 @@ test('图在外面换过、那一层没了：这一步和后面排着的都不�
     assert.equal(await one.layers.act({ do: 'move', layer: 'title', to: [1, 1] }), null);
     assert.deepEqual([one.said, one.at('title').at, one.asked.some(([route]) => route === 'snapshot')], [[message], TITLE.at, false], code);
   }
+});
+
+test('要动的那一层没了：只放下动它的；排在后面动别的层的照样画着、留在底里、交得上去，撤它的跟着放下', async () => {
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const it = desk(async (route, body) => {
+    if (route === 'snapshot') return new Promise(() => {});
+    if (body.layer === 'title') throw refused('missing_document', '那一层已经不在了，这一步没做', { status: 404 });
+    await gate;
+    return receipt({ 'layers/logo': { ...LOGO, at: body.to } });
+  });
+  const { act } = it.layers;
+  const all = [act({ do: 'move', layer: 'title', to: [1, 1] }), act({ do: 'undo' }), act({ do: 'move', layer: 'logo', to: [5, 5] }), act({ do: 'hide', layer: 'title', hidden: true })];
+  await turns(10);
+  assert.deepEqual([it.acts().map((one) => [one.do, one.layer]), it.at('logo').at, it.pending.at(-1), it.said], [[['move', 'title'], ['move', 'logo']], [5, 5], 2, ['那一层已经不在了，这一步没做']]);
+  open();
+  assert.deepEqual((await Promise.all(all)).map(Boolean), [false, false, true, false]);
+  assert.deepEqual([it.at('logo').at, it.pending.at(-1)], [[5, 5], 0]);
+});
+
+test('一直连不上：等「都交上去了」有个头，到点回答没有；排着的不丢，连上以后接着交，再等就等得到', async () => {
+  let up = false;
+  const it = desk((route, body) => {
+    if (!up) throw refused('unavailable', '连不上');
+    return receipt({ 'layers/title': { ...TITLE, at: body.to } });
+  }, { settleMs: 5 });
+  const moved = it.layers.act({ do: 'move', layer: 'title', to: [1, 1] });
+  assert.equal(await it.layers.settled(), false);
+  assert.deepEqual([it.at('title').at, it.pending.at(-1), it.said], [[1, 1], 1, []]);
+  up = true;
+  assert.deepEqual(await moved, { version: 8 });
+  it.take({ type: 'change', epoch: '9f2c', seq: 13, version: 8, actor: 'person', origin: 'p-7k2m', changes: { 'layers/title': { ...TITLE, at: [1, 1] } } });
+  assert.equal(await it.layers.settled(), true);
 });
 
 test('只能看的：照模块说的原因，能不能另存也照它；这一版不认识的只留画布和原图。都交不出动作', async () => {
@@ -268,7 +301,7 @@ test('上次留下的那一串没做成，不牵连这一页新做的；人说�
   }, { unsent: next, page: 'p-9999' });
   assert.deepEqual(await again.layers.act({ do: 'move', layer: 'title', to: [3, 3] }), { version: 8 });
   next.leave();
-  assert.deepEqual([again.acts().length, again.said, unsent.cell.now.unsent.map((one) => one.stuck)], [2, [], [{ count: 1, words: [] }]], '底里那一条留着，顶上说，不另闪一句');
+  assert.deepEqual([again.acts().length, again.said, unsent.cell.now.unsent.map((one) => one.stuck)], [3, [], [{ count: 1, words: [], why: '那一层已经不在了' }]], '底里那一条留着，顶上说，不另闪一句');
 
   const other = drawer();
   const gone = desk(() => {
@@ -327,16 +360,19 @@ test('放下一步：后面撤它的、重做它的、动它那一层的跟着�
   assert.deepEqual([got.map(Boolean), it.said], [[true, false, false, false, false, true, true, true], ['这张图放不下更多了']]);
 });
 
-/** 照种子随机地加、撤、重做，都排着没有回音。回答人这边最后留下的、挑中不收的。 */
+/** 一步的名字：加的是哪一层，挪的是哪一层的第几下。 */
+const stepOf = ({ layer, to }) => (to ? `${layer}@${to[0]}` : layer);
+/** 照种子随机地加、挪、撤、重做，都排着没有回音；角标那一层有一半的时候被助手删了。回答人这边最后留下的、不收的。 */
 function shuffle(seed, act) {
   const r = random(seed);
   const [mine, back, bad, log] = [[], [], new Set(), []];
+  const gone = r.int(2) === 0 ? 'logo' : null;
   for (let i = 0; i < 12; i += 1) {
-    const what = r.pick(['add', 'add', 'undo', 'undo', 'redo']);
-    if (what === 'add') {
-      const step = line(`字${i}`);
-      if (r.int(3) === 0) bad.add(step.layer);
-      mine.push(step.layer);
+    const what = r.pick(['add', 'add', 'move', 'undo', 'undo', 'redo']);
+    if (what === 'add' || what === 'move') {
+      const step = what === 'add' ? line(`字${i}`) : { do: 'move', layer: r.pick(['logo', 'title']), to: [i, i] };
+      if (what === 'add' ? r.int(3) === 0 : step.layer === gone) bad.add(stepOf(step));
+      mine.push(stepOf(step));
       back.length = 0;
       void act(step);
     } else {
@@ -349,7 +385,7 @@ function shuffle(seed, act) {
   }
   return { mine, bad, log: `种子 ${seed}：${log.join('、')}，没收的 ${[...bad]}` };
 }
-/** 模块那边的栈：`refuse(层)` 是收不收，不收的抛什么。 */
+/** 模块那边的栈：`refuse(哪一步)` 是收不收，不收的抛什么。 */
 function stackOf(refuse) {
   const [made, unmade] = [[], []];
   return { made, answer(body) {
@@ -358,20 +394,23 @@ function stackOf(refuse) {
       if (from.length > 0) to.push(from.pop());
       return receipt({});
     }
-    const no = refuse(body.layer);
+    const no = refuse(stepOf(body));
     if (no) throw no;
-    made.push(body.layer);
+    made.push(stepOf(body));
     unmade.length = 0;
     return receipt({});
   } };
 }
+
+/** 加的放不下，挪的那一层没了。 */
+const whyNot = (step) => (step.startsWith('text-') ? refused('too_large', '放不下') : refused('missing_document', '那一层已经不在了'));
 
 test('随便什么先后、随便哪几步没收：做成的正好是人留下的减去没收的；关掉重开再补交也一样，留给人看的正好是没收的那几句', async () => {
   for (let seed = 1; seed <= 200; seed += 1) {
     let open;
     const gate = new Promise((resolve) => { open = resolve; });
     let bad;
-    const module = stackOf((layer) => bad.has(layer) && refused('too_large', '放不下'));
+    const module = stackOf((step) => bad.has(step) && whyNot(step));
     const it = desk(async (route, body) => {
       await gate;
       return module.answer(body);
@@ -390,10 +429,10 @@ test('随便什么先后、随便哪几步没收：做成的正好是人留下�
       const next = drawer(unsent.cell);
       const told = [];
       next.listen((result) => told.push(result));
-      const later = stackOf((layer) => (all ? refused('stale', '图在外面换过，这一步没做') : bad.has(layer) && refused('too_large', '放不下')));
+      const later = stackOf((step) => (all ? refused('stale', '图在外面换过，这一步没做') : bad.has(step) && whyNot(step)));
       desk((route, body) => (route === 'snapshot' ? SNAPSHOT : later.answer(body)), { unsent: next, page: 'p-9999' });
       await turns(60);
-      const lost = mine.filter((one) => all || bad.has(one)).map((one) => one.replace('text-', ''));
+      const lost = mine.filter((one) => one.startsWith('text-') && (all || bad.has(one))).map((one) => one.replace('text-', ''));
       assert.deepEqual([told.length > 0 ? told[0].stuck?.stuck.words ?? [] : [], later.made], [lost, mine.filter((one) => !all && !bad.has(one))], `${log}，全不收：${all}`);
     }
   }

@@ -1940,16 +1940,18 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     /**
      * 「想问你」：助手开一条问人的批注，带 `mark`：{ session 提问的会话, choices 现成答法, at 调用时给的地方, item? 为哪一条指的 }。
      * `item`：{ thread, round }，round 为 null 是现在这一轮；没给而这个会话手上正好只有一件没做完的「帮我看看」，算是为它指的（asks.mjs 的 onlyLooks）。
-     * 同一个会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它，不多开一条（point 是会被重试的）。回答 { thread, rev }。
+     * 同一个会话、同一处、同一句、同样的答法、还开着没人答的那一条已经在，就回答它，不多开一条（point 是会被重试的）。
+     * 给了 `item` 的，为哪一条指的也要一样；没给的，补不补得上前后两次可能不同，不比。回答 { thread, rev }。
      */
     agentAsk(id, { anchor, label, location: place, text: body, mark, item }) {
       return change(id, async (threads, rounds) => {
         await checkCommentPlace(id, place);
         const asked = text(body);
-        const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked && isDeepStrictEqual({ ...one.mark, item: undefined }, { ...mark, item: undefined }));
+        const about = lookingFor(threads, rounds, mark.session, item);
+        const same = threads.find((one) => one.status === 'open' && !answered(one) && one.messages[0]?.text === asked
+          && isDeepStrictEqual({ ...one.mark, item: undefined }, { ...mark, item: undefined }) && (item === undefined || one.mark.item === about));
         if (same) return { thread: shownThread(same) };
         if (threads.length >= MAX_THREADS) throw invalid(`每个${formatOf((await readMeta(state, id)).path).labels.file}最多 ${MAX_THREADS} 条批注`);
-        const about = lookingFor(threads, rounds, mark.session, item);
         const created = {
           id: newId('t'),
           anchor: field(anchor, 'anchor'),

@@ -219,6 +219,18 @@ test('指出来的一处算谁的：写了 item 的照写；没写而手上正�
   assert.ok(!('item' in await point()), '剩下的一件做完了')
 });
 
+test('同一句话为两条各问一遍：是两条，各归各的；重试的还是原来那一条；没说为哪一条的照旧不另开', async (t) => {
+  const env = await photo(t);
+  const sees = [await env.say('帮我看看哪里能更好。', whole('see')), await env.say('帮我看看哪里能更好。', whole('see'))];
+  for (const see of sees) await env.send(see);
+  const ask = async (item) => (await env.call('point', { at: 'photo', say: '这里要不要亮一点？', choices: ['好', '不用'], ...(item === undefined ? {} : { item }) }, 's1')).thread;
+  const asked = [await ask(`${sees[0].id}#1`), await ask(`${sees[1].id}#1`)];
+  assert.notEqual(asked[0], asked[1]);
+  assert.deepEqual([(await env.kept({ id: asked[0] })).mark.item, (await env.kept({ id: asked[1] })).mark.item], sees.map(({ id }) => `${id}#1`));
+  assert.deepEqual([await ask(sees[0].id), await ask(`${sees[1].id}#1`)], asked);
+  assert.ok(asked.includes(await ask()));
+});
+
 test('存着 asks 的账重开读得回来', async (t) => {
   const env = await baselineEnv(t);
   const { body: { thread } } = await env.svc('POST', `/files/${env.id}/comments/create`, onElement(['e3'], '改一下'));
