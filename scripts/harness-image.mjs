@@ -205,6 +205,7 @@ function hold(path) {
   return free;
 }
 const streams = new Set();
+const saws = []; // 页面报过「人看过了」的那几处
 let origin;
 let view = {};
 // 视图外面那一半：宿主页在真客户端里做的事，这里就在同一页里做。
@@ -243,6 +244,7 @@ async function serve(req, res) {
   }
   if (url.pathname.startsWith('/service/')) {
     if (net.offline) return res.destroy();
+    if (url.pathname.endsWith('/focus') && body?.length) saws.push(...[JSON.parse(body).saw].filter(Boolean));
     const [, , id, ...rest] = url.pathname.split('/');
     const gone = new AbortController();
     streams.add(res);
@@ -271,7 +273,7 @@ async function serve(req, res) {
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open, ...(file === ENTRY ? { 'content-security-policy': 'sandbox allow-scripts' } : {}) });
   if (file !== ENTRY) return res.end(content);
   const page = entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: view.opening, limits: true, state: view.kept });
-  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
+  return res.end(page.replace('<head>', () => `<head><base href="${origin}/view/view/">${view.behind ? "<script>Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });</script>" : ''}${HOSTING.replace('ORIGIN', JSON.stringify(origin))}`));
 }
 const server = createServer((req, res) => serve(req, res).catch((error) => {
   if (!res.destroyed && !res.headersSent) res.writeHead(500).end();
@@ -521,9 +523,19 @@ async function leaving() {
   await sleep(200);
   return view.kept;
 }
-/** 页面没了，过后带着留的底重开。`between`：中间这段时间别处做了什么。 */
-async function reborn(name, between = async () => {}) {
-  const kept = await leaving();
+/**
+ * 藏起来、露出来。`page`：页面自己知道；`client`：页面自己不知道，宿主说一声。
+ */
+const TURN = `(yes, how) => { const gone = () => document.documentElement.hasAttribute('data-ca-away');
+  if (how === 'client') return new Promise((done) => { addEventListener('openartifacts:away', () => done(gone()), { once: true }); window.postMessage({ codaView: 'event', name: 'visibility', value: yes }, '*'); });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (yes ? 'visible' : 'hidden') });
+  document.dispatchEvent(new Event('visibilitychange'));
+  return gone(); }`;
+const TAB = IOS ? 'client' : 'page';
+const show = (yes, how = TAB) => run(`(${TURN})(${yes}, '${how}')`);
+/** 页面没了，过后带着留的底重开。`between`：中间这段时间别处做了什么；`bye`：怎么没的，回答留的底。 */
+async function reborn(name, between = async () => {}, bye = leaving) {
+  const kept = await bye();
   await leave();
   if (WEBKIT) await browser.open(`${origin}/none`); // 那边关不掉一页，只能换成空的：不然旧的那页还在接着交
   net.offline = false;
@@ -1717,6 +1729,114 @@ const STEPS = [
       await until('到首页了', () => page.evaluate("!document.getElementById('ca-entry').hidden && !document.querySelector('.im-canvas')"), 12_000);
       assert.ok((await title()).text.t.includes('走之前'));
       assert.deepEqual(await run('__rig.errors'), []);
+    },
+  },
+  {
+    id: 'away', title: '转到后台：画布放掉，框、写到一半的都留着；露回来先粗后细，一个点不差，停在哪、选着什么都不动；断网停在粗的；写到一半、拨到一半被卸掉，再开都还在',
+    async run() {
+      const { name, id } = await layered();
+      await visit(name);
+      const title = async () => (await stored(id)).title;
+      const empty = async (what) => assert.deepEqual(await run(`(() => { const { width, height } = document.querySelector('.im-canvas'), { stage, pieces } = ${DESK}; return [width, height, stage.facts().cells, stage.painted(), pieces.has(1, [0, 0]), pieces.has(2, [0, 0])]; })()`), [0, 0, 0, false, false, true], what);
+      const wide = (to) => run(`(document.querySelector('#root').style.width = '${to}', null)`);
+      await retype('title');
+      await type('刚写的');
+      await until('写进去了', async () => (await typed()).includes('刚写的'));
+      const words = await typed();
+      for (const how of ['page', 'client']) {
+        assert.equal(await show(false, how), true);
+        await empty('藏起来');
+        await wide('99%'); // 只是变透明的，地方变了照样听得到
+        await sleep(300);
+        await empty('藏着过了一会儿');
+        await wide('');
+        assert.equal(await show(true, how), false);
+        assert.equal(await typed(), words, '框还在');
+      }
+      await type('这句');
+      await until('接着打', async () => (await typed()) === words.replace('刚写的', '刚写的这句'));
+      assert.equal((await title()).text.t, '周末领养日', '还没打完，不算一步');
+
+      // 藏着，接着被卸掉：重开补上。
+      const unloaded = (half) => async () => {
+        await show(false);
+        if (TAB !== 'client') await run("(window.postMessage({ codaView: 'event', name: 'visibility', value: false }, '*'), null)");
+        await until('留了底', () => JSON.stringify(view.kept).includes(half));
+        return view.kept;
+      };
+      await reborn(name, undefined, unloaded('刚写的这句'));
+      await until('写到一半的补上了', async () => (await title()).text.t === words.replace('刚写的', '刚写的这句'));
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), ${DESK}.attempt('title', { 'text.size': 120 }, false), null)`);
+      await reborn(name, undefined, unloaded('"text.size":120'));
+      await until('拨到一半的也在', async () => (await title()).text.size === 120);
+      await landed();
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), null)`);
+
+      // 放大看着一处、选着标题、一句话写到一半：来回十趟，什么都没动。
+      await click('.ca-chrome .cc-pop button', '说一句');
+      await until('留话框里有光标', async () => (await run(field)) === '');
+      await type('写到一半');
+      await until('字写进去了', async () => (await run(field)) === '写到一半');
+      await run(`(${DESK}.camera.put({ zoom: 1 / devicePixelRatio, x: ${Math.round(PW * 0.45)}, y: ${Math.round(PH * 0.6)} }), null)`);
+      await landed();
+      await sleep(400);
+      await settled();
+      const how = () => run(`[${DESK}.camera.get(), ${DESK}.hand.get(), ${DESK}.layers.steps(), ${DESK}.stage.facts().n, document.querySelector('.ca-chrome .cc-block')?.getBoundingClientRect().toJSON() ?? null, (${field})]`);
+      const [was, stood] = [await drawnNow(), await how()];
+      assert.equal(stood[3], 1, '眼前是不缩的那一档');
+      await said(true);
+      await run(`(async () => { const turn = ${TURN}; for (let i = 0; i < 10; i += 1) { await turn(false, '${TAB}'); if (i % 2) await new Promise((done) => setTimeout(done, 30)); await turn(true, '${TAB}'); if (i % 3) await new Promise((done) => setTimeout(done, 30)); } return null; })()`);
+      await settled();
+      const quiet = async () => (await said()).filter((one) => one !== '刚写的补上了'); // 那是上面重开时说的，还摆着
+      assert.deepEqual([await drawnNow(), await how(), await quiet()], [was, stood, []]);
+
+      // 断着网露回来：停在粗的，不催人；连上再变细。
+      net.offline = true;
+      await show(false);
+      await show(true);
+      await until('粗的画满了', () => run(`${DESK}.stage.painted()`));
+      await sleep(600);
+      assert.deepEqual([await run(`[${DESK}.stage.shown(), ${DESK}.pieces.has(1, [0, 0])]`), await quiet()], [[false, false], []]);
+      await shot('断着网露回来');
+      net.offline = false;
+      await until('变细了', () => run(`${DESK}.stage.settled()`), 20_000);
+      assert.deepEqual([await drawnNow(), await how()], [was, stood]);
+
+      // 那句话收了、镜头不再让着它：下面要和重新打开的比。
+      await run(`(${DESK}.remarks.putAway(), null)`);
+      await sleep(400);
+      await run(`(${DESK}.camera.put(${DESK}.camera.stays()), null)`);
+      const spot = await run(`${DESK}.camera.get()`);
+
+      // 藏着时助手改了图、又指了一处：露回来是新的；重新画满一会儿才算人看过。
+      await show(false);
+      saws.length = 0;
+      await agent(id, { title: { ...await title(), text: { ...(await title()).text, t: '助手改过', size: 160 } } });
+      await tool('point', { file: name, at: ['title'], say: '换了一句' });
+      await until('新的字先取来了', () => run(`${DESK}.layer('title').text.t === '助手改过' && ${DESK}.pieces.fresh(${DESK}.pieces.coarse(), ${DESK}.layer('title'))`));
+      await empty('助手改过');
+      await sleep(600);
+      const rings = () => each('.ca-point-ring', '() => 1');
+      assert.deepEqual([await rings(), saws], [[], []], '藏着不算看过');
+      await show(true);
+      await until('圈出来了', async () => (await rings()).length === 1);
+      assert.deepEqual(await run(`(async () => { const turn = ${TURN}, count = () => document.querySelectorAll('.ca-point-ring').length; await turn(false, '${TAB}'); const gone = count(); await turn(true, '${TAB}'); return [gone, count()]; })()`), [0, 1], '圈跟着收、跟着来：先前画着的那一会儿不算');
+      await until('看过了', () => saws.length > 0);
+      await settled();
+      const [now, place] = [await drawnNow(), await run(`${DESK}.camera.stays()`)];
+      await visit(name);
+      await run(`(${DESK}.hold({ picked: { id: 'title', p: null } }), ${DESK}.camera.put(${JSON.stringify(place)}), null)`);
+      await settled();
+      assert.deepEqual([await run(`${DESK}.camera.get()`), await drawnNow()], [spot, now], '和重新打开的一样');
+
+      // 一打开就在后台：不开画布，露出来才画。
+      await leave();
+      view = { opening: { path: name }, kept: null, behind: true };
+      page = await browser.open(`${origin}/`);
+      await until('粗的取来了', () => run(`${DESK}?.pieces?.has(2, [0, 0]) === true`), 30_000);
+      await empty('一打开就在后台');
+      await show(true, 'page');
+      await settled();
     },
   },
   {
