@@ -896,3 +896,60 @@ test('说不准的撤不回来（账上还没有这一轮）：再点还是原�
   assert.equal((await send(env, a)).status, 200);
   assert.equal(env.world.taken.length, 1);
 });
+
+// ---- 说不准的那封：关掉了的不再带上 ----
+
+const resolve = (env, one, resolved) => post(env, 'comments/resolve', { thread: one.id, resolved, session: 's1' });
+const both = async (env) => {
+  const pair = [await draft(env, 'e3', { text: '甲一' }), await draft(env, 'e4', { text: '乙一' })];
+  await enqueue(env, pair.map((one) => one.id));
+  return pair;
+};
+
+test('几条一封没听到回音，关掉其中一条再点另一条：只交点的那条，另写一封；没关、只是没点到的照旧跟着原来那封', async (t) => {
+  for (const closed of [true, false]) {
+    let how = 'gone';
+    const env = await startable(t, { answers: () => how });
+    const [a, b] = await both(env);
+    assert.equal((await handout(env)).status, 503);
+    const [first] = new Set(env.world.calls.map((one) => one.id));
+    if (closed) await resolve(env, b, true);
+    how = 'ok';
+    assert.equal((await send(env, a)).status, 200);
+    const [{ id, message }, ...more] = env.world.taken;
+    assert.deepEqual([more.length, message.includes(`${a.id}#`), message.includes(`${b.id}#`), id === first], [0, true, !closed, !closed]);
+    assert.deepEqual((await itemsOf(env)).map((one) => one.thread).toSorted(), (closed ? [a.id] : [a.id, b.id]).toSorted());
+  }
+});
+
+test('关掉的又打开：那封收没收到仍旧说不准，再点还是原样那一封；一起点的另一条只算一次', async (t) => {
+  let how = 'lost';
+  const env = await startable(t, { answers: () => how });
+  const [a, b] = await both(env);
+  await handout(env); // 收了，回答丢了
+  await resolve(env, b, true);
+  await send(env, a); // 另写的一封，也没听到
+  await resolve(env, b, false);
+  how = 'ok';
+  await enqueue(env, [a.id, b.id]);
+  const { status, body } = await handout(env);
+  assert.deepEqual([status, body.items.toSorted(), body.undelivered], [200, [`${a.id}#1`, `${b.id}#1`].toSorted(), undefined]);
+  assert.equal(env.world.taken.filter((one) => one.message.includes(`${b.id}#`)).length, 1);
+  assert.equal(env.world.taken.length, 2);
+});
+
+test('正叫着、隔一会儿要自己再叫的时候关掉了一条：不再叫，停在说不准；没关的再点另写一封', async (t) => {
+  const [waiting, wait] = [defer(), defer()];
+  let how = 'gone';
+  const env = await startable(t, { answers: () => how, pause: () => { waiting.resolve(); return wait.promise; } });
+  const [a, b] = await both(env);
+  const sent = handout(env);
+  await waiting.promise;
+  await resolve(env, b, true);
+  how = 'ok';
+  wait.resolve();
+  assert.equal((await sent).status, 503);
+  assert.deepEqual([env.world.calls.length, env.world.taken.length], [1, 0]);
+  assert.equal((await send(env, a)).status, 200);
+  assert.deepEqual(env.world.taken.map((one) => one.message.includes(`${b.id}#`)), [false]);
+});

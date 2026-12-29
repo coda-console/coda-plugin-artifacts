@@ -818,10 +818,13 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
 
   // ---- 当场叫会话（docs/module-api.md 第 10 节「当场开始」）----
 
+  const isOpen = (threads, thread) => threads.find((one) => one.id === thread)?.status === 'open';
+  /** 这封信里的每一条现在都还开着。 */
+  const allOpen = async (id, card) => load(id).then(({ threads }) => card.threads.every(({ thread }) => isOpen(threads, thread)), () => true);
   /**
    * 拿这封信的字和编号去叫 `target`：回答 { result: 'started' | 'refused' | 'unknown', message? }。`doubt`：以前叫过、说不准收没收。
    * 说不准就原样再叫，隔 AGAIN_MS 各一次；有过一次说不准，后来说「没收」的也不当没收：先前那次可能收了。
-   * 到点了就停：叫出去过的是说不准，还没叫的是没收。
+   * 到点了就停：叫出去过的是说不准，还没叫的是没收。信里有一条已经关掉、删掉的也不再叫，停在说不准：再叫一次，可能正好把它带到。
    */
   async function call(target, out, doubt) {
     const { words, call: number } = out.card;
@@ -829,6 +832,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     for (const wait of [0, ...AGAIN_MS]) {
       if (wait > 0) await Promise.race([pause(wait), out.proven, out.due]);
       if (out.got || out.signal.aborted) break;
+      if (doubt && !(await allOpen(out.id, out.card))) break;
       out.called = true;
       said = await Promise.race([host.start(target, words, { id: number, signal: out.signal }), out.proven]);
       if (said.result === 'started' || (said.result === 'refused' && !doubt)) return said;
@@ -1245,6 +1249,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     /**
      * 当场叫的：这一组里哪几条已经有信了。正在叫的，话没变的几条等它的结果；叫过、说不准收没收的，原样再叫，不另写一封；收了、助手还没动、人也没再说话的，不再叫。
      * 不看是谁按的、从哪一页按的：两台设备一起点，聊天里也只该多一条。回答 { takes, left（还没有信的几条） }。
+     * 原样再叫，信里别的几条也跟着走：它们和点的这条是聊天里的同一句，人按过，拆开另发反而可能让助手收到两遍，所以没点到的也带上。
+     * 但每一条都要还开着：有一条关了，这封就不拿来叫，点的另写一封。信留着：关了的可能又打开，它收没收到也仍旧说不准。
      */
     const claimed = (part) => {
       const takes = [];
@@ -1252,7 +1258,8 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       const ours = (card) => card.asker === part.asker && [undefined, part.asker, to].includes(card.to);
       const same = ({ thread, said: then }) => then === saidPrint(now.threads.find((one) => one.id === thread));
       const claim = (card, out, first) => {
-        takes.push({ part: only(part, card.threads.map((one) => one.thread)), out, first });
+        // 另写过一封的那几条，已经归了那封。
+        takes.push({ part: only(part, card.threads.map((one) => one.thread).filter((one) => left.includes(one))), out, first });
         left = left.filter((one) => !card.threads.some(({ thread }) => thread === one));
       };
       for (const out of calling.values()) {
@@ -1263,9 +1270,9 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
         if (calling.has(card.letter) || !ours(card) || !card.threads.some((one) => left.includes(one.thread))) continue;
         const roundOf = ({ thread, round }) => now.rounds?.[thread]?.find((one) => one.round === round);
         if (!isBooked(card, now.rounds)) {
-          if (!card.threads.every((one) => same(one) && roundOf(one)?.end?.state !== STATES.withdrawn)) continue;
+          if (!card.threads.every((one) => isOpen(now.threads, one.thread) && same(one) && roundOf(one)?.end?.state !== STATES.withdrawn)) continue;
           const whole = { asker: part.asker, ids: planOf(card).map((one) => one.thread), before: card.threads.map((one) => structuredClone(find(now.threads, one.thread))), plan: planOf(card) };
-          claim(card, post(whole, card, `again ${card.letter}`, only(part, whole.ids)), true);
+          claim(card, post(whole, card, `again ${card.letter}`, only(part, whole.ids.filter((one) => left.includes(one)))), true);
           continue;
         }
         // 记在哪一轮照账：送到时助手已经动了手的，落在了下一轮。
