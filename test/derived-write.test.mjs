@@ -439,14 +439,17 @@ test('外面换回一张缺原料的旧成品：只能看了，还没写进文�
   const say = (id, color, more) => env.write([layer(id, color, 'n', more)], { actor: 'agent', checkDisk: true });
   assert.deepEqual([await say('a', 'red', { key }), await say('a', 'blue')].map(({ version, landed, note }) => [version, landed, note]), [[2, true, undefined], [3, true, undefined]]);
   const two = paint(await env.at(2));
+  const { heard } = await watching(env);
   for (const write of [() => say('b', 'green'), () => env.buffer.restore(env.id, { version: 1, actor: 'agent' })]) {
     env.desk.hold();
     const wait = write();
     await rendering(env, 1);
+    assert.equal(heard(), '保存中');
     await env.put(two);
     await rm(join(fileDir(env.state, env.id), 'matter', key));
     const { problem } = await env.check();
     assert.equal(problem.code, 'read_only');
+    assert.equal(heard(), '已保存', '画面换成文件里的样子了，没有还在等着写的');
     const receipt = await wait;
     assert.deepEqual([receipt.landed, receipt.note], [false, problem.message]);
     env.desk.go();
@@ -870,6 +873,23 @@ test('算的时候又改了一处：头一次写进去时还差一处，都写�
   await done;
   await waitFor(() => sent.some(({ type }) => type === 'saved'), '说写回了');
   await isPaintingOf(env, 3);
+  assert.equal(heard(), '已保存');
+});
+
+test('起来的时候还欠着一版：打开的那一页先看到「保存中」，补写完了听得到写回了', async (t) => {
+  const env = await begin(t);
+  env.desk.hold('half');
+  await env.write([layer('a', 'red')]);
+  flush(env).catch(() => {});
+  await rendering(env, 1);
+  await die(env);
+  env.desk.hold();
+  await env.open();
+  const { heard } = await watching(env);
+  assert.equal(heard(), '保存中');
+  env.desk.go();
+  await flush(env);
+  await isPaintingOf(env, 2);
   assert.equal(heard(), '已保存');
 });
 

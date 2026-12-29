@@ -1499,13 +1499,14 @@ const STEPS = [
       const { name, id } = await layered();
       const now = async () => (await plugin.buffer.snapshot(id)).version;
       const last = () => reports.at(-1);
+      const mine = () => reports.filter(({ view: by }) => by === last()?.view); // 上一页关掉前还会报一条，不算
       let free = hold('/made', '"do":"tiles"');
       reports.length = 0;
       try {
         await visit(name, { image: false });
         await until('报了一条，说图还没画出来', () => last()?.blank === '图还没画出来');
         await sleep(800);
-        assert.ok(reports.every((one) => one.version === undefined), `没画出来就说了第几版：${JSON.stringify(reports)}`);
+        assert.ok(mine().every((one) => one.version === undefined), `没画出来就说了第几版：${JSON.stringify(mine())}`);
       } finally { free(); }
       await settled();
       await until('画出来以后补报了版本，没有别的动静', async () => last().version === await now() && last().blank === undefined);

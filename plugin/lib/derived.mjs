@@ -90,7 +90,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.finalVersion = null;
       this.rendering = null; // 正在算的那一次：从起头到收尾的 Promise，一份文件同时只有一次
       this.owed = null; // 欠账标记放着没有；载入时不知道，为 null
-      this.unsaid = false; // 推过改动，还没说过「写回了」
+      this.unsaid = false; // 推过改动、或者欠着没写，还没说过「写回了」
       this.failures = 0; // 一共没写成几次
       this.lost = { was: 0, to: 0 }; // 最近一次被外面换掉、没写进过文件的是哪几版：(was, to]
       this.watchers = new Set(); // 等着看写没写进文件的
@@ -220,6 +220,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
       this.show(documents);
       this.base = new Map(documents);
       this.dirty = new Set();
+      if (this.unsaid) this.emit({ type: 'saved', hash });
       this.setProblem(this.logProblem());
     }
 
@@ -485,6 +486,7 @@ export function derivedBoard(Board, { state, matter, clock, isLoaded, writeDelay
     // 欠不欠按文档比，不按改过没有：改了又改回去就不欠。手上那一次在算就不用排，它收尾时会再看。
     scheduleWrite() {
       this.dirty = new Set(changedPaths(this.base, this.persisted(this.documents)));
+      if (this.dirty.size > 0) this.unsaid = true; // 载入时就欠着的没推过改动，可快照里说的是没存上，也有页在等
       this.tries = 0;
       if (this.closed || this.rendering) return;
       this.writeTimer ??= setTimeout(() => {
