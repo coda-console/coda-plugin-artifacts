@@ -327,8 +327,8 @@ export function createFocus({ buffer, read, now = Date.now, timers = globalThis,
       const roster = rosters.get(session);
       if (alone && roster && !roster.alone) enroll(session, { alone: true, files: [...roster.files.values()] });
     },
-    /** 会话 `session` 在设备 `on` 上这会儿有页开着的几份（一份文件一个标签的）。 */
-    openOn: (session, on) => new Set([...files].filter(([, file]) => openViews(file).some((view) => view.alone && view.session === session && view.on === on)).map(([id]) => id)),
+    /** 会话 `session` 在设备 `on` 上这会儿有页开着的几份（一份文件一个标签的）。`linked`：只认还连着的，刚断开的不算。 */
+    openOn: (session, on, { linked = false } = {}) => new Set([...files].filter(([, file]) => openViews(file).some((view) => view.alone && view.session === session && view.on === on && (!linked || connected(view)))).map(([id]) => id)),
     /** 画面的事件流连上了（在回答那条流之前就登记）。回答断开时调的函数，多调几次也只算一次。 */
     connect(id, key) {
       checkView(key);

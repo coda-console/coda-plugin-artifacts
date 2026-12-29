@@ -1681,8 +1681,8 @@ step('标签：退出 App 再进来，iPhone 首页有「上次看过的」，�
     assert.deepEqual(await seenRows(home), []);
     return clean(rig);
   }
-  // 刚退出，模块还当那几页开着：过一会儿自己再问。
-  await until('三份都列着', async () => (await seenRows(home)).length === 3, 20_000);
+  // 一进来就列着：等过一会儿再问（12 秒）才冒出来，会把底下的列表顶下去。
+  await until('三份都列着', async () => (await seenRows(home)).length === 3, 5000);
   assert.deepEqual(await seenRows(home), ['账本', '周报', '计划'], '近的在前');
   await sleep(250);
   await home.shot('上次看过的-ios');

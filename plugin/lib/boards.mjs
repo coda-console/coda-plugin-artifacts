@@ -216,7 +216,8 @@ export function boardsHandler(host, sample, state, { now = Date.now, lost = null
       const again = Number.isFinite(since) && Array.isArray(ids);
       const seen = lastSeen(views, on).filter((one) => (again ? ids.includes(one.id) && one.at <= since : at - one.at < KEEP_MS));
       const left = (await Promise.all(seen.slice(0, 2 * VIEWED).map(async (one) => ({ id: one.id, now: await named(roots, one.id, one) })))).filter((one) => one.now !== null).slice(0, VIEWED);
-      const open = focus?.openOn(session, on) ?? new Set();
+      // 头一次问，多半是退出 App 又进来：原来那几页刚断开，不能当还开着，不然这一段过十几秒才冒出来，把底下的列表顶下去。
+      const open = focus?.openOn(session, on, { linked: !again }) ?? new Set();
       return { at, ids: left.map((one) => one.id), files: left.flatMap((one) => (one.now && !open.has(one.id) ? [one.now] : [])) };
     },
     async '/sample'(_, checkout) {

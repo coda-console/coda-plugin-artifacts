@@ -194,6 +194,9 @@ for (const [stage, key] of [['还在问模块', BOARD], ['还在连', '流 b']])
     assert.deepEqual([one.arrived, one.told, one.formats.length], [['a'], ['交出去了'], 2]);
     assert.deepEqual(one.links.filter((link) => !link.signal.aborted).map((link) => link.id), ['a'], '没有多出来的流');
     assert.deepEqual(one.trace().steps.filter((step) => step.end === null).map((step) => step.label), [], '没有悬着的步骤');
+    const cut = one.trace().steps.filter((step) => step.error);
+    assert.ok(cut.length > 0);
+    assert.deepEqual(cut.filter((step) => step.error.message !== '改开另一份了'), [], '诊断里写的是为什么停的');
   });
 }
 

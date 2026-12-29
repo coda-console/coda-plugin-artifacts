@@ -8,7 +8,7 @@ import { formatFor } from './formats/index.mjs';
 import { call } from './service.mjs';
 import { ALWAYS } from './shown.mjs';
 
-/** 隔这么久再问。刚退出又进来的，模块还当原来那几页开着，要比 lib/focus.mjs 的 GRACE_MS 长。一次也最多等这么久。 */
+/** 隔这么久再问。刚关掉的那一页模块还当开着，要比 lib/focus.mjs 的 GRACE_MS 长。一次也最多等这么久。 */
 const LATER_MS = 12_000;
 /** 人碰过这一页以后，接着问这么久。 */
 const FRESH_MS = 60_000;

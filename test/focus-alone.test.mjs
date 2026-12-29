@@ -367,8 +367,17 @@ test('「上次看过的」：近的在前，最多六份；之后又看过的�
   assert.deepEqual((await viewed({ since: first.at, ids: doubt.ids })).files.map((one) => one.path), ['f8.md', 'f3.md', 'f2.md', 'f1.md']);
   await rm(join(workspace, 'f1.md'));
   assert.ok(!(await viewed({ since: first.at, ids: doubt.ids })).ids.includes(ids['f1.md']), '真没有了的不再问');
-  const again = await viewed();
-  assert.ok(again.ids.includes(ids['f4.md']), '头一次问时开着的（App 刚被收掉、连着还没断）记在里头，断了就列');
+  // f4 的那一页刚断开：头一次问（退出 App 又进来）列得出，再问时当它在重连，不列；还连着的两次都不列，记在里头，断了再列。
+  const twice = async () => {
+    const { at, ids: left, files } = await viewed();
+    const paths = (some) => some.map((one) => one.path);
+    return [paths(files), paths((await viewed({ since: at, ids: left })).files)].map((some) => [some.includes('f4.md'), left.includes(ids['f4.md'])]);
+  };
+  assert.deepEqual(await twice(), [[true, true], [false, true]], '刚断开的');
+  const leave = focusFor(env.buffer).connect(ids['f4.md'], 'v');
+  assert.deepEqual(await twice(), [[false, true], [false, true]], '还连着的');
+  leave();
+  assert.deepEqual(await twice(), [[true, true], [false, true]], '断了');
 });
 
 test('记录里标着用过一份文件一个标签；旧版的照认', () => {

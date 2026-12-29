@@ -69,7 +69,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
     let going = null; // 正在走的那一趟的中止；交出去了、没开成就没有了，谁也中止不了它
     /** 在这一页开一份。开成了交出去（`first` 在那之前叫）；没开成抛出原因；被顶掉、换走了，什么都不做。 */
     async function take(path, id, first = () => {}) {
-      going?.abort();
+      going?.abort(said('改开另一份了')); // 诊断里那几步照这句写，不当成出错
       const mine = (going = new AbortController());
       const stop = signal ? AbortSignal.any([signal, mine.signal]) : mine.signal;
       try {
