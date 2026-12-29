@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：注释：指针位置不再给光标聊天用（多人协作已裁掉）。看旧版本时按下只平移、点中，不交给手里的工具。右键和长按的监听挂在这里（services/context-menu.ts）。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：注释：指针位置不再给光标聊天用（多人协作已裁掉）。看旧版本时按下只平移、点中，不交给手里的工具。右键和长按的监听挂在这里（services/context-menu.ts）。登记手按着没有（surface.ts）。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The board surface: the viewport element. It measures itself, wires
  * wheel/trackpad/pinch gestures, applies the camera to the board layer and
@@ -27,7 +27,7 @@ import { oldVersionPress } from '../tools/old-version.ts';
 import { isPenEraser } from '../tools/pen-input.ts';
 import { Grid } from './Grid.tsx';
 import { PlaceGhost } from './PlaceGhost.tsx';
-import { boardGestureCanceller, surfaceRef } from './surface.ts';
+import { boardGestureCanceller, boardPressed, surfaceRef } from './surface.ts';
 
 export { surfaceRef } from './surface.ts';
 
@@ -197,8 +197,11 @@ export function BoardSurface({ elements, children, overlay }: BoardSurfaceProps)
       current?.gesture.cancel?.();
     };
     boardGestureCanceller.current = cancel;
+    const pressed = (): boolean => active.current !== null || element.dataset.wbPinching !== undefined;
+    boardPressed.current = pressed;
     return () => {
       if (boardGestureCanceller.current === cancel) boardGestureCanceller.current = null;
+      if (boardPressed.current === pressed) boardPressed.current = null;
       element.removeEventListener('pointerdown', onDown);
       element.removeEventListener('pointermove', onMove);
       element.removeEventListener('pointerup', onUp);

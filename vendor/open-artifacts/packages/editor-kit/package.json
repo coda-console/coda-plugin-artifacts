@@ -26,6 +26,7 @@
     "./frame/pins": "./src/frame/inside-pins.ts",
     "./frame.css": "./src/frame/frame.css",
     "./paper": "./src/paper/index.ts",
+    "./paper/figures": "./src/paper/figures.ts",
     "./paper/headings": "./src/paper/headings.ts",
     "./paper/front-matter": "./src/paper/front-matter.ts",
     "./paper/content.css": "./src/paper/content.css",
@@ -40,6 +41,7 @@
     "@openartifactsai/ui": "0.26.3",
     "clsx": "^2.1.1",
     "dompurify": "3.5.2",
+    "entities": "8.1.0",
     "markdown-it": "15.2.0"
   },
   "license": "Apache-2.0"

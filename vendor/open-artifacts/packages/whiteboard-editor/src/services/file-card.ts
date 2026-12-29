@@ -8,11 +8,11 @@
  */
 import { followLink } from '@openartifactsai/protocol';
 import { linkFolder } from '@openartifactsai/editor-kit';
-import { createDesk, createNear, createPace, drawsOf, RUNS, type Desk, type Draw, type Near, type Place } from '@openartifactsai/editor-kit/face';
+import { createDesk, createNear, createPace, drawsOf, lateFigures, RUNS, type Desk, type Draw, type Near, type Place } from '@openartifactsai/editor-kit/face';
 import { canRunAgain, type NotRunning } from '@openartifactsai/editor-kit/frame';
 import { pageClock } from '@openartifactsai/editor-kit/frame/start';
 import type { BoardElement, ElementId } from '@openartifactsai/whiteboard-core';
-import { surfaceRef } from '../canvas/surface.ts';
+import { boardPressed, surfaceRef } from '../canvas/surface.ts';
 import { boardHasKeyboard, embedIsLive, embedStopFor, enterEmbed, runEmbedAgain, useEmbedStops } from '../elements/embed-control.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
@@ -51,6 +51,7 @@ interface Board {
   draws: ReturnType<typeof drawsOf>;
   pace: ReturnType<typeof createPace>;
   slots: Slots;
+  figures: ReturnType<typeof lateFigures>;
 }
 let board: Board | null = null;
 
@@ -60,6 +61,21 @@ function farOf(id: ElementId): number {
   if (element?.type !== 'link') return Infinity;
   const { camera, width, height } = useCamera.getState();
   return Math.hypot((element.x + (element.w ?? 0) / 2 - camera.x) * camera.zoom - width / 2, (element.y + (element.h ?? 0) / 2 - camera.y) * camera.zoom - height / 2);
+}
+
+/** Diagrams in documents wait this long after the board stopped moving and the cards themselves are drawn, milliseconds. */
+const CALM_MS = 200;
+
+/** Whether a diagram must wait: one drawn while the board is dragged or zoomed would be felt. Asked again and again while one waits. */
+function createBusy(calm: () => number): () => boolean {
+  let { camera } = useCamera.getState();
+  let moved = -Infinity;
+  return () => {
+    const now = useCamera.getState().camera;
+    if (now !== camera) moved = performance.now();
+    camera = now;
+    return performance.now() - moved < CALM_MS || calm() < CALM_MS || boardPressed.current?.() === true;
+  };
 }
 
 /** What the board cards' painter needs of this page. */
@@ -82,12 +98,14 @@ export function fileCards(): Board | null {
   if (!faces) return null;
   const { margin, pages } = room();
   const pace = createPace({ frame: (run) => requestAnimationFrame(run), now: () => performance.now() });
+  const figures = lateFigures(createBusy(pace.calm));
   let painted: Promise<Draw> | undefined; // one painter for the board's cards: they share a budget of pixels
   board = {
     desk: createDesk({ host: faces, clock: pageClock }),
     near: createNear({ observer: (hear) => new IntersectionObserver(hear, { root: surfaceRef.current, rootMargin: `${margin}px` }), clock: pageClock }),
-    draws: drawsOf({ board: () => painted ??= import('../export/board-face.ts').then(({ boardFace }) => boardFace(paintHost(pace))) }),
+    draws: drawsOf(figures.get, { board: () => painted ??= import('../export/board-face.ts').then(({ boardFace }) => boardFace(paintHost(pace))) }),
     pace,
+    figures,
     slots: createSlots({ most: pages, far: farOf, clock: pageClock, tell: (slots) => useSlots.setState({ slots }) }),
   };
   return board;
@@ -98,6 +116,7 @@ export function resetFileCards(): void {
   board?.desk.close();
   board?.near.close();
   board?.slots.close();
+  board?.figures.end();
   board = null;
   insides.clear();
   giveUp();

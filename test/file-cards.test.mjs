@@ -325,11 +325,16 @@ test(`几张一起要画：一帧只画到 ${SPEND_MS} 毫秒，剩下的下一�
   const pace = createPace({ frame: (run) => frames.push(run), now: () => now });
   const job = (name, ms) => pace(() => { now += ms; done.push(name); if (name === 'bad') throw new Error('画不了'); });
   const frame = () => { assert.equal(frames.length, 1); done.length = 0; frames.shift()(); return done.join(); };
+  assert.equal(pace.calm(), Infinity, '还没画过：不用等');
   for (const [name, ms] of [['a', 3], ['bad', 3], ['c', 3], ['d', 20], ['e', 0], ['f', 0]]) job(name, ms);
   assert.equal(frame(), 'a,bad,c');
+  now += 500;
+  assert.equal(pace.calm(), 0, '后面还有等着的：不算闲着');
   assert.equal(frame(), 'd');
   assert.equal(frame(), 'e,f');
   assert.equal(frames.length, 0);
+  now += 150;
+  assert.equal(pace.calm(), 150);
   job('g', 1);
   assert.equal(frame(), 'g');
 });

@@ -18,16 +18,8 @@ export async function openLink(url) {
   await window.coda.open(url);
 }
 
-/** `id`：文件编号；`signal`：这份文件卸下就停。 */
-export const connectFrames = ({ id, signal }) => ({
-  here: framesOf(globalThis.window?.coda),
-  /** `request`：{ card?, version?, run, turn, key, watching, force? }，没有 `card` 是整页。可以跑时回答 { go: true, url }，`url` 是框的地址，每次都是新的。
-   *  `over()`：页面等过了头，不用再要地址；答案照给，它好把模块记的那一笔划掉。 */
-  async start(request, over = () => false) {
-    const { path, ...answer } = await call('files/frames/start', { ...request, file: id }, { signal });
-    if (!answer.go) return answer;
-    return { go: true, url: over() ? '' : (await window.coda.embed(`${SERVICE}files/${path}`)).url };
-  },
+/** 起跑记录的后半截：在观察哪几张、报到、挂连接。 */
+const ledger = (signal) => ({
   watch: (request) => call('files/frames/watch', request), // 不跟着页面中止：被收起来那一下正要靠它划掉
   pulse: (request) => call('files/frames/pulse', request, { signal }),
   /** 挂上连接，回答一个松开它的函数。挂不上也不要紧，只是好好关掉时认不出来。 */
@@ -36,4 +28,28 @@ export const connectFrames = ({ id, signal }) => ({
     void fetch(`${SERVICE}files/frames/hold/${run}`, { signal: held.signal }).then((answer) => answer.text()).catch(() => {});
     return () => held.abort();
   },
+});
+
+/** 只记账、不开框：要跑的在页面自己手里、也可能把页面卡死的（文档里的图）。不看客户端有没有隔离框。`request` 里没有 `card`、`version`。 */
+export const connectStarts = ({ signal }) => ({
+  here: 'yes',
+  async start(request) {
+    const answer = await call('files/frames/start', request, { signal });
+    return answer.go ? { go: true, url: '' } : answer;
+  },
+  ...ledger(signal),
+});
+
+/** `id`：文件编号；`signal`：这份文件卸下就停。 */
+export const connectFrames = ({ id, signal }) => ({
+  here: framesOf(globalThis.window?.coda),
+  /** `request`：{ card?, version?, run, turn, key, each?, watching, force? }，没有 `card` 是整页，有 `each` 的只记账。可以跑时回答 { go: true, url }，`url` 是框的地址，每次都是新的。
+   *  `over()`：页面等过了头，不用再要地址；答案照给，它好把模块记的那一笔划掉。 */
+  async start(request, over = () => false) {
+    if (request.each) return connectStarts({ signal }).start(request); // 白板卡片里的图：和网页排同一个队，只记账
+    const { path, ...answer } = await call('files/frames/start', { ...request, file: id }, { signal });
+    if (!answer.go) return answer;
+    return { go: true, url: over() ? '' : (await window.coda.embed(`${SERVICE}files/${path}`)).url };
+  },
+  ...ledger(signal),
 });

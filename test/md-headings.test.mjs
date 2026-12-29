@@ -10,7 +10,7 @@ import { HEADING_WAYS, pieced } from './support/heading-ways.mjs';
 import { random } from './support/random.mjs';
 
 const { lineOfPlace } = await editorSource({
-  'editor-kit/src/paper/index': 'export const drawPaper = () => { throw new Error("找标题不用把整篇画一遍"); };',
+  'editor-kit/src/paper/index': 'export const DRAWERS = {}, drawPaper = () => { throw new Error("找标题不用把整篇画一遍"); };',
   'editor-kit/src/paper/headings': `export * from ${JSON.stringify(new URL('../plugin/lib/oa/md-headings.mjs', import.meta.url).href)};`,
   'markdown-editor/src/sheet': 'export const FOUND_AT = 0, railIn = null;',
 })('markdown-editor/src/preview');

@@ -8,7 +8,7 @@ const load = editorSource({
   'whiteboard-editor/src/services/session': 'export const session = () => ({ faces: globalThis.__faces }), maybeSession = session;',
   'whiteboard-editor/src/services/announce': 'export const announce = () => {}, notify = announce;',
   'editor-kit/src/frame/PageFrame': 'export const PageFrame = null, WHY = {};',
-  'whiteboard-editor/src/canvas/surface': 'export const surfaceRef = { current: null };',
+  'whiteboard-editor/src/canvas/surface': 'export const surfaceRef = { current: null }, boardPressed = { current: null };',
 });
 globalThis.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
 globalThis.__faces = { sees: () => true, formatOf: () => 'html', onStale: () => () => {} };

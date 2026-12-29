@@ -19,7 +19,7 @@ import { createVisit } from './visit.ts';
 
 
 export function createTunePanels(host: ProposalsCapability & { text: TextProposals }, scope: string): CreatePanels {
-  return ({ page, view, preview, text, tools, comments, setAside, capability, sheet, resting, borrow, leaveVersion, looking, listed }) => {
+  return ({ page, view, starts, preview, text, tools, comments, setAside, capability, sheet, resting, borrow, leaveVersion, looking, listed }) => {
     const composing = (): boolean => view.composing || view.compositionStarted;
     const panels = textPanels({ host, binding: text, composing });
     /** 开着的那一块。 */
@@ -38,6 +38,7 @@ export function createTunePanels(host: ProposalsCapability & { text: TextProposa
       preview,
       view,
       tools,
+      starts,
       reading: () => !preview.hidden,
       box: (range) => sheet().box(range),
       onLeave(at) {
