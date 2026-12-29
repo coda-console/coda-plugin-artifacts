@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
 import { groupVersions, readHistory } from '../../plugin/lib/history.mjs';
+import { layersOf } from '../../plugin/lib/image/doc.mjs';
 import { ledgerOf } from '../../plugin/lib/steps.mjs';
 import { random } from './random.mjs';
 
@@ -444,12 +445,32 @@ export function pictureWorld(env, { runtimeFor, photo }) {
 export function imageWorld(env, { createBuffer, runtimeFor, readHistory: read, stateAt, outside }) {
   let serial = 0;
   const now = async () => new Map((await env.buffer.snapshot(env.id)).documents.map(({ path, data }) => [path, data]));
+  const placed = { over: 0, aside: 0, tiedByUndo: 0 }; // 放到哪一层的紧上面几次；其中有几层让开的；一次撤销、重做以后有两层先后一样的
+  const sent = new Set(); // 重交的不再核对
+  const ordsOf = (documents) => [...documents.values()].filter((data) => data.kind && data.kind !== 'photo' && data.place).map(({ place }) => place.ord);
+  const ties = (documents) => ordsOf(documents).length - new Set(ordsOf(documents)).size;
+  /** 放完以后：正好在那一层的紧上面，别的层相互的先后没变；没有夹不进去的就只动它自己。 */
+  const settled = async (action, before) => {
+    const after = await now();
+    if (['undo', 'redo'].includes(action.do) && ties(after) > ties(before)) placed.tiedByUndo += 1;
+    if (action.do !== 'order' && action.do !== 'add') return;
+    const left = layersOf(before).map(({ id }) => id).filter((id) => id !== action.layer);
+    left.splice(action.after === undefined ? left.length : left.indexOf(action.after) + 1, 0, action.layer);
+    assert.deepEqual(layersOf(after).map(({ id }) => id), left, `${JSON.stringify(action)}：没放到指定的地方`);
+    if (action.after === undefined) return;
+    placed.over += 1;
+    if ([...before].some(([path, data]) => path !== `layers/${action.layer}` && !equal(data, after.get(path)))) placed.aside += 1;
+  };
   return {
+    placed,
     format: env.format,
     documents: now,
     async act({ stack, origin }, action, { writeId }) {
-      const src = (await now()).get('canvas').src;
-      return env.buffer.act(env.id, { session: 's1', stack, origin, src, writeId, action, ready: (one) => env.format.ready(one, { held: async (key) => (await env.matter.hold(env.id, key))?.path ?? null }) });
+      const before = await now(), { src } = before.get('canvas');
+      const receipt = await env.buffer.act(env.id, { session: 's1', stack, origin, src, writeId, action, ready: (one) => env.format.ready(one, { held: async (key) => (await env.matter.hold(env.id, key))?.path ?? null }) });
+      if (!sent.has(writeId)) await settled(action, before);
+      sent.add(writeId);
+      return receipt;
     },
     steps: (stack) => env.buffer.steps(env.id, stack),
     log: () => read(env.state, env.id, env.format),
@@ -482,6 +503,12 @@ export function imageMoves(pictures) {
   const POINTS = [[[1, 1], [9, 1], [9, 9]], [[2, 2], [20, 2], [20, 30]]];
   const OF = [[6, 4], [3, 9]];
   const layerIds = (documents) => [...documents.keys()].filter((path) => path.startsWith('layers/') && path !== 'layers/photo').map((path) => path.slice(7));
+  /** 放到哪一层上面：有先后一样的，多半挑它俩里下面的那一层。 */
+  const tiedOf = (documents) => layersOf(documents).filter(({ kind, place }, i, all) => kind !== 'photo' && all[i + 1]?.place.ord === place.ord);
+  const onto = ({ next, pick }, documents) => {
+    const tied = tiedOf(documents);
+    return pick(tied.length > 0 && next() < 0.7 ? tied : layersOf(documents)).id;
+  };
   const spot = ({ int }) => [int(60), int(40)];
   const say = ({ pick }) => pick(['周末', '去哪儿玩', '一二三四五六七八九十', '好']);
   /** 新的一层，还没填该由模块填的。 */
@@ -521,24 +548,28 @@ export function imageMoves(pictures) {
       const { pick, next } = dice;
       const ids = layerIds(documents);
       const free = IDS.filter((id) => !ids.includes(id));
-      if (free.length > 0 && (ids.length === 0 || next() < 0.3)) return { do: 'add', layer: pick(free), data: fresh(dice, true, documents), ...(next() < 0.4 ? { after: pick(['photo', ...ids]) } : {}) };
+      if (free.length > 0 && (ids.length === 0 || next() < 0.3)) return { do: 'add', layer: pick(free), data: fresh(dice, true, documents), ...(next() < 0.4 ? { after: onto(dice, documents) } : {}) };
       if (next() < 0.1) return { do: 'hide', layer: 'photo', hidden: next() < 0.5 };
+      const tied = tiedOf(documents).map(({ id }) => id), after = pick(tied.length > 0 ? tied : ids), third = ids.filter((id) => id !== after);
+      if (tied.length > 0 && ids.length > 2 && next() < 0.6) return { do: 'order', layer: pick(third), after };
       const layer = pick(ids);
       return pick([
-        () => ({ do: 'move', layer, to: spot(dice) }), () => ({ do: 'order', layer, after: pick(['photo', ...ids]) }),
+        () => ({ do: 'move', layer, to: spot(dice) }), () => ({ do: 'order', layer, after: onto(dice, documents) }),
         () => ({ do: 'hide', layer, hidden: next() < 0.6 }), () => ({ do: 'remove', layer }),
         ...Array(3).fill(() => ({ do: 'set', layer, set: change(dice, documents.get(`layers/${layer}`)) })),
       ])();
     },
     agent(dice, documents) {
-      const { next } = dice;
+      const { next, pick } = dice;
       const writes = [];
       for (const id of IDS.filter(() => next() < 0.35)) {
         const now = documents.get(`layers/${id}`);
         const path = `layers/${id}`;
-        if (!now) writes.push({ op: 'set', path, data: fresh(dice, false, documents) });
+        const others = layerIds(documents).filter((one) => one !== id), alike = () => ({ in: null, ord: documents.get(`layers/${pick(others)}`).place.ord }); // 先后写成和别的层一样
+        if (!now) writes.push({ op: 'set', path, data: { ...fresh(dice, false, documents), ...(others.length > 0 && next() < 0.4 ? { place: alike() } : {}) } });
         else if (next() < 0.25) writes.push({ op: 'delete', path });
         else if (next() < 0.1) writes.push({ op: 'update', path, patch: { locked: now.locked ? null : true } });
+        else if (others.length > 0 && next() < 0.3) writes.push({ op: 'update', path, patch: { place: alike() } });
         else writes.push({ op: 'update', path, patch: patchOf(change(dice, now)) });
       }
       return writes;

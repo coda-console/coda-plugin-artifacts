@@ -183,6 +183,22 @@ export function layersOf(documents) {
   return layers.sort((a, b) => (b.kind === 'photo') - (a.kind === 'photo') || order(a.place.ord, b.place.ord) || order(a.id, b.id));
 }
 
+/**
+ * 把 `id` 那一层（还没有的也行）放到 `after` 的紧上面，不给 `after` 就是放最上面：哪几层的 place 要换成什么，Map(路径 → place)，它自己排第一。
+ * 多半只有它自己。上面紧挨着的几层和 `after` 先后一样时中间没有空，它们依次往上让开，相互的先后不变。没有 `after` 那一层、放到自己上面的回 null。
+ */
+export function placesOver(documents, id, after) {
+  const all = layersOf(documents).filter((layer) => layer.id !== id), at = after === undefined ? all.length - 1 : all.findIndex((layer) => layer.id === after);
+  if (at < 0) return null;
+  const moving = [id];
+  let low = all[at].place.ord, k = at + 1;
+  // 原图不看先后、永远在最下面：上面那层的先后比它还小，照样夹得进去。
+  if (all[at].kind === 'photo' && all[k] && all[k].place.ord <= low) low = null;
+  while (low !== null && all[k]?.place.ord === low) moving.push(all[k++].id);
+  const high = all[k]?.place.ord ?? null;
+  return new Map(moving.map((one) => [`layers/${one}`, { in: null, ord: (low = between(low, high)) }]));
+}
+
 // ---- 坐标 ----
 // 六个数 a b c d e f：点 [x, y] 到 [a*x + c*y + e, b*x + d*y + f]。
 export const apply = ([a, b, c, d, e, f], [x, y]) => [a * x + c * y + e, b * x + d * y + f];

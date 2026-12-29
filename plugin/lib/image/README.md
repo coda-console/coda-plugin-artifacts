@@ -34,6 +34,7 @@
 - `picture`：`px`、`of`（原料多大）、`at`（左上角）、`size`（画多大）。
 - `text`：`at`（第一行基线上的对齐点）、`text: { t, size, weight, color, align, line }`、可选的 `glow`。
 - `adjust`：`adjust: { type, … }`，可选的 `area`：`{ type: 'polygon', points, feather, about }`。作用在它下面所有的层上。
+- **先后**照 `place.ord` 按字符串比，一样的按编号排。往哪一层的紧上面放，用 `placesOver`：上面几层和那一层一样时，它们跟着往上让开。
 
 **那一层自己的坐标**：原图、调色就是画布；字从 `at` 起算；小图是原料的像素。`matrixOf` 换到画布。
 

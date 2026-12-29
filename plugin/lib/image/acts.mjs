@@ -1,7 +1,7 @@
 // 人在图片上的一个动作（/act，docs/module-api.md 第 24 节）→ 哪几份文档变成什么样。照这一刻的文档算，做不了的抛 BufferError。
 // 该由模块填的几样（by、place、of、about）和名字跟着字走都在这里；最后收不收由适配器的 validate、normalize 定。
 import { BufferError } from '../errors.mjs';
-import { between, layersOf } from './doc.mjs';
+import { placesOver } from './doc.mjs';
 import { filled, problemOfWritten } from './fill.mjs';
 import { itemsOf, putItem } from './items.mjs';
 import { fitPicture } from './serve.mjs';
@@ -32,13 +32,12 @@ function layerAt(documents, id) {
   return found;
 }
 
-/** 放在 `after` 的紧上面（不写放最上面）。`skip`：正在挪的那一层。 */
-function placeOver(documents, after, skip) {
-  const all = layersOf(documents).filter(({ id }) => id !== skip);
-  if (skip !== undefined && after === skip) throw invalid('放不到自己上面');
+/** 放在 `after` 的紧上面（不写放最上面）：{ place: 它自己的, aside: 让开的那几层 Map(路径 → 新的样子) }。 */
+function placeOver(documents, layer, after) {
+  if (after === layer) throw invalid('放不到自己上面');
   if (after !== undefined) layerAt(documents, after);
-  const at = after === undefined ? all.length - 1 : all.findIndex(({ id }) => id === after);
-  return { in: null, ord: between(all[at].place.ord, all[at + 1]?.place.ord ?? null) };
+  const [[, place], ...others] = placesOver(documents, layer, after);
+  return { place, aside: new Map(others.map(([path, where]) => [path, putItem(path, documents.get(path), 'place', where)])) };
 }
 
 function added({ layer, data, after }, documents) {
@@ -55,11 +54,12 @@ function added({ layer, data, after }, documents) {
     given.size = [w, h].map((side) => Math.max(1, Math.round(side * scale)));
     given.at = [0, 1].map((i) => Math.round(fit[i] + (fit[i + 2] - given.size[i]) / 2));
   }
-  given.place = placeOver(documents, after);
+  const { place, aside } = placeOver(documents, layer, after);
+  given.place = place;
   if (given.area) given.area = { ...given.area, about: [{ layer: PHOTO }] };
   const wrong = problemOfWritten(path, given, null);
   if (wrong) throw invalid(`${path}：${wrong}`);
-  return filled(new Map([...documents, [path, given]]), [path], documents, 'person');
+  return new Map([...filled(new Map([...documents, [path, given]]), [path], documents, 'person'), ...aside]);
 }
 
 function setItems({ layer, set }, now) {
@@ -94,7 +94,8 @@ export function act(action, documents) {
   if (what === 'remove') return new Map([[path, null]]);
   if (what === 'order') {
     if (typeof action.after !== 'string') throw invalid('after 应为放在哪一层上面');
-    return put('place', placeOver(documents, action.after, layer));
+    const { place, aside } = placeOver(documents, layer, action.after);
+    return new Map([...put('place', place), ...aside]);
   }
   if (what === 'move') {
     if (!itemsOf(path, now).has('at')) throw invalid('调色挪不了');
