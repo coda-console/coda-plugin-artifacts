@@ -11,6 +11,7 @@ import { registerFormat } from '../plugin/lib/formats/index.mjs';
 import { WRITING } from '../plugin/lib/history.mjs';
 import { runtimeFor } from '../plugin/lib/runtime.mjs';
 import { KEEP_MS, matterFor } from '../plugin/lib/matter.mjs';
+import { saveState } from '../plugin/view/host/save-state.mjs';
 import { OPTIONS, PATH, layer, pictures } from './support/derived-env.mjs';
 import { createDesk, derivedFormat, paint, photo, pixelsOf } from './support/derived-format.mjs';
 import { failAppend, failRename, failSync, journal } from './support/faults.mjs';
@@ -814,6 +815,31 @@ test('等落盘时人把改动改回磁盘上的样子，助手的那版也算�
   assert.deepEqual(await env.disk(), red);
   assert.equal((await env.at(3))['layers/a'].color, 'blue');
   assert.equal((await env.at(4))['layers/a'].color, 'red');
+});
+
+test('撤销再重做，又和文件里一样了：不用再写，照样说一声写回了', async (t) => {
+  const env = await begin(t);
+  const red = [layer('a', 'red')];
+  await env.write(red);
+  await flush(env);
+  const sent = [];
+  await env.buffer.connect(env.id, {}, { send: (event) => sent.push(event), end() {} });
+  const step = saveState();
+  const heard = () => {
+    for (const event of sent.splice(0)) step.take(event);
+    return step.text();
+  };
+  step.take({ type: 'snapshot', ...(await env.buffer.snapshot(env.id)) });
+  assert.equal(heard(), '已保存');
+  const was = await env.disk();
+  await env.write([{ op: 'delete', path: 'layers/a' }]);
+  await env.write(red);
+  assert.equal(heard(), '保存中');
+  await flush(env);
+  assert.deepEqual([(await env.buffer.snapshot(env.id)).saved, (await env.disk()).equals(was)], [true, true]);
+  assert.equal(heard(), '已保存');
+  await flush(env);
+  assert.deepEqual(sent.filter(({ type }) => type === 'saved'), [], '没有新改动，不重复说');
 });
 
 test('外面换完图就取消手上的出图，不报写回失败', async (t) => {
