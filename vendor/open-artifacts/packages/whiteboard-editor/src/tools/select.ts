@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处（区域里空着的地方也算）是框选，⇧ 只加不减，⌘ 框出一片以后是「说一句」；多选时点一下加上、去掉，拖一下只加；长按已经选中的几样里的一样，几样都还选着。去掉点视频播放后忽略下一击。大链接卡双击先问卡片自己接不接。点一下链接卡只是选中它。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；没有「抓手」了：用鼠标拖空白处（区域里空着的地方也算）是框选，⇧ 只加不减，⇧ 快点两下不当双击，⌘ 框出一片以后是「说一句」；多选时点一下加上、去掉，拖一下只加；长按已经选中的几样里的一样，几样都还选着。去掉点视频播放后忽略下一击。大链接卡双击先问卡片自己接不接。点一下链接卡只是选中它。见 vendor/open-artifacts/CHANGES.md。
 /**
  * The Select tool's press: pick what is under the pointer (or the section
  * around an empty spot), move it (snapping to neighbours, carrying stickers
