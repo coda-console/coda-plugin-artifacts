@@ -133,7 +133,7 @@ export function imageKit(artifact) {
   });
   /** 不透明度，0～1。没写过的就是 1，拨在 1 上不算改。 */
   const fade = (list, value) => listOf(list).flatMap((id) => {
-    if (layerOf(id).kind === 'photo') throw new Error('原图改不了透明度');
+    if (layerOf(id).kind === 'photo') throw new Error('原图改不了不透明度');
     const next = cents(clamp(number(value, '不透明度'), 0, 1));
     return next === (layerOf(id).opacity ?? 1) ? [] : set(id, { opacity: next });
   });

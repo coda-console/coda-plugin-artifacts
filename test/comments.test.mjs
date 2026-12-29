@@ -309,7 +309,7 @@ test('tell 成功但 comments.json 写失败，修好后重试只补写状态，
   const send = () => comments.send(id, one.id, { session: 's1' });
   await rename(path, path + '.bak');
   await mkdir(path);
-  await assert.rejects(send(), /批注已送达.*comments\.json/);
+  await assert.rejects(send(), { message: '批注已送达，但送达状态没能保存：系统报错（EISDIR）' });
   assert.equal((await comments.thread(id, one.id)).agent, undefined);
   assert.equal((await comments.deliveries(id)).threads[one.id].result, 'told');
   await rmdir(path);

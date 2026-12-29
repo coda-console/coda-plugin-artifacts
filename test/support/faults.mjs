@@ -71,13 +71,30 @@ export const failRename = (target, skip = 0) => {
 /** 硬链接到 `hits(目标)` 说中的地方失败。 */
 export const failLink = (hits, code) => patch('link', (_from, to) => hits(to), code);
 
+/** 写盘有哪几种，给 `state.at.only` 挑。 */
+export const WRITES = ['appendFile', 'copyFile', 'open', 'rename', 'rm', 'writeFile'];
+
+/** 真落盘在随机测试里只是慢，试不出掉电：装作落了。失败和停掉（journal）照样拦得到，所以要装在它外面。 */
+export function lightSync() {
+  const { open } = fs;
+  fs.open = async (path, flags, ...rest) => {
+    const handle = await open(path, flags, ...rest);
+    return flags === 'r+' ? { sync: async () => {}, close: () => handle.close() } : handle;
+  };
+  syncBuiltinESMExports();
+  return () => {
+    fs.open = open;
+    syncBuiltinESMExports();
+  };
+}
+
 /**
  * 从头到尾看着一个进程写盘（随机测试用）。记下往 `log` 追加成了什么（accepted）、没成什么（rejected）、把临时文件改名到
  * `target` 做成了几次（renamed）。可以让某类行追加失败（state.fail = { type }，规则同 failAppend），或把往后第几次追加按任意字节
  * 截断（state.tear = { skip, cut: (字节) => 写进几个字节 }）：之后这个进程什么都写不进，等于停在那里，直到调用方把 dead 清掉。
  * 这一刀从开始到 dead 置上隔着几次读写：不是等着那次写做完的，看 dead、清 dead 之前都要先等 state.tearing。state.tearMs 把这段拉长。
  * 叠在它上面的 failAppend、failRename 要先撤。
- * `state.at = { skip, run }`：再写 `skip` 次盘之后、下一次写之前先等 `run(哪一种, 参数)` 做完（在任何一步夹别的事：停掉进程、外面换文件）。
+ * `state.at = { skip, run, only }`：再写 `skip` 次盘（给了 `only` 就只数这一种）之后、下一次写之前先等 `run(哪一种, 参数)` 做完（在任何一步夹别的事：停掉进程、外面换文件）。
  */
 export function journal(log, target) {
   const state = { at: null, fail: null, tear: null, dead: false, torn: null, tearing: null, tearMs: 0, accepted: [], rejected: [], renamed: 0 };
@@ -124,7 +141,7 @@ export function journal(log, target) {
     const inner = fs[name];
     fs[name] = async (...args) => {
       const writes = name !== 'open' || args[1] === 'r+';
-      if (writes && state.at && state.at.skip-- === 0) {
+      if (writes && state.at && (state.at.only ?? name) === name && state.at.skip-- === 0) {
         const { run } = state.at;
         state.at = null;
         await run(name, args);

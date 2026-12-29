@@ -25,7 +25,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { threadForAgent } from './asks.mjs';
-import { BufferError } from './errors.mjs';
+import { BufferError, reasonOf } from './errors.mjs';
 import { locateFile, nameOf, reaches, readMeta, registeredFile, rootsOf, workspaceOf } from './files.mjs';
 import { focusFor, MAX_SPOTS, sayOf } from './focus.mjs';
 import { allFormats, formatOf } from './formats/index.mjs';
@@ -373,6 +373,11 @@ export async function registerTools(host, { buffer, comments, proposals = propos
         throw new BufferError(error.code, [error.message, ...more].join('。'));
       }
       const meta = await fileOf({ file: join(checkout, path) }, session, checkout);
+      if (format.panelProblem) {
+        const { documents } = await buffer.snapshot(meta.id, { checkDisk: true });
+        const wrong = format.panelProblem(panel, new Map(documents.map(({ path: at, data }) => [at, data])));
+        if (wrong) throw new BufferError('not_found', wrong);
+      }
       const text = say ?? panel.title;
       const readVersion = await runtime.wholeVersionOf(meta.id, session);
       const add = (where) => proposals.add(meta.id, { ...where, session, panel, readVersion, hold: true });
@@ -556,7 +561,8 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       return await run(session);
     } catch (error) {
       if (error instanceof BufferError) throw host.toolError(error.code, error.message);
-      throw error;
+      const reason = reasonOf(error, '工具没办成');
+      throw reason === error.message ? error : host.toolError('internal', reason); // 系统的报错带着英文和本机路径
     }
   };
   const handle = (protocol, operations) => Object.entries(operations).map(([name, run]) => host.tools.handle(protocol, name, (input, call) => guarded(call, (session) => run(input, session, call.turn, call.signal))));

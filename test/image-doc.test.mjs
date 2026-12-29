@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { render } from '../plugin/lib/image/core.mjs';
-import { aim, apply, between, boxOf, inverse, known, layersOf, LIMITS, matrixOf, outOf, problemOf, problemOfAll, sawOf, scene } from '../plugin/lib/image/doc.mjs';
+import { aim, apply, between, boxOf, inverse, known, layersOf, LIMITS, matrixOf, outOf, placesOver, problemOf, problemOfAll, sawOf, scene } from '../plugin/lib/image/doc.mjs';
 import { heldBy, itemsOf, putItem, sayOf } from '../plugin/lib/image/items.mjs';
 import { another, reddens, world } from './support/image-world.mjs';
 import { random } from './support/random.mjs';
@@ -122,6 +122,52 @@ test('先后：随便往哪儿插，总落在中间，写法总收得下', () =>
   for (let i = 0; i < 1000; i++) top = between(top, null);
   assert.ok(top.length < 400);
 });
+
+test('放到哪一层的紧上面：多半只动它自己；上面几层和那一层先后一样的，依次往上让开', () => {
+  const text = examples()['layers/title'], photo = examples()['layers/photo'];
+  const stack = (ords, base = '1') => new Map([['layers/photo', { ...photo, place: place(base) }], ...Object.entries(ords).map(([id, ord]) => [`layers/${id}`, { ...text, place: place(ord) }])]);
+  const after = (documents, id, onto) => {
+    const moved = placesOver(documents, id, onto), next = new Map(documents);
+    for (const [path, where] of moved) next.set(path, { ...(documents.get(path) ?? text), place: where });
+    return [layersOf(next).map((layer) => layer.id).join(' '), [...moved.keys()].map((path) => path.slice(7)).join(' ')];
+  };
+  // 甲、乙一样，丙原来就在它俩中间放不进去。
+  assert.deepEqual(after(stack({ a: '5', b: '5', c: '7' }), 'c', 'a'), ['photo a c b', 'c b']);
+  assert.deepEqual(after(stack({ a: '5', b: '5', c: '5', d: '5', e: '6' }), 'e', 'b'), ['photo a b e c d', 'e c d']);
+  assert.deepEqual(after(stack({ a: '5', b: '5', c: '7' }), 'c', 'b'), ['photo a b c', 'c']);
+  assert.deepEqual(after(stack({ a: '5', b: '5', c: '7' }), '新的', 'a'), ['photo a 新的 b c', '新的 b']);
+  assert.deepEqual(after(stack({ a: '5', b: '5' }), 'a', 'b'), ['photo b a', 'a']);
+  assert.deepEqual(after(stack({ a: '5', b: '5' }), '新的'), ['photo a b 新的', '新的']);
+  // 原图永远在最下面，它自己的先后写成多少都不算数。
+  assert.deepEqual(after(stack({ a: '05', b: '2', c: '7' }, '9'), 'c', 'photo'), ['photo c a b', 'c']);
+  assert.deepEqual(after(stack({ a: '1', b: '2' }), 'b', 'photo'), ['photo b a', 'b']);
+  assert.deepEqual([placesOver(stack({ a: '5' }), 'a', '没有'), placesOver(stack({ a: '5' }), 'a', 'a')], [null, null]);
+});
+
+/** 随便一叠：先后常常一样。每次放完，和「从名单里拿出来、插到那一层后面」比。 */
+function stacks(placesOver) {
+  const seen = { tied: 0, moved: 0 };
+  for (let seed = 1; seed <= 400; seed++) {
+    const r = random(seed), text = examples()['layers/title'], documents = new Map([['layers/photo', { ...examples()['layers/photo'], place: place(r.pick(['1', '1', '4', '05'])) }]]);
+    const ids = 'abcdefg'.split('');
+    for (const id of ids.slice(0, r.int(7))) documents.set(`layers/${id}`, { ...text, place: place(r.pick(['1', '3', '3', '35', '4', '05', '001'])) });
+    for (let i = 0; i < 12; i++) {
+      const id = r.pick(ids), before = layersOf(documents).map((layer) => layer.id), left = before.filter((one) => one !== id), onto = r.int(5) ? r.pick(left) : undefined;
+      const tied = onto !== undefined && onto !== 'photo' && left.filter((one) => documents.get(`layers/${one}`).place.ord === documents.get(`layers/${onto}`).place.ord).at(-1) !== onto;
+      const moved = placesOver(documents, id, onto), want = left.toSpliced(onto === undefined ? left.length : left.indexOf(onto) + 1, 0, id);
+      for (const [path, where] of moved) documents.set(path, { ...(documents.get(path) ?? text), place: where });
+      assert.deepEqual(layersOf(documents).map((layer) => layer.id), want, `种子 ${seed}：把 ${id} 放到 ${onto} 上面`);
+      assert.equal([...moved.keys()][0], `layers/${id}`);
+      if (!tied) assert.equal(moved.size, 1, `种子 ${seed}：用不着让开的也动了`);
+      for (const { ord } of moved.values()) assert.match(ord, /^\d{0,399}[1-9]$/);
+      seen.tied += tied;
+      seen.moved += moved.size > 1;
+      if (!r.int(3)) documents.set(`layers/${r.pick(ids)}`, { ...text, place: place(r.pick(['3', '35', '4'])) }); // 助手写的，不管和谁一样
+    }
+  }
+  assert.ok(seen.tied > 150 && seen.moved === seen.tied, JSON.stringify(seen));
+}
+test('随便一叠、先后常常一样：放完总在那一层的紧上面，别的相互的先后不变', () => stacks(placesOver));
 
 test('从下到上：原图永远第一，先后一样的按编号', () => {
   const documents = docs().set('layers/under', { ...examples()['layers/logo'], place: place('05') }).set('layers/logo-2', examples()['layers/logo']);

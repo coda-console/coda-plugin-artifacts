@@ -142,7 +142,7 @@ export interface DeskHost {
 
 /** 一项一项叫什么：和「这一层」、选中条上的字一样。 */
 const CALLED: Record<string, string> = {
-  at: '位置', size: '大小', place: '先后', name: '名字', opacity: '透明度', glow: '光晕', area: '圈的地方', hidden: '显示和隐藏',
+  at: '位置', size: '大小', place: '先后', name: '名字', opacity: '不透明度', glow: '光晕', area: '圈的地方', hidden: '显示和隐藏',
   'text.t': '字', 'text.size': '大小', 'text.weight': '粗细', 'text.color': '颜色', 'text.align': '对齐', 'text.line': '行距', adjust: '调色',
 };
 const AGAIN = '后来又改过';

@@ -106,6 +106,7 @@ export async function deskRound(seed, deskFor, steps = 220) {
       if (it.do !== 'tiles') claim(!asks.some((ask) => live(ask) && ask.fate?.how === 'over' && wants(ask, units)), `干净的进程里都超了，还重做：${units}`);
       for (const unit of units) claim(!(known.has(unit) && store.has(known.get(unit))), `做过的又做：${unit}`);
       const mine = waiting.filter((ask) => wants(ask, units));
+      claim(mine.length === 0 || !mine.every((ask) => ask.stale), `同一格里早有更新的一份交回去了，旧的还做：${units}`);
       // 刚才派过、没收到的那件是重派，已经轮到了
       if (missed[this.kind] === 0 && !redo[this.kind] && mine.length > 0 && mine.every((ask) => ask.last)) claim(!waiting.some((ask) => !ask.last && ask.n < freed[this.kind] && !wants(ask, units)), '卡片的抢在别的前面');
       redo[this.kind] = false;
@@ -263,6 +264,9 @@ export async function deskRound(seed, deskFor, steps = 220) {
     ask.outcome = { got, error };
     if (got) {
       assert.deepEqual(got.map(({ w }) => w), ask.units.map(widthOf), '答的不是问的');
+      // 这一格更早的几份还排着的，不该再做：手上正做着别的，就一定还没轮到它们。
+      const hand = procs.find((proc) => proc.kind === ask.kind && proc.job && !proc.exited)?.job;
+      if (ask.slot && hand) for (const old of asks) if (old.n < ask.n && old.slot === ask.slot && old.kind === ask.kind && !old.begun && live(old) && old.units.join() !== ask.units.join() && !wants(old, hand.units)) old.stale = true;
       if (ask.what !== 'out') {
         got.forEach(({ key }, i) => {
           known.set(ask.units[i], key);

@@ -65,7 +65,7 @@ test('颜色换算：认得的几个数，来回一样，写坏的说清楚', ()
   assert.throws(() => kit.hsl('red'), /颜色要写成 #rrggbb，现在是 "red"/);
 });
 
-test('换字色、透明度、藏起来：停在现在的样子上就不算改', () => {
+test('换字色、不透明度、藏起来：停在现在的样子上就不算改', () => {
   const next = applied(kit.merge(kit.recolor(['title', 'sub'], (color) => kit.shift(color, { l: -0.1 }), { glow: true }), kit.fade(['title', 'logo'], 0.456), kit.show('logo', false)));
   assert.equal(next.get('layers/title').text.color, '#264d73');
   assert.deepEqual([next.get('layers/title').opacity, next.get('layers/logo').hidden], [0.46, true]);

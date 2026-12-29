@@ -5,7 +5,7 @@
 //   { w, h, layers: [层…从下到上] }，另配一个 get(编号) → 像素。三种层：
 //   { id, kind: 'fill', color: [r, g, b] }                              铺满一色，不透明
 //   { id, kind: 'pixel', at: [x, y], w, h, px, opacity, blend, shadow } 一块像素；get(px) 是 RGBA，透明没有预乘
-//   { id, kind: 'adjust', adjust, opacity, mask }                       调它下面所有的层；mask 可以没有
+//   { id, kind: 'adjust', adjust, opacity, blend, mask }                调它下面所有的层，调好的照 blend 和底下合；mask 可以没有
 //   shadow：{ color: [r, g, b], blur, opacity, dx, dy }；mask：{ at: [x, y], w, h, px }，get(px) 一个字节一点，框外算 0。
 // 坐标都是整数，已经是缩过的画布上的。
 
@@ -55,6 +55,12 @@ const colors = {
 };
 
 export const BLENDS = Object.freeze(['normal', ...Object.keys(channels), ...Object.keys(colors)]);
+/** 一种混合：{ plain, one（一个通道一个通道地算）, all（三个一起算） }，三样里只有一样。 */
+function mixOf(blend) {
+  const one = channels[blend], all = colors[blend], plain = blend === 'normal';
+  if (!plain && !one && !all) throw new Error(`不认识的混合：${blend}`);
+  return { one, all, plain };
+}
 
 // ---- 调色：都落成查表或几步加减乘除 ----
 const table = (f) => Uint8ClampedArray.from({ length: 256 }, (_, i) => f(i));
@@ -259,8 +265,7 @@ function overlap({ x, y, w, h, step }, at, lw, lh) {
 }
 
 function layPixels(acc, view, { at, w: lw, h: lh, opacity, blend = 'normal' }, px) {
-  const one = channels[blend], all = colors[blend], plain = blend === 'normal';
-  if (!plain && !one && !all) throw new Error(`不认识的混合：${blend}`);
+  const { one, all, plain } = mixOf(blend);
   if (opacity === 0) return;
   const { x, y, w, step } = view, [k0, k1, j0, j1] = overlap(view, at, lw, lh);
   for (let j = j0; j < j1; j++) {
@@ -310,7 +315,9 @@ function layHalo(acc, view, { x: hx, y: hy, w: hw, h: hh, alpha }, color, streng
   }
 }
 
-function layAdjust(acc, view, { adjust, opacity, mask }, shape, full) {
+/** 调好的当成盖在上面的一层，照那种混合和底下合，再按浓淡混进去；透明度不动。 */
+function layAdjust(acc, view, { adjust, opacity, blend = 'normal', mask }, shape, full) {
+  const { one, all, plain } = mixOf(blend);
   if (opacity === 0) return;
   const { x, y, w, step } = view, at = mask ? mask.at : [0, 0], lw = mask ? mask.w : full.w, [k0, k1, j0, j1] = overlap(view, at, lw, mask ? mask.h : full.h);
   if (k0 >= k1 || j0 >= j1) return;
@@ -323,9 +330,17 @@ function layAdjust(acc, view, { adjust, opacity, mask }, shape, full) {
       if (a === 0) continue;
       const r = acc[p], g = acc[p + 1], b = acc[p + 2];
       tune((r * 255 + 0.5) | 0, (g * 255 + 0.5) | 0, (b * 255 + 0.5) | 0, out);
-      acc[p] = r + (out[0] / 255 - r) * a;
-      acc[p + 1] = g + (out[1] / 255 - g) * a;
-      acc[p + 2] = b + (out[2] / 255 - b) * a;
+      if (plain) {
+        acc[p] = r + (out[0] / 255 - r) * a;
+        acc[p + 1] = g + (out[1] / 255 - g) * a;
+        acc[p + 2] = b + (out[2] / 255 - b) * a;
+        continue;
+      }
+      const r1 = out[0] / 255, g1 = out[1] / 255, b1 = out[2] / 255;
+      const c = one ? [one(r, r1), one(g, g1), one(b, b1)] : all([r, g, b], [r1, g1, b1]);
+      acc[p] = r * (1 - a) + a * c[0];
+      acc[p + 1] = g * (1 - a) + a * c[1];
+      acc[p + 2] = b * (1 - a) + a * c[2];
     }
   }
 }

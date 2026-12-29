@@ -51,7 +51,7 @@
 import { createReadStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { documentHash } from './buffer.mjs';
-import { BufferError, ERRORS } from './errors.mjs';
+import { BufferError, ERRORS, reasonOf } from './errors.mjs';
 import { nameOf, readMeta } from './files.mjs';
 import { focusFor } from './focus.mjs';
 import { boardFormat } from './formats/board.mjs';
@@ -72,7 +72,7 @@ export const json = (value, status = 200) => new Response(JSON.stringify(value),
 
 export function failure(error) {
   // unexpected：不是我们拼的句子，页面不把它写进诊断报告（屏幕上照旧显示）。
-  if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: String(error?.message ?? error), unexpected: true } }, 500);
+  if (!(error instanceof BufferError)) return json({ error: { code: 'internal', message: reasonOf(error, '没办成'), unexpected: true } }, 500);
   const { code, message, paths, current, tooLarge, noEcho, undelivered, unrecorded } = error;
   // HTTP 状态取错误码表（errors.mjs 的 ERRORS）；表里没有、或不经服务回答的码（http 为 null）答 500。
   return json({ error: { code, message, ...(paths ? { paths } : {}), ...(code === 'stale' ? { current } : {}), ...(tooLarge ? { tooLarge } : {}), ...(noEcho ? { noEcho } : {}), ...(undelivered ? { undelivered } : {}), ...(unrecorded ? { unrecorded } : {}) } }, ERRORS[code]?.http ?? 500);

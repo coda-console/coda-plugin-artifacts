@@ -1,6 +1,6 @@
 // 页面上点了指向文件的链接，模块那一问（boards 服务的 /link）：在不在、在不在工作目录里、能不能开。
 import assert from 'node:assert/strict';
-import { mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { boardsHandler } from '../plugin/lib/boards.mjs';
@@ -48,6 +48,18 @@ test('没有、是文件夹、写法不对：打不开，说清原因', async (t
     assert.match(answer.message, words, path);
   }
   assert.equal((await ask('docs/plan.md', 'gone')).code, 'no_workspace');
+});
+
+test('一时进不去那个文件夹：说一时读不出，不说成没有；进得去了照旧，真没了才说没有', async (t) => {
+  const { workspace, ask } = await start(t);
+  const dir = join(workspace, 'docs/sub');
+  await chmod(dir, 0);
+  const { status, code, message } = await ask('docs/sub/deep.md').finally(() => chmod(dir, 0o700));
+  assert.deepEqual([status, code], [503, 'unavailable']);
+  assert.match(message, /^docs\/sub\/deep\.md 一时读不出，过一会儿再试：/);
+  assert.equal((await ask('docs/sub/deep.md')).format, 'markdown');
+  await rm(join(dir, 'deep.md'));
+  assert.equal((await ask('docs/sub/deep.md')).code, 'not_found');
 });
 
 test('符号链接指到外面、上级目录被换成链接：不认', async (t) => {

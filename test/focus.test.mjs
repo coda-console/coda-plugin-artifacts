@@ -718,6 +718,22 @@ test('指着开着、没在眼前的：存着，名单里有它的画面亮点�
   assert.deepEqual(real.focus.opened('s2'), []);
 });
 
+test('在眼前亮满时限收掉：一直没画出来、没看过的，名单里有它的别的页也来取一次把点灭了；看过的点早灭了，不用说', () => {
+  for (const seen of [false, true]) {
+    const real = clocked();
+    const a = paged(real, 'a', 's1', ['f', 'g'], 'f');
+    const b = paged(real, 'b', 's1', ['g'], 'g');
+    real.focus.point('g', { session: 's1', say: null, spots: lone('x') });
+    if (seen) b.fetch();
+    assert.deepEqual(a.dots(), seen ? [] : ['g']);
+    real.told.length = 0;
+    real.step(29_999);
+    assert.deepEqual([real.told, real.focus.current('g').point === null], [[], false]);
+    real.step(1);
+    assert.deepEqual([real.told.map(([id]) => id), real.focus.current('g').point, a.dots()], [seen ? ['g'] : ['g', 'f'], null, []]);
+  }
+});
+
 for (const order of ['先指后换走', '先换走后指']) {
   for (const [visible, got] of [[true, true], [true, false], [false, true]]) {
     test(`${order}，那一刻页面${visible ? '露着' : '没露着'}，那一处${got ? '取到了' : '还没取到'}：没看到过的才亮点`, () => {

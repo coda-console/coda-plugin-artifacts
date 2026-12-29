@@ -276,16 +276,15 @@ function ourRuntime(trace, viewBase) {
 
 /**
  * 「算图能不能用」：问模块（服务 imaging），模块起一个进程画一小块图。只给人打开的诊断面板问；runChecks 不带它，启动慢、出错时自动存的报告不起进程。
- * 现在还没有功能用到算图，不能用只记一笔，不算不通过。
+ * 不能用算不通过：图片打不开、也改不了。没问到模块不知道能不能用，只记一笔。
  */
 export async function imagingCheck() {
   const line = (status, detail) => check('imaging', '算图能不能用', status, detail);
-  const aside = (detail) => line('info', `${detail}。现在还没有功能用到它，别的照常`);
   try {
     const { ok, detail } = await call('imaging/check', undefined, { limit: 15_000 });
-    return ok ? line('pass', detail) : aside(detail);
+    return ok ? line('pass', detail) : line('fail', `${detail}。图片打不开、也改不了，别的照常`);
   } catch (error) {
-    return aside(`没问到模块：${forReport(error)}`);
+    return line('info', `没问到模块：${forReport(error)}`);
   }
 }
 

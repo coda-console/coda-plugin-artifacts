@@ -216,13 +216,17 @@ export function placeCard(target: Rect, size: Size, screen: Rect, area: Rect, ga
   return placeNear({ ...target, x: clamp(target.x, area.x - target.w, area.x + area.w), y: clamp(target.y, area.y - target.h, area.y + area.h) }, size, area, true, gap);
 }
 
+/** 选中的那样东西的把手露在外面多宽，贴着它的那一条连这一圈也不压。 */
+const GRIP = 11;
+
 /** 贴着的那一条在那样东西的哪一边。 */
 export type Lie = 'up' | 'down';
 
 /**
  * 同 `placeNear`，另外不盖住 `keep`（那样东西自己的批注标记，手指的热区算在内）。依次找：上下两边（正摆着的那边
  * 没被挡就不换，免得来回跳）、两边横着让开、越过标记再远一点；都不行就取盖住标记中心最少、其次盖住面积最小的。
- * 回答里的 `lie` 下次作 `had` 交回来。`keep` 空时和 `placeNear` 摆在一处。
+ * 那样东西自己（连把手）排在标记前面：有一处不压它，就只在不压它的地方里挑；它铺满了能放的范围才不管这一条。
+ * 回答里的 `lie` 下次作 `had` 交回来。`keep` 空、上下又放得下时和 `placeNear` 摆在一处。
  */
 export function placeClear(target: Rect, size: Size, area: Rect, below: boolean, gap: number, marks: readonly Rect[], had?: Lie): { x: number; y: number; lie: Lie } | null {
   // 条摆上去时坐标取整：标记先向外取整，贴着它摆才不会叠进去半个像素。
@@ -231,8 +235,12 @@ export function placeClear(target: Rect, size: Size, area: Rect, below: boolean,
   if (!base) return null;
   const lie = (y: number): Lie => (y < target.y ? 'up' : 'down');
   const done = (x: number, y: number): { x: number; y: number; lie: Lie } => ({ x, y, lie: lie(y) });
+  // 比 `gap` 窄一点：正常那两排贴着它摆，不算压。
+  const grip = Math.min(GRIP, gap - 1);
+  const own = { x: target.x - grip, y: target.y - grip, w: target.w + 2 * grip, h: target.h + 2 * grip };
+  const onOwn = (x: number, y: number): boolean => overlap({ x, y, w: size.width, h: size.height }, own) > 0;
   // 能放的范围比它还矮：没有别处可去。
-  if (keep.length === 0 || area.h < size.height) return done(base.x, base.y);
+  if (area.h < size.height || (keep.length === 0 && !onOwn(base.x, base.y))) return done(base.x, base.y);
   const right = Math.max(area.x, area.x + area.w - size.width);
   const bottom = area.y + area.h - size.height;
   const fits = (y: number): boolean => y >= area.y && y <= bottom;
@@ -240,17 +248,23 @@ export function placeClear(target: Rect, size: Size, area: Rect, below: boolean,
   const sides = [target.y - gap - size.height, target.y + target.h + gap].filter(fits);
   const rows = [base.y, ...sides.filter((y) => y !== base.y)].sort((a, b) => Number(lie(b) === had) - Number(lie(a) === had));
   const nearest = (values: number[], to: number): number[] => values.sort((a, b) => Math.abs(a - to) - Math.abs(b - to));
-  const beside = (y: number): number | undefined => nearest([base.x, ...keep.flatMap((r) => [r.x - size.width, r.x + r.w])].filter((x) => x >= area.x && x <= right && covered(x, y) === 0), base.x)[0];
-  const past = nearest(keep.flatMap((r) => [r.y - size.height, r.y + r.h]).filter(fits), base.y);
-  for (const y of rows) if (covered(base.x, y) === 0) return done(base.x, y);
+  const ends = [own, ...keep].flatMap((r) => [r.x - size.width, r.x + r.w]);
+  // 最后两排紧贴着它自己：别处都放不下时还有这一点地方。
+  const past = [...nearest(keep.flatMap((r) => [r.y - size.height, r.y + r.h]).filter(fits), base.y), ...[own.y - size.height, own.y + own.h].filter(fits)];
+  const all = [{ x: base.x, y: base.y }, ...[...rows, ...past].flatMap((y) => [base.x, area.x, right, ...ends, ...keep.flatMap((r) => [r.x + r.w / 2 - size.width - 1, r.x + r.w / 2 + 1])].filter((x) => x >= area.x && x <= right).map((x) => ({ x, y })))];
+  const off = all.filter(({ x, y }) => !onOwn(x, y));
+  if (off.length + keep.length === 0) return done(base.x, base.y);
+  const spots = off.length > 0 ? off : all;
+  const free = (x: number, y: number): boolean => covered(x, y) === 0 && (off.length === 0 || !onOwn(x, y));
+  const beside = (y: number): number | undefined => nearest([base.x, ...ends].filter((x) => x >= area.x && x <= right && free(x, y)), base.x)[0];
+  for (const y of rows) if (free(base.x, y)) return done(base.x, y);
   for (const y of [...rows, ...past]) {
     const x = beside(y);
     if (x !== undefined) return done(x, y);
   }
   // 哪儿都要盖住一点：先让标记的中心露着（那里点得到），再挑盖得少的。
   const hidden = (x: number, y: number): number => keep.filter((r) => { const cx = r.x + r.w / 2; const cy = r.y + r.h / 2; return cx >= x && cx <= x + size.width && cy >= y && cy <= y + size.height; }).length;
-  const spots = [...rows, ...past].flatMap((y) => [base.x, area.x, right, ...keep.flatMap((r) => [r.x + r.w / 2 - size.width - 1, r.x + r.w / 2 + 1])].filter((x) => x >= area.x && x <= right).map((x) => ({ x, y })));
-  let best = { x: base.x, y: base.y };
+  let best = spots[0]!;
   for (const spot of spots) {
     const [a, b] = [hidden(spot.x, spot.y), hidden(best.x, best.y)];
     if (a < b || (a === b && covered(spot.x, spot.y) < covered(best.x, best.y))) best = spot;

@@ -149,9 +149,11 @@ export function createFocus({ buffer, now = Date.now, timers = globalThis, limit
     if (file.point && file.litSince !== null) file.point.lit += at - file.litSince;
     file.litSince = file.point && views.some(shows) ? at : null;
     if (file.point && (file.point.lit >= limits.lit || (file.emptyAt !== null && at - file.emptyAt >= limits.grace))) {
-      file.point = null; // 没看过就到时限的，名单里有它的画面一个都不剩了：没有谁要告诉
+      const { seen } = file.point;
+      file.point = null;
       file.litSince = null;
       tell(id);
+      if (!seen) ripple(id); // 没人连着才收的，名单里有它的画面一个都不剩了，没有谁要告诉；露着却一直没画出来的，别的页还亮着点
     }
     // 认不出那一轮的框，最后一次写入以后还留多久：名单里有这个会话的，它要说早该说了。
     const patience = (session) => (turns.has(session) ? limits.unconfirmed : limits.untracked);

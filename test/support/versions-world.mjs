@@ -41,9 +41,9 @@ export function fakeChrome() {
   return chrome;
 }
 
-/** `scope`：列表只列本会话（'session'）、全部（'all'），或宿主没有这个开关（null）。 */
-export function versionsWorld(createVersionViewer, { scope = 'all' } = {}) {
-  const log = [{ n: 1, by: 'system', files: {}, joins: false }]; // 每一批之后的整份内容
+/** `scope`：列表只列本会话（'session'）、全部（'all'），或宿主没有这个开关（null）。`first`：第一版是谁的；`origin`：编辑器管第一版叫什么。 */
+export function versionsWorld(createVersionViewer, { scope = 'all', first = 'system', origin } = {}) {
+  const log = [{ n: 1, by: first, files: {}, joins: false }]; // 每一批之后的整份内容
   const lost = new Set();
   const requests = [];
   const listeners = new Set();
@@ -123,6 +123,7 @@ export function versionsWorld(createVersionViewer, { scope = 'all' } = {}) {
   };
 
   const viewer = createVersionViewer({
+    ...(origin === undefined ? {} : { origin }),
     load: (capability, n) => capability.read(n, ''),
     show(content, n) { shown = { ...shown, on: content === null ? 'none' : n }; },
     hide() {
