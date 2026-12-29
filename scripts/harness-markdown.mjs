@@ -29,7 +29,7 @@ import { startSteps } from './start-steps.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
-import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, relay, spent, spawnHere } from './harness-host.mjs';
 
 const { unwritten } = await editorSource()('markdown-editor/src/opening');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -76,6 +76,7 @@ const coda = {
   handle: (kind, operation, handler) => register(operations, `${kind} ${operation}`, handler),
   stream: async () => ({ dispose: () => {} }),
   replace: async () => {},
+  spawn: spawnHere,
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
   tell: async () => ({ told: true }),
   watch: turns.watch,

@@ -785,6 +785,69 @@ const STEPS = [
     },
   },
   {
+    id: 'over', title: '放到一层的紧上面：先后一样的、写到顶的，页面先画的次序就是文件里的，回来以后不跳',
+    async run() {
+      const NINES = '9'.repeat(400);
+      const orders = async (all) => Object.fromEntries(Object.entries(all).filter(([one, data]) => one !== 'photo' && data?.place).map(([one, { place }]) => [one, place.ord]));
+      /** 动一下手：模块的回答和事件都扣着，看页面先画成什么；放开以后还得是它。回答动手以后各层的先后。 */
+      const same = async (id, act) => {
+        const before = JSON.stringify(await orders(await stored(id)));
+        await run('(window.__orders = [], window.__rows?.disconnect(), window.__rows = new MutationObserver(() => { const now = [...document.querySelectorAll(".im-row")].map((row) => row.dataset.layerId).join(); if (now && now !== window.__orders.at(-1)) window.__orders.push(now); }), window.__rows.observe(document.body, { childList: true, subtree: true }), null)');
+        const frees = [hold('/act'), hold('/events')];
+        await act();
+        const wrote = await until('模块写了', async () => { const now = await orders(await stored(id)); return JSON.stringify(now) !== before && now; });
+        const drawn = await until('页面先画了', async () => { const now = await orders(await docs()); return JSON.stringify(now) !== before && now; });
+        assert.deepEqual(drawn, wrote, '页面先画的和文件里的');
+        const rows = async () => (await each('.im-row', '(row) => row.dataset.layerId')).join();
+        const first = [...Object.keys(wrote).sort((a, b) => (wrote[a] < wrote[b] ? 1 : wrote[a] > wrote[b] ? -1 : a < b ? 1 : -1)), 'photo'].join();
+        const open = await has('.im-row'); // 手机上图层那一层在画布上点一下就收了
+        if (open) await until('图层栏也先列好了', async () => (await rows()) === first);
+        await run('(window.__orders.length = 0, null)');
+        for (const free of frees) free();
+        await settled();
+        await sleep(400);
+        assert.deepEqual(await orders(await docs()), wrote, '回来以后还是它');
+        if (open) assert.equal(await rows(), first);
+        assert.ok((await run('window.__orders')).every((one) => one === first), '图层栏没有跳过');
+        return wrote;
+      };
+      const spot = async (one) => (await each(`.im-row[data-layer-id="${one}"] .im-grip`, '(node) => { const r = node.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }'))[0];
+      const drag = async (one, over) => {
+        await sleep(300);
+        const [from, to] = [await spot(one), await spot(over)];
+        await stroke(IOS ? line(from, [to[0], to[1] - 12]) : [from, [to[0], to[1] - 12]]);
+      };
+      const { name, id } = await layered();
+      const put = (ords) => plugin.buffer.write(id, Object.entries(ords).map(([one, ord]) => ({ op: 'update', path: `layers/${one}`, patch: { place: { ord } } })), { actor: 'agent', session: SESSION });
+      const listed = (order) => until('列成这样', async () => (await each('.im-row', '(row) => row.dataset.layerId')).join() === order);
+      await put({ face: '5', title: '5', warm: '5', logo: '8' });
+      await visit(name);
+      if (!(await has('.im-layers'))) await bar('layers');
+      await listed('logo,warm,title,face,photo');
+      // 夹在两层一样的中间：上面的跟着让开。
+      const tied = await same(id, () => drag('logo', 'face'));
+      await listed('warm,title,logo,face,photo');
+      assert.ok(tied.face < tied.logo && tied.logo < tied.title && tied.title < tied.warm, JSON.stringify(tied));
+      // 最上面的写到顶了：再加一层，整摞重新编号。
+      await put({ face: '3', logo: '4', title: '5', warm: NINES });
+      await listed('warm,title,logo,face,photo');
+      if (IOS) await click('.im-layers button', '关').catch(() => {});
+      const full = await same(id, async () => {
+        await bar('add-text');
+        await until('拿着字', () => run(`${DESK}.hand.get().tool === 'text'`));
+        await tapPaper(u(0.2, 0.4));
+        await until('输入框开了', () => run("document.activeElement?.classList.contains('im-edit') ?? false"));
+        await type('最上面');
+        await tapPaper(u(0.9, 0.2));
+      });
+      assert.equal(Object.keys(full).length, 5);
+      assert.ok(Object.values(full).every((ord) => ord.length < 5), JSON.stringify(full).slice(0, 300));
+      const [added] = Object.keys(full).filter((one) => !['face', 'logo', 'title', 'warm'].includes(one));
+      assert.deepEqual(Object.keys(full).sort((a, b) => (full[a] < full[b] ? -1 : 1)), ['face', 'logo', 'title', 'warm', added]);
+      await shot('紧上面');
+    },
+  },
+  {
     id: 'pick', title: '点中字：选中条写着是谁、下面是谁；拖着挪，松手记一步；撤销重做；点到下面那一层',
     async run() {
       const { name, id } = await layered();

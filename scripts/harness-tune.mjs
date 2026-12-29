@@ -881,7 +881,7 @@ step('say', '行上开不出批注；旧的行批注在全部批注里当作整�
   assert.deepEqual(done.location, location);
   await escape();
   await openTalk();
-  await sameComposer(ev, `参数 ${IOS ? 'iPhone' : 'Mac'} 空的`);
+  await sameComposer(ev, `参数 ${IOS ? 'iPhone' : WIDTH < 760 ? `Mac ${WIDTH}` : 'Mac'} 空的`);
   await sayWhole('整体再轻一点', '整体再轻一点');
   const made = await until('存下了', async () => (await agent('threads', { file: FILE })).threads.find((one) => JSON.stringify(one).includes('整体再轻一点')));
   assert.deepEqual((await agent('threads', { file: FILE, thread: made.id })).thread.location, {});
