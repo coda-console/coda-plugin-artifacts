@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { boardsHandler } from './lib/boards.mjs';
 import { createBuffer } from './lib/buffer.mjs';
 import { createFaces } from './lib/faces.mjs';
+import { focusFor } from './lib/focus.mjs';
 import { createComments } from './lib/comments.mjs';
 import { saveDiagnostics } from './lib/diagnostics.mjs';
 import { imageFormatOn } from './lib/formats/image.mjs';
@@ -78,7 +79,7 @@ export async function activate(coda, { heartbeatMs, livePort } = {}) {
   tuning = createTuning({ buffer, state: host.stateDir, port: livePort });
   faces = createFaces({ host, state: host.stateDir, buffer });
   await host.serve('files', filesHandler(buffer, comments, host.stateDir, { proposals, tuning, faces }));
-  await host.serve('boards', boardsHandler(host, SAMPLE, host.stateDir, { lost: createLost({ host, state: host.stateDir, buffer }) }));
+  await host.serve('boards', boardsHandler(host, SAMPLE, host.stateDir, { focus: focusFor(buffer, host.stateDir), lost: createLost({ host, state: host.stateDir, buffer }) }));
   await host.serve('paste', pasteHandler(host));
   await host.serve('transport', transportHandler());
   await host.serve('imaging', imagingHandler(host));

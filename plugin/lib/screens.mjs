@@ -1,6 +1,6 @@
 // 一个会话在这里开着几个画面，每个画面开着哪几份、眼前是哪一份（「上次打开」）。只管怎么认、怎么记；读写和路由在 boards.mjs（/enter、/keep，旧页面的 /last、/remember、/forget）。
 //
-// 一个画面：{ page, by, n, on, opening, asked, files: [{ id, path, checkout, place?, at, spot? }], current, at }
+// 一个画面：{ page, by, n, on, opening, asked, alone?, files: [{ id, path, checkout, place?, at, spot? }], current, at }
 // - page：画面编号。页面被宿主丢掉、重来以后还是它。by：现在哪一页拿着它（每一页载入时随机取的），n：那一页报到第几次。
 // - on：在哪种设备上（宿主说的 mac、ios）。opening、asked：那一页听的是哪一次打开：宿主给的编号，和它带的文件。两样都是这一页说的，没有为 null。
 // - files：照打开的先后；at 是最后一次到眼前。spot：停在哪、怎么看（编辑器说的，这里不认识）。current：眼前那一份的编号，在首页为 null。
@@ -21,7 +21,7 @@
 // 上面是一页里换着看几份、又没说自己是哪种页的（旧页面，没有隔离框的旧客户端）。另外两种只认第 1 步，和那一格里记着的编号，不找别的，也不抄名单：
 // - alone：一份文件一个标签，这一页只管它带来的那一份。眼前永远是那一份，不带文件的停在首页；报的时候只报自己这一份，画面里别的几份留着。
 //   那一格会空（App 重启、关了再开），所以停在哪靠合起来的名单（先同一种设备的）：回答里带上，页面只取自己那份，不算它的名单。
-// - apart：访客，和点过「在这一页打开」的。访客不能看到主人开过哪几份。
+// - apart：访客。访客不能看到主人开过哪几份。
 //
 // 旧版插件的页面当一个画面（编号 old，不知道在哪种设备上），一份文件里没有 views 的也是它：旧版写的。
 import { randomBytes } from 'node:crypto';
@@ -61,6 +61,18 @@ export function together(views) {
   return [...last.values()].sort((a, b) => b.at - a.at);
 }
 
+/** 这个会话开过哪几份（KEEP_MS 以内，近的在前），和它用没用过单份页：助手指着其中一份、又不在眼前时，眼前的页亮点（focus.mjs）。 */
+export const rosterOf = (views, now) => ({ alone: views.some((view) => view.alone === true), files: together(views).filter((one) => now - one.at < KEEP_MS) });
+
+/**
+ * 在设备 `on` 上看过的几份，和各自最后什么时候看的，近的在前。`at` 尽量用模块自己的钟（画面最后来报的时刻）：
+ * 名单里的那个是页面的钟，手机慢几秒，刚开的会算成早先开的。
+ */
+export function lastSeen(views, on) {
+  const seen = views.filter((view) => view.on === on).map((view) => ({ files: view.files.map((one) => ({ ...one, at: one.id === view.current ? view.at : one.at })) }));
+  return together(seen);
+}
+
 /** 多了的先去掉最久没到眼前的，眼前那一份总留着。 */
 const fewer = (files, current) => {
   const out = new Set(files.filter((one) => one.id !== current).sort((a, b) => a.at - b.at).slice(0, Math.max(0, files.length - LISTED)));
@@ -96,13 +108,14 @@ export function enter(views, who, now) {
     ?? (slot && (own || match(slot)) ? slot : undefined)
     ?? (own ? undefined : (opening ? here.find((one) => one.on !== null && match(one)) : undefined) ?? here[0]);
   if (!found) {
-    const view = { page: newPage(), by, n: 0, on, opening: null, asked: null, files: own ? [] : together(views).slice(0, LISTED), current: null, at: now };
+    const view = { page: newPage(), by, n: 0, on, opening: null, asked: null, ...(alone ? { alone } : {}), files: own ? [] : together(views).slice(0, LISTED), current: null, at: now };
     return { views: put(views, view, now), view, again: false };
   }
   // 带着文件的，它那一格里记着的要正是这个画面；没有打开编号的旧客户端分不出来，也听它带的。
   const again = match(found) && (asked === null ? !alone : opening !== null && who.page === found.page);
   // 人刚点的：记着的那一次打开就此作废。这一份还没到眼前、页面又被收掉的话，再来不会因为编号正好一样，回到更早停着的那份。
-  const view = { ...found, page: found.page === OLD ? newPage() : found.page, by, on, n: found.by === by ? found.n : 0, at: now, ...(again ? {} : { opening: null }) };
+  const { alone: _, ...was } = found;
+  const view = { ...was, page: found.page === OLD ? newPage() : found.page, by, on, n: found.by === by ? found.n : 0, at: now, ...(again ? {} : { opening: null }), ...(alone ? { alone } : {}) };
   return { views: put(views.filter((one) => one !== found), view, now), view, again };
 }
 
@@ -137,8 +150,8 @@ export async function keep(views, who, body, now, metaOf) {
     files.set(one.id, { ...placed({ ...meta, id: one.id }), at: Number.isFinite(one.at) ? Math.min(one.at, now + AHEAD) : now, ...spot });
   }
   const current = files.has(body.current) ? body.current : null;
-  const { by, on, opening, asked } = who;
-  const view = { page: mine?.page ?? newPage(), by, n: body.n, on, opening, asked, files: fewer([...files.values()], current), current, at: now };
+  const { by, on, opening, asked, alone } = who;
+  const view = { page: mine?.page ?? newPage(), by, n: body.n, on, opening, asked, ...(alone ? { alone } : {}), files: fewer([...files.values()], current), current, at: now };
   return { views: put(views, view, now), view };
 }
 

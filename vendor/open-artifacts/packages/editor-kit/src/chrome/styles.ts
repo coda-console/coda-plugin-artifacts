@@ -191,6 +191,11 @@ export const CHROME_CSS = `
 .cc-recent .cc-text { overflow: hidden; text-overflow: ellipsis; }
 .cc-recent .cc-icon { color: var(--cc-dim); }
 .cc-recent small { color: var(--cc-dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+/* 助手在别的几份里指着的：一份一行，话长就折行。 */
+.cc-lead.cc-b { justify-content: flex-start; align-items: flex-start; gap: 8px; height: auto; min-height: var(--cc-h); padding: 6px 10px; line-height: 1.4; text-align: left; white-space: normal; }
+.cc-lead .cc-text { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+.cc-lead .cc-dot { flex: none; width: 6px; height: 6px; margin-top: .5em; }
+.cc-lead + .cc-head { margin-top: 4px; border-top: 1px solid var(--cc-line); }
 /* 开着的几份：一行右边一颗 ×。 */
 .cc-opened { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .cc-opened .cc-recent { flex: 1 1 auto; min-width: 0; }

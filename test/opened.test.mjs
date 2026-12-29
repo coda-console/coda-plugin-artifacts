@@ -134,7 +134,7 @@ test('名单随报告走，报成了再取哪几份该亮点；为它换过来�
   const lit = [];
   let change;
   const focus = connectFocus({
-    id: 'a', view: 'v-1', session: 's1', page: { visibilityState: 'visible', addEventListener() {} }, coda: undefined, brought: true,
+    id: 'a', view: 'v-1', session: 's1', page: { visibilityState: 'visible', addEventListener() {} }, coda: undefined, brought: 'dot',
     opened: { others: () => beside, all: () => ['a', ...beside], lit: (ids) => lit.push(ids), saw: () => lit.push('看过'), onChange: (run) => { change = run; return () => { change = null; }; } },
   });
   t.after(() => { globalThis.fetch = real; });

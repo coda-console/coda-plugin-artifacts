@@ -42,10 +42,10 @@ export const titleOf = (path) => formatFor(path)?.nameOf(path) ?? path.split('/'
  * `id`、`lastId`：知道是哪一份的带上编号（会话换过工作目录的，同一个名字可能是另一份，模块去比）；`fallback`：{ path, id }，打不开时退回的那一份；
  * `switched`：path 是从另一个文件换过来的，打开途中页面上只写正在打开什么；`diagnose()`：打开诊断；
  * `opened`、`screen`：开着的几份（opened.mjs、screen.mjs），列在「全部文件」最上面，单份页没有；
- * `turn`：点了一份去哪开（turn-to.mjs）；`strays`：旧格子里留着的字（strays.mjs），没有就不给；`base`：单份页从一份文件里来列表的，{ path, name } 是那一份：顶上给一行回去，开成了别的也自己回去；
+ * `turn`：点了一份去哪开（turn-to.mjs）；`strays`：旧格子里留着的字（strays.mjs），没有就不给；`viewed`：「上次看过的」（viewed.mjs），iPhone 的首页才有；`base`：单份页从一份文件里来列表的，{ path, name } 是那一份：顶上给一行回去，开成了别的也自己回去；
  * `forget()`：清掉「上次打开」（上次的文件打不开、而且不是暂时的问题时调用）；`step(id, run)`：startup.mjs 的步骤（不给就直接跑）。
  */
-export function chooseFile({ session, open, path, id, signal, last = null, lastId, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, opened, screen, turn = { one: false, to: (target, here) => here(target) }, base = null, strays = null, step = (_, run) => run() }) {
+export function chooseFile({ session, open, path, id, signal, last = null, lastId, switched = false, fallback, fallbackNotice = () => {}, diagnose = () => {}, forget = async () => {}, opened, screen, turn = { one: false, to: (target, here) => here(target) }, base = null, strays = null, viewed = null, step = (_, run) => run() }) {
   const entry = document.getElementById('ca-entry');
   const hint = entry.querySelector('.ca-entry-hint');
   if (!session) {
@@ -127,6 +127,12 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
           onChange: (run) => opened.onChange((of) => of === session && run()),
           watch: (until) => opened.watch(session, until),
         } } : {}),
+        ...(opened && turn.one ? { pointed: {
+          rows: () => opened.pointed(session),
+          onChange: (run) => opened.onChange((of) => of === session && run()),
+          watch: (until) => opened.watch(session, until),
+        } } : {}),
+        ...(viewed ? { viewed } : {}),
         open(path, id, made) {
           const went = turn.to({ session, path, id, made }, () => openFile(path, id), here);
           if (!turn.one) return went;
@@ -227,7 +233,7 @@ export function chooseFile({ session, open, path, id, signal, last = null, lastI
  * 页内 go 不改宿主发来的会话和路径，同样的 context 再来一次不把人拉回原来的文件；人又点了一次的除外：`opening` 是宿主给的编号，每点开一次换一个，
  * 别的原因重发时不变（正等着人答要不要离开的那一次也是，接着等）。画面上正是这一份（开着、正在开）就不动，不然当成新的一次。没有这个编号的旧宿主分不出是不是人点的，只在上次没打开成时再试。
  * start 拿到的 `at(real, absolute)`：开成了哪一份（模块认的名字和它的绝对路径），没开成给 null。
- * `opening`、`asked`：现在听的是宿主的哪一次打开、它带的是哪个文件（没带是空的）；没有重新挂、只是又点了一次的，经 `onAsked(run)` 交来的 run({ opening, asked }) 说。
+ * `opening`、`asked`：现在听的是宿主的哪一次打开、它带的是哪个文件（没带是空的）；没有重新挂、只是又点了一次的，经 `onAsked(run)` 交来的 run({ opening, asked, going }) 说，`going`：这一次说了去哪一处。
  * `instead()`：这一次不开宿主带来的那一份（页面是重来的，开的是上次停着的那一份），要在 at 之前叫。不说的话，会把开成的那一份当成宿主要的，人再点宿主那一份就不动了。
  * 文件从 `args.file` 来：{ name, path, line?, writable }（清单的 fileActions 声明要了 path、write），`line` 是人点的那个链接带的行号；
  * 页面里点链接请宿主开的，要到的那一处（`#` 之后那段）在 `args.at`，这里叫 `place`。
@@ -312,7 +318,7 @@ export function bindContexts(coda, start) {
       if (active.path !== path) Object.assign(active, { path, real: showing });
       // 还没定就又点了：画面上什么都没有，问回来的多半是上次停着的那一份。当成新的一次，重新挂。
       const here = heard !== null && showing !== null && (onScreen() || showing === active.real);
-      if (here && clicked) heard({ opening, asked: path });
+      if (here && clicked) heard({ opening, asked: path, going: Boolean(line || place) });
       if (here && clicked && (line || place)) {
         if (jump) jump({ line, place });
         else due = { line, place };

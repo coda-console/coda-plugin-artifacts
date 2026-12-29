@@ -127,6 +127,7 @@ const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : 
  * 在 `container` 里画这一页。调用方给：
  * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
  * - lost()、putBack({ id, rename })：问 /lost、/back，没有就不给；
+ * - pointed：助手指着的别的几份 { rows(), onChange(run), watch(signal) }，搜索框下一份一行；viewed：「上次看过的」{ watch(draw, signal) }，再下面一行。搜着的时候两样都收起来；
  * - opened：开着的几份 { rows(), taken()（下面不再列的路径）, off(id), onChange(run), watch(signal) }，列在搜索框下的头一段；不给就没有；
  * - strays：旧格子里还留着别的文件的字（strays.mjs）{ watch(draw, signal), drop(id), open(path, id)（就在这一页里开） }，一份一行列在搜索框下；
  * - back：{ name, run() }，从一份文件里来的，最上面给一行回去；
@@ -135,7 +136,7 @@ const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : 
  * - `signal`：中止就不再画；`phone`、`now` 不给就自己看。
  * 回答 { refresh(), say(text, action?), complain(text), close() }：say 在搜索框下面写现在怎样，action 是 { label, run }；complain 写刚才那一下为什么没成，再打字、再点就收起。text 为空收起。
  */
-export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, opened, strays, back, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
+export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, opened, pointed, viewed, strays, back, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
   const known = formats.filter((format) => format.home);
   const creatable = known.filter((format) => format.home.create);
   const formatOf = (name) => known.find((format) => format.name === name);
@@ -159,10 +160,12 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const bar = el('div', { class: 'ca-files-bar' }, el('div', { class: 'ca-files-line' }, el('label', { class: 'ca-files-find' }, icon('search'), input, clear), add), tabs);
   const kept = el('div', { class: 'ca-files-strays', hidden: true });
   const body = el('div', { class: 'ca-files-body' });
+  const leads = el('div', { class: 'ca-files-leads', hidden: true });
+  const earlier = el('section', { class: 'ca-files-seen', 'aria-label': '上次看过的', hidden: true });
   const opens = el('section', { class: 'ca-files-opens', 'aria-label': '开着的几份', hidden: true });
   const home = back && el('button', { class: 'ca-files-back', text: `‹ 回到「${back.name}」` });
   if (home) on(home, 'click', () => back.run());
-  const scroller = el('div', { class: 'ca-files-scroll' }, home, bar, fault, note, kept, opens, body);
+  const scroller = el('div', { class: 'ca-files-scroll' }, home, bar, fault, note, kept, leads, earlier, opens, body);
   const root = el('div', { class: `ca-files${phone ? ' ca-files-phone' : ''}` }, scroller);
 
   // 手指（或鼠标键）按着时，晚到的回答先不画：按着的那一行换掉或挪开了，这一下就点空，或者点到别的行上。松手、点按办完再补，先后照旧。
@@ -272,6 +275,25 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       el('span', { class: 'ca-files-sub' }, folded(stem) !== folded(file.title) && el('span', { class: 'ca-files-path' }, el('span', { text: stem })), time(file)));
   }
   const many = (files) => files.filter((file) => formatOf(file.format));
+
+  // —— 助手指着的别的几份、上次看过的：不等列表，搜着的时候不挡着 ——
+  let last = []; // 上次看过的
+  const drawLeads = () => {
+    const quiet = Boolean(input.value.trim());
+    const rows = pointed?.rows() ?? [];
+    leads.hidden = quiet || rows.length === 0;
+    leads.replaceChildren(...rows.map(({ id, path, name, say: words }) => {
+      const line = el('button', { class: 'ca-files-lead', title: path, data: { pointed: id } }, el('i', { class: 'ca-files-dot' }), el('span', { text: `助手在「${name}」指着：${words}` }));
+      line.addEventListener('click', () => openFile(path, id));
+      return line;
+    }));
+    earlier.hidden = quiet || last.length === 0;
+    earlier.replaceChildren(el('h2', { text: '上次看过的' }), ...last.map(({ id, path, name, icon: art }) => {
+      const one = el('button', { class: 'ca-files-b', title: path, data: { viewed: id } }, drawing(art, 24), el('span', { text: name }));
+      one.addEventListener('click', () => openFile(path, id));
+      return one;
+    }));
+  };
 
   // —— 开着的几份：不等列表，先画出来 ——
   /** 名单里对得上正在搜的字的。 */
@@ -440,7 +462,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const empty = state.groups.length === 0 && !state.notes.truncated && !state.notes.skipped && !opened?.rows().length;
     root.classList.toggle('ca-files-empty', empty);
     if (empty) return drawEmpty();
-    const { kinds, shown, recent, sections, aside } = layoutOf(state.groups, { shown: state.shown, wide: wide(), formats, opened: opened?.taken() ?? [] });
+    const { kinds, shown, recent, sections, aside } = layoutOf(state.groups, { shown: state.shown, wide: wide(), formats, opened: opened?.taken() ?? last.map((one) => one.path) });
     state.shown = shown?.name ?? null;
     drawTabs(kinds, shown);
     const listOf = (format, files) => (format.home.look === 'cards' ? [el('div', { class: 'ca-files-grid' }, ...files.map(card))] : files.map((file) => row(file)));
@@ -684,6 +706,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     clear.hidden = !input.value;
     complain('');
     say('');
+    drawLeads();
     drawOpened();
     clearTimeout(timer);
     if (input.value.trim()) return void (timer = setTimeout(look, SEARCH_DELAY_MS));
@@ -763,6 +786,17 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   ended.addEventListener('abort', close, { once: true });
 
   container.append(root);
+  if (pointed) {
+    ended.addEventListener('abort', pointed.onChange(() => still(drawLeads)), { once: true });
+    drawLeads();
+    pointed.watch(ended);
+  }
+  viewed?.watch((rows) => still(() => {
+    if (ended.aborted || JSON.stringify(rows) === JSON.stringify(last)) return;
+    last = rows;
+    drawLeads();
+    if (!input.value.trim()) draw(); // 「最近」里不重复列
+  }), ended);
   if (opened) {
     let ids = null; // 名单换了，「最近」里跟着增减；只是亮点、标题来了不重画下面
     const changed = () => {
