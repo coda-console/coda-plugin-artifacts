@@ -1727,7 +1727,7 @@ const STEPS = [
     async run() {
       const { name, id } = await layered();
       await visit(name);
-      // 助手裁一下：现在的和原图那一版就多了裁剪这一样。
+      // 助手裁一下：现在的和上一版只差裁剪这一样。
       await plugin.buffer.write(id, [{ op: 'set', path: 'frame', data: { box: { at: u(0.2, 0.2), size: u(0.6, 0.6), tilt: 0 } } }], { actor: 'agent', session: SESSION });
       await until('换成裁过的', () => run(`${DESK}.layers.caughtUp() && ${DESK}.plane().w === ${u(0.6, 0.6)[0]}`));
       await settled();
@@ -1736,7 +1736,8 @@ const STEPS = [
       await click('.ca-chrome .cc-tl [data-opens="name"]');
       await until('版本列出来', async () => (await each(rows)).length >= 2);
       const listed = await each(rows, '(node) => node.dataset.id');
-      await click(`${rows}[data-id="${listed.at(-1)}"]`);
+      // 第二行是裁之前那一版。
+      await click(`${rows}[data-id="${listed.at(1)}"]`);
       await until('看着旧版本', () => run(`${DESK}.viewing()`));
       await settled();
       const bar = '.ca-chrome .cc-bar[data-mode="review"]';
@@ -1745,6 +1746,7 @@ const STEPS = [
       await click(`${bar} [data-id="compare"]`);
       await until('写上了', async () => /裁剪不一样/.test(await words()));
       await sleep(300);
+      assert.equal(await has('.im-differs'), false, '只差裁剪，没有哪一层可描');
       await shot('和现在比-只差裁剪');
       // 每一颗滑到眼前都点得中、字装得下。
       const bad = await run(`${ALL}(${JSON.stringify(`${bar} button`)}).filter((node) => {
