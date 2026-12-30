@@ -7,13 +7,13 @@ import { fileIdOf } from '../../plugin/lib/files.mjs';
 import { imageFormatOn } from '../../plugin/lib/formats/image.mjs';
 import { registerFormat } from '../../plugin/lib/formats/index.mjs';
 import { deskFor } from '../../plugin/lib/image/desk.mjs';
-import { matterFor, sharedMade } from '../../plugin/lib/matter.mjs';
+import { sharedMade } from '../../plugin/lib/matter.mjs';
 import { filesHandler } from '../../plugin/lib/service.mjs';
 import { registerTools } from '../../plugin/lib/tools.mjs';
 import { shelfOf } from './derived-env.mjs';
 import { kindOf, mockCoda, request, tempDir, workspaceOf } from './mock-coda.mjs';
 
-/** `files`：{ 工作目录里的名字: 字节 }；头一个是图。`desk`：不给就是真的（会起进程）。`clones`：当磁盘能不能写时复制；`platform`：当场叫会话的那一半（platform.mjs），不给就叫不动；`pause`：再叫之前怎么等，不给就真等；`adapt`：登记之前在格式外面再包一层（回答里的 `format` 还是没包的）。 */
+/** `files`：{ 工作目录里的名字: 字节 }；头一个是图。`desk`：不给就是真的（会起进程）。`clones`：当磁盘能不能写时复制，不看跑在什么磁盘上；`platform`：当场叫会话的那一半（platform.mjs），不给就叫不动；`pause`：再叫之前怎么等，不给就真等；`adapt`：登记之前在格式外面再包一层（回答里的 `format` 还是没包的）。 */
 export async function imageEnv(t, files, { desk: given, other, clones = true, platform, pause, derived, adapt = (format) => format } = {}) {
   const root = await tempDir(), state = join(root, 'state'), checkout = join(root, 'work');
   await Promise.all([mkdir(state), mkdir(checkout)]);
@@ -24,7 +24,7 @@ export async function imageEnv(t, files, { desk: given, other, clones = true, pl
   const mock = mockCoda({ state, threads: { s1: workspaceOf(checkout), s2: workspaceOf(checkout) }, platform }), { host } = mock;
   const spawned = [], spawn = host.spawn;
   const desk = given ?? deskFor({ spawn: (...args) => (spawned.push(args), spawn(...args)) });
-  const format = imageFormatOn(desk, { made: sharedMade(state) }), matter = clones ? matterFor(state) : shelfOf(state, false);
+  const format = imageFormatOn(desk, { made: sharedMade(state) }), matter = shelfOf(state, clones);
   let unregister = registerFormat(adapt(format));
   const buffer = createBuffer({ host, state, matter, writeDelayMs: 60_000, idleMs: 60_000, heartbeatMs: 60_000, watchDelayMs: 60_000, derived });
   const comments = createComments({ host, state, buffer, pause }), handler = filesHandler(buffer, comments, state);

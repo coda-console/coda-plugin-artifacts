@@ -153,7 +153,7 @@ test('框落没落在照片上，框变了、底图变了才查：早就在外�
 });
 
 test('撤了裁剪以后，有人恢复到换底图以前的小图：重做时框落在外面，整步不退，图一点不动，说得出为什么', async (t) => {
-  const env = await world(t);
+  const env = await world(t, { clones: true }); // 退回去要用旧的那张：不能写时复制的磁盘上，没人改过就被换掉的留不住
   await writeFile(env.file, png(200, 200, 7));
   await env.buffer.snapshot(env.id, { checkDisk: true });
   await env.crop({ box: { at: [150, 150], size: [40, 40], tilt: 0 }, round: 4 });
