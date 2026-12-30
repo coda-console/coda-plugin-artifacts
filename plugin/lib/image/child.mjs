@@ -104,7 +104,10 @@ const spaceOf = (head) => (head.space === 'srgb' ? SRGB : head.profile);
 async function pictureOf(bytes, size, n, to) {
   const { small, from } = await relay({ bytes }, [
     async ({ bytes }) => ({ it: await load(bytes) }),
-    ({ it }) => ({ small: resize(it, ...size.map((v) => Math.max(1, Math.round(v / n)))), from: spaceOf(it.head) ?? SRGB }),
+    ({ it }) => {
+      const [w, h] = size.map((v) => Math.max(1, Math.round(v / n)));
+      return { small: w === it.w && h === it.h ? { w, h, data: it.data } : resize(it, w, h), from: spaceOf(it.head) ?? SRGB }; // 一样大的不另抄：一张 2400 万像素的是 96 MB
+    },
   ], between);
   return { ...small, at: [0, 0], data: from === to ? small.data : recolor(small.data, from, to) };
 }
