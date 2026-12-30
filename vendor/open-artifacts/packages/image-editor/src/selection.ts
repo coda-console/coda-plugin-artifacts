@@ -35,11 +35,10 @@ export function connectSelection({ chrome, desk, content, pins, say, typing, pan
   let since: { id: string; until: number } | null = null;
 
   /** 画布上的一块 → 页面上露着的那一截；全在外面是 `null`。 */
-  function onPage([left, top, right, bottom]: Bounds): Rect | null {
+  function onPage(box: Bounds): Rect | null {
     const around = content.getBoundingClientRect();
-    const { x, y, zoom } = camera.get();
-    const [l, t] = [Math.max(0, left * zoom + x), Math.max(0, top * zoom + y)];
-    const [r, b] = [Math.min(around.width, right * zoom + x), Math.min(around.height, bottom * zoom + y)];
+    const [left, top, right, bottom] = camera.boxToScreen(box);
+    const [l, t, r, b] = [Math.max(0, left), Math.max(0, top), Math.min(around.width, right), Math.min(around.height, bottom)];
     return r <= l || b <= t ? null : { x: around.x + l, y: around.y + t, w: r - l, h: b - t };
   }
   /** 旁边能挪的字和小图：选中条别压住它们。铺满的原图、调色躲不开，不算。 */

@@ -13,6 +13,7 @@ import { connectLayers } from '../../plugin/view/host/capabilities/layers.mjs';
 import { createLink } from '../../plugin/view/host/link.mjs';
 import { failureOf } from '../../plugin/view/host/service.mjs';
 import { createUnsent } from '../../plugin/view/host/unsent.mjs';
+import { createCamera } from '../../vendor/open-artifacts/packages/image-editor/src/camera.ts';
 import { createDesk } from '../../vendor/open-artifacts/packages/image-editor/src/desk.ts';
 import { createPieces } from '../../vendor/open-artifacts/packages/image-editor/src/pieces.ts';
 import { createSight } from '../../vendor/open-artifacts/packages/image-editor/src/sight.ts';
@@ -101,8 +102,8 @@ globalThis.cancelAnimationFrame ??= (id) => globalThis.clearImmediate(id);
 export function openPage(layers, { zoom = 1, made = {} } = {}) {
   const { stage: stageOf = createStage, desk: deskOf = createDesk } = made;
   const { w, h } = layers.docs().get('canvas');
-  const watchers = new Set();
-  const camera = { get: () => ({ x: 0, y: 0, zoom, fitted: true }), subscribe: (one) => { watchers.add(one); return () => watchers.delete(one); } };
+  const camera = createCamera({ paper: () => ({ w, h }), room: () => ({ w: w * zoom, h: h * zoom, top: 0, bottom: 0, side: 0 }) });
+  camera.take([0, 0], [0, 0], zoom);
   const said = [];
   let stage, firsts = 0, drews = 0;
   const pieces = createPieces({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });

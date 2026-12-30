@@ -163,10 +163,10 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     });
   }
   /** 画布上的一块在页面的哪儿，滚出去的也说。 */
-  const onPage = ([left, top, right, bottom]: Bounds): { x: number; y: number; w: number; h: number } => {
-    const around = content.getBoundingClientRect();
-    const { x, y, zoom } = camera.get();
-    return { x: around.x + left * zoom + x, y: around.y + top * zoom + y, w: (right - left) * zoom, h: (bottom - top) * zoom };
+  const onPage = (box: Bounds): { x: number; y: number; w: number; h: number } => {
+    const { x, y } = content.getBoundingClientRect();
+    const [left, top, right, bottom] = camera.boxToScreen(box);
+    return { x: x + left, y: y + top, w: right - left, h: bottom - top };
   };
   const rectOf = (anchor: string): ReturnType<typeof onPage> | null => {
     const box = remarks.boxOf(anchor);
@@ -219,9 +219,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       const { w, h, top, bottom } = room();
       const [near, far] = [camera.toPaper([0, top]), camera.toPaper([w, h - bottom])];
       if (l >= near[0] && t >= near[1] && r <= far[0] && b <= far[1]) return;
-      const { x, y, zoom } = camera.get();
-      const [mx, my] = camera.middle();
-      camera.pan({ x, y }, mx - (((l + r) / 2) * zoom + x), my - (((t + b) / 2) * zoom + y));
+      camera.center([(l + r) / 2, (t + b) / 2]);
     },
     redraw: later,
     leave: () => void versions?.leave(),

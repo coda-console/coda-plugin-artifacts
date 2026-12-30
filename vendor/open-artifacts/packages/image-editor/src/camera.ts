@@ -1,7 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
-/** 看哪儿、多大：屏幕上的位置 = 画布上的 × `zoom` + (x, y)，都从内容那一块的左上角算，单位是 CSS 像素。 */
+/**
+ * 看哪儿、多大：屏幕上的位置 = 画布上的 × `zoom` + (x, y)，都从内容那一块的左上角算，单位是 CSS 像素。
+ * 画布和屏幕之间只在这里换。别处拿 `zoom` 只换长短：屏幕上 6 点那么宽，在画布上是 `6 / zoom`。
+ */
 import { watched, type Watched } from './watch.ts';
-import type { Point } from './sight.ts';
+import type { Bounds, Point } from './sight.ts';
 
 export interface View { x: number; y: number; zoom: number; /** 整张放得下的那个样子：窗口变了跟着重放。 */ fitted: boolean }
 
@@ -34,7 +37,14 @@ export interface Camera extends Watched<View> {
   put(place: Place): void;
   /** 现在停在哪；整张放着是 `null`。打着字时是原来看着的那里。 */
   stays(): Place | null;
+  /** 挪到让画布上的这一点停在 {@link middle}，不露出太多边外的空。 */
+  center(p: Point): void;
+  /** 屏幕上的一点在画布的哪。 */
   toPaper(at: Point): Point;
+  /** 画布上的一点在屏幕的哪。 */
+  toScreen(p: Point): Point;
+  /** 画布上的一块在屏幕的哪。 */
+  boxToScreen(box: Bounds): Bounds;
   /** 没被压住的那一块的正中，屏幕上的。 */
   middle(): Point;
 }
@@ -101,16 +111,24 @@ export function createCamera({ paper, room }: CameraHost): Camera {
     const zoom = Math.min(Math.max(MOST, least), Math.max(least, place.zoom));
     view.set(settled({ x: w / 2 - place.x * zoom, y: h / 2 - place.y * zoom, zoom, fitted: zoom <= least * 1.001 }));
   }
+  function pan(from: { x: number; y: number }, dx: number, dy: number): void {
+    taken = null;
+    kept = null;
+    view.set(settled({ ...view.get(), x: from.x + dx, y: from.y + dy, fitted: false }));
+  }
+  const middle = (): Point => {
+    const { x, y, w, h } = place();
+    return [x + w / 2, y + h / 2];
+  };
+  const toScreen = ([x, y]: Point): Point => {
+    const now = view.get();
+    return [x * now.zoom + now.x, y * now.zoom + now.y];
+  };
   return {
-    get: view.get, subscribe: view.subscribe, whole, fit, zoomTo, loose,
+    get: view.get, subscribe: view.subscribe, whole, fit, zoomTo, pan, loose, middle, toScreen,
     step(by) {
       const { w, h } = room();
       zoomTo(view.get().zoom * STEP ** by, [w / 2, h / 2]);
-    },
-    pan(from, dx, dy) {
-      taken = null;
-      kept = null;
-      view.set(settled({ ...view.get(), x: from.x + dx, y: from.y + dy, fitted: false }));
     },
     again() {
       if (taken) return;
@@ -149,13 +167,14 @@ export function createCamera({ paper, room }: CameraHost): Camera {
       const { w, h } = room();
       return { x: fine((w / 2 - x) / zoom), y: fine((h / 2 - y) / zoom), zoom: fine(zoom) };
     },
-    middle() {
-      const { x, y, w, h } = place();
-      return [x + w / 2, y + h / 2];
+    center(p) {
+      const [[mx, my], [x, y]] = [middle(), toScreen(p)];
+      pan(view.get(), mx - x, my - y);
     },
     toPaper([x, y]) {
       const now = view.get();
       return [(x - now.x) / now.zoom, (y - now.y) / now.zoom];
     },
+    boxToScreen: ([left, top, right, bottom]) => [...toScreen([left, top]), ...toScreen([right, bottom])],
   };
 }

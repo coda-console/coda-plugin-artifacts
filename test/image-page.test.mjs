@@ -44,7 +44,7 @@ function page(t, { act = () => new Promise(() => {}), raw, cell = slot(), name =
   });
   part.take({ type: 'connection', connected: true });
   part.take(snapshot(OLD));
-  const camera = { get: () => ({ x: 0, y: 0, zoom: 1 }), middle: () => [150, 100], toPaper: (point) => point, release() {} };
+  const camera = { get: () => ({ x: 0, y: 0, zoom: 1 }), middle: () => [150, 100], toPaper: (point) => point, toScreen: (point) => point, boxToScreen: (box) => box, release() {} };
   const desk = createDesk({ layers: part.capability, camera, sight: {}, touch: false, say: (text) => said.push(text), changed() {} });
   t.after(() => {
     desk.stop();

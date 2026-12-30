@@ -89,9 +89,7 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
   };
   const go = (box: Bounds | null): void => {
     if (!box) return;
-    const view = camera.get();
-    const [mx, my] = camera.middle();
-    camera.pan(view, mx - (((box[0] + box[2]) / 2) * view.zoom + view.x), my - (((box[1] + box[3]) / 2) * view.zoom + view.y));
+    camera.center([(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]);
   };
   const drawn = (): boolean => shown() && sight.list(desk.docs()).every((one) => !seen(one) || (one.kind !== 'text' && one.kind !== 'picture') || fresh(one));
   const hidden = (): boolean => old() !== null || trying() !== null || away();
