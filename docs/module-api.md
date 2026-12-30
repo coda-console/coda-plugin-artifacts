@@ -2917,11 +2917,12 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 工具
 
-- `read`：`{ canvas: { path, hash, w, h, kind }, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
+- `read`：`{ canvas: { path, hash, w, h, kind }, frame?, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
+  - 裁过的才有 `frame: { path, hash, w, h, held?, quad?, pad?, map }`：成品多宽多高，`held` 是给哪一条收小了（`times` `pixels` `side` `room`），`quad: true` 是四角拉正着，`map` 是九个数，原图上的一点乘出来是成品上的一点。`ids` 里写 `frame` 就在 `full` 里给整份。这一版不认识的是 `{ path, hash, unknown: true }`。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
   - 能改、但存回去会丢东西的带 `note`（一句话，同快照的那个），第一次改之前说给人听；改过一次以后不再带。
-- `write`：只写 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
-  - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画布外面）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）。这几样量不出来不算没写成。
+- `write`：只写 `frame` 和 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
+  - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画外面：没裁过的看画布，裁过的看眼前的成品，加的边也算画里，`box` 照旧是原图坐标）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）；图裁过的带 `frame: { w, h, held?, quad? }`，这一批把裁剪去掉了是 `null`。这几样量不出来不算没写成。
 - `look`：`{ file, only?, area? }`，回一张 PNG，最长边不超过 2000；`area` 小的整数倍放大，长边到 800 左右，几倍就是图宽 ÷ `area` 的宽（伸出画布的先裁掉）。`only` 只看一层；调色层和藏着的层看不了，会说为什么。
 
 ### 路由
