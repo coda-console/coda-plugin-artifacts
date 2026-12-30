@@ -41,6 +41,15 @@ const within = (promise, ms, signal) => {
 };
 
 /** `answerMs`：叫会话的每一问最多等多久。 */
+/** 叫会话那一问的回答 → 适配层的四种下场。平台答过话、可是说不准的带 `again: false`：它对一个编号只存一个结果，再问也是这一句。 */
+const woken = (answer) => {
+  if (answer?.told === true) return { result: 'taken' };
+  if (answer?.told === false) return { result: 'archived' };
+  return { result: 'unknown', message: '平台的回答看不懂', again: false };
+};
+// `idempotency_conflict` 也带着 effects: none，说的却是这个编号以前收过、字对不上：不能当没收。
+const notWoken = ({ code, effects, message } = {}) => (effects === 'none' && code !== 'idempotency_conflict' ? { result: 'refused', message } : { result: 'unknown', message, again: false });
+
 export function createCodaHost(coda, { answerMs = 5000 } = {}) {
   /** 会话能起的流程里我们自己那一条的记录编号；没有是 null。同名的别的流程不认。 */
   async function flowOf(session, signal) {
@@ -91,6 +100,18 @@ export function createCodaHost(coda, { answerMs = 5000 } = {}) {
         if (code === 'idempotency_conflict') return { result: 'unknown', message, again: false };
         return { result: effects === 'none' || (effects === undefined && NEVER_TAKEN.has(code)) ? 'refused' : 'unknown', message };
       }
+    },
+    // 到点了只是我们不再等，不告诉平台：把时限或信号交给它，它会把这个编号记成「放弃了」，以后怎么问都是这一句。
+    wake(session, text, { id, signal }) {
+      const asked = Promise.resolve().then(() => coda.call({ kind: THREAD, id: session }, 'wake', { text }, { id })).then(woken, notWoken);
+      if (!signal) return asked;
+      let stop;
+      const late = new Promise((resolve) => {
+        stop = () => resolve({ result: 'unknown', message: '没有回音' });
+        if (signal.aborted) stop();
+        else signal.addEventListener('abort', stop, { once: true });
+      });
+      return Promise.race([asked, late]).finally(() => signal.removeEventListener('abort', stop));
     },
     // 会话名单（权限组 read）：每条 { id, turn, needsAction, title }，turn 是正在跑的那一轮，没在跑是 null；开始、结束各通知一次。
     async turns(listener) {

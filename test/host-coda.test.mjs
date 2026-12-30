@@ -8,12 +8,13 @@ import { CAPABILITIES } from '../plugin/lib/host/interface.mjs';
 import { ARTIFACT_KIND, TEXT_KIND } from '../plugin/lib/protocols.mjs';
 import { mockCoda, tempDir, workspaceOf } from './support/mock-coda.mjs';
 import { platform } from './support/platform.mjs';
+import { platform as wakePlatform } from './support/wake-platform.mjs';
 
 const STATE = '/state';
 
 test('能力查询只认登记过的能力；状态目录取 coda.plugin.state', () => {
   const { host } = mockCoda({ state: STATE });
-  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'start', 'turns', 'spawn', 'tools', 'views', 'services']);
+  assert.deepEqual([...CAPABILITIES], ['workspace', 'sessions', 'tell', 'start', 'wake', 'turns', 'spawn', 'tools', 'views', 'services']);
   assert.equal(Object.isFrozen(CAPABILITIES), true);
   for (const name of CAPABILITIES) assert.equal(host.can(name), true, name);
   for (const name of ['', 'nope', undefined, null]) assert.equal(host.can(name), false, String(name));
@@ -96,6 +97,42 @@ test('start：起的是插件自带的那一条流程，字、会话、编号原
   // 旧后端没有这个能力。
   const old = mockCoda({ state: STATE }).host;
   assert.deepEqual([await old.wakes('s1'), (await old.start('s1', '字', { id })).result], [false, 'refused']);
+});
+
+test('wake：字、会话、编号原样给，不带时限和信号；收了是 taken，归档是 archived，一定没收是 refused，别的说不准', async () => {
+  const world = wakePlatform();
+  const { host, told } = mockCoda({ state: STATE, wakes: world });
+  const id = '00000000-0000-4000-8000-000000000001';
+  assert.deepEqual(await host.wake('s1', '字', { id, signal: new AbortController().signal }), { result: 'taken' });
+  assert.deepEqual(await host.wake('s1', '字', { id }), { result: 'taken' });
+  assert.deepEqual(world.calls.map(({ session, message, options }) => [session, message, options]), [['s1', '字', { id }], ['s1', '字', { id }]]);
+  assert.deepEqual([world.taken.length, told], [1, [{ session: 's1', text: '字', call: id }]]);
+  // 平台答过话、说不准的，同一个编号再问也是这一句（again: false）；没等到回答的还能问。
+  for (const [how, result, again] of [['archived', 'archived'], ['refuse', 'refused'], ['forbidden', 'refused'], ['reject', 'refused'], ['lost', 'unknown', false], ['gone', 'unknown', false], ['mute', 'unknown'], ['muted', 'unknown']]) {
+    world.answers = () => how;
+    const said = await host.wake('s1', how, { id: how });
+    assert.deepEqual([said.result, said.again], [result, again], how);
+  }
+  world.answers = () => 'ok';
+  const other = await host.wake('s1', '别的字', { id });
+  assert.deepEqual([other.result, other.again], ['unknown', false], '编号用过、字对不上：先前那次可能收了，不能当没收');
+});
+
+test('wake：平台答的看不懂、说不出后果的错，都当说不准；人这边到点了不再等', async () => {
+  const mock = mockCoda({ state: STATE });
+  for (const answer of [undefined, null, {}, { told: 'yes' }]) {
+    mock.coda.call = async () => answer;
+    const said = await mock.host.wake('s1', '字', { id: 'a' });
+    assert.deepEqual([said.result, said.again], ['unknown', false], JSON.stringify(answer));
+  }
+  for (const [error, result] of [[new Error('断了'), 'unknown'], [Object.assign(new Error('没有这个操作'), { effects: 'none' }), 'refused']]) {
+    mock.coda.call = async () => { throw error; };
+    const said = await mock.host.wake('s1', '字', { id: 'a' });
+    assert.deepEqual([said.result, said.message], [result, error.message]);
+  }
+  mock.coda.call = () => new Promise(() => {});
+  const { result, again } = await mock.host.wake('s1', '字', { id: 'a', signal: AbortSignal.abort() });
+  assert.deepEqual([result, again], ['unknown', undefined]);
 });
 
 test('登记工具：处理函数拿到调用者的会话（没有会话身份时为 null），读的流另带参数；记录整份登记', async () => {

@@ -413,7 +413,8 @@ test('整个模块里只有一处叫会话；起的流程只会是自带的那�
   const sources = await Promise.all([...names.map((name) => new URL(name, lib)), new URL('../plugin/main.mjs', import.meta.url)].map(async (url) => [url.pathname.split('/plugin/')[1], (await readFile(url, 'utf8')).replace(/^\s*\/\/.*$/gm, '')]));
   const uses = (pattern) => sources.flatMap(([name, text]) => [...text.matchAll(pattern)].map(() => name));
   assert.deepEqual(uses(/\bhost\.start\(/g), ['lib/comments.mjs']);
-  assert.deepEqual(uses(/coda\.call\(/g), ['lib/host/coda.mjs']);
+  assert.deepEqual(uses(/coda\.call\(/g), ['lib/host/coda.mjs', 'lib/host/coda.mjs'], '起流程的一处，wake 一处（还没人用）');
+  assert.deepEqual(uses(/\bhost\.wake\(/g), []);
   assert.deepEqual(uses(/kind: WORKFLOW/g), ['lib/host/coda.mjs']);
   for (const view of (await readdir(new URL('../plugin/view/host/', import.meta.url), { recursive: true })).filter((name) => name.endsWith('.mjs'))) {
     assert.doesNotMatch(await readFile(new URL(`../plugin/view/host/${view}`, import.meta.url), 'utf8'), /coda\/workflow@1/, view);
