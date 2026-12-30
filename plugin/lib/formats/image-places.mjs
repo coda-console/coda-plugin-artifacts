@@ -97,9 +97,9 @@ export function circledIn(location, documents) {
   return points.map((point) => point.map(Math.round));
 }
 
-/** 每一层：{ id, data }，从下到上；这一版不认识的排在后面，只有 { id, unknown: true }。 */
+/** 每一层：{ id, data }，从下到上；这一版不认识的排在后面，只有 { id, unknown: true }。画布和裁剪不是层。 */
 export function listLayers(documents, known) {
   const fine = new Map([...documents].filter(([path, data]) => known(path, data)));
-  const strange = [...documents.keys()].filter((path) => path !== 'canvas' && !fine.has(path)).sort();
+  const strange = [...documents.keys()].filter((path) => path !== 'canvas' && path !== 'frame' && !fine.has(path)).sort();
   return [...layersOf(fine).map(({ id }) => ({ id, data: fine.get(`${LAYER}${id}`) })), ...strange.map((path) => ({ id: path.startsWith(LAYER) ? path.slice(LAYER.length) : path, unknown: true }))];
 }

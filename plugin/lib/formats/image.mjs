@@ -4,8 +4,9 @@ import { readFile, stat } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { BufferError } from '../errors.mjs';
 import { act, baseOf, ready } from '../image/acts.mjs';
-import { LIMITS, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBase } from '../image/doc.mjs';
+import { LIMITS, blankOf, idOf, isPath, known, layersIn, lighter, problemOf, problemOfBase } from '../image/doc.mjs';
 import { filled, problemOfWritten } from '../image/fill.mjs';
+import { overlapOf } from '../image/frame.mjs';
 import { headOf, MOST, megabytesOf, newer, parse } from '../image/head.mjs';
 import { heldBy, itemsOf, joinSays, putItem, sayOf, sayOne } from '../image/items.mjs';
 import { panelLacks } from '../image/panel.mjs';
@@ -18,6 +19,7 @@ import { imagePlaces, listLayers } from './image-places.mjs';
 
 const LAYER = 'layers/';
 const EXTENSIONS = Object.freeze(['.jpg', '.jpeg', '.png', '.webp', '.heic', '.heif']);
+const OVERLAP = 256; // 裁剪的框和照片至少重叠多少个点那么大
 const KEEP = 1000; // 记着多少张原图的位数
 /**
  * 白板卡面：照写回估出来这么多 MB 以内的走轻的那条队（上限 1000 MB），再大的走重的那条、排在最后。
@@ -90,12 +92,13 @@ export function imageFormatOn(desk, { made } = {}) {
     pickable: true,
     extensions: EXTENSIONS,
     typed: EXTENSIONS,
-    labels: Object.freeze({ file: '图片', entity: '图层', persistedPaths: 'canvas、layers/<编号>', at: '图层编号', atMany: '图层编号' }),
+    labels: Object.freeze({ file: '图片', entity: '图层', persistedPaths: 'canvas、frame、layers/<编号>', at: '图层编号', atMany: '图层编号' }),
     limits: Object.freeze({ entities: LIMITS.layers, documentBytes: 32 * 1024 }),
     derived: true,
 
     isPath,
     isPersisted: () => true,
+    blankOf,
     entityId: idOf,
     countEntities: (documents) => [...documents.keys()].filter((path) => path.startsWith(LAYER)).length,
 
@@ -131,7 +134,8 @@ export function imageFormatOn(desk, { made } = {}) {
     /**
      * 写到的几层：助手的写和采纳（`place`）、查锁（`follow: false`）时填好 by、place、of、about（image/fill.mjs）；人的动作和恢复给的已经是填好的，差一样都不收。
      * 新的层没给先后、最上面又放不下的，让开的那几层一起换（查锁时不换）。
-     * 只有「底子不对」「填不了」「填完还是不对」会抛，都是 invalid。
+     * 裁剪的框落没落在照片上也在这里看：框变了、底图变了才看，别的几项不受它管。
+     * 只有「底子不对」「填不了」「填完还是不对」「框落在照片外面」会抛，都是 invalid。
      */
     normalize(documents, touched = [], before = new Map(), { place = false, follow = true } = {}) {
       const wrong = problemOfBase(documents);
@@ -143,6 +147,10 @@ export function imageFormatOn(desk, { made } = {}) {
         const why = problemOf(path, data);
         if (why) throw new BufferError('invalid', `${path}：${why}`);
         if (!isDeepStrictEqual(data, documents.get(path))) changes.set(path, data);
+      }
+      const canvas = documents.get('canvas'), box = documents.get('frame')?.box, same = isDeepStrictEqual([canvas, box], [before.get('canvas'), before.get('frame')?.box]);
+      if (box && !same && overlapOf(canvas, box) < OVERLAP) {
+        throw new BufferError('invalid', `frame：box 里几乎没有照片，至少要框住 16 × 16 那么大一块${box.quad ? '（写了 quad 的，at、size 说的是拉正以后那张图上的位置）' : ''}`);
       }
       return changes;
     },
@@ -175,15 +183,17 @@ export function imageFormatOn(desk, { made } = {}) {
       return say ? { say } : {};
     },
     versionForAgent(documents, { full }) {
-      const canvas = documents.get('canvas'), layers = listLayers(documents, known);
+      const canvas = documents.get('canvas'), crop = documents.get('frame'), layers = listLayers(documents, known);
       return {
         canvas: known('canvas', canvas ?? null) ? (full ? canvas : { w: canvas.w, h: canvas.h, kind: canvas.kind }) : { unknown: true },
+        ...(crop ? { frame: known('frame', crop) ? crop : { unknown: true } } : {}),
         layers: layers.map(({ id, data, unknown }) => (full && !unknown ? { id, data } : brief(id, data, unknown))),
       };
     },
     compareForAgent(before, after) {
       const [old, now] = [before, after].map((documents) => new Map(listLayers(documents, known).map((one) => [one.id, one])));
-      const base = differing('canvas', before.get('canvas'), after.get('canvas'));
+      const base = differing('canvas', before.get('canvas'), after.get('canvas')), crops = [before, after].map((documents) => documents.get('frame') ?? {});
+      const crop = isDeepStrictEqual(...crops) ? {} : crops.every((data) => known('frame', data)) ? differing('frame', ...crops) : { unknown: true };
       const told = ({ id, data, unknown }) => brief(id, data, unknown);
       const changed = [...now.values()].filter(({ id }) => old.has(id)).flatMap((one) => {
         const was = old.get(one.id), path = one.unknown && !before.has(`${LAYER}${one.id}`) ? one.id : `${LAYER}${one.id}`;
@@ -196,6 +206,7 @@ export function imageFormatOn(desk, { made } = {}) {
         removed: [...old.values()].filter(({ id }) => !now.has(id)).map(told),
         changed,
         ...(Object.keys(base).length > 0 ? { canvas: base[''] } : {}),
+        ...(Object.keys(crop).length > 0 ? { frame: crop } : {}),
       };
     },
     itemsOf, putItem, heldBy, sayOf,

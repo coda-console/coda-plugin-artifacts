@@ -1846,7 +1846,10 @@ export type LayerAction =
   /** Just above `after`. */
   | { do: 'order'; layer: string; after: string }
   | { do: 'hide'; layer: string; hidden: boolean }
-  | { do: 'set'; layer: string; set: Record<string, unknown> }
+  /** `offset`: added to where the layer is by then. */
+  | { do: 'set'; layer: string; set: Record<string, unknown>; offset?: [number, number] }
+  /** `null` takes one away. */
+  | { do: 'frame'; set: { [Item in keyof PictureFrame]?: PictureFrame[Item] | null } }
   /** `src`: the base picture `data` was worked out on; not given, the one drawn when this is handed over. */
   | { do: 'add'; src?: string; layer: string; data: Record<string, unknown>; after?: string }
   | { do: 'remove'; layer: string }

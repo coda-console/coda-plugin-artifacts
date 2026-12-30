@@ -603,6 +603,22 @@ test('手上还没算一步的也存底、也算没存的；不算「没写成�
   assert.equal(it.pending.at(-1), 0);
 });
 
+test('上次留下的裁剪没做成：改了几回都算一处，和图层分开数', async () => {
+  const unsent = drawer(), first = desk(() => new Promise(() => {}), { unsent });
+  void first.layers.act({ do: 'frame', set: { round: 3 } });
+  void first.layers.act({ do: 'frame', set: { fill: 'blur' } });
+  void first.layers.act({ do: 'move', layer: 'title', to: [7, 7] });
+  unsent.leave();
+  const next = drawer(unsent.cell), told = [];
+  next.listen((result) => told.push(result));
+  desk((route) => {
+    if (route === 'snapshot') return SNAPSHOT;
+    throw refused('stale', '图在外面换过，这一步没做');
+  }, { unsent: next, page: 'p-9999' });
+  await turns(20);
+  assert.deepEqual(told.map(({ stuck }) => stuck.stuck), [{ count: 2, words: [] }]);
+});
+
 test('图传到一半页面没了：下次打开说得出是哪一张；传完了就不提', async () => {
   const unsent = drawer();
   const it = desk(() => receipt({}), { unsent });
