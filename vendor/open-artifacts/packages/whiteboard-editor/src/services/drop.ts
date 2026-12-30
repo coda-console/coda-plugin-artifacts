@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：看旧版本时说清为什么不能改。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：看旧版本时说清为什么不能改；多选里不收文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Dropping onto the board. {@link installDrop} takes picture and video
  * files dropped on the surface (they land where they were dropped), text
@@ -12,7 +12,8 @@
 
 import { screenToBoard, type Point } from '../lib/camera.ts';
 import { useCamera } from '../state/camera.ts';
-import { canEditBoard, readOnlyMessage } from './actions.ts';
+import { readOnlyMessage } from './actions.ts';
+import { canChangeBoard, canEditBoard } from './may-change.ts';
 import { refuse } from './announce.ts';
 import { insertFiles } from './files.ts';
 
@@ -41,12 +42,12 @@ export function installDrop(surface: HTMLElement): () => void {
     if (!kindOf(event)) return;
     event.preventDefault();
     depth += 1;
-    if (canEditBoard()) highlight(true);
+    if (canChangeBoard()) highlight(true);
   };
   const onOver = (event: DragEvent): void => {
     if (!kindOf(event)) return;
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = canEditBoard() ? 'copy' : 'none';
+    if (event.dataTransfer) event.dataTransfer.dropEffect = canChangeBoard() ? 'copy' : 'none';
   };
   const onLeave = (event: DragEvent): void => {
     if (!kindOf(event)) return;
@@ -59,8 +60,8 @@ export function installDrop(surface: HTMLElement): () => void {
     highlight(false);
     if (!kind || !event.dataTransfer) return;
     event.preventDefault();
-    if (!canEditBoard()) {
-      refuse(readOnlyMessage());
+    if (!canChangeBoard()) {
+      if (!canEditBoard()) refuse(readOnlyMessage());
       return;
     }
     const at = dropBoardPoint({ x: event.clientX, y: event.clientY }, surface.getBoundingClientRect());

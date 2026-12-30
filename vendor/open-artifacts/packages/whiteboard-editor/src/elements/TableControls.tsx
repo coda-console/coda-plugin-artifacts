@@ -1,3 +1,4 @@
+// 已修改（Coda Artifacts）：多选里收着。见 vendor/open-artifacts/CHANGES.md。
 /**
  * A table's chrome on the board: a resize edge on the right of each column
  * and buttons that add a row (below) or a column (on the right). They show
@@ -9,7 +10,8 @@ import { useRef, type CSSProperties, type PointerEvent } from 'react';
 import { Plus } from 'lucide-react';
 import { IconButton } from '@openartifactsai/ui';
 import { columnWidth, exceedsTableCellLimit, isElementLocked, tableColumnIds, tableRowIds, type ElementId, type TableElement } from '@openartifactsai/whiteboard-core';
-import { TABLE_MESSAGES, canEditBoard } from '../services/actions.ts';
+import { TABLE_MESSAGES } from '../services/actions.ts';
+import { useCanChangeBoard } from '../services/may-change.ts';
 import { TABLE_ADD_LABELS, addTableLine, flushTableCell, tableEditor } from '../services/table-edits.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
@@ -20,7 +22,7 @@ export const TABLE_ADD_BUTTON_GAP = 20;
 
 /**
  * The scale of the table's controls (1 / zoom), or `undefined` when they
- * are hidden: the board is read-only or the table locked, another tool or
+ * are hidden: the board is read-only, things are being picked (多选) or the table is locked, another tool or
  * comment mode is on, or the table is neither being edited nor the one
  * thing selected.
  */
@@ -28,7 +30,8 @@ export function useTableControls(element: TableElement): number | undefined {
   const zoom = useCamera((state) => state.camera.zoom);
   const shown = useSelection((state) => (state.editing === null ? state.ids.length === 1 && state.ids[0] === element.id : state.editing.kind === 'cell' && state.editing.id === element.id));
   const tool = useTool((state) => (state.commentMode || state.handOverride ? 'other' : state.tool));
-  if (!shown || tool !== 'select' || !canEditBoard() || isElementLocked(element)) return undefined;
+  const changeable = useCanChangeBoard();
+  if (!shown || tool !== 'select' || !changeable || isElementLocked(element)) return undefined;
   return 1 / zoom;
 }
 

@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）、各占一行的提示（useNotes）。正在写的那一框记在 composer-focus.ts。一句话说着几处的，卡片头上一处一行，写着时能再指；没写完的话的标记认草稿的编号。标记层里没人要的 Esc 可以交给格式（onEscapeLeft）。标记收到边上去了，别的几处的小点还在。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：@ 名单第一次打开时只问宿主看板者是谁（followPeople 改名 learnViewer，多人协作已裁掉）。适配窄屏批注布局，批注卡片上放编辑器自己的项（适配器的 useThreadItems）；线程有面板时气泡里放一张指过去的小卡片（适配器的 openPanel）；看面板的效果时标记和选中框都先让开（aside）。统一中文提示。有面板的批注图钉换成滑杆形、按它开面板（适配器的 usePinPanel）。图钉先挑不压字的一边（obstacles）；图钉挪了告诉外框，贴身条让开它们。图钉可以站在元素旁边、和那一行齐。卡片头下面可以有「原来说的是」那一行（适配器的 useSaidNote）、各占一行的提示（useNotes）。正在写的那一框记在 composer-focus.ts。一句话说着几处的，卡片头上一处一行，写着时能再指；没写完的话的标记认草稿的编号。标记层里没人要的 Esc 可以交给格式（onEscapeLeft）。标记收到边上去了，别的几处的小点还在；挨在一起的小点错开，互相不盖住；手指点标记的那一圈朝着那一点的一边不外扩（`pinReach`）。标记和小点收起来是同一条（`asideStyle`）。见 vendor/open-artifacts/CHANGES.md。
 
 
 
@@ -36,7 +36,7 @@ import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
 import { HANDING, LEFT, sendingTo, threadLine, unsentThreads } from './talk.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
-import { BESIDE_SIDES, choosePinSide, screenBox, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
+import { BESIDE_SIDES, choosePinSide, screenBox, SPARE, SPARE_GAP, spreadPins, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
 
 /** Pixels the pointer must travel before a press becomes a drag. */
 const DRAG_THRESHOLD = 5;
@@ -309,6 +309,12 @@ function besidePinBox(at: Point, other: Point, gap: number, side: PinSide, viewp
 const pinCorners = ({ flip, mirrored, beside }: PinBox): CSSProperties =>
   beside ? { borderRadius: '9999px' } : flip ? { borderRadius: mirrored ? '9999px 9999px 0 9999px' : '9999px 9999px 9999px 0' } : mirrored ? { borderRadius: '9999px 0 9999px 9999px' } : {};
 
+/**
+ * Coda Artifacts: how far past the pin a finger's press on it counts (an `inset`, read by `[data-comment-pin]::before` in
+ * `cds/comments.css`). Not toward the point: a small dot may stand on it, and what is seen of the dot is the dot's to press.
+ */
+const pinReach = ({ flip, beside }: PinBox): CSSProperties => (beside ? {} : ({ '--cds-pin-reach': flip ? '-4px -4px 0' : '0 -4px -4px' } as CSSProperties));
+
 const cardCap = (height: number): number => Math.max(320, Math.round(height * 0.6));
 
 /** How tall the card beside `pin` may be: the cap, or the room on the pin's side, whichever is less. */
@@ -393,6 +399,12 @@ export function CommentPopover({ pin, corner, viewport, width: wanted = CARD_WID
   );
 }
 
+/**
+ * Coda Artifacts: a mark standing aside, a pin or a small dot. Hidden rather than taken away: it comes back where it was,
+ * and nothing about it is lost meanwhile. Hidden, neither the pointer nor the keyboard reaches it, and it is not read out.
+ */
+const asideStyle = (aside: boolean): CSSProperties => ({ ...(aside ? { opacity: 0, visibility: 'hidden' } : {}), transition: 'opacity 160ms, visibility 160ms' });
+
 const PIN_CLASS =
   'cds-reset absolute flex items-center justify-center rounded-full rounded-tl-none border-0 p-0 cursor-[var(--cds-cursor-interactive)] outline-none focus-visible:outline-hidden focus-visible:shadow-focus';
 
@@ -446,10 +458,9 @@ function PinButton({
     pointerEvents: draft ? 'none' : 'auto',
     touchAction: 'none',
     ...pinCorners(pin),
+    ...pinReach(pin),
     ...(faded ? { opacity: 0.7 } : {}),
-    // Hidden rather than taken away: it comes back where it was, and nothing about it is lost meanwhile.
-    ...(aside ? { opacity: 0, visibility: 'hidden' } : {}),
-    transition: 'opacity 160ms, visibility 160ms',
+    ...asideStyle(aside),
   };
   return (
     <button
@@ -748,6 +759,17 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
   ]);
   drawnAt.current = JSON.stringify([aside, shown.map((p) => [p.box.left + (stacked.get(p.key) ?? 0), p.box.top]), kept.map((_, n) => keptBox(n))]);
   const select = (id: string | null): void => comments.store.getState().setActive(id);
+  /**
+   * Coda Artifacts: the small dots, a comment's places but the one its pin is on, whether or not the pin itself is in
+   * view. Several may be about one thing: they are drawn clear of each other, the one being written last, so that it
+   * moves nobody's.
+   */
+  const spares = !spare
+    ? []
+    : [...pinned.map((p) => ({ key: p.key, places: comments.placesOf(p.thread!), pin: p.world, thread: p.thread })), ...(writing && focus && !focus.thread ? [{ key: 'draft', places: writing.places, pin: focus.world, thread: null }] : [])].flatMap(
+        ({ key, places, pin, thread }) => sparePoints(places, pin, spare).map(({ id, at }) => ({ key, id, thread, at: toScreenPoint(camera, at) })),
+      );
+  const spareAt = spares.length > 1 ? spreadPins(spares.map((one) => one.at), window.matchMedia('(pointer: coarse)').matches ? SPARE_GAP.touch : SPARE_GAP.mouse, viewport.width - SPARE / 2) : spares.map((one) => one.at);
   const open = focus?.thread ? focus : undefined;
   // Coda Artifacts: 线程指着的东西已经不在了，没有图钉可贴。从「全部批注」点进来照样开得出来。
   // （没写完的话记着落笔的地方，东西删了也摆得出来，不用另管。）
@@ -789,28 +811,24 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
           return onEscapeLeft?.() ?? false;
         }}
       >
-        {/* 小点各看各的在不在眼前：标记自己收到边上去了，它们照样在。 */}
-        {spare ? [...pinned.map((p) => ({ key: p.key, places: comments.placesOf(p.thread!), pin: p.world, thread: p.thread })), ...(writing && focus && !focus.thread ? [{ key: 'draft', places: writing.places, pin: focus.world, thread: null }] : [])].flatMap(({ key, places, pin, thread }) =>
-          sparePoints(places, pin, spare).map(({ id, at: world }) => {
-            const at = toScreenPoint(camera, world);
-            const style = { left: at.x, top: at.y, ...(aside ? { opacity: 0, pointerEvents: 'none' as const } : {}) };
-            if (!thread) return <span key={`${key}#${id}`} className="cds-spare-pin" data-comment-spare={key} data-open="" aria-hidden="true" style={{ ...style, pointerEvents: 'none' }} />;
-            return (
-              <button
-                key={`${key}#${id}`}
-                type="button"
-                className="cds-spare-pin"
-                data-comment-spare={key}
-                data-ca-keep=""
-                data-by-agent={thread.messages[0]?.author.kind === 'agent' || undefined}
-                data-open={active === key || undefined}
-                aria-label="同一条批注说的另一处"
-                style={style}
-                onClick={() => select(active === key ? null : key)}
-              />
-            );
-          }),
-        ) : null}
+        {spares.map(({ key, id, thread }, n) => {
+          const style = { left: spareAt[n]!.x, top: spareAt[n]!.y, ...asideStyle(aside) };
+          if (!thread) return <span key={`${key}#${id}`} className="cds-spare-pin" data-comment-spare={key} data-open="" aria-hidden="true" style={{ ...style, pointerEvents: 'none' }} />;
+          return (
+            <button
+              key={`${key}#${id}`}
+              type="button"
+              className="cds-spare-pin"
+              data-comment-spare={key}
+              data-ca-keep=""
+              data-by-agent={thread.messages[0]?.author.kind === 'agent' || undefined}
+              data-open={active === key || undefined}
+              aria-label="同一条批注说的另一处"
+              style={style}
+              onClick={() => select(active === key ? null : key)}
+            />
+          );
+        })}
         {shown.map((p) => {
           const thread = p.thread!;
           const dragging = drag?.id === thread.id ? drag : null;

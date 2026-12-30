@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时不撤销、不重做。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。看旧版本时、多选里不撤销、不重做。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Editor commands shared by the toolbar, menus and keyboard: undo/redo and
  * board-level records such as the shared custom ink colors.
@@ -10,6 +10,7 @@
 import { addInk, type HexColor } from '@openartifactsai/whiteboard-core';
 import { changeBoard } from '../state/board.ts';
 import { OLD_VERSION_MESSAGE, lookingBack } from '../state/looking-back.ts';
+import { canChangeBoard } from './may-change.ts';
 import { refuse } from './announce.ts';
 
 /** What undo needs from the history service. */
@@ -28,10 +29,10 @@ export function installUndoHandler(handler: UndoHandler): () => void {
   };
 }
 
-/** Undo and redo change the board as it is now, which is not what is on screen while an old version is looked at. */
+/** Undo and redo change the board as it is now, which is not what is on screen while an old version is looked at. 多选里也不撤。 */
 function heldBack(): boolean {
   if (lookingBack()) refuse(OLD_VERSION_MESSAGE);
-  return lookingBack();
+  return !canChangeBoard();
 }
 
 /** Reverts this person's last change. */

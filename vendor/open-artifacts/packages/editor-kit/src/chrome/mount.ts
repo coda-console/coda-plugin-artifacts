@@ -234,7 +234,7 @@ export const mountChrome: MountChrome = (options) => {
   const items: ItemHost = {
     doc,
     act(item: Act) {
-      if (item.goto) apply({ type: 'went', wide: layout.wide });
+      if (item.goto && !(item.card && state.layer === 'near')) apply({ type: 'went', wide: layout.wide });
       item.run();
     },
     open(item: Opener, from: HTMLElement) {
@@ -1473,7 +1473,7 @@ export const mountChrome: MountChrome = (options) => {
     if (state.layer === null) return;
     const inside = path.includes(layer) || path.includes(near) || (anchor !== null && path.includes(anchor.button))
       || (state.layer === 'name' && path.includes(name)) || (state.layer === 'add' && path.includes(plus))
-      || path.some((n) => n instanceof win.Element && n.hasAttribute('data-ca-keep'));
+      || path.some((n) => n instanceof win.Element && (n.hasAttribute('data-ca-keep') || (state.layer === 'near' && n.hasAttribute('data-ca-card'))));
     if (inside || (state.layer === 'near' && nearNow?.stays)) return;
     apply({ type: 'outside' });
   };
