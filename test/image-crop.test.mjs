@@ -95,6 +95,7 @@ test('六项各自收什么；不收的那一句说得明白', () => {
     [{ box: { ...BOX, quad: [QUAD[0], QUAD[2], QUAD[1], QUAD[3]] } }, /打结/], [{ box: { ...BOX, quad: [[0, 0], [100, 0], [20, 20], [0, 100]] } }, /瘪进去/],
     [{ box: { ...BOX, quad: QUAD.toReversed() } }, /写反了/], [{ box: { ...BOX, quad: [[0, 0], [23, 0], [23, 50], [0, 50]] } }, /太小/], [{ box: { ...BOX, quad: [[0, 0], [100, 0], [200, 1], [0, 90]] } }, /太窄/],
     [{ box: { ...BOX, quad: [[0, 0], [0, 0], [90, 90], [0, 90]] } }, /太小/],
+    [{ box: { quad: QUAD } }, /^box 有 quad 的只有两种写法：只写 quad.*at、size、tilt 也都写上/], [{ box: { quad: QUAD, at: [0, 0], size: null, tilt: 0 } }, /只有两种写法/], [{ box: { quad: QUAD.toReversed() } }, /^box quad 的四个点写反了/], [{ box: { quad: 1 } }, /缺 at/],
     [{ pose: {} }, /^pose 缺 turn$/], [{ pose: { turn: 4 } }, /0～3/], [{ pose: { turn: 1, mirror: false } }, /只在是 true 时才写/], [{ pad: [1, 2, 3] }, /上、右、下、左/], [{ pad: [-1, 0, 0, 0] }, /上、右、下、左/],
     [{ round: 101 }, /0～100/], [{ size: { w: 1, h: 1 } }, /w、h 只写一样.*写 null/], [{ size: {} }, /要写 w 或 h/], [{ size: { w: 0 } }, /1～1000000/], [{ size: 9 }, /对象/], [{ fill: '#FFF' }, /#rrggbb.*"blur"/], [{ fill: 'red' }, /"blur"/],
   ]) assert.match(why(data) ?? '收了', say, JSON.stringify(data));

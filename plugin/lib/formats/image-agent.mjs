@@ -1,7 +1,7 @@
 // 助手读、写、看图片（tools.mjs 的 read、write、look 问格式的 agent 成员，见 formats/index.mjs）。
 import { BufferError } from '../errors.mjs';
 import { aim, isPath, known } from '../image/doc.mjs';
-import { KIT, bareOf, frameOf } from '../image/frame.mjs';
+import { KIT, bareOf, frameOf, spelled } from '../image/frame.mjs';
 import { boxesFor } from '../image/serve.mjs';
 import { circledIn, listLayers } from './image-places.mjs';
 
@@ -23,10 +23,11 @@ export const imageAgentOn = (serve) => Object.freeze({
   writable: 'frame、layers/<编号>',
   allows: (path) => path === 'frame' || (path.startsWith(LAYER) && isPath(path)),
 
-  /** 照批注圈的那块写的（area: { item, … }）换成点；别的原样。`spot(条目编号)` → 那条批注的位置。 */
+  /** 照批注圈的那块写的（area: { item, … }）换成点；裁剪只写了四个角的补全。别的原样。`spot(条目编号)` → 那条批注的位置。 */
   async check(writes, documents, { spot }) {
     return Promise.all(writes.map(async (write) => {
       const field = write.op === 'update' ? 'patch' : 'data', given = write[field];
+      if (write.path === 'frame' && isObject(given?.box)) return { ...write, [field]: { ...given, box: spelled(documents.get('canvas'), given.box) } };
       if (!isObject(given?.area) || given.area.item === undefined) return write;
       const { item, ...area } = given.area;
       if (area.points !== undefined) throw new BufferError('invalid', `${write.path}：area 里 item 和 points 只给一个`);
