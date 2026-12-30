@@ -11,13 +11,13 @@ const FILES = { a: { id: 'a', path: 'docs/周报.md', title: '第 30 周' }, b: 
 /** 没带文件的首页。`seen` 是模块记得的，近的在前；`open` 是现在有页开着的，`doubt` 是这会儿说不清开不开得到的。钟自己走：`pass(ms)`。 */
 function home({ seen = ['a', 'b'], open = new Set(), doubt = new Set(), fail = null } = {}) {
   const asked = [], drawn = [], marks = new Set();
-  let at = 0, touchedAt = 0, timer = null;
+  let at = 0, timer = null;
   const { shown, turns, says } = hide();
   const world = { seen, open, doubt, fail };
   const stop = new AbortController();
   createViewed({
     session: 's1', on: 'ios', shown, now: () => at,
-    touched: { ago: () => at - touchedAt, onMark: (run) => (marks.add(run), () => marks.delete(run)) },
+    touched: { onMark: (run) => (marks.add(run), () => marks.delete(run)) },
     timers: { setTimeout: (run, ms) => { assert.equal(timer, null, '同时只排一次'); return (timer = { run, at: at + ms }); }, clearTimeout: (one) => { if (one && one === timer) timer = null; } },
     ask: async (path, body, { limit }) => {
       asked.push([path, body]);
@@ -32,7 +32,7 @@ function home({ seen = ['a', 'b'], open = new Set(), doubt = new Set(), fail = n
     rows: () => drawn.at(-1)?.map((one) => one.name),
     show: async () => { turns('hidden'); turns('visible'); await settle(); },
     /** 人碰了一下。 */
-    touch: async () => { touchedAt = at; for (const run of [...marks]) run(true); await settle(); },
+    touch: async () => { for (const run of [...marks]) run(true); await settle(); },
     async pass(ms) {
       for (const until = at + ms; ;) {
         if (!timer || timer.at > until) { at = until; return; }
