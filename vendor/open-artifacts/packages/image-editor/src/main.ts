@@ -257,7 +257,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     if (!layers.ready() || !desk.paper()) return;
     const { w, h, map } = desk.plane()!;
     const now = JSON.stringify([w, h, map]);
-    picture.show(desk.docs(), desk.trial()?.held ?? false, typing.hidden());
+    picture.show(desk.docs(), { held: desk.trial()?.held ?? false, hidden: typing.hidden() });
     const { picked } = desk.hand.get();
     const words = picked && desk.layer(picked.id)?.text;
     if (words) fonts.need(words.t); // 选中了就先取字体：双击进去就是对的样子
