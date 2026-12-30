@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：图钉按压不压字挑摆在点的哪一边。图钉可以停在元素旁边、和那一行齐。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：图钉按压不压字挑摆在点的哪一边。图钉可以停在元素旁边、和那一行齐。`spreadPins` 右边放不下就往左排，用来错开小点。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Pin geometry shared by every editor's comments. Pure.
  *
@@ -70,18 +70,33 @@ export function screenBox(camera: Camera, r: Box): { left: number; top: number; 
 
 /**
  * Pins that would sit on top of each other are fanned out: a pin within
- * `gap` screen px of an earlier one moves right by `gap` until it is clear.
+ * `gap` screen px of an earlier one moves right by `gap` until it is clear,
+ * or left when that would take it past `right`.
  * Input order is kept; returns the shifted screen points.
  */
-export function spreadPins(points: readonly Point[], gap = 20): Point[] {
+export function spreadPins(points: readonly Point[], gap = 20, right = Infinity): Point[] {
   const placed: Point[] = [];
   for (const p of points) {
-    let x = p.x;
-    for (let tries = 0; tries < 50 && placed.some((q) => Math.abs(q.x - x) < gap && Math.abs(q.y - p.y) < gap); tries++) x += gap;
-    placed.push({ x, y: p.y });
+    // Screen points carry fractions: one exactly `gap` along must not count as near for a rounding error.
+    const near = gap - 0.01;
+    const clear = (step: number): number => {
+      let x = p.x;
+      for (let tries = 0; tries < 50 && placed.some((q) => Math.abs(q.x - x) < near && Math.abs(q.y - p.y) < near); tries++) x += step;
+      return x;
+    };
+    const x = clear(gap);
+    placed.push({ x: x > p.x && x > right ? clear(-gap) : x, y: p.y });
   }
   return placed;
 }
+
+/** 小点画出来多大（px）。和 `cds/comments.css` 里 `.cds-spare-pin` 的宽、高是同一个数。 */
+export const SPARE = 12;
+/**
+ * 两颗小点至少隔多远（px）：看得见的那一颗不落进隔壁接点按的那一圈。圈每边比小点多出 8，手指是 14：
+ * 和 `cds/comments.css` 里 `.cds-spare-pin::after` 的两个 `inset` 是同一对数，改了一处，另一处跟着改。
+ */
+export const SPARE_GAP = { mouse: SPARE + 8, touch: SPARE + 14 } as const;
 
 /**
  * Where a thread card opens next to its pin: to the right when it fits in

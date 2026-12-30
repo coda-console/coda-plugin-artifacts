@@ -2,7 +2,7 @@
 /** 批注画出来的部分：正文边上的标记、贴着那段字的气泡、列表。卡片和列表是 editor-kit 的，和白板同一套。 */
 import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { AllComments, AskMark, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
+import { AllComments, asideStyle, AskMark, Avatar, CommentComposer, CommentPopover, CommentsLayer, GoneCard, NearCard, ThreadCard, TuneMark, commentListRoom, useNearChrome, type CommentPopoverProps } from '@openartifactsai/editor-kit/react';
 import { MAYBE, MAYBE_MARK } from '@openartifactsai/editor-kit';
 import { followHeight } from './card-height.ts';
 import { MARK, WORDS } from './choices.ts';
@@ -181,12 +181,14 @@ export function RemarksView({ remarks, away }: { remarks: Remarks; /** 正在看
   const { comments } = remarks;
   const { rail, pins, checks, hidden, aside, agent, top } = remarks.layout();
   const known = comments.store((s) => s.threads);
+  /** 一处一处加减时，点到标记不算，标记和小点就让开。 */
+  const adding = comments.store((s) => s.adding);
   return (
     <>
       {rail && !away
         ? createPortal(
             <CommentsLayer className="md-marks" mark="data-md-marks" onEscape={() => remarks.dismiss()}>
-              <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', opacity: hidden || aside ? 0 : 1, visibility: hidden || aside ? 'hidden' : 'visible', transition: 'opacity 160ms, visibility 160ms' }}>
+              <div style={{ position: 'absolute', inset: 0, pointerEvents: 'none', ...asideStyle(hidden || aside || adding) }}>
                 {pins.map((pin) => (pin.spare ? <Spare key={`${pin.of} ${pin.id}`} remarks={remarks} pin={pin} /> : <Mark key={pin.of} remarks={remarks} pin={pin} />))}
               </div>
             </CommentsLayer>,

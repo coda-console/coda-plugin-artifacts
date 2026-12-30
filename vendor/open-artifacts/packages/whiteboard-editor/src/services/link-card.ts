@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。网页链接经宿主的 links 能力交给系统浏览器，打不开时说明；复制元素链接只拷 #element=。大链接卡双击先问卡片自己接不接。点一下链接卡只是选中它，点它的箭头才打开。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。网页链接经宿主的 links 能力交给系统浏览器，打不开时说明；复制元素链接只拷 #element=。大链接卡双击先问卡片自己接不接。点一下链接卡只是选中它，点它的箭头才打开。多选里不出链接的卡。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board links: opening them and their hover card.
  *
@@ -43,6 +43,7 @@ import { useLinkCard } from '../state/link-card.ts';
 import { useSelection, type TextEditTarget } from '../state/selection.ts';
 import { effectiveTool, useTool } from '../state/tool.ts';
 import type { PointerSample } from '../tools/gesture.ts';
+import { pickingMany } from '../tools/many.ts';
 import { pressKind } from '../tools/pen-input.ts';
 import { canEditBoard } from './actions.ts';
 import { enterCard } from './file-card.ts';
@@ -91,9 +92,9 @@ function wordsLinkEditable(node: HTMLElement, id: ElementId | null): boolean {
   return element.type === 'note' || element.type === 'shape' || element.type === 'text';
 }
 
-/** Overlays and tools that own the pointer keep links from opening. */
+/** Overlays and tools that own the pointer keep links from opening. 多选里点的、停的都归加减，不出能改链接的卡。 */
 function pointerTaken(): boolean {
-  return useTool.getState().commentMode || effectiveTool() !== 'select';
+  return pickingMany() || useTool.getState().commentMode || effectiveTool() !== 'select';
 }
 
 /* ------------------------------------------------------------------------ */

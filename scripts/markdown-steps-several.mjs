@@ -31,7 +31,7 @@ ${FILL}
 `;
 
 export function severalSteps(h) {
-  const { check, ev, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, IOS, settled, fold, onDisk, writeFile, at } = h;
+  const { check, ev, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, menu, IOS, settled, fold, onDisk, writeFile, at } = h;
   /** 选中的那一条：手机上选着字时在底下。 */
   const POP = IOS ? '.ca-chrome :is(.cc-pop, .cc-bar[data-mode="words"], .cc-bar[data-mode="phone"]):not([hidden])' : '.ca-chrome .cc-pop:not([hidden])';
   const bar = async () => (await each('.ca-chrome [data-id="picked"], .ca-chrome [data-id="add-words"], .ca-chrome [data-id^="pick-"]')).join('|');
@@ -353,6 +353,48 @@ export function severalSteps(h) {
     await artifact('resolve', { file: name, thread: one.id });
     await fold(); // 处理完的，卡片开着时还画着它在哪
     await until('关掉就都没有了', async () => (await markIds()).length + (await dots()).length === 0);
+  });
+
+  check('several-marks', '标记和小点让开时（藏起来、一处一处加减）：点不到，键盘也走不到；回来以后都行，手指点得到的一圈没变小', async () => {
+    const P = '.md-preview';
+    const name = await open(PLAN, { editing: false, shown: null });
+    await pick('周六早上出发', P);
+    await again();
+    await touch('自己带水', P);
+    await push('pick-say');
+    await until('光标在留话框里', focused);
+    await write('这两处写短');
+    await click('[data-cds-part=send]');
+    const one = await until('记下了', () => thread(name, '这两处写短'));
+    await until('页面也收到了，卡片换成留下的那条', async () => (await markIds())[0] === one.id); // 早一步收卡片，它随后又打开
+    await fold();
+    /** 每一个：[点在正中落在它身上吗, 光标停得上去吗, 标记左边再往外 8 像素还是它吗]。 */
+    const reach = () => ev(`(() => {
+      const deep = (root) => [...root.querySelectorAll('*')].flatMap((node) => [node, ...(node.shadowRoot ? deep(node.shadowRoot) : [])]);
+      const hit = (x, y) => { let at = document.elementFromPoint(x, y); while (at?.shadowRoot?.elementFromPoint(x, y)) at = at.shadowRoot.elementFromPoint(x, y); return at; };
+      return deep(document).filter((node) => node.matches('[data-mark], [data-comment-spare]')).map((node) => {
+        const { left, top, right, bottom } = node.getBoundingClientRect();
+        const [x, y] = [(left + right) / 2, (top + bottom) / 2];
+        const mine = (x, y) => node.contains(hit(x, y));
+        node.focus();
+        const stopped = node.getRootNode().activeElement === node;
+        node.blur();
+        return [mine(x, y), stopped, !node.matches('[data-mark]') || mine(left - 8, y)];
+      });
+    })()`);
+    const all = (yes) => until(yes ? '都点得到、走得到' : '都点不到、走不到', async () => { const got = await reach(); if (got.length !== 2 || got.some(([hit, stopped, wide]) => hit !== yes || stopped !== yes || (yes && !wide))) throw new Error(JSON.stringify(got)); return true; });
+    await all(true);
+    await menu('隐藏批注标记');
+    await all(false);
+    await menu('隐藏批注标记');
+    await all(true);
+    await pick('周六早上出发', P);
+    await again();
+    await says(ONE);
+    await all(false);
+    await shot('several-marks');
+    await push('pick-cancel');
+    await all(true);
   });
 
   check('several-away', '多选到一半、没写字就再指一处、再指一处到一半，换走再回来：不在多选里、没有东西选着；写了一半的话还说着那几处', async () => {

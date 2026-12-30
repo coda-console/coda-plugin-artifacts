@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；多选里不撤销。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Two fingers tapped on the board undo the last change; three redo it
  * (see `tools/touch.ts` {@link fingerUp}). The fingers' brief pinch is
@@ -14,7 +14,7 @@ import type { Camera } from '../lib/camera.ts';
 import { useInteraction } from '../selection/store.ts';
 import { fingerDown, fingerMoved, fingerUp, type FingerTaps } from '../tools/touch.ts';
 import { hint } from './hint.ts';
-import { canEditBoard } from './actions.ts';
+import { canChangeBoard } from './may-change.ts';
 import { redo, undo } from './commands.ts';
 import { setCamera } from './viewport.ts';
 
@@ -27,7 +27,7 @@ const SWALLOW_MENU_MS = 1000;
 function takesFingerTaps(cropEndedAt: number, now: number): boolean {
   const selection = useSelection.getState();
   return (
-    canEditBoard() &&
+    canChangeBoard() &&
     !useTool.getState().commentMode &&
     selection.editing === null &&
     selection.cropping === null &&

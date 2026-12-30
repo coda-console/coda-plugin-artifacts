@@ -355,6 +355,21 @@ test('正在加减时网页停了：从卡片进来的回到卡片，不是的�
   assert.deepEqual([w.now().adding, open(w)], [false, WORDS.slice(0, 2)]);
 });
 
+test('从卡片去加减、再回来：本来就在指的接着指，本来没在指的不留着指；写着的那句都在', async (t) => {
+  const w = await started(t);
+  w.tap(nth(w, 0));
+  w.remarks.begin();
+  for (const on of [true, false]) {
+    w.pointing.point(on);
+    assert.deepEqual([w.pointing.get().on, open(w)?.[0]], [on, WORDS[0]]);
+    w.picks.begin();
+    w.tap(nth(w, on ? 1 : 2));
+    assert.deepEqual([w.now().adding, w.pointing.get().on], [true, true]);
+    w.picks.done();
+    assert.deepEqual([w.now().adding, w.pointing.get().on, open(w)], [false, on, WORDS.slice(0, on ? 2 : 3)]);
+  }
+});
+
 /** 随机：有几句一模一样的字。每一处另外单独跟着文件走一遍，要一字不差；写的字一个不丢；交出去的就是眼前的几处。 */
 async function walk(t, seed, steps = 60) {
   const { int, pick } = random(seed);

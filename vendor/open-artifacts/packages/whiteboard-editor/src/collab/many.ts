@@ -20,8 +20,7 @@ const desk: ManyDesk = {
   start(fresh) {
     const picks = boardComments.picks!;
     if (lookingBack() || useComments.getState().adding) return;
-    const { tool, commentMode, pick, setCommentMode } = useTool.getState();
-    if (commentMode) setCommentMode(false);
+    const { tool, pick } = useTool.getState();
     if (tool !== 'select') pick({ tool: 'select' });
     // 正写着的那句话还能再加就给它加，不然先放在原处。
     if (!fresh && picks.begin()) return;
@@ -47,7 +46,7 @@ const desk: ManyDesk = {
   },
 };
 
-/** 拿起别的工具、进批注模式、看旧版本，都不再加减。回答停掉的函数。 */
+/** 拿起别的工具、进批注模式、看旧版本，都不再加减；反过来，一开始加减，批注模式就让开。回答停掉的函数。 */
 export function connectMany(): () => void {
   const leave = (): void => boardComments.picks?.done();
   const follow = (): void => {
@@ -66,6 +65,9 @@ export function connectMany(): () => void {
     pickLayer(null);
     // 加减的是那句话说的几样，原来选中的不留着，免得以为也算。
     if (open) clear();
+    // 两种状态不同时开着，不管加减从哪儿开始。放在最后：这时 `adding` 已经是真的，写着的那句话才不会跟着批注模式收走。
+    const { commentMode, setCommentMode } = useTool.getState();
+    if (commentMode) setCommentMode(false);
   };
   // 说着的、没写完的几样里有没了的：去掉，跟人说一声。
   const check = (): void => { if (useBoard.getState().revealed) boardComments.picks?.check(); };

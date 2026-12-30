@@ -1,4 +1,4 @@
-// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；看旧版本时不能改；线和文字的颜色（setLineColor、setTextColor）从旧的选中条搬过来。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：将白板编辑器文案改为中文；看方案的效果时按画面上的位置认元素；看旧版本时不能改；线和文字的颜色（setLineColor、setTextColor）从旧的选中条搬过来。「现在能不能改」搬到 may-change.ts。见 vendor/open-artifacts/CHANGES.md。
 /**
  * Board commands on the selection: delete, duplicate, group and ungroup,
  * lock, layer order, align and tidy, nudge and turn, select all, and the
@@ -76,7 +76,7 @@ import { storedLinkOf } from '../elements/links.ts';
 import { typedOtherLink } from '../elements/rich-text.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
 import { MOVED_FIELDS, TURNED_FIELDS, seenBoard, seenPlaces } from '../state/shown-board.ts';
-import { OLD_VERSION_MESSAGE, lookingBack, useLookingBack } from '../state/looking-back.ts';
+import { OLD_VERSION_MESSAGE, lookingBack } from '../state/looking-back.ts';
 import { useSelection } from '../state/selection.ts';
 import {
   ALIGN_ACTION_LABELS,
@@ -104,6 +104,7 @@ import {
   turnedMessage,
   type ColorTarget,
 } from './announce.ts';
+import { canEditBoard, useCanEditBoard } from './may-change.ts';
 import { maybeSession } from './session.ts';
 import { flushTableCell, tableEditor } from './table-edits.ts';
 
@@ -111,20 +112,7 @@ import { flushTableCell, tableEditor } from './table-edits.ts';
 /* Who, what and whether                                                    */
 /* ------------------------------------------------------------------------ */
 
-/**
- * Whether the viewer may change the board. Without a session (tests, a
- * local preview) the board is editable; the session's role decides
- * otherwise. Not while an old version is looked at.
- */
-export function canEditBoard(): boolean {
-  return !lookingBack() && (maybeSession()?.canEdit ?? true);
-}
-
-/** {@link canEditBoard} for a view: renders again when it changes. */
-export function useCanEditBoard(): boolean {
-  useLookingBack((state) => state.on);
-  return canEditBoard();
-}
+export { canEditBoard, useCanEditBoard };
 
 /** Why the board cannot be changed now. */
 export function readOnlyMessage(): string {

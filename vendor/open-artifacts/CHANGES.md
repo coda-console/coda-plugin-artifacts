@@ -22,6 +22,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `editor-kit/src/chrome/{index,mount}.ts` | `Selection.words`；底边多一种样子：选着字时换成那一条，字放下了原来的回来；键盘上有一排时，几颗说话的放进那一排最前面，最窄的手机放不下就先收紧、再让开撤销和重做，`完成` 一直看得到。不挪正文，不随滑动藏 |
 | `markdown-editor/src/{document.tsx,preview,sheet,old-view,remarks}.ts`、`chrome/{bar,editor,tools}.ts` | 三处（预览、编辑、看旧版本）都从 `watchWords` 问选着哪一段；编辑时直接照页面的选区算，不等编辑器听到。手指选字时一头拖出正文的，算落在正文里的那一截。`pressed` 只管鼠标。一处一处加减时，手指一选着就有 `加上`、`去掉`，拖着不收，原来的 `caught` 并进来 |
 | `whiteboard-editor/src/chrome/tools.ts` | 打字时选着几个字的，交 `words`；按着时不重画 |
+| `markdown-editor/src/RemarksView.tsx`、`editor-kit/src/collab/CommentViews.tsx` | 一处一处加减时，页边的标记和小点让开，和白板一样：点不到，键盘也走不到。原来还露着，点了没反应。收起来共用 `asideStyle` 一份写法 |
 | `html-editor/src/{desk,pointing,main}.ts`、`chrome/point.ts` | 照选着的几个字来的那一处记着 `system`，走到外面一圈也算；按着外框的按钮时，网页说字放掉了先攒着，这一下完了再算 |
 
 ## 2026-12-30：网页去掉一处以后马上再点原处，加得回来
@@ -2234,25 +2235,31 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 
 ## 2026-12-29：白板上选几样，再一起说
 
-鼠标拖空白处改成框选，挪画面用两指滑、按住右键或空格拖。底边多一颗「多选」（iPhone 在 ＋ 里）：点一下加上、再点去掉，拖一个框只加，什么也不挪、不打开。选好了说一句，或者写到一半点「再指一处」接着加减。几样各描一圈，画面上看得出是正在框、正在加减，还是在说着。
+鼠标拖空白处改成框选，挪画面用两指滑、按住右键或空格拖。底边多一颗「多选」（iPhone 在 ＋ 里）：点一下加上、再点去掉，拖一个框只加，什么也不挪、不打开。多选里只改选着的是哪几样，不改白板：剪切、粘贴、拖文件、撤销都先不管用，复制照旧。选好了说一句，或者写到一半点「再指一处」接着加减。几样各描一圈，画面上看得出是正在框、正在加减，还是在说着。
 
 路径相对 `packages/whiteboard-editor/src/`。
 
 | 文件 | 改动 |
 | --- | --- |
 | `tools/many.ts`（新增） | 正在加减没有、说着哪几样、框着哪几样、键盘走到哪一样。画布只看这一份，不认识批注。 |
-| `collab/many.ts`（新增） | 上面那一份接到批注的 `picks` 上：点到一组一起加减，至少留一样；换工具、进批注模式、看旧版本就不再加减；白板变了，把没了的去掉。 |
+| `collab/many.ts`（新增） | 上面那一份接到批注的 `picks` 上：点到一组一起加减，至少留一样；换工具、进批注模式、看旧版本就不再加减；反过来，不管从哪儿开始加减，批注模式都让开，只在这一处收住；白板变了，把没了的去掉。 |
 | `collab/board-places.ts`（新增） | 几样怎么装进一个锚、怎么拆回来。存法没变，旧版读得了。超过 50 样时，这一片里的都选着就说这一片，夹着没选的不开卡片，说一声。没了的那一样还叫得出名字。 |
 | `tools/select.ts` | 鼠标拖空白处、区域里空着的地方是框选：碰到就算，区域要整个框进去，锁着的不算；什么也没框到就是没选，不再退回去选外面那块区域。⇧ 只加不减。⇧ 在同一样上快点两下是加上又去掉，不当双击（原来会把链接卡打开、进去打字）。手指按住空白再拖，框完就在多选里。 |
 | `tools/old-version.ts` | 看旧版本时鼠标拖是框选，几样能一起恢复；手指、空格照旧挪画面。 |
 | `tools/hit.ts`、`tools/hover.ts`、`styles.css` | 多选时区域只认标题，里面空着的、挨着边框的都算空白；指针旁边带加号、减号；网页卡、计时器这时不接鼠标。 |
 | `services/select-hints.ts`（新增） | 头两次框选说一句怎么挪画面；iPhone 头两次只选中一样，说一句多选在哪；想从里面拖着挪区域的，说一句拖它的标题。代替 `services/pan-hint.ts`（删除）。 |
-| `services/keyboard.ts`、`services/context-menu.ts` | 多选时：Tab、⇧Tab、Home、End 逐样走，只挪焦点；回车加减；⌘A 全加；方向键挪画面；删除、复制、编组这些先不管用；不出右键和长按的菜单。 |
+| `services/keyboard.ts`、`services/context-menu.ts` | 多选时：Tab、⇧Tab、Home、End 逐样走，只挪焦点；回车加减；⌘A 全加；方向键挪画面；删除、创建副本、编组这些先不管用；不出右键和长按的菜单。 |
+| `services/may-change.ts`（新增）、`services/actions.ts` | `canEditBoard()` 搬到这一份，加 `canChangeBoard()`：人的手和键盘现在能不能改白板，多选里不能。每个入口动手之前问这一句；正打着的字落下、传完的图、助手的改动不经过它，照旧进。 |
+| `services/{clipboard,drop,commands,finger-taps}.ts` | 都问上面那一句：多选里不剪切、不粘贴，拖着文件经过时不亮、鼠标显示放不下，撤销、重做（键盘、两指三指点、宿主来的）不动。复制拷的是打着勾的那几样，从一句话进来加减时也拷得到。 |
+| `elements/TableControls.tsx`、`services/link-card.ts` | 多选里只选着一张表格时，边上加行、加列、拖列宽的钮收着；停在链接上不出能改链接的卡。 |
+| `collab/proposal-panel.ts`、`chrome/tune.tsx` | 多选里「采纳」灰着，取值照样能拨、看效果。 |
 | `services/sync.ts` | 别人删了选着的几样，说一声少了几处。 |
 | `selection/SelectionOverlay.tsx`、`selection/selection.css` | 三种样子：框着是虚线框、框到谁当场亮；多选是每样一圈、右上角打勾；说着几样是每样一圈。几样选着时，包住全部的大框退淡。 |
 | `selection/AreaMarquee.tsx`、`selection/area-marquee.ts` | 删除，没有别处用。 |
-| `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。多选开着时标记、小点、页边的「更多批注」都让开，点得到底下的东西，退出来回到原处。 |
+| `collab/{comments.ts,say.ts,AreaGrip.tsx,CollabBoardLayer.tsx,CommentPins.tsx,collab.css}` | 说着几样时每样一圈；标记钉在还在的头一样右上角，别的几样各一颗小点。原来只有一个标记，钉在包住全部的框角上，看不出说的是哪几样。多选开着时标记、小点、页边的「更多批注」都让开，点得到底下的东西，退出来回到原处。离开批注模式照旧收掉没写完的话，正在给它加减时不收。 |
 | `packages/editor-kit/src/collab/CommentViews.tsx`、`services/keyboard.ts`、`collab/CommentPins.tsx` | 焦点停在批注标记上时，Esc 和按在画布上一样一层一层退，光标回画布：标记层里没人要的那一下经可选的 `onEscapeLeft` 交给白板。原来收了卡片就到头，选着的放不掉。 |
+| `packages/editor-kit/src/collab/{pins.ts,CommentViews.tsx,cds/comments.css}` | 几条批注都说到同一样、两样的角挨得很近时，小点错开画，互相不盖住；手指点标记的那一圈，朝着它指的那一点的一边不外扩（原来四边各多 4px，压着同一个角上小点的正中），标记和小点各点各的：各条批注的在前，正写着的那句排最后，不挤走别人的；右边放不下往左排。标记和小点收起来是同一条，藏着时按 Tab 走不到、按回车开不出来。原来小点叠在一处，只有最后那条打得开；藏起来以后键盘还到得了。 |
+| `packages/editor-kit/src/chrome/{index,items,mount}.ts` | 条上的一颗可以标 `card`：贴身卡片开着时按它不算点旁边，卡片由它自己收。底边的「多选」标着：写到一半按它，几样加到这句话上（原来那一下先把卡片收走了，只能另选几样）。 |
 | `chrome/{act,bottom,facts,icons,read,tools,mount}.ts`、`chrome/talk.tsx` | 「多选」那一颗；框着的时候选中条收着；按着 ⇧ 时选中条让开；多选时底下换成那一条，不能批注的白板上没有「说一句」。 |
 
 ## 2026-12-29：一句话说着几处，网页和文档

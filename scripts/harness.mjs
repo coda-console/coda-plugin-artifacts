@@ -2422,12 +2422,13 @@ try {
       const pin = ${DEEP}(${JSON.stringify(pin)})[0], pop = document.querySelector('.ca-chrome .cc-pop');
       if (!pin || !pop || pop.hidden) return null;
       const p = pin.getBoundingClientRect(), b = pop.getBoundingClientRect(), e = document.querySelector('#root [data-wb-id="e4"]').getBoundingClientRect();
-      const grow = matchMedia('(pointer: coarse)').matches ? 44 : p.width;
-      const hot = { x: p.x + p.width / 2 - grow / 2, y: p.y + p.height / 2 - grow / 2 };
+      // 接点按的那一圈照样式里真的读：手指下只有朝着那一点的一边不外扩，不是四边一样大。
+      const ring = getComputedStyle(pin, '::before'), more = (side) => ring.content === 'none' ? 0 : -parseFloat(ring[side]) || 0;
+      const hot = { x: p.x - more('left'), y: p.y - more('top'), r: p.right + more('right'), b: p.bottom + more('bottom') };
       let hit = document.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2);
       while (hit?.shadowRoot) { const inner = hit.shadowRoot.elementFromPoint(p.x + p.width / 2, p.y + p.height / 2); if (!inner || inner === hit) break; hit = inner; }
       return {
-        tappable: hit === pin || pin.contains(hit), covered: Math.max(0, Math.min(hot.x + grow, b.right) - Math.max(hot.x, b.left)) * Math.max(0, Math.min(hot.y + grow, b.bottom) - Math.max(hot.y, b.top)),
+        tappable: hit === pin || pin.contains(hit), covered: Math.max(0, Math.min(hot.r, b.right) - Math.max(hot.x, b.left)) * Math.max(0, Math.min(hot.b, b.bottom) - Math.max(hot.y, b.top)),
         below: b.top >= e.bottom, top: e.top, left: e.left, popTop: b.top, popLeft: b.left, pinTop: p.top, H: innerHeight,
       };
     })()`);
