@@ -164,6 +164,7 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
   const library = new Map(); // 造过的每一块原料：编号 → 字节
   const known = new Map(); // 编号 → [宽, 高]
   const opened = new Map(); // 解开过的
+  const spoiled = new Set(); // 图头好好的、画不了的：不拿去当小图，那样停手以后写不进去是应该的，「没毛病」那条就没得核对
   const deep = new Set(); // 16 位的：放进来当小图要先转一份，这里不走那条
   const keep = (bytes, w, h) => {
     const hash = sha256(bytes);
@@ -197,13 +198,13 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
     /** 图头好好的，里面的像素坏了。 */
     rotten(what) {
       const bytes = photo(what), [w, h] = known.get(sha256(bytes));
-      const same = (made) => (deep.has(sha256(bytes)) && deep.add(sha256(made)), made);
+      const same = (made) => (spoiled.add(sha256(made)), deep.has(sha256(bytes)) && deep.add(sha256(made)), made);
       if (!jpg) return same(keep(Buffer.concat([bytes.subarray(0, 8), ...chunksOf(bytes).map(([name, data]) => chunk(name, name === 'IDAT' ? data.subarray(0, data.length >> 1) : data))]), w, h));
       // 去掉量化表：图头齐全，一解就错。
       const kept = [];
       let at = 2;
       for (; bytes[at + 1] !== 0xda; at += 2 + bytes.readUInt16BE(at + 2)) if (bytes[at + 1] !== 0xdb) kept.push(bytes.subarray(at, at + 2 + bytes.readUInt16BE(at + 2)));
-      return keep(Buffer.concat([bytes.subarray(0, 2), ...kept, bytes.subarray(at)]), w, h);
+      return same(keep(Buffer.concat([bytes.subarray(0, 2), ...kept, bytes.subarray(at)]), w, h));
     },
     base: 'layers/photo',
     keyOf: (data) => data?.px,
@@ -243,7 +244,7 @@ export function realPicture(seed, { formatOf = (format) => format, crops = false
       const id = pick(IDS), path = `layers/${id}`, now = documents[path], spot = () => [int(w + 8) - 8, int(h + 8) - 4];
       let key;
       const piece = async () => {
-        const old = chance(0.3) ? (await kept()).filter((one) => known.has(one) && !deep.has(one)) : []; // 以前交过的，也可能是一张原图；可能坏了
+        const old = chance(0.3) ? (await kept()).filter((one) => known.has(one) && !deep.has(one) && !spoiled.has(one)) : []; // 以前交过的，也可能是一张原图；可能坏了
         if (old.length > 0) key = pick(old);
         else {
           const r = random(int(2 ** 31)), size = [1 + int(12), 1 + int(12)], bytes = keep(pngFrom(r, ...size, sheet(r, ...size, true), 6), ...size);
