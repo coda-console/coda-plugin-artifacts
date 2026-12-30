@@ -13,12 +13,14 @@ import { BufferError } from '../errors.mjs';
 import { BLOCK, CELL, render } from './core.mjs';
 import { LIMITS, layersIn, layersOf, shown } from './doc.mjs';
 import { open, preview, relay, saving, shotOf } from './file.mjs';
+import { planeOf } from './frame.mjs';
 import { headOf, megabytesOf, MOST } from './head.mjs';
 import { colored, convert as recolor, SRGB } from './icc.mjs';
 import { crop, numbersOf, resize } from './pixels.mjs';
 import { make } from './png.mjs';
 import { scene } from './scene.mjs';
 import { draw } from './type.mjs';
+import { photoOn } from './warp.mjs';
 
 const [kind, limit, idle = '30000'] = process.argv.slice(2);
 /**
@@ -201,15 +203,15 @@ const work = {
     return { w: small.w, h: small.h };
   },
 
-  /** 原图缩到 n 分之一，切成 1024 见方的几块。里面是文件自己的数，不带色彩配置。 */
-  async tiles({ src, key, n, tiles }) {
-    const it = await load(fetch(src, key));
+  /** 原图缩到 n 分之一，切成 1024 见方的几块。里面是文件自己的数，不带色彩配置。给了 `box`、`pose` 的，切的是裁过的平面里四边以内那一块，格子从它的左上角数起。 */
+  async tiles({ src, key, n, tiles, box, pose }) {
+    const it = await load(fetch(src, key)), plane = box || pose ? planeOf(it, { box, pose }) : it, [W, H] = [plane.w, plane.h].map((side) => Math.ceil(side / n));
     const small = n > 1 ? resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)) : it, made = [];
     for (const { tile: [column, row], to } of tiles) {
-      const x = column * TILE, y = row * TILE, w = Math.min(TILE, small.w - x), h = Math.min(TILE, small.h - y);
+      const x = column * TILE, y = row * TILE, w = Math.min(TILE, W - x), h = Math.min(TILE, H - y);
       if (w <= 0 || h <= 0) throw new Error('这一块在图外面');
       await pause();
-      put(to, make(crop(small, [x, y, w, h]), { level: 1 }));
+      put(to, make(plane === it ? crop(small, [x, y, w, h]) : photoOn(it, { box, pose }, small, [W, H], [x, y, w, h]), { level: 1 }));
       made.push({ w, h });
     }
     return { tiles: made };
@@ -224,12 +226,12 @@ const work = {
     return { w: small.w, h: small.h, from: [it.w, it.h] };
   },
 
-  /** 一层字。`like`：是 sRGB 以外的那张图，{ src, key }。 */
+  /** 一层字。`like`：是 sRGB 以外的那张图，{ src, key }。回话里的 `size` 是没缩的时候多大：裁过以后画在哪照它算，不拿缩过的乘回去。 */
   async text({ n, text, glow, like, to: path }) {
-    const { data, ...rest } = draw(text, { n, to: likeOf(like), glow });
+    const { data, ...rest } = draw(text, { n, to: likeOf(like), glow }), { at, w, h } = n === 1 ? rest : draw(text);
     await pause();
     put(path, deflateSync(data, { level: 1 }));
-    return rest;
+    return { ...rest, size: { at, w, h } };
   },
 
   /** 一张小图缩到 n 分之一的 `size`。 */

@@ -11,6 +11,7 @@ import { readFile, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { BufferError } from '../errors.mjs';
 import { copyOriginal, hashOf, madeKey } from '../matter.mjs';
+import { planeOf } from './frame.mjs';
 import { headOf } from './head.mjs';
 
 const CHILD = fileURLToPath(new URL('./child.mjs', import.meta.url));
@@ -48,7 +49,7 @@ let version = null;
 function by() {
   if (version) return version;
   const hash = createHash('sha256');
-  for (const file of ['child', 'core', 'doc', 'exif', 'file', 'head', 'heic', 'icc', 'jpg', 'parts', 'pixels', 'png', 'scene', 'type', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
+  for (const file of ['child', 'core', 'doc', 'exif', 'file', 'frame', 'head', 'heic', 'icc', 'jpg', 'parts', 'pixels', 'png', 'scene', 'type', 'warp', 'webp']) hash.update(readFileSync(new URL(`./${file}.mjs`, import.meta.url)));
   hash.update(JSON.stringify(JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).dependencies));
   return (version = hash.digest('hex').slice(0, 16));
 }
@@ -486,22 +487,23 @@ export function deskFor(host, { note = () => {}, script = CHILD, sips = SIPS, id
       return made;
     },
 
-    /** 原图缩到 `n` 分之一，要 `tiles` 里的几块 [列, 行]。→ { tiles: [{ tile, key, as, w, h }] }。 */
-    async tiles({ canvas, source, store, n, tiles, ...rest }) {
-      const made = await heavy.ask(kept(store, tiles.map((tile) => ({ how: ['tile', n, tile], from: [canvas.src] })), async (lacking, paths, hand) => {
+    /** 原图缩到 `n` 分之一，要 `tiles` 里的几块 [列, 行]；给了 `box`、`pose` 的，切的是裁过的平面里四边以内那一块。→ { tiles: [{ tile, key, as, w, h }] }。 */
+    async tiles({ canvas, source, store, n, tiles, box, pose, ...rest }) {
+      const { key: taken } = planeOf(canvas, { box, pose }), cut = taken === null ? {} : { box, pose }; // 照片一个点都没动过的，和没裁是同一件
+      const made = await heavy.ask(kept(store, tiles.map((tile) => ({ how: ['tile', n, tile, ...(taken === null ? [] : [taken])], from: [canvas.src] })), async (lacking, paths, hand) => {
         const { path, free } = await photoOf(canvas, source, store, hand);
-        const answer = await hand.talk({ do: 'tiles', src: path, ...(free ? {} : { key: canvas.src }), n, tiles: lacking.map((i, k) => ({ tile: tiles[i], to: paths[k] })) }, SHORT_MS);
+        const answer = await hand.talk({ do: 'tiles', src: path, ...(free ? {} : { key: canvas.src }), n, ...cut, tiles: lacking.map((i, k) => ({ tile: tiles[i], to: paths[k] })) }, SHORT_MS);
         return answer.tiles;
       }), rest);
       return { tiles: made.map(({ key, w, h }, i) => ({ tile: tiles[i], key, as: 'png', w, h })) };
     },
 
-    /** 一层字。→ { key, as, w, h, at, missing, glow? }；`glow` 是照那张图换好的光晕颜色。 */
+    /** 一层字。→ { key, as, w, h, at, missing, size, glow? }；`size` 是 `n` 为 1 时的 { at, w, h }，`glow` 是照那张图换好的光晕颜色。 */
     async text({ canvas, source, store, n, text, glow = null, ...rest }) {
       const color = glow && { color: glow.color }; // 光晕的模糊、挪多远不影响字的像素
       const [made] = await light.ask(kept(store, [{ how: ['text', n, text, color, likeKey(canvas)], from: [] }], async (_, [to], hand) => {
-        const { w, h, at, missing, glow: mixed } = await hand.talk({ do: 'text', n, text, glow: color, ...await likeOf(canvas, source), to }, SHORT_MS);
-        return [{ w, h, at, missing, ...(mixed ? { glow: mixed } : {}) }];
+        const { w, h, at, missing, size: whole, glow: mixed } = await hand.talk({ do: 'text', n, text, glow: color, ...await likeOf(canvas, source), to }, SHORT_MS);
+        return [{ w, h, at, missing, size: whole, ...(mixed ? { glow: mixed } : {}) }];
       }), rest);
       return { as: 'rgba-deflate', ...made };
     },

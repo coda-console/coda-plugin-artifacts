@@ -2896,7 +2896,7 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 裁剪是单独一份 `frame`，六项都可以没有：`{ box?, pose?, pad?, round?, size?, fill? }`，各项的意思在 `plugin/lib/image/README.md`。它不是一层。
 
 - 没有这一份和一项都没有是一回事：写完一项不剩就记成去掉，空的不存。不带 `ifMatch` 的 `update` 写到没有的也收。
-- 六项各管各的，只有 `box` 和照片至少要重叠 16 × 16 那么大，不然是 `invalid`。助手的写、人的动作、采纳、恢复在同一处查（适配器的 `normalize`）。
+- 六项各管各的，只有 `box` 要看着原图收：框里露着的照片至少要有 16 × 16 那么大（写了 `quad` 的照拉正以后量，四个角外面的照片也算），不然是 `invalid`。助手的写、人的动作、采纳、恢复在同一处查（适配器的 `normalize`）。
 - `update` 照合并补丁走：换一个没有 `quad` 的框，要写 `quad: null`，不然原来那四个角还在。
 - 读一版、比较两版里单独一项 `frame`，不在 `layers`、`changed` 里：读一版是整份，比较是 `{ 哪一项: { before, after } }`，没有的一边是 `null`；这一版不认识的是 `{ unknown: true }`。
 - 外面换图：认得出是写过的那张，裁剪和层一起回来；认不出的当新的底图，裁剪没了。
@@ -2917,11 +2917,12 @@ applyWrites(docs, writes, { isPath: (path) => isPath(path) && isPersisted(path),
 
 ### 工具
 
-- `read`：`{ canvas: { path, hash, w, h, kind }, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
+- `read`：`{ canvas: { path, hash, w, h, kind }, frame?, layers: [{ id, path, kind, name, by, hash, box?, hidden?, locked?, off? }], full?, numbers? }`。`layers` 从下到上。`off` 是圈的那块为什么停用了。这一版不认识的层只有 `{ id, unknown: true }`。
+  - 裁过的才有 `frame: { path, hash, w, h, held?, quad?, pad?, map }`：成品多宽多高，`held` 是给哪一条收小了（`times` `pixels` `side` `room`），`quad: true` 是四角拉正着，`map` 是九个数，原图上的一点乘出来是成品上的一点。`ids` 里写 `frame` 就在 `full` 里给整份。这一版不认识的是 `{ path, hash, unknown: true }`。
   - `area: [x, y, 宽, 高]` 另回那一块合成以后的颜色和亮度，在 `numbers` 里；数不出来是 `numbers: { error }`，别的照给。
   - 能改、但存回去会丢东西的带 `note`（一句话，同快照的那个），第一次改之前说给人听；改过一次以后不再带。
-- `write`：只写 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
-  - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画布外面）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）。这几样量不出来不算没写成。
+- `write`：只写 `frame` 和 `layers/<编号>`。放图写 `src`（文件路径），模块留成原料、换成 `px` 和 `of`；也可以直接写已经留着的原料的编号 `px`，同样要读得出头。四色、HEIC、16 位的先转成 PNG，超过 2400 万像素或一边超过 8192 的先缩小，回执的 `shrunk` 说从多大缩到多大。人圈过的一块写 `area: { item: '<条目>', feather }`，点照那条批注填。
+  - 写成以后回执另带 `boxes`（`{ 编号: { box, out? } }`，`out` 是有一部分或整个在画外面：没裁过的看画布，裁过的看眼前的成品，加的边也算画里，`box` 照旧是原图坐标）、`touched`（碰了不是这个会话加的层）、`missing`（字体里没有、换成系统字的字）；图裁过的带 `frame: { w, h, held?, quad? }`，这一批把裁剪去掉了是 `null`。这几样量不出来不算没写成。
 - `look`：`{ file, only?, area? }`，回一张 PNG，最长边不超过 2000；`area` 小的整数倍放大，长边到 800 左右，几倍就是图宽 ÷ `area` 的宽（伸出画布的先裁掉）。`only` 只看一层；调色层和藏着的层看不了，会说为什么。
 
 ### 路由

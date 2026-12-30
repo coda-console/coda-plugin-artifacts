@@ -13,7 +13,7 @@ import { registerTools } from '../../plugin/lib/tools.mjs';
 import { shelfOf } from './derived-env.mjs';
 import { kindOf, mockCoda, request, tempDir, workspaceOf } from './mock-coda.mjs';
 
-/** `files`：{ 工作目录里的名字: 字节 }；头一个是图。`desk`：不给就是真的（会起进程）。`clones`：当磁盘能不能写时复制；`platform`：当场叫会话的那一半（platform.mjs），不给就叫不动；`pause`：再叫之前怎么等，不给就真等。；`adapt`：登记之前在格式外面再包一层（回答里的 `format` 还是没包的）。 */
+/** `files`：{ 工作目录里的名字: 字节 }；头一个是图。`desk`：不给就是真的（会起进程）。`clones`：当磁盘能不能写时复制；`platform`：当场叫会话的那一半（platform.mjs），不给就叫不动；`pause`：再叫之前怎么等，不给就真等；`adapt`：登记之前在格式外面再包一层（回答里的 `format` 还是没包的）。 */
 export async function imageEnv(t, files, { desk: given, other, clones = true, platform, pause, derived, adapt = (format) => format } = {}) {
   const root = await tempDir(), state = join(root, 'state'), checkout = join(root, 'work');
   await Promise.all([mkdir(state), mkdir(checkout)]);

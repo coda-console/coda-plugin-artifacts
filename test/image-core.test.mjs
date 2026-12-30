@@ -8,11 +8,11 @@ import { random } from './support/random.mjs';
 
 const px = (...rgba) => new Uint8ClampedArray(rgba);
 
-test('要进页面的四个文件：不引 node: 和三个图片库，不用各家引擎算得不一样的函数', () => {
-  for (const file of ['core.mjs', 'doc.mjs', 'scene.mjs', 'frame.mjs']) {
+test('要进页面的五个文件：不引 node: 和三个图片库，不用各家引擎算得不一样的函数', () => {
+  for (const file of ['core.mjs', 'doc.mjs', 'scene.mjs', 'frame.mjs', 'warp.mjs']) {
     const code = readFileSync(new URL(`../plugin/lib/image/${file}`, import.meta.url), 'utf8').replace(/\/\/.*|\/\*[\s\S]*?\*\//g, '');
     const imports = [...code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*'([^']+)'/g)].map((m) => m[1]);
-    assert.deepEqual(imports, { 'core.mjs': [], 'doc.mjs': ['./core.mjs'], 'scene.mjs': ['./core.mjs', './doc.mjs'], 'frame.mjs': ['./doc.mjs'] }[file]);
+    assert.deepEqual(imports, { 'core.mjs': [], 'doc.mjs': ['./core.mjs'], 'scene.mjs': ['./core.mjs', './doc.mjs', './frame.mjs'], 'frame.mjs': ['./doc.mjs'], 'warp.mjs': ['./frame.mjs'] }[file]);
     assert.doesNotMatch(code, /\b(?:Buffer|process|require|document|window)\b|\*\*|\bMath\.(?!(?:abs|ceil|floor|max|min|round|sqrt|imul)\b)/, file);
   }
 });

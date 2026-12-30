@@ -128,7 +128,11 @@ test('框里几乎没有照片的不收，人、助手、采纳问的是同一�
   assert.deepEqual([error.code, /几乎没有照片/.test(error.message)], ['invalid', true]);
   await assert.rejects(env.agent({ op: 'set', path: 'frame', data: { box: off } }), { code: 'invalid', message: error.message });
   await assert.rejects(env.agent({ op: 'update', path: 'frame', patch: { box: { ...BOX, at: [900, 900], quad: QUAD } } }), { code: 'invalid', message: /拉正以后那张图/ });
+  // 四个角整个在照片外面：框在四个角里也不收；挪回照片上的收。
+  const beyond = { at: [0, 0], size: [30, 30], tilt: 0, quad: [[100, 0], [140, 0], [140, 30], [100, 30]] };
+  for (const refused of [(await env.act({ do: 'frame', set: { box: beyond } })).error, await env.agent({ op: 'set', path: 'frame', data: { box: beyond } }).catch((caught) => caught)]) assert.deepEqual([refused?.code, /几乎没有照片/.test(refused?.message)], ['invalid', true]);
   assert.equal(await env.frame(), undefined);
+  await env.crop({ box: { ...beyond, at: [-80, 0] } });
   await env.crop({ box: { ...off, size: [16, 26] } }); // 露着 260
   const { version, log } = await env.buffer.snapshot(env.id);
   await assert.rejects(runtimeFor(env.buffer, env.state).commit(env.id, { session: 's1', stack: 's-a', basis: { kind: 'artifact', version, log }, operation: 'op-1', proposal: 'p1', inputs: {}, writes: [{ op: 'update', path: 'frame', patch: { box: off } }] },
@@ -296,13 +300,15 @@ test('页面先画的和模块收下的一样：裁剪、带着挪多少的', as
 
 /* ---- 说成一句话 ---- */
 
-test('改了哪几样说成一句：十种；几样都有的挑最前面三样', () => {
+test('改了哪几样说成一句：十种，去掉的说去掉了；几样都有的挑最前面三样', () => {
   const say = (was, now) => sayOne('frame', was, now), tilted = { ...BOX, tilt: 2 }, straight = { ...BOX, quad: QUAD };
   for (const [was, now, want] of [
     [null, { box: BOX }, '裁了'], [{ box: BOX }, { box: OTHER }, '裁了'], [{ box: BOX }, { box: tilted }, '摆平了'], [{ box: BOX }, { box: { ...OTHER, tilt: 1 } }, '裁了，摆平了'], [{ box: BOX }, { box: straight }, '拉正了'],
     [null, { pose: { turn: 1 } }, '右转了'], [null, { pose: { turn: 3 } }, '左转了'], [{ pose: { turn: 3 } }, null, '右转了'], [null, { pose: { turn: 2 } }, '右转了'], [null, { pose: { turn: 0, mirror: true } }, '翻了'],
     [null, { pose: { turn: 2, mirror: true } }, '翻了'], [{ pose: { turn: 1 } }, { pose: { turn: 3, mirror: true } }, '翻了'], [{ pose: { turn: 1, mirror: true } }, { pose: { turn: 2, mirror: true } }, '右转了'],
     [null, { pad: [1, 1, 1, 1] }, '加了边'], [null, { fill: 'blur' }, '换了底色'], [null, { round: 9 }, '改了圆角'], [null, { size: { w: 9 } }, '改了大小'],
+    [{ box: straight }, { box: BOX }, '不拉正了'], [{ box: straight }, null, '不拉正了'], [{ pad: [1, 1, 1, 1] }, null, '去掉了边'], [{ pad: [1, 0, 0, 0] }, { pad: [0, 0, 0, 0] }, '去掉了边'], [{ pad: [1, 1, 1, 1] }, { pad: [0, 0, 2, 0] }, '加了边'],
+    [{ fill: 'blur' }, { round: 3 }, '去掉了底色，改了圆角'], [{ round: 3 }, { round: 0 }, '去掉了圆角'], [{ size: { w: 9 } }, null, '改了大小'], [{ box: BOX }, null, '裁了'],
     [null, { size: { w: 9 }, round: 9, fill: 'blur', pad: [1, 1, 1, 1], pose: { turn: 1 } }, '右转了，加了边，换了底色'], [{ round: 9 }, { round: 9 }, ''],
   ]) assert.equal(say(was, now), want, JSON.stringify([was, now]));
   // 八种朝向到八种朝向：照说的一步一步按过去，到得了那里。两处一句话说不全的：转半圈说成「右转了」，还差一下；「翻了」没说是左右还是上下，差半圈。
@@ -436,7 +442,7 @@ test('采纳过的裁剪按六项退，和模块一样；框连四个点是一�
 
 /* ---- 随机 ---- */
 
-const kindsOf = { undo: 0, redo: 0, frame: 0, gone: 0, born: 0, swapped: 0, others: 0, agent: 0, adopt: 0, moved: 0, off: 0 };
+const kindsOf = { undo: 0, redo: 0, frame: 0, gone: 0, born: 0, fresh: 0, swapped: 0, others: 0, agent: 0, adopt: 0, moved: 0, off: 0 };
 /** 数数，另守一条：写裁剪的没有被拒的；撤销、重做它也没有，除了底图在中间换过、框落到了新的这张外面。 */
 function counted(world, met) {
   const now = async () => (await world.documents()).get('frame'), keys = (data) => Object.keys(data ?? {});
@@ -482,8 +488,9 @@ function counted(world, met) {
       return answer;
     },
     async adopt(tab, writes) {
-      const answer = await world.adopt(tab, writes).catch((error) => never(error, writes));
+      const was = await now(), answer = await world.adopt(tab, writes).catch((error) => never(error, writes));
       if (writes.some(({ path }) => path === 'frame')) met.adopt += 1;
+      if (!was && await now()) met.fresh += 1;
       return answer;
     },
     async restore(tab, version) {
@@ -510,7 +517,7 @@ for (let seed = from; seed <= to; seed += 1) {
     for (const [name, count] of Object.entries(await rounds(t, seed))) total[name] = (total[name] ?? 0) + count;
   });
 }
-test('随机裁剪：每一样都碰到了', (t) => everyKind(t, total, ['undo', 'redo', 'frame', 'gone', 'born', 'swapped', 'others', 'agent', 'adopt', 'moved', 'clean', 'partial', 'again']));
+test('随机裁剪：每一样都碰到了', (t) => everyKind(t, total, ['undo', 'redo', 'frame', 'gone', 'born', 'fresh', 'swapped', 'others', 'agent', 'adopt', 'moved', 'clean', 'partial', 'again']));
 
 test('故意写坏的：不认空的那份当什么，上面这种随机得红', async (t) => {
   let red = 0;

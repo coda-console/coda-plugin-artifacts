@@ -1,0 +1,184 @@
+// 裁过的图怎么画的随机核对（scene 的 framed、finish、warp.mjs）：每条一个函数，收「哪一份代码」和种子，回各种情形碰到几次。
+import assert from 'node:assert/strict';
+import { shotAt } from '../../plugin/lib/image/scene.mjs';
+import { layersOf } from '../../plugin/lib/image/doc.mjs';
+import { frameOf, KIT, planeOf } from '../../plugin/lib/image/frame.mjs';
+import { resize } from '../../plugin/lib/image/pixels.mjs';
+import { photoOn } from '../../plugin/lib/image/warp.mjs';
+import { counter, randomFrame } from './frame-rounds.mjs';
+import { blob, fresh, world } from './image-world.mjs';
+import { random } from './random.mjs';
+
+const same = (a, b, why) => {
+  if (Buffer.from(a.buffer, a.byteOffset, a.length).equals(Buffer.from(b.buffer, b.byteOffset, b.length))) return;
+  const at = a.findIndex((v, i) => v !== b[i]);
+  assert.fail(`${why}：第 ${at >> 2} 个点起不一样，${[...a.subarray(at & ~3, (at & ~3) + 4)]} 和 ${[...b.subarray(at & ~3, (at & ~3) + 4)]}`);
+};
+/** `whole` × `tall` 切成随便大小的几格，先后也随便。 */
+export function cellsOf(r, whole, tall, size) {
+  const out = [];
+  for (let y = 0; y < tall; y += size) for (let x = 0; x < whole; x += size) out.splice(r.int(out.length + 1), 0, [x, y, Math.min(size, whole - x), Math.min(size, tall - y)]);
+  return out;
+}
+const put = (all, whole, [x, y, w, h], one) => { for (let j = 0; j < h; j++) all.set(one.subarray(j * w * 4, (j + 1) * w * 4), ((y + j) * whole + x) * 4); };
+
+/** 一张随机的图，带一份随机的裁法；画布不太大。`pieceOf` 里的原图是没裁的那张。 */
+function framedWorld(seed, { steps = 5, most = 260_000 } = {}) {
+  const it = world(seed), { r, documents } = it, canvas = documents.get('canvas');
+  for (let i = 0; i < 4; i++) it.add();
+  for (let i = 0; i < steps; i++) it.step();
+  for (const [path, data] of documents) if (data.area && r.int(2)) documents.set(path, { ...data, area: { ...data.area, feather: r.pick([500, r.int(501)]) } }); // world 里的羽化都很小
+  for (let i = 0; ; i++) {
+    const frame = randomFrame(r, canvas, { calm: true }), plane = planeOf(canvas, frame);
+    if (i < 200 && plane.w * plane.h > most) continue;
+    if (i < 200) documents.set('frame', frame);
+    break;
+  }
+  const photo = { w: canvas.w, h: canvas.h, data: blob(random(seed + 5), canvas.w, canvas.h, canvas.kind === 'jpeg') }, own = it.pieceOf(1);
+  return { ...it, canvas, photo, frame: documents.get('frame') ?? {}, sizeOf: (layer) => { const { w, h, at } = own(layer); return { w, h, at }; } };
+}
+
+/**
+ * 一格一格拼的和整张算的一个字节不差。页面那边：照片一块一块取、画面一格一格画、一格一格垫底切角，还隔着取几点；整张那边：照片整块取、整张画、整张收尾，缓存从头开始。
+ * `page`：页面用的那一份 { scene, render, finish, soft, photoOn }。
+ */
+export async function piecesAgree(page, seeds, options) {
+  const { seen, hit } = counter();
+  for (const seed of seeds) {
+    const { r, documents, pieceOf, canvas, photo, frame, sizeOf } = framedWorld(seed, options), { out, n: own, way, ...plane } = frameOf(documents), clean = await fresh();
+    // 照平面的大小，或者照后台写回那样：成品比平面小的直接合成那么大。
+    const n = own > 1 && own < 40 && r.int(2) ? own : 1, size = n > 1 ? [out.w, out.h] : undefined, it = n > 2 ? resize(photo, Math.ceil(photo.w / 2), Math.ceil(photo.h / 2)) : photo;
+    const why = `种子 ${seed}，n ${n}，${JSON.stringify(frame)}`, [, , W, H] = shotAt(plane, n, size);
+    const taken = photoOn(canvas, frame, it, [W, H]), tiles = [], all = new Uint8ClampedArray(W * H * 4);
+    for (const cell of cellsOf(r, W, H, r.pick([64, 97, 150]))) {
+      const one = page.photoOn(canvas, frame, it, [W, H], cell);
+      tiles.push({ ...one, at: cell.slice(0, 2) });
+      put(all, W, cell, one.data);
+    }
+    same(all, taken.data, `${why}：照片一格一格取`);
+    const how = { n, framed: true, size, sizeOf }, others = pieceOf(n >= 8 ? 8 : n >= 4 ? 4 : n >= 2 ? 2 : 1);
+    const [doc, get] = page.scene(documents, { ...how, pieceOf: (layer) => (layer.kind === 'photo' ? tiles : others(layer)) });
+    const [doc2, get2] = clean.scene(documents, { ...how, pieceOf: (layer) => (layer.kind === 'photo' ? { ...taken, at: [0, 0] } : others(layer)) });
+    const want = clean.render(doc2, get2, 0, 0, doc2.w, doc2.h), got = new Uint8ClampedArray(want.length);
+    const under = frame.fill === 'blur' ? clean.soft(want, doc2.w, doc2.h) : frame.fill ? [r.int(256), r.int(256), r.int(256)] : null;
+    const whole = clean.finish(want, { x: 0, y: 0, w: doc2.w, h: doc2.h }, doc2, under);
+    for (const cell of cellsOf(r, doc.w, doc.h, r.pick([256, 97, 130]))) {
+      const [x, y, w, h] = cell;
+      put(got, doc.w, cell, page.finish(page.render(doc, get, x, y, w, h), { x, y, w, h }, doc, under));
+    }
+    same(got, whole, why);
+    const skip = 2 + r.int(3), x = r.int(doc.w), y = r.int(doc.h), w = Math.ceil((doc.w - x) / skip), h = Math.ceil((doc.h - y) / skip);
+    const thin = page.finish(page.render(doc, get, x, y, w, h, skip), { x, y, w, h, step: skip }, doc, under);
+    for (let k = 0; k < 30; k++) {
+      const [a, b] = [r.int(w), r.int(h)], i = ((y + b * skip) * doc.w + x + a * skip) * 4, j = (b * w + a) * 4;
+      assert.deepEqual([...thin.subarray(j, j + 4)], [...whole.subarray(i, i + 4)], `${why}，隔 ${skip} 取一个`);
+    }
+    const { box, pose, pad, round } = frame, hidden = documents.get('layers/photo').hidden;
+    hit('照成品的大小合', n > 1), hit('歪了', !!box?.tilt), hit('拉正了', !!box?.quad), hit('转了翻了', !!pose), hit('加了边', !!pad?.some(Boolean)), hit('圆角', !!round && way !== 'same');
+    hit('模糊垫底', frame.fill === 'blur' && !!under), hit('一色垫底', Array.isArray(under)), hit('藏了照片的 JPG', !!hidden && canvas.kind === 'jpeg'), hit('带圈的', doc.layers.some((one) => one.mask));
+    hit('等于没写', way === 'same'), hit('有光晕', doc.layers.some((one) => one.shadow));
+  }
+  return seen;
+}
+
+/** 写了等于没写的一份：给不给 `framed`，单子和像素都一样，收尾一个点都不碰。`code`：{ scene, render, finish }。 */
+export function nothingMoves(code, seeds) {
+  const { seen, hit } = counter();
+  for (const seed of seeds) {
+    const it = world(seed), { r, documents, pieceOf } = it, { w, h, kind } = documents.get('canvas'), n = r.pick([1, 1, 2, 4, 8]);
+    for (let i = 0; i < 4; i++) it.add();
+    for (let i = 0; i < 4; i++) it.step();
+    const frame = r.int(6) === 0 ? undefined : Object.fromEntries(Object.entries({
+      box: { at: [0, 0], size: [w, h], tilt: 0, ...(r.int(2) ? { quad: [[0, 0], [w, 0], [w, h], [0, h]] } : {}) }, pose: { turn: 0 }, pad: [0, 0, 0, 0], round: 0, size: r.pick([{ w }, { h }]), ...(kind === 'jpeg' ? { fill: r.pick(['blur', '#ff0000']) } : {}),
+    }).filter(() => r.int(2)));
+    if (frame) documents.set('frame', frame);
+    assert.equal(frameOf(documents).way, 'same', `种子 ${seed}`);
+    const plain = code.scene(documents, { n, pieceOf: pieceOf(n) }), [doc, get] = code.scene(documents, { n, pieceOf: pieceOf(n), framed: true }), why = `种子 ${seed} ${JSON.stringify(frame)}`;
+    assert.deepEqual(doc, plain[0], why);
+    assert.ok(!('end' in doc), why);
+    const one = code.render(doc, get, 0, 0, doc.w, doc.h), kept = one.slice();
+    same(one, code.render(...plain, 0, 0, doc.w, doc.h), why);
+    same(code.finish(one, { x: 0, y: 0, w: doc.w, h: doc.h }, doc, [9, 9, 9]), kept, `${why}：收尾`);
+    hit('没有这份', !frame), hit('有这份', !!frame), hit('空的一份', !!frame && Object.keys(frame).length === 0), hit('缩小的', n > 1), hit('写着四个点', !!frame?.box?.quad), hit('JPG 写了底色', !!frame?.fill);
+  }
+  return seen;
+}
+
+/** 照片落在哪：照着几何一点一点反算，拿颜色慢慢变的图比；四边以内该空的空、该有的有。没歪没拉正的一个点一个点照搬。 */
+export function photosAgree(take, seeds) {
+  const { seen, hit } = counter();
+  for (const seed of seeds) {
+    const r = random(seed), canvas = { w: 40 + r.int(300), h: 40 + r.int(260), kind: 'png' }, { w, h } = canvas;
+    let frame;
+    const [side, near] = [20 + r.int(canvas.w >> 2), 30 + r.int(canvas.h >> 2)];
+    if (r.int(4) === 0) frame = { box: { at: [-200 - r.int(300), -50 - r.int(100)], size: [500, 300], tilt: r.pick([0, 9]), quad: [[0, 0], [side, 0], [side, near >> 1], [0, near]] } }; // 收得很快：消失线穿过照片，那一头的翻到左边去
+    else do frame = randomFrame(r, canvas, { calm: true }); while (planeOf(canvas, frame).w * planeOf(canvas, frame).h > 600_000);
+    const { box, pose } = frame, plane = planeOf(canvas, { box, pose }), smooth = { w, h, data: new Uint8ClampedArray(w * h * 4) }, exact = !box?.tilt && !box?.quad;
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) smooth.data.set([(x * 255) / (w - 1), (y * 255) / (h - 1), exact ? (x * 7 + y * 13) % 256 : 90, 255], i);
+    const by = exact && r.int(2) ? 1 : r.pick([1, 1.37, 2]), W = Math.ceil(plane.w / by), H = Math.ceil(plane.h / by), { data } = take(canvas, frame, smooth, [W, H]), why = `种子 ${seed}，${by}，${JSON.stringify([w, h, frame])}`;
+    for (let k = 0; k < 200; k++) {
+      const [u, v] = [r.int(W), r.int(H)], [X, Y] = [((u + 0.5) * plane.w) / W, ((v + 0.5) * plane.h) / H], [a, b, c, d, e, f, g, i, j] = plane.back, o = (v * W + u) * 4, got = [...data.subarray(o, o + 4)];
+      const deep = g * X + i * Y + j, at = [(a * X + b * Y + c) / deep, (d * X + e * Y + f) / deep], inside = deep > 0 && at[0] >= 0 && at[1] >= 0 && at[0] <= w && at[1] <= h;
+      const rim = Math.min(Math.abs(at[0]), Math.abs(at[1]), Math.abs(at[0] - w), Math.abs(at[1] - h)) < 1e-6 || Math.abs(deep) < 1e-9;
+      if (rim) continue;
+      assert.equal(got[3], inside ? 255 : 0, `${why} ${[u, v]} 在照片的 ${at}`);
+      hit('翻到背后的点', deep < 0), hit('除出来落在照片里、其实在背后的', deep < 0 && at[0] >= 0 && at[1] >= 0 && at[0] <= w && at[1] <= h), hit('照片外面的点', !inside);
+      if (!inside) continue;
+      if (exact && by === 1) {
+        const [x, y] = at.map(Math.floor);
+        assert.deepEqual(got.slice(0, 3), [...smooth.data.subarray((y * w + x) * 4, (y * w + x) * 4 + 3)], why);
+        hit('照搬的点');
+        continue;
+      }
+      const want = [((Math.min(w - 1, Math.max(0, at[0] - 0.5))) * 255) / (w - 1), ((Math.min(h - 1, Math.max(0, at[1] - 0.5))) * 255) / (h - 1)];
+      assert.ok(Math.abs(got[0] - want[0]) < 2.2 && Math.abs(got[1] - want[1]) < 2.2, `${why} ${[u, v]}：${got} 该是 ${want}`); // 2.2：小图上一个点差六级，取样的位置按 1/256 一档，边上三次的那条线会多弯一点
+      hit('取样的点');
+    }
+  }
+  return seen;
+}
+
+/** 字、小图、圈画在哪：照几何另算一遍。`scene`：哪一份。 */
+export function placesAgree(scene, seeds) {
+  const { seen, hit } = counter();
+  for (const seed of seeds) {
+    const { r, documents, pieceOf, canvas, frame, sizeOf } = framedWorld(seed, { most: 4e6 }), { way, ...plane } = frameOf(documents);
+    if (way === 'same') continue;
+    const n = r.pick([1, 2, 4, 1.7]), piece = pieceOf(1), [doc] = scene(documents, { n, framed: true, sizeOf, pieceOf: (layer) => (layer.kind === 'photo' ? null : piece(layer)) }), why = `种子 ${seed}，n ${n}，${JSON.stringify(frame)}`;
+    assert.deepEqual([doc.w, doc.h], [Math.ceil(plane.w / n), Math.ceil(plane.h / n)], why);
+    for (const layer of layersOf(documents)) {
+      const drawn = doc.layers.filter(({ id }) => id === layer.id);
+      if (layer.hidden || layer.kind === 'photo') { assert.equal(drawn.length, 0, why); continue; }
+      if (layer.kind === 'adjust') {
+        if (drawn[0]?.mask) {
+          const { about, points, feather } = layer.area, one = about.length === 1 && documents.get(`layers/${about[0].layer}`), code = JSON.parse(drawn[0].mask.px.slice(5));
+          assert.ok(code[1] * n <= 500 + 1e-9, why);
+          if (!frame.box?.quad) assert.ok(Math.abs(code[1] * n - feather) < 1e-6, `${why}：没拉正的，羽化不该变`);
+          // 羽化照圈中心放大了多少：没拉正的不变，拉正了的另外量一小段。
+          else if (one?.kind === 'photo' && about[0].was.join() === '1,0,0,1,0,0' && feather) {
+            const mid = [0, 1].map((k) => (Math.min(...points.map((p) => p[k])) + Math.max(...points.map((p) => p[k]))) / 2), at = (x, y) => KIT.through(plane.map, [mid[0] + x, mid[1] + y]);
+            // 伸到平面很外面的一截会先切掉，中心跟着变：那样的圈不拿来比。
+            const [a, b, c] = [at(0, 0), at(0.01, 0), at(0, 0.01)], deep = Math.max(...[[0, 0], [plane.w, 0], [0, plane.h], [plane.w, plane.h]].map(([x, y]) => plane.back[6] * x + plane.back[7] * y + plane.back[8]));
+            if (a && b && c && points.every(([x, y]) => (plane.map[6] * x + plane.map[7] * y + plane.map[8]) * deep > 0.6)) {
+              const grow = Math.sqrt(Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))) * 100, want = Math.min(500, feather * grow);
+              assert.ok(Math.abs(code[1] * n - want) < want * 0.01 + 0.01, `${why}：羽化 ${code[1] * n}，该是 ${want}`);
+              hit('拉正以后羽化跟着放大'), hit('羽化收在 500', feather * grow > 500);
+            }
+          }
+          hit('圈');
+        }
+        continue;
+      }
+      const own = piece(layer), box = layer.kind === 'text' ? [layer.at[0] + own.at[0], layer.at[1] + own.at[1], own.w, own.h] : [...layer.at, ...layer.size];
+      const to = KIT.through(plane.map, [box[0] + box[2] / 2, box[1] + box[3] / 2]), move = to && [Math.round(to[0] - box[0] - box[2] / 2), Math.round(to[1] - box[1] - box[3] / 2)];
+      const out = !move || box[0] + move[0] >= plane.w || box[1] + move[1] >= plane.h || box[0] + move[0] + box[2] <= 0 || box[1] + move[1] + box[3] <= 0;
+      assert.equal(drawn.length, out ? 0 : 1, `${why} ${layer.id} 在 ${move}`);
+      hit('换不过去的', !move), hit('整个在裁掉的地方', out && !!move), hit('画在边上的', !out && !!frame.pad);
+      if (out) continue;
+      assert.deepEqual(drawn[0].at, layer.at.map((v, i) => Math.round((v + move[i]) / n) + own.at[i]), `${why} ${layer.id}`);
+      hit('挪了的', move.some(Boolean));
+    }
+    hit(`底是${canvas.kind}`);
+  }
+  return seen;
+}

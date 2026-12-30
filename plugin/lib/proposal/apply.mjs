@@ -9,9 +9,10 @@ import { entriesOf, equal, isPlainObject } from './values.mjs';
  * - skippedLocked：锁着（`isLocked(path, data)`）、本来会被改到而没改的路径，排序；
  * - problems：没套上的改动 [{ path, op, message }]（写法不对、`isPath` 不认的路径、改或删不存在的文档）。
  *
+ * 有空的那份的（`blankOf(path)`，格式适配器的同名成员）：没有这份时照空的合并，写完和空的一样就是没有，和缓冲层一致。不给就没有这回事。
  * 一样不一样由 `settled(path, data)`（格式适配器的同名成员）归一之后比；不给就按原样比。
  */
-export function applyWrites(docs, writes, { isPath = (path) => typeof path === 'string' && path !== '', isLocked, settled = (path, data) => data } = {}) {
+export function applyWrites(docs, writes, { isPath = (path) => typeof path === 'string' && path !== '', isLocked, settled = (path, data) => data, blankOf } = {}) {
   const unchanged = (path, a, b) => equal(settled(path, a), settled(path, b));
   const original = new Map(entriesOf(docs));
   const next = new Map(); // 路径 → 到这一条为止的样子
@@ -26,12 +27,13 @@ export function applyWrites(docs, writes, { isPath = (path) => typeof path === '
     else if (op === 'set' && !isPlainObject(write.data)) problem(`${path}：set 的 data 应为对象`);
     else if (op === 'update' && !isPlainObject(write.patch)) problem(`${path}：update 的 patch 应为对象`);
     else {
-      const current = next.has(path) ? next.get(path) : before(path);
+      const blank = blankOf?.(path), current = (next.has(path) ? next.get(path) : before(path)) ?? blank ?? null;
       if (op !== 'set' && current === null) {
         problem(`${path}：没有这个文档，${op === 'delete' ? '删不了' : '改不了'}`);
         continue;
       }
-      const after = op === 'set' ? structuredClone(write.data) : op === 'update' ? mergePatch(current, structuredClone(write.patch)) : null;
+      const whole = op === 'set' ? structuredClone(write.data) : op === 'update' ? mergePatch(current, structuredClone(write.patch)) : null;
+      const after = blank !== undefined && equal(whole, blank) ? null : whole;
       if (isLocked && before(path) !== null && isLocked(path, before(path))) {
         if (!unchanged(path, before(path), after)) skipped.add(path);
         continue;

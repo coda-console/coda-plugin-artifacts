@@ -1872,29 +1872,37 @@ export interface PixelBlock {
   glow?: [number, number, number];
 }
 
-/** Pixels the plugin works out: the original in slices, words, a picture at its drawn size. `n`: 1, 2, 4 or 8 times smaller. */
-/** `src`: the picture it goes on or is cut from (its key), whose colours count. `screen`: what turns that picture's numbers into those of a screen. */
+/** Pixels the plugin works out: the original in slices, words, a picture at its drawn size. `n`: 1, 2, 4… up to 512 times smaller. */
+/**
+ * `src`: the picture it goes on or is cut from (its key), whose colours count. `screen`: what turns that picture's numbers into those of a screen;
+ * `color`: `#rrggbb` as that picture's own numbers. `tiles` with `box` or `pose` (as `frame` has them): slices of what is kept, counted from its own top left, borders left out.
+ */
 export type MadeAsk = ({ n: number; slot: string; src: string } & (
-  | { do: 'tiles'; tiles: [number, number][] }
+  | { do: 'tiles'; tiles: [number, number][]; box?: PictureFrame['box']; pose?: PictureFrame['pose'] }
   | { do: 'text'; text: NonNullable<PictureLayer['text']>; glow: PictureLayer['glow'] | null }
   | { do: 'scale'; px: string; size: [number, number] }
-)) | { do: 'screen'; src: string; to: 'srgb' | 'display-p3' };
+)) | { do: 'screen'; src: string; to: 'srgb' | 'display-p3' } | { do: 'color'; src: string; color: string };
 /** Number to light for each channel, nine numbers between the lights, and light back to number, laid out by its square root. */
 export interface ScreenTables { light: number[][]; m: number[]; back: number[] }
-/** `glow`: words asked for with one, its colour as the picture's own numbers. */
-export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h: number; at?: [number, number]; missing?: string[]; glow?: [number, number, number] }
+/** `glow`: words asked for with one, its colour as the picture's own numbers. `size`: of words, how large they are at `n` 1, whatever was asked for. */
+export interface MadeOne { key: string; as: 'png' | 'rgba-deflate'; w: number; h: number; at?: [number, number]; missing?: string[]; size?: { at: [number, number]; w: number; h: number }; glow?: [number, number, number] }
 /** `tables`: `null` when the picture's colour profile could not be read. */
-export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { tiles: (MadeOne & { tile: [number, number] })[] };
+export type MadeAnswer = MadeOne | { tables: ScreenTables | null } | { color: [number, number, number] } | { tiles: (MadeOne & { tile: [number, number] })[] };
+
+export interface SmallPicture { w: number; h: number; data: Uint8ClampedArray }
 
 /** What `scene` hands to `render`, without pixels: to be compared with an earlier one to see where to draw again. */
 export interface PictureScene {
   w: number;
   h: number;
   layers: ({ id: string; opacity?: number } & (
-    | { kind: 'pixel'; at: [number, number]; w: number; h: number; px: string; blend: string; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
+    /** `color`: only the shape of the pixels, all in that colour (the white paper a hidden JPEG leaves). */
+    | { kind: 'pixel'; color?: number[]; at: [number, number]; w: number; h: number; px: string; blend: string; shadow?: { color: number[]; blur: number; opacity: number; dx: number; dy: number } }
     | { kind: 'adjust'; adjust: Record<string, unknown>; mask?: { at: [number, number]; w: number; h: number; px: string } }
     | { kind: 'fill'; color: number[] }
   ))[];
+  /** Of a cropped one: what `finish` does once it is composed. */
+  end?: { fill: string | null; round: number; flat: boolean };
 }
 
 /** The arithmetic of layers, the same the plugin writes the file with (`lib/image/`): fetched when a picture is opened. */
@@ -1916,10 +1924,31 @@ export interface LayersCode {
     /** What `render` of the same place would first have to work out for the areas; `render` does it itself when it was not. */
     ready(scene: PictureScene, get: unknown, x: number, y: number, w: number, h: number, step?: number): void;
     render(scene: PictureScene, get: unknown, x: number, y: number, w: number, h: number, step?: number): Uint8ClampedArray;
+    /**
+     * What is left to do to a composed block of a cropped picture, in place, before its numbers become a screen's: the ground under it, then the round corners.
+     * `under`: a colour in the picture's own numbers, what {@link soft} answered, or `null` (white under a JPEG, else nothing).
+     */
+    finish(pixels: Uint8ClampedArray, view: { x: number; y: number; w: number; h: number; step?: number }, scene: PictureScene, under: readonly number[] | SmallPicture | null): Uint8ClampedArray;
+    /** The composed part inside the borders, small and out of focus, for the `blur` ground; `null`: nothing was drawn there. */
+    soft(pixels: Uint8ClampedArray, w: number, h: number): SmallPicture | null;
   };
   scene: {
     /** Opaque: only for `render`. */
-    scene(docs: PictureDocs, how: { n: number; pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null }): [scene: PictureScene, get: unknown];
+    scene(docs: PictureDocs, how: {
+      /** With `framed` any number, not only whole ones. */
+      n: number;
+      /** With `framed` the original's are taken by `warp` for {@link shotAt}, `at` from its corner; asked for a hidden one as well when it is slanted. */
+      pieceOf(layer: PictureLayer & { id: string }): PixelBlock | PixelBlock[] | null;
+      only?(layer: PictureLayer & { id: string }): boolean;
+      /** As `frame` in the documents has it cropped. */
+      framed?: boolean;
+      /** How large the canvas is; left out, the plane by `n`, rounded up. */
+      size?: [w: number, h: number];
+      /** Words as measured at `n` 1 (`MadeOne.size`); `null`: not known yet, they are left out. */
+      sizeOf?(layer: PictureLayer): { w: number; h: number; at: [number, number] } | null;
+    }): [scene: PictureScene, get: unknown];
+    /** Where the photo goes on that canvas. */
+    shotAt(plane: PicturePlane, n: number, size?: [w: number, h: number]): [x: number, y: number, w: number, h: number];
   };
   /** Where things are once the picture is cropped (`frame.mjs`): the only place that is worked out. What cannot be taken across answers `null`. Boxes are `[x, y, w, h]`. */
   frame: {
@@ -1939,8 +1968,21 @@ export interface LayersCode {
     ringOnPaper(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane, points: readonly (readonly [number, number])[]): [number, number][] | null;
     /** What `pose` becomes when it is turned or mirrored as it is seen now; `null`: back as it was. */
     posed(pose: PictureFrame['pose'], button: 'right' | 'left' | 'mirror' | 'flip'): NonNullable<PictureFrame['pose']> | null;
-    /** How many pixels of the photo a box covers. */
+    /** Where the photo is on the plane: a ring, convex, not cut to the plane; empty when none of it can be seen. */
+    outlineOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, plane: PicturePlane): [number, number][];
+    /** How much photo shows in a box, as large as it is on the plane. */
     overlapOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
+    /** How much of a box has no photo in it, 0 to 1; less than one pixel along its longer side counts as 0. */
+    bareOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): number;
+    /** The box made smaller about its own middle, as wide to tall as it was, until it is all photo; `null` when it cannot be. As it is when it already was. */
+    insideOf(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: NonNullable<PictureFrame['box']>): NonNullable<PictureFrame['box']> | null;
+    /** The box (none: the whole picture) turned to `tilt`. One that was all photo stays so; one that reached outside only turns. Always from the box the drag began with. */
+    tilted(canvas: Pick<PictureCanvas, 'w' | 'h'>, box: PictureFrame['box'], tilt: number): NonNullable<PictureFrame['box']> | null;
+  };
+  /** The photo as it is kept (`warp.mjs`), the way the plugin takes it. */
+  warp: {
+    /** All of what is kept comes out `W × H`; `part`: only this `[x, y, w, h]` of it. `photo` may be a smaller one of the whole original; of `frame` only `box` and `pose` count. */
+    photoOn(canvas: Pick<PictureCanvas, 'w' | 'h'>, frame: PictureFrame | undefined, photo: SmallPicture, size: readonly [W: number, H: number], part?: readonly [x: number, y: number, w: number, h: number]): SmallPicture;
   };
 }
 

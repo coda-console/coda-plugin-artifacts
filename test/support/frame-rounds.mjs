@@ -426,27 +426,97 @@ export function posesAgree(f, seeds) {
   return seen;
 }
 
-/** 框和照片重叠多少：拿 100 × 100 个点去数；没歪的照两个正着的框算，一点不差。 */
-export function overlapsAgree(f, seeds) {
+/** 框里的一点是照片的哪一处，笨办法：绕正中转回去，拉正了的再除回原图；消失线那一头的回 null。 */
+function shown(canvas, { at, size, tilt, quad }) {
+  const m = quad ? KIT.flatOf(canvas, quad).back : [1, 0, 0, 0, 1, 0, 0, 0, 1], a = (tilt * Math.PI) / 180;
+  return ([x, y]) => {
+    const [u, v] = [x - size[0] / 2, y - size[1] / 2], p = [at[0] + size[0] / 2 + u * Math.cos(a) - v * Math.sin(a), at[1] + size[1] / 2 + u * Math.sin(a) + v * Math.cos(a)], k = m[6] * p[0] + m[7] * p[1] + m[8];
+    return k > 0 ? [(m[0] * p[0] + m[1] * p[1] + m[2]) / k, (m[3] * p[0] + m[4] * p[1] + m[5]) / k] : null;
+  };
+}
+/** 一点离照片的边还有多少，在外面的是负的。 */
+const depthIn = ({ w, h }, p) => (p ? Math.min(p[0], p[1], w - p[0], h - p[1]) : -Infinity);
+/** 框绕正中放到几成，最靠外的那个角离照片的边还有多少。照片是凸的，四个角都在里面，整个框就在里面。 */
+const worst = (canvas, box, k = 1) => {
+  const to = shown(canvas, box), [w, h] = box.size;
+  return Math.min(...[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => depthIn(canvas, to([(w / 2) * (1 + x * k), (h / 2) * (1 + y * k)]))));
+};
+/** 随便一个框：有挨着边刚伸出去一两个点的、整个在外面的、方的；四个角有整个挪到照片外面的、挪出去一半的。 */
+function anyBox(r, canvas) {
+  const away = r.int(4), inner = r.int(3) ? undefined : randomQuad(r, canvas), go = [canvas.w, canvas.h].map((v) => (r.int(2) ? 1 : -1) * Math.round(v * (away === 0 ? 1.1 + r.next() : r.next() * 0.8)));
+  const quad = inner && away < 2 ? inner.map((p) => p.map((v, i) => v + go[i])) : inner, { w, h } = quad ? KIT.flatOf(canvas, quad) : canvas;
+  const size = r.pick([
+    () => [whole(r, 16, Math.max(16, w)), whole(r, 16, Math.max(16, h))], () => [whole(r, 16, w * 2 + 16), whole(r, 16, h * 2 + 16)], () => [Math.max(16, w), Math.max(16, h)], () => { const one = whole(r, 16, Math.max(16, Math.min(w, h))); return [one, one]; }, () => [whole(r, 16, 24), whole(r, 16, 400)],
+  ])();
+  const at = r.pick([
+    () => [w, h].map((v, i) => whole(r, Math.min(0, v - size[i]), Math.max(0, v - size[i]))), () => [w, h].map((v, i) => whole(r, -size[i] - 20, v + 20)), () => [whole(r, -2, 2), whole(r, -2, 2)],
+  ])();
+  // 四个角在外面的，框有时放回照片上：照片正中在拉正以后的哪儿，就放在哪儿附近。
+  const home = quad && r.int(2) && KIT.through(KIT.flatOf(canvas, quad).map, [canvas.w / 2, canvas.h / 2]);
+  if (home && home.every((v) => Math.abs(v) < FAR / 2)) home.forEach((v, i) => { at[i] = Math.round(v - size[i] / 2); });
+  return { at, size, tilt: r.int(5) < 2 ? 0 : r.pick([45, -45, 0.1, whole(r, -450, 450) / 10, whole(r, -50, 50) / 10]) + 0, ...(quad ? { quad } : {}) };
+}
+
+/** 框里露着多少照片：在框里密密点一片格子，一个一个换回去看在不在照片里。没歪没拉正的照两个正着的框算，一点不差；差不差一个点宽也照它。 */
+export function showsAgree(f, seeds) {
   const { seen, hit } = counter();
   for (const seed of seeds) {
-    const r = random(seed), canvas = randomCanvas(r), quad = r.int(3) ? undefined : randomQuad(r, canvas), { w, h } = quad ? KIT.flatOf(canvas, quad) : canvas;
+    const r = random(seed), canvas = randomCanvas(r), { w, h } = canvas;
     for (let k = 0; k < 4; k++) {
-      const size = [whole(r, 16, w * 2), whole(r, 16, h * 2)], at = [whole(r, -size[0] - 20, w + 20), whole(r, -size[1] - 20, h + 20)], tilt = r.int(3) ? whole(r, -450, 450) / 10 : 0, got = f.overlapOf(canvas, { at, size, tilt, ...(quad ? { quad } : {}) });
-      const why = `种子 ${seed}·${k} ${JSON.stringify([w, h, at, size, tilt, quad])}`;
-      if (tilt === 0) {
-        const both = [w, h].map((v, i) => Math.max(0, Math.min(v, at[i] + size[i]) - Math.max(0, at[i])));
-        assert.ok(Math.abs(got - both[0] * both[1]) <= (quad ? 1e-6 * w * h : 0), why);
+      const box = anyBox(r, canvas), { at, size, tilt, quad } = box, all = size[0] * size[1], got = f.overlapOf(canvas, box), bare = f.bareOf(canvas, box), why = `种子 ${seed}·${k} ${JSON.stringify([w, h, box])}`;
+      let of = got;
+      if (tilt === 0 && !quad) {
+        const [x, y] = [w, h].map((v, i) => Math.max(0, Math.min(v, at[i] + size[i]) - Math.max(0, at[i])));
+        of = x * y;
+        assert.equal(got, of, why);
       } else {
-        const a = (tilt * Math.PI) / 180, c = [at[0] + size[0] / 2, at[1] + size[1] / 2];
+        const to = shown(canvas, box);
         let n = 0;
-        for (let i = 0; i < 100; i++) for (let j = 0; j < 100; j++) {
-          const [x, y] = [((i + 0.5) / 100) * w - c[0], ((j + 0.5) / 100) * h - c[1]];
-          if (Math.abs(x * Math.cos(a) + y * Math.sin(a)) <= size[0] / 2 && Math.abs(-x * Math.sin(a) + y * Math.cos(a)) <= size[1] / 2) n++;
+        for (let i = 0; i < 60; i++) for (let j = 0; j < 60; j++) n += depthIn(canvas, to([((i + 0.5) / 60) * size[0], ((j + 0.5) / 60) * size[1]])) >= 0;
+        assert.ok(Math.abs(got / all - n / 3600) <= 0.04, `${why}：露着 ${got / all}，数出来 ${n / 3600}`);
+        if (worst(canvas, box) > 1e-6) assert.equal(got, all, `${why} 整个在照片里，一点不差`);
+        if (quad) {
+          const near = KIT.flatOf(canvas, quad), corner = quad.map((p) => depthIn(canvas, p) >= 0), over = size.some((v, i) => at[i] + v < 0 || at[i] > [near.w, near.h][i]);
+          hit('四个角整个在照片外面，框在四角里：没露', corner.every((one) => !one) && got === 0), hit('四个角有一半在外面', corner.some(Boolean) && corner.some((one) => !one)), hit('框在四个角外面、照片上：算露着', tilt === 0 && over && got > 0);
         }
-        assert.ok(Math.abs(got - (n / 1e4) * w * h) <= 0.03 * w * h, `${why}：${got} 和 ${(n / 1e4) * w * h}`);
       }
-      hit('歪着的', tilt !== 0), hit('拉正以后的', !!quad), hit('一点不沾', got === 0), hit('重叠一部分', got > 0 && got < w * h * 0.9);
+      const empty = all - of;
+      assert.equal(bare, empty < Math.max(...size) ? 0 : empty / all, why);
+      hit('歪着的', tilt !== 0), hit('拉正以后的', !!quad), hit('一点没露', got === 0), hit('露了一部分', bare > 0 && got > 0), hit('不露空，一点不差', bare === 0 && empty === 0), hit('空着的不到一个点宽', bare === 0 && empty > 0.01), hit('正好空一个点宽', empty === Math.max(...size));
+    }
+  }
+  return seen;
+}
+
+/** 往里收、换角度：收完四个角都在照片里，再大两个点就有一个角出去；收不成的是真收不成；人自己要的边不动。 */
+export function shrinksAgree(f, seeds) {
+  const { seen, hit } = counter();
+  for (const seed of seeds) {
+    const r = random(seed), canvas = randomCanvas(r);
+    /** `got` 是 `box` 收完的样子。 */
+    const held = (box, got, why) => {
+      const [w, h] = box.size, middle = worst(canvas, box, 0), slack = 1e-5 * (1 + Math.max(canvas.w, canvas.h) / 1000);
+      if (f.bareOf(canvas, box) === 0) return hit('本来就不露'), assert.deepEqual(got, box, why);
+      if (Math.abs(middle) < slack) return undefined;
+      if (middle < 0) return hit('正中不在照片上'), assert.equal(got, null, why);
+      if (got === null) return hit('收完太小'), assert.ok(worst(canvas, box, Math.min(1, 18 / Math.min(w, h))) < slack, `${why} 收得成`);
+      const [dx, dy] = [0, 1].map((i) => got.at[i] - box.at[i]);
+      assert.deepEqual({ ...got, at: box.at, size: box.size }, box, why);
+      assert.ok(Number.isInteger(dx) && Number.isInteger(dy) && dx >= 0 && dy >= 0 && got.size[0] === w - 2 * dx && got.size[1] === h - 2 * dy && Math.min(...got.size) >= 16, `${why} 两边让出的一样多 ${JSON.stringify(got)}`);
+      assert.ok(Math.abs(dx * h - dy * w) <= Math.max(w, h) * (1 + 1e-9), `${why} 长宽比 ${JSON.stringify(got)}`);
+      assert.equal(f.bareOf(canvas, got), 0, why);
+      assert.ok(worst(canvas, got) > -slack, `${why} 还露着 ${JSON.stringify(got)}`);
+      assert.ok(worst(canvas, { ...got, at: got.at.map((v) => v - 1), size: got.size.map((v) => v + 2) }) < slack, `${why} 收多了 ${JSON.stringify(got)}`);
+      hit('收了'), hit('收了，拉正过的', !!box.quad), hit('收了，歪着的', box.tilt !== 0), hit('方的收完还是方的', w === h && got.size[0] === got.size[1] && dx > 0);
+    };
+    for (let k = 0; k < 4; k++) {
+      const box = r.int(8) ? anyBox(r, canvas) : undefined, tilt = r.pick([0, 45, -45, whole(r, -450, 450) / 10, whole(r, -30, 30) / 10]) + 0, why = `种子 ${seed}·${k} ${JSON.stringify([canvas.w, canvas.h, box, tilt])}`;
+      if (box) held(box, f.insideOf(canvas, box), why);
+      const from = box ?? { at: [0, 0], size: [canvas.w, canvas.h], tilt: 0 }, got = f.tilted(canvas, box, tilt), full = f.bareOf(canvas, from) === 0;
+      hit('没有框，当整张', !box);
+      if (full) held({ ...from, tilt }, got, `${why} 换角度`), hit('换角度，跟着收', got !== null && got.size[0] < from.size[0]);
+      else hit('伸出照片的，只换角度'), assert.deepEqual(got, { ...from, tilt }, why);
+      if (full) assert.deepEqual(f.tilted(canvas, box, from.tilt), from, `${why} 拨回来一个数不变`);
     }
   }
   return seen;
@@ -475,9 +545,11 @@ export function kitStands(f, seeds, times = 6) {
       const canvas = randomCanvas(r), frame = randomFrame(r, canvas), plane = both('planeOf', canvas, frame), box = [...some(r, canvas).map(Math.round), whole(r, 1, 300), whole(r, 1, 300)];
       if (frame.box?.quad) both('flatOf', canvas, frame.box.quad);
       both('turnBy', frame.box?.tilt ?? 0), both('times', plane.map, plane.back), both('through', plane.map, some(r, canvas));
+      const any = frame.box ?? anyBox(r, canvas);
+      both('outlineOf', canvas, plane), both('edgesOf', canvas, any), both('overlapOf', canvas, any), both('bareOf', canvas, any), both('insideOf', canvas, any), both('tilted', canvas, frame.box, whole(r, -450, 450) / 10), both('ringOnPlane', null, plane, [], [[0, 0], [canvas.w, 0], [canvas.w, canvas.h]].map((p) => p.map((v) => v * r.next() * 1.5)));
       for (let i = 0; i < 4; i++) both('toPlane', plane, some(r, canvas)), both('slackOf', plane), both('toPaper', plane, onPlane(r, plane)), both('offsetOnPlane', plane, box), both('offsetOnPaper', plane, box, onPlane(r, plane).map(Math.round));
     }
   }
-  for (const name of ['planeOf', 'flatOf', 'turnBy', 'times', 'slackOf']) delete seen[`${name} 回 null`]; // 这几个从不回 null
+  for (const name of ['planeOf', 'flatOf', 'turnBy', 'times', 'slackOf', 'outlineOf', 'edgesOf', 'overlapOf', 'bareOf']) delete seen[`${name} 回 null`]; // 这几个从不回 null
   return seen;
 }

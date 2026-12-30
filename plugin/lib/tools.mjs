@@ -217,14 +217,14 @@ export async function registerTools(host, { buffer, comments, proposals = propos
       const { documents, problem, note, version } = await runtime.snapshot(meta.id, { session });
       const data = dataOf({ documents });
       const hand = handOf(meta.id);
-      const [boxes, numbers] = await Promise.all([
-        agent.measure?.(data, hand),
+      const [measured, numbers] = await Promise.all([
+        agent.measure?.(data, hand, input.ids),
         // 读到的这一版已经记成依据了：数不出来只在这一项里说，内容照给。
         input.area && agent.numbers(data, input.area, hand).catch((error) => (error instanceof BufferError ? { error: error.message } : Promise.reject(error))),
       ]);
       return {
         file: nameOf(meta),
-        ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, boxes }),
+        ...agent.read(new Map(documents.map((doc) => [doc.path, doc])), { ids: input.ids, ...measured }),
         ...(numbers ? { numbers } : {}),
         ...(problem ? { problem } : {}),
         ...(note ? { note } : {}),

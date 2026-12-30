@@ -60,12 +60,13 @@ function faced(was, now) {
   if (flipped) return [...(quarters === 1 ? ['右转了'] : quarters === 3 ? ['左转了'] : []), '翻了'];
   return quarters === 0 ? [] : [quarters === 3 ? '左转了' : '右转了'];
 }
-/** 裁剪改了哪几样，照固定的先后。框是头一回画、整个去掉的，看不出原来多大：同时歪了、拉正了的只说后面那样。 */
+/** 裁剪改了哪几样，照固定的先后；去掉的说去掉了。大小没有「没了」这回事，回到原来多大也是改了。框是头一回画、整个去掉的，看不出原来多大：同时歪了、拉正了的只说后面那样。 */
 function framedHow(was, now) {
   const [a, b] = [was?.box, now?.box], tilted = (a?.tilt ?? 0) !== (b?.tilt ?? 0), squared = !equal(a?.quad, b?.quad);
   const cut = !squared && (a && b ? !equal([a.at, a.size], [b.at, b.size]) : a !== b && !tilted);
-  const other = [['pad', '加了边'], ['fill', '换了底色'], ['round', '改了圆角'], ['size', '改了大小']].filter(([item]) => !equal(was?.[item], now?.[item]));
-  return [...(cut ? ['裁了'] : []), ...(tilted ? ['摆平了'] : []), ...faced(was?.pose, now?.pose), ...(squared ? ['拉正了'] : []), ...other.map(([, say]) => say)];
+  const none = { pad: (v) => !v?.some(Boolean), fill: (v) => !v, round: (v) => !v, size: () => false };
+  const other = [['pad', '加了边', '去掉了边'], ['fill', '换了底色', '去掉了底色'], ['round', '改了圆角', '去掉了圆角'], ['size', '改了大小']].filter(([item]) => !equal(was?.[item], now?.[item]));
+  return [...(cut ? ['裁了'] : []), ...(tilted ? ['摆平了'] : []), ...faced(was?.pose, now?.pose), ...(squared ? [b?.quad ? '拉正了' : '不拉正了'] : []), ...other.map(([item, say, gone]) => (none[item](now?.[item]) ? gone : say))];
 }
 const MOST = 3; // 一句最多说几样
 
