@@ -66,17 +66,20 @@ export function connectCrop({ chrome, desk, content, stage, over, canvas, small,
   const ruler = (head: boolean) => mountRuler({ touch, head, get: () => crop.look().tilt, to: crop.tilt, done: crop.done, held: chrome.motion.hold, subscribe: frames.subscribe });
   /** 该停着右边那一栏。 */
   const beside = (): boolean => crop.on() && !touch && chrome.layout.get().wide && !crop.state.get().shut;
-  const bar = createCropBar({ crop, desk, chrome, tone: frame.tone, panelled: beside, ruler: ruler(true), glance });
+  // 和「请助手做」里那一颗写进去的是同一句。
+  const choice = ASKS.all.find(({ id }) => id === 'crop.pick')!;
+  const helper = {
+    label: `请助手${choice.say}`,
+    run(): void {
+      crop.leave();
+      asking.want(choice);
+    },
+  };
+  const bar = createCropBar({ crop, desk, chrome, tone: frame.tone, panelled: beside, ruler: ruler(true), glance, helper });
 
-  const choice = ASKS.all.find(({ id }) => id === 'crop.pick');
   const panel = cropPanel({
     crop, desk, frames, tone: frame.tone, ruler: ruler(false), typed: key, back, pressing: chrome.motion.hold,
-    helper: choice ? () => {
-      crop.leave();
-      asking.open();
-      const { full } = asking.store.getState();
-      if (full) asking.press(choice, asking.host.of(full.anchor));
-    } : null,
+    helper,
     shut() {
       crop.set({ shut: true });
       back();

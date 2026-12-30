@@ -260,8 +260,15 @@ test('自动摆平：照答的写，照着的线亮着、动了别的就收；�
   crop.turn('left');
   assert.equal(crop.state.get().along, null);
   const count = acts.length;
-  await level({ ...found, tilt: 9 }, () => put('frame', { box: box([0, 0], [500, 500]) }));
-  assert.equal(acts.length, count, '问的是别的框');
+  const other = { ...found, tilt: 9, box: box([60, 50], [1480, 1100], 9) };
+  for (const [what, meanwhile] of [
+    ['框', () => put('frame', { ...now(), box: box([0, 0], [500, 500]) })],
+    ['朝向', () => put('frame', { ...now(), pose: { turn: 1, mirror: true } })],
+    ['底图', () => put('canvas', { ...CANVAS, src: 'b'.repeat(64) })],
+  ]) {
+    await level(other, meanwhile);
+    assert.deepEqual([acts.length, now().box?.tilt ?? 0, crop.state.get().along, crop.state.get().leveling], [count, 0, null, false], `等的时候${what}变了，答案不用`);
+  }
   await level(null);
   assert.deepEqual([acts.length, crop.state.get().tool, said.at(-1), crop.state.get().leveling], [count, 'line', '量不准，照着地平线画一条线', false]);
 });

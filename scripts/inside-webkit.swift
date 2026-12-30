@@ -111,8 +111,8 @@ let covered = Selector(("_setWindowOcclusionDetectionEnabled:"))
     case "up":
       mouse(.leftMouseUp, x, y)
       after(15, done)
-    case "move":
-      mouse(.mouseMoved, x, y)
+    case "move": // `how: "down"`：按着挪
+      mouse(it["how"] as? String == "down" ? .leftMouseDragged : .mouseMoved, x, y)
       after(15, done)
     case "drag":
       let (toX, toY) = (it["toX"] as! Double, it["toY"] as! Double)

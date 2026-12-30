@@ -56,8 +56,8 @@ export interface CropPanelHost {
   /** 照片边上的颜色。 */
   tone(): string;
   ruler(host: HTMLElement): () => void;
-  /** 请助手裁几个给我挑；词表里还没有是 `null`，不摆。 */
-  helper: (() => void) | null;
+  /** 请助手裁几个给我挑：写着什么照词表。 */
+  helper: { label: string; run(): void };
   /** 手按着一根拨杆：外框让开。 */
   pressing(on: boolean): void;
   shut(): void;
@@ -156,7 +156,7 @@ function View({ crop, desk, tone, ruler, helper, pressing }: CropPanelHost): Rea
       <div className="cr-tune tk-part" data-lines="" data-part="guide" data-off={busy || undefined} inert={busy || undefined}>
         <TuneControls controls={[{ id: 'guide', label: '参考线', kind: 'choice', value: 'third', options: GUIDES.map(([value, label]) => ({ value, label })) }]} inputs={{ guide }} isEnabled={yes} idle={no} onInput={(_, value) => crop.guide(value as Guide)} onHold={none} onPeek={none} />
       </div>
-      {helper ? <Part id="helper" title="" off={tool !== null}><Go icon={SVG.helper} data-id="helper" onClick={helper}>请助手裁几个给我挑</Go></Part> : null}
+      <Part id="helper" title="" off={tool !== null}><Go icon={SVG.helper} data-id="helper" onClick={helper.run}>{helper.label}</Go></Part>
       <Part id="end" title="" off={busy}>
         <div className="tk-row"><Go data-id="blank" title="四周一样颜色的边去掉" onClick={crop.blank}>去掉四周的空白</Go><Go data-id="reset" disabled={look.plain} title="裁的、转的、扩的、拉正的都不要了（能撤销）" onClick={crop.reset}>恢复成没裁过</Go></div>
       </Part>

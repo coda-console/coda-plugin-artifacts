@@ -8,7 +8,7 @@
  *   人自己又拖过、撤过、别人改过，就换成新的。
  * - 镜头：换了台面，框的正中在屏幕上不动，再平滑地摆好；人自己放大、挪开过的不动它。
  */
-import type { LayersCapability, LayersCode, PictureCanvas, PictureFrame, PicturePlane } from '@openartifactsai/runtime';
+import type { PictureCanvas, PictureFrame, PictureLevel, PicturePlane } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
 import { same } from './desk.ts';
 import type { Pieces } from './pieces.ts';
@@ -16,7 +16,7 @@ import { FRAME, type Bounds, type Point } from './sight.ts';
 import type { Stage } from './stage.ts';
 import { watched, type Watched } from './watch.ts';
 import * as at from './crop-math.ts';
-import type { Box, Pose, Sides, Table } from './crop-math.ts';
+import type { Box, Sides, Table } from './crop-math.ts';
 
 export const RATIOS: readonly (readonly [id: string, ratio: number])[] = [['1:1', 1], ['5:4', 5 / 4], ['4:3', 4 / 3], ['3:2', 3 / 2], ['16:9', 16 / 9]];
 /** 用在哪儿。`out`：成品正好这么大，没有的只定比例；`lay`：横竖跟着照片。 */
@@ -190,18 +190,13 @@ export interface CropHost {
   small: Stage['small'];
 }
 
-type Geometry = LayersCode['frame'];
-type Kit = { KIT: { flatOf(canvas: { w: number; h: number }, quad: Point[]): { w: number; h: number } } };
 type Set = Record<string, unknown>;
-/** 自动摆平的回答：转几度、照着哪条线（竖着的只说是竖的）、摆平又收好的框。 */
-interface Found { tilt: number; along: Point[] | 'vertical'; box: Box }
 const tenth = (v: number): number => Math.round(Math.min(45, Math.max(-45, v)) * 10) / 10 + 0;
 const keyOf = (box: Box | undefined | null): string => JSON.stringify(box ?? null);
 
 export function createCrop({ desk, pieces, small }: CropHost): Crop {
   const { layers, camera, touch } = desk;
   const { doc, frame: code } = layers.code;
-  const outOf = (code as unknown as { frameOf(docs: unknown): { out: { w: number; h: number; held: string | null } } }).frameOf;
   const state = watched<CropState>({ ...START, on: false, guide: 'third', shut: false });
   const now = (): PictureFrame => (desk.kept().get('frame') as PictureFrame | undefined) ?? {};
   /** 不算手上正试着的。 */
@@ -219,7 +214,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     const { src, w, h } = canvas();
     const { tilt = 0, quad } = frame?.box ?? {};
     const key = JSON.stringify([src, w, h, tilt, quad, frame?.pose]);
-    const found = last.find((one) => one.key === key) ?? { key, table: at.tableOf(code as Geometry, canvas(), frame) };
+    const found = last.find((one) => one.key === key) ?? { key, table: at.tableOf(code, canvas(), frame) };
     if (last[0] !== found) last = [found, ...last.filter((one) => one !== found)].slice(0, 2);
     return found.table;
   }
@@ -238,7 +233,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   };
 
   const rect = (one = table()): Bounds => at.rectOf(one, now().box);
-  const pads = (): Sides => at.padSeen(code as Geometry, now().pad, now().pose);
+  const pads = (): Sides => at.padSeen(code, now().pad, now().pose);
   const whole = (one = table()): Bounds => at.padded(rect(one), pads());
   /** 数从哪儿量起：照片在台面上的左上右下；拉正过的是四个角围着的那一块。 */
   const photo = (one = table()): Bounds => {
@@ -298,7 +293,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   const across = (ratio: number): number => (at.odd(now().pose) ? 1 / ratio : ratio);
   /** 想要的那个框，换成这个比例、这个角度。收不成是 `undefined`。 */
   function made(ratio: number | null, tilt: number, out = state.get().use?.out ?? null, from = wanted()): Box | null | undefined {
-    let box: Box | null = ratio === null ? from : at.shaped(code as Geometry, canvas(), from, across(ratio));
+    let box: Box | null = ratio === null ? from : at.shaped(code, canvas(), from, across(ratio));
     if (box && box.tilt !== tilt) box = code.tilted(canvas(), box, tilt) as Box | null;
     if (!box) return undefined;
     if (out) box = fitted(box, out);
@@ -387,7 +382,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     const [w, h] = [r - l, b - t];
     const ratio = ratioNow();
     if (use?.out) {
-      const { out } = outOf(desk.kept());
+      const { out } = code.frameOf(desk.kept());
       if (!out.held && (out.w !== use.out[0] || out.h !== use.out[1])) next.use = null; // 收住了的，要的还是它
     }
     if (ratio !== null && Math.abs(w / h / ratio - 1) > Math.max(0.02, 1.5 / Math.min(w, h))) Object.assign(next, { lock: null, use: null });
@@ -417,12 +412,12 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   /** 看着四边各是这么多：框伸到照片外面的那一截收回来，都算成加的边。 */
   function edges(list: readonly number[]): Set {
     const more = spilt();
-    const set: Set = { pad: at.padKept(code as Geometry, list as unknown as Sides, now().pose) };
+    const set: Set = { pad: at.padKept(code, list as unknown as Sides, now().pose) };
     if (!more.some((v) => v > 0)) return set;
     const [f, p, one] = [rect(), photo(), table()];
     const inner: Bounds = [Math.max(f[0], p[0]), Math.max(f[1], p[1]), Math.min(f[2], p[2]), Math.min(f[3], p[3])];
-    if (Math.min(at.wide(inner), at.tall(inner)) < at.LEAST) return { pad: at.padKept(code as Geometry, list.map((v, i) => v - more[i]!) as unknown as Sides, now().pose) };
-    return { ...set, box: at.kept(code as Geometry, one, inner) ?? null };
+    if (Math.min(at.wide(inner), at.tall(inner)) < at.LEAST) return { pad: at.padKept(code, list.map((v, i) => v - more[i]!) as unknown as Sides, now().pose) };
+    return { ...set, box: at.kept(code, one, inner) ?? null };
   }
   /** 成品要多宽或多高，眼前的。 */
   function sizeOf(i: 0 | 1, value: number): Set {
@@ -449,7 +444,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     const ratio = ratioNow();
     const standing = listed(lock) ? up : w < h;
     const all = whole(one);
-    const { out } = outOf(desk.kept());
+    const { out } = code.frameOf(desk.kept());
     const from: Point = [Math.round(at.wide(all)), Math.round(at.tall(all))];
     const { size: [W, H] } = one.all;
     const name = (id: string): string => (standing ? id.split(':').reverse().join(':') : id);
@@ -482,7 +477,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     const first = round.reduce((a, b) => (b[0] + b[1] < a[0] + a[1] ? b : a));
     const quad = [...round.slice(round.indexOf(first)), ...round.slice(0, round.indexOf(first))];
     const boxed = (size: Point): Box => ({ at: [0, 0], size, tilt: 0, quad });
-    const { w, h } = (code as unknown as Kit).KIT.flatOf(canvas(), quad);
+    const { w, h } = code.flatOf(canvas(), quad);
     const box = boxed([w, h]);
     return doc.problemOf('frame', { box }) ? null : box;
   }
@@ -522,18 +517,18 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     pull(from, hand, by, { shift, middle: both, stick, least }) {
       const ratio = ratioNow() ?? (shift ? at.wide(from) / at.tall(from) : null);
       const one = table();
-      const full = at.inside(code as Geometry, one, from);
-      const next = at.pull(code as Geometry, one, from, hand, by, { ratio, stick, least, middle: both });
+      const full = at.inside(code, one, from);
+      const next = at.pull(code, one, from, hand, by, { ratio, stick, least, middle: both });
       // 停在边上的那一点点零头不算露空。
-      let box = at.kept(code as Geometry, one, next, full && at.inside(code as Geometry, one, next));
+      let box = at.kept(code, one, next, full && at.inside(code, one, next));
       const out = state.get().use?.out;
       if (box && out) box = at.plainer(one, fitted(box, out));
       if (box !== undefined) attempt({ box }, true);
     },
     slide(from, by) {
       const one = table();
-      const next = at.slide(code as Geometry, one, from, by);
-      const box = at.kept(code as Geometry, one, next, false); // 大小没动，不用再往里收：歪着的一收，越拖越小
+      const next = at.slide(code, one, from, by);
+      const box = at.kept(code, one, next, false); // 大小没动，不用再往里收：歪着的一收，越拖越小
       const before = rect();
       if (box === undefined || !attempt({ box }, true)) return false;
       const { zoom } = camera.get();
@@ -575,13 +570,13 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     nudge(x, y) {
       begin('rect');
       const [from, one] = [rect(), table()];
-      const next = at.inside(code as Geometry, one, from) ? at.slide(code as Geometry, one, from, [-x, -y]) : from.map((v, i) => v + (i % 2 ? y : x)) as Bounds;
+      const next = at.inside(code, one, from) ? at.slide(code, one, from, [-x, -y]) : from.map((v, i) => v + (i % 2 ? y : x)) as Bounds;
       if (Math.hypot(next[0] - from[0], next[1] - from[1]) < 0.01) {
         if (!desk.trial()) desk.say(look().full ? '框和照片一样大，先把框拖小' : '到边上了');
         return;
       }
       want = null;
-      const box = at.kept(code as Geometry, one, next, false);
+      const box = at.kept(code, one, next, false);
       if (box !== undefined) attempt({ box }, false);
     },
 
@@ -650,13 +645,13 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       let next: Bounds;
       if (what === 'left' || what === 'top') {
         const by = what === 'left' ? [Math.round(value) - (from[0] - p[0]), 0] : [0, Math.round(value) - (from[1] - p[1])];
-        next = at.inside(code as Geometry, one, from) ? at.slide(code as Geometry, one, from, by.map((v) => -v) as Point) : from.map((v, i) => v + by[i % 2]!) as Bounds;
+        next = at.inside(code, one, from) ? at.slide(code, one, from, by.map((v) => -v) as Point) : from.map((v, i) => v + by[i % 2]!) as Bounds;
       } else {
         const long = Math.min(at.FAR, Math.max(at.LEAST, Math.round(value)));
         const [w, h] = what === 'width' ? [long, ratio ? long / ratio : at.tall(from)] : [ratio ? long * ratio : at.wide(from), long];
-        next = at.grown(code as Geometry, one, from, w, h);
+        next = at.grown(code, one, from, w, h);
       }
-      const box = at.kept(code as Geometry, one, next);
+      const box = at.kept(code, one, next);
       if (box === undefined) return;
       if (attempt({ box }, held)) forget();
     },
@@ -677,12 +672,11 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       const { src } = canvas();
       const { box, pose } = still();
       state.set({ leveling: true, along: null });
-      let found = null as Found | null;
+      let found = null as PictureLevel | null;
       let failed: string | null = null;
       try {
-        const body = { do: 'level', src, ...(box ? { box } : {}), ...(pose ? { pose } : {}) };
-        const answer = await layers.made(body as unknown as Parameters<LayersCapability['made']>[0]) as unknown;
-        found = (answer as { level: Found | null }).level;
+        const answer = await layers.made({ do: 'level', src, ...(box ? { box } : {}), ...(pose ? { pose } : {}) });
+        found = 'level' in answer ? answer.level : null;
       } catch (error) {
         failed = (error as Error).message;
       }
@@ -703,8 +697,9 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
         if (!once({ box: next })) return;
       }
       leveled = keyOf(still().box);
-      const vertical = found.along === 'vertical';
-      state.set({ along: vertical ? null : found.along as Point[] });
+      const { along } = found;
+      const vertical = along === 'vertical';
+      state.set({ along: vertical ? null : along });
       desk.say(flat ? '已经是平的了' : vertical ? '照着画面里的竖边摆平了' : '照着这条线摆平了');
     },
     line() {
@@ -717,7 +712,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       desk.settle();
       const { lock, up, own, num } = state.get();
       const side = way === 'left' || way === 'right';
-      const pose = (code as unknown as { posed(pose: Pose, way: Turn): Pose | null }).posed(still().pose, way);
+      const pose = code.posed(still().pose, way);
       state.set({ ...(side && lock !== null ? { up: listed(lock) ? !up : up, num: 1 / num, own: [own[1], own[0]] } : {}), ...(side ? { use: null } : {}) });
       once({ pose });
     },
@@ -793,7 +788,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       let [w, h] = [at.wide(from), (at.wide(from) + more) / ratio - high];
       if (h > at.tall(from) || h < at.LEAST) [w, h] = [ratio * (at.tall(from) + high) - more, at.tall(from)];
       if (w < at.LEAST) return;
-      const box = at.kept(code as Geometry, table(), at.around(at.middle(from), w, h));
+      const box = at.kept(code, table(), at.around(at.middle(from), w, h));
       if (box === undefined) return;
       forget();
       state.set({ lock: null, own: [null, null] });
@@ -821,7 +816,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       }, Math.max(1, Math.floor((r - l) / k)), Math.max(1, Math.floor((b - t) / k)));
       const [left, top, right, bottom] = cut ?? [0, 0, 0, 0];
       if (!cut?.some((v) => v > 0) && !still().pad) return desk.say('四周没有空白');
-      const box = at.kept(code as Geometry, table(), [l + left * k, t + top * k, r - right * k, b - bottom * k]);
+      const box = at.kept(code, table(), [l + left * k, t + top * k, r - right * k, b - bottom * k]);
       if (box === undefined) return desk.say('四周没有空白');
       forget();
       state.set({ lock: null, own: [null, null] });

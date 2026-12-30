@@ -4,11 +4,12 @@
  * 拉四个角、画线的时候，手只管那一样，按在别处还是拖画面。裁的时候点不中层，`Delete` 也不删东西。
  */
 import type { Crop } from './crop.ts';
+import { gripAt } from './crop-math.ts';
 import { FIELDS, type Desk } from './desk.ts';
 import type { Bounds, Point } from './sight.ts';
 
-/** 手指、鼠标差在哪：抓得住的往外多远、往里多远；走多远才算拖；离照片边多近停在边上。 */
-const FEEL = { touch: { out: 48, near: 30, in: 22, start: 5, stick: 14, quad: 40 }, mouse: { out: 14, near: 14, in: 10, start: 2, stick: 8, quad: 22 } };
+/** 手指、鼠标差在哪：走多远才算拖；离照片边多近停在边上；拉正的点抓得住多远。 */
+const FEEL = { touch: { start: 5, stick: 14, quad: 40 }, mouse: { start: 2, stick: 8, quad: 22 } };
 /** 框里连点两下是完成。 */
 const TWICE = { ms: 400, px: 8 };
 /** 框拖到最小，屏幕上也还有这么宽。 */
@@ -35,14 +36,7 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
   let tapped: { t: number; at: Point } | null = null;
 
   const frame = (): Bounds => camera.boxToScreen(crop.rect());
-  function grip([x, y]: Point): readonly [number, number] | null {
-    const [l, t, r, b] = frame();
-    const inner = Math.min(feel.in, Math.max(8, Math.min(r - l, b - t) / 4));
-    const outer = Math.max(feel.near, feel.out - inner);
-    const side = (v: number, from: number, to: number): number | null => (v >= from - outer && v <= from + inner ? -1 : v >= to - inner && v <= to + outer ? 1 : v > from && v < to ? 0 : null);
-    const [across, down] = [side(x, l, r), side(y, t, b)];
-    return across === null || down === null || (across === 0 && down === 0) ? null : [across, down];
-  }
+  const grip = (at: Point): readonly [number, number] | null => gripAt(at, frame(), touch);
   const within = ([x, y]: Point): boolean => {
     const [l, t, r, b] = frame();
     return x >= l && x <= r && y >= t && y <= b;

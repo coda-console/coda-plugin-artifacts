@@ -171,12 +171,8 @@ export function stuck({ done, skipped }: NonNullable<LayerReceipt['undone']>, wa
   return done ? `${what}，那里没动` : `${way}不了：${what}`;
 }
 
-/** 框住的照片至少这么多个点，模块才收（plugin/lib/formats/image.mjs）。 */
-const OVERLAP = 256;
-
 export function createDesk({ layers, sight, camera, touch, say, changed }: DeskHost): Desk {
   const { doc, frame } = layers.code;
-  const framed = (doc as unknown as { framed(now: PictureFrame | undefined, set: Values): PictureFrame | null }).framed;
   const hand = watched<Hand>(EMPTY);
   const watchers = new Set<() => void>();
   /** 在路上的几件，和它们做成以后撤得了、重做得了没有：回答还没到就又按了，不能丢。 */
@@ -199,7 +195,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
 
   const frameNow = (docs: PictureDocs): PictureFrame | undefined => docs.get('frame') as PictureFrame | undefined;
   const over = (docs: PictureDocs, on: { id: string; set: Values } | null): PictureDocs => {
-    if (on?.id === FRAME) return croppedAs(docs, framed(frameNow(docs), on.set));
+    if (on?.id === FRAME) return croppedAs(docs, doc.framed(frameNow(docs), on.set));
     const layer = on && (docs.get(pathOf(on.id)) as PictureLayer | undefined);
     return layer ? new Map(docs).set(pathOf(on.id), withValues(layer, on.set)) : docs;
   };
@@ -374,8 +370,8 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
       if (!mayEdit()) return false;
       const all = { ...trial?.set, ...set };
       if (id === FRAME) {
-        const next = framed(frameNow(layers.docs()), all) ?? {};
-        if (doc.problemOf('frame', next) || (all['box'] && frame.overlapOf(picture()!, next.box!) < OVERLAP)) return false;
+        const next = doc.framed(frameNow(layers.docs()), all) ?? {};
+        if (doc.problemOf('frame', next) || (all['box'] && !frame.enough(picture()!, next.box!))) return false;
       } else {
         const now = still(id);
         if (!now) return false;

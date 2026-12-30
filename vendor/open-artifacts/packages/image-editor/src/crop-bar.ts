@@ -40,10 +40,12 @@ export interface CropBarHost {
   ruler: Mount;
   /** 键盘按「看原来的」。 */
   glance(): void;
+  /** 请助手裁几个：出去、把话写好。 */
+  helper: { label: string; run(): void };
 }
 
 /** 回答现在该换成的那一条；没变是同一个对象，没在裁是 `null`。 */
-export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, glance }: CropBarHost): (roomy: boolean) => PhoneMode | null {
+export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, glance, helper }: CropBarHost): (roomy: boolean) => PhoneMode | null {
   const { touch } = desk;
   const act = (id: string, label: string, icon: Icon | undefined, run: () => void, more: Partial<Act> = {}): Act => ({ kind: 'act', id, label, ...(icon ? { icon } : {}), run, ...more });
   const choice = (id: string, label: string, value: string | null, options: readonly (readonly [string, string])[], pick: (value: string) => void): Choice => ({ kind: 'choice', id, label, value, options: options.map(([one, words]) => ({ value: one, label: words })), pick });
@@ -114,6 +116,8 @@ export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, glanc
       })],
       [act('blank', '去掉四周的空白', undefined, crop.blank)],
       [act('reset', '恢复成没裁过', undefined, crop.reset, { disabled: look.plain })],
+      [act('original', '看原来的', undefined, () => crop.peek(true), { goto: true })],
+      [act('helper', helper.label, undefined, helper.run, { goto: true })],
     ];
   };
 
@@ -132,7 +136,8 @@ export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, glanc
       act('redo', '重做', 'redo', desk.redo, { keys: '⇧⌘Z', disabled: !steps.redo }),
     ];
     let groups: Groups;
-    if (tool === 'quad') groups = [...(touch ? [] : [[...back]]), [act('quad-stop', '不拉了', undefined, crop.put), act('quad-go', '拉正', undefined, crop.square, { disabled: !look.ready })]];
+    if (peek && !beside) groups = [[act('original', '看原来的', ICONS.eye, () => crop.peek(false), { text: true, on: true })]]; // 条上没地方按住：点一下看，再点一下回来
+    else if (tool === 'quad') groups = [...(touch ? [] : [[...back]]), [act('quad-stop', '不拉了', undefined, crop.put), act('quad-go', '拉正', undefined, crop.square, { disabled: !look.ready })]];
     else if (beside) groups = [[...back], [act('before', '看原来的', ICONS.eye, glance, { text: true, on: peek })]];
     else {
       const open = (id: string, label: string, icon: Opener['icon'], rows: () => Rows): Opener => ({ kind: 'open', id, label, icon, text: word, rows });
@@ -150,7 +155,7 @@ export function createCropBar({ crop, desk, chrome, tone, panelled, ruler, glanc
       const reopen = !touch && chrome.layout.get().wide ? [[act('crop-panel', '裁剪面板', ICONS.panel, () => crop.set({ shut: false }))]] : [];
       groups = [...reopen, main, ...(touch ? [] : [[...back]])];
     }
-    made = { key, bar: { groups, done: crop.leave, both: true, ...(touch ? { back } : {}) } };
+    made = { key, bar: { groups, done: crop.leave, both: true, ...(touch && !peek ? { back } : {}) } };
     return made.bar;
   };
 }
