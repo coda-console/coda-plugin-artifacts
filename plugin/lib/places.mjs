@@ -27,7 +27,7 @@ export function withPlaces(thread, list) {
 }
 
 /**
- * 说着几处的，每一处都得说得出在哪，头一处也一样：指着内容的，或整份里的一个点（格式的 `isSpot` 认的，网页的空白处）。整份、认不出的锚只能单独说。
+ * 说着几处的，每一处都得说得出在哪，头一处也一样：指着内容的，或锚着整份、说得出是里头哪一处的（格式的 `isSpot` 认的，网页的空白处）。整份、认不出的锚只能单独说。
  * 只拦收进来的（comments.mjs 的 placesIn、move）；盘上已经有的照样读、照样跟着走、照样写回去。
  */
 export function checkPlaced(format, location) {
@@ -56,7 +56,7 @@ export const movesAny = (format, thread) => allPlaces(thread).some((location) =>
 /**
  * 交出时记在这一轮上的（items.mjs 的 newRound）：{ location, places? }，这一刻的全部位置。之后锚会挪，从基准版本往后跟要用当时的。
  * 有一处会挪就全记，「第几处」才对得上；一处都不会挪的、格式不跟锚的不记，线程现在的就是当时的。
- * 后几处还欠着的（{@link owes}）：它们现在记的不是交出这一刻的位置，只记头一处。
+ * 后几处还欠着的（{@link owes}）：它们现在记的不是这一刻的位置，只记头一处。问的是落账这一刻，和 `base` 一样：信在路上时补上了的，信里写着「上次记录的」，这里照样记全。
  */
 export function placesThen(format, thread) {
   const { location, places } = thread;
