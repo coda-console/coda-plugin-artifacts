@@ -1,7 +1,7 @@
 // 图片测试台里裁剪那几步（harness-image.mjs 跑，名字都以 crop- 开头）：真的模块、真的算图进程。
 import assert from 'node:assert/strict';
 
-export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page, IOS }) => {
+export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page, blankFile, IOS, WEBKIT }) => {
   const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
   /** 别处写下的裁法（助手、另一台设备）。`null` 是还原。 */
   const cut = (id, data) => plugin.buffer.write(id, [data ? { op: 'set', path: 'frame', data } : { op: 'delete', path: 'frame' }], { actor: 'agent', session: SESSION });
@@ -149,6 +149,84 @@ export const cropSteps = ({ DESK, PW, PH, plugin, SESSION, run, until, shot, lay
           }
         }
         return JSON.stringify(one);
+      },
+    },
+    {
+      id: 'crop-more', title: '裁剪里：第二指下来那一下作废；拖着时助手也改了，两样都在账上；照着画线摆平；按住看原来的；Delete 不删层；去掉四周的空白',
+      async run() {
+        const { name, id } = await layered();
+        await visit(name);
+        await enter();
+        const act = (what) => page().act(what);
+        /** 按住、挪、松开，中间能插别的事。 */
+        const hand = IOS
+          ? { down: (at) => act({ type: 'touch', how: 'touchStart', points: [at] }), move: (at) => act({ type: 'touch', how: 'touchMove', points: [at] }), up: () => act({ type: 'touch', how: 'touchEnd', points: [] }) }
+          : { down: async ([x, y]) => { await act({ type: 'move', x, y }); await act({ type: 'down', x, y }); }, move: ([x, y]) => act({ type: 'move', how: 'down', x, y }), up: ([x, y]) => act({ type: 'up', x, y }) };
+        const [l, t, r, b] = await frameAt();
+        const to = [r - (r - l) * 0.3, b - (b - t) * 0.3];
+        if (WEBKIT) return '两指、按着不放的没走：这个浏览器的驱动没有';
+        if (IOS) {
+          await hand.down([r, b]);
+          await hand.move([r - 20, b - 20]);
+          await hand.move(to);
+          await until('框在动', async () => (await crop('rect()'))[2] < PW * 0.8);
+          await act({ type: 'touch', how: 'touchStart', points: [to, [to[0] - 90, to[1] - 90]] });
+          await act({ type: 'touch', how: 'touchMove', points: [to, [to[0] - 60, to[1] - 60]] });
+          await act({ type: 'touch', how: 'touchEnd', points: [] });
+          await still();
+          assert.equal(await frameOf(id), null, '第二指下来，那一下不算');
+          assert.deepEqual(await crop('rect()'), [0, 0, PW, PH]);
+          await crop('state.get(), window.__codaArtifacts.desk.camera.fit()');
+          await still();
+        }
+        // 人正拖着，助手也写了框：松手照人的，撤一步回到助手的。
+        const now = await frameAt();
+        const theirs = { box: { at: u(0.1, 0.1), size: u(0.5, 0.5), tilt: 0 } };
+        await hand.down([now[2], now[3]]);
+        await hand.move([now[2] - 20, now[3] - 20]);
+        await hand.move([now[2] - 90, now[3] - 70]);
+        await until('框在动', async () => (await crop('rect()'))[2] < PW);
+        // 同一回里改个层名：页面上手底下那份框盖着，看层名才知道到了没有。
+        await plugin.buffer.write(id, [{ op: 'set', path: 'frame', data: theirs }, { op: 'set', path: 'layers/title', data: { ...(await stored(id)).title, name: '到了' } }], { actor: 'agent', session: SESSION });
+        await until('助手的到了', () => run(`(${DESK}.still('title')?.name === '到了')`));
+        await hand.move([now[2] - 100, now[3] - 80]);
+        await hand.up([now[2] - 100, now[3] - 80]);
+        const mine = await until('松手写下的是人的', async () => { const next = await frameOf(id); return next?.box.at.join() === '0,0' && next; });
+        await undo();
+        await until('撤回到助手的', async () => JSON.stringify(await frameOf(id)) === JSON.stringify(theirs));
+        await still();
+        if (!IOS) {
+          await click('[data-crop-panel] [data-id="line"]');
+          const [x0, y0, x1, y1] = await frameAt(), [x, y] = [(x0 + x1) / 2, (y0 + y1) / 2];
+          const level = await changes(id, '照着画线摆平', ['box'], () => stroke(line([x - 80, y], [x + 80, y + 14])));
+          assert.ok(Math.abs(Math.abs(level.box.tilt) - 5) < 0.3, JSON.stringify(level));
+          const eye = (await each('.ca-chrome .cc-bar [data-id="before"]', '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x + width / 2, y + height / 2]; }'))[0];
+          await hand.down(eye);
+          await until('看着原来的', () => crop('state.get().peek'));
+          await settled();
+          await shot('裁剪-看原来的');
+          await hand.up(eye);
+          await until('松开就回来', async () => !(await crop('state.get().peek')));
+          await still();
+          assert.deepEqual(await frameOf(id), level);
+          const layers = Object.keys(await stored(id)).join();
+          await act({ type: 'key', key: 'Backspace' });
+          await still();
+          assert.equal(Object.keys(await stored(id)).join(), layers);
+        }
+        // 去掉四周的空白。
+        const plain = '四周留白.png', white = await blankFile(plain, [40, 90, 60, 120]);
+        await visit(plain);
+        await enter();
+        if (IOS) {
+          await click('.ca-chrome .cc-bar [data-id="crop-more"]');
+          await click('.ca-chrome [data-layer] [data-id="blank"]');
+        } else await click('[data-crop-panel] [data-id="blank"]');
+        const bare = await until('去掉了', () => frameOf(white));
+        assert.deepEqual(bare, { box: { at: [120, 40], size: [590, 500], tilt: 0 } });
+        await still();
+        await shot('裁剪-去空白');
+        return `人拖成 ${mine.box.size.join('×')}`;
       },
     },
     {

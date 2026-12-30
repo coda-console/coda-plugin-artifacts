@@ -158,6 +158,13 @@ async function lookAt(input) {
   return Buffer.from(await answer.arrayBuffer());
 }
 const at = (name) => join(WORKSPACE, name);
+/** 四周一圈白边、里面才是画面的一张：上右下左各留多少。 */
+async function blankFile(name, [top, right, bottom, left]) {
+  const [w, h] = [800, 600], data = new Uint8Array(w * h * 4).fill(255);
+  for (let y = top; y < h - bottom; y += 1) for (let x = left; x < w - right; x += 1) data.set([30 + (x % 90), 80 + (y % 90), 120], (y * w + x) * 4);
+  await writeFile(at(name), png({ w, h, data }));
+  return (await plugin.buffer.open({ session: SESSION, path: name })).id;
+}
 let count = 0;
 const u = (x, y) => [Math.round(x * PW), Math.round(y * PH)];
 /** 叠了几层的一份：照片、圈一块调亮、整张暖一点、一行标题、一个小标。回答 { name, id }。 */
@@ -2518,7 +2525,7 @@ const STEPS = [
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),
-  ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, IOS }),
+  ...cropSteps({ DESK, PW, PH, plugin, SESSION, run, until, shot, layered, visit, settled, patchOf, onPage, stored, bar, click, stroke, line, has, each, press, page: () => page, blankFile, IOS, WEBKIT }),
   ...imageStartSteps({
     IOS, WEBKIT, ALL, SESSION, store, run, until, sleep, has, each, click, bar, shot, type, tapPaper, inkOf, layered, visit, tool, service, told, starts, pins,
   }),
