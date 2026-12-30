@@ -5,7 +5,7 @@ import test from 'node:test';
 import { editorSource } from './support/editor.mjs';
 import { random } from './support/random.mjs';
 
-const { choosePinSide, PIN_REACH, PIN_SIDES, pinReach, seatSpares, SPARE, SPARE_GAP } = await editorSource({})('editor-kit/src/collab/pins');
+const { choosePinSide, PIN_REACH, PIN_SIDES, pinReach, seatSpares, SPARE, SPARE_GAP, stickSpot } = await editorSource({})('editor-kit/src/collab/pins');
 const only = (...sides) => (side) => sides.includes(side);
 
 test('先右下，不行右上，再左下、左上', () => {
@@ -148,4 +148,24 @@ test('隔多远、接点按的那一圈多出多少，和样式对得上', async
   assert.deepEqual([...css.matchAll(/\.cds-spare-pin::after \{[^}]*?inset: -(\d+)px/g)].map(([, out]) => SPARE + Number(out)), [SPARE_GAP.mouse, SPARE_GAP.touch]);
   assert.equal(Number(/\[data-comment-pin\]::before \{[^}]*?inset: var\(--cds-pin-reach, -(\d+)px\)/.exec(css)[1]), PIN_REACH);
   assert.deepEqual([{ flip: false }, { flip: true }, { flip: false, beside: true }].map((pin) => Object.values(pinReach(pin))), [[0, 4, 4, 4], [4, 4, 0, 4], [4, 4, 4, 4]], '上、右、下、左');
+});
+
+test('卡片贴着的标记或小点出了画面、那样东西还露着：贴露着的那一块上离它最近的地方', () => {
+  const screen = { width: 800, height: 600 };
+  /** 一颗 12 px 的小点，正中在 (x, y)。 */
+  const dot = (x, y) => ({ left: x - 6, top: y - 6, width: 12, height: 12 });
+  const thing = (left, top, width, height) => ({ left, top, width, height });
+  const at = (left, top) => ({ left, top, width: 0, height: 0 });
+  const stick = (mark, on) => stickSpot(mark, on, screen);
+  assert.deepEqual(stick(dot(300, 200), thing(100, 200, 200, 90)), dot(300, 200), '在画面里的照旧贴它');
+  assert.deepEqual(stick(dot(300, -4), thing(100, -4, 200, 90)), dot(300, -4), '露一截也算在画面里');
+  assert.deepEqual(stick(dot(300, -40), thing(100, -40, 200, 300)), at(300, 0), '角在上面外面');
+  assert.deepEqual(stick(dot(900, 200), thing(400, 200, 500, 100)), at(800, 200), '角在右面外面');
+  assert.deepEqual(stick(dot(-20, 200), thing(-100, 190, 600, 100)), at(0, 200), '在左面外面');
+  assert.deepEqual(stick(dot(300, 650), thing(200, 500, 300, 200)), at(300, 600), '在下面外面');
+  assert.deepEqual(stick(dot(1500, -400), thing(-500, -400, 2000, 1500)), at(800, 0), '东西比画面大');
+  assert.deepEqual(stick(dot(1000, 100), thing(900, 100, 100, 100)), dot(1000, 100), '整样在外面：跟着走掉');
+  assert.deepEqual(stick(dot(1900, 300), thing(-100, 300, 2000, 0)), at(800, 300), '一根高度为 0 的横线');
+  assert.deepEqual(stick(dot(1900, -5 - 6), thing(-100, -11, 2000, 0)), dot(1900, -11), '整根横线在外面');
+  assert.deepEqual(stick(dot(300, -40), null), dot(300, -40), '没有东西可认的照旧');
 });
