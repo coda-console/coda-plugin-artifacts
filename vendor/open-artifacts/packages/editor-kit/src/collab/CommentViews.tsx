@@ -36,7 +36,7 @@ import { draftedText } from '../agent.ts';
 import { writeClipboardText } from '../clipboard.ts';
 import { HANDING, LEFT, sendingTo, threadLine, unsentThreads } from './talk.ts';
 import { AGENT_KEY, leadsWithAgent, mentionName, sentMentionNames } from './mentions.ts';
-import { BESIDE_SIDES, choosePinSide, pinReach, screenBox, seatSpares, SPARE_GAP, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
+import { BESIDE_SIDES, choosePinSide, pinReach, screenBox, seatSpares, SPARE, SPARE_GAP, toScreenPoint, toWorldPoint, type AnchorState, type Box, type Camera, type PinPlace, type PinSide, type Point } from './pins.ts';
 
 /** Pixels the pointer must travel before a press becomes a drag. */
 const DRAG_THRESHOLD = 5;
@@ -639,6 +639,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
   const available = comments.store((s) => s.available);
   const threads = comments.store((s) => s.threads);
   const active = comments.store((s) => s.active);
+  const activeAt = comments.store((s) => s.activeAt);
   const draft = comments.store((s) => s.draft);
   const drafts = comments.store((s) => s.drafts);
   const writing = comments.store((s) => s.open);
@@ -764,7 +765,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
     ...[...stackPins(outward.map((p) => ({ id: p.key, x: -p.box.left, y: p.box.top, w: PIN })), Infinity, PIN)].map(([id, dx]) => [id, -dx] as const),
   ]);
   drawnAt.current = JSON.stringify([aside, shown.map((p) => [p.box.left + (stacked.get(p.key) ?? 0), p.box.top]), kept.map((_, n) => keptBox(n))]);
-  const select = (id: string | null): void => comments.store.getState().setActive(id);
+  const select = (id: string | null, at?: string): void => comments.store.getState().setActive(id, at);
   /**
    * Coda Artifacts: the small dots, a comment's places but the one its pin is on, whether or not the pin itself is in
    * view. The pins are placed first (one being dragged where it was, so that the dots do not run from it); each dot then
@@ -773,7 +774,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
   const spares = !spare
     ? []
     : [...pinned.map((p) => ({ key: p.key, places: comments.placesOf(p.thread!), pin: p.world, thread: p.thread })), ...(writing && focus && !focus.thread ? [{ key: 'draft', places: writing.places, pin: focus.world, thread: null }] : [])].flatMap(
-        ({ key, places, pin, thread }) => sparePoints(places, pin, spare).map(({ id, at }) => ({ key, id, thread, at: toScreenPoint(camera, at) })),
+        ({ key, places, pin, thread }) => sparePoints(places, pin, spare).map(({ id, at }) => ({ key, id, thread, anchor: places.find((one) => one.id === id)!.anchor, at: toScreenPoint(camera, at) })),
       );
   const touch = spares.length > 0 && window.matchMedia('(pointer: coarse)').matches;
   const pinAt = (p: (typeof shown)[number]): PinBox => ({ ...p.box, left: p.box.left + (stacked.get(p.key) ?? 0) });
@@ -783,6 +784,8 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
     [...shown.map((p) => pinPress(pinAt(p), touch)), ...kept.map((_, n) => pinPress(keptBox(n), false))],
     { x: 0, y: 0, w: viewport.width, h: viewport.height },
   );
+  /** Coda Artifacts: 开着的卡片是从哪颗小点开的（`spares` 里第几颗）。那一处的小点不画了，就当是从标记开的。 */
+  const from = activeAt === null ? -1 : spares.findIndex((one) => one.thread !== null && one.key === active && one.id === activeAt);
   const open = focus?.thread ? focus : undefined;
   // Coda Artifacts: 线程指着的东西已经不在了，没有图钉可贴。从「全部批注」点进来照样开得出来。
   // （没写完的话记着落笔的地方，东西删了也摆得出来，不用另管。）
@@ -790,6 +793,14 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
   const adriftCard = (maxHeight?: number): ReactNode => <ThreadCard comments={comments} agent={agent} thread={adrift!} state="orphaned" maxHeight={maxHeight} />;
   /** What a card sticks to: the thing it is about where that is outlined, else its pin. */
   const spotAt = (key: string, screen: Point, beside?: PinPlace['beside']): NearSpot => {
+    // Coda Artifacts: 从小点开的贴着那一处：照那一处自己的锚走同一套，都没有就贴着那颗小点。
+    if (from >= 0 && key === active) {
+      const { anchor } = spares[from]!;
+      const own = highlight?.(anchor) ?? drawnArea?.(anchor);
+      if (own) return screenBox(camera, own);
+      const dot = spareAt[from]!;
+      return { left: dot.x - SPARE / 2, top: dot.y - SPARE / 2, width: SPARE, height: SPARE };
+    }
     if (lit) return screenBox(camera, lit);
     // 贴着整片，不贴标记：圈得小的时候也不盖住角上拉大小的那一颗。
     const area = focus?.key === key ? drawnArea?.(focus.anchor) : null;
@@ -838,7 +849,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
               data-open={active === key || undefined}
               aria-label="同一条批注说的另一处"
               style={style}
-              onClick={() => select(active === key ? null : key)}
+              onClick={() => select(from === n ? null : key, id)}
             />
           );
         })}
@@ -854,6 +865,7 @@ export function CommentPins<A>({ comments, camera, viewport, place, spare, highl
               box={box}
               avatar={threadAvatar(thread, agent)}
               expanded={active === thread.id}
+              fromSpare={from >= 0 && active === thread.id}
               detached={p.state === 'detached'}
               aside={aside}
               onDrag={(delta) => setDrag(delta ? { id: thread.id, ...delta } : null)}
@@ -965,6 +977,7 @@ function ThreadPin<A>({
   box,
   avatar,
   expanded,
+  fromSpare,
   detached,
   aside,
   movable,
@@ -977,6 +990,8 @@ function ThreadPin<A>({
   box: PinBox;
   avatar: ReactNode;
   expanded: boolean;
+  /** Coda Artifacts: its card is open at one of the other places: a press brings it back here. */
+  fromSpare: boolean;
   detached: boolean;
   aside: boolean;
   movable: boolean;
@@ -1051,7 +1066,7 @@ function ThreadPin<A>({
         const state = comments.store.getState();
         // 开着的气泡先收（图钉带 `data-ca-keep`，外框不替它收）：和气泡里那张小卡片一样。
         if (panel) return state.setActive(null), panel.open();
-        state.setActive(state.active === thread.id ? null : thread.id);
+        state.setActive(state.active === thread.id && !fromSpare ? null : thread.id);
       }}
     />
   );

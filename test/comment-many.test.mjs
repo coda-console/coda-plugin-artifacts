@@ -237,6 +237,31 @@ test('说着几处的小点：标记站着的那处不叠一颗，没了的不�
   assert.equal(dots(['甲'], { x: 60, y: 20 }), '', '标记挪开了一点，也只有它自己');
 });
 
+test('两处右上角重合：只少标记站着的那一颗，坐标一样的别处照样给', () => {
+  const at = { 甲: { x: 100, y: 0 }, 乙: { x: 100, y: 0 }, 丙: { x: 240, y: 0 }, 丁: { x: 240, y: 0 } };
+  const dots = (names, pin) => sparePoints(names.map((name) => ({ id: name, anchor: name })), pin, (name) => at[name]).map(({ id }) => id).join();
+  assert.equal(dots(['甲', '乙'], at.甲), '乙', '标记站在头一处上，第二处另有一颗');
+  assert.equal(dots(['丙', '甲', '乙'], at.甲), '丙,乙', '标记站着的是列里头一个坐标一样的');
+  assert.equal(dots(['甲', '丙', '丁'], at.甲), '丙,丁', '别的两处之间重合，两颗都在');
+});
+
+test('记着点开的是哪一处：给了就记下，不给就清掉；从「全部批注」打开归回标记', async (t) => {
+  const one = await paper(t);
+  const thread = { id: 't9', anchor: '甲', places: [{ anchor: '乙' }], status: 'open', messages: [] };
+  const [, second] = one.comments.placesOf(thread);
+  const seen = () => [one.state().active, one.state().activeAt];
+  one.state().setActive(thread.id, second.id);
+  assert.deepEqual(seen(), ['t9', 't9:1']);
+  one.state().setActive(thread.id);
+  assert.deepEqual(seen(), ['t9', null]);
+  one.state().setActive(thread.id, second.id);
+  one.state().setActive(null);
+  assert.deepEqual(seen(), [null, null]);
+  one.state().setActive(thread.id, second.id);
+  one.comments.show(thread);
+  assert.deepEqual(seen(), ['t9', null]);
+});
+
 test('点「说一句」「完成」以前，眼前还没加上的先加上', async (t) => {
   const one = await paper(t);
   one.picks.begin();
