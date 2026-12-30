@@ -42,6 +42,8 @@ export interface Pieces {
   fresh(n: number, layer: Layer): boolean;
   /** 正在取、想要还没到的都到齐了。 */
   settled(): boolean;
+  /** 页面藏起来了：原图只留最粗的一档，细的到了也不要。 */
+  rest(on: boolean): void;
   stop(): void;
 }
 
@@ -94,6 +96,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
   const { signal } = halt;
   let picture: { src: string; space: PictureCanvas['space'] } = { src: '', space: 'srgb' };
   let coarse = 1;
+  let resting = false;
   /** 档 → 块。先取用的在前，丢的时候从头丢。 */
   let tiles = new Map<number, Map<string, PixelBlock>>();
   let wanted = new Map<number, Tile[]>();
@@ -160,7 +163,7 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       const answer = await layers.made({ do: 'tiles', n, slot: `${layers.page}-tiles-${n}`, src, tiles: next }, { signal });
       await Promise.all(('tiles' in answer ? answer.tiles : []).map(async ({ tile, key }) => {
         const { w, h, data } = await decodePng(await layers.bytes(key, { signal }));
-        if (src !== picture.src || signal.aborted) return;
+        if (src !== picture.src || signal.aborted || (resting && n !== coarse)) return;
         if (!tiles.has(n)) tiles.set(n, new Map());
         tiles.get(n)!.set(tileKey(tile), { w, h, at: [tile[0] * TILE, tile[1] * TILE], data });
         trim();
@@ -304,6 +307,10 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
     },
     fresh: (n, layer) => own.get(layer.id)?.get(n)?.key === keyOf(layer) || refused.has(`${n} ${keyOf(layer)}`),
     settled: () => lanes.size === 0 && later.size === 0 && LEVELS.every((n) => missing(n).length === 0),
+    rest(on) {
+      resting = on;
+      if (on) for (const kept of [tiles, wanted]) for (const n of [...kept.keys()]) if (n !== coarse) kept.delete(n);
+    },
     stop() {
       halt.abort();
       for (const timer of later) clearTimeout(timer);

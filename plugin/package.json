@@ -3,7 +3,7 @@
   "name": "@coda-console/coda-artifacts",
   "displayName": "Coda Artifacts",
   "description": "把文件用 Artifacts 的方式打开：人和助手在同一个界面里编辑、批注。会话侧栏的「Artifacts」能打开工作目录里的白板（.board.json）、Markdown 文档（.md）和网页（.html），从文件菜单或白板能打开图片（.jpg、.png、.webp、.heic），改动实时写进文件；批注存在插件里，可以发给会话，助手用插件工具读写文件、回复批注、查看和恢复版本。",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "icon": { "light": "icons/coda-artifacts.pdf" },
   "categories": ["工作流程"],
   "license": "MIT",
@@ -11,7 +11,7 @@
   "publishConfig": { "access": "public" },
   "files": ["main.mjs", "lib", "view", "skills", "icons/coda-artifacts.pdf", "fixtures/sample.board.json", "README.md", "npm-shrinkwrap.json", ".coda"],
   "type": "module",
-  "engines": { "coda": 106 },
+  "engines": { "coda": 113 },
   "dependencies": { "@fontsource-variable/noto-sans-sc": "6.0.0", "@napi-rs/canvas": "1.2.1", "jpeg-js": "0.4.4" },
   "scripts": {
     "prepack": "node -e \"require('node:fs').copyFileSync('package-lock.json', 'npm-shrinkwrap.json')\"",
@@ -26,7 +26,10 @@
       { "id": "float", "title": "调整", "entry": "view/float.html", "icon": "slider.horizontal.3", "frame": "canvas" }
     ],
     "fileActions": [
-      { "id": "open-artifact", "view": "board", "title": "在 Artifacts 中打开", "suffixes": ["board.json", "md", "html", "htm", "jpg", "jpeg", "png", "webp", "heic", "heif"], "needs": ["path", "write"] }
+      { "id": "open-artifact", "view": "board", "title": "在 Artifacts 中打开", "icon": "rectangle.on.rectangle", "suffixes": ["board.json"], "needs": ["path", "write"] },
+      { "id": "open-document", "view": "board", "title": "在 Artifacts 中打开", "icon": "doc.text", "suffixes": ["md"], "needs": ["path", "write"] },
+      { "id": "open-web", "view": "board", "title": "在 Artifacts 中打开", "icon": "macwindow", "suffixes": ["html", "htm"], "needs": ["path", "write"] },
+      { "id": "open-image", "view": "board", "title": "在 Artifacts 中打开", "icon": "photo", "suffixes": ["jpg", "jpeg", "png", "webp", "heic", "heif"], "needs": ["path", "write"] }
     ],
     "skills": ["skills/board", "skills/image", "skills/markdown", "skills/html"],
     "protocolImplementations": ["coda-artifacts/artifact@1", "coda-artifacts/text@1"],

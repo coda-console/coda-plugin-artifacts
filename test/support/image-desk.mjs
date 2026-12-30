@@ -125,6 +125,8 @@ export function openPage(layers, { zoom = 1, made = {} } = {}) {
       await until(() => stage.settled(), '画面一直没画完');
     },
     pixels: () => Buffer.from(latest(canvas).data),
+    /** 那块地方变了大小，或随便什么叫它再量一遍。 */
+    resize: () => stage.resize(),
     /** 屏幕上那张画布开的是哪一种颜色。 */
     space: () => latest(canvas).space,
     stop() {

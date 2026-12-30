@@ -5,6 +5,7 @@
 // 标题、路径是别人能写的：只经 textContent 放。
 import { folded, planName, stemOf } from '../../lib/names.mjs';
 import { FORMATS } from './formats/index.mjs';
+import { strayText } from './strays.mjs';
 
 const SEARCH_DELAY_MS = 150; // 停手这么久才搜
 const PLAN_DELAY_MS = 120; // 停手这么久才问模块这个名字有没有
@@ -126,13 +127,16 @@ const onPhone = () => (window.coda?.platform ? window.coda.platform === 'ios' : 
  * 在 `container` 里画这一页。调用方给：
  * - load({ query, format })、thumbs(paths)、plan({ name, format })、create({ name, format })、adopt({ path, dry })、sample()：问模块的 /files、/thumbs、/new（plan 带 dry）、/adopt、/sample，回答照它们的；
  * - lost()、putBack({ id, rename })：问 /lost、/back，没有就不给；
+ * - pointed：助手指着的别的几份 { rows(), onChange(run), watch(signal) }，搜索框下一份一行；viewed：「上次看过的」{ watch(draw, signal) }，再下面一行。搜着的时候两样都收起来；
  * - opened：开着的几份 { rows(), taken()（下面不再列的路径）, off(id), onChange(run), watch(signal) }，列在搜索框下的头一段；不给就没有；
- * - open(path)：打开一个文件，打不开自己告诉人（可以用回答里的 complain）；diagnose()：打开诊断；
+ * - strays：旧格子里还留着别的文件的字（strays.mjs）{ watch(draw, signal), drop(id), open(path, id)（就在这一页里开） }，一份一行列在搜索框下；
+ * - back：{ path, name, run() }，从一份文件里来的，最上面给一行回去；
+ * - open(path, id?, made?)：打开一个文件，打不开自己告诉人（可以用回答里的 complain）；`made`：刚在这里建好的；diagnose()：打开诊断；
  * - failed(error, retry)：列不出来时调，怎么说由调用方定（可以用回答里的 say）；pathOf(text)：粘贴来的字 → 路径（引号、file://）；
  * - `signal`：中止就不再画；`phone`、`now` 不给就自己看。
- * 回答 { refresh(), say(text, action?), complain(text), close() }：say 在搜索框下面写现在怎样，action 是 { label, run }；complain 写刚才那一下为什么没成，再打字、再点就收起。text 为空收起。
+ * 回答 { refresh(), opening(path, name), say(text, action?), complain(text), close() }：opening 记下正在开这一份，写在它自己那几行上，回答收掉它的；say 在搜索框下面写现在怎样，action 是 { label, run }；complain 写刚才那一下为什么没成，再打字、再点就收起。text 为空收起。
  */
-export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, opened, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
+export function filesPage({ container, load, thumbs, plan, create, adopt, sample, lost, putBack, opened, pointed, viewed, strays, back, open, diagnose, failed = () => {}, pathOf = (text) => text.trim(), signal, phone = onPhone(), now = () => Date.now(), formats = FORMATS }) {
   const known = formats.filter((format) => format.home);
   const creatable = known.filter((format) => format.home.create);
   const formatOf = (name) => known.find((format) => format.name === name);
@@ -143,6 +147,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
 
   const state = { shown: null, more: false, groups: null, notes: {}, busy: false, lost: { files: [], total: 0 }, unfolded: false };
   const did = new Map(); // 找回里点过的：记录编号 → { file, was（点过以后怎样，见 lostRow） }
+  const going = new Map(); // 正在开的：路径 → { name, times（连点两下是两次） }，只记在这里
   const pictures = new Map(); // 路径和时间 → 缩略图的回答；null 是没有
   let layer = null;
 
@@ -154,10 +159,19 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   const fault = el('p', { class: 'ca-files-note ca-files-fault', role: 'alert', hidden: true });
   const note = el('p', { class: 'ca-files-note', role: 'status', hidden: true });
   const bar = el('div', { class: 'ca-files-bar' }, el('div', { class: 'ca-files-line' }, el('label', { class: 'ca-files-find' }, icon('search'), input, clear), add), tabs);
+  const kept = el('div', { class: 'ca-files-strays', hidden: true });
   const body = el('div', { class: 'ca-files-body' });
+  const leads = el('div', { class: 'ca-files-leads', hidden: true });
+  const earlier = el('section', { class: 'ca-files-seen', 'aria-label': '上次看过的', hidden: true });
   const opens = el('section', { class: 'ca-files-opens', 'aria-label': '开着的几份', hidden: true });
-  const scroller = el('div', { class: 'ca-files-scroll' }, bar, fault, note, opens, body);
-  const root = el('div', { class: `ca-files${phone ? ' ca-files-phone' : ''}` }, scroller);
+  const home = back && el('button', { class: 'ca-files-back' }, el('span', { text: `‹ 回到「${back.name}」` }));
+  if (home) {
+    goes(home, back.path, home.firstElementChild);
+    on(home, 'click', () => back.run());
+  }
+  const scroller = el('div', { class: 'ca-files-scroll' }, home, bar, fault, note, kept, leads, earlier, opens, body);
+  const heard = el('p', { class: 'ca-files-heard', role: 'status' }); // 写在行里的，读屏从这里听到：按钮里面的字变了它不报
+  const root = el('div', { class: `ca-files${phone ? ' ca-files-phone' : ''}` }, scroller, heard);
 
   // 手指（或鼠标键）按着时，晚到的回答先不画：按着的那一行换掉或挪开了，这一下就点空，或者点到别的行上。松手、点按办完再补，先后照旧。
   let pressing = null; // 等这一下办完的计时；没按着是 null
@@ -174,6 +188,11 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   on(root, 'pointerdown', () => press(HELD_MS), { capture: true });
   for (const [type, wait] of [['pointerup', TAP_MS], ['pointercancel', 0], ['contextmenu', 0], ['click', 0]]) on(document, type, () => pressing !== null && press(wait), { capture: true });
 
+  const doer = ({ label, run }) => {
+    const button = el('button', { class: 'ca-files-b ca-files-soft', text: label });
+    button.addEventListener('click', run);
+    return button;
+  };
   const complain = (text) => still(() => {
     fault.hidden = !text;
     fault.textContent = text ?? '';
@@ -184,13 +203,64 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   let acting = null;
   on(again, 'click', () => acting?.());
   note.append(said, again);
-  const say = (text, action) => still(() => {
+  let told = {}; // say 说的
+  let apart = ''; // 正在开、页面上没有它那一行的
+  const drawNote = () => {
+    const { text = apart, action } = told;
     note.hidden = !text;
-    said.textContent = text ?? '';
-    again.hidden = !text || !action;
+    said.textContent = text;
+    again.hidden = !action;
     acting = action?.run ?? null;
     if (action) again.textContent = action.label;
+  };
+  const say = (text, action) => still(() => {
+    told = text ? { text, action } : {};
+    drawNote();
   });
+
+  // —— 正在开的：写在它自己那几行上，别的行一动不动 ——
+  /** 点了 `node` 会打开 `path`；正开着时 `spot`（时间、路径、那句说明）换成「正在打开…」，`node` 的高和宽不变。 */
+  function goes(node, path, spot) {
+    node.dataset.goes = path;
+    node.spot = spot;
+    spot.classList.add('ca-files-spot');
+    return node;
+  }
+  /** 照 going 画一遍：哪几行重画过，画完都叫一次。 */
+  function drawGoing() {
+    const listed = new Set();
+    for (const node of root.querySelectorAll('[data-goes]')) {
+      const busy = going.has(node.dataset.goes);
+      listed.add(node.dataset.goes);
+      if (busy === Boolean(node.word)) continue;
+      if (busy) {
+        node.setAttribute('aria-busy', 'true');
+        node.spot.after(node.word = el('span', { class: 'ca-files-going', text: '正在打开…' }));
+      } else {
+        node.removeAttribute('aria-busy');
+        node.word.remove();
+        node.word = null;
+      }
+    }
+    const line = (here) => {
+      const names = [...going].filter(([path]) => listed.has(path) === here).map(([, one]) => one.name);
+      return names.length > 0 ? `正在打开 ${names.join('、')}…` : '';
+    };
+    if (heard.textContent !== line(true)) heard.textContent = line(true);
+    apart = line(false);
+    drawNote();
+  }
+  function opening(path, name = path) {
+    const one = going.get(path) ?? { name, times: 0 };
+    one.times += 1;
+    going.set(path, one);
+    still(drawGoing);
+    return () => {
+      one.times -= 1;
+      if (one.times === 0) going.delete(path);
+      still(drawGoing);
+    };
+  }
 
   /** 一次只做一件：打开、新建。 */
   async function attempt(run) {
@@ -206,6 +276,17 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     }
   }
   const openFile = (path, id) => attempt(() => open(path, id));
+  strays?.watch((rows) => still(() => {
+    kept.hidden = rows.length === 0;
+    kept.replaceChildren(...rows.map((one) => {
+      const words = el('span', { text: strayText(one) });
+      const line = el('p', { class: 'ca-files-note', data: { stray: one.id } }, words);
+      if (one.path) goes(line, one.path, words).append(doer({ label: '打开', run: () => attempt(() => strays.open(one.path, one.id)) }));
+      if (one.gone) line.append(doer({ label: '不要了', run: () => strays.drop(one.id) }));
+      return line;
+    }));
+    drawGoing();
+  }), ended);
 
   // —— 一个文件 ——
   const keyOf = ({ path, modifiedAt }) => `${modifiedAt} ${path}`;
@@ -234,24 +315,49 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
 
   const spoken = (file, format) => `${kindOf(format)}，${file.title}，${whenOf(file.modifiedAt, now())}`;
   const time = (file) => el('time', { datetime: file.modifiedAt, text: whenOf(file.modifiedAt, now()) });
-  function opener(names, file, format, ...children) {
+  function opener(names, file, format, when, ...children) {
     const button = el('button', { class: names, title: file.path, 'aria-label': spoken(file, format), data: { path: file.path, format: format.name } }, ...children);
     button.addEventListener('click', () => openFile(file.path));
-    return button;
+    return goes(button, file.path, when);
   }
   function row(file, query = '') {
     const format = formatOf(file.format);
     const cut = file.path.lastIndexOf('/') + 1;
     const path = el('span', { class: 'ca-files-path' }, cut > 0 && marked('span', 'ca-files-dir', file.path.slice(0, cut), query), marked('span', '', file.path.slice(cut), query));
-    return opener('ca-files-row', file, format, picture(file, format, false), el('span', { class: 'ca-files-two' }, marked('span', 'ca-files-name', file.title, query), el('span', { class: 'ca-files-sub' }, path, time(file))));
+    const when = time(file);
+    return opener('ca-files-row', file, format, when, picture(file, format, false), el('span', { class: 'ca-files-two' }, marked('span', 'ca-files-name', file.title, query), el('span', { class: 'ca-files-sub' }, path, when)));
   }
   function card(file) {
     const format = formatOf(file.format);
     const stem = stemOf(format, file.path.split('/').pop());
-    return opener('ca-files-card', file, format, picture(file, format, true), el('span', { class: 'ca-files-name', text: file.title }),
-      el('span', { class: 'ca-files-sub' }, folded(stem) !== folded(file.title) && el('span', { class: 'ca-files-path' }, el('span', { text: stem })), time(file)));
+    const when = time(file);
+    return opener('ca-files-card', file, format, when, picture(file, format, true), el('span', { class: 'ca-files-name', text: file.title }),
+      el('span', { class: 'ca-files-sub' }, folded(stem) !== folded(file.title) && el('span', { class: 'ca-files-path' }, el('span', { text: stem })), when));
   }
   const many = (files) => files.filter((file) => formatOf(file.format));
+
+  // —— 助手指着的别的几份、上次看过的：不等列表，搜着的时候不挡着 ——
+  let last = []; // 上次看过的
+  const drawLeads = () => {
+    const quiet = Boolean(input.value.trim());
+    const rows = quiet ? [] : pointed?.rows() ?? [];
+    leads.hidden = rows.length === 0;
+    leads.replaceChildren(...rows.map(({ id, path, name, say: words }) => {
+      const text = el('span', { text: `助手在「${name}」指着：${words}` });
+      const line = el('button', { class: 'ca-files-lead', title: path, data: { pointed: id } }, el('i', { class: 'ca-files-dot' }), text);
+      line.addEventListener('click', () => openFile(path, id));
+      return goes(line, path, text);
+    }));
+    const lately = quiet ? [] : last;
+    earlier.hidden = lately.length === 0;
+    earlier.replaceChildren(el('h2', { text: '上次看过的' }), ...lately.map(({ id, path, name, icon: art }) => {
+      const text = el('span', { text: name });
+      const one = el('button', { class: 'ca-files-b', title: path, data: { viewed: id } }, drawing(art, 24), text);
+      one.addEventListener('click', () => openFile(path, id));
+      return goes(one, path, text);
+    }));
+    drawGoing();
+  };
 
   // —— 开着的几份：不等列表，先画出来 ——
   /** 名单里对得上正在搜的字的。 */
@@ -261,9 +367,10 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   };
   function openedLine({ id, name, path, icon: art, dot }) {
     const query = input.value;
+    const where = marked('span', 'ca-files-where', path, query);
     const go = el('button', { class: 'ca-files-row', title: path, data: { path, opened: id } }, el('span', { class: 'ca-files-small ca-files-icon' }, drawing(art, 24)),
-      el('span', { class: 'ca-files-two' }, el('span', { class: 'ca-files-called' }, marked('span', 'ca-files-name', name, query), dot && el('i', { class: 'ca-files-dot', role: 'img', 'aria-label': '有更新' })), el('span', { class: 'ca-files-sub' }, marked('span', 'ca-files-where', path, query))));
-    go.addEventListener('click', () => openFile(path, id));
+      el('span', { class: 'ca-files-two' }, el('span', { class: 'ca-files-called' }, marked('span', 'ca-files-name', name, query), dot && el('i', { class: 'ca-files-dot', role: 'img', 'aria-label': '有更新' })), el('span', { class: 'ca-files-sub' }, where)));
+    goes(go, path, where).addEventListener('click', () => openFile(path, id));
     const off = el('button', { class: 'ca-files-off', title: '从名单里去掉', 'aria-label': `从名单里去掉「${name}」`, data: { off: id } }, icon('close'));
     off.addEventListener('click', () => opened.off(id));
     return el('div', { class: 'ca-files-open' }, go, off);
@@ -275,6 +382,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const held = all().indexOf(document.activeElement);
     opens.hidden = rows.length === 0;
     opens.replaceChildren(...(rows.length === 0 ? [] : [el('h2', {}, document.createTextNode('开着的几份'), el('em', { text: String(rows.length) })), ...rows.map(openedLine)]));
+    drawGoing();
     if (held >= 0) (all()[Math.min(held, all().length - 1)] ?? input).focus({ preventScroll: true });
   }
 
@@ -304,11 +412,17 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const button = act && el('button', { class: 'ca-files-b ca-files-soft', text: act.text, 'aria-label': `${act.text}：${file.title}`, data: { lost: file.id }, disabled: putting.has(file.id) });
     button?.addEventListener('click', () => (act.open ? openFile(act.open) : bringBack(file, act.rename)));
     const art = el('span', { class: `ca-files-small ${format.home.art ? 'ca-files-art' : 'ca-files-icon'}` }, format.home.art?.() ?? drawing(format.icon, 24));
-    return el('div', { class: `ca-files-lost${over ? ' ca-files-over' : ''}`, title: path ?? file.path }, art, el('span', { class: 'ca-files-two' }, el('span', { class: 'ca-files-name', text: file.title }), el('span', { class: 'ca-files-sub' },
-      path && el('span', { class: 'ca-files-where', text: path }), says && el('span', { class: `${path ? 'ca-files-left' : 'ca-files-says'}${bad ? ' ca-files-bad' : ''}`, text: says }),
+    const words = says && el('span', { class: `${path ? 'ca-files-left' : 'ca-files-says'}${bad ? ' ca-files-bad' : ''}`, text: says });
+    const line = el('div', { class: `ca-files-lost${over ? ' ca-files-over' : ''}`, title: path ?? file.path }, art, el('span', { class: 'ca-files-two' }, el('span', { class: 'ca-files-name', text: file.title }), el('span', { class: 'ca-files-sub' },
+      path && el('span', { class: 'ca-files-where', text: path }), words,
       when && el('time', { datetime: file.at, text: whenOf(file.at, now()) }), left && el('span', { class: `ca-files-left${soon ? ' ca-files-bad' : ''}`, text: left }))), button);
+    return act?.open ? goes(line, act.open, words) : line;
   }
   function drawLost() {
+    drawLosts();
+    drawGoing();
+  }
+  function drawLosts() {
     // 点过的留在原处，写着结果；模块那边已经不列它了。
     const files = [...new Map([...state.lost.files, ...[...did.values()].filter(({ was }) => was.path || was.expired).map(({ file }) => file)].map((file) => [file.id, file])).values()]
       .filter((file) => formatOf(file.format) && (!state.shown || file.format === state.shown)).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : a.id < b.id ? -1 : 1));
@@ -408,7 +522,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     }));
     const samples = known.filter((format) => format.home.sample).map((format) => {
       const button = el('button', { class: 'ca-files-b ca-files-plain', text: format.home.sample, data: { sample: format.name } });
-      button.addEventListener('click', () => attempt(async () => open((await sample()).path)));
+      button.addEventListener('click', () => attempt(async () => open((await sample()).path, undefined, true)));
       return button;
     });
     body.replaceChildren(el('div', { class: 'ca-files-zero' }, el('p', { text: `这里还没有${known.map((format) => format.words.file).join('、').replace(/、([^、]*)$/, '和$1')}` }), start, ...samples, losts, diagnoseButton()));
@@ -420,7 +534,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const empty = state.groups.length === 0 && !state.notes.truncated && !state.notes.skipped && !opened?.rows().length;
     root.classList.toggle('ca-files-empty', empty);
     if (empty) return drawEmpty();
-    const { kinds, shown, recent, sections, aside } = layoutOf(state.groups, { shown: state.shown, wide: wide(), formats, opened: opened?.taken() ?? [] });
+    const { kinds, shown, recent, sections, aside } = layoutOf(state.groups, { shown: state.shown, wide: wide(), formats, opened: opened?.taken() ?? last.map((one) => one.path) });
     state.shown = shown?.name ?? null;
     drawTabs(kinds, shown);
     const listOf = (format, files) => (format.home.look === 'cards' ? [el('div', { class: 'ca-files-grid' }, ...files.map(card))] : files.map((file) => row(file)));
@@ -463,7 +577,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   }
 
   const openable = (path) => formats.some((format) => format.extensions.some((end) => path.toLowerCase().endsWith(end))); // 不列的格式写明了路径也打得开
-  const opening = (path) => doing(`打开 ${path}`, '', () => open(path), { path });
+  const offer = (path) => doing(`打开 ${path}`, '', () => open(path), { path });
 
   /** 没搜到时能做什么：指着的文件存在就打开它；新建成这个名字；不能建的路径照样让人打开试试。 */
   async function offers(query) {
@@ -477,7 +591,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       return doing(`新建${words.file}「${one.stem}」`, `存成 ${one.path}`, () => make(query, one.format), { make: one.path });
     });
     const path = pathOf(query);
-    if (parts.length === 0 && openable(path)) parts.push(opening(path));
+    if (parts.length === 0 && openable(path)) parts.push(offer(path));
     return parts;
   }
 
@@ -492,7 +606,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const { words } = formatOf(found.format);
     const act = found.exists
       ? doing('打开它', `已经有 ${found.path}`, () => open(found.path), { path: found.path })
-      : doing(`存成${words.file}并打开`, `另存成 ${found.path}，原来的文件不动`, async () => open((await adopt({ path })).path), { adopt: found.path });
+      : doing(`存成${words.file}并打开`, `另存成 ${found.path}，原来的文件不动`, async () => open((await adopt({ path })).path, undefined, true), { adopt: found.path });
     return { parts: [el('p', { class: 'ca-files-no', text: `${path.split('/').pop()} 里是${words.file}「${found.title}」` }), act], settled: true };
   }
 
@@ -501,7 +615,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     const listed = openedNow();
     const shown = opened ? opened.taken().filter((path) => listed.some((one) => one.path === path)) : [];
     const files = many(answer.files).filter((file) => !shown.includes(file.path)); // 开着的几份在上面列着
-    const exact = answer.exact ? [opening(answer.exact)] : []; // 打的正好是一个在的、没搜到的文件：模块说的，这里不猜
+    const exact = answer.exact ? [offer(answer.exact)] : []; // 打的正好是一个在的、没搜到的文件：模块说的，这里不猜
     const rest = files.length > 0 || listed.length > 0 || exact.length > 0 || special.settled ? [] : [el('p', { class: 'ca-files-no', text: `没有找到「${query}」` }), ...await offers(query)];
     await settled();
     if (ended.aborted || wants() !== asked) return;
@@ -509,6 +623,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     if (state.groups) drawTabs(layoutOf(state.groups, { formats }).kinds, formatOf(state.shown));
     body.replaceChildren(...special.parts, ...exact, ...files.map((file) => row(file, query)), ...rest,
       ...(answer.total > answer.files.length ? [hint(`找到 ${answer.total} 个，先列 ${answer.files.length} 个，再多打几个字。`)] : []), ...incomplete(answer));
+    drawGoing();
     fetchPictures();
   }
 
@@ -547,7 +662,10 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
           broken = true;
           failed(error, look);
           // 列不出来，写明了路径的照样能打开。
-          if (query) body.replaceChildren(...(openable(pathOf(query)) ? [opening(pathOf(query))] : []));
+          if (query) {
+            body.replaceChildren(...(openable(pathOf(query)) ? [offer(pathOf(query))] : []));
+            drawGoing();
+          }
           return;
         }
       } while (stale || wants() !== asked);
@@ -558,7 +676,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   // —— 新建 ——
   async function make(name, format) {
     const made = await create({ name, format });
-    if (!ended.aborted) await open(made.path);
+    if (!ended.aborted) await open(made.path, undefined, true);
   }
 
   function closeLayer(refocus = false) {
@@ -636,7 +754,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
       // 刚好被别处建出来了：没有覆盖，改成打开它。
       if (made.exists) return show({ ...planned, ...made });
       closeLayer();
-      await open(made.path);
+      await open(made.path, undefined, true);
     });
     const local = { signal: mine.gone.signal };
     name.addEventListener('input', update, local);
@@ -664,6 +782,7 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     clear.hidden = !input.value;
     complain('');
     say('');
+    drawLeads();
     drawOpened();
     clearTimeout(timer);
     if (input.value.trim()) return void (timer = setTimeout(look, SEARCH_DELAY_MS));
@@ -743,6 +862,17 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
   ended.addEventListener('abort', close, { once: true });
 
   container.append(root);
+  if (pointed) {
+    ended.addEventListener('abort', pointed.onChange(() => still(drawLeads)), { once: true });
+    drawLeads();
+    pointed.watch(ended);
+  }
+  viewed?.watch((rows) => still(() => {
+    if (ended.aborted || JSON.stringify(rows) === JSON.stringify(last)) return;
+    last = rows;
+    drawLeads();
+    if (!input.value.trim()) draw(); // 「最近」里不重复列
+  }), ended);
   if (opened) {
     let ids = null; // 名单换了，「最近」里跟着增减；只是亮点、标题来了不重画下面
     const changed = () => {
@@ -755,5 +885,5 @@ export function filesPage({ container, load, thumbs, plan, create, adopt, sample
     changed();
     opened.watch(ended);
   }
-  return { refresh: look, say, complain, close: () => stop.abort() };
+  return { refresh: look, opening, say, complain, close: () => stop.abort() };
 }

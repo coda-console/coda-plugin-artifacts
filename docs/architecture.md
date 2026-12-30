@@ -147,7 +147,7 @@ flowchart TB
 
 | 地方 | 现在只认白板的部分 |
 | --- | --- |
-| `lib/boards.mjs` | `/sample` 只写白板；「全部文件」那几条（`lib/home.mjs`）、没提交就归档的（`lib/lost.mjs`）、「最近改过的」、开着的几份（`lib/screens.mjs`）不分格式 |
+| `lib/boards.mjs` | `/sample` 只写白板；「全部文件」那几条（`lib/home.mjs`）、没提交就归档的（`lib/lost.mjs`）、「最近改过的」、请宿主开一份之前问在哪（`/where`）、每个画面开着哪几份（`lib/screens.mjs`）不分格式 |
 | `view/host/capabilities/proposals.mjs` | 算法、路径判断、提示文字写死白板；文档接面板时改由格式说明给 |
 
 ## 3. 协议与会话工具

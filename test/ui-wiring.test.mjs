@@ -44,6 +44,11 @@ class Element extends EventTarget {
     this.children = [];
     this.append(...nodes);
   }
+  after(node) {
+    node.remove();
+    this.parent.children.splice(this.parent.children.indexOf(this) + 1, 0, node);
+    node.parent = this.parent;
+  }
   remove() {
     if (!this.parent) return;
     this.parent.children = this.parent.children.filter((node) => node !== this);
@@ -156,6 +161,58 @@ test('新建响应保留后来写的表单，也刷新文件列表', async (t) =
     assert.deepEqual(opened, []);
     assert.equal(loads, 1);
   });
+});
+test('正在打开写在它自己那几行上：两份同时开各写各的，中途重画还写着，连点两下的等两次都完', async (t) => {
+  const format = { name: 'markdown', extensions: ['.md'], typed: ['.md'], icon: '', words: { file: '文档', one: '这篇文档' }, home: { create: true, look: 'rows' } };
+  const all = ['A', 'B', 'C'].flatMap((name) => rows(name).files);
+  const asked = [];
+  const { app, host } = page({ formats: [format], load: async () => ({ groups: [{ format: 'markdown', total: 3, files: all, aside: { total: 0, why: [], files: [] } }] }),
+    pointed: { rows: () => [{ id: 'a', path: 'A.md', name: 'A', say: '第三季度' }], onChange: (run) => (asked.push(run), () => {}), watch() {} } });
+  t.after(app.close);
+  await app.refresh();
+  const busy = () => host.querySelectorAll('[data-goes]').filter((node) => node.attributes['aria-busy']).map((node) => [node.className, node.dataset.goes, node.querySelector('.ca-files-going')?.text]);
+  const heard = () => host.querySelector('.ca-files-heard').textContent;
+  const note = () => host.all.find((node) => node.attributes.role === 'status' && node.className === 'ca-files-note');
+  const written = (...names) => names.map(([kind, path]) => [`ca-files-${kind}`, path, '正在打开…']);
+  assert.deepEqual(busy(), []);
+  const first = app.opening('A.md', 'A');
+  const again = app.opening('A.md', 'A');
+  const other = app.opening('B.md', 'B');
+  assert.deepEqual([busy(), heard(), 'hidden' in note().attributes || note().hidden], [written(['lead', 'A.md'], ['row', 'A.md'], ['row', 'B.md']), '正在打开 A、B…', true]);
+  const old = host.querySelector('.ca-files-row');
+  await app.refresh();
+  asked[0]();
+  assert.notEqual(host.querySelector('.ca-files-row'), old);
+  assert.deepEqual(busy(), written(['lead', 'A.md'], ['row', 'A.md'], ['row', 'B.md']));
+  first();
+  assert.equal(busy().length, 3);
+  again();
+  assert.deepEqual([busy(), heard()], [written(['row', 'B.md']), '正在打开 B…']);
+  other();
+  assert.deepEqual([busy(), heard(), host.querySelectorAll('.ca-files-going').length], [[], '', 0]);
+});
+test('正在开的没有它那一行：写在搜索框下面，几份都写得下；列出来了就挪到行上，别的话说完了还写着', async (t) => {
+  const format = { name: 'markdown', extensions: ['.md'], typed: ['.md'], icon: '', words: { file: '文档', one: '这篇文档' }, home: { create: true, look: 'rows' } };
+  let files = [];
+  const { app, host } = page({ formats: [format], load: async () => ({ groups: [{ format: 'markdown', total: files.length, files, aside: { total: 0, why: [], files: [] } }] }) });
+  t.after(app.close);
+  await app.refresh();
+  const note = host.all.find((node) => node.attributes.role === 'status' && node.className === 'ca-files-note');
+  const says = () => (note.hidden ? null : note.children[0].text);
+  const made = app.opening('新的.md', '新的');
+  assert.equal(says(), '正在打开 新的…');
+  const pasted = app.opening('../别处/B.md', 'B');
+  assert.equal(says(), '正在打开 新的、B…');
+  app.say('插件还没回应，已经等了 3 秒。', { label: '再试一次', run() {} });
+  assert.equal(says(), '插件还没回应，已经等了 3 秒。');
+  app.say('');
+  assert.equal(says(), '正在打开 新的、B…');
+  files = [{ ...rows('新的').files[0] }];
+  await app.refresh();
+  assert.deepEqual([says(), host.querySelector('.ca-files-going')?.parent.parent.parent.dataset.goes], ['正在打开 B…', '新的.md']);
+  made();
+  pasted();
+  assert.deepEqual([says(), host.querySelector('.ca-files-going')], [null, null]);
 });
 test('输入法的 Escape 保留搜索词', () => {
   const { app, field } = page({load: async () => ({groups:[]})});

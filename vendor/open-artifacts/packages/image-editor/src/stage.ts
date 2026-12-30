@@ -81,6 +81,8 @@ export interface Stage {
   look(n: number, x: number, y: number, w: number, h: number): Uint8ClampedArray | null;
   /** 现在用的哪一档，画过几格。 */
   facts(): { n: number; drawn: number; cells: number };
+  /** 页面藏起来了：画布、画好的格子都放掉，只把最粗的一档备着。露回来（`false`）当场用它画，再取细的。 */
+  rest(on: boolean): void;
   stop(): void;
 }
 
@@ -113,6 +115,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
   let drawn = 0;
   let stopped = false;
   let painted = false;
+  let resting = false;
   let owed = false; // 答过「还没画完」，画完了要说一声
   /** 隔点算一格要多久，边算边量：手按着时照它定隔几点。 */
   let cost = 4;
@@ -312,16 +315,33 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
     }
   }
   function whole(): boolean {
-    if (frame !== 0 || docs === null || picture === null) return false;
+    if (resting || frame !== 0 || docs === null || picture === null) return false;
     const n = levelNow();
     if (todo(n).some((one) => one.n === n)) return false;
     // 这一档的原图还在路上：屏幕上是别的档、从前的样子。
     return !around(n).some(([x, y]) => cellAt(n, x, y).stale && pieces.coming(n, tileOf(x, y)));
   }
+  /** 藏着时跟上最新的：最粗一档的原图、换了样的字和小图先取来，露回来第一眼就是新的。 */
+  function ready(): void {
+    if (!docs || !picture) return;
+    ask(pieces.coarse());
+    sceneAt(pieces.coarse());
+    scenes.clear();
+  }
   const soon = (): void => {
-    if (frame === 0 && !stopped) frame = requestAnimationFrame(tick);
+    if (resting) ready();
+    else if (frame === 0 && !stopped) frame = requestAnimationFrame(tick);
   };
+  /** 画布占的内存浏览器不一定当场收：来回换几张大图会越攒越多，自己缩成零。 */
+  function free(): void {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    for (const level of levels.values()) for (const { image, next } of level.values()) for (const one of [image, next]) if (one) one.width = one.height = 0;
+    canvas.width = canvas.height = 0;
+    for (const kept of [levels, scenes, parts]) kept.clear();
+  }
   function resize(): void {
+    if (resting) return;
     const dots = ratio();
     const [w, h] = [Math.round(canvas.clientWidth * dots), Math.round(canvas.clientHeight * dots)];
     if (canvas.width !== w || canvas.height !== h) {
@@ -386,7 +406,7 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
       return yes;
     },
     painted: () => painted,
-    settled: () => frame === 0 && docs !== null && picture !== null && todo(levelNow()).length === 0 && pieces.settled(),
+    settled: () => !resting && frame === 0 && docs !== null && picture !== null && todo(levelNow()).length === 0 && pieces.settled(),
     look(n, x, y, w, h) {
       if (!docs || !picture) return null;
       const [W, H] = sizeAt(n);
@@ -395,14 +415,19 @@ export function createStage({ canvas, paper, code: { doc, core }, pieces, camera
       return core.render(scene, get, x, y, w, h, 1);
     },
     facts: () => ({ n: docs ? levelNow() : 0, drawn, cells: [...levels.values()].reduce((sum, one) => sum + one.size, 0) }),
+    rest(on) {
+      if (on === resting) return;
+      resting = on;
+      pieces.rest(on);
+      if (!on) return resize();
+      free();
+      painted = false;
+      soon();
+    },
     stop() {
       stopped = true;
-      cancelAnimationFrame(frame);
       offCamera();
-      // 画布占的内存浏览器不一定当场收：来回换几张大图会越攒越多，自己缩成零。
-      for (const level of levels.values()) for (const { image, next } of level.values()) for (const one of [image, next]) if (one) one.width = one.height = 0;
-      canvas.width = canvas.height = 0;
-      for (const kept of [levels, scenes, parts]) kept.clear();
+      free();
       docs = picture = null;
     },
   };

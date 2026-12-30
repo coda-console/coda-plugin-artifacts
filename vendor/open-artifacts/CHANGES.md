@@ -8,6 +8,28 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：图片另存好的一份，没能打开时说清它已经建好了
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `LinksCapability.open` 多收一种去处 `{ kind: 'made', path }`：这一页刚写成的文件，不先问在不在，没能打开时要说清已经建好 |
+| `image-editor/src/status.ts` | 「另存一份」存成以后走 `made`，不再当成点了一个链接 |
+
+## 2026-12-30：图片页转到后台时放掉画布
+
+一份文件一个标签以后，看另一份不再卸下这一页，它藏在后台还活着，几张大图各占一两百兆。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `image-editor/src/stage.ts` | 新增 `rest()`：藏起来时画布、画好的格子都放掉，只备着最粗的一档，换了样的字和小图也先取来；露回来当场用它画，再取细的。藏着时量大小、换图都不会把画布撑回来 |
+| `image-editor/src/pieces.ts` | 新增 `rest()`：原图只留最粗的一档，在路上的细的到了也不要。等着再试的那一趟到点时已经没有要的，就不再占着：原来放大看别处、断网再回来，那一档可能一直不来 |
+| `image-editor/src/main.ts` | 听宿主的 `openartifacts:away`，藏着没有看 `<html data-ca-away>` |
+| `image-editor/src/focus.ts` | 藏着时圈收掉，露回来重新画满一会儿才算人看过 |
+
 ## 2026-12-30：回答晚到的两处，等着它的都跟着换
 
 路径相对 `packages/`。
@@ -2085,3 +2107,16 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `packages/image-editor/src/stage.ts` | 一格算好就换好；画布照换成的那一种开。 |
 | `packages/image-editor/src/thumbs.ts` | 图层的小图走同一条路。P3 的图，小图原来也当 sRGB 贴，一起对了。 |
 | `packages/runtime/src/capabilities.ts` | `made` 多一样 `screen`：换颜色要查的表；`text`、`scale` 带上 `src`。 |
+
+## 2026-12-30：一份文件一个标签，助手在别的几份里指着哪儿
+
+页面一份文件一个标签时，外框里没有「开着的几份」可亮点：助手指着别的几份时，名字那一层最上面直接写出来。已经开着的白板、网页又被带位置的链接点到，也滚过去（文档原来就会）。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `editor-kit/src/chrome/index.ts` | `FileFacts` 多一项 `pointed`：别的几份里助手指着、人还没看过的 |
+| `editor-kit/src/chrome/{mount,styles}.ts` | 名字那一层最上面，一份一行「助手在「…」指着：…」，点了走 `open`。没给就和原来一样 |
+| `whiteboard-editor/src/services/deep-links.ts` | 听 `links.onArrival`：先回到现在的，再照板上的链接那样过去，能返回；板上没有那一处照样说 |
+| `html-editor/src/links.ts` | 同上；画面正重来的，等它好了再滚 |

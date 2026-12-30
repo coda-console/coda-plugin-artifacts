@@ -11,6 +11,10 @@
 // - 换文件、关掉文件：说一声就不再报。整个视图被收走分不清是收起还是关掉，不说，按断线算。
 // - 「停在哪、怎么看」（watch 的第二个函数）不报给模块的焦点：照同样的节奏、藏起来和换走的那一下（leave）各问一次，变了交给 `keepStay`，画面自己记着（screen.mjs）。这里不认识它写的是什么。
 // - 名单里别的几份（beside）跟着一起报：助手指着其中一份时，模块说得出「开着、没在眼前」。哪几份该亮点随指着的一起取，报成了再取才作数。
+// - 一份文件一个标签的页没有名单：只说自己是这种（alone）、在哪种设备上（on），模块照这个会话开过哪几份说（lib/focus.mjs）。藏到后台时事件流还连着，全靠 visible。
+//   手机上这种页还说人最后碰它的那一刻（touched，见 ../touched.mjs）：它说不准自己有没有被盖住，由模块照这个认哪一页在眼前、人看没看见。
+//   每一报都带，重报不变。关掉的那一报（gone）也带：人刚碰的那一下可能还没报，列表那个画面已经带着它问过了，不带就会被当成别的页碰得晚。
+//   人碰了、别的都没变时也报，TOUCH_MS 里合成一次。它画出来了也不等于人看过：带他去过、或圈正画着时他碰了这一页才算。
 // - 指着的那一处画出来过，也跟着一起报（saw）：模块只凭它认人看过了，别的页名单里的点才灭。画没画出来只听编辑器说（capability.drew），
 //   这里不照取到没有、在不在看旧版本去猜；页面那时露着才算。头一次算上了照平常的节奏报一次。
 // 报出去、取回来、把人收掉的告诉模块，各是一条「跟上」（keep-up.mjs）：没成自己再来，报的总是最新的，换了纪元路上的作废。
@@ -21,10 +25,12 @@
 import { sessionName } from '../delivery-state.mjs';
 import { keepUp, LIMIT_MS as ATTEMPT_MS } from '../keep-up.mjs';
 import { createLink } from '../link.mjs';
+import { ALWAYS } from '../shown.mjs';
 import { call } from '../service.mjs';
 
 export const REST_MS = 300;
 export const LIMIT_MS = 2000;
+const TOUCH_MS = 2000;
 export const PRESS_MS = 500; // 没有焦点时按下、抬起，这么久之内选区变了，算这一下点出来的
 const MAX_REPORT = 16_384; // 「看着哪、选着什么」的 JSON 上限，和模块的（lib/focus.mjs）一样
 const SETTLES = new Set(['change', 'read', 'write-end', 'checked', 'editor-sync']); // 这几样之后，画面上的可能是另一版了
@@ -51,12 +57,15 @@ export function fitted(report) {
 const told = ({ seeing = null, selected = null, old = false, trying = null }, version) => ({ ...(Number.isInteger(version) ? { version } : {}), ...(old ? { old: true } : {}), ...(trying === null ? {} : { trying }), ...fitted({ seeing, selected }) });
 
 /**
- * `view`：这个画面的编号，和事件流带的是同一个；`link`：认纪元的那一处；`recipients`：会话叫什么从它的清单里找；`page`、`coda`、`limit`：测试注入。
+ * `view`：这个画面的编号，和事件流带的是同一个；`link`：认纪元的那一处；`recipients`：会话叫什么从它的清单里找；`shown`：这一页露着没有（../shown.mjs）；`page`、`limit`：测试注入。
  * `stayed()`：上次停在哪（只给编辑器一次）；`keepStay(stay)`：现在停在哪。
- * `opened`：名单 { others()（别的几份的编号）, all()（连这一份）, lit(ids)（该亮点的几份）, saw()（这一份的看过了）, onChange(run) }；`brought`：人是看见这一份的点才换过来的，头一次取到的那一处带他过去。
- * 回答 { capability, take(event), leave(), close() }；`leave()` 要在编辑器卸下以前叫。
+ * `opened`：名单 { others()（别的几份的编号）, all()（连这一份）, lit(ids, pointed)（该亮点的几份、助手指着的别的几份）, saw()（这一份的看过了）, onChange(run) }；
+ * `alone`：一份文件一个标签的页，是 { on（哪种设备）, touched（手机上才有：touched.mjs 的那一份） }。
+ * `brought`：头一次取到的那一处要不要带人过去。'dot'：看见这一份的点才换过来的，带；'click'：人点着打开的、没说去哪一处，那一处人还没看过才带。
+ * 回答 { capability, take(event), bring(), pulled(), leave(), close() }；`bring()`：开着时人又点了这一份、没说去哪一处，还没看过的那一处带他过去；
+ * `pulled()`：指着的取到过一次为止（没取成抛错）；`leave()` 要在编辑器卸下以前叫。
  */
-export function connectFocus({ id, view, session, link = createLink(), recipients, stayed = () => undefined, keepStay = () => {}, opened = { others: () => [], all: () => [], lit() {}, saw() {}, onChange: () => () => {} }, brought = false, page = globalThis.document, coda = globalThis.window?.coda, limit = ATTEMPT_MS }) {
+export function connectFocus({ id, view, session, link = createLink(), recipients, stayed = () => undefined, keepStay = () => {}, opened = { others: () => [], all: () => [], lit() {}, saw() {}, onChange: () => () => {} }, alone = null, brought = null, shown = ALWAYS, page = globalThis.document, limit = ATTEMPT_MS }) {
   const base = `files/files/${id}/focus`;
   const controller = new AbortController();
   const { signal } = controller;
@@ -74,11 +83,11 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
   let at = null; // 上面看到的是照哪一版说的；说不准是 null
   let sent = null; // 模块已经收到的那一份（JSON）；说不准是 null
   let count = 0;
-  let shown = true; // 客户端说这个视图露着没有（页面自己的 visibilityState 不一定知道）
   let pressed = -Infinity; // 上一次在这一页里按下或抬起，那一刻页面没有焦点；有焦点的不记
   let acted = -Infinity; // 上一次在这一页里按下、抬起、敲键，不管有没有焦点
   let dropped = null; // 有焦点时没人按、没人敲，选中的自己变少了：{ selected（少掉之前的）, at }
-  const visible = () => shown && page?.visibilityState !== 'hidden';
+  const touched = alone?.touched;
+  const stamp = () => (touched ? { touched: touched.at() } : {});
 
   /** `now` 说的全在 `was` 里：没有比它多出什么。 */
   const within = (now, was) => Boolean(was) && Object.entries(now ?? {}).every(([key, value]) => JSON.stringify(value) === JSON.stringify(was[key]));
@@ -119,14 +128,15 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
   let listed = null; // 模块知道的名单
   let painted = null; // 编辑器说画面上现在画着的那一处
   let drawn = null; // 露着的时候画出来过的那一处
+  let looked = null; // 人看着画出来的（手机上：画着时他碰了这一页的）、或带他去过的那一处。藏着时画好、切过来才算上 drawn 的不在里头：点着切过来，还得带他去
   /** 现在指着的这一处，人看着画出来过没有：是就带上它的编号。 */
   const saw = () => {
-    if (point && painted === point.id && visible()) drawn = point.id;
+    if (point && painted === point.id && shown.now()) drawn = point.id;
     return point && drawn === point.id ? { saw: drawn } : {};
   };
   const report = () => {
-    const beside = opened.others();
-    return { visible: visible(), ...told(last, at), ...(blank === null ? {} : { blank }), ...(beside.length > 0 ? { beside } : {}), ...saw() };
+    const beside = alone ? [] : opened.others();
+    return { visible: shown.now(), ...told(last, at), ...(blank === null ? {} : { blank }), ...(alone ? { alone: true, on: alone.on } : beside.length > 0 ? { beside } : {}), ...saw() };
   };
   // 重连、换了纪元重报一次：模块可能换过进程。要在 push 听见之前排上，由它等停手。
   link.on(() => {
@@ -139,17 +149,17 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
     run(to) {
       if (!look || timer !== null) return sent; // 还在动：停手了再报
       sample();
-      const key = last && JSON.stringify(report());
+      const key = last && JSON.stringify([report(), touched?.at()]);
       if (key === null || key === sent) return sent;
       sent = null; // 没听到准话，也可能收下了：人又变回上次报成的那样时照样要报
       count += 1;
-      return call(base, { view, n: count, session, idle: Math.round(performance.now() - changedAt), ...report() }, { signal: to }).then(() => key);
+      return call(base, { view, n: count, session, idle: Math.round(performance.now() - changedAt), ...stamp(), ...report() }, { signal: to }).then(() => key);
     },
     landed: (key) => {
       sent = key;
-      const now = key && JSON.stringify(JSON.parse(key).beside ?? []);
+      const now = key && JSON.stringify(alone ? 'alone' : JSON.parse(key)[0].beside ?? []);
       if (!now || now === listed) return;
-      const need = listed !== null || now !== '[]'; // 只开着一份的，没有点可亮
+      const need = alone || listed !== null || now !== '[]'; // 只开着一份的，没有点可亮
       listed = now;
       if (need) pull.nudge();
     },
@@ -168,7 +178,7 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
     kept = said;
     keepStay(now);
   };
-  const offOpened = opened.onChange(() => look && JSON.stringify(opened.others()) !== listed && moved());
+  const offOpened = opened.onChange(() => look && !alone && JSON.stringify(opened.others()) !== listed && moved());
   const flush = () => {
     clearTimeout(timer);
     timer = null;
@@ -184,8 +194,11 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
     clearTimeout(timer);
     timer = setTimeout(flush, Math.max(0, Math.min(REST_MS, since + LIMIT_MS - now)));
   };
-  const seen = () => void (look && flush());
-  page?.addEventListener?.('visibilitychange', seen, { signal });
+  const seen = () => {
+    if (!shown.now()) looked = drawn;
+    if (look) flush();
+  };
+  shown.onChange(seen, signal);
   /** 人在这一页里按下、抬起、敲键。按在隔离框里的宿主听不见，编辑器转告（watch 回答的 pressed）。 */
   const act = (type) => {
     acted = performance.now();
@@ -194,9 +207,16 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
   };
   for (const type of ['pointerdown', 'pointerup', 'keydown']) page?.addEventListener?.(type, () => act(type), { signal, capture: true });
   for (const type of ['focus', 'blur']) page?.defaultView?.addEventListener(type, moved, { signal });
-  const offShown = coda?.on?.('visibility', (value) => {
-    shown = value !== false && value?.visible !== false;
-    seen();
+
+  let late = null;
+  let toldAt = -Infinity;
+  const offTouched = touched?.onMark((pressed) => {
+    if (pressed && point && painted === point.id) looked = point.id;
+    late ??= setTimeout(() => {
+      late = null;
+      toldAt = performance.now();
+      push.nudge();
+    }, Math.max(0, toldAt + TOUCH_MS - performance.now()));
   });
 
   // ---- 指着的 ----
@@ -218,13 +238,18 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
   const pull = keepUp({
     link, limit,
     run: (to) => call(`${base}?session=${encodeURIComponent(session)}&view=${view}`, undefined, { signal: to }),
-    landed({ point: now, work: going = [], beside }) {
-      if (listed !== null) opened.lit(beside);
-      if (brought) due = now?.id ?? null;
-      brought = false;
-      const off = now && cleared.has(now.id);
+    landed({ point: got, work: going = [], beside, pointed }) {
+      if (listed !== null) opened.lit(beside, pointed);
+      const { seen = false, ...now } = got ?? {};
+      const off = got && cleared.has(now.id);
+      const go = got && !off && (brought === 'dot' || (brought === 'click' && !seen && looked !== now.id));
+      if (go) due = looked = now.id;
+      else if (brought && due !== now.id) due = null; // 又点的那一下已经定了带去这儿，编辑器还没来得及画的，留着
+      brought = null;
       untold = off ? now.id : null; // 已经不在了的，不用再说
-      show(off ? null : now, going);
+      const was = point;
+      show(got && !off ? now : null, going);
+      if (go && point === was) changed();
       if (off) tell.nudge();
     },
     rests: missing,
@@ -259,7 +284,10 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
         pull.nudge();
         return {
           moved,
-          pressed: () => act('pointerdown'),
+          pressed() {
+            act('pointerdown');
+            touched?.mark(true);
+          },
           stop() {
             if (look !== provide) return;
             look = stay = null;
@@ -269,7 +297,7 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
         };
       },
       stayed() {
-        const was = stayed();
+        const was = due === null ? stayed() : undefined; // 要带人去助手指的那一处：不先回上次停的地方
         stayed = () => undefined;
         return was;
       },
@@ -304,7 +332,9 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
       drew(one) {
         const was = drawn;
         painted = one;
-        if (saw().saw && drawn !== was) moved();
+        if (!saw().saw || drawn === was) return;
+        if (!touched) looked = drawn;
+        moved();
       },
     },
     take(event) {
@@ -313,20 +343,29 @@ export function connectFocus({ id, view, session, link = createLink(), recipient
         else if (SETTLES.has(type) && look) moved();
       }
     },
+    bring() {
+      if (point && looked !== point.id) {
+        due = looked = point.id;
+        changed();
+      }
+      brought = 'click'; // 手上的可能是旧的：藏着时又指了别处，还没取到
+      pull.nudge();
+    },
+    pulled: () => pull.settled(),
     leave: rest,
     close() {
       if (signal.aborted) return;
       clearTimeout(timer);
+      clearTimeout(late);
+      offTouched?.();
       for (const line of [push, pull, tell]) line.close();
       controller.abort();
       offOpened();
-      offShown?.dispose?.();
-      if (typeof offShown === 'function') offShown();
       listeners.clear();
       const seen = saw();
       if (seen.saw) opened.saw(); // 不等下一个画面取回来
       // 还没接上就作废的，模块没见过这个画面，不用说。
-      if (met) void call(base, { view, n: (count += 1), gone: true, beside: opened.all(), ...seen }, { limit }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
+      if (met) void call(base, { view, n: (count += 1), gone: true, beside: opened.all(), ...stamp(), ...seen }, { limit }).catch(() => {}); // 不跟着页面中止：正要靠它说一声
     },
   };
 }

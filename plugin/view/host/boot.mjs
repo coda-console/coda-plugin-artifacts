@@ -11,7 +11,7 @@
 import { connectFile, createCapabilities, resendAsk } from './capabilities/index.mjs';
 import { editorStore, scriptsFailed } from './editor-load.mjs';
 import { tuckedStore } from './tucked.mjs';
-import { bindContexts, chooseFile } from './entry.mjs';
+import { bindContexts, chooseFile, titleOf } from './entry.mjs';
 import { said } from './errors.mjs';
 import { formatFor } from './formats/index.mjs';
 import { lateNotice } from './late-notice.mjs';
@@ -22,10 +22,14 @@ import { installRuntime } from './runtime.mjs';
 import { createScreen } from './screen.mjs';
 import { call } from './service.mjs';
 import { mountShell } from './shell.mjs';
+import { createShown } from './shown.mjs';
 import { installShims, installWorkers } from './shims.mjs';
-import { deadline, startup } from './startup.mjs';
+import { deadline, startup, unlessStopped } from './startup.mjs';
+import { createStrays } from './strays.mjs';
 import { createTrail } from './trail.mjs';
-import { oneFile } from './turn-to.mjs';
+import { createTouched } from './touched.mjs';
+import { createTurn, pageKind } from './turn-to.mjs';
+import { createViewed } from './viewed.mjs';
 import { showUnsent } from './unsent-bar.mjs';
 import { unsent, watchLeaving } from './unsent.mjs';
 
@@ -35,6 +39,9 @@ const platform = window.__codaArtifacts;
 const resolve = (path) => new URL(path, new URL('../', import.meta.url)).href;
 
 const editors = editorStore(resolve);
+/** 人点的那一处，写成链接里 `#` 之后那样。没说为 undefined。 */
+const spotOf = (format, { line, place }) => place ?? (line ? format.spotOfLine?.(line) : undefined);
+const POINTED_MS = 3000; // 编辑器挂上前，等「助手指着哪」取到最多这么久：平常早到了，到了才知道该停在哪
 const REMEMBER_MS = 3000; // 重新载入前，等「上次打开」记下最多这么久
 
 /** 编辑器挂上了：#root 里有了子元素。 */
@@ -54,10 +61,14 @@ const editorMounted = (signal) => new Promise((done) => {
 // 冻结的运行时只安装一次。use() 每次取当前命名空间，旧编辑器拿到的对象始终绑定旧文件。
 const runtime = {};
 const template = document.body.cloneNode(true);
-const screen = createScreen({ cell: unsent.page, on: window.coda?.platform, order: pageOrder(), alone: oneFile() });
-const opened = createOpened({ screen });
+const { one, apart } = pageKind(window.coda); // 单份页，还是一页里换着看几份：只在这里判，别处不再自己认
+const alone = one ? { on: window.coda?.platform, touched: window.coda?.platform === 'ios' ? createTouched() : null } : null;
+const screen = createScreen({ cell: unsent.page, on: window.coda?.platform, order: pageOrder(), alone: one, apart });
+watchLeaving(window.coda); // 排在下一行前面：客户端说藏起来了，先存底
+const visible = createShown(window.coda); // 这一页露着没有：只在这里认，别处都问它
+const opened = createOpened({ screen, alone, shown: visible });
 const late = lateNotice();
-watchLeaving(window.coda);
+const turn = createTurn({ one, coda: window.coda, tell: late.say, untell: late.unsay });
 
 // 点链接换过来的那一串（trail.mjs）。iPhone 上用 Coda 现成的返回（左缘滑一下也行）；Mac 不声明，客户端会另画一条导航，和名字前面的 ‹ 重复。
 const trail = createTrail();
@@ -79,7 +90,8 @@ if (nativeBack) window.coda.on('back', (event) => {
 });
 
 let hung; // 上一次挂的是哪个会话
-bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switched, fallback, via, closes, go, at, onJump, generation, signal, current, setLeave, instead, onAsked, ...clicked }) => {
+let mine = null; // 单份页：打开参数里那一份的编号。这一页也会看别的（旧格子里留着字的），那几份不记进停在哪
+bindContexts(window.coda, async ({ session, path, id: wanted, line, place, home, switched, fallback, via, closes, go, at, onJump, generation, signal, current, setLeave, instead, onAsked, ...clicked }) => {
   const moved = hung !== session; // 当场记：切得快的，这一次可能还没挂好就又被换走
   hung = session;
   platform.workers = []; // Worker 脚本共用，实例和报错只记本次挂载
@@ -114,10 +126,10 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
       trail.clear();
       declareBack();
     }
-    shell = await boot.step('shell', () => mountShell({ trace, opened, screen, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how), trail, nativeBack }));
+    shell = await boot.step('shell', () => mountShell({ trace, opened, screen, shown: visible, turn, session, signal, generation, go, discard: (id, how) => unsent.discard(id, how), trail, nativeBack }));
     if (!current()) return;
     shown = shell;
-    late.on(shell.showNotice, signal);
+    late.on(shell.showNotice, signal, shell.hideNotice);
     setLeave(shell.switchTo);
     const where = { session, opening: clicked.opening, asked: clicked.asked, moved, closes };
     // 停在首页：放到后台记，记不下也照样到首页（记进诊断）。
@@ -130,27 +142,42 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
     const back = session ? await boot.step('last', () => screen.enter(where, signal)).catch(() => ({ failed: true })) : null;
     if (!current()) return;
     const again = back?.again && !home && !switched;
-    if (again) {
+    // 单份页重来永远开参数里那一份，只是停在上次那儿，不再去那一次点的那一处。
+    if (again) place = line = undefined;
+    if (again && !one) {
       instead();
-      path = line = undefined;
+      path = undefined;
     }
-    const last = again ? back.name : null;
-    // 问不到自己是谁时停在首页，不是人要回的，不记。
-    if (session && !path && !again && !back?.failed) atHome();
-    onAsked((now) => screen.asked({ session, ...now }));
-    let format, own, ready; // 现在打开的（或正在试的）这一种
+    const last = again && !one ? back.name : null;
+    // 问不到自己是谁时停在首页，不是人要回的，不记。单份页只是在这儿挑下一份，参数里那一份还是它的：也不记。
+    if (session && !path && !again && !back?.failed && !one) atHome();
+    let rang = false; // 还在打开就又点了一次
+    let bring = () => { rang = true; };
+    onAsked(({ going, ...now }) => {
+      screen.asked({ session, ...now });
+      alone?.touched?.mark(false);
+      if (one && !going) bring();
+    });
     let arrival; // 这一次要到的那一处：有它就不管上次停在哪
-    let remembered;
     const asked = path;
-    const { meta, tuckedAsked, spot, ...parts } = await chooseFile({
-      session, path, id: wanted, signal, last, lastId: back?.id ?? undefined, switched, opened, screen, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
+    if (!home && !switched) mine = null;
+    const [front] = one ? screen.files(session) : [];
+    const base = one && home && clicked.asked ? { path: clicked.asked, id: mine ?? undefined, name: front ? opened.called(front.id, front.name) : titleOf(clicked.asked) } : null;
+    let came = null; // 从列表上进了旧格子里留着字的一份：名字前面给一行回去
+    let fileId = null;
+    const strays = one ? createStrays({ session, except: () => [mine, fileId], signal }) : null;
+    const viewed = one && !clicked.asked && window.coda?.platform === 'ios' ? createViewed({ session, on: 'ios', touched: alone.touched, shown: visible }) : null;
+    const { meta, format, own, ready, remembered, tuckedAsked, spot, ...parts } = await chooseFile({
+      session, path, id: wanted, signal, last, lastId: back?.id ?? undefined, switched, opened, screen, turn, base, strays, viewed, fallback, fallbackNotice: shell.showNotice, diagnose: trace.diagnose,
       step: boot.step,
       forget: async () => screen.remove(session, back.id),
-      async open(path, known) {
-        trace.format = format = formatFor(path);
-        shell.setFormat(format);
-        own = editors.of(format);
-        ready = format.editor.workers ? boot.step('workers', async () => {
+      // `stop`：这一趟的中止。中止以后栏上写着哪一种、开着的是哪一份都是后一趟的了，这一趟成没成都不再动。
+      async open(path, known, stop) {
+        const format = formatFor(path);
+        const step = (id, run) => boot.step(id, () => unlessStopped(run(), stop));
+        shell.setFormat(trace.format = format);
+        const own = editors.of(format);
+        const ready = format.editor.workers ? step('workers', async () => {
           await own.workers(() => installWorkers(platform, resolve(format.editor.workers)));
           trace.workerScripts = platform.workerScripts;
         }) : Promise.resolve();
@@ -163,30 +190,35 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
           shell.report(event);
         };
         try {
-          meta = await boot.step('open', () => call('files/open', { session, path, format: format.name, ...(known ? { id: known } : {}) }, { signal }));
-          signal.throwIfAborted();
+          meta = await step('open', () => call('files/open', { session, path, format: format.name, ...(known ? { id: known } : {}) }, { signal: stop }));
           unsent.opened(meta.id, session); // 上次没交上的改动按会话和文件编号找
           const { id } = meta;
-          const brought = opened.dotted(session, id); // 看见点才换过来的：带到助手指的那一处，不回上次停的地方
-          connected = await boot.step('snapshot', () => connectFile({
-            id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: arrived, signal: AbortSignal.any([boot.signal, signal]),
-            opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids) => opened.lit(session, ids), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought,
+          // 看见点才换过来的：带到助手指的那一处，不回上次停的地方。单份页看不到来的那一页亮没亮点：人点着打开的、没说去哪一处，那一处又没看过，就带；重来的不带。
+          const brought = opened.dotted(session, id) ? 'dot' : one && path === clicked.asked && (!again || rang) && !line && !place ? 'click' : null;
+          connected = await step('snapshot', () => connectFile({
+            id: meta.id, path: meta.path, session, connect: format.connect, versionText: format.versionText, target: shell.target, recipients: shell.recipients, report: arrived, signal: AbortSignal.any([boot.signal, stop]),
+            opened: { others: () => opened.ids(session).filter((one) => one !== id), all: () => opened.ids(session), lit: (ids, pointed) => opened.lit(session, ids, pointed), saw: () => opened.saw(session, id), onChange: opened.onChange }, brought, alone, shown: visible,
             away: (text) => late.say(`「${opened.called(id, meta.path)}」里${text}`),
-            stayed: () => (arrival === undefined && !brought ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
+            stayed: () => (arrival === undefined && brought !== 'dot' ? screen.stayed(session, id) : undefined), keepStay: (spot) => screen.stay(session, id, spot),
           }));
-          signal.throwIfAborted();
+          stop.throwIfAborted();
+          fileId = meta.id;
+          if (path === clicked.asked) mine = meta.id;
+          else if (base && meta.id !== mine) came = { via: { kind: 'follow', from: base }, to: meta.path };
           unsent.arrived(meta.id); // 快照也取到了才算换过去：换文件时放一边的底这时定去留
         } catch (error) {
-          // 退回首页：栏上不留这个文件的叫法。
-          if (current()) shell.setFormat(trace.format = null);
-          at(null);
+          if (!stop.aborted) {
+            shell.setFormat(trace.format = null); // 退回首页：栏上不留这个文件的叫法
+            if (path === clicked.asked) mine = null; // 自己这一份也打不开：它的字照样要提
+            at(null);
+          }
           throw error;
         }
         // 记不下只是下次要从首页选，所以不等它。
-        screen.front(where, { id: meta.id, name: meta.path });
-        remembered = screen.settled(session);
+        if (!one || meta.id === mine) screen.front(where, { id: meta.id, name: meta.path });
+        const remembered = screen.settled(session);
         boot.track('remember', remembered);
-        return { meta, tuckedAsked, spot: line && path === asked ? format.spotOfLine?.(line) : undefined, ...connected };
+        return { ...connected, meta, format, own, ready, remembered, tuckedAsked, spot: path === asked ? spotOf(format, { line, place }) : undefined };
       },
     });
     if (!current()) return;
@@ -198,7 +230,7 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
       return;
     }
     boot.chosen(); // 首页里还没回答的列出文件等不再等
-    arrival = trail.arrived(meta.path, via, switched ? path : undefined) ?? spot;
+    arrival = trail.arrived(meta.path, came?.via ?? via, came?.to ?? (switched ? path : undefined)) ?? spot;
     declareBack();
     shell.setFile(meta.path, meta.id);
     if (parts.kept) shell.setKept(parts.kept.capability);
@@ -219,18 +251,21 @@ bindContexts(window.coda, async ({ session, path, id: wanted, line, home, switch
         resendAsk: (delivery) => resendAsk({ id: meta.id, session, signal, numbers: comments.numbers, to: shell.target(), delivery }),
       });
       // file：名字、位置和出错的话，编辑器里的外框画左上那一块用。上次没交上的补没补上，也在这里说。
-      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal }), tucked: tuckedOf(format.name, meta.tucked, meta.tuckHint, tuckedAsked) });
+      Object.assign(runtime, capabilities, { file: showUnsent({ id: meta.id, file: shell.file, signal, strays: strays && { ...strays, open: shell.visit, all: shell.browse } }), tucked: tuckedOf(format.name, meta.tucked, meta.tuckHint, tuckedAsked) });
       if (!window.openartifacts) installRuntime(runtime);
-      // 开着时又带着行号点了一次：和页内链接 `#L12` 走同一条路。
-      onJump((line) => {
-        const spot = format.spotOfLine?.(line);
+      // 开着时又点到某一处：和页内链接 `#L12` 走同一条路。
+      onJump((to) => {
+        const spot = spotOf(format, to);
         if (spot) capabilities.links.arrive(spot);
       });
     });
     trace.marks.editorLoading = performance.now();
     editors.use(own);
     const editor = await boot.step('editor-load', own.load);
+    if (one) await deadline(parts.focus.pulled(), POINTED_MS).catch(() => {});
     if (!current()) return;
+    bring = parts.focus.bring;
+    if (rang) bring();
     await boot.step('editor', () => {
       leave = parts.focus.leave;
       unmount = editor.mount(document.getElementById('root'), JSON.stringify([session, meta.id]));

@@ -102,6 +102,8 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   let versions: Versions | null = null;
   let tune: Tune | null = null;
   let focus: PageFocus | null = null;
+  /** 页面藏着没有，宿主说的（plugin/view/host/shown.mjs）。 */
+  const away = (): boolean => document.documentElement.hasAttribute('data-ca-away');
   const pick = (id: string): void => {
     desk.hold({ picked: { id, p: null } });
     block.props();
@@ -226,7 +228,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   });
   if (caps.focus) focus = connectFocus({
     desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf, toPaper: remarks.toPaper,
-    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() ? null : '图还没画出来'), painted: picture.painted,
+    old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() || away() ? null : '图还没画出来'), painted: picture.painted, away,
     shown: () => (versions?.drawn() ?? true) && picture.shown(), fresh: (one) => pieces.fresh(picture.facts().n, one), trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
     stay() {
       if (size === '' || !(versions?.drawn() ?? true)) return null;
@@ -286,7 +288,14 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   // 这份文件要换掉了，宿主等手上的交完：把打着的、拨着的算完。
   const { defaultView } = content.ownerDocument;
   defaultView!.addEventListener('openartifacts:finish', desk.finish);
-  stops.push(() => defaultView!.removeEventListener('openartifacts:finish', desk.finish));
+  // 藏起来、露回来：画布放掉、再画。圈当场收掉，露回来重新画满一会儿才算人看过。
+  const turned = (): void => {
+    picture.rest(away());
+    focus?.moved();
+    later(true);
+  };
+  defaultView!.addEventListener('openartifacts:away', turned);
+  stops.push(() => defaultView!.removeEventListener('openartifacts:finish', desk.finish), () => defaultView!.removeEventListener('openartifacts:away', turned));
   const seen = new ResizeObserver(() => {
     picture.resize();
     camera.again();
@@ -295,6 +304,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   seen.observe(content);
   const trace = (window as unknown as { __codaArtifacts?: { desk?: unknown } }).__codaArtifacts;
   if (trace) trace.desk = { ...desk, stage: picture, pieces, remarks, typing, versions, tune, ask, strips }; // 测试台用
+  turned();
   show();
   return () => {
     cancelAnimationFrame(frame);

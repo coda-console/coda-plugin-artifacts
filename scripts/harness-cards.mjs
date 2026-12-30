@@ -20,7 +20,7 @@ import { toolHands } from './board-hands.mjs';
 import { cardHands } from './cards-hands.mjs';
 import { launch } from './cdp.mjs';
 import { startEmbeds } from './harness-embeds.mjs';
-import { ENTRY, TYPES, entryHtml, hostPage, relay, spent } from './harness-host.mjs';
+import { ENTRY, TYPES, entryHtml, hostPage, inPlace, relay, spent } from './harness-host.mjs';
 
 const PLUGIN = fileURLToPath(new URL('../plugin/', import.meta.url));
 const FIXTURES = fileURLToPath(new URL('../test/fixtures/formats/', import.meta.url));
@@ -156,6 +156,7 @@ async function run() {
   net.holdFace = () => net.hold(/\/face$/);
   let view = null; // 模块眼里的这一页
   let kept = null;
+  let hostArgs = { path: BOARD }; // 宿主最近给的打开参数
   let origin;
   const open = { 'access-control-allow-origin': '*' };
   const body = async (req) => Buffer.concat(await req.toArray());
@@ -205,18 +206,20 @@ async function run() {
       if (url.pathname === '/bridge') {
         const { method, params } = JSON.parse(await body(req));
         let value = null;
-        if (method === 'open') net.opened.push(params?.url);
+        const context = method === 'open' ? inPlace(SESSION, params?.target) : null;
+        if (context) hostArgs = context.args;
+        else if (method === 'open') net.opened.push(params?.url);
         if (method === 'state') kept = params.value;
         if (method === 'post') value = (await view?.handlers.message?.(params.message), {});
         if (method === 'embed') value = embeds.embed(params?.url);
-        return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(q({ value }));
+        return res.writeHead(200, { 'content-type': TYPES['.json'] }).end(q({ value, ...(context ? { context } : {}) }));
       }
       if (url.pathname === '/log') return res.writeHead(204).end();
       if (url.pathname.startsWith('/service/')) return await service(req, res, url);
       const file = normalize(decodeURIComponent(url.pathname.slice('/view/'.length)));
       const content = url.pathname.startsWith('/view/') && !file.startsWith('..') ? await readFile(join(PLUGIN, file)).catch(() => null) : null;
       if (!content) return res.writeHead(404, open).end();
-      const page = file === ENTRY ? entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: { path: BOARD }, limits: LIMITS, state: kept, embeds: embeds.origin }) : content;
+      const page = file === ENTRY ? entryHtml(content, { origin, session: SESSION, platform: IOS ? 'ios' : 'mac', args: hostArgs, limits: LIMITS, state: kept, embeds: embeds.origin }) : content;
       res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store', ...open }).end(page);
     } catch (error) {
       console.error('测试台服务出错：', error);
@@ -335,17 +338,15 @@ async function run() {
     await tab.evaluate(`document.getElementById('view').contentWindow.postMessage(${q({ codaView: 'event', name: 'context', value: { session: SESSION, args: { path: want } } })}, '*')`);
     await onBoard(want);
   };
-  /** 退回去：Mac 点名字前面那一颗，iPhone 是 Coda 自己的返回。 */
-  const back = () => (IOS
-    ? tab.evaluate(`document.getElementById('view').contentWindow.postMessage({ codaView: 'event', name: 'back', value: { steps: 1 } }, '*')`)
-    : cards.tap('.ca-chrome [data-action="back"]'));
+  /** 回到 `want`：一份文件一个标签，退回去就是人点了它的标签；这个台子照旧客户端办，是给这一页换打开参数。 */
+  const back = (want) => tab.evaluate(`document.getElementById('view').contentWindow.postMessage(${q({ codaView: 'event', name: 'context', value: inPlace(SESSION, { args: { file: { path: want } } }) })}, '*')`);
   /** 进去再回来，白板的镜头一点没动。要点的那一处先挪到眼前，再记镜头。 */
   async function thereAndBack(id, spot, enter, want, board = BOARD) {
     const point = await inBox(id, ...spot);
     const before = await settled();
     await enter(point);
     await nowAt(want);
-    await back();
+    await back(board);
     await onBoard(board);
     assert.equal(await camera(), before, '返回以后镜头动了');
   }
@@ -688,10 +689,10 @@ async function run() {
         await (IOS ? ui.pop('open') : cards.press('q2', 'open'));
         await nowAt(photo);
         await drawnPhoto();
-        // 两份都开着：名单里都有，眼前这份标着。
+        // 一份文件一个标签：没有「开着的几份」，名字前面也没有 ‹。
         await ui.click('.ca-chrome .cc-tl [data-opens="name"]');
-        const rows = await until('名单列出来', async () => { const all = await ev(`[...document.querySelectorAll('.ca-chrome [data-layer="name"] [data-id="opened"]')].map((row) => [row.dataset.path, row.hasAttribute('aria-current')])`); return all.length > 0 && all; });
-        assert.deepEqual([board, photo].map((path) => rows.find(([one]) => one === path)), [[board, false], [photo, true]]);
+        await until('那一层开了', () => ui.has('.ca-chrome [data-layer="name"] [data-id="browse"]'));
+        assert.deepEqual([await ui.has('.ca-chrome [data-layer="name"] [data-id="opened"]'), await ui.has('.ca-chrome [data-action="back"]')], [false, false]);
         await ui.click('.ca-chrome .cc-tl [data-opens="name"]');
       }, photo, board);
     });
@@ -752,7 +753,7 @@ async function run() {
       await click(link);
       await nowAt(`${DIR}/照片.jpg`);
       await until('照片画出来', () => ev('window.__codaArtifacts?.desk?.stage?.settled?.() === true').catch(() => false), 20_000);
-      await back();
+      await back(doc);
       await nowAt(doc);
       await until(`回到原来那一段（${q(link)}）`, async () => {
         const now = await seen();
@@ -1144,7 +1145,7 @@ async function run() {
       await cards.tap('.md-page > .md-preview .md-figure-say button');
       await until('点了就画', async () => (await doc())[1]?.drawn, 20_000);
       await sleep(900);
-      await back();
+      await back(board);
       await onBoard(board);
       await drew('h1', '图图', 20_000);
       const mine = net.starts.filter((one) => one.each?.includes(key));
