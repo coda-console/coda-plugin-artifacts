@@ -60,7 +60,7 @@ const register = (map, key, value) => {
 };
 const told = []; // 交给会话的：[会话, 字]
 const turns = mockTurns(SESSION);
-const starts = mockStart();
+const starts = mockStart(turns);
 await plugin.activate(starts.wrap({
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(WORK, 'state') },
   views: { register: (id, provider) => register(providers, id, provider) },

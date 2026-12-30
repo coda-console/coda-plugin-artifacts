@@ -214,7 +214,7 @@ test('当场叫到了：不留话，小条不等账就说交给它了', async (t
   const { stripOf } = await load('editor-kit/src/ask/strip');
   const [thread] = world.state().threads;
   thread.messages[0].asks = { on: 'photo', words: ['color.warm'] }; // 这里开的是白板，模块不存它
-  assert.equal(stripOf({ thread, round: null, missed: false, wakes: false, panel: null, left: 0 }).lead, '交给它了：');
+  assert.equal(stripOf({ thread, round: null, missed: false, panel: null, left: 0 }).lead, '交给它了：');
 });
 
 test('叫了没听到回音：那条留着，卡片不收、写明再试一次不会多出一条；再点一次还是那一条、那个编号，听到了就收', async (t) => {

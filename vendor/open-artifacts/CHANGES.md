@@ -8,6 +8,17 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 - 原有的版权声明、`LICENSE`、`NOTICE` 不动。插件包里 `LICENSE`、`NOTICE` 和改动清单的摘要（这份清单第一个小节之前的部分）整个只带一份，在 `plugin/lib/oa/`，管着那里的模块代码和 `plugin/view/editor*/`、`plugin/view/shared/` 的编辑器产物；编辑器产物的每个 .js、.css 开头有一段 `/*!` 许可证注释指过去。字体在 `plugin/view/fonts/`，第三方许可原文在 `plugin/view/licenses/`，几个编辑器共用。
 - 在仓库里核对哪些文件改过：`git diff --stat 5f66412 -- vendor/open-artifacts/packages`（5f66412 是开始直接修改前的最后一个提交，那时 `packages/` 与上游逐字节一致）。
 
+## 2026-12-30：交到了、会话还没开始
+
+升级 Coda 以前就开着、人还没再说过话的会话，收下批注以后不会自己开始。模块过一会儿看得出来，页面上原来仍写着「交给它了」、紫点一直亮着。现在小条照宿主说的那一句写，不带紫点。
+
+路径相对 `packages/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `runtime/src/capabilities.ts` | `CommentDelivery.asleep`（可选）：会话收下了、还没开始，`text` 写着人要做什么 |
+| `editor-kit/src/ask/strip.ts`、`strips.ts`、`StripsView.tsx` | 小条照它写，整句写出来，摆不下就换行。`StripFacts.wakes` 去掉：账上没写怎么交的，是以前的版本留的话，说「它下一轮会读到」 |
+
 ## 2026-12-30：说着几处的批注，卡片跟得到人点的那一处
 
 一条批注说着几样、彼此离得很远时，从「全部批注」点进去，画面对准几样当中，常常一样也看不见、卡片也没有。文档里卡片开着时点另一处的小点会把卡片收掉；网页里点它是先收掉再在那一处重开，点贴着的那一处也重开、收不起来。现在开着时点贴着的那一处是收起，点别的一处是挪过去。

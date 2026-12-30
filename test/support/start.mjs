@@ -10,16 +10,16 @@ const lib = await loadLib();
 
 /**
  * `answers`、`archived`：假平台怎么答（platform.mjs）。`sessions`：会话记录，默认 s1～s3 都没归档；归档没有，不给 `archived` 就照这份（随时可以改）。
- * `limit()`：一次交出到点的信号，默认一直不到点（平台说了不会再答的那一次照样停，见 mock-coda.mjs）；null 是产品自己的钟。
+ * `limit()`：一次交出到点的信号，默认一直不到点（平台说了不会再答的那一次照样停，见 mock-coda.mjs）；null 是产品自己的钟。`clock`：看它开始没有的钟（handClock）。
  */
-export async function startable(t, { answers, sessions, archived = (id) => Boolean(sessions?.find?.((one) => one.id === id)?.status.archived), limit = () => new AbortController().signal } = {}) {
+export async function startable(t, { answers, sessions, archived = (id) => Boolean(sessions?.find?.((one) => one.id === id)?.status.archived), limit = () => new AbortController().signal, clock } = {}) {
   const world = platform({ answers, archived });
   // 每个进程一份：停了的那个再也叫不出去，免得它在重启以后还接着往下做。
   let current;
   const process = () => {
     const one = { stopped: false };
     current = one;
-    return { platform: { call: (...args) => (one.stopped ? new Promise(() => {}) : world.call(...args)) }, limit };
+    return { platform: { call: (...args) => (one.stopped ? new Promise(() => {}) : world.call(...args)) }, limit, clock };
   };
   /** 会话的轮次变了，说给现在这个进程；新起的先听一遍现在的。 */
   const listen = (mock) => {
@@ -56,6 +56,31 @@ export async function startable(t, { answers, sessions, archived = (id) => Boole
     return next;
   };
   return Object.assign(env, { world, restart });
+}
+/** 拨一下才走的钟：`tick(ms)` 往前走，到了的定时器照先后响。 */
+export function handClock() {
+  let time = 1_000_000;
+  const timers = new Set();
+  return {
+    now: () => time,
+    after(ms, run) {
+      const one = { at: time + ms, run };
+      timers.add(one);
+      return () => timers.delete(one);
+    },
+    tick(ms) {
+      const until = time + ms;
+      for (;;) {
+        const next = [...timers].filter((one) => one.at <= until).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        timers.delete(next);
+        time = next.at;
+        next.run();
+      }
+      time = until;
+    },
+    get waiting() { return timers.size; },
+  };
 }
 export const archivedSessions = (...ids) => ['s1', 's2', 's3'].map((id) => ({ id, spec: { project: 'project-1' }, status: { title: `会话 ${id}`, archived: ids.includes(id) } }));
 /** 「发给助手」（写下就发、单独点、再试一次都走这里）。 */

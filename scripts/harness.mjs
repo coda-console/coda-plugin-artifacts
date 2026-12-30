@@ -225,7 +225,7 @@ const coda = {
     return tellAnswer;
   },
 };
-const starts = mockStart();
+const starts = mockStart(turns);
 await activate(starts.wrap(coda), { heartbeatMs: HEARTBEAT_MS, ...starts.options });
 /** 当测试台的会话调一个插件工具（ctx.caller.parent 是会话）。 */
 // 白板的读写、批注和版本都在 coda-artifacts/artifact@1。

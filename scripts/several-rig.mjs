@@ -47,7 +47,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
   const turns = mockTurns(SESSION);
   const told = [];
   const rig = { tell: () => ({ told: true }) }; // 会话那头怎么答，能换
-  const starts = mockStart();
+  const starts = mockStart(turns);
   const coda = {
     plugin: { id: 'coda-artifacts', path: PLUGIN, state: join(root, 'state') },
     views: { register: (id, provider) => register(providers, id, provider) },

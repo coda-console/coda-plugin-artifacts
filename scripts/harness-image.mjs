@@ -60,7 +60,7 @@ const streamed = new Map(); // 助手读的流
 const told = []; // 交给会话的那几条字
 const kids = []; // 起过的算图进程
 const matter = matterFor(STATE);
-const starts = mockStart();
+const starts = mockStart(turns);
 await plugin.activate(starts.wrap({
   plugin: { id: 'coda-artifacts', path: PLUGIN, state: STATE },
   views: { register: (id, provider) => register(providers, id, provider) },
@@ -267,7 +267,7 @@ async function serve(req, res) {
     }
     if (net.how && url.pathname.endsWith('/items') && answer.ok) {
       const { items, ...more } = await answer.json();
-      return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ ...more, items: items.map((one) => ({ ...one, how: net.how })) }));
+      return res.writeHead(200, { 'content-type': TYPES['.json'], ...open }).end(JSON.stringify({ ...more, items: items.map(({ how: _how, ...one }) => ({ ...one, ...(net.how === 'none' ? {} : { how: net.how }) })) }));
     }
     res.writeHead(answer.status, { ...Object.fromEntries(answer.headers), ...open });
     return answer.body ? relay(answer.body, res) : res.end();
@@ -2511,7 +2511,7 @@ const STEPS = [
       return `「${seen[0]}」，名字留 ${Math.round(name2)} 点`;
     },
   },
-  ...askSteps({
+  ...askSteps({ starts, SESSION,
     IOS, WEBKIT, DESK, ALL, KEYS, height, width, told, plugin, page: { current: () => page }, store, field, sleep, u,
     run, until, has, each, click, press, bar, shot, type, stroke, onPage, tapPaper, inkOf, layered, visit, keyboard, threads, tool, agent, stored, settled, net, hold, pins, service, retype, typed, escape, said,
   }),

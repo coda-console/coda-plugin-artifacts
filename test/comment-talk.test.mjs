@@ -513,6 +513,10 @@ test('送达那一行：照这一次怎么交的写；读到了、有版本了�
   assert.deepEqual(deliveryNote({ to: 's1', result: 'told' }, undefined, names), { ok: true, text: '它下一轮会读到' });
   assert.deepEqual(deliveryNote({ to: 's1', result: 'told', how: 'start' }, 'delivered', names), { ok: true, text: '交给它了' });
   assert.deepEqual(deliveryNote({ to: 's2', result: 'told', how: 'start' }, 'delivered', names), { ok: true, text: '交给「会话 s2」了' });
+  const asleep = { to: 's1', result: 'told', how: 'start', asleep: true };
+  assert.deepEqual(deliveryNote(asleep, 'delivered', names), { ok: true, asleep: true, text: '「会话 s1」还没开始。在会话里发一句话，它就会接着做' });
+  for (const [label, title] of [['本会话 · 架构梳理', '架构梳理'], ['本会话', '当前会话']]) assert.equal(deliveryNote(asleep, 'delivered', { ...names, label: () => label }).text, `「${title}」还没开始。在会话里发一句话，它就会接着做`, '和左上写得一样');
+  assert.deepEqual(deliveryNote(asleep, 'read', names), { ok: true, text: '在做' });
   assert.deepEqual(deliveryNote({ to: 's1', result: 'unknown', message: '没有回音' }, undefined, names), { ok: false, text: '没听到回音，先记下了' });
   assert.deepEqual(deliveryNote({ to: 's1', result: 'not_told' }, undefined, names), { ok: false, text: '这个会话归档了，换一个' });
   assert.deepEqual(deliveryNote({ to: 's2', result: 'told' }, undefined, names), { ok: true, text: '「会话 s2」下一轮会读到' });

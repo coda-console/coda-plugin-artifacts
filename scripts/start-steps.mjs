@@ -45,7 +45,7 @@ const WATCH = `(() => {
 })()`;
 const WATCHED = `(() => { const now = window.__startWatch; return { lines: [...now.nodes.values()], toasts: [...now.toasts] }; })()`;
 
-export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-parts', 'start-again', 'start-panel', 'start-archived'];
+export const START_CHECKS = ['start-now', 'start-withdraw', 'start-choice', 'start-refused', 'start-silent', 'start-parts', 'start-again', 'start-panel', 'start-archived', 'start-asleep'];
 
 const must = (ok, what, seen) => {
   if (!ok) throw new Error(`${what}${seen === undefined ? '' : `：${JSON.stringify(seen)}`}`);
@@ -276,6 +276,22 @@ export function startSteps(a) {
       await line('这个会话归档了，换一个', '再试一次');
       equal(counts(), { calls: 1, taken: 0 }, '归档了的应该只问一次');
       await a.shot('归档了');
+    }),
+    step('start-asleep', '升级以前就开着的会话收下、不开始：先写「交给它了」，过一会儿气泡和左上都写「还没开始」和要怎么办、没有再试一次；它一开始就换回来', async (file, counts) => {
+      starts.turns.rest();
+      world.old.add(a.SESSION);
+      const id = await say(file, 0, '还没开始时说的');
+      await a.card(id);
+      const asleep = await seen('气泡写了还没开始', (now) => /^「.+」还没开始。在会话里发一句话，它就会接着做$/.test(now.line) && now.button === '');
+      await topLeft(asleep.line);
+      equal(counts(), { calls: 1, taken: 1 }, '应该只叫一次');
+      must(!(await a.ev(`${DEEP}('.ca-chrome .cc-problem .cc-b:not(.cc-what)').length > 0`)), '左上不该有再试一次');
+      await a.shot('还没开始');
+      world.old.clear();
+      starts.turns.end();
+      await line('交给它了');
+      await topLeft('');
+      return asleep.line;
     }),
   ];
 }

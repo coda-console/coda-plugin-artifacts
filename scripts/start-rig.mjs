@@ -2,7 +2,8 @@
 // 平常照测试台自己给的 `tell(会话, 字)` 答：同一个编号只问它一次，回答 { told: false } 是归档了，抛错是一定没收；一步要别的答法就换 `world.answers`，走完 `reset()`。
 import { platform } from '../test/support/platform.mjs';
 
-export function mockStart() {
+/** `turns`：台子自己那个会话的轮次（turns-rig.mjs），`rest()` 停下以后走完 `reset()` 会接着开。 */
+export function mockStart(turns) {
   const archived = new Set(); // 归档了的会话
   const world = platform({ archived: (session) => archived.has(session) });
   const answers = new Map(); // 调用编号 → tell 的回答
@@ -16,10 +17,13 @@ export function mockStart() {
   const starts = {
     world,
     archived,
+    turns,
     others: [], // 台子的会话清单里没有、这一步要用的会话
     reset() {
       world.answers = usual;
+      world.old.clear();
       archived.clear();
+      if (turns?.resting) turns.end();
       starts.others = [];
     },
     /** 给 activate 的：一次交出等到什么时候。平台说了不会再答的，过一小会儿就算到点，不真等 25 秒。 */
@@ -28,6 +32,14 @@ export function mockStart() {
         const limit = new AbortController();
         limits.add(limit);
         return Object.assign(limit.signal, { stop: () => limits.delete(limit) });
+      },
+      // 看它开始没有的钟走快十倍：不真等 8 秒。
+      clock: {
+        now: () => Date.now() * 10,
+        after(ms, run) {
+          const timer = setTimeout(run, ms / 10);
+          return () => clearTimeout(timer);
+        },
       },
     },
     /** 接到测试台自己的 `coda` 上。 */

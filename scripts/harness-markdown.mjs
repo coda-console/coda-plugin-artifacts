@@ -82,7 +82,7 @@ const coda = {
   error: (code, message, more = {}) => Object.assign(new Error(message), { code, ...more }),
   watch: turns.watch,
 };
-const starts = mockStart();
+const starts = mockStart(turns);
 const start = () => plugin.activate(starts.wrap(coda), { heartbeatMs: 2000, ...starts.options });
 await start();
 const restart = async () => {

@@ -12,15 +12,15 @@ export interface StripFacts {
   missed: boolean;
   /** 最近一轮；清单里还没有它就是 `null`。 */
   round: CommentRound | null;
-  /** 助手会不会马上醒。账上写着是怎么交的（`round.how`、`agent.how`），就不看它。 */
-  wakes: boolean;
+  /** 交到了、那个会话还没开始：宿主说的那一句（{@link CommentDelivery.asleep}）。 */
+  asleep?: string;
   /** 挂在这条上、还没采纳的面板：给几个样子挑，还是几颗旋钮。 */
   panel: 'pick' | 'dials' | null;
   /** 它为这一条指出来的，还有几处没处理。 */
   left: number;
 }
 
-/** 没结束的三种一个写法：`lead` 是状态，`text` 是那句话的开头。`busy`：它正做着，或马上就动手，前面有个紫点。 */
+/** 没结束的一个写法：`lead` 是状态，`text` 是那句话的开头，只占一行；会话还没开始的没有 `lead`，整句写出来。`busy`：它正做着，或马上就动手，前面有个紫点。 */
 export interface StripSays { state: StripState; lead: string; text: string; acts: readonly StripAct[]; busy?: true }
 
 /** 状态后面放多少个字。 */
@@ -38,19 +38,23 @@ export function askedIn({ messages }: Pick<CommentThread, 'messages'>): CommentT
 }
 
 /** 这一条的小条；没有就是 `null`。 */
-export function stripOf({ thread, missed, round, wakes, panel, left }: StripFacts): StripSays | null {
+export function stripOf({ thread, missed, round, asleep, panel, left }: StripFacts): StripSays | null {
   const said = askedIn(thread);
   if (!said || missed || thread.status !== 'open') return null;
-  const waits = (starts: boolean, acts: readonly StripAct[]): StripSays => ({ state: 'waits', lead: starts ? '交给它了：' : '它下一轮会读到：', text: short(said.text), acts, ...(starts ? { busy: true } : {}) });
+  // 账上没写怎么交的（`how` 没有），是以前的版本留的话。
+  const waits = (how: 'start' | 'tell' | undefined, acts: readonly StripAct[]): StripSays => {
+    if (asleep) return { state: 'waits', lead: '', text: asleep, acts };
+    const starts = how === 'start';
+    return { state: 'waits', lead: starts ? '交给它了：' : '它下一轮会读到：', text: short(said.text), acts, ...(starts ? { busy: true } : {}) };
+  };
   const given = thread.agent?.status === 'delivered';
-  const starts = (how: 'start' | 'tell' | undefined): boolean => (how ? how === 'start' : wakes);
   // 刚交出去，账还没到手；到手的是上一轮的，也算还没到。
-  if (!round || (given && round.endedAt !== null)) return given ? waits(starts(thread.agent?.how), []) : null;
+  if (!round || (given && round.endedAt !== null)) return given ? waits(thread.agent?.how, []) : null;
   const answer = firstLine(thread.messages.slice(thread.messages.indexOf(said) + 1).findLast(({ author }) => author.kind === 'agent')?.text ?? '');
   switch (round.state) {
     case 'delivered':
     case 'processing':
-      if (round.state === 'delivered' && !round.readAt) return waits(starts(round.how), ['withdraw']);
+      if (round.state === 'delivered' && !round.readAt) return waits(round.how, ['withdraw']);
       return { state: 'doing', lead: '在做：', text: short(said.text), acts: [], busy: true };
     case 'done':
       return { state: 'done', lead: '', text: answer || '做完了', acts: [...(left > 0 ? ['see' as const] : []), ...(panel ? [panel] : []), ...(round.before !== null ? ['back' as const] : [])] };

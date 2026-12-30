@@ -13,11 +13,12 @@
 // 「发给助手」和队列的交出是同一段实现（handOut）；撤回、助手的写入、交出的落账是同一个文件队列里的任务，所以撤回和助手的第一笔写入只会有一个先到。说明见 docs/module-api.md 第 10 节「待交队列」。
 import { parseJson } from './json.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setImmediate as breathe, setTimeout as sleep } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { askedOf, onlyLooks } from './asks.mjs';
+import { createAwake } from './awake.mjs';
 import { blobStore, isUnread } from './blobs.mjs';
 import { BufferError, reasonOf } from './errors.mjs';
 import { MAX_LOOK } from './html/look.mjs';
@@ -294,8 +295,8 @@ function markOf(value) {
   return { id, session, ...(say === undefined ? {} : { say }) };
 }
 
-/** `limit()`：一次交出到点的信号，测试换成自己的。 */
-export function createComments({ host, state, buffer, permit = mayDo, limit = handLimit }) {
+/** `limit()`：一次交出到点的信号；`clock`：{ now, after }，看它开始没有用的钟（awake.mjs）。测试换成自己的。 */
+export function createComments({ host, state, buffer, permit = mayDo, limit = handLimit, clock }) {
   const toolName = (protocol, operation) => host.toolName(protocol, operation);
   const runtime = runtimeFor(buffer, state);
   // 文件编号 → Promise<{ rev, threads, rounds?, queue?, writers?, reached?, followed?, kept?, unsaved? }>（读过一次就留在内存里，缓冲层释放这个文件时丢掉）。
@@ -811,6 +812,11 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       console.warn(`投递记录没写进 ${deliveriesPath(id)}（${entry.kind} ${entry.id} → ${entry.to}，${entry.result}）：${error.message}`);
     }
   }
+  // 交到了、那个会话却还没开始的几封（awake.mjs）：只记在内存里，变了就让页面重取一次送达状态。
+  const awake = createAwake({
+    ...clock,
+    changed: (id) => void stat(deliveriesPath(id)).then(({ size }) => buffer.publish(id, { type: 'deliveries', rev: size })).catch(() => {}),
+  });
   /** deliveries.jsonl 最近 RECENT_DELIVERIES 行（读不成 JSON 的跳过）。 */
   async function readDeliveries(id) {
     await readMeta(state, id);
@@ -881,6 +887,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     if (again && !(await allOpen(id, card))) return unheard(); // 里头有一条关掉、删掉了：再叫可能正好把它带到
     // 一定没收的：这封当没写过，改投别处时不留它的底。
     const drop = async (result) => {
+      awake.over({ letter: card.letter, to: target });
       await letters.drop(id, card.letter);
       const { to: _to, call: _call, words: _words, ...bare } = card;
       out.card = bare;
@@ -902,7 +909,10 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     if (signal.aborted) return again ? unheard() : drop(unsent('没有回音'));
     const { words, call } = out.card;
     out.called = true;
+    const mine = { id, letter: card.letter, to: target, threads: card.threads.map(({ thread }) => thread) };
+    if (!again) awake.called(mine);
     const said = await Promise.race([host.wake(target, words, { id: call, signal }), out.proven]);
+    if (!out.got && said.result === 'taken') awake.taken(mine);
     if (out.got || said.result === 'taken') return { ...TAKEN, words };
     if (said.result === 'archived') return drop({ ...archived(), words });
     if (said.result === 'refused' && !again) return drop({ ...unsent(said.message), words });
@@ -1108,6 +1118,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
    */
   async function cameWith(id, threadId, round, session) {
     if (session == null) return;
+    awake.came(id, threadId, session);
     const holds = (card) => card.to === session && card.threads.some((one) => one.thread === threadId && (round === null || one.round === round));
     const flying = () => [...calling.values()].filter((out) => out.id === id && out.called && holds(out.card));
     const known = async () => (await load(id)).rounds?.[threadId]?.some((one) => one.round === round && roundRecipients(one).has(session));
@@ -1439,6 +1450,9 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
     /** 把 `task` 排进这个文件的批注队列：归属到条目的写入（如采纳方案）和交出、撤回、回报按先后依次执行。`task` 里不能再调批注的函数。 */
     exclusive: (id, task) => enqueue(id, task),
 
+    /** 会话 `session` 的轮次变了（host.turns 说的，tools.mjs 转来）：交到了的话它开始做了没有靠这个。 */
+    turn: awake.turn,
+
     cameWith: (id, item, session) => {
       const { thread: threadId, round } = parseItem(item);
       return cameWith(id, threadId, round, session);
@@ -1752,6 +1766,7 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
      * 记录不带请求原文；Ask 的记录存了请求的另带 resendable: true（按它的 id 重发）。没交成的批注带 `owed`：还开着，而且真有一句人的话没交出去；
      * 那句删了、线程关了或没了都是 false，这一行就不用再管。没有新话、把交过的又交一次没成的不带：没交成照说，可也不盖过「在做」。
      * 说不准的这一次以后，先前给过的会话自己认下了同样的话，也是这一种。
+     * 交到了、那个会话却还没开始的带 `asleep: true`（awake.mjs，现算不存）：批注还开着、它也还没动过这一条的才带。
      */
     async deliveries(id, { thread, to, messageId } = {}) {
       const latest = { threads: {}, ask: null };
@@ -1776,9 +1791,12 @@ export function createComments({ host, state, buffer, permit = mayDo, limit = ha
       }
       const { threads, rounds, reached } = await load(id).catch(() => ({ threads: null }));
       if (threads) for (const [thread, entry] of Object.entries(latest.threads)) {
-        if (entry.result === 'told') continue;
         const one = threads.find((candidate) => candidate.id === thread);
         const open = one?.status === 'open';
+        if (entry.result === 'told') {
+          if (open && one.agent?.status === 'delivered' && awake.asleep(entry)) latest.threads[thread] = { ...entry, asleep: true };
+          continue;
+        }
         const left = open && notHanded(one, rounds?.[thread] ?? [], reached?.[thread]).length > 0;
         // 没有欠着的话，可这一行说的那封还说不准、话也没变：先前给过的会话自己认下了。和又交一次没成一样办。
         const unsure = loose.some(({ card, unsure: list }) => card.letter === entry.letter && card.to === entry.to && list.some((each) => each.thread === thread && unchanged(one, each, card.at)));

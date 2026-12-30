@@ -43,7 +43,7 @@ let image = null;
  * `handLimit()`：把话交给会话最多等到什么时候（一个到点就中止的信号），不给是 25 秒（lib/comments.mjs）；测试台不真等。
  * `livePort`：参数文件接画面的转发口听哪个端口，不给是固定的 47831；测试给 0 用随机端口。用到时才开。
  */
-export async function activate(coda, { heartbeatMs, livePort, handLimit } = {}) {
+export async function activate(coda, { heartbeatMs, livePort, handLimit, clock } = {}) {
   const host = createCodaHost(coda);
   host.views.register('board', {
     open(view) {
@@ -72,7 +72,7 @@ export async function activate(coda, { heartbeatMs, livePort, handLimit } = {}) 
   await image?.(); // 没关就又起来：旧的那份台面不留着
   image = withImages(host);
   buffer = createBuffer({ host, state: host.stateDir, heartbeatMs });
-  comments = createComments({ host, state: host.stateDir, buffer, limit: handLimit });
+  comments = createComments({ host, state: host.stateDir, buffer, limit: handLimit, clock });
   // 方案的存储：视图的读取和提交、助手的 propose 用同一份。
   const proposals = proposalsFor(buffer, host.stateDir);
   tuning = createTuning({ buffer, state: host.stateDir, port: livePort });

@@ -36,7 +36,7 @@ const WORDS = {
 };
 
 export function askSteps(h) {
-  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape } = h;
+  const { IOS, WEBKIT, DESK, store, run, until, has, each, click, press, bar, shot, type, field, stroke, onPage, tapPaper, inkOf, layered, visit, u, sleep, page, keyboard, KEYS, height, width, told, plugin, threads, net, tool, stored, settled, agent, service, pins, hold, retype, typed, escape, starts, SESSION } = h;
   const CARD = '.ask[data-size=full]';
   const SMALL = '.ask[data-size=small]';
   const box = (selector) => each(selector, '(node) => { const { x, y, width, height } = node.getBoundingClientRect(); return [x, y, width, height]; }').then(([one]) => one);
@@ -461,10 +461,10 @@ export function askSteps(h) {
       await sleep(600);
       assert.deepEqual(await strips(), []);
     }),
-    step('how', '账上写着这一轮是怎么交的：当场叫的写「交给它了」、前面有紫点，留了话的写「它下一轮会读到」、没有点；旧账没有这一项，照会不会马上醒说。后面都带那句话，只占一行，摆不下就省略，「撤回」总点得到', async () => {
+    step('how', '账上写着这一轮是怎么交的：当场叫的写「交给它了」、前面有紫点；以前留的话写「它下一轮会读到」、没有点，账上没有这一项的也是。后面都带那句话，只占一行，摆不下就省略，「撤回」总点得到', async () => {
       const dot = () => has('.ask-strip .ask-say i');
       try {
-        for (const [how, says, busy] of [['start', '交给它了', true], ['tell', '它下一轮会读到', false], [null, '它下一轮会读到', false]]) {
+        for (const [how, says, busy] of [['start', '交给它了', true], ['tell', '它下一轮会读到', false], ['none', '它下一轮会读到', false]]) {
           net.how = how;
           const { name } = await layered();
           await visit(name);
@@ -476,8 +476,8 @@ export function askSteps(h) {
           assert.equal(await dot(), busy, `how 是 ${how}：紫点`);
           await calm();
           assert.equal(await oneLine(1), IOS, '手机上摆不下，省略了');
-          await shot(`小条-怎么交的-${how ?? '旧账'}`);
-          if (how === null) {
+          await shot(`小条-怎么交的-${how === 'none' ? '旧账' : how}`);
+          if (how === 'none') {
             await act('withdraw');
             await until('撤得回来，话还是整句', async () => (await has(CARD)) && (await written()) === words);
             continue;
@@ -489,6 +489,28 @@ export function askSteps(h) {
           await shot('小条-怎么交的-在做');
         }
       } finally { net.how = null; }
+    }),
+    step('asleep', '那个会话收下了、还没开始：小条写是哪个会话、要怎么办，没有紫点，撤回点得到；它一开始就写回「交给它了」', async () => {
+      const { name } = await layered();
+      await visit(name);
+      await open();
+      await word('light.lift');
+      starts.turns.rest();
+      starts.world.old.add(SESSION);
+      try {
+        await send();
+        const said = await until('写了还没开始', async () => (await strips()).find(([, words]) => /^「.+」还没开始。在会话里发一句话，它就会接着做$/.test(words)));
+        assert.deepEqual([said[0], said[2]], ['waits', 'withdraw']);
+        assert.equal(await has('.ask-strip .ask-say i'), false, '不带紫点');
+        await calm();
+        const [seen] = await each('.ask-strip', '(node) => { const r = node.getBoundingClientRect(), words = [...node.querySelector(".ask-say span").getClientRects()], hit = node.querySelector("[data-act]"), b = hit.getBoundingClientRect(); return { inside: r.left >= 0 && r.right <= innerWidth && words.every((one) => one.left >= r.left && one.right <= r.right), act: hit.contains(hit.getRootNode().elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)) }; }');
+        assert.deepEqual(seen, { inside: true, act: true }, '整句看得到，撤回点得到');
+        await shot('小条-还没开始');
+        starts.world.old.clear();
+        starts.turns.end();
+        await strip('开始了', 'waits', '交给它了：把暗的地方救回来。', 'withdraw');
+        assert.ok(await has('.ask-strip .ask-say i'), '紫点又有了');
+      } finally { starts.reset(); }
     }),
     step('back', '撤回：贴着说的那样东西；收回来以后批注没了，话和点过的词回到卡片里；做不成的照它的原话写，点开就是那条批注', async () => {
       const { name } = await layered();
