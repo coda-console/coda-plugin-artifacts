@@ -80,6 +80,27 @@ test('记着的框摆到台面上再记回去一个数都不变；它就是真�
   allHit(seen, 10);
 });
 
+test('记下来的有三种说法：收不成是 undefined，和整张一样是 null，别的是那个框', () => {
+  const canvas = { w: 100, h: 100 }, leaning = crop.tableOf(code, canvas, { box: { at: [-2, 83], size: [32, 16], tilt: 5 } }), rect = crop.rectOf(leaning, { at: [-2, 83], size: [32, 16], tilt: 5 });
+  assert.equal(crop.kept(code, leaning, crop.pull(code, leaning, rect, [1, 1], [12, 0], { ratio: null, stick: 4, least: 16 }), true), undefined);
+  const flat = crop.tableOf(code, canvas, null);
+  assert.equal(crop.kept(code, flat, [0, 0, 100, 100]), null);
+  assert.deepEqual(crop.kept(code, flat, [10, 0, 100, 100]), { at: [10, 0], size: [90, 100], tilt: 0 });
+});
+
+test('平面上的一点换回照片：和换过去正好是反的；拉正过的四个角就是那四点，对边连成的线还是直的', () => {
+  for (const seed of seeds(300)) {
+    const r = random(seed), canvas = { w: 200 + r.int(3000), h: 200 + r.int(3000) }, quad = randomQuad(r, canvas), { w, h } = code.flatOf(canvas, quad);
+    const plane = code.planeOf(canvas, { box: { at: [0, 0], size: [w, h], tilt: 0, quad } }), at = (u, v) => crop.under(code, plane, [u * w, v * h]), why = `种子 ${seed}`;
+    [[0, 0], [1, 0], [1, 1], [0, 1]].forEach(([u, v], i) => near(at(u, v), quad[i], 1e-6 * Math.max(canvas.w, canvas.h), why));
+    for (const part of [1 / 3, 2 / 3]) {
+      const [a, b, c] = [at(part, 0), at(part, 0.5), at(part, 1)];
+      assert.ok(Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) < 1e-4 * canvas.w * canvas.h, why);
+      near(code.toPlane(plane, b), [part * w, h / 2], 1e-5 * Math.max(w, h), why);
+    }
+  }
+});
+
 test('同样的角度、朝向，框怎么变台面都是同一张', () => {
   for (const seed of seeds(60)) {
     const r = random(seed), { canvas, frame, table } = some(r);

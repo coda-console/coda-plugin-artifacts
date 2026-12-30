@@ -5,7 +5,7 @@
  */
 import type { Crop } from './crop.ts';
 import { gripAt } from './crop-math.ts';
-import { FIELDS, type Desk } from './desk.ts';
+import { FIELDS, type Desk, type Grab } from './desk.ts';
 import type { Bounds, Point } from './sight.ts';
 
 /** 手指、鼠标差在哪：走多远才算拖；离照片边多近停在边上；拉正的点抓得住多远。 */
@@ -32,7 +32,7 @@ export interface CropHands {
 export function createCropHands(crop: Crop, desk: Desk): CropHands {
   const { camera, touch } = desk;
   const feel = FEEL[touch ? 'touch' : 'mouse'];
-  let press: { id: number; at: Point; from: Bounds; view: { x: number; y: number }; on: 'pan' | 'line' | 'box' | { grip: readonly [number, number] } | { corner: number; from: Point }; moved: boolean; told: boolean } | null = null;
+  let press: { id: number; at: Point; from: Bounds; view: { x: number; y: number }; on: 'pan' | 'line' | 'box' | { grip: readonly [number, number] } | { corner: number; from: Point }; moved: boolean; told: boolean; /** 拖画面的没有：不改东西。 */ grab: Grab | null } | null = null;
   let tapped: { t: number; at: Point } | null = null;
 
   const frame = (): Bounds => camera.boxToScreen(crop.rect());
@@ -47,6 +47,14 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
     const far = corners().map(([x, y]) => Math.hypot(x - at[0], y - at[1]));
     const least = Math.min(...far);
     return least < feel.quad ? far.indexOf(least) : -1;
+  }
+
+  /** 被别的事收掉了：拖到这里的由那一头算完，这里只清自己的。 */
+  function ended(): void {
+    const was = press;
+    press = null;
+    if (was?.on === 'line') crop.draw(null);
+    crop.drop(true);
   }
 
   const hands: CropHands = {
@@ -66,7 +74,8 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
       const hold = tool ? null : grip(at);
       const picked = tool === 'quad' ? corner(at) : -1;
       const on = tool === 'line' ? 'line' : picked >= 0 ? { corner: picked, from: corners()[picked]! } : hold ? { grip: hold } : tool === null && within(at) ? 'box' : 'pan';
-      press = { id: event.pointerId, at, from: crop.rect(), view: { x, y }, on, moved: false, told: false };
+      const held = on === 'pan' ? null : desk.grab(ended);
+      press = { id: event.pointerId, at, from: crop.rect(), view: { x, y }, on, moved: false, told: false, grab: held };
     },
     move(event, at) {
       if (press?.id !== event.pointerId) return;
@@ -98,19 +107,16 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
     },
     up(event, done) {
       if (press?.id !== event.pointerId) return;
-      const { on, moved, at } = press;
+      const { on, moved, at, grab } = press;
       if (!done) return hands.cancel();
       press = null;
+      crop.drop(true);
+      grab?.keep(); // 完了再往下走：摆平、出去都会收手上的
       if (moved) {
         tapped = null;
-        if (on === 'line') {
-          crop.hold(null);
-          crop.along();
-        } else if (on === 'box' || (typeof on === 'object' && 'grip' in on)) crop.drop(true);
-        else crop.hold(null);
+        if (on === 'line') crop.along();
         return;
       }
-      crop.hold(null);
       const twice = tapped !== null && event.timeStamp - tapped.t < TWICE.ms && Math.hypot(at[0] - tapped.at[0], at[1] - tapped.at[1]) < TWICE.px;
       tapped = { t: event.timeStamp, at };
       if (!twice || touch || crop.state.get().tool || !within(at)) return;
@@ -120,15 +126,18 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
     cancel() {
       const was = press;
       press = null;
-      if (!was?.moved) return;
-      if (typeof was.on === 'object' && 'corner' in was.on) crop.corner(was.on.corner, camera.fromScreen(was.on.from));
-      crop.draw(null);
-      if (was.on === 'box') {
-        const { zoom } = camera.get();
-        const now = crop.rect();
-        camera.shift((now[0] - was.from[0]) * zoom, (now[1] - was.from[1]) * zoom);
+      if (!was) return;
+      if (was.moved) {
+        if (typeof was.on === 'object' && 'corner' in was.on) crop.corner(was.on.corner, camera.fromScreen(was.on.from));
+        crop.draw(null);
+        if (was.on === 'box') {
+          const { zoom } = camera.get();
+          const now = crop.rect();
+          camera.shift((now[0] - was.from[0]) * zoom, (now[1] - was.from[1]) * zoom);
+        }
+        crop.drop(false);
       }
-      crop.drop(false);
+      was.grab?.drop();
     },
     key(event) {
       const target = event.composedPath()[0] as Element | undefined;
@@ -141,6 +150,7 @@ export function createCropHands(crop: Crop, desk: Desk): CropHands {
       const bare = !event.metaKey && !event.ctrlKey && !event.altKey;
       if (event.key === 'Escape') {
         if (press) hands.cancel();
+        else if (desk.letGo()) return use(); // 尺子、数字框、圆角上拖着的
         else if (tool) crop.put();
         else crop.leave();
         return use();

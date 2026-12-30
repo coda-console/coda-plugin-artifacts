@@ -31,8 +31,11 @@ export const USES: readonly Use[] = [
 ];
 export const GUIDES = [['third', '三分'], ['gold', '黄金'], ['diag', '对角'], ['grid', '方格'], ['none', '不要']] as const;
 export type Guide = typeof GUIDES[number][0];
-/** 成品没照要的大小来，是哪一条收住的。 */
-const HELD: Record<string, string> = { times: '最多放大到 4 倍', pixels: '最多 5000 万像素，缩到这么大', side: '这种格式一边最多 16,383', room: '小图太多，缩到这么大才存得回去' };
+/** 成品没照要的大小来，是哪一条收住的。被一边最多收住的，成品长的那一边就是那个数。 */
+const HELD: Record<string, (out: { w: number; h: number }) => string> = {
+  times: () => '最多放大到 4 倍', pixels: () => '最多 5000 万像素，缩到这么大', side: ({ w, h }) => `这种格式一边最多 ${Math.max(w, h).toLocaleString('en-US')}`, room: () => '小图太多，缩到这么大才存得回去',
+};
+const heldBy = (out: { w: number; h: number; held: string | null }): string | null => (out.held && HELD[out.held]?.(out)) ?? null;
 
 /** 框在屏幕上至少这么宽，手才捏得住。 */
 const NARROW = { touch: 150, mouse: 120 };
@@ -75,13 +78,13 @@ export interface CropState {
   guide: Guide;
   /** 参考线亮一会儿。 */
   lit: boolean;
-  /** 正在找能照着摆平的线。 */
+  /** 正在找能照着摆平的线：有没有问着的那一份，只跟着它换。 */
   leveling: boolean;
   /** 右边的面板被人关了。 */
   shut: boolean;
 }
-const START: Omit<CropState, 'on' | 'guide' | 'shut'> = {
-  lock: null, up: false, num: 1, own: [null, null], use: null, tool: null, quad: null, line: null, holding: null, along: null, peek: false, sides: true, sizes: true, lit: false, leveling: false,
+const START: Omit<CropState, 'on' | 'guide' | 'shut' | 'leveling'> = {
+  lock: null, up: false, num: 1, own: [null, null], use: null, tool: null, quad: null, line: null, holding: null, along: null, peek: false, sides: true, sizes: true, lit: false,
 };
 export type Turn = 'left' | 'right' | 'mirror' | 'flip';
 
@@ -122,12 +125,14 @@ export interface Crop {
   enter(): void;
   /** 完成。手上的先算完。 */
   leave(): void;
-  /** 眼前的台面。 */
+  /** 眼前的台面：看原来的时是没裁的那一张。 */
   table(): Table;
-  /** 框、框连着四边，台面上的。 */
+  /** 框、框连着四边，在算用的台面上：不管是不是正看着原来的。不看原来的时两张是同一张。 */
   rect(): Bounds;
   whole(): Bounds;
   look(): CropLook;
+  /** 拉四个角时那四点围着的一圈，左上起顺时针；`box` 是拉正以后的整块，拉不正是 `null`。画的、能不能按、存的都是它；{@link CropState.quad} 是手上的编号。 */
+  ring(): { points: Point[]; box: Box | null } | null;
   /** 眼前要看全的那一块：台面，连伸出去的框。没在裁是 `null`。 */
   extent(): Bounds | null;
   near(): { box: Bounds; least: number } | null;
@@ -141,7 +146,7 @@ export interface Crop {
   pull(from: Bounds, hand: readonly [number, number], by: Point, how: { shift: boolean; middle: boolean; stick: number; least: number }): void;
   /** 从 `from` 起按着框里走了 `by`：照片跟着手，框不动。挪动了没有。 */
   slide(from: Bounds, by: Point): boolean;
-  /** 松手；`false` 是不要了。 */
+  /** 拖框、拖角的完了，算一步；`false` 是不要了，什么都退回去。被别的事收掉的也走这里：账只在这一处记。 */
   drop(keep: boolean): void;
   hold(next: Holding | null): void;
   corner(i: number, spot: Point): void;
@@ -200,7 +205,7 @@ interface Wanted { box: Box; other?: Wanted }
 export function createCrop({ desk, pieces, small }: CropHost): Crop {
   const { layers, camera, touch } = desk;
   const { doc, frame: code } = layers.code;
-  const state = watched<CropState>({ ...START, on: false, guide: 'third', shut: false });
+  const state = watched<CropState>({ ...START, on: false, guide: 'third', shut: false, leveling: false });
   const now = (): PictureFrame => (desk.kept().get('frame') as PictureFrame | undefined) ?? {};
   /** 不算手上正试着的。 */
   const still = (): PictureFrame => (layers.docs().get('frame') as PictureFrame | undefined) ?? {};
@@ -222,10 +227,9 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     return found.table;
   }
   const posed = (frame: PictureFrame | undefined): PictureFrame | null => (frame?.pose ? { pose: frame.pose } : null);
-  const table = (): Table => {
-    const { peek, tool } = state.get();
-    return tableFor(peek ? null : tool === 'quad' ? posed(now()) : now());
-  };
+  /** 算用的：框、数、手都照它。「看原来的」只管画面上摆哪一张（{@link eye}）。 */
+  const table = (): Table => tableFor(state.get().tool === 'quad' ? posed(now()) : now());
+  const eye = (): Table => (state.get().peek ? tableFor(null) : table());
   // 三种各是一个函数：桌面照它认「台面换了没有」。
   const working = (docs: ReadonlyMap<string, unknown>): PictureFrame | null => tableFor((docs.get('frame') as PictureFrame | undefined) ?? null).frame;
   const unsquared = (docs: ReadonlyMap<string, unknown>): PictureFrame | null => tableFor(posed(docs.get('frame') as PictureFrame | undefined)).frame;
@@ -262,12 +266,20 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   /** 同一样接着拨是同一步；换了一样，上一样先算掉。 */
   function begin(kind: string): Bounds {
     if (begun?.kind !== kind || desk.trial()?.id !== FRAME) {
-      desk.settle();
+      desk.land(); // 不是 `settle`：手上那一下的第一次移动就走到这里
       begun = { kind, rect: rect() };
     }
     return begun.rect;
   }
+  /** 要动手了，不看原来的了：台面跟着换回来。不走 `peek(false)`：那里会收手上的一下。 */
+  function unpeek(): void {
+    if (!state.get().peek) return;
+    state.set({ peek: false });
+    neatly = true;
+    show();
+  }
   const attempt = (set: Set, held: boolean): boolean => {
+    unpeek();
     if (state.get().along) state.set({ along: null });
     return desk.attempt(FRAME, set, held);
   };
@@ -350,10 +362,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   /** 框的正中，照片的坐标。 */
   function middle(): Point | null {
     const one = tableFor(now());
-    const [x, y] = at.middle(at.rectOf(one, now().box));
-    const [a, b, c, d, e, f, g, h, i] = one.plane.back as number[];
-    const k = g! * x + h! * y + i!;
-    return k > 0 ? [(a! * x + b! * y + c!) / k, (d! * x + e! * y + f!) / k] : null;
+    return at.under(code, one.plane, at.middle(at.rectOf(one, now().box)));
   }
   function follow(): boolean {
     const mine = on() || was !== null;
@@ -417,23 +426,73 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   }
   const straighten = (degrees: number): void => void turned(at.keptTilt(tenth(degrees), now().pose));
 
+  /** 问着的一次自动摆平：照哪张图、哪种裁法问的，怎么取消，答了什么。 */
+  interface Asked { src: string; box: PictureFrame['box']; pose: PictureFrame['pose']; abort: AbortController; answer: { found: PictureLevel | null; failed: string | null } | null }
+  let asked: Asked | null = null;
+  function ask(next: Asked | null): void {
+    asked = next;
+    state.set({ leveling: next !== null });
+  }
+  /** 问着的那一份怎么办，只在这里定。作废的当场取消；现在用得上的回给叫的人；还没答、手上正有一下、正看着原来的，留着，变了再来问。 */
+  function usable(): Asked | null {
+    if (!asked) return null;
+    const { box, pose } = now();
+    const steady = (desk.kept().get('canvas') as PictureCanvas | undefined)?.src === asked.src && same([box, pose], [asked.box, asked.pose]);
+    if (!on() || state.get().tool !== null || !steady) {
+      const { abort } = asked;
+      ask(null);
+      abort.abort();
+      return null;
+    }
+    return asked.answer && !state.get().peek && !desk.holding() ? asked : null;
+  }
+  function apply(): void {
+    const answer = usable()?.answer;
+    if (!answer) return;
+    ask(null); // 先拿出来：下面要改框，不然改完一问，自己把自己作废了
+    const { found, failed } = answer;
+    if (failed !== null) return desk.say(failed);
+    if (!found) {
+      if (touch) return desk.say('量不准，拉尺子转');
+      crop.line();
+      return desk.say('量不准，照着地平线画一条线');
+    }
+    const flat = found.tilt === (still().box?.tilt ?? 0);
+    if (!flat && !turned(found.tilt)) return;
+    leveled = keyOf(still().box);
+    const { along } = found;
+    const vertical = along === 'vertical';
+    state.set({ along: vertical ? null : along });
+    desk.say(flat ? '已经是平的了' : vertical ? '照着画面里的竖边摆平了' : '照着这条线摆平了');
+  }
+  /** 桌面、裁剪的状态变了。用得上了也等这一轮说完再用：别在人家告诉大家的半路上改框。 */
+  const heed = (): void => {
+    if (usable()) queueMicrotask(apply);
+  };
+  const stops = [desk.onChange(heed), state.subscribe(heed)];
+
   /* ---- 四边、大小 ---- */
 
   /** 看着四边各是这么多：框伸到照片外面的那一截收回来，都算成加的边。 */
   function edges(list: readonly number[]): Set {
     const more = spilt();
-    const set: Set = { pad: at.padKept(code, list as unknown as Sides, now().pose) };
-    if (!more.some((v) => v > 0)) return set;
+    const pad = (some: readonly number[]): Set => ({ pad: at.padKept(code, some as unknown as Sides, now().pose) });
+    if (!more.some((v) => v > 0)) return pad(list);
     const [f, p, one] = [rect(), photo(), table()];
     const inner: Bounds = [Math.max(f[0], p[0]), Math.max(f[1], p[1]), Math.min(f[2], p[2]), Math.min(f[3], p[3])];
-    if (Math.min(at.wide(inner), at.tall(inner)) < at.LEAST) return { pad: at.padKept(code, list.map((v, i) => v - more[i]!) as unknown as Sides, now().pose) };
-    return { ...set, box: at.kept(code, one, inner) ?? null };
+    const box = Math.min(at.wide(inner), at.tall(inner)) < at.LEAST ? undefined : at.kept(code, one, inner);
+    // 收不回来的框不动，伸出去的那一截不算进要写的四边。
+    return box === undefined ? pad(list.map((v, i) => v - more[i]!)) : { ...pad(list), box };
   }
-  /** 成品要多宽或多高，眼前的。 */
-  function sizeOf(i: 0 | 1, value: number): Set {
-    const { from } = look().out;
-    const long = Math.min(1_000_000, Math.max(1, Math.round(value)));
-    return { size: long === from[i] ? null : { [(i === 0) === !at.odd(now().pose) ? 'w' : 'h']: long } };
+  /** 人填的成品多宽、多高，眼前的，连着一起改的几项：几何收住了的，存收住以后的数，说一声是哪一条。不然以后改了别的，成品还去追那个超限的数。 */
+  function sized(i: 0 | 1, value: number, more: Set = {}): Set {
+    const side = (i === 0) === !at.odd(now().pose) ? 'w' : 'h';
+    const asking = (long: number): Set => ({ ...more, size: { [side]: long } });
+    const want = Math.min(1_000_000, Math.max(1, Math.round(value)));
+    const { out } = code.frameOf(new Map(desk.kept()).set('frame', doc.framed(now(), asking(want)) ?? {}));
+    if (!out.held) return asking(want);
+    desk.say(heldBy(out)!);
+    return asking(i === 0 ? out.w : out.h);
   }
   const forget = (): void => {
     wants.clear();
@@ -447,7 +506,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     return looked.out;
   }
   function read(): CropLook {
-    const [frame, { lock, up, own, use, quad }] = [now(), state.get()];
+    const [frame, { lock, up, own, use }] = [now(), state.get()];
     const one = tableFor(frame);
     const [f, p, seen] = [rect(one), photo(one), sidesNow(one)];
     const [w, h] = [at.wide(f), at.tall(f)];
@@ -469,33 +528,38 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       swappable: Math.abs((ratio ?? w / h) - 1) > 0.004,
       rect: [f[0] - p[0], f[1] - p[1], w, h].map((v) => Math.round(v) + 0) as CropLook['rect'],
       full: !box || (box.tilt === 0 && box.at.every((v) => v === 0) && box.size[0] === W && box.size[1] === H),
-      tilt: at.shownTilt(box?.tilt ?? 0, frame.pose), squared: box?.quad !== undefined, ready: quad !== null && squaring(quad) !== null,
+      tilt: at.shownTilt(box?.tilt ?? 0, frame.pose), squared: box?.quad !== undefined, ready: !!ring()?.box,
       pad: seen, square: from[0] === from[1], fill: frame.fill ?? (jpg() ? '#ffffff' : 'none'), round: frame.round ?? 0,
       edged: seen.some((v) => v > 0) || code.bareOf(canvas(), box ?? one.all) > 0,
-      out: { w: out.w, h: out.h, from, held: out.held && (HELD[out.held] ?? null), soft: out.w > from[0] || out.h > from[1] },
+      out: { w: out.w, h: out.h, from, held: heldBy(out), soft: out.w > from[0] || out.h > from[1] },
       sized: frame.size !== undefined, plain: Object.keys(frame).length === 0,
     };
   }
 
   /* ---- 四角拉正 ---- */
 
-  /** 四个点理成左上起顺时针，和拉正以后的整块；拉不正是 `null`。 */
-  function squaring(points: readonly Point[]): Box | null {
+  let ringed: { of: Point[]; out: { points: Point[]; box: Box | null } } | null = null;
+  function ring(): { points: Point[]; box: Box | null } | null {
+    const { quad: of } = state.get();
+    if (of && ringed?.of !== of) ringed = { of, out: squaring(of) };
+    return of && ringed!.out;
+  }
+  /** 顺序只在这里理。 */
+  function squaring(points: readonly Point[]): { points: Point[]; box: Box | null } {
     const middle = [0, 1].map((i) => points.reduce((sum, p) => sum + p[i]!, 0) / 4);
     const turn = (p: Point): number => Math.atan2(p[1] - middle[1]!, p[0] - middle[0]!);
-    const round = points.map((p) => p.map(Math.round) as Point).sort((a, b) => turn(a) - turn(b));
+    const round = [...points].sort((a, b) => turn(a) - turn(b));
     const first = round.reduce((a, b) => (b[0] + b[1] < a[0] + a[1] ? b : a));
     const quad = [...round.slice(round.indexOf(first)), ...round.slice(0, round.indexOf(first))];
-    const boxed = (size: Point): Box => ({ at: [0, 0], size, tilt: 0, quad });
     const { w, h } = code.flatOf(canvas(), quad);
-    const box = boxed([w, h]);
-    return doc.problemOf('frame', { box }) ? null : box;
+    const box: Box = { at: [0, 0], size: [w, h], tilt: 0, quad };
+    return { points: quad, box: doc.problemOf('frame', { box }) ? null : box };
   }
 
   let guideTimer: ReturnType<typeof setTimeout> | undefined;
   const crop: Crop = {
     state: { get: state.get, subscribe: state.subscribe },
-    on, table, look, follow, live,
+    on, table: eye, look, ring, follow, live,
     rect: () => rect(),
     whole: () => whole(),
     enter() {
@@ -519,7 +583,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     },
     extent() {
       if (!on()) return null;
-      const { w, h } = table().plane;
+      const { w, h } = eye().plane;
       const all: Bounds = [0, 0, w, h];
       return state.get().peek || state.get().tool === 'quad' ? all : at.both(all, whole());
     },
@@ -550,10 +614,12 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     drop(keep) {
       state.set({ holding: null });
       if (!desk.trial()) return;
-      const { size } = still().box ?? table().all;
-      const resized = !same(now().box?.size ?? table().all.size, size);
-      wants.clear();
-      if (resized && state.get().lock !== 'own') state.set({ own: [null, null] });
+      if (keep) {
+        const { size } = still().box ?? table().all;
+        const resized = !same(now().box?.size ?? table().all.size, size);
+        wants.clear();
+        if (resized && state.get().lock !== 'own') state.set({ own: [null, null] });
+      }
       desk.land(keep);
     },
     hold: (holding) => state.set({ holding }),
@@ -562,7 +628,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       const p = quad && (code.toPaper(table().plane, spot) as Point | null);
       if (!p) return;
       const { w, h } = canvas();
-      const inside: Point = [Math.min(w, Math.max(0, p[0])), Math.min(h, Math.max(0, p[1]))];
+      const inside: Point = [Math.round(Math.min(w, Math.max(0, p[0]))), Math.round(Math.min(h, Math.max(0, p[1])))]; // 文档里记的就是整数：眼前的点和存的是同一处
       state.set({ quad: quad.map((one, k) => (k === i ? inside : one)) });
     },
     draw: (line) => state.set({ line }),
@@ -674,38 +740,24 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     zero: () => straighten(0),
     async level() {
       desk.settle();
-      if (state.get().leveling) return;
+      if (asked) return;
       const { src } = canvas();
       const { box, pose } = still();
-      state.set({ leveling: true, along: null });
-      let found = null as PictureLevel | null;
-      let failed: string | null = null;
+      const mine: Asked = { src, box, pose, abort: new AbortController(), answer: null };
+      state.set({ along: null });
+      ask(mine);
       try {
-        const answer = await layers.made({ do: 'level', src, ...(box ? { box } : {}), ...(pose ? { pose } : {}) });
-        found = 'level' in answer ? answer.level : null;
+        const answer = await layers.made({ do: 'level', src, ...(box ? { box } : {}), ...(pose ? { pose } : {}) }, { signal: mine.abort.signal });
+        mine.answer = { found: 'level' in answer ? answer.level : null, failed: null };
       } catch (error) {
-        failed = (error as Error).message;
+        mine.answer = { found: null, failed: (error as Error).message };
       }
-      state.set({ leveling: false });
-      // 等的时候换了图、动过框、出去了：说的不是眼前这一份，不用。
-      if (!on() || !desk.paper() || canvas().src !== src || desk.trial() || !same([still().box, still().pose], [box, pose])) return;
-      if (failed !== null) return desk.say(failed);
-      if (!found) {
-        if (touch) return desk.say('量不准，拉尺子转');
-        if (state.get().tool === null) crop.line();
-        return desk.say('量不准，照着地平线画一条线');
-      }
-      const flat = found.tilt === (box?.tilt ?? 0);
-      if (!flat && !turned(found.tilt)) return;
-      leveled = keyOf(still().box);
-      const { along } = found;
-      const vertical = along === 'vertical';
-      state.set({ along: vertical ? null : along });
-      desk.say(flat ? '已经是平的了' : vertical ? '照着画面里的竖边摆平了' : '照着这条线摆平了');
+      if (asked === mine) apply(); // 作废了的，答什么都不算
     },
     line() {
       desk.settle();
       if (state.get().tool === 'line') return crop.put();
+      unpeek();
       state.set({ tool: 'line', line: null, along: null });
       desk.say('照着该平或该直的地方画一条线');
     },
@@ -719,6 +771,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     },
     quad() {
       desk.settle();
+      unpeek();
       const { w, h } = canvas();
       const quad = (still().box?.quad?.map((p) => [...p]) ?? [[0.14, 0.12], [0.86, 0.12], [0.86, 0.88], [0.14, 0.88]].map(([x, y]) => [Math.round(w * x!), Math.round(h * y!)])) as Point[];
       state.set({ tool: 'quad', quad, line: null, along: null });
@@ -726,19 +779,18 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       show();
     },
     square() {
-      const { quad } = state.get();
-      const box = quad && squaring(quad);
+      const box = ring()?.box;
       if (!box) return;
       forget();
       // 先把拉正的试上再换台面，中间不闪回没拉正的框。
       state.set({ tool: null, quad: null, lock: null, own: [null, null] });
-      if (!once({ box, size: null })) return show();
+      once({ box });
       show();
     },
     unsquare() {
       forget();
       state.set({ lock: null, own: [null, null] });
-      once({ box: null, size: null });
+      once({ box: null });
     },
     put() {
       if (state.get().tool === null) return;
@@ -778,7 +830,10 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     size(i, value, held) {
       const from = begin(`size ${i}`);
       if (state.get().use) state.set({ use: null });
-      if (state.get().sizes) return void attempt(sizeOf(i, value), held);
+      if (state.get().sizes) {
+        const { size } = sized(i, value) as { size: Record<string, number> };
+        return void attempt({ size: Object.values(size)[0] === look().out.from[i] ? null : size }, held);
+      }
       // 宽和高各改各的：换的是框的比例，照片不压扁。
       const { out } = look();
       const to: Point = i === 0 ? [Math.max(at.LEAST, Math.round(value)), out.h] : [out.w, Math.max(at.LEAST, Math.round(value))];
@@ -793,8 +848,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       if (box === undefined) return;
       forget();
       state.set({ lock: null, own: [null, null] });
-      const odd = at.odd(now().pose);
-      attempt({ box, size: { [odd ? 'h' : 'w']: to[0] } }, held);
+      attempt(sized(0, to[0], { box }), held);
     },
     real() {
       if (state.get().use) state.set({ use: null });
@@ -802,6 +856,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     },
     blank() {
       desk.settle();
+      unpeek(); // 找的是裁着的那一张
       const seen = small(SCAN);
       if (!seen) return desk.say('照片还没到齐，等一下再点');
       const { k, block } = seen;
@@ -818,7 +873,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       const [left, top, right, bottom] = cut ?? [0, 0, 0, 0];
       if (!cut?.some((v) => v > 0) && !still().pad) return desk.say('四周没有空白');
       const box = at.kept(code, table(), [l + left * k, t + top * k, r - right * k, b - bottom * k]);
-      if (box === undefined) return desk.say('四周没有空白');
+      if (box === undefined) return desk.say('这样裁不了');
       forget();
       state.set({ lock: null, own: [null, null] });
       once({ box, pad: null });
@@ -843,6 +898,9 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     set: (next) => state.set(next),
     stop() {
       clearTimeout(guideTimer);
+      for (const stop of stops) stop();
+      asked?.abort.abort();
+      ask(null);
       if (on()) pieces.cropping(false);
     },
   };

@@ -1,8 +1,10 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 「一件事的面板」：进了裁剪这种要专心做一会儿的事，右边那一栏整个换成它。这里是通用的几样小件，不认裁剪。间距照「图层」「这一层」。 */
 import { CommentsLayer } from '@openartifactsai/editor-kit/react';
-import { useEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ButtonHTMLAttributes, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
+import type { Desk } from './desk.ts';
+import { createDrag } from './drag.ts';
 import type { Watched } from './watch.ts';
 
 const CSS = `
@@ -32,7 +34,8 @@ const CSS = `
 .tk-pin svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tk-num { position: relative; display: flex; align-items: center; height: 28px; border-radius: 7px; background: var(--cds-fill-control); font-weight: 400; font-size: 12px; }
 .tk-num:focus-within { box-shadow: 0 0 0 1.5px var(--cds-fill-accent); }
-.tk-num > span { flex: none; display: flex; align-items: center; align-self: stretch; padding: 0 0 0 6px; color: var(--cds-text-muted); cursor: ew-resize; touch-action: none; -webkit-user-select: none; user-select: none; }
+.tk-num > span { flex: none; display: flex; align-items: center; align-self: stretch; padding: 0 0 0 6px; color: var(--cds-text-muted); -webkit-user-select: none; user-select: none; }
+.tk-num > [data-drag] { cursor: ew-resize; touch-action: none; }
 .tk-num > input { flex: 1; width: 0; min-width: 0; height: 100%; padding: 0 6px 0 1px; border: 0; background: none; color: inherit; font: inherit; font-variant-numeric: tabular-nums; text-align: right; -webkit-user-select: text; user-select: text; }
 .cds-tune-block .tk-num > input { outline: 0; }
 .tk-num > i { flex: none; padding-right: 6px; font-style: normal; color: var(--cds-text-muted); }
@@ -85,6 +88,8 @@ export interface NumProps {
   live(value: number, held: boolean): void;
   /** 算一步。 */
   done(): void;
+  /** 按住名字左右拖的那一下（{@link Desk.grab}）。不给就不能拖：改一下就是一步的，拖一趟会记成好多步。 */
+  grab?: Desk['grab'];
 }
 const thousandth = (v: number): number => Math.round(v * 1000) / 1000;
 const read = (text: string): number | null => {
@@ -94,13 +99,22 @@ const read = (text: string): number | null => {
 };
 const say = (value: number | null, digits: number): string => (value === null ? '' : value.toFixed(digits)).replace('-', '−');
 
-/** 一个数：能打字；上下键加减，按住 Shift 十倍；按住名字左右拖。打着的回车、点别处才算，Esc 不要了。 */
-export function Num({ id, label, name = label, value, digits = 0, unit, step = 1, title, live, done }: NumProps): ReactNode {
+/** 一个数：能打字；上下键加减，按住 Shift 十倍；给了 `grab` 的按住名字左右拖。打着的回车、点别处才算，Esc 不要了。 */
+export function Num({ id, label, name = label, value, digits = 0, unit, step = 1, title, live, done, grab }: NumProps): ReactNode {
   const [text, setText] = useState<string | null>(null);
   // 同一下里先失焦又松手：认刚写进来的，不等重画。
   const typed = useRef<string | null>(null);
-  const drag = useRef<{ id: number; x: number; from: number; moved: boolean } | null>(null);
   const slid = useRef(false);
+  const latest = useRef({ value, step, live });
+  latest.current = { value, step, live };
+  const [drag] = useState(() => grab && createDrag({
+    grab, from: () => latest.current.value ?? 1,
+    to(from, dx, { shiftKey }) {
+      slid.current = true;
+      latest.current.live(thousandth(from + dx * latest.current.step * (shiftKey ? 10 : 1)), true);
+    },
+  }));
+  useLayoutEffect(() => drag?.stop, [drag]);
   /** 这一下是点进来的。 */
   const entering = useRef(false);
   const box = useRef<HTMLInputElement>(null);
@@ -117,12 +131,6 @@ export function Num({ id, label, name = label, value, digits = 0, unit, step = 1
     live(n, true);
     done();
   };
-  const release = (event: { pointerId: number }): void => {
-    if (drag.current?.id !== event.pointerId) return;
-    const { moved } = drag.current;
-    drag.current = null;
-    if (moved) done();
-  };
   useEffect(() => {
     const { current } = box;
     if (text === null && current && (current.getRootNode() as Document | ShadowRoot).activeElement === current) current.select();
@@ -130,29 +138,19 @@ export function Num({ id, label, name = label, value, digits = 0, unit, step = 1
   return (
     <label className="tk-num" title={title}>
       <span
-        onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          event.preventDefault();
-          try {
-            event.currentTarget.setPointerCapture(event.pointerId);
-          } catch {
-            // 测试台造的事件没有可抓的指针。
-          }
-          slid.current = false;
-          drag.current = { id: event.pointerId, x: event.clientX, from: value ?? 1, moved: false };
-        }}
-        onPointerMove={(event) => {
-          const now = drag.current;
-          if (now?.id !== event.pointerId) return;
-          const dx = event.clientX - now.x;
-          if (!now.moved && Math.abs(dx) < 3) return;
-          now.moved = slid.current = true;
-          live(thousandth(now.from + dx * step * (event.shiftKey ? 10 : 1)), true);
-        }}
-        onPointerUp={release} onPointerCancel={release}
-        onClick={(event) => {
-          if (slid.current) event.preventDefault(); // 拖完松手，别把光标放进框里
-        }}
+        {...(drag && {
+          'data-drag': '',
+          onPointerDown(event: ReactPointerEvent) {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            slid.current = false;
+            drag.down(event);
+          },
+          onPointerMove: drag.move, onPointerUp: drag.up, onPointerCancel: drag.cancel,
+          onClick(event: ReactMouseEvent) {
+            if (slid.current) event.preventDefault(); // 拖完松手，别把光标放进框里
+          },
+        })}
       >{label}</span>
       <input
         ref={box} data-id={id} aria-label={name} inputMode="decimal" autoComplete="off" spellCheck={false} value={text ?? say(value, digits)}
@@ -183,7 +181,7 @@ export function Num({ id, label, name = label, value, digits = 0, unit, step = 1
             done();
           } else if (event.key === 'Escape') {
             write(null);
-            done();
+            if (!drag?.drop()) done();
             event.currentTarget.blur();
           } else {
             if (!event.metaKey && !event.ctrlKey) event.stopPropagation();
@@ -213,6 +211,7 @@ export interface TaskHost {
   back(): void;
 }
 
+const TYPED = 'input:not([type=radio]):not([type=checkbox])';
 /** 整块面板。点里面的按钮不抢画面的焦点，方向键、撤销照样管用；有字正打着的先收下。 */
 export const mountTask = (task: TaskHost) => (host: HTMLElement): (() => void) => {
   const root = createRoot(host);
@@ -224,20 +223,22 @@ function Panel({ title, css, frames, view, shut, typed, back }: TaskHost): React
   return (
     <section
       className="cds-tune-block" data-task="" aria-label={title}
-      onMouseDown={(event) => {
+      // 正打着的先收下，要在按下的这一刻、里面那一件拿住手上的一下之前：等失焦再收，会把刚拿的收掉。
+      onPointerDownCapture={(event) => {
         const target = event.target as HTMLElement;
-        if (target.closest('input:not([type=radio]):not([type=checkbox])')) return;
+        if (target.closest(TYPED)) return;
         const on = (target.getRootNode() as Document | ShadowRoot).activeElement as HTMLElement | null;
         const number = target.closest('.tk-num');
         if (number) {
           if (on && !number.contains(on)) on.blur();
-          return;
-        }
-        if (on?.matches('input')) {
+        } else if (on?.matches('input')) {
           on.blur();
           back();
         }
-        if (!target.closest('[role=slider]')) event.preventDefault();
+      }}
+      onMouseDown={(event) => {
+        const target = event.target as HTMLElement;
+        if (!target.closest(`${TYPED}, .tk-num, [role=slider]`)) event.preventDefault();
       }}
       onKeyDown={(event) => {
         if (!event.defaultPrevented) typed(event.nativeEvent);
