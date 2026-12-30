@@ -9,7 +9,7 @@ import { allHit, counter, randomFrame } from './support/frame-rounds.mjs';
 import { open, PIC, TEXT } from './support/picture-desk.mjs';
 import { random } from './support/random.mjs';
 
-const seeds = Array.from({ length: Number(process.env.CROP_SEEDS ?? 300) }, (_, i) => 1_005_001 + i);
+const seeds = Array.from({ length: Number(process.env.CROP_SEEDS ?? 300) }, (_, i) => Number(process.env.CROP_FROM ?? 1_005_001) + i);
 const CANVAS = { w: 400, h: 300 };
 const box = (at, size, tilt = 0) => ({ at, size, tilt });
 const whole = (docs) => tableOf(geometry, docs.get('canvas'), docs.get('frame')).frame;

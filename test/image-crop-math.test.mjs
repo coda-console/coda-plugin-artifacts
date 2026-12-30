@@ -6,7 +6,7 @@ import * as crop from '../vendor/open-artifacts/packages/image-editor/src/crop-m
 import { allHit, counter, POSES, randomFrame, randomQuad } from './support/frame-rounds.mjs';
 import { random } from './support/random.mjs';
 
-const FROM = 1_005_001, SEEDS = Number(process.env.CROP_SEEDS ?? 400);
+const FROM = Number(process.env.CROP_FROM ?? 1_005_001), SEEDS = Number(process.env.CROP_SEEDS ?? 400);
 const seeds = (count = SEEDS) => Array.from({ length: count }, (_, i) => FROM + i);
 const { wide, tall, middle } = crop;
 const near = (a, b, slack, why) => assert.ok(a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= slack), `${why}：${a} 该是 ${b}`);
