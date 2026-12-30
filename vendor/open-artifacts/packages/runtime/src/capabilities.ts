@@ -1912,6 +1912,8 @@ export interface LayersCode {
     /** Whether this version can draw a document whole, and what is wrong with one. */
     known(path: string, data: unknown): boolean;
     problemOf(path: string, data: unknown): string | undefined;
+    /** The crop with some of its items changed, `null` taking one away; `null` when none is left. What the plugin takes is worked out by the same one; whether it is taken, {@link problemOf} says. */
+    framed(now: PictureFrame | undefined, set: Readonly<Record<string, unknown>>): PictureFrame | null;
     /** Six numbers `a b c d e f`: `[x, y]` goes to `[a*x + c*y + e, b*x + d*y + f]`. From the layer's own coordinates to the picture's. */
     matrixOf(layer: PictureLayer): number[];
     apply(map: readonly number[], point: readonly [number, number]): [number, number];
