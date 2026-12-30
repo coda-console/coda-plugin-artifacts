@@ -44,6 +44,13 @@ test('按文件存：files/<编号>/comments.json，rev 每改一次加一；两
   await assert.rejects(comments.list('000000000000000000000000'), { code: 'not_found' });
 });
 
+test('批注一条只说一处：带 places 的 create 不收，一条也不存', async (t) => {
+  const { comments, id } = await start(t);
+  const places = [{ anchor: '#wb-e4 > wx50005000:nth-of-type(1)' }];
+  await assert.rejects(comments.create(id, { ...onElement('e3', '这两样'), places }), { code: 'invalid' });
+  assert.deepEqual((await comments.list(id)).threads, []);
+});
+
 test('原子写入：并发改动排成一队，同时读的一方只读到完整的 JSON，写完不留临时文件', async (t) => {
   const { comments, id, state } = await start(t);
   const path = join(state, 'files', id, 'comments.json');

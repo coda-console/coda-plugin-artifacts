@@ -1121,7 +1121,7 @@ Coda 文件菜单里的「在 Artifacts 中打开」走的也是这一条。清�
 | 路由 | 请求 | 回答 |
 | --- | --- | --- |
 | `GET /files/<编号>/comments` | — | `{ rev, threads, followed? }`；`followed`：指着几个字的，位置照的是文件第几版，一条这样的都没有时不给 |
-| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants?, look?, asks?, operation? }`；`operation` 见下「写一句的编号」 | `{ thread }` |
+| `POST /files/<编号>/comments/create` | `{ anchor, label, detail?, location?, text, to?, wants?, look?, asks?, operation? }`；带 `places` 的不收（`invalid`）；`operation` 见下「写一句的编号」 | `{ thread }` |
 | `POST /files/<编号>/comments/reply` | `{ thread, text, to?, look?, asks?, operation? }`；同上 | `{ thread }` |
 | `POST /files/<编号>/comments/edit` | `{ thread, message, text, to?, asks? }`（没带 `asks` 就是没有了，不留旧的），只能改人写的、还没到过助手手里的。到过：写下以后送达过一封信（撤回的一轮也算；送到了、账没写成的也算，这一种只记在内存里，重启后不记得），或助手在它后面说过话；没有轮次账的旧线程（0.1.2 写的）状态是已交出时，原有的话都算到过，之后添的不算（账的 `reached`，见第 10 节「账的字段」）；正在投递的信里带着的也先不让改。这两种报 `conflict`（字没变则照常回答，没收到回答又交一次的不算错） | `{ thread }` |
 | `POST /files/<编号>/comments/react` | `{ thread, message, emoji, on }` | `{ thread }` |

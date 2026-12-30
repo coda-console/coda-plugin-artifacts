@@ -1,16 +1,18 @@
-// 已修改（Coda Artifacts）：也当画笔里的橡皮用，手指擦得宽一点。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
+// 已修改（Coda Artifacts）：也当画笔里的橡皮用，手指擦得宽一点。多选里不擦。将白板编辑器文案改为中文。见 vendor/open-artifacts/CHANGES.md。
 /**
  * A stylus's eraser end (or its eraser button), or the pen tool's eraser, sweeps away pen strokes:
  * every unlocked stroke it passes within {@link ERASER_REACH_PX} of
  * disappears from view while the eraser is down, and all of them go in
- * one Delete step when it lifts. It does nothing on a read-only board, in
- * comment mode or while an image is being cropped.
+ * one Delete step when it lifts. It does nothing on a read-only board, while
+ * several things are being picked, in comment mode or while an image is
+ * being cropped.
  */
 
 import { hitTestElement, isElementLocked, removeElements, type BoardElement, type ElementId, type StrokeElement } from '@openartifactsai/whiteboard-core';
 import type { Point } from '../lib/camera.ts';
 import { announce, deletedMessage } from '../services/announce.ts';
-import { boardElements, canEditBoard, editContent } from '../services/actions.ts';
+import { boardElements, editContent } from '../services/actions.ts';
+import { canChangeBoard } from '../services/may-change.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { useSelection } from '../state/selection.ts';
@@ -48,7 +50,7 @@ export function strokesSwept(strokes: readonly StrokeElement[], from: Point, to:
 
 /** The eraser's press, or `null` when the board can't be erased now. */
 export function eraserPress(sample: PointerSample): Gesture | null {
-  if (!canEditBoard() || useTool.getState().commentMode || useSelection.getState().cropping !== null) return null;
+  if (!canChangeBoard() || useTool.getState().commentMode || useSelection.getState().cropping !== null) return null;
   const strokes = boardElements().filter((element): element is StrokeElement => element.type === 'stroke' && !isElementLocked(element));
   const erasing = new Set<ElementId>();
   let last = sample.board;
