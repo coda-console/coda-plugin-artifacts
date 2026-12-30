@@ -8,7 +8,7 @@ import { another, reddens } from './support/image-world.mjs';
 import { CANVAS, dashes, photo, posts, shore, wall } from './support/leaning.mjs';
 import { random } from './support/random.mjs';
 
-const { gray, level, levelOf } = real, QUAD = [[90, 40], [800, 90], [860, 620], [40, 560]];
+const { cells, gray, level, levelOf } = real, QUAD = [[90, 40], [800, 90], [860, 620], [40, 560]];
 const POSES = [0, 1, 2, 3].flatMap((turn) => [{ turn }, { turn, mirror: true }]);
 /** 照着的那条线在眼前歪几度，两头照给的先后。 */
 const seenAt = (frame, [p, q], canvas = CANVAS) => { const plane = planeOf(canvas, frame), [a, b] = [toPlane(plane, p), toPlane(plane, q)]; return (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI; };
@@ -95,4 +95,59 @@ test('放不进 ±45 的、框里没有照片的、小得看不出的：量不�
   assert.equal(levelOf(shot, CANVAS, { box: { at: [5000, 5000], size } }), null);
   for (const small of [[16, 16], [900, 1], [1, 660]]) assert.equal(levelOf(shot, CANVAS, { box: { at: [0, 0], size: small } }), null);
   assert.equal(levelOf(photo(wall, { canvas: { w: 2, h: 2 } }), { w: 2, h: 2 }), null);
+});
+
+/** 照最直接的写法把整张摊开算：每个像素加进它的格子。 */
+function spread({ w, h, data }, most) {
+  const k = Math.max(1, Math.max(w, h) / most), W = Math.max(1, Math.round(w / k)), H = Math.max(1, Math.round(h / k)), sum = new Float64Array(W * H), n = new Uint32Array(W * H), fx = w / W, fy = h / H;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4, o = Math.min(H - 1, (y / fy) | 0) * W + Math.min(W - 1, (x / fx) | 0);
+    sum[o] += 0.3 * data[i] + 0.59 * data[i + 1] + 0.11 * data[i + 2];
+    n[o] += 1;
+  }
+  return { w: W, h: H, g: Uint8Array.from(sum, (one, i) => Math.round(one / n[i])) };
+}
+
+test('灰度的格子现算现给：逐格和整张摊开算的一个数不差', () => {
+  const r = random(1_008_100);
+  for (let i = 0; i < 600; i++) {
+    const w = 1 + r.int(70), h = 1 + r.int(50), data = Uint8ClampedArray.from({ length: w * h * 4 }, () => r.int(256));
+    // 缩多少：随便一个数、只缩一点点、不缩。
+    const most = r.pick([1 + r.int(90), Math.max(w, h) * (0.6 + r.next() * 0.4), 1000]), want = spread({ w, h, data }, most), got = cells({ w, h, data }, most), why = `${w}×${h} 缩到 ${most}`;
+    assert.deepEqual([got.w, got.h], [want.w, want.h], why);
+    assert.ok(Buffer.from(Array.from({ length: want.g.length }, (_, k) => got.at(k % want.w, Math.floor(k / want.w)))).equals(Buffer.from(want.g)), why);
+    assert.ok(Buffer.from(gray({ w, h, data }, most).g).equals(Buffer.from(want.g)), why);
+  }
+});
+
+/** 做 `run` 的时候开过的最长的数组有多长。 */
+function longest(run) {
+  const names = ['Float64Array', 'Float32Array', 'Uint32Array', 'Int32Array', 'Uint8Array', 'Uint8ClampedArray'], were = names.map((name) => globalThis[name]);
+  let most = 0;
+  names.forEach((name, i) => { globalThis[name] = class extends were[i] { constructor(...args) { super(...args); most = Math.max(most, this.length); } }; });
+  try {
+    run();
+  } finally {
+    names.forEach((name, i) => { globalThis[name] = were[i]; });
+  }
+  return most;
+}
+
+test('不管框多大、拉得多斜，都不照整张照片开数组', () => {
+  const canvas = { w: 3000, h: 2000 }, shot = { ...canvas, data: new Uint8ClampedArray(canvas.w * canvas.h * 4).fill(128) };
+  // 本子是最长的那一份，定长；整张照片有它的六倍。
+  const most = 1 << 20, squeezed = [[2881, 192], [2911, 189], [2987, 1868], [14, 1483]];
+  const flat = KIT.flatOf(canvas, squeezed), far = { quad: squeezed, size: [800, 1000], at: [(flat.w - 800) >> 2, flat.h - 1000], tilt: 45 };
+  for (const frame of [{}, { pose: { turn: 1 } }, { box: { at: [100, 100], size: [900, 700], tilt: 5 } }, { box: far }]) {
+    assert.ok(longest(() => levelOf(shot, canvas, frame)) <= most, JSON.stringify(frame));
+  }
+});
+
+test('本子小得一直在撞，量出来的还是一样', async () => {
+  const { levelOf: crowded } = await another('level.mjs', [['1 << 20', '1 << 3']]), shot = photo(wall, { lean: 3 });
+  for (const frame of [{ box: { at: [40, 30], size: [780, 560], tilt: 4 } }, { box: { at: [300, 200], size: [420, 320], tilt: 0 }, pose: { turn: 2 } }]) {
+    const want = levelOf(shot, CANVAS, frame);
+    assert.ok(want);
+    assert.deepEqual(crowded(shot, CANVAS, frame), want);
+  }
 });
