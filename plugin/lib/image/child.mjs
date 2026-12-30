@@ -204,7 +204,7 @@ const work = {
   },
 
   /** 原图缩到 n 分之一，切成 1024 见方的几块。里面是文件自己的数，不带色彩配置。给了 `box`、`pose` 的，切的是裁过的平面里四边以内那一块，格子从它的左上角数起。 */
-  async tiles({ src, key, n, tiles, box, pose }) {
+  async tiles({ id, src, key, n, tiles, box, pose }) {
     const it = await load(fetch(src, key)), plane = box || pose ? planeOf(it, { box, pose }) : it, [W, H] = [plane.w, plane.h].map((side) => Math.ceil(side / n));
     const small = n > 1 ? resize(it, Math.ceil(it.w / n), Math.ceil(it.h / n)) : it, made = [];
     for (const { tile: [column, row], to } of tiles) {
@@ -213,6 +213,7 @@ const work = {
       await pause();
       put(to, make(plane === it ? crop(small, [x, y, w, h]) : photoOn(it, { box, pose }, small, [W, H], [x, y, w, h]), { level: 1 }));
       made.push({ w, h });
+      tell(id, made.length / tiles.length); // 时限从最近一次说话算起，所以是按一块算的
     }
     return { tiles: made };
   },

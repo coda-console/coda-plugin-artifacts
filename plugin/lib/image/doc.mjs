@@ -39,7 +39,7 @@ const kinds = (key, table) => (value) => {
 const ID = /^[a-z0-9-]{1,40}$/;
 const id = matching(ID, '应为 1～40 个小写字母、数字或横线');
 const key = matching(/^[0-9a-f]{64}$/, '应为 64 位的内容编号');
-const color = matching(/^#[0-9a-f]{6}$/, '应为 #rrggbb，小写');
+export const color = matching(/^#[0-9a-f]{6}$/, '应为 #rrggbb，小写');
 const spot = pair(whole(-FAR, FAR));
 const any = () => undefined;
 const percent = between0(-100, 100);

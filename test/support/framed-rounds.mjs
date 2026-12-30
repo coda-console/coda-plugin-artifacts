@@ -1,5 +1,6 @@
 // 裁过的图怎么画的随机核对（scene 的 framed、finish、warp.mjs）：每条一个函数，收「哪一份代码」和种子，回各种情形碰到几次。
 import assert from 'node:assert/strict';
+import * as CORE from '../../plugin/lib/image/core.mjs';
 import { shotAt } from '../../plugin/lib/image/scene.mjs';
 import { layersOf } from '../../plugin/lib/image/doc.mjs';
 import { frameOf, KIT, planeOf } from '../../plugin/lib/image/frame.mjs';
@@ -179,6 +180,44 @@ export function placesAgree(scene, seeds) {
       hit('挪了的', move.some(Boolean));
     }
     hit(`底是${canvas.kind}`);
+  }
+  return seen;
+}
+
+/**
+ * 藏了照片的 JPG 底下那张白纸：没歪没拉正的，形状和取一张不透明的图（`photoOn`）不空的地方一个点不差，照原样大小的、缩过的取都一样；也没去要照片的像素。
+ * `scene`：哪一份 scene.mjs 的。
+ */
+export function paperAgrees(scene, seeds) {
+  const { seen, hit } = counter(), src = 'a'.repeat(64);
+  for (const seed of seeds) {
+    const r = random(seed), [w, h] = [16 + r.int(60), 16 + r.int(60)], canvas = { v: 1, w, h, src, kind: 'jpeg', space: 'srgb' };
+    let frame;
+    do {
+      frame = { ...randomFrame(r, canvas, { calm: true }), fill: '#00ff00' };
+      if (r.int(3) === 0) frame.box = { at: [r.int(2 * w) - w, r.int(2 * h) - h], size: [16 + r.int(2 * w), 16 + r.int(2 * h)], tilt: 0 };
+      if (frame.box) frame.box = { at: frame.box.at, size: frame.box.size, tilt: 0 };
+    } while (planeOf(canvas, frame).w * planeOf(canvas, frame).h > 200_000);
+    const documents = new Map([['canvas', canvas], ['layers/photo', { kind: 'photo', name: '照片', by: 'file', place: { in: null, ord: '1' }, px: src, hidden: true }], ['frame', frame]]);
+    const { out, n: own, way, ...plane } = frameOf(documents);
+    if (way === 'same') continue;
+    // 照平面的大小、照成品的大小、页面那几档、随便哪个大小：除不尽的、正中刚好压在照片边上的都有。
+    const [n, size] = r.pick([[1], [own, own > 1 ? [out.w, out.h] : undefined], [2], [4], ...Array(2).fill([1, 2, 3, 5, 6].map((k) => k + r.int(3) / 2).map((k) => [k, [plane.w, plane.h].map((v) => Math.max(1, Math.round(v / k)))])[r.int(5)])]);
+    const why = `种子 ${seed}，n ${n}，${size} ${JSON.stringify([w, h, frame])}`, [X, Y, W, H] = shotAt(plane, n, size);
+    const [doc, get] = scene(documents, { n, size, framed: true, pieceOf: () => assert.fail(`${why}：没歪没拉正的不用问照片`) }), { render } = CORE, got = render(doc, get, 0, 0, doc.w, doc.h);
+    for (const by of n > 1 ? [1, 2] : [1]) {
+      const it = { w: Math.ceil(w / by), h: Math.ceil(h / by) }, taken = photoOn(canvas, frame, { ...it, data: new Uint8ClampedArray(it.w * it.h * 4).fill(255) }, [W, H]).data;
+      let bare = 0;
+      for (let y = 0; y < doc.h; y++) for (let x = 0; x < doc.w; x++) {
+        const inside = x >= X && y >= Y && x < X + W && y < Y + H, a = inside ? taken[((y - Y) * W + x - X) * 4 + 3] : 0, i = (y * doc.w + x) * 4;
+        if (got[i + 3] !== a || (a && got[i] !== 255)) assert.fail(`${why}，照片缩 ${by}：第 ${[x, y]} 个点纸是 ${got[i + 3]}，照片是 ${a}`);
+        bare += inside && !a;
+      }
+      hit('框伸到照片外面', bare > 0), hit('照片铺满', bare === 0);
+    }
+    hit('缩过的', n > 1), hit('横竖比例差一点', !!size && plane.w / size[0] !== plane.h / size[1]), hit('转了 90 度', (frame.pose?.turn ?? 0) % 2 === 1), hit('翻了', !!frame.pose?.mirror);
+    const lines = [[plane.shot[2] / W, w, 0], [plane.shot[3] / H, h, 1]].some(([step, most]) => step > 1 && Array.from({ length: Math.min(200, Math.max(W, H)) }, (_, i) => (i + 0.5) * step).some((v) => Number.isInteger(v) && v > 0 && v < most));
+    hit('正中落在整数上', lines);
   }
   return seen;
 }

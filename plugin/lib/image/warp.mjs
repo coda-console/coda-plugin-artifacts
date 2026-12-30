@@ -2,6 +2,7 @@
 import { planeOf } from './frame.mjs';
 
 const ONE = 4096;
+const EDGE = 1e-6; // 正中刚好压在照片边上的算照片里的。除不尽的数末几位会差一点，不许这一点，原样大小取的和缩过的取的就会差一整行
 /** 双三次（Catmull-Rom）的四个权，按 1/256 一档备好，整数，合起来正好是 ONE。 */
 const CUBIC = (() => {
   const out = new Int16Array(257 * 4);
@@ -40,7 +41,7 @@ function sampled([a, b, c, d, e, f, g, h, i], { w: sw, h: sh, data: s }, [x0, y0
       const u = x0 + x + 0.5, k = g * u + nk;
       if (!(k > 0)) continue; // 消失线那一头：除出来也许落在照片里，那是翻到背后的
       const px = (a * u + nx) / k, py = (d * u + ny) / k;
-      if (!(px >= 0 && py >= 0 && px <= sw && py <= sh)) continue;
+      if (!(px >= -EDGE && py >= -EDGE && px <= sw + EDGE && py <= sh + EDGE)) continue;
       const cx = px < 0.5 ? 0 : px > X + 0.5 ? X : px - 0.5, cy = py < 0.5 ? 0 : py > Y + 0.5 ? Y : py - 0.5, ix = cx | 0, iy = cy | 0;
       const wx = (((cx - ix) * 256 + 0.5) | 0) * 4, wy = (((cy - iy) * 256 + 0.5) | 0) * 4;
       const c0 = CUBIC[wx], c1 = CUBIC[wx + 1], c2 = CUBIC[wx + 2], c3 = CUBIC[wx + 3];
@@ -86,19 +87,44 @@ function sampled([a, b, c, d, e, f, g, h, i], { w: sw, h: sh, data: s }, [x0, y0
   }
 }
 
+/** 四边以内那一块自己的平面。只认 `box`、`pose`：带着四边算的末几位会差。 */
+const kept = (canvas, frame) => planeOf(canvas, { box: frame?.box, pose: frame?.pose });
+/** 取样用的九个数：那一块画成 `W × H` 时上面的点 → `it` 上的点。 */
+function scaled(canvas, plane, it, [W, H]) {
+  const across = plane.w / W, down = plane.h / H, wide = it.w / canvas.w, high = it.h / canvas.h;
+  return plane.back.map((v, i) => v * [across, down, 1][i % 3] * [wide, high, 1][(i - (i % 3)) / 3]);
+}
+
 /**
  * 把照片 `it`（{ w, h, data }，RGBA，没预乘）取到四边以内那一块上，那一块整个是 `W × H`。回 { w, h, data }，照不到的是全透明。
- * - `frame` 是文档里那一份，可以没有；只认 `box` 和 `pose`，自己去算平面：带着四边算的末几位会差。
+ * - `frame` 是文档里那一份，可以没有；只认 `box` 和 `pose`，自己去算平面。
  * - `it` 可以是缩过的，照它的宽高和 `canvas` 的比算。缩小超过一半的先用 `resize` 缩好再给，不然会起毛。
  * - `part`：只要其中哪一格 [x, y, w, h]，不给就是整块。一格一格取和整块取一样。
  */
 export function photoOn(canvas, frame, it, [W, H], part = [0, 0, W, H]) {
-  const { box, pose } = frame ?? {}, plane = planeOf(canvas, { box, pose }), data = new Uint8ClampedArray(part[2] * part[3] * 4);
+  const plane = kept(canvas, frame), data = new Uint8ClampedArray(part[2] * part[3] * 4);
   const [a, b, , d, e, , g, h, i] = plane.back, whole = plane.back.every(Number.isInteger) && g === 0 && h === 0 && i === 1 && Math.abs(a) + Math.abs(b) === 1 && Math.abs(d) + Math.abs(e) === 1;
   if (whole && it.w === canvas.w && it.h === canvas.h && W === plane.w && H === plane.h) moved(plane, it, part, data);
-  else {
-    const across = plane.w / W, down = plane.h / H, wide = it.w / canvas.w, high = it.h / canvas.h;
-    sampled(plane.back.map((v, i) => v * [across, down, 1][i % 3] * [wide, high, 1][(i - (i % 3)) / 3]), it, part, data);
-  }
+  else sampled(scaled(canvas, plane, it, [W, H]), it, part, data);
   return { w: part[2], h: part[3], data };
+}
+
+/**
+ * 没歪、没拉正的，照片占那一块（`W × H`）里正正的一格 [x, y, w, h]：和 `photoOn` 取一张不透明的图，不空的正是这些点。一点不占的宽高是 0。
+ * 歪了、拉正了的回 null：占的不是正正的一格，得真的取来看。
+ */
+export function patchOn(canvas, frame, [W, H]) {
+  if (frame?.box?.tilt || frame?.box?.quad) return null;
+  const [a, b, c, d, e, f] = scaled(canvas, kept(canvas, frame), canvas, [W, H]), { w, h } = canvas;
+  // 横着走一步，照片上只动横的或者只动竖的，所以一列一列、一行一行地看就够了。
+  const within = (at, most) => at >= -EDGE && at <= most + EDGE;
+  const [left, wide] = run(W, a ? (u) => within(a * u + c, w) : (u) => within(d * u + f, h)), [top, tall] = run(H, a ? (v) => within(e * v + f, h) : (v) => within(b * v + c, w));
+  return [left, top, wide, tall];
+}
+/** 0～n 里正中落在里面的那一段：[从第几个起, 几个]。 */
+function run(n, holds) {
+  let from = 0, to = n;
+  while (from < n && !holds(from + 0.5)) from++;
+  while (to > from && !holds(to - 0.5)) to--;
+  return [from, to - from];
 }
