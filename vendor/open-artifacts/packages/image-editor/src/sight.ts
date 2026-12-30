@@ -19,7 +19,16 @@ export const layerIn = (docs: PictureDocs, id: string): Layer | null => {
   const found = docs.get(LAYER + id) as PictureLayer | undefined;
   return found ? { ...found, id } : null;
 };
-export const pathOf = (id: string): string => LAYER + id;
+/** 裁剪那一份和图层一样能先试着、能收住，这是它的编号：图层的编号里没有 `/`，不会撞上。 */
+export const FRAME = '/frame';
+export const pathOf = (id: string): string => (id === FRAME ? 'frame' : LAYER + id);
+/** 换上这样裁；`null` 是没裁过。 */
+export function croppedAs(docs: PictureDocs, frame: PictureFrame | null): PictureDocs {
+  const out = new Map(docs);
+  if (frame) out.set('frame', frame);
+  else out.delete('frame');
+  return out;
+}
 export const seen = (layer: PictureLayer): boolean => !layer.hidden && layer.opacity !== 0;
 
 export const boundsOf = (points: readonly Point[]): Bounds => {

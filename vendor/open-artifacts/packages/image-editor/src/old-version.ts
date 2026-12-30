@@ -4,11 +4,9 @@ import type { Chrome } from '@openartifactsai/editor-kit/chrome';
 import { connectVersionViewer, createVersionViewer } from '@openartifactsai/editor-kit/versions';
 import type { HistoryCapability, HistoryVersion, PictureDocs, PictureLayer } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
-import { pathOf, seen } from './sight.ts';
+import { FRAME, pathOf, seen } from './sight.ts';
 
 const PREFIX = 'db/';
-/** 裁剪不是一层，没有哪一块可亮：比出来不一样就说一句。图层的编号里没有斜杠，不会和它同名。 */
-const FRAME = '/frame';
 
 export interface Versions {
   viewing(): boolean;
@@ -78,6 +76,7 @@ export function connectVersions({ chrome, desk, history, entered, redraw }: Vers
   const { store } = viewer;
   let told = false;
   const stops = [connectVersionViewer(chrome, viewer), store.subscribe(({ viewing, comparing, differences }) => {
+    // 裁剪不是一层，没有哪一块可亮：比出来不一样就说一句。
     const reframed = viewing !== null && comparing && differences.includes(FRAME);
     if (reframed && !told) desk.say(differences.length > 1 ? '裁剪也和现在不一样' : '只有裁剪和现在不一样');
     told = reframed;
