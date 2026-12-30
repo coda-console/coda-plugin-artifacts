@@ -6,6 +6,7 @@
  */
 import type { LayersCode, PictureDocs } from '@openartifactsai/runtime';
 import type { Crop } from './crop.ts';
+import { under } from './crop-math.ts';
 import type { Desk } from './desk.ts';
 import type { Pieces } from './pieces.ts';
 import { degrees } from './ruler.ts';
@@ -230,22 +231,19 @@ export function createCropFrame({ crop, desk, stage, over, canvas, small, pieces
   /** 拉四个角：四点围着的亮着，别处压暗；里面的线照透视走，和纸边平行就是对上了。 */
   function corners(quad: readonly Point[]): string {
     const { w, h } = crop.table().plane;
-    const [p, all] = [screen(quad.map((q) => (desk.sight.onPlane(desk.docs(), q) ?? q) as Point)), screen([[0, 0], [w, 0], [w, h], [0, h]])];
-    const { ready } = crop.look();
+    const seen = (q: Point): Point => camera.toScreen((desk.sight.onPlane(desk.docs(), q) ?? q) as Point);
+    // 点照手上的四点画，圈照理顺了的那一圈：和存的是同一圈。
+    const { points, box } = crop.ring()!;
+    const [dots, p, all] = [quad.map(seen), points.map(seen), screen([[0, 0], [w, 0], [w, h], [0, h]])];
     let inner = '';
-    if (ready) {
-      const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = p as [Point, Point, Point, Point];
-      const [dx1, dx2, sx, dy1, dy2, sy] = [x1 - x2, x3 - x2, x0 - x1 + x2 - x3, y1 - y2, y3 - y2, y0 - y1 + y2 - y3];
-      const under = dx1 * dy2 - dx2 * dy1;
-      const [g, k] = [(sx * dy2 - dx2 * sy) / under, (dx1 * sy - sx * dy1) / under];
-      const at = (u: number, v: number): Point => {
-        const far = g * u + k * v + 1;
-        return [((x1 - x0 + g * x1) * u + (x3 - x0 + k * x3) * v + x0) / far, ((y1 - y0 + g * y1) * u + (y3 - y0 + k * y3) * v + y0) / far];
-      };
+    if (box) {
+      const { frame: code } = desk.layers.code;
+      const flat = code.planeOf(desk.paper()!, { box });
+      const at = (u: number, v: number): Point => seen(under(code, flat, [u * flat.w, v * flat.h])!);
       for (const part of [1 / 3, 2 / 3]) inner += path([at(part, 0), at(part, 1)]) + path([at(0, part), at(1, part)]);
     }
-    return `<path class="im-dim" fill-rule="evenodd" d="${path(all)}Z${path(p)}Z"/><path class="im-f-back im-third" d="${inner}"/><path class="im-third" d="${inner}"/><path class="im-f-back" d="${path(p)}Z"/><path class="im-f${ready ? '' : ' im-bad'}" d="${path(p)}Z"/>`
-      + p.map(([x, y], i) => `<circle class="im-dot" data-corner="${i}" cx="${one(x)}" cy="${one(y)}" r="7"/>`).join('');
+    return `<path class="im-dim" fill-rule="evenodd" d="${path(all)}Z${path(p)}Z"/><path class="im-f-back im-third" d="${inner}"/><path class="im-third" d="${inner}"/><path class="im-f-back" d="${path(p)}Z"/><path class="im-f${box ? '' : ' im-bad'}" d="${path(p)}Z"/>`
+      + dots.map(([x, y], i) => `<circle class="im-dot" data-corner="${i}" cx="${one(x)}" cy="${one(y)}" r="7"/>`).join('');
   }
   const stroke = (points: readonly Point[], look: string): string => `<path class="im-f-back" d="${path(points)}"/><path class="${look}" d="${path(points)}"/>`;
   function lines(): string {
@@ -311,7 +309,7 @@ export function createCropFrame({ crop, desk, stage, over, canvas, small, pieces
     };
     brush.beginPath();
     if (point && tool === 'quad') {
-      for (const p of quad!) brush.lineTo(...camera.toScreen((desk.sight.onPlane(desk.docs(), p) ?? p) as Point));
+      for (const p of crop.ring()!.points) brush.lineTo(...camera.toScreen((desk.sight.onPlane(desk.docs(), p) ?? p) as Point));
       brush.closePath();
     } else if (point) for (const p of line!) brush.lineTo(...camera.toScreen(p));
     else brush.rect(a, b, c - a, d - b);

@@ -80,6 +80,8 @@ export function boxOf(table: Table, rect: Bounds): Box {
   const [w, h] = odd(table.pose) ? [tall(rect), wide(rect)] : [wide(rect), tall(rect)];
   return { at: [x - w / 2, y - h / 2], size: [w, h], tilt: table.tilt, ...(table.quad ? { quad: table.quad } : {}) };
 }
+/** 平面上的一点是照片的哪一点，照几何的那九个数反着换。画线、摆镜头用：不取整，也不管文档里记不记得下（那是 `toPaper` 管的，拉正过的照片上远处的点它不收）。 */
+export const under = (code: Code, plane: PicturePlane, p: Point): Point | null => code.toPlane({ ...plane, map: plane.back }, p) as Point | null;
 /** 框里没有露空的。 */
 export const inside = (code: Code, table: Table, rect: Bounds): boolean => code.bareOf(table.canvas, boxOf(table, rect)) === 0;
 

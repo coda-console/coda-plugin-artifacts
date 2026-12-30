@@ -128,6 +128,8 @@ export interface Crop {
   rect(): Bounds;
   whole(): Bounds;
   look(): CropLook;
+  /** 拉四个角时那四点围着的一圈，左上起顺时针；`box` 是拉正以后的整块，拉不正是 `null`。画的、能不能按、存的都是它；{@link CropState.quad} 是手上的编号。 */
+  ring(): { points: Point[]; box: Box | null } | null;
   /** 眼前要看全的那一块：台面，连伸出去的框。没在裁是 `null`。 */
   extent(): Bounds | null;
   near(): { box: Bounds; least: number } | null;
@@ -357,10 +359,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
   /** 框的正中，照片的坐标。 */
   function middle(): Point | null {
     const one = tableFor(now());
-    const [x, y] = at.middle(at.rectOf(one, now().box));
-    const [a, b, c, d, e, f, g, h, i] = one.plane.back as number[];
-    const k = g! * x + h! * y + i!;
-    return k > 0 ? [(a! * x + b! * y + c!) / k, (d! * x + e! * y + f!) / k] : null;
+    return at.under(code, one.plane, at.middle(at.rectOf(one, now().box)));
   }
   function follow(): boolean {
     const mine = on() || was !== null;
@@ -500,7 +499,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
     return looked.out;
   }
   function read(): CropLook {
-    const [frame, { lock, up, own, use, quad }] = [now(), state.get()];
+    const [frame, { lock, up, own, use }] = [now(), state.get()];
     const one = tableFor(frame);
     const [f, p, seen] = [rect(one), photo(one), sidesNow(one)];
     const [w, h] = [at.wide(f), at.tall(f)];
@@ -522,7 +521,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       swappable: Math.abs((ratio ?? w / h) - 1) > 0.004,
       rect: [f[0] - p[0], f[1] - p[1], w, h].map((v) => Math.round(v) + 0) as CropLook['rect'],
       full: !box || (box.tilt === 0 && box.at.every((v) => v === 0) && box.size[0] === W && box.size[1] === H),
-      tilt: at.shownTilt(box?.tilt ?? 0, frame.pose), squared: box?.quad !== undefined, ready: quad !== null && squaring(quad) !== null,
+      tilt: at.shownTilt(box?.tilt ?? 0, frame.pose), squared: box?.quad !== undefined, ready: !!ring()?.box,
       pad: seen, square: from[0] === from[1], fill: frame.fill ?? (jpg() ? '#ffffff' : 'none'), round: frame.round ?? 0,
       edged: seen.some((v) => v > 0) || code.bareOf(canvas(), box ?? one.all) > 0,
       out: { w: out.w, h: out.h, from, held: out.held && (HELD[out.held] ?? null), soft: out.w > from[0] || out.h > from[1] },
@@ -532,23 +531,28 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
 
   /* ---- 四角拉正 ---- */
 
-  /** 四个点理成左上起顺时针，和拉正以后的整块；拉不正是 `null`。 */
-  function squaring(points: readonly Point[]): Box | null {
+  let ringed: { of: Point[]; out: { points: Point[]; box: Box | null } } | null = null;
+  function ring(): { points: Point[]; box: Box | null } | null {
+    const { quad: of } = state.get();
+    if (of && ringed?.of !== of) ringed = { of, out: squaring(of) };
+    return of && ringed!.out;
+  }
+  /** 顺序只在这里理。 */
+  function squaring(points: readonly Point[]): { points: Point[]; box: Box | null } {
     const middle = [0, 1].map((i) => points.reduce((sum, p) => sum + p[i]!, 0) / 4);
     const turn = (p: Point): number => Math.atan2(p[1] - middle[1]!, p[0] - middle[0]!);
-    const round = points.map((p) => p.map(Math.round) as Point).sort((a, b) => turn(a) - turn(b));
+    const round = [...points].sort((a, b) => turn(a) - turn(b));
     const first = round.reduce((a, b) => (b[0] + b[1] < a[0] + a[1] ? b : a));
     const quad = [...round.slice(round.indexOf(first)), ...round.slice(0, round.indexOf(first))];
-    const boxed = (size: Point): Box => ({ at: [0, 0], size, tilt: 0, quad });
     const { w, h } = code.flatOf(canvas(), quad);
-    const box = boxed([w, h]);
-    return doc.problemOf('frame', { box }) ? null : box;
+    const box: Box = { at: [0, 0], size: [w, h], tilt: 0, quad };
+    return { points: quad, box: doc.problemOf('frame', { box }) ? null : box };
   }
 
   let guideTimer: ReturnType<typeof setTimeout> | undefined;
   const crop: Crop = {
     state: { get: state.get, subscribe: state.subscribe },
-    on, table: eye, look, follow, live,
+    on, table: eye, look, ring, follow, live,
     rect: () => rect(),
     whole: () => whole(),
     enter() {
@@ -768,8 +772,7 @@ export function createCrop({ desk, pieces, small }: CropHost): Crop {
       show();
     },
     square() {
-      const { quad } = state.get();
-      const box = quad && squaring(quad);
+      const box = ring()?.box;
       if (!box) return;
       forget();
       // 先把拉正的试上再换台面，中间不闪回没拉正的框。

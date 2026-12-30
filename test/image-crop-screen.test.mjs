@@ -570,6 +570,34 @@ test('看原来的时点「去掉四周的空白」：照裁着的那一张找',
   assert.deepEqual([looking, crop.state.get().peek, now().box.size], [false, false, [800, 600]]);
 });
 
+test('四个角拖成打结的：画的、能不能按、存的是同一圈；小圆点还是手上那四个', () => {
+  const { crop, now } = enter();
+  crop.quad();
+  const points = crop.state.get().quad.map((p) => [...p]);
+  assert.deepEqual(crop.ring().points, points);
+  crop.corner(1, points[2]);
+  crop.corner(2, points[1]);
+  assert.deepEqual(crop.state.get().quad, [points[0], points[2], points[1], points[3]], '编号还是手上的');
+  assert.deepEqual([crop.ring().points, crop.look().ready], [points, true], '画的已经理顺了');
+  const drawn = crop.ring().points;
+  crop.square();
+  assert.deepEqual(now().box.quad, drawn);
+  // 随便拖：画的那一圈总是存的那一圈，标红的就按不下去。
+  let [good, bad] = [0, 0];
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const { int } = random(seed), it = enter();
+    it.crop.quad();
+    for (let i = 0; i < 4; i += 1) it.crop.corner(i, [int(1601), int(1201)]);
+    const { points: ring, box: flat } = it.crop.ring();
+    assert.deepEqual([...ring].sort(), [...it.crop.state.get().quad].sort());
+    assert.equal(it.crop.look().ready, flat !== null);
+    it.crop.square();
+    if (flat) { good += 1; assert.deepEqual(it.now().box.quad, ring); }
+    else { bad += 1; assert.equal(it.acts.length, 0); }
+  }
+  assert.ok(good > 30 && bad > 30, `${good} ${bad}`);
+});
+
 test('手：角比边先认，框里挪、框外拖画面；第二指下来不算；方向键一次一点，Delete 不删东西', () => {
   const { crop, desk, now, acts, camera } = enter(CANVAS, { box: box([400, 300], [800, 600]) });
   const hands = createCropHands(crop, desk);
