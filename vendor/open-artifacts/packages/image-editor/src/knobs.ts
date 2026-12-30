@@ -2,7 +2,7 @@
 /** 一层东西能拨哪几样、颜色那一排有哪几块：只算，不画。画在 props.tsx 和选中条上。 */
 import type { ProposalControl } from '@openartifactsai/runtime';
 import type { Values } from './desk.ts';
-import { widthOf } from './fonts.ts';
+import { linesOf } from './fonts.ts';
 import type { Layer } from './pieces.ts';
 import type { Bounds, Point } from './sight.ts';
 
@@ -45,7 +45,7 @@ export function knobsOf(layer: Layer, box: Bounds | null, wide: number): Knob[] 
       { control: { id: 'text.color', label: '颜色', kind: 'color', value: color, swatches: swatches(color) }, set: (to) => ({ 'text.color': to }) },
       choice('text.align', '对齐', align, [['left', '左'], ['center', '中'], ['right', '右']], (to) => {
         const share = { left: 0, center: 0.5, right: 1 } as Record<string, number>;
-        return { 'text.align': to, at: [Math.round(layer.at![0] + (share[to]! - share[align]!) * widthOf(layer.text!)), layer.at![1]] };
+        return { 'text.align': to, at: [Math.round(layer.at![0] + (share[to]! - share[align]!) * linesOf(layer.text!).most), layer.at![1]] };
       }),
       slider('text.line', '行距', line, 1, 2.4, 0.05, undefined, (to) => ({ 'text.line': Math.round(to * 100) / 100 })),
     ];

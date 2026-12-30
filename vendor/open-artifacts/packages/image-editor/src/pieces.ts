@@ -11,6 +11,7 @@
 import type { LayersCapability, MadeOne, PictureCanvas, PictureLayer, PixelBlock, ScreenTables } from '@openartifactsai/runtime';
 import { type Color, colorOf, known, widest } from './color.ts';
 import { decodePng, inflate } from './png.ts';
+import type { Size } from './sight.ts';
 
 export type Layer = PictureLayer & { id: string };
 export type Tile = [x: number, y: number];
@@ -20,7 +21,7 @@ const EACH = 4;
 const RETRY_MS = [400, 1000, 2000, 5000];
 
 /** 手上这一份：它的一点合画布上几点（`n`；大小正在变的，不一定是整档）；`ink`：里面看得见的那一块，左上右下，照这一份自己的点数。 */
-export interface Held { n: number; key: string; block: PixelBlock; ink: [number, number, number, number]; /** 取它的时候多大、光晕什么颜色。 */ size: number; light: string | null }
+export interface Held { n: number; key: string; block: PixelBlock; ink: [number, number, number, number]; /** 取它的时候多大、光晕什么颜色。 */ size: number; light: string | null; /** 不缩的时候多大。 */ full: Size }
 
 export interface Pieces {
   /** 哪一档算最粗：整张缩到一两块就装得下。 */
@@ -37,7 +38,7 @@ export interface Pieces {
   /** 合成时问：这一层在这一档的像素；`null` 还没到。 */
   of(n: number, layer: Layer): PixelBlock | PixelBlock[] | null;
   /** 字、小图手上最细的那一份，量大小、看点没点中都照它。 */
-  held(layer: Layer): Held | null;
+  held(layer: Layer): (Held & { /** 就是现在这个样子的，不是先垫着的旧字、旧图。 */ same: boolean }) | null;
   /** 照这个样子、这一档的已经在手上，或者怎么也取不到。 */
   fresh(n: number, layer: Layer): boolean;
   /** 正在取、想要还没到的都到齐了。 */
@@ -229,7 +230,8 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       // 换了样以后头一份到了：别档的旧样子不留了。
       const now = asking.get(lane);
       if (now && keyOf(now) === key) for (const one of [...mine.values()]) if (one.key !== key) mine.delete(one.n);
-      mine.set(n, { n, key, block, ink: inkOf(block), size: sizeOf(layer), light: lightOf(layer) });
+      const full = (made as { size?: Size }).size ?? { at: [block.at[0] * n, block.at[1] * n], w: block.w * n, h: block.h * n };
+      mine.set(n, { n, key, block, ink: inkOf(block), size: sizeOf(layer), light: lightOf(layer), full });
       waits.delete(lane);
       arrived();
     } catch (error) {
@@ -303,7 +305,10 @@ export function createPieces({ layers, budget, arrived, failed }: PiecesHost): P
       const key = keyOf(layer);
       const all = [...(own.get(layer.id)?.values() ?? [])].sort((a, b) => a.n - b.n);
       const found = all.find((one) => one.key === key) ?? all[0];
-      return found ? { ...found, n: found.n * (sizeOf(layer) / found.size) } : null;
+      if (!found) return null;
+      const k = sizeOf(layer) / found.size;
+      const { at, w, h } = found.full;
+      return { ...found, n: found.n * k, same: found.key === key, full: k === 1 ? found.full : { at: [Math.round(at[0] * k), Math.round(at[1] * k)], w: Math.round(w * k), h: Math.round(h * k) } };
     },
     fresh: (n, layer) => own.get(layer.id)?.get(n)?.key === keyOf(layer) || refused.has(`${n} ${keyOf(layer)}`),
     settled: () => lanes.size === 0 && later.size === 0 && LEVELS.every((n) => missing(n).length === 0),

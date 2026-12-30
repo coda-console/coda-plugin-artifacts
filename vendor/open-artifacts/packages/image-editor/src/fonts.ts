@@ -1,16 +1,41 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 打字时用的字体：和后台画字的是同一套文件（思源黑体，切成一百来块），要哪几个字取哪几块。取不到就用系统的字，写进文件的不受影响。 */
-import type { LayersCapability } from '@openartifactsai/runtime';
+import type { LayersCapability, PictureLayer } from '@openartifactsai/runtime';
+import type { Size } from './sight.ts';
 
 const FAMILY = 'Coda Artifacts Sans';
 export const fontOf = ({ weight, size }: { weight: number; size: number }, zoom = 1): string => `${weight} ${size * zoom}px "${FAMILY}", sans-serif`;
 
+type Words = NonNullable<PictureLayer['text']>;
 let ruler: CanvasRenderingContext2D | null = null;
-/** 最长的一行有多宽，画布上的。 */
-export function widthOf(text: { t: string; weight: number; size: number }): number {
+const widths = (text: { t: string; weight: number; size: number }): TextMetrics[] => {
   ruler ??= document.createElement('canvas').getContext('2d')!;
   ruler.font = fontOf(text);
-  return Math.max(...text.t.split('\n').map((line) => ruler!.measureText(line).width));
+  return text.t.split('\n').map((line) => ruler!.measureText(line));
+};
+export const widthOf = (line: string, text: { weight: number; size: number }): number => widths({ ...text, t: line })[0]!.width;
+/** 一行行多宽、多高，从 `at` 量起字从哪儿起；`most` 是最长的一行。 */
+export function linesOf(text: Words): { lines: string[]; wide: number[]; most: number; step: number; left: number; up: number } {
+  const { t, size, align, line } = text;
+  const wide = widths(text).map(({ width }) => width);
+  const { fontBoundingBoxAscent: up, fontBoundingBoxDescent: low } = widths({ ...text, t: '字' })[0]!;
+  const most = Math.max(...wide);
+  const step = size * line;
+  return { lines: t.split('\n'), wide, most, step, left: align === 'left' ? 0 : align === 'right' ? -most : -most / 2, up: (step - up - low) / 2 + up };
+}
+/** 短的那一行往里让多少。 */
+export const indent = (align: Words['align'], most: number, wide: number): number => (align === 'left' ? 0 : align === 'right' ? most - wide : (most - wide) / 2);
+/** 笔画占着的那一块，后台还没画好时照它。 */
+export function inkOf({ text }: Pick<PictureLayer, 'text'>): Size | null {
+  if (!text) return null;
+  const { wide, most, step, left } = linesOf(text);
+  const boxes = widths(text).flatMap(({ actualBoundingBoxLeft: l, actualBoundingBoxRight: r, actualBoundingBoxAscent: up, actualBoundingBoxDescent: low }, i) => {
+    const x = left + indent(text.align, most, wide[i]!);
+    return l + r > 0 && up + low > 0 ? [[x - l, i * step - up, x + r, i * step + low] as const] : [];
+  });
+  if (boxes.length === 0) return { at: [0, 0], w: 0, h: 0 };
+  const [x, y, r, b] = [0, 1, 2, 3].map((i) => (i < 2 ? Math.floor(Math.min(...boxes.map((one) => one[i]!))) : Math.ceil(Math.max(...boxes.map((one) => one[i]!))))) as [number, number, number, number];
+  return { at: [x, y], w: r - x, h: b - y };
 }
 
 export interface Fonts {

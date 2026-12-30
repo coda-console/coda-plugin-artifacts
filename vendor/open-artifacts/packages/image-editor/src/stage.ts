@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
- * 舞台：一张铺满内容那一块的画布，照镜头取哪一档，一格一格合成、一格一格补。
+ * 舞台：一张铺满内容那一块的画布，照镜头取哪一档，一格一格合成、一格一格补。画的是眼前的那一张（裁过、转过、加过边的），多大问 sight.ts。
  *
  * - 档：每边缩 1、2、4、8 倍。挑合成的一点在屏幕上约占 0.77 到 1.54 点的那一档；最粗的一档整张都合成，一直垫着。
  *   整份文档照档缩了再合成（`scene`）；不缩的那一档和写进文件的一模一样。
@@ -8,9 +8,10 @@
  * - 内容、像素变了：比前后两份合成单子（{@link changedAt}），只重算动了的格；旧的照画，这一批都算好了一起换，不会一半新一半旧。手按着时隔点算，松手补成整的。
  * - 颜色：合成照文件自己的数，贴上去那一下才换成屏幕认得的（color.ts）；一格算好就换好，所以只换动了的那几格。怎么换还没问到就先不画。合成的结果不从画布读回来。
  */
-import type { LayersCode, PictureCanvas, PictureDocs, PictureScene } from '@openartifactsai/runtime';
+import type { LayersCode, PictureCanvas, PictureDocs, PicturePlane, PictureScene } from '@openartifactsai/runtime';
 import type { Camera } from './camera.ts';
-import { LEVELS, TILE, type Pieces, type Tile } from './pieces.ts';
+import { LEVELS, TILE, type Layer, type Pieces, type Tile } from './pieces.ts';
+import type { Sight } from './sight.ts';
 
 const CELL = 256;
 /** 一帧里算格子最多用这么久，毫秒。 */
@@ -91,6 +92,7 @@ export interface StageHost {
   paper: HTMLElement;
   code: LayersCode;
   pieces: Pieces;
+  sight: Pick<Sight, 'plane' | 'sizeOf'>;
   camera: Camera;
   /** 最多留几格。 */
   most: number;
@@ -100,9 +102,10 @@ export interface StageHost {
   drew(): void;
 }
 
-export function createStage({ canvas, paper, code: { core, scene: { scene: sceneOf } }, pieces, camera, most, first, drew }: StageHost): Stage {
+export function createStage({ canvas, paper, code: { core, scene: { scene: sceneOf } }, pieces, sight, camera, most, first, drew }: StageHost): Stage {
   let docs: PictureDocs | null = null;
   let picture: PictureCanvas | null = null;
+  let plane: PicturePlane | null = null;
   let held = false;
   let hidden: string | null = null;
   let brush: CanvasRenderingContext2D | null = null;
@@ -120,7 +123,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
   /** 隔点算一格要多久，边算边量：手按着时照它定隔几点。 */
   let cost = 4;
 
-  const sizeAt = (n: number): [number, number] => [Math.ceil(picture!.w / n), Math.ceil(picture!.h / n)];
+  const sizeAt = (n: number): [number, number] => [Math.ceil(plane!.w / n), Math.ceil(plane!.h / n)];
   const ratio = (): number => canvas.ownerDocument.defaultView!.devicePixelRatio || 1;
   const levelNow = (): number => {
     const dots = camera.get().zoom * ratio();
@@ -141,10 +144,12 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
   };
   function sceneAt(n: number): [PictureScene, unknown] {
     if (!scenes.has(n)) {
-      const made = sceneOf(docs!, { n, pieceOf(layer) {
+      // 照裁过的样子画；字、小图挪到哪，照不缩时的大小定。
+      const how = { n, framed: true, sizeOf: sight.sizeOf, pieceOf(layer: Layer) {
         const piece = pieces.of(n, layer);
         return layer.id === hidden ? null : piece;
-      } });
+      } };
+      const made = sceneOf(docs!, how);
       scenes.set(n, made);
       const now = partsOf(made[0]);
       for (const [left, top, right, bottom] of changedAt(parts.get(n) ?? [], now)) {
@@ -185,7 +190,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
     const { clientWidth, clientHeight } = canvas;
     const [W, H] = sizeAt(n);
     const side = CELL * n;
-    const [near, end] = [camera.toPaper([0, 0]), camera.toPaper([clientWidth, clientHeight])];
+    const [near, end] = [camera.fromScreen([0, 0]), camera.fromScreen([clientWidth, clientHeight])];
     const range = (i: 0 | 1, count: number): [number, number] => [Math.max(0, Math.floor(near[i] / side)), Math.min(Math.ceil(count / CELL), Math.ceil(end[i] / side))];
     const [[left, right], [top, bottom]] = [range(0, W), range(1, H)];
     const out: [number, number][] = [];
@@ -241,7 +246,7 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
   }
   function present(n: number): void {
     const dots = ratio();
-    const [W, H] = [picture!.w, picture!.h];
+    const [W, H] = [plane!.w, plane!.h];
     // 每条边先落到整点上再画：相邻两格共用同一条边，不露缝。
     const edge = (u: number, v: number): [number, number] => {
       const [x, y] = camera.toScreen([Math.min(u, W), Math.min(v, H)]);
@@ -382,6 +387,8 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
       }
       docs = next;
       const size = next.get('canvas') as PictureCanvas;
+      const had = plane;
+      const has = (plane = sight.plane(next));
       if (picture?.src !== size.src) {
         picture = size;
         painted = false;
@@ -394,6 +401,8 @@ export function createStage({ canvas, paper, code: { core, scene: { scene: scene
       } else {
         picture = size;
         scenes.clear();
+        // 眼前的那一张换了大小：格子是照原来那么大切的，边上的几格对不上。
+        if (had && (had.w !== has.w || had.h !== has.h)) for (const kept of [levels, parts]) kept.clear();
       }
       soon();
     },

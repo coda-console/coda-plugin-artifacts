@@ -28,10 +28,10 @@ function screen(box) {
   const layer = { id: 'pic', kind: 'picture', at: [x, y], size: [w, h] };
   const desk = {
     touch: true,
-    camera: { get: () => ({ x: 0, y: 0, zoom: 1 }), toPaper: (at) => at, boxToScreen: (box) => box, loose: () => false },
+    camera: { get: () => ({ x: 0, y: 0, zoom: 1 }), fromScreen: (at) => at, boxToScreen: (box) => box, loose: () => false },
     hand: { get: () => held, subscribe: () => () => {} },
-    sight: { box: () => [x, y, x + w, y + h] },
-    docs: () => new Map(), layer: () => layer, movable: () => true, mayEdit: () => true, viewing: () => false, under: () => ['pic'],
+    sight: { box: () => [x, y, x + w, y + h], anchor: () => layer.at, atFor: (_docs, _layer, spot) => spot, toOwn: (_docs, _layer, p) => p },
+    docs: () => new Map(), layer: () => layer, still: () => layer, movable: () => true, mayEdit: () => true, viewing: () => false, under: () => ['pic'],
     touching() {}, settle() {}, hold: (next) => { held = { picked: null, tool: null, area: null, path: null, ...next }; },
     trial: () => trial, attempt: (id, set) => { trial = { id, set, held: true }; return true; },
     land: (keep = true) => { if (trial && keep) landed.push(trial.set); trial = null; },

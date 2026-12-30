@@ -3,17 +3,17 @@
  * 焦点，两半都在这里接：人看着哪一块、哪几层，选着什么（助手来问时答）；助手指着的、正弄着的画在那一层现在的地方
  * （圈、那句话、边上的指路、怎么收掉，是各编辑器共用的 `@openartifactsai/editor-kit/focus`）。
  *
- * 报的样子：`seeing` 是 `{ x, y, w, h, zoom, ids }`，都是画布的数，`ids` 从上到下；`selected` 和批注的 `location` 一个样子。
+ * 报的样子：`seeing` 是 `{ x, y, w, h, zoom, ids }`，都是原图的数（看着的那块照片外面框多大），`ids` 从上到下；`selected` 和批注的 `location` 一个样子。
  * 指着的一处也是批注的 `location`：一层，或这层里一点 `p`，或圈着的一块 `area`。
- * 停在哪（宿主替这一页记着，再打开时还给它）：`{ x?, y?, zoom?, old? }`，内容那一块正中对着画布上的哪一点、放多大、看着哪个旧版本；整张放着的不写位置。
+ * 停在哪（宿主替这一页记着，再打开时还给它）：`{ x?, y?, zoom?, old? }`，内容那一块正中对着原图上的哪一点、放多大、看着哪个旧版本；整张放着的不写位置。
  */
 import { createPointed, createWorking } from '@openartifactsai/editor-kit/focus';
 import type { Rect } from '@openartifactsai/editor-kit/chrome';
-import type { FocusCapability, JsonRecord, PointedSpot, Sight as Seen, WorkMark } from '@openartifactsai/runtime';
+import type { FocusCapability, JsonRecord, PictureDocs, PointedSpot, Sight as Seen, WorkMark } from '@openartifactsai/runtime';
 import type { Desk } from './desk.ts';
 import type { Place } from './camera.ts';
 import type { Layer } from './pieces.ts';
-import { boundsOf, seen, type Bounds, type Point } from './sight.ts';
+import { boundsOf, outside, seen, type Bounds, type Point } from './sight.ts';
 
 /** 指着的是一点，不是一层：圈多大，屏幕上的。 */
 const AROUND = 22;
@@ -26,8 +26,6 @@ export interface FocusHost {
   layer: HTMLElement;
   /** 说一句时写下的那种位置。 */
   placeOf(about: { layer: string; p: Point | null } | { area: Point[] }): object | null;
-  /** 那一层自己的坐标 → 画布。 */
-  toPaper(layer: string, p: Point): Point | null;
   /** 看着哪一个旧版本。 */
   old(): number | null;
   /** 这会儿圈不出来的缘故：那一版读不出来、图还没画出来。 */
@@ -54,26 +52,32 @@ export interface PageFocus {
   stop(): void;
 }
 
-/** 宿主记着的里头，停在画布上的哪儿；没有、认不出是 `null`。 */
+const cornersOf = ([l, t, r, b]: Bounds): Point[] => [[l, t], [r, t], [r, b], [l, b]];
+
+/** 宿主记着的里头，停在原图上的哪儿；没有、认不出是 `null`。 */
 export function placeIn(stayed: JsonRecord | undefined): Place | null {
   const { x, y, zoom } = stayed ?? {};
   return [x, y, zoom].every(Number.isFinite) ? { x, y, zoom } as Place : null;
 }
 
-export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, old, blank, painted, away, shown, fresh, trying, typing, stay, onPage }: FocusHost): PageFocus {
+export function connectFocus({ desk, focus, content, layer, placeOf, old, blank, painted, away, shown, fresh, trying, typing, stay, onPage }: FocusHost): PageFocus {
   const { camera, sight, layers } = desk;
   const spotBox = ({ location }: Pick<PointedSpot, 'location'>): Bounds | null => {
     const { layer: id, p, area } = location as { layer?: string; p?: Point; area?: { points?: Point[] } };
     if (typeof id !== 'string') return null;
-    if (area?.points) return boundsOf(area.points);
+    const docs = desk.docs();
+    const ring = area?.points ? sight.loop(docs, area.points) : null;
+    if (area?.points) return ring && boundsOf(ring);
     const found = desk.layer(id);
     if (!found || !seen(found)) return null;
     if (found.kind === 'photo' && p) {
-      const [x, y] = toPaper(id, p) ?? p;
+      const at = sight.toPlane(docs, found, p);
+      if (!at) return null;
+      const [x, y] = at;
       const r = AROUND / camera.get().zoom;
       return [x - r, y - r, x + r, y + r];
     }
-    return sight.box(desk.docs(), id);
+    return sight.box(docs, id);
   };
   /** 指着的层里有在、看得见，可像素还没到、圈不出来的。没有了的、藏着的画不了更多，不等。 */
   const awaited = (): boolean => (focus.point()?.spots ?? []).some((spot) => {
@@ -81,8 +85,10 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
     return found !== null && seen(found) && spotBox(spot) === null;
   });
   const workBox = ({ area, ids, spots }: WorkMark): Bounds | null => {
+    // 助手说的是原图上的一块；照片歪着的，取它在眼前占的外框。
+    const ring = area ? sight.loop(desk.docs(), cornersOf([area.x, area.y, area.x + area.w, area.y + area.h])) : null;
     const boxes = [
-      ...(area ? [[area.x, area.y, area.x + area.w, area.y + area.h] as Bounds] : []),
+      ...(ring ? [boundsOf(ring)] : []),
       ...(ids ?? []).map((id) => sight.box(desk.docs(), id)), ...spots.map(spotBox),
     ].filter((one) => one !== null);
     return boxes.length === 0 ? null : boundsOf(boxes.flatMap(([l, t, r, b]) => [[l, t], [r, b]] as Point[]));
@@ -94,17 +100,33 @@ export function connectFocus({ desk, focus, content, layer, placeOf, toPaper, ol
   const drawn = (): boolean => shown() && sight.list(desk.docs()).every((one) => !seen(one) || (one.kind !== 'text' && one.kind !== 'picture') || fresh(one));
   const hidden = (): boolean => old() !== null || trying() !== null || away();
 
+  /** 眼前这一块看得见照片的哪儿，原图上的外框。一点照片都没有（只看着加的边）的，零大小，停在照片离得最近的那条边上。 */
+  function photoIn(docs: PictureDocs, view: Bounds): { x: number; y: number; w: number; h: number } {
+    const ring = view[2] > view[0] && view[3] > view[1] ? sight.loopOnPaper(docs, cornersOf(view)) : null;
+    if (ring) {
+      const [x, y, r, b] = boundsOf(ring);
+      return { x, y, w: r - x, h: b - y };
+    }
+    const { w, h } = desk.paper()!;
+    const [left, top, wide, tall] = sight.plane(docs).shot;
+    const near = (at: number, from: number, long: number): number => Math.min(from + long, Math.max(from, at));
+    const [x, y] = sight.onPaper(docs, [near((view[0] + view[2]) / 2, left, wide), near((view[1] + view[3]) / 2, top, tall)]) ?? [w / 2, h / 2];
+    return { x: Math.round(near(x, 0, w)), y: Math.round(near(y, 0, h)), w: 0, h: 0 };
+  }
+
   const watching = focus.watch((): Seen | null => {
     const paper = desk.paper();
     if (!layers.ready() || !paper) return null;
     const { zoom } = camera.get();
-    const [l, t] = camera.toPaper([0, 0]);
-    const [r, b] = camera.toPaper([content.clientWidth, content.clientHeight]);
-    const [x, y] = [Math.max(0, Math.round(l)), Math.max(0, Math.round(t))];
-    const [w, h] = [Math.min(paper.w, Math.round(r)) - x, Math.min(paper.h, Math.round(b)) - y];
+    const docs = desk.docs();
+    const plane = sight.plane(docs);
+    const [l, t] = camera.fromScreen([0, 0]);
+    const [r, b] = camera.fromScreen([content.clientWidth, content.clientHeight]);
+    const view: Bounds = [Math.max(0, Math.round(l)), Math.max(0, Math.round(t)), Math.min(plane.w, Math.round(r)), Math.min(plane.h, Math.round(b))];
+    const { x, y, w, h } = photoIn(docs, view);
     const ids = sight.list(desk.docs()).filter((one) => {
       const box = seen(one) ? sight.box(desk.docs(), one.id) : null;
-      return box !== null && box[0] < x + w && box[2] > x && box[1] < y + h && box[3] > y;
+      return box !== null && !outside(box, view);
     }).map(({ id }) => id);
     const { picked, area } = desk.hand.get();
     const place = area ? placeOf({ area }) : picked ? placeOf({ layer: picked.id, p: picked.p }) : null;

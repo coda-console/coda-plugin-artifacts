@@ -13,6 +13,7 @@ import { createDesk } from '../vendor/open-artifacts/packages/image-editor/src/d
 import { connectLayers as connectList } from '../vendor/open-artifacts/packages/image-editor/src/layers.ts';
 import { createPieces } from '../vendor/open-artifacts/packages/image-editor/src/pieces.ts';
 import { createPlacing } from '../vendor/open-artifacts/packages/image-editor/src/place.ts';
+import { createSight } from '../vendor/open-artifacts/packages/image-editor/src/sight.ts';
 import { createTyping } from '../vendor/open-artifacts/packages/image-editor/src/typing.ts';
 import { editorSource } from './support/editor.mjs';
 import { frame, imageWorld, openPage, until } from './support/image-desk.mjs';
@@ -46,8 +47,8 @@ function page(t, { act = () => new Promise(() => {}), raw, cell = slot(), name =
   });
   part.take({ type: 'connection', connected: true });
   part.take(snapshot(OLD));
-  const camera = { get: () => ({ x: 0, y: 0, zoom: 1 }), middle: () => [150, 100], toPaper: (point) => point, toScreen: (point) => point, boxToScreen: (box) => box, release() {} };
-  const desk = createDesk({ layers: part.capability, camera, sight: {}, touch: false, say: (text) => said.push(text), changed() {} });
+  const camera = { get: () => ({ x: 0, y: 0, zoom: 1 }), middle: () => [150, 100], fromScreen: (point) => point, toScreen: (point) => point, boxToScreen: (box) => box, release() {} };
+  const desk = createDesk({ layers: part.capability, camera, sight: createSight({ doc, frame: geometry }, { held: () => null }), touch: false, say: (text) => said.push(text), changed() {} });
   t.after(() => {
     desk.stop();
     part.close();
@@ -238,7 +239,7 @@ function dragging(t, from = 2) {
   const list = connectList({
     chrome: { block(_, value) { block = value; }, state: { get: () => ({ block: 'layers' }), subscribe: () => () => {} }, layout: { get: () => ({ wide: true }) } },
     desk: {
-      touch: false, sight: { list: () => it.layers }, docs: () => new Map(), layers: { ready: () => false }, hand: { get: () => ({ picked: null }) }, mayEdit: () => true, steps: () => ({}),
+      touch: false, sight: { list: () => it.layers, cropped: () => false }, docs: () => new Map(), layers: { ready: () => false }, hand: { get: () => ({ picked: null }) }, mayEdit: () => true, steps: () => ({}),
       layer: (id) => it.layers.find((one) => one.id === id) ?? null, act: ({ layer: id, after }) => void acts.push([id, after]), say: (text) => void said.push(text),
     },
     thumb: () => null, was: null, mount: () => () => {},
@@ -341,7 +342,7 @@ test('看着第几版，照屏幕上真的画着的说：原图没到、改的�
   t.after(() => view.stop());
   let look;
   const focus = connectFocus({
-    desk: Object.assign(Object.create(view.desk), { camera: { get: () => ({ zoom: 1 }), toPaper: (p) => p } }), focus: { watch(sample) { look = sample; return { stop() {}, moved() {} }; } },
+    desk: Object.assign(Object.create(view.desk), { camera: { get: () => ({ zoom: 1 }), fromScreen: (p) => p } }), focus: { watch(sample) { look = sample; return { stop() {}, moved() {} }; } },
     content: { clientWidth: 1040, clientHeight: 256, addEventListener() {}, removeEventListener() {} }, old: () => old, blank: () => null, painted: view.stage.painted,
     shown: () => drawn && view.stage.shown(), fresh: (layer) => view.pieces.fresh(view.stage.facts().n, layer), trying: () => null,
   });

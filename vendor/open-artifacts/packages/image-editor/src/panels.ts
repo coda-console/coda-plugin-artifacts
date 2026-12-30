@@ -69,7 +69,7 @@ export function createPanels(host: ProposalsCapability, desk: Desk, redraw: () =
     const things = desk.sight.list(from).filter(({ kind }) => kind === 'text' || kind === 'picture');
     const boxes = Object.fromEntries(things.flatMap(({ id }) => {
       if (had[id]) return [[id, had[id]]];
-      const box = desk.sight.box(from, id);
+      const box = desk.sight.boxOnPaper(from, id);
       return box ? [[id, { x: box[0], y: box[1], w: box[2] - box[0], h: box[3] - box[1] }]] : [];
     }));
     return { boxes, whole: Object.keys(boxes).length === things.length };

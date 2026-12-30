@@ -17,10 +17,10 @@ import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapab
 import { createElement } from 'react';
 import { createPictureAsk, type PictureAsk } from './ask.ts';
 import { connectBottom } from './bottom.ts';
-import { createCamera } from './camera.ts';
+import { createCamera, type Place } from './camera.ts';
 import { createDesk } from './desk.ts';
 import { connectFocus, placeIn, type PageFocus } from './focus.ts';
-import { createFonts } from './fonts.ts';
+import { createFonts, inkOf } from './fonts.ts';
 import { connectHands } from './hands.ts';
 import { connectLayers } from './layers.ts';
 import { connectVersions, type Versions } from './old-version.ts';
@@ -84,13 +84,13 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       later(false); // 不会来了的也不用再等：画面就是这样了
     },
   });
-  const sight = createSight(layers.code, pieces);
-  const camera = createCamera({ paper: () => desk.paper(), room });
+  const sight = createSight(layers.code, pieces, inkOf);
+  const camera = createCamera({ paper: () => desk.plane(), room });
   const desk = createDesk({ layers, sight, camera, touch, say: (text) => chrome.hint(text), changed() {
     chrome.changed();
     strips.touched();
   } });
-  const picture = createStage({ canvas, paper, code: layers.code, pieces, camera, most: keeps.cells, first: () => later(false), drew: () => later(false) });
+  const picture = createStage({ canvas, paper, code: layers.code, pieces, sight, camera, most: keeps.cells, first: () => later(false), drew: () => later(false) });
 
   const frames = watched({ n: 0 });
   const fonts = createFonts(layers, () => later(false));
@@ -162,7 +162,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       whole = false;
     });
   }
-  /** 画布上的一块在页面的哪儿，滚出去的也说。 */
+  /** 眼前那一张上的一块在页面的哪儿，滚出去的也说。 */
   const onPage = (box: Bounds): { x: number; y: number; w: number; h: number } => {
     const { x, y } = content.getBoundingClientRect();
     const [left, top, right, bottom] = camera.boxToScreen(box);
@@ -175,11 +175,12 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
   /** 「请助手做」的卡片要让开的：说的那样东西、看得见的标记。 */
   function avoid(): { x: number; y: number; w: number; h: number }[] {
     const { picked, area } = desk.hand.get();
-    const paper = desk.paper();
-    const box = area ? boundsOf(area) : picked ? sight.box(desk.docs(), picked.id) : null;
+    const plane = desk.plane();
+    const ring = area && sight.loop(desk.docs(), area);
+    const box = ring ? boundsOf(ring) : picked ? sight.box(desk.docs(), picked.id) : null;
     // 描边和四个角露在外面一点，也别压着。
     const around = ({ x, y, w, h }: ReturnType<typeof onPage>): ReturnType<typeof onPage> => ({ x: x - 8, y: y - 8, w: w + 16, h: h + 16 });
-    return [...(box ? [around(onPage(box))] : paper ? [onPage([0, 0, paper.w, paper.h])] : []), ...pins()];
+    return [...(box ? [around(onPage(box))] : plane ? [onPage([0, 0, plane.w, plane.h])] : []), ...pins()];
   }
   /** 助手刚改过的几层，描着亮一下。 */
   const fresh = new Map<string, ReturnType<typeof setTimeout>>();
@@ -217,7 +218,7 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
       if (boxes.length === 0 || camera.get().fitted) return;
       const [l, t, r, b] = boundsOf(boxes.flatMap(([left, top, right, bottom]) => [[left, top], [right, bottom]] as Point[]));
       const { w, h, top, bottom } = room();
-      const [near, far] = [camera.toPaper([0, top]), camera.toPaper([w, h - bottom])];
+      const [near, far] = [camera.fromScreen([0, top]), camera.fromScreen([w, h - bottom])];
       if (l >= near[0] && t >= near[1] && r <= far[0] && b <= far[1]) return;
       camera.center([(l + r) / 2, (t + b) / 2]);
     },
@@ -225,32 +226,46 @@ function open(content: HTMLElement, scope: string, chrome: Chrome, touch: boolea
     leave: () => void versions?.leave(),
   });
   if (caps.focus) focus = connectFocus({
-    desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf, toPaper: remarks.toPaper,
+    desk, focus: caps.focus, content, layer: put('div', 'im-over', content), placeOf: remarks.placeOf,
     old: () => versions?.n() ?? null, blank: () => versions?.blank() ?? (picture.painted() || away() ? null : '图还没画出来'), painted: picture.painted, away,
     shown: () => (versions?.drawn() ?? true) && picture.shown(), fresh: (one) => pieces.fresh(picture.facts().n, one), trying: () => tune?.panels.trying() ?? null, typing: typing.box, onPage,
     stay() {
       if (size === '' || !(versions?.drawn() ?? true)) return null;
       const n = versions?.n() ?? null;
       const layers = block.turned();
-      return { ...(n === null ? {} : { old: n }), ...camera.stays(), ...(layers === null ? {} : { layers }) };
+      return { ...(n === null ? {} : { old: n }), ...staysOnPaper(), ...(layers === null ? {} : { layers }) };
     },
   });
 
+  /** 停在哪，照原图记：下次打开裁法变了，还认得是照片的哪一点。换不过去、已经裁掉的，当没停过。 */
+  function staysOnPaper(): Partial<Place> {
+    const at = camera.stays();
+    const on = at && sight.onPaper(desk.docs(), [at.x, at.y]);
+    return on ? { x: on[0], y: on[1], zoom: at!.zoom } : {};
+  }
+  function backTo({ x, y, zoom }: Place): Place | null {
+    const { w, h } = desk.plane()!;
+    const on = sight.onPlane(desk.docs(), [x, y]);
+    // 没裁过的不看在不在里面：底下盖着一块时，正中本来就可能对着边外。
+    return on && (!desk.docs().has('frame') || (on[0] >= 0 && on[1] >= 0 && on[0] <= w && on[1] <= h)) ? { x: on[0], y: on[1], zoom } : null;
+  }
   let size = '';
-  // 上次停在哪。看着旧版本的，那一版画出来才算到了：它的画布可能和现在的不一样大。
+  // 上次停在哪。看着旧版本的，那一版画出来才算到了：它可能和现在的不一样大、裁得不一样。
   const place = placeIn(stayed);
   let returning = typeof stayed?.old === 'number' && versions !== null;
   function show(): void {
     if (!layers.ready() || !desk.paper()) return;
-    const { w, h } = desk.paper()!;
+    const { w, h, map } = desk.plane()!;
+    const now = JSON.stringify([w, h, map]);
     picture.show(desk.docs(), desk.trial()?.held ?? false, typing.hidden());
     const { picked } = desk.hand.get();
     const words = picked && desk.layer(picked.id)?.text;
     if (words) fonts.need(words.t); // 选中了就先取字体：双击进去就是对的样子
-    if (size !== `${w} ${h}`) {
+    if (size !== now) {
       const first = size === '';
-      size = `${w} ${h}`;
-      if (place && (first || returning)) camera.put(place);
+      size = now;
+      const at = place && (first || returning) ? backTo(place) : null;
+      if (at) camera.put(at);
       else camera.fit();
       if (first && returning) void versions!.again(stayed!.old as number).finally(() => {
         returning = false;

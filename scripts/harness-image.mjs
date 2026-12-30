@@ -405,7 +405,7 @@ async function click(selector, label = '') {
 /** 画布上的一点此刻在页面的哪儿。 */
 const onPage = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(), at = ${DESK}.camera.toScreen([${x}, ${y}]); return [box.x + at[0], box.y + at[1]]; })()`);
 /** 页面上的一点在画布的哪。 */
-const onPaper = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(); return ${DESK}.camera.toPaper([${x} - box.x, ${y} - box.y]); })()`);
+const onPaper = ([x, y]) => run(`(() => { const box = document.querySelector('.im-stage').getBoundingClientRect(); return ${DESK}.camera.fromScreen([${x} - box.x, ${y} - box.y]); })()`);
 const tapPaper = async (point) => press(...await onPage(point));
 /** 字里一处有笔画的地方，画布上的。 */
 const inkOf = (id) => run(`(() => { const layer = ${DESK}.layer(${JSON.stringify(id)}), { n, block: { w, h, at, data } } = ${DESK}.pieces.held(layer); let best = null, far = Infinity; for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) if (data[(y * w + x) * 4 + 3] > 200) { const d = Math.hypot(x - w / 2, y - h / 2); if (d < far) { far = d; best = [x, y]; } } return [layer.at[0] + (at[0] + best[0]) * n, layer.at[1] + (at[1] + best[1]) * n]; })()`);

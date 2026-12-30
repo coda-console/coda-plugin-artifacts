@@ -56,7 +56,7 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
 
   const list = (): Layer[] => desk.sight.list(desk.docs());
 
-  function rowOf(layer: Layer, image: HTMLCanvasElement | null, may: boolean, on: boolean): HTMLElement {
+  function rowOf(layer: Layer, image: HTMLCanvasElement | null, may: boolean, on: boolean, cropped: boolean): HTMLElement {
     const row = document.createElement('div');
     row.className = 'im-row';
     row.dataset.layerId = layer.id;
@@ -73,10 +73,11 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     const words = document.createElement('b');
     words.textContent = words.title = layer.name;
     name.append(words);
-    if (layer.by === 'agent') {
-      const by = document.createElement('small');
-      by.textContent = '助手加的';
-      name.append(by);
+    for (const said of [layer.by === 'agent' ? '助手加的' : '', cropped ? '在裁掉的地方' : '']) {
+      if (!said) continue;
+      const small = document.createElement('small');
+      small.textContent = said;
+      name.append(small);
     }
     const eye = document.createElement('button');
     eye.type = 'button';
@@ -109,12 +110,13 @@ export function connectLayers({ chrome, desk, thumb, was: left, mount }: LayersH
     const [all, may, docs] = [list(), desk.mayEdit(), desk.docs()];
     const picked = desk.hand.get().picked?.id ?? null;
     const images = all.map((layer) => thumb(docs, layer));
+    const cropped = all.map((layer) => desk.sight.cropped(docs, layer));
     const steps = desk.steps();
-    const now = JSON.stringify([all.map((layer, i) => [layer.id, layer.name, layer.hidden, layer.by, idOf(images[i]!)]), picked, may, steps]);
+    const now = JSON.stringify([all.map((layer, i) => [layer.id, layer.name, layer.hidden, layer.by, idOf(images[i]!), cropped[i]]), picked, may, steps]);
     if (now !== given) {
       given = now;
       const held = (document.activeElement?.closest('[data-layer-id]') as HTMLElement | null)?.dataset.layerId;
-      box.replaceChildren(...all.map((layer, i) => rowOf(layer, images[i]!, may, layer.id === picked)));
+      box.replaceChildren(...all.map((layer, i) => rowOf(layer, images[i]!, may, layer.id === picked, cropped[i]!)));
       if (held) box.querySelector<HTMLElement>(`[data-layer-id="${CSS.escape(held)}"] button`)?.focus({ preventScroll: true });
       if (foot) {
         foot.hidden = !may;

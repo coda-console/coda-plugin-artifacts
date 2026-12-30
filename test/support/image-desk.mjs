@@ -103,17 +103,18 @@ globalThis.cancelAnimationFrame ??= (id) => globalThis.clearImmediate(id);
 /** 一页：镜头停在左上角，`zoom` 是一或二分之一，画布正好铺满。 */
 export function openPage(layers, { zoom = 1, made = {} } = {}) {
   const { stage: stageOf = createStage, desk: deskOf = createDesk } = made;
-  const { w, h } = layers.docs().get('canvas');
+  const { w, h } = geometry.planeOf(layers.docs().get('canvas'), layers.docs().get('frame'));
   const camera = createCamera({ paper: () => ({ w, h }), room: () => ({ w: w * zoom, h: h * zoom, top: 0, bottom: 0, side: 0 }) });
   camera.take([0, 0], [0, 0], zoom);
   const said = [];
   let stage, firsts = 0, drews = 0;
   const pieces = createPieces({ layers, budget: 64 * 1024 * 1024, arrived: () => stage.arrived(), failed: (why) => said.push(why) });
-  const desk = deskOf({ layers, sight: createSight(layers.code, pieces), camera, touch: false, say: (text) => said.push(text), changed() {} });
+  const sight = createSight(layers.code, pieces);
+  const desk = deskOf({ layers, sight, camera, touch: false, say: (text) => said.push(text), changed() {} });
   let canvas = fakeCanvas(w * zoom, h * zoom);
   stage = createStageFor();
   function createStageFor() {
-    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, camera, most: 80, first: () => { firsts += 1; }, drew: () => { drews += 1; } });
+    return stageOf({ canvas, paper: { style: {} }, code: layers.code, pieces, sight, camera, most: 80, first: () => { firsts += 1; }, drew: () => { drews += 1; } });
   }
   const show = () => stage.show(desk.docs(), desk.trial()?.held ?? false);
   desk.onChange(show);

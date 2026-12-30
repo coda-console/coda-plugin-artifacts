@@ -1,6 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /**
  * 看哪儿、多大：屏幕上的位置 = 画布上的 × `zoom` + (x, y)，都从内容那一块的左上角算，单位是 CSS 像素。
+ * 「画布」是眼前的那一张（裁过、转过、加过边的，sight.ts 里叫平面），不是原图；原图那一头归 sight.ts。
  * 画布和屏幕之间只在这里换。别处拿 `zoom` 只换长短：屏幕上 6 点那么宽，在画布上是 `6 / zoom`。
  */
 import { watched, type Watched } from './watch.ts';
@@ -40,7 +41,7 @@ export interface Camera extends Watched<View> {
   /** 挪到让画布上的这一点停在 {@link middle}，不露出太多边外的空。 */
   center(p: Point): void;
   /** 屏幕上的一点在画布的哪。 */
-  toPaper(at: Point): Point;
+  fromScreen(at: Point): Point;
   /** 画布上的一点在屏幕的哪。 */
   toScreen(p: Point): Point;
   /** 画布上的一块在屏幕的哪。 */
@@ -171,7 +172,7 @@ export function createCamera({ paper, room }: CameraHost): Camera {
       const [[mx, my], [x, y]] = [middle(), toScreen(p)];
       pan(view.get(), mx - x, my - y);
     },
-    toPaper([x, y]) {
+    fromScreen([x, y]) {
       const now = view.get();
       return [(x - now.x) / now.zoom, (y - now.y) / now.zoom];
     },

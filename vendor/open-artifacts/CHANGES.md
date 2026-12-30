@@ -2299,3 +2299,17 @@ JSON 文件（`package.json`）没法写注释，改动只记在这里。
 | `editor-kit/src/chrome/{mount,styles}.ts` | 名字那一层最上面，一份一行「助手在「…」指着：…」，点了走 `open`。没给就和原来一样 |
 | `whiteboard-editor/src/services/deep-links.ts` | 听 `links.onArrival`：先回到现在的，再照板上的链接那样过去，能返回；板上没有那一处照样说 |
 | `html-editor/src/links.ts` | 同上；画面正重来的，等它好了再滚 |
+
+## 2026-12-30：裁过的图上，点在哪、画在哪
+
+文档里有 `frame`（裁剪、翻转、加边）的图，眼前那一张和原图是两套坐标。镜头只管眼前那一张和屏幕；眼前那一张和原图之间只在 `image-editor/src/sight.ts` 换，算法是 `lib/image/frame.mjs`。没有 `frame` 时两套一样，和原来一点不差。路径相对 `packages/image-editor/src/`。
+
+| 文件 | 改动 |
+| --- | --- |
+| `sight.ts` | `plane` 眼前那一张；`box`、`ring`、`under` 改成眼前的，`boxOnPaper` 还是原图的；`toPlane`、`toOwn`、`toPaper` 换那一层自己的坐标，`anchor`、`atFor` 换字和小图的 `at`，`loop`、`loopOnPaper` 换圈，`cropped` 说在不在裁掉的地方。 |
+| `camera.ts` | `toPaper` 改名 `fromScreen`：它回的是眼前那一张上的点。 |
+| `hands.ts`、`selection.ts`、`desk.ts` | 拖一层、拉角每一下先换成要记的数，再照要记的数画，松手不跳；选中记的是那一层自己的坐标；圈的一块切到照片以内，不超过 200 点。裁剪撤不回去的说得出是哪几样。 |
+| `typing.ts`、`fonts.ts`、`place.ts`、`knobs.ts` | 新加的字钉在照片的那一点上，打长了不跑；改完的字位置要补的，同一步带 `offset`；放图的正中钉在照片上。记不下是照片哪一点的地方说一句，不放。还没画好的字，页面自己量笔画。 |
+| `remarks.ts`、`focus.ts`、`ask.ts`、`outline.ts` | 批注、圈、助手指着的，画的时候才换到眼前；落在裁掉的地方的，标记停右上角，说「在裁掉的地方」。看着哪儿、停在哪，都照原图报、照原图记。 |
+| `stage.ts`、`main.ts` | 舞台照眼前那一张的大小铺，合成带上 `framed` 和字不缩时的大小；大小变了重新摆正。 |
+| `layers.ts`、`old-version.ts`、`props.tsx`、`panels.ts`、`pieces.ts` | 图层那一行说「在裁掉的地方」；和现在比时裁剪不当图层，单独说一句；面板算法拿到的框还是原图的。 |

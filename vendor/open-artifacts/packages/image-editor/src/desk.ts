@@ -5,18 +5,18 @@
  * 做别的事之前先叫 `settle`：打着的字、拨着的杆就地算一步，两件事不搅在一起。
  * 人点出来的走 `act`、`hold`；等网络等来的走 `arrive`、`offer`：那时人在做别的，不收正打着的字，也不换手上的。
  */
-import type { LayerAction, LayerReceipt, LayersCapability, PictureCanvas, PictureDocs, PictureLayer } from '@openartifactsai/runtime';
+import type { LayerAction, LayerReceipt, LayersCapability, PictureCanvas, PictureDocs, PictureLayer, PicturePlane } from '@openartifactsai/runtime';
 import type { Camera } from './camera.ts';
 import type { Layer } from './pieces.ts';
 import { layerIn, pathOf, seen, type Point, type Sight } from './sight.ts';
 import { watched, type Watched } from './watch.ts';
 
 export interface Hand {
-  /** 选中的那一层；`p` 是点在哪儿，从图层那一块选的没有。 */
+  /** 选中的那一层；`p` 是点在哪儿，照那一层自己的坐标：它挪了、画面裁了都还是那一点。从图层那一块选的没有。 */
   picked: { id: string; p: Point | null } | null;
-  /** 圈着的一块。 */
+  /** 圈着的一块，照片的坐标。 */
   area: Point[] | null;
-  /** 正在画的那一圈，一路经过的点。 */
+  /** 正在画的那一圈，一路经过的点，照眼前的那一张。 */
   path: Point[] | null;
   /** 拿在手上的。 */
   tool: 'area' | 'text' | null;
@@ -66,7 +66,10 @@ export interface Desk {
   layer(id: string): Layer | null;
   /** 不算手上在试的：拨杆从这里起。 */
   still(id: string): Layer | null;
+  /** 原图多大、是哪一张。 */
   paper(): PictureCanvas | null;
+  /** 眼前的那一张：裁过、转过、加过边的。 */
+  plane(): PicturePlane | null;
   mayEdit(): boolean;
   /** 拖得动、拉得大的：字、小图，看得见的。原图、调色拖不动。 */
   movable(id: string): boolean;
@@ -143,15 +146,19 @@ export interface DeskHost {
 /** 一项一项叫什么：和「这一层」、选中条上的字一样。 */
 const CALLED: Record<string, string> = {
   at: '位置', size: '大小', place: '先后', name: '名字', opacity: '不透明度', glow: '光晕', area: '圈的地方', hidden: '显示和隐藏',
+  box: '裁剪的框', pose: '朝向', pad: '加的边', round: '圆角', fill: '底色',
   'text.t': '字', 'text.size': '大小', 'text.weight': '粗细', 'text.color': '颜色', 'text.align': '对齐', 'text.line': '行距', adjust: '调色',
 };
 const AGAIN = '后来又改过';
 /** 撤销、重做时有几样没动，怎么跟人说。别人后来改过同一层的，说清是谁、哪几样；说不清的照模块给的原因说。 */
+const FRAMED = ['box', 'pose', 'pad', 'round', 'size', 'fill'];
 export function stuck({ done, skipped }: NonNullable<LayerReceipt['undone']>, way: string, layerOf: (id: string) => Layer | null): string {
   const [{ layer, by, why }] = skipped as [typeof skipped[number]];
-  const { name = null, kind = null } = layerOf(layer) ?? {};
+  // 裁剪也报成 `frame`，和编号正好叫这个的图层分开：几项的名字对得上，又没有这一层，或那几项图层没有。
+  const framed = layer === 'frame' && skipped.every(({ item }) => item !== null && FRAMED.includes(item) && (item !== 'size' || !layerOf(layer)));
+  const { name = null, kind = null } = framed ? { name: '裁剪' } : layerOf(layer) ?? {};
   const parts = [...new Set(skipped.flatMap(({ item, touched }) => (item === null ? touched ?? [] : [item]))
-    .map((item) => (item === 'opacity' && kind === 'adjust' ? '强弱' : CALLED[item] ?? CALLED[item.split('.')[0]!])))];
+    .map((item) => (item === 'opacity' && kind === 'adjust' ? '强弱' : framed && item === 'size' ? '成品大小' : CALLED[item] ?? CALLED[item.split('.')[0]!])))];
   if (name === null || parts.length < 1 || parts.length > 3 || parts.some((one) => one === undefined) || skipped.some((one) => one.layer !== layer || one.by !== by || (one.why !== AGAIN && !one.touched))) {
     return done ? `有 ${skipped.length} 处${why}，留着没动` : `${way}不了：${name === null ? '' : `「${name}」`}${why}`;
   }
@@ -281,6 +288,7 @@ export function createDesk({ layers, sight, camera, touch, say, changed }: DeskH
     layers, sight, camera, touch, docs, layer, still, mayEdit, settle, say,
     hand: { get: hand.get, subscribe: hand.subscribe },
     paper: picture,
+    plane: () => (picture() ? sight.plane(docs()) : null),
     movable(id) {
       const found = mayEdit() ? layer(id) : null;
       return found !== null && (found.kind === 'text' || found.kind === 'picture') && seen(found);

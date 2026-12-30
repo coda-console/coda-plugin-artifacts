@@ -15,7 +15,7 @@ test('画布上的点、一块换到屏幕，再换回来还是它；放大、�
     if (rand() < 0.5) camera.zoomTo(0.05 + rand() * 8, [some(1000), some(700)]);
     else camera.pan(camera.get(), some(600), some(600));
     const [a, b] = [[some(W), some(H)], [some(W), some(H)]];
-    near(camera.toPaper(camera.toScreen(a)), a, '来回');
+    near(camera.fromScreen(camera.toScreen(a)), a, '来回');
     assert.deepEqual(camera.boxToScreen([...a, ...b]), [...camera.toScreen(a), ...camera.toScreen(b)]);
     const { x, y, zoom } = camera.get();
     near(camera.toScreen(a), [a[0] * zoom + x, a[1] * zoom + y], '照镜头说的那几个数');

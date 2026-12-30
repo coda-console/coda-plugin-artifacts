@@ -1,6 +1,7 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 盖在画面上的描边：选中的框和它的四个角、正打着字的那一处、正圈着的和圈好的一块、正开着的那条批注说的那一块。 */
 import type { Desk } from './desk.ts';
+import type { PictureDocs } from '@openartifactsai/runtime';
 import { drawnArea, layerIn, type Bounds, type Point } from './sight.ts';
 
 /** 字的框往外让开一点，不压着笔画。 */
@@ -18,6 +19,15 @@ export function cornersOf(desk: Desk, id: string): [Point, Point, Point, Point] 
   return [[l, t], [r, t], [r, b], [l, b]];
 }
 
+/** 这几层，照那一份的裁法看。 */
+function cropped(layers: PictureDocs, like: PictureDocs): PictureDocs {
+  const out = new Map(layers);
+  const frame = like.get('frame');
+  if (frame) out.set('frame', frame);
+  else out.delete('frame');
+  return out.set('canvas', like.get('canvas')!);
+}
+
 export function createOutline(svg: SVGSVGElement, desk: Desk, said: () => Point[] | null, typed: () => Bounds | null, more: () => { ids: readonly string[]; look: string }[]): () => void {
   let drawn = '';
   const { sight, camera, hand } = desk;
@@ -33,14 +43,14 @@ export function createOutline(svg: SVGSVGElement, desk: Desk, said: () => Point[
   return () => {
     const { picked, area, path } = hand.get();
     const docs = desk.docs();
-    const paper = desk.paper();
+    const plane = desk.plane();
     const layer = picked && desk.layer(picked.id);
     const typing = typed();
     let out = '';
     for (const { ids, look } of more()) {
       for (const id of ids) {
-        // 旧版本里没有的那几层，照现在的地方描。
-        const from = desk.layer(id) ? docs : desk.layers.docs();
+        // 旧版本里没有的那几层，照现在的地方描，画在眼前的那一张上。
+        const from = desk.layer(id) ? docs : cropped(desk.layers.docs(), docs);
         const found = desk.layer(id) ?? layerIn(from, id);
         const ring = found && sight.ring(from, found);
         const box = found && sight.box(from, id);
@@ -56,9 +66,11 @@ export function createOutline(svg: SVGSVGElement, desk: Desk, said: () => Point[
       else if (box) out += frame(box, layer.kind === 'text' ? TEXT_ROOM : 0, 'im-sel');
       for (const [x, y] of cornersOf(desk, layer.id) ?? []) out += `<rect class="im-grab" x="${(x - GRAB / 2).toFixed(1)}" y="${(y - GRAB / 2).toFixed(1)}" width="${GRAB}" height="${GRAB}" rx="2"/>`;
     }
-    if (area) out += loop(area, 'im-area');
-    if (path && path.length > 1 && paper) out += loop(drawnArea(path, paper.w, paper.h, 3 / camera.get().zoom), 'im-area');
-    const talked = said();
+    const ring = area && sight.loop(docs, area);
+    if (ring) out += loop(ring, 'im-area');
+    if (path && path.length > 1 && plane) out += loop(drawnArea(path, plane.w, plane.h, 3 / camera.get().zoom), 'im-area');
+    const about = said();
+    const talked = about && sight.loop(docs, about);
     if (talked) out += loop(talked, 'im-area');
     if (out === drawn) return;
     drawn = out;
