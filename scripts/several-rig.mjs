@@ -243,7 +243,7 @@ export async function createRig({ sameHost = false, scale = null, engine = null 
     /** 选中几个字写批注，`send: false` 停在写着。 */
     p.remark = async (found, words, { within, send = true } = {}) => {
       await p.pick(found, within);
-      await p.click('.ca-chrome .cc-pop:not([hidden]) [data-id="say"]');
+      await p.click('.ca-chrome :is(.cc-pop, .cc-bar):not([hidden]) [data-id="say"]');
       await until('写字的框', () => p.each('textarea', '(node) => node.getRootNode().activeElement === node').then((all) => all.includes(true)));
       await page.insert(words);
       if (send) { await p.click('[data-cds-part=keep]'); await sleep(200); }

@@ -10,10 +10,14 @@ export interface Held {
   /** 是哪一样：文件变了锚会换，还是这一样。 */
   id: string;
   anchor: string;
+  /** 说着几处的：现在照哪一处摆。换了一处还是同一样，量到新的以前照原来的位置。 */
+  place?: string;
   /** 几个字刚选中的时候在哪：还选着的时候跟着它们所在的那一样，字的位置照这时差多少来算。 */
   box?: Rect;
 }
-export interface Spot extends Watched<{ about: string | null; at: Rect | null | undefined }> {
+/** `place`：`at` 量的是哪一处（{@link Held.place}）。 */
+export interface Where { about: string | null; at: Rect | null | undefined; place: string | null }
+export interface Spot extends Watched<Where> {
   hold(held: Held | null): void;
   stop(): void;
 }
@@ -23,7 +27,7 @@ const GONE_MS = 400;
 const DOT = 12;
 
 export function createSpot(page: Pick<Page, 'places' | 'select' | 'tools' | 'state' | 'on'>): Spot {
-  const state = watched<{ about: string | null; at: Rect | null | undefined }>({ about: null, at: undefined });
+  const state = watched<Where>({ about: null, at: undefined, place: null });
   let held: Held | null = null;
   let turn = 0;
   /** 网页里还选着的几个字；它们离所在的那一样多远，量过一次就记着（回头再选中时网页可能滚过了）。 */
@@ -37,8 +41,9 @@ export function createSpot(page: Pick<Page, 'places' | 'select' | 'tools' | 'sta
   };
   function put(at: Rect | null): void {
     clearTimeout(timer);
-    if (at === null && state.get().at !== null) timer = setTimeout(() => state.set({ at: null }), GONE_MS);
-    else state.set({ at });
+    const place = held?.place ?? null;
+    if (at === null && state.get().at !== null) timer = setTimeout(() => state.set({ at: null, place }), GONE_MS);
+    else state.set({ at, place });
   }
   const placing = page.places('spot', {
     places: ({ text }) => {
@@ -78,13 +83,14 @@ export function createSpot(page: Pick<Page, 'places' | 'select' | 'tools' | 'sta
     subscribe: state.subscribe,
     hold(next) {
       const same = next?.id === held?.id;
-      if (same && next?.anchor === held?.anchor) return;
+      const there = same && next?.place === held?.place;
+      if (there && next?.anchor === held?.anchor) return;
       held = next;
-      if (!same) {
+      if (!there) {
         few = next?.box ?? null;
         turn += 1;
         clearTimeout(timer);
-        state.set({ about: next?.id ?? null, at: undefined });
+        if (!same) state.set({ about: next?.id ?? null, at: undefined, place: null });
       }
       draw();
       placing.again();

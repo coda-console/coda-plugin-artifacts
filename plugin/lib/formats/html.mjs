@@ -13,7 +13,7 @@ import { ARTIFACT_KIND, TEXT_KIND } from '../protocols.mjs';
 import { makeAnchor } from '../text/anchor.mjs';
 import { FOLDED, folded, foldsOf } from '../folds.mjs';
 import { oneLine } from '../text.mjs';
-import { TEXT_PATH, body, placesLabel, placesOf, textMembers, textOf } from './text-file.mjs';
+import { GONE, MANY_PLACES, TEXT_PATH, body, placesLabel, placesOf, textMembers, textOf } from './text-file.mjs';
 
 const FILE = '网页';
 /** 网页常把图片、字体、脚本库整个写在里面，比文档大得多。 */
@@ -42,8 +42,14 @@ const at = ({ at: [x, y] }) => `从左 ${Math.round(x * 100)}%、从上 ${Math.r
 const around = ({ beside, wide, ...view }) => `（${at(view)}${beside ? `，旁边最近的是${kindOf(beside.tag, beside.words)}` : ''}；当时网页宽 ${wide}）`;
 /** 一样东西够大时，点在它的哪里。 */
 const pointed = (view) => (view?.at && !view.empty && Math.max(...view.of) > FAR ? `；点在${at(view)} 处` : '');
-/** 源码里没有写 <body> 的网页上，指着整页或整页里的一点。 */
-const wholePage = ({ seen, view }) => (seen ? `脚本画出来的${said(seen.words) || '一块'}${view.empty ? `的空白处${around(view)}` : pointed(view)}；源码里没有装着它的标签` : view.empty ? `整页的空白处${around(view)}` : '整页');
+const pair = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite);
+
+// 源码里没有标签装着的（没写 <body> 的网页）：锚着整份，`view` 记着在画面上怎么指的。
+const isFramed = (location) => location?.whole === true && pair(location.view?.at) && pair(location.view?.of);
+const PAGE = '整页';
+/** 指的是谁：脚本画出来的一样、空白处的一个点；都不是就是走到了整页。叫什么只在这里定，收不收（isSpot）也照它。`brief`：不带画面上的原话。 */
+const inPage = ({ seen, view }, brief = false) => `${seen?.trail ? `脚本画出来的${(!brief && said(seen.words)) || '一块'}` : PAGE}${view.empty ? '的空白处' : ''}`;
+const wholePage = ({ seen, view }) => `${inPage({ seen, view })}${view.empty ? around(view) : seen?.trail ? pointed(view) : ''}${seen?.trail ? '；源码里没有装着它的标签' : ''}`;
 
 /** 一份模板在画面上抄出了好几份，指的是哪一份。 */
 const copies = ({ seen }) => (seen?.copy ? `；它在画面上有 ${seen.copy[1]} 份，指的是第 ${seen.copy[0] + 1} 份${said(seen.words)}` : '');
@@ -157,18 +163,20 @@ export const htmlFormat = Object.freeze({
   },
   anchorSummary(thread) {
     const { location } = thread;
-    if (location?.whole === true && location.view) return { quote: location.seen?.words || (location.view.empty ? '整页的空白处' : '整页') };
-    if (!isElementAnchor(location)) return plain.anchorSummary(thread);
-    const { element: was, view } = location;
-    const quote = was.seen?.trail ? oneLine(was.seen.words, 80) || '脚本画出来的一块' : was.part ? oneLine(quoteOf(location.text), 80) : recorded(was);
+    const bare = location?.whole === true && location.view;
+    if (!bare && !isElementAnchor(location)) return plain.anchorSummary(thread);
+    const { view } = location, was = bare ? location : location.element; // 锚着整份的，seen 记在外面一层
+    const quote = was.seen?.trail ? oneLine(was.seen.words, 80) || '脚本画出来的一块' : bare ? PAGE : was.part ? oneLine(quoteOf(location.text), 80) : recorded(was);
     return { quote: view?.empty ? `${quote}的空白处` : quote };
   },
+  /** 锚着整份、说得出是里头哪一处的（inPage）；叫整页的不算。 */
+  isSpot: (location) => isFramed(location) && inPage(location) !== PAGE,
   /** 人的焦点：`seeing` 同文档（露着的行），`selected` 是选中的那一处，样子同批注的 location。 */
   focusForAgent(sight, documents) {
     const { selected } = sight;
     const answer = plain.focusForAgent(sight, documents);
     const text = documents && body(documents);
-    const whole = selected?.whole === true && Array.isArray(selected.view?.at) && Array.isArray(selected.view.of);
+    const whole = isFramed(selected);
     if (!whole && !isElementAnchor(selected)) return answer;
     const thread = { anchor: null, location: selected };
     const one = whole || typeof text !== 'string' ? null : findAnchor(text, selected);
@@ -185,12 +193,23 @@ export const htmlFormat = Object.freeze({
     if (location?.whole === true && location.view) return wholePage(location);
     return isElementAnchor(location) ? where(body(documents) ?? '', location) : plain.describeAnchor(thread, documents);
   },
-  /** 助手在一处原文上新开批注时的锚点：`snippets` 是原文片段，每个都要恰好出现一次；锚在包住第一个的最里面那个元素上。 */
+  briefAnchor(thread, documents) {
+    const { location } = thread;
+    if (location?.whole === true && location.view) return { where: inPage(location, true), gone: false };
+    if (!isElementAnchor(location)) return plain.briefAnchor(thread, documents);
+    const { sure, element: one, part } = findAnchor(body(documents) ?? '', location);
+    if (!one) return GONE;
+    const page = pageOf(body(documents));
+    const drawn = Boolean(location.element.seen?.trail); // 脚本画的，只知道在哪个元素里
+    const at = `${drawn ? `第 ${lineOf(page, one.start)} 行` : rowsOf(page, (part ?? one).start, (part ?? one).end)} <${one.tag}>${drawn ? ' 里脚本画的' : location.view?.empty ? ' 的空白处' : ''}`;
+    return { where: `${sure === 'exact' ? '' : sure === 'likely' ? '多半是' : '说不准，可能是'}${at}`, gone: false };
+  },
+  /** 助手在一处原文上新开批注时的锚点：`snippets` 是原文片段，每个都要恰好出现一次；一段一处，锚在包住它的最里面那个元素上，最多标前 MANY_PLACES 处。 */
   anchorFor(snippets, documents) {
     const text = body(documents) ?? '';
     const places = placesOf(text, snippets);
-    const [{ start, end }] = places;
-    return { anchor: '', label: placesLabel(text, places), location: anchorAround(text, start, end) ?? { text: makeAnchor(text, start, end) } };
+    const [location, ...more] = places.slice(0, MANY_PLACES).map(({ start, end }) => anchorAround(text, start, end) ?? { text: makeAnchor(text, start, end) });
+    return { anchor: '', label: placesLabel(text, places), location, ...(more.length > 0 ? { places: more } : {}) };
   },
   editHint: (toolName) => `要改网页：先用 ${toolName(TEXT_KIND, 'read')} 读，再用 ${toolName(TEXT_KIND, 'write')} 改要改的那几处，不要把整份重新排版；不要直接改文件，那样归不到条目上（见技能 html）。`,
 });

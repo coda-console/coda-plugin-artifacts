@@ -13,11 +13,14 @@ export function talking(h) {
     await one.click(POINT);
     await until('在指了', async () => (await picked(one)).on);
   };
+  /** 外面选上了，还要说给框里、框里再画出来。台子几毫秒就来下一下，浏览器又先办鼠标后办这句话；人没这么快，等它画过两帧。 */
+  const heard = (one = h) => one.inside('new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))').catch(() => {});
   /** 指中网页里的一样，等它选上。 */
   async function choose(selector, n, how, one = h) {
     const before = await one.run(`${DESK}.pointing.get().picked?.id ?? 0`);
     const spot = await one.touch(selector, n, how);
     await until(`选中「${selector}」`, () => one.run(`(${DESK}.pointing.get().picked?.id ?? 0) > ${before}`));
+    await heard(one);
     return spot;
   }
   const field = (one = h) => one.run(`(() => { let at = document.activeElement; while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement; return at?.tagName === 'TEXTAREA' ? at.value : null; })()`);
@@ -57,5 +60,5 @@ export function talking(h) {
     await h.click('.ca-chrome [data-id="comments"]');
     await until('全部批注', () => run(`${store}.listOpen`));
   };
-  return { store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, markSpot, pressMark, openId, marks, eye, list };
+  return { heard, store, WORDS, POINT, picked, pointAt, choose, field, say, threads, saved, card, notes, markSpot, pressMark, openId, marks, eye, list };
 }

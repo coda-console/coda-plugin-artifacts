@@ -20,10 +20,11 @@ export function arrivedAt(page: Pick<Page, 'shown' | 'file'>): PageShown | null 
   return shown && typeof shown.text === 'string' && (shown.trial || shown.text === page.file().text) ? shown : null;
 }
 
-/** 画在网页上的几处。`press`：人点了标记；`at` 是它在页面上的位置。 */
+/** 画在网页上的几处。`press`：人点了标记；`at` 是它在页面上的位置。`keeps`：点这一颗不算点旁边，开着的卡片由 `press` 收拾。 */
 export interface MarksSource {
   draw(shown: PageShown): Mark[];
   press?(id: string, at: DOMRect): void;
+  keeps?(id: string): boolean;
 }
 /** 要知道现在在哪的几处。位置是页面坐标；看不见是 `null`。 */
 export interface PlacesSource {
@@ -41,7 +42,7 @@ export interface PageEvents {
   /** 文件变了。`before` 是上一份。 */
   file: { text: string; before: string };
   /** 框里的手说的，除了已经分给各路的 `mark`、`where`，和问了才答的 `ring`、`revealed`。 */
-  heard: { message: InsideSays; shown: PageShown };
+  heard: { message: InsideSays; shown: PageShown; kept?: boolean };
   /** 选中的那一处挪了，页面坐标。 */
   selected: Placed | null;
   /** 人点了不是网址的链接，原样（`links.ts`）。 */
@@ -89,7 +90,7 @@ export interface Page {
   /** 各路画着的标记说的那几样现在在哪，页面坐标（标记占着哪一块见 pins.ts）；`few`：说的是几个字。要的时候才跟着量；挪了、多了少了叫 `moved`。 */
   pins(moved: () => void): { placed(): { few: boolean; rect: Placed }[]; stop(): void };
   /** 点按归我们、还给网页。 */
-  point(on: boolean): void;
+  point(on: boolean, many?: boolean): void;
   /** 没在指的时候也报：选中了哪几个字（`words`），眼前露着哪几样（`seen`）。 */
   attend(): void;
   /** 从 `at` 往外第 `up` 圈是什么；`shown` 是照哪一份文字答的。没有在跑的框、认不出、框撤下了是 `null`。 */
@@ -208,8 +209,9 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     if (message.kind === 'mark') {
       const [owner, id] = split(message.id);
       const { x, y, width, height } = onPage(message.rect);
-      tell('heard', { message, shown });
-      marks.get(owner)?.press?.(id, new DOMRect(x, y, width, height));
+      const source = marks.get(owner);
+      tell('heard', { message, shown, ...(source?.keeps?.(id) ? { kept: true } : {}) });
+      source?.press?.(id, new DOMRect(x, y, width, height));
       return;
     }
     if (message.kind === 'where') return arrived(message.select, message.places);
@@ -217,7 +219,8 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
     if (message.kind === 'ready' && !selecting?.(shown) && [...places.values()].every((one) => one.places(shown).length === 0)) arrived(null, []);
     if (message.kind === 'ring') return rings.shift()?.(message.at && { at: message.at, up: message.up, more: message.more, shown });
     if (message.kind === 'revealed') return reveals.get(message.id)?.(message.ok);
-    tell('heard', { message, shown });
+    // 圈的编号说给外面时带着哪一路的名字，这里去掉。
+    tell('heard', { message: message.kind === 'pointed' && message.on ? { ...message, on: message.on.map((id) => split(id)[1]) } : message, shown });
   }
 
   view = capability.attach(place, {
@@ -313,7 +316,7 @@ export function openPage(capability: PageCapability, place: HTMLElement, title: 
       });
       return { placed: () => at, stop: placing.stop };
     },
-    point: (on) => set('point', { kind: 'point', on }),
+    point: (on, many = false) => set('point', { kind: 'point', on, ...(many ? { many } : {}) }),
     attend: () => set('listen', { kind: 'listen', words: true, press: true, seen: true }),
     ring: (at, up) => new Promise((done) => {
       rings.push(done);

@@ -1,5 +1,5 @@
 // 框里那只手的测试台用的两个浏览器：Chrome（cdp.mjs）和系统的 WebKit（inside-webkit.swift，现编现用，只在 macOS 上）。
-// open(url) 回答 { evaluate, act, shot, close }：act 照页里 __want 写的发真的鼠标、手指、键盘（text 是一下放进去的几个字）；shot 回答一张 PNG。Chrome 的另有 problems（没处理的错误）、frame（页里那个框的调试协议，见 cdp.mjs）。
+// open(url) 回答 { evaluate, act, shot, close }：act 照页里 __want 写的发真的鼠标、手指、键盘（text 是一下放进去的几个字；鼠标的带 shift 就是按着 ⇧）；shot 回答一张 PNG。Chrome 的另有 problems（没处理的错误）、frame（页里那个框的调试协议，见 cdp.mjs）。
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,12 +20,15 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
       const page = await browser.page({ width, height, mobile: touch, dark, newWindow: true, guard });
       await page.goto(address);
       const mouse = (type, x, y, more = {}) => page.call('Input.dispatchMouseEvent', { type, x, y, ...more });
-      const act = async ({ type, x, y, key, meta, by, toX, toY, text, how, points }) => {
+      const act = async ({ type, x, y, key, meta, by, toX, toY, text, how, points, shift, count = 1 }) => {
+        const held = shift ? { modifiers: 8 } : {};
         if (type === 'click' && touch) { // 按下、抬起一起发：等按下那一趟回来再抬，机器忙时会超过半秒，轻点就成了长按
           await Promise.all([['touchStart', [{ x, y }]], ['touchEnd', []]].map(([kind, touchPoints]) => page.call('Input.dispatchTouchEvent', { type: kind, touchPoints })));
-        } else if (type === 'click') await page.click(x, y);
+        } else if (type === 'click' && !shift) await page.click(x, y);
+        else if (type === 'click') for (const kind of ['mousePressed', 'mouseReleased']) await mouse(kind, x, y, { button: 'left', clickCount: count, ...held }); // `count`：紧接着的第几下
+        else if (type === 'shift') await page.call('Input.dispatchKeyEvent', { type: how === 'down' ? 'rawKeyDown' : 'keyUp', key: 'Shift', code: 'ShiftLeft', windowsVirtualKeyCode: 16, ...(how === 'down' ? { modifiers: 8 } : {}) }); // 只按着、只松开 ⇧
         else if (type === 'down' || type === 'up') await mouse(type === 'down' ? 'mousePressed' : 'mouseReleased', x, y, { button: 'left', clickCount: 1 });
-        else if (type === 'move') await mouse('mouseMoved', x, y);
+        else if (type === 'move') await mouse('mouseMoved', x, y, how === 'down' ? { button: 'left', buttons: 1 } : {}); // `how: 'down'`：按着键挪
         else if (type === 'key') await page.key(key, meta ? { modifiers: 4 } : {});
         else if (type === 'text') await page.insert(text);
         else if (type === 'size') await page.call('Emulation.setDeviceMetricsOverride', { width: x, height: y, deviceScaleFactor: 0, mobile: touch }); // 转屏
@@ -41,9 +44,9 @@ export async function chrome({ width = 800, height = 600, touch = false, launch:
           await new Promise((next) => setTimeout(next, 900));
           await page.call('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
         } else if (type === 'drag') {
-          await mouse('mousePressed', x, y, { button: 'left', clickCount: 1 });
-          for (let i = 1; i <= 4; i += 1) await mouse('mouseMoved', x + ((toX - x) * i) / 4, y + ((toY - y) * i) / 4, { button: 'left', buttons: 1 });
-          await mouse('mouseReleased', toX, toY, { button: 'left', clickCount: 1 });
+          await mouse('mousePressed', x, y, { button: 'left', clickCount: 1, ...held });
+          for (let i = 1; i <= 4; i += 1) await mouse('mouseMoved', x + ((toX - x) * i) / 4, y + ((toY - y) * i) / 4, { button: 'left', buttons: 1, ...held });
+          await mouse('mouseReleased', toX, toY, { button: 'left', clickCount: 1, ...held });
         }
       };
       return { evaluate: page.evaluate, act, shot: page.screenshot, problems: page.problems, frame: page.frame, close: page.close, front: () => page.call('Page.bringToFront') };

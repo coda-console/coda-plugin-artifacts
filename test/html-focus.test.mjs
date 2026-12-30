@@ -20,7 +20,7 @@ function world({ was = null, title = null } = {}) {
   const page = openPage({ tools: pageTools, file: () => ({ text: TEXT, version: 5 }), onFile: () => () => {}, attach: (_, on) => ((bound = on), view) }, place, '题');
   createFocus({
     focus: focus = { taps: 0, moves: 0, watch: (look) => ((sight = look), { moved() {}, pressed() {}, stop() {} }), point: () => point, onChange: () => () => {}, clear() {} },
-    page, pointing: still({ on: false, picked: null }), old: still({ n: was?.version ?? null }), panels: still({ source: title && { title: () => title } }), layer: {}, covered: () => ({ top: 0, bottom: 0 }),
+    page, pointing: still({ on: false, picked: null }), chosen: still([]), old: still({ n: was?.version ?? null }), panels: still({ source: title && { title: () => title } }), layer: {}, covered: () => ({ top: 0, bottom: 0 }),
   });
   return { point: (next) => (point = next), draws: (next, tried = false) => ([text, trial] = [next, tried]), hands, shown, taps: () => focus.taps, moves: () => focus.moves, ready: () => focus.surface.ready(), swapped: () => bound.shown(shown()), paint: (spots) => focus.surface.paint(spots), sight: () => sight(), says: (message) => bound.heard(message, shown()), state: (next) => bound.changed(state = { ...state, ...next }) };
 }

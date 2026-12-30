@@ -15,6 +15,8 @@ export interface FocusHost {
   focus: FocusCapability | null;
   page: Page;
   pointing: Pick<Pointing, 'get' | 'subscribe'>;
+  /** 没说话时选着的几处。 */
+  chosen: { get(): readonly string[]; subscribe(watcher: () => void): () => void };
   old: Pick<Old, 'get' | 'subscribe'>;
   panels: Pick<Panels, 'get' | 'subscribe'>;
   /** 盖着网页的一整块，那句话和边上那几条放在里面。 */
@@ -31,7 +33,7 @@ const SKIN = `
 .ring.few[data-tone=pointed]{outline:none;box-shadow:none}
 .ring.few[data-tone=pointed]>i{outline:2px solid #9333ea;outline-offset:2px;border-radius:3px;box-shadow:0 0 0 7px rgba(147,51,234,.16)}`;
 
-export function createFocus({ focus, page, pointing, old, panels, layer, covered, stay }: FocusHost): Focus {
+export function createFocus({ focus, page, pointing, chosen, old, panels, layer, covered, stay }: FocusHost): Focus {
   if (!focus) return { dismiss: () => false, stop: () => {} };
   const { tools } = page;
 
@@ -54,11 +56,12 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
     const at = versionOf(running ? shown!.text : (page.old() ?? page.file()).text);
     // 以画面上的为准：拨了、画面还没换上时照平常说；换上以后不是任何一版。
     const title = running && shown!.trial && at === null ? panels.get().source?.title?.() ?? null : null;
-    const picked = n === null ? pointing.get().picked?.anchor ?? words : null;
+    const [picked, ...others] = n !== null ? [] : chosen.get().length > 0 ? chosen.get() : [pointing.get().picked?.anchor ?? words ?? ''].filter(Boolean);
+    const placed = (anchor: string): JsonRecord => JSON.parse(anchor) as JsonRecord;
     return {
       at,
       seeing: running && seen ? tools.lines(seen.text, seen.at) : null,
-      selected: picked ? (JSON.parse(picked) as JsonRecord) : null,
+      selected: picked ? { ...placed(picked), ...(others.length > 0 ? { places: others.map(placed) } : {}) } : null,
       ...(n === null ? {} : { old: true as const }),
       ...(title === null ? {} : { trying: title }),
       ...(running ? {} : { blank: '网页没在跑' }),
@@ -213,6 +216,7 @@ export function createFocus({ focus, page, pointing, old, panels, layer, covered
       both();
     }),
     pointing.subscribe(() => watching.moved()),
+    chosen.subscribe(() => watching.moved()),
     old.subscribe(both),
     panels.subscribe(both),
   ];

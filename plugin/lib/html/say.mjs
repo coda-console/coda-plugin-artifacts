@@ -6,6 +6,7 @@ import { plainOf } from './words.mjs';
 
 const KINDS = {
   button: '按钮', a: '链接', p: '段落', li: '列表项', td: '格子', th: '格子', tr: '表格的一行', table: '表格', form: '表单', video: '视频', iframe: '嵌着的网页',
+  ul: '列表', ol: '列表', dl: '列表', nav: '导航', header: '页头', footer: '页脚',
   ...Object.fromEntries(['img', 'svg', 'canvas', 'picture'].map((tag) => [tag, '图片'])),
   ...Object.fromEntries(['input', 'textarea', 'select'].map((tag) => [tag, '输入框'])),
   ...Object.fromEntries([1, 2, 3, 4, 5, 6].map((level) => [`h${level}`, '标题'])),

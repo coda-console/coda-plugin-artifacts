@@ -85,7 +85,8 @@ export function steps(h) {
           await h.showing(text);
         }
         assert.equal(await why(anchor), null, '照起笔时的锚已经问不出来');
-        assert.equal(await run(`${DESK}.comments.create(${JSON.stringify(anchor)}, '改过几版以后说的')`), true);
+        // 留话框交的是跟到现在的那个锚。
+        assert.equal(await run(`(() => { const { store, create } = ${DESK}.comments; return create(store.getState().draft, '改过几版以后说的'); })()`), true);
         const { threads } = await h.artifact('threads', { file: name });
         const { thread } = await h.artifact('threads', { file: name, thread: threads[0].id });
         assert.match(thread.messages[0].look?.text ?? '没带', /字|底色/);

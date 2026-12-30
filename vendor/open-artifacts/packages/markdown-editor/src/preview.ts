@@ -4,6 +4,7 @@
  * 每一块在源码里是哪一段由 paper 给，块里面再按差异对到字：批注的标记、选字新开、来回切换时停在原处都靠它。
  * 写成源码的图（```mermaid）由 paper 的 figures 画：位置按格子认，点一格等于选中它在源码里的那几个字。
  */
+import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import { drawPaper, type Block } from '@openartifactsai/editor-kit/paper';
 import { createFigures } from '@openartifactsai/editor-kit/paper/figures';
@@ -13,6 +14,7 @@ import type { ChangeDesc } from '@codemirror/state';
 import { blockMark, type BlockMark } from './block-mark.ts';
 import { placesOf } from './find.ts';
 import { FOUND_AT, railIn, type Box, type Sheet, type Where } from './sheet.ts';
+import { rangesOf, sameRange } from './tracker.ts';
 
 /** `#…` 指的那一处在正文第几行（从 1 起）；没有回答 undefined。白板上的文档卡问的是同一个函数。 */
 export const lineOfPlace = (text: string, place: string): number | undefined => placeOf(text, place)?.line;
@@ -38,10 +40,14 @@ const textsIn = (root: Node): Text[] => {
 };
 
 const QUOTED = 'md-quoted';
+const QUOTED_MAIN = 'md-quoted-main';
 const POINTED = 'md-pointed';
 const FOUND = 'md-found';
 const FOUND_NOW = 'md-found-now';
 /** 这几样各是一段：找字不跨过去。 */
+/** 点一下说的是哪一整样，从里往外找。 */
+const WHOLE = 'p, li, h1, h2, h3, h4, h5, h6, td, th, pre, dt, dd, summary';
+const IMAGE = 'img, .md-image';
 const PIECE = 'p, li, h1, h2, h3, h4, h5, h6, td, th, pre, dt, dd, summary, blockquote, div';
 
 /** 画出来的这一块和它在源码里的那一段（`source`）按字对起来。预览里的批注和看效果共用。 */
@@ -77,6 +83,8 @@ export interface PreviewOptions {
   reflow?(change: () => void): void;
   /** 点了图上的一格（或整张图），或者点中的不算了：`selected()` 的回答变了。不给就不认点。 */
   onPick?(): void;
+  /** 正在一处一处加减：点图说的是整张（归 {@link Sheet.piece}），链接不打开。 */
+  adding?(): boolean;
 }
 
 /** 滚动停下来这么久才算停，毫秒。 */
@@ -119,7 +127,7 @@ export function following(tools: TextTools | null): { next(text: string): void; 
 }
 
 /** 预览那一块。 */
-export function createPreview(parent: HTMLElement, tools: TextTools | null, { open, dir, starts, reflow = (change) => change(), onPick }: PreviewOptions): Preview {
+export function createPreview(parent: HTMLElement, tools: TextTools | null, { open, dir, starts, reflow = (change) => change(), onPick, adding = () => false }: PreviewOptions): Preview {
   const scroller = document.createElement('article');
   scroller.className = 'md-preview';
   scroller.tabIndex = 0;
@@ -227,6 +235,22 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
     return exact ? { from: start.exact!, to: end.exact! } : { from: start.block.from, to: end.block.to };
   };
 
+  /** 一张图片在源码里的 `![…](…)`；一块里有几张按先后对，数对不上（写成 `<img>` 的）就是那一整块。 */
+  const imageRange = (image: Element): TextRange | null => {
+    const block = blocks.findLast((one) => one.element.contains(image));
+    if (!block) return null;
+    const written = [...drawn!.slice(block.from, block.to).matchAll(/!\[(?:[^\]\\]|\\.)*\]\((?:[^()\\]|\\.|\([^()]*\))*\)/g)];
+    const all = [...block.element.querySelectorAll(IMAGE)];
+    const mine = written.length === all.length ? written[all.indexOf(image)] : undefined;
+    return mine ? { from: block.from + mine.index, to: block.from + mine.index + mine[0].length } : { from: block.from, to: block.to };
+  };
+  /** 说的正好是一张图片时，画着的那一张。 */
+  const imageOf = (range: TextRange): Element | undefined => {
+    const block = blockAt(range.from);
+    return block && [...block.element.querySelectorAll(IMAGE)].find((one) => sameRange(range, imageRange(one)));
+  };
+  const covers = ({ left, top, right, bottom }: Box, x: number, y: number): boolean => x >= left && x <= right && y >= top && y <= bottom;
+
   /** 顶上留的白：左上、右上浮着的那两块占着它，看得见的从它下面算起。 */
   const lead = (): number => parseFloat(getComputedStyle(scroller).paddingTop) || 0;
   const edge = (): number => scroller.getBoundingClientRect().top + lead();
@@ -281,7 +305,7 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
   };
   const up = (): void => void (held = false);
   const tap = (event: MouseEvent): void => {
-    if (!onPick || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > TAP || !(document.getSelection()?.isCollapsed ?? true)) return;
+    if (!onPick || adding() || Math.hypot(event.clientX - pressed.x, event.clientY - pressed.y) > TAP || !(document.getSelection()?.isCollapsed ?? true)) return;
     const range = figures.at(event.target as Element, event.clientX, event.clientY);
     if (range) pick(range);
   };
@@ -297,7 +321,7 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
     // 视图的框里跳走就回不来了：一律拦下，去哪交给 `open`。
     event.preventDefault();
     const written = link.getAttribute('data-link');
-    if (event.type === 'click' && written !== null) open(written);
+    if (event.type === 'click' && written !== null && !adding()) open(written);
   };
   scroller.addEventListener('click', click);
   scroller.addEventListener('auxclick', click);
@@ -330,7 +354,7 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
       for (const type of ['pointerup', 'pointercancel'] as const) document.removeEventListener(type, up, true);
     },
     box(range) {
-      const drawnIn = figures.box(range);
+      const drawnIn = figures.box(range) ?? imageOf(range)?.getBoundingClientRect();
       if (drawnIn) return drawnIn;
       const page = toPage(range);
       const rects = page && [...page.getClientRects()].filter((rect) => rect.width > 0);
@@ -371,6 +395,27 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
       const block = node && body.contains(node) ? blocks.findLast((one) => one.element.contains(node)) : undefined;
       return block ? { from: block.from, to: Math.min(block.to, block.from + 1) } : null;
     },
+    piece(x, y) {
+      const node = document.elementFromPoint(x, y);
+      if (!node || node === body || !body.contains(node)) return null;
+      const figure = drawnBlocks.find((one) => one.element.contains(node));
+      if (figure) return { from: figure.from, to: figure.to };
+      const image = node.closest(IMAGE);
+      if (image) return imageRange(image);
+      const element = node.closest(WHOLE) ?? blocks.findLast((one) => one.element.contains(node))?.element;
+      if (!element || !body.contains(element)) return null;
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      // 列表的一项只到它自己的字，套在里面的几项另算。
+      const inner = element.matches('li') ? element.querySelector('ul, ol') : null;
+      if (inner) range.setEndBefore(inner);
+      return toSource(range);
+    },
+    onWords(range, x, y) {
+      const pictured = figures.box(range) ?? imageOf(range)?.getBoundingClientRect();
+      if (pictured) return covers(pictured, x, y);
+      return [...(toPage(range)?.getClientRects() ?? [])].some((one) => covers(one, x, y));
+    },
     hold(range) {
       const { top, bottom } = scroller.getBoundingClientRect();
       let height = (): number | undefined => (range ? this.box(range)?.top : undefined);
@@ -406,13 +451,21 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
         },
       });
     },
-    light(range) {
+    light(range, main = null) {
       const marks = window.CSS?.highlights;
-      figures.ring('quoted', range ? [range] : []);
-      if (range) figures.reveal(range);
-      const page = range && toPage(range);
-      if (page) marks?.set(QUOTED, new Highlight(page));
-      else marks?.delete(QUOTED);
+      const all = rangesOf(range);
+      figures.ring('quoted', all);
+      const shown = main ?? (all.length === 1 ? all[0]! : null);
+      if (shown) figures.reveal(shown);
+      for (const old of body.querySelectorAll('.md-image-lit')) old.classList.remove('md-image-lit');
+      const images = all.map(imageOf);
+      for (const image of images) image?.classList.add('md-image-lit');
+      const pages = all.flatMap((one, n) => (images[n] ? [] : [{ page: toPage(one), deep: sameRange(one, main) }]));
+      for (const [name, deep] of [[QUOTED, false], [QUOTED_MAIN, true]] as const) {
+        const own = pages.flatMap((one) => (one.page && one.deep === deep ? [one.page] : []));
+        if (own.length > 0) marks?.set(name, new Highlight(...own));
+        else marks?.delete(name);
+      }
     },
     point(ranges) {
       const marks = window.CSS?.highlights;
@@ -499,7 +552,8 @@ export function createPreview(parent: HTMLElement, tools: TextTools | null, { op
       const selection = document.getSelection();
       if (!selection || selection.isCollapsed || selection.rangeCount === 0) return tapped;
       const range = selection.getRangeAt(0);
-      return body.contains(range.commonAncestorContainer) ? toSource(range) : null;
+      // 手指拖两头，常常一头拖到正文外面：照落在正文里的那一截算；一个字都不在正文里的不算。鼠标的照旧，整段都在正文里才算。
+      return touchLayout() || body.contains(range.commonAncestorContainer) ? toSource(range) : null;
     },
   };
 }

@@ -13,12 +13,13 @@
  * 那一块，写 `.ring.empty`，里面的 `.spot` 没有大小，摆在那一点上。那一点现在压着别的东西了，`.mark`、`.ring` 上多一个 `.taken`。
  * 说的是里面几个字的，圈上多 `.few`，里面一行一个 `<i>`（`inside-few.ts`，用到才送进来）。
  */
+import type { band as bandOf, Band } from './inside-band.ts';
 import type { few } from './inside-few.ts';
 import { ABOVE, OUT, STACK } from './inside-pins.ts';
 import { CONTROL, HANDY, USES } from './inside-uses.ts';
 import type { Described, InsideHears, InsideSays, Mark, Placed, Rect, Target } from './inside-talk.ts';
 import {
-  Sheet, Watcher, boxOf, cancelLater, childCount, contains, create, dataOf, drop, elementsAt, find as findIn, firstChild, frame, gapAt, halt, hold, insertBefore, isConnected, isElement,
+  Sheet, Watcher, boxOf, cancelLater, childCount, contains, create, dataOf, drop, elementsAt, find as findIn, firstChild, frame, halt, hold, insertBefore, isConnected, isElement,
   isText, later, listen, localName, matches, mute, nextSibling, now, outer, parentNode, root, setAttr, shadowOf, styleOf, textContent, unlisten, visible, within, wordsBox, scrollBy,
 } from './inside-dom.ts';
 import { createFinder, flat, stampOf, wordsOf } from './inside-find.ts';
@@ -702,9 +703,16 @@ export function inside(line: InsideLine): void {
       const key = JSON.stringify(mark);
       const old = marks.get(mark.id);
       if (old?.key === key) continue;
+      const same = old && JSON.stringify(old.mark.at) === JSON.stringify(mark.at);
+      // 同一处的圈只换样子：不拆，不然到下一帧量好以前，点进去认不出是它。
+      if (same && mark.look === 'ring' && old.mark.look === 'ring') {
+        setAttr(old.place.node!, 'data-tone', mark.tone ?? '');
+        [old.mark, old.key] = [mark, key];
+        continue;
+      }
       drop(old?.place.node);
       const one = place(mark.at, mark.look === 'mark');
-      if (old && JSON.stringify(old.mark.at) === JSON.stringify(mark.at)) [one.el, one.clip] = [old.place.el, old.place.clip];
+      if (same) [one.el, one.clip] = [old.place.el, old.place.clip];
       if (one.mark) one.node = node(mark.at.few ? 'mark few' : 'mark', mark.tone);
       else ringed(one, '', mark.tone);
       setAttr(one.node!, 'data-id', mark.id);
@@ -721,6 +729,7 @@ export function inside(line: InsideLine): void {
       marks.delete(id);
     }
     mind();
+    relook();
   }
 
   function setFollows(next: { id: string; at: Target }[]): void {
@@ -791,27 +800,48 @@ export function inside(line: InsideLine): void {
   let swallow = false;
   let freeing = 0;
   /** 按下的这一下。`mark`：按在自己画的标记上。`from`：按在字上的哪个字缝，拖起来就是选字；`words`：已经选着了。 */
-  let press: { id: number; x: number; y: number; at: number; el: Element; mark: Mark | null; from: Range | null; words: boolean } | null = null;
+  let press: { id: number; x: number; y: number; at: number; el: Element; mark: Mark | null; from: Range | null; words: boolean; band: boolean } | null = null;
+  /** 正在多选。 */
+  let many = false;
+  /** 拖着圈一片的那一段，开始指的时候送进来（{@link Band}）；没送到就圈不了，别的照旧。 */
+  let band: Band | null = null;
   /** 没在指的时候，手指按下的地方。 */
   /** 按着的手指：从哪按下的、点到的是什么、划过了没有。 */
   let finger: { x: number; y: number; at: number; on: Landed; first: Event; swept?: boolean } | null = null;
   /** 这一下是手指长按选字：抬起时不拦，归系统。 */
   let system = false;
+  /** 鼠标在哪；等着再看一眼。 */
   let over: { x: number; y: number } | null = null;
+  let looking = false;
   let crosshair: CSSStyleSheet | null = null;
   let nested: CSSStyleSheet | null = null;
 
-  function point(on: boolean): void {
-    if (pointing === on) return;
-    pointing = on;
+  /** 十字光标后面现在接着的样式。 */
+  let sign = '';
+  function signs(): void {
+    const next = (many && band?.sign()) || '';
+    if (next !== sign) crosshair?.replaceSync(POINTING + (sign = next));
+  }
+  function point(on: boolean, more = false): void {
+    if (pointing === on && many === more) return;
+    // 正拖着的那一下是照刚才的规矩起的手：指不指、是不是多选一变就作废，松手时什么都不报。
     press = null;
+    band?.clear();
+    many = more;
+    if (!on) band?.shift(false);
+    if (pointing === on) return signs();
+    pointing = on;
     hands.clear();
     if (on) {
+      band ??= (added.get('band') as unknown as typeof bandOf | undefined)?.({
+        put: (kind) => (hang(), add(kind, layers.screen)), thingOf, prose, marks, hit, pick, shield, say: line.say, seen: (el, edges) => sizeOf(el, clipOf(el), edges)?.rect,
+      }) ?? null;
       later(() => describe(page(), { x: 0, y: 0, empty: true }), 0); // 先走一遍，编号也数好了，点下去不用等
       shield.hidden = !late;
       if (late) hang();
       crosshair ??= new Sheet();
       crosshair.replaceSync(POINTING);
+      sign = '';
       nested ??= new Sheet();
       nested.replaceSync(`${NESTED}{pointer-events:none!important}`);
       try {
@@ -824,39 +854,28 @@ export function inside(line: InsideLine): void {
     }
     attend();
     mind();
+    signs();
   }
 
+  /** 鼠标动了、画着的几处换了：下一帧看它现在指着什么。 */
+  function relook(): void {
+    if (!looking) frame(look);
+    looking = true;
+  }
   function look(): void {
-    if (!over) return;
+    looking = false;
+    if (!over || !pointing || press?.words || press?.band) return;
     const { x, y } = over;
-    over = null;
-    if (!pointing || press?.words) return;
-    const from = markAt(x, y) ? null : hit(x, y);
+    const from = band?.own(x, y)[0] || markAt(x, y) ? null : hit(x, y);
     hover(from && pick(from, x, y));
+    signs();
   }
 
-  /** 这一点上的字缝：挡板不算；`near` 是要正好在字上，不是离得最近的字。 */
-  function gap(x: number, y: number, near = false): Range | null {
-    const up = !shield.hidden;
-    shield.hidden = true;
-    const range = gapAt(x, y);
-    shield.hidden = !up;
-    const node = range?.startContainer;
-    if (!range || !node || !isText(node)) return null;
-    if (!near) return range;
-    const about = range.cloneRange();
-    about.setStart(node, Math.max(0, range.startOffset - 1));
-    about.setEnd(node, Math.min(dataOf(node).length, range.startOffset + 1));
-    return [...about.getClientRects()].some((box) => away(x, y, box) <= 2) ? range : null;
-  }
-  /** 自己来选，不靠浏览器：放行按下那一下，网页里正在填的框会失去焦点，链接会被拖起来。 */
-  function sweep(x: number, y: number): void {
-    const to = gap(x, y);
-    if (!to || !press?.from) return;
-    press.words = true;
-    hover(null);
-    document.getSelection()?.setBaseAndExtent(press.from.startContainer, press.from.startOffset, to.startContainer, to.startOffset);
-  }
+  /** 按在手上只选着的那一处里面（外面说的，空处一点的不算）：从它的字上拖是选字，从别处拖是圈一片。 */
+  const alone = (el: Element): boolean => [...marks.values()].some(({ mark: { at, tone } }) => {
+    const its = tone?.includes('only') && !at.empty && finder.find(at); // 当场认，不等下一帧量好
+    return its && contains(its, el);
+  });
   const picked = (): boolean => document.getSelection()?.isCollapsed === false;
   function unpick(): void {
     if (words === '' && !picked()) return;
@@ -891,11 +910,13 @@ export function inside(line: InsideLine): void {
     }
     if (!pointing && /move$/.test(type)) return;
     const pointer = event as PointerEvent;
+    if (pointing && !press && pointer.pointerType !== 'touch' && /^pointer(?:down|move)$/.test(type)) band?.shift(pointer.shiftKey);
     const pressed = down && pointer.isPrimary && pointer.button === 0 ? hit(pointer.clientX, pointer.clientY) : null;
     if (pressed && (pointer.pointerType !== 'mouse' || !onBar(pressed, pointer.clientX, pointer.clientY))) {
       const [x, y, mouse] = [pointer.clientX, pointer.clientY, pointer.pointerType !== 'touch'];
-      if (mouse) unpick();
-      press = { id: pointer.pointerId, x, y, at: now(), el: pressed, mark: markAt(x, y), from: mouse ? gap(x, y, true) : null, words: false };
+      if (mouse && !pointer.shiftKey) unpick(); // 按着 ⇧ 是接着加：选着的几个字等报完再放
+      press = { id: pointer.pointerId, x, y, at: now(), el: pressed, mark: markAt(x, y), from: mouse && alone(pressed) && band?.onWords(x, y) || null, words: false, band: false };
+      if (mouse) band?.clear();
       // 后面的点击落在这一层上：引导脚本先听到，看见的是链接就会报给外面。手指的不用，抬起时那一下已经拦了；拦早了手指滚不动。
       if (pointer.pointerType !== 'touch') {
         hungAt = -Infinity;
@@ -904,31 +925,48 @@ export function inside(line: InsideLine): void {
       }
     }
     if (type === 'pointermove' && pointer.pointerType !== 'touch') {
-      if (!over) frame(look);
       over = { x: pointer.clientX, y: pointer.clientY };
-      if (press?.from && !press.mark && press.id === pointer.pointerId && (press.words || away(press.x, press.y, { ...over, width: 0, height: 0 }) > SLIP)) sweep(over.x, over.y);
+      relook();
+      if (press && !press.mark && press.id === pointer.pointerId && (press.words || press.band || Math.hypot(over.x - press.x, over.y - press.y) > SLIP)) {
+        if (press.from) {
+          if (band!.sweep(press.from, over)) press.words = true, hover(null);
+        } else if (band) {
+          press.band = true;
+          hover(null);
+          band.stretch(press, over);
+        }
+      }
     }
     const up = type === 'pointerup';
     if (up || type === 'pointercancel') {
       cancelLater(freeing);
       freeing = later(freed, pointer.pointerType === 'touch' ? 600 : 50); // 有的浏览器不再补点击
-      if (!up && press?.id === pointer.pointerId) press = null;
+      if (!up && press?.id === pointer.pointerId) band?.clear(), press = null;
     }
     if (down) system = false;
     if (up && press?.id === pointer.pointerId) {
-      const { x, y, at, el, mark, words: swept } = press;
+      const { x, y, at, el, mark, words: swept, band: banded } = press;
       const touch = pointer.pointerType === 'touch';
       press = null;
       system = touch && now() - at > LONG;
       apart(event);
       if (swept && picked()) return sayWords();
+      if (banded) {
+        const [all, near] = band!.caught(x, y, pointer);
+        line.say({ kind: 'area', at: all.map((one) => describe(one)), near, add: pointer.shiftKey });
+        return unpick();
+      }
       if (system || Math.hypot(pointer.clientX - x, pointer.clientY - y) > TAP) return;
-      if (mark) return sayMark(mark);
-      if (touch) unpick();
+      const on = band?.own(x, y, touch) ?? [];
+      if (!on[0] && mark) {
+        sayMark(mark);
+        return unpick();
+      }
       const under = isConnected(el) ? el : hit(x, y); // 按着的时候网页重画了
       if (!under) return;
       const { el: found, empty } = pick(under, x, y);
-      return line.say({ kind: 'pointed', at: describe(found, { x, y, empty }) });
+      line.say({ kind: 'pointed', at: describe(found, { x, y, empty }), add: pointer.shiftKey, on });
+      return unpick();
     }
     apart(event);
     if (type === 'click') freed();
@@ -985,6 +1023,8 @@ export function inside(line: InsideLine): void {
 
   function key(event: Event): void {
     if (!event.isTrusted) return;
+    if (pointing && !press) band?.key(event as KeyboardEvent);
+    if (event.type === 'keyup') return;
     const { key: name, repeat, metaKey, isComposing, keyCode } = event as KeyboardEvent;
     const pass = (kind: 'escape' | 'tuck'): void => void later(() => event.defaultPrevented || line.say({ kind }), 0); // 等网页听完，它自己用掉的不报
     if (name === 'Escape' && pointing) {
@@ -1007,7 +1047,7 @@ export function inside(line: InsideLine): void {
   /** 这几个一直挂着：网页的监听排在后面。 */
   function guard(): void {
     for (const type of GESTURES) listen(window, type, gesture, { capture: true, passive: type === 'touchstart' || type === 'touchmove' });
-    listen(window, 'keydown', key, { capture: true });
+    for (const type of ['keydown', 'keyup']) listen(window, type, key, { capture: true });
   }
   guard();
   /** `document.open()` 重写过：网页留着原来那个 `open` 的话，监听会排到前面，按下去它先听见。指的时候挡板一直支着，至少落不到它的东西上。 */
@@ -1243,7 +1283,7 @@ export function inside(line: InsideLine): void {
   function hear(message: InsideHears): void {
     switch (message.kind) {
       case 'point':
-        return point(message.on);
+        return point(message.on, message.many);
       case 'marks':
         return setMarks(message.marks);
       case 'select':

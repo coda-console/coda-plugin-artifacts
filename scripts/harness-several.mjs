@@ -58,12 +58,15 @@ const KINDS = {
   },
   网页: {
     file: '丙.html', text: samplePage(), by: 4,
-    // 刚跑起来时还没排完、或者正滚回上次那儿，滚了不算：滚过去、过一会儿还在，才算挪开了。
-    move: (p) => until('网页滚过去了', async () => {
-      await p.inside('void scrollTo({ top: 420, behavior: "instant" })');
-      await sleep(200);
-      return await p.inside('scrollY') > 200;
-    }),
+    // 换回来头几秒编辑器还在替人摆回原处，只有人动了手才停：先真的滚一下，再滚到准的地方。滚的那一下可能正赶上路上的一次摆，所以看它站住了没有。
+    async move(p) {
+      await wheel(p, 60);
+      await until('滚过去了', async () => {
+        const to = await p.inside('scrollTo({ top: 420, behavior: "instant" }), scrollY'); // 窗口高的滚不到 420，到底为止
+        await sleep(250);
+        return to > 0 && near(await p.inside('scrollY'), to, 2);
+      });
+    },
     at: async (p) => [await p.inside('scrollY')],
     ready: (p) => until('网页在跑', async () => (await p.ev('window.__codaArtifacts.desk?.page?.state?.()'))?.how === 'running', 25_000),
     edit: (rig) => rig.agent('丙.html', '离城一个小时', '离城半个小时'),
@@ -1738,6 +1741,174 @@ for (const [kind, file, spot] of [['白板', '乙.board.json', 'element=e4'], ['
     await clean(rig);
   });
 }
+
+// ---- 选着几处、写到一半，去别的标签 ----
+
+/** 各格式：`gather(p)` 点两处，停在一处一处加减；`more(p)` 再加一处；`parked(p)` 点写了一半的那条的标记。 */
+const MANY = {
+  白板: {
+    async gather(p) {
+      await bar(p, 'many');
+      await sleep(450); // 那一条刚换上来的 0.4 秒里不认点按
+      for (const id of ['e3', 'e4']) await p.click(`#root .wb-surface [data-wb-id="${id}"]`);
+    },
+    more: (p) => p.click('#root .wb-surface [data-wb-id="e8"]'),
+  },
+  文档: {
+    async gather(p) {
+      await p.mode('预览');
+      await p.pick('第 1 段', '.md-preview');
+      await p.click('.ca-chrome :is(.cc-pop, .cc-bar):not([hidden]) [data-id="again"]');
+      await sleep(450);
+      await KEY.文档(p, 2);
+    },
+    more: (p) => KEY.文档(p, 3),
+  },
+  网页: {
+    async gather(p) {
+      if (await p.has('.ca-chrome [data-id="point"]')) await p.click('.ca-chrome [data-id="point"]');
+      else await bar(p, 'point');
+      await KEY.网页(p, 0);
+      await p.click('.ca-chrome .cc-pop:not([hidden]) [data-id="again"]');
+      await sleep(450);
+      await KEY.网页(p, 1);
+    },
+    more: (p) => KEY.网页(p, 2),
+    // 网页平时不画标记，有得看时右上有眼睛；标记画在网页的框里，头一张卡片的右上角；离边太近会点到滚动条。
+    async parked(p) {
+      await p.click('.ca-chrome button', '显示批注标记');
+      await KEY.网页(p, 0, `(({ right, top }) => ({ x: Math.min(right + 17, innerWidth - 24), y: top + 2 }))(node.closest('.card').getBoundingClientRect())`);
+    },
+  },
+};
+const KEY = {
+  文档: async (p, n) => { await sleep(350); await p.click('.md-preview p', `第 ${n} 段`); },
+  网页: async (p, n, spot = '(({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 }))(node.getBoundingClientRect())') => {
+    await sleep(350);
+    const card = `document.querySelectorAll('.card h3')[${n}]`;
+    await p.inside(`void ${card}.scrollIntoView({ block: 'center', behavior: 'instant' })`);
+    await sleep(200);
+    const r = await p.inside(`((node) => ${spot})(${card})`);
+    const at = await p.ev(`(({ x, y }) => ({ x, y }))(document.querySelector('.hp-page').getBoundingClientRect())`);
+    if (!p.phone) await p.page.call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at.x + r.x, y: at.y + r.y });
+    await sleep(100);
+    await p.page.click(at.x + r.x, at.y + r.y);
+  },
+};
+const PICKBAR = '.ca-chrome .cc-bar[data-mode="pick"]';
+const says = (p, n, what) => until(`${what}：底下写着 ${n} 处`, async () => (await p.each(`${PICKBAR} [data-id="picked"]`)).some((text) => text.includes(`已选 ${n} 处`)));
+const lines = async (p) => {
+  await p.ev(`void ${ALL}('[data-place-more][aria-expanded="false"]')[0]?.click()`);
+  return (await p.each('[data-place-go]')).length;
+};
+const typed = async (p) => (await p.each('[data-comment-card] textarea, [data-cds="CommentComposer"] textarea', '(node) => node.value'))[0] ?? null;
+
+for (const kind of Object.keys(MANY)) step(`标签：${kind}里选着几处、话写到一半，去开另一份再切回来，几处和字都还在；被收掉再来，写了一半的那条连同几处找得回来`, async (rig, phone) => {
+  const { file, text, ready } = KINDS[kind];
+  await three(rig);
+  await rig.put(file, text);
+  const side = rig.side({ phone });
+  await side.chat(file);
+  const a = await front(side, file);
+  await ready(a);
+  const awayAndHome = async () => {
+    await side.chat(WEEK);
+    await front(side, WEEK);
+    await sleep(300);
+    await side.pick(file);
+    assert.equal(await front(side, file), a, '还是原来那一页');
+    await sleep(300);
+  };
+  await MANY[kind].gather(a);
+  await says(a, 2, '点了两处');
+  await awayAndHome();
+  await says(a, 2, '切回来');
+  await a.click(`${PICKBAR} [data-id="pick-say"]`);
+  await until('卡片上两行', async () => await lines(a) === 2);
+  await until('光标在里面', async () => await typed(a) === '');
+  await a.page.insert('这几处一起');
+  await until('写进去了', async () => await typed(a) === '这几处一起');
+  await awayAndHome();
+  assert.deepEqual([await typed(a), await lines(a)], ['这几处一起', 2], '切回来，写着的还开着');
+  await a.click('[data-place-add]');
+  await sleep(450);
+  await MANY[kind].more(a);
+  await says(a, 3, '又加一处');
+  await awayAndHome();
+  await says(a, 3, '加到一半切回来');
+  await a.shot(`many-${file.split('.')[0]}-${phone ? 'ios' : 'mac'}`);
+  await side.pick(WEEK);
+  await front(side, WEEK);
+  await side.pressure();
+  await side.pick(file);
+  const b = await front(side, file);
+  assert.notEqual(b, a, '收掉了，重来的一页');
+  await ready(b);
+  if (await typed(b) === null) await (MANY[kind].parked ?? ((p) => p.click('[data-comment-parked], [data-mark="parked"]')))(b);
+  await until('找回来还是三处和那句话', async () => await typed(b) === '这几处一起' && await lines(b) === 3);
+  await b.shot(`many-back-${file.split('.')[0]}-${phone ? 'ios' : 'mac'}`);
+  await b.click('[data-cds-part=keep]');
+  const { id } = await rig.plugin.buffer.open({ session: rig.SESSION, path: file });
+  const thread = await until('记下了', async () => (await rig.plugin.comments.list(id)).threads[0]);
+  assert.equal(thread.messages[0].text, '这几处一起');
+  assert.deepEqual([await faults(a).catch(() => []), await faults(b)], [[], []]);
+});
+
+/** 看到别处去：卡片开着也滚得动。 */
+const away = async (p, kind) => {
+  if (kind === '网页') await p.inside('void scrollTo({ top: 0, behavior: "instant" })');
+  else if (kind === '白板') await wheel(p, 200);
+  else await p.ev(`void (document.querySelector('.md-page > .md-preview').scrollTop = 0)`);
+};
+
+for (const [kind, spot] of [['白板', 'element=e4'], ['文档', '尾巴'], ['网页', 'join']]) step(`标签：${kind}里选着几处、写着一句，又点一次带「#」的链接：滚到那一处，几处、字、光标所在的卡片都不动；Esc 只退一层`, async (rig, phone) => {
+  const { file, text, ready, at: spotAt } = KINDS[kind];
+  await three(rig);
+  await rig.put(file, kind === '文档' ? text.replace('第 90 段', '## 尾巴\n\n第 90 段') : text);
+  await rig.put(WEEK, long('周报').replace('\n\n', `\n\n[去看计划](${file}#${spot})\n\n`));
+  const side = rig.side({ phone });
+  await side.chat(WEEK);
+  const week = await front(side, WEEK);
+  await side.chat(file);
+  const there = await front(side, file);
+  await ready(there);
+  await MANY[kind].gather(there);
+  await says(there, 2, '点了两处');
+  /** 先看着别处，再从周报那条链接过来。 */
+  const again = async (what) => {
+    await away(there, kind);
+    await sleep(300);
+    const was = await spotAt(there);
+    await side.pick(WEEK);
+    await front(side, WEEK);
+    await link(week);
+    assert.equal(await goes(side, file), there, '还是那个标签');
+    await until(`${what}：滚到了那一处`, async () => JSON.stringify(await spotAt(there)) !== JSON.stringify(was));
+    await sleep(300);
+  };
+  await again('选着两处');
+  await says(there, 2, '跳过来以后');
+  await there.click(`${PICKBAR} [data-id="pick-say"]`);
+  await until('卡片上两行', async () => await lines(there) === 2);
+  await until('光标在里面', async () => await typed(there) === '');
+  await there.page.insert('这两处一起');
+  await again('写着一句');
+  assert.deepEqual([await typed(there), await lines(there)], ['这两处一起', 2], '写着的还开着');
+  await there.click('[data-place-add]');
+  await sleep(450);
+  await says(there, 2, '给那句话加减');
+  await again('加减着');
+  await says(there, 2, '还在给那句话加减');
+  if (!phone) {
+    await there.page.key('Escape');
+    await until('退出加减', async () => !await there.has(PICKBAR));
+    await until('卡片又画出来', async () => await typed(there) !== null);
+    await sleep(300); // 要是一下退了两层，这时已经收了
+    assert.deepEqual([await typed(there), await lines(there)], ['这两处一起', 2], 'Esc 只退出加减，那句话还开着');
+  }
+  await there.shot(`many-arrive-${file.split('.')[0]}-${phone ? 'ios' : 'mac'}`);
+  assert.deepEqual([await faults(week), await faults(there)], [[], []]);
+});
 
 step('标签：访客的页面还是一页里换着看，从不请宿主开文件，也看不到主人开过哪几份', async (rig, phone) => {
   await three(rig);

@@ -13,7 +13,7 @@
 
 import { useCallback, useMemo } from 'react';
 import type { CommentThread } from '@openartifactsai/runtime';
-import { elementBounds, itemsTarget } from '@openartifactsai/whiteboard-core';
+import { elementBounds } from '@openartifactsai/whiteboard-core';
 import { CommentPins as SharedPins, type AgentBadge } from '@openartifactsai/editor-kit/react';
 import { toWorldPoint, type Box, type Camera, type PinPlace } from '@openartifactsai/editor-kit';
 import { panBy } from '../lib/camera.ts';
@@ -29,7 +29,7 @@ import { useLookingBack } from '../state/looking-back.ts';
 import { useMeasures } from '../state/measures.ts';
 import { useTuning } from './proposal-panel.ts';
 import { textOnBoard } from './pin-room.ts';
-import { wholeIds } from './board-places.ts';
+import { headBox, wholeIds } from './board-places.ts';
 import { anchorAtBoard, anchorPlace, boardComments, isCommentDraft, moveThread, useComments, type BoardAnchor } from './comments.ts';
 import { spotKey, useRowSpots } from './row-spots.ts';
 
@@ -100,13 +100,7 @@ export function CommentPins() {
   const viewport = useMemo(() => ({ width, height }), [width, height]);
 
   /** 标记、小点站在哪一样的右上角：整样整样说的里头，头一样板上还有的（箭头是它占的那一块）。 */
-  const markedBox = useCallback((anchor: BoardAnchor): Box | null => {
-    for (const id of wholeIds(anchor) ?? []) {
-      const box = itemsTarget([id], drawn, measures)?.rect;
-      if (box) return box;
-    }
-    return null;
-  }, [drawn, measures]);
+  const markedBox = useCallback((anchor: BoardAnchor): Box | null => headBox(wholeIds(anchor) ?? [], drawn, measures) ?? null, [drawn, measures]);
 
   const place = useCallback(
     (anchor: BoardAnchor, thread: CommentThread | null): PinPlace | null => {

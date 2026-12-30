@@ -22,7 +22,7 @@ const outside = (gone, id) => {
   return true;
 };
 
-function world(text = write(new Set())) {
+function world(text = write(new Set()), more = {}) {
   const listeners = new Map();
   const tell = (kind, event) => { for (const listener of [...(listeners.get(kind) ?? [])]) listener(event); };
   const w = { file: text, shown: { text, trial: false }, asked: [], points: [], notes: [], n: null, state: { how: 'running', running: true } };
@@ -41,7 +41,7 @@ function world(text = write(new Set())) {
     },
   };
   Object.assign(w, {
-    pointing: createPointing({ page, old: { get: () => ({ n: w.n }), subscribe: (one) => (watchers.add(one), () => watchers.delete(one)) }, notify: ({ title }) => w.notes.push(title) }),
+    pointing: createPointing({ page, old: { get: () => ({ n: w.n }), subscribe: (one) => (watchers.add(one), () => watchers.delete(one)) }, notify: ({ title }) => w.notes.push(title), ...more }),
     /** 人指中了 `id`。 */
     point: (id, own) => tell('heard', { message: { kind: 'pointed', at: describe(w.shown, find(id), own) }, shown: w.shown }),
     words: (id, words) => tell('heard', { message: { kind: 'words', at: words && describe(w.shown, find(id)), text: words ?? '', before: '', after: '' }, shown: w.shown }),
@@ -134,6 +134,46 @@ test('走圈：有一步出了错，后面的照样走得动', async () => {
   w.pointing.step(1);
   await w.settle();
   assert.deepEqual(w.now(), { on: true, id: 'c', up: 1, more: true, sure: 'exact' });
+});
+
+test('手机上按着外框的按钮时，网页说字放掉了：选着的不动，这一下完了才放下；又选了别的就换成最后那几个字', () => {
+  let held = false, free;
+  const w = world(undefined, { press: (done) => ((free = done), { held: () => held, stop() {} }) });
+  const now = () => { const { picked } = w.pointing.get(); return picked && [picked.words ?? null, picked.system ?? false]; };
+  w.pointing.point(true);
+  w.words('d', '旁边那间');
+  assert.deepEqual(now(), ['旁边那间', true]);
+  held = true;
+  w.words('d', null);
+  assert.deepEqual(now(), ['旁边那间', true], '按着的时候定住');
+  held = false;
+  free();
+  assert.equal(now(), null, '这一下完了，照最后说的办');
+  w.words('d', '旁边那间');
+  held = true;
+  w.words('d', null);
+  w.words('c', '炖菜');
+  held = false;
+  free();
+  assert.deepEqual(now(), ['炖菜', true]);
+  free();
+  assert.deepEqual(now(), ['炖菜', true], '没有攒着的就不动');
+});
+
+test('照系统选的字走到外面一圈：字还选着，还算系统选的；字放下了，圈还在、不再算', async () => {
+  const w = world();
+  const system = () => w.pointing.get().picked?.system ?? false;
+  w.pointing.point(true);
+  w.words('d', '旁边那间');
+  w.pointing.step(1);
+  await w.settle();
+  w.pointing.step(1);
+  await w.settle();
+  assert.deepEqual([w.now().id, system()], ['c', true]);
+  w.words('d', null);
+  assert.deepEqual([w.now().id, system()], ['c', false]);
+  w.point('e');
+  assert.equal(system(), false, '点一下指中的不是系统选的');
 });
 
 test('几个字：外面第一圈是它们所在的那一样；取消选字就放下；源码里没有的字，指那一样', async () => {

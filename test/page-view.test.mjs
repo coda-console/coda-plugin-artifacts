@@ -528,7 +528,10 @@ test('指着、点在哪、是不是空处、画面上是哪一份：整页重�
   for (const message of said) w.view.hand.set(message.kind, () => message);
   w.write('b/1');
   await w.pass(200);
-  assert.deepEqual(w.front().heard, said);
+  const [first, ...rest] = w.front().heard;
+  assert.deepEqual([first.kind, first.name, rest], ['add', 'band', said], '开始指以前先送拖着圈一片的那一段');
+  for (const on of [false, true]) w.view.hand.say({ kind: 'point', on });
+  assert.equal(w.front().heard.filter(({ kind }) => kind === 'add').length, 1, '一个框送一回');
   w.front().says({ kind: 'pressed' });
   assert.deepEqual(w.heard.at(-1), ['pressed', 'b/1']);
 });

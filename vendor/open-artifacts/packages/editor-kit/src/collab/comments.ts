@@ -85,8 +85,12 @@ export interface CommentsAdapter<A> {
   state?(anchor: A): AnchorState;
   /** What a card says about an anchor that is not where it was made (default: a generic sentence). */
   stateNote?(state: AnchorState): string | null;
-  /** Brings a thread's anchor into view (page, camera); the card opens after it. */
-  reveal?(anchor: A): void;
+  /**
+   * Brings an anchor into view (page, camera); the card opens after it. `thread`: a thread is being opened, with `anchor`
+   * its head — a thread saying several places goes to its own first one still there. Without it, `anchor` is the place
+   * asked for (a row in the open card).
+   */
+  reveal?(anchor: A, thread?: CommentThread): void;
   /** The viewer may write comments (commenters and up). */
   canComment(): boolean;
   /** The viewer may hand threads to the agent (usually the owner, with an agent connected). */
@@ -677,10 +681,10 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
     const [anchor, ...others] = anchors;
     return { anchor, ...(others.length ? { others } : {}) };
   };
-  /** A draft with each of its places written as it stands now. */
-  const current = (draft: Draft<A>): Draft<A> => {
+  /** A draft with each of its places written as it stands now. `keeping`: for the next page load, not to be sent. */
+  const current = (draft: Draft<A>, keeping = false): Draft<A> => {
     if (!many?.now) return draft;
-    const places = draft.places.map((one) => ({ ...one, anchor: many.now!(one.anchor) }));
+    const places = draft.places.map((one) => ({ ...one, anchor: many.now!(one.anchor, keeping) }));
     if (places.every((one, n) => one.anchor === draft.places[n]!.anchor)) return draft;
     const spot = storedAs(places.map((one) => one.anchor));
     const { others: _, ...rest } = draft;
@@ -975,10 +979,11 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
         // What is open goes on as the words kept for it, when there are any.
         const own = open ? drafts[drafts.findIndex((one) => sameMark(one.mark, open.mark) && alike(one, open))] : undefined;
         store.setState({ ...rest, ...desk(own ?? (open && begun(open, open.mark ?? null)), drafts) });
-        keepNow = () => kept.write(writeKept(store.getState(), current));
+        const keep = (state: CommentsState<A>): void => kept.write(writeKept(state, (draft) => current(draft, true)));
+        keepNow = () => keep(store.getState());
         following.push(
           store.subscribe((state, before) => {
-            if (state.drafts !== before.drafts || state.replies !== before.replies || state.replyOperations !== before.replyOperations || state.edits !== before.edits) kept.write(writeKept(state, current));
+            if (state.drafts !== before.drafts || state.replies !== before.replies || state.replyOperations !== before.replyOperations || state.edits !== before.edits) keep(state);
           }),
         );
       }
@@ -1420,7 +1425,7 @@ export function createComments<A>(adapter: CommentsAdapter<A>): CommentsControll
       return !thread.agent || thread.agent.status === 'replied';
     },
     reveal(thread) {
-      if (!isWhole(thread)) adapter.reveal?.(anchorOf(thread));
+      if (!isWhole(thread)) adapter.reveal?.(anchorOf(thread), thread);
       store.getState().setActive(thread.id);
     },
     show(thread) {

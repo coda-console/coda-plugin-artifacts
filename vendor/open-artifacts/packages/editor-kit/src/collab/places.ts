@@ -33,8 +33,8 @@ export interface ManyPlaces<A> {
   join?(places: readonly A[]): readonly [A, ...A[]] | undefined;
   /** 存着的一个锚里是哪几处。只看锚本身，不看现在的文件：没载入时也要读得回来。不给：一个锚一处。 */
   split?(stored: A): readonly A[];
-  /** 这一处现在的写法，存之前、交之前逐处问（文件改了，位置挪了）。 */
-  now?(place: A): A;
+  /** 这一处现在的写法，存之前、交之前逐处问（文件改了，位置挪了）。`keeping`：是存下来给下次打开用的，那时没有别的凭据，照眼前跟到的写。 */
+  now?(place: A, keeping?: boolean): A;
   /** 这一处已经没了。文件改了以后由格式叫一声 {@link Picks.check}。 */
   gone?(place: A): boolean;
   /** 底下那一条中间放什么。编号别用 `pick-` 开头。 */

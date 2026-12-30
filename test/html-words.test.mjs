@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { pageOf } from '../plugin/lib/html/page.mjs';
-import { labelOf } from '../plugin/lib/html/say.mjs';
+import { kindOf, labelOf } from '../plugin/lib/html/say.mjs';
 import { fewIn, plainOf, wordsIn } from '../plugin/lib/html/words.mjs';
 import { pageTools, readPlace } from '../plugin/view/host/capabilities/page-comments.mjs';
 import { random } from './support/random.mjs';
@@ -56,6 +56,11 @@ test('几个字的批注说得出描哪几个字；字没了、脚本画出来�
   const gone = pageTools.target(next, pageTools.follow(pageTools.words(PAGE, p, { text: '周日下午回', before: '', after: '，走' }), PAGE, next)).at;
   assert.deepEqual([gone.n, gone.few], [p.n, undefined]);
   assert.equal(pageTools.target(PAGE, pageTools.anchor(PAGE, of(PAGE, '<div id', { trail: [['b', 0, 1]] }))).at.few, undefined);
+});
+
+test('列表、导航、页头、页脚叫得出名字，后面照旧带上字', () => {
+  assert.deepEqual(['ul', 'ol', 'dl', 'nav', 'header', 'footer'].map((tag) => kindOf(tag, '')), ['列表', '列表', '列表', '导航', '页头', '页脚']);
+  assert.deepEqual([kindOf('ul', '带水 带伞'), kindOf('div', ''), kindOf('section', '')], ['列表「带水 带伞」', '<div>', '<section>']);
 });
 
 test('两个锚是不是同一处：点在它哪里不管；空处的两点要挨着；整页的、脚本画的各是各的', () => {

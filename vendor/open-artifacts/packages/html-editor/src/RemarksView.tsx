@@ -20,13 +20,15 @@ function Card({ remarks, page }: { remarks: Remarks; page: Page }): ReactNode {
   const { comments } = remarks;
   const chrome = useNearChrome();
   const { agent } = useWatched(remarks.state);
-  const { at } = useWatched(remarks.spot);
+  const { at, place } = useWatched(remarks.spot);
   const draft = comments.store((s) => s.draft);
+  const open = comments.store((s) => s.open);
+  const adding = comments.store((s) => s.adding);
   const thread = comments.store((s) => (s.draft === null && s.active ? s.threads.find((one) => one.id === s.active) : undefined));
   // 开着的那条在别处删掉了：说一声，写了一半的话还看得见。
   const gone = comments.store((s) => (s.draft === null && s.gone && !comments.isWhole(s.gone) ? s.gone : null));
   // 整个网页的，由列表那边画。
-  const about = draft || (thread && !comments.isWhole(thread) ? thread.id : gone?.id);
+  const about = draft ? open!.id : thread && !comments.isWhole(thread) ? thread.id : gone?.id;
   // 转屏了：先挪回去，留话框摆好以后再看盖没盖住。
   useEffect(() => {
     let wide = window.innerWidth;
@@ -38,7 +40,7 @@ function Card({ remarks, page }: { remarks: Remarks; page: Page }): ReactNode {
     return () => window.removeEventListener('resize', turned);
   }, [remarks]);
   // 说得出在哪再出来，不先停在右上又跳过去。
-  if (!chrome || !about || (!gone && at === undefined)) return null;
+  if (!chrome || !about || adding || (!gone && at === undefined)) return null;
   const near = at && !gone ? shown(at, page) : null;
   const { left, top } = page.box();
   return (
@@ -47,10 +49,11 @@ function Card({ remarks, page }: { remarks: Remarks; page: Page }): ReactNode {
       chrome={chrome}
       at={near}
       inside={at ? `${Math.round(at.x - left)} ${Math.round(at.y - top)}` : ''}
-      about={about}
+      about={`${about} ${place ?? ''}`} // 说着几处的，换了一处要重新看盖没盖住
+      {...(draft ? { keep: { of: open!.id, list: [place, ...open!.places.map((one) => one.id)].join() } } : {})}
       onClose={remarks.dismiss}
       reveal={(by) => (near ? remarks.clear(near.top + near.height - by) : undefined)}
-      lift={(by, top) => remarks.raise(Math.min(by, page.box().bottom - top))} // 网页的底边不离开留话框，不露出一条底
+      lift={(by, top) => remarks.raise(Math.min(by, page.box().bottom - top), top)} // 网页的底边不离开留话框，不露出一条底
     >
       {(maxHeight) => (gone ? (
         <GoneCard comments={comments} thread={gone} maxHeight={maxHeight} />
@@ -59,7 +62,7 @@ function Card({ remarks, page }: { remarks: Remarks; page: Page }): ReactNode {
       ) : (
         <>
           <CommentComposer comments={comments} agent={agent} anchor={draft!} />
-          {remarks.notes(draft!).map((one) => <div key={one} className="cds-talk-said" data-comment-note="">{one}</div>)}
+          {remarks.notes(open!.places.map((one) => one.anchor)).map((one) => <div key={one} className="cds-talk-said" data-comment-note="">{one}</div>)}
         </>
       ))}
     </NearCard>
@@ -81,7 +84,7 @@ export function RemarksView({ remarks, page, old }: { remarks: Remarks; page: Pa
         comments={comments}
         agent={agent}
         words={WHOLE}
-        note={(thread) => remarks.notes(thread.anchor).find((one) => one !== NOTES.drawn) ?? null}
+        note={(thread) => remarks.notes(remarks.placesOf(thread)).find((one) => one !== NOTES.drawn) ?? null}
         lost={remarks.lost}
       />
     </>

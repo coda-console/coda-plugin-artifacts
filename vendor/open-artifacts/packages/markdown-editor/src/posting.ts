@@ -16,7 +16,7 @@ export interface PostingHost {
   draft(): 'open' | 'put away' | 'gone';
   /** 上面那句可能变了。 */
   subscribe(listener: () => void): () => void;
-  /** 按现在的字给这份草稿建锚（{@link Tracker.anchorOf}）。 */
+  /** 按现在的字给草稿里的一处建锚（{@link Tracker.anchorOf}）。 */
   anchorOf(slot: string): ReturnType<Tracker['anchorOf']>;
   create: Create;
 }
@@ -31,7 +31,8 @@ export async function post(input: Parameters<Create>[0], { settled, draft, subsc
   });
   const taken = await Promise.race([settled(), left]).finally(() => stop());
   if (!taken) throw new Error(draft() === 'gone' ? WORDS.dropped : WORDS.untaken);
-  // 等的时候引着的字可能挪过：锚按交的这一刻建。
-  const anchor = input.anchor === '' ? null : anchorOf(draftSlot(input.anchor));
-  return create(anchor === null ? input : { ...input, anchor });
+  // 等的时候引着的字可能挪过：每一处的锚都按交的这一刻建。
+  const now = (anchor: string): string => (anchor === '' ? null : anchorOf(draftSlot(anchor))) ?? anchor;
+  const { anchor, places } = input;
+  return create({ ...input, anchor: now(anchor), ...(places ? { places: places.map((one) => ({ ...one, anchor: now(one.anchor) })) } : {}) });
 }

@@ -45,7 +45,7 @@ for (const look of ['编辑', '预览']) {
       focus: { watch: (watcher) => ((sight = watcher), { moved() {}, pressed() {}, stop() {} }) },
       tools: { anchor: () => '{"quote":"先读"}' },
       page: {}, text: () => '先读这一段', version: () => 4, sheet: () => sheet, clear: () => ({ top: 0, bottom: 600 }), typing: () => null,
-      composing: () => false, away: () => old !== null, old: () => old, trying: () => trying, leaving() {},
+      composing: () => false, away: () => old !== null, old: () => old, several: () => [], trying: () => trying, leaving() {},
     });
     const plain = { at: 4, seeing: { from: 3, to: 9 }, selected: { text: { quote: '先读' } } };
     assert.deepEqual(sight(), plain, '面板开着，效果没盖上');

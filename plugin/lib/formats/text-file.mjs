@@ -28,6 +28,9 @@ const OUTLINE = 60;
 const QUOTE_CHARS = 80; // 批注列表里一条引文最多这么长
 const QUOTE_TAIL = 20;
 
+/** 一条批注最多说几处（places.mjs）。 */
+export const MANY_PLACES = 12;
+
 export const textOf = (data) => (typeof data?.text === 'string' ? data.text : null);
 export const body = (documents) => textOf(documents.get(TEXT_PATH));
 const rows = (text) => lines(text).map(bare);
@@ -106,6 +109,9 @@ function where({ text, anchor, found }) {
   return `${place}${said === null ? '' : `（原来说的是「${oneLine(said, 60)}」）`}${found.soft ? '；位置是照改动推的，不一定是它' : ''}`;
 }
 
+/** briefAnchor 说一处已经没了。 */
+export const GONE = Object.freeze({ where: '已经没了', gone: true });
+
 const worked = new WeakMap(); // 一次改动只比一遍，很多条批注共用
 /** 锚跟着一次改动走一步（drift.mjs）。文字照 \n 算；从前照 \r\n 记的，对着改之前的原文换过来。 */
 function step(record, change) {
@@ -123,6 +129,7 @@ export const textMembers = ({
   tooLarge = (bytes) => new BufferError('bad_file', `这个文件有 ${Math.ceil(bytes / 1024)} KB，超过 ${maxBytes / 1024} KB，没有打开`),
 }) => ({
   wholeText: true, // 助手用 text@1 读写它（text-tools.mjs）
+  manyPlaces: MANY_PLACES,
   // documentBytes 按 { text } 的 JSON 算：控制字符转义后最多长 6 倍。文字本身的上限在 validate、parse 里。
   limits: { entities: 1, documentBytes: 6 * maxBytes + 64 },
   isPath: (path) => path === TEXT_PATH,
@@ -321,6 +328,13 @@ export const textMembers = ({
     const text = body(documents) ?? '';
     return isAnchor(thread.location?.text) ? where(seek(text, thread.location.text)) : `整份${file}（共 ${lines(text).length} 行）`;
   },
+  briefAnchor(thread, documents) {
+    if (!isAnchor(thread.location?.text)) return { where: `整份${file}`, gone: false };
+    const { text, found } = seek(body(documents) ?? '', thread.location.text);
+    if (!found || found.how === 'fuzzy') return GONE; // 只凭相近的字猜的，和 placeOf 一样当没了
+    const [first, last] = [lineAt(text, found.start), lineAt(text, found.end - 1)];
+    return { where: `${found.soft ? '多半是' : ''}第 ${first === last ? first : `${first}–${last}`} 行`, gone: false };
+  },
 });
 
 /** 助手给的原文片段（propose 的 at）在文里的位置：[{ start, end }]，每个都要恰好出现一次。找不到、出现多次直接抛错（写明哪一处、在哪几行）。 */
@@ -336,5 +350,5 @@ export function placesOf(text, snippets) {
     return found;
   });
 }
-/** 批注锚在第一处上，标签写它的原文。 */
+/** 标签写第一处的原文，和一共几处。 */
 export const placesLabel = (text, places) => `「${oneLine(text.slice(places[0].start, places[0].end), 32)}」${places.length > 1 ? ` 等 ${places.length} 处` : ''}`;

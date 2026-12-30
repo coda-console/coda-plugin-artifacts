@@ -27,6 +27,8 @@ import { focusTextChecks } from './harness-focus.mjs';
 import { mockStart } from './start-rig.mjs';
 import { startSteps } from './start-steps.mjs';
 import { mermaidChecks } from './harness-mermaid.mjs';
+import { severalSteps } from './markdown-steps-several.mjs';
+import { wordsSteps } from './markdown-steps-words.mjs';
 import { mockTurns } from './turns-rig.mjs';
 import { QUICK_STEPS } from './harness-quick.mjs';
 import { ENTRY, TYPES, entryHtml, hostPage, relay, spent, spawnHere } from './harness-host.mjs';
@@ -1922,7 +1924,8 @@ async function write(words) {
   await frame.type(words);
 }
 /** 贴着选中的那一条里的一颗。 */
-const POP = '.ca-chrome .cc-pop:not([hidden])';
+/** 贴着选中的那一条。手机上选着字时它整个在底下（编辑着就在键盘上那一排里）。 */
+const POP = IOS ? '.ca-chrome :is(.cc-pop, .cc-bar):not([hidden])' : '.ca-chrome .cc-pop:not([hidden])';
 const say = () => click(`${POP} [data-id="say"]`);
 /** 选中 `found`，写一条批注发出去，收起气泡。回答线程编号。 */
 async function remark(found, words, within) {
@@ -2085,6 +2088,8 @@ check('remarks', '批注：选中字新开一条，边上一个标记，点开�
   await until('列表', async () => (await each('[data-comments-panel]')).length === 1);
   assert.ok((await each('[data-comments-panel]'))[0].includes('已处理 1'));
 });
+severalSteps({ ALL, check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, until, sleep, click, pick, write, cards, each, shot, open, go, visit, mode, frames, artifact, markIds, menu, IOS, settled, fold, onDisk, writeFile, at });
+wordsSteps({ check, ev, get frame() { return frame; }, get page() { return page; }, DEVICE, until, sleep, click, cards, each, shot, open, mode, frames, agent, viewVersion, IOS, fold, onDisk, writeFile, at });
 check('eye', '右上的眼睛：没有批注时没有；发一条就出来；藏掉再从列表点开那一条，标记和眼睛都回来；按它不收气泡、不抢打字的焦点', async () => {
   const name = await open(SAMPLE);
   await corners();
@@ -2741,6 +2746,8 @@ check('version-part', '恢复这一段：点一段或选几个字，只有那几
   await until('能恢复', async () => (await off()) === false);
   await click(part);
   await diskIs(name, first.replace('- 官网', '- 截图\n- 官网'));
+  // 手机上字还选着，底下就一直是说这几个字的那一条；放下了，看旧版本的那条回来。
+  if (IOS) await ev('getSelection().removeAllRanges()');
   await reviewing('leave');
   await until('回到现在', () => ev(`!document.querySelector('.md-old')`));
   await mode('编辑');
@@ -2912,9 +2919,10 @@ check('tools', '动手的地方：编辑时标题、粗体、列表、链接改�
   assert.ok(await focused(), '点了撤销，正文丢了焦点');
 
   await pick('第二段');
-  await until('贴着选中的', () => ev(`Boolean(document.querySelector('${POP}'))`));
+  await until('选中了，有「说一句」', () => ev(`Boolean(document.querySelector('${POP} [data-id="say"]'))`));
   const over = await ev(`[...document.querySelectorAll('${POP} button')].map((one) => one.dataset.id)`);
-  assert.deepEqual(over, IOS ? ['say'] : ['bold', 'link', 'say']);
+  // 手机上在键盘上那一排的最前面，后面是原来的几颗。
+  assert.deepEqual(IOS ? [over.slice(0, 2), over.at(-1)] : over, IOS ? [['say', 'again'], 'done'] : ['bold', 'link', 'say', 'again']);
   await sleep(150);
   await shot('selected');
   if (!IOS) {
@@ -2937,14 +2945,14 @@ check('tools', '动手的地方：编辑时标题、粗体、列表、链接改�
   }
   await mode('预览');
   await pick('第一段', '.md-preview .md-body');
-  await until('预览里也有', () => ev(`Boolean(document.querySelector('${POP}'))`));
-  assert.deepEqual(await ev(`[...document.querySelectorAll('${POP} button')].map((one) => one.dataset.id)`), ['copy', 'say']);
+  await until('预览里也有', () => ev(`Boolean(document.querySelector('${POP} [data-id="copy"]'))`));
+  assert.deepEqual(await ev(`[...document.querySelectorAll('${POP} button')].map((one) => one.dataset.id)`), ['copy', 'say', 'again']);
   await ev(`document.addEventListener('copy', () => { window.copied = String(getSelection()); }, { once: true })`);
   await click(`${POP} [data-id="copy"]`);
   await until('复制了', () => ev(`window.copied === '第一段'`));
   await say();
   await write('说这一段');
-  await until('写着的时候那一条收了', () => ev(`!document.querySelector('${POP}')`));
+  await until('写着的时候那一条收了', () => ev(`!document.querySelector('${POP} [data-id="say"]')`));
   await click('[data-cds-part=send]');
   await until('存下', async () => (await threads(name)).length === 1);
   assert.equal(await quoteOf(name, (await threads(name))[0].id), '第一段');
@@ -4174,7 +4182,8 @@ check('panel-entry', '选中归面板管的那段字：贴着的那一条最前�
   const thread = await remark('访客证', '能不能短一点');
   await artifact('propose', { file: name, thread, say: '给你一块面板', ...PANEL });
   await until('有了面板', async () => (await ev(`document.querySelector('.ca-chrome .cc-tr [data-id="tune"] .cc-count')?.textContent`)) === '1' || !IOS);
-  const slider = '.ca-chrome .cc-pop [data-id="panel"]';
+  const strip = IOS ? '.ca-chrome .cc-bar' : '.ca-chrome .cc-pop';
+  const slider = `${strip} [data-id="panel"]`;
   const shown = () => ev(`Boolean(document.querySelector('${slider}')?.getClientRects().length)`);
   await pick('前台确认');
   await sleep(300);
@@ -4182,7 +4191,7 @@ check('panel-entry', '选中归面板管的那段字：贴着的那一条最前�
   await ev(`getSelection().removeAllRanges()`);
   await pick('访客证');
   await until('贴着的那一条上有滑杆', shown);
-  assert.equal(await ev(`document.querySelector('${slider}') === [...document.querySelector('.ca-chrome .cc-pop').querySelectorAll('button')].find((node) => node.getClientRects().length)`), true, '它排在最前面');
+  assert.equal(await ev(`document.querySelector('${slider}') === [...document.querySelector('${strip}').querySelectorAll('button')].filter((node) => node.getClientRects().length)[${IOS ? 2 : 0}]`), true, IOS ? '它跟在「说一句」「再指一处」后面' : '它排在最前面');
   await click(slider);
   await until('开了那一块', blockOpen);
   await until('开的是它的面板', async () => (await each('button')).some((label) => label.trim() === '最短'));

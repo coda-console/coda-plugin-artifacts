@@ -22,6 +22,8 @@ export interface PointingOptions {
   version(): number | null;
   /** 现在这一种看法。 */
   sheet(): Sheet;
+  /** 正一处一处加减时，选着的几处的锚。 */
+  several(): readonly string[];
   /** 没被盖住的一截。 */
   clear(): { top: number; bottom: number };
   /** 正打字的那一行；没在打字是 `null`。 */
@@ -54,7 +56,7 @@ export interface Pointing {
 export const noPointing: Pointing = { moved: () => {}, edited: () => {}, redraw: () => {}, dismiss: () => false, stop: () => {} };
 
 export function createPointing(options: PointingOptions): Pointing {
-  const { focus, tools, page, text, version, sheet, clear, typing, composing, away, old, trying, stay, leaving } = options;
+  const { focus, tools, page, text, version, sheet, several, clear, typing, composing, away, old, trying, stay, leaving } = options;
   const tracker = createTracker(tools);
   let spots: readonly PointedSpot[] = [];
   let shownOn: Sheet | null = null;
@@ -76,7 +78,13 @@ export function createPointing(options: PointingOptions): Pointing {
   };
   const rect = (box: Box | null) => box && { x: box.left, y: box.top, w: box.right - box.left, h: box.bottom - box.top };
 
-  const picked = (within: () => string, range: TextRange | null): JsonRecord | null => (range ? { text: JSON.parse(tools.anchor(within(), range)) as JsonRecord } : null);
+  const anchored = (anchor: string): JsonRecord => ({ text: JSON.parse(anchor) as JsonRecord });
+  const picked = (within: () => string, range: TextRange | null): JsonRecord | null => (range ? anchored(tools.anchor(within(), range)) : null);
+  /** 几处的：头一处照平常的样子，别的跟在 `places` 里（和网页一样）。 */
+  const gathered = (): JsonRecord | null => {
+    const [first, ...rest] = several();
+    return first === undefined ? null : { ...anchored(first), ...(rest.length > 0 ? { places: rest.map(anchored) } : {}) };
+  };
   const watching = focus.watch((): Sight | null => {
     const was = old();
     if (was) return { at: was.version, seeing: was.lines && { ...was.lines }, selected: picked(() => was.text, was.picked), old: true };
@@ -84,7 +92,7 @@ export function createPointing(options: PointingOptions): Pointing {
     const title = trying();
     if (title !== null) return { at: null, seeing: null, selected: null, trying: title };
     const { top, bottom } = clear();
-    return { at: version(), seeing: { ...sheet().lines(top, bottom) }, selected: picked(text, sheet().selected()) };
+    return { at: version(), seeing: { ...sheet().lines(top, bottom) }, selected: gathered() ?? picked(text, sheet().selected()) };
   }, stay);
 
   const pointed = createPointed(focus, {

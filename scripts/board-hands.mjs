@@ -36,6 +36,9 @@ export function reviewBarWrong(seen, days) {
   return seen.over > 0 || seen.out.length > 0 || seen.small.length > 0 || seen.cut || seen.kept !== 2 || !day.test(seen.when);
 }
 
+/** 选中的那一条：贴着选中的；手机上打字时选着几个字，就在屏幕底下。 */
+export const POP = '.ca-chrome :is(.cc-pop, .cc-bar[data-mode="words"]):not([hidden])';
+
 /** 外框上点东西用的：两种摆法同一套名字。 */
 export function toolHands(h) {
   const ev = (code) => h.evaluate(h.view(), code);
@@ -56,7 +59,7 @@ export function toolHands(h) {
   const layer = (id) => `.ca-chrome [data-layer="${id}"]`;
   const open = async (id, from) => {
     if (await has(layer(id))) return;
-    await click(`.ca-chrome ${from} [data-opens="${id}"]`);
+    await click(`${from === '.cc-pop' ? POP : `.ca-chrome ${from}`} [data-opens="${id}"]`);
     await h.until(`「${id}」那一层开了`, () => has(layer(id)));
   };
   const escape = () => h.key('Escape', 'Escape', 27);
@@ -90,11 +93,11 @@ export function toolHands(h) {
     },
     /** 贴着选中的那一条上的一颗；`value`：点开的那一层里挑哪一个。 */
     async pop(id, inside = null, value = null) {
-      if (inside === null) return click(`.ca-chrome .cc-pop [data-id="${id}"]`);
+      if (inside === null) return click(`${POP} [data-id="${id}"]`);
       await open(inside, '.cc-pop');
       return click(`${layer(inside)} [data-id="${id}"]${value === null ? '' : ` [data-value="${value}"]`}`);
     },
-    popIds: () => ev(`(() => { const pop = document.querySelector('.ca-chrome .cc-pop'); return pop?.getClientRects().length ? [...pop.querySelectorAll('[data-id]')].filter((n) => n.getClientRects().length).map((n) => n.dataset.id).join(' ') : null; })()`),
+    popIds: () => ev(`(() => { const pop = document.querySelector('${POP}'); return pop?.getClientRects().length ? [...pop.querySelectorAll('[data-id]')].filter((n) => n.getClientRects().length).map((n) => n.dataset.id).join(' ') : null; })()`),
     hint: () => ev(`(() => { const node = document.querySelector('.ca-chrome .cc-hint'); return node && !node.hidden ? node.textContent : null; })()`),
     /** 右键（长按）那一层里的一颗；点完那一层就收。 */
     async menu(id) {

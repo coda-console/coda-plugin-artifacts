@@ -15,7 +15,7 @@ const BEFORE = `(() => {
   const native = Object.fromEntries([[HTMLElement, 'focus'], [SVGElement, 'focus'], [HTMLInputElement, 'select'], [HTMLTextAreaElement, 'select']].map(([of, name]) => [of.name, Object.getOwnPropertyDescriptor(of.prototype, name)]));
   native.window = Object.getOwnPropertyDescriptor(window, 'focus');
   let up = 0;
-  addEventListener('pointerup', () => { up = clock(); }, true);
+  addEventListener('pointerup', () => { up = clock(); window.__test.up?.(); }, true); // 比手先听到：要卡在抬起那一刻的事放在 up 里
   /** 和引导脚本一样：交给手的话一层层去掉原型。 */
   const plain = (one) => { if (typeof one === 'object' && one) { if (!Array.isArray(one)) Object.setPrototypeOf(one, null); for (const key of Object.keys(one)) plain(one[key]); } return one; };
   const line = { hear: null, say: (message) => { if (message.kind === 'pointed') took.push(clock() - up); const said = JSON.parse(JSON.stringify(message)); says.push(said); every.push(said); }, listen: (hear) => { line.hear = (message) => hear(plain(JSON.parse(JSON.stringify(message)))); }, lost: (back) => { line.back = back; }, stay: () => {} };
@@ -63,13 +63,14 @@ window.render = () => { document.getElementById('list').innerHTML = items.map(({
 if (document.getElementById('list')) render();`;
 
 /** `fineOne`：测空处、几层、盖层的那一页。`bare`：源文字里没写 <body> 的，'half' 是写了 <html>。 */
-export const pageOf = (hand, { hostile = false, fineOne = false, bare = false, few = '' } = {}) => {
+export const pageOf = (hand, { hostile = false, fineOne = false, bare = false, few = '', band = '' } = {}) => {
+  const kept = (name, code) => (code ? `<script>window.${name} = ${JSON.stringify(code).replace(/<(?=\/script|!--)/gi, '\\x3c')}</script>` : '');
   if (bare) {
     const text = `<title>没写</title><p id="only" style="width:200px;background:#eee">只有一段</p><script>document.body.append(Object.assign(document.createElement('div'), { id: 'made', textContent: '脚本加的', style: 'width:200px;margin-top:900px' }))</script>`;
     return `<!doctype html>${scripts(hand)}${stampPage(bare === 'half' ? `<html>${text}</html>` : text)}`.replace(/(<!doctype html>)(<script>[^]*?<\/script>)(<html[^>]*>)/, '$1$3$2');
   }
   const text = stampPage(`<!doctype html>\n<html lang="zh"><head><title>测试页</title><style>${fineOne ? FINE_STYLE : STYLE}</style></head><body>${fineOne ? FINE_BODY : BODY}<script>${OWN}</script></body></html>`);
-  return text.replace(/<head[^>]*>/, (head) => `${head}${scripts(hand)}${few && fineOne ? `<script>window.__few = ${JSON.stringify(few).replace(/<(?=\/script|!--)/gi, '\\x3c')}</script>` : ''}${hostile ? `<script>${HOSTILE}</script>` : ''}`);
+  return text.replace(/<head[^>]*>/, (head) => `${head}${scripts(hand)}${kept('__few', fineOne && few)}${kept('__band', band)}${hostile ? `<script>${HOSTILE}</script>` : ''}`);
 };
 /** 放在网页最前面的：手，和页里跑的检查。`nonce` 给不让网页自己的脚本跑的时候用。 */
 export const scripts = (hand, nonce = '') => `<script${nonce && ` nonce="${nonce}"`}>${`${BEFORE}(function(){'use strict';return(${hand});})()(__test.line);${AFTER}(${checks})(${JSON.stringify(SKIN)});(${fine})(window.__kit);`.replace(/<(?=\/script|!--)/gi, '\\x3c')}</script>`;
@@ -79,7 +80,16 @@ function checks(SKIN) {
   const { says, costs, line, frame, clock, rect: rectNative, points } = window.__test;
   const later = window.__test.later;
   const $ = (id) => document.getElementById(id);
-  const tell = (message) => line.hear(message);
+  // 和页面一样（page.mjs 的 speak）：头一回开始指以前，先送拖着圈一片的那一段。
+  let banded = false;
+  const tell = (message) => {
+    if (message.kind === 'point' && message.on && window.__band && !banded) {
+      banded = true;
+      line.hear({ kind: 'add', name: 'band', code: window.__band });
+      if (says.pop()?.ok !== true) throw new Error('拖着圈一片的那一段没送进去');
+    }
+    line.hear(message);
+  };
   const wait = (ms) => new Promise((done) => later(done, ms));
   const frames = (n = 1) => new Promise((done) => { const step = () => (n-- > 0 ? frame(step) : done()); step(); });
   const box = (el) => { const { x, y, width, height } = rectNative.call(el); return { x, y, width, height }; };
@@ -636,7 +646,8 @@ function checks(SKIN) {
     if (costs.length > 8) fail(`静下来一秒还跑了 ${costs.length} 帧`);
     const rest = costs.length;
     tell({ kind: 'marks', marks: [] }); costs.length = 0; scrollTo(0, 0); await wait(500);
-    if (costs.length > 1) fail(`没有要跟的还跑了 ${costs.length} 帧`);
+    // 撤掉的那一刻，歇着时偶尔看一眼的那一帧可能已经排上了，再加上看鼠标指着什么的一帧：最多两帧。
+    if (costs.length > 2) fail(`没有要跟的还跑了 ${costs.length} 帧`);
     return `跟 ${marks.length} 处一帧 ${each.toFixed(2)} 毫秒；静下来一秒 ${rest} 次`;
   };
 

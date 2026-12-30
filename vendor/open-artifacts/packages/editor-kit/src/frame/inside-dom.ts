@@ -67,11 +67,11 @@ export function mute(owner: object, name: string, off: () => boolean): void {
   Object.defineProperty(owner, name, { ...its, value: new Proxy(its.value, { apply: (run, self, args) => (off() ? undefined : apply(run, self, args)) }) });
 }
 
-export const styleOf = window.getComputedStyle.bind(window);
-export const frame = window.requestAnimationFrame.bind(window);
-export const later = window.setTimeout.bind(window) as (run: () => void, ms: number) => number;
-export const cancelLater = window.clearTimeout.bind(window);
-export const now = performance.now.bind(performance);
+export const styleOf = /*#__PURE__*/ window.getComputedStyle.bind(window);
+export const frame = /*#__PURE__*/ window.requestAnimationFrame.bind(window);
+export const later = /*#__PURE__*/ window.setTimeout.bind(window) as (run: () => void, ms: number) => number;
+export const cancelLater = /*#__PURE__*/ window.clearTimeout.bind(window);
+export const now = /*#__PURE__*/ performance.now.bind(performance);
 export const Watcher = MutationObserver;
 export const Sheet = CSSStyleSheet;
 

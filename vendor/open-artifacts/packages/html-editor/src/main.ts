@@ -5,6 +5,8 @@
  * 只认宿主给的能力（`window.openartifacts`），不认模块的路由。对宿主的约定和文档编辑器一样：`mount(容器, 作用域)` 回答同步卸载的函数。
  * 文件里的整份文字是唯一的真相，这里不改它；会改的只有采纳和恢复，都经宿主的能力写。
  */
+import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
+import { watchPress } from '@openartifactsai/editor-kit/chrome/words';
 import { connectHost } from '@openartifactsai/editor-kit/session';
 import { toast } from '@openartifactsai/ui';
 import { createElement } from 'react';
@@ -37,11 +39,11 @@ function mount(container: HTMLElement, scope: string): () => void {
     const notify: Desk['notify'] = (message) => void toast.add(message);
     const page = openPage(caps.page, place, chrome.title());
     const versions = createVersions({ page, notify });
-    const pointing = createPointing({ page, old: versions, notify });
+    const pointing = createPointing({ page, old: versions, notify, ...(touchLayout() ? { press: (free) => watchPress(container.ownerDocument, { free }) } : {}) });
     const panels = createPanels();
     const remarks = createRemarks({ page, old: versions, pointing, panels, caps, scope, notify, covered: chrome.covered });
     const stay = createStay({ page, viewer: versions.viewer, stayed: caps.focus?.stayed?.() });
-    const focus = createFocus({ focus: caps.focus, page, pointing, old: versions, panels, layer: spots, covered: chrome.covered, stay: stay.now });
+    const focus = createFocus({ focus: caps.focus, page, pointing, chosen: { get: remarks.chosen, subscribe: remarks.comments.store.subscribe }, old: versions, panels, layer: spots, covered: chrome.covered, stay: stay.now });
     chrome.connect({ scope, page, pointing, old: versions, comments: remarks.comments, panels, pointed: focus, eye: remarks.state, caps, notify, goto: remarks.goto }, { versions, remarks });
     remarks.start();
     stay.start();

@@ -142,8 +142,10 @@ test('底下那一条：没有别的能做的是「取消」「说一句」，�
   one.picks.begin();
   assert.equal(one.bar(), '点一下加上，再点去掉 大一圈（灰） 取消 [说一句]（灰）');
   assert.equal(one.picks.say(), false);
+  assert.equal(pickingBar(one.picks, true).short, '点一下加上，再点去掉');
   one.picks.toggle('甲');
   assert.equal(one.bar(), '已选 1 处，再点别处加上 大一圈 取消 [说一句]');
+  assert.equal(pickingBar(one.picks, true).short, '已选 1 处', '放不下时换成它');
   one.picks.toggle('乙');
   assert.equal(one.bar(), '已选 2 处 大一圈 取消 [说一句]');
   one.press('大一圈');
@@ -470,6 +472,20 @@ test('存的、交的都是现在的位置；文件改了叫一声就重存，�
   one.world.refuse = false;
   await one.send();
   assert.deepEqual(one.world.threads[0].places.map((each) => each.anchor), ['乙@7']);
+});
+
+test('问一处现在的写法时说清是存还是交：存给下次打开的可以写成另一样，交的不受影响', async (t) => {
+  const one = await paper(t);
+  const { many } = one.picks;
+  const asked = many.now;
+  many.now = (place, keeping) => (keeping ? `${place}（存）` : asked.call(many, place));
+  one.picks.pick(['甲', '乙']);
+  one.picks.say();
+  one.type('写了一半');
+  assert.deepEqual(one.kept(), [{ anchor: '甲（存）', places: [{ anchor: '乙（存）' }], text: '写了一半' }]);
+  assert.deepEqual(one.open(), ['甲+乙', '写了一半']);
+  await one.send();
+  assert.deepEqual([one.world.threads[0].anchor, one.world.threads[0].places.map((each) => each.anchor)], ['甲', ['乙']]);
 });
 
 test('旧版留下的一处一句读得回来，能接着再指；留下的几处读回来先后不变', async (t) => {

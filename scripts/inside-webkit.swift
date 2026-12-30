@@ -81,9 +81,10 @@ let covered = Selector(("_setWindowOcclusionDetectionEnabled:"))
     done?()
   }
 
+  var held: NSEvent.ModifierFlags = [] // 按着 ⇧
   func mouse(_ type: NSEvent.EventType, _ x: Double, _ y: Double) {
     let at = NSPoint(x: x, y: view.bounds.height - y)
-    let event = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+    let event = NSEvent.mouseEvent(with: type, location: at, modifierFlags: held, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                    context: nil, eventNumber: 0, clickCount: type == .mouseMoved ? 0 : 1, pressure: type == .leftMouseUp || type == .mouseMoved ? 0 : 1)!
     switch type {
     case .leftMouseDown: view.mouseDown(with: event)
@@ -98,6 +99,7 @@ let covered = Selector(("_setWindowOcclusionDetectionEnabled:"))
 
   func act(_ it: [String: Any], done: @escaping () -> Void) {
     let (x, y) = (it["x"] as? Double ?? 0, it["y"] as? Double ?? 0)
+    held = it["shift"] as? Bool == true ? .shift : []
     switch it["type"] as? String {
     case "click":
       mouse(.mouseMoved, x, y)

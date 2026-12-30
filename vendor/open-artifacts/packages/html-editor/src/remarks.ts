@@ -3,14 +3,14 @@
  * 网页上的批注：线程、草稿、列表都是 editor-kit 的（和白板、文档同一套），这里管网页这一侧：每条指着哪一处、标记画在哪、
  * 说不说得准、带人过去。画出来在 RemarksView.tsx，标记画在框里。
  *
- * 线程的锚由模块跟着文件换；没发出去的草稿没人替它换，这里跟。草稿一直按起笔时的锚认（换了锚，留话框就
- * 当成另一处，光标会丢），现在指到哪另记，交的时候、存到这台设备上的时候才用。
+ * 线程的锚由模块跟着文件换；没发出去的草稿、还没说话时选着的几处没人替它们换，这里跟：文件一变就当场换成现在的。
+ * 草稿认编号（`Draft.id`），一处认 `Place.id`，锚只说它现在在哪。
  */
-import { createComments, createRestorePoints, followHref, localDrafts, MAYBE, watchAgentStatus, type CommentsController, type Draft, type DraftStore } from '@openartifactsai/editor-kit';
-import type { PageShown } from '@openartifactsai/runtime';
-import { watched, type Desk, type Old, type Panels, type Pointing, type Watched } from './desk.ts';
+import { createComments, createRestorePoints, followHref, localDrafts, MAYBE, watchAgentStatus, type CommentsController, type Draft, type Place } from '@openartifactsai/editor-kit';
+import type { CommentThread, PageShown } from '@openartifactsai/runtime';
+import { watched, type Desk, type Old, type Panels, type Picked, type Pointing, type Swept, type Watched } from './desk.ts';
 import { createLooks } from './looks.ts';
-import { arrivedAt, wholeOf, type Mark, type Page, type Rect, type Target } from './page.ts';
+import { arrivedAt, inView, wholeOf, type Mark, type Page, type Placed, type Rect, type Target } from './page.ts';
 import { pageWide } from './panel.ts';
 import { SKIN } from './skin.ts';
 import { createSpot, type Spot } from './spot.ts';
@@ -21,6 +21,11 @@ export const NOTES = {
   unsure: MAYBE,
   gone: '原来那一处没了',
 };
+const NOT_WHOLE = '整个网页要单独说';
+/** 一句话最多指几处。 */
+const MOST = 12;
+/** 滚过去的那一处离手机上升着的卡片至少这么远，像素。 */
+const CLEAR = 8;
 export const WHOLE = { whole: '整个网页', say: '对整个网页说一句' };
 
 export interface RemarksState {
@@ -38,18 +43,26 @@ export interface Remarks {
   readonly state: Watched<RemarksState>;
   readonly spot: Spot;
   hide(on: boolean): void;
-  /** 对选中的那一处说一句；在那里写过一半的接着写。 */
+  /** 对选中的那一处、几处说一句；在那里写过一半的接着写。 */
   begin(): void;
+  /** 带着选中的开始一处一处加减。 */
+  gather(): void;
+  /** 选中的还能不能再指别处。 */
+  more(): boolean;
+  /** 没说话时选着的几处（两处以上），正在加减时也是；没有是空的。 */
+  chosen(): readonly string[];
   /** 收起开着的气泡、留话框；写着的字留着。没有可收的是 `false`。 */
   dismiss(): boolean;
-  /** 另起一行说的话（{@link NOTES}）。 */
-  notes(anchor: string): string[];
+  /** 另起一行说的话（{@link NOTES}）；几处的合起来说，全没了才说没了。 */
+  notes(anchors: readonly string[]): string[];
+  /** 这条批注说着的几处。 */
+  placesOf(thread: CommentThread): string[];
   lost(anchor: string): boolean;
   goto(anchor: string): Promise<boolean>;
   /** 说着的那一处滚到页面上 `y` 以上；滚不过去是 `false`。 */
   clear(y: number): Promise<boolean>;
-  /** 网页滚到头了还差 `by`：整块往上挪这么多（负的往回挪）。放下、换了一处、没了，自己挪回去。 */
-  raise(by: number): void;
+  /** 网页滚到头了还差 `by`：整块往上挪这么多（负的往回挪）。放下、换了一处、没了，自己挪回去。`top` 是盖着的那张卡片的上沿。 */
+  raise(by: number, top: number): void;
   /** 挪回去。 */
   lower(): void;
   start(): void;
@@ -70,7 +83,7 @@ export interface RemarksHost {
 }
 
 const SHOWN_KEY = 'coda-artifacts-html-show-marks';
-const DRAFT = 'draft:'; // 草稿的标记叫什么：后面是起笔时的锚
+const DRAFT = 'draft:'; // 草稿的标记叫什么：后面是它的编号
 /** 带人过去：等画面换到现在的最多这么久；到了亮多久。毫秒。 */
 const ARRIVE_MS = 8000;
 const FLASH_MS = 1400;
@@ -107,42 +120,33 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     }
     return found;
   }
-  /** 草稿起笔时的锚、存下的批注的锚 → 跟到现在的。存下的，模块换好了会交来新的；那以前旧锚认不出的先照这里的画，不闪一下「没了」。 */
+  /** 存下的批注的锚 → 跟到现在的。模块换好了会交来新的；那以前旧锚认不出的先照这里的画，不闪一下「没了」。 */
   const moved = new Map<string, string>();
   const nowOf = (anchor: string): string => moved.get(anchor) ?? anchor;
   const here = (anchor: string): ReturnType<typeof look> => look(page.file().text, nowOf(anchor));
   const isLost = (anchor: string): boolean => anchor !== '' && here(anchor).sure === 'gone';
   const isUnsure = (anchor: string): boolean => /^(?:likely|guess)$/.test(here(anchor).sure);
-  function notes(anchor: string): string[] {
-    if (anchor === '') return [];
-    if (isLost(anchor)) return [NOTES.gone];
-    return [...(isDrawn(nowOf(anchor)) ? [NOTES.drawn] : []), ...(isUnsure(anchor) ? [NOTES.unsure] : [])];
+  function notes(anchors: readonly string[]): string[] {
+    const there = anchors.filter((anchor) => !isLost(anchor));
+    if (there.length === 0) return [NOTES.gone];
+    const some = (is: (anchor: string) => boolean): boolean => there.some((anchor) => anchor !== '' && is(anchor));
+    return [...(some((anchor) => isDrawn(nowOf(anchor))) ? [NOTES.drawn] : []), ...(some(isUnsure) ? [NOTES.unsure] : [])];
   }
+  const placesOf = (thread: CommentThread): string[] => comments.placesOf(thread).map((one) => one.anchor);
+  /** 完整的标记、卡片跟着的那一处：头一处；它没了、别处还在，是还在的第一处。 */
+  const headOf = (anchors: readonly string[]): string => anchors.find((anchor) => !isLost(anchor)) ?? anchors[0]!;
   const isDrawn = (anchor: string): boolean => look(page.file().text, anchor).at?.trail !== undefined;
 
-  /** 存到这台设备上的那一份，锚写跟到现在的：换走再回来，跟过的那张表就没了。 */
   const disk = localDrafts(scope);
-  let kept: string | null = null;
-  const keep = (): void => {
-    if (kept === null) return disk.write(null);
-    const all = JSON.parse(kept) as { drafts: Draft<string>[] };
-    disk.write(JSON.stringify({ ...all, drafts: all.drafts.map((one) => ({ ...one, anchor: nowOf(one.anchor) })) }));
-  };
-  const drafts: DraftStore = {
-    read: () => (kept = disk.read()),
-    write(text) {
-      kept = text;
-      keep();
-    },
-  };
 
   const restore = createRestorePoints({ comments: () => caps.comments, history: () => caps.history, useHistoryAvailable: () => caps.history !== null, preview: (n) => old.show(n), notify });
 
-  /** 说一句时那一处什么样；写的时候文件变过，按跟到现在的那个锚问。 */
+  /** 说一句时那一处什么样。几处的只问头一处。正写着的那句，锚已经是现在的；开着的那条要换成跟到的。 */
   const looks = createLooks(page);
+  const askedAt = (anchor: string): string => (store.getState().open?.anchor === anchor ? anchor : nowOf(anchor));
   const comments: CommentsController<string> = createComments<string>({
     notify,
-    look: { ahead: (anchor) => looks.ahead(nowOf(anchor)), take: (anchor) => looks.take(nowOf(anchor)) },
+    look: { ahead: (anchor) => looks.ahead(askedAt(anchor)), take: (anchor) => looks.take(askedAt(anchor)) },
     parse: (anchor) => anchor,
     serialize: (anchor) => anchor,
     marked: (spot) => JSON.stringify(spot.location),
@@ -150,14 +154,20 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     stateNote: () => null, // 说的话各占一行，见 useNotes
     useNotes: (thread) => {
       useWatched(state);
-      return notes(thread.anchor);
+      return notes(placesOf(thread));
     },
     useTitles: () => {
       useWatched(state);
-      return (thread) => (thread.anchor === '' ? thread.label : here(thread.anchor).label);
+      return (thread) => {
+        if (thread.anchor === '') return thread.label;
+        const { length } = thread.places ?? [];
+        if (length === 0) return here(thread.anchor).label;
+        return isLost(thread.anchor) ? thread.label : `${here(thread.anchor).label} 等 ${length + 1} 处`;
+      };
     },
-    wrapsTitle: (thread) => notes(thread.anchor).some((one) => one !== NOTES.drawn),
-    reveal: (anchor) => void goto(anchor),
+    wrapsTitle: (thread) => notes(placesOf(thread)).some((one) => one !== NOTES.drawn),
+    // 打开一条：去这一条里还在的第一处。别的批注头一处和它一样，也只看这一条。
+    reveal: (anchor, thread) => void goto(thread ? headOf(placesOf(thread)) : anchor),
     canComment: () => old.get().n === null,
     canSendToAgent: () => state.get().agent.available,
     agentName: () => state.get().agent.name,
@@ -174,26 +184,66 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     noun: '网页',
     wholeArtifact: () => '',
     same: (a, b) => tools.same(page.file().text, nowOf(a), nowOf(b)),
-    draftStore: () => drafts,
+    draftStore: () => disk,
+    many: {
+      most: MOST,
+      other: false,
+      more: (places) => pointing.get().able && !places.some(isWhole),
+      takes: (place) => !isWhole(place),
+      gone: isLost,
+      acts() {
+        const { picked } = pointing.get();
+        if (!picked) return [];
+        const step = (id: string, label: string, by: 1 | -1) => ({ id, label, run: () => pointing.step(by) });
+        return [...(picked.more ? [step('bigger', '大一圈', 1)] : []), ...(picked.up > 0 ? [step('smaller', '小一圈', -1)] : [])];
+      },
+    },
   });
   const { store } = comments;
+  const picks = comments.picks!;
   type State = ReturnType<typeof store.getState>;
+  function isWhole(anchor: string): boolean {
+    // 底色上的一个点不是整个网页（`pointing.ts` 的 `isWhole` 也这么判）。
+    return tools.wholePage(page.file().text, nowOf(anchor)) && !here(anchor).at?.empty;
+  }
 
-  /** 写着的、写了一半搁着的，起笔时的锚。整份的不指着哪一处。 */
-  const begun = ({ drafts, draft }: State): string[] => [...new Set([...drafts.map((one) => one.anchor), ...(draft === null ? [] : [draft])])].filter((anchor) => anchor !== '');
-
+  /** 写着的、写了一半搁着的。整份的不指着哪一处。 */
+  const begun = ({ drafts, open }: State): Draft<string>[] => [...drafts.filter((one) => one.id !== open?.id), ...(open ? [open] : [])].filter((one) => one.anchor !== '');
   /** 写了一半搁着的：正开着的那一处描着边，不用再标。 */
-  const parked = (now: State): string[] => begun(now).filter((anchor) => anchor !== now.draft);
+  const parked = (now: State): Draft<string>[] => begun(now).filter((one) => one.id !== now.open?.id);
+  /** 说着哪几处，换了没有：打字不算。 */
+  const spotsOf = (now: State): string => begun(now).map((one) => [one.id, ...one.places.map(({ id, anchor }) => id + anchor)].join()).join('\n');
+
+  /** 没发出去的、选着的，都换成现在的位置。存到这台设备上的跟着换：换走再回来，没有谁再跟一遍。 */
+  function follow(before: string, text: string): void {
+    const on = (anchor: string): string => (anchor === '' ? anchor : tools.follow(anchor, before, text));
+    const all = <P extends Place<string>>(places: readonly P[]): readonly P[] => {
+      const next = places.map((one) => ({ ...one, anchor: on(one.anchor) }));
+      return next.some((one, n) => one.anchor !== places[n]!.anchor) ? next : places;
+    };
+    if (raised) raised = on(raised);
+    const { drafts, open, chosen } = store.getState();
+    const now = new Map([...drafts, ...(open ? [open] : [])].map((one) => {
+      const places = all(one.places);
+      if (places === one.places) return [one.id, one];
+      const [anchor, ...others] = places.map((each) => each.anchor);
+      return [one.id, { ...one, places, anchor: anchor!, ...(others.length > 0 ? { others } : {}) }];
+    }));
+    const next = open && now.get(open.id)!;
+    if (next !== open || drafts.some((one) => now.get(one.id) !== one)) store.setState({ drafts: drafts.map((one) => now.get(one.id)!), open: next, draft: next && next.anchor });
+    const still = all(chosen);
+    if (still !== chosen) store.setState({ chosen: still });
+  }
 
   stops.push(page.on('file', ({ text, before }) => {
-    const mine = begun(store.getState());
-    for (const anchor of mine) moved.set(anchor, tools.follow(nowOf(anchor), before, text));
-    if (mine.length > 0) keep();
-    for (const { anchor } of store.getState().threads) {
-      if (anchor === '' || mine.includes(anchor)) continue; // 先照模块要换成的画，不先画到隔壁
+    follow(before, text);
+    for (const thread of store.getState().threads) for (const anchor of placesOf(thread)) {
+      if (anchor === '') continue; // 先照模块要换成的画，不先画到隔壁
       const next = tools.kept(nowOf(anchor), before, text, anchor);
       if (next !== nowOf(anchor)) moved.set(anchor, next);
     }
+    picks.check();
+    if (!store.getState().adding) alone();
     state.set({ written: state.get().written + 1 });
     settle();
   }));
@@ -201,56 +251,199 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   /* ---- 手上的那一处 ---- */
 
   const spot = createSpot(page);
-  function hold(): void {
-    const { draft, active, threads } = store.getState();
-    const { picked } = pointing.get();
-    if (old.get().n !== null) return spot.hold(null);
-    if (draft) return spot.hold({ id: DRAFT + draft, anchor: nowOf(draft), ...(begunOn?.anchor === draft ? { box: begunOn.box } : {}) });
-    const thread = draft === null && threads.find((one) => one.id === active && one.anchor !== '');
-    if (thread) spot.hold({ id: thread.id, anchor: nowOf(thread.anchor) });
-    else spot.hold(picked && { id: `picked:${picked.id}`, anchor: picked.anchor, ...(picked.box ? { box: picked.box } : {}) });
+  const CHOSEN = 'chosen';
+  /** 手上的是谁，说着哪几处：写着的那句、开着的那条、还没说话时选着的几处。只选中一处的归 `pointing`。 */
+  function hand(): { of: string; places: readonly Place<string>[] } | null {
+    const { open, active, threads, adding, chosen } = store.getState();
+    if (open) return open.anchor === '' ? null : { of: DRAFT + open.id, places: open.places };
+    if (adding || chosen.length > 1) return { of: CHOSEN, places: chosen };
+    const thread = threads.find((one) => one.id === active && one.anchor !== '');
+    return thread ? { of: thread.id, places: comments.placesOf(thread) } : null;
   }
-  /** 从选中的几个字起的笔：留话框照样贴着那几个字。 */
-  let begunOn: { anchor: string; box: Rect } | null = null;
+
+  /** 各处现在在哪（几处的才量），按 `Place.id`。 */
+  let seen: ReadonlyMap<string, Placed | null> = new Map();
+  /** 刚加上的那一处；框了一片的，是离松手最近的。 */
+  let latest: string | null = null;
+  /** 卡片、选中条贴着哪一处。卡片的决定了就不换，到它收起为止；选中条的跟着看得见的换。 */
+  let near: { of: string; id: string } | null = null;
+  /** 正带人去的那一处：到了才开的那条，卡片贴着它。 */
+  let wanted: string | null = null;
+  /** 看得见的里最后加上的那一处；都看不见就是最后加上的。 */
+  function nearest(all: readonly Place<string>[]): string {
+    const there = all.filter((one) => !isLost(one.anchor));
+    const places = there.length > 0 ? there : all;
+    const last = places.find((one) => one.id === latest);
+    const order = last ? [...places.filter((one) => one !== last), last] : places;
+    return (order.findLast((one) => inView(page, seen.get(one.id))) ?? order.at(-1)!).id;
+  }
+  const answers = (): boolean => page.state().running || page.state().how === 'starting';
+  function choose(): void {
+    const on = hand();
+    if (!on || on.places.length < 2) return void (near = on && on.places[0] ? { of: on.of, id: on.places[0].id } : null);
+    const held = near?.of === on.of ? on.places.find((one) => one.id === near!.id) : undefined;
+    if (held && on.of !== CHOSEN && !isLost(held.anchor)) return;
+    const { open, active } = store.getState();
+    // 没了的不用等；别的要等框里都答过。没有框在跑就没人答。
+    const to = on.of === CHOSEN ? undefined : on.places.find((one) => one.anchor === wanted);
+    if (to) return void (near = { of: on.of, id: to.id });
+    // 留下了的，贴着的那处没了：去还在的第一处，和完整的标记同一处。
+    const head = held && !open && on.of === active ? headOf(on.places.map((one) => one.anchor)) : null;
+    if (head !== null) return void (near = { of: on.of, id: on.places.find((one) => one.anchor === head)!.id });
+    const known = on.places.every((one) => seen.has(one.id) || isLost(one.anchor));
+    if (known || !answers()) near = { of: on.of, id: nearest(on.places) };
+    else if (!held) near = null;
+  }
+  const measuring = page.places('several', {
+    places({ text }) {
+      const on = hand();
+      return !on || on.places.length < 2 || old.get().n !== null ? [] : on.places.flatMap(({ id, anchor }) => {
+        const { sure, at } = look(text, nowOf(anchor));
+        return at && sure !== 'gone' ? [{ id, at }] : [];
+      });
+    },
+    moved(all) {
+      seen = all;
+      const was = near;
+      choose();
+      if (near?.id === was?.id && near?.of === was?.of) return;
+      hold();
+      rings.again();
+    },
+  });
+
+  function hold(): void {
+    if (old.get().n !== null || store.getState().adding) return spot.hold(null); // 加减时每处一圈都归 `rings` 画
+    const on = hand();
+    const { picked } = pointing.get();
+    if (!on) return spot.hold(picked && { id: `picked:${picked.id}`, anchor: picked.anchor, ...(picked.box ? { box: picked.box } : {}) });
+    const place = near?.of === on.of ? on.places.find((one) => one.id === near!.id) : undefined;
+    if (!place) return spot.hold(null);
+    if (starting && store.getState().open) begunOn = { of: on.of, box: starting };
+    spot.hold({ id: on.of, place: place.id, anchor: nowOf(place.anchor), ...(begunOn?.of === on.of && place === on.places[0] ? { box: begunOn.box } : {}) });
+  }
+  /** 从选中的几个字起的笔：留话框照样贴着那几个字。`starting`：正要起笔。 */
+  let begunOn: { of: string; box: Rect } | null = null;
+  let starting: Rect | null = null;
 
   /* ---- 标记 ---- */
 
   /** 这一条角上有没有气泡可画：管整个网页的面板那一条没有（`pageWide`）。 */
   const bubbled = (thread: { id: string; anchor: string }, text: string): boolean => thread.anchor !== '' && !pageWide(store.getState().panels, tools, text, thread);
   const visible = (): boolean => old.get().n === null && (!state.get().hidden || pointing.get().on || store.getState().listOpen);
+  /** 小点是哪一条的。 */
+  let spares = new Map<string, string>();
   function draw({ text }: { text: string }): Mark[] {
+    spares = new Map();
     if (!visible()) return [];
-    const { threads, active, showResolved } = store.getState();
+    const { threads, active, showResolved, adding } = store.getState();
     const marks: Mark[] = [];
     const put = (id: string, anchor: string, words: string, tones: (string | false)[]): void => {
       const { sure, at } = look(text, anchor);
-      if (at && sure !== 'gone') marks.push({ id, at, look: 'mark', text: words, tone: [...tones, sure !== 'exact' && 'unsure'].filter(Boolean).join(' ') });
+      if (at && sure !== 'gone') marks.push({ id, at, look: 'mark', text: words, tone: [...tones, sure !== 'exact' && 'unsure', adding && 'aside'].filter(Boolean).join(' ') });
+    };
+    /** 说着几处的，别的几处各一个同色的小点。 */
+    const rest = (id: string, places: readonly Place<string>[], tones: (string | false)[]): void => {
+      const head = headOf(places.map((one) => one.anchor));
+      for (const one of places) {
+        if (one.anchor === head) continue;
+        spares.set(one.id, id);
+        put(one.id, nowOf(one.anchor), '', ['spare', ...tones]);
+      }
     };
     for (const thread of threads) {
       if (!bubbled(thread, text) || thread.messages.length === 0 || (thread.status !== 'open' && !showResolved && thread.id !== active)) continue;
       const agent = thread.messages[0]!.author.kind === 'agent';
       // 助手问的还没人答：和文档、白板一样画问号。
       const asking = thread.status === 'open' && thread.mark?.choices !== undefined && !thread.messages.some((one) => one.author.kind === 'person');
-      put(thread.id, nowOf(thread.anchor), agent ? '' : '我', [agent ? 'agent' : 'person', asking && 'ask', thread.id === active && 'open', thread.status !== 'open' && 'resolved']);
+      const tones = [agent ? 'agent' : 'person', thread.id === active && 'open', thread.status !== 'open' && 'resolved'];
+      put(thread.id, nowOf(headOf(placesOf(thread))), agent ? '' : '我', [...tones, asking && 'ask']);
+      if (thread.places) rest(thread.id, comments.placesOf(thread), tones);
     }
-    for (const anchor of parked(store.getState())) put(DRAFT + anchor, nowOf(anchor), '', ['draft']);
+    for (const one of parked(store.getState())) {
+      put(DRAFT + one.id, headOf(one.places.map((each) => each.anchor)), '', ['draft']);
+      rest(DRAFT + one.id, one.places, ['draft']);
+    }
     return marks;
   }
   const marking = page.marks('talk', {
     draw,
-    press(id) {
-      const { active, setActive, resumeDraft } = store.getState();
-      if (id.startsWith(DRAFT)) resumeDraft(id.slice(DRAFT.length));
-      else setActive(active === id ? null : id);
+    // 点开着那一条自己的标记、小点，不能先当成点旁边收了卡片：收不收、挪不挪看 `press`。
+    keeps(name) {
+      const { active, adding } = store.getState();
+      return !adding && (spares.get(name) ?? name) === active;
+    },
+    press(name) {
+      const id = spares.get(name) ?? name;
+      const { active, setActive, openDraft, adding } = store.getState();
+      if (adding) return; // 正在一处一处加减，点到标记不算
+      // 点的是哪一处，卡片就开在哪一处。
+      const { threads, drafts } = store.getState();
+      const thread = threads.find((one) => one.id === id);
+      const places = thread ? comments.placesOf(thread) : drafts.find((one) => DRAFT + one.id === id)?.places ?? [];
+      const head = headOf(places.map((one) => one.anchor));
+      const place = places.find((one) => one.id === name) ?? places.find((one) => one.anchor === head);
+      if (place && active !== id) near = { of: id, id: place.id };
+      if (id.startsWith(DRAFT)) openDraft(id.slice(DRAFT.length));
+      // 开着的这一条，点了它别的一处：卡片挪过去。点贴着的那一处、只说着一处的，才是收起。
+      else if (active === id && place && places.length > 1 && near?.of === id && near.id !== place.id) {
+        near = { of: id, id: place.id };
+        settle();
+      } else setActive(active === id ? null : id);
     },
   });
   page.skin('talk', SKIN);
+  /** 只选中一处的，在框里叫什么。带着是第几次指的：换了一处，旧的那一圈就认不到新的头上。 */
+  const soleId = ({ root }: Picked): string => `one-${root}`;
+  /**
+   * 几处的各描一圈；卡片、选中条贴着的那一处归 spot.ts 画。加减时右上角打勾，刚加上的粗一点：`大一圈` 管的是它。
+   * 没在加减时，按着 ⇧ 点进选着的一处里面也是去掉：贴着条的那一处、只选中一处的也交给框里认，只是不画（`near`）。
+   * 只选中一处的（`only`），从它的字上拖是选字，别的都是框选：框里不另记一份，只听这里的。
+   */
+  const rings = page.marks('picks', {
+    draw({ text }) {
+      const on = hand();
+      const { adding } = store.getState();
+      const { picked } = pointing.get();
+      const places = on?.places ?? (picked ? [{ id: soleId(picked), anchor: picked.anchor }] : []);
+      if (old.get().n !== null) return [];
+      return places.flatMap(({ id, anchor }): Mark[] => {
+        const held = !on || on.of === CHOSEN;
+        const tucked = !on || id === near?.id; // 归 spot.ts 画
+        if (!adding && !held && (tucked || places.length < 2)) return [];
+        const { sure, at } = look(text, nowOf(anchor));
+        const tone = adding ? `multi${id === fresh?.id ? ' fresh' : ''}` : held ? `held${tucked ? ' near' : ''}${on ? '' : ' only'}` : 'pick';
+        return at && sure !== 'gone' ? [{ id, at, look: 'ring', tone }] : [];
+      });
+    },
+  });
+  // 点到了画着的一圈里面：那一处还在手上，就是去掉它。圈撤得晚一拍，在不在手上只问这里。
+  pointing.onto((id) => {
+    const { picked } = pointing.get();
+    if (!hand() && picked && id === soleId(picked)) {
+      pointing.drop();
+      return true;
+    }
+    if (!picks.places().some((each) => each.id === id)) return false;
+    const dropped = picks.drop(id) === 'dropped';
+    if (!store.getState().adding) alone();
+    else if (dropped && fresh?.id === id) {
+      fresh = null;
+      pointing.drop();
+    }
+    return true;
+  });
+  /** 加减时刚加上、还能走圈的那一处：`root` 是 `pointing` 那边的，`id` 是列里的。 */
+  let fresh: { root: number; id: string } | null = null;
 
   /** 有什么变了：手上那一处、标记、眼睛都再看一遍。 */
   function settle(): void {
     const on = raised && talking();
     if (raised && !(on && tools.same(page.file().text, nowOf(on), nowOf(raised)))) lower(); // 刚写的那句存下了，还是这一处
+    choose();
     hold();
+    measuring.again();
+    rings.again();
     const now = store.getState();
     const { text } = page.file();
     state.set({ marked: now.threads.some((one) => one.status === 'open' && one.messages.length > 0 && bubbled(one, text)) || parked(now).length > 0 });
@@ -258,28 +451,128 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   }
   stops.push(store.subscribe((now, before) => {
     // 打字只改草稿里的字，不用重画。
-    const drafts = now.draft !== before.draft || (now.drafts !== before.drafts && begun(now).join('\n') !== begun(before).join('\n'));
-    if (drafts || now.threads !== before.threads) {
-      const used = new Set([...begun(now), ...now.threads.map((one) => one.anchor)]);
+    const drafts = now.open?.id !== before.open?.id || ((now.drafts !== before.drafts || now.open !== before.open) && spotsOf(now) !== spotsOf(before));
+    if (now.threads !== before.threads) {
+      const used = new Set(now.threads.flatMap(placesOf));
       for (const anchor of [...moved.keys()]) if (!used.has(anchor)) moved.delete(anchor);
     }
+    const opened = now.open !== null && now.open.id !== before.open?.id;
+    if (opened && before.chosen.length > 1) carry(before.chosen, now.open!);
+    else if (before.open && !now.open && now.active !== null && now.active !== before.active) kept(before.open, now.threads.find((one) => one.id === now.active));
+    else if (before.adding && !now.adding) near = null; // 卡片刚才收着，回来重新看贴着谁
+    if (now.adding !== before.adding) lend(now.adding);
     // 开了一条、起了笔：手上选中的放下，同时只有一处。
-    if ((now.active !== null && now.active !== before.active) || (now.draft && now.draft !== before.draft)) pointing.drop();
-    if (drafts || now.threads !== before.threads || now.active !== before.active || now.listOpen !== before.listOpen || now.showResolved !== before.showResolved || now.panels !== before.panels) settle();
+    if ((now.active !== null && now.active !== before.active) || (opened && now.draft !== '')) {
+      pointing.drop();
+      if (!now.adding) release();
+    }
+    if (drafts || now.chosen !== before.chosen || now.adding !== before.adding || now.threads !== before.threads || now.active !== before.active || now.listOpen !== before.listOpen || now.showResolved !== before.showResolved || now.panels !== before.panels) settle();
   }));
   stops.push(old.subscribe(settle));
+  /** 选着几处开了卡片：卡片贴着刚才选中条贴着的那一处。 */
+  function carry(chosen: readonly Place<string>[], { id, places }: Draft<string>): void {
+    const the = (one: string | undefined): string | undefined => {
+      const anchor = chosen.find((each) => each.id === one)?.anchor;
+      return places.find((each) => each.anchor === anchor)?.id;
+    };
+    const to = the(nearest(chosen));
+    latest = the(latest ?? undefined) ?? null;
+    if (to) near = { of: DRAFT + id, id: to };
+  }
+  /** 写着的那句留下了、卡片还开着：还贴着原来那一处。 */
+  function kept({ id, places }: Draft<string>, thread: CommentThread | undefined): void {
+    const was = near?.of === DRAFT + id && places.find((one) => one.id === near!.id);
+    const to = was && thread && comments.placesOf(thread).find((one) => tools.same(page.file().text, nowOf(one.anchor), was.anchor));
+    if (to) near = { of: thread!.id, id: to.id };
+  }
+  /** 为了加减才开的指，加减完关掉。 */
+  let lent = false;
+  function lend(adding: boolean): void {
+    if (adding) {
+      lower();
+      lent = !pointing.get().on;
+      if (lent) pointing.point(true);
+      if (!pointing.get().on) return picks.cancel(); // 这会儿指不了
+      return pointing.many(true);
+    }
+    fresh = null;
+    pointing.many(false);
+    if (lent) pointing.point(false);
+    else pointing.drop();
+    lent = false;
+  }
+  const release = (): void => {
+    if (store.getState().chosen.length > 0) picks.pick([]);
+  };
+  /** 选着的只剩一处，就是平常选中一处的样子。 */
+  function alone(): void {
+    const { chosen } = store.getState();
+    if (chosen.length !== 1) return;
+    release();
+    pointing.hold(chosen[0]!.anchor);
+  }
   let was = pointing.get();
   stops.push(pointing.subscribe((now) => {
-    const started = now.on && !was.on;
-    const picked = now.picked !== null && now.picked !== was.picked;
+    const last = was;
+    const started = now.on && !last.on;
+    const picked = now.picked !== null && now.picked !== last.picked;
+    const area = now.area && now.area !== last.area ? now.area : null;
     was = now;
+    if (store.getState().adding) {
+      if (!now.on) picks.cancel(); // 网页停了、收起了、看旧版本去了：从卡片进来的回到卡片
+      else if (area) add(area);
+      else if (picked && now.picked!.id !== last.picked?.id) turn(now.picked!, last.picked);
+      return settle();
+    }
+    if (area) return sweep(area, last.picked?.anchor ?? null);
+    if (!now.on || started || picked) release();
     if (started || picked) dismiss();
     settle();
   }));
+  const lastPlace = (anchor: string): string | null => picks.places().find((one) => one.anchor === anchor)?.id ?? null;
+  /** 加减时点了一样，或走了一圈。 */
+  function turn(picked: Picked, before: Picked | null): void {
+    if (fresh?.root === picked.root) {
+      const place = picks.places().find((one) => one.id === fresh!.id);
+      // 走到的这一圈已经在列里：再走一圈，不能按了没反应。
+      if (place && picks.swap(place.id, picked.anchor) === 'same' && place.anchor !== picked.anchor && before) void pointing.step(picked.up > before.up ? 1 : -1);
+      return;
+    }
+    const got = picks.toggle(picked.anchor);
+    if (got === 'refused') notify({ title: NOT_WHOLE });
+    latest = got === 'added' ? lastPlace(picked.anchor) : latest;
+    fresh = got === 'added' && latest !== null ? { root: picked.root, id: latest } : null;
+    if (!fresh) pointing.drop();
+  }
+  /** 加减时框了一片。 */
+  function add({ anchors, last }: Swept): void {
+    if (anchors.length === 0 || picks.add(anchors) !== 'added') return;
+    latest = lastPlace(last);
+    fresh = null;
+    pointing.drop();
+  }
+  /** 平时框了一片、⇧ 点了一样：停在选中，不弹卡片。只剩一处就当是点了它。加不下的，手上照旧。 */
+  function sweep({ anchors, last, how }: Swept, picked: string | null): void {
+    const seeded = how !== 'new' && store.getState().chosen.length === 0 && picked !== null;
+    if (seeded) picks.pick([picked]);
+    const got = how === 'new' ? picks.pick(anchors) : how === 'add' ? picks.add(anchors) : picks.toggle(anchors[0]!);
+    if (got === 'refused') notify({ title: NOT_WHOLE });
+    if (got === 'full' || got === 'refused' || (got === 'same' && how !== 'new')) {
+      if (seeded) release();
+      return settle();
+    }
+    latest = lastPlace(last);
+    dismiss(true);
+    if (store.getState().chosen.length === 1) alone();
+    else pointing.drop();
+    settle();
+  }
 
-  function dismiss(): boolean {
-    const { draft, active, gone, setDraft, setActive, dismissGone } = store.getState();
-    if (draft) setDraft(null); // 整份的那个框长在列表上，不在这里收
+  /** `keeps`：选着的几处不放。 */
+  function dismiss(keeps = false): boolean {
+    const { draft, active, gone, chosen, setDraft, setActive, dismissGone } = store.getState();
+    if (!keeps && draft === null && chosen.length > 0) release();
+    else if (draft) setDraft(null); // 整份的那个框长在列表上，不在这里收
     else if (active !== null) setActive(null);
     else if (gone) dismissGone();
     else return false;
@@ -322,11 +615,29 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
   });
   async function goto(anchor: string): Promise<boolean> {
     const mine = ++trips;
+    wanted = anchor;
+    try {
+      return await go(anchor, mine);
+    } finally {
+      if (mine === trips) wanted = null;
+    }
+  }
+  async function go(anchor: string, mine: number): Promise<boolean> {
+    // 开着的卡片跟到要去的那一处。
+    const on = hand();
+    const place = on?.places.find((one) => one.anchor === anchor);
+    if (place && on!.places.length > 1) {
+      near = { of: on!.of, id: place.id };
+      settle();
+    }
     old.now();
     const shown = anchor === '' ? null : await arrived();
     if (!shown || mine !== trips) return false;
     const { aim } = look(shown.text, nowOf(anchor));
-    if (!aim || !(await page.reveal(aim, covered())) || mine !== trips) return false;
+    const around = covered();
+    // 手机上卡片从底下升着：露在它上面。
+    if (card !== null && spot.get().about !== null) around.bottom = Math.max(around.bottom, page.box().bottom + page.lift() - card + CLEAR);
+    if (!aim || !(await page.reveal(aim, around)) || mine !== trips) return false;
     flash(anchor);
     return true;
   }
@@ -335,8 +646,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
 
   /** 正在说的那一处；整份的、看旧版本的时候没有。 */
   const talking = (): string => {
-    const { draft, active, threads } = store.getState();
-    return old.get().n !== null ? '' : draft || (draft === null && threads.find((one) => one.id === active)?.anchor) || '';
+    const on = old.get().n === null ? hand() : null;
+    return (on && on.of !== CHOSEN && on.places.find((one) => near?.of === on.of && one.id === near.id)?.anchor) || '';
   };
   /** 为哪一处挪着。 */
   let raised = '';
@@ -345,7 +656,10 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     const at = anchor && look(page.shown()?.text ?? page.file().text, nowOf(anchor)).aim;
     return at ? page.reveal(at, { top: covered().top, bottom: page.box().bottom + page.lift() - y }) : Promise.resolve(false);
   }
-  function raise(by: number): void {
+  /** 升着的卡片的上沿，页面坐标。 */
+  let card: number | null = null;
+  function raise(by: number, top: number): void {
+    card = top;
     raised = talking();
     page.lift(raised ? page.lift() + by : 0);
   }
@@ -353,10 +667,13 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
     raised = '';
     page.lift(0);
   }
-  stops.push(spot.subscribe(() => void (spot.get().at === null && lower())));
+  stops.push(spot.subscribe(({ about, at }) => {
+    if (about === null) card = null;
+    if (at === null) lower();
+  }));
 
   return {
-    clear, raise, lower, comments, state, spot, notes, dismiss, goto,
+    clear, raise, lower, comments, state, spot, notes, placesOf, dismiss, goto,
     hide(on) {
       try {
         localStorage.setItem(SHOWN_KEY, on ? '0' : '1');
@@ -366,19 +683,41 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       state.set({ hidden: on });
       marking.again();
     },
+    chosen: () => store.getState().chosen.map((one) => one.anchor),
+    more() {
+      const { picked } = pointing.get();
+      return picks.many.more(picked ? [picked.anchor] : store.getState().chosen.map((one) => one.anchor));
+    },
+    gather() {
+      const { picked } = pointing.get();
+      if (picked) {
+        if (picks.pick([picked.anchor]) !== 'added') return;
+        latest = store.getState().chosen[0]!.id;
+        fresh = { root: picked.root, id: latest };
+      }
+      picks.begin();
+    },
     begin() {
+      if (store.getState().chosen.length > 1) return void picks.say();
       const { picked } = pointing.get();
       if (!picked) return;
-      const { anchor, box } = picked;
-      begunOn = box ? { anchor, box } : null;
-      store.getState().setDraft(anchor);
+      begunOn = null;
+      starting = picked.box ?? null;
+      store.getState().setDraft(picked.anchor);
+      starting = null;
     },
     lost: isLost,
     start() {
       const capability = caps.comments;
       void comments.start(capability && {
         ...capability,
-        create: (input) => capability.create({ ...input, anchor: nowOf(input.anchor) }),
+        // 等那时的样子的时候文件可能变过：照这份草稿现在的位置交。
+        create(input) {
+          const { open, drafts } = store.getState();
+          const own = [open, ...drafts].find((one) => one?.operation !== undefined && one.operation === input.operation);
+          if (!own) return capability.create(input);
+          return capability.create({ ...input, anchor: own.anchor, ...(own.others ? { places: own.others.map((anchor) => ({ anchor })) } : {}) });
+        },
       });
       stops.push(watchAgentStatus(caps.agent, ({ available, name, wakesIdle }) => {
         state.set({ agent: { available, name, ...(wakesIdle === undefined ? {} : { wakesIdle }) } });
@@ -391,6 +730,8 @@ export function createRemarks({ scope, page, old, pointing, panels, caps, notify
       flashing?.stop();
       spot.stop();
       marking.stop();
+      rings.stop();
+      measuring.stop();
       for (const stop of stops.splice(0)) stop();
     },
   };

@@ -50,10 +50,14 @@ function readInside(data) {
         return true;
       case "pressed":
         return maybe(it.at, isPair) && (it.on === void 0 || it.on === "empty" || it.on === "unsure");
+      case "shift":
+        return typeof it.on === "boolean";
       case "seen":
         return listOf(it.at, isNumber) && maybe(it.first, (first) => isNumber(about$1(first).n) && isNumber(about$1(first).y));
       case "pointed":
-        return isDescribed(it.at);
+        return isDescribed(it.at) && maybe(it.add, (add) => typeof add === "boolean") && maybe(it.on, (on) => listOf(on, isText$1));
+      case "area":
+        return listOf(it.at, isDescribed) && isNumber(it.near) && maybe(it.add, (add) => typeof add === "boolean");
       case "ring":
         return (it.at === null || isDescribed(it.at)) && isNumber(it.up) && typeof it.more === "boolean";
       case "mark":

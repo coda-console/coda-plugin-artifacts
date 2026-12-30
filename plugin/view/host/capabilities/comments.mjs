@@ -299,7 +299,7 @@ export function connectComments({ id, session, link = createLink(), target = () 
     edit: (thread, message, text, options = {}) => act('edit', { thread, message, text, to: options.to, asks: options.asks }, { lost: '有句话没改成' }),
     react: (thread, message, emoji, on) => act('react', { thread, message, emoji, on }, { signal }),
     setResolved: (thread, resolved) => act('resolve', { thread, resolved }, { lost: '有条批注没改成' }),
-    move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was }, { signal }),
+    move: (thread, anchor, location, options = {}) => act('move', { thread, anchor, location, from: options.from, was: options.was, nth: options.nth }, { signal }),
     remove: async (thread, message, { only } = {}) => {
       await act('remove', { thread, message, only }, { signal });
     },

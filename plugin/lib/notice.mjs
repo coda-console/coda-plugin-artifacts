@@ -53,9 +53,13 @@ export function troubleMessage(troubles, total, toolName) {
   return lines.join('');
 }
 
-/** 锚点提示的说明文字。 */
-export function anchorMessage({ item, base, total }, toolName) {
-  return `条目 ${item} 的批注锚着的内容，自这一条交出时的版本 ${base} 以来被别人改过（${total} 处，最近一次的版本和是谁见 changed）。改之前先读最新的内容；要看改了什么，用 ${toolName(ARTIFACT_KIND, 'compare')} 比较版本 ${base} 和现在。`;
+/** 锚点提示的说明文字。说着几处的给 `count`（一共几处）和 `places`（被改过的几处），逐处说是第几处。 */
+export function anchorMessage({ item, base, total, count, places }, toolName) {
+  const then = `改之前先读最新的内容；要看改了什么，用 ${toolName(ARTIFACT_KIND, 'compare')} 比较版本 ${base} 和现在。`;
+  if (!places) return `条目 ${item} 的批注锚着的内容，自这一条交出时的版本 ${base} 以来被别人改过（${total} 处，最近一次的版本和是谁见 changed）。${then}`;
+  const nth = (rough) => places.filter((one) => (one.rough === true) === rough).map((one) => one.place).join('、');
+  const what = [nth(false) && `第 ${nth(false)} 处被别人改过`, nth(true) && `第 ${nth(true)} 处说不准，只知道所在的文件被别人改过`].filter(Boolean).join('；');
+  return `条目 ${item} 的批注说着 ${count} 处。自这一条交出时的版本 ${base} 以来，${what}（最近一次的版本和是谁见 places）。${then}`;
 }
 
 /**
@@ -126,20 +130,26 @@ export function createNotices({ state, buffer, comments, toolName }) {
   }
 
   // 锚比整个文档细时（适配器有 anchorTouched）：从基准版本起一版一版地走，问这一版碰没碰到，同时把锚跟到这一版之后的样子
-  // （自己的改动也要走，锚才跟得上）。回答 (版本号, 路径) → 算不算碰到；按文档判断时为 undefined。
-  async function touchedBy(id, history, { base, paths, location }) {
+  // （自己的改动也要走，锚才跟得上）。说着几处的每处各走各的。每处回答一项：(版本号, 路径) → 算不算碰到；这一处要按整个文档判断时为 undefined。
+  async function touchedBy(id, history, { base, paths }, spots) {
     const { format } = history;
-    if (!format.anchorTouched) return undefined;
+    if (!format.anchorTouched) return spots.map(() => undefined);
     const store = blobStore(state, id);
-    const places = new Map(paths.map((path) => [path, location]));
-    const hit = new Set();
+    const now = spots.map((spot) => ({ at: new Map(spot.paths.map((path) => [path, spot.location])), hit: new Set() }));
     for (const { version, path, before, after, ...by } of documentChanges(history, { since: base, paths })) {
-      const answer = format.anchorTouched(places.get(path), await store.resolve(before), await store.resolve(after), by);
-      if (answer === undefined) return undefined;
-      places.set(path, answer.location);
-      if (answer.touched) hit.add(`${version.v}\0${path}`);
+      const [was, next] = [await store.resolve(before), await store.resolve(after)];
+      for (const spot of now) {
+        if (!spot.hit || !spot.at.has(path)) continue;
+        const answer = format.anchorTouched(spot.at.get(path), was, next, by);
+        if (answer === undefined) {
+          spot.hit = null;
+          continue;
+        }
+        spot.at.set(path, answer.location);
+        if (answer.touched) spot.hit.add(`${version.v}\0${path}`);
+      }
     }
-    return (v, path) => hit.has(`${v}\0${path}`);
+    return now.map(({ hit }) => (hit ? (v, path) => hit.has(`${v}\0${path}`) : undefined));
   }
 
   /** 条目 `item`（条目编号，或只给线程编号：线程当前的一轮）的锚点提示：{ anchorNotice? }；不抛错。`log`：读版本记录的函数（可以共用）。 */
@@ -149,17 +159,25 @@ export function createNotices({ state, buffer, comments, toolName }) {
       if (!anchor || anchor.base === null || anchor.paths.length === 0) return {};
       const history = await log();
       // 某一版的内容读不出来（大段内容的文件丢了或坏了）时退回按文档判断：宁可多提示一次。
-      const touched = await touchedBy(id, history, anchor).catch((error) => void warn('锚点碰没碰到算不出来', error));
-      const { changed, total } = anchorChanges(history, { base: anchor.base, paths: anchor.paths, who: { actor: 'agent', session }, touched });
+      const many = anchor.places && [anchor.location, ...anchor.places];
+      const spots = many ? many.map((location) => ({ paths: history.format.anchorPaths({ location }), location })) : [{ paths: anchor.paths, location: anchor.location }];
+      const touched = await touchedBy(id, history, anchor, spots).catch((error) => {
+        warn('锚点碰没碰到算不出来', error);
+        return spots.map(() => undefined);
+      });
+      const since = { base: anchor.base, who: { actor: 'agent', session } };
+      const { changed, total } = anchorChanges(history, { ...since, paths: anchor.paths, touched: touched.includes(undefined) ? undefined : (v, path) => touched.some((hit) => hit(v, path)) });
       if (total === 0) return {};
+      const places = many && spots.flatMap(({ paths }, n) => anchorChanges(history, { ...since, paths, touched: touched[n] }).changed.slice(0, 1).map((last) => ({ place: n + 1, ...last, ...(touched[n] ? {} : { rough: true }) })));
       const oldest = history.versions[0]?.v ?? null;
       return {
         anchorNotice: {
-          message: anchorMessage({ item: anchor.item, base: anchor.base, total }, toolName),
+          message: anchorMessage({ item: anchor.item, base: anchor.base, total, count: spots.length, places }, toolName),
           item: anchor.item,
           base: anchor.base,
           changed,
           total,
+          ...(places ? { places } : {}),
           ...(oldest !== null && oldest > anchor.base + 1 ? { earlierGone: { oldest } } : {}),
         },
       };

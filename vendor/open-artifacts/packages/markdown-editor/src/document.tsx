@@ -4,8 +4,13 @@
  * 底边和选中条在外框里，它们要读的、要做的从这里的 `desk` 走。
  */
 import { ensureSyntaxTree } from '@codemirror/language';
+import { Compartment } from '@codemirror/state';
 import { EditorView, keymap } from '@codemirror/view';
 import { LINK_PLACE_MISSING_MESSAGE, agentReplies, followHref, latestReplied, linkFolder, showMarksForComments, writeClipboardText } from '@openartifactsai/editor-kit';
+import type { Chrome } from '@openartifactsai/editor-kit/chrome';
+import { touchLayout } from '@openartifactsai/editor-kit/chrome/facts';
+import { selectedIn, watchWords, type Words } from '@openartifactsai/editor-kit/chrome/words';
+import { hostPicking } from '@openartifactsai/editor-kit/react';
 import type { FrameHost } from '@openartifactsai/editor-kit/frame';
 import type { AgentCapability, CommentsCapability, FocusCapability, HistoryCapability, LinksCapability, ProposalsCapability, TextBinding, TextCapability, TextRange } from '@openartifactsai/runtime';
 import { TooltipProvider, Toaster, isComposingKey, toast } from '@openartifactsai/ui';
@@ -28,11 +33,11 @@ import { openingMode, rememberMode } from './opening.ts';
 import { createPointing, noPointing, type Pointing } from './pointing.ts';
 import { createPreview, lineOfPlace } from './preview.ts';
 import { RemarksView } from './RemarksView.tsx';
-import { draftSlot } from './tracker.ts';
 import { createRemarks, type Remarks } from './remarks.ts';
 import { createBorrow } from './borrow.ts';
-import { quoted, sourceSheet, type Sheet } from './sheet.ts';
+import { quoted, selectedOnPage, sourceSheet, type Sheet } from './sheet.ts';
 import { steady } from './steady.ts';
+import { sameRange } from './tracker.ts';
 import { createTunePanels } from './tune.tsx';
 import { noPanels, type Panels } from './tuning.ts';
 import { comeBack, stayOf, type Stay } from './whereabouts.ts';
@@ -60,6 +65,8 @@ export interface OpenDocument {
   hideMarks(hidden: boolean): void;
   /** 底边和选中条要的；有事经 `onDesk` 说。 */
   desk: Omit<Desk, 'subscribe'>;
+  /** 一处一处加减时，底下换成的那一条。回答拆掉它的函数。 */
+  picking(chrome: Chrome): () => void;
   close(): void;
 }
 
@@ -73,11 +80,12 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 
 /** 正文边上画着标记没有（正在写的那一条不算）。 */
 function hasMarks(remarks: Remarks, pins = remarks.layout.getState().pins): boolean {
-  const { draft } = remarks.comments.store.getState();
-  return pins.some((pin) => draft === null || pin.id !== draftSlot(draft));
+  const { open } = remarks.comments.store.getState();
+  return pins.some((pin) => pin.of !== `draft:${open?.id}`);
 }
 
 export function openDocument(container: HTMLElement, { text, comments, history, links, agent, proposals, focus, starts }: Capabilities, scope: string, versions: DocVersions, onChange: () => void, onDesk: (event: DeskEvent) => void): OpenDocument {
+  const touch = touchLayout();
   const page = document.createElement('div');
   page.className = 'md-page';
   page.style.setProperty('--md-gutter-narrow', `${GUTTER.narrow}px`);
@@ -109,6 +117,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       pointing.moved();
     },
     onPick: () => select(),
+    adding: () => remarks?.adding() === true,
   });
   page.append(over);
 
@@ -117,6 +126,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   /** 打开默认看排好的，要改再点「编辑」；还没写的、人切过的见 opening.ts。 */
   let mode: Mode = stayed?.way === 'edit' || stayed?.way === 'preview' ? stayed.way : openingMode(scope, text.current());
   let redraw: ReturnType<typeof setTimeout> | undefined;
+  /** 字改了，预览还没重画。 */
+  let stale = false;
   let binding: TextBinding | null = null;
   let remarks: Remarks | null = null;
   let panels: Panels = noPanels;
@@ -152,7 +163,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     clearTimeout(redraw);
     // 重画换掉了记着的那几块，眼前的字可能跟着挪了：不是人动的。
     borrow.reflow(() => preview.draw(now()));
-    remarks?.measure();
+    stale = false;
+    remarks?.redrawn();
     pointing.redraw();
     finder.again();
   };
@@ -195,6 +207,8 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       return { top: top - box.top, bottom: box.bottom - bottom };
     }),
   ];
+  /** 手机上一处一处加减时，点正文不叫出键盘。 */
+  const typable = new Compartment();
   const { view, port } = createEditor({
     parent: source,
     doc: text.current(),
@@ -206,6 +220,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       pointing.redraw();
     },
     extensions: [
+      typable.of([]),
       quoted,
       keymap.of([{ key: 'Mod-Alt-m', run: () => remarks?.begin() ?? false }]),
       reveal,
@@ -218,10 +233,12 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         if (update.docChanged) {
           if (marked) mark();
           borrow.map(update.changes);
+          stale ||= mode === 'preview';
           // 只是挪撤销历史（退掉几步又原样放回）的那一批，字没变，批注不跟着挪。
           if (text.tools && !update.state.doc.eq(update.startState.doc)) {
             const mine = update.transactions.some((tr) => tr.docChanged && !tr.annotation(Remote));
             const [hunks, before] = [hunksOf(update.changes, update.startState.doc, update.state.doc, text.tools), () => update.startState.doc.toString()];
+            words?.follow((kept) => text.tools!.follow(kept, hunks));
             remarks?.moved(hunks, mine, before);
             pointing.edited(hunks, mine, before);
           }
@@ -269,14 +286,50 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
 
   /** 选中了字、现在可以对它做点什么：源码里的哪一段。 */
   let chosen: TextRange | null = null;
+  /** `chosen` 是系统选的字，不是点中的一样东西。 */
+  let byWords = false;
+  /** 手指的设备上，系统选着的那一段：不看按着没有、焦点在哪，只看页面此刻的选区。 */
+  const words: Words<TextRange> | null = !touch ? null : watchWords<TextRange>({
+    doc: document,
+    read() {
+      if (away() || port.composing()) return null;
+      if (mode === 'preview' && stale) return undefined; // 正文改了，画面还是旧的，量出来的是别处
+      if (mode === 'edit') return selectedOnPage(view);
+      return selectedIn(preview.element) ? preview.selected() : null;
+    },
+    changed: () => select(),
+  });
   const inChrome = (): boolean => Boolean(document.activeElement?.closest('.ca-chrome'));
+  /** 刚松开的是鼠标：选好了。手指拖把手、键盘选字没有这一下。 */
+  let byMouse = false;
+  /** 选蓝的放掉：进了选着的那一列，颜色由那一列画。 */
+  function letGo(): void {
+    words?.drop();
+    if (mode === 'preview') preview.unpick();
+    else if (!view.state.selection.main.empty) view.dispatch({ selection: { anchor: view.state.selection.main.head } });
+    document.getSelection()?.removeAllRanges();
+  }
   function select(): void {
+    const adding = remarks?.adding() === true;
     // 按着、组着字先不露；焦点在外框里（填链接的网址）时选中的还算着。
-    const busy = pressed || port.composing() || (mode === 'edit' && !view.hasFocus && !inChrome());
-    const range = busy || away() ? null : sheets[mode].selected();
+    const busy = pressed || port.composing() || (mode === 'edit' && (touch || (!adding && !view.hasFocus && !inChrome())));
+    const held = words?.now() ?? null;
+    const range = away() ? null : held ?? (busy ? null : sheets[mode].selected());
+    if (adding) {
+      chosen = null;
+      if (byMouse && range) {
+        remarks!.pickMore(range);
+        letGo();
+      } else if (!byMouse) remarks!.offer(range);
+      pointing.moved();
+      return tellDesk();
+    }
     remarks?.selected(range);
     if (remarks?.busy()) preview.unpick();
+    const was = chosen;
     chosen = remarks?.busy() ? null : range;
+    byWords = held !== null;
+    if (touch && chosen && was && !sameRange(chosen, was)) onDesk('moved');
     pointing.moved();
     tellDesk();
   }
@@ -293,10 +346,12 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     const selection = document.getSelection();
     // 点中的是图上的一格：没有选中的字，抄它在源码里的那几个字。
     const cell = mode === 'preview' && chosen && (selection?.isCollapsed ?? true);
+    // 选着的字按下去时被系统放掉了，也选不回来：抄放掉以前的。
+    const held = byWords && (selection?.isCollapsed ?? true) ? words!.text() : undefined;
     // 浏览器自己的复制要趁人点的这一下，前面不能等别的。
     if (!cell && document.execCommand('copy')) return '已复制';
     try {
-      await writeClipboardText(cell ? view.state.sliceDoc(chosen!.from, chosen!.to) : String(selection ?? ''));
+      await writeClipboardText(held !== undefined ? held : cell ? view.state.sliceDoc(chosen!.from, chosen!.to) : String(selection ?? ''));
       return '已复制';
     } catch {
       return '没能复制，请用系统的复制';
@@ -310,6 +365,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         setMode(wish.mode);
         return null;
       case 'say': remarks?.begin(); return null;
+      case 'gather':
+        if (!chosen) return null;
+        remarks?.gather(chosen);
+        return null;
       case 'panel': if (chosen) panels.panelAt?.(chosen)?.(); return null;
       case 'open': openLink(wish.url); return null;
       case 'copy': return copy();
@@ -320,6 +379,9 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       default: {
         // 组字时不动正文：等上屏了再点。
         if (port.composing()) return null;
+        const range = words?.now();
+        const { main } = view.state.selection;
+        if (range && (main.from !== range.from || main.to !== range.to)) view.dispatch({ selection: { anchor: range.from, head: range.to } });
         const done = pressTool(view.state, wish, (state) => ensureSyntaxTree(state, state.doc.length, 200));
         if (typeof done !== 'string') {
           if (done) view.dispatch(done);
@@ -389,6 +451,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       tools: text.tools,
       text: now,
       slice: (from, to) => view.state.sliceDoc(from, to),
+      behind: () => stale && mode === 'preview',
       settled,
       version,
       comments,
@@ -398,6 +461,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       preview: (n) => versions.viewer.show(n),
       panels: () => panels,
       borrow,
+      letGo,
       // 批注里的相对路径从工作目录根算起。
       openLink: (href) => followHref(href, { links, dir: '', say, here: (place) => goTo(place, sheets[mode], now()) }),
     });
@@ -430,6 +494,10 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       text: now,
       version,
       sheet: () => sheets[mode],
+      several() {
+        const picks = remarks?.adding() ? remarks.comments.picks! : null;
+        return picks?.places().map((one) => picks.many.now!(one.anchor)) ?? [];
+      },
       clear: () => clear(sheets[mode].scroller),
       typing() {
         const at = mode === 'edit' && view.hasFocus ? view.coordsAtPos(view.state.selection.main.head) : null;
@@ -460,13 +528,24 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
     stops.push(showMarksForComments(store, () => layout.getState().hidden, () => remarks?.hide(false)));
     stops.push(store.subscribe((state, before) => {
       if (state.threads !== before.threads || state.listOpen !== before.listOpen || state.available !== before.available || state.listed !== before.listed || state.draft !== before.draft) onChange();
-      if (state.active !== before.active || state.draft !== before.draft || state.available !== before.available) select();
+      if (state.adding !== before.adding) gathering(state.adding);
+      if (state.active !== before.active || state.draft !== before.draft || state.available !== before.available || state.adding !== before.adding) select();
       // 看着旧版本时在列表里点了一条：说的是现在的字，回到现在的。
       if (state.active !== null && state.active !== before.active && away()) versions.viewer.now();
     }));
     stops.push(layout.subscribe((state, before) => {
       if (state.hidden !== before.hidden || (state.pins !== before.pins && hasMarks(remarks!, state.pins) !== hasMarks(remarks!, before.pins))) onChange();
     }));
+  }
+  /** 开始、结束一处一处加减：手上选着的已经在那一列里了，放下；手机上键盘也收掉。 */
+  function gathering(on: boolean): void {
+    delete page.dataset.sign;
+    const touch = matchMedia('(pointer: coarse)').matches;
+    if (on) {
+      letGo();
+      if (touch) view.contentDOM.blur();
+    }
+    view.dispatch({ effects: typable.reconfigure(on && touch ? EditorView.editable.of(false) : []) });
   }
   let focused = false;
   stops.push(versions.viewer.store.subscribe((state, before) => {
@@ -479,6 +558,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       focused = view.hasFocus;
       dimFresh(view);
       panels.collapse();
+      if (remarks?.adding()) remarks.comments.picks!.cancel();
       remarks?.comments.store.getState().setActive(null);
     }
     // 看旧版时打不了字，也选不到底下的。
@@ -557,21 +637,56 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
   stops.push(...Object.values(rests));
 
   // 选字：按着的时候先不露按钮。预览里的选区只能从页面上听。
+  /** 按下去时选着字：点一下只是放下它，不算又指了一段。 */
+  let hadWords = false;
+  let finger = false;
   const down = (event: PointerEvent): void => {
-    if (!(event.target instanceof Element && event.target.closest('.cc-pop'))) cancelRestore();
-    pressed = event.target instanceof Node && page.contains(event.target) && !over.contains(event.target);
+    const on = event.target instanceof Element ? event.target : null;
+    if (!on?.closest('.cc-pop, .cc-bar[data-mode="words"]')) cancelRestore();
+    const inside = event.target instanceof Node && page.contains(event.target) && !over.contains(event.target);
+    // 手指的松手不一定收得到：系统接过去选字以后，这一下就没有下文了。
+    pressed = inside && event.pointerType === 'mouse';
+    finger = inside && event.pointerType === 'touch';
+    hadWords = !on?.closest('.ca-chrome') && remarks?.putDown() === true;
   };
-  const up = (): void => {
+  const up = (event: PointerEvent): void => {
     if (!pressed) return;
     pressed = false;
-    setTimeout(select, 0);
+    byMouse = event.pointerType === 'mouse';
+    setTimeout(() => {
+      select();
+      byMouse = false;
+    }, 0);
   };
   const selection = (): void => {
-    if (mode === 'preview') select();
+    if (!touch && mode === 'preview') select();
   };
   const press = (event: MouseEvent): void => {
-    if (event.target instanceof Node && !over.contains(event.target)) remarks?.dismiss();
+    const { target, clientX, clientY } = event;
+    if (!(target instanceof Node) || over.contains(target)) return;
+    if (!remarks?.adding()) return void remarks?.dismiss();
+    // 边上的标记不算。同一处快点两下是加上又去掉，每一下都算。
+    if (hadWords || sheets[mode].rail.contains(target) || sheets[mode].selected() !== null) return;
+    remarks.pointAt(clientX, clientY, finger);
+    if (page.dataset.sign) signAt(clientX, clientY); // 手没动，加了、去掉了一样，减号当场跟着换
   };
+  /** 连着点两下别选中一个词。 */
+  const twice = (event: MouseEvent): void => {
+    if (event.detail > 1 && remarks?.adding()) event.preventDefault(), event.stopPropagation();
+  };
+  const signAt = (x: number, y: number): void => {
+    const next = remarks?.sign(x, y);
+    if (next) page.dataset.sign = next;
+    else delete page.dataset.sign;
+  };
+  /** 一处一处加减时指针旁边：停在没选的上面是加号，停在选了的上面是减号。 */
+  const sign = (event: PointerEvent): void => {
+    const on = event.pointerType === 'mouse' && remarks?.adding() === true && event.target instanceof Node && !over.contains(event.target) && !sheets[mode].rail.contains(event.target);
+    if (on) signAt(event.clientX, event.clientY);
+    else delete page.dataset.sign;
+  };
+  page.addEventListener('pointermove', sign, { passive: true });
+  page.addEventListener('mousedown', twice, true);
   // 焦点在哪都管用：刚发出去的那一刻，写字的框没了，焦点哪儿也不在。
   const escape = (event: KeyboardEvent): void => {
     if (event.key !== 'Escape' || event.defaultPrevented || isComposingKey(event)) return;
@@ -642,6 +757,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         format: mode === 'edit' ? formatNow() : null,
         ...stepsNow(),
         picked: chosen !== null,
+        words: chosen !== null && byWords,
         talking: remarks?.busy() ?? false,
         say: remarks?.comments.store.getState().available ?? false,
         panel: chosen !== null && panels.panelAt?.(chosen) != null,
@@ -655,7 +771,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
         const { viewing, content } = versions.viewer.store.getState();
         const range = old.picked();
         if (!viewing || content === null || !range) return null;
-        return { same: putBack(content, now(), range).how === 'same', missing, confirm: restoreConfirm?.current };
+        return { same: putBack(content, now(), range).how === 'same', missing, confirm: restoreConfirm?.current, words: old.words() };
       },
       restore(choice?: RestoreChoice) {
         const range = old.picked();
@@ -680,6 +796,15 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       find: { look: finder.look, step: finder.step, now: finder.now, close: unfind },
       settle: settleCaret,
     },
+    picking(chrome) {
+      if (!remarks) return () => {};
+      const { draw, stop } = hostPicking(chrome, remarks.comments);
+      const unhear = remarks.onActs(draw);
+      return () => {
+        unhear();
+        stop();
+      };
+    },
     close() {
       stopRestore();
       preview.stop();
@@ -687,6 +812,7 @@ export function openDocument(container: HTMLElement, { text, comments, history, 
       document.removeEventListener('pointerdown', down, true);
       for (const type of ['pointerup', 'pointercancel'] as const) document.removeEventListener(type, up, true);
       document.removeEventListener('selectionchange', selection);
+      words?.stop();
       document.removeEventListener('visibilitychange', flush);
       window.visualViewport?.removeEventListener('resize', keyboard);
       cancelAnimationFrame(telling);

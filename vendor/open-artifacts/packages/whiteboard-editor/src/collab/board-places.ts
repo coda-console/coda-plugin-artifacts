@@ -1,6 +1,6 @@
 // 已修改（Coda Artifacts）：新增文件。见 vendor/open-artifacts/CHANGES.md。
 /** 白板上一句话说着几样：几处怎么装进一个锚、读回来是哪几样、没了的和太多的怎么算（`ManyPlaces`）。还没说话时选着的几处就是白板的选中。 */
-import { commentAnchorMembers, commentAreaCover, encodeItemsAnchor, itemsTarget, MAX_ANCHOR_ITEMS, type ElementId } from '@openartifactsai/whiteboard-core';
+import { commentAnchorMembers, commentAreaCover, encodeItemsAnchor, itemsTarget, MAX_ANCHOR_ITEMS, type BoardElement, type Box, type ElementId, type ElementMeasures } from '@openartifactsai/whiteboard-core';
 import type { ManyPlaces } from '@openartifactsai/editor-kit';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
@@ -15,6 +15,15 @@ export function wholeIds(anchor: BoardAnchor): ElementId[] | null {
   if (members) return members;
   const { ids, part, w } = (anchor.location ?? {}) as { ids?: unknown; part?: unknown; w?: unknown };
   return part === undefined && w === undefined && Array.isArray(ids) && ids.length === 1 && !(anchor.at && 'w' in anchor.at) ? [String(ids[0])] : null;
+}
+
+/** 说着几样的，标记站在哪一样上：头一样还在的。给出那一样占的一块；一样也不在了是 `undefined`。 */
+export function headBox(ids: readonly ElementId[], elements: readonly BoardElement[], measures: ElementMeasures): Box | undefined {
+  for (const id of ids) {
+    const box = itemsTarget([id], elements, measures)?.rect;
+    if (box) return box;
+  }
+  return undefined;
 }
 
 /** 列里的一样：只记是哪一样，在哪、叫什么用到再算。 */

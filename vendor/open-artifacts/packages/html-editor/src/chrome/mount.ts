@@ -5,6 +5,8 @@
 import { fileFacts, touchLayout, tuckedStore } from '@openartifactsai/editor-kit/chrome/facts';
 import { assistantHalves } from '@openartifactsai/editor-kit/chrome/halves';
 import { mountChrome } from '@openartifactsai/editor-kit/chrome/mount';
+import { hearShift } from '@openartifactsai/editor-kit/chrome/shift';
+import { hostPicking } from '@openartifactsai/editor-kit/react';
 import type { Desk } from '../desk.ts';
 import { connectLinks } from '../links.ts';
 import { connectLook } from '../look.ts';
@@ -47,8 +49,13 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
       const bar = bottomBar(chrome);
       const fingers = hearFingers(chrome, () => desk.pointing.get().on);
       const notices = createNotices((note) => chrome.notice(note));
+      const shift = hearShift(content.ownerDocument.defaultView!, (on) => chrome.selectionAside(on));
+      const picking = hostPicking(chrome, remarks.comments);
       stops = [
-        connectPoint(chrome, bar, desk, remarks),
+        shift.stop,
+        picking.stop,
+        desk.pointing.subscribe(picking.draw), // 大一圈、小一圈有没有，跟着它变
+        connectPoint(chrome, bar, desk, remarks, picking.escaped),
         connectTalk(halves.talk, remarks),
         connectTune(halves.tune, desk),
         connectVersions(chrome, desk, versions, notices),
@@ -58,10 +65,11 @@ export function mountPageChrome(content: HTMLElement): PageChrome {
         // 网页里按了一下、划了一段：外框自己看不见，转告它。
         fingers.stop,
         stillFingers(desk.page.place, () => !desk.page.state().running, fingers.hear),
-        desk.page.on('heard', ({ message }) => {
+        desk.page.on('heard', ({ message, kept }) => {
           fingers.hear(message);
-          // 算点旁边，收掉开着的层：那一下落在网页里，外框看不见。
-          if (/^(?:pressed|pointed|mark)$/.test(message.kind)) content.ownerDocument.defaultView!.dispatchEvent(new CustomEvent('ca-press', { detail: [desk.page.place] }));
+          if (message.kind === 'shift') shift.hear(message.on);
+          // 算点旁边，收掉开着的层：那一下落在网页里，外框看不见。`kept`：点的是开着的那张卡自己的标记，归它那一路。
+          if (!kept && /^(?:pressed|pointed|mark)$/.test(message.kind)) content.ownerDocument.defaultView!.dispatchEvent(new CustomEvent('ca-press', { detail: [desk.page.place] }));
         }),
       ];
     },

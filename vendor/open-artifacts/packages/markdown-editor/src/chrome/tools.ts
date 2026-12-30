@@ -38,8 +38,9 @@ export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
     if (above === over) return;
     over = above;
     const rect = desk.rect;
+    const own = picked?.words ? { words: true } : {};
     if (picked?.confirm !== undefined) {
-      chrome.selection({ rect, tools: [
+      chrome.selection({ rect, ...own, tools: [
         [{ kind: 'act', id: 'restore-now', label: picked.confirm, text: true, disabled: true, run() {} }],
         [
           { kind: 'act', id: 'restore-replace', label: '换掉现在这一段', text: true, run: () => desk.restore('replace') },
@@ -49,7 +50,7 @@ export function connectTools(chrome: Chrome, { desk }: DocEditor): () => void {
       return;
     }
     if (picked) {
-      chrome.selection({ rect, tools: [[{ kind: 'act', id: 'restore-part', label: '恢复这一段', text: true, disabled: picked.missing ? OLD.missing : picked.same ? OLD.same : false, run: () => desk.restore() }]] });
+      chrome.selection({ rect, ...own, tools: [[{ kind: 'act', id: 'restore-part', label: '恢复这一段', text: true, disabled: picked.missing ? OLD.missing : picked.same ? OLD.same : false, run: () => desk.restore() }]] });
       return;
     }
     const bar = facts && selectionTools(facts, send);

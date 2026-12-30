@@ -4,7 +4,7 @@
  *
  * - 底边：`预览｜编辑`；编辑时多标题、粗体、列表、链接；撤销、重做；查找。
  * - iPhone：平时右下一颗「编辑」；编辑时换成贴着键盘的一排，「完成」回到预览。
- * - 贴着选中的字：说一句；预览里加复制；Mac 上编辑时加粗体、链接（iPhone 上这两颗已经在键盘上那一排里）。
+ * - 贴着选中的字：说一句、再指一处；预览里加复制；Mac 上编辑时加粗体、链接（iPhone 上这两颗已经在键盘上那一排里）。
  */
 import { parseLink } from '@openartifactsai/protocol/link-target';
 import type { Act, BarItem, Bottom, Choice, Groups, Item, Opener, PhoneMode, Rows, Selection } from '@openartifactsai/editor-kit/chrome';
@@ -18,6 +18,8 @@ export interface Facts {
   redo: boolean;
   /** 选着字。 */
   picked: boolean;
+  /** 选着的是系统选的字（只在手指的设备上说）：那一条放屏幕底下。 */
+  words?: boolean;
   /** 批注的气泡、留话框开着。 */
   talking: boolean;
   /** 能不能说一句。 */
@@ -43,6 +45,8 @@ export type Wish =
   | { do: 'copy' }
   | { do: 'find' }
   | { do: 'say' }
+  /** 带着选中的字开始一处一处加减。 */
+  | { do: 'gather' }
   | { do: 'panel' };
 export type Send = (wish: Wish) => void;
 
@@ -118,5 +122,5 @@ export function selectionTools(facts: Facts, send: Send): Omit<Selection, 'rect'
   const copy: Act = { kind: 'act', id: 'copy', label: '复制', icon: 'copy', run: () => send({ do: 'copy' }) };
   const tools: Groups = !facts.editing ? [[copy]] : facts.format && !facts.touch ? [[boldOf(facts.format, send), linkOf(facts.format, send)]] : [];
   if (tools.length === 0 && !facts.say && !facts.panel) return null;
-  return { tools, ...(facts.panel ? { panel: () => send({ do: 'panel' }) } : {}), ...(facts.say ? { say: () => send({ do: 'say' }) } : {}) };
+  return { tools, ...(facts.words ? { words: true } : {}), ...(facts.panel ? { panel: () => send({ do: 'panel' }) } : {}), ...(facts.say ? { say: () => send({ do: 'say' }), again: () => send({ do: 'gather' }) } : {}) };
 }

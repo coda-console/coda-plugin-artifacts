@@ -4,9 +4,10 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { toolHands } from './board-hands.mjs';
 import { boardPages } from './harness-look.mjs';
+import { LOOK, WIDTHS, fits } from './picking-bar.mjs';
 
 const IPHONE = process.argv.includes('--ios');
-export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-mode', 'picks-inert', 'picks-tick', 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', ...(IPHONE ? [] : ['picks-spare-big', 'picks-spare-big-head', 'picks-spare-big-list', 'picks-spare-edge']), 'picks-spare-stack', 'picks-spare-beside', 'picks-spare-hidden', 'picks-away', 'picks-handed', 'picks-sizes'];
+export const PICKS_CHECKS = ['picks-walk', ...(IPHONE ? [] : ['picks-walk-narrow', 'picks-band', 'picks-keys']), 'picks-escape', 'picks-mode', 'picks-inert', 'picks-tick', ...(IPHONE ? ['picks-fit'] : []), 'picks-pan', ...(IPHONE ? ['picks-pencil'] : []), 'picks-old', 'picks-others', 'picks-spare-gone', 'picks-spare-away', 'picks-spare-list', ...(IPHONE ? [] : ['picks-spare-draft', 'picks-spare-big', 'picks-spare-big-head', 'picks-spare-big-list', 'picks-spare-edge']), 'picks-spare-stack', 'picks-spare-beside', 'picks-spare-hidden', 'picks-away', 'picks-handed', 'picks-sizes'];
 
 const BOARD = 'picks.board.json';
 const NEXT = 'picks-next.board.json';
@@ -858,6 +859,27 @@ export async function picksChecks(h) {
     return '外面那一半、压着别的一半都去掉；旁边那样照加';
   });
 
+  if (IOS) await step('picks-fit', '底下那一条在 320、375、390、430 宽都放得下', async () => {
+    const words = [];
+    for (const wide of WIDTHS) {
+      await size([wide, own[1]]);
+      await ui.bar('fit');
+      await ui.noLayer();
+      await settled();
+      await start();
+      await tap(await box('c0'));
+      await until('选着一处', async () => (await seen()).bar?.startsWith('已选 1 处'));
+      const now = await ev(LOOK);
+      fits(now, ['说一句', '完成'], `一处，${wide} 宽`);
+      words.push(now.words[0]);
+      await tap(await box('c0'));
+      await picked(0);
+      fits(await ev(LOOK), ['说一句', '完成'], `没有选着的，${wide} 宽`);
+      await press('pick-done');
+    }
+    return words.join('｜');
+  });
+
   await step('picks-pan', IOS ? '一指拖空白处挪画面，按住再拖是框，松手就在多选里；多选里两指挪画面' : '挪画面的四条路；拖标题挪区域；⇧ 点、⇧ 从东西上拖、右键、双击、⌘A 照旧', async () => {
     const before = await settled();
     const blank = await outside();
@@ -1365,6 +1387,44 @@ export async function picksChecks(h) {
     return `c3、c5 都在，点开的卡离四边 ${card.join('、')}`;
   });
 
+  await step('picks-spare-list', '说着三样、彼此离得很远：从全部批注点进去，画面去标记站着的那一样、卡片在；一屏放得下的照旧都放进画面', async () => {
+    const put = (id, at) => ({ op: 'set', path: `elements/${id}`, data: { ...origin[id], ...at } });
+    const layOut = async (c0, c3, c5) => {
+      await h.buffer.write(fileId, [put('c0', c0), put('c3', c3), put('c5', c5)], { actor: 'agent', session: h.SESSION });
+      await until('三样都不在眼前', async () => !(await inView('c0')) && !(await inView('c3')) && !(await inView('c5')));
+    };
+    await layOut({ x: -4000, y: 0 }, { x: 0, y: 4000 }, { x: 4000, y: -4000 });
+    const pin = await three('c0');
+    const fromList = async (what) => {
+      if (!(await h.deepHas('[data-comments-panel]'))) await ui.comments();
+      await until(`${what}：列表里有它`, () => h.deepHas('[data-comment-row]'));
+      await h.mouseClick(await h.deepCenter(`[data-comment-row="${pin.split('"')[1]}"]`));
+      await until(`${what}：点开了，说着三样`, async () => (await h.deepHas('[data-comment-card]')) && (await rows()).length === 3);
+      await settled();
+      const card = await cardNow();
+      await shot(`${IOS ? 'iPhone' : 'Mac-860'}-${what}`);
+      must(card?.shown, `${what}：卡片看不见`, card);
+      must(card.l >= -1 && card.t >= -1 && card.r <= card.w + 1 && card.b <= card.h + 1, `${what}：卡片没有整张在画面里`, card);
+      return card;
+    };
+    const card = await fromList('离得很远');
+    must(await inView('c0'), '离得很远：标记站着的那一样不在画面里', await box('c0'));
+    must(await h.deepHas(pin), '离得很远：标记不在画面上');
+    if (IOS) must((await box('c0')).y < card.t, '离得很远：那一样被底下的卡片盖住了', { c0: await box('c0'), card });
+    else {
+      const mark = await ev(`(({ left, top, right, bottom }) => ({ left, top, right, bottom }))(${DEEP}('${pin}')[0].getBoundingClientRect())`);
+      const far = Math.round(Math.hypot(Math.max(card.l - mark.right, 0, mark.left - card.r), Math.max(card.t - mark.bottom, 0, mark.top - card.b)));
+      must(far <= 12, `离得很远：卡片没挨着标记，离 ${far}`, { card, mark });
+    }
+    // 三样挨着、整个在别处：一屏放得下，照旧都放进画面。
+    await ui.escape();
+    await until('卡收了', async () => !(await h.deepHas('[data-comment-card]')));
+    await layOut({ x: 3000, y: 0 }, { x: 3000, y: 120 }, { x: 3170, y: 120 });
+    await fromList('放得下');
+    for (const id of ['c0', 'c3', 'c5']) must(await inView(id), `放得下：${id} 不在画面里`, await box(id));
+    return '离得很远：画面去头一样、卡片在；放得下：三样都在';
+  });
+
   /* 开着的卡片贴着的标记、小点出了画面，那样东西还露着（东西比画面大，或者小点刚出上沿）。 */
   const sized = (id, more) => h.buffer.write(fileId, [{ op: 'set', path: `elements/${id}`, data: { ...origin[id], ...more } }], { actor: 'agent', session: h.SESSION });
   const two = async (a, b) => {
@@ -1393,6 +1453,38 @@ export async function picksChecks(h) {
     await ui.bar('fit');
     await settled();
   };
+  if (!IOS) await step('picks-spare-draft', '话写到一半、说着两样离得很远：点另一样那一行，写话的卡片跟过去，字和光标不丢', async () => {
+    const before = (await threads()).length;
+    await start();
+    for (const id of ['c0', 'c5']) await tap(await box(id));
+    await picked(2);
+    await press('pick-say');
+    await type('这两样一起看看');
+    for (let i = 0; i < 3; i += 1) await h.key('ArrowLeft', 'ArrowLeft', 37);
+    await until('光标在中间', async () => (await words())[1] === 4);
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/c5', data: { ...origin.c5, x: 4000, y: -4000 } }], { actor: 'agent', session: h.SESSION });
+    await until('第二样出了画面', async () => !(await inView('c5')));
+    const near = async (id, what) => {
+      await line(id === 'c0' ? 1 : 2);
+      await settled();
+      await until(`${what}：画面过去了`, () => inView(id));
+      const card = await seenWhole(what);
+      const it = await box(id);
+      const far = Math.round(Math.hypot(Math.max(card.l - it.r, 0, it.l - card.r), Math.max(card.t - it.b, 0, it.t - card.b)));
+      must(far <= 40, `${what}：卡片没挨着那一样，离 ${far}`, { card, it });
+      same(await words(), ['这两样一起看看', 4, true], `${what}：字和光标`);
+    };
+    await near('c5', '写着-点第二行');
+    await near('c0', '写着-点回第一行');
+    await near('c5', '写着-再点第二行');
+    must((await threads()).length === before, '点行不该记下');
+    // 视角停在挪远的那一样上：摆回来、看全，下一步开头才点得到这句没写完的话。
+    await h.buffer.write(fileId, [{ op: 'set', path: 'elements/c5', data: origin.c5 }], { actor: 'agent', session: h.SESSION });
+    await ui.escape();
+    await ui.bar('fit');
+    await settled();
+    return '两行各点一下，卡片都在那一样旁边，字和光标不动';
+  });
   if (!IOS) await step('picks-spare-big', '说着两样、第二样比画面大：点哪一行卡片都看得见；那一样整个出了画面，卡片跟着走', async () => {
     await refit();
     await sized('c5', { x: 700, y: -200, ...HUGE });

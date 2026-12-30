@@ -140,7 +140,7 @@ export type TuneAsk = { picks: { s: string; m?: string[]; in?: string[] }[] } | 
 /** 外面 → 框里。 */
 export type InsideHears =
   /** 开始、停止指一处。指中了、按了 Escape 都不会自己停。 */
-  | { kind: 'point'; on: boolean }
+  | { kind: 'point'; on: boolean; /** 正在多选：指针旁边画加号、减号，从字上拖也是框选。 */ many?: boolean }
   /** 要画的几处，整份给。 */
   | { kind: 'marks'; marks: Mark[] }
   /** 描着边的那一处。 */
@@ -165,7 +165,7 @@ export type InsideHears =
   /** 人正在外框的输入框里写：网页这时叫 `focus()`、`select()` 不起作用，不然后面的字会打进网页。写完了说一声 `on: false`（`writing.ts`）。 */
   | { kind: 'writing'; on: boolean }
   /** 送进来一段问到才用的，一次运行送一回，回一句 `added`。 */
-  | { kind: 'add'; name: 'why' | 'few' | 'tune'; code: string }
+  | { kind: 'add'; name: 'why' | 'few' | 'tune' | 'band'; code: string }
   /** 这几个属性现在的样子由谁决定。`raw`：浏览器读不出原文的几条（简写里有变量、又被盖掉一半），照源码补：拆开后的哪个属性，源码里写的是哪个、什么值。先要送过 `why`。 */
   | { kind: 'why'; id: number; at: Target; props: string[]; raw: [at: RuleAt, long: string, prop: string, value: string][] }
   /** 调整面板问的。先要送过 `tune`。 */
@@ -175,11 +175,14 @@ export type InsideHears =
 export type InsideSays =
   /** 可以说话了（网页自己的脚本还没跑）。 */
   | { kind: 'ready' }
-  | { kind: 'pointed'; at: Described }
+  /** 点了一样。`add`：按着 ⇧。`on`：多选时、按着 ⇧ 时，这一点落在画着的哪几圈里，先去掉的在前；圈可能是旧的，哪一处还在手上由外面认。 */
+  | { kind: 'pointed'; at: Described; add?: boolean; on?: string[] }
   /** 往外第 `up` 圈。`up` 是真走到的那一圈，到了整页就不再多；`more` 是外面还有没有。原来那一处找不到了 `at` 是 `null`。 */
   | { kind: 'ring'; at: Described | null; up: number; more: boolean }
   /** 指的时候按了 Escape；停不停外面定。 */
   | { kind: 'point-end' }
+  /** 指的时候按着 ⇧ 没有：变了才说。 */
+  | { kind: 'shift'; on: boolean }
   /** 用网页的时候（没在指）按了 Escape，网页自己没用掉（`preventDefault`）。 */
   | { kind: 'escape' }
   /**
@@ -211,6 +214,8 @@ export type InsideSays =
   | { kind: 'where'; select: Placed | null; places: { id: string; rect: Placed | null }[] }
   /** 人选中了几个字（在指的时候不用要也会说）：在哪一样东西里、前后各几十个字；取消了是 `at: null`。 */
   | { kind: 'words'; at: Described | null; text: string; before: string; after: string }
+  /** 在指的时候拖着圈了一片：完全落在框里、最外面的那几样；`near` 是离松手的地方最近的第几样；`add`：按着 ⇧。什么也没圈到也说。 */
+  | { kind: 'area'; at: Described[]; near: number; add?: boolean }
   /** 换上了没有。没换上时网页是没试过的样子，外面整页重来。 */
   | { kind: 'patched'; id: number; ok: boolean }
   /** 滚过去了没有：现在看不见的（没打开的页签里、轮播图没翻到的一张）滚不过去。 */
@@ -291,10 +296,14 @@ export function readInside(data: unknown): InsideSays | undefined {
         return true;
       case 'pressed':
         return maybe(it.at, isPair) && (it.on === undefined || it.on === 'empty' || it.on === 'unsure');
+      case 'shift':
+        return typeof it.on === 'boolean';
       case 'seen':
         return listOf(it.at, isNumber) && maybe(it.first, (first) => isNumber(about(first).n) && isNumber(about(first).y));
       case 'pointed':
-        return isDescribed(it.at);
+        return isDescribed(it.at) && maybe(it.add, (add) => typeof add === 'boolean') && maybe(it.on, (on) => listOf(on, isText));
+      case 'area':
+        return listOf(it.at, isDescribed) && isNumber(it.near) && maybe(it.add, (add) => typeof add === 'boolean');
       case 'ring':
         return (it.at === null || isDescribed(it.at)) && isNumber(it.up) && typeof it.more === 'boolean';
       case 'mark':

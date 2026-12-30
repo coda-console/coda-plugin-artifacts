@@ -1458,6 +1458,55 @@ const STEPS = [
     },
   },
   {
+    id: 'remark-one', title: '图片一句话只说一处：选中条、底边、写着的和记下的卡片、列表、写到一半换走再回来，都没有多选那几样；说一句照旧',
+    async run() {
+      const { name } = await layered();
+      await visit(name);
+      const more = '[data-id="again"], [data-id="many"], [data-id^="pick-"], [data-place-add], [data-place-lines], [data-place-line], [data-place-more], [data-comment-spare]';
+      const single = async (when) => {
+        assert.deepEqual(await each(more, '(node) => node.outerHTML.slice(0, 120)'), [], when);
+        assert.deepEqual((await each('button')).filter((words) => /再指一处|多选|已选/.test(words)), [], when);
+      };
+      await bar('area').then(() => single('底边'));
+      await page.act({ type: 'key', key: 'Escape' });
+      const ink = await inkOf('title');
+      await tapPaper(ink);
+      await until('选中条', () => has('.ca-chrome .cc-pop button'));
+      const pop = await each('.ca-chrome .cc-pop button');
+      assert.ok(pop.some((words) => words.includes('说一句')) && !pop.some((words) => words.includes('取消')), pop.join());
+      await single('选中条');
+      await click('.ca-chrome .cc-pop button', '说一句');
+      await until('光标在留话框里', async () => (await run(field)) === '');
+      await type('写到一半');
+      await until('字写进去了', async () => (await run(field)) === '写到一半');
+      await single('写着');
+      await shot('写着一处');
+      // 换走再回来：标记还在那儿，点开接着写，说的还是那一处。
+      await visit(name);
+      await until('半截的标记', () => has('[data-comment-parked]'));
+      await single('重开以后');
+      await click('[data-comment-parked]');
+      await until('字还在', async () => (await run(field)) === '写到一半');
+      await single('接着写');
+      await click('button', '先记下');
+      const one = await until('存下了', async () => (await threads()).find((it) => it.text === '写到一半'));
+      assert.equal(one.anchor.layer, 'title');
+      await until('记下就收起，留一个标记', async () => (await pins()).length === 1 && !(await has('[data-comment-parked]')) && !(await has('[data-comment-card]')));
+      await click('[data-comment-pin]');
+      await until('记下的卡片开着', async () => (await each('[data-comment-card]')).join().includes('写到一半'));
+      await single('记下的卡片');
+      // 助手做完、人还没关：标记照画。
+      await tool('reply', { file: name, thread: one.id, text: '改好了' });
+      await until('回话到了', async () => (await each('[data-comment-card]')).join().includes('改好了'));
+      await single('做完以后的卡片');
+      await run(`(${store}.setActive(null), null)`);
+      await until('标记还在', async () => (await pins()).length === 1);
+      await click('.ca-chrome .cc-tr [data-id="comments"]');
+      await until('列表开了', () => has('[data-comments-composer] textarea'));
+      await single('列表');
+    },
+  },
+  {
     id: 'agent', title: '助手那边来的：改了哪一层亮一下；指一处、「在改这儿」画在那一层现在的地方，拖着跟着走，指着的那处改了就收；人看着哪儿、选中了什么问得到',
     async run() {
       const { name, id } = await layered();

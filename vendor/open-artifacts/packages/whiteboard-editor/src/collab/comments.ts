@@ -34,9 +34,9 @@ import { boardScope } from '../services/storage-scope.ts';
 import { useBoard } from '../state/board.ts';
 import { useCamera } from '../state/camera.ts';
 import { currentMeasures, shownMeasures } from '../state/measures.ts';
-import { seenBoard } from '../state/shown-board.ts';
+import { seenBoard, useShownBoard } from '../state/shown-board.ts';
 import { useTool } from '../state/tool.ts';
-import { boardPlaces, wholeIds } from './board-places.ts';
+import { boardPlaces, headBox, wholeIds } from './board-places.ts';
 import { anchorPlace, areaCommentDraft, isCommentDraft, pointCommentDraft, threadAnchor, type BoardAnchor, type CommentDraft } from './comment-places.ts';
 import { droppedPart } from './layer-spot.ts';
 import { cellAtClient, partDraft, postingWords } from './say-words.ts';
@@ -149,7 +149,10 @@ const createBoardComments = () => createComments<BoardAnchor>({
   // A row of the "All comments" panel: the thread's place comes into view.
   reveal: (anchor) => {
     const place = anchorPlace(anchor.anchor, useBoard.getState().board.content.elements, currentMeasures(), useCamera.getState().camera.zoom);
-    if (place?.rect) revealBox(place.rect);
+    // 说着几样、一屏放不下的：去标记站着的那一样，卡片贴着它；对准几样当中，常常一样也看不见。
+    const several = wholeIds(anchor);
+    const head = several && several.length > 1 ? headBox(several, useShownBoard.getState().board.content.elements, currentMeasures()) : undefined;
+    if (place?.rect) revealBox(place.rect, head);
     else if (place) panToPoint(place.point);
   },
 });
