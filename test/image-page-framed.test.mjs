@@ -76,12 +76,14 @@ test('照片只在露着的那一块点得中，加的边上点不中；点中�
     const r = random(seed), it = some(r), { desk, sight, docs, canvas } = it, why = say(seed, it), { w, h, shot: [x, y, sw, sh] } = desk.plane();
     for (let i = 0; i < 8; i += 1) {
       const p = [r.next() * w, r.next() * h], got = sight.under(docs(), p, 0).includes('photo'), on = sight.toOwn(docs(), desk.layer('photo'), p);
-      const within = p[0] >= x && p[1] >= y && p[0] < x + sw && p[1] < y + sh, real = on && on[0] >= 0 && on[1] >= 0 && on[0] < canvas.w && on[1] < canvas.h;
+      // 在不在照片里另算一遍：点没点中不问那一点记不记得下。
+      const [a, b, c, d, e, f, g, k, i9] = desk.plane().back, far = g * p[0] + k * p[1] + i9, from = [(a * p[0] + b * p[1] + c) / far, (d * p[0] + e * p[1] + f) / far];
+      const within = p[0] >= x && p[1] >= y && p[0] < x + sw && p[1] < y + sh, real = far > 0 && from[0] >= 0 && from[1] >= 0 && from[0] < canvas.w && from[1] < canvas.h;
       assert.equal(got, Boolean(within && real), `${why}\n${p}`);
       hit('点中照片', got);
       hit('点在边上', !within);
       hit('框里没照片的地方', within && !real);
-      if (got) near(geometry.toPlane(desk.plane(), on), p, 1e-6, why);
+      if (got && on) near(geometry.toPlane(desk.plane(), on), p, 1e-6, why);
     }
   }
   allHit(seen, 20);
@@ -179,7 +181,8 @@ test('点一下选中：记的是那一层自己的那一点，画出来就在�
     const [top] = sight.under(docs(), at, 0);
     page.drag([camera.toScreen(at)]);
     const { picked } = desk.hand.get();
-    if (top !== undefined) near(sight.toPlane(docs(), desk.layer(picked.id), picked.p), at, 1e-6, why);
+    if (top !== undefined && picked.p) near(sight.toPlane(docs(), desk.layer(picked.id), picked.p), at, 1e-6, why);
+    else if (top !== undefined) assert.deepEqual([picked.id, sight.toOwn(docs(), desk.layer(picked.id), at)], ['photo', null], `${why}\n选中了没记下那一点的，只能是照片上记不下的地方`);
     hit('选中照片', picked?.id === 'photo');
     hit('选中别的', picked !== null && picked.id !== 'photo');
     hit('放下', picked === null);
@@ -467,4 +470,16 @@ test('「下面是谁」那颗按钮：画出来以后裁法换了（按钮没�
     hit('下面是照片', picked.id === 'photo');
   }
   allHit(seen, 10);
+});
+
+test('特别长的图，记不下坐标的远处也点得中照片：点没点中只看在不在照片里', () => {
+  // 一条 100 × 300,000 的长图，25 万往下的点超出了能记的 ±200,000；横过来放也一样。
+  for (const [frame, inside, outside] of [
+    [undefined, [30, 250_000], [30, 300_001]],
+    [{ pose: { turn: 1 } }, [50_000, 30], [-1, 30]],
+  ]) {
+    const { desk, sight, docs } = open({ w: 100, h: 300_000 }, frame, {});
+    assert.deepEqual([desk.under(inside), sight.under(docs(), outside, 0)], [['photo'], []], JSON.stringify(frame ?? null));
+    assert.equal(sight.toOwn(docs(), desk.layer('photo'), inside), null, '那一点记不下来');
+  }
 });
