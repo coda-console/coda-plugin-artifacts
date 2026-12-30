@@ -21,6 +21,7 @@ Coda Artifacts 借用的 Open Artifacts（OA）源码在仓库的 `vendor/open-a
 | `markdown-editor/src/remarks.ts` | 开着的那条说着几处：点别处的小点或标记，卡片挪过去 |
 | `html-editor/src/remarks.ts` | 同上 |
 | `html-editor/src/page.ts`、`chrome/mount.ts` | 框里点一下标记，原来一律当成点在卡片旁边；开着的那条自己的标记、小点不算（`MarksSource.keeps`），点贴着的那一处这才收得起来 |
+| `editor-kit/src/collab/CommentViews.tsx`、`PlaceLines.tsx` | 话写到一半点卡片里另一处那一行：白板上写话的卡片原来留在头一处，画面一走就看不见了；现在跟到那一行那一处。点行不再把焦点带走（三种格式），字接着打 |
 
 ## 2026-12-30：多选里笔的橡皮端擦不了；只存一处的不收几处
 

@@ -614,6 +614,39 @@ export function severalSteps(h) {
     await push('pick-done');
   });
 
+  check('several-draft', '话写到一半、两处离得很远：点另一处那一行，写话的卡片跟过去，字和光标不丢', async () => {
+    const P = '.md-preview';
+    const [A, B] = ['周六早上出发', '下雨就改到下一周'];
+    await open(PLAN, { editing: false, shown: null });
+    await pick(A, P);
+    await again();
+    await says(ONE);
+    await scroll(99999);
+    await touch(B, P);
+    await says(some(2));
+    await push('pick-say');
+    await until('光标在留话框里', focused);
+    await write('这两处写短一点');
+    const caret = () => each('[data-comment-card] textarea', '(node) => (node.getRootNode().activeElement === node ? node.selectionStart : null)').then((all) => all[0]);
+    await ev(`${ALL}('[data-comment-card] textarea')[0].setSelectionRange(4, 4)`);
+    const near = async (words, what) => {
+      await click('[data-place-go]', words);
+      await until(what, async () => {
+        const at = await where(words, P);
+        const [card] = await each('[data-comment-card]', '(node) => { const r = node.getBoundingClientRect(); return getComputedStyle(node).visibility === \'hidden\' ? null : { top: r.top, bottom: r.bottom }; }');
+        if (!card) throw new Error('卡片看不见');
+        const height = await ev('innerHeight');
+        if (at.y < 0 || at.y > height || card.top < -1 || card.bottom > height + 1 || (IOS && at.y >= card.top)) throw new Error(JSON.stringify({ at, card, height }));
+        return true;
+      });
+      assert.deepEqual([await field(), await caret()], ['这两处写短一点', 4], `${what}：字和光标`);
+    };
+    await near(A, '点第一行');
+    await shot('several-draft');
+    await near(B, '点回第二行');
+    await near(A, '再点第一行');
+  });
+
   check('several-move', '卡片开着时点另一处的小点：卡片挪过去不收、页面不动；点贴着的那一处才收起', async () => {
     const P = '.md-preview';
     // 手机上卡片从底下升着：第二处要在它上面。
