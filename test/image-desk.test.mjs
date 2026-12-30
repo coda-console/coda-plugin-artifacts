@@ -58,7 +58,7 @@ function byHand(make = deskFor, sips = async () => ({ code: 0 }), context = {}, 
 }
 
 test('时限管的是多久没动静：一直在报进度，做多久都不停；一次没报的、报到一半停住的，到点就停', async () => {
-  const canvas = { w: 8000, h: 6000, kind: 'jpeg' }, layers = new Map([['layers/photo', { px: 'a'.repeat(64), name: '照片' }]]);
+  const layers = new Map([['layers/photo', { px: 'a'.repeat(64), name: '照片' }]]);
   const LATE = { code: 'unavailable', message: '算得太久，停了，原图没动', final: true };
   // 整张的三种都是 120 秒：写回、整张看、另存。写回的进度有人听，另两种没人听，一样算。
   const ways = {
@@ -66,11 +66,13 @@ test('时限管的是多久没动静：一直在报进度，做多久都不停�
     整张看: ({ desk, common }, documents) => desk.look({ documents, source: common.source, store: common.store }),
     另存: ({ desk, common }, documents) => desk.look({ documents, source: common.source, store: common.store, shot: true }),
   };
-  for (const [name, start] of Object.entries(ways)) {
+  // 大不大看原图和成品哪个大：小图加了很宽的边，成品也要做那么久。
+  const large = [{ w: 8000, h: 6000, kind: 'jpeg' }], padded = [{ w: 1000, h: 1000, kind: 'jpeg' }, { pad: [0, 5000, 5000, 0] }];
+  for (const [name, start, [canvas, frame]] of Object.entries(ways).flatMap(([name, start]) => [[name, start, large], [`${name}，加了边的`, start, padded]])) {
     for (const how of ['一直报', '一次没报', '报到一半停住']) {
       const clock = clockOf(), world = byHand(deskFor, undefined, { canvas }, { clock }), { desk, heard, common } = world, why = `${name}，${how}`;
       let said = null;
-      start(world, new Map([['canvas', common.canvas], ...layers])).then((value) => (said = { value }), (error) => (said = { error }));
+      start(world, new Map([['canvas', common.canvas], ...layers, ...(frame ? [['frame', frame]] : [])])).then((value) => (said = { value }), (error) => (said = { error }));
       await waitFor(() => heard.length === 1);
       if (how === '一直报') {
         for (let i = 1; i <= 10; i++) {
