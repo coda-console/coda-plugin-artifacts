@@ -596,12 +596,26 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     return checked;
   }
 
-  // 要的正文读不出来怎么办，由叫的一方说（stepped、textsOf 的 `unread`）：平时跟着走，跳过那一份，指着它的不动，别的照走；
-  // 补账（repay）要每一份都真读到，才说得出「补齐了」：真没了、坏了的再等也没有，照样跳过；别的是这一次没读成，抛出去，整趟不算。
+  // 要的正文读不出来怎么办，由叫的一方说（stepped、textsOf 的 `unread`）：平时跟着走，跳过那一份，指着它的不动，别的照走，
+  // 头一处就这样往后走，后几处记成欠着（owing）；补账（repay）要每一份都真读到，才说得出「补齐了」，没读成的抛出去，整趟不算。
+  // 「没读成」是这一次读不出来；真没了、坏了的再等也没有，两边都照样跳过。
+  const unreadNow = (error) => error.code !== 'bad_file' || isUnread(error);
   const passOver = () => {};
   const mustRead = (error) => {
-    if (error.code !== 'bad_file' || isUnread(error)) throw error;
+    if (unreadNow(error)) throw error;
   };
+  /** 给平时跟着走用的 `unread`，`missed`：碰到过没读成的。 */
+  const noting = () => {
+    const seen = { missed: false, unread: (error) => void (seen.missed ||= unreadNow(error)) };
+    return seen;
+  };
+  /**
+   * 这一次没跟上的：`now` 里说着几处的，后几处退回 `was`（同一批线程，一一对着）里的样子，记成欠着，照的是第 `at` 版。
+   * 头一处照 `now`；本来就欠着的、不会挪的不动。
+   */
+  const owing = (format, was, now, at) => now.map((thread, n) => (was[n].places && !owes(was[n]) && moves(format, was[n])
+    ? { ...withPlaces(thread, [thread.location, ...was[n].places]), placedAt: at }
+    : thread));
 
   /**
    * 走过一次改动之后的线程（`changes`：[{ path, before, after, s?, actor? }]）；没有要挪的回答原来那个数组。
@@ -649,9 +663,10 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
 
   /** `book` 里的位置走过一版（`version` 为 null：没产生版本、记录读不了，不知道是第几版，账上的版本不动）。`live` 见 {@link stepped}。 */
   async function walk(id, format, book, { version, changes, live }) {
-    const { threads, told } = await stepped(id, format, book.threads, changes, { live });
+    const [at, seen] = [book.followed, noting()];
+    const { threads, told } = await stepped(id, format, book.threads, changes, { live, unread: seen.unread });
     if (version !== null) book.followed = version;
-    book.threads = threads;
+    book.threads = seen.missed ? owing(format, book.threads, threads, at) : threads;
     if (told) Object.assign(book, { rev: book.rev + 1, unsaved: true });
   }
 
@@ -689,14 +704,15 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
    */
   async function renew(id, format, book, versions) {
     if (!format.anchorIn) return;
-    const textAt = textsOf(id, versions);
+    const seen = noting();
+    const textAt = textsOf(id, versions, seen.unread);
     const next = [];
     for (const thread of book.threads) {
       const list = [];
       for (const place of walking(thread)) list.push(await alignedAt(format, place, textAt, book.followed));
       next.push(walked(thread, list));
     }
-    Object.assign(book, { threads: next, renewed: true });
+    Object.assign(book, { threads: seen.missed ? owing(format, book.threads, next, book.followed) : next, renewed: true });
   }
 
   /**
@@ -740,21 +756,26 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
     }
   }
 
-  /** 照版本记录把 `book` 里的位置一版一版补到 `until`（不给就是记录里最新的一版）。记录读不了抛错，`book` 停在补到的那一版。 */
+  /** 照版本记录把 `book` 里的位置一版一版补到 `until`（不给就是记录里最新的一版）。记录读不了抛错，`book` 停在补到的那一版，后几处记成欠着。 */
   async function catchUp(id, book, until) {
     const format = await formatIn(id);
     if (!format?.followAnchor || !book.threads.some((one) => moves(format, one))) return;
-    const history = await readHistory(state, id, format);
-    if (newerProblem(history)) return;
-    const { versions, head } = history;
-    const last = until ?? head;
-    book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
-    if (!book.renewed && book.followed <= head) await renew(id, format, book, versions); // 账比记录新（那一版没记成）：记录里没有它的字，锚原样留着
-    for (const { v, entries } of versions) {
-      if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries });
+    try {
+      const history = await readHistory(state, id, format);
+      if (newerProblem(history)) return;
+      const { versions, head } = history;
+      const last = until ?? head;
+      book.followed ??= last; // 没记的是旧版本写的账：旧版本从不挪位置，本来就照引文认，从现在起跟
+      if (!book.renewed && book.followed <= head) await renew(id, format, book, versions); // 账比记录新（那一版没记成）：记录里没有它的字，锚原样留着
+      for (const { v, entries } of versions) {
+        if (v > book.followed && v <= last) await walk(id, format, book, { version: v, changes: entries });
+      }
+      // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（位置和改前的字对不上，会重新认一次）。
+      book.followed = last;
+    } catch (error) {
+      book.threads = owing(format, book.threads, book.threads, book.followed);
+      throw error;
     }
-    // 记录比账短（外部改的先挪批注、后记版本，进程停在了中间）：从记录里有的那一版算起，再来的改动照样走一遍，走过的不会多挪（位置和改前的字对不上，会重新认一次）。
-    book.followed = last;
   }
 
   /**
@@ -866,6 +887,12 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
   const thread = async (id, threadId) => {
     await following.get(id);
     return structuredClone(shownThread(find((await load(id)).threads, threadId)));
+  };
+  /** 给助手写位置用的 { location, places }；后几处还欠着的另带 `placedAt`，只给 places.mjs 认，不往外带。 */
+  const placed = async (id, threadId) => {
+    await following.get(id);
+    const one = find((await load(id)).threads, threadId);
+    return structuredClone({ location: one.location, places: one.places, ...(owes(one) ? { placedAt: one.placedAt } : {}) });
   };
   // 文件现在的样子：{ documents（路径 → 文档）, version（版本号，版本记录读不了时为 null） }。
   const snapshotOf = async (id) => {
@@ -1535,6 +1562,7 @@ export function createComments({ host, state, buffer, permit = mayDo, pause = af
       return structuredClone({ rev, threads: threads.map(shownThread), ...(followed === undefined ? {} : { followed }) });
     },
     thread,
+    placed,
     /** 给视图的线程，照账算出来的几样，不存：到过助手手里的批注带 `sent`；`agent` 带 `how`，最近一次是当场叫的（'start'）还是留的话（'tell'），旧账没记的不带。 */
     async forView(id, value) {
       if (!value?.messages) return value;

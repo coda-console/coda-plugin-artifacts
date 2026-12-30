@@ -8,6 +8,7 @@ import { forgetBlobs } from '../plugin/lib/blobs.mjs';
 import { createBuffer } from '../plugin/lib/buffer.mjs';
 import { printOf } from '../plugin/lib/carry.mjs';
 import { TELL_LIMIT, createComments, deliveryText } from '../plugin/lib/comments.mjs';
+import { placeLines } from '../plugin/lib/places.mjs';
 import { sha256 } from '../plugin/lib/files.mjs';
 import { BufferError } from '../plugin/lib/errors.mjs';
 import { formatOf } from '../plugin/lib/formats/index.mjs';
@@ -401,6 +402,157 @@ test('补账要的正文真没了、坏了：跳过那一版，照样补完，�
     const { threads: [saved], followed } = await env.saved();
     assert.equal(saved.placedAt, followed, which);
   }
+});
+
+// ---- 平常跟着走，有正文一时读不出：后几处记成欠着 ----
+
+/** 账停在旧的一版：记录里往后还有两版，账上的位置、followed、placedAt 都是老样子（没经过旧版插件）。 */
+async function stale(t) {
+  const made = await behind(t, undefined, TAIL);
+  const { was } = made;
+  const env = await made.env.again((one) => one.change((ledger) => Object.assign(ledger, { threads: was.threads, followed: was.followed })));
+  forgetBlobs();
+  forgetHistory(env.state, env.id);
+  return { ...made, env };
+}
+/** 挪第二处：欠着的时候不收。 */
+const nudge = (env, thread) => env.comments.move(env.id, thread.id, '', thread.places[0], undefined, undefined, 1);
+/** 读得出了以后：又来了改动的、又载入一次的，各走一遍；几处和一直读得到的一样。 */
+async function caught(env, thread, { right, final }, later) {
+  if (later === '又载入一次') env = await env.again();
+  else await env.put(`先看这一行。\n${final}`);
+  const moved = later === '又载入一次' ? 0 : 7;
+  assert.deepEqual(starts(await env.get(thread)), right.map((one) => one + moved));
+  await env.comments.reply(env.id, thread.id, '再记一句');
+  const { threads: [saved], followed } = await env.saved();
+  assert.equal(saved.placedAt, followed, '补上了');
+}
+
+for (const hurt of ['rows', 'first']) for (const later of ['又来了改动', '又载入一次']) {
+  test(`载入时跟着走，${hurt === 'rows' ? '改前' : '改后'}的正文一时读不出：后一处不动、记成欠着；读得出了、${later}，补到和一直读得到的一样`, async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    const made = await stale(t);
+    const { env, thread, was } = made;
+    const before = was.threads[0].places;
+    const undo = failRead(await bodyFile(env, made[hurt]), 'EACCES');
+    try {
+      const now = await env.get(thread);
+      assert.ok(undo.state.count > 0, '真拦到了');
+      assert.deepEqual(now.places, before, '后一处没动'); // 头一处照原来的做法走，这时可能认到别的行
+      await env.comments.reply(env.id, thread.id, '先记一句');
+      const { threads: [saved], followed } = await env.saved();
+      assert.deepEqual([saved.placedAt, saved.places, followed > was.followed], [was.followed, before, true], '盘上照的还是原来那一版');
+    } finally {
+      undo();
+    }
+    await caught(env, thread, made, later);
+  });
+}
+
+for (const [what, start] of [
+  ['版本记录读不了', async (env) => failRead(env.log, 'EACCES')],
+  ['对一遍要的正文读不出', null],
+]) for (const later of ['又来了改动', '又载入一次']) {
+  test(`载入时${what}：后几处欠着、这期间挪不了；读得到了、${later}，补上`, async (t) => {
+    t.mock.method(console, 'warn', () => {});
+    let made;
+    let env;
+    let undo;
+    if (start) {
+      made = await stale(t);
+      ({ env } = made);
+      undo = await start(env);
+    } else {
+      // 账照着最新的一版，记的后一处差两个字：打开时要在那一版里认一次。
+      made = await behind(t, undefined, TAIL);
+      const { final } = made;
+      await made.env.comments.list(made.env.id);
+      env = await made.env.again((one) => one.change((ledger) => {
+        ledger.threads[0].places = [words(final, '待定', 8)];
+        ledger.threads[0].places[0].text.start += 2;
+        ledger.threads[0].placedAt = ledger.followed;
+      }));
+      forgetBlobs();
+      forgetHistory(env.state, env.id);
+      undo = failRead(await bodyFile(env, final), 'EACCES');
+    }
+    const { thread } = made;
+    const { threads: [{ places: before }], followed: at } = await env.saved();
+    try {
+      const now = await env.get(thread);
+      assert.ok(undo.state.count > 0, '真拦到了');
+      assert.deepEqual(now.places, before);
+      await assert.rejects(nudge(env, now), { code: 'conflict' }, '欠着的挪不了');
+      await env.comments.reply(env.id, thread.id, '先记一句');
+      const { threads: [saved] } = await env.saved();
+      assert.deepEqual([saved.placedAt, saved.places], [at, before], '照原样写回');
+    } finally {
+      undo();
+    }
+    await caught(env, thread, made, later);
+  });
+}
+
+// ---- 后几处欠着的时候交出去 ----
+
+/** 两种读不出来的：账停在旧的一版，载入那一下没读成；读得出了，但还没有新的改动、也没再载入。 */
+async function owed(t, hurt) {
+  t.mock.method(console, 'warn', () => {});
+  const made = await stale(t);
+  const { env, thread } = made;
+  const undo = failRead(hurt === '版本记录' ? env.log : await bodyFile(env, made.first), 'EACCES');
+  try {
+    await env.get(thread);
+    assert.ok(undo.state.count > 0, '真拦到了');
+  } finally {
+    undo();
+  }
+  return made;
+}
+const LAST = '上次记录的是「待定」';
+const unnumbered = (letter) => rowsIn(letter).map((line) => line.replace(/^ {2}\d+\. /, ''));
+for (const [way, hurt, send] of [
+  ['直接交', '正文', ({ env, thread }) => env.comments.send(env.id, thread.id, { session: 's1' })],
+  ['从队列里交', '正文', async ({ env, thread }) => {
+    env.comments.enqueue(env.id, { session: 's1', threads: [thread.id] });
+    await env.comments.handout(env.id, { session: 's1' });
+  }],
+  ['直接交', '版本记录', ({ env, thread }) => env.comments.send(env.id, thread.id, { session: 's1' })],
+]) {
+  test(`载入时${hurt}读不出、后一处欠着，${way}：送得到，信里和工具都说上次记录的，这一轮只记头一处；补上以后再交几处都记`, async (t) => {
+    const made = await owed(t, hurt);
+    const { env, thread, right } = made;
+    await send(made);
+    const [{ text: letter }] = env.mock.told;
+    const [head, second] = unnumbered(letter);
+    assert.match(head, /^第 \d+ 行「待定」$/, '头一处照旧说在哪');
+    assert.equal(second, LAST, '后一处不指到隔壁那一句');
+    const [round] = (await env.saved()).rounds[thread.id];
+    assert.deepEqual(['location' in round, 'places' in round], [true, false]);
+    const { thread: said } = await env.call('threads', { thread: thread.id });
+    assert.deepEqual(said.places, [head, second], '工具说的和信里一样');
+    assert.equal('placedAt' in said, false);
+    // 又来了改动，补上了：这一轮照只有头一处的办。
+    await env.put(`先看这一行。\n${made.final}`);
+    assert.deepEqual(starts(await env.get(thread)), right.map((one) => one + 7));
+    assert.equal((await env.call('threads', { thread: thread.id })).thread.places[1].startsWith('第 '), true);
+    await env.call('reply', { thread: `${thread.id}#1`, text: '改好了', result: 'done' });
+    assert.equal('places' in (await env.saved()).rounds[thread.id][0], false);
+    await env.comments.reply(env.id, thread.id, '再看看');
+    await env.comments.send(env.id, thread.id, { session: 's1' });
+    const [, again] = (await env.saved()).rounds[thread.id];
+    assert.deepEqual(again.places, (await env.get(thread)).places, '再交一轮几处都记');
+    assert.match(unnumbered(env.mock.told.at(-1).text)[1], /^第 \d+ 行「待定」$/);
+  });
+}
+
+test('欠着的那一处记着已经没了的，照旧写「已经没了」', () => {
+  const [head, gone] = [words(DOC, '待定'), words(DOC, '营地')];
+  gone.text.lost = true;
+  const format = formatOf('a.md');
+  const documents = new Map([['text/body', { text: DOC }]]);
+  const lines = placeLines(format, { id: 't', anchor: '', location: head, places: [gone], placedAt: 1 }, documents);
+  assert.deepEqual(lines.slice(1), ['已经没了，上次记录的是「营地」']);
 });
 
 // ---- 写给助手看的 ----

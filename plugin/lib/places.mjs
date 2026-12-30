@@ -56,10 +56,12 @@ export const movesAny = (format, thread) => allPlaces(thread).some((location) =>
 /**
  * 交出时记在这一轮上的（items.mjs 的 newRound）：{ location, places? }，这一刻的全部位置。之后锚会挪，从基准版本往后跟要用当时的。
  * 有一处会挪就全记，「第几处」才对得上；一处都不会挪的、格式不跟锚的不记，线程现在的就是当时的。
+ * 后几处还欠着的（{@link owes}）：它们现在记的不是交出这一刻的位置，只记头一处。
  */
-export function placesThen(format, { location, places }) {
-  if (!format.anchorTouched || !movesAny(format, { location, places })) return {};
-  return structuredClone({ location, ...(places ? { places } : {}) });
+export function placesThen(format, thread) {
+  const { location, places } = thread;
+  if (!format.anchorTouched || !movesAny(format, thread)) return {};
+  return structuredClone({ location, ...(places && !owes(thread) ? { places } : {}) });
 }
 /** 这一轮交出时说着的几处，同上的形状。旧版本记的轮次没有 `places`：只知道头一处当时在哪，照只有一处的办，不拿现在的位置充当时的。 */
 export function placesAt(format, thread, round) {
@@ -91,11 +93,11 @@ export const isGone = ({ element, text } = {}) => Boolean(element ? element.gone
 const FEW = 6; // 第 2 级：前这么多处带原话
 /** 位置写多细，从细到粗。每处都带原话；前几处带；都只写在哪；只写几处，叫它自己去读。 */
 export const LEVELS = [1, 2, 3, 4];
-/** 每处一行，次序和存的一样，头一处在前。`documents`：现在的全部文档，不知道为 null。 */
+/** 每处一行，次序和存的一样，头一处在前。`documents`：现在的全部文档，不知道为 null。后几处还欠着的，第二处起也当不知道现在在哪。 */
 export function placeLines(format, thread, documents, level = 1) {
   return eachPlace(thread).map((one, n) => {
     const full = level === 1 || (level === 2 && n < FEW);
-    if (!documents) {
+    if (!documents || (n > 0 && owes(thread))) {
       const quote = oneLine(format.anchorSummary?.(one).quote ?? '', full ? 80 : 20);
       return `${isGone(one.location) ? '已经没了，' : ''}上次记录的是「${quote}」`;
     }
